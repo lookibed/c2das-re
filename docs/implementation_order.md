@@ -4427,6 +4427,21 @@ form is the default; a form that slows the JIT or the interpreter on Doom or Lua
   jobs at 05:54): the interpreter's node profile, H12's memory under the JIT, H7's translation, the JIT
   equivalence of the final trees, the interp profiles of the fast trees, the oracle of H5 alone, wasm memory beyond
   one line (6.56 GB for one pass of sqlite3.c). Predictions against results: `lex/hyp/verdicts.md` beside the report.
+- **PP.7 The preprocessor's speed probe** (Part 2's PP.7; the bar is the owner's, set from these numbers).
+  PureDOOM's 63 units (the 62 of `src/DOOM/` and the host) preprocessed with macro expansion as Dumper C reads
+  them (the `linux` tables, the own headers, the sidecar's defines): 615 678 tokens handed out and 7 180 698 bytes
+  read a pass. `perf/pp_speed.das` natively and in the translator page's wasm interpreter under node
+  (`perf/pp_speed_node.js`; daslang_static at the pin, emscripten 5.0.7, memory64 + threads), and the browser
+  loads in headless Chromium 139 (`perf/pp_speed_browser.js`), all from one `perf/pp_speed_exclusive.sh` run
+  (`perf/ARCHITECTURE_PP_SPEED.md`). **Done <exclusive: date>** (box <exclusive: box>, one `heavy --exclusive`
+  job, <exclusive: machine quiet N%>, daScript b7d8f6f52f, c2das-re <exclusive: commit>; 9 passes, median
+  [min-max]): native interpreter <exclusive> k tokens/s (<exclusive> MB/s), compile <exclusive> s; wasm
+  interpreter under node <exclusive> k tokens/s (<exclusive> MB/s), compile <exclusive> s. Browser, 5 cold and 5
+  warm loads, seconds to the program's start (runtime / das compile / time to start): the converted chibicc
+  (9 494 das lines) cold <exclusive> / <exclusive> / <exclusive>, warm <exclusive> / <exclusive> / <exclusive>;
+  the preprocessor itself (`perf/pp_speed.das`, one pass) cold <exclusive> / <exclusive> / <exclusive>, warm
+  <exclusive> / <exclusive> / <exclusive>, its pass <exclusive> k tokens/s. chibicc converts only with
+  `<glob.h>`, `<libgen.h>`, `<sys/wait.h>` and `<stdnoreturn.h>` as stand-ins (`perf/pp_speed_prepare.sh`).
 ## Standing dependencies
 
 - P1 c_runtime items are converter-independent — they can proceed in parallel with P0.5.
