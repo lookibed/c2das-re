@@ -245,6 +245,20 @@ def test_line_marker_empty_name(t : T?) {
     t |> equal(diagnostics(pp), "")
 }
 
+[test(description = "a function-like macro's __VA_OPT__ is checked at the #define as clang checks it: a ( after it, a ) closing it, no __VA_OPT__ inside, no ## at either end of its contents; each is clang's error, after the warning of a macro that is not variadic, and the macro is not defined")]
+def test_va_opt_definition_errors(t : T?) {
+    let text = ("#define A(x,...) __VA_OPT__\n#define B(x,...) __VA_OPT__ x\n#define C(x,...) __VA_OPT__(\n#define D(x,...) __VA_OPT__(()\n" +
+                "#define E(x,...) __VA_OPT__(__VA_OPT__())\n#define F(x,y,...) x __VA_OPT__(##) y\n#define G(x,y,...) x __VA_OPT__(x ##) y\n" +
+                "#define I(x) __VA_OPT__ x\n#define J(x,...) __VA_OPT__(a) __VA_OPT__() ok\n#define K __VA_OPT__\nA B J K\n")
+    var pp <- started([("main.c", text)])
+    t |> equal(stream(pp), "A B J K")
+    t |> equal(join([for (d in pp.diags); "{d.line} {d.what}"], " | "),
+               ("1 missing '(' following __VA_OPT__ | 2 missing '(' following __VA_OPT__ | 3 missing ')' after identifier | 4 missing ')' after ')' | " +
+                "5 __VA_OPT__ cannot be nested within its own replacement tokens | 6 '##' cannot appear at start of __VA_OPT__ argument | " +
+                "7 '##' cannot appear at end of __VA_OPT__ argument | 8 __VA_OPT__ can only appear in the expansion of a variadic macro | " +
+                "8 missing '(' following __VA_OPT__ | 10 __VA_OPT__ can only appear in the expansion of a variadic macro"))
+}
+
 [test(description = "nested conditionals take one group each, a skipped group's directives only nest, and misplaced ones are errors")]
 def test_conditionals(t : T?) {
     t |> run("groups taken and skipped, nesting inside a skipped group") @(t : T?) {

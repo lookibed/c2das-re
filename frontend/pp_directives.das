@@ -1242,7 +1242,7 @@ def private read_params(var pp : Preprocessor; var m : PpMacro) : bool {
 }
 
 //! the body's own errors: `##` at either end, and in a function-like macro a `#` before no parameter
-//! (`__VA_OPT__` is one)
+//! (`__VA_OPT__` is one) and a malformed `__VA_OPT__` (`va_opt_error`), the first in the body
 [arch(at="ARCHITECTURE_PP.md#pp-macros")]
 def private body_error(pp : Preprocessor; m : PpMacro) : string {
     return "" if (m.count == 0)
@@ -1251,14 +1251,55 @@ def private body_error(pp : Preprocessor; m : PpMacro) : string {
         return "'##' cannot appear at either end of a macro expansion"
     }
     if (m.function_like) {
-        for (i in range(m.first, last + 1)) {
+        var i = m.first
+        while (i <= last) {
+            if (pp.macro_body[i].kind == int(PpTok.IDENTIFIER) && pp.macro_body[i].sym == pp.sym_va_opt) {
+                let checked = va_opt_error(pp, i, last)
+                return checked.what if (!empty(checked.what))
+                i = checked.close + 1
+                continue
+            }
             if (pp.macro_body[i].kind == int(PpTok.HASH) && (i == last || pp.macro_body[i + 1].kind != int(PpTok.IDENTIFIER)
                     || (find_index(m.params, pp.macro_body[i + 1].sym) < 0 && pp.macro_body[i + 1].sym != pp.sym_va_opt))) {
                 return "'#' is not followed by a macro parameter"
             }
+            i++
         }
     }
     return ""
+}
+
+// how clang names the token at body index `i` in "missing ')' after ..."
+def private token_named(pp : Preprocessor; i : int) : string {
+    let k = pp.macro_body[i].kind
+    return "identifier" if (k == int(PpTok.IDENTIFIER))
+    return "numeric constant" if (k == int(PpTok.PP_NUMBER))
+    return "'{held_spelling(pp.macro_body[i], pp.macro_text)}'"
+}
+
+//! the `__VA_OPT__` at body index `at` of a function-like macro as clang checks it at the
+//! `#define`: a `(` after it, a `)` closing it before the body ends, no `__VA_OPT__` inside and no
+//! `##` at either end of its contents; clang's error, or the index of its `)`
+[arch(at="ARCHITECTURE_PP.md#pp-macros")]
+def private va_opt_error(pp : Preprocessor; at, last : int) : tuple<what : string; close : int> {
+    if (at == last || pp.macro_body[at + 1].kind != int(PpTok.LPAREN)) {
+        return (what = "missing '(' following __VA_OPT__", close = at)
+    }
+    var depth = 0
+    for (i in range(at + 1, last + 1)) {
+        let k = pp.macro_body[i].kind
+        if (k == int(PpTok.IDENTIFIER) && pp.macro_body[i].sym == pp.sym_va_opt) {
+            return (what = "__VA_OPT__ cannot be nested within its own replacement tokens", close = i)
+        }
+        if (k == int(PpTok.HASHHASH) && i == at + 2) {
+            return (what = "'##' cannot appear at start of __VA_OPT__ argument", close = i)
+        }
+        depth += k == int(PpTok.LPAREN) ? 1 : k == int(PpTok.RPAREN) ? -1 : 0
+        if (depth == 0) {
+            return (what = pp.macro_body[i - 1].kind == int(PpTok.HASHHASH) ? "'##' cannot appear at end of __VA_OPT__ argument" : "", close = i)
+        }
+    }
+    return (what = "missing ')' after {token_named(pp, last == at + 1 ? at : last)}", close = last)
 }
 
 //! Whether two definitions of one name are the same (C11 6.10.3p2): parameters, spellings, and
@@ -1311,11 +1352,6 @@ def private do_define(var pp : Preprocessor; at : PpToken) {
         more = next_on_line(pp)
     }
     m.count = length(pp.macro_body) - m.first
-    let error = body_error(pp, m)
-    if (!empty(error)) {
-        diagnose_at(pp, PpSeverity.error, at, error)
-        return
-    }
     if (!m.variadic) {
         for (i in range(m.first, m.first + m.count)) {
             if (pp.macro_body[i].sym == pp.sym_va_opt) {
@@ -1323,6 +1359,11 @@ def private do_define(var pp : Preprocessor; at : PpToken) {
                 break
             }
         }
+    }
+    let error = body_error(pp, m)
+    if (!empty(error)) {
+        diagnose_at(pp, PpSeverity.error, at, error)
+        return
     }
     let old = pp.macro_of?[m.name] ?? -1
     if (old >= 0 && !pp_same_definition(pp, pp.macros[old], m)) {

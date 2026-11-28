@@ -185,9 +185,11 @@ PP.5 to record. The body is the definition's tokens, `count` of them in `pp.macr
 A function-like macro is a name followed by `(` with no space; its parameters are symbols, and a
 variadic one's last parameter is `__VA_ARGS__`, or the name of a GNU `name...`. The definition
 is refused with an error for a missing or invalid name, `defined`, a malformed parameter list,
-`##` at either end of the body, and a `#` in a function-like body before no parameter
-(`__VA_OPT__` counts as one). `__VA_OPT__` in a macro that is not variadic is clang's warning at
-its place, once a definition (`ARCHITECTURE_EXPAND.md` section 32 reads it). A
+`##` at either end of the body, a `#` in a function-like body before no parameter
+(`__VA_OPT__` counts as one), and a function-like body's `__VA_OPT__` with no `(` after it, no `)`
+closing it, a `__VA_OPT__` inside or `##` at an end of its contents, with clang's messages
+(`va_opt_error`). `__VA_OPT__` in a macro that is not variadic is clang's warning at its place,
+once a definition and before those errors (`ARCHITECTURE_EXPAND.md` section 32 reads it). A
 redefinition that differs in parameters, spellings or the presence of whitespace between tokens
 is a warning, and the new definition holds, as in clang.
 
