@@ -812,7 +812,7 @@ def private paste(var ex : PpExpander; var pp : Preprocessor; call, op : int; va
     t.len = length(ex.text) - at
     t.spelled = PpSpelled.scratch
     if (kind == int(PpTok.IDENTIFIER)) {
-        t.tok.sym = interned_bytes(pp, ex.text, at)
+        t.tok.sym = pp_intern_spelling(pp.lx, ex.text, at)
         t.spelled = PpSpelled.symbol
         ex.text |> resize(at)
         if (pp_poisoned(pp, t.tok.sym)) {
@@ -822,20 +822,6 @@ def private paste(var ex : PpExpander; var pp : Preprocessor; call, op : int; va
     out[last] = t
 }
 
-//! the symbol of the name `bytes` spell from `at` to their end; the bytes are read in place, and
-//! copied only for a name the interner has not seen
-def private interned_bytes(var pp : Preprocessor; var bytes : array<uint8>; at : int) : int {
-    let len = length(bytes) - at
-    bytes |> push(0u8)
-    let view = unsafe(reinterpret<string>(unsafe(addr(bytes[at]))))
-    let known = symbol_count(pp.lx.flex.syms)
-    let id = intern_name(pp.lx.flex.syms, view)
-    if (id == known) {
-        pp.lx.flex.syms.names[id] = clone_string(view)
-    }
-    bytes |> resize(at + len)
-    return id
-}
 
 //! the kind of the one pp-token the text pool spells from `at` to its end, -1 when it is none or
 //! more than one: a run of letters, digits and `_` is a name or a number without a lexer; anything
@@ -1308,7 +1294,7 @@ def private do_pragma_operator(var ex : PpExpander; var pp : Preprocessor; var t
             pp.line_text |> push(ex.scratch.flex.bytes[i])
         }
         let st & = unsafe(ex.scratch.tok)
-        let sym = st.kind == int(PpTok.IDENTIFIER) ? interned_bytes(pp, pp.line_text, at) : -1
+        let sym = st.kind == int(PpTok.IDENTIFIER) ? pp_intern_spelling(pp.lx, pp.line_text, at) : -1
         pp.line |> push(PpHeld(kind = st.kind, sym = sym, file = place.file, offset = place.offset, line = place.line, col = place.col,
                                at = at, len = span.len, has_space = st.has_space))
     }

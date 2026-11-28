@@ -1054,3 +1054,11 @@ def test_body_errors_at_the_use(t : T?) {
                                  "9:3<7:11 unterminated function-like macro invocation | 11:5<10:15 token is not a valid binary operator in a preprocessor subexpression | " +
                                  "15:1<14:11 too many arguments provided to function-like macro invocation"))
 }
+
+[test(description = "a name spelled with a UCN is the name in UTF-8 (C11 6.4.3), as clang reads it: a macro defined in one spelling is found in the other, the name is handed out in UTF-8, # keeps the spelling as written and ## forms the UTF-8 name")]
+def test_ucn_names(t : T?) {
+    let r = expanded(("#define S(x) #x\n#define CAT(a,b) a##b\n#define \\u00c1 two\n\u00c1 \\u00C1 \\U000000c1\nS(\\u00c1) S(\u00c1)\n" +
+                      "CAT(\\u00c1,x) CAT(x,\\u00e9)\ncaf\\u00e9 caf\u00e9\n#define caf\u00e9 3\ncaf\\u00e9\n#ifdef caf\\u00e9\nyes\n#endif\n"))
+    t |> equal(r.out, "two two two | \"\\u00c1\" \"\u00c1\" | \u00c1x x\u00e9 | caf\u00e9 caf\u00e9 | 3 | yes")
+    t |> equal(r.diags, "")
+}

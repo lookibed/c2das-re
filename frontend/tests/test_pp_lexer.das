@@ -152,6 +152,30 @@ def test_ucn(t : T?) {
     t |> equal(lexed("\u00e9t\u00e9 \u0301x x\u0301"), "I:\u00e9t\u00e9 O:\u0301 I:x I:x\u0301")
 }
 
+// the name of each identifier of `text`, and `=` before one whose symbol is the previous one's
+def private names(text : string) : string {
+    var lx : PpLexer
+    pp_open_text(lx, text, 0)
+    var parts : array<string>
+    var last = -1
+    while (pp_next(lx)) {
+        if (lx.tok.kind == int(PpTok.IDENTIFIER)) {
+            parts |> push(lx.tok.sym == last ? "={pp_symbol_text(lx, lx.tok.sym)}" : pp_symbol_text(lx, lx.tok.sym))
+            last = lx.tok.sym
+        }
+    }
+    return join(parts, " ")
+}
+
+[test(description = "a UCN in an identifier is the code point it names (C11 6.4.3): `caf\\u00e9`, `caf\\U000000E9`, `caf\\u\{e9\}` and `café` are one name in UTF-8, as clang reads them; a name with a UCN 6.4.3p2 forbids keeps its bytes, and a literal its UCN; a UCN first that Annex D.1 does not admit is an OTHER token, as clang lexes it")]
+def test_ucn_names(t : T?) {
+    t |> equal(names("caf\\u00e9 caf\\U000000E9 caf\\u\{e9\} caf\u00e9 x\\u0531\\u00aay \\U0001F600"),
+               "caf\u00e9 =caf\u00e9 =caf\u00e9 =caf\u00e9 x\u0531\u00aay \U0001F600")
+    t |> equal(names("\\u0069nt int a\\ud800 \\U00110000"), "\\u0069nt int a\\ud800 \\U00110000")
+    t |> equal(lexed("\\u00AB a\\u00ABb \\u0300x x\\u0300 \\U0001F600"), "O:\\u00AB I:a\\u00ABb O:\\u0300 I:x I:x\\u0300 I:\\U0001F600")
+    t |> equal(lexed("a\\u\{e9\}b \\u\{ \\u00e9\\u\{4e00\} \"\\u00e9\""), "I:a\\u\{e9\}b O:\\ I:u P:\{ I:\\u00e9\\u\{4e00\} S:\"\\u00e9\"")
+}
+
 [test(description = "comments are skipped as one space: `has_space` follows them, `at_bol` only a newline outside them (C11 6.10p2)")]
 def test_comments_and_flags(t : T?) {
     t |> run("the first token is at the start of a line; a token after a blank or a comment has a space") @(t : T?) {

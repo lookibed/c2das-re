@@ -202,10 +202,9 @@ entries, `-x <lang>` and `-std=<standard>` to clang alone (`split_unit_flags`); 
 makes both read a wrapper in the work folder that includes each such file, then the unit by its
 full path (`forced_include_unit`), as the preprocessor has no forced include; any other flag makes
 the unit a reference failure. The PP.6
-corpus lists are of this form. Two kinds of unit cannot compare by re-lexing clang's output, and
-are reported, not mapped: a `#` that an empty macro leaves at a line start (clang prints `#
-define X` as text, its token dump reads it as a directive), and a name spelled with a UCN, which
-clang prints in UTF-8.
+corpus lists are of this form. One kind of unit cannot compare by re-lexing clang's output, and
+is reported, not mapped: a `#` that an empty macro leaves at a line start (clang prints `#
+define X` as text, its token dump reads it as a directive).
 
 ## 6. The feature tables {#features}
 

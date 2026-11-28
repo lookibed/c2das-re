@@ -797,9 +797,14 @@ def pp_buffer_data(pp : Preprocessor; buffer : int) : uint8 const? => pp.buffer_
 
 //! The bytes of token `t`'s spelling: of a file, valid for the unit's life; of a macro body, until
 //! the next `#define` grows the pool; of the expansion's pool, until the next `pp_next_token`; of a
-//! symbol, for the interner's life.
+//! symbol, for the interner's life. An identifier a UCN spells is its name in UTF-8, as clang's
+//! `-E` prints it (`ARCHITECTURE.md#pp-tokens`).
 [arch(at="ARCHITECTURE_PP.md#pp-directives")]
 def pp_span_of(var pp : Preprocessor; t : PpOutToken) : tuple<data : uint8 const?; len : int> {
+    if (spelled_by_ucn(pp, t)) {
+        let name = pp_symbol_text(pp.lx, t.tok.sym)
+        return (data = unsafe(reinterpret<uint8 const?>(name)), len = length(name))
+    }
     if (t.spelled == PpSpelled.source) {
         return (data = unsafe(pp.buffer_data[t.buffer] + t.at), len = t.len)
     } elif (t.spelled == PpSpelled.body) {
@@ -814,9 +819,16 @@ def pp_span_of(var pp : Preprocessor; t : PpOutToken) : tuple<data : uint8 const
 //! The bytes of the token `pp_next_token` read, as `pp_span_of` gives them.
 def pp_token_span(var pp : Preprocessor) : tuple<data : uint8 const?; len : int> => pp_span_of(pp, pp.tok)
 
+// whether `t` is an identifier of a file or a macro body whose spelling holds a UCN: its name is
+// shorter than its bytes
+def private spelled_by_ucn(pp : Preprocessor; t : PpOutToken) : bool {
+    return (t.tok.kind == int(PpTok.IDENTIFIER) && t.tok.sym >= 0 && (t.spelled == PpSpelled.source || t.spelled == PpSpelled.body)
+        && pp_symbol_length(pp.lx, t.tok.sym) != t.len)
+}
+
 //! The text of token `t`'s spelling, a new string.
 def pp_spelling_of(var pp : Preprocessor; t : PpOutToken) : string {
-    return pp_symbol_text(pp.lx, t.tok.sym) if (t.spelled == PpSpelled.symbol)
+    return pp_symbol_text(pp.lx, t.tok.sym) if (t.spelled == PpSpelled.symbol || spelled_by_ucn(pp, t))
     let span = pp_span_of(pp, t)
     return build_string() $(var out) {
         for (i in range(span.len)) {

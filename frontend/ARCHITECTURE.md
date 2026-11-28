@@ -216,8 +216,10 @@ as a module folder, never copied here. Nothing allocates per token. An identifie
 its bytes in the lexer's interner, which builds a name's string only when `pp_symbol_text` asks;
 a token is fields of the lexer, rewritten by each `pp_next`. A name is one symbol for the whole life of
 the lexer: `pp_open` on the next file keeps the interner, so the same name in two files has the same
-symbol, and the file id is the caller's. A name spelled with a UCN and the same name in UTF-8 are
-two symbols: the interner compares bytes.
+symbol, and the file id is the caller's. A UCN in a name is the code point it names (C11 6.4.3):
+`pp_next` interns the name by its UTF-8 (`decode_name`), so `caf\u00e9` is `café`, spelled in UTF-8
+as clang's `-E` prints it (`pp_span_of`; `#` keeps the bytes, as clang's does). A UCN 6.4.3p2
+forbids leaves its name the bytes, so `\u0069nt` is no keyword.
 
 ### Translation phases 1 and 2 {#pp-phases}
 
@@ -246,16 +248,15 @@ placing costs no search; a file without splices pays a field copy per token.
 
 The rule list is C11 6.4's pp-token grammar with clang's choices where the standard leaves one:
 
-- an identifier takes ASCII letters, digits, `_`, `$`, UCNs and the UTF-8 code points of C11
-  Annex D (D.2's not first), clang's C11 table; every identifier is IDENTIFIER, keywords included;
+- an identifier takes ASCII letters, digits, `_`, `$`, UCNs (`\u{...}` too) and C11 Annex D's
+  UTF-8 code points (D.2's not first), clang's C11 table; each is IDENTIFIER, keywords included;
 - a pp-number (6.4.8) is a digit or a dot and a digit, then digits, letters, `_`, dots, UCNs,
   Annex D code points and an exponent sign after `e`, `E`, `p` or `P`: `1..2`, `.5e`, `12abc` and
   `1é` are one token each, `1$` is `1` then `$`;
 - a character constant takes the prefixes `L`, `u`, `U` (`u8'c'` is `u8` then `'c'` before C23)
   and one character at least, a string literal those prefixes and `u8`; a backslash escapes any
   one character, as clang lexes an unknown escape; an unterminated literal is one OTHER token to
-  the end of its line, a backslash ending the file included, and `''` is one OTHER token, as in
-  clang;
+  the end of its line, a backslash ending the file included, and `''` is one OTHER token (clang's);
 - a raw string literal, `R"delim(...)delim"` with the string prefixes, is one STRING_LITERAL, a
   newline inside it included: clang 22 takes it under gnu17. Its end repeats the delimiter, which
   no regular expression can match, so the `R"` rule's action reads the delimiter (up to 16
@@ -272,15 +273,14 @@ The rule list is C11 6.4's pp-token grammar with clang's choices where the stand
   its count of continuation bytes, which is wider than valid UTF-8: it admits a surrogate
   (`ED A0..BF`), an overlong form (`E0 80..9F`, `F0 80..8F`) and a code point past U+10FFFF
   (`F4 90..BF`). The `.` rule's action checks the second byte after such a lead and cuts the token
-  back to the lead, so each byte of the sequence is an OTHER token with a diagnostic, as clang
-  splits it;
+  back to the lead, so each byte of the sequence is an OTHER token and a diagnostic (clang's split);
 - an unterminated block comment ends the file with a diagnostic at its `/*`.
 
-Two of clang's choices stay unfollowed. The identifier rule takes any UCN whole, so a UCN naming
-a code point outside Annex D (`a\u00A0b`), or an Annex D.2 one (a combining mark) first
-(`\u0301x`), is part of an identifier here, while clang makes that UCN an OTHER token of its own.
-A line splice inside a raw string is removed here, while clang keeps the raw string's bytes as
-written: the spelling differs, the token does not.
+A UCN first that D.1 does not admit - outside Annex D, or a D.2 combining mark (`\u0301x`) - is an
+OTHER token of its own, and past the first character any UCN is in the name (`a\u00A0b`), as clang
+lexes them (`identifier_or_ucn`). One of clang's choices stays unfollowed: a line splice inside a
+raw string is removed here, while clang keeps the raw string's bytes as written: the spelling
+differs, the token does not.
 
 ### The token flags across comments {#pp-flags}
 
