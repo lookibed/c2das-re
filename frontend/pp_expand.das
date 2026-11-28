@@ -955,6 +955,25 @@ def private elided_comma(ex : PpExpander; pp : Preprocessor; m, d, i, hi : int) 
     return pp.macro_body[i + 1].kind == int(PpTok.HASHHASH) && param_of(pp, m, pp.macro_body[i + 2]) == length(pp.macros[m].params) - 1
 }
 
+//! `__VA_OPT__ ( ... )` at body index `i` of `m` appended to `out` as an operand, its contents
+//! replaced when the variadic argument expands to a token (`va_opt_content`); the body index past its
+//! `)` and the space of the token after it (`va_opt_tail_space`)
+[arch(at="ARCHITECTURE_EXPAND.md#pp-substitute")]
+def private append_va_opt(var ex : PpExpander; var pp : Preprocessor; m, d, call, op, i, hi : int; paste_before, space : bool;
+                          var out : array<PpOutToken>) : tuple<next : int; space : bool> {
+    let close = closing_paren(pp, i + 1, hi)
+    var content <- va_opt_content(ex, pp, m, d, call, i + 2, close)
+    let tail = va_opt_tail_space(pp, content, i + 2, close)
+    let paste_after = close + 1 < hi && pp.macro_body[close + 1].kind == int(PpTok.HASHHASH)
+    append_operand(ex, pp, call, op, out, content, 0, length(content), paste_before, paste_after, (space || (tail && empty(content))) && !paste_before)
+    if (paste_after && !empty(content) && out[length(out) - 1].tok.kind == PLACEMARKER) {
+        out[length(out) - 1].tok.has_space = out[length(out) - 1].tok.has_space || tail
+    }
+    let next_space = (space && only_placemarkers(content)) || tail
+    recycle(ex, content)
+    return (next = close + 1, space = next_space)
+}
+
 //! the replacement of body indices `lo .. hi` of `m` into `out` (C11 6.10.3.1-3): `#` stringifies
 //! an argument as written, an operand of `##` is its argument as written, any other parameter its
 //! argument expanded, and `__VA_OPT__ ( ... )` its content when the variadic argument expands to
@@ -971,7 +990,7 @@ def private substitute(var ex : PpExpander; var pp : Preprocessor; m, d, call, l
             continue
         }
         let op = i - 1
-        if (i > lo && !paste_before && b.has_space) {
+        if ((i > lo || ex.va_opt > 0) && !paste_before && b.has_space) {
             space = true
         }
         if (b.kind == int(PpTok.HASH) && pp.macros[m].function_like && i + 1 < hi) {
@@ -998,12 +1017,9 @@ def private substitute(var ex : PpExpander; var pp : Preprocessor; m, d, call, l
             }
         }
         if (va_opt_at(pp, m, i, hi)) {
-            let close = closing_paren(pp, i + 1, hi)
-            var content <- va_opt_content(ex, pp, m, d, call, i + 2, close)
-            i = close + 1
-            append_operand(ex, pp, call, op, out, content, 0, length(content), paste_before, i < hi && pp.macro_body[i].kind == int(PpTok.HASHHASH), space && !paste_before)
-            space = space && only_placemarkers(content)
-            recycle(ex, content)
+            let done = append_va_opt(ex, pp, m, d, call, op, i, hi, paste_before, space, out)
+            i = done.next
+            space = done.space
             continue
         }
         let p = param_of(pp, m, b)
@@ -1073,6 +1089,21 @@ def private va_opt_content(var ex : PpExpander; var pp : Preprocessor; m, d, cal
         ex.va_opt--
     }
     return <- content
+}
+
+//! the space clang gives the token after `__VA_OPT__ ( ... )`, its contents at body indices
+//! `lo .. close)` replaced by `content`: the `)`'s, or a placemarker's ending the contents; when they
+//! are dropped, any space inside the parentheses
+[arch(at="ARCHITECTURE_EXPAND.md#pp-substitute")]
+def private va_opt_tail_space(pp : Preprocessor; content : array<PpOutToken>; lo, close : int) : bool {
+    if (empty(content)) {
+        for (k in range(lo, close + 1)) {
+            return true if (pp.macro_body[k].has_space)
+        }
+        return false
+    }
+    let last = content[length(content) - 1]
+    return pp.macro_body[close].has_space || (last.tok.kind == PLACEMARKER && last.tok.has_space)
 }
 
 //! whether `toks` holds no token but placemarkers

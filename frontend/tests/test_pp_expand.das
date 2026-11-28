@@ -1104,6 +1104,14 @@ def test_va_opt_placemarkers(t : T?) {
     t |> equal(expanded("{defs}F5(,1) F6(,1) F8(,1) F14(,1) F22(,1) F5(2,1) F22(4,1) F14(,)\n").out, "a 1a a1 a f0 1 a b c 1 23 a22 1a 14 23 ac")
 }
 
+[test(description = "__VA_OPT__'s spacing follows clang's: the first token of its contents keeps its own space, the token after it takes the )'s, or a placemarker's ending the contents, and when the contents are dropped any space inside the parentheses; # shows it")]
+def test_va_opt_spacing(t : T?) {
+    let defs = ("#define S(x) #x\n#define XS(x) S(x)\n#define I(x,...) [__VA_OPT__( x )] [ __VA_OPT__(x) ]\n#define H(...) <__VA_OPT__(a b)##__VA_OPT__(c d)>\n" +
+                "#define J(x,...) [__VA_OPT__(x )##b] [a##__VA_OPT__(x )b] [__VA_OPT__( a x)] [__VA_OPT__ (x)]\n")
+    t |> equal(expanded("{defs}XS(I(q,1)) XS(I(,1)) XS(H()) XS(J(q)) XS(J(q,1)) XS(J(,1))\n").out,
+               "\"[ q ] [ q ]\" \"[ ] [ ]\" \"< >\" \"[ b] [a b] [ ] []\" \"[qb] [aq b] [ a q] [q]\" \"[ b] [a b] [ a ] []\"")
+}
+
 [test(description = "a token pasted onto a placemarker takes the placemarker's space, the parameter's, not its own, as clang spaces it: # shows it")]
 def test_paste_onto_placemarker_space(t : T?) {
     let defs = ("#define S(x) #x\n#define XS(x) S(x)\n#define C(x,y) [ x ## y ]\n#define D(x,y) [x ## y]\n#define E(a,x,y) a x ## y\n" +

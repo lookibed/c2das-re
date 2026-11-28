@@ -47,9 +47,8 @@ token, and a `(` of the source read past a directive line, counted by `pp.direct
 calls, each a token list from a pool of reused buffers, so a deep expansion keeps it flat; the
 call record (section 34) grows with the calls.
 
-The expander recurses once per argument expanded inside another (section 32), so a program running
-it on deep macro libraries declares `options stack` of 1 MB in its main module, as the tests and the
-oracle do; daslang's default 16 KB holds a few dozen nested arguments.
+Deep macro libraries need `options stack` of 1 MB in the main module, as the tests and the oracle
+declare: the expander recurses once per argument expanded inside another (section 32).
 
 ## 31. Calls and their arguments {#pp-calls}
 
@@ -87,9 +86,11 @@ an empty one, written or not, with a `##` after `__VA_ARGS__` keeps it pasted bo
 
 A token's space follows clang: a body token keeps its own, an argument's first token takes the
 parameter's, an empty argument passes its space to the next token, and the replacement's first token
-takes the macro name's `at_bol` and `has_space`. An empty replacement gives both to the next token
-read (`carry_bol`, `carry_space`), so `EMPTY x` at a line start leaves `x` starting it. Every token
-of the replacement gets the call's index and the presumed place of the outermost name (`pline`,
+takes the macro name's `at_bol` and `has_space`. In `__VA_OPT__ ( ... )` the first token keeps its
+own space and the token after it takes the `)`'s, a final placemarker's or, the contents dropped,
+any space inside (`va_opt_tail_space`). An empty replacement gives both to the next token read
+(`carry_bol`, `carry_space`), so `EMPTY x` at a line start leaves `x` starting it. Every token of
+the replacement gets the call's index and the presumed place of the outermost name (`pline`,
 `pname`), where clang's `-E` prints it.
 
 ## 33. Directive lines {#pp-expand-line}
@@ -224,12 +225,11 @@ after them - as clang recovers: `_Pragma("x" y) z` leaves `y ) z`.
 
 ## 37. Known differences from clang
 
-The expander recurses once per argument expanded inside another, which the 1 MB stack of section
-30 holds for the macro libraries the tests and the research corpus run; a deeper nesting
-overflows it where clang's own stack still holds. A directive met while looking for a call's `(`
-is done before the name is handed out, so a `#pragma` there is placed one token earlier than
-clang's `-E` prints it. `defined` produced by a macro in an `#if` line is taken without clang's
-warning "macro expansion producing 'defined' has undefined behavior".
+A nesting deeper than section 30's 1 MB stack holds overflows it where clang's own stack still
+holds. A directive met while looking for a call's `(` is done before the name is handed out, so a
+`#pragma` there is placed one token earlier than clang's `-E` prints it. `defined` produced by a
+macro in an `#if` line is taken without clang's warning "macro expansion producing 'defined' has
+undefined behavior".
 
 ## 55. Expansion places {#pp-places}
 
