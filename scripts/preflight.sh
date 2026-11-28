@@ -137,7 +137,7 @@ gate_pp_oracle_full() {
 pp_oracle_run() {
     local name="$1" budget="$2" set="$3" corpora c out rc=0 crc
     local deadline=$((SECONDS + budget))
-    corpora=$(das compare/pp/run.das -- --pp6 "$set" --print-corpora 2>/dev/null) || { fail "$name" "compare/pp/run.das cannot name the $set set"; return 1; }
+    corpora=$(DAS_LOG_LEVEL=warning das compare/pp/run.das -- --pp6 "$set" --print-corpora 2>/dev/null) || { fail "$name" "compare/pp/run.das cannot name the $set set"; return 1; }
     [ -n "$corpora" ] || { fail "$name" "compare/pp/run.das names no corpus of the $set set"; return 1; }
     if [ "$set" = --full ]; then
         out=$(das compare/pp/run.das -- --pp6 --check-lists 2>&1) || { echo "$out" | tail -60; fail "$name" "a list line names no unit of the full set, or a corpus of it is missing"; return 1; }
