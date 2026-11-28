@@ -86,8 +86,9 @@ rank. Rank follows the spelling (`long` above `int` at one width, `long long` ab
 - Pointer arithmetic: the pointer a value, the integer promoted; the result the pointer's type;
   the difference of two pointers the dialect's `ptrdiff_t` (`long`, msvc's `long long`).
 - `?:`: the condition promoted; arithmetic arms by the usual arithmetic conversions; else both
-  values, two `void` arms `void`, a null pointer constant converted to the other arm's pointer type
-  (`NullToPointer`, also over an explicit `(void *)0`). Two pointers of different types point at a
+  values, two `void` arms `void`, one `void` arm `void` with the other promoted and cast `ToVoid`
+  (GNU's extension, as clang takes it in C), a null pointer constant converted to the other arm's
+  pointer type (`NullToPointer`, also over an explicit `(void *)0`). Two pointers of different types point at a
   type qualified by both pointees' own qualifiers (`int *` and `const int *` give `const int *`): a
   pointer to `void` when one arm points at `void`, that arm converted by `NoOp` and the other by
   `BitCast`; two pointers to types compatible apart from those qualifiers their composite type
@@ -129,8 +130,8 @@ pointer to a compatible type or from or to a pointer to `void`; a pointer to `_B
 `PointerToBoolean`. Every other pair is invalid C clang rejects (section 38): an integer other than
 a null pointer constant to a pointer and a pointer to an integer other than `_Bool` (clang's
 `int-conversion`, an error by default), a pointer to an incompatible type
-(`incompatible-pointer-types`; a pointer to an integer type of one rank but the other sign is no
-such type: clang warns, `pointer-sign`, and `BitCast`s it), a floating value to a pointer, a value
+(`incompatible-pointer-types`; a pointer to an integer type of one rank but the other sign, an
+enum counting as its integer type, is no such type: clang warns, `pointer-sign`, and `BitCast`s it), a floating value to a pointer, a value
 of no scalar type to a scalar. Compatibility is the pool's (`c_composite`): the pointees' own
 qualifiers aside (an array's element's too), qualifiers match at every level, a function type's
 result and parameters included (`int (*)(const int *)` and `int (*)(int *)` are incompatible, an
@@ -138,11 +139,8 @@ error in clang, though C11 6.7.6.3p15 drops a parameter's own qualifiers); a fun
 parameter is compatible with any function of its result, `()` and `(void)` being one type there. A literal is converted, never retyped (`char c = 1`
 is an `IntegralCast` over `1`). The slots:
 
-- a scalar initializer, braced or not, and a list's items, each to its element type at its position
-  (an index designator sets it; the items in position order, a later one for a position replacing
-  an earlier one, as clang's semantic form holds them); a character array's string literal, braced
-  or not, is typed as the array itself (`char s[10] = "ab"` gives the literal `char[10]`), as clang
-  does; an array of arrays with elided braces is refused;
+- a scalar initializer, braced or not, and a list's items, each to the type of the position it
+  fills (`ARCHITECTURE_INITS.md`);
 - an assignment's right operand to the left one's type; a compound assignment's right operand
   promoted and converted to the computation type, the usual arithmetic conversions of the promoted
   left type and it (no node on the left operand), a shift's and a pointer's promoted alone;

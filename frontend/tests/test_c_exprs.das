@@ -289,10 +289,11 @@ def private places_of(text : string; source : bool = false) : string {
     return join(out, " ")
 }
 
-[test(description = "places from the builder's own tokens: the file and line a line marker gives, the column the token stands at in the text; a declaration at its name, a statement at its first token, a GNU statement block used as a statement at its expression statement's")]
+[test(description = "places from the builder's own tokens: the file and line a line marker gives, the column the token stands at in the text; a declaration at its name, a statement at its first token, a GNU statement block used as a statement at its expression statement's, a hoisted static's and a block extern's null at its name")]
 def test_places(t : T?) {
     t |> equal(places_of("# 7 \"s.c\"\nint  g;\nint f(int x) \{\n  x = 1;\n   (\{ x; \});\n\}\n"),
                "g@s.c:7:6 f@s.c:8:5 expr@9:3 compound@10:4")
+    t |> equal(places_of("int v;\nvoid f(void) \{\n  static int s;\n   extern int v;\n\}\n"), "v@t.c:1:5 f_s@t.c:3:14 f@t.c:2:6 null@3:14 null@4:15")
 }
 
 [test(description = "places from C source read with macro expansion: a node an expansion made at the outermost macro name, line and column, as clang's expansion location puts it, and every place in the file as read, `#line` aside, as Dumper A gives it")]
@@ -342,10 +343,8 @@ def test_refusals(t : T?) {
     t |> equal(ir_of("void g(void) \{ sizeof(void); \}"), "error: t.c:1:16: sizeof of a type without a size is not typed yet")
     t |> equal(ir_of("void g(int x) \{ switch (x) \{ case x: ; \} \}"), "error: t.c:1:30: this case label is not typed yet")
     t |> equal(ir_of("int a[2] = \{[0 + x] = 1\};"), "error: t.c:1:18: the identifier 'x', which names no variable or function the builder knows, is not typed yet")
-    t |> equal(ir_of("int a[2][2] = \{1, 2\};"), "error: t.c:1:16: an initializer of an array of arrays with elided braces is not typed yet")
     t |> equal(ir_of("int n = \{1, 2\};"), "error: t.c:1:9: a braced scalar initializer of other than one value is not typed yet")
     t |> equal(ir_of("void g(void) \{ __func__; \}"), "error: t.c:1:16: this expression is not typed yet")
-    t |> equal(ir_of("void g(void) \{ asm(\"nop\"); \}"), "error: t.c:1:16: this statement is not typed yet")
 }
 
 [test(description = "names as Dumper A gives them: a file static's <stem>__<name>, a digit stem led by _, a later declaration without static keeping it; a hoisted static's <fn>_<name>, numbered past a file-scope name, a local and an earlier hoisted static; a parameter and a local renamed past a block-scope extern or prototype of their name; every reference bound to its declaration's name")]
@@ -379,6 +378,21 @@ def test_wide_escapes(t : T?) {
 def test_conditional_composite(t : T?) {
     t |> equal(ir_of("void g(int c, int (*p)[3], int (*q)[]) \{ c ? p : q; c ? q : p; \}"), "expr cond<int[3]*>(LValueToRValue<int>(c), LValueToRValue<int[3]*>(p), BitCast<int[3]*>(LValueToRValue<int[-1]*>(q))) ; expr cond<int[3]*>(LValueToRValue<int>(c), BitCast<int[3]*>(LValueToRValue<int[-1]*>(q)), LValueToRValue<int[3]*>(p))")
     t |> equal(ir_of("void h(int c, int (*f)(), int (*k)(double)) \{ c ? f : k; \}"), "error: t.c:1:47: a conditional of function pointers one of which takes no parameter is not typed yet (whether it has a prototype is not in its type)")
+}
+
+[test(description = "?: of one void arm is void: the other arm promoted, then cast ToVoid, either side")]
+def test_conditional_one_void(t : T?) {
+    t |> equal(ir_of("void v(void); void g(int c, char ch, int *p) \{ c ? v() : ch; c ? p : v(); c ? (void)0 : 1.5f; \}"),
+               "expr cond<void>(LValueToRValue<int>(c), call<void>(FunctionToPointerDecay<func*>(v); ), ToVoid<void>(IntegralCast<int>(LValueToRValue<char>(ch)))) ; expr cond<void>(LValueToRValue<int>(c), ToVoid<void>(LValueToRValue<int*>(p)), call<void>(FunctionToPointerDecay<func*>(v); )) ; expr cond<void>(LValueToRValue<int>(c), ToVoid!<void>(0<int>), ToVoid<void>(0x1.8p+0<float>))")
+}
+
+[test(description = "an asm compiler barrier - an empty template, no output and no input, clobbers aside - is the empty statement, as Dumper A writes it; any other asm is refused")]
+def test_asm_barrier(t : T?) {
+    t |> equal(ir_of("void g(void) \{ asm volatile (\"\" : : : \"memory\"); __asm__(\"\" \"\"); \}"), "null - - ; null - -")
+    t |> equal(ir_of("void g(void) \{ asm(\"nop\"); \}"), "error: t.c:1:16: an asm statement with template text or operands is not typed yet")
+    t |> equal(ir_of("void g(void) \{ asm(\"\" \"nop\"); \}"), "error: t.c:1:16: an asm statement with template text or operands is not typed yet")
+    t |> equal(ir_of("void g(int x) \{ asm(\"\" : \"=r\"(x)); \}"), "error: t.c:1:17: an asm statement with template text or operands is not typed yet")
+    t |> equal(ir_of("void g(int x) \{ asm(\"\" : : \"r\"(x)); \}"), "error: t.c:1:17: an asm statement with template text or operands is not typed yet")
 }
 
 [test(description = "invalid C clang rejects is refused at its place, never built: an assignment or initializer of incompatible types, operands of the wrong kind, a call's argument count against its prototype, a false _Static_assert")]
@@ -571,7 +585,7 @@ def test_operator_forms(t : T?) {
 def test_marks_and_order(t : T?) {
     t |> equal(ir_of("void g(volatile int *vp) \{ *vp; \}", full = true), "expr LValueToRValue<int>(deref<int>(LValueToRValue<int*>(vp))^) ; TABLE void int:32:true:int ptr:1 func:0:2:false")
     t |> equal(ir_of("volatile int a[2]; void g(void) \{ a[0]; \}", full = true),
-               "G a:int[2]=- ; expr LValueToRValue<int>(index<int>(ArrayToPointerDecay<int*>(a), 0<int>)^) ; TABLE int:32:true:int array:0:2 void func:2::false ptr:0")
+               "G a:int[2]=- ; expr LValueToRValue<int>(index<int>(ArrayToPointerDecay<int*>(a~), 0<int>)^) ; TABLE int:32:true:int array:0:2 void func:2::false ptr:0")
     t |> equal(ir_of("void g(int x) \{ (x); \}", full = true), "expr LValueToRValue<int>(x()) ; TABLE void int:32:true:int func:0:1:false")
     t |> equal(ir_of("int g(void) \{ return (short)1 ? (char)2 : 3; \}", full = true),
                "return cond<int>(IntegralCast<int>(IntegralCast!<short>(1<int>)), IntegralCast<int>(IntegralCast!<char>(2<int>)), 3<int>) ; TABLE int:32:true:int func:0::false int:16:true:short int:8:false:char")

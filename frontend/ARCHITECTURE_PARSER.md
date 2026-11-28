@@ -61,10 +61,10 @@ string literals are joined by the parser. A `::`, which the pp-lexer reads as on
 
 Directives are the preprocessor's: a line marker, `#line`, `#pragma` and every other directive
 are done there, and a `#` or `##` the preprocessor hands out is a stray token. A pragma the
-preprocessor records (`pp.pragmas`, `pp.packs`) is refused at its place, `the pragma '#pragma
-<text>' is not parsed`, unless the C-IR may pass it by (`PASSED_PRAGMAS`): a `GCC diagnostic`,
-`clang diagnostic` or `message` pragma and `#ident` change no C-IR. `pack` is refused until the
-record layout reads `pp.packs`; `GCC error`, `GCC warning` and `GCC poison` are the preprocessor's.
+preprocessor records in `pp.pragmas` is refused at its place, `the pragma '#pragma <text>' is not
+parsed`, unless the C-IR may pass it by (`PASSED_PRAGMAS`): a `GCC diagnostic`, `clang diagnostic`
+or `message` pragma and `#ident` change no C-IR. A `pack` is in `pp.packs`, read by the record
+layout; `GCC error`, `GCC warning` and `GCC poison` are the preprocessor's.
 
 The first error ends the read, `file:line:col: what` in `unit.err`: a token's, a pragma's, the
 preprocessor's (`pp.diags`, a warning being none, where the read stood when it raised it) or the
@@ -156,7 +156,7 @@ there. An argument list takes no trailing comma: `f(a,)` is `expected an express
 `sizeof`, `_Alignof` and `__alignof__` take a parenthesised type name, a compound literal or a
 unary expression; the alignment nodes keep which keyword was spelled. A compound literal's
 initializer list holds positional items, `.member` and `[index]` designators, GNU `[first ...
-last]` ranges and nested lists.
+last]` ranges, the old GNU `member:`, read as the field designator `.member =`, and nested lists.
 
 The GNU forms are nodes of their own: `a ?: b` is a conditional with no middle operand,
 `__extension__` wraps its operand, `__builtin_va_arg(e, T)`, `__builtin_offsetof(T, designators)`
@@ -172,7 +172,7 @@ reads `expected <what>, got '<token>'` (`got end of input` at the end). A constr
 not take reads `<construct> is not parsed`: a label address `&&label`, a computed goto `goto *`,
 `asm goto`, a nested function definition,
 `_Generic`, `__int128`, `_Atomic(T)`, `_Imaginary`, `__auto_type`,
-`__real__`, `__imag__`, `__label__`, and the old GNU designator `member:`. Every loop either
+`__real__`, `__imag__` and `__label__`. Every loop either
 consumes a token or stops.
 
 Recursion is bounded so that deep input ends in a located refusal, never in a stack overflow,

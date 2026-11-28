@@ -67,9 +67,9 @@ storage classes and function specifiers give no type. A typedef name gives the p
 bound to, and `typeof` of a type name that type name's type. Under the msvc dialect `size_t`,
 which clang declares there before the unit, is `unsigned long long`.
 
-Records, unions and enums are the Aggregates phase: the builder refuses them where they stand,
-and its keys (by structure, a typedef by name) take them as further kinds. It refuses, with the
-place of the construct, `file:line:col: <construct> is not typed yet`: a struct, union or enum type,
+A struct, union or enum specifier gives the type `c_records.das` builds for its tag
+(`ARCHITECTURE_RECORDS.md`), keyed by its identity. The builder refuses, with the place of the
+construct, `file:line:col: <construct> is not typed yet`:
 `_Complex`, `_Atomic`, `typeof` of an expression, `_Alignas`, an attribute naming `mode`,
 `vector_size` or `ext_vector_type` in either spelling (in the specifiers, on a pointer, around a
 parenthesised declarator, after a declarator, a parameter, an old-style parameter's declaration
@@ -99,10 +99,10 @@ alike. Any other size - a variable one, which the spec leaves out of scope - is 
 An unsized array that has an initializer takes its count from it: a run of string literals gives
 its bytes - each escape one byte, a universal character name its UTF-8 bytes, the NUL included -
 and so does one braced alone for a character array; an initializer list gives one past the last
-position its items fill, each item the position after the one before, an index designator `[k]`
-(an integer constant expression) moving it to `k`; for an array of arrays each item is braced or a
-string literal. A position past 2^31 - 1 is refused. An array of unknown size that a typedef names
-(`typedef char A[]; A a = "hello";`) is sized by the initializer the same way.
+position it fills at its top (`ARCHITECTURE_INITS.md` section 68), a position past 2^31 - 2
+refused. An array of unknown size that a typedef names (`typedef char A[]; A a = "hello";`) is
+sized by the initializer the same way. A prefixed (wide or UTF) string literal and any other
+initializer of an unsized array are refused.
 
 A file-scope declaration with no initializer and no `extern` is a tentative definition (C11
 6.9.2): clang completes the last such definition of an array of unknown size to one element at the
@@ -110,9 +110,7 @@ unit's end, and Dumper A reads that type at the declaration. So the builder give
 `T[1]` when no later declaration of the name defines it, and keeps the size unknown when a later
 one does (with a size, an initializer, or tentatively); a later `extern` declaration with no size
 changes nothing, and one with a size is refused (the completion it makes waits for the Aggregates
-phase). A prefixed (wide or UTF) string literal, any other designator (a range, a nested one, a
-non-constant index), an elided brace in an array of arrays and any other initializer of an unsized
-array are refused.
+phase).
 
 
 ## 28. The own libc headers {#c-types-library}
