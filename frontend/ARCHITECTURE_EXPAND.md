@@ -82,8 +82,8 @@ function-like macro that is not variadic (clang's warning at the `#define`) `__V
 empty and `# __VA_OPT__ ( ... )` is `""`; in an object-like macro it is no operator and stays as
 written. The GNU `, ## __VA_ARGS__` removes the comma when the call wrote no variadic argument
 (`G(1)`, and `F()` of a macro whose only parameter is variadic), with a `##` pasting the comma onto
-the token before it (`elided_comma`); a written one, empty or not, keeps the comma and is not pasted
-onto it (gnu17).
+the token before it (`elided_comma`); a written one keeps the comma and is not pasted onto it, and
+an empty one, written or not, with a `##` after `__VA_ARGS__` keeps it pasted both ways (gnu17).
 
 A token's space follows clang: a body token keeps its own, an argument's first token takes the
 parameter's, an empty argument passes its space to the next token, and the replacement's first token

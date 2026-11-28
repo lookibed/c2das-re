@@ -1131,3 +1131,14 @@ def test_pasted_gnu_comma(t : T?) {
     t |> equal(r.out, "[ 1 ] [ 1 , 2 ] [ 1 , ] [ ]")
     t |> equal(r.diags, "E 2:9 pasting formed '1,', an invalid preprocessing token | E 2:18 pasting formed '1,', an invalid preprocessing token")
 }
+
+[test(description = "a GNU comma stays when a ## follows __VA_ARGS__ and the variadic argument is empty, written or not: the comma is pasted both ways, with clang's errors, as clang reads it; a written argument is still not pasted onto the comma")]
+def test_gnu_comma_pasted_after(t : T?) {
+    let r = expanded(("#define B(x,...) [x ## , ## __VA_ARGS__ ## z]\nB(1) B(1,2) B(1,)\n#define C(...) [a , ## __VA_ARGS__ ## z]\nC() C(q)\n" +
+                      "#define D(x,...) [x , ## __VA_ARGS__ ## z]\nD(1)\n"))
+    t |> equal(r.out, "[ 1 , z ] [ 1 , 2z ] [ 1 , z ] | [ a , z ] [ a , qz ] | [ 1 , z ]")
+    t |> equal(r.diags, ("E 2:1 pasting formed '1,', an invalid preprocessing token | E 2:1 pasting formed ',z', an invalid preprocessing token | " +
+                         "E 2:6 pasting formed '1,', an invalid preprocessing token | E 2:13 pasting formed '1,', an invalid preprocessing token | " +
+                         "E 2:13 pasting formed ',z', an invalid preprocessing token | E 4:1 pasting formed ',z', an invalid preprocessing token | " +
+                         "E 6:1 pasting formed ',z', an invalid preprocessing token"))
+}

@@ -945,12 +945,13 @@ def private append_token(var ex : PpExpander; var pp : Preprocessor; call, op : 
     out |> push(t)
 }
 
-//! whether body index `i` of `m` is a comma that `## __VA_ARGS__` follows when the call of slot `d`
-//! wrote no variadic argument: the GNU comma goes, and with it a `##` before it, as clang drops both
-//! (`x ## , ## __VA_ARGS__` of `A(1)` is `1`)
+//! whether body index `i` of `m` is a comma that `## __VA_ARGS__` with no `##` after it follows when
+//! the call of slot `d` wrote no variadic argument: the GNU comma goes, and with it a `##` before it,
+//! as clang drops both (`x ## , ## __VA_ARGS__` of `A(1)` is `1`)
 [arch(at="ARCHITECTURE_EXPAND.md#pp-substitute")]
 def private elided_comma(ex : PpExpander; pp : Preprocessor; m, d, i, hi : int) : bool {
-    return false if (!pp.macros[m].variadic || !ex.inv[d].elided || i + 2 >= hi || pp.macro_body[i].kind != int(PpTok.COMMA))
+    let after_paste = i + 3 < hi && pp.macro_body[i + 3].kind == int(PpTok.HASHHASH)
+    return false if (!pp.macros[m].variadic || !ex.inv[d].elided || i + 2 >= hi || pp.macro_body[i].kind != int(PpTok.COMMA) || after_paste)
     return pp.macro_body[i + 1].kind == int(PpTok.HASHHASH) && param_of(pp, m, pp.macro_body[i + 2]) == length(pp.macros[m].params) - 1
 }
 
@@ -1019,7 +1020,7 @@ def private substitute(var ex : PpExpander; var pp : Preprocessor; m, d, call, l
         let lo_raw = ex.inv[d].raw_at[p]
         let hi_raw = ex.inv[d].raw_at[p + 1]
         let gnu_comma = (paste_before && pp.macros[m].variadic && p == length(pp.macros[m].params) - 1 && !empty(out)
-            && out[length(out) - 1].tok.kind == int(PpTok.COMMA))
+            && out[length(out) - 1].tok.kind == int(PpTok.COMMA) && !(hi_raw == lo_raw && paste_after))
         let copied = length(out)
         if (gnu_comma && ex.inv[d].elided) {
             out |> pop()
