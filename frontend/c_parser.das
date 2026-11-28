@@ -1077,7 +1077,6 @@ def private reduce(var p : CParser) {
     p.operators |> pop()
     p.operands |> pop()
     let n = node(p, CNode.BINARY, start_of(p, lhs), op, lhs, rhs)
-    p.ast.nodes[n].last = end_of(p, rhs)
     p.operands[top - 1] = n
 }
 

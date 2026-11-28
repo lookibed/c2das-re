@@ -153,6 +153,8 @@ def test_leaf_nodes(t : T?) {
 def test_left_out(t : T?) {
     t |> equal(marks_of("#include <l.h>\nint f(int a) \{ return LSQ(a) + LN; \}", [("lib/l.h", "#define LSQ(x) ((x) * (x))\n#define LN 7\n")]), "")
     t |> equal(marks_of("#define SQ(x) ((x) * (x))\nunsigned long f(int a) \{ int v[SQ(2)]; return sizeof(SQ(a)) + sizeof(v); \}"), "")
+    // a statement expression read for its effect is its block: the expansion has no node, its copy no site
+    t |> equal(marks_of("#define M(x) (\{ g(x); \})\nvoid g(int);\nvoid f(int a) \{ M(a); \}"), "")
     var p : CParser
     c_parser_open_text(p, "int f(int a) \{ return a; \}", "t.c")
     let u = c_unit(p)
