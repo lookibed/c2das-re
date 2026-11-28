@@ -194,11 +194,32 @@ def private diag(var pp : Preprocessor; severity : PpSeverity; t : PpOutToken; w
     pp.diags |> push(d)
 }
 
-//! a diagnostic where the reader stands (`pp_reader_place`), where clang places what the end of the
+//! where the reader stands (`pp_reader_place`); at the end of a file whose last byte is a newline,
+//! that newline (a `\r\n` its `\r`), where clang places its end of file
+def private end_place(pp : Preprocessor) : PpPlace {
+    var at = pp_reader_place(pp.lx)
+    return at if (pp.lx.tok.kind != int(PpTok.EOF) || !empty(pp.lx.splices))
+    let data = pp_buffer_data(pp.lx)
+    var end = at.offset
+    if (end > 0 && int(unsafe(data[end - 1])) == '\n') {
+        end--
+        if (end > 0 && int(unsafe(data[end - 1])) == '\r') {
+            end--
+        }
+        var start = end
+        while (start > 0 && int(unsafe(data[start - 1])) != '\n') {
+            start--
+        }
+        at = PpPlace(file = at.file, offset = end, line = at.line - 1, col = end - start + 1)
+    }
+    return at
+}
+
+//! a diagnostic where the reader stands (`end_place`), where clang places what the end of the
 //! input - a barrier's or the unit's - cut off
 [arch(at="ARCHITECTURE_PP.md#pp-diags")]
 def private diag_at_reader(var pp : Preprocessor; severity : PpSeverity; what : string) {
-    let at = pp_reader_place(pp.lx)
+    let at = end_place(pp)
     pp.diags |> push(PpDiagnostic(severity = severity, file = at.file, offset = at.offset, line = at.line, col = at.col,
                                   pname = pp.state.pname, pline = uint(at.line) + pp.state.line_delta, what = what, raised = at))
 }
@@ -1343,8 +1364,8 @@ def private open_destringized(var ex : PpExpander; var pp : Preprocessor; str : 
 //! but for the queries clang reads unexpanded, `__has_c_attribute`'s answer but 0 with clang's `L`.
 //! The token after the name is read unexpanded, as clang reads it: one in place of the `(` is
 //! clang's error and consumed, the answer 0. A query the input - an argument's, the unit's - ends
-//! in before its `(`, or before its `)`, is clang's error where the reader stands, and nothing is
-//! handed out (false)
+//! in before its `(`, or before its `)`, is clang's error where the reader stands - the second after
+//! the operand's own errors, as clang evaluates what it read - and nothing is handed out (false)
 [arch(at="ARCHITECTURE_EXPAND.md#pp-builtins")]
 def private text_query(var ex : PpExpander; var pp : Preprocessor; var t : PpOutToken) : bool {
     let name = t
@@ -1371,11 +1392,6 @@ def private text_query(var ex : PpExpander; var pp : Preprocessor; var t : PpOut
             depth += next.tok.kind == int(PpTok.LPAREN) ? 1 : next.tok.kind == int(PpTok.RPAREN) ? -1 : 0
             read = raw ? read_raw(ex, pp, next) != -2 : next_expanded(ex, pp, next)
         }
-        if (!read) {
-            diag_at_reader(pp, PpSeverity.error, "unterminated function-like macro invocation")
-            recycle(ex, toks)
-            return false
-        }
     } else {
         diag(pp, PpSeverity.error, next, "missing '(' after '{pp_name(pp, sym)}'")
     }
@@ -1387,9 +1403,22 @@ def private text_query(var ex : PpExpander; var pp : Preprocessor; var t : PpOut
         put_spelling(ex, pp, k, pp.eval.text)
         pp.eval.toks |> push(PpEvalToken(kind = k.tok.kind, sym = k.tok.sym, at = at, len = length(pp.eval.text) - at))
     }
-    let value = length(toks) > 1 ? pp_eval_query(pp.eval) : 0l
-    for (d in pp.eval.diags) {
-        diag(pp, d.error ? PpSeverity.error : PpSeverity.warning, toks[max(d.token, 0)], d.what)
+    var value = 0l
+    if (length(toks) > 1) {
+        value = pp_eval_query(pp.eval)
+        for (d in pp.eval.diags) {
+            continue if (!read && d.what == "unterminated function-like macro invocation")
+            if (d.token < 0 && !read) {
+                diag_at_reader(pp, d.error ? PpSeverity.error : PpSeverity.warning, d.what)
+            } else {
+                diag(pp, d.error ? PpSeverity.error : PpSeverity.warning, toks[max(d.token, 0)], d.what)
+            }
+        }
+    }
+    if (!read) {
+        diag_at_reader(pp, PpSeverity.error, "unterminated function-like macro invocation")
+        recycle(ex, toks)
+        return false
     }
     recycle(ex, toks)
     let at = length(ex.text)
