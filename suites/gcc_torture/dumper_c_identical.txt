@@ -117,6 +117,7 @@ linux 20011217-1
 linux 20011219-1
 linux 20011223-1
 linux 20020103-1
+linux 20020108-1
 linux 20020118-1
 linux 20020127-1
 linux 20020129-1
@@ -272,6 +273,7 @@ linux 20050218-1
 linux 20050224-1
 linux 20050410-1
 linux 20050502-1
+linux 20050502-2
 linux 20050713-1
 linux 20050826-1
 linux 20050826-2
@@ -603,6 +605,7 @@ linux bitops-1
 linux bswap-1
 linux bswap-2
 linux bswap-3
+linux builtin-bitops-1
 linux builtin-constant
 linux builtin-prefetch-1
 linux builtin-prefetch-3
@@ -634,6 +637,7 @@ linux enum-2
 linux enum-3
 linux extzvsi
 linux ffs-1
+linux ffs-2
 linux float-floor
 linux floatunsisf-1
 linux fprintf-1
@@ -669,6 +673,7 @@ linux lto-tbaa-1
 linux mayalias-1
 linux mayalias-2
 linux mayalias-3
+linux memchr-1
 linux memcpy-1
 linux memset-4
 linux minmaxcmp-1
@@ -915,6 +920,8 @@ linux pr50865
 linux pr51023
 linux pr51323
 linux pr51466
+linux pr51581-1
+linux pr51581-2
 linux pr51877
 linux pr52129
 linux pr52209
@@ -1355,6 +1362,7 @@ msvc 20011217-1
 msvc 20011219-1
 msvc 20011223-1
 msvc 20020103-1
+msvc 20020108-1
 msvc 20020118-1
 msvc 20020127-1
 msvc 20020129-1
@@ -1510,6 +1518,7 @@ msvc 20050218-1
 msvc 20050224-1
 msvc 20050410-1
 msvc 20050502-1
+msvc 20050502-2
 msvc 20050713-1
 msvc 20050826-1
 msvc 20050826-2
@@ -1841,6 +1850,7 @@ msvc bitops-1
 msvc bswap-1
 msvc bswap-2
 msvc bswap-3
+msvc builtin-bitops-1
 msvc builtin-constant
 msvc builtin-prefetch-1
 msvc builtin-prefetch-3
@@ -1872,6 +1882,7 @@ msvc enum-2
 msvc enum-3
 msvc extzvsi
 msvc ffs-1
+msvc ffs-2
 msvc float-floor
 msvc floatunsisf-1
 msvc fprintf-1
@@ -1907,6 +1918,7 @@ msvc lto-tbaa-1
 msvc mayalias-1
 msvc mayalias-2
 msvc mayalias-3
+msvc memchr-1
 msvc memcpy-1
 msvc memset-4
 msvc minmaxcmp-1
@@ -2153,6 +2165,8 @@ msvc pr50865
 msvc pr51023
 msvc pr51323
 msvc pr51466
+msvc pr51581-1
+msvc pr51581-2
 msvc pr51877
 msvc pr52129
 msvc pr52209
