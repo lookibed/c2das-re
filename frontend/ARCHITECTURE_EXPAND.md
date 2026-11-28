@@ -72,18 +72,19 @@ nesting depth, reused.
 
 ## 32. Substitution {#pp-substitute}
 
-The replacement is built from the body in one pass (C11 6.10.3.1): a parameter that is an
-operand of neither `#` nor `##` is replaced by its argument fully expanded, alone, as a barrier
-context, with the called macro still enabled (it is disabled only when its replacement is
-pushed); an argument is expanded once, when first needed. An operand of `##` is the argument as
-written, and `#` stringifies it as written (section 35). `__VA_OPT__ ( ... )` in a variadic
-macro is its content, replaced the same way, when the variadic argument expands to at least one
-token, as clang 22 decides under gnu17 (`F(EMPTY)` gives none), and it can be an operand of `#`
-and `##`. In a function-like macro that is not variadic (clang's warning at the `#define`)
-`__VA_OPT__ ( ... )` is empty and `# __VA_OPT__ ( ... )` is `""`; in an object-like macro it is
-no operator and stays as written. The GNU `, ## __VA_ARGS__` removes the comma when the call wrote no variadic argument
-(`G(1)`, and `F()` of a macro whose only parameter is variadic); a written one, empty or not,
-keeps the comma and is not pasted onto it - clang's reading under gnu17.
+The replacement is built from the body in one pass (C11 6.10.3.1): a parameter that is an operand of
+neither `#` nor `##` is replaced by its argument fully expanded, alone, as a barrier context, with
+the called macro still enabled (it is disabled only when its replacement is pushed); an argument is
+expanded once, when first needed. An operand of `##` is the argument as written, and `#` stringifies
+it as written (section 35). `__VA_OPT__ ( ... )` in a variadic macro is its content, replaced the
+same way, when the variadic argument expands to at least one token, as clang 22 decides under gnu17
+(`F(EMPTY)` gives none), an empty argument in it a placemarker that the content keeps (C23 6.10.5.1:
+`a ## __VA_OPT__(x 1)` of an empty `x` gives `a 1`), and it can be an operand of `#` and `##`. In a
+function-like macro that is not variadic (clang's warning at the `#define`) `__VA_OPT__ ( ... )` is
+empty and `# __VA_OPT__ ( ... )` is `""`; in an object-like macro it is no operator and stays as
+written. The GNU `, ## __VA_ARGS__` removes the comma when the call wrote no variadic argument
+(`G(1)`, and `F()` of a macro whose only parameter is variadic); a written one, empty or not, keeps
+the comma and is not pasted onto it - clang's reading under gnu17.
 
 A token's space follows clang: a body token keeps its own, an argument's first token takes the
 parameter's, an empty argument passes its space to the next token, and the replacement's first
@@ -166,42 +167,40 @@ spelled in the `text` pool at the place of the `#`.
 
 ### Pasting {#pp-paste}
 
-`##` joins the spelling of the token before it and of the first token of its operand (6.10.3.3);
-the result is one token, kept in the place of the left one with its space. A run of letters,
-digits and `_` is a name, or a pp-number when it starts with a digit, and needs no lexer; any
-other text is lexed by the pp lexer from its own reused buffer, and must be exactly one token that
-is not OTHER. Otherwise
-the paste is clang's error "pasting formed 'X', an invalid preprocessing token", and both tokens
-stay. An empty operand is a placemarker: pasted with a token it is that token, two make one, and
-the placemarkers left are dropped when the replacement is done. A pasted name is a new name: it
-expands on rescan unless its macro is disabled then, and a poisoned one is clang's error
-(`ARCHITECTURE_PP.md` section 54). A name pasted for the first time is interned
-from the pool's bytes, read in place; a paste allocates no string.
+`##` joins the spelling of the token before it and of the first token of its operand (6.10.3.3); the
+result is one token, kept in the place of the left one with its space. A run of letters, digits and
+`_` is a name, or a pp-number when it starts with a digit, and needs no lexer; any other text is
+lexed by the pp lexer from its own reused buffer, and must be exactly one token that is not OTHER.
+Otherwise the paste is clang's error "pasting formed 'X', an invalid preprocessing token", and both
+tokens stay. An empty operand is a placemarker: pasted with a token it is that token, with the
+placemarker's space, two make one, and the placemarkers left are dropped when the replacement is
+done. A pasted name is a new name: it expands on rescan unless its macro is disabled then, and a
+poisoned one is clang's error (`ARCHITECTURE_PP.md` section 54). A name pasted for the first time is
+interned from the pool's bytes, read in place; a paste allocates no string.
 
 ## 36. The builtin names {#pp-builtins}
 
 A name with no macro definition that the preprocessor answers itself becomes one token, not
-rescanned: `__LINE__` the presumed line of the end of its outermost call (the `)`, clang's rule
-for a call over several lines) or, read from the source, its own; `__FILE__` the presumed file
-name of the outermost call's name, `\` and `"` escaped; `__FILE_NAME__` its last component;
-`__BASE_FILE__` the main file; `__INCLUDE_LEVEL__` the files open below the current one;
-`__COUNTER__` 0, 1, ... in the order read. Each value is spelled into the `text` pool directly, no
-string made. `__DATE__`, `__TIME__` and `__TIMESTAMP__` show the
-time `pp_expand_start` is given, in UTC (`"Sep  9 2001"`, `"01:46:40"`, `"Sun Sep  9 01:46:40
-2001"`), the current time by default: clang shows `SOURCE_DATE_EPOCH` the same way, which makes a
-unit's output reproducible and the oracle's comparison exact; `__TIMESTAMP__` shows that time,
-not the file's, since the file provider has no file times. clang's other builtin names, the
-`__has_*` family but `__has_cpp_attribute`, which clang under C does not have, `__is_identifier`,
-`__is_target_*` and `__building_module`, are the `#if` evaluator's (`ARCHITECTURE_EVAL.md` section
-50): PP.3 hands them out as names in a directive line, and `PpExpansion.is_builtin` tells `defined`
-they are there. In the text a feature query is replaced by its answer (`text_query`,
-`pp_eval_query`), as clang does - the operand read with expansion but for the queries clang reads
-unexpanded, `__has_c_attribute`'s answer with clang's `L` - and an include query is clang's error
-"must be used within a preprocessing directive", handed out as it is. A `#define` of a builtin name no macro defines is
-clang's warning "redefining builtin macro" and the definition takes over; an `#undef` of one is
-"undefining builtin macro" and removes the builtin for the rest of the unit, so `__LINE__` after
-`#undef __LINE__` is a name, as it is after a `#define` and `#undef` of it (the directive layer
-calls `PpExpansion.macro_changed`).
+rescanned: `__LINE__` the presumed line of the end of its outermost call (the `)`, clang's rule for
+a call over several lines) or, read from the source, its own; `__FILE__` the presumed file name of
+the outermost call's name, `\` and `"` escaped; `__FILE_NAME__` its last component; `__BASE_FILE__`
+the main file; `__INCLUDE_LEVEL__` the files open below the current one; `__COUNTER__` 0, 1, ... in
+the order read. Each value is spelled into the `text` pool directly, no string made. `__DATE__`,
+`__TIME__` and `__TIMESTAMP__` show the time `pp_expand_start` is given, in UTC (`"Sep  9 2001"`,
+`"01:46:40"`, `"Sun Sep  9 01:46:40 2001"`), the current time by default: clang shows
+`SOURCE_DATE_EPOCH` the same way, which makes a unit's output reproducible and the oracle's
+comparison exact; `__TIMESTAMP__` shows that time, not the file's, since the file provider has no
+file times. clang's other builtin names, the `__has_*` family but `__has_cpp_attribute`, which clang
+under C does not have, `__is_identifier`, `__is_target_*` and `__building_module`, are the `#if`
+evaluator's (`ARCHITECTURE_EVAL.md` section 50): PP.3 hands them out as names in a directive line,
+and `PpExpansion.is_builtin` tells `defined` they are there. In the text a feature query is replaced
+by its answer (`text_query`, `pp_eval_query`), as clang does - the operand read with expansion but
+for the queries clang reads unexpanded, `__has_c_attribute`'s answer with clang's `L` - and an
+include query is clang's error "must be used within a preprocessing directive", handed out as it is.
+A `#define` of a builtin name no macro defines is clang's warning "redefining builtin macro" and the
+definition takes over; an `#undef` of one is "undefining builtin macro" and removes the builtin for
+the rest of the unit, so `__LINE__` after `#undef __LINE__` is a name, as it is after a `#define`
+and `#undef` of it (the directive layer calls `PpExpansion.macro_changed`).
 
 `_Pragma ( string-literal )` reads its `(`, its operand and its `)` with expansion, as clang's
 `Handle_Pragma` lexes them (6.10.9): `_Pragma(S)` of `#define S "pack(1)"` and
@@ -245,13 +244,12 @@ place of the same name is already on the token (`pline`, `pname`, section 32).
 
 A diagnostic stands where clang's `getFileLoc` puts it: a token of the source, and an argument's
 token written there, at its own place; a token a macro's body wrote at that macro's use - the name
-of the call at the top of the body's `parent` links (`use_place`), in the source or in an argument
-written there, so `F(G(a))` with a bad paste in `G` stands at `G`, not `F`. A body's token copied
-into an argument is the body's of a call made while that argument was macro-expanded whose macro
-holds it, else of the call the argument is written in (`body_of_copy`). A paste is placed at its
-call's use, `##` the spelling. The diagnostic keeps the body's place as `spelling`, and a directive
-line's token carries its place the same way (`PpHeld.spelling`), so an `#if` error at a macro's
-token stands at the macro in the line.
+at the top of the body's `parent` links (`use_place`), so `F(G(a))` with a bad paste in `G` stands
+at `G`. A body's token copied into an argument is the body's of a call made while that argument was
+macro-expanded whose macro holds it, else of the call the argument is written in (`body_of_copy`). A
+paste stands at its call's use, `##` the spelling. The diagnostic keeps the body's place as
+`spelling`, and a directive line's token carries its place the same way (`PpHeld.spelling`), so an
+`#if` error at a macro's token stands at the macro in the line.
 
 ## 56. Argument copies {#pp-copies}
 

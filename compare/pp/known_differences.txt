@@ -10,9 +10,6 @@ c-c++-common/cpp/named-universal-char-escape-2.c	clang [jalapeño] | gcc [jalape
 c-c++-common/cpp/named-universal-char-escape-6.c	clang refuses, gcc accepts; pp accepts it	a named UCN \N{...} clang refuses: gcc reads it as a name, the preprocessor accepts it and leaves its tokens apart
 c-c++-common/cpp/pr92296-2.c	clang [1] | gcc [202311]; clang ["Sun Sep  9 01:46:40 2001"] | pp [__TIMESTAMP__]	the builtins after #pragma push_macro, #undef and pop_macro: the preprocessor leaves __TIMESTAMP__, __TIME__, __DATE__, __FILE__, __LINE__ and the rest unexpanded
 c-c++-common/cpp/pr96323.c	gcc refuses; pp accepts it	a raw string whose delimiter a newline ends: clang refuses it, the preprocessor accepts it
-c-c++-common/cpp/va-opt-3.c	gcc agrees with clang; clang [1 23] | pp [123]	__VA_OPT__ beside # or ##: the preprocessor joins tokens clang keeps apart (the placemarker rules of C23 6.10.5)
-c-c++-common/cpp/va-opt-5.c	gcc agrees with clang; clang ["a3 fooa3 fooa2 fooa1 fooa0 a3c a3"] | pp ["a3 fooa3 fooa2 fooa1 fooa0a3c a3"]	__VA_OPT__ beside # or ##: the preprocessor joins tokens clang keeps apart (the placemarker rules of C23 6.10.5)
-c-c++-common/cpp/va-opt-7.c	gcc agrees with clang; clang [a 1a] | pp [a1a]	__VA_OPT__ beside # or ##: the preprocessor joins tokens clang keeps apart (the placemarker rules of C23 6.10.5)
 c-c++-common/cpp/va-opt-error.c	gcc refuses; pp accepts it	__VA_OPT__ not followed by `(`: clang refuses it, the preprocessor accepts it
 c-c++-common/cpp/warning-zero-in-literals-1.c	gcc agrees with clang; clang [] | pp [" " " " "]	a NUL byte inside a literal: clang -E prints no token there, the preprocessor hands out the literal
 fixtures/pp6/std/misc.c	clang [Ábc] | gcc [\U000000c1bc]; clang [] | pp [# define NOT_A_DIRECTIVE]	a # at a line start in clang's -E output, which its token dump reads as a directive (reference_failures.txt's re-lex entries), beside a UCN clang prints in UTF-8 and gcc as \U

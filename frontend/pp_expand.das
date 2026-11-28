@@ -81,6 +81,7 @@ class PpExpander : PpExpansion {
     condition : bool                    //!< expanding an `#if` line: `defined`'s operand stays
     defined_state : int                 //!< 1 after `defined`, 2 after `defined (`; 3 after `__has_include`, 4 after its `(`, 5 in its `< ... >`; 6 after a query whose operand stays, 7 in its `( ... )`
     pre_expanding : int                 //!< the arguments being macro-expanded (C11 6.10.3.1): a `_Pragma` read then is done at the rescan
+    va_opt : int                        //!< the `__VA_OPT__` contents being replaced, outside an argument being macro-expanded: an empty argument there is a placemarker
     counter : int
     epoch : int64                       //!< the seconds since 1970 `__DATE__`, `__TIME__` and `__TIMESTAMP__` show, in UTC
     scratch : PpLexer                   //!< re-lexes a pasted spelling and a `_Pragma` operand
@@ -767,12 +768,14 @@ def private expanded_arg(var ex : PpExpander; var pp : Preprocessor; d, p, call 
     let condition = ex.condition
     let arg_call = ex.arg_call
     let arg_k = ex.arg_k
+    let va_opt = ex.va_opt
     ex.carry_bol = false
     ex.carry_space = false
     ex.defined_state = 0
     ex.condition = false
     ex.arg_call = call
     ex.arg_k = p
+    ex.va_opt = 0
     ex.pre_expanding++
     let start = length(ex.inv[d].exp)
     var t : PpOutToken
@@ -781,6 +784,7 @@ def private expanded_arg(var ex : PpExpander; var pp : Preprocessor; d, p, call 
     }
     pop_context(ex)
     ex.pre_expanding--
+    ex.va_opt = va_opt
     ex.arg_call = arg_call
     ex.arg_k = arg_k
     ex.carry_bol = bol
@@ -855,22 +859,29 @@ def private pasted_kind(var ex : PpExpander; at : int) : int {
 }
 
 //! the tokens `src[lo .. hi)` appended to `out` as an operand: pasted onto the last token when
-//! `paste_before`, a placemarker for an empty operand that `##` follows; the first token takes
-//! `space` when it is not pasted
+//! `paste_before`, a placemarker with `space` for an empty operand that `##` follows or that is in
+//! `__VA_OPT__`'s contents; the first token takes `space` when it is not pasted, and a placemarker's
+//! space when it is pasted onto one, as clang spaces a paste result
 [arch(at="ARCHITECTURE_EXPAND.md#pp-paste")]
 def private append_operand(var ex : PpExpander; var pp : Preprocessor; call, op : int; var out : array<PpOutToken>; src : array<PpOutToken>; lo, hi : int;
                            paste_before, paste_after, space : bool) {
     if (hi == lo) {
-        if (!paste_before && paste_after) {
-            out |> push(PpOutToken(tok = PpToken(kind = PLACEMARKER)))
+        if (!paste_before && (paste_after || ex.va_opt > 0)) {
+            out |> push(PpOutToken(tok = PpToken(kind = PLACEMARKER, has_space = space)))
         }
         return
     }
     var start = lo
+    var onto_placemarker = false
+    var marker_space = false
     out |> reserve(length(out) + hi - lo)
     if (paste_before && !empty(out)) {
         if (out[length(out) - 1].tok.kind == PLACEMARKER) {
+            onto_placemarker = true
+            marker_space = out[length(out) - 1].tok.has_space
             out |> pop()
+        } elif (src[lo].tok.kind == PLACEMARKER) {
+            start++
         } else {
             paste(ex, pp, call, op, out, src[lo])
             start++
@@ -879,12 +890,13 @@ def private append_operand(var ex : PpExpander; var pp : Preprocessor; call, op 
     for (i in range(start, hi)) {
         out |> push(src[i])
         if (i == lo) {
-            out[length(out) - 1].tok.has_space = out[length(out) - 1].tok.has_space || space
+            out[length(out) - 1].tok.has_space = onto_placemarker ? marker_space : out[length(out) - 1].tok.has_space || space
         }
     }
 }
 
-//! one token appended to `out`, pasted onto the last token when `paste_before`
+//! one token appended to `out`, pasted onto the last token when `paste_before` - onto a placemarker
+//! it takes the placemarker's space
 [arch(at="ARCHITECTURE_EXPAND.md#pp-paste")]
 def private append_token(var ex : PpExpander; var pp : Preprocessor; call, op : int; var out : array<PpOutToken>; t : PpOutToken; paste_before : bool) {
     if (paste_before && !empty(out)) {
@@ -892,7 +904,11 @@ def private append_token(var ex : PpExpander; var pp : Preprocessor; call, op : 
             paste(ex, pp, call, op, out, t)
             return
         }
+        let marker_space = out[length(out) - 1].tok.has_space
         out |> pop()
+        out |> push(t)
+        out[length(out) - 1].tok.has_space = marker_space
+        return
     }
     out |> push(t)
 }
@@ -944,7 +960,7 @@ def private substitute(var ex : PpExpander; var pp : Preprocessor; m, d, call, l
             var content <- va_opt_content(ex, pp, m, d, call, i + 2, close)
             i = close + 1
             append_operand(ex, pp, call, op, out, content, 0, length(content), paste_before, i < hi && pp.macro_body[i].kind == int(PpTok.HASHHASH), space && !paste_before)
-            space = space && empty(content)
+            space = space && only_placemarkers(content)
             recycle(ex, content)
             continue
         }
@@ -972,7 +988,7 @@ def private substitute(var ex : PpExpander; var pp : Preprocessor; m, d, call, l
             append_operand(ex, pp, call, op, out, ex.inv[d].raw, lo_raw, hi_raw, paste_before, paste_after, space && !paste_before)
         } else {
             let r = expanded_arg(ex, pp, d, p, call)
-            append_operand(ex, pp, call, op, out, ex.inv[d].exp, r.x, r.y, false, false, false)
+            append_operand(ex, pp, call, op, out, ex.inv[d].exp, r.x, r.y, false, false, space)
             if (r.y > r.x) {
                 out[length(out) - (r.y - r.x)].tok.has_space = space
             }
@@ -1001,17 +1017,28 @@ def private mark_copies(var ex : PpExpander; var out : array<PpOutToken>; from, 
 }
 
 //! the content of `__VA_OPT__ ( ... )`, body indices `lo .. hi` of `m`, replaced when the
-//! variadic argument of slot `d` expands to at least one token, else empty
+//! variadic argument of slot `d` expands to at least one token, else empty; an empty argument in it
+//! is a placemarker, and its placemarkers stay, so a `##` beside `__VA_OPT__` pastes with them
+//! (C23 6.10.5.1, clang's reading)
 [arch(at="ARCHITECTURE_EXPAND.md#pp-substitute")]
 def private va_opt_content(var ex : PpExpander; var pp : Preprocessor; m, d, call, lo, hi : int) : array<PpOutToken> {
     var content <- buffer(ex)
     return <- content if (!pp.macros[m].variadic)
     let r = expanded_arg(ex, pp, d, length(pp.macros[m].params) - 1, call)
     if (r.y > r.x) {
+        ex.va_opt++
         substitute(ex, pp, m, d, call, lo, hi, content)
-        drop_placemarkers(content)
+        ex.va_opt--
     }
     return <- content
+}
+
+//! whether `toks` holds no token but placemarkers
+def private only_placemarkers(toks : array<PpOutToken>) : bool {
+    for (t in toks) {
+        return false if (t.tok.kind != PLACEMARKER)
+    }
+    return true
 }
 
 //! `# arg` (C11 6.10.3.2): the tokens `src[lo .. hi)` spelled in a string literal, one blank where
@@ -1026,11 +1053,14 @@ def private stringified(var ex : PpExpander; var pp : Preprocessor; src : array<
     t.spelled = PpSpelled.scratch
     t.at = length(ex.text)
     ex.text |> push('"'u8)
+    var first = true
     for (i in range(lo, hi)) {
         let k = src[i].tok.kind
-        if (i > lo && src[i].tok.has_space) {
+        continue if (k == PLACEMARKER)
+        if (!first && src[i].tok.has_space) {
             ex.text |> push(' 'u8)
         }
+        first = false
         let from = length(ex.text)
         put_spelling(ex, pp, src[i], ex.text)
         if (k == int(PpTok.STRING_LITERAL) || k == int(PpTok.CHAR_CONSTANT)) {

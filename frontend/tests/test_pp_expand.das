@@ -1074,3 +1074,17 @@ def test_queries_in_text(t : T?) {
     t |> equal(stream(pp), "a 1 1 0 1 1 1 0 | b 201904L 0 1 | c __has_include ( < x . h > ) 0 end")
     t |> equal(diagnostics(pp), "E 7:3 '__has_include' must be used within a preprocessing directive | E 7:40 missing '(' after '__has_attribute'")
 }
+
+[test(description = "an empty argument in __VA_OPT__'s contents is a placemarker, and the contents keep theirs, so ## beside __VA_OPT__ pastes with it and the token next to it stays apart (C23 6.10.5.1), as clang reads it")]
+def test_va_opt_placemarkers(t : T?) {
+    let defs = ("#define ab def\n#define bc ghi\n#define abc jkl\n#define F5(x,...) a ## __VA_OPT__(x##x 1) ## a\n#define F6(x,...) a ## __VA_OPT__(1 x##x) ## a\n" +
+                "#define F8(x,...) __VA_OPT__(f0 x) ## 1\n#define F14(x,...) a ## __VA_OPT__(x b x) ## c\n#define F22(x,...) 1 ## __VA_OPT__(x 2) ## 3\n")
+    t |> equal(expanded("{defs}F5(,1) F6(,1) F8(,1) F14(,1) F22(,1) F5(2,1) F22(4,1) F14(,)\n").out, "a 1a a1 a f0 1 a b c 1 23 a22 1a 14 23 ac")
+}
+
+[test(description = "a token pasted onto a placemarker takes the placemarker's space, the parameter's, not its own, as clang spaces it: # shows it")]
+def test_paste_onto_placemarker_space(t : T?) {
+    let defs = ("#define S(x) #x\n#define XS(x) S(x)\n#define C(x,y) [ x ## y ]\n#define D(x,y) [x ## y]\n#define E(a,x,y) a x ## y\n" +
+                "#define T(x,...) #__VA_OPT__( x q)\n#define V(x,...) #__VA_OPT__(a3 x ## b ## x c)\n")
+    t |> equal(expanded("{defs}XS(C(,b)) XS(D(, b)) XS(E(q,,b)) XS(E(q,b,)) T(,1) V(,1)\n").out, "\"[ b ]\" \"[b]\" \"q b\" \"q b\" \"q\" \"a3 b c\"")
+}
