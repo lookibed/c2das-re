@@ -110,7 +110,7 @@ def test_paste(t : T?) {
 def test_paste_error(t : T?) {
     let r = expanded("#define cat(a,b) a##b\ncat(/,/) cat(.,.) cat(cat,(1)) end\n")
     t |> equal(r.out, "/ / . . cat ( 1 ) end")
-    t |> equal(r.diags, "E 2:5 pasting formed '//', an invalid preprocessing token | E 2:14 pasting formed '..', an invalid preprocessing token | E 2:23 pasting formed 'cat(', an invalid preprocessing token")
+    t |> equal(r.diags, "E 2:1 pasting formed '//', an invalid preprocessing token | E 2:10 pasting formed '..', an invalid preprocessing token | E 2:19 pasting formed 'cat(', an invalid preprocessing token")
 }
 
 [test(description = "variadic macros: __VA_ARGS__, a GNU named variadic parameter, and the comma before ## __VA_ARGS__ removed only when the call wrote no variadic argument, as clang does under gnu17")]
@@ -338,7 +338,7 @@ def test_placemarker_keeps_place(t : T?) {
 
 [test(description = "the GNU comma rule is for the variadic parameter only: , ## before a named parameter pastes, with clang's error")]
 def test_gnu_comma_named_parameter(t : T?) {
-    t |> equal(expanded("#define M(a, ...) [x , ## a]\nM(b,1)\n").diags, "E 1:22 pasting formed ',b', an invalid preprocessing token")
+    t |> equal(expanded("#define M(a, ...) [x , ## a]\nM(b,1)\n").diags, "E 2:1 pasting formed ',b', an invalid preprocessing token")
 }
 
 [test(description = "the call record: f() of a macro of no parameter has no argument; a replacement's tokens report the call's presumed file; an argument spelled across a file's end, or backwards in one file, has no span")]
@@ -549,7 +549,7 @@ def test_has_include_operand(t : T?) {
     let defs = "#define linux 1\n#define HDR <stddef.h>\n"
     t |> equal(expanded("{defs}#if __has_include(<linux/version.h>) && linux\nyes\n#endif\n").diags, "")
     t |> equal(expanded("{defs}#if __has_include_next( <linux/x.h> )\n#endif\n").diags, "")
-    t |> equal(expanded("{defs}#if __has_include(HDR) + __has_attribute(linux)\n#endif\n").diags, "E 1:15 builtin feature check macro requires a parenthesized identifier")
+    t |> equal(expanded("{defs}#if __has_include(HDR) + __has_attribute(linux)\n#endif\n").diags, "E 3:42 builtin feature check macro requires a parenthesized identifier")
     t |> equal(expanded("{defs}#if __has_include linux\n#endif\n").diags, "E 3:5 missing '(' after '__has_include'")
 }
 
@@ -590,7 +590,7 @@ def test_line_operands_from_macros(t : T?) {
 def test_defined_in_argument(t : T?) {
     let r = expanded("#define X 1\n#define F(x) x\n#if F(defined X)\nyes\n#endif\nend\n")
     t |> equal(r.out, "end")
-    t |> equal(r.diags, "E 1:11 macro name must be an identifier")
+    t |> equal(r.diags, "E 3:15 macro name must be an identifier")
     t |> equal(expanded("#define F(x) x\n#if F(defined X)\nyes\n#else\nno\n#endif\n").out, "no")
 }
 
@@ -656,7 +656,7 @@ def test_unterminated_call_raised_at_end(t : T?) {
 def test_poison_through_expansion(t : T?) {
     let r = expanded("#define CAT(a,b) a##b\n#define BEFORE foo + 1\n#define F(x) x\n#pragma GCC poison foo __LINE__\nBEFORE CAT(fo,o) F(foo)\n_Pragma(\"GCC poison q\") q\n")
     t |> equal(r.out, "foo + 1 foo foo | q")
-    t |> equal(r.diags, ("W 4:24 poisoning existing macro | E 5:12 attempt to use a poisoned identifier | " +
+    t |> equal(r.diags, ("W 4:24 poisoning existing macro | E 5:8 attempt to use a poisoned identifier | " +
                          "E 5:20 attempt to use a poisoned identifier | E 6:25 attempt to use a poisoned identifier"))
 }
 
@@ -1037,4 +1037,20 @@ def test_pragma_from_a_body_placed_at_the_call(t : T?) {
     stream(pp)
     t |> equal(diagnostics(pp), "W 5:11 x | W 10:3 a")
     t |> equal(join([for (p in pp.pragmas); "{p.line}:{p.col} {p.text}"], " / "), "7:3 listing")
+}
+
+// each diagnostic's place and the place its macro's body wrote the token at fault, `-` for none
+def private body_places(pp : Preprocessor) : string {
+    let parts <- [for (d in pp.diags); d.spelling.line != 0 ? "{d.line}:{d.col}<{d.spelling.line}:{d.spelling.col} {d.what}" : "{d.line}:{d.col}<- {d.what}"]
+    return join(parts, " | ")
+}
+
+[test(description = "an error at a token a macro's body brings stands at the macro's use, as clang places it: the name at the top of the body's calls, in the source or an argument written there; the body's place is kept as the spelling")]
+def test_body_errors_at_the_use(t : T?) {
+    var pp <- started([("main.c", ("#define G(x) x ## .\n#define F(y) y\nF(\nG(a))\n#define H(a) F(G(a))\nH(b)\n#define T F(\n#define I(x) x\nI(T) 1)\n" +
+                                   "#define two 1 2\n#if two\n#endif\n#define Z() z\n#define Y Z(1)\nY\n"))])
+    stream(pp)
+    t |> equal(body_places(pp), ("4:1<1:16 pasting formed 'a.', an invalid preprocessing token | 6:1<1:16 pasting formed 'b.', an invalid preprocessing token | " +
+                                 "9:3<7:11 unterminated function-like macro invocation | 11:5<10:15 token is not a valid binary operator in a preprocessor subexpression | " +
+                                 "15:1<14:11 too many arguments provided to function-like macro invocation"))
 }

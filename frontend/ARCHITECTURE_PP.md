@@ -247,7 +247,9 @@ past a directive's last token on its line, an unterminated comment opening there
 line's when the line ends (`mark_line_end_diags`), before the directive opens or closes a group or a
 `#line` moves the presumed place (section 10): clang reads that comment with the line.
 
-A directive or expansion diagnostic (`PpDiagnostic`) is placed where its trouble is and carries
+A directive or expansion diagnostic (`PpDiagnostic`) is placed where its trouble is - for a token a
+macro's body wrote, the macro's use, the body's place kept as `spelling`
+(`ARCHITECTURE_EXPAND.md#pp-places`) - and carries
 apart from that where the reader stood when it raised it (`raised`, `pp_reader_place`): the
 lexer's current token, or past the last byte of its file once the lexer met the end. The two
 differ for what only the end of the input settles - an unterminated function-like macro call is

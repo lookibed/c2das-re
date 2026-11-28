@@ -225,8 +225,7 @@ The expander recurses once per argument expanded inside another, which the 1 MB 
 overflows it where clang's own stack still holds. A directive met while looking for a call's `(`
 is done before the name is handed out, so a `#pragma` there is placed one token earlier than
 clang's `-E` prints it. `defined` produced by a macro in an `#if` line is taken without clang's
-warning "macro expansion producing 'defined' has undefined behavior". A poisoned name formed by `##` is
-reported at the left operand, where clang reports it at the macro call.
+warning "macro expansion producing 'defined' has undefined behavior".
 
 ## 55. Expansion places {#pp-places}
 
@@ -239,6 +238,16 @@ tokens of an expanded argument included, so `F(G(b))` hands out `G`'s tokens und
 places them at `F`; and since `outer` follows `arg_of` as well as `parent`, `G`'s call itself has
 `F` as its outermost, as Dumper A nests a call its outermost call's arguments write. The presumed
 place of the same name is already on the token (`pline`, `pname`, section 32).
+
+A diagnostic stands where clang's `getFileLoc` puts it: a token of the source, and an argument's
+token written there, at its own place; a token a macro's body wrote at that macro's use - the name
+of the call at the top of the body's `parent` links (`use_place`), in the source or in an argument
+written there, so `F(G(a))` with a bad paste in `G` stands at `G`, not `F`. A body's token copied
+into an argument is the body's of a call made while that argument was macro-expanded whose macro
+holds it, else of the call the argument is written in (`body_of_copy`). A paste is placed at its
+call's use, `##` the spelling. The diagnostic keeps the body's place as `spelling`, and a directive
+line's token carries its place the same way (`PpHeld.spelling`), so an `#if` error at a macro's
+token stands at the macro in the line.
 
 ## 56. Argument copies {#pp-copies}
 

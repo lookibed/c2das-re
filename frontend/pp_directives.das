@@ -96,6 +96,7 @@ struct PpDiagnostic {
     what : string
     undecided : bool    //!< raised in a group an undecided conditional chose, or at a macro name of a condition PP.2 alone reads
     raised : PpPlace    //!< where the reader stood when it raised it (`pp_reader_place`): past the place for a call or a conditional the end left open
+    spelling : PpPlace  //!< where a macro's body wrote the token at fault when the diagnostic stands at the macro's use; line 0 for none
 }
 
 //! A token kept past its lexer: its spelling is `len` bytes at `at` of the owner's text pool.
@@ -109,6 +110,7 @@ struct PpHeld {
     at : int
     len : int
     has_space : bool
+    spelling : PpPlace  //!< where a macro's body wrote it when it stands at the macro's use, as a diagnostic's `spelling`; line 0 for none
 }
 
 //! One `#define`: the body is `count` tokens of `Preprocessor.macro_body` from `first`; a
@@ -533,7 +535,7 @@ def private diagnose_at(var pp : Preprocessor; severity : PpSeverity; at : PpTok
 def private diagnose_held(var pp : Preprocessor; severity : PpSeverity; at : PpHeld; what : string) {
     pp.diags |> push(PpDiagnostic(severity = severity, file = at.file, offset = at.offset, line = at.line, col = at.col,
                                   pname = pp.state.pname, pline = presumed_line(pp, at.line), what = what,
-                                  undecided = pp_in_undecided_group(pp), raised = pp_reader_place(pp.lx)))
+                                  undecided = pp_in_undecided_group(pp), raised = pp_reader_place(pp.lx), spelling = at.spelling))
 }
 
 def private diagnose(var pp : Preprocessor; severity : PpSeverity; what : string) {
