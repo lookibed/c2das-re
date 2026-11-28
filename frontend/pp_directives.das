@@ -652,7 +652,7 @@ def private mark_lexer_diags(var pp : Preprocessor; upto : int) {
     let skipped = skipping(pp)
     let undecided = pp_in_undecided_group(pp)
     for (i in range(pp.lexer_diags_seen, upto)) {
-        pp.lx.diags[i].skipped = skipped
+        pp.lx.diags[i].skipped = skipped && !pp.lx.diags[i].when_skipped
         pp.lx.diags[i].undecided = undecided
         pp.lx.diags[i].pname = pp.state.pname
         pp.lx.diags[i].pline = presumed_line(pp, pp.lx.diags[i].line)
@@ -687,7 +687,7 @@ def private mark_line_end_diags(var pp : Preprocessor) {
 [arch(at="ARCHITECTURE_PP.md#pp-diags")]
 def private consumed_on_line(var pp : Preprocessor) {
     for (i in range(pp.lexer_diags_seen, length(pp.lx.diags))) {
-        pp.lx.diags[i].directive = true
+        pp.lx.diags[i].directive = !pp.lx.diags[i].on_lines
     }
     consumed(pp)
     pp.last_tok = pp.lx.tok

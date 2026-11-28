@@ -203,8 +203,7 @@ Excluded, by what the name states, each class a list of names and prefixes in th
 `pp_lexer.das` turns one file's bytes into C11 preprocessing tokens (6.4), one at a time: `pp_open`
 takes the bytes and a file id, `pp_next` reads the next token into `lx.tok` and answers false at the
 end, and `pp_next_header_name` reads one token with a header name allowed, for the token after
-`#include`. Nothing is materialized past the current token, so a directive line is read as tokens
-as they come. A token is its kind (`PpTok`), the file id, its byte offset and length in the file as
+`#include`. Nothing is materialized past the current token. A token is its kind (`PpTok`), the file id, its byte offset and length in the file as
 read, its line and byte column (both from 1), `has_space`, `at_bol` and, for an identifier, its
 symbol. Its bytes are read on request: `pp_spelling` builds the string, `pp_spelling_is` compares
 in place, and `pp_token_range` gives their offset and length in the working buffer (below) whose
@@ -218,8 +217,8 @@ a token is fields of the lexer, rewritten by each `pp_next`. A name is one symbo
 the lexer: `pp_open` on the next file keeps the interner, so the same name in two files has the same
 symbol, and the file id is the caller's. A UCN in a name is the code point it names (C11 6.4.3):
 `pp_next` interns the name by its UTF-8 (`decode_name`), so `caf\u00e9` is `café`, spelled in UTF-8
-as clang's `-E` prints it (`pp_span_of`; `#` keeps the bytes, as clang's does). A UCN 6.4.3p2
-forbids leaves its name the bytes, so `\u0069nt` is no keyword.
+as clang's `-E` prints it (`pp_span_of`; `#` keeps the bytes, as clang's does). A UCN no name can
+hold never reaches one (the rules below), so `\u0069nt` is no keyword.
 
 ### Translation phases 1 and 2 {#pp-phases}
 
@@ -241,15 +240,15 @@ splice removing one newline); its column is the buffer column, or, when a splice
 buffer line before it, the distance from the byte after that splice's newline. The splices before
 its last byte give its end, so a token split by a splice (`in\` newline `t`) is one token at the
 offset of `i`, its length counting the splice. A token whose first byte comes right after a splice
-starts at that splice's backslash, where clang places it. The table is walked forward with the tokens, so
-placing costs no search; a file without splices pays a field copy per token.
+starts at that splice's backslash, where clang places it. The table is walked forward with the
+tokens: no search, and a file without splices pays a field copy per token.
 
 ### The rules {#pp-tokens}
 
 The rule list is C11 6.4's pp-token grammar with clang's choices where the standard leaves one:
 
-- an identifier takes ASCII letters, digits, `_`, `$`, UCNs (`\u{...}` too) and C11 Annex D's
-  UTF-8 code points (D.2's not first), clang's C11 table; each is IDENTIFIER, keywords included;
+- an identifier takes ASCII letters, digits, `_`, `$`, UCNs (`\u{...}`, `\N{...}`) and C11 Annex
+  D's UTF-8 code points (D.2's not first), clang's C11 table; each is IDENTIFIER, keywords included;
 - a pp-number (6.4.8) is a digit or a dot and a digit, then digits, letters, `_`, dots, UCNs,
   Annex D code points and an exponent sign after `e`, `E`, `p` or `P`: `1..2`, `.5e`, `12abc` and
   `1é` are one token each, `1$` is `1` then `$`;
@@ -276,11 +275,12 @@ The rule list is C11 6.4's pp-token grammar with clang's choices where the stand
   back to the lead, so each byte of the sequence is an OTHER token and a diagnostic (clang's split);
 - an unterminated block comment ends the file with a diagnostic at its `/*`.
 
-A UCN first that D.1 does not admit - outside Annex D, or a D.2 combining mark (`\u0301x`) - is an
-OTHER token of its own, and past the first character any UCN is in the name (`a\u00A0b`), as clang
-lexes them (`identifier_or_ucn`). One of clang's choices stays unfollowed: a line splice inside a
-raw string is removed here, while clang keeps the raw string's bytes as written: the spelling
-differs, the token does not.
+A UCN clang refuses (6.4.3p2: below U+00A0, `$` and `@` too, a surrogate, delimited digits past 32
+bits) ends the name and is an OTHER token with clang's error, on a directive's line too; Unicode
+whitespace (`a\u00A0b`), a code point past U+10FFFF (clang refuses it at the compile) and, first,
+one D.1 does not admit (`\u0301x`) end it silently; any other is in the name past the first
+character, as clang's `-E` lexes them (`identifier_or_ucn`). A named UCN stays in the name unread,
+an error. A raw string's line splice is removed; clang keeps it in the spelling.
 
 ### The token flags across comments {#pp-flags}
 

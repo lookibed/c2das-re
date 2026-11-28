@@ -43,6 +43,7 @@ enum PpTok {
     INVALID_BYTE = 285      //!< the scanner's kind of a byte that starts no UTF-8 character; `pp_next` hands it out as OTHER
     COLONCOLON = 286
     UCN_IDENTIFIER = 287    //!< the scanner's kind of an identifier spelled with a UCN; `pp_next` hands it out as IDENTIFIER, interned by its name
+    BAD_UCN = 288           //!< the scanner's kind of a UCN clang refuses (`UcnFault`); `pp_next` hands it out as OTHER, with clang's error
     EXCLAIM = 33
     HASH = 35
     PERCENT = 37
@@ -101,6 +102,8 @@ struct PpDiag {
     what : string
     skipped : bool      //!< met in a group the directive layer skips, which clang scans for directives alone and does not diagnose
     directive : bool    //!< the bad byte of a token on a directive's line, which clang does not diagnose
+    on_lines : bool     //!< diagnosed on a directive's line too, as clang diagnoses a UCN it refuses
+    when_skipped : bool //!< diagnosed in a skipped group too, as clang diagnoses a UCN naming a basic character or a surrogate
     undecided : bool    //!< met in a group an undecided conditional chose, which may not be clang's
     pname : int         //!< the presumed file name `#line` gives the place, an index of the directive layer's `names`
     pline : uint        //!< the presumed line; both the directive layer's to set, 0 under the lexer alone
@@ -182,43 +185,109 @@ def private in_ranges(ranges : array<uint2>; cp : uint) : bool {
     return false
 }
 
-//! the identifier rule's token: OTHER, cut back to its first UCN, when that UCN names a code point
-//! from U+00A0 to U+10FFFF but no surrogate that Annex D.1 does not admit, as clang lexes it; else
-//! UCN_IDENTIFIER when a UCN is in it - any UCN past the first character, as clang takes one there -
-//! and IDENTIFIER, interned, when none is. A UCN below U+00A0, a surrogate or past U+10FFFF stays in
-//! the name, which 6.4.3p2 forbids and the C tokens refuse.
+//! Why clang refuses a UCN wherever it stands (C11 6.4.3p2): digits past 32 bits, a control
+//! character, another character below U+00A0 (`$`, `@` and a backquote among them, which Annex D.1
+//! does not admit), a surrogate.
+enum private UcnFault {
+    none
+    overflow
+    control
+    basic
+    surrogate
+}
+
+//! A UCN read at a backslash: the code point it names, the index past it, whether its digits run past
+//! 32 bits, and whether it is a named one (`\N{...}`), which names no code point here.
+struct private Ucn {
+    cp : uint
+    stop : int
+    overflow : bool
+    named : bool
+}
+
+//! the UCN at `p[i]`, a backslash, of the `len` bytes at `p`: `\uXXXX`, `\UXXXXXXXX`, the delimited
+//! `\u{...}` and the named `\N{...}` clang reads; a pasted name's malformed one reads as far as it goes
+[arch(at="ARCHITECTURE.md#pp-tokens")]
+def private read_ucn(p : uint8 const?; i, len : int) : Ucn {
+    let kind = i + 1 < len ? int(unsafe(p[i + 1])) : 0
+    let delimited = (kind == 'u' || kind == 'N') && i + 2 < len && int(unsafe(p[i + 2])) == '{'
+    var u = Ucn(stop = delimited ? i + 3 : i + 2, named = kind == 'N')
+    if (u.named) {
+        while (delimited && u.stop < len && int(unsafe(p[u.stop])) != '}') {
+            u.stop++
+        }
+        u.stop = delimited && u.stop < len ? u.stop + 1 : u.stop
+        return u
+    }
+    let digits = kind == 'u' ? 4 : 8
+    let stop = delimited || u.stop + digits > len ? len : u.stop + digits
+    while (u.stop < stop && hex_value(int(unsafe(p[u.stop]))) >= 0) {
+        if (u.cp > 0x0FFFFFFFu) {
+            u.overflow = true
+        } else {
+            u.cp = (u.cp << 4u) | uint(hex_value(int(unsafe(p[u.stop]))))
+        }
+        u.stop++
+    }
+    if (delimited && u.stop < len && int(unsafe(p[u.stop])) == '}') {
+        u.stop++
+    }
+    return u
+}
+
+// why clang refuses UCN `u`, as its lexer reads one
+def private ucn_fault(u : Ucn) : UcnFault {
+    return UcnFault.none if (u.named)
+    return UcnFault.overflow if (u.overflow)
+    return UcnFault.control if (u.cp < 0x20u || (u.cp >= 0x7Fu && u.cp < 0xA0u))
+    return UcnFault.basic if (u.cp < 0xA0u)
+    return UcnFault.surrogate if (u.cp >= 0xD800u && u.cp <= 0xDFFFu)
+    return UcnFault.none
+}
+
+// whether code point `cp` is Unicode whitespace, which ends clang's identifier
+def private unicode_space(cp : uint) : bool {
+    return (cp == 0xA0u || cp == 0x1680u || (cp >= 0x2000u && cp <= 0x200Au) || cp == 0x2028u || cp == 0x2029u
+            || cp == 0x202Fu || cp == 0x205Fu || cp == 0x3000u)
+}
+
+// the scanned token cut back to its first `n` bytes, the scanner resuming after them
+def private cut_token(var lx : FlexLexer; n : int) {
+    lx.pos = lx.tok.start + n
+    lx.col = lx.tok.col + n
+    lx.tok.len = n
+}
+
+//! the identifier rule's token, as clang lexes it: a UCN clang refuses (`UcnFault`) ends the name
+//! before it, and first is BAD_UCN, a token of its own; so does Unicode whitespace or a code point
+//! past U+10FFFF, which first is OTHER, as a first UCN Annex D.1 does not admit is - each cut back to
+//! the UCN. Else UCN_IDENTIFIER when a UCN is in it - any other past the first character, as clang
+//! takes one there, and a named `\N{...}`, which `pp_next` refuses - and IDENTIFIER, interned, when
+//! none is.
 [arch(at="ARCHITECTURE.md#pp-tokens")]
 def private identifier_or_ucn(var lx : FlexLexer) : int {
-    let start = lx.tok.start
+    let p = unsafe(lx.data + lx.tok.start)
     let len = lx.tok.len
     var ucn = false
     var i = 0
     while (i < len) {
-        if (int(unsafe(lx.data[start + i])) != '\\') {
+        if (int(unsafe(p[i])) != '\\') {
             i++
             continue
         }
-        let delimited = int(unsafe(lx.data[start + i + 1])) == 'u' && int(unsafe(lx.data[start + i + 2])) == '{'
-        var j = delimited ? i + 3 : i + 2
-        let digits = int(unsafe(lx.data[start + i + 1])) == 'u' ? 4 : 8
-        let stop = delimited ? len : j + digits
-        var cp = 0u
-        while (j < stop && hex_value(int(unsafe(lx.data[start + j]))) >= 0) {
-            cp = (cp << 4u) | uint(hex_value(int(unsafe(lx.data[start + j]))))
-            j++
+        let u = read_ucn(p, i, len)
+        let fault = ucn_fault(u)
+        let ends = !u.named && (fault != UcnFault.none || unicode_space(u.cp) || u.cp > 0x10FFFFu)
+        if (ends && i > 0) {
+            cut_token(lx, i)
+            break
         }
-        if (delimited) {
-            j++
-        }
-        let checked = i == 0 && cp >= 0xA0u && cp <= 0x10FFFFu && (cp < 0xD800u || cp > 0xDFFFu)
-        if (checked && (!in_ranges(ANNEX_D, cp) || in_ranges(ANNEX_D2, cp))) {
-            lx.pos = start + j
-            lx.col = lx.tok.col + j
-            lx.tok.len = j
-            return int(PpTok.OTHER)
+        if (i == 0 && !u.named && (ends || !in_ranges(ANNEX_D, u.cp) || in_ranges(ANNEX_D2, u.cp))) {
+            cut_token(lx, u.stop)
+            return int(fault != UcnFault.none ? PpTok.BAD_UCN : PpTok.OTHER)
         }
         ucn = true
-        i = j
+        i = u.stop
     }
     intern(lx)
     return int(ucn ? PpTok.UCN_IDENTIFIER : PpTok.IDENTIFIER)
@@ -235,8 +304,8 @@ def private has_backslash(p : uint8 const?; len : int) : bool {
 //! The name the identifier spelled by the `len` bytes at `p` stands for, into `lx.name` with a zero
 //! after it: each UCN the code point it names in UTF-8 (C11 6.4.3) - `\uXXXX`, `\UXXXXXXXX` and
 //! the delimited `\u{...}` clang reads - the other bytes as they are. False when a UCN names what
-//! 6.4.3p2 forbids - a character below U+00A0 other than `$`, `@` and a backquote, a surrogate, a
-//! code point past U+10FFFF - which clang refuses: such a name keeps its bytes.
+//! an identifier cannot hold - a character below U+00A0, a surrogate, a code point past U+10FFFF -
+//! or is a named one, which is not read: such a name keeps its bytes.
 [arch(at="ARCHITECTURE.md#pp-tokens")]
 def private decode_name(var lx : PpLexer; p : uint8 const?; len : int) : bool {
     lx.name |> clear()
@@ -249,21 +318,10 @@ def private decode_name(var lx : PpLexer; p : uint8 const?; len : int) : bool {
             i++
             continue
         }
-        let delimited = int(unsafe(p[i + 1])) == 'u' && i + 2 < len && int(unsafe(p[i + 2])) == '{'
-        var j = delimited ? i + 3 : i + 2
-        let digits = int(unsafe(p[i + 1])) == 'u' ? 4 : 8
-        let stop = delimited || j + digits > len ? len : j + digits
-        var cp = 0u
-        while (j < stop && hex_value(int(unsafe(p[j]))) >= 0) {
-            cp = (cp << 4u) | uint(hex_value(int(unsafe(p[j]))))
-            j++
-        }
-        if (delimited && j < len && int(unsafe(p[j])) == '}') {
-            j++
-        }
-        return false if ((cp < 0xA0u && cp != 0x24u && cp != 0x40u && cp != 0x60u) || (cp >= 0xD800u && cp <= 0xDFFFu) || cp > 0x10FFFFu)
-        put_utf8(lx.name, cp)
-        i = j
+        let u = read_ucn(p, i, len)
+        return false if (u.named || ucn_fault(u) != UcnFault.none || u.cp > 0x10FFFFu)
+        put_utf8(lx.name, u.cp)
+        i = u.stop
     }
     lx.name |> push(0u8)
     return true
@@ -330,7 +388,7 @@ def private pp_scan(var lx : FlexLexer) : bool {  // nolint:STYLE038 - a rule li
     rule("/\\*") {
         skip_comment(lx)
     }
-    rule("(?:[a-zA-Z_$\\u00A8\\u00AA\\u00AD\\u00AF\\u00B2-\\u00B5\\u00B7-\\u00BA\\u00BC-\\u00BE\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u00FF\\u0100-\\u02FF\\u0370-\\u167F\\u1681-\\u180D\\u180F-\\u1DBF\\u1E00-\\u1FFF\\u200B-\\u200D\\u202A-\\u202E\\u203F-\\u2040\\u2054\\u2060-\\u206F\\u2070-\\u20CF\\u2100-\\u218F\\u2460-\\u24FF\\u2776-\\u2793\\u2C00-\\u2DFF\\u2E80-\\u2FFF\\u3004-\\u3007\\u3021-\\u302F\\u3031-\\u303F\\u3040-\\uD7FF\\uF900-\\uFD3D\\uFD40-\\uFDCF\\uFDF0-\\uFE1F\\uFE30-\\uFE44\\uFE47-\\uFFFD\\U00010000-\\U0001FFFD\\U00020000-\\U0002FFFD\\U00030000-\\U0003FFFD\\U00040000-\\U0004FFFD\\U00050000-\\U0005FFFD\\U00060000-\\U0006FFFD\\U00070000-\\U0007FFFD\\U00080000-\\U0008FFFD\\U00090000-\\U0009FFFD\\U000A0000-\\U000AFFFD\\U000B0000-\\U000BFFFD\\U000C0000-\\U000CFFFD\\U000D0000-\\U000DFFFD\\U000E0000-\\U000EFFFD]|\\\\u[0-9a-fA-F]\{4\}|\\\\U[0-9a-fA-F]\{8\}|\\\\u\\\{[0-9a-fA-F]+\\\})(?:[a-zA-Z_$0-9\\u00A8\\u00AA\\u00AD\\u00AF\\u00B2-\\u00B5\\u00B7-\\u00BA\\u00BC-\\u00BE\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u00FF\\u0100-\\u167F\\u1681-\\u180D\\u180F-\\u1FFF\\u200B-\\u200D\\u202A-\\u202E\\u203F-\\u2040\\u2054\\u2060-\\u206F\\u2070-\\u218F\\u2460-\\u24FF\\u2776-\\u2793\\u2C00-\\u2DFF\\u2E80-\\u2FFF\\u3004-\\u3007\\u3021-\\u302F\\u3031-\\u303F\\u3040-\\uD7FF\\uF900-\\uFD3D\\uFD40-\\uFDCF\\uFDF0-\\uFE44\\uFE47-\\uFFFD\\U00010000-\\U0001FFFD\\U00020000-\\U0002FFFD\\U00030000-\\U0003FFFD\\U00040000-\\U0004FFFD\\U00050000-\\U0005FFFD\\U00060000-\\U0006FFFD\\U00070000-\\U0007FFFD\\U00080000-\\U0008FFFD\\U00090000-\\U0009FFFD\\U000A0000-\\U000AFFFD\\U000B0000-\\U000BFFFD\\U000C0000-\\U000CFFFD\\U000D0000-\\U000DFFFD\\U000E0000-\\U000EFFFD]|\\\\u[0-9a-fA-F]\{4\}|\\\\U[0-9a-fA-F]\{8\}|\\\\u\\\{[0-9a-fA-F]+\\\})*") {
+    rule("(?:[a-zA-Z_$\\u00A8\\u00AA\\u00AD\\u00AF\\u00B2-\\u00B5\\u00B7-\\u00BA\\u00BC-\\u00BE\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u00FF\\u0100-\\u02FF\\u0370-\\u167F\\u1681-\\u180D\\u180F-\\u1DBF\\u1E00-\\u1FFF\\u200B-\\u200D\\u202A-\\u202E\\u203F-\\u2040\\u2054\\u2060-\\u206F\\u2070-\\u20CF\\u2100-\\u218F\\u2460-\\u24FF\\u2776-\\u2793\\u2C00-\\u2DFF\\u2E80-\\u2FFF\\u3004-\\u3007\\u3021-\\u302F\\u3031-\\u303F\\u3040-\\uD7FF\\uF900-\\uFD3D\\uFD40-\\uFDCF\\uFDF0-\\uFE1F\\uFE30-\\uFE44\\uFE47-\\uFFFD\\U00010000-\\U0001FFFD\\U00020000-\\U0002FFFD\\U00030000-\\U0003FFFD\\U00040000-\\U0004FFFD\\U00050000-\\U0005FFFD\\U00060000-\\U0006FFFD\\U00070000-\\U0007FFFD\\U00080000-\\U0008FFFD\\U00090000-\\U0009FFFD\\U000A0000-\\U000AFFFD\\U000B0000-\\U000BFFFD\\U000C0000-\\U000CFFFD\\U000D0000-\\U000DFFFD\\U000E0000-\\U000EFFFD]|\\\\u[0-9a-fA-F]\{4\}|\\\\U[0-9a-fA-F]\{8\}|\\\\u\\\{[0-9a-fA-F]+\\\}|\\\\N\\\{[^}\\n]*\\\})(?:[a-zA-Z_$0-9\\u00A8\\u00AA\\u00AD\\u00AF\\u00B2-\\u00B5\\u00B7-\\u00BA\\u00BC-\\u00BE\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u00FF\\u0100-\\u167F\\u1681-\\u180D\\u180F-\\u1FFF\\u200B-\\u200D\\u202A-\\u202E\\u203F-\\u2040\\u2054\\u2060-\\u206F\\u2070-\\u218F\\u2460-\\u24FF\\u2776-\\u2793\\u2C00-\\u2DFF\\u2E80-\\u2FFF\\u3004-\\u3007\\u3021-\\u302F\\u3031-\\u303F\\u3040-\\uD7FF\\uF900-\\uFD3D\\uFD40-\\uFDCF\\uFDF0-\\uFE44\\uFE47-\\uFFFD\\U00010000-\\U0001FFFD\\U00020000-\\U0002FFFD\\U00030000-\\U0003FFFD\\U00040000-\\U0004FFFD\\U00050000-\\U0005FFFD\\U00060000-\\U0006FFFD\\U00070000-\\U0007FFFD\\U00080000-\\U0008FFFD\\U00090000-\\U0009FFFD\\U000A0000-\\U000AFFFD\\U000B0000-\\U000BFFFD\\U000C0000-\\U000CFFFD\\U000D0000-\\U000DFFFD\\U000E0000-\\U000EFFFD]|\\\\u[0-9a-fA-F]\{4\}|\\\\U[0-9a-fA-F]\{8\}|\\\\u\\\{[0-9a-fA-F]+\\\}|\\\\N\\\{[^}\\n]*\\\})*") {
         lx |> emit(identifier_or_ucn(lx))
     }
     rule("\\.?[0-9](?:[0-9a-zA-Z_.\\u00A8\\u00AA\\u00AD\\u00AF\\u00B2-\\u00B5\\u00B7-\\u00BA\\u00BC-\\u00BE\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u00FF\\u0100-\\u167F\\u1681-\\u180D\\u180F-\\u1FFF\\u200B-\\u200D\\u202A-\\u202E\\u203F-\\u2040\\u2054\\u2060-\\u206F\\u2070-\\u218F\\u2460-\\u24FF\\u2776-\\u2793\\u2C00-\\u2DFF\\u2E80-\\u2FFF\\u3004-\\u3007\\u3021-\\u302F\\u3031-\\u303F\\u3040-\\uD7FF\\uF900-\\uFD3D\\uFD40-\\uFDCF\\uFDF0-\\uFE44\\uFE47-\\uFFFD\\U00010000-\\U0001FFFD\\U00020000-\\U0002FFFD\\U00030000-\\U0003FFFD\\U00040000-\\U0004FFFD\\U00050000-\\U0005FFFD\\U00060000-\\U0006FFFD\\U00070000-\\U0007FFFD\\U00080000-\\U0008FFFD\\U00090000-\\U0009FFFD\\U000A0000-\\U000AFFFD\\U000B0000-\\U000BFFFD\\U000C0000-\\U000CFFFD\\U000D0000-\\U000DFFFD\\U000E0000-\\U000EFFFD]|\\\\u[0-9a-fA-F]\{4\}|\\\\U[0-9a-fA-F]\{8\}|[eEpP][+\\-])*") {
@@ -692,6 +750,35 @@ def private diagnose(var lx : PpLexer; what : string) {
     lx.diags |> push(PpDiag(file = lx.file, offset = lx.tok.offset, line = lx.tok.line, col = lx.tok.col, what = what))
 }
 
+//! clang's error at the BAD_UCN token just read, which names `u`: at its backslash, or at the `u`
+//! for digits past 32 bits; diagnosed on a directive's line, and but for those digits in a skipped
+//! group, as clang diagnoses it
+[arch(at="ARCHITECTURE.md#pp-tokens")]
+def private diagnose_ucn(var lx : PpLexer; u : Ucn) {
+    let fault = ucn_fault(u)
+    if (fault == UcnFault.overflow) {
+        diagnose(lx, "hex escape sequence out of range")
+        lx.diags[length(lx.diags) - 1].offset++
+        lx.diags[length(lx.diags) - 1].col++
+    } elif (fault == UcnFault.control) {
+        diagnose(lx, "universal character name refers to a control character")
+    } elif (fault == UcnFault.basic) {
+        diagnose(lx, "character '{to_char(int(u.cp))}' cannot be specified by a universal character name")
+    } else {
+        diagnose(lx, "invalid universal character")
+    }
+    lx.diags[length(lx.diags) - 1].on_lines = true
+    lx.diags[length(lx.diags) - 1].when_skipped = fault != UcnFault.overflow
+}
+
+// whether the `len` bytes at `p` hold a named UCN, `\N{`
+def private has_named_ucn(p : uint8 const?; len : int) : bool {
+    for (i in range(len - 2)) {
+        return true if (int(unsafe(p[i])) == '\\' && int(unsafe(p[i + 1])) == 'N' && int(unsafe(p[i + 2])) == '{')
+    }
+    return false
+}
+
 //! Read the next token into `lx.tok`; false at the end of the file, `lx.tok.kind` then EOF.
 [arch(at="ARCHITECTURE.md#pp-lexer")]
 def pp_next(var lx : PpLexer) : bool {
@@ -719,6 +806,12 @@ def pp_next(var lx : PpLexer) : bool {
     if (t.kind == int(PpTok.INVALID_BYTE)) {
         lx.tok.kind = int(PpTok.OTHER)
         diagnose(lx, "invalid UTF-8: byte {int(lx.flex.bytes[t.start])}")
+    } elif (t.kind == int(PpTok.BAD_UCN)) {
+        lx.tok.kind = int(PpTok.OTHER)
+        diagnose_ucn(lx, read_ucn(unsafe(lx.flex.data + t.start), 0, t.len))
+    } elif (t.kind == int(PpTok.UCN_IDENTIFIER) && has_named_ucn(unsafe(lx.flex.data + t.start), t.len)) {
+        diagnose(lx, "a named universal character name is not supported")
+        lx.diags[length(lx.diags) - 1].on_lines = true
     }
     return true
 }

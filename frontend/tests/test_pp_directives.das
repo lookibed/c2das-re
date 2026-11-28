@@ -885,6 +885,15 @@ def private lexer_marks(pp : Preprocessor) : string {
     return join(parts, " | ")
 }
 
+[test(description = "a UCN clang refuses is its error on a directive's line too, and in a skipped group too but for digits past 32 bits, as clang diagnoses it; an invalid UTF-8 byte on a directive's line stays marked so")]
+def test_refused_ucn_marks(t : T?) {
+    var pp <- started([("main.c", "#define m\\u0024n 1\n#if 0\na\\u0024b caf\\u\{1000000e9\}\n#endif\n#define q \xff\n#ifdef r\\u\{D800\}\n#endif\n")])
+    t |> equal(stream(pp), "")
+    t |> equal(lexer_marks(pp), ("1:10 character '$' cannot be specified by a universal character name | " +
+                                 "3:2 character '$' cannot be specified by a universal character name | 3:14 hex escape sequence out of range skipped | " +
+                                 "5:11 invalid UTF-8: byte 255 directive | 6:9 invalid universal character"))
+}
+
 [test(description = "an #elif or #else line ending an active group is read as that group's, as clang reads it: a poisoned name on it is an error and its bad byte is not skipped; the line of one ending a skipped group or met in one stays quiet")]
 def test_elif_else_after_active_group_read_active(t : T?) {
     var pp <- started([("main.c", ("#pragma GCC poison zap\n#if 1\n#elif zap \xff\n#endif\n#if 1\n#else zap \xff\n#endif\n#if 0\n#elif 1\n#else zap\n#endif\n" +

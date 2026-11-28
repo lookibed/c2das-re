@@ -171,9 +171,48 @@ def private names(text : string) : string {
 def test_ucn_names(t : T?) {
     t |> equal(names("caf\\u00e9 caf\\U000000E9 caf\\u\{e9\} caf\u00e9 x\\u0531\\u00aay \\U0001F600"),
                "caf\u00e9 =caf\u00e9 =caf\u00e9 =caf\u00e9 x\u0531\u00aay \U0001F600")
-    t |> equal(names("\\u0069nt int a\\ud800 \\U00110000"), "\\u0069nt int a\\ud800 \\U00110000")
+    t |> equal(names("\\u0069nt int a\\ud800 \\U00110000"), "nt int a")
     t |> equal(lexed("\\u00AB a\\u00ABb \\u0300x x\\u0300 \\U0001F600"), "O:\\u00AB I:a\\u00ABb O:\\u0300 I:x I:x\\u0300 I:\\U0001F600")
     t |> equal(lexed("a\\u\{e9\}b \\u\{ \\u00e9\\u\{4e00\} \"\\u00e9\""), "I:a\\u\{e9\}b O:\\ I:u P:\{ I:\\u00e9\\u\{4e00\} S:\"\\u00e9\"")
+}
+
+// every token of `text`, as `lexed` gives them, then each lexer diagnostic, `<line>:<col> <what>`
+def private lexed_with_diags(text : string) : string {
+    var lx : PpLexer
+    pp_open_text(lx, text, 1)
+    var parts : array<string>
+    while (pp_next(lx)) {
+        parts |> push("{class_of(lx.tok.kind)}:{pp_spelling(lx)}")
+    }
+    let diags <- [for (d in lx.diags); "| {d.line}:{d.col} {d.what}"]
+    parts |> push_from(diags)
+    return join(parts, " ")
+}
+
+[test(description = "a UCN clang refuses - one naming a control or another basic character (`$`, `@` and a backquote among them), a surrogate, or delimited digits past 32 bits - ends the name before it and is an OTHER token of its own with clang's error, in every spelling; Unicode whitespace and a code point past U+10FFFF end it with none, as clang's -E lexes them")]
+def test_ucn_refused(t : T?) {
+    t |> equal(lexed_with_diags("a\\u0024b a\\u\{24\}b a\\u0040b a\\u0060b \\u0024x"),
+               ("I:a O:\\u0024 I:b I:a O:\\u\{24\} I:b I:a O:\\u0040 I:b I:a O:\\u0060 I:b O:\\u0024 I:x " +
+                "| 1:2 character '$' cannot be specified by a universal character name | 1:11 character '$' cannot be specified by a universal character name " +
+                "| 1:20 character '@' cannot be specified by a universal character name | 1:29 character '`' cannot be specified by a universal character name " +
+                "| 1:37 character '$' cannot be specified by a universal character name"))
+    t |> equal(lexed_with_diags("a\\u\{D800\}b a\\uD800b \\u\{69\}nt a\\u0001b a\\u009Fb"),
+               ("I:a O:\\u\{D800\} I:b I:a O:\\uD800 I:b O:\\u\{69\} I:nt I:a O:\\u0001 I:b I:a O:\\u009F I:b " +
+                "| 1:2 invalid universal character | 1:13 invalid universal character | 1:21 character 'i' cannot be specified by a universal character name " +
+                "| 1:31 universal character name refers to a control character | 1:40 universal character name refers to a control character"))
+    t |> equal(lexed_with_diags("caf\\u\{1000000e9\} caf\\u\{100000000\}x a\\u\{FFFFFFFF\}b caf\\u\{0000000000e9\}"),
+               ("I:caf O:\\u\{1000000e9\} I:caf O:\\u\{100000000\} I:x I:a O:\\u\{FFFFFFFF\} I:b I:caf\\u\{0000000000e9\} " +
+                "| 1:5 hex escape sequence out of range | 1:22 hex escape sequence out of range"))
+    t |> equal(lexed_with_diags("x\\u00A0y x\\u2028y x\\u3000y x\\u\{A0\}y x\\u00A9y a\\u\{110000\}b a\\U00110000b"),
+               "I:x O:\\u00A0 I:y I:x O:\\u2028 I:y I:x O:\\u3000 I:y I:x O:\\u\{A0\} I:y I:x\\u00A9y I:a O:\\u\{110000\} I:b I:a O:\\U00110000 I:b")
+}
+
+[test(description = "a named UCN, `\\N\{...\}`, is in its identifier and not read: the name keeps its bytes, never cut back to the part before it, and the lexer's error says it is not supported")]
+def test_ucn_named(t : T?) {
+    t |> equal(lexed_with_diags("caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} \\N\{NOPE\}x"),
+               ("I:caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} I:\\N\{NOPE\}x | 1:1 a named universal character name is not supported " +
+                "| 1:40 a named universal character name is not supported"))
+    t |> equal(names("caf\\N\{X\} caf\\N\{X\} caf"), "caf\\N\{X\} =caf\\N\{X\} caf")
 }
 
 [test(description = "comments are skipped as one space: `has_space` follows them, `at_bol` only a newline outside them (C11 6.10p2)")]
