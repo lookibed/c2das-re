@@ -1075,6 +1075,18 @@ def test_queries_in_text(t : T?) {
     t |> equal(diagnostics(pp), "E 7:3 '__has_include' must be used within a preprocessing directive | E 7:40 missing '(' after '__has_attribute'")
 }
 
+[test(description = "a query in the text reads the token after its name unexpanded, as clang does: a macro bringing the ( is the token in its place, an error, and consumed; a query an argument or the unit ends in before its ( or its ) is clang's error where the reader stands, and hands out nothing")]
+def test_query_in_text_ends(t : T?) {
+    let r = expanded(("#define F(x) x(unused) end\na F(__has_attribute) b\n#define G(x) [x]\nc G(__has_attribute) d\n#define LP (\n" +
+                      "a __has_attribute LP unused) b\ne __has_attribute("))
+    t |> equal(r.out, "a ( unused ) end b | c [ ] d | a 0 unused ) b | e")
+    t |> equal(r.diags, ("E 2:20 missing '(' after '__has_attribute' | E 4:20 missing '(' after '__has_attribute' | " +
+                         "E 6:19 missing '(' after '__has_attribute' | E 7:19 unterminated function-like macro invocation"))
+    let at_end = expanded("a __has_attribute")
+    t |> equal(at_end.out, "a")
+    t |> equal(at_end.diags, "E 1:18 missing '(' after '__has_attribute'")
+}
+
 [test(description = "an empty argument in __VA_OPT__'s contents is a placemarker, and the contents keep theirs, so ## beside __VA_OPT__ pastes with it and the token next to it stays apart (C23 6.10.5.1), as clang reads it")]
 def test_va_opt_placemarkers(t : T?) {
     let defs = ("#define ab def\n#define bc ghi\n#define abc jkl\n#define F5(x,...) a ## __VA_OPT__(x##x 1) ## a\n#define F6(x,...) a ## __VA_OPT__(1 x##x) ## a\n" +

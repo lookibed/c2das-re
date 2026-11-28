@@ -196,8 +196,9 @@ file times. clang's other builtin names, the `__has_*` family but `__has_cpp_att
 under C does not have, `__is_identifier`, `__is_target_*` and `__building_module`, are the `#if`
 evaluator's (`ARCHITECTURE_EVAL.md` section 50): PP.3 hands them out as names in a directive line,
 and `PpExpansion.is_builtin` tells `defined` they are there. In the text a feature query is replaced
-by its answer (`text_query`, `pp_eval_query`), as clang does - the operand read with expansion but
-for the queries clang reads unexpanded, `__has_c_attribute`'s answer with clang's `L` - and an
+by its answer (`text_query`, `pp_eval_query`), as clang does - its `(` read unexpanded, the operand
+with expansion but for the queries clang reads unexpanded, `__has_c_attribute`'s answer with clang's
+`L`, one the input ends in clang's error where the reader stands, with no answer - and an
 include query is clang's error "must be used within a preprocessing directive", handed out as it is.
 A `#define` of a builtin name no macro defines is clang's warning "redefining builtin macro" and the
 definition takes over; an `#undef` of one is "undefining builtin macro" and removes the builtin for

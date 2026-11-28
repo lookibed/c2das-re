@@ -191,6 +191,15 @@ def private diag(var pp : Preprocessor; severity : PpSeverity; t : PpOutToken; w
     pp.diags |> push(d)
 }
 
+//! a diagnostic where the reader stands (`pp_reader_place`), where clang places what the end of the
+//! input - a barrier's or the unit's - cut off
+[arch(at="ARCHITECTURE_PP.md#pp-diags")]
+def private diag_at_reader(var pp : Preprocessor; severity : PpSeverity; what : string) {
+    let at = pp_reader_place(pp.lx)
+    pp.diags |> push(PpDiagnostic(severity = severity, file = at.file, offset = at.offset, line = at.line, col = at.col,
+                                  pname = pp.state.pname, pline = uint(at.line) + pp.state.line_delta, what = what, raised = at))
+}
+
 //! a diagnostic at the body token `at` of `call`'s replacement while it is built, placed at the
 //! call's use (`use_place`)
 [arch(at="ARCHITECTURE_EXPAND.md#pp-places")]
@@ -1295,8 +1304,10 @@ def private open_destringized(var ex : PpExpander; var pp : Preprocessor; str : 
 //! `__has_include`, `__has_include_next` and `__has_embed` are clang's error and handed out as
 //! they are; any other is replaced by its answer (`pp_eval_query`), its operand read with expansion
 //! but for the queries clang reads unexpanded, `__has_c_attribute`'s answer but 0 with clang's `L`.
-//! A token in place of the `(` is clang's error and consumed, the answer 0; a query the input
-//! ends in is clang's unterminated call, and nothing is handed out (false)
+//! The token after the name is read unexpanded, as clang reads it: one in place of the `(` is
+//! clang's error and consumed, the answer 0. A query the input - an argument's, the unit's - ends
+//! in before its `(`, or before its `)`, is clang's error where the reader stands, and nothing is
+//! handed out (false)
 [arch(at="ARCHITECTURE_EXPAND.md#pp-builtins")]
 def private text_query(var ex : PpExpander; var pp : Preprocessor; var t : PpOutToken) : bool {
     let name = t
@@ -1308,8 +1319,13 @@ def private text_query(var ex : PpExpander; var pp : Preprocessor; var t : PpOut
     var toks <- buffer(ex)
     toks |> push(name)
     var next : PpOutToken
-    var read = next_expanded(ex, pp, next)
-    if (read && next.tok.kind == int(PpTok.LPAREN)) {
+    var read = read_raw(ex, pp, next) != -2
+    if (!read) {
+        diag_at_reader(pp, PpSeverity.error, "missing '(' after '{pp_name(pp, sym)}'")
+        recycle(ex, toks)
+        return false
+    }
+    if (next.tok.kind == int(PpTok.LPAREN)) {
         let raw = key_exists(pp.unexpanded_query, sym)
         var depth = 0
         while (read) {
@@ -1319,11 +1335,11 @@ def private text_query(var ex : PpExpander; var pp : Preprocessor; var t : PpOut
             read = raw ? read_raw(ex, pp, next) != -2 : next_expanded(ex, pp, next)
         }
         if (!read) {
-            diag(pp, PpSeverity.error, name, "unterminated function-like macro invocation")
+            diag_at_reader(pp, PpSeverity.error, "unterminated function-like macro invocation")
             recycle(ex, toks)
             return false
         }
-    } elif (read) {
+    } else {
         diag(pp, PpSeverity.error, next, "missing '(' after '{pp_name(pp, sym)}'")
     }
     pp.eval.toks |> clear()
