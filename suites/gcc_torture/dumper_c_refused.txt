@@ -49,6 +49,7 @@ linux 20071220-2
 linux 20090219-1
 linux 20120427-1
 linux 20120427-2
+linux 20180921-1
 linux 20190820-1
 linux 20221006-1
 linux 920302-1
@@ -274,6 +275,7 @@ linux pr85331
 linux pr85582-2
 linux pr85582-3
 linux pr85756
+linux pr87053
 linux pr88904
 linux pr92618
 linux pr92904
