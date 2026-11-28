@@ -4,7 +4,7 @@ Read `ARCHITECTURE_COMMON.md` (repo root) first - its contract binds this docume
 the performance comparison of `docs/very-detailed-plan.md` section 2: C kernels, the harness that
 times them under every lane, and the stored results; the interpreter audit on Lua is in
 `ARCHITECTURE_AUDIT.md`, the guard every sample runs under in `ARCHITECTURE_SAMPLES.md`, the
-exception ledger in `ARCHITECTURE_EXCEPTIONS.md`.
+exception ledger in `ARCHITECTURE_EXCEPTIONS.md`, the preprocessor's probe in `ARCHITECTURE_PP_SPEED.md`.
 
 ## 1. File charters
 
