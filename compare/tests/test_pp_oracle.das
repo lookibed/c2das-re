@@ -1122,13 +1122,21 @@ def test_clang_error_place(t : T?) {
     t |> equal(clang_error_place("u.c:4:10: warning: only\n"), "")
 }
 
-[test(description = "the pragmas clang consumes are GCC system_header and GCC dependency, each as a whole word; any other pragma is counted")]
+[test(description = "the pragmas clang consumes are GCC system_header and GCC dependency, each as a whole word; any other pragma is counted: a unit with a GCC dependency and a weak pragma has one pragma on each side and is clean", timeout = 1200)]
 def test_clang_consumes_pragma(t : T?) {
     t |> success(clang_consumes_pragma("GCC system_header"))
     t |> success(clang_consumes_pragma("GCC dependency \"x.c\" extra"))
     t |> success(!clang_consumes_pragma("GCC system_headers"))
     t |> success(!clang_consumes_pragma("GCC visibility push ( default )"))
     t |> success(!clang_consumes_pragma("once"))
+    var error : string
+    let flags <- preprocess_flags(error)
+    let setup <- pp2_setup(error)
+    let work = path_join(test_temp_dir(), "pp6_consumed")
+    mkdir_rec(work)
+    let r <- compare_unit_pp2(unit_file("pp6_consumed.c", "#pragma GCC dependency \"pp6_consumed.c\"\n#pragma weak x\nint x;\n"), work, flags,
+                              setup.entries, setup.search, 5, true)
+    t |> equal("{r.clang_pragmas} {r.pp_pragmas} {r.cls}", "1 1 clean", "{r.shown} {r.errors}")
 }
 
 [test(description = "a list line's suffix: a gcc unit from the testsuite root, another fetched one from the fetch root, a fixture from compare/pp; a known-difference entry splits into its pinned difference and its cause")]
@@ -1222,6 +1230,9 @@ def test_gcc_answer(t : T?) {
     t |> equal(same.error, "")
     t |> success(!same.disagrees, same.shown)
     t |> equal(same.shown, "gcc agrees with clang")
+    let laid <- compare_unit_pp2(unit_file("pp6_layout.c", "int b = __has_attribute(\nunused\n);\n"), work, flags, setup.entries, setup.search, 5, true)
+    let layout = gcc_answer(laid, work)
+    t |> success(!layout.disagrees, "gcc breaks the line before its 1, clang does not: no disagreement - {layout.shown}")
     let colons <- compare_unit_pp2("compare/pp/fixtures/pp6/impl_colons.c", work, flags, setup.entries, setup.search, 5, true)
     t |> equal(colons.cls, Pp2Class.differs)
     let colons_gcc = gcc_answer(colons, work)
@@ -1393,26 +1404,26 @@ def private file_at(relative, text : string) : string {
 // run.das -- --pp6 --work <w> and `more` under the environment overrides `env`; the exit code, the output in `out`
 def private run_pp6_cli(more : array<string>; env : array<string>; var out : string&) : int {
     var argv <- daslang_cmd(["dasCRuntime", "c_runtime", "fetch/dasFlex"])
-    argv |> push_from(["compare/pp/run.das", "--", "--pp6", "--work", path_join(test_temp_dir(), "pp6_runs")])
-    argv |> push_from(more)
+    argv |> push_from(["compare/pp/run.das", "--", "--pp6", "--work", path_join(test_temp_dir(), "pp6_runs")], more)
     return run_and_capture(argv, "", env, out, 600.0)
 }
 
 // the lines of `out` that are not daslang's log lines
-def private printed(out : string) : array<string> {
-    return <- [for (l in split(out, "\n")); l; where !empty(l) && !starts_with(l, "[")]
-}
+def private printed(out : string) : array<string> => <- [for (l in split(out, "\n")); l; where !empty(l) && !starts_with(l, "[")]
 
 [test(description = "--print-corpora names the fast set's corpora, and the full set's named corpora then every other committed list, exit 0; with no set it names nothing and exits 1, so preflight's gates never loop over an empty set", timeout = 1200)]
 def test_pp6_print_corpora_cli(t : T?) {
     var out : string
-    t |> equal(run_pp6_cli(["--fast", "--print-corpora"], array<string>(), out), 0, out)
+    let rc1 = run_pp6_cli(["--fast", "--print-corpora"], array<string>(), out)
+    t |> equal(rc1, 0, out)
     t |> equal(join(printed(out), " "), join(pp6_set(false), " "))
     t |> equal(length(printed(out)), 9, out)
-    t |> equal(run_pp6_cli(["--full", "--print-corpora"], array<string>(), out), 0, out)
+    let rc2 = run_pp6_cli(["--full", "--print-corpora"], array<string>(), out)
+    t |> equal(rc2, 0, out)
     t |> equal(join(printed(out), " "), join(pp6_set(true), " "))
     t |> equal(length(printed(out)), 9 + 5 + 8, out)
-    t |> equal(run_pp6_cli(["--print-corpora"], array<string>(), out), 1, out)
+    let rc3 = run_pp6_cli(["--print-corpora"], array<string>(), out)
+    t |> equal(rc3, 1, out)
 }
 
 [test(description = "a unit a known-differences line names passes as known in a corpus list and differs as a unit of a strict corpus: the list never excuses a suite or project unit", timeout = 1200)]
@@ -1420,9 +1431,11 @@ def test_pp6_known_difference_not_in_strict(t : T?) {
     let unit = "compare/pp/fixtures/pp6/std/misc.c"
     let list = file_at("pp6_known/list.txt", "{unit}\n")
     var out : string
-    t |> equal(run_pp6_cli(["--list", list], array<string>(), out), 0, out)
+    let rc4 = run_pp6_cli(["--list", list], array<string>(), out)
+    t |> equal(rc4, 0, out)
     t |> success(find(out, "misc.c: differs (known): ") >= 0, out)
-    t |> equal(run_pp6_cli([unit], array<string>(), out), 1, out)
+    let rc5 = run_pp6_cli([unit], array<string>(), out)
+    t |> equal(rc5, 1, out)
     t |> success(find(out, "misc.c: differs\n") >= 0 && find(out, "1 differ,") >= 0, out)
 }
 
@@ -1430,7 +1443,8 @@ def test_pp6_known_difference_not_in_strict(t : T?) {
 def test_pp6_strict_refusal_is_reference_failure(t : T?) {
     let unit = unit_file("pp6_strict_stop.c", "#error stop\nint x;\n")
     var out : string
-    t |> equal(run_pp6_cli([unit], array<string>(), out), 1, out)
+    let rc6 = run_pp6_cli([unit], array<string>(), out)
+    t |> equal(rc6, 1, out)
     t |> success(find(out, "pp6_strict_stop.c: reference failure (unlisted)") >= 0, out)
     t |> success(find(out, "0 refused by both") >= 0, out)
 }
@@ -1462,8 +1476,10 @@ def test_pp6_wrong_gcc(t : T?) {
     var out : string
     run_and_capture(["chmod", "+x", gcc], out)
     let env <- ["PATH={shim}:{get_env_variable("PATH")}"]
-    t |> equal(run_pp6_cli(["--list", "compare/pp/corpus/pp6.txt"], array<string>(), out), 0, out)
-    t |> equal(run_pp6_cli(["--list", "compare/pp/corpus/pp6.txt"], env, out), 1, out)
+    let rc7 = run_pp6_cli(["--list", "compare/pp/corpus/pp6.txt"], array<string>(), out)
+    t |> equal(rc7, 0, out)
+    let rc8 = run_pp6_cli(["--list", "compare/pp/corpus/pp6.txt"], env, out)
+    t |> equal(rc8, 1, out)
     t |> success(find(out, "impl_colons.c: differs") >= 0, out)
     t |> success(find(out, "gcc-14 -dumpfullversion gives '13.2.0', VERSIONS.md pins gcc '14.3.0'") >= 0, out)
 }
@@ -1506,7 +1522,8 @@ def test_pp6_refusal_pp_accepts_cli(t : T?) {
     let unit = unit_file("pp6_cli_paste_hash.c", "#define A x######x\nint A = 1;\n")
     let list = file_at("pp6_refusal/list.txt", "{unit}\n")
     var out : string
-    t |> equal(run_pp6_cli(["--list", list], array<string>(), out), 1, out)
+    let rc9 = run_pp6_cli(["--list", list], array<string>(), out)
+    t |> equal(rc9, 1, out)
     t |> success(find(out, "pp6_cli_paste_hash.c: implementation-defined (unlisted)") >= 0, out)
     t |> success(find(out, "0 clean, 0 refused by both, 0 implementation-defined (listed), 1 implementation-defined (unlisted)") >= 0, out)
 }
@@ -1514,9 +1531,11 @@ def test_pp6_refusal_pp_accepts_cli(t : T?) {
 [test(description = "a token-oracle run that names no corpus and no unit, or whose corpus list has no unit, fails: no run passes having compared nothing", timeout = 1200)]
 def test_pp6_nothing_compared_fails(t : T?) {
     var out : string
-    t |> equal(run_pp6_cli(array<string>(), array<string>(), out), 1, out)
+    let rc10 = run_pp6_cli(array<string>(), array<string>(), out)
+    t |> equal(rc10, 1, out)
     let empty_list = file_at("pp6_empty/list.txt", "")
-    t |> equal(run_pp6_cli(["--list", empty_list], array<string>(), out), 1, out)
+    let rc11 = run_pp6_cli(["--list", empty_list], array<string>(), out)
+    t |> equal(rc11, 1, out)
 }
 
 [test(description = "a unit listed as implementation-defined whose difference is no longer the listed one fails the run, named as listed with its old difference", timeout = 1200)]
@@ -1524,7 +1543,8 @@ def test_pp6_listed_difference_pinned(t : T?) {
     let unit = file_at("pp6_changed/fixtures/pp6/impl_colons.c", "int \\u00e0 = 1;\n")
     let list = file_at("pp6_changed/list.txt", "{unit}\n")
     var out : string
-    t |> equal(run_pp6_cli(["--list", list], array<string>(), out), 1, out)
+    let rc12 = run_pp6_cli(["--list", list], array<string>(), out)
+    t |> equal(rc12, 1, out)
     t |> success(find(out, "impl_colons.c: differs, listed as implementation-defined: clang [::] | gcc [: :]") >= 0, out)
 }
 
@@ -1561,7 +1581,8 @@ def test_pp_fetch_refuses_bad_pins(t : T?) {
         fwrite(path, text)
         var out : string
         let before = stat("compare/pp/fetch").mtime
-        t |> equal(run_and_capture(["bash", "compare/pp/fetch.sh"], "", ["PP_CORPUS_VERSIONS={path}"], out, 120.0), 1, "{name}: {out}")
+        let rc13 = run_and_capture(["bash", "compare/pp/fetch.sh"], "", ["PP_CORPUS_VERSIONS={path}"], out, 120.0)
+        t |> equal(rc13, 1, "{name}: {out}")
         t |> success(find(out, "fetch: {path}") >= 0, "{name}: {out}")
         t |> equal(stat("compare/pp/fetch").mtime, before, "{name}: compare/pp/fetch untouched")
     }
