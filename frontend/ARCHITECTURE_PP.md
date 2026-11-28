@@ -224,8 +224,8 @@ section 54 says and are no entry: clang's `-E` prints no poison line, and a mess
 diagnostic. Every other pragma (`#pragma warning(...)`, `#pragma GCC ...`, `#pragma` alone) is a
 `PpPragma` in `pp.pragmas`: its place, the tokens handed out before it, and its tokens spelled with a blank where
 the source had space, for the C-IR's ledger. `#pragma GCC dependency` checks its file first, as
-clang does (`dependency`): no `"name"` or `<name>` is an error, a file the search does not find
-fatal; the file's time goes uncompared, as the provider has none.
+clang does (`dependency`), at the name: no `"name"` or `<name>` and an empty one are errors, a file
+the search does not find fatal; the file's time goes uncompared, as the provider has none.
 
 `#ident "text"` and `#sccs "text"` are directives clang's `-E` passes through as a line
 `#ident "text"`. PP.2 keeps each as a `PpPragma` with `ident` set and `text` its string literal, so

@@ -265,12 +265,16 @@ def test_va_opt_definition_errors(t : T?) {
                 "E 14:31 missing ')' after <wide_string_literal> | E 15:28 missing ')' after <unknown> | E 16:18 '##' cannot appear at start of macro expansion"))
 }
 
-[test(description = "#pragma GCC dependency checks its file as clang does: no \"name\" or <name> is an error just past the line, a file not found is fatal, extra tokens are no error, and the ledger keeps each line")]
+[test(description = "#pragma GCC dependency checks its file as clang does: no \"name\" or <name> is an error at the token in its place or just past the line, an empty name is an error, a file not found is fatal at the name, extra tokens are no error, and the ledger keeps each line")]
 def test_pragma_dependency(t : T?) {
-    var pp <- started([("main.c", "#pragma GCC dependency\n#pragma GCC dependency \"h.h\" extra words\n#pragma GCC dependency \"none.h\"\nx\n"), ("h.h", "")])
+    var pp <- started([("main.c", ("#pragma GCC dependency\n#pragma GCC dependency \"h.h\" extra words\n#pragma GCC dependency foo\n" +
+                                   "#pragma GCC dependency L\"h.h\"\n#pragma GCC dependency <h.h\n#pragma GCC dependency \"\"\n#pragma GCC dependency <>\n" +
+                                   "#pragma GCC dependency \"none.h\"\nx\n")), ("h.h", "")])
     t |> equal(stream(pp), "")
-    t |> equal(join([for (d in pp.diags); "{d.line}:{d.col} {d.what}"], " | "), "1:23 expected \"FILENAME\" or <FILENAME> | 3:2 'none.h' file not found")
-    t |> equal(length(pp.pragmas), 3)
+    t |> equal(join([for (d in pp.diags); "{d.line}:{d.col} {d.what}"], " | "),
+               ("1:23 expected \"FILENAME\" or <FILENAME> | 3:24 expected \"FILENAME\" or <FILENAME> | 4:24 expected \"FILENAME\" or <FILENAME> | " +
+                "5:24 expected \"FILENAME\" or <FILENAME> | 6:24 empty filename | 7:24 empty filename | 8:24 'none.h' file not found"))
+    t |> equal(length(pp.pragmas), 8)
 }
 
 [test(description = "nested conditionals take one group each, a skipped group's directives only nest, and misplaced ones are errors")]

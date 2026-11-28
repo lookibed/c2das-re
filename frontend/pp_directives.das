@@ -1989,7 +1989,7 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
         return
     }
     if (gcc && pp.line[1].sym == pp.sym_dependency) {
-        dependency(pp, at)
+        dependency(pp)
     }
     if (n >= 1 && pp.line[0].sym == pp.sym_once) {
         if (n > 1) {
@@ -2016,11 +2016,11 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
 }
 
 //! `#pragma GCC dependency` checks its file as clang does, the ledger keeping the line: no
-//! `"name"` or `<name>` after it is clang's error just past the line, and a file the include search
-//! does not find is its fatal error, as for `#include`; the file's time is not compared, as the file
-//! provider has none
+//! `"name"` or `<name>` after it is clang's error at the token in its place or just past the line,
+//! an empty name clang's error, and a file the include search does not find its fatal error, as for
+//! `#include`, each at the name; the file's time is not compared, as the file provider has none
 [arch(at="ARCHITECTURE_PP.md#pp-pragmas")]
-def private dependency(var pp : Preprocessor; at : PpToken) {
+def private dependency(var pp : Preprocessor) {
     let n = length(pp.line)
     var last = 2
     if (n > 2 && pp.line[2].kind == int(PpTok.LESS)) {
@@ -2030,14 +2030,16 @@ def private dependency(var pp : Preprocessor; at : PpToken) {
     }
     let quoted = n > 2 && pp.line[2].kind == int(PpTok.STRING_LITERAL) && pp.line_text[pp.line[2].at] == '"'u8
     if (!quoted && (n <= 2 || pp.line[2].kind != int(PpTok.LESS) || last == n)) {
-        diagnose_held(pp, PpSeverity.error, line_end(pp), "expected \"FILENAME\" or <FILENAME>")
+        diagnose_held(pp, PpSeverity.error, n > 2 ? pp.line[2] : line_end(pp), "expected \"FILENAME\" or <FILENAME>")
         return
     }
     let spelled = line_header_name(pp, 2, last)
     let name = slice(spelled, 1, length(spelled) - 1)
     var tried : array<string>
-    if (!empty(name) && empty(search_file(pp, name, !quoted, 0, tried)._0)) {
-        diagnose_at(pp, PpSeverity.fatal, at, "'{name}' file not found")
+    if (empty(name)) {
+        diagnose_held(pp, PpSeverity.error, pp.line[2], "empty filename")
+    } elif (empty(search_file(pp, name, !quoted, 0, tried)._0)) {
+        diagnose_held(pp, PpSeverity.fatal, pp.line[2], "'{name}' file not found")
         pp.fatal = true
     }
 }
