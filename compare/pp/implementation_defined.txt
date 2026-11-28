@@ -1,7 +1,5 @@
 # Units clang and gcc disagree on where the preprocessor's stream is gcc's: <unit path suffix><TAB><difference line>, as the --pp6 run's list it: line prints it.
 # compare/pp/ARCHITECTURE_TOKEN_ORACLE.md#pp6; a line passes its unit only when the run gives that difference line.
-c-c++-common/cpp/named-universal-char-escape-5.c	clang refuses, gcc accepts; pp accepts it
-c-c++-common/cpp/named-universal-char-escape-7.c	clang refuses, gcc accepts; pp accepts it
 c-c++-common/cpp/pr58844-1.c	clang refuses, gcc accepts; pp accepts it
 c-c++-common/cpp/pr58844-2.c	clang refuses, gcc accepts; pp accepts it
 fixtures/pp6/impl_colons.c	clang [::] | gcc [: :]; clang [::] | pp [: :]

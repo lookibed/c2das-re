@@ -497,7 +497,7 @@ def private pp_scan(var lx : FlexLexer) : bool {  // nolint:STYLE038 - a rule li
         lx |> emit(int(unsafe(lx.data[lx.tok.start])))
     }
     rule(".") {
-        lx |> emit(utf8_checked(lx))
+        lx |> emit(PpTok.OTHER)
     }
     rule("[\\x80-\\xFF]") {
         lx |> emit(PpTok.INVALID_BYTE)
@@ -573,22 +573,6 @@ def private same_bytes(lx : FlexLexer; a, b, count : int) : bool {
         return false if (unsafe(lx.data[a + i]) != unsafe(lx.data[b + i]))
     }
     return true
-}
-
-//! the `.` rule: OTHER, or INVALID_BYTE with the token cut back to its first byte when that byte and
-//! the next make a surrogate, an overlong form or a code point past U+10FFFF, which `.` admits
-[arch(at="ARCHITECTURE.md#pp-tokens")]
-def private utf8_checked(var lx : FlexLexer) : int {
-    let lead = int(unsafe(lx.data[lx.tok.start]))
-    return int(PpTok.OTHER) if (lead < 0xE0)
-    let next = int(unsafe(lx.data[lx.tok.start + 1]))
-    let valid = ((lead != 0xE0 || next >= 0xA0) && (lead != 0xED || next < 0xA0)
-        && (lead != 0xF0 || next >= 0x90) && (lead != 0xF4 || next < 0x90))
-    return int(PpTok.OTHER) if (valid)
-    lx.pos = lx.tok.start + 1
-    lx.col = lx.tok.col + 1
-    lx.tok.len = 1
-    return int(PpTok.INVALID_BYTE)
 }
 
 //! the length of the line splice whose backslash is at `at` - the backslash, horizontal blanks,

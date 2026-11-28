@@ -268,11 +268,9 @@ The rule list is C11 6.4's pp-token grammar with clang's choices where the stand
 - a header name only in `pp_next_header_name`'s condition, which ends with its token;
 - a NUL byte is whitespace, as clang takes it;
 - any other code point is one OTHER token (6.4p3), and a byte that starts no UTF-8 character is
-  one too, with a diagnostic (`lx.diags`) at its file offset. dasFlex's `.` checks a lead byte and
-  its count of continuation bytes, which is wider than valid UTF-8: it admits a surrogate
-  (`ED A0..BF`), an overlong form (`E0 80..9F`, `F0 80..8F`) and a code point past U+10FFFF
-  (`F4 90..BF`). The `.` rule's action checks the second byte after such a lead and cuts the token
-  back to the lead, so each byte of the sequence is an OTHER token and a diagnostic (clang's split);
+  one too, with a diagnostic (`lx.diags`) at its file offset: dasFlex's `.` takes well-formed UTF-8
+  alone, so each byte of an ill-formed sequence - a surrogate, an overlong form, a code point past
+  U+10FFFF, one cut short - is an OTHER token and a diagnostic (clang's split);
 - an unterminated block comment ends the file with a diagnostic at its `/*`.
 
 A UCN clang refuses (6.4.3p2: below U+00A0, `$` and `@` too, a surrogate, delimited digits past 32
