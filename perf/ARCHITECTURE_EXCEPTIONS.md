@@ -1,7 +1,8 @@
 # perf Architecture - the exception ledger
 
 Companion to `ARCHITECTURE.md` in this folder: the cells of the perf table whose values a reader
-would take for a defect, each with its reason (`ARCHITECTURE_COMMON.md`, the exception ledger).
+would take for a defect, and the timed paths that depart from `REVIEW.md`'s timed-sample duty,
+each with its reason (`ARCHITECTURE_COMMON.md`, the exception ledger).
 
 ## 1. The ledger
 
@@ -32,3 +33,13 @@ would take for a defect, each with its reason (`ARCHITECTURE_COMMON.md`, the exc
   (readable) 1.15 and doomgeneric (readable) 1.13 times native, each within its A/B value, so no
   cell carries a (#48) mark (`ports/ARCHITECTURE_UPSTREAM.md`). What stays above native in `sieve`
   and `str_copy` is not the lookup.
+
+## 2. Departures from the timed-sample duty
+
+- The preprocessor probe's browser loads (`pp_speed_browser.js`, `ARCHITECTURE_PP_SPEED.md`
+  section 5) run unpinned and outside `timed`, since playwright launches the browser, and record
+  `pinned_core` -1. A load is a Chromium of several processes
+  (browser, renderer, network, GPU) running the interpreter's thread pool and V8's wasm compile
+  threads; one core would serialise what a user's browser runs in parallel and time a load no user
+  waits for. The probe's native and node lanes take the pin; the load tables keep the spread rule
+  and the outlier.
