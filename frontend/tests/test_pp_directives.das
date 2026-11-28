@@ -245,18 +245,24 @@ def test_line_marker_empty_name(t : T?) {
     t |> equal(diagnostics(pp), "")
 }
 
-[test(description = "a function-like macro's __VA_OPT__ is checked at the #define as clang checks it: a ( after it, a ) closing it, no __VA_OPT__ inside, no ## at either end of its contents; each is clang's error, after the warning of a macro that is not variadic, and the macro is not defined")]
+[test(description = "a function-like macro's __VA_OPT__ is checked at the #define as clang checks it: a ( after it, a ) closing it, no __VA_OPT__ inside, no ## at either end of its contents and no # before a non-parameter inside; each is clang's error at clang's token, an operand named as clang names it, after the warning of a macro that is not variadic, and the macro is not defined")]
 def test_va_opt_definition_errors(t : T?) {
     let text = ("#define A(x,...) __VA_OPT__\n#define B(x,...) __VA_OPT__ x\n#define C(x,...) __VA_OPT__(\n#define D(x,...) __VA_OPT__(()\n" +
                 "#define E(x,...) __VA_OPT__(__VA_OPT__())\n#define F(x,y,...) x __VA_OPT__(##) y\n#define G(x,y,...) x __VA_OPT__(x ##) y\n" +
-                "#define I(x) __VA_OPT__ x\n#define J(x,...) __VA_OPT__(a) __VA_OPT__() ok\n#define K __VA_OPT__\nA B J K\n")
+                "#define I(x) __VA_OPT__ x\n#define J(x,...) __VA_OPT__(a) __VA_OPT__() ok\n#define K __VA_OPT__\n" +
+                "#define L(x,...) __VA_OPT__(# y)\n#define M(...) __VA_OPT__(#)\n#define N(...) __VA_OPT__(1\n#define O(...) __VA_OPT__(L\"s\"\n" +
+                "#define P(...) __VA_OPT__(@\n#define Q(x,...) ## __VA_OPT__(# x)\n#define S(x) #x\n#define XS(x) S(x)\nA B J K L M XS(L(1,2))\n")
     var pp <- started([("main.c", text)])
-    t |> equal(stream(pp), "A B J K")
-    t |> equal(join([for (d in pp.diags); "{d.line} {d.what}"], " | "),
-               ("1 missing '(' following __VA_OPT__ | 2 missing '(' following __VA_OPT__ | 3 missing ')' after identifier | 4 missing ')' after ')' | " +
-                "5 __VA_OPT__ cannot be nested within its own replacement tokens | 6 '##' cannot appear at start of __VA_OPT__ argument | " +
-                "7 '##' cannot appear at end of __VA_OPT__ argument | 8 __VA_OPT__ can only appear in the expansion of a variadic macro | " +
-                "8 missing '(' following __VA_OPT__ | 10 __VA_OPT__ can only appear in the expansion of a variadic macro"))
+    t |> equal(stream(pp), "A B J K L M XS ( L ( 1 , 2 ) )")
+    t |> equal(join([for (m in pp.macros); pp_name(pp, m.name)], ","), "J,K,S,XS")
+    t |> equal(diagnostics(pp),
+               ("E 1:28 missing '(' following __VA_OPT__ | E 2:29 missing '(' following __VA_OPT__ | E 3:29 missing ')' after identifier | " +
+                "E 4:31 missing ')' after ')' | E 5:29 __VA_OPT__ cannot be nested within its own replacement tokens | " +
+                "E 6:33 '##' cannot appear at start of __VA_OPT__ argument | E 7:37 '##' cannot appear at end of __VA_OPT__ argument | " +
+                "W 8:14 __VA_OPT__ can only appear in the expansion of a variadic macro | E 8:25 missing '(' following __VA_OPT__ | " +
+                "W 10:11 __VA_OPT__ can only appear in the expansion of a variadic macro | E 11:31 '#' is not followed by a macro parameter | " +
+                "E 12:28 '#' is not followed by a macro parameter | E 13:28 missing ')' after <numeric_constant> | " +
+                "E 14:31 missing ')' after <wide_string_literal> | E 15:28 missing ')' after <unknown> | E 16:18 '##' cannot appear at start of macro expansion"))
 }
 
 [test(description = "#pragma GCC dependency checks its file as clang does: no \"name\" or <name> is an error just past the line, a file not found is fatal, extra tokens are no error, and the ledger keeps each line")]
@@ -387,7 +393,7 @@ def test_define(t : T?) {
 def test_define_errors(t : T?) {
     var pp <- started([("main.c", "#define\n#define 1\n#define defined\n#define A(x, x)\n#define B(x\n#define C(x y)\n#define D(1)\n#define E(...) # __VA_ARGS__\n#define F(x) # y\n#define G ## x\n#define H x ##\n#define I(__VA_ARGS__)\n#define R 1\n#define R  1\n#define R 2\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "E 1:2 macro name missing | E 2:9 macro name must be an identifier | E 3:9 'defined' cannot be used as a macro name | E 4:14 duplicate macro parameter name | E 5:11 missing ')' in macro parameter list | E 6:13 expected comma in macro parameter list | E 7:11 invalid token in macro parameter list | E 9:2 '#' is not followed by a macro parameter | E 10:2 '##' cannot appear at either end of a macro expansion | E 11:2 '##' cannot appear at either end of a macro expansion | E 12:11 __VA_ARGS__ can only appear in the expansion of a C99 variadic macro | W 15:2 'R' macro redefined")
+    t |> equal(diagnostics(pp), "E 1:2 macro name missing | E 2:9 macro name must be an identifier | E 3:9 'defined' cannot be used as a macro name | E 4:14 duplicate macro parameter name | E 5:11 missing ')' in macro parameter list | E 6:13 expected comma in macro parameter list | E 7:11 invalid token in macro parameter list | E 9:16 '#' is not followed by a macro parameter | E 10:11 '##' cannot appear at start of macro expansion | E 11:13 '##' cannot appear at end of macro expansion | E 12:11 __VA_ARGS__ can only appear in the expansion of a C99 variadic macro | W 15:2 'R' macro redefined")
     t |> equal(join([for (m in pp.macros); pp_name(pp, m.name)], ","), "E,R,R,R")
 }
 
@@ -552,7 +558,7 @@ def test_define_param_list_ends(t : T?) {
 def test_define_hash_in_body(t : T?) {
     var pp <- started([("main.c", "#define S # x\n#define T(x) x #\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "E 2:2 '#' is not followed by a macro parameter")
+    t |> equal(diagnostics(pp), "E 2:17 '#' is not followed by a macro parameter")
     t |> equal(join([for (m in pp.macros); pp_name(pp, m.name)], ","), "S")
 }
 

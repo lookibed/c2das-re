@@ -1243,65 +1243,71 @@ def private read_params(var pp : Preprocessor; var m : PpMacro) : bool {
     return false
 }
 
-//! the body's own errors: `##` at either end, and in a function-like macro a `#` before no parameter
-//! (`__VA_OPT__` is one) and a malformed `__VA_OPT__` (`va_opt_error`), the first in the body
+//! the body's own errors in clang's order - in a function-like macro a `#` before no parameter
+//! (`__VA_OPT__` is one) and a malformed `__VA_OPT__` (`va_opt_error`), read left to right, then `##`
+//! at the start and at the end - with the body index clang places it at, one past the body for the
+//! line's end
 [arch(at="ARCHITECTURE_PP.md#pp-macros")]
-def private body_error(pp : Preprocessor; m : PpMacro) : string {
-    return "" if (m.count == 0)
+def private body_error(pp : Preprocessor; m : PpMacro) : tuple<what : string; at : int> {
+    return (what = "", at = 0) if (m.count == 0)
     let last = m.first + m.count - 1
-    if (pp.macro_body[m.first].kind == int(PpTok.HASHHASH) || pp.macro_body[last].kind == int(PpTok.HASHHASH)) {
-        return "'##' cannot appear at either end of a macro expansion"
-    }
     if (m.function_like) {
-        var i = m.first
-        while (i <= last) {
+        for (i in range(m.first, last + 1)) {
             if (pp.macro_body[i].kind == int(PpTok.IDENTIFIER) && pp.macro_body[i].sym == pp.sym_va_opt) {
                 let checked = va_opt_error(pp, i, last)
-                return checked.what if (!empty(checked.what))
-                i = checked.close + 1
-                continue
-            }
-            if (pp.macro_body[i].kind == int(PpTok.HASH) && (i == last || pp.macro_body[i + 1].kind != int(PpTok.IDENTIFIER)
+                return checked if (!empty(checked.what))
+            } elif (pp.macro_body[i].kind == int(PpTok.HASH) && (i == last || pp.macro_body[i + 1].kind != int(PpTok.IDENTIFIER)
                     || (find_index(m.params, pp.macro_body[i + 1].sym) < 0 && pp.macro_body[i + 1].sym != pp.sym_va_opt))) {
-                return "'#' is not followed by a macro parameter"
+                return (what = "'#' is not followed by a macro parameter", at = i + 1)
             }
-            i++
         }
     }
-    return ""
+    if (pp.macro_body[m.first].kind == int(PpTok.HASHHASH)) {
+        return (what = "'##' cannot appear at start of macro expansion", at = m.first)
+    }
+    if (pp.macro_body[last].kind == int(PpTok.HASHHASH)) {
+        return (what = "'##' cannot appear at end of macro expansion", at = last)
+    }
+    return (what = "", at = 0)
 }
 
-// how clang names the token at body index `i` in "missing ')' after ..."
+// how clang names the token at body index `i` in "missing ')' after ...": a literal by its prefix's
+// kind, a token no other kind takes `<unknown>`
 def private token_named(pp : Preprocessor; i : int) : string {
     let k = pp.macro_body[i].kind
     return "identifier" if (k == int(PpTok.IDENTIFIER))
-    return "numeric constant" if (k == int(PpTok.PP_NUMBER))
-    return "'{held_spelling(pp.macro_body[i], pp.macro_text)}'"
+    return "<numeric_constant>" if (k == int(PpTok.PP_NUMBER))
+    return "<unknown>" if (k == int(PpTok.OTHER))
+    let spelled = held_spelling(pp.macro_body[i], pp.macro_text)
+    return "'{spelled}'" if (k != int(PpTok.STRING_LITERAL) && k != int(PpTok.CHAR_CONSTANT))
+    let prefix = starts_with(spelled, "u8") ? "utf8_" : starts_with(spelled, "u") ? "utf16_" : starts_with(spelled, "U") ? "utf32_" : starts_with(spelled, "L") ? "wide_" : ""
+    return k == int(PpTok.STRING_LITERAL) ? "<{prefix}string_literal>" : "<{prefix}char_constant>"
 }
 
 //! the `__VA_OPT__` at body index `at` of a function-like macro as clang checks it at the
 //! `#define`: a `(` after it, a `)` closing it before the body ends, no `__VA_OPT__` inside and no
-//! `##` at either end of its contents; clang's error, or the index of its `)`
+//! `##` at either end of its contents; clang's error and the body index it stands at, one past the
+//! body for the line's end, or no error
 [arch(at="ARCHITECTURE_PP.md#pp-macros")]
-def private va_opt_error(pp : Preprocessor; at, last : int) : tuple<what : string; close : int> {
+def private va_opt_error(pp : Preprocessor; at, last : int) : tuple<what : string; at : int> {
     if (at == last || pp.macro_body[at + 1].kind != int(PpTok.LPAREN)) {
-        return (what = "missing '(' following __VA_OPT__", close = at)
+        return (what = "missing '(' following __VA_OPT__", at = at + 1)
     }
     var depth = 0
     for (i in range(at + 1, last + 1)) {
         let k = pp.macro_body[i].kind
         if (k == int(PpTok.IDENTIFIER) && pp.macro_body[i].sym == pp.sym_va_opt) {
-            return (what = "__VA_OPT__ cannot be nested within its own replacement tokens", close = i)
+            return (what = "__VA_OPT__ cannot be nested within its own replacement tokens", at = i)
         }
         if (k == int(PpTok.HASHHASH) && i == at + 2) {
-            return (what = "'##' cannot appear at start of __VA_OPT__ argument", close = i)
+            return (what = "'##' cannot appear at start of __VA_OPT__ argument", at = i)
         }
         depth += k == int(PpTok.LPAREN) ? 1 : k == int(PpTok.RPAREN) ? -1 : 0
         if (depth == 0) {
-            return (what = pp.macro_body[i - 1].kind == int(PpTok.HASHHASH) ? "'##' cannot appear at end of __VA_OPT__ argument" : "", close = i)
+            return (what = pp.macro_body[i - 1].kind == int(PpTok.HASHHASH) ? "'##' cannot appear at end of __VA_OPT__ argument" : "", at = i)
         }
     }
-    return (what = "missing ')' after {token_named(pp, last == at + 1 ? at : last)}", close = last)
+    return (what = "missing ')' after {token_named(pp, last == at + 1 ? at : last)}", at = last + 1)
 }
 
 //! Whether two definitions of one name are the same (C11 6.10.3p2): parameters, spellings, and
@@ -1363,8 +1369,14 @@ def private do_define(var pp : Preprocessor; at : PpToken) {
         }
     }
     let error = body_error(pp, m)
-    if (!empty(error)) {
-        diagnose_at(pp, PpSeverity.error, at, error)
+    if (!empty(error.what)) {
+        let past = error.at > m.first + m.count - 1
+        var place = pp.macro_body[past ? error.at - 1 : error.at]
+        if (past) {
+            place.offset += place.len
+            place.col += place.len
+        }
+        diagnose_held(pp, PpSeverity.error, place, error.what)
         return
     }
     let old = pp.macro_of?[m.name] ?? -1
