@@ -160,7 +160,8 @@ let KEYWORDS <- fixed_array(
 //! presumed place: `file` an index of the preprocessor's `names`, `line` and `col`, of the outermost
 //! macro name for a token of an expansion. `read_file` and `read_line` place it in the file as read,
 //! `#line` and line markers aside, where clang's expansion location puts it; `expanded` marks a
-//! token a macro expansion made.
+//! token a macro expansion made, `call` and `copy` its place in the expansion record
+//! (`ARCHITECTURE_EXPAND.md#pp-record`): the call it was handed out under and its argument copy.
 struct CToken {
     kind : int
     sym : int       //!< the interned name of an IDENTIFIER or a keyword; -1 for every other kind
@@ -174,6 +175,8 @@ struct CToken {
     read_file : int     //!< an index of the preprocessor's `names`; a preprocessed unit's tokens have only their presumed place
     read_line : int
     expanded : bool
+    call : int = -1     //!< an index of the expansion's `calls`; -1 for a token of the source
+    copy : int          //!< an index of the expansion's `copies`; 0 for none
 }
 
 //! A unit's C tokens, an EOF token last, and what reading them needs: the preprocessor that hands
@@ -514,7 +517,7 @@ def private kept(var unit : CUnit; kind : int) : CToken {
     let as_read = unit.pp.expansion != null
     var tok = CToken(kind = kind, sym = out.tok.sym, spelled = out.spelled, buffer = out.buffer, at = out.at, len = out.len,
                      file = out.pname, line = int(out.pline), col = at.col, read_file = as_read ? unit.pp.files[at.file].name : out.pname,
-                     read_line = as_read ? at.line : int(out.pline), expanded = out.call >= 0)
+                     read_line = as_read ? at.line : int(out.pline), expanded = out.call >= 0, call = out.call, copy = out.copy)
     if (out.spelled == PpSpelled.scratch || out.spelled == PpSpelled.symbol) {
         let span = pp_token_span(unit.pp)
         tok.spelled = PpSpelled.scratch
@@ -696,7 +699,7 @@ def c_tokens_read(var unit : CUnit) : bool {
             unit.splits |> push(unit.pp.emitted - 1)
             unit.toks |> push(colon) // nolint:STYLE012 - the colons append to the unit's tokens
             unit.toks |> push(CToken(kind = colon.kind, sym = -1, spelled = colon.spelled, buffer = colon.buffer, at = colon.at + 1, len = 1,
-                                     read_file = colon.read_file, read_line = colon.read_line, expanded = colon.expanded,
+                                     read_file = colon.read_file, read_line = colon.read_line, expanded = colon.expanded, call = colon.call, copy = colon.copy,
                                      file = colon.file, line = colon.line, col = colon.expanded ? colon.col : colon.col + 1))
             continue
         } elif (kind == int(CTok.EOF)) {

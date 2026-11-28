@@ -168,10 +168,15 @@ def private leave(var p : CParser) {
     p.depth--
 }
 
+//! a new node of `kind` from token `tok` to the token before the cursor, its `last` unless the
+//! caller sets it
 def private node(var p : CParser; kind : CNode; tok : int; op : int = 0; a : int = -1; b : int = -1; c : int = -1) : int {
-    p.ast.nodes |> push(CNodeRec(kind = kind, op = op, a = a, b = b, c = c, d = -1, next = -1, tok = tok))
+    p.ast.nodes |> push(CNodeRec(kind = kind, op = op, a = a, b = b, c = c, d = -1, next = -1, tok = tok, last = p.pos - 1))
     return length(p.ast.nodes) - 1
 }
+
+//! the token node `n` ends at, or the one before the cursor for no node
+def private end_of(p : CParser; n : int) : int => n >= 0 ? p.ast.nodes[n].last : p.pos - 1
 
 //! the token node `n` starts at, or the cursor's for no node
 def private start_of(p : CParser; n : int) : int => n >= 0 ? p.ast.nodes[n].tok : p.pos
@@ -857,6 +862,7 @@ def private postfix(var p : CParser; first : int) : int {
             }
             lhs = node(p, CNode.MEMBER, at, k, lhs, sym(p))
             p.pos++
+            p.ast.nodes[lhs].last = p.pos - 1
         } elif (k == int(CTok.INC) || k == int(CTok.DEC)) {
             p.pos++
             lhs = node(p, CNode.POSTFIX, at, k, lhs)
@@ -1071,6 +1077,7 @@ def private reduce(var p : CParser) {
     p.operators |> pop()
     p.operands |> pop()
     let n = node(p, CNode.BINARY, start_of(p, lhs), op, lhs, rhs)
+    p.ast.nodes[n].last = end_of(p, rhs)
     p.operands[top - 1] = n
 }
 
@@ -1622,6 +1629,15 @@ def private if_statement(var p : CParser) : int {
     for (_ in range(scopes)) {
         c_scope_close(p)
     }
+    // every `if` of an `else if` chain ends where the chain's last branch ends
+    let branch = prev >= 0 && p.ast.nodes[prev].c >= 0 ? p.ast.nodes[prev].c : prev >= 0 ? p.ast.nodes[prev].b : -1
+    let chain_end = end_of(p, branch)
+    var link = first
+    for (_ in range(scopes)) {
+        break if (link < 0)
+        p.ast.nodes[link].last = chain_end
+        link = p.ast.nodes[link].c
+    }
     return first
 }
 
@@ -1635,6 +1651,7 @@ def private switch_or_while(var p : CParser) : int {
     let e = c_expression(p)
     take(p, CTok.RPAREN)
     let n = node(p, k == int(CTok.SWITCH) ? CNode.SWITCH : CNode.WHILE, at, 0, e, secondary(p))
+    p.ast.nodes[n].last = end_of(p, p.ast.nodes[n].b)
     c_scope_close(p)
     return n
 }
@@ -1649,9 +1666,12 @@ def private do_statement(var p : CParser) : int {
     take(p, CTok.LPAREN)
     let e = c_expression(p)
     take(p, CTok.RPAREN)
+    let close = p.pos - 1
     take(p, CTok.SEMI)
     c_scope_close(p)
-    return node(p, CNode.DO, at, 0, body, e)
+    let n = node(p, CNode.DO, at, 0, body, e)
+    p.ast.nodes[n].last = close
+    return n
 }
 
 //! an error at a storage class of `for` declaration `d` other than `auto` and `register` (C11
@@ -1693,6 +1713,7 @@ def private for_statement(var p : CParser) : int {
     take(p, CTok.RPAREN)
     let n = node(p, CNode.FOR, at, 0, init, condition, step)
     p.ast.nodes[n].d = secondary(p)
+    p.ast.nodes[n].last = end_of(p, p.ast.nodes[n].d)
     c_scope_close(p)
     return n
 }
@@ -1797,6 +1818,7 @@ def private unlabeled(var p : CParser) : int {
         } else {
             n = node(p, CNode.GOTO, at, 0, sym(p))
             p.pos++
+            p.ast.nodes[n].last = p.pos - 1
         }
     } elif (k == int(CTok.CONTINUE) || k == int(CTok.BREAK)) {
         p.pos++
@@ -1811,5 +1833,8 @@ def private unlabeled(var p : CParser) : int {
         n = node(p, CNode.EXPR_STMT, at, 0, c_expression(p))
     }
     take(p, CTok.SEMI)
+    if (n >= 0 && p.ast.nodes[n].kind == CNode.NULL_STMT) {
+        p.ast.nodes[n].last = p.pos - 1
+    }
     return n
 }

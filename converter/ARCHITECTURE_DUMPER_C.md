@@ -16,11 +16,13 @@ a file outside the program root (the sidecar's `program_root`, else the main fil
 leaves out the own headers', and a C file outside it is an error, as Dumper A's file policy has it;
 a main file outside the root is refused before it is read.
 
-Dumper C writes no macro spelling yet: its C-IR has no `macro`, `fn_macro` or `macros` (A.6 of the
-plan brings them), so a `--dumper c` module carries no named constant and folds no function-like
-macro expansion into a call of its `[c_macro] def`; the das differs from `--dumper a`'s in those
-places alone, and a sidecar's `no_fold` naming a macro fails under `--dumper c`, as it names no
-macro the program expands. A sidecar's `defines`, `include_dirs` and
+Dumper C writes the macro fields from the frontend's expansion record
+(`frontend/ARCHITECTURE_MACROS.md`): every mark Dumper A writes, with equal content
+(`compare/types/ARCHITECTURE.md#macro-fields`), and the sites Dumper A's matching does not find -
+a statement macro, a call whose arguments are spelled alike, a macro whose body calls one with `##`.
+So a `--dumper c` module carries Dumper A's named constants and folds each expansion Dumper A's
+marks fold; it differs from `--dumper a`'s where the emitter folds a site only Dumper C marks, and
+a sidecar's `no_fold` names the macros the program expands under either dumper. A sidecar's `defines`, `include_dirs` and
 `include_files` are refused, since the builder takes none yet; the C-IR's producer is
 `c2das-dumper-c 0.1`.
 

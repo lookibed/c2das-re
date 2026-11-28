@@ -294,6 +294,19 @@ def private expanded(files : array<tuple<string; string>>) : string {
     return join(parts, " ")
 }
 
+[test(description = "a C token keeps its place in the expansion record: the call it was handed out under (-1 for the source, the `::` split's second colon its first's) and the argument copy it is in (0 for none), as the preprocessor handed it out")]
+def test_expansion_record_of_tokens(t : T?) {
+    var unit : CUnit
+    t |> success(expanded_unit(unit, [("main.c", "#define F(x) [x]\n#define C(x) x\nF(a) b C(::)")]))
+    var parts : array<string>
+    for (tok in unit.toks) {
+        continue if (tok.kind == int(CTok.EOF))
+        let copy = tok.copy == 0 ? "-" : "{unit.pp.expansion.copies[tok.copy].call}.{unit.pp.expansion.copies[tok.copy].k}"
+        parts |> push("{tok.call}/{copy}")
+    }
+    t |> equal(join(parts, " "), "0/- 0/0.0 0/- -1/- 1/1.0 1/1.0")
+}
+
 [test(description = "C source read with macro expansion: a token an expansion makes stands at the outermost macro name, as clang's expansion location does; a source token at its own place")]
 def test_expansion_places(t : T?) {
     t |> run("an object-like and a function-like call, an argument on a later line") @(t : T?) {

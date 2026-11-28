@@ -467,11 +467,17 @@ def c_initializer(var r : CIr; var p : CParser; init, t : int) : CirExpr? {
     let n = p.ast.nodes[init]
     let lit = string_of(p, init)
     if (lit >= 0 && is_char_array(r, t)) {
+        c_macros_enter(r, p, init)
         var s = c_string_literal(r, p, p.ast.nodes[lit].a, p.ast.nodes[lit].b)
         if (s != null) {
             s.t = t
             s.paren = lit != init
         }
+        if (lit != init) {
+            c_macros_leaf(r, p, lit, s)
+        }
+        c_macros_leave(r)
+        c_macros_expr(r, p, init, s)
         return s
     } elif (n.kind != CNode.INIT_LIST) {
         var x = c_expr(r, p, init)
@@ -488,7 +494,11 @@ def c_initializer(var r : CIr; var p : CParser; init, t : int) : CirExpr? {
     if (is_char_array(r, t) && first >= 0 && p.ast.nodes[first].a < 0 && string_of(p, p.ast.nodes[first].b) >= 0) {
         return braced_string(r, p, first, t)
     }
-    return aggregate_list(r, p, init, t)
+    c_macros_enter(r, p, init)
+    var x = aggregate_list(r, p, init, t)
+    c_macros_leave(r)
+    c_macros_expr(r, p, init, x)
+    return x
 }
 
 // a character array's braced list whose first item `first` is its string: the string typed as the

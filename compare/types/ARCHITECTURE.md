@@ -18,11 +18,13 @@ outside `frontend/`, whose code starts no process (`frontend/ARCHITECTURE.md` se
   `describe_types_totals`), the corpora (`c_testsuite_units`, `gcc_torture_units`), the ratchet
   (`ratchet_key`, `ratchet_keys`) and the command line's run (`TypesArgs`, `run_types`). The clang it runs and
   its flags are Dumper A's (`default_clang`, `dumper_frontend_flags`).
+- `macro_fields.das` - the macro fields of two units held node by node (section 4,
+  `compare_macro_fields`), a run's counts (`MacroCounts`, `macro_missing`, `describe_macro_counts`).
 - `run.das` - the command line's entry; from the repository root with `das`: `--c-testsuite` (the
   fetched single-exec suite), `--gcc-torture` (the fetched execute units its `expected_pass.txt`
   lists, Dumper A's passing ids; a suite not fetched is an error and exit 1), units named after the
   flags, `--dialect linux|msvc` (repeatable, both by default), `--ratchet <file>` with
-  `--update-ratchet` (section 3). It prints
+  `--update-ratchet` (section 3), `--macros` with `--show-extra` (section 4). It prints
   each unit that is not an agreement, a line per dialect and the total; with `--ratchet` exit 0
   when every listed unit stays byte-identical, else exit 0 when no unit differs or is
   refused and Dumper A failed on none; 1 otherwise and when no unit is named.
@@ -36,7 +38,9 @@ outside `frontend/`, whose code starts no process (`frontend/ARCHITECTURE.md` se
   another integer result, whose calls convert the library's `size_t` result (all four agree); `aggregate_refused.c`, a record whose initializer holds a wide string
   literal the builder refuses; `aggregate.c`, a record whose initializer holds an `offsetof` (all
   four agree); `constants.c`, the constant forms of `frontend/ARCHITECTURE_CONSTS.md` with the
-  pinned clang's `__builtin_constant_p` answers (all four agree); `aligned_record.c`, an aligned record byte for byte; `refused.c`, a scalar-only unit the builder refuses (a wide string literal).
+  pinned clang's `__builtin_constant_p` answers (all four agree); `aligned_record.c`, an aligned record byte for byte; `refused.c`, a scalar-only unit the builder refuses (a wide string literal); `macros.c`,
+  object-like names and function-like expansions whose macro fields agree, and a statement macro
+  only Dumper C marks (section 4).
 - The tests are `compare/tests/test_types_compare.das`.
 
 ## 2. What is compared {#compared}
@@ -88,3 +92,18 @@ holds. A list only grows otherwise: a run where a listed unit is no longer byte-
 nothing and fails. The lists are written by this run alone, never by hand. Nothing runs the suite
 ratchets on its own: the byte acceptance of a change that can move them runs them; the mechanism's
 test is `compare/tests/test_types_compare.das`.
+
+## 4. The macro fields {#macro-fields}
+
+The byte comparison sets the macro fields aside, so `--macros` holds them apart
+(`compare_macro_fields`): for each unit whose C-IR is byte-identical, the two units' nodes are
+walked in pairs, and every mark of Dumper A must be Dumper C's with equal content - `macro` the same
+name; each `fn_macro` entry one of the node's entries in Dumper C by its macro's name, file and
+line and its arguments' text; each `macro_args` entry one of the node's by its expansion's entry
+and its parameter (a site id is each dumper's own); each `macros` entry the entry of the same name,
+file and line with the same parameters, text and uses. Dumper C knows every expansion
+(`frontend/ARCHITECTURE_MACROS.md`), so a mark it alone writes is counted, and listed with
+`--show-extra`, never a failure, and so is a use Dumper A gives as -1 and Dumper C counts; the
+entries one node lists in another order are counted too. Each mark of Dumper A that Dumper C lacks
+is printed and fails the run (exit 1); a unit that is not byte-identical is not paired, and the
+line per dialect counts the units paired.

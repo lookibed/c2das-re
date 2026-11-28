@@ -269,12 +269,15 @@ struct PpCallArg {
     len : int
 }
 
-//! A token's place in an argument: it is in a copy of argument `k` of call `call`, and `outer` is
-//! the copy it was in before that substitution (an index of the expansion's `copies`, 0 for none).
+//! A token's place in an argument: it is in a copy of argument `k` of call `call`, `outer` is the
+//! copy it was in before that substitution (an index of the expansion's `copies`, 0 for none) and
+//! `from_call` the call it was handed out under before it (-1: the source), which a call an
+//! argument writes (`F(G(b))`'s `G`) is known by once `F`'s replacement takes its tokens.
 struct PpArgCopy {
     call : int
     k : int
     outer : int
+    from_call : int
 }
 
 //! The macro expansion over the directive layer, PP.3's (`pp_expand.das`): `next_token` hands out

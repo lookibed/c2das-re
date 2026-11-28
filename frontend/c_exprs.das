@@ -9,6 +9,7 @@ require daslib/strings_boost
 require c_floats public
 require c_types public
 require c_records public
+require c_macros public
 
 //! The expressions of a unit as Dumper A writes them (`ARCHITECTURE_EXPRS.md`): each parser
 //! expression a C-IR expression node whose `t` is its pool type, with every conversion clang makes
@@ -1519,7 +1520,13 @@ def private call_expr(var r : CIr; var p : CParser; node : CNodeRec; n : int) : 
     } elif (spelled == CHOOSE_EXPR && !key_exists(r.ids, callee.a)) {
         return choose_expr(r, p, node)
     }
-    var fn = callee.kind == CNode.IDENT ? reference(r, p, callee.a, callee.tok, true) : c_expr(r, p, node.a)
+    var fn : CirExpr?
+    if (callee.kind == CNode.IDENT) {
+        fn = reference(r, p, callee.a, callee.tok, true)
+        c_macros_leaf(r, p, node.a, fn)
+    } else {
+        fn = c_expr(r, p, node.a)
+    }
     // a parenthesized name calls what the name binds, as clang reads `(f)(1)`
     var named = node.a
     while (p.ast.nodes[named].kind == CNode.PAREN) {
@@ -1529,9 +1536,19 @@ def private call_expr(var r : CIr; var p : CParser; node : CNodeRec; n : int) : 
 }
 
 //! The C-IR expression of parser expression node `n`, typed by pool types, with no conversion at
-//! its top; null with the error set at the first construct not typed yet.
-[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nodes")]
+//! its top, and the macro fields the expansion record gives it (`c_macros.das`); null with the
+//! error set at the first construct not typed yet.
 def c_expr(var r : CIr; var p : CParser; n : int) : CirExpr? {
+    c_macros_enter(r, p, n)
+    var x = expr_node(r, p, n)
+    c_macros_leave(r)
+    c_macros_expr(r, p, n, x)
+    return x
+}
+
+// the C-IR expression of parser expression node `n`, its macro fields aside
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nodes")]
+def private expr_node(var r : CIr; var p : CParser; n : int) : CirExpr? {
     let node = p.ast.nodes[n]
     let kind = node.kind
     if (kind == CNode.INT) {
