@@ -103,7 +103,7 @@ def test_offsetof(t : T?) {
                "a:char[5]=- ; g:unsigned long long=offsetof<unsigned long long>(struct S, 1)")
 }
 
-[test(description = "offsetof refused where Dumper A does not lower it - a member path, a member an anonymous member holds - and invalid C where clang rejects it: other than a complete record, no such member, a bit-field")]
+[test(description = "offsetof refused where Dumper A does not lower it - a member path, a member an anonymous member holds - and invalid C where clang rejects it: other than a complete record, no such member, a bit-field; a typeof naming no variable is the identifier's error")]
 def test_offsetof_refusals(t : T?) {
     t |> equal(consts_of(RECORD + "unsigned long g = __builtin_offsetof(struct S, d.x);"), "error: t.c:1:159: an offsetof of a member path (`a.b`, `a[i]`) is not typed yet, which Dumper A does not lower")
     t |> equal(consts_of(RECORD + "unsigned long g = __builtin_offsetof(struct S, in);"), "error: t.c:1:188: an offsetof of a member 'in' an anonymous member holds is not typed yet, which Dumper A does not lower")
@@ -111,6 +111,7 @@ def test_offsetof_refusals(t : T?) {
     t |> equal(consts_of("struct Z; unsigned long g = __builtin_offsetof(struct Z, x);"), "error: t.c:1:29: an offsetof of other than a complete struct or union is invalid C, which clang rejects")
     t |> equal(consts_of(RECORD + "unsigned long g = __builtin_offsetof(struct S, zz);"), "error: t.c:1:188: an offsetof of a member 'zz' its record does not have is invalid C, which clang rejects")
     t |> equal(consts_of(RECORD + "unsigned long g = __builtin_offsetof(struct S, bits);"), "error: t.c:1:188: an offsetof of a bit-field is invalid C, which clang rejects")
+    t |> equal(consts_of("struct S \{ int a; \}; unsigned long g = __builtin_offsetof(typeof(yy), a);"), "error: t.c:1:66: the identifier 'yy', which names no variable or function the builder knows, is not typed yet")
 }
 
 [test(description = "offsetof of a record defined only after the use is invalid C, as clang rejects an incomplete type there: in an array size, a function body, and after a pointer declaration built the record early")]
@@ -205,11 +206,12 @@ def test_constant_p_redeclared(t : T?) {
     t |> equal(consts_of("int g(void) \{ int __builtin_constant_p = 1; return __builtin_constant_p; \}"), "return LValueToRValue<int>(__builtin_constant_p)")
 }
 
-[test(description = "integer constant expressions: LLONG_MIN / -1 wraps and % -1 is 0 with no trap, as clang folds them; a shift count past the width or below 0 has no value")]
+[test(description = "integer constant expressions: LLONG_MIN / -1 wraps and % -1 is 0 with no trap, as clang folds them, another dividend's / -1 its negation; a shift count past the width or below 0 has no value")]
 def test_constant_edges(t : T?) {
     t |> equal(consts_of("_Static_assert((-9223372036854775807L - 1) / -1 < 0, \"w\"); _Static_assert((-9223372036854775807L - 1) % -1 == 0, \"r\"); int a[(-2147483647 - 1) / -1 < 0];"), "a:int[1]=-")
     t |> equal(consts_of("int a[1 << 40];"), "error: t.c:1:7: an array size other than an integer constant expression is not typed yet")
     t |> equal(consts_of("int a[4 >> -1];"), "error: t.c:1:7: an array size other than an integer constant expression is not typed yet")
+    t |> equal(consts_of("int a[10 / -1 + 12]; int b[10 % -1 + 3];"), "a:int[2]=- ; b:int[3]=-")
 }
 
 [test(description = "a case value is clang's, refused where Dumper A's own fold (casts dropped, every step in 64 bits) gives another: a narrowing cast, an int overflow, a literal past 63 bits")]
@@ -301,4 +303,117 @@ def test_case_conversion(t : T?) {
     t |> equal(consts_of("int f(long c) \{ switch (c) \{ case 0: return 1; case 4294967296L: return 2; \} return 0; \}"), "case 0 ; return 1<int> ; case 4294967296 ; return 2<int> ; return 0<int>")
     t |> equal(consts_of("int f(int c) \{ switch (c) \{ case 0: switch ((long)c) \{ case 4294967296L: ; \} case 4294967296L: ; \} return 0; \}"), "error: t.c:1:78: a duplicate case value is invalid C, which clang rejects")
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1: ; \} case 2: ; \}"), "error: t.c:1:42: a case label outside a switch is invalid C, which clang rejects")
+}
+
+[test(description = "__builtin_types_compatible_p: a function type with no parameter is refused in either operand alone, and inside an array's element, a function's result or a function's parameter; an operand naming no variable is the identifier's error")]
+def test_types_compatible_unprototyped(t : T?) {
+    t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(int (*)(void), int); \}"), "error: t.c:1:22: a type trait over a function type with no parameter is not typed yet (whether it has a prototype is not in its type)")
+    t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(int, int (*)(void)); \}"), "error: t.c:1:22: a type trait over a function type with no parameter is not typed yet (whether it has a prototype is not in its type)")
+    t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(int (*[2])(), int); \}"), "error: t.c:1:22: a type trait over a function type with no parameter is not typed yet (whether it has a prototype is not in its type)")
+    t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(int (*(*)(int))(), int); \}"), "error: t.c:1:22: a type trait over a function type with no parameter is not typed yet (whether it has a prototype is not in its type)")
+    t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(void (*)(int (*)()), int); \}"), "error: t.c:1:22: a type trait over a function type with no parameter is not typed yet (whether it has a prototype is not in its type)")
+    t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(int, typeof(yy)); \}"), "error: t.c:1:63: the identifier 'yy', which names no variable or function the builder knows, is not typed yet")
+}
+
+[test(description = "alignments: an array of linux's long double (refused under _Alignof, 16 under __alignof__); the __aligned__ and _Alignas spellings and a typeof alias in a unit that spells them refused; a function type refused; a function's aligned(N) spelled __aligned__, two declarators of it refused, a definition holding the use refused whatever item follows; __alignof__ of a function folds in an array size; an operand naming no variable is the identifier's error")]
+def test_alignof_arms(t : T?) {
+    t |> equal(consts_of("unsigned long g = _Alignof(long double[2]);"), "error: t.c:1:19: `_Alignof` of linux's `long double` is not typed yet: clang's 16 is not the 8 Dumper A gives from the C-IR's 64-bit type")
+    t |> equal(consts_of("unsigned long g = __alignof__(long double[2]);"), "g:unsigned long=alignof_v<unsigned long>=16:long double[2]")
+    t |> equal(consts_of("int v __attribute__((__aligned__(16))); unsigned long g = _Alignof(v);"), "error: t.c:1:59: an alignment of a member, or of an expression in a unit that spells `aligned` or `_Alignas` is not typed yet")
+    t |> equal(consts_of("typedef int A; unsigned long g = _Alignof(A); struct S \{ _Alignas(8) int x; \};"), "error: t.c:1:34: an alignment of a type a typedef or `typeof` names in a unit that spells `aligned` or `_Alignas` is not typed yet")
+    t |> equal(consts_of("struct __attribute__((aligned(16))) A16 \{ char c; \}; int z; unsigned long g = _Alignof(typeof(z));"), "error: t.c:1:79: an alignment of a type a typedef or `typeof` names in a unit that spells `aligned` or `_Alignas` is not typed yet")
+    t |> equal(consts_of("struct __attribute__((aligned(16))) A16 \{ char c; \}; unsigned long g = _Alignof(typeof(int));"), "error: t.c:1:72: an alignment of a type a typedef or `typeof` names in a unit that spells `aligned` or `_Alignas` is not typed yet")
+    t |> equal(consts_of("unsigned long g = __alignof__(int(void));"), "error: t.c:1:19: an alignment of a type without one is not typed yet")
+    t |> equal(consts_of("int (*fp)(void); unsigned long g = __alignof__(*fp);"), "error: t.c:1:36: an alignment of a type without one is not typed yet")
+    t |> equal(consts_of("unsigned long g = _Alignof(int(void));"), "error: t.c:1:19: an alignment of a type without one is not typed yet")
+    t |> equal(consts_of("void h(void) __attribute__((aligned(16))), h(void); unsigned long g = __alignof__(h);"), "error: t.c:1:71: an alignment of a function other than GNU's of one an `aligned(N)` attribute aligns is not typed yet")
+    t |> equal(consts_of("int fa(void) __attribute__((aligned(8))); int use(void) \{ int fa(void) __attribute__((aligned(32))); return __alignof__(fa); \} int z;"), "error: t.c:1:109: an alignment of a function other than GNU's of one an `aligned(N)` attribute aligns is not typed yet")
+    t |> equal(consts_of("void h(void) __attribute__((__aligned__(32))); unsigned long g = __alignof__(h);"), "g:unsigned long=alignof_v<unsigned long>=32:func")
+    t |> equal(consts_of("unsigned long g = _Alignof(typeof(yy));"), "error: t.c:1:35: the identifier 'yy', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(consts_of("unsigned long g = __alignof__(yy);"), "error: t.c:1:31: the identifier 'yy', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(consts_of("void h(void) __attribute__((aligned(64))); int a[__alignof__(h)];"), "a:int[64]=-")
+}
+
+[test(description = "__builtin_constant_p is refused over a comma, another such call, a compound literal or a statement expression wherever the argument holds it - a call's argument or callee, a member's base, a cast, a unary operator, sizeof, a binary operand, a conditional; invalid C with no argument; GNU ?: without a middle and a name no variable binds are refused before any answer")]
+def test_constant_p_argument_walk(t : T?) {
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(1 ?: 2); \}"), "error: t.c:1:43: GNU's ?: with no middle operand is not typed yet")
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(); \}"), "error: t.c:1:22: a `__builtin_constant_p` call of other than one argument is invalid C, which clang rejects")
+    t |> equal(consts_of("int k(int); int f(int x) \{ return __builtin_constant_p(0 && k((x, 1))); \}"), "error: t.c:1:35: a `__builtin_constant_p` over a comma operator, another such call, a compound literal or a statement expression is not typed yet (the -O0 answer is the code generator's)")
+    t |> equal(consts_of("int k(int); int f(int x) \{ return __builtin_constant_p(0 && (x, k)(1)); \}"), "error: t.c:1:35: a `__builtin_constant_p` over a comma operator, another such call, a compound literal or a statement expression is not typed yet (the -O0 answer is the code generator's)")
+    t |> equal(consts_of("struct P \{ int a; \} s; int f(int x) \{ return __builtin_constant_p(0 && (x, s).a); \}"), "error: t.c:1:46: a `__builtin_constant_p` over a comma operator, another such call, a compound literal or a statement expression is not typed yet (the -O0 answer is the code generator's)")
+    t |> equal(consts_of("int f(int x) \{ return __builtin_constant_p(0 && (long)(x, 1)); \}"), "error: t.c:1:23: a `__builtin_constant_p` over a comma operator, another such call, a compound literal or a statement expression is not typed yet (the -O0 answer is the code generator's)")
+    t |> equal(consts_of("int f(int x) \{ return __builtin_constant_p(0 && -(x, 1)); \}"), "error: t.c:1:23: a `__builtin_constant_p` over a comma operator, another such call, a compound literal or a statement expression is not typed yet (the -O0 answer is the code generator's)")
+    t |> equal(consts_of("int f(int x) \{ return __builtin_constant_p(sizeof((x, 1))); \}"), "error: t.c:1:23: a `__builtin_constant_p` over a comma operator, another such call, a compound literal or a statement expression is not typed yet (the -O0 answer is the code generator's)")
+    t |> equal(consts_of("int f(int x) \{ return __builtin_constant_p(1 + __builtin_constant_p(x)); \}"), "error: t.c:1:23: a `__builtin_constant_p` over a comma operator, another such call, a compound literal or a statement expression is not typed yet (the -O0 answer is the code generator's)")
+    t |> equal(consts_of("int f(int x) \{ return __builtin_constant_p(0 && (1 ? (x, 1) : 2)); \}"), "error: t.c:1:23: a `__builtin_constant_p` over a comma operator, another such call, a compound literal or a statement expression is not typed yet (the -O0 answer is the code generator's)")
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p((int)\{1\}); \}"), "error: t.c:1:22: a `__builtin_constant_p` over a comma operator, another such call, a compound literal or a statement expression is not typed yet (the -O0 answer is the code generator's)")
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p((\{ 1; \})); \}"), "error: t.c:1:22: a `__builtin_constant_p` over a comma operator, another such call, a compound literal or a statement expression is not typed yet (the -O0 answer is the code generator's)")
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(0 && (int)\{1\}); \}"), "error: t.c:1:22: a `__builtin_constant_p` over a comma operator, another such call, a compound literal or a statement expression is not typed yet (the -O0 answer is the code generator's)")
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(yy); \}"), "error: t.c:1:43: the identifier 'yy', which names no variable or function the builder knows, is not typed yet")
+}
+
+[test(description = "__builtin_constant_p's verdict in each arm of the walk: an enum value, a conditional's false arm, a failing operand under each cast kind, every increment and decrement, the unary operators, && and || after a non-deciding left operand, member, index and dereference reads over a failing base, a member chain, an element's address over a failing index; refused where the evaluator alone answers - a const array's element, a builtin's call, a float out of range, an address compared, a divisor or a shift count the builder cannot fold")]
+def test_constant_p_verdicts(t : T?) {
+    t |> equal(consts_of("const int ca[2] = \{1, 2\}; int f(void) \{ return __builtin_constant_p(ca[1]); \}"), "error: t.c:1:48: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
+    t |> equal(consts_of("enum E \{ e0, e1 \}; int f(void) \{ return __builtin_constant_p((enum E)1); \}"), "return 1<int>")
+    t |> equal(consts_of("int g; int f(void) \{ return __builtin_constant_p(0 ? g : 2); \}"), "g:int=- ; return 1<int>")
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(__builtin_expect(1, 1)); \}"), "error: t.c:1:22: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
+    t |> equal(consts_of("int g; int f(void) \{ return __builtin_constant_p((int *)g); \}"), "g:int=- ; return 0<int>")
+    t |> equal(consts_of("int *ip; int f(void) \{ return __builtin_constant_p((long)ip); \}"), "ip:int*=- ; return 0<int>")
+    t |> equal(consts_of("double d; int f(void) \{ return __builtin_constant_p((int)d); \}"), "d:double=- ; return 0<int>")
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p((int)1e30); \}"), "error: t.c:1:22: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
+    t |> equal(consts_of("int g; int f(void) \{ return __builtin_constant_p((char)g); \}"), "g:int=- ; return 0<int>")
+    t |> equal(consts_of("int *ip; int f(void) \{ return __builtin_constant_p((_Bool)ip); \}"), "ip:int*=- ; return 0<int>")
+    t |> equal(consts_of("int f(int x) \{ return __builtin_constant_p(++x) + __builtin_constant_p(--x) + __builtin_constant_p(x--); \}"), "return binadd<int>(binadd<int>(0<int>, 0<int>), 0<int>)")
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(+1) + __builtin_constant_p(~1) + __builtin_constant_p(!1); \}"), "return binadd<int>(binadd<int>(1<int>, 1<int>), 1<int>)")
+    t |> equal(consts_of("int g; int f(void) \{ return __builtin_constant_p(-g); \}"), "g:int=- ; return 0<int>")
+    t |> equal(consts_of("int g; int f(void) \{ return __builtin_constant_p(1 && g) + __builtin_constant_p(0 || g) + __builtin_constant_p(g && g); \}"), "g:int=- ; return binadd<int>(binadd<int>(0<int>, 0<int>), 0<int>)")
+    t |> equal(consts_of("int g; int f(void) \{ return __builtin_constant_p(&g == 0); \}"), "error: t.c:1:29: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
+    t |> equal(consts_of("int f(int x) \{ return __builtin_constant_p(&x == 0); \}"), "error: t.c:1:23: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(1 / (1 << 40)); \}"), "error: t.c:1:22: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(1 << -1); \}"), "error: t.c:1:22: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
+    t |> equal(consts_of("struct P \{ int a; \} *pp; int f(void) \{ return __builtin_constant_p(pp->a); \}"), "pp:struct P*=- ; return 0<int>")
+    t |> equal(consts_of("struct P \{ int a; \} ps; int f(void) \{ return __builtin_constant_p(ps.a); \}"), "ps:struct P=- ; return 0<int>")
+    t |> equal(consts_of("int *ip; int f(void) \{ return __builtin_constant_p(ip[0]); \}"), "ip:int*=- ; return 0<int>")
+    t |> equal(consts_of("int *ip; int f(void) \{ return __builtin_constant_p(*ip); \}"), "ip:int*=- ; return 0<int>")
+    t |> equal(consts_of("struct Q \{ struct P \{ int a; \} p; \} q; int f(void) \{ return __builtin_constant_p(q.p.a); \}"), "q:struct Q=- ; return 0<int>")
+    t |> equal(consts_of("int g; int arr[4]; int f(void) \{ return __builtin_constant_p(&arr[g]); \}"), "g:int=- ; arr:int[4]=- ; return 0<int>")
+    t |> equal(consts_of("int *ip; int f(void) \{ return __builtin_constant_p(&*ip); \}"), "ip:int*=- ; return 0<int>")
+}
+
+[test(description = "a static object's initializer in each arm of the walk: a conditional's false arm, unary operators, conversions to _Bool and between floating types, a pointer step from either side, a file-scope compound literal's items, a string literal's address, a member through ->, a block extern's address taken; invalid C for a member read, a non-constant item anywhere in a list, a compound literal with a variable; refused for a builtin's call, a step or an index by an address, a block's compound literal")]
+def test_static_initializer_arms(t : T?) {
+    t |> equal(consts_of("int g; int a = 0 ? g : 2;"), "g:int=- ; a:int=cond<int>(LValueToRValue<int>(g), 2<int>)")
+    t |> equal(consts_of("long x = __builtin_expect(1, 1);"), "error: t.c:1:10: a static object's initializer whose constancy clang's evaluator decides and the builder cannot is not typed yet")
+    t |> equal(consts_of("_Bool b = 5; float fl = 1.0; double dd = 1.0f; _Bool bf = 0.5;"), "b:_Bool=IntegralToBoolean<_Bool>(5<int>) ; fl:float=FloatingCast<float>(0x1p+0<double>) ; dd:double=FloatingCast<double>(0x1p+0<float>) ; bf:_Bool=FloatingToBoolean<_Bool>(0x1p-1<double>)")
+    t |> equal(consts_of("int u1 = +1; int u2 = ~1; int u3 = !1;"), "u1:int=unplus<int>(1<int>, -) ; u2:int=unbnot<int>(1<int>, -) ; u3:int=unnot<int>(1<int>, -)")
+    t |> equal(consts_of("int arr[4]; int *p = 1 + arr;"), "arr:int[4]=- ; p:int*=binadd<int*>(1<int>, ArrayToPointerDecay<int*>(arr))")
+    t |> equal(consts_of("int g; int arr[4]; int *p = arr + (long)&g;"), "error: t.c:1:29: a static object's initializer whose constancy clang's evaluator decides and the builder cannot is not typed yet")
+    t |> equal(consts_of("struct P \{ int a; \} ps; int h = ps.a;"), "error: t.c:1:33: a static object's initializer that is no constant is invalid C, which clang rejects")
+    t |> equal(consts_of("int x = (int)\{1\};"), "x:int=LValueToRValue<int>(compound_lit<int>(-, -))")
+    t |> equal(consts_of("struct S \{ int a, b; \}; struct S s2 = (struct S)\{1, 2\};"), "s2:struct S=LValueToRValue<struct S>(compound_lit<struct S>(-, -))")
+    t |> equal(consts_of("int g; int x = (int)\{g\};"), "error: t.c:1:16: a static object's initializer that is no constant is invalid C, which clang rejects")
+    t |> equal(consts_of("int f(void) \{ static int x = (int)\{1\}; return x; \}"), "error: t.c:1:30: a static object's initializer whose constancy clang's evaluator decides and the builder cannot is not typed yet")
+    t |> equal(consts_of("char (*sp)[4] = &\"abc\";"), "sp:char[4]*=unaddr<char[4]*>(str_lit<char[4]>(-, -), -)")
+    t |> equal(consts_of("int g; int *p = &(int)\{g\};"), "error: t.c:1:17: a static object's initializer that is no constant is invalid C, which clang rejects")
+    t |> equal(consts_of("struct S \{ int a, b; \} s; int *q = &((struct S *)&s)->b;"), "s:struct S=- ; q:int*=unaddr<int*>(member<int>(-, -), -)")
+    t |> equal(consts_of("int g; int arr[4]; int *p = &arr[(long)&g];"), "error: t.c:1:29: a static object's initializer whose constancy clang's evaluator decides and the builder cannot is not typed yet")
+    t |> equal(consts_of("int g; int a[2] = \{g, 1\};"), "error: t.c:1:19: a static object's initializer that is no constant is invalid C, which clang rejects")
+    t |> equal(consts_of("const int c = 1; int g; int a[2] = \{g, c\};"), "error: t.c:1:36: a static object's initializer that is no constant is invalid C, which clang rejects")
+    t |> equal(consts_of("const int c = 1; int g; int a[2] = \{c, g\};"), "error: t.c:1:36: a static object's initializer that is no constant is invalid C, which clang rejects")
+    t |> equal(consts_of("int e; void f(void) \{ extern int e; static int *p = &e; \}"), "e:int=- ; f_p:int*=unaddr<int*>(e, -)")
+}
+
+[test(description = "case values: an enumerator in Dumper A's fold, labels Dumper A does not fold written as clang's (a comparison operand, a division by zero only Dumper A's fold meets), refused where its 64-bit fold has no value or another (LLONG_MIN / -1, a shift count past 63); a case range refused; labels converted to the switch's promoted type, char and unsigned char")]
+def test_case_value_arms(t : T?) {
+    t |> equal(consts_of("enum \{ E0 \}; void f(int c) \{ switch (c) \{ case (signed char)255 + E0: ; \} \}"), "error: t.c:1:43: a case value Dumper A folds apart from clang's is not typed yet (its fold drops the casts and holds every step in 64 bits)")
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case -(1 < 2): ; \} \}"), "case -1")
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 + (1 < 2): ; \} \}"), "case 2")
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 / ((signed char)255 - 255): ; \} \}"), "case 0")
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 % ((signed char)255 - 255): ; \} \}"), "case 1")
+    t |> equal(consts_of("void f(long c) \{ switch (c) \{ case (-9223372036854775807L - 1) / -1: ; \} \}"), "error: t.c:1:31: a case value Dumper A folds apart from clang's is not typed yet (its fold drops the casts and holds every step in 64 bits)")
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 << (char)256: ; \} \}"), "error: t.c:1:30: a case value Dumper A folds apart from clang's is not typed yet (its fold drops the casts and holds every step in 64 bits)")
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 ... 3: ; \} \}"), "error: t.c:1:30: this case label is not typed yet")
+    t |> equal(consts_of("void f(char c) \{ switch (c) \{ case 0: case 256: ; \} \}"), "case 0 ; case 256")
+    t |> equal(consts_of("void f(unsigned char c) \{ switch (c) \{ case -1: case 255: ; \} \}"), "case -1 ; case 255")
 }
