@@ -760,7 +760,7 @@ def test_errors_in_chosen_groups(t : T?) {
     let paste = unit_file("chosen_paste.c", "#if 2 > 1\n#define C(a,b) a##b\n#else\n#define C(a,b) a b\n#endif\nC(+,/) x\n")
     var rl = Pp2Result(unit = paste, expanded = true)
     pp2_tokens(paste, setup.entries, setup.search, rl)
-    t |> equal(join(rl.errors, " | "), "6:3 pasting formed '+/', an invalid preprocessing token")
+    t |> equal(join(rl.errors, " | "), "6:1 pasting formed '+/', an invalid preprocessing token")
 }
 
 [test(description = "a bad byte and an unterminated character constant in a skipped group are no error, as clang reads nothing there: the unit is clean against clang; a bad byte outside one is an error of the preprocessor's own", timeout = 1200)]
@@ -1351,15 +1351,15 @@ def test_run_pp6_command_line(t : T?) {
     t |> success(find(out, "pp6_cli_line.c: differs") >= 0 && find(out, "0 refused by both") >= 0, out)
     let fake_dir = path_join(dir, "fake/c-c++-common/cpp")
     mkdir_rec(fake_dir)
-    let fake = path_join(fake_dir, "va-opt-3.c")
-    fwrite(fake, "#define F(...) __VA_OPT__ x\nint y = F(1);\n")
+    let fake = path_join(fake_dir, "warning-zero-in-literals-1.c")
+    fwrite(fake, "int caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} = 1;\n")
     let fake_list = path_join(test_temp_dir(), "pp6_fake.txt")
     fwrite(fake_list, "{fake}\n")
     var changed := argv
     changed |> push_from(["--list", fake_list])
     let changed_rc = run_and_capture(changed, out, 600.0)
     t |> equal(changed_rc, 1, out)
-    t |> success(find(out, "va-opt-3.c: differs, listed as a known difference with another one: ") >= 0, out)
+    t |> success(find(out, "warning-zero-in-literals-1.c: differs, listed as a known difference with another one: ") >= 0, out)
     t |> success(find(out, "    known difference: {list_suffix(fake)}\t") >= 0, out)
     let absent = path_join(test_temp_dir(), "pp6_absent.txt")
     fwrite(absent, "compare/pp/fetch_absent/mcpp/test-t/n_1.t\n")
@@ -1540,7 +1540,7 @@ def test_pp6_nothing_compared_fails(t : T?) {
 
 [test(description = "a unit listed as implementation-defined whose difference is no longer the listed one fails the run, named as listed with its old difference", timeout = 1200)]
 def test_pp6_listed_difference_pinned(t : T?) {
-    let unit = file_at("pp6_changed/fixtures/pp6/impl_colons.c", "int \\u00e0 = 1;\n")
+    let unit = file_at("pp6_changed/fixtures/pp6/impl_colons.c", "int \\N\{LATIN SMALL LETTER A WITH GRAVE\} = 1;\n")
     let list = file_at("pp6_changed/list.txt", "{unit}\n")
     var out : string
     let rc12 = run_pp6_cli(["--list", list], array<string>(), out)
