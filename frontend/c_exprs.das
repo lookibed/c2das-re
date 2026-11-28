@@ -908,9 +908,9 @@ def private float_literal(var r : CIr; p : CParser; tok : int) : CirExpr? {
 //! The size in bytes Dumper A gives pool type `t` (`c_type_size`); -1 for one it has none for.
 def c_size_of(r : CIr; t : int) : int64 => c_type_size(r, t)
 
-// whether pool type `t`, through its arrays, is a record the look-ahead built before its
-// definition, which token `tok` stands before: incomplete there, as clang reads it
-def private defined_later(r : CIr; t, tok : int) : bool {
+//! Whether pool type `t`, through its arrays, is a record the look-ahead built before its
+//! definition, which token `tok` stands before: incomplete there, as clang reads it.
+def c_defined_later(r : CIr; t, tok : int) : bool {
     var u = unq(r, t)
     while (r.pool[u].k == "array") {
         u = unq(r, r.pool[u].elem)
@@ -923,7 +923,7 @@ def private defined_later(r : CIr; t, tok : int) : bool {
 // is invalid C
 def private sizeof_node(var r : CIr; var p : CParser; of_t : int; var operand : CirExpr?; tok : int) : CirExpr? {
     return null if (!c_tag_complete(r, p))
-    if (defined_later(r, of_t, tok)) {
+    if (c_defined_later(r, of_t, tok)) {
         c_reject(r, p, tok, "sizeof of a struct or union defined only after it")
         return null
     }
@@ -1225,7 +1225,7 @@ def private member_access(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
         delete_expr(base)
         c_refuse(r, p, node.tok, "a member access of other than a complete struct or union")
         return null
-    } elif (defined_later(r, rec, node.tok)) {
+    } elif (c_defined_later(r, rec, node.tok)) {
         delete_expr(base)
         c_reject(r, p, node.tok, "a member access of a struct or union defined only after it")
         return null

@@ -113,6 +113,15 @@ def test_offsetof_refusals(t : T?) {
     t |> equal(consts_of(RECORD + "unsigned long g = __builtin_offsetof(struct S, bits);"), "error: t.c:1:188: an offsetof of a bit-field is invalid C, which clang rejects")
 }
 
+[test(description = "offsetof of a record defined only after the use is invalid C, as clang rejects an incomplete type there: in an array size, a function body, and after a pointer declaration built the record early")]
+def test_offsetof_defined_later(t : T?) {
+    let later = "struct L \{ int a, b; \};"
+    t |> equal(consts_of("int a[__builtin_offsetof(struct L, b)]; " + later), "error: t.c:1:7: an offsetof of a struct or union defined only after it is invalid C, which clang rejects")
+    t |> equal(consts_of("int f(void) \{ return __builtin_offsetof(struct L, b); \} " + later), "error: t.c:1:22: an offsetof of a struct or union defined only after it is invalid C, which clang rejects")
+    t |> equal(consts_of("struct L *lp; unsigned long g = __builtin_offsetof(struct L, b); " + later), "error: t.c:1:33: an offsetof of a struct or union defined only after it is invalid C, which clang rejects")
+    t |> equal(consts_of("struct L *lp; " + later + " unsigned long g = __builtin_offsetof(struct L, b);"), "lp:struct L*=- ; g:unsigned long=offsetof<unsigned long>(struct L, 1)")
+}
+
 [test(description = "__builtin_types_compatible_p: the int literal of clang's answer, the types' own qualifiers dropped, an enum compatible with its integer type but not with another enum, an array of unknown size with a sized one, typedefs and typeof resolved; a function type with no parameter refused")]
 def test_types_compatible(t : T?) {
     let enums = "enum E \{ e0 \}; enum F \{ f0 \}; typedef float F1; typedef float F2; int i; double d; "

@@ -77,6 +77,9 @@ def private offsetof_node(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
     if (!is_record(r, rec) || !key_exists(r.layouts, rec)) {
         c_reject(r, p, node.tok, "an offsetof of other than a complete struct or union")
         return null
+    } elif (c_defined_later(r, rec, node.tok)) {
+        c_reject(r, p, node.tok, "an offsetof of a struct or union defined only after it")
+        return null
     }
     let name = c_symbol_text(p.unit, desig.a)
     var field = -1
