@@ -401,6 +401,8 @@ struct OracleArgs {
     full : bool
     @clarg_doc = "with --pp6 and --fast or --full, print the set's corpora one a line and exit: a caller runs each in a process of its own"
     print_corpora : bool
+    @clarg_doc = "with --pp6, compare nothing: fail when a line of the implementation-defined, known-difference or reference-failure list names no unit of the full set's corpora"
+    check_lists : bool
     @clarg_doc = "regenerate the feature-query tables of frontend/predefined/ from the pinned clang, then exit"
     features : bool
     @clarg_doc = "a corpus list for --pp2, --pp3, --pp4 and --pp5: a unit a line, its path then its -I, -D and -x flags (repeatable)"
@@ -501,6 +503,10 @@ struct Pp2Result {
     clang_flags : array<string> //!< the flags clang preprocessed `read` under, the unit's own among them
     preprocessed : string   //!< clang's `-E -P` output
     clang_refused : bool    //!< `clang -E` refused the unit; the preprocessor read it all the same, its errors in `errors`
+    clang_error_at : string //!< where clang's first error stands when it refused the unit: the presumed file's base name and line, `name:line`
+    pp_error_at : string    //!< where the preprocessor's first error in `errors` stands, as `clang_error_at` spells it
+    unreadable : bool       //!< the preprocessor could not open the unit: nothing was read
+    pp_stream : array<OracleToken>  //!< the preprocessor's stream, kept when the unit is not clean or clang refused it
 }
 
 //! The edits the alignment of two streams searches before it gives up.
@@ -582,6 +588,26 @@ def pragma_places(text : string; clang : array<OracleToken>) : array<int> {
     return <- places
 }
 
+//! Whether the pragma ledger entry of text `text` is one clang consumes and its `-E` output prints
+//! no line for: `GCC system_header` and `GCC dependency`, which the ledger keeps as it keeps every
+//! pragma (`frontend/ARCHITECTURE_PP.md#pp-pragmas`), so the oracle counts them on neither side.
+[arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
+def clang_consumes_pragma(text : string) : bool {
+    for (kind in ["GCC system_header", "GCC dependency"]) {
+        return true if (text == kind || starts_with(text, "{kind} "))
+    }
+    return false
+}
+
+// the presumed place of the preprocessor's first error into `result`: its file's base name and line,
+// the physical `line` when the diagnostic carries no presumed one (`pline` 0)
+def private note_error_place(pp : Preprocessor; pname : int; pline : uint; line : int; var result : Pp2Result) {
+    if (empty(result.pp_error_at)) {
+        let name = pname >= 0 && pname < length(pp.names) ? base_name(pp.names[pname]) : ""
+        result.pp_error_at = "{name}:{pline != 0u ? int64(pline) : int64(line)}"
+    }
+}
+
 //! The tokens PP.2 hands out for `unit` read through `fio`, the `linux` feature table answering
 //! the `#if` queries, and what it left to PP.3, into `result`. A diagnostic is placed at the tokens
 //! handed out before it; an error counts as the preprocessor's own unless it names PP.3, and so does
@@ -597,6 +623,7 @@ def pp2_tokens(unit : string; entries, search : array<string>; var result : Pp2R
     let started = (result.expanded ? pp_expand_start(pp, new PpFioProvider(), unit, entries, search, ORACLE_EPOCH)
                                    : pp_start(pp, new PpFioProvider(), unit, entries, search))
     if (!started) {
+        result.unreadable = true
         result.errors |> push("cannot read {unit}")
         return <- tokens
     }
@@ -617,6 +644,7 @@ def pp2_tokens(unit : string; entries, search : array<string>; var result : Pp2R
             if (find(what, "PP.3") >= 0 || (pp.diags[i].undecided && pp.diags[i].severity != PpSeverity.warning)) {
                 result.pp3_at |> push(length(tokens))
             } elif (pp.diags[i].severity != PpSeverity.warning) {
+                note_error_place(pp, pp.diags[i].pname, pp.diags[i].pline, pp.diags[i].line, result)
                 result.errors |> push("{pp.diags[i].line}:{pp.diags[i].col} {what}")
             }
         }
@@ -628,6 +656,7 @@ def pp2_tokens(unit : string; entries, search : array<string>; var result : Pp2R
             } elif (d.undecided) {
                 result.pp3_at |> push(length(tokens))
             } elif (!d.skipped) {
+                note_error_place(pp, d.pname, d.pline, d.line, result)
                 result.errors |> push("{d.line}:{d.col} {d.what}")
             }
         }
@@ -649,15 +678,22 @@ def pp2_tokens(unit : string; entries, search : array<string>; var result : Pp2R
         }
     }
     result.undecided_at := pp.unexpanded
-    result.pp_pragmas = length(pp.pragmas) + length(pp.packs)
-    result.pp_pragma_at |> reserve(result.pp_pragmas)
+    result.pp_pragma_at |> reserve(length(pp.pragmas) + length(pp.packs))
     for (p in pp.pragmas) {
-        result.pp_pragma_at |> push(p.emitted)
+        if (!clang_consumes_pragma(p.text)) {
+            result.pp_pragma_at |> push(p.emitted)
+        }
     }
     for (p in pp.packs) {
         result.pp_pragma_at |> push(p.emitted)
     }
+    result.pp_pragmas = length(result.pp_pragma_at)
     sort(result.pp_pragma_at)
+    unsafe {
+        delete pp.provider
+        delete pp.expansion
+        delete pp
+    }
     return <- tokens
 }
 
@@ -938,6 +974,21 @@ def forced_include_unit(unit : string; includes : array<string>; work : string) 
     return wrapper
 }
 
+//! Where clang's first error in its diagnostics `out` stands: the presumed file's base name and line
+//! of the first `file:line:col: error:` or `fatal error:` line, as `name:line`; "" when none.
+def clang_error_place(out : string) : string {
+    for (line in split(out, "\n")) {
+        var at = find(line, ": error:")
+        at = at >= 0 ? at : find(line, ": fatal error:")
+        continue if (at < 0)
+        var inscope parts <- split(slice(line, 0, at), ":")
+        continue if (length(parts) < 3)
+        let file = join([for (i in range(length(parts) - 2)); parts[i]], ":")
+        return "{base_name(file)}:{parts[length(parts) - 2]}"
+    }
+    return ""
+}
+
 //! One unit through clang (`-E -P`, then `-dump-tokens` of its output, the `#pragma` and `#ident`
 //! lines counted apart) and through PP.2 with the same macros and include path; aligned by kind,
 //! spelling and `at_bol`, and every difference classed. Every difference that differs is shown,
@@ -970,7 +1021,10 @@ def compare_unit_pp2(unit, work : string; flags : array<string>; entries, search
     if (run_and_capture(argv, "", env, out, 300.0) != 0) {
         result.error = "clang -E: {out}"
         result.clang_refused = true
-        result.pp_tokens = length(pp2_tokens(result.read, our_entries, our_search, result))
+        result.clang_error_at = clang_error_place(out)
+        var inscope refused <- pp2_tokens(result.read, our_entries, our_search, result)
+        result.pp_tokens = length(refused)
+        result.pp_stream <- [for (o in refused); o.tok]
         return <- result
     }
     var dump : string
@@ -1000,6 +1054,9 @@ def compare_unit_pp2(unit, work : string; flags : array<string>; entries, search
         }
     }
     result.cls = pp2_class(result)
+    if (result.cls != Pp2Class.clean) {
+        result.pp_stream <- [for (o in ours); o.tok]
+    }
     return <- result
 }
 

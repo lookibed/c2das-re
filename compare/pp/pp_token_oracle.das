@@ -36,8 +36,10 @@ let IMPLEMENTATION_DEFINED = "compare/pp/implementation_defined.txt"
 //! differs from clang and gcc agrees with clang, each with its cause.
 let KNOWN_DIFFERENCES = "compare/pp/known_differences.txt"
 
-//! The named corpora of the fast set: the fixtures, the own headers and c-testsuite.
-let PP6_FAST <- ["frontend", "pp2", "pp3", "pp4", "c-testsuite"]
+//! The corpora of the fast set: the fixtures, the own headers, c-testsuite and the committed lists
+//! of the oracle's own fixtures, which need no fetch.
+let PP6_FAST <- ["frontend", "pp2", "pp3", "pp4", "c-testsuite", "compare/pp/corpus/pp6.txt", "compare/pp/corpus/std.txt",
+                 "compare/pp/corpus/hideset.txt", "compare/pp/corpus/hideset2.txt"]
 
 //! The named corpora the full set adds before every list of `PP6_LISTS`: gcc-torture and every
 //! project's units.
@@ -111,80 +113,115 @@ def private checked_gcc : string {
     return gcc_refusal
 }
 
-//! What gcc gave on a unit clang and the preprocessor disagree on: `error` when gcc refused it,
-//! else whether clang's and gcc's streams disagree and the first difference shown.
+//! clang's `__TIMESTAMP__` at `ORACLE_EPOCH`, given to gcc as a definition: gcc takes the name from
+//! the file's modification time, which no `SOURCE_DATE_EPOCH` fixes.
+let GCC_TIMESTAMP = "Sun Sep  9 01:46:40 2001"
+
+//! What gcc gave on a unit clang and the preprocessor disagree on: `error` when it gave no answer
+//! (not the pinned gcc, or it refused the unit); whether clang's and gcc's streams disagree; the
+//! clang/gcc part of the unit's difference line; and whether the preprocessor's stream is gcc's.
 struct GccAnswer {
     error : string
     disagrees : bool
     shown : string
+    pp_agrees : bool
 }
 
-//! The unit `r` compared once more, under gcc: `gcc -E -P` with `gcc_flags` of clang's flags and
-//! at `ORACLE_EPOCH`, its output token-dumped by clang as clang's own is, aligned with clang's
-//! stream by kind, spelling and `at_bol`, and its `#pragma` lines counted against clang's. On a
-//! unit clang refuses, gcc disagrees when it accepts the unit. A gcc that is not the pinned one
-//! (`checked_gcc`) answers nothing: its error makes the unit differ.
+// the tokens `toks` with no line starts: `-P` lays lines out as each printer likes
+def private without_bol(toks : array<OracleToken>) : array<Pp2Token> =>
+    <- [for (t in toks); Pp2Token(tok = OracleToken(kind = t.kind, spelling = t.spelling))]
+
+// the first difference of `a` and `b` as `clang [...] | <side> [...]`, "" when the streams are equal
+def private first_difference(a : array<OracleToken>; b : array<Pp2Token>; side : string) : string {
+    var gave_up = false
+    var inscope differences <- pp2_differences(a, b, PP2_ALIGN_LIMIT, gave_up)
+    return "" if (empty(differences))
+    let d = differences[0]
+    var inscope b_side <- [for (t in b); t.tok]
+    return "clang [{oracle_spellings(a, d.clang_at, d.clang_count)}] | {side} [{oracle_spellings(b_side, d.pp_at, d.pp_count)}]"
+}
+
+//! The unit `r` compared once more, under gcc: `gcc -E -P` with `gcc_flags` of clang's flags, at
+//! `ORACLE_EPOCH` and `GCC_TIMESTAMP`, its output token-dumped by clang as clang's own is. clang and
+//! gcc disagree when their streams differ by kind or spelling - line starts left out, `-P` lays
+//! lines out as each printer likes - or their `#pragma` line counts differ, or clang refuses the
+//! unit and gcc accepts it. The preprocessor agrees with gcc when it raised no error and its stream
+//! is gcc's as it is compared with clang's - kind, spelling and line start - with as many pragmas.
+//! A gcc that is not the pinned one (`checked_gcc`) answers nothing: its error makes the unit differ.
 [arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
 def gcc_answer(r : Pp2Result; work : string) : GccAnswer {
     var answer = GccAnswer(error = checked_gcc())
-    return answer if (!empty(answer.error))
+    if (!empty(answer.error)) {
+        answer.shown = answer.error
+        return answer
+    }
     var dropped : array<string>
     let out_path = path_join(work, "{base_name(r.unit)}.gcc.i")
-    var argv <- [PP6_GCC, "-E", "-P"]
+    var argv <- [PP6_GCC, "-E", "-P", "-D__TIMESTAMP__=\"{GCC_TIMESTAMP}\""]
     argv |> push_from(gcc_flags(r.clang_flags, dropped), [r.read, "-o", out_path])
     var out : string
     let env <- ["SOURCE_DATE_EPOCH={ORACLE_EPOCH}"]
-    let refused = run_and_capture(argv, "", env, out, 300.0) != 0
-    if (r.clang_refused) {
-        answer.error = refused ? "gcc -E refuses the unit too" : ""
-        answer.disagrees = !refused
-        answer.shown = "clang refuses, gcc accepts"
-        return answer
-    } elif (refused) {
-        answer.error = "gcc -E: {slice(out, 0, 400)}"
+    if (run_and_capture(argv, "", env, out, 300.0) != 0) {
+        answer.error = r.clang_refused ? "gcc -E refuses the unit too" : "gcc -E: {slice(out, 0, 400)}"
+        answer.shown = "gcc refuses"
         return answer
     }
-    var clang_dump_text, gcc_dump_text : string
-    if (clang_dump(r.preprocessed, clang_dump_text) != 0 || clang_dump(out_path, gcc_dump_text) != 0) {
-        answer.error = "clang -dump-tokens of the references' output failed"
+    var gcc_dump_text : string
+    if (clang_dump(out_path, gcc_dump_text) != 0) {
+        answer.error = "clang -dump-tokens of gcc's output failed"
+        answer.shown = answer.error
+        return answer
+    }
+    var inscope gcc <- clang_tokens(gcc_dump_text)
+    let gcc_pragmas = pragma_lines(fread(out_path))
+    var inscope pp <- [for (t in r.pp_stream); Pp2Token(tok = t)]
+    answer.pp_agrees = empty(r.errors) && r.pp_pragmas == gcc_pragmas && empty(first_difference(gcc, pp, "pp"))
+    if (r.clang_refused) {
+        answer.disagrees = true
+        answer.shown = "clang refuses, gcc accepts"
+        return answer
+    }
+    var clang_dump_text : string
+    if (clang_dump(r.preprocessed, clang_dump_text) != 0) {
+        answer.error = "clang -dump-tokens of clang's output failed"
+        answer.shown = answer.error
         return answer
     }
     var inscope clang <- clang_tokens(clang_dump_text)
-    var inscope gcc <- [for (t in clang_tokens(gcc_dump_text)); Pp2Token(tok = t)]
-    var gave_up = false
-    var inscope differences <- pp2_differences(clang, gcc, PP2_ALIGN_LIMIT, gave_up)
-    let gcc_pragmas = pragma_lines(fread(out_path))
-    answer.disagrees = !empty(differences) || gcc_pragmas != r.clang_pragmas
-    if (!empty(differences)) {
-        let d = differences[0]
-        let gcc_side <- [for (t in gcc); t.tok]
-        answer.shown = "clang [{oracle_spellings(clang, d.clang_at, d.clang_count)}] | gcc [{oracle_spellings(gcc_side, d.pp_at, d.pp_count)}]"
-    } elif (answer.disagrees) {
+    var inscope clang_flat <- [for (t in without_bol(clang)); t.tok]
+    var inscope gcc_flat <- without_bol(gcc)
+    answer.shown = first_difference(clang_flat, gcc_flat, "gcc")
+    if (empty(answer.shown) && gcc_pragmas != r.clang_pragmas) {
         answer.shown = "pragma lines: clang {r.clang_pragmas} | gcc {gcc_pragmas}"
+    }
+    answer.disagrees = !empty(answer.shown)
+    if (!answer.disagrees) {
+        answer.shown = "gcc agrees with clang"
     }
     return answer
 }
 
-//! The expansion-oracle class of a unit `clang -E` refuses, in a corpus that is not strict: clean
-//! when the preprocessor raises an error too, else it differs - it accepts what clang refuses.
+//! Whether a unit `clang -E` refuses, in a corpus that is not strict, is refused alike by the
+//! preprocessor: its first error stands where clang's does, the same presumed file and line.
+//! An error elsewhere is another refusal, which hides whatever the preprocessor accepted up to it.
 [arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
-def refusal_class(r : Pp2Result) : Pp2Class => empty(r.errors) ? Pp2Class.differs : Pp2Class.clean
+def refused_alike(r : Pp2Result) : bool => !empty(r.errors) && !empty(r.clang_error_at) && r.pp_error_at == r.clang_error_at
 
 //! The class of a unit to the token oracle.
 enum Pp6Class {
     clean                   //!< the preprocessor's stream is clang's
-    refused                 //!< clang refuses the unit and so does the preprocessor: nothing to compare
-    implementation_defined  //!< it is not, and clang and gcc disagree on the unit
-    differs                 //!< it is not, and gcc agrees with clang, refused the unit, or the corpus is strict
+    refused                 //!< clang refuses the unit and the preprocessor's first error stands at clang's: nothing to compare
+    implementation_defined  //!< it is not, clang and gcc disagree on the unit, and the preprocessor's stream is gcc's
+    differs                 //!< it is not, and gcc agrees with clang, refused the unit, the preprocessor is not gcc either, or the corpus is strict
 }
 
 //! The class of a unit whose expansion-oracle class is `cls`: clean when clean; else
-//! implementation-defined when gcc read the unit (`gcc.error` empty) and disagrees with clang and
-//! the corpus is not `strict`; else it differs.
+//! implementation-defined when the corpus is not `strict`, gcc read the unit (`gcc.error` empty),
+//! disagrees with clang and the preprocessor's stream is gcc's (`gcc.pp_agrees`); else it differs.
 [arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
 def pp6_class(cls : Pp2Class; gcc : GccAnswer; strict : bool) : Pp6Class {
     return Pp6Class.clean if (cls == Pp2Class.clean)
-    return Pp6Class.implementation_defined if (empty(gcc.error) && gcc.disagrees && !strict)
+    return Pp6Class.implementation_defined if (!strict && empty(gcc.error) && gcc.disagrees && gcc.pp_agrees)
     return Pp6Class.differs
 }
 
@@ -193,11 +230,13 @@ def pp6_class(cls : Pp2Class; gcc : GccAnswer; strict : bool) : Pp6Class {
 struct Pp6Totals {
     clean : int
     refused : int
-    known : int             //!< differs, and the known differences name it in a corpus that is not strict
-    listed : int            //!< implementation-defined, and the list names it
+    known : int             //!< differs, and the known differences name it with this difference in a corpus that is not strict
+    listed : int            //!< implementation-defined, and the list names it with this difference
     unlisted : int          //!< implementation-defined, and the list does not name it: fails the run
+    changed : int           //!< a list names it with another difference: fails the run
     differs : int
-    stale : int             //!< listed as implementation-defined, and clean: its line is dropped
+    stale : int             //!< a list names it, and it is clean or refused by both: fails the run
+    missing : int           //!< a list line naming no unit of the full set: fails the run
     oracle : OracleTotals
 }
 
@@ -207,32 +246,72 @@ def operator +=(var a : Pp6Totals; b : Pp6Totals) {
     a.known += b.known
     a.listed += b.listed
     a.unlisted += b.unlisted
+    a.changed += b.changed
     a.differs += b.differs
     a.stale += b.stale
+    a.missing += b.missing
     a.oracle += b.oracle
 }
 
 //! The totals line of `t` headed `name`.
 def describe_pp6_totals(name : string; t : Pp6Totals) : string {
     let o = t.oracle
-    return "{name} {t.clean} clean, {t.refused} refused by both, {t.listed} implementation-defined (listed), {t.unlisted} implementation-defined (unlisted), {t.known} known differences, {t.differs} differ, {o.listed} reference failures (listed), {o.unlisted} reference failures (unlisted), {t.stale + o.stale} listed units clean; {o.tokens} tokens"
+    return "{name} {t.clean} clean, {t.refused} refused by both, {t.listed} implementation-defined (listed), {t.unlisted} implementation-defined (unlisted), {t.known} known differences, {t.changed} listed with another difference, {t.differs} differ, {o.listed} reference failures (listed), {o.unlisted} reference failures (unlisted), {t.stale} listed units clean, {o.stale} listed reference failures preprocessed, {t.missing} list lines in no corpus; {o.tokens} tokens"
 }
 
-//! The run's exit code: 0 when no unit differs, every implementation-defined unit is listed and
-//! every reference failure is listed; else 1.
+//! The run's exit code: 0 when no unit differs, every list line names its unit with the difference
+//! the run gives, every implementation-defined unit and every reference failure is listed and every
+//! list line names a unit; else 1.
 [arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
-def pp6_exit_code(t : Pp6Totals) : int => t.differs == 0 && t.unlisted == 0 && t.oracle.unlisted == 0 ? 0 : 1
+def pp6_exit_code(t : Pp6Totals) : int {
+    let failed = t.differs + t.unlisted + t.changed + t.stale + t.missing + t.oracle.unlisted
+    return failed == 0 ? 0 : 1
+}
 
-//! The preprocessor's answer on a unit that is not clean, beside gcc's in a list line: its first
-//! difference from clang, or that it accepts what clang refuses.
+//! The preprocessor's part of a unit's difference line: on a unit clang refuses, that it accepts it
+//! or where both first errors stand; else its first difference from clang, its first error, or its
+//! pragma lines.
 def pp_answer(r : Pp2Result) : string {
-    return "pp accepts it" if (r.clang_refused)
+    if (r.clang_refused) {
+        return "pp accepts it" if (empty(r.errors))
+        return "clang refuses at {r.clang_error_at}, pp at {r.pp_error_at}: {r.errors[0]}"
+    }
     for (s in r.shown) {
-        let at = find(s, "| pp [")
-        return slice(s, at + 2) if (at >= 0)
+        let at = find(s, "clang [")
+        return slice(s, at) if (at >= 0)
     }
     return "pp error: {r.errors[0]}" if (!empty(r.errors))
     return "pp: pragma lines {r.pp_pragmas}, clang {r.clang_pragmas}"
+}
+
+//! A unit's difference line, what a list line pins: gcc's part (`GccAnswer.shown`), then the
+//! preprocessor's (`pp_answer`); a tab in a spelling written `\t`, the list's separator.
+[arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
+def pp6_difference(r : Pp2Result; gcc : GccAnswer) : string {
+    let text = empty(gcc.shown) ? pp_answer(r) : "{gcc.shown}; {pp_answer(r)}"
+    return replace(text, "\t", "\\t")
+}
+
+//! The path suffix a list line names `unit` by: the path from the fetched tree's own root for a
+//! fetched unit (`c-c++-common/cpp/x.c`, `mcpp/test-t/n_1.t`), from this folder for a fixture.
+def list_suffix(unit : string) : string {
+    for (root in ["compare/pp/fetch/gcc/gcc/testsuite/", "compare/pp/fetch/", "compare/pp/"]) {
+        return slice(unit, length(root)) if (starts_with(unit, root))
+    }
+    return unit
+}
+
+//! A line of `known_differences.txt` read: the difference it pins and its cause, tab-separated.
+struct KnownDifference {
+    difference : string
+    cause : string
+}
+
+//! The pinned difference and the cause of a known-differences entry's text `reason`.
+def known_difference(reason : string) : KnownDifference {
+    let tab = find(reason, "\t")
+    return KnownDifference(cause = reason) if (tab < 0)
+    return KnownDifference(difference = slice(reason, 0, tab), cause = slice(reason, tab + 1))
 }
 
 //! The lists a unit's verdict is read against: the implementation-defined units and the known
@@ -242,79 +321,126 @@ struct Pp6Lists {
     known : array<ReferenceFailure>
 }
 
-//! A unit of class `cls` counted into `totals` against `lists`, and the line printed for it: an
-//! implementation-defined unit is listed or unlisted; a unit that differs is a known difference when
-//! the known differences name it and the corpus is not `strict`; a clean or refused unit either list
-//! names is stale.
+//! A unit of class `cls` whose difference line is `difference` counted into `totals` against
+//! `lists`, and the line printed for it. An implementation-defined unit is listed when the list
+//! names it with `difference`, else unlisted or, named with another, changed; a unit that differs
+//! is a known difference when the known differences name it with `difference` and the corpus is not
+//! `strict`, changed when they name it with another; a clean or refused unit either list names is
+//! stale. A refused unit is printed with both first errors.
 [arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
-def count_pp6(lists : Pp6Lists; unit : string; cls : Pp6Class; strict : bool; var totals : Pp6Totals) : string {
+def count_pp6(lists : Pp6Lists; unit, difference : string; cls : Pp6Class; strict : bool; var totals : Pp6Totals) : string {
     let reason = listed_reason(lists.impl, unit)
-    let cause = listed_reason(lists.known, unit)
+    let known = known_difference(listed_reason(lists.known, unit))
+    let is_known = !empty(known.cause)
     if (cls == Pp6Class.clean || cls == Pp6Class.refused) {
         if (cls == Pp6Class.clean) {
             totals.clean++
         } else {
             totals.refused++
         }
-        if (!empty(reason) || !empty(cause)) {
+        let seen = cls == Pp6Class.refused ? "{unit}: refused by both: {difference}" : ""
+        if (!empty(reason) || is_known) {
             totals.stale++
-            let what = !empty(reason) ? "implementation-defined ({reason})" : "a known difference ({cause})"
+            let what = !empty(reason) ? "implementation-defined ({reason})" : "a known difference ({known.cause})"
             return "{unit}: listed as {what}, {cls}: drop its line"
         }
-        return ""
+        return seen
     } elif (cls == Pp6Class.differs) {
-        if (!empty(cause) && !strict) {
-            totals.known++
-            return "{unit}: differs (known): {cause}"
+        if (is_known && !strict) {
+            if (known.difference == difference) {
+                totals.known++
+                return "{unit}: differs (known): {known.cause}"
+            }
+            totals.changed++
+            return "{unit}: differs, listed as a known difference with another one: {known.difference}"
         }
         totals.differs++
-        return "{unit}: differs"
+        return !empty(reason) ? "{unit}: differs, listed as implementation-defined: {reason}" : "{unit}: differs"
     } elif (empty(reason)) {
         totals.unlisted++
         return "{unit}: implementation-defined (unlisted)"
+    } elif (reason != difference) {
+        totals.changed++
+        return "{unit}: implementation-defined, listed with another difference: {reason}"
     }
     totals.listed++
     return "{unit}: implementation-defined (listed): {reason}"
 }
 
-//! The token oracle over `corpus`: each unit through the expansion oracle, each that is not clean
-//! through gcc, classed and counted against `lists`, each not clean
-//! printed with its differences and gcc's answer, an unlisted implementation-defined unit with the
-//! line that lists it; then the corpus's totals line.
+//! The token oracle over `corpus`: each unit through the expansion oracle; a unit clang refuses in a
+//! corpus that is not strict refused by both when `refused_alike`, else through gcc; each other unit
+//! that is not clean through gcc; each classed and counted against `lists`, each not clean printed
+//! with its differences and gcc's answer, and one a list does not pin with the list line that
+//! pins it; then the corpus's totals line. `error` names a unit the preprocessor cannot read.
 def run_set_pp6(corpus : Pp6Corpus; work : string; flags : array<string>; refs : array<ReferenceFailure>; lists : Pp6Lists;
-                entries, search : array<string>; show : int) : Pp6Totals {
+                entries, search : array<string>; show : int; var error : string&) : Pp6Totals {
     var totals : Pp6Totals
     for (u in corpus.units) {
         var inscope r <- compare_unit_pp2(u.path, work, flags, entries, search, show, true, u.flags)
+        if (r.unreadable) {
+            error = "corpus {corpus.name}: the preprocessor cannot read {u.path}"
+            return totals
+        }
         let both_read = !r.clang_refused || corpus.strict
         continue if (both_read && reference_failure(refs, u.path, r.error, totals.oracle))
         totals.oracle.tokens += r.clang_tokens
-        let pp_cls = both_read ? r.cls : refusal_class(r)
-        let gcc = pp_cls == Pp2Class.clean ? GccAnswer() : gcc_answer(r, work)
-        let pp6 = pp6_class(pp_cls, gcc, corpus.strict)
-        let cls = !both_read && pp6 == Pp6Class.clean ? Pp6Class.refused : pp6
-        let line = count_pp6(lists, u.path, cls, corpus.strict, totals)
+        var gcc : GccAnswer
+        var cls = Pp6Class.clean
+        if (!both_read && refused_alike(r)) {
+            cls = Pp6Class.refused
+        } elif (!both_read || r.cls != Pp2Class.clean) {
+            gcc = gcc_answer(r, work)
+            cls = pp6_class(Pp2Class.differs, gcc, corpus.strict)
+        }
+        let difference = cls == Pp6Class.clean ? "" : pp6_difference(r, gcc)
+        let line = count_pp6(lists, u.path, difference, cls, corpus.strict, totals)
         continue if (empty(line))
         print("{line}\n")
         continue if (cls == Pp6Class.clean || cls == Pp6Class.refused)
-        let pp_line = (r.clang_refused ? "accepts what clang refuses: {slice(r.error, 0, 300)}"
-                                       : "{length(r.differences)} differences, pragmas {r.clang_pragmas} clang / {r.pp_pragmas} pp")
-        print("    pp: {pp_line}\n")
+        if (r.clang_refused) {
+            let refusal = empty(r.errors) ? "accepts what clang refuses" : "refuses at {r.pp_error_at}, clang at {r.clang_error_at}"
+            print("    pp: {refusal}\n    clang: {clang_error_line(r.error)}\n")
+        } else {
+            print("    pp: {length(r.differences)} differences, pragmas {r.clang_pragmas} clang / {r.pp_pragmas} pp\n")
+        }
         for (s in r.shown) {
             print("    {s}\n")
         }
         for (e in r.errors) {
             print("    pp error: {e}\n")
         }
-        let gcc_line = (!empty(gcc.error) ? gcc.error : gcc.disagrees ? "clang and gcc disagree: {gcc.shown}" : "gcc agrees with clang")
+        let gcc_line = (!empty(gcc.error) ? gcc.error : !gcc.disagrees ? "gcc agrees with clang"
+                        : gcc.pp_agrees ? "clang and gcc disagree, pp is gcc: {gcc.shown}" : "clang and gcc disagree, pp is neither: {gcc.shown}")
         print("    gcc: {gcc_line}\n")
-        if (cls == Pp6Class.implementation_defined && empty(listed_reason(lists.impl, u.path))) {
-            print("    list it: {u.path}\t{gcc.shown}; {pp_answer(r)}\n")
-        }
+        print_list_line(lists, u.path, difference, cls, corpus.strict)
     }
     let head = "{corpus.name} (pp6{corpus.strict ? ", strict" : ""}): {length(corpus.units)} units,"
     print("{describe_pp6_totals(head, totals)}\n")
     return totals
+}
+
+// the first error line of clang's diagnostics `out`, "" when none
+def private clang_error_line(out : string) : string {
+    for (line in split(out, "\n")) {
+        return line if (find(line, ": error:") >= 0 || find(line, ": fatal error:") >= 0)
+    }
+    return ""
+}
+
+// the list line that pins `unit` with `difference`, printed when its list does not: an
+// implementation-defined unit's line, or the known-difference line of a unit that differs outside
+// a strict corpus, its cause the listed one or one to read from the differences
+def private print_list_line(lists : Pp6Lists; unit, difference : string; cls : Pp6Class; strict : bool) {
+    let suffix = list_suffix(unit)
+    if (cls == Pp6Class.implementation_defined && listed_reason(lists.impl, unit) != difference) {
+        print("    list it: {suffix}\t{difference}\n")
+    } elif (cls == Pp6Class.differs && !strict) {
+        let known = known_difference(listed_reason(lists.known, unit))
+        if (known.difference != difference) {
+            let cause = empty(known.cause) ? "<the cause, read from the differences>" : known.cause
+            print("    known difference: {suffix}\t{difference}\t{cause}\n")
+        }
+    }
 }
 
 // the units of the C files `paths` under the sidecar `sidecar`'s defines, include folders and
@@ -353,7 +479,8 @@ def private project_units(var error : string&) : array<OracleUnit> {
 //! The corpus `name` of the token oracle under `root`: a folder corpus of `corpus_units`, `lua`
 //! (the list `fixtures/pp5/lua.txt`), `doom`, `chibicc` (each program's units under its sidecar),
 //! `projects` (the Rust checkout's projects), each strict; or a list file of `PP6_LISTS`, by its
-//! path, not strict. `error` names an unknown or missing corpus.
+//! path, not strict. `error` names an unknown or missing corpus, a corpus with no unit, and a list
+//! unit whose file or `-I` folder is missing - a fetch not run - never a unit refused by both.
 [arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
 def pp6_corpus(root, name : string; var error : string&) : Pp6Corpus {
     var corpus = Pp6Corpus(name = name, strict = true)
@@ -362,9 +489,10 @@ def pp6_corpus(root, name : string; var error : string&) : Pp6Corpus {
         corpus.strict = false
         if (!stat(name).is_reg) {
             error = "corpus list {name} is missing"
-        } else {
-            corpus.units <- list_units(name)
+            return <- corpus
         }
+        corpus.units <- list_units(name)
+        error = empty(corpus.units) ? "corpus list {name} names no unit" : missing_list_input(name, corpus.units)
         return <- corpus
     }
     if (name == "lua") {
@@ -388,19 +516,37 @@ def pp6_corpus(root, name : string; var error : string&) : Pp6Corpus {
     } else {
         corpus.units <- oracle_units(corpus_units(root, name, error))
     }
+    if (empty(error) && empty(corpus.units)) {
+        error = "corpus {name} has no unit"
+    }
     return <- corpus
 }
 
+// the error of the first unit of the list `name` whose file or `-I` folder is missing, "" when none
+def private missing_list_input(name : string; units : array<OracleUnit>) : string {
+    for (u in units) {
+        return "corpus list {name}: unit {u.path} is missing (compare/pp/fetch.sh fetches the outside ones)" if (!stat(u.path).is_reg)
+        for (f in u.flags) {
+            let dir = slice(f, 2)
+            if (starts_with(f, "-I") && !stat(dir).is_dir) {
+                return "corpus list {name}: {u.path}'s include folder {dir} is missing (compare/pp/fetch.sh fetches the outside ones)"
+            }
+        }
+    }
+    return ""
+}
+
 //! The corpora of a set: the fast set (`PP6_FAST`), or with `full` the fast set, `PP6_FULL` and
-//! every list of `PP6_LISTS` in name order.
+//! every other list of `PP6_LISTS` in name order.
 def pp6_set(full : bool) : array<string> {
     var names := PP6_FAST
     if (full) {
         names |> push_from(PP6_FULL)
         var lists : array<string>
         dir(PP6_LISTS) $(f) {
-            if (ends_with(f, ".txt")) {
-                lists |> push(path_join(PP6_LISTS, f))
+            let list = path_join(PP6_LISTS, f)
+            if (ends_with(f, ".txt") && !has_value(PP6_FAST, list)) {
+                lists |> push(list)
             }
         }
         sort(lists)
@@ -409,33 +555,76 @@ def pp6_set(full : bool) : array<string> {
     return <- names
 }
 
+//! The lines of the lists - `IMPLEMENTATION_DEFINED`, `KNOWN_DIFFERENCES` and the reference failures
+//! `refs` - that name no unit of the full set's corpora under `root`, each printed; `error` names a
+//! corpus that is unknown or missing.
+[arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
+def pp6_lines_in_no_corpus(root : string; lists : Pp6Lists; refs : array<ReferenceFailure>; var error : string&) : int {
+    var paths : array<string>
+    for (name in pp6_set(true)) {
+        let corpus <- pp6_corpus(root, name, error)
+        return 0 if (!empty(error))
+        paths |> push_from([for (u in corpus.units); u.path])
+    }
+    return (lines_in_no_unit(lists.impl, IMPLEMENTATION_DEFINED, paths) + lines_in_no_unit(lists.known, KNOWN_DIFFERENCES, paths)
+            + lines_in_no_unit(refs, REFERENCE_FAILURES, paths))
+}
+
+// the entries of the list `list` that name none of `paths`, each printed
+def private lines_in_no_unit(entries : array<ReferenceFailure>; list : string; paths : array<string>) : int {
+    var missing = 0
+    for (e in entries) {
+        var inscope one <- [e]
+        var named = false
+        for (p in paths) {
+            named = !empty(listed_reason(one, p))
+            break if (named)
+        }
+        if (!named) {
+            missing++
+            print("{e.suffix}: listed in {list}, a unit of no corpus of the full set: drop its line\n")
+        }
+    }
+    return missing
+}
+
 //! The token oracle over the set `args.fast` or `args.full` names and the corpora, lists and units `args` names, from
-//! `root`: each corpus's line and the total printed; `pp6_exit_code` of the total, 1 also when a
-//! corpus is unknown or missing.
+//! `root`: each corpus's line and the total printed; with `full`, the list lines in no corpus
+//! (`pp6_lines_in_no_corpus`) counted too, and with `check_lists` only they; `pp6_exit_code` of
+//! the total, 1 also when a corpus is unknown, missing or empty, a unit cannot be read, or the run
+//! names no corpus and no unit, which would compare nothing.
 def run_pp6(args : OracleArgs; root : string; flags : array<string>; refs : array<ReferenceFailure>) : int {
     var error : string
     let setup <- pp2_setup(error)
     let lists <- Pp6Lists(impl <- reference_failures(fread(IMPLEMENTATION_DEFINED)),
                           known <- reference_failures(fread(KNOWN_DIFFERENCES)))
-    var names <- (args.fast || args.full) ? pp6_set(args.full) : array<string>()
+    var names <- (args.fast || args.full) && !args.check_lists ? pp6_set(args.full) : array<string>()
+    let named = !empty(names) || !empty(args.corpus) || !empty(args.list) || !empty(args.units)
+    if (!named && !args.check_lists) {
+        to_log(LOG_ERROR, "the token oracle names no corpus and no unit: give --fast, --full, --corpus, --list or units\n")
+        return 1
+    }
     if (args.print_corpora) {
         for (name in names) {
             print("{name}\n")
         }
         return 0
     }
-    names |> push_from(args.corpus, args.list)
     var total : Pp6Totals
+    names |> push_from(args.corpus, args.list)
     for (name in names) {
         break if (!empty(error))
         let corpus <- pp6_corpus(root, name, error)
         if (empty(error)) {
-            total += run_set_pp6(corpus, args.work, flags, refs, lists, setup.entries, setup.search, args.show)
+            total += run_set_pp6(corpus, args.work, flags, refs, lists, setup.entries, setup.search, args.show, error)
         }
     }
     if (empty(error) && !empty(args.units)) {
         let corpus <- Pp6Corpus(name = "units", units <- oracle_units(args.units), strict = true)
-        total += run_set_pp6(corpus, args.work, flags, refs, lists, setup.entries, setup.search, args.show)
+        total += run_set_pp6(corpus, args.work, flags, refs, lists, setup.entries, setup.search, args.show, error)
+    }
+    if (empty(error) && (args.full || args.check_lists)) {
+        total.missing += pp6_lines_in_no_corpus(root, lists, refs, error)
     }
     if (!empty(error)) {
         to_log(LOG_ERROR, "{error}\n")

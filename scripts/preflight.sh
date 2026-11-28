@@ -31,9 +31,9 @@ compile      fast   -compile-only of every .das outside fixtures/
 ast-verify   fast   -dry-run --ast-verify of every changed .das (a verify line or a crash fails)
 md-ascii     fast   no em-dash, arrow or ellipsis added to a rule document (docs/ is exempt: authored elsewhere)
 review-md    fast   the REVIEW.das gates of every folder the diff touches
-pp-oracle    fast   the token oracle's fast set, `compare/pp/run.das -- --pp6 --fast` (the fixtures, the own headers, c-testsuite, fetched by its fetch.sh): no unit differs from clang -E, every clang/gcc disagreement is listed in compare/pp/implementation_defined.txt
+pp-oracle    fast   the token oracle's fast set, `compare/pp/run.das -- --pp6 --fast` (the fixtures, the own headers, c-testsuite, fetched by its fetch.sh, and the oracle's fixture lists): no unit differs from clang -E, every clang/gcc disagreement where the preprocessor gives gcc's answer is listed in compare/pp/implementation_defined.txt with its difference
 criteria     fast   a report: the readability criteria of metrics/criteria_linux.json, the delta against the base's and the sample's freshness; red only when the capture is missing or unreadable
-pp-oracle-full lane the token oracle's full set, `--pp6 --full` (the fast set, gcc-torture, Lua, PureDOOM, chibicc, the Rust checkout's projects, every list of compare/pp/corpus/), each corpus fetched by its fetch.sh first; budget 1800 s
+pp-oracle-full lane the token oracle's full set, `--pp6 --full` (the fast set, gcc-torture, Lua, PureDOOM, chibicc, the Rust checkout's projects, every list of compare/pp/corpus/), each corpus fetched by its fetch.sh first, every list line naming a unit of the set (--check-lists); budget 1800 s
 tests        lane   every dastest suite, --jobs N at once (default 4): probes/, dasCRuntime/tests, c_runtime/tests, frontend/tests, frontend/include/tests, converter/tests, lua/tests, chibicc/tests, perf/tests, ports/tests, metrics/tests, compare/tests, doom/tests, tests/
 TABLE
             exit 0 ;;
@@ -138,6 +138,10 @@ pp_oracle_run() {
     local name="$1" budget="$2" set="$3" corpora c out rc=0 crc
     local deadline=$((SECONDS + budget))
     corpora=$(das compare/pp/run.das -- --pp6 "$set" --print-corpora 2>/dev/null) || { fail "$name" "compare/pp/run.das cannot name the $set set"; return 1; }
+    [ -n "$corpora" ] || { fail "$name" "compare/pp/run.das names no corpus of the $set set"; return 1; }
+    if [ "$set" = --full ]; then
+        out=$(das compare/pp/run.das -- --pp6 --check-lists 2>&1) || { echo "$out" | tail -60; fail "$name" "a list line names no unit of the full set, or a corpus of it is missing"; return 1; }
+    fi
     for c in $corpora; do
         [ $SECONDS -lt $deadline ] || { fail "$name" "the run passed its $budget s budget before corpus $c"; return 1; }
         out=$(timeout $((deadline - SECONDS)) bash -c '. scripts/env.sh; das compare/pp/run.das -- --pp6 --corpus "$1"' _ "$c" 2>&1); crc=$?
@@ -147,7 +151,7 @@ pp_oracle_run() {
             echo "$out" | tail -60; rc=1
         fi
     done
-    [ $rc = 0 ] && pass "$name" || fail "$name" "a unit differs from clang -E, a clang/gcc disagreement, a known difference or a reference failure is unlisted, or a corpus passed the $budget s budget"
+    [ $rc = 0 ] && pass "$name" || fail "$name" "a unit differs from clang -E, a clang/gcc disagreement, a known difference or a reference failure is unlisted or listed with another difference, a listed unit is clean, a corpus is missing or empty, or a corpus passed the $budget s budget"
 }
 # The tests lane. suite_order is the order the suites' output prints in. A test_groups entry is the
 # suites that run one after another because they write the same paths (the collision map,
