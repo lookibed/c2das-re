@@ -573,7 +573,20 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
     return true
 }
 
-// a statement with no statement under it, or a block, into `st`: its kind and expressions
+// whether asm statement `n` is a compiler barrier: an empty template, no output and no input,
+// clobbers aside (the parser refuses `asm goto`)
+[arch(at="ARCHITECTURE_STATEMENTS.md#c-statements")]
+def private asm_barrier(p : CParser; n : CNodeRec) : bool {
+    return false if (n.a < 0 || n.b >= 0 || n.c >= 0)
+    let text = p.ast.nodes[n.a]
+    for (t in range(text.a, text.a + text.b)) {
+        return false if (p.unit.toks[t].len != 2)
+    }
+    return true
+}
+
+// a statement with no statement under it, or a block, into `st`: its kind and expressions; an asm
+// compiler barrier the empty statement, as Dumper A writes it
 def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var st : CirStmt?) : bool {
     var ok = true
     if (n.kind == CNode.COMPOUND) {
@@ -591,7 +604,7 @@ def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
         st.s = "expr"
         st.e = used(r, p, value_of(r, p, n.a))
         ok = st.e != null
-    } elif (n.kind == CNode.NULL_STMT) {
+    } elif (n.kind == CNode.NULL_STMT || (n.kind == CNode.ASM && asm_barrier(p, n))) {
         st.s = "null"
     } elif (n.kind == CNode.GOTO) {
         st.s = "goto"
@@ -615,7 +628,8 @@ def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
             ok = false
         }
     } else {
-        c_refuse(r, p, n.tok, "this statement")
+        // the one kind left, an asm that is no barrier
+        c_refuse(r, p, n.tok, "an asm statement with template text or operands")
         ok = false
     }
     return ok

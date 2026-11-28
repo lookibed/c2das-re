@@ -345,7 +345,6 @@ def test_refusals(t : T?) {
     t |> equal(ir_of("int a[2] = \{[0 + x] = 1\};"), "error: t.c:1:18: the identifier 'x', which names no variable or function the builder knows, is not typed yet")
     t |> equal(ir_of("int n = \{1, 2\};"), "error: t.c:1:9: a braced scalar initializer of other than one value is not typed yet")
     t |> equal(ir_of("void g(void) \{ __func__; \}"), "error: t.c:1:16: this expression is not typed yet")
-    t |> equal(ir_of("void g(void) \{ asm(\"nop\"); \}"), "error: t.c:1:16: this statement is not typed yet")
 }
 
 [test(description = "names as Dumper A gives them: a file static's <stem>__<name>, a digit stem led by _, a later declaration without static keeping it; a hoisted static's <fn>_<name>, numbered past a file-scope name, a local and an earlier hoisted static; a parameter and a local renamed past a block-scope extern or prototype of their name; every reference bound to its declaration's name")]
@@ -379,6 +378,21 @@ def test_wide_escapes(t : T?) {
 def test_conditional_composite(t : T?) {
     t |> equal(ir_of("void g(int c, int (*p)[3], int (*q)[]) \{ c ? p : q; c ? q : p; \}"), "expr cond<int[3]*>(LValueToRValue<int>(c), LValueToRValue<int[3]*>(p), BitCast<int[3]*>(LValueToRValue<int[-1]*>(q))) ; expr cond<int[3]*>(LValueToRValue<int>(c), BitCast<int[3]*>(LValueToRValue<int[-1]*>(q)), LValueToRValue<int[3]*>(p))")
     t |> equal(ir_of("void h(int c, int (*f)(), int (*k)(double)) \{ c ? f : k; \}"), "error: t.c:1:47: a conditional of function pointers one of which takes no parameter is not typed yet (whether it has a prototype is not in its type)")
+}
+
+[test(description = "?: of one void arm is void: the other arm promoted, then cast ToVoid, either side")]
+def test_conditional_one_void(t : T?) {
+    t |> equal(ir_of("void v(void); void g(int c, char ch, int *p) \{ c ? v() : ch; c ? p : v(); c ? (void)0 : 1.5f; \}"),
+               "expr cond<void>(LValueToRValue<int>(c), call<void>(FunctionToPointerDecay<func*>(v); ), ToVoid<void>(IntegralCast<int>(LValueToRValue<char>(ch)))) ; expr cond<void>(LValueToRValue<int>(c), ToVoid<void>(LValueToRValue<int*>(p)), call<void>(FunctionToPointerDecay<func*>(v); )) ; expr cond<void>(LValueToRValue<int>(c), ToVoid!<void>(0<int>), ToVoid<void>(0x1.8p+0<float>))")
+}
+
+[test(description = "an asm compiler barrier - an empty template, no output and no input, clobbers aside - is the empty statement, as Dumper A writes it; any other asm is refused")]
+def test_asm_barrier(t : T?) {
+    t |> equal(ir_of("void g(void) \{ asm volatile (\"\" : : : \"memory\"); __asm__(\"\" \"\"); \}"), "null - - ; null - -")
+    t |> equal(ir_of("void g(void) \{ asm(\"nop\"); \}"), "error: t.c:1:16: an asm statement with template text or operands is not typed yet")
+    t |> equal(ir_of("void g(void) \{ asm(\"\" \"nop\"); \}"), "error: t.c:1:16: an asm statement with template text or operands is not typed yet")
+    t |> equal(ir_of("void g(int x) \{ asm(\"\" : \"=r\"(x)); \}"), "error: t.c:1:17: an asm statement with template text or operands is not typed yet")
+    t |> equal(ir_of("void g(int x) \{ asm(\"\" : : \"r\"(x)); \}"), "error: t.c:1:17: an asm statement with template text or operands is not typed yet")
 }
 
 [test(description = "invalid C clang rejects is refused at its place, never built: an assignment or initializer of incompatible types, operands of the wrong kind, a call's argument count against its prototype, a false _Static_assert")]

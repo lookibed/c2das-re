@@ -86,8 +86,9 @@ rank. Rank follows the spelling (`long` above `int` at one width, `long long` ab
 - Pointer arithmetic: the pointer a value, the integer promoted; the result the pointer's type;
   the difference of two pointers the dialect's `ptrdiff_t` (`long`, msvc's `long long`).
 - `?:`: the condition promoted; arithmetic arms by the usual arithmetic conversions; else both
-  values, two `void` arms `void`, a null pointer constant converted to the other arm's pointer type
-  (`NullToPointer`, also over an explicit `(void *)0`). Two pointers of different types point at a
+  values, two `void` arms `void`, one `void` arm `void` with the other promoted and cast `ToVoid`
+  (GNU's extension, as clang takes it in C), a null pointer constant converted to the other arm's
+  pointer type (`NullToPointer`, also over an explicit `(void *)0`). Two pointers of different types point at a
   type qualified by both pointees' own qualifiers (`int *` and `const int *` give `const int *`): a
   pointer to `void` when one arm points at `void`, that arm converted by `NoOp` and the other by
   `BitCast`; two pointers to types compatible apart from those qualifiers their composite type
