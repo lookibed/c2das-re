@@ -194,6 +194,17 @@ def test_constant_p_refusals(t : T?) {
                "error: t.c:1:30: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
 }
 
+[test(description = "a declaration of __builtin_constant_p as a function, or as a file-scope object, is invalid C as clang rejects it; a parameter or a block's object of that name is bound, and a call through it is an ordinary call")]
+def test_constant_p_redeclared(t : T?) {
+    t |> equal(consts_of("int __builtin_constant_p(int); int f(void) \{ return __builtin_constant_p(1); \}"), "error: t.c:1:5: a declaration of `__builtin_constant_p` as a function or a file-scope object is invalid C, which clang rejects")
+    t |> equal(consts_of("void g(void) \{ int __builtin_constant_p(int); \}"), "error: t.c:1:20: a declaration of `__builtin_constant_p` as a function or a file-scope object is invalid C, which clang rejects")
+    t |> equal(consts_of("int __builtin_constant_p(int x) \{ return x; \}"), "error: t.c:1:5: a declaration of `__builtin_constant_p` as a function or a file-scope object is invalid C, which clang rejects")
+    t |> equal(consts_of("int __builtin_constant_p;"), "error: t.c:1:5: a declaration of `__builtin_constant_p` as a function or a file-scope object is invalid C, which clang rejects")
+    t |> equal(consts_of("void g(void) \{ extern int __builtin_constant_p; \}"), "error: t.c:1:27: a declaration of `__builtin_constant_p` as a function or a file-scope object is invalid C, which clang rejects")
+    t |> equal(consts_of("int f(int (*__builtin_constant_p)(int)) \{ return __builtin_constant_p(1); \}"), "return call<int>(-, -)")
+    t |> equal(consts_of("int g(void) \{ int __builtin_constant_p = 1; return __builtin_constant_p; \}"), "return LValueToRValue<int>(__builtin_constant_p)")
+}
+
 [test(description = "integer constant expressions: LLONG_MIN / -1 wraps and % -1 is 0 with no trap, as clang folds them; a shift count past the width or below 0 has no value")]
 def test_constant_edges(t : T?) {
     t |> equal(consts_of("_Static_assert((-9223372036854775807L - 1) / -1 < 0, \"w\"); _Static_assert((-9223372036854775807L - 1) % -1 == 0, \"r\"); int a[(-2147483647 - 1) / -1 < 0];"), "a:int[1]=-")

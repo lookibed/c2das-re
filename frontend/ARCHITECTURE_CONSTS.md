@@ -58,7 +58,9 @@ folds - a null or integer-cast pointer and a pointer to a string literal's first
 included, `&"abc"[0]` too - and 0 otherwise, an aggregate always. Where the evaluator gives no answer and the
 argument holds a comma operator or another such call, the answer is the code generator's, which
 Dumper A refuses; the builder refuses any argument holding a comma, another such call, a
-compound literal or a statement expression.
+compound literal or a statement expression. A declaration of `__builtin_constant_p` as a function
+or a file-scope object is invalid C, as clang rejects it; a parameter or a block's object of that
+name binds it, and a call through it is an ordinary call.
 
 The builder's verdict on the argument walks it as clang's evaluator does. It folds literals,
 enumerators, `sizeof`, `_Alignof` and `offsetof`, the arithmetic and bitwise operators, a signed

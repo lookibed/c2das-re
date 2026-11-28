@@ -322,6 +322,14 @@ def private object_type(var r : CIr; var p : CParser; t, id : int; local, is_ext
     return typed
 }
 
+// whether `name`, declared as a function or an object of file scope, is `__builtin_constant_p`,
+// which clang rejects; the error set at token `tok`
+def private redeclares_constant_p(var r : CIr; p : CParser; name : string; tok : int) : bool {
+    return false if (name != CONSTANT_P)
+    c_reject(r, p, tok, "a declaration of `__builtin_constant_p` as a function or a file-scope object")
+    return true
+}
+
 // a `_Static_assert` (C11 6.7.10): its condition folded, as clang checks it; Dumper A's walk adds
 // nothing for it. A false one is invalid C; one the builder cannot fold yet is refused
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-constants")]
@@ -476,7 +484,9 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
             continue
         }
         return false if (!c_tag_complete(r, p))
-        if (r.pool[t].k == "func") {
+        let declares_function = r.pool[t].k == "func"
+        return false if ((declares_function || !local || is_extern) && redeclares_constant_p(r, p, name, name_tok(p, d, p.ast.nodes[id].tok)))
+        if (declares_function) {
             return false if (!function_declaration(r, p, sym, t, f, local, is_static, at, p.ast.nodes[id].tok))
             continue
         }
@@ -770,6 +780,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     let sym = c_declarator_name(p.ast, d)
     let name = c_symbol_text(p.unit, sym)
     let old_style = p.ast.nodes[f].op == 2
+    return false if (redeclares_constant_p(r, p, name, name_tok(p, d, n.tok)))
     var typed : array<int>
     var names : array<string>
     return false if (old_style && !old_style_types(r, p, n, f, typed, names))
