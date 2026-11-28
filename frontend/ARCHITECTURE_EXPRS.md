@@ -213,3 +213,12 @@ text read back as a double is the value Dumper A prints - which can differ from 
 straight to a double (`0x1.00000000000008001p0L` is `0x1p+0`, not `0x1.0000000000001p+0`). The print
 (`c_hex_float`) is glibc's `%a` of a double: `0x1.<hex digits>p<exponent>` without trailing zero
 digits, a subnormal `0x0.<hex digits>p-1022`, zero `0x0p+0`, infinity `inf`.
+
+## 105. A chained comparison {#c-exprs-chained-comparison}
+
+The pinned clang reports a relational comparison whose left operand is itself a relational
+comparison with no parentheses around it (`a < b <= c`, a macro body's `x < y` used as `LT(a, b) <
+c` included) as an error even under `-w` (`-Wparentheses`), which stops Dumper A (gcc-torture
+20180921-1). The builder refuses the same comparisons at the outer operator (`chained_comparison`,
+`c_clang_error`). An equality operator on either side, parentheses around the left operand (a
+macro's own included) and a relational right operand, which C's grammar parenthesizes, are typed.

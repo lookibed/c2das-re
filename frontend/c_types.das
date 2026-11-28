@@ -221,6 +221,14 @@ def c_reject(var b : CTypes; p : CParser; tok : int; what : string) {
     b.err = "{c_where(p.unit, tok)}: {what} is invalid C, which clang rejects"
 }
 
+//! The first error, at token `tok`: valid C (`what`) the pinned clang reports as an error, which
+//! stops Dumper A.
+def c_clang_error(var b : CTypes; p : CParser; tok : int; what : string) {
+    if (empty(b.err)) {
+        b.err = "{c_where(p.unit, tok)}: {what}, an error of the pinned clang, which Dumper A refuses"
+    }
+}
+
 //! Bind identifier `sym` to `id` in the innermost scope.
 def c_ir_bind(var b : CTypes; sym : int; id : CId) {
     let had = key_exists(b.ids, sym)
@@ -1519,6 +1527,16 @@ def c_types_scope_open(var b : CTypes) {
 def c_types_bind_tag(var b : CTypes; sym, t : int) {
     b.tag_undo |> push((sym = sym, was = b.tags?[sym] ?? -1))
     b.tags[sym] = t
+}
+
+//! The pool type typedef name `sym` names when the innermost scope binds it, -1 when no scope or
+//! only an outer one does.
+def c_typedef_in_scope(b : CTypes; sym : int) : int {
+    if (!empty(b.marks)) {
+        let bound = [for (at in range(b.marks[length(b.marks) - 1], length(b.undo))); at; where b.undo[at].sym == sym]
+        return -1 if (empty(bound))
+    }
+    return b.typedefs?[sym] ?? -1
 }
 
 //! Whether tag `sym` is bound in the innermost scope, not an outer one.

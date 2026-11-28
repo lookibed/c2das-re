@@ -152,3 +152,13 @@ library's type (`unsigned long (char *)`) before the declaration's own (its
 `note_library_redeclaration`). The builder holds no table of clang's library builtins, so it
 interns the declaration's type alone, and `compare/types` reports such a unit as differing.
 
+
+## 104. A typedef name redefined {#c-types-typedef-redefinition}
+
+C11 lets a typedef name be redefined in its own scope to the same type (6.7p3), and clang rejects
+another type there. The builder holds a typedef declaration against the binding its scope already
+has (`c_typedef_in_scope`): the same pool type, qualifiers included, stands; another is refused as
+invalid C at the redefined name. Under the msvc dialect file scope binds `size_t` before the unit,
+as clang declares it there (`unsigned long long`), so a unit's own `size_t` of another type is
+refused the same way (c-testsuite 00214). A typedef of a block shadows an outer one and is no
+redefinition.

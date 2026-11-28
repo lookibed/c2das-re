@@ -214,10 +214,20 @@ def test_ratchet_runs(t : T?) {
     t |> equal(fread(ratchet), text)
 }
 
+[test(description = "the refusal half's counts: a unit Dumper A failed on that Dumper C refuses at a place, at none, or builds")]
+def test_count_refusals(t : T?) {
+    var n : TypesTotals
+    t |> equal(count_types(n, TypesResult(unit = "a.c", dialect = "linux", dumper_error = "a.c:1:2: x", builder_error = "builder: a.c:1:2: y")), "a.c [linux]: Dumper A failed: a.c:1:2: x; Dumper C: builder: a.c:1:2: y")
+    t |> equal(count_types(n, TypesResult(unit = "b.c", dialect = "msvc", dumper_error = "z", builder_error = "parser: cannot read b.c")), "b.c [msvc]: Dumper A failed: z; Dumper C refuses it at no place: parser: cannot read b.c")
+    t |> equal(count_types(n, TypesResult(unit = "c.c", dialect = "linux", dumper_error = "w")), "c.c [linux]: Dumper A failed: w; Dumper C accepts it")
+    t |> equal("{n.dumper_failed} {n.c_refuses} {n.c_unplaced} {n.c_accepts} {n.refused}", "3 1 1 1 0")
+    t |> equal(describe_types_totals("x", n), "x: 3 units, 3 Dumper A failed (1 Dumper C refuses at a place, 1 at none, 1 accepts), 0 refused, 0 whole table, 0 C-IR, 0 census, 0 bytes agree, 0 differ; byte-identical: aggregates 0/0, scalar-only 0/0, core (no array) 0/0")
+}
+
 [test(description = "a run's counts: Dumper A failed, a unit with aggregates refused or byte-identical, a scalar-only one refused, agreeing, differing in the table, the C-IR or the census")]
 def test_count(t : T?) {
     var n : TypesTotals
-    t |> equal(count_types(n, TypesResult(unit = "a.c", dialect = "linux", dumper_error = "boom")), "a.c [linux]: Dumper A failed: boom")
+    t |> equal(count_types(n, TypesResult(unit = "a.c", dialect = "linux", dumper_error = "boom")), "a.c [linux]: Dumper A failed: boom; Dumper C accepts it")
     t |> equal(count_types(n, TypesResult(unit = "b.c", dialect = "msvc", aggregate = true, builder_error = "builder: x")), "b.c [msvc, aggregate]: refused: builder: x")
     t |> equal(count_types(n, TypesResult(unit = "c.c", dialect = "msvc", aggregate = true, whole = true, cir = true, census = true, bytes = true)), "")
     t |> equal(count_types(n, TypesResult(unit = "d.c", dialect = "linux", builder_error = "parser: y")), "d.c [linux]: refused: parser: y")
@@ -225,7 +235,7 @@ def test_count(t : T?) {
     t |> equal(count_types(n, TypesResult(unit = "f.c", dialect = "linux", whole = true, cir = true, bytes = true, difference = "census z")), "f.c [linux]: differs: census z")
     t |> equal(count_types(n, TypesResult(unit = "g.c", dialect = "linux", census = true, core = true, difference = "table entry 0: z")), "g.c [linux, core]: differs: table entry 0: z")
     t |> equal(count_types(n, TypesResult(unit = "h.c", dialect = "linux", whole = true, census = true, difference = "C-IR x")), "h.c [linux]: differs: C-IR x")
-    t |> equal(describe_types_totals("all", n), "all: 8 units, 1 Dumper A failed, 2 refused, 4 whole table, 3 C-IR, 4 census, 3 bytes agree, 3 differ; byte-identical: aggregates 1/2, scalar-only 2/5, core (no array) 1/2")
+    t |> equal(describe_types_totals("all", n), "all: 8 units, 1 Dumper A failed (0 Dumper C refuses at a place, 0 at none, 1 accepts), 2 refused, 4 whole table, 3 C-IR, 4 census, 3 bytes agree, 3 differ; byte-identical: aggregates 1/2, scalar-only 2/5, core (no array) 1/2")
 }
 
 // the fixture `name` compared under `dialect` as `whole/cir/census/bytes/aggregate`, the builder's error
@@ -252,6 +262,9 @@ def test_fixtures(t : T?) {
             t |> equal(compared("constants.c", dialect), "true/true/true/true/true")
             t |> equal(compared("differs.c", dialect), "true/true/true/true/false")
             t |> equal(compared("refused.c", dialect), "false/false/false/false/false builder: {FIXTURES}/refused.c:4:12: a prefixed string literal is not typed yet")
+            let generic = compare_types("{FIXTURES}/generic.c", target_by_name(dialect))
+            t |> equal(generic.dumper_error, "{FIXTURES}/generic.c:2:9: unsupported expression `GenericSelectionExpr`")
+            t |> equal(generic.builder_error, "parser: {FIXTURES}/generic.c:2:9: a generic selection (_Generic) is not parsed")
         }
     }
 }
@@ -382,7 +395,7 @@ def test_run_types(t : T?) {
                  "--dialect", "linux", "{FIXTURES}/conversions.c"]
     var out : string
     t |> equal(run_and_capture(argv, out, 600.0), 0)
-    t |> success(find(out, "total: 1 units, 0 Dumper A failed, 0 refused, 1 whole table, 1 C-IR, 1 census, 1 bytes agree, 0 differ; byte-identical: aggregates 0/0, scalar-only 1/1, core (no array) 0/0") >= 0, out)
+    t |> success(find(out, "total: 1 units, 0 Dumper A failed (0 Dumper C refuses at a place, 0 at none, 0 accepts), 0 refused, 1 whole table, 1 C-IR, 1 census, 1 bytes agree, 0 differ; byte-identical: aggregates 0/0, scalar-only 1/1, core (no array) 0/0") >= 0, out)
 }
 
 // what run.das prints for fixture `unit` under linux, run as a child
@@ -397,9 +410,9 @@ def private run_das_output(unit : string) : string {
 [test(description = "run.das's totals count the aggregate units and their byte-identical ones: a unit that differs only in its initializer refusal, and one byte for byte", timeout = 600)]
 def test_run_types_aggregates(t : T?) {
     let refused = run_das_output("aggregate_refused.c")
-    t |> success(find(refused, "total: 1 units, 0 Dumper A failed, 1 refused, 0 whole table, 0 C-IR, 0 census, 0 bytes agree, 0 differ; byte-identical: aggregates 0/1, scalar-only 0/0") >= 0, refused)
+    t |> success(find(refused, "total: 1 units, 0 Dumper A failed (0 Dumper C refuses at a place, 0 at none, 0 accepts), 1 refused, 0 whole table, 0 C-IR, 0 census, 0 bytes agree, 0 differ; byte-identical: aggregates 0/1, scalar-only 0/0") >= 0, refused)
     let identical = run_das_output("aligned_record.c")
-    t |> success(find(identical, "total: 1 units, 0 Dumper A failed, 0 refused, 1 whole table, 1 C-IR, 1 census, 1 bytes agree, 0 differ; byte-identical: aggregates 1/1, scalar-only 0/0") >= 0, identical)
+    t |> success(find(identical, "total: 1 units, 0 Dumper A failed (0 Dumper C refuses at a place, 0 at none, 0 accepts), 0 refused, 1 whole table, 1 C-IR, 1 census, 1 bytes agree, 0 differ; byte-identical: aggregates 1/1, scalar-only 0/0") >= 0, identical)
 }
 
 
@@ -436,4 +449,65 @@ def test_ratchet_suite_runs(t : T?) {
     fwrite(ratchet, "# list\nlinux nosuch\n")
     t |> equal(run_types(TypesArgs(c_testsuite = true, root = root, dialect <- ["linux"], ratchet = ratchet, update_ratchet = true)), 0)
     t |> equal(fread(ratchet), "# units whose Dumper C C-IR is Dumper A's byte for byte (compare/types/run.das); the ratchet, kept sorted\nlinux conversions\n")
+}
+
+[test(description = "a whole-suite run with the refusal lists: Dumper A's refusal of a unit is written by the update with the unit's folder taken out, a listed refusal replaced; a unit Dumper C refuses at a place joins the refused ratchet; a listed unit Dumper A accepts, or one no longer refused, fails the run and nothing is written; a list that is no file is an error", timeout = 900)]
+def test_refusal_suite_runs(t : T?) {
+    let root = suite_root("refusals", ["conversions.c", "generic.c"])
+    let identical = path_join(root, "identical.txt")
+    let refused = path_join(root, "refused.txt")
+    let refusals = path_join(root, "refusals.txt")
+    fwrite(identical, "# list\n")
+    fwrite(refused, "# list\n")
+    fwrite(refusals, "# list\nlinux generic\told\n")
+    t |> equal(run_types(TypesArgs(c_testsuite = true, root = root, dialect <- ["linux"], ratchet = identical, refused_ratchet = refused, refusals = refusals, update_ratchet = true)), 0)
+    t |> equal(fread(refusals), "{REFUSAL_LIST_HEADER}linux generic\tgeneric.c:2:9: unsupported expression `GenericSelectionExpr`\n")
+    t |> equal(fread(refused), "{REFUSED_HEADER}linux generic\n")
+    t |> equal(fread(identical), "{IDENTICAL_HEADER}linux conversions\n")
+    let accepted = "# list\nlinux conversions\tx\n"
+    fwrite(refusals, accepted)
+    fwrite(refused, "# list\n")
+    t |> equal(run_types(TypesArgs(c_testsuite = true, root = root, dialect <- ["linux"], refused_ratchet = refused, refusals = refusals, update_ratchet = true)), 1)
+    t |> equal(fread(refusals), accepted)
+    t |> equal(fread(refused), "# list\n")
+    fwrite(refused, "# list\nlinux conversions\n")
+    fwrite(refusals, "# list\n")
+    t |> equal(run_types(TypesArgs(c_testsuite = true, root = root, dialect <- ["linux"], refused_ratchet = refused, refusals = refusals, update_ratchet = true)), 1)
+    t |> equal(fread(refusals), "# list\n")
+    t |> equal(run_types(TypesArgs(c_testsuite = true, root = root, dialect <- ["linux"], refusals = path_join(root, "none.txt"))), 1)
+}
+
+[test(description = "a suite unit against the lists: one Dumper A refuses keeps its refusal and joins the refused ratchet only when Dumper C refuses it at a place; a listed refusal Dumper A no longer makes, or a listed refused unit no longer refused at a place, regresses")]
+def test_note_suite_unit(t : T?) {
+    let args = TypesArgs(ratchet = "r", refused_ratchet = "c", refusals = "a")
+    var lists : SuiteLists
+    note_suite_unit(lists, args, "/s/00001.c", TypesResult(dialect = "linux", dumper_error = "/s/00001.c:1:2: x", builder_error = "builder: /s/00001.c:1:2: y"))
+    note_suite_unit(lists, args, "/s/00002.c", TypesResult(dialect = "linux", dumper_error = "/s/00002.c:1:2: x", builder_error = "parser: cannot read /s/00002.c"))
+    note_suite_unit(lists, args, "/s/00003.c", TypesResult(dialect = "msvc", dumper_error = "z"))
+    t |> equal(join(lists.refused, ","), "linux 00001")
+    t |> equal(lists.refusals?["linux 00001"] ?? "?", "00001.c:1:2: x")
+    t |> equal(lists.refusals?["linux 00002"] ?? "?", "00002.c:1:2: x")
+    t |> equal(lists.refusals?["msvc 00003"] ?? "?", "z")
+    t |> equal(lists.regressed, 0)
+    lists.refusals_listed["linux 00004"] = "x"
+    lists.refused_listed["linux 00002"] = true
+    note_suite_unit(lists, args, "/s/00004.c", TypesResult(dialect = "linux", bytes = true))
+    note_suite_unit(lists, args, "/s/00002.c", TypesResult(dialect = "linux", dumper_error = "x", builder_error = "parser: cannot read /s/00002.c"))
+    t |> equal(lists.regressed, 2)
+    t |> equal(join(lists.identical, ","), "linux 00004")
+    t |> success(key_exists(lists.seen, "linux 00004") && key_exists(lists.seen, "msvc 00003"))
+}
+
+[test(description = "the gcc-torture corpus is every top-level .c file of the execute folder, sorted, whatever expected_pass.txt lists")]
+def test_gcc_units_all(t : T?) {
+    let root = path_join(test_temp_dir(), "torture")
+    let folder = path_join(root, "suites/gcc_torture/fetch/gcc/gcc/testsuite/gcc.c-torture/execute")
+    mkdir_rec(path_join(folder, "ieee"))
+    for (name in ["b.c", "a.c", "notes.txt", "ieee/c.c"]) {
+        fwrite(path_join(folder, name), "int main(void) \{ return 0; \}\n")
+    }
+    var error : string
+    let units <- gcc_torture_units(root, error)
+    t |> equal(error, "")
+    t |> equal(join([for (u in units); base_name(u)], ","), "a.c,b.c")
 }

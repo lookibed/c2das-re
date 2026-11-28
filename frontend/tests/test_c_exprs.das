@@ -323,6 +323,20 @@ def test_table_order(t : T?) {
     }
 }
 
+[test(description = "a chained relational comparison is refused at its outer operator, as the pinned clang errors on it (a macro body's included); a parenthesized left operand, an equality chain, a relational operand on the right and another binary operator on the left are typed")]
+def test_chained_comparison(t : T?) {
+    let chained = "a chained comparison `X < Y < Z` (-Wparentheses), an error of the pinned clang, which Dumper A refuses"
+    t |> equal(ir_of("int f(int a, int b, int c) \{ return a < b <= c; \}"), "error: t.c:1:43: {chained}")
+    t |> equal(ir_of("int f(int a, int b, int c) \{ return a > b >= c; \}"), "error: t.c:1:43: {chained}")
+    t |> equal(source_ir_of("#define LT(x, y) x < y\nint f(int a, int b, int c) \{ return LT(a, b) < c; \}"), "error: main.c:2:46: {chained}")
+    t |> success(!starts_with(ir_of("int f(int a, int b, int c) \{ return (a < b) <= c; \}"), "error"))
+    t |> success(!starts_with(ir_of("int f(int a, int b, int c) \{ return a == b == c; \}"), "error"))
+    t |> success(!starts_with(ir_of("int f(int a, int b, int c) \{ return a < b == c; \}"), "error"))
+    t |> success(!starts_with(ir_of("int f(int a, int b, int c) \{ return a < (b < c); \}"), "error"))
+    t |> success(!starts_with(ir_of("int f(int a, int b, int c) \{ return a + b < c; \}"), "error"))
+    t |> success(!starts_with(source_ir_of("#define P(x) (x)\nint f(int a, int b, int c) \{ return P(a < b) < c; \}"), "error"))
+}
+
 [test(description = "every construct not typed yet is refused at its place")]
 def test_refusals(t : T?) {
     t |> equal(ir_of("void g(void) \{ y; \}"), "error: t.c:1:16: the identifier 'y', which names no variable or function the builder knows, is not typed yet")

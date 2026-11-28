@@ -1,0 +1,14 @@
+# units Dumper A refuses, each with its refusal (compare/types/run.das --refusals); kept sorted, written by the run alone
+linux 00204	libclang: 00204.c:308:13: error: call to undeclared function 'putchar'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+linux 00207	00207.c:6:8: `char test[argc]`: a variable-length array is not lowered (out of scope in v1)
+linux 00209	00209.c:3:9: `enum E` has no definition in this file
+linux 00213	00213.c:17:8: unsupported expression `StmtExpr`
+linux 00216	00216.c:86:16: an initializer of an anonymous member of a union is not dumped yet
+linux 00219	00219.c:42:6: unsupported expression `GenericSelectionExpr`
+msvc 00204	libclang: 00204.c:308:13: error: call to undeclared function 'putchar'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+msvc 00207	00207.c:6:8: `char test[argc]`: a variable-length array is not lowered (out of scope in v1)
+msvc 00209	00209.c:3:9: `enum E` has no definition in this file
+msvc 00213	00213.c:17:8: unsupported expression `StmtExpr`
+msvc 00214	libclang: 00214.c:4:23: error: typedef redefinition with different types ('unsigned long' vs '__size_t' (aka 'unsigned long long'))
+msvc 00216	00216.c:86:16: an initializer of an anonymous member of a union is not dumped yet
+msvc 00219	00219.c:42:6: unsupported expression `GenericSelectionExpr`

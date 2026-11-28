@@ -1287,6 +1287,16 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
 }
 
 // an operator node `node` (unary, postfix, binary, assignment, conditional) typed, its operands first
+// whether binary node `node` is a relational comparison whose left operand is one with no parentheses
+// around it, a macro body's included: the pinned clang's chained comparison, an error even under `-w`
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-chained-comparison")]
+def private chained_comparison(p : CParser; node : CNodeRec) : bool {
+    let relational = ['<', '>', int(CTok.LE), int(CTok.GE)]
+    return false if (node.kind != CNode.BINARY || !has_value(relational, node.op))
+    let left = p.ast.nodes[node.a]
+    return left.kind == CNode.BINARY && has_value(relational, left.op)
+}
+
 def private operator_expr(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? {
     let kind = node.kind
     if (kind == CNode.UNARY || kind == CNode.POSTFIX) {
@@ -1308,6 +1318,13 @@ def private operator_expr(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
     if (kind == CNode.ASSIGN) {
         return assignment(r, p, node.op, a, b, node.tok)
     } elif (node.op != ',') {
+        if (chained_comparison(p, node)) {
+            delete_expr(a)
+            delete_expr(b)
+            // the operator is the token after its left operand's last
+            c_clang_error(r, p, p.ast.nodes[node.a].last + 1, "a chained comparison `X < Y < Z` (-Wparentheses)")
+            return null
+        }
         return binary(r, p, binary_op(node.op), a, b, node.tok)
     }
     a = c_rvalue(r, a)

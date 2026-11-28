@@ -173,6 +173,18 @@ def test_redeclarations(t : T?) {
                "error: t.c:1:15: a redeclaration of 'a' whose type differs from the earlier one's is not typed yet (its composite type waits for the Aggregates phase)")
 }
 
+[test(description = "a typedef name redefined in its own scope: to the same type it stands, to another type it is invalid C, under msvc against the `size_t` clang declares there too; a block's own typedef shadows an outer one")]
+def test_typedef_redefinitions(t : T?) {
+    t |> equal(types_of("typedef int T; typedef int T; T x;"), "int:32:true:int typedef:T:0")
+    t |> equal(types_of("typedef int T; typedef long T;"), "error: t.c:1:29: a typedef redefinition of 'T' with a different type is invalid C, which clang rejects")
+    t |> equal(types_of("typedef int T; typedef const int T;"), "error: t.c:1:34: a typedef redefinition of 'T' with a different type is invalid C, which clang rejects")
+    t |> equal(types_of("typedef int T; void f(void) \{ typedef long T; T a; \}"), "int:32:true:int typedef:T:0 void func:2::false int:64:true:long")
+    t |> equal(types_of("void f(void) \{ typedef int T; typedef char T; \}"), "error: t.c:1:44: a typedef redefinition of 'T' with a different type is invalid C, which clang rejects")
+    t |> equal(types_of("typedef unsigned long size_t;", true), "error: t.c:1:23: a typedef redefinition of 'size_t' with a different type is invalid C, which clang rejects")
+    t |> equal(types_of("typedef unsigned long long size_t; size_t s;", true), "int:64:false:unsigned long long typedef:size_t:0")
+    t |> equal(types_of("typedef unsigned long size_t; size_t s;"), "int:64:false:unsigned long typedef:size_t:0")
+}
+
 [test(description = "arrays of unknown size: one a typedef names sized by the initializer, a tentative definition completed to one element unless a later definition sizes it")]
 def test_array_completion(t : T?) {
     t |> equal(types_of("typedef char A[]; A a = \"hello\";"), "int:8:false:char array:0:-1 typedef:A:1 array:0:6")

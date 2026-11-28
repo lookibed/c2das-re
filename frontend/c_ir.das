@@ -412,10 +412,17 @@ def private static_assertion(var r : CIr; var p : CParser; n : CNodeRec) : bool 
     return true
 }
 
-// typedef declaration `sym` (`name`) of pool type `t` at `at`: the name bound in its scope, so a
-// record its type reached first sees it, with what an `aligned` typedef makes of `t` (`aligns`), then
-// its type, its entry by the name and its declaration
-def private typedef_declaration(var r : CIr; var p : CParser; sym : int; name : string; t : int; aligns : int2; at : CirLoc) : bool {
+// typedef declaration `sym` (`name`, its token `tok`) of pool type `t` at `at`: the name bound in its
+// scope, so a record its type reached first sees it, with what an `aligned` typedef makes of `t`
+// (`aligns`), then its type, its entry by the name and its declaration; a name its scope binds to
+// another type already is invalid C
+[arch(at="ARCHITECTURE_TYPES.md#c-types-typedef-redefinition")]
+def private typedef_declaration(var r : CIr; var p : CParser; sym : int; tok : int; name : string; t : int; aligns : int2; at : CirLoc) : bool {
+    let was = c_typedef_in_scope(r, sym)
+    if (was >= 0 && was != t) {
+        c_reject(r, p, tok, "a typedef redefinition of '{name}' with a different type")
+        return false
+    }
     c_types_bind(r, sym, t, aligns)
     return false if (!c_tag_complete(r, p))
     var td = CirType(k = "typedef", name = name, to = c_types_use(r, t))
@@ -546,7 +553,8 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         if (typedef_decl) {
             // an `aligned` the builder refuses has set the unit's error, which ends it
             let own = c_typedef_aligned(r, p, n.a, p.ast.nodes[id].d)
-            return false if (!typedef_declaration(r, p, sym, name, t, c_typedef_alignment(r, p, n.a, base, t, own), at))
+            let aligns = c_typedef_alignment(r, p, n.a, base, t, own)
+            return false if (!typedef_declaration(r, p, sym, name_tok(p, d, p.ast.nodes[id].tok), name, t, aligns, at))
             continue
         }
         return false if (!c_tag_complete(r, p))

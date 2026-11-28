@@ -168,6 +168,16 @@ def test_refusals(t : T?) {
     t |> equal(inits_of("int n = \{1, 2\};"), "error: t.c:1:9: a braced scalar initializer of other than one value is not typed yet")
 }
 
+let ANONYMOUS_UNION = "union UV \{ struct \{ int a, b; \}; int s; \}; "
+
+[test(description = "a union's member initialized when it is an anonymous member is refused at the union's list, as Dumper A refuses it: a braced value, a designator through it, elided braces; a named member of the same union is typed")]
+def test_anonymous_union_member(t : T?) {
+    t |> equal(inits_of(ANONYMOUS_UNION + "union UV g = \{\{6, 5\}\};"), "error: t.c:1:57: an initializer of an anonymous member of a union is not typed yet")
+    t |> equal(inits_of(ANONYMOUS_UNION + "union UV h = \{.b = 8\};"), "error: t.c:1:57: an initializer of an anonymous member of a union is not typed yet")
+    t |> equal(inits_of(ANONYMOUS_UNION + "struct W \{ union UV u; int z; \} w = \{1, 2, 3\};"), "error: t.c:1:81: an initializer of an anonymous member of a union is not typed yet")
+    t |> equal(inits_of(ANONYMOUS_UNION + "union UV k = \{.s = 4\};"), "k:union UV=\{1:4\}")
+}
+
 [test(description = "a designator that opens another member of a union drops the member an earlier item filled: a nested designator, a string member replaced and reopened, a union reopened by elided braces")]
 def test_union_member_replaced(t : T?) {
     t |> equal(inits_of("struct P \{ int x, y; \}; union V \{ struct P s; int i; \}; union V v = \{.i = 5, .s.x = 1\};"), "v:union V=\{0:\{0:1\}\}")

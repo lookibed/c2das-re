@@ -120,6 +120,13 @@ output (`<suite>/work/`) are gitignored; only the runner and its two state files
   (`compare/types/ARCHITECTURE.md`). `suite_runner.das`'s `--dumper c` converts with Dumper C;
   `dumper_refusal` refuses another value and `--update` or `--audit-skips` with it, since
   `expected_pass.txt` is Dumper A's.
+- `<suite>/dumper_a_refused.txt` - the refusal list (c-testsuite and gcc-torture): a sorted
+  `<dialect> <id>` line, a tab and Dumper A's refusal for every suite unit Dumper A refuses, over
+  every `.c` file of the suite, not only the passing ids; `<suite>/dumper_c_refused.txt` - the
+  ratchet of the refusal half: the sorted `<dialect> <id>` lines of those units Dumper C refuses
+  at a file, line and column. `compare/types/run.das --refusals` and `--refused-ratchet` hold both
+  and `--update-ratchet` writes them (`compare/types/ARCHITECTURE.md` section 5); neither is
+  edited by hand.
 - `<suite>/skip.txt` - the ledger of tests never run: one tab-separated line per id with the
   feature, the reason and the ledger row (`P<n>.<m>`) or phase that unblocks it, `never` for a
   feature no row will lift.

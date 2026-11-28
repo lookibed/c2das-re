@@ -13,12 +13,14 @@ require c_exprs public
 //! literals, compound literals, and the count an unsized array takes from its list.
 
 // the object a list is filling: its `init_list` node, its unqualified pool type, the position the
-// next item without a designator fills, and, for a union, whether a member holds a value
+// next item without a designator fills, and, for a union, whether a member holds a value; the token
+// its list stands at (its brace, or the first item of elided braces)
 struct Frame {
     x : CirExpr?
     t : int
     next : int
     filled : bool
+    tok : int
     flexible : bool     // the top of a static object's initializer, where a flexible array member takes a value
 }
 
@@ -80,15 +82,24 @@ def private frame_of(var r : CIr; var p : CParser; t, tok : int; var fr : Frame&
         return false
     }
     return false if (is_record(r, u) && !c_tag_complete(r, p))
-    fr = new_frame(r, t)
+    fr = new_frame(r, t, tok)
     return true
 }
 
-// a frame over a new empty list of pool type `t`, at its first position (an array's fields are
-// none, so its first position is 0)
-def private new_frame(r : CIr; t : int) : Frame {
+// a frame over a new empty list of pool type `t` standing at token `tok`, at its first position (an
+// array's fields are none, so its first position is 0)
+def private new_frame(r : CIr; t, tok : int) : Frame {
     let u = unq(r, t)
-    return Frame(x = new CirExpr(e = "init_list", t = t), t = u, next = field_at_or_after(r, u, 0))
+    return Frame(x = new CirExpr(e = "init_list", t = t), t = u, next = field_at_or_after(r, u, 0), tok = tok)
+}
+
+// whether position `pos` of object `fr` is an anonymous member of a union, which Dumper A does not
+// dump an initializer of: refused at the union's list
+[arch(at="ARCHITECTURE_INITS.md#c-inits-anonymous-union")]
+def private anonymous_union_member(var r : CIr; p : CParser; fr : Frame; pos : int) : bool {
+    return false if (r.pool[fr.t].k != "union" || !empty(r.pool[fr.t].fields[pos].name))
+    c_refuse(r, p, fr.tok, "an initializer of an anonymous member of a union")
+    return true
 }
 
 // value `v` placed at position `pos` of object `fr`, replacing an earlier one there; a union keeps
@@ -145,12 +156,13 @@ def private open_subobject(var r : CIr; p : CParser; var stack : array<Frame>; p
             }
             // a union reopened holds the member an earlier item filled
             let u = unq(r, st)
-            stack |> push(Frame(x = old.v, t = u, next = field_at_or_after(r, u, 0), filled = r.pool[u].k == "union" && !empty(old.v.init_items)))
+            stack |> push(Frame(x = old.v, t = u, next = field_at_or_after(r, u, 0), filled = r.pool[u].k == "union" && !empty(old.v.init_items), tok = tok))
             return true
         }
     }
+    return false if (anonymous_union_member(r, p, top, pos))
     // a subobject's type is complete, its record laid out with the record holding it
-    var fr = new_frame(r, st)
+    var fr = new_frame(r, st, tok)
     if (r.pool[top.t].k == "union") {
         // the member opened replaces the one an earlier item filled
         for (item in top.x.init_items) {
@@ -255,7 +267,7 @@ def private place(var r : CIr; var p : CParser; var stack : array<Frame>; n : in
     var v : CirExpr?
     let is_string = string_of(p, n) >= 0
     if (node.kind == CNode.INIT_LIST || (is_string && is_char_array(r, st)) || !is_aggregate(r, st)) {
-        return false if (!flexible_allowed(r, p, stack, st, tok))
+        return false if (!flexible_allowed(r, p, stack, st, tok) || anonymous_union_member(r, p, top, pos))
         if (typed != null) {
             v = c_assigned(r, p, typed, st, node.tok)
         } else {
@@ -278,7 +290,7 @@ def private place(var r : CIr; var p : CParser; var stack : array<Frame>; n : in
                 c_refuse(r, p, tok, "an initializer of a flexible array member")
                 return false
             }
-            var sub = new_frame(r, st)
+            var sub = new_frame(r, st, tok)
             let empty_aggregate = exhausted(r, sub)
             delete_expr(sub.x)
             if (empty_aggregate) {

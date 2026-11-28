@@ -1,0 +1,617 @@
+# units Dumper A refuses, each with its refusal (compare/types/run.das --refusals); kept sorted, written by the run alone
+linux 20000412-3	libclang: 20000412-3.c:14:10: error: call to undeclared function 'f'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+linux 20000717-3	libclang: 20000717-3.c:5:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 20000822-1	libclang: 20000822-1.c:15:3: error: function definition is not allowed here
+linux 20000917-1	20000917-1.c:41:4: unsupported expression `StmtExpr`
+linux 20001009-2	20001009-2.c:11:5: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux 20001111-1	libclang: 20001111-1.c:40:3: error: use of unknown builtin '__builtin_exit' [-Wimplicit-function-declaration]
+linux 20001203-2	20001203-2.c:63:11: unsupported expression `StmtExpr`
+linux 20010209-1	libclang: 20010209-1.c:10:3: error: function definition is not allowed here
+linux 20010605-1	libclang: 20010605-1.c:6:5: error: function definition is not allowed here
+linux 20010605-2	libclang: 20010605-2.c:18:3: error: call to undeclared library function 'exit' with type 'void (int) __attribute__((noreturn))'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+linux 20020107-1	20020107-1.c:20:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux 20020206-1	20020206-1.c:23:7: unsupported expression `StmtExpr`
+linux 20020227-1	20020227-1.c:8:27: unsupported type spelling `_Complex float`
+linux 20020314-1	libclang: 20020314-1.c:15:7: error: call to undeclared library function 'alloca' with type 'void *(__size_t)' (aka 'void *(unsigned long)'); ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+linux 20020320-1	20020320-1.c:13:11: unsupported expression `StmtExpr`
+linux 20020411-1	20020411-1.c:8:19: unsupported type spelling `_Complex float`
+linux 20020412-1	libclang: 20020412-1.c:25:10: error: fields must have a constant size: 'variable length array in structure' extension will never be supported
+linux 20020819-1	libclang: 20020819-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 20030222-1	20030222-1.c:16:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux 20030501-1	libclang: 20030501-1.c:11:7: error: function definition is not allowed here
+linux 20030910-1	20030910-1.c:10:20: unsupported type spelling `_Complex double`
+linux 20031211-2	libclang: 20031211-2.c:13:3: error: call to undeclared function 'foo'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+linux 20040223-1	libclang: 20040223-1.c:10:5: error: call to undeclared library function 'abort' with type 'void (void) __attribute__((noreturn))'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+linux 20040302-1	20040302-1.c:10:29: unsupported expression `AddrLabelExpr`
+linux 20040308-1	libclang: 20040308-1.c:7:9: error: fields must have a constant size: 'variable length array in structure' extension will never be supported
+linux 20040411-1	20040411-1.c:6:15: `int[i + 2]`: a variable-length array is not lowered (out of scope in v1)
+linux 20040423-1	libclang: 20040423-1.c:8:9: error: fields must have a constant size: 'variable length array in structure' extension will never be supported
+linux 20040520-1	libclang: 20040520-1.c:7:9: error: function definition is not allowed here
+linux 20040811-1	20040811-1.c:14:7: `int x[n % 1000 + 1]`: a variable-length array is not lowered (out of scope in v1)
+linux 20041019-1	libclang: 20041019-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 20041124-1	20041124-1.c:4:8: unsupported type spelling `_Complex unsigned short`
+linux 20041201-1	20041201-1.c:3:9: unsupported type spelling `_Complex char`
+linux 20041214-1	20041214-1.c:15:5: unsupported expression `AddrLabelExpr`
+linux 20041218-2	libclang: 20041218-2.c:5:19: error: fields must have a constant size: 'variable length array in structure' extension will never be supported
+linux 20050121-1	20050121-1.c:30:1: unsupported type spelling `_Complex float`
+linux 20050316-1	20050316-1.c:7:13: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(int)))) int`
+linux 20050316-2	20050316-2.c:8:13: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(int)))) int`
+linux 20050316-3	20050316-3.c:4:13: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(int)))) int`
+linux 20050604-1	20050604-1.c:9:24: unsupported type spelling `__attribute__((__vector_size__(4 * sizeof(unsigned short)))) unsigned short`
+linux 20050607-1	20050607-1.c:5:13: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(int)))) int`
+linux 20060420-1	20060420-1.c:3:15: unsupported type spelling `__attribute__((__vector_size__(4 * sizeof(float)))) float`
+linux 20061220-1	libclang: 20061220-1.c:11:3: error: function definition is not allowed here
+linux 20070614-1	20070614-1.c:3:10: unsupported type spelling `_Complex double`
+linux 20070919-1	libclang: 20070919-1.c:29:19: error: fields must have a constant size: 'variable length array in structure' extension will never be supported
+linux 20071210-1	20071210-1.c:27:24: unsupported expression `AddrLabelExpr`
+linux 20071220-1	20071220-1.c:10:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux 20071220-2	20071220-2.c:9:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux 20090219-1	libclang: 20090219-1.c:13:5: error: function definition is not allowed here
+linux 20120427-1	libclang: 20120427-1.c:9:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 20120427-2	libclang: 20120427-2.c:9:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 20180921-1	libclang: 20180921-1.c:62:22: error: chained comparison 'X < Y <= Z' does not behave the same as a mathematical expression [-Wparentheses]
+linux 20190820-1	20190820-1.c:69:7: `tmp`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet
+linux 20221006-1	20221006-1.c:10:7: `int M1[len][len]`: a variable-length array is not lowered (out of scope in v1)
+linux 920302-1	libclang: 920302-1.c:41:12: error: incompatible pointer types passing 'short (*)[5]' to parameter of type 'short *' [-Wincompatible-pointer-types]
+linux 920409-1	libclang: 920409-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920411-1	libclang: 920411-1.c:17:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920415-1	libclang: 920415-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920428-1	libclang: 920428-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920428-2	libclang: 920428-2.c:5:3: error: parameter 'i' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920429-1	libclang: 920429-1.c:4:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920501-1	libclang: 920501-1.c:4:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920501-3	920501-3.c:21:3: a computed goto through a label address is outside the dialect
+linux 920501-4	920501-4.c:9:29: unsupported expression `AddrLabelExpr`
+linux 920501-5	920501-5.c:9:16: unsupported expression `AddrLabelExpr`
+linux 920501-7	libclang: 920501-7.c:12:3: error: parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920501-9	libclang: 920501-9.c:11:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920520-1	libclang: 920520-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920603-1	libclang: 920603-1.c:2:3: error: parameter 'got' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920612-2	libclang: 920612-2.c:11:5: error: function definition is not allowed here
+linux 920721-2	libclang: 920721-2.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920721-3	libclang: 920721-3.c:2:15: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920721-4	libclang: 920721-4.c:9:29: error: function definition is not allowed here
+linux 920728-1	libclang: 920728-1.c:4:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920730-1	libclang: 920730-1.c:4:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920731-1	libclang: 920731-1.c:2:3: error: parameter 'x' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920812-1	libclang: 920812-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920908-2	libclang: 920908-2.c:20:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920909-1	libclang: 920909-1.c:2:3: error: parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 920929-1	920929-1.c:8:8: `double v[n]`: a variable-length array is not lowered (out of scope in v1)
+linux 921013-1	libclang: 921013-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 921017-1	libclang: 921017-1.c:5:3: error: parameter 'n' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 921110-1	libclang: 921110-1.c:8:3: error: call to undeclared library function 'exit' with type 'void (int) __attribute__((noreturn))'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+linux 921123-1	libclang: 921123-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 921124-1	libclang: 921124-1.c:3:3: error: parameter 'x' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 921202-1	libclang: 921202-1.c:10:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 921207-1	libclang: 921207-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 921208-2	libclang: 921208-2.c:5:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 921215-1	libclang: 921215-1.c:4:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 921218-1	libclang: 921218-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 921218-2	libclang: 921218-2.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930106-1	libclang: 930106-1.c:15:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930111-1	libclang: 930111-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930208-1	libclang: 930208-1.c:8:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930406-1	930406-1.c:16:15: unsupported local declaration `LabelDecl`
+linux 930429-2	libclang: 930429-2.c:4:4: error: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930513-1	libclang: 930513-1.c:7:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930513-2	libclang: 930513-2.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930518-1	libclang: 930518-1.c:5:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930527-1	libclang: 930527-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930603-1	libclang: 930603-1.c:9:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930603-3	libclang: 930603-3.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930621-1	libclang: 930621-1.c:11:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930622-1	libclang: 930622-1.c:5:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930630-1	libclang: 930630-1.c:11:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930702-1	libclang: 930702-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930713-1	libclang: 930713-1.c:16:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930718-1	libclang: 930718-1.c:22:3: error: call to undeclared library function 'abort' with type 'void (void) __attribute__((noreturn))'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+linux 930719-1	libclang: 930719-1.c:4:14: error: parameter 'com' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930818-1	libclang: 930818-1.c:5:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930916-1	libclang: 930916-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930921-1	libclang: 930921-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930929-1	libclang: 930929-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 930930-1	libclang: 930930-1.c:10:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 931002-1	libclang: 931002-1.c:15:5: error: function definition is not allowed here
+linux 931009-1	libclang: 931009-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 931012-1	libclang: 931012-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 931017-1	libclang: 931017-1.c:5:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 931018-1	libclang: 931018-1.c:6:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 931031-1	libclang: 931031-1.c:28:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 931102-1	libclang: 931102-1.c:10:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 931102-2	libclang: 931102-2.c:12:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 931208-1	libclang: 931208-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 931228-1	libclang: 931228-1.c:2:4: error: parameter 'x' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 940115-1	libclang: 940115-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 940122-1	libclang: 940122-1.c:6:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 941101-1	libclang: 941101-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 941110-1	libclang: 941110-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 941202-1	libclang: 941202-1.c:3:7: error: parameter 'y' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 950322-1	libclang: 950322-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 950426-1	libclang: 950426-1.c:10:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 950512-1	libclang: 950512-1.c:4:5: error: parameter 'x' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 950605-1	libclang: 950605-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 950621-1	libclang: 950621-1.c:10:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 950906-1	950906-1.c:13:11: unsupported expression `StmtExpr`
+linux 960218-1	libclang: 960218-1.c:5:4: error: parameter 'x' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 960312-1	960312-1.c:18:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux 960402-1	libclang: 960402-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 960416-1	960416-1.c:61:16: unknown castKind `ToUnion`
+linux 960512-1	960512-1.c:5:8: unsupported type spelling `_Complex double`
+linux 960830-1	libclang: 960830-1.c:20:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 961112-1	libclang: 961112-1.c:3:4: error: parameter 'x' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 980526-1	980526-1.c:9:13: unsupported local declaration `LabelDecl`
+linux 990106-1	libclang: 990106-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux 990130-1	990130-1.c:17:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux 990208-1	990208-1.c:17:13: unsupported expression `AddrLabelExpr`
+linux 990413-2	990413-2.c:19:3: inline asm with template text is machine code; no emulation exists in the das runtime
+linux 991014-1	libclang: 991014-1.c:7:17: error: array is too large (4'611'686'018'427'387'648 elements)
+linux alias-2	alias-2.c:4:34: the attribute `alias` is not lowered (the dumper drops only the attributes that change nothing for a run)
+linux alias-3	alias-3.c:4:30: the attribute `alias` is not lowered (the dumper drops only the attributes that change nothing for a run)
+linux alias-4	alias-4.c:3:30: the attribute `alias` is not lowered (the dumper drops only the attributes that change nothing for a run)
+linux align-nest	libclang: align-nest.c:12:9: error: fields must have a constant size: 'variable length array in structure' extension will never be supported
+linux cmpdi-1	libclang: cmpdi-1.c:6:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux cmpsf-1	libclang: cmpsf-1.c:8:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux cmpsi-1	libclang: cmpsi-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux cmpsi-2	libclang: cmpsi-2.c:7:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux comp-goto-1	comp-goto-1.c:67:30: unsupported expression `AddrLabelExpr`
+linux comp-goto-2	libclang: comp-goto-2.c:14:3: error: parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux complex-1	complex-1.c:23:1: unsupported type spelling `_Complex double`
+linux complex-2	complex-2.c:5:1: unsupported type spelling `_Complex double`
+linux complex-4	complex-4.c:7:7: unsupported type spelling `_Complex double`
+linux complex-5	complex-5.c:5:1: unsupported type spelling `_Complex float`
+linux complex-6	complex-6.c:39:1: unsupported type spelling `_Complex float`
+linux complex-7	complex-7.c:5:25: unsupported type spelling `_Complex float`
+linux compndlit-1	compndlit-1.c:24:31: unsupported expression `StmtExpr`
+linux dbra-1	libclang: dbra-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux divmod-1	libclang: divmod-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux fprintf-2	libclang: fprintf-2.c:20:7: error: call to undeclared function 'perror'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+linux inst-check	libclang: inst-check.c:5:3: error: parameter 'm' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux int-compare	libclang: int-compare.c:5:8: error: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux loop-2	libclang: loop-2.c:5:4: error: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux loop-2d	libclang: loop-2d.c:5:4: error: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux loop-2f	libclang: loop-2f.c:7:10: fatal error: 'sys/mman.h' file not found
+linux loop-2g	libclang: loop-2g.c:7:10: fatal error: 'sys/mman.h' file not found
+linux loop-3	libclang: loop-3.c:7:4: error: parameter 'i' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux loop-3b	libclang: loop-3b.c:7:4: error: parameter 'i' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux loop-3c	libclang: loop-3c.c:7:4: error: parameter 'm' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux memcpy-bi	memcpy-bi.c:8:6: `src`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet
+linux mod-1	libclang: mod-1.c:3:7: error: parameter 'y' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux nest-align-1	libclang: nest-align-1.c:26:5: error: function definition is not allowed here
+linux nest-stdar-1	libclang: nest-stdar-1.c:10:5: error: function definition is not allowed here
+linux nestfunc-1	libclang: nestfunc-1.c:20:5: error: function definition is not allowed here
+linux nestfunc-2	libclang: nestfunc-2.c:17:5: error: function definition is not allowed here
+linux nestfunc-3	libclang: nestfunc-3.c:16:5: error: function definition is not allowed here
+linux nestfunc-5	libclang: nestfunc-5.c:11:3: error: function definition is not allowed here
+linux nestfunc-6	libclang: nestfunc-6.c:15:3: error: function definition is not allowed here
+linux nestfunc-7	libclang: nestfunc-7.c:16:5: error: function definition is not allowed here
+linux pr103052	libclang: pr103052.c:5:2: error: use of unknown builtin '__builtin_exit' [-Wimplicit-function-declaration]
+linux pr103376	pr103376.c:9:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr103405	libclang: pr103405.c:25:3: error: function definition is not allowed here
+linux pr104604	pr104604.c:7:1: unsupported type spelling `_Complex unsigned int`
+linux pr105613	pr105613.c:4:65: unsupported type spelling `__attribute__((__vector_size__(1 * sizeof(unsigned __int128)))) unsigned __int128`
+linux pr105777	libclang: pr105777.c:3:10: fatal error: '../../gcc.dg/tree-ssa/pr105777.c' file not found
+linux pr105984	libclang: pr105984.c:8:8: error: use of unknown builtin '__builtin_mul_overflow_p' [-Wimplicit-function-declaration]
+linux pr108064	pr108064.c:20:9: `a`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet
+linux pr108292	libclang: pr108292.c:12:33: error: address of vector element requested
+linux pr108498-1	pr108498-1.c:69:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr109040	pr109040.c:3:62: unsupported type spelling `__attribute__((__vector_size__(16 * sizeof(unsigned short)))) unsigned short`
+linux pr109938	libclang: pr109938.c:4:10: fatal error: '../../gcc.dg/tree-ssa/pr109938.c' file not found
+linux pr109986	libclang: pr109986.c:4:10: fatal error: '../../gcc.dg/tree-ssa/pr109986.c' file not found
+linux pr110252-2	pr110252-2.c:7:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr110817-1	pr110817-1.c:1:60: unsupported type spelling `__attribute__((__vector_size__(1 * sizeof(unsigned long)))) unsigned long`
+linux pr110817-2	pr110817-2.c:3:55: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(unsigned int)))) unsigned int`
+linux pr110817-3	pr110817-3.c:1:72: unsupported type spelling `__attribute__((__vector_size__(1 * sizeof(unsigned int)))) unsigned int`
+linux pr115033	libclang: pr115033.c:34:3: error: use of unknown builtin '__builtin_exit' [-Wimplicit-function-declaration]
+linux pr22061-1	libclang: pr22061-1.c:12:7: error: call to undeclared library function 'alloca' with type 'void *(__size_t)' (aka 'void *(unsigned long)'); ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+linux pr22061-2	pr22061-2.c:3:13: unsupported type spelling `char[`
+linux pr22061-3	libclang: pr22061-3.c:7:28: error: function definition is not allowed here
+linux pr22061-4	libclang: pr22061-4.c:8:28: error: function definition is not allowed here
+linux pr22141-2	pr22141-2.c:14:3: `u`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet
+linux pr23135	pr23135.c:16:72: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(int)))) int`
+linux pr24135	libclang: pr24135.c:11:5: error: function definition is not allowed here
+linux pr28865	libclang: pr28865.c:3:20: error: initialization of flexible array member is not allowed
+linux pr30314	libclang: pr30314.c:3:10: fatal error: '../../gcc.dg/tree-ssa/pr30314.c' file not found
+linux pr38151	pr38151.c:5:8: unsupported type spelling `_Complex int`
+linux pr38533	pr38533.c:11:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr38969	pr38969.c:4:28: unsupported type spelling `_Complex float`
+linux pr39228	libclang: pr39228.c:9:10: error: use of unknown builtin '__builtin_isinff' [-Wimplicit-function-declaration]
+linux pr40022	pr40022.c:17:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr40657	pr40657.c:11:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr41239	pr41239.c:41:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr41935	libclang: pr41935.c:9:23: error: fields must have a constant size: 'variable length array in structure' extension will never be supported
+linux pr42248	pr42248.c:1:9: unsupported type spelling `_Complex double`
+linux pr43220	pr43220.c:12:11: `int x[n % 1000 + 1]`: a variable-length array is not lowered (out of scope in v1)
+linux pr43385	pr43385.c:27:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr43560	pr43560.c:25:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr45695	pr45695.c:8:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr47237	libclang: pr47237.c:16:3: error: use of unknown builtin '__builtin_apply' [-Wimplicit-function-declaration]
+linux pr49218	pr49218.c:2:18: unsupported type spelling `__int128`
+linux pr49279	pr49279.c:10:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr49390	pr49390.c:81:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr49644	pr49644.c:8:19: unsupported type spelling `_Complex double`
+linux pr51447	libclang: pr51447.c:8:25: error: register 'rbx' unsuitable for global register variables on this target
+linux pr51933	pr51933.c:16:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr52286	pr52286.c:10:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr53645	pr53645.c:4:22: unsupported type spelling `__attribute__((__vector_size__(4 * sizeof(unsigned int)))) unsigned int`
+linux pr53645-2	pr53645-2.c:4:28: unsupported type spelling `__attribute__((__vector_size__(8 * sizeof(unsigned short)))) unsigned short`
+linux pr54471	pr54471.c:13:1: unsupported type spelling `unsigned __int128`
+linux pr55875	libclang: pr55875.c:4:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux pr56837	pr56837.c:2:14: unsupported type spelling `_Complex int`
+linux pr56866	pr56866.c:22:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr60003	libclang: pr60003.c:11:22: error: incompatible pointer types passing 'unsigned long long (*)[5]' to parameter of type 'void **' [-Wincompatible-pointer-types]
+linux pr60960	pr60960.c:3:23: unsupported type spelling `__attribute__((__vector_size__(4 * sizeof(unsigned char)))) unsigned char`
+linux pr61375	pr61375.c:15:1: unsupported type spelling `unsigned __int128`
+linux pr63302	pr63302.c:14:1: unsupported type spelling `__int128`
+linux pr64979	pr64979.c:6:1: `va_list *`: a pointer to a `va_list` or an array of them is not lowered yet
+linux pr65053-1	pr65053-1.c:24:7: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr65053-2	pr65053-2.c:9:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr65170	pr65170.c:4:27: unsupported type spelling `unsigned __int128`
+linux pr65369	pr65369.c:41:17: `input`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet
+linux pr65427	pr65427.c:3:13: unsupported type spelling `__attribute__((__vector_size__(8 * sizeof(int)))) int`
+linux pr65648	pr65648.c:13:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr65956	pr65956.c:17:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr68249	pr68249.c:11:11: unsupported expression `BinaryConditionalOperator`
+linux pr68328	pr68328.c:13:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr68532	pr68532.c:5:30: `in`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet
+linux pr70460	pr70460.c:12:22: unsupported expression `AddrLabelExpr`
+linux pr70903	pr70903.c:1:23: unsupported type spelling `__attribute__((__vector_size__(32 * sizeof(unsigned char)))) unsigned char`
+linux pr71494	libclang: pr71494.c:10:3: error: function definition is not allowed here
+linux pr71626-1	pr71626-1.c:3:25: unsupported type spelling `__attribute__((__vector_size__(1 * sizeof(long)))) long`
+linux pr71626-2	pr71626-1.c:3:25: unsupported type spelling `__attribute__((__vector_size__(1 * sizeof(long)))) long`
+linux pr77718	pr77718.c:3:6: `a`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet
+linux pr78726	pr78726.c:18:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr80421	pr80421.c:6:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr80692	libclang: pr80692.c:5:2: error: GNU decimal type extension not supported
+linux pr81588	pr81588.c:6:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr82210	libclang: pr82210.c:9:57: error: fields must have a constant size: 'variable length array in structure' extension will never be supported
+linux pr82954	pr82954.c:17:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr84169	pr84169.c:4:27: unsupported type spelling `unsigned __int128`
+linux pr84524	pr84524.c:31:4: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr84748	pr84748.c:3:27: unsupported type spelling `unsigned __int128`
+linux pr85156	pr85156.c:17:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr85169	pr85169.c:3:14: unsupported type spelling `__attribute__((__vector_size__(64 * sizeof(char)))) char`
+linux pr85331	libclang: pr85331.c:12:8: error: use of unknown builtin '__builtin_shuffle' [-Wimplicit-function-declaration]
+linux pr85582-2	pr85582-2.c:4:18: unsupported type spelling `__int128`
+linux pr85582-3	pr85582-3.c:4:18: unsupported type spelling `__int128`
+linux pr85756	pr85756.c:11:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr87053	pr87053.c:11:7: an initializer of an anonymous member of a union is not dumped yet
+linux pr88904	pr88904.c:10:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr92618	pr92618.c:3:19: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(long long)))) long long`
+linux pr92904	pr92904.c:12:10: unsupported type spelling `__int128`
+linux pr93213	pr93213.c:8:27: unsupported type spelling `unsigned __int128`
+linux pr93945	pr93945.c:15:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr94130	pr94130.c:14:5: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux pr94412	pr94412.c:3:18: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(unsigned int)))) unsigned int`
+linux pr94524-1	pr94524-1.c:3:60: unsupported type spelling `__attribute__((__vector_size__(16 * sizeof(signed char)))) signed char`
+linux pr94524-2	pr94524-2.c:3:60: unsupported type spelling `__attribute__((__vector_size__(16 * sizeof(signed char)))) signed char`
+linux pr94591	libclang: pr94591.c:9:8: error: use of unknown builtin '__builtin_shuffle' [-Wimplicit-function-declaration]
+linux pr98304-2	libclang: pr98304-2.c:3:10: fatal error: '../../gcc.dg/pr98304-1.c' file not found
+linux pr98474	pr98474.c:4:21: unsupported type spelling `unsigned __int128`
+linux printf-2	libclang: printf-2.c:34:7: error: call to undeclared function 'perror'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+linux scal-to-vec1	scal-to-vec1.c:34:22: unsupported type spelling `__attribute__((__vector_size__(8 * sizeof(short)))) short`
+linux scal-to-vec2	scal-to-vec2.c:35:22: unsupported type spelling `__attribute__((__vector_size__(16 * sizeof(char)))) char`
+linux scal-to-vec3	scal-to-vec3.c:20:22: unsupported type spelling `__attribute__((__vector_size__(4 * sizeof(float)))) float`
+linux simd-1	simd-1.c:10:73: unsupported type spelling `__attribute__((__vector_size__(4 * sizeof(int)))) int`
+linux simd-2	simd-2.c:9:49: unsupported type spelling `__attribute__((__vector_size__(8 * sizeof(short)))) short`
+linux simd-4	simd-4.c:6:49: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(int32_t)))) int32_t`
+linux simd-5	simd-5.c:5:15: unsupported type spelling `__attribute__((__vector_size__(4 * sizeof(short)))) short`
+linux simd-6	simd-6.c:4:23: unsupported type spelling `__attribute__((__vector_size__(8 * sizeof(unsigned char)))) unsigned char`
+linux stdarg-1	stdarg-1.c:9:10: `va_list *`: a pointer to a `va_list` or an array of them is not lowered yet
+linux stdarg-2	stdarg-2.c:87:38: `va_list[2]`: a pointer to a `va_list` or an array of them is not lowered yet
+linux stkalign	stkalign.c:15:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+linux strct-pack-3	libclang: strct-pack-3.c:9:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux tstdi-1	libclang: tstdi-1.c:6:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+linux user-printf	libclang: user-printf.c:31:7: error: call to undeclared function 'perror'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+linux va-arg-21	va-arg-21.c:19:12: `va_list *[3]`: a pointer to a `va_list` or an array of them is not lowered yet
+linux va-arg-pack-1	libclang: va-arg-pack-1.c:125:33: error: use of unknown builtin '__builtin_va_arg_pack' [-Wimplicit-function-declaration]
+linux va-arg-trap-1	va-arg-trap-1.c:17:1: `va_list *`: a pointer to a `va_list` or an array of them is not lowered yet
+linux vla-dealloc-1	vla-dealloc-1.c:21:7: `int x[n % 1000 + 1]`: a variable-length array is not lowered (out of scope in v1)
+msvc 20000412-3	libclang: 20000412-3.c:14:10: error: call to undeclared function 'f'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+msvc 20000717-3	libclang: 20000717-3.c:5:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 20000822-1	libclang: 20000822-1.c:15:3: error: function definition is not allowed here
+msvc 20000917-1	20000917-1.c:41:4: unsupported expression `StmtExpr`
+msvc 20001009-2	20001009-2.c:11:5: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc 20001111-1	libclang: 20001111-1.c:40:3: error: use of unknown builtin '__builtin_exit' [-Wimplicit-function-declaration]
+msvc 20001203-2	20001203-2.c:63:11: unsupported expression `StmtExpr`
+msvc 20010209-1	libclang: 20010209-1.c:10:3: error: function definition is not allowed here
+msvc 20010605-1	libclang: 20010605-1.c:6:5: error: function definition is not allowed here
+msvc 20010605-2	libclang: 20010605-2.c:18:3: error: call to undeclared library function 'exit' with type 'void (int) __attribute__((noreturn))'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+msvc 20020107-1	20020107-1.c:20:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc 20020206-1	20020206-1.c:23:7: unsupported expression `StmtExpr`
+msvc 20020227-1	20020227-1.c:8:27: unsupported type spelling `_Complex float`
+msvc 20020314-1	libclang: 20020314-1.c:15:7: error: call to undeclared library function 'alloca' with type 'void *(__size_t)' (aka 'void *(unsigned long long)'); ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+msvc 20020320-1	20020320-1.c:13:11: unsupported expression `StmtExpr`
+msvc 20020411-1	20020411-1.c:8:19: unsupported type spelling `_Complex float`
+msvc 20020412-1	libclang: 20020412-1.c:25:10: error: fields must have a constant size: 'variable length array in structure' extension will never be supported
+msvc 20020819-1	libclang: 20020819-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 20030222-1	20030222-1.c:16:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc 20030501-1	libclang: 20030501-1.c:11:7: error: function definition is not allowed here
+msvc 20030910-1	20030910-1.c:10:20: unsupported type spelling `_Complex double`
+msvc 20031211-2	libclang: 20031211-2.c:13:3: error: call to undeclared function 'foo'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+msvc 20040223-1	libclang: 20040223-1.c:10:5: error: call to undeclared library function 'abort' with type 'void (void) __attribute__((noreturn))'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+msvc 20040302-1	20040302-1.c:10:29: unsupported expression `AddrLabelExpr`
+msvc 20040308-1	libclang: 20040308-1.c:7:9: error: fields must have a constant size: 'variable length array in structure' extension will never be supported
+msvc 20040411-1	20040411-1.c:6:15: `int[i + 2]`: a variable-length array is not lowered (out of scope in v1)
+msvc 20040423-1	libclang: 20040423-1.c:8:9: error: fields must have a constant size: 'variable length array in structure' extension will never be supported
+msvc 20040520-1	libclang: 20040520-1.c:7:9: error: function definition is not allowed here
+msvc 20040811-1	20040811-1.c:14:7: `int x[n % 1000 + 1]`: a variable-length array is not lowered (out of scope in v1)
+msvc 20041019-1	libclang: 20041019-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 20041124-1	20041124-1.c:4:8: unsupported type spelling `_Complex unsigned short`
+msvc 20041201-1	20041201-1.c:3:9: unsupported type spelling `_Complex char`
+msvc 20041214-1	libclang: 20041214-1.c:3:27: error: typedef redefinition with different types ('unsigned long' vs '__size_t' (aka 'unsigned long long'))
+msvc 20041218-2	libclang: 20041218-2.c:5:19: error: fields must have a constant size: 'variable length array in structure' extension will never be supported
+msvc 20050121-1	20050121-1.c:30:1: unsupported type spelling `_Complex float`
+msvc 20050316-1	20050316-1.c:7:13: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(int)))) int`
+msvc 20050316-2	20050316-2.c:8:13: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(int)))) int`
+msvc 20050316-3	20050316-3.c:4:13: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(int)))) int`
+msvc 20050604-1	20050604-1.c:9:24: unsupported type spelling `__attribute__((__vector_size__(4 * sizeof(unsigned short)))) unsigned short`
+msvc 20050607-1	20050607-1.c:5:13: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(int)))) int`
+msvc 20060420-1	20060420-1.c:3:15: unsupported type spelling `__attribute__((__vector_size__(4 * sizeof(float)))) float`
+msvc 20061220-1	libclang: 20061220-1.c:11:3: error: function definition is not allowed here
+msvc 20070614-1	20070614-1.c:3:10: unsupported type spelling `_Complex double`
+msvc 20070919-1	libclang: 20070919-1.c:29:19: error: fields must have a constant size: 'variable length array in structure' extension will never be supported
+msvc 20071210-1	20071210-1.c:27:24: unsupported expression `AddrLabelExpr`
+msvc 20071220-1	20071220-1.c:10:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc 20071220-2	20071220-2.c:9:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc 20090219-1	libclang: 20090219-1.c:13:5: error: function definition is not allowed here
+msvc 20120427-1	libclang: 20120427-1.c:9:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 20120427-2	libclang: 20120427-2.c:9:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 20180921-1	libclang: 20180921-1.c:62:22: error: chained comparison 'X < Y <= Z' does not behave the same as a mathematical expression [-Wparentheses]
+msvc 20190820-1	20190820-1.c:69:7: `tmp`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet
+msvc 20221006-1	20221006-1.c:10:7: `int M1[len][len]`: a variable-length array is not lowered (out of scope in v1)
+msvc 920302-1	libclang: 920302-1.c:41:12: error: incompatible pointer types passing 'short (*)[5]' to parameter of type 'short *' [-Wincompatible-pointer-types]
+msvc 920409-1	libclang: 920409-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920411-1	libclang: 920411-1.c:17:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920415-1	libclang: 920415-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920428-1	libclang: 920428-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920428-2	libclang: 920428-2.c:5:3: error: parameter 'i' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920429-1	libclang: 920429-1.c:4:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920501-1	libclang: 920501-1.c:4:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920501-3	920501-3.c:21:3: a computed goto through a label address is outside the dialect
+msvc 920501-4	920501-4.c:9:29: unsupported expression `AddrLabelExpr`
+msvc 920501-5	920501-5.c:9:16: unsupported expression `AddrLabelExpr`
+msvc 920501-7	libclang: 920501-7.c:12:3: error: parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920501-9	libclang: 920501-9.c:11:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920520-1	libclang: 920520-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920603-1	libclang: 920603-1.c:2:3: error: parameter 'got' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920612-2	libclang: 920612-2.c:11:5: error: function definition is not allowed here
+msvc 920721-2	libclang: 920721-2.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920721-3	libclang: 920721-3.c:2:15: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920721-4	libclang: 920721-4.c:9:29: error: function definition is not allowed here
+msvc 920728-1	libclang: 920728-1.c:4:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920730-1	libclang: 920730-1.c:4:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920731-1	libclang: 920731-1.c:2:3: error: parameter 'x' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920812-1	libclang: 920812-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920908-2	libclang: 920908-2.c:20:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920909-1	libclang: 920909-1.c:2:3: error: parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 920929-1	920929-1.c:8:8: `double v[n]`: a variable-length array is not lowered (out of scope in v1)
+msvc 921013-1	libclang: 921013-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 921017-1	libclang: 921017-1.c:5:3: error: parameter 'n' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 921110-1	libclang: 921110-1.c:8:3: error: call to undeclared library function 'exit' with type 'void (int) __attribute__((noreturn))'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+msvc 921123-1	libclang: 921123-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 921124-1	libclang: 921124-1.c:3:3: error: parameter 'x' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 921202-1	libclang: 921202-1.c:10:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 921207-1	libclang: 921207-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 921208-2	libclang: 921208-2.c:5:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 921215-1	libclang: 921215-1.c:4:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 921218-1	libclang: 921218-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 921218-2	libclang: 921218-2.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930106-1	libclang: 930106-1.c:15:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930111-1	libclang: 930111-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930208-1	libclang: 930208-1.c:8:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930406-1	930406-1.c:16:15: unsupported local declaration `LabelDecl`
+msvc 930429-2	libclang: 930429-2.c:4:4: error: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930513-1	libclang: 930513-1.c:7:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930513-2	libclang: 930513-2.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930518-1	libclang: 930518-1.c:5:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930527-1	libclang: 930527-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930603-1	libclang: 930603-1.c:9:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930603-3	libclang: 930603-3.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930621-1	libclang: 930621-1.c:11:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930622-1	libclang: 930622-1.c:5:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930630-1	libclang: 930630-1.c:11:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930702-1	libclang: 930702-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930713-1	libclang: 930713-1.c:16:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930718-1	libclang: 930718-1.c:22:3: error: call to undeclared library function 'abort' with type 'void (void) __attribute__((noreturn))'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+msvc 930719-1	libclang: 930719-1.c:4:14: error: parameter 'com' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930818-1	libclang: 930818-1.c:5:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930916-1	libclang: 930916-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930921-1	libclang: 930921-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930929-1	libclang: 930929-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 930930-1	libclang: 930930-1.c:10:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 931002-1	libclang: 931002-1.c:15:5: error: function definition is not allowed here
+msvc 931009-1	libclang: 931009-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 931012-1	libclang: 931012-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 931017-1	libclang: 931017-1.c:5:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 931018-1	libclang: 931018-1.c:6:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 931031-1	libclang: 931031-1.c:28:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 931102-1	libclang: 931102-1.c:10:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 931102-2	libclang: 931102-2.c:12:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 931208-1	libclang: 931208-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 931228-1	libclang: 931228-1.c:2:4: error: parameter 'x' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 940115-1	libclang: 940115-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 940122-1	libclang: 940122-1.c:6:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 941101-1	libclang: 941101-1.c:2:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 941110-1	libclang: 941110-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 941202-1	libclang: 941202-1.c:3:7: error: parameter 'y' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 950322-1	libclang: 950322-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 950426-1	libclang: 950426-1.c:10:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 950512-1	libclang: 950512-1.c:4:5: error: parameter 'x' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 950605-1	libclang: 950605-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 950621-1	libclang: 950621-1.c:10:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 950906-1	950906-1.c:13:11: unsupported expression `StmtExpr`
+msvc 960218-1	libclang: 960218-1.c:5:4: error: parameter 'x' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 960312-1	960312-1.c:18:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc 960402-1	libclang: 960402-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 960416-1	960416-1.c:61:16: unknown castKind `ToUnion`
+msvc 960512-1	960512-1.c:5:8: unsupported type spelling `_Complex double`
+msvc 960830-1	libclang: 960830-1.c:20:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 961112-1	libclang: 961112-1.c:3:4: error: parameter 'x' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 980526-1	980526-1.c:9:13: unsupported local declaration `LabelDecl`
+msvc 990106-1	libclang: 990106-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc 990130-1	990130-1.c:17:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc 990208-1	990208-1.c:17:13: unsupported expression `AddrLabelExpr`
+msvc 990413-2	990413-2.c:19:3: inline asm with template text is machine code; no emulation exists in the das runtime
+msvc 991014-1	libclang: 991014-1.c:5:17: error: array is too large (4'611'686'018'427'387'648 elements)
+msvc alias-2	alias-2.c:4:34: the attribute `alias` is not lowered (the dumper drops only the attributes that change nothing for a run)
+msvc alias-3	alias-3.c:4:30: the attribute `alias` is not lowered (the dumper drops only the attributes that change nothing for a run)
+msvc alias-4	alias-4.c:3:30: the attribute `alias` is not lowered (the dumper drops only the attributes that change nothing for a run)
+msvc align-nest	libclang: align-nest.c:12:9: error: fields must have a constant size: 'variable length array in structure' extension will never be supported
+msvc cmpdi-1	libclang: cmpdi-1.c:6:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc cmpsf-1	libclang: cmpsf-1.c:8:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc cmpsi-1	libclang: cmpsi-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc cmpsi-2	libclang: cmpsi-2.c:7:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc comp-goto-1	comp-goto-1.c:67:30: unsupported expression `AddrLabelExpr`
+msvc comp-goto-2	libclang: comp-goto-2.c:14:3: error: parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc complex-1	complex-1.c:23:1: unsupported type spelling `_Complex double`
+msvc complex-2	complex-2.c:5:1: unsupported type spelling `_Complex double`
+msvc complex-4	complex-4.c:7:7: unsupported type spelling `_Complex double`
+msvc complex-5	complex-5.c:5:1: unsupported type spelling `_Complex float`
+msvc complex-6	complex-6.c:39:1: unsupported type spelling `_Complex float`
+msvc complex-7	complex-7.c:5:25: unsupported type spelling `_Complex float`
+msvc compndlit-1	compndlit-1.c:24:31: unsupported expression `StmtExpr`
+msvc dbra-1	libclang: dbra-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc divmod-1	libclang: divmod-1.c:3:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc fprintf-2	libclang: fprintf-2.c:20:7: error: call to undeclared function 'perror'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+msvc inst-check	libclang: inst-check.c:5:3: error: parameter 'm' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc int-compare	libclang: int-compare.c:5:8: error: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc loop-2	libclang: loop-2.c:5:4: error: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc loop-2d	libclang: loop-2d.c:5:4: error: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc loop-2f	libclang: loop-2f.c:7:10: fatal error: 'sys/mman.h' file not found
+msvc loop-2g	libclang: loop-2g.c:7:10: fatal error: 'sys/mman.h' file not found
+msvc loop-3	libclang: loop-3.c:7:4: error: parameter 'i' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc loop-3b	libclang: loop-3b.c:7:4: error: parameter 'i' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc loop-3c	libclang: loop-3c.c:7:4: error: parameter 'm' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc memcpy-bi	memcpy-bi.c:8:6: `src`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet
+msvc mod-1	libclang: mod-1.c:3:7: error: parameter 'y' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc nest-align-1	libclang: nest-align-1.c:26:5: error: function definition is not allowed here
+msvc nest-stdar-1	libclang: nest-stdar-1.c:10:5: error: function definition is not allowed here
+msvc nestfunc-1	libclang: nestfunc-1.c:20:5: error: function definition is not allowed here
+msvc nestfunc-2	libclang: nestfunc-2.c:17:5: error: function definition is not allowed here
+msvc nestfunc-3	libclang: nestfunc-3.c:16:5: error: function definition is not allowed here
+msvc nestfunc-5	libclang: nestfunc-5.c:11:3: error: function definition is not allowed here
+msvc nestfunc-6	libclang: nestfunc-6.c:15:3: error: function definition is not allowed here
+msvc nestfunc-7	libclang: nestfunc-7.c:16:5: error: function definition is not allowed here
+msvc pr103052	libclang: pr103052.c:5:2: error: use of unknown builtin '__builtin_exit' [-Wimplicit-function-declaration]
+msvc pr103376	pr103376.c:9:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr103405	libclang: pr103405.c:25:3: error: function definition is not allowed here
+msvc pr104604	pr104604.c:7:1: unsupported type spelling `_Complex unsigned int`
+msvc pr105613	pr105613.c:4:65: unsupported type spelling `__attribute__((__vector_size__(1 * sizeof(unsigned __int128)))) unsigned __int128`
+msvc pr105777	libclang: pr105777.c:3:10: fatal error: '../../gcc.dg/tree-ssa/pr105777.c' file not found
+msvc pr105984	libclang: pr105984.c:8:8: error: use of unknown builtin '__builtin_mul_overflow_p' [-Wimplicit-function-declaration]
+msvc pr108064	pr108064.c:20:9: `a`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet
+msvc pr108292	libclang: pr108292.c:12:33: error: address of vector element requested
+msvc pr108498-1	pr108498-1.c:69:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr109040	pr109040.c:3:62: unsupported type spelling `__attribute__((__vector_size__(16 * sizeof(unsigned short)))) unsigned short`
+msvc pr109938	libclang: pr109938.c:4:10: fatal error: '../../gcc.dg/tree-ssa/pr109938.c' file not found
+msvc pr109986	libclang: pr109986.c:4:10: fatal error: '../../gcc.dg/tree-ssa/pr109986.c' file not found
+msvc pr110252-2	pr110252-2.c:7:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr110817-1	pr110817-1.c:1:60: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(unsigned long)))) unsigned long`
+msvc pr110817-2	pr110817-2.c:3:55: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(unsigned int)))) unsigned int`
+msvc pr110817-3	pr110817-3.c:1:72: unsupported type spelling `__attribute__((__vector_size__(1 * sizeof(unsigned int)))) unsigned int`
+msvc pr115033	libclang: pr115033.c:34:3: error: use of unknown builtin '__builtin_exit' [-Wimplicit-function-declaration]
+msvc pr22061-1	libclang: pr22061-1.c:12:7: error: call to undeclared library function 'alloca' with type 'void *(__size_t)' (aka 'void *(unsigned long long)'); ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+msvc pr22061-2	pr22061-2.c:3:13: unsupported type spelling `char[`
+msvc pr22061-3	libclang: pr22061-3.c:7:28: error: function definition is not allowed here
+msvc pr22061-4	libclang: pr22061-4.c:8:28: error: function definition is not allowed here
+msvc pr22141-2	pr22141-2.c:14:3: `u`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet
+msvc pr23135	pr23135.c:16:72: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(int)))) int`
+msvc pr24135	libclang: pr24135.c:11:5: error: function definition is not allowed here
+msvc pr28865	libclang: pr28865.c:3:20: error: initialization of flexible array member is not allowed
+msvc pr30314	libclang: pr30314.c:3:10: fatal error: '../../gcc.dg/tree-ssa/pr30314.c' file not found
+msvc pr38151	pr38151.c:5:8: unsupported type spelling `_Complex int`
+msvc pr38533	pr38533.c:11:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr38969	pr38969.c:4:28: unsupported type spelling `_Complex float`
+msvc pr39228	libclang: pr39228.c:9:10: error: use of unknown builtin '__builtin_isinff' [-Wimplicit-function-declaration]
+msvc pr40022	pr40022.c:17:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr40657	pr40657.c:11:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr41239	pr41239.c:41:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr41935	libclang: pr41935.c:9:23: error: fields must have a constant size: 'variable length array in structure' extension will never be supported
+msvc pr42248	pr42248.c:1:9: unsupported type spelling `_Complex double`
+msvc pr43220	pr43220.c:12:11: `int x[n % 1000 + 1]`: a variable-length array is not lowered (out of scope in v1)
+msvc pr43385	pr43385.c:27:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr43560	pr43560.c:25:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr45695	pr45695.c:8:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr47237	libclang: pr47237.c:16:3: error: use of unknown builtin '__builtin_apply' [-Wimplicit-function-declaration]
+msvc pr49218	pr49218.c:2:18: unsupported type spelling `__int128`
+msvc pr49279	pr49279.c:10:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr49390	pr49390.c:81:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr49644	pr49644.c:8:19: unsupported type spelling `_Complex double`
+msvc pr51447	libclang: pr51447.c:8:25: error: register 'rbx' unsuitable for global register variables on this target
+msvc pr51933	pr51933.c:16:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr52286	pr52286.c:10:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr53645	pr53645.c:4:22: unsupported type spelling `__attribute__((__vector_size__(4 * sizeof(unsigned int)))) unsigned int`
+msvc pr53645-2	pr53645-2.c:4:28: unsupported type spelling `__attribute__((__vector_size__(8 * sizeof(unsigned short)))) unsigned short`
+msvc pr54471	pr54471.c:13:1: unsupported type spelling `unsigned __int128`
+msvc pr55875	libclang: pr55875.c:4:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc pr56837	pr56837.c:2:14: unsupported type spelling `_Complex int`
+msvc pr56866	pr56866.c:22:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr60003	libclang: pr60003.c:11:22: error: incompatible pointer types passing 'unsigned long long (*)[5]' to parameter of type 'void **' [-Wincompatible-pointer-types]
+msvc pr60960	pr60960.c:3:23: unsupported type spelling `__attribute__((__vector_size__(4 * sizeof(unsigned char)))) unsigned char`
+msvc pr61375	pr61375.c:15:1: unsupported type spelling `unsigned __int128`
+msvc pr63302	pr63302.c:14:1: unsupported type spelling `__int128`
+msvc pr64979	pr64979.c:6:1: `va_list *`: a pointer to a `va_list` or an array of them is not lowered yet
+msvc pr65053-1	pr65053-1.c:24:7: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr65053-2	pr65053-2.c:9:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr65170	pr65170.c:4:27: unsupported type spelling `unsigned __int128`
+msvc pr65369	pr65369.c:41:17: `input`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet
+msvc pr65427	pr65427.c:3:13: unsupported type spelling `__attribute__((__vector_size__(8 * sizeof(int)))) int`
+msvc pr65648	pr65648.c:13:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr65956	pr65956.c:17:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr68249	pr68249.c:11:11: unsupported expression `BinaryConditionalOperator`
+msvc pr68328	pr68328.c:13:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr68532	pr68532.c:5:30: `in`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet
+msvc pr70460	pr70460.c:12:22: unsupported expression `AddrLabelExpr`
+msvc pr70903	pr70903.c:1:23: unsupported type spelling `__attribute__((__vector_size__(32 * sizeof(unsigned char)))) unsigned char`
+msvc pr71494	libclang: pr71494.c:10:3: error: function definition is not allowed here
+msvc pr71626-1	pr71626-1.c:3:25: unsupported type spelling `__attribute__((__vector_size__(1 * sizeof(long long)))) long long`
+msvc pr71626-2	pr71626-1.c:3:25: unsupported type spelling `__attribute__((__vector_size__(1 * sizeof(long long)))) long long`
+msvc pr77718	pr77718.c:3:6: `a`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet
+msvc pr78726	pr78726.c:18:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr80421	pr80421.c:6:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr80692	libclang: pr80692.c:5:2: error: GNU decimal type extension not supported
+msvc pr81588	pr81588.c:6:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr82210	libclang: pr82210.c:9:57: error: fields must have a constant size: 'variable length array in structure' extension will never be supported
+msvc pr82954	pr82954.c:17:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr84169	pr84169.c:4:27: unsupported type spelling `unsigned __int128`
+msvc pr84524	pr84524.c:31:4: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr84748	pr84748.c:3:27: unsupported type spelling `unsigned __int128`
+msvc pr85156	pr85156.c:17:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr85169	pr85169.c:3:14: unsupported type spelling `__attribute__((__vector_size__(64 * sizeof(char)))) char`
+msvc pr85331	libclang: pr85331.c:12:8: error: use of unknown builtin '__builtin_shuffle' [-Wimplicit-function-declaration]
+msvc pr85582-2	pr85582-2.c:4:18: unsupported type spelling `__int128`
+msvc pr85582-3	pr85582-3.c:4:18: unsupported type spelling `__int128`
+msvc pr85756	pr85756.c:11:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr87053	pr87053.c:11:7: an initializer of an anonymous member of a union is not dumped yet
+msvc pr88904	pr88904.c:10:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr92618	pr92618.c:3:19: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(long long)))) long long`
+msvc pr92904	pr92904.c:12:10: unsupported type spelling `__int128`
+msvc pr93213	pr93213.c:8:27: unsupported type spelling `unsigned __int128`
+msvc pr93945	pr93945.c:15:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr94130	pr94130.c:14:5: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc pr94412	pr94412.c:3:18: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(unsigned int)))) unsigned int`
+msvc pr94524-1	pr94524-1.c:3:60: unsupported type spelling `__attribute__((__vector_size__(16 * sizeof(signed char)))) signed char`
+msvc pr94524-2	pr94524-2.c:3:60: unsupported type spelling `__attribute__((__vector_size__(16 * sizeof(signed char)))) signed char`
+msvc pr94591	libclang: pr94591.c:9:8: error: use of unknown builtin '__builtin_shuffle' [-Wimplicit-function-declaration]
+msvc pr98304-2	libclang: pr98304-2.c:3:10: fatal error: '../../gcc.dg/pr98304-1.c' file not found
+msvc pr98474	pr98474.c:4:21: unsupported type spelling `unsigned __int128`
+msvc printf-2	libclang: printf-2.c:34:7: error: call to undeclared function 'perror'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+msvc scal-to-vec1	scal-to-vec1.c:34:22: unsupported type spelling `__attribute__((__vector_size__(8 * sizeof(short)))) short`
+msvc scal-to-vec2	scal-to-vec2.c:35:22: unsupported type spelling `__attribute__((__vector_size__(16 * sizeof(char)))) char`
+msvc scal-to-vec3	scal-to-vec3.c:20:22: unsupported type spelling `__attribute__((__vector_size__(4 * sizeof(float)))) float`
+msvc simd-1	simd-1.c:10:73: unsupported type spelling `__attribute__((__vector_size__(4 * sizeof(int)))) int`
+msvc simd-2	simd-2.c:9:49: unsupported type spelling `__attribute__((__vector_size__(8 * sizeof(short)))) short`
+msvc simd-4	simd-4.c:6:49: unsupported type spelling `__attribute__((__vector_size__(2 * sizeof(int32_t)))) int32_t`
+msvc simd-5	simd-5.c:5:15: unsupported type spelling `__attribute__((__vector_size__(4 * sizeof(short)))) short`
+msvc simd-6	simd-6.c:4:23: unsupported type spelling `__attribute__((__vector_size__(8 * sizeof(unsigned char)))) unsigned char`
+msvc stdarg-1	stdarg-1.c:9:10: `va_list *`: a pointer to a `va_list` or an array of them is not lowered yet
+msvc stdarg-2	stdarg-2.c:87:38: `va_list[2]`: a pointer to a `va_list` or an array of them is not lowered yet
+msvc stkalign	stkalign.c:15:3: inline asm with operands is a register binding; no emulation exists in the das runtime
+msvc strct-pack-3	libclang: strct-pack-3.c:9:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc tstdi-1	libclang: tstdi-1.c:6:1: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+msvc user-printf	libclang: user-printf.c:31:7: error: call to undeclared function 'perror'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+msvc va-arg-21	va-arg-21.c:19:12: `va_list *[3]`: a pointer to a `va_list` or an array of them is not lowered yet
+msvc va-arg-pack-1	libclang: va-arg-pack-1.c:125:33: error: use of unknown builtin '__builtin_va_arg_pack' [-Wimplicit-function-declaration]
+msvc va-arg-trap-1	va-arg-trap-1.c:17:1: `va_list *`: a pointer to a `va_list` or an array of them is not lowered yet
+msvc vla-dealloc-1	vla-dealloc-1.c:21:7: `int x[n % 1000 + 1]`: a variable-length array is not lowered (out of scope in v1)

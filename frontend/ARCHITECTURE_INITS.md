@@ -96,3 +96,11 @@ string, by position or by a member designator. Its value is typed as clang types
 the count its list fills or of its string's bytes (`{2, {3, 4}}` gives `int[2]`, `{2, "ab"}`
 `char[3]`), where Dumper A reads that type. A value with elided braces there is refused, and a
 designator into its elements (`{.a[2] = 7}`) is invalid C, as clang rejects it.
+
+## 103. An anonymous member of a union {#c-inits-anonymous-union}
+
+Dumper A dumps a union's initializer by the member clang names for it, and refuses one whose member
+is anonymous (a struct or union member with no name), at the union's list. The builder refuses the
+same initializers there (`anonymous_union_member`): a braced value, a designator through the
+anonymous member and elided braces that fill it, each at the token the union's list stands at, its
+brace or, for elided braces, the item that opened them. A named member of the same union is typed.

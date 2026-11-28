@@ -1,0 +1,11 @@
+# units Dumper A refuses that Dumper C refuses at a file, line and column (compare/types/run.das); the ratchet, kept sorted
+linux 00204
+linux 00207
+linux 00209
+linux 00213
+linux 00219
+msvc 00204
+msvc 00207
+msvc 00209
+msvc 00213
+msvc 00219
