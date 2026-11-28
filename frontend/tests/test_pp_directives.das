@@ -1006,3 +1006,32 @@ def test_pragma_gcc_clang_alone(t : T?) {
     t |> equal(diagnostics(pp), "")
     t |> equal(pragma_rows(pp), "1:2@0 GCC | 2:2@0 clang")
 }
+
+[test(description = "#pragma GCC dependency <name> searches the include path as #include <name> does: found in inc is no error, not found is fatal (clang -Iinc)")]
+def test_pragma_dependency_angled(t : T?) {
+    var pp <- started([("main.c", "#pragma GCC dependency <h.h>\n#pragma GCC dependency <none.h>\nx\n"), ("inc/h.h", "")], "main.c", array<string>(), array<string>("inc"))
+    t |> equal(stream(pp), "")
+    t |> equal(join([for (d in pp.diags); "{d.line} {d.what}"], " | "), "2 'none.h' file not found")
+}
+
+
+[test(description = "#pragma GCC dependency \"\" is clang's error 'empty filename' at the name, and the unit reads on")]
+def test_pragma_dependency_empty_name(t : T?) {
+    var pp <- started([("main.c", "#pragma GCC dependency \"\"\nx\n")])
+    t |> equal(stream(pp), "x")
+    t |> equal(join([for (d in pp.diags); "{d.line}:{d.col} {d.what}"], " | "), "1:24 empty filename")
+}
+
+[test(description = "#pragma GCC dependency's errors stand at the name as clang places them: a file not found at its name, an unclosed < at the <")]
+def test_pragma_dependency_clang_columns(t : T?) {
+    var pp <- started([("main.c", "#pragma GCC dependency <h.h\n#pragma GCC dependency \"none.h\"\n")])
+    stream(pp)
+    t |> equal(join([for (d in pp.diags); "{d.line}:{d.col} {d.what}"], " | "), "1:24 expected \"FILENAME\" or <FILENAME> | 2:24 'none.h' file not found")
+}
+
+[test(description = "a __VA_OPT__ whose ) is missing after a number: clang 22 names the token <numeric_constant>")]
+def test_va_opt_missing_paren_after_number(t : T?) {
+    var pp <- started([("main.c", "#define N(x,...) __VA_OPT__(1\n#define M(x,...) __VA_OPT__(a 1\n")])
+    stream(pp)
+    t |> equal(join([for (d in pp.diags); "{d.line} {d.what}"], " | "), "1 missing ')' after <numeric_constant> | 2 missing ')' after <numeric_constant>")
+}

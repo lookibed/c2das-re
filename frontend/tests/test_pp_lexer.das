@@ -521,3 +521,35 @@ def test_token_range(t : T?) {
     }
     t |> equal(join(seen, " "), "0+2:ab 3+2:cd 6+1:e")
 }
+
+[test(description = "a UCN from U+0800 to U+FFFF is its three UTF-8 bytes: \\u4e00x, \\u\{4e00\} and the source's own character are one name, as clang reads them")]
+def test_ucn_three_byte_names(t : T?) {
+    t |> equal(names("\\u4e00x \\u\{4e00\} \u4e00 \\U00004E00"), "\u4e00x \u4e00 =\u4e00 =\u4e00")
+}
+
+[test(description = "lexing names spelled with UCNs allocates nothing once each name is interned: the name buffer is reused and no string is made per token")]
+def test_ucn_names_allocate_nothing_once_known(t : T?) {
+    let text = repeat("caf\\u00e9 x\\u4e00 \\U0001F600y \\u\{e9\}z ", 200)
+    var lx : PpLexer
+    pp_open_text(lx, text, 1)
+    var first = 0
+    while (pp_next(lx)) {
+        first++
+    }
+    pp_open_text(lx, text, 2)
+    let heap = int(heap_allocation_count())
+    let strings = int(string_heap_allocation_count())
+    var again = 0
+    while (pp_next(lx)) {
+        again++
+    }
+    let used = int3(again, int(heap_allocation_count()) - heap, int(string_heap_allocation_count()) - strings)
+    t |> equal(first, 800)
+    t |> equal("{used.x} tokens, {used.y} heap blocks, {used.z} strings", "800 tokens, 0 heap blocks, 0 strings")
+}
+
+
+[test(description = "a UCN naming $, @ or a backquote in a name is refused by clang 22 (character cannot be specified by a universal character name): the UCN is a token of its own, so the name after it is not the plain name")]
+def test_basic_character_ucn_keeps_bytes(t : T?) {
+    t |> equal(names("\\u0024y $y \\u0040b \\u0060c"), "y $y b c")
+}

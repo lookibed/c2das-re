@@ -1150,3 +1150,90 @@ def test_gnu_comma_pasted_after(t : T?) {
                          "E 2:13 pasting formed ',z', an invalid preprocessing token | E 4:1 pasting formed ',z', an invalid preprocessing token | " +
                          "E 6:1 pasting formed ',z', an invalid preprocessing token"))
 }
+
+let private STR = "#define S(x) #x\n#define XS(x) S(x)\n"
+
+[test(description = "a diagnostic at an argument token written in the source stands at that token, not at the macro's use: clang reports F(1 2)'s 2 at 2:9")]
+def test_source_argument_keeps_its_place(t : T?) {
+    t |> equal(expanded("#define F(x) x\n#if F(1 2)\n#endif\n").diags, "E 2:9 token is not a valid binary operator in a preprocessor subexpression")
+}
+
+[test(description = "pp_token_span of an identifier spelled with a UCN gives its UTF-8 name, as clang's -E prints it")]
+def test_ucn_span_is_utf8(t : T?) {
+    var pp <- started([("main.c", "caf\\u00e9 \\U000000c1x\n")])
+    var parts : array<string>
+    while (pp_next_token(pp)) {
+        let span = pp_token_span(pp)
+        parts |> push(build_string() $(var out) {
+            for (i in range(span.len)) {
+                out |> write_char(int(unsafe(span.data[i])))
+            }
+        })
+    }
+    t |> equal(join(parts, " "), "caf\u00e9 \u00c1x")
+}
+
+[test(description = "a feature query the input ends in is clang's unterminated call and hands nothing out")]
+def test_query_the_input_ends_in(t : T?) {
+    let r = expanded("a __has_attribute(unused")
+    t |> equal(r.out, "a")
+    t |> success(find(r.diags, "unterminated function-like macro invocation") >= 0, r.diags)
+}
+
+[test(description = "an operand pasted with a __VA_OPT__ whose contents start with a placemarker is the operand as written: # shows caf\\u00e9, not its UTF-8 name (clang)")]
+def test_paste_with_leading_placemarker_keeps_spelling(t : T?) {
+    t |> equal(expanded("{STR}#define F(a,x,...) a ## __VA_OPT__(x b)\nXS(F(caf\\u00e9,,1)) XS(F(z,,1))\n").out, "\"caf\\u00e9 b\" \"z b\"")
+}
+
+[test(description = "__VA_OPT__ contents that are only a placemarker carry the space before __VA_OPT__ to the next token: [a __VA_OPT__(x)b] of F(,1) shows [a b] (clang)")]
+def test_va_opt_only_placemarkers_carry_space(t : T?) {
+    t |> equal(expanded("{STR}#define F(x,...) [a __VA_OPT__(x)b]\nXS(F(,1))\n").out, "\"[a b]\"")
+}
+
+[test(description = "an expanded parameter's placemarker in __VA_OPT__ keeps its space, and a body token pasted onto it takes that space: [__VA_OPT__(z x)##y] of F(,,1) shows [ y] (clang)")]
+def test_va_opt_expanded_placemarker_space(t : T?) {
+    t |> equal(expanded("{STR}#define F(z,x,...) [__VA_OPT__(z x)##y]\nXS(F(,,1))\n").out, "\"[ y]\"")
+}
+
+[test(description = "a name a _Pragma operand spells with a UCN is interned by its UTF-8 name: GCC poison caf\\u00e9 poisons café (clang 1:34)")]
+def test_pragma_operand_ucn_name(t : T?) {
+    let r = expanded("_Pragma(\"GCC poison caf\\\\u00e9\") caf\\u00e9 x\n")
+    t |> equal(r.out, "café x")
+    t |> equal(r.diags, "E 1:34 attempt to use a poisoned identifier")
+}
+
+
+[test(description = "a feature query with no ( after one whose evaluation erred reports only its own error: clang 1:27 and 1:46")]
+def test_query_without_paren_after_an_erroneous_one(t : T?) {
+    t |> equal(expanded("a __has_feature(c_alignas x) __has_attribute y\n").diags,
+               "E 1:27 missing ')' after 'c_alignas' | E 1:46 missing '(' after '__has_attribute'")
+}
+
+[test(description = "a feature query with no ( after an #if whose query erred reports only its own error: clang 1:28 and 3:19, c 0 z")]
+def test_query_without_paren_after_an_erroneous_if(t : T?) {
+    let r = expanded("#if __has_attribute(unused x)\n#endif\nc __has_attribute y z\n")
+    t |> equal(r.out, "c 0 z")
+    t |> equal(r.diags, "E 1:28 missing ')' after 'unused' | E 3:19 missing '(' after '__has_attribute'")
+}
+
+[test(description = "a feature query the input ends in: clang reads on to the end, missing ')' at the token after the operand and the unterminated call at the end (4:1, 4:2), b swallowed")]
+def test_query_unterminated_at_clangs_place(t : T?) {
+    let r = expanded("a __has_attribute(unused\n\n\nb\n")
+    t |> equal(r.out, "a")
+    t |> equal(r.diags, "E 4:1 missing ')' after 'unused' | E 4:2 unterminated function-like macro invocation")
+}
+
+[test(description = "a feature query ending the input with no ( is clang's error just past its name and hands nothing out")]
+def test_query_ending_the_input(t : T?) {
+    let r = expanded("a __has_attribute\n")
+    t |> equal(r.out, "a")
+    t |> equal(r.diags, "E 1:18 missing '(' after '__has_attribute'")
+}
+
+[test(description = "a UCN naming $ in a name is clang's error and keeps its bytes, a token of its own: \\u0024y is not the macro $y (clang 22)")]
+def test_dollar_ucn_is_not_dollar(t : T?) {
+    var pp <- started([("main.c", "#define $y 5\n\\u0024y\n")])
+    t |> equal(stream(pp), "\\u0024 y")
+    t |> equal(diagnostics(pp), "")
+    t |> equal(join([for (d in pp.lx.diags); "{d.line}:{d.col} {d.what}"], " | "), "2:1 character '$' cannot be specified by a universal character name")
+}
