@@ -445,6 +445,7 @@ struct Preprocessor {
     sym_gcc : int
     sym_clang : int
     sym_poison : int
+    sym_dependency : int
     sym_error : int
     sym_warning : int
 }
@@ -488,6 +489,7 @@ def private intern_directives(var pp : Preprocessor) {
     pp.sym_gcc = intern_text(pp, "GCC")
     pp.sym_clang = intern_text(pp, "clang")
     pp.sym_poison = intern_text(pp, "poison")
+    pp.sym_dependency = intern_text(pp, "dependency")
     pp.sym_error = intern_text(pp, "error")
     pp.sym_warning = intern_text(pp, "warning")
     pp.sym_has_include = intern_text(pp, "__has_include")
@@ -1973,6 +1975,9 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
         pragma_message(pp)
         return
     }
+    if (gcc && pp.line[1].sym == pp.sym_dependency) {
+        dependency(pp, at)
+    }
     if (n >= 1 && pp.line[0].sym == pp.sym_once) {
         if (n > 1) {
             diagnose_at(pp, PpSeverity.warning, at, "extra tokens at end of #pragma once directive")
@@ -1995,6 +2000,33 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
     }
     pp.pragmas |> push(PpPragma(file = at.file, line = at.line, col = at.col, pname = pp.state.pname, pline = presumed_line(pp, at.line),
                                 emitted = pp.emitted, text = held_text(pp.line, pp.line_text)))
+}
+
+//! `#pragma GCC dependency` checks its file as clang does, the ledger keeping the line: no
+//! `"name"` or `<name>` after it is clang's error just past the line, and a file the include search
+//! does not find is its fatal error, as for `#include`; the file's time is not compared, as the file
+//! provider has none
+[arch(at="ARCHITECTURE_PP.md#pp-pragmas")]
+def private dependency(var pp : Preprocessor; at : PpToken) {
+    let n = length(pp.line)
+    var last = 2
+    if (n > 2 && pp.line[2].kind == int(PpTok.LESS)) {
+        while (last < n && pp.line[last].kind != int(PpTok.GREATER)) {
+            last++
+        }
+    }
+    let quoted = n > 2 && pp.line[2].kind == int(PpTok.STRING_LITERAL) && pp.line_text[pp.line[2].at] == '"'u8
+    if (!quoted && (n <= 2 || pp.line[2].kind != int(PpTok.LESS) || last == n)) {
+        diagnose_held(pp, PpSeverity.error, line_end(pp), "expected \"FILENAME\" or <FILENAME>")
+        return
+    }
+    let spelled = line_header_name(pp, 2, last)
+    let name = slice(spelled, 1, length(spelled) - 1)
+    var tried : array<string>
+    if (!empty(name) && empty(search_file(pp, name, !quoted, 0, tried)._0)) {
+        diagnose_at(pp, PpSeverity.fatal, at, "'{name}' file not found")
+        pp.fatal = true
+    }
 }
 
 //! `#ident "text"` and its `#sccs` spelling: a pragma ledger entry, which clang's `-E` prints as an

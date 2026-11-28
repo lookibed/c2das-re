@@ -259,6 +259,14 @@ def test_va_opt_definition_errors(t : T?) {
                 "8 missing '(' following __VA_OPT__ | 10 __VA_OPT__ can only appear in the expansion of a variadic macro"))
 }
 
+[test(description = "#pragma GCC dependency checks its file as clang does: no \"name\" or <name> is an error just past the line, a file not found is fatal, extra tokens are no error, and the ledger keeps each line")]
+def test_pragma_dependency(t : T?) {
+    var pp <- started([("main.c", "#pragma GCC dependency\n#pragma GCC dependency \"h.h\" extra words\n#pragma GCC dependency \"none.h\"\nx\n"), ("h.h", "")])
+    t |> equal(stream(pp), "")
+    t |> equal(join([for (d in pp.diags); "{d.line}:{d.col} {d.what}"], " | "), "1:23 expected \"FILENAME\" or <FILENAME> | 3:2 'none.h' file not found")
+    t |> equal(length(pp.pragmas), 3)
+}
+
 [test(description = "nested conditionals take one group each, a skipped group's directives only nest, and misplaced ones are errors")]
 def test_conditionals(t : T?) {
     t |> run("groups taken and skipped, nesting inside a skipped group") @(t : T?) {
