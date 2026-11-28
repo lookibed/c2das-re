@@ -320,8 +320,26 @@ def private member_declaration(var b : CTypes; var p : CParser; m : int; var fie
     return true
 }
 
+// the `#pragma pack` value in force at token `tok`: the alignment the last pack entry before it
+// leaves (the entries lie in token order), 0 - the target's default - before the first
+[arch(at="ARCHITECTURE_RECORDS.md#c-records-attributes")]
+def private pack_at(p : CParser; tok : int) : int {
+    var lo = 0
+    var hi = length(p.unit.pp.packs)
+    while (lo < hi) {
+        let mid = (lo + hi) / 2
+        if (c_token_index(p.unit, p.unit.pp.packs[mid].emitted) <= tok) {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return lo == 0 ? 0 : p.unit.pp.packs[lo - 1].current
+}
+
 // record specifier `n`'s body built into pool record `pt`: its fields in order, then its layout
-// under the dialect; false with the error set for a member or a layout it refuses
+// under the dialect and the `#pragma pack` in force at its keyword; false with the error set for a
+// member or a layout it refuses
 [arch(at="ARCHITECTURE_RECORDS.md#c-records-definitions")]
 def private build_record(var b : CTypes; var p : CParser; n, pt : int) : bool {
     b.tag_built[n] = pt
@@ -333,7 +351,7 @@ def private build_record(var b : CTypes; var p : CParser; n, pt : int) : bool {
     if (in_library_file(b, p, node.tok)) {
         b.library_tags[pt] = true
     }
-    var rec = CLayoutRecord(dialect = is_msvc(b.tu.target) ? "msvc" : "linux", is_union = node.op == int(CTok.UNION), at = c_where(p.unit, node.tok))
+    var rec = CLayoutRecord(dialect = is_msvc(b.tu.target) ? "msvc" : "linux", is_union = node.op == int(CTok.UNION), pack = pack_at(p, node.tok), at = c_where(p.unit, node.tok))
     return false if (!c_layout_attributes(b, p, node.d, rec.packed, rec.aligned))
     rec.ms_struct = has_word(p, node.d, "ms_struct") || has_word(p, node.d, "__ms_struct__")
     var fields : array<CirField>
