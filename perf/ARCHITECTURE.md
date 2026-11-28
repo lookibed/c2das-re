@@ -89,7 +89,7 @@ exception ledger in `ARCHITECTURE_EXCEPTIONS.md`.
   `-O3 -w -funsigned-char`, a program's C files in order), the interpreter and JIT commands over a converted module, the `exe`
   and `aot` builds through `converter/tiers.das` (each standing only on the binary it leaves,
   named as the tier names it, an earlier run's removed first, with the build's line as the
-  error, the run it ends with `guarded`), the sample guard and pin (`guarded`, `timed`, `run_error`), `samples.das` re-exported, the CPU model and the clang and daslang version
+  error, the run it ends with `guarded`), the sample guard and pin (`guarded`, `timed`, `run_error`), `samples.das` and `machine.das` (the CPU model) re-exported, the clang and daslang version
   lines (each the first line past the `info` lines), and the helpers `lua/run.das` shares with
   `ports/publish.das`: `lines_without` (a text's lines not starting with a prefix),
   `program_output` (a run's output without the JIT's `info` lines), `in_folder` (a command run

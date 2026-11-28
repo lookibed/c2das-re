@@ -9,6 +9,7 @@ require daslib/fio
 require ../converter/tiers.das
 require ../converter/dumper_a.das
 require samples public
+require machine public
 
 //! The lanes and the sample arithmetic every timing harness shares: `perf/run.das` over the
 //! kernels and `ports/publish.das` over a ported program's workloads. Each lane is built here
@@ -342,23 +343,6 @@ def process_ended(status : int) : string {
 def last_line(text : string) : string {
     let lines <- [for (l in split(text, "\n")); strip(l); where !empty(strip(l))]
     return empty(lines) ? "" : lines[length(lines) - 1]
-}
-
-//! The CPU model `/proc/cpuinfo` names, "unknown cpu" without one; `$C2DAS_CPU_NAME` when set, a
-//! test's stand-in for a machine no box names, with a warning, since it changes a capture's stamps.
-def cpu_name : string {
-    let forced = get_env_variable("C2DAS_CPU_NAME")
-    if (!empty(forced)) {
-        to_log(LOG_WARNING, "C2DAS_CPU_NAME is set: the CPU is `{forced}`, not this machine's\n")
-        return forced
-    }
-    for (line in split(fread("/proc/cpuinfo"), "\n")) {
-        if (line |> starts_with("model name")) {
-            let colon = find(line, ":")
-            return colon < 0 ? line : strip(slice(line, colon + 1))
-        }
-    }
-    return "unknown cpu"
 }
 
 //! The first line of the pinned clang's `--version` and of daslang's `-version`.
