@@ -31,12 +31,13 @@ call or a copy only the record knows.** Dumper A's marks are the
 only outside check of the record; an oracle that forgives a mismatch passes a wrong record into
 the C-IR.
 
-**A diff to `implementation_defined.txt` adds a unit only as the `--pp6` run's own `list it:` line
-prints it - clang and gcc disagreeing, the corpus not strict -, a diff to `known_differences.txt`
-adds a unit only with the cause read from its differences, and either drops every line the run
-prints as clean; a diff to the token oracle's classes (`pp6_class`, `refusal_class`, `count_pp6`) never
-lets an unlisted disagreement, a unit gcc agrees with clang on, or any unit of a strict corpus
-pass.** The list is the only thing that turns a difference from clang into a pass; a line nobody
+**A diff to `implementation_defined.txt` or `known_differences.txt` writes a line only as the
+`--pp6` run prints it (`list it:`, `known difference:`), a known difference's cause read from its
+differences, and drops every line the run prints as clean, refused or in no corpus; a diff to the
+token oracle's classes (`pp6_class`, `refused_alike`, `count_pp6`) never lets an unlisted
+disagreement, a unit listed with another difference, a unit where the preprocessor's stream is
+neither clang's nor gcc's, a refusal at another place than clang's, or any unit of a strict
+corpus pass.** The list is the only thing that turns a difference from clang into a pass; a line nobody
 re-derives from a run hides the preprocessor's defect behind the standard's latitude.
 
 **A diff to `gcc_flags` keeps every flag gcc spells as clang does and drops only a flag gcc has no

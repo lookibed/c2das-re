@@ -33,9 +33,12 @@ It starts clang and gcc, so it lives outside `frontend/`, whose code starts no p
   `converter/dumper_a.das`): the oracle preprocesses as the converter does.
 - `pp_token_oracle.das` - the token oracle of section 8: the corpora and sets (`Pp6Corpus`,
   `pp6_corpus`, `pp6_set`), gcc's flags and answer (`gcc_flags`, `pinned_gcc`, `gcc_answer`), the
-  classes and the lists (`refusal_class`, `pp6_class`, `pp_answer`, `Pp6Lists`, `count_pp6`,
-  `Pp6Totals`, `pp6_exit_code`),
-  a corpus's run (`run_set_pp6`) and the command line's (`run_pp6`, `run_pp6_main`).
+  classes and the lists (`refused_alike`, `pp6_class`, `pp_answer`, `pp6_difference`,
+  `list_suffix`, `known_difference`, `Pp6Lists`, `count_pp6`, `Pp6Totals`, `pp6_exit_code`,
+  `pp6_lines_in_no_corpus`), a corpus's run (`run_set_pp6`) and the command line's (`run_pp6`,
+  `run_pp6_main`). `pp_oracle.das` keeps the oracle's view of a unit both use: clang's first error
+  place (`clang_error_place`) and the pragmas clang's `-E` prints no line for
+  (`clang_consumes_pragma`).
 - `run.das` - the command line's entry, its arguments parsed into `run_oracle`; from the repository
   root with `das`: `--corpus frontend` (every
   header of `frontend/include/`), `--corpus c-testsuite` (the fetched single-exec suite), `--corpus gcc-torture` (the fetched
@@ -43,7 +46,7 @@ It starts clang and gcc, so it lives outside `frontend/`, whose code starts no p
   fixtures), `--list <file>` (a corpus list, section 5), units named after the flags, `--raw`,
   `--pp2` (section 4), `--pp3` and `--pp4` (section 5), `--corpus pp4`, `--features` (section 6),
   `--pp5` (section 7) with `--corpus fixtures` (the converter's test units), `--pp6` with
-  `--fast` or `--full` (section 8),
+  `--fast`, `--full` or `--check-lists` (section 8),
   `--show N`, `--work <folder>` (default `compare/work/pp`, under
   the gitignored `compare/work/`). An unknown corpus, or one whose folder is missing - a suite not
   fetched - or a corpus list that is missing, is an error and exit 1, never an empty set. It prints each unit that differs with its
@@ -73,14 +76,17 @@ It starts clang and gcc, so it lives outside `frontend/`, whose code starts no p
 - `fixtures/pp5/copies.c` - a unit for `--pp5` whose calls end in an argument copy and are
   followed by source tokens and by another call, where a copy left on the next token shows.
 - `reference_failures.txt` - the units the reference cannot preprocess, each with its reason
-  (section 3). `implementation_defined.txt` - the units clang and gcc disagree on, each with
-  their first difference and the preprocessor's; `known_differences.txt` - the units of a corpus
-  list where the preprocessor differs and gcc agrees with clang, each with its cause (section 8).
+  (section 3). `implementation_defined.txt` - the units clang and gcc disagree on where the
+  preprocessor gives gcc's answer, each with its difference line; `known_differences.txt` - the
+  units of a corpus list where the preprocessor differs from both, each with its difference line
+  and cause (section 8).
 - `corpus/` - the corpus lists of section 8's preprocessor-loading inputs, paths from the
   repository root; `fetch.sh` fetches the outside ones into `compare/pp/fetch/` (gitignored) at
   their `VERSIONS.md` pins. `fixtures/pp6/` - the inputs of those lists written here: the C11
   6.10.3.5 examples and macro tricks (`std/`), the hide-set tests (`hideset/`, `hideset2/`), the
-  macro libraries' units (`macrolibs/`), and `impl_line.c`, a unit clang and gcc disagree on.
+  macro libraries' units (`macrolibs/`), and the oracle's own units: `impl_line.c`, which clang and
+  gcc disagree on and the preprocessor reads as clang, and `impl_colons.c`, which it reads as gcc
+  (both in `corpus/pp6.txt`), and `impl_ucn.c`, which it reads as neither (a test's unit).
 - The tests are `compare/tests/test_pp_oracle.das`.
 
 ## 2. What is compared {#flags}
