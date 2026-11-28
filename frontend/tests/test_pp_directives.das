@@ -231,6 +231,20 @@ def test_line_marker_flags(t : T?) {
     t |> equal(diagnostics(pp), "E 2:11 invalid line marker flag '2': cannot pop empty include stack | E 8:11 invalid line marker flag '2': cannot pop empty include stack")
 }
 
+[test(description = "a line marker's flag 2 with an empty name returns to the name in force before the flag 1 it leaves, as clang does - the file's own name when none was - and a file's open flag-1 markers close with it; an empty name otherwise is the name \"\"")]
+def test_line_marker_empty_name(t : T?) {
+    let files <- [("main.c", ("a\n# 7 \"inner.h\" 1\nb\n# 9 \"inside.h\" 1\nc\n# 11 \"\" 2\nd\n#13 \"\" 2\ne\n# 15 \"\"\nf\n" +
+                              "# 20 \"m.h\" 1\n#include \"h.h\"\ng\n# 30 \"\" 2\nk\n")),
+                  ("h.h", "# 3 \"q.h\" 1\nh\n")]
+    var pp <- started(files)
+    var placed : array<string>
+    while (pp_next_token(pp)) {
+        placed |> push("{pp_token_spelling(pp)}:{pp.names[pp.tok.pname]}:{int64(pp.tok.pline)}")
+    }
+    t |> equal(join(placed, " "), "a:main.c:1 b:inner.h:7 c:inside.h:9 d:inner.h:11 e:main.c:13 f::15 h:q.h:3 g:m.h:21 k::30")
+    t |> equal(diagnostics(pp), "")
+}
+
 [test(description = "nested conditionals take one group each, a skipped group's directives only nest, and misplaced ones are errors")]
 def test_conditionals(t : T?) {
     t |> run("groups taken and skipped, nesting inside a skipped group") @(t : T?) {

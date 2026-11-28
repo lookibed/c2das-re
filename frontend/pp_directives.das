@@ -392,6 +392,7 @@ struct Preprocessor {
     files : array<PpFile>
     file_of : table<string; int>
     names : array<string>               //!< the presumed file names: every file's path, every `#line` name
+    marker_names : array<int>           //!< per open flag-1 line marker, the presumed name in force before it, the open files' in order
     name_of : table<string; int>
     tok : PpOutToken                    //!< the token `pp_next_token` read
     emitted : int                       //!< the tokens `pp_next_token` handed out
@@ -587,6 +588,7 @@ def private push_file(var pp : Preprocessor; id : int; path : string; found_at :
 //! the interner lets go of the closed file's bytes first, and the bytes move to `pp.closed`
 def private pop_file(var pp : Preprocessor) {
     flex_symbols_detach(pp.lx.flex.syms)
+    pp.marker_names |> resize(length(pp.marker_names) - pp.state.markers)
     var frame <- pp.frames[length(pp.frames) - 1]
     pp.frames |> pop()
     var syms <- pp.lx.flex.syms
@@ -1623,9 +1625,12 @@ def private do_line(var pp : Preprocessor; at : PpToken; marker : bool) {
             return
         }
         unescape_line_name(pp.name_scratch, pp.lx.flex.bytes, start, len)
+        let unnamed = length(pp.name_scratch) == 1
         name = scratch_name_id(pp)
         if (marker) {
-            return if (!marker_flags(pp))
+            let left = marker_flags(pp)
+            return if (left == -2)
+            name = unnamed && left >= 0 ? left : name
         } else {
             extra_tokens(pp, "line")
         }
@@ -1633,22 +1638,27 @@ def private do_line(var pp : Preprocessor; at : PpToken; marker : bool) {
     line_applied(pp, number, name)
 }
 
-//! a line marker's flags: 1 enters a presumed file, 2 leaves one this file entered; false, the
-//! marker ignored, when a 2 has none to leave
+//! a line marker's flags: 1 enters a presumed file, 2 leaves one this file entered; the name in
+//! force before the flag 1 a 2 leaves (`pp.marker_names`), -1 when no 2 left one, and -2, the marker
+//! ignored, when a 2 has none to leave
 [arch(at="ARCHITECTURE_PP.md#pp-line")]
-def private marker_flags(var pp : Preprocessor) : bool {
+def private marker_flags(var pp : Preprocessor) : int {
+    var left = -1
     while (next_on_line(pp)) {
         if (current_is_number(pp, "1")) {
             pp.state.markers++
+            pp.marker_names |> push(pp.state.pname)
         } elif (current_is_number(pp, "2") && pp.state.markers == 0) {
             diagnose(pp, PpSeverity.error, "invalid line marker flag '2': cannot pop empty include stack")
             skip_rest(pp)
-            return false
+            return -2
         } elif (current_is_number(pp, "2")) {
             pp.state.markers--
+            left = pp.marker_names[length(pp.marker_names) - 1]
+            pp.marker_names |> pop()
         }
     }
-    return true
+    return left
 }
 
 def private current_is_number(pp : Preprocessor; digits : string) : bool => pp.lx.tok.kind == int(PpTok.PP_NUMBER) && pp_spelling_is(pp.lx, digits)

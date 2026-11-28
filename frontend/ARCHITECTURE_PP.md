@@ -147,8 +147,9 @@ clang's unsigned: N is a plain digit sequence of at most 4294967295, an error pa
 presumed line past 4294967295 wraps to 0, as clang's does. The name's `\\` and `\"` are one
 character each. A GNU line marker `# N "name" flags` does the same; flag 1 enters a presumed file
 and flag 2 leaves one, and a flag 2 with no flag 1 before it in its file is clang's error and the
-marker is ignored. PP.2 keeps the count of open flag-1 markers only (`PpFileState.markers`), not
-the presumed include stack they stand for.
+marker is ignored. Each open flag-1 marker keeps the name in force before it (`pp.marker_names`,
+`PpFileState.markers` of them the file's, dropped when it closes): a flag 2 with an empty name
+returns to that name, as clang's line table pops its include stack.
 
 ## 11. The `#if` evaluator hook {#pp-if-hook}
 
