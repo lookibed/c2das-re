@@ -932,6 +932,15 @@ def private append_token(var ex : PpExpander; var pp : Preprocessor; call, op : 
     out |> push(t)
 }
 
+//! whether body index `i` of `m` is a comma that `## __VA_ARGS__` follows when the call of slot `d`
+//! wrote no variadic argument: the GNU comma goes, and with it a `##` before it, as clang drops both
+//! (`x ## , ## __VA_ARGS__` of `A(1)` is `1`)
+[arch(at="ARCHITECTURE_EXPAND.md#pp-substitute")]
+def private elided_comma(ex : PpExpander; pp : Preprocessor; m, d, i, hi : int) : bool {
+    return false if (!pp.macros[m].variadic || !ex.inv[d].elided || i + 2 >= hi || pp.macro_body[i].kind != int(PpTok.COMMA))
+    return pp.macro_body[i + 1].kind == int(PpTok.HASHHASH) && param_of(pp, m, pp.macro_body[i + 2]) == length(pp.macros[m].params) - 1
+}
+
 //! the replacement of body indices `lo .. hi` of `m` into `out` (C11 6.10.3.1-3): `#` stringifies
 //! an argument as written, an operand of `##` is its argument as written, any other parameter its
 //! argument expanded, and `__VA_OPT__ ( ... )` its content when the variadic argument expands to
@@ -942,11 +951,11 @@ def private substitute(var ex : PpExpander; var pp : Preprocessor; m, d, call, l
     var i = lo
     while (i < hi) {
         let b = pp.macro_body[i]
-        if (b.kind == int(PpTok.HASHHASH)) {
+        let paste_before = i > lo && pp.macro_body[i - 1].kind == int(PpTok.HASHHASH)
+        if (b.kind == int(PpTok.HASHHASH) || (paste_before && elided_comma(ex, pp, m, d, i, hi))) {
             i++
             continue
         }
-        let paste_before = i > lo && pp.macro_body[i - 1].kind == int(PpTok.HASHHASH)
         let op = i - 1
         if (i > lo && !paste_before && b.has_space) {
             space = true

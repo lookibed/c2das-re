@@ -1102,3 +1102,10 @@ def test_has_include_operand_closed_by_macro(t : T?) {
     t |> equal(r.out, "no")
     t |> equal(r.diags, "")
 }
+
+[test(description = "a GNU comma that ## pastes onto the token before it goes with that ## when the call wrote no variadic argument, as clang drops both: x ## , ## __VA_ARGS__ of A(1) is 1, and the paste errors stand when a variadic argument is written")]
+def test_pasted_gnu_comma(t : T?) {
+    let r = expanded("#define A(x,...) x##,##__VA_ARGS__\n[A(1)] [A(1,2)] [A(1,)] [A()]\n")
+    t |> equal(r.out, "[ 1 ] [ 1 , 2 ] [ 1 , ] [ ]")
+    t |> equal(r.diags, "E 2:9 pasting formed '1,', an invalid preprocessing token | E 2:18 pasting formed '1,', an invalid preprocessing token")
+}

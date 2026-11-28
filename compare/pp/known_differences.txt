@@ -8,7 +8,6 @@ c-c++-common/cpp/pr96323.c	gcc refuses; pp accepts it	a raw string whose delimit
 c-c++-common/cpp/warning-zero-in-literals-1.c	gcc agrees with clang; clang [] | pp [" " " " "]	a NUL byte inside a literal: clang -E prints no token there, the preprocessor hands out the literal
 fixtures/pp6/std/misc.c	clang [Ábc] | gcc [\U000000c1bc]; clang [] | pp [# define NOT_A_DIRECTIVE]	a # at a line start in clang's -E output, which its token dump reads as a directive (reference_failures.txt's re-lex entries), beside a UCN clang prints in UTF-8 and gcc as \U
 gcc.dg/cpp/line9.c	gcc agrees with clang; pp error: 5:7 #line directive requires a positive integer argument	#line 5000000000, a number out of range (C17 6.10.4p3, undefined): clang and gcc warn and read on, the preprocessor raises an error
-gcc.dg/cpp/pr30805.c	gcc agrees with clang; pp error: 6:1 pasting formed '1,', an invalid preprocessing token	a ## forming `1,` in a call's argument: the preprocessor raises an invalid-paste error, clang does not
 gcc.dg/cpp/pr35322.c	gcc refuses; pp accepts it	_Pragma("GCC dependency") with no file name: clang refuses it, the preprocessor accepts it
 gcc.dg/cpp/strify2.c	gcc agrees with clang; pp error: 40:22 invalid UTF-8: byte 128	invalid UTF-8 outside a skipped group: the preprocessor raises the lexer's error, clang -E passes the byte through
 gcc.dg/cpp/ucnid-7-utf8.c	gcc agrees with clang; pp error: 21:6 invalid UTF-8: byte 207	invalid UTF-8 outside a skipped group: the preprocessor raises the lexer's error, clang -E passes the byte through
