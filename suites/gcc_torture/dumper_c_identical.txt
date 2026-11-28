@@ -243,6 +243,7 @@ linux 20050111-1
 linux 20050124-1
 linux 20050125-1
 linux 20050131-1
+linux 20050203-1
 linux 20050215-1
 linux 20050218-1
 linux 20050224-1
@@ -266,6 +267,7 @@ linux 20060905-1
 linux 20060910-1
 linux 20060929-1
 linux 20060930-1
+linux 20061031-1
 linux 20061101-1
 linux 20061101-2
 linux 20070201-1
@@ -281,9 +283,11 @@ linux 20071029-1
 linux 20071030-1
 linux 20071202-1
 linux 20071205-1
+linux 20071211-1
 linux 20071216-1
 linux 20071219-1
 linux 20080117-1
+linux 20080122-1
 linux 20080408-1
 linux 20080424-1
 linux 20080506-1
@@ -775,6 +779,7 @@ linux pr45034
 linux pr45070
 linux pr45262
 linux pr46019
+linux pr46309
 linux pr46316
 linux pr46909-1
 linux pr46909-2
@@ -802,6 +807,8 @@ linux pr50865
 linux pr51023
 linux pr51323
 linux pr51466
+linux pr51581-1
+linux pr51581-2
 linux pr52129
 linux pr52209
 linux pr52760
@@ -823,6 +830,8 @@ linux pr57131
 linux pr57144
 linux pr57281
 linux pr57321
+linux pr57344-1
+linux pr57344-2
 linux pr57568
 linux pr57829
 linux pr57860
@@ -831,13 +840,16 @@ linux pr57875
 linux pr57876
 linux pr57877
 linux pr58209
+linux pr58277-1
 linux pr58277-2
 linux pr58364
 linux pr58365
 linux pr58385
 linux pr58387
+linux pr58419
 linux pr58431
 linux pr58564
+linux pr58570
 linux pr58574
 linux pr58640
 linux pr58640-2
@@ -867,6 +879,7 @@ linux pr61673
 linux pr61682
 linux pr62151
 linux pr63209
+linux pr63641
 linux pr63659
 linux pr64255
 linux pr64260
@@ -908,6 +921,7 @@ linux pr68911
 linux pr69097-1
 linux pr69097-2
 linux pr69320-1
+linux pr69320-2
 linux pr69320-3
 linux pr69320-4
 linux pr69403
@@ -928,6 +942,7 @@ linux pr77766
 linux pr78170
 linux pr78378
 linux pr78436
+linux pr78438
 linux pr78477
 linux pr78559
 linux pr78617
@@ -1286,6 +1301,7 @@ msvc 20050111-1
 msvc 20050124-1
 msvc 20050125-1
 msvc 20050131-1
+msvc 20050203-1
 msvc 20050215-1
 msvc 20050218-1
 msvc 20050224-1
@@ -1309,6 +1325,7 @@ msvc 20060905-1
 msvc 20060910-1
 msvc 20060929-1
 msvc 20060930-1
+msvc 20061031-1
 msvc 20061101-1
 msvc 20061101-2
 msvc 20070201-1
@@ -1324,9 +1341,11 @@ msvc 20071029-1
 msvc 20071030-1
 msvc 20071202-1
 msvc 20071205-1
+msvc 20071211-1
 msvc 20071216-1
 msvc 20071219-1
 msvc 20080117-1
+msvc 20080122-1
 msvc 20080408-1
 msvc 20080424-1
 msvc 20080506-1
@@ -1818,6 +1837,7 @@ msvc pr45034
 msvc pr45070
 msvc pr45262
 msvc pr46019
+msvc pr46309
 msvc pr46316
 msvc pr46909-1
 msvc pr46909-2
@@ -1845,6 +1865,8 @@ msvc pr50865
 msvc pr51023
 msvc pr51323
 msvc pr51466
+msvc pr51581-1
+msvc pr51581-2
 msvc pr52129
 msvc pr52209
 msvc pr52760
@@ -1866,6 +1888,8 @@ msvc pr57131
 msvc pr57144
 msvc pr57281
 msvc pr57321
+msvc pr57344-1
+msvc pr57344-2
 msvc pr57568
 msvc pr57829
 msvc pr57860
@@ -1874,13 +1898,16 @@ msvc pr57875
 msvc pr57876
 msvc pr57877
 msvc pr58209
+msvc pr58277-1
 msvc pr58277-2
 msvc pr58364
 msvc pr58365
 msvc pr58385
 msvc pr58387
+msvc pr58419
 msvc pr58431
 msvc pr58564
+msvc pr58570
 msvc pr58574
 msvc pr58640
 msvc pr58640-2
@@ -1910,6 +1937,7 @@ msvc pr61673
 msvc pr61682
 msvc pr62151
 msvc pr63209
+msvc pr63641
 msvc pr63659
 msvc pr64255
 msvc pr64260
@@ -1951,6 +1979,7 @@ msvc pr68911
 msvc pr69097-1
 msvc pr69097-2
 msvc pr69320-1
+msvc pr69320-2
 msvc pr69320-3
 msvc pr69320-4
 msvc pr69403
@@ -1971,6 +2000,7 @@ msvc pr77766
 msvc pr78170
 msvc pr78378
 msvc pr78436
+msvc pr78438
 msvc pr78477
 msvc pr78559
 msvc pr78617

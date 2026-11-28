@@ -976,8 +976,9 @@ def private enum_of_int(var r : CIr; e, i : int) : bool {
 }
 
 // the conditional `c ? a : b` at token `tok` (C11 6.5.15): the condition promoted, arithmetic arms
-// by the usual arithmetic conversions, a null pointer constant arm converted to the other arm's
-// pointer type, a `void *` arm taking the other, two other pointers both made `void *`
+// by the usual arithmetic conversions, one `void` arm making the other promoted and cast to `void`
+// (GNU's extension), a null pointer constant arm converted to the other arm's pointer type, a
+// `void *` arm taking the other, two other pointers both made `void *`
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-operands")]
 def private conditional(var r : CIr; p : CParser; var c, a, b : CirExpr?; tok : int) : CirExpr? {
     c = c_promote(r, c)
@@ -991,6 +992,10 @@ def private conditional(var r : CIr; p : CParser; var c, a, b : CirExpr?; tok : 
         b = c_rvalue(r, b)
         if (kind_of(r, a.t) == "void" && kind_of(r, b.t) == "void") {
             t = a.t
+        } elif (kind_of(r, a.t) == "void" || kind_of(r, b.t) == "void") {
+            t = c_builtin(r, "void")
+            a = c_implicit(c_promote(r, a), t, "ToVoid")
+            b = c_implicit(c_promote(r, b), t, "ToVoid")
         } elif (is_ptr(r, a.t) && b_null) {
             t = a.t
             b = c_implicit(b, t, "NullToPointer")

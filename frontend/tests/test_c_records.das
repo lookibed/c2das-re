@@ -170,6 +170,13 @@ def test_attributes(t : T?) {
                "struct P1 5/1 packed \{c:1@0 i:2@1\}; int:8:false:char; int:32:true:int; struct P2 32/16 packed \{c:1@0 i:2@16\}; struct P4 16/16 packed \{c:1@0\}; struct F 4/4 \{n:2@0 d:6@4\}; array:2:-1 | record 0 1:8 | record 3 1:62 | record 4 1:121 | record 5 1:169")
 }
 
+[test(description = "a record takes the `#pragma pack` in force where its definition starts, not one its body sets: `pack(n)`, `pack()`, push and pop; under both dialects")]
+def test_pragma_pack(t : T?) {
+    let text = "struct A \{ char c;\n#pragma pack(1)\n int i; \};\nstruct B \{ char c; int i; \};\n#pragma pack()\nstruct D \{ char c;\n#pragma pack(2)\nstruct E \{ char c; int i; \} e;\n#pragma pack(push, 1)\n#pragma pack(push, 4)\n#pragma pack(pop)\nint j; \};\nstruct F \{ char c; int i; \};\n#pragma pack(pop)\nstruct G \{ char c; int i; \};\n#pragma pack(1)\nstruct K \{ int f0 : 15; int f1 : 29; \};"
+    t |> equal(cir_of(text), "struct A 8/4 \{c:1@0 i:2@4\}; int:8:false:char; int:32:true:int; struct B 5/1 packed \{c:1@0 i:2@1\}; struct E 6/2 packed \{c:1@0 i:2@2\}; struct D 12/4 \{c:1@0 e:4@2 j:2@8\}; struct F 5/1 packed \{c:1@0 i:2@1\}; struct G 6/2 packed \{c:1@0 i:2@2\}; struct K 6/1 \{f0:2@0/0:15 f1:2@1/15:29\} | record 0 1:8 | record 3 4:8 | record 4 8:8 | record 5 6:8 | record 6 13:8 | record 7 15:8 | record 8 17:8")
+    t |> equal(cir_of(text, true), "struct A 8/4 \{c:1@0 i:2@4\}; int:8:false:char; int:32:true:int; struct B 5/1 packed \{c:1@0 i:2@1\}; struct E 6/2 packed \{c:1@0 i:2@2\}; struct D 12/4 \{c:1@0 e:4@2 j:2@8\}; struct F 5/1 packed \{c:1@0 i:2@1\}; struct G 6/2 packed \{c:1@0 i:2@2\}; struct K 8/1 \{f0:2@0/0:15 f1:2@4/32:29\} | record 0 1:8 | record 3 4:8 | record 4 8:8 | record 5 6:8 | record 6 13:8 | record 7 15:8 | record 8 17:8")
+}
+
 [test(description = "a linux `long double` member is 16 bytes aligned to 16, in an array, a union, a nested record and a flexible member too, while sizeof keeps the C-IR's 8; under msvc it is 8 aligned to 8")]
 def test_long_double_members(t : T?) {
     t |> equal(cir_of("struct LD \{ char c; long double x; \}; struct LA \{ char c; long double x[2]; \}; union U \{ char c; long double x; \}; struct H \{ char c; union U u; \}; struct G \{ char c; long double fl[]; \};"),
