@@ -72,12 +72,12 @@ A struct, union or enum specifier gives the type `c_records.das` builds for its 
 (`ARCHITECTURE_RECORDS.md`), keyed by its identity. The builder refuses, with the place of the
 construct, `file:line:col: <construct> is not typed yet`:
 `_Complex`, `_Atomic`, `_Alignas`, an attribute naming `mode` where `ARCHITECTURE_SUBSET.md`
-section 84 does not read it, `vector_size` or `ext_vector_type` in either spelling (in the specifiers, on a pointer, around a
+section 95 does not read it, `vector_size` or `ext_vector_type` in either spelling (in the specifiers, on a pointer, around a
 parenthesised declarator, after a declarator, a parameter, an old-style parameter's declaration
 or an own header's typedef), `_Atomic` on a pointer or in an array parameter's brackets, and a
 typedef name it has no type for - one clang
 predeclares (`__builtin_ms_va_list`, `__NSConstantString`; `__builtin_va_list` is the opaque
-`va_list`, `ARCHITECTURE_SUBSET.md` section 80) or an own header's
+`va_list`, `ARCHITECTURE_SUBSET.md` section 91) or an own header's
 typedef it does not type, whose own refusal follows the message.
 
 ## 26. Declarators {#c-types-declarators}
@@ -118,9 +118,11 @@ phase).
 ## 28. The own libc headers {#c-types-library}
 
 Dumper A dumps no declaration outside the program (its file policy), so the own headers' types
-enter the table only where the unit uses them. The builder reads `clang -E` text, whose line
-markers name each declaration's file: a declaration in a file whose name starts with the folder the
-builder is opened with (`c_types_open`'s `library_dir`) adds no type. Its typedef names are bound to
+enter the table only where the unit uses them. Each declaration's token names its file: a
+declaration in a file whose name starts with the folder the builder is opened with
+(`c_types_open`'s `library_dir`), or, given a program root (`c_ir_open`'s `program_dir`), in a file
+whose full path lies outside it, adds no type and no declaration; a C file outside the root is the
+error Dumper A gives, its definitions would stay external. Its typedef names are bound to
 their pool types, or, for one the builder refuses, to the refusal, which a use in the unit reports;
 its function names count as declared for the block rule of section 24.
 
