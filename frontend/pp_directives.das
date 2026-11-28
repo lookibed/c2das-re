@@ -212,7 +212,7 @@ enum PpSpelled {
 //! the expansion's `calls`, -1 for a token of the source. `spelled`, `buffer`, `at` and `len` say
 //! where its spelling lies (`pp_span_of`). `painted` marks a name read while its macro was
 //! disabled: it never expands again. `copy` is the latest argument copy it is in, an index of
-//! the expansion's `copies`, 0 for none.
+//! the expansion's `copies`, 0 for none. `made` marks a token a `#` or a `##` made.
 struct PpOutToken {
     tok : PpToken
     pline : uint
@@ -223,6 +223,7 @@ struct PpOutToken {
     at : int
     len : int
     painted : bool
+    made : bool
     copy : int
 }
 

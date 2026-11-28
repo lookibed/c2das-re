@@ -1055,6 +1055,16 @@ def test_body_errors_at_the_use(t : T?) {
                                  "15:1<14:11 too many arguments provided to function-like macro invocation"))
 }
 
+[test(description = "an #if error at a token a # or a ## made stands at the use of the macro that made it, as clang places it, also when the token reached the line through another macro's argument; its own place is kept as the spelling")]
+def test_made_token_errors_at_the_maker(t : T?) {
+    var pp <- started([("main.c", ("#define S(x) #x\n#define FF(x) x\n#define CAT(a,b) a##b\n#define G(x) FF(x)\n#if FF(  S(a))\n#endif\n" +
+                                   "#if FF(  CAT(1,.))\n#endif\n#if S(a)\n#endif\n#if FF( G( CAT(2,.)))\n#endif\n#if FF( (1) S(b))\n#endif\n"))])
+    stream(pp)
+    t |> equal(body_places(pp), ("5:10<1:14 invalid token at start of a preprocessor expression | 7:10<7:14 floating point literal in preprocessor expression | " +
+                                 "9:5<1:14 invalid token at start of a preprocessor expression | 11:12<11:16 floating point literal in preprocessor expression | " +
+                                 "13:13<1:14 token is not a valid binary operator in a preprocessor subexpression"))
+}
+
 [test(description = "a name spelled with a UCN is the name in UTF-8 (C11 6.4.3), as clang reads it: a macro defined in one spelling is found in the other, the name is handed out in UTF-8, # keeps the spelling as written and ## forms the UTF-8 name")]
 def test_ucn_names(t : T?) {
     let r = expanded(("#define S(x) #x\n#define CAT(a,b) a##b\n#define \\u00c1 two\n\u00c1 \\u00C1 \\U000000c1\nS(\\u00c1) S(\u00c1)\n" +

@@ -131,9 +131,11 @@ def private use_place(pp : Preprocessor; call : int) : PpPlace {
     return PpPlace(file = name.file, offset = name.offset, line = name.line, col = name.col)
 }
 
-//! the call whose body wrote the argument token `t`, spelled in a body: a call made while the
-//! argument it was first copied from was macro-expanded whose macro's body holds it, else the call
-//! that argument was written in the body of, else the argument's own call
+//! the call whose body wrote the argument token `t`, spelled in a body or made by a `#` or a `##`: a
+//! call made while the argument it was first copied from was macro-expanded whose macro's body
+//! holds it - or, for a made token, whose call spans it, a `##` keeping a written operand's place -
+//! else the call that argument was written in the body of, else the argument's own call
+[arch(at="ARCHITECTURE_EXPAND.md#pp-places")]
 def private body_of_copy(pp : Preprocessor; t : PpOutToken) : int {
     var first = t.copy
     while (pp.expansion.copies[first].outer != 0) {
@@ -145,10 +147,11 @@ def private body_of_copy(pp : Preprocessor; t : PpOutToken) : int {
         let call & = unsafe(pp.expansion.calls[c])
         if (call.arg_of == c0) {
             let m & = unsafe(pp.macros[call.macro])
-            if (m.count > 0 && pp.macro_body[m.first].file == t.tok.file && pp.macro_body[m.first].offset <= t.tok.offset
-                    && t.tok.offset <= pp.macro_body[m.first + m.count - 1].offset) {
-                return c
-            }
+            let in_body = (m.count > 0 && pp.macro_body[m.first].file == t.tok.file && pp.macro_body[m.first].offset <= t.tok.offset
+                    && t.tok.offset <= pp.macro_body[m.first + m.count - 1].offset)
+            let spans = (t.made && call.name.file == t.tok.file && call.name.offset <= t.tok.offset
+                    && (t.tok.line < call.end_line || (t.tok.line == call.end_line && t.tok.col <= call.end_col)))
+            return c if (in_body || spans)
         }
         c--
     }
@@ -165,7 +168,7 @@ def private diag_place(pp : Preprocessor; t : PpOutToken) : PpDiagnostic {
     return d if (t.call < 0)
     var call = t.call
     if (t.copy != 0) {
-        if (t.spelled != PpSpelled.body) {
+        if (t.spelled != PpSpelled.body && !t.made) {
             d.pname = pp.state.pname
             d.pline = uint(t.tok.line) + pp.state.line_delta
             return d
@@ -845,6 +848,7 @@ def private paste(var ex : PpExpander; var pp : Preprocessor; call, op : int; va
     t.tok.sym = -1
     t.painted = false
     t.copy = 0
+    t.made = true
     t.at = at
     t.len = length(ex.text) - at
     t.spelled = PpSpelled.scratch
@@ -1087,6 +1091,7 @@ def private stringified(var ex : PpExpander; var pp : Preprocessor; src : array<
     t.tok.kind = int(PpTok.STRING_LITERAL)
     t.tok.sym = -1
     t.painted = false
+    t.made = true
     t.spelled = PpSpelled.scratch
     t.at = length(ex.text)
     ex.text |> push('"'u8)
