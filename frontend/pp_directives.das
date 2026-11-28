@@ -282,7 +282,8 @@ struct PpArgCopy {
 //! The macro expansion over the directive layer, PP.3's (`pp_expand.das`): `next_token` hands out
 //! the next expanded token into `pp.tok`; `expand_line` expands the tokens of `pp.line` in place,
 //! leaving the operands of `defined` alone when `condition`; `macro_changed` hears of a `#define`
-//! of a name no macro defines and of every `#undef`, before the table changes. It keeps the call
+//! of a name no macro defines and of every `#undef`, before the table changes, and
+//! `restore_builtin` gives back a builtin name `pop_macro` restores. It keeps the call
 //! record and the pool of the spellings it made, the argument copies (`copies`, entry 0 none), the
 //! texts of the arguments no stretch of a file spells (`arg_text`), and the per-macro parameter
 //! counts `pp_macro_uses` computes (`uses_at`, an index of `uses` per macro, -1 not yet, -2 being
@@ -305,6 +306,9 @@ class PpExpansion {
         pass
     }
     def is_builtin(pp : Preprocessor; sym : int) : bool => false
+    def restore_builtin(sym : int) : void {
+        pass
+    }
 }
 
 //! An open conditional: `active` while its current group is read, `taken` once a group was (or
@@ -422,7 +426,7 @@ struct Preprocessor {
     sym_show : int
     sym_push_macro : int
     sym_pop_macro : int
-    pushed_macros : table<int; array<int>>  //!< `#pragma push_macro`'s saved definitions of a name, -1 for none
+    pushed_macros : table<int; array<int>>  //!< `#pragma push_macro`'s saved definitions of a name, -1 for none, -3 for the builtin the name is
     last_tok : PpToken                  //!< the directive's last token read
     expansion : PpExpansion?            //!< the macro expansion `pp_next_token` hands out through; none: the directive layer's tokens
     buffer_data : array<uint8?>         //!< per buffer id, the first byte of a file's working buffer, valid for the unit's life
@@ -1792,7 +1796,8 @@ def private apply_pack(var pp : Preprocessor; var entry : PpPack) {
 }
 
 //! `push_macro("NAME")` or `pop_macro("NAME")` of `pp.line`: the definition of `NAME` saved, or
-//! the last one saved made current again (none: undefined); false when malformed
+//! the last one saved made current again (none: undefined; a builtin name: the builtin again, as
+//! clang saves a builtin's definition); false when malformed
 [arch(at="ARCHITECTURE_PP.md#pp-pragmas")]
 def private push_pop_macro(var pp : Preprocessor) : bool {
     let n = length(pp.line)
@@ -1801,7 +1806,8 @@ def private push_pop_macro(var pp : Preprocessor) : bool {
     return false if (first_character(spelled) != '"')
     let sym = intern_text(pp, slice(spelled, 1, length(spelled) - 1))
     if (pp.line[0].sym == pp.sym_push_macro) {
-        let current = pp.macro_of?[sym] ?? -1
+        let builtin = pp.expansion != null && pp.expansion->is_builtin(pp, sym)
+        let current = pp.macro_of?[sym] ?? (builtin ? -3 : -1)
         pp.pushed_macros[sym] |> push(current)
         return true
     }
@@ -1821,6 +1827,9 @@ def private push_pop_macro(var pp : Preprocessor) : bool {
         pp.macro_of |> erase(sym)
     } else {
         pp.macro_of[sym] = saved
+    }
+    if (saved == -3) {
+        pp.expansion->restore_builtin(sym)
     }
     return true
 }

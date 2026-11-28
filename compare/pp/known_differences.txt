@@ -6,7 +6,6 @@ c-c++-common/cpp/has-include-next-1.c	gcc refuses; clang refuses at has-include-
 c-c++-common/cpp/named-universal-char-escape-1.c	gcc agrees with clang; clang [b] | pp [\ N { LATIN SMALL LETTER ...]	a named UCN \N{...} in an identifier: clang reads it, the preprocessor leaves its tokens apart
 c-c++-common/cpp/named-universal-char-escape-2.c	clang [jalapeño] | gcc [jalape\U000000f1o]; clang [jalapeño] | pp [jalape \ N { LATIN SMALL ...]	a named UCN \N{...} in an identifier: clang and gcc read it, the preprocessor leaves its tokens apart
 c-c++-common/cpp/named-universal-char-escape-6.c	clang refuses, gcc accepts; pp accepts it	a named UCN \N{...} clang refuses: gcc reads it as a name, the preprocessor accepts it and leaves its tokens apart
-c-c++-common/cpp/pr92296-2.c	clang [1] | gcc [202311]; clang ["Sun Sep  9 01:46:40 2001"] | pp [__TIMESTAMP__]	the builtins after #pragma push_macro, #undef and pop_macro: the preprocessor leaves __TIMESTAMP__, __TIME__, __DATE__, __FILE__, __LINE__ and the rest unexpanded
 c-c++-common/cpp/pr96323.c	gcc refuses; pp accepts it	a raw string whose delimiter a newline ends: clang refuses it, the preprocessor accepts it
 c-c++-common/cpp/va-opt-error.c	gcc refuses; pp accepts it	__VA_OPT__ not followed by `(`: clang refuses it, the preprocessor accepts it
 c-c++-common/cpp/warning-zero-in-literals-1.c	gcc agrees with clang; clang [] | pp [" " " " "]	a NUL byte inside a literal: clang -E prints no token there, the preprocessor hands out the literal

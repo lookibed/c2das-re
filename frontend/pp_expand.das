@@ -86,6 +86,7 @@ class PpExpander : PpExpansion {
     epoch : int64                       //!< the seconds since 1970 `__DATE__`, `__TIME__` and `__TIMESTAMP__` show, in UTC
     scratch : PpLexer                   //!< re-lexes a pasted spelling and a `_Pragma` operand
     builtin_of : table<int; PpBuiltin>
+    builtin_all : table<int; PpBuiltin>    //!< every builtin name, an `#undef` of one notwithstanding
     arg_call : int                      //!< the call whose argument `arg_k` is being macro-expanded, -1 for none
     arg_k : int
     in_line : int                       //!< the directive lines being expanded
@@ -112,6 +113,10 @@ class PpExpander : PpExpansion {
         builtin_changed(self, pp, name, undef)
     }
     def override is_builtin(pp : Preprocessor; sym : int) : bool => key_exists(builtin_of, sym)
+
+    def override restore_builtin(sym : int) : void {
+        builtin_of[sym] = builtin_all?[sym] ?? PpBuiltin.none
+    }
 }
 
 //! the place of the name of the call at the top of `call`'s `parent` links: where the source, or an
@@ -1471,6 +1476,7 @@ def pp_expand_start(var pp : Preprocessor; var provider : PpFileProvider?; main 
     for (name in PP_QUERIES) {
         ex.builtin_of |> insert(intern_name(pp.lx.flex.syms, name), PpBuiltin.evaluated)
     }
+    ex.builtin_all := ex.builtin_of
     pp.expansion = ex
     return ok
 }

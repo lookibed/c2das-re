@@ -1088,3 +1088,10 @@ def test_paste_onto_placemarker_space(t : T?) {
                 "#define T(x,...) #__VA_OPT__( x q)\n#define V(x,...) #__VA_OPT__(a3 x ## b ## x c)\n")
     t |> equal(expanded("{defs}XS(C(,b)) XS(D(, b)) XS(E(q,,b)) XS(E(q,b,)) T(,1) V(,1)\n").out, "\"[ b ]\" \"[b]\" \"q b\" \"q b\" \"q\" \"a3 b c\"")
 }
+
+[test(description = "#pragma push_macro of a builtin name saves the builtin, and pop_macro gives it back after an #undef and a #define, as clang saves a builtin's definition; a _Pragma does the same")]
+def test_push_pop_builtin(t : T?) {
+    let r = expanded(("#pragma push_macro(\"__LINE__\")\n#undef __LINE__\n#define __LINE__ 142\na __LINE__\n#pragma pop_macro(\"__LINE__\")\nb __LINE__\n" +
+                      "_Pragma(\"push_macro(\\\"__FILE__\\\")\") \n#undef __FILE__\nc __FILE__\n_Pragma(\"pop_macro(\\\"__FILE__\\\")\") d __FILE__\n"))
+    t |> equal(r.out, "a 142 | b 6 | c __FILE__ | d \"main.c\"")
+}

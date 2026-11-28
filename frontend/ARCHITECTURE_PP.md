@@ -191,9 +191,10 @@ its place, once a definition (`ARCHITECTURE_EXPAND.md` section 32 reads it). A
 redefinition that differs in parameters, spellings or the presence of whitespace between tokens
 is a warning, and the new definition holds, as in clang.
 
-`#pragma push_macro("X")` saves the current definition of `X`, none included, and
-`#pragma pop_macro("X")` makes the last saved one current, and with none saved warns as clang
-does; neither is a ledger entry, as clang's `-E` prints neither. An object-like body whose first
+`#pragma push_macro("X")` saves the current definition of `X`, none and a builtin name's
+included, and `#pragma pop_macro("X")` makes the last saved one current - a builtin through
+`PpExpansion.restore_builtin`, after an `#undef` too, as clang saves a builtin's definition - and
+with none saved warns as clang does; neither is a ledger entry, as clang's `-E` prints neither. An object-like body whose first
 token follows the name with no space (`#define X+`) warns as clang's C99 mode does.
 
 ## 13. The pragma and pack ledgers {#pp-pragmas}
