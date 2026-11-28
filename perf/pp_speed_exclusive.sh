@@ -42,7 +42,7 @@ tables() {
 }
 
 echo "== native interpreter, $passes passes"
-das -log-compile-time perf/pp_speed.das -- --passes "$passes" --lane interp > "$out/native.log" 2>&1 || { tail -20 "$out/native.log"; die "the native lane failed"; }
+das -log-compile-time perf/pp_speed.das -- --passes "$passes" --host native > "$out/native.log" 2>&1 || { tail -20 "$out/native.log"; die "the native lane failed"; }
 tables "$out/native.log"
 
 echo

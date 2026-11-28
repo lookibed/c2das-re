@@ -24,7 +24,7 @@ globalThis.Module = {
     const tRuntime = performance.now();
     writeTree(Module.FS, files);
     const tFiles = performance.now();
-    const argv = ppSpeedArgv(probeArgs.concat(['--lane', 'wasm-node', '--cpu', os.cpus()[0].model.trim()]));
+    const argv = ppSpeedArgv(probeArgs.concat(['--host', 'wasm-node', '--cpu', os.cpus()[0].model.trim()]));
     let code;
     try { code = Module.callMain(argv) || 0; } catch (x) { code = x && typeof x.status === 'number' ? x.status : String(x); }
     const tMain = performance.now();

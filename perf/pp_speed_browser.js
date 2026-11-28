@@ -71,7 +71,7 @@ if (chibicc) {
 {
   const files = {};
   for (const [p, b] of Object.entries(ppSpeedFiles(root))) files['/work/' + p] = b;
-  programs.pp = program(files, '/work', ppSpeedArgv(['--passes', passes, '--lane', 'wasm-browser', '--cpu', os.cpus()[0].model.trim()]));
+  programs.pp = program(files, '/work', ppSpeedArgv(['--passes', passes, '--host', 'wasm-browser', '--cpu', os.cpus()[0].model.trim()]));
 }
 
 // the page: its own names live in one closure, since daslang_static.js declares globals (`out`)
