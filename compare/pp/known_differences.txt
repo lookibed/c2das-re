@@ -1,8 +1,6 @@
 # Units of the corpus lists where the preprocessor's stream is neither clang's nor gcc's: <unit path suffix><TAB><difference line><TAB><cause>.
 # compare/pp/ARCHITECTURE_TOKEN_ORACLE.md#pp6; never a unit of a strict corpus; a line passes its unit only when the --pp6 run gives that difference line.
 c-c++-common/cpp/Winvalid-utf8-3.c	gcc agrees with clang; pp error: 9:3 invalid UTF-8: byte 128	invalid UTF-8 outside a skipped group: the preprocessor raises the lexer's error, clang -E passes the byte through
-c-c++-common/cpp/has-include-1.c	gcc refuses; clang refuses at has-include-1.c:50, pp at has-include-1.c:44: 44:20 expected '>'	an #if __has_include whose <...> operand is unterminated: the preprocessor raises an error there, clang reads the line on
-c-c++-common/cpp/has-include-next-1.c	gcc refuses; clang refuses at has-include-next-1.c:50, pp at has-include-next-1.c:44: 44:25 expected '>'	an #if __has_include_next whose <...> operand is unterminated: the preprocessor raises an error there, clang reads the line on
 c-c++-common/cpp/named-universal-char-escape-1.c	gcc agrees with clang; clang [b] | pp [\ N { LATIN SMALL LETTER ...]	a named UCN \N{...} in an identifier: clang reads it, the preprocessor leaves its tokens apart
 c-c++-common/cpp/named-universal-char-escape-2.c	clang [jalapeño] | gcc [jalape\U000000f1o]; clang [jalapeño] | pp [jalape \ N { LATIN SMALL ...]	a named UCN \N{...} in an identifier: clang and gcc read it, the preprocessor leaves its tokens apart
 c-c++-common/cpp/named-universal-char-escape-6.c	clang refuses, gcc accepts; pp accepts it	a named UCN \N{...} clang refuses: gcc reads it as a name, the preprocessor accepts it and leaves its tokens apart

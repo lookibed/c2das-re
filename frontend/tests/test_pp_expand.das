@@ -1095,3 +1095,10 @@ def test_push_pop_builtin(t : T?) {
                       "_Pragma(\"push_macro(\\\"__FILE__\\\")\") \n#undef __FILE__\nc __FILE__\n_Pragma(\"pop_macro(\\\"__FILE__\\\")\") d __FILE__\n"))
     t |> equal(r.out, "a 142 | b 6 | c __FILE__ | d \"main.c\"")
 }
+
+[test(description = "an include query's < with no > after it on the line takes the tokens after it with expansion, as clang reads them when it lexes no header name there: a macro can bring the > and the )")]
+def test_has_include_operand_closed_by_macro(t : T?) {
+    let r = expanded("#define m4 nonesuch.h>)\n#define m5 <nonesuch.h>\n#if __has_include (<m4\nyes\n#else\nno\n#endif\n#if __has_include (m5) || __has_include(<m5>)\nyes2\n#endif\n")
+    t |> equal(r.out, "no")
+    t |> equal(r.diags, "")
+}

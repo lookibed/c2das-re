@@ -375,6 +375,20 @@ def private next_expanded(var ex : PpExpander; var pp : Preprocessor; var t : Pp
     return false
 }
 
+//! whether a `>` comes later in the context the `<` of an include query's operand was read from: clang
+//! lexes `< ... >` as a header name only when its `>` stands on the line, and else reads the tokens
+//! after the `<` with expansion up to a `>`
+[arch(at="ARCHITECTURE_EXPAND.md#pp-expand-line")]
+def private closed_ahead(ex : PpExpander) : bool {
+    return false if (empty(ex.ctx))
+    let top & = unsafe(ex.ctx[length(ex.ctx) - 1])
+    for (i in range(top.pos, length(top.toks))) {
+        let k = top.toks[i].tok.kind
+        return true if (k == int(PpTok.GREATER) || k == int(PpTok.SHR) || k == int(PpTok.GE) || k == int(PpTok.SHR_ASSIGN))
+    }
+    return false
+}
+
 //! in an `#if` line, `defined X`, `defined ( X )` and the `< ... >` of `__has_include ( < ... > )`
 //! and `__has_include_next`: whether `t` is `defined` or a part of an operand that is not expanded
 [arch(at="ARCHITECTURE_EXPAND.md#pp-expand-line")]
@@ -389,7 +403,7 @@ def private defined_operand(var ex : PpExpander; pp : Preprocessor; t : PpOutTok
         return true
     }
     if (ex.defined_state == 3 || ex.defined_state == 4) {
-        let opens = ex.defined_state == 3 ? kind == int(PpTok.LPAREN) : kind == int(PpTok.LESS)
+        let opens = ex.defined_state == 3 ? kind == int(PpTok.LPAREN) : kind == int(PpTok.LESS) && closed_ahead(ex)
         ex.defined_state = opens ? ex.defined_state + 1 : 0
         return opens
     }
