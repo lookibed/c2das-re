@@ -5,6 +5,7 @@ module pp_expand public
 
 require strings
 require daslib/strings_boost
+require math
 require pp_directives public
 
 //! A token list the expander rescans: a macro's replacement, a pushed-back token, an argument
@@ -340,7 +341,11 @@ def private next_expanded(var ex : PpExpander; var pp : Preprocessor; var t : Pp
         let m = pp.macro_of?[t.tok.sym] ?? -1
         if (m < 0) {
             let builtin = ex.builtin_of?[t.tok.sym] ?? PpBuiltin.none
-            return true if (builtin == PpBuiltin.none || builtin == PpBuiltin.evaluated)
+            return true if (builtin == PpBuiltin.none || (builtin == PpBuiltin.evaluated && ex.in_line > 0))
+            if (builtin == PpBuiltin.evaluated) {
+                return true if (text_query(ex, pp, t))
+                continue
+            }
             if (builtin == PpBuiltin.pragma) {
                 let done = do_pragma_operator(ex, pp, t)
                 return done == PragmaRead.token if (done != PragmaRead.done)
@@ -1226,6 +1231,63 @@ def private open_destringized(var ex : PpExpander; var pp : Preprocessor; str : 
         i++
     }
     pp_open(ex.scratch, bytes, str.tok.file)
+}
+
+//! a query of the `#if` evaluator read in the text after its name `t`, as clang reads one there:
+//! `__has_include`, `__has_include_next` and `__has_embed` are clang's error and handed out as
+//! they are; any other is replaced by its answer (`pp_eval_query`), its operand read with expansion
+//! but for the queries clang reads unexpanded, `__has_c_attribute`'s answer but 0 with clang's `L`.
+//! A token in place of the `(` is clang's error and consumed, the answer 0; a query the input
+//! ends in is clang's unterminated call, and nothing is handed out (false)
+[arch(at="ARCHITECTURE_EXPAND.md#pp-builtins")]
+def private text_query(var ex : PpExpander; var pp : Preprocessor; var t : PpOutToken) : bool {
+    let name = t
+    let sym = name.tok.sym
+    if (sym == pp.sym_has_include || sym == pp.sym_has_include_next || sym == pp.sym_has_embed) {
+        diag(pp, PpSeverity.error, name, "'{pp_name(pp, sym)}' must be used within a preprocessing directive")
+        return true
+    }
+    var toks <- buffer(ex)
+    toks |> push(name)
+    var next : PpOutToken
+    var read = next_expanded(ex, pp, next)
+    if (read && next.tok.kind == int(PpTok.LPAREN)) {
+        let raw = key_exists(pp.unexpanded_query, sym)
+        var depth = 0
+        while (read) {
+            toks |> push(next)
+            break if (next.tok.kind == int(PpTok.RPAREN) && depth == 1)
+            depth += next.tok.kind == int(PpTok.LPAREN) ? 1 : next.tok.kind == int(PpTok.RPAREN) ? -1 : 0
+            read = raw ? read_raw(ex, pp, next) != -2 : next_expanded(ex, pp, next)
+        }
+        if (!read) {
+            diag(pp, PpSeverity.error, name, "unterminated function-like macro invocation")
+            recycle(ex, toks)
+            return false
+        }
+    } elif (read) {
+        diag(pp, PpSeverity.error, next, "missing '(' after '{pp_name(pp, sym)}'")
+    }
+    pp.eval.toks |> clear()
+    pp.eval.text |> clear()
+    pp.eval.toks |> reserve(length(toks))
+    for (k in toks) {
+        let at = length(pp.eval.text)
+        put_spelling(ex, pp, k, pp.eval.text)
+        pp.eval.toks |> push(PpEvalToken(kind = k.tok.kind, sym = k.tok.sym, at = at, len = length(pp.eval.text) - at))
+    }
+    let value = length(toks) > 1 ? pp_eval_query(pp.eval) : 0l
+    for (d in pp.eval.diags) {
+        diag(pp, d.error ? PpSeverity.error : PpSeverity.warning, toks[max(d.token, 0)], d.what)
+    }
+    recycle(ex, toks)
+    let at = length(ex.text)
+    put_number(ex, value)
+    if (value != 0l && pp_name(pp, sym) == "__has_c_attribute") {
+        ex.text |> push('L'u8)
+    }
+    t = pooled_token(ex, int(PpTok.PP_NUMBER), at, name)
+    return true
 }
 
 //! `_Pragma ( string-literal )` read after the name `t` (C11 6.10.9), its operand read with

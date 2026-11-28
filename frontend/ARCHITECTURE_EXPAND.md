@@ -193,7 +193,11 @@ unit's output reproducible and the oracle's comparison exact; `__TIMESTAMP__` sh
 not the file's, since the file provider has no file times. clang's other builtin names, the
 `__has_*` family but `__has_cpp_attribute`, which clang under C does not have, `__is_identifier`,
 `__is_target_*` and `__building_module`, are the `#if` evaluator's (`ARCHITECTURE_EVAL.md` section
-50): PP.3 hands them out as names, and `PpExpansion.is_builtin` tells `defined` they are there. A `#define` of a builtin name no macro defines is
+50): PP.3 hands them out as names in a directive line, and `PpExpansion.is_builtin` tells `defined`
+they are there. In the text a feature query is replaced by its answer (`text_query`,
+`pp_eval_query`), as clang does - the operand read with expansion but for the queries clang reads
+unexpanded, `__has_c_attribute`'s answer with clang's `L` - and an include query is clang's error
+"must be used within a preprocessing directive", handed out as it is. A `#define` of a builtin name no macro defines is
 clang's warning "redefining builtin macro" and the definition takes over; an `#undef` of one is
 "undefining builtin macro" and removes the builtin for the rest of the unit, so `__LINE__` after
 `#undef __LINE__` is a name, as it is after a `#define` and `#undef` of it (the directive layer

@@ -8,12 +8,7 @@ c-c++-common/cpp/line-1.c	gcc agrees with clang; clang ["inner.h"] | pp [""]	__F
 c-c++-common/cpp/named-universal-char-escape-1.c	gcc agrees with clang; clang [b] | pp [\ N { LATIN SMALL LETTER ...]	a named UCN \N{...} in an identifier: clang reads it, the preprocessor leaves its tokens apart
 c-c++-common/cpp/named-universal-char-escape-2.c	clang [jalapeño] | gcc [jalape\U000000f1o]; clang [jalapeño] | pp [jalape \ N { LATIN SMALL ...]	a named UCN \N{...} in an identifier: clang and gcc read it, the preprocessor leaves its tokens apart
 c-c++-common/cpp/named-universal-char-escape-6.c	clang refuses, gcc accepts; pp accepts it	a named UCN \N{...} clang refuses: gcc reads it as a name, the preprocessor accepts it and leaves its tokens apart
-c-c++-common/cpp/pr65238-1.c	gcc agrees with clang; clang [1] | pp [__has_attribute ( unused )]	__has_attribute outside a directive: clang and gcc expand it in text, the preprocessor hands it out as tokens
 c-c++-common/cpp/pr92296-2.c	clang [1] | gcc [202311]; clang ["Sun Sep  9 01:46:40 2001"] | pp [__TIMESTAMP__]	the builtins after #pragma push_macro, #undef and pop_macro: the preprocessor leaves __TIMESTAMP__, __TIME__, __DATE__, __FILE__, __LINE__ and the rest unexpanded
-c-c++-common/cpp/pr93545-1.c	gcc refuses; pp accepts it	__has_include outside a directive: clang refuses it, the preprocessor hands it out as tokens
-c-c++-common/cpp/pr93545-2.c	gcc refuses; pp accepts it	__has_include outside a directive: clang refuses it, the preprocessor hands it out as tokens
-c-c++-common/cpp/pr93545-3.c	gcc refuses; pp accepts it	__has_include outside a directive: clang refuses it, the preprocessor hands it out as tokens
-c-c++-common/cpp/pr93545-4.c	gcc refuses; pp accepts it	__has_include outside a directive: clang refuses it, the preprocessor hands it out as tokens
 c-c++-common/cpp/pr96323.c	gcc refuses; pp accepts it	a raw string whose delimiter a newline ends: clang refuses it, the preprocessor accepts it
 c-c++-common/cpp/va-opt-3.c	gcc agrees with clang; clang [1 23] | pp [123]	__VA_OPT__ beside # or ##: the preprocessor joins tokens clang keeps apart (the placemarker rules of C23 6.10.5)
 c-c++-common/cpp/va-opt-5.c	gcc agrees with clang; clang ["a3 fooa3 fooa2 fooa1 fooa0 a3c a3"] | pp ["a3 fooa3 fooa2 fooa1 fooa0a3c a3"]	__VA_OPT__ beside # or ##: the preprocessor joins tokens clang keeps apart (the placemarker rules of C23 6.10.5)

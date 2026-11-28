@@ -1062,3 +1062,15 @@ def test_ucn_names(t : T?) {
     t |> equal(r.out, "two two two | \"\\u00c1\" \"\u00c1\" | \u00c1x x\u00e9 | caf\u00e9 caf\u00e9 | 3 | yes")
     t |> equal(r.diags, "")
 }
+
+[test(description = "a query of the #if evaluator in the text is replaced by its answer, as clang does: the attribute queries' operand expanded, the others' as written, __has_c_attribute's answer with L; __has_include, __has_include_next and __has_embed there are clang's error and stay; a token in place of the ( is an error and gives 0")]
+def test_queries_in_text(t : T?) {
+    var pp <- started([("main.c", ("#define U unused\n#define D __has_attribute(unused)\n#define F(X) __has_attribute(X)\n" +
+                                   "a __has_attribute(unused) __has_attribute(U) __has_builtin(U) D F(U) __has_attribute(\nunused) __has_attribute(nonesuch)\n" +
+                                   "b __has_c_attribute(deprecated) __has_c_attribute(foo) __is_identifier(foo)\n" +
+                                   "c __has_include(<x.h>) __has_attribute x end\n"))])
+    pp.eval.features.answers |> insert("__has_attribute unused", 1l)
+    pp.eval.features.answers |> insert("__has_c_attribute deprecated", 201904l)
+    t |> equal(stream(pp), "a 1 1 0 1 1 1 0 | b 201904L 0 1 | c __has_include ( < x . h > ) 0 end")
+    t |> equal(diagnostics(pp), "E 7:3 '__has_include' must be used within a preprocessing directive | E 7:40 missing '(' after '__has_attribute'")
+}

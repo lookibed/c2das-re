@@ -382,3 +382,12 @@ def test_has_embed_lookup(t : T?) {
     pp_expand_start(pp, mem, "main.c", array<string>(), array<string>("inc"), 1000000000l)
     t |> equal(stream(pp), "found")
 }
+
+[test(description = "a feature query in the text is answered as in an #if line, pinned against clang 22's -E under the dumper's flags: the dialect table's value, __has_c_attribute's with clang's L")]
+def test_queries_in_text(t : T?) {
+    let r = run_text(("a __has_attribute(unused) __has_c_attribute(nodiscard) __has_builtin(__builtin_expect) __has_feature(c_alignas) __has_extension(c_alignas)\n" +
+                      "b __has_declspec_attribute(dllexport) __has_warning(\"-Wall\") __is_identifier(int) __is_identifier(foo) __is_target_arch(x86_64)\n" +
+                      "c __has_attribute(nonesuch) __building_module(x) __is_target_os(linux) __has_feature(c_alignas x)\n"))
+    t |> equal(r.out, "a 1 202003L 1 1 1 b 0 1 0 1 1 c 0 0 1 1")
+    t |> equal(r.diags, "E 3:96 missing ')' after 'c_alignas'")
+}
