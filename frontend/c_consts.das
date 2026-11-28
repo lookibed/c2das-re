@@ -208,7 +208,11 @@ def private alignof_node(var r : CIr; var p : CParser; node : CNodeRec) : CirExp
             return null
         }
     }
-    if (align < 0) {
+    if (align < 0 && c_holds_jmp(r, of_t)) {
+        delete_expr(operand)
+        c_refuse(r, p, node.tok, "an alignment of glibc's `jmp_buf`", ", which Dumper A holds as a 4-byte record")
+        return null
+    } elif (align < 0) {
         align = c_type_align(r, of_t)
         if (align < 0 || kind_of(r, of_t) == "func" || (kind_of(r, of_t) == "array" && r.pool[unq(r, of_t)].count < 0)) {
             delete_expr(operand)

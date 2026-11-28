@@ -146,7 +146,7 @@ def test_alignof_refusals(t : T?) {
     t |> equal(consts_of("typedef int A __attribute__((aligned(16))); unsigned long g = _Alignof(A);"),
                "error: t.c:1:63: an alignment of a type a typedef or `typeof` names in a unit that spells `aligned` or `_Alignas` is not typed yet")
     t |> equal(consts_of("int v __attribute__((aligned(16))); unsigned long g = _Alignof(v);"),
-               "error: t.c:1:55: an alignment of a member, or of an expression in a unit that spells `aligned` or `_Alignas` is not typed yet")
+               "error: t.c:1:22: an `aligned` attribute on an object is not typed yet, which Dumper A refuses")
     t |> equal(consts_of("void h(void); unsigned long g = __alignof__(h);"),
                "error: t.c:1:33: an alignment of a function other than GNU's of one an `aligned(N)` attribute aligns is not typed yet")
     t |> equal(consts_of("void h(void) __attribute__((aligned(16))); void (__attribute__((aligned(512))) h)(void); unsigned long g = __alignof__(h);"),

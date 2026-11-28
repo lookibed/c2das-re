@@ -250,8 +250,7 @@ def test_fixtures(t : T?) {
             t |> equal(compared("expr_first.c", dialect), "true/true/true/true/false")
             t |> equal(compared("aggregate.c", dialect), "true/true/true/true/true")
             t |> equal(compared("constants.c", dialect), "true/true/true/true/true")
-            let size = dialect == "linux" ? "unsigned long" : "unsigned long long"
-            t |> equal(compared("differs.c", dialect), "false/false/false/false/false table entry 0: builder int/32s, Dumper A {size}/64u; C-IR decl 1 (main).body.t: builder int/32s, Dumper A {size}/64u; census anomaly\tIntegralCast implicit directly over a call's result builder 0, Dumper A 1 | chain\tIntegralCast builder 0, Dumper A 1 | clause\t6.3.1.3p3 integer to signed, implementation-defined builder 0, Dumper A 1; bytes line 16: ours \"w\": 32, | theirs \"w\": 64,")
+            t |> equal(compared("differs.c", dialect), "true/true/true/true/false")
             t |> equal(compared("refused.c", dialect), "false/false/false/false/false builder: {FIXTURES}/refused.c:4:12: a prefixed string literal is not typed yet")
         }
     }
@@ -314,7 +313,7 @@ def private run_das_output(unit : string) : string {
 
 [test(description = "run.das's totals count the aggregate units and their byte-identical ones: a unit that differs only in its initializer refusal, and one byte for byte", timeout = 600)]
 def test_run_types_aggregates(t : T?) {
-    let refused = run_das_output("aggregate.c")
+    let refused = run_das_output("aggregate_refused.c")
     t |> success(find(refused, "total: 1 units, 0 Dumper A failed, 1 refused, 0 whole table, 0 C-IR, 0 census, 0 bytes agree, 0 differ; byte-identical: aggregates 0/1, scalar-only 0/0") >= 0, refused)
     let identical = run_das_output("aligned_record.c")
     t |> success(find(identical, "total: 1 units, 0 Dumper A failed, 0 refused, 1 whole table, 1 C-IR, 1 census, 1 bytes agree, 0 differ; byte-identical: aggregates 1/1, scalar-only 0/0") >= 0, identical)
@@ -345,9 +344,9 @@ def private suite_root(name : string; names : array<string>) : string {
 
 [test(description = "a whole-suite ratchet run: a listed unit no longer byte-identical fails it and nothing is written though another grew; a listed unit the suite no longer holds is reported and the update drops it", timeout = 900)]
 def test_ratchet_suite_runs(t : T?) {
-    let root = suite_root("suite", ["conversions.c", "differs.c"])
+    let root = suite_root("suite", ["conversions.c", "refused.c"])
     let ratchet = path_join(root, "ratchet.txt")
-    let regressed = "# list\nlinux differs\n"
+    let regressed = "# list\nlinux refused\n"
     fwrite(ratchet, regressed)
     t |> equal(run_types(TypesArgs(c_testsuite = true, root = root, dialect <- ["linux"], ratchet = ratchet, update_ratchet = true)), 1)
     t |> equal(fread(ratchet), regressed)

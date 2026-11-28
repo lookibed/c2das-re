@@ -43,6 +43,8 @@ def private shown(types : array<CirType>; x : CirExpr?) : string {
         return "{x.cast_kind}<{t}>({shown(types, x.a)})"
     } elif (x.e == "call") {
         return "call<{t}>({shown(types, x.fn)}; " + join([for (a in x.args); shown(types, a)], ", ") + ")"
+    } elif (x.e == "sizeof_v") {
+        return "sizeof<{t}>={int64(x.trait_v)}"
     } elif (x.e == "va_arg") {
         return "va_arg<{t}:{spelled(types, x.arg_t)}>({shown(types, x.list)})"
     } elif (x.e == "un") {
@@ -175,8 +177,8 @@ def test_va_list_msvc(t : T?) {
 def test_jmp_buf(t : T?) {
     let unit = "struct __jmp_buf_tag \{ long long a[8]; \}; typedef struct __jmp_buf_tag jmp_buf[1]; int _setjmp(jmp_buf); "
     t |> equal(subset_of(unit + "int h(int (*)(jmp_buf)); jmp_buf e;"), "typedefdecl jmp_buf ; _setjmp:struct jmp_buf(:struct jmp_buf*) ; h:struct jmp_buf*(:struct jmp_buf*) ; e:struct jmp_buf")
-    t |> equal(subset_of(unit + "jmp_buf e; int (*fp)(jmp_buf) = _setjmp; int f(void) \{ return _setjmp(e) + sizeof(jmp_buf); \}"),
-               "typedefdecl jmp_buf ; _setjmp:struct jmp_buf(:struct jmp_buf*) ; e:struct jmp_buf ; fp:struct jmp_buf*=FunctionToPointerDecay<struct jmp_buf*>(_setjmp) ; f:fn()() ; return IntegralCast<int>(binadd<unsigned long>(IntegralCast<unsigned long>(call<int>(FunctionToPointerDecay<struct jmp_buf*>(_setjmp); ArrayToPointerDecay<struct jmp_buf*>(e))), sizeof_v<unsigned long>(-, -)))")
+    t |> equal(subset_of(unit + "jmp_buf e; int (*fp)(jmp_buf) = _setjmp; int f(void) \{ return _setjmp(e); \}"),
+               "typedefdecl jmp_buf ; _setjmp:struct jmp_buf(:struct jmp_buf*) ; e:struct jmp_buf ; fp:struct jmp_buf*=FunctionToPointerDecay<struct jmp_buf*>(_setjmp) ; f:fn()() ; return call<int>(FunctionToPointerDecay<struct jmp_buf*>(_setjmp); ArrayToPointerDecay<struct jmp_buf*>(e))")
 }
 
 [test(description = "an asm barrier - an empty template, no operand, at most clobbers - is the empty statement; template text and operands refused")]
@@ -230,4 +232,125 @@ def test_function_name(t : T?) {
     t |> equal(subset_of("const char *f(void) \{ return __FUNCTION__; \}"), "f:fn()() ; return ArrayToPointerDecay<char*>(str<char[2]>)")
     t |> equal(subset_of("const char *f(void) \{ return __PRETTY_FUNCTION__; \}"), "error: t.c:1:30: '__PRETTY_FUNCTION__' is not typed yet (its text is clang's spelling of the signature)")
     t |> equal(subset_of("const char *s = __func__;"), "error: t.c:1:17: '__func__' is not typed yet outside a function")
+}
+
+// every entry of the table of unit `text` spelled, in table order
+def private table_of(text : string; msvc : bool = false) : string {
+    var p : CParser
+    c_parser_open_text(p, text, "t.c", msvc)
+    let u = c_unit(p)
+    return "parse error: {p.err}" if (p.failed)
+    var r = new CIr
+    c_ir_open(*r, msvc ? target_llp64_msvc() : target_lp64_linux(), "")
+    let listed = c_ir_unit(*r, p, u) ? join([for (idx in range(length(r.tu.types))); spelled(r.tu.types, idx)], " ; ") : "error: {r.err}"
+    delete_tu(r.tu)
+    unsafe {
+        delete r
+    }
+    return listed
+}
+
+// the column of the first null statement of `st` and under it, "none" for none
+def private first_null_col(st : CirStmt?) : string {
+    return "none" if (st == null)
+    return "{st.loc.col}" if (st.s == "null")
+    for (kid in st.body) {
+        let col = first_null_col(kid)
+        return col if (col != "none")
+    }
+    return first_null_col(st.body_s)
+}
+
+// the column of the first null statement of unit `text`
+def private null_col_of(text : string) : string {
+    var p : CParser
+    c_parser_open_text(p, text, "t.c", false)
+    let u = c_unit(p)
+    return "parse error: {p.err}" if (p.failed)
+    var r = new CIr
+    c_ir_open(*r, target_lp64_linux(), "")
+    var col = "none"
+    if (c_ir_unit(*r, p, u)) {
+        for (d in r.tu.decls) {
+            if (d.k == "func" && col == "none") {
+                col = first_null_col(d.body)
+            }
+        }
+    } else {
+        col = "error: {r.err}"
+    }
+    delete_tu(r.tu)
+    unsafe {
+        delete r
+    }
+    return col
+}
+
+[test(description = "a C library function clang knows: a declaration with no prototype compatible with the library's takes its prototype; an incompatible one keeps its own type, the library's interned first; a prototype with another integer result converts the library's result on a call; other parameters refused; a static declaration is no library function")]
+def test_library_redeclarations(t : T?) {
+    t |> equal(subset_of("extern double sqrt(); double f(void) \{ return sqrt(4); \}"),
+               "sqrt:fn(double)(:double) ; f:fn()() ; return call<double>(FunctionToPointerDecay<fn(double)*>(sqrt); IntegralToFloating<double>(4))")
+    t |> equal(subset_of("extern float sqrtf(); float f(void) \{ return sqrtf(4); \}"), "sqrtf:fn()() ; f:fn()() ; return call<float>(FunctionToPointerDecay<fn()*>(sqrtf); 4)")
+    t |> equal(table_of("int strlen(char *);"), "unsigned long ; char ; char* ; fn(char*) ; int ; fn(char*)")
+    t |> equal(table_of("int printf(); int f(void) \{ return printf(\"\"); \}"), "int ; char ; char* ; fn(char*,...) ; fn() ; fn()* ; char[1]")
+    t |> equal(subset_of("int strlen(char *); int f(char *s) \{ return strlen(s); \}"),
+               "strlen:fn(char*)(:char*) ; f:fn(char*)(s:char*) ; return IntegralCast<int>(call<unsigned long>(FunctionToPointerDecay<fn(char*)*>(strlen); LValueToRValue<char*>(s)))")
+    t |> equal(subset_of("int strlen(char *); int (*p)(char *) = strlen;"), "error: t.c:1:40: the C library function 'strlen' redeclared with another result, other than as a callee is not typed yet")
+    t |> equal(subset_of("int abs(long);"), "error: t.c:1:5: 'abs' declared with another type than the C library's is not typed yet (C99 6.2.7; Dumper A does not lower it)")
+    t |> equal(subset_of("static int strcmp(); int f(void) \{ return strcmp(); \}"), "t__strcmp:fn()() ; f:fn()() ; return call<int>(FunctionToPointerDecay<fn()*>(t__strcmp); )")
+}
+
+[test(description = "a record holding glibc's jmp_buf is laid out from the real record, its field written as the opaque record; sizeof, an alignment and a member of jmp_buf refused; a shape whose spelling Dumper A reads by its text refused")]
+def test_jmp_buf_shapes(t : T?) {
+    let unit = "struct __jmp_buf_tag \{ long a[8]; int m; unsigned long s[16]; \}; typedef struct __jmp_buf_tag jmp_buf[1]; "
+    t |> equal(records_of(unit + "struct H \{ jmp_buf b; int x; \} h;"), "1 jmp_buf 4/4 \{val:0:int\} ; 3 H 208/8 \{b:1:struct jmp_buf,x:0:int\}")
+    t |> equal(subset_of(unit + "unsigned long n = sizeof(jmp_buf);"), "error: t.c:1:125: sizeof of glibc's `jmp_buf` is not typed yet, which Dumper A holds as a 4-byte record")
+    t |> equal(subset_of(unit + "jmp_buf e; int f(void) \{ return e->m; \}"), "error: t.c:1:139: a member of glibc's `jmp_buf` is not typed yet, which Dumper A holds as an opaque record")
+    t |> equal(subset_of(unit + "unsigned long n = __alignof__(jmp_buf);"), "error: t.c:1:125: an alignment of glibc's `jmp_buf` is not typed yet, which Dumper A holds as a 4-byte record")
+    t |> equal(subset_of(unit + "jmp_buf *x[4];"), "error: t.c:1:116: a type holding glibc's `jmp_buf` in a shape whose spelling Dumper A reads by its text is not typed yet")
+    t |> equal(subset_of(unit + "int (*const g)(jmp_buf) = 0;"), "error: t.c:1:119: a type holding glibc's `jmp_buf` in a shape whose spelling Dumper A reads by its text is not typed yet")
+}
+
+[test(description = "clang ignores a mode in a type name; a mode on a pointer, an array or a function declarator is invalid C")]
+def test_mode_places(t : T?) {
+    t |> equal(subset_of("unsigned long n = sizeof(int __attribute__((mode(QI))));"), "n:unsigned long=sizeof<unsigned long>=4")
+    t |> equal(subset_of("int __attribute__((mode(DI))) *p;"), "error: t.c:1:20: a `mode` attribute on a pointer, an array or a function is invalid C, which clang rejects")
+    t |> equal(subset_of("unsigned __attribute__((mode(QI))) a[3];"), "error: t.c:1:25: a `mode` attribute on a pointer, an array or a function is invalid C, which clang rejects")
+    t |> equal(subset_of("struct S \{ int __attribute__((mode(QI))) *p; \};"), "error: t.c:1:31: a `mode` attribute on a pointer, an array or a function is invalid C, which clang rejects")
+    t |> equal(subset_of("__attribute__((mode(DI))) int f(void) \{ return 0; \}"), "error: t.c:1:16: a `mode` attribute on a pointer, an array or a function is invalid C, which clang rejects")
+    t |> equal(subset_of("void f(int __attribute__((mode(QI))) *p);"), "error: t.c:1:27: a `mode` attribute on a pointer, an array or a function is invalid C, which clang rejects")
+}
+
+[test(description = "the operands clang checks of the builtins it checks itself: __builtin_signbit one floating value, the overflow builtins two integers and a pointer to a non-const integer")]
+def test_builtin_operands(t : T?) {
+    t |> equal(subset_of("int f(int x) \{ return __builtin_signbit(x); \}"), "error: t.c:1:23: a call of '__builtin_signbit' with operands clang rejects is invalid C, which clang rejects")
+    t |> equal(subset_of("int f(int x) \{ return __builtin_add_overflow(x, x); \}"), "error: t.c:1:23: a call of '__builtin_add_overflow' with operands clang rejects is invalid C, which clang rejects")
+    t |> equal(subset_of("int f(int x) \{ return __builtin_add_overflow(x, x, 3); \}"), "error: t.c:1:23: a call of '__builtin_add_overflow' with operands clang rejects is invalid C, which clang rejects")
+    t |> equal(subset_of("const int c; int f(int x) \{ return __builtin_mul_overflow(x, x, &c); \}"), "error: t.c:1:36: a call of '__builtin_mul_overflow' with operands clang rejects is invalid C, which clang rejects")
+}
+
+[test(description = "GNU case ranges meet no other case value: a range over a single value, a single value in a range, two ranges overlapping, all invalid C")]
+def test_case_overlaps(t : T?) {
+    t |> equal(subset_of("void f(int x) \{ switch (x) \{ case 1 ... 5: case 3: ; \} \}"), "error: t.c:1:44: a duplicate case value is invalid C, which clang rejects")
+    t |> equal(subset_of("void f(int x) \{ switch (x) \{ case 3: case 1 ... 5: ; \} \}"), "error: t.c:1:38: a case range overlapping another case value is invalid C, which clang rejects")
+    t |> equal(subset_of("void f(int x) \{ switch (x) \{ case 1 ... 5: case 4 ... 8: ; \} \}"), "error: t.c:1:44: a case range overlapping another case value is invalid C, which clang rejects")
+    t |> equal(subset_of("void f(int x) \{ switch (x) \{ case 1 ... 5: case 6 ... 8: ; \} \}"), "f:fn(int)(x:int) ; case 1 ... 5 ; case 6 ... 8 ; null")
+}
+
+[test(description = "the va_list checks clang makes: va_start in a function taking ... with two operands, no va_arg of void, msvc's va_arg of the record only; a pointer to a va_list or an array of them refused")]
+def test_va_checks(t : T?) {
+    t |> equal(subset_of(VA + "void f(int n) \{ va_list ap; __builtin_va_start(ap, n); \}"), "error: t.c:1:64: a call of '__builtin_va_start' with operands clang rejects is invalid C, which clang rejects")
+    t |> equal(subset_of(VA + "void f(int n, ...) \{ va_list ap; __builtin_va_start(ap); \}"), "error: t.c:1:69: a call of '__builtin_va_start' with operands clang rejects is invalid C, which clang rejects")
+    t |> equal(subset_of(VA + "void f(int n, ...) \{ va_list ap; __builtin_va_arg(ap, void); \}"), "error: t.c:1:69: a `va_arg` of `void` is invalid C, which clang rejects")
+    t |> equal(subset_of(VA + "int f(va_list *pap) \{ return __builtin_va_arg(*pap, int) + __builtin_va_arg(pap, int); \}", true), "error: t.c:1:40: a pointer to a `va_list` or an array of them is not typed yet")
+    t |> equal(subset_of(VA + "va_list *pap;"), "error: t.c:1:45: a pointer to a `va_list` or an array of them is not typed yet")
+    t |> equal(subset_of(VA + "va_list a[2];", true), "error: t.c:1:44: a pointer to a `va_list` or an array of them is not typed yet")
+}
+
+[test(description = "an asm label refused; weak counts a definition at file scope only; aligned on an object refused, on a function read; an attributed null statement stands at its ;")]
+def test_declaration_attributes(t : T?) {
+    t |> equal(subset_of("extern int foo(void) __asm__(\"bar\");"), "error: t.c:1:22: an asm label is not typed yet, which renames the symbol")
+    t |> equal(subset_of("extern int w __attribute__((weak)); int f(void) \{ static int w = 1; return w; \}"), "error: t.c:1:12: `weak` on 'w', which the unit never defines, is not typed yet")
+    t |> equal(subset_of("void f(void) \{ int v __attribute__((aligned(16))) = 0; \}"), "error: t.c:1:37: an `aligned` attribute on an object is not typed yet, which Dumper A refuses")
+    t |> equal(null_col_of("void f(int x) \{ switch (x) \{ case 1: __attribute__((fallthrough)); case 2: ; \} \}"), "66")
 }

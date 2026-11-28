@@ -28,6 +28,16 @@ struct CId {
     thread_local : bool //!< a `_Thread_local` object, whose address is no constant either
 }
 
+//! The table entry Dumper A writes for a record it holds opaque: its name, its one field and the
+//! field's pool type, its size and alignment in bytes.
+struct COpaque {
+    name : string
+    field : string
+    field_t : int
+    size : int
+    align : int
+}
+
 //! The C-IR type table of one unit as Dumper A builds it (`ARCHITECTURE_TYPES.md`): every type a
 //! declaration reaches, once, in the order Dumper A's walk first uses it, each `spell` as clang
 //! spells it under the dialect. `pool` holds the types the builder has met, typedefs resolved, by
@@ -59,6 +69,9 @@ struct CTypes {
     cases : table<int64; bool>      //!< the case values of the innermost switch read so far, converted to its type
     switch_t : int = -1             //!< the promoted pool type of the innermost switch's controlling expression
     no_address_refs : table<uint64; bool>   //!< per reference node built (by its address), whether it names an automatic or thread-local object
+    case_ranges : array<int64[2]>   //!< the GNU case ranges of the innermost switch read so far, converted to its type
+    fn_variadic : bool              //!< the function being read takes `...`
+    library_results : table<int; int>   //!< a C library function the unit redeclares with another integer result, to the library's result type
     weak_names : table<int; int>    //!< a name a declaration marks `weak`, to the token of its first such declaration
     defined_names : table<int; bool>    //!< a name the unit defines at file scope: a function with a body, an object not `extern` or with an initializer
     tu_prefix : string              //!< the unit's file stem as an identifier, a file static's prefix
@@ -83,7 +96,7 @@ struct CTypes {
     compound_literal : function<(var b : CTypes; var p : CParser; n : int) : CirExpr?> //!< a compound literal's C-IR (`c_inits.das`); null for none
     expr_type : function<(var b : CTypes; var p : CParser; n : int) : int> //!< the pool type of an expression, which no conversion reaches (`typeof`); null for none
     constant_expr : function<(var b : CTypes; var p : CParser; n : int) : CirExpr?> //!< an `offsetof`, an alignment, a type trait or a `__builtin_constant_p` call's C-IR (`c_consts.das`); null for none
-    opaque : table<int; bool>               //!< the opaque records Dumper A writes for a `va_list` and glibc's `jmp_buf`, their field types interned first
+    opaque : table<int; COpaque>            //!< the records Dumper A writes as an opaque one (a `va_list`, glibc's `jmp_buf`): what the table holds for each
     va_record : int                         //!< the opaque `va_list` record, -1 until the unit names `__builtin_va_list`
     jmp_record : int                        //!< the opaque `jmp_buf` record glibc's `struct __jmp_buf_tag` is, -1 until it is built
     aligned_spelled : int                   //!< 1 when the unit spells an `aligned` attribute or `_Alignas`, 0 when not, -1 before the unit is scanned
@@ -323,42 +336,104 @@ def c_types_use(var b : CTypes; pt : int) : int {
 }
 
 // the pool type Dumper A reads pool type `pt`'s spelling as, where the spelling carries an opaque
-// record: a type holding glibc's `jmp_buf` record anywhere is that record, or a pointer to it when
-// its spelling ends in `*` or holds `(*)` (a pointer, or a type with a pointer to a function or an
-// array among its parts); linux's `va_list`, the array of
-// one record, is that record. -1 for any other type, the record itself included
+// record (`jmp_form`, `va_form`); -1 for any other type, the record itself included, and -1 with
+// the error set for a shape whose spelling the builder does not read as Dumper A does
 [arch(at="ARCHITECTURE_SUBSET.md#c-subset-spellings")]
 def private opaque_spelling(var b : CTypes; pt : int) : int {
     let u = b.unqualified[pt]
     if (b.jmp_record >= 0 && u != b.jmp_record && holds_tag(b, u, b.jmp_record)) {
-        let spelled = b.pool[u].k == "ptr" || spells_paren_star(b, u) ? c_pointer(b, b.jmp_record) : b.jmp_record
+        // a pointer to a function spells its own qualifiers inside its group (`(*const)`)
+        let grouped = b.quals[pt] != 0 && b.pool[u].k == "ptr" && b.pool[b.unqualified[b.pool[u].to]].k == "func"
+        let form = grouped ? JMP_UNREAD : jmp_form(b, u)
+        if (form == JMP_UNREAD) {
+            opaque_refused(b, "a type holding glibc's `jmp_buf` in a shape whose spelling Dumper A reads by its text")
+            return -1
+        }
+        let spelled = form == JMP_POINTER ? c_pointer(b, b.jmp_record) : b.jmp_record
         return spelled == u ? -1 : spelled
     }
     let va = b.va_record
-    if (va >= 0 && b.pool[u].k == "array" && b.unqualified[b.pool[u].elem] == va && b.pool[u].count == 1) {
-        return va
+    if (va >= 0 && u != va) {
+        let k = b.pool[u].k
+        let to = k == "ptr" ? b.unqualified[b.pool[u].to] : k == "array" ? b.unqualified[b.pool[u].elem] : -1
+        let linux = b.tu.target.long_w == 64
+        // linux's `va_list` is the array of one record, msvc's the record
+        let is_va_list = to >= 0 && (linux ? b.pool[to].k == "array" && b.unqualified[b.pool[to].elem] == va && b.pool[to].count == 1 : to == va)
+        if (linux && k == "array" && to == va && b.pool[u].count == 1) {
+            return va
+        } elif (is_va_list || (k == "array" && to == va)) {
+            opaque_refused(b, "a pointer to a `va_list` or an array of them")
+        }
     }
     return -1
 }
 
-// whether clang's spelling of pool type `t` holds `(*)`: a pointer to a function or an array
-// anywhere among its parts
-def private spells_paren_star(b : CTypes; t : int) : bool {
-    let u = b.unqualified[t]
+// the error at the declaration being read, a shape of an opaque record the builder does not read
+def private opaque_refused(var b : CTypes; what : string) {
+    if (empty(b.err)) {
+        b.err = "{b.anchor_at.file}:{b.anchor_at.line}:{b.anchor_at.col}: {what} is not typed yet"
+    }
+}
+
+// the shapes of a type holding glibc's `jmp_buf` record whose spelling (`struct __jmp_buf_tag`
+// and the declarators around it) Dumper A reads as the record or a pointer to it: by its text, a
+// pointer when the spelling ends in `*` or holds a literal `(*)`
+let private JMP_RECORD = 0
+let private JMP_POINTER = 1
+let private JMP_UNREAD = 2
+
+// the shape of type `u` holding the `jmp_buf` record: `jmp_buf` itself (an array of one record) is
+// the record; a pointer to the record or to `jmp_buf` a pointer; a function whose parts are plain
+// (no record, the record, `jmp_buf`, a pointer to either, or an unqualified pointer to such a
+// function, which spells `(*)`) the record, or a pointer when a part spells `(*)`; an unqualified
+// pointer to such a function a pointer. Any other shape is not read
+def private jmp_form(b : CTypes; u : int) : int {
     let k = b.pool[u].k
-    if (k == "ptr") {
-        let to = b.pool[b.unqualified[b.pool[u].to]].k
-        return to == "func" || to == "array" || spells_paren_star(b, b.pool[u].to)
-    } elif (k == "array") {
-        return spells_paren_star(b, b.pool[u].elem)
-    } elif (k != "func") {
-        return false
+    let rec = b.jmp_record
+    if (k == "array") {
+        return b.unqualified[b.pool[u].elem] == rec && b.pool[u].count == 1 ? JMP_RECORD : JMP_UNREAD
+    } elif (k == "ptr") {
+        let to = b.unqualified[b.pool[u].to]
+        if (to == rec || (b.pool[to].k == "array" && jmp_form(b, to) == JMP_RECORD)) {
+            return JMP_POINTER
+        }
+        return b.pool[to].k == "func" && jmp_function_star(b, to) >= 0 ? JMP_POINTER : JMP_UNREAD
+    } elif (k == "func") {
+        let star = jmp_function_star(b, u)
+        return star < 0 ? JMP_UNREAD : star > 0 ? JMP_POINTER : JMP_RECORD
     }
-    return true if (spells_paren_star(b, b.pool[u].ret))
+    return JMP_UNREAD
+}
+
+// function `u`'s parts against `jmp_form`'s plain parts: 1 when one spells `(*)`, 0 when none
+// does, -1 for a part of another shape
+def private jmp_function_star(b : CTypes; u : int) : int {
+    var star = jmp_part(b, b.pool[u].ret)
     for (q in b.pool[u].params) {
-        return true if (spells_paren_star(b, q))
+        return -1 if (star < 0)
+        star |= jmp_part(b, q)
     }
-    return false
+    return star
+}
+
+// a function's part `t`: 0 a plain one (no record, the record, `jmp_buf`, a pointer to either, a
+// pointer to a type holding no record), 1 an unqualified pointer to a function or an array, which
+// spells `(*)`, -1 another shape holding the record
+def private jmp_part(b : CTypes; t : int) : int {
+    let u = b.unqualified[t]
+    let rec = b.jmp_record
+    let k = b.pool[u].k
+    let to = k == "ptr" ? b.unqualified[b.pool[u].to] : -1
+    // a pointer's own qualifier spells inside the group (`(*const)`), no literal `(*)`
+    let paren_star = to >= 0 && (b.pool[to].k == "func" || b.pool[to].k == "array") && b.quals[t] == 0
+    if (!holds_tag(b, u, rec)) {
+        return paren_star ? 1 : 0
+    } elif (u == rec || (k == "array" && jmp_form(b, u) == JMP_RECORD) || (k == "ptr" && (to == rec || (b.pool[to].k == "array" && jmp_form(b, to) == JMP_RECORD)))) {
+        return 0
+    } elif (k == "ptr" && b.pool[to].k == "func" && b.quals[t] == 0 && jmp_function_star(b, to) >= 0) {
+        return 1
+    }
+    return -1
 }
 
 // whether pool type `t` holds record `tag` through its pointers, arrays and functions' parts
@@ -385,16 +460,12 @@ def private holds_tag(b : CTypes; t, tag : int) : bool {
 //! section 2): one field `field` of pool type `field_t`, of size `size` and alignment `align`.
 [arch(at="ARCHITECTURE_SUBSET.md#c-subset-opaque")]
 def c_make_opaque(var b : CTypes; pt : int; name : string; size, align : int; field : string; field_t : int) {
-    b.pool[pt].name = name
-    b.pool[pt].fields |> clear()
-    b.pool[pt].fields |> emplace(CirField(name = field, t = field_t))
-    b.pool[pt].size = size
-    b.pool[pt].align = align
-    var layout = CRecordLayout(size = int64(size), align = align, required_align = align)
-    layout.offsets |> push(0l)
-    b.layouts[pt] <- layout
-    b.opaque[pt] = true
+    b.opaque[pt] = COpaque(name = name, field = field, field_t = field_t, size = size, align = align)
 }
+
+//! Whether pool type `t` holds glibc's `jmp_buf` record through its pointers, arrays and
+//! functions' parts.
+def c_holds_jmp(b : CTypes; t : int) : bool => b.jmp_record >= 0 && holds_tag(b, t, b.jmp_record)
 
 //! The pool type clang's `__builtin_va_list` names (`va_builtin`).
 def c_va_builtin(var b : CTypes) : int => va_builtin(b)
@@ -411,8 +482,34 @@ def private va_builtin(var b : CTypes) : int {
         b.va_record = pooled(b, t)
         let words = array_of(b, c_builtin(b, "unsigned long long"), msvc ? 1 : 3)
         c_make_opaque(b, b.va_record, "va_list", msvc ? 8 : 24, 8, "words", words)
+        // clang's `va_list` is laid out as the opaque record is
+        b.pool[b.va_record].fields |> emplace(CirField(name = "words", t = words))
+        var layout = CRecordLayout(size = msvc ? 8l : 24l, align = 8, required_align = 8)
+        layout.offsets |> push(0l)
+        b.layouts[b.va_record] <- layout
     }
     return msvc ? b.va_record : array_of(b, b.va_record, 1)
+}
+
+// the table index of opaque record `pt` (`COpaque`): Dumper A builds it from its field's type,
+// which enters the table first, with its size and alignment; it is anchored nowhere
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-opaque")]
+def private opaque_use(var b : CTypes; pt : int) : int {
+    let view = b.opaque?[pt] ?? COpaque()
+    let field_t = c_types_use(b, view.field_t)
+    var slot := b.pool[pt]
+    slot.fields |> clear()
+    slot.name = view.name
+    let idx = intern(b, c_type_key(slot), slot)
+    b.used[pt] = idx
+    b.tu.types[idx].fields |> emplace(CirField(name = view.field, t = field_t))
+    var layout = CRecordLayout(size = int64(view.size), align = view.align, required_align = view.align)
+    layout.offsets |> push(0l)
+    var err : string
+    if (!c_layout_into_cir(b.tu, b.memo, idx, layout, err) && empty(b.err)) {
+        b.err = err
+    }
+    return idx
 }
 
 // the table index of unqualified pool record or enum `pt`: its own slot first, so a pointer to it
@@ -423,8 +520,7 @@ def private va_builtin(var b : CTypes) : int {
 def private tag_use(var b : CTypes; pt : int) : int {
     return b.used[pt] if (b.used[pt] >= 0)
     if (key_exists(b.opaque, pt)) {
-        // Dumper A builds an opaque record from its field's type, which it interns first
-        c_types_use(b, b.pool[pt].fields[0].t)
+        return opaque_use(b, pt)
     }
     var slot := b.pool[pt]
     slot.fields |> clear()
@@ -512,32 +608,300 @@ def c_type_align(b : CTypes; t : int) : int {
     return align
 }
 
-// the C library functions clang declares itself, with the prototypes it gives them (the pinned
-// clang's), in `c_builtin_spelled`'s spellings
+// the C library functions clang declares itself, with the prototypes the pinned clang gives them
+// (its implicit declarations, read off `-ast-dump=json`, the same under both dialects), in
+// `c_builtin_spelled`'s spellings, and whether each is variadic
 let private LIBRARY_BUILTINS <- {
-    "exit" => ("void", ["int"]),
-    "abort" => ("void", array<string>()),
-    "strlen" => ("size_t", ["const char*"]),
-    "strcmp" => ("int", ["const char*", "const char*"]),
-    "memcmp" => ("int", ["const void*", "const void*", "size_t"]),
-    "memcpy" => ("void*", ["void*", "const void*", "size_t"]),
-    "memset" => ("void*", ["void*", "int", "size_t"]),
-    "malloc" => ("void*", ["size_t"]),
-    "free" => ("void", ["void*"]),
-    "abs" => ("int", ["int"])
+    "_Exit" => ("void", ["int"], false),
+    "abort" => ("void", array<string>(), false),
+    "abs" => ("int", ["int"], false),
+    "acos" => ("double", ["double"], false),
+    "acosf" => ("float", ["float"], false),
+    "acosl" => ("long double", ["long double"], false),
+    "alloca" => ("void*", ["size_t"], false),
+    "asin" => ("double", ["double"], false),
+    "asinf" => ("float", ["float"], false),
+    "asinl" => ("long double", ["long double"], false),
+    "atan" => ("double", ["double"], false),
+    "atan2" => ("double", ["double", "double"], false),
+    "atan2f" => ("float", ["float", "float"], false),
+    "atan2l" => ("long double", ["long double", "long double"], false),
+    "atanf" => ("float", ["float"], false),
+    "atanl" => ("long double", ["long double"], false),
+    "bcmp" => ("int", ["const void*", "const void*", "size_t"], false),
+    "bcopy" => ("void", ["const void*", "void*", "size_t"], false),
+    "bzero" => ("void", ["void*", "size_t"], false),
+    "calloc" => ("void*", ["size_t", "size_t"], false),
+    "cbrt" => ("double", ["double"], false),
+    "cbrtf" => ("float", ["float"], false),
+    "cbrtl" => ("long double", ["long double"], false),
+    "ceil" => ("double", ["double"], false),
+    "ceilf" => ("float", ["float"], false),
+    "ceill" => ("long double", ["long double"], false),
+    "copysign" => ("double", ["double", "double"], false),
+    "copysignf" => ("float", ["float", "float"], false),
+    "copysignl" => ("long double", ["long double", "long double"], false),
+    "cos" => ("double", ["double"], false),
+    "cosf" => ("float", ["float"], false),
+    "cosh" => ("double", ["double"], false),
+    "coshf" => ("float", ["float"], false),
+    "coshl" => ("long double", ["long double"], false),
+    "cosl" => ("long double", ["long double"], false),
+    "erf" => ("double", ["double"], false),
+    "erfc" => ("double", ["double"], false),
+    "erfcf" => ("float", ["float"], false),
+    "erfcl" => ("long double", ["long double"], false),
+    "erff" => ("float", ["float"], false),
+    "erfl" => ("long double", ["long double"], false),
+    "exit" => ("void", ["int"], false),
+    "exp" => ("double", ["double"], false),
+    "exp2" => ("double", ["double"], false),
+    "exp2f" => ("float", ["float"], false),
+    "exp2l" => ("long double", ["long double"], false),
+    "expf" => ("float", ["float"], false),
+    "expl" => ("long double", ["long double"], false),
+    "expm1" => ("double", ["double"], false),
+    "expm1f" => ("float", ["float"], false),
+    "expm1l" => ("long double", ["long double"], false),
+    "fabs" => ("double", ["double"], false),
+    "fabsf" => ("float", ["float"], false),
+    "fabsl" => ("long double", ["long double"], false),
+    "fdim" => ("double", ["double", "double"], false),
+    "fdimf" => ("float", ["float", "float"], false),
+    "fdiml" => ("long double", ["long double", "long double"], false),
+    "floor" => ("double", ["double"], false),
+    "floorf" => ("float", ["float"], false),
+    "floorl" => ("long double", ["long double"], false),
+    "fma" => ("double", ["double", "double", "double"], false),
+    "fmaf" => ("float", ["float", "float", "float"], false),
+    "fmal" => ("long double", ["long double", "long double", "long double"], false),
+    "fmax" => ("double", ["double", "double"], false),
+    "fmaxf" => ("float", ["float", "float"], false),
+    "fmaxl" => ("long double", ["long double", "long double"], false),
+    "fmin" => ("double", ["double", "double"], false),
+    "fminf" => ("float", ["float", "float"], false),
+    "fminl" => ("long double", ["long double", "long double"], false),
+    "fmod" => ("double", ["double", "double"], false),
+    "fmodf" => ("float", ["float", "float"], false),
+    "fmodl" => ("long double", ["long double", "long double"], false),
+    "free" => ("void", ["void*"], false),
+    "frexp" => ("double", ["double", "int*"], false),
+    "frexpf" => ("float", ["float", "int*"], false),
+    "frexpl" => ("long double", ["long double", "int*"], false),
+    "hypot" => ("double", ["double", "double"], false),
+    "hypotf" => ("float", ["float", "float"], false),
+    "hypotl" => ("long double", ["long double", "long double"], false),
+    "ilogb" => ("int", ["double"], false),
+    "ilogbf" => ("int", ["float"], false),
+    "ilogbl" => ("int", ["long double"], false),
+    "index" => ("char*", ["const char*", "int"], false),
+    "isalnum" => ("int", ["int"], false),
+    "isalpha" => ("int", ["int"], false),
+    "isblank" => ("int", ["int"], false),
+    "iscntrl" => ("int", ["int"], false),
+    "isdigit" => ("int", ["int"], false),
+    "isgraph" => ("int", ["int"], false),
+    "islower" => ("int", ["int"], false),
+    "isprint" => ("int", ["int"], false),
+    "ispunct" => ("int", ["int"], false),
+    "isspace" => ("int", ["int"], false),
+    "isupper" => ("int", ["int"], false),
+    "isxdigit" => ("int", ["int"], false),
+    "labs" => ("long", ["long"], false),
+    "ldexp" => ("double", ["double", "int"], false),
+    "ldexpf" => ("float", ["float", "int"], false),
+    "ldexpl" => ("long double", ["long double", "int"], false),
+    "lgamma" => ("double", ["double"], false),
+    "lgammaf" => ("float", ["float"], false),
+    "lgammal" => ("long double", ["long double"], false),
+    "llabs" => ("long long", ["long long"], false),
+    "llrint" => ("long long", ["double"], false),
+    "llrintf" => ("long long", ["float"], false),
+    "llrintl" => ("long long", ["long double"], false),
+    "llround" => ("long long", ["double"], false),
+    "llroundf" => ("long long", ["float"], false),
+    "llroundl" => ("long long", ["long double"], false),
+    "log" => ("double", ["double"], false),
+    "log10" => ("double", ["double"], false),
+    "log10f" => ("float", ["float"], false),
+    "log10l" => ("long double", ["long double"], false),
+    "log1p" => ("double", ["double"], false),
+    "log1pf" => ("float", ["float"], false),
+    "log1pl" => ("long double", ["long double"], false),
+    "log2" => ("double", ["double"], false),
+    "log2f" => ("float", ["float"], false),
+    "log2l" => ("long double", ["long double"], false),
+    "logb" => ("double", ["double"], false),
+    "logbf" => ("float", ["float"], false),
+    "logbl" => ("long double", ["long double"], false),
+    "logf" => ("float", ["float"], false),
+    "logl" => ("long double", ["long double"], false),
+    "lrint" => ("long", ["double"], false),
+    "lrintf" => ("long", ["float"], false),
+    "lrintl" => ("long", ["long double"], false),
+    "lround" => ("long", ["double"], false),
+    "lroundf" => ("long", ["float"], false),
+    "lroundl" => ("long", ["long double"], false),
+    "malloc" => ("void*", ["size_t"], false),
+    "memchr" => ("void*", ["const void*", "int", "size_t"], false),
+    "memcmp" => ("int", ["const void*", "const void*", "size_t"], false),
+    "memcpy" => ("void*", ["void*", "const void*", "size_t"], false),
+    "memmove" => ("void*", ["void*", "const void*", "size_t"], false),
+    "memset" => ("void*", ["void*", "int", "size_t"], false),
+    "modf" => ("double", ["double", "double*"], false),
+    "modff" => ("float", ["float", "float*"], false),
+    "modfl" => ("long double", ["long double", "long double*"], false),
+    "nan" => ("double", ["const char*"], false),
+    "nanf" => ("float", ["const char*"], false),
+    "nanl" => ("long double", ["const char*"], false),
+    "nearbyint" => ("double", ["double"], false),
+    "nearbyintf" => ("float", ["float"], false),
+    "nearbyintl" => ("long double", ["long double"], false),
+    "nextafter" => ("double", ["double", "double"], false),
+    "nextafterf" => ("float", ["float", "float"], false),
+    "nextafterl" => ("long double", ["long double", "long double"], false),
+    "nexttoward" => ("double", ["double", "long double"], false),
+    "nexttowardf" => ("float", ["float", "long double"], false),
+    "nexttowardl" => ("long double", ["long double", "long double"], false),
+    "pow" => ("double", ["double", "double"], false),
+    "powf" => ("float", ["float", "float"], false),
+    "powl" => ("long double", ["long double", "long double"], false),
+    "printf" => ("int", ["const char*"], true),
+    "realloc" => ("void*", ["void*", "size_t"], false),
+    "remainder" => ("double", ["double", "double"], false),
+    "remainderf" => ("float", ["float", "float"], false),
+    "remainderl" => ("long double", ["long double", "long double"], false),
+    "remquo" => ("double", ["double", "double", "int*"], false),
+    "remquof" => ("float", ["float", "float", "int*"], false),
+    "remquol" => ("long double", ["long double", "long double", "int*"], false),
+    "rindex" => ("char*", ["const char*", "int"], false),
+    "rint" => ("double", ["double"], false),
+    "rintf" => ("float", ["float"], false),
+    "rintl" => ("long double", ["long double"], false),
+    "round" => ("double", ["double"], false),
+    "roundf" => ("float", ["float"], false),
+    "roundl" => ("long double", ["long double"], false),
+    "scalbln" => ("double", ["double", "long"], false),
+    "scalblnf" => ("float", ["float", "long"], false),
+    "scalblnl" => ("long double", ["long double", "long"], false),
+    "scalbn" => ("double", ["double", "int"], false),
+    "scalbnf" => ("float", ["float", "int"], false),
+    "scalbnl" => ("long double", ["long double", "int"], false),
+    "scanf" => ("int", ["const char* restrict"], true),
+    "sin" => ("double", ["double"], false),
+    "sinf" => ("float", ["float"], false),
+    "sinh" => ("double", ["double"], false),
+    "sinhf" => ("float", ["float"], false),
+    "sinhl" => ("long double", ["long double"], false),
+    "sinl" => ("long double", ["long double"], false),
+    "snprintf" => ("int", ["char* restrict", "size_t", "const char* restrict"], true),
+    "sprintf" => ("int", ["char* restrict", "const char* restrict"], true),
+    "sqrt" => ("double", ["double"], false),
+    "sqrtf" => ("float", ["float"], false),
+    "sqrtl" => ("long double", ["long double"], false),
+    "sscanf" => ("int", ["const char* restrict", "const char* restrict"], true),
+    "stpcpy" => ("char*", ["char*", "const char*"], false),
+    "stpncpy" => ("char*", ["char*", "const char*", "size_t"], false),
+    "strcasecmp" => ("int", ["const char*", "const char*"], false),
+    "strcat" => ("char*", ["char*", "const char*"], false),
+    "strchr" => ("char*", ["const char*", "int"], false),
+    "strcmp" => ("int", ["const char*", "const char*"], false),
+    "strcpy" => ("char*", ["char*", "const char*"], false),
+    "strcspn" => ("size_t", ["const char*", "const char*"], false),
+    "strdup" => ("char*", ["const char*"], false),
+    "strerror" => ("char*", ["int"], false),
+    "strlen" => ("size_t", ["const char*"], false),
+    "strncasecmp" => ("int", ["const char*", "const char*", "size_t"], false),
+    "strncat" => ("char*", ["char*", "const char*", "size_t"], false),
+    "strncmp" => ("int", ["const char*", "const char*", "size_t"], false),
+    "strncpy" => ("char*", ["char*", "const char*", "size_t"], false),
+    "strndup" => ("char*", ["const char*", "size_t"], false),
+    "strpbrk" => ("char*", ["const char*", "const char*"], false),
+    "strrchr" => ("char*", ["const char*", "int"], false),
+    "strspn" => ("size_t", ["const char*", "const char*"], false),
+    "strstr" => ("char*", ["const char*", "const char*"], false),
+    "strtod" => ("double", ["const char*", "char**"], false),
+    "strtof" => ("float", ["const char*", "char**"], false),
+    "strtok" => ("char*", ["char*", "const char*"], false),
+    "strtol" => ("long", ["const char*", "char**", "int"], false),
+    "strtold" => ("long double", ["const char*", "char**"], false),
+    "strtoll" => ("long long", ["const char*", "char**", "int"], false),
+    "strtoul" => ("unsigned long", ["const char*", "char**", "int"], false),
+    "strtoull" => ("unsigned long long", ["const char*", "char**", "int"], false),
+    "strxfrm" => ("size_t", ["char*", "const char*", "size_t"], false),
+    "tan" => ("double", ["double"], false),
+    "tanf" => ("float", ["float"], false),
+    "tanh" => ("double", ["double"], false),
+    "tanhf" => ("float", ["float"], false),
+    "tanhl" => ("long double", ["long double"], false),
+    "tanl" => ("long double", ["long double"], false),
+    "tgamma" => ("double", ["double"], false),
+    "tgammaf" => ("float", ["float"], false),
+    "tgammal" => ("long double", ["long double"], false),
+    "tolower" => ("int", ["int"], false),
+    "toupper" => ("int", ["int"], false),
+    "trunc" => ("double", ["double"], false),
+    "truncf" => ("float", ["float"], false),
+    "truncl" => ("long double", ["long double"], false)
 }
 
-//! A block or file-scope declaration with no prototype, not `static`, of C library function `sym`
-//! clang declares itself, which no declaration before it names: the library's prototype becomes
-//! the earlier declaration its composite takes (`extern void exit();` is `void (int)`).
+//! The pool function type clang's implicit declaration gives C library function `sym` when a
+//! declaration of it, not `static`, is the first the unit makes (no own header declares it
+//! either); -1 otherwise.
+def c_library_function(var b : CTypes; var p : CParser; sym : int) : int {
+    return -1 if (key_exists(b.prior, sym) || key_exists(b.library_functions, sym))
+    return library_builtin(b, c_symbol_text(p.unit, sym))
+}
+
+//! A declaration of C library function `sym` of pool type `own`, `proto` when it has a prototype,
+//! against the library's type `lib` (`c_library_function`), as clang merges it: one with no prototype
+//! compatible with the library's (no `...`, every parameter its own promoted type) takes the
+//! library's prototype as its composite (`extern void exit();` is `void (int)`); any other type
+//! than the library's has the library's type interned first, as Dumper A reads it before the
+//! declaration, and keeps its own; a prototype with another integer result than the library's
+//! records the library's for its calls. False with the error set for a prototype that differs
+//! otherwise, which Dumper A does not lower.
 [arch(at="ARCHITECTURE_SUBSET.md#c-subset-library")]
-def c_library_prior(var b : CTypes; var p : CParser; sym : int) {
-    return if (key_exists(b.prior, sym) || key_exists(b.library_functions, sym))
-    let lib = library_builtin(b, c_symbol_text(p.unit, sym))
-    if (lib >= 0) {
-        b.prior[sym] = lib
-        b.prototyped[sym] = true
+def c_library_redeclared(var b : CTypes; var p : CParser; sym, own, lib : int; proto : bool; tok : int) : bool {
+    assume lt = b.pool[lib]
+    if (!proto) {
+        var compatible = !lt.variadic
+        for (q in lt.params) {
+            let u = b.unqualified[q]
+            compatible = compatible && c_promoted(b, u) == u
+        }
+        if (compatible) {
+            b.prior[sym] = lib
+            b.prototyped[sym] = true
+            return true
+        }
+        c_types_use(b, lib)
+        return true
     }
+    assume ot = b.pool[b.unqualified[own]]
+    return true if (b.unqualified[own] == lib)
+    var same_params = ot.variadic == lt.variadic && length(ot.params) == length(lt.params)
+    for (q, l in ot.params, lt.params) {
+        same_params = same_params && (b.unqualified[q] == b.unqualified[l] || (data_pointer(b, q) && data_pointer(b, l)))
+    }
+    let ret_o = b.unqualified[ot.ret]
+    let ret_l = b.unqualified[lt.ret]
+    let integers = b.pool[ret_o].k == "int" && b.pool[ret_l].k == "int" && b.pool[ret_o].spell != "_Bool" && b.pool[ret_l].spell != "_Bool"
+    if (!same_params || (ret_o != ret_l && !integers)) {
+        refuse(b, p, tok, "'{c_symbol_text(p.unit, sym)}' declared with another type than the C library's", " (C99 6.2.7; Dumper A does not lower it)")
+        return false
+    }
+    c_types_use(b, lib)
+    if (ret_o != ret_l) {
+        b.library_results[sym] = ret_l
+    }
+    return true
+}
+
+// whether pool type `t` is a pointer to an object type
+def private data_pointer(b : CTypes; t : int) : bool {
+    let u = b.unqualified[t]
+    return b.pool[u].k == "ptr" && b.pool[b.unqualified[b.pool[u].to]].k != "func"
 }
 
 // the pool function type clang gives C library function `name`, -1 for a name it does not know
@@ -545,7 +909,7 @@ def private library_builtin(var b : CTypes; name : string) : int {
     var t = -1
     get(LIBRARY_BUILTINS, name) $(proto) {
         var params <- [for (q in proto._1); c_builtin_spelled(b, q)]
-        t = function_of(b, c_builtin_spelled(b, proto._0), params, false)
+        t = function_of(b, c_builtin_spelled(b, proto._0), params, proto._2)
     }
     return t
 }
@@ -765,6 +1129,27 @@ def private moded(var b : CTypes; var p : CParser; at, last, t : int) : int {
     return c_qualified(b, moded_t, quals)
 }
 
+//! False with the error set when specifier list `specs` names a `mode` and declarator `d` is
+//! more than a name (a pointer, an array, a function), which clang rejects.
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-mode")]
+def c_mode_on_name(var b : CTypes; var p : CParser; specs, d : int) : bool {
+    return true if (is_end(p, d))
+    var n = specs
+    while (n >= 0) {
+        let node = p.ast.nodes[n]
+        if (node.kind == CNode.ATTRIBUTE) {
+            for (named in c_attribute_names(p, n)) {
+                if (named.name == "mode") {
+                    c_reject(b, p, named.tok, "a `mode` attribute on a pointer, an array or a function")
+                    return false
+                }
+            }
+        }
+        n = node.next
+    }
+    return true
+}
+
 // the pool type specifier `at` names, a typedef name's, a `typeof` type name's, a struct's, union's
 // or enum's; -1 with the error set for one the builder does not type
 def private named_type(var b : CTypes; var p : CParser; at : int) : int {
@@ -831,7 +1216,9 @@ def c_specifier_type(var b : CTypes; var p : CParser; specs : int) : int {
         at = n.next
     }
     return -1 if (!c_plain_attributes(b, p, specs, true))
-    let base = c_mode_type(b, p, specs, named >= 0 ? named : builtin_type(b, set))
+    // clang ignores a `mode` in a type name
+    let plain = named >= 0 ? named : builtin_type(b, set)
+    let base = b.in_type_name > 0 ? plain : c_mode_type(b, p, specs, plain)
     return base < 0 ? -1 : c_qualified(b, base, qualifiers_of(p, specs))
 }
 
@@ -1042,6 +1429,7 @@ def private adjusted_base(var b : CTypes; base : int) : int {
 
 //! The adjusted pool type that specifiers `specs` and declarator `d` give a parameter.
 def c_parameter_type(var b : CTypes; var p : CParser; specs, d : int) : int {
+    return -1 if (!c_mode_on_name(b, p, specs, d))
     let base = c_specifier_type(b, p, specs)
     return c_declarator_type(b, p, is_end(p, d) ? adjusted_base(b, base) : base, d, true)
 }

@@ -15,7 +15,9 @@ a pointee keeps its `const`; a pointer's own `restrict` is dropped, as no slot r
 parameter's type and a variadic one's extra arguments take the default argument promotions. The
 builtins clang checks itself (`__builtin_signbit`, the `add`, `sub` and `mul` overflow builtins)
 have the prototype `()`: their arguments are made values and take no other conversion, as clang
-leaves them. `__builtin_choose_expr(c, a, b)` is the operand the folded `c` chooses; the other one
+leaves them, and clang's own checks stand (`builtin_operands`): `__builtin_signbit` takes one
+floating value, an overflow builtin two integers and a pointer to a non-const integer, else the
+call is invalid C. `__builtin_choose_expr(c, a, b)` is the operand the folded `c` chooses; the other one
 is typed and dropped. A builtin the table lacks stays an unknown identifier.
 
 ## 91. `va_list` and `va_arg` {#c-subset-va}
@@ -31,17 +33,24 @@ type enters the table before the record, as Dumper A builds the record from it.
 decayed pointer and msvc's record as written (clang's builtins take it by reference there);
 `va_start`'s last argument stands as written, no conversion on it. `va_arg(list, T)` is the
 spec's `va_arg`: typed `T`, `arg_t` `T`, `list` decayed or read under linux, as written under
-msvc. A `va_arg` of another type is refused, so is a builtin's list that is no `va_list` object.
+msvc. A `va_arg` of another type is refused, so is a builtin's list that is no `va_list` object;
+`va_start` outside a function taking `...` or with other than two operands, and a `va_arg` of
+`void`, are invalid C. A pointer to a `va_list` and an array of them (linux's array of the array of
+one record, msvc's of the record) are refused, as Dumper A refuses their spellings.
 
 ## 92. glibc's `jmp_buf` {#c-subset-opaque}
 
-The own `<setjmp.h>`'s `struct __jmp_buf_tag` is the opaque record `jmp_buf` of one `int`, 4
-bytes, whatever members it spells (`c_make_opaque`); `jmp_buf`, an array of one, decays as an
-array does and its size is the record's. Dumper A reads a type by its spelling, so every table
-entry of a type that holds the record anywhere is the record itself, or a pointer to it when the
-spelling ends in `*` or holds `(*)` (`opaque_spelling`): a function taking a `jmp_buf` is the
-record, a pointer to such a function a pointer to it. Its definition in the unit adds no anchor,
-and the record enters the table where a type names it, its field type first.
+The own `<setjmp.h>`'s `struct __jmp_buf_tag` is laid out from its members as clang lays it out,
+so a record holding a `jmp_buf` has clang's size and offsets, and the table writes it as the opaque
+record `jmp_buf` of one `int`, 4 bytes (`c_make_opaque`, `opaque_use`); `jmp_buf`, an array of
+one, decays as an array does. `sizeof`, an alignment and a member of the record are refused:
+Dumper A's 4 bytes are not clang's. Dumper A reads a type by its spelling, so a table entry of a
+type holding the record is the record, or a pointer to it when the spelling ends in `*` or holds a
+literal `(*)` (`jmp_form`): `jmp_buf` itself the record, a pointer to the record or to `jmp_buf` a
+pointer, a function whose parts are plain the record, or a pointer when a part is an unqualified
+pointer to a function, and an unqualified pointer to such a function a pointer. Any other shape
+(`jmp_buf *x[4]`, `jmp_buf **`, `int (*const)(jmp_buf)`) is refused. Its definition in the unit
+adds no anchor, and the record enters the table where a type names it, its field type first.
 
 ## 93. Opaque spellings in the table {#c-subset-spellings}
 
@@ -63,24 +72,32 @@ clang gives a declaration the type its `mode` names, so `c_mode_type` does: an i
 becomes the integer of the mode's width and its own sign - `QI` and `byte` a `signed char` or
 `unsigned char`, `HI` a `short`, `SI` an `int`, `DI` and `word` the dialect's 64-bit `long` or
 `long long` - read in the specifiers, a member's specifiers, or after a declarator that is a name
-alone. Another mode (`TI`, a floating mode), another type (a pointer, a floating type, plain
-`char`, `_Bool`), a mode after a derived declarator and one in an enum's own attribute list are
-refused.
+alone. clang ignores a `mode` in a type name, so does the builder. A `mode` in the specifiers of a
+pointer, an array or a function declarator is invalid C (`c_mode_on_name`). Another mode (`TI`, a
+floating mode), another type (a pointer, a floating type, plain `char`, `_Bool`), a mode after a
+derived declarator and one in an enum's own attribute list are refused.
 
 ## 96. GNU case ranges {#c-subset-case-range}
 
 `case lo ... hi:` folds both ends as a single label does (`ARCHITECTURE_CONSTS.md` section 77) and
 holds them in the switch's promoted controlling type, as clang converts them; it is a `case` with
 `hi`, a character range marked when both ends are characters. An empty range, `lo` above `hi`
-there, labels nothing and adds no marker; its statement stays.
+there, labels nothing and adds no marker; its statement stays. A range that meets another case
+value of its switch, a single one or another range, compared in the controlling type, is invalid
+C (`in_case_range`, `case_less`).
 
 ## 97. Library functions and the attribute lists {#c-subset-library}
 
-A declaration with no prototype, neither `static` nor a definition, of a C library function clang
-declares itself (`exit`, `strlen`,
-the `mem` and `str` functions, `malloc`, `free`, `abs`) takes the library's prototype as its
-composite type (`extern void exit();` is `void (int)`), and any declaration with no prototype
-lists its composite type's parameters, unnamed, as Dumper A reads them off clang's type.
+`LIBRARY_BUILTINS` holds the C library functions clang declares itself, with the prototypes the
+pinned clang gives them (its implicit declarations). A declaration of one, not `static` and the
+first the unit makes, is merged as clang merges it (`c_library_redeclared`): one with no prototype
+compatible with the library's (no `...`, every parameter its own promoted type) takes the library's
+prototype as its composite (`extern void exit();` is `void (int)`); any other type has the
+library's interned first, as Dumper A reads it before the declaration, and keeps its own; a
+prototype with another integer result converts the library's result on each call (`int
+strlen(char *)` calls give `IntegralCast` over the library's `size_t`), a reference to it other
+than as a callee refused; a prototype with other parameters (data pointers aside) refused. Any
+declaration with no prototype lists its composite type's parameters, unnamed.
 
 ### Attributes {#c-subset-attributes}
 
@@ -91,8 +108,10 @@ clang ignores (`noclone`, `noipa`, `optimize`, `externally_visible`, `scalar_sto
 the calling conventions (`stdcall`, `cdecl`, `fastcall`, `thiscall`, `vectorcall`, `ms_abi`), which
 x86-64 ignores or Dumper A strips from a type; any
 other, `ms_struct`, `cleanup`, `constructor` and `transparent_union` among them, is refused at
-its name. A `weak` name the unit never defines (`note_weak`, checked at the unit's end) is
-refused.
+its name. A `weak` name the unit never defines at file scope (`note_weak`, checked at the unit's
+end) is refused; so are an asm label and an `aligned` attribute on an object (`object_attributes`),
+which Dumper A refuses. An attributed null statement (`__attribute__((fallthrough));`) stands at
+its `;`.
 
 ## 98. Function names {#c-subset-func-name}
 

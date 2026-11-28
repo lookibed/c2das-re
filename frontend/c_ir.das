@@ -34,6 +34,7 @@ def c_ir_open(var r : CIr; target : CirTarget; library_dir : string; program_dir
     r.id_marks |> clear()
     r.ret = -1
     r.weak_names |> clear()
+    r.library_results |> clear()
     r.defined_names |> clear()
     r.fold = @@c_fold_node
     r.fold_type = @@c_fold_node_type
@@ -279,6 +280,31 @@ def private collect_file_scope_names(var r : CIr; var p : CParser; u : int) {
     }
 }
 
+// false with the error set when init-declarator `id` of specifier list `specs` carries an asm label
+// or, on an object (`is_function` false), an `aligned` attribute, which Dumper A refuses
+def private object_attributes(var r : CIr; var p : CParser; specs, id : int; is_function : bool) : bool {
+    if (p.ast.nodes[id].c >= 0) {
+        c_refuse(r, p, p.ast.nodes[p.ast.nodes[id].c].tok, "an asm label", ", which renames the symbol")
+        return false
+    }
+    return true if (is_function)
+    for (list in fixed_array(specs, p.ast.nodes[id].d)) {
+        var at = list
+        while (at >= 0) {
+            if (p.ast.nodes[at].kind == CNode.ATTRIBUTE) {
+                for (named in c_attribute_names(p, at)) {
+                    if (named.name == "aligned") {
+                        c_refuse(r, p, named.tok, "an `aligned` attribute on an object", ", which Dumper A refuses")
+                        return false
+                    }
+                }
+            }
+            at = p.ast.nodes[at].next
+        }
+    }
+    return true
+}
+
 // the pool type init-declarator `id` declares over specifier type `base`: its declarator's, sized by
 // its initializer, then a `mode` after a declarator that is a name alone; -1 with the error set
 def private declared_type(var r : CIr; var p : CParser; id, base : int) : int {
@@ -322,9 +348,9 @@ def private function_declaration(var r : CIr; var p : CParser; sym, spelled, f :
         c_reject(r, p, tok, "a function declared in a block with static storage")
         return false
     }
-    if (!is_static && !c_has_prototype(p, f) && (f < 0 || p.ast.nodes[f].op != 2)) {
-        c_library_prior(r, p, sym)
-    }
+    let lib = is_static ? -1 : c_library_function(r, p, sym)
+    let old_style = f >= 0 && p.ast.nodes[f].op == 2
+    return false if (lib >= 0 && !old_style && !c_library_redeclared(r, p, sym, spelled, lib, c_has_prototype(p, f), tok))
     let t = c_linked(r, p, spelled, sym, f, tok)
     return false if (t < 0)
     let name = c_symbol_text(p.unit, sym)
@@ -511,9 +537,10 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let f = c_name_function(p.ast, d)
         let at = loc_of(p, name_tok(p, d, p.ast.nodes[id].tok))
         note_weak(r, p, sym, n.a, p.ast.nodes[id].d, name_tok(p, d, p.ast.nodes[id].tok))
-        if (!typedef_decl && !is_extern && (empty(fn) || is_static) && f < 0 || p.ast.nodes[id].b >= 0) {
+        if (empty(fn) && (!typedef_decl && !is_extern && f < 0 || p.ast.nodes[id].b >= 0)) {
             r.defined_names[sym] = true
         }
+        return false if (!c_mode_on_name(r, p, n.a, d) || !object_attributes(r, p, n.a, id, typedef_decl || f >= 0))
         var t = declared_type(r, p, id, base)
         return false if (t < 0)
         r.anchor_at = at
@@ -554,19 +581,48 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
 // an empty range, `lo` above `hi` there, labels nothing and adds no marker
 [arch(at="ARCHITECTURE_SUBSET.md#c-subset-case-range")]
 def private case_range(var r : CIr; var p : CParser; n : CNodeRec; at : CirLoc; var into : array<CirStmt?>) : bool {
+    if (r.switch_t < 0) {
+        c_reject(r, p, n.tok, "a case label outside a switch")
+        return false
+    }
     var lo, hi : int64
     return false if (!c_case_value(r, p, n.a, n.tok, lo) || !c_case_value(r, p, n.b, n.tok, hi))
     lo = c_held_in(r, r.switch_t, lo)
     hi = c_held_in(r, r.switch_t, hi)
-    let wide_unsigned = !r.pool[r.switch_t].is_signed && r.pool[r.switch_t].w >= 64
-    let empty_range = wide_unsigned ? uint64(lo) > uint64(hi) : lo > hi
+    let empty_range = case_less(r, hi, lo)
     if (!empty_range) {
+        var overlap = in_case_range(r, lo, hi)
+        for (v in keys(r.cases)) {
+            overlap = overlap || (!case_less(r, v, lo) && !case_less(r, hi, v))
+        }
+        if (overlap) {
+            c_reject(r, p, n.tok, "a case range overlapping another case value")
+            return false
+        }
+        r.case_ranges |> push(fixed_array(lo, hi))
         into |> push(new CirStmt(s = "case", v = lo, hi = hi, is_range = true, is_char = is_char_constant(p, n.a) && is_char_constant(p, n.b), loc = at))
     }
     if (n.c < 0) {
         into |> push(new CirStmt(s = "null", loc = at))
     }
     return true
+}
+
+// whether case value `a` is below `b` in the switch's controlling type, unsigned 64-bit compared as
+// such (the narrower types hold their values in 64 bits as they are)
+def private case_less(r : CIr; a, b : int64) : bool {
+    let t = r.switch_t
+    return !r.pool[t].is_signed && r.pool[t].w >= 64 ? uint64(a) < uint64(b) : a < b
+}
+
+// whether the converted values `lo` to `hi` meet a GNU case range of the innermost switch
+def private in_case_range(r : CIr; lo, hi : int64) : bool {
+    for (range_ in r.case_ranges) {
+        if (!case_less(r, hi, range_[0]) && !case_less(r, range_[1], lo)) {
+            return true
+        }
+    }
+    return false
 }
 
 // statement node `s` as C-IR statements into `into`, in Dumper A's order: a block's declarations
@@ -599,7 +655,7 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
             // clang converts each value to the controlling type before it compares them; the C-IR
             // keeps the label's own value, as Dumper A writes it
             let converted = c_converted(r, r.switch_t, v)
-            if (key_exists(r.cases, converted)) {
+            if (key_exists(r.cases, converted) || in_case_range(r, converted, converted)) {
                 c_reject(r, p, n.tok, "a duplicate case value")
                 return false
             }
@@ -669,6 +725,15 @@ def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
         ok = st.e != null
     } elif (n.kind == CNode.NULL_STMT) {
         st.s = "null"
+        if (n.d >= 0) {
+            // an attributed null statement (`__attribute__((fallthrough));`) stands at its `;`
+            var last = n.d
+            while (p.ast.nodes[last].next >= 0) {
+                last = p.ast.nodes[last].next
+            }
+            st.loc = loc_of(p, p.ast.nodes[last].b + 1)
+            ok = c_plain_attributes(r, p, n.d)
+        }
     } elif (n.kind == CNode.ASM) {
         ok = asm_barrier(r, p, n)
         st.s = "null"
@@ -725,8 +790,10 @@ def private branch(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
         r.switch_t = c == null ? -1 : c.t
         st.cond = c == null ? null : used(r, p, c)
         var outer <- r.cases
+        var outer_ranges <- r.case_ranges
         ok = st.cond != null && one(r, p, n.b, fn, st.body_s)
         r.cases <- outer
+        r.case_ranges <- outer_ranges
         r.switch_t = outer_t
     } else {
         st.s = "for"
@@ -865,7 +932,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     var names : array<string>
     return false if (old_style && !old_style_types(r, p, n, f, typed, names))
     r.anchor_at = loc_of(p, name_tok(p, d, n.tok))
-    return false if (!c_tag_definitions(r, p, n.a, false))
+    return false if (!c_tag_definitions(r, p, n.a, false) || !c_mode_on_name(r, p, n.a, d))
     let spelled = c_declarator_type(r, p, c_specifier_type(r, p, n.a), d, false)
     r.old_style |> clear()
     return false if (!c_tag_complete(r, p))
@@ -908,6 +975,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
         }
     }
     r.ret = r.pool[t].ret
+    r.fn_variadic = r.pool[r.unqualified[t]].variadic
     var body : array<CirStmt?>
     ok = ok && statement(r, p, n.d, name, body)
     c_types_scope_close(r)

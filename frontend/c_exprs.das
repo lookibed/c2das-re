@@ -975,12 +975,58 @@ def private sizeof_node(var r : CIr; var p : CParser; of_t : int; var operand : 
         c_reject(r, p, tok, "sizeof of a struct or union defined only after it")
         return null
     }
+    if (c_holds_jmp(r, of_t)) {
+        c_refuse(r, p, tok, "sizeof of glibc's `jmp_buf`", ", which Dumper A holds as a 4-byte record")
+        return null
+    }
     let size = c_size_of(r, of_t)
     if (size < 0l) {
         c_refuse(r, p, tok, "sizeof of a type without a size")
         return null
     }
     return new CirExpr(e = "sizeof_v", t = c_size_t(r), trait_v = uint64(size), of_t = of_t, a = operand)
+}
+
+// call `x` of the identifier `sym` (-1 for another callee) at token `tok` checked and finished: a
+// builtin clang checks itself (`checked`) its operands' checks, a C library function redeclared with
+// another result the library's result converted to the declared one; null with the error set
+def private finished_call(var r : CIr; var p : CParser; var x : CirExpr?; sym : int; checked : bool; tok : int) : CirExpr? {
+    if (checked && !builtin_operands(r, p, c_symbol_text(p.unit, sym), x, tok)) {
+        delete_expr(x)
+        return null
+    }
+    let library_ret = sym >= 0 ? r.library_results?[sym] ?? -1 : -1
+    if (library_ret >= 0) {
+        // clang calls the library's function: its result, converted to the declared type
+        let declared = x.t
+        x.t = library_ret
+        return cast_node(x, declared, "IntegralCast")
+    }
+    return x
+}
+
+// false with the error set when call `x` of builtin `name` breaks a check clang makes of its
+// operands itself: `__builtin_signbit` takes one floating value; the overflow builtins two integers
+// and a pointer to a non-const integer; `__builtin_va_start` two operands in a function taking `...`
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-builtins")]
+def private builtin_operands(var r : CIr; p : CParser; name : string; x : CirExpr?; tok : int) : bool {
+    let n = length(x.args)
+    var ok = true
+    if (name == "__builtin_signbit") {
+        ok = n == 1 && is_float(r, x.args[0].t)
+    } elif (name == "__builtin_va_start") {
+        ok = n == 2 && r.fn_variadic
+    } elif (ends_with(name, "_overflow")) {
+        ok = n == 3 && is_int(r, x.args[0].t) && is_int(r, x.args[1].t) && is_ptr(r, x.args[2].t)
+        if (ok) {
+            let to = r.pool[x.args[2].t].to
+            ok = is_int(r, to) && !is_bool(r, unq(r, to)) && (r.quals[to] & C_CONST) == 0
+        }
+    }
+    if (!ok) {
+        c_reject(r, p, tok, "a call of '{name}' with operands clang rejects")
+    }
+    return ok
 }
 
 // argument `a` of a `va_list` builtin in a slot of pool type `slot` (-1 past the lists, where
@@ -1067,7 +1113,7 @@ def private call(var r : CIr; var p : CParser; var fn : CirExpr?; n_args, tok, s
         x.args |> push(a)
         arg = p.ast.nodes[arg].next
     }
-    return x
+    return finished_call(r, p, x, sym, custom || va_lists, tok)
 }
 
 // unqualified pool type `t`, an enum's the integer type it is compatible with
@@ -1225,6 +1271,9 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     if (id.builtin && !callee) {
         c_refuse(r, p, tok, "the builtin '{name}' other than as a callee")
         return null
+    } elif (!callee && key_exists(r.library_results, sym)) {
+        c_refuse(r, p, tok, "the C library function '{name}' redeclared with another result, other than as a callee")
+        return null
     } elif (id.enum_t >= 0) {
         return new CirExpr(e = "enum_ref", t = id.t, enum_t = id.enum_t, item = name, trait_v = uint64(id.enum_v))
     }
@@ -1304,6 +1353,11 @@ def private member_access(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
         rec_t = is_ptr(r, base.t) ? r.pool[base.t].to : -1
     }
     let rec = rec_t < 0 ? -1 : unq(r, rec_t)
+    if (rec >= 0 && rec == r.jmp_record) {
+        delete_expr(base)
+        c_refuse(r, p, node.tok, "a member of glibc's `jmp_buf`", ", which Dumper A holds as an opaque record")
+        return null
+    }
     if (rec < 0 || (r.pool[rec].k != "struct" && r.pool[rec].k != "union") || !key_exists(r.layouts, rec)) {
         delete_expr(base)
         c_refuse(r, p, node.tok, "a member access of other than a complete struct or union")
@@ -1394,10 +1448,16 @@ def private va_arg(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? {
         list = c_rvalue(r, list)
     }
     let listed = unq(r, list.t)
-    let fits = va >= 0 && (listed == va || (is_ptr(r, listed) && unq(r, r.pool[listed].to) == va))
+    // msvc's list is the record itself; linux's decays, or a parameter holds the pointer
+    let fits = va >= 0 && (listed == va ? is_msvc(r.tu.target) : !is_msvc(r.tu.target) && is_ptr(r, listed) && unq(r, r.pool[listed].to) == va)
     if (!fits) {
         delete_expr(list)
         c_refuse(r, p, node.tok, "a `va_arg` of other than a `va_list`")
+        return null
+    }
+    if (kind_of(r, t) == "void") {
+        delete_expr(list)
+        c_reject(r, p, node.tok, "a `va_arg` of `void`")
         return null
     }
     return new CirExpr(e = "va_arg", t = unq(r, t), list = list, arg_t = unq(r, t))

@@ -294,6 +294,7 @@ def private member_declaration(var b : CTypes; var p : CParser; m : int; var fie
     var x = md.b
     while (x >= 0) {
         let node = p.ast.nodes[x]
+        return false if (!c_mode_on_name(b, p, md.a, node.a))
         let t = node.a >= 0 ? c_declarator_type(b, p, base, node.a, false) : base
         return false if (t < 0)
         var own_packed = packed
@@ -327,13 +328,13 @@ def private member_declaration(var b : CTypes; var p : CParser; m : int; var fie
 def private build_record(var b : CTypes; var p : CParser; n, pt : int) : bool {
     b.tag_built[n] = pt
     let node = p.ast.nodes[n]
-    if (node.a >= 0 && c_symbol_text(p.unit, node.a) == "__jmp_buf_tag") {
-        // glibc's buffer is the opaque `jmp_buf` record of one `int`, as Dumper A writes it
+    let jmp = node.a >= 0 && c_symbol_text(p.unit, node.a) == "__jmp_buf_tag"
+    if (jmp) {
+        // glibc's buffer is laid out as clang lays it out, and written as the opaque `jmp_buf`
+        // record of one `int`, as Dumper A writes it
         c_make_opaque(b, pt, "jmp_buf", 4, 4, "val", c_builtin(b, "int"))
         b.jmp_record = pt
-        return true
-    }
-    if (in_library_file(b, p, node.tok)) {
+    } elif (in_library_file(b, p, node.tok)) {
         b.library_tags[pt] = true
     }
     var rec = CLayoutRecord(dialect = is_msvc(b.tu.target) ? "msvc" : "linux", is_union = node.op == int(CTok.UNION), at = c_where(p.unit, node.tok))
