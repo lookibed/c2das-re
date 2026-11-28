@@ -2,7 +2,8 @@
 // (perf/ARCHITECTURE_PP_SPEED.md section 4): daslang_static.{js,wasm} of <interp dir> loaded,
 // the probe's files written to its in-memory file system, perf/pp_speed.das run as the native lane
 // runs it. Prints the probe's table, its -log-compile-time timeline, and one line of the load:
-//   wasm-node load: runtime <s> (the wasm compiled and instantiated), files <s>, main <s> (compile, simulate, run)
+//   wasm-node load: bundle read <s> (the probe's files read from the host's disk), runtime <s> (the
+//   wasm compiled and instantiated), files <s> (written to the in-memory file system), main <s>
 // usage: node pp_speed_node.js <interp dir> <repository root> [probe arguments...]
 'use strict';
 const os = require('os');
@@ -14,8 +15,9 @@ if (!interp || !root) {
   console.error('usage: node pp_speed_node.js <interp dir> <repository root> [probe arguments...]');
   process.exit(2);
 }
-const t0 = performance.now();
+const tRead = performance.now();
 const files = ppSpeedFiles(root);
+const t0 = performance.now();
 globalThis.Module = {
   noInitialRun: true,
   print: t => process.stdout.write(t + '\n'),
@@ -29,7 +31,7 @@ globalThis.Module = {
     try { code = Module.callMain(argv) || 0; } catch (x) { code = x && typeof x.status === 'number' ? x.status : String(x); }
     const tMain = performance.now();
     const s = ms => (ms / 1000).toFixed(3);
-    console.log('wasm-node load: runtime ' + s(tRuntime - t0) + ', files ' + s(tFiles - tRuntime) + ', main ' + s(tMain - tFiles));
+    console.log('wasm-node load: bundle read ' + s(t0 - tRead) + ', runtime ' + s(tRuntime - t0) + ', files ' + s(tFiles - tRuntime) + ', main ' + s(tMain - tFiles));
     process.exit(code === 0 ? 0 : 1);
   }
 };

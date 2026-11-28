@@ -5,11 +5,15 @@
 // ten-minute cache. Cold loads each start a browser profile of their own (no HTTP cache, no code
 // cache); warm loads reuse one profile after a first load that is not counted. Each load records the
 // runtime (the page, the js and the wasm fetched, compiled and instantiated), the files written, and
-// daslang's -log-compile-time timeline of main (compile, simulate, run).
+// daslang's -log-compile-time timeline of main (arguments to shutdown). A load fails at once on a page
+// error, a crash, an aborted wasm or a page that is not cross-origin isolated; a Chromium older than
+// MIN_CHROMIUM is refused before the first load.
 // usage: node pp_speed_browser.js --interp <dir> --root <repository> --playwright <node_modules>
 //          --out <loads.json> [--chibicc <converted folder>] [--loads N] [--passes K] [--timeout <s a load>]
+//        node pp_speed_browser.js --playwright <node_modules> --check
 //   programs: `chibicc` (the converted compiler over an empty unit, when --chibicc names its
-//   conversion) and `pp` (perf/pp_speed.das, K passes over PureDOOM)
+//   conversion) and `pp` (perf/pp_speed.das, an untimed pass and K timed passes over PureDOOM);
+//   --check prints playwright's and its Chromium's versions and exits 1 for a Chromium it refuses
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -29,11 +33,33 @@ const chibicc = flag('chibicc');
 const loads = parseInt(flag('loads', '5'), 10);
 const timeout = parseInt(flag('timeout', '1800'), 10) * 1000;
 const passes = flag('passes', '1');
-if (!interp || !root || !playwrightDir || !outPath) {
-  console.error('usage: node pp_speed_browser.js --interp <dir> --root <repository> --playwright <node_modules> --out <loads.json> [--chibicc <converted folder>] [--loads N] [--passes K]');
+const checkOnly = process.argv.includes('--check');
+if (!playwrightDir || !checkOnly && (!interp || !root || !outPath)) {
+  console.error('usage: node pp_speed_browser.js --interp <dir> --root <repository> --playwright <node_modules> --out <loads.json> [--chibicc <converted folder>] [--loads N] [--passes K]\n'
+    + '       node pp_speed_browser.js --playwright <node_modules> --check');
   process.exit(2);
 }
 const { chromium } = require(path.resolve(playwrightDir, 'playwright'));
+const playwrightVersion = require(path.resolve(playwrightDir, 'playwright', 'package.json')).version;
+// the first Chromium whose wasm takes the exception references (exnref) daslang_static is built with
+const MIN_CHROMIUM = 137;
+
+// playwright's Chromium version, launched headless once; throws for one older than MIN_CHROMIUM
+async function chromiumVersion() {
+  const browser = await chromium.launch({ headless: true });
+  const version = browser.version();
+  await browser.close();
+  if (!(parseInt(version, 10) >= MIN_CHROMIUM)) {
+    throw new Error('Chromium ' + version + ' is older than ' + MIN_CHROMIUM + ': its wasm has no exnref, daslang_static cannot instantiate');
+  }
+  return version;
+}
+
+if (checkOnly) {
+  chromiumVersion().then(v => { console.log('playwright ' + playwrightVersion + ', Chromium ' + v); },
+    e => { console.error('pp_speed_browser: ' + e.message); process.exit(1); });
+  return;
+}
 
 // every file under `dir` (relative paths), the extensions `exts` keeps
 function filesUnder(dir, exts) {
@@ -81,10 +107,14 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>pp speed</title><scrip
   const lines = [];
   const at = {};
   const bundle = fetch('/bundle/' + program + '.json').then(r => r.json());
+  const fail = what => { if (!window.ppFailure) window.ppFailure = String(what) + '\n' + lines.slice(-20).join('\n'); };
+  window.addEventListener('error', e => fail(e.message || e));
+  window.addEventListener('unhandledrejection', e => fail(e.reason && e.reason.stack || e.reason));
   window.Module = {
     noInitialRun: true,
     print: t => lines.push(t),
     printErr: t => lines.push(t),
+    onAbort: what => fail('wasm abort: ' + what),
     onRuntimeInitialized() {
       at.runtime = performance.now();
       bundle.then(b => {
@@ -128,45 +158,53 @@ const server = http.createServer((req, res) => {
   res.end(body);
 });
 
-// seconds of the timeline line `name` daslang's -log-compile-time prints under `startup:`
-function stage(out, name) {
+// seconds of the timeline line `name` daslang's -log-compile-time prints under `startup:`; throws
+// for a line it does not find, so a stage is never read as 0
+function stage(out, name, program) {
   for (const line of out) {
     const m = line.match(new RegExp('^\\t' + name + '\\s+([0-9.e-]+)$'));
     if (m) return parseFloat(m[1]);
   }
-  return null;
+  throw new Error(program + ': no `' + name + '` line in the -log-compile-time timeline:\n' + out.slice(-20).join('\n'));
 }
+
+// the timeline's stages, each a field of a load's record and the line daslang prints it on; time to
+// start sums the runtime, the files and every stage before `run`
+const STAGES = [['arguments', 'arguments'], ['builtins', 'builtin modules'], ['scan', 'module scan'], ['init', 'initialize'],
+  ['compile', 'compile'], ['simulate', 'simulate'], ['run', 'run'], ['teardown', 'teardown'], ['shutdown', 'shutdown']];
+const BEFORE_MAIN = ['arguments', 'builtins', 'scan', 'init', 'compile', 'simulate'];
 
 async function load(context, base, name) {
   const page = await context.newPage();
-  page.on('pageerror', e => console.error(name + ' page error: ' + e.message));
-  page.on('crash', () => console.error(name + ' page crashed'));
+  let failed;
+  const failure = new Promise((_, no) => { failed = no; });
+  failure.catch(() => {});
+  page.on('pageerror', e => failed(new Error(name + ' page error: ' + e.message)));
+  page.on('crash', () => failed(new Error(name + ' page crashed')));
   page.on('console', m => { if (m.type() === 'error') console.error(name + ' console: ' + m.text()); });
-  await page.goto(base + '/?program=' + name);
-  await page.waitForFunction(() => window.ppResult, null, { timeout, polling: 250 });
-  const r = await page.evaluate(() => Object.assign({ ua: navigator.userAgent, isolated: crossOriginIsolated }, window.ppResult));
+  await Promise.race([page.goto(base + '/?program=' + name), failure]);
+  if (!await page.evaluate(() => crossOriginIsolated)) throw new Error(name + ': the page is not cross-origin isolated, the interpreter has no threads');
+  await Promise.race([page.waitForFunction(() => window.ppResult || window.ppFailure, null, { timeout, polling: 250 }), failure]);
+  const r = await page.evaluate(() => Object.assign({ ua: navigator.userAgent, isolated: crossOriginIsolated, failure: window.ppFailure }, window.ppResult));
   await page.close();
+  if (r.failure) throw new Error(name + ': ' + r.failure);
   if (r.code !== 0) throw new Error(name + ' exited ' + r.code + ': ' + r.out.slice(-20).join('\n'));
-  const builtins = stage(r.out, 'builtin modules');
-  const scan = stage(r.out, 'module scan');
-  const init = stage(r.out, 'initialize');
-  const compile = stage(r.out, 'compile');
-  const simulate = stage(r.out, 'simulate');
-  const run = stage(r.out, 'run');
   const s = ms => ms / 1000;
-  return {
-    runtime: s(r.T.runtime), files: s(r.T.files - r.T.runtime), builtins, scan, init, compile, simulate, run,
-    start: s(r.T.main) - run, total: s(r.T.main),
-    browser: r.ua, isolated: r.isolated,
+  const record = { runtime: s(r.T.runtime), files: s(r.T.files - r.T.runtime) };
+  for (const [field, line] of STAGES) record[field] = stage(r.out, line, name);
+  record.start = record.runtime + record.files + BEFORE_MAIN.reduce((sum, field) => sum + record[field], 0);
+  return Object.assign(record, {
+    total: s(r.T.main), browser: r.ua, isolated: r.isolated,
     probe: r.out.filter(l => /^(pp_speed:|\||k tokens\/s|MB\/s)/.test(l)),
-  };
+  });
 }
 
 async function main() {
   await new Promise(ok => server.listen(0, '127.0.0.1', ok));
   const base = 'http://127.0.0.1:' + server.address().port;
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'pp_speed_browser_'));
-  const result = { cpu: os.cpus()[0].model.trim(), loads, programs: {} };
+  const result = { cpu: os.cpus()[0].model.trim(), loads, pinned_core: -1, playwright: playwrightVersion, chromium: await chromiumVersion(), programs: {} };
+  console.log('playwright ' + result.playwright + ', Chromium ' + result.chromium);
   try {
     for (const name of Object.keys(programs)) {
       const cold = [];
