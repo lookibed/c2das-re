@@ -4,7 +4,8 @@ Companion to `ARCHITECTURE.md` in this folder: `c_inits.das`, the initializers o
 builder, sections 68 to 72 and 78. An initializer is written as clang's semantic form holds it, which is
 what Dumper A dumps (`converter/dumper_a.das`'s `dump_init_list`): an `init_list` per aggregate,
 its items `{pos, v}` in the order of their positions, a position no item names left out (its
-value is zero), every designator resolved to the position it names.
+value is zero), every designator resolved to the position it names. `tests/test_c_inits.das` holds
+every form and refusal.
 
 ## 68. Initializers and lists {#c-inits-lists}
 

@@ -161,7 +161,6 @@ def private bitfield_width(r : CIr; v : CirExpr?) : int {
     return -1 if (m.e != "member")
     let base_t = m.arrow ? r.pool[unq(r, m.base.t)].to : m.base.t
     let rec = unq(r, base_t)
-    return -1 if (m.field >= length(r.pool[rec].fields))
     return r.pool[rec].fields[m.field].is_bitfield ? r.pool[rec].fields[m.field].bit_w : -1
 }
 
@@ -259,14 +258,17 @@ def private held_in(r : CIr; t : int; v : int64) : int64 {
 def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
     return false if (x == null || !is_int(r, x.t))
     if (x.e == "int_lit") {
+        // msvc's wrapped `ll` literal is written `-N`, its value
+        let negative = starts_with(x.v, "-")
         var u = 0ul
-        for (ch in x.v) {
+        for (ch in negative ? slice(x.v, 1) : x.v) {
             u = u * 10ul + uint64(ch - '0')
         }
-        v = held_in(r, x.t, int64(u))
+        v = held_in(r, x.t, negative ? -int64(u) : int64(u))
         return true
     } elif (x.e == "sizeof_v") {
-        v = int64(x.trait_v)
+        // a function type's size is GNU's 1 as clang folds it; the node keeps the width Dumper A writes
+        v = r.pool[x.of_t].k == "func" ? 1l : int64(x.trait_v)
         return true
     } elif (x.e == "enum_ref") {
         v = held_in(r, x.t, int64(x.trait_v))
@@ -290,12 +292,16 @@ def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
 }
 
 // the value of integer cast `x` into `v`: of an integer constant expression, or of a floating
-// constant cast at once to the integer type (C11 6.6p6), truncated toward zero
+// constant cast at once to the integer type (C11 6.6p6), truncated toward zero; to `_Bool` any
+// nonzero floating value is 1 (6.3.1.2p1), never its truncation
 def private fold_cast(r : CIr; x : CirExpr?; var v : int64&) : bool {
     var inner = 0l
-    if (x.a != null && x.a.e == "float_lit") {
+    if (x.a != null && x.a.e == "float_lit" && is_bool(r, x.t)) {
+        v = x.a.v != "0x0p+0" ? 1l : 0l
+        return true
+    } elif (x.a != null && x.a.e == "float_lit") {
         // a floating constant's value the integer type does not hold is no integer constant (C11 6.3.1.4p1)
-        return false if (!c_float_integer(x.a.v, inner) || (!is_bool(r, x.t) && held_in(r, x.t, inner) != inner))
+        return false if (!c_float_integer(x.a.v, inner) || held_in(r, x.t, inner) != inner)
     } elif (x.a == null || !is_int(r, x.a.t) || !c_fold(r, x.a, inner)) {
         return false
     }
@@ -638,12 +644,13 @@ def private int_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
     }
     let digits = slice(spelled, 0, end)
     let hex = starts_with(digits, "0x")
-    let base = hex ? 16ul : starts_with(digits, "0") && length(digits) > 1 ? 8ul : 10ul
+    let binary = starts_with(digits, "0b")
+    let base = hex ? 16ul : binary ? 2ul : starts_with(digits, "0") && length(digits) > 1 ? 8ul : 10ul
     var value = 0ul
     var ok = true
-    for (ch in hex ? slice(digits, 2) : digits) {
+    for (ch in hex || binary ? slice(digits, 2) : digits) {
         let d = is_number(ch) ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : 99
-        ok &&= uint64(d) < base && value <= (0xFFFFFFFFFFFFFFFFul - uint64(d)) / base
+        ok &&= value <= (0xFFFFFFFFFFFFFFFFul - uint64(d)) / base
         value = value * base + uint64(d)
     }
     let decimal = base == 10ul
@@ -870,10 +877,25 @@ def private float_literal(var r : CIr; p : CParser; tok : int) : CirExpr? {
 //! The size in bytes Dumper A gives pool type `t` (`c_type_size`); -1 for one it has none for.
 def c_size_of(r : CIr; t : int) : int64 => c_type_size(r, t)
 
+// whether pool type `t`, through its arrays, is a record the look-ahead built before its
+// definition, which token `tok` stands before: incomplete there, as clang reads it
+def private defined_later(r : CIr; t, tok : int) : bool {
+    var u = unq(r, t)
+    while (r.pool[u].k == "array") {
+        u = unq(r, r.pool[u].elem)
+    }
+    return (r.complete_from?[u] ?? -1) > tok
+}
+
 // a `sizeof` node of pool type `of_t` at token `tok`, its operand expression (or null) kept in
-// `a` until `c_exprs_use` has interned its types
+// `a` until `c_exprs_use` has interned its types; the size of a record defined only after `tok`
+// is invalid C
 def private sizeof_node(var r : CIr; var p : CParser; of_t : int; var operand : CirExpr?; tok : int) : CirExpr? {
     return null if (!c_tag_complete(r, p))
+    if (defined_later(r, of_t, tok)) {
+        c_reject(r, p, tok, "sizeof of a struct or union defined only after it")
+        return null
+    }
     let size = c_size_of(r, of_t)
     if (size < 0l) {
         c_refuse(r, p, tok, "sizeof of a type without a size")
@@ -1017,7 +1039,8 @@ def private pointer_arms(var r : CIr; p : CParser; var a, b : CirExpr?&; tok : i
     return t
 }
 
-// a unary operator `k` over `a` at token `tok` (C11 6.5.3): `-`, `+` and `~` promote, `!` reads,
+// a unary operator `k` over `a` at token `tok` (C11 6.5.3): `-` and `+` promote an arithmetic
+// operand, `~` an integer one, any other operand invalid C; `!` reads,
 // `&` takes the address, `*` reads the pointer, `++` and `--` keep the operand
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-operands")]
 def private unary(var r : CIr; p : CParser; k : int; var a : CirExpr?; post : bool; tok : int) : CirExpr? {
@@ -1040,6 +1063,10 @@ def private unary(var r : CIr; p : CParser; k : int; var a : CirExpr?; post : bo
         return new CirExpr(e = "un", t = int_t(r), op = "not", a = a)
     }
     a = c_promote(r, a)
+    if (k == '~' ? !is_int(r, a.t) : !is_arith(r, a.t)) {
+        c_reject(r, p, tok, "this operator on an operand of this type")
+        return null
+    }
     return new CirExpr(e = "un", t = a.t, op = k == '-' ? "neg" : k == '+' ? "plus" : "bnot", a = a)
 }
 
@@ -1134,7 +1161,7 @@ def c_member_path(r : CIr; rec : int; name : string) : array<int> {
     }
     for (f, idx in r.pool[rec].fields, count()) {
         let u = unq(r, f.t)
-        if (empty(f.name) && !f.is_bitfield && (r.pool[u].k == "struct" || r.pool[u].k == "union")) {
+        if (empty(f.name) && (r.pool[u].k == "struct" || r.pool[u].k == "union")) {
             var inscope inner <- c_member_path(r, u, name)
             if (!empty(inner)) {
                 path |> push(idx)
@@ -1163,6 +1190,10 @@ def private member_access(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
     if (rec < 0 || (r.pool[rec].k != "struct" && r.pool[rec].k != "union") || !key_exists(r.layouts, rec)) {
         delete_expr(base)
         c_refuse(r, p, node.tok, "a member access of other than a complete struct or union")
+        return null
+    } elif (defined_later(r, rec, node.tok)) {
+        delete_expr(base)
+        c_reject(r, p, node.tok, "a member access of a struct or union defined only after it")
         return null
     }
     let name = c_symbol_text(p.unit, node.b)
@@ -1230,6 +1261,18 @@ def private type_name_expr(var r : CIr; var p : CParser; node : CNodeRec; n : in
     return invoke(r.compound_literal, r, p, n)
 }
 
+// call node `node`: its callee, a name read as a callee, then the call
+def private call_expr(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? {
+    let callee = p.ast.nodes[node.a]
+    var fn = callee.kind == CNode.IDENT ? reference(r, p, callee.a, callee.tok, true) : c_expr(r, p, node.a)
+    // a parenthesized name calls what the name binds, as clang reads `(f)(1)`
+    var named = node.a
+    while (p.ast.nodes[named].kind == CNode.PAREN) {
+        named = p.ast.nodes[named].a
+    }
+    return fn == null ? null : call(r, p, fn, node.b, node.tok, p.ast.nodes[named].kind == CNode.IDENT ? p.ast.nodes[named].a : -1)
+}
+
 //! The C-IR expression of parser expression node `n`, typed by pool types, with no conversion at
 //! its top; null with the error set at the first construct not typed yet.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nodes")]
@@ -1257,9 +1300,7 @@ def c_expr(var r : CIr; var p : CParser; n : int) : CirExpr? {
     } elif (kind == CNode.UNARY || kind == CNode.POSTFIX || kind == CNode.BINARY || kind == CNode.ASSIGN || kind == CNode.COND) {
         return operator_expr(r, p, node)
     } elif (kind == CNode.CALL) {
-        let callee = p.ast.nodes[node.a]
-        var fn = callee.kind == CNode.IDENT ? reference(r, p, callee.a, callee.tok, true) : c_expr(r, p, node.a)
-        return fn == null ? null : call(r, p, fn, node.b, node.tok, callee.kind == CNode.IDENT ? callee.a : -1)
+        return call_expr(r, p, node)
     } elif (kind == CNode.INDEX) {
         return subscript(r, p, node)
     } elif (kind == CNode.MEMBER) {
