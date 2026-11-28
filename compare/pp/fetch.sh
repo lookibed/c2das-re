@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetch the preprocessor corpora of the token oracle's full arm (compare/pp/ARCHITECTURE.md#pp6)
+# Fetch the preprocessor corpora of the token oracle's full arm (compare/pp/ARCHITECTURE_TOKEN_ORACLE.md#pp6)
 # into compare/pp/fetch/ (gitignored), each at the commit VERSIONS.md pins: mcpp's test-t, tcc's
 # tests/pp, gcc's gcc.dg/cpp and c-c++-common/cpp (a blob-less sparse clone at the gcc-torture
 # pin), the sqlite amalgamation (its hash checked) and the five macro libraries the

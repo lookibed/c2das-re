@@ -1,5 +1,5 @@
 # Units clang and gcc disagree on, where the preprocessor's stream is not clang's: <unit path suffix><TAB>clang's and gcc's first difference; the preprocessor's.
-# compare/pp/ARCHITECTURE.md#pp6; the --pp6 run fails on an unlisted one and prints a listed one that is clean.
+# compare/pp/ARCHITECTURE_TOKEN_ORACLE.md#pp6; the --pp6 run fails on an unlisted one and prints a listed one that is clean.
 c-c++-common/cpp/delimited-escape-seq-2.c	clang [jalapeño] | gcc [jalape\U000000f1o]; pp [jalape \ u { f1 } ...]
 c-c++-common/cpp/named-universal-char-escape-2.c	clang [jalapeño] | gcc [jalape\U000000f1o]; pp [jalape \ N { LATIN SMALL ...]
 c-c++-common/cpp/named-universal-char-escape-5.c	clang refuses, gcc accepts; pp accepts it

@@ -1,5 +1,5 @@
 # Units of the corpus lists where the preprocessor differs from clang and gcc agrees with clang, each with its cause: <unit path suffix><TAB><cause>.
-# compare/pp/ARCHITECTURE.md#pp6; never a unit of a strict corpus (a suite, a project); the --pp6 run fails on an unlisted one and prints a listed one that is clean.
+# compare/pp/ARCHITECTURE_TOKEN_ORACLE.md#pp6; never a unit of a strict corpus (a suite, a project); the --pp6 run fails on an unlisted one and prints a listed one that is clean.
 c-c++-common/cpp/Winvalid-utf8-3.c	invalid UTF-8 outside a skipped group: the preprocessor raises the lexer's error, clang -E passes the byte through
 c-c++-common/cpp/file-name-1.c	__FILE__ in a header after a #line naming another file: the preprocessor gives an empty string
 c-c++-common/cpp/line-1.c	__FILE__ in a header after a #line naming another file: the preprocessor gives an empty string

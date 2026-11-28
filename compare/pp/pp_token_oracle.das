@@ -13,7 +13,7 @@ require ../../chibicc/sources.das
 require ../projects.das
 require ../rust_translator.das
 
-//! The token oracle of the whole preprocessor (`ARCHITECTURE.md#pp6`): the expansion oracle of
+//! The token oracle of the whole preprocessor (`ARCHITECTURE_TOKEN_ORACLE.md#pp6`): the expansion oracle of
 //! section 5 over every corpus, with `gcc -E` as the second reference, the units where clang and
 //! gcc disagree listed as implementation-defined.
 
@@ -55,7 +55,7 @@ let GCC_DEFAULT_STD = "-std=gnu17"
 //! `-funsigned-char`, `-w`, `-nostdinc`, `-isystem`, `-I`, `-x`, `-std=`, `-include`), `-std=gnu17`
 //! first unless one is named; `-target` and its triple have no gcc twin and are dropped into
 //! `dropped`, the native gcc-14 being that target, and so is any other flag.
-[arch(at="ARCHITECTURE.md#pp6")]
+[arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
 def gcc_flags(clang : array<string>; var dropped : array<string>) : array<string> {
     var flags : array<string>
     let named_std = !empty([for (f in clang); f; where starts_with(f, "-std=")])
@@ -124,7 +124,7 @@ struct GccAnswer {
 //! stream by kind, spelling and `at_bol`, and its `#pragma` lines counted against clang's. On a
 //! unit clang refuses, gcc disagrees when it accepts the unit. A gcc that is not the pinned one
 //! (`checked_gcc`) answers nothing: its error makes the unit differ.
-[arch(at="ARCHITECTURE.md#pp6")]
+[arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
 def gcc_answer(r : Pp2Result; work : string) : GccAnswer {
     var answer = GccAnswer(error = checked_gcc())
     return answer if (!empty(answer.error))
@@ -167,7 +167,7 @@ def gcc_answer(r : Pp2Result; work : string) : GccAnswer {
 
 //! The expansion-oracle class of a unit `clang -E` refuses, in a corpus that is not strict: clean
 //! when the preprocessor raises an error too, else it differs - it accepts what clang refuses.
-[arch(at="ARCHITECTURE.md#pp6")]
+[arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
 def refusal_class(r : Pp2Result) : Pp2Class => empty(r.errors) ? Pp2Class.differs : Pp2Class.clean
 
 //! The class of a unit to the token oracle.
@@ -181,7 +181,7 @@ enum Pp6Class {
 //! The class of a unit whose expansion-oracle class is `cls`: clean when clean; else
 //! implementation-defined when gcc read the unit (`gcc.error` empty) and disagrees with clang and
 //! the corpus is not `strict`; else it differs.
-[arch(at="ARCHITECTURE.md#pp6")]
+[arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
 def pp6_class(cls : Pp2Class; gcc : GccAnswer; strict : bool) : Pp6Class {
     return Pp6Class.clean if (cls == Pp2Class.clean)
     return Pp6Class.implementation_defined if (empty(gcc.error) && gcc.disagrees && !strict)
@@ -220,7 +220,7 @@ def describe_pp6_totals(name : string; t : Pp6Totals) : string {
 
 //! The run's exit code: 0 when no unit differs, every implementation-defined unit is listed and
 //! every reference failure is listed; else 1.
-[arch(at="ARCHITECTURE.md#pp6")]
+[arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
 def pp6_exit_code(t : Pp6Totals) : int => t.differs == 0 && t.unlisted == 0 && t.oracle.unlisted == 0 ? 0 : 1
 
 //! The preprocessor's answer on a unit that is not clean, beside gcc's in a list line: its first
@@ -246,7 +246,7 @@ struct Pp6Lists {
 //! implementation-defined unit is listed or unlisted; a unit that differs is a known difference when
 //! the known differences name it and the corpus is not `strict`; a clean or refused unit either list
 //! names is stale.
-[arch(at="ARCHITECTURE.md#pp6")]
+[arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
 def count_pp6(lists : Pp6Lists; unit : string; cls : Pp6Class; strict : bool; var totals : Pp6Totals) : string {
     let reason = listed_reason(lists.impl, unit)
     let cause = listed_reason(lists.known, unit)
@@ -354,7 +354,7 @@ def private project_units(var error : string&) : array<OracleUnit> {
 //! (the list `fixtures/pp5/lua.txt`), `doom`, `chibicc` (each program's units under its sidecar),
 //! `projects` (the Rust checkout's projects), each strict; or a list file of `PP6_LISTS`, by its
 //! path, not strict. `error` names an unknown or missing corpus.
-[arch(at="ARCHITECTURE.md#pp6")]
+[arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
 def pp6_corpus(root, name : string; var error : string&) : Pp6Corpus {
     var corpus = Pp6Corpus(name = name, strict = true)
     if (ends_with(name, ".txt")) {
