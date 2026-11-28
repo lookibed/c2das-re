@@ -1,0 +1,2 @@
+compare/pp/fixtures/pp6/impl_line.c
+compare/pp/fixtures/pp6/impl_colons.c
