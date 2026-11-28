@@ -15,8 +15,8 @@ expressions, type names, declarations, records, enums, statements and function d
 type table built from the parser's tree (`ARCHITECTURE_TYPES.md`, sections 24 to 28 and 60), the
 expressions with their conversions and the unit's C-IR walk (`ARCHITECTURE_EXPRS.md`, sections 38 to
 45), names and places (`ARCHITECTURE_NAMES.md`, 86-88), records and enums (`ARCHITECTURE_RECORDS.md`,
-61-67), initializers (`ARCHITECTURE_INITS.md`, 68-72, 78), the C-IR byte diff (`ARCHITECTURE_DIFF.md`, 89)
-and the record layout (`ARCHITECTURE_LAYOUT*.md`, 79-85); no converter pass calls them yet.
+61-67), initializers (`ARCHITECTURE_INITS.md`, 68-72, 78), constants (`ARCHITECTURE_CONSTS.md`, 73-77),
+the C-IR byte diff (`ARCHITECTURE_DIFF.md`, 89), the layout (`ARCHITECTURE_LAYOUT*.md`, 79-85); no converter pass calls them yet.
 
 ## 1. File charters
 
@@ -53,13 +53,12 @@ and the record layout (`ARCHITECTURE_LAYOUT*.md`, 79-85); no converter pass call
   `defined`, each query, `__has_include` through the include path, the errors, `#elif` and nesting,
   each verdict pinned against clang. The comparison with clang is `compare/pp/`'s `--pp4`.
 - `c_tokens.das` - the C tokens of a unit as the preprocessor hands them out, of a preprocessed
-  unit or of C source with its macros expanded: keywords by symbol, pp-numbers classified
-  (`ARCHITECTURE_PARSER.md` section 14).
+  unit or of C source with macros expanded: keywords by symbol, pp-numbers classified (section 14).
 - `c_ast.das` - the tree in one node array and its one-line dump (section 15). No parsing.
 - `c_parser.das` - the recursive-descent parser: the typedef-name table, type names and
   declarators, expressions, the errors and the nesting bound, declarations, records and enums,
-  function definitions and the unit, statements (sections 16 to 23).
-  One module, since the grammar's parts call each other.
+  function definitions and the unit, statements (sections 16 to 23); one module, since the
+  grammar's parts call each other.
 - `c_types.das` - the C-IR type table of a unit (`ARCHITECTURE_TYPES.md`): the pool of types met,
   qualified ones apart, each use interning a type into `CirTu.types`, the specifiers, declarators
   and initializer-sized arrays, the typedef and tag scopes, a record's and an enum's entry. It writes
@@ -68,7 +67,8 @@ and the record layout (`ARCHITECTURE_LAYOUT*.md`, 79-85); no converter pass call
 - `c_inits.das` - initializers and compound literals (`ARCHITECTURE_INITS.md`), through hooks.
 - `c_exprs.das` - expressions as C-IR nodes with every conversion clang makes, the integer
   constant folder, the identifier scopes (`ARCHITECTURE_EXPRS.md` sections 38 to 44).
-- `c_floats.das` - floating constants as Dumper A writes them, in das alone (section 45 there).
+  `c_floats.das` - floating constants as Dumper A writes them, in das alone (section 45 there).
+- `c_consts.das` - constant forms, a `case` against Dumper A's fold, static initializers (`ARCHITECTURE_CONSTS.md`).
 - `c_ir.das` - the unit's C-IR: the walk over declarations, definitions and bodies in Dumper A's
   order, initializers, statements, the own headers' declarations, the names (`ARCHITECTURE_TYPES.md` 24, 28; `ARCHITECTURE_EXPRS.md` 42, 44; `ARCHITECTURE_NAMES.md`).
 - `diff.das` - the byte diff of two C-IR texts (`ARCHITECTURE_DIFF.md`; `tests/test_diff.das`).
