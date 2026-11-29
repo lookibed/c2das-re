@@ -259,7 +259,7 @@ def test_fold_verdicts(tt : T?) {
     }
 }
 
-[test(description = "an identity macro over a cast (`(int)ID((char)a)`), whose expansion's node is its argument's copy, converts under both dumpers with the site expanded, Dumper A's marks judged `never`, where its fold spelled its own argument without end", timeout = 1200)]
+[test(description = "an identity macro over a cast (`(int)ID((char)a)`), whose expansion's node is its argument's copy, converts under both dumpers with the site expanded, Dumper A's marks judged `never`, where its fold spelled its own argument without end; a cast over the argument's arithmetic still folds", timeout = 1200)]
 def test_identity_over_cast(t : T?) {
     var dir_error : string
     let out = create_temp_directory("c2das_identity_cast", dir_error)
@@ -268,10 +268,11 @@ def test_identity_over_cast(t : T?) {
         return
     }
     // Dumper C writes no `fn_macro` marks yet, so its unit has no expansion to judge
-    for (dumper, verdicts in ["a", "c"], ["ID:never", ""]) {
+    for (dumper, verdicts in ["a", "c"], ["ID:never HALF:fold", ""]) {
         let conv <- convert("converter/tests/fixtures/fold_identity_cast.c", path_join(out, dumper), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
         t |> equal(conv.ok, true, conv.error)
         t |> equal(conv.das_text |> find("    s += int(uint8(a))\n") >= 0, true, conv.das_text)
+        t |> equal(conv.das_text |> find("    s += int(HALF(a + 5))\n") >= 0, dumper == "a", conv.das_text)
         var read_error : string
         var unit <- read_cir(conv.cir_text, read_error)
         t |> equal(read_error, "")
