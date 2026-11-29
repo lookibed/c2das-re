@@ -553,6 +553,10 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         return false if (t < 0)
         r.anchor_at = at
         if (typedef_decl) {
+            if (c_jmp_typedef_hides(r, t)) {
+                c_refuse(r, p, name_tok(p, d, p.ast.nodes[id].tok), "a typedef name over a type holding glibc's `jmp_buf` other than an array of one record", ", whose uses clang spells without the record")
+                return false
+            }
             // an `aligned` the builder refuses has set the unit's error, which ends it
             let own = c_typedef_aligned(r, p, n.a, p.ast.nodes[id].d)
             return false if (!typedef_declaration(r, p, sym, name, t, c_typedef_alignment(r, p, n.a, base, t, own), at))

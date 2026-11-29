@@ -49,7 +49,13 @@ type holding the record is the record, or a pointer to it when the spelling ends
 literal `(*)` (`jmp_form`): `jmp_buf` itself the record, a pointer to the record or to `jmp_buf` a
 pointer, a function whose parts are plain the record, or a pointer when a part is an unqualified
 pointer to a function, and an unqualified pointer to such a function a pointer. Any other shape
-(`jmp_buf *x[4]`, `jmp_buf **`, `int (*const)(jmp_buf)`) is refused. Its definition in the unit
+(`jmp_buf *x[4]`, `jmp_buf **`, `int (*const)(jmp_buf)`) is refused, and so is a function with a
+part that points to `jmp_buf`: clang spells that part `jmp_buf *`, with no record in it, or
+`struct __jmp_buf_tag (*)[1]`, with a `(*)`, and the pool keeps no typedef name to tell which.
+For the same reason a typedef name over a type holding the record is refused at its declaration
+unless the type is an array of one record (`jmp_buf`, `sigjmp_buf`), whose use as a parameter
+decays to a pointer clang spells as the record (`c_jmp_typedef_hides`); a use of any other such
+name is spelled by the name, without the record. Its definition in the unit
 adds no anchor, and the record enters the table where a type names it, its field type first.
 
 ## 93. Opaque spellings in the table {#c-subset-spellings}
