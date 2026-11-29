@@ -849,18 +849,26 @@ def private lexer_diagnostics(pp : Preprocessor) : string {
     return join(parts, " | ")
 }
 
-[test(description = "a lexer diagnostic met in a skipped group is marked skipped, as clang does not diagnose a group it skips: a bad byte on the line after #if 0, inside it and in a nested conditional, an unterminated comment; one on the line after #else, in an included file and on the line after the #include is not")]
+[test(description = "a lexer diagnostic met in a skipped group is marked skipped, as clang does not diagnose a group it skips: a bad byte on the line after #if 0, inside it and in a nested conditional, an unterminated comment; one on the line after #else, in an included file and on the line after the #include is not, the header's met first (clang 22: h.h:1:3 before main.c:12:1)")]
 def test_lexer_diags_in_skipped_groups(t : T?) {
     var pp <- started([("main.c", "a \xff\n#if 0\n\xff b\nc \xff\n#if 1\n\xff\n#endif\n#else\n\xff d\n#endif\n#include \"h.h\"\n\xff e\n#if 0\n/* open\n"),
                        ("h.h", "h \xff\n")])
     t |> equal(stream(pp), "a \xff \xff d h \xff \xff e")
     t |> equal(lexer_diagnostics(pp), ("0:1:3 invalid UTF-8: byte 255 | 0:3:1 invalid UTF-8: byte 255 skipped | 0:4:3 invalid UTF-8: byte 255 skipped | " +
-                                       "0:6:1 invalid UTF-8: byte 255 skipped | 0:9:1 invalid UTF-8: byte 255 | 0:12:1 invalid UTF-8: byte 255 | " +
-                                       "2:1:3 invalid UTF-8: byte 255 | 0:14:1 unterminated /* comment skipped"))
+                                       "0:6:1 invalid UTF-8: byte 255 skipped | 0:9:1 invalid UTF-8: byte 255 | 2:1:3 invalid UTF-8: byte 255 | " +
+                                       "0:12:1 invalid UTF-8: byte 255 | 0:14:1 unterminated /* comment skipped"))
     t |> equal(diagnostics(pp), "E 13:2 unterminated conditional directive")
 }
 
-[test(description = "a lexer diagnostic carries the presumed line and file #line gives its place, kept when the header it was met in closes in the same read, and the includer's for the token after an #include line")]
+[test(description = "a lexer diagnostic on the line after an #include is met after the included file's, as clang reads the header before that line (clang 22: h.h:2:3 unterminated comment, h.h:1:2 unterminated conditional, then main.c:2:1)")]
+def test_lexer_diag_after_include_met_after_the_header(t : T?) {
+    var pp <- started([("main.c", "#include \"h.h\"\n\xff\n"), ("h.h", "#if 1\nx /* open\n")])
+    t |> equal(stream(pp), "x \xff")
+    t |> equal(lexer_diagnostics(pp), "2:2:3 unterminated /* comment | 0:2:1 invalid UTF-8: byte 255")
+    t |> equal(diagnostics(pp), "E 1:2 unterminated conditional directive")
+}
+
+[test(description = "a lexer diagnostic carries the presumed line and file #line gives its place, kept when the header it was met in closes in the same read, and the includer's for the token after an #include line, met after the header's (clang 22: p.h:51:1, then m.c:21:1)")]
 def test_lexer_diag_presumed_place(t : T?) {
     var pp <- started([("main.c", "#line 20 \"m.c\"\n#include \"h.h\"\n\xff z\n"), ("h.h", "#line 50 \"p.h\"\nh\n/* open")])
     t |> success(pp_next_token(pp))
@@ -868,7 +876,7 @@ def test_lexer_diag_presumed_place(t : T?) {
     t |> success(pp_next_token(pp))
     t |> equal(pp_token_spelling(pp), "\xff")
     let shown <- [for (d in pp.lx.diags); "{pp.names[d.pname]}:{int64(d.pline)} {d.line}:{d.col} {d.what}"]
-    t |> equal(join(shown, " | "), "m.c:21 3:1 invalid UTF-8: byte 255 | p.h:51 3:1 unterminated /* comment")
+    t |> equal(join(shown, " | "), "p.h:51 3:1 unterminated /* comment | m.c:21 3:1 invalid UTF-8: byte 255")
 }
 
 [test(description = "an unterminated conditional is placed at its #if and raised past the last byte of the file that left it open, an included one too; an unterminated comment's end counted; a directive diagnostic is raised at the token the reader stands on")]

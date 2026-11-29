@@ -349,11 +349,13 @@ struct PpFileState {
     buffer : int        //!< the id of this inclusion's working buffer, an index of `Preprocessor.buffer_data`
 }
 
-//! a suspended file: its lexer with the next token, and its state
+//! a suspended file: its lexer with the next token, its state, and that token's lexer
+//! diagnostics, held out of `lx.diags` until the file resumes
 struct PpFrame {
     lx : PpLexer
     state : PpFileState
     pending : bool
+    held_diags : array<PpDiag>
 }
 
 enum private PpDirective {
@@ -581,12 +583,19 @@ def private open_file(var pp : Preprocessor; id : int; path : string; found_at :
 }
 
 //! suspend the file being read, with its next token, and open file `id`; the lexer diagnostics of
-//! that token are marked first, in the file that read it
+//! that token, not yet consumed, are held in the frame until the file resumes
+[arch(at="ARCHITECTURE_PP.md#pp-diags")]
 def private push_file(var pp : Preprocessor; id : int; path : string; found_at : int; var bytes : array<uint8>) {
-    mark_lexer_diags(pp, length(pp.lx.diags))
     var frame = PpFrame(lx <- pp.lx, state = pp.state, pending = pp.pending)
     pp.lx.flex.syms <- frame.lx.flex.syms
     pp.lx.diags <- frame.lx.diags
+    if (pp.lexer_diags_seen < length(pp.lx.diags)) {
+        frame.held_diags |> reserve(length(pp.lx.diags) - pp.lexer_diags_seen)
+        for (i in range(pp.lexer_diags_seen, length(pp.lx.diags))) {
+            frame.held_diags |> push(pp.lx.diags[i])
+        }
+        pp.lx.diags |> resize(pp.lexer_diags_seen)
+    }
     pp.frames |> emplace(frame)
     open_file(pp, id, path, found_at, bytes)
 }
@@ -605,6 +614,7 @@ def private pop_file(var pp : Preprocessor) {
     pp.lx <- frame.lx
     pp.lx.flex.syms <- syms
     pp.lx.diags <- diags
+    pp.lx.diags |> push_from(frame.held_diags)
     pp.state = frame.state
     pp.pending = frame.pending
 }
