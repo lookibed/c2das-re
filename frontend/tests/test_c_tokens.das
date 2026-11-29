@@ -94,17 +94,26 @@ def test_keywords(t : T?) {
     }
 }
 
-[test(description = "a universal character name naming a basic character, a surrogate or a code point past U+10FFFF makes its identifier an error (C11 6.4.3p2), so no keyword is spelled through one; `$`, `@`, a backquote and any other UCN stay")]
+[test(description = "a universal character name naming a basic character - `$`, `@` and a backquote among them - or a surrogate, or digits past 32 bits, is the pp-lexer's error with clang's message, in either spelling and the delimited one, so no keyword or name is spelled through one; one past U+10FFFF, Unicode whitespace, or one Annex D.1 does not admit first is a stray token, as clang lexes it; any other UCN stays in its name")]
 def test_ucn_identifiers(t : T?) {
-    t |> equal(lexed("\\u0069nt x"), "error: t.c:1:1: invalid universal character name in '\\u0069nt'")
-    t |> equal(lexed("x \\U00000041"), "error: t.c:1:3: invalid universal character name in '\\U00000041'")
-    t |> equal(lexed("\\ud800"), "error: t.c:1:1: invalid universal character name in '\\ud800'")
-    t |> equal(lexed("\\U00110000"), "error: t.c:1:1: invalid universal character name in '\\U00110000'")
-    t |> equal(lexed("\\u0080"), "error: t.c:1:1: invalid universal character name in '\\u0080'")
-    t |> equal(lexed("\\udfff"), "error: t.c:1:1: invalid universal character name in '\\udfff'")
-    t |> equal(lexed("\\U0010FFFF"), "I:\\U0010FFFF")
-    t |> equal(lexed("\\u0024y \\u0040 \\u0060 a\\u00e9 \\U0001F600"), "I:\\u0024y I:\\u0040 I:\\u0060 I:a\\u00e9 I:\\U0001F600")
-    t |> equal(lexed("x\\u00e9 x\\u00e9 \\u0069nt"), "error: t.c:1:17: invalid universal character name in '\\u0069nt'")
+    t |> equal(lexed("\\u0069nt x"), "error: t.c:1:1: character 'i' cannot be specified by a universal character name")
+    t |> equal(lexed("x \\U00000041"), "error: t.c:1:3: character 'A' cannot be specified by a universal character name")
+    t |> equal(lexed("\\ud800"), "error: t.c:1:1: invalid universal character")
+    t |> equal(lexed("\\U00110000"), "error: t.c:1:1: stray '\\U00110000'")
+    t |> equal(lexed("\\u0080"), "error: t.c:1:1: universal character name refers to a control character")
+    t |> equal(lexed("\\udfff"), "error: t.c:1:1: invalid universal character")
+    t |> equal(lexed("\\U0010FFFF"), "error: t.c:1:1: stray '\\U0010FFFF'")
+    t |> equal(lexed("\\u0024y"), "error: t.c:1:1: character '$' cannot be specified by a universal character name")
+    t |> equal(lexed("a\\u0040"), "error: t.c:1:2: character '@' cannot be specified by a universal character name")
+    t |> equal(lexed("a\\u00e9 \\U0001F600 x\\u\{e9\}"), "I:a\\u00e9 I:\\U0001F600 I:x\\u\{e9\}")
+    t |> equal(lexed("x\\u00e9 x\\u00e9 \\u0069nt"), "error: t.c:1:17: character 'i' cannot be specified by a universal character name")
+    t |> equal(lexed("a\\u\{110000\}"), "error: t.c:1:2: stray '\\u\{110000\}'")
+    t |> equal(lexed("a\\u\{D800\}"), "error: t.c:1:2: invalid universal character")
+    t |> equal(lexed("a\\u\{24\}b"), "error: t.c:1:2: character '$' cannot be specified by a universal character name")
+    t |> equal(lexed("int \\u\{69\}nt"), "error: t.c:1:5: character 'i' cannot be specified by a universal character name")
+    t |> equal(lexed("caf\\u\{1000000e9\}"), "error: t.c:1:5: hex escape sequence out of range")
+    t |> equal(lexed("x\\u00A0y"), "error: t.c:1:2: stray '\\u00A0'")
+    t |> equal(lexed("int caf\\N\{LATIN SMALL LETTER E WITH ACUTE\};"), "error: t.c:1:5: a named universal character name is not supported")
 }
 
 [test(description = "a pp-number is an integer or a floating constant by C11 6.4.4, its suffix checked; one that is neither is an error naming it")]

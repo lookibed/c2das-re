@@ -96,6 +96,7 @@ struct PpDiagnostic {
     what : string
     undecided : bool    //!< raised in a group an undecided conditional chose, or at a macro name of a condition PP.2 alone reads
     raised : PpPlace    //!< where the reader stood when it raised it (`pp_reader_place`): past the place for a call or a conditional the end left open
+    spelling : PpPlace  //!< where a macro's body wrote the token at fault when the diagnostic stands at the macro's use; line 0 for none
 }
 
 //! A token kept past its lexer: its spelling is `len` bytes at `at` of the owner's text pool.
@@ -109,6 +110,7 @@ struct PpHeld {
     at : int
     len : int
     has_space : bool
+    spelling : PpPlace  //!< where a macro's body wrote it when it stands at the macro's use, as a diagnostic's `spelling`; line 0 for none
 }
 
 //! One `#define`: the body is `count` tokens of `Preprocessor.macro_body` from `first`; a
@@ -210,7 +212,7 @@ enum PpSpelled {
 //! the expansion's `calls`, -1 for a token of the source. `spelled`, `buffer`, `at` and `len` say
 //! where its spelling lies (`pp_span_of`). `painted` marks a name read while its macro was
 //! disabled: it never expands again. `copy` is the latest argument copy it is in, an index of
-//! the expansion's `copies`, 0 for none.
+//! the expansion's `copies`, 0 for none. `made` marks a token a `#` or a `##` made.
 struct PpOutToken {
     tok : PpToken
     pline : uint
@@ -221,6 +223,7 @@ struct PpOutToken {
     at : int
     len : int
     painted : bool
+    made : bool
     copy : int
 }
 
@@ -280,7 +283,8 @@ struct PpArgCopy {
 //! The macro expansion over the directive layer, PP.3's (`pp_expand.das`): `next_token` hands out
 //! the next expanded token into `pp.tok`; `expand_line` expands the tokens of `pp.line` in place,
 //! leaving the operands of `defined` alone when `condition`; `macro_changed` hears of a `#define`
-//! of a name no macro defines and of every `#undef`, before the table changes. It keeps the call
+//! of a name no macro defines and of every `#undef`, before the table changes, and
+//! `restore_builtin` gives back a builtin name `pop_macro` restores. It keeps the call
 //! record and the pool of the spellings it made, the argument copies (`copies`, entry 0 none), the
 //! texts of the arguments no stretch of a file spells (`arg_text`), and the per-macro parameter
 //! counts `pp_macro_uses` computes (`uses_at`, an index of `uses` per macro, -1 not yet, -2 being
@@ -303,6 +307,9 @@ class PpExpansion {
         pass
     }
     def is_builtin(pp : Preprocessor; sym : int) : bool => false
+    def restore_builtin(sym : int) : void {
+        pass
+    }
 }
 
 //! An open conditional: `active` while its current group is read, `taken` once a group was (or
@@ -390,6 +397,7 @@ struct Preprocessor {
     files : array<PpFile>
     file_of : table<string; int>
     names : array<string>               //!< the presumed file names: every file's path, every `#line` name
+    marker_names : array<int>           //!< per open flag-1 line marker, the presumed name in force before it, the open files' in order
     name_of : table<string; int>
     tok : PpOutToken                    //!< the token `pp_next_token` read
     emitted : int                       //!< the tokens `pp_next_token` handed out
@@ -419,7 +427,7 @@ struct Preprocessor {
     sym_show : int
     sym_push_macro : int
     sym_pop_macro : int
-    pushed_macros : table<int; array<int>>  //!< `#pragma push_macro`'s saved definitions of a name, -1 for none
+    pushed_macros : table<int; array<int>>  //!< `#pragma push_macro`'s saved definitions of a name, -1 for none, -3 for the builtin the name is
     last_tok : PpToken                  //!< the directive's last token read
     expansion : PpExpansion?            //!< the macro expansion `pp_next_token` hands out through; none: the directive layer's tokens
     buffer_data : array<uint8?>         //!< per buffer id, the first byte of a file's working buffer, valid for the unit's life
@@ -438,6 +446,7 @@ struct Preprocessor {
     sym_gcc : int
     sym_clang : int
     sym_poison : int
+    sym_dependency : int
     sym_error : int
     sym_warning : int
 }
@@ -481,6 +490,7 @@ def private intern_directives(var pp : Preprocessor) {
     pp.sym_gcc = intern_text(pp, "GCC")
     pp.sym_clang = intern_text(pp, "clang")
     pp.sym_poison = intern_text(pp, "poison")
+    pp.sym_dependency = intern_text(pp, "dependency")
     pp.sym_error = intern_text(pp, "error")
     pp.sym_warning = intern_text(pp, "warning")
     pp.sym_has_include = intern_text(pp, "__has_include")
@@ -533,7 +543,7 @@ def private diagnose_at(var pp : Preprocessor; severity : PpSeverity; at : PpTok
 def private diagnose_held(var pp : Preprocessor; severity : PpSeverity; at : PpHeld; what : string) {
     pp.diags |> push(PpDiagnostic(severity = severity, file = at.file, offset = at.offset, line = at.line, col = at.col,
                                   pname = pp.state.pname, pline = presumed_line(pp, at.line), what = what,
-                                  undecided = pp_in_undecided_group(pp), raised = pp_reader_place(pp.lx)))
+                                  undecided = pp_in_undecided_group(pp), raised = pp_reader_place(pp.lx), spelling = at.spelling))
 }
 
 def private diagnose(var pp : Preprocessor; severity : PpSeverity; what : string) {
@@ -585,6 +595,7 @@ def private push_file(var pp : Preprocessor; id : int; path : string; found_at :
 //! the interner lets go of the closed file's bytes first, and the bytes move to `pp.closed`
 def private pop_file(var pp : Preprocessor) {
     flex_symbols_detach(pp.lx.flex.syms)
+    pp.marker_names |> resize(length(pp.marker_names) - pp.state.markers)
     var frame <- pp.frames[length(pp.frames) - 1]
     pp.frames |> pop()
     var syms <- pp.lx.flex.syms
@@ -642,7 +653,7 @@ def private mark_lexer_diags(var pp : Preprocessor; upto : int) {
     let skipped = skipping(pp)
     let undecided = pp_in_undecided_group(pp)
     for (i in range(pp.lexer_diags_seen, upto)) {
-        pp.lx.diags[i].skipped = skipped
+        pp.lx.diags[i].skipped = skipped && !pp.lx.diags[i].when_skipped
         pp.lx.diags[i].undecided = undecided
         pp.lx.diags[i].pname = pp.state.pname
         pp.lx.diags[i].pline = presumed_line(pp, pp.lx.diags[i].line)
@@ -677,7 +688,7 @@ def private mark_line_end_diags(var pp : Preprocessor) {
 [arch(at="ARCHITECTURE_PP.md#pp-diags")]
 def private consumed_on_line(var pp : Preprocessor) {
     for (i in range(pp.lexer_diags_seen, length(pp.lx.diags))) {
-        pp.lx.diags[i].directive = true
+        pp.lx.diags[i].directive = !pp.lx.diags[i].on_lines
     }
     consumed(pp)
     pp.last_tok = pp.lx.tok
@@ -795,9 +806,14 @@ def pp_buffer_data(pp : Preprocessor; buffer : int) : uint8 const? => pp.buffer_
 
 //! The bytes of token `t`'s spelling: of a file, valid for the unit's life; of a macro body, until
 //! the next `#define` grows the pool; of the expansion's pool, until the next `pp_next_token`; of a
-//! symbol, for the interner's life.
+//! symbol, for the interner's life. An identifier a UCN spells is its name in UTF-8, as clang's
+//! `-E` prints it (`ARCHITECTURE.md#pp-tokens`).
 [arch(at="ARCHITECTURE_PP.md#pp-directives")]
 def pp_span_of(var pp : Preprocessor; t : PpOutToken) : tuple<data : uint8 const?; len : int> {
+    if (spelled_by_ucn(pp, t)) {
+        let name = pp_symbol_text(pp.lx, t.tok.sym)
+        return (data = unsafe(reinterpret<uint8 const?>(name)), len = length(name))
+    }
     if (t.spelled == PpSpelled.source) {
         return (data = unsafe(pp.buffer_data[t.buffer] + t.at), len = t.len)
     } elif (t.spelled == PpSpelled.body) {
@@ -812,9 +828,16 @@ def pp_span_of(var pp : Preprocessor; t : PpOutToken) : tuple<data : uint8 const
 //! The bytes of the token `pp_next_token` read, as `pp_span_of` gives them.
 def pp_token_span(var pp : Preprocessor) : tuple<data : uint8 const?; len : int> => pp_span_of(pp, pp.tok)
 
+// whether `t` is an identifier of a file or a macro body whose spelling holds a UCN: its name is
+// shorter than its bytes
+def private spelled_by_ucn(pp : Preprocessor; t : PpOutToken) : bool {
+    return (t.tok.kind == int(PpTok.IDENTIFIER) && t.tok.sym >= 0 && (t.spelled == PpSpelled.source || t.spelled == PpSpelled.body)
+        && pp_symbol_length(pp.lx, t.tok.sym) != t.len)
+}
+
 //! The text of token `t`'s spelling, a new string.
 def pp_spelling_of(var pp : Preprocessor; t : PpOutToken) : string {
-    return pp_symbol_text(pp.lx, t.tok.sym) if (t.spelled == PpSpelled.symbol)
+    return pp_symbol_text(pp.lx, t.tok.sym) if (t.spelled == PpSpelled.symbol || spelled_by_ucn(pp, t))
     let span = pp_span_of(pp, t)
     return build_string() $(var out) {
         for (i in range(span.len)) {
@@ -1221,24 +1244,71 @@ def private read_params(var pp : Preprocessor; var m : PpMacro) : bool {
     return false
 }
 
-//! the body's own errors: `##` at either end, and in a function-like macro a `#` before no parameter
-//! (`__VA_OPT__` is one)
+//! the body's own errors in clang's order - in a function-like macro a `#` before no parameter
+//! (`__VA_OPT__` is one) and a malformed `__VA_OPT__` (`va_opt_error`), read left to right, then `##`
+//! at the start and at the end - with the body index clang places it at, one past the body for the
+//! line's end
 [arch(at="ARCHITECTURE_PP.md#pp-macros")]
-def private body_error(pp : Preprocessor; m : PpMacro) : string {
-    return "" if (m.count == 0)
+def private body_error(pp : Preprocessor; m : PpMacro) : tuple<what : string; at : int> {
+    return (what = "", at = 0) if (m.count == 0)
     let last = m.first + m.count - 1
-    if (pp.macro_body[m.first].kind == int(PpTok.HASHHASH) || pp.macro_body[last].kind == int(PpTok.HASHHASH)) {
-        return "'##' cannot appear at either end of a macro expansion"
-    }
     if (m.function_like) {
         for (i in range(m.first, last + 1)) {
-            if (pp.macro_body[i].kind == int(PpTok.HASH) && (i == last || pp.macro_body[i + 1].kind != int(PpTok.IDENTIFIER)
+            if (pp.macro_body[i].kind == int(PpTok.IDENTIFIER) && pp.macro_body[i].sym == pp.sym_va_opt) {
+                let checked = va_opt_error(pp, i, last)
+                return checked if (!empty(checked.what))
+            } elif (pp.macro_body[i].kind == int(PpTok.HASH) && (i == last || pp.macro_body[i + 1].kind != int(PpTok.IDENTIFIER)
                     || (find_index(m.params, pp.macro_body[i + 1].sym) < 0 && pp.macro_body[i + 1].sym != pp.sym_va_opt))) {
-                return "'#' is not followed by a macro parameter"
+                return (what = "'#' is not followed by a macro parameter", at = i + 1)
             }
         }
     }
-    return ""
+    if (pp.macro_body[m.first].kind == int(PpTok.HASHHASH)) {
+        return (what = "'##' cannot appear at start of macro expansion", at = m.first)
+    }
+    if (pp.macro_body[last].kind == int(PpTok.HASHHASH)) {
+        return (what = "'##' cannot appear at end of macro expansion", at = last)
+    }
+    return (what = "", at = 0)
+}
+
+// how clang names the token at body index `i` in "missing ')' after ...": a literal by its prefix's
+// kind, a token no other kind takes `<unknown>`
+def private token_named(pp : Preprocessor; i : int) : string {
+    let k = pp.macro_body[i].kind
+    return "identifier" if (k == int(PpTok.IDENTIFIER))
+    return "<numeric_constant>" if (k == int(PpTok.PP_NUMBER))
+    return "<unknown>" if (k == int(PpTok.OTHER))
+    let spelled = held_spelling(pp.macro_body[i], pp.macro_text)
+    return "'{spelled}'" if (k != int(PpTok.STRING_LITERAL) && k != int(PpTok.CHAR_CONSTANT))
+    let prefix = starts_with(spelled, "u8") ? "utf8_" : starts_with(spelled, "u") ? "utf16_" : starts_with(spelled, "U") ? "utf32_" : starts_with(spelled, "L") ? "wide_" : ""
+    return k == int(PpTok.STRING_LITERAL) ? "<{prefix}string_literal>" : "<{prefix}char_constant>"
+}
+
+//! the `__VA_OPT__` at body index `at` of a function-like macro as clang checks it at the
+//! `#define`: a `(` after it, a `)` closing it before the body ends, no `__VA_OPT__` inside and no
+//! `##` at either end of its contents; clang's error and the body index it stands at, one past the
+//! body for the line's end, or no error
+[arch(at="ARCHITECTURE_PP.md#pp-macros")]
+def private va_opt_error(pp : Preprocessor; at, last : int) : tuple<what : string; at : int> {
+    if (at == last || pp.macro_body[at + 1].kind != int(PpTok.LPAREN)) {
+        return (what = "missing '(' following __VA_OPT__", at = at + 1)
+    }
+    var depth = 0
+    for (i in range(at + 1, last + 1)) {
+        let k = pp.macro_body[i].kind
+        if (k == int(PpTok.IDENTIFIER) && pp.macro_body[i].sym == pp.sym_va_opt) {
+            return (what = "__VA_OPT__ cannot be nested within its own replacement tokens", at = i)
+        }
+        if (k == int(PpTok.HASHHASH) && i == at + 2) {
+            return (what = "'##' cannot appear at start of __VA_OPT__ argument", at = i)
+        }
+        depth += k == int(PpTok.LPAREN) ? 1 : k == int(PpTok.RPAREN) ? -1 : 0
+        if (depth == 0) {
+            return (what = pp.macro_body[i - 1].kind == int(PpTok.HASHHASH) ? "'##' cannot appear at end of __VA_OPT__ argument" : "", at = i)
+        }
+    }
+    return (what = "missing ')' after {token_named(pp, last == at + 1 ? at : last)}", at = last + 1)
 }
 
 //! Whether two definitions of one name are the same (C11 6.10.3p2): parameters, spellings, and
@@ -1291,11 +1361,6 @@ def private do_define(var pp : Preprocessor; at : PpToken) {
         more = next_on_line(pp)
     }
     m.count = length(pp.macro_body) - m.first
-    let error = body_error(pp, m)
-    if (!empty(error)) {
-        diagnose_at(pp, PpSeverity.error, at, error)
-        return
-    }
     if (!m.variadic) {
         for (i in range(m.first, m.first + m.count)) {
             if (pp.macro_body[i].sym == pp.sym_va_opt) {
@@ -1303,6 +1368,17 @@ def private do_define(var pp : Preprocessor; at : PpToken) {
                 break
             }
         }
+    }
+    let error = body_error(pp, m)
+    if (!empty(error.what)) {
+        let past = error.at > m.first + m.count - 1
+        var place = pp.macro_body[past ? error.at - 1 : error.at]
+        if (past) {
+            place.offset += place.len
+            place.col += place.len
+        }
+        diagnose_held(pp, PpSeverity.error, place, error.what)
+        return
     }
     let old = pp.macro_of?[m.name] ?? -1
     if (old >= 0 && !pp_same_definition(pp, pp.macros[old], m)) {
@@ -1609,9 +1685,12 @@ def private do_line(var pp : Preprocessor; at : PpToken; marker : bool) {
             return
         }
         unescape_line_name(pp.name_scratch, pp.lx.flex.bytes, start, len)
+        let unnamed = length(pp.name_scratch) == 1
         name = scratch_name_id(pp)
         if (marker) {
-            return if (!marker_flags(pp))
+            let left = marker_flags(pp)
+            return if (left == -2)
+            name = unnamed && left >= 0 ? left : name
         } else {
             extra_tokens(pp, "line")
         }
@@ -1619,22 +1698,27 @@ def private do_line(var pp : Preprocessor; at : PpToken; marker : bool) {
     line_applied(pp, number, name)
 }
 
-//! a line marker's flags: 1 enters a presumed file, 2 leaves one this file entered; false, the
-//! marker ignored, when a 2 has none to leave
+//! a line marker's flags: 1 enters a presumed file, 2 leaves one this file entered; the name in
+//! force before the flag 1 a 2 leaves (`pp.marker_names`), -1 when no 2 left one, and -2, the marker
+//! ignored, when a 2 has none to leave
 [arch(at="ARCHITECTURE_PP.md#pp-line")]
-def private marker_flags(var pp : Preprocessor) : bool {
+def private marker_flags(var pp : Preprocessor) : int {
+    var left = -1
     while (next_on_line(pp)) {
         if (current_is_number(pp, "1")) {
             pp.state.markers++
+            pp.marker_names |> push(pp.state.pname)
         } elif (current_is_number(pp, "2") && pp.state.markers == 0) {
             diagnose(pp, PpSeverity.error, "invalid line marker flag '2': cannot pop empty include stack")
             skip_rest(pp)
-            return false
+            return -2
         } elif (current_is_number(pp, "2")) {
             pp.state.markers--
+            left = pp.marker_names[length(pp.marker_names) - 1]
+            pp.marker_names |> pop()
         }
     }
-    return true
+    return left
 }
 
 def private current_is_number(pp : Preprocessor; digits : string) : bool => pp.lx.tok.kind == int(PpTok.PP_NUMBER) && pp_spelling_is(pp.lx, digits)
@@ -1768,7 +1852,8 @@ def private apply_pack(var pp : Preprocessor; var entry : PpPack) {
 }
 
 //! `push_macro("NAME")` or `pop_macro("NAME")` of `pp.line`: the definition of `NAME` saved, or
-//! the last one saved made current again (none: undefined); false when malformed
+//! the last one saved made current again (none: undefined; a builtin name: the builtin again, as
+//! clang saves a builtin's definition); false when malformed
 [arch(at="ARCHITECTURE_PP.md#pp-pragmas")]
 def private push_pop_macro(var pp : Preprocessor) : bool {
     let n = length(pp.line)
@@ -1777,7 +1862,8 @@ def private push_pop_macro(var pp : Preprocessor) : bool {
     return false if (first_character(spelled) != '"')
     let sym = intern_text(pp, slice(spelled, 1, length(spelled) - 1))
     if (pp.line[0].sym == pp.sym_push_macro) {
-        let current = pp.macro_of?[sym] ?? -1
+        let builtin = pp.expansion != null && pp.expansion->is_builtin(pp, sym)
+        let current = pp.macro_of?[sym] ?? (builtin ? -3 : -1)
         pp.pushed_macros[sym] |> push(current)
         return true
     }
@@ -1797,6 +1883,9 @@ def private push_pop_macro(var pp : Preprocessor) : bool {
         pp.macro_of |> erase(sym)
     } else {
         pp.macro_of[sym] = saved
+    }
+    if (saved == -3) {
+        pp.expansion->restore_builtin(sym)
     }
     return true
 }
@@ -1899,6 +1988,9 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
         pragma_message(pp)
         return
     }
+    if (gcc && pp.line[1].sym == pp.sym_dependency) {
+        dependency(pp)
+    }
     if (n >= 1 && pp.line[0].sym == pp.sym_once) {
         if (n > 1) {
             diagnose_at(pp, PpSeverity.warning, at, "extra tokens at end of #pragma once directive")
@@ -1921,6 +2013,35 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
     }
     pp.pragmas |> push(PpPragma(file = at.file, line = at.line, col = at.col, pname = pp.state.pname, pline = presumed_line(pp, at.line),
                                 emitted = pp.emitted, text = held_text(pp.line, pp.line_text)))
+}
+
+//! `#pragma GCC dependency` checks its file as clang does, the ledger keeping the line: no
+//! `"name"` or `<name>` after it is clang's error at the token in its place or just past the line,
+//! an empty name clang's error, and a file the include search does not find its fatal error, as for
+//! `#include`, each at the name; the file's time is not compared, as the file provider has none
+[arch(at="ARCHITECTURE_PP.md#pp-pragmas")]
+def private dependency(var pp : Preprocessor) {
+    let n = length(pp.line)
+    var last = 2
+    if (n > 2 && pp.line[2].kind == int(PpTok.LESS)) {
+        while (last < n && pp.line[last].kind != int(PpTok.GREATER)) {
+            last++
+        }
+    }
+    let quoted = n > 2 && pp.line[2].kind == int(PpTok.STRING_LITERAL) && pp.line_text[pp.line[2].at] == '"'u8
+    if (!quoted && (n <= 2 || pp.line[2].kind != int(PpTok.LESS) || last == n)) {
+        diagnose_held(pp, PpSeverity.error, n > 2 ? pp.line[2] : line_end(pp), "expected \"FILENAME\" or <FILENAME>")
+        return
+    }
+    let spelled = line_header_name(pp, 2, last)
+    let name = slice(spelled, 1, length(spelled) - 1)
+    var tried : array<string>
+    if (empty(name)) {
+        diagnose_held(pp, PpSeverity.error, pp.line[2], "empty filename")
+    } elif (empty(search_file(pp, name, !quoted, 0, tried)._0)) {
+        diagnose_held(pp, PpSeverity.fatal, pp.line[2], "'{name}' file not found")
+        pp.fatal = true
+    }
 }
 
 //! `#ident "text"` and its `#sccs` spelling: a pragma ledger entry, which clang's `-E` prints as an

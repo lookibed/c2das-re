@@ -145,7 +145,8 @@ no name, a token after it, a comma, nested parentheses - is reported and the que
 closing `)`, answering for the name read (0 for none); a wrong token in place of an include
 query's name or `)` answers 0 and is consumed. Either way the condition stands, as clang's. Clang expands the operand of the attribute queries and `__has_include` only; PP.3
 leaves the others' operand as written (`ARCHITECTURE_EXPAND.md` section 33), so
-`__is_target_os(linux)` asks for `linux` though the table defines `linux` as 1.
+`__is_target_os(linux)` asks for `linux` though the table defines `linux` as 1. `pp_eval_query`
+answers one feature query the same way for the text of a unit (`ARCHITECTURE_EXPAND.md` section 36).
 
 ## 51. The feature tables {#pp-eval-features}
 
@@ -165,8 +166,7 @@ regenerate-and-diff test of `compare/tests/test_pp_oracle.das` enforces.
 
 ## 52. Known differences from clang
 
-The queries are evaluated in `#if` and `#elif` lines only: in the text of a unit PP.3 hands
-`__has_builtin(x)` out as tokens, where clang expands it to its answer. `__is_target_variant_os`
+`__is_target_variant_os`
 and `__is_target_variant_environment` answer 0, as for a target with no variant. A diagnostic
 with no token of its own (the line ended) stands at the line's last token; clang places it just
 past that token. A named escape `\N{...}` fails the condition; clang resolves its name and takes it

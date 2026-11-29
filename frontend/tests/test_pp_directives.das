@@ -231,6 +231,52 @@ def test_line_marker_flags(t : T?) {
     t |> equal(diagnostics(pp), "E 2:11 invalid line marker flag '2': cannot pop empty include stack | E 8:11 invalid line marker flag '2': cannot pop empty include stack")
 }
 
+[test(description = "a line marker's flag 2 with an empty name returns to the name in force before the flag 1 it leaves, as clang does - the file's own name when none was - and a file's open flag-1 markers close with it; an empty name otherwise is the name \"\"")]
+def test_line_marker_empty_name(t : T?) {
+    let files <- [("main.c", ("a\n# 7 \"inner.h\" 1\nb\n# 9 \"inside.h\" 1\nc\n# 11 \"\" 2\nd\n#13 \"\" 2\ne\n# 15 \"\"\nf\n" +
+                              "# 20 \"m.h\" 1\n#include \"h.h\"\ng\n# 30 \"\" 2\nk\n")),
+                  ("h.h", "# 3 \"q.h\" 1\nh\n")]
+    var pp <- started(files)
+    var placed : array<string>
+    while (pp_next_token(pp)) {
+        placed |> push("{pp_token_spelling(pp)}:{pp.names[pp.tok.pname]}:{int64(pp.tok.pline)}")
+    }
+    t |> equal(join(placed, " "), "a:main.c:1 b:inner.h:7 c:inside.h:9 d:inner.h:11 e:main.c:13 f::15 h:q.h:3 g:m.h:21 k::30")
+    t |> equal(diagnostics(pp), "")
+}
+
+[test(description = "a function-like macro's __VA_OPT__ is checked at the #define as clang checks it: a ( after it, a ) closing it, no __VA_OPT__ inside, no ## at either end of its contents and no # before a non-parameter inside; each is clang's error at clang's token, an operand named as clang names it, after the warning of a macro that is not variadic, and the macro is not defined")]
+def test_va_opt_definition_errors(t : T?) {
+    let text = ("#define A(x,...) __VA_OPT__\n#define B(x,...) __VA_OPT__ x\n#define C(x,...) __VA_OPT__(\n#define D(x,...) __VA_OPT__(()\n" +
+                "#define E(x,...) __VA_OPT__(__VA_OPT__())\n#define F(x,y,...) x __VA_OPT__(##) y\n#define G(x,y,...) x __VA_OPT__(x ##) y\n" +
+                "#define I(x) __VA_OPT__ x\n#define J(x,...) __VA_OPT__(a) __VA_OPT__() ok\n#define K __VA_OPT__\n" +
+                "#define L(x,...) __VA_OPT__(# y)\n#define M(...) __VA_OPT__(#)\n#define N(...) __VA_OPT__(1\n#define O(...) __VA_OPT__(L\"s\"\n" +
+                "#define P(...) __VA_OPT__(@\n#define Q(x,...) ## __VA_OPT__(# x)\n#define S(x) #x\n#define XS(x) S(x)\nA B J K L M XS(L(1,2))\n")
+    var pp <- started([("main.c", text)])
+    t |> equal(stream(pp), "A B J K L M XS ( L ( 1 , 2 ) )")
+    t |> equal(join([for (m in pp.macros); pp_name(pp, m.name)], ","), "J,K,S,XS")
+    t |> equal(diagnostics(pp),
+               ("E 1:28 missing '(' following __VA_OPT__ | E 2:29 missing '(' following __VA_OPT__ | E 3:29 missing ')' after identifier | " +
+                "E 4:31 missing ')' after ')' | E 5:29 __VA_OPT__ cannot be nested within its own replacement tokens | " +
+                "E 6:33 '##' cannot appear at start of __VA_OPT__ argument | E 7:37 '##' cannot appear at end of __VA_OPT__ argument | " +
+                "W 8:14 __VA_OPT__ can only appear in the expansion of a variadic macro | E 8:25 missing '(' following __VA_OPT__ | " +
+                "W 10:11 __VA_OPT__ can only appear in the expansion of a variadic macro | E 11:31 '#' is not followed by a macro parameter | " +
+                "E 12:28 '#' is not followed by a macro parameter | E 13:28 missing ')' after <numeric_constant> | " +
+                "E 14:31 missing ')' after <wide_string_literal> | E 15:28 missing ')' after <unknown> | E 16:18 '##' cannot appear at start of macro expansion"))
+}
+
+[test(description = "#pragma GCC dependency checks its file as clang does: no \"name\" or <name> is an error at the token in its place or just past the line, an empty name is an error, a file not found is fatal at the name, extra tokens are no error, and the ledger keeps each line")]
+def test_pragma_dependency(t : T?) {
+    var pp <- started([("main.c", ("#pragma GCC dependency\n#pragma GCC dependency \"h.h\" extra words\n#pragma GCC dependency foo\n" +
+                                   "#pragma GCC dependency L\"h.h\"\n#pragma GCC dependency <h.h\n#pragma GCC dependency \"\"\n#pragma GCC dependency <>\n" +
+                                   "#pragma GCC dependency \"none.h\"\nx\n")), ("h.h", "")])
+    t |> equal(stream(pp), "")
+    t |> equal(join([for (d in pp.diags); "{d.line}:{d.col} {d.what}"], " | "),
+               ("1:23 expected \"FILENAME\" or <FILENAME> | 3:24 expected \"FILENAME\" or <FILENAME> | 4:24 expected \"FILENAME\" or <FILENAME> | " +
+                "5:24 expected \"FILENAME\" or <FILENAME> | 6:24 empty filename | 7:24 empty filename | 8:24 'none.h' file not found"))
+    t |> equal(length(pp.pragmas), 8)
+}
+
 [test(description = "nested conditionals take one group each, a skipped group's directives only nest, and misplaced ones are errors")]
 def test_conditionals(t : T?) {
     t |> run("groups taken and skipped, nesting inside a skipped group") @(t : T?) {
@@ -351,7 +397,7 @@ def test_define(t : T?) {
 def test_define_errors(t : T?) {
     var pp <- started([("main.c", "#define\n#define 1\n#define defined\n#define A(x, x)\n#define B(x\n#define C(x y)\n#define D(1)\n#define E(...) # __VA_ARGS__\n#define F(x) # y\n#define G ## x\n#define H x ##\n#define I(__VA_ARGS__)\n#define R 1\n#define R  1\n#define R 2\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "E 1:2 macro name missing | E 2:9 macro name must be an identifier | E 3:9 'defined' cannot be used as a macro name | E 4:14 duplicate macro parameter name | E 5:11 missing ')' in macro parameter list | E 6:13 expected comma in macro parameter list | E 7:11 invalid token in macro parameter list | E 9:2 '#' is not followed by a macro parameter | E 10:2 '##' cannot appear at either end of a macro expansion | E 11:2 '##' cannot appear at either end of a macro expansion | E 12:11 __VA_ARGS__ can only appear in the expansion of a C99 variadic macro | W 15:2 'R' macro redefined")
+    t |> equal(diagnostics(pp), "E 1:2 macro name missing | E 2:9 macro name must be an identifier | E 3:9 'defined' cannot be used as a macro name | E 4:14 duplicate macro parameter name | E 5:11 missing ')' in macro parameter list | E 6:13 expected comma in macro parameter list | E 7:11 invalid token in macro parameter list | E 9:16 '#' is not followed by a macro parameter | E 10:11 '##' cannot appear at start of macro expansion | E 11:13 '##' cannot appear at end of macro expansion | E 12:11 __VA_ARGS__ can only appear in the expansion of a C99 variadic macro | W 15:2 'R' macro redefined")
     t |> equal(join([for (m in pp.macros); pp_name(pp, m.name)], ","), "E,R,R,R")
 }
 
@@ -516,7 +562,7 @@ def test_define_param_list_ends(t : T?) {
 def test_define_hash_in_body(t : T?) {
     var pp <- started([("main.c", "#define S # x\n#define T(x) x #\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "E 2:2 '#' is not followed by a macro parameter")
+    t |> equal(diagnostics(pp), "E 2:17 '#' is not followed by a macro parameter")
     t |> equal(join([for (m in pp.macros); pp_name(pp, m.name)], ","), "S")
 }
 
@@ -843,6 +889,15 @@ def private lexer_marks(pp : Preprocessor) : string {
     return join(parts, " | ")
 }
 
+[test(description = "a UCN clang refuses is its error on a directive's line too, and in a skipped group too but for digits past 32 bits, as clang diagnoses it; an invalid UTF-8 byte on a directive's line stays marked so")]
+def test_refused_ucn_marks(t : T?) {
+    var pp <- started([("main.c", "#define m\\u0024n 1\n#if 0\na\\u0024b caf\\u\{1000000e9\}\n#endif\n#define q \xff\n#ifdef r\\u\{D800\}\n#endif\n")])
+    t |> equal(stream(pp), "")
+    t |> equal(lexer_marks(pp), ("1:10 character '$' cannot be specified by a universal character name | " +
+                                 "3:2 character '$' cannot be specified by a universal character name | 3:14 hex escape sequence out of range skipped | " +
+                                 "5:11 invalid UTF-8: byte 255 directive | 6:9 invalid universal character"))
+}
+
 [test(description = "an #elif or #else line ending an active group is read as that group's, as clang reads it: a poisoned name on it is an error and its bad byte is not skipped; the line of one ending a skipped group or met in one stays quiet")]
 def test_elif_else_after_active_group_read_active(t : T?) {
     var pp <- started([("main.c", ("#pragma GCC poison zap\n#if 1\n#elif zap \xff\n#endif\n#if 1\n#else zap \xff\n#endif\n#if 0\n#elif 1\n#else zap\n#endif\n" +
@@ -950,4 +1005,33 @@ def test_pragma_gcc_clang_alone(t : T?) {
     t |> equal(stream(pp), "int x ;")
     t |> equal(diagnostics(pp), "")
     t |> equal(pragma_rows(pp), "1:2@0 GCC | 2:2@0 clang")
+}
+
+[test(description = "#pragma GCC dependency <name> searches the include path as #include <name> does: found in inc is no error, not found is fatal (clang -Iinc)")]
+def test_pragma_dependency_angled(t : T?) {
+    var pp <- started([("main.c", "#pragma GCC dependency <h.h>\n#pragma GCC dependency <none.h>\nx\n"), ("inc/h.h", "")], "main.c", array<string>(), array<string>("inc"))
+    t |> equal(stream(pp), "")
+    t |> equal(join([for (d in pp.diags); "{d.line} {d.what}"], " | "), "2 'none.h' file not found")
+}
+
+
+[test(description = "#pragma GCC dependency \"\" is clang's error 'empty filename' at the name, and the unit reads on")]
+def test_pragma_dependency_empty_name(t : T?) {
+    var pp <- started([("main.c", "#pragma GCC dependency \"\"\nx\n")])
+    t |> equal(stream(pp), "x")
+    t |> equal(join([for (d in pp.diags); "{d.line}:{d.col} {d.what}"], " | "), "1:24 empty filename")
+}
+
+[test(description = "#pragma GCC dependency's errors stand at the name as clang places them: a file not found at its name, an unclosed < at the <")]
+def test_pragma_dependency_clang_columns(t : T?) {
+    var pp <- started([("main.c", "#pragma GCC dependency <h.h\n#pragma GCC dependency \"none.h\"\n")])
+    stream(pp)
+    t |> equal(join([for (d in pp.diags); "{d.line}:{d.col} {d.what}"], " | "), "1:24 expected \"FILENAME\" or <FILENAME> | 2:24 'none.h' file not found")
+}
+
+[test(description = "a __VA_OPT__ whose ) is missing after a number: clang 22 names the token <numeric_constant>")]
+def test_va_opt_missing_paren_after_number(t : T?) {
+    var pp <- started([("main.c", "#define N(x,...) __VA_OPT__(1\n#define M(x,...) __VA_OPT__(a 1\n")])
+    stream(pp)
+    t |> equal(join([for (d in pp.diags); "{d.line} {d.what}"], " | "), "1 missing ')' after <numeric_constant> | 2 missing ')' after <numeric_constant>")
 }
