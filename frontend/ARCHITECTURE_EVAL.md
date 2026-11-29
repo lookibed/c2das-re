@@ -176,7 +176,9 @@ past that token. A named escape `\N{...}` fails the condition; clang resolves it
 in an `L`, `u` or `U` constant when the code point fits (`U'\N{GREEK SMALL LETTER ALPHA}'`). A
 target query's name clang's triple parser reads by its prefix (`__is_target_os(linuxfoo)`) answers
 0 unless the table lists it. `__has_warning` takes a name of any length and a single string
-literal; clang warns for a name shorter than three characters and joins adjacent literals.
+literal; clang warns for a name shorter than three characters and joins adjacent literals. An include
+query's missing `)` after a name a macro's body brings stands one column past the macro's use;
+clang gives that error no location.
 
 ## 90. Where an angled header name ends {#pp-header-name-split}
 
