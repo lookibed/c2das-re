@@ -151,6 +151,30 @@ def test_if_include_query_closed_by_shr_and_ge(t : T?) {
     }
 }
 
+[test(description = "with no macro expansion, a >> or >= after an include query's closed <...> is the operator it reads as, not a header name's end: __has_include(<a.h>) >= 1 and (__has_include(<a.h>) >> 1) == 0 are true with no diagnostic (clang 22 -E: yes2, yes3)")]
+def test_if_closed_angled_query_then_shift_not_split(t : T?) {
+    var pp <- started([("main.c", "#if __has_include(<a.h>) >= 1\nyes2\n#endif\n#if (__has_include(<a.h>) >> 1) == 0\nyes3\n#endif\n"), ("inc/a.h", "int h;\n")], "main.c", array<string>(), ["inc"])
+    t |> equal(stream(pp), "yes2 yes3")
+    t |> equal(diagnostics(pp), "")
+}
+
+[test(description = "with no macro expansion, a >> after an include query's \"...\" name is the shift operator: __has_include(\"a.h\")>>1 is 0, no header name is split (clang 22 -E: no1)")]
+def test_if_string_query_then_shift_not_split(t : T?) {
+    var pp <- started([("main.c", "#if __has_include(\"a.h\")>>1\nyes1\n#else\nno1\n#endif\n"), ("inc/a.h", "int h;\n")], "main.c", array<string>(), ["inc"])
+    t |> equal(stream(pp), "no1")
+    t |> equal(diagnostics(pp), "")
+}
+
+[test(description = "with no macro expansion, __has_include_next's and __has_embed's <...> end at the first > byte of a >> too (clang 22: __has_include_next E 1:25 missing ')' then E 1:27; __has_embed E 1:20 expected identifier then E 1:22 expected value - PP's embed-parameter policy stands at 1:22)")]
+def test_if_include_next_and_embed_query_closed_by_shr(t : T?) {
+    var next <- started([("main.c", "#if __has_include_next(<a>>)\nyes\n#endif\n")])
+    t |> equal(stream(next), "")
+    t |> equal(diagnostics(next), "E 1:25 missing ')' after '__has_include_next' | E 1:27 invalid token at start of a preprocessor expression")
+    var embed <- started([("main.c", "#if __has_embed(<a>>)\nyes\n#endif\n")])
+    t |> equal(stream(embed), "")
+    t |> equal(diagnostics(embed), "E 1:20 __has_embed parameters are not read")
+}
+
 [test(description = "a file with #pragma once is read once; a second #include of it is skipped and recorded so")]
 def test_pragma_once(t : T?) {
     let files <- [("main.c", "#include \"a.h\"\n#include \"./a.h\"\n#include \"a.h\"\nend\n"), ("a.h", "#pragma once\nonce_a\n")]
@@ -868,6 +892,13 @@ def test_lexer_diag_after_include_met_after_the_header(t : T?) {
     t |> equal(diagnostics(pp), "E 1:2 unterminated conditional directive")
 }
 
+[test(description = "with nested includes, each includer's line after its #include is diagnosed after its header's and before its own includer's: main.c -> a.h -> b.h with a bad byte after each #include gives b.h's, then a.h's, then main.c's (clang 22: b.h:1:3, a.h:2:1, main.c:2:1)")]
+def test_lexer_diags_nested_includes_held_per_frame(t : T?) {
+    var pp <- started([("main.c", "#include \"a.h\"\n\xff\n"), ("a.h", "#include \"b.h\"\n\xff\n"), ("b.h", "h \xff\n")])
+    t |> equal(stream(pp), "h \xff \xff \xff")
+    t |> equal(lexer_diagnostics(pp), "3:1:3 invalid UTF-8: byte 255 | 2:2:1 invalid UTF-8: byte 255 | 0:2:1 invalid UTF-8: byte 255")
+}
+
 [test(description = "a lexer diagnostic carries the presumed line and file #line gives its place, kept when the header it was met in closes in the same read, and the includer's for the token after an #include line, met after the header's (clang 22: p.h:51:1, then m.c:21:1)")]
 def test_lexer_diag_presumed_place(t : T?) {
     var pp <- started([("main.c", "#line 20 \"m.c\"\n#include \"h.h\"\n\xff z\n"), ("h.h", "#line 50 \"p.h\"\nh\n/* open")])
@@ -981,6 +1012,13 @@ def test_lexer_diag_undecided_mark(t : T?) {
     var pp <- started([("main.c", "#define N 1\n#if N\n\xff a\n#endif\n\xff b\n")])
     stream(pp)
     t |> equal(lexer_marks(pp), "3:1 invalid UTF-8: byte 255 skipped undecided | 5:1 invalid UTF-8: byte 255")
+}
+
+[test(description = "a lexer diagnostic on the line after an #include inside a group an undecided conditional took is marked undecided when the includer resumes, after the header's (also undecided); one after the #endif is not (the order is clang 22's with the group taken, #if N: h.h:1:3, main.c:4:1, main.c:6:1)")]
+def test_lexer_diag_held_in_undecided_group(t : T?) {
+    var pp <- started([("main.c", "#define N 1\n#if !N\n#include \"h.h\"\n\xff a\n#endif\n\xff b\n"), ("h.h", "h \xff\n")])
+    t |> equal(stream(pp), "h \xff \xff a \xff b")
+    t |> equal(lexer_marks(pp), "1:3 invalid UTF-8: byte 255 undecided | 4:1 invalid UTF-8: byte 255 undecided | 6:1 invalid UTF-8: byte 255")
 }
 
 [test(description = "#pragma GCC poison passes over __VA_ARGS__ and __VA_OPT__, as clang does: a variadic body using them is no error")]

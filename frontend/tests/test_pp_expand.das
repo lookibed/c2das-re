@@ -1157,6 +1157,23 @@ def test_include_query_missing_paren_gives_no_value(t : T?) {
     t |> equal(r.diags, "E 1:20 missing ')' after '__has_include' | E 4:24 missing ')' after '__has_include' | E 7:28 missing ')' after '__has_include' | E 7:30 expected end of line in preprocessor expression")
 }
 
+[test(description = "an include query's < that a macro body brings is no header name, so a >> there closes nothing: #define Q __has_include(<a>>) / #if Q is expected '>' with no 'missing )' and the group not taken (clang 22: E 2:6 expected '>' and E 2:6 expected value - the section 52 known difference, PP placing it at the < 2:5 once); #define L < / __has_include(L a.h>>0) the same at 2:19")]
+def test_macro_body_shr_closes_no_header_name(t : T?) {
+    let r = expanded("#define Q __has_include(<a>>)\n#if Q\nyes\n#endif\n")
+    t |> equal(r.out, "")
+    t |> equal(r.diags, "E 2:5 expected '>'")
+    let l = expanded("#define L <\n#if __has_include(L a.h>>0)\nyes\n#endif\n")
+    t |> equal(l.out, "")
+    t |> equal(l.diags, "E 2:19 expected '>'")
+}
+
+[test(description = "an include query's missing ) for a name a macro body brings is placed past the macro's use (PP 2:6, clang 22 none: 'error: missing ')' after '__has_include'' with notes only), then clang's 'expected end of line' at the use 2:5; the group is taken")]
+def test_include_query_missing_paren_in_macro_body_place(t : T?) {
+    let r = expanded("#define Q2 __has_include(<a.h> 1)\n#if Q2\nyes2\n#endif\n", [("a.h", "")])
+    t |> equal(r.out, "yes2")
+    t |> equal(r.diags, "E 2:6 missing ')' after '__has_include' | E 2:5 expected end of line in preprocessor expression")
+}
+
 [test(description = "a name holding a raw character Annex D does not admit is one name, as clang lexes it: #define a\u00abb defines that name, not a, and its use is replaced (clang 22 -E: 1 a)")]
 def test_define_name_with_raw_non_annex_d_character(t : T?) {
     let r = expanded("#define a\u00abb 1\na\u00abb a\n")
