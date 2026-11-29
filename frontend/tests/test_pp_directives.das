@@ -133,6 +133,24 @@ def test_missing_file(t : T?) {
     t |> equal(diagnostics(empty_name), "E 1:10 empty filename | E 2:2 expected \"FILENAME\" or <FILENAME> | W 3:16 extra tokens at end of #include directive")
 }
 
+[test(description = "an #include's <...> ends at the first > byte, as clang lexes a header name: the rest of a >> or >= after it is the extra tokens' warning, the header read (clang 22: W 1:15)")]
+def test_include_angled_closed_by_shr_and_ge(t : T?) {
+    for (line in ["#include <a.h>>\nx\n", "#include <a.h>=\nx\n"]) {
+        var pp <- started([("main.c", line), ("inc/a.h", "int h;\n")], "main.c", array<string>(), ["inc"])
+        t |> equal(stream(pp), "int h ; x")
+        t |> equal(diagnostics(pp), "W 1:15 extra tokens at end of #include directive")
+    }
+}
+
+[test(description = "with no macro expansion, an #if's include query ends its <...> at the first > byte of a >>, >= or >>=, as clang lexes a header name on the line (clang 22: E 1:20, then E 1:22 at what is left of the token)")]
+def test_if_include_query_closed_by_shr_and_ge(t : T?) {
+    for (src in ["#if __has_include(<a>>)\nyes\n#endif\n", "#if __has_include(<a>=b>)\nyes\n#endif\n", "#if __has_include(<a>>=b)\nyes\n#endif\n"]) {
+        var pp <- started([("main.c", src)])
+        t |> equal(stream(pp), "")
+        t |> equal(diagnostics(pp), "E 1:20 missing ')' after '__has_include' | E 1:22 invalid token at start of a preprocessor expression")
+    }
+}
+
 [test(description = "a file with #pragma once is read once; a second #include of it is skipped and recorded so")]
 def test_pragma_once(t : T?) {
     let files <- [("main.c", "#include \"a.h\"\n#include \"./a.h\"\n#include \"a.h\"\nend\n"), ("a.h", "#pragma once\nonce_a\n")]

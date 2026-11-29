@@ -103,7 +103,7 @@ optional name, anything but a number asking for "a positive integer argument" as
 an `#if` or `#elif` line the operand of `defined` - `defined X` and `defined ( X )`, written or
 produced by a macro - is left as written, and so is the `< ... >` of `__has_include ( < ... > )`
 and `__has_include_next`, which clang lexes as a header name (`#define linux 1` leaves
-`<linux/version.h>`), and `__has_embed`'s - when a `>` follows on the line (`closed_ahead`); with
+`<linux/version.h>`), and `__has_embed`'s - when a `>` follows on the line (`closed_ahead`; a `>>` or `>=` there splits, `ARCHITECTURE_EVAL.md` section 90); with
 none the tokens after `<` are expanded, so a macro can bring the `>`. The parenthesized operand of the queries clang reads
 unexpanded - `__has_feature`, `__has_extension`, `__has_builtin`, `__has_constexpr_builtin`,
 `__has_warning`, `__is_identifier`, `__is_target_*`, `__building_module` - is left as written too
