@@ -176,6 +176,14 @@ def test_ucn_names(t : T?) {
     t |> equal(lexed("a\\u\{e9\}b \\u\{ \\u00e9\\u\{4e00\} \"\\u00e9\""), "I:a\\u\{e9\}b O:\\ I:u P:\{ I:\\u00e9\\u\{4e00\} S:\"\\u00e9\"")
 }
 
+[test(description = "a raw UTF-8 character past an identifier's first one continues it unless it is Unicode whitespace, whether Annex D admits it or not, as clang's lexer carries on for recovery: a\u00abb, a\u2030b, a C1 control, a private-use character, U+FFFE and U+10FFFF are each one name; U+00A0, U+0085, U+2028 and U+3000 end it (clang 22 -E)")]
+def test_raw_utf8_name_continuation(t : T?) {
+    t |> equal(names("a\u00abb a\u2030b a\u0080b a\u009fb a\ue000b a\ufffeb a\U0010FFFFb a\ud7ffb"),
+               "a\u00abb a\u2030b a\u0080b a\u009fb a\ue000b a\ufffeb a\U0010FFFFb a\ud7ffb")
+    t |> equal(names("a\u00a0b a\u0085b a\u2028b a\u3000b a\u1680b"), "a b a b a b a b a b")
+    t |> equal(lexed("x\u00ab y\u00ab1"), "I:x\u00ab I:y\u00ab1")
+}
+
 // every token of `text`, as `lexed` gives them, then each lexer diagnostic, `<line>:<col> <what>`
 def private lexed_with_diags(text : string) : string {
     var lx : PpLexer

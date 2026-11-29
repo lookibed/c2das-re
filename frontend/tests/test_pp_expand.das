@@ -1157,6 +1157,13 @@ def test_include_query_missing_paren_gives_no_value(t : T?) {
     t |> equal(r.diags, "E 1:20 missing ')' after '__has_include' | E 4:24 missing ')' after '__has_include' | E 7:28 missing ')' after '__has_include' | E 7:30 expected end of line in preprocessor expression")
 }
 
+[test(description = "a name holding a raw character Annex D does not admit is one name, as clang lexes it: #define a\u00abb defines that name, not a, and its use is replaced (clang 22 -E: 1 a)")]
+def test_define_name_with_raw_non_annex_d_character(t : T?) {
+    let r = expanded("#define a\u00abb 1\na\u00abb a\n")
+    t |> equal(r.out, "1 a")
+    t |> equal(r.diags, "")
+}
+
 [test(description = "a GNU comma that ## pastes onto the token before it goes with that ## when the call wrote no variadic argument, as clang drops both: x ## , ## __VA_ARGS__ of A(1) is 1, and the paste errors stand when a variadic argument is written")]
 def test_pasted_gnu_comma(t : T?) {
     let r = expanded("#define A(x,...) x##,##__VA_ARGS__\n[A(1)] [A(1,2)] [A(1,)] [A()]\n")

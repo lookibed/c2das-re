@@ -248,7 +248,9 @@ tokens: no search, and a file without splices pays a field copy per token.
 The rule list is C11 6.4's pp-token grammar with clang's choices where the standard leaves one:
 
 - an identifier takes ASCII letters, digits, `_`, `$`, UCNs (`\u{...}`, `\N{...}`) and C11 Annex
-  D's UTF-8 code points (D.2's not first), clang's C11 table; each is IDENTIFIER, keywords included;
+  D's UTF-8 code points (D.2's not first), clang's C11 table; past the first character any UTF-8
+  character but clang's Unicode whitespace continues it, as clang carries on past one its table
+  does not admit (`a«b` is one name); each is IDENTIFIER, keywords included;
 - a pp-number (6.4.8) is a digit or a dot and a digit, then digits, letters, `_`, dots, UCNs,
   Annex D code points and an exponent sign after `e`, `E`, `p` or `P`: `1..2`, `.5e`, `12abc` and
   `1é` are one token each, `1$` is `1` then `$`;
