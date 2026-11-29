@@ -512,20 +512,15 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
 }
 
 // the `:` that ends label, `case` or `default` node `n`: the token after a name or `default`, after
-// a case value the first `:` outside brackets that closes no `?`
+// a case value the first `:` that closes no `?` (a constant expression holds no other `:`)
 def private label_colon(p : CParser; n : CNodeRec) : int {
     var t = n.tok + 1
-    var depth = 0
     var conds = 0
     while (n.kind == CNode.CASE) {
         let k = p.unit.toks[t].kind
-        if (k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.LBRACE)) {
-            depth++
-        } elif (k == int(CTok.RPAREN) || k == int(CTok.RBRACKET) || k == int(CTok.RBRACE)) {
-            depth--
-        } elif (depth == 0 && k == int(CTok.QUESTION)) {
+        if (k == int(CTok.QUESTION)) {
             conds++
-        } elif (depth == 0 && k == int(CTok.COLON)) {
+        } elif (k == int(CTok.COLON)) {
             break if (conds == 0)
             conds--
         }
