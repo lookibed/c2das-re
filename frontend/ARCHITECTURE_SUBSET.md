@@ -59,12 +59,9 @@ linux's `va_list` array of one record interned as the record. Every other type i
 own parts. The pool keeps the C types, so conversions and calls follow C; only the table reads as
 Dumper A spells.
 
-## 94. The asm barrier {#c-subset-asm}
+## 94. The asm barrier
 
-An asm statement with an empty template (adjacent empty literals included), no output and no
-input, at most clobbers, is a compiler barrier: it orders nothing a das run observes, and it is
-the empty statement. Template text is machine code and an operand a register binding: both are
-refused; `asm goto` is refused by the parser.
+The asm compiler barrier is a statement form: `ARCHITECTURE_STATEMENTS.md`, section "Statements".
 
 ## 95. The `mode` attribute {#c-subset-mode}
 

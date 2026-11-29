@@ -31,8 +31,6 @@ def private is_float(r : CIr; t : int) : bool => kind_of(r, t) == "float"
 
 def private is_ptr(r : CIr; t : int) : bool => kind_of(r, t) == "ptr"
 
-def private is_record(r : CIr; t : int) : bool => kind_of(r, t) == "struct" || kind_of(r, t) == "union"
-
 // whether an object of pool type `t` is const-qualified: its own qualifiers, or an array's element's
 def private is_const(r : CIr; t : int) : bool {
     return true if ((r.quals[t] & C_CONST) != 0)
@@ -74,17 +72,15 @@ def private offsetof_node(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
         return null
     }
     let rec = unq(r, of_t)
-    if (!is_record(r, rec) || !key_exists(r.layouts, rec)) {
+    if (!key_exists(r.layouts, rec)) {
         c_reject(r, p, node.tok, "an offsetof of other than a complete struct or union")
+        return null
+    } elif (c_defined_later(r, rec, node.tok)) {
+        c_reject(r, p, node.tok, "an offsetof of a struct or union defined only after it")
         return null
     }
     let name = c_symbol_text(p.unit, desig.a)
-    var field = -1
-    for (f, idx in r.pool[rec].fields, count()) {
-        if (field < 0 && f.name == name) {
-            field = idx
-        }
-    }
+    let field = find_index_if(r.pool[rec].fields) $(f) => f.name == name
     if (field < 0 && !empty(c_member_path(r, rec, name))) {
         c_refuse(r, p, desig.tok, "an offsetof of a member '{name}' an anonymous member holds", ", which Dumper A does not lower")
         return null
@@ -239,7 +235,7 @@ def private function_alignment(var r : CIr; var p : CParser; n : int) : int {
         named = p.ast.nodes[named].a
     }
     let target = p.ast.nodes[named]
-    return -1 if (target.kind != CNode.IDENT || r.unit_items < 0)
+    return -1 if (target.kind != CNode.IDENT)
     var align = -1
     var at = r.unit_items
     while (at >= 0 && p.ast.nodes[at].tok < target.tok) {
@@ -560,11 +556,8 @@ def private initializer_state(r : CIr; x : CirExpr?; statics : int) : Fold {
     } elif (x.e == "str_lit") {
         return Fold.folds
     }
-    let s = x.e == "compound_lit" ? place_state(r, x, statics) : fold_state(r, x, statics)
-    if (s == Fold.address && x.e == "compound_lit") {
-        // a record or an array a compound literal copies: its own items decide
-        return Fold.folds
-    } elif (s == Fold.address || s == Fold.literal) {
+    let s = fold_state(r, x, statics)
+    if (s == Fold.address || s == Fold.literal) {
         // an address fills a pointer, or an integer of the pointer's width
         return is_ptr(r, x.t) || is_int(r, x.t) ? Fold.folds : Fold.unsure
     }
@@ -578,7 +571,7 @@ def private initializer_state(r : CIr; x : CirExpr?; statics : int) : Fold {
 [arch(at="ARCHITECTURE_CONSTS.md#c-consts-case")]
 def c_case_value(var r : CIr; var p : CParser; n : int; tok : int; var v : int64&) : bool {
     var x = c_expr(r, p, n)
-    let folded = x != null && c_fold(r, x, v)
+    let folded = c_fold(r, x, v)
     var theirs = 0l
     let dumper_a = folded ? dumper_a_fold(r, x, theirs) : 0
     delete_expr(x)

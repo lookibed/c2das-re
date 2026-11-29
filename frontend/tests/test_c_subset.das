@@ -6,8 +6,8 @@ require daslib/strings_boost
 require ../c_ir.das
 
 //! The rest of Dumper A's subset in `frontend/` (`ARCHITECTURE_SUBSET.md`): the `__builtin_*`
-//! functions with clang's prototypes, `va_list` and `va_arg`, glibc's `jmp_buf`, the asm barrier,
-//! the `mode` attribute, GNU case ranges, a library function's K&R composite, the attribute lists,
+//! functions with clang's prototypes, `va_list` and `va_arg`, glibc's `jmp_buf`, the `mode`
+//! attribute, GNU case ranges, a library function's K&R composite, the attribute lists,
 //! `__func__`, and every refusal with its place.
 
 // a table entry as C spells it, short: a record its kind and name, a function `fn`
@@ -179,13 +179,6 @@ def test_jmp_buf(t : T?) {
     t |> equal(subset_of(unit + "int h(int (*)(jmp_buf)); jmp_buf e;"), "typedefdecl jmp_buf ; _setjmp:struct jmp_buf(:struct jmp_buf*) ; h:struct jmp_buf*(:struct jmp_buf*) ; e:struct jmp_buf")
     t |> equal(subset_of(unit + "jmp_buf e; int (*fp)(jmp_buf) = _setjmp; int f(void) \{ return _setjmp(e); \}"),
                "typedefdecl jmp_buf ; _setjmp:struct jmp_buf(:struct jmp_buf*) ; e:struct jmp_buf ; fp:struct jmp_buf*=FunctionToPointerDecay<struct jmp_buf*>(_setjmp) ; f:fn()() ; return call<int>(FunctionToPointerDecay<struct jmp_buf*>(_setjmp); ArrayToPointerDecay<struct jmp_buf*>(e))")
-}
-
-[test(description = "an asm barrier - an empty template, no operand, at most clobbers - is the empty statement; template text and operands refused")]
-def test_asm(t : T?) {
-    t |> equal(subset_of("void f(void) \{ asm(\"\"); __asm__ __volatile__(\"\" \"\" : : : \"memory\"); \}"), "f:fn()() ; null ; null")
-    t |> equal(subset_of("void f(void) \{ asm(\"nop\"); \}"), "error: t.c:1:16: inline asm with template text is not typed yet, which is machine code")
-    t |> equal(subset_of("void f(int x) \{ asm(\"\" : \"=r\"(x)); \}"), "error: t.c:1:17: inline asm with operands is not typed yet, which bind registers")
 }
 
 [test(description = "the mode attribute: an integer or an enum becomes the integer of the mode's width and its own sign, QI and byte a signed or unsigned char, HI a short, SI an int, DI and word the dialect's 64-bit type; a mode after a declarator other than a name, another mode or another type refused")]

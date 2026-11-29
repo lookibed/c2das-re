@@ -94,7 +94,7 @@ struct CTypes {
     init_count : function<(var b : CTypes; var p : CParser; init, elem : int) : int> //!< the count an unsized array takes from an initializer list (`c_inits.das`); null for none
     init_static : bool                      //!< a static object's initializer is being read, where a flexible array member takes a value
     compound_literal : function<(var b : CTypes; var p : CParser; n : int) : CirExpr?> //!< a compound literal's C-IR (`c_inits.das`); null for none
-    expr_type : function<(var b : CTypes; var p : CParser; n : int) : int> //!< the pool type of an expression, which no conversion reaches (`typeof`); null for none
+    expr_type : function<(var b : CTypes; var p : CParser; n : int) : int> //!< the pool type of an expression, which no conversion reaches (`typeof`); -1 with the error set
     constant_expr : function<(var b : CTypes; var p : CParser; n : int) : CirExpr?> //!< an `offsetof`, an alignment, a type trait or a `__builtin_constant_p` call's C-IR (`c_consts.das`); null for none
     opaque : table<int; COpaque>            //!< the records Dumper A writes as an opaque one (a `va_list`, glibc's `jmp_buf`): what the table holds for each
     va_record : int                         //!< the opaque `va_list` record, -1 until the unit names `__builtin_va_list`
@@ -1204,11 +1204,8 @@ def c_specifier_type(var b : CTypes; var p : CParser; specs : int) : int {
             named = named_type(b, p, at)
             return -1 if (named < 0)
         } elif (n.kind == CNode.SPEC_TYPEOF_EXPR) {
-            named = b.expr_type != null ? invoke(b.expr_type, b, p, n.a) : -1
-            if (named < 0) {
-                refuse(b, p, n.tok, "typeof of an expression")
-                return -1
-            }
+            named = invoke(b.expr_type, b, p, n.a)
+            return -1 if (named < 0)
         } elif (n.kind == CNode.SPEC_ALIGNAS_EXPR || n.kind == CNode.SPEC_ALIGNAS_TYPE) {
             refuse(b, p, n.tok, "an _Alignas alignment")
             return -1

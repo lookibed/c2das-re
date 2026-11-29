@@ -321,14 +321,17 @@ def c_held_in(r : CIr; t : int; v : int64) : int64 => held_in(r, t, v)
 def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
     return false if (x == null || !is_int(r, x.t))
     if (x.e == "int_lit") {
+        // msvc's wrapped `ll` literal is written `-N`, its value
+        let negative = starts_with(x.v, "-")
         var u = 0ul
-        for (ch in x.v) {
+        for (ch in negative ? slice(x.v, 1) : x.v) {
             u = u * 10ul + uint64(ch - '0')
         }
-        v = held_in(r, x.t, int64(u))
+        v = held_in(r, x.t, negative ? -int64(u) : int64(u))
         return true
     } elif (x.e == "sizeof_v" || x.e == "alignof_v" || x.e == "offsetof") {
-        v = int64(x.trait_v)
+        // a function type's size is GNU's 1 as clang folds it; the node keeps the width Dumper A writes
+        v = x.e == "sizeof_v" && r.pool[x.of_t].k == "func" ? 1l : int64(x.trait_v)
         return true
     } elif (x.e == "enum_ref") {
         v = held_in(r, x.t, int64(x.trait_v))
@@ -354,12 +357,16 @@ def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
 }
 
 // the value of integer cast `x` into `v`: of an integer constant expression, or of a floating
-// constant cast at once to the integer type (C11 6.6p6), truncated toward zero
+// constant cast at once to the integer type (C11 6.6p6), truncated toward zero; to `_Bool` any
+// nonzero floating value is 1 (6.3.1.2p1), never its truncation
 def private fold_cast(r : CIr; x : CirExpr?; var v : int64&) : bool {
     var inner = 0l
-    if (x.a != null && x.a.e == "float_lit") {
+    if (x.a != null && x.a.e == "float_lit" && is_bool(r, x.t)) {
+        v = x.a.v != "0x0p+0" ? 1l : 0l
+        return true
+    } elif (x.a != null && x.a.e == "float_lit") {
         // a floating constant's value the integer type does not hold is no integer constant (C11 6.3.1.4p1)
-        return false if (!c_float_integer(x.a.v, inner) || (!is_bool(r, x.t) && held_in(r, x.t, inner) != inner))
+        return false if (!c_float_integer(x.a.v, inner) || held_in(r, x.t, inner) != inner)
     } elif (x.a == null || !is_int(r, x.a.t) || !c_fold(r, x.a, inner)) {
         return false
     }
@@ -956,9 +963,9 @@ def private float_literal(var r : CIr; p : CParser; tok : int) : CirExpr? {
 //! The size in bytes Dumper A gives pool type `t` (`c_type_size`); -1 for one it has none for.
 def c_size_of(r : CIr; t : int) : int64 => c_type_size(r, t)
 
-// whether pool type `t`, through its arrays, is a record the look-ahead built before its
-// definition, which token `tok` stands before: incomplete there, as clang reads it
-def private defined_later(r : CIr; t, tok : int) : bool {
+//! Whether pool type `t`, through its arrays, is a record the look-ahead built before its
+//! definition, which token `tok` stands before: incomplete there, as clang reads it.
+def c_defined_later(r : CIr; t, tok : int) : bool {
     var u = unq(r, t)
     while (r.pool[u].k == "array") {
         u = unq(r, r.pool[u].elem)
@@ -971,7 +978,7 @@ def private defined_later(r : CIr; t, tok : int) : bool {
 // is invalid C
 def private sizeof_node(var r : CIr; var p : CParser; of_t : int; var operand : CirExpr?; tok : int) : CirExpr? {
     return null if (!c_tag_complete(r, p))
-    if (defined_later(r, of_t, tok)) {
+    if (c_defined_later(r, of_t, tok)) {
         c_reject(r, p, tok, "sizeof of a struct or union defined only after it")
         return null
     }
@@ -1128,8 +1135,9 @@ def private enum_of_int(var r : CIr; e, i : int) : bool {
 }
 
 // the conditional `c ? a : b` at token `tok` (C11 6.5.15): the condition promoted, arithmetic arms
-// by the usual arithmetic conversions, a null pointer constant arm converted to the other arm's
-// pointer type, a `void *` arm taking the other, two other pointers both made `void *`
+// by the usual arithmetic conversions, one `void` arm making the other promoted and cast to `void`
+// (GNU's extension), a null pointer constant arm converted to the other arm's pointer type, a
+// `void *` arm taking the other, two other pointers both made `void *`
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-operands")]
 def private conditional(var r : CIr; p : CParser; var c, a, b : CirExpr?; tok : int) : CirExpr? {
     c = c_promote(r, c)
@@ -1143,6 +1151,10 @@ def private conditional(var r : CIr; p : CParser; var c, a, b : CirExpr?; tok : 
         b = c_rvalue(r, b)
         if (kind_of(r, a.t) == "void" && kind_of(r, b.t) == "void") {
             t = a.t
+        } elif (kind_of(r, a.t) == "void" || kind_of(r, b.t) == "void") {
+            t = c_builtin(r, "void")
+            a = c_implicit(c_promote(r, a), t, "ToVoid")
+            b = c_implicit(c_promote(r, b), t, "ToVoid")
         } elif (is_ptr(r, a.t) && b_null) {
             t = a.t
             b = c_implicit(b, t, "NullToPointer")
@@ -1191,7 +1203,8 @@ def private pointer_arms(var r : CIr; p : CParser; var a, b : CirExpr?&; tok : i
     return t
 }
 
-// a unary operator `k` over `a` at token `tok` (C11 6.5.3): `-`, `+` and `~` promote, `!` reads,
+// a unary operator `k` over `a` at token `tok` (C11 6.5.3): `-` and `+` promote an arithmetic
+// operand, `~` an integer one, any other operand invalid C; `!` reads,
 // `&` takes the address, `*` reads the pointer, `++` and `--` keep the operand
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-operands")]
 def private unary(var r : CIr; p : CParser; k : int; var a : CirExpr?; post : bool; tok : int) : CirExpr? {
@@ -1214,6 +1227,10 @@ def private unary(var r : CIr; p : CParser; k : int; var a : CirExpr?; post : bo
         return new CirExpr(e = "un", t = int_t(r), op = "not", a = a)
     }
     a = c_promote(r, a)
+    if (k == '~' ? !is_int(r, a.t) : !is_arith(r, a.t)) {
+        c_reject(r, p, tok, "this operator on an operand of this type")
+        return null
+    }
     return new CirExpr(e = "un", t = a.t, op = k == '-' ? "neg" : k == '+' ? "plus" : "bnot", a = a)
 }
 
@@ -1362,7 +1379,7 @@ def private member_access(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
         delete_expr(base)
         c_refuse(r, p, node.tok, "a member access of other than a complete struct or union")
         return null
-    } elif (defined_later(r, rec, node.tok)) {
+    } elif (c_defined_later(r, rec, node.tok)) {
         delete_expr(base)
         c_reject(r, p, node.tok, "a member access of a struct or union defined only after it")
         return null

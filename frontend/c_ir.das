@@ -394,6 +394,14 @@ def private object_type(var r : CIr; var p : CParser; t, id : int; local, is_ext
     return typed
 }
 
+// whether `name`, declared as a function or an object of file scope, is `__builtin_constant_p`,
+// which clang rejects; the error set at token `tok`
+def private redeclares_constant_p(var r : CIr; p : CParser; name : string; tok : int) : bool {
+    return false if (name != CONSTANT_P)
+    c_reject(r, p, tok, "a declaration of `__builtin_constant_p` as a function or a file-scope object")
+    return true
+}
+
 // a `_Static_assert` (C11 6.7.10): its condition folded, as clang checks it; Dumper A's walk adds
 // nothing for it. A false one is invalid C; one the builder cannot fold yet is refused
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-constants")]
@@ -551,7 +559,9 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
             continue
         }
         return false if (!c_tag_complete(r, p))
-        if (r.pool[t].k == "func") {
+        let declares_function = r.pool[t].k == "func"
+        return false if ((declares_function || !local || is_extern) && redeclares_constant_p(r, p, name, name_tok(p, d, p.ast.nodes[id].tok)))
+        if (declares_function) {
             return false if (!function_declaration(r, p, sym, t, f, local, is_static, at, p.ast.nodes[id].tok))
             continue
         }
@@ -625,6 +635,24 @@ def private in_case_range(r : CIr; lo, hi : int64) : bool {
     return false
 }
 
+// the `:` that ends label, `case` or `default` node `n`: the token after a name or `default`, after
+// a case value the first `:` that closes no `?` (a constant expression holds no other `:`)
+def private label_colon(p : CParser; n : CNodeRec) : int {
+    var t = n.tok + 1
+    var conds = 0
+    while (n.kind == CNode.CASE) {
+        let k = p.unit.toks[t].kind
+        if (k == int(CTok.QUESTION)) {
+            conds++
+        } elif (k == int(CTok.COLON)) {
+            break if (conds == 0)
+            conds--
+        }
+        t++
+    }
+    return t
+}
+
 // statement node `s` as C-IR statements into `into`, in Dumper A's order: a block's declarations
 // as their statements, `case`, `default` and a label as a marker before the statement under them,
 // every expression with its conversions; false with the error set at a statement not built yet
@@ -664,7 +692,8 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
         }
         let sub = n.kind == CNode.LABEL ? n.b : n.kind == CNode.DEFAULT ? n.a : n.c
         if (sub < 0) {
-            into |> push(new CirStmt(s = "null", loc = at))
+            // clang puts the missing statement at the label's `:`
+            into |> push(new CirStmt(s = "null", loc = loc_of(p, label_colon(p, n))))
             return true
         }
         return statement(r, p, sub, fn, into)
@@ -686,26 +715,20 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
     return true
 }
 
-// a statement with no statement under it, or a block, into `st`: its kind and expressions
-// whether asm statement `n` is a compiler barrier, an empty template with no operand and at most
-// clobbers, which orders nothing a das run observes and is the empty statement, as Dumper A writes
-// it; false with the error set for any other asm, machine code or a register binding
-[arch(at="ARCHITECTURE_SUBSET.md#c-subset-asm")]
-def private asm_barrier(var r : CIr; var p : CParser; n : CNodeRec) : bool {
-    let lit = p.ast.nodes[n.a]
-    for (t in range(lit.a, lit.a + lit.b)) {
-        if (c_spelling(p.unit, t) != "\"\"") {
-            c_refuse(r, p, n.tok, "inline asm with template text", ", which is machine code")
-            return false
-        }
-    }
-    if (n.b >= 0 || n.c >= 0) {
-        c_refuse(r, p, n.tok, "inline asm with operands", ", which bind registers")
-        return false
+// whether asm statement `n` is a compiler barrier: an empty template, no output and no input,
+// clobbers aside (the parser refuses `asm goto`)
+[arch(at="ARCHITECTURE_STATEMENTS.md#c-statements")]
+def private asm_barrier(p : CParser; n : CNodeRec) : bool {
+    return false if (n.a < 0 || n.b >= 0 || n.c >= 0)
+    let text = p.ast.nodes[n.a]
+    for (t in range(text.a, text.a + text.b)) {
+        return false if (p.unit.toks[t].len != 2)
     }
     return true
 }
 
+// a statement with no statement under it, or a block, into `st`: its kind and expressions; an asm
+// compiler barrier the empty statement, as Dumper A writes it
 def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var st : CirStmt?) : bool {
     var ok = true
     if (n.kind == CNode.COMPOUND) {
@@ -723,9 +746,9 @@ def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
         st.s = "expr"
         st.e = used(r, p, value_of(r, p, n.a))
         ok = st.e != null
-    } elif (n.kind == CNode.NULL_STMT) {
+    } elif (n.kind == CNode.NULL_STMT || (n.kind == CNode.ASM && asm_barrier(p, n))) {
         st.s = "null"
-        if (n.d >= 0) {
+        if (n.kind == CNode.NULL_STMT && n.d >= 0) {
             // an attributed null statement (`__attribute__((fallthrough));`) stands at its `;`
             var last = n.d
             while (p.ast.nodes[last].next >= 0) {
@@ -734,9 +757,6 @@ def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
             st.loc = loc_of(p, p.ast.nodes[last].b + 1)
             ok = c_plain_attributes(r, p, n.d)
         }
-    } elif (n.kind == CNode.ASM) {
-        ok = asm_barrier(r, p, n)
-        st.s = "null"
     } elif (n.kind == CNode.GOTO) {
         st.s = "goto"
         st.label_name = c_symbol_text(p.unit, n.a)
@@ -759,7 +779,8 @@ def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
             ok = false
         }
     } else {
-        c_refuse(r, p, n.tok, "this statement")
+        // the one kind left, an asm that is no barrier
+        c_refuse(r, p, n.tok, "an asm statement with template text or operands")
         ok = false
     }
     return ok
@@ -928,6 +949,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     r.defined_names[sym] = true
     let name = c_symbol_text(p.unit, sym)
     let old_style = p.ast.nodes[f].op == 2
+    return false if (redeclares_constant_p(r, p, name, name_tok(p, d, n.tok)))
     var typed : array<int>
     var names : array<string>
     return false if (old_style && !old_style_types(r, p, n, f, typed, names))
