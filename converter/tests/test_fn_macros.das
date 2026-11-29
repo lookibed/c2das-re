@@ -258,3 +258,34 @@ def test_fold_verdicts(tt : T?) {
         t |> equal(join(lines, " "), "RET_IF:flow DSEQ:order DSEQ:order DSEQ:order BEF:order DSEQ:fold BEF:fold SCOPED:capture ADDR:lvalue ADDOFF:capture ADDOFF2:fold ID:never CASTI:incomplete FIRSTV:shape SQ:effects CHECKED:fold CHECKED:faulting ADD1:fold SUB:fold SUB:fold GETA:fold OUTER:fold ADD1:fold SQ:fold SQ:fold SQ:fold KEEP:fold KEEP:fold PICK:fold SQ:faulting SQ:faulting SQ:faulting PICK:faulting KEEP:faulting ADD1:fold SQ:effects ADD2:order TWICE:fold TWICE:fold TWICE:fold SETV:fold BUMP:fold SETLEN:fold FLD:fold FLD:fold FLD:fold NEXT:fold NEXT:fold NEXT:fold ORD:order PLUS_LOCAL:capture SWAP:fold length:fold TAG:fold TAG:fold TONUM:fold TONUM:fold INC:fold BAD:order SWAP:order")
     }
 }
+
+[test(description = "an identity macro over a cast (`(int)ID((char)a)`), whose expansion's node is its argument's copy, converts under both dumpers with the site expanded, Dumper A's marks judged `never`, where its fold spelled its own argument without end", timeout = 1200)]
+def test_identity_over_cast(t : T?) {
+    var dir_error : string
+    let out = create_temp_directory("c2das_identity_cast", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    // Dumper C writes no `fn_macro` marks yet, so its unit has no expansion to judge
+    for (dumper, verdicts in ["a", "c"], ["ID:never", ""]) {
+        let conv <- convert("converter/tests/fixtures/fold_identity_cast.c", path_join(out, dumper), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+        t |> equal(conv.ok, true, conv.error)
+        t |> equal(conv.das_text |> find("    s += int(uint8(a))\n") >= 0, true, conv.das_text)
+        var read_error : string
+        var unit <- read_cir(conv.cir_text, read_error)
+        t |> equal(read_error, "")
+        var lines : array<string>
+        for (d in unit.decls) {
+            if (d.k == "func" && d.body != null) {
+                var scope = FoldScope(locals <- {for (p in d.params); p.name})
+                scope_names(d.body, scope)
+                verdicts_stmt(unit, d.body, scope, lines)
+            }
+        }
+        t |> equal(join(lines, " "), verdicts, dumper)
+        unsafe {
+            delete unit
+        }
+    }
+}
