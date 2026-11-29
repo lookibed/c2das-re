@@ -293,7 +293,7 @@ def test_library_redeclarations(t : T?) {
     t |> equal(subset_of("static int strcmp(); int f(void) \{ return strcmp(); \}"), "t__strcmp:fn()() ; f:fn()() ; return call<int>(FunctionToPointerDecay<fn()*>(t__strcmp); )")
 }
 
-[test(description = "a record holding glibc's jmp_buf is laid out from the real record, its field written as the opaque record; sizeof, an alignment and a member of jmp_buf refused; a shape whose spelling Dumper A reads by its text refused, a function's pointer to jmp_buf among them (clang spells it `jmp_buf *` or `struct __jmp_buf_tag (*)[1]`, which the pool does not tell apart); a typedef over a type holding the record other than an array of one refused")]
+[test(description = "a record holding glibc's jmp_buf is laid out from the real record, its field written as the opaque record; sizeof, an alignment and a member of jmp_buf refused; a shape whose spelling Dumper A reads by its text refused, a function's pointer to jmp_buf among them (clang spells it `jmp_buf *` or `struct __jmp_buf_tag (*)[1]`, which the pool does not tell apart); a typedef over a type holding the record other than an array of one refused, one over another type kept")]
 def test_jmp_buf_shapes(t : T?) {
     let unit = "struct __jmp_buf_tag \{ long a[8]; int m; unsigned long s[16]; \}; typedef struct __jmp_buf_tag jmp_buf[1]; "
     t |> equal(records_of(unit + "struct H \{ jmp_buf b; int x; \} h;"), "1 jmp_buf 4/4 \{val:0:int\} ; 3 H 208/8 \{b:1:struct jmp_buf,x:0:int\}")
@@ -310,6 +310,7 @@ def test_jmp_buf_shapes(t : T?) {
     t |> equal(subset_of(unit + "typedef struct __jmp_buf_tag T;"), "error: t.c:1:136: a typedef name over a type holding glibc's `jmp_buf` other than an array of one record is not typed yet, whose uses clang spells without the record")
     t |> equal(subset_of(unit + "typedef struct __jmp_buf_tag *JP;"), "error: t.c:1:137: a typedef name over a type holding glibc's `jmp_buf` other than an array of one record is not typed yet, whose uses clang spells without the record")
     t |> equal(subset_of(unit + "typedef int F(jmp_buf);"), "error: t.c:1:119: a typedef name over a type holding glibc's `jmp_buf` other than an array of one record is not typed yet, whose uses clang spells without the record")
+    t |> equal(subset_of(unit + "typedef int *IP; IP v;"), "typedefdecl jmp_buf ; typedefdecl IP ; v:int*")
     t |> equal(subset_of(unit + "typedef jmp_buf *JPP;"), "error: t.c:1:124: a typedef name over a type holding glibc's `jmp_buf` other than an array of one record is not typed yet, whose uses clang spells without the record")
     t |> equal(subset_of(unit + "typedef struct __jmp_buf_tag sigjmp_buf[1]; sigjmp_buf s; int k(sigjmp_buf b);"), "typedefdecl jmp_buf ; typedefdecl sigjmp_buf ; s:struct jmp_buf ; k:struct jmp_buf(b:struct jmp_buf*)")
 }
