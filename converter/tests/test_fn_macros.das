@@ -276,7 +276,7 @@ def test_identity_over_cast(t : T?) {
         var read_error : string
         var unit <- read_cir(conv.cir_text, read_error)
         t |> equal(read_error, "")
-        var lines : array<string>
+        var inscope lines : array<string>
         for (d in unit.decls) {
             if (d.k == "func" && d.body != null) {
                 var scope = FoldScope(locals <- {for (p in d.params); p.name})
