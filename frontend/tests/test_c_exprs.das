@@ -301,12 +301,14 @@ def test_places(t : T?) {
     t |> equal(places_of("int v;\nvoid f(void) \{\n  static int s;\n   extern int v;\n\}\n"), "v@t.c:1:5 f_s@t.c:3:14 f@t.c:2:6 null@3:14 null@4:15")
 }
 
-[test(description = "a label, `case` or `default` at a block's end has its missing statement at its `:`, as clang puts it: a case value's `:` is the first one that closes no `?`")]
+[test(description = "a label, `case` or `default` at a block's end has its missing statement at its `:`, as clang puts it: a case value's `:` is the first one that closes no `?`; a GNU case range's too, an empty range's with no case marker")]
 def test_label_end_places(t : T?) {
     t |> equal(places_of("int f(int x) \{ switch (x) \{ case 1: \} return 0; \}"), "f@t.c:1:5 switch@1:16 case@1:29 null@1:35 return@1:39")
     t |> equal(places_of("int f(int x) \{ switch (x) \{ default: \} return 0; \}"), "f@t.c:1:5 switch@1:16 default@1:29 null@1:36 return@1:40")
     t |> equal(places_of("int f(int x) \{ switch (x) \{ case 1 ? 2 : 3 : \} return 0; \}"), "f@t.c:1:5 switch@1:16 case@1:29 null@1:44 return@1:48")
     t |> equal(places_of("int f(int x) \{ switch (x) \{ case (1 ? 2 : 3) : \} return 0; \}"), "f@t.c:1:5 switch@1:16 case@1:29 null@1:46 return@1:50")
+    t |> equal(places_of("int f(int x) \{ switch (x) \{ case 1 ... 2: \} return 0; \}"), "f@t.c:1:5 switch@1:16 case@1:29 null@1:41 return@1:45")
+    t |> equal(places_of("int f(int x) \{ switch (x) \{ case 9 ... 1 : \} return 0; \}"), "f@t.c:1:5 switch@1:16 null@1:42 return@1:46")
     t |> equal(places_of("int f(int x) \{ switch (x) \{ case 1: case 2:\n \} return 0; \}"), "f@t.c:1:5 switch@1:16 case@1:29 case@1:37 null@1:43 return@2:4")
     t |> equal(places_of("int f(void) \{ goto l; l: __attribute__((unused)) \}"), "f@t.c:1:5 goto@1:15 label@1:23 null@1:24")
 }

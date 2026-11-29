@@ -613,7 +613,8 @@ def private case_range(var r : CIr; var p : CParser; n : CNodeRec; at : CirLoc; 
         into |> push(new CirStmt(s = "case", v = lo, hi = hi, is_range = true, is_char = is_char_constant(p, n.a) && is_char_constant(p, n.b), loc = at))
     }
     if (n.c < 0) {
-        into |> push(new CirStmt(s = "null", loc = at))
+        // clang puts the missing statement at the range's `:`
+        into |> push(new CirStmt(s = "null", loc = loc_of(p, label_colon(p, n))))
     }
     return true
 }

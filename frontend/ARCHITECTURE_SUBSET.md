@@ -79,7 +79,8 @@ derived declarator and one in an enum's own attribute list are refused.
 `case lo ... hi:` folds both ends as a single label does (`ARCHITECTURE_CONSTS.md` section 77) and
 holds them in the switch's promoted controlling type, as clang converts them; it is a `case` with
 `hi`, a character range marked when both ends are characters. An empty range, `lo` above `hi`
-there, labels nothing and adds no marker; its statement stays. A range that meets another case
+there, labels nothing and adds no marker; its statement stays. A range with no statement before
+the block's `}` has its null statement at its `:`, as a single label does (`label_colon`). A range that meets another case
 value of its switch, a single one or another range, compared in the controlling type, is invalid
 C (`in_case_range`, `case_less`).
 
