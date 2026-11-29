@@ -511,6 +511,29 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
     return true
 }
 
+// the `:` that ends label, `case` or `default` node `n`: the token after a name or `default`, after
+// a case value the first `:` outside brackets that closes no `?`
+def private label_colon(p : CParser; n : CNodeRec) : int {
+    var t = n.tok + 1
+    var depth = 0
+    var conds = 0
+    while (n.kind == CNode.CASE) {
+        let k = p.unit.toks[t].kind
+        if (k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.LBRACE)) {
+            depth++
+        } elif (k == int(CTok.RPAREN) || k == int(CTok.RBRACKET) || k == int(CTok.RBRACE)) {
+            depth--
+        } elif (depth == 0 && k == int(CTok.QUESTION)) {
+            conds++
+        } elif (depth == 0 && k == int(CTok.COLON)) {
+            break if (conds == 0)
+            conds--
+        }
+        t++
+    }
+    return t
+}
+
 // statement node `s` as C-IR statements into `into`, in Dumper A's order: a block's declarations
 // as their statements, `case`, `default` and a label as a marker before the statement under them,
 // every expression with its conversions; false with the error set at a statement not built yet
@@ -551,7 +574,8 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
         }
         let sub = n.kind == CNode.LABEL ? n.b : n.kind == CNode.DEFAULT ? n.a : n.c
         if (sub < 0) {
-            into |> push(new CirStmt(s = "null", loc = at))
+            // clang puts the missing statement at the label's `:`
+            into |> push(new CirStmt(s = "null", loc = loc_of(p, label_colon(p, n))))
             return true
         }
         return statement(r, p, sub, fn, into)
