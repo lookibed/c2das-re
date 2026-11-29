@@ -253,7 +253,7 @@ def test_statements(t : T?) {
 }
 
 // the places the builder gives unit `text`: each declaration's `name@file:line:col`, then its body's
-// statements' `kind@line:col`, the top level of each block in order
+// statements' `kind@line:col`, the top level of each block in order, a `switch`'s block's after it
 def private places_of(text : string; source : bool = false) : string {
     var p : CParser
     if (source) {
@@ -276,6 +276,11 @@ def private places_of(text : string; source : bool = false) : string {
                 out |> reserve(length(out) + length(d.body.body))
                 for (st in d.body.body) {
                     out |> push("{st.s}@{st.loc.line}:{st.loc.col}")
+                    if (st.s == "switch") {
+                        for (inner in st.body_s.body) {
+                            out |> push("{inner.s}@{inner.loc.line}:{inner.loc.col}")
+                        }
+                    }
                 }
             }
         }
@@ -294,6 +299,16 @@ def test_places(t : T?) {
     t |> equal(places_of("# 7 \"s.c\"\nint  g;\nint f(int x) \{\n  x = 1;\n   (\{ x; \});\n\}\n"),
                "g@s.c:7:6 f@s.c:8:5 expr@9:3 compound@10:4")
     t |> equal(places_of("int v;\nvoid f(void) \{\n  static int s;\n   extern int v;\n\}\n"), "v@t.c:1:5 f_s@t.c:3:14 f@t.c:2:6 null@3:14 null@4:15")
+}
+
+[test(description = "a label, `case` or `default` at a block's end has its missing statement at its `:`, as clang puts it: a case value's `:` is the first one that closes no `?`")]
+def test_label_end_places(t : T?) {
+    t |> equal(places_of("int f(int x) \{ switch (x) \{ case 1: \} return 0; \}"), "f@t.c:1:5 switch@1:16 case@1:29 null@1:35 return@1:39")
+    t |> equal(places_of("int f(int x) \{ switch (x) \{ default: \} return 0; \}"), "f@t.c:1:5 switch@1:16 default@1:29 null@1:36 return@1:40")
+    t |> equal(places_of("int f(int x) \{ switch (x) \{ case 1 ? 2 : 3 : \} return 0; \}"), "f@t.c:1:5 switch@1:16 case@1:29 null@1:44 return@1:48")
+    t |> equal(places_of("int f(int x) \{ switch (x) \{ case (1 ? 2 : 3) : \} return 0; \}"), "f@t.c:1:5 switch@1:16 case@1:29 null@1:46 return@1:50")
+    t |> equal(places_of("int f(int x) \{ switch (x) \{ case 1: case 2:\n \} return 0; \}"), "f@t.c:1:5 switch@1:16 case@1:29 case@1:37 null@1:43 return@2:4")
+    t |> equal(places_of("int f(void) \{ goto l; l: __attribute__((unused)) \}"), "f@t.c:1:5 goto@1:15 label@1:23 null@1:24")
 }
 
 [test(description = "places from C source read with macro expansion: a node an expansion made at the outermost macro name, line and column, as clang's expansion location puts it, and every place in the file as read, `#line` aside, as Dumper A gives it")]
