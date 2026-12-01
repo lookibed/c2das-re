@@ -1,7 +1,8 @@
 # frontend Architecture - macro expansion
 
 Companion to `ARCHITECTURE.md` in this folder; section numbers are unique across the family
-(`ARCHITECTURE_PP.md` holds sections 5 to 13, 53 and 54; this file 29 to 37 and 55 to 57).
+(`ARCHITECTURE_PP.md` holds sections 5 to 13, 53 and 54; this file 29 to 36 and 55 to 57;
+`ARCHITECTURE_EXPAND_CLANG.md` 37).
 
 ## 29. The expansion over the directive layer {#pp-expansion}
 
@@ -222,14 +223,6 @@ takes as written does no pragma. Malformed, it is clang's error "_Pragma takes a
 string literal", and the token read where the `(`, the string or the `)` was expected is handed out
 in its place - for a missing string after the tokens up to the `)` or a line start, the token
 after them - as clang recovers: `_Pragma("x" y) z` leaves `y ) z`.
-
-## 37. Known differences from clang
-
-A nesting deeper than section 30's 1 MB stack holds overflows it where clang's own stack still
-holds. A directive met while looking for a call's `(` is done before the name is handed out, so a
-`#pragma` there is placed one token earlier than clang's `-E` prints it. `defined` produced by a
-macro in an `#if` line is taken without clang's warning "macro expansion producing 'defined' has
-undefined behavior".
 
 ## 55. Expansion places {#pp-places}
 
