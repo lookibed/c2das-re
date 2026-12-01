@@ -204,7 +204,11 @@ def test_site_builtins_first_read(t : T?) {
     // an argument reaches the expansion through every call whose argument writes it; a builtin through
     // a call an argument writes counts where that argument is used, and only through that call
     let fl = "{sq}#define ID(x) (x)\n#define FIRST(x, y) (x)\n#define G(y) ((y) + 1)\n#define FIRSTL(x, y) ((x) + __LINE__)\n"
-    t |> equal(marks_of("{fl}int f(int v) \{ return FIRSTL(v, ID(SQ(v))); \}"), "")
+    let dropped = "{sq}#define ID(x) (x)\n#define HERE(x) ((x) + __LINE__)\n#define G2(a, b) (a)\n#define F2(x, y) (G2(x, y) + __LINE__)\n#define F3(x, y) G2(x, y)\n"
+    t |> equal(marks_of("{dropped}int f(int v) \{ return F2(v, SQ(v)); \}"), "")
+    t |> equal(marks_of("{dropped}int f(int v) \{ return F2(v, ID(SQ(v))); \}"), "")
+    t |> equal(marks_of("{dropped}int f(int v) \{ return HERE(v) + F3(v, HERE(v)); \}"),
+               "v F3(v|HERE(v))#0 G2(x|y)#1 @0.0 @1.0 | T F3(x,y) main.c:6 [1,0] #define F3(x, y) G2(x, y) | T G2(a,b) main.c:4 [1,0] #define G2(a, b) (a)")
     t |> equal(marks_of("{fl}int f(int v) \{ return FIRST(v, SQ(__LINE__)); \}"), "v FIRST(v|SQ(__LINE__))#0 @0.0 | T FIRST(x,y) main.c:3 [1,0] #define FIRST(x, y) (x)")
     t |> equal(marks_of("{fl}int f(int v) \{ return FIRST(v, 1) + G(FIRST(v, __LINE__)); \}"),
                "v FIRST(v|1)#0 @0.0 | binadd G(FIRST(v, __LINE__))#1 | v FIRST(v|__LINE__)#2 @2.0 @1.0 | T FIRST(x,y) main.c:3 [1,0] #define FIRST(x, y) (x) | T G(y) main.c:4 [1] #define G(y) ((y) + 1)")
@@ -243,7 +247,7 @@ def test_alias_paren_on_later_line(t : T?) {
     t |> equal(marks_of("{fn}#define K 3\nint f(void) \{ return FN\n(K) + FN(K); \}"), "binmul =FN | 3 =K | 3 =K | 3 =K | 3 =K")
     t |> equal(marks_of("{fn}int f(void) \{\n  return\n  FN(3\n  );\n\}"), "")
     t |> equal(marks_of("{fn}int f(void) \{ return FN(\n3); \}"), "")
-    t |> equal(marks_of("{fn}int f(void) \{ return FN\n(/* ( */ 3) + FN(/**/3); \}"), "binmul =FN")
+    t |> equal(marks_of("{fn}int f(void) \{ return FN\n(/* ( */ 3) + FN(/* ( */ 3); \}"), "binmul =FN")
     t |> equal(marks_of("#define Z0() 7\n#define FZ Z0\nint f(void) \{ return FZ\n() + FZ(); \}"), "7 =FZ")
     t |> equal(marks_of("{fn}#define FN2 FN\nint f(void) \{ return FN2(3); \}"), "")
     t |> equal(marks_of("{fn}#define ID(x) (x)\n#define K ID(1) + SQ\nint f(void) \{ return K(3); \}"), "")

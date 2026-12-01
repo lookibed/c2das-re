@@ -35,7 +35,7 @@ def private reader_past_name(pp : Preprocessor; call : int) : int {
     return -1
 }
 
-// whether the source after the name of outermost object-like call `call` is, as Dumper A reads it,
+// whether the source after the name of object-like call `call` is, as Dumper A reads it,
 // blanks of its line and the `(` of call `reader`: the bytes before `reader`'s first argument as
 // the source writes it, past white space and block comments, are that `(`, and past blanks the
 // name's last byte; with no such argument, whether `reader` ends on the name's line
@@ -66,8 +66,9 @@ def private paren_after_name(pp : Preprocessor; call, reader : int) : bool {
 
 // what the C-IR names of call `call`: a function-like macro it marks, an object-like macro, or
 // nothing - a call of a directive's line, of a macro defined outside the program's files or
-// written outside them, an outermost object-like call whose name the `(` of a call reading past it
-// follows on its line, a nested one reading past its name; a function-like call inside an
+// written outside them, an object-like call whose name the `(` of a call reading past it follows on
+// its line (a nested one, its name in a body, is named by its spelling, which such a call never
+// spells); a function-like call inside an
 // object-like macro's expansion, or whose expansion or a call's around it holds a builtin of the
 // site, is not marked, unless that call is the outermost one and Dumper A reads its leaves as
 // unknown: Dumper A finds the expansions of the function-like calls a function-like body or
@@ -82,7 +83,7 @@ def private call_kind(var r : CTypes; unit : CUnit; call : int) : int {
     return 0 if (mac.file < 0 || top.file < 0 || !c_in_program(r, unit, pp.files[mac.file].name) || !c_in_program(r, unit, pp.files[top.file].name))
     if (!mac.function_like) {
         let reader = reader_past_name(pp, call)
-        return reader >= 0 && (c.outer != call || paren_after_name(pp, call, reader)) ? 0 : C_MARK_OBJECT
+        return reader >= 0 && paren_after_name(pp, call, reader) ? 0 : C_MARK_OBJECT
     }
     return 0 if (!pp_macro_markable(pp, c.macro))
     var at = call
