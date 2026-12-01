@@ -360,7 +360,7 @@ def private names_noreturn(p : CParser; specs, attrs : int) : bool {
 // the function a declarator declares: each function declarator's, and the specifiers' when every
 // declarator is one; none of a typedef
 def private noreturn_lists_of(var r : CIr; p : CParser; n : CNodeRec; typedef_decl : bool) {
-    var functions_only = !typedef_decl
+    var functions_only = true
     var listed = n.b
     while (listed >= 0) {
         if (!typedef_decl && c_name_function(p.ast, p.ast.nodes[listed].a) >= 0) {
