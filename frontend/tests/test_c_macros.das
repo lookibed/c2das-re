@@ -279,6 +279,7 @@ def test_alias_body_opens_call(t : T?) {
     t |> equal(marks_of("{sq}#define FN5 SQ(1) + SQ(2\nint f(void) \{ return FN5 + 3); \}"), "binadd =FN5")
     t |> equal(marks_of("{sq}int SQ = 2;\n#define FN9 SQ + SQ(1\nint f(void) \{ return FN9 + 2); \}"), "binadd =FN9")
     t |> equal(marks_of("#define G2(a, b) ((a) + (b))\n#define FN6 G2(1,\nint f(void) \{ return FN6 (2)); \}"), "")
+    t |> equal(marks_of("#define G2(a, b) ((a) + (b))\n#define FN6 G2(1 ,\nint f(void) \{ return FN6 (2)); \}"), "")
 }
 
 [test(description = "a callee's name, an initializer list and a character array's string take their marks as any expression")]
