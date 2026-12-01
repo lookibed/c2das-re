@@ -336,7 +336,7 @@ def test_noreturn_more(t : T?) {
     t |> equal(subset_of("{head}void g(void) \{ f = *exit; f = &*exit; \}"), "exit:fn(int)(:int) ; f:fn(int)* ; g:fn()() ; expr assign<fn(int)*>(f, BitCast<fn(int)*>(FunctionToPointerDecay<fn(int)*>(deref<fn(int)>(FunctionToPointerDecay<fn(int)*>(exit))))) ; expr assign<fn(int)*>(f, BitCast<fn(int)*>(addr<fn(int)*>(deref<fn(int)>(FunctionToPointerDecay<fn(int)*>(exit)))))")
 }
 
-[test(description = "a noreturn attribute anywhere but on a function's own declaration is refused at it, as clang puts it in the type of every function the declared type holds: an object, a field, a parameter, a typedef, a declaration also declaring an object")]
+[test(description = "a noreturn attribute anywhere but on a function's own declaration is refused at it, as clang puts it in the type of every function the declared type holds: an object, a field, a parameter, a typedef (of a function type too), a declaration also declaring an object")]
 def test_noreturn_elsewhere(t : T?) {
     t |> equal(subset_of("void exit(int); void (*fp)(int) __attribute__((noreturn)); void g(void) \{ fp = exit; \}"), "error: t.c:1:48: a `noreturn` attribute other than on a function's declaration is not typed yet, which clang puts in the type of every function the type holds")
     t |> equal(subset_of("struct S \{ void (*cb)(int) __attribute__((noreturn)); \};"), "error: t.c:1:43: a `noreturn` attribute other than on a function's declaration is not typed yet, which clang puts in the type of every function the type holds")
@@ -344,6 +344,8 @@ def test_noreturn_elsewhere(t : T?) {
     t |> equal(subset_of("typedef void (*NFP)(int) __attribute__((noreturn));"), "error: t.c:1:41: a `noreturn` attribute other than on a function's declaration is not typed yet, which clang puts in the type of every function the type holds")
     t |> equal(subset_of("__attribute__((noreturn)) void die(int), (*fp)(int);"), "error: t.c:1:16: a `noreturn` attribute other than on a function's declaration is not typed yet, which clang puts in the type of every function the type holds")
     t |> equal(subset_of("int x __attribute__((noreturn));"), "error: t.c:1:22: a `noreturn` attribute other than on a function's declaration is not typed yet, which clang puts in the type of every function the type holds")
+    t |> equal(subset_of("typedef void NF(int) __attribute__((noreturn));"), "error: t.c:1:37: a `noreturn` attribute other than on a function's declaration is not typed yet, which clang puts in the type of every function the type holds")
+    t |> equal(subset_of("__attribute__((noreturn)) typedef void NG(int);"), "error: t.c:1:16: a `noreturn` attribute other than on a function's declaration is not typed yet, which clang puts in the type of every function the type holds")
 }
 
 [test(description = "a record holding glibc's jmp_buf is laid out from the real record, its field written as the opaque record; sizeof, an alignment and a member of jmp_buf refused; a shape whose spelling Dumper A reads by its text refused, a function's pointer to jmp_buf among them (clang spells it `jmp_buf *` or `struct __jmp_buf_tag (*)[1]`, which the pool does not tell apart); a typedef over a type holding the record other than an array of one refused, one over another type kept")]

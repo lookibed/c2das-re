@@ -204,7 +204,8 @@ def private noreturn_pointer(r : CIr; x : CirExpr?) : bool {
     let decayed = (x.e == "cast" && x.cast_kind == "FunctionToPointerDecay") || (x.e == "un" && x.op == "addr")
     return false if (!decayed || kind_of(r, x.a.t) != "func")
     return noreturn_pointer(r, x.a.a) if (x.a.e == "un" && x.a.op == "deref")
-    return x.a.e == "ref" && (has_value(NORETURN_LIBRARY, x.a.name) || key_exists(r.noreturn_functions, x.a.name))
+    // a function-typed node is a reference or a dereference
+    return has_value(NORETURN_LIBRARY, x.a.name) || key_exists(r.noreturn_functions, x.a.name)
 }
 
 //! `x` as a value (C11 6.3.2.1): a function decays to a pointer to it, an array lvalue to a
