@@ -101,7 +101,7 @@ the C-IR byte diff (`ARCHITECTURE_DIFF.md`, 89), the layout (`ARCHITECTURE_LAYOU
 - `tests/_own_header_names.das` - `header_names`, the headers of `include/` as a program includes
   them, for the header tests of `include/tests/` and of `converter/tests/` (repo root); a `require`
   path cannot spell the folder `include`, a daslang keyword, so the helper is here.
-- `REVIEW.das` - the mechanical gate of section 2, over every `.das` file under this folder.
+- `REVIEW.das` - the mechanical gate of section 2, over every `.das` file under this folder; it also holds `pp_lexer.das`'s identifier and pp-number rules to one non-ASCII continuing class.
 - `tests/test_review_gate.das` - the gate's findings on stand-in files, one per ban.
   `tests/test_frontend_gate.das` (repo root) runs the gate itself, on this tree and on a stand-in
   root: a test that starts a process cannot live under this folder.
@@ -251,9 +251,9 @@ The rule list is C11 6.4's pp-token grammar with clang's choices where the stand
   D's UTF-8 code points (D.2's not first), clang's C11 table; past the first character any UTF-8
   character but clang's Unicode whitespace continues it, as clang carries on past one its table
   does not admit (`a«b` is one name); each is IDENTIFIER, keywords included;
-- a pp-number (6.4.8) is a digit or a dot and a digit, then digits, letters, `_`, dots, UCNs,
-  Annex D code points and an exponent sign after `e`, `E`, `p` or `P`: `1..2`, `.5e`, `12abc` and
-  `1é` are one token each, `1$` is `1` then `$`;
+- a pp-number (6.4.8) is a digit or a dot and a digit, then digits, letters, `_`, dots, a sign after
+  `e`, `E`, `p` or `P`, any UTF-8 character but Unicode whitespace (as a name), and `\uXXXX` and
+  `\UXXXXXXXX` UCNs unchecked - one naming whitespace too, never `\u{...}`: `1«` is one token, `1$` two;
 - a character constant takes the prefixes `L`, `u`, `U` (`u8'c'` is `u8` then `'c'` before C23)
   and one character at least, a string literal those prefixes and `u8`; a backslash escapes any
   one character, as clang lexes an unknown escape; an unterminated literal is one OTHER token to
