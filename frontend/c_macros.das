@@ -87,10 +87,9 @@ def private call_kind(var r : CTypes; unit : CUnit; call : int) : int {
     return 0 if (!pp_macro_markable(pp, c.macro))
     var at = call
     while (at >= 0) {
-        let up = enclosing(pp, at)
-        let reads = r.macro_marks.per_site[at] && (up >= 0 || !r.macro_marks.leaves_unknown[at])
+        let reads = r.macro_marks.per_site[at] && !r.macro_marks.leaves_unknown[at]
         return 0 if (!pp.macros[pp.expansion.calls[at].macro].function_like || reads)
-        at = up
+        at = enclosing(pp, at)
     }
     return C_MARK_FN
 }
@@ -234,7 +233,8 @@ def private leaves_unknown(var mk : CMacroMarks; var pp : Preprocessor) {
             for (j in range(top + 1, end)) {
                 let c = pp.expansion.calls[j]
                 let unread = !key_exists(read, c.macro) && !key_exists(in_body, c.macro) && c.macro != pp.expansion.calls[top].macro
-                if (c.parent < 0 && c.arg_of >= 0 && pp.macros[c.macro].function_like && unread) {
+                // a call a body writes is of a `#define` read: its macro is among `in_body`
+                if (pp.macros[c.macro].function_like && unread) {
                     mk.leaves_unknown[top] ||= arg_reaches(pp, c.arg_of, c.arg_k)
                 }
             }

@@ -201,6 +201,13 @@ def test_site_builtins_first_read(t : T?) {
                "cond CHECK(SQ(v))#0 | binmul SQ(v)#1 @0.0 | v @1.0 | v @1.0 | T CHECK(c) main.c:2 [1] #define CHECK(c) ((c) ? 0 : __LINE__) | T SQ(x) main.c:1 [2] #define SQ(x) ((x) * (x))")
     t |> equal(marks_of("#define FIRST(x, y) (x)\nint f(int v) \{ return FIRST(v, __LINE__); \}"), "v FIRST(v|__LINE__)#0 @0.0 | T FIRST(x,y) main.c:1 [1,0] #define FIRST(x, y) (x)")
     t |> equal(marks_of("#define ADD(a, b) ((a) + (b))\nint f(int v) \{ return ADD(v, __LINE__); \}"), "")
+    // an argument reaches the expansion through every call whose argument writes it; a builtin through
+    // a call an argument writes counts where that argument is used, and only through that call
+    let fl = "{sq}#define ID(x) (x)\n#define FIRST(x, y) (x)\n#define G(y) ((y) + 1)\n#define FIRSTL(x, y) ((x) + __LINE__)\n"
+    t |> equal(marks_of("{fl}int f(int v) \{ return FIRSTL(v, ID(SQ(v))); \}"), "")
+    t |> equal(marks_of("{fl}int f(int v) \{ return FIRST(v, SQ(__LINE__)); \}"), "v FIRST(v|SQ(__LINE__))#0 @0.0 | T FIRST(x,y) main.c:3 [1,0] #define FIRST(x, y) (x)")
+    t |> equal(marks_of("{fl}int f(int v) \{ return FIRST(v, 1) + G(FIRST(v, __LINE__)); \}"),
+               "v FIRST(v|1)#0 @0.0 | binadd G(FIRST(v, __LINE__))#1 | v FIRST(v|__LINE__)#2 @2.0 @1.0 | T FIRST(x,y) main.c:3 [1,0] #define FIRST(x, y) (x) | T G(y) main.c:4 [1] #define G(y) ((y) + 1)")
     let g = "#define G(y) ((y) + 1)\n"
     t |> equal(marks_of("{g}int f(void) \{ return G(1 /* __LINE__ */ + 2); \}"), "binadd G(1 /* __LINE__ */ + 2)#0 | binadd @0.0 | T G(y) main.c:1 [1] #define G(y) ((y) + 1)")
     t |> equal(marks_of("{g}int f(void) \{ return G(1 // __LINE__\n + 2); \}"), "binadd G(1 // __LINE__\n + 2)#0 | binadd @0.0 | T G(y) main.c:1 [1] #define G(y) ((y) + 1)")
@@ -227,12 +234,13 @@ def test_site_builtin_walk(t : T?) {
     t |> equal(marks_of("{sq}#define MID(x) (SQ(x) + 1)\n#define TOP(x) (MID(x) + __LINE__)\nint f(int a) \{ return TOP(a); \}"), "")
 }
 
-[test(description = "an object-like macro whose body names a function-like one is named where Dumper A names it: the `(` of the call past it not right after its name on its line, a newline or a comment between, the `(` found past the argument's comments or, with no argument, by the line the call ends on; a blank or a tab keeps it unnamed, and so does a call that only closes on a later line or goes through another alias")]
+[test(description = "an object-like macro whose body names a function-like one is named where Dumper A names it: the `(` of the call past it not right after its name on its line, a newline or a comment between, the `(` found past the argument's comments or, with no argument as the source writes it, by the line the call ends on; a blank or a tab keeps it unnamed, and so does a call that only closes on a later line or goes through another alias")]
 def test_alias_paren_on_later_line(t : T?) {
     let fn = "#define SQ(x) ((x) * (x))\n#define FN SQ\n"
     t |> equal(marks_of("{fn}int f(void) \{ return FN\n(3); \}"), "binmul =FN")
     t |> equal(marks_of("{fn}int f(void) \{ return FN /* c */ (3); \}"), "binmul =FN")
     t |> equal(marks_of("{fn}int f(void) \{ return FN\t(3); \}"), "")
+    t |> equal(marks_of("{fn}#define K 3\nint f(void) \{ return FN\n(K) + FN(K); \}"), "binmul =FN | 3 =K | 3 =K | 3 =K | 3 =K")
     t |> equal(marks_of("{fn}int f(void) \{\n  return\n  FN(3\n  );\n\}"), "")
     t |> equal(marks_of("{fn}int f(void) \{ return FN(\n3); \}"), "")
     t |> equal(marks_of("{fn}int f(void) \{ return FN\n(/* ( */ 3) + FN(/**/3); \}"), "binmul =FN")
