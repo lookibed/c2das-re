@@ -64,6 +64,13 @@ qualifiers kept (`ArrayToPointerDecay`, a string literal's too), any other lvalu
 and a dereference of an object pointer are the lvalues. No conversion reaches the operand of `&`,
 `sizeof`, `++` and `--`, or an assignment's left operand.
 
+clang types `_Exit`, `abort` and `exit`, the library functions it declares `noreturn`, as
+`noreturn` functions, which the pool does not tell apart (`noreturn_pointer`): such a function
+decayed or its address (through a comma's right operand, or a conditional of such arms or a null
+pointer) taken into a slot, an explicit cast, a comparison operand or a conditional arm of the
+same pool type is converted by a `BitCast` to that type, as clang converts it to the type without
+`noreturn`; a call of it takes none.
+
 ## 40. Operand conversions {#c-exprs-operands}
 
 `c_promote` is clang's usual unary conversions: a value, then an integer narrower than `int`

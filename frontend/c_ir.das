@@ -348,6 +348,11 @@ def private function_declaration(var r : CIr; var p : CParser; sym, spelled, f :
         return false
     }
     let lib = is_static ? -1 : c_library_function(r, p, sym)
+    if (local && lib >= 0) {
+        // clang's previous declaration is its own implicit one, and Dumper A then lists none
+        c_refuse(r, p, tok, "a block-scope declaration of the C library function '{c_symbol_text(p.unit, sym)}' with none before it", " (Dumper A lists no declaration for it)")
+        return false
+    }
     let old_style = f >= 0 && p.ast.nodes[f].op == 2
     return false if (lib >= 0 && !old_style && !c_library_redeclared(r, p, sym, spelled, lib, c_has_prototype(p, f), tok))
     let t = c_linked(r, p, spelled, sym, f, tok)

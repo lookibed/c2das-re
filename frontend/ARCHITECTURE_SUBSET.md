@@ -102,6 +102,9 @@ prototype with another integer result converts the library's result on each call
 strlen(char *)` calls give `IntegralCast` over the library's `size_t`), a reference to it other
 than as a callee refused; a prototype with other parameters (data pointers aside) refused. Any
 declaration with no prototype lists its composite type's parameters, unnamed.
+A block-scope declaration of one with none before it (`extern void abort(void);` in a function) is
+refused: clang's previous declaration of it is its own implicit one, and Dumper A, binding to that,
+lists no declaration where its rule for a block-scope prototype lists the first.
 
 ### Attributes {#c-subset-attributes}
 

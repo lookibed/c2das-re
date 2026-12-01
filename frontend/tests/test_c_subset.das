@@ -293,6 +293,33 @@ def test_library_redeclarations(t : T?) {
     t |> equal(subset_of("static int strcmp(); int f(void) \{ return strcmp(); \}"), "t__strcmp:fn()() ; f:fn()() ; return call<int>(FunctionToPointerDecay<fn()*>(t__strcmp); )")
 }
 
+[test(description = "a block-scope declaration of a C library function with none before it is refused (Dumper A lists none); one after a file-scope declaration and a block-scope prototype of another function are kept")]
+def test_library_in_block(t : T?) {
+    t |> equal(subset_of("int main(void) \{ extern void abort(void); return 0; \}"),
+               "error: t.c:1:30: a block-scope declaration of the C library function 'abort' with none before it is not typed yet (Dumper A lists no declaration for it)")
+    t |> equal(subset_of("void abort(void); int main(void) \{ extern void abort(void); return 0; \}"), "abort:fn()() ; main:fn()() ; return 0")
+    t |> equal(subset_of("int main(void) \{ extern int g(void); return 0; \}"), "g:fn()() ; main:fn()() ; return 0")
+}
+
+[test(description = "a library function clang declares noreturn (_Exit, abort, exit), decayed or its address, takes a BitCast to a slot, a cast, a comparison operand or a conditional arm of the same pool type, as clang drops noreturn; a call of it, another function and a static function of such a name take none")]
+def test_noreturn_library(t : T?) {
+    let head = "void exit(int); void (*f)(int); void take(void (*)(int)); "
+    t |> equal(subset_of("{head}void g(void) \{ f = exit; \}"),
+               "exit:fn(int)(:int) ; f:fn(int)* ; take:fn(fn(int)*)(:fn(int)*) ; g:fn()() ; expr assign<fn(int)*>(f, BitCast<fn(int)*>(FunctionToPointerDecay<fn(int)*>(exit)))")
+    t |> equal(subset_of("{head}void g(void) \{ void (*h)(int) = &exit; take(exit); \}"),
+               "exit:fn(int)(:int) ; f:fn(int)* ; take:fn(fn(int)*)(:fn(int)*) ; g:fn()() ; h:fn(int)*=BitCast<fn(int)*>(addr<fn(int)*>(exit)) ; expr call<void>(FunctionToPointerDecay<fn(fn(int)*)*>(take); BitCast<fn(int)*>(FunctionToPointerDecay<fn(int)*>(exit)))")
+    t |> equal(subset_of("{head}int g(int c) \{ f = (void (*)(int))exit; f = c ? exit : f; f = c ? exit : 0; return f == exit; \}"),
+               "exit:fn(int)(:int) ; f:fn(int)* ; take:fn(fn(int)*)(:fn(int)*) ; g:fn(int)(c:int) ; expr assign<fn(int)*>(f, BitCast<fn(int)*>(FunctionToPointerDecay<fn(int)*>(exit))) ; expr assign<fn(int)*>(f, cond<fn(int)*>(BitCast<fn(int)*>(FunctionToPointerDecay<fn(int)*>(exit)), LValueToRValue<fn(int)*>(f))) ; expr assign<fn(int)*>(f, BitCast<fn(int)*>(cond<fn(int)*>(FunctionToPointerDecay<fn(int)*>(exit), NullToPointer<fn(int)*>(0)))) ; return bineq<int>(LValueToRValue<fn(int)*>(f), BitCast<fn(int)*>(FunctionToPointerDecay<fn(int)*>(exit)))")
+    t |> equal(subset_of("{head}void h(int); void g(void) \{ f = h; exit(0); \}"),
+               "exit:fn(int)(:int) ; f:fn(int)* ; take:fn(fn(int)*)(:fn(int)*) ; h:fn(int)(:int) ; g:fn()() ; expr assign<fn(int)*>(f, FunctionToPointerDecay<fn(int)*>(h)) ; expr call<void>(FunctionToPointerDecay<fn(int)*>(exit); 0)")
+    t |> equal(subset_of("void _Exit(int); void (*f)(int); void g(void) \{ f = (0, _Exit); f = 1 ? _Exit : _Exit; \}"),
+               "_Exit:fn(int)(:int) ; f:fn(int)* ; g:fn()() ; expr assign<fn(int)*>(f, BitCast<fn(int)*>(comma<fn(int)*>(0, FunctionToPointerDecay<fn(int)*>(_Exit)))) ; expr assign<fn(int)*>(f, BitCast<fn(int)*>(cond<fn(int)*>(FunctionToPointerDecay<fn(int)*>(_Exit), FunctionToPointerDecay<fn(int)*>(_Exit))))")
+    t |> equal(subset_of("void *p; void g(int c) \{ p = c ? (void *)0 : 0; \}"),
+               "p:void* ; g:fn(int)(c:int) ; expr assign<void*>(p, cond<void*>(NullToPointer<void*>(0), NullToPointer<void*>(0)))")
+    t |> equal(subset_of("static void abort(void) \{ \} void (*g)(void); void h(void) \{ g = abort; \}"),
+               "t__abort:fn()() ; g:fn()* ; h:fn()() ; expr assign<fn()*>(g, FunctionToPointerDecay<fn()*>(t__abort))")
+}
+
 [test(description = "a record holding glibc's jmp_buf is laid out from the real record, its field written as the opaque record; sizeof, an alignment and a member of jmp_buf refused; a shape whose spelling Dumper A reads by its text refused, a function's pointer to jmp_buf among them (clang spells it `jmp_buf *` or `struct __jmp_buf_tag (*)[1]`, which the pool does not tell apart); a typedef over a type holding the record other than an array of one refused, one over another type kept")]
 def test_jmp_buf_shapes(t : T?) {
     let unit = "struct __jmp_buf_tag \{ long a[8]; int m; unsigned long s[16]; \}; typedef struct __jmp_buf_tag jmp_buf[1]; "

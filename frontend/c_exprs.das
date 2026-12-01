@@ -183,6 +183,28 @@ def c_implicit(var x : CirExpr?; t : int; kind : string) : CirExpr? {
 // materializes), a dereference
 def private is_lvalue(x : CirExpr?) : bool => x.e == "ref" || x.e == "index" || x.e == "str_lit" || x.e == "member" || x.e == "compound_lit" || (x.e == "un" && x.op == "deref")
 
+// the C library functions the pinned clang declares `noreturn` (its implicit declarations, both
+// dialects)
+let private NORETURN_LIBRARY <- ["_Exit", "abort", "exit"]
+
+// whether value `x` is a pointer clang types as a pointer to a `noreturn` function: a library
+// function of `NORETURN_LIBRARY` decayed or its address, a comma's right operand, a conditional
+// whose arms are such pointers or a null pointer converted to one; the pool keeps no `noreturn`,
+// so a slot of the same pool type takes it through clang's `BitCast`
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-casts")]
+def private noreturn_pointer(r : CIr; x : CirExpr?) : bool {
+    if (x.e == "comma") {
+        return noreturn_pointer(r, x.b)
+    } elif (x.e == "cond") {
+        let a_null = x.a.e == "cast" && x.a.cast_kind == "NullToPointer"
+        let b_null = x.b.e == "cast" && x.b.cast_kind == "NullToPointer"
+        return !(a_null && b_null) && (a_null || noreturn_pointer(r, x.a)) && (b_null || noreturn_pointer(r, x.b))
+    }
+    let decayed = (x.e == "cast" && x.cast_kind == "FunctionToPointerDecay") || (x.e == "un" && x.op == "addr")
+    return false if (!decayed || x.a.e != "ref" || kind_of(r, x.a.t) != "func")
+    return has_value(NORETURN_LIBRARY, x.a.name)
+}
+
 //! `x` as a value (C11 6.3.2.1): a function decays to a pointer to it, an array lvalue to a
 //! pointer to its first element, any other lvalue is read (`LValueToRValue`, its type unqualified).
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-casts")]
@@ -553,7 +575,9 @@ def c_assigned(var r : CIr; p : CParser; var x : CirExpr?; target, tok : int) : 
     let to = unq(r, target)
     let is_null = c_is_null(r, x)
     var v = c_rvalue(r, x)
-    return v if (v.t == to)
+    if (v.t == to) {
+        return noreturn_pointer(r, v) ? cast_node(v, to, "BitCast") : v
+    }
     if (is_arith(r, to) && is_arith(r, v.t)) {
         return c_implicit(v, to, arith_kind(r, v.t, to))
     } elif (is_ptr(r, to) && is_null) {
@@ -573,7 +597,7 @@ def private explicit_kind(var r : CIr; v : CirExpr?; to : int) : string {
     if (kind_of(r, to) == "void") {
         return "ToVoid"
     } elif (c_bare(r, from) == c_bare(r, to)) {
-        return "NoOp"
+        return noreturn_pointer(r, v) ? "BitCast" : "NoOp"
     } elif (is_arith(r, to) && is_arith(r, from)) {
         return arith_kind(r, from, to)
     } elif (is_ptr(r, to)) {
@@ -646,6 +670,13 @@ def private binary(var r : CIr; p : CParser; op : string; var a, b : CirExpr?; t
                 a = c_implicit(a, b.t, "BitCast")
             } else {
                 b = c_implicit(b, a.t, "BitCast")
+            }
+        } elif (noreturn_pointer(r, a) != noreturn_pointer(r, b)) {
+            // clang converts the pointer to a `noreturn` function to the other's type
+            if (noreturn_pointer(r, a)) {
+                a = cast_node(a, b.t, "BitCast")
+            } else {
+                b = cast_node(b, a.t, "BitCast")
             }
         }
         return new CirExpr(e = "bin", t = int_t(r), op = op, a = a, b = b)
@@ -1165,6 +1196,14 @@ def private conditional(var r : CIr; p : CParser; var c, a, b : CirExpr?; tok : 
         } elif (is_ptr(r, a.t) && is_ptr(r, b.t)) {
             t = a.t == b.t ? a.t : pointer_arms(r, p, a, b, tok)
             return null if (t == -2)
+            if (a.t == b.t && noreturn_pointer(r, a) != noreturn_pointer(r, b)) {
+                // clang converts the arm pointing to a `noreturn` function to the other's type
+                if (noreturn_pointer(r, a)) {
+                    a = cast_node(a, t, "BitCast")
+                } else {
+                    b = cast_node(b, t, "BitCast")
+                }
+            }
         }
     }
     if (t < 0) {
