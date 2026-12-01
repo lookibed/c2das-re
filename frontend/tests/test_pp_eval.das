@@ -125,6 +125,13 @@ def test_integer_literals(t : T?) {
                "W 1:5 '_BitInt' suffix for literals is a C23 extension | E 3:5 'size_t' suffix for literals is a C++23 feature | E 5:5 invalid digit 'b' in octal constant | E 7:5 exponent has no digits | E 9:5 invalid digit 'b' in decimal constant | E 11:5 integer literal is too large to be represented in any integer type")
 }
 
+[test(description = "a raw UTF-8 character after a constant's digits on an #if line is in the pp-number and so in its suffix, as clang lexes it: #if 1\u00ab is an invalid suffix, not 1 and an OTHER token (clang 22 -E: invalid suffix '\u00ab' on integer constant, the #else group taken)")]
+def test_raw_utf8_suffix(t : T?) {
+    let r = run_text("#if 1\u00ab\nYES\n#else\nNO\n#endif\n")
+    t |> equal(r.out, "NO")
+    t |> equal(r.diags, "E 1:5 invalid suffix '\u00ab' on integer constant")
+}
+
 [test(description = "under the msvc dialect the Microsoft integer suffixes i8 to i128 end a constant, after a u alone; wchar_t is 16-bit unsigned and the target queries answer for the Windows triple")]
 def test_msvc_literals(t : T?) {
     pinned_msvc(t, [("1i64 == 1", "YES"), ("0x1ui64 == 1", "YES"), ("1I64", "YES"), ("1i8 - 2 < 0", "YES"), ("1Ui64 - 2 > 0", "YES"),
