@@ -27,14 +27,24 @@ writes the call (`SQ(SQ(x))`). A call the C-IR may name is a function-like macro
 (the outermost call's name; `c_in_program`: under the program root, not under the own headers'
 folder), outside a directive's line. Dumper A finds the function-like expansions below an
 outermost function-like call through the function-like calls a body or an argument writes, and
-takes one only where its node holds the expansion's leaves, a builtin of the site (`__LINE__`,
-`__FILE__`, `__COUNTER__`, the clock's) never among them; so a function-like call is not named
-inside an object-like macro's expansion (`#define NINE SQ(3)`), nor where it or a call around it
-reads such a builtin in its body, in a call its body writes, or in its arguments as written outside
-the function-like calls they write (`SQ(__LINE__)` and `#define L __LINE__` in `G(L)` do,
-`G(SQ(__LINE__))` does for `SQ` alone). An outermost object-like call whose body ends in a
-function-like macro's name, its arguments read from after the call (`#define ZERO CLR` in
-`ZERO(c)`), is not named either: a call its expansion holds ends past its name. The runs are kept
+takes one only where its node holds the expansion's leaves, which a builtin of the site
+(`__LINE__`, `__FILE__`, `__COUNTER__`, the clock's), spelled in no file, never is; so a
+function-like call is not named inside an object-like macro's expansion (`#define NINE SQ(3)`), nor
+where its expansion or a call's around it holds such a builtin through its body, a call its body
+writes or an argument it uses (`pp_macro_uses`) as written outside the calls the argument writes
+or through one that holds it (`SQ(__LINE__)`, `G(SQ(__LINE__))`, `G(L)` with `#define L __LINE__`
+do, `FIRST(v, __LINE__)` with `#define FIRST(x, y) (x)` and `G(1 /* __LINE__ */)` do not). Dumper A
+reads a `#define` when a call of it is first followed, and reads the leaves of an outermost call
+as unknown, any node spelled over the body holding them, when an argument the expansion uses
+writes a call of a function-like macro whose `#define` it has not read: no call before the
+outermost one made it, the bodies that call writes do not, and it is not that call's own. Such an
+outermost call is named whatever builtin it holds (`CHECK(SQ(v) - 4)` with `SQ` called there
+first), and so are the calls below it its builtins do not bar. An outermost object-like call whose
+body ends in a function-like macro's name, its arguments read from after the call (`#define ZERO
+CLR` in `ZERO(c)`), is not named where that call's `(` follows the name past blanks of its line, as
+Dumper A reads the source; past a newline or a comment it is (`FN` newline `(3)`); a call holding
+no argument as the source writes it is judged by the line it ends on. A nested object-like call
+that reads past its name is never named: a call its expansion holds ends past its name. The runs are kept
 by their stretch and per call. The calls of one stretch are listed
 outermost first, as Dumper A lists them: a call before the calls nested in it (through `parent`
 or `arg_of`), and of two calls nested in one call, a call its body writes before a call its
