@@ -23,7 +23,7 @@ def private enclosing(pp : Preprocessor; call : int) : int {
     return c.parent >= 0 ? c.parent : c.arg_of
 }
 
-// whether outermost call `call` of an object-like macro reads tokens of the source after its name:
+// whether call `call` of an object-like macro reads tokens of the source after its name:
 // its body ends in a function-like macro's name, whose arguments follow (`#define ZERO CLR` in
 // `ZERO(c)`); a call its expansion holds then ends past its name
 def private reads_past_name(pp : Preprocessor; call : int) : bool {
@@ -37,7 +37,7 @@ def private reads_past_name(pp : Preprocessor; call : int) : bool {
 
 // what the C-IR names of call `call`: a function-like macro it marks, an object-like macro, or
 // nothing - a call of a directive's line, of a macro defined outside the program's files or
-// written outside them, an outermost object-like call that reads past its name; a function-like
+// written outside them, an object-like call that reads past its name; a function-like
 // call inside an object-like macro's expansion or inside one that reads a site's builtin is not
 // marked, as Dumper A finds the expansions of the function-like calls a function-like body or
 // argument writes, below an outermost function-like call whose node holds its expansion's leaves
@@ -50,7 +50,7 @@ def private call_kind(var r : CTypes; unit : CUnit; call : int) : int {
     let top & = unsafe(pp.expansion.calls[c.outer].name)
     return 0 if (mac.file < 0 || top.file < 0 || !c_in_program(r, unit, pp.files[mac.file].name) || !c_in_program(r, unit, pp.files[top.file].name))
     if (!mac.function_like) {
-        return c.outer == call && reads_past_name(pp, call) ? 0 : C_MARK_OBJECT
+        return reads_past_name(pp, call) ? 0 : C_MARK_OBJECT
     }
     return 0 if (!pp_macro_markable(pp, c.macro))
     var at = call

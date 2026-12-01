@@ -179,6 +179,8 @@ def test_site_builtins(t : T?) {
                "binmul SQ(HERE(a))#0 | binadd @0.0 | binadd @0.0 | T SQ(x) main.c:1 [2] #define SQ(x) ((x) * (x))")
     t |> equal(marks_of("#define S(x) ((x) ? \"__LINE__\" : \"\")\nconst char *f(int a) \{ return S(a); \}"),
                "cond S(a)#0 | a @0.0 | T S(x) main.c:1 [1] #define S(x) ((x) ? \"__LINE__\" : \"\")")
+    t |> equal(marks_of("#define G(y) ((y) + 1)\nint f(void) \{ return G(*\"__LINE__\"); \}"),
+               "binadd G(*\"__LINE__\")#0 | underef @0.0 | T G(y) main.c:1 [1] #define G(y) ((y) + 1)")
 }
 
 [test(description = "a callee's name, an initializer list and a character array's string take their marks as any expression")]
