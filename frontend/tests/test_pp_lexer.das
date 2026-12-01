@@ -176,6 +176,26 @@ def test_ucn_names(t : T?) {
     t |> equal(lexed("a\\u\{e9\}b \\u\{ \\u00e9\\u\{4e00\} \"\\u00e9\""), "I:a\\u\{e9\}b O:\\ I:u P:\{ I:\\u00e9\\u\{4e00\} S:\"\\u00e9\"")
 }
 
+[test(description = "a raw UTF-8 character past an identifier's first one continues it unless it is Unicode whitespace, whether Annex D admits it or not, as clang's lexer carries on for recovery: a\u00abb, a\u2030b, a C1 control, a private-use character, U+FFFE and U+10FFFF are each one name; U+00A0, U+0085, U+2028 and U+3000 end it (clang 22 -E)")]
+def test_raw_utf8_name_continuation(t : T?) {
+    t |> equal(names("a\u00abb a\u2030b a\u0080b a\u009fb a\ue000b a\ufffeb a\U0010FFFFb a\ud7ffb"),
+               "a\u00abb a\u2030b a\u0080b a\u009fb a\ue000b a\ufffeb a\U0010FFFFb a\ud7ffb")
+    t |> equal(names("a\u00a0b a\u0085b a\u2028b a\u3000b a\u1680b"), "a b a b a b a b a b")
+    t |> equal(lexed("x\u00ab y\u00ab1"), "I:x\u00ab I:y\u00ab1")
+}
+
+[test(description = "U+180E (Mongolian vowel separator) is in clang's Unicode whitespace list and ends a name as U+1680 does: a<U+180E>b is a, an OTHER token, b; U+200B and U+FEFF are not whitespace and continue the name (clang 22 -dump-tokens: identifier a, unknown, identifier b; a<U+200B>b and a<U+FEFF>b one identifier each)")]
+def test_u180e_ends_a_name(t : T?) {
+    t |> equal(names("a\u180eb a\u1680b"), "a b a b")
+    t |> equal(lexed("a\u180eb"), "I:a O:\u180e I:b")
+    t |> equal(names("a\u200bb a\ufeffb"), "a\u200bb a\ufeffb")
+}
+
+[test(description = "an ill-formed UTF-8 sequence right after a name's character ends the name and is one OTHER token per byte, as clang's lexer splits it: a<FF>b is a, <FF>, b; a surrogate's three bytes are three (clang 22 -dump-tokens: identifier, unknown per byte, identifier)")]
+def test_ill_formed_utf8_after_a_name_ends_it(t : T?) {
+    t |> equal(lexed("a\xffb a\xed\xa0\x80b"), "I:a O:\xff I:b I:a O:\xed O:\xa0 O:\x80 I:b")
+}
+
 // every token of `text`, as `lexed` gives them, then each lexer diagnostic, `<line>:<col> <what>`
 def private lexed_with_diags(text : string) : string {
     var lx : PpLexer
@@ -205,6 +225,12 @@ def test_ucn_refused(t : T?) {
                 "| 1:5 hex escape sequence out of range | 1:22 hex escape sequence out of range"))
     t |> equal(lexed_with_diags("x\\u00A0y x\\u2028y x\\u3000y x\\u\{A0\}y x\\u00A9y a\\u\{110000\}b a\\U00110000b"),
                "I:x O:\\u00A0 I:y I:x O:\\u2028 I:y I:x O:\\u3000 I:y I:x O:\\u\{A0\} I:y I:x\\u00A9y I:a O:\\u\{110000\} I:b I:a O:\\U00110000 I:b")
+}
+
+[test(description = "a UCN naming U+180E, clang's Unicode whitespace, ends the name before it as \\u1680 does, an OTHER token with no diagnostic, in every spelling (clang 22 -dump-tokens with a defined: numeric_constant 1, unknown, identifier b)")]
+def test_ucn_u180e_ends_a_name(t : T?) {
+    t |> equal(lexed_with_diags("a\\u180Eb a\\u\{180e\}b a\\U0000180Eb a\\u1680b"),
+               "I:a O:\\u180E I:b I:a O:\\u\{180e\} I:b I:a O:\\U0000180E I:b I:a O:\\u1680 I:b")
 }
 
 [test(description = "a named UCN, `\\N\{...\}`, is in its identifier and not read: the name keeps its bytes, never cut back to the part before it, and the lexer's error says it is not supported")]

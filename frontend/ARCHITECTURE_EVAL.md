@@ -143,7 +143,10 @@ the scopes `__gnu__` and `_Clang` as `gnu` and `clang`, as clang normalizes them
 name is lower-cased, as clang's triple parser reads it. An error past a feature query's `(` -
 no name, a token after it, a comma, nested parentheses - is reported and the query skipped to its
 closing `)`, answering for the name read (0 for none); a wrong token in place of an include
-query's name or `)` answers 0 and is consumed. Either way the condition stands, as clang's. Clang expands the operand of the attribute queries and `__has_include` only; PP.3
+query's name answers 0 and is consumed. An include query with no `)` after its name is clang's
+error just past the name's first token (the `<`, or the `"..."` literal) and gives no value: the
+expression reads on from the token in the `)`'s place, so `2 + __has_include("a.h" 3)` is 5 with
+the extra `)` clang's end-of-line error. Either way the condition stands, as clang's. Clang expands the operand of the attribute queries and `__has_include` only; PP.3
 leaves the others' operand as written (`ARCHITECTURE_EXPAND.md` section 33), so
 `__is_target_os(linux)` asks for `linux` though the table defines `linux` as 1. `pp_eval_query`
 answers one feature query the same way for the text of a unit (`ARCHITECTURE_EXPAND.md` section 36).
@@ -173,4 +176,21 @@ past that token. A named escape `\N{...}` fails the condition; clang resolves it
 in an `L`, `u` or `U` constant when the code point fits (`U'\N{GREEK SMALL LETTER ALPHA}'`). A
 target query's name clang's triple parser reads by its prefix (`__is_target_os(linuxfoo)`) answers
 0 unless the table lists it. `__has_warning` takes a name of any length and a single string
-literal; clang warns for a name shorter than three characters and joins adjacent literals.
+literal; clang warns for a name shorter than three characters and joins adjacent literals. An include
+query's missing `)` after a name a macro's body brings stands one column past the macro's use;
+clang gives that error no location.
+
+## 90. Where an angled header name ends {#pp-header-name-split}
+
+Clang lexes the `< ... >` of an include query written on the directive line as one header name,
+which ends at the first `>` byte, so `__has_include(<a>>)` is the name `<a>` followed by a `>`,
+`<a>=b>` is `<a>` and `=`, and `<a>>=b` is `<a>` and `>=`: the query then wants its `)` and the
+rest is read as the expression. The line's lexer has already made those bytes one `>>`, `>=` or
+`>>=` token, so the token that closes the operand is split into its `>` and the rest, one column
+later with no space before it: the expansion splits it in the line's own context when it decides
+the operand is a header name (`closed_ahead`), and with no expansion set the directive layer splits
+it before the evaluator reads the line. The evaluator's reader then closes the name at a plain `>`
+alone. A `<` that a macro's body brings is no header name in clang - its tokens were lexed when the
+macro was defined and are joined up to a `>` token - so a `>>` there is left whole and closes
+nothing. `#include <a.h>>` needs no split: the directive reads its header name with the lexer's
+header-name rule, which stops at the first `>`, and the `>` left is clang's extra-tokens warning.
