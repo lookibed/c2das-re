@@ -1158,6 +1158,54 @@ def test_has_include_operand_closed_by_macro(t : T?) {
     t |> equal(r.diags, "")
 }
 
+[test(description = "an include query's < whose > is the first byte of a >> on the line is a header name, as clang lexes it: clang then wants the ) and reads the second > as an expression (clang 22: E 1:20, E 1:29)")]
+def test_closed_ahead_by_shr(t : T?) {
+    let r = expanded("#if __has_include(<stddef.h>>0)\nyes\n#endif\n")
+    t |> equal(r.out, "")
+    t |> equal(r.diags, "E 1:20 missing ')' after '__has_include' | E 1:29 invalid token at start of a preprocessor expression")
+}
+
+[test(description = "an include query's header name ends at the first > byte of a >>, >= or >>= as clang lexes it, the rest of that token left after it: <a>> leaves >, <a>=b> leaves =, <a>>=b leaves >= (clang 22: E 1:20, E 1:22 for each)")]
+def test_closed_ahead_by_ge_and_shr_assign(t : T?) {
+    for (src in ["#if __has_include(<a>>)\nyes\n#endif\n", "#if __has_include(<a>=b>)\nyes\n#endif\n", "#if __has_include(<a>>=b)\nyes\n#endif\n"]) {
+        let r = expanded(src)
+        t |> equal(r.out, "")
+        t |> equal(r.diags, "E 1:20 missing ')' after '__has_include' | E 1:22 invalid token at start of a preprocessor expression")
+    }
+}
+
+[test(description = "an include query with no ) after its name is clang's error just past the name's first token and gives no value: the expression reads on from the token in the )'s place, so the condition stands (clang 22: 1:20 and 4:24 with no other error, groups taken; 7:28, then 7:30 expected end of line, group taken)")]
+def test_include_query_missing_paren_gives_no_value(t : T?) {
+    let r = expanded("#if __has_include(<nope.h> 1\nyes\n#endif\n#if 2 + __has_include(<nope.h> 0\nno\n#endif\n#if 2 + __has_include(\"a.h\" 3) \nz\n#endif\n",
+                     [("a.h", "")])
+    t |> equal(r.out, "yes | no | z")
+    t |> equal(r.diags, "E 1:20 missing ')' after '__has_include' | E 4:24 missing ')' after '__has_include' | E 7:28 missing ')' after '__has_include' | E 7:30 expected end of line in preprocessor expression")
+}
+
+[test(description = "an include query's < that a macro body brings is no header name, so a >> there closes nothing: #define Q __has_include(<a>>) / #if Q is expected '>' with no 'missing )' and the group not taken (clang 22: E 2:6 expected '>' and E 2:6 expected value - the section 52 known difference, PP placing it at the < 2:5 once); #define L < / __has_include(L a.h>>0) the same at 2:19")]
+def test_macro_body_shr_closes_no_header_name(t : T?) {
+    let r = expanded("#define Q __has_include(<a>>)\n#if Q\nyes\n#endif\n")
+    t |> equal(r.out, "")
+    t |> equal(r.diags, "E 2:5 expected '>'")
+    let l = expanded("#define L <\n#if __has_include(L a.h>>0)\nyes\n#endif\n")
+    t |> equal(l.out, "")
+    t |> equal(l.diags, "E 2:19 expected '>'")
+}
+
+[test(description = "an include query's missing ) for a name a macro body brings is placed past the macro's use (PP 2:6, clang 22 none: 'error: missing ')' after '__has_include'' with notes only), then clang's 'expected end of line' at the use 2:5; the group is taken")]
+def test_include_query_missing_paren_in_macro_body_place(t : T?) {
+    let r = expanded("#define Q2 __has_include(<a.h> 1)\n#if Q2\nyes2\n#endif\n", [("a.h", "")])
+    t |> equal(r.out, "yes2")
+    t |> equal(r.diags, "E 2:6 missing ')' after '__has_include' | E 2:5 expected end of line in preprocessor expression")
+}
+
+[test(description = "a name holding a raw character Annex D does not admit is one name, as clang lexes it: #define a\u00abb defines that name, not a, and its use is replaced (clang 22 -E: 1 a)")]
+def test_define_name_with_raw_non_annex_d_character(t : T?) {
+    let r = expanded("#define a\u00abb 1\na\u00abb a\n")
+    t |> equal(r.out, "1 a")
+    t |> equal(r.diags, "")
+}
+
 [test(description = "a GNU comma that ## pastes onto the token before it goes with that ## when the call wrote no variadic argument, as clang drops both: x ## , ## __VA_ARGS__ of A(1) is 1, and the paste errors stand when a variadic argument is written")]
 def test_pasted_gnu_comma(t : T?) {
     let r = expanded("#define A(x,...) x##,##__VA_ARGS__\n[A(1)] [A(1,2)] [A(1,)] [A()]\n")

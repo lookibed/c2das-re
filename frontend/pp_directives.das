@@ -352,11 +352,13 @@ struct PpFileState {
     buffer : int        //!< the id of this inclusion's working buffer, an index of `Preprocessor.buffer_data`
 }
 
-//! a suspended file: its lexer with the next token, and its state
+//! a suspended file: its lexer with the next token, its state, and that token's lexer
+//! diagnostics, held out of `lx.diags` until the file resumes
 struct PpFrame {
     lx : PpLexer
     state : PpFileState
     pending : bool
+    held_diags : array<PpDiag>
 }
 
 enum private PpDirective {
@@ -584,12 +586,19 @@ def private open_file(var pp : Preprocessor; id : int; path : string; found_at :
 }
 
 //! suspend the file being read, with its next token, and open file `id`; the lexer diagnostics of
-//! that token are marked first, in the file that read it
+//! that token, not yet consumed, are held in the frame until the file resumes
+[arch(at="ARCHITECTURE_PP.md#pp-diags")]
 def private push_file(var pp : Preprocessor; id : int; path : string; found_at : int; var bytes : array<uint8>) {
-    mark_lexer_diags(pp, length(pp.lx.diags))
     var frame = PpFrame(lx <- pp.lx, state = pp.state, pending = pp.pending)
     pp.lx.flex.syms <- frame.lx.flex.syms
     pp.lx.diags <- frame.lx.diags
+    if (pp.lexer_diags_seen < length(pp.lx.diags)) {
+        frame.held_diags |> reserve(length(pp.lx.diags) - pp.lexer_diags_seen)
+        for (i in range(pp.lexer_diags_seen, length(pp.lx.diags))) {
+            frame.held_diags |> push(pp.lx.diags[i])
+        }
+        pp.lx.diags |> resize(pp.lexer_diags_seen)
+    }
     pp.frames |> emplace(frame)
     open_file(pp, id, path, found_at, bytes)
 }
@@ -608,6 +617,7 @@ def private pop_file(var pp : Preprocessor) {
     pp.lx <- frame.lx
     pp.lx.flex.syms <- syms
     pp.lx.diags <- diags
+    pp.lx.diags |> push_from(frame.held_diags)
     pp.state = frame.state
     pp.pending = frame.pending
 }
@@ -1041,7 +1051,12 @@ def private eval_condition(var pp : Preprocessor; at : PpToken; undecided : bool
     for (d in pp.eval.diags) {
         let severity = d.error ? PpSeverity.error : PpSeverity.warning
         if (d.token >= 0) {
-            diagnose_held(pp, severity, pp.line[d.token], d.what)
+            var place = pp.line[d.token]
+            if (d.past) {
+                place.col += place.len
+                place.offset += place.len
+            }
+            diagnose_held(pp, severity, place, d.what)
             pp.diags[length(pp.diags) - 1].undecided ||= undecided && near_macro(pp, d.token)
         } else {
             diagnose_at(pp, severity, !empty(pp.line) ? pp.last_tok : at, d.what)
@@ -1100,6 +1115,49 @@ def private do_ifdef(var pp : Preprocessor; at : PpToken; negate : bool) {
 def private expand_condition(var pp : Preprocessor) {
     if (pp.expansion != null) {
         pp.expansion->expand_line(pp, true)
+    } else {
+        split_header_name_ends(pp)
+    }
+}
+
+//! what a token ending an angled header name leaves after its first `>` byte, as clang's
+//! header-name lexer stops there: 0 for a `>`, the kind of the rest for a `>>`, `>=` or `>>=`, -1
+//! for a token that does not end the name
+[arch(at="ARCHITECTURE_EVAL.md#pp-header-name-split")]
+def pp_header_name_rest(kind : int) : int {
+    return 0 if (kind == int(PpTok.GREATER))
+    return int(PpTok.GREATER) if (kind == int(PpTok.SHR))
+    return int(PpTok.ASSIGN) if (kind == int(PpTok.GE))
+    return kind == int(PpTok.SHR_ASSIGN) ? int(PpTok.GE) : -1
+}
+
+//! with no expansion set, an include query's `<` on the line closed by a `>>`, `>=` or `>>=`
+//! before any `>`: that token split into its `>` and the rest, as the expansion splits it
+[arch(at="ARCHITECTURE_EVAL.md#pp-header-name-split")]
+def private split_header_name_ends(var pp : Preprocessor) {
+    var i = 0
+    while (i + 2 < length(pp.line)) {
+        let h = pp.line[i]
+        i++
+        continue if (h.kind != int(PpTok.IDENTIFIER) || pp.line[i].kind != int(PpTok.LPAREN) || pp.line[i + 1].kind != int(PpTok.LESS)
+                     || (h.sym != pp.sym_has_include && h.sym != pp.sym_has_include_next && h.sym != pp.sym_has_embed))
+        var k = i + 2
+        while (k < length(pp.line) && pp_header_name_rest(pp.line[k].kind) < 0) {
+            k++
+        }
+        if (k < length(pp.line) && pp_header_name_rest(pp.line[k].kind) > 0) {
+            var rest = pp.line[k]
+            rest.kind = pp_header_name_rest(rest.kind)
+            rest.offset++
+            rest.col++
+            rest.at++
+            rest.len--
+            rest.has_space = false
+            pp.line[k].kind = int(PpTok.GREATER)
+            pp.line[k].len = 1
+            pp.line |> push(rest, k + 1)
+        }
+        i = k
     }
 }
 
