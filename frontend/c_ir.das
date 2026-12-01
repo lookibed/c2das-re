@@ -561,7 +561,8 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         if (typedef_decl) {
             // an `aligned` the builder refuses has set the unit's error, which ends it
             let own = c_typedef_aligned(r, p, n.a, p.ast.nodes[id].d)
-            return false if (!typedef_declaration(r, p, sym, name_tok(p, d, p.ast.nodes[id].tok), t, c_typedef_alignment(r, p, n.a, base, t, own), at))
+            let alignment = c_typedef_alignment(r, p, n.a, base, t, own)
+            return false if (!typedef_declaration(r, p, sym, name_tok(p, d, p.ast.nodes[id].tok), t, alignment, at))
             continue
         }
         return false if (!c_tag_complete(r, p))
