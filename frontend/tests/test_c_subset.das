@@ -301,7 +301,7 @@ def test_library_in_block(t : T?) {
     t |> equal(subset_of("int main(void) \{ extern int g(void); return 0; \}"), "g:fn()() ; main:fn()() ; return 0")
 }
 
-[test(description = "a library function clang declares noreturn (_Exit, abort, exit), decayed or its address, takes a BitCast to a slot, a cast, a comparison operand or a conditional arm of the same pool type, as clang drops noreturn; a call of it, another function and a static function of such a name take none")]
+[test(description = "a library function clang declares noreturn (_Exit, abort, exit), decayed or its address, takes a BitCast to a slot, a cast, a comparison operand or a conditional arm of the same pool type, as clang drops noreturn; a call of it, another function, a static function or an object of such a name take none")]
 def test_noreturn_library(t : T?) {
     let head = "void exit(int); void (*f)(int); void take(void (*)(int)); "
     t |> equal(subset_of("{head}void g(void) \{ f = exit; \}"),
@@ -316,6 +316,8 @@ def test_noreturn_library(t : T?) {
                "_Exit:fn(int)(:int) ; f:fn(int)* ; g:fn()() ; expr assign<fn(int)*>(f, BitCast<fn(int)*>(comma<fn(int)*>(0, FunctionToPointerDecay<fn(int)*>(_Exit)))) ; expr assign<fn(int)*>(f, BitCast<fn(int)*>(cond<fn(int)*>(FunctionToPointerDecay<fn(int)*>(_Exit), FunctionToPointerDecay<fn(int)*>(_Exit))))")
     t |> equal(subset_of("void *p; void g(int c) \{ p = c ? (void *)0 : 0; \}"),
                "p:void* ; g:fn(int)(c:int) ; expr assign<void*>(p, cond<void*>(NullToPointer<void*>(0), NullToPointer<void*>(0)))")
+    t |> equal(subset_of("int g(void) \{ int exit = 0; int *p = &exit; return *p; \}"),
+               "g:fn()() ; exit:int=0 ; p:int*=addr<int*>(exit) ; return LValueToRValue<int>(deref<int>(LValueToRValue<int*>(p)))")
     t |> equal(subset_of("static void abort(void) \{ \} void (*g)(void); void h(void) \{ g = abort; \}"),
                "t__abort:fn()() ; g:fn()* ; h:fn()() ; expr assign<fn()*>(g, FunctionToPointerDecay<fn()*>(t__abort))")
 }
