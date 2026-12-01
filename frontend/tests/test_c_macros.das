@@ -253,6 +253,21 @@ def test_alias_paren_on_later_line(t : T?) {
     t |> equal(marks_of("{fn}#define ID(x) (x)\n#define K ID(1) + SQ\nint f(void) \{ return K(3); \}"), "")
 }
 
+[test(description = "an object-like macro whose body opens a function-like call that the source closes is named where Dumper A names it: the source after its name, past blanks of its line, is no `(` - another token, the call's `)`, or a `(` past a newline; a `(` right after the name keeps it unnamed wherever the call ends, and so does one past a blank on the call's line")]
+def test_alias_body_opens_call(t : T?) {
+    let sq = "#define SQ(x) ((x) * (x))\n#define FN2 SQ(1\n#define FN3 SQ(1 +\n"
+    t |> equal(marks_of("{sq}int f(void) \{ return FN2 + 2); \}"), "binmul =FN2")
+    t |> equal(marks_of("{sq}int f(void) \{ return FN2\n + 2); \}"), "binmul =FN2")
+    t |> equal(marks_of("{sq}int f(void) \{ return FN2); \}"), "binmul =FN2")
+    t |> equal(marks_of("{sq}int f(void) \{ return FN3(2\n)); \}"), "")
+    t |> equal(marks_of("{sq}int f(void) \{ return FN3\n(2)); \}"), "binmul =FN3")
+    t |> equal(marks_of("{sq}int f(void) \{ return FN3 (2)); \}"), "")
+    // the call the body leaves open, past one it closes or a name no `(` follows; an argument the body ends at a comma is judged by the line
+    t |> equal(marks_of("{sq}#define FN5 SQ(1) + SQ(2\nint f(void) \{ return FN5 + 3); \}"), "binadd =FN5")
+    t |> equal(marks_of("{sq}int SQ = 2;\n#define FN9 SQ + SQ(1\nint f(void) \{ return FN9 + 2); \}"), "binadd =FN9")
+    t |> equal(marks_of("#define G2(a, b) ((a) + (b))\n#define FN6 G2(1,\nint f(void) \{ return FN6 (2)); \}"), "")
+}
+
 [test(description = "a callee's name, an initializer list and a character array's string take their marks as any expression")]
 def test_leaf_nodes(t : T?) {
     t |> equal(marks_of("#define G f\nint f(int);\nint h(void) \{ return G(1); \}"), "f =G")

@@ -42,8 +42,11 @@ outermost call is named whatever builtin it holds (`CHECK(SQ(v) - 4)` with `SQ` 
 first), and so are the calls below it its builtins do not bar. An object-like call whose body ends
 in a function-like macro's name, its arguments read from after the call (`#define ZERO CLR` in
 `ZERO(c)`), is not named where that call's `(` follows the name past blanks of its line, as Dumper
-A reads the source; past a newline or a comment it is (`FN` newline `(3)`); a call holding no
-argument as the source writes it is judged by the line it ends on. A call its expansion holds ends
+A reads the source; past a newline or a comment it is (`FN` newline `(3)`). A body that opens the
+call and ends inside its first argument (`#define FN2 SQ(1` in `FN2 + 2)`) leaves that argument's
+text past the body's tokens to tell: no `(` next, the name is named, a `(` with no blank before it
+is not; any other call holding no argument as the source writes it is judged by the line it ends
+on. A call its expansion holds ends
 past its name. Nested in another expansion, such a call is named only by its spelling, which no
 node spells. The runs are kept
 by their stretch and per call. The calls of one stretch are listed

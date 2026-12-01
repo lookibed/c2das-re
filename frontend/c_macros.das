@@ -35,13 +35,76 @@ def private reader_past_name(pp : Preprocessor; call : int) : int {
     return -1
 }
 
+// the body index of the first token of call `reader`'s first argument when the body of object-like
+// call `call` writes `reader`'s name and `(` and ends inside that argument (`#define FN2 SQ(1`), so
+// the source after `call`'s name goes on with it; -1 for any other reader. Of such places the
+// first is `reader`'s: a call the body leaves open is recorded before the calls inside it
+def private body_opens_reader(pp : Preprocessor; call, reader : int) : int {
+    let mac & = unsafe(pp.macros[pp.expansion.calls[call].macro])
+    let name = pp.macros[pp.expansion.calls[reader].macro].name
+    let hi = mac.first + mac.count
+    for (j in range(mac.first, hi - 1)) {
+        let h & = unsafe(pp.macro_body[j])
+        continue if (h.kind != int(PpTok.IDENTIFIER) || h.sym != name || pp.macro_body[j + 1].kind != int(PpTok.LPAREN))
+        var nest = 0
+        var open = true
+        for (k in range(j + 2, hi)) {
+            let kind = pp.macro_body[k].kind
+            if (kind == int(PpTok.LPAREN)) {
+                nest++
+            } elif (kind == int(PpTok.RPAREN)) {
+                nest--
+                open = open && nest >= 0
+            }
+        }
+        return j + 2 if (open)
+    }
+    return -1
+}
+
+// what the pooled first argument of call `reader`, opened by the body of object-like call `call`
+// from body index `from`, shows of the source after `call`'s name: the argument's text past the
+// body's tokens is the source's tokens, a blank before one with space; whether a `(` follows the
+// name right after it (`yes`), and whether the text decides it (`known`): a `(` past a blank may
+// lie past a newline or a comment
+def private paren_in_pooled(pp : Preprocessor; call, reader, from : int) : tuple<known : bool; yes : bool> {
+    let arg & = unsafe(pp.expansion.call_args[pp.expansion.calls[reader].first_arg])
+    let mac & = unsafe(pp.macros[pp.expansion.calls[call].macro])
+    var at = arg.at
+    let stop = arg.at + arg.len
+    for (j in range(from, mac.first + mac.count)) {
+        let h & = unsafe(pp.macro_body[j])
+        if (j > from && h.has_space) {
+            return (known = false, yes = false) if (at >= stop || pp.expansion.arg_text[at] != ' 'u8)
+            at++
+        }
+        for (b in range(h.at, h.at + h.len)) {
+            return (known = false, yes = false) if (at >= stop || pp.expansion.arg_text[at] != pp.macro_text[b])
+            at++
+        }
+    }
+    return (known = true, yes = false) if (at >= stop)
+    let spaced = pp.expansion.arg_text[at] == ' 'u8
+    let next = spaced ? at + 1 : at
+    return (known = true, yes = false) if (next >= stop || pp.expansion.arg_text[next] != '('u8)
+    return (known = !spaced, yes = true)
+}
+
 // whether the source after the name of object-like call `call` is, as Dumper A reads it,
 // blanks of its line and the `(` of call `reader`: the bytes before `reader`'s first argument as
 // the source writes it, past white space and block comments, are that `(`, and past blanks the
-// name's last byte; with no such argument, whether `reader` ends on the name's line
+// name's last byte; when `call`'s body opens `reader`, its first argument's text past the body;
+// with no such argument, whether `reader` ends on the name's line
 def private paren_after_name(pp : Preprocessor; call, reader : int) : bool {
     let c & = unsafe(pp.expansion.calls[reader])
     let ends_on_line = c.end_line == pp.expansion.calls[call].name.line
+    if (c.arg_count > 0 && pp.expansion.call_args[c.first_arg].text == PpArgText.pooled) {
+        let from = body_opens_reader(pp, call, reader)
+        if (from >= 0) {
+            let seen = paren_in_pooled(pp, call, reader, from)
+            return seen.yes if (seen.known)
+        }
+    }
     return ends_on_line if (c.arg_count == 0 || pp.expansion.call_args[c.first_arg].text != PpArgText.source)
     let arg & = unsafe(pp.expansion.call_args[c.first_arg])
     let data = pp_buffer_data(pp, arg.buffer)
