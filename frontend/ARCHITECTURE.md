@@ -8,8 +8,8 @@ reader and Dumper A read, the first stages of Dumper C's preprocessor - the pp-t
 section 4, the directive layer of `ARCHITECTURE_PP.md` (sections 5 to 13, 53 and 54: directives,
 `#include`, the macro table, the ledgers, diagnostics), the macro expansion of
 `ARCHITECTURE_EXPAND.md` (sections 29 to 37, and 55 to 57: the expansion record) and the `#if`
-evaluator of `ARCHITECTURE_EVAL.md` (sections 46 to 52) - and the first part of Dumper C's parser,
-which reads the C tokens of a preprocessed unit or of C source the preprocessor expands, its
+evaluator of `ARCHITECTURE_EVAL.md` (sections 46 to 52 and 90) - and the first part of Dumper C's
+parser, which reads the C tokens of a preprocessed unit or of C source the preprocessor expands, its
 expressions, type names, declarations, records, enums, statements and function definitions
 (`ARCHITECTURE_PARSER.md`, sections 14 to 22, and `ARCHITECTURE_STATEMENTS.md`, section 23), the
 type table built from the parser's tree (`ARCHITECTURE_TYPES.md`, sections 24 to 28 and 60), the
@@ -248,7 +248,9 @@ tokens: no search, and a file without splices pays a field copy per token.
 The rule list is C11 6.4's pp-token grammar with clang's choices where the standard leaves one:
 
 - an identifier takes ASCII letters, digits, `_`, `$`, UCNs (`\u{...}`, `\N{...}`) and C11 Annex
-  D's UTF-8 code points (D.2's not first), clang's C11 table; each is IDENTIFIER, keywords included;
+  D's UTF-8 code points (D.2's not first), clang's C11 table; past the first character any UTF-8
+  character but clang's Unicode whitespace continues it, as clang carries on past one its table
+  does not admit (`a«b` is one name); each is IDENTIFIER, keywords included;
 - a pp-number (6.4.8) is a digit or a dot and a digit, then digits, letters, `_`, dots, UCNs,
   Annex D code points and an exponent sign after `e`, `E`, `p` or `P`: `1..2`, `.5e`, `12abc` and
   `1é` are one token each, `1$` is `1` then `$`;

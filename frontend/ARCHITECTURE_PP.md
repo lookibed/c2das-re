@@ -251,11 +251,11 @@ invalid UTF-8 only outside a directive; an unterminated comment there is still c
 diagnostic met in a group an undecided conditional chose, skipped or read, is marked `undecided`
 (section 11): clang may choose the group otherwise. The same mark places the diagnostic at its
 presumed line and file (`pline`, `pname`, as a directive diagnostic and a token carry them): every
-token is consumed while its file is the one read - the end of a file before the file closes, the
-token after an `#include` line before the included file opens - so a diagnostic keeps its file's
-`#line` though the read that met it goes on past the file's end into its includer. A diagnostic met
-past a directive's last token on its line, an unterminated comment opening there, is marked as the
-line's when the line ends (`mark_line_end_diags`), before the directive opens or closes a group or a
+token is consumed while its file is the one read - the end of a file before it closes, so its
+diagnostic keeps the file's `#line`; the token after an `#include` line once the included file
+closed, its diagnostics held in the frame (`push_file`), after the header's as clang meets them. A
+diagnostic met past a directive's last token on its line, an unterminated comment opening there, is
+marked as the line's when the line ends (`mark_line_end_diags`), before the directive opens or closes a group or a
 `#line` moves the presumed place (section 10): clang reads that comment with the line.
 
 A directive or expansion diagnostic (`PpDiagnostic`) is placed where its trouble is - for a token a

@@ -52,8 +52,8 @@ It starts clang and gcc, so it lives outside `frontend/`, whose code starts no p
   fetched - or a corpus list that is missing, is an error and exit 1, never an empty set. It prints each unit that differs with its
   first differences, a line per set and the total; exit 0 when no unit differs.
 - `fixtures/edge_tokens.c` - the edge cases of `frontend/pp_lexer.das` as one unit with no
-  directive: pp-numbers, UCNs, prefixes, every punctuator and digraph, `::`, raw strings, OTHER
-  characters, splices, comments. `fixtures/bom_tokens.c` - a byte order mark and leading blanks,
+  directive: pp-numbers, UCNs and raw characters in names, prefixes, every punctuator and
+  digraph, `::`, raw strings, OTHER characters, splices, comments. `fixtures/bom_tokens.c` - a byte order mark and leading blanks,
   compared raw.
 - `fixtures/pp2/` - the directive oracle's units (`*.c`) and the headers they include: include
   guards in both spellings, a file that is no guard, `#pragma once`, `#line` and a line marker,
