@@ -202,8 +202,33 @@ def check_tree(root : string) {
     }
 }
 
+// the pp lexer, whose identifier and pp-number rules continue through one non-ASCII class
+let private LEXER = "frontend/pp_lexer.das"
+
+// where both continuing classes' non-ASCII ranges start, as the rule source spells it
+let private CONTINUING = "\\\\u0080"
+
+//! The non-ASCII ranges of every bracket class in `LEXER` that starts at `CONTINUING`: the
+//! identifier's continuing class and the pp-number's, which must be the same two strings.
+def check_continuing_classes {
+    var classes : array<string>
+    for (line in split(fread(LEXER), "\n")) {
+        let at = find(line, CONTINUING)
+        if (at >= 0 && find(line, "rule(") >= 0) {
+            let stop = find(line, "]", at)
+            classes |> push(stop > at ? slice(line, at, stop) : slice(line, at))
+        }
+    }
+    if (length(classes) != 2 || classes[0] != classes[1]) {
+        let found = join(classes, " | ")
+        gate_finding(LEXER, ("the identifier and pp-number rules' non-ASCII ranges differ: {length(classes)} classes from {CONTINUING}: " +
+            "{found} - the two classes are one rule, every UTF-8 character but clang's Unicode whitespace (ARCHITECTURE.md pp-tokens)"))
+    }
+}
+
 [export]
 def main : int {
     check_tree(ROOT)
+    check_continuing_classes()
     return gate_verdict(ROOT)
 }

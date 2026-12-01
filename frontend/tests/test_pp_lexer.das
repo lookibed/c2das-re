@@ -196,12 +196,14 @@ def test_ill_formed_utf8_after_a_name_ends_it(t : T?) {
     t |> equal(lexed("a\xffb a\xed\xa0\x80b"), "I:a O:\xff I:b I:a O:\xed O:\xa0 O:\x80 I:b")
 }
 
-[test(description = "a raw UTF-8 character continues a pp-number unless it is Unicode whitespace, whether Annex D admits it or not, as it continues a name: 1\u00ab, 1.5\u00ab, 0x1\u00ab, 1e\u00ab, .5\u00ab, 1\u2030b, a C1 control, U+FFFF are one pp-number each; U+00A0, U+180E, U+2028 and U+3000 end it, an OTHER token, and so does an ill-formed byte (clang 22 -dump-tokens: one numeric_constant; numeric_constant 1, unknown, identifier b)")]
+[test(description = "a raw UTF-8 character continues a pp-number unless it is Unicode whitespace, whether Annex D admits it or not, as it continues a name: 1\u00ab, 1.5\u00ab, 0x1\u00ab, 1e\u00ab, .5\u00ab, 1\u2030b, a C1 control, U+FFFF are one pp-number each; every character of clang's Unicode whitespace list ends it, an OTHER token; an ill-formed byte, a surrogate, an overlong form or a cut sequence ends it as one OTHER token per byte (clang 22 -dump-tokens: one numeric_constant; numeric_constant 1, unknown per character or byte, identifier b)")]
 def test_raw_utf8_pp_number_continuation(t : T?) {
     t |> equal(lexed("1\u00ab 1.5\u00ab 0x1\u00ab 1e\u00ab .5\u00ab 1\u2030b 1\u0080b 1\uffffb"),
                "N:1\u00ab N:1.5\u00ab N:0x1\u00ab N:1e\u00ab N:.5\u00ab N:1\u2030b N:1\u0080b N:1\uffffb")
-    t |> equal(lexed("1\u00a0b 1\u180eb 1\u2028b 1\u3000b"), "N:1 O:\u00a0 I:b N:1 O:\u180e I:b N:1 O:\u2028 I:b N:1 O:\u3000 I:b")
-    t |> equal(lexed("1\xffb"), "N:1 O:\xff I:b")
+    t |> equal(lexed("1\u0085b 1\u00a0b 1\u1680b 1\u180eb 1\u2000b 1\u200ab 1\u2028b 1\u2029b 1\u202fb 1\u205fb 1\u3000b"),
+               "N:1 O:\u0085 I:b N:1 O:\u00a0 I:b N:1 O:\u1680 I:b N:1 O:\u180e I:b N:1 O:\u2000 I:b N:1 O:\u200a I:b N:1 O:\u2028 I:b N:1 O:\u2029 I:b N:1 O:\u202f I:b N:1 O:\u205f I:b N:1 O:\u3000 I:b")
+    t |> equal(lexed("1\xffb 1\xed\xa0\x80b 1\xc0\x80b 1\xe2\x80b"),
+               "N:1 O:\xff I:b N:1 O:\xed O:\xa0 O:\x80 I:b N:1 O:\xc0 O:\x80 I:b N:1 O:\xe2 O:\x80 I:b")
 }
 
 // every token of `text`, as `lexed` gives them, then each lexer diagnostic, `<line>:<col> <what>`
