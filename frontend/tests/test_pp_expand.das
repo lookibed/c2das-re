@@ -110,7 +110,7 @@ def test_paste(t : T?) {
 def test_paste_error(t : T?) {
     let r = expanded("#define cat(a,b) a##b\ncat(/,/) cat(.,.) cat(cat,(1)) end\n")
     t |> equal(r.out, "/ / . . cat ( 1 ) end")
-    t |> equal(r.diags, "E 2:5 pasting formed '//', an invalid preprocessing token | E 2:14 pasting formed '..', an invalid preprocessing token | E 2:23 pasting formed 'cat(', an invalid preprocessing token")
+    t |> equal(r.diags, "E 2:1 pasting formed '//', an invalid preprocessing token | E 2:10 pasting formed '..', an invalid preprocessing token | E 2:19 pasting formed 'cat(', an invalid preprocessing token")
 }
 
 [test(description = "variadic macros: __VA_ARGS__, a GNU named variadic parameter, and the comma before ## __VA_ARGS__ removed only when the call wrote no variadic argument, as clang does under gnu17")]
@@ -338,7 +338,7 @@ def test_placemarker_keeps_place(t : T?) {
 
 [test(description = "the GNU comma rule is for the variadic parameter only: , ## before a named parameter pastes, with clang's error")]
 def test_gnu_comma_named_parameter(t : T?) {
-    t |> equal(expanded("#define M(a, ...) [x , ## a]\nM(b,1)\n").diags, "E 1:22 pasting formed ',b', an invalid preprocessing token")
+    t |> equal(expanded("#define M(a, ...) [x , ## a]\nM(b,1)\n").diags, "E 2:1 pasting formed ',b', an invalid preprocessing token")
 }
 
 [test(description = "the call record: f() of a macro of no parameter has no argument; a replacement's tokens report the call's presumed file; an argument spelled across a file's end, or backwards in one file, has no span")]
@@ -549,7 +549,7 @@ def test_has_include_operand(t : T?) {
     let defs = "#define linux 1\n#define HDR <stddef.h>\n"
     t |> equal(expanded("{defs}#if __has_include(<linux/version.h>) && linux\nyes\n#endif\n").diags, "")
     t |> equal(expanded("{defs}#if __has_include_next( <linux/x.h> )\n#endif\n").diags, "")
-    t |> equal(expanded("{defs}#if __has_include(HDR) + __has_attribute(linux)\n#endif\n").diags, "E 1:15 builtin feature check macro requires a parenthesized identifier")
+    t |> equal(expanded("{defs}#if __has_include(HDR) + __has_attribute(linux)\n#endif\n").diags, "E 3:42 builtin feature check macro requires a parenthesized identifier")
     t |> equal(expanded("{defs}#if __has_include linux\n#endif\n").diags, "E 3:5 missing '(' after '__has_include'")
 }
 
@@ -590,7 +590,7 @@ def test_line_operands_from_macros(t : T?) {
 def test_defined_in_argument(t : T?) {
     let r = expanded("#define X 1\n#define F(x) x\n#if F(defined X)\nyes\n#endif\nend\n")
     t |> equal(r.out, "end")
-    t |> equal(r.diags, "E 1:11 macro name must be an identifier")
+    t |> equal(r.diags, "E 3:15 macro name must be an identifier")
     t |> equal(expanded("#define F(x) x\n#if F(defined X)\nyes\n#else\nno\n#endif\n").out, "no")
 }
 
@@ -656,7 +656,7 @@ def test_unterminated_call_raised_at_end(t : T?) {
 def test_poison_through_expansion(t : T?) {
     let r = expanded("#define CAT(a,b) a##b\n#define BEFORE foo + 1\n#define F(x) x\n#pragma GCC poison foo __LINE__\nBEFORE CAT(fo,o) F(foo)\n_Pragma(\"GCC poison q\") q\n")
     t |> equal(r.out, "foo + 1 foo foo | q")
-    t |> equal(r.diags, ("W 4:24 poisoning existing macro | E 5:12 attempt to use a poisoned identifier | " +
+    t |> equal(r.diags, ("W 4:24 poisoning existing macro | E 5:8 attempt to use a poisoned identifier | " +
                          "E 5:20 attempt to use a poisoned identifier | E 6:25 attempt to use a poisoned identifier"))
 }
 
@@ -1062,4 +1062,203 @@ def test_pragma_from_a_body_placed_at_the_call(t : T?) {
     stream(pp)
     t |> equal(diagnostics(pp), "W 5:11 x | W 10:3 a")
     t |> equal(join([for (p in pp.pragmas); "{p.line}:{p.col} {p.text}"], " / "), "7:3 listing")
+}
+
+// each diagnostic's place and the place its macro's body wrote the token at fault, `-` for none
+def private body_places(pp : Preprocessor) : string {
+    let parts <- [for (d in pp.diags); d.spelling.line != 0 ? "{d.line}:{d.col}<{d.spelling.line}:{d.spelling.col} {d.what}" : "{d.line}:{d.col}<- {d.what}"]
+    return join(parts, " | ")
+}
+
+[test(description = "an error at a token a macro's body brings stands at the macro's use, as clang places it: the name at the top of the body's calls, in the source or an argument written there; the body's place is kept as the spelling")]
+def test_body_errors_at_the_use(t : T?) {
+    var pp <- started([("main.c", ("#define G(x) x ## .\n#define F(y) y\nF(\nG(a))\n#define H(a) F(G(a))\nH(b)\n#define T F(\n#define I(x) x\nI(T) 1)\n" +
+                                   "#define two 1 2\n#if two\n#endif\n#define Z() z\n#define Y Z(1)\nY\n"))])
+    stream(pp)
+    t |> equal(body_places(pp), ("4:1<1:16 pasting formed 'a.', an invalid preprocessing token | 6:1<1:16 pasting formed 'b.', an invalid preprocessing token | " +
+                                 "9:3<7:11 unterminated function-like macro invocation | 11:5<10:15 token is not a valid binary operator in a preprocessor subexpression | " +
+                                 "15:1<14:11 too many arguments provided to function-like macro invocation"))
+}
+
+[test(description = "an #if error at a token a # or a ## made stands at the use of the macro that made it, as clang places it, also when the token reached the line through another macro's argument; its own place is kept as the spelling")]
+def test_made_token_errors_at_the_maker(t : T?) {
+    var pp <- started([("main.c", ("#define S(x) #x\n#define FF(x) x\n#define CAT(a,b) a##b\n#define G(x) FF(x)\n#if FF(  S(a))\n#endif\n" +
+                                   "#if FF(  CAT(1,.))\n#endif\n#if S(a)\n#endif\n#if FF( G( CAT(2,.)))\n#endif\n#if FF( (1) S(b))\n#endif\n"))])
+    stream(pp)
+    t |> equal(body_places(pp), ("5:10<1:14 invalid token at start of a preprocessor expression | 7:10<7:14 floating point literal in preprocessor expression | " +
+                                 "9:5<1:14 invalid token at start of a preprocessor expression | 11:12<11:16 floating point literal in preprocessor expression | " +
+                                 "13:13<1:14 token is not a valid binary operator in a preprocessor subexpression"))
+}
+
+[test(description = "a name spelled with a UCN is the name in UTF-8 (C11 6.4.3), as clang reads it: a macro defined in one spelling is found in the other, the name is handed out in UTF-8, # keeps the spelling as written and ## forms the UTF-8 name")]
+def test_ucn_names(t : T?) {
+    let r = expanded(("#define S(x) #x\n#define CAT(a,b) a##b\n#define \\u00c1 two\n\u00c1 \\u00C1 \\U000000c1\nS(\\u00c1) S(\u00c1)\n" +
+                      "CAT(\\u00c1,x) CAT(x,\\u00e9)\ncaf\\u00e9 caf\u00e9\n#define caf\u00e9 3\ncaf\\u00e9\n#ifdef caf\\u00e9\nyes\n#endif\n"))
+    t |> equal(r.out, "two two two | \"\\u00c1\" \"\u00c1\" | \u00c1x x\u00e9 | caf\u00e9 caf\u00e9 | 3 | yes")
+    t |> equal(r.diags, "")
+}
+
+[test(description = "a query of the #if evaluator in the text is replaced by its answer, as clang does: the attribute queries' operand expanded, the others' as written, __has_c_attribute's answer with L; __has_include, __has_include_next and __has_embed there are clang's error and stay; a token in place of the ( is an error and gives 0")]
+def test_queries_in_text(t : T?) {
+    var pp <- started([("main.c", ("#define U unused\n#define D __has_attribute(unused)\n#define F(X) __has_attribute(X)\n" +
+                                   "a __has_attribute(unused) __has_attribute(U) __has_builtin(U) D F(U) __has_attribute(\nunused) __has_attribute(nonesuch)\n" +
+                                   "b __has_c_attribute(deprecated) __has_c_attribute(foo) __is_identifier(foo)\n" +
+                                   "c __has_include(<x.h>) __has_attribute x end\n"))])
+    pp.eval.features.answers |> insert("__has_attribute unused", 1l)
+    pp.eval.features.answers |> insert("__has_c_attribute deprecated", 201904l)
+    t |> equal(stream(pp), "a 1 1 0 1 1 1 0 | b 201904L 0 1 | c __has_include ( < x . h > ) 0 end")
+    t |> equal(diagnostics(pp), "E 7:3 '__has_include' must be used within a preprocessing directive | E 7:40 missing '(' after '__has_attribute'")
+}
+
+[test(description = "a query in the text reads the token after its name unexpanded, as clang does: a macro bringing the ( is the token in its place, an error, and consumed; a query an argument or the unit ends in before its ( or its ) is clang's error where the reader stands, and hands out nothing")]
+def test_query_in_text_ends(t : T?) {
+    let r = expanded(("#define F(x) x(unused) end\na F(__has_attribute) b\n#define G(x) [x]\nc G(__has_attribute) d\n#define LP (\n" +
+                      "a __has_attribute LP unused) b\ne __has_attribute("))
+    t |> equal(r.out, "a ( unused ) end b | c [ ] d | a 0 unused ) b | e")
+    t |> equal(r.diags, ("E 2:20 missing '(' after '__has_attribute' | E 4:20 missing '(' after '__has_attribute' | " +
+                         "E 6:19 missing '(' after '__has_attribute' | E 7:19 unterminated function-like macro invocation"))
+    let at_end = expanded("a __has_attribute")
+    t |> equal(at_end.out, "a")
+    t |> equal(at_end.diags, "E 1:18 missing '(' after '__has_attribute'")
+}
+
+[test(description = "an empty argument in __VA_OPT__'s contents is a placemarker, and the contents keep theirs, so ## beside __VA_OPT__ pastes with it and the token next to it stays apart (C23 6.10.5.1), as clang reads it")]
+def test_va_opt_placemarkers(t : T?) {
+    let defs = ("#define ab def\n#define bc ghi\n#define abc jkl\n#define F5(x,...) a ## __VA_OPT__(x##x 1) ## a\n#define F6(x,...) a ## __VA_OPT__(1 x##x) ## a\n" +
+                "#define F8(x,...) __VA_OPT__(f0 x) ## 1\n#define F14(x,...) a ## __VA_OPT__(x b x) ## c\n#define F22(x,...) 1 ## __VA_OPT__(x 2) ## 3\n")
+    t |> equal(expanded("{defs}F5(,1) F6(,1) F8(,1) F14(,1) F22(,1) F5(2,1) F22(4,1) F14(,)\n").out, "a 1a a1 a f0 1 a b c 1 23 a22 1a 14 23 ac")
+}
+
+[test(description = "__VA_OPT__'s spacing follows clang's: the first token of its contents keeps its own space, the token after it takes the )'s, or a placemarker's ending the contents, and when the contents are dropped any space inside the parentheses; # shows it")]
+def test_va_opt_spacing(t : T?) {
+    let defs = ("#define S(x) #x\n#define XS(x) S(x)\n#define I(x,...) [__VA_OPT__( x )] [ __VA_OPT__(x) ]\n#define H(...) <__VA_OPT__(a b)##__VA_OPT__(c d)>\n" +
+                "#define J(x,...) [__VA_OPT__(x )##b] [a##__VA_OPT__(x )b] [__VA_OPT__( a x)] [__VA_OPT__ (x)]\n")
+    t |> equal(expanded("{defs}XS(I(q,1)) XS(I(,1)) XS(H()) XS(J(q)) XS(J(q,1)) XS(J(,1))\n").out,
+               "\"[ q ] [ q ]\" \"[ ] [ ]\" \"< >\" \"[ b] [a b] [ ] []\" \"[qb] [aq b] [ a q] [q]\" \"[ b] [a b] [ a ] []\"")
+}
+
+[test(description = "a token pasted onto a placemarker takes the placemarker's space, the parameter's, not its own, as clang spaces it: # shows it")]
+def test_paste_onto_placemarker_space(t : T?) {
+    let defs = ("#define S(x) #x\n#define XS(x) S(x)\n#define C(x,y) [ x ## y ]\n#define D(x,y) [x ## y]\n#define E(a,x,y) a x ## y\n" +
+                "#define T(x,...) #__VA_OPT__( x q)\n#define V(x,...) #__VA_OPT__(a3 x ## b ## x c)\n")
+    t |> equal(expanded("{defs}XS(C(,b)) XS(D(, b)) XS(E(q,,b)) XS(E(q,b,)) T(,1) V(,1)\n").out, "\"[ b ]\" \"[b]\" \"q b\" \"q b\" \"q\" \"a3 b c\"")
+}
+
+[test(description = "#pragma push_macro of a builtin name saves the builtin, and pop_macro gives it back after an #undef and a #define, as clang saves a builtin's definition; a _Pragma does the same")]
+def test_push_pop_builtin(t : T?) {
+    let r = expanded(("#pragma push_macro(\"__LINE__\")\n#undef __LINE__\n#define __LINE__ 142\na __LINE__\n#pragma pop_macro(\"__LINE__\")\nb __LINE__\n" +
+                      "_Pragma(\"push_macro(\\\"__FILE__\\\")\") \n#undef __FILE__\nc __FILE__\n_Pragma(\"pop_macro(\\\"__FILE__\\\")\") d __FILE__\n"))
+    t |> equal(r.out, "a 142 | b 6 | c __FILE__ | d \"main.c\"")
+}
+
+[test(description = "an include query's < with no > after it on the line takes the tokens after it with expansion, as clang reads them when it lexes no header name there: a macro can bring the > and the )")]
+def test_has_include_operand_closed_by_macro(t : T?) {
+    let r = expanded("#define m4 nonesuch.h>)\n#define m5 <nonesuch.h>\n#if __has_include (<m4\nyes\n#else\nno\n#endif\n#if __has_include (m5) || __has_include(<m5>)\nyes2\n#endif\n")
+    t |> equal(r.out, "no")
+    t |> equal(r.diags, "")
+}
+
+[test(description = "a GNU comma that ## pastes onto the token before it goes with that ## when the call wrote no variadic argument, as clang drops both: x ## , ## __VA_ARGS__ of A(1) is 1, and the paste errors stand when a variadic argument is written")]
+def test_pasted_gnu_comma(t : T?) {
+    let r = expanded("#define A(x,...) x##,##__VA_ARGS__\n[A(1)] [A(1,2)] [A(1,)] [A()]\n")
+    t |> equal(r.out, "[ 1 ] [ 1 , 2 ] [ 1 , ] [ ]")
+    t |> equal(r.diags, "E 2:9 pasting formed '1,', an invalid preprocessing token | E 2:18 pasting formed '1,', an invalid preprocessing token")
+}
+
+[test(description = "a GNU comma stays when a ## follows __VA_ARGS__ and the variadic argument is empty, written or not: the comma is pasted both ways, with clang's errors, as clang reads it; a written argument is still not pasted onto the comma")]
+def test_gnu_comma_pasted_after(t : T?) {
+    let r = expanded(("#define B(x,...) [x ## , ## __VA_ARGS__ ## z]\nB(1) B(1,2) B(1,)\n#define C(...) [a , ## __VA_ARGS__ ## z]\nC() C(q)\n" +
+                      "#define D(x,...) [x , ## __VA_ARGS__ ## z]\nD(1)\n"))
+    t |> equal(r.out, "[ 1 , z ] [ 1 , 2z ] [ 1 , z ] | [ a , z ] [ a , qz ] | [ 1 , z ]")
+    t |> equal(r.diags, ("E 2:1 pasting formed '1,', an invalid preprocessing token | E 2:1 pasting formed ',z', an invalid preprocessing token | " +
+                         "E 2:6 pasting formed '1,', an invalid preprocessing token | E 2:13 pasting formed '1,', an invalid preprocessing token | " +
+                         "E 2:13 pasting formed ',z', an invalid preprocessing token | E 4:1 pasting formed ',z', an invalid preprocessing token | " +
+                         "E 6:1 pasting formed ',z', an invalid preprocessing token"))
+}
+
+let private STR = "#define S(x) #x\n#define XS(x) S(x)\n"
+
+[test(description = "a diagnostic at an argument token written in the source stands at that token, not at the macro's use: clang reports F(1 2)'s 2 at 2:9")]
+def test_source_argument_keeps_its_place(t : T?) {
+    t |> equal(expanded("#define F(x) x\n#if F(1 2)\n#endif\n").diags, "E 2:9 token is not a valid binary operator in a preprocessor subexpression")
+}
+
+[test(description = "pp_token_span of an identifier spelled with a UCN gives its UTF-8 name, as clang's -E prints it")]
+def test_ucn_span_is_utf8(t : T?) {
+    var pp <- started([("main.c", "caf\\u00e9 \\U000000c1x\n")])
+    var parts : array<string>
+    while (pp_next_token(pp)) {
+        let span = pp_token_span(pp)
+        parts |> push(build_string() $(var out) {
+            for (i in range(span.len)) {
+                out |> write_char(int(unsafe(span.data[i])))
+            }
+        })
+    }
+    t |> equal(join(parts, " "), "caf\u00e9 \u00c1x")
+}
+
+[test(description = "a feature query the input ends in is clang's unterminated call and hands nothing out")]
+def test_query_the_input_ends_in(t : T?) {
+    let r = expanded("a __has_attribute(unused")
+    t |> equal(r.out, "a")
+    t |> success(find(r.diags, "unterminated function-like macro invocation") >= 0, r.diags)
+}
+
+[test(description = "an operand pasted with a __VA_OPT__ whose contents start with a placemarker is the operand as written: # shows caf\\u00e9, not its UTF-8 name (clang)")]
+def test_paste_with_leading_placemarker_keeps_spelling(t : T?) {
+    t |> equal(expanded("{STR}#define F(a,x,...) a ## __VA_OPT__(x b)\nXS(F(caf\\u00e9,,1)) XS(F(z,,1))\n").out, "\"caf\\u00e9 b\" \"z b\"")
+}
+
+[test(description = "__VA_OPT__ contents that are only a placemarker carry the space before __VA_OPT__ to the next token: [a __VA_OPT__(x)b] of F(,1) shows [a b] (clang)")]
+def test_va_opt_only_placemarkers_carry_space(t : T?) {
+    t |> equal(expanded("{STR}#define F(x,...) [a __VA_OPT__(x)b]\nXS(F(,1))\n").out, "\"[a b]\"")
+}
+
+[test(description = "an expanded parameter's placemarker in __VA_OPT__ keeps its space, and a body token pasted onto it takes that space: [__VA_OPT__(z x)##y] of F(,,1) shows [ y] (clang)")]
+def test_va_opt_expanded_placemarker_space(t : T?) {
+    t |> equal(expanded("{STR}#define F(z,x,...) [__VA_OPT__(z x)##y]\nXS(F(,,1))\n").out, "\"[ y]\"")
+}
+
+[test(description = "a name a _Pragma operand spells with a UCN is interned by its UTF-8 name: GCC poison caf\\u00e9 poisons café (clang 1:34)")]
+def test_pragma_operand_ucn_name(t : T?) {
+    let r = expanded("_Pragma(\"GCC poison caf\\\\u00e9\") caf\\u00e9 x\n")
+    t |> equal(r.out, "café x")
+    t |> equal(r.diags, "E 1:34 attempt to use a poisoned identifier")
+}
+
+
+[test(description = "a feature query with no ( after one whose evaluation erred reports only its own error: clang 1:27 and 1:46")]
+def test_query_without_paren_after_an_erroneous_one(t : T?) {
+    t |> equal(expanded("a __has_feature(c_alignas x) __has_attribute y\n").diags,
+               "E 1:27 missing ')' after 'c_alignas' | E 1:46 missing '(' after '__has_attribute'")
+}
+
+[test(description = "a feature query with no ( after an #if whose query erred reports only its own error: clang 1:28 and 3:19, c 0 z")]
+def test_query_without_paren_after_an_erroneous_if(t : T?) {
+    let r = expanded("#if __has_attribute(unused x)\n#endif\nc __has_attribute y z\n")
+    t |> equal(r.out, "c 0 z")
+    t |> equal(r.diags, "E 1:28 missing ')' after 'unused' | E 3:19 missing '(' after '__has_attribute'")
+}
+
+[test(description = "a feature query the input ends in: clang reads on to the end, missing ')' at the token after the operand and the unterminated call at the end (4:1, 4:2), b swallowed")]
+def test_query_unterminated_at_clangs_place(t : T?) {
+    let r = expanded("a __has_attribute(unused\n\n\nb\n")
+    t |> equal(r.out, "a")
+    t |> equal(r.diags, "E 4:1 missing ')' after 'unused' | E 4:2 unterminated function-like macro invocation")
+}
+
+[test(description = "a feature query ending the input with no ( is clang's error just past its name and hands nothing out")]
+def test_query_ending_the_input(t : T?) {
+    let r = expanded("a __has_attribute\n")
+    t |> equal(r.out, "a")
+    t |> equal(r.diags, "E 1:18 missing '(' after '__has_attribute'")
+}
+
+[test(description = "a UCN naming $ in a name is clang's error and keeps its bytes, a token of its own: \\u0024y is not the macro $y (clang 22)")]
+def test_dollar_ucn_is_not_dollar(t : T?) {
+    var pp <- started([("main.c", "#define $y 5\n\\u0024y\n")])
+    t |> equal(stream(pp), "\\u0024 y")
+    t |> equal(diagnostics(pp), "")
+    t |> equal(join([for (d in pp.lx.diags); "{d.line}:{d.col} {d.what}"], " | "), "2:1 character '$' cannot be specified by a universal character name")
 }

@@ -152,6 +152,69 @@ def test_ucn(t : T?) {
     t |> equal(lexed("\u00e9t\u00e9 \u0301x x\u0301"), "I:\u00e9t\u00e9 O:\u0301 I:x I:x\u0301")
 }
 
+// the name of each identifier of `text`, and `=` before one whose symbol is the previous one's
+def private names(text : string) : string {
+    var lx : PpLexer
+    pp_open_text(lx, text, 0)
+    var parts : array<string>
+    var last = -1
+    while (pp_next(lx)) {
+        if (lx.tok.kind == int(PpTok.IDENTIFIER)) {
+            parts |> push(lx.tok.sym == last ? "={pp_symbol_text(lx, lx.tok.sym)}" : pp_symbol_text(lx, lx.tok.sym))
+            last = lx.tok.sym
+        }
+    }
+    return join(parts, " ")
+}
+
+[test(description = "a UCN in an identifier is the code point it names (C11 6.4.3): `caf\\u00e9`, `caf\\U000000E9`, `caf\\u\{e9\}` and `café` are one name in UTF-8, as clang reads them; a name with a UCN 6.4.3p2 forbids keeps its bytes, and a literal its UCN; a UCN first that Annex D.1 does not admit is an OTHER token, as clang lexes it")]
+def test_ucn_names(t : T?) {
+    t |> equal(names("caf\\u00e9 caf\\U000000E9 caf\\u\{e9\} caf\u00e9 x\\u0531\\u00aay \\U0001F600"),
+               "caf\u00e9 =caf\u00e9 =caf\u00e9 =caf\u00e9 x\u0531\u00aay \U0001F600")
+    t |> equal(names("\\u0069nt int a\\ud800 \\U00110000"), "nt int a")
+    t |> equal(lexed("\\u00AB a\\u00ABb \\u0300x x\\u0300 \\U0001F600"), "O:\\u00AB I:a\\u00ABb O:\\u0300 I:x I:x\\u0300 I:\\U0001F600")
+    t |> equal(lexed("a\\u\{e9\}b \\u\{ \\u00e9\\u\{4e00\} \"\\u00e9\""), "I:a\\u\{e9\}b O:\\ I:u P:\{ I:\\u00e9\\u\{4e00\} S:\"\\u00e9\"")
+}
+
+// every token of `text`, as `lexed` gives them, then each lexer diagnostic, `<line>:<col> <what>`
+def private lexed_with_diags(text : string) : string {
+    var lx : PpLexer
+    pp_open_text(lx, text, 1)
+    var parts : array<string>
+    while (pp_next(lx)) {
+        parts |> push("{class_of(lx.tok.kind)}:{pp_spelling(lx)}")
+    }
+    let diags <- [for (d in lx.diags); "| {d.line}:{d.col} {d.what}"]
+    parts |> push_from(diags)
+    return join(parts, " ")
+}
+
+[test(description = "a UCN clang refuses - one naming a control or another basic character (`$`, `@` and a backquote among them), a surrogate, or delimited digits past 32 bits - ends the name before it and is an OTHER token of its own with clang's error, in every spelling; Unicode whitespace and a code point past U+10FFFF end it with none, as clang's -E lexes them")]
+def test_ucn_refused(t : T?) {
+    t |> equal(lexed_with_diags("a\\u0024b a\\u\{24\}b a\\u0040b a\\u0060b \\u0024x"),
+               ("I:a O:\\u0024 I:b I:a O:\\u\{24\} I:b I:a O:\\u0040 I:b I:a O:\\u0060 I:b O:\\u0024 I:x " +
+                "| 1:2 character '$' cannot be specified by a universal character name | 1:11 character '$' cannot be specified by a universal character name " +
+                "| 1:20 character '@' cannot be specified by a universal character name | 1:29 character '`' cannot be specified by a universal character name " +
+                "| 1:37 character '$' cannot be specified by a universal character name"))
+    t |> equal(lexed_with_diags("a\\u\{D800\}b a\\uD800b \\u\{69\}nt a\\u0001b a\\u009Fb"),
+               ("I:a O:\\u\{D800\} I:b I:a O:\\uD800 I:b O:\\u\{69\} I:nt I:a O:\\u0001 I:b I:a O:\\u009F I:b " +
+                "| 1:2 invalid universal character | 1:13 invalid universal character | 1:21 character 'i' cannot be specified by a universal character name " +
+                "| 1:31 universal character name refers to a control character | 1:40 universal character name refers to a control character"))
+    t |> equal(lexed_with_diags("caf\\u\{1000000e9\} caf\\u\{100000000\}x a\\u\{FFFFFFFF\}b caf\\u\{0000000000e9\}"),
+               ("I:caf O:\\u\{1000000e9\} I:caf O:\\u\{100000000\} I:x I:a O:\\u\{FFFFFFFF\} I:b I:caf\\u\{0000000000e9\} " +
+                "| 1:5 hex escape sequence out of range | 1:22 hex escape sequence out of range"))
+    t |> equal(lexed_with_diags("x\\u00A0y x\\u2028y x\\u3000y x\\u\{A0\}y x\\u00A9y a\\u\{110000\}b a\\U00110000b"),
+               "I:x O:\\u00A0 I:y I:x O:\\u2028 I:y I:x O:\\u3000 I:y I:x O:\\u\{A0\} I:y I:x\\u00A9y I:a O:\\u\{110000\} I:b I:a O:\\U00110000 I:b")
+}
+
+[test(description = "a named UCN, `\\N\{...\}`, is in its identifier and not read: the name keeps its bytes, never cut back to the part before it, and the lexer's error says it is not supported")]
+def test_ucn_named(t : T?) {
+    t |> equal(lexed_with_diags("caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} \\N\{NOPE\}x"),
+               ("I:caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} I:\\N\{NOPE\}x | 1:1 a named universal character name is not supported " +
+                "| 1:40 a named universal character name is not supported"))
+    t |> equal(names("caf\\N\{X\} caf\\N\{X\} caf"), "caf\\N\{X\} =caf\\N\{X\} caf")
+}
+
 [test(description = "comments are skipped as one space: `has_space` follows them, `at_bol` only a newline outside them (C11 6.10p2)")]
 def test_comments_and_flags(t : T?) {
     t |> run("the first token is at the start of a line; a token after a blank or a comment has a space") @(t : T?) {
@@ -457,4 +520,36 @@ def test_token_range(t : T?) {
         })
     }
     t |> equal(join(seen, " "), "0+2:ab 3+2:cd 6+1:e")
+}
+
+[test(description = "a UCN from U+0800 to U+FFFF is its three UTF-8 bytes: \\u4e00x, \\u\{4e00\} and the source's own character are one name, as clang reads them")]
+def test_ucn_three_byte_names(t : T?) {
+    t |> equal(names("\\u4e00x \\u\{4e00\} \u4e00 \\U00004E00"), "\u4e00x \u4e00 =\u4e00 =\u4e00")
+}
+
+[test(description = "lexing names spelled with UCNs allocates nothing once each name is interned: the name buffer is reused and no string is made per token")]
+def test_ucn_names_allocate_nothing_once_known(t : T?) {
+    let text = repeat("caf\\u00e9 x\\u4e00 \\U0001F600y \\u\{e9\}z ", 200)
+    var lx : PpLexer
+    pp_open_text(lx, text, 1)
+    var first = 0
+    while (pp_next(lx)) {
+        first++
+    }
+    pp_open_text(lx, text, 2)
+    let heap = int(heap_allocation_count())
+    let strings = int(string_heap_allocation_count())
+    var again = 0
+    while (pp_next(lx)) {
+        again++
+    }
+    let used = int3(again, int(heap_allocation_count()) - heap, int(string_heap_allocation_count()) - strings)
+    t |> equal(first, 800)
+    t |> equal("{used.x} tokens, {used.y} heap blocks, {used.z} strings", "800 tokens, 0 heap blocks, 0 strings")
+}
+
+
+[test(description = "a UCN naming $, @ or a backquote in a name is refused by clang 22 (character cannot be specified by a universal character name): the UCN is a token of its own, so the name after it is not the plain name")]
+def test_basic_character_ucn_keeps_bytes(t : T?) {
+    t |> equal(names("\\u0024y $y \\u0040b \\u0060c"), "y $y b c")
 }

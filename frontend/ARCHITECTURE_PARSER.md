@@ -61,10 +61,10 @@ string literals are joined by the parser. A `::`, which the pp-lexer reads as on
 
 Directives are the preprocessor's: a line marker, `#line`, `#pragma` and every other directive
 are done there, and a `#` or `##` the preprocessor hands out is a stray token. A pragma the
-preprocessor records (`pp.pragmas`, `pp.packs`) is refused at its place, `the pragma '#pragma
-<text>' is not parsed`, unless the C-IR may pass it by (`PASSED_PRAGMAS`): a `GCC diagnostic`,
-`clang diagnostic` or `message` pragma and `#ident` change no C-IR. `pack` is refused until the
-record layout reads `pp.packs`; `GCC error`, `GCC warning` and `GCC poison` are the preprocessor's.
+preprocessor records in `pp.pragmas` is refused at its place, `the pragma '#pragma <text>' is not
+parsed`, unless the C-IR may pass it by (`PASSED_PRAGMAS`): a `GCC diagnostic`, `clang diagnostic`
+or `message` pragma and `#ident` change no C-IR. A `pack` is in `pp.packs`, read by the record
+layout; `GCC error`, `GCC warning` and `GCC poison` are the preprocessor's.
 
 The first error ends the read, `file:line:col: what` in `unit.err`: a token's, a pragma's, the
 preprocessor's (`pp.diags`, a warning being none, where the read stood when it raised it) or the

@@ -284,10 +284,11 @@ def private settled_text(text : string; scope : FoldScope) : bool {
 }
 
 // the expansions folding would make harder to read (`fn_macros_part1.md` 7.5): a body that is
-// `((void)0)`, an argument under casts alone, one operator over arguments one of which it never reads
+// `((void)0)`, an argument under casts alone or the whole node (`ID((char)a)`, whose def would spell
+// its own argument), one operator over arguments one of which it never reads
 def private never_folded(m : CirMacro; x : CirExpr const?; site : int) : bool {
     let at = below_casts(x)
-    if (at == null || copy_of(at, site) >= 0 || (x.e == "cast" && x.cast_kind == "ToVoid" && (at.e == "int_lit" || at.e == "float_lit"))) {
+    if (at == null || copy_of(x, site) >= 0 || copy_of(at, site) >= 0 || (x.e == "cast" && x.cast_kind == "ToVoid" && (at.e == "int_lit" || at.e == "float_lit"))) {
         return true
     }
     if (!has_value(m.uses, 0) || (at.e != "bin" && at.e != "un")) {

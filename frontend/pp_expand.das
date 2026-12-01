@@ -5,6 +5,7 @@ module pp_expand public
 
 require strings
 require daslib/strings_boost
+require math
 require pp_directives public
 
 //! A token list the expander rescans: a macro's replacement, a pushed-back token, an argument
@@ -80,10 +81,12 @@ class PpExpander : PpExpansion {
     condition : bool                    //!< expanding an `#if` line: `defined`'s operand stays
     defined_state : int                 //!< 1 after `defined`, 2 after `defined (`; 3 after `__has_include`, 4 after its `(`, 5 in its `< ... >`; 6 after a query whose operand stays, 7 in its `( ... )`
     pre_expanding : int                 //!< the arguments being macro-expanded (C11 6.10.3.1): a `_Pragma` read then is done at the rescan
+    va_opt : int                        //!< the `__VA_OPT__` contents being replaced, outside an argument being macro-expanded: an empty argument there is a placemarker
     counter : int
     epoch : int64                       //!< the seconds since 1970 `__DATE__`, `__TIME__` and `__TIMESTAMP__` show, in UTC
     scratch : PpLexer                   //!< re-lexes a pasted spelling and a `_Pragma` operand
     builtin_of : table<int; PpBuiltin>
+    builtin_all : table<int; PpBuiltin>    //!< every builtin name, an `#undef` of one notwithstanding
     arg_call : int                      //!< the call whose argument `arg_k` is being macro-expanded, -1 for none
     arg_k : int
     in_line : int                       //!< the directive lines being expanded
@@ -110,11 +113,125 @@ class PpExpander : PpExpansion {
         builtin_changed(self, pp, name, undef)
     }
     def override is_builtin(pp : Preprocessor; sym : int) : bool => key_exists(builtin_of, sym)
+
+    def override restore_builtin(sym : int) : void {
+        builtin_of[sym] = builtin_all?[sym] ?? PpBuiltin.none
+    }
+}
+
+//! the place of the name of the call at the top of `call`'s `parent` links: where the source, or an
+//! argument written there, uses the macro whose body brought a token of `call`
+[arch(at="ARCHITECTURE_EXPAND.md#pp-places")]
+def private use_place(pp : Preprocessor; call : int) : PpPlace {
+    var top = call
+    while (pp.expansion.calls[top].parent >= 0) {
+        top = pp.expansion.calls[top].parent
+    }
+    let name & = unsafe(pp.expansion.calls[top].name)
+    return PpPlace(file = name.file, offset = name.offset, line = name.line, col = name.col)
+}
+
+//! the call whose body wrote the argument token `t`, spelled in a body or made by a `#` or a `##`: a
+//! call made while the argument it was first copied from was macro-expanded whose macro's body
+//! holds it - or, for a made token, whose call spans it, a `##` keeping a written operand's place -
+//! else the call that argument was written in the body of, else the argument's own call
+[arch(at="ARCHITECTURE_EXPAND.md#pp-places")]
+def private body_of_copy(pp : Preprocessor; t : PpOutToken) : int {
+    var first = t.copy
+    while (pp.expansion.copies[first].outer != 0) {
+        first = pp.expansion.copies[first].outer
+    }
+    let c0 = pp.expansion.copies[first].call
+    var c = length(pp.expansion.calls) - 1
+    while (c > c0) {
+        let call & = unsafe(pp.expansion.calls[c])
+        if (call.arg_of == c0) {
+            let m & = unsafe(pp.macros[call.macro])
+            let in_body = (m.count > 0 && pp.macro_body[m.first].file == t.tok.file && pp.macro_body[m.first].offset <= t.tok.offset
+                    && t.tok.offset <= pp.macro_body[m.first + m.count - 1].offset)
+            let spans = (t.made && call.name.file == t.tok.file && call.name.offset <= t.tok.offset
+                    && (t.tok.line < call.end_line || (t.tok.line == call.end_line && t.tok.col <= call.end_col)))
+            return c if (in_body || spans)
+        }
+        c--
+    }
+    let parent = pp.expansion.calls[c0].parent
+    return parent >= 0 ? parent : c0
+}
+
+//! where clang shows a diagnostic at the handed-out token `t` (its `getFileLoc`): its own place for a
+//! token of the source or an argument's token written there, else the use of the macro whose body
+//! wrote it (`use_place`), `t`'s own place kept as `spelling`
+[arch(at="ARCHITECTURE_EXPAND.md#pp-places")]
+def private diag_place(pp : Preprocessor; t : PpOutToken) : PpDiagnostic {
+    var d = PpDiagnostic(file = t.tok.file, offset = t.tok.offset, line = t.tok.line, col = t.tok.col, pname = t.pname, pline = t.pline)
+    return d if (t.call < 0)
+    var call = t.call
+    if (t.copy != 0) {
+        if (t.spelled != PpSpelled.body && !t.made) {
+            d.pname = pp.state.pname
+            d.pline = uint(t.tok.line) + pp.state.line_delta
+            return d
+        }
+        call = body_of_copy(pp, t)
+    }
+    let use = use_place(pp, call)
+    d.spelling = PpPlace(file = t.tok.file, offset = t.tok.offset, line = t.tok.line, col = t.tok.col)
+    d.file = use.file
+    d.offset = use.offset
+    d.line = use.line
+    d.col = use.col
+    d.pname = pp.expansion.calls[call].pname
+    d.pline = pp.expansion.calls[call].pline
+    return d
 }
 
 def private diag(var pp : Preprocessor; severity : PpSeverity; t : PpOutToken; what : string) {
-    pp.diags |> push(PpDiagnostic(severity = severity, file = t.tok.file, offset = t.tok.offset, line = t.tok.line, col = t.tok.col,
-                                  pname = t.pname, pline = t.pline, what = what, raised = pp_reader_place(pp.lx)))
+    var d = diag_place(pp, t)
+    d.severity = severity
+    d.what = what
+    d.raised = pp_reader_place(pp.lx)
+    pp.diags |> push(d)
+}
+
+//! where the reader stands (`pp_reader_place`); at the end of a file whose last byte is a newline,
+//! that newline (a `\r\n` its `\r`), where clang places its end of file
+def private end_place(pp : Preprocessor) : PpPlace {
+    var at = pp_reader_place(pp.lx)
+    return at if (pp.lx.tok.kind != int(PpTok.EOF) || !empty(pp.lx.splices))
+    let data = pp_buffer_data(pp.lx)
+    var end = at.offset
+    if (end > 0 && int(unsafe(data[end - 1])) == '\n') {
+        end--
+        if (end > 0 && int(unsafe(data[end - 1])) == '\r') {
+            end--
+        }
+        var start = end
+        while (start > 0 && int(unsafe(data[start - 1])) != '\n') {
+            start--
+        }
+        at = PpPlace(file = at.file, offset = end, line = at.line - 1, col = end - start + 1)
+    }
+    return at
+}
+
+//! a diagnostic where the reader stands (`end_place`), where clang places what the end of the
+//! input - a barrier's or the unit's - cut off
+[arch(at="ARCHITECTURE_PP.md#pp-diags")]
+def private diag_at_reader(var pp : Preprocessor; severity : PpSeverity; what : string) {
+    let at = end_place(pp)
+    pp.diags |> push(PpDiagnostic(severity = severity, file = at.file, offset = at.offset, line = at.line, col = at.col,
+                                  pname = pp.state.pname, pline = uint(at.line) + pp.state.line_delta, what = what, raised = at))
+}
+
+//! a diagnostic at the body token `at` of `call`'s replacement while it is built, placed at the
+//! call's use (`use_place`)
+[arch(at="ARCHITECTURE_EXPAND.md#pp-places")]
+def private diag_in_body(var pp : Preprocessor; severity : PpSeverity; call : int; at : PpHeld; what : string) {
+    let use = use_place(pp, call)
+    pp.diags |> push(PpDiagnostic(severity = severity, file = use.file, offset = use.offset, line = use.line, col = use.col,
+                                  pname = pp.expansion.calls[call].pname, pline = pp.expansion.calls[call].pline, what = what,
+                                  raised = pp_reader_place(pp.lx), spelling = PpPlace(file = at.file, offset = at.offset, line = at.line, col = at.col)))
 }
 
 // Spellings
@@ -263,7 +380,11 @@ def private next_expanded(var ex : PpExpander; var pp : Preprocessor; var t : Pp
         let m = pp.macro_of?[t.tok.sym] ?? -1
         if (m < 0) {
             let builtin = ex.builtin_of?[t.tok.sym] ?? PpBuiltin.none
-            return true if (builtin == PpBuiltin.none || builtin == PpBuiltin.evaluated)
+            return true if (builtin == PpBuiltin.none || (builtin == PpBuiltin.evaluated && ex.in_line > 0))
+            if (builtin == PpBuiltin.evaluated) {
+                return true if (text_query(ex, pp, t))
+                continue
+            }
             if (builtin == PpBuiltin.pragma) {
                 let done = do_pragma_operator(ex, pp, t)
                 return done == PragmaRead.token if (done != PragmaRead.done)
@@ -287,6 +408,20 @@ def private next_expanded(var ex : PpExpander; var pp : Preprocessor; var t : Pp
     return false
 }
 
+//! whether a `>` comes later in the context the `<` of an include query's operand was read from: clang
+//! lexes `< ... >` as a header name only when its `>` stands on the line, and else reads the tokens
+//! after the `<` with expansion up to a `>`
+[arch(at="ARCHITECTURE_EXPAND.md#pp-expand-line")]
+def private closed_ahead(ex : PpExpander) : bool {
+    return false if (empty(ex.ctx))
+    let top & = unsafe(ex.ctx[length(ex.ctx) - 1])
+    for (i in range(top.pos, length(top.toks))) {
+        let k = top.toks[i].tok.kind
+        return true if (k == int(PpTok.GREATER) || k == int(PpTok.SHR) || k == int(PpTok.GE) || k == int(PpTok.SHR_ASSIGN))
+    }
+    return false
+}
+
 //! in an `#if` line, `defined X`, `defined ( X )` and the `< ... >` of `__has_include ( < ... > )`
 //! and `__has_include_next`: whether `t` is `defined` or a part of an operand that is not expanded
 [arch(at="ARCHITECTURE_EXPAND.md#pp-expand-line")]
@@ -301,7 +436,7 @@ def private defined_operand(var ex : PpExpander; pp : Preprocessor; t : PpOutTok
         return true
     }
     if (ex.defined_state == 3 || ex.defined_state == 4) {
-        let opens = ex.defined_state == 3 ? kind == int(PpTok.LPAREN) : kind == int(PpTok.LESS)
+        let opens = ex.defined_state == 3 ? kind == int(PpTok.LPAREN) : kind == int(PpTok.LESS) && closed_ahead(ex)
         ex.defined_state = opens ? ex.defined_state + 1 : 0
         return opens
     }
@@ -685,12 +820,14 @@ def private expanded_arg(var ex : PpExpander; var pp : Preprocessor; d, p, call 
     let condition = ex.condition
     let arg_call = ex.arg_call
     let arg_k = ex.arg_k
+    let va_opt = ex.va_opt
     ex.carry_bol = false
     ex.carry_space = false
     ex.defined_state = 0
     ex.condition = false
     ex.arg_call = call
     ex.arg_k = p
+    ex.va_opt = 0
     ex.pre_expanding++
     let start = length(ex.inv[d].exp)
     var t : PpOutToken
@@ -699,6 +836,7 @@ def private expanded_arg(var ex : PpExpander; var pp : Preprocessor; d, p, call 
     }
     pop_context(ex)
     ex.pre_expanding--
+    ex.va_opt = va_opt
     ex.arg_call = arg_call
     ex.arg_k = arg_k
     ex.carry_bol = bol
@@ -710,9 +848,10 @@ def private expanded_arg(var ex : PpExpander; var pp : Preprocessor; d, p, call 
 }
 
 //! `lhs ## rhs` (C11 6.10.3.3): the joined spelling, one token by the pp lexer's rules, in the
-//! place of `lhs`; with clang's error, and both tokens kept, when it is no single token
+//! place of `lhs`; with clang's error at `call`'s use, the `##` at body index `op` its spelling,
+//! and both tokens kept, when it is no single token
 [arch(at="ARCHITECTURE_EXPAND.md#pp-paste")]
-def private paste(var ex : PpExpander; var pp : Preprocessor; var out : array<PpOutToken>; rhs : PpOutToken) {
+def private paste(var ex : PpExpander; var pp : Preprocessor; call, op : int; var out : array<PpOutToken>; rhs : PpOutToken) {
     let last = length(out) - 1
     let lhs = out[last]
     let at = length(ex.text)
@@ -720,7 +859,7 @@ def private paste(var ex : PpExpander; var pp : Preprocessor; var out : array<Pp
     put_spelling(ex, pp, rhs, ex.text)
     let kind = pasted_kind(ex, at)
     if (kind < 0) {
-        diag(pp, PpSeverity.error, lhs, "pasting formed '{slice(ex.text, at, length(ex.text))}', an invalid preprocessing token")
+        diag_in_body(pp, PpSeverity.error, call, pp.macro_body[op], "pasting formed '{slice(ex.text, at, length(ex.text))}', an invalid preprocessing token")
         ex.text |> resize(at)
         out |> push(rhs)
         return
@@ -730,34 +869,21 @@ def private paste(var ex : PpExpander; var pp : Preprocessor; var out : array<Pp
     t.tok.sym = -1
     t.painted = false
     t.copy = 0
+    t.made = true
     t.at = at
     t.len = length(ex.text) - at
     t.spelled = PpSpelled.scratch
     if (kind == int(PpTok.IDENTIFIER)) {
-        t.tok.sym = interned_bytes(pp, ex.text, at)
+        t.tok.sym = pp_intern_spelling(pp.lx, ex.text, at)
         t.spelled = PpSpelled.symbol
         ex.text |> resize(at)
         if (pp_poisoned(pp, t.tok.sym)) {
-            diag(pp, PpSeverity.error, lhs, "attempt to use a poisoned identifier")
+            diag_in_body(pp, PpSeverity.error, call, pp.macro_body[op], "attempt to use a poisoned identifier")
         }
     }
     out[last] = t
 }
 
-//! the symbol of the name `bytes` spell from `at` to their end; the bytes are read in place, and
-//! copied only for a name the interner has not seen
-def private interned_bytes(var pp : Preprocessor; var bytes : array<uint8>; at : int) : int {
-    let len = length(bytes) - at
-    bytes |> push(0u8)
-    let view = unsafe(reinterpret<string>(unsafe(addr(bytes[at]))))
-    let known = symbol_count(pp.lx.flex.syms)
-    let id = intern_name(pp.lx.flex.syms, view)
-    if (id == known) {
-        pp.lx.flex.syms.names[id] = clone_string(view)
-    }
-    bytes |> resize(at + len)
-    return id
-}
 
 //! the kind of the one pp-token the text pool spells from `at` to its end, -1 when it is none or
 //! more than one: a run of letters, digits and `_` is a name or a number without a lexer; anything
@@ -786,46 +912,87 @@ def private pasted_kind(var ex : PpExpander; at : int) : int {
 }
 
 //! the tokens `src[lo .. hi)` appended to `out` as an operand: pasted onto the last token when
-//! `paste_before`, a placemarker for an empty operand that `##` follows; the first token takes
-//! `space` when it is not pasted
+//! `paste_before`, a placemarker with `space` for an empty operand that `##` follows or that is in
+//! `__VA_OPT__`'s contents; the first token takes `space` when it is not pasted, and a placemarker's
+//! space when it is pasted onto one, as clang spaces a paste result
 [arch(at="ARCHITECTURE_EXPAND.md#pp-paste")]
-def private append_operand(var ex : PpExpander; var pp : Preprocessor; var out : array<PpOutToken>; src : array<PpOutToken>; lo, hi : int;
+def private append_operand(var ex : PpExpander; var pp : Preprocessor; call, op : int; var out : array<PpOutToken>; src : array<PpOutToken>; lo, hi : int;
                            paste_before, paste_after, space : bool) {
     if (hi == lo) {
-        if (!paste_before && paste_after) {
-            out |> push(PpOutToken(tok = PpToken(kind = PLACEMARKER)))
+        if (!paste_before && (paste_after || ex.va_opt > 0)) {
+            out |> push(PpOutToken(tok = PpToken(kind = PLACEMARKER, has_space = space)))
         }
         return
     }
     var start = lo
+    var onto_placemarker = false
+    var marker_space = false
     out |> reserve(length(out) + hi - lo)
     if (paste_before && !empty(out)) {
         if (out[length(out) - 1].tok.kind == PLACEMARKER) {
+            onto_placemarker = true
+            marker_space = out[length(out) - 1].tok.has_space
             out |> pop()
+        } elif (src[lo].tok.kind == PLACEMARKER) {
+            start++
         } else {
-            paste(ex, pp, out, src[lo])
+            paste(ex, pp, call, op, out, src[lo])
             start++
         }
     }
     for (i in range(start, hi)) {
         out |> push(src[i])
         if (i == lo) {
-            out[length(out) - 1].tok.has_space = out[length(out) - 1].tok.has_space || space
+            out[length(out) - 1].tok.has_space = onto_placemarker ? marker_space : out[length(out) - 1].tok.has_space || space
         }
     }
 }
 
-//! one token appended to `out`, pasted onto the last token when `paste_before`
+//! one token appended to `out`, pasted onto the last token when `paste_before` - onto a placemarker
+//! it takes the placemarker's space
 [arch(at="ARCHITECTURE_EXPAND.md#pp-paste")]
-def private append_token(var ex : PpExpander; var pp : Preprocessor; var out : array<PpOutToken>; t : PpOutToken; paste_before : bool) {
+def private append_token(var ex : PpExpander; var pp : Preprocessor; call, op : int; var out : array<PpOutToken>; t : PpOutToken; paste_before : bool) {
     if (paste_before && !empty(out)) {
         if (out[length(out) - 1].tok.kind != PLACEMARKER) {
-            paste(ex, pp, out, t)
+            paste(ex, pp, call, op, out, t)
             return
         }
+        let marker_space = out[length(out) - 1].tok.has_space
         out |> pop()
+        out |> push(t)
+        out[length(out) - 1].tok.has_space = marker_space
+        return
     }
     out |> push(t)
+}
+
+//! whether body index `i` of `m` is a comma that `## __VA_ARGS__` with no `##` after it follows when
+//! the call of slot `d` wrote no variadic argument: the GNU comma goes, and with it a `##` before it,
+//! as clang drops both (`x ## , ## __VA_ARGS__` of `A(1)` is `1`)
+[arch(at="ARCHITECTURE_EXPAND.md#pp-substitute")]
+def private elided_comma(ex : PpExpander; pp : Preprocessor; m, d, i, hi : int) : bool {
+    let after_paste = i + 3 < hi && pp.macro_body[i + 3].kind == int(PpTok.HASHHASH)
+    return false if (!pp.macros[m].variadic || !ex.inv[d].elided || i + 2 >= hi || pp.macro_body[i].kind != int(PpTok.COMMA) || after_paste)
+    return pp.macro_body[i + 1].kind == int(PpTok.HASHHASH) && param_of(pp, m, pp.macro_body[i + 2]) == length(pp.macros[m].params) - 1
+}
+
+//! `__VA_OPT__ ( ... )` at body index `i` of `m` appended to `out` as an operand, its contents
+//! replaced when the variadic argument expands to a token (`va_opt_content`); the body index past its
+//! `)` and the space of the token after it (`va_opt_tail_space`)
+[arch(at="ARCHITECTURE_EXPAND.md#pp-substitute")]
+def private append_va_opt(var ex : PpExpander; var pp : Preprocessor; m, d, call, op, i, hi : int; paste_before, space : bool;
+                          var out : array<PpOutToken>) : tuple<next : int; space : bool> {
+    let close = closing_paren(pp, i + 1, hi)
+    var content <- va_opt_content(ex, pp, m, d, call, i + 2, close)
+    let tail = va_opt_tail_space(pp, content, i + 2, close)
+    let paste_after = close + 1 < hi && pp.macro_body[close + 1].kind == int(PpTok.HASHHASH)
+    append_operand(ex, pp, call, op, out, content, 0, length(content), paste_before, paste_after, (space || (tail && empty(content))) && !paste_before)
+    if (paste_after && !empty(content) && out[length(out) - 1].tok.kind == PLACEMARKER) {
+        out[length(out) - 1].tok.has_space = out[length(out) - 1].tok.has_space || tail
+    }
+    let next_space = (space && only_placemarkers(content)) || tail
+    recycle(ex, content)
+    return (next = close + 1, space = next_space)
 }
 
 //! the replacement of body indices `lo .. hi` of `m` into `out` (C11 6.10.3.1-3): `#` stringifies
@@ -838,12 +1005,13 @@ def private substitute(var ex : PpExpander; var pp : Preprocessor; m, d, call, l
     var i = lo
     while (i < hi) {
         let b = pp.macro_body[i]
-        if (b.kind == int(PpTok.HASHHASH)) {
+        let paste_before = i > lo && pp.macro_body[i - 1].kind == int(PpTok.HASHHASH)
+        if (b.kind == int(PpTok.HASHHASH) || (paste_before && elided_comma(ex, pp, m, d, i, hi))) {
             i++
             continue
         }
-        let paste_before = i > lo && pp.macro_body[i - 1].kind == int(PpTok.HASHHASH)
-        if (i > lo && !paste_before && b.has_space) {
+        let op = i - 1
+        if ((i > lo || ex.va_opt > 0) && !paste_before && b.has_space) {
             space = true
         }
         if (b.kind == int(PpTok.HASH) && pp.macros[m].function_like && i + 1 < hi) {
@@ -864,18 +1032,15 @@ def private substitute(var ex : PpExpander; var pp : Preprocessor; m, d, call, l
             if (next >= 0) {
                 s.tok.has_space = b.has_space || space
                 space = false
-                append_token(ex, pp, out, s, paste_before)
+                append_token(ex, pp, call, op, out, s, paste_before)
                 i = next
                 continue
             }
         }
         if (va_opt_at(pp, m, i, hi)) {
-            let close = closing_paren(pp, i + 1, hi)
-            var content <- va_opt_content(ex, pp, m, d, call, i + 2, close)
-            i = close + 1
-            append_operand(ex, pp, out, content, 0, length(content), paste_before, i < hi && pp.macro_body[i].kind == int(PpTok.HASHHASH), space && !paste_before)
-            space = space && empty(content)
-            recycle(ex, content)
+            let done = append_va_opt(ex, pp, m, d, call, op, i, hi, paste_before, space, out)
+            i = done.next
+            space = done.space
             continue
         }
         let p = param_of(pp, m, b)
@@ -883,7 +1048,7 @@ def private substitute(var ex : PpExpander; var pp : Preprocessor; m, d, call, l
             var t = body_token(b)
             t.tok.has_space = t.tok.has_space || space
             space = false
-            append_token(ex, pp, out, t, paste_before)
+            append_token(ex, pp, call, op, out, t, paste_before)
             i++
             continue
         }
@@ -892,17 +1057,17 @@ def private substitute(var ex : PpExpander; var pp : Preprocessor; m, d, call, l
         let lo_raw = ex.inv[d].raw_at[p]
         let hi_raw = ex.inv[d].raw_at[p + 1]
         let gnu_comma = (paste_before && pp.macros[m].variadic && p == length(pp.macros[m].params) - 1 && !empty(out)
-            && out[length(out) - 1].tok.kind == int(PpTok.COMMA))
+            && out[length(out) - 1].tok.kind == int(PpTok.COMMA) && !(hi_raw == lo_raw && paste_after))
         let copied = length(out)
         if (gnu_comma && ex.inv[d].elided) {
             out |> pop()
         } elif (gnu_comma) {
-            append_operand(ex, pp, out, ex.inv[d].raw, lo_raw, hi_raw, false, paste_after, false)
+            append_operand(ex, pp, call, op, out, ex.inv[d].raw, lo_raw, hi_raw, false, paste_after, false)
         } elif (paste_before || paste_after) {
-            append_operand(ex, pp, out, ex.inv[d].raw, lo_raw, hi_raw, paste_before, paste_after, space && !paste_before)
+            append_operand(ex, pp, call, op, out, ex.inv[d].raw, lo_raw, hi_raw, paste_before, paste_after, space && !paste_before)
         } else {
             let r = expanded_arg(ex, pp, d, p, call)
-            append_operand(ex, pp, out, ex.inv[d].exp, r.x, r.y, false, false, false)
+            append_operand(ex, pp, call, op, out, ex.inv[d].exp, r.x, r.y, false, false, space)
             if (r.y > r.x) {
                 out[length(out) - (r.y - r.x)].tok.has_space = space
             }
@@ -934,17 +1099,43 @@ def private mark_copies(var ex : PpExpander; var out : array<PpOutToken>; from, 
 }
 
 //! the content of `__VA_OPT__ ( ... )`, body indices `lo .. hi` of `m`, replaced when the
-//! variadic argument of slot `d` expands to at least one token, else empty
+//! variadic argument of slot `d` expands to at least one token, else empty; an empty argument in it
+//! is a placemarker, and its placemarkers stay, so a `##` beside `__VA_OPT__` pastes with them
+//! (C23 6.10.5.1, clang's reading)
 [arch(at="ARCHITECTURE_EXPAND.md#pp-substitute")]
 def private va_opt_content(var ex : PpExpander; var pp : Preprocessor; m, d, call, lo, hi : int) : array<PpOutToken> {
     var content <- buffer(ex)
     return <- content if (!pp.macros[m].variadic)
     let r = expanded_arg(ex, pp, d, length(pp.macros[m].params) - 1, call)
     if (r.y > r.x) {
+        ex.va_opt++
         substitute(ex, pp, m, d, call, lo, hi, content)
-        drop_placemarkers(content)
+        ex.va_opt--
     }
     return <- content
+}
+
+//! the space clang gives the token after `__VA_OPT__ ( ... )`, its contents at body indices
+//! `lo .. close)` replaced by `content`: the `)`'s, or a placemarker's ending the contents; when they
+//! are dropped, any space inside the parentheses
+[arch(at="ARCHITECTURE_EXPAND.md#pp-substitute")]
+def private va_opt_tail_space(pp : Preprocessor; content : array<PpOutToken>; lo, close : int) : bool {
+    if (empty(content)) {
+        for (k in range(lo, close + 1)) {
+            return true if (pp.macro_body[k].has_space)
+        }
+        return false
+    }
+    let last = content[length(content) - 1]
+    return pp.macro_body[close].has_space || (last.tok.kind == PLACEMARKER && last.tok.has_space)
+}
+
+//! whether `toks` holds no token but placemarkers
+def private only_placemarkers(toks : array<PpOutToken>) : bool {
+    for (t in toks) {
+        return false if (t.tok.kind != PLACEMARKER)
+    }
+    return true
 }
 
 //! `# arg` (C11 6.10.3.2): the tokens `src[lo .. hi)` spelled in a string literal, one blank where
@@ -956,14 +1147,18 @@ def private stringified(var ex : PpExpander; var pp : Preprocessor; src : array<
     t.tok.kind = int(PpTok.STRING_LITERAL)
     t.tok.sym = -1
     t.painted = false
+    t.made = true
     t.spelled = PpSpelled.scratch
     t.at = length(ex.text)
     ex.text |> push('"'u8)
+    var first = true
     for (i in range(lo, hi)) {
         let k = src[i].tok.kind
-        if (i > lo && src[i].tok.has_space) {
+        continue if (k == PLACEMARKER)
+        if (!first && src[i].tok.has_space) {
             ex.text |> push(' 'u8)
         }
+        first = false
         let from = length(ex.text)
         put_spelling(ex, pp, src[i], ex.text)
         if (k == int(PpTok.STRING_LITERAL) || k == int(PpTok.CHAR_CONSTANT)) {
@@ -1136,7 +1331,7 @@ def private builtin_token(var ex : PpExpander; pp : Preprocessor; b : PpBuiltin;
 def private builtin_changed(var ex : PpExpander; var pp : Preprocessor; name : PpToken; undef : bool) {
     return if (!key_exists(ex.builtin_of, name.sym))
     if (!pp_defined(pp, name.sym)) {
-        diag(pp, PpSeverity.warning, PpOutToken(tok = name, pname = pp.state.pname, pline = uint(name.line) + pp.state.line_delta),
+        diag(pp, PpSeverity.warning, PpOutToken(tok = name, pname = pp.state.pname, pline = uint(name.line) + pp.state.line_delta, call = -1),
              undef ? "undefining builtin macro" : "redefining builtin macro")
     }
     if (undef) {
@@ -1164,6 +1359,78 @@ def private open_destringized(var ex : PpExpander; var pp : Preprocessor; str : 
         i++
     }
     pp_open(ex.scratch, bytes, str.tok.file)
+}
+
+//! a query of the `#if` evaluator read in the text after its name `t`, as clang reads one there:
+//! `__has_include`, `__has_include_next` and `__has_embed` are clang's error and handed out as
+//! they are; any other is replaced by its answer (`pp_eval_query`), its operand read with expansion
+//! but for the queries clang reads unexpanded, `__has_c_attribute`'s answer but 0 with clang's `L`.
+//! The token after the name is read unexpanded, as clang reads it: one in place of the `(` is
+//! clang's error and consumed, the answer 0. A query the input - an argument's, the unit's - ends
+//! in before its `(`, or before its `)`, is clang's error where the reader stands - the second after
+//! the operand's own errors, as clang evaluates what it read - and nothing is handed out (false)
+[arch(at="ARCHITECTURE_EXPAND.md#pp-builtins")]
+def private text_query(var ex : PpExpander; var pp : Preprocessor; var t : PpOutToken) : bool {
+    let name = t
+    let sym = name.tok.sym
+    if (sym == pp.sym_has_include || sym == pp.sym_has_include_next || sym == pp.sym_has_embed) {
+        diag(pp, PpSeverity.error, name, "'{pp_name(pp, sym)}' must be used within a preprocessing directive")
+        return true
+    }
+    var toks <- buffer(ex)
+    toks |> push(name)
+    var next : PpOutToken
+    var read = read_raw(ex, pp, next) != -2
+    if (!read) {
+        diag_at_reader(pp, PpSeverity.error, "missing '(' after '{pp_name(pp, sym)}'")
+        recycle(ex, toks)
+        return false
+    }
+    if (next.tok.kind == int(PpTok.LPAREN)) {
+        let raw = key_exists(pp.unexpanded_query, sym)
+        var depth = 0
+        while (read) {
+            toks |> push(next)
+            break if (next.tok.kind == int(PpTok.RPAREN) && depth == 1)
+            depth += next.tok.kind == int(PpTok.LPAREN) ? 1 : next.tok.kind == int(PpTok.RPAREN) ? -1 : 0
+            read = raw ? read_raw(ex, pp, next) != -2 : next_expanded(ex, pp, next)
+        }
+    } else {
+        diag(pp, PpSeverity.error, next, "missing '(' after '{pp_name(pp, sym)}'")
+    }
+    pp.eval.toks |> clear()
+    pp.eval.text |> clear()
+    pp.eval.toks |> reserve(length(toks))
+    for (k in toks) {
+        let at = length(pp.eval.text)
+        put_spelling(ex, pp, k, pp.eval.text)
+        pp.eval.toks |> push(PpEvalToken(kind = k.tok.kind, sym = k.tok.sym, at = at, len = length(pp.eval.text) - at))
+    }
+    var value = 0l
+    if (length(toks) > 1) {
+        value = pp_eval_query(pp.eval)
+        for (d in pp.eval.diags) {
+            continue if (!read && d.what == "unterminated function-like macro invocation")
+            if (d.token < 0 && !read) {
+                diag_at_reader(pp, d.error ? PpSeverity.error : PpSeverity.warning, d.what)
+            } else {
+                diag(pp, d.error ? PpSeverity.error : PpSeverity.warning, toks[max(d.token, 0)], d.what)
+            }
+        }
+    }
+    if (!read) {
+        diag_at_reader(pp, PpSeverity.error, "unterminated function-like macro invocation")
+        recycle(ex, toks)
+        return false
+    }
+    recycle(ex, toks)
+    let at = length(ex.text)
+    put_number(ex, value)
+    if (value != 0l && pp_name(pp, sym) == "__has_c_attribute") {
+        ex.text |> push('L'u8)
+    }
+    t = pooled_token(ex, int(PpTok.PP_NUMBER), at, name)
+    return true
 }
 
 //! `_Pragma ( string-literal )` read after the name `t` (C11 6.10.9), its operand read with
@@ -1232,7 +1499,7 @@ def private do_pragma_operator(var ex : PpExpander; var pp : Preprocessor; var t
             pp.line_text |> push(ex.scratch.flex.bytes[i])
         }
         let st & = unsafe(ex.scratch.tok)
-        let sym = st.kind == int(PpTok.IDENTIFIER) ? interned_bytes(pp, pp.line_text, at) : -1
+        let sym = st.kind == int(PpTok.IDENTIFIER) ? pp_intern_spelling(pp.lx, pp.line_text, at) : -1
         pp.line |> push(PpHeld(kind = st.kind, sym = sym, file = place.file, offset = place.offset, line = place.line, col = place.col,
                                at = at, len = span.len, has_space = st.has_space))
     }
@@ -1285,8 +1552,9 @@ def private expand_held_line(var ex : PpExpander; var pp : Preprocessor; conditi
     for (o in out) {
         let at = length(pp.line_text)
         put_spelling(ex, pp, o, pp.line_text)
-        pp.line |> push(PpHeld(kind = o.tok.kind, sym = o.tok.sym, file = o.tok.file, offset = o.tok.offset, line = o.tok.line, col = o.tok.col,
-                               at = at, len = length(pp.line_text) - at, has_space = o.tok.has_space))
+        let place = diag_place(pp, o)
+        pp.line |> push(PpHeld(kind = o.tok.kind, sym = o.tok.sym, file = place.file, offset = place.offset, line = place.line, col = place.col,
+                               at = at, len = length(pp.line_text) - at, has_space = o.tok.has_space, spelling = place.spelling))
     }
     recycle(ex, out)
 }
@@ -1316,6 +1584,7 @@ def pp_expand_start(var pp : Preprocessor; var provider : PpFileProvider?; main 
     for (name in PP_QUERIES) {
         ex.builtin_of |> insert(intern_name(pp.lx.flex.syms, name), PpBuiltin.evaluated)
     }
+    ex.builtin_all := ex.builtin_of
     pp.expansion = ex
     return ok
 }

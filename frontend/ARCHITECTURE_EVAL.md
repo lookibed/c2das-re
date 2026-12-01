@@ -3,7 +3,7 @@
 Companion to `ARCHITECTURE.md` in this folder; section numbers are unique across the family
 (`ARCHITECTURE.md` holds sections 1 to 4, `ARCHITECTURE_PP.md` 5 to 13, 53 and 54,
 `ARCHITECTURE_PARSER.md` 14 to 22, `ARCHITECTURE_STATEMENTS.md` 23, `ARCHITECTURE_TYPES.md` 24 to
-28, `ARCHITECTURE_EXPAND.md` 29 to 37, `ARCHITECTURE_EXPRS.md` 38 to 45).
+28, `ARCHITECTURE_EXPAND.md` 29 to 36, `ARCHITECTURE_EXPAND_CLANG.md` 37, `ARCHITECTURE_EXPRS.md` 38 to 45).
 
 ## 46. The evaluator {#pp-eval}
 
@@ -145,7 +145,8 @@ no name, a token after it, a comma, nested parentheses - is reported and the que
 closing `)`, answering for the name read (0 for none); a wrong token in place of an include
 query's name or `)` answers 0 and is consumed. Either way the condition stands, as clang's. Clang expands the operand of the attribute queries and `__has_include` only; PP.3
 leaves the others' operand as written (`ARCHITECTURE_EXPAND.md` section 33), so
-`__is_target_os(linux)` asks for `linux` though the table defines `linux` as 1.
+`__is_target_os(linux)` asks for `linux` though the table defines `linux` as 1. `pp_eval_query`
+answers one feature query the same way for the text of a unit (`ARCHITECTURE_EXPAND.md` section 36).
 
 ## 51. The feature tables {#pp-eval-features}
 
@@ -165,8 +166,7 @@ regenerate-and-diff test of `compare/tests/test_pp_oracle.das` enforces.
 
 ## 52. Known differences from clang
 
-The queries are evaluated in `#if` and `#elif` lines only: in the text of a unit PP.3 hands
-`__has_builtin(x)` out as tokens, where clang expands it to its answer. `__is_target_variant_os`
+`__is_target_variant_os`
 and `__is_target_variant_environment` answer 0, as for a target with no variant. A diagnostic
 with no token of its own (the line ended) stands at the line's last token; clang places it just
 past that token. A named escape `\N{...}` fails the condition; clang resolves its name and takes it
