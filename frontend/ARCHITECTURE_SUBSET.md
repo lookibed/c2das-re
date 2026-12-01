@@ -1,12 +1,12 @@
 # frontend Architecture - the rest of Dumper A's subset
 
 Companion to `ARCHITECTURE.md` in this folder: the forms of Dumper A's subset beside expressions,
-records, initializers and constants, sections 90 to 98. Each is written as Dumper A writes it
+records, initializers and constants, sections 91 to 98 and 106. Each is written as Dumper A writes it
 (`converter/ARCHITECTURE_DUMPER.md`, sections "Statements" and "Attributes and asm", and
 `converter/ARCHITECTURE.md` section 2 for the opaque records); what Dumper A refuses, or where the
 builder cannot give clang's answer, is refused at its place.
 
-## 90. Builtin functions {#c-subset-builtins}
+## 106. Builtin functions {#c-subset-builtins}
 
 A `__builtin_*` name is typed from `BUILTIN_FUNCTIONS` (`c_exprs.das`): a reference is clang's
 `<builtin fn type>`, read only as a callee, and its decay is a pointer to the prototype the pinned
