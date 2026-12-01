@@ -253,7 +253,7 @@ def test_statements(t : T?) {
 }
 
 // the places the builder gives unit `text`: each declaration's `name@file:line:col`, then its body's
-// statements' `kind@line:col`, the top level of each block in order
+// statements' `kind@line:col`, the top level of each block in order, a `switch`'s block's after it
 def private places_of(text : string; source : bool = false) : string {
     var p : CParser
     if (source) {
@@ -276,6 +276,11 @@ def private places_of(text : string; source : bool = false) : string {
                 out |> reserve(length(out) + length(d.body.body))
                 for (st in d.body.body) {
                     out |> push("{st.s}@{st.loc.line}:{st.loc.col}")
+                    if (st.s == "switch") {
+                        for (inner in st.body_s.body) {
+                            out |> push("{inner.s}@{inner.loc.line}:{inner.loc.col}")
+                        }
+                    }
                 }
             }
         }
@@ -294,6 +299,16 @@ def test_places(t : T?) {
     t |> equal(places_of("# 7 \"s.c\"\nint  g;\nint f(int x) \{\n  x = 1;\n   (\{ x; \});\n\}\n"),
                "g@s.c:7:6 f@s.c:8:5 expr@9:3 compound@10:4")
     t |> equal(places_of("int v;\nvoid f(void) \{\n  static int s;\n   extern int v;\n\}\n"), "v@t.c:1:5 f_s@t.c:3:14 f@t.c:2:6 null@3:14 null@4:15")
+}
+
+[test(description = "a label, `case` or `default` at a block's end has its missing statement at its `:`, as clang puts it: a case value's `:` is the first one that closes no `?`")]
+def test_label_end_places(t : T?) {
+    t |> equal(places_of("int f(int x) \{ switch (x) \{ case 1: \} return 0; \}"), "f@t.c:1:5 switch@1:16 case@1:29 null@1:35 return@1:39")
+    t |> equal(places_of("int f(int x) \{ switch (x) \{ default: \} return 0; \}"), "f@t.c:1:5 switch@1:16 default@1:29 null@1:36 return@1:40")
+    t |> equal(places_of("int f(int x) \{ switch (x) \{ case 1 ? 2 : 3 : \} return 0; \}"), "f@t.c:1:5 switch@1:16 case@1:29 null@1:44 return@1:48")
+    t |> equal(places_of("int f(int x) \{ switch (x) \{ case (1 ? 2 : 3) : \} return 0; \}"), "f@t.c:1:5 switch@1:16 case@1:29 null@1:46 return@1:50")
+    t |> equal(places_of("int f(int x) \{ switch (x) \{ case 1: case 2:\n \} return 0; \}"), "f@t.c:1:5 switch@1:16 case@1:29 case@1:37 null@1:43 return@2:4")
+    t |> equal(places_of("int f(void) \{ goto l; l: __attribute__((unused)) \}"), "f@t.c:1:5 goto@1:15 label@1:23 null@1:24")
 }
 
 [test(description = "places from C source read with macro expansion: a node an expansion made at the outermost macro name, line and column, as clang's expansion location puts it, and every place in the file as read, `#line` aside, as Dumper A gives it")]
@@ -493,12 +508,12 @@ def test_constant_folding(t : T?) {
     t |> equal(ir_of("int *p = (char)256;"), "p=NullToPointer<int*>(IntegralCast!<char>(256<int>))")
     t |> equal(ir_of("int *p = (_Bool)256;"), "error: t.c:1:10: a value of this type in a slot of that type is invalid C, which clang rejects")
     t |> equal(ir_of("_Static_assert(1 / 0, \"z\");"), "error: t.c:1:1: a _Static_assert whose condition the builder cannot fold is not typed yet")
-    t |> equal(ir_of("void g(int x) \{ switch (x) \{ case (signed char)255: case -1 + 10: case ~1: case !0: case +3: case 1 ? 4 : 5: case 0 ? 4 : 6: ; \} \}"),
+    t |> equal(ir_of("void g(int x) \{ switch (x) \{ case (signed char)-1: case -1 + 10: case ~1: case !0: case +3: case 1 ? 4 : 5: case 0 ? 4 : 6: ; \} \}"),
                "switch LValueToRValue<int>(x) - ; case -1 ; case 9 ; case -2 ; case 1 ; case 3 ; case 4 ; case 6 ; null - -")
     t |> equal(ir_of("void g(int x) \{ switch (x) \{ case 2 + 3: case 7 - 3: case 3 * 4: case -7 / 2: case -7 % 2: case 4294967295u / 2u: case 4294967295u % 7u: case 1 << 3: case -16 >> 2: case 4294967295u >> 28: ; \} \}"),
                "switch LValueToRValue<int>(x) - ; case 5 ; case 4 ; case 12 ; case -3 ; case -1 ; case 2147483647 ; case 3 ; case 8 ; case -4 ; case 15 ; null - -")
-    t |> equal(ir_of("void g(int x) \{ switch (x) \{ case 0xffffffffffffffffu >> 60: case 0xffffffffffffffffu / 0x2000000000000000u: case 0xffffffffffffffffu % 10u: case (-1l < 0ul) + 20: ; \} \}"),
-               "switch LValueToRValue<int>(x) - ; case 15 ; case 7 ; case 5 ; case 20 ; null - -")
+    t |> equal(ir_of("_Static_assert((0xffffffffffffffffu >> 60) == 15 && 0xffffffffffffffffu / 0x2000000000000000u == 7 && 0xffffffffffffffffu % 10u == 5 && (-1l < 0ul) == 0, \"u\");"), "")
+    t |> equal(ir_of("_Static_assert((0xffffffffffffffffu >> 60) == 16, \"u\");"), "error: t.c:1:1: a _Static_assert whose condition is 0 is invalid C, which clang rejects")
     t |> equal(ir_of("void g(int x) \{ switch (x) \{ case 6 & 3: case 6 | 3: case 6 ^ 3 + 10: case 0 || 1: case 0 && 1: ; \} \}"),
                "switch LValueToRValue<int>(x) - ; case 2 ; case 7 ; case 11 ; case 1 ; case 0 ; null - -")
     t |> equal(ir_of("void g(int x) \{ switch (x) \{ case (-1 < 0u) + 20: case (1 < 2) + 30: case (2 > 1) + 40: case (2 <= 1) + 50: case (2 >= 1) + 60: case (1 != 1) + 70: case (1 == 1) + 80: ; \} \}"),

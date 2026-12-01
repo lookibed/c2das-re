@@ -11,6 +11,7 @@ require math
 require c_exprs public
 require c_records public
 require c_inits public
+require c_consts public
 
 //! A unit's C-IR from the parser's tree as Dumper A writes it (`ARCHITECTURE_TYPES.md`,
 //! `ARCHITECTURE_EXPRS.md`): its declarations, the statements of its function bodies, their
@@ -37,6 +38,8 @@ def c_ir_open(var r : CIr; target : CirTarget; library_dir : string; program_dir
     r.tag_type = @@c_tag_type
     r.init_count = @@c_init_count
     r.compound_literal = @@c_compound_literal
+    r.constant_expr = @@c_constant_expr
+    r.expr_type = @@c_expr_type
     r.tu_prefix = ""
     r.linkage_names |> clear()
     r.file_scope_names |> clear()
@@ -319,6 +322,14 @@ def private object_type(var r : CIr; var p : CParser; t, id : int; local, is_ext
     return typed
 }
 
+// whether `name`, declared as a function or an object of file scope, is `__builtin_constant_p`,
+// which clang rejects; the error set at token `tok`
+def private redeclares_constant_p(var r : CIr; p : CParser; name : string; tok : int) : bool {
+    return false if (name != CONSTANT_P)
+    c_reject(r, p, tok, "a declaration of `__builtin_constant_p` as a function or a file-scope object")
+    return true
+}
+
 // a `_Static_assert` (C11 6.7.10): its condition folded, as clang checks it; Dumper A's walk adds
 // nothing for it. A false one is invalid C; one the builder cannot fold yet is refused
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-constants")]
@@ -416,6 +427,22 @@ def private object_name(var r : CIr; p : CParser; name : string; global, is_stat
     return hoisted
 }
 
+// initializer node `init` (-1 for none) of an object of pool type `t` into `value`, built with its
+// types used: a static object's (`statics`; `global` at file scope) a constant clang takes; false
+// with the error set
+def private object_initializer(var r : CIr; var p : CParser; init, t : int; global, statics : bool; var value : CirExpr?&) : bool {
+    return true if (init < 0)
+    r.init_static = statics
+    var built = c_initializer(r, p, init, t)
+    r.init_static = false
+    if (built != null && statics && !c_static_initializer(r, p, built, p.ast.nodes[init].tok, global)) {
+        delete_expr(built)
+        return false
+    }
+    value = used(r, p, built)
+    return value != null
+}
+
 // declaration node `decl` in Dumper A's order, per init-declarator its type, then its
 // initializer's or its parameters' types; `fn` the function holding a block declaration ("" at file
 // scope), `into` the block's statements: a local its `decl`, a hoisted `static` and an `extern` a
@@ -457,7 +484,9 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
             continue
         }
         return false if (!c_tag_complete(r, p))
-        if (r.pool[t].k == "func") {
+        let declares_function = r.pool[t].k == "func"
+        return false if ((declares_function || !local || is_extern) && redeclares_constant_p(r, p, name, name_tok(p, d, p.ast.nodes[id].tok)))
+        if (declares_function) {
             return false if (!function_declaration(r, p, sym, t, f, local, is_static, at, p.ast.nodes[id].tok))
             continue
         }
@@ -467,12 +496,10 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let global = empty(fn)
         let linked = object_name(r, p, name, global, is_static, is_extern, p.ast.nodes[id].tok)
         return false if (empty(linked))
-        c_ir_bind(r, sym, CId(t = t, old_style = -1, name = linked))
+        c_ir_bind(r, sym, CId(t = t, old_style = -1, name = linked, automatic = !global && !is_static && !is_extern, thread_local = has_storage(p, n.a, CTok.THREAD_LOCAL)))
         let init = p.ast.nodes[id].b
-        r.init_static = global || is_static
-        var value = init >= 0 ? used(r, p, c_initializer(r, p, init, t)) : null
-        r.init_static = false
-        return false if (init >= 0 && value == null)
+        var value : CirExpr? = null
+        return false if (!object_initializer(r, p, init, t, global, global || is_static, value))
         var dims <- table_dims(r, p, d, t)
         var g = new CirDecl(k = "global", name = linked, c_name = name, t = ti, is_static = key_exists(r.linkage_names, name), init = value, loc = at)
         g.dims <- dims
@@ -482,6 +509,24 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         }
     }
     return true
+}
+
+// the `:` that ends label, `case` or `default` node `n`: the token after a name or `default`, after
+// a case value the first `:` that closes no `?` (a constant expression holds no other `:`)
+def private label_colon(p : CParser; n : CNodeRec) : int {
+    var t = n.tok + 1
+    var conds = 0
+    while (n.kind == CNode.CASE) {
+        let k = p.unit.toks[t].kind
+        if (k == int(CTok.QUESTION)) {
+            conds++
+        } elif (k == int(CTok.COLON)) {
+            break if (conds == 0)
+            conds--
+        }
+        t++
+    }
+    return t
 }
 
 // statement node `s` as C-IR statements into `into`, in Dumper A's order: a block's declarations
@@ -503,20 +548,29 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
             into |> push(new CirStmt(s = "default", loc = at))
         } else {
             var v = 0l
-            if (n.b >= 0 || !c_fold_node(r, p, n.a, v)) {
+            if (n.b >= 0) {
                 c_refuse(r, p, n.tok, "this case label")
                 return false
             }
-            if (key_exists(r.cases, v)) {
+            if (r.switch_t < 0) {
+                c_reject(r, p, n.tok, "a case label outside a switch")
+                return false
+            }
+            return false if (!c_case_value(r, p, n.a, n.tok, v))
+            // clang converts each value to the controlling type before it compares them; the C-IR
+            // keeps the label's own value, as Dumper A writes it
+            let converted = c_converted(r, r.switch_t, v)
+            if (key_exists(r.cases, converted)) {
                 c_reject(r, p, n.tok, "a duplicate case value")
                 return false
             }
-            r.cases[v] = true
+            r.cases[converted] = true
             into |> push(new CirStmt(s = "case", v = v, is_char = is_char_constant(p, n.a), loc = at))
         }
         let sub = n.kind == CNode.LABEL ? n.b : n.kind == CNode.DEFAULT ? n.a : n.c
         if (sub < 0) {
-            into |> push(new CirStmt(s = "null", loc = at))
+            // clang puts the missing statement at the label's `:`
+            into |> push(new CirStmt(s = "null", loc = loc_of(p, label_colon(p, n))))
             return true
         }
         return statement(r, p, sub, fn, into)
@@ -620,10 +674,14 @@ def private branch(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
     } elif (n.kind == CNode.SWITCH) {
         st.s = "switch"
         var c = c_expr(r, p, n.a)
-        st.cond = c == null ? null : used(r, p, c_promote(r, c))
+        c = c == null ? null : c_promote(r, c)
+        let outer_t = r.switch_t
+        r.switch_t = c == null ? -1 : c.t
+        st.cond = c == null ? null : used(r, p, c)
         var outer <- r.cases
         ok = st.cond != null && one(r, p, n.b, fn, st.body_s)
         r.cases <- outer
+        r.switch_t = outer_t
     } else {
         st.s = "for"
         c_types_scope_open(r)
@@ -755,6 +813,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     let sym = c_declarator_name(p.ast, d)
     let name = c_symbol_text(p.unit, sym)
     let old_style = p.ast.nodes[f].op == 2
+    return false if (redeclares_constant_p(r, p, name, name_tok(p, d, n.tok)))
     var typed : array<int>
     var names : array<string>
     return false if (old_style && !old_style_types(r, p, n, f, typed, names))
@@ -786,7 +845,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
         for (pt, pname in typed, names) {
             let local = local_name(r, pname)
             cd.params |> push(CirParam(name = local, t = c_types_use(r, pt)))
-            c_ir_bind(r, c_symbol(p.unit, pname), CId(t = pt, old_style = -1, name = local))
+            c_ir_bind(r, c_symbol(p.unit, pname), CId(t = pt, old_style = -1, name = local, automatic = true))
         }
     } else {
         ok = parameters(r, p, f, cd.params, true)
@@ -795,7 +854,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
         while (ok && param >= 0) {
             let psym = c_declarator_name(p.ast, p.ast.nodes[param].b)
             if (psym >= 0) {
-                c_ir_bind(r, psym, CId(t = c_param_type(r, p, param), old_style = -1, name = cd.params[at].name))
+                c_ir_bind(r, psym, CId(t = c_param_type(r, p, param), old_style = -1, name = cd.params[at].name, automatic = true))
             }
             at++
             param = p.ast.nodes[param].next
