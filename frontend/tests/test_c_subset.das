@@ -322,7 +322,7 @@ def test_noreturn_library(t : T?) {
                "t__abort:fn()() ; g:fn()* ; h:fn()() ; expr assign<fn()*>(g, FunctionToPointerDecay<fn()*>(t__abort))")
 }
 
-[test(description = "clang converts a comparison's right operand to the left's type where one of them points to a noreturn function, a null pointer constant among them; the setjmp library's longjmp, _longjmp, siglongjmp and _exit are noreturn too; a function a declaration gives the noreturn attribute is from that declaration on, _Noreturn none; a dereference of a noreturn function is one")]
+[test(description = "clang converts a comparison's right operand to the left's type where one of them points to a noreturn function, a null pointer constant among them; the setjmp library's longjmp, _longjmp, siglongjmp and _exit are noreturn too; a function a declaration gives the noreturn attribute is from that declaration on, a block-scope one too, _Noreturn none; a dereference of a noreturn function is one; abort is one; a conditional with a null first arm or a noreturn second arm is converted, a comparison of two noreturn operands is not")]
 def test_noreturn_more(t : T?) {
     let head = "void exit(int); void (*f)(int); "
     t |> equal(subset_of("{head}int g(void) \{ return exit == f; \}"), "exit:fn(int)(:int) ; f:fn(int)* ; g:fn()() ; return bineq<int>(FunctionToPointerDecay<fn(int)*>(exit), BitCast<fn(int)*>(LValueToRValue<fn(int)*>(f)))")
@@ -334,6 +334,18 @@ def test_noreturn_more(t : T?) {
     t |> equal(subset_of("{head}void d1(int); void g1(void) \{ f = d1; \} __attribute__((noreturn)) void d1(int); void g2(void) \{ f = d1; \}"), "exit:fn(int)(:int) ; f:fn(int)* ; d1:fn(int)(:int) ; g1:fn()() ; expr assign<fn(int)*>(f, FunctionToPointerDecay<fn(int)*>(d1)) ; d1:fn(int)(:int) ; g2:fn()() ; expr assign<fn(int)*>(f, BitCast<fn(int)*>(FunctionToPointerDecay<fn(int)*>(d1)))")
     t |> equal(subset_of("{head}void d2(int) __attribute__((__noreturn__)); _Noreturn void d3(int); static __attribute__((noreturn)) void d4(int x) \{ exit(x); \} void g(int c) \{ f = d2; f = d3; f = c ? d4 : f; \}"), "exit:fn(int)(:int) ; f:fn(int)* ; d2:fn(int)(:int) ; d3:fn(int)(:int) ; t__d4:fn(int)(x:int) ; expr call<void>(FunctionToPointerDecay<fn(int)*>(exit); LValueToRValue<int>(x)) ; g:fn(int)(c:int) ; expr assign<fn(int)*>(f, BitCast<fn(int)*>(FunctionToPointerDecay<fn(int)*>(d2))) ; expr assign<fn(int)*>(f, FunctionToPointerDecay<fn(int)*>(d3)) ; expr assign<fn(int)*>(f, cond<fn(int)*>(BitCast<fn(int)*>(FunctionToPointerDecay<fn(int)*>(t__d4)), LValueToRValue<fn(int)*>(f)))")
     t |> equal(subset_of("{head}void g(void) \{ f = *exit; f = &*exit; \}"), "exit:fn(int)(:int) ; f:fn(int)* ; g:fn()() ; expr assign<fn(int)*>(f, BitCast<fn(int)*>(FunctionToPointerDecay<fn(int)*>(deref<fn(int)>(FunctionToPointerDecay<fn(int)*>(exit))))) ; expr assign<fn(int)*>(f, BitCast<fn(int)*>(addr<fn(int)*>(deref<fn(int)>(FunctionToPointerDecay<fn(int)*>(exit)))))")
+    // abort is noreturn; a null first arm leaves the conditional a noreturn pointer, a noreturn second arm is
+    // converted; two noreturn operands of a comparison take no conversion; a block-scope redeclaration gives noreturn
+    t |> equal(subset_of("void abort(void); void (*f)(void); void g(void) \{ f = abort; \}"),
+               "abort:fn()() ; f:fn()* ; g:fn()() ; expr assign<fn()*>(f, BitCast<fn()*>(FunctionToPointerDecay<fn()*>(abort)))")
+    t |> equal(subset_of("{head}void g(int c) \{ f = c ? 0 : exit; \}"),
+               "exit:fn(int)(:int) ; f:fn(int)* ; g:fn(int)(c:int) ; expr assign<fn(int)*>(f, BitCast<fn(int)*>(cond<fn(int)*>(NullToPointer<fn(int)*>(0), FunctionToPointerDecay<fn(int)*>(exit))))")
+    t |> equal(subset_of("{head}void g(int c) \{ f = c ? f : exit; \}"),
+               "exit:fn(int)(:int) ; f:fn(int)* ; g:fn(int)(c:int) ; expr assign<fn(int)*>(f, cond<fn(int)*>(LValueToRValue<fn(int)*>(f), BitCast<fn(int)*>(FunctionToPointerDecay<fn(int)*>(exit))))")
+    t |> equal(subset_of("void exit(int); void _Exit(int); int g(void) \{ return exit == _Exit; \}"),
+               "exit:fn(int)(:int) ; _Exit:fn(int)(:int) ; g:fn()() ; return bineq<int>(FunctionToPointerDecay<fn(int)*>(exit), FunctionToPointerDecay<fn(int)*>(_Exit))")
+    t |> equal(subset_of("void (*f)(int); void d(int); void g(void) \{ __attribute__((noreturn)) void d(int); f = d; \}"),
+               "f:fn(int)* ; d:fn(int)(:int) ; g:fn()() ; expr assign<fn(int)*>(f, BitCast<fn(int)*>(FunctionToPointerDecay<fn(int)*>(d)))")
 }
 
 [test(description = "a noreturn attribute anywhere but on a function's own declaration is refused at it, as clang puts it in the type of every function the declared type holds: an object, a field, a parameter, a typedef (of a function type too), a declaration also declaring an object")]
