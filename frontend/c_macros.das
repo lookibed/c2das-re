@@ -23,24 +23,56 @@ def private enclosing(pp : Preprocessor; call : int) : int {
     return c.parent >= 0 ? c.parent : c.arg_of
 }
 
-// whether call `call` of an object-like macro reads tokens of the source after its name:
-// its body ends in a function-like macro's name, whose arguments follow (`#define ZERO CLR` in
-// `ZERO(c)`); a call its expansion holds then ends past its name
-def private reads_past_name(pp : Preprocessor; call : int) : bool {
+// the call that reads tokens of the source after the name of object-like call `call`: its body
+// ends in a function-like macro's name, whose arguments follow (`#define ZERO CLR` in `ZERO(c)`),
+// and the first call its expansion holds that ends past its name is that one; -1 for none
+def private reader_past_name(pp : Preprocessor; call : int) : int {
     let calls & = unsafe(pp.expansion.calls)
     for (j in range(call + 1, length(calls))) {
-        return false if (calls[j].outer != call)
-        return true if (calls[j].end_line != calls[call].end_line || calls[j].end_col != calls[call].end_col)
+        return -1 if (calls[j].outer != call)
+        return j if (calls[j].end_line != calls[call].end_line || calls[j].end_col != calls[call].end_col)
     }
-    return false
+    return -1
+}
+
+// whether the source after the name of object-like call `call` is, as Dumper A reads it,
+// blanks of its line and the `(` of call `reader`: the bytes before `reader`'s first argument as
+// the source writes it, past white space and block comments, are that `(`, and past blanks the
+// name's last byte; with no such argument, whether `reader` ends on the name's line
+def private paren_after_name(pp : Preprocessor; call, reader : int) : bool {
+    let c & = unsafe(pp.expansion.calls[reader])
+    let ends_on_line = c.end_line == pp.expansion.calls[call].name.line
+    return ends_on_line if (c.arg_count == 0 || pp.expansion.call_args[c.first_arg].text != PpArgText.source)
+    let arg & = unsafe(pp.expansion.call_args[c.first_arg])
+    let data = pp_buffer_data(pp, arg.buffer)
+    var i = arg.at - 1
+    while (i > 0 && int(unsafe(data[i])) != '(') {
+        if (int(unsafe(data[i])) == '/' && int(unsafe(data[i - 1])) == '*') {
+            i -= 2
+            while (i > 0 && !(int(unsafe(data[i])) == '*' && int(unsafe(data[i - 1])) == '/')) {
+                i--
+            }
+            i--
+        }
+        i--
+    }
+    i--
+    while (i > 0 && (int(unsafe(data[i])) == ' ' || int(unsafe(data[i])) == '\t')) {
+        i--
+    }
+    let last = int(unsafe(data[i]))
+    return is_alnum(last) || last == '_'
 }
 
 // what the C-IR names of call `call`: a function-like macro it marks, an object-like macro, or
 // nothing - a call of a directive's line, of a macro defined outside the program's files or
-// written outside them, an object-like call that reads past its name; a function-like
-// call inside an object-like macro's expansion or inside one that reads a site's builtin is not
-// marked, as Dumper A finds the expansions of the function-like calls a function-like body or
-// argument writes, below an outermost function-like call whose node holds its expansion's leaves
+// written outside them, an object-like call whose name the `(` of a call reading past it follows on
+// its line (a nested one, its name in a body, is named by its spelling, which such a call never
+// spells); a function-like call inside an
+// object-like macro's expansion, or whose expansion or a call's around it holds a builtin of the
+// site, is not marked, unless that call is the outermost one and Dumper A reads its leaves as
+// unknown: Dumper A finds the expansions of the function-like calls a function-like body or
+// argument writes below an outermost function-like call whose node holds its expansion's leaves
 [arch(at="ARCHITECTURE_MACROS.md#c-macros-runs")]
 def private call_kind(var r : CTypes; unit : CUnit; call : int) : int {
     let pp & = unsafe(unit.pp)
@@ -50,12 +82,14 @@ def private call_kind(var r : CTypes; unit : CUnit; call : int) : int {
     let top & = unsafe(pp.expansion.calls[c.outer].name)
     return 0 if (mac.file < 0 || top.file < 0 || !c_in_program(r, unit, pp.files[mac.file].name) || !c_in_program(r, unit, pp.files[top.file].name))
     if (!mac.function_like) {
-        return reads_past_name(pp, call) ? 0 : C_MARK_OBJECT
+        let reader = reader_past_name(pp, call)
+        return reader >= 0 && paren_after_name(pp, call, reader) ? 0 : C_MARK_OBJECT
     }
     return 0 if (!pp_macro_markable(pp, c.macro))
     var at = call
     while (at >= 0) {
-        return 0 if (!pp.macros[pp.expansion.calls[at].macro].function_like || r.macro_marks.per_site[at])
+        let reads = r.macro_marks.per_site[at] && !r.macro_marks.leaves_unknown[at]
+        return 0 if (!pp.macros[pp.expansion.calls[at].macro].function_like || reads)
         at = enclosing(pp, at)
     }
     return C_MARK_FN
@@ -76,20 +110,31 @@ def private names_site_builtin(text : array<uint8>; lo, hi : int) : bool {
     return has_value(SITE_BUILTINS, string(name))
 }
 
-// how many times C text `text` names a builtin of `SITE_BUILTINS` outside its string and
-// character literals
+// how many times C text `text` names a builtin of `SITE_BUILTINS` outside its comments and its
+// string and character literals
 def private site_builtins_in(text : array<uint8>) : int {
     var found = 0
     var i = 0
     let n = length(text)
     while (i < n) {
         let c = int(text[i])
+        let next = i + 1 < n ? int(text[i + 1]) : 0
         if (c == '"' || c == '\'') {
             i++
             while (i < n && int(text[i]) != c) {
                 i += int(text[i]) == '\\' ? 2 : 1
             }
             i++
+        } elif (c == '/' && next == '*') {
+            i += 2
+            while (i + 1 < n && !(int(text[i]) == '*' && int(text[i + 1]) == '/')) {
+                i++
+            }
+            i += 2
+        } elif (c == '/' && next == '/') {
+            while (i < n && int(text[i]) != '\n') {
+                i++
+            }
         } elif (is_alpha(c) || c == '_') {
             let lo = i
             while (i < n && (is_alnum(int(text[i])) || int(text[i]) == '_')) {
@@ -103,25 +148,26 @@ def private site_builtins_in(text : array<uint8>) : int {
     return found
 }
 
-// per call of the record, whether its expansion reads a builtin of `SITE_BUILTINS` where Dumper A
-// sees it among the expansion's leaves: in its body, in a call its body writes, in its arguments
-// as written outside the function-like calls they write (`G(SQ(__LINE__))` reads none, `SQ(__LINE__)`
-// does), or in an object-like call they write (`G(L)` with `#define L __LINE__`)
-def private site_reads(var mk : CMacroMarks; pp : Preprocessor) {
-    let calls & = unsafe(pp.expansion.calls)
-    let ncalls = length(calls)
+// per call of the record, whether its expansion holds the value of a builtin of `SITE_BUILTINS`,
+// which no file spells, as Dumper A finds an expansion's leaves: named in its body, in a call its
+// body writes, or in an argument its expansion uses (`pp_macro_uses`), as written outside the
+// calls the argument writes or through one of them that holds it (`FIRST(v, __LINE__)` holds
+// none, `G(SQ(__LINE__))` and `G(L)` with `#define L __LINE__` do)
+def private site_reads(var mk : CMacroMarks; var pp : Preprocessor) {
+    let ncalls = length(pp.expansion.calls)
     var written : array<int>
+    var outside : array<array<int>>
     written |> resize(ncalls)
+    outside |> resize(ncalls)
     for (i in range(ncalls)) {
-        var found = 0
-        for (k in range(calls[i].arg_count)) {
+        outside[i] |> resize(pp.expansion.calls[i].arg_count)
+        for (k in range(pp.expansion.calls[i].arg_count)) {
             var inscope bytes : array<uint8>
             pp_call_arg_text(pp, i, k, bytes)
-            found += site_builtins_in(bytes)
+            outside[i][k] = site_builtins_in(bytes)
+            written[i] += outside[i][k]
         }
-        written[i] = found
     }
-    var outside := written
     mk.per_site |> resize(ncalls)
     for (i in range(ncalls)) {
         mk.per_site[i] = false
@@ -129,20 +175,75 @@ def private site_reads(var mk : CMacroMarks; pp : Preprocessor) {
     // a call nested in another is recorded after it
     for (back in range(ncalls)) {
         let i = ncalls - 1 - back
-        let c & = unsafe(calls[i])
-        let mac & = unsafe(pp.macros[c.macro])
-        mk.per_site[i] ||= outside[i] > 0
-        for (j in range(mac.first, mac.first + mac.count)) {
+        let c = pp.expansion.calls[i]
+        let first = pp.macros[c.macro].first
+        for (k in range(c.arg_count)) {
+            mk.per_site[i] ||= outside[i][k] > 0 && pp_macro_uses(pp, c.macro, k) != 0
+        }
+        for (j in range(first, first + pp.macros[c.macro].count)) {
             let h & = unsafe(pp.macro_body[j])
             mk.per_site[i] ||= h.kind == int(PpTok.IDENTIFIER) && names_site_builtin(pp.macro_text, h.at, h.at + h.len)
         }
         if (c.parent >= 0) {
             mk.per_site[c.parent] ||= mk.per_site[i]
-        } elif (c.arg_of >= 0 && mac.function_like) {
-            outside[c.arg_of] -= written[i]
         } elif (c.arg_of >= 0) {
-            mk.per_site[c.arg_of] ||= mk.per_site[i]
+            outside[c.arg_of][c.arg_k] -= written[i]
+            mk.per_site[c.arg_of] ||= mk.per_site[i] && pp_macro_uses(pp, pp.expansion.calls[c.arg_of].macro, c.arg_k) != 0
         }
+    }
+}
+
+// whether argument `k` of call `call` reaches its expansion, and so on through the calls whose
+// arguments wrote `call`
+def private arg_reaches(var pp : Preprocessor; call, k : int) : bool {
+    var at = call
+    var arg = k
+    while (at >= 0) {
+        return false if (pp_macro_uses(pp, pp.expansion.calls[at].macro, arg) == 0)
+        arg = pp.expansion.calls[at].arg_k
+        at = pp.expansion.calls[at].arg_of
+    }
+    return true
+}
+
+// per outermost call of the record, whether Dumper A finds its expansion's leaves unknown, so that
+// a node spelled over its body holds them whatever it holds: an argument the expansion uses writes
+// a call of a function-like macro (its name in the source) whose `#define` Dumper A has not read
+// yet - no call of it before this outermost one nor in a body this one writes, and not its own
+// macro (`CHECK(SQ(v) - 4)` with `SQ` called here first)
+def private leaves_unknown(var mk : CMacroMarks; var pp : Preprocessor) {
+    let ncalls = length(pp.expansion.calls)
+    mk.leaves_unknown |> resize(ncalls)
+    for (i in range(ncalls)) {
+        mk.leaves_unknown[i] = false
+    }
+    var read, in_body : table<int>
+    var top = 0
+    while (top < ncalls) {
+        var end = top + 1
+        while (end < ncalls && pp.expansion.calls[end].outer == top) {
+            end++
+        }
+        if (!pp.expansion.calls[top].in_line) {
+            in_body |> clear()
+            for (j in range(top + 1, end)) {
+                if (pp.expansion.calls[j].parent >= 0) {
+                    in_body |> insert(pp.expansion.calls[j].macro)
+                }
+            }
+            for (j in range(top + 1, end)) {
+                let c = pp.expansion.calls[j]
+                let unread = !key_exists(read, c.macro) && !key_exists(in_body, c.macro) && c.macro != pp.expansion.calls[top].macro
+                // a call a body writes is of a `#define` read: its macro is among `in_body`
+                if (pp.macros[c.macro].function_like && unread) {
+                    mk.leaves_unknown[top] ||= arg_reaches(pp, c.arg_of, c.arg_k)
+                }
+            }
+            for (j in range(top, end)) {
+                read |> insert(pp.expansion.calls[j].macro)
+            }
+        }
+        top = end
     }
 }
 
@@ -192,7 +293,7 @@ def private outer_first(pp : Preprocessor; a, b : int) : bool {
 //! of the unit's tokens its expansion holds, by stretch, the outermost call first. A unit read
 //! with no macro expansion has none.
 [arch(at="ARCHITECTURE_MACROS.md#c-macros-runs")]
-def c_macros_open(var r : CTypes; p : CParser) {
+def c_macros_open(var r : CTypes; var p : CParser) {
     var mk & = unsafe(r.macro_marks)
     mk.on = false
     mk.runs |> clear()
@@ -200,15 +301,17 @@ def c_macros_open(var r : CTypes; p : CParser) {
     mk.of_call |> clear()
     mk.kinds |> clear()
     mk.per_site |> clear()
+    mk.leaves_unknown |> clear()
     mk.spans |> clear()
     mk.named |> clear()
     mk.named_in |> clear()
     mk.sites = 0
     return if (p.unit.pp.expansion == null)
-    let pp & = unsafe(p.unit.pp)
+    var pp & = unsafe(p.unit.pp)
     let ncalls = length(pp.expansion.calls)
     mk.on = true
     site_reads(mk, pp)
+    leaves_unknown(mk, pp)
     mk.kinds |> resize(ncalls)
     for (i in range(ncalls)) {
         mk.kinds[i] = -1
