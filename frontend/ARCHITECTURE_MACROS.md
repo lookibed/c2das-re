@@ -25,7 +25,17 @@ consecutive tokens it holds - one run per expansion, two when an argument the bo
 writes the call (`SQ(SQ(x))`). A call the C-IR may name is a function-like macro the C-IR marks
 (`pp_macro_markable`) or an object-like one, defined in a file of the program and written in one
 (the outermost call's name; `c_in_program`: under the program root, not under the own headers'
-folder), outside a directive's line. The runs are kept by their stretch and per call. The calls of one stretch are listed
+folder), outside a directive's line. Dumper A finds the function-like expansions below an
+outermost function-like call through the function-like calls a body or an argument writes, and
+takes one only where its node holds the expansion's leaves, a builtin of the site (`__LINE__`,
+`__FILE__`, `__COUNTER__`, the clock's) never among them; so a function-like call is not named
+inside an object-like macro's expansion (`#define NINE SQ(3)`), nor where it or a call around it
+reads such a builtin in its body, in a call its body writes, or in its arguments as written outside
+the function-like calls they write (`SQ(__LINE__)` and `#define L __LINE__` in `G(L)` do,
+`G(SQ(__LINE__))` does for `SQ` alone). An outermost object-like call whose body ends in a
+function-like macro's name, its arguments read from after the call (`#define ZERO CLR` in
+`ZERO(c)`), is not named either: a call its expansion holds ends past its name. The runs are kept
+by their stretch and per call. The calls of one stretch are listed
 outermost first, as Dumper A lists them: a call before the calls nested in it (through `parent`
 or `arg_of`), and of two calls nested in one call, a call its body writes before a call its
 argument writes, else the one read first. A unit read with no macro expansion (a preprocessed

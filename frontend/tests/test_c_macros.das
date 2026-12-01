@@ -139,7 +139,46 @@ def test_object_names(t : T?) {
 def test_object_names_of_parts(t : T?) {
     t |> equal(marks_of("#define LIST 1, 2\nint g(int a, int b);\nint f(void) \{ return g(LIST); \}"), "1 =LIST | 2 =LIST")
     t |> equal(marks_of("#define CAT(a, b) a ## b\nint f1(int x);\n#define FN(c) CAT(f, c)(4) != 5\n#define R FN(1)\nint f(void) \{ return R; \}"),
-               "binne FN(1)#0 | 4 =R | 5 =R | T FN(c) main.c:3 [-1] #define FN(c) CAT(f, c)(4) != 5")
+               "4 =R | 5 =R")
+}
+
+[test(description = "a function-like call an object-like macro's expansion writes is not marked, as Dumper A marks none below an outermost object-like call: the object-like name stays on the node")]
+def test_function_call_in_object_body(t : T?) {
+    let sq = "#define SQ(x) ((x) * (x))\n"
+    t |> equal(marks_of("{sq}#define NINE SQ(3)\nint f(void) \{ return NINE - 9; \}"), "binmul =NINE")
+    t |> equal(marks_of("{sq}#define NINE (SQ(3))\nint f(void) \{ return NINE - 9; \}"), "binmul =NINE")
+    t |> equal(marks_of("{sq}#define SIZE SQ(4)\nint f(void) \{ int s = 0; for (int i = 0; i < SIZE; i++) s += i; return s; \}"), "binmul =SIZE")
+    t |> equal(marks_of("#define ADD(a, b) ((a) + (b))\n#define SEVEN ADD(3, 4)\nint f(void) \{ return SEVEN; \}"), "binadd =SEVEN")
+    t |> equal(marks_of("{sq}int x;\n#define NINE SQ(3)\nint f(void) \{ return NINE - 9; \}"), "binmul =NINE")
+    t |> equal(marks_of("#include \"h.h\"\nint f(void) \{ return CALLHK; \}", [("h.h", "#define HSQ(x) ((x) * (x))\n#define HK 5\n#define CALLHK HSQ(HK)\n")]),
+               "binmul =CALLHK | 5 =HK | 5 =HK")
+}
+
+[test(description = "an object-like macro whose body names a function-like one, called with arguments written after it, names no node, and the call is not marked, as Dumper A names none and marks none")]
+def test_alias_of_function_macro(t : T?) {
+    t |> equal(marks_of("#define CLR(p) do \{ p = 0; \} while (0)\n#define ZERO CLR\nvoid f(void) \{ int c = 1; ZERO(c); \}"), "")
+    t |> equal(marks_of("#define SQ(x) ((x) * (x))\n#define FN SQ\nint f(void) \{ return FN(3); \}"), "")
+    t |> equal(marks_of("#define SQV(...) ((__VA_ARGS__) * (__VA_ARGS__))\n#define FNV SQV\nint f(void) \{ return FNV(3); \}"), "")
+    t |> equal(marks_of("#define SUBV(a, b) ((a) - (b))\n#define ALIAS SUBV\nint f(void) \{ return ALIAS(3, 1); \}"), "")
+}
+
+[test(description = "a function-like call whose expansion reads a builtin of the site (`__LINE__`, `__FILE__`, `__COUNTER__`) in its body, a call its body writes or its arguments as written outside a function-like call there is not marked, nor a call inside it, as Dumper A marks none")]
+def test_site_builtins(t : T?) {
+    let here = "#define HERE(x) ((x) + __LINE__)\n"
+    t |> equal(marks_of("{here}int f(int a) \{ return HERE(a) + HERE(a); \}"), "")
+    t |> equal(marks_of("#define C(x) ((x) + __COUNTER__)\n#define N(x) ((x) ? __FILE__ : \"\")\nint f(int a) \{ return C(a); \}\nconst char *g(int a) \{ return N(a); \}"), "")
+    t |> equal(marks_of("#define SQ(x) ((x) * (x))\nint f(void) \{ return SQ(__LINE__); \}"), "")
+    t |> equal(marks_of("#define G(y) ((y) * 2)\n#define F(x) (G(x) + __LINE__)\nint f(int a) \{ return F(a); \}"), "")
+    t |> equal(marks_of("{here}#define F(x) (HERE(x) + 1)\nint f(int a) \{ return F(a); \}"), "")
+    t |> equal(marks_of("#define L __LINE__\n#define G(x) ((x) + L)\nint f(int a) \{ return G(a); \}"), "")
+    t |> equal(marks_of("#define L __LINE__\n#define G(y) ((y) + 1)\nint f(void) \{ return G(L); \}"), "")
+    // a function-like call an argument writes is its own expansion; a name in a string is no builtin
+    t |> equal(marks_of("#define SQ(x) ((x) * (x))\n#define G(y) ((y) + 1)\nint f(void) \{ return G(SQ(__LINE__)); \}"),
+               "binadd G(SQ(__LINE__))#0 | binmul @0.0 | T G(y) main.c:2 [1] #define G(y) ((y) + 1)")
+    t |> equal(marks_of("#define SQ(x) ((x) * (x))\n{here}int f(int a) \{ return SQ(HERE(a)); \}"),
+               "binmul SQ(HERE(a))#0 | binadd @0.0 | binadd @0.0 | T SQ(x) main.c:1 [2] #define SQ(x) ((x) * (x))")
+    t |> equal(marks_of("#define S(x) ((x) ? \"__LINE__\" : \"\")\nconst char *f(int a) \{ return S(a); \}"),
+               "cond S(a)#0 | a @0.0 | T S(x) main.c:1 [1] #define S(x) ((x) ? \"__LINE__\" : \"\")")
 }
 
 [test(description = "a callee's name, an initializer list and a character array's string take their marks as any expression")]

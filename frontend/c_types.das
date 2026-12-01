@@ -142,6 +142,7 @@ struct CMacroMarks {
     by_span : table<int64; array<int>>      //!< a stretch's `lo` and `hi` to its runs, the outermost call's first
     of_call : table<int; array<int>>        //!< a call to its runs, in token order
     kinds : array<int>                      //!< per call: `C_MARK_FN`, `C_MARK_OBJECT` or 0, the C-IR names none; -1 not asked yet
+    per_site : array<bool>                  //!< per call: its body or its arguments as written read a builtin whose value is the site's (`__LINE__`), through the calls its body writes
     sites : int
     spans : array<int2>                     //!< the stretch of each expression being built, its first and last token, the innermost last
     named : array<int>                      //!< per expression being built, the outermost object-like call it takes the name of, -1 for none
