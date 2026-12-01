@@ -8,8 +8,8 @@ reader and Dumper A read, the first stages of Dumper C's preprocessor - the pp-t
 section 4, the directive layer of `ARCHITECTURE_PP.md` (sections 5 to 13, 53 and 54: directives,
 `#include`, the macro table, the ledgers, diagnostics), the macro expansion of
 `ARCHITECTURE_EXPAND.md` (sections 29 to 37, and 55 to 57: the expansion record) and the `#if`
-evaluator of `ARCHITECTURE_EVAL.md` (sections 46 to 52 and 90) - and the first part of Dumper C's parser,
-which reads the C tokens of a preprocessed unit or of C source the preprocessor expands, its
+evaluator of `ARCHITECTURE_EVAL.md` (sections 46 to 52 and 90) - and the first part of Dumper C's
+parser, which reads the C tokens of a preprocessed unit or of C source the preprocessor expands, its
 expressions, type names, declarations, records, enums, statements and function definitions
 (`ARCHITECTURE_PARSER.md`, sections 14 to 22, and `ARCHITECTURE_STATEMENTS.md`, section 23), the
 type table built from the parser's tree (`ARCHITECTURE_TYPES.md`, sections 24 to 28 and 60), the
