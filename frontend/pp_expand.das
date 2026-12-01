@@ -410,16 +410,40 @@ def private next_expanded(var ex : PpExpander; var pp : Preprocessor; var t : Pp
 
 //! whether a `>` comes later in the context the `<` of an include query's operand was read from: clang
 //! lexes `< ... >` as a header name only when its `>` stands on the line, and else reads the tokens
-//! after the `<` with expansion up to a `>`
-[arch(at="ARCHITECTURE_EXPAND.md#pp-expand-line")]
-def private closed_ahead(ex : PpExpander) : bool {
+//! after the `<` with expansion up to a `>`. On the directive line itself a `>>`, `>=` or `>>=`
+//! closes it too, split into its `>` and the rest
+[arch(at="ARCHITECTURE_EVAL.md#pp-header-name-split")]
+def private closed_ahead(var ex : PpExpander) : bool {
     return false if (empty(ex.ctx))
-    let top & = unsafe(ex.ctx[length(ex.ctx) - 1])
-    for (i in range(top.pos, length(top.toks))) {
-        let k = top.toks[i].tok.kind
-        return true if (k == int(PpTok.GREATER) || k == int(PpTok.SHR) || k == int(PpTok.GE) || k == int(PpTok.SHR_ASSIGN))
+    let top = length(ex.ctx) - 1
+    let on_line = ex.ctx[top].macro < 0 && ex.ctx[top].barrier
+    for (i in range(ex.ctx[top].pos, length(ex.ctx[top].toks))) {
+        let rest = pp_header_name_rest(ex.ctx[top].toks[i].tok.kind)
+        return true if (rest == 0)
+        if (on_line && rest > 0) {
+            split_greater(ex.ctx[top].toks, i, rest)
+            return true
+        }
     }
     return false
+}
+
+//! token `i`, a `>>`, `>=` or `>>=`, split into a `>` and the rest after it, of kind `rest_kind`
+[arch(at="ARCHITECTURE_EVAL.md#pp-header-name-split")]
+def private split_greater(var toks : array<PpOutToken>; i, rest_kind : int) {
+    var rest = toks[i]
+    rest.tok.kind = rest_kind
+    rest.tok.offset++
+    rest.tok.len--
+    rest.tok.col++
+    rest.tok.has_space = false
+    rest.tok.at_bol = false
+    rest.at++
+    rest.len--
+    toks[i].tok.kind = int(PpTok.GREATER)
+    toks[i].tok.len = 1
+    toks[i].len = 1
+    toks |> push(rest, i + 1)
 }
 
 //! in an `#if` line, `defined X`, `defined ( X )` and the `< ... >` of `__has_include ( < ... > )`

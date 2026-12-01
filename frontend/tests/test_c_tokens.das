@@ -483,10 +483,6 @@ def test_error_order_more(t : T?) {
 [test(description = "a lexer error on the line after an #include is met after the header's errors, as clang meets it")]
 def test_error_after_include(t : T?) {
     let after = expanded([("main.c", "#include \"h.h\"\n\xff\n"), ("h.h", "#if 1\nx /* open\n")])
-    if (after == "error: main.c:2:1: invalid UTF-8: byte 255") {
-        t |> skip("ledger: the main file's lexer reads the line after an #include before the header, so its error is met first; requested from the PP session (a raise position on the diagnostics) - until then the main file's error")
-        return
-    }
     t |> equal(after, "error: h.h:2:3: unterminated /* comment")
 }
 

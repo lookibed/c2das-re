@@ -46,6 +46,7 @@ struct PpEvalDiag {
     error : bool
     token : int
     what : string
+    past : bool     //!< placed just past `token`, as clang places the end of a token
 }
 
 //! The answers of the feature queries of one dialect (`__has_builtin`, `__has_attribute`, ...), as
@@ -606,7 +607,7 @@ def private normalized(name : string) : string {
 // directive layer searches the file. A wrong token in place of the name or the `)`, or an empty
 // name, is clang's error that answers 0, the condition standing
 [arch(at="ARCHITECTURE_EVAL.md#pp-eval-queries")]
-def private include_query(var ev : PpEval; q : string; name_at : int; var v : PpValue;
+def private include_query(var ev : PpEval; q : string; name_at : int; var v : PpValue; live : bool;
                           ask : block<(what : PpEvalAsk; sym, first, last : int) : int>) : bool {
     if (peek_kind(ev) != int(PpTok.LPAREN)) {
         return fail(ev, name_at, "missing '(' after '{q}'")
@@ -636,7 +637,8 @@ def private include_query(var ev : PpEval; q : string; name_at : int; var v : Pp
         if (q == "__has_embed" && !at_end(ev)) {
             return fail(ev, here(ev), "__has_embed parameters are not read")
         }
-        return at_end(ev) ? fail(ev, -1, "missing ')' after '{q}'") : query_token_error(ev, v, "missing ')' after '{q}'")
+        ev.diags |> push(PpEvalDiag(error = true, token = first, what = "missing ')' after '{q}'", past = true))
+        return eval_value(ev, v, live, ask)
     }
     let close = ev.pos
     ev.pos++
@@ -813,7 +815,7 @@ def private eval_value(var ev : PpEval; var v : PpValue; live : bool; ask : bloc
             q = ""
         }
         if (q == "__has_include" || q == "__has_include_next" || q == "__has_embed") {
-            return include_query(ev, q, i, v, ask)
+            return include_query(ev, q, i, v, live, ask)
         } elif (!empty(q)) {
             return feature_query(ev, q, i, v)
         }
