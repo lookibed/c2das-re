@@ -6,8 +6,8 @@ require daslib/strings_boost
 require ../c_ir.das
 
 //! The rest of Dumper A's subset in `frontend/` (`ARCHITECTURE_SUBSET.md`): the `__builtin_*`
-//! functions with clang's prototypes, `va_list` and `va_arg`, glibc's `jmp_buf`, the asm barrier,
-//! the `mode` attribute, GNU case ranges, a library function's K&R composite, the attribute lists,
+//! functions with clang's prototypes, `va_list` and `va_arg`, glibc's `jmp_buf`, the `mode`
+//! attribute, GNU case ranges, a library function's K&R composite, the attribute lists,
 //! `__func__`, and every refusal with its place.
 
 // a table entry as C spells it, short: a record its kind and name, a function `fn`
@@ -181,13 +181,6 @@ def test_jmp_buf(t : T?) {
                "typedefdecl jmp_buf ; _setjmp:struct jmp_buf(:struct jmp_buf*) ; e:struct jmp_buf ; fp:struct jmp_buf*=FunctionToPointerDecay<struct jmp_buf*>(_setjmp) ; f:fn()() ; return call<int>(FunctionToPointerDecay<struct jmp_buf*>(_setjmp); ArrayToPointerDecay<struct jmp_buf*>(e))")
 }
 
-[test(description = "an asm barrier - an empty template, no operand, at most clobbers - is the empty statement; template text and operands refused")]
-def test_asm(t : T?) {
-    t |> equal(subset_of("void f(void) \{ asm(\"\"); __asm__ __volatile__(\"\" \"\" : : : \"memory\"); \}"), "f:fn()() ; null ; null")
-    t |> equal(subset_of("void f(void) \{ asm(\"nop\"); \}"), "error: t.c:1:16: inline asm with template text is not typed yet, which is machine code")
-    t |> equal(subset_of("void f(int x) \{ asm(\"\" : \"=r\"(x)); \}"), "error: t.c:1:17: inline asm with operands is not typed yet, which bind registers")
-}
-
 [test(description = "the mode attribute: an integer or an enum becomes the integer of the mode's width and its own sign, QI and byte a signed or unsigned char, HI a short, SI an int, DI and word the dialect's 64-bit type; a mode after a declarator other than a name, another mode or another type refused")]
 def test_mode(t : T?) {
     t |> equal(subset_of("typedef unsigned u8 __attribute__((mode(QI))); u8 a; int __attribute__((__mode__(__HI__))) b; int c __attribute__((mode(byte))); unsigned d __attribute__((mode(SI))); int e __attribute__((mode(word)));"),
@@ -300,7 +293,7 @@ def test_library_redeclarations(t : T?) {
     t |> equal(subset_of("static int strcmp(); int f(void) \{ return strcmp(); \}"), "t__strcmp:fn()() ; f:fn()() ; return call<int>(FunctionToPointerDecay<fn()*>(t__strcmp); )")
 }
 
-[test(description = "a record holding glibc's jmp_buf is laid out from the real record, its field written as the opaque record; sizeof, an alignment and a member of jmp_buf refused; a shape whose spelling Dumper A reads by its text refused")]
+[test(description = "a record holding glibc's jmp_buf is laid out from the real record, its field written as the opaque record; sizeof, an alignment and a member of jmp_buf refused; a shape whose spelling Dumper A reads by its text refused, a function's pointer to jmp_buf among them (clang spells it `jmp_buf *` or `struct __jmp_buf_tag (*)[1]`, which the pool does not tell apart); a typedef over a type holding the record other than an array of one refused, one over another type kept")]
 def test_jmp_buf_shapes(t : T?) {
     let unit = "struct __jmp_buf_tag \{ long a[8]; int m; unsigned long s[16]; \}; typedef struct __jmp_buf_tag jmp_buf[1]; "
     t |> equal(records_of(unit + "struct H \{ jmp_buf b; int x; \} h;"), "1 jmp_buf 4/4 \{val:0:int\} ; 3 H 208/8 \{b:1:struct jmp_buf,x:0:int\}")
@@ -309,6 +302,17 @@ def test_jmp_buf_shapes(t : T?) {
     t |> equal(subset_of(unit + "unsigned long n = __alignof__(jmp_buf);"), "error: t.c:1:125: an alignment of glibc's `jmp_buf` is not typed yet, which Dumper A holds as a 4-byte record")
     t |> equal(subset_of(unit + "jmp_buf *x[4];"), "error: t.c:1:116: a type holding glibc's `jmp_buf` in a shape whose spelling Dumper A reads by its text is not typed yet")
     t |> equal(subset_of(unit + "int (*const g)(jmp_buf) = 0;"), "error: t.c:1:119: a type holding glibc's `jmp_buf` in a shape whose spelling Dumper A reads by its text is not typed yet")
+    t |> equal(subset_of(unit + "int k(jmp_buf *p);"), "error: t.c:1:111: a type holding glibc's `jmp_buf` in a shape whose spelling Dumper A reads by its text is not typed yet")
+    t |> equal(subset_of(unit + "int g(struct __jmp_buf_tag (*p)[1]);"), "error: t.c:1:111: a type holding glibc's `jmp_buf` in a shape whose spelling Dumper A reads by its text is not typed yet")
+    t |> equal(subset_of(unit + "int k(jmp_buf b, jmp_buf *p);"), "error: t.c:1:111: a type holding glibc's `jmp_buf` in a shape whose spelling Dumper A reads by its text is not typed yet")
+    t |> equal(subset_of(unit + "int (*fp)(jmp_buf *p);"), "error: t.c:1:113: a type holding glibc's `jmp_buf` in a shape whose spelling Dumper A reads by its text is not typed yet")
+    t |> equal(subset_of(unit + "jmp_buf *p; int k(struct __jmp_buf_tag *q);"), "typedefdecl jmp_buf ; p:struct jmp_buf* ; k:struct jmp_buf(q:struct jmp_buf*)")
+    t |> equal(subset_of(unit + "typedef struct __jmp_buf_tag T;"), "error: t.c:1:136: a typedef name over a type holding glibc's `jmp_buf` other than an array of one record is not typed yet, whose uses clang spells without the record")
+    t |> equal(subset_of(unit + "typedef struct __jmp_buf_tag *JP;"), "error: t.c:1:137: a typedef name over a type holding glibc's `jmp_buf` other than an array of one record is not typed yet, whose uses clang spells without the record")
+    t |> equal(subset_of(unit + "typedef int F(jmp_buf);"), "error: t.c:1:119: a typedef name over a type holding glibc's `jmp_buf` other than an array of one record is not typed yet, whose uses clang spells without the record")
+    t |> equal(subset_of(unit + "typedef int *IP; IP v;"), "typedefdecl jmp_buf ; typedefdecl IP ; v:int*")
+    t |> equal(subset_of(unit + "typedef jmp_buf *JPP;"), "error: t.c:1:124: a typedef name over a type holding glibc's `jmp_buf` other than an array of one record is not typed yet, whose uses clang spells without the record")
+    t |> equal(subset_of(unit + "typedef struct __jmp_buf_tag sigjmp_buf[1]; sigjmp_buf s; int k(sigjmp_buf b);"), "typedefdecl jmp_buf ; typedefdecl sigjmp_buf ; s:struct jmp_buf ; k:struct jmp_buf(b:struct jmp_buf*)")
 }
 
 [test(description = "clang ignores a mode in a type name; a mode on a pointer, an array or a function declarator is invalid C")]

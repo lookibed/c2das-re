@@ -1028,6 +1028,17 @@ def private shift(var ev : PpEval; op, op_at : int; var lhs : PpValue; rhs : PpV
     }
 }
 
+//! The feature query in `ev.toks` - its name, `(`, its operand and `)`, no include query -
+//! answered as an `#if` line answers it, for a query in the text of a unit, which clang replaces
+//! with its answer; `ev.diags` holds its diagnostics, and an error that fails a condition answers 0.
+[arch(at="ARCHITECTURE_EVAL.md#pp-eval-queries")]
+def pp_eval_query(var ev : PpEval) : int64 {
+    ev.diags |> clear()
+    ev.pos = 1
+    var v : PpValue
+    return feature_query(ev, query_of(ev, 0), 0, v) ? int64(v.bits) : 0l
+}
+
 //! The `#if` or `#elif` expression in `ev.toks` evaluated (C11 6.10.1), every constant an intmax_t
 //! or uintmax_t, as clang 22 evaluates it; `ev.diags` holds its diagnostics. `ask` answers
 //! `defined` (by symbol) and the include queries (by the line's tokens `first` to `last` that

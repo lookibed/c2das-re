@@ -147,8 +147,9 @@ clang's unsigned: N is a plain digit sequence of at most 4294967295, an error pa
 presumed line past 4294967295 wraps to 0, as clang's does. The name's `\\` and `\"` are one
 character each. A GNU line marker `# N "name" flags` does the same; flag 1 enters a presumed file
 and flag 2 leaves one, and a flag 2 with no flag 1 before it in its file is clang's error and the
-marker is ignored. PP.2 keeps the count of open flag-1 markers only (`PpFileState.markers`), not
-the presumed include stack they stand for.
+marker is ignored. Each open flag-1 marker keeps the name in force before it (`pp.marker_names`,
+`PpFileState.markers` of them the file's, dropped when it closes): a flag 2 with an empty name
+returns to that name, as clang's line table pops its include stack.
 
 ## 11. The `#if` evaluator hook {#pp-if-hook}
 
@@ -184,15 +185,23 @@ PP.5 to record. The body is the definition's tokens, `count` of them in `pp.macr
 A function-like macro is a name followed by `(` with no space; its parameters are symbols, and a
 variadic one's last parameter is `__VA_ARGS__`, or the name of a GNU `name...`. The definition
 is refused with an error for a missing or invalid name, `defined`, a malformed parameter list,
-`##` at either end of the body, and a `#` in a function-like body before no parameter
-(`__VA_OPT__` counts as one). `__VA_OPT__` in a macro that is not variadic is clang's warning at
-its place, once a definition (`ARCHITECTURE_EXPAND.md` section 32 reads it). A
+a `#` in a function-like body before no parameter (`__VA_OPT__` counts as one, and a `#` inside
+`__VA_OPT__ ( ... )` is checked the same), a function-like body's `__VA_OPT__` with no `(` after it,
+no `)` closing it, a `__VA_OPT__` inside or `##` at an end of its contents (`va_opt_error`), and
+`##` at the start or the end of the body, in clang's order - the body read left to right, the two
+ends last (`body_error`) - with clang's message at clang's token: the offending one, the token after
+a `#` or a `__VA_OPT__`, or just past the body's last token for what the line's end cut off. The
+operand of "missing ')' after" is named as clang names it - `identifier`, a literal by its prefix
+(`<wide_string_literal>`), `<unknown>`, a punctuator's spelling - but for a keyword, which clang
+names by its spelling (`int`) and this names `identifier`. `__VA_OPT__` in a macro that is not variadic is clang's warning at its place,
+once a definition and before those errors (`ARCHITECTURE_EXPAND.md` section 32 reads it). A
 redefinition that differs in parameters, spellings or the presence of whitespace between tokens
 is a warning, and the new definition holds, as in clang.
 
-`#pragma push_macro("X")` saves the current definition of `X`, none included, and
-`#pragma pop_macro("X")` makes the last saved one current, and with none saved warns as clang
-does; neither is a ledger entry, as clang's `-E` prints neither. An object-like body whose first
+`#pragma push_macro("X")` saves the current definition of `X`, none and a builtin name's
+included, and `#pragma pop_macro("X")` makes the last saved one current - a builtin through
+`PpExpansion.restore_builtin`, after an `#undef` too, as clang saves a builtin's definition - and
+with none saved warns as clang does; neither is a ledger entry, as clang's `-E` prints neither. An object-like body whose first
 token follows the name with no space (`#define X+`) warns as clang's C99 mode does.
 
 ## 13. The pragma and pack ledgers {#pp-pragmas}
@@ -214,7 +223,9 @@ tokens`, the alignment's) and is ignored; a `pop` on an empty stack warns and is
 section 54 says and are no entry: clang's `-E` prints no poison line, and a message is a
 diagnostic. Every other pragma (`#pragma warning(...)`, `#pragma GCC ...`, `#pragma` alone) is a
 `PpPragma` in `pp.pragmas`: its place, the tokens handed out before it, and its tokens spelled with a blank where
-the source had space, for the C-IR's ledger.
+the source had space, for the C-IR's ledger. `#pragma GCC dependency` checks its file first, as
+clang does (`dependency`), at the name: no `"name"` or `<name>` and an empty one are errors, a file
+the search does not find fatal; the file's time goes uncompared, as the provider has none.
 
 `#ident "text"` and `#sccs "text"` are directives clang's `-E` passes through as a line
 `#ident "text"`. PP.2 keeps each as a `PpPragma` with `ident` set and `text` its string literal, so
@@ -247,7 +258,9 @@ past a directive's last token on its line, an unterminated comment opening there
 line's when the line ends (`mark_line_end_diags`), before the directive opens or closes a group or a
 `#line` moves the presumed place (section 10): clang reads that comment with the line.
 
-A directive or expansion diagnostic (`PpDiagnostic`) is placed where its trouble is and carries
+A directive or expansion diagnostic (`PpDiagnostic`) is placed where its trouble is - for a token a
+macro's body wrote, the macro's use, the body's place kept as `spelling`
+(`ARCHITECTURE_EXPAND.md#pp-places`) - and carries
 apart from that where the reader stood when it raised it (`raised`, `pp_reader_place`): the
 lexer's current token, or past the last byte of its file once the lexer met the end. The two
 differ for what only the end of the input settles - an unterminated function-like macro call is

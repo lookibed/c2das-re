@@ -532,8 +532,8 @@ def private kept(var unit : CUnit; kind : int) : CToken {
 
 //! The pragmas the C-IR may pass by, as the text after `pragma` starts: a diagnostic's and a
 //! message's, which change no C-IR; `#ident` too. Any other pragma the preprocessor records is
-//! refused, `pack` until the record layout reads `pp.packs`; `GCC error`, `GCC warning` and
-//! `GCC poison` the preprocessor does itself and records none.
+//! refused; `pack` is no such record (the record layout reads `pp.packs`), and `GCC error`,
+//! `GCC warning` and `GCC poison` the preprocessor does itself and records none.
 let PASSED_PRAGMAS <- fixed_array("GCC diagnostic", "clang diagnostic", "message")
 
 //! how far the read took each record the preprocessor fills
@@ -541,7 +541,6 @@ struct private ReadMarks {
     diags : int
     lexer : int
     pragmas : int
-    packs : int
 }
 
 //! an error the read met: where the read stood when it met it in the file as read, and its text
@@ -662,11 +661,7 @@ def private diagnosed(var unit : CUnit; var marks : ReadMarks&; done : bool) : b
             earliest(unit, best, Met(file = pr.file, line = pr.line, col = pr.col, text = "{unit.pp.names[pr.pname]}:{int(pr.pline)}:{pr.col}: {why}"))
         }
     }
-    for (k in range(marks.packs, length(unit.pp.packs))) {
-        let pk & = unsafe(unit.pp.packs[k])
-        earliest(unit, best, met_at(unit, pk.file, pk.line, pk.col, "the pragma '#pragma pack' is not parsed (the record layout does not read it yet)"))
-    }
-    marks = ReadMarks(diags = length(unit.pp.diags), lexer = max(marks.lexer, consumed), pragmas = length(unit.pp.pragmas), packs = length(unit.pp.packs))
+    marks = ReadMarks(diags = length(unit.pp.diags), lexer = max(marks.lexer, consumed), pragmas = length(unit.pp.pragmas))
     unit.err = best.text
     return !empty(unit.err)
 }

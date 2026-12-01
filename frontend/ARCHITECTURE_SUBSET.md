@@ -49,7 +49,13 @@ type holding the record is the record, or a pointer to it when the spelling ends
 literal `(*)` (`jmp_form`): `jmp_buf` itself the record, a pointer to the record or to `jmp_buf` a
 pointer, a function whose parts are plain the record, or a pointer when a part is an unqualified
 pointer to a function, and an unqualified pointer to such a function a pointer. Any other shape
-(`jmp_buf *x[4]`, `jmp_buf **`, `int (*const)(jmp_buf)`) is refused. Its definition in the unit
+(`jmp_buf *x[4]`, `jmp_buf **`, `int (*const)(jmp_buf)`) is refused, and so is a function with a
+part that points to `jmp_buf`: clang spells that part `jmp_buf *`, with no record in it, or
+`struct __jmp_buf_tag (*)[1]`, with a `(*)`, and the pool keeps no typedef name to tell which.
+For the same reason a typedef name over a type holding the record is refused at its declaration
+unless the type is an array of one record (`jmp_buf`, `sigjmp_buf`), whose use as a parameter
+decays to a pointer clang spells as the record (`c_jmp_typedef_hides`); a use of any other such
+name is spelled by the name, without the record. Its definition in the unit
 adds no anchor, and the record enters the table where a type names it, its field type first.
 
 ## 93. Opaque spellings in the table {#c-subset-spellings}
@@ -59,12 +65,9 @@ linux's `va_list` array of one record interned as the record. Every other type i
 own parts. The pool keeps the C types, so conversions and calls follow C; only the table reads as
 Dumper A spells.
 
-## 94. The asm barrier {#c-subset-asm}
+## 94. The asm barrier
 
-An asm statement with an empty template (adjacent empty literals included), no output and no
-input, at most clobbers, is a compiler barrier: it orders nothing a das run observes, and it is
-the empty statement. Template text is machine code and an operand a register binding: both are
-refused; `asm goto` is refused by the parser.
+The asm compiler barrier is a statement form: `ARCHITECTURE_STATEMENTS.md`, section "Statements".
 
 ## 95. The `mode` attribute {#c-subset-mode}
 
@@ -82,7 +85,8 @@ derived declarator and one in an enum's own attribute list are refused.
 `case lo ... hi:` folds both ends as a single label does (`ARCHITECTURE_CONSTS.md` section 77) and
 holds them in the switch's promoted controlling type, as clang converts them; it is a `case` with
 `hi`, a character range marked when both ends are characters. An empty range, `lo` above `hi`
-there, labels nothing and adds no marker; its statement stays. A range that meets another case
+there, labels nothing and adds no marker; its statement stays. A range with no statement before
+the block's `}` has its null statement at its `:`, as a single label does (`label_colon`). A range that meets another case
 value of its switch, a single one or another range, compared in the controlling type, is invalid
 C (`in_case_range`, `case_less`).
 

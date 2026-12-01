@@ -94,17 +94,26 @@ def test_keywords(t : T?) {
     }
 }
 
-[test(description = "a universal character name naming a basic character, a surrogate or a code point past U+10FFFF makes its identifier an error (C11 6.4.3p2), so no keyword is spelled through one; `$`, `@`, a backquote and any other UCN stay")]
+[test(description = "a universal character name naming a basic character - `$`, `@` and a backquote among them - or a surrogate, or digits past 32 bits, is the pp-lexer's error with clang's message, in either spelling and the delimited one, so no keyword or name is spelled through one; one past U+10FFFF, Unicode whitespace, or one Annex D.1 does not admit first is a stray token, as clang lexes it; any other UCN stays in its name")]
 def test_ucn_identifiers(t : T?) {
-    t |> equal(lexed("\\u0069nt x"), "error: t.c:1:1: invalid universal character name in '\\u0069nt'")
-    t |> equal(lexed("x \\U00000041"), "error: t.c:1:3: invalid universal character name in '\\U00000041'")
-    t |> equal(lexed("\\ud800"), "error: t.c:1:1: invalid universal character name in '\\ud800'")
-    t |> equal(lexed("\\U00110000"), "error: t.c:1:1: invalid universal character name in '\\U00110000'")
-    t |> equal(lexed("\\u0080"), "error: t.c:1:1: invalid universal character name in '\\u0080'")
-    t |> equal(lexed("\\udfff"), "error: t.c:1:1: invalid universal character name in '\\udfff'")
-    t |> equal(lexed("\\U0010FFFF"), "I:\\U0010FFFF")
-    t |> equal(lexed("\\u0024y \\u0040 \\u0060 a\\u00e9 \\U0001F600"), "I:\\u0024y I:\\u0040 I:\\u0060 I:a\\u00e9 I:\\U0001F600")
-    t |> equal(lexed("x\\u00e9 x\\u00e9 \\u0069nt"), "error: t.c:1:17: invalid universal character name in '\\u0069nt'")
+    t |> equal(lexed("\\u0069nt x"), "error: t.c:1:1: character 'i' cannot be specified by a universal character name")
+    t |> equal(lexed("x \\U00000041"), "error: t.c:1:3: character 'A' cannot be specified by a universal character name")
+    t |> equal(lexed("\\ud800"), "error: t.c:1:1: invalid universal character")
+    t |> equal(lexed("\\U00110000"), "error: t.c:1:1: stray '\\U00110000'")
+    t |> equal(lexed("\\u0080"), "error: t.c:1:1: universal character name refers to a control character")
+    t |> equal(lexed("\\udfff"), "error: t.c:1:1: invalid universal character")
+    t |> equal(lexed("\\U0010FFFF"), "error: t.c:1:1: stray '\\U0010FFFF'")
+    t |> equal(lexed("\\u0024y"), "error: t.c:1:1: character '$' cannot be specified by a universal character name")
+    t |> equal(lexed("a\\u0040"), "error: t.c:1:2: character '@' cannot be specified by a universal character name")
+    t |> equal(lexed("a\\u00e9 \\U0001F600 x\\u\{e9\}"), "I:a\\u00e9 I:\\U0001F600 I:x\\u\{e9\}")
+    t |> equal(lexed("x\\u00e9 x\\u00e9 \\u0069nt"), "error: t.c:1:17: character 'i' cannot be specified by a universal character name")
+    t |> equal(lexed("a\\u\{110000\}"), "error: t.c:1:2: stray '\\u\{110000\}'")
+    t |> equal(lexed("a\\u\{D800\}"), "error: t.c:1:2: invalid universal character")
+    t |> equal(lexed("a\\u\{24\}b"), "error: t.c:1:2: character '$' cannot be specified by a universal character name")
+    t |> equal(lexed("int \\u\{69\}nt"), "error: t.c:1:5: character 'i' cannot be specified by a universal character name")
+    t |> equal(lexed("caf\\u\{1000000e9\}"), "error: t.c:1:5: hex escape sequence out of range")
+    t |> equal(lexed("x\\u00A0y"), "error: t.c:1:2: stray '\\u00A0'")
+    t |> equal(lexed("int caf\\N\{LATIN SMALL LETTER E WITH ACUTE\};"), "error: t.c:1:5: a named universal character name is not supported")
 }
 
 [test(description = "a pp-number is an integer or a floating constant by C11 6.4.4, its suffix checked; one that is neither is an error naming it")]
@@ -356,9 +365,9 @@ def test_range_text(t : T?) {
     t |> equal(c_range_text(unit, 8, 13), ") ; int y = f")
 }
 
-[test(description = "a pragma the C-IR does not honour is refused at its place, `pack` among them until the record layout reads it; `#pragma GCC error` is an error; a diagnostic, message or ident pragma, which changes no C-IR, passes")]
+[test(description = "a pragma the C-IR does not honour is refused at its place; `pack`, which the record layout reads, passes; `#pragma GCC error` is an error; a diagnostic, message or ident pragma, which changes no C-IR, passes")]
 def test_pragmas(t : T?) {
-    t |> equal(expanded([("main.c", "int a;\n#pragma pack(1)\nint b;")]), "error: main.c:2:2: the pragma '#pragma pack' is not parsed (the record layout does not read it yet)")
+    t |> equal(expanded([("main.c", "int a;\n#pragma pack(1)\nint b;")]), "int@main.c:1:1 a@main.c:1:5 ;@main.c:1:6 int@main.c:3:1 b@main.c:3:5 ;@main.c:3:6 $@main.c:3:7")
     t |> equal(expanded([("main.c", "int a;\n#pragma weak a\n")]), "error: main.c:2:2: the pragma '#pragma weak a' is not parsed")
     t |> equal(expanded([("main.c", "#pragma redefine_extname a b\nint a;")]), "error: main.c:1:2: the pragma '#pragma redefine_extname a b' is not parsed")
     t |> equal(expanded([("main.c", "int a = 1;\n#pragma GCC error \"boom\"\nint x;")]), "error: main.c:2:13: boom")
@@ -366,7 +375,7 @@ def test_pragmas(t : T?) {
     t |> equal(expanded([("main.c", "#pragma STDC FP_CONTRACT ON\nint a;")]), "error: main.c:1:2: the pragma '#pragma STDC FP_CONTRACT ON' is not parsed")
     t |> equal(expanded([("main.c", "#pragma GCC diagnostic push\n#pragma clang diagnostic ignored \"-Wall\"\n#pragma message(\"hi\")\n#pragma GCC warning \"w\"\n#ident \"v1\"\nint a;")]),
                "int@main.c:6:1 a@main.c:6:5 ;@main.c:6:6 $@main.c:6:7")
-    t |> equal(lexed("x\n#pragma pack(2)\ny"), "error: t.c:2:2: the pragma '#pragma pack' is not parsed (the record layout does not read it yet)")
+    t |> equal(lexed("x\n#pragma pack(2)\ny"), "I:x I:y")
 }
 
 [test(description = "a token the preprocessor counted is found in the unit's tokens past every `::` split before it, as a pragma's `emitted` count names it")]
@@ -464,9 +473,9 @@ def test_error_order_more(t : T?) {
     t |> equal(expanded([("main.c", "#define F(x) x\nF(a\n#error boom\n")]), "error: main.c:3:2: #error boom")
     t |> equal(expanded([("main.c", "_Pragma(\"weak a\") \xff")]), "error: main.c:1:1: the pragma '#pragma weak a' is not parsed")
     t |> equal(expanded([("main.c", "int a; _Pragma(\"weak a\") /* open")]), "error: main.c:1:8: the pragma '#pragma weak a' is not parsed")
-    t |> equal(expanded([("main.c", "_Pragma(\"pack(1)\") \xff")]), "error: main.c:1:1: the pragma '#pragma pack' is not parsed (the record layout does not read it yet)")
+    t |> equal(expanded([("main.c", "_Pragma(\"pack(1)\") \xff")]), "error: main.c:1:20: invalid UTF-8: byte 255")
     t |> equal(expanded([("main.c", "#line 30 \"m.c\"\n#define A \xff\n#include \"h.h\"\n"), ("h.h", "int x;")]), "int@h.h:1:1 x@h.h:1:5 ;@h.h:1:6 $@h.h:1:7")
-    t |> equal(expanded([("main.c", "#line 30 \"m.c\"\n#pragma pack(1)\n#include \"h.h\"\n"), ("h.h", "int x;")]), "error: m.c:30:2: the pragma '#pragma pack' is not parsed (the record layout does not read it yet)")
+    t |> equal(expanded([("main.c", "#line 30 \"m.c\"\n#pragma pack(1)\n#include \"h.h\"\n"), ("h.h", "int x;")]), "int@h.h:1:1 x@h.h:1:5 ;@h.h:1:6 $@h.h:1:7")
     t |> equal(expanded([("main.c", "#include \"h.h\"\nint y; \xff\n"), ("h.h", "#if 1\nx\n")]), "error: h.h:1:2: unterminated conditional directive")
     t |> equal(expanded([("main.c", "#include \"h.h\"\n#error m\n"), ("h.h", "x /* open")]), "error: h.h:1:3: unterminated /* comment")
 }

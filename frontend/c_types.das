@@ -95,7 +95,7 @@ struct CTypes {
     init_count : function<(var b : CTypes; var p : CParser; init, elem : int) : int> //!< the count an unsized array takes from an initializer list (`c_inits.das`); null for none
     init_static : bool                      //!< a static object's initializer is being read, where a flexible array member takes a value
     compound_literal : function<(var b : CTypes; var p : CParser; n : int) : CirExpr?> //!< a compound literal's C-IR (`c_inits.das`); null for none
-    expr_type : function<(var b : CTypes; var p : CParser; n : int) : int> //!< the pool type of an expression, which no conversion reaches (`typeof`); null for none
+    expr_type : function<(var b : CTypes; var p : CParser; n : int) : int> //!< the pool type of an expression, which no conversion reaches (`typeof`); -1 with the error set
     constant_expr : function<(var b : CTypes; var p : CParser; n : int) : CirExpr?> //!< an `offsetof`, an alignment, a type trait or a `__builtin_constant_p` call's C-IR (`c_consts.das`); null for none
     opaque : table<int; COpaque>            //!< the records Dumper A writes as an opaque one (a `va_list`, glibc's `jmp_buf`): what the table holds for each
     va_record : int                         //!< the opaque `va_list` record, -1 until the unit names `__builtin_va_list`
@@ -458,9 +458,11 @@ def private jmp_function_star(b : CTypes; u : int) : int {
     return star
 }
 
-// a function's part `t`: 0 a plain one (no record, the record, `jmp_buf`, a pointer to either, a
-// pointer to a type holding no record), 1 an unqualified pointer to a function or an array, which
-// spells `(*)`, -1 another shape holding the record
+// a function's part `t`: 0 a plain one (no record, the record, `jmp_buf`, a pointer to the record,
+// a pointer to a type holding no record), 1 an unqualified pointer to a function or an array, which
+// spells `(*)`, -1 another shape holding the record. A pointer to `jmp_buf` is -1: clang spells it
+// `jmp_buf *`, no record in it, or `struct __jmp_buf_tag (*)[1]`, a `(*)`, and the pool keeps no
+// typedef name to tell which
 def private jmp_part(b : CTypes; t : int) : int {
     let u = b.unqualified[t]
     let rec = b.jmp_record
@@ -470,7 +472,7 @@ def private jmp_part(b : CTypes; t : int) : int {
     let paren_star = to >= 0 && (b.pool[to].k == "func" || b.pool[to].k == "array") && b.quals[t] == 0
     if (!holds_tag(b, u, rec)) {
         return paren_star ? 1 : 0
-    } elif (u == rec || (k == "array" && jmp_form(b, u) == JMP_RECORD) || (k == "ptr" && (to == rec || (b.pool[to].k == "array" && jmp_form(b, to) == JMP_RECORD)))) {
+    } elif (u == rec || (k == "array" && jmp_form(b, u) == JMP_RECORD) || (k == "ptr" && to == rec)) {
         return 0
     } elif (k == "ptr" && b.pool[to].k == "func" && b.quals[t] == 0 && jmp_function_star(b, to) >= 0) {
         return 1
@@ -503,6 +505,17 @@ def private holds_tag(b : CTypes; t, tag : int) : bool {
 [arch(at="ARCHITECTURE_SUBSET.md#c-subset-opaque")]
 def c_make_opaque(var b : CTypes; pt : int; name : string; size, align : int; field : string; field_t : int) {
     b.opaque[pt] = COpaque(name = name, field = field, field_t = field_t, size = size, align = align)
+}
+
+//! Whether a typedef name of pool type `t` hides glibc's `jmp_buf` record from Dumper A: `t` holds
+//! the record and is no array of one of it. clang spells a use of such a name by the name, so a
+//! function holding it spells no record where the pool holds one; an array of one decays to a
+//! pointer to its element, spelled as the record.
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-opaque")]
+def c_jmp_typedef_hides(b : CTypes; t : int) : bool {
+    let u = b.unqualified[t]
+    let one_record = b.pool[u].k == "array" && jmp_form(b, u) == JMP_RECORD
+    return b.jmp_record >= 0 && holds_tag(b, u, b.jmp_record) && !one_record
 }
 
 //! Whether pool type `t` holds glibc's `jmp_buf` record through its pointers, arrays and
@@ -1246,11 +1259,8 @@ def c_specifier_type(var b : CTypes; var p : CParser; specs : int) : int {
             named = named_type(b, p, at)
             return -1 if (named < 0)
         } elif (n.kind == CNode.SPEC_TYPEOF_EXPR) {
-            named = b.expr_type != null ? invoke(b.expr_type, b, p, n.a) : -1
-            if (named < 0) {
-                refuse(b, p, n.tok, "typeof of an expression")
-                return -1
-            }
+            named = invoke(b.expr_type, b, p, n.a)
+            return -1 if (named < 0)
         } elif (n.kind == CNode.SPEC_ALIGNAS_EXPR || n.kind == CNode.SPEC_ALIGNAS_TYPE) {
             refuse(b, p, n.tok, "an _Alignas alignment")
             return -1

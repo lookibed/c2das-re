@@ -394,12 +394,14 @@ def private run_das_output(unit : string) : string {
     return out
 }
 
-[test(description = "run.das's totals count the aggregate units and their byte-identical ones: a unit that differs only in its initializer refusal, and one byte for byte", timeout = 600)]
+[test(description = "run.das's totals count the aggregate units and their byte-identical ones: a unit whose initializer the builder refuses, a record initialized with its own `offsetof` and an aligned record, each byte for byte", timeout = 600)]
 def test_run_types_aggregates(t : T?) {
     let refused = run_das_output("aggregate_refused.c")
     t |> success(find(refused, "total: 1 units, 0 Dumper A failed, 1 refused, 0 whole table, 0 C-IR, 0 census, 0 bytes agree, 0 differ; byte-identical: aggregates 0/1, scalar-only 0/0") >= 0, refused)
-    let identical = run_das_output("aligned_record.c")
-    t |> success(find(identical, "total: 1 units, 0 Dumper A failed, 0 refused, 1 whole table, 1 C-IR, 1 census, 1 bytes agree, 0 differ; byte-identical: aggregates 1/1, scalar-only 0/0") >= 0, identical)
+    for (unit in ["aggregate.c", "aligned_record.c"]) {
+        let identical = run_das_output(unit)
+        t |> success(find(identical, "total: 1 units, 0 Dumper A failed, 0 refused, 1 whole table, 1 C-IR, 1 census, 1 bytes agree, 0 differ; byte-identical: aggregates 1/1, scalar-only 0/0") >= 0, identical)
+    }
 }
 
 
