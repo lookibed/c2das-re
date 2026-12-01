@@ -212,10 +212,20 @@ def test_site_builtins_first_read(t : T?) {
     t |> equal(marks_of("{fl}int f(int v) \{ return FIRST(v, SQ(__LINE__)); \}"), "v FIRST(v|SQ(__LINE__))#0 @0.0 | T FIRST(x,y) main.c:3 [1,0] #define FIRST(x, y) (x)")
     t |> equal(marks_of("{fl}int f(int v) \{ return FIRST(v, 1) + G(FIRST(v, __LINE__)); \}"),
                "v FIRST(v|1)#0 @0.0 | binadd G(FIRST(v, __LINE__))#1 | v FIRST(v|__LINE__)#2 @2.0 @1.0 | T FIRST(x,y) main.c:3 [1,0] #define FIRST(x, y) (x) | T G(y) main.c:4 [1] #define G(y) ((y) + 1)")
+    // a call an argument writes takes its builtins out of that argument's count, and a call's count
+    // is the sum over its arguments
+    let second = "#define FIRST(x, y) (x)\n#define SECOND(x, y) (y)\n#define G(y) ((y) + 1)\n"
+    t |> equal(marks_of("{second}int f(int v) \{ return FIRST(v, 1) + SECOND(v, FIRST(v, __LINE__)); \}"),
+               "v FIRST(v|1)#0 @0.0 | v SECOND(v|FIRST(v, __LINE__))#1 FIRST(v|__LINE__)#2 @2.0 @1.1 | T FIRST(x,y) main.c:1 [1,0] #define FIRST(x, y) (x) | T SECOND(x,y) main.c:2 [0,1] #define SECOND(x, y) (y)")
+    t |> equal(marks_of("{second}int f(int v) \{ return SECOND(1, v) + G(SECOND(__LINE__, v)); \}"),
+               "v SECOND(1|v)#0 @0.1 | binadd G(SECOND(__LINE__, v))#1 | v SECOND(__LINE__|v)#2 @2.1 @1.0 | T SECOND(x,y) main.c:2 [0,1] #define SECOND(x, y) (y) | T G(y) main.c:3 [1] #define G(y) ((y) + 1)")
     let g = "#define G(y) ((y) + 1)\n"
     t |> equal(marks_of("{g}int f(void) \{ return G(1 /* __LINE__ */ + 2); \}"), "binadd G(1 /* __LINE__ */ + 2)#0 | binadd @0.0 | T G(y) main.c:1 [1] #define G(y) ((y) + 1)")
     t |> equal(marks_of("{g}int f(void) \{ return G(1 // __LINE__\n + 2); \}"), "binadd G(1 // __LINE__\n + 2)#0 | binadd @0.0 | T G(y) main.c:1 [1] #define G(y) ((y) + 1)")
     t |> equal(marks_of("{g}int f(void) \{ return G(/* \" */ __LINE__); \}"), "")
+    // a block comment ends past its `/`, a line comment at its newline
+    t |> equal(marks_of("{g}int f(void) \{ return G(1 /* c *// __LINE__); \}"), "")
+    t |> equal(marks_of("{g}int f(void) \{ return G(1 // c\n + __LINE__); \}"), "")
     t |> equal(marks_of("{g}int f(void) \{ return G('\"' + __LINE__); \}"), "")
     t |> equal(marks_of("{g}int f(void) \{ return G(*\"\\\"__LINE__\"); \}"), "binadd G(*\"\\\"__LINE__\")#0 | underef @0.0 | T G(y) main.c:1 [1] #define G(y) ((y) + 1)")
     t |> equal(marks_of("{g}int f(int my__LINE__) \{ return G(my__LINE__); \}"), "binadd G(my__LINE__)#0 | my__LINE__ @0.0 | T G(y) main.c:1 [1] #define G(y) ((y) + 1)")
@@ -238,7 +248,7 @@ def test_site_builtin_walk(t : T?) {
     t |> equal(marks_of("{sq}#define MID(x) (SQ(x) + 1)\n#define TOP(x) (MID(x) + __LINE__)\nint f(int a) \{ return TOP(a); \}"), "")
 }
 
-[test(description = "an object-like macro whose body names a function-like one is named where Dumper A names it: the `(` of the call past it not right after its name on its line, a newline or a comment between, the `(` found past the argument's comments or, with no argument as the source writes it, by the line the call ends on; a blank or a tab keeps it unnamed, and so does a call that only closes on a later line or goes through another alias")]
+[test(description = "an object-like macro whose body names a function-like one is named where Dumper A names it: the `(` of the call past it not right after its name on its line, a newline or a comment between, the `(` found past the argument's comments, a `(` inside one too, or, with no argument as the source writes it, by the line the call ends on; a blank or a tab keeps it unnamed, its name ending in `_` too, and so does a call that only closes on a later line or goes through another alias")]
 def test_alias_paren_on_later_line(t : T?) {
     let fn = "#define SQ(x) ((x) * (x))\n#define FN SQ\n"
     t |> equal(marks_of("{fn}int f(void) \{ return FN\n(3); \}"), "binmul =FN")
@@ -251,6 +261,9 @@ def test_alias_paren_on_later_line(t : T?) {
     t |> equal(marks_of("#define Z0() 7\n#define FZ Z0\nint f(void) \{ return FZ\n() + FZ(); \}"), "7 =FZ")
     t |> equal(marks_of("{fn}#define FN2 FN\nint f(void) \{ return FN2(3); \}"), "")
     t |> equal(marks_of("{fn}#define ID(x) (x)\n#define K ID(1) + SQ\nint f(void) \{ return K(3); \}"), "")
+    // a comment holding a `(` is skipped to its start; a name ending in `_` is a name
+    t |> equal(marks_of("{fn}int f(void) \{ return FN\n(/*a(xx*/ 3); \}"), "binmul =FN")
+    t |> equal(marks_of("#define SQ(x) ((x) * (x))\n#define FN_ SQ\nint f(void) \{ return FN_ (3); \}"), "")
 }
 
 [test(description = "an object-like macro whose body opens a function-like call that the source closes is named where Dumper A names it: the source after its name, past blanks of its line, is no `(` - another token, the call's `)`, or a `(` past a newline; a `(` right after the name keeps it unnamed wherever the call ends, and so does one past a blank on the call's line")]
