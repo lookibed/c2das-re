@@ -74,6 +74,8 @@ struct CTypes {
     fn_variadic : bool              //!< the function being read takes `...`
     library_results : table<int; int>   //!< a C library function the unit redeclares with another integer result, to the library's result type
     weak_names : table<int; int>    //!< a name a declaration marks `weak`, to the token of its first such declaration
+    noreturn_lists : table<int>     //!< the attribute lists that may name `noreturn`: a function declaration's own, whose `noreturn` clang puts in that function's type
+    noreturn_functions : table<string>  //!< the C-IR name of each function a declaration read so far gives the `noreturn` attribute
     defined_names : table<int; bool>    //!< a name the unit defines at file scope: a function with a body, an object not `extern` or with an initializer
     tu_prefix : string              //!< the unit's file stem as an identifier, a file static's prefix
     linkage_names : table<string; string>   //!< a name with internal linkage to its C-IR name
@@ -1126,6 +1128,9 @@ def c_plain_attributes(var b : CTypes; var p : CParser; at : int; mode_read : bo
             for (named in c_attribute_names(p, n)) {
                 if (!key_exists(KNOWN_ATTRIBUTES, named.name)) {
                     refuse(b, p, named.tok, "the attribute '{named.name}'", ", which Dumper A neither drops nor reads")
+                    return false
+                } elif (named.name == "noreturn" && !key_exists(b.noreturn_lists, at)) {
+                    refuse(b, p, named.tok, "a `noreturn` attribute other than on a function's declaration", ", which clang puts in the type of every function the type holds")
                     return false
                 }
             }

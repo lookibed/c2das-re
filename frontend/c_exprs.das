@@ -185,12 +185,13 @@ def private is_lvalue(x : CirExpr?) : bool => x.e == "ref" || x.e == "index" || 
 
 // the C library functions the pinned clang declares `noreturn` (its implicit declarations, both
 // dialects)
-let private NORETURN_LIBRARY <- ["_Exit", "abort", "exit"]
+let private NORETURN_LIBRARY <- ["_Exit", "_exit", "abort", "exit", "longjmp", "_longjmp", "siglongjmp"]
 
 // whether value `x` is a pointer clang types as a pointer to a `noreturn` function: a library
-// function of `NORETURN_LIBRARY` decayed or its address, a comma's right operand, a conditional
-// whose arms are such pointers or a null pointer converted to one; the pool keeps no `noreturn`,
-// so a slot of the same pool type takes it through clang's `BitCast`
+// function of `NORETURN_LIBRARY` or one a declaration gives the `noreturn` attribute, decayed or
+// its address, through dereferences (`*exit`), a comma's right operand, a conditional whose arms are
+// such pointers or a null pointer converted to one; the pool keeps no `noreturn`, so a slot of the
+// same pool type takes it through clang's `BitCast`
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-casts")]
 def private noreturn_pointer(r : CIr; x : CirExpr?) : bool {
     if (x.e == "comma") {
@@ -201,8 +202,9 @@ def private noreturn_pointer(r : CIr; x : CirExpr?) : bool {
         return !(a_null && b_null) && (a_null || noreturn_pointer(r, x.a)) && (b_null || noreturn_pointer(r, x.b))
     }
     let decayed = (x.e == "cast" && x.cast_kind == "FunctionToPointerDecay") || (x.e == "un" && x.op == "addr")
-    return false if (!decayed || x.a.e != "ref" || kind_of(r, x.a.t) != "func")
-    return has_value(NORETURN_LIBRARY, x.a.name)
+    return false if (!decayed || kind_of(r, x.a.t) != "func")
+    return noreturn_pointer(r, x.a.a) if (x.a.e == "un" && x.a.op == "deref")
+    return x.a.e == "ref" && (has_value(NORETURN_LIBRARY, x.a.name) || key_exists(r.noreturn_functions, x.a.name))
 }
 
 //! `x` as a value (C11 6.3.2.1): a function decays to a pointer to it, an array lvalue to a
@@ -672,12 +674,9 @@ def private binary(var r : CIr; p : CParser; op : string; var a, b : CirExpr?; t
                 b = c_implicit(b, a.t, "BitCast")
             }
         } elif (noreturn_pointer(r, a) != noreturn_pointer(r, b)) {
-            // clang converts the pointer to a `noreturn` function to the other's type
-            if (noreturn_pointer(r, a)) {
-                a = cast_node(a, b.t, "BitCast")
-            } else {
-                b = cast_node(b, a.t, "BitCast")
-            }
+            // clang converts the right operand to the left's type, one of them a pointer to a
+            // `noreturn` function
+            b = cast_node(b, a.t, "BitCast")
         }
         return new CirExpr(e = "bin", t = int_t(r), op = op, a = a, b = b)
     } elif (op == "sub" && pa && pb) {

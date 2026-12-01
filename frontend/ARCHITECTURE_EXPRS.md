@@ -64,12 +64,16 @@ qualifiers kept (`ArrayToPointerDecay`, a string literal's too), any other lvalu
 and a dereference of an object pointer are the lvalues. No conversion reaches the operand of `&`,
 `sizeof`, `++` and `--`, or an assignment's left operand.
 
-clang types `_Exit`, `abort` and `exit`, the library functions it declares `noreturn`, as
-`noreturn` functions, which the pool does not tell apart (`noreturn_pointer`): such a function
-decayed or its address (through a comma's right operand, or a conditional of such arms or a null
-pointer) taken into a slot, an explicit cast, a comparison operand or a conditional arm of the
-same pool type is converted by a `BitCast` to that type, as clang converts it to the type without
-`noreturn`; a call of it takes none.
+clang types the library functions it declares `noreturn` (`_Exit`, `_exit`, `abort`, `exit`,
+`longjmp`, `_longjmp`, `siglongjmp`) and a function a declaration read so far gives the GNU
+`noreturn` attribute (`noreturn_functions`; `_Noreturn` changes no type) as `noreturn` functions,
+which the pool does not tell apart (`noreturn_pointer`): such a function decayed or its address
+(through dereferences, `*exit`, a comma's right operand, or a conditional of such arms or a null
+pointer) taken into a slot, an explicit cast or a conditional arm of the same pool type is
+converted by a `BitCast` to that type, as clang converts it to the type without `noreturn`; of a
+comparison's two operands of one pool type, one such a pointer, clang converts the right one to
+the left's type. A call of it takes none. A slot whose own type is `noreturn` is never met: the
+attribute anywhere but on a function's own declaration is refused (`ARCHITECTURE_SUBSET.md`).
 
 ## 40. Operand conversions {#c-exprs-operands}
 

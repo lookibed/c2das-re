@@ -117,7 +117,10 @@ x86-64 ignores or Dumper A strips from a type; any
 other, `ms_struct`, `cleanup`, `constructor` and `transparent_union` among them, is refused at
 its name. A `weak` name the unit never defines at file scope (`note_weak`, checked at the unit's
 end) is refused; so are an asm label and an `aligned` attribute on an object (`object_attributes`),
-which Dumper A refuses. An attributed null statement (`__attribute__((fallthrough));`) stands at
+which Dumper A refuses. A `noreturn` is refused anywhere but on the declaration of a function
+(`noreturn_lists`: a function declarator's list, and the specifiers of a declaration declaring
+functions alone): clang puts it in the type of every function the declared type holds, a pointer
+slot's (`void (*fp)(int) __attribute__((noreturn))`) among them, which the pool does not keep. An attributed null statement (`__attribute__((fallthrough));`) stands at
 its `;`.
 
 ## 98. Function names {#c-subset-func-name}

@@ -33,6 +33,8 @@ def c_ir_open(var r : CIr; target : CirTarget; library_dir : string; program_dir
     r.id_marks |> clear()
     r.ret = -1
     r.weak_names |> clear()
+    r.noreturn_lists |> clear()
+    r.noreturn_functions |> clear()
     r.library_results |> clear()
     r.defined_names |> clear()
     r.fold = @@c_fold_node
@@ -337,12 +339,48 @@ def private note_weak(var r : CIr; p : CParser; sym, specs, attrs, tok : int) {
     }
 }
 
+// whether specifier list `specs` or attribute list `attrs` names the `noreturn` attribute, which
+// clang puts in the type of the function the declaration declares
+def private names_noreturn(p : CParser; specs, attrs : int) : bool {
+    for (list in fixed_array(specs, attrs)) {
+        var at = list
+        while (at >= 0) {
+            if (p.ast.nodes[at].kind == CNode.ATTRIBUTE) {
+                for (named in c_attribute_names(p, at)) {
+                    return true if (named.name == "noreturn")
+                }
+            }
+            at = p.ast.nodes[at].next
+        }
+    }
+    return false
+}
+
+// the attribute lists of declaration `n` that may name `noreturn`, which clang puts in the type of
+// the function a declarator declares: each function declarator's, and the specifiers' when every
+// declarator is one; none of a typedef
+def private noreturn_lists_of(var r : CIr; p : CParser; n : CNodeRec; typedef_decl : bool) {
+    var functions_only = !typedef_decl
+    var listed = n.b
+    while (listed >= 0) {
+        if (!typedef_decl && c_name_function(p.ast, p.ast.nodes[listed].a) >= 0) {
+            r.noreturn_lists |> insert(p.ast.nodes[listed].d)
+        } else {
+            functions_only = false
+        }
+        listed = p.ast.nodes[listed].next
+    }
+    if (functions_only) {
+        r.noreturn_lists |> insert(n.a)
+    }
+}
+
 // function declaration `sym` of pool type `spelled` by function declarator `f` (-1 through a
 // typedef) at token `tok`, `local` in a block: its composite with the declarations of the name
 // before it (`c_linked`) bound in its scope, so a block prototype converts the calls there; its
 // type, then its parameters, and its declaration, unless a block declaration of a name declared
-// before, which adds nothing
-def private function_declaration(var r : CIr; var p : CParser; sym, spelled, f : int; local, is_static : bool; at : CirLoc; tok : int) : bool {
+// before, which adds nothing; `noreturn` when the declaration gives it the attribute
+def private function_declaration(var r : CIr; var p : CParser; sym, spelled, f : int; local, is_static, noreturn : bool; at : CirLoc; tok : int) : bool {
     if (local && is_static) {
         c_reject(r, p, tok, "a function declared in a block with static storage")
         return false
@@ -363,6 +401,9 @@ def private function_declaration(var r : CIr; var p : CParser; sym, spelled, f :
     var fid = function_id(r, p, sym, t, f)
     fid.name = linked
     c_ir_bind(r, sym, fid)
+    if (noreturn) {
+        r.noreturn_functions |> insert(linked)
+    }
     return true if (local && key_exists(r.declared, sym))
     var cd = new CirDecl(k = "func", name = linked, c_name = name, t = c_types_use(r, t), is_static = key_exists(r.linkage_names, name), loc = at)
     r.declared[sym] = true
@@ -547,6 +588,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
     if (n.b < 0) {
         return c_specifier_type(r, p, n.a) >= 0
     }
+    noreturn_lists_of(r, p, n, typedef_decl)
     // the specifiers name one type for every declarator, resolved before any of them binds a name
     let base = c_specifier_type(r, p, n.a)
     return false if (base < 0)
@@ -579,7 +621,8 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let declares_function = r.pool[t].k == "func"
         return false if ((declares_function || !local || is_extern) && redeclares_constant_p(r, p, name, name_tok(p, d, p.ast.nodes[id].tok)))
         if (declares_function) {
-            return false if (!function_declaration(r, p, sym, t, f, local, is_static, at, p.ast.nodes[id].tok))
+            let noreturn = names_noreturn(p, n.a, p.ast.nodes[id].d)
+            return false if (!function_declaration(r, p, sym, t, f, local, is_static, noreturn, at, p.ast.nodes[id].tok))
             continue
         }
         t = object_type(r, p, t, id, local, is_extern)
@@ -965,6 +1008,8 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     let f = c_name_function(p.ast, d)
     let sym = c_declarator_name(p.ast, d)
     note_weak(r, p, sym, n.a, p.ast.nodes[n.b].d, name_tok(p, d, n.tok))
+    r.noreturn_lists |> insert(n.a)
+    r.noreturn_lists |> insert(p.ast.nodes[n.b].d)
     r.defined_names[sym] = true
     let name = c_symbol_text(p.unit, sym)
     let old_style = p.ast.nodes[f].op == 2
@@ -983,6 +1028,9 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     return false if (empty(linked))
     var cd = new CirDecl(k = "func", name = linked, c_name = name, t = ti, is_static = key_exists(r.linkage_names, name), loc = loc_of(p, name_tok(p, d, n.tok)))
     r.declared[sym] = true
+    if (names_noreturn(p, n.a, p.ast.nodes[n.b].d)) {
+        r.noreturn_functions |> insert(linked)
+    }
     if (old_style) {
         var none : array<int>
         c_ir_bind(r, sym, CId(t = c_function(r, r.pool[t].ret, none, false), is_function = true, old_style = t, name = linked))
