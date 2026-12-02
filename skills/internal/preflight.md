@@ -38,6 +38,15 @@ lint gate with); a folder of house `.das` code outside that list is a defect of 
 | criteria | `metrics/criteria.das -- --report --delta-ref <base>`: prints the readability criteria table of the committed `metrics/criteria_linux.json`, its delta against the base's, and a `stale:` line per sample input that measures differently now | the capture is missing or unreadable; a stale sample or a fallen percentage is reported, never red: re-record with `scripts/run_criteria.sh` |
 | tests | `dastest -- --test <suite> --failures-only` per suite, `--jobs` suites at once, the isolated suites under `--isolated-mode`, a suite listed in `suite_timeouts` (`PREFLIGHT_SUITE_TIMEOUTS`, `suite=seconds`) under that whole-run `--timeout` instead of dastest's 1200 s - `compare/tests=3600`: its real-project conversions take 13 minutes alone on a loaded box and its files share a work folder, so it cannot run isolated; a suite listed in `per_file_suites` (`PREFLIGHT_PER_FILE_SUITES`) - `lua/tests` - runs one dastest per test file (every `.das` outside a name starting `_`, as dastest collects them), one after another, each file under the suite's whole-run budget of its own; every suite runs before the lane fails | a suite is red: the failing test is fixed or its expectation corrected |
 
+The tests lane reads one input no gate makes: `tests/test_web_translator.das`'s
+`test_run_in_interpreter` runs a converted example in the translator page's interpreter, the folder
+the environment variable `C2DAS_INTERP` names, and skips without it. That folder is the `out/` of
+`web/translator/interp/build_interp.sh <work dir>`, a manual build (emscripten and daScript at the
+`VERSIONS.md` pin fetched into `<work dir>`, then daScript's wasm interpreter with this tree's crt
+linked in; `web/ARCHITECTURE.md` section 9), and the run needs `node` 22 or later (`VERSIONS.md`).
+`C2DAS_INTERP=<work dir>/out` exported before the lane runs covers the test; without it the skip is
+the lane's expected state.
+
 A red gate is fixed and re-run alone with `--only`; the full run happens once per PR. The
 suites under `suites/` (c-testsuite, torture, csmith) are not preflight gates: their runners
 keep their own ratchet state and run on their own schedule (`docs/very-detailed-plan.md`,
