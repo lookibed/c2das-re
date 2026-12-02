@@ -16,7 +16,9 @@ def private stand_in(dir, name, body : string) {
 
 // the scratch suites: `slow` sleeps, prints a marker and leaves `slow_done`; `fast` records whether
 // `slow_done` was there when it ran and where its stdout goes (a pipe stays `/proc/self/fd/1`, a
-// buffered suite's log resolves to that file); `red` fails with a marker; `iso` holds two files
+// buffered suite's log resolves to that file); `red` fails with a marker; `iso` holds two files; `per`
+// holds two files that sleep and print a marker each, and `_per_shared.das`, red were it run as a test file;
+// `perred` holds a red file and, sorting after it, a file printing a marker; `noper` holds only a `_` file
 def private stand_ins(dir : string) {
     let done = path_join(dir, "slow_done")
     let saw = path_join(dir, "fast_saw")
@@ -26,6 +28,14 @@ def private stand_ins(dir : string) {
     stand_in(dir, "red", "    t |> failure(\"STAND-IN-RED: the deliberately red suite\")\n")
     stand_in(dir, "iso", "    t |> success(true)\n")
     fwrite(path_join(dir, "iso/test_iso2.das"), fread(path_join(dir, "iso/test_iso.das")) |> replace("test_iso(", "test_iso2("))
+    stand_in(dir, "per", "    sleep(4000u)\n    print(\"PER-1-DONE\\n\")\n    t |> success(true)\n")
+    fwrite(path_join(dir, "per/test_per2.das"), fread(path_join(dir, "per/test_per.das")) |> replace("test_per(", "test_per2(") |> replace("PER-1", "PER-2"))
+    fwrite(path_join(dir, "per/_per_shared.das"), "options gen2\nrequire dastest/testing_boost public\n\n[test]\ndef test_shared(t : T?) \{\n    t |> failure(\"STAND-IN-SHARED: a file starting _ ran as a test file\")\n\}\n")
+    mkdir_rec(path_join(dir, "perred"))
+    fwrite(path_join(dir, "perred/test_a_red.das"), "options gen2\nrequire dastest/testing_boost public\n\n[test]\ndef test_a_red(t : T?) \{\n    t |> failure(\"PERRED-A: the red file\")\n\}\n")
+    fwrite(path_join(dir, "perred/test_b_after.das"), "options gen2\nrequire dastest/testing_boost public\n\n[test]\ndef test_b_after(t : T?) \{\n    print(\"PERRED-B-RAN\\n\")\n    t |> success(true)\n\}\n")
+    mkdir_rec(path_join(dir, "noper"))
+    fwrite(path_join(dir, "noper/_only.das"), fread(path_join(dir, "per/_per_shared.das")))
 }
 
 // the tests lane over `groups` (`;` between groups, a space between the suites of one) with `jobs`,
@@ -37,10 +47,11 @@ def private lane(groups, jobs, isolated : string; var out : string&) : int {
 
 def private lane(groups : string; jobs : int; var out : string&) : int => lane(groups, "{jobs}", "", out)
 
-// the tests lane over `groups` with `jobs`, `timeouts` the suites' whole-run budgets (`suite=seconds`, a space between)
-def private budgeted_lane(groups, jobs, timeouts : string; var out : string&) : int {
-    let cmd = "PREFLIGHT_TEST_GROUPS=\"$1\" PREFLIGHT_ISOLATED_SUITES= PREFLIGHT_SUITE_TIMEOUTS=\"$3\" exec bash scripts/preflight.sh --only tests --jobs \"$2\" 2>&1"
-    return run_and_capture(["bash", "-c", cmd, "lane", groups, jobs, timeouts], out, 300.0)
+// the tests lane over `groups` with `jobs`, `timeouts` the suites' whole-run budgets (`suite=seconds`, a space between),
+// `per_file` naming the suites that run one dastest per file
+def private budgeted_lane(groups, jobs, timeouts, per_file : string; var out : string&) : int {
+    let cmd = "PREFLIGHT_TEST_GROUPS=\"$1\" PREFLIGHT_ISOLATED_SUITES= PREFLIGHT_SUITE_TIMEOUTS=\"$3\" PREFLIGHT_PER_FILE_SUITES=\"$4\" exec bash scripts/preflight.sh --only tests --jobs \"$2\" 2>&1"
+    return run_and_capture(["bash", "-c", cmd, "lane", groups, jobs, timeouts, per_file], out, 300.0)
 }
 
 // whether `first` appears in `out` before `second`, both present
@@ -120,12 +131,59 @@ def test_parallel_lane(t : T?) {
     t |> run("a suite's budget bounds its whole run, in parallel and with --jobs 1; a suite without one keeps dastest's") @(t : T?) {
         var out : string
         for (jobs in ["2", "1"]) {
-            t |> equal(budgeted_lane("{slow};{fast}", jobs, "{slow}=1", out), 1, "--jobs {jobs}: {out}")
+            t |> equal(budgeted_lane("{slow};{fast}", jobs, "{slow}=1", "", out), 1, "--jobs {jobs}: {out}")
             t |> success(out |> contains("[FAIL] tests - a suite is red"), "--jobs {jobs}: {out}")
             t |> success(!(out |> contains("SLOW-AFTER-SLEEP")), "--jobs {jobs}: {out}")
-            t |> equal(budgeted_lane("{slow};{fast}", jobs, "{fast}=1", out), 0, "--jobs {jobs}: {out}")
+            t |> equal(budgeted_lane("{slow};{fast}", jobs, "{fast}=1", "", out), 0, "--jobs {jobs}: {out}")
             t |> success(out |> contains("SLOW-AFTER-SLEEP"), "--jobs {jobs}: {out}")
         }
+    }
+    rmdir_rec(dir)
+}
+
+[test]
+def test_per_file_lane(t : T?) {
+    var dir_error : string
+    let dir = create_temp_directory("c2das_preflight_per_file", dir_error)
+    t |> equal(dir_error, "")
+    stand_ins(dir)
+    let fast = path_join(dir, "fast")
+    t |> run("a per-file suite runs one dastest per test file, each with the suite's whole-run budget to itself, in parallel and with --jobs 1; a file starting `_` is no test file") @(t : T?) {
+        let per = path_join(dir, "per")
+        var out : string
+        for (jobs in ["2", "1"]) {
+            // both files' sleeps together pass the budget, each alone stays inside it
+            t |> equal(budgeted_lane("{per};{fast}", jobs, "{per}=7", "", out), 1, "--jobs {jobs}: {out}")
+            t |> success(out |> contains("[FAIL] tests - a suite is red"), "--jobs {jobs}: {out}")
+            t |> equal(budgeted_lane("{per};{fast}", jobs, "{per}=7", per, out), 0, "--jobs {jobs}: {out}")
+            t |> success(out |> contains("PER-1-DONE") && out |> contains("PER-2-DONE"), "--jobs {jobs}: {out}")
+            t |> success(!(out |> contains("STAND-IN-SHARED")), "--jobs {jobs}: {out}")
+            // each file alone sleeps past this budget: the budget bounds every file, not only the suite
+            t |> equal(budgeted_lane("{per};{fast}", jobs, "{per}=2", per, out), 1, "--jobs {jobs}: {out}")
+            t |> success(!(out |> contains("PER-1-DONE")) && !(out |> contains("PER-2-DONE")), "--jobs {jobs}: {out}")
+        }
+    }
+    t |> run("a red file reddens a per-file suite and the files after it still run, in parallel and with --jobs 1") @(t : T?) {
+        let perred = path_join(dir, "perred")
+        var out : string
+        for (jobs in ["2", "1"]) {
+            t |> equal(budgeted_lane("{perred};{fast}", jobs, "", perred, out), 1, "--jobs {jobs}: {out}")
+            t |> success(out |> contains("[FAIL] tests - a suite is red"), "--jobs {jobs}: {out}")
+            t |> success(out |> contains("PERRED-A: the red file"), "--jobs {jobs}: {out}")
+            t |> success(out |> contains("PERRED-B-RAN"), "--jobs {jobs}: {out}")
+        }
+    }
+    t |> run("a per-file suite with no test file is red, the reason printed, in parallel and with --jobs 1") @(t : T?) {
+        let noper = path_join(dir, "noper")
+        var out : string
+        for (jobs in ["2", "1"]) {
+            t |> equal(budgeted_lane("{noper};{fast}", jobs, "", noper, out), 1, "--jobs {jobs}: {out}")
+            t |> success(out |> contains("preflight: per-file suite {noper} holds no test file"), "--jobs {jobs}: {out}")
+            t |> success(out |> contains("[FAIL] tests - a suite is red"), "--jobs {jobs}: {out}")
+        }
+    }
+    t |> run("lua/tests is the default per-file suite") @(t : T?) {
+        t |> success(fread("scripts/preflight.sh") |> contains("PREFLIGHT_PER_FILE_SUITES-lua/tests}"), "the default per-file list of scripts/preflight.sh")
     }
     rmdir_rec(dir)
 }
