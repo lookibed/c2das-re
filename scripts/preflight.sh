@@ -162,6 +162,9 @@ test_groups=(converter/tests compare/tests lua/tests chibicc/tests ports/tests p
 # PREFLIGHT_ISOLATED_SUITES replaces the list (a space between suites), for a test of the arm
 read -ra isolated_suites <<< "${PREFLIGHT_ISOLATED_SUITES-probes converter/tests c_runtime/tests doom/tests}"
 iso_threads=2
+# the per_file_suites run one dastest per test file, one after another, so each file has the suite's
+# whole-run budget to itself; PREFLIGHT_PER_FILE_SUITES replaces the list (a space between suites)
+read -ra per_file_suites <<< "${PREFLIGHT_PER_FILE_SUITES-lua/tests}"
 # a suite's whole-run budget in seconds where dastest's default (1200) is too short on a loaded box:
 # compare/tests converts real projects in test_projects.das (13 minutes alone under load) and shares a
 # work folder, so it cannot run isolated; PREFLIGHT_SUITE_TIMEOUTS replaces the list, `suite=seconds`
@@ -170,11 +173,23 @@ suite_timeout() {
     local e
     for e in "${suite_timeouts[@]}"; do [ "${e%%=*}" = "$1" ] && { echo "${e#*=}"; return; }; done
 }
+# the test files dastest collects under a suite: every .das outside a name starting `_`
+suite_test_files() { find "$1" -name '_*' -prune -o -type f -name '*.das' -print | sort; }
+# one suite's dastest run; `serial` (the --jobs 1 lane) runs an isolated suite single-threaded
 run_suite() {
-    local iso=() budget=() s t
-    for s in "${isolated_suites[@]}"; do [ "$s" = "$1" ] && iso=(--isolated-mode --isolated-mode-threads "$iso_threads"); done
-    t=$(suite_timeout "$1"); [ -n "$t" ] && budget=(--timeout "$t")
-    das "$DASLANG_ROOT/dastest/dastest.das" -- --test "$1" --failures-only "${iso[@]}" "${budget[@]}"
+    local opts=(--failures-only) s t f rc=0
+    if [ "${2:-}" != serial ]; then
+        for s in "${isolated_suites[@]}"; do [ "$s" = "$1" ] && opts+=(--isolated-mode --isolated-mode-threads "$iso_threads"); done
+    fi
+    t=$(suite_timeout "$1"); [ -n "$t" ] && opts+=(--timeout "$t")
+    for s in "${per_file_suites[@]}"; do
+        [ "$s" = "$1" ] || continue
+        while IFS= read -r f; do
+            das "$DASLANG_ROOT/dastest/dastest.das" -- --test "$f" "${opts[@]}" || rc=1
+        done < <(suite_test_files "$1")
+        return $rc
+    done
+    das "$DASLANG_ROOT/dastest/dastest.das" -- --test "$1" "${opts[@]}"
 }
 suite_file() { echo "$tests_logs/${1//\//_}.$2"; }
 # prints, in suite_order, every suite whose run has ended and that no unfinished suite precedes; with
@@ -217,8 +232,7 @@ gate_tests() {
         # one suite after another in print order, each single-threaded, its output streamed
         for d in "${tests_order[@]}"; do
             [ -d "$d" ] || continue
-            t=$(suite_timeout "$d")
-            das "$DASLANG_ROOT/dastest/dastest.das" -- --test "$d" --failures-only ${t:+--timeout "$t"} || tests_rc=1
+            run_suite "$d" serial || tests_rc=1
         done
     else
         tests_logs=$(mktemp -d) || { fail tests "no scratch folder for the suites' output"; return 1; }
