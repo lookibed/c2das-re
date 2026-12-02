@@ -68,7 +68,9 @@ naming a declaration the declaration's own (`__alignof__(f)` of a function decla
 evaluator over the node (`register_trait_value`, keyed like a `__builtin_constant_p` call). It is
 an `alignof_v` with that value, so the emitter spells das's alignment of the type where the two
 agree and the value elsewhere (a function's, an aligned declaration's). Two in one macro expansion
-spelled from one token that clang values apart fail closed.
+spelled from one token that clang values apart fail closed. `sizeof` and `_Alignof` of a function
+type or of `void`, GNU extensions, take clang's value the same way (`dump_clang_trait`): a size of
+1 and the target's alignment, never the pointer width the interned type would give.
 
 ### Folded builtins {#folded-builtins}
 

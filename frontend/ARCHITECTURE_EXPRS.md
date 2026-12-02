@@ -118,8 +118,7 @@ A's table holds the folded array type and no node of its size. A null pointer co
 to `void *`. A floating constant cast at once to an integer type is an integer constant (6.6p6),
 its value truncated toward zero (`c_float_integer`), so `(int)0.0` is a null pointer constant; cast
 to `_Bool` it is 1 for any nonzero value (6.3.1.2p1), so `(_Bool)0.5` is 1. A `sizeof` of a
-function type folds to GNU's 1, as clang folds it, while its node keeps the pointer width Dumper A
-writes there. A `_Static_assert`'s condition is folded the same way where it stands, at file scope
+function type is GNU's 1, its node's value as Dumper A writes it and its fold, as clang folds it. A `_Static_assert`'s condition is folded the same way where it stands, at file scope
 or in a block, and adds nothing to the C-IR: 0 is invalid C, and a condition the builder cannot
 fold yet is refused.
 

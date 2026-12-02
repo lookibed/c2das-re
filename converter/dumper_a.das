@@ -2562,7 +2562,12 @@ def private dump_sizeof(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) :
         return null
     }
     if (trait == GNU_ALIGNOF) {
-        return dump_gnu_alignof(d, js, t, of_t, at)
+        return dump_clang_trait(d, js, t, of_t, at, "alignof_v", "__alignof__")
+    }
+    let k = d.tu.types[of_t].k
+    if (k == "func" || k == "void") {
+        // GNU sizes a function type and `void` 1 and aligns them as the target does: clang's values
+        return dump_clang_trait(d, js, t, of_t, at, trait == "sizeof" ? "sizeof_v" : "alignof_v", trait == "sizeof" ? "sizeof" : "_Alignof")
     }
     if (trait == "alignof") {
         let aligned = typedef_alignment(d, js, at)
@@ -2586,21 +2591,22 @@ def private dump_sizeof(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) :
 
 let GNU_ALIGNOF = "__alignof"
 
-// GNU `__alignof__` of a type or an expression: the value is clang's (`register_trait_value`),
-// since it is the preferred alignment, and of a declaration its own, neither of which the interned
-// type `of_t` tells; the emitter spells das's alignment of the type where the two agree
-def private dump_gnu_alignof(var d : Dumper; js : JsonValue?; t, of_t : int; at : CirLoc) : CirExpr? {
+// the `e` node (`sizeof_v` or `alignof_v`) of trait `what` with clang's value (`register_trait_value`):
+// GNU `__alignof__` of a type or an expression, since it is the preferred alignment, and of a
+// declaration its own, and GNU's size and alignment of a function type and of `void`, none of which
+// the interned type `of_t` tells; the emitter spells das's value of the type where the two agree
+def private dump_clang_trait(var d : Dumper; js : JsonValue?; t, of_t : int; at : CirLoc; e, what : string) : CirExpr? {
     let key = node_key(d, js)
     if (!key_exists(d.trait_by_loc, key)) {
-        fail(d, "`__alignof__`: libclang gives no value at this location", at)
+        fail(d, "`{what}`: libclang gives no value at this location", at)
         return null
     }
     let v = d.trait_by_loc?[key] ?? TRAIT_SPLIT
     if (v == TRAIT_SPLIT) {
-        fail(d, "two `__alignof__` of one macro expansion that clang values apart are not lowered", at)
+        fail(d, "two `{what}` of one macro expansion that clang values apart are not lowered", at)
         return null
     }
-    return new CirExpr(e = "alignof_v", t = t, trait_v = uint64(v), of_t = of_t)
+    return new CirExpr(e = e, t = t, trait_v = uint64(v), of_t = of_t)
 }
 
 // the JSON type of the operand of trait node `js`: its `argType`, else its expression's

@@ -462,10 +462,10 @@ def test_wrapped_literal_folds(t : T?) {
     t |> equal(ir_of("_Static_assert(0xFFFFFFFFFFFFFFFFll == -1, \"w\"); _Static_assert(0xc000000080000000LL == -4611686016279904256LL, \"n\"); int x = 1;", true), "x=1<int>")
 }
 
-[test(description = "sizeof of a function type folds to GNU's 1, as clang folds it, while the node keeps the pointer width Dumper A writes")]
+[test(description = "sizeof of a function type is GNU's 1, as clang folds it and Dumper A writes it")]
 def test_sizeof_function(t : T?) {
     t |> equal(ir_of("_Static_assert(sizeof(int(void)) == 1, \"f\"); int g(void); _Static_assert(sizeof g == 1, \"g\"); int x = 1;"), "x=1<int>")
-    t |> equal(ir_of("unsigned long s = sizeof(int(void));"), "s=sizeof<unsigned long>=8:func")
+    t |> equal(ir_of("unsigned long s = sizeof(int(void));"), "s=sizeof<unsigned long>=1:func")
 }
 
 [test(description = "a long double literal: under linux through x87's 64-bit value and clang's 21-digit text, under msvc a double")]
@@ -584,7 +584,7 @@ def test_literal_forms(t : T?) {
 def test_operator_forms(t : T?) {
     t |> equal(ir_of("void g(int x, int *p) \{ ++x; --x; +x; ~x; *p; __extension__ x; \}"),
                "expr preinc<int>(x) ; expr predec<int>(x) ; expr plus<int>(LValueToRValue<int>(x)) ; expr bnot<int>(LValueToRValue<int>(x)) ; expr LValueToRValue<int>(deref<int>(LValueToRValue<int*>(p))) ; expr LValueToRValue<int>(x)")
-    t |> equal(ir_of("void f(void); void g(void) \{ int a[2]; 1[a]; sizeof f; \}"), "a:int[2]=- ; expr LValueToRValue<int>(index<int>(1<int>, ArrayToPointerDecay<int*>(a))) ; expr sizeof<unsigned long>=8:func")
+    t |> equal(ir_of("void f(void); void g(void) \{ int a[2]; 1[a]; sizeof f; \}"), "a:int[2]=- ; expr LValueToRValue<int>(index<int>(1<int>, ArrayToPointerDecay<int*>(a))) ; expr sizeof<unsigned long>=1:func")
     t |> equal(ir_of("void g(int (*h)()) \{ (*h)(1); \}"), "expr call<int>(FunctionToPointerDecay<func*>(deref<func>(LValueToRValue<func*>(h))); 1<int>)")
     t |> equal(ir_of("void g(void (*f)(double)) \{ (*f)(); \}"), "error: t.c:1:29: a call with 0 arguments of a function whose prototype has 1 is invalid C, which clang rejects")
     t |> equal(ir_of("void g(int c, int *p, const void *cv) \{ c ? (void)0 : (void)0; c ? 0 : p; c ? p : p; c ? cv : p; c ? p : cv; \}"),

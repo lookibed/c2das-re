@@ -183,6 +183,12 @@ def test_gnu_keywords(t : T?) {
         runs_clean(t, "typeof_param", "static long g = 2;\nstatic int take(long *p) \{ return (int) *p; \}\nint main(void) \{ int (*fp)(typeof(g) *) = take; return fp(&g) - 2; \}\n")
         runs_clean(t, "typeof_names", "typedef int _typeof; typedef int my_typeof_t; static int one(void) \{ return 1; \}\nint main(void) \{ _typeof (*fp)(void) = one; my_typeof_t v = 1; my_typeof_t *q = &v; return fp() - *q; \}\n")
     }
+    t |> run("`sizeof` and `_Alignof` of a function type and of `void` are clang's GNU values, never a pointer's") @(t : T?) {
+        let text = same_as_native(t, "p7_function_sizes", "")
+        has_text(t, text, "cstr(\"sizeof %d %d %d %d %d\\n\"), 1, 1, 1, 1, 1)")
+        // a function type's alignment is clang's 4, where das gives a function its pointer's 8
+        has_text(t, text, "cstr(\"alignof %d %d %d %d\\n\"), int(uint64(4)), int(uint64(typeinfo alignof(type<void>))), int(uint64(4)),")
+    }
     t |> run("what the lowering refuses, each naming the construct") @(t : T?) {
         rejects(t, "alignof_split", "#define D(x) (x(char) + x(double))\nint main(void) \{ return (int)D(__alignof__) - 9; \}\n", "two `__alignof__` of one macro expansion that clang values apart are not lowered")
         rejects(t, "typeof_split", "int f(void) \{ int x = 1; typeof(x) *p = &x; return *p; \}\nint g(void) \{ char x = 2; typeof(x) *p = &x; return *p; \}\nint main(void) \{ return f() + g() - 3; \}\n", "`typeof (x)`: a `typeof` libclang resolves to no one type")
