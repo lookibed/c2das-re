@@ -73,3 +73,10 @@ strict corpus compares no token. sqlite's amalgamation stops at `<pthread.h>` an
 `<pwd.h>`, and p99's unit at `<iso646.h>`; clang and gcc stop there too, so each is refused by
 both. `<iso646.h>` is a standard header (C95) the own set is to add; the others are POSIX headers
 outside it by decision.
+
+A NUL byte inside a literal is a token clang's lexer and the preprocessor both keep whole (a
+`string_literal` of the byte's quotes), and `clang -E` prints it; but a das string ends at its first
+NUL, so the oracle's capture of clang's `-dump-tokens` text stops at the byte and each spelling of
+the preprocessor's ends there. A unit holding one compares no clang token past it: its difference
+is the oracle's reading, not the preprocessor's, and `known_differences.txt` names it as that
+(`warning-zero-in-literals-1.c`). Comparing such a unit takes the dump and the spellings as bytes.

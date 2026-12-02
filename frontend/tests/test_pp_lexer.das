@@ -312,6 +312,16 @@ def test_comments_and_flags(t : T?) {
         var bytes <- [uint8('a'), 0u8, uint8('b')]
         t |> equal(lexed_bytes(bytes, true), "^I:a _I:b")
     }
+    t |> run("a NUL byte inside a string literal or a character constant is part of it, as clang's lexer keeps it (clang 22 -dump-tokens: string_literal and char_constant, each three bytes)") @(t : T?) {
+        var bytes <- [uint8('"'), 0u8, uint8('"'), uint8(' '), uint8('\''), 0u8, uint8('\'')]
+        var lx : PpLexer
+        pp_open(lx, bytes, 1)
+        var parts : array<string>
+        while (pp_next(lx)) {
+            parts |> push("{class_of(lx.tok.kind)}@{lx.tok.offset}+{lx.tok.len}")
+        }
+        t |> equal(join(parts, " "), "S@0+3 C@4+3")
+    }
 }
 
 [test(description = "line splices are removed before lexing, and every token is placed in the original file through them")]
