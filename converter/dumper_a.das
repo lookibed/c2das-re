@@ -766,7 +766,7 @@ let CONSTANT_P_COMMA = -4
 // those two are refused (`probes/test_toolchain.das`)
 [arch(at="ARCHITECTURE_DUMPER.md#builtin-constant-p")]
 def private register_constant_p(var d : Dumper; var c : CXCursor) {
-    if (string(clang_getCursorSpelling(c)) != CONSTANT_P) {
+    if (!calls_builtin(c, CONSTANT_P)) {
         return
     }
     var v = 0
@@ -919,11 +919,16 @@ def private spells_types_compatible(var d : Dumper; var c : CXCursor) : bool {
     return slice(d.trait_texts?[name] ?? "", int(offset), int(offset) + length(TYPES_COMPATIBLE)) == TYPES_COMPATIBLE
 }
 
+// whether call cursor `c` calls the builtin `name`: a parameter, a local or a global of that name
+// is the program's declaration, called indirectly
+def private calls_builtin(var c : CXCursor; name : string) : bool =>
+    string(clang_getCursorSpelling(c)) == name && clang_getCursorKind(clang_getCursorReferenced(c)) == CXCursorKind.FunctionDecl
+
 // whether a `__builtin_constant_p` call sits anywhere under cursor `c`
 def private holds_constant_p(var c : CXCursor) : bool {
     var found = false
     clang_visitChildren(c) $(var kid, _parent) {
-        found = clang_getCursorKind(kid) == CXCursorKind.CallExpr && string(clang_getCursorSpelling(kid)) == CONSTANT_P
+        found = clang_getCursorKind(kid) == CXCursorKind.CallExpr && calls_builtin(kid, CONSTANT_P)
         return found ? CXChildVisitResult.Break : CXChildVisitResult.Recurse
     }
     return found
@@ -1038,7 +1043,7 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
             walk_records(d, kid)
         } elif (kind == CXCursorKind.CallExpr) {
             register_constant_p(d, kid)
-            if (string(clang_getCursorSpelling(kid)) == CLASSIFY_TYPE) {
+            if (calls_builtin(kid, CLASSIFY_TYPE)) {
                 register_trait_value(d, kid)
             }
             walk_records(d, kid)
@@ -2415,10 +2420,10 @@ def private dump_call(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : C
         return null
     }
     let kids = js?["inner"]
-    if (callee_name((kids as _array)[0]) == CONSTANT_P) {
+    if (callee_is_builtin((kids as _array)[0], CONSTANT_P)) {
         return dump_constant_p(d, js, t, at)
     }
-    if (callee_name((kids as _array)[0]) == CLASSIFY_TYPE) {
+    if (callee_is_builtin((kids as _array)[0], CLASSIFY_TYPE)) {
         // clang classifies a `_Bool` as 4 where GCC, the suites' reference, gives 1
         let operand = nkids > 1 ? (kids as _array)[1]?["type"] : null
         let spelled = operand?["desugaredQualType"] ?? (operand?["qualType"] ?? "")
@@ -2448,6 +2453,10 @@ def private callee_name(js : JsonValue?) : string {
     }
     return kind == "DeclRefExpr" ? js?["referencedDecl"]?["name"] ?? "" : ""
 }
+
+// whether callee `js` is the builtin `name`, not a declaration of the program by that name
+def private callee_is_builtin(js : JsonValue?; name : string) : bool =>
+    callee_name(js) == name && callee_kind(js) == "FunctionDecl"
 
 // the declaration kind a callee references as `callee_name` reads it, "" for any other callee
 def private callee_kind(js : JsonValue?) : string {

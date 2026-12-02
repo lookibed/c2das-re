@@ -220,6 +220,14 @@ def test_gnu_builtins(t : T?) {
         has_text(t, text, "var private p7_folded_builtins__sized : uint8[2]\n")
         has_text(t, text, "var private p7_folded_builtins__chosen_global : int = 64\n")
     }
+    t |> run("a builtin's name the program binds, a parameter or a local, is that declaration: the call is an indirect call through it") @(t : T?) {
+        let text = same_as_native(t, "p7_shadowed_builtins", "")
+        has_text(t, text, "    return invoke(_c___builtin_constant_p, 1)\n")
+        has_text(t, text, "    return invoke(_c___builtin_classify_type, 2)\n")
+        has_text(t, text, "    return invoke(_c___builtin_constant_p, 3)\n")
+        // the builtin itself, beside them, is still clang's answer
+        has_text(t, text, "p7_shadowed_builtins__through_local(), 1)\n")
+    }
     t |> run("the checked arithmetic builtins: operands and result of any integer types, the typed spellings, an operand as the result") @(t : T?) {
         let text = same_as_native(t, "p7_overflow_builtins", "")
         has_text(t, text, "let o : int = int_of(c_mul_overflow(sc, sc, addr(r)))")

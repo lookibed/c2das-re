@@ -82,4 +82,7 @@ closed, and so do a node the pass gave no value (a trait spelled by token pastin
 `__builtin_classify_type` of a `_Bool`, which clang values 4 and GCC 1. `__builtin_choose_expr(c, a, b)` (clang's
 `ChooseExpr`) is the operand clang chose, by the value the dump gives the `ConstantExpr` over
 `c`: the node of `a` or of `b` itself, an lvalue where it is one, and neither `c` nor the other
-operand is dumped; a condition with no value fails closed.
+operand is dumped; a condition with no value fails closed. A call is `__builtin_classify_type` or
+`__builtin_constant_p` only where its callee is clang's builtin declaration: a parameter, a local
+or a global the program names alike is that declaration, called indirectly (`calls_builtin` in the
+libclang pass, `callee_is_builtin` in the dump).
