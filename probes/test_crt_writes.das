@@ -165,35 +165,64 @@ def private alias_source : string {
     }
 }
 
-// the program of the one-shot checks: per check a helper with a non-`var` pointer parameter that
-// returns the stream it opened, if any, and a function of its own holding the local, which it
-// reads right after the call and before the stream is flushed (a main of all of them is too large
-// for the JIT to forward every local's bytes, which hides the loss)
+//! The one-shot check's own controls, bound right and in `one_source` alone: `byte1` and `byte23` each
+//! change one byte that is neither byte 0 nor byte 20, so a check reading fewer than the first 24
+//! bytes reports them lost; `untouched` writes nothing and must come out not written
+let DETECTOR_CHECKS <- [
+    WriteCheck(name = "byte1", setup = "", writer = "crt::memset(reinterpret<void?>(d + 1), 88, uint64(1))"),
+    WriteCheck(name = "byte23", setup = "", writer = "crt::memset(reinterpret<void?>(d + 23), 88, uint64(1))")
+]
+
+let UNTOUCHED = WriteCheck(name = "untouched", setup = "", writer = "")
+
+// a one-shot check of `c`: a helper with a non-`var` pointer parameter that returns the stream it
+// opened, if any, and a function of its own holding the local, which it reads right after the call
+// and before the stream is flushed (a main of all of them is too large for the JIT to forward every
+// local's bytes, which hides the loss)
+def private one_shot(var w : StringBuilderWriter; c : WriteCheck) {
+    w |> write("[c_function]\ndef o_{c.name}(d : uint8?) : void? \{\n")
+    if (!empty(c.setup)) {
+        w |> write("    {c.setup}\n")
+    }
+    w |> write("    {c.writer}\n    return {c.setup |> contains("tmpfile") ? "f" : "null"}\n\}\n\n")
+    w |> write("def written_{c.name} : bool \{\n")
+    fill_local(w, c.name)
+    w |> write("    var same = true\n    unsafe \{\n        let f = o_{c.name}(addr(b_{c.name}[0]))\n")
+    w |> write("        for (i in range(24)) \{\n            same = same && b_{c.name}[i] == uint8(i < 20 ? 107 : 0)\n        \}\n")
+    w |> write("        if (f != null) \{\n            crt::fclose(f)\n        \}\n    \}\n    return !same\n\}\n\n")
+}
+
+// main's line adding `name` to the lost ones when its check saw no write
+def private lost_unless_written(var w : StringBuilderWriter; name : string) {
+    w |> write("    if (!written_{name}()) \{\n        lost += \" {name}\"\n    \}\n")
+}
+
+// the program of the one-shot checks: every check of `RWR_CHECKS` and `DETECTOR_CHECKS`, main
+// printing the lost ones, then whether `untouched` came out written
 def private one_source : string {
     return build_string() $(var w) {
         w |> write(CHECKS_HEAD)
         for (c in RWR_CHECKS) {
-            w |> write("[c_function]\ndef o_{c.name}(d : uint8?) : void? \{\n")
-            if (!empty(c.setup)) {
-                w |> write("    {c.setup}\n")
-            }
-            w |> write("    {c.writer}\n    return {c.setup |> contains("tmpfile") ? "f" : "null"}\n\}\n\n")
-            w |> write("def written_{c.name} : bool \{\n")
-            fill_local(w, c.name)
-            w |> write("    var same = true\n    unsafe \{\n        let f = o_{c.name}(addr(b_{c.name}[0]))\n")
-            w |> write("        for (i in range(24)) \{\n            same = same && b_{c.name}[i] == uint8(i < 20 ? 107 : 0)\n        \}\n")
-            w |> write("        if (f != null) \{\n            crt::fclose(f)\n        \}\n    \}\n    return !same\n\}\n\n")
+            one_shot(w, c)
         }
+        for (c in DETECTOR_CHECKS) {
+            one_shot(w, c)
+        }
+        one_shot(w, UNTOUCHED)
         // mktime rolls tm_mday 32 of January 2000 into February 1
         w |> write("[c_function]\ndef o_mktime(t : int?) \{\n    crt::mktime(reinterpret<void?>(t))\n\}\n\n")
         w |> write("def written_mktime : bool \{\n    var tm : int[16]\n    tm[3] = 32\n    tm[5] = 100\n    unsafe \{\n        o_mktime(addr(tm[0]))\n    \}\n")
         w |> write("    return tm[3] == 1 && tm[4] == 1\n\}\n\n")
         w |> write("[export]\ndef main : int \{\n    var lost = \"\"\n")
-        for (name in [for (c in RWR_CHECKS); c.name]) {
-            w |> write("    if (!written_{name}()) \{\n        lost += \" {name}\"\n    \}\n")
+        for (c in RWR_CHECKS) {
+            lost_unless_written(w, c.name)
         }
-        w |> write("    if (!written_mktime()) \{\n        lost += \" mktime\"\n    \}\n")
-        w |> write("    print(\"lost:\{empty(lost) ? \" none\" : lost\}\\n\")\n    return 0\n\}\n")
+        for (c in DETECTOR_CHECKS) {
+            lost_unless_written(w, c.name)
+        }
+        lost_unless_written(w, "mktime")
+        w |> write("    print(\"lost:\{empty(lost) ? \" none\" : lost\}\\n\")\n")
+        w |> write("    print(\"untouched: \{written_untouched()\}\\n\")\n    return 0\n\}\n")
     }
 }
 
@@ -228,6 +257,7 @@ def test_crt_writes(tt : T?) {
             var one_out : string
             t |> equal(run_tier(one, tier, path_join(work, "one_{tier}"), one_out, CONVERTED_MODULES), 0, "{tier}: {one_out}")
             t |> success(one_out |> contains("lost: none\n"), "{tier}: {one_out}")
+            t |> success(one_out |> contains("untouched: false\n"), "{tier}: {one_out}")
             var alias_out : string
             t |> equal(run_tier(alias, tier, path_join(work, "alias_{tier}"), alias_out, CONVERTED_MODULES), 0, "{tier}: {alias_out}")
             t |> success(alias_out |> contains("lost: none\n"), "{tier}: {alias_out}")

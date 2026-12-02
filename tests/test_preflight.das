@@ -17,7 +17,8 @@ def private stand_in(dir, name, body : string) {
 // the scratch suites: `slow` sleeps, prints a marker and leaves `slow_done`; `fast` records whether
 // `slow_done` was there when it ran and where its stdout goes (a pipe stays `/proc/self/fd/1`, a
 // buffered suite's log resolves to that file); `red` fails with a marker; `iso` holds two files; `per`
-// holds two files that sleep and print a marker each, and `_per_shared.das`, red were it run as a test file
+// holds two files that sleep and print a marker each, and `_per_shared.das`, red were it run as a test file;
+// `perred` holds a red file and, sorting after it, a file printing a marker; `noper` holds only a `_` file
 def private stand_ins(dir : string) {
     let done = path_join(dir, "slow_done")
     let saw = path_join(dir, "fast_saw")
@@ -30,6 +31,11 @@ def private stand_ins(dir : string) {
     stand_in(dir, "per", "    sleep(4000u)\n    print(\"PER-1-DONE\\n\")\n    t |> success(true)\n")
     fwrite(path_join(dir, "per/test_per2.das"), fread(path_join(dir, "per/test_per.das")) |> replace("test_per(", "test_per2(") |> replace("PER-1", "PER-2"))
     fwrite(path_join(dir, "per/_per_shared.das"), "options gen2\nrequire dastest/testing_boost public\n\n[test]\ndef test_shared(t : T?) \{\n    t |> failure(\"STAND-IN-SHARED: a file starting _ ran as a test file\")\n\}\n")
+    mkdir_rec(path_join(dir, "perred"))
+    fwrite(path_join(dir, "perred/test_a_red.das"), "options gen2\nrequire dastest/testing_boost public\n\n[test]\ndef test_a_red(t : T?) \{\n    t |> failure(\"PERRED-A: the red file\")\n\}\n")
+    fwrite(path_join(dir, "perred/test_b_after.das"), "options gen2\nrequire dastest/testing_boost public\n\n[test]\ndef test_b_after(t : T?) \{\n    print(\"PERRED-B-RAN\\n\")\n    t |> success(true)\n\}\n")
+    mkdir_rec(path_join(dir, "noper"))
+    fwrite(path_join(dir, "noper/_only.das"), fread(path_join(dir, "per/_per_shared.das")))
 }
 
 // the tests lane over `groups` (`;` between groups, a space between the suites of one) with `jobs`,
@@ -152,7 +158,32 @@ def test_per_file_lane(t : T?) {
             t |> equal(budgeted_lane("{per};{fast}", jobs, "{per}=7", per, out), 0, "--jobs {jobs}: {out}")
             t |> success(out |> contains("PER-1-DONE") && out |> contains("PER-2-DONE"), "--jobs {jobs}: {out}")
             t |> success(!(out |> contains("STAND-IN-SHARED")), "--jobs {jobs}: {out}")
+            // each file alone sleeps past this budget: the budget bounds every file, not only the suite
+            t |> equal(budgeted_lane("{per};{fast}", jobs, "{per}=2", per, out), 1, "--jobs {jobs}: {out}")
+            t |> success(!(out |> contains("PER-1-DONE")) && !(out |> contains("PER-2-DONE")), "--jobs {jobs}: {out}")
         }
+    }
+    t |> run("a red file reddens a per-file suite and the files after it still run, in parallel and with --jobs 1") @(t : T?) {
+        let perred = path_join(dir, "perred")
+        var out : string
+        for (jobs in ["2", "1"]) {
+            t |> equal(budgeted_lane("{perred};{fast}", jobs, "", perred, out), 1, "--jobs {jobs}: {out}")
+            t |> success(out |> contains("[FAIL] tests - a suite is red"), "--jobs {jobs}: {out}")
+            t |> success(out |> contains("PERRED-A: the red file"), "--jobs {jobs}: {out}")
+            t |> success(out |> contains("PERRED-B-RAN"), "--jobs {jobs}: {out}")
+        }
+    }
+    t |> run("a per-file suite with no test file is red, the reason printed, in parallel and with --jobs 1") @(t : T?) {
+        let noper = path_join(dir, "noper")
+        var out : string
+        for (jobs in ["2", "1"]) {
+            t |> equal(budgeted_lane("{noper};{fast}", jobs, "", noper, out), 1, "--jobs {jobs}: {out}")
+            t |> success(out |> contains("preflight: per-file suite {noper} holds no test file"), "--jobs {jobs}: {out}")
+            t |> success(out |> contains("[FAIL] tests - a suite is red"), "--jobs {jobs}: {out}")
+        }
+    }
+    t |> run("lua/tests is the default per-file suite") @(t : T?) {
+        t |> success(fread("scripts/preflight.sh") |> contains("PREFLIGHT_PER_FILE_SUITES-lua/tests}"), "the default per-file list of scripts/preflight.sh")
     }
     rmdir_rec(dir)
 }

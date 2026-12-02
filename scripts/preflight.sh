@@ -173,20 +173,24 @@ suite_timeout() {
     local e
     for e in "${suite_timeouts[@]}"; do [ "${e%%=*}" = "$1" ] && { echo "${e#*=}"; return; }; done
 }
-# the test files dastest collects under a suite: every .das outside a name starting `_`
+# the test files dastest collects under a suite: every .das outside a name starting `_`; a .das_test
+# filter is not read
 suite_test_files() { find "$1" -name '_*' -prune -o -type f -name '*.das' -print | sort; }
 # one suite's dastest run; `serial` (the --jobs 1 lane) runs an isolated suite single-threaded
 run_suite() {
-    local opts=(--failures-only) s t f rc=0
+    local opts=(--failures-only) s t f files rc=0
     if [ "${2:-}" != serial ]; then
         for s in "${isolated_suites[@]}"; do [ "$s" = "$1" ] && opts+=(--isolated-mode --isolated-mode-threads "$iso_threads"); done
     fi
     t=$(suite_timeout "$1"); [ -n "$t" ] && opts+=(--timeout "$t")
     for s in "${per_file_suites[@]}"; do
         [ "$s" = "$1" ] || continue
+        # an unlisted or empty file list is a red suite, never a green one that ran nothing
+        files=$(suite_test_files "$1") || { echo "preflight: per-file suite $1: listing its test files failed"; return 1; }
+        [ -n "$files" ] || { echo "preflight: per-file suite $1 holds no test file"; return 1; }
         while IFS= read -r f; do
             das "$DASLANG_ROOT/dastest/dastest.das" -- --test "$f" "${opts[@]}" || rc=1
-        done < <(suite_test_files "$1")
+        done <<< "$files"
         return $rc
     done
     das "$DASLANG_ROOT/dastest/dastest.das" -- --test "$1" "${opts[@]}"
