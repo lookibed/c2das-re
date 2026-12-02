@@ -129,6 +129,31 @@ def test_case_ranges(t : T?) {
 }
 
 [test]
+def test_case_labels(t : T?) {
+    // the fixture prints what its native build prints
+    let text = same_as_native(t, "p7_case_labels", "chain")
+    t |> run("a cast narrows a case label and the label is converted to the controlling type") @(t : T?) {
+        has_text(t, function_text(text, "narrow"), "        case(-1) \{\n")
+        has_text(t, function_text(text, "narrow"), "        case(254) \{\n")
+        has_text(t, function_text(text, "narrow"), "        case(0) \{\n")
+        has_text(t, function_text(text, "converted"), "        case(4294967295u) \{\n")
+        has_text(t, function_text(text, "converted"), "        case(5u) \{\n")
+    }
+    t |> run("a label clang folds past its type's range under the GNU extension is the value clang folds, `/` and `%` alike") @(t : T?) {
+        has_text(t, function_text(text, "folded"), "        case(-9223372036854775808l) \{\n")
+        has_text(t, function_text(text, "folded"), "        case(0l) \{\n")
+    }
+    t |> run("one label at one place that clang values apart, a header included twice under two macro values, is refused") @(t : T?) {
+        let dir = work_dir("case_split")
+        mkdir(dir)
+        fwrite(path_join(dir, "pick.h"), "static int NAME(int c) \{ switch (c) \{ case V: return 1; default: return 0; \} \}\n")
+        rejects(t, "case_split", "#define NAME one\n#define V 1\n#include \"pick.h\"\n#undef NAME\n#undef V\n#define NAME two\n#define V 2\n#include \"pick.h\"\nint main(void) \{ return one(1) + two(2) - 2; \}\n", "clang values apart")
+    }
+    rmdir_rec(work_root)
+    work_root = ""
+}
+
+[test]
 def test_gnu_keywords(t : T?) {
     t |> run("`__alignof__` is das's alignment where it is clang's value, else the value; `typeof` and `__extension__` leave no trace") @(t : T?) {
         let text = same_as_native(t, "p7_gnu_keywords", "")

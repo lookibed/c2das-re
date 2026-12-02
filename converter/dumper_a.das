@@ -184,6 +184,10 @@ struct Dumper {
     // clang's value of each `sizeof`-like expression it folds, by its key (`register_trait_value`),
     // `TRAIT_SPLIT` where two at one key differ: GNU `__alignof` reads it
     trait_by_loc : table<string; int64>
+    // clang's value of each case label's ends by the label's key (`register_case_values`), and
+    // the keys clang values apart (one header's label included twice)
+    case_by_loc : table<string; tuple<lo : int64; hi : int64>>
+    case_splits : table<string>
     // the text of each file that spells a `__builtin_types_compatible_p`, "" for any other file
     // (`spells_types_compatible`)
     trait_texts : table<string; string>
@@ -853,6 +857,48 @@ def private register_trait_value(var d : Dumper; var c : CXCursor) {
     clang_EvalResult_dispose(res)
 }
 
+// clang's value of an expression cursor `c` into `v`, where its evaluator folds an integer
+def private evaluated_int(var c : CXCursor; var v : int64&) : bool {
+    var res = clang_Cursor_Evaluate(c)
+    if (res == null) {
+        return false
+    }
+    let folded = clang_EvalResult_getKind(res) == CXEvalResultKind.Int
+    if (folded) {
+        v = clang_EvalResult_getAsLongLong(res)
+    }
+    clang_EvalResult_dispose(res)
+    return folded
+}
+
+// clang's value of each end of case label `c`, when it is one (a GNU range's children are its two ends and its
+// statement, a plain label's its value and its statement), registered only where clang folds
+// every end: the dump's JSON writes no value for a label, and clang's value is the one its
+// cast narrows and a GNU-folded overflow wraps
+def private register_case_values(var d : Dumper; var c : CXCursor; kind : CXCursorKind) {
+    if (kind != CXCursorKind.CaseStmt) {
+        return
+    }
+    var kids : array<CXCursor>
+    clang_visitChildren(c) $(var kid, _parent) {
+        kids |> push(kid)
+        return CXChildVisitResult.Continue
+    }
+    var lo, hi : int64
+    if (length(kids) < 2 || !evaluated_int(kids[0], lo) || (length(kids) == 3 && !evaluated_int(kids[1], hi))) {
+        return
+    }
+    if (length(kids) == 2) {
+        hi = lo
+    }
+    let key = extent_key(d, c)
+    let earlier = d.case_by_loc?[key] ?? (lo = lo, hi = hi)
+    if (earlier.lo != lo || earlier.hi != hi) {
+        d.case_splits |> insert(key)
+    }
+    d.case_by_loc[key] = (lo = lo, hi = hi)
+}
+
 // the builtins whose value is clang's fold of the node (`register_trait_value`): a call of the
 // first, and the type trait the second spells, which libclang shows as an unexposed expression
 let CLASSIFY_TYPE = "__builtin_classify_type"
@@ -967,6 +1013,7 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
             d.unit_names |> insert(string(clang_getCursorSpelling(kid)))
         }
         register_typeof_site(d, kid, kind)
+        register_case_values(d, kid, kind)
         if ((kind == CXCursorKind.StructDecl || kind == CXCursorKind.UnionDecl) && clang_isCursorDefinition(kid) != 0u) {
             register_record(d, kid)
         } elif (kind == CXCursorKind.EnumDecl && clang_isCursorDefinition(kid) != 0u) {
@@ -3798,86 +3845,6 @@ def private has_child_kind(js : JsonValue?; kind : string) : bool {
     return false
 }
 
-// a decimal integer as clang's JSON spells one, optionally negative
-def private parse_int64(text : string) : int64 {
-    var v = 0l
-    var negative = false
-    for (ch in text) {
-        if (ch == '-') {
-            negative = true
-        } elif (is_number(ch)) {
-            v = v * 10l + int64(ch - '0')
-        }
-    }
-    return negative ? -v : v
-}
-
-let FOLD_BINARY <- {"+" => 0, "-" => 1, "*" => 2, "/" => 3, "%" => 4, "<<" => 5, ">>" => 6, "&" => 7, "|" => 8, "^" => 9}
-
-// the value of a constant expression as the dump spells it, folded here since clang's JSON
-// writes a `ConstantExpr` without its value: the literals, the arithmetic and bitwise
-// operators, parentheses, casts and enumerators; false with `error` set for anything else
-def private fold_constant(var d : Dumper; js : JsonValue?; var v : int64&) : bool {
-    let at = loc_of(d, js)
-    let kind = node_kind(js)
-    if (kind == "IntegerLiteral") {
-        v = parse_int64(js?["value"] ?? "0")
-        return true
-    }
-    if (kind == "CharacterLiteral") {
-        v = js?["value"] ?? 0l
-        return true
-    }
-    if (kind == "ConstantExpr" || kind == "ParenExpr" || kind == "ImplicitCastExpr" || kind == "CStyleCastExpr") {
-        return child_count(js) > 0 && fold_constant(d, (js?["inner"] as _array)[0], v)
-    }
-    if (kind == "DeclRefExpr" && (js?["referencedDecl"]?["kind"] ?? "") == "EnumConstantDecl") {
-        var ref = dump_expr(d, js)
-        if (ref == null) {
-            return false
-        }
-        for (it in d.tu.types[ref.enum_t].items) {
-            if (it.name == ref.item) {
-                v = it.v
-            }
-        }
-        delete_expr(ref)
-        return true
-    }
-    if (kind == "UnaryOperator" && child_count(js) > 0) {
-        return fold_unary(d, js, v)
-    }
-    if (kind == "BinaryOperator" && child_count(js) == 2) {
-        return fold_binary(d, js, at, v)
-    }
-    fail(d, "a case value spelled by `{kind}` is not folded", at)
-    return false
-}
-
-def private fold_unary(var d : Dumper; js : JsonValue?; var v : int64&) : bool {
-    var a = 0l
-    if (!fold_constant(d, (js?["inner"] as _array)[0], a)) {
-        return false
-    }
-    let opcode = js?["opcode"] ?? ""
-    v = opcode == "-" ? -a : opcode == "~" ? ~a : opcode == "!" ? (a == 0l ? 1l : 0l) : a
-    return opcode == "-" || opcode == "~" || opcode == "!" || opcode == "+"
-}
-
-def private fold_binary(var d : Dumper; js : JsonValue?; at : CirLoc; var v : int64&) : bool {
-    var a, b : int64
-    if (!fold_constant(d, (js?["inner"] as _array)[0], a) || !fold_constant(d, (js?["inner"] as _array)[1], b)) {
-        return false
-    }
-    let op = FOLD_BINARY?[js?["opcode"] ?? ""] ?? -1
-    if (op < 0 || ((op == 3 || op == 4) && b == 0l)) {
-        fail(d, "a case value with `{js?["opcode"] ?? ""}` is not folded", at)
-        return false
-    }
-    v = op == 0 ? a + b : op == 1 ? a - b : op == 2 ? a * b : op == 3 ? a / b : op == 4 ? a % b : op == 5 ? a << b : op == 6 ? a >> b : op == 7 ? (a & b) : op == 8 ? (a | b) : (a ^ b)
-    return true
-}
-
 let MARKER_KINDS <- {"CaseStmt", "DefaultStmt", "LabelStmt"}
 
 // `case v:`, `default:` and `name:` are markers in the statement list, each followed by the
@@ -3912,23 +3879,25 @@ def private dump_case(var d : Dumper; js : JsonValue?; var into : array<CirStmt?
     } elif (kind == "CaseStmt") {
         // a GNU range's children are its two ends, then the statement
         let is_range = js?["isGNURange"] ?? false
-        var v = 0l
-        var hi = 0l
-        if (nkids < 1 || !fold_constant(d, (kids as _array)[0], v) || (is_range && (nkids < 3 || !fold_constant(d, (kids as _array)[1], hi)))) {
+        let key = begin_key(d, js)
+        if (nkids < 2 || (is_range && nkids < 3) || !key_exists(d.case_by_loc, key)) {
+            fail(d, "a case label libclang gives no value of is not lowered", at)
             return false
         }
-        var empty_range = false
-        if (is_range) {
-            // clang converts both ends to the controlling type, which is each end's own type here
-            let cond_t = node_type(d, (kids as _array)[0], at)
-            if (cond_t < 0) {
-                return false
-            }
-            v = held_in(d.tu.types[cond_t], v)
-            hi = held_in(d.tu.types[cond_t], hi)
-            let unsigned64 = d.tu.types[cond_t].k == "int" && !d.tu.types[cond_t].is_signed && d.tu.types[cond_t].w >= 64
-            empty_range = unsigned64 ? uint64(v) > uint64(hi) : v > hi
+        if (key_exists(d.case_splits, key)) {
+            fail(d, "a case label at one place that clang values apart (a header included twice) is not lowered", at)
+            return false
         }
+        // clang converts each end to the controlling type, which is the first end's own type here
+        let cond_t = node_type(d, (kids as _array)[0], at)
+        if (cond_t < 0) {
+            return false
+        }
+        let ends = d.case_by_loc?[key] ?? (lo = 0l, hi = 0l)
+        let v = held_in(d.tu.types[cond_t], ends.lo)
+        let hi = is_range ? held_in(d.tu.types[cond_t], ends.hi) : 0l
+        let unsigned64 = d.tu.types[cond_t].k == "int" && !d.tu.types[cond_t].is_signed && d.tu.types[cond_t].w >= 64
+        let empty_range = is_range && (unsigned64 ? uint64(v) > uint64(hi) : v > hi)
         // an empty range labels nothing: its statement stays, reached by falling into it
         if (!empty_range) {
             let is_char = is_char_literal((kids as _array)[0]) && (!is_range || is_char_literal((kids as _array)[1]))

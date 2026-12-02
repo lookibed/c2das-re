@@ -191,9 +191,11 @@ spelling offset, so `#define BOTH (A + B)` keys `A` and `B` apart. A `SwitchStmt
 condition and body; clang nests each case's statement under its `CaseStmt`, and shared labels one
 under the other, which the dumper flattens into `case` and `default` marker statements followed
 by the statement, wherever in the body they sit (Duff's device keeps its nesting). A case value
-is folded here, since the JSON writes a `ConstantExpr` without its value: literals, characters,
-the arithmetic and bitwise operators, parentheses, casts and enumerators; a GNU case range (`case
-1 ... 3`) is a `case` with `hi`, both ends as the controlling type holds them; an empty one (`lo` above `hi` there) is no marker, its statement stays. A function's labels are read before its body (a `GotoStmt` names its
+is clang's, since the JSON writes a `ConstantExpr` without its value: the libclang pass keeps
+`clang_Cursor_Evaluate`'s value of each end by the label's key, so a cast narrows it and a label
+clang folds past its type's range under the GNU extension is the value clang folds, and a label
+one place spells that clang values apart (a header included twice) is refused; a GNU case range (`case
+1 ... 3`) is a `case` with `hi`, and every value is as the controlling type holds it; an empty one (`lo` above `hi` there) is no marker, its statement stays. A function's labels are read before its body (a `GotoStmt` names its
 label by declaration id, and the label may follow the goto): a `LabelStmt` is a `label` marker
 followed by its statement, flattened like a case, a `GotoStmt` is a `goto` naming the label, and
 an `IndirectGotoStmt` (a computed goto through a label address) is outside the dialect.
