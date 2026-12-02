@@ -44,6 +44,7 @@ enum PpTok {
     COLONCOLON = 286
     UCN_IDENTIFIER = 287    //!< the scanner's kind of an identifier spelled with a UCN; `pp_next` hands it out as IDENTIFIER, interned by its name
     BAD_UCN = 288           //!< the scanner's kind of a UCN clang refuses (`UcnFault`); `pp_next` hands it out as OTHER, with clang's error
+    BAD_RAW_STRING = 289    //!< the scanner's kind of a raw string clang refuses; `pp_next` hands it out as OTHER, with clang's error
     EXCLAIM = 33
     HASH = 35
     PERCENT = 37
@@ -536,16 +537,24 @@ def private skip_comment(var lx : FlexLexer) {
 //! a raw string delimiter's character: a printable ASCII byte but a blank, `(`, `)` and `\\`
 def private is_raw_delimiter_byte(b : int) : bool => b > ' ' && b < 127 && b != '(' && b != ')' && b != '\\'
 
-//! the `R"` rule: the token run on to the end of its raw string - STRING_LITERAL past its `)delim"`,
-//! OTHER past the next `"` when the delimiter is malformed or to the file's end when nothing closes it
-[arch(at="ARCHITECTURE.md#pp-tokens")]
-def private raw_string(var lx : FlexLexer) : int {
-    let open = lx.pos
+//! the end of the raw string delimiter opening at `open`: the first byte no delimiter takes, or the
+//! 17th
+def private raw_delimiter_end(lx : FlexLexer; open : int) : int {
     var paren = open
     while (paren < lx.len && paren - open < 16 && is_raw_delimiter_byte(int(unsafe(lx.data[paren])))) {
         paren++
     }
-    var kind = int(PpTok.OTHER)
+    return paren
+}
+
+//! the `R"` rule: the token run on to the end of its raw string - STRING_LITERAL past its `)delim"`,
+//! BAD_RAW_STRING past the next `"` when the delimiter is malformed or to the file's end when nothing
+//! closes it
+[arch(at="ARCHITECTURE.md#pp-tokens")]
+def private raw_string(var lx : FlexLexer) : int {
+    let open = lx.pos
+    let paren = raw_delimiter_end(lx, open)
+    var kind = int(PpTok.BAD_RAW_STRING)
     var stop = lx.len
     if (paren < lx.len && unsafe(lx.data[paren]) == '('u8) {
         let delim = paren - open
@@ -755,6 +764,43 @@ def private diagnose_ucn(var lx : PpLexer; u : Ucn) {
     lx.diags[length(lx.diags) - 1].when_skipped = fault != UcnFault.overflow
 }
 
+// a delimiter byte as clang's diagnostic prints it: a printable ASCII byte and a horizontal blank as
+// itself, another ASCII byte as its code point, a byte past ASCII in hex
+def private raw_delimiter_char(b : int) : string {
+    return "<{fmt(":02X", b)}>" if (b >= 0x80)
+    return to_char(b) if ((b >= ' ' && b < 0x7F) || b == '\t' || b == '\v' || b == '\f')
+    return "<U+{fmt(":04X", b)}>"
+}
+
+//! clang's error at the BAD_RAW_STRING token `t` just read, on a directive's line too: at the byte
+//! ending a malformed delimiter, or at the token when no `)delim"` closes it
+[arch(at="ARCHITECTURE.md#pp-tokens")]
+def private diagnose_raw_string(var lx : PpLexer; t : FlexToken) {
+    var open = t.start
+    while (unsafe(lx.flex.data[open]) != '"'u8) {
+        open++
+    }
+    open++
+    let stop = raw_delimiter_end(lx.flex, open)
+    let b = int(unsafe(lx.flex.data[stop]))
+    if (b == '(') {
+        diagnose(lx, "raw string missing terminating delimiter ){slice(lx.flex.bytes, open, stop)}\"")
+    } else {
+        let what = (stop - open == 16 ? "raw string delimiter longer than 16 characters"
+                    : b == '\n' ? "invalid newline character in raw string delimiter"
+                    : "invalid character '{raw_delimiter_char(b)}' in raw string delimiter")
+        let token_place = lx.tok
+        var at = t
+        at.start = stop
+        at.len = 0
+        at.col = t.col + stop - t.start
+        place(lx, at)
+        diagnose(lx, "{what}; use PREFIX( )PREFIX to delimit raw string")
+        lx.tok = token_place
+    }
+    lx.diags[length(lx.diags) - 1].on_lines = true
+}
+
 // whether the `len` bytes at `p` hold a named UCN, `\N{`
 def private has_named_ucn(p : uint8 const?; len : int) : bool {
     for (i in range(len - 2)) {
@@ -790,6 +836,9 @@ def pp_next(var lx : PpLexer) : bool {
     if (t.kind == int(PpTok.INVALID_BYTE)) {
         lx.tok.kind = int(PpTok.OTHER)
         diagnose(lx, "invalid UTF-8: byte {int(lx.flex.bytes[t.start])}")
+    } elif (t.kind == int(PpTok.BAD_RAW_STRING)) {
+        lx.tok.kind = int(PpTok.OTHER)
+        diagnose_raw_string(lx, t)
     } elif (t.kind == int(PpTok.BAD_UCN)) {
         lx.tok.kind = int(PpTok.OTHER)
         diagnose_ucn(lx, read_ucn(unsafe(lx.flex.data + t.start), 0, t.len))

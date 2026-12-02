@@ -955,6 +955,14 @@ def test_refused_ucn_marks(t : T?) {
                                  "5:11 invalid UTF-8: byte 255 directive | 6:9 invalid universal character"))
 }
 
+[test(description = "a raw string clang refuses is its error on a directive's line too, and none in a skipped group, as clang lexes a skipped group raw (clang 22 -E: one error, 1:16)")]
+def test_refused_raw_string_marks(t : T?) {
+    var pp <- started([("main.c", "#define F R\"q\";\n#if 0\ne = R\"a\";\n#endif\nF\n")])
+    t |> equal(stream(pp), "F")
+    t |> equal(lexer_marks(pp), ("1:16 invalid newline character in raw string delimiter; use PREFIX( )PREFIX to delimit raw string | " +
+                                 "3:10 invalid newline character in raw string delimiter; use PREFIX( )PREFIX to delimit raw string skipped"))
+}
+
 [test(description = "an #elif or #else line ending an active group is read as that group's, as clang reads it: a poisoned name on it is an error and its bad byte is not skipped; the line of one ending a skipped group or met in one stays quiet")]
 def test_elif_else_after_active_group_read_active(t : T?) {
     var pp <- started([("main.c", ("#pragma GCC poison zap\n#if 1\n#elif zap \xff\n#endif\n#if 1\n#else zap \xff\n#endif\n#if 0\n#elif 1\n#else zap\n#endif\n" +

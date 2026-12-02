@@ -176,6 +176,23 @@ def test_ucn_names(t : T?) {
     t |> equal(lexed("a\\u\{e9\}b \\u\{ \\u00e9\\u\{4e00\} \"\\u00e9\""), "I:a\\u\{e9\}b O:\\ I:u P:\{ I:\\u00e9\\u\{4e00\} S:\"\\u00e9\"")
 }
 
+[test(description = "a raw string clang refuses is its error: a delimiter a newline, the file's end or a character no delimiter takes ends, or one past 16 characters, at that character; a raw string no `)delim\"` closes, at its start (clang 22 -dump-tokens: unknown, with each error)")]
+def test_raw_string_errors(t : T?) {
+    let use = " in raw string delimiter; use PREFIX( )PREFIX to delimit raw string"
+    t |> equal(lexed_with_diags(("a = R\"a\";\nb = R\"a b(x)a b\";\nc = R\"aaaaaaaaaaaaaaaaa(x)aaaaaaaaaaaaaaaaa\";\nd = u8R\"a\\(x)a\\\";\n" +
+                                 "e = LR\"\tq(x)\tq\";\nf = R\"\x7f(x)\x7f\" uR\"\xc3\xa9(x)\xc3\xa9\" UR\"\x01(x)\x01\";\n" +
+                                 "g = R\"0123456789abcdef(x)0123456789abcdef\" R\"@$`(x)@$`\";\nh = R\"q(x)q\n")),
+               ("I:a P:= O:R\"a\" P:; I:b P:= O:R\"a b(x)a b\" P:; I:c P:= O:R\"aaaaaaaaaaaaaaaaa(x)aaaaaaaaaaaaaaaaa\" P:; " +
+                "I:d P:= O:u8R\"a\\(x)a\\\" P:; I:e P:= O:LR\"\tq(x)\tq\" P:; " +
+                "I:f P:= O:R\"\x7f(x)\x7f\" O:uR\"\xc3\xa9(x)\xc3\xa9\" O:UR\"\x01(x)\x01\" P:; " +
+                "I:g P:= S:R\"0123456789abcdef(x)0123456789abcdef\" S:R\"@$`(x)@$`\" P:; I:h P:= O:R\"q(x)q\n " +
+                "| 1:10 invalid newline character{use} | 2:8 invalid character ' '{use} | 3:23 raw string delimiter longer than 16 characters; use PREFIX( )PREFIX to delimit raw string " +
+                "| 4:10 invalid character '\\'{use} | 5:8 invalid character '\t'{use} | 6:7 invalid character '<U+007F>'{use} " +
+                "| 6:17 invalid character '<C3>'{use} | 6:29 invalid character '<U+0001>'{use} | 8:5 raw string missing terminating delimiter )q\""))
+    t |> equal(lexed_with_diags("i = R\"abc"), "I:i P:= O:R\"abc | 1:10 invalid character '<U+0000>'{use}")
+    t |> equal(lexed_with_diags("x\\\ny R\"a b\";\n"), "I:xy O:R\"a b\" P:; | 2:6 invalid character ' '{use}")
+}
+
 [test(description = "a raw UTF-8 character past an identifier's first one continues it unless it is Unicode whitespace, whether Annex D admits it or not, as clang's lexer carries on for recovery: a\u00abb, a\u2030b, a C1 control, a private-use character, U+FFFE and U+10FFFF are each one name; U+00A0, U+0085, U+2028 and U+3000 end it (clang 22 -E)")]
 def test_raw_utf8_name_continuation(t : T?) {
     t |> equal(names("a\u00abb a\u2030b a\u0080b a\u009fb a\ue000b a\ufffeb a\U0010FFFFb a\ud7ffb"),
