@@ -247,8 +247,29 @@ def test_line(t : T?) {
     t |> equal(join(placed, " "), "a:main.c:1/1 b:main.c:100/3 c:main.c:102/5 d:other.c:7/7 e:marked.c:40/9 h:h.h:1/1 f:marked.c:42/11")
     var bad <- started([("main.c", "#line 0x10\n#line 4294967296\n#line 5 L\"w\"\n#line\n#line 9 \"n\" z\n#line N\n# 4294967296 \"m\"\ny\n")])
     t |> equal(stream(bad), "y")
-    t |> equal(diagnostics(bad), "E 1:7 #line directive requires a simple digit sequence | E 2:7 #line directive requires a positive integer argument | E 3:9 invalid filename for #line directive | E 4:2 #line directive requires a positive integer argument | W 5:13 extra tokens at end of #line directive | E 6:7 #line directive requires a positive integer argument | E 7:3 line marker directive requires a positive integer argument")
+    t |> equal(diagnostics(bad), "E 1:8 #line directive requires a simple digit sequence | E 2:7 #line directive requires a positive integer argument | E 3:9 invalid filename for #line directive | E 4:2 #line directive requires a positive integer argument | W 5:13 extra tokens at end of #line directive | E 6:7 #line directive requires a positive integer argument | E 7:3 line marker directive requires a positive integer argument")
     t |> equal(pp.diags |> length, 0)
+}
+
+[test(description = "a #line number is read as clang 22 reads it, C99 6.10.4p3 leaving one past 2147483647 undefined: decimal digits into clang's 32-bit unsigned line, which wraps, an error only where a digit makes the value smaller - 5000000000 and 9999999999 read 705032704 and 1410065407, while 4294967296, 4294967300, 42949672950, 2^64 and 30 digits are errors; a leading 0 warns that the number is decimal; a byte that is no digit is the error at that byte; a line marker the same, in its own words")]
+def test_line_number_as_clang_reads_it(t : T?) {
+    var pp <- started([("main.c", ("#line 5000000000\na\n#line 9999999999\nb\n#line 0\nc\n#line 010\nd\n#line 000005000000000\ne\n" +
+                                   "# 5000000000 \"m.c\"\nf\n# 010 \"m.c\"\ng\n"))])
+    var placed : array<string>
+    while (pp_next_token(pp)) {
+        placed |> push("{pp_token_spelling(pp)}:{pp.names[pp.tok.pname]}:{int64(pp.tok.pline)}")
+    }
+    t |> equal(join(placed, " "), "a:main.c:705032704 b:main.c:1410065407 c:main.c:0 d:main.c:10 e:main.c:705032704 f:m.c:705032704 g:m.c:10")
+    t |> equal(diagnostics(pp), ("W 7:7 #line directive interprets number as decimal, not octal | W 9:7 #line directive interprets number as decimal, not octal | " +
+                                 "W 13:3 GNU line marker directive interprets number as decimal, not octal"))
+    var bad <- started([("main.c", ("#line 4294967296\n#line 4294967300\n#line 42949672950\n#line 18446744073709551616\n#line 123456789012345678901234567890\n" +
+                                    "#line 1u\n#line 12abc\n#line 1.5\n# 4294967296 \"m\"\n# 1u \"m\"\ny\n"))])
+    t |> equal(stream(bad), "y")
+    let positive = "#line directive requires a positive integer argument"
+    t |> equal(diagnostics(bad), ("E 1:7 {positive} | E 2:7 {positive} | E 3:7 {positive} | E 4:7 {positive} | E 5:7 {positive} | " +
+                                  "E 6:8 #line directive requires a simple digit sequence | E 7:9 #line directive requires a simple digit sequence | " +
+                                  "E 8:8 #line directive requires a simple digit sequence | E 9:3 line marker directive requires a positive integer argument | " +
+                                  "E 10:4 GNU line marker directive requires a simple digit sequence"))
 }
 
 [test(description = "#line takes any number up to 4294967295, clang's unsigned line, and the presumed line wraps past it as clang's does")]
@@ -842,7 +863,7 @@ def test_preprocessed_stream(t : T?) {
 def test_clang_directive_messages(t : T?) {
     var line <- started([("main.c", "#line \"x\"\n#line 0x10\n")])
     stream(line)
-    t |> equal(diagnostics(line), "E 1:7 #line directive requires a positive integer argument | E 2:7 #line directive requires a simple digit sequence")
+    t |> equal(diagnostics(line), "E 1:7 #line directive requires a positive integer argument | E 2:8 #line directive requires a simple digit sequence")
     var va_opt <- started([("main.c", "#define F(x) #__VA_OPT__(x) __VA_OPT__(y)\n#define G(...) __VA_OPT__(x)\n")])
     stream(va_opt)
     t |> equal(diagnostics(va_opt), "W 1:15 __VA_OPT__ can only appear in the expansion of a variadic macro")

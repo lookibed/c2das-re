@@ -1627,17 +1627,36 @@ def private include_expanded(var pp : Preprocessor; at : PpToken; d : PpDirectiv
 
 // #line
 
-//! the digits `text[at .. at+len)` of a `#line` number as a value, read in place: -1 when they are no
-//! simple digit sequence, -2 when the value is past 4294967295, clang's unsigned line
+//! the digits `text[at .. at+len)` of a `#line` number as a value, read in place as clang reads it:
+//! decimal into its 32-bit unsigned line, which wraps; -1 when they are no simple digit sequence, -2
+//! when a digit makes the value smaller, clang's overflow test
+[arch(at="ARCHITECTURE_PP.md#pp-line")]
 def private line_number(text : array<uint8>; at, len : int) : int64 {
-    var value = 0l
+    var value = 0u
     for (i in range(at, at + len)) {
         let c = int(text[i])
         return -1l if (!is_number(c))
-        value = value * 10l + int64(c - '0')
-        return -2l if (value > 4294967295l)
+        let next = value * 10u + uint(c - '0')
+        return -2l if (next < value)
+        value = next
     }
-    return len == 0 ? -1l : value
+    return len == 0 ? -1l : int64(value)
+}
+
+// the offset in `text[at .. at+len)` of its first byte that is no digit, where clang places a
+// `#line` number's "simple digit sequence" error
+def private first_non_digit(text : array<uint8>; at, len : int) : int {
+    for (i in range(len)) {
+        return i if (!is_number(int(text[at + i])))
+    }
+    return 0
+}
+
+// clang's warning for the `#line` or line marker (`marker`) number `text[at]...` read as `number`:
+// one a 0 starts reads as decimal, which clang says; "" for none
+def private line_number_warning(marker : bool; text : array<uint8>; at : int; number : int64) : string {
+    return "" if (number <= 0l || text[at] != '0'u8)
+    return "{marker ? "GNU line marker" : "#line"} directive interprets number as decimal, not octal"
 }
 
 //! the number the lexer's current token spells, as `line_number` reads it
@@ -1646,11 +1665,14 @@ def private current_number(pp : Preprocessor) : int64 => line_number(pp.lx.flex.
 //! the number a held token of `pp.line` spells, as `line_number` reads it
 def private held_number(pp : Preprocessor; i : int) : int64 => line_number(pp.line_text, pp.line[i].at, pp.line[i].len)
 
-//! clang's error for a `#line` number of token kind `kind` that `line_number` read as `number`: no
-//! number at all or one past 4294967295 asks for a positive integer, any other a simple digit sequence
-def private line_number_error(what : string; kind : int; number : int64) : string {
-    return (kind != int(PpTok.PP_NUMBER) || number == -2l ? "{what} directive requires a positive integer argument"
-                                                         : "{what} directive requires a simple digit sequence")
+//! clang's error for a `#line` or line marker (`marker`) number of token kind `kind` that
+//! `line_number` read as `number`: no number at all or one a digit made smaller asks for a positive
+//! integer, any other a simple digit sequence
+def private line_number_error(marker : bool; kind : int; number : int64) : string {
+    if (kind != int(PpTok.PP_NUMBER) || number == -2l) {
+        return "{marker ? "line marker" : "#line"} directive requires a positive integer argument"
+    }
+    return "{marker ? "GNU line marker" : "#line"} directive requires a simple digit sequence"
 }
 
 // the value of the hex digit `c`, -1 for none
@@ -1721,17 +1743,28 @@ def private do_line(var pp : Preprocessor; at : PpToken; marker : bool) {
         pp.unexpanded |> push(pp.emitted)
     }
     if (pp.lx.tok.kind == int(PpTok.IDENTIFIER) && pp.expansion != null) {
+        let named = pp.lx.tok
         read_line(pp, true)
         pp.expansion->expand_line(pp, false)
-        line_expanded(pp, at)
+        line_expanded(pp, at, named)
         return
     }
     let number = current_number(pp)
+    let ft & = unsafe(pp.lx.flex.tok)
     if (pp.lx.tok.kind != int(PpTok.PP_NUMBER) || number < 0l) {
-        diagnose(pp, PpSeverity.error, line_number_error(what, pp.lx.tok.kind, number))
+        diagnose(pp, PpSeverity.error, line_number_error(marker, pp.lx.tok.kind, number))
+        if (number == -1l && pp.lx.tok.kind == int(PpTok.PP_NUMBER)) {
+            let shift = first_non_digit(pp.lx.flex.bytes, ft.start, ft.len)
+            pp.diags[length(pp.diags) - 1].offset += shift
+            pp.diags[length(pp.diags) - 1].col += shift
+        }
         pp.diags[length(pp.diags) - 1].undecided ||= by_macro
         skip_rest(pp)
         return
+    }
+    let warning = line_number_warning(marker, pp.lx.flex.bytes, ft.start, number)
+    if (!empty(warning)) {
+        diagnose(pp, PpSeverity.warning, warning)
     }
     var name = -1
     if (next_on_line(pp)) {
@@ -1790,14 +1823,26 @@ def private line_applied(var pp : Preprocessor; number : int64; name : int) {
     }
 }
 
-//! `#line` of the macro-expanded tokens in `pp.line`: a number, then a file name or nothing
+//! `#line` of the macro-expanded tokens in `pp.line`, the first of the line the macro name `named`:
+//! a number, then a file name or nothing; the number's diagnostics at `named`, as clang places them,
+//! or just past the line's last token when nothing is left
 [arch(at="ARCHITECTURE_PP.md#pp-line")]
-def private line_expanded(var pp : Preprocessor; at : PpToken) {
+def private line_expanded(var pp : Preprocessor; at, named : PpToken) {
     let n = length(pp.line)
     let number = n >= 1 ? held_number(pp, 0) : -1l
     if (n == 0 || pp.line[0].kind != int(PpTok.PP_NUMBER) || number < 0l) {
-        diagnose_at(pp, PpSeverity.error, at, line_number_error("#line", n == 0 ? int(PpTok.EOF) : pp.line[0].kind, number))
+        var place = named
+        if (n == 0) {
+            place = pp.last_tok
+            place.offset += place.len
+            place.col += place.len
+        }
+        diagnose_at(pp, PpSeverity.error, place, line_number_error(false, n == 0 ? int(PpTok.EOF) : pp.line[0].kind, number))
         return
+    }
+    let warning = line_number_warning(false, pp.line_text, pp.line[0].at, number)
+    if (!empty(warning)) {
+        diagnose_at(pp, PpSeverity.warning, named, warning)
     }
     var name = -1
     if (n >= 2) {

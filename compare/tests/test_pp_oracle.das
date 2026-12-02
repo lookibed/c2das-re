@@ -1324,7 +1324,7 @@ def test_gcc_answer(t : T?) {
     t |> success(refused_alike(stop))
     let both = gcc_answer(stop, work)
     t |> success(!both.disagrees && both.error == "gcc -E refuses the unit too", both.error)
-    let elsewhere <- compare_unit_pp2(unit_file("pp6_elsewhere.c", "#line 5000000000\n#define F(...) __VA_OPT__ x\nint y = F(1);\n"), work, flags,
+    let elsewhere <- compare_unit_pp2(unit_file("pp6_elsewhere.c", "int caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} = 1;\n#define F(...) __VA_OPT__ x\nint y = F(1);\n"), work, flags,
                                       setup.entries, setup.search, 5, true)
     t |> success(elsewhere.clang_refused && !empty(elsewhere.errors), "{elsewhere.error} {elsewhere.errors}")
     t |> success(!refused_alike(elsewhere), "{elsewhere.clang_error_at} {elsewhere.pp_error_at}")
@@ -1409,7 +1409,7 @@ def test_run_pp6_command_line(t : T?) {
     t |> equal(refused_rc, 0, out)
     t |> success(find(out, "pp6_cli_stop.c: refused by both: clang refuses at pp6_cli_stop.c:2, pp at pp6_cli_stop.c:2: 2:2 ") >= 0, out)
     let elsewhere = path_join(test_temp_dir(), "pp6_elsewhere.txt")
-    fwrite(elsewhere, "{unit_file("pp6_cli_line.c", "#line 5000000000\n#define F(...) __VA_OPT__ x\nint y = F(1);\n")}\n")
+    fwrite(elsewhere, "{unit_file("pp6_cli_line.c", "int caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} = 1;\n#define F(...) __VA_OPT__ x\nint y = F(1);\n")}\n")
     var other_line := argv
     other_line |> push_from(["--list", elsewhere])
     let other_rc = run_and_capture(other_line, out, 600.0)
@@ -1494,15 +1494,15 @@ def test_pp6_print_corpora_cli(t : T?) {
 
 [test(description = "a unit a known-differences line names passes as known in a corpus list and differs as a unit of a strict corpus: the list never excuses a suite or project unit", timeout = 1200)]
 def test_pp6_known_difference_not_in_strict(t : T?) {
-    let unit = file_at("pp6_known/gcc.dg/cpp/line9.c", "\n\n\n\n#line 5000000000\n")
+    let unit = file_at("pp6_known/gcc.dg/cpp/ucnid-7-utf8.c", "{repeat("\n", 17)}#define a b(\n#define b(x) q\n\nint a\xcf);\n")
     let list = file_at("pp6_known/list.txt", "{unit}\n")
     var out : string
     let rc4 = run_pp6_cli(["--list", list], array<string>(), out)
     t |> equal(rc4, 0, out)
-    t |> success(find(out, "line9.c: differs (known): ") >= 0, out)
+    t |> success(find(out, "ucnid-7-utf8.c: differs (known): ") >= 0, out)
     let rc5 = run_pp6_cli([unit], array<string>(), out)
     t |> equal(rc5, 1, out)
-    t |> success(find(out, "line9.c: differs\n") >= 0 && find(out, "1 differ,") >= 0, out)
+    t |> success(find(out, "ucnid-7-utf8.c: differs\n") >= 0 && find(out, "1 differ,") >= 0, out)
 }
 
 [test(description = "a unit clang refuses in a strict corpus is a reference failure, unlisted here, and fails the run, though the preprocessor refuses it at the same line", timeout = 1200)]

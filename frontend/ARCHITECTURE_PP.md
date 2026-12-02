@@ -114,16 +114,14 @@ whose number is a name is expanded the same way; with no expansion set the name 
 
 Before a found file is opened, two checks skip it with no read: it said `#pragma once` and was
 entered before, or its include guard (section 9) is a defined macro. Each `#include` of an active
-group is a `PpInclusion` in `pp.inclusions`, with the file and the reason it was skipped, if it
-was.
+group is a `PpInclusion` in `pp.inclusions`, with the file and the reason it was skipped, if it was.
 
-Opening a file suspends the current one: its lexer, with the token it stopped on, and its state
-(the file id, the `#line` offset and name, the conditional depth it started at, its guard
-progress) move into a `PpFrame` on `pp.frames`, and the one lexer opens the new file. The
-interner moves back into the lexer at once, so a name has one symbol across every file; before a
-file's bytes are freed at its end, the interner detaches from them. Nesting is clang's limit: the
-main file and 199 included files open at once (`PP_MAX_INCLUDE_DEPTH`); the include past it is an
-error and skipped.
+Opening a file suspends the current one: its lexer, with the token it stopped on, and its state (the
+file id, the `#line` offset and name, the conditional depth it started at, its guard progress) move
+into a `PpFrame` on `pp.frames`, and the one lexer opens the new file. The interner moves back into
+the lexer at once, so a name has one symbol across every file; before a file's bytes are freed at
+its end, the interner detaches from them. Nesting is clang's limit: the main file and 199 included
+files open at once (`PP_MAX_INCLUDE_DEPTH`); the include past it is an error and skipped.
 
 ## 9. Include guards {#pp-guards}
 
@@ -139,17 +137,19 @@ not. A file whose guard macro was `#undef`ed is read again.
 
 ## 10. `#line` {#pp-line}
 
-`#line N` and `#line N "name"` make the line after the directive report line N, and the file
-`name` when one is given, until the file ends; the file that included it keeps its own. The
-offset `N - (the line of the directive's last token + 1)` is added to each later token's physical
-line, so a block comment spanning lines inside the directive is not counted. A presumed line is
-clang's unsigned: N is a plain digit sequence of at most 4294967295, an error past it, and a
-presumed line past 4294967295 wraps to 0, as clang's does. The name's `\\` and `\"` are one
-character each. A GNU line marker `# N "name" flags` does the same; flag 1 enters a presumed file
-and flag 2 leaves one, and a flag 2 with no flag 1 before it in its file is clang's error and the
-marker is ignored. Each open flag-1 marker keeps the name in force before it (`pp.marker_names`,
-`PpFileState.markers` of them the file's, dropped when it closes): a flag 2 with an empty name
-returns to that name, as clang's line table pops its include stack.
+`#line N` and `#line N "name"` make the line after the directive report line N, and the file `name`
+when one is given, until the file ends; the file that included it keeps its own. The offset `N -
+(the line of the directive's last token + 1)` is added to each later token's physical line, so a
+block comment spanning lines inside the directive is not counted. A presumed line is clang's 32-bit
+unsigned and wraps; N's digits are read in as clang reads them, the error where a digit makes the
+value smaller (C99 6.10.4p3 leaves N past 2147483647 undefined: 5000000000 reads 705032704,
+4294967296 is the error) or at a byte no digit is, a warning on a leading 0, at a macro's name for
+its number. The name's `\\` and `\"` are one character each. A GNU line marker `# N "name" flags`
+does the same; flag 1 enters a presumed file and flag 2 leaves one, and a flag 2 with no flag 1
+before it in its file is clang's error and the marker is ignored. Each open flag-1 marker keeps the
+name in force before it (`pp.marker_names`, `PpFileState.markers` of them the file's, dropped when
+it closes): a flag 2 with an empty name returns to that name, as clang's line table pops its include
+stack.
 
 ## 11. The `#if` evaluator hook {#pp-if-hook}
 
