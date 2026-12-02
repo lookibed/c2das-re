@@ -1540,13 +1540,11 @@ def private pointer_to(var d : Dumper; to : int) : int {
     return intern(d, "ptr:{to}", p)
 }
 
-// glibc spells `jmp_buf` as `struct __jmp_buf_tag[1]`, and its decay and a pointer to it as
-// `struct __jmp_buf_tag *`: every such spelling is the one opaque `jmp_buf` record, which the
-// lowering fills with its own protocol (docs/lowering-examples.md "setjmp / longjmp")
-def private jmp_buf_type(var d : Dumper; qual : string) : int {
-    let r = opaque_record(d, "jmp_buf", 4, 4, "val", int_type(d, 32, true, "int"))
-    return qual |> ends_with("*") || find(qual, "(*)") >= 0 ? pointer_to(d, r) : r
-}
+// glibc spells `jmp_buf` as `struct __jmp_buf_tag[1]`: it and the tag alone are the one opaque
+// `jmp_buf` record, which the lowering fills with its own protocol (docs/lowering-examples.md
+// "setjmp / longjmp"); a spelling built over them (a pointer, an array, a function) is read as
+// any other, down to them
+def private jmp_buf_type(var d : Dumper) : int => opaque_record(d, "jmp_buf", 4, 4, "val", int_type(d, 32, true, "int"))
 
 // the name of clang's own `va_list` declaration, implicit in every unit; the headers' `va_list`
 // and `__gnuc_va_list` are typedefs over it
@@ -1780,8 +1778,9 @@ def private special_type(var d : Dumper; qual : string; at : CirLoc) : int {
             return va
         }
     }
-    if (find(qual, "__jmp_buf_tag") >= 0) {
-        return jmp_buf_type(d, unqualified(qual))
+    let bare = unqualified(qual)
+    if (bare == "struct __jmp_buf_tag" || bare == "struct __jmp_buf_tag[1]") {
+        return jmp_buf_type(d)
     }
     if (qual == "<builtin fn type>") {
         var void_t = CirType(k = "void")

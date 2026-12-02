@@ -241,6 +241,34 @@ def test_setjmp_returns(t : T?) {
     rmdir_rec(work_root)
 }
 
+// a C source of the setjmp protocol whose callees take the buffer through every spelling that
+// mentions glibc's tag: a function, its prototype, a pointer to it, a record's field of that
+// pointer type, and a parameter of a pointer to the tag's pointer
+let private JMP_BUF_CALLEES = "#include <setjmp.h>\nint printf(const char *, ...);\nstatic void jump(jmp_buf b, int v);\nstatic void (*via)(jmp_buf, int) = jump;\nstruct Hook \{ void (*fire)(jmp_buf, int); int code; \};\nstatic struct Hook hook = \{ jump, 7 \};\nstatic void jump(jmp_buf b, int v) \{ longjmp(b, v); \}\nstatic void pick(struct __jmp_buf_tag **bufs, int v) \{ longjmp(bufs[1], v); \}\nstatic int run(int which) \{\n    jmp_buf env;\n    struct __jmp_buf_tag *bufs[2];\n    bufs[0] = env;\n    bufs[1] = env;\n    if (setjmp(env) == 0) \{\n        if (which == 0) via(env, 1);\n        else if (which == 1) hook.fire(env, hook.code);\n        else pick(bufs, 1);\n        return 0;\n    \}\n    return which + 10;\n\}\nint main(void) \{ printf(\"%d %d %d\\n\", run(0), run(1), run(2)); return 0; \}\n"
+
+[test(description = "a function taking a `jmp_buf` is a function of a pointer to the opaque record, not the record: its pointer, a field of that type and a `struct __jmp_buf_tag **` parameter convert and run as natively", timeout = 1200)]
+def test_jmp_buf_callees(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_jmp_buf_callees", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let c_path = written_source("jmp_buf_callees", "jmp_buf_callees", JMP_BUF_CALLEES, "")
+    let want = native_run(default_clang(), ["-w", CLANG_DIALECT], c_path, path_join(work_root, "jmp_buf_callees_native"), 60.0)
+    t |> equal(want.output, "10 11 12\n")
+    let res <- convert(c_path, path_join(work_root, "jmp_buf_callees_out"), "linux")
+    t |> equal(res.ok, true, res.error)
+    if (res.ok) {
+        has_text(t, res.das_text, "def private jmp_buf_callees__jump(var b : CJmpBuf?; v : int) \{\n")
+        var out : string
+        let rc = run_tier(res.das_path, "interp", work_root, out, CONVERTED_MODULES)
+        t |> equal(rc, 0, out)
+        t |> equal(out, want.output)
+    }
+    rmdir_rec(work_root)
+}
+
 // P8.7: setjmp arms that return, which das refuses inside a `try` or `recover` (F96)
 def p8_setjmp_return_fixtures(t : T?) {
     t |> run("setjmp arms that return are blocks answering whether they returned, the value returned after the pair; under interp, jit and exe as natively") @(t : T?) {
