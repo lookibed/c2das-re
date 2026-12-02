@@ -79,4 +79,5 @@ A NUL byte inside a literal is a token clang's lexer and the preprocessor both k
 NUL, so the oracle's capture of clang's `-dump-tokens` text stops at the byte and each spelling of
 the preprocessor's ends there. A unit holding one compares no clang token past it: its difference
 is the oracle's reading, not the preprocessor's, and `known_differences.txt` names it as that
-(`warning-zero-in-literals-1.c`). Comparing such a unit takes the dump and the spellings as bytes.
+(`warning-zero-in-literals-1.c`). The capture (`run_and_capture`) and the spellings (`pp_spelling`)
+are das strings; the copy `clang_output_tokens` dumps for a `#` line is written from the bytes.

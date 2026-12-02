@@ -281,20 +281,47 @@ def clang_dump(preprocessed : string; var dump : string&) : int {
     return run_and_capture(argv, dump, 300.0)
 }
 
-// the lines, from 1, of the `-E` output `text` that a `#` starts which is no `#pragma` or `#ident`
-// line clang's printer wrote: a `#` an expansion left at a line start, text to the output and a
-// directive to its token dump
-def private hash_text_lines(text : string) : array<int> {
-    var numbers : array<int>
-    for (line, n in split(text, "\n"), count(1)) {
-        let s = strip(line)
-        continue if (!starts_with(s, "#"))
-        let directive = strip(slice(s, 1))
-        if (!starts_with(directive, "pragma") && !starts_with(directive, "ident")) {
-            numbers |> push(n)
+// whether the directive text `directive`, the line past its `#`, starts with the whole name `word`
+def private names_directive(directive, word : string) : bool {
+    return false if (!starts_with(directive, word))
+    var whole = true
+    peek_data(directive) $(chars) {
+        if (length(chars) > length(word)) {
+            let c = int(chars[length(word)])
+            whole = !(is_alpha(c) || is_number(c) || c == '_' || c == '$' || c >= 0x80)
         }
     }
-    return <- numbers
+    return whole
+}
+
+// the lines of the `-E` output `bytes` a `#` or `%:` token starts that is no `#pragma` or `#ident`
+// line clang's printer wrote: a `#` an expansion left at a line start, text to the output and a
+// directive to its token dump; each as its number, from 1, and the offset of its first byte. A line
+// inside a token - a raw string's - starts none.
+def private hash_text_lines(bytes : array<uint8>) : array<int2> {
+    var lines : array<int2>
+    var lx : PpLexer
+    var copy := bytes
+    pp_open(lx, copy, 0)
+    var hash = int2(0, 0)
+    var hash_spelled = false
+    while (pp_next(lx)) {
+        if (hash.x > 0) {
+            let word = lx.tok.kind == int(PpTok.IDENTIFIER) && !lx.tok.at_bol ? pp_spelling(lx) : ""
+            if (!hash_spelled || (word != "pragma" && word != "ident")) {
+                lines |> push(hash)
+            }
+            hash = int2(0, 0)
+        }
+        if (lx.tok.at_bol && lx.tok.kind == int(PpTok.HASH)) {
+            hash = int2(lx.tok.line, lx.tok.offset - lx.tok.col + 1)
+            hash_spelled = pp_spelling(lx) == "#"
+        }
+    }
+    if (hash.x > 0) {
+        lines |> push(hash)
+    }
+    return <- lines
 }
 
 //! clang's tokens of the file `preprocessed` into `tokens`, its `-dump-tokens` text into `dump`;
@@ -304,29 +331,43 @@ def private hash_text_lines(text : string) : array<int> {
 //! them at the line's start.
 [arch(at="ARCHITECTURE.md#flags")]
 def clang_output_tokens(preprocessed : string; var dump : string&; var tokens : array<OracleToken>; as_text : bool = true) : int {
-    let text = as_text ? fread(preprocessed) : ""
-    var inscope marked <- hash_text_lines(text)
+    var bytes : array<uint8>
+    let has_text = as_text && pp_read_file(preprocessed, bytes)
+    var inscope marked <- has_text ? hash_text_lines(bytes) : array<int2>()
     if (empty(marked)) {
         let rc = clang_dump(preprocessed, dump)
         var inscope read <- clang_tokens(dump)
         tokens |> push_from(read)
         return rc
     }
-    var inscope lines <- split(text, "\n")
-    for (n in marked) {
-        lines[n - 1] = "@{lines[n - 1]}"
+    var text : array<uint8>
+    text |> reserve(length(bytes) + length(marked))
+    var from = 0
+    for (m in marked) {
+        for (i in range(from, m.y)) {
+            text |> push(bytes[i])
+        }
+        text |> push('@'u8)
+        from = m.y
+    }
+    for (i in range(from, length(bytes))) {
+        text |> push(bytes[i])
     }
     let copy = "{preprocessed}.text.i"
-    fwrite(copy, join(lines, "\n"))
+    fopen(copy, "wb") $(f) {
+        if (f != null) {
+            fwrite(f, text)
+        }
+    }
     let rc = clang_dump(copy, dump)
     var inscope read <- clang_tokens(dump)
     var at = 0
     var starts = false
     for (tok in read) {
-        while (at < length(marked) && marked[at] < tok.line) {
+        while (at < length(marked) && marked[at].x < tok.line) {
             at++
         }
-        let on_marked = at < length(marked) && marked[at] == tok.line
+        let on_marked = at < length(marked) && marked[at].x == tok.line
         if (on_marked && tok.col == 1) {
             starts = true
             continue
@@ -604,7 +645,7 @@ def pragma_lines(text : string) : int => length(pragma_line_numbers(text))
 // whether the directive text after a `#` is a `pragma GCC warning` or `pragma GCC error`, which
 // PP.2 raises as a diagnostic (`frontend/ARCHITECTURE_PP.md#pp-poison`)
 def private is_pragma_message(directive : string) : bool {
-    return false if (!starts_with(directive, "pragma"))
+    return false if (!names_directive(directive, "pragma"))
     let rest = strip(slice(directive, 6))
     return false if (!starts_with(rest, "GCC "))
     let kind = strip(slice(rest, 3))
@@ -625,7 +666,7 @@ def private pragma_line_numbers(text : string) : array<int> {
         if (starts_with(s, "#")) {
             let directive = strip(slice(s, 1))
             continue if (is_pragma_message(directive))
-            if (starts_with(directive, "pragma") || starts_with(directive, "ident")) {
+            if (names_directive(directive, "pragma") || names_directive(directive, "ident")) {
                 numbers |> push(n)
             }
         }

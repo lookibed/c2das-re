@@ -95,12 +95,13 @@ A unit is preprocessed by `clang -E -P` under Dumper A's flags for the `linux` d
 triple, `-undef` and the predefined-macro table as `-D`, `-funsigned-char`, `-nostdinc` and the own
 headers), into `<work>/<unit>.i`. Clang then lexes that output under `-dump-tokens` with the triple,
 `-undef` and the same flags, so no macro is left to expand, and the pp lexer lexes the same file.
-A line of that output a `#` starts is text, but a directive to the dump: a `#` an expansion left at
-a line start (`E # define X`, `E` empty, prints `# define X`). So each such line but the `#pragma`
-and `#ident` lines clang's printer writes is dumped from a copy with `@` in front, which keeps its
-`#` from starting the line, and the `@` is left out of clang's tokens (`clang_output_tokens`), the
-line's tokens at their own columns, the first at the line's start. An expansion that leaves
-`#pragma` or `#ident` at a line start is still read as the printer's line.
+A line of that output a `#` or `%:` token starts is text, but a directive to the dump: a `#` an
+expansion left at a line start (`E # define X`, `E` empty, prints `# define X`). The pp lexer finds
+those lines, so a raw string's line that starts with `#` is none, and each but the `#pragma` and
+`#ident` lines clang's printer writes (the whole word after a `#`) is dumped from a copy with `@` in
+front, which keeps its `#` from starting the line; the `@` is left out of clang's tokens
+(`clang_output_tokens`), the line's tokens at their own columns, the first at the line's start. An
+expansion that leaves `#pragma` or `#ident` at a line start is still read as the printer's line.
 With `--raw` both read the unit itself, which then has no directive: clang's tokens are its
 lexer's, so line splices, comments and a byte order mark reach both sides, which `-E` output
 never carries.

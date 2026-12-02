@@ -683,6 +683,40 @@ def test_hash_at_line_start_of_clang_output(t : T?) {
     t |> equal(r.clang_pragmas, 2)
 }
 
+[test(description = "a line of clang's -E output is a directive to the token dump only where a # token starts it: a raw string's line that starts with # is the string's, a %: line is one like a # line, and only the words pragma and ident whole are the printer's lines; a # at column 1 past the first line, which no printer writes but text may hold, starts its line with a space as clang's dump reads it", timeout = 1200)]
+def test_hash_line_is_a_hash_token(t : T?) {
+    var error : string
+    let flags <- preprocess_flags(error)
+    t |> equal(error, "")
+    let setup <- pp2_setup(error)
+    t |> equal(error, "")
+    let work = path_join(test_temp_dir(), "hash_tok")
+    mkdir_rec(work)
+    let text = "const char *s = R\"x(\n#not a directive\n  # nor this\n)x\";\n#define E\nE %: define Y 1\nY;\nE # identity x\nE # pragmatic y\n"
+    let lexed = compare_unit(unit_file("hash_tok_lexer.c", text), work, flags, 5)
+    t |> equal(lexed.error, "")
+    t |> equal(lexed.diffs, 0, "{lexed.shown}")
+    t |> equal(lexed.clang_tokens, 19)
+    let r <- compare_unit_pp2(unit_file("hash_tok.c", text), work, flags, setup.entries, setup.search, 5, true)
+    t |> equal(r.error, "")
+    t |> equal(r.cls, Pp2Class.clean, "{r.shown} {r.errors}")
+    t |> equal(r.clang_tokens, 19)
+    t |> equal(r.clang_pragmas, 0)
+    let col1 = path_join(work, "hash_col1.i")
+    fwrite(col1, "a\n# b\nc\n#\n")
+    var dump : string
+    var clang : array<OracleToken>
+    let rc = clang_output_tokens(col1, dump, clang)
+    t |> equal(rc, 0, dump)
+    var bytes : array<uint8>
+    t |> success(pp_read_file(col1, bytes))
+    let ours <- lexed_tokens(bytes)
+    var shown : array<string>
+    let diffs = compare_tokens(clang, ours, 5, shown)
+    t |> equal(diffs, 0, "{shown}")
+    t |> equal(length(clang), 5)
+}
+
 [test(description = "in PP.3's expanded stream no difference waits for PP.3: a name left as it is differs, where PP.2's stream would need PP.3")]
 def test_pp3_no_needs_pp3(t : T?) {
     let clang <- [OracleToken(kind = int(PpTok.IDENTIFIER), spelling = "one"), OracleToken(kind = int(PpTok.SEMI), spelling = ";")]
@@ -1232,7 +1266,7 @@ def test_pp_answer(t : T?) {
     t |> equal(pp_answer(r), "pp accepts it")
 }
 
-[test(description = "gcc's answer: on impl_line.c clang and gcc disagree (__LINE__ in a call over two lines), on a plain unit and on __TIMESTAMP__ they agree; on impl_colons.c they disagree and the preprocessor's stream is gcc's, on impl_ucn.c it is neither; on a unit clang refuses and gcc accepts the preprocessor is compared with gcc; one both refuse at the same line is refused alike", timeout = 1200)]
+[test(description = "gcc's answer: on impl_line.c clang and gcc disagree (__LINE__ in a call over two lines), on a plain unit and on __TIMESTAMP__ they agree; on impl_colons.c they disagree and the preprocessor's stream is gcc's, a # an expansion leaves at a line start of gcc's or clang's output read as text before or after the difference, on impl_ucn.c it is neither; on a unit clang refuses and gcc accepts the preprocessor is compared with gcc; one both refuse at the same line is refused alike", timeout = 1200)]
 def test_gcc_answer(t : T?) {
     var error : string
     let flags <- preprocess_flags(error)
@@ -1260,6 +1294,16 @@ def test_gcc_answer(t : T?) {
     let colons_gcc = gcc_answer(colons, work)
     t |> success(colons_gcc.disagrees && colons_gcc.pp_agrees, colons_gcc.shown)
     t |> equal(pp6_difference(colons, colons_gcc), "clang [::] | gcc [: :]; clang [::] | pp [: :]")
+    let hash_line = "#define E\nE # define X 1\nX;\n"
+    let colons_text = fread("compare/pp/fixtures/pp6/impl_colons.c")
+    let hash_after <- compare_unit_pp2(unit_file("pp6_colons_hash_after.c", "{colons_text}{hash_line}"), work, flags, setup.entries, setup.search, 5, true)
+    let hash_after_gcc = gcc_answer(hash_after, work)
+    t |> success(hash_after_gcc.disagrees && hash_after_gcc.pp_agrees, hash_after_gcc.shown)
+    t |> equal(hash_after_gcc.shown, "clang [::] | gcc [: :]")
+    let hash_before <- compare_unit_pp2(unit_file("pp6_colons_hash_before.c", "{hash_line}{colons_text}"), work, flags, setup.entries, setup.search, 5, true)
+    let hash_before_gcc = gcc_answer(hash_before, work)
+    t |> success(hash_before_gcc.disagrees && hash_before_gcc.pp_agrees, hash_before_gcc.shown)
+    t |> equal(hash_before_gcc.shown, "clang [::] | gcc [: :]")
     let ucn <- compare_unit_pp2("compare/pp/fixtures/pp6/impl_ucn.c", work, flags, setup.entries, setup.search, 5, true)
     let ucn_gcc = gcc_answer(ucn, work)
     t |> success(ucn_gcc.disagrees && !ucn_gcc.pp_agrees, ucn_gcc.shown)
