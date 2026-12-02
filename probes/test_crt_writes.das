@@ -181,7 +181,7 @@ def private one_source : string {
             w |> write("def written_{c.name} : bool \{\n")
             fill_local(w, c.name)
             w |> write("    var same = true\n    unsafe \{\n        let f = o_{c.name}(addr(b_{c.name}[0]))\n")
-            w |> write("        same = b_{c.name}[0] == uint8(107) && b_{c.name}[20] == uint8(0)\n")
+            w |> write("        for (i in range(24)) \{\n            same = same && b_{c.name}[i] == uint8(i < 20 ? 107 : 0)\n        \}\n")
             w |> write("        if (f != null) \{\n            crt::fclose(f)\n        \}\n    \}\n    return !same\n\}\n\n")
         }
         // mktime rolls tm_mday 32 of January 2000 into February 1
