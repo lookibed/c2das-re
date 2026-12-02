@@ -46,8 +46,8 @@ a `typeof`. A function designator under `__alignof__` is the largest `aligned(N)
 declarations before the use spell, refused when none does, when a declaration spells an
 `aligned` its specifier and attribute lists do not show, and when the definition holding the use
 spells `aligned` before it, where a block's redeclaration can raise clang's answer; under `_Alignof` it is refused (Dumper
-A gives a function no alignment). A type without an alignment - `void`, a function, an array of
-unknown size, an incomplete record - is refused.
+A gives a function no alignment). A type without an alignment - an array of unknown size, an
+incomplete record - is refused; `void` and a function type are clang's GNU values.
 
 ## 75. `__builtin_constant_p` {#c-consts-constant-p}
 
