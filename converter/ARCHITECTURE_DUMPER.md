@@ -199,12 +199,7 @@ one place spells that clang values apart (a header included twice) is refused; a
 label by declaration id, and the label may follow the goto): a `LabelStmt` is a `label` marker
 followed by its statement, flattened like a case, a `GotoStmt` is a `goto` naming the label, and
 an `IndirectGotoStmt` (a computed goto through a label address) is outside the dialect.
-glibc's `jmp_buf`, which the own `<setjmp.h>` keeps, `struct __jmp_buf_tag[1]`, and the bare tag
-`struct __jmp_buf_tag` are the one opaque record `jmp_buf` of one `int` field, which the lowering
-spells as the protocol's `CJmpBuf`; a spelling built over them is read as any other, down to that
-record: the decay `struct __jmp_buf_tag *` and a pointer to the array, `(*)[1]`, are a pointer to
-it, and a function taking one (`void (struct __jmp_buf_tag *)`) is a function; a main-file definition of `struct
-__jmp_buf_tag` (a file that includes no header declares glibc's tag itself) adds no record. A `va_list` is known by its declaration, since
+A `va_list` is known by its declaration, since
 msvc's desugaring to `char *` loses it and a program's own `typedef char *va_list` desugars
 alike: a typedef is one when its chain of typedefs reaches clang's implicit `__builtin_va_list`
 declaration, which the `va_list` and `__gnuc_va_list` of the own headers do. The JSON walk

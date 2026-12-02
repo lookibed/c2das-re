@@ -88,3 +88,13 @@ operand is dumped; a condition with no value fails closed. A call is `__builtin_
 `__builtin_constant_p` only where its callee is clang's builtin declaration: a parameter, a local
 or a global the program names alike is that declaration, called indirectly (`calls_builtin` in the
 libclang pass, `callee_is_builtin` in the dump).
+
+### glibc's `jmp_buf` tag
+
+glibc's `jmp_buf`, which the own `<setjmp.h>` keeps, `struct __jmp_buf_tag[1]`, and the bare tag
+`struct __jmp_buf_tag` are the one opaque record `jmp_buf` of one `int` field, which the lowering
+spells as the protocol's `CJmpBuf`; a spelling built over them is read as any other, down to that
+record: the decay `struct __jmp_buf_tag *` and a pointer to the array, `(*)[1]`, are a pointer to
+it, and a function taking one (`void (struct __jmp_buf_tag *)`) is a function; a main-file
+definition of `struct __jmp_buf_tag` (a file that includes no header declares glibc's tag itself)
+adds no record.
