@@ -196,9 +196,9 @@ def test_clang_failure(t : T?) {
 [test(description = "the list of units the reference cannot preprocess: every line read with its reason, a unit matched by the end of its path")]
 def test_reference_failures(t : T?) {
     let listed <- reference_failures(fread(REFERENCE_FAILURES))
-    t |> equal(length(listed), 19)
+    t |> equal(length(listed), 17)
     for (f in listed) {
-        let corpus = starts_with(f.suffix, "gcc.c-torture/execute/") || starts_with(f.suffix, "chibicc/fetch/chibicc/") || starts_with(f.suffix, "gcc.dg/cpp/") || starts_with(f.suffix, "hideset2/")
+        let corpus = starts_with(f.suffix, "gcc.c-torture/execute/") || starts_with(f.suffix, "chibicc/fetch/chibicc/")
         t |> success(corpus && ends_with(f.suffix, ".c"), f.suffix)
         t |> success(!empty(f.reason), f.suffix)
     }
@@ -659,6 +659,28 @@ def test_pp3_fixtures_against_clang(t : T?) {
         t |> equal(r.cls, Pp2Class.clean, "{unit}: {r.shown} {r.errors}")
         t |> success(r.clang_tokens > 10, unit)
     }
+}
+
+[test(description = "a # an expansion leaves at a line start of clang's -E output is a token, as it is in the output's text, never a directive of the token dump: the lexer oracle and the expansion oracle read it with clang's place, line start and space; a #pragma line clang prints is still no token", timeout = 1200)]
+def test_hash_at_line_start_of_clang_output(t : T?) {
+    var error : string
+    let flags <- preprocess_flags(error)
+    t |> equal(error, "")
+    let setup <- pp2_setup(error)
+    t |> equal(error, "")
+    let work = path_join(test_temp_dir(), "hash_bol")
+    mkdir_rec(work)
+    let text = "#define E\n#define H #\nH include \"no_such_file\"\nint a;\nE # define X 1\nX;\n  E E # not_a_directive\n"
+    let lexed = compare_unit(unit_file("hash_bol_lexer.c", text), work, flags, 5)
+    t |> equal(lexed.error, "")
+    t |> equal(lexed.diffs, 0, "{lexed.shown}")
+    t |> equal(lexed.clang_tokens, 14)
+    let unit = unit_file("hash_bol.c", "{text}#pragma foo\nx _Pragma(\"bar\") y\n")
+    let r <- compare_unit_pp2(unit, work, flags, setup.entries, setup.search, 5, true)
+    t |> equal(r.error, "")
+    t |> equal(r.cls, Pp2Class.clean, "{r.shown} {r.errors}")
+    t |> equal(r.clang_tokens, 16)
+    t |> equal(r.clang_pragmas, 2)
 }
 
 [test(description = "in PP.3's expanded stream no difference waits for PP.3: a name left as it is differs, where PP.2's stream would need PP.3")]
@@ -1428,15 +1450,15 @@ def test_pp6_print_corpora_cli(t : T?) {
 
 [test(description = "a unit a known-differences line names passes as known in a corpus list and differs as a unit of a strict corpus: the list never excuses a suite or project unit", timeout = 1200)]
 def test_pp6_known_difference_not_in_strict(t : T?) {
-    let unit = "compare/pp/fixtures/pp6/std/misc.c"
+    let unit = file_at("pp6_known/gcc.dg/cpp/line9.c", "\n\n\n\n#line 5000000000\n")
     let list = file_at("pp6_known/list.txt", "{unit}\n")
     var out : string
     let rc4 = run_pp6_cli(["--list", list], array<string>(), out)
     t |> equal(rc4, 0, out)
-    t |> success(find(out, "misc.c: differs (known): ") >= 0, out)
+    t |> success(find(out, "line9.c: differs (known): ") >= 0, out)
     let rc5 = run_pp6_cli([unit], array<string>(), out)
     t |> equal(rc5, 1, out)
-    t |> success(find(out, "misc.c: differs\n") >= 0 && find(out, "1 differ,") >= 0, out)
+    t |> success(find(out, "line9.c: differs\n") >= 0 && find(out, "1 differ,") >= 0, out)
 }
 
 [test(description = "a unit clang refuses in a strict corpus is a reference failure, unlisted here, and fails the run, though the preprocessor refuses it at the same line", timeout = 1200)]

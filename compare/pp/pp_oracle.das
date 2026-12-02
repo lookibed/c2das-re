@@ -281,6 +281,68 @@ def clang_dump(preprocessed : string; var dump : string&) : int {
     return run_and_capture(argv, dump, 300.0)
 }
 
+// the lines, from 1, of the `-E` output `text` that a `#` starts which is no `#pragma` or `#ident`
+// line clang's printer wrote: a `#` an expansion left at a line start, text to the output and a
+// directive to its token dump
+def private hash_text_lines(text : string) : array<int> {
+    var numbers : array<int>
+    for (line, n in split(text, "\n"), count(1)) {
+        let s = strip(line)
+        continue if (!starts_with(s, "#"))
+        let directive = strip(slice(s, 1))
+        if (!starts_with(directive, "pragma") && !starts_with(directive, "ident")) {
+            numbers |> push(n)
+        }
+    }
+    return <- numbers
+}
+
+//! clang's tokens of the file `preprocessed` into `tokens`, its `-dump-tokens` text into `dump`;
+//! clang's exit code. With `as_text` the file is `-E` output, read as the text it is: a line
+//! `hash_text_lines` names is dumped from a copy with `@` in front, a token, so its `#` starts no
+//! directive; the `@` is left out, the line's other tokens placed a column back and the first of
+//! them at the line's start.
+[arch(at="ARCHITECTURE.md#flags")]
+def clang_output_tokens(preprocessed : string; var dump : string&; var tokens : array<OracleToken>; as_text : bool = true) : int {
+    let text = as_text ? fread(preprocessed) : ""
+    var inscope marked <- hash_text_lines(text)
+    if (empty(marked)) {
+        let rc = clang_dump(preprocessed, dump)
+        var inscope read <- clang_tokens(dump)
+        tokens |> push_from(read)
+        return rc
+    }
+    var inscope lines <- split(text, "\n")
+    for (n in marked) {
+        lines[n - 1] = "@{lines[n - 1]}"
+    }
+    let copy = "{preprocessed}.text.i"
+    fwrite(copy, join(lines, "\n"))
+    let rc = clang_dump(copy, dump)
+    var inscope read <- clang_tokens(dump)
+    var at = 0
+    var starts = false
+    for (tok in read) {
+        while (at < length(marked) && marked[at] < tok.line) {
+            at++
+        }
+        let on_marked = at < length(marked) && marked[at] == tok.line
+        if (on_marked && tok.col == 1) {
+            starts = true
+            continue
+        }
+        var kept = tok
+        if (on_marked) {
+            kept.col--
+            kept.at_bol = kept.at_bol || starts
+            kept.has_space = kept.has_space || (starts && kept.line > 1)
+            starts = false
+        }
+        tokens |> push(kept)
+    }
+    return rc
+}
+
 //! One unit through both sides: `clang -E -P` into `work`, then `-dump-tokens` and the pp lexer
 //! over that output; with `raw`, over the unit itself, which then holds no directive and names no
 //! macro, so clang's tokens are its lexer's: line splices, comments and a byte order mark reach both.
@@ -297,7 +359,8 @@ def compare_unit(unit, work : string; flags : array<string>; show : int; raw : b
         }
     }
     var dump : string
-    if (clang_dump(preprocessed, dump) != 0) {
+    var clang : array<OracleToken>
+    if (clang_output_tokens(preprocessed, dump, clang, !raw) != 0) {
         result.error = "clang -dump-tokens: {slice(dump, 0, 400)}"
         return <- result
     }
@@ -306,7 +369,6 @@ def compare_unit(unit, work : string; flags : array<string>; show : int; raw : b
         result.error = "cannot read {preprocessed}"
         return <- result
     }
-    let clang <- clang_tokens(dump)
     let ours <- lexed_tokens(bytes)
     result.clang_tokens = length(clang)
     result.pp_tokens = length(ours)
@@ -1028,11 +1090,11 @@ def compare_unit_pp2(unit, work : string; flags : array<string>; entries, search
         return <- result
     }
     var dump : string
-    if (clang_dump(preprocessed, dump) != 0) {
+    var inscope clang : array<OracleToken>
+    if (clang_output_tokens(preprocessed, dump, clang) != 0) {
         result.error = "clang -dump-tokens: {slice(dump, 0, 400)}"
         return <- result
     }
-    var inscope clang <- clang_tokens(dump)
     let text = fread(preprocessed)
     result.clang_pragmas = pragma_lines(text)
     result.clang_pragma_at <- pragma_places(text, clang)

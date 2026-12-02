@@ -95,6 +95,12 @@ A unit is preprocessed by `clang -E -P` under Dumper A's flags for the `linux` d
 triple, `-undef` and the predefined-macro table as `-D`, `-funsigned-char`, `-nostdinc` and the own
 headers), into `<work>/<unit>.i`. Clang then lexes that output under `-dump-tokens` with the triple,
 `-undef` and the same flags, so no macro is left to expand, and the pp lexer lexes the same file.
+A line of that output a `#` starts is text, but a directive to the dump: a `#` an expansion left at
+a line start (`E # define X`, `E` empty, prints `# define X`). So each such line but the `#pragma`
+and `#ident` lines clang's printer writes is dumped from a copy with `@` in front, which keeps its
+`#` from starting the line, and the `@` is left out of clang's tokens (`clang_output_tokens`), the
+line's tokens at their own columns, the first at the line's start. An expansion that leaves
+`#pragma` or `#ident` at a line start is still read as the printer's line.
 With `--raw` both read the unit itself, which then has no directive: clang's tokens are its
 lexer's, so line splices, comments and a byte order mark reach both sides, which `-E` output
 never carries.
@@ -201,10 +207,7 @@ A corpus list (`--list`, in either mode) names a unit a line, its path then its 
 entries, `-x <lang>` and `-std=<standard>` to clang alone (`split_unit_flags`); `-include <file>`
 makes both read a wrapper in the work folder that includes each such file, then the unit by its
 full path (`forced_include_unit`), as the preprocessor has no forced include; any other flag makes
-the unit a reference failure. The PP.6
-corpus lists are of this form. One kind of unit cannot compare by re-lexing clang's output, and
-is reported, not mapped: a `#` that an empty macro leaves at a line start (clang prints `#
-define X` as text, its token dump reads it as a directive).
+the unit a reference failure. The PP.6 corpus lists are of this form.
 
 ## 6. The feature tables {#features}
 
