@@ -1463,6 +1463,10 @@ def private unnamed_record_type(var d : Dumper; qual : string; at : CirLoc) : in
         return rec
     }
     let decl = strip(slice(bare, close + 1))
+    if (has_variable_dimension(decl)) {
+        fail(d, "`{qual}`: a variable-length array is not lowered (out of scope in v1)", at)
+        return -1
+    }
     return empty(decl) ? rec : applied_declarator(d, rec, decl, at)
 }
 
