@@ -146,7 +146,17 @@ struct Dumper {
     lone_tag_decl : bool
     record_by_loc : table<string; int>
     record_hash : table<string; uint>
+    // libclang's canonical spelling of each typedef name, a file-scope declaration's where the
+    // name has one; the names two declarations give two types (`typedef T T2, *T` in a block
+    // under a file-scope `T`), the canonical spelling of each declaration by its key and by its
+    // JSON id, and the spellings the block scopes bind a shared name to, which a tag scope holds
+    // as `typedef <name>` (`typedef_canonical`)
     typedef_spellings : table<string; string>
+    file_typedefs : table<string>
+    shared_typedefs : table<string>
+    typedef_by_loc : table<string; string>
+    typedef_by_id : table<string; string>
+    block_typedefs : array<string>
     anon_spellings : table<string; string>
     enums : array<ClangEnum>
     enum_by_spelling : table<string; int>
@@ -1008,6 +1018,31 @@ def private register_external_use(var d : Dumper; var c : CXCursor) {
     }
 }
 
+// a typedef's canonical spelling, by its name (a file-scope declaration's where the name has
+// one) and by its key; a name two declarations give two types is shared (`typedef_canonical`)
+def private register_typedef(var d : Dumper; var kid : CXCursor) {
+    var under = clang_getTypedefDeclUnderlyingType(kid)
+    var canonical = clang_getCanonicalType(under)
+    let name = string(clang_getCursorSpelling(kid))
+    let spelled = string(clang_getTypeSpelling(canonical))
+    if ((d.typedef_spellings?[name] ?? spelled) != spelled) {
+        d.shared_typedefs |> insert(name)
+    }
+    d.typedef_by_loc[cursor_key(d, kid)] = spelled
+    if (!in_block_scope(kid)) {
+        d.file_typedefs |> insert(name)
+        d.typedef_spellings[name] = spelled
+    } elif (!key_exists(d.file_typedefs, name)) {
+        d.typedef_spellings[name] = spelled
+    }
+    // the msvc `va_list` is canonically a `char *`, so a typedef is one by its declaration chain
+    if (typedef_reaches_va(kid)) {
+        d.va_names |> insert(name)
+    } else {
+        d.other_names |> insert(name)
+    }
+}
+
 def private walk_records(var d : Dumper; var c : CXCursor) {
     clang_visitChildren(c) $(var kid, _parent) {
         let kind = clang_getCursorKind(kid)
@@ -1066,17 +1101,7 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
         } elif (kind == CXCursorKind.MacroDefinition) {
             register_macro_definition(d, kid)
         } elif (kind == CXCursorKind.TypedefDecl) {
-            var under = clang_getTypedefDeclUnderlyingType(kid)
-            var canonical = clang_getCanonicalType(under)
-            let name = string(clang_getCursorSpelling(kid))
-            d.typedef_spellings[name] = string(clang_getTypeSpelling(canonical))
-            // the msvc `va_list` is canonically a `char *`, so a typedef is one by its
-            // declaration chain
-            if (typedef_reaches_va(kid)) {
-                d.va_names |> insert(name)
-            } else {
-                d.other_names |> insert(name)
-            }
+            register_typedef(d, kid)
         } else {
             walk_records(d, kid)
         }
@@ -1175,6 +1200,10 @@ def private collect_records(var d : Dumper; frontend : array<string>; inputs : a
     let names <- [for (name in keys(d.typedef_spellings)); name]
     for (name in names) {
         d.typedef_spellings[name] = tagged_spelling(d, d.typedef_spellings[name])
+    }
+    let typedef_keys <- [for (key in keys(d.typedef_by_loc)); key]
+    for (key in typedef_keys) {
+        d.typedef_by_loc[key] = tagged_spelling(d, d.typedef_by_loc[key])
     }
     let typeofs <- [for (spelled in keys(d.typeof_spellings)); spelled]
     for (spelled in typeofs) {
@@ -1958,7 +1987,7 @@ def private type_from_text(var d : Dumper; qual : string; at : CirLoc) : int {
     }
     // the dump desugars only the top level of a spelling: a typedef name inside `P_t *` or
     // `P_t (P_t, int)` resolves through libclang's canonical spelling of the typedef
-    let canonical = d.typedef_spellings?[qt] ?? ""
+    let canonical = typedef_canonical(d, qt)
     if (!empty(canonical) && canonical != qt) {
         return type_from_qual(d, canonical, at)
     }
@@ -1973,6 +2002,21 @@ def private type_from_text(var d : Dumper; qual : string; at : CirLoc) : int {
     }
     fail(d, "unsupported type spelling `{qt}`", at)
     return -1
+}
+
+// libclang's canonical spelling of typedef name `name` where the walk stands: a shared name is
+// the innermost block's declaration the walk has passed, else the file-scope one; "" for no
+// typedef
+def private typedef_canonical(d : Dumper; name : string) : string {
+    if (key_exists(d.shared_typedefs, name)) {
+        for (depth in range(length(d.tag_scopes) - d.tag_floor)) {
+            let bound = d.tag_scopes[length(d.tag_scopes) - 1 - depth]?["typedef {name}"] ?? -1
+            if (bound >= 0) {
+                return d.block_typedefs[bound]
+            }
+        }
+    }
+    return d.typedef_spellings?[name] ?? ""
 }
 
 // a `struct`, `union` or `enum` spelling to its type; -2 for a spelling with no such tag
@@ -2152,10 +2196,33 @@ def private member_index(d : Dumper; rec : int; name : string; t : int) : int {
     return -1
 }
 
+// whether `spelled` holds, as a word, a typedef name two declarations give two types
+def private names_shared_typedef(d : Dumper; spelled : string) : bool {
+    if (empty(d.shared_typedefs)) {
+        return false
+    }
+    var found = false
+    peek_data(spelled) $(view) {
+        var start = -1
+        for (idx in range(length(view) + 1)) {
+            let ch = idx < length(view) ? int(view[idx]) : ' '
+            if (is_alnum(ch) || ch == '_') {
+                start = start < 0 ? idx : start
+            } elif (start >= 0) {
+                found = found || key_exists(d.shared_typedefs, slice(view, start, idx))
+                start = -1
+            }
+        }
+    }
+    return found
+}
+
 // the spelling of a JSON type: clang spells a typedef by its name and adds the resolved
 // spelling beside it, which is the one read; a typedef whose declaration reaches the builtin is
 // a `va_list`, which the msvc desugaring to `char *` loses, and a spelling with no declaration
-// beside it (`va_list *`) is read by its words
+// beside it (`va_list *`) is read by its words; where the resolved spelling names a shared
+// typedef name, which a declaration in scope here may give another type, the type is the
+// canonical spelling of the declaration the node names (`typedef_by_id`)
 def private type_spelling(d : Dumper; type_js : JsonValue?) : string {
     let alias = type_js?["typeAliasDeclId"] ?? ""
     if (key_exists(d.va_ids, alias)) {
@@ -2163,6 +2230,12 @@ def private type_spelling(d : Dumper; type_js : JsonValue?) : string {
     }
     let named = type_js?["qualType"] ?? ""
     let desugared = type_js?["desugaredQualType"]
+    let declared = d.typedef_by_id?[alias] ?? ""
+    if (!empty(declared) && names_shared_typedef(d, desugared ?? "")) {
+        // the desugared text spells a typedef name by its words, which another declaration of
+        // the name in scope here would take
+        return declared
+    }
     if (!is_present(desugared) || (empty(alias) && va_word(d, named) != VA_NONE)) {
         return named
     }
@@ -4115,6 +4188,21 @@ def private dump_typedef_decl(var d : Dumper; js : JsonValue?) : bool {
         return false
     }
     let name = js?["name"] ?? ""
+    // a node's type naming this declaration is its canonical spelling where the desugared one
+    // names a shared typedef name (`type_spelling`); a shared name is this declaration's in a
+    // block, from here to the block's end
+    let spelled = d.typedef_by_loc?[node_key(d, js)] ?? ""
+    if (!empty(spelled)) {
+        d.typedef_by_id[js?["id"] ?? ""] = spelled
+    }
+    if (key_exists(d.shared_typedefs, name) && !empty(d.tag_scopes)) {
+        if (empty(spelled)) {
+            fail(d, "libclang reports no typedef `{name}` at this location", at)
+            return false
+        }
+        d.tag_scopes[length(d.tag_scopes) - 1]["typedef {name}"] = length(d.block_typedefs)
+        d.block_typedefs |> push(spelled)
+    }
     var t = CirType(k = "typedef", name = name, to = to)
     let idx = intern(d, "typedef:{name}", t)
     d.tu.decls |> push(new CirDecl(k = "typedefdecl", name = name, c_name = name, t = idx, loc = at))

@@ -1080,6 +1080,13 @@ def p9_function_pointer_fixtures(t : T?) {
         let res <- convert("{FIXTURES}/p9_unnamed_rows.c", path_join(work_root, "p9_unnamed_rows_cir"), "linux")
         t |> equal(res.cir_text |> find("\"size\": -1") < 0, true, "an incomplete record in:\n{res.cir_text}")
     }
+    t |> run("a block's typedef taking a file-scope typedef's name is that name from its declarator on; a type spelled by the outer name stays the outer one's") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_shadowed_typedefs", text)
+        has_text(t, text, "var z : int? = addr(v)")
+        has_text(t, text, "var w : int ?? = addr(pv)")
+        has_text(t, text, "var q : int? = addr(v)")
+    }
 }
 
 // P7.5's C99 completeness fixtures
