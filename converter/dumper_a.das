@@ -1405,41 +1405,36 @@ def private function_pointer(var d : Dumper; qt : string; at : CirLoc) : int {
     return intern(d, "array:{elem}:{count}", arr)
 }
 
-// an unnamed record is spelled with its location in parentheses, which the attribute
-// stripping would eat: it, a pointer to it and an array of it resolve before the normal walk
+// an unnamed record is spelled with its location in parentheses, which the text cuts would read
+// as a declarator group: a spelling led by one is the record up to that location's `)` (a scoped
+// one's last), and the declarator after it applies to the record (`struct (unnamed at f:l:c)
+// (*)[2]`, a pointer to its rows); -2 for a spelling naming one only inside a parameter list
 def private unnamed_record_type(var d : Dumper; qual : string; at : CirLoc) : int {
     let bare = strip(qual |> replace("const ", "") |> replace("volatile ", ""))
-    if (bare |> ends_with("*")) {
-        let to = unnamed_record_type(d, strip(slice(bare, 0, length(bare) - 1)), at)
-        if (to < 0) {
-            return -1
-        }
-        var t = CirType(k = "ptr", to = to)
-        return intern(d, "ptr:{to}", t)
-    }
-    if (bare |> ends_with("]")) {
-        // the first bracket is the outer dimension, as in `type_from_qual`
-        let open = find(bare, ")[") + 1
-        let close = find(bare, "]", open)
-        if (open > 0 && close > open) {
-            let elem = unnamed_record_type(d, slice(bare, 0, open) + slice(bare, close + 1), at)
-            if (elem < 0) {
-                return -1
-            }
-            let count = dimension_count(d, strip(slice(bare, open + 1, close)), qual, at)
-            if (count == -2) {
-                return -1
-            }
-            var t = CirType(k = "array", elem = elem, count = count)
-            return intern(d, "array:{elem}:{count}", t)
+    var open = -1
+    for (opening in fixed_array("(unnamed ", "(anonymous ")) {
+        let found = find(bare, opening)
+        if (found >= 0 && (open < 0 || found < open)) {
+            open = found
         }
     }
-    let tagged = tagged_type(d, bare, at)
-    if (tagged != -2) {
-        return tagged
+    var close = -1
+    peek_data(bare) $(view) {
+        close = closing_paren(view, open)
+        while (close > 0 && close + 3 < length(view) && slice(view, close + 1, close + 4) == "::(") {
+            close = closing_paren(view, close + 3)
+        }
     }
-    fail(d, "unsupported type spelling `{qual}`", at)
-    return -1
+    if (close < 0) {
+        fail(d, "unsupported type spelling `{qual}`", at)
+        return -1
+    }
+    let rec = tagged_type(d, slice(bare, 0, close + 1), at)
+    if (rec < 0) {
+        return rec
+    }
+    let decl = strip(slice(bare, close + 1))
+    return empty(decl) ? rec : applied_declarator(d, rec, decl, at)
 }
 
 // `R (P, ...)`: the return type before the paren, the parameters split at the top level

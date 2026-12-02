@@ -1074,6 +1074,12 @@ def p9_function_pointer_fixtures(t : T?) {
         // a variable-length dimension inside a group (`int (*(*[n])(int))(int)`) fails closed
         rejects(t, "group_vla", "int f(int n) \{ int (*(*g[n])(int))(int); g[0] = 0; return g[0] == 0; \}\nint main(void) \{ return f(2); \}\n", "`*[n]`: a variable-length array is not lowered")
     }
+    t |> run("an unnamed record under a declarator (the decay of an array of its rows, a pointer to a pointer, a parameter of the decayed type) is the one complete record") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_unnamed_rows", text)
+        let res <- convert("{FIXTURES}/p9_unnamed_rows.c", path_join(work_root, "p9_unnamed_rows_cir"), "linux")
+        t |> equal(res.cir_text |> find("\"size\": -1") < 0, true, "an incomplete record in:\n{res.cir_text}")
+    }
 }
 
 // P7.5's C99 completeness fixtures
