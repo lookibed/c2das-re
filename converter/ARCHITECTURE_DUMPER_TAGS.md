@@ -1,4 +1,4 @@
-# converter Architecture - Dumper A's tags defined again and GNU type keywords
+# converter Architecture - Dumper A's tags defined again, GNU type keywords and the pinned clang
 
 Companion to `ARCHITECTURE.md` in this folder, continuing section 3 of `ARCHITECTURE_DUMPER.md`.
 
@@ -98,3 +98,14 @@ record: the decay `struct __jmp_buf_tag *` and a pointer to the array, `(*)[1]`,
 it, and a function taking one (`void (struct __jmp_buf_tag *)`) is a function; a main-file
 definition of `struct __jmp_buf_tag` (a file that includes no header declares glibc's tag itself)
 adds no record.
+
+### The pinned clang {#clang-pin}
+
+Every dump, Dumper A's or Dumper C's, runs the clang `default_clang()` names (the libclang
+archive's `bin/clang` under `PATH_TO_LIBCLANG`, else `clang` on PATH) or the one the caller
+passes, and reads that clang's AST and predefined state, so a clang of another major version than
+the libclang `VERSIONS.md` pins (`libclang: LLVM <version>`, the line preflight's `env` gate
+reads) dumps another program with no error. The pipeline refuses such a dump before clang runs
+(`pinned_clang_refusal`), naming the clang's path, its version and the pin, and how to select the
+pinned one; the major version decides, as the AST and the predefined state change with it. The
+pin is read from `VERSIONS.md` at run time, and each clang's `--version` is asked once a process.

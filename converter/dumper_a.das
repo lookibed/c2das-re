@@ -4354,13 +4354,6 @@ def dump_decl(var d : Dumper; js : JsonValue?) : CirDecl? {
     return null
 }
 
-def private clang_version(clang : string) : string {
-    var out : string
-    run_and_capture([clang, "--version"], out, 30.0)
-    let first = split(out, "\n")[0]
-    let at = find(first, "clang version ")
-    return at < 0 ? first : split(slice(first, at + length("clang version ")), " ")[0]
-}
 
 // one record or enum definition as the layout guard compares it: `key` names it across two parses
 // of the unit (its tag, the path through its owner for an unnamed record nested in a record, else
@@ -4683,6 +4676,55 @@ def private merge_tentative(var d : Dumper; var cd : CirDecl?) : bool {
 //! (`scripts/env.sh`), else whatever `clang` is on PATH.
 def default_clang : string =>
     has_env_variable("PATH_TO_LIBCLANG") ? get_env_variable("PATH_TO_LIBCLANG") + "/bin/clang" : "clang"
+
+// the version `clang --version` names of each clang this process has asked, by its path: the
+// query runs once per clang, never per unit
+var private clang_versions : table<string; string>
+
+// the version the first line of `clang --version` of the clang at `clang` names after `clang
+// version `, else that whole line ("" when the clang does not run)
+def private clang_version(clang : string) : string {
+    if (!key_exists(clang_versions, clang)) {
+        var out : string
+        run_and_capture([clang, "--version"], out, 30.0)
+        let first = split(out, "\n")[0]
+        let at = find(first, "clang version ")
+        clang_versions[clang] = at < 0 ? first : split(slice(first, at + length("clang version ")), " ")[0]
+    }
+    return clang_versions?[clang] ?? ""
+}
+
+//! The LLVM version `VERSIONS.md` (repo root) pins for libclang, from its `libclang: LLVM <version>`
+//! line, the one preflight's `env` gate reads; "" when the file or the line is missing.
+def pinned_llvm_version : string {
+    let at = get_line_info()
+    let versions = path_join(dir_name(dir_name(get_full_file_name(string(at.fileInfo.name)))), "VERSIONS.md")
+    for (line in split(stat(versions).is_reg ? fread(versions) : "", "\n")) {
+        if (line |> starts_with("libclang: LLVM ")) {
+            return split(slice(line, length("libclang: LLVM ")), " ")[0]
+        }
+    }
+    return ""
+}
+
+// the major version of the version `version`, its digits before the first `.`
+def private major_of(version : string) : string => split(version, ".")[0]
+
+//! Why a dump with the clang at `clang`, whose `--version` names `version`, is refused under the
+//! pinned LLVM version `pinned`: "" when the two major versions agree; else the dump would read
+//! another clang's AST and predefined state with no error.
+def clang_version_refusal(clang, version, pinned : string) : string {
+    if (!empty(pinned) && !empty(version) && major_of(version) == major_of(pinned)) {
+        return ""
+    }
+    let pin = empty(pinned) ? "no version (VERSIONS.md names no `libclang: LLVM` line)" : "LLVM {pinned}"
+    return "the clang `{clang}` is version {empty(version) ? "unknown (no `clang version` banner)" : version}, and VERSIONS.md pins {pin} for libclang: a dump needs the pin's major version; set PATH_TO_LIBCLANG to the pinned archive (`. scripts/env.sh`), whose bin/clang the converter then runs"
+}
+
+//! `clang_version_refusal` of the clang at `clang` under `VERSIONS.md`'s pin: every dump runs it
+//! before clang does, and asks each clang its version once a process.
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#clang-pin")]
+def pinned_clang_refusal(clang : string) : string => clang_version_refusal(clang, clang_version(clang), pinned_llvm_version())
 
 //! The flags of every clang run of the dumper's frontend besides the target, the macros and the
 //! include path: plain `char` is unsigned under both dialects, and no warning is read.
