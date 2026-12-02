@@ -198,7 +198,7 @@ is clang's, since the JSON writes a `ConstantExpr` without its value: the libcla
 `clang_Cursor_Evaluate`'s value of each end by the label's key, so a cast narrows it and a label
 clang folds past its type's range under the GNU extension is the value clang folds, and a label
 one place spells that clang values apart (a header included twice) is refused; a GNU case range (`case
-1 ... 3`) is a `case` with `hi`, and every value is as the controlling type holds it; an empty one (`lo` above `hi` there) is no marker, its statement stays. A function's labels are read before its body (a `GotoStmt` names its
+1 ... 3`) is a `case` with `hi`, and every value is as the controlling type holds it but a plain label of a signed type no wider than an unsigned controlling type, which keeps its own type's value (`case -1:` under `unsigned` is -1, the emitter's `-1u`); an empty one (`lo` above `hi` there) is no marker, its statement stays. A function's labels are read before its body (a `GotoStmt` names its
 label by declaration id, and the label may follow the goto): a `LabelStmt` is a `label` marker
 followed by its statement, flattened like a case, a `GotoStmt` is a `goto` naming the label, and
 an `IndirectGotoStmt` (a computed goto through a label address) is outside the dialect.

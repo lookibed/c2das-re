@@ -136,7 +136,9 @@ def test_case_labels(t : T?) {
         has_text(t, function_text(text, "narrow"), "        case(-1) \{\n")
         has_text(t, function_text(text, "narrow"), "        case(254) \{\n")
         has_text(t, function_text(text, "narrow"), "        case(0) \{\n")
-        has_text(t, function_text(text, "converted"), "        case(4294967295u) \{\n")
+        // an `int` label keeps its own value under `unsigned`, spelled as the source spells it; a
+        // wider one is the value the controlling type holds
+        has_text(t, function_text(text, "converted"), "        case(-1u) \{\n")
         has_text(t, function_text(text, "converted"), "        case(5u) \{\n")
     }
     t |> run("a label clang folds past its type's range under the GNU extension is the value clang folds, `/` and `%` alike") @(t : T?) {

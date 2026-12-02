@@ -3956,6 +3956,21 @@ def private held_in(t : CirType; v : int64) : int64 {
     return t.is_signed && (low >> int64(t.w - 1)) != 0l ? low - (1l << int64(t.w)) : low
 }
 
+// clang's value `v` of the plain case label `operand` as the controlling type `cond` holds it, but
+// for a label of a signed type no wider than an unsigned `cond`, which converts without loss: its
+// own type's value, so `case -1:` under `unsigned` is -1 (the emitter's `-1u`), as the source spells it
+def private label_value(var d : Dumper; operand : JsonValue?; cond : CirType; v : int64; at : CirLoc) : int64 {
+    if (cond.k != "int" || cond.is_signed || cond.w >= 64 || node_kind(operand) != "ImplicitCastExpr" || child_count(operand) < 1) {
+        return held_in(cond, v)
+    }
+    let source_t = node_type(d, (operand?["inner"] as _array)[0], at)
+    if (source_t < 0) {
+        return held_in(cond, v)
+    }
+    let lossless = d.tu.types[source_t].k == "int" && d.tu.types[source_t].is_signed && d.tu.types[source_t].w <= cond.w
+    return lossless ? held_in(d.tu.types[source_t], v) : held_in(cond, v)
+}
+
 def private dump_case(var d : Dumper; js : JsonValue?; var into : array<CirStmt?>) : bool {
     let at = loc_of(d, js)
     let kind = node_kind(js)
@@ -3981,7 +3996,7 @@ def private dump_case(var d : Dumper; js : JsonValue?; var into : array<CirStmt?
             return false
         }
         let ends = d.case_by_loc?[key] ?? (lo = 0l, hi = 0l)
-        let v = held_in(d.tu.types[cond_t], ends.lo)
+        let v = is_range ? held_in(d.tu.types[cond_t], ends.lo) : label_value(d, (kids as _array)[0], d.tu.types[cond_t], ends.lo, at)
         let hi = is_range ? held_in(d.tu.types[cond_t], ends.hi) : 0l
         let unsigned64 = d.tu.types[cond_t].k == "int" && !d.tu.types[cond_t].is_signed && d.tu.types[cond_t].w >= 64
         let empty_range = is_range && (unsigned64 ? uint64(v) > uint64(hi) : v > hi)
