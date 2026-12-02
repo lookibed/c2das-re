@@ -261,9 +261,9 @@ The rule list is C11 6.4's pp-token grammar with clang's choices where the stand
 - a raw string literal, `R"delim(...)delim"` with the string prefixes, is one STRING_LITERAL, a
   newline inside it included (clang 22 under gnu17). Its end repeats the delimiter, which no regular
   expression matches, so the `R"` rule's action reads the delimiter (up to 16 printable ASCII bytes
-  but a blank, `(`, `)` and `\`) and scans for `)delim"`. As in clang, a malformed delimiter makes it
-  OTHER through the next `"`, with clang's error at the byte ending the delimiter, and one nothing
-  closes OTHER to the file's end, with clang's error at its start - on a directive's line too;
+  but a blank, `(`, `)` and `\`) and scans for `)delim"`. As in clang, a malformed delimiter - a
+  line splice in it is its `\` - makes it OTHER through the next `"`, with clang's error at the byte
+  ending the delimiter, and one nothing closes OTHER to the file's end, with clang's error at its start;
 - every punctuator of 6.4.6, `#` and `##` among them, and `::`, which clang 22 lexes as one token
   under gnu17, the longest first; the six digraphs, which clang takes under gnu17, have the kind of
   the punctuator they spell and keep their spelling;
@@ -280,7 +280,7 @@ bits) ends the name and is an OTHER token with clang's error, on a directive's l
 whitespace (`a\u00A0b`), a code point past U+10FFFF (clang refuses it at the compile) and, first,
 one D.1 does not admit (`\u0301x`) end it silently; any other is in the name past the first
 character, as clang's `-E` lexes them (`identifier_or_ucn`). A named UCN stays in the name unread,
-an error. A raw string's line splice is removed; clang keeps it in the spelling.
+an error. A line splice in a raw string's body is removed; clang keeps it in the spelling.
 
 ### The token flags across comments {#pp-flags}
 

@@ -125,6 +125,7 @@ struct PpLexer {
     tok : PpToken
     file : int
     splices : array<PpSplice>   //!< empty when the file holds no line splice: the scanner reads the file's own bytes
+    lone_crs : array<int>       //!< the working-buffer offsets of the newlines a lone `\r` became
     applied : int               //!< the splices that lie before `tok`
     diags : array<PpDiag>
     name : array<uint8>         //!< the UTF-8 name of an identifier spelled with a UCN, reused
@@ -568,12 +569,18 @@ def private raw_string(var lx : FlexLexer) : int {
             close = find(lx.bytes, ')', close + 1)
         }
     } else {
-        let quote = find(lx.bytes, '"', open)
-        stop = quote >= 0 && quote < lx.len ? quote + 1 : lx.len
+        stop = refused_raw_string_end(lx, open)
     }
     advance(lx, stop)
     lx.tok.len = stop - lx.tok.start
     return kind
+}
+
+//! where a raw string clang refuses ends, its delimiter opening at `open`: past the next `"`, or at
+//! the file's end
+def private refused_raw_string_end(lx : FlexLexer; open : int) : int {
+    let quote = find(lx.bytes, '"', open)
+    return quote >= 0 && quote < lx.len ? quote + 1 : lx.len
 }
 
 //! the `count` bytes at `a` equal those at `b`
@@ -605,7 +612,7 @@ def private is_lone_cr(bytes : array<uint8>; at, len : int) : bool =>
 //! `bytes` past translation phases 1 and 2 in a new buffer - every line splice removed, every lone
 //! `\r` a `\n` - and the table mapping it back to the file; `first` is the first byte they change
 [arch(at="ARCHITECTURE.md#pp-phases")]
-def private rewritten(bytes : array<uint8>; len, first : int; var splices : array<PpSplice>) : array<uint8> {
+def private rewritten(bytes : array<uint8>; len, first : int; var splices : array<PpSplice>; var lone_crs : array<int>) : array<uint8> {
     var out : array<uint8>
     out |> reserve(len + 1)
     for (i in range(first)) {
@@ -618,7 +625,12 @@ def private rewritten(bytes : array<uint8>; len, first : int; var splices : arra
             splices |> push(PpSplice(at = length(out), from = at, orig = at + n))
             at += n
         } else {
-            out |> push(is_lone_cr(bytes, at, len) ? '\n'u8 : bytes[at])
+            if (is_lone_cr(bytes, at, len)) {
+                lone_crs |> push(length(out))
+                out |> push('\n'u8)
+            } else {
+                out |> push(bytes[at])
+            }
             at++
         }
     }
@@ -661,12 +673,13 @@ def pp_open(var lx : PpLexer; var bytes : array<uint8>; file : int; name : strin
     lx.tok = PpToken(sym = -1)
     lx.applied = 0
     lx.splices |> clear()
+    lx.lone_crs |> clear()
     let len = length(bytes)
     let first = first_rewrite(bytes, len)
     if (first < 0) {
         lx.flex.bytes <- bytes
     } else {
-        lx.flex.bytes <- rewritten(bytes, len, first, lx.splices)
+        lx.flex.bytes <- rewritten(bytes, len, first, lx.splices, lx.lone_crs)
     }
     lx.flex.len = length(lx.flex.bytes)
     lx.flex.bytes |> push(0u8)
@@ -764,25 +777,67 @@ def private diagnose_ucn(var lx : PpLexer; u : Ucn) {
     lx.diags[length(lx.diags) - 1].when_skipped = fault != UcnFault.overflow
 }
 
-// a delimiter byte as clang's diagnostic prints it: a printable ASCII byte and a horizontal blank as
-// itself, another ASCII byte as its code point, a byte past ASCII in hex
+// a delimiter byte as clang's diagnostic prints it: a printable ASCII byte and a blank but the newline
+// as itself, another ASCII byte as its code point, a byte past ASCII in hex
 def private raw_delimiter_char(b : int) : string {
     return "<{fmt(":02X", b)}>" if (b >= 0x80)
-    return to_char(b) if ((b >= ' ' && b < 0x7F) || b == '\t' || b == '\v' || b == '\f')
+    return to_char(b) if ((b >= ' ' && b < 0x7F) || b == '\t' || b == '\v' || b == '\f' || b == '\r')
     return "<U+{fmt(":04X", b)}>"
 }
 
-//! clang's error at the BAD_RAW_STRING token `t` just read, on a directive's line too: at the byte
-//! ending a malformed delimiter, or at the token when no `)delim"` closes it
-[arch(at="ARCHITECTURE.md#pp-tokens")]
-def private diagnose_raw_string(var lx : PpLexer; t : FlexToken) {
+// the offset just past the first `"` of the string literal token `t`
+def private literal_open(lx : PpLexer; t : FlexToken) : int {
     var open = t.start
     while (unsafe(lx.flex.data[open]) != '"'u8) {
         open++
     }
-    open++
-    let stop = raw_delimiter_end(lx.flex, open)
-    let b = int(unsafe(lx.flex.data[stop]))
+    return open + 1
+}
+
+// the working-buffer offset of the first line splice in the raw string delimiter opening at `open`,
+// up to `stop`, the byte ending it, or -1; clang reads a raw string before translation phase 2, so a
+// splice there is its backslash
+def private delimiter_splice(lx : PpLexer; open, stop : int) : int {
+    for (s in lx.splices) {
+        return s.at if (s.at >= open && s.at <= stop)
+        break if (s.at > stop)
+    }
+    return -1
+}
+
+//! the raw string token just read, whose delimiter a line splice breaks, made clang's refused one:
+//! OTHER through the next `"`, the scanner reading on from there, and clang's error
+[arch(at="ARCHITECTURE.md#pp-tokens")]
+def private refuse_spliced_raw_string(var lx : PpLexer) {
+    let t & = unsafe(lx.flex.tok)
+    let stop = refused_raw_string_end(lx.flex, literal_open(lx, t))
+    lx.flex.pos = t.start
+    lx.flex.line = t.line
+    lx.flex.col = t.col
+    advance(lx.flex, stop)
+    lx.flex.tok.len = stop - t.start
+    lx.flex.prev_end = stop
+    lx.flex.prev_end_line = lx.flex.col == 1 ? lx.flex.line - 1 : lx.flex.line
+    lx.tok.kind = int(PpTok.OTHER)
+    place(lx, t)
+    diagnose_raw_string(lx, t)
+}
+
+//! clang's error at the BAD_RAW_STRING token `t` just read, on a directive's line too: at the byte
+//! ending a malformed delimiter - a line splice's backslash, a lone `\r` as itself - or at the token
+//! when no `)delim"` closes it
+[arch(at="ARCHITECTURE.md#pp-tokens")]
+def private diagnose_raw_string(var lx : PpLexer; t : FlexToken) {
+    let open = literal_open(lx, t)
+    var stop = raw_delimiter_end(lx.flex, open)
+    var b = int(unsafe(lx.flex.data[stop]))
+    let splice = delimiter_splice(lx, open, stop)
+    if (splice >= 0) {
+        stop = splice
+        b = '\\'
+    } elif (b == '\n' && has_value(lx.lone_crs, stop)) {
+        b = '\r'
+    }
     if (b == '(') {
         diagnose(lx, "raw string missing terminating delimiter ){slice(lx.flex.bytes, open, stop)}\"")
     } else {
@@ -807,6 +862,12 @@ def private has_named_ucn(p : uint8 const?; len : int) : bool {
         return true if (int(unsafe(p[i])) == '\\' && int(unsafe(p[i + 1])) == 'N' && int(unsafe(p[i + 2])) == '{')
     }
     return false
+}
+
+// whether the string literal token `t` is a raw string whose delimiter a line splice breaks
+def private is_spliced_raw_string(lx : PpLexer; t : FlexToken) : bool {
+    let open = literal_open(lx, t)
+    return unsafe(lx.flex.data[open - 2]) == 'R'u8 && delimiter_splice(lx, open, raw_delimiter_end(lx.flex, open)) >= 0
 }
 
 //! Read the next token into `lx.tok`; false at the end of the file, `lx.tok.kind` then EOF.
@@ -839,6 +900,8 @@ def pp_next(var lx : PpLexer) : bool {
     } elif (t.kind == int(PpTok.BAD_RAW_STRING)) {
         lx.tok.kind = int(PpTok.OTHER)
         diagnose_raw_string(lx, t)
+    } elif (t.kind == int(PpTok.STRING_LITERAL) && !empty(lx.splices) && is_spliced_raw_string(lx, t)) {
+        refuse_spliced_raw_string(lx)
     } elif (t.kind == int(PpTok.BAD_UCN)) {
         lx.tok.kind = int(PpTok.OTHER)
         diagnose_ucn(lx, read_ucn(unsafe(lx.flex.data + t.start), 0, t.len))
@@ -847,6 +910,19 @@ def pp_next(var lx : PpLexer) : bool {
         lx.diags[length(lx.diags) - 1].on_lines = true
     }
     return true
+}
+
+//! The rest of the current line, its bytes up to its newline, no token lexed - a `#error` or
+//! `#warning` line, which clang reads so; the scanner reads on from the newline.
+[arch(at="ARCHITECTURE_PP.md#pp-poison")]
+def pp_rest_of_line(var lx : PpLexer) : string {
+    let from = lx.flex.pos
+    var stop = from
+    while (stop < lx.flex.len && unsafe(lx.flex.data[stop]) != '\n'u8 && unsafe(lx.flex.data[stop]) != '\r'u8) {
+        stop++
+    }
+    advance(lx.flex, stop)
+    return slice(lx.flex.bytes, from, stop)
 }
 
 //! Where the reader stands: the current token's place, or past the file's last byte once `pp_next`

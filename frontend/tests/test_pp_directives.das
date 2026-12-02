@@ -447,7 +447,7 @@ def test_define_errors(t : T?) {
 def test_error_warning(t : T?) {
     var pp <- started([("main.c", "a\n  #error  bad   thing \"here\"\n#warning careful\nb\n")])
     t |> equal(stream(pp), "a b")
-    t |> equal(diagnostics(pp), "E 2:4 #error bad thing \"here\" | W 3:2 #warning careful")
+    t |> equal(diagnostics(pp), "E 2:4 #error bad   thing \"here\" | W 3:2 #warning careful")
 }
 
 [test(description = "the null directive is nothing, an unknown directive is an error and its line is dropped")]
@@ -980,6 +980,15 @@ def test_error_warning_lines_raw(t : T?) {
     var pp <- started([("main.c", "#pragma GCC poison zap\n#warning zap here\n#error zap\nzap\n")])
     t |> equal(stream(pp), "zap")
     t |> equal(diagnostics(pp), "W 2:2 #warning zap here | E 3:2 #error zap | E 4:1 attempt to use a poisoned identifier")
+}
+
+[test(description = "an #error or #warning line is read to its end as clang reads it, no token lexed: a raw string on it is no error and one nothing closes ends with the line, a comment opening on it is message text, the message is the line past its leading blanks (clang 22 -E)")]
+def test_error_warning_lines_read_to_their_end(t : T?) {
+    var pp <- started([("main.c", ("#warning R\"a b\"\nint x;\n#warning R\"q(\nint y;\n#warning    a   b  // c /* d\nint z; */ int w;\n" +
+                                   "#error R\"a b\"\nint v;\n"))])
+    t |> equal(stream(pp), "int x ; int y ; int z ; * / int w ; int v ;")
+    t |> equal(diagnostics(pp), "W 1:2 #warning R\"a b\" | W 3:2 #warning R\"q( | W 5:2 #warning a   b  // c /* d | E 7:2 #error R\"a b\"")
+    t |> equal(lexer_marks(pp), "")
 }
 
 [test(description = "a bad byte on an active directive's line is marked directive, as clang does not diagnose it; one in the text is not, and an unterminated comment on a directive's line is no directive mark")]

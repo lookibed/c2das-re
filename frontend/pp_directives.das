@@ -444,7 +444,7 @@ struct Preprocessor {
     eval : PpEval                       //!< the `#if` evaluator: its line, target, feature table (the caller's to set) and last diagnostics
     lexer_diags_seen : int              //!< the entries of `lx.diags` whose token was consumed, and so marked
     poisoned : table<int; bool>         //!< the names `#pragma GCC poison` poisoned: any later use is an error
-    reading_raw : bool                  //!< a `#pragma`, `#error` or `#warning` line is being read: a poisoned name in it is no use the read reports
+    reading_raw : bool                  //!< a `#pragma` line is being read: a poisoned name in it is no use the read reports
     sym_gcc : int
     sym_clang : int
     sym_poison : int
@@ -775,8 +775,8 @@ def private read_line(var pp : Preprocessor; from_current : bool) {
     }
 }
 
-//! the rest of a `#pragma`, `#error` or `#warning` line into `pp.line`, read as clang reads it, with
-//! no poisoned name reported
+//! the rest of a `#pragma` line into `pp.line`, read as clang reads it, with no poisoned name
+//! reported
 [arch(at="ARCHITECTURE_PP.md#pp-poison")]
 def private read_raw_line(var pp : Preprocessor) {
     pp.reading_raw = true
@@ -1948,6 +1948,17 @@ def private push_pop_macro(var pp : Preprocessor) : bool {
     return true
 }
 
+// the message of a `#error` or `#warning` line of text `line`: past its leading spaces, as clang's
+def private message_text(line : string) : string {
+    var from = 0
+    peek_data(line) $(chars) {
+        while (from < length(chars) && chars[from] == ' 'u8) {
+            from++
+        }
+    }
+    return slice(line, from)
+}
+
 def private do_pragma(var pp : Preprocessor; at : PpToken) {
     read_raw_line(pp)
     pp_pragma_line(pp, at)
@@ -2171,8 +2182,7 @@ def private active_directive(var pp : Preprocessor; at : PpToken; d : PpDirectiv
     } elif (d == PpDirective.line) {
         do_line(pp, at, false)
     } elif (d == PpDirective.error || d == PpDirective.warning) {
-        read_raw_line(pp)
-        let what = "#{d == PpDirective.error ? "error" : "warning"} {held_text(pp.line, pp.line_text)}"
+        let what = "#{d == PpDirective.error ? "error" : "warning"} {message_text(pp_rest_of_line(pp.lx))}"
         diagnose_at(pp, d == PpDirective.error ? PpSeverity.error : PpSeverity.warning, at, what)
     } elif (d == PpDirective.pragma) {
         do_pragma(pp, at)

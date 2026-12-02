@@ -278,14 +278,14 @@ use is a name consumed outside a skipped group (`consumed`, the moment section 5
 diagnostic): in the text, a macro argument, a `#define`'s name and body, `#ifdef`, `#undef`,
 `defined`'s operand, an `#elif` or `#else` line read as an active group's (section 53), and another
 pragma's line, which its pragma checks (`pp_pragma_line`, a `_Pragma` operand's too) since the
-poison line itself names them unchecked. A `#pragma`, `#error` or `#warning` line is read raw
-(`read_raw_line`), as clang reads it, so a poisoned name in a message is text; a name `##` forms is
-checked as it is pasted (`pp_poisoned`). A macro body read before the poison expands to the name
-with no error, as clang's does: its tokens were read before. A name poisoned again is passed over,
-and so are `__VA_ARGS__` and `__VA_OPT__`, which clang keeps poisoned outside a variadic body with
-diagnostics of their own; a defined macro, a builtin name among them, is poisoned with clang's
-warning "poisoning existing macro"; a token that is no name is clang's error "can only poison
-identifier tokens" and ends the list.
+poison line itself names them unchecked. A `#pragma` line is read raw (`read_raw_line`) and a
+`#error` or `#warning` line as text to its newline (`pp_rest_of_line`), as clang reads them, so a
+poisoned name in a message is text; a name `##` forms is checked as it is pasted (`pp_poisoned`). A
+macro body read before the poison expands to the name with no error, as clang's does: its tokens
+were read before. A name poisoned again is passed over, and so are `__VA_ARGS__` and `__VA_OPT__`,
+which clang keeps poisoned outside a variadic body with diagnostics of their own; a defined macro, a
+builtin name among them, is poisoned with clang's warning "poisoning existing macro"; a token that
+is no name is clang's error "can only poison identifier tokens", ending the list.
 
 `#pragma GCC error` and `#pragma GCC warning` raise an error and a warning at the pragma's kind
 token whose text is the value of the plain string literals after it, joined, `\` escapes read as
