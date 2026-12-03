@@ -157,10 +157,12 @@ at each key in tree order, each node id once, before the walk. A node's instance
 at its key. Where the pass meets the key and the two counts differ, or the ordinal has no cursor,
 the node fails closed at its location; a key the pass never meets pairs nothing, as before.
 Families keyed so: typedef declarations (`TypedefDecl`), enum definitions (`EnumDecl` with
-enumerators), and references to enum constants (`DeclRefExpr` whose declaration is an
-`EnumConstantDecl`), each naming its own enum's instance. Two unnamed enums at one location, which
-clang spells alike as `(unnamed at f:l:c)`, are a tag defined again ([shared tags](#shared-tags)),
-each unnamed still; at file scope one names the declarations that follow it, up to the next; the values of `sizeof`-like traits
+enumerators), record definitions (`RecordDecl` with `completeDefinition`), and references to enum
+constants (`DeclRefExpr` whose declaration is an `EnumConstantDecl`), each naming its own enum's
+instance. Two unnamed enums or records at one location, which clang spells alike as
+`(unnamed at f:l:c)`, are a tag defined again ([shared tags](#shared-tags)), each unnamed still,
+except two that one record's members spell from one macro expansion (a record's fields read their
+types by spelling alone), which fail closed; at file scope one names the declarations that follow it, up to the next; the values of `sizeof`-like traits
 (`UnaryExprOrTypeTraitExpr`, `TypeTraitExpr`, a `__builtin_classify_type` call) are paired so only at
 a key whose instances clang values apart, since libclang also walks a trait inside a declarator's
 array bound, which the dump does not write: a key where all agree keeps its one value. The

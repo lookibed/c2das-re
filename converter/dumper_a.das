@@ -172,7 +172,9 @@ struct Dumper {
     // the declaration statement being dumped declares a tag and nothing else (`struct T;`)
     lone_tag_decl : bool
     record_by_loc : table<string; int>
-    record_hash : table<string; uint>
+    record_instances : InstanceSet
+    // each unnamed record's spelling with the hash of the record holding it as a member's type
+    unnamed_members : table<string>
     // libclang's canonical spelling of each typedef name, a file-scope declaration's where the
     // name has one; the names two declarations give two types (`typedef T T2, *T` in a block
     // under a file-scope `T`), the canonical spelling of each declaration by its key and by its
@@ -437,13 +439,10 @@ def private complete_locs(var js : JsonValue?; var last : LocState&) {
 // same target and dialect flags as the JSON dump; the pass is the layout read-out of
 // docs/very-detailed-plan.md section 4.1
 def private register_record(var d : Dumper; var c : CXCursor) {
-    let key = cursor_key(d, c)
+    // a block-scoped record is visited under its statement and again under the variable's type;
+    // two inclusions of one file, or one macro expansion, define two at one location
+    let key = instance_key(d, d.record_instances, c)
     if (key_exists(d.record_by_loc, key)) {
-        // a block-scoped record is visited under its statement and again under the variable's
-        // type; another cursor at the same key is a second record one macro expansion made
-        if ((d.record_hash?[key] ?? 0u) != clang_hashCursor(c)) {
-            fail(d, "anonymous records from one macro expansion are not dumped yet", cursor_loc(c))
-        }
         return
     }
     var ct = clang_getCursorType(c)
@@ -456,12 +455,21 @@ def private register_record(var d : Dumper; var c : CXCursor) {
     rec.c_spelling = rec.spelling
     // an unnamed record is spelled by its expansion location, which a macro shares
     let unnamed = find(rec.spelling, "(anonymous ") >= 0 || find(rec.spelling, "(unnamed ") >= 0
-    if (key_exists(d.record_by_spelling, rec.spelling)) {
-        if (unnamed) {
+    var holder = clang_getCursorSemanticParent(c)
+    let holder_kind = clang_getCursorKind(holder)
+    let member = "{rec.spelling}|{clang_hashCursor(holder)}"
+    if (unnamed && (holder_kind == CXCursorKind.StructDecl || holder_kind == CXCursorKind.UnionDecl)) {
+        if (key_exists(d.unnamed_members, member)) {
+            // one record's members whose types one macro expansion spells twice, which the
+            // record's fields read by their spelling alone
             fail(d, "anonymous records from one macro expansion are not dumped yet", cursor_loc(c))
             return
         }
-        // a tag defined again in another scope: keyed apart until `name_shared_tags` names it
+        d.unnamed_members |> insert(member)
+    }
+    if (key_exists(d.record_by_spelling, rec.spelling)) {
+        // a tag defined again in another scope, or an unnamed one clang spells by the location
+        // two definitions share: keyed apart until `name_shared_tags` names it
         d.shared_tags |> insert(rec.spelling)
         rec.spelling = "{rec.spelling}#{length(d.records)}"
     }
@@ -472,7 +480,8 @@ def private register_record(var d : Dumper; var c : CXCursor) {
         let fk = clang_getCursorKind(fc)
         if ((fk == CXCursorKind.StructDecl || fk == CXCursorKind.UnionDecl) && clang_isCursorDefinition(fc) != 0u) {
             register_record(d, fc)
-            let inner = d.record_by_loc?[cursor_key(d, fc)] ?? -1
+            let inner_key = instance_key(d, d.record_instances, fc)
+            let inner = d.record_by_loc?[inner_key] ?? -1
             if (inner >= 0 && clang_Cursor_isAnonymousRecordDecl(fc) != 0u) {
                 // an anonymous member: libclang visits its record, never the implicit field
                 let bit_off = anonymous_offset(d, ct, inner)
@@ -480,7 +489,7 @@ def private register_record(var d : Dumper; var c : CXCursor) {
                     fail(d, "anonymous member of `{rec.spelling}` exposes no field name; not dumped yet", cursor_loc(fc))
                 }
                 var canonical = clang_getCanonicalType(clang_getCursorType(fc))
-                rec.fields |> push(ClangField(loc_key = cursor_key(d, fc), spelling = string(clang_getTypeSpelling(canonical)), bit_off = bit_off))
+                rec.fields |> push(ClangField(loc_key = inner_key, spelling = string(clang_getTypeSpelling(canonical)), bit_off = bit_off))
             }
         } elif (fk == CXCursorKind.EnumDecl && clang_isCursorDefinition(fc) != 0u) {
             register_enum(d, fc)
@@ -508,7 +517,6 @@ def private register_record(var d : Dumper; var c : CXCursor) {
     }
     d.record_by_spelling[rec.spelling] = idx
     d.record_by_loc[key] = idx
-    d.record_hash[key] = clang_hashCursor(c)
     d.records |> emplace(rec)
 }
 
@@ -517,27 +525,20 @@ def private register_record(var d : Dumper; var c : CXCursor) {
 def private in_block_scope(var c : CXCursor) : bool => clang_getCursorKind(clang_getCursorSemanticParent(c)) != CXCursorKind.TranslationUnit
 
 // whether a record definition lies in a function's parameter list: before the function's body
+// in the unit's order, which tells a file the body includes from one ahead of it
 def private in_prototype_scope(var c : CXCursor) : bool {
     var owner = clang_getCursorSemanticParent(c)
     if (clang_getCursorKind(owner) != CXCursorKind.FunctionDecl) {
         return false
     }
-    var body_at = -1
+    var before_body = true
     clang_visitChildren(owner) $(var kid, _parent) {
         if (clang_getCursorKind(kid) == CXCursorKind.CompoundStmt) {
-            body_at = cursor_offset(kid)
+            before_body = clang_isBeforeInTranslationUnit(clang_getCursorLocation(c), clang_getCursorLocation(kid)) != 0u
         }
         return CXChildVisitResult.Continue
     }
-    return body_at < 0 || cursor_offset(c) < body_at
-}
-
-// a cursor's expansion offset in its file
-def private cursor_offset(var c : CXCursor) : int {
-    var file : CXFile
-    var line, column, offset : uint
-    clang_getExpansionLocation(clang_getCursorLocation(c), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
-    return int(offset)
+    return before_body
 }
 
 // an enum whose tag a record of the unit has too (`struct E` at file scope, `enum E` in a block:
@@ -792,6 +793,8 @@ def private number_instances(var d : Dumper; js : JsonValue?) {
         number_instance(d, d.trait_instances, js)
     } elif (kind == "EnumDecl" && child_count(js) > 0) {
         number_instance(d, d.enum_instances, js)
+    } elif (kind == "RecordDecl" && (js?["completeDefinition"] ?? false)) {
+        number_instance(d, d.record_instances, js)
     }
     for (key in fixed_array("array_filler", "inner")) {
         let kids = js?[key]
@@ -1018,7 +1021,7 @@ def private note_type_record(var d : Dumper; typ : CXType; key : string; var not
         return
     }
     let is_enum = t.kind == CXTypeKind.Enum
-    let ridx = is_enum ? (d.enum_by_loc?[instance_key(d, d.enum_instances, definition)] ?? -1) : (d.record_by_loc?[cursor_key(d, definition)] ?? -1)
+    let ridx = is_enum ? (d.enum_by_loc?[instance_key(d, d.enum_instances, definition)] ?? -1) : (d.record_by_loc?[instance_key(d, d.record_instances, definition)] ?? -1)
     if (ridx < 0) {
         return
     }
@@ -2437,7 +2440,7 @@ def private register_external(var d : Dumper; var decl : CXCursor) {
     }
     // a record nested in an external one (`mbstate_t`'s anonymous union) is registered with it,
     // and is external all the same
-    let key = cursor_key(d, definition)
+    let key = instance_key(d, d.record_instances, definition)
     if (!key_exists(d.record_by_loc, key)) {
         register_record(d, definition)
     }
@@ -2599,7 +2602,7 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
 // where the statement expression is a `typeof`'s operand
 [arch(at="ARCHITECTURE_DUMPER_TAGS.md#unwalked-records")]
 def private register_walked_record(var d : Dumper; var c : CXCursor; parent : CXCursorKind) {
-    let first = !key_exists(d.record_by_loc, cursor_key(d, c))
+    let first = !key_exists(d.record_by_loc, instance_key(d, d.record_instances, c))
     register_record(d, c)
     if (first && in_block_scope(c) && (parent != CXCursorKind.DeclStmt || d.stmt_exprs > 0)) {
         anchor_unwalked(d, c, parent != CXCursorKind.DeclStmt)
@@ -2625,7 +2628,7 @@ def private register_walked_enum(var d : Dumper; var c : CXCursor; parent : CXCu
 // declaration statement defines does that from its declaration (`anchor_type`)
 [arch(at="ARCHITECTURE_DUMPER_TAGS.md#unwalked-records")]
 def private anchor_unwalked(var d : Dumper; var c : CXCursor; scoped : bool) {
-    let ridx = d.record_by_loc?[cursor_key(d, c)] ?? -1
+    let ridx = d.record_by_loc?[instance_key(d, d.record_instances, c)] ?? -1
     d.anchored_at_use |> insert(ridx)
     if (scoped) {
         var file : CXFile
@@ -2722,6 +2725,7 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
         order_instances(d.enum_ref_instances)
         order_instances(d.trait_instances)
         order_instances(d.enum_instances)
+        order_instances(d.record_instances)
         share_enum_tags(d)
         if (!empty(d.case_refolds)) {
             refold_case_labels(d, idx, clang, frontend, args)
@@ -6025,7 +6029,7 @@ def private dump_record_decl(var d : Dumper; js : JsonValue?) : bool {
 // the anchor of a record or enum definition: the type from the libclang entry at the node's
 // location, pushed as its `record` or `enumdef` declaration
 def private anchor_type(var d : Dumper; js : JsonValue?; at : CirLoc; is_enum : bool) : bool {
-    let key = is_enum ? node_instance_key(d, d.enum_instances, "enum definition", js, at) : node_key(d, js)
+    let key = is_enum ? node_instance_key(d, d.enum_instances, "enum definition", js, at) : node_instance_key(d, d.record_instances, "record definition", js, at)
     let idx = is_enum ? (d.enum_by_loc?[key] ?? -1) : (d.record_by_loc?[key] ?? -1)
     if (idx < 0) {
         fail(d, "libclang reports no {is_enum ? "enum" : "record"} definition at this location", at)
@@ -6481,8 +6485,8 @@ def private check_layouts(var d : Dumper; frontend : array<string>; inputs : arr
     // records, then enums, each in the order the first pass met them: the first refusal is the same every run
     var inscope laid_out : array<LaidOut>
     laid_out |> resize(length(d.records) + length(d.enums))
-    for (loc, ridx in keys(d.record_by_loc), values(d.record_by_loc)) {
-        laid_out[ridx] = LaidOut(loc = loc, name = d.records[ridx].c_spelling, at = d.records[ridx].at)
+    for (instance, ridx in keys(d.record_by_loc), values(d.record_by_loc)) {
+        laid_out[ridx] = LaidOut(loc = slice(instance, 0, rfind(instance, "#")), name = d.records[ridx].c_spelling, at = d.records[ridx].at)
     }
     for (instance, eidx in keys(d.enum_by_loc), values(d.enum_by_loc)) {
         // the guard's layouts are by location: every instance there is checked against it

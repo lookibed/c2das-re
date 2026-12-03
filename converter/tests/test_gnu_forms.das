@@ -437,6 +437,9 @@ def test_instances(t : T?) {
         // a unit whose blocks declare no typedef twice
         typeof_as_native(t, "enum_macro_blocks", "#include <stdio.h>\n#define BLK(v, body) \{ enum \{ K = v, K2 = K + 1 \} kv = K2; r = r * 10 + kv + K; body \}\nint main(void) \{\n    long r = 0;\n    BLK(1, ;)\n    BLK(2, BLK(3, r += K;) r += K;)\n    printf(\"%ld\\n\", r);\n    return 0;\n\}\n")
     }
+    t |> run("a record a `.def` included in two functions or in two or more blocks of one function, or a macro expanded twice, defines at one location, unnamed or named, its field's type or its size given by a macro, typedef-named, nested three deep, an unnamed member's, and a macro's block nested in itself, is each instance's own record") @(t : T?) {
+        same_as_native(t, "p9_instance_record_blocks", "")
+    }
     t |> run("an expression whose first token's expressions name two definitions of one tag, the block's and the outer one, takes each its own record") @(t : T?) {
         typeof_as_native(t, "tag_two_in_one", "#include <stdio.h>\nint main(void) \{\n    struct T \{ int x; int z; \} s1 = \{1, 5\};\n    \{\n        struct T \{ int y; \} s2 = \{2\};\n        printf(\"%d %d %d\\n\", (s2.y, &s1)->x, (s2.y, &s1)->z, (int)sizeof(*(s2.y, &s1)) * 10 + (int)sizeof(s2));\n        return (s2.y, &s1)->x - 1;\n    \}\n\}\n")
     }
