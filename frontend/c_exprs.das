@@ -859,12 +859,23 @@ def c_defined_later(r : CIr; t, tok : int) : bool {
     return (r.complete_from?[u] ?? -1) > tok
 }
 
+// whether pool type `t` is an array of variable length, or an array of such arrays
+def private variable_length(r : CIr; t : int) : bool {
+    var u = unq(r, t)
+    while (r.pool[u].k == "array" && r.pool[u].count != C_VARIABLE_COUNT) {
+        u = unq(r, r.pool[u].elem)
+    }
+    return r.pool[u].k == "array"
+}
+
 // a `sizeof` node of pool type `of_t` at token `tok`, its operand expression (or null) kept in
 // `a` until `c_exprs_use` has interned its types; the size of a record defined only after `tok`
 // is invalid C
 def private sizeof_node(var r : CIr; var p : CParser; of_t : int; var operand : CirExpr?; tok : int) : CirExpr? {
     return null if (!c_tag_complete(r, p))
-    if (c_defined_later(r, of_t, tok)) {
+    if (variable_length(r, of_t)) {
+        return new CirExpr(e = "sizeof_variable", t = c_size_t(r), of_t = of_t, a = operand)
+    } elif (c_defined_later(r, of_t, tok)) {
         c_reject(r, p, tok, "sizeof of a struct or union defined only after it")
         return null
     }

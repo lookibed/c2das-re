@@ -88,6 +88,7 @@ struct CTypes {
     defined_tags : table<string; bool>      //!< every `<kind> <tag>` a definition has named so far, in any scope
     tag_names_of : table<int; string>       //!< a record or enum specifier with a body to the name it takes (`c_tag_names`)
     typedef_defs : table<int; int2>         //!< a typedef name's one file-scope declaration (declaration, declarator), which a record built at an earlier use reads
+    variable_sizes : bool                   //!< a loop-hint count is typed: an array size no integer constant expression gives an array of `C_VARIABLE_COUNT` elements
     tag_defs : table<int; int>              //!< a tag's symbol to its one file-scope definition, built at the tag's first use
     tag_built : table<int; int>             //!< a record or enum specifier with a body to the pool type it defines
     tag_pending : array<int2>               //!< (definition, pool record) a use reached before the definition, not built yet
@@ -242,6 +243,10 @@ def c_builtin_fn_type(var b : CTypes) : int {
 }
 
 //! The qualifier bits of a pool type.
+//! The count of an array of variable length, built only while a loop-hint count is typed, whose
+//! `sizeof` clang's integer-constant-expression check rejects.
+let C_VARIABLE_COUNT = -3
+
 let C_CONST = 1
 let C_VOLATILE = 2
 let C_RESTRICT = 4
@@ -621,7 +626,9 @@ def private is_end(p : CParser; d : int) : bool {
 def private constant_value(var b : CTypes; var p : CParser; n : int; what : string) : int {
     var v = 0l
     let folded = invoke(b.fold, b, p, n, v)
-    if (!folded) {
+    if (!folded && b.variable_sizes) {
+        return C_VARIABLE_COUNT
+    } elif (!folded) {
         refuse(b, p, p.ast.nodes[n].tok, "an {what} other than an integer constant expression")
         return -2
     } elif (v < 0l || v > 2147483647l) {

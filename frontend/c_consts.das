@@ -206,7 +206,7 @@ def private alignof_node(var r : CIr; var p : CParser; node : CNodeRec) : CirExp
     }
     if (align < 0) {
         align = c_type_align(r, of_t)
-        if (align < 0 || kind_of(r, of_t) == "func" || (kind_of(r, of_t) == "array" && r.pool[unq(r, of_t)].count < 0)) {
+        if (align < 0 || kind_of(r, of_t) == "func" || (kind_of(r, of_t) == "array" && r.pool[unq(r, of_t)].count == -1)) {
             delete_expr(operand)
             c_refuse(r, p, node.tok, "an alignment of a type without one")
             return null
@@ -456,7 +456,8 @@ def private binary_state(r : CIr; x : CirExpr?; statics : int) : Fold {
         return Fold.unsure if (!c_fold(r, x.b, d))
         return d == 0l ? Fold.fails : Fold.folds
     } elif (op == "shl" || op == "shr") {
-        return c_fold(r, x.b, d) && d >= 0l ? Fold.folds : Fold.unsure
+        // an emitted static initializer shifts by a negative count as das does
+        return c_fold(r, x.b, d) && (d >= 0l || statics == NO_STATIC) ? Fold.folds : Fold.unsure
     }
     return Fold.folds
 }
@@ -563,12 +564,16 @@ def private initializer_state(r : CIr; x : CirExpr?; statics : int) : Fold {
 }
 
 //! The value of `case` label node `n` into `v`: clang's (`c_fold`), as Dumper A writes clang's value
-//! of every label; false with the error set when the label is no integer constant expression the
+//! of every label; the label's own type interned when `interned`, as Dumper A interns a single
+//! label's type; false with the error set when the label is no integer constant expression the
 //! builder folds.
 [arch(at="ARCHITECTURE_CONSTS.md#c-consts-case")]
-def c_case_value(var r : CIr; var p : CParser; n : int; tok : int; var v : int64&) : bool {
+def c_case_value(var r : CIr; var p : CParser; n : int; tok : int; interned : bool; var v : int64&) : bool {
     var x = c_expr(r, p, n)
     let folded = c_fold(r, x, v)
+    if (folded && interned) {
+        c_types_use(r, x.t)
+    }
     delete_expr(x)
     if (!folded) {
         c_refuse(r, p, tok, "this case label")
@@ -614,6 +619,14 @@ def c_loop_hint_values(var r : CIr; var p : CParser; run : int2) : bool {
 // the value of loop-hint count node `n` into `v`, checked as `Sema::CheckLoopHintExpr` checks it; false
 // with clang's error set at clang's place
 def private hint_count_value(var r : CIr; var p : CParser; n : int; allow_zero : bool; var v : int64&) : bool {
+    r.variable_sizes = true
+    let checked = count_checked(r, p, n, allow_zero, v)
+    r.variable_sizes = false
+    return checked
+}
+
+// the check of loop-hint count node `n` (`hint_count_value`), its arrays of variable length typed
+def private count_checked(var r : CIr; var p : CParser; n : int; allow_zero : bool; var v : int64&) : bool {
     var x = c_expr(r, p, n)
     return false if (x == null)
     let t = r.unqualified[x.t]

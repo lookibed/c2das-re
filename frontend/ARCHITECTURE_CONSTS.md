@@ -94,7 +94,8 @@ so a narrowing cast, an overflow of a narrower type and unsigned 64-bit arithmet
 folds them - and Dumper A writes clang's value of every label. Two labels
 are duplicates when their values converted to the switch's promoted controlling type are equal,
 as clang compares them (`case 0` and `case 4294967296L` under an `int`), which is invalid C; the
-C-IR keeps the label's own value, as Dumper A writes it. A GNU range `case lo ... hi` keeps both
+C-IR keeps the label's own value, as Dumper A writes it, and its type table takes a single label's
+own type where Dumper A interns it, a GNU range's ends' types not. A GNU range `case lo ... hi` keeps both
 ends converted to that type (`case_range`), compared unsigned under a 64-bit unsigned switch; an
 empty range labels nothing. A value two labels share is invalid C, placed as clang places it
 (`case_taken`): at the later of two values, at the range of a value and a range, at the
@@ -110,9 +111,13 @@ it: a count of no integer type, or of `_Bool` or a character type, is "invalid a
 constant expression" where clang's `CheckICE` (`ice_kind`) finds none: a variable, a call other than a
 builtin's that folds, an assignment, a cast other than an integer one or a floating constant's that fits,
 or an operand clang evaluates that holds a comma, a division by zero or `INT_MIN / -1`; such an operand
-left unevaluated by `?:`, `&&` or `||` is taken, a variable there is not. The error stands where clang's evaluator stops
+left unevaluated by `?:`, `&&` or `||` is taken, a variable there is not. A `sizeof` of an array of
+variable length is no integer constant expression either: while a count is typed, an array size no
+integer constant expression gives an array of `C_VARIABLE_COUNT` elements, whose `sizeof` has
+no value and whose alignment is its element's. The error stands where clang's evaluator stops
 (`evaluation_stop`): at the `getExprLoc` of a part it cannot evaluate in its order of evaluation - a
-variable other than a static const one or an array, a call, an assignment, `__builtin_expect`'s first argument, a cast of an address to an integer narrower than the
+variable other than a static const one or an array, a call, an assignment, a variable-length
+`sizeof`, `__builtin_expect`'s first argument, a cast of an address to an integer narrower than the
 address, the left operand of `&&` or `||` - else at the count's first token, where a part it rejects
 with a note of its own (a division by zero, a difference of pointers into two objects,
 `pointer_base`) also leaves it. A count `CheckICE` takes has `c_fold`'s value, which every such count has; a negative one, or

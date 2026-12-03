@@ -92,7 +92,9 @@ An array's size is an integer constant expression (C11 6.6) from 0 to 2^31 - 1, 
 unit's one evaluator: `CTypes.fold`, which the walk sets to `c_exprs.das`'s `c_fold_node`
 (`ARCHITECTURE_EXPRS.md` section 41), so array sizes, index designators and `case` labels fold
 alike. Any other size - a variable one, which the spec leaves out of scope - is refused, and so is
-`[*]` under a declarator. An array with no size is count -1 unless its initializer sizes it (section
+`[*]` under a declarator; only while a loop-hint count is typed (`CTypes.variable_sizes`) does a
+variable size give count `C_VARIABLE_COUNT`, for clang's check of the count to reject
+(`ARCHITECTURE_CONSTS.md` section 109). An array with no size is count -1 unless its initializer sizes it (section
 27) or it is a tentative definition the unit's end completes.
 
 ## 27. Initializers and expression types {#c-types-arrays}
