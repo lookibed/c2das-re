@@ -85,6 +85,13 @@ def rejects(t : T?; name, source, needle : string) {
     t |> success(res.error |> contains(needle), "{name}: `{needle}` not in `{res.error}`")
 }
 
+// fixture `name` is refused at `{name}.c:<at>` with `needle`
+def fixture_rejects(t : T?; name, at, needle : string) {
+    let res <- convert("{FIXTURES}/{name}.c", work_dir(name), "linux")
+    t |> equal(res.ok, false, "{name} converted:\n{res.das_text}")
+    t |> success(res.error |> contains("{name}.c:{at}: {needle}"), "{name}: `{at}: {needle}` not in `{res.error}`")
+}
+
 // the text of function `name` in das module `text`
 def function_text(text, name : string) : string {
     let head = text |> find("def {name}(")
@@ -173,6 +180,20 @@ def case_labels_sema(t : T?) {
     }
 }
 
+// the label calls the reparse overwrites: the context operators over them, the macros naming them, and the
+// texts that are no label's own
+def case_labels_arms(t : T?) {
+    t |> run("a label's call under `!`, `&&`, a string-conditioned `?:` and `__builtin_expect`, and in a body two macros name and a third names both, is clang's value; a longer word holding the macro's name names it not") @(t : T?) {
+        same_as_native(t, "p7_case_constant_p_arms", "chain")
+    }
+    t |> run("a label's call in a macro's body the unit expands in a case's body, in a header whose offsets meet the label's, or under a range whose ends two files spell is refused at the label, never a reparse that changes the other expansion") @(t : T?) {
+        let refused = "a case label libclang gives no value of is not lowered"
+        fixture_rejects(t, "p7_case_body_switch", "11:9", refused)
+        fixture_rejects(t, "p7_case_own_file", "8:5", refused)
+        fixture_rejects(t, "p7_case_ends_files", "9:5", refused)
+    }
+}
+
 [test]
 def test_case_labels(t : T?) {
     // the fixture prints what its native build prints
@@ -227,6 +248,7 @@ def test_case_labels(t : T?) {
         has_text(t, function_text(cp_text, "other"), "        case(41) \{\n")
     }
     case_labels_sema(t)
+    case_labels_arms(t)
     t |> run("a label converted from an `__int128`, a type the dumper has none of, is clang's converted value, truncated past the controlling type") @(t : T?) {
         let src_text = same_as_native(t, "p7_case_source_types", "chain")
         has_text(t, function_text(src_text, "i128"), "        case(5) \{\n")
@@ -352,6 +374,9 @@ def test_block_scoped_types(t : T?) {
         let text = same_as_native(t, "p7_statement_scoped_tags", "")
         has_text(t, text, "    var after : T = T(c = 7u8)\n")
     }
+    t |> run("a member of a file-scope tag in an `if`'s arms or condition, a `while`, a `do`, a `for` or a `switch` beside the statement's own record of that tag is the file's record, and a record nested in a block's record is the block's") @(t : T?) {
+        same_as_native(t, "p7_statement_scoped_members", "")
+    }
     t |> run("a tag a statement defines names its record from the definition on: a `sizeof` or `_Alignof` of the tag earlier in the statement is the outer record's") @(t : T?) {
         same_as_native(t, "p7_tag_scope_start", "")
     }
@@ -367,6 +392,9 @@ def test_block_scoped_types(t : T?) {
         let text = same_as_native(t, "p7_block_enum_struct", "")
         has_text(t, text, "enum E1 \{")
         has_text(t, text, "enum F1 \{")
+    }
+    t |> run("two anonymous enums one macro expansion defines are refused at the expansion, never one enum for both") @(t : T?) {
+        rejects(t, "anon_macro_enums", "#define TWO enum \{ A1 = 3 \} x = A1; enum \{ B1 = 5 \} y = B1;\nTWO\nint main(void) \{ return x + y - 8; \}\n", "anon_macro_enums.c:2:1: anonymous enums from one macro expansion are not dumped yet")
     }
     rmdir_rec(work_root)
     work_root = ""
