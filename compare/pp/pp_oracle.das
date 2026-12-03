@@ -825,11 +825,11 @@ def private note_error_place(pp : Preprocessor; pname : int; pline : uint; line 
 //! `result.expanded`, PP.3's expanded tokens, the time builtins at `ORACLE_EPOCH`, none marked as
 //! a macro's.
 [arch(at="ARCHITECTURE.md#pp2")]
-def pp2_tokens(unit : string; entries, search : array<string>; var result : Pp2Result) : array<Pp2Token> {
+def pp2_tokens(unit : string; entries, search : array<string>; var result : Pp2Result; system_from : int = -1) : array<Pp2Token> {
     var tokens : array<Pp2Token>
     var pp : Preprocessor
-    let started = (result.expanded ? pp_expand_start(pp, new PpFioProvider(), unit, entries, search, ORACLE_EPOCH)
-                                   : pp_start(pp, new PpFioProvider(), unit, entries, search))
+    let started = (result.expanded ? pp_expand_start(pp, new PpFioProvider(), unit, entries, search, ORACLE_EPOCH, system_from)
+                                   : pp_start(pp, new PpFioProvider(), unit, entries, search, system_from))
     if (!started) {
         result.unreadable = true
         result.errors |> push("cannot read {unit}")
@@ -1211,6 +1211,7 @@ def compare_unit_pp2(unit, work : string; flags : array<string>; entries, search
         result.error = own.error
         return <- result
     }
+    let user_dirs = length(own.search)
     var our_search <- own.search
     var our_entries := entries
     our_entries |> push_from(own.entries)
@@ -1230,7 +1231,7 @@ def compare_unit_pp2(unit, work : string; flags : array<string>; entries, search
         result.error = "clang -E: {out}"
         result.clang_refused = true
         result.clang_error_at = clang_error_place(out)
-        var inscope refused <- pp2_tokens(result.read, our_entries, our_search, result)
+        var inscope refused <- pp2_tokens(result.read, our_entries, our_search, result, user_dirs)
         result.pp_tokens = length(refused)
         result.pp_stream <- [for (o in refused); o.tok]
         return <- result
@@ -1244,7 +1245,7 @@ def compare_unit_pp2(unit, work : string; flags : array<string>; entries, search
     let text = fread(preprocessed)
     result.clang_pragmas = pragma_lines(text)
     result.clang_pragma_at <- pragma_places(text, clang)
-    var inscope ours <- pp2_tokens(result.read, our_entries, our_search, result)
+    var inscope ours <- pp2_tokens(result.read, our_entries, our_search, result, user_dirs)
     result.preprocessed = preprocessed
     result.clang_tokens = length(clang)
     result.pp_tokens = length(ours)

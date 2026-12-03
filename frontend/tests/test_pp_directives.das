@@ -11,13 +11,13 @@ require ../c_defines.das
 
 // a preprocessor over the in-memory `files` (path, text pairs), started at `main`
 def private started(files : array<tuple<string; string>>; main : string = "main.c"; predefines : array<string> = array<string>();
-                    search : array<string> = array<string>()) : Preprocessor {
+                    search : array<string> = array<string>(); system_from : int = -1) : Preprocessor {
     var mem = new PpMemoryProvider()
     for (f in files) {
         mem->add(f._0, f._1)
     }
     var pp : Preprocessor
-    pp_start(pp, mem, main, predefines, search)
+    pp_start(pp, mem, main, predefines, search, system_from)
     return <- pp
 }
 
@@ -1209,4 +1209,81 @@ def test_lexer_literal_and_ucn_warnings(t : T?) {
                                        "0:8:7 \\u used with no following hex digits; treating as '\\' followed by identifier"))
     t |> equal([for (d in pp.lx.diags); d.warning ? "W" : "E"], ["W", "W", "W", "W", "W", "W", "E", "W", "W", "W"])
     t |> equal(diagnostics(pp), "E 8:7 token is not a valid binary operator in a preprocessor subexpression | E 10:2 \"ab \\u12")
+}
+
+// every diagnostic, `<W|E|F> <file>:<line>:<col> <what>` at its physical place, a `|` between them
+def private placed_diagnostics(pp : Preprocessor) : string {
+    let parts <- [for (d in pp.diags); "{d.severity == PpSeverity.fatal ? "F" : d.severity == PpSeverity.error ? "E" : "W"} {pp.files[d.file].path}:{d.line}:{d.col} {d.what}"]
+    return join(parts, " | ")
+}
+
+[test(description = "after #pragma GCC system_header (or clang system_header) in an included file, clang shows no warning placed from that line on - the extra token on the pragma's own line, a redefinition, a lookalike, an extra-token, pop_macro, __VA_OPT__ or poison warning - and keeps #warning and every error; a warning before the pragma stays (clang 22: probes s2f/i1 m.c, mc.c)")]
+def test_pragma_system_header_hides_warnings(t : T?) {
+    let h = "#define W0 1\n#define W0 2\n#pragma GCC system_header extra\n#define A 1\n#define A 2\n#warning hw\n#if 1 +\n#endif\nint a​b;\n#undef __FILE__\n#define __STDC__ 2\n#ifdef X y\n#endif\n#line 5 \"h.h\" z\n#pragma once\n#pragma pop_macro(\"nope\")\n#define M(x) x\n#define D defined(Q)\n#if D\n#endif\n#elifdef K\n#pragma GCC poison A\n#define V __VA_OPT__\nchar c = 'ab';\n#define Q()x\n#include_next <nothere.h>\n"
+    for (spelling in ["GCC system_header extra", "clang system_header"]) {
+        var pp <- started([("main.c", "#include \"h.h\"\n#define B 1\n#define B 2\n"), ("h.h", replace(h, "GCC system_header extra", spelling))])
+        while (pp_next_token(pp)) {
+            pass
+        }
+        t |> equal(placed_diagnostics(pp), "W h.h:2:9 'W0' macro redefined | W h.h:6:2 hw | E h.h:7:8 expected value in expression | E h.h:21:2 #elifdef without #if | F h.h:26:15 'nothere.h' file not found")
+        var lexer_warnings = 0
+        for (d in pp.lx.diags) {
+            lexer_warnings += d.warning ? 1 : 0
+        }
+        t |> equal(lexer_warnings, 0)
+    }
+}
+
+[test(description = "#pragma system_header in the main file is clang's warning and no system state: the main file's later warnings stay, #warning too (clang 22: probes s2f/i1 main_pragma.c)")]
+def test_pragma_system_header_in_main_file(t : T?) {
+    var pp <- started([("main.c", "#pragma GCC system_header\n#define B 1\n#define B 2\n#warning mw\n")])
+    while (pp_next_token(pp)) {
+        pass
+    }
+    t |> equal(placed_diagnostics(pp), "W main.c:1:13 #pragma system_header ignored in main file | W main.c:3:9 'B' macro redefined | W main.c:4:2 mw")
+}
+
+[test(description = "the system state is the inclusion's from the pragma's line: a second inclusion warns again before the pragma; a file a system header includes is a system header, its includer's lines past the include too (clang 22: probes s2f/i1 twice.c, nest.c)")]
+def test_pragma_system_header_per_inclusion(t : T?) {
+    var twice <- started([("main.c", "#include \"twice.h\"\n#include \"twice.h\"\n"),
+                          ("twice.h", "#undef T\n#define T 1\n#define T 2\n#pragma GCC system_header\n#define U 1\n#define U 2\n")])
+    while (pp_next_token(twice)) {
+        pass
+    }
+    t |> equal(placed_diagnostics(twice), "W twice.h:3:9 'T' macro redefined | W twice.h:3:9 'T' macro redefined")
+    var nest <- started([("main.c", "#include \"outer.h\"\n"), ("outer.h", "#pragma GCC system_header\n#include \"inner.h\"\n#define O 1\n#define O 2\n"),
+                         ("inner.h", "#define I 1\n#define I 2\n")])
+    while (pp_next_token(nest)) {
+        pass
+    }
+    t |> equal(placed_diagnostics(nest), "")
+}
+
+[test(description = "a file found in a system folder of the include path (-isystem, the folders from system_from on) is a system header: its warnings hidden but #warning; a user folder's file warns (clang 22 -isystem sys -I usr: probes s2f/i1 isys.c)")]
+def test_isystem_folder_hides_warnings(t : T?) {
+    let header = "#define S 1\n#define S 2\n#warning sw\n#undef __FILE__\n"
+    var pp <- started([("main.c", "#include <s.h>\n#include <u.h>\n"), ("sys/s.h", header), ("usr/u.h", header)], "main.c", array<string>(), ["usr", "sys"], 1)
+    while (pp_next_token(pp)) {
+        pass
+    }
+    t |> equal(placed_diagnostics(pp), "W sys/s.h:3:2 sw | W usr/u.h:1:9 'S' macro redefined | W usr/u.h:2:9 'S' macro redefined | W usr/u.h:3:2 sw")
+}
+
+[test(description = "#pragma GCC warning is hidden in a system header, #pragma GCC error kept; a line marker's flag 3 makes the lines after it a system header's and a named marker without it a user file's again, a nameless marker and #line keep the state (clang 22: probes s2f/i1 pw.c, marker.c, marker2.c)")]
+def test_system_header_pragmas_and_markers(t : T?) {
+    var pw <- started([("main.c", "#include \"pw.h\"\n"), ("pw.h", "#pragma GCC system_header\n#pragma GCC warning \"pw\"\n#pragma GCC error \"pe\"\n#pragma once x\n#pragma clang system_header\n#define E1 1\n#define E1 2\n")])
+    while (pp_next_token(pw)) {
+        pass
+    }
+    t |> equal(placed_diagnostics(pw), "E pw.h:3:13 pe")
+    var marker <- started([("main.c", "# 1 \"marker.c\"\n# 1 \"x.h\" 1 3\n#define X 1\n#define X 2\n# 3 \"marker.c\" 2\n#define Y 1\n#define Y 2\n# 7 \"marker.c\" 3\n#define Z 1\n#define Z 2\n# 10 \"marker.c\"\n#define Q 1\n#define Q 2\n")])
+    while (pp_next_token(marker)) {
+        pass
+    }
+    t |> equal(placed_diagnostics(marker), "W main.c:7:9 'Y' macro redefined | W main.c:13:9 'Q' macro redefined")
+    var kept <- started([("main.c", "# 1 \"marker2.c\" 3\n# 10\n#define X 1\n#define X 2\n#line 20 \"z.c\"\n#define Y 1\n#define Y 2\n# 30 \"w.c\"\n#define Z 1\n#define Z 2\n")])
+    while (pp_next_token(kept)) {
+        pass
+    }
+    t |> equal(placed_diagnostics(kept), "W main.c:10:9 'Z' macro redefined")
 }

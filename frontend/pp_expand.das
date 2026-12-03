@@ -194,7 +194,7 @@ def private diag(var pp : Preprocessor; severity : PpSeverity; t : PpOutToken; w
     d.severity = severity
     d.what = what
     d.raised = pp_reader_place(pp.lx)
-    pp.diags |> push(d)
+    pp_add_diag(pp, d)
 }
 
 //! where the reader stands (`pp_reader_place`); at the end of a file whose last byte is a newline,
@@ -223,8 +223,8 @@ def private end_place(pp : Preprocessor) : PpPlace {
 [arch(at="ARCHITECTURE_PP.md#pp-diags")]
 def private diag_at_reader(var pp : Preprocessor; severity : PpSeverity; what : string) {
     let at = end_place(pp)
-    pp.diags |> push(PpDiagnostic(severity = severity, file = at.file, offset = at.offset, line = at.line, col = at.col,
-                                  pname = pp.state.pname, pline = uint(at.line) + pp.state.line_delta, what = what, raised = at))
+    pp_add_diag(pp, PpDiagnostic(severity = severity, file = at.file, offset = at.offset, line = at.line, col = at.col,
+                                 pname = pp.state.pname, pline = uint(at.line) + pp.state.line_delta, what = what, raised = at))
 }
 
 //! a diagnostic at the body token `at` of `call`'s replacement while it is built, placed at the
@@ -232,9 +232,9 @@ def private diag_at_reader(var pp : Preprocessor; severity : PpSeverity; what : 
 [arch(at="ARCHITECTURE_EXPAND.md#pp-places")]
 def private diag_in_body(var pp : Preprocessor; severity : PpSeverity; call : int; at : PpHeld; what : string) {
     let use = use_place(pp, call)
-    pp.diags |> push(PpDiagnostic(severity = severity, file = use.file, offset = use.offset, line = use.line, col = use.col,
-                                  pname = pp.expansion.calls[call].pname, pline = pp.expansion.calls[call].pline, what = what,
-                                  raised = pp_reader_place(pp.lx), spelling = PpPlace(file = at.file, offset = at.offset, line = at.line, col = at.col)))
+    pp_add_diag(pp, PpDiagnostic(severity = severity, file = use.file, offset = use.offset, line = use.line, col = use.col,
+                                 pname = pp.expansion.calls[call].pname, pline = pp.expansion.calls[call].pline, what = what,
+                                 raised = pp_reader_place(pp.lx), spelling = PpPlace(file = at.file, offset = at.offset, line = at.line, col = at.col)))
 }
 
 // Spellings
@@ -1630,8 +1630,8 @@ def private expand_held_line(var ex : PpExpander; var pp : Preprocessor; conditi
 //! UTC; -1 for now.
 [arch(at="ARCHITECTURE_EXPAND.md#pp-expansion")]
 def pp_expand_start(var pp : Preprocessor; var provider : PpFileProvider?; main : string; predefines : array<string>;
-                    search : array<string>; epoch : int64 = -1l) : bool {
-    let ok = pp_start(pp, provider, main, predefines, search)
+                    search : array<string>; epoch : int64 = -1l; system_from : int = -1) : bool {
+    let ok = pp_start(pp, provider, main, predefines, search, system_from)
     var ex = new PpExpander()
     ex.epoch = epoch >= 0l ? epoch : int64(get_clock())
     ex.inv |> resize(16)

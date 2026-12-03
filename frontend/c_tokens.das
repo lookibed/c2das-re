@@ -336,9 +336,9 @@ def c_tokens_open(var unit : CUnit; var bytes : array<uint8>; name : string) {
 //! deletes it.
 [arch(at="ARCHITECTURE_PARSER.md#c-tokens")]
 def c_tokens_expand_open(var unit : CUnit; var provider : PpFileProvider?; main : string; predefines : array<string>;
-                         search : array<string>; epoch : int64 = -1l) {
+                         search : array<string>; epoch : int64 = -1l; system_from : int = -1) {
     reset(unit)
-    pp_expand_start(unit.pp, provider, main, predefines, search, epoch)
+    pp_expand_start(unit.pp, provider, main, predefines, search, epoch, system_from)
     keywords(unit)
 }
 
@@ -692,8 +692,8 @@ var private feature_tables : table<string; PpFeatures>
 //! `features_path` (`read_features`, read once a path; "" for none, every query 0); a table that
 //! cannot be read is the unit's error.
 def c_tokens_expand(var unit : CUnit; var provider : PpFileProvider?; main : string; predefines : array<string>;
-                    search : array<string>; epoch : int64 = -1l; features_path : string = "") : bool {
-    c_tokens_expand_open(unit, provider, main, predefines, search, epoch)
+                    search : array<string>; epoch : int64 = -1l; features_path : string = ""; system_from : int = -1) : bool {
+    c_tokens_expand_open(unit, provider, main, predefines, search, epoch, system_from)
     var error : string
     if (!empty(features_path) && !key_exists(feature_tables, features_path)) {
         var read <- read_features(features_path, error)

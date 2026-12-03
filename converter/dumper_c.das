@@ -40,7 +40,7 @@ def dumper_c_tu(c_path : string; target : CirTarget; clang : string; inputs : Du
     }
     var p = new CParser
     var provider = new PpFioProvider()
-    c_parser_open_source(*p, provider, c_path, predefines, [headers], is_msvc(target), -1l, features_path(is_msvc(target) ? "msvc" : "linux"))
+    c_parser_open_source(*p, provider, c_path, predefines, [headers], is_msvc(target), -1l, features_path(is_msvc(target) ? "msvc" : "linux"), 0)
     let u = c_unit(*p)
     if (p.failed) {
         error = "parser: {p.err}"

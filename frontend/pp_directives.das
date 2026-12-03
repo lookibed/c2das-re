@@ -197,6 +197,7 @@ struct PpFile {
     once : bool         //!< it said `#pragma once`, or an `#import` named it
     guard : int         //!< the macro of its whole-file include guard, -1 when it has none
     entered : int
+    system_lines : array<int>   //!< its latest inclusion's system-header switches: from the first line a system header's, from the second not, and so on
 }
 
 //! Where a handed-out token's spelling lies.
@@ -410,6 +411,7 @@ struct Preprocessor {
     frames : array<PpFrame>
     pending : bool                      //!< `lx.tok` is the next token, read past a directive's line
     search : array<string>              //!< the include path, in order
+    system_from : int                   //!< the first folder of `search` clang searches as a system one (`-isystem`), `length(search)` for none
     files : array<PpFile>
     file_of : table<string; int>
     names : array<string>               //!< the presumed file names: every file's path, every `#line` name
@@ -538,7 +540,7 @@ def normalized_path(path : string) : string {
 
 def private register_file(var pp : Preprocessor; path, identity : string) : int {
     let id = length(pp.files)
-    pp.files |> push(PpFile(path = path, identity = identity, name = name_id(pp, path), guard = -1))
+    pp.files |> emplace(PpFile(path = path, identity = identity, name = name_id(pp, path), guard = -1))
     pp.file_of |> insert(identity, id)
     return id
 }
@@ -554,14 +556,47 @@ def pp_in_undecided_group(pp : Preprocessor) : bool {
     return false
 }
 
-def private diagnose_at(var pp : Preprocessor; severity : PpSeverity; at : PpToken; what : string) {
-    pp.diags |> push(PpDiagnostic(severity = severity, file = at.file, offset = at.offset, line = at.line, col = at.col,
+//! whether line `line` of file `file`'s latest inclusion is a system header's for clang
+[arch(at="ARCHITECTURE_PP_SYSTEM.md#pp-system-headers")]
+def pp_system_line(pp : Preprocessor; file, line : int) : bool {
+    return false if (file < 0 || file >= length(pp.files))
+    var system = false
+    for (from in pp.files[file].system_lines) {
+        break if (line < from)
+        system = !system
+    }
+    return system
+}
+
+//! line `line` of the file being read made a system header's (`system`) or a user one's from there on
+[arch(at="ARCHITECTURE_PP_SYSTEM.md#pp-system-headers")]
+def private system_switch(var pp : Preprocessor; line : int; system : bool) {
+    var lines & = unsafe(pp.files[pp.state.file].system_lines)
+    while (!empty(lines) && lines[length(lines) - 1] >= line) {
+        lines |> pop()
+    }
+    if (pp_system_line(pp, pp.state.file, line) != system) {
+        lines |> push(line)
+    }
+}
+
+//! The diagnostic `d` kept, unless it is a warning placed at a system header's line, which clang
+//! does not show. `in_system`: a warning clang shows in a system header too.
+[arch(at="ARCHITECTURE_PP_SYSTEM.md#pp-system-headers")]
+def pp_add_diag(var pp : Preprocessor; d : PpDiagnostic; in_system : bool = false) {
+    if (d.severity != PpSeverity.warning || in_system || !pp_system_line(pp, d.file, d.line)) {
+        pp.diags |> push(d)
+    }
+}
+
+def private diagnose_at(var pp : Preprocessor; severity : PpSeverity; at : PpToken; what : string; in_system : bool = false) {
+    pp_add_diag(pp, PpDiagnostic(severity = severity, file = at.file, offset = at.offset, line = at.line, col = at.col,
                                   pname = pp.state.pname, pline = presumed_line(pp, at.line), what = what,
-                                  undecided = pp_in_undecided_group(pp), raised = pp_reader_place(pp.lx)))
+                                  undecided = pp_in_undecided_group(pp), raised = pp_reader_place(pp.lx)), in_system)
 }
 
 def private diagnose_held(var pp : Preprocessor; severity : PpSeverity; at : PpHeld; what : string) {
-    pp.diags |> push(PpDiagnostic(severity = severity, file = at.file, offset = at.offset, line = at.line, col = at.col,
+    pp_add_diag(pp, PpDiagnostic(severity = severity, file = at.file, offset = at.offset, line = at.line, col = at.col,
                                   pname = pp.state.pname, pline = presumed_line(pp, at.line), what = what,
                                   undecided = pp_in_undecided_group(pp), raised = pp_reader_place(pp.lx), spelling = at.spelling))
 }
@@ -639,13 +674,15 @@ def private pop_file(var pp : Preprocessor) {
 
 //! Start preprocessing `main` read through `provider`: the `predefines` (entries of
 //! `parse_define`, `read_predefined`'s table then the sidecar's) are defined before its first
-//! line, and `<...>` names are searched in `search`, in order. False, with a diagnostic, when
-//! `main` cannot be read.
+//! line, and `<...>` names are searched in `search`, in order, its folders from `system_from` on
+//! system ones (-1: none, `ARCHITECTURE_PP_SYSTEM.md`). False, with a diagnostic, when `main`
+//! cannot be read.
 [arch(at="ARCHITECTURE_PP.md#pp-start")]
 def pp_start(var pp : Preprocessor; var provider : PpFileProvider?; main : string; predefines : array<string>;
-             search : array<string>) : bool {
+             search : array<string>; system_from : int = -1) : bool {
     pp.provider = provider
     pp.search := search
+    pp.system_from = system_from >= 0 && system_from < length(search) ? system_from : length(search)
     pp.eval.target = pp_eval_target(predefines)
     intern_directives(pp)
     var bytes : array<uint8>
@@ -664,7 +701,7 @@ def pp_start(var pp : Preprocessor; var provider : PpFileProvider?; main : strin
         }
     }
     let id = length(pp.files)
-    pp.files |> push(PpFile(path = PP_BUILTIN_NAME, name = name_id(pp, PP_BUILTIN_NAME), guard = -1))
+    pp.files |> emplace(PpFile(path = PP_BUILTIN_NAME, name = name_id(pp, PP_BUILTIN_NAME), guard = -1))
     push_file(pp, id, PP_BUILTIN_NAME, -1, builtin)
     return true
 }
@@ -680,13 +717,26 @@ def private mark_lexer_diags(var pp : Preprocessor; upto : int) {
     return if (pp.lexer_diags_seen >= upto)
     let skipped = skipping(pp)
     let undecided = pp_in_undecided_group(pp)
+    var kept = pp.lexer_diags_seen
     for (i in range(pp.lexer_diags_seen, upto)) {
-        pp.lx.diags[i].skipped = skipped && !pp.lx.diags[i].when_skipped
-        pp.lx.diags[i].undecided = undecided
-        pp.lx.diags[i].pname = pp.state.pname
-        pp.lx.diags[i].pline = presumed_line(pp, pp.lx.diags[i].line)
+        continue if (pp.lx.diags[i].warning && pp_system_line(pp, pp.lx.diags[i].file, pp.lx.diags[i].line))
+        if (kept != i) {
+            pp.lx.diags[kept] = pp.lx.diags[i]
+        }
+        pp.lx.diags[kept].skipped = skipped && !pp.lx.diags[kept].when_skipped
+        pp.lx.diags[kept].undecided = undecided
+        pp.lx.diags[kept].pname = pp.state.pname
+        pp.lx.diags[kept].pline = presumed_line(pp, pp.lx.diags[kept].line)
+        kept++
     }
-    pp.lexer_diags_seen = upto
+    if (kept < upto) {
+        let total = length(pp.lx.diags)
+        for (i in range(upto, total)) {
+            pp.lx.diags[kept + i - upto] = pp.lx.diags[i]
+        }
+        pp.lx.diags |> resize(total - upto + kept)
+    }
+    pp.lexer_diags_seen = kept
 }
 
 //! the current token consumed: its lexer diagnostics marked, and a poisoned name read outside a
@@ -1089,8 +1139,11 @@ def private eval_condition(var pp : Preprocessor; undecided : bool) : int {
                 place.line = moved.line
                 place.col = moved.col
             }
+            let kept = length(pp.diags)
             diagnose_held(pp, severity, place, d.what)
-            pp.diags[length(pp.diags) - 1].undecided ||= undecided && near_macro(pp, d.token)
+            if (length(pp.diags) > kept) {
+                pp.diags[kept].undecided ||= undecided && near_macro(pp, d.token)
+            }
         } else {
             diagnose_at(pp, severity, line_end_tok(pp), d.what)
         }
@@ -1590,7 +1643,12 @@ def private enter_file(var pp : Preprocessor; at : PpToken; spelled : string; fr
         pp.files[id].once = import
     }
     record_inclusion(pp, at, spelled, id, PpIncludeSkip.none)
+    let system = pp_system_line(pp, pp.state.file, at.line) || (found._1 >= 0 && found._1 >= pp.system_from)
     push_file(pp, id, found._0, found._1, bytes)
+    pp.files[id].system_lines |> clear()
+    if (system) {
+        pp.files[id].system_lines |> push(1)
+    }
 }
 
 //! the name of an inclusion directive `d`, as its diagnostics spell it
@@ -1965,6 +2023,7 @@ def private marker_flags(var pp : Preprocessor; from : int) : int {
         first = last == 0 ? flag : first
         last = flag
     }
+    system_switch(pp, pp.last_tok.line + 1, last >= 3)
     if (first == 1) {
         pp.state.markers++
         pp.marker_names |> push(pp.state.pname)
@@ -2043,8 +2102,11 @@ def private pack_ignored(var pp : Preprocessor; i : int; what : string) : bool {
 //! clang's compile warning `what` at `at`, a pragma's token, which its `-E` does not raise
 [arch(at="ARCHITECTURE_PP.md#pp-pragmas")]
 def private diagnose_compile(var pp : Preprocessor; at : PpHeld; what : string) {
+    let kept = length(pp.diags)
     diagnose_held(pp, PpSeverity.warning, at, what)
-    pp.diags[length(pp.diags) - 1].compile = true
+    if (length(pp.diags) > kept) {
+        pp.diags[kept].compile = true
+    }
 }
 
 //! whether token `i` of `pp.line` is of `kind`
@@ -2318,6 +2380,8 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
     if (n >= 2 && (gcc || pp.line[0].sym == pp.sym_clang) && pp.line[1].sym == pp.sym_system_header) {
         if (empty(pp.frames)) {
             diagnose_held(pp, PpSeverity.warning, pp.line[1], "#pragma system_header ignored in main file")
+        } else {
+            system_switch(pp, at.line, true)
         }
         if (n > 2) {
             diagnose_held(pp, PpSeverity.warning, pp.line[2], "extra tokens at end of #pragma directive")
@@ -2429,7 +2493,7 @@ def private active_directive(var pp : Preprocessor; at : PpToken; d : PpDirectiv
     } elif (d == PpDirective.line) {
         do_line(pp, false)
     } elif (d == PpDirective.error || d == PpDirective.warning) {
-        diagnose_at(pp, d == PpDirective.error ? PpSeverity.error : PpSeverity.warning, at, message_text(pp_rest_of_line(pp.lx)))
+        diagnose_at(pp, d == PpDirective.error ? PpSeverity.error : PpSeverity.warning, at, message_text(pp_rest_of_line(pp.lx)), true)
     } elif (d == PpDirective.pragma) {
         do_pragma(pp, at)
     } elif (d == PpDirective.ident) {

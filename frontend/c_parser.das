@@ -85,10 +85,11 @@ def c_parser_open_text(var p : CParser; text, name : string; msvc : bool = false
     parser_reset(p, c_tokens_of_text(p.unit, text, name, msvc), msvc)
 
 //! Open the parser as `c_parser_open_text` does, over the C source `main` read through `provider`
-//! and preprocessed with macro expansion (`c_tokens_expand`).
+//! and preprocessed with macro expansion (`c_tokens_expand`); the folders of `search` from
+//! `system_from` on are system ones (`-isystem`), none for -1.
 def c_parser_open_source(var p : CParser; var provider : PpFileProvider?; main : string; predefines, search : array<string>;
-                         msvc : bool = false; epoch : int64 = -1l; features_path : string = "") : bool =>
-    parser_reset(p, c_tokens_expand(p.unit, provider, main, predefines, search, epoch, features_path), msvc)
+                         msvc : bool = false; epoch : int64 = -1l; features_path : string = ""; system_from : int = -1) : bool =>
+    parser_reset(p, c_tokens_expand(p.unit, provider, main, predefines, search, epoch, features_path, system_from), msvc)
 
 //! the parser reset over the tokens just read, `clean` when they hold no error
 def private parser_reset(var p : CParser; clean, msvc : bool) : bool {
