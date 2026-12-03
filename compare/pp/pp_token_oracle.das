@@ -597,7 +597,7 @@ def run_pp6(args : OracleArgs; root : string; flags : array<string>; refs : arra
     var error : string
     let setup <- pp2_setup(error)
     let lists <- Pp6Lists(impl <- reference_failures(fread(IMPLEMENTATION_DEFINED)),
-                          known <- reference_failures(fread(KNOWN_DIFFERENCES)))
+                          known <- reference_failures(fread(empty(args.known_differences) ? KNOWN_DIFFERENCES : args.known_differences)))
     var names <- (args.fast || args.full) && !args.check_lists ? pp6_set(args.full) : array<string>()
     let named = !empty(names) || !empty(args.corpus) || !empty(args.list) || !empty(args.units)
     if (!named && !args.check_lists) {

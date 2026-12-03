@@ -548,6 +548,8 @@ struct OracleArgs {
     print_corpora : bool
     @clarg_doc = "with --pp6, compare nothing: fail when a line of the implementation-defined, known-difference or reference-failure list names no unit of the full set's corpora"
     check_lists : bool
+    @clarg_doc = "with --pp6, the known-difference list read in place of compare/pp/known_differences.txt"
+    known_differences : string
     @clarg_doc = "regenerate the feature-query tables of frontend/predefined/ from the pinned clang, then exit"
     features : bool
     @clarg_doc = "regenerate the named-UCN table frontend/pp_ucn_names.das from the Unicode data scripts/fetch_unicode.sh fetches, then exit"

@@ -50,7 +50,8 @@ accepts`, `gcc agrees with clang` or `gcc refuses` - then the preprocessor's (`p
 first difference from clang, that it accepts what clang refuses, where both first errors stand,
 its first error, or its pragma count (`pp6_difference`). `implementation_defined.txt` holds a path
 suffix, a tab and that line; `known_differences.txt` - the preprocessor's own differences on the
-corpus lists, its debt - a path suffix, the line and its cause, tab-separated. Both pin the line:
+corpus lists, its debt - a path suffix, the line and its cause, tab-separated (`--known-differences`
+reads another file in its place, the way a test pins the class with no debt committed). Both pin the line:
 an entry passes its unit only when the run gives that line (`count_pp6`), so a listed unit whose
 difference changed fails, printed with the line that lists it now (`list it:`, `known
 difference:`). Both fail closed: an implementation-defined unit or a difference neither names

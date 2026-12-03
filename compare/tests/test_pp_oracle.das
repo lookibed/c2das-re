@@ -1614,15 +1614,24 @@ def test_pp6_print_corpora_cli(t : T?) {
 
 [test(description = "a unit a known-differences line names passes as known in a corpus list and differs as a unit of a strict corpus: the list never excuses a suite or project unit", timeout = 1200)]
 def test_pp6_known_difference_not_in_strict(t : T?) {
-    let unit = file_at("pp6_known/gcc.dg/cpp/ucnid-7-utf8.c", "{repeat("\n", 17)}#define a b(\n#define b(x) q\n\nint a\xcf);\n")
-    let list = file_at("pp6_known/list.txt", "{unit}\n")
+    let shim = path_join(test_temp_dir(), "pp6_c89_shim")
+    mkdir_rec(path_join(shim, "bin"))
+    let clang = path_join(shim, "bin/clang")
+    let gcc = path_join(shim, "gcc-14")
+    fwrite(clang, "#!/bin/sh\nexec \"{default_clang()}\" \"$@\" -std=c89\n")
+    fwrite(gcc, "#!/bin/sh\n[ \"$1\" = -dumpfullversion ] && exec /usr/bin/gcc-14 \"$@\"\nexec /usr/bin/gcc-14 \"$@\" -std=c89\n")
     var out : string
-    let rc4 = run_pp6_cli(["--list", list], array<string>(), out)
+    run_and_capture(["chmod", "+x", clang, gcc], out)
+    let env <- ["PATH_TO_LIBCLANG={shim}", "PATH={shim}:{get_env_variable("PATH")}"]
+    let unit = file_at("pp6_known/cpp/c89_comment.c", "int z = 2 //* x */ 1;\n")
+    let list = file_at("pp6_known/list.txt", "{unit}\n")
+    let known = file_at("pp6_known/known.txt", "cpp/c89_comment.c\tgcc agrees with clang; clang [/ 1 ;] | pp []\tclang and gcc read C89 here\n")
+    let rc4 = run_pp6_cli(["--known-differences", known, "--list", list], env, out)
     t |> equal(rc4, 0, out)
-    t |> success(find(out, "ucnid-7-utf8.c: differs (known): ") >= 0, out)
-    let rc5 = run_pp6_cli([unit], array<string>(), out)
+    t |> success(find(out, "c89_comment.c: differs (known): clang and gcc read C89 here") >= 0, out)
+    let rc5 = run_pp6_cli(["--known-differences", known, unit], env, out)
     t |> equal(rc5, 1, out)
-    t |> success(find(out, "ucnid-7-utf8.c: differs\n") >= 0 && find(out, "1 differ,") >= 0, out)
+    t |> success(find(out, "c89_comment.c: differs\n") >= 0 && find(out, "1 differ,") >= 0, out)
 }
 
 [test(description = "a unit clang refuses in a strict corpus is a reference failure, unlisted here, and fails the run, though the preprocessor refuses it at the same line", timeout = 1200)]
