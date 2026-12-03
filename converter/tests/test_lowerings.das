@@ -4149,6 +4149,8 @@ def test_fenv_round(t : T?) {
         has_text(t, text, "p9_fenv_round__up : double = 0.33333333333333337lf\n")
         has_text(t, text, "P(p = unsafe(addr(g0)), v = 0.33333333333333337lf, f = 2f / 3f)")
         has_text(t, text, "p9_fenv_round__one : double = 1.0000000000000002lf\n")
+        // a floating `?:` reads no value: clang's fold of it under the pragma
+        has_text(t, text, "p9_fenv_round__sel : double = 0.33333333333333337lf\n")
         has_text(t, text, "p9_fenv_round__lt : int = int_of(1.0lf / 2.0lf < 0.75lf)\n")
         has_text(t, text, "p9_fenv_round__half : double = -(1.0lf / 2.0lf)\n")
         has_text(t, text, "p9_fenv_round__sz : double = double(uint64(typeinfo sizeof(type<int>))) * 0.5lf\n")
@@ -4179,6 +4181,43 @@ def test_fenv_round(t : T?) {
         var out : string
         let rc = run_tier(converted_path("fenv_round_none"), "interp", work_root, out, CONVERTED_MODULES)
         t |> equal(rc, 0, out)
+    }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_const_shift(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_const_shift", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    t |> run("an integer static initializer holds clang's fold where das computes another value: a shift count past the width or negative, `INT_MIN / -1`, at file scope, in a block, in a `const` global, struct, array and compound-literal items, through enumerators and `?:`; an initializer das computes as clang folds keeps its spelling; run-time shifts mask the count as the hardware does, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_const_shift", text)
+        has_text(t, text, "p9_const_shift__s1 : int = -2147483647 - 1\n")
+        has_text(t, text, "p9_const_shift__u1 : uint = 0x80000000u\n")
+        has_text(t, text, "p9_const_shift__m3 : int = -2147483647 - 1\n")
+        has_text(t, text, "p9_const_shift__o5 : int = -2147483647 - 1\n")
+        // a value das computes as clang folds it keeps the expression
+        has_text(t, text, "p9_const_shift__s3 : int = 1 << 31\n")
+        has_text(t, text, "p9_const_shift__r3 : int = int(1u8) << 9\n")
+        has_text(t, text, "p9_const_shift__o6 : int = (-2147483647 - 1) % -1\n")
+        has_text(t, text, "p9_const_shift__d1 : int = -7 / 2\n")
+        has_text(t, text, "p9_const_shift__m1 : int = (-2147483647 - 1) | 1\n")
+        has_text(t, text, "p9_const_shift__m5 : int = int(anon_0.E3) | 4\n")
+        has_text(t, text, "p9_const_shift__m6 : uint64 = uint64(typeinfo sizeof(type<int>)) * 2ul\n")
+        has_text(t, text, "p9_const_shift__w1 : uint64 = (18446744073709551615ul / 3ul) >> 62ul\n")
+        has_text(t, text, "p9_const_shift__w2 : uint64 = 18446744073709551615ul % 10ul\n")
+        has_text(t, text, "p9_const_shift__w3 : int = int_of(18446744073709551615ul > 1ul) + int_of(1ul < 18446744073709551615ul) + int_of(18446744073709551615ul <=")
+        has_text(t, text, "1ul) + int_of(5 == 0) + (~3 & 15) + int_of(1 != 0 &&")
+        has_text(t, text, "p9_const_shift__w4 : int = int(int8(300)) + int(uint8(-1 % 7)) + (-5 >> 1) + (int(anon_0.E3) ^ 1)\n")
+        has_text(t, text, "p9_const_shift__w5 : uint64 = uint64(1e+19lf)\n")
+        has_text(t, text, "p9_const_shift__w6 : uint64 = 18446744073709551615ul >> 60ul\n")
+        has_text(t, text, "p9_const_shift__m4 : int = 1 != 0 ? -2147483647 - 1 : 2\n")
+        has_text(t, text, "p9_const_shift__o1 : int = 2147483647 + 1\n")
+        has_text(t, text, "p9_const_shift__o4 : int = -(-2147483647 - 1)\n")
     }
     rmdir_rec(work_root)
 }

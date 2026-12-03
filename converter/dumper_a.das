@@ -249,6 +249,9 @@ struct Dumper {
     // is being dumped, empty outside one, and the fold extents of the expressions enclosing the one
     // being dumped there
     static_folds : table<string; ContextValue>
+    // the value each node the dump keeps or writes in the initializer being dumped holds, by its
+    // address (`static_fold`)
+    static_values : table<uint64; ContextValue>
     static_vars_met : table<string; int>
     static_vars_dumped : table<string; int>
     static_var : string
@@ -1500,10 +1503,10 @@ def private fold_extent(var d : Dumper; var c : CXCursor) : string {
     return "{extent_key(d, c)}:{int(offset)}"
 }
 
-// clang's folds of the arithmetic expressions under static-storage variable `c` that compute in
-// floating point (a `float` or `double` result, or an integer converted or compared from one):
-// clang folds them in the rounding mode a `#pragma STDC FENV_ROUND` sets there, where the
-// program's run-time arithmetic is the default mode's (`static_fold`)
+// clang's folds of the arithmetic expressions under static-storage variable `c`: those that
+// compute in floating point clang folds in the rounding mode a `#pragma STDC FENV_ROUND` sets
+// there, where the program's run-time arithmetic is the default mode's, and an integer one its
+// evaluator defines where C does not, a shift count past the width among them (`static_fold`)
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
 def private register_static_folds(var d : Dumper; var c : CXCursor) {
     if (!is_static_initialized(c)) {
@@ -1535,7 +1538,7 @@ def private register_folds_under(var d : Dumper; var c : CXCursor; instance : st
                 floating = floating || is_floating(clang_getCursorType(sub))
             }
             var x : ContextValue
-            let folded = floating && evaluated_value(kid, x)
+            let folded = evaluated_value(kid, x)
             d.static_fold_missed = d.static_fold_missed || (floating && !folded)
             if (folded && x.k != CV_STRING) {
                 d.static_folds["{instance}{extent}:{tag}#{count_of(outer, extent)}"] = x
@@ -1646,8 +1649,16 @@ def private node_fold_extent(var d : Dumper; js : JsonValue?) : string {
 
 // expression `x` of a static-storage initializer evaluated as the program's run-time arithmetic
 // does, in the default rounding mode, into `v`; false where it holds anything but literals and
-// the arithmetic, conversions and comparisons of numbers
+// the arithmetic, conversions and comparisons of numbers, or computes where das and clang part:
+// a shift count past the width or negative, a division by zero or of a signed type's least value
+// by -1.
+// A node the dump already kept or wrote holds its recorded value (`static_fold`)
 def private default_value(var d : Dumper; x : CirExpr?; var v : ContextValue&) : bool {
+    let node = unsafe(reinterpret<uint64>(x))
+    if (key_exists(d.static_values, node)) {
+        v = d.static_values?[node] ?? ContextValue()
+        return true
+    }
     let ty & = unsafe(d.tu.types[x.t])
     let single = ty.k == "float" && ty.w == 32
     if (x.e == "float_lit") {
@@ -1655,7 +1666,8 @@ def private default_value(var d : Dumper; x : CirExpr?; var v : ContextValue&) :
         v = ContextValue(k = CV_FLOAT, f = single ? double(float(f)) : f)
         return true
     } elif (x.e == "int_lit") {
-        v = ContextValue(k = CV_INT, i = to_int64(x.v))
+        // an unsigned literal past `int64` holds its bits
+        v = ContextValue(k = CV_INT, i = ty.k == "int" && !ty.is_signed ? int64(to_uint64(x.v)) : to_int64(x.v))
         return true
     } elif (x.e == "sizeof_v" || x.e == "alignof_v") {
         v = ContextValue(k = CV_INT, i = int64(x.trait_v))
@@ -1663,14 +1675,75 @@ def private default_value(var d : Dumper; x : CirExpr?; var v : ContextValue&) :
     }
     var a : ContextValue
     if (x.e == "un" && (x.op == "neg" || x.op == "plus") && default_value(d, x.a, a)) {
-        v = x.op == "plus" ? a : a.k == CV_FLOAT ? ContextValue(k = CV_FLOAT, f = -a.f) : ContextValue(k = CV_INT, i = -a.i)
+        v = x.op == "plus" ? a : a.k == CV_FLOAT ? ContextValue(k = CV_FLOAT, f = -a.f) : ContextValue(k = CV_INT, i = held_in(ty, -a.i))
+        return true
+    } elif (x.e == "un" && x.op == "bnot" && default_value(d, x.a, a) && a.k == CV_INT) {
+        v = ContextValue(k = CV_INT, i = held_in(ty, ~a.i))
+        return true
+    } elif (x.e == "un" && x.op == "not" && default_value(d, x.a, a) && a.k != CV_STRING) {
+        v = ContextValue(k = CV_INT, i = is_true(a) ? 0l : 1l)
         return true
     } elif (x.e == "bin") {
-        return default_binary(d, x, single, v)
+        return default_binary(d, x, single, v) || default_integer_binary(d, x, ty, v)
     } elif (x.e == "cast" && default_value(d, x.a, a)) {
         return default_conversion(ty, a, v)
+    } elif (x.e == "cond" && ty.k == "int" && default_value(d, x.c, a) && a.k != CV_STRING) {
+        return default_value(d, is_true(a) ? x.a : x.b, v)
     }
     return false
+}
+
+let private LEAST_INT64 = -9223372036854775807l - 1l
+
+def private is_true(a : ContextValue) : bool => a.k == CV_FLOAT ? a.f != 0.0lf : a.i != 0l
+
+// binary node `x` of integer operands, of result type `ty`, evaluated as das computes it into `v`
+// (`default_value`): false for a shift count past the left operand's width or negative, which
+// das shifts as the hardware does and clang's fold does not, and for a division by zero or of a
+// signed type's least value by -1 (`%` gives 0 in both)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#integer-folds")]
+def private default_integer_binary(var d : Dumper; x : CirExpr?; ty : CirType; var v : ContextValue&) : bool {
+    var a, b : ContextValue
+    if (!default_value(d, x.a, a) || !default_value(d, x.b, b)) {
+        return false
+    }
+    if (x.op == "land" || x.op == "lor") {
+        v = ContextValue(k = CV_INT, i = (x.op == "land" ? is_true(a) && is_true(b) : is_true(a) || is_true(b)) ? 1l : 0l)
+        return a.k != CV_STRING && b.k != CV_STRING
+    }
+    if (a.k != CV_INT || b.k != CV_INT) {
+        return false
+    }
+    let at & = unsafe(d.tu.types[x.a.t])
+    let wide_unsigned = at.k == "int" && !at.is_signed && at.w >= 64
+    var r = 0l
+    if (x.op == "shl" || x.op == "shr") {
+        if (at.k != "int" || b.i < 0l || b.i >= int64(at.w)) {
+            return false
+        }
+        r = x.op == "shl" ? a.i << b.i : wide_unsigned ? int64(uint64(a.i) >> uint64(b.i)) : a.i >> b.i
+    } elif (x.op == "div" || x.op == "rem") {
+        // das refuses the least value of a signed type divided by -1, the hardware's overflow
+        if (b.i == 0l || (x.op == "div" && at.is_signed && b.i == -1l && a.i == (at.w >= 64 ? LEAST_INT64 : -(1l << int64(at.w - 1))))) {
+            return false
+        }
+        let ua = uint64(a.i)
+        let ub = uint64(b.i)
+        r = wide_unsigned ? int64(x.op == "div" ? ua / ub : ua % ub) : x.op == "div" ? a.i / b.i : a.i % b.i
+    } elif (x.op == "add" || x.op == "sub" || x.op == "mul" || x.op == "band" || x.op == "bor" || x.op == "bxor") {
+        r = x.op == "add" ? a.i + b.i : x.op == "sub" ? a.i - b.i : x.op == "mul" ? a.i * b.i : x.op == "band" ? a.i & b.i : x.op == "bor" ? a.i | b.i : a.i ^ b.i
+    } elif (x.op == "lt" || x.op == "gt" || x.op == "le" || x.op == "ge" || x.op == "eq" || x.op == "ne") {
+        let ua = uint64(a.i)
+        let ub = uint64(b.i)
+        let lt = wide_unsigned ? ua < ub : a.i < b.i
+        let gt = wide_unsigned ? ua > ub : a.i > b.i
+        let holds = x.op == "lt" ? lt : x.op == "gt" ? gt : x.op == "le" ? !gt : x.op == "ge" ? !lt : x.op == "eq" ? a.i == b.i : a.i != b.i
+        r = holds ? 1l : 0l
+    } else {
+        return false
+    }
+    v = ContextValue(k = CV_INT, i = held_in(ty, r))
+    return true
 }
 
 // binary node `x` of floating operands evaluated in the default mode into `v` (`default_value`)
@@ -1705,13 +1778,16 @@ def private default_conversion(ty : CirType; a : ContextValue; var v : ContextVa
     } elif (ty.k == "int" && a.k == CV_FLOAT && a.f > -9.2e18lf && a.f < 9.2e18lf) {
         v = ContextValue(k = CV_INT, i = int64(a.f))
         return true
+    } elif (ty.k == "int" && a.k == CV_INT) {
+        v = ContextValue(k = CV_INT, i = held_in(ty, a.i))
+        return true
     }
     return false
 }
 
 // node `x` the dump gives for `js` in a static-storage initializer, or clang's fold of it as a
-// literal where the program's default-mode evaluation of `x` gives another value or, in a unit
-// spelling `FENV_ROUND`, none
+// literal where the program's default-mode evaluation of `x` gives another value or none: for an
+// integer arithmetic node always, for a floating one in a unit spelling `FENV_ROUND`
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
 def private static_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?) : CirExpr? {
     if (x.e == "float_lit" || x.e == "int_lit" || empty(d.static_folds)) {
@@ -1728,15 +1804,35 @@ def private static_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?) : Cir
     var own : ContextValue
     if (default_value(d, x, own)) {
         if (own.k == folded.k && own.i == folded.i && (own.k == CV_INT || bits_of(own.f) == bits_of(folded.f))) {
-            return x
+            return held_value(d, x, folded)
         }
-    } elif (!d.fenv_round) {
-        return x
+    } elif (computes_in_integers(d, x) ? !INTEGER_ARITHMETIC |> has_value(x.e) : !d.fenv_round) {
+        // an operand clang's fold reads as das does: an enumerator, `offsetof`, a reference
+        return held_value(d, x, folded)
     }
     let t = x.t
     var lit = folded.k == CV_FLOAT ? new CirExpr(e = "float_lit", t = t, v = hex_of(folded.f)) : new CirExpr(e = "int_lit", t = t, v = ty.is_signed ? "{folded.i}" : "{uint64(folded.i)}")
     lit.macro = x.macro
-    return lit
+    return held_value(d, lit, folded)
+}
+
+// the integer nodes whose value das computes and clang's fold may give another
+let private INTEGER_ARITHMETIC <- ["un", "bin", "cast", "cond"]
+
+// whether node `x` and its operands are integers, which no rounding mode reaches
+def private computes_in_integers(var d : Dumper; x : CirExpr?) : bool {
+    return is_integer_node(d, x) && is_integer_node(d, x.a) && is_integer_node(d, x.b) && is_integer_node(d, x.c)
+}
+
+// whether node `x` is absent or of an integer type (`computes_in_integers`)
+def private is_integer_node(var d : Dumper; x : CirExpr?) : bool => x == null || unsafe(d.tu.types[x.t]).k == "int"
+
+// node `x` of a static initializer, recorded as holding `v` for the nodes enclosing it
+// (`default_value`)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#integer-folds")]
+def private held_value(var d : Dumper; var x : CirExpr?; v : ContextValue) : CirExpr? {
+    d.static_values[unsafe(reinterpret<uint64>(x))] = v
+    return x
 }
 
 let VA_ARG = "__builtin_va_arg"
@@ -4412,6 +4508,7 @@ def private dump_static_initializer(var d : Dumper; decl : JsonValue?; init : in
     d.static_vars_dumped[var_key] = (d.static_vars_dumped?[var_key] ?? 0) + 1
     var x = dump_initializer(d, (decl?["inner"] as _array)[init], object_t)
     d.static_var = ""
+    d.static_values |> clear()
     return x
 }
 
