@@ -392,7 +392,7 @@ def private aggregate_list(var r : CIr; var p : CParser; n, t : int) : CirExpr? 
     while (item >= 0) {
         let it = p.ast.nodes[item]
         if (it.op > 1) {
-            c_refuse(r, p, it.tok, "an #embed of more than one byte among initializer items (an EmbedExpr)")
+            c_refuse_where(r, c_embed_where(p, it.tok), "an #embed of more than one byte among initializer items (an EmbedExpr)")
             return null
         }
         var ok = true

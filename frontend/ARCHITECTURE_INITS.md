@@ -102,11 +102,11 @@ designator into its elements (`{.a[2] = 7}`) is invalid C, as clang rejects it.
 
 Clang's parser takes an `#embed` that starts an initializer list's item as one `EmbedExpr`; in a
 call's arguments or a parenthesized expression its numbers are plain `int` literals. The
-preprocessor records each `#embed`'s byte list (`embed_runs`: its working buffer and the span of
-its numbers), and the parser takes an item that starts such a list as its numbers, the first item
+preprocessor records each `#embed`'s byte list (`embed_runs`: its working buffer, the span of
+its numbers and the directive's `#`, where clang places the `EmbedExpr`), and the parser takes an item that starts such a list as its numbers, the first item
 marked with their count (`embed_item`, `embed_items`, the item node's `op`); a token after the
 list other than `,` or `}` is clang's `expected '}'`. A one-byte list is clang's
 `unsigned char` literal (`embed_byte`). A list of more bytes that is a character array's whole
 list - a trailing comma aside, no prefix or suffix token - is its string literal of those bytes,
-typed as the array (`embed_string`); anywhere else it is refused at its first number, as Dumper A
-refuses the `EmbedExpr` it keeps there.
+typed as the array (`embed_string`); anywhere else it is refused at its `#` (`c_embed_where`), as
+Dumper A refuses the `EmbedExpr` it keeps there.

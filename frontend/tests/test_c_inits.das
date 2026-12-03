@@ -321,16 +321,18 @@ def private embed_inits_of(text : string) : string {
     return listed
 }
 
-[test(description = "an #embed that starts an initializer list's item is clang's EmbedExpr: a character array's whole list of more than one byte is its string typed as the array, a one-byte one an unsigned char literal, any other one refused at its first number as Dumper A refuses it; a token after it other than `,` or `}` is clang's `expected '}'` (Dumper A over clang 22)")]
+[test(description = "an #embed that starts an initializer list's item is clang's EmbedExpr: a character array's whole list of more than one byte is its string typed as the array, a one-byte one an unsigned char literal, any other one refused at its `#`, clang's place of the EmbedExpr, as Dumper A refuses it (probes fixup_b/E2); a token after it other than `,` or `}` is clang's `expected '}'` (Dumper A over clang 22)")]
 def test_embed_items(t : T?) {
     t |> equal(embed_inits_of("unsigned char a[] = \{\n#embed \"hi.bin\"\n\};\n"), "a:unsigned char[3]=str<unsigned char[3]>")
     t |> equal(embed_inits_of("char e[4] = \{\n#embed \"hi.bin\"\n,\};\n"), "e:char[4]=str<char[4]>")
     t |> equal(embed_inits_of("unsigned char d[] = \{\n#embed \"one.bin\"\n\};\n"), "d:unsigned char[1]=\{0:104\}")
     t |> equal(embed_inits_of("signed char k[] = \{\n#embed \"hi.bin\" limit(1)\n\};\n"), "k:signed char[1]=\{0:IntegralCast<signed char>(104)\}")
     t |> equal(embed_inits_of("int h = \{\n#embed \"one.bin\"\n\};\n"), "h:int=IntegralCast<int>(104)")
-    t |> equal(embed_inits_of("int f[] = \{\n#embed \"hi.bin\"\n\};\n"), "error: t.c:2:2: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
-    t |> equal(embed_inits_of("unsigned char c[] = \{\n#embed \"hi.bin\"\n, 7\};\n"), "error: t.c:2:2: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
+    t |> equal(embed_inits_of("int f[] = \{\n#embed \"hi.bin\"\n\};\n"), "error: t.c:2:1: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
+    t |> equal(embed_inits_of("unsigned char c[] = \{\n#embed \"hi.bin\"\n, 7\};\n"), "error: t.c:2:1: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
     t |> equal(embed_inits_of("int s[] = \{\n#embed \"hi.bin\" limit(1) suffix(+1)\n\};\n"), "parse error: t.c:2:33: expected '\}'")
     t |> equal(embed_inits_of("unsigned char s[] = \{\n#embed \"hi.bin\" suffix(+1)\n\};\n"), "parse error: t.c:2:24: expected '\}'")
-    t |> equal(embed_inits_of("unsigned char g[] = \{\n#embed \"hi.bin\" prefix(1,)\n\};\n"), "error: t.c:2:2: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
+    t |> equal(embed_inits_of("unsigned char g[] = \{\n#embed \"hi.bin\" prefix(1,)\n\};\n"), "error: t.c:2:1: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
+    t |> equal(embed_inits_of("int f[] = \{\n  #  embed \"hi.bin\"\n\};\n"), "error: t.c:2:3: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
+    t |> equal(embed_inits_of("int f[] = \{\n#\\\nembed \"hi.bin\"\n\};\n"), "error: t.c:2:1: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
 }

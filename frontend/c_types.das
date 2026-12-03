@@ -170,8 +170,17 @@ def c_refuse(var b : CTypes; p : CParser; tok : int; what : string; why : string
 
 // the first error, at token `tok`: a construct the builder does not type yet, and `why` after it
 def private refuse(var b : CTypes; p : CParser; tok : int; what : string; why : string = "") {
+    refuse_where(b, c_where(p.unit, tok), what, why)
+}
+
+//! The first error, at `place` (`file:line:col`): a construct the builder does not type yet.
+def c_refuse_where(var b : CTypes; place, what : string) {
+    refuse_where(b, place, what, "")
+}
+
+def private refuse_where(var b : CTypes; place, what, why : string) {
     if (empty(b.err)) {
-        b.err = "{c_where(p.unit, tok)}: {what} is not typed yet{why}"
+        b.err = "{place}: {what} is not typed yet{why}"
     }
 }
 

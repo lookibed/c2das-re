@@ -1090,10 +1090,10 @@ def private embed_item(p : CParser) : int {
     let first = p.unit.toks[p.pos]
     return 0 if (first.kind != int(CTok.INT_CONSTANT) || first.spelled != PpSpelled.source)
     for (run in p.unit.pp.embed_runs) {
-        if (run.x == first.buffer && run.y == first.at) {
+        if (run.buffer == first.buffer && run.first == first.at) {
             var t = p.pos
             var count = 1
-            while (t < p.last && p.unit.toks[t].buffer == run.x && p.unit.toks[t].at + p.unit.toks[t].len < run.z) {
+            while (t < p.last && p.unit.toks[t].buffer == run.buffer && p.unit.toks[t].at + p.unit.toks[t].len < run.stop) {
                 t++
                 count += p.unit.toks[t].kind == int(CTok.INT_CONSTANT) ? 1 : 0
             }
@@ -1101,6 +1101,19 @@ def private embed_item(p : CParser) : int {
         }
     }
     return 0
+}
+
+//! `file:line:col` of the `#` of the `#embed` whose byte list token `t` starts - clang's place of the
+//! `EmbedExpr` it makes; `t`'s own place for any other token
+[arch(at="ARCHITECTURE_INITS.md#c-inits-embed")]
+def c_embed_where(p : CParser; t : int) : string {
+    let first = p.unit.toks[t]
+    for (run in p.unit.pp.embed_runs) {
+        if (first.spelled == PpSpelled.source && run.buffer == first.buffer && run.first == first.at) {
+            return "{c_file_name(p.unit, first.file)}:{first.line + run.hash_lines}:{run.hash_col}"
+        }
+    }
+    return c_where(p.unit, t)
 }
 
 //! the `count` numbers of the `#embed` byte list at the cursor as items of `items`, the first

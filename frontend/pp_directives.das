@@ -235,6 +235,17 @@ struct PpOutToken {
     copy : int
 }
 
+//! One `#embed`'s byte list: its working buffer, the offsets of its first number and past its last,
+//! and its `#` - clang's place of the `EmbedExpr` it makes - as lines after the directive name's
+//! and a column.
+struct PpEmbedRun {
+    buffer : int
+    first : int
+    stop : int
+    hash_lines : int
+    hash_col : int
+}
+
 //! One macro call: the macro (an index of `Preprocessor.macros`), its name token's place and the
 //! call that token came from (-1: the source), the presumed place of the outermost name, the
 //! presumed line of its end (the `)`, or the name of an object-like macro) and that token's
@@ -466,7 +477,7 @@ struct Preprocessor {
     sym_has_embed : int
     embedded : array<PpOutToken>        //!< the tokens an `#embed` hands out before the line after it, from `embedded_next` on
     embedded_next : int
-    embed_runs : array<int3>            //!< each `#embed`'s byte list: its working buffer, and the offsets of its first number and past its last
+    embed_runs : array<PpEmbedRun>      //!< each `#embed`'s byte list
     in_macro_args : int                 //!< the macro calls whose arguments are being collected
     layer_tokens : int                  //!< the tokens the directive layer handed out, ahead of `emitted` by what the expansion read ahead
     unexpanded_query : table<int; bool> //!< the queries whose operand clang does not expand (`PP_UNEXPANDED_QUERIES`)
@@ -1686,7 +1697,7 @@ def private enter_file(var pp : Preprocessor; at : PpToken; spelled : string; fr
 //! file - macro-expanded tokens under PP.3 -, its parameters (`pp_embed_params`), and the bytes
 //! kept handed out as clang's `-E` prints them (`embed_tokens`)
 [arch(at="ARCHITECTURE_EVAL_EMBED.md#pp-embed")]
-def private do_embed(var pp : Preprocessor; at : PpToken) {
+def private do_embed(var pp : Preprocessor; hash, at : PpToken) {
     diagnose_at(pp, PpSeverity.warning, at, "#embed is a C23 extension")
     if (!pp_next_header_name(pp.lx) || pp.lx.tok.at_bol) {
         pp.pending = true
@@ -1751,7 +1762,7 @@ def private do_embed(var pp : Preprocessor; at : PpToken) {
         pp.fatal = true
         return
     }
-    embed_tokens(pp, at, bytes, params)
+    embed_tokens(pp, hash, at, bytes, params)
 }
 
 //! the tokens an `#embed` at `at` hands out for the file `bytes` under `params`: the `if_empty`
@@ -1759,7 +1770,7 @@ def private do_embed(var pp : Preprocessor; at : PpToken) {
 //! comma between, and the `suffix` tokens; none starts a line but the unit's first, and the first
 //! token of the next line, right after the directive, starts none either, as clang's `-E` prints
 [arch(at="ARCHITECTURE_EVAL_EMBED.md#pp-embed")]
-def private embed_tokens(var pp : Preprocessor; at : PpToken; bytes : array<uint8>; params : PpEmbedParams) {
+def private embed_tokens(var pp : Preprocessor; hash, at : PpToken; bytes : array<uint8>; params : PpEmbedParams) {
     let start = params.offset <= 0l ? 0 : params.offset >= long_length(bytes) ? length(bytes) : int(params.offset)
     let count = int(pp_embed_size(long_length(bytes), params))
     var text : array<uint8>
@@ -1785,7 +1796,7 @@ def private embed_tokens(var pp : Preprocessor; at : PpToken; bytes : array<uint
                 }
             }
         }
-        pp.embed_runs |> push(int3(buffer, first, length(text)))
+        pp.embed_runs |> push(PpEmbedRun(buffer = buffer, first = first, stop = length(text), hash_lines = hash.line - at.line, hash_col = hash.col))
         embed_soup(pp, params.suffix, buffer, text, toks)
     }
     return if (empty(toks))
@@ -2628,6 +2639,7 @@ def private directive(var pp : Preprocessor) {
     pp.directives_read++
     let skipped = skipping(pp)
     pp.last_tok = pp.lx.tok
+    let hash = pp.lx.tok
     return if (!next_on_line(pp))
     let at = pp.lx.tok
     let d = pp.lx.tok.kind == int(PpTok.IDENTIFIER) ? pp.directive_of?[pp.lx.tok.sym] ?? PpDirective.unknown : PpDirective.unknown
@@ -2656,10 +2668,10 @@ def private directive(var pp : Preprocessor) {
         skip_rest(pp)
         return
     }
-    active_directive(pp, at, d)
+    active_directive(pp, hash, at, d)
 }
 
-def private active_directive(var pp : Preprocessor; at : PpToken; d : PpDirective) {
+def private active_directive(var pp : Preprocessor; hash, at : PpToken; d : PpDirective) {
     if (d == PpDirective.define) {
         do_define(pp)
     } elif (d == PpDirective.undef) {
@@ -2685,7 +2697,7 @@ def private active_directive(var pp : Preprocessor; at : PpToken; d : PpDirectiv
     } elif (d == PpDirective.ident) {
         do_ident(pp, at)
     } elif (d == PpDirective.embed) {
-        do_embed(pp, at)
+        do_embed(pp, hash, at)
     } elif (pp.lx.tok.kind == int(PpTok.PP_NUMBER)) {
         do_line(pp, true)
     } else {
