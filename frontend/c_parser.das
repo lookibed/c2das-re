@@ -4,6 +4,7 @@ options indenting = 4
 module c_parser public
 
 require math
+require strings
 require c_ast public
 
 //! What a name means in the ordinary name space where the parser stands: nothing, an ordinary
@@ -155,16 +156,26 @@ def private take_semi(var p : CParser; after : string) {
 //! place when that expansion made the bad byte too
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
 def private take_ending(var p : CParser; k : CTok; after : string) {
-    if (kind(p) == int(CTok.UNKNOWN) && p.pos > 0 && !p.failed) {
+    if (kind(p) == int(CTok.UNKNOWN) && p.pos > 0) {
+        missing(p, "expected '{c_kind_name(int(k))}' {after}")
+        return
+    }
+    take(p, k)
+}
+
+//! the first error, `what`, where clang places a token missing before the cursor: at the end of the
+//! token before it, the end of the outermost expansion that token ends (`c_expansion_end`), or the
+//! cursor's own place when that expansion made the cursor's token too
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
+def private missing(var p : CParser; what : string) {
+    if (!p.failed) {
         let last = p.unit.toks[p.pos - 1]
         let at = (last.call < 0 ? "{c_file_name(p.unit, last.file)}:{last.line}:{last.col + last.len}"
             : p.unit.toks[p.pos].call == last.call ? c_where(p.unit, p.pos) : c_expansion_end(p.unit, last.call))
         p.failed = true
-        p.err = "{at}: expected '{c_kind_name(int(k))}' {after}"
-        p.pos = p.last
-        return
+        p.err = "{at}: {what}"
     }
-    take(p, k)
+    p.pos = p.last
 }
 
 //! a construct the parser does not take
@@ -252,8 +263,128 @@ def private attribute(var p : CParser) : int {
         fail(p, "'((' after __attribute__")
         return -1
     }
+    let first = p.pos
     let last = balanced(p, CTok.LPAREN, CTok.RPAREN, "')' closing __attribute__")
-    return last < 0 ? -1 : node(p, CNode.ATTRIBUTE, at, 0, at, last)
+    return -1 if (last < 0)
+    for (t in range(first, last)) {
+        if (p.unit.toks[t].kind == int(CTok.UNKNOWN)) {
+            p.pos = first + 2
+            attribute_list(p)
+            return -1
+        }
+    }
+    return node(p, CNode.ATTRIBUTE, at, 0, at, last)
+}
+
+//! clang's GNU attribute arguments that must be string literals, a bit per argument: clang 22's
+//! generated `CLANG_ATTR_STRING_LITERAL_ARG_LIST` for the GNU spelling
+let private ATTR_STRING_ARGS <- {
+    "__arm_agnostic" => 4294967295u, "__arm_in" => 4294967295u, "__arm_inout" => 4294967295u, "__arm_new" => 4294967295u,
+    "__arm_out" => 4294967295u, "__arm_preserves" => 4294967295u, "abi_tag" => 4294967295u, "acquire_handle" => 1u,
+    "alias" => 1u, "allocate" => 1u, "annotate" => 1u, "annotate_type" => 1u, "blocks" => 1u, "btf_decl_tag" => 1u,
+    "btf_type_tag" => 1u, "callable_when" => 4294967295u, "capability" => 1u, "cfi_salt" => 1u, "code_seg" => 1u,
+    "deprecated" => 3u, "diagnose_if" => 14u, "enable_if" => 2u, "enforce_tcb" => 1u, "enforce_tcb_leaf" => 1u,
+    "error" => 1u, "export_name" => 1u, "external_source_symbol" => 11u, "function_return" => 1u, "ifunc" => 1u,
+    "import_module" => 1u, "import_name" => 1u, "init_seg" => 1u, "interrupt_save_fp" => 1u, "model" => 1u,
+    "modular_format" => 4294967294u, "no_builtin" => 4294967295u, "no_sanitize" => 4294967295u,
+    "no_specializations" => 1u, "nodiscard" => 1u, "objc_runtime_name" => 1u, "patchable_function_entry" => 4u,
+    "pcs" => 1u, "ptrauth_vtable_pointer" => 7u, "register" => 3u, "release_handle" => 1u, "resource_class" => 1u,
+    "section" => 1u, "shader" => 1u, "shared_capability" => 1u, "suppress" => 4294967295u, "swift_async_name" => 1u,
+    "swift_attr" => 1u, "swift_bridge" => 1u, "swift_name" => 1u, "target" => 1u, "target_clones" => 4294967295u,
+    "target_version" => 1u, "tls_model" => 1u, "type_visibility" => 1u, "unavailable" => 1u, "use_handle" => 1u,
+    "uuid" => 1u, "visibility" => 1u, "warn_unused_result" => 1u, "warning" => 1u, "weakref" => 1u,
+    "zero_call_used_regs" => 1u
+}
+
+//! clang 22's generated `CLANG_ATTR_TYPE_ARG_LIST`: the attributes whose argument is a type name
+let private ATTR_TYPE_ARGS <- {
+    "Owner", "Pointer", "contained_type", "iboutletcollection", "preferred_name", "preferred_type",
+    "sycl_kernel_entry_point", "vec_type_hint"
+}
+
+//! the attribute list of an `__attribute__((...))` that holds a bad byte, the cursor past its `((`,
+//! read as clang's parser reads it, to clang's first error: names (identifiers or keywords) with
+//! optional arguments, separated by commas, then `))`
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-attribute-bad-byte")]
+def private attribute_list(var p : CParser) {
+    while (!p.failed) {
+        if (accept(p, CTok.COMMA)) {
+            continue
+        }
+        break if (p.unit.toks[p.pos].sym < 0)
+        var name = c_spelling(p.unit, p.pos)
+        if (length(name) > 4 && starts_with(name, "__") && ends_with(name, "__")) {
+            name = slice(name, 2, length(name) - 2)
+        }
+        let written = c_spelling(p.unit, p.pos)
+        p.pos++
+        if (accept(p, CTok.LPAREN)) {
+            attribute_arguments(p, name, written)
+        }
+    }
+    for (_ in range(2)) {
+        if (!p.failed && !accept(p, CTok.RPAREN)) {
+            missing(p, "expected ')'")
+        }
+    }
+    if (!p.failed) {
+        stop(p, "expected ')'")
+    }
+}
+
+//! the arguments of attribute `name` (`written` as spelled), the cursor past their `(`: a string
+//! literal where clang's table wants one, a type name for a type-argument attribute, `availability`'s
+//! own clauses, an assignment expression elsewhere
+def private attribute_arguments(var p : CParser; name, written : string) {
+    if (key_exists(ATTR_TYPE_ARGS, name)) {
+        c_type_name(p)
+    } else {
+        let strings = ATTR_STRING_ARGS?[name] ?? 0u
+        var arg = 0u
+        while (!p.failed && !(arg == 0u && kind(p) == int(CTok.RPAREN))) {
+            let as_string = arg < 32u && (strings & (1u << arg)) != 0u
+            if (name == "availability") {
+                availability_argument(p, arg)
+            } elif (as_string && kind(p) == int(CTok.STRING_LITERAL)) {
+                string_literal(p)
+            } elif (as_string) {
+                stop(p, "expected string literal as argument of '{written}' attribute")
+            } else {
+                c_assignment(p)
+            }
+            break if (p.failed || !accept(p, CTok.COMMA))
+            arg++
+        }
+    }
+    if (!p.failed && !accept(p, CTok.RPAREN)) {
+        missing(p, "expected ')'")
+    }
+}
+
+//! one clause of `availability(platform, introduced=V, ...)`: the platform name first, then a
+//! version clause's keyword and version, with clang's texts at a bad byte
+def private availability_argument(var p : CParser; arg : uint) {
+    if (arg == 0u) {
+        if (kind(p) != int(CTok.IDENTIFIER)) {
+            stop(p, "expected a platform name, e.g., 'macos'")
+            return
+        }
+        p.pos++
+        return
+    }
+    if (kind(p) != int(CTok.IDENTIFIER)) {
+        stop(p, "expected 'introduced', 'deprecated', or 'obsoleted'")
+        return
+    }
+    let keyword = c_spelling(p.unit, p.pos)
+    p.pos++
+    if (accept(p, CTok.ASSIGN)) {
+        if (kind(p) == int(CTok.UNKNOWN) && (keyword == "introduced" || keyword == "deprecated" || keyword == "obsoleted")) {
+            stop(p, "expected a version of the form 'major[.minor[.subminor]]'")
+        } else {
+            c_assignment(p)
+        }
+    }
 }
 
 //! the token that closes the `open` at the cursor, counting `open` and `close`, the cursor past
@@ -333,7 +464,7 @@ def private member_declarations(var p : CParser) : int {
             fail(p, "a member declaration", "type name requires a specifier or qualifier")
             break
         } elif (!typed && !(kind(p) == int(CTok.SEMI) && attributes_only(p.ast, specs))) {
-            untyped(p, specs_at)
+            untyped(p, specs_at, "expected member name or ';' after declaration specifiers")
             break
         }
         var members = CList()
@@ -404,7 +535,7 @@ def private typeof_or_alignas(var p : CParser) : int {
     take(p, CTok.LPAREN)
     var n = -1
     if (type_starts_at(p, p.pos)) {
-        let t = c_type_name(p)
+        let t = c_type_name(p, true)
         n = node(p, is_typeof ? CNode.SPEC_TYPEOF_TYPE : CNode.SPEC_ALIGNAS_TYPE, at, 0, t)
     } else {
         let e = is_typeof ? c_expression(p) : c_constant_expression(p)
@@ -551,7 +682,13 @@ def private specifiers(var p : CParser; place : CSpecifiers; var typed : bool&) 
 
 //! the refusal of a specifier list starting at token `at` that holds no type specifier: C99 has no
 //! implicit `int`
-def private untyped(var p : CParser; at : int) {
+//! a specifier list with no type specifier, refused at its first token `at`; a bad byte where the
+//! type specifier would stand is clang's error first, `bad` its text at the bad byte
+def private untyped(var p : CParser; at : int; bad : string) {
+    if (kind(p) == int(CTok.UNKNOWN)) {
+        stop(p, bad)
+        return
+    }
     p.pos = at
     refuse(p, "a specifier list with no type specifier")
 }
@@ -676,7 +813,7 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
                 fail(p, "a parameter declaration", "expected parameter declarator")
                 break
             } elif (!typed) {
-                untyped(p, at)
+                untyped(p, at, "type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
                 break
             }
             let d = declarator(p, CDeclarator.EITHER)
@@ -791,17 +928,19 @@ def private declarator(var p : CParser; mode : CDeclarator) : int {
     return declarator_suffixes(p, inner, mode)
 }
 
-//! A type name at the cursor (C11 6.7.7): specifiers and qualifiers, then an abstract declarator.
-def c_type_name(var p : CParser) : int {
+//! A type name at the cursor (C11 6.7.7): specifiers and qualifiers, then an abstract declarator;
+//! `in_parens` when a `)` closes it (a cast, `sizeof`, `typeof`), whose missing type at a bad byte is
+//! clang's `expected ')'`, not `expected a type`
+def c_type_name(var p : CParser; in_parens : bool = false) : int {
     let at = p.pos
     return -1 if (!enter(p))
     var typed = false
     let specs = specifiers(p, CSpecifiers.TYPE_NAME, typed)
     var n = -1
     if (specs < 0) {
-        fail(p, "a type name")
+        fail(p, "a type name", "expected a type")
     } elif (!typed) {
-        untyped(p, at)
+        untyped(p, at, in_parens ? "expected ')'" : "expected a type")
     } else {
         let d = declarator(p, CDeclarator.ABSTRACT)
         array_context(p, d, false)
@@ -1013,7 +1152,7 @@ def private size_or_align(var p : CParser; at, k : int) : int {
     if (kind(p) == int(CTok.LPAREN) && type_starts_at(p, p.pos + 1)) {
         let lp = p.pos
         p.pos++
-        let t = c_type_name(p)
+        let t = c_type_name(p, true)
         take(p, CTok.RPAREN)
         if (kind(p) != int(CTok.LBRACE)) {
             return node(p, is_size ? CNode.SIZEOF_TYPE : CNode.ALIGNOF_TYPE, at, op, t)
@@ -1032,7 +1171,7 @@ def private paren_compound_literal(var p : CParser) : int {
     let at = p.pos
     return -1 if (!enter(p))
     p.pos++
-    let t = c_type_name(p)
+    let t = c_type_name(p, true)
     take(p, CTok.RPAREN)
     var n = -1
     if (kind(p) == int(CTok.LBRACE)) {
@@ -1088,7 +1227,7 @@ def private cast_expr(var p : CParser) : int {
     let at = p.pos
     return -1 if (!enter(p))
     p.pos++
-    let t = c_type_name(p)
+    let t = c_type_name(p, true)
     take(p, CTok.RPAREN)
     var n = -1
     if (kind(p) == int(CTok.LBRACE)) {
@@ -1493,7 +1632,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
         fail(p, "a declaration", "expected identifier or '('")
         return -1
     } elif (!typed && !((place == CPlace.FILE || extension == 1) && kind(p) == int(CTok.SEMI) && attributes_only(p.ast, specs))) {
-        untyped(p, specs_at)
+        untyped(p, specs_at, "expected identifier or '('")
         return -1
     }
     if (place == CPlace.OLD_STYLE && kind(p) == int(CTok.SEMI)) {

@@ -539,3 +539,54 @@ def test_bad_byte_by_site(t : T?) {
         t |> equal(source_error(c._0), c._1, c._0)
     }
 }
+
+[test(description = "a bad byte inside an __attribute__'s parentheses is refused where clang's attribute parser meets it: a name's `)`, an argument's expression, a string-literal argument, a type argument, availability's clauses (clang 22 -fsyntax-only)")]
+def test_bad_byte_in_attribute(t : T?) {
+    let cases = fixed_array(
+        ("__attribute__((@)) int x;\n", "main.c:1:16: expected ')'"),
+        ("__attribute__((aligned(@))) int x;\n", "main.c:1:24: expected expression"),
+        ("int x __attribute__((unused, @));\n", "main.c:1:29: expected ')'"),
+        ("__attribute__((deprecated(\"a\" @))) int x;\n", "main.c:1:30: expected ')'"),
+        ("struct __attribute__((@)) S \{ int a; \};\n", "main.c:1:23: expected ')'"),
+        ("__attribute__((\x01)) int x;\n", "main.c:1:16: expected ')'"),
+        ("__attribute__((#)) int x;\n", "main.c:1:16: expected ')'"),
+        ("#define Q \"\n__attribute__((Q)) int x;\n", "main.c:2:16: expected ')'"),
+        ("__attribute__((aligned((1 @)))) int x;\n", "main.c:1:27: expected ')'"),
+        ("__attribute__((aligned(1 + @))) int x;\n", "main.c:1:28: expected expression"),
+        ("__attribute__((unused @)) int x;\n", "main.c:1:22: expected ')'"),
+        ("__attribute__((aligned(1),@)) int x;\n", "main.c:1:27: expected ')'"),
+        ("__attribute__(( (@) )) int x;\n", "main.c:1:16: expected ')'"),
+        ("__attribute__((deprecated(@))) int x;\n", "main.c:1:27: expected string literal as argument of 'deprecated' attribute"),
+        ("__attribute__((__section__(@))) void f(void);\n", "main.c:1:28: expected string literal as argument of '__section__' attribute"),
+        ("__attribute__((deprecated(\"a\", @))) int x;\n", "main.c:1:32: expected string literal as argument of 'deprecated' attribute"),
+        ("__attribute__((enable_if(1, @))) void f(void);\n", "main.c:1:29: expected string literal as argument of 'enable_if' attribute"),
+        ("__attribute__((section(\"a\", @))) int x;\n", "main.c:1:29: expected expression"),
+        ("__attribute__((format(printf @))) void f(const char*, ...);\n", "main.c:1:29: expected ')'"),
+        ("__attribute__((vec_type_hint(@))) void f(void);\n", "main.c:1:30: expected a type"),
+        ("__attribute__((availability(@))) void f(void);\n", "main.c:1:29: expected a platform name, e.g., 'macos'"),
+        ("__attribute__((availability(macos, @))) void f(void);\n", "main.c:1:36: expected 'introduced', 'deprecated', or 'obsoleted'"),
+        ("__attribute__((availability(macos, introduced=@))) void f(void);\n", "main.c:1:47: expected a version of the form 'major[.minor[.subminor]]'"),
+        ("__attribute__((aligned)) int x @;\n", "main.c:1:31: expected ';' after top level declarator"))
+    for (c in cases) {
+        t |> equal(source_error(c._0), c._1, c._0)
+    }
+}
+
+[test(description = "a bad byte where a specifier list with no type specifier wants its type or declarator is clang's error for that site, before the implicit-int refusal (clang 22 -fsyntax-only)")]
+def test_bad_byte_after_untyped_specifiers(t : T?) {
+    let cases = fixed_array(
+        ("const @ int x;\n", "main.c:1:7: expected identifier or '('"),
+        ("void f(void) \{ const @ \}\n", "main.c:1:22: expected identifier or '('"),
+        ("__attribute__((aligned)) @ int x;\n", "main.c:1:26: expected identifier or '('"),
+        ("struct S \{ const @; \};\n", "main.c:1:18: expected member name or ';' after declaration specifiers"),
+        ("int a = sizeof(const @);\n", "main.c:1:22: expected ')'"),
+        ("int b = (const @)1;\n", "main.c:1:16: expected ')'"),
+        ("typeof(const @) x;\n", "main.c:1:14: expected ')'"),
+        ("void f(const @);\n", "main.c:1:14: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+        ("struct T \{ int a; \}; int a = __builtin_offsetof(const @, a);\n", "main.c:1:55: expected a type"),
+        ("int a = __builtin_types_compatible_p(int, const @);\n", "main.c:1:49: expected a type"),
+        ("int f(a) const @ int a; \{ return a; \}\n", "main.c:1:16: expected identifier or '('"))
+    for (c in cases) {
+        t |> equal(source_error(c._0), c._1, c._0)
+    }
+}

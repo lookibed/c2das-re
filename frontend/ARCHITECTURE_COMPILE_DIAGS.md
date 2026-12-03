@@ -33,8 +33,9 @@ byte right after a splice is on the line after it (a token there starts at the s
   constant, a UCN past U+10FFFF or one no name starts with - is no lexer error: clang's lexer hands
   it on (an open quote with its warning, a warning being none) and its parser refuses it by
   context. The C token reader hands it out as a `CTok.UNKNOWN`
-  token placed at clang's file location (`pp_diag_place`), and the parser's `fail` refuses it with
-  clang's text where the site gives one - `expected expression`, `expected identifier or '('`,
+  token placed at clang's file location (`pp_diag_place`), and the parser refuses it with clang's
+  text for the site - inside an attribute as `#c-attribute-bad-byte` reads it, elsewhere through
+  `fail` - `expected expression`, `expected identifier or '('`,
   `expected ')'`, a member's, an enumerator's, a parameter's, a `for` clause's `;` at the bad byte -
   or a missing `;` or label `:` at the end of the token before (`take_ending`: `after expression`,
   `after top level declarator`, `at end of declaration`, `at end of declaration list`, `after
@@ -64,3 +65,18 @@ byte right after a splice is on the line after it (a token there starts at the s
   `-E` never gives: `pp_literal_error` reads the literal's escapes with `pp_read_escape` and the C
   token reader refuses with the first (`literal_escape_error`), at the escape's byte - the constant's
   first byte for a character past its type or a second one - placed as the encoding error above. A raw string holds none.
+
+## 100. A bad byte inside an attribute {#c-attribute-bad-byte}
+
+The parser keeps an `__attribute__((...))` whole, its tokens to the `)` that balances the first
+`(`, and reads none of its arguments; clang reads them, so a bad byte among them is clang's error
+there. An attribute that holds a `CTok.UNKNOWN` is read again as clang's GNU attribute parser
+reads it (`attribute_list`), to that error: names - identifiers or keywords - separated by commas,
+each with optional arguments, then `))`. A token that is no name, at the name's place, is `expected
+')'` at the end of the token before, as a missing `)` after an argument is. An argument is a
+string literal where clang's generated string-literal argument table for the GNU spelling sets
+that argument's bit (`expected string literal as argument of '<name>' attribute` at the bad byte,
+the name as written), a type name for an attribute of clang's type-argument table (`expected a
+type`), `availability`'s platform and version clauses with their own texts, and an assignment
+expression elsewhere, whose bad bytes the expression parser places. The tables are clang 22's
+`AttrParserStringSwitches.inc`, an attribute's `__name__` spelling looked up as `name`.
