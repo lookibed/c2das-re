@@ -170,6 +170,7 @@ struct PpPragma {
     emitted : int
     ident : bool        //!< an `#ident` or `#sccs` line, `text` its string literal
     text : string       //!< the tokens after `pragma`, a blank where the source had space
+    unprinted : bool    //!< a `_Pragma`'s that a `#pragma pack`'s operands expand to: clang's -E prints no line of it
 }
 
 //! What a `#pragma pack` does.
@@ -179,6 +180,7 @@ enum PpPackAction {
     push
     pop
     show
+    ignored     //!< a malformed one: clang's -E prints its line, its compile ignores it
 }
 
 //! One `#pragma pack`, after `emitted` tokens: its action, the alignment and the tag it names
@@ -192,6 +194,7 @@ struct PpPack {
     value : int
     tag : string
     current : int
+    unprinted : bool    //!< a `_Pragma`'s that a `#pragma pack`'s operands expand to: clang's -E prints no line of it
 }
 
 //! A file the preprocessor opened, known by its provider's `identity`: `path` and `name` are those
@@ -460,6 +463,7 @@ struct Preprocessor {
     packs : array<PpPack>
     pack_stack : array<PpPackSlot>
     pack_now : int
+    in_pack_operands : bool             //!< a `#pragma pack`'s operands are being macro-expanded
     inclusions : array<PpInclusion>
     directive_of : table<int; PpDirective>
     fatal : bool                        //!< a fatal diagnostic ended the translation unit
@@ -2342,15 +2346,36 @@ def private diagnose_compile(var pp : Preprocessor; at : PpHeld; what : string) 
 //! whether token `i` of `pp.line` is of `kind`
 def private line_is(pp : Preprocessor; i : int; kind : PpTok) : bool => i < length(pp.line) && pp.line[i].kind == int(kind)
 
-//! `pack(...)` of `pp.line` from token 1 into the pack ledger, read by clang's grammar: `(` then
-//! `N`, `show`, or `push` or `pop` with `, N`, `, tag` or `, tag, N`, then `)`; false with clang's
-//! warning when it is malformed
+//! `pack(...)` of `pp.line` from token 1 into the pack ledger: an entry that acts when `pack_form`
+//! reads it, an `ignored` one, the alignment kept, when it is malformed
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
-def private read_pack(var pp : Preprocessor; at : PpToken) : bool {
+def private read_pack(var pp : Preprocessor; at : PpToken) {
+    var entry = PpPack(file = at.file, line = at.line, col = at.col, emitted = pp.emitted, action = PpPackAction.reset, unprinted = pp.in_pack_operands)
+    if (!pack_form(pp, entry)) {
+        pp.packs |> push(PpPack(file = at.file, line = at.line, col = at.col, emitted = pp.emitted, action = PpPackAction.ignored, current = pp.pack_now,
+                                unprinted = pp.in_pack_operands))
+        return
+    }
+    if (entry.action == PpPackAction.pop && entry.value != 0 && !empty(entry.tag)) {
+        diagnose_compile(pp, pp.line[0], "specifying both a name and alignment to 'pop' is undefined")
+    }
+    if (entry.action == PpPackAction.pop && empty(pp.pack_stack)) {
+        diagnose_compile(pp, pp.line[0], "#pragma pack(pop, ...) failed: stack empty")
+    }
+    apply_pack(pp, entry)
+    if (entry.action == PpPackAction.show) {
+        diagnose_compile(pp, pp.line[0], "value of #pragma pack(show) == {pp.pack_now != 0 ? pp.pack_now : PP_PACK_SHOWN_DEFAULT}")
+    }
+    pp.packs |> push(entry)
+}
+
+//! the action, alignment and tag of `pp.line`'s `pack(...)` into `entry`, read by clang's grammar:
+//! `(` then `N`, `show`, or `push` or `pop` with `, N`, `, tag` or `, tag, N`, then `)`; false with
+//! clang's warning when it is malformed
+def private pack_form(var pp : Preprocessor; var entry : PpPack) : bool {
     let missing_paren = "missing ')' after '#pragma pack' - ignoring"
     let malformed = "expected integer or identifier in '#pragma pack' - ignored"
     return pack_ignored(pp, 1, "missing '(' after '#pragma pack' - ignoring") if (!line_is(pp, 1, PpTok.LPAREN))
-    var entry = PpPack(file = at.file, line = at.line, col = at.col, emitted = pp.emitted, action = PpPackAction.reset)
     var i = 2
     if (line_is(pp, i, PpTok.PP_NUMBER)) {
         entry.action = PpPackAction.set
@@ -2385,17 +2410,6 @@ def private read_pack(var pp : Preprocessor; at : PpToken) : bool {
     if (entry.value != 0 && entry.value != 1 && entry.value != 2 && entry.value != 4 && entry.value != 8 && entry.value != 16) {
         return pack_ignored(pp, 0, "expected #pragma pack parameter to be '1', '2', '4', '8', or '16'")
     }
-    if (entry.action == PpPackAction.pop && entry.value != 0 && !empty(entry.tag)) {
-        diagnose_compile(pp, pp.line[0], "specifying both a name and alignment to 'pop' is undefined")
-    }
-    if (entry.action == PpPackAction.pop && empty(pp.pack_stack)) {
-        diagnose_compile(pp, pp.line[0], "#pragma pack(pop, ...) failed: stack empty")
-    }
-    apply_pack(pp, entry)
-    if (entry.action == PpPackAction.show) {
-        diagnose_compile(pp, pp.line[0], "value of #pragma pack(show) == {pp.pack_now != 0 ? pp.pack_now : PP_PACK_SHOWN_DEFAULT}")
-    }
-    pp.packs |> push(entry)
     return true
 }
 
@@ -2616,14 +2630,18 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
         }
     }
     if (n >= 1 && pp.line[0].sym == pp.sym_pack) {
-        return if (expand_line_tail(pp, 1))
+        let outer = pp.in_pack_operands
+        pp.in_pack_operands = true
+        let left = expand_line_tail(pp, 1)
+        pp.in_pack_operands = outer
+        return if (left)
         read_pack(pp, at)
         return
     }
     let text = held_text(pp.line, pp.line_text)
     check_ledger_operands(pp)
     pp.pragmas |> push(PpPragma(file = at.file, line = at.line, col = at.col, pname = pp.state.pname, pline = presumed_line(pp, at.line),
-                                emitted = pp.emitted, text = text))
+                                emitted = pp.emitted, text = text, unprinted = pp.in_pack_operands))
 }
 
 //! the operands of a ledger pragma clang checks: `clang diagnostic` and `GCC diagnostic`, and `STDC`

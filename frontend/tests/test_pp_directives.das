@@ -532,11 +532,11 @@ def test_push_pop_macro(t : T?) {
     t |> equal(diagnostics(pp), "W 11:9 pragma pop_macro could not pop 'A', no matching push_macro")
 }
 
-[test(description = "#pragma pack lands in the pack ledger: set, reset, push and pop with a tag or a value, the alignment in force after each")]
+[test(description = "#pragma pack lands in the pack ledger: set, reset, push and pop with a tag or a value, the alignment in force after each; a malformed one is an ignored entry that keeps it")]
 def test_pack_ledger(t : T?) {
     var pp <- started([("main.c", "#pragma pack(4)\n#pragma pack(push, 1)\n#pragma pack(push, outer, 2)\n#pragma pack(push)\n#pragma pack(pop, outer)\n#pragma pack(pop)\n#pragma pack()\n#pragma pack(show)\n#pragma pack(3)\n#pragma pack 1\n")])
     t |> equal(stream(pp), "")
-    t |> equal(pack_rows(pp), "set 4  -> 4 | push 1  -> 1 | push 2 outer -> 2 | push 0  -> 2 | pop 0 outer -> 1 | pop 0  -> 4 | reset 0  -> 0 | show 0  -> 0")
+    t |> equal(pack_rows(pp), "set 4  -> 4 | push 1  -> 1 | push 2 outer -> 2 | push 0  -> 2 | pop 0 outer -> 1 | pop 0  -> 4 | reset 0  -> 0 | show 0  -> 0 | ignored 0  -> 0 | ignored 0  -> 0")
     t |> equal(diagnostics(pp), "W 8:9 value of #pragma pack(show) == 8 | W 9:9 expected #pragma pack parameter to be '1', '2', '4', '8', or '16' | W 10:14 missing '(' after '#pragma pack' - ignoring")
     t |> equal(length(pp.pragmas), 0)
 }
@@ -773,11 +773,11 @@ def test_if_hook_errors(t : T?) {
     t |> equal(diagnostics(pp), "E 8:13 macro name must be an identifier | E 11:15 missing ')' after 'defined' | E 17:7 token is not a valid binary operator in a preprocessor subexpression")
 }
 
-[test(description = "a #pragma pack read by clang's grammar: each malformed form gets clang's warning at clang's column and no ledger entry")]
+[test(description = "a #pragma pack read by clang's grammar: each malformed form gets clang's warning at clang's column and an ignored ledger entry, the line clang's -E prints, the alignment kept")]
 def test_pack_malformed(t : T?) {
     var pp <- started([("main.c", "#pragma pack(push\n#pragma pack 4)\n#pragma pack(foo)\n#pragma pack(push 1 2)\n#pragma pack(push, \"s\")\n#pragma pack(4 4)\n#pragma pack(,)\n#pragma pack(push, 4, id2)\n#pragma pack(push, a, b)\n#pragma pack(4) x\n#pragma pack(show, 1)\n#pragma pack\n")])
     t |> equal(stream(pp), "")
-    t |> equal(length(pp.packs), 0)
+    t |> equal(pack_rows(pp), join([for (_ in range(12)); "ignored 0  -> 0"], " | "))
     t |> equal(diagnostics(pp), "W 1:18 missing ')' after '#pragma pack' - ignoring | W 2:14 missing '(' after '#pragma pack' - ignoring | W 3:14 unknown action for '#pragma pack' - ignored | W 4:19 missing ')' after '#pragma pack' - ignoring | W 5:20 expected integer or identifier in '#pragma pack' - ignored | W 6:16 missing ')' after '#pragma pack' - ignoring | W 7:14 missing ')' after '#pragma pack' - ignoring | W 8:21 missing ')' after '#pragma pack' - ignoring | W 9:23 expected integer or identifier in '#pragma pack' - ignored | W 10:17 extra tokens at end of '#pragma pack' - ignored | W 11:18 missing ')' after '#pragma pack' - ignoring | W 12:13 missing '(' after '#pragma pack' - ignoring")
 }
 

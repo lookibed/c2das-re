@@ -152,7 +152,8 @@ own, so a token is compared by its kind, its spelling and `at_bol` only. Clang p
 it keeps, and each `#ident` or `#sccs`, as a `#pragma` or `#ident` line of its output, which its
 token dump takes as a directive, not tokens; PP.2 keeps them in its ledgers, not its stream. So
 the oracle counts those lines of the `-E` output (`pragma_lines`) against PP.2's pragma and pack
-entries, and places each: a line's place is the count of clang's tokens on the lines before it
+entries, an ignored pack's included and an `unprinted` one (a `_Pragma` a pack's operands expand
+to, which `-E` never expands) not, and places each: a line's place is the count of clang's tokens on the lines before it
 (`pragma_places`), an entry's the tokens PP.2 handed out before it (`emitted`). Clang prints a
 `#pragma GCC warning` or `GCC error` too, which PP.2 raises as a diagnostic and keeps in no ledger
 (`frontend/ARCHITECTURE_PP.md#pp-poison`), so such a line is not counted: its kind is the whole

@@ -1482,6 +1482,29 @@ def test_pragma_end_places(t : T?) {
     }
 }
 
+[test(description = "a #pragma pack its macro-expanded operands make malformed is still a pack entry, ignored, the alignment kept, as clang's -E prints its line and its compile ignores it; a _Pragma that a pack's operands expand to is an entry clang's -E prints no line of (clang 22 -E and -fsyntax-only: probes pragma6)")]
+def test_pack_ignored_entries(t : T?) {
+    let cases <- [
+        ("#define push bar\n#define foo _Pragma (\"pack(push)\")\nfoo\nint i;\n#pragma pack(pop)\n",
+         "3:1@0 ignored 0 -> 0 | 5:2@3 pop 0 -> 0", "W 3:1 unknown action for '#pragma pack' - ignored | W 5:9 #pragma pack(pop, ...) failed: stack empty"),
+        ("#define foo _Pragma (\"pack(push)\")\nfoo\nint i;\n#pragma pack(pop)\n", "2:1@0 push 0 -> 0 | 4:2@3 pop 0 -> 0", ""),
+        ("#pragma pack(4)\n_Pragma(\"pack(foo)\") int b; _Pragma(\"pack(push,)\") int c;\n",
+         "1:2@0 set 4 -> 4 | 2:1@0 ignored 0 -> 4 | 2:29@3 ignored 0 -> 4",
+         "W 2:1 unknown action for '#pragma pack' - ignored | W 2:29 expected integer or identifier in '#pragma pack' - ignored"),
+        ("#define push bar\n#define foo _Pragma (\"pack(push)\")\n#pragma pack(4)\n#pragma pack(foo)\n",
+         "3:2@0 set 4 -> 4 | 4:14@0 ignored 0 -> 4 unprinted | 4:2@0 reset 0 -> 0", "W 4:14 unknown action for '#pragma pack' - ignored"),
+    ]
+    for (c in cases) {
+        var pp <- started([("main.c", c._0)])
+        while (pp_next_token(pp)) {
+            pass
+        }
+        let rows <- [for (p in pp.packs); "{p.line}:{p.col}@{p.emitted} {p.action} {p.value} -> {p.current}{p.unprinted ? " unprinted" : ""}"]
+        t |> equal(join(rows, " | "), c._1, c._0)
+        t |> equal(join([for (d in pp.diags); "{d.severity == PpSeverity.error ? "E" : "W"} {d.line}:{d.col} {d.what}"], " | "), c._2, c._0)
+    }
+}
+
 [test(description = "a system header switch placed before one already made on a later line - a _Pragma a call's expansion places at its name, after a line marker inside the call's arguments - replaces the later one, so the header is a system one from the _Pragma's line on and its warnings are hidden as clang hides them (clang 22 -E: probe fixup_b/B17)")]
 def test_system_switch_before_a_later_one(t : T?) {
     let files <- [("h.h", "#define M(x) _Pragma(\"GCC system_header\") x\nM(\n# 20 \"h.h\" 3\n1)\n#define X 1\n#define X 2\n")]

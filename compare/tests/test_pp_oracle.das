@@ -708,7 +708,7 @@ def test_pp3_unit_flags(t : T?) {
     t |> equal(bad.error, "unsupported unit flag -O2")
 }
 
-[test(description = "the expansion fixtures give clang's -E token stream through PP.3, each pragma at clang's place: the C11 examples, rescanning, GNU variadics, # and ##, the builtins, directive lines, _Pragma in arguments and the edges clang settles", timeout = 1200)]
+[test(description = "the expansion fixtures give clang's -E token stream through PP.3, each pragma at clang's place: the C11 examples, rescanning, GNU variadics, # and ##, the builtins, directive lines, _Pragma in arguments, #pragma pack lines clang's compile ignores and the edges clang settles", timeout = 1200)]
 def test_pp3_fixtures_against_clang(t : T?) {
     var error : string
     let flags <- preprocess_flags(error)
@@ -719,7 +719,7 @@ def test_pp3_fixtures_against_clang(t : T?) {
     mkdir_rec(work)
     let units <- corpus_units(getcwd(), "pp3", error)
     t |> equal(error, "")
-    t |> equal(length(units), 8)
+    t |> equal(length(units), 9)
     for (unit in units) {
         let r <- compare_unit_pp2(unit, work, flags, setup.entries, setup.search, 5, true)
         t |> equal(r.error, "", unit)

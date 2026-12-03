@@ -642,7 +642,7 @@ struct Pp2Result {
     clang_pragmas : int
     pp_pragmas : int
     clang_pragma_at : array<int>    //!< the place of each `#pragma` and `#ident` line of clang's output, in order
-    pp_pragma_at : array<int>       //!< the place of each pragma and pack entry, in order
+    pp_pragma_at : array<int>       //!< the place of each pragma and pack entry clang's -E prints a line of, in order
     errors : array<string>  //!< the preprocessor's errors, past those naming PP.3 and those an undecided conditional explains
     undecided_at : array<int>   //!< PP.2's stream alone: the places of the conditional and `#line` lines that read a macro only PP.3 reads (`Preprocessor.unexpanded`)
     gave_up : bool          //!< the alignment passed its limit: the streams past their common ends are one difference
@@ -888,12 +888,14 @@ def pp2_tokens(unit : string; entries, search : array<string>; var result : Pp2R
     result.undecided_at := pp.unexpanded
     result.pp_pragma_at |> reserve(length(pp.pragmas) + length(pp.packs))
     for (p in pp.pragmas) {
-        if (!clang_consumes_pragma(p.text)) {
+        if (!p.unprinted && !clang_consumes_pragma(p.text)) {
             result.pp_pragma_at |> push(p.emitted)
         }
     }
     for (p in pp.packs) {
-        result.pp_pragma_at |> push(p.emitted)
+        if (!p.unprinted) {
+            result.pp_pragma_at |> push(p.emitted)
+        }
     }
     result.pp_pragmas = length(result.pp_pragma_at)
     sort(result.pp_pragma_at)

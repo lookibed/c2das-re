@@ -18,7 +18,9 @@ handed out before it (`emitted`), for the layout phase. Its form, macro-expanded
 grammar: `(`, then `N`, `show`, or `push` or `pop` alone or with `, N`, `, tag` or `, tag, N`, then
 `)` and the end of the line; N is 1, 2, 4, 8 or 16. Any other form gets clang's warning at clang's
 token (`missing ')'`, `missing '('`, `unknown action`, `expected integer or identifier`, `extra
-tokens`, the alignment's) and is ignored; a `pop` on an empty stack warns and is still an entry, one
+tokens`, the alignment's) and is an `ignored` entry that keeps the alignment, as clang's `-E` still
+prints its line; a `_Pragma` the operands expand to makes its entry `unprinted`, as `-E` prints the
+pack line unexpanded; a `pop` on an empty stack warns and is still an entry, one
 naming both a tag and a value warns first; each pack warning is clang's compile's, not `-E`'s
 (`compile`).
 
