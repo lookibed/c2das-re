@@ -207,7 +207,7 @@ struct Dumper {
     // spells, by clang's spelling of it; "" where two of one spelling name different types
     typeof_spellings : table<string; string>
     // libclang's canonical spelling of each declaration's type that spells a `typeof`, by the
-    // declaration's key and its type's spaceless spelling; "" where two there name different types
+    // declaration's key and its type's spelling; "" where two there name different types
     typeof_decls : table<string; string>
     // libclang's canonical types of the `typeof` operands of each `sizeof` or `_Alignof` type
     // operand by the operator's key, in source order, one per line; "?" where two there differ
@@ -750,7 +750,7 @@ def private walk_typed_exprs(var d : Dumper; var c : CXCursor) {
             var t = clang_getCursorType(kid)
             let spelled = string(clang_getTypeSpelling(t))
             if (typed_by_node(d, spelled)) {
-                let site = "{extent_key(d, kid)}|{spaceless(spelled)}"
+                let site = "{extent_key(d, kid)}|{spelled}"
                 let ordinal = d.expr_counts?[site] ?? 0
                 d.expr_counts[site] = ordinal + 1
                 d.expr_typedefs["{site}#{ordinal}"] = string(clang_getTypeSpelling(clang_getCanonicalType(t)))
@@ -770,7 +770,7 @@ def private typed_by_node(d : Dumper; spelled : string) : bool => names_shared_t
 def private number_typed_exprs(var d : Dumper; js : JsonValue?) {
     let named = js?["type"]?["qualType"] ?? ""
     if (is_present(js?["valueCategory"]) && typed_by_node(d, named)) {
-        let site = "{begin_key(d, js)}|{spaceless(named)}"
+        let site = "{begin_key(d, js)}|{named}"
         let ordinal = d.expr_dump_counts?[site] ?? 0
         d.expr_dump_counts[site] = ordinal + 1
         d.expr_sites[js?["id"] ?? ""] = (site = site, ordinal = ordinal)
@@ -785,9 +785,6 @@ def private number_typed_exprs(var d : Dumper; js : JsonValue?) {
         }
     }
 }
-
-// a type spelling with its spaces dropped, which the dump and libclang place apart (`T[2]`, `T [2]`)
-def private spaceless(spelled : string) : string => replace(spelled, " ", "")
 
 // the record of a tag defined more than once that type `typ` names, through pointers and arrays,
 // noted in `notes` under `key` (an expression's or a declaration's first token) for
@@ -1052,7 +1049,7 @@ def private register_typeof_site(var d : Dumper; var c : CXCursor; kind : CXCurs
             let earlier = d.typeof_spellings?[spelled] ?? canonical
             d.typeof_spellings[spelled] = earlier == canonical ? canonical : ""
             if (clang_isDeclaration(kind) != 0u) {
-                let site = "{cursor_key(d, c)}|{spaceless(spelled)}"
+                let site = "{cursor_key(d, c)}|{spelled}"
                 let at_site = d.typeof_decls?[site] ?? canonical
                 d.typeof_decls[site] = at_site == canonical ? canonical : ""
             }
@@ -3400,7 +3397,7 @@ def private node_type(var d : Dumper; js : JsonValue?; at : CirLoc) : int {
     let by_name = !empty(d.expr_key) && names_shared_typedef(d, spelling)
     if (!is_present(js?["valueCategory"]) && find(named, TYPEOF) >= 0) {
         // a declaration's type spelling a `typeof` is libclang's canonical type of the declaration
-        let declared = d.typeof_decls?["{node_key(d, js)}|{spaceless(named)}"] ?? ""
+        let declared = d.typeof_decls?["{node_key(d, js)}|{named}"] ?? ""
         if (!empty(declared)) {
             return type_from_qual(d, declared, at)
         }
