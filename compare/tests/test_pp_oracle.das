@@ -723,7 +723,7 @@ def test_pp3_fixtures_against_clang(t : T?) {
     mkdir_rec(work)
     let units <- corpus_units(getcwd(), "pp3", error)
     t |> equal(error, "")
-    t |> equal(length(units), 9)
+    t |> equal(length(units), 10)
     for (unit in units) {
         let r <- compare_unit_pp2(unit, work, flags, setup.entries, setup.search, 5, true)
         t |> equal(r.error, "", unit)

@@ -131,6 +131,8 @@ struct PpLexer {
     file : int
     splices : array<PpSplice>   //!< empty when the file holds no line splice: the scanner reads the file's own bytes
     lone_crs : array<int>       //!< the working-buffer offsets of the newlines a lone `\r` became
+    removed : array<uint8>      //!< the bytes of every splice in the table, in its order: splice `s`'s at `s.from - s.at + restored`
+    restored : int              //!< the removed bytes a raw string put back into the working buffer so far
     applied : int               //!< the splices that lie before `tok`
     diags : array<PpDiag>
     name : array<uint8>         //!< the UTF-8 name of an identifier spelled with a UCN, reused
@@ -828,7 +830,7 @@ def private is_lone_cr(bytes : array<uint8>; at, len : int) : bool =>
 //! `bytes` past translation phases 1 and 2 in a new buffer - every line splice removed, every lone
 //! `\r` a `\n` - and the table mapping it back to the file; `first` is the first byte they change
 [arch(at="ARCHITECTURE.md#pp-phases")]
-def private rewritten(bytes : array<uint8>; len, first : int; var splices : array<PpSplice>; var lone_crs : array<int>) : array<uint8> {
+def private rewritten(bytes : array<uint8>; len, first : int; var splices : array<PpSplice>; var lone_crs : array<int>; var removed : array<uint8>) : array<uint8> {
     var out : array<uint8>
     out |> reserve(len + 1)
     for (i in range(first)) {
@@ -839,6 +841,10 @@ def private rewritten(bytes : array<uint8>; len, first : int; var splices : arra
         let n = bytes[at] == '\\'u8 ? splice_length(bytes, at, len) : 0
         if (n > 0) {
             splices |> push(PpSplice(at = length(out), from = at, orig = at + n))
+            removed |> reserve(length(removed) + n)
+            for (i in range(at, at + n)) {
+                removed |> push(bytes[i])
+            }
             at += n
         } else {
             if (is_lone_cr(bytes, at, len)) {
@@ -890,12 +896,14 @@ def pp_open(var lx : PpLexer; var bytes : array<uint8>; file : int; name : strin
     lx.applied = 0
     lx.splices |> clear()
     lx.lone_crs |> clear()
+    lx.removed |> clear()
+    lx.restored = 0
     let len = length(bytes)
     let first = first_rewrite(bytes, len)
     if (first < 0) {
         lx.flex.bytes <- bytes
     } else {
-        lx.flex.bytes <- rewritten(bytes, len, first, lx.splices, lx.lone_crs)
+        lx.flex.bytes <- rewritten(bytes, len, first, lx.splices, lx.lone_crs, lx.removed)
     }
     lx.flex.len = length(lx.flex.bytes)
     lx.flex.bytes |> push(0u8)
@@ -1265,6 +1273,131 @@ def private is_spliced_raw_string(lx : PpLexer; t : FlexToken) : bool {
     return unsafe(lx.flex.data[open - 2]) == 'R'u8 && delimiter_splice(lx, open, raw_delimiter_end(lx.flex, open)) >= 0
 }
 
+// whether the string literal token `t` is a raw string: its own `R` right before its first `"`
+def private is_raw_string(lx : PpLexer; t : FlexToken) : bool {
+    let open = literal_open(lx, t)
+    return open - 2 >= t.start && unsafe(lx.flex.data[open - 2]) == 'R'u8
+}
+
+// whether the raw string token `t` has a delimiter clang takes, `(` after it and no line splice in it
+def private has_whole_delimiter(lx : PpLexer; t : FlexToken) : bool {
+    let open = literal_open(lx, t)
+    let paren = raw_delimiter_end(lx.flex, open)
+    return paren < lx.flex.len && unsafe(lx.flex.data[paren]) == '('u8 && delimiter_splice(lx, open, paren) < 0
+}
+
+// the raw string token `t`, its delimiter whole, read again in the file's own bytes: the bytes the
+// line splices after its `(` removed are put back before the byte they precede and a lone `\r` is
+// itself, until `)delim"` closes it there; `stop` is the working-buffer offset past that `"`, -1
+// when nothing closes it, `splices` the table entries it passed
+def private raw_string_as_written(lx : PpLexer; t : FlexToken) : tuple<body : array<uint8>; stop : int; splices : int; crs : int> {
+    let open = literal_open(lx, t)
+    let paren = raw_delimiter_end(lx.flex, open)
+    let delim = paren - open
+    var body : array<uint8>
+    var k = 0
+    while (k < length(lx.splices) && lx.splices[k].at <= paren) {
+        k++
+    }
+    let first = k
+    var c = 0
+    while (c < length(lx.lone_crs) && lx.lone_crs[c] <= paren) {
+        c++
+    }
+    let first_cr = c
+    var p = paren + 1
+    while (p < lx.flex.len) {
+        while (k < length(lx.splices) && lx.splices[k].at == p) {
+            let sp = lx.splices[k]
+            let at = sp.from - sp.at + lx.restored
+            body |> reserve(length(body) + sp.orig - sp.from)
+            for (i in range(at, at + sp.orig - sp.from)) {
+                body |> push(lx.removed[i])
+            }
+            k++
+        }
+        if (c < length(lx.lone_crs) && lx.lone_crs[c] == p) {
+            body |> push('\r'u8)
+            c++
+        } else {
+            body |> push(unsafe(lx.flex.data[p]))
+        }
+        p++
+        let n = length(body)
+        if (n >= delim + 2 && body[n - 1] == '"'u8 && body[n - delim - 2] == ')'u8) {
+            var closes = true
+            for (i in range(delim)) {
+                if (body[n - delim - 1 + i] != unsafe(lx.flex.data[open + i])) {
+                    closes = false
+                    break
+                }
+            }
+            return <- (body <- body, stop = p, splices = k - first, crs = c - first_cr) if (closes)
+        }
+    }
+    return <- (body <- body, stop = -1, splices = k - first, crs = c - first_cr)
+}
+
+//! the raw string token just read, whose delimiter no splice breaks, made the token clang reads in
+//! the file's own bytes, which translation phases 1 and 2 do not touch inside it: the line splices
+//! and lone `\r`s of its body put back into the working buffer, which holds the room since it never
+//! outgrows the file, the table entries they had dropped and the later ones moved; the scanner reads
+//! on past its `)delim"`; a raw string no `)delim"` closes there is clang's refused one, the file's
+//! own bytes to its end
+[arch(at="ARCHITECTURE.md#pp-tokens")]
+def private read_raw_string_as_written(var lx : PpLexer) {
+    var t & = unsafe(lx.flex.tok)
+    let paren = raw_delimiter_end(lx.flex, literal_open(lx, t))
+    var r <- raw_string_as_written(lx, t)
+    if (r.stop < 0) {
+        r.stop = lx.flex.len
+        t.kind = int(PpTok.BAD_RAW_STRING)
+    } elif (r.splices == 0 && r.crs == 0 && r.stop == t.start + t.len) {
+        return
+    }
+    var first = 0
+    while (first < length(lx.splices) && lx.splices[first].at <= paren) {
+        first++
+    }
+    let grow = length(r.body) - (r.stop - paren - 1)
+    let old_len = lx.flex.len
+    lx.flex.bytes |> resize(old_len + 1 + grow)
+    for (i in range(old_len - r.stop + 1)) {
+        let from = old_len - i
+        lx.flex.bytes[from + grow] = lx.flex.bytes[from]
+    }
+    for (i in range(length(r.body))) {
+        lx.flex.bytes[paren + 1 + i] = r.body[i]
+    }
+    lx.flex.len += grow
+    lx.restored += grow
+    lx.splices |> erase(first, r.splices)
+    for (k in range(first, length(lx.splices))) {
+        lx.splices[k].at += grow
+    }
+    var kept <- [for (cr in lx.lone_crs); cr >= r.stop ? cr + grow : cr; where cr <= paren || cr >= r.stop]
+    lx.lone_crs <- kept
+    r.stop += grow
+    lx.flex.pos = t.start
+    lx.flex.line = t.line
+    lx.flex.col = t.col
+    for (i in range(t.start, r.stop)) {
+        let b = unsafe(lx.flex.data[i])
+        if (b == '\n'u8 || (b == '\r'u8 && unsafe(lx.flex.data[i + 1]) != '\n'u8)) {
+            lx.flex.line++
+            lx.flex.col = 1
+        } else {
+            lx.flex.col++
+        }
+    }
+    lx.flex.pos = r.stop
+    t.len = r.stop - t.start
+    lx.flex.prev_end = r.stop
+    lx.flex.prev_end_line = lx.flex.line
+    lx.tok.kind = t.kind
+    place(lx, t)
+}
+
 // whether the literal token `t` has an encoding prefix: `L`, `u`, `U` or `u8`, a raw string's too
 def private is_prefixed(lx : PpLexer; t : FlexToken) : bool {
     let first = int(unsafe(lx.flex.data[t.start]))
@@ -1533,6 +1666,10 @@ def pp_next(var lx : PpLexer) : bool {
     lx.tok.has_space = t.has_space
     lx.tok.at_bol = t.at_bol
     place(lx, t)
+    if ((t.kind == int(PpTok.STRING_LITERAL) || t.kind == int(PpTok.BAD_RAW_STRING)) && (!empty(lx.splices) || !empty(lx.lone_crs))
+            && is_raw_string(lx, t) && has_whole_delimiter(lx, t)) {
+        read_raw_string_as_written(lx)
+    }
     if (t.kind == int(PpTok.INVALID_BYTE)) {
         lx.tok.kind = int(PpTok.OTHER)
         diagnose(lx, "source file is not valid UTF-8")

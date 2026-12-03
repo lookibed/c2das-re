@@ -97,6 +97,12 @@ def test_stringify(t : T?) {
     t |> equal(expanded("#define str(s) # s\n#define xstr(s) str(s)\n#define f(a) a+  a\nxstr(f(1)) xstr(  f( 1 ) )\n").out, "\"1+ 1\" \"1+ 1\"")
 }
 
+[test(description = "# writes a newline inside a raw string as the escape \\n, as clang's Lexer::Stringify does: a lone \\r, \\r\\n, \\n\\r, and a line splice's (clang 22 -E)")]
+def test_stringify_raw_string_newlines(t : T?) {
+    t |> equal(expanded("#define S(x) #x\nS(R\"(a\rb)\") S(R\"(c\r\nd)\") S(R\"(e\n\rf)\") S(R\"(g\\\r\nh)\")\n").out,
+               "\"R\\\"(a\\nb)\\\"\" \"R\\\"(c\\nd)\\\"\" \"R\\\"(e\\nf)\\\"\" \"R\\\"(g\\\\\\nh)\\\"\"")
+}
+
 [test(description = "## pastes the two spellings into one token by the lexer's rules: names, numbers, punctuators, digraphs and literal prefixes; placemarkers for empty arguments")]
 def test_paste(t : T?) {
     let defs = "#define cat(a,b) a##b\n"

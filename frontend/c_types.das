@@ -669,6 +669,7 @@ def private literal_body(spelled : string; var out : array<uint8>) {
 }
 
 // the bytes between a raw string's `delimiter(` and `)delimiter`, its quote at `quote`, as written
+// but a `\r\n`, which is the newline `\n` as clang's literal parser reads it; a lone `\r` stays
 def private raw_body(spelled : string; quote : int; var out : array<uint8>) {
     peek_data(spelled) $(text) {
         var open = quote + 1
@@ -678,7 +679,9 @@ def private raw_body(spelled : string; quote : int; var out : array<uint8>) {
         let close = length(text) - 1 - (open - quote)
         out |> reserve(length(out) + close - open - 1)
         for (i in range(open + 1, close)) {
-            out |> push(text[i])
+            if (text[i] != '\r'u8 || i + 1 >= close || text[i + 1] != '\n'u8) {
+                out |> push(text[i])
+            }
         }
     }
 }

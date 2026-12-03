@@ -258,12 +258,12 @@ The rule list is C11 6.4's pp-token grammar with clang's choices where the stand
   and one character at least, a string literal those prefixes and `u8`; a backslash escapes any
   one character, as clang lexes an unknown escape; an unterminated literal is one OTHER token to
   the end of its line, a backslash ending the file included, and `''` is one OTHER token (clang's);
-- a raw string literal, `R"delim(...)delim"` with the string prefixes, is one STRING_LITERAL, a
-  newline inside it included (clang 22 under gnu17). Its end repeats the delimiter, which no regular
-  expression matches, so the `R"` rule's action reads the delimiter (up to 16 printable ASCII bytes
-  but a blank, `(`, `)` and `\`) and scans for `)delim"`. As in clang, a malformed delimiter - a
-  line splice in it is its `\` - makes it OTHER through the next `"`, with clang's error at the byte
-  ending the delimiter, and one nothing closes OTHER to the file's end, with clang's error at its start;
+- a raw string literal, `R"delim(...)delim"` with the string prefixes, is one STRING_LITERAL,
+  newlines included (clang 22, gnu17); the `R"` rule's action reads the delimiter (up to 16
+  printable ASCII bytes but a blank, `(`, `)` and `\`) and scans for `)delim"`, which no regular
+  expression matches. A malformed delimiter - a line splice in it is its `\` - makes it OTHER
+  through the next `"`, clang's error at the byte ending it, one nothing closes OTHER to the file's
+  end, clang's error at its start; past a whole delimiter its spelling is the file's own bytes;
 - every punctuator of 6.4.6, `#` and `##` among them, and `::`, which clang 22 lexes as one token
   under gnu17, the longest first; the six digraphs, which clang takes under gnu17, have the kind of
   the punctuator they spell and keep their spelling;
@@ -278,9 +278,9 @@ The rule list is C11 6.4's pp-token grammar with clang's choices where the stand
 A UCN clang refuses (6.4.3p2: below U+00A0, `$` and `@` too, a surrogate; delimited digits past 32
 bits, the backslash alone, read on at the `u`) ends the name and is an OTHER token with clang's
 error, on a directive's line too; Unicode whitespace and, first, one D.1 does not admit end it
-silently; any other is in the name past the first character, one past U+10FFFF too, which the
-symbol drops as clang's does (`a\U00110000b` is `ab`), as clang's `-E` lexes them
-(`identifier_or_ucn`). A named UCN is the UCN of the code point it names (`ARCHITECTURE_UCN.md#pp-ucn-names`). A line splice in a raw string's body is removed; clang keeps it in the spelling.
+silently; any other is in the name past the first character, one past U+10FFFF too, which the symbol
+drops as clang's does (`a\U00110000b` is `ab`), as clang's `-E` lexes them (`identifier_or_ucn`). A
+named UCN is the UCN of the code point it names (`ARCHITECTURE_UCN.md#pp-ucn-names`).
 
 ### The token flags across comments {#pp-flags}
 

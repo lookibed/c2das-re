@@ -161,10 +161,11 @@ holds the record against Dumper A's marks (`compare/pp/ARCHITECTURE.md#pp5`).
 ## 35. `#` and `##` {#pp-stringify}
 
 `#` makes a string literal of its argument as written (6.10.3.2): the tokens' spellings with one
-blank where a token has space (a newline in a call is one, section 31), none at either end, and
-`\` and `"` escaped inside string and character literals; a final `\` left unescaped is dropped
-with clang's warning "invalid string literal, ignoring final '\'" (`q(\)` is `""`). The result is
-spelled in the `text` pool at the place of the `#`.
+blank where a token has space (a newline in a call is one, section 31), none at either end, and `\`
+and `"` escaped inside string and character literals, and a newline there (a raw string's: `\n`,
+`\r`, `\r\n` or `\n\r`) the escape `\n`, as clang's `Lexer::Stringify` writes them; a final `\` left
+unescaped is dropped with clang's warning "invalid string literal, ignoring final '\'" (`q(\)` is
+`""`). The result is spelled in the `text` pool at the place of the `#`.
 
 ### Pasting {#pp-paste}
 

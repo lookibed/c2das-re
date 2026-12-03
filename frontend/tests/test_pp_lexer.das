@@ -147,6 +147,16 @@ def test_raw_strings(t : T?) {
     }
 }
 
+[test(description = "a raw string is read in the file's own bytes past its delimiter: a line splice in its body - before a newline, after blanks, before `\\r\\n`, right before its `)`, inside its `)delim\"` - and a lone `\\r` stay in its spelling, a splice inside `)delim\"` does not close it, and the lines after it count them (clang 22 -dump-tokens)")]
+def test_raw_string_splices(t : T?) {
+    let text = ("a R\"(x\\\ny)\" b\nR\"q(1)q\\\n\")q\" c\nu8R\"(\\  \nz)\" LR\"(w\\\r\nv)\" d\nR\"(\\\n)\" R\"(m\rn)\" e\n")
+    t |> equal(placed_tokens(text),
+               ("a@0+1:1:1 R\"(x\\\ny)\"@2+9:1:3 b@12+1:2:5 R\"q(1)q\\\n\")q\"@14+13:3:1 c@28+1:4:6 " +
+                "u8R\"(\\  \nz)\"@30+12:5:1 LR\"(w\\\r\nv)\"@43+11:6:5 d@55+1:7:5 R\"(\\\n)\"@57+7:8:1 R\"(m\rn)\"@65+8:9:4 e@74+1:10:5"))
+    t |> equal(placed_tokens("x\\\ny R\"(a\\\nb)\" z\\\nw"), "xy@0+4:1:1 R\"(a\\\nb)\"@5+9:2:3 zw@15+4:3:5")
+    t |> equal(lexed_with_diags("x R\"(a)\\\n\" y\n"), "I:x O:R\"(a)\\\n\" y\n | 1:3 raw string missing terminating delimiter )\"")
+}
+
 [test(description = "a UCN is part of an identifier and of a literal; an incomplete one is a backslash token and an identifier")]
 def test_ucn(t : T?) {
     t |> equal(lexed("\\u00e9x x\\u00e9 \\U0001F600 \\u12 \"\\u00e9\" '\\U0001F600'"), "I:\\u00e9x I:x\\u00e9 I:\\U0001F600 O:\\ I:u12 S:\"\\u00e9\" C:'\\U0001F600'")

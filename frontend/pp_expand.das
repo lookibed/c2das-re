@@ -1232,25 +1232,33 @@ def private stringified(var ex : PpExpander; var pp : Preprocessor; src : array<
     return t
 }
 
-//! the bytes of the text pool from `from` on with `\` and `"` escaped
+//! the bytes of the text pool from `from` on as clang's `Lexer::Stringify` writes a literal: `\` and
+//! `"` escaped, a newline - `\n`, `\r`, `\r\n` or `\n\r`, which a raw string holds - the escape `\n`
+[arch(at="ARCHITECTURE_EXPAND.md#pp-stringify")]
 def private escape_from(var ex : PpExpander; from : int) {
-    var extra = 0
+    var changes = false
     for (i in range(from, length(ex.text))) {
-        extra += ex.text[i] == '\\'u8 || ex.text[i] == '"'u8 ? 1 : 0
+        let c = ex.text[i]
+        changes ||= c == '\\'u8 || c == '"'u8 || c == '\n'u8 || c == '\r'u8
     }
-    return if (extra == 0)
-    var j = length(ex.text) - 1
-    ex.text |> resize(length(ex.text) + extra)
-    var k = length(ex.text) - 1
-    while (j >= from) {
-        let c = ex.text[j]
-        ex.text[k] = c
-        k--
-        if (c == '\\'u8 || c == '"'u8) {
-            ex.text[k] = '\\'u8
-            k--
+    return if (!changes)
+    let src <- [for (i in range(from, length(ex.text))); ex.text[i]]
+    ex.text |> resize(from)
+    var i = 0
+    let n = length(src)
+    while (i < n) {
+        let c = src[i]
+        if (c == '\n'u8 || c == '\r'u8) {
+            ex.text |> push('\\'u8) // nolint:STYLE012 - appends to the pool's earlier tokens
+            ex.text |> push('n'u8)
+            i += i + 1 < n && (src[i + 1] == '\n'u8 || src[i + 1] == '\r'u8) && src[i + 1] != c ? 2 : 1
+        } else {
+            if (c == '\\'u8 || c == '"'u8) {
+                ex.text |> push('\\'u8)
+            }
+            ex.text |> push(c)
+            i++
         }
-        j--
     }
 }
 
