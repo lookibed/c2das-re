@@ -3,6 +3,7 @@ options stack = 262144
 require dastest/testing_boost public
 require strings
 require daslib/strings_boost
+require daslib/fio
 require ../c_parser.das
 require _preprocessed_headers
 
@@ -402,6 +403,43 @@ def private source_error(text : string) : string {
     c_parser_open_source(p, mem, "main.c", array<string>(), array<string>())
     c_unit(p)
     return p.err
+}
+
+[test(description = "a pragma's operands read as clang's compile reads them: one expanded token at a time, a well-formed pack or STDC _Pragma among them one annotation the read consumes unapplied; when the last token read came from a macro the rest of a #pragma line and its end reach the parser, which refuses them by context at clang's place, else the rest is dropped; a STDC switch with a token past its value hands the line's end on; push_macro, pop_macro, message and GCC warning or error meeting an annotation are clang's error there (clang 22 -fsyntax-only: probes compare/pp/fixtures/pp6/pragma_operands)")]
+def test_pragma_operand_reads(t : T?) {
+    let dir = "compare/pp/fixtures/pp6/pragma_operands"
+    let cases = fixed_array(
+        ("a5_pack_after_rparen.c", "main.c:2:19: expected identifier or '('"), // clang refuses
+        ("e1_leftover_declares.c", "main.c:2:28: expected identifier or '('"), // clang refuses
+        ("x1_pack_then_pragma_operand.c", "main.c:2:20: expected identifier or '('"), // clang refuses
+        ("k04_pushmacro_paren_from_macro.c", "main.c:3:21: expected identifier or '('"), // clang refuses
+        ("l1_fpcontract_on_junk.c", "main.c:1:33: expected identifier or '('"), // clang refuses
+        ("l2_fpcontract_on_junk_macro.c", "main.c:2:30: expected identifier or '('"), // clang refuses
+        ("k16_fenvround_mode_junk_macro.c", "main.c:2:26: expected identifier or '('"), // clang refuses
+        ("d1_fenv_pragma.c", "main.c:2:28: expected identifier or '('"), // clang refuses
+        ("d2_fenv_mode_pragma.c", "main.c:2:28: expected identifier or '('"), // clang refuses
+        ("b2_pushmacro_pragma_str.c", "main.c:3:9: pragma push_macro requires a parenthesized string"), // clang refuses
+        ("f1_popmacro_pragma_str.c", "main.c:3:9: pragma pop_macro requires a parenthesized string"), // clang refuses
+        ("c2_gccwarn_str_pragma.c", "main.c:2:21: pragma warning requires parenthesized string"), // clang refuses
+        ("f2_gccerror_str_pragma.c", "main.c:2:19: pragma error requires parenthesized string"), // clang refuses
+        ("k06_message_str_pack.c", "main.c:2:17: pragma message requires parenthesized string"), // clang refuses
+        ("m1_message_bare.c", "main.c:1:9: pragma message requires parenthesized string"), // clang refuses
+        ("a6_pack_once.c", ""), ("a8_pack_message.c", ""), ("a10_pack_gccwarn.c", ""), ("a12_pack_pushmacro.c", ""),
+        ("a15_pack_macro_ends_pragma_line.c", ""), ("k05_pushmacro_ppinner.c", ""), ("k08_message_ppinner.c", ""),
+        ("k19_pack_macro_well_formed.c", ""), ("m2_nested_pack_stops_in_macro.c", ""), ("m3_Pragma_pack_stops_in_macro.c", ""),
+        ("m4_nested_written_stops_in_macro.c", ""))
+    for (c in cases) {
+        t |> equal(source_error(fread(path_join(dir, c._0))), c._1, c._0)
+    }
+    let places = fixed_array( // clang refuses each at this place; the token there is one the parser names in its own words
+        ("a1_pack_push.c", "main.c:2:17: "), ("a2_pack_4_then_pragma.c", "main.c:2:17: "), ("a3_pack_pragma_then_4.c", "main.c:2:14: "),
+        ("a4_pack_push_comma.c", "main.c:2:23: "), ("a11_pack_stdc.c", "main.c:2:17: "), ("a13_pack_in_func.c", "main.c:3:17: "),
+        ("a14_pack_macro_junk_no_pragma.c", "main.c:2:15: "), ("a16_pack_push_eof.c", "main.c:3:17: "), ("e2_leftover_in_func_nopragma.c", "main.c:3:15: "),
+        ("k17_Pragma_outer_pack_inner.c", "main.c:2:1: "), ("n16_annotation_leftover_in_struct.c", "main.c:3:15: "))
+    for (c in places) {
+        let err = source_error(fread(path_join(dir, c._0)))
+        t |> success(starts_with(err, c._1), "{c._0}: {err}")
+    }
 }
 
 [test(description = "a bad byte - `@`, a backquote, a stray backslash -, written or from a macro's body or argument, is no reader error: the parser refuses it by context with clang's text, at clang's place (clang 22 -fsyntax-only)")]

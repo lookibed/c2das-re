@@ -1700,12 +1700,12 @@ def test_pp6_known_difference_not_in_strict(t : T?) {
     t |> success(find(out, "c89_comment.c: differs\n") >= 0 && find(out, "1 differ,") >= 0, out)
 }
 
-[test(description = "the pragma-operand units: a pragma clang's -E prints unexpanded (pack, STDC) keeps its operands as written, so no _Pragma, push_macro or poison among them acts; message expands, its inner pragma's line printed first; a diagnostic pragma that does not act prints no line; the five clang -E refuses are refused by both at clang's line", timeout = 1200)]
+[test(description = "the pragma-operand units: a pragma clang's -E prints unexpanded (pack, STDC) keeps its operands as written, so no _Pragma, push_macro or poison among them acts; message expands, its inner pragma's line printed first; a diagnostic pragma that does not act prints no line; the six clang -E refuses are refused by both at clang's line", timeout = 1200)]
 def test_pp6_pragma_operand_units(t : T?) {
     var out : string
     let rc = run_pp6_cli(["--list", "compare/pp/corpus/pragma_operands.txt"], array<string>(), out)
     t |> equal(rc, 0, out)
-    t |> success(find(out, "pragma_operands.txt (pp6): 85 units, 80 clean, 5 refused by both,") >= 0, out)
+    t |> success(find(out, "pragma_operands.txt (pp6): 89 units, 83 clean, 6 refused by both,") >= 0, out)
     t |> success(find(out, " 0 differ,") >= 0, out)
 }
 

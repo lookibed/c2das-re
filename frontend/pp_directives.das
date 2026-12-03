@@ -334,6 +334,16 @@ class PpExpansion {
     def restore_builtin(sym : int) : void {
         pass
     }
+    def operands_open(var pp : Preprocessor; from : int) : void {
+        pass
+    }
+    def operands_pull(var pp : Preprocessor) : bool => false
+    def operands_hand_on() : void {
+        pass
+    }
+    def operands_close(var pp : Preprocessor; eod : PpHeld) : void {
+        pass
+    }
 }
 
 //! An open conditional: `active` while its current group is read, `taken` once a group was (or
@@ -467,6 +477,7 @@ struct Preprocessor {
     pack_now : int
     in_unprinted_operands : bool        //!< the operands of a pragma clang's -E prints unexpanded are being macro-expanded
     print_view : bool                   //!< the stream clang's -E prints is read: a pragma -E prints unexpanded keeps its operands as written
+    pulling : bool                      //!< a pragma's operands are read one expanded token at a time, as clang's compile reads them
     inclusions : array<PpInclusion>
     directive_of : table<int; PpDirective>
     fatal : bool                        //!< a fatal diagnostic ended the translation unit
@@ -2361,6 +2372,35 @@ def private diagnose_compile(var pp : Preprocessor; at : PpHeld; what : string) 
 //! whether token `i` of `pp.line` is of `kind`
 def private line_is(pp : Preprocessor; i : int; kind : PpTok) : bool => i < length(pp.line) && pp.line[i].kind == int(kind)
 
+//! whether `pp.line` has a token `i`, the operands pulled up to it when they are read one at a time
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
+def private operand_at(var pp : Preprocessor; i : int) : bool {
+    while (pp.pulling && length(pp.line) <= i && pp.expansion->operands_pull(pp)) {
+        pass
+    }
+    return i < length(pp.line)
+}
+
+//! whether operand `i` of `pp.line`, pulled when the operands are read one at a time, is of `kind`
+def private operand_is(var pp : Preprocessor; i : int; kind : PpTok) : bool => operand_at(pp, i) && pp.line[i].kind == int(kind)
+
+//! `read` over the operands of `pp.line` from `from` on as clang's compile reads them (the
+//! expansion's `operands_pull`): one expanded token at a time, as far as `read` looks, the rest of
+//! the line handed on or dropped as clang's handler leaves it (`operands_close`); false when they are
+//! read otherwise - the print view, or no expansion
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
+def private pulled_operands(var pp : Preprocessor; from : int; read : block<() : void>) : bool {
+    return false if (pp.print_view || pp.expansion == null)
+    let eod = line_end(pp)
+    pp.expansion->operands_open(pp, from)
+    let outer = pp.pulling
+    pp.pulling = true
+    invoke(read)
+    pp.pulling = outer
+    pp.expansion->operands_close(pp, eod)
+    return true
+}
+
 //! `pack(...)` of `pp.line` from token 1 into the pack ledger: an entry that acts when `pack_form`
 //! reads it, an `ignored` one, the alignment kept, when it is malformed
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
@@ -2390,29 +2430,29 @@ def private read_pack(var pp : Preprocessor; at : PpToken) {
 def private pack_form(var pp : Preprocessor; var entry : PpPack) : bool {
     let missing_paren = "missing ')' after '#pragma pack' - ignoring"
     let malformed = "expected integer or identifier in '#pragma pack' - ignored"
-    return pack_ignored(pp, 1, "missing '(' after '#pragma pack' - ignoring") if (!line_is(pp, 1, PpTok.LPAREN))
+    return pack_ignored(pp, 1, "missing '(' after '#pragma pack' - ignoring") if (!operand_is(pp, 1, PpTok.LPAREN))
     var i = 2
-    if (line_is(pp, i, PpTok.PP_NUMBER)) {
+    if (operand_is(pp, i, PpTok.PP_NUMBER)) {
         entry.action = PpPackAction.set
         entry.value = int(held_number(pp, i))
         i++
-    } elif (line_is(pp, i, PpTok.IDENTIFIER)) {
+    } elif (operand_is(pp, i, PpTok.IDENTIFIER)) {
         let sym = pp.line[i].sym
         return pack_ignored(pp, i, "unknown action for '#pragma pack' - ignored") if (sym != pp.sym_push && sym != pp.sym_pop && sym != pp.sym_show)
         entry.action = sym == pp.sym_push ? PpPackAction.push : sym == pp.sym_pop ? PpPackAction.pop : PpPackAction.show
         i++
-        if (sym != pp.sym_show && line_is(pp, i, PpTok.COMMA)) {
+        if (sym != pp.sym_show && operand_is(pp, i, PpTok.COMMA)) {
             i++
-            if (line_is(pp, i, PpTok.IDENTIFIER)) {
+            if (operand_is(pp, i, PpTok.IDENTIFIER)) {
                 entry.tag = held_spelling(pp.line[i], pp.line_text)
                 i++
-                if (line_is(pp, i, PpTok.COMMA)) {
+                if (operand_is(pp, i, PpTok.COMMA)) {
                     i++
-                    return pack_ignored(pp, i, malformed) if (!line_is(pp, i, PpTok.PP_NUMBER))
+                    return pack_ignored(pp, i, malformed) if (!operand_is(pp, i, PpTok.PP_NUMBER))
                     entry.value = int(held_number(pp, i))
                     i++
                 }
-            } elif (line_is(pp, i, PpTok.PP_NUMBER)) {
+            } elif (operand_is(pp, i, PpTok.PP_NUMBER)) {
                 entry.value = int(held_number(pp, i))
                 i++
             } else {
@@ -2420,8 +2460,8 @@ def private pack_form(var pp : Preprocessor; var entry : PpPack) : bool {
             }
         }
     }
-    return pack_ignored(pp, i, missing_paren) if (!line_is(pp, i, PpTok.RPAREN))
-    return pack_ignored(pp, i + 1, "extra tokens at end of '#pragma pack' - ignored") if (i + 1 < length(pp.line))
+    return pack_ignored(pp, i, missing_paren) if (!operand_is(pp, i, PpTok.RPAREN))
+    return pack_ignored(pp, i + 1, "extra tokens at end of '#pragma pack' - ignored") if (operand_at(pp, i + 1))
     if (entry.value != 0 && entry.value != 1 && entry.value != 2 && entry.value != 4 && entry.value != 8 && entry.value != 16) {
         return pack_ignored(pp, 0, "expected #pragma pack parameter to be '1', '2', '4', '8', or '16'")
     }
@@ -2460,8 +2500,7 @@ def private apply_pack(var pp : Preprocessor; var entry : PpPack) {
 //! clang saves a builtin's definition); false when malformed
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
 def private push_pop_macro(var pp : Preprocessor) : bool {
-    let n = length(pp.line)
-    return false if (n < 4 || pp.line[1].kind != int(PpTok.LPAREN) || pp.line[2].kind != int(PpTok.STRING_LITERAL) || pp.line[3].kind != int(PpTok.RPAREN))
+    return false if (!operand_is(pp, 1, PpTok.LPAREN) || !operand_is(pp, 2, PpTok.STRING_LITERAL) || !operand_is(pp, 3, PpTok.RPAREN))
     let spelled = held_spelling(pp.line[2], pp.line_text)
     return false if (first_character(spelled) != '"')
     let sym = intern_text(pp, slice(spelled, 1, length(spelled) - 1))
@@ -2545,24 +2584,37 @@ def private line_end(pp : Preprocessor) : PpHeld {
 // whether `pp.line[i]` is a plain string literal, the one kind clang's pragma message takes
 def private plain_string(pp : Preprocessor; i : int) : bool => line_is(pp, i, PpTok.STRING_LITERAL) && pp.line_text[pp.line[i].at] == '"'u8
 
-//! `#pragma GCC error` and `#pragma GCC warning`: an error or a warning whose text is the value of
-//! the plain string literals after it, macro-expanded (`expand_line_tail`), read (`read_plain_string`) and joined, as clang prints it
-//! (`pp_printable_name`), parenthesized or not - none when clang's string parser drops one; any
-//! other form is clang's error at clang's token
+//! `#pragma GCC error` and `#pragma GCC warning` (operands from `from` 2), `#pragma message` (1, a
+//! warning): an error or a warning whose text is the value of the plain string literals after it,
+//! macro-expanded (`expand_line_tail`, or pulled as clang's compile reads them, `pulled_operands`), read
+//! (`read_plain_string`) and joined, as clang prints it (`pp_printable_name`), parenthesized or not -
+//! none when clang's string parser drops one; any other form is clang's error at clang's token. True
+//! when the line is left to PP.3
 [arch(at="ARCHITECTURE_PP.md#pp-poison")]
-def private pragma_message(var pp : Preprocessor) {
-    return if (expand_line_tail(pp, 2))
-    let is_error = pp.line[1].sym == pp.sym_error
-    let kind = is_error ? "error" : "warning"
+def private pragma_message(var pp : Preprocessor; from : int) : bool {
+    let pulled = pulled_operands(pp, from) {
+        message_operands(pp, from)
+    }
+    return false if (pulled)
+    return true if (expand_line_tail(pp, from))
+    message_operands(pp, from)
+    return false
+}
+
+//! the operands from `from` on of `#pragma GCC error` or `GCC warning` (`from` 2), or of `#pragma
+//! message` (1, a warning), read as `pragma_message` says
+def private message_operands(var pp : Preprocessor; from : int) {
+    let is_error = from == 2 && pp.line[1].sym == pp.sym_error
+    let kind = from == 1 ? "message" : is_error ? "error" : "warning"
     let malformed = "pragma {kind} requires parenthesized string"
-    var i = 2
-    let paren = line_is(pp, i, PpTok.LPAREN)
+    var i = from
+    let paren = operand_is(pp, i, PpTok.LPAREN)
     if (paren) {
         i++
     }
-    if (!plain_string(pp, i)) {
+    if (!operand_at(pp, i) || !plain_string(pp, i)) {
         if (!paren) {
-            diagnose_held(pp, PpSeverity.error, pp.line[1], malformed)
+            diagnose_held(pp, PpSeverity.error, pp.line[from - 1], malformed)
         } else {
             diagnose_held(pp, PpSeverity.error, i < length(pp.line) ? pp.line[i] : line_end(pp), "expected string literal in pragma {kind}")
         }
@@ -2570,24 +2622,24 @@ def private pragma_message(var pp : Preprocessor) {
     }
     var text : array<uint8>
     var kept = true
-    while (plain_string(pp, i)) {
+    while (operand_at(pp, i) && plain_string(pp, i)) {
         kept = read_plain_string(pp, text, pp.line_text, pp.line[i]) && kept
         i++
     }
     return if (!kept)
-    if (paren && !line_is(pp, i, PpTok.RPAREN)) {
+    if (paren && !operand_is(pp, i, PpTok.RPAREN)) {
         diagnose_held(pp, PpSeverity.error, i < length(pp.line) ? pp.line[i] : line_end(pp), malformed)
         return
     }
     if (paren) {
         i++
     }
-    if (i < length(pp.line)) {
+    if (operand_at(pp, i)) {
         diagnose_held(pp, PpSeverity.error, pp.line[i], malformed)
         return
     }
     let shown = !empty(text) ? pp_printable_name(unsafe(addr(text[0])), 0, length(text)) : ""
-    diagnose_held(pp, is_error ? PpSeverity.error : PpSeverity.warning, pp.line[1], shown)
+    diagnose_held(pp, is_error ? PpSeverity.error : PpSeverity.warning, pp.line[from - 1], shown)
 }
 
 //! The pragma whose tokens after `pragma` are `pp.line`, at `at`: `#pragma`'s, or `_Pragma`'s
@@ -2609,7 +2661,7 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
         }
     }
     if (gcc && (pp.line[1].sym == pp.sym_error || pp.line[1].sym == pp.sym_warning)) {
-        pragma_message(pp)
+        pragma_message(pp, 2)
         return
     }
     if (gcc && pp.line[1].sym == pp.sym_dependency) {
@@ -2626,11 +2678,11 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
         return
     }
     if (n >= 1 && (pp.line[0].sym == pp.sym_push_macro || pp.line[0].sym == pp.sym_pop_macro)) {
-        return if (expand_line_tail(pp, 1))
-        if (!push_pop_macro(pp)) {
-            let kind = pp_name(pp, pp.line[0].sym)
-            diagnose_held(pp, PpSeverity.error, pp.line[0], "pragma {kind} requires a parenthesized string")
+        let pulled = pulled_operands(pp, 1) {
+            macro_pragma(pp)
         }
+        return if (pulled || expand_line_tail(pp, 1))
+        macro_pragma(pp)
         return
     }
     if (n >= 2 && (gcc || pp.line[0].sym == pp.sym_clang) && pp.line[1].sym == pp.sym_system_header) {
@@ -2645,7 +2697,10 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
         }
     }
     if (n >= 1 && pp.line[0].sym == pp.sym_pack) {
-        return if (expand_unprinted_operands(pp, 1))
+        let pulled = pulled_operands(pp, 1) {
+            read_pack(pp, at)
+        }
+        return if (pulled || expand_unprinted_operands(pp, 1))
         read_pack(pp, at)
         return
     }
@@ -2657,13 +2712,21 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
 def private ledger_pragma(var pp : Preprocessor; at : PpToken) {
     if (line_is(pp, 0, PpTok.IDENTIFIER) && pp_name(pp, pp.line[0].sym) == "message") {
-        return if (expand_line_tail(pp, 1))
+        return if (pragma_message(pp, 1))
     }
     let text = held_text(pp.line, pp.line_text)
     let scoped_col = check_ledger_operands(pp)
     return if (scoped_col < 0)
     pp.pragmas |> push(PpPragma(file = at.file, line = at.line, col = at.col, pname = pp.state.pname, pline = presumed_line(pp, at.line),
                                 emitted = pp.emitted, text = text, unprinted = pp.in_unprinted_operands, scoped_col = scoped_col))
+}
+
+//! `push_macro` or `pop_macro` of `pp.line` done, malformed clang's error at its name
+def private macro_pragma(var pp : Preprocessor) {
+    if (!push_pop_macro(pp)) {
+        let kind = pp_name(pp, pp.line[0].sym)
+        diagnose_held(pp, PpSeverity.error, pp.line[0], "pragma {kind} requires a parenthesized string")
+    }
 }
 
 //! the operands of a ledger pragma clang checks: `clang diagnostic` and `GCC diagnostic`, and `STDC`;
@@ -2713,6 +2776,9 @@ def private stdc_operands(var pp : Preprocessor) : int {
             return 0
         } elif (n > 3) {
             diagnose_compile(pp, pp.line[3], "expected end of directive in pragma")
+            pulled_operands(pp, n) {
+                pp.expansion->operands_hand_on()
+            }
         }
         return pp.line[1].col
     }
@@ -2720,13 +2786,24 @@ def private stdc_operands(var pp : Preprocessor) : int {
         diagnose_compile(pp, n > 1 ? pp.line[1] : line_end(pp), "unknown pragma in STDC namespace")
         return 0
     }
+    var col = 0
+    let pulled = pulled_operands(pp, 2) {
+        col = fenv_round_mode(pp)
+    }
+    return col if (pulled)
     return 0 if (expand_unprinted_operands(pp, 2))
-    let m = length(pp.line)
-    if (!line_is(pp, 2, PpTok.IDENTIFIER)) {
-        diagnose_compile(pp, m > 2 ? pp.line[2] : line_end(pp), "expected identifier in '#pragma FENV_ROUND' - ignored")
+    return fenv_round_mode(pp)
+}
+
+//! the mode of `#pragma STDC FENV_ROUND` in `pp.line` checked as `stdc_operands` says; the column of
+//! the line's end when it is read, 0 when clang ignores the pragma
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-stdc")]
+def private fenv_round_mode(var pp : Preprocessor) : int {
+    if (!operand_is(pp, 2, PpTok.IDENTIFIER)) {
+        diagnose_compile(pp, length(pp.line) > 2 ? pp.line[2] : line_end(pp), "expected identifier in '#pragma FENV_ROUND' - ignored")
     } elif (!line_names_one_of(pp, 2, PP_STDC_ROUNDING)) {
         diagnose_compile(pp, pp.line[2], "invalid or unsupported rounding mode in '#pragma STDC FENV_ROUND' - ignored")
-    } elif (m > 3) {
+    } elif (operand_at(pp, 3)) {
         diagnose_compile(pp, pp.line[3], "extra tokens at end of '#pragma STDC FENV_ROUND' - ignored")
     } else {
         let end = line_end(pp)

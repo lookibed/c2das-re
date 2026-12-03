@@ -93,6 +93,11 @@ class PpExpander : PpExpansion {
     arg_call : int                      //!< the call whose argument `arg_k` is being macro-expanded, -1 for none
     arg_k : int
     in_line : int                       //!< the directive lines being expanded
+    annotating : int                    //!< a pragma's operands are being pulled: an inner pack or STDC `_Pragma` is one annotation token
+    pull_ended : bool                   //!< the operands pulled reached the line's end
+    pull_last_macro : bool              //!< the last operand pulled came from a macro or is an annotation
+    pull_bases : array<int>             //!< per operand read open, the index of its barrier context; a pragma's run while another's operands are pulled the inner one
+    macro_pragma : bool                 //!< the `_Pragma` being done came from a macro's expansion
 
     def override next_token(var pp : Preprocessor) : bool {
         while (!empty(self.ctx) && !self.ctx[length(self.ctx) - 1].barrier
@@ -119,6 +124,17 @@ class PpExpander : PpExpansion {
 
     def override restore_builtin(sym : int) : void {
         builtin_of[sym] = builtin_all?[sym] ?? PpBuiltin.none
+    }
+
+    def override operands_open(var pp : Preprocessor; from : int) : void {
+        open_operands(self, pp, from)
+    }
+    def override operands_pull(var pp : Preprocessor) : bool => pull_operand(self, pp)
+    def override operands_hand_on() : void {
+        pull_last_macro = true
+    }
+    def override operands_close(var pp : Preprocessor; eod : PpHeld) : void {
+        close_operands(self, pp, eod)
     }
 }
 
@@ -319,8 +335,9 @@ def private pop_context(var ex : PpExpander) {
 }
 
 //! the next token, unexpanded: of the top context, past the end of exhausted contexts (each popped,
-//! its macro enabled again), else of the source; the index of the context it came from, -1 for the
-//! source, -2 at a barrier's end or the end of the unit
+//! its macro enabled again), else of the source - first of the context a directive read on the way
+//! left, the rest of a pragma's line clang's parser meets; the index of the context it came from, -1
+//! for the source, -2 at a barrier's end or the end of the unit
 [arch(at="ARCHITECTURE_EXPAND.md#pp-context")]
 def private read_raw(var ex : PpExpander; var pp : Preprocessor; var t : PpOutToken) : int {
     while (!empty(ex.ctx)) {
@@ -338,8 +355,16 @@ def private read_raw(var ex : PpExpander; var pp : Preprocessor; var t : PpOutTo
         t = ex.ahead
         return -1
     }
-    return -2 if (!pp_next_directive_token(pp))
+    if (!pp_next_directive_token(pp)) {
+        return -2 if (empty(ex.ctx))
+        return read_raw(ex, pp, t)
+    }
     t = pp.tok
+    if (!empty(ex.ctx)) {
+        ex.ahead = t
+        ex.has_ahead = true
+        return read_raw(ex, pp, t)
+    }
     return -1
 }
 
@@ -1577,11 +1602,161 @@ def private do_pragma_operator(var ex : PpExpander; var pp : Preprocessor; var t
         pp.line |> push(PpHeld(kind = st.kind, sym = sym, file = place.file, offset = place.offset, line = place.line, col = place.col,
                                at = at, len = span.len, has_space = st.has_space))
     }
+    return run_operator_pragma(ex, pp, name, place, t)
+}
+
+//! the pragma `_Pragma` `name` placed at `place` holds, in `pp.line`, done: while a pragma's operands
+//! are pulled a well-formed pack or STDC one is an annotation token handed back in `t` instead
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
+def private run_operator_pragma(var ex : PpExpander; var pp : Preprocessor; name : PpOutToken; place : PpToken; var t : PpOutToken) : PragmaRead {
+    let annotating = ex.annotating
+    let parser_side = annotating > 0 && parser_pragma(pp)
+    let kept = (packs = length(pp.packs), pragmas = length(pp.pragmas), now = pp.pack_now)
+    var stack : array<PpPackSlot>
+    if (parser_side) {
+        stack := pp.pack_stack
+    }
+    let pulling = (on = pp.pulling, ended = ex.pull_ended, last_macro = ex.pull_last_macro, macro_pragma = ex.macro_pragma)
+    ex.annotating = 0
+    ex.macro_pragma = name.call >= 0
+    pp.pulling = false
     pp.pragma_operator = true
     pp_pragma_line(pp, place)
     pp.pragma_operator = false
+    pp.pulling = pulling.on
+    ex.pull_ended = pulling.ended
+    ex.pull_last_macro = pulling.last_macro
+    ex.macro_pragma = pulling.macro_pragma
+    ex.annotating = annotating
+    if (parser_side && parser_pragma_well_formed(pp, kept.packs, kept.pragmas)) {
+        pp.packs |> resize(kept.packs)
+        pp.pragmas |> resize(kept.pragmas)
+        pp.pack_now = kept.now
+        pp.pack_stack <- stack
+        t = name
+        t.tok.kind = int(PpTok.OTHER)
+        t.made = true
+        return PragmaRead.token
+    }
     ex.carry_bol = true
     return PragmaRead.done
+}
+
+//! whether the parser's pragma just done, whose entries start at `packs` and `pragmas`, is
+//! well-formed: a pack that is not `ignored`, a STDC pragma clang's parser takes (`scoped_col`)
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
+def private parser_pragma_well_formed(pp : Preprocessor; packs, pragmas : int) : bool {
+    return pp.packs[length(pp.packs) - 1].action != PpPackAction.ignored if (length(pp.packs) > packs)
+    return length(pp.pragmas) > pragmas && pp.pragmas[length(pp.pragmas) - 1].scoped_col != 0
+}
+
+//! whether the pragma of `pp.line` is one clang's parser does, not its preprocessor: `pack` and the
+//! four `STDC` pragmas, which a pragma's operands read in clang's compile meet, well-formed, as one
+//! annotation token, done no further
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
+def private parser_pragma(var pp : Preprocessor) : bool {
+    return false if (empty(pp.line) || pp.line[0].kind != int(PpTok.IDENTIFIER))
+    let word = pp_name(pp, pp.line[0].sym)
+    return true if (word == "pack")
+    return false if (word != "STDC" || length(pp.line) < 2 || pp.line[1].kind != int(PpTok.IDENTIFIER))
+    let what = pp_name(pp, pp.line[1].sym)
+    return what == "FP_CONTRACT" || what == "FENV_ACCESS" || what == "CX_LIMITED_RANGE" || what == "FENV_ROUND"
+}
+
+//! the tokens of `pp.line` from `from` on made a barrier context the operands are pulled from, one
+//! at a time (`pull_operand`), `pp.line` keeping those before
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
+def private open_operands(var ex : PpExpander; var pp : Preprocessor; from : int) {
+    var toks <- buffer(ex)
+    toks |> reserve(length(pp.line) - from)
+    ex.text |> reserve(length(ex.text) + length(pp.line_text))
+    for (k in range(from, length(pp.line))) {
+        let h = pp.line[k]
+        var t = PpOutToken(tok = PpToken(kind = h.kind, file = h.file, offset = h.offset, len = h.len, line = h.line, col = h.col, sym = h.sym,
+                                         has_space = h.has_space), pline = uint(h.line) + pp.state.line_delta, pname = pp.state.pname, call = -1)
+        t.len = h.len
+        if (h.kind == int(PpTok.IDENTIFIER)) {
+            t.spelled = PpSpelled.symbol
+        } else {
+            t.spelled = PpSpelled.scratch
+            t.at = length(ex.text)
+            for (i in range(h.at, h.at + h.len)) {
+                ex.text |> push(pp.line_text[i])
+            }
+            t.len = h.len
+        }
+        toks |> push(t)
+    }
+    pp.line |> resize(from)
+    ex.pull_bases |> push(length(ex.ctx))
+    push_context(ex, toks, -1, true)
+    ex.in_line++
+    ex.annotating++
+    ex.pull_ended = false
+    ex.pull_last_macro = false
+}
+
+//! the next operand macro-expanded onto `pp.line`, an inner pack or STDC `_Pragma` one annotation
+//! token, any other inner pragma done on the way with its entries `unprinted`; false at the line's end
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
+def private pull_operand(var ex : PpExpander; var pp : Preprocessor) : bool {
+    return false if (ex.pull_ended)
+    var line <- pp.line
+    var line_text <- pp.line_text
+    let outer = pp.in_unprinted_operands
+    pp.in_unprinted_operands = true
+    var t : PpOutToken
+    let more = next_expanded(ex, pp, t)
+    pp.in_unprinted_operands = outer
+    pp.line <- line
+    pp.line_text <- line_text
+    if (!more) {
+        ex.pull_ended = true
+        return false
+    }
+    ex.pull_last_macro = t.call >= 0 || t.made
+    let at = length(pp.line_text)
+    put_spelling(ex, pp, t, pp.line_text)
+    let place = pp_diag_place(pp, t)
+    pp.line |> push(PpHeld(kind = t.tok.kind, sym = t.tok.sym, file = place.file, offset = place.offset, line = place.line, col = place.col,
+                           at = at, len = length(pp.line_text) - at, has_space = t.tok.has_space, spelling = place.spelling))
+    return true
+}
+
+//! the operands' reading ended as clang's handler ends it: when the last one read came from a macro,
+//! the rest of the line, macro-expanded, and its end (`eod`, an OTHER token no C token is) go on to
+//! the token stream, as clang's parser meets them; else, and for a pragma an outer one's operands
+//! ran or a `_Pragma` a macro's expansion made, the rest is dropped unread
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
+def private close_operands(var ex : PpExpander; var pp : Preprocessor; eod : PpHeld) {
+    ex.annotating--
+    let base = ex.pull_bases[length(ex.pull_bases) - 1]
+    ex.pull_bases |> pop()
+    var rest <- buffer(ex)
+    if (empty(ex.pull_bases) && !ex.macro_pragma && !ex.pull_ended && ex.pull_last_macro) {
+        var line <- pp.line
+        var line_text <- pp.line_text
+        var t : PpOutToken
+        while (next_expanded(ex, pp, t)) {
+            rest |> push(t)
+        }
+        pp.line <- line
+        pp.line_text <- line_text
+        var end = PpOutToken(tok = PpToken(kind = int(PpTok.OTHER), file = eod.file, offset = eod.offset, line = eod.line, col = eod.col),
+                             pline = uint(eod.line) + pp.state.line_delta, pname = pp.state.pname, call = -1, spelled = PpSpelled.scratch,
+                             at = length(ex.text), made = true)
+        ex.text |> push(' 'u8)
+        rest |> push(end)
+    }
+    while (length(ex.ctx) > base) {
+        pop_context(ex)
+    }
+    ex.in_line--
+    if (empty(rest)) {
+        recycle(ex, rest)
+    } else {
+        push_context(ex, rest, -1, false)
+    }
 }
 
 // Directive lines

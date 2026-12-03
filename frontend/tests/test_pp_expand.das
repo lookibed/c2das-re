@@ -1511,25 +1511,28 @@ def test_pack_ignored_entries(t : T?) {
     }
 }
 
-[test(description = "a _Pragma that the operands of a #pragma STDC FENV_ROUND expand to is a ledger entry clang's -E prints no line of, as for a pack's, whatever pragma it is, inside a pack's operands too; one that the operands of push_macro, pop_macro or GCC warning expand to is printed, as -E expands those, and a FENV_ROUND whose operands hold no _Pragma is printed alone (clang 22 -E: probes pragma6b d1, d2, d4, d5, b2, c2, f1)")]
+[test(description = "the compile view pulls a pragma's operands one expanded token at a time: a well-formed pack or STDC _Pragma among them is one annotation token, consumed and never applied, so it makes no entry; any other _Pragma runs, its entry unprinted, as clang's -E prints no line of it; the print view makes the entries clang's -E prints - none for FENV_ROUND's operands, which -E leaves as written, a printed one for push_macro's, pop_macro's and GCC warning's, which -E expands (clang 22 -E and -fsyntax-only: probes pragma6b d1, d2, d4, d5, b2, c2, f1)")]
 def test_pragma_operands_unprinted(t : T?) {
     let cases <- [
-        ("#define foo _Pragma(\"pack(2)\")\n#pragma STDC FENV_ROUND foo\n", "2:25@0 set 2 -> 2 unprinted || 2:2@0 STDC FENV_ROUND foo"),
-        ("#define foo FE_UPWARD _Pragma(\"pack(2)\")\n#pragma STDC FENV_ROUND foo\n", "2:25@0 set 2 -> 2 unprinted || 2:2@0 STDC FENV_ROUND foo"),
-        ("#define foo _Pragma(\"whatever 1\")\n#pragma STDC FENV_ROUND foo\n", " || 2:25@0 whatever 1 unprinted | 2:2@0 STDC FENV_ROUND foo"),
+        ("#define foo _Pragma(\"pack(2)\")\n#pragma STDC FENV_ROUND foo\n", " || 2:2@0 STDC FENV_ROUND foo", " || 2:2@0 STDC FENV_ROUND foo"),
+        ("#define foo FE_UPWARD _Pragma(\"pack(2)\")\n#pragma STDC FENV_ROUND foo\n", " || 2:2@0 STDC FENV_ROUND foo", " || 2:2@0 STDC FENV_ROUND foo"),
+        ("#define foo _Pragma(\"whatever 1\")\n#pragma STDC FENV_ROUND foo\n", " || 2:25@0 whatever 1 unprinted | 2:2@0 STDC FENV_ROUND foo", " || 2:2@0 STDC FENV_ROUND foo"),
         ("#define bar _Pragma(\"whatever 1\")\n#define foo _Pragma(\"STDC FENV_ROUND bar\")\n#pragma pack(foo)\n",
-         "3:2@0 reset 0 -> 0 || 3:14@0 whatever 1 unprinted | 3:14@0 STDC FENV_ROUND bar unprinted"),
-        ("#define X 1\n#define foo \"X\" _Pragma(\"pack(2)\")\n#pragma push_macro(foo)\n", "3:20@0 set 2 -> 2 || "),
-        ("#define X 1\n#define foo \"X\" _Pragma(\"pack(2)\")\n#pragma pop_macro(foo)\n", "3:19@0 set 2 -> 2 || "),
-        ("#define foo \"w\" _Pragma(\"pack(2)\")\n#pragma GCC warning foo\n", "2:21@0 set 2 -> 2 || "),
-        ("#define foo FE_UPWARD\n#pragma STDC FENV_ROUND foo\n", " || 2:2@0 STDC FENV_ROUND foo"),
+         "3:2@0 reset 0 -> 0 || 3:14@0 whatever 1 unprinted | 3:14@0 STDC FENV_ROUND bar unprinted", "3:2@0 ignored 0 -> 0 || "),
+        ("#define X 1\n#define foo \"X\" _Pragma(\"pack(2)\")\n#pragma push_macro(foo)\n", " || ", "3:20@0 set 2 -> 2 || "),
+        ("#define X 1\n#define foo \"X\" _Pragma(\"pack(2)\")\n#pragma pop_macro(foo)\n", " || ", "3:19@0 set 2 -> 2 || "),
+        ("#define foo \"w\" _Pragma(\"pack(2)\")\n#pragma GCC warning foo\n", " || ", "2:21@0 set 2 -> 2 || "),
+        ("#define foo FE_UPWARD\n#pragma STDC FENV_ROUND foo\n", " || 2:2@0 STDC FENV_ROUND foo", " || 2:2@0 STDC FENV_ROUND foo"),
     ]
     for (c in cases) {
-        var pp <- started([("main.c", c._0)])
-        stream(pp)
-        var inscope packs <- [for (p in pp.packs); "{p.line}:{p.col}@{p.emitted} {p.action} {p.value} -> {p.current}{p.unprinted ? " unprinted" : ""}"]
-        var inscope pragmas <- [for (p in pp.pragmas); "{p.line}:{p.col}@{p.emitted} {p.text}{p.unprinted ? " unprinted" : ""}"]
-        t |> equal("{join(packs, " | ")} || {join(pragmas, " | ")}", c._1, c._0)
+        for (print_view in [false, true]) {
+            var pp <- started([("main.c", c._0)])
+            pp.print_view = print_view
+            stream(pp)
+            var inscope packs <- [for (p in pp.packs); "{p.line}:{p.col}@{p.emitted} {p.action} {p.value} -> {p.current}{p.unprinted ? " unprinted" : ""}"]
+            var inscope pragmas <- [for (p in pp.pragmas); "{p.line}:{p.col}@{p.emitted} {p.text}{p.unprinted ? " unprinted" : ""}"]
+            t |> equal("{join(packs, " | ")} || {join(pragmas, " | ")}", print_view ? c._2 : c._1, "{c._0} print_view={print_view}")
+        }
     }
 }
 
@@ -1542,7 +1545,7 @@ def test_pragma_print_view(t : T?) {
         ("#define foo _Pragma(\"GCC poison x\") 4\n#pragma pack(foo)\nstruct S \{ char c; int x; \};\n", "struct S \{ char c ; int x ; \} ;", "2:2@0 ignored 0 -> 0 || ",
          "W 2:14 unknown action for '#pragma pack' - ignored"),
         ("#define foo _Pragma(\"pack(2)\")\n#pragma STDC FENV_ROUND foo\n", "", " || 2:2@0 STDC FENV_ROUND foo", "W 2:25 invalid or unsupported rounding mode in '#pragma STDC FENV_ROUND' - ignored"),
-        ("#define foo \"m\" _Pragma(\"pack(2)\")\n#pragma message(foo)\nint i;\n", "int i ;", "2:17@0 set 2 -> 2 || 2:2@0 message(\"m\")", ""),
+        ("#define foo \"m\" _Pragma(\"pack(2)\")\n#pragma message(foo)\nint i;\n", "int i ;", "2:17@0 set 2 -> 2 || 2:2@0 message(\"m\")", "W 2:9 m"),
         ("#define foo ignored \"-Wunused-variable\"\n#pragma clang diagnostic foo\n#pragma GCC diagnostic pop\n#pragma GCC diagnostic push x\n#pragma GCC diagnostic pop\nint i;\n",
          "int i ;", " || 4:2@0 GCC diagnostic push x | 5:2@0 GCC diagnostic pop",
          "W 2:29 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 3:27 pragma diagnostic pop could not pop, no matching push | W 4:29 unexpected token in pragma diagnostic"),

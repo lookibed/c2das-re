@@ -19,10 +19,11 @@ grammar: `(`, then `N`, `show`, or `push` or `pop` alone or with `, N`, `, tag` 
 `)` and the end of the line; N is 1, 2, 4, 8 or 16. Any other form gets clang's warning at clang's
 token (`missing ')'`, `missing '('`, `unknown action`, `expected integer or identifier`, `extra
 tokens`, the alignment's) and is an `ignored` entry that keeps the alignment, as clang's `-E` still
-prints its line; a `_Pragma` the operands expand to makes its entry `unprinted`, as `-E` prints the
-pack line unexpanded (`expand_unprinted_operands`, shared with `STDC FENV_ROUND`, whose line `-E` prints
-unexpanded too; `push_macro`, `pop_macro` and `GCC warning`/`error` expand their operands in `-E`, so an
-entry made there is printed). The print view (`Preprocessor.print_view`, set by the token oracle, which
+prints its line. The operands are read macro-expanded as clang's compile reads them (section 104);
+with no expansion set, a `_Pragma` they expand to makes its entry `unprinted`, as `-E` prints the
+pack line unexpanded (`expand_unprinted_operands`, shared with `STDC FENV_ROUND`, whose line `-E`
+prints unexpanded too; `push_macro`, `pop_macro` and `GCC warning`/`error` expand their operands in
+`-E`, so an entry made there is printed). The print view (`Preprocessor.print_view`, set by the token oracle, which
 reads clang's `-E` stream) reads those operands as written, as `-E` neither expands them nor runs a
 `_Pragma` among them: no `_Pragma`, `push_macro` or poison there acts, and the pack is read from its
 tokens as spelled. A `pop` on an empty stack warns and is still an entry, one
@@ -88,8 +89,8 @@ them, each check a `compile` warning, as clang's `-E` gives none (`stdc_operands
 or no name, is "unknown pragma in STDC namespace" at it or the line's end. A switch takes `ON`,
 `OFF` or `DEFAULT`, unexpanded: anything else, or nothing, is "expected 'ON' or 'OFF' or 'DEFAULT'
 in pragma", a token after it "expected end of directive in pragma". `FENV_ROUND` reads its mode
-macro-expanded (`expand_unprinted_operands`, after the ledger's text is taken; an entry a
-`_Pragma` there makes is `unprinted`, as for a pack): no name is "expected
+macro-expanded (`fenv_round_mode`, after the ledger's text is taken, read as section 104 says; an
+entry a `_Pragma` there makes is `unprinted`, as for a pack): no name is "expected
 identifier in '#pragma FENV_ROUND' - ignored", a name no rounding mode spells "invalid or
 unsupported rounding mode in '#pragma STDC FENV_ROUND' - ignored", a token after it "extra tokens at
 end of '#pragma STDC FENV_ROUND' - ignored", and every mode read is "pragma STDC FENV_ROUND is not
@@ -97,3 +98,29 @@ supported" at the line's end, as clang does not implement it. A well-formed swit
 after the value aside - or `FENV_ROUND` with a mode alone is a pragma clang's parser takes only at
 file scope or a compound statement's start: its entry's `scoped_col` is the column clang's error
 names, the switch's name or the `FENV_ROUND` line's end; 0 for every other entry.
+
+## 104. Operands read as clang's compile reads them {#pp-pragma-operands}
+
+Clang's `-E` and its compile read a pragma's operands differently, and the two views follow them:
+the print view (`Preprocessor.print_view`) is `-E`'s (section 13), and every other reader with an
+expansion takes the compile's. There `pack`, `STDC FENV_ROUND`, `push_macro`, `pop_macro`,
+`message` and `GCC warning`/`error` pull their operands one macro-expanded token at a time
+(`pulled_operands`, the expansion's `operands_pull`), only as far as the handler's grammar looks
+(`operand_at`, `operand_is`), so a `_Pragma` past the token a handler stops at never runs. A
+`_Pragma` met while pulling is done as one, except a well-formed `pack` or `STDC` one - a pragma
+clang's parser does, not its preprocessor (`parser_pragma`): that is one annotation token, an
+operand the outer handler reads like any other, consumed and never applied, so it makes no entry
+(`parser_pragma_well_formed`); a malformed one gives its warnings and the read goes on. An entry
+another `_Pragma` makes while pulling is `unprinted`.
+
+Where the reading ends decides what follows it (`operands_close`). When the last token read came
+from a macro or is an annotation, and the line was not read to its end, the rest of the line,
+macro-expanded, and an OTHER token at the line's end - clang's end of directive, which no C token
+is - go on to the token stream ahead of the next line's tokens (`read_raw`), so the C parser meets
+them and refuses them by context at clang's place; else the rest is dropped unread. A `_Pragma` a
+macro's expansion made, and a pragma run while an outer one's operands are pulled, drop their rest
+too, as clang does. A well-formed `STDC` switch with a token after its value hands its line's end on
+alone, the token itself not. `push_macro`, `pop_macro`, `message` and `GCC warning`/`error` meeting
+an annotation where their grammar wants another token are their error there; `#pragma message` with
+no parenthesized string is clang's error in both views, a well-formed one its warning, the text.
+

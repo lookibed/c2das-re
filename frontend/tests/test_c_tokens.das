@@ -563,7 +563,7 @@ def test_reopened_unit(t : T?) {
 
 [test(description = "the passed pragmas match a whole name: alone, or before a blank or `(`; `GCC error` the same")]
 def test_pragma_names(t : T?) {
-    t |> equal(expanded([("main.c", "#pragma message\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    t |> equal(expanded([("main.c", "#pragma message\nint a;")]), "error: main.c:1:9: pragma message requires parenthesized string") // clang refuses: probe f3/m1
     t |> equal(expanded([("main.c", "#pragma GCC diagnostic\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma messagex\nint a;")]), "error: main.c:1:2: the pragma '#pragma messagex' is not parsed")
     t |> equal(expanded([("main.c", "#pragma GCC diagnosticx\nint a;")]), "error: main.c:1:2: the pragma '#pragma GCC diagnosticx' is not parsed")

@@ -53,6 +53,10 @@ compare/pp/fixtures/pp6/pragma_operands/l1_fpcontract_on_junk.c
 compare/pp/fixtures/pp6/pragma_operands/l2_fpcontract_on_junk_macro.c
 compare/pp/fixtures/pp6/pragma_operands/l3_pack_in_expr.c
 compare/pp/fixtures/pp6/pragma_operands/l4_pack_in_init.c
+compare/pp/fixtures/pp6/pragma_operands/m1_message_bare.c
+compare/pp/fixtures/pp6/pragma_operands/m2_nested_pack_stops_in_macro.c
+compare/pp/fixtures/pp6/pragma_operands/m3_Pragma_pack_stops_in_macro.c
+compare/pp/fixtures/pp6/pragma_operands/m4_nested_written_stops_in_macro.c
 compare/pp/fixtures/pp6/pragma_operands/n01_pack_Pragma_in_expr.c
 compare/pp/fixtures/pp6/pragma_operands/n02_pack_Pragma_in_init.c
 compare/pp/fixtures/pp6/pragma_operands/n03_pack_between_specifiers.c
