@@ -426,6 +426,7 @@ struct Preprocessor {
     name_of : table<string; int>
     tok : PpOutToken                    //!< the token `pp_next_token` read
     emitted : int                       //!< the tokens `pp_next_token` handed out
+    marker_emitted : int                //!< `emitted` when clang's `-E` last moved to a new line marker: a file entered or left, a `#line`, a system header switch in a header
     directives_read : int               //!< the directive lines read in active and skipped groups
     conds : array<PpCond>
     macros : array<PpMacro>             //!< every definition in order, an `#undef` leaves it here
@@ -662,6 +663,7 @@ def private push_file(var pp : Preprocessor; id : int; path : string; found_at :
         pp.lx.diags |> resize(pp.lexer_diags_seen)
     }
     pp.frames |> emplace(frame)
+    pp.marker_emitted = pp.emitted
     open_file(pp, id, path, found_at, bytes)
 }
 
@@ -672,6 +674,7 @@ def private pop_file(var pp : Preprocessor) {
     pp.marker_names |> resize(length(pp.marker_names) - pp.state.markers)
     var frame <- pp.frames[length(pp.frames) - 1]
     pp.frames |> pop()
+    pp.marker_emitted = pp.emitted
     var syms <- pp.lx.flex.syms
     var diags <- pp.lx.diags
     pp.closed |> emplace(pp.lx.flex.bytes)
@@ -1786,7 +1789,7 @@ def private embed_tokens(var pp : Preprocessor; at : PpToken; bytes : array<uint
         embed_soup(pp, params.suffix, buffer, text, toks)
     }
     return if (empty(toks))
-    toks[0].tok.at_bol = pp.layer_tokens == 0 || pragma_line_last(pp)
+    toks[0].tok.at_bol = pp.layer_tokens == 0 || line_started_last(pp)
     pp.closed |> emplace(text)
     var kept & = unsafe(pp.closed[length(pp.closed) - 1])
     pp.buffer_data |> push(unsafe(addr(kept[0])))
@@ -1797,15 +1800,16 @@ def private embed_tokens(var pp : Preprocessor; at : PpToken; bytes : array<uint
     }
 }
 
-// whether clang's `-E` printed a `#pragma` line after the last token handed out: a ledger pragma
-// it keeps (not `GCC system_header` or `GCC dependency`, which it consumes) or a `#pragma pack`
-def private pragma_line_last(pp : Preprocessor) : bool {
-    if (!empty(pp.packs) && pp.packs[length(pp.packs) - 1].emitted == pp.emitted) {
-        return true
-    }
+// whether clang's `-E` started a line after the last token handed out: a line marker
+// (`marker_emitted`) after a first token, a ledger pragma it keeps (not `system_header` or
+// `GCC dependency`, which it consumes) or a `#pragma pack`
+def private line_started_last(pp : Preprocessor) : bool {
+    let marker = pp.emitted > 0 && pp.marker_emitted == pp.emitted
+    return true if (marker || (!empty(pp.packs) && pp.packs[length(pp.packs) - 1].emitted == pp.emitted))
     return false if (empty(pp.pragmas))
     let last & = unsafe(pp.pragmas[length(pp.pragmas) - 1])
-    return last.emitted == pp.emitted && !starts_with(last.text, "GCC system_header") && !starts_with(last.text, "GCC dependency")
+    return (last.emitted == pp.emitted && !starts_with(last.text, "GCC system_header") && !starts_with(last.text, "clang system_header")
+            && !starts_with(last.text, "GCC dependency"))
 }
 
 // one token of an embed's byte list at the directive `at`: `len` bytes at `offset` of `buffer`
@@ -2248,6 +2252,7 @@ def private held_place(h : PpHeld) : PpToken => PpToken(kind = h.kind, file = h.
 //! a `#line` or line marker's presumed line `number` and name, -1 for none, in force from the line
 //! after the directive
 def private line_applied(var pp : Preprocessor; number : int64; name : int) {
+    pp.marker_emitted = pp.emitted
     pp.state.line_delta = uint(number) - uint(pp.last_tok.line + 1)
     if (name >= 0) {
         pp.state.pname = name
@@ -2556,6 +2561,7 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
             diagnose_held(pp, PpSeverity.warning, pp.line[1], "#pragma system_header ignored in main file")
         } else {
             system_switch(pp, at.line, true)
+            pp.marker_emitted = pp.emitted
         }
         if (n > 2) {
             diagnose_held(pp, PpSeverity.warning, pp.line[2], "extra tokens at end of #pragma directive")

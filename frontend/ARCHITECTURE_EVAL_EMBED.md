@@ -41,8 +41,11 @@ else the `prefix` tokens, each kept byte as a decimal number with `, ` between, 
 tokens. The parameter tokens are painted, so none expands again, as clang enters them with
 expansion disabled. Their spellings and the numbers live in a working buffer of their own, kept
 for the unit's life; every number is placed at the directive's name. clang's printer keeps them on
-the line of the token before the directive: none starts a line, except the unit's first token and
-the first after a `#pragma` line clang prints (a ledger pragma it keeps, or a `#pragma pack`).
+the line of the token before the directive: none starts a line, except the unit's first token, the
+first after a `#pragma` line clang prints (a ledger pragma it keeps, or a `#pragma pack`; not a
+`system_header` or `GCC dependency`, which it consumes) and the first after a move to a new line
+marker since a token was handed out (`marker_emitted`: a file entered or left, a `#line` or line
+marker, a `system_header` switch in a header; an include skipped by its guard is no move).
 The first token of the line right after the directive also stays on that line, unless it starts
 another directive; a blank line, a directive or the end of the file between them starts a line as
 usual, and an embed that hands out nothing changes nothing.

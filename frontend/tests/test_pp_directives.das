@@ -1290,7 +1290,7 @@ def test_system_header_pragmas_and_markers(t : T?) {
 
 // the files every #embed test reads
 def private embed_files(main : string) : array<tuple<string; string>> =>
-    <- [("main.c", main), ("small.bin", "abc"), ("empty.bin", ""), ("high.bin", "\x7f\x80\xff\n"), ("inc/angled.bin", "xyz")]
+    <- [("main.c", main), ("small.bin", "abc"), ("empty.bin", ""), ("high.bin", "\x7f\x80\xff\n"), ("inc/angled.bin", "xyz"), ("once.h", "#pragma once\n")]
 
 // the stream of `main` over `embed_files`, a `^` before each token that starts a line, and its diagnostics
 def private embed_run(main : string) : tuple<out : string; diags : string> {
@@ -1344,7 +1344,13 @@ def test_embed_line_starts(t : T?) {
         ("int r[] = \{\n#embed \"empty.bin\"\n  \};\n", "^int r [ ] = \{ ^\} ;"),
         ("a\n#pragma foo\n#embed \"small.bin\"\nb\n", "^a ^97 , 98 , 99 b"),
         ("a\n#pragma pack(1)\n#embed \"small.bin\"\nb\n", "^a ^97 , 98 , 99 b"),
-        ("a\n#pragma GCC dependency \"small.bin\"\n#embed \"small.bin\"\nb\n", "^a 97 , 98 , 99 b")
+        ("a\n#pragma GCC dependency \"small.bin\"\n#embed \"small.bin\"\nb\n", "^a 97 , 98 , 99 b"),
+        ("a\n#pragma GCC system_header\n#embed \"small.bin\"\nb\n", "^a 97 , 98 , 99 b"),
+        ("a\n#pragma clang system_header\n#embed \"small.bin\"\nb\n", "^a 97 , 98 , 99 b"),
+        ("a\n#line 10\n#embed \"small.bin\"\nb\n", "^a ^97 , 98 , 99 b"),
+        ("a\n#line 10 \"x.c\"\n#embed \"small.bin\"\nb\n", "^a ^97 , 98 , 99 b"),
+        ("a\n#include \"empty.bin\"\n#embed \"small.bin\"\nb\n", "^a ^97 , 98 , 99 b"),
+        ("#include \"once.h\"\na\n#include \"once.h\"\n#embed \"small.bin\"\nb\n", "^a 97 , 98 , 99 b")
     ]
     for (row in rows) {
         t |> equal(embed_run(row._0).out, row._1)
@@ -1355,6 +1361,12 @@ def test_embed_line_starts(t : T?) {
         parts |> push("{pp.tok.tok.at_bol ? "^" : ""}{pp_token_spelling(pp)}")
     }
     t |> equal(join(parts, " "), "^a ^h 97 , 98 , 99 ^b")
+    var sys <- started([("main.c", "a\n#include \"h.h\"\nc\n"), ("h.h", "h\n#pragma GCC system_header\n#embed \"small.bin\"\nb\n"), ("small.bin", "abc")])
+    var sys_parts : array<string>
+    while (pp_next_token(sys)) {
+        sys_parts |> push("{sys.tok.tok.at_bol ? "^" : ""}{pp_token_spelling(sys)}")
+    }
+    t |> equal(join(sys_parts, " "), "^a ^h ^97 , 98 , 99 b ^c")
 }
 
 [test(description = "#embed's errors and their places are clang's: a missing or angled-only file is fatal at the name, no name, an empty name, a bad, negative, duplicate, unknown or vendor parameter, a parameter with no parentheses or an unclosed or unbalanced one, a comma in a limit, defined in a limit; a duplicate takes the later value and the embed stands, any other error drops it (clang 22 -E -P: probes s2f/i2 d_*.c)")]
