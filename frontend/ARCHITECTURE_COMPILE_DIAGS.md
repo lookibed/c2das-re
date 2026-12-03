@@ -37,6 +37,10 @@ byte right after a splice is on the line after it (a token there starts at the s
   clang's text where the site gives one - `expected expression`, `expected identifier or '('`,
   `expected ')'` - or a missing `;` at the end of the token before (`take_semi`: `after
   expression`, `after top level declarator`, `at end of declaration`, `after return statement`).
+  A token before that a macro expansion made ends that expansion or not, as clang's
+  `getLocForEndOfToken` asks: the missing `;` stands past the outermost call it ends - past the
+  call's `)`, past an object-like macro's name (`c_expansion_end`) -, or at the bad token's own
+  place when the same outermost expansion made that token too.
 - A character past ASCII, or a UCN, that Annex D does not admit, taken into a name or a pp-number
   past its first character, is `character <U+XXXX> not allowed in an identifier` at its first byte or
   backslash, the first of the token - a UCN past U+10FFFF among them.

@@ -175,6 +175,7 @@ struct CToken {
     read_file : int     //!< an index of the preprocessor's `names`; a preprocessed unit's tokens have only their presumed place
     read_line : int
     expanded : bool
+    call : int = -1     //!< the outermost macro call whose expansion made it, an index of the expansion's `calls`; -1 for none
 }
 
 //! A unit's C tokens, an EOF token last, and what reading them needs: the preprocessor that hands
@@ -387,7 +388,7 @@ def private kept(var unit : CUnit; kind : int) : CToken {
     let as_read = unit.pp.expansion != null
     var tok = CToken(kind = kind, sym = out.tok.sym, spelled = out.spelled, buffer = out.buffer, at = out.at, len = out.len,
                      file = out.pname, line = int(out.pline), col = at.col, read_file = as_read ? unit.pp.files[at.file].name : out.pname,
-                     read_line = as_read ? at.line : int(out.pline), expanded = out.call >= 0)
+                     read_line = as_read ? at.line : int(out.pline), expanded = out.call >= 0, call = call)
     if (out.spelled == PpSpelled.scratch || out.spelled == PpSpelled.symbol) {
         let span = pp_token_span(unit.pp)
         tok.spelled = PpSpelled.scratch
@@ -592,6 +593,15 @@ def private number_error(var unit : CUnit) : string {
     return spelled_error(unit, 0, "integer literal is too large to be represented in any integer type")
 }
 
+//! `file:line:col` of the end of the outermost macro call `call` (a token's `call`), where clang's
+//! `getLocForEndOfToken` puts the end of the last token the call's expansion made: past the call's
+//! `)`, or past the name of an object-like macro.
+def c_expansion_end(unit : CUnit; call : int) : string {
+    let c & = unsafe(unit.pp.expansion.calls[call])
+    let named = c.end_line == c.name.line && c.end_col == c.name.col
+    return "{c_file_name(unit, c.pname)}:{int(c.end_pline)}:{c.end_col + (named ? c.name.len : 1)}"
+}
+
 //! The index in the unit's tokens of the preprocessor's token `emitted` (its count of the tokens
 //! before it, as a pragma's `emitted` gives it): past one more for each `::` split before it.
 def c_token_index(unit : CUnit; emitted : int) : int {
@@ -624,7 +634,7 @@ def c_tokens_read(var unit : CUnit) : bool {
             unit.splits |> push(unit.pp.emitted - 1)
             unit.toks |> push(colon) // nolint:STYLE012 - the colons append to the unit's tokens
             unit.toks |> push(CToken(kind = colon.kind, sym = -1, spelled = colon.spelled, buffer = colon.buffer, at = colon.at + 1, len = 1,
-                                     read_file = colon.read_file, read_line = colon.read_line, expanded = colon.expanded,
+                                     read_file = colon.read_file, read_line = colon.read_line, expanded = colon.expanded, call = colon.call,
                                      file = colon.file, line = colon.line, col = colon.expanded ? colon.col : colon.col + 1))
             continue
         } elif (kind == int(CTok.EOF)) {

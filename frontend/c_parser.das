@@ -145,12 +145,17 @@ def private fail(var p : CParser; expected : string; clang : string = "") {
 }
 
 //! the `;` that ends a construct at the cursor taken; at a bad byte clang's error `expected ';'
-//! <after>` at the end of the token before it, where clang places a missing `;`
+//! <after>` where clang places a missing `;`: at the end of the token before it, the end of the
+//! outermost expansion that token ends (`c_expansion_end`), or the bad byte's own place when that
+//! expansion made the bad byte too
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
 def private take_semi(var p : CParser; after : string) {
     if (kind(p) == int(CTok.UNKNOWN) && p.pos > 0 && !p.failed) {
         let last = p.unit.toks[p.pos - 1]
+        let at = (last.call < 0 ? "{c_file_name(p.unit, last.file)}:{last.line}:{last.col + last.len}"
+            : p.unit.toks[p.pos].call == last.call ? c_where(p.unit, p.pos) : c_expansion_end(p.unit, last.call))
         p.failed = true
-        p.err = "{c_file_name(p.unit, last.file)}:{last.line}:{last.col + (last.expanded ? 0 : last.len)}: expected ';' {after}"
+        p.err = "{at}: expected ';' {after}"
         p.pos = p.last
         return
     }

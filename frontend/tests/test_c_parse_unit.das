@@ -476,3 +476,28 @@ def test_no_c_token_by_context(t : T?) {
         t |> equal(source_error(c._0), c._1, c._0)
     }
 }
+
+[test(description = "a missing `;` after a token a macro expansion made stands at the end of the outermost expansion it ends - after the object-like macro's name, after the call's `)`, through an argument's call - and, when the expansion goes on past it, at the bad token's own place (clang 22 -fsyntax-only)")]
+def test_missing_semi_after_expansion(t : T?) {
+    let cases = fixed_array(
+        ("#define X 1\nint a = X @;\n", "main.c:2:10: expected ';' after top level declarator"),
+        ("#define XX 12345\nint a = XX @;\n", "main.c:2:11: expected ';' after top level declarator"),
+        ("#define TWO 1 + 2\nint a = TWO @;\n", "main.c:2:12: expected ';' after top level declarator"),
+        ("#define F(x) x\nint a = F(1) @;\n", "main.c:2:13: expected ';' after top level declarator"),
+        ("#define F(x) x\nint a = F( 12345 ) @;\n", "main.c:2:19: expected ';' after top level declarator"),
+        ("#define G(x) (x)\nint a = G(1) @;\n", "main.c:2:13: expected ';' after top level declarator"),
+        ("#define F(x) x\nint a = F(\n  1\n  ) @;\n", "main.c:4:4: expected ';' after top level declarator"),
+        ("#define X 1\nint f(void) \{ return X @; \}\n", "main.c:2:23: expected ';' after return statement"),
+        ("#define X 1\nvoid f(void) \{ int x; x = X @ 2; \}\n", "main.c:2:28: expected ';' after expression"),
+        ("#define X 1\nint a = X\n@;\n", "main.c:2:10: expected ';' after top level declarator"),
+        ("#define AT @\nint a = 1 AT;\n", "main.c:2:10: expected ';' after top level declarator"),
+        ("#define X 1\n#define AT @\nint a = X AT;\n", "main.c:3:10: expected ';' after top level declarator"),
+        ("#define END 1 @\nint a = END;\n", "main.c:2:9: expected ';' after top level declarator"),
+        ("#define F(x) x\nint a = F(1 @);\n", "main.c:2:13: expected ';' after top level declarator"),
+        ("#define F(x) x\n#define X 1\nint a = F(X) @;\n", "main.c:3:13: expected ';' after top level declarator"),
+        ("#define V int z\nvoid f(void) \{ V @; \}\n", "main.c:2:17: expected ';' at end of declaration"),
+        ("#define F(x, y) x y\nint a = F(1, @);\n", "main.c:2:14: expected ';' after top level declarator"))
+    for (c in cases) {
+        t |> equal(source_error(c._0), c._1, c._0)
+    }
+}
