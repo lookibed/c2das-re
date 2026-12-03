@@ -468,7 +468,7 @@ def test_pp2_macro_condition_needs_pp3(t : T?) {
     var ra = Pp2Result(unit = after)
     let after_toks <- pp2_tokens(after, setup.entries, setup.search, ra)
     t |> equal(length(after_toks), 0)
-    t |> equal(join(ra.errors, " | "), "7:7 expected value in expression | 9:2 invalid preprocessing directive")
+    t |> equal(join(ra.errors, " | "), "7:8 expected value in expression | 9:2 invalid preprocessing directive")
     t |> equal(pp2_class(ra), Pp2Class.differs)
 }
 

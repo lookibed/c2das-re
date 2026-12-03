@@ -93,3 +93,15 @@ no `}` closes on its line, an empty `{}` and a `\N` with no `{` are clang's -Wun
 error `\U used with no following hex digits`, and digits past 32 bits, closed or not, its error
 `hex escape sequence out of range` at the letter. Each is given on a directive's line too and
 none in a skipped group, which clang lexes raw.
+
+## 95. Characters that look like others in a name {#pp-ucn-lookalikes}
+
+Clang's lexer warns of a UTF-8 character it takes into a name or a pp-number past the token's first
+character when its homoglyph table holds it (`ID_LOOKALIKES`, `diagnose_lookalikes`): the
+invisible ones (U+00AD, U+200B to U+200D, U+2060 to U+2064, U+FEFF) "identifier contains Unicode
+character <U+XXXX> that is invisible in some environments", the others "treating Unicode character
+<U+XXXX> as an identifier character rather than as 'c' symbol" with the ASCII symbol each looks
+like. The table is clang 22's, read off its `-E` over every code point; a code point Annex D does
+not admit is no name character and so never reaches it. Its `-E` warns of none at a name's first
+character, which it lexes as preprocessed output, nor of a UCN spelling one; the warning stands at
+the character's byte, on a directive's line too and in no skipped group.

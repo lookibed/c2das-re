@@ -71,7 +71,7 @@ def test_argument_count(t : T?) {
     t |> equal(expanded("#define z() Z\n#define one(a) [a]\n#define two(a,b) a+b\nz() z( ) one() two(,) one((,))\n").out, "Z Z [ ] + [ ( , ) ]")
     let bad = expanded("#define z() Z\n#define two(a,b) a+b\nz(1) two(1) two(1,2,3) after\n")
     t |> equal(bad.out, "z two two after")
-    t |> equal(bad.diags, "E 3:1 too many arguments provided to function-like macro invocation | E 3:6 too few arguments provided to function-like macro invocation | E 3:13 too many arguments provided to function-like macro invocation")
+    t |> equal(bad.diags, "E 3:3 too many arguments provided to function-like macro invocation | E 3:11 too few arguments provided to function-like macro invocation | E 3:21 too many arguments provided to function-like macro invocation")
     let open = expanded("#define f(x) x\na f(1, 2\n")
     t |> equal(open.out, "a")
     t |> equal(open.diags, "E 2:3 unterminated function-like macro invocation")
@@ -119,7 +119,7 @@ def test_variadic(t : T?) {
     t |> equal(expanded("#define EMPTY\n#define G(a,...) g(a , ## __VA_ARGS__)\n#define X 9\nG(1) G(1,) G(1,X) G(1,EMPTY) G(1,2,3)\n").out, "g ( 1 ) g ( 1 , ) g ( 1 , 9 ) g ( 1 , ) g ( 1 , 2 , 3 )")
     t |> equal(expanded("#define EMPTY\n#define F2(...) f(0 , ## __VA_ARGS__)\nF2() F2(1) F2(EMPTY)\n").out, "f ( 0 ) f ( 0 , 1 ) f ( 0 , )")
     t |> equal(expanded("#define H(a,args...) h(a, ##args)\nH(1) H(1,2)\n").out, "h ( 1 ) h ( 1 , 2 )")
-    t |> equal(expanded("#define F(a, b, ...) f\nF(1)\n").diags, "E 2:1 too few arguments provided to function-like macro invocation")
+    t |> equal(expanded("#define F(a, b, ...) f\nF(1)\n").diags, "E 2:4 too few arguments provided to function-like macro invocation")
 }
 
 [test(description = "__VA_OPT__ takes its content when the variadic argument expands to a token, as clang 22 does under gnu17, with # and ## over it")]
@@ -245,6 +245,19 @@ def test_line_operands_expanded(t : T?) {
 def test_empty_operands_at_line_end(t : T?) {
     t |> equal(expanded("#line   \n#line /* c */\n#line \\\n  \n#include\n#include   \n#import /* c */\n#define\n#undef  \n#ifdef \\\n\n#endif\n#ifndef /* c */ \n#endif\n#if\n#endif\n#if 1 + /* */ \n#endif\n#ident  \n#define F(a\n#define G(a, /* */ \n#define H(a...  \n#if 0\n#elifdef\n#endif\n").diags,
                "E 1:9 #line directive requires a positive integer argument | E 2:14 #line directive requires a positive integer argument | E 4:3 #line directive requires a positive integer argument | E 5:9 expected \"FILENAME\" or <FILENAME> | E 6:12 expected \"FILENAME\" or <FILENAME> | E 7:16 expected \"FILENAME\" or <FILENAME> | E 8:8 macro name missing | E 9:9 macro name missing | E 10:8 macro name missing | E 13:17 macro name missing | E 15:4 expected value in expression | E 17:15 expected value in expression | E 19:9 invalid #ident directive | E 20:12 expected comma in macro parameter list | E 21:20 missing ')' in macro parameter list | E 22:17 missing ')' in macro parameter list | W 24:2 use of a '#elifdef' directive is a C23 extension | E 24:9 macro name missing")
+}
+
+[test(description = "clang's wordings and places in a parameter list, at a # the line's end follows, for __has_warning's option, for an object-like expansion producing defined (a function-like one's is -pedantic only), for #ifdef and #define of no name, and for too many arguments - at the first extra one, or the ( or , before it when empty - and too few, at the ) (clang 22 -E)")]
+def test_wordings_and_places_as_clang(t : T?) {
+    t |> equal(expanded("#define F(1)\n#define G(a,a)\n#define H(a b)\n#define I(a,)\n#define J(x) # \n#define K(x) x # /**/ \n#if __has_warning(\"x\")\n#endif\n#define D defined(X)\n#if D\n#endif\n#define P() defined(X)\n#if P()\n#endif\n#define E D\n#if E || 1\n#endif\n#ifdef 1\n#endif\n#ifdef \\u0001\n#endif\n#ifdef \x80\n#endif\n#ifndef \x80\n#endif\n#define \x80\n#define z() Z\n#define two(a,b) a+b\nz(1) two(1) two(1,2,3) two(1,,) z(,)\n").diags,
+               "E 1:11 invalid token in macro parameter list | E 2:13 duplicate macro parameter name 'a' | E 3:13 expected comma in macro parameter list | E 4:13 expected identifier in macro parameter list | E 5:16 '#' is not followed by a macro parameter | E 6:23 '#' is not followed by a macro parameter | W 7:19 __has_warning expected option name (e.g. \"-Wundef\") | W 10:5 macro expansion producing 'defined' has undefined behavior | W 16:5 macro expansion producing 'defined' has undefined behavior | E 18:8 macro name must be an identifier | E 20:8 macro name must be an identifier | E 22:8 macro name must be an identifier | E 24:9 macro name must be an identifier | E 26:9 macro name must be an identifier | E 29:3 too many arguments provided to function-like macro invocation | E 29:11 too few arguments provided to function-like macro invocation | E 29:21 too many arguments provided to function-like macro invocation | E 29:30 too many arguments provided to function-like macro invocation | E 29:34 too many arguments provided to function-like macro invocation")
+}
+
+[test(description = "a predefined __STDC macro is a language builtin: #define and #undef of it warn redefining or undefining builtin macro in place of macro redefined, and once redefined it is an ordinary macro (clang 22 -E)")]
+def test_language_builtin_macros(t : T?) {
+    var pp <- started([("main.c", "#define __STDC_VERSION__ 1\n#define __GNUC__ 5\n#undef __GNUC_MINOR__\n#undef __STDC__\n#define __STDC_UTF_16__ 1\n#define __STDC_VERSION__ 2\n#undef __STDC_VERSION__\n")], ["__STDC_VERSION__=201710L", "__STDC__", "__STDC_UTF_16__", "__GNUC__=4", "__GNUC_MINOR__=2"])
+    stream(pp)
+    t |> equal(diagnostics(pp), "W 1:9 redefining builtin macro | W 2:9 '__GNUC__' macro redefined | W 4:8 undefining builtin macro | W 5:9 redefining builtin macro | W 6:9 '__STDC_VERSION__' macro redefined")
 }
 
 [test(description = "push_macro and pop_macro read their tokens expanded and refuse anything but (\"name\") with clang's error at the name, tokens after the ) ignored; system_header in the main file, #pragma once and a redefinition warn at clang's tokens")]
@@ -725,7 +738,7 @@ def test_unterminated_call_raised_at_end(t : T?) {
                                  "2:9 raised 0:24:3:1 #line directive requires a positive integer argument"))
     var at_once <- started([("main.c", "#define z() Z\nz(1) after\n")])
     stream(at_once)
-    t |> equal(raised(at_once), "2:1 raised 0:17:2:4 too many arguments provided to function-like macro invocation")
+    t |> equal(raised(at_once), "2:3 raised 0:17:2:4 too many arguments provided to function-like macro invocation")
 }
 
 [test(description = "a poisoned name pasted is clang's error, and an argument's poisoned name is too; a macro defined before the poison expands to the name with none, _Pragma poisons as #pragma does, and poisoning a builtin name warns")]
@@ -1163,7 +1176,7 @@ def test_body_errors_at_the_use(t : T?) {
     stream(pp)
     t |> equal(body_places(pp), ("4:1<1:16 pasting formed 'a.', an invalid preprocessing token | 6:1<1:16 pasting formed 'b.', an invalid preprocessing token | " +
                                  "9:3<7:11 unterminated function-like macro invocation | 11:5<10:15 token is not a valid binary operator in a preprocessor subexpression | " +
-                                 "15:1<14:11 too many arguments provided to function-like macro invocation"))
+                                 "15:1<14:13 too many arguments provided to function-like macro invocation"))
 }
 
 [test(description = "an #if error at a token a # or a ## made stands at the use of the macro that made it, as clang places it, also when the token reached the line through another macro's argument; its own place is kept as the spelling")]

@@ -183,6 +183,20 @@ let private ANNEX_D <- [
 
 let private ANNEX_D2 <- [uint2(0x300u, 0x36Fu), uint2(0x1DC0u, 0x1DFFu), uint2(0x20D0u, 0x20FFu), uint2(0xFE20u, 0xFE2Fu)]
 
+//! The code points clang's lexer warns of in a name past its first character (its homoglyph table):
+//! with 0 the invisible ones, else the ASCII symbol each looks like; ordered.
+let private ID_LOOKALIKES <- [
+    uint2(0xADu, 0u), uint2(0x1C3u, 33u), uint2(0x37Eu, 59u), uint2(0x200Bu, 0u), uint2(0x200Cu, 0u),
+    uint2(0x200Du, 0u), uint2(0x2060u, 0u), uint2(0x2061u, 0u), uint2(0x2062u, 0u), uint2(0x2063u, 0u),
+    uint2(0x2064u, 0u), uint2(0xA789u, 58u), uint2(0xFEFFu, 0u), uint2(0xFF01u, 33u), uint2(0xFF03u, 35u),
+    uint2(0xFF04u, 36u), uint2(0xFF05u, 37u), uint2(0xFF06u, 38u), uint2(0xFF08u, 40u), uint2(0xFF09u, 41u),
+    uint2(0xFF0Au, 42u), uint2(0xFF0Bu, 43u), uint2(0xFF0Cu, 44u), uint2(0xFF0Du, 45u), uint2(0xFF0Eu, 46u),
+    uint2(0xFF0Fu, 47u), uint2(0xFF1Au, 58u), uint2(0xFF1Bu, 59u), uint2(0xFF1Cu, 60u), uint2(0xFF1Du, 61u),
+    uint2(0xFF1Eu, 62u), uint2(0xFF1Fu, 63u), uint2(0xFF20u, 64u), uint2(0xFF3Bu, 91u), uint2(0xFF3Cu, 92u),
+    uint2(0xFF3Du, 93u), uint2(0xFF3Eu, 94u), uint2(0xFF5Bu, 123u), uint2(0xFF5Cu, 124u),
+    uint2(0xFF5Du, 125u), uint2(0xFF5Eu, 126u)
+]
+
 // whether code point `cp` lies in one of the ordered ranges `ranges`
 def private in_ranges(ranges : array<uint2>; cp : uint) : bool {
     for (r in ranges) {
@@ -1308,6 +1322,45 @@ def private diagnose_literal_encoding(var lx : PpLexer; t : FlexToken) {
 // a code point as clang's diagnostic names it, `<U+XXXX>`
 def private code_point_name(cp : uint) : string => "<U+{fmt(":04X", cp)}>"
 
+//! clang's lexer warning at each UTF-8 character of the name or pp-number `t` past its first that
+//! its homoglyph table holds (`ID_LOOKALIKES`): invisible, or looking like an ASCII symbol; its `-E`
+//! warns of none at a name's start and of no UCN; diagnosed on a directive's line too.
+[arch(at="ARCHITECTURE_UCN.md#pp-ucn-lookalikes")]
+def private diagnose_lookalikes(var lx : PpLexer; t : FlexToken) {
+    let p = lx.flex.data
+    let stop = t.start + t.len
+    var i = t.start + 1
+    while (i < stop) {
+        if (int(unsafe(p[i])) < 0x80) {
+            i++
+            continue
+        }
+        let c = utf8_char(p, i, stop)
+        let found = lookalike(uint(c.x))
+        if (found >= 0) {
+            let shown = ID_LOOKALIKES[found].y == 0u ? "identifier contains Unicode character {code_point_name(uint(c.x))} that is invisible in some environments" : "treating Unicode character {code_point_name(uint(c.x))} as an identifier character rather than as '{to_char(int(ID_LOOKALIKES[found].y))}' symbol"
+            let at = pp_place_past(lx, PpPlace(file = lx.file, offset = lx.tok.offset, line = lx.tok.line, col = lx.tok.col), i - t.start)
+            lx.diags |> push(PpDiag(file = lx.file, offset = at.offset, line = at.line, col = at.col, what = shown, on_lines = true, warning = true))
+        }
+        i += max(c.y, 1)
+    }
+}
+
+// the index of code point `cp` in `ID_LOOKALIKES`, -1 for none
+def private lookalike(cp : uint) : int {
+    var lo = 0
+    var hi = length(ID_LOOKALIKES)
+    while (lo < hi) {
+        let mid = (lo + hi) / 2
+        if (ID_LOOKALIKES[mid].x < cp) {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return lo < length(ID_LOOKALIKES) && ID_LOOKALIKES[lo].x == cp ? lo : -1
+}
+
 //! clang's compile error at the first character of the name or pp-number `t` past ASCII that
 //! Annex D does not admit, a UCN's at its backslash: its `-E` takes the character into the token
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
@@ -1488,6 +1541,7 @@ def pp_next(var lx : PpLexer) : bool {
         diagnose_literal_encoding(lx, t)
     } elif (t.kind == int(PpTok.IDENTIFIER) || t.kind == int(PpTok.UCN_IDENTIFIER) || t.kind == int(PpTok.PP_NUMBER)) {
         diagnose_name_chars(lx, t)
+        diagnose_lookalikes(lx, t)
     } elif (t.kind == int(PpTok.OTHER) && !diagnose_open_literal(lx, t) && !diagnose_failed_ucn(lx, t)) {
         diagnose_other_char(lx, t)
     }

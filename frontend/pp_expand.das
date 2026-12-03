@@ -22,10 +22,12 @@ struct PpContext {
 //! The arguments of one function-like call, a slot per nesting depth, reused: argument `i` is
 //! `raw[raw_at[i] .. raw_at[i + 1])` as written and `exp[exp_at[i].x .. exp_at[i].y)` macro-expanded,
 //! `exp_at[i].x` -1 until it is asked for; `elided` when the call wrote no variadic argument;
-//! `dirs[i]` the directive lines read when argument `i` began, a last entry when the call ended.
+//! `dirs[i]` the directive lines read when argument `i` began, a last entry when the call ended;
+//! `ends[i]` the `,` or `)` that ends argument `i`.
 struct PpInvocation {
     raw : array<PpOutToken>
     raw_at : array<int>
+    ends : array<PpOutToken>
     dirs : array<int>
     exp : array<PpOutToken>
     exp_at : array<int2>
@@ -76,6 +78,7 @@ class PpExpander : PpExpansion {
     disabled : array<int>               //!< per macro index: the contexts on the stack expanding it
     ahead : PpOutToken                  //!< a source token read past and given back
     has_ahead : bool
+    lparen : PpOutToken                 //!< the `(` of the call `next_is_lparen` found last
     carry_bol : bool                    //!< an empty expansion's place, given to the next token
     carry_space : bool
     condition : bool                    //!< expanding an `#if` line: `defined`'s operand stays
@@ -348,7 +351,10 @@ def private next_is_lparen(var ex : PpExpander; var pp : Preprocessor) : bool {
     let directives = pp.directives_read
     let from = read_raw(ex, pp, n)
     return false if (from == -2)
-    return true if (n.tok.kind == int(PpTok.LPAREN) && (from >= 0 || pp.directives_read == directives))
+    if (n.tok.kind == int(PpTok.LPAREN) && (from >= 0 || pp.directives_read == directives)) {
+        ex.lparen = n
+        return true
+    }
     if (from >= 0) {
         ex.ctx[from].pos--
     } else {
@@ -501,6 +507,7 @@ def private defined_operand(var ex : PpExpander; pp : Preprocessor; t : PpOutTok
 def private collect_args(var ex : PpExpander; var pp : Preprocessor; m, d : int; var rparen : PpOutToken) : bool {
     ex.inv[d].raw |> clear()
     ex.inv[d].raw_at |> clear()
+    ex.inv[d].ends |> clear()
     ex.inv[d].exp |> clear()
     ex.inv[d].exp_at |> clear()
     ex.inv[d].dirs |> clear()
@@ -526,12 +533,14 @@ def private collect_args(var ex : PpExpander; var pp : Preprocessor; m, d : int;
         } elif (kind == int(PpTok.RPAREN)) {
             if (nest == 0) {
                 rparen = t
+                ex.inv[d].ends |> push(t)
                 ex.inv[d].raw_at |> push(length(ex.inv[d].raw))
                 ex.inv[d].dirs |> push(pp.directives_read)
                 return true
             }
             nest--
         } elif (kind == int(PpTok.COMMA) && nest == 0 && !(variadic && length(ex.inv[d].raw_at) >= nparams)) {
+            ex.inv[d].ends |> push(t)
             ex.inv[d].raw_at |> push(length(ex.inv[d].raw))
             ex.inv[d].dirs |> push(pp.directives_read)
             continue
@@ -541,17 +550,26 @@ def private collect_args(var ex : PpExpander; var pp : Preprocessor; m, d : int;
     return false
 }
 
+// where clang places "too many arguments": the first token of argument `j` of slot `d`, the
+// first one past the parameters, or the `(` or `,` before it when it is empty
+def private first_extra_argument(ex : PpExpander; d, j : int; lparen : PpOutToken) : PpOutToken {
+    let at = ex.inv[d].raw_at[j]
+    return at < ex.inv[d].raw_at[j + 1] ? ex.inv[d].raw[at] : j == 0 ? lparen : ex.inv[d].ends[j - 1]
+}
+
 //! whether the arguments of slot `d` fit `m` (C11 6.10.3p4 and p12, clang's GNU reading): a
-//! missing variadic argument is an empty one, marked elided; false with clang's error
+//! missing variadic argument is an empty one, marked elided; false with clang's error, too many at
+//! the first argument past the parameters and too few at the `)`, as clang places them
 [arch(at="ARCHITECTURE_EXPAND.md#pp-calls")]
-def private arguments_fit(var ex : PpExpander; var pp : Preprocessor; m, d : int; name : PpOutToken) : bool {
+def private arguments_fit(var ex : PpExpander; var pp : Preprocessor; m, d : int; lparen : PpOutToken) : bool {
     let nparams = length(pp.macros[m].params)
     var k = length(ex.inv[d].raw_at) - 1
     let empty_call = k == 1 && ex.inv[d].raw_at[1] == 0
+    let too_few = "too few arguments provided to function-like macro invocation"
     ex.inv[d].elided = false
     if (nparams == 0) {
         if (!empty_call) {
-            diag(pp, PpSeverity.error, name, "too many arguments provided to function-like macro invocation")
+            diag(pp, PpSeverity.error, first_extra_argument(ex, d, 0, lparen), "too many arguments provided to function-like macro invocation")
             return false
         }
         ex.inv[d].raw_at |> resize(1)
@@ -559,7 +577,7 @@ def private arguments_fit(var ex : PpExpander; var pp : Preprocessor; m, d : int
     } elif (pp.macros[m].variadic) {
         let named = nparams - 1
         if (k < named) {
-            diag(pp, PpSeverity.error, name, "too few arguments provided to function-like macro invocation")
+            diag(pp, PpSeverity.error, ex.inv[d].ends[k - 1], too_few)
             return false
         }
         if (k == named) {
@@ -569,8 +587,11 @@ def private arguments_fit(var ex : PpExpander; var pp : Preprocessor; m, d : int
         } elif (named == 0 && empty_call) {
             ex.inv[d].elided = true
         }
-    } elif (k != nparams) {
-        diag(pp, PpSeverity.error, name, k > nparams ? "too many arguments provided to function-like macro invocation" : "too few arguments provided to function-like macro invocation")
+    } elif (k > nparams) {
+        diag(pp, PpSeverity.error, first_extra_argument(ex, d, nparams, lparen), "too many arguments provided to function-like macro invocation")
+        return false
+    } elif (k < nparams) {
+        diag(pp, PpSeverity.error, ex.inv[d].ends[k - 1], too_few)
         return false
     }
     ex.inv[d].exp_at |> resize(k)
@@ -585,6 +606,7 @@ def private arguments_fit(var ex : PpExpander; var pp : Preprocessor; m, d : int
 //! (`refused`), or with the call at the end of the input nothing is (`unterminated`)
 [arch(at="ARCHITECTURE_EXPAND.md#pp-calls")]
 def private call_function_like(var ex : PpExpander; var pp : Preprocessor; m : int; name : PpOutToken) : PpCallRead {
+    let lparen = ex.lparen
     let d = ex.depth
     if (d >= length(ex.inv)) {
         ex.inv |> resize(d + 1)
@@ -595,7 +617,7 @@ def private call_function_like(var ex : PpExpander; var pp : Preprocessor; m : i
     if (!collect_args(ex, pp, m, d, rparen)) {
         diag(pp, PpSeverity.error, name, "unterminated function-like macro invocation")
         read = PpCallRead.unterminated
-    } elif (!arguments_fit(ex, pp, m, d, name)) {
+    } elif (!arguments_fit(ex, pp, m, d, lparen)) {
         read = PpCallRead.refused
     } else {
         expand_macro(ex, pp, m, name, d, rparen)
@@ -1587,6 +1609,10 @@ def private expand_held_line(var ex : PpExpander; var pp : Preprocessor; conditi
     pp.line_text |> clear()
     pp.line |> reserve(length(out))
     for (o in out) {
+        if (condition && o.tok.sym == pp.sym_defined && o.call >= 0 && o.copy == 0
+                && !pp.macros[pp.expansion.calls[o.call].macro].function_like) {
+            diag(pp, PpSeverity.warning, o, "macro expansion producing 'defined' has undefined behavior")
+        }
         let at = length(pp.line_text)
         put_spelling(ex, pp, o, pp.line_text)
         let place = diag_place(pp, o)

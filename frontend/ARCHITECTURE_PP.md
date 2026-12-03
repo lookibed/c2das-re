@@ -191,7 +191,7 @@ a `#` in a function-like body before no parameter (`__VA_OPT__` counts as one, a
 no `)` closing it, a `__VA_OPT__` inside or `##` at an end of its contents (`va_opt_error`), and
 `##` at the start or the end of the body, in clang's order - the body read left to right, the two
 ends last (`body_error`) - with clang's message at clang's token: the offending one, the token after
-a `#` or a `__VA_OPT__`, or just past the body's last token for what the line's end cut off. The
+a `#` or a `__VA_OPT__`, or the line's end (`line_end_tok`) for what it cut off. The
 operand of "missing ')' after" is named as clang names it - `identifier`, a literal by its prefix
 (`<wide_string_literal>`), `<unknown>`, a punctuator's spelling - but for a keyword, which clang
 names by its spelling (`int`) and this names `identifier`. `__VA_OPT__` in a macro that is not variadic is clang's warning at its place,

@@ -907,7 +907,7 @@ def private scope_name(scope : string) : string => scope == "__gnu__" ? "gnu" : 
 // `__has_warning ( "-Wname" )`: the answer of the dialect's table. An error past the `(` gives
 // the answer of the name read, 0 for none, as clang does
 [arch(at="ARCHITECTURE_EVAL.md#pp-eval-queries")]
-def private feature_query(var ev : PpEval; q : string; name_at : int; var v : PpValue) : bool {
+def private feature_query(var ev : PpEval; q : string; var v : PpValue) : bool {
     if (peek_kind(ev) != int(PpTok.LPAREN)) {
         return at_end(ev) ? fail_at_end(ev, "missing '(' after '{q}'") : fail(ev, ev.pos, "missing '(' after '{q}'")
     }
@@ -945,7 +945,7 @@ def private feature_query(var ev : PpEval; q : string; name_at : int; var v : Pp
         }
     }
     if (q == "__has_warning" && !starts_with(name, "-W")) {
-        warn(ev, name_at, "__has_warning expected option name (e.g. \"-Wundef\")")
+        warn(ev, ev.pos - 1, "__has_warning expected option name (e.g. \"-Wundef\")")
     }
     let fallback = q == "__is_identifier" ? 1l : 0l
     v = signed_value(q == "__building_module" ? 0l : (ev.features.answers?["{q} {name}"] ?? fallback))
@@ -1043,7 +1043,7 @@ def private eval_value(var ev : PpEval; var v : PpValue; live : bool; ask : bloc
         if (q == "__has_include" || q == "__has_include_next" || q == "__has_embed") {
             return include_query(ev, q, i, v, live, ask)
         } elif (!empty(q)) {
-            return feature_query(ev, q, i, v)
+            return feature_query(ev, q, v)
         }
         v = signed_value(0l)
         if (peek_kind(ev) == int(PpTok.LPAREN)) {
@@ -1265,7 +1265,7 @@ def pp_eval_query(var ev : PpEval) : int64 {
     ev.pos = 1
     ev.in_text = true
     var v : PpValue
-    return feature_query(ev, query_of(ev, 0), 0, v) ? int64(v.bits) : 0l
+    return feature_query(ev, query_of(ev, 0), v) ? int64(v.bits) : 0l
 }
 
 //! The `#if` or `#elif` expression in `ev.toks` evaluated (C11 6.10.1), every constant an intmax_t

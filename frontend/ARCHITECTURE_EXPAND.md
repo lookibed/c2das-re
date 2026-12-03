@@ -63,9 +63,9 @@ error "unterminated function-like macro invocation", and the name and the call's
 dropped, as clang's `-E` prints it. The count follows clang under gnu17: `f()` of a macro with no
 parameter is a call with none, of a macro with one an empty argument; a missing variadic argument
 is an empty one, marked elided; fewer arguments than named parameters, or more than the
-parameters, is clang's error, and the name is handed out as itself and the call's tokens are
-dropped. A call's arguments live in an invocation slot (`PpInvocation`), one per
-nesting depth, reused.
+parameters, is clang's error - too many at the first argument past them (or the `(` or `,` before
+an empty one), too few at the `)` - and the name is handed out as itself and the call's tokens are
+dropped. A call's arguments live in an invocation slot (`PpInvocation`), one per nesting depth.
 
 ## 32. Substitution {#pp-substitute}
 
@@ -199,9 +199,9 @@ by its answer (`text_query`, `pp_eval_query`), as clang does - its `(` read unex
 with expansion but for the queries clang reads unexpanded, `__has_c_attribute`'s answer with clang's
 `L`, one the input ends in clang's error where the reader stands, with no answer - and an include
 query is clang's error "must be used within a preprocessing directive", handed out as it is. A
-`#define` of a builtin name no macro defines is clang's warning "redefining builtin macro" and the
-definition takes over; an `#undef` of one is "undefining builtin macro" and removes the builtin for
-the rest of the unit, so `__LINE__` after `#undef __LINE__` is a name, as it is after a `#define`
+`#define` of a builtin name no macro defines, or of a predefined `__STDC...` one (`language_builtin`), is clang's
+warning "redefining builtin macro" (not "macro redefined") and the definition takes over; an `#undef` of one is
+"undefining builtin macro" and removes the builtin for the rest of the unit, so `__LINE__` after `#undef __LINE__` is a name, as it is after a `#define`
 and `#undef` of it (the directive layer calls `PpExpansion.macro_changed`).
 
 `_Pragma ( string-literal )` reads its `(`, its operand and its `)` with expansion, as clang's

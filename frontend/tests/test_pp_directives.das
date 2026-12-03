@@ -232,7 +232,7 @@ def test_depth_limit(t : T?) {
     t |> equal(x, PP_MAX_INCLUDE_DEPTH - 1)
     t |> equal(last, "end")
     t |> equal(length(pp.diags), 1)
-    t |> equal(pp.diags[0].what, "#include nested depth 200 exceeds maximum of 200")
+    t |> equal(pp.diags[0].what, "#include nested too deeply")
     t |> equal(pp.inclusions[length(pp.inclusions) - 1].skip, PpIncludeSkip.too_deep)
 }
 
@@ -477,7 +477,7 @@ def test_define(t : T?) {
 def test_define_errors(t : T?) {
     var pp <- started([("main.c", "#define\n#define 1\n#define defined\n#define A(x, x)\n#define B(x\n#define C(x y)\n#define D(1)\n#define E(...) # __VA_ARGS__\n#define F(x) # y\n#define G ## x\n#define H x ##\n#define I(__VA_ARGS__)\n#define R 1\n#define R  1\n#define R 2\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "E 1:8 macro name missing | E 2:9 macro name must be an identifier | E 3:9 'defined' cannot be used as a macro name | E 4:14 duplicate macro parameter name | E 5:12 expected comma in macro parameter list | E 6:13 expected comma in macro parameter list | E 7:11 invalid token in macro parameter list | E 9:16 '#' is not followed by a macro parameter | E 10:11 '##' cannot appear at start of macro expansion | E 11:13 '##' cannot appear at end of macro expansion | W 12:11 __VA_ARGS__ can only appear in the expansion of a C99 variadic macro | W 15:9 'R' macro redefined")
+    t |> equal(diagnostics(pp), "E 1:8 macro name missing | E 2:9 macro name must be an identifier | E 3:9 'defined' cannot be used as a macro name | E 4:14 duplicate macro parameter name 'x' | E 5:12 expected comma in macro parameter list | E 6:13 expected comma in macro parameter list | E 7:11 invalid token in macro parameter list | E 9:16 '#' is not followed by a macro parameter | E 10:11 '##' cannot appear at start of macro expansion | E 11:13 '##' cannot appear at end of macro expansion | W 12:11 __VA_ARGS__ can only appear in the expansion of a C99 variadic macro | W 15:9 'R' macro redefined")
     t |> equal(join([for (m in pp.macros); pp_name(pp, m.name)], ","), "E,I,R,R,R")
 }
 
@@ -1182,6 +1182,14 @@ def test_quoted_source_printed_as_clang(t : T?) {
     var missing <- started([("main.c", "#include \"a\x80\xcd\xb8\xe2\x80\x8b\x01.h\"\n")])
     t |> equal(stream(missing), "")
     t |> equal(diagnostics(missing), "F 1:10 'a<80><U+0378>\xe2\x80\x8b<U+0001>.h' file not found")
+}
+
+[test(description = "a UTF-8 character of clang's homoglyph table past a name's first character, or in a pp-number, is clang's warning at its byte: invisible, or looking like an ASCII symbol; none at a name's start, for a UCN, in a literal or an #error line, and one in a skipped group is marked skipped (clang 22 -E)")]
+def test_identifier_lookalike_warnings(t : T?) {
+    var pp <- started([("main.c", "a\xe2\x80\x8bb\n\xe2\x80\x8bx\na\xc2\xadb\xef\xbc\x81c\na\\u200Bb\n1\xe2\x80\x8b2\n#define M m\xef\xbd\x9e\n#if 0\nx\xe2\x80\x8by\n#endif\n#error q\xe2\x80\x8bw\n\"s\xe2\x80\x8b\"\nn\xcd\xbe\n")])
+    stream(pp)
+    t |> equal(lexer_diagnostics(pp), "0:1:2 identifier contains Unicode character <U+200B> that is invisible in some environments | 0:3:2 identifier contains Unicode character <U+00AD> that is invisible in some environments | 0:3:5 treating Unicode character <U+FF01> as an identifier character rather than as '!' symbol | 0:5:2 identifier contains Unicode character <U+200B> that is invisible in some environments | 0:6:12 treating Unicode character <U+FF5E> as an identifier character rather than as '~' symbol | 0:8:2 identifier contains Unicode character <U+200B> that is invisible in some environments skipped | 0:12:2 treating Unicode character <U+037E> as an identifier character rather than as ';' symbol")
+    t |> equal([for (d in pp.lx.diags); d.warning ? "W" : "E"], ["W", "W", "W", "W", "W", "W", "W"])
 }
 
 [test(description = "an unterminated literal, an empty character constant and a backslash before a u, U or N that spells no UCN are clang's lexer warnings - \\U\{ its error - on a directive's line too and none in a skipped group, an #error line read raw (clang 22 -E)")]

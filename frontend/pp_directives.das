@@ -1303,10 +1303,12 @@ def private read_params(var pp : Preprocessor; var m : PpMacro) : bool {
             m.params |> push(pp.sym_va_args)
             pp.va_args_param = true
         } elif (pp.lx.tok.kind != int(PpTok.IDENTIFIER)) {
-            diagnose(pp, PpSeverity.error, "invalid token in macro parameter list")
+            let rparen = pp.lx.tok.kind == int(PpTok.RPAREN)
+            diagnose(pp, PpSeverity.error, rparen ? "expected identifier in macro parameter list" : "invalid token in macro parameter list")
             return false
         } elif (find_index(m.params, pp.lx.tok.sym) >= 0) {
-            diagnose(pp, PpSeverity.error, "duplicate macro parameter name")
+            let name = pp_name(pp, pp.lx.tok.sym)
+            diagnose(pp, PpSeverity.error, "duplicate macro parameter name '{name}'")
             return false
         } else {
             m.params |> push(pp.lx.tok.sym)
@@ -1456,17 +1458,17 @@ def private do_define(var pp : Preprocessor) {
     m.count = length(pp.macro_body) - m.first
     let error = body_error(pp, m)
     if (!empty(error.what)) {
-        let past = error.at > m.first + m.count - 1
-        var place = pp.macro_body[past ? error.at - 1 : error.at]
-        if (past) {
-            place.offset += place.len
-            place.col += place.len
+        if (error.at > m.first + m.count - 1) {
+            diagnose_at(pp, PpSeverity.error, line_end_tok(pp), error.what)
+        } else {
+            diagnose_held(pp, PpSeverity.error, pp.macro_body[error.at], error.what)
         }
-        diagnose_held(pp, PpSeverity.error, place, error.what)
         return
     }
     let old = pp.macro_of?[m.name] ?? -1
-    if (old >= 0 && !pp_same_definition(pp, pp.macros[old], m)) {
+    if (old >= 0 && language_builtin(pp, old)) {
+        diagnose_at(pp, PpSeverity.warning, name_at, "redefining builtin macro")
+    } elif (old >= 0 && !pp_same_definition(pp, pp.macros[old], m)) {
         diagnose_at(pp, PpSeverity.warning, name_at, "'{pp_name(pp, m.name)}' macro redefined")
     } elif (old < 0 && pp.expansion != null) {
         pp.expansion->macro_changed(pp, name_at, false)
@@ -1474,6 +1476,10 @@ def private do_define(var pp : Preprocessor) {
     pp.macro_of |> insert(m.name, length(pp.macros))
     pp.macros |> emplace(m)
 }
+
+//! whether macro `m` is one the language defines, as clang's `isLanguageDefinedBuiltin` reads it: a
+//! predefined `__STDC...` macro, which a `#define` or `#undef` warns of
+def private language_builtin(var pp : Preprocessor; m : int) : bool => pp.files[pp.macros[m].file].path == PP_BUILTIN_NAME && starts_with(pp_name(pp, pp.macros[m].name), "__STDC")
 
 def private do_undef(var pp : Preprocessor) {
     if (!next_on_line(pp)) {
@@ -1484,6 +1490,10 @@ def private do_undef(var pp : Preprocessor) {
         diagnose(pp, PpSeverity.error, pp.lx.tok.kind != int(PpTok.IDENTIFIER) ? "macro name must be an identifier" : "'defined' cannot be used as a macro name")
         skip_rest(pp)
         return
+    }
+    let old = pp.macro_of?[pp.lx.tok.sym] ?? -1
+    if (old >= 0 && language_builtin(pp, old)) {
+        diagnose(pp, PpSeverity.warning, "undefining builtin macro")
     }
     if (pp.expansion != null) {
         pp.expansion->macro_changed(pp, pp.lx.tok, true)
@@ -1543,7 +1553,7 @@ def private enter_file(var pp : Preprocessor; at : PpToken; spelled : string; fr
         return
     }
     if (length(pp.frames) >= PP_MAX_INCLUDE_DEPTH - 1) {
-        diagnose_at(pp, PpSeverity.error, at, "#include nested depth {PP_MAX_INCLUDE_DEPTH} exceeds maximum of {PP_MAX_INCLUDE_DEPTH}")
+        diagnose_at(pp, PpSeverity.error, at, "#include nested too deeply")
         record_inclusion(pp, at, spelled, -1, PpIncludeSkip.too_deep)
         return
     }
