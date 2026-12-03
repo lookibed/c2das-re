@@ -82,9 +82,10 @@ start from the dialect's predefined-macro table in place of clang's own macros
 (`ARCHITECTURE_DUMPER_MACROS.md`, the frontend flags a unit is read under). The dump
 desugars only the top level of a spelling, so a typedef name inside `P_t *` or `P_t (P_t, int)`
 resolves through the canonical spelling libclang gives the typedef; a name two declarations give
-two types (`typedef T *T` in a block) is the declaration in scope where the walk stands, and a
-node type naming a declaration whose resolved spelling holds such a name (the block's `T`,
-resolved `T *` of the outer `T`) is that declaration's canonical spelling. Records come from a
+two types (`typedef T *T` in a block) is, in a declaration, the one in scope where the walk stands;
+a node type naming a declaration whose resolved spelling holds such a name is that declaration's
+canonical spelling, and an expression's type holding it (`T [2]` of an outer object) is libclang's
+canonical type at its first token, refused where two there disagree. Records come from a
 libclang pass over the same file under the same flags (an error the pass reports fails the dump
 with its text, since a missing header leaves records and typedefs out), run before the JSON walk: every `struct`
 and `union` definition of the program, nested ones included, with clang's size, alignment and

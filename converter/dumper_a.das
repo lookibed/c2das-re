@@ -157,6 +157,10 @@ struct Dumper {
     typedef_by_loc : table<string; string>
     typedef_by_id : table<string; string>
     block_typedefs : array<string>
+    // libclang's canonical spelling of each program expression whose type names a shared
+    // typedef, by the key of its first token and its spelling without spaces; "" where two
+    // expressions there disagree (`node_type`)
+    expr_typedefs : table<string; string>
     anon_spellings : table<string; string>
     enums : array<ClangEnum>
     enum_by_spelling : table<string; int>
@@ -604,6 +608,30 @@ def private note_shared_exprs(var d : Dumper; var c : CXCursor) {
         return CXChildVisitResult.Recurse
     }
 }
+
+// every program expression whose type spells a typedef name two declarations give two types,
+// noted with libclang's canonical spelling for `node_type`, once every typedef is registered
+def private note_typedef_exprs(var d : Dumper; var c : CXCursor) {
+    clang_visitChildren(c) $(var kid, _parent) {
+        if (!in_program(d, cursor_loc(kid).file)) {
+            return CXChildVisitResult.Continue
+        }
+        if (clang_isExpression(clang_getCursorKind(kid)) != 0u) {
+            var t = clang_getCursorType(kid)
+            let spelled = string(clang_getTypeSpelling(t))
+            if (names_shared_typedef(d, spelled)) {
+                let key = "{extent_key(d, kid)}|{spaceless(spelled)}"
+                let canonical = string(clang_getTypeSpelling(clang_getCanonicalType(t)))
+                let known = d.expr_typedefs?[key] ?? canonical
+                d.expr_typedefs[key] = known == canonical ? canonical : ""
+            }
+        }
+        return CXChildVisitResult.Recurse
+    }
+}
+
+// a type spelling with its spaces dropped, which the dump and libclang place apart (`T[2]`, `T [2]`)
+def private spaceless(spelled : string) : string => replace(spelled, " ", "")
 
 // the record of a tag defined more than once that expression `c`'s type names, through pointers
 // and arrays, noted at the expression's first token for `scoped_record`
@@ -1184,6 +1212,9 @@ def private collect_records(var d : Dumper; frontend : array<string>; inputs : a
         name_unnamed_types(d.layouts)
         if (!empty(d.shared_tags)) {
             note_shared_exprs(d, root)
+        }
+        if (!empty(d.shared_typedefs)) {
+            note_typedef_exprs(d, root)
         }
         if (!empty(d.typeof_spellings)) {
             note_typeofs(d, root)
@@ -2246,7 +2277,22 @@ def private type_spelling(d : Dumper; type_js : JsonValue?) : string {
     return desugared ?? named
 }
 
-def private node_type(var d : Dumper; js : JsonValue?; at : CirLoc) : int => type_from_qual(d, type_spelling(d, js?["type"]), at)
+// an expression's type spelling naming a shared typedef anywhere (`T [2]` of the outer `T` in a
+// block whose own `T` hides it) is libclang's canonical type of the expression at its first
+// token, never the scope's reading of the name; a declaration's is the scope's
+def private node_type(var d : Dumper; js : JsonValue?; at : CirLoc) : int {
+    let spelling = type_spelling(d, js?["type"])
+    if (empty(d.expr_key) || !names_shared_typedef(d, spelling)) {
+        return type_from_qual(d, spelling, at)
+    }
+    let named = js?["type"]?["qualType"] ?? ""
+    let canonical = d.expr_typedefs?["{d.expr_key}|{spaceless(named)}"] ?? ""
+    if (empty(canonical)) {
+        fail(d, "`{named}`: libclang gives no single type of this expression at its first token, while a typedef name in it is declared twice; not lowered yet", at)
+        return -1
+    }
+    return type_from_qual(d, canonical, at)
+}
 
 // C qualifiers carry no meaning for the das type (docs/c-feature-matrix.md section 1)
 def private unqualified(qual : string) : string {
@@ -3304,7 +3350,7 @@ def private dump_expr_node(var d : Dumper; js : JsonValue?) : CirExpr? {
         }
         return inner
     }
-    d.expr_key = empty(d.shared_tags) ? "" : begin_key(d, js)
+    d.expr_key = empty(d.shared_tags) && empty(d.shared_typedefs) ? "" : begin_key(d, js)
     d.type_operand = kind == "VAArgExpr"
     let t = node_type(d, js, at)
     d.type_operand = false
