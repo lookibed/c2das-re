@@ -9,10 +9,10 @@ when they stand anywhere else.
 
 C99 6.10.3p5 lets `__VA_ARGS__` occur only in the replacement list of a macro whose parameter list
 ends in `...`. Clang accepts it anywhere else as an ordinary name - a macro's name, a parameter's,
-text, an operand - with a warning only under `-pedantic`, which the preprocessor, giving clang's
-default diagnostics, does not give; `__VA_OPT__` is accepted alike with a default warning,
-"__VA_OPT__ can only appear in the expansion of a variadic macro". The names stay names, the stream
-is clang's `-E` stream, and each `__VA_OPT__` occurrence below is a `PpSeverity.warning`
+text, an operand - and gives the `-pedantic` warning "__VA_ARGS__ can only appear in the expansion
+of a C99 variadic macro"; `__VA_OPT__` is handled alike with a default warning, "__VA_OPT__ can only
+appear in the expansion of a variadic macro". The preprocessor gives both as clang does: the names
+stay names, its stream is clang's `-E` stream, and each occurrence is a `PpSeverity.warning`
 (`pp_va_name_warning`) at clang's place.
 
 - A name read from the source is warned at as it is consumed (`consumed`), the moment section 53
