@@ -409,6 +409,8 @@ def test_case_value_arms(t : T?) {
     t |> equal(consts_of("void f(long c) \{ switch (c) \{ case (-9223372036854775807L - 1) / -1: ; \} \}"), "case -9223372036854775808")
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 << (char)256: ; \} \}"), "case 1")
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 ... 3: ; \} \}"), "error: t.c:1:30: this case label is not typed yet")
+    // a label the builder cannot type is refused at its expression, its type never read
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 'ab': ; \} \}"), "error: t.c:1:35: the character constant 'ab' is not typed yet")
     t |> equal(consts_of("void f(char c) \{ switch (c) \{ case 0: case 256: ; \} \}"), "case 0 ; case 256")
     t |> equal(consts_of("void f(unsigned char c) \{ switch (c) \{ case -1: case 255: ; \} \}"), "case -1 ; case 255")
 }

@@ -570,7 +570,7 @@ def c_case_value(var r : CIr; var p : CParser; n : int; tok : int; var v : int64
     var x = c_expr(r, p, n)
     var own = 0l
     let folded = c_fold(r, x, own)
-    let signed_label = is_int(r, x.t) && r.pool[x.t].is_signed
+    let signed_label = folded && is_int(r, x.t) && r.pool[x.t].is_signed
     delete_expr(x)
     if (!folded) {
         c_refuse(r, p, tok, "this case label")
