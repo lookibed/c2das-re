@@ -188,6 +188,7 @@ enum CAnnot {
     pack    //!< a `pack` that acts (not `ignored`)
     stdc    //!< a well-formed `STDC` switch or `FENV_ROUND` (`PpPragma.scoped_col`)
     align   //!< an `align=` that acts (`PpPack.align`)
+    ms_struct   //!< a `ms_struct` that acts (`PpPackAction.ms_struct`)
 }
 
 //! A unit's C tokens, an EOF token last, and what reading them needs: the preprocessor that hands
@@ -416,12 +417,12 @@ def private kept(var unit : CUnit; kind : int) : CToken {
 }
 
 //! The pragmas the C-IR refuses, by the pragma's first one or two tokens: `comment`, which Dumper A
-//! refuses, and those clang applies to a record's layout, a statement or a declaration's attributes
-//! that Dumper C does not apply. Every other pragma is passed by: one clang does not know it ignores,
-//! and the rest it knows change no Dumper A output (`ARCHITECTURE_PARSER.md#c-tokens`); `pack` is no
-//! record (the record layout reads `pp.packs`), and `GCC error`, `GCC warning` and `GCC poison` the
-//! preprocessor does itself.
-let REFUSED_PRAGMAS <- fixed_array("comment", "ms_struct", "options", "clang attribute", "clang section", "clang fp",
+//! refuses, and those clang applies to a statement, a floating expression or a declaration's
+//! attributes that Dumper C does not apply. Every other pragma is passed by: one clang does not know
+//! it ignores, and the rest it knows change no Dumper A output (`ARCHITECTURE_PARSER.md#c-tokens`);
+//! `pack`, `align=`, `options` and `ms_struct` are no record (the record layout reads `pp.packs`), and
+//! `GCC error`, `GCC warning` and `GCC poison` the preprocessor does itself.
+let REFUSED_PRAGMAS <- fixed_array("comment", "clang attribute", "clang section", "clang fp",
                                    "float_control", "clang loop", "unroll", "nounroll", "unroll_and_jam", "nounroll_and_jam",
                                    "GCC unroll", "clang __debug", "clang module", "clang assume_nonnull")
 
@@ -669,7 +670,7 @@ def private annotations(var unit : CUnit; var packs, pragmas : int&; upto : int;
             tok.col = e.annot_col
             tok.read_file = unit.pp.files[e.file].name
             tok.read_line = e.line
-            tok.annot = e.align ? CAnnot.align : CAnnot.pack
+            tok.annot = e.align ? CAnnot.align : e.action == PpPackAction.ms_struct ? CAnnot.ms_struct : CAnnot.pack
             unit.annots |> push(e.emitted)
             packs++
         } else {

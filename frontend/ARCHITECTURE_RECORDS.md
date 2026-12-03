@@ -83,11 +83,14 @@ type.
 `packed` and `aligned(N)` (`__packed__`, `__aligned__`) on a record (after its keyword or its body)
 and on a member (in its specifiers or after its declarator) reach the layout; `aligned` alone is
 16, x86-64's largest alignment, and an `aligned` of other than an integer literal is refused, as is
-an attribute that changes a type. `ms_struct` on a record is the layout's refusal. The `#pragma
+an attribute that changes a type. `ms_struct` on a record, or `#pragma ms_struct on` in force where
+its definition starts, lays it out by `ARCHITECTURE_LAYOUT.md#c-layout-ms-struct`. The `#pragma
 pack` value in force where a record's definition starts, at its keyword, reaches the layout as
 clang applies it: the `current` of the last entry of the preprocessor's pack ledger placed before
 that token (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas`), 0 before the first; a pack a body sets reaches the
-records defined after it, never the record it stands in.
+records defined after it, never the record it stands in. The `ms_struct` switch is read from the
+same entry's `ms_on`, so a forward declaration under `on` and a definition under `off` is not
+`ms_struct`, as clang has it.
 
 ## 65. Enums {#c-records-enums}
 

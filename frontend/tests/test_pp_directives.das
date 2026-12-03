@@ -781,6 +781,20 @@ def test_pack_malformed(t : T?) {
     t |> equal(diagnostics(pp), "W 1:18 missing ')' after '#pragma pack' - ignoring | W 2:14 missing '(' after '#pragma pack' - ignoring | W 3:14 unknown action for '#pragma pack' - ignored | W 4:19 missing ')' after '#pragma pack' - ignoring | W 5:20 expected integer or identifier in '#pragma pack' - ignored | W 6:16 missing ')' after '#pragma pack' - ignoring | W 7:14 missing ')' after '#pragma pack' - ignoring | W 8:21 missing ')' after '#pragma pack' - ignoring | W 9:23 expected integer or identifier in '#pragma pack' - ignored | W 10:17 extra tokens at end of '#pragma pack' - ignored | W 11:18 missing ')' after '#pragma pack' - ignoring | W 12:13 missing '(' after '#pragma pack' - ignoring")
 }
 
+[test(description = "#pragma ms_struct and #pragma options align= read by clang's handlers: on, off and reset are entries that set or clear ms_struct and keep the alignment, `options align=` shares the pack stack as `align=` does, and each malformed form is clang's compile warning at clang's column and no entry (clang 22.1.8 -fsyntax-only, probe d1/malformed.c; -E raises none)")]
+def test_ms_struct_and_options(t : T?) {
+    var pp <- started([("main.c", "#pragma ms_struct=on\n#pragma ms_struct on x\n#pragma ms_struct\n#pragma ms_struct bogus\n#pragma ms_struct on\n#pragma ms_struct reset\n#pragma options align=bogus\n#pragma options\n#pragma options x\n#pragma options align\n#pragma options align=\n#pragma options align=packed x\n#pragma options=x\n#pragma options align=reset\n#pragma options align=packed\n#pragma options align=reset\n")])
+    t |> equal(stream(pp), "")
+    t |> equal(pack_rows(pp), "ms_struct 0  -> 0 | ms_struct 0  -> 0 | push 1  -> 1 | pop 0  -> 0")
+    t |> equal([for (e in pp.packs); e.ms_on], [true, false, false, false])
+    t |> equal(diagnostics(pp), ("W 1:18 incorrect use of '#pragma ms_struct on|off' - ignored | W 2:22 extra tokens at end of '#pragma ms_struct' - ignored | " +
+                                 "W 3:18 incorrect use of '#pragma ms_struct on|off' - ignored | W 4:19 incorrect use of '#pragma ms_struct on|off' - ignored | " +
+                                 "W 7:23 invalid alignment option in '#pragma options align' - ignored | W 8:16 expected 'align' following '#pragma options' - ignored | " +
+                                 "W 9:17 expected 'align' following '#pragma options' - ignored | W 10:22 expected '=' following '#pragma options align' - ignored | " +
+                                 "W 11:23 expected identifier in '#pragma options' - ignored | W 12:30 extra tokens at end of '#pragma options' - ignored | " +
+                                 "W 13:16 expected 'align' following '#pragma options' - ignored | W 14:9 #pragma options align=reset failed: stack empty"))
+}
+
 [test(description = "pack(show) keeps the alignment in force and shows it, 8 for none, pop with a value sets it, a pop on an empty stack warns as clang does and keeps it, a pop of an unknown tag keeps it, a pop with both a tag and a value warns before the empty stack's; each a warning of clang's compile, which its -E does not raise (clang 22 -fsyntax-only)")]
 def test_pack_stack_edges(t : T?) {
     var pp <- started([("main.c", "#pragma pack(pop)\n#pragma pack(8)\n#pragma pack(show)\n#pragma pack(push, 1)\n#pragma pack(pop, 2)\n#pragma pack(push, t, 4)\n#pragma pack(pop, nosuch)\n#pragma pack(pop, t, 1)\n")])

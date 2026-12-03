@@ -320,10 +320,8 @@ def private member_declaration(var b : CTypes; var p : CParser; m : int; var fie
     return true
 }
 
-// the `#pragma pack` value in force at token `tok`: the alignment the last pack entry before it
-// leaves (the entries lie in token order), 0 - the target's default - before the first
-[arch(at="ARCHITECTURE_RECORDS.md#c-records-attributes")]
-def private pack_at(p : CParser; tok : int) : int {
+// the last pack ledger entry before token `tok` (the entries lie in token order), -1 before the first
+def private pack_entry_at(p : CParser; tok : int) : int {
     var lo = 0
     var hi = length(p.unit.pp.packs)
     while (lo < hi) {
@@ -334,7 +332,22 @@ def private pack_at(p : CParser; tok : int) : int {
             hi = mid
         }
     }
-    return lo == 0 ? 0 : p.unit.pp.packs[lo - 1].current
+    return lo - 1
+}
+
+// the `#pragma pack` value in force at token `tok`: the alignment the last pack entry before it
+// leaves, 0 - the target's default - before the first
+[arch(at="ARCHITECTURE_RECORDS.md#c-records-attributes")]
+def private pack_at(p : CParser; tok : int) : int {
+    let k = pack_entry_at(p, tok)
+    return k < 0 ? 0 : p.unit.pp.packs[k].current
+}
+
+// whether `#pragma ms_struct on` is in force at token `tok`
+[arch(at="ARCHITECTURE_RECORDS.md#c-records-attributes")]
+def private ms_struct_at(p : CParser; tok : int) : bool {
+    let k = pack_entry_at(p, tok)
+    return k >= 0 && p.unit.pp.packs[k].ms_on
 }
 
 // record specifier `n`'s body built into pool record `pt`: its fields in order, then its layout
@@ -353,7 +366,7 @@ def private build_record(var b : CTypes; var p : CParser; n, pt : int) : bool {
     }
     var rec = CLayoutRecord(dialect = is_msvc(b.tu.target) ? "msvc" : "linux", is_union = node.op == int(CTok.UNION), pack = pack_at(p, node.tok), at = c_where(p.unit, node.tok))
     return false if (!c_layout_attributes(b, p, node.d, rec.packed, rec.aligned))
-    rec.ms_struct = has_word(p, node.d, "ms_struct") || has_word(p, node.d, "__ms_struct__")
+    rec.ms_struct = has_word(p, node.d, "ms_struct") || has_word(p, node.d, "__ms_struct__") || ms_struct_at(p, node.tok)
     var fields : array<CirField>
     // every caller has raised `defining`: a member's own definition is built where it stands
     var m = node.c

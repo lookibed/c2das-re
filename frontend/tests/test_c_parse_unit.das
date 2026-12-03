@@ -476,6 +476,15 @@ def test_pragma_annotation_positions(t : T?) {
     t |> equal(source_error("static\n#pragma align=natural\nint x;\n"), "main.c:2:9: expected identifier or '('") // clang refuses
     t |> equal(source_error("int g(int a,\n#pragma align=natural\n int b);\n"), "main.c:2:9: expected parameter declarator") // clang refuses
     t |> equal(source_error("int h(void) \{ return 1 +\n#pragma align=natural\n 2; \}\n"), "main.c:2:9: expected expression") // clang refuses
+    // a `ms_struct` annotation is taken at file scope, a compound statement's start and a statement's place, never among a
+    // record's members (clang 22.1.8 -fsyntax-only: probes d1/ms_pos.c, ms2, ms9, ms13, ms14, ms_label_rbrace, op_pos)
+    t |> equal(source_error("#pragma ms_struct on\nvoid f(int y) \{\n#pragma ms_struct off\nint z = 1;\n#pragma ms_struct on\n z++;\n if (y)\n#pragma ms_struct off\n ;\nl:\n#pragma ms_struct on\n z++;\n\}\n"), "")
+    t |> equal(source_error("struct S \{ char a : 4;\n#pragma ms_struct on\n int b : 4; \};\n"), "main.c:2:9: this pragma cannot appear in struct declaration") // clang refuses
+    t |> equal(source_error("int f(int a) \{ return a +\n#pragma ms_struct on\n 1; \}\n"), "main.c:2:9: expected expression") // clang refuses
+    t |> equal(source_error("int f(\n#pragma ms_struct on\n int a);\n"), "main.c:2:9: expected parameter declarator") // clang refuses
+    t |> equal(source_error("static\n#pragma ms_struct on\n int x;\n"), "main.c:2:9: expected identifier or '('") // clang refuses
+    t |> equal(source_error("void f(void) \{\nl:\n#pragma ms_struct on\n\}\n"), "main.c:4:1: expected statement") // clang refuses
+    t |> equal(source_error("struct S \{ int a;\n#pragma options align=natural\n int b; \};\nvoid g(void) \{\n#pragma options align=reset\n\}\n"), "")
 }
 
 [test(description = "a bad byte - `@`, a backquote, a stray backslash -, written or from a macro's body or argument, is no reader error: the parser refuses it by context with clang's text, at clang's place (clang 22 -fsyntax-only)")]

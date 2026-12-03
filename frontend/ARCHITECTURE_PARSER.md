@@ -61,9 +61,9 @@ pp-token of kind OTHER are `CTok.UNKNOWN` tokens (`ARCHITECTURE_COMPILE_DIAGS.md
 
 Directives are the preprocessor's, and a `#` or `##` it hands out is a `CTok.UNKNOWN` token. A
 pragma in `pp.pragmas` is passed by unless refused at its place, `the pragma '#pragma <text>' is not
-parsed` (`REFUSED_PRAGMAS`: `comment`, refused by Dumper A, and those clang applies to a layout, a
-statement or attributes, matched by its first tokens, `PpPragma.head`/`head2`); others change none. `pp.packs` holds the packs the layout
-reads, `align=` among them; `GCC error`, `warning`, `poison` are the preprocessor's. An annotation is a
+parsed` (`REFUSED_PRAGMAS`: `comment`, refused by Dumper A, and those clang applies to a statement,
+a floating expression or attributes, matched by its first tokens, `PpPragma.head`/`head2`); others change none. `pp.packs` holds the packs the layout
+reads, `align=`, `options align=` and `ms_struct` among them; `GCC error`, `warning`, `poison` are the preprocessor's. An annotation is a
 token the parser passes or refuses (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-annotations`).
 
 The first error ends the read, `file:line:col: what` in `unit.err`: a token's, a pragma's, the

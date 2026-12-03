@@ -487,10 +487,10 @@ def private enumerators(var p : CParser) : int {
 def private member_declarations(var p : CParser) : int {
     var list = CList()
     while (!p.failed && kind(p) != int(CTok.RBRACE)) {
-        if (pass_pragmas(p, false, true)) {
+        if (pass_pragmas(p, false, true, false)) {
             continue
-        } elif (annot(p) == CAnnot.stdc) {
-            misplaced_pragma(p, true)
+        } elif (annot(p) == CAnnot.stdc || annot(p) == CAnnot.ms_struct) {
+            stop(p, "this pragma cannot appear in struct declaration")
             break
         } elif (accept(p, CTok.SEMI)) {
             continue
@@ -679,7 +679,7 @@ def private specifiers(var p : CParser; place : CSpecifiers; var typed : bool&) 
     var set = 0
     var storage = 0
     while (!p.failed) {
-        continue if (pass_pragmas(p, false, false))
+        continue if (pass_pragmas(p, false, false, false))
         let k = kind(p)
         let is_storage = k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)
         if (is_storage && place == CSpecifiers.PARAMETER && k != int(CTok.REGISTER)) {
@@ -1834,33 +1834,34 @@ def private annot(p : CParser) : CAnnot => kind(p) == int(CTok.UNKNOWN) ? p.unit
 
 //! the pragma annotations at the cursor clang's parser takes here passed by: a pack's, a STDC one's
 //! when `stdc` (file scope and a compound statement's start), an `align=` one's when `align` (any
-//! place but declaration specifiers); true when one was
+//! place but declaration specifiers), a `ms_struct` one's when `ms` (file scope, a compound
+//! statement's start, a statement's place); true when one was
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-annotations")]
-def private pass_pragmas(var p : CParser; stdc, align : bool) : bool {
+def private pass_pragmas(var p : CParser; stdc, align, ms : bool) : bool {
     let at = p.pos
-    while (annot(p) == CAnnot.pack || (stdc && annot(p) == CAnnot.stdc) || (align && annot(p) == CAnnot.align)) {
+    while (annot(p) == CAnnot.pack || (stdc && annot(p) == CAnnot.stdc) || (align && annot(p) == CAnnot.align) || (ms && annot(p) == CAnnot.ms_struct)) {
         p.pos++
     }
     return p.pos != at
 }
 
 //! a STDC pragma's annotation at the cursor, which clang's parser takes only at file scope or a
-//! compound statement's start, refused with clang's text: `in_record` between a record's members
+//! compound statement's start, refused with clang's text
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-annotations")]
-def private misplaced_pragma(var p : CParser; in_record : bool) {
+def private misplaced_pragma(var p : CParser) {
     let text = p.unit.pp.pragmas[p.unit.toks[p.pos].annot_pragma].text
     let rest = slice(text, find(text, " ") + 1)
     let word = find(rest, " ") < 0 ? rest : slice(rest, 0, find(rest, " "))
     let name = word == "FP_CONTRACT" ? "fp_contract" : "STDC {word}"
-    stop(p, in_record ? "this pragma cannot appear in struct declaration" : "'#pragma {name}' can only appear at file scope or at the start of a compound statement")
+    stop(p, "'#pragma {name}' can only appear at file scope or at the start of a compound statement")
 }
 
 //! the pragma annotations at a statement's place passed by as clang's parser takes them there: a
 //! pack's, a STDC one's refused (`misplaced_pragma`); true when one was passed
 def private statement_pragmas(var p : CParser) : bool {
-    let passed = pass_pragmas(p, false, true)
+    let passed = pass_pragmas(p, false, true, true)
     if (annot(p) == CAnnot.stdc) {
-        misplaced_pragma(p, false)
+        misplaced_pragma(p)
     }
     return passed
 }
@@ -1873,7 +1874,7 @@ def c_unit(var p : CParser) : int {
     let at = p.pos
     var list = CList()
     while (!p.failed && kind(p) != int(CTok.EOF)) {
-        continue if (pass_pragmas(p, true, true))
+        continue if (pass_pragmas(p, true, true, true))
         c_append(p.ast, list, declaration(p, CPlace.FILE, -1))
     }
     raise_refusal(p)
@@ -1915,7 +1916,7 @@ def private compound(var p : CParser) : int {
     let at = p.pos
     return -1 if (!enter(p))
     p.pos++
-    pass_pragmas(p, true, true)
+    pass_pragmas(p, true, true, true)
     c_scope_open(p)
     var items = CList()
     while (!p.failed && kind(p) != int(CTok.RBRACE) && kind(p) != int(CTok.EOF)) {

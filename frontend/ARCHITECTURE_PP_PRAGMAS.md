@@ -37,7 +37,17 @@ default, `reset` pops, or with an empty stack and an alignment set sets the defa
 neither warns "#pragma options align=reset failed: stack empty"; `mac68k` is clang's error "mac68k
 alignment pragma is not supported on this target" at the word `align`. A missing `=`, a missing
 name, another name or a token after it is clang's warning at that token, the pragma ignored. The
-ledger keeps its line too; the print view reads none of it, as `-E` does not.
+ledger keeps its line too; the print view reads none of it, as `-E` does not. `#pragma options
+align=<value>` is the same handler (`read_align` from the token after `options`), its warnings naming
+`'#pragma options align'` or `'#pragma options'` as clang's do, and "expected 'align' following
+'#pragma options'" for any other token after `options`.
+
+`#pragma ms_struct on`, `off` and `reset` (`read_ms_struct`, read macro-expanded) are `PpPack` entries of
+action `ms_struct` that keep the alignment; every entry carries `ms_on`, whether `ms_struct` is in force
+after it, which the record layout reads where a definition starts
+(`ARCHITECTURE_RECORDS.md#c-records-attributes`). Any other word, none, or `=` is clang's warning
+"incorrect use of '#pragma ms_struct on|off' - ignored" at that token, a token after the word "extra
+tokens at end of '#pragma ms_struct' - ignored"; neither makes an entry, and the ledger keeps the line.
 
 Clang's compile checks the pack stack at two more places, each a `compile` warning that
 `raise_pack_warning` keeps as the reader stands, so a system header's place shows none. When an
@@ -144,7 +154,9 @@ clang places it - the word `pack`, a `_Pragma`, a `STDC` entry's `scoped_col` - 
 does: a pack's at file scope, at a statement's place (a label then `}` with one between is clang's
 `expected statement`), between a record's members and anywhere in declaration specifiers (a parameter's,
 a member's, a type name's); an `align=` one's (`CAnnot.align`) where a pack's is but in declaration
-specifiers; a `STDC` one's at file scope and a compound statement's start, while at
+specifiers; a `ms_struct` one's (`CAnnot.ms_struct`) at file scope and at any statement's place, while
+between members it is clang's "this pragma cannot appear in struct declaration"; a `STDC` one's at file
+scope and a compound statement's start, while at
 another statement's place or between members it is clang's placement error at its place. Anywhere else
 it is refused as any `CTok.UNKNOWN` token is, with clang's text for that context: `expected expression`,
 `expected identifier or '('`, `expected ';' after top level declarator` where clang places a missing

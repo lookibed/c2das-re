@@ -290,6 +290,21 @@ def test_dumper_c_pragma_align(t : T?) {
     t |> equal(both_refuse("mac68k.c", "#pragma align=mac68k\nstruct S \{ char a; int b; \};\n"), "1:9: mac68k alignment pragma is not supported on this target")
 }
 
+[test(description = "#pragma ms_struct and #pragma options align= through Dumper C, applied as clang applies them: ms_struct bit-field layouts (mixed unit sizes, zero-width, unnamed, nested, a union, under pack, a macro's `on`, a forward declaration, in a function), `options align=` on the pack stack, the malformed forms clang warns about and ignores (`ms_struct=on`, a spliced name) print what the native build prints and give Dumper A's C-IR; a packed record by `options align=packed` is Dumper A's marshal-only refusal; a ms_struct pragma among a record's members, in specifiers, a parameter list or an expression is clang's error at its place (clang 22.1.8: probes d1/pragma_ms_struct.c, ms_eq.c, ms_splice.c, ms2.c, ms9.c, ms13.c, ms14.c)", timeout = 600)]
+def test_dumper_c_pragma_ms_struct(t : T?) {
+    matches_native(t, "pragma_ms_struct")
+    matches_native(t, "pragma_ms_struct_malformed")
+    matches_native(t, "pragma_ms_struct_splice")
+    t |> equal(both_dumpers("converter/tests/fixtures/pragma_ms_struct.c", DumpInputs()), "")
+    t |> equal(both_dumpers("converter/tests/fixtures/pragma_options_packed.c", DumpInputs()), "")
+    // clang refuses each: clang 22.1.8 -fsyntax-only gives the error at the same line and column
+    t |> equal(both_refuse("ms_member.c", "struct S \{ char a : 4;\n#pragma ms_struct on\n int b : 4; char c; \};\n"), "2:9: this pragma cannot appear in struct declaration")
+    t |> equal(both_refuse("ms_expr.c", "int f(int a) \{ return a +\n#pragma ms_struct on\n 1; \}\n"), "2:9: expected expression")
+    t |> equal(both_refuse("ms_param.c", "int f(\n#pragma ms_struct on\n int a);\n"), "2:9: expected parameter declarator")
+    t |> equal(both_refuse("ms_spec.c", "static\n#pragma ms_struct on\n int x;\n"), "2:9: expected identifier or '('")
+    t |> equal(both_refuse("options_member.c", "struct S \{ char a;\n#pragma options align=mac68k\n int b; \};\n"), "2:9: mac68k alignment pragma is not supported on this target")
+}
+
 [test(description = "#pragma STDC through Dumper C: every switch with each value, FENV_ROUND with each mode and a macro's, at file scope and at a compound statement's start, and the malformed forms anywhere give Dumper A's C-IR; a well-formed one anywhere else is clang's error at its place, refused by Dumper A too", timeout = 600)]
 def test_dumper_c_pragma_stdc(t : T?) {
     t |> equal(both_dumpers("converter/tests/fixtures/pragma_stdc.c", DumpInputs()), "")

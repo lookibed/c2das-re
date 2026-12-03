@@ -382,12 +382,13 @@ def test_range_text(t : T?) {
     t |> equal(c_range_text(unit, 8, 13), ") ; int y = f")
 }
 
-// queue row F4: the refused pragmas; clang refuses none of them
-[test(description = "a pragma the C-IR refuses (`REFUSED_PRAGMAS`) is refused at its place; `pack` and a well-formed STDC one are an annotation token at clang's place (probes f3/n03, p04, p07); `#pragma GCC error` is an error; `weak`, `redefine_extname`, a diagnostic, message or ident pragma, which change no Dumper A output, pass")]
+[test(description = "a pragma the C-IR refuses (`REFUSED_PRAGMAS`) is refused at its place; `pack`, `ms_struct` and a well-formed STDC one are an annotation token at clang's place (probes f3/n03, p04, p07, d1/ms1); `#pragma GCC error` is an error; `weak`, `redefine_extname`, a diagnostic, message or ident pragma, which change no Dumper A output, pass")]
 def test_pragmas(t : T?) {
     t |> equal(expanded([("main.c", "int a;\n#pragma pack(1)\nint b;")]), "int@main.c:1:1 a@main.c:1:5 ;@main.c:1:6 @main.c:2:9 int@main.c:3:1 b@main.c:3:5 ;@main.c:3:6 $@main.c:3:7")
     t |> equal(expanded([("main.c", "int a;\n#pragma weak a\n")]), "int@main.c:1:1 a@main.c:1:5 ;@main.c:1:6 $@main.c:1:7")
-    t |> equal(expanded([("main.c", "struct S \{ int a; \};\n#pragma ms_struct on\n")]), "error: main.c:2:2: the pragma '#pragma ms_struct on' is not parsed") // queue row F4: Dumper C applies no ms_struct layout
+    t |> equal(expanded([("main.c", "struct S \{ int a; \};\n#pragma ms_struct on\n")]), "struct@main.c:1:1 S@main.c:1:8 \{@main.c:1:10 int@main.c:1:12 a@main.c:1:16 ;@main.c:1:17 \}@main.c:1:19 ;@main.c:1:20 @main.c:2:9 $@main.c:2:9")
+    // Dumper A refuses: unsupported declaration PragmaCommentDecl (probes f3b/dumper_a_comment.log)
+    t |> equal(expanded([("main.c", "struct S \{ int a; \};\n#pragma comment(lib, \"m\")\n")]), "error: main.c:2:2: the pragma '#pragma comment(lib, \"m\")' is not parsed")
     t |> equal(expanded([("main.c", "#pragma redefine_extname a b\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "int a = 1;\n#pragma GCC error \"boom\"\nint x;")]), "error: main.c:2:13: boom")
     t |> equal(expanded([("main.c", "_Pragma(\"GCC poison z\") int z;")]), "error: main.c:1:29: attempt to use a poisoned identifier")
@@ -563,18 +564,22 @@ def test_reopened_unit(t : T?) {
     t |> equal(c_token_index(unit, 1), 1)
 }
 
-[test(description = "the refused pragmas match by the pragma's first tokens, a name spliced read as clang reads it; a name clang does not know passes, as clang ignores it (-Wunknown-pragmas); `GCC error` matches a whole name too; `align=` is applied, its annotation at the word `align`, `mac68k` clang's error there (clang 22.1.8 -fsyntax-only: probes d2/a5, a6, a10)")]
+[test(description = "the refused pragmas match by the pragma's first tokens, a name spliced read as clang reads it; a name clang does not know passes, as clang ignores it (-Wunknown-pragmas); `GCC error` matches a whole name too; `align=` and `ms_struct` are applied, their annotation at the pragma's name, `mac68k` clang's error there, a malformed `ms_struct` ignored as clang ignores it (clang 22.1.8 -fsyntax-only: probes d2/a5, a6, a10, d1/ms5, ms_paren, ms_splice)")]
 def test_pragma_names(t : T?) {
     t |> equal(expanded([("main.c", "#pragma message\nint a;")]), "error: main.c:1:9: pragma message requires parenthesized string") // clang refuses: probe f3/m1
     t |> equal(expanded([("main.c", "#pragma GCC diagnostic\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma messagex\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma ms_structx on\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
-    t |> equal(expanded([("main.c", "#pragma ms_struct(on)\nint a;")]), "error: main.c:1:2: the pragma '#pragma ms_struct(on)' is not parsed") // queue row F4: Dumper C applies no ms_struct layout
+    t |> equal(expanded([("main.c", "#pragma ms_struct(on)\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    // Dumper A refuses: unsupported declaration PragmaCommentDecl (probes f3b/dumper_a_comment.log)
+    t |> equal(expanded([("main.c", "#pragma comment(lib)\nint a;")]), "error: main.c:1:2: the pragma '#pragma comment(lib)' is not parsed")
     t |> equal(expanded([("main.c", "#pragma GCC diagnosticx\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma GCC errorx\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma GCC error\nint a;")]), "error: main.c:1:13: pragma error requires parenthesized string")
-    t |> equal(expanded([("main.c", "#pragma ms_st\\\nruct on\nint a;")]), "error: main.c:1:2: the pragma '#pragma ms_struct on' is not parsed") // queue row F4: a name spliced is the name clang reads
-    t |> equal(expanded([("main.c", "#pragma ms_struct=on\nint a;")]), "error: main.c:1:2: the pragma '#pragma ms_struct=on' is not parsed") // queue row F4: matched by its first token
+    t |> equal(expanded([("main.c", "#pragma ms_st\\\nruct on\nint a;")]), "@main.c:1:9 int@main.c:3:1 a@main.c:3:5 ;@main.c:3:6 $@main.c:3:7")
+    t |> equal(expanded([("main.c", "#pragma ms_struct=on\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    // Dumper A refuses: unsupported declaration PragmaCommentDecl (probes f3b/dumper_a_comment.log); a name spliced is the name clang reads
+    t |> equal(expanded([("main.c", "#pragma comm\\\nent(lib)\nint a;")]), "error: main.c:1:2: the pragma '#pragma comment(lib)' is not parsed")
     t |> equal(expanded([("main.c", "#pragma align=packed\nint a;")]), "@main.c:1:9 int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma ali\\\ngn=packed\nint a;")]), "@main.c:1:9 int@main.c:3:1 a@main.c:3:5 ;@main.c:3:6 $@main.c:3:7")
     t |> equal(expanded([("main.c", "#pragma align=bogus\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
@@ -585,8 +590,10 @@ def test_pragma_names(t : T?) {
 def test_error_order_more(t : T?) {
     t |> equal(expanded([("main.c", "#if 1\nx /* open\n")]), "error: main.c:2:3: unterminated /* comment")
     t |> equal(expanded([("main.c", "#define F(x) x\nF(a\n#error boom\n")]), "error: main.c:3:2: boom")
-    t |> equal(expanded([("main.c", "_Pragma(\"ms_struct on\") \xff")]), "error: main.c:1:1: the pragma '#pragma ms_struct on' is not parsed")
-    t |> equal(expanded([("main.c", "int a; _Pragma(\"ms_struct on\") /* open")]), "error: main.c:1:8: the pragma '#pragma ms_struct on' is not parsed")
+    // Dumper A refuses: unsupported declaration PragmaCommentDecl (probes f3b/dumper_a_comment.log)
+    t |> equal(expanded([("main.c", "_Pragma(\"comment(lib)\") \xff")]), "error: main.c:1:1: the pragma '#pragma comment(lib)' is not parsed")
+    // Dumper A refuses: unsupported declaration PragmaCommentDecl (probes f3b/dumper_a_comment.log)
+    t |> equal(expanded([("main.c", "int a; _Pragma(\"comment(lib)\") /* open")]), "error: main.c:1:8: the pragma '#pragma comment(lib)' is not parsed")
     t |> equal(expanded([("main.c", "_Pragma(\"pack(1)\") \xff")]), "error: main.c:1:20: source file is not valid UTF-8")
     t |> equal(expanded([("main.c", "#line 30 \"m.c\"\n#define A \xff\n#include \"h.h\"\n"), ("h.h", "int x;")]), "int@h.h:1:1 x@h.h:1:5 ;@h.h:1:6 $@h.h:1:7")
     t |> equal(expanded([("main.c", "#line 30 \"m.c\"\n#pragma pack(1)\n#include \"h.h\"\n"), ("h.h", "int x;")]), "@m.c:30:9 int@h.h:1:1 x@h.h:1:5 ;@h.h:1:6 $@h.h:1:7")
@@ -641,5 +648,6 @@ def test_read_places(t : T?) {
 
 [test(description = "a _Pragma whose pragma the C-IR refuses is refused at the operator, as a #pragma line is")]
 def test_pragma_operator_refused(t : T?) {
-    t |> equal(expanded([("main.c", "void f(void);\n_Pragma(\"ms_struct on\")\nvoid f(void) \{\}\n")]), "error: main.c:2:1: the pragma '#pragma ms_struct on' is not parsed") // queue row F4: Dumper C applies no ms_struct layout
+    // Dumper A refuses: unsupported declaration PragmaCommentDecl (probes f3b/dumper_a_comment.log)
+    t |> equal(expanded([("main.c", "void f(void);\n_Pragma(\"comment(lib)\")\nvoid f(void) \{\}\n")]), "error: main.c:2:1: the pragma '#pragma comment(lib)' is not parsed")
 }
