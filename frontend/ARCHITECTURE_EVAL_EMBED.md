@@ -46,3 +46,12 @@ the first after a `#pragma` line clang prints (a ledger pragma it keeps, or a `#
 The first token of the line right after the directive also stays on that line, unless it starts
 another directive; a blank line, a directive or the end of the file between them starts a line as
 usual, and an embed that hands out nothing changes nothing.
+
+## 99. Directives inside macro arguments {#pp-directives-in-args}
+
+While a call's arguments are collected (`Preprocessor.in_macro_args`, raised by `collect_args`),
+clang refuses `#include`, `#include_next`, `#import`, `#pragma` and `#embed`: each is the error
+"embedding a #<name> directive within macro arguments is not supported" at its name, and the rest
+of its line is dropped, so it reads no file, keeps no pragma and gives none of its own diagnostics.
+Every other directive is done there as anywhere. Looking ahead for a function-like name's `(` is no
+collection: a directive met then is done, and the name is no call.

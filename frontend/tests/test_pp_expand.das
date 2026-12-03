@@ -1426,3 +1426,13 @@ def test_embed_macro_expanded(t : T?) {
     t |> equal(expanded("#define P 5\nint s[] = \{\n#embed \"small.bin\" prefix(P,) limit(P - 4)\n\};\n", files).out, "int s [ ] = \{ 5 , 97 \} ;")
     t |> equal(expanded("#define F(x) x\n#embed \"small.bin\" limit(1) suffix(F)\n(2)\n", files).out, "97 F ( 2 )")
 }
+
+[test(description = "#include, #include_next, #import, #pragma and #embed inside a call's arguments are clang's error at their name and dropped, no file read and no pragma kept; #if and #warning there are done; a directive after a function-like name with no ( is done and the name is no call (clang 22 -E -P: probes s2f/i2/i3 inargs.c, inargs_other.c, lookahead.c)")]
+def test_directives_in_macro_arguments(t : T?) {
+    let files <- [("inc.h", "q\n"), ("small.bin", "abc")]
+    let got = expanded("#define F(x) [x]\nF(\n#pragma foo\n)\nF(\n#import \"inc.h\"\n)\nF(\n#include_next \"inc.h\"\n)\nF(\n#embed \"small.bin\"\n)\nF(1\n#if 1\n2\n#endif\n)\nF(\n#warning w\n)\nF(\n#include \"inc.h\"\n)\nend\n", files)
+    t |> equal(got.out, "[ ] | [ ] | [ ] | [ ] | [ 1 2 ] | [ ] | [ ] | end")
+    t |> equal(got.diags, "E 3:2 embedding a #pragma directive within macro arguments is not supported | E 6:2 embedding a #import directive within macro arguments is not supported | E 9:2 embedding a #include_next directive within macro arguments is not supported | E 12:2 embedding a #embed directive within macro arguments is not supported | W 20:2 w | E 23:2 embedding a #include directive within macro arguments is not supported")
+    let ahead = expanded("#define F(x) [x]\n#define G 1\nF\n#embed \"small.bin\"\nG\n", files)
+    t |> equal(ahead.out, "F 97 , 98 , 99 1")
+}

@@ -505,6 +505,15 @@ def private defined_operand(var ex : PpExpander; pp : Preprocessor; t : PpOutTok
 //! is read is painted (C11 6.10.3.4p2): reading on can leave that macro's context.
 [arch(at="ARCHITECTURE_EXPAND.md#pp-calls")]
 def private collect_args(var ex : PpExpander; var pp : Preprocessor; m, d : int; var rparen : PpOutToken) : bool {
+    pp.in_macro_args++
+    let done = collect_args_in(ex, pp, m, d, rparen)
+    pp.in_macro_args--
+    return done
+}
+
+// `collect_args` with `pp.in_macro_args` raised: the directives clang refuses there are errors
+[arch(at="ARCHITECTURE_EVAL_EMBED.md#pp-directives-in-args")]
+def private collect_args_in(var ex : PpExpander; var pp : Preprocessor; m, d : int; var rparen : PpOutToken) : bool {
     ex.inv[d].raw |> clear()
     ex.inv[d].raw_at |> clear()
     ex.inv[d].ends |> clear()

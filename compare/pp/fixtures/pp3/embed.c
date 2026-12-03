@@ -44,3 +44,8 @@ x
 #pragma foo
 #embed "embed/small.bin" __limit__(1)
 y
+#define F(x) [x]
+#define G 1
+F
+#embed "embed/small.bin"
+G

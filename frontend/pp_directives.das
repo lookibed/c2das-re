@@ -464,6 +464,8 @@ struct Preprocessor {
     sym_has_embed : int
     embedded : array<PpOutToken>        //!< the tokens an `#embed` hands out before the line after it, from `embedded_next` on
     embedded_next : int
+    in_macro_args : int                 //!< the macro calls whose arguments are being collected
+    layer_tokens : int                  //!< the tokens the directive layer handed out, ahead of `emitted` by what the expansion read ahead
     unexpanded_query : table<int; bool> //!< the queries whose operand clang does not expand (`PP_UNEXPANDED_QUERIES`)
     expanded_builtin : table<int; bool> //!< the builtin names the expansion replaces (`PP_EXPANDED_BUILTINS`)
     eval : PpEval                       //!< the `#if` evaluator: its line, target, feature table (the caller's to set) and last diagnostics
@@ -1780,7 +1782,7 @@ def private embed_tokens(var pp : Preprocessor; at : PpToken; bytes : array<uint
         embed_soup(pp, params.suffix, buffer, text, toks)
     }
     return if (empty(toks))
-    toks[0].tok.at_bol = pp.emitted == 0 || pragma_line_last(pp)
+    toks[0].tok.at_bol = pp.layer_tokens == 0 || pragma_line_last(pp)
     pp.closed |> emplace(text)
     var kept & = unsafe(pp.closed[length(pp.closed) - 1])
     pp.buffer_data |> push(unsafe(addr(kept[0])))
@@ -2646,6 +2648,12 @@ def private directive(var pp : Preprocessor) {
             && d != PpDirective.hash_elifdef && d != PpDirective.hash_elifndef && d != PpDirective.hash_else) {
         guard_touched(pp)
     }
+    if (pp.in_macro_args > 0 && (d == PpDirective.hash_include || d == PpDirective.hash_include_next || d == PpDirective.hash_import
+            || d == PpDirective.pragma || d == PpDirective.embed)) {
+        diagnose_at(pp, PpSeverity.error, at, "embedding a #{pp_name(pp, at.sym)} directive within macro arguments is not supported")
+        skip_rest(pp)
+        return
+    }
     active_directive(pp, at, d)
 }
 
@@ -2720,6 +2728,7 @@ def pp_next_directive_token(var pp : Preprocessor) : bool {
         if (pp.embedded_next < length(pp.embedded)) {
             pp.tok = pp.embedded[pp.embedded_next]
             pp.embedded_next++
+            pp.layer_tokens++
             if (pp.state.guard != GuardState.inside) {
                 pp.state.guard = GuardState.none
             }
@@ -2739,6 +2748,7 @@ def pp_next_directive_token(var pp : Preprocessor) : bool {
         }
         pp.tok = PpOutToken(tok = pp.lx.tok, pline = presumed_line(pp, pp.lx.tok.line), pname = pp.state.pname, call = -1,
                             spelled = PpSpelled.source, buffer = pp.state.buffer, at = pp.lx.flex.tok.start, len = pp.lx.flex.tok.len)
+        pp.layer_tokens++
         return true
     }
     return false
