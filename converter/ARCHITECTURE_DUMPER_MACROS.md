@@ -140,7 +140,7 @@ folder is its path under the program root (`main.c`, `inc/where.h`, `src/a.c`). 
 gives that folder's spelling as a prefix, its path under the root (`./` for the root) the text it
 takes, and every clang run of the unit gets it as
 `-fmacro-prefix-map`, which clang applies to those names alone, never to a location, and which drops
-the `.` components of a name it remapped: the name is clang's under
+the `.` components of every such name, one no prefix starts too (a `#line` name): the name is clang's under
 `cd <root> && clang -fmacro-prefix-map=./= <file>`, where a bare build spells a header its folder
 resolves `./inc/where.h` and no prefix map gives that spelling back. Dumper C's preprocessor takes
 the same prefix (`frontend/ARCHITECTURE_EXPAND.md` section 36).

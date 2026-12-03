@@ -258,6 +258,7 @@ def test_file_macro(t : T?) {
     let native = native_run(default_clang(), ["-w", "-working-directory", get_full_file_name(root), "-fmacro-prefix-map=./="], "main.c", path_join(get_full_file_name(dir), "native"), 60.0)
     t |> success(native.built && native.rc == 0, native.output)
     t |> success(find(native.output, "header inc/where.h inc/beside.h main.c inc/../inc/dots.h\n") >= 0, native.output)
+    t |> success(find(native.output, "dots x/../y.c 60\n") >= 0, native.output)
     for (dumper in ["a", "c"]) {
         for (c_path in [path_join(root, "main.c"), get_full_file_name(path_join(root, "main.c"))]) {
             let work = path_join(dir, "{dumper}{length(c_path)}")
@@ -276,6 +277,7 @@ def test_file_macro(t : T?) {
     let asserted <- convert(get_full_file_name(path_join(root, "inc/asserted.c")), path_join(dir, "asserted"), "linux")
     t |> success(find(asserted.das_text, "c_assert_fail(cstr(\"n > 0\"), cstr(\"asserted.c\"), 5u") >= 0, "{asserted.error}{asserted.das_text}")
     t |> equal(both_dumpers(path_join(root, "agree.c"), DumpInputs()), "")
+    t |> equal(both_dumpers(get_full_file_name(path_join(root, "agree.c")), DumpInputs()), "")
     // under the fixtures' folder as the root, the names carry the program's folder
     let wider = DumpInputs(program_root = "converter/tests/fixtures")
     t |> equal(both_dumpers(path_join(root, "agree.c"), wider), "")

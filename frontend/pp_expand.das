@@ -1294,16 +1294,21 @@ def private put_text(var ex : PpExpander; s : string; escaped, last_component : 
 }
 
 //! file name `path` as `__FILE__` spells it: the first prefix of `pp.file_macro_map` that starts it
-//! replaced and then its `.` components dropped, as clang's `-fmacro-prefix-map` drops them from a
-//! name it remapped (`./inc/c.h` is `inc/c.h`); the caller gives one prefix
+//! replaced, and with any map set its `.` components dropped, as clang's `-fmacro-prefix-map` drops
+//! them from every name, one no prefix starts too (`./inc/c.h` is `inc/c.h`, a `#line` name
+//! `./x/../y.c` is `x/../y.c`); the caller gives one prefix
 def private macro_path(pp : Preprocessor; path : string) : string {
+    if (empty(pp.file_macro_map)) {
+        return path
+    }
+    var mapped = path
     for (prefix in pp.file_macro_map) {
         if (starts_with(path, prefix.from)) {
-            let mapped = prefix.to + slice(path, length(prefix.from))
-            return join([for (part in split(mapped, "/")); part; where part != "."], "/")
+            mapped = prefix.to + slice(path, length(prefix.from))
+            break
         }
     }
-    return path
+    return join([for (part in split(mapped, "/")); part; where part != "."], "/")
 }
 
 //! the token a builtin name `t` stands for (C11 6.10.8, clang's extensions): its place, its value
