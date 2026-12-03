@@ -368,6 +368,8 @@ def test_gnu_builtins(t : T?) {
         has_text(t, text, "    return invoke(_c___builtin_constant_p, 3)\n")
         // the builtin itself, beside them, is still clang's answer
         has_text(t, text, "p7_shadowed_builtins__through_local(), 1)\n")
+        // a local of its name called in the builtin's argument is no nested builtin: the outer call is clang's 0
+        has_text(t, text, "def private p7_shadowed_builtins__local_in_argument(v : int) : int \{\n    return 0\n\}\n")
     }
     t |> run("the checked arithmetic builtins: operands and result of any integer types, the typed spellings, an operand as the result") @(t : T?) {
         let text = same_as_native(t, "p7_overflow_builtins", "")
