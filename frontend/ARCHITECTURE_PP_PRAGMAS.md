@@ -31,6 +31,14 @@ naming both a tag and a value warns first; each pack warning is clang's compile'
 (`compile`), so the print view raises none (`diagnose_compile`, `raise_pack_warning`), and no
 `STDC` one either.
 
+`#pragma align=<value>` shares the pack stack, as clang's Sema does (`read_align`, a `PpPack` with
+`align` set): read macro-expanded, `packed` pushes 1, `natural`, `native` and `power` push the
+default, `reset` pops, or with an empty stack and an alignment set sets the default back, and with
+neither warns "#pragma options align=reset failed: stack empty"; `mac68k` is clang's error "mac68k
+alignment pragma is not supported on this target" at the word `align`. A missing `=`, a missing
+name, another name or a token after it is clang's warning at that token, the pragma ignored. The
+ledger keeps its line too; the print view reads none of it, as `-E` does not.
+
 Clang's compile checks the pack stack at two more places, each a `compile` warning that
 `raise_pack_warning` keeps as the reader stands, so a system header's place shows none. When an
 included file ends with an alignment other than the one in force at its `#include`, the warning
@@ -135,7 +143,8 @@ clang places it - the word `pack`, a `_Pragma`, a `STDC` entry's `scoped_col` - 
 `unit.annots` so `c_token_index` maps an `emitted` count past it. The parser passes it by where clang's
 does: a pack's at file scope, at a statement's place (a label then `}` with one between is clang's
 `expected statement`), between a record's members and anywhere in declaration specifiers (a parameter's,
-a member's, a type name's); a `STDC` one's at file scope and a compound statement's start, while at
+a member's, a type name's); an `align=` one's (`CAnnot.align`) where a pack's is but in declaration
+specifiers; a `STDC` one's at file scope and a compound statement's start, while at
 another statement's place or between members it is clang's placement error at its place. Anywhere else
 it is refused as any `CTok.UNKNOWN` token is, with clang's text for that context: `expected expression`,
 `expected identifier or '('`, `expected ';' after top level declarator` where clang places a missing

@@ -177,6 +177,12 @@ def test_pragma_pack(t : T?) {
     t |> equal(cir_of(text, true), "struct A 8/4 \{c:1@0 i:2@4\}; int:8:false:char; int:32:true:int; struct B 5/1 packed \{c:1@0 i:2@1\}; struct E 6/2 packed \{c:1@0 i:2@2\}; struct D 12/4 \{c:1@0 e:4@2 j:2@8\}; struct F 5/1 packed \{c:1@0 i:2@1\}; struct G 6/2 packed \{c:1@0 i:2@2\}; struct K 8/1 \{f0:2@0/0:15 f1:2@4/32:29\} | record 0 1:8 | record 3 4:8 | record 4 8:8 | record 5 6:8 | record 6 13:8 | record 7 15:8 | record 8 17:8")
 }
 
+[test(description = "`#pragma align=` shares the pack stack as clang's Sema does: `packed` pushes 1, `natural`, `power`, `native` push the default, `reset` pops, or with an empty stack sets the default back; a malformed one ignored, one inside a body not applied to it (clang 22.1.8 native sizeof/offsetof: probe d2/layout.c)")]
+def test_pragma_align(t : T?) {
+    let text = "#pragma align=packed\nstruct A \{ char c; int i; \};\n#pragma align=natural\nstruct B \{ char c; int i; \};\n#pragma align=reset\nstruct C \{ char c; int i; \};\n#pragma align=reset\nstruct D \{ char c; int i; \};\n#pragma pack(2)\n#pragma align=reset\nstruct E \{ char c; int i; \};\n#pragma align=packed\n#pragma pack(pop)\nstruct F \{ char c; int i; \};\n#pragma align=power\nstruct G \{ char c; double i; \};\n#pragma align=native\nstruct H \{ char c; int i; \};\n#pragma align=reset\n#pragma align=reset\nstruct I \{ char c;\n#pragma align=packed\nint i; \};\n#pragma align=reset\n#pragma align=bogus\n#pragma align=packed x\nstruct J \{ char c; int i; \};\n"
+    t |> equal(cir_of(text), "struct A 5/1 packed \{c:1@0 i:2@1\}; int:8:false:char; int:32:true:int; struct B 8/4 \{c:1@0 i:2@4\}; struct C 5/1 packed \{c:1@0 i:2@1\}; struct D 8/4 \{c:1@0 i:2@4\}; struct E 8/4 \{c:1@0 i:2@4\}; struct F 8/4 \{c:1@0 i:2@4\}; struct G 16/8 \{c:1@0 i:9@8\}; float:64:double; struct H 8/4 \{c:1@0 i:2@4\}; struct I 8/4 \{c:1@0 i:2@4\}; struct J 8/4 \{c:1@0 i:2@4\} | record 0 2:8 | record 3 4:8 | record 4 6:8 | record 5 8:8 | record 6 11:8 | record 7 14:8 | record 8 16:8 | record 10 18:8 | record 11 21:8 | record 12 27:8")
+}
+
 [test(description = "a linux `long double` member is 16 bytes aligned to 16, in an array, a union, a nested record and a flexible member too, while sizeof keeps the C-IR's 8; under msvc it is 8 aligned to 8")]
 def test_long_double_members(t : T?) {
     t |> equal(cir_of("struct LD \{ char c; long double x; \}; struct LA \{ char c; long double x[2]; \}; union U \{ char c; long double x; \}; struct H \{ char c; union U u; \}; struct G \{ char c; long double fl[]; \};"),

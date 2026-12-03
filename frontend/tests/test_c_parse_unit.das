@@ -471,6 +471,11 @@ def test_pragma_annotation_positions(t : T?) {
     }
     // clang takes a pack as an `if`'s statement and before a record's `}`; a label then `}` alone is no error
     t |> equal(source_error("void f(void) \{ if (1)\n#pragma pack(2)\n;\}\nstruct S \{ char c;\n#pragma pack(2)\n\};\nvoid g(void) \{ l: \}\n"), "")
+    // an `align=` annotation is taken where a pack's is but in declaration specifiers (clang 22.1.8 -fsyntax-only: probes d2/q1-q4)
+    t |> equal(source_error("#pragma align=natural\nstruct T \{ char a;\n#pragma align=natural\nint b; \};\nvoid f(int y) \{\n#pragma align=natural\nint z = 1;\n#pragma align=natural\n z++;\n if (y)\n#pragma align=natural\n ;\n\}\n"), "")
+    t |> equal(source_error("static\n#pragma align=natural\nint x;\n"), "main.c:2:9: expected identifier or '('") // clang refuses
+    t |> equal(source_error("int g(int a,\n#pragma align=natural\n int b);\n"), "main.c:2:9: expected parameter declarator") // clang refuses
+    t |> equal(source_error("int h(void) \{ return 1 +\n#pragma align=natural\n 2; \}\n"), "main.c:2:9: expected expression") // clang refuses
 }
 
 [test(description = "a bad byte - `@`, a backquote, a stray backslash -, written or from a macro's body or argument, is no reader error: the parser refuses it by context with clang's text, at clang's place (clang 22 -fsyntax-only)")]

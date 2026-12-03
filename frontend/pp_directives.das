@@ -170,6 +170,8 @@ struct PpPragma {
     emitted : int
     ident : bool        //!< an `#ident` or `#sccs` line, `text` its string literal
     text : string       //!< the tokens after `pragma`, a blank where the source had space
+    head : string       //!< its first token's spelling, a name's as it reads past splices
+    head2 : string      //!< its first two tokens' spellings, a blank between; `head` alone when it has one
     unprinted : bool    //!< a `_Pragma`'s that the operands of a pragma clang's -E prints unexpanded expand to: -E prints no line of it
     scoped_col : int    //!< a well-formed `STDC` switch or `FENV_ROUND`, which clang's parser takes only at file scope or a compound statement's start: the column its error names; 0 for any other
 }
@@ -199,6 +201,7 @@ struct PpPack {
     pname : int         //!< with `pline` and `annot_col`, the presumed place of the annotation clang's preprocessor hands its parser: the word `pack`'s, a `_Pragma`'s own
     pline : uint
     annot_col : int
+    align : bool        //!< a `#pragma align=` one: its push sets `value` even when it is 0 (natural), and its annotation is `align`'s
 }
 
 //! A file the preprocessor opened, known by its provider's `identity`: `path` and `name` are those
@@ -489,6 +492,7 @@ struct Preprocessor {
     sym_once : int
     sym_system_header : int
     sym_pack : int
+    sym_align : int
     sym_push : int
     sym_pop : int
     sym_show : int
@@ -562,6 +566,7 @@ def private intern_directives(var pp : Preprocessor) {
     pp.sym_once = intern_text(pp, "once")
     pp.sym_system_header = intern_text(pp, "system_header")
     pp.sym_pack = intern_text(pp, "pack")
+    pp.sym_align = intern_text(pp, "align")
     pp.sym_push = intern_text(pp, "push")
     pp.sym_pop = intern_text(pp, "pop")
     pp.sym_show = intern_text(pp, "show")
@@ -2481,7 +2486,7 @@ def private apply_pack(var pp : Preprocessor; var entry : PpPack) {
         pp.pack_now = 0
     } elif (entry.action == PpPackAction.push) {
         pp.pack_stack |> push(PpPackSlot(tag = entry.tag, current = pp.pack_now, pushed = held_diagnostic(pp, PpSeverity.warning, pp.line[0], "")))
-        if (entry.value != 0) {
+        if (entry.value != 0 || entry.align) {
             pp.pack_now = entry.value
         }
     } elif (entry.action == PpPackAction.pop) {
@@ -2498,6 +2503,54 @@ def private apply_pack(var pp : Preprocessor; var entry : PpPack) {
         }
     }
     entry.current = pp.pack_now
+}
+
+//! the values `#pragma align=` takes
+let private PP_ALIGN_VALUES = fixed_array<string>("packed", "natural", "native", "power", "reset", "mac68k")
+
+//! `#pragma align=<value>` of `pp.line` from token 1 into the pack ledger, as clang's handler reads
+//! it macro-expanded and its Sema applies it: `packed` pushes 1, `natural`, `native` and `power`
+//! push the default, `reset` pops (the default again with an empty stack and an alignment set, else
+//! clang's warning); `mac68k` is clang's error on this target; a malformed form clang's warning, no entry
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
+def private read_align(var pp : Preprocessor; at : PpToken) {
+    var what = ""
+    var i = 1
+    if (!operand_is(pp, 1, PpTok.ASSIGN)) {
+        what = "expected '=' following '#pragma align' - ignored"
+    } elif (!operand_is(pp, 2, PpTok.IDENTIFIER)) {
+        what = "expected identifier in '#pragma align' - ignored"
+        i = 2
+    } elif (find_index(PP_ALIGN_VALUES, pp_name(pp, pp.line[2].sym)) < 0) {
+        what = "invalid alignment option in '#pragma align' - ignored"
+        i = 2
+    } elif (operand_at(pp, 3)) {
+        what = "extra tokens at end of '#pragma align' - ignored"
+        i = 3
+    }
+    if (!empty(what)) {
+        pack_ignored(pp, i, what)
+        return
+    }
+    let value = pp_name(pp, pp.line[2].sym)
+    if (value == "mac68k") {
+        if (!pp.print_view) {
+            diagnose_held(pp, PpSeverity.error, pp.line[0], "mac68k alignment pragma is not supported on this target")
+        }
+        return
+    }
+    var entry = PpPack(file = at.file, line = at.line, col = at.col, emitted = pp.emitted, action = PpPackAction.push, value = value == "packed" ? 1 : 0,
+                       unprinted = pp.in_unprinted_operands, pname = pp.state.pname, pline = presumed_line(pp, at.line),
+                       annot_col = pp.pragma_operator ? at.col : pp.line[0].col, align = true)
+    if (value == "reset") {
+        if (empty(pp.pack_stack) && pp.pack_now == 0) {
+            diagnose_compile(pp, pp.line[0], "#pragma options align=reset failed: stack empty")
+            return
+        }
+        entry.action = empty(pp.pack_stack) ? PpPackAction.reset : PpPackAction.pop
+    }
+    apply_pack(pp, entry)
+    pp.packs |> push(entry)
 }
 
 //! `push_macro("NAME")` or `pop_macro("NAME")` of `pp.line`: the definition of `NAME` saved, or
@@ -2701,15 +2754,40 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
             diagnose_held(pp, PpSeverity.warning, pp.line[2], "extra tokens at end of #pragma directive")
         }
     }
-    if (n >= 1 && pp.line[0].sym == pp.sym_pack) {
-        let pulled = pulled_operands(pp, 1) {
-            read_pack(pp, at)
-        }
-        return if (pulled || expand_unprinted_operands(pp, 1))
-        read_pack(pp, at)
-        return
-    }
+    return if (layout_pragma(pp, at))
     ledger_pragma(pp, at)
+}
+
+//! `#pragma align=` (its line a ledger entry too) or `#pragma pack` of `pp.line` at `at` into the pack
+//! ledger, its operands read as clang's compile reads them; false for another pragma
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
+def private layout_pragma(var pp : Preprocessor; at : PpToken) : bool {
+    return false if (empty(pp.line))
+    if (pp.line[0].sym == pp.sym_align) {
+        ledger_pragma(pp, at)
+        return true if (pp.print_view)
+        let pulled = pulled_operands(pp, 1) {
+            read_align(pp, at)
+        }
+        if (!pulled) {
+            read_align(pp, at)
+        }
+        return true
+    }
+    return false if (pp.line[0].sym != pp.sym_pack)
+    let pulled = pulled_operands(pp, 1) {
+        read_pack(pp, at)
+    }
+    if (!pulled && !expand_unprinted_operands(pp, 1)) {
+        read_pack(pp, at)
+    }
+    return true
+}
+
+//! the spelling of token `i` of `pp.line`, a name's as it reads past splices; "" past its end
+def private line_word(var pp : Preprocessor; i : int) : string {
+    return "" if (i >= length(pp.line))
+    return line_is(pp, i, PpTok.IDENTIFIER) ? pp_name(pp, pp.line[i].sym) : held_spelling(pp.line[i], pp.line_text)
 }
 
 //! the pragma of `pp.line` at `at` into the pragma ledger: a `message`'s operands macro-expanded
@@ -2722,8 +2800,10 @@ def private ledger_pragma(var pp : Preprocessor; at : PpToken) {
     var text = held_text(pp.line, pp.line_text)
     let scoped_col = check_ledger_operands(pp, text)
     return if (scoped_col < 0)
+    let head = line_word(pp, 0)
+    let head2 = length(pp.line) > 1 ? "{head} {line_word(pp, 1)}" : head
     pp.pragmas |> push(PpPragma(file = at.file, line = at.line, col = at.col, pname = pp.state.pname, pline = presumed_line(pp, at.line),
-                                emitted = pp.emitted, text = text, unprinted = pp.in_unprinted_operands, scoped_col = scoped_col))
+                                emitted = pp.emitted, text = text, head = head, head2 = head2, unprinted = pp.in_unprinted_operands, scoped_col = scoped_col))
 }
 
 //! `push_macro` or `pop_macro` of `pp.line` done, malformed clang's error at its name

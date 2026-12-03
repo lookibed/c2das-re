@@ -563,7 +563,7 @@ def test_reopened_unit(t : T?) {
     t |> equal(c_token_index(unit, 1), 1)
 }
 
-[test(description = "the refused pragmas match a whole name: alone, or before a blank or `(`; a name clang does not know passes, as clang ignores it (-Wunknown-pragmas); `GCC error` matches a whole name too")]
+[test(description = "the refused pragmas match by the pragma's first tokens, a name spliced read as clang reads it; a name clang does not know passes, as clang ignores it (-Wunknown-pragmas); `GCC error` matches a whole name too; `align=` is applied, its annotation at the word `align`, `mac68k` clang's error there (clang 22.1.8 -fsyntax-only: probes d2/a5, a6, a10)")]
 def test_pragma_names(t : T?) {
     t |> equal(expanded([("main.c", "#pragma message\nint a;")]), "error: main.c:1:9: pragma message requires parenthesized string") // clang refuses: probe f3/m1
     t |> equal(expanded([("main.c", "#pragma GCC diagnostic\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
@@ -573,6 +573,12 @@ def test_pragma_names(t : T?) {
     t |> equal(expanded([("main.c", "#pragma GCC diagnosticx\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma GCC errorx\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma GCC error\nint a;")]), "error: main.c:1:13: pragma error requires parenthesized string")
+    t |> equal(expanded([("main.c", "#pragma ms_st\\\nruct on\nint a;")]), "error: main.c:1:2: the pragma '#pragma ms_struct on' is not parsed") // queue row F4: a name spliced is the name clang reads
+    t |> equal(expanded([("main.c", "#pragma ms_struct=on\nint a;")]), "error: main.c:1:2: the pragma '#pragma ms_struct=on' is not parsed") // queue row F4: matched by its first token
+    t |> equal(expanded([("main.c", "#pragma align=packed\nint a;")]), "@main.c:1:9 int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    t |> equal(expanded([("main.c", "#pragma ali\\\ngn=packed\nint a;")]), "@main.c:1:9 int@main.c:3:1 a@main.c:3:5 ;@main.c:3:6 $@main.c:3:7")
+    t |> equal(expanded([("main.c", "#pragma align=bogus\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    t |> equal(expanded([("main.c", "#pragma align=mac68k\nint a;")]), "error: main.c:1:9: mac68k alignment pragma is not supported on this target") // clang refuses: probe d2/a5
 }
 
 [test(description = "the first error in reading order: an unterminated conditional or call where the read stood at its file's end, the earlier column of one line, a bad byte on a directive's line no error, a file the read left for an include placed by its own state, and across files the one the read reaches first through its includes")]

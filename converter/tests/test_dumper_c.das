@@ -282,6 +282,14 @@ def test_dumper_c_pragmas_passed(t : T?) {
     matches_native(t, "pragma_passed")
 }
 
+[test(description = "#pragma align= through Dumper C: applied as clang applies it - a natural layout's unit prints what the native build prints, a packed one gives Dumper A's C-IR (its record then marshal-only, as a pack(1) one), mac68k clang's error at its place (clang 22.1.8: probes d2/layout.c, align_eq.c, a5.c)", timeout = 600)]
+def test_dumper_c_pragma_align(t : T?) {
+    matches_native(t, "pragma_align")
+    t |> equal(both_dumpers("converter/tests/fixtures/pragma_align_packed.c", DumpInputs()), "")
+    // clang refuses: clang 22.1.8 -fsyntax-only gives the error at the same line and column
+    t |> equal(both_refuse("mac68k.c", "#pragma align=mac68k\nstruct S \{ char a; int b; \};\n"), "1:9: mac68k alignment pragma is not supported on this target")
+}
+
 [test(description = "#pragma STDC through Dumper C: every switch with each value, FENV_ROUND with each mode and a macro's, at file scope and at a compound statement's start, and the malformed forms anywhere give Dumper A's C-IR; a well-formed one anywhere else is clang's error at its place, refused by Dumper A too", timeout = 600)]
 def test_dumper_c_pragma_stdc(t : T?) {
     t |> equal(both_dumpers("converter/tests/fixtures/pragma_stdc.c", DumpInputs()), "")

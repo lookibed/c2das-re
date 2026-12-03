@@ -487,7 +487,7 @@ def private enumerators(var p : CParser) : int {
 def private member_declarations(var p : CParser) : int {
     var list = CList()
     while (!p.failed && kind(p) != int(CTok.RBRACE)) {
-        if (pass_pragmas(p, false)) {
+        if (pass_pragmas(p, false, true)) {
             continue
         } elif (annot(p) == CAnnot.stdc) {
             misplaced_pragma(p, true)
@@ -679,7 +679,7 @@ def private specifiers(var p : CParser; place : CSpecifiers; var typed : bool&) 
     var set = 0
     var storage = 0
     while (!p.failed) {
-        continue if (pass_pragmas(p, false))
+        continue if (pass_pragmas(p, false, false))
         let k = kind(p)
         let is_storage = k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)
         if (is_storage && place == CSpecifiers.PARAMETER && k != int(CTok.REGISTER)) {
@@ -1832,12 +1832,13 @@ def c_declaration(var p : CParser) : int => declaration(p, CPlace.BLOCK, -1)
 //! the annotation of a pragma at the cursor (`CAnnot`), `none` for any other token
 def private annot(p : CParser) : CAnnot => kind(p) == int(CTok.UNKNOWN) ? p.unit.toks[p.pos].annot : CAnnot.none
 
-//! the pragma annotations at the cursor clang's parser takes here passed by: a pack's, and a STDC
-//! one's when `stdc` (file scope and a compound statement's start); true when one was
+//! the pragma annotations at the cursor clang's parser takes here passed by: a pack's, a STDC one's
+//! when `stdc` (file scope and a compound statement's start), an `align=` one's when `align` (any
+//! place but declaration specifiers); true when one was
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-annotations")]
-def private pass_pragmas(var p : CParser; stdc : bool) : bool {
+def private pass_pragmas(var p : CParser; stdc, align : bool) : bool {
     let at = p.pos
-    while (annot(p) == CAnnot.pack || (stdc && annot(p) == CAnnot.stdc)) {
+    while (annot(p) == CAnnot.pack || (stdc && annot(p) == CAnnot.stdc) || (align && annot(p) == CAnnot.align)) {
         p.pos++
     }
     return p.pos != at
@@ -1857,7 +1858,7 @@ def private misplaced_pragma(var p : CParser; in_record : bool) {
 //! the pragma annotations at a statement's place passed by as clang's parser takes them there: a
 //! pack's, a STDC one's refused (`misplaced_pragma`); true when one was passed
 def private statement_pragmas(var p : CParser) : bool {
-    let passed = pass_pragmas(p, false)
+    let passed = pass_pragmas(p, false, true)
     if (annot(p) == CAnnot.stdc) {
         misplaced_pragma(p, false)
     }
@@ -1872,7 +1873,7 @@ def c_unit(var p : CParser) : int {
     let at = p.pos
     var list = CList()
     while (!p.failed && kind(p) != int(CTok.EOF)) {
-        continue if (pass_pragmas(p, true))
+        continue if (pass_pragmas(p, true, true))
         c_append(p.ast, list, declaration(p, CPlace.FILE, -1))
     }
     raise_refusal(p)
@@ -1914,7 +1915,7 @@ def private compound(var p : CParser) : int {
     let at = p.pos
     return -1 if (!enter(p))
     p.pos++
-    pass_pragmas(p, true)
+    pass_pragmas(p, true, true)
     c_scope_open(p)
     var items = CList()
     while (!p.failed && kind(p) != int(CTok.RBRACE) && kind(p) != int(CTok.EOF)) {
