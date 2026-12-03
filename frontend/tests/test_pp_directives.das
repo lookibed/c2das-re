@@ -477,7 +477,7 @@ def test_define(t : T?) {
 def test_define_errors(t : T?) {
     var pp <- started([("main.c", "#define\n#define 1\n#define defined\n#define A(x, x)\n#define B(x\n#define C(x y)\n#define D(1)\n#define E(...) # __VA_ARGS__\n#define F(x) # y\n#define G ## x\n#define H x ##\n#define I(__VA_ARGS__)\n#define R 1\n#define R  1\n#define R 2\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "E 1:8 macro name missing | E 2:9 macro name must be an identifier | E 3:9 'defined' cannot be used as a macro name | E 4:14 duplicate macro parameter name 'x' | E 5:12 expected comma in macro parameter list | E 6:13 expected comma in macro parameter list | E 7:11 invalid token in macro parameter list | E 9:16 '#' is not followed by a macro parameter | E 10:11 '##' cannot appear at start of macro expansion | E 11:13 '##' cannot appear at end of macro expansion | W 12:11 __VA_ARGS__ can only appear in the expansion of a C99 variadic macro | W 15:9 'R' macro redefined")
+    t |> equal(diagnostics(pp), "E 1:8 macro name missing | E 2:9 macro name must be an identifier | E 3:9 'defined' cannot be used as a macro name | E 4:14 duplicate macro parameter name 'x' | E 5:12 expected comma in macro parameter list | E 6:13 expected comma in macro parameter list | E 7:11 invalid token in macro parameter list | E 9:16 '#' is not followed by a macro parameter | E 10:11 '##' cannot appear at start of macro expansion | E 11:13 '##' cannot appear at end of macro expansion | W 15:9 'R' macro redefined")
     t |> equal(join([for (m in pp.macros); pp_name(pp, m.name)], ","), "E,I,R,R,R")
 }
 

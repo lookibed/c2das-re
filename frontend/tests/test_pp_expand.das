@@ -763,7 +763,7 @@ def test_poison_in_pragma_operand(t : T?) {
     t |> equal(r.diags, "E 2:1 attempt to use a poisoned identifier | E 3:1 attempt to use a poisoned identifier")
 }
 
-[test(description = "__VA_ARGS__ outside a C99 variadic macro's replacement list (C99 6.10.3p5) is accepted as clang accepts it, with its -pedantic warning at every occurrence clang gives one: a macro's name and its use, a parameter name and its use, a non-variadic body, #undef, #ifdef, defined, #if, an #elifdef or #elif read, a named variadic body, arguments, a paste, #pragma and _Pragma; none in a C99 variadic body, a skipped group or a #warning message")]
+[test(description = "__VA_ARGS__ outside a C99 variadic macro's replacement list (C99 6.10.3p5) is accepted as clang accepts it, with no warning, its being -pedantic only: a macro's name and its use, a parameter name and its use, a non-variadic body, #undef, #ifdef, defined, #if, an #elifdef or #elif read, a named variadic body, arguments, a paste, #pragma and _Pragma (clang 22 -E)")]
 def test_va_args_outside_variadic(t : T?) {
     let r = expanded("#define __VA_ARGS__ (x, y, z)\nint a = __VA_ARGS__;\n#define w(a, __VA_ARGS__) (a - __VA_ARGS__)\n" +
                       "int b = w(1, 2);\n#define f(a) a + __VA_ARGS__\n#define o __VA_ARGS__ + 1\nint c = f(1) + o;\n" +
@@ -779,10 +779,7 @@ def test_va_args_outside_variadic(t : T?) {
     t |> equal(r.out, ("int a = ( x , y , z ) ; | int b = ( 1 - 2 ) ; | int c = 1 + ( x , y , z ) + ( x , y , z ) + 1 ; | " +
                        "int m = __VA_ARGS__ + __VA_ARGS__ + 1 + 2 + 1 + 3 __VA_ARGS__ ; | char * q = \"__VA_ARGS__\" ; | " +
                        "int __VA_ARGS__ = 1 ; | int n = __VA_ARGS__ ;"))
-    t |> equal(r.diags |> replace("__VA_ARGS__ can only appear in the expansion of a C99 variadic macro", "V"),
-               ("W 1:9 V | W 2:9 V | W 3:14 V | W 3:32 V | W 5:18 V | W 6:11 V | W 8:8 V | W 9:8 V | W 11:13 V | W 11:37 V | " +
-                "W 13:5 V | W 18:2 use of a '#elifdef' directive is a C23 extension | W 18:10 V | W 22:26 V | W 23:12 V | W 27:12 V | W 27:29 V | W 28:13 V | W 29:5 V | W 30:13 V | " +
-                "W 31:1 V | W 32:2 __VA_ARGS__ | W 34:7 V | W 37:9 V"))
+    t |> equal(r.diags, "W 18:2 use of a '#elifdef' directive is a C23 extension | W 32:2 __VA_ARGS__")
 }
 
 [test(description = "__VA_OPT__ outside a C99 variadic macro's replacement list is clang's warning at every occurrence: text, every one in a non-variadic body before the body's own error, a named variadic body, where it still works, #ifdef, a paste, #pragma and _Pragma; none in a skipped group")]

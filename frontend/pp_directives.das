@@ -386,12 +386,11 @@ let PP_MAX_INCLUDE_DEPTH = 200
 //! The name the predefined macros' buffer reports.
 let PP_BUILTIN_NAME = "<built-in>"
 
-//! clang's warning at a `__VA_ARGS__` (`-pedantic`, C99 6.10.3p5) or a `__VA_OPT__` met outside a C99 variadic
-//! macro's replacement list, `""` at any other name.
+//! clang's warning at a `__VA_OPT__` met outside a C99 variadic macro's replacement list, `""` at any other name
+//! (`__VA_ARGS__` there is `-pedantic` only).
 [arch(at="ARCHITECTURE_VA_NAMES.md#pp-va-names")]
 def pp_va_name_warning(pp : Preprocessor; sym : int) : string {
     return "" if (pp.va_args_param)
-    return "__VA_ARGS__ can only appear in the expansion of a C99 variadic macro" if (sym == pp.sym_va_args)
     return "__VA_OPT__ can only appear in the expansion of a variadic macro" if (sym == pp.sym_va_opt)
     return ""
 }
