@@ -252,8 +252,8 @@ The rule list is C11 6.4's pp-token grammar with clang's choices where the stand
   character but clang's Unicode whitespace continues it, as clang carries on past one its table
   does not admit (`a«b` is one name); each is IDENTIFIER, keywords included;
 - a pp-number (6.4.8) is a digit or a dot and a digit, then digits, letters, `_`, dots, a sign after
-  `e`, `E`, `p` or `P`, any UTF-8 character but Unicode whitespace (as a name), and `\uXXXX` and
-  `\UXXXXXXXX` UCNs unchecked - one naming whitespace too, never `\u{...}`: `1«` is one token, `1$` two;
+  `e`, `E`, `p` or `P`, any UTF-8 character but Unicode whitespace (as a name), and UCNs of every
+  spelling, each checked (`ARCHITECTURE_UCN.md#pp-ucn-names`): `1«` is one token, `1$` two;
 - a character constant takes the prefixes `L`, `u`, `U` (`u8'c'` is `u8` then `'c'` before C23)
   and one character at least, a string literal those prefixes and `u8`; a backslash escapes any
   one character, as clang lexes an unknown escape; an unterminated literal is one OTHER token to

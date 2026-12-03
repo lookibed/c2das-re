@@ -3,6 +3,7 @@ require dastest/testing_boost public
 require strings
 require daslib/strings_boost
 require ../pp_lexer.das
+require ../pp_ucn_names.das
 
 //! `frontend/pp_lexer.das`: C11 preprocessing tokens over a byte view, placed in the original file
 //! through line splices, identifiers interned, nothing allocated per token.
@@ -299,6 +300,8 @@ def test_ucn_named_unknown(t : T?) {
                 " | 1:35 character 'e' cannot be specified by a universal character name"))
     t |> equal(lexed_with_diags("a\\N\{);/* x \}"),
                "I:a O:\\N\{);/* x \} | 1:5 ');/* x ' is not a valid Unicode character name")
+    t |> equal(lexed_with_diags("x\\N\{HANGUL SYLLABLX GA\}"),
+               "I:x O:\\N\{HANGUL SYLLABLX GA\} | 1:5 'HANGUL SYLLABLX GA' is not a valid Unicode character name")
 }
 
 [test(description = "a named UCN naming a control character or another character below U+00A0 (`$`, `@`, a backquote, a blank) is the numeric UCN's refusal: an OTHER token with clang's error at its backslash; one naming Unicode whitespace ends the name with none, and one Annex D.1 does not admit first is an OTHER token with none")]
@@ -312,15 +315,28 @@ def test_ucn_named_refused(t : T?) {
 [test(description = "`\\N\{\}`, a `\\N\{` no `\}` closes on its line and a `\\N` with no `\{` are no UCN: the backslash is an OTHER token alone and no error, as clang 22 -E lexes them under -w; the name ends at its line's end")]
 def test_ucn_named_incomplete(t : T?) {
     t |> equal(lexed_with_diags("\\N\{\}"), "O:\\ I:N P:\{ P:\}")
+    t |> equal(lexed_with_diags("ab\\N\{\}"), "I:ab O:\\ I:N P:\{ P:\}")
     t |> equal(lexed_with_diags("a\\N\{x\n\}"), "I:a O:\\ I:N P:\{ I:x P:\}")
     t |> equal(lexed_with_diags("a\\N\{\}) a\\N\{) a\\N) a\\NARG)"),
                "I:a O:\\ I:N P:\{ P:\} P:) I:a O:\\ I:N P:\{ P:) I:a O:\\ I:N P:) I:a O:\\ I:NARG P:)")
 }
 
-[test(description = "a named UCN in a pp-number continues it when clang reads the name, its spelling kept; one it refuses ends the number before it, an OTHER token with clang's error (clang 22 -dump-tokens)")]
+[test(description = "a named UCN in a pp-number continues it when clang reads the name, its spelling kept; one it refuses ends the number before it, an OTHER token with clang's error, and so do one naming Unicode whitespace and `\\N\{\}`, which is no UCN, with none (clang 22 -dump-tokens)")]
 def test_ucn_named_in_pp_number(t : T?) {
     t |> equal(lexed_with_diags("1\\N\{GREEK SMALL LETTER ALPHA\} 0x1\\N\{GREEK SMALL LETTER ALPHA\}2 1\\N\{BOGUS\} 1\\N\{NULL\}"),
                "N:1\\N\{GREEK SMALL LETTER ALPHA\} N:0x1\\N\{GREEK SMALL LETTER ALPHA\}2 N:1 O:\\N\{BOGUS\} N:1 O:\\N\{NULL\} | 1:68 'BOGUS' is not a valid Unicode character name | 1:76 universal character name refers to a control character")
+    t |> equal(lexed_with_diags("1\\N\{NO-BREAK SPACE\}b 1\\N\{\}b"), "N:1 O:\\N\{NO-BREAK SPACE\} I:b N:1 O:\\ I:N P:\{ P:\} I:b")
+}
+
+[test(description = "a numeric UCN in a pp-number, delimited `\\u\{...\}` too, is read as a named one is: one clang refuses - a control or another basic character, a surrogate - ends the number before it, an OTHER token with clang's error at its backslash, and Unicode whitespace ends it with none; a code point past U+10FFFF and any other continue it, its spelling kept (clang 22 -dump-tokens)")]
+def test_ucn_in_pp_number(t : T?) {
+    t |> equal(lexed_with_diags("1\\u3000b 1\\u0001b 1\\uD800b 1\\u0041b 1\\u0024b 1\\U00110000b 1\\u00C0b 0x1\\u0001p+1 1\\U0000180Eb"),
+               ("N:1 O:\\u3000 I:b N:1 O:\\u0001 I:b N:1 O:\\uD800 I:b N:1 O:\\u0041 I:b N:1 O:\\u0024 I:b N:1\\U00110000b N:1\\u00C0b N:0x1 O:\\u0001 I:p P:+ N:1 N:1 O:\\U0000180E I:b" +
+                " | 1:11 universal character name refers to a control character | 1:20 invalid universal character | 1:29 character 'A' cannot be specified by a universal character name" +
+                " | 1:38 character '$' cannot be specified by a universal character name | 1:71 universal character name refers to a control character"))
+    t |> equal(lexed_with_diags("1\\u\{e9\}b 1\\u\{3000\}b 1\\u\{41\}b 1\\u\{110000\}b 1\\u\{D800\}b 0x1\\u\{e9\}p+1"),
+               ("N:1\\u\{e9\}b N:1 O:\\u\{3000\} I:b N:1 O:\\u\{41\} I:b N:1\\u\{110000\}b N:1 O:\\u\{D800\} I:b N:0x1\\u\{e9\}p+1" +
+                " | 1:22 character 'A' cannot be specified by a universal character name | 1:44 invalid universal character"))
 }
 
 [test(description = "comments are skipped as one space: `has_space` follows them, `at_bol` only a newline outside them (C11 6.10p2)")]
@@ -643,6 +659,20 @@ def test_token_range(t : T?) {
 [test(description = "a UCN from U+0800 to U+FFFF is its three UTF-8 bytes: \\u4e00x, \\u\{4e00\} and the source's own character are one name, as clang reads them")]
 def test_ucn_three_byte_names(t : T?) {
     t |> equal(names("\\u4e00x \\u\{4e00\} \u4e00 \\U00004E00"), "\u4e00x \u4e00 =\u4e00 =\u4e00")
+}
+
+[test(description = "every block's first name of the generated table, which the lookup's binary search compares a name with, is read to its own code point: a name equal to a block's first one is found in that block")]
+def test_ucn_name_block_heads(t : T?) {
+    var wrong = 0
+    for (head in UCN_NAME_BLOCKS) {
+        let colon = find(head, ":")
+        let comma = find(head, ",")
+        let name = slice(head, 1, colon)
+        let cp = to_int(slice(head, colon + 1, comma < 0 ? length(head) : comma), true)
+        wrong += pp_ucn_name(unsafe(reinterpret<uint8 const?>(name)), 0, length(name)) == cp ? 0 : 1
+    }
+    t |> equal(wrong, 0)
+    t |> success(length(UCN_NAME_BLOCKS) > 1000)
 }
 
 [test(description = "lexing names spelled with UCNs allocates nothing once each name is interned: the name buffer is reused and no string is made per token")]

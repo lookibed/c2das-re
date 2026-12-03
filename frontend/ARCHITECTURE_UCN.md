@@ -54,10 +54,11 @@ name` at the name's first byte, on a directive's line too and not in a skipped g
 does not look the name up. `\N{}`, a `\N{` no `}` closes on its line and a `\N` with no `{` are no
 UCN: the name ends before the backslash, which first is an OTHER token alone, with no error.
 
-A pp-number (`pp_number`) takes a named UCN whose name resolves to a code point an identifier may
-continue with; one that does not ends the number before its backslash. In an `#if` character
-constant (`named_escape`, `pp_eval.das`) the escape's value is the code point, checked as a numeric
-UCN's; a missing `{`, a missing `}`, an empty name and an unknown one are clang's four errors. The
-C-token stage reads a named UCN in an identifier through the same lookup
-(`names_basic_character`). A named escape in any other literal stays unread (`compare/pp`
-`impl_ucn.c`).
+A pp-number (`pp_number`) reads a UCN of every spelling - `\uXXXX`, `\UXXXXXXXX`, `\u{...}`,
+`\N{...}` - by the identifier's checks: one clang refuses (`UcnFault`) or one naming Unicode
+whitespace ends the number before its backslash, and any other continues it, a code point past
+U+10FFFF too, as clang lexes them. In an `#if` character constant (`named_escape`, `pp_eval.das`)
+the escape's value is the code point, checked as a numeric UCN's; a missing `{`, a missing `}`, an
+empty name and an unknown one are clang's four errors. The C-token stage reads a named UCN in an
+identifier through the same lookup (`names_basic_character`). A named escape in any other literal
+stays unread (`compare/pp` `impl_ucn.c`).

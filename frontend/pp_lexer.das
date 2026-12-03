@@ -453,15 +453,16 @@ def private identifier_or_ucn(var lx : FlexLexer) : int {
     return int(ucn ? PpTok.UCN_IDENTIFIER : PpTok.IDENTIFIER)
 }
 
-//! the pp-number rule's token, as clang lexes it: a named UCN continues the number when clang reads
-//! it as a name's, and else ends the number before its backslash
+//! the pp-number rule's token, as clang lexes it: a UCN - numeric or named - continues the number
+//! unless clang refuses it (`UcnFault`) or it names Unicode whitespace, which end the number before
+//! its backslash
 [arch(at="ARCHITECTURE_UCN.md#pp-ucn-names")]
 def private pp_number(var lx : FlexLexer) : int {
     let p = unsafe(lx.data + lx.tok.start)
     let len = lx.tok.len
     var i = 0
     while (i < len) {
-        if (int(unsafe(p[i])) != '\\' || i + 1 >= len || int(unsafe(p[i + 1])) != 'N') {
+        if (int(unsafe(p[i])) != '\\') {
             i++
             continue
         }
@@ -573,7 +574,7 @@ def private pp_scan(var lx : FlexLexer) : bool {  // nolint:STYLE038 - a rule li
     rule("(?:[a-zA-Z_$\\u00A8\\u00AA\\u00AD\\u00AF\\u00B2-\\u00B5\\u00B7-\\u00BA\\u00BC-\\u00BE\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u00FF\\u0100-\\u02FF\\u0370-\\u167F\\u1681-\\u180D\\u180F-\\u1DBF\\u1E00-\\u1FFF\\u200B-\\u200D\\u202A-\\u202E\\u203F-\\u2040\\u2054\\u2060-\\u206F\\u2070-\\u20CF\\u2100-\\u218F\\u2460-\\u24FF\\u2776-\\u2793\\u2C00-\\u2DFF\\u2E80-\\u2FFF\\u3004-\\u3007\\u3021-\\u302F\\u3031-\\u303F\\u3040-\\uD7FF\\uF900-\\uFD3D\\uFD40-\\uFDCF\\uFDF0-\\uFE1F\\uFE30-\\uFE44\\uFE47-\\uFFFD\\U00010000-\\U0001FFFD\\U00020000-\\U0002FFFD\\U00030000-\\U0003FFFD\\U00040000-\\U0004FFFD\\U00050000-\\U0005FFFD\\U00060000-\\U0006FFFD\\U00070000-\\U0007FFFD\\U00080000-\\U0008FFFD\\U00090000-\\U0009FFFD\\U000A0000-\\U000AFFFD\\U000B0000-\\U000BFFFD\\U000C0000-\\U000CFFFD\\U000D0000-\\U000DFFFD\\U000E0000-\\U000EFFFD]|\\\\u[0-9a-fA-F]\{4\}|\\\\U[0-9a-fA-F]\{8\}|\\\\u\\\{[0-9a-fA-F]+\\\}|\\\\N\\\{[^}\\n]*\\\})(?:[a-zA-Z_$0-9\\u0080-\\u0084\\u0086-\\u009F\\u00A1-\\u167F\\u1681-\\u180D\\u180F-\\u1FFF\\u200B-\\u2027\\u202A-\\u202E\\u2030-\\u205E\\u2060-\\u2FFF\\u3001-\\uD7FF\\uE000-\\U0010FFFF]|\\\\u[0-9a-fA-F]\{4\}|\\\\U[0-9a-fA-F]\{8\}|\\\\u\\\{[0-9a-fA-F]+\\\}|\\\\N\\\{[^}\\n]*\\\})*") {
         lx |> emit(identifier_or_ucn(lx))
     }
-    rule("\\.?[0-9](?:[0-9a-zA-Z_.\\u0080-\\u0084\\u0086-\\u009F\\u00A1-\\u167F\\u1681-\\u180D\\u180F-\\u1FFF\\u200B-\\u2027\\u202A-\\u202E\\u2030-\\u205E\\u2060-\\u2FFF\\u3001-\\uD7FF\\uE000-\\U0010FFFF]|\\\\u[0-9a-fA-F]\{4\}|\\\\U[0-9a-fA-F]\{8\}|\\\\N\\\{[^}\\n]*\\\}|[eEpP][+\\-])*") {
+    rule("\\.?[0-9](?:[0-9a-zA-Z_.\\u0080-\\u0084\\u0086-\\u009F\\u00A1-\\u167F\\u1681-\\u180D\\u180F-\\u1FFF\\u200B-\\u2027\\u202A-\\u202E\\u2030-\\u205E\\u2060-\\u2FFF\\u3001-\\uD7FF\\uE000-\\U0010FFFF]|\\\\u[0-9a-fA-F]\{4\}|\\\\U[0-9a-fA-F]\{8\}|\\\\u\\\{[0-9a-fA-F]+\\\}|\\\\N\\\{[^}\\n]*\\\}|[eEpP][+\\-])*") {
         lx |> emit(pp_number(lx))
     }
     rule("[uUL]?'(?:[^'\\\\\\n]|\\\\[^\\n])+'") {
