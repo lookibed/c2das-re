@@ -575,7 +575,7 @@ def c_case_value(var r : CIr; var p : CParser; n : int; tok : int; var v : int64
         c_refuse(r, p, tok, "this case label")
         return false
     } elif (dumper_a < 0 || (dumper_a > 0 && theirs != v)) {
-        c_refuse(r, p, tok, "a case value Dumper A folds apart from clang's", " (its fold drops the casts and holds every step in 64 bits)")
+        c_refuse(r, p, tok, "a case value clang's casts and widths decide", " (Dumper C's own fold drops the casts and holds every step in 64 bits)")
         return false
     }
     return true

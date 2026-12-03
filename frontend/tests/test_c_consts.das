@@ -218,15 +218,15 @@ def test_constant_edges(t : T?) {
 def test_case_values(t : T?) {
     t |> equal(consts_of("void g(int x) \{ switch (x) \{ case (char)200: case 1 < 2: case sizeof(int): case 1 ? 5 : 6: ; \} \}"), "case 200 ; case 1 ; case 4 ; case 5")
     t |> equal(consts_of("void g(int x) \{ switch (x) \{ case (signed char)255: ; \} \}"),
-               "error: t.c:1:30: a case value Dumper A folds apart from clang's is not typed yet (its fold drops the casts and holds every step in 64 bits)")
+               "error: t.c:1:30: a case value clang's casts and widths decide is not typed yet (Dumper C's own fold drops the casts and holds every step in 64 bits)")
     t |> equal(consts_of("void g(int x) \{ switch (x) \{ case 1 << 31: ; \} \}"),
-               "error: t.c:1:30: a case value Dumper A folds apart from clang's is not typed yet (its fold drops the casts and holds every step in 64 bits)")
+               "error: t.c:1:30: a case value clang's casts and widths decide is not typed yet (Dumper C's own fold drops the casts and holds every step in 64 bits)")
     t |> equal(consts_of("void g(int x) \{ switch (x) \{ case (int)0xffffffffffffffffu: ; \} \}"),
-               "error: t.c:1:30: a case value Dumper A folds apart from clang's is not typed yet (its fold drops the casts and holds every step in 64 bits)")
+               "error: t.c:1:30: a case value clang's casts and widths decide is not typed yet (Dumper C's own fold drops the casts and holds every step in 64 bits)")
     t |> equal(consts_of("void g(unsigned long x) \{ switch (x) \{ case 9223372036854775808u: ; \} \}"),
-               "error: t.c:1:40: a case value Dumper A folds apart from clang's is not typed yet (its fold drops the casts and holds every step in 64 bits)")
+               "error: t.c:1:40: a case value clang's casts and widths decide is not typed yet (Dumper C's own fold drops the casts and holds every step in 64 bits)")
     t |> equal(consts_of("void g(unsigned long x) \{ switch (x) \{ case 0xffffffffffffffffu >> 60: ; \} \}"),
-               "error: t.c:1:40: a case value Dumper A folds apart from clang's is not typed yet (its fold drops the casts and holds every step in 64 bits)")
+               "error: t.c:1:40: a case value clang's casts and widths decide is not typed yet (Dumper C's own fold drops the casts and holds every step in 64 bits)")
 }
 
 [test(description = "a static object's initializer: an arithmetic constant, an address constant - an object, a member, an element, a string literal, a function, a pointer step, a file-scope compound literal, an address as a pointer-wide integer - taken")]
@@ -406,13 +406,13 @@ def test_static_initializer_arms(t : T?) {
 
 [test(description = "case values: an enumerator in Dumper A's fold, labels Dumper A does not fold written as clang's (a comparison operand, a division by zero only Dumper A's fold meets), refused where its 64-bit fold has no value or another (LLONG_MIN / -1, a shift count past 63); a case range refused; labels converted to the switch's promoted type, char and unsigned char")]
 def test_case_value_arms(t : T?) {
-    t |> equal(consts_of("enum \{ E0 \}; void f(int c) \{ switch (c) \{ case (signed char)255 + E0: ; \} \}"), "error: t.c:1:43: a case value Dumper A folds apart from clang's is not typed yet (its fold drops the casts and holds every step in 64 bits)")
+    t |> equal(consts_of("enum \{ E0 \}; void f(int c) \{ switch (c) \{ case (signed char)255 + E0: ; \} \}"), "error: t.c:1:43: a case value clang's casts and widths decide is not typed yet (Dumper C's own fold drops the casts and holds every step in 64 bits)")
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case -(1 < 2): ; \} \}"), "case -1")
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 + (1 < 2): ; \} \}"), "case 2")
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 / ((signed char)255 - 255): ; \} \}"), "case 0")
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 % ((signed char)255 - 255): ; \} \}"), "case 1")
-    t |> equal(consts_of("void f(long c) \{ switch (c) \{ case (-9223372036854775807L - 1) / -1: ; \} \}"), "error: t.c:1:31: a case value Dumper A folds apart from clang's is not typed yet (its fold drops the casts and holds every step in 64 bits)")
-    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 << (char)256: ; \} \}"), "error: t.c:1:30: a case value Dumper A folds apart from clang's is not typed yet (its fold drops the casts and holds every step in 64 bits)")
+    t |> equal(consts_of("void f(long c) \{ switch (c) \{ case (-9223372036854775807L - 1) / -1: ; \} \}"), "error: t.c:1:31: a case value clang's casts and widths decide is not typed yet (Dumper C's own fold drops the casts and holds every step in 64 bits)")
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 << (char)256: ; \} \}"), "error: t.c:1:30: a case value clang's casts and widths decide is not typed yet (Dumper C's own fold drops the casts and holds every step in 64 bits)")
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 ... 3: ; \} \}"), "error: t.c:1:30: this case label is not typed yet")
     t |> equal(consts_of("void f(char c) \{ switch (c) \{ case 0: case 256: ; \} \}"), "case 0 ; case 256")
     t |> equal(consts_of("void f(unsigned char c) \{ switch (c) \{ case -1: case 255: ; \} \}"), "case -1 ; case 255")
