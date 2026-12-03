@@ -393,7 +393,22 @@ def test_dumper_c_pragma_loop_exprs(t : T?) {
         ("#pragma unroll ((int)(1.5 * n))", "3:29: expression is not an integer constant expression"),
         ("#pragma unroll (n || 1)", "3:17: expression is not an integer constant expression"),
         ("#pragma unroll (-8 >> -1)", "3:20: invalid value '-16'; must be positive"),
-        ("#pragma unroll (1u << 33)", "3:20: value '2147483648' is too large")
+        ("#pragma unroll (1u << 33)", "3:20: value '2147483648' is too large"),
+        // clang refuses each: its CheckICE, the evaluator's stop (probes ctl2/h13-h41)
+        ("#pragma unroll ((1, 2))", "3:17: expression is not an integer constant expression"),
+        ("#pragma unroll ((1 / 0) ? 1 : 2)", "3:17: expression is not an integer constant expression"),
+        ("#pragma unroll (1L << 31)", "3:20: value '2147483648' is too large"),
+        ("#pragma unroll (0ul - 1)", "3:21: value '18446744073709551615' is too large"),
+        ("#pragma unroll (__builtin_expect(n, 4))", "3:34: expression is not an integer constant expression"),
+        ("#pragma unroll (__builtin_expect(4 + n, 4))", "3:38: expression is not an integer constant expression"),
+        ("#pragma unroll (4 + n || 1)", "3:21: expression is not an integer constant expression"),
+        ("#pragma unroll (4 + n && 0)", "3:21: expression is not an integer constant expression"),
+        ("#pragma unroll ((int)(long)((char*)0 + 1) + n)", "3:45: expression is not an integer constant expression"),
+        ("static const int K = 4;\n#pragma unroll (K + n)", "4:21: expression is not an integer constant expression"),
+        ("static int g2;\n#pragma unroll ((int)(long)(&g2 + 1) + n)", "4:17: expression is not an integer constant expression"),
+        ("static int g2;\n#pragma unroll ((int)(&g2 - &s) + n)", "4:17: expression is not an integer constant expression"),
+        ("static int g2[4];\n#pragma unroll ((int)(g2 + 9 - g2) + n)", "4:38: expression is not an integer constant expression"),
+        ("#pragma unroll (1 + 08)", "3:22: invalid digit '8' in octal constant")
     ]
     for (row, k in rows, range(100)) {
         t |> equal(both_refuse("le{k}.c", head + row._0 + tail), row._1)
@@ -407,14 +422,17 @@ def test_dumper_c_pragma_loop_exprs(t : T?) {
         t |> equal(both_dumpers(path, DumpInputs()), "")
     }
     // clang accepts each: an operand left unevaluated, a floating constant cast at once, a shift count past
-    // the width or below 0, `__builtin_expect` (probes d1d/u01-u56)
+    // the width or below 0, `__builtin_expect` whose second argument clang's evaluator never reads (probes d1d/u01-u56,
+    // ctl2/h14-h47)
     for (form, k in fixed_array("#pragma unroll (1 ? 2 : 1 / 0)", "#pragma unroll (0 ? 1 / 0 : 2)", "#pragma unroll (1 || 1 / 0)",
                                 "#pragma unroll (0 && 1 / 0)", "#pragma unroll (1 ? 2 : 2147483647 + 1)", "#pragma unroll ((int)4.0)",
                                 "#pragma unroll ((int)4.5)", "#pragma unroll (1 ? 2 : 1 % 0)", "#pragma unroll (1 ? 2 : (-2147483647 - 1) / -1)",
                                 "#pragma unroll (1 ? 2 : 1 << 40)", "#pragma unroll ((1 || 1 / 0) + 1)", "#pragma clang loop unroll_count(1 ? 2 : 1 / 0)",
                                 "#pragma clang loop vectorize_width(1 ? 4 : 1 / 0, fixed)", "#pragma GCC unroll 1 ? 2 : 1 / 0",
                                 "#pragma unroll (0 ? 2 : 1 ? 3 : 1 / 0)", "#pragma unroll (1 ? 2 : 0 / 0)", "#pragma unroll (__builtin_expect(4, 1))",
-                                "#pragma unroll (1 << -1)"), range(100)) {
+                                "#pragma unroll (1 << -1)", "#pragma unroll (1 || (1, 2))", "#pragma unroll (!0 + 3)",
+                                "#pragma unroll (__builtin_expect(4, n))", "#pragma unroll (__builtin_expect(4, 1 / 0))",
+                                "#pragma unroll (__builtin_expect(4, s = 1))", "#pragma unroll (__builtin_expect(4, f(1)))"), range(100)) {
         let path = path_join(test_temp_dir(), "la{k}.c")
         fwrite(path, head + form + tail + "int main(void) \{ return f(10) - 45; \}\n")
         t |> equal(both_dumpers(path, DumpInputs()), "")

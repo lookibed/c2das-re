@@ -259,6 +259,11 @@ def private held_in(r : CIr; t : int; v : int64) : int64 {
     return r.pool[t].is_signed && (low >> int64(w - 1)) != 0l ? low - (1l << int64(w)) : low
 }
 
+//! Whether C-IR call `x` is `__builtin_expect(v, e)`, whose value is `v`.
+def c_is_expect(x : CirExpr?) : bool {
+    return x.e == "call" && x.fn != null && x.fn.e == "cast" && x.fn.a != null && x.fn.a.e == "ref" && x.fn.a.name == "__builtin_expect" && length(x.args) == 2
+}
+
 //! The value of integer constant expression `x` (C11 6.6) into `v`: literals, integer casts, the
 //! unary, binary, logical and conditional operators, `sizeof`, `__builtin_expect`; false for any other node.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-constants")]
@@ -291,9 +296,8 @@ def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
         return false if (!c_fold(r, x.c, c))
         return c_fold(r, c != 0l ? x.a : x.b, v)
     } elif (x.e == "call") {
-        // `__builtin_expect(v, e)` is `v`, both evaluated
-        let expected = x.fn != null && x.fn.e == "cast" && x.fn.a != null && x.fn.a.e == "ref" && x.fn.a.name == "__builtin_expect" && length(x.args) == 2
-        return expected && c_fold(r, x.args[1], v) && c_fold(r, x.args[0], v)
+        // `__builtin_expect(v, e)` is `v`; clang's evaluator never evaluates `e`
+        return c_is_expect(x) && c_fold(r, x.args[0], v)
     }
     return x.e == "bin" && fold_bin(r, x, v)
 }

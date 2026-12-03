@@ -379,6 +379,8 @@ def private fold_state(r : CIr; x : CirExpr?; statics : int) : Fold {
         var v = 0l
         return Fold.unsure if (c != Fold.folds || !c_fold(r, x.c, v))
         return fold_state(r, v != 0l ? x.a : x.b, statics)
+    } elif (e == "call" && statics == NO_STATIC && c_is_expect(x)) {
+        return fold_state(r, x.args[0], statics)
     } elif (e == "call") {
         // a builtin can fold; a function never does
         return x.fn != null && x.fn.e == "cast" && x.fn.a != null && x.fn.a.e == "ref" && starts_with(x.fn.a.name, "__builtin_") ? Fold.unsure : Fold.fails
@@ -625,12 +627,9 @@ def private hint_count_value(var r : CIr; var p : CParser; n : int; allow_zero :
     let ice = ice_kind(r, x)
     let folded = ice == ICE && c_fold(r, x, v)
     delete_expr(x)
-    if (ice != ICE) {
+    if (!folded) {
         let stop = evaluation_stop(r, p, n)
         c_clang_error(r, c_where(p.unit, stop.x == STOP_AT ? stop.y : p.ast.nodes[n].tok), "expression is not an integer constant expression")
-        return false
-    } elif (!folded) {
-        c_refuse(r, p, p.ast.nodes[n].tok, "a loop-hint count clang's check takes and the builder does not fold")
         return false
     }
     let unsigned_value = !r.pool[t].is_signed
@@ -726,12 +725,23 @@ def private evaluation_stop(var r : CIr; var p : CParser; n : int) : int2 {
     var v = 0l
     if (k == CNode.INT || k == CNode.FLOAT || k == CNode.CHAR || k == CNode.STRING || k == CNode.TYPES_COMPATIBLE || k == CNode.OFFSETOF) {
         return int2(STOP_NONE, -1)
+    } elif (k == CNode.CALL && !c_fold_node(r, p, n, v) && expect_call(p, node)) {
+        let arg = evaluation_stop(r, p, node.b)
+        return arg.x != STOP_NONE ? arg : int2(STOP_AT, node.tok)
     } elif (k == CNode.SIZEOF_TYPE || k == CNode.SIZEOF_EXPR || k == CNode.ALIGNOF_TYPE || k == CNode.ALIGNOF_EXPR || k == CNode.IDENT || k == CNode.CALL) {
-        return c_fold_node(r, p, n, v) || (k == CNode.IDENT && reads_static_const(r, p, n)) ? int2(STOP_NONE, -1) : int2(STOP_AT, node.tok)
+        let held = k == CNode.IDENT && (reads_static_const(r, p, n) || node_kind(r, p, n) == "array")
+        return c_fold_node(r, p, n, v) || held ? int2(STOP_NONE, -1) : int2(STOP_AT, node.tok)
     } elif (k == CNode.PAREN || k == CNode.EXTENSION) {
         return evaluation_stop(r, p, node.a)
     } elif (k == CNode.CAST) {
-        return evaluation_stop(r, p, node.b)
+        let inner = evaluation_stop(r, p, node.b)
+        return inner if (inner.x != STOP_NONE)
+        // an address cast to an integer narrower than itself
+        let to = node_type(r, p, n)
+        let from = node_type(r, p, node.b)
+        return inner if (to < 0 || from < 0 || !is_int(r, to))
+        let address = r.pool[from].k == "ptr" ? pointer_base(r, p, node.b).x != BASE_NULL : holds_address(r, p, node.b)
+        return address && r.pool[to].w < r.pool[from].w ? int2(STOP_AT, node.tok) : inner
     } elif (k == CNode.UNARY && node.op == '&') {
         return int2(STOP_NONE, -1)
     } elif (k == CNode.UNARY && (node.op == '+' || node.op == '-' || node.op == '~' || node.op == '!')) {
@@ -755,8 +765,7 @@ def private binary_stop(var r : CIr; var p : CParser; n : int) : int2 {
             return int2(STOP_NONE, -1) if (c_fold_node(r, p, node.a, v) && (v != 0l) == lor)
             return evaluation_stop(r, p, node.b)
         }
-        // a right operand that decides gives the value with the left one's failure kept as no note of its own
-        return c_fold_node(r, p, node.b, v) && (v != 0l) == lor ? int2(STOP_OTHER, -1) : a
+        return a
     }
     return a if (a.x != STOP_NONE)
     let b = evaluation_stop(r, p, node.b)
@@ -767,10 +776,69 @@ def private binary_stop(var r : CIr; var p : CParser; n : int) : int2 {
         delete_expr(x)
         return int2(STOP_OTHER, -1) if (traps)
     }
-    var t = -1
-    let folds = c_fold_node_type(r, p, n, v, t)
-    // pointer arithmetic clang's evaluator rejects with a note of its own
-    return folds || (t >= 0 && (is_int(r, t) || is_float(r, t))) ? int2(STOP_NONE, -1) : int2(STOP_OTHER, -1)
+    // a difference of pointers into two objects, which clang's evaluator rejects with a note of its own
+    let pointers = node.op == '-' && node_kind(r, p, node.a) == "ptr" && node_kind(r, p, node.b) == "ptr"
+    return pointers && pointer_base(r, p, node.a) != pointer_base(r, p, node.b) ? int2(STOP_OTHER, -1) : int2(STOP_NONE, -1)
+}
+
+// the base of pointer node `n` as clang's evaluator holds it: `(BASE_NULL, 0)` for an integer cast to
+// a pointer, `(BASE_OBJECT, sym)` for an address within the object named `sym`, `(BASE_UNKNOWN, n)` else
+let private BASE_NULL = 0
+let private BASE_OBJECT = 1
+let private BASE_UNKNOWN = 2
+
+def private pointer_base(var r : CIr; var p : CParser; n : int) : int2 {
+    let node = p.ast.nodes[n]
+    let k = node.kind
+    if (k == CNode.PAREN || k == CNode.EXTENSION) {
+        return pointer_base(r, p, node.a)
+    } elif (k == CNode.CAST) {
+        let from = node_type(r, p, node.b)
+        return from >= 0 && is_int(r, from) ? int2(BASE_NULL, 0) : pointer_base(r, p, node.b)
+    } elif (k == CNode.UNARY && node.op == '&') {
+        var o = node.a
+        while (p.ast.nodes[o].kind == CNode.PAREN || p.ast.nodes[o].kind == CNode.INDEX || p.ast.nodes[o].kind == CNode.MEMBER) {
+            o = p.ast.nodes[o].a
+        }
+        return p.ast.nodes[o].kind == CNode.IDENT ? int2(BASE_OBJECT, p.ast.nodes[o].a) : int2(BASE_UNKNOWN, n)
+    } elif (k == CNode.IDENT && node_kind(r, p, n) == "array") {
+        return int2(BASE_OBJECT, node.a)
+    } elif (k == CNode.BINARY && (node.op == '+' || node.op == '-')) {
+        return pointer_base(r, p, node_kind(r, p, node.a) == "ptr" || node_kind(r, p, node.a) == "array" ? node.a : node.b)
+    }
+    return int2(BASE_UNKNOWN, n)
+}
+
+// whether integer node `n` holds an address cast to an integer as wide as the pointer, which clang's
+// evaluator keeps as the address
+def private holds_address(var r : CIr; var p : CParser; n : int) : bool {
+    let node = p.ast.nodes[n]
+    if (node.kind == CNode.PAREN || node.kind == CNode.EXTENSION) {
+        return holds_address(r, p, node.a)
+    } elif (node.kind != CNode.CAST) {
+        return false
+    }
+    return node_kind(r, p, node.b) == "ptr" ? pointer_base(r, p, node.b).x != BASE_NULL : holds_address(r, p, node.b)
+}
+
+// the unqualified pool type of expression node `n`, -1 where it is not typed
+def private node_type(var r : CIr; var p : CParser; n : int) : int {
+    var x = c_expr(r, p, n)
+    let t = x != null ? r.unqualified[x.t] : -1
+    delete_expr(x)
+    return t
+}
+
+// the kind of expression node `n`'s pool type, empty where it is not typed
+def private node_kind(var r : CIr; var p : CParser; n : int) : string {
+    let t = node_type(r, p, n)
+    return t >= 0 ? r.pool[t].k : ""
+}
+
+// whether call node `node` calls `__builtin_expect` with two arguments
+def private expect_call(var p : CParser; node : CNodeRec) : bool {
+    let callee = p.ast.nodes[node.a]
+    return callee.kind == CNode.IDENT && c_symbol_text(p.unit, callee.a) == "__builtin_expect" && node.b >= 0 && p.ast.nodes[node.b].next >= 0
 }
 
 // whether identifier node `n` reads a const object of static storage, whose initializer clang's

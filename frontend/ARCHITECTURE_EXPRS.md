@@ -109,7 +109,7 @@ to the width, unsigned arithmetic for unsigned operands), as clang folds them: a
 wraps, `LLONG_MIN / -1` is `LLONG_MIN` and `% -1` 0 with no trap, a shift count below 0 shifts the
 other way by its magnitude and one past the promoted left operand's width less one is that width less
 one, `&&` and `||` leave the right operand unevaluated where the left one decides, and
-`__builtin_expect(v, e)` is `v`. A division by zero does not fold, nor does a comma operator (no
+`__builtin_expect(v, e)` is `v`, `e` never evaluated, as clang's evaluator reads it. A division by zero does not fold, nor does a comma operator (no
 integer constant expression holds one). It is
 the unit's one evaluator: for a `case` label (its `v` and a GNU range's `hi`,
 `ARCHITECTURE_CONSTS.md` section 77), an index designator, and through

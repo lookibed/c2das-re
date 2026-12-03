@@ -110,9 +110,12 @@ it: a count of no integer type, or of `_Bool` or a character type, is "invalid a
 constant expression" where clang's `CheckICE` (`ice_kind`) finds none: a variable, a call other than a
 builtin's that folds, an assignment, a cast other than an integer one or a floating constant's that fits,
 or an operand clang evaluates that holds a comma, a division by zero or `INT_MIN / -1`; such an operand
-left unevaluated by `?:`, `&&` or `||` is taken, a variable there is not. The error stands where
-clang's evaluator stops (`evaluation_stop`): at the `getExprLoc` of a part it cannot evaluate in its
-order of evaluation, else at the count's first token. A count `CheckICE` takes has `c_fold`'s value; a negative one, or
+left unevaluated by `?:`, `&&` or `||` is taken, a variable there is not. The error stands where clang's evaluator stops
+(`evaluation_stop`): at the `getExprLoc` of a part it cannot evaluate in its order of evaluation - a
+variable other than a static const one or an array, a call, an assignment, `__builtin_expect`'s first argument, a cast of an address to an integer narrower than the
+address, the left operand of `&&` or `||` - else at the count's first token, where a part it rejects
+with a note of its own (a division by zero, a difference of pointers into two objects,
+`pointer_base`) also leaves it. A count `CheckICE` takes has `c_fold`'s value, which every such count has; a negative one, or
 0 where the hint takes no 0, is "invalid value '<v>'; must be positive", and one past 31 bits "value
 '<v>' is too large", an unsigned one printed unsigned. The type and value errors stand where clang's
 `getExprLoc` puts the count: a binary operator's operator, else its first token. A `#pragma unroll`
