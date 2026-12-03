@@ -1,7 +1,7 @@
 # frontend Architecture - macro expansion
 
 Companion to `ARCHITECTURE.md` in this folder; section numbers are unique across the family
-(`ARCHITECTURE_PP.md` holds sections 5 to 13, 53 and 54; this file 29 to 37 and 55 to 57).
+(`ARCHITECTURE_PP.md` holds sections 5 to 12, 53 and 54, `ARCHITECTURE_PP_PRAGMAS.md` 13; this file 29 to 37 and 55 to 57).
 
 ## 29. The expansion over the directive layer {#pp-expansion}
 

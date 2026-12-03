@@ -16,7 +16,7 @@ record of the suites and the projects.
 or union, the record's `packed` and `aligned(N)` (the largest of its `aligned` attributes, 0 for
 none; a bare `aligned` is the target's largest alignment, 16, which the caller resolves), the
 `#pragma pack` value in force at the definition (0 for none; the pack ledger of
-`ARCHITECTURE_PP.md` section 13 holds it), `ms_struct`, and the members in declaration order. A
+`ARCHITECTURE_PP_PRAGMAS.md` section 13 holds it), `ms_struct`, and the members in declaration order. A
 `CLayoutMember` is its name (`""` for an unnamed bitfield and for an anonymous member), the size
 and alignment of its type in bytes, whether it is a bitfield and its width, whether it is a
 flexible array member, its own `packed` and largest `aligned(N)` or `_Alignas`, the alignment its

@@ -42,7 +42,7 @@ unit must be clean, and neither list excuses anything.
 
 clang's `-E` consumes `#pragma GCC system_header` and `#pragma GCC dependency` and prints no line
 for them, and the preprocessor's ledger keeps them as it keeps every pragma
-(`frontend/ARCHITECTURE_PP.md#pp-pragmas`), so the oracle counts them on neither side
+(`frontend/ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas`), so the oracle counts them on neither side
 (`clang_consumes_pragma`).
 
 A unit's difference line is gcc's part - clang's and gcc's first difference, `clang refuses, gcc

@@ -1504,3 +1504,10 @@ def test_places_across_splices(t : T?) {
         t |> equal(expanded(c._0).diags, c._1)
     }
 }
+
+[test(description = "a _Pragma(\"pack(push, ...)\") still open at the end of the translation unit is clang's compile warning at the operator, or at the use of the macro whose body holds it, the innermost first (clang 22 -fsyntax-only: probe fixup_c/i2/u6.c)")]
+def test_pragma_operator_pack_unterminated(t : T?) {
+    let what = "unterminated '#pragma pack (push, ...)' at end of file"
+    let r = expanded("_Pragma(\"pack(push, 2)\")\n#define M _Pragma(\"pack(push, 4)\")\nM\n")
+    t |> equal(r.diags, "W 3:1 {what} | W 1:1 {what}")
+}

@@ -375,6 +375,15 @@ struct PpFrame {
     state : PpFileState
     pending : bool
     held_diags : array<PpDiag>
+    pack_on_entry : int         //!< the pack alignment in force at the `#include`
+    include_at : PpDiagnostic   //!< the place of the `#include`'s name, as a diagnostic there has it
+}
+
+//! a `#pragma pack(push, ...)` not yet popped: its tag, the alignment it saved and the place of its `pack`
+struct PpPackSlot {
+    tag : string
+    current : int
+    pushed : PpDiagnostic
 }
 
 enum private PpDirective {
@@ -449,7 +458,7 @@ struct Preprocessor {
     diags : array<PpDiagnostic>
     pragmas : array<PpPragma>
     packs : array<PpPack>
-    pack_stack : array<PpPack>
+    pack_stack : array<PpPackSlot>
     pack_now : int
     inclusions : array<PpInclusion>
     directive_of : table<int; PpDirective>
@@ -620,9 +629,24 @@ def private diagnose_at(var pp : Preprocessor; severity : PpSeverity; at : PpTok
 }
 
 def private diagnose_held(var pp : Preprocessor; severity : PpSeverity; at : PpHeld; what : string) {
-    pp_add_diag(pp, PpDiagnostic(severity = severity, file = at.file, offset = at.offset, line = at.line, col = at.col,
-                                  pname = pp.state.pname, pline = presumed_line(pp, at.line), what = what,
-                                  undecided = pp_in_undecided_group(pp), raised = pp_reader_place(pp.lx), spelling = at.spelling))
+    pp_add_diag(pp, held_diagnostic(pp, severity, at, what))
+}
+
+//! the diagnostic `what` at the held token `at`, as `diagnose_held` raises it, not yet kept
+def private held_diagnostic(pp : Preprocessor; severity : PpSeverity; at : PpHeld; what : string) : PpDiagnostic {
+    return PpDiagnostic(severity = severity, file = at.file, offset = at.offset, line = at.line, col = at.col,
+                        pname = pp.state.pname, pline = presumed_line(pp, at.line), what = what,
+                        undecided = pp_in_undecided_group(pp), raised = pp_reader_place(pp.lx), spelling = at.spelling)
+}
+
+//! the pack warning `d` of clang's compile, kept as the reader stands now
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
+def private raise_pack_warning(var pp : Preprocessor; d : PpDiagnostic; what : string) {
+    var w = d
+    w.what = what
+    w.compile = true
+    w.raised = pp_reader_place(pp.lx)
+    pp_add_diag(pp, w)
 }
 
 def private diagnose(var pp : Preprocessor; severity : PpSeverity; what : string) {
@@ -662,8 +686,8 @@ def private open_file(var pp : Preprocessor; id : int; path : string; found_at :
 //! suspend the file being read, with its next token, and open file `id`; the lexer diagnostics of
 //! that token, not yet consumed, are held in the frame until the file resumes
 [arch(at="ARCHITECTURE_PP.md#pp-diags")]
-def private push_file(var pp : Preprocessor; id : int; path : string; found_at : int; var bytes : array<uint8>) {
-    var frame = PpFrame(lx <- pp.lx, state = pp.state, pending = pp.pending)
+def private push_file(var pp : Preprocessor; id : int; path : string; found_at : int; var bytes : array<uint8>; include_at : PpDiagnostic = PpDiagnostic()) {
+    var frame = PpFrame(lx <- pp.lx, state = pp.state, pending = pp.pending, pack_on_entry = pp.pack_now, include_at = include_at)
     pp.lx.flex.syms <- frame.lx.flex.syms
     pp.lx.diags <- frame.lx.diags
     if (pp.lexer_diags_seen < length(pp.lx.diags)) {
@@ -696,6 +720,9 @@ def private pop_file(var pp : Preprocessor) {
     pp.lx.diags |> push_from(frame.held_diags)
     pp.state = frame.state
     pp.pending = frame.pending
+    if (frame.pack_on_entry != pp.pack_now) {
+        raise_pack_warning(pp, frame.include_at, "the current #pragma pack alignment value is modified in the included file")
+    }
 }
 
 //! Start preprocessing `main` read through `provider`: the `predefines` (entries of
@@ -1685,7 +1712,9 @@ def private enter_file(var pp : Preprocessor; at : PpToken; spelled : string; fr
     }
     record_inclusion(pp, at, spelled, id, PpIncludeSkip.none)
     let in_system_header = pp_system_line(pp, pp.state.file, at.line) || (found._1 >= 0 && found._1 >= pp.system_from)
-    push_file(pp, id, found._0, found._1, bytes)
+    let include_at = PpDiagnostic(file = at.file, offset = at.offset, line = at.line, col = at.col, pname = pp.state.pname,
+                                  pline = presumed_line(pp, at.line), undecided = pp_in_undecided_group(pp))
+    push_file(pp, id, found._0, found._1, bytes, include_at)
     pp.files[id].system_lines |> clear()
     if (in_system_header) {
         pp.files[id].system_lines |> push(1)
@@ -2292,7 +2321,7 @@ def private pack_ignored(var pp : Preprocessor; i : int; what : string) : bool {
 }
 
 //! clang's compile warning `what` at `at`, a pragma's token, which its `-E` does not raise
-[arch(at="ARCHITECTURE_PP.md#pp-pragmas")]
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
 def private diagnose_compile(var pp : Preprocessor; at : PpHeld; what : string) {
     let kept = length(pp.diags)
     diagnose_held(pp, PpSeverity.warning, at, what)
@@ -2307,7 +2336,7 @@ def private line_is(pp : Preprocessor; i : int; kind : PpTok) : bool => i < leng
 //! `pack(...)` of `pp.line` from token 1 into the pack ledger, read by clang's grammar: `(` then
 //! `N`, `show`, or `push` or `pop` with `, N`, `, tag` or `, tag, N`, then `)`; false with clang's
 //! warning when it is malformed
-[arch(at="ARCHITECTURE_PP.md#pp-pragmas")]
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
 def private read_pack(var pp : Preprocessor; at : PpToken) : bool {
     let missing_paren = "missing ')' after '#pragma pack' - ignoring"
     let malformed = "expected integer or identifier in '#pragma pack' - ignored"
@@ -2368,7 +2397,7 @@ def private apply_pack(var pp : Preprocessor; var entry : PpPack) {
     } elif (entry.action == PpPackAction.reset) {
         pp.pack_now = 0
     } elif (entry.action == PpPackAction.push) {
-        pp.pack_stack |> push(PpPack(tag = entry.tag, current = pp.pack_now))
+        pp.pack_stack |> push(PpPackSlot(tag = entry.tag, current = pp.pack_now, pushed = held_diagnostic(pp, PpSeverity.warning, pp.line[0], "")))
         if (entry.value != 0) {
             pp.pack_now = entry.value
         }
@@ -2391,7 +2420,7 @@ def private apply_pack(var pp : Preprocessor; var entry : PpPack) {
 //! `push_macro("NAME")` or `pop_macro("NAME")` of `pp.line`: the definition of `NAME` saved, or
 //! the last one saved made current again (none: undefined; a builtin name: the builtin again, as
 //! clang saves a builtin's definition); false when malformed
-[arch(at="ARCHITECTURE_PP.md#pp-pragmas")]
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
 def private push_pop_macro(var pp : Preprocessor) : bool {
     let n = length(pp.line)
     return false if (n < 4 || pp.line[1].kind != int(PpTok.LPAREN) || pp.line[2].kind != int(PpTok.STRING_LITERAL) || pp.line[3].kind != int(PpTok.RPAREN))
@@ -2525,7 +2554,7 @@ def private pragma_message(var pp : Preprocessor) {
 
 //! The pragma whose tokens after `pragma` are `pp.line`, at `at`: `#pragma`'s, or `_Pragma`'s
 //! destringized operand (C11 6.10.9).
-[arch(at="ARCHITECTURE_PP.md#pp-pragmas")]
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
 def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
     let n = length(pp.line)
     let gcc = n >= 2 && pp.line[0].sym == pp.sym_gcc
@@ -2590,7 +2619,7 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
 //! `"name"` or `<name>` after it is clang's error at the token in its place or just past the line,
 //! an empty name clang's error, and a file the include search does not find its fatal error, as for
 //! `#include`, each at the name; the file's time is not compared, as the file provider has none
-[arch(at="ARCHITECTURE_PP.md#pp-pragmas")]
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
 def private dependency(var pp : Preprocessor) {
     let n = length(pp.line)
     var last = 2
@@ -2617,7 +2646,7 @@ def private dependency(var pp : Preprocessor) {
 
 //! `#ident "text"` and its `#sccs` spelling: a pragma ledger entry, which clang's `-E` prints as an
 //! `#ident` line; anything but a plain or wide string literal is an error
-[arch(at="ARCHITECTURE_PP.md#pp-pragmas")]
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
 def private do_ident(var pp : Preprocessor; at : PpToken) {
     let has = next_on_line(pp)
     let spelled = has ? pp_spelling(pp.lx) : ""
@@ -2707,7 +2736,9 @@ def private active_directive(var pp : Preprocessor; hash, at : PpToken; d : PpDi
 }
 
 //! the end of the file being read: its open conditionals reported, its include guard recorded, the
-//! file that included it resumed; false at the end of the translation unit
+//! file that included it resumed; false at the end of the translation unit, each pack push still
+//! open warned there
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
 def private end_file(var pp : Preprocessor) : bool {
     while (length(pp.conds) > pp.state.cond_base) {
         let c = pp.conds[length(pp.conds) - 1]
@@ -2719,7 +2750,13 @@ def private end_file(var pp : Preprocessor) : bool {
     if (pp.state.guard == GuardState.closed) {
         pp.files[pp.state.file].guard = pp.state.guard_sym
     }
-    return false if (empty(pp.frames))
+    if (empty(pp.frames)) {
+        for (k in range(length(pp.pack_stack))) {
+            raise_pack_warning(pp, pp.pack_stack[length(pp.pack_stack) - 1 - k].pushed, "unterminated '#pragma pack (push, ...)' at end of file")
+        }
+        pp.pack_stack |> clear()
+        return false
+    }
     pop_file(pp)
     return true
 }

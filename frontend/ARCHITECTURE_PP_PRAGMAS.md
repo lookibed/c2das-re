@@ -1,0 +1,47 @@
+# frontend Architecture - the pragma and pack ledgers
+
+Companion to `ARCHITECTURE.md` in this folder; section numbers are unique across the family. It
+describes what the directive layer (`ARCHITECTURE_PP.md`) does with a `#pragma` line or a `_Pragma`
+operator: the pragmas it acts on, the pack ledger the layout reads, the ledger of the rest, and the
+diagnostics clang gives for their operands.
+
+## 13. The pragma and pack ledgers {#pp-pragmas}
+
+`pp_pragma_line` does the pragma whose tokens are in `pp.line`, of a `#pragma` line or of a
+`_Pragma` operator (`ARCHITECTURE_EXPAND.md` section 36). `#pragma once` marks the file;
+`push_macro` and `pop_macro` act on the macro table (`ARCHITECTURE_PP.md` section 12). `GCC system_header` and `clang
+system_header` warn in the main file. `#pragma pack(...)` is a `PpPack` in `pp.packs`: `pack(N)`
+sets, `pack()` resets to the target's default (0), `push[, tag][, N]` saves the alignment, `pop[,
+tag][, N]` restores the last one saved, or the one `tag` names and every one after it, and `show`
+shows it (8 for none); each entry keeps the alignment in force after it (`current`) and the tokens
+handed out before it (`emitted`), for the layout phase. Its form, macro-expanded, is clang's
+grammar: `(`, then `N`, `show`, or `push` or `pop` alone or with `, N`, `, tag` or `, tag, N`, then
+`)` and the end of the line; N is 1, 2, 4, 8 or 16. Any other form gets clang's warning at clang's
+token (`missing ')'`, `missing '('`, `unknown action`, `expected integer or identifier`, `extra
+tokens`, the alignment's) and is ignored; a `pop` on an empty stack warns and is still an entry, one
+naming both a tag and a value warns first; each pack warning is clang's compile's, not `-E`'s
+(`compile`).
+
+Clang's compile checks the pack stack at two more places, each a `compile` warning that
+`raise_pack_warning` keeps as the reader stands, so a system header's place shows none. When an
+included file ends with an alignment other than the one in force at its `#include`, the warning
+"the current #pragma pack alignment value is modified in the included file" stands at the
+`#include`'s name (`PpFrame.pack_on_entry`, `include_at`): a value set back before the end, or the
+same value set again, warns nothing, and each nesting level compares its own entry. At the end of the
+translation unit every push still open (`PpPackSlot.pushed`, the place of its `pack` token or its
+`_Pragma`'s) is "unterminated '#pragma pack (push, ...)' at end of file", the innermost first.
+Clang's notes on both (the pragma that set the value, a `pack()` that a `pop` was meant for) are not
+kept, as no PP diagnostic carries a note.
+
+`#pragma GCC poison` and `clang poison`, `#pragma GCC error` and `GCC warning` are done
+as `ARCHITECTURE_PP.md` section 54 says and are no entry: clang's `-E` prints no poison line, and a message is a
+diagnostic. Every other pragma (`#pragma warning(...)`, `#pragma GCC ...`, `#pragma` alone) is a
+`PpPragma` in `pp.pragmas`: its place, the tokens handed out before it, and its tokens spelled with
+a blank where the source had space, for the C-IR's ledger. `#pragma GCC dependency` checks its file
+first (`dependency`), at the name: no `"name"` or `<name>` and an empty one are errors, a file the
+search does not find fatal; the file's time goes uncompared, as the provider has none.
+
+`#ident "text"` and `#sccs "text"` are directives clang's `-E` passes through as a line
+`#ident "text"`. PP.2 keeps each as a `PpPragma` with `ident` set and `text` its string literal, so
+an `-E`-style printer writes `#ident <text>` where `emitted` places it, and the C-IR's ledger sees
+it among the pragmas. Anything but a plain or wide string literal after it is clang's error.

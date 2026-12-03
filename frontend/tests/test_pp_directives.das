@@ -1508,3 +1508,62 @@ def test_lookalike_across_splices(t : T?) {
         t |> equal(lexer_diagnostics(pp), c._1)
     }
 }
+
+// every diagnostic whose text holds `part`, `<file> <line>:<col> <what>`, a `|` between them
+def private diagnostics_of(pp : Preprocessor; part : string) : string {
+    let parts <- [for (d in pp.diags); "{pp.names[d.pname]} {d.line}:{d.col} {d.what}"; where find(d.what, part) >= 0]
+    return join(parts, " | ")
+}
+
+[test(description = "a #pragma pack(push, ...) still open at the end of the translation unit is clang's compile warning at its pack, the innermost first, one opened in an included file at its line there, a _Pragma's at the operator or the macro use, one in a system header none; a push popped warns nothing (clang 22 -fsyntax-only, -E none: probes fixup_c/i2; the _Pragma form in test_pp_expand)")]
+def test_pack_unterminated(t : T?) {
+    let what = "unterminated '#pragma pack (push, ...)' at end of file"
+    t |> equal(pack_end_rows([("main.c", "#pragma pack(push, 2)\nint x;\n#pragma pack(push, 4)\n#pragma pack(push, r, 8)\n#pragma pack(pop)\n")]),
+               "main.c 3:9 {what} | main.c 1:9 {what}")
+    t |> equal(pack_end_rows([("main.c", "#pragma pack(push)\n#pragma pack(4)\n")]), "main.c 1:9 {what}")
+    t |> equal(pack_end_rows([("main.c", "#include \"uh.h\"\nint y;\n"), ("uh.h", "#pragma pack(push, 1)\n")]), "uh.h 1:9 {what}")
+    t |> equal(pack_end_rows([("main.c", "#include \"sh.h\"\n"), ("sh.h", "#pragma clang system_header\n#pragma pack(push, 1)\n")]), "")
+    t |> equal(pack_end_rows([("main.c", "#pragma pack(push, 2)\n#pragma pack(pop)\n#pragma pack(4)\n")]), "")
+}
+
+// the unterminated-push warnings of the files, `<file> <line>:<col> <what>` each, each checked to be clang's compile's
+def private pack_end_rows(files : array<tuple<string; string>>) : string {
+    var pp <- started(files)
+    stream(pp)
+    for (d in pp.diags) {
+        return "not compile: {d.what}" if (!d.compile)
+    }
+    return diagnostics_of(pp, "unterminated")
+}
+
+[test(description = "an included file that leaves the pack alignment changed is clang's compile warning at the #include's name, raised as the file ends: set, reset to a different value, pushed and left open, or restored by a pop in the includer; a value restored before the end, the same value set again, or a nested change undone warns nothing at the outer #include, a nested one warns at its own; a system header's change warns at a user #include (clang 22 -fsyntax-only, -E none: probes fixup_c/i3)")]
+def test_pack_modified_in_include(t : T?) {
+    let what = "the current #pragma pack alignment value is modified in the included file"
+    let files <- [("a.h", "#pragma pack(2)\n"), ("b.h", "#pragma pack(push, 4)\n#pragma pack(pop)\n"), ("c.h", "#include \"a.h\"\n"),
+                  ("d.h", "#pragma pack(4)\n#pragma pack()\n"), ("e.h", "#pragma pack(push, 2)\n"), ("f.h", "#pragma pack(4)\n"),
+                  ("g.h", "#pragma pack(1)\n#include \"a.h\"\n#pragma pack()\n"), ("s.h", "#pragma clang system_header\n#pragma pack(2)\n"),
+                  ("r.h", "#pragma pack()\n"), ("e8.h", "#pragma pack(8)\n"), ("uh.h", "#pragma pack(push, 1)\n")]
+    var cases <- [("#include \"a.h\"\nint x;\n#include \"b.h\"\n#include \"c.h\"\n#pragma pack()\n#include \"d.h\"\n", "main.c 1:10 {what}"),
+                  ("#pragma pack(4)\n#include \"f.h\"\n#include \"a.h\"\n", "main.c 3:10 {what}"),
+                  ("#include \"e.h\"\n", "main.c 1:10 {what}"),
+                  ("#include \"g.h\"\n#include \"s.h\"\n", "g.h 2:10 {what} | main.c 2:10 {what}"),
+                  ("#pragma pack(2)\n#include \"d.h\"\n", "main.c 2:10 {what}"),
+                  ("#include \"a.h\"\n#include \"a.h\"\n", "main.c 1:10 {what}"),
+                  ("#include \"r.h\"\n#include \"e8.h\"\n", "main.c 2:10 {what}"),
+                  ("#include \"uh.h\"\n#pragma pack(pop)\n", "main.c 1:10 {what}")]
+    for (c in cases) {
+        var inscope all <- [("main.c", c._0)]
+        all |> push_from(files)
+        var pp <- started(all)
+        stream(pp)
+        t |> equal(diagnostics_of(pp, "modified in the included"), c._1)
+        t |> success(all_true([for (d in pp.diags); d.compile]))
+    }
+}
+
+def private all_true(flags : array<bool>) : bool {
+    for (f in flags) {
+        return false if (!f)
+    }
+    return true
+}

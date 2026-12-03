@@ -798,7 +798,7 @@ def pragma_places(text : string; clang : array<OracleToken>) : array<int> {
 
 //! Whether the pragma ledger entry of text `text` is one clang consumes and its `-E` output prints
 //! no line for: `GCC system_header` and `GCC dependency`, which the ledger keeps as it keeps every
-//! pragma (`frontend/ARCHITECTURE_PP.md#pp-pragmas`), so the oracle counts them on neither side.
+//! pragma (`frontend/ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas`), so the oracle counts them on neither side.
 [arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
 def clang_consumes_pragma(text : string) : bool {
     for (kind in ["GCC system_header", "GCC dependency"]) {
