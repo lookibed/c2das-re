@@ -19,7 +19,7 @@ enum CTok {
     FLOAT_CONSTANT = 258
     CHAR_CONSTANT = 259
     STRING_LITERAL = 260
-    UNKNOWN = 261       //!< a byte no C token starts (`@`, a backquote, a stray backslash): clang's lexer hands it on, its parser refuses it
+    UNKNOWN = 261       //!< a pp-token no C token is (a bad byte, `#`, `##`, an open quote): clang's lexer hands it on, its parser refuses it
     ELLIPSIS = 262
     ARROW = 263
     INC = 264
@@ -342,7 +342,8 @@ def c_tokens_expand_open(var unit : CUnit; var provider : PpFileProvider?; main 
     keywords(unit)
 }
 
-//! the C token kind of the preprocessor's token, or EOF when it is no C token
+//! the C token kind of the preprocessor's token: EOF for a pp-number that is no constant, UNKNOWN for
+//! a pp-token no C token is (`#`, `##`, an OTHER token) - clang's parser refuses it
 def private c_kind_of(var unit : CUnit) : int {
     let k = unit.pp.tok.tok.kind
     if (k == int(PpTok.IDENTIFIER)) {
@@ -363,12 +364,8 @@ def private c_kind_of(var unit : CUnit) : int {
         return int(CTok.STRING_LITERAL)
     } elif ((k > 0 && k < 256 && k != int(PpTok.HASH)) || (k >= int(PpTok.ELLIPSIS) && k <= int(PpTok.OR_ASSIGN))) {
         return k
-    } elif (k == int(PpTok.OTHER)) {
-        let span = pp_token_span(unit.pp)
-        let first = span.len == 1 ? int(unsafe(span.data[0])) : 0
-        return int(CTok.UNKNOWN) if (first == '@' || first == '`' || first == '\\')
     }
-    return int(CTok.EOF)
+    return int(CTok.UNKNOWN)
 }
 
 //! the preprocessor's token as a C token of kind `kind`: placed at its presumed line and file, and
@@ -631,8 +628,7 @@ def c_tokens_read(var unit : CUnit) : bool {
                                      file = colon.file, line = colon.line, col = colon.expanded ? colon.col : colon.col + 1))
             continue
         } elif (kind == int(CTok.EOF)) {
-            let at = kept(unit, kind)
-            unit.err = pk == int(PpTok.PP_NUMBER) ? number_error(unit) : "{c_file_name(unit, at.file)}:{at.line}:{at.col}: stray '{pp_token_spelling(unit.pp)}'"
+            unit.err = number_error(unit)
             break
         }
         var tok = kept(unit, kind)

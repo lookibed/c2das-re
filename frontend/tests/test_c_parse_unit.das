@@ -437,3 +437,42 @@ def test_bad_byte_by_context(t : T?) {
         t |> equal(source_error(c._0), c._1, c._0)
     }
 }
+
+[test(description = "a pp-token no C token is - a control byte or DEL, `#` and `##` (their digraphs too), an unterminated quote, an empty character constant, a backslash no UCN follows or one before a UCN no name starts with - written or from a macro's body or argument, is no reader error: the parser refuses it by context with clang's text, at clang's place (clang 22 -fsyntax-only)")]
+def test_no_c_token_by_context(t : T?) {
+    let cases = fixed_array(
+        ("int a = 1 \x01 2;\n", "main.c:1:10: expected ';' after top level declarator"),
+        ("int a = 1 \x7F 2;\n", "main.c:1:10: expected ';' after top level declarator"),
+        ("#define C \x01\nint a = C;\n", "main.c:2:9: expected expression"),
+        ("#define ID(x) x\nint a = ID(\x01);\n", "main.c:2:12: expected expression"),
+        ("int a = \x01;\n", "main.c:1:9: expected expression"),
+        ("\x01\n", "main.c:1:1: expected identifier or '('"),
+        ("int a \x1B = 1;\n", "main.c:1:6: expected ';' after top level declarator"),
+        ("int a = 1 # 2;\n", "main.c:1:10: expected ';' after top level declarator"),
+        ("int a = # ;\n", "main.c:1:9: expected expression"),
+        ("#define H #\nint a = H;\n", "main.c:2:9: expected expression"),
+        ("#define ID(x) x\nint a = ID(#);\n", "main.c:2:12: expected expression"),
+        ("int a = 1 ## 2;\n", "main.c:1:10: expected ';' after top level declarator"),
+        ("#define ID(x) x\nint a = ID(##);\n", "main.c:2:12: expected expression"),
+        ("#define HH # ## #\nint a = HH;\n", "main.c:2:9: expected expression"),
+        ("int x; # \n", "main.c:1:8: expected identifier or '('"),
+        ("void f(void) \{ # ; \}\n", "main.c:1:16: expected expression"),
+        ("int x %: 1;\n", "main.c:1:6: expected ';' after top level declarator"),
+        ("int x %:%: 1;\n", "main.c:1:6: expected ';' after top level declarator"),
+        ("int a = 'x;\n", "main.c:1:9: expected expression"),
+        ("int a = \"x;\n", "main.c:1:9: expected expression"),
+        ("#define Q 'x\nint a = Q;\n", "main.c:2:9: expected expression"),
+        ("#define Q \"x\nint a = Q;\n", "main.c:2:9: expected expression"),
+        ("int a = 1 'x;\n", "main.c:1:10: expected ';' after top level declarator"),
+        ("char *s = \"abc\n;\n", "main.c:1:11: expected expression"),
+        ("void f(void) \{ 'a ; \}\n", "main.c:1:16: expected expression"),
+        ("int a = '';\n", "main.c:1:9: expected expression"),
+        ("int \\U00110000 = 1;\n", "main.c:1:5: expected identifier or '('"),
+        ("int a = \\U00110000;\n", "main.c:1:9: expected expression"),
+        ("int \\U0010FFFF = 1;\n", "main.c:1:5: expected identifier or '('"),
+        ("int a = \\U0010FFFF;\n", "main.c:1:9: expected expression"),
+        ("int a = \\\\U00110000;\n", "main.c:1:9: expected expression"))
+    for (c in cases) {
+        t |> equal(source_error(c._0), c._1, c._0)
+    }
+}

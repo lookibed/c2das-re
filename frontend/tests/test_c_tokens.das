@@ -94,15 +94,15 @@ def test_keywords(t : T?) {
     }
 }
 
-[test(description = "a universal character name naming a basic character - `$`, `@` and a backquote among them - or a surrogate, or digits past 32 bits, is the pp-lexer's error with clang's message, in either spelling and the delimited one, so no keyword or name is spelled through one; one past U+10FFFF or one Annex D.1 does not admit first is a stray token, as clang lexes it, one naming Unicode whitespace is whitespace, as clang's compile reads it; any other UCN stays in its name")]
+[test(description = "a universal character name naming a basic character - `$`, `@` and a backquote among them - or a surrogate, or digits past 32 bits, is the pp-lexer's error with clang's message, in either spelling and the delimited one, so no keyword or name is spelled through one; one past U+10FFFF or one Annex D.1 does not admit first is a token no C token is, as clang lexes it, one naming Unicode whitespace is whitespace, as clang's compile reads it; any other UCN stays in its name")]
 def test_ucn_identifiers(t : T?) {
     t |> equal(lexed("\\u0069nt x"), "error: t.c:1:1: character 'i' cannot be specified by a universal character name")
     t |> equal(lexed("x \\U00000041"), "error: t.c:1:3: character 'A' cannot be specified by a universal character name")
     t |> equal(lexed("\\ud800"), "error: t.c:1:1: invalid universal character")
-    t |> equal(lexed("\\U00110000"), "error: t.c:1:1: stray '\\U00110000'")
+    t |> equal(lexed("\\U00110000"), "P:\\U00110000")
     t |> equal(lexed("\\u0080"), "error: t.c:1:1: universal character name refers to a control character")
     t |> equal(lexed("\\udfff"), "error: t.c:1:1: invalid universal character")
-    t |> equal(lexed("\\U0010FFFF"), "error: t.c:1:1: stray '\\U0010FFFF'")
+    t |> equal(lexed("\\U0010FFFF"), "P:\\U0010FFFF")
     t |> equal(lexed("\\u0024y"), "error: t.c:1:1: character '$' cannot be specified by a universal character name")
     t |> equal(lexed("a\\u0040"), "error: t.c:1:2: character '@' cannot be specified by a universal character name")
     t |> equal(lexed("a\\u00e9 \\U0001F600 x\\u\{e9\}"), "I:a\\u00e9 I:\\U0001F600 I:x\\u\{e9\}")
@@ -167,7 +167,7 @@ def test_literals(t : T?) {
                "C:'a' C:L'b' C:u'c' C:U'd' C:'\\n' S:\"s\" S:u8\"s\" S:L\"s\" S:\"a\" S:\"b\"")
 }
 
-[test(description = "every C punctuator keeps the pp-lexer's kind, a digraph the kind of what it spells, `::` is two colons; `#`, `##` and any other character are stray errors")]
+[test(description = "every C punctuator keeps the pp-lexer's kind, a digraph the kind of what it spells, `::` is two colons; `#`, `##` and any other character are tokens no C token is, which clang's parser refuses")]
 def test_punctuators(t : T?) {
     t |> run("every punctuator of 6.4.6 but `#` and `##`") @(t : T?) {
         let puncts = "[ ] ( ) \{ \} . -> ++ -- & * + - ~ ! / % << >> < > <= >= == != ^ | && || ? : ; ... = *= /= %= += -= <<= >>= &= ^= |= ,"
@@ -188,13 +188,14 @@ def test_punctuators(t : T?) {
         t |> equal(kind_of("<:"), int(CTok.LBRACKET))
         t |> equal(kind_of("%>"), int(CTok.RBRACE))
     }
-    t |> run("a preprocessor-only punctuator or an unterminated quote is stray; a bad byte is a token, which clang's parser refuses") @(t : T?) {
-        t |> equal(lexed("a # b"), "error: t.c:1:3: stray '#'")
-        t |> equal(lexed("a ## b"), "error: t.c:1:3: stray '##'")
+    t |> run("a preprocessor-only punctuator, an unterminated quote, a bad byte or a control byte is a token, which clang's parser refuses") @(t : T?) {
+        t |> equal(lexed("a # b"), "I:a P:# I:b")
+        t |> equal(lexed("a ## b"), "I:a P:## I:b")
         t |> equal(lexed("a @"), "I:a P:@")
         t |> equal(lexed("\\"), "P:\\")
         t |> equal(lexed("`"), "P:`")
-        t |> equal(lexed("x \"abc"), "error: t.c:1:3: stray '\"abc'")
+        t |> equal(lexed("x \"abc"), "I:x P:\"abc")
+        t |> equal(lexed("a \x01 b \x7F"), "I:a P:\x01 I:b P:\x7F")
     }
     t |> run("an unterminated comment is an error at its `/*`") @(t : T?) {
         t |> equal(lexed("a /* b"), "error: t.c:1:3: unterminated /* comment")
