@@ -1,6 +1,5 @@
 /* A label's `__builtin_constant_p` in a macro's body the unit also expands in a case's body (an array bound of
-   a record the body defines) is no label's text alone: the reparse would change that bound, and the label is
-   refused. */
+   a record the body defines): the label is Sema's fold, the bound keeps its own answer. */
 #include <stdio.h>
 #define M(x) (__builtin_constant_p(x) + 1)
 int f(int v, int sel) {

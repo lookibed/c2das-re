@@ -1,7 +1,6 @@
 /* A case label's `__builtin_constant_p` under the operators the constant context folds a label in (`!`, `&&`,
-   a `?:` whose condition is a string literal, `__builtin_expect`), and in a macro's body that macros the unit
-   expands inside the labels alone name: two macros naming it, both named by a third, and a macro whose name
-   holds it as a part of a longer word, which names it not. */
+   a `?:` whose condition is a string literal, `__builtin_expect`), and in a macro's body that other macros name:
+   two macros naming it, both named by a third, and a macro whose name holds it as a part of a longer word. */
 #include <stdio.h>
 #define NOTCP(x) (!__builtin_constant_p(x))
 #define AND(x) (__builtin_constant_p(x) && x)

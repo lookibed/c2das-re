@@ -1,6 +1,6 @@
-/* A range label whose low end an included file spells and whose high end the main file spells has no one
-   file's text: its `__builtin_constant_p` in a macro's body the unit also expands in an array bound is refused,
-   never read as the label's own text. */
+/* A range label whose low end an included file spells and whose high end the main file spells, its
+   `__builtin_constant_p` in a macro's body the unit also expands in an array bound: the range is Sema's fold, the
+   bound keeps its own answer. */
 #include <stdio.h>
 #define M(x) (__builtin_constant_p(x) + 1)
 struct S { char pad[M(3)]; char a[4]; };

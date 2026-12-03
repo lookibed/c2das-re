@@ -85,13 +85,6 @@ def rejects(t : T?; name, source, needle : string) {
     t |> success(res.error |> contains(needle), "{name}: `{needle}` not in `{res.error}`")
 }
 
-// fixture `name` is refused at `{name}.c:<at>` with `needle`
-def fixture_rejects(t : T?; name, at, needle : string) {
-    let res <- convert("{FIXTURES}/{name}.c", work_dir(name), "linux")
-    t |> equal(res.ok, false, "{name} converted:\n{res.das_text}")
-    t |> success(res.error |> contains("{name}.c:{at}: {needle}"), "{name}: `{at}: {needle}` not in `{res.error}`")
-}
-
 // the text of function `name` in das module `text`
 def function_text(text, name : string) : string {
     let head = text |> find("def {name}(")
@@ -148,7 +141,7 @@ def test_case_ranges(t : T?) {
     work_root = ""
 }
 
-// the labels Sema folds above a `__builtin_constant_p`, which libclang folds over the rewritten source
+// the labels Sema folds above a `__builtin_constant_p`, which libclang folds over the overwritten preprocessed text
 def case_labels_sema(t : T?) {
     t |> run("a label whose `__builtin_constant_p` sits under a builtin or an `offsetof` is Sema's fold of the source with each call's text its answer, in the label, a macro's body or a macro naming the builtin alone") @(t : T?) {
         let sema_text = same_as_native(t, "p7_case_constant_p_sema", "chain")
@@ -165,32 +158,42 @@ def case_labels_sema(t : T?) {
     t |> run("a `__builtin_constant_p` of an address into a string literal is 1 at its first character alone, in a label, under a builtin and in ordinary code") @(t : T?) {
         same_as_native(t, "p7_case_constant_p_strings", "chain")
     }
-    t |> run("one label expanding one macro body's `__builtin_constant_p` twice under two answers is refused, never one answer for both") @(t : T?) {
-        rejects(t, "case_body_twice", "#define W(x) (__builtin_popcount(__builtin_constant_p(x) + 6))\nint f(int v) \{ switch (v) \{ case W(v) + W(3) * 10: return 1; \} return 0; \}\nint main(void) \{ return f(32) - 1; \}\n", "a case label libclang gives no value of is not lowered")
+    t |> run("one label expanding one macro body's `__builtin_constant_p` twice under two answers is each expansion's answer") @(t : T?) {
+        typeof_as_native(t, "case_body_twice", "#include <stdio.h>\n#define W(x) (__builtin_popcount(__builtin_constant_p(x) + 6))\nint f(int v) \{ switch (v) \{ case W(v) + W(3) * 10: return 1; \} return 0; \}\nint main(void) \{ printf(\"%d %d\\n\", f(32), f(22)); return 0; \}\n")
     }
-    t |> run("a label's call in a macro's body the unit expands outside the labels too (an array bound, an attribute, another macro's body) is refused, never a reparse that changes that expansion") @(t : T?) {
-        let switched = "int f(int v, int sel) \{ switch (sel) \{ case __builtin_offsetof(struct S, a[M(v)]) + 10: return 1; \} return -1; \}\nint main(void) \{ return f(1, 13) - 1; \}\n"
-        let body = "#define M(x) (__builtin_constant_p(x) + 1)\n"
-        rejects(t, "case_body_bound", body + "struct S \{ char pad[M(3)]; char a[4]; \};\n" + switched, "a case label libclang gives no value of is not lowered")
-        rejects(t, "case_body_attribute", body + "struct S \{ char c; char a[4] __attribute__((aligned(M(3) * 2))); \};\n" + switched, "a case label libclang gives no value of is not lowered")
-        rejects(t, "case_body_nested", body + "#define N M(3)\nstruct S \{ char pad[N]; char a[4]; \};\n" + switched, "a case label libclang gives no value of is not lowered")
+    t |> run("a label's call in a macro's body the unit expands outside the labels too (an array bound, an attribute, another macro's body) is Sema's fold, and that expansion keeps its own answer") @(t : T?) {
+        let switched = "int f(int v, int sel) \{ switch (sel) \{ case __builtin_offsetof(struct S, a[M(v)]) + 10: return 1; \} return -1; \}\nint main(void) \{ printf(\"%d %d %d %d\\n\", f(1, 13), f(1, 15), f(1, 12), (int)sizeof(struct S)); return 0; \}\n"
+        let body = "#include <stdio.h>\n#define M(x) (__builtin_constant_p(x) + 1)\n"
+        typeof_as_native(t, "case_body_bound", body + "struct S \{ char pad[M(3)]; char a[4]; \};\n" + switched)
+        // the attribute's record is marshal-only, which its sidecar lists
+        same_as_native(t, "p7_case_cp_attribute", "chain")
+        typeof_as_native(t, "case_body_nested", body + "#define N M(3)\nstruct S \{ char pad[N]; char a[4]; \};\n" + switched)
     }
     t |> run("a label's call in a macro's body another macro's body names converts where the unit expands both inside labels alone") @(t : T?) {
         typeof_as_native(t, "case_body_named", "#include <stdio.h>\n#define CPH(x) __builtin_constant_p(x)\n#define POPH(x) __builtin_popcount(CPH(x) + 6)\nint f(int v) \{ switch (v) \{ case POPH(v) + 130: return 1; case POPH(3) + 140: return 2; \} return 0; \}\nint main(void) \{ printf(\"%d %d\\n\", f(132), f(143)); return 0; \}\n")
     }
 }
 
-// the label calls the reparse overwrites: the context operators over them, the macros naming them, and the
-// texts that are no label's own
+// the label calls the preprocessed text overwrites: the context operators over them, the macros naming them, and
+// the macros' bodies other code expands too
 def case_labels_arms(t : T?) {
     t |> run("a label's call under `!`, `&&`, a string-conditioned `?:` and `__builtin_expect`, and in a body two macros name and a third names both, is clang's value; a longer word holding the macro's name names it not") @(t : T?) {
         same_as_native(t, "p7_case_constant_p_arms", "chain")
     }
-    t |> run("a label's call in a macro's body the unit expands in a case's body, in a header whose offsets meet the label's, or under a range whose ends two files spell is refused at the label, never a reparse that changes the other expansion") @(t : T?) {
-        let refused = "a case label libclang gives no value of is not lowered"
-        fixture_rejects(t, "p7_case_body_switch", "11:9", refused)
-        fixture_rejects(t, "p7_case_own_file", "8:5", refused)
-        fixture_rejects(t, "p7_case_ends_files", "9:5", refused)
+    t |> run("a label's call in a macro's body the unit expands in a case's body, in a header whose offsets meet the label's, or under a range whose ends two files spell is Sema's fold, and the other expansion keeps its own answer") @(t : T?) {
+        same_as_native(t, "p7_case_body_switch", "chain")
+        same_as_native(t, "p7_case_own_file", "chain")
+        same_as_native(t, "p7_case_ends_files", "chain")
+    }
+    t |> run("a label's call in a macro's body an array bound or an enumerator expands through another macro's argument, a paste, a rescan, an alias or an enumerator is Sema's fold, and the other expansion keeps its own answer") @(t : T?) {
+        for (name in ["p7_case_cp_apply_arg", "p7_case_cp_paste", "p7_case_cp_rescan", "p7_case_cp_alias", "p7_case_cp_enum_apply", "p7_case_cp_enum_bound"]) {
+            same_as_native(t, name, "chain")
+        }
+    }
+    t |> run("a label's call in a file's text a record's bound also includes, through a macro naming the builtin, through a parenthesized callee, or over a record a macro-argument `#pragma pack` lays out is Sema's fold") @(t : T?) {
+        for (name in ["p7_case_cp_def_bound", "p7_case_cp_name_macro", "p7_case_cp_paren_callee", "p7_case_cp_pragma_pack"]) {
+            same_as_native(t, name, "chain")
+        }
     }
 }
 
