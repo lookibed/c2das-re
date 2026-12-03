@@ -4846,15 +4846,16 @@ def pinned_llvm_version : string {
 // the major version of the version `version`, its digits before the first `.`
 def private major_of(version : string) : string => split(version, ".")[0]
 
-//! Why a dump with the clang at `clang`, whose `--version` names `version`, is refused under the
-//! pinned LLVM version `pinned`: "" when the two major versions agree; else the dump would read
-//! another clang's AST and predefined state with no error.
+//! Why a dump with the clang at `clang`, whose `--version` names `version` ("" when it did not
+//! run), is refused under the pinned LLVM version `pinned`: "" when the two major versions agree;
+//! else the dump would read another clang's AST and predefined state with no error.
 def clang_version_refusal(clang, version, pinned : string) : string {
     if (!empty(pinned) && !empty(version) && major_of(version) == major_of(pinned)) {
         return ""
     }
     let pin = empty(pinned) ? "no version (VERSIONS.md names no `libclang: LLVM` line)" : "LLVM {pinned}"
-    return "the clang `{clang}` is version {empty(version) ? "unknown (no `clang version` banner)" : version}, and VERSIONS.md pins {pin} for libclang: a dump needs the pin's major version; set PATH_TO_LIBCLANG to the pinned archive (`. scripts/env.sh`), whose bin/clang the converter then runs"
+    let clang_is = empty(version) ? "failed to run `--version` (it did not start, exited nonzero or timed out)" : "is version {version}"
+    return "the clang `{clang}` {clang_is}, and VERSIONS.md pins {pin} for libclang: a dump needs the pin's major version; set PATH_TO_LIBCLANG to the pinned archive (`. scripts/env.sh`), whose bin/clang the converter then runs"
 }
 
 //! `clang_version_refusal` of the clang at `clang` under `VERSIONS.md`'s pin: every dump runs it

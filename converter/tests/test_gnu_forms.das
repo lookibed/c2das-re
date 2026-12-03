@@ -227,6 +227,7 @@ def test_gnu_keywords(t : T?) {
         has_text(t, text, "cstr(\"alignof %d %d %d %d\\n\"), int(uint64(4)), int(uint64(typeinfo alignof(type<void>))), int(uint64(4)),")
     }
     t |> run("what the lowering refuses, each naming the construct") @(t : T?) {
+        rejects(t, "alignof_func_split", "#define D(x) (x(void) + x(void(void)))\nint main(void) \{ return (int) D(_Alignof) - 5; \}\n", "two `_Alignof` of one macro expansion that clang values apart are not lowered")
         rejects(t, "alignof_split", "#define D(x) (x(char) + x(double))\nint main(void) \{ return (int)D(__alignof__) - 9; \}\n", "two `__alignof__` of one macro expansion that clang values apart are not lowered")
         rejects(t, "typeof_split", "int f(void) \{ int x = 1; typeof(x) *p = &x; return *p; \}\nint g(void) \{ char x = 2; typeof(x) *p = &x; return *p; \}\nint main(void) \{ return f() + g() - 3; \}\n", "`typeof (x)`: a `typeof` libclang resolves to no one type")
         // a type operand is no place the libclang pass reads a type of: the spelling of a `typeof`

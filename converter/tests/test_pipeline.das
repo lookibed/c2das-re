@@ -361,8 +361,8 @@ def test_clang_pin(t : T?) {
         let same_major <- convert(FIXTURE, path_join(dir, "same_major"), "linux", fake_clang(t, path_join(dir, "same_major_clang"), "{split(pinned, ".")[0]}.0.0"))
         t |> equal(same_major.ok, true, same_major.error)
     }
-    t |> run("a clang with no version banner, and a pin VERSIONS.md does not name, refuse too") @(t : T?) {
-        t |> success(clang_version_refusal("/no/clang", "", "22.1.8") |> contains("is version unknown"))
+    t |> run("a clang whose `--version` fails to run, and a pin VERSIONS.md does not name, refuse too") @(t : T?) {
+        t |> success(clang_version_refusal("/no/clang", "", "22.1.8") |> contains("the clang `/no/clang` failed to run `--version`"))
         t |> success(clang_version_refusal("clang", "22.1.8", "") |> contains("pins no version"))
         t |> equal(clang_version_refusal("clang", "22.0.1", "22.1.8"), "")
     }
@@ -374,8 +374,29 @@ def test_clang_pin(t : T?) {
         fwrite(path, "#!/bin/sh\nif [ ! -e '{marker}' ]; then : > '{marker}'; exit 1; fi\nprintf 'clang version {pinned} (stand-in)\\n'\n")
         var out : string
         t |> equal(run_and_capture(["chmod", "+x", path], out, 30.0), 0, out)
-        t |> success(pinned_clang_refusal(path) |> contains("is version unknown"), "the first query did not fail")
+        t |> success(pinned_clang_refusal(path) |> contains("failed to run `--version`"), "the first query did not fail")
         t |> equal(pinned_clang_refusal(path), "")
+    }
+    t |> run("a clang is asked its version once a process: the next dump's check keeps the first answer, even when the clang would now answer another version") @(t : T?) {
+        let turning = path_join(dir, "turning")
+        mkdir(turning)
+        let path = path_join(turning, "clang")
+        let marker = path_join(turning, "asked")
+        fwrite(path, "#!/bin/sh\nif [ ! -e '{marker}' ]; then : > '{marker}'; printf 'clang version {pinned} (stand-in)\\n'; exit 0; fi\nprintf 'clang version 18.1.8 (stand-in)\\n'\n")
+        var out : string
+        t |> equal(run_and_capture(["chmod", "+x", path], out, 30.0), 0, out)
+        t |> equal(pinned_clang_refusal(path), "")
+        t |> equal(pinned_clang_refusal(path), "")
+    }
+    t |> run("a clang whose `--version` answers with no `clang version` line is refused, naming that answer's first line") @(t : T?) {
+        let other = path_join(dir, "no_banner")
+        mkdir(other)
+        let path = path_join(other, "clang")
+        fwrite(path, "#!/bin/sh\nprintf 'Ubuntu LLVM toolchain 22\\nInstalledDir: /x\\n'\n")
+        var out : string
+        t |> equal(run_and_capture(["chmod", "+x", path], out, 30.0), 0, out)
+        let refusal = pinned_clang_refusal(path)
+        t |> success(refusal |> contains("the clang `{path}` is version Ubuntu LLVM toolchain 22, and VERSIONS.md pins LLVM {pinned}"), refusal)
     }
     rmdir_rec(dir)
 }

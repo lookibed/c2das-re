@@ -4041,3 +4041,34 @@ def test_unnamed_record_paths(t : T?) {
     }
     rmdir_rec(work_root)
 }
+
+[test]
+def test_block_typedefs(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_block_typedefs", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    t |> run("a block's typedef taking a file-scope typedef's name ends with its block: `T *` after it is the outer `T`'s pointer") @(t : T?) {
+        let c_path = written_source("after_block", "td_after_block", "#include <stdio.h>\ntypedef int T;\nint main(void) \{\n    int v = 5;\n    \{\n        typedef T *T;\n        T z = &v;\n        printf(\"%d\\n\", *z);\n    \}\n    T after = 6;\n    T *pa = &after;\n    printf(\"%d %d\\n\", *pa, (int) sizeof(*pa));\n    return 0;\n\}\n", "")
+        let want = native_run(default_clang(), ["-w", CLANG_DIALECT, "-lm"], c_path, path_join(work_root, "after_block_native"), 60.0)
+        t |> equal(want.built, true, want.output)
+        let res <- convert(c_path, path_join(work_root, "after_block_das"), "linux")
+        t |> equal(res.ok, true, res.error)
+        var out : string
+        let rc = run_tier(res.das_path, "interp", path_join(work_root, "after_block_das"), out, CONVERTED_MODULES, 600.0)
+        t |> equal(rc, want.rc, out)
+        t |> equal(out, want.output)
+    }
+    t |> run("one expression text under a typedef name two declarations give two types, in two scopes, is refused at its first token") @(t : T?) {
+        let at = path_join(work_root, "def_twice")
+        mkdir(at)
+        fwrite(path_join(at, "e3.def"), "((T *) 0 + 1)\n")
+        let c_path = written_source("def_twice", "td_def_twice3", "typedef int T;\nlong f(void) \{ return (long)\n#include \"e3.def\"\n; \}\nlong g(void) \{ typedef T *T; return (long)\n#include \"e3.def\"\n; \}\nint main(void) \{ return (int) (f() + g()); \}\n", "")
+        let res <- convert(c_path, path_join(at, "das"), "linux")
+        t |> equal(res.ok, false, res.das_text)
+        t |> success(res.error |> contains("e3.def:1:2: `T *`: libclang gives no single type of this expression at its first token, while a typedef name in it is declared twice; not lowered yet"), res.error)
+    }
+    rmdir_rec(work_root)
+}
