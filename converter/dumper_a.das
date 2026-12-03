@@ -243,6 +243,21 @@ struct Dumper {
     // clang's value of each `sizeof`-like expression it folds, by its key (`register_trait_value`):
     // GNU `__alignof` reads it; the keys where two instances differ, and each instance's value
     trait_by_loc : table<string; int64>
+    // clang's fold of each arithmetic expression of a static-storage initializer that computes in
+    // floating point, by its variable's instance, its extent and its type (`register_static_folds`);
+    // the variables each walk has met at each key; the instance of the variable whose initializer
+    // is being dumped, empty outside one, and the fold extents of the expressions enclosing the one
+    // being dumped there
+    static_folds : table<string; ContextValue>
+    static_vars_met : table<string; int>
+    static_vars_dumped : table<string; int>
+    static_var : string
+    fold_outer : array<string>
+    fenv_round : bool
+    // a fold the evaluator refused, as it does any under `#pragma STDC FENV_ACCESS ON`
+    static_fold_missed : bool
+    // one past the last character of each macro expansion, by the file and offset of its name
+    expansion_ends : table<string; int>
     trait_splits : table<string>
     trait_by_instance : table<string; int64>
     trait_instances : InstanceSet
@@ -1467,6 +1482,263 @@ def private evaluated_value(var c : CXCursor; var x : ContextValue&) : bool {
     return kind == CXEvalResultKind.Int || kind == CXEvalResultKind.Float || kind == CXEvalResultKind.StrLiteral
 }
 
+// the type tag of a static fold's key: `float`, `double`, or an integer's width and signedness
+// (`register_static_folds`); empty for any other type, `long double` included
+def private fold_tag(var t : CXType) : string {
+    let k = clang_getCanonicalType(t).kind
+    var w = 0
+    var is_signed = false
+    return k == CXTypeKind.Float ? "f32" : k == CXTypeKind.Double ? "f64" : k != CXTypeKind.Pointer && int_shape(t, w, is_signed) ? "i{w}{is_signed ? "s" : "u"}" : ""
+}
+
+// the extent of expression cursor `c` in a static fold's key: its first token's key and the
+// expansion offset one past its last token
+def private fold_extent(var d : Dumper; var c : CXCursor) : string {
+    var file : CXFile
+    var line, column, offset : uint
+    clang_getExpansionLocation(clang_getRangeEnd(clang_getCursorExtent(c)), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
+    return "{extent_key(d, c)}:{int(offset)}"
+}
+
+// clang's folds of the arithmetic expressions under static-storage variable `c` that compute in
+// floating point (a `float` or `double` result, or an integer converted or compared from one):
+// clang folds them in the rounding mode a `#pragma STDC FENV_ROUND` sets there, where the
+// program's run-time arithmetic is the default mode's (`static_fold`)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
+def private register_static_folds(var d : Dumper; var c : CXCursor) {
+    if (!is_static_initialized(c)) {
+        return
+    }
+    note_fenv_round(d, cursor_loc(c).file)
+    let var_key = cursor_key(d, c)
+    let instance = "{var_key}#{d.static_vars_met?[var_key] ?? 0}|"
+    d.static_vars_met[var_key] = (d.static_vars_met?[var_key] ?? 0) + 1
+    var outer : array<string>
+    register_folds_under(d, c, instance, outer)
+}
+
+// the static folds of the expressions under cursor `c` whose enclosing expressions have extent
+// keys `outer`: a key counts the enclosing expressions sharing its extent, since libclang ends
+// every cursor whose last token a macro expansion gives where the expansion ends (`1.0` and
+// `1.0 / 3.0` of `#define THIRD (1.0 / 3.0)`)
+def private register_folds_under(var d : Dumper; var c : CXCursor; instance : string; var outer : array<string>) {
+    clang_visitChildren(c) $(var kid, _parent) {
+        if (clang_isExpression(clang_getCursorKind(kid)) == 0u) {
+            register_folds_under(d, kid, instance, outer)
+            return CXChildVisitResult.Continue
+        }
+        let extent = fold_extent(d, kid)
+        let tag = fold_tag(clang_getCursorType(kid))
+        if (!empty(tag)) {
+            var floating = is_floating(clang_getCursorType(kid))
+            for (sub in expr_kids(kid)) {
+                floating = floating || is_floating(clang_getCursorType(sub))
+            }
+            var x : ContextValue
+            let folded = floating && evaluated_value(kid, x)
+            d.static_fold_missed = d.static_fold_missed || (floating && !folded)
+            if (folded && x.k != CV_STRING) {
+                d.static_folds["{instance}{extent}:{tag}#{count_of(outer, extent)}"] = x
+            }
+        }
+        outer |> push(extent)
+        register_folds_under(d, kid, instance, outer)
+        outer |> pop()
+        return CXChildVisitResult.Continue
+    }
+}
+
+// how many of `keys` are `key`
+def private count_of(keys : array<string>; key : string) : int {
+    var n = 0
+    for (k in keys) {
+        n += k == key ? 1 : 0
+    }
+    return n
+}
+
+let FENV_ROUND = "FENV_ROUND"
+
+// whether variable `c` has static storage and an initializer, as the dump's statics it folds
+def private is_static_initialized(var c : CXCursor) : bool => clang_Cursor_hasVarDeclGlobalStorage(c) == 1 && clang_Cursor_isNull(clang_Cursor_getVarDeclInitializer(c)) == 0
+
+// the program files the unit includes, read for `FENV_ROUND` (`note_fenv_round`)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
+def private note_included_pragmas(var d : Dumper; var root : CXCursor) {
+    clang_visitChildren(root) $(var kid, _parent) {
+        if (clang_getCursorKind(kid) == CXCursorKind.InclusionDirective) {
+            let included = file_name(clang_getIncludedFile(kid))
+            if (in_program(d, included)) {
+                note_fenv_round(d, included)
+            }
+        }
+        return CXChildVisitResult.Continue
+    }
+}
+
+// whether program file `name` spells `FENV_ROUND`, read once, into `d.fenv_round`: the files of the
+// static-storage variables and every file the program includes
+def private note_fenv_round(var d : Dumper; name : string) {
+    if (!key_exists(d.source_texts, name)) {
+        d.source_texts[name] = stat(name).is_reg ? fread(name) : ""
+    }
+    d.fenv_round = d.fenv_round || find(d.source_texts[name], FENV_ROUND) >= 0
+}
+let FENV_ACCESS = "FENV_ACCESS"
+
+// the static folds the evaluator refused under `#pragma STDC FENV_ACCESS ON`, which leaves clang's
+// fold of a static initializer as it is (the -O0 build's globals are alike without it): the unit
+// parsed again with each `FENV_ACCESS` of the program's files read so far blanked to spaces, so
+// every location keeps its offset
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
+def private refold_static_folds(var d : Dumper; var idx : CXIndex; args : array<string>) {
+    var texts : array<string>
+    var inscope unsaved : array<CXUnsavedFile>
+    for (name, text in keys(d.source_texts), values(d.source_texts)) {
+        if (find(text, FENV_ACCESS) >= 0) {
+            // the blanked text lives in `texts` while the parse reads it
+            texts |> push(replace(text, FENV_ACCESS, repeat(" ", length(FENV_ACCESS))))
+            unsaved |> push(CXUnsavedFile(Filename = name, Contents = texts.back(), Length = uint64(long_length(texts.back()))))
+        }
+    }
+    if (empty(unsaved)) {
+        return
+    }
+    var unit = clang_parseTranslationUnit(idx, d.c_path, unsafe(addr(args[0])), length(args), unsafe(addr(unsaved[0])), uint(length(unsaved)), 0u)
+    if (unit == null) {
+        return
+    }
+    d.static_vars_met |> clear()
+    clang_visitChildren(clang_getTranslationUnitCursor(unit)) $(var kid, _parent) {
+        if (clang_getCursorKind(kid) == CXCursorKind.VarDecl && is_static_initialized(kid)) {
+            register_static_folds(d, kid)
+        }
+        return CXChildVisitResult.Recurse
+    }
+    clang_disposeTranslationUnit(unit)
+}
+
+def private bits_of(f : double) : uint64 => unsafe(reinterpret<uint64>(f))
+
+// one past the last character of macro expansion `c`, which libclang ends a cursor's extent at
+// when the cursor's last token comes from the expansion (`node_fold_key`)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
+def private note_expansion_end(var d : Dumper; var c : CXCursor) {
+    var file, end_file : CXFile
+    var line, column, offset, end_offset : uint
+    var extent = clang_getCursorExtent(c)
+    clang_getExpansionLocation(clang_getRangeStart(extent), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
+    clang_getExpansionLocation(clang_getRangeEnd(extent), safe_addr(end_file), safe_addr(line), safe_addr(column), safe_addr(end_offset))
+    d.expansion_ends["{canonical_file(d, file_name(file))}:{int(offset)}"] = int(end_offset)
+}
+
+// the extent of dump node `js` in a static fold's key, as `fold_extent` gives its cursor's: a last
+// token a macro expansion gives ends where the expansion does
+def private node_fold_extent(var d : Dumper; js : JsonValue?) : string {
+    let given = js?["range"]?["end"]
+    let expansion = given?["expansionLoc"]
+    var past = int((given?["offset"] ?? -1l) + (given?["tokLen"] ?? 0l))
+    if (is_present(expansion)) {
+        past = d.expansion_ends?["{canonical_file(d, expansion?["file"] ?? "")}:{int(expansion?["offset"] ?? -1l)}"] ?? -1
+    }
+    return "{begin_key(d, js)}:{past}"
+}
+
+// expression `x` of a static-storage initializer evaluated as the program's run-time arithmetic
+// does, in the default rounding mode, into `v`; false where it holds anything but literals and
+// the arithmetic, conversions and comparisons of numbers
+def private default_value(var d : Dumper; x : CirExpr?; var v : ContextValue&) : bool {
+    let ty & = unsafe(d.tu.types[x.t])
+    let single = ty.k == "float" && ty.w == 32
+    if (x.e == "float_lit") {
+        let f = unsafe(crt::strtod(unsafe(reinterpret<uint8?>(x.v)), null))
+        v = ContextValue(k = CV_FLOAT, f = single ? double(float(f)) : f)
+        return true
+    } elif (x.e == "int_lit") {
+        v = ContextValue(k = CV_INT, i = to_int64(x.v))
+        return true
+    } elif (x.e == "sizeof_v" || x.e == "alignof_v") {
+        v = ContextValue(k = CV_INT, i = int64(x.trait_v))
+        return true
+    }
+    var a : ContextValue
+    if (x.e == "un" && (x.op == "neg" || x.op == "plus") && default_value(d, x.a, a)) {
+        v = x.op == "plus" ? a : a.k == CV_FLOAT ? ContextValue(k = CV_FLOAT, f = -a.f) : ContextValue(k = CV_INT, i = -a.i)
+        return true
+    } elif (x.e == "bin") {
+        return default_binary(d, x, single, v)
+    } elif (x.e == "cast" && default_value(d, x.a, a)) {
+        return default_conversion(ty, a, v)
+    }
+    return false
+}
+
+// binary node `x` of floating operands evaluated in the default mode into `v` (`default_value`)
+def private default_binary(var d : Dumper; x : CirExpr?; single : bool; var v : ContextValue&) : bool {
+    var a, b : ContextValue
+    if (default_value(d, x.a, a) && default_value(d, x.b, b) && a.k == CV_FLOAT && b.k == CV_FLOAT) {
+        // `float` operands computed in `double` round to the `float` result exactly once
+        let f = x.op == "add" ? a.f + b.f : x.op == "sub" ? a.f - b.f : x.op == "mul" ? a.f * b.f : x.op == "div" ? a.f / b.f : 0.0lf
+        let r = x.op == "lt" ? a.f < b.f : x.op == "gt" ? a.f > b.f : x.op == "le" ? a.f <= b.f : x.op == "ge" ? a.f >= b.f : x.op == "eq" ? a.f == b.f : a.f != b.f
+        if (x.op == "add" || x.op == "sub" || x.op == "mul" || x.op == "div") {
+            v = ContextValue(k = CV_FLOAT, f = single ? double(float(f)) : f)
+            return true
+        } elif (x.op == "lt" || x.op == "gt" || x.op == "le" || x.op == "ge" || x.op == "eq" || x.op == "ne") {
+            v = ContextValue(k = CV_INT, i = r ? 1l : 0l)
+            return true
+        }
+    }
+    return false
+}
+
+// value `a` converted to type `ty` as the default mode converts it into `v` (`default_value`)
+def private default_conversion(ty : CirType; a : ContextValue; var v : ContextValue&) : bool {
+    let single = ty.k == "float" && ty.w == 32
+    if (ty.k == "float" && ty.spell != "long double") {
+        // an integer past 2^53 would round twice through `double`
+        if (a.k == CV_INT && (a.i > (1l << 53l) || a.i < -(1l << 53l))) {
+            return false
+        }
+        let f = a.k == CV_FLOAT ? a.f : double(a.i)
+        v = ContextValue(k = CV_FLOAT, f = single ? double(float(f)) : f)
+        return true
+    } elif (ty.k == "int" && a.k == CV_FLOAT && a.f > -9.2e18lf && a.f < 9.2e18lf) {
+        v = ContextValue(k = CV_INT, i = int64(a.f))
+        return true
+    }
+    return false
+}
+
+// node `x` the dump gives for `js` in a static-storage initializer, or clang's fold of it as a
+// literal where the program's default-mode evaluation of `x` gives another value or, in a unit
+// spelling `FENV_ROUND`, none
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
+def private static_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?) : CirExpr? {
+    if (x.e == "float_lit" || x.e == "int_lit" || empty(d.static_folds)) {
+        return x
+    }
+    let ty & = unsafe(d.tu.types[x.t])
+    let tag = ty.k == "float" && ty.spell != "long double" ? "f{ty.w}" : ty.k == "int" ? "i{ty.w}{ty.is_signed ? "s" : "u"}" : ""
+    let extent = node_fold_extent(d, js)
+    let key = "{d.static_var}{extent}:{tag}#{count_of(d.fold_outer, extent)}"
+    if (!key_exists(d.static_folds, key)) {
+        return x
+    }
+    let folded = d.static_folds?[key] ?? ContextValue()
+    var own : ContextValue
+    if (default_value(d, x, own)) {
+        if (own.k == folded.k && own.i == folded.i && (own.k == CV_INT || bits_of(own.f) == bits_of(folded.f))) {
+            return x
+        }
+    } elif (!d.fenv_round) {
+        return x
+    }
+    let t = x.t
+    var lit = folded.k == CV_FLOAT ? new CirExpr(e = "float_lit", t = t, v = hex_of(folded.f)) : new CirExpr(e = "int_lit", t = t, v = ty.is_signed ? "{folded.i}" : "{uint64(folded.i)}")
+    lit.macro = x.macro
+    return lit
+}
+
 let VA_ARG = "__builtin_va_arg"
 let EXPECT = "__builtin_expect"
 let EXPECT_WITH_PROBABILITY = "__builtin_expect_with_probability"
@@ -2149,6 +2421,7 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
         } elif (kind == CXCursorKind.VarDecl) {
             d.unit_names |> insert(string(clang_getCursorSpelling(kid)))
             register_dims(d, kid)
+            register_static_folds(d, kid)
             // a variable of an external record (`struct tm ts;`) needs its layout
             register_external_type(d, clang_getCursorType(kid))
             walk_records(d, kid)
@@ -2254,6 +2527,7 @@ def private anchor_unwalked(var d : Dumper; var c : CXCursor; scoped : bool) {
 // find where an expansion's tokens are spelled
 [arch(at="ARCHITECTURE_DUMPER_MACROS.md#fn-macros")]
 def private register_macro_expansion(var d : Dumper; var c : CXCursor) {
+    note_expansion_end(d, c)
     var target = clang_getCursorReferenced(c)
     if (clang_Cursor_isNull(target) != 0) {
         return
@@ -2320,6 +2594,10 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
         }
         var root = clang_getTranslationUnitCursor(unit)
         walk_records(d, root)
+        note_included_pragmas(d, root)
+        if (d.static_fold_missed && d.fenv_round) {
+            refold_static_folds(d, idx, args)
+        }
         order_instances(d.typedef_instances)
         order_instances(d.enum_ref_instances)
         order_instances(d.trait_instances)
@@ -3681,7 +3959,11 @@ def private literal_bytes(spelled : string; var out : array<uint8>) : bool {
 // a hex-float, bit-exact and diff-stable
 def private hex_float(decimal : string) : string {
     let text = unsafe(reinterpret<uint8?>(decimal))
-    let v = unsafe(crt::strtod(text, null))
+    return hex_of(unsafe(crt::strtod(text, null)))
+}
+
+// `v` in C's hexadecimal floating spelling (`%a`)
+def private hex_of(v : double) : string {
     var buf : uint8[64]
     var out = unsafe(addr(buf[0]))
     let spec = unsafe(reinterpret<uint8?>("%a"))
@@ -4118,6 +4400,18 @@ def private dump_initializer(var d : Dumper; js : JsonValue?; object_t : int) : 
     d.list_type = node_kind(js) == "InitListExpr" ? object_t : -1
     var x = dump_expr(d, js)
     d.list_type = -1
+    return x
+}
+
+// the initializer of static-storage variable `decl`, its floating arithmetic clang's folds
+// (`static_fold`): the variable's instance counts the declarations at its key as the libclang
+// walk does, in the unit's order, so a file included twice gives each inclusion its own
+def private dump_static_initializer(var d : Dumper; decl : JsonValue?; init : int; object_t : int) : CirExpr? {
+    let var_key = node_key(d, decl)
+    d.static_var = "{var_key}#{d.static_vars_dumped?[var_key] ?? 0}|"
+    d.static_vars_dumped[var_key] = (d.static_vars_dumped?[var_key] ?? 0) + 1
+    var x = dump_initializer(d, (decl?["inner"] as _array)[init], object_t)
+    d.static_var = ""
     return x
 }
 
@@ -4570,7 +4864,17 @@ def dump_expr(var d : Dumper; js : JsonValue?) : CirExpr? {
     if (!empty(name)) {
         d.macro_in = offset + 1l
     }
+    let folding = !empty(d.static_var)
+    if (folding) {
+        d.fold_outer |> push(node_fold_extent(d, js))
+    }
     var x = dump_expr_node(d, js)
+    if (folding) {
+        d.fold_outer |> pop()
+    }
+    if (x != null && folding) {
+        x = static_fold(d, js, x)
+    }
     d.macro_in = outer
     d.parent_begin = outer_begin
     d.parent_end = outer_end
@@ -4924,7 +5228,7 @@ def private hoist_static(var d : Dumper; js : JsonValue?; at : CirLoc; t : int) 
         return false
     }
     if (init >= 0) {
-        g.init = dump_initializer(d, (js?["inner"] as _array)[init], t)
+        g.init = dump_static_initializer(d, js, init, t)
         if (g.init == null) {
             delete_decl(g)
             return false
@@ -5760,7 +6064,7 @@ def dump_decl(var d : Dumper; js : JsonValue?) : CirDecl? {
             return null
         }
         if (init >= 0) {
-            g.init = dump_initializer(d, (js?["inner"] as _array)[init], t)
+            g.init = dump_static_initializer(d, js, init, t)
             if (g.init == null) {
                 delete_decl(g)
                 return null

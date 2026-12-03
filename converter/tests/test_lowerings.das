@@ -4131,3 +4131,54 @@ def test_block_typedefs(t : T?) {
     }
     rmdir_rec(work_root)
 }
+
+[test]
+def test_fenv_round(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_fenv_round", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    t |> run("a static initializer under `#pragma STDC FENV_ROUND` holds clang's fold in the pragma's mode, at file scope and in a block, through macros, lists, compound literals and integer conversions; everything else computes in the default mode, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fenv_round", text)
+        // before the pragma, and in a mode giving the default mode's value, the expression stays
+        has_text(t, text, "p9_fenv_round__before : double = 1.0lf / 3.0lf\n")
+        has_text(t, text, "p9_fenv_round__ne : double = 2.0lf / 3.0lf\n")
+        has_text(t, text, "p9_fenv_round__up : double = 0.33333333333333337lf\n")
+        has_text(t, text, "P(p = unsafe(addr(g0)), v = 0.33333333333333337lf, f = 2f / 3f)")
+        has_text(t, text, "p9_fenv_round__one : double = 1.0000000000000002lf\n")
+        has_text(t, text, "p9_fenv_round__lt : int = int_of(1.0lf / 2.0lf < 0.75lf)\n")
+        has_text(t, text, "p9_fenv_round__half : double = -(1.0lf / 2.0lf)\n")
+        has_text(t, text, "p9_fenv_round__sz : double = double(uint64(typeinfo sizeof(type<int>))) * 0.5lf\n")
+        has_text(t, text, "p9_fenv_round__fc : float = float(0.5lf)\n")
+        has_text(t, text, "p9_fenv_round__ic : int = int(0.5lf * 4.0lf)\n")
+        // an unsigned fold past `int64` is spelled unsigned
+        has_text(t, text, "p9_fenv_round__ubig : uint64 = 0x8ac7230489e80800ul\n")
+    }
+    t |> run("under `#pragma STDC FENV_ACCESS ON`, whose expressions libclang's evaluator does not fold, and `FP_CONTRACT` on and off, a static initializer is clang's fold in the pragma's mode, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fenv_round_access", text)
+    }
+    t |> run("a `FENV_ROUND` a header sets holds in the file including it, a `sizeof` operand included; a `.def` included as two initializers, or as a block's static in two functions and two blocks, folds in each inclusion's mode") @(t : T?) {
+        as_native(t, "{FIXTURES}/p9_fenv_round_header/main.c", path_join(work_root, "fenv_round_header"))
+        as_native(t, "{FIXTURES}/p9_fenv_round_header/header_only.c", path_join(work_root, "fenv_round_header_only"))
+    }
+    t |> run("a unit without the pragma keeps every static initializer's expression") @(t : T?) {
+        let text = converts(t, "fenv_round_none", "static double a = 1.0 / 3.0;\nstatic float b = 2.0f / 3.0f;\nstatic double c = sizeof(int) / 3.0;\nstatic int k = (int)((1.0 - 1e-17) * 10);\nstatic float fb = 9007199791611905LL;\nenum \{ N3 = 3 \};\nstatic double en = N3 / 2.0;\nstatic unsigned long long u = (unsigned long long)1e19;\nint main(void) \{ return (int)(a * 3 + b * 3 + c) + k - 14 + (fb > 9007199254740992.0f) - 1 + (en == 1.5) - 1; \}\n")
+        has_text(t, text, "fenv_round_none__a : double = 1.0lf / 3.0lf\n")
+        has_text(t, text, "fenv_round_none__b : float = 2f / 3f\n")
+        has_text(t, text, "fenv_round_none__c : double = double(uint64(typeinfo sizeof(type<int>))) / 3.0lf\n")
+        has_text(t, text, "fenv_round_none__k : int = int((1.0lf - 1e-17lf) * 10.0lf)\n")
+        // an integer past 2^53 the evaluation would round twice through `double`
+        has_text(t, text, "fenv_round_none__fb : float = float(9007199791611905l)\n")
+        has_text(t, text, "fenv_round_none__en : double = double(uint(anon_5.N3)) / 2.0lf\n")
+        // a `double` past `int64` the evaluation does not convert
+        has_text(t, text, "fenv_round_none__u : uint64 = uint64(1e+19lf)\n")
+        var out : string
+        let rc = run_tier(converted_path("fenv_round_none"), "interp", work_root, out, CONVERTED_MODULES)
+        t |> equal(rc, 0, out)
+    }
+    rmdir_rec(work_root)
+}
