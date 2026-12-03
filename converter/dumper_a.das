@@ -4799,16 +4799,18 @@ def private merge_tentative(var d : Dumper; var cd : CirDecl?) : bool {
 def default_clang : string =>
     has_env_variable("PATH_TO_LIBCLANG") ? get_env_variable("PATH_TO_LIBCLANG") + "/bin/clang" : "clang"
 
-// the version `clang --version` names of each clang this process has asked, by its path: the
-// query runs once per clang, never per unit
+// the version `clang --version` names of each clang this process has asked and that answered, by
+// its path: the query runs once per clang, never per unit, and again after a failed one
 var private clang_versions : table<string; string>
 
 // the version the first line of `clang --version` of the clang at `clang` names after `clang
-// version `, else that whole line ("" when the clang does not run)
+// version `, else that whole line ("" when the clang does not run or exits nonzero)
 def private clang_version(clang : string) : string {
     if (!key_exists(clang_versions, clang)) {
         var out : string
-        run_and_capture([clang, "--version"], out, 30.0)
+        if (run_and_capture([clang, "--version"], out, 30.0) != 0) {
+            return ""
+        }
         let first = split(out, "\n")[0]
         let at = find(first, "clang version ")
         clang_versions[clang] = at < 0 ? first : split(slice(first, at + length("clang version ")), " ")[0]

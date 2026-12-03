@@ -108,4 +108,4 @@ the libclang `VERSIONS.md` pins (`libclang: LLVM <version>`, the line preflight'
 reads) dumps another program with no error. The pipeline refuses such a dump before clang runs
 (`pinned_clang_refusal`), naming the clang's path, its version and the pin, and how to select the
 pinned one; the major version decides, as the AST and the predefined state change with it. The
-pin is read from `VERSIONS.md` at run time, and each clang's `--version` is asked once a process.
+pin is read from `VERSIONS.md` at run time, and each clang's `--version` is asked once a process, again after a failed or timed-out query.

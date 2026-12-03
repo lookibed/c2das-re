@@ -366,5 +366,16 @@ def test_clang_pin(t : T?) {
         t |> success(clang_version_refusal("clang", "22.1.8", "") |> contains("pins no version"))
         t |> equal(clang_version_refusal("clang", "22.0.1", "22.1.8"), "")
     }
+    t |> run("a clang whose `--version` fails once is asked again: the failure is not kept") @(t : T?) {
+        let flaky = path_join(dir, "flaky")
+        mkdir(flaky)
+        let path = path_join(flaky, "clang")
+        let marker = path_join(flaky, "asked")
+        fwrite(path, "#!/bin/sh\nif [ ! -e '{marker}' ]; then : > '{marker}'; exit 1; fi\nprintf 'clang version {pinned} (stand-in)\\n'\n")
+        var out : string
+        t |> equal(run_and_capture(["chmod", "+x", path], out, 30.0), 0, out)
+        t |> success(pinned_clang_refusal(path) |> contains("is version unknown"), "the first query did not fail")
+        t |> equal(pinned_clang_refusal(path), "")
+    }
     rmdir_rec(dir)
 }
