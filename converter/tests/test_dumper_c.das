@@ -250,6 +250,28 @@ def test_dumper_c_case_labels(t : T?) {
     t |> equal(out, native.output)
 }
 
+[test(description = "character constants run as natively through both dumpers: a wide one past `int` held in `int` (`L'\\x80000000'` -2147483648), multi-character ones, the escapes, UCNs, in every position, and msvc's 16-bit unsigned `wchar_t` (the native build's `-fshort-wchar`); the two dumpers give one C-IR", timeout = 900)]
+def test_char_constants(t : T?) {
+    let fixtures = "converter/tests/fixtures"
+    t |> equal(both_dumpers("{fixtures}/p9_char_constants.c", DumpInputs()), "")
+    let runs <- [("p9_char_constants", "linux"), ("p9_char_constants_wide16", "linux"), ("p9_char_constants_wide16", "msvc")]
+    for (r in runs) {
+        let fixture = "{fixtures}/{r._0}.c"
+        var inscope flags <- r._1 == "msvc" ? ["-w", "-funsigned-char", "-fshort-wchar"] : ["-w", "-funsigned-char"]
+        let native = native_run(default_clang(), flags, fixture, path_join(test_temp_dir(), "{r._0}_{r._1}_native"), 60.0)
+        t |> success(native.built && native.rc == 0, native.output)
+        for (dumper in ["a", "c"]) {
+            let work = path_join(test_temp_dir(), "{r._0}_{r._1}_{dumper}")
+            let res <- convert(fixture, work, r._1, "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+            t |> success(res.ok, "{r._0} {r._1} {dumper}: {res.error}")
+            var out : string
+            let rc = run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0)
+            t |> equal(rc, 0, out)
+            t |> equal(out, native.output, "{r._0} {r._1} {dumper}")
+        }
+    }
+}
+
 [test(description = "`__FILE__` and `__BASE_FILE__` in the main file and in headers its folder resolves name each file by its path under the program root, both dumpers alike, as the program's own build from the root prints them, the file given by a relative or an absolute path or under a wider sidecar root: no path of the build machine left in the module", timeout = 900)]
 def test_file_macro(t : T?) {
     let root = "converter/tests/fixtures/p9_file_macro"

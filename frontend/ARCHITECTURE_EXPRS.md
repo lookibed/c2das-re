@@ -168,12 +168,16 @@ suffix `int`, `long`, `long long`; octal, hex or GNU binary (`0b`, read in base 
 the signed and unsigned types of each rank in turn; `u`, `l`, `ll` and their combinations their own
 lists; the widths the dialect's. Its `v` is the decimal value. Under msvc an `ll` literal without `u` past `long long` is a `long long`
 of the wrapped value, as clang's MSVC compatibility types it (`0xc000000080000000LL` is
--4611686016279904256). A character constant is an `int` of the one byte it holds, read as plain
-`char` (unsigned under both dialects); with `L` the dialect's `wchar_t` (`int`, msvc's
-`unsigned short`), with `u` `unsigned short`, with `U` `unsigned int`, of the one character it holds
-(`wide_units`: an octal or hex escape its whole value, a code unit and not a byte, `L'\x100'` and
-`L'\400'` 256, a universal character name and a UTF-8 sequence of the source their code point),
-refused past its type's range; both set `is_char`. A string literal is `char[N]` of its bytes,
+-4611686016279904256). A character constant is an `int`; with `L` the dialect's `wchar_t` (`int`,
+msvc's `unsigned short`), with `u` `unsigned short`, with `U` `unsigned int`. Its value is the one
+clang's `CharLiteralParser` gives, read by the `#if` evaluator's own reading (`pp_char_constant`,
+`ARCHITECTURE_EVAL.md#pp-eval-literals`) under the dialect's `wchar_t`: an octal or hex escape its
+whole value, a code unit and not a byte (`L'\x100'` 256), a universal character name and a UTF-8
+sequence of the source their code point, a multi-character plain constant its bytes packed into the
+`int` (`'ab'` 24930); then converted to the constant's type as clang's evaluator converts it, so
+`L'\x80000000'` is -2147483648 under linux. An error clang gives the constant (an escape past its
+type, two characters in a wide one, a non-ASCII character in a plain one) rejects the unit with
+clang's message. It sets `is_char`. A string literal is `char[N]` of its bytes,
 escapes decoded, a universal
 character name as its UTF-8 bytes, adjacent literals joined, the NUL appended; a prefixed one is
 refused. A floating constant is `float` with `f`, `long double` with `l`, else `double`, its `v` by

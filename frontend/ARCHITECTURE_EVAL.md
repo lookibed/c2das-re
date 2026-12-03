@@ -108,7 +108,10 @@ and its intmax_t is unsigned when `char` is; `L` is `wchar_t`, 32-bit signed und
 16-bit unsigned under `msvc`; `u` and `U` are unsigned; a multi-character constant is `int`, its
 intmax_t unsigned when `char` is, as clang types it. The four facts come from the dialect's
 predefined entries when `pp_start` reads them (`pp_eval_target`: `__CHAR_UNSIGNED__`,
-`__WCHAR_UNSIGNED__`, `__WCHAR_WIDTH__`, `__INT_WIDTH__`).
+`__WCHAR_UNSIGNED__`, `__WCHAR_WIDTH__`, `__INT_WIDTH__`). The reading before the type's
+conversion (`char_bits`) is the parser's too: `pp_char_constant` gives a constant's value as
+clang's `CharLiteralParser` leaves it and the first error clang gives it, and `c_exprs.das`
+converts that value to the constant's type (`ARCHITECTURE_EXPRS.md#c-exprs-literals`).
 
 ## 50. Names, `defined` and the queries {#pp-eval-queries}
 

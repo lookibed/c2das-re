@@ -3,7 +3,6 @@ options indenting = 4
 
 module c_exprs public
 
-require math
 require strings
 require daslib/strings_boost
 require c_floats public
@@ -811,84 +810,26 @@ def c_string_literal(var r : CIr; var p : CParser; first, count : int) : CirExpr
     return x
 }
 
-// the value of the escape whose letter is at `at` of `text` (past the backslash) and the index
-// past it, by C11 6.4.4.4: a simple escape its character, an octal or hex one its whole value (held
-// at 2^32 past 32 bits), a universal character name its code point
-def private escape_unit(text : array<uint8>#; at, stop : int) : tuple<v : int64; next : int> {
-    let e = int(text[at])
-    var i = at + 1
-    let simple = simple_escape(e)
-    if (simple >= 0) {
-        return (v = int64(simple), next = i)
-    } elif (e == 'u' || e == 'U') {
-        let digits = e == 'u' ? 4 : 8
-        return (v = int64(ucn(text, i, digits)), next = i + digits)
-    } elif (e != 'x' && (e < '0' || e > '7')) {
-        return (v = int64(e), next = i)
-    }
-    let hex = e == 'x'
-    var v = hex ? 0l : int64(e - '0')
-    var digits = hex ? 0 : 1
-    while (i < stop && (hex ? is_hex(int(text[i])) : int(text[i]) >= '0' && int(text[i]) <= '7' && digits < 3)) {
-        let h = int(text[i])
-        v = min(v * (hex ? 16l : 8l) + int64(is_number(h) ? h - '0' : (h | 0x20) - 'a' + 10), 4294967296l)
-        i++
-        digits++
-    }
-    return (v = v, next = i)
-}
-
-// the values of the characters between the quotes of a wide character constant's spelling (C11
-// 6.4.4.4p9-11): each escape's (`escape_unit`), and a UTF-8 sequence of the source its code point
-def private wide_units(spelled : string) : array<int64> {
-    var units : array<int64>
-    peek_data(spelled) $(text) {
-        let stop = length(text) - 1
-        var i = 1
-        while (i < stop) {
-            let b = int(text[i])
-            i++
-            if (b == '\\') {
-                let unit = escape_unit(text, i, stop)
-                units |> push(unit.v)
-                i = unit.next
-                continue
-            }
-            let size = b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4
-            var code = size == 1 ? b : b & (0xFF >> (size + 1))
-            for (_ in range(1, size)) {
-                code = (code << 6) | (int(text[i]) & 0x3F)
-                i++
-            }
-            units |> push(int64(code))
-        }
-    }
-    return <- units
-}
-
-// a character constant node from token `tok` (C11 6.4.4.4): plain, an `int` of the one byte it
-// holds, read as the dialect's plain `char` does; `L`, `u` or `U`, of the dialect's `wchar_t`
-// (`int`, msvc's `unsigned short`), `char16_t` or `char32_t`, the one character it holds
+// a character constant node from token `tok` (C11 6.4.4.4): plain, an `int`; `L`, `u` or `U`, the
+// dialect's `wchar_t` (`int`, msvc's `unsigned short`), `char16_t` or `char32_t`; its value clang's
+// (`pp_char_constant`, the preprocessor's reading under the dialect's `wchar_t`) converted to that
+// type, as clang's evaluator converts a character literal's value; an error clang gives it rejects
+// the unit
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-literals")]
 def private char_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
     let spelled = c_spelling(p.unit, tok)
-    let quote = find(spelled, "'")
-    let prefix = slice(spelled, 0, quote)
-    var bytes : array<uint8>
-    literal_body(slice(spelled, quote), bytes)
-    if (empty(prefix) && length(bytes) == 1) {
-        return new CirExpr(e = "int_lit", t = int_t(r), v = "{int(bytes[0])}", is_char = true)
-    }
-    let units <- wide_units(slice(spelled, quote))
-    let code = length(units) == 1 ? units[0] : -1l
-    let wide = is_msvc(r.tu.target) ? "unsigned short" : "int"
-    let spell = prefix == "L" ? wide : prefix == "u" ? "unsigned short" : prefix == "U" ? "unsigned int" : ""
-    let limit = spell == "unsigned short" ? 65535l : spell == "int" ? 2147483647l : 4294967295l
-    if (empty(spell) || code < 0l || code > limit) {
-        c_refuse(r, p, tok, "the character constant {spelled}")
+    let prefix = slice(spelled, 0, find(spelled, "'"))
+    let msvc = is_msvc(r.tu.target)
+    let spell = empty(prefix) ? "int" : prefix == "L" ? (msvc ? "unsigned short" : "int") : prefix == "u" ? "unsigned short" : "unsigned int"
+    let target = PpEvalTarget(char_unsigned = true, wchar_unsigned = msvc, wchar_width = msvc ? 16 : 32, int_width = 32)
+    var error = ""
+    let bits = pp_char_constant(spelled, target, error)
+    if (!empty(error)) {
+        c_reject(r, p, tok, "the character constant {spelled} ({error})")
         return null
     }
-    return new CirExpr(e = "int_lit", t = c_builtin(r, spell), v = "{code}", is_char = true)
+    let t = c_builtin(r, spell)
+    return new CirExpr(e = "int_lit", t = t, v = "{held_in(r, t, int64(bits))}", is_char = true)
 }
 
 // a floating literal node from token `tok` (C11 6.4.4.2): `float` with an `f` suffix, `long
