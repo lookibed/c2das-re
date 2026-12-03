@@ -188,14 +188,8 @@ def test_case_labels(t : T?) {
     t |> run("a label converted from a type the dumper has none of is refused naming that type") @(t : T?) {
         rejects(t, "case_int128", "int f(unsigned v) \{ switch (v) \{ case (__int128) 5: return 1; \} return 9; \}\nint main(void) \{ return f(5) - 1; \}\n", "case_int128.c:1:34: unsupported type spelling `__int128`")
     }
-    t |> run("one label text both in a `typeof` and in the body is refused at the label: libclang walks one more label there than the dump writes") @(t : T?) {
-        let dir = work_dir("case_typeof_def")
-        mkdir(dir)
-        fwrite(path_join(dir, "k.def"), "case K: r = K; break;\n")
-        fwrite(path_join(dir, "case_typeof_def.c"), "#define K 1\nint f(int v) \{\n    typeof((\{ int r = 0; switch (v) \{\n#include \"k.def\"\n    \} r; \})) x = 0;\n#undef K\n#define K 2\n    (\{ int r = 0; switch (v) \{\n#include \"k.def\"\n    \} x = r; \});\n    return x;\n\}\nint main(void) \{ return f(2) - 2; \}\n")
-        let res <- convert(path_join(dir, "case_typeof_def.c"), dir, "linux")
-        t |> equal(res.ok, false, res.das_text)
-        t |> success(res.error |> contains("k.def:1:1: a case label libclang gives no value of is not lowered"), res.error)
+    t |> run("one label text both in a type's `typeof` and in the body is the body's value: libclang's walk leaves the labels of a type's expressions unnumbered, as the dump does not write them") @(t : T?) {
+        same_as_native(t, "p7_case_type_operands", "chain")
     }
     rmdir_rec(work_root)
     work_root = ""

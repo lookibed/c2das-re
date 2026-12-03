@@ -219,6 +219,8 @@ struct Dumper {
     // the text of each file that spells a `__builtin_types_compatible_p`, "" for any other file
     // (`spells_types_compatible`)
     trait_texts : table<string; string>
+    // the same for `__builtin_va_arg` (`in_type_operand`)
+    va_arg_texts : table<string; string>
     // the labels of the function being dumped, by the id a GotoStmt names
     label_names : table<string; string>
     // the typedef names whose declaration reaches clang's implicit `__builtin_va_list`, and the
@@ -1060,6 +1062,7 @@ def private evaluated_value(var c : CXCursor; var x : ContextValue&) : bool {
     return kind == CXEvalResultKind.Int || kind == CXEvalResultKind.Float || kind == CXEvalResultKind.StrLiteral
 }
 
+let VA_ARG = "__builtin_va_arg"
 let EXPECT = "__builtin_expect"
 let EXPECT_WITH_PROBABILITY = "__builtin_expect_with_probability"
 
@@ -1288,19 +1291,70 @@ def private float_binary(op : CXBinaryOperatorKind; var t : CXType; a : double; 
 // label's text lives in, by its site (the function's name and the key of the label's first token)
 // and its ordinal among the site's labels in tree order, which the dump's walk numbers alike
 // (`number_cases`): a macro expanded in a macro and a file included twice spell labels at one site
-// that clang values apart. libclang also walks a label the dump does not write (one in a `typeof`
-// of a declaration, a cast or a `sizeof`), so a site's count is kept to check the two walks by
+// that clang values apart. libclang also walks the expressions of a type a declaration, a cast, a
+// compound literal or a `sizeof` spells (a `typeof`'s operand), which the dump writes only for a
+// typedef: a label there is left unnumbered (`in_type_operand`), and a site's count is kept to
+// check the two walks by
 def private register_case_values(var d : Dumper; var c : CXCursor) {
-    let fn = string(clang_getCursorSpelling(c))
+    walk_case_values(d, c, string(clang_getCursorSpelling(c)))
+}
+
+def private walk_case_values(var d : Dumper; var c : CXCursor; fn : string) {
     clang_visitChildren(c) $(var kid, _parent) {
+        if (in_type_operand(d, c, kid)) {
+            return CXChildVisitResult.Continue
+        }
         if (clang_getCursorKind(kid) == CXCursorKind.CaseStmt) {
             let site = "{fn}#{extent_key(d, kid)}"
             let ordinal = d.case_counts?[site] ?? 0
             d.case_counts[site] = ordinal + 1
             register_case_value(d, kid, "{site}#{ordinal}")
         }
-        return CXChildVisitResult.Recurse
+        walk_case_values(d, kid, fn)
+        return CXChildVisitResult.Continue
     }
+}
+
+// whether expression `kid` of cursor `parent` is an expression of a type the parent spells, which
+// clang's JSON leaves out: any expression of a variable's, a parameter's, a field's or a function's
+// declaration but a variable's initializer; any of a cast's or a compound literal's but the last,
+// its operand or its initializer list; a `sizeof`'s or an `_Alignof`'s that ends before the
+// operator does (`sizeof(typeof(e))`, where `sizeof (e)` ends with it); a `va_arg`'s type. libclang
+// walks no type of a `_Generic` association, nor a typedef's, which the JSON writes
+def private in_type_operand(var d : Dumper; var parent : CXCursor; var kid : CXCursor) : bool {
+    if (clang_isExpression(clang_getCursorKind(kid)) == 0u) {
+        return false
+    }
+    let kind = clang_getCursorKind(parent)
+    if (kind == CXCursorKind.VarDecl || kind == CXCursorKind.ParmDecl || kind == CXCursorKind.FieldDecl || kind == CXCursorKind.FunctionDecl) {
+        return kind != CXCursorKind.VarDecl || clang_equalCursors(kid, clang_Cursor_getVarDeclInitializer(parent)) == 0u
+    }
+    if (kind == CXCursorKind.CStyleCastExpr || kind == CXCursorKind.CompoundLiteralExpr) {
+        var kids <- expr_kids(parent)
+        return clang_equalCursors(kid, kids[length(kids) - 1]) == 0u
+    }
+    if (kind == CXCursorKind.UnaryExpr) {
+        return extent_edge(kid, true) < extent_edge(parent, true)
+    }
+    if (kind == CXCursorKind.UnexposedExpr && spells_word(parent, VA_ARG, d.va_arg_texts)) {
+        // libclang visits the type before the list, which the source spells first
+        var kids <- expr_kids(parent)
+        if (length(kids) != 2) {
+            return false
+        }
+        var other = clang_equalCursors(kids[0], kid) != 0u ? kids[1] : kids[0]
+        return extent_edge(kid, false) > extent_edge(other, false)
+    }
+    return false
+}
+
+// the offset where cursor `c`'s extent begins, or one past its last character (`end`)
+def private extent_edge(var c : CXCursor; end : bool) : uint {
+    var file : CXFile
+    var line, column, offset : uint
+    var extent = clang_getCursorExtent(c)
+    clang_getSpellingLocation(end ? clang_getRangeEnd(extent) : clang_getRangeStart(extent), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
+    return offset
 }
 
 // clang's value of each end of case label `c` (a GNU range's children are its two ends and its
@@ -1345,16 +1399,20 @@ let TYPES_COMPATIBLE = "__builtin_types_compatible_p"
 // whether cursor `c` is spelled from a `__builtin_types_compatible_p` token, by its file's text at
 // the spelling location; the text of a file that never spells one is kept empty, so the pass
 // pays for a comparison only where the trait is used
-def private spells_types_compatible(var d : Dumper; var c : CXCursor) : bool {
+def private spells_types_compatible(var d : Dumper; var c : CXCursor) : bool => spells_word(c, TYPES_COMPATIBLE, d.trait_texts)
+
+// whether cursor `c` is spelled from a `word` token (`spells_types_compatible`), the texts of the
+// files read kept in `texts`
+def private spells_word(var c : CXCursor; word : string; var texts : table<string; string>) : bool {
     var file : CXFile
     var line, column, offset : uint
     clang_getSpellingLocation(clang_getCursorLocation(c), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
     let name = file_name(file)
-    if (!key_exists(d.trait_texts, name)) {
+    if (!key_exists(texts, name)) {
         let text = stat(name).is_reg ? fread(name) : ""
-        d.trait_texts[name] = find(text, TYPES_COMPATIBLE) >= 0 ? text : ""
+        texts[name] = find(text, word) >= 0 ? text : ""
     }
-    return slice(d.trait_texts?[name] ?? "", int(offset), int(offset) + length(TYPES_COMPATIBLE)) == TYPES_COMPATIBLE
+    return slice(texts?[name] ?? "", int(offset), int(offset) + length(word)) == word
 }
 
 // whether call cursor `c` calls the builtin `name`: a parameter, a local or a global of that name
