@@ -401,6 +401,15 @@ def test_block_scoped_types(t : T?) {
 }
 
 [test]
+def test_instances(t : T?) {
+    t |> run("a block's `typedef T *T` in a `.def` included under int, unsigned, double, short, unsigned short and long long, twice in one function, over one buffer under int and unsigned, and in one macro argument expanded under two types, is each instance's own type") @(t : T?) {
+        same_as_native(t, "p9_instance_typedefs", "")
+    }
+    rmdir_rec(work_root)
+    work_root = ""
+}
+
+[test]
 def test_gnu_builtins(t : T?) {
     t |> run("the folded builtins are clang's values, the chosen operand is the expression itself, and no operand left out is evaluated") @(t : T?) {
         let text = same_as_native(t, "p7_folded_builtins", "")

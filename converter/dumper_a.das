@@ -66,6 +66,17 @@ struct ClangEnumRef {
 
 def private is_constant(r : ClangEnumRef) : bool => !empty(r.item)
 
+// the instances of one table family at each key (`instance_key`, `node_instance_key`): the
+// cursors the libclang walk meets there, a repeat visit of one cursor dropped, until
+// `order_instances` turns them into the visit index of each key's i-th instance in translation-unit
+// order; and the dump's nodes of the family, each node id numbered once in tree order at its key
+struct InstanceSet {
+    cursors : table<string; array<CXCursor>>
+    order : table<string; array<int>>
+    node_ordinals : table<string; int>
+    node_counts : table<string; int>
+}
+
 // an `offsetof(T, f)` as libclang sees it: the type as the source spells it and the member; `path`
 // when the designator is more than one member (`a.b`, `arr[2]`); `in_init` when it sits in an
 // initializer list, whose designators order libclang's walk by the source and the dump's by the
@@ -166,6 +177,7 @@ struct Dumper {
     file_typedefs : table<string>
     shared_typedefs : table<string>
     typedef_by_loc : table<string; string>
+    typedef_instances : InstanceSet
     typedef_by_id : table<string; string>
     block_typedefs : array<string>
     // libclang's canonical spelling of each program expression whose type names a shared
@@ -686,6 +698,102 @@ def private extent_key(var d : Dumper; var c : CXCursor) : string {
     clang_getExpansionLocation(loc, safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
     clang_getSpellingLocation(loc, safe_addr(spelled_file), safe_addr(line), safe_addr(column), safe_addr(spelled))
     return "{canonical_file(d, file_name(file))}:{int(offset)}:{canonical_file(d, file_name(spelled_file))}:{int(spelled)}"
+}
+
+// the key of cursor `c` in family `s`'s table: its location key and the index of its visit
+// among the cursors there, a repeat visit given its first visit's
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#instance-keys")]
+def private instance_key(var d : Dumper; var s : InstanceSet; var c : CXCursor) : string {
+    let key = cursor_key(d, c)
+    var visit = -1
+    var seen = 0
+    if (key_exists(s.cursors, key)) {
+        for (other in s.cursors[key]) {
+            var met = other
+            if (visit < 0 && clang_equalCursors(met, c) != 0u) {
+                visit = seen
+            }
+            seen++
+        }
+    }
+    if (visit < 0) {
+        visit = seen
+        s.cursors[key] |> push(c)
+    }
+    return "{key}#{visit}"
+}
+
+// each key's visit indices in translation-unit order, while the unit lives: two inclusions of one
+// file, and two cursors one macro expansion spells from one argument, are told apart by
+// `clang_isBeforeInTranslationUnit`; cursors it cannot order keep their visit order
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#instance-keys")]
+def private order_instances(var s : InstanceSet) {
+    for (key, cursors in keys(s.cursors), values(s.cursors)) {
+        var order : array<int>
+        order |> reserve(length(cursors))
+        for (visit in range(length(cursors))) {
+            var at = length(order)
+            while (at > 0) {
+                var later = clang_getCursorLocation(cursors[visit])
+                var earlier = clang_getCursorLocation(cursors[order[at - 1]])
+                if (clang_isBeforeInTranslationUnit(later, earlier) == 0u) {
+                    break
+                }
+                at--
+            }
+            order |> push(visit, at)
+        }
+        s.order[key] <- order
+    }
+    delete s.cursors
+}
+
+// the instance ordinal of each node of the dump's tree under `js` in family `typedefs`, by
+// node id, in tree order at its key; each node is numbered once
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#instance-keys")]
+def private number_instances(var d : Dumper; js : JsonValue?) {
+    let kind = node_kind(js)
+    if (kind == "TypedefDecl") {
+        number_instance(d, d.typedef_instances, js)
+    }
+    for (key in fixed_array("array_filler", "inner")) {
+        let kids = js?[key]
+        if (kids is _array) {
+            for (kid in kids as _array) {
+                number_instances(d, kid)
+            }
+        }
+    }
+}
+
+def private number_instance(var d : Dumper; var s : InstanceSet; js : JsonValue?) {
+    let id = js?["id"] ?? ""
+    if (!key_exists(s.node_ordinals, id)) {
+        let key = node_key(d, js)
+        let ordinal = s.node_counts?[key] ?? 0
+        s.node_counts[key] = ordinal + 1
+        s.node_ordinals[id] = ordinal
+    }
+}
+
+// the key `instance_key` gave the libclang cursor of node `js`, one of family `s`'s `what`s: the
+// cursor of the node's ordinal at its key. Where libclang meets an instance there, both walks
+// must count the key's instances alike, or the pairing fails closed at `at`; a key libclang never
+// meets pairs nothing
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#instance-keys")]
+def private node_instance_key(var d : Dumper; var s : InstanceSet; what : string; js : JsonValue?; at : CirLoc) : string {
+    let key = node_key(d, js)
+    if (!key_exists(s.order, key)) {
+        return ""
+    }
+    let seen = length(s.order[key])
+    let counted = s.node_counts?[key] ?? 0
+    let ordinal = s.node_ordinals?[js?["id"] ?? ""] ?? -1
+    if (seen != counted || ordinal < 0 || ordinal >= seen) {
+        fail(d, "libclang sees {seen} {what}s at this location and the dump {counted}, this one numbered {ordinal}: no instance pairs them", at)
+        return ""
+    }
+    return "{key}#{s.order[key][ordinal]}"
 }
 
 // every program expression whose type names a tag defined more than once, noted for
@@ -2103,7 +2211,7 @@ def private register_typedef(var d : Dumper; var kid : CXCursor) {
     if ((d.typedef_spellings?[name] ?? spelled) != spelled) {
         d.shared_typedefs |> insert(name)
     }
-    d.typedef_by_loc[cursor_key(d, kid)] = spelled
+    d.typedef_by_loc[instance_key(d, d.typedef_instances, kid)] = spelled
     if (!in_block_scope(kid)) {
         d.file_typedefs |> insert(name)
         d.typedef_spellings[name] = spelled
@@ -2318,6 +2426,7 @@ def private collect_records(var d : Dumper; frontend : array<string>; inputs : a
         }
         var root = clang_getTranslationUnitCursor(unit)
         walk_records(d, root)
+        order_instances(d.typedef_instances)
         share_enum_tags(d)
         if (!empty(d.case_rewrites)) {
             refold_case_labels(d, idx, root, args)
@@ -5618,7 +5727,7 @@ def private dump_typedef_decl(var d : Dumper; js : JsonValue?) : bool {
     // a node's type naming this declaration is its canonical spelling where the desugared one
     // names a shared typedef name (`type_spelling`); a shared name is this declaration's in a
     // block, from here to the block's end
-    let spelled = d.typedef_by_loc?[node_key(d, js)] ?? ""
+    let spelled = d.typedef_by_loc?[node_instance_key(d, d.typedef_instances, "typedef", js, at)] ?? ""
     if (!empty(spelled)) {
         d.typedef_by_id[js?["id"] ?? ""] = spelled
     }
@@ -6227,8 +6336,11 @@ def private dump_top_level(var d : Dumper; js : JsonValue?) {
     }
     for (idx in range(child_count(js))) {
         let decl = (top as _array)[idx]
-        if (!empty(d.expr_counts) && in_program(d, loc_of(d, decl).file)) {
-            number_typed_exprs(d, decl, "")
+        if (in_program(d, loc_of(d, decl).file)) {
+            number_instances(d, decl)
+            if (!empty(d.expr_counts)) {
+                number_typed_exprs(d, decl, "")
+            }
         }
     }
     for (idx in range(child_count(js))) {
