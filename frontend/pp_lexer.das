@@ -430,11 +430,12 @@ def private cut_token(var lx : FlexLexer; n : int) {
 }
 
 //! the identifier rule's token, as clang lexes it: a UCN clang refuses (`UcnFault`) ends the name
-//! before it, and first is BAD_UCN, a token of its own; so does Unicode whitespace or a code point
-//! past U+10FFFF, which first is OTHER, as a first UCN Annex D.1 does not admit is - each cut back to
-//! the UCN. A `\N` that is no UCN ends the name before its backslash, which first is OTHER alone.
-//! Else UCN_IDENTIFIER when a UCN is in it - any other past the first character, as clang takes one
-//! there - and IDENTIFIER, interned, when none is.
+//! before it, and first is BAD_UCN, a token of its own - its backslash alone for digits past 32 bits,
+//! the scanner reading on at the `u`; so does Unicode whitespace, which first is OTHER, as a first UCN
+//! Annex D.1 does not admit is - each cut back to the UCN. A `\N` that is no UCN ends the name before
+//! its backslash, which first is OTHER alone. Else UCN_IDENTIFIER when a UCN is in it - any other
+//! past the first character, one past U+10FFFF too, as clang takes one there - and IDENTIFIER,
+//! interned, when none is.
 [arch(at="ARCHITECTURE.md#pp-tokens")]
 def private identifier_or_ucn(var lx : FlexLexer) : int {
     let p = unsafe(lx.data + lx.tok.start)
@@ -453,13 +454,13 @@ def private identifier_or_ucn(var lx : FlexLexer) : int {
             return int(PpTok.OTHER) if (i == 0)
             break
         }
-        let ends = fault != UcnFault.none || unicode_space(u.cp) || u.cp > 0x10FFFFu
+        let ends = fault != UcnFault.none || unicode_space(u.cp)
         if (ends && i > 0) {
             cut_token(lx, i)
             break
         }
         if (i == 0 && (ends || !in_ranges(ANNEX_D, u.cp) || in_ranges(ANNEX_D2, u.cp))) {
-            cut_token(lx, u.stop)
+            cut_token(lx, fault == UcnFault.overflow ? 1 : u.stop)
             return int(fault != UcnFault.none ? PpTok.BAD_UCN : PpTok.OTHER)
         }
         ucn = true
@@ -502,9 +503,10 @@ def private has_backslash(p : uint8 const?; len : int) : bool {
 
 //! The name the identifier spelled by the `len` bytes at `p` stands for, into `lx.name` with a zero
 //! after it: each UCN the code point it names in UTF-8 (C11 6.4.3) - `\uXXXX`, `\UXXXXXXXX`, the
-//! delimited `\u{...}` and the named `\N{...}` clang reads - the other bytes as they are. False when
-//! a UCN names what an identifier cannot hold - a character below U+00A0, a surrogate, a code point
-//! past U+10FFFF - or a name clang does not know: such a name keeps its bytes.
+//! delimited `\u{...}` and the named `\N{...}` clang reads - one past U+10FFFF nothing, as clang's
+//! identifier drops a code point UTF-8 cannot spell, the other bytes as they are. False when a UCN
+//! names what an identifier cannot hold - a character below U+00A0, a surrogate - or a name clang
+//! does not know: such a name keeps its bytes.
 [arch(at="ARCHITECTURE.md#pp-tokens")]
 def private decode_name(var lx : PpLexer; p : uint8 const?; len : int) : bool {
     lx.name |> clear()
@@ -518,8 +520,10 @@ def private decode_name(var lx : PpLexer; p : uint8 const?; len : int) : bool {
             continue
         }
         let u = read_ucn(p, i, len)
-        return false if (ucn_fault(u) != UcnFault.none || u.cp > 0x10FFFFu)
-        put_utf8(lx.name, u.cp)
+        return false if (ucn_fault(u) != UcnFault.none)
+        if (u.cp <= 0x10FFFFu) {
+            put_utf8(lx.name, u.cp)
+        }
         i = u.stop
     }
     lx.name |> push(0u8)
@@ -953,12 +957,12 @@ def private diagnose(var lx : PpLexer; what : string) {
     lx.diags |> push(PpDiag(file = lx.file, offset = lx.tok.offset, line = lx.tok.line, col = lx.tok.col, what = what))
 }
 
-//! clang's error at the BAD_UCN token `t` just read: at its backslash, at the `u` for digits past 32
-//! bits, at the name for a name clang does not know; diagnosed on a directive's line, and but for
-//! those two in a skipped group, as clang diagnoses it
+//! clang's error at the BAD_UCN token `t` just read, the UCN read from its backslash: at that
+//! backslash, at the `u` for digits past 32 bits, at the name for a name clang does not know;
+//! diagnosed on a directive's line, and but for those two in a skipped group, as clang diagnoses it
 [arch(at="ARCHITECTURE.md#pp-tokens")]
 def private diagnose_ucn(var lx : PpLexer; t : FlexToken) {
-    let u = read_ucn(unsafe(lx.flex.data + t.start), 0, t.len)
+    let u = read_ucn(unsafe(lx.flex.data + t.start), 0, lx.flex.len - t.start)
     let fault = ucn_fault(u)
     if (fault == UcnFault.overflow || fault == UcnFault.unknown_name) {
         let shift = fault == UcnFault.overflow ? 1 : 3
@@ -1213,17 +1217,9 @@ def private diagnose_name_chars(var lx : PpLexer; t : FlexToken) {
 
 //! clang's compile error at the OTHER token `t` when it is one character past ASCII: one Annex D
 //! admits past a name's first character is not allowed at its start, Unicode whitespace is clang's
-//! whitespace (no error), any other is unexpected; and when it is a UCN past U+10FFFF that ended the
-//! name right before it (`after_name`), not allowed in an identifier. Its `-E` passes them through.
+//! whitespace (no error), any other is unexpected. Its `-E` passes them through.
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
-def private diagnose_other_char(var lx : PpLexer; t : FlexToken; after_name : bool) {
-    if (after_name && int(unsafe(lx.flex.data[t.start])) == '\\') {
-        let u = read_ucn(lx.flex.data, t.start, t.start + t.len)
-        if (ucn_fault(u) == UcnFault.none && u.cp > 0x10FFFFu) {
-            diagnose_compile_at(lx, t, t.start, "character {code_point_name(u.cp)} not allowed in an identifier")
-        }
-        return
-    }
+def private diagnose_other_char(var lx : PpLexer; t : FlexToken) {
     return if (int(unsafe(lx.flex.data[t.start])) < 0x80)
     let cp = uint(utf8_char(lx.flex.data, t.start, t.start + t.len).x)
     return if (pp_unicode_space(cp))
@@ -1235,7 +1231,6 @@ def private diagnose_other_char(var lx : PpLexer; t : FlexToken; after_name : bo
 [arch(at="ARCHITECTURE.md#pp-lexer")]
 def pp_next(var lx : PpLexer) : bool {
     let t & = unsafe(lx.flex.tok)
-    let after_name = lx.tok.kind == int(PpTok.IDENTIFIER)
     if (!pp_scan(lx.flex)) {
         if (lx.flex.failed) {
             place(lx, t)
@@ -1265,7 +1260,7 @@ def pp_next(var lx : PpLexer) : bool {
     } elif (t.kind == int(PpTok.IDENTIFIER) || t.kind == int(PpTok.UCN_IDENTIFIER) || t.kind == int(PpTok.PP_NUMBER)) {
         diagnose_name_chars(lx, t)
     } elif (t.kind == int(PpTok.OTHER)) {
-        diagnose_other_char(lx, t, after_name && !t.has_space && !t.at_bol)
+        diagnose_other_char(lx, t)
     }
     if (t.kind == int(PpTok.BAD_RAW_STRING)) {
         lx.tok.kind = int(PpTok.OTHER)

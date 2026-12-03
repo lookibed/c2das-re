@@ -202,6 +202,13 @@ def test_line_and_file(t : T?) {
     t |> equal(expanded("__FILE__ __FILE_NAME__\n#line 100 \"dir/x\\\\y.c\"\n__LINE__ __FILE__ __FILE_NAME__\n").out, "\"main.c\" \"main.c\" | 100 \"dir/x\\\\y.c\" \"x\\\\y.c\"")
 }
 
+[test(description = "a UCN past U+10FFFF in a name is no part of the name's symbol, as clang's identifier drops the code point it cannot spell: `a\\u\{110000\}b` is the macro `ab`, `#` keeps its bytes, a paste forms such a name and `#ifdef` reads it; delimited digits past 32 bits leave the backslash alone, so a paste with it forms `1\\` (clang 22 -E: `1 1 | \"a\\u\{110000\}b\" | a b | 1 | yes | 1 \\ u \{ 100000000 \}`, pasting formed '1\\' at 11:1)")]
+def test_ucn_past_the_code_points_in_names(t : T?) {
+    let r = expanded("#define ab 1\n#define S(x) #x\n#define C(x,y) x##y\na\\u\{110000\}b a\\U00110000b\nS(a\\u\{110000\}b)\nC(a,\\U00110000b)\nC(a\\U00110000,b)\n#ifdef a\\U00110000b\nyes\n#endif\nC(1,\\u\{100000000\})\n")
+    t |> equal(r.out, "1 1 | \"a\\u\{110000\}b\" | a b | 1 | yes | 1 \\ u \{ 100000000 \}")
+    t |> equal(r.diags, "E 11:1 pasting formed '1\\', an invalid preprocessing token")
+}
+
 [test(description = "__COUNTER__ counts from 0, __INCLUDE_LEVEL__ the files open below the current, __BASE_FILE__ the main file, and __DATE__, __TIME__, __TIMESTAMP__ the start's time in UTC")]
 def test_builtins(t : T?) {
     let r = expanded("__COUNTER__ __COUNTER__ __INCLUDE_LEVEL__\n#include \"h.h\"\n__DATE__ __TIME__ __TIMESTAMP__\n", [("h.h", "__INCLUDE_LEVEL__ __BASE_FILE__ __FILE__ __COUNTER__\n")])

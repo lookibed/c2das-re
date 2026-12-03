@@ -30,7 +30,7 @@ byte right after a splice is on the line after it (a token there starts at the s
   lexer diagnostic: clang's parser refuses them.
 - A character past ASCII, or a UCN, that Annex D does not admit, taken into a name or a pp-number
   past its first character, is `character <U+XXXX> not allowed in an identifier` at its first byte or
-  backslash, the first of the token; so is a UCN past U+10FFFF that ended a name right before it.
+  backslash, the first of the token - a UCN past U+10FFFF among them.
 - A prefixed literal (`L`, `u`, `U`, `u8`, a raw string's too) holding a byte that starts no UTF-8
   character is `illegal character encoding in string literal` at that byte, or `in character
   literal` at a character constant's first byte, as clang places them; a plain literal's byte is a

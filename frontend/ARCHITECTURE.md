@@ -275,12 +275,12 @@ The rule list is C11 6.4's pp-token grammar with clang's choices where the stand
   an overlong form, a code point past U+10FFFF, one cut short - is an OTHER token (clang's split);
 - an unterminated block comment ends the file with a diagnostic at its `/*`.
 
-A UCN clang refuses (6.4.3p2: below U+00A0, `$` and `@` too, a surrogate, delimited digits past 32
-bits) ends the name and is an OTHER token with clang's error, on a directive's line too; Unicode
-whitespace (`a\u00A0b`), a code point past U+10FFFF (clang refuses it at the compile) and, first,
-one D.1 does not admit (`\u0301x`) end it silently; any other is in the name past the first
-character, as clang's `-E` lexes them (`identifier_or_ucn`). A named UCN is the UCN of the code point
-it names (`ARCHITECTURE_UCN.md#pp-ucn-names`). A line splice in a raw string's body is removed; clang keeps it in the spelling.
+A UCN clang refuses (6.4.3p2: below U+00A0, `$` and `@` too, a surrogate; delimited digits past 32
+bits, the backslash alone, read on at the `u`) ends the name and is an OTHER token with clang's
+error, on a directive's line too; Unicode whitespace and, first, one D.1 does not admit end it
+silently; any other is in the name past the first character, one past U+10FFFF too, which the
+symbol drops as clang's does (`a\U00110000b` is `ab`), as clang's `-E` lexes them
+(`identifier_or_ucn`). A named UCN is the UCN of the code point it names (`ARCHITECTURE_UCN.md#pp-ucn-names`). A line splice in a raw string's body is removed; clang keeps it in the spelling.
 
 ### The token flags across comments {#pp-flags}
 

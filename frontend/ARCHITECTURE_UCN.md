@@ -60,8 +60,9 @@ backslash, which first is an OTHER token alone, with no error.
 
 A pp-number (`pp_number`) reads a UCN of every spelling - `\uXXXX`, `\UXXXXXXXX`, `\u{...}`,
 `\N{...}` - by the identifier's checks: one clang refuses (`UcnFault`) or one naming Unicode
-whitespace ends the number before its backslash, and any other continues it, a code point past
-U+10FFFF too, as clang lexes them. In an `#if` character constant (`named_escape`, `pp_eval.das`)
+whitespace ends the number before its backslash - whose UCN is then read as the identifier rule
+reads one first, so for delimited digits past 32 bits the backslash alone - and any other continues
+it, a code point past U+10FFFF too, as clang lexes them. In an `#if` character constant (`named_escape`, `pp_eval.das`)
 the escape's value is the code point, checked as a numeric UCN's; a missing `{`, a missing `}`, an
 empty name and an unknown one are clang's four errors. The C-token stage sees the identifier's
 symbol, the decoded name. A named escape in any other literal stays unread (`compare/pp`
