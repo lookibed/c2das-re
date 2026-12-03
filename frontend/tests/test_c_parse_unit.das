@@ -252,7 +252,7 @@ def test_file_scope(t : T?) {
                "(decl 0 [(attribute __attribute__((unused)))] []) (decl 0 [(attribute __attribute__((a))) (attribute __attribute__((b)))] [])")
     t |> equal(unit(""), "")
     t |> equal(unit("int x; asm(\"nop\");"), "error: t.c:1:8: a file-scope asm is not parsed")
-    t |> equal(unit("__extension__ __asm__ volatile(\"\");"), "error: t.c:1:15: a file-scope asm is not parsed")
+    t |> equal(unit("__extension__ __asm__ volatile(\"\");"), "error: t.c:1:23: meaningless 'volatile' on asm outside function")
     t |> equal(unit("asm(R\"(nop)\");"), "error: t.c:1:1: a file-scope asm is not parsed")
     t |> equal(unit("asm(u8\"nop\");"), "error: t.c:1:12: cannot use unicode string literal in 'asm'")
     t |> equal(unit("asm(L\"nop\");"), "error: t.c:1:11: cannot use wide string literal in 'asm'")
@@ -677,6 +677,22 @@ def test_bad_byte_site_texts(t : T?) {
         ("void f(int (@));\n", "main.c:1:13: expected ')'"),
         ("int a = sizeof(int (@));\n", "main.c:1:21: expected ')'"),
         ("void f(int (*)(@));\n", "main.c:1:16: expected parameter declarator"))
+    for (c in cases) {
+        t |> equal(source_error(c._0), c._1, c._0)
+    }
+}
+
+[test(description = "a file-scope asm is read to its ';' before its refusal, so a bad byte in it is clang's error first (clang 22 -fsyntax-only)")]
+def test_file_scope_asm_bad_byte(t : T?) {
+    let cases = fixed_array(
+        ("__asm__(@);\n", "main.c:1:9: expected string literal in 'asm'"),
+        ("__asm__ @ (\"nop\");\n", "main.c:1:9: expected '(' after 'asm'"),
+        ("__asm__(\"nop\" @);\n", "main.c:1:15: expected ')'"),
+        ("__asm__(\"nop\") @\n", "main.c:1:15: expected ';' after top-level asm block"),
+        ("__asm__(L\"nop\" @);\n", "main.c:1:16: cannot use wide string literal in 'asm'"),
+        ("__asm__ inline(\"\");\n", "main.c:1:9: meaningless 'inline' on asm outside function"),
+        ("__asm__ goto(\"\");\n", "main.c:1:9: meaningless 'goto' on asm outside function"),
+        ("__asm__(\"nop\");\n", "main.c:1:1: a file-scope asm is not parsed"))
     for (c in cases) {
         t |> equal(source_error(c._0), c._1, c._0)
     }

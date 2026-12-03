@@ -267,7 +267,7 @@ list ends with the prototype's scope. Which declaration a tag names is the check
 `c_unit` reads a unit to its end as a list of external declarations (C11 6.9). At file scope a
 `;` alone, after `__extension__`s too, declares nothing and makes no node; a declaration of
 attributes alone (`__attribute__((unused));`) is a declaration with no declarator, as clang takes
-it; a file-scope asm, its literal read as an asm statement's, is refused as Dumper A fails it closed.
+it; a file-scope asm, read to its `;` as clang reads it, is refused as Dumper A fails it closed.
 
 The first declarator of a file-scope declaration starts a function definition when it declares a
 function through its own function declarator, that declarator holds the only identifier list,

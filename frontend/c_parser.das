@@ -1635,17 +1635,27 @@ def private declaration_end(var p : CParser; place : CPlace) {
     take_semi(p, place == CPlace.FILE ? "after top level declarator" : "at end of declaration")
 }
 
-//! a file-scope asm at the cursor refused, as Dumper A fails it closed, once its string literal is
-//! read as an asm statement's: a wide or Unicode one is clang's error
+//! a file-scope asm at the cursor refused, as Dumper A fails it closed, once it is read to its `;`
+//! as clang reads it, so clang's errors in it come first: a qualifier, a bad byte, a wide or Unicode
+//! literal
 def private file_scope_asm(var p : CParser) {
     let at = p.pos
-    if (kind_at(p, 1) == int(CTok.LPAREN) && kind_at(p, 2) == int(CTok.STRING_LITERAL)) {
-        p.pos += 2
-        asm_literal(p)
-        return if (p.failed)
-        p.pos = at
+    p.pos++
+    let k = kind(p)
+    if (k == int(CTok.VOLATILE) || k == int(CTok.INLINE) || k == int(CTok.GOTO)) {
+        stop(p, "meaningless '{c_spelling(p.unit, p.pos)}' on asm outside function")
+        return
     }
-    refuse(p, "a file-scope asm")
+    take(p, CTok.LPAREN, "expected '(' after 'asm'")
+    if (!p.failed) {
+        asm_literal(p)
+    }
+    take(p, CTok.RPAREN)
+    take_semi(p, "after top-level asm block")
+    if (!p.failed) {
+        p.pos = at
+        refuse(p, "a file-scope asm")
+    }
 }
 
 //! a declaration at the cursor where `place` says, and its `;`, or a function definition at file
