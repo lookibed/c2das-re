@@ -72,6 +72,20 @@ spelled from one token that clang values apart fail closed. `sizeof` and `_Align
 type or of `void`, GNU extensions, take clang's value the same way (`dump_clang_trait`): a size of
 1 and the target's alignment, never the pointer width the interned type would give.
 
+### Records clang's dump declares nowhere {#unwalked-records}
+
+clang's dump writes a block's record definition only in its declaration statement, so one that the
+operand of a `typeof`, a `sizeof`, a cast or a compound literal defines in a block, or a function's
+parameter list, has no node the walk anchors. The libclang pass knows such a record by where it first
+meets it, outside a declaration statement (`anchor_unwalked`); it and every record nested in it are
+anchored where the walk first interns them, as an external record is. Such a record whose tag the file
+defines again hides the other definitions from the statement holding it to the end of the innermost block
+or `for` around it (`open_unwalked_tags`), as a declaration statement's definition does;
+the dump spells its variable's type by the tag alone. A record defined in a statement
+expression's block inside a `typeof` is met in a declaration statement that the dump does not write:
+the end of the dump finds it interned and never anchored, and fails closed at its definition
+(`check_record_anchors`). At file scope the dump declares every record.
+
 ### Folded builtins {#folded-builtins}
 
 `__builtin_classify_type(e)` and `__builtin_types_compatible_p(T, U)` are the `int_lit` of clang's

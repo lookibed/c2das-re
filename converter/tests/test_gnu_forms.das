@@ -223,6 +223,15 @@ def test_gnu_keywords(t : T?) {
         runs_clean(t, "typeof_param", "static long g = 2;\nstatic int take(long *p) \{ return (int) *p; \}\nint main(void) \{ int (*fp)(typeof(g) *) = take; return fp(&g) - 2; \}\n")
         runs_clean(t, "typeof_names", "typedef int _typeof; typedef int my_typeof_t; static int one(void) \{ return 1; \}\nint main(void) \{ _typeof (*fp)(void) = one; my_typeof_t v = 1; my_typeof_t *q = &v; return fp() - *q; \}\n")
     }
+    t |> run("a record a `typeof`, a `sizeof`, a cast or a parameter list defines is a das struct, in a block too, where clang's dump writes no declaration of it") @(t : T?) {
+        let text = same_as_native(t, "p7_typeof_records", "")
+        // one definition for two variables is one struct
+        has_text(t, text, "    var m : anon_16\n    var n : anon_16\n")
+    }
+    t |> run("a named record a `typeof` or a `sizeof` defines in a block hides a file-scope record of its tag to the end of its block or `for`") @(t : T?) {
+        let text = same_as_native(t, "p7_typeof_shadowed_tags", "")
+        has_text(t, text, "    var after : T = T(a = 40)\n")
+    }
     t |> run("`sizeof` and `_Alignof` of a function type and of `void` are clang's GNU values, never a pointer's") @(t : T?) {
         let text = same_as_native(t, "p7_function_sizes", "")
         has_text(t, text, "cstr(\"sizeof %d %d %d %d %d\\n\"), 1, 1, 1, 1, 1)")
@@ -246,6 +255,12 @@ def test_gnu_keywords(t : T?) {
         rejects(t, "typeof_header", "#include \"../typeof_inc/ext.h\"\nlong gx = 5;\nstatic void set(struct E *e) \{ e->p = &gx; \}\nint main(void) \{ struct E e; set(&e); double gx = 1.0; typeof(gx) *q = &gx; return (int) *e.p - 5 + (int) *q - 1; \}\n", "`typeof (gx)`: a `typeof` libclang resolves to no one type")
         // an empty range labels nothing, so its statement stands before the switch's first label
         rejects(t, "empty_range_first", "int main(void) \{ int x = 3; switch (x) \{ case 3 ... 2: return 9; case 3: return 0; default: return 1; \} \}\n", "a statement before the first case label is unreachable; not lowered")
+        // a record defined in a statement expression's block in a `typeof` is met by libclang in a declaration
+        // statement, and clang's dump writes neither
+        rejects(t, "typeof_stmt_record", "int main(void) \{ __typeof__((\{ struct \{ int a; \} r = \{ 1 \}; r; \})) w = \{ 0 \}; return w.a; \}\n", "typeof_stmt_record.c:1:32: `struct (unnamed at ")
+        rejects(t, "typeof_stmt_static", "int main(void) \{ static __typeof__((\{ struct \{ int a; \} r = \{ 1 \}; r; \})) w; return w.a; \}\n", "typeof_stmt_static.c:1:39: `struct (unnamed at ")
+        // a `typeof`'s expression text holding `(unnamed ` is read as a record's location that never closes
+        rejects(t, "typeof_unnamed_text", "int main(void) \{ typeof(*\"(unnamed \") *p = 0; return p != 0; \}\n", "unsupported type spelling `typeof (*\"(unnamed \") *`")
         rejects(t, "typeof_array", "int main(void) \{ int arr[3] = \{ 1, 2, 3 \}; typeof(arr) *p = &arr; return (*p)[0] - 1; \}\n", "`typeof (arr) *`: a `typeof` of a function, an array or a pointer to one (`int[3]`) under a declarator is not lowered yet")
         rejects(t, "typeof_fn_pointer", "static int one(void) \{ return 1; \}\nint main(void) \{ int (*fp)(void) = one; typeof(fp) *pp = &fp; return (*pp)() - 1; \}\n", "`typeof (fp) *`: a `typeof` of a function, an array or a pointer to one (`int (*)(void)`) under a declarator is not lowered yet")
     }
