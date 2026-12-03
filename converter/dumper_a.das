@@ -207,11 +207,12 @@ struct Dumper {
     // clang's value of each `sizeof`-like expression it folds, by its key (`register_trait_value`),
     // `TRAIT_SPLIT` where two at one key differ: GNU `__alignof` reads it
     trait_by_loc : table<string; int64>
-    // clang's value of each case label's ends, by its site (its function and the key of its first
-    // token) and its ordinal among the site's labels in tree order, and how many labels each site
-    // holds (`register_case_values`); the dump's site and ordinal of each label of the function
-    // being dumped by node id, how many labels each site holds there, and the function's name
-    case_values : table<string; tuple<lo : int64; hi : int64>>
+    // clang's value of each case label's ends and of a plain label's source before its conversion
+    // to the controlling type, by its site (its function and the key of its first token) and its
+    // ordinal among the site's labels in tree order, and how many labels each site holds
+    // (`register_case_values`); the dump's site and ordinal of each label of the function being
+    // dumped by node id, how many labels each site holds there, and the function's name
+    case_values : table<string; CaseValue>
     case_counts : table<string; int>
     case_ordinals : table<string; tuple<site : string; ordinal : int>>
     case_dump_counts : table<string; int>
@@ -966,6 +967,15 @@ def private evaluated_int(var c : CXCursor; var v : int64&) : bool {
     return folded
 }
 
+// clang's values of a case label (`register_case_value`): its ends converted to the controlling
+// type, and a plain label's source value where its type is signed (`label_value`)
+struct CaseValue {
+    lo : int64
+    hi : int64
+    source : int64
+    source_signed : bool
+}
+
 // a value of a case label's constant-context fold (`context_value`): an integer, an address
 // counted from the null pointer included, a floating value, or an address into a string literal,
 // which only `__builtin_constant_p` reads
@@ -1360,21 +1370,28 @@ def private extent_edge(var c : CXCursor; end : bool) : uint {
 // clang's value of each end of case label `c` (a GNU range's children are its two ends and its
 // statement, a plain label's its value and its statement), registered only where clang folds
 // every end: the dump's JSON writes no value for a label, and clang's value is the one its
-// cast narrows and a GNU-folded overflow wraps
+// cast narrows and a GNU-folded overflow wraps. A plain label's source is the operand of its
+// conversion to the controlling type, a node spanning the label's text, else the label itself
 def private register_case_value(var d : Dumper; var c : CXCursor; ordinal : string) {
     var kids : array<CXCursor>
     clang_visitChildren(c) $(var kid, _parent) {
         kids |> push(kid)
         return CXChildVisitResult.Continue
     }
-    var lo, hi : int64
-    if (!context_int(kids[0], lo) || (length(kids) == 3 && !context_int(kids[1], hi))) {
+    var value : CaseValue
+    if (!context_int(kids[0], value.lo) || (length(kids) == 3 && !context_int(kids[1], value.hi))) {
         return
     }
     if (length(kids) == 2) {
-        hi = lo
+        value.hi = value.lo
+        value.source = value.lo
+        var inner <- expr_kids(kids[0])
+        var source = length(inner) == 1 && clang_equalRanges(clang_getCursorExtent(kids[0]), clang_getCursorExtent(inner[0])) != 0u ? inner[0] : kids[0]
+        var w = 0
+        var is_signed = false
+        value.source_signed = int_shape(clang_getCursorType(source), w, is_signed) && is_signed && context_int(source, value.source)
     }
-    d.case_values[ordinal] = (lo = lo, hi = hi)
+    d.case_values[ordinal] = value
 }
 
 // the site and ordinal of each case label under JSON node `js` among its site's labels in tree
@@ -4662,20 +4679,17 @@ def private held_in(t : CirType; v : int64) : int64 {
     return t.is_signed && (low >> int64(t.w - 1)) != 0l ? low - (1l << int64(t.w)) : low
 }
 
-// clang's value `v` of the plain case label `operand` as the controlling type `cond` holds it, but
-// for a label converted from a signed type: its own type's value, so `case -1:` under `unsigned`
-// is -1 (the emitter's `-1u`), as the source spells it. clang's value is already converted, so a
-// signed `cond`, a 64-bit one or a wider label holds it as the label's type does
-def private label_value(var d : Dumper; operand : JsonValue?; cond : CirType; v : int64; at : CirLoc) : int64 {
-    if (node_kind(operand) != "ImplicitCastExpr") {
-        return held_in(cond, v)
+// clang's value `v` of a plain case label as the controlling type `cond` holds it, but under an
+// unsigned `cond` for a label whose source `value` is signed: the source's own value where `cond`'s
+// width holds `v` as that signed value, so `case -1:` and `case -2L:` under `unsigned` are -1 and
+// -2 (the emitter's `-1u`, `-2u`), as the source spells them and clang's AST shows them; any other
+// source (`case -5000000000LL:` there) is the value `cond` holds
+def private label_value(cond : CirType; v : int64; value : CaseValue) : int64 {
+    let held = held_in(cond, v)
+    if (cond.k != "int" || cond.is_signed || !value.source_signed) {
+        return held
     }
-    let source_t = node_type(d, (operand?["inner"] as _array)[0], at)
-    if (source_t < 0) {
-        return held_in(cond, v)
-    }
-    let signed_source = d.tu.types[source_t].k == "int" && d.tu.types[source_t].is_signed
-    return signed_source ? held_in(d.tu.types[source_t], v) : held_in(cond, v)
+    return held_in(CirType(k = "int", w = cond.w, is_signed = true), held) == value.source ? value.source : held
 }
 
 def private dump_case(var d : Dumper; js : JsonValue?; var into : array<CirStmt?>) : bool {
@@ -4691,7 +4705,7 @@ def private dump_case(var d : Dumper; js : JsonValue?; var into : array<CirStmt?
         // a site where libclang walks a label the dump does not write has no ordinal to trust
         let at_label = d.case_ordinals?[js?["id"] ?? ""] ?? (site = "", ordinal = -1)
         let value_key = "{at_label.site}#{at_label.ordinal}"
-        let ends = d.case_values?[value_key] ?? (lo = 0l, hi = 0l)
+        let ends = d.case_values?[value_key] ?? CaseValue()
         if (!key_exists(d.case_values, value_key) || (d.case_counts?[at_label.site] ?? 0) != (d.case_dump_counts?[at_label.site] ?? 0)) {
             fail(d, "a case label libclang gives no value of is not lowered", at)
             return false
@@ -4701,7 +4715,7 @@ def private dump_case(var d : Dumper; js : JsonValue?; var into : array<CirStmt?
         if (cond_t < 0) {
             return false
         }
-        let v = is_range ? held_in(d.tu.types[cond_t], ends.lo) : label_value(d, (kids as _array)[0], d.tu.types[cond_t], ends.lo, at)
+        let v = is_range ? held_in(d.tu.types[cond_t], ends.lo) : label_value(d.tu.types[cond_t], ends.lo, ends)
         let hi = is_range ? held_in(d.tu.types[cond_t], ends.hi) : 0l
         let unsigned64 = d.tu.types[cond_t].k == "int" && !d.tu.types[cond_t].is_signed && d.tu.types[cond_t].w >= 64
         let empty_range = is_range && (unsigned64 ? uint64(v) > uint64(hi) : v > hi)

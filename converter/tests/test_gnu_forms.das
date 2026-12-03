@@ -185,8 +185,19 @@ def test_case_labels(t : T?) {
         has_text(t, function_text(cp_text, "other"), "        case(11) \{\n")
         has_text(t, function_text(cp_text, "other"), "        case(41) \{\n")
     }
-    t |> run("a label converted from a type the dumper has none of is refused naming that type") @(t : T?) {
-        rejects(t, "case_int128", "int f(unsigned v) \{ switch (v) \{ case (__int128) 5: return 1; \} return 9; \}\nint main(void) \{ return f(5) - 1; \}\n", "case_int128.c:1:34: unsupported type spelling `__int128`")
+    t |> run("a label converted from an `__int128`, a type the dumper has none of, is clang's converted value, truncated past the controlling type") @(t : T?) {
+        let src_text = same_as_native(t, "p7_case_source_types", "chain")
+        has_text(t, function_text(src_text, "i128"), "        case(5) \{\n")
+        has_text(t, function_text(src_text, "i128"), "        case(9) \{\n")
+        has_text(t, function_text(src_text, "i128u"), "        case(-2u) \{\n")
+    }
+    t |> run("a signed label wider than its unsigned controlling type keeps its own value where that type's width holds it, as the source spells it") @(t : T?) {
+        let src_text = same_as_native(t, "p7_case_source_types", "goto")
+        has_text(t, function_text(src_text, "wide"), "-2u")
+        has_text(t, function_text(src_text, "wide"), "-3u")
+        has_text(t, function_text(src_text, "wide"), "3589934592u")
+        has_text(t, function_text(src_text, "wide"), "4294967290u")
+        t |> success(!(function_text(src_text, "wide") |> contains("4294967294u")), function_text(src_text, "wide"))
     }
     t |> run("one label text both in a type's `typeof` and in the body is the body's value: libclang's walk leaves the labels of a type's expressions unnumbered, as the dump does not write them") @(t : T?) {
         same_as_native(t, "p7_case_type_operands", "chain")
