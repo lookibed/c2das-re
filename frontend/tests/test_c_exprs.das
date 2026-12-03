@@ -573,7 +573,7 @@ def test_literal_forms(t : T?) {
     t |> equal(ir_of("void g(void) \{ sizeof \"\\1234\"; '\\101'; sizeof \"é\"; sizeof \"\\u0800\"; sizeof \"\\U0001F600\"; '\\''; '\\\\'; sizeof(\"a\" \"b\"); \}"),
                "expr sizeof<unsigned long>=3:char[3] ; expr '65'<int> ; expr sizeof<unsigned long>=3:char[3] ; expr sizeof<unsigned long>=4:char[4] ; expr sizeof<unsigned long>=5:char[5] ; expr '39'<int> ; expr '92'<int> ; expr sizeof<unsigned long>=3:char[3]")
     t |> equal(ir_of("void g(void) \{ L'\\n'; L'\\u00e9'; L'\\''; L'é'; \}"), "expr '10'<int> ; expr '233'<int> ; expr '39'<int> ; expr '233'<int>")
-    t |> equal(ir_of("void g(void) \{ L\"x\"; \}"), "error: t.c:1:16: a prefixed string literal is not typed yet")
+    t |> equal(ir_of("void g(void) \{ L\"x\"; \}"), "error: t.c:1:16: a wide string literal is not typed yet")
     t |> equal(ir_of("void g(void) \{ L'\\1234'; \}"), "parse error: t.c:1:16: wide character literals may not contain multiple characters")
     t |> equal(ir_of("void g(void) \{ U'\\x10000000000000000'; \}"), "parse error: t.c:1:18: hex escape sequence out of range")
     t |> equal(ir_of("void g(void) \{ L'\\x80000000'; \}"), "expr '-2147483648'<int>")
@@ -607,7 +607,14 @@ def test_named_and_delimited_escapes(t : T?) {
     t |> equal(ir_of("const char *p = \"\\x\{\}\";"), "parse error: t.c:1:18: delimited escape sequence cannot be empty")
     t |> equal(ir_of("const char *p = \"\\o\{9\}\";"), "parse error: t.c:1:18: invalid digit '9' in escape sequence")
     t |> equal(ir_of("const char *p = \"\\400\";"), "parse error: t.c:1:18: octal escape sequence out of range")
-    t |> equal(ir_of("const char *p = R\"(\\N\{BOGUS\})\";"), "error: t.c:1:17: a prefixed string literal is not typed yet")
+    t |> equal(ir_of("void g(void) \{ sizeof R\"(\\N\{BOGUS\})\"; \}"), "expr sizeof<unsigned long>=10:char[10]")
+}
+
+[test(description = "a raw string literal and a u8 one are char arrays under gnu17 as clang 22 -fsyntax-only types them: a raw one's bytes as written between its delimiters, a line break and a backslash among them, a u8 one's escapes decoded, each joined with plain literals")]
+def test_raw_and_u8_strings(t : T?) {
+    t |> equal(ir_of("void g(void) \{ sizeof R\"(a\\n)\"; sizeof R\"x(a)\"b)x\"; sizeof u8\"\\u00e9\"; sizeof u8R\"(\\x)\"; sizeof(\"a\" R\"(\\)\" u8\"c\"); \}"),
+               "expr sizeof<unsigned long>=4:char[4] ; expr sizeof<unsigned long>=5:char[5] ; expr sizeof<unsigned long>=3:char[3] ; expr sizeof<unsigned long>=3:char[3] ; expr sizeof<unsigned long>=4:char[4]")
+    t |> equal(ir_of("void g(void) \{ sizeof R\"(a\nb)\"; \}"), "expr sizeof<unsigned long>=4:char[4]")
 }
 
 [test(description = "unary operators, a dereference read, i[a], __extension__, a function's sizeof, a call through a dereferenced function pointer with and without a prototype, ?: of void arms, a null constant on the left, one pointer type and a qualified void *; a scope's binding ends with it; casts clang refuses")]

@@ -756,21 +756,43 @@ def private literal_body(spelled : string; var out : array<uint8>) {
     }
 }
 
+// the bytes between a raw string's `delimiter(` and `)delimiter`, its quote at `quote`, as written
+def private raw_body(spelled : string; quote : int; var out : array<uint8>) {
+    peek_data(spelled) $(text) {
+        var open = quote + 1
+        while (int(text[open]) != '(') {
+            open++
+        }
+        let close = length(text) - 1 - (open - quote)
+        out |> reserve(length(out) + close - open - 1)
+        for (i in range(open + 1, close)) {
+            out |> push(text[i])
+        }
+    }
+}
+
 //! The string literal node of the `count` adjacent literals from token `first`: its bytes, the
-//! NUL appended, typed `char[N]`; null with the error set for a prefixed one.
+//! NUL appended, typed `char[N]`, a `u8` one and a raw one (`R`, `u8R`: its bytes as written)
+//! among them; null with the error set for a wide one (`L`, `u`, `U`).
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-literals")]
 def c_string_literal(var r : CIr; var p : CParser; first, count : int) : CirExpr? {
     var x = new CirExpr(e = "str_lit")
     for (t in range(first, first + count)) {
         let spelled = c_spelling(p.unit, t)
-        if (!starts_with(spelled, "\"")) {
-            c_refuse(r, p, t, "a prefixed string literal")
+        let quote = find(spelled, "\"")
+        let prefix = slice(spelled, 0, quote)
+        if (prefix != "" && prefix != "u8" && prefix != "R" && prefix != "u8R") {
+            c_refuse(r, p, t, "a wide string literal")
             unsafe {
                 delete x
             }
             return null
         }
-        literal_body(spelled, x.bytes)
+        if (ends_with(prefix, "R")) {
+            raw_body(spelled, quote, x.bytes)
+        } else {
+            literal_body(slice(spelled, quote), x.bytes)
+        }
     }
     x.bytes |> push(uint8(0))
     x.t = c_array(r, c_builtin(r, "char"), length(x.bytes))

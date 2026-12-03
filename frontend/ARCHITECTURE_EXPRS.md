@@ -180,8 +180,9 @@ named `\N{}` forms - is read by the preprocessor's escape reader (`pp_read_escap
 `ARCHITECTURE_UCN.md#pp-ucn-names`), so a literal's value is clang's; a literal one of its escapes
 makes an error is refused by the C token reader first (`ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags`),
 and so is a prefixed constant of two characters or one past its type; both set `is_char`. A string literal is `char[N]` of its bytes,
-escapes decoded, a universal character name as its UTF-8 bytes, adjacent literals joined, the NUL appended; a prefixed one is
-refused. A floating constant is `float` with `f`, `long double` with `l`, else `double`, its `v` by
+escapes decoded, a universal character name as its UTF-8 bytes, adjacent literals joined, the NUL appended; a
+`u8` one the same, a raw one (`R`, `u8R`, which clang takes under gnu17) its bytes as written between
+`delimiter(` and `)delimiter`; a wide one (`L`, `u`, `U`) is refused. A floating constant is `float` with `f`, `long double` with `l`, else `double`, its `v` by
 section 45.
 
 ## 44. Order and statements {#c-exprs-order}
