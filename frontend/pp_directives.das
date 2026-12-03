@@ -570,22 +570,22 @@ def pp_in_undecided_group(pp : Preprocessor) : bool {
 [arch(at="ARCHITECTURE_PP_SYSTEM.md#pp-system-headers")]
 def pp_system_line(pp : Preprocessor; file, line : int) : bool {
     return false if (file < 0 || file >= length(pp.files))
-    var system = false
+    var in_header = false
     for (from in pp.files[file].system_lines) {
         break if (line < from)
-        system = !system
+        in_header = !in_header
     }
-    return system
+    return in_header
 }
 
-//! line `line` of the file being read made a system header's (`system`) or a user one's from there on
+//! line `line` of the file being read made a system header's (`header`) or a user one's from there on
 [arch(at="ARCHITECTURE_PP_SYSTEM.md#pp-system-headers")]
-def private system_switch(var pp : Preprocessor; line : int; system : bool) {
+def private system_switch(var pp : Preprocessor; line : int; header : bool) {
     var lines & = unsafe(pp.files[pp.state.file].system_lines)
     while (!empty(lines) && lines[length(lines) - 1] >= line) {
         lines |> pop()
     }
-    if (pp_system_line(pp, pp.state.file, line) != system) {
+    if (pp_system_line(pp, pp.state.file, line) != header) {
         lines |> push(line)
     }
 }
@@ -1669,10 +1669,10 @@ def private enter_file(var pp : Preprocessor; at : PpToken; spelled : string; fr
         pp.files[id].once = import
     }
     record_inclusion(pp, at, spelled, id, PpIncludeSkip.none)
-    let system = pp_system_line(pp, pp.state.file, at.line) || (found._1 >= 0 && found._1 >= pp.system_from)
+    let in_system_header = pp_system_line(pp, pp.state.file, at.line) || (found._1 >= 0 && found._1 >= pp.system_from)
     push_file(pp, id, found._0, found._1, bytes)
     pp.files[id].system_lines |> clear()
-    if (system) {
+    if (in_system_header) {
         pp.files[id].system_lines |> push(1)
     }
 }
