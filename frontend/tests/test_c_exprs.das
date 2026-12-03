@@ -775,3 +775,17 @@ def test_macro_parens_more(t : T?) {
     t |> equal(ir_of("void g(void) \{ 9223372036854775808l; 9223372036854775808ll; \}", true),
                "expr 9223372036854775808<unsigned long long> ; expr -9223372036854775808<long long>")
 }
+
+[test(description = "a wide string literal (L, u, U, their raw forms) is refused, the spec scoping it out, at the place clang's tree gives the literal: its first token's expansion location, a concatenation's first literal (clang 22 -ast-dump=json)")]
+def test_wide_string_refusal_places(t : T?) {
+    let refused = "a wide string literal is not typed yet"
+    let cases = fixed_array(("int a[] = L\"ab\";", 11), ("unsigned short b[] = u\"ab\";", 22), ("unsigned int c[] = U\"ab\";", 20),
+                            ("int d[] = LR\"(ab)\";", 11), ("int e[] = \"a\" L\"b\";", 11), ("void h(void) \{ (void)u\"x\"; \}", 22),
+                            ("unsigned short k[] = uR\"(x)\";", 22))
+    for (c in cases) {
+        t |> equal(ir_of(c._0), "error: t.c:1:{c._1}: {refused}", c._0)
+    }
+    t |> equal(source_ir_of("#define W L\"x\"\nint f[] = W;\n"), "error: main.c:2:11: {refused}")
+    t |> equal(source_ir_of("#define ID(a) a\nint g[] = ID(U\"x\");\n"), "error: main.c:2:11: {refused}")
+    t |> equal(source_ir_of("void h(void) \{ (void)(\"a\" u\"x\"); \}\n"), "error: main.c:1:23: {refused}")
+}

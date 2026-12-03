@@ -701,7 +701,7 @@ def private string_bytes(var b : CTypes; var p : CParser; first, count : int) : 
     for (t in range(first, first + count)) {
         let spelled = c_spelling(p.unit, t)
         if (c_wide_string(spelled)) {
-            refuse(b, p, t, "a wide string literal")
+            refuse(b, p, first, "a wide string literal")
             return -2
         }
         c_string_bytes(spelled, bytes)

@@ -103,8 +103,8 @@ clang decodes them, a universal character name its UTF-8 bytes, a raw literal's 
 `u8` one as a plain one), the NUL included - and so does one braced alone for a character array; an initializer list gives one past the last
 position it fills at its top (`ARCHITECTURE_INITS.md` section 68), a position past 2^31 - 2
 refused. An array of unknown size that a typedef names (`typedef char A[]; A a = "hello";`) is
-sized by the initializer the same way. A wide string literal (`L`, `u`, `U`) and any other
-initializer of an unsized array are refused.
+sized by the initializer the same way. A wide string literal (`L`, `u`, `U`), refused at its
+concatenation's first literal as clang places it, and any other initializer of an unsized array are refused.
 
 A file-scope declaration with no initializer and no `extern` is a tentative definition (C11
 6.9.2): clang completes the last such definition of an array of unknown size to one element at the

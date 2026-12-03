@@ -717,7 +717,7 @@ def c_string_literal(var r : CIr; var p : CParser; first, count : int) : CirExpr
     for (t in range(first, first + count)) {
         let spelled = c_spelling(p.unit, t)
         if (c_wide_string(spelled)) {
-            c_refuse(r, p, t, "a wide string literal")
+            c_refuse(r, p, first, "a wide string literal")
             unsafe {
                 delete x
             }
