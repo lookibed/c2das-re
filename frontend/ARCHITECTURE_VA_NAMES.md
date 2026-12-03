@@ -11,9 +11,11 @@ C99 6.10.3p5 lets `__VA_ARGS__` occur only in the replacement list of a macro wh
 ends in `...`. Clang accepts it anywhere else as an ordinary name - a macro's name, a parameter's,
 text, an operand - and gives the `-pedantic` warning "__VA_ARGS__ can only appear in the expansion
 of a C99 variadic macro"; `__VA_OPT__` is handled alike with a default warning, "__VA_OPT__ can only
-appear in the expansion of a variadic macro". The preprocessor gives both as clang does: the names
-stay names, its stream is clang's `-E` stream, and each occurrence is a `PpSeverity.warning`
-(`pp_va_name_warning`) at clang's place.
+appear in the expansion of a variadic macro". The preprocessor gives both: the names stay names, its
+stream is clang's `-E` stream, and each occurrence is a `PpSeverity.warning` (`pp_va_name_warning`)
+at clang's place. The `__VA_ARGS__` warning is the one `-pedantic` text the preprocessor gives by
+default: the occurrence breaks a constraint of C99 6.10.3p5, and the project lets no violation of
+the standard pass silently, so it is given at every occurrence clang `-pedantic` warns at.
 
 - A name read from the source is warned at as it is consumed (`consumed`), the moment section 53
   marks a lexer diagnostic: in text and in a call's argument, kept, dropped or stringified; on a
