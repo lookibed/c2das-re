@@ -622,13 +622,15 @@ def private hint_count_value(var r : CIr; var p : CParser; n : int; allow_zero :
         delete_expr(x)
         return false
     }
-    let folded = c_fold(r, x, v)
+    let ice = ice_kind(r, x)
+    let folded = ice == ICE && c_fold(r, x, v)
     delete_expr(x)
-    if (!folded) {
-        c_clang_error(r, c_where(p.unit, not_constant_place(r, p, n)), "expression is not an integer constant expression")
+    if (ice != ICE) {
+        let stop = evaluation_stop(r, p, n)
+        c_clang_error(r, c_where(p.unit, stop.x == STOP_AT ? stop.y : p.ast.nodes[n].tok), "expression is not an integer constant expression")
         return false
-    } elif (not_constant_place(r, p, n, true) >= 0) {
-        c_clang_error(r, c_where(p.unit, p.ast.nodes[n].tok), "expression is not an integer constant expression")
+    } elif (!folded) {
+        c_refuse(r, p, p.ast.nodes[n].tok, "a loop-hint count clang's check takes and the builder does not fold")
         return false
     }
     let unsigned_value = !r.pool[t].is_signed
@@ -645,40 +647,139 @@ def private hint_count_value(var r : CIr; var p : CParser; n : int; allow_zero :
     return true
 }
 
-// the token clang's `getExprLoc` places expression node `n` at: a binary operator's operator, the
-// first token of any other
+// the token clang's `getExprLoc` places expression node `n` at: a binary operator's or an
+// assignment's operator, the first token of any other
 def private expr_place(p : CParser; n : int) : int {
     let node = p.ast.nodes[n]
-    return node.kind == CNode.BINARY ? p.ast.nodes[node.b].tok - 1 : node.tok
+    return node.kind == CNode.BINARY || node.kind == CNode.ASSIGN ? p.ast.nodes[node.b].tok - 1 : node.tok
 }
 
-// the token of the part of node `n` that keeps it from being an integer constant expression, where
-// clang's check names it: the first operand that folds to no value, else `n` itself; with `parts_only`,
-// for a node that folds, the first part that does not - an unevaluated operand of `?:`, `&&` or `||`
-// that clang's check still rejects -, -1 for none
-def private not_constant_place(var r : CIr; var p : CParser; n : int; parts_only : bool = false) : int {
+// clang's `CheckICE` verdicts, worst last
+let private ICE = 0
+let private ICE_IF_UNEVALUATED = 1
+let private NOT_ICE = 2
+
+// clang's `CheckICE` verdict on typed expression `x` (C99 rules): an integer constant expression, one
+// only where left unevaluated (a comma, a division by zero or `INT_MIN / -1`), or none
+[arch(at="ARCHITECTURE_CONSTS.md#c-consts-loop-hints")]
+def private ice_kind(r : CIr; x : CirExpr?) : int {
+    return NOT_ICE if (x == null)
+    let e = x.e
+    var v = 0l
+    if (e == "int_lit" || e == "enum_ref" || e == "sizeof_v" || e == "alignof_v" || e == "offsetof") {
+        return ICE
+    } elif (e == "cast" && x.explicit_cast && x.a != null && x.a.e == "float_lit") {
+        // a floating constant cast at once is one when its value fits
+        return c_fold(r, x, v) ? ICE : NOT_ICE
+    } elif (e == "cast") {
+        let ck = x.cast_kind
+        return ck == "LValueToRValue" || ck == "NoOp" || ck == "IntegralToBoolean" || ck == "IntegralCast" ? ice_kind(r, x.a) : NOT_ICE
+    } elif (e == "un") {
+        return x.op == "neg" || x.op == "plus" || x.op == "bnot" || x.op == "not" ? ice_kind(r, x.a) : NOT_ICE
+    } elif (e == "comma") {
+        let a = ice_kind(r, x.a)
+        let b = ice_kind(r, x.b)
+        return a == ICE && b == ICE ? ICE_IF_UNEVALUATED : max(a, b)
+    } elif (e == "cond") {
+        let c = ice_kind(r, x.c)
+        let a = ice_kind(r, x.a)
+        let b = ice_kind(r, x.b)
+        return NOT_ICE if (c == NOT_ICE || a == NOT_ICE || b == NOT_ICE)
+        return c if (c == ICE_IF_UNEVALUATED)
+        return ICE if (a == ICE && b == ICE)
+        return c_fold(r, x.c, v) && v != 0l ? a : b
+    } elif (e == "call") {
+        // a builtin's call is one when clang's evaluator folds it
+        return c_fold(r, x, v) ? ICE : NOT_ICE
+    }
+    return e == "bin" ? binary_ice(r, x) : NOT_ICE
+}
+
+// clang's `CheckICE` verdict on binary operator node `x`
+def private binary_ice(r : CIr; x : CirExpr?) : int {
+    var v = 0l
+    let a = ice_kind(r, x.a)
+    let b = ice_kind(r, x.b)
+    if ((x.op == "land" || x.op == "lor") && a == ICE && b == ICE_IF_UNEVALUATED) {
+        let evaluated = c_fold(r, x.a, v) && (x.op == "land") == (v != 0l)
+        return evaluated ? b : ICE
+    } elif ((x.op == "div" || x.op == "rem") && a == ICE && b == ICE && c_fold(r, x.b, v)) {
+        var l = 0l
+        let w = r.pool[unq(r, x.a.t)].w
+        let least = r.pool[unq(r, x.a.t)].is_signed && c_fold(r, x.a, l) && l == -(1l << int64(w - 1))
+        return ICE_IF_UNEVALUATED if (v == 0l || (v == -1l && r.pool[unq(r, x.b.t)].is_signed && least))
+    }
+    return max(a, b)
+}
+
+// where clang's evaluator stops on expression node `n`: `(STOP_NONE, -1)` when it reaches a value,
+// `(STOP_AT, tok)` at a part it cannot evaluate (a variable, a call, an assignment, a variable's
+// size), whose `getExprLoc` is the token, `(STOP_OTHER, -1)` at an operation it rejects with its own
+// note (a division by zero, an overflow, pointer arithmetic)
+let private STOP_NONE = 0
+let private STOP_AT = 1
+let private STOP_OTHER = 2
+
+def private evaluation_stop(var r : CIr; var p : CParser; n : int) : int2 {
     let node = p.ast.nodes[n]
-    var parts : array<int>
-    if (node.kind == CNode.PAREN || node.kind == CNode.UNARY) {
-        parts |> push(node.a)
-    } elif (node.kind == CNode.BINARY) {
-        parts |> push_from([node.a, node.b])
-    } elif (node.kind == CNode.CAST) {
-        parts |> push(node.b)
-    } elif (node.kind == CNode.COND) {
-        parts |> push_from([node.a, node.b, node.c])
+    let k = node.kind
+    var v = 0l
+    if (k == CNode.INT || k == CNode.FLOAT || k == CNode.CHAR || k == CNode.STRING || k == CNode.TYPES_COMPATIBLE || k == CNode.OFFSETOF) {
+        return int2(STOP_NONE, -1)
+    } elif (k == CNode.SIZEOF_TYPE || k == CNode.SIZEOF_EXPR || k == CNode.ALIGNOF_TYPE || k == CNode.ALIGNOF_EXPR || k == CNode.IDENT || k == CNode.CALL) {
+        return c_fold_node(r, p, n, v) || (k == CNode.IDENT && reads_static_const(r, p, n)) ? int2(STOP_NONE, -1) : int2(STOP_AT, node.tok)
+    } elif (k == CNode.PAREN || k == CNode.EXTENSION) {
+        return evaluation_stop(r, p, node.a)
+    } elif (k == CNode.CAST) {
+        return evaluation_stop(r, p, node.b)
+    } elif (k == CNode.UNARY && node.op == '&') {
+        return int2(STOP_NONE, -1)
+    } elif (k == CNode.UNARY && (node.op == '+' || node.op == '-' || node.op == '~' || node.op == '!')) {
+        return evaluation_stop(r, p, node.a)
+    } elif (k == CNode.COND) {
+        let c = evaluation_stop(r, p, node.a)
+        return c if (c.x != STOP_NONE)
+        return c_fold_node(r, p, node.a, v) ? evaluation_stop(r, p, v != 0l ? node.b : node.c) : int2(STOP_OTHER, -1)
     }
-    for (part in parts) {
-        var v = 0l
-        if (part >= 0) {
-            let folds = c_fold_node(r, p, part, v)
-            return not_constant_place(r, p, part) if (!folds && !parts_only)
-            return part if (!folds)
-            let inner = parts_only ? not_constant_place(r, p, part, true) : -1
-            return inner if (inner >= 0)
+    return k == CNode.BINARY ? binary_stop(r, p, n) : int2(STOP_AT, expr_place(p, n))
+}
+
+// where clang's evaluator stops on binary operator node `n`
+def private binary_stop(var r : CIr; var p : CParser; n : int) : int2 {
+    let node = p.ast.nodes[n]
+    var v = 0l
+    let a = evaluation_stop(r, p, node.a)
+    if (node.op == int(CTok.AND_AND) || node.op == int(CTok.OR_OR)) {
+        let lor = node.op == int(CTok.OR_OR)
+        if (a.x == STOP_NONE) {
+            return int2(STOP_NONE, -1) if (c_fold_node(r, p, node.a, v) && (v != 0l) == lor)
+            return evaluation_stop(r, p, node.b)
         }
+        // a right operand that decides gives the value with the left one's failure kept as no note of its own
+        return c_fold_node(r, p, node.b, v) && (v != 0l) == lor ? int2(STOP_OTHER, -1) : a
     }
-    return parts_only ? -1 : node.tok
+    return a if (a.x != STOP_NONE)
+    let b = evaluation_stop(r, p, node.b)
+    return b if (b.x != STOP_NONE || node.op == ',')
+    if (node.op == '/' || node.op == '%') {
+        var x = c_expr(r, p, n)
+        let traps = x != null && ice_kind(r, x) == ICE_IF_UNEVALUATED
+        delete_expr(x)
+        return int2(STOP_OTHER, -1) if (traps)
+    }
+    var t = -1
+    let folds = c_fold_node_type(r, p, n, v, t)
+    // pointer arithmetic clang's evaluator rejects with a note of its own
+    return folds || (t >= 0 && (is_int(r, t) || is_float(r, t))) ? int2(STOP_NONE, -1) : int2(STOP_OTHER, -1)
+}
+
+// whether identifier node `n` reads a const object of static storage, whose initializer clang's
+// evaluator reads though no integer constant expression may
+def private reads_static_const(var r : CIr; var p : CParser; n : int) : bool {
+    var x = c_expr(r, p, n)
+    let read = x != null && x.e == "ref" && is_const(r, x.t) && !(r.no_address_refs?[intptr(x)] ?? true)
+    delete_expr(x)
+    return read
 }
 
 // pool type `t` as clang's diagnostics print it: a pointer `T *`, any other type its spelling

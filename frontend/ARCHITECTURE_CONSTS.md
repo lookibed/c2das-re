@@ -107,7 +107,12 @@ A loop hint's count the parser read as an expression is checked where the builde
 after it, in the scope the hint stands in (`c_loop_hint_values`), as `Sema::CheckLoopHintExpr` checks
 it: a count of no integer type, or of `_Bool` or a character type, is "invalid argument of type
 '<T>'; expected an integer type"; one `c_fold` gives no value is "expression is not an integer
-constant expression" at the first operand that folds to none (`not_constant_place`); a negative one, or
+constant expression" where clang's `CheckICE` (`ice_kind`) finds none: a variable, a call other than a
+builtin's that folds, an assignment, a cast other than an integer one or a floating constant's that fits,
+or an operand clang evaluates that holds a comma, a division by zero or `INT_MIN / -1`; such an operand
+left unevaluated by `?:`, `&&` or `||` is taken, a variable there is not. The error stands where
+clang's evaluator stops (`evaluation_stop`): at the `getExprLoc` of a part it cannot evaluate in its
+order of evaluation, else at the count's first token. A count `CheckICE` takes has `c_fold`'s value; a negative one, or
 0 where the hint takes no 0, is "invalid value '<v>'; must be positive", and one past 31 bits "value
 '<v>' is too large", an unsigned one printed unsigned. The type and value errors stand where clang's
 `getExprLoc` puts the count: a binary operator's operator, else its first token. A `#pragma unroll`

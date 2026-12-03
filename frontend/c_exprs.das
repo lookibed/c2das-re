@@ -260,7 +260,7 @@ def private held_in(r : CIr; t : int; v : int64) : int64 {
 }
 
 //! The value of integer constant expression `x` (C11 6.6) into `v`: literals, integer casts, the
-//! unary, binary, logical and conditional operators, `sizeof`; false for any other node.
+//! unary, binary, logical and conditional operators, `sizeof`, `__builtin_expect`; false for any other node.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-constants")]
 def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
     return false if (x == null || !is_int(r, x.t))
@@ -290,11 +290,37 @@ def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
         var c = 0l
         return false if (!c_fold(r, x.c, c))
         return c_fold(r, c != 0l ? x.a : x.b, v)
+    } elif (x.e == "call") {
+        // `__builtin_expect(v, e)` is `v`, both evaluated
+        let expected = x.fn != null && x.fn.e == "cast" && x.fn.a != null && x.fn.a.e == "ref" && x.fn.a.name == "__builtin_expect" && length(x.args) == 2
+        return expected && c_fold(r, x.args[1], v) && c_fold(r, x.args[0], v)
     }
+    return x.e == "bin" && fold_bin(r, x, v)
+}
+
+// the value of binary operator node `x` into `v`, folded as clang's evaluator folds it
+def private fold_bin(r : CIr; x : CirExpr?; var v : int64&) : bool {
     var a, b : int64
-    // a shift count past the promoted left operand's width, or below 0, has no value clang states
-    let counted = x.e == "bin" && c_fold(r, x.a, a) && c_fold(r, x.b, b) && (x.op != "shl" && x.op != "shr" || (b >= 0l && b < int64(r.pool[x.t].w)))
-    return false if (!counted || !fold_binary(x.op, !r.pool[x.a.t].is_signed, a, b, v))
+    return false if (!c_fold(r, x.a, a))
+    if (x.op == "land" || x.op == "lor") {
+        // the left operand that decides leaves the right one unevaluated
+        let decided = (a != 0l) == (x.op == "lor")
+        return false if (!decided && !c_fold(r, x.b, b))
+        v = decided ? a != 0l ? 1l : 0l : b != 0l ? 1l : 0l
+        return true
+    }
+    return false if (!c_fold(r, x.b, b))
+    var op = x.op
+    if (op == "shl" || op == "shr") {
+        // a negative count shifts the other way; a count past the left operand's width is its width less one
+        if (b < 0l && r.pool[x.b.t].is_signed) {
+            op = op == "shl" ? "shr" : "shl"
+            b = -b
+        }
+        let top = int64(r.pool[x.a.t].w) - 1l
+        b = b < 0l || b > top ? top : b
+    }
+    return false if (!fold_binary(op, !r.pool[x.a.t].is_signed, a, b, v))
     v = held_in(r, x.t, v)
     return true
 }

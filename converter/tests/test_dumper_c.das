@@ -345,7 +345,7 @@ def test_dumper_c_pragma_loop_counts(t : T?) {
                "3:15: duplicate directives 'vectorize_width(4, scalable)' and 'vectorize_width(8)'")
 }
 
-[test(description = "loop-hint counts written as constant expressions through Dumper C - parenthesized and bare arithmetic, enum constants, macros, sizeof, a character constant, a conditional, for every hint that takes a count - print what the native build prints and give Dumper A's C-IR; clang's errors for a count of a wrong type, no integer constant expression, out of range, missing, malformed, and the option check over counts' values, each at clang's place (clang 22.1.8: probes d1c/e01-e60)", timeout = 600)]
+[test(description = "loop-hint counts written as constant expressions through Dumper C - parenthesized and bare arithmetic, enum constants, macros, sizeof, a character constant, a conditional, for every hint that takes a count - print what the native build prints and give Dumper A's C-IR; clang's errors for a count of a wrong type, no integer constant expression, out of range, missing, malformed, and the option check over counts' values, each at clang's place; clang's integer-constant-expression check - operands left unevaluated, a floating constant cast at once, shift counts past the width or below 0, `__builtin_expect` - and the place its evaluator stops at (clang 22.1.8: probes d1c/e01-e60, d1d/u01-u62, sh2)", timeout = 600)]
 def test_dumper_c_pragma_loop_exprs(t : T?) {
     matches_native(t, "pragma_loop_exprs")
     t |> equal(both_dumpers("converter/tests/fixtures/pragma_loop_exprs.c", DumpInputs()), "")
@@ -378,7 +378,22 @@ def test_dumper_c_pragma_loop_exprs(t : T?) {
         ("#pragma clang loop vectorize_width(E4 +, fixed)", "3:40: expected expression"),
         ("#pragma clang loop unroll_count(E4)\n#pragma clang loop unroll_count(2*2)", "4:15: duplicate directives 'unroll_count(E4)' and 'unroll_count(2 * 2)'"),
         ("#pragma unroll (2 * 2)\n#pragma clang loop unroll(disable)", "4:15: incompatible directives 'unroll(disable)' and '#pragma unroll(2 * 2)'"),
-        ("#pragma unroll (1 * 1)\n#pragma clang loop unroll_count(4)", "4:15: incompatible directives '#pragma unroll' and 'unroll_count(4)'")
+        ("#pragma unroll (1 * 1)\n#pragma clang loop unroll_count(4)", "4:15: incompatible directives '#pragma unroll' and 'unroll_count(4)'"),
+        // clang refuses each: clang's CheckICE and its evaluator's stop (probes d1d/u05-u58)
+        ("#pragma unroll (1 || n)", "3:17: expression is not an integer constant expression"),
+        ("#pragma unroll ((int)(4.0 + 1.0))", "3:17: expression is not an integer constant expression"),
+        ("#pragma unroll ((int)1e10)", "3:17: expression is not an integer constant expression"),
+        ("#pragma unroll ((-2147483647 - 1) / -1)", "3:17: expression is not an integer constant expression"),
+        ("#pragma unroll (1 || (n, 1))", "3:17: expression is not an integer constant expression"),
+        ("#pragma unroll (0 || (n, 1))", "3:23: expression is not an integer constant expression"),
+        ("#pragma unroll (1 << 40)", "3:19: invalid value '-2147483648'; must be positive"),
+        ("#pragma unroll (0 && f(1))", "3:17: expression is not an integer constant expression"),
+        ("#pragma unroll ((1 / 0) + n)", "3:17: expression is not an integer constant expression"),
+        ("#pragma unroll (2 + (s = 1))", "3:24: expression is not an integer constant expression"),
+        ("#pragma unroll ((int)(1.5 * n))", "3:29: expression is not an integer constant expression"),
+        ("#pragma unroll (n || 1)", "3:17: expression is not an integer constant expression"),
+        ("#pragma unroll (-8 >> -1)", "3:20: invalid value '-16'; must be positive"),
+        ("#pragma unroll (1u << 33)", "3:20: value '2147483648' is too large")
     ]
     for (row, k in rows, range(100)) {
         t |> equal(both_refuse("le{k}.c", head + row._0 + tail), row._1)
@@ -391,6 +406,21 @@ def test_dumper_c_pragma_loop_exprs(t : T?) {
         fwrite(path, head + form + tail + "int main(void) \{ return f(10) - 45; \}\n")
         t |> equal(both_dumpers(path, DumpInputs()), "")
     }
+    // clang accepts each: an operand left unevaluated, a floating constant cast at once, a shift count past
+    // the width or below 0, `__builtin_expect` (probes d1d/u01-u56)
+    for (form, k in fixed_array("#pragma unroll (1 ? 2 : 1 / 0)", "#pragma unroll (0 ? 1 / 0 : 2)", "#pragma unroll (1 || 1 / 0)",
+                                "#pragma unroll (0 && 1 / 0)", "#pragma unroll (1 ? 2 : 2147483647 + 1)", "#pragma unroll ((int)4.0)",
+                                "#pragma unroll ((int)4.5)", "#pragma unroll (1 ? 2 : 1 % 0)", "#pragma unroll (1 ? 2 : (-2147483647 - 1) / -1)",
+                                "#pragma unroll (1 ? 2 : 1 << 40)", "#pragma unroll ((1 || 1 / 0) + 1)", "#pragma clang loop unroll_count(1 ? 2 : 1 / 0)",
+                                "#pragma clang loop vectorize_width(1 ? 4 : 1 / 0, fixed)", "#pragma GCC unroll 1 ? 2 : 1 / 0",
+                                "#pragma unroll (0 ? 2 : 1 ? 3 : 1 / 0)", "#pragma unroll (1 ? 2 : 0 / 0)", "#pragma unroll (__builtin_expect(4, 1))",
+                                "#pragma unroll (1 << -1)"), range(100)) {
+        let path = path_join(test_temp_dir(), "la{k}.c")
+        fwrite(path, head + form + tail + "int main(void) \{ return f(10) - 45; \}\n")
+        t |> equal(both_dumpers(path, DumpInputs()), "")
+    }
+    matches_native(t, "shift_counts")
+    t |> equal(both_dumpers("converter/tests/fixtures/shift_counts.c", DumpInputs()), "")
 }
 
 [test(description = "the ms_struct attribute before and after a record's body through Dumper C prints what the native build prints (Dumper A refuses the attribute: audit probes a8.c, a9.c)", timeout = 600)]

@@ -206,11 +206,11 @@ def test_constant_p_redeclared(t : T?) {
     t |> equal(consts_of("int g(void) \{ int __builtin_constant_p = 1; return __builtin_constant_p; \}"), "return LValueToRValue<int>(__builtin_constant_p)")
 }
 
-[test(description = "integer constant expressions: LLONG_MIN / -1 wraps and % -1 is 0 with no trap, as clang folds them, another dividend's / -1 its negation; a shift count past the width or below 0 has no value")]
+[test(description = "integer constant expressions: LLONG_MIN / -1 wraps and % -1 is 0 with no trap, as clang folds them, another dividend's / -1 its negation; a shift count past the width is the width less one and one below 0 shifts the other way, as clang's evaluator gives them (clang 22.1.8: probes d1d/ar1.c, ar2.c, sh2.c)")]
 def test_constant_edges(t : T?) {
     t |> equal(consts_of("_Static_assert((-9223372036854775807L - 1) / -1 < 0, \"w\"); _Static_assert((-9223372036854775807L - 1) % -1 == 0, \"r\"); int a[(-2147483647 - 1) / -1 < 0];"), "a:int[1]=-")
-    t |> equal(consts_of("int a[1 << 40];"), "error: t.c:1:7: an array size other than an integer constant expression is not typed yet")
-    t |> equal(consts_of("int a[4 >> -1];"), "error: t.c:1:7: an array size other than an integer constant expression is not typed yet")
+    t |> equal(consts_of("int a[1 << 40];"), "error: t.c:1:7: an array size below 0 or past 2^31 - 1 is not typed yet")
+    t |> equal(consts_of("int a[4 >> -1];"), "a:int[8]=-")
     t |> equal(consts_of("int a[10 / -1 + 12]; int b[10 % -1 + 3];"), "a:int[2]=- ; b:int[3]=-")
 }
 
@@ -365,7 +365,7 @@ def test_constant_p_verdicts(t : T?) {
     t |> equal(consts_of("int g; int f(void) \{ return __builtin_constant_p(1 && g) + __builtin_constant_p(0 || g) + __builtin_constant_p(g && g); \}"), "g:int=- ; return binadd<int>(binadd<int>(0<int>, 0<int>), 0<int>)")
     t |> equal(consts_of("int g; int f(void) \{ return __builtin_constant_p(&g == 0); \}"), "error: t.c:1:29: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
     t |> equal(consts_of("int f(int x) \{ return __builtin_constant_p(&x == 0); \}"), "error: t.c:1:23: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
-    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(1 / (1 << 40)); \}"), "error: t.c:1:22: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(1 / (1 << 40)); \}"), "return 1<int>")
     t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(1 << -1); \}"), "error: t.c:1:22: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
     t |> equal(consts_of("struct P \{ int a; \} *pp; int f(void) \{ return __builtin_constant_p(pp->a); \}"), "pp:struct P*=- ; return 0<int>")
     t |> equal(consts_of("struct P \{ int a; \} ps; int f(void) \{ return __builtin_constant_p(ps.a); \}"), "ps:struct P=- ; return 0<int>")

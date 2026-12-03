@@ -106,9 +106,11 @@ rank. Rank follows the spelling (`long` above `int` at one width, `long long` ab
 literals, enumerators, integer casts, `sizeof`, `_Alignof`, `offsetof` (`ARCHITECTURE_CONSTS.md`),
 the unary, binary, logical and conditional operators, each step held in its node's type (wrapped
 to the width, unsigned arithmetic for unsigned operands), as clang folds them: a signed overflow
-wraps, `LLONG_MIN / -1` is `LLONG_MIN` and `% -1` 0 with no trap. A division by zero and a shift
-count below 0 or past the promoted left operand's width do not fold (clang's value there is no
-integer constant's), nor does a comma operator (no integer constant expression holds one). It is
+wraps, `LLONG_MIN / -1` is `LLONG_MIN` and `% -1` 0 with no trap, a shift count below 0 shifts the
+other way by its magnitude and one past the promoted left operand's width less one is that width less
+one, `&&` and `||` leave the right operand unevaluated where the left one decides, and
+`__builtin_expect(v, e)` is `v`. A division by zero does not fold, nor does a comma operator (no
+integer constant expression holds one). It is
 the unit's one evaluator: for a `case` label (its `v` and a GNU range's `hi`,
 `ARCHITECTURE_CONSTS.md` section 77), an index designator, and through
 `CTypes.fold` an array size (`ARCHITECTURE_TYPES.md` section 26); `c_fold_node` types a parser
