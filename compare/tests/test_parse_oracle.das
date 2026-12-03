@@ -610,14 +610,17 @@ def test_run_das(t : T?) {
     t |> success(find(out, "clang refused: clang -E: a") >= 0, out)
 }
 
-[test(description = "run_parse_oracle: a unit the parser refuses fails the run and a same one passes it, an unknown corpus fails it, a --define reaches the preprocessing; the frontend corpus is the own headers", timeout = 1200)]
+[test(description = "run_parse_oracle: a unit with a difference no cause names (clang's semantic adjustment, semantic.c) fails the run and a same one passes it, an unknown corpus fails it, a --define reaches the preprocessing; the frontend corpus is the own headers", timeout = 1200)]
 def test_run_parse_oracle(t : T?) {
     let work = path_join(test_temp_dir(), "work")
-    t |> equal(run_parse_oracle(ParseOracleArgs(work = work, show = 3, units <- ["compare/parse/fixtures/imaginary.c"])), 1)
+    t |> equal(run_parse_oracle(ParseOracleArgs(work = work, show = 3, units <- ["compare/parse/fixtures/semantic.c"])), 1)
+    var out : string
+    t |> equal(run_and_capture(run_das(["--work", work, "compare/parse/fixtures/semantic.c"]), out, 600.0), 1)
+    t |> success(find(out, "semantic.c: differs (2 lines, 1 with no named cause;") >= 0, out)
     t |> equal(run_parse_oracle(ParseOracleArgs(work = work, show = 3, units <- ["compare/parse/fixtures/expressions.c"])), 0)
     t |> equal(run_parse_oracle(ParseOracleArgs(work = work, show = 3, corpus <- ["nope"])), 1)
     let unit = path_join(test_temp_dir(), "defined.c")
-    t |> success(fwrite(unit, "#ifndef X\ndouble _Complex z = 2.0i;\n#endif\nint a;\n"))
+    t |> success(fwrite(unit, "#ifndef X\ntypedef int F(int);\nvoid g(F f);\n#endif\nint a;\n"))
     t |> equal(run_parse_oracle(ParseOracleArgs(work = work, show = 3, units <- [unit])), 1)
     t |> equal(run_parse_oracle(ParseOracleArgs(work = work, show = 3, define <- ["X"], units <- [unit])), 0)
     var error : string
