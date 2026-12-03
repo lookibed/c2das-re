@@ -45,3 +45,27 @@ search does not find fatal; the file's time goes uncompared, as the provider has
 `#ident "text"`. PP.2 keeps each as a `PpPragma` with `ident` set and `text` its string literal, so
 an `-E`-style printer writes `#ident <text>` where `emitted` places it, and the C-IR's ledger sees
 it among the pragmas. Anything but a plain or wide string literal after it is clang's error.
+
+## 102. Diagnostic pragmas {#pp-pragma-diagnostic}
+
+`#pragma clang diagnostic` and `#pragma GCC diagnostic` stay ledger entries, and their operands are
+checked as clang's handler reads them, unexpanded (a macro naming an action or a string is not
+replaced), each check a warning of clang's `-E` and compile alike (`diagnostic_operands`). The
+word after `diagnostic` must be `push`, `pop`, `ignored`, `warning`, `error` or `fatal`: a token
+that is no name warns "pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or
+'pop'" at itself, a name that is none of them at the token after it, and none at all at the line's
+end. `push` counts one (`diagnostic_pushes`); `pop` takes one, and with none to take warns "pragma
+diagnostic pop could not pop, no matching push" at the token after it or the line's end; a token
+after either is "unexpected token in pragma diagnostic". After a severity, plain string literals
+are joined with their escapes read: none (a prefixed literal, a name, the line's end) is the error
+"expected string literal in pragma diagnostic", a token after them "unexpected token", a value
+shorter than three bytes or not `-W` or `-R` "pragma diagnostic expected option name (e.g.
+\"-Wundef\")" at the first string, and a group clang does not know "unknown warning group
+'<option>', ignored" there, the option printed as clang prints source text. An escape error in a
+string is still read on, a missing hex digit a NUL that no group holds. A `-W` group is known when
+the dialect's feature table answers `__has_warning` 1 for it (`frontend/predefined/`, generated from
+the pinned clang), so with no table every `-W` group is unknown, as every `__has_warning` answers 0;
+a `-R` group is known when it is one of clang's remark groups (`PP_REMARK_GROUPS`); `everything` is
+known to both. A warning in a system header is dropped as any (`ARCHITECTURE_PP_SYSTEM.md`). The
+severity a pragma sets does not change the PP's own diagnostics: the PP gives each warning as
+clang's defaults do.

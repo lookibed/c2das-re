@@ -1567,3 +1567,44 @@ def private all_true(flags : array<bool>) : bool {
     }
     return true
 }
+
+[test(description = "#pragma clang diagnostic and GCC diagnostic check their operands, unexpanded, as clang does, each a warning of -E and of the compile alike: no word or one not error, warning, ignored, fatal, push or pop; a token after push, pop or the string; no plain string literal (an error); a string not -W or -R with a name; a group clang does not know (the dialect's __has_warning answer for -W, clang's remark groups for -R), the strings joined and their escapes read; a pop with no push, at the token after it a string's escape error still names its group, a missing hex digit a NUL (clang 22: probes fixup_c/i1 t1.c, t2e.c, t3.c, d7.c)")]
+def test_pragma_diagnostic_operands(t : T?) {
+    t |> equal(diagnostic_rows(T1_TEXT), T1_DIAGS)
+    t |> equal(diagnostic_rows(T2_TEXT), T2_DIAGS)
+    t |> equal(diagnostic_rows(T3_TEXT), T3_DIAGS)
+    var pp <- started([("main.c", T3_TEXT)])
+    stream(pp)
+    t |> equal(join([for (d in pp.lx.diags); "{d.line}:{d.col} {d.what}"], " | "), "20:34 missing terminating '\"' character")
+    t |> equal(diagnostic_rows("#pragma clang diagnostic ignored \"-Wbog\\x\" junk\n#pragma clang diagnostic ignored \"-Wbog\\q\"\n#pragma clang diagnostic ignored \"-Wbog\\x\"\n#pragma clang diagnostic ignored \"-Wformat\\x\"\n#pragma clang diagnostic ignored \"-W\\x\"\n"),
+               ("E 1:40 \\x used with no following hex digits | W 1:44 unexpected token in pragma diagnostic | W 2:40 unknown escape sequence '\\q' | " +
+                "W 2:34 unknown warning group '-Wbogq', ignored | E 3:40 \\x used with no following hex digits | W 3:34 unknown warning group '-Wbog<U+0000>', ignored | " +
+                "E 4:43 \\x used with no following hex digits | W 4:34 unknown warning group '-Wformat<U+0000>', ignored | E 5:37 \\x used with no following hex digits | " +
+                "W 5:34 unknown warning group '-W<U+0000>', ignored"))
+}
+
+[test(description = "a #pragma clang diagnostic in a system header warns nothing, and a push left open at the end warns nothing (clang 22: probe fixup_c/i1 d3.c)")]
+def test_pragma_diagnostic_system_header(t : T?) {
+    var pp <- started([("main.c", "#include \"sys.h\"\n#include \"usr.h\"\n#pragma clang diagnostic push\n#pragma clang diagnostic push\n#pragma clang diagnostic pop\n"),
+                       ("sys.h", "#pragma clang system_header\n#pragma clang diagnostic foo\n#pragma clang diagnostic ignored \"-Wbogus\"\n#pragma clang diagnostic pop\n#pragma clang diagnostic push x\n"),
+                       ("usr.h", "#pragma clang diagnostic push\n")])
+    stream(pp)
+    t |> equal(diagnostics(pp), "")
+}
+
+let private T1_TEXT = "#pragma clang diagnostic\n#pragma clang diagnostic 1\n#pragma clang diagnostic \"x\"\n#pragma clang diagnostic foo\n#pragma clang diagnostic push x\n#pragma clang diagnostic pop y z\n#pragma clang diagnostic ignored\n#pragma clang diagnostic ignored foo\n#pragma clang diagnostic ignored \"-Wbogus\"\n#pragma clang diagnostic ignored \"Wformat\"\n#pragma clang diagnostic ignored \"-Wformat\" x\n#pragma clang diagnostic warning \"-W\"\n#pragma clang diagnostic error \"-Rbogus\"\n#pragma clang diagnostic fatal \"-Xfoo\"\n#pragma clang diagnostic ignored \"-Wformat\" \"-Wbogus2\"\n#pragma clang diagnostic ignored L\"-Wbogus3\"\n#pragma clang diagnostic ignored \"-Wbog\" \"us4\"\n"
+let private T1_DIAGS = "W 1:25 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 2:26 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 3:26 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 4:29 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 5:31 unexpected token in pragma diagnostic | W 6:30 unexpected token in pragma diagnostic | E 7:33 expected string literal in pragma diagnostic | E 8:34 expected string literal in pragma diagnostic | W 9:34 unknown warning group '-Wbogus', ignored | W 10:34 pragma diagnostic expected option name (e.g. \"-Wundef\") | W 11:45 unexpected token in pragma diagnostic | W 12:34 pragma diagnostic expected option name (e.g. \"-Wundef\") | W 13:32 unknown warning group '-Rbogus', ignored | W 14:32 pragma diagnostic expected option name (e.g. \"-Wundef\") | W 15:34 unknown warning group '-Wformat-Wbogus2', ignored | E 16:34 expected string literal in pragma diagnostic | W 17:34 unknown warning group '-Wbogus4', ignored"
+let private T2_TEXT = "#pragma clang diagnostic push x\n#pragma clang diagnostic pop\n#pragma clang diagnostic pop\n#pragma clang diagnostic push\n#pragma clang diagnostic pop y z\n#pragma clang diagnostic pop\n#pragma GCC diagnostic pop\n#pragma clang diagnostic ignored \"-Wformat\" \"-W\" \"bogus\"\n#pragma clang diagnostic ignored \"-Wpass\"\n#pragma clang diagnostic remark \"-Rpass\"\n#pragma clang diagnostic ignored \"-Rpass\"\n#pragma clang diagnostic ignored \"-Rformat\"\n#pragma clang diagnostic ignored \"-Wbogus\" junk\n#pragma clang diagnostic ignored \"\"\n#pragma clang diagnostic ignored \"-R\"\n#pragma clang diagnostic ignored \"-Wpragma-messages\"\n#pragma clang diagnostic ignored \"-Wcomment\"\n#pragma clang diagnostic warning \"-Reverything\"\n#pragma clang diagnostic ignored \"-Weverything\"\n"
+let private T2_DIAGS = "W 1:31 unexpected token in pragma diagnostic | W 3:29 pragma diagnostic pop could not pop, no matching push | W 5:30 unexpected token in pragma diagnostic | W 6:29 pragma diagnostic pop could not pop, no matching push | W 7:27 pragma diagnostic pop could not pop, no matching push | W 8:34 unknown warning group '-Wformat-Wbogus', ignored | W 9:34 unknown warning group '-Wpass', ignored | W 10:33 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 12:34 unknown warning group '-Rformat', ignored | W 13:44 unexpected token in pragma diagnostic | W 14:34 pragma diagnostic expected option name (e.g. \"-Wundef\") | W 15:34 pragma diagnostic expected option name (e.g. \"-Wundef\") | W 16:34 unknown warning group '-Wpragma-messages', ignored"
+let private T3_TEXT = "#define P push\n#define S \"-Wbogus\"\n#define IG ignored\n#pragma clang diagnostic P\n#pragma clang diagnostic ignored S\n#pragma clang diagnostic IG \"-Wbogus5\"\n#pragma GCC diagnostic foo\n#pragma GCC diagnostic ignored \"-Wbogus6\"\n#pragma GCC diagnostic push\n#pragma GCC diagnostic pop\n#pragma GCC diagnostic pop\n#pragma GCC diagnostic\n\n\n\n#pragma clang diagnostic ignored \"-W\" \"bogus8\"\n#pragma clang diagnostic ignored u8\"-Wbogus9\"\n#pragma clang diagnostic warning \"-Wno-format\"\n#pragma clang diagnostic ignored \"-Wbogus10\\n\"\n#pragma clang diagnostic ignored \"-Wformat\n"
+let private T3_DIAGS = "W 4:27 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | E 5:34 expected string literal in pragma diagnostic | W 6:29 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 7:27 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 8:32 unknown warning group '-Wbogus6', ignored | W 11:27 pragma diagnostic pop could not pop, no matching push | W 12:23 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 16:34 unknown warning group '-Wbogus8', ignored | E 17:34 expected string literal in pragma diagnostic | W 18:34 unknown warning group '-Wno-format', ignored | W 19:34 unknown warning group '-Wbogus10\n', ignored | E 20:34 expected string literal in pragma diagnostic"
+
+// the diagnostics of `main.c` holding `text`, read under a feature table that knows -Wformat and -Wcomment
+def private diagnostic_rows(text : string) : string {
+    var pp <- started([("main.c", text)])
+    pp.eval.features.answers |> insert("__has_warning -Wformat", 1l)
+    pp.eval.features.answers |> insert("__has_warning -Wcomment", 1l)
+    stream(pp)
+    return diagnostics(pp)
+}
+

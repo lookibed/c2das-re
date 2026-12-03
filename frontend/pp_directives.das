@@ -501,6 +501,10 @@ struct Preprocessor {
     sym_clang : int
     sym_poison : int
     sym_dependency : int
+    sym_diagnostic : int
+    sym_ignored : int
+    sym_fatal : int
+    diagnostic_pushes : int             //!< the `#pragma clang diagnostic push`es not yet popped
     sym_error : int
     sym_warning : int
 }
@@ -546,6 +550,9 @@ def private intern_directives(var pp : Preprocessor) {
     pp.sym_clang = intern_text(pp, "clang")
     pp.sym_poison = intern_text(pp, "poison")
     pp.sym_dependency = intern_text(pp, "dependency")
+    pp.sym_diagnostic = intern_text(pp, "diagnostic")
+    pp.sym_ignored = intern_text(pp, "ignored")
+    pp.sym_fatal = intern_text(pp, "fatal")
     pp.sym_error = intern_text(pp, "error")
     pp.sym_warning = intern_text(pp, "warning")
     pp.sym_has_include = intern_text(pp, "__has_include")
@@ -2577,6 +2584,9 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
     if (gcc && pp.line[1].sym == pp.sym_dependency) {
         dependency(pp)
     }
+    if (n >= 2 && (gcc || pp.line[0].sym == pp.sym_clang) && pp.line[1].sym == pp.sym_diagnostic) {
+        diagnostic_operands(pp)
+    }
     if (n >= 1 && pp.line[0].sym == pp.sym_once) {
         if (n > 1) {
             diagnose_held(pp, PpSeverity.warning, pp.line[1], "extra tokens at end of #pragma once directive")
@@ -2613,6 +2623,81 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
     }
     pp.pragmas |> push(PpPragma(file = at.file, line = at.line, col = at.col, pname = pp.state.pname, pline = presumed_line(pp, at.line),
                                 emitted = pp.emitted, text = held_text(pp.line, pp.line_text)))
+}
+
+//! clang's remark groups, the ones `-R<group>` names (clang 22); `everything` is known to `-W` and `-R` alike
+let private PP_REMARK_GROUPS = fixed_array<string>("module-build", "module-import", "module-include-translation", "module-lock", "module-map",
+                                                   "module-validation", "pass", "pass-analysis", "pass-missed", "remark-backend-plugin",
+                                                   "round-trip-cc1-args", "sanitize-address", "search-path-usage", "sloc-usage")
+
+//! the operands of `#pragma clang diagnostic` or `GCC diagnostic` in `pp.line`, unexpanded, checked
+//! as clang's handler reads them: the push count kept, each malformed form clang's warning (no string
+//! literal its error) at clang's token; the pragma stays a ledger entry
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-diagnostic")]
+def private diagnostic_operands(var pp : Preprocessor) {
+    let n = length(pp.line)
+    let unexpected = "unexpected token in pragma diagnostic"
+    if (!line_is(pp, 2, PpTok.IDENTIFIER) || !is_diagnostic_action(pp, pp.line[2].sym)) {
+        let at = line_is(pp, 2, PpTok.IDENTIFIER) ? 3 : 2
+        diagnose_held(pp, PpSeverity.warning, n > at ? pp.line[at] : line_end(pp),
+                      "pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop'")
+        return
+    }
+    let action = pp.line[2].sym
+    if (action == pp.sym_push || action == pp.sym_pop) {
+        if (action == pp.sym_push) {
+            pp.diagnostic_pushes++
+        } elif (pp.diagnostic_pushes > 0) {
+            pp.diagnostic_pushes--
+        } else {
+            diagnose_held(pp, PpSeverity.warning, n > 3 ? pp.line[3] : line_end(pp), "pragma diagnostic pop could not pop, no matching push")
+        }
+        if (n > 3) {
+            diagnose_held(pp, PpSeverity.warning, pp.line[3], unexpected)
+        }
+        return
+    }
+    if (!plain_string(pp, 3)) {
+        diagnose_held(pp, PpSeverity.error, n > 3 ? pp.line[3] : line_end(pp), "expected string literal in pragma diagnostic")
+        return
+    }
+    var name : array<uint8>
+    var i = 3
+    while (plain_string(pp, i)) {
+        read_plain_string(pp, name, pp.line_text, pp.line[i])
+        i++
+    }
+    if (i < n) {
+        diagnose_held(pp, PpSeverity.warning, pp.line[i], unexpected)
+        return
+    }
+    let option = !empty(name) ? pp_printable_name(unsafe(addr(name[0])), 0, length(name)) : ""
+    if (length(name) < 3 || name[0] != '-'u8 || name[1] != 'W'u8 && name[1] != 'R'u8) {
+        diagnose_held(pp, PpSeverity.warning, pp.line[3], "pragma diagnostic expected option name (e.g. \"-Wundef\")")
+        return
+    }
+    if (find_index(name, 0u8) >= 0 || !known_warning_group(pp, string(name))) {
+        diagnose_held(pp, PpSeverity.warning, pp.line[3], "unknown warning group '{option}', ignored")
+    }
+}
+
+//! whether `sym` names an action of `#pragma clang diagnostic`
+def private is_diagnostic_action(pp : Preprocessor; sym : int) : bool =>
+    sym == pp.sym_push || sym == pp.sym_pop || sym == pp.sym_ignored || sym == pp.sym_warning || sym == pp.sym_error || sym == pp.sym_fatal
+
+//! whether clang knows the group `option` (`-W<group>` or `-R<group>`) names: a `-W` group the
+//! dialect's `__has_warning` answers 1 for, a remark group, or `everything`
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-diagnostic")]
+def private known_warning_group(pp : Preprocessor; option : string) : bool {
+    let group = slice(option, 2)
+    return true if (group == "everything")
+    if (starts_with(option, "-W")) {
+        return (pp.eval.features.answers?["__has_warning {option}"] ?? 0l) != 0l
+    }
+    for (r in PP_REMARK_GROUPS) {
+        return true if (r == group)
+    }
+    return false
 }
 
 //! `#pragma GCC dependency` checks its file as clang does, the ledger keeping the line: no
