@@ -10,8 +10,9 @@ late binding (the source-cut layout), and one module (the single layout).
 ## 1. File charters
 
 - `fetch.sh` - downloads the release tarball and the test-suite tarball the `lua:` line of
-  `VERSIONS.md` names into `fetch/` unless present, checks each against the line's sha256 and
-  refuses a mismatch, and extracts them into `fetch/lua-5.4.8/` and `fetch/lua-5.4.8-tests/`.
+  `VERSIONS.md` names into `fetch/` unless present, checks each against the line's sha256 - a
+  download before it takes its name, so a mismatch leaves nothing - and refuses a mismatch, and
+  extracts them into `fetch/lua-5.4.8/` and `fetch/lua-5.4.8-tests/`.
 - `profile.das` - the profile the source-cut layout's cycle cut weighs by (section 5), written to
   `lua.profile.json`.
 - `lua.profile.json` - that profile, committed beside the sidecar, which names it.
