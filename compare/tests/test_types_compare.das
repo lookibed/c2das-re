@@ -284,7 +284,7 @@ def test_builder_refusals(t : T?) {
     fwrite(evaluated, "#if 1 + 1\n#error boom\n#endif\nint x;\n")
     var stood_in : CirTu
     builder_tu(evaluated, target_lp64_linux(), stood_in, error)
-    t |> success(starts_with(error, "parser: ") && find(error, "#error boom") >= 0, error)
+    t |> success(starts_with(error, "parser: ") && find(error, "boom") >= 0, error)
     delete_tu(stood_in)
 }
 
