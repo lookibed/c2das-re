@@ -40,3 +40,9 @@ byte right after a splice is on the line after it (a token there starts at the s
   literal is spelled in the file read - the source's token or an argument's - and at the outermost
   macro name for a macro body's or a pasted one, where clang's expansion location stands. A literal
   an expansion drops is no error.
+- An escape error in a character constant or a string literal - an unknown character name, a UCN
+  clang refuses, a delimited escape empty or of a bad digit, a numeric escape past the literal's
+  character width, a UCN past a plain or prefixed constant's type - is clang's parser's error, which
+  `-E` never gives: `pp_literal_error` reads the literal's escapes with `pp_read_escape` and the C
+  token reader refuses with the first (`literal_escape_error`), at the escape's byte - the constant's
+  first byte for a UCN past its type - placed as the encoding error above. A raw string holds none.

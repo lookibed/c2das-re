@@ -712,16 +712,6 @@ def private decimal(v : uint64) : string {
     }
 }
 
-// the code point of the universal character name of `digits` hex digits at `at` of `text`
-def private ucn(text : array<uint8>#; at, digits : int) : int {
-    var code = 0
-    for (k in range(digits)) {
-        let h = int(text[at + k])
-        code = code * 16 + (is_number(h) ? h - '0' : (h | 0x20) - 'a' + 10)
-    }
-    return code
-}
-
 // the bytes of code point `c` in UTF-8 appended to `out`
 def private put_utf8(var out : array<uint8>; c : int) {
     if (c < 0x80) {
@@ -741,51 +731,28 @@ def private put_utf8(var out : array<uint8>; c : int) {
     }
 }
 
-// the character simple escape `\\e` stands for, -1 for a letter that is no simple escape
-def private simple_escape(e : int) : int => e == 'n' ? 10 : e == 't' ? 9 : e == 'r' ? 13 : e == 'a' ? 7 : e == 'b' ? 8 : e == 'f' ? 12 : e == 'v' ? 11 : e == 'e' ? 27 : -1
-
-// the bytes between the quotes of a character or string literal spelling, escapes decoded
-// (C11 6.4.4.4), a universal character name as its UTF-8 bytes
+// the bytes between the quotes of a character or string literal spelling, escapes decoded as
+// clang's literal parser decodes them (`pp_read_escape`), a universal character name as its UTF-8
+// bytes; the C token reader has refused a literal with an escape error
 def private literal_body(spelled : string; var out : array<uint8>) {
     peek_data(spelled) $(text) {
         let stop = length(text) - 1
         var i = 1
         while (i < stop) {
             let b = int(text[i])
-            i++
             if (b != '\\') {
                 out |> push(uint8(b))
+                i++
                 continue
             }
-            let e = int(text[i])
-            i++
-            let simple = simple_escape(e)
-            if (simple >= 0) {
-                out |> push(uint8(simple))
-            } elif (e == 'x') {
-                var v = 0
-                while (i < stop && is_hex(int(text[i]))) {
-                    let h = int(text[i])
-                    v = v * 16 + (is_number(h) ? h - '0' : (h | 0x20) - 'a' + 10)
-                    i++
-                }
-                out |> push(uint8(v & 255))
-            } elif (e >= '0' && e <= '7') {
-                var v = e - '0'
-                var digits = 1
-                while (i < stop && digits < 3 && int(text[i]) >= '0' && int(text[i]) <= '7') {
-                    v = v * 8 + int(text[i]) - '0'
-                    i++
-                    digits++
-                }
-                out |> push(uint8(v & 255))
-            } elif (e == 'u' || e == 'U') {
-                let digits = e == 'u' ? 4 : 8
-                put_utf8(out, ucn(text, i, digits))
-                i += digits
+            var diags : array<PpEscapeDiag>
+            let esc = pp_read_escape(unsafe(reinterpret<uint8 const?>(addr(text[0]))), i, stop, 0xFFul, false, diags)
+            if (esc.ucn) {
+                put_utf8(out, int(esc.value))
             } else {
-                out |> push(uint8(e))
+                out |> push(uint8(esc.value))
             }
+            i = esc.next
         }
     }
 }
@@ -811,31 +778,12 @@ def c_string_literal(var r : CIr; var p : CParser; first, count : int) : CirExpr
     return x
 }
 
-// the value of the escape whose letter is at `at` of `text` (past the backslash) and the index
-// past it, by C11 6.4.4.4: a simple escape its character, an octal or hex one its whole value (held
-// at 2^32 past 32 bits), a universal character name its code point
+// the value of the escape whose backslash is at `at` of `text` and the index past it, as clang's
+// literal parser reads it (`pp_read_escape`), held at 32 bits: a UCN its code point
 def private escape_unit(text : array<uint8>#; at, stop : int) : tuple<v : int64; next : int> {
-    let e = int(text[at])
-    var i = at + 1
-    let simple = simple_escape(e)
-    if (simple >= 0) {
-        return (v = int64(simple), next = i)
-    } elif (e == 'u' || e == 'U') {
-        let digits = e == 'u' ? 4 : 8
-        return (v = int64(ucn(text, i, digits)), next = i + digits)
-    } elif (e != 'x' && (e < '0' || e > '7')) {
-        return (v = int64(e), next = i)
-    }
-    let hex = e == 'x'
-    var v = hex ? 0l : int64(e - '0')
-    var digits = hex ? 0 : 1
-    while (i < stop && (hex ? is_hex(int(text[i])) : int(text[i]) >= '0' && int(text[i]) <= '7' && digits < 3)) {
-        let h = int(text[i])
-        v = min(v * (hex ? 16l : 8l) + int64(is_number(h) ? h - '0' : (h | 0x20) - 'a' + 10), 4294967296l)
-        i++
-        digits++
-    }
-    return (v = v, next = i)
+    var diags : array<PpEscapeDiag>
+    let esc = pp_read_escape(unsafe(reinterpret<uint8 const?>(addr(text[0]))), at, stop, 0xFFFFFFFFul, false, diags)
+    return (v = int64(esc.value), next = esc.next)
 }
 
 // the values of the characters between the quotes of a wide character constant's spelling (C11
@@ -849,7 +797,7 @@ def private wide_units(spelled : string) : array<int64> {
             let b = int(text[i])
             i++
             if (b == '\\') {
-                let unit = escape_unit(text, i, stop)
+                let unit = escape_unit(text, i - 1, stop)
                 units |> push(unit.v)
                 i = unit.next
                 continue

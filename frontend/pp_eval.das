@@ -676,6 +676,41 @@ def pp_read_escape(p : uint8 const?; at, stop : int; mask : uint64; dropped : bo
     return r
 }
 
+//! The first error clang's compile gives in the escapes of the character constant or string
+//! literal spelled by the `len` bytes at `p` (a raw string holds none), whose `L` characters are
+//! `wchar_mask` wide: its byte in the spelling and its text, `what` "" for none. Each escape is read
+//! by `pp_read_escape`; a UCN past the constant's type - any past ASCII in a plain one - is clang's
+//! error at the constant's first byte.
+[arch(at="ARCHITECTURE_UCN.md#pp-ucn-names")]
+def pp_literal_error(p : uint8 const?; len : int; wchar_mask : uint64) : tuple<at : int; what : string> {
+    var quote = 0
+    while (quote < len && int(unsafe(p[quote])) != '"' && int(unsafe(p[quote])) != '\'') {
+        quote++
+    }
+    return (at = 0, what = "") if (quote >= len || (quote > 0 && int(unsafe(p[quote - 1])) == 'R'))
+    let first = quote > 0 ? int(unsafe(p[0])) : 0
+    let constant = int(unsafe(p[quote])) == '\''
+    let mask = first == 'L' ? wchar_mask : quote == 2 ? 0xFFul : first == 'u' ? 0xFFFFul : first == 'U' ? 0xFFFFFFFFul : 0xFFul
+    var diags : array<PpEscapeDiag>
+    var j = quote + 1
+    while (j < len - 1) {
+        if (int(unsafe(p[j])) != '\\') {
+            j++
+            continue
+        }
+        let esc = pp_read_escape(p, j, len - 1, mask, false, diags)
+        for (d in diags) {
+            return (at = d.at, what = d.what) if (d.error)
+        }
+        if (constant && esc.ucn && !esc.failed && ((quote == 0 && esc.value >= 0x80ul) || esc.value > mask)) {
+            return (at = 0, what = "character too large for enclosing character literal type")
+        }
+        diags |> clear()
+        j = esc.next
+    }
+    return (at = 0, what = "")
+}
+
 // the escape sequence at byte `j` of the character constant `i` (`pp_read_escape`, its diagnostics
 // at their bytes): its value and the byte after it; a UCN past the constant's type is clang's error
 // at the constant, and it and an error that drops the literal make `ok` false, the constant read on

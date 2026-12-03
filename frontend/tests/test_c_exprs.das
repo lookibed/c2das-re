@@ -383,10 +383,10 @@ def test_block_prototype(t : T?) {
                "expr call<int>(FunctionToPointerDecay<func*>(f); IntegralToFloating<double>(1<int>)) ; expr call<int>(FunctionToPointerDecay<func*>(f); 1<int>)")
 }
 
-[test(description = "a wide character constant's numeric escape keeps its whole value; one past its type's range is refused")]
+[test(description = "a wide character constant's numeric escape keeps its whole value; one past its type's range is clang's error at the escape")]
 def test_wide_escapes(t : T?) {
     t |> equal(ir_of("void g(void) \{ L'\\x100'; u'\\400'; U'\\x10000'; \}"), "expr '256'<int> ; expr '256'<unsigned short> ; expr '65536'<unsigned int>")
-    t |> equal(ir_of("void g(void) \{ u'\\x10000'; \}"), "error: t.c:1:16: the character constant u'\\x10000' is not typed yet")
+    t |> equal(ir_of("void g(void) \{ u'\\x10000'; \}"), "parse error: t.c:1:18: hex escape sequence out of range")
 }
 
 [test(description = "?: of pointers to compatible types has their composite type, the other arm cast to it; one to a function of no parameter is refused")]
@@ -576,8 +576,25 @@ def test_literal_forms(t : T?) {
     t |> equal(ir_of("void g(void) \{ L'\\n'; L'\\u00e9'; L'\\''; L'é'; \}"), "expr '10'<int> ; expr '233'<int> ; expr '39'<int> ; expr '233'<int>")
     t |> equal(ir_of("void g(void) \{ L\"x\"; \}"), "error: t.c:1:16: a prefixed string literal is not typed yet")
     t |> equal(ir_of("void g(void) \{ L'\\1234'; \}"), "error: t.c:1:16: the character constant L'\\1234' is not typed yet")
-    t |> equal(ir_of("void g(void) \{ U'\\x10000000000000000'; \}"), "error: t.c:1:16: the character constant U'\\x10000000000000000' is not typed yet")
+    t |> equal(ir_of("void g(void) \{ U'\\x10000000000000000'; \}"), "parse error: t.c:1:18: hex escape sequence out of range")
     t |> equal(ir_of("void g(void) \{ L'\\x80000000'; \}"), "error: t.c:1:16: the character constant L'\\x80000000' is not typed yet")
+}
+
+[test(description = "named, delimited and delimited-octal escapes in C literals are decoded as clang's compile decodes them, and each escape error is clang's at its byte: an unknown name, a control character, an empty or unopened name, a code point past Unicode, a bad digit, a UCN too large for a plain constant at the constant (clang 22 -fsyntax-only)")]
+def test_named_and_delimited_escapes(t : T?) {
+    t |> equal(ir_of("void g(void) \{ sizeof \"a\\N\{GREEK SMALL LETTER ALPHA\}b\\u\{3b1\}\\x\{41\}\\o\{101\}\"; L'\\N\{GREEK SMALL LETTER ALPHA\}'; U'\\u\{1F600\}'; '\\N\{DOLLAR SIGN\}'; '\\x\{41\}'; '\\o\{101\}'; \}"),
+               "expr sizeof<unsigned long>=9:char[9] ; expr '945'<int> ; expr '128512'<unsigned int> ; expr '36'<int> ; expr '65'<int> ; expr '65'<int>")
+    t |> equal(ir_of("const char *p = \"\\N\{BOGUS\}\";"), "parse error: t.c:1:21: 'BOGUS' is not a valid Unicode character name")
+    t |> equal(ir_of("const char *p = \"a\\N\{NULL\}\";"), "parse error: t.c:1:19: universal character name refers to a control character")
+    t |> equal(ir_of("const char *p = \"\\N\{\}\";"), "parse error: t.c:1:18: delimited escape sequence cannot be empty")
+    t |> equal(ir_of("const char *p = \"\\N x\";"), "parse error: t.c:1:18: expected '\{' after '\\N' escape sequence")
+    t |> equal(ir_of("const char *p = '\\N\{GREEK SMALL LETTER ALPHA\}';"), "parse error: t.c:1:17: character too large for enclosing character literal type")
+    t |> equal(ir_of("const char *p = \"\\u\{110000\}\";"), "parse error: t.c:1:18: invalid universal character")
+    t |> equal(ir_of("const char *p = \"\\x\";"), "parse error: t.c:1:18: \\x used with no following hex digits")
+    t |> equal(ir_of("const char *p = \"\\x\{\}\";"), "parse error: t.c:1:18: delimited escape sequence cannot be empty")
+    t |> equal(ir_of("const char *p = \"\\o\{9\}\";"), "parse error: t.c:1:18: invalid digit '9' in escape sequence")
+    t |> equal(ir_of("const char *p = \"\\400\";"), "parse error: t.c:1:18: octal escape sequence out of range")
+    t |> equal(ir_of("const char *p = R\"(\\N\{BOGUS\})\";"), "error: t.c:1:17: a prefixed string literal is not typed yet")
 }
 
 [test(description = "unary operators, a dereference read, i[a], __extension__, a function's sizeof, a call through a dereferenced function pointer with and without a prototype, ?: of void arms, a null constant on the left, one pointer type and a qualified void *; a scope's binding ends with it; casts clang refuses")]

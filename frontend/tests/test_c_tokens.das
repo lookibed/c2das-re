@@ -440,6 +440,15 @@ def test_unicode_chars_refused_as_clang_compiles(t : T?) {
     t |> equal(expanded([("main.c", "/* \xc2\x80 */ int a;\n")]), "int@main.c:1:10 a@main.c:1:14 ;@main.c:1:15 $@main.c:1:16")
 }
 
+[test(description = "an escape error in a C literal is clang's compile error once read: at the escape's byte where the literal is spelled in the file, an argument's too, at the macro name for a macro body's (clang 22 -fsyntax-only)")]
+def test_literal_escape_error_places(t : T?) {
+    let defs = "#define S \"x\\N\{BOGUS\}\"\n#define ID(a) a\n"
+    t |> equal(expanded([("main.c", "{defs}const char *p = S;\n")]), "error: main.c:3:17: 'BOGUS' is not a valid Unicode character name")
+    t |> equal(expanded([("main.c", "{defs}const char *q = ID(\"ab\\N\{NULL\}\");\n")]), "error: main.c:3:23: universal character name refers to a control character")
+    t |> equal(expanded([("main.c", "const char *q = \"\\N\{GREEK SMALL LETTER ALPHA\}\\q\";\n")]),
+               "const@main.c:1:1 char@main.c:1:7 *@main.c:1:12 q@main.c:1:13 =@main.c:1:15 \"\\N\{GREEK SMALL LETTER ALPHA\}\\q\"@main.c:1:17 ;@main.c:1:49 $@main.c:1:50")
+}
+
 [test(description = "a prefixed literal holding a byte that starts no UTF-8 character is clang's compile error once read: at the byte where the literal is spelled in the file, an argument's too, at the macro name for a macro body's or a pasted one; none for one an expansion drops or no expansion reads, and none for a plain literal")]
 def test_prefixed_literal_encoding(t : T?) {
     t |> equal(expanded([("main.c", "int a = sizeof(L\"x\x80\");\n")]), "error: main.c:1:19: illegal character encoding in string literal")

@@ -172,10 +172,13 @@ of the wrapped value, as clang's MSVC compatibility types it (`0xc00000008000000
 `char` (unsigned under both dialects); with `L` the dialect's `wchar_t` (`int`, msvc's
 `unsigned short`), with `u` `unsigned short`, with `U` `unsigned int`, of the one character it holds
 (`wide_units`: an octal or hex escape its whole value, a code unit and not a byte, `L'\x100'` and
-`L'\400'` 256, a universal character name and a UTF-8 sequence of the source their code point),
+`L'\400'` 256, a universal character name and a UTF-8 sequence of the source their code point).
+Every escape - simple, octal, hex, `\u`, `\U`, and the delimited `\x{}`, `\o{}`, `\u{}` and
+named `\N{}` forms - is read by the preprocessor's escape reader (`pp_read_escape`,
+`ARCHITECTURE_UCN.md#pp-ucn-names`), so a literal's value is clang's; a literal one of its escapes
+makes an error is refused by the C token reader first (`ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags`),
 refused past its type's range; both set `is_char`. A string literal is `char[N]` of its bytes,
-escapes decoded, a universal
-character name as its UTF-8 bytes, adjacent literals joined, the NUL appended; a prefixed one is
+escapes decoded, a universal character name as its UTF-8 bytes, adjacent literals joined, the NUL appended; a prefixed one is
 refused. A floating constant is `float` with `f`, `long double` with `l`, else `double`, its `v` by
 section 45.
 

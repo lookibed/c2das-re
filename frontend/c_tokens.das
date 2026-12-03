@@ -655,6 +655,22 @@ def private literal_encoding_error(var unit : CUnit; at : CToken) : string {
     return "{c_file_name(unit, at.file)}:{at.line}:{at.col}: illegal character encoding in {pk == int(PpTok.STRING_LITERAL) ? "string" : "character"} literal"
 }
 
+// clang's compile error for the escapes of the character constant or string literal just handed out
+// (`pp_literal_error`), "" when none: at its byte where the literal is spelled in the file read - the
+// source's or an argument's token -, else at the outermost macro name
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
+def private literal_escape_error(var unit : CUnit; at : CToken) : string {
+    let pk = unit.pp.tok.tok.kind
+    return "" if (pk != int(PpTok.STRING_LITERAL) && pk != int(PpTok.CHAR_CONSTANT))
+    let span = pp_token_span(unit.pp)
+    let width = unit.pp.eval.target.wchar_width > 0 ? unit.pp.eval.target.wchar_width : 32
+    let found = pp_literal_error(span.data, span.len, width >= 64 ? 0xFFFFFFFFFFFFFFFFul : (1ul << uint64(width)) - 1ul)
+    return "" if (empty(found.what))
+    let spelled = unit.pp.tok.tok
+    return met_at(unit, spelled.file, spelled.line, spelled.col + found.at, found.what).text if (unit.pp.tok.spelled == PpSpelled.source)
+    return "{c_file_name(unit, at.file)}:{at.line}:{at.col}: {found.what}"
+}
+
 //! The index in the unit's tokens of the preprocessor's token `emitted` (its count of the tokens
 //! before it, as a pragma's `emitted` gives it): past one more for each `::` split before it.
 def c_token_index(unit : CUnit; emitted : int) : int {
@@ -698,6 +714,9 @@ def c_tokens_read(var unit : CUnit) : bool {
         }
         let tok = kept(unit, kind)
         unit.err = literal_encoding_error(unit, tok)
+        if (empty(unit.err)) {
+            unit.err = literal_escape_error(unit, tok)
+        }
         break if (!empty(unit.err))
         unit.toks |> push(tok)
     }
