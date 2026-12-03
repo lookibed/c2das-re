@@ -305,6 +305,13 @@ def test_dumper_c_pragma_ms_struct(t : T?) {
     t |> equal(both_refuse("options_member.c", "struct S \{ char a;\n#pragma options align=mac68k\n int b; \};\n"), "2:9: mac68k alignment pragma is not supported on this target")
 }
 
+[test(description = "aligned under #pragma ms_struct on through Dumper C - an aligned typedef as a member's type, raising or lowering its alignment, through a typedef and an array, `aligned` on a member, on a bit-field and on the record, with `#pragma pack`, `packed` and zero-width bit-fields: a member of an integer or floating type is aligned to at least its type's size, as clang lays ms_struct records out; print what the native build prints and give Dumper A's C-IR, bit offsets included (clang 22.1.8: probes zz/ms/msa.c, msc.c)", timeout = 600)]
+def test_dumper_c_pragma_ms_struct_aligned(t : T?) {
+    matches_native(t, "pragma_ms_struct_aligned")
+    t |> equal(both_dumpers("converter/tests/fixtures/pragma_ms_struct_aligned.c", DumpInputs()), "")
+    t |> equal(both_dumpers("converter/tests/fixtures/pragma_ms_struct_aligned_layout.c", DumpInputs()), "")
+}
+
 [test(description = "#pragma clang section through Dumper C: every kind, a concatenated name, an empty one, inside a function and a record body, alone, print what the native build prints and give Dumper A's C-IR; a malformed pair and a section type conflict are clang's errors at clang's token (clang 22.1.8: probes d1/pragma_clang_section.c, cs1.c, cs2.c, cs3.c)", timeout = 600)]
 def test_dumper_c_pragma_clang_section(t : T?) {
     matches_native(t, "pragma_clang_section")

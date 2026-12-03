@@ -190,6 +190,20 @@ def private member_size(b : CTypes; t : int) : int64 {
     return is_x87(b, t) && size > 0l ? size * 2l : size
 }
 
+// the alignment an `ms_struct` record gives a member that is no bit-field, before `packed`, its
+// `aligned` and `#pragma pack`: at least the size of its element type when that is an integer or
+// floating type of a power-of-two size, through typedefs and arrays, as clang's record layout rounds
+// it up there; 0 for any other type
+def private ms_builtin_align(b : CTypes; t : int) : int {
+    var elem = b.unqualified[t]
+    while (b.pool[elem].k == "array") {
+        elem = b.unqualified[b.pool[elem].elem]
+    }
+    return 0 if (b.pool[elem].k != "int" && b.pool[elem].k != "float")
+    let size = c_type_size(b, elem)
+    return size > 0l && (size & (size - 1l)) == 0l ? int(size) : 0
+}
+
 // the alignment clang gives a member of pool type `t` below any `aligned` typedef: an x87 `long
 // double`'s 16
 def private member_align(b : CTypes; t : int) : int => is_x87(b, t) ? 16 : max(c_type_align(b, t), 1)
@@ -279,7 +293,8 @@ def private add_member(var b : CTypes; var p : CParser; t : int; name : string; 
     c_tag_complete(b, p)
     let u = b.unqualified[t]
     let flexible = width < 0 && b.pool[u].k == "array" && b.pool[u].count < 0
-    let align = aligns.x <= 0 ? member_align(b, t) : is_msvc(b.tu.target) ? aligns.y : aligns.x
+    let typed = aligns.x <= 0 ? member_align(b, t) : is_msvc(b.tu.target) ? aligns.y : aligns.x
+    let align = rec.ms_struct && width < 0 ? max(typed, ms_builtin_align(b, t)) : typed
     var m = CLayoutMember(name = name, size = member_size(b, t), align = align, is_bitfield = width >= 0, width = max(width, 0), is_flexible = flexible, packed = packed, aligned = aligned, required_align = max(required_align(b, t), aligns.x), at = c_where(p.unit, tok))
     rec.members |> push(m)
     var f = CirField(name = name, t = t, is_bitfield = width >= 0, bit_w = max(width, 0))
