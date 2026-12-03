@@ -238,10 +238,11 @@ struct Dumper {
     // the names the program defines (a function with a body, a variable with no `extern` or
     // with an initializer): a `weak` attribute is dropped only on one of these
     defined_names : table<string>
-    // the records of an external file the program reaches a member, a variable or the size of
-    // (`struct tm`, `struct lconv`), by index into `records`: each is anchored where it is
-    // first interned, since the walk skips its file
-    external_records : table<int>
+    // the records whose definition the dump's walk never meets, by index into `records`: an
+    // external file's the program reaches a member, a variable or the size of (`struct tm`,
+    // `struct lconv`), since the walk skips its file, and one a `typeof`, a `sizeof`, a cast or a
+    // compound literal defines in a block; each is anchored where it is first interned
+    anchored_at_use : table<int>
 }
 
 def private fail(var d : Dumper; what : string; at : CirLoc) {
@@ -1032,10 +1033,10 @@ def private register_external(var d : Dumper; var decl : CXCursor) {
         register_record(d, definition)
     }
     let idx = d.record_by_loc?[key] ?? -1
-    if (idx < 0 || key_exists(d.external_records, idx)) {
+    if (idx < 0 || key_exists(d.anchored_at_use, idx)) {
         return
     }
-    d.external_records |> insert(idx)
+    d.anchored_at_use |> insert(idx)
     clang_visitChildren(definition) $(var fc, _fp) {
         if (clang_getCursorKind(fc) == CXCursorKind.FieldDecl) {
             register_external_type(d, clang_getCursorType(fc))
@@ -1115,7 +1116,7 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
         }
         register_typeof_site(d, kid, kind)
         if ((kind == CXCursorKind.StructDecl || kind == CXCursorKind.UnionDecl) && clang_isCursorDefinition(kid) != 0u) {
-            register_record(d, kid)
+            register_walked_record(d, kid, clang_getCursorKind(c))
         } elif (kind == CXCursorKind.EnumDecl && clang_isCursorDefinition(kid) != 0u) {
             register_enum(d, kid)
         } elif (kind == CXCursorKind.VarDecl) {
@@ -1164,6 +1165,33 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
             register_typedef(d, kid)
         } else {
             walk_records(d, kid)
+        }
+        return CXChildVisitResult.Continue
+    }
+}
+
+// record definition `c` the walk meets under a cursor of kind `parent`: registered, and anchored
+// where it is first interned when it is a block's that libclang first meets outside a declaration
+// statement
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#unwalked-records")]
+def private register_walked_record(var d : Dumper; var c : CXCursor; parent : CXCursorKind) {
+    let first = !key_exists(d.record_by_loc, cursor_key(d, c))
+    register_record(d, c)
+    if (first && in_block_scope(c) && parent != CXCursorKind.DeclStmt) {
+        anchor_unwalked(d, c)
+    }
+}
+
+// a block's record that libclang first meets outside a declaration statement (the operand of a
+// `typeof`, a `sizeof`, a cast or a compound literal, a parameter list), which clang's dump writes
+// no declaration of, and the records nested in it, are anchored where they are first interned
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#unwalked-records")]
+def private anchor_unwalked(var d : Dumper; var c : CXCursor) {
+    d.anchored_at_use |> insert(d.record_by_loc?[cursor_key(d, c)] ?? -1)
+    clang_visitChildren(c) $(var fc, _fp) {
+        let fk = clang_getCursorKind(fc)
+        if ((fk == CXCursorKind.StructDecl || fk == CXCursorKind.UnionDecl) && clang_isCursorDefinition(fc) != 0u) {
+            anchor_unwalked(d, fc)
         }
         return CXChildVisitResult.Continue
     }
@@ -2233,8 +2261,8 @@ def private record_type(var d : Dumper; qt : string; at : CirLoc) : int {
     }
     d.tu.types[idx].fields <- fields
     d.tu.types[idx].packed = !natural_layout(d.tu, d.layout, idx)
-    if (key_exists(d.external_records, ridx)) {
-        // an external file's record has no definition the walk meets: its anchor is its first use
+    if (key_exists(d.anchored_at_use, ridx)) {
+        // the walk meets no definition of this record: its anchor is its first use
         d.tu.decls |> push(new CirDecl(k = "record", name = d.tu.types[idx].name, c_name = d.tu.types[idx].name, t = idx, loc = at))
     }
     return idx
@@ -5143,6 +5171,7 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     delete_json(js)
     if (empty(d.error)) {
         check_enum_anchors(d)
+        check_record_anchors(d)
         check_offsetof_counts(d)
     }
 }
@@ -5158,6 +5187,26 @@ def private check_offsetof_counts(var d : Dumper) {
         }
         if (mismatch) {
             fail(d, "offsetof: one macro expansion spells `offsetof`s of different members, one of them where clang's dump keeps no expression (an array dimension, a designator's index); not lowered", d.offsetof_at?[key] ?? CirLoc(file = d.c_path))
+            return
+        }
+    }
+}
+
+// a program record the walk never anchored was defined in a block of a `typeof`'s operand (a
+// statement expression's), which libclang meets in a declaration statement and clang's dump
+// does not write: it would reach the text undeclared
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#unwalked-records")]
+def private check_record_anchors(var d : Dumper) {
+    var anchored : table<int>
+    for (decl in d.tu.decls) {
+        if (decl.k == "record") {
+            anchored |> insert(decl.t)
+        }
+    }
+    for (idx in range(length(d.tu.types))) {
+        let ridx = d.record_by_spelling?[d.tu.types[idx].spell] ?? -1
+        if (ridx >= 0 && !key_exists(anchored, idx)) {
+            fail(d, "`{d.tu.types[idx].spell}` is defined where clang's dump writes no declaration of it (a block in a `typeof`'s operand); not lowered yet", d.records[ridx].at)
             return
         }
     }
