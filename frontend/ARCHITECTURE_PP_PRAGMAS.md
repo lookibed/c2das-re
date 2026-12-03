@@ -124,3 +124,16 @@ alone, the token itself not. `push_macro`, `pop_macro`, `message` and `GCC warni
 an annotation where their grammar wants another token are their error there; `#pragma message` with
 no parenthesized string is clang's error in both views, a well-formed one its warning, the text.
 
+## 105. Pragma annotations in the C grammar {#pp-pragma-annotations}
+
+clang's preprocessor hands its parser an annotation token for a pack that acts and for a well-formed
+`STDC` pragma; the C reader makes the same token (`CToken.annot`, a `CTok.UNKNOWN` token), placed where
+clang places it - the word `pack`, a `_Pragma`, a `STDC` entry's `scoped_col` - and counted in
+`unit.annots` so `c_token_index` maps an `emitted` count past it. The parser passes it by where clang's
+does: a pack's at file scope, at a statement's place (a label then `}` with one between is clang's
+`expected statement`), between a record's members and anywhere in declaration specifiers (a parameter's,
+a member's, a type name's); a `STDC` one's at file scope and a compound statement's start, while at
+another statement's place or between members it is clang's placement error at its place. Anywhere else
+it is refused as any `CTok.UNKNOWN` token is, with clang's text for that context: `expected expression`,
+`expected identifier or '('`, `expected ';' after top level declarator` where clang places a missing
+token, `expected parameter declarator`, `declaration of anonymous struct must be a definition`.

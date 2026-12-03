@@ -40,7 +40,6 @@ struct CParser {
     refusal : string    //!< the first refusal of a construct read whole, raised at the unit's end unless an error comes first
     int128_names : int2 //!< `__int128_t` and `__uint128_t`, typedef names of a refused type
     prototype_bindings : array<int2>    //!< each prototype scope's bindings at its close, (symbol, binding), a run per function declarator
-    scope_starts : table<int; bool>     //!< the token indices at file scope between external declarations and right after a compound statement's `{` (true), and between a record's members (false)
 }
 
 //! The deepest nesting the parser takes, in levels (`ARCHITECTURE_PARSER.md` section 19 lists what
@@ -108,7 +107,6 @@ def private parser_reset(var p : CParser; clean, msvc : bool) : bool {
     p.operators |> clear()
     p.operands |> clear()
     p.prototype_bindings |> clear()
-    p.scope_starts |> clear()
     p.failed = !clean
     p.failed_at = -1
     p.err = p.unit.err
@@ -489,8 +487,12 @@ def private enumerators(var p : CParser) : int {
 def private member_declarations(var p : CParser) : int {
     var list = CList()
     while (!p.failed && kind(p) != int(CTok.RBRACE)) {
-        p.scope_starts.insert(p.pos, false)
-        if (accept(p, CTok.SEMI)) {
+        if (pass_pragmas(p, false)) {
+            continue
+        } elif (annot(p) == CAnnot.stdc) {
+            misplaced_pragma(p, true)
+            break
+        } elif (accept(p, CTok.SEMI)) {
             continue
         } elif (kind(p) == int(CTok.STATIC_ASSERT)) {
             c_append(p.ast, list, static_assert_decl(p))
@@ -677,6 +679,7 @@ def private specifiers(var p : CParser; place : CSpecifiers; var typed : bool&) 
     var set = 0
     var storage = 0
     while (!p.failed) {
+        continue if (pass_pragmas(p, false))
         let k = kind(p)
         let is_storage = k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)
         if (is_storage && place == CSpecifiers.PARAMETER && k != int(CTok.REGISTER)) {
@@ -1826,25 +1829,39 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
 //! identifier list outside one is refused.
 def c_declaration(var p : CParser) : int => declaration(p, CPlace.BLOCK, -1)
 
-// clang's error for the first pragma of the unit its parser takes only at file scope or a compound
-// statement's start (`PpPragma.scoped_col`) that stands elsewhere: between a record's members its
-// own text, at the pragma's place; it comes before a parser error at a later token or the token
-// after the pragma, as clang's parser meets the pragma first
-[arch(at="ARCHITECTURE_PARSER.md#c-tokens")]
-def private misplaced_pragma(var p : CParser) {
-    let failed_at = p.failed ? p.failed_at : length(p.unit.toks)
-    for (pr in p.unit.pp.pragmas) {
-        let at = c_token_index(p.unit, pr.emitted)
-        break if (at > failed_at)
-        continue if (pr.scoped_col == 0 || (p.scope_starts?[at] ?? false))
-        let rest = slice(pr.text, find(pr.text, " ") + 1)
-        let word = find(rest, " ") < 0 ? rest : slice(rest, 0, find(rest, " "))
-        let name = word == "FP_CONTRACT" ? "fp_contract" : "STDC {word}"
-        let what = key_exists(p.scope_starts, at) ? "this pragma cannot appear in struct declaration" : "'#pragma {name}' can only appear at file scope or at the start of a compound statement"
-        p.failed = true
-        p.err = "{p.unit.pp.names[pr.pname]}:{int(pr.pline)}:{pr.scoped_col}: {what}"
-        return
+//! the annotation of a pragma at the cursor (`CAnnot`), `none` for any other token
+def private annot(p : CParser) : CAnnot => kind(p) == int(CTok.UNKNOWN) ? p.unit.toks[p.pos].annot : CAnnot.none
+
+//! the pragma annotations at the cursor clang's parser takes here passed by: a pack's, and a STDC
+//! one's when `stdc` (file scope and a compound statement's start); true when one was
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-annotations")]
+def private pass_pragmas(var p : CParser; stdc : bool) : bool {
+    let at = p.pos
+    while (annot(p) == CAnnot.pack || (stdc && annot(p) == CAnnot.stdc)) {
+        p.pos++
     }
+    return p.pos != at
+}
+
+//! a STDC pragma's annotation at the cursor, which clang's parser takes only at file scope or a
+//! compound statement's start, refused with clang's text: `in_record` between a record's members
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-annotations")]
+def private misplaced_pragma(var p : CParser; in_record : bool) {
+    let text = p.unit.pp.pragmas[p.unit.toks[p.pos].annot_pragma].text
+    let rest = slice(text, find(text, " ") + 1)
+    let word = find(rest, " ") < 0 ? rest : slice(rest, 0, find(rest, " "))
+    let name = word == "FP_CONTRACT" ? "fp_contract" : "STDC {word}"
+    stop(p, in_record ? "this pragma cannot appear in struct declaration" : "'#pragma {name}' can only appear at file scope or at the start of a compound statement")
+}
+
+//! the pragma annotations at a statement's place passed by as clang's parser takes them there: a
+//! pack's, a STDC one's refused (`misplaced_pragma`); true when one was passed
+def private statement_pragmas(var p : CParser) : bool {
+    let passed = pass_pragmas(p, false)
+    if (annot(p) == CAnnot.stdc) {
+        misplaced_pragma(p, false)
+    }
+    return passed
 }
 
 //! The unit at the cursor to its end (C11 6.9): its external declarations, function definitions
@@ -1855,11 +1872,9 @@ def c_unit(var p : CParser) : int {
     let at = p.pos
     var list = CList()
     while (!p.failed && kind(p) != int(CTok.EOF)) {
-        p.scope_starts.insert(p.pos, true)
+        continue if (pass_pragmas(p, true))
         c_append(p.ast, list, declaration(p, CPlace.FILE, -1))
     }
-    p.scope_starts.insert(p.pos, true)
-    misplaced_pragma(p)
     raise_refusal(p)
     return node(p, CNode.UNIT, at, 0, list.head)
 }
@@ -1899,10 +1914,11 @@ def private compound(var p : CParser) : int {
     let at = p.pos
     return -1 if (!enter(p))
     p.pos++
-    p.scope_starts.insert(p.pos, true)
+    pass_pragmas(p, true)
     c_scope_open(p)
     var items = CList()
     while (!p.failed && kind(p) != int(CTok.RBRACE) && kind(p) != int(CTok.EOF)) {
+        continue if (statement_pragmas(p) || p.failed)
         c_append(p.ast, items, declaration_starts(p) ? declaration(p, CPlace.BLOCK, -1) : statement(p, true))
     }
     take(p, CTok.RBRACE)
@@ -1968,9 +1984,11 @@ def c_statement(var p : CParser) : int => statement(p, false)
 def private statement(var p : CParser; in_block : bool) : int {
     var first = -1
     var last = -1
+    var passed = statement_pragmas(p)
     while (!p.failed) {
         let n = label_at(p)
         break if (n < 0)
+        passed = statement_pragmas(p)
         if (last >= 0) {
             label_statement(p, last, n)
         } else {
@@ -1982,6 +2000,8 @@ def private statement(var p : CParser; in_block : bool) : int {
     return unlabeled(p) if (last < 0)
     if (!in_block) {
         label_statement(p, last, unlabeled(p))
+    } elif (passed && kind(p) == int(CTok.RBRACE)) {
+        stop(p, "expected statement")
     } elif (kind(p) != int(CTok.RBRACE)) {
         label_statement(p, last, declaration_starts(p) ? declaration(p, CPlace.BLOCK, -1) : unlabeled(p))
     }

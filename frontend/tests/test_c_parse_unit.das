@@ -442,6 +442,37 @@ def test_pragma_operand_reads(t : T?) {
     }
 }
 
+[test(description = "a pack or STDC pragma's annotation is passed by where clang's parser takes it - file scope, a statement's place, a record's members, any declaration specifiers, a compound statement's start for STDC - and refused elsewhere with clang's text at clang's place (clang 22.1.8 -fsyntax-only, probes in compare/pp/fixtures/pp6/pragma_operands)")]
+def test_pragma_annotation_positions(t : T?) {
+    let dir = "compare/pp/fixtures/pp6/pragma_operands"
+    let cases = fixed_array(
+        ("n03_pack_between_specifiers.c", ""), ("n04_pack_in_struct_body.c", ""), ("n05_pack_in_param_list.c", ""),
+        ("n06_pack_after_lbrace.c", ""), ("n07_pack_before_rbrace.c", ""), ("n08_pack_after_label.c", ""),
+        ("n09_two_annotations_macro.c", ""), ("n13_pack_in_struct_via_Pragma.c", ""), ("n15_pack_in_func_stmt_position.c", ""),
+        ("p01_pack_Pragma_between_specifiers.c", ""), ("p02_pack_Pragma_in_param_list.c", ""), ("p03_pack_specs_applies.c", ""),
+        ("p06_pack_member_specifiers.c", ""), ("p08_pack_after_type_in_param.c", ""), ("p09_pack_in_cast.c", ""),
+        ("l3_pack_in_expr.c", "main.c:2:9: expected expression"), // clang refuses
+        ("l4_pack_in_init.c", "main.c:2:9: expected expression"), // clang refuses
+        ("n01_pack_Pragma_in_expr.c", "main.c:1:13: expected expression"), // clang refuses
+        ("n02_pack_Pragma_in_init.c", "main.c:1:16: expected expression"), // clang refuses
+        ("n08b_pack_after_label_rbrace.c", "main.c:3:1: expected statement"), // clang refuses
+        ("n09b_two_annotations_in_expr.c", "main.c:2:13: expected expression"), // clang refuses
+        ("n10_annotation_in_macro_arg.c", "main.c:2:14: expected ';' after top level declarator"), // clang refuses
+        ("n11_stdc_Pragma_in_expr.c", "main.c:1:13: expected expression"), // clang refuses
+        ("n12_stdc_in_param_list.c", "main.c:2:14: expected parameter declarator"), // clang refuses
+        ("n14_pack_stmt_middle.c", "main.c:2:9: expected expression"), // clang refuses
+        ("p04_pack_in_declarator.c", "main.c:2:9: expected identifier or '('"), // clang refuses
+        ("p05_pack_before_eq.c", "main.c:1:6: expected ';' after top level declarator"), // clang refuses
+        ("p07_stdc_between_specifiers.c", "main.c:2:14: expected identifier or '('"), // clang refuses
+        ("p10_fenvround_in_expr.c", "main.c:2:34: expected expression"), // clang refuses
+        ("p11_pack_after_struct_kw.c", "main.c:1:1: declaration of anonymous struct must be a definition")) // clang refuses
+    for (c in cases) {
+        t |> equal(source_error(fread(path_join(dir, c._0))), c._1, c._0)
+    }
+    // clang takes a pack as an `if`'s statement and before a record's `}`; a label then `}` alone is no error
+    t |> equal(source_error("void f(void) \{ if (1)\n#pragma pack(2)\n;\}\nstruct S \{ char c;\n#pragma pack(2)\n\};\nvoid g(void) \{ l: \}\n"), "")
+}
+
 [test(description = "a bad byte - `@`, a backquote, a stray backslash -, written or from a macro's body or argument, is no reader error: the parser refuses it by context with clang's text, at clang's place (clang 22 -fsyntax-only)")]
 def test_bad_byte_by_context(t : T?) {
     let cases = fixed_array(

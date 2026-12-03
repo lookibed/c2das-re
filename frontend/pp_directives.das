@@ -196,7 +196,9 @@ struct PpPack {
     tag : string
     current : int
     unprinted : bool    //!< a `_Pragma`'s that the operands of a pragma clang's -E prints unexpanded expand to: -E prints no line of it
-    scoped_col : int    //!< a well-formed `STDC` switch or `FENV_ROUND`, which clang's parser takes only at file scope or a compound statement's start: the column its error names; 0 for any other
+    pname : int         //!< with `pline` and `annot_col`, the presumed place of the annotation clang's preprocessor hands its parser: the word `pack`'s, a `_Pragma`'s own
+    pline : uint
+    annot_col : int
 }
 
 //! A file the preprocessor opened, known by its provider's `identity`: `path` and `name` are those
@@ -2405,7 +2407,8 @@ def private pulled_operands(var pp : Preprocessor; from : int; read : block<() :
 //! reads it, an `ignored` one, the alignment kept, when it is malformed
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
 def private read_pack(var pp : Preprocessor; at : PpToken) {
-    var entry = PpPack(file = at.file, line = at.line, col = at.col, emitted = pp.emitted, action = PpPackAction.reset, unprinted = pp.in_unprinted_operands)
+    var entry = PpPack(file = at.file, line = at.line, col = at.col, emitted = pp.emitted, action = PpPackAction.reset, unprinted = pp.in_unprinted_operands,
+                       pname = pp.state.pname, pline = presumed_line(pp, at.line), annot_col = pp.pragma_operator ? at.col : pp.line[0].col)
     if (!pack_form(pp, entry)) {
         pp.packs |> push(PpPack(file = at.file, line = at.line, col = at.col, emitted = pp.emitted, action = PpPackAction.ignored, current = pp.pack_now,
                                 unprinted = pp.in_unprinted_operands))

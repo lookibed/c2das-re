@@ -177,6 +177,16 @@ struct CToken {
     expanded : bool
     call : int = -1     //!< the outermost macro call whose expansion made it, an index of the expansion's `calls`; -1 for none
     made_by : int = -1  //!< the innermost macro call whose expansion made it; -1 for none
+    annot : CAnnot      //!< of an `UNKNOWN` token, the pragma annotation it is
+    annot_pragma : int = -1 //!< of a `stdc` annotation, its entry in the preprocessor's `pragmas`
+}
+
+//! The annotation token clang's preprocessor hands its parser for a pragma that parser takes: the
+//! parser passes it by where clang's does and refuses it as any `CTok.UNKNOWN` token elsewhere.
+enum CAnnot {
+    none
+    pack    //!< a `pack` that acts (not `ignored`)
+    stdc    //!< a well-formed `STDC` switch or `FENV_ROUND` (`PpPragma.scoped_col`)
 }
 
 //! A unit's C tokens, an EOF token last, and what reading them needs: the preprocessor that hands
@@ -187,6 +197,7 @@ struct CUnit {
     toks : array<CToken>
     pool : array<uint8>     //!< the `scratch` spellings of `toks`, copied before the next token is read
     splits : array<int>     //!< per `::` read as two `:` tokens, its index among the preprocessor's tokens
+    annots : array<int>     //!< per annotation token, the count of the preprocessor's tokens before it
     kind_of_sym : array<int> //!< per symbol, its C kind once known: a keyword's kind or IDENTIFIER; 0 before
     err : string            //!< the first error, `file:line:col: what`; "" when the tokens are clean
 }
@@ -403,12 +414,15 @@ def private kept(var unit : CUnit; kind : int) : CToken {
     return tok
 }
 
-//! The pragmas the C-IR may pass by, as the text after `pragma` starts: a diagnostic's, a
-//! message's and a `STDC` one's, which change no C-IR (Dumper A writes none of them); `#ident` too.
-//! Any other pragma the preprocessor records is refused; `pack` is no such record (the record layout
-//! reads `pp.packs`), and `GCC error`, `GCC warning` and `GCC poison` the preprocessor does itself and
-//! records none.
-let PASSED_PRAGMAS <- fixed_array("GCC diagnostic", "clang diagnostic", "message", "STDC")
+//! The pragmas the C-IR refuses, as the text after `pragma` starts: `comment`, which Dumper A
+//! refuses, and those clang applies to a record's layout, a statement or a declaration's attributes
+//! that Dumper C does not apply. Every other pragma is passed by: one clang does not know it ignores,
+//! and the rest it knows change no Dumper A output (`ARCHITECTURE_PARSER.md#c-tokens`); `pack` is no
+//! record (the record layout reads `pp.packs`), and `GCC error`, `GCC warning` and `GCC poison` the
+//! preprocessor does itself.
+let REFUSED_PRAGMAS <- fixed_array("comment", "ms_struct", "align", "options", "clang attribute", "clang section", "clang fp",
+                                   "float_control", "clang loop", "unroll", "nounroll", "unroll_and_jam", "nounroll_and_jam",
+                                   "GCC unroll", "clang __debug", "clang module", "clang assume_nonnull")
 
 //! how far the read took each record the preprocessor fills
 struct private ReadMarks {
@@ -492,19 +506,19 @@ def private earliest(unit : CUnit; var best : Met; m : Met) {
     }
 }
 
-// why pragma `pr` is refused, "" when the C-IR may pass it by
+// why pragma `pr` is refused (`REFUSED_PRAGMAS`), "" when the C-IR passes it by
 def private pragma_refusal(pr : PpPragma) : string {
     return "" if (pr.ident)
-    for (passed in PASSED_PRAGMAS) {
-        return "" if (pr.text == passed || starts_with(pr.text, "{passed} ") || starts_with(pr.text, "{passed}("))
+    for (refused in REFUSED_PRAGMAS) {
+        return "the pragma '#pragma {pr.text}' is not parsed" if (pr.text == refused || starts_with(pr.text, "{refused} ") || starts_with(pr.text, "{refused}("))
     }
-    return "the pragma '#pragma {pr.text}' is not parsed"
+    return ""
 }
 
 //! the first error the read met past `marks`, into `unit.err`: the preprocessor's (a warning is
 //! none) where the read stood when it raised it, the lexer's of a token consumed (`done`: every
 //! one, the read over) that clang diagnoses - none in a skipped group or of a directive's line -,
-//! a pragma's the C-IR does not pass by
+//! a pragma's the C-IR refuses
 [arch(at="ARCHITECTURE_PARSER.md#c-tokens")]
 def private diagnosed(var unit : CUnit; var marks : ReadMarks&; done : bool) : bool {
     var best : Met
@@ -615,13 +629,62 @@ def c_expansion_end(unit : CUnit; call : int) : string {
 }
 
 //! The index in the unit's tokens of the preprocessor's token `emitted` (its count of the tokens
-//! before it, as a pragma's `emitted` gives it): past one more for each `::` split before it.
+//! before it, as a pragma's `emitted` gives it): past one more for each `::` split before it and
+//! each annotation token before it.
 def c_token_index(unit : CUnit; emitted : int) : int {
     var at = emitted
     for (k in unit.splits) {
         at += k < emitted ? 1 : 0
     }
+    for (k in unit.annots) {
+        at += k < emitted ? 1 : 0
+    }
     return at
+}
+
+// the annotation tokens of the pack and STDC ledger entries past cursors `packs` and `pragmas`
+// whose place is before the preprocessor's token `upto`, in the order they were read, each taking
+// its place from its pragma and its macro call from `next`, the token after it
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-annotations")]
+def private annotations(var unit : CUnit; var packs, pragmas : int&; upto : int; next : CToken) {
+    while (true) {
+        while (packs < length(unit.pp.packs) && unit.pp.packs[packs].action == PpPackAction.ignored) {
+            packs++
+        }
+        while (pragmas < length(unit.pp.pragmas) && unit.pp.pragmas[pragmas].scoped_col == 0) {
+            pragmas++
+        }
+        let pk = packs < length(unit.pp.packs) && unit.pp.packs[packs].emitted < upto
+        let pr = pragmas < length(unit.pp.pragmas) && unit.pp.pragmas[pragmas].emitted < upto
+        break if (!pk && !pr)
+        let pack_first = pk && (!pr || unit.pp.packs[packs].emitted < unit.pp.pragmas[pragmas].emitted
+            || (unit.pp.packs[packs].emitted == unit.pp.pragmas[pragmas].emitted && unit.pp.packs[packs].line < unit.pp.pragmas[pragmas].line))
+        var tok = CToken(kind = int(CTok.UNKNOWN), sym = -1, spelled = PpSpelled.scratch, at = length(unit.pool), expanded = next.expanded,
+                         call = next.call, made_by = next.made_by)
+        if (pack_first) {
+            let e & = unsafe(unit.pp.packs[packs])
+            tok.file = e.pname
+            tok.line = int(e.pline)
+            tok.col = e.annot_col
+            tok.read_file = unit.pp.files[e.file].name
+            tok.read_line = e.line
+            tok.annot = CAnnot.pack
+            unit.annots |> push(e.emitted)
+            packs++
+        } else {
+            let e & = unsafe(unit.pp.pragmas[pragmas])
+            tok.file = e.pname
+            tok.line = int(e.pline)
+            tok.col = e.scoped_col
+            tok.read_file = unit.pp.files[e.file].name
+            tok.read_line = e.line
+            tok.annot = CAnnot.stdc
+            tok.annot_pragma = pragmas
+            unit.annots |> push(e.emitted)
+            pragmas++
+        }
+        unit.toks |> push(tok)
+    }
 }
 
 //! Read the unit's tokens to its end, as the preprocessor hands them out: identifiers become
@@ -631,6 +694,8 @@ def c_token_index(unit : CUnit; emitted : int) : int {
 [arch(at="ARCHITECTURE_PARSER.md#c-tokens")]
 def c_tokens_read(var unit : CUnit) : bool {
     var marks : ReadMarks
+    var packs = 0
+    var pragmas = 0
     while (true) {
         let more = pp_next_token(unit.pp)
         break if (diagnosed(unit, marks, !more) || !more)
@@ -642,6 +707,7 @@ def c_tokens_read(var unit : CUnit) : bool {
         let kind = c_kind_of(unit)
         if (pk == int(PpTok.COLONCOLON)) {
             var colon = kept(unit, int(CTok.COLON))
+            annotations(unit, packs, pragmas, unit.pp.emitted, colon)
             colon.len = 1
             unit.splits |> push(unit.pp.emitted - 1)
             unit.toks |> push(colon) // nolint:STYLE012 - the colons append to the unit's tokens
@@ -665,7 +731,11 @@ def c_tokens_read(var unit : CUnit) : bool {
             unit.err = literal_escape_error(unit)
         }
         break if (!empty(unit.err))
+        annotations(unit, packs, pragmas, unit.pp.emitted, tok)
         unit.toks |> push(tok)
+    }
+    if (empty(unit.err)) {
+        annotations(unit, packs, pragmas, unit.pp.emitted + 1, CToken())
     }
     var end = CToken(kind = int(CTok.EOF), sym = -1, file = 0, line = 1, col = 1, read_line = 1)
     if (!empty(unit.toks)) {

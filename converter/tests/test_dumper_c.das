@@ -277,6 +277,11 @@ def private both_refuse(name, text : string) : string {
     return refused_a ? replace(c_error, "parser: {path}:", "") : "A converts; C: {c_error}"
 }
 
+[test(description = "pragmas clang ignores or applies to nothing Dumper A writes - an unknown one, one inside a pack's operands or a nested FENV_ROUND's, `GCC system_header` in the main file, `GCC visibility`, `GCC optimize`, `omp` without -fopenmp, `region`, `mark`, `weak` - pass through Dumper C, which prints what the native build prints", timeout = 600)]
+def test_dumper_c_pragmas_passed(t : T?) {
+    matches_native(t, "pragma_passed")
+}
+
 [test(description = "#pragma STDC through Dumper C: every switch with each value, FENV_ROUND with each mode and a macro's, at file scope and at a compound statement's start, and the malformed forms anywhere give Dumper A's C-IR; a well-formed one anywhere else is clang's error at its place, refused by Dumper A too", timeout = 600)]
 def test_dumper_c_pragma_stdc(t : T?) {
     t |> equal(both_dumpers("converter/tests/fixtures/pragma_stdc.c", DumpInputs()), "")
@@ -295,9 +300,9 @@ def test_dumper_c_pragma_stdc(t : T?) {
                "3:14: '#pragma fp_contract' can only appear at file scope or at the start of a compound statement")
     t |> equal(both_refuse("operator.c", "int main(void) \{\n    int x = 1;\n    _Pragma(\"STDC FENV_ACCESS OFF\") return x - 1;\n\}\n"),
                "3:5: '#pragma STDC FENV_ACCESS' can only appear at file scope or at the start of a compound statement")
-    // clang's text differs here (`expected parameter declarator`, `expected expression`), its place does not
+    // clang refuses each: the annotation where no parameter or expression may stand
     t |> equal(both_refuse("param.c", "int f(int a,\n#pragma STDC FENV_ACCESS ON\n    int b) \{ return a + b; \}\n"),
-               "2:14: '#pragma STDC FENV_ACCESS' can only appear at file scope or at the start of a compound statement")
+               "2:14: expected parameter declarator")
     t |> equal(both_refuse("initializer.c", "int a[] = \{\n#pragma STDC FP_CONTRACT ON\n1, 2 \};\n"),
-               "2:14: '#pragma fp_contract' can only appear at file scope or at the start of a compound statement")
+               "2:14: expected expression")
 }

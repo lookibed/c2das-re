@@ -60,11 +60,11 @@ records each, so `c_token_index` maps a pragma's `emitted` count to a token. A `
 pp-token of kind OTHER are `CTok.UNKNOWN` tokens (`ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags`).
 
 Directives are the preprocessor's, and a `#` or `##` it hands out is a `CTok.UNKNOWN` token. A
-pragma it records in `pp.pragmas` is refused at its place, `the pragma '#pragma <text>' is not
-parsed`, unless the C-IR may pass it by (`PASSED_PRAGMAS`): `GCC diagnostic`, `clang diagnostic`,
-`message`, `STDC` and `#ident` change no C-IR, as in Dumper A. A `pack` is in `pp.packs`, read by
-the record layout; `GCC error`, `GCC warning` and `GCC poison` are the preprocessor's. A `STDC` one
-with a `scoped_col` not at file scope between declarations or after a block's `{` is clang's error.
+pragma in `pp.pragmas` is passed by unless refused at its place, `the pragma '#pragma <text>' is not
+parsed` (`REFUSED_PRAGMAS`: `comment`, refused by Dumper A, and those clang applies to a layout, a
+statement or attributes); others change no Dumper A output. `pp.packs` holds the packs the layout
+reads; `GCC error`, `warning`, `poison` are the preprocessor's. A pack or `STDC` annotation is a token
+the parser passes or refuses (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-annotations`).
 
 The first error ends the read, `file:line:col: what` in `unit.err`: a token's, a pragma's, the
 preprocessor's (`pp.diags`, a warning being none, where the read stood when it raised it) or the

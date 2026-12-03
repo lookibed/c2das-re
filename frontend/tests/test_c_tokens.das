@@ -382,17 +382,18 @@ def test_range_text(t : T?) {
     t |> equal(c_range_text(unit, 8, 13), ") ; int y = f")
 }
 
-[test(description = "a pragma the C-IR does not honour is refused at its place; `pack`, which the record layout reads, passes; `#pragma GCC error` is an error; a diagnostic, message, STDC or ident pragma, which changes no C-IR, passes")]
+[test(description = "a pragma the C-IR refuses (`REFUSED_PRAGMAS`) is refused at its place; `pack` and a well-formed STDC one are an annotation token at clang's place (probes f3/n03, p04, p07); `#pragma GCC error` is an error; `weak`, `redefine_extname`, a diagnostic, message or ident pragma, which change no Dumper A output, pass")]
 def test_pragmas(t : T?) {
-    t |> equal(expanded([("main.c", "int a;\n#pragma pack(1)\nint b;")]), "int@main.c:1:1 a@main.c:1:5 ;@main.c:1:6 int@main.c:3:1 b@main.c:3:5 ;@main.c:3:6 $@main.c:3:7")
-    t |> equal(expanded([("main.c", "int a;\n#pragma weak a\n")]), "error: main.c:2:2: the pragma '#pragma weak a' is not parsed")
-    t |> equal(expanded([("main.c", "#pragma redefine_extname a b\nint a;")]), "error: main.c:1:2: the pragma '#pragma redefine_extname a b' is not parsed")
+    t |> equal(expanded([("main.c", "int a;\n#pragma pack(1)\nint b;")]), "int@main.c:1:1 a@main.c:1:5 ;@main.c:1:6 @main.c:2:9 int@main.c:3:1 b@main.c:3:5 ;@main.c:3:6 $@main.c:3:7")
+    t |> equal(expanded([("main.c", "int a;\n#pragma weak a\n")]), "int@main.c:1:1 a@main.c:1:5 ;@main.c:1:6 $@main.c:1:7")
+    t |> equal(expanded([("main.c", "struct S \{ int a; \};\n#pragma ms_struct on\n")]), "error: main.c:2:2: the pragma '#pragma ms_struct on' is not parsed") // queue row: Dumper C applies no ms_struct layout
+    t |> equal(expanded([("main.c", "#pragma redefine_extname a b\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "int a = 1;\n#pragma GCC error \"boom\"\nint x;")]), "error: main.c:2:13: boom")
     t |> equal(expanded([("main.c", "_Pragma(\"GCC poison z\") int z;")]), "error: main.c:1:29: attempt to use a poisoned identifier")
-    t |> equal(expanded([("main.c", "#pragma STDC FP_CONTRACT ON\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    t |> equal(expanded([("main.c", "#pragma STDC FP_CONTRACT ON\nint a;")]), "@main.c:1:14 int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma GCC diagnostic push\n#pragma clang diagnostic ignored \"-Wall\"\n#pragma message(\"hi\")\n#pragma GCC warning \"w\"\n#ident \"v1\"\nint a;")]),
                "int@main.c:6:1 a@main.c:6:5 ;@main.c:6:6 $@main.c:6:7")
-    t |> equal(lexed("x\n#pragma pack(2)\ny"), "I:x I:y")
+    t |> equal(lexed("x\n#pragma pack(2)\ny"), "I:x P: I:y")
 }
 
 [test(description = "a token the preprocessor counted is found in the unit's tokens past every `::` split before it, as a pragma's `emitted` count names it")]
@@ -561,13 +562,15 @@ def test_reopened_unit(t : T?) {
     t |> equal(c_token_index(unit, 1), 1)
 }
 
-[test(description = "the passed pragmas match a whole name: alone, or before a blank or `(`; `GCC error` the same")]
+[test(description = "the refused pragmas match a whole name: alone, or before a blank or `(`; a name clang does not know passes, as clang ignores it (-Wunknown-pragmas); `GCC error` matches a whole name too")]
 def test_pragma_names(t : T?) {
     t |> equal(expanded([("main.c", "#pragma message\nint a;")]), "error: main.c:1:9: pragma message requires parenthesized string") // clang refuses: probe f3/m1
     t |> equal(expanded([("main.c", "#pragma GCC diagnostic\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
-    t |> equal(expanded([("main.c", "#pragma messagex\nint a;")]), "error: main.c:1:2: the pragma '#pragma messagex' is not parsed")
-    t |> equal(expanded([("main.c", "#pragma GCC diagnosticx\nint a;")]), "error: main.c:1:2: the pragma '#pragma GCC diagnosticx' is not parsed")
-    t |> equal(expanded([("main.c", "#pragma GCC errorx\nint a;")]), "error: main.c:1:2: the pragma '#pragma GCC errorx' is not parsed")
+    t |> equal(expanded([("main.c", "#pragma messagex\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    t |> equal(expanded([("main.c", "#pragma ms_structx on\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    t |> equal(expanded([("main.c", "#pragma ms_struct(on)\nint a;")]), "error: main.c:1:2: the pragma '#pragma ms_struct(on)' is not parsed") // queue row: Dumper C applies no ms_struct layout
+    t |> equal(expanded([("main.c", "#pragma GCC diagnosticx\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    t |> equal(expanded([("main.c", "#pragma GCC errorx\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma GCC error\nint a;")]), "error: main.c:1:13: pragma error requires parenthesized string")
 }
 
@@ -575,11 +578,11 @@ def test_pragma_names(t : T?) {
 def test_error_order_more(t : T?) {
     t |> equal(expanded([("main.c", "#if 1\nx /* open\n")]), "error: main.c:2:3: unterminated /* comment")
     t |> equal(expanded([("main.c", "#define F(x) x\nF(a\n#error boom\n")]), "error: main.c:3:2: boom")
-    t |> equal(expanded([("main.c", "_Pragma(\"weak a\") \xff")]), "error: main.c:1:1: the pragma '#pragma weak a' is not parsed")
-    t |> equal(expanded([("main.c", "int a; _Pragma(\"weak a\") /* open")]), "error: main.c:1:8: the pragma '#pragma weak a' is not parsed")
+    t |> equal(expanded([("main.c", "_Pragma(\"ms_struct on\") \xff")]), "error: main.c:1:1: the pragma '#pragma ms_struct on' is not parsed")
+    t |> equal(expanded([("main.c", "int a; _Pragma(\"ms_struct on\") /* open")]), "error: main.c:1:8: the pragma '#pragma ms_struct on' is not parsed")
     t |> equal(expanded([("main.c", "_Pragma(\"pack(1)\") \xff")]), "error: main.c:1:20: source file is not valid UTF-8")
     t |> equal(expanded([("main.c", "#line 30 \"m.c\"\n#define A \xff\n#include \"h.h\"\n"), ("h.h", "int x;")]), "int@h.h:1:1 x@h.h:1:5 ;@h.h:1:6 $@h.h:1:7")
-    t |> equal(expanded([("main.c", "#line 30 \"m.c\"\n#pragma pack(1)\n#include \"h.h\"\n"), ("h.h", "int x;")]), "int@h.h:1:1 x@h.h:1:5 ;@h.h:1:6 $@h.h:1:7")
+    t |> equal(expanded([("main.c", "#line 30 \"m.c\"\n#pragma pack(1)\n#include \"h.h\"\n"), ("h.h", "int x;")]), "@m.c:30:9 int@h.h:1:1 x@h.h:1:5 ;@h.h:1:6 $@h.h:1:7")
     t |> equal(expanded([("main.c", "#include \"h.h\"\nint y; \xff\n"), ("h.h", "#if 1\nx\n")]), "error: h.h:1:2: unterminated conditional directive")
     t |> equal(expanded([("main.c", "#include \"h.h\"\n#error m\n"), ("h.h", "x /* open")]), "error: h.h:1:3: unterminated /* comment")
 }
@@ -629,7 +632,7 @@ def test_read_places(t : T?) {
     t |> equal("{end.read_file}:{end.read_line}", "0:3")
 }
 
-[test(description = "a _Pragma whose pragma the C-IR does not honour is refused at the operator, as a #pragma line is")]
+[test(description = "a _Pragma whose pragma the C-IR refuses is refused at the operator, as a #pragma line is")]
 def test_pragma_operator_refused(t : T?) {
-    t |> equal(expanded([("main.c", "void f(void);\n_Pragma(\"weak f\")\nvoid f(void) \{\}\n")]), "error: main.c:2:1: the pragma '#pragma weak f' is not parsed")
+    t |> equal(expanded([("main.c", "void f(void);\n_Pragma(\"ms_struct on\")\nvoid f(void) \{\}\n")]), "error: main.c:2:1: the pragma '#pragma ms_struct on' is not parsed") // queue row: Dumper C applies no ms_struct layout
 }
