@@ -531,7 +531,11 @@ def p2_enum_fixtures(t : T?) {
     t |> run("enums the dumper refuses, each with a located message naming the construct") @(t : T?) {
         rejects(t, "same_tag", "static int f(void) \{ enum e \{ A = 1 \}; return A; \}\nstatic int g(void) \{ enum e \{ B = 2 \}; return B; \}\nint main(void) \{ return f() + g(); \}\n", "defined more than once")
         rejects(t, "packed", "enum __attribute__((packed)) P \{ P1 = 1 \};\nint main(void) \{ enum P p = P1; return p; \}\n", "bits wide")
-        rejects(t, "in_sizeof", "int main(void) \{ return (int) sizeof(enum Q \{ Q1 = 5 \}); \}\n", "defined inside an expression")
+    }
+    t |> run("an enum a `sizeof` defines in a block is declared where it is first used") @(t : T?) {
+        converts(t, "in_sizeof", "int main(void) \{ return (int) sizeof(enum Q \{ Q1 = 5 \}) - 4 + Q1 - 5; \}\n")
+        var out : string
+        t |> equal(run_tier(converted_path("in_sizeof"), "interp", work_root, out, CONVERTED_MODULES), 0, out)
     }
     t |> run("enumerators reached through a macro bind by their spellings' locations") @(t : T?) {
         let text = converts(t, "macro_constant", "enum E \{ A = 1, B = 2 \};\n#define BOTH (A + B)\n#define TWICE(x) ((x) + (x))\nint main(void) \{ return BOTH + TWICE(B); \}\n")

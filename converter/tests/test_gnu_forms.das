@@ -232,15 +232,6 @@ def test_gnu_keywords(t : T?) {
         let text = same_as_native(t, "p7_typeof_shadowed_tags", "")
         has_text(t, text, "    var after : T = T(a = 40)\n")
     }
-    t |> run("a record a statement expression's block defines in a `typeof`, an automatic's, a `static` local's, a `sizeof`'s, a cast's, is a das struct") @(t : T?) {
-        let text = same_as_native(t, "p7_typeof_stmt_records", "")
-        // the variable's type is the statement expression's `struct T`, the later variable's the file's
-        has_text(t, text, "    var after : T = T(c = 7u8)\n")
-    }
-    t |> run("a named record a `sizeof` defines in an `if`, a `switch`, a `while`, a `do`, a `for` or their substatement ends with that statement") @(t : T?) {
-        let text = same_as_native(t, "p7_statement_scoped_tags", "")
-        has_text(t, text, "    var after : T = T(c = 7u8)\n")
-    }
     t |> run("`sizeof` and `_Alignof` of a function type and of `void` are clang's GNU values, never a pointer's") @(t : T?) {
         let text = same_as_native(t, "p7_function_sizes", "")
         has_text(t, text, "cstr(\"sizeof %d %d %d %d %d\\n\"), 1, 1, 1, 1, 1)")
@@ -268,6 +259,24 @@ def test_gnu_keywords(t : T?) {
         rejects(t, "typeof_unnamed_text", "int main(void) \{ typeof(*\"(unnamed \") *p = 0; return p != 0; \}\n", "unsupported type spelling `typeof (*\"(unnamed \") *`")
         rejects(t, "typeof_array", "int main(void) \{ int arr[3] = \{ 1, 2, 3 \}; typeof(arr) *p = &arr; return (*p)[0] - 1; \}\n", "`typeof (arr) *`: a `typeof` of a function, an array or a pointer to one (`int[3]`) under a declarator is not lowered yet")
         rejects(t, "typeof_fn_pointer", "static int one(void) \{ return 1; \}\nint main(void) \{ int (*fp)(void) = one; typeof(fp) *pp = &fp; return (*pp)() - 1; \}\n", "`typeof (fp) *`: a `typeof` of a function, an array or a pointer to one (`int (*)(void)`) under a declarator is not lowered yet")
+    }
+    rmdir_rec(work_root)
+    work_root = ""
+}
+
+[test]
+def test_block_scoped_types(t : T?) {
+    t |> run("a record a statement expression's block defines in a `typeof`, an automatic's, a `static` local's, a `sizeof`'s, a cast's, is a das struct") @(t : T?) {
+        let text = same_as_native(t, "p7_typeof_stmt_records", "")
+        // the variable's type is the statement expression's `struct T`, the later variable's the file's
+        has_text(t, text, "    var after : T = T(c = 7u8)\n")
+    }
+    t |> run("an enum a `typeof`, a `sizeof`, a cast or a parameter list defines in a block, and a block typedef's `typeof`'s record, union or enum, are declared where first used") @(t : T?) {
+        same_as_native(t, "p7_block_type_operands", "")
+    }
+    t |> run("a named record a `sizeof` defines in an `if`, a `switch`, a `while`, a `do`, a `for` or their substatement ends with that statement") @(t : T?) {
+        let text = same_as_native(t, "p7_statement_scoped_tags", "")
+        has_text(t, text, "    var after : T = T(c = 7u8)\n")
     }
     rmdir_rec(work_root)
     work_root = ""

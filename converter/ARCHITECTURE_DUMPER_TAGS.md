@@ -91,7 +91,9 @@ dump writes one, adding no second declaration (`anchor_type`). Its tag ends with
 block variable's type names it past the block, so the variable's type is libclang's record, noted
 at the declaration's first token (`decl_records`, read by `scoped_record`). Every other block record
 is declared where the dump walks its declaration statement, and at file scope the dump declares every
-record, so no record reaches the text undeclared.
+record, so no record reaches the text undeclared. A block's enum is anchored alike
+(`register_walked_enum`, `enum_type`), and the walk enters a program typedef, under which a
+`typeof`'s operand defines a record or an enum.
 
 ### Folded builtins {#folded-builtins}
 

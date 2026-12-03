@@ -249,6 +249,8 @@ struct Dumper {
     anchored_at_use : table<int>
     // how many statement expressions the libclang walk stands in
     stmt_exprs : int
+    // the enums anchored where they are first interned, as `anchored_at_use`'s records
+    enums_at_use : table<int>
     // where each record `anchor_unwalked` anchors is defined, for the tag scope its block opens
     unwalked_at : array<UnwalkedAt>
 }
@@ -1122,6 +1124,10 @@ def private register_typedef(var d : Dumper; var kid : CXCursor) {
     } else {
         d.other_names |> insert(name)
     }
+    if (in_program(d, cursor_loc(kid).file)) {
+        // a `typeof`'s operand defines a record or an enum under a program's typedef
+        walk_records(d, kid)
+    }
 }
 
 def private walk_records(var d : Dumper; var c : CXCursor) {
@@ -1143,7 +1149,7 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
         if ((kind == CXCursorKind.StructDecl || kind == CXCursorKind.UnionDecl) && clang_isCursorDefinition(kid) != 0u) {
             register_walked_record(d, kid, clang_getCursorKind(c))
         } elif (kind == CXCursorKind.EnumDecl && clang_isCursorDefinition(kid) != 0u) {
-            register_enum(d, kid)
+            register_walked_enum(d, kid, clang_getCursorKind(c))
         } elif (kind == CXCursorKind.VarDecl) {
             d.unit_names |> insert(string(clang_getCursorSpelling(kid)))
             register_dims(d, kid)
@@ -1208,6 +1214,17 @@ def private register_walked_record(var d : Dumper; var c : CXCursor; parent : CX
     register_record(d, c)
     if (first && in_block_scope(c) && (parent != CXCursorKind.DeclStmt || d.stmt_exprs > 0)) {
         anchor_unwalked(d, c, parent != CXCursorKind.DeclStmt)
+    }
+}
+
+// enum definition `c` the walk meets under a cursor of kind `parent`: registered, and anchored
+// where it is first interned where `register_walked_record` anchors a record so
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#unwalked-records")]
+def private register_walked_enum(var d : Dumper; var c : CXCursor; parent : CXCursorKind) {
+    let first = !key_exists(d.enum_by_loc, cursor_key(d, c))
+    register_enum(d, c)
+    if (first && in_block_scope(c) && (parent != CXCursorKind.DeclStmt || d.stmt_exprs > 0)) {
+        d.enums_at_use |> insert(d.enum_by_loc?[cursor_key(d, c)] ?? -1)
     }
 }
 
@@ -2339,7 +2356,12 @@ def private enum_type(var d : Dumper; qt : string; at : CirLoc) : int {
     let tag = slice(qt, length("enum "))
     var t = CirType(k = "enum", name = is_unnamed_tag(tag) ? "" : tag, spell = qt, is_signed = d.enums[eidx].underlying_signed)
     t.items := d.enums[eidx].items
-    return intern(d, key, t)
+    let idx = intern(d, key, t)
+    if (key_exists(d.enums_at_use, eidx)) {
+        // the walk meets no definition of this enum: its anchor is its first use
+        d.tu.decls |> push(new CirDecl(k = "enumdef", name = t.name, c_name = t.name, t = idx, loc = at))
+    }
+    return idx
 }
 
 // the enum constants a declarator spells its array dimensions by, one slot per dimension of
@@ -4463,8 +4485,8 @@ def private anchor_type(var d : Dumper; js : JsonValue?; at : CirLoc; is_enum : 
     if (t < 0) {
         return false
     }
-    if (!is_enum && key_exists(d.anchored_at_use, idx)) {
-        // a statement expression's record is anchored where `record_type` first interned it
+    if (key_exists(is_enum ? d.enums_at_use : d.anchored_at_use, idx)) {
+        // a statement expression's record or enum is anchored where it was first interned
         return true
     }
     d.tu.decls |> push(new CirDecl(k = is_enum ? "enumdef" : "record", name = d.tu.types[t].name, c_name = d.tu.types[t].name, t = t, loc = at))
@@ -5286,7 +5308,6 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     d.tu.macros <- d.fn_macros.macros
     delete_json(js)
     if (empty(d.error)) {
-        check_enum_anchors(d)
         check_offsetof_counts(d)
     }
 }
@@ -5307,18 +5328,3 @@ def private check_offsetof_counts(var d : Dumper) {
     }
 }
 
-// an enum the walk never anchored was defined inside an expression (a `sizeof` or cast
-// operand), where the dump's walk does not go: it would reach the text undeclared
-def private check_enum_anchors(var d : Dumper) {
-    var anchored : table<int>
-    for (decl in d.tu.decls) {
-        if (decl.k == "enumdef") {
-            anchored |> insert(decl.t)
-        }
-    }
-    for (idx in range(length(d.tu.types))) {
-        if (d.tu.types[idx].k == "enum" && !key_exists(anchored, idx)) {
-            fail(d, "`{d.tu.types[idx].spell}` is defined inside an expression; such an enum is not lowered yet", CirLoc(file = d.c_path))
-        }
-    }
-}
