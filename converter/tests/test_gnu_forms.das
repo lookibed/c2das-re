@@ -177,6 +177,9 @@ def test_case_labels(t : T?) {
         fwrite(path_join(dir, "case_typeof_walk.c"), "#include <stdio.h>\nint f(int v) \{\n    typeof((\{ int r = 0; switch (v) \{ case 1: r = 1; break; \} r; \})) x = 0;\n    switch (v) \{ case 7: return 70; \}\n    return x;\n\}\nint main(void) \{ printf(\"%d %d\\n\", f(7), f(1)); return 0; \}\n")
         file_as_native(t, path_join(dir, "case_typeof_walk.c"), "case_typeof_walk", "")
     }
+    t |> run("a label converted from a type the dumper has none of is refused naming that type") @(t : T?) {
+        rejects(t, "case_int128", "int f(unsigned v) \{ switch (v) \{ case (__int128) 5: return 1; \} return 9; \}\nint main(void) \{ return f(5) - 1; \}\n", "case_int128.c:1:34: unsupported type spelling `__int128`")
+    }
     t |> run("one label text both in a `typeof` and in the body is refused at the label: libclang walks one more label there than the dump writes") @(t : T?) {
         let dir = work_dir("case_typeof_def")
         mkdir(dir)

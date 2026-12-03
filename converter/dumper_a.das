@@ -944,7 +944,7 @@ def private register_case_value(var d : Dumper; var c : CXCursor; ordinal : stri
         return CXChildVisitResult.Continue
     }
     var lo, hi : int64
-    if (length(kids) < 2 || !evaluated_int(kids[0], lo) || (length(kids) == 3 && !evaluated_int(kids[1], hi))) {
+    if (!evaluated_int(kids[0], lo) || (length(kids) == 3 && !evaluated_int(kids[1], hi))) {
         return
     }
     if (length(kids) == 2) {
@@ -1505,8 +1505,9 @@ def private function_pointer(var d : Dumper; qt : string; at : CirLoc) : int {
 
 // an unnamed record is spelled with its location in parentheses, which the text cuts would read
 // as a declarator group: a spelling led by one is the record up to that location's `)` (a scoped
-// one's last), and the declarator after it applies to the record (`struct (unnamed at f:l:c)
-// (*)[2]`, a pointer to its rows); -2 for a spelling naming one only inside a parameter list
+// one's scopes, `(anonymous struct)::`, carry no location), and the declarator after it applies to
+// the record (`struct (unnamed at f:l:c) (*)[2]`, a pointer to its rows); -2 for a spelling naming
+// one only inside a parameter list
 def private unnamed_record_type(var d : Dumper; qual : string; at : CirLoc) : int {
     let bare = strip(qual |> replace("const ", "") |> replace("volatile ", ""))
     var open = -1
@@ -1519,9 +1520,6 @@ def private unnamed_record_type(var d : Dumper; qual : string; at : CirLoc) : in
     var close = -1
     peek_data(bare) $(view) {
         close = location_close(view, open)
-        while (close > 0 && close + 3 < length(view) && slice(view, close + 1, close + 4) == "::(") {
-            close = location_close(view, close + 3)
-        }
     }
     if (close < 0) {
         fail(d, "unsupported type spelling `{qual}`", at)
@@ -4089,18 +4087,19 @@ def private held_in(t : CirType; v : int64) : int64 {
 }
 
 // clang's value `v` of the plain case label `operand` as the controlling type `cond` holds it, but
-// for a label of a signed type no wider than an unsigned `cond`, which converts without loss: its
-// own type's value, so `case -1:` under `unsigned` is -1 (the emitter's `-1u`), as the source spells it
+// for a label converted from a signed type: its own type's value, so `case -1:` under `unsigned`
+// is -1 (the emitter's `-1u`), as the source spells it. clang's value is already converted, so a
+// signed `cond`, a 64-bit one or a wider label holds it as the label's type does
 def private label_value(var d : Dumper; operand : JsonValue?; cond : CirType; v : int64; at : CirLoc) : int64 {
-    if (cond.k != "int" || cond.is_signed || cond.w >= 64 || node_kind(operand) != "ImplicitCastExpr" || child_count(operand) < 1) {
+    if (node_kind(operand) != "ImplicitCastExpr") {
         return held_in(cond, v)
     }
     let source_t = node_type(d, (operand?["inner"] as _array)[0], at)
     if (source_t < 0) {
         return held_in(cond, v)
     }
-    let lossless = d.tu.types[source_t].k == "int" && d.tu.types[source_t].is_signed && d.tu.types[source_t].w <= cond.w
-    return lossless ? held_in(d.tu.types[source_t], v) : held_in(cond, v)
+    let signed_source = d.tu.types[source_t].k == "int" && d.tu.types[source_t].is_signed
+    return signed_source ? held_in(d.tu.types[source_t], v) : held_in(cond, v)
 }
 
 def private dump_case(var d : Dumper; js : JsonValue?; var into : array<CirStmt?>) : bool {
@@ -4117,7 +4116,7 @@ def private dump_case(var d : Dumper; js : JsonValue?; var into : array<CirStmt?
         let at_label = d.case_ordinals?[js?["id"] ?? ""] ?? (site = "", ordinal = -1)
         let value_key = "{at_label.site}#{at_label.ordinal}"
         let ends = d.case_values?[value_key] ?? (lo = 0l, hi = 0l)
-        if (nkids < 2 || (is_range && nkids < 3) || !key_exists(d.case_values, value_key) || (d.case_counts?[at_label.site] ?? 0) != (d.case_dump_counts?[at_label.site] ?? 0)) {
+        if (!key_exists(d.case_values, value_key) || (d.case_counts?[at_label.site] ?? 0) != (d.case_dump_counts?[at_label.site] ?? 0)) {
             fail(d, "a case label libclang gives no value of is not lowered", at)
             return false
         }
