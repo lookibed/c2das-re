@@ -4182,3 +4182,28 @@ def test_fenv_round(t : T?) {
     }
     rmdir_rec(work_root)
 }
+
+[test(description = "character constants run as natively: a wide one past `int` held in `int` (`L'\\x80000000'` -2147483648), multi-character ones, the escapes, UCNs, in every position, and msvc's 16-bit unsigned `wchar_t` (the native build's `-fshort-wchar`)", timeout = 900)]
+def test_char_constants(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_char_constants", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let runs <- [("p9_char_constants", "linux"), ("p9_char_constants_wide16", "linux"), ("p9_char_constants_wide16", "msvc")]
+    for (r in runs) {
+        let fixture = "{FIXTURES}/{r._0}.c"
+        var inscope flags <- r._1 == "msvc" ? ["-w", CLANG_DIALECT, "-fshort-wchar"] : ["-w", CLANG_DIALECT]
+        let native = native_run(default_clang(), flags, fixture, path_join(work_root, "{r._0}_{r._1}_native"), 60.0)
+        t |> success(native.built && native.rc == 0, native.output)
+        let work = path_join(work_root, "{r._0}_{r._1}")
+        let res <- convert(fixture, work, r._1)
+        t |> success(res.ok, "{r._0} {r._1}: {res.error}")
+        var out : string
+        let rc = run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0)
+        t |> equal(rc, 0, out)
+        t |> equal(out, native.output, "{r._0} {r._1}")
+    }
+    rmdir_rec(work_root)
+}

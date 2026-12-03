@@ -502,11 +502,10 @@ def private read_escape(var ev : PpEval; i, at : int; ordinary : bool; mask : ui
     return (ok = true, value = c, next = j)
 }
 
-// a character constant as clang's CharLiteralParser reads it (C11 6.4.4.4): its value before any
-// conversion to a type, clang's `Value` (one character's unit masked to its type's width, several
-// characters' low bytes packed into the `int`'s width), and how many characters it holds
+// a character constant as clang's CharLiteralParser reads it (C11 6.4.4.4), then its type's
+// width and signedness and the conversion to intmax_t as clang's evaluator gives them
 [arch(at="ARCHITECTURE_EVAL.md#pp-eval-literals")]
-def private char_bits(var ev : PpEval; i : int; var bits : uint64&; var count : int&) : bool {
+def private char_value(var ev : PpEval; i : int; var v : PpValue) : bool {
     let n = ev.toks[i].len
     let p = byte_at(ev, i, 0)
     let wide = p == 'L'
@@ -516,7 +515,7 @@ def private char_bits(var ev : PpEval; i : int; var bits : uint64&; var count : 
     let width = ordinary ? 8 : wide ? ev.target.wchar_width : utf16 ? 16 : 32
     let mask = width >= 64 ? 0xFFFFFFFFFFFFFFFFul : (1ul << uint64(width)) - 1ul
     var j = ordinary ? 1 : 2
-    count = 0
+    var count = 0
     var acc = 0ul
     var too_long = false
     var first = 0ul
@@ -551,25 +550,18 @@ def private char_bits(var ev : PpEval; i : int; var bits : uint64&; var count : 
     if (count > 1 && !ordinary) {
         return fail(ev, i, "wide character literals may not contain multiple characters")
     }
+    var bits = 0ul
+    var unsigned = false
+    var vwidth = width
     if (count > 1) {
         warn(ev, i, too_long ? "character constant too long for its type" : "multi-character character constant")
+        bits = acc
+        vwidth = ev.target.int_width
+        unsigned = ev.target.char_unsigned
+    } else {
+        bits = first
+        unsigned = ordinary ? ev.target.char_unsigned : wide ? ev.target.wchar_unsigned : true
     }
-    bits = count > 1 ? acc & ((1ul << uint64(ev.target.int_width)) - 1ul) : first
-    return true
-}
-
-// a character constant's value (`char_bits`), then its type's width and signedness and the
-// conversion to intmax_t as clang's evaluator gives them
-[arch(at="ARCHITECTURE_EVAL.md#pp-eval-literals")]
-def private char_value(var ev : PpEval; i : int; var v : PpValue) : bool {
-    var bits = 0ul
-    var count = 0
-    return false if (!char_bits(ev, i, bits, count))
-    let p = byte_at(ev, i, 0)
-    let ordinary = p != 'L' && p != 'u' && p != 'U'
-    let multi = count > 1
-    let vwidth = multi ? ev.target.int_width : ordinary ? 8 : p == 'L' ? ev.target.wchar_width : p == 'u' ? 16 : 32
-    let unsigned = ordinary ? ev.target.char_unsigned : p == 'L' ? ev.target.wchar_unsigned : true
     let vmask = vwidth >= 64 ? 0xFFFFFFFFFFFFFFFFul : (1ul << uint64(vwidth)) - 1ul
     bits &= vmask
     if (!unsigned && vwidth < 64 && (bits & (1ul << uint64(vwidth - 1))) != 0ul) {
@@ -577,31 +569,6 @@ def private char_value(var ev : PpEval; i : int; var v : PpValue) : bool {
     }
     v = PpValue(bits = bits, unsigned = unsigned)
     return true
-}
-
-//! The character constant spelled `spelling` (its prefix and quotes included) under `target`, as
-//! clang's CharLiteralParser reads it outside `#if`: its value before the conversion to its type
-//! (`char_bits`), and `error` the first error clang gives it, "" for none.
-[arch(at="ARCHITECTURE_EVAL.md#pp-eval-literals")]
-def pp_char_constant(spelling : string; target : PpEvalTarget; var error : string&) : uint64 {
-    var ev = PpEval(target = target)
-    peek_data(spelling) $(chars) {
-        for (c in chars) {
-            ev.text |> push(c)
-        }
-    }
-    ev.toks |> push(PpEvalToken(at = 0, len = length(spelling)))
-    var bits = 0ul
-    var count = 0
-    let read = char_bits(ev, 0, bits, count)
-    error = ""
-    for (d in ev.diags) {
-        if (d.error) {
-            error = d.what
-            break
-        }
-    }
-    return read && empty(error) ? bits : 0ul
 }
 
 //! The value of the simple escape `\e` (C11 6.4.4.4, GNU's `\e` among them), -1 for an unknown one.
