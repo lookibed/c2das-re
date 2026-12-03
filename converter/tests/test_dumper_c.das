@@ -226,3 +226,26 @@ def test_pipeline_dumper_c(t : T?) {
         t |> success(stat(path_join(dir, "om/{stem}.dumper_c.cir.json")).is_reg, stem)
     }
 }
+
+[test(description = "Dumper C writes every case label as Dumper A does, clang's value held in the controlling type and a signed label's own value under an unsigned one where it fits: the case-label fixtures give one C-IR", timeout = 600)]
+def test_dumper_c_case_labels(t : T?) {
+    for (name in ["p7_case_labels", "p7_flat_cases"]) {
+        t |> equal(both_dumpers("converter/tests/fixtures/{name}.c", DumpInputs()), "", name)
+    }
+    // signed labels wider than the controlling type, under `unsigned`, a promoted `unsigned char`
+    // and `unsigned long`
+    let wide = path_join(test_temp_dir(), "case_wide.c")
+    fwrite(wide, "int f(unsigned v) \{ switch (v) \{ case -2L: return 1; case -3LL: return 2; case -5000000000LL: return 3; case 4294967290L: return 4; \} return 0; \}\nint g(unsigned char v) \{ switch (v) \{ case -2L: return 1; case 254: return 2; \} return 0; \}\nint h(unsigned long v) \{ switch (v) \{ case -2LL: return 1; case -3L: return 2; \} return 0; \}\n")
+    t |> equal(both_dumpers(wide, DumpInputs()), "")
+    // and through Dumper C the narrowing casts' labels run as the native build does
+    let fixture = "converter/tests/fixtures/p7_case_labels.c"
+    let native = native_run(default_clang(), ["-w", "-funsigned-char"], fixture, path_join(test_temp_dir(), "case_labels_native"), 60.0)
+    t |> success(native.built && native.rc == 0, native.output)
+    let work = path_join(test_temp_dir(), "case_labels_c")
+    let res <- convert(fixture, work, "linux", "", "", "", "", "", "", false, "", "", false, "", "", "c")
+    t |> success(res.ok, res.error)
+    var out : string
+    let rc = run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0)
+    t |> equal(rc, 0, out)
+    t |> equal(out, native.output)
+}
