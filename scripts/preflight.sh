@@ -27,6 +27,7 @@ native       fast   scripts/build_crt.sh builds dasCRuntime (the crt module) aga
 untracked    fast   `git ls-files --others --exclude-standard` prints nothing
 format       fast   das-fmt --verify over every .das folder (mirrors daScript's CI format gate)
 lint         fast   lint of every .das folder, zero findings under .lint_config
+shortcut     fast   scripts/shortcut_check.sh over the diff from the merge base: every added refusal arm of a converter/frontend/compare test, known-difference or skip list line and UNKNOWN of a .md or .txt carries its citation (`spec: <file>:<line>`, `queue row N`, `clang refuses`; `probe:` for an UNKNOWN) on it or within the 3 lines above
 compile      fast   -compile-only of every .das outside fixtures/
 ast-verify   fast   -dry-run --ast-verify of every changed .das (a verify line or a crash fails)
 md-ascii     fast   no em-dash, arrow or ellipsis added to a rule document (docs/ is exempt: authored elsewhere)
@@ -85,6 +86,12 @@ gate_lint() {
     local out; out=$(DAS_LOG_LEVEL=warning das "$DASLANG_ROOT/utils/lint/main.das" -- "${files[@]}" --quiet --disable LINT019 2>&1) || { echo "$out" | tail -20; fail lint "findings above"; return 1; }
     # under --quiet a clean run prints nothing at all (daScript abf1d40e35), else its summary
     { [ -z "$out" ] || echo "$out" | grep -q " 0 issue(s)"; } && pass lint || { echo "$out" | tail -20; fail lint "findings above"; }
+}
+# PREFLIGHT_SHORTCUT_REPO names the repository the check reads (default this one), for a test of the gate
+gate_shortcut() {
+    local out; out=$(scripts/shortcut_check.sh --repo "${PREFLIGHT_SHORTCUT_REPO:-.}" "$base" HEAD 2>&1) || { echo "$out"; fail shortcut "an added line above lacks its citation, or the diff cannot be read"; return 1; }
+    echo "$out" | tail -1
+    pass shortcut
 }
 gate_compile() {
     local n=0 f
@@ -264,7 +271,7 @@ gate_tests() {
     fi
     [ $tests_rc = 0 ] && pass tests || fail tests "a suite is red"
 }
-fast=(env native untracked format lint compile ast-verify md-ascii review-md pp-oracle criteria)
+fast=(env native untracked format lint shortcut compile ast-verify md-ascii review-md pp-oracle criteria)
 red=0
 for g in "${fast[@]}"; do
     wants "$g" || continue
