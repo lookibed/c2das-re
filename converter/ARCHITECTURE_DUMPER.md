@@ -279,7 +279,7 @@ is 0) except across a comma operator, whose right operand the generator emits on
 (`probes/test_toolchain.das`), `(x, x)` with them. So does a key two calls share with different
 answers (one macro expansion spelling both from one token, a nested expansion placing two calls
 at one spelling and one expansion site included: a refusal, never a wrong value), and a call the
-pass never saw. A case label is folded in a constant context, where a call the evaluator cannot fold answers 0, or 1 when its argument folds there with a comma's left operand (`EvaluateBuiltinConstantP`): `context_value` computes the label in each node's type above such calls (an integer, a floating value, a null-based or string address, `__builtin_expect`); an `offsetof` or another builtin over one fails closed.
+pass never saw. A case label is folded in a constant context, where a call the evaluator cannot fold answers 0, or 1 when its argument folds there with a comma's left operand (`EvaluateBuiltinConstantP`): `context_value` computes the label in each node's type above such calls (an integer, a floating value, a null-based or string address, `__builtin_expect`). Where an `offsetof` or another builtin sits above such a call, libclang parses the sources again with each call's text overwritten by its answer and blanks, lines and offsets kept (`refold_case_labels`: the macro invocation a call is the whole expansion of, else the call as a file or a macro's body spells it), and Sema folds the label; labels giving one text two answers take parses of their own, and one label giving one macro body's call two answers fails closed.
 
 ### Macro names {#macro-names}
 

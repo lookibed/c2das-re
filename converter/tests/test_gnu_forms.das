@@ -132,6 +132,25 @@ def test_case_ranges(t : T?) {
     work_root = ""
 }
 
+// the labels Sema folds above a `__builtin_constant_p`, which libclang folds over the rewritten source
+def case_labels_sema(t : T?) {
+    t |> run("a label whose `__builtin_constant_p` sits under a builtin or an `offsetof` is Sema's fold of the source with each call's text its answer, in the label, a macro's body or a macro naming the builtin alone") @(t : T?) {
+        let sema_text = same_as_native(t, "p7_case_constant_p_sema", "chain")
+        has_text(t, function_text(sema_text, "builtin"), "_cond == 12")
+        has_text(t, function_text(sema_text, "builtin"), "_cond == 102")
+        has_text(t, function_text(sema_text, "builtin"), "_cond == 104")
+        has_text(t, function_text(sema_text, "builtin"), "_cond == 112")
+        has_text(t, function_text(sema_text, "builtin"), "_cond == 122")
+        has_text(t, function_text(sema_text, "builtin"), "_cond == 131")
+        has_text(t, function_text(sema_text, "builtin"), "_cond == 232")
+        has_text(t, function_text(sema_text, "member"), "        case(14) \{\n")
+        has_text(t, function_text(sema_text, "member"), "        case(92) \{\n")
+    }
+    t |> run("one label expanding one macro body's `__builtin_constant_p` twice under two answers is refused, never one answer for both") @(t : T?) {
+        rejects(t, "case_body_twice", "#define W(x) (__builtin_popcount(__builtin_constant_p(x) + 6))\nint f(int v) \{ switch (v) \{ case W(v) + W(3) * 10: return 1; \} return 0; \}\nint main(void) \{ return f(32) - 1; \}\n", "a case label libclang gives no value of is not lowered")
+    }
+}
+
 [test]
 def test_case_labels(t : T?) {
     // the fixture prints what its native build prints
@@ -185,6 +204,7 @@ def test_case_labels(t : T?) {
         has_text(t, function_text(cp_text, "other"), "        case(11) \{\n")
         has_text(t, function_text(cp_text, "other"), "        case(41) \{\n")
     }
+    case_labels_sema(t)
     t |> run("a label converted from an `__int128`, a type the dumper has none of, is clang's converted value, truncated past the controlling type") @(t : T?) {
         let src_text = same_as_native(t, "p7_case_source_types", "chain")
         has_text(t, function_text(src_text, "i128"), "        case(5) \{\n")
