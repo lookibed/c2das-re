@@ -155,6 +155,9 @@ def case_labels_sema(t : T?) {
         has_text(t, function_text(sema_text, "member"), "        case(14) \{\n")
         has_text(t, function_text(sema_text, "member"), "        case(92) \{\n")
     }
+    t |> run("a `__builtin_constant_p` of an address into a string literal is 1 at its first character alone, in a label, under a builtin and in ordinary code") @(t : T?) {
+        same_as_native(t, "p7_case_constant_p_strings", "chain")
+    }
     t |> run("one label expanding one macro body's `__builtin_constant_p` twice under two answers is refused, never one answer for both") @(t : T?) {
         rejects(t, "case_body_twice", "#define W(x) (__builtin_popcount(__builtin_constant_p(x) + 6))\nint f(int v) \{ switch (v) \{ case W(v) + W(3) * 10: return 1; \} return 0; \}\nint main(void) \{ return f(32) - 1; \}\n", "a case label libclang gives no value of is not lowered")
     }

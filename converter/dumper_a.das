@@ -1370,6 +1370,11 @@ def private context_value(var c : CXCursor; var x : ContextValue&; strict : bool
     return wraps && context_value(kids[0], a, strict) && converted_value(t, clang_getCursorType(kids[0]), a, x)
 }
 
+// clang's answer of `__builtin_constant_p` over an argument folding to `a` in a constant context:
+// 1 for a number, a null-based address and the first character of a string literal, 0 for any
+// other address into a string (ExprConstant's `EvaluateBuiltinConstantPForLValue`)
+def private constant_p_of(folded : bool; a : ContextValue) : int => folded && (a.k != CV_STRING || a.i == 0l) ? 1 : 0
+
 // `context_value` of call `c` with expression children `kids` (the callee first): a
 // `__builtin_constant_p`'s answer, `__builtin_expect`'s first argument, the hint aside
 def private context_call(var c : CXCursor; var kids : array<CXCursor>; var x : ContextValue&; strict : bool) : bool {
@@ -1381,7 +1386,8 @@ def private context_call(var c : CXCursor; var kids : array<CXCursor>; var x : C
     if (!calls_builtin(c, CONSTANT_P) || length(kids) != 2) {
         return false
     }
-    x = ContextValue(k = CV_INT, i = context_value(kids[1], a, true) ? 1l : 0l)
+    let folded = context_value(kids[1], a, true)
+    x = ContextValue(k = CV_INT, i = int64(constant_p_of(folded, a)))
     return true
 }
 
@@ -1669,7 +1675,8 @@ def private note_constant_p_calls(var c : CXCursor; var chain : array<CXCursor>;
         var r : CaseRewrite
         var args <- expr_kids(kid)
         var a : ContextValue
-        r.answer = length(args) == 2 && context_value(args[1], a, true) ? 1 : 0
+        let folded = length(args) == 2 && context_value(args[1], a, true)
+        r.answer = constant_p_of(folded, a)
         spelled = spelled && length(args) == 2 && constant_p_span(kid, chain, r)
         // one text two calls of the label share (a macro's body expanded twice) holds one answer
         for (other in rewrites) {
