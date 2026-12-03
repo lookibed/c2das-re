@@ -279,12 +279,48 @@ def test_ucn_u180e_ends_a_name(t : T?) {
                "I:a O:\\u180E I:b I:a O:\\u\{180e\} I:b I:a O:\\U0000180E I:b I:a O:\\u1680 I:b")
 }
 
-[test(description = "a named UCN, `\\N\{...\}`, is in its identifier and not read: the name keeps its bytes, never cut back to the part before it, and the lexer's error says it is not supported")]
+[test(description = "a named UCN is the UCN of the code point it names, as clang 22 reads it at Unicode 15.1: an explicit name, a correction or an alternate alias, a Hangul syllable, a CJK, Tangut, Khitan, Nushu or compatibility ideograph by its code point (leading zeros too), first in a name or past it - one name with its numeric spelling and its UTF-8")]
 def test_ucn_named(t : T?) {
-    t |> equal(lexed_with_diags("caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} \\N\{NOPE\}x"),
-               ("I:caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} I:\\N\{NOPE\}x | 1:1 a named universal character name is not supported " +
-                "| 1:40 a named universal character name is not supported"))
-    t |> equal(names("caf\\N\{X\} caf\\N\{X\} caf"), "caf\\N\{X\} =caf\\N\{X\} caf")
+    t |> equal(names("caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} caf\\u00e9 g\\N\{LATIN CAPITAL LETTER GHA\} g\\u01A2 b\\N\{BYTE ORDER MARK\}x b\\uFEFFx h\\N\{HANGUL SYLLABLE GAGG\} h\\uAC02 h\\N\{HANGUL SYLLABLE A\} h\\uC544 h\\N\{HANGUL SYLLABLE HIH\} h\\uD7A3 c\\N\{CJK UNIFIED IDEOGRAPH-4E00\} c\\u4E00 d\\N\{CJK UNIFIED IDEOGRAPH-00004E00\} d\\u4E00 e\\N\{CJK UNIFIED IDEOGRAPH-2EE5D\} e\\U0002EE5D t\\N\{TANGUT IDEOGRAPH-18D08\} t\\U00018D08 t\\N\{TANGUT COMPONENT-001\} t\\U00018800 k\\N\{KHITAN SMALL SCRIPT CHARACTER-018B00\} k\\U00018B00 n\\N\{NUSHU CHARACTER-1B2FB\} n\\U0001B2FB p\\N\{CJK COMPATIBILITY IDEOGRAPH-2FA1D\} p\\U0002FA1D \\N\{GREEK SMALL LETTER ALPHA\}first \\u03B1first s\\N\{IDEOGRAPHIC DESCRIPTION CHARACTER SURROUND FROM RIGHT\} s\\u2FFC x\\N\{COMBINING ACUTE ACCENT\} x\\u0301"),
+               "caf\u00E9 =caf\u00E9 g\u01A2 =g\u01A2 b\uFEFFx =b\uFEFFx h\uAC02 =h\uAC02 h\uC544 =h\uC544 h\uD7A3 =h\uD7A3 c\u4E00 =c\u4E00 d\u4E00 =d\u4E00 e\U0002EE5D =e\U0002EE5D t\U00018D08 =t\U00018D08 t\U00018800 =t\U00018800 k\U00018B00 =k\U00018B00 n\U0001B2FB =n\U0001B2FB p\U0002FA1D =p\U0002FA1D \u03B1first =\u03B1first s\u2FFC =s\u2FFC x\u0301 =x\u0301")
+}
+
+[test(description = "a named UCN whose name clang does not know - an abbreviation or figment alias, a Unicode 1 name, a name not in 15.1, lower case or a blank out of place, a derived name out of its range or malformed - ends the name before it and is an OTHER token through its `}` with clang's error at the name's first byte; clang recovers a loosely matching one as an identifier after the same error, the preprocessor keeps it OTHER")]
+def test_ucn_named_unknown(t : T?) {
+    t |> equal(lexed_with_diags("x\\N\{ARABIC PEPET\} x\\N\{BOM\}y x\\N\{PADDING CHARACTER\} x\\N\{LINE FEED (LF)\} x\\N\{cjk unified ideograph-4e00\} x\\N\{CJK UNIFIED IDEOGRAPH-4e00\}"),
+               "I:x O:\\N\{ARABIC PEPET\} I:x O:\\N\{BOM\} I:y I:x O:\\N\{PADDING CHARACTER\} I:x O:\\N\{LINE FEED (LF)\} I:x O:\\N\{cjk unified ideograph-4e00\} I:x O:\\N\{CJK UNIFIED IDEOGRAPH-4e00\} | 1:5 'ARABIC PEPET' is not a valid Unicode character name | 1:23 'BOM' is not a valid Unicode character name | 1:33 'PADDING CHARACTER' is not a valid Unicode character name | 1:56 'LINE FEED (LF)' is not a valid Unicode character name | 1:76 'cjk unified ideograph-4e00' is not a valid Unicode character name | 1:108 'CJK UNIFIED IDEOGRAPH-4e00' is not a valid Unicode character name")
+    t |> equal(lexed_with_diags("x\\N\{CJK UNIFIED IDEOGRAPH-4DC0\} x\\N\{CJK COMPATIBILITY IDEOGRAPH-FA6E\} x\\N\{TANGUT COMPONENT-0001\} x\\N\{HANGUL SYLLABLE GX\} x\\N\{HANGUL SYLLABLE \} x\\N\{CJK UNIFIED IDEOGRAPH-100000000000000004E00\} x\\N\{CJK UNIFIED IDEOGRAPH-+4E00\} x\\N\{ LATIN SMALL LETTER E WITH ACUTE\}"),
+               "I:x O:\\N\{CJK UNIFIED IDEOGRAPH-4DC0\} I:x O:\\N\{CJK COMPATIBILITY IDEOGRAPH-FA6E\} I:x O:\\N\{TANGUT COMPONENT-0001\} I:x O:\\N\{HANGUL SYLLABLE GX\} I:x O:\\N\{HANGUL SYLLABLE \} I:x O:\\N\{CJK UNIFIED IDEOGRAPH-100000000000000004E00\} I:x O:\\N\{CJK UNIFIED IDEOGRAPH-+4E00\} I:x O:\\N\{ LATIN SMALL LETTER E WITH ACUTE\} | 1:5 'CJK UNIFIED IDEOGRAPH-4DC0' is not a valid Unicode character name | 1:37 'CJK COMPATIBILITY IDEOGRAPH-FA6E' is not a valid Unicode character name | 1:75 'TANGUT COMPONENT-0001' is not a valid Unicode character name | 1:102 'HANGUL SYLLABLE GX' is not a valid Unicode character name | 1:126 'HANGUL SYLLABLE ' is not a valid Unicode character name | 1:148 'CJK UNIFIED IDEOGRAPH-100000000000000004E00' is not a valid Unicode character name | 1:197 'CJK UNIFIED IDEOGRAPH-+4E00' is not a valid Unicode character name | 1:230 ' LATIN SMALL LETTER E WITH ACUTE' is not a valid Unicode character name")
+    t |> equal(lexed_with_diags("x\\N\{ACCAUNT OF\} x\\N\{ACCOUNT OF\} x\\N\{HANGUL SYLLABLE GAX\} x\\N\{HANGUL SYLLABLE GA\}"),
+               ("I:x O:\\N\{ACCAUNT OF\} I:x\\N\{ACCOUNT OF\} I:x O:\\N\{HANGUL SYLLABLE GAX\} I:x\\N\{HANGUL SYLLABLE GA\}" +
+                " | 1:5 'ACCAUNT OF' is not a valid Unicode character name | 1:37 'HANGUL SYLLABLE GAX' is not a valid Unicode character name"))
+    t |> equal(lexed_with_diags("\} b\\N\{LATIN SMALL LETTER E WITH\} c\\N\{LATIN SMALL LETTER E\}"),
+               ("P:\} I:b O:\\N\{LATIN SMALL LETTER E WITH\} I:c O:\\N\{LATIN SMALL LETTER E\} | 1:7 'LATIN SMALL LETTER E WITH' is not a valid Unicode character name" +
+                " | 1:35 character 'e' cannot be specified by a universal character name"))
+    t |> equal(lexed_with_diags("a\\N\{);/* x \}"),
+               "I:a O:\\N\{);/* x \} | 1:5 ');/* x ' is not a valid Unicode character name")
+}
+
+[test(description = "a named UCN naming a control character or another character below U+00A0 (`$`, `@`, a backquote, a blank) is the numeric UCN's refusal: an OTHER token with clang's error at its backslash; one naming Unicode whitespace ends the name with none, and one Annex D.1 does not admit first is an OTHER token with none")]
+def test_ucn_named_refused(t : T?) {
+    t |> equal(lexed_with_diags("x\\N\{NULL\} x\\N\{DELETE\} x\\N\{LATIN CAPITAL LETTER A\} x\\N\{DOLLAR SIGN\} x\\N\{COMMERCIAL AT\} x\\N\{GRAVE ACCENT\} x\\N\{SPACE\} \\N\{LATIN CAPITAL LETTER A\}y"),
+               "I:x O:\\N\{NULL\} I:x O:\\N\{DELETE\} I:x O:\\N\{LATIN CAPITAL LETTER A\} I:x O:\\N\{DOLLAR SIGN\} I:x O:\\N\{COMMERCIAL AT\} I:x O:\\N\{GRAVE ACCENT\} I:x O:\\N\{SPACE\} O:\\N\{LATIN CAPITAL LETTER A\} I:y | 1:2 universal character name refers to a control character | 1:12 universal character name refers to a control character | 1:24 character 'A' cannot be specified by a universal character name | 1:52 character '$' cannot be specified by a universal character name | 1:69 character '@' cannot be specified by a universal character name | 1:88 character '`' cannot be specified by a universal character name | 1:106 character ' ' cannot be specified by a universal character name | 1:116 character 'A' cannot be specified by a universal character name")
+    t |> equal(lexed_with_diags("x\\N\{NO-BREAK SPACE\}y \\N\{COMBINING ACUTE ACCENT\}x"),
+               "I:x O:\\N\{NO-BREAK SPACE\} I:y O:\\N\{COMBINING ACUTE ACCENT\} I:x")
+}
+
+[test(description = "`\\N\{\}`, a `\\N\{` no `\}` closes on its line and a `\\N` with no `\{` are no UCN: the backslash is an OTHER token alone and no error, as clang 22 -E lexes them under -w; the name ends at its line's end")]
+def test_ucn_named_incomplete(t : T?) {
+    t |> equal(lexed_with_diags("\\N\{\}"), "O:\\ I:N P:\{ P:\}")
+    t |> equal(lexed_with_diags("a\\N\{x\n\}"), "I:a O:\\ I:N P:\{ I:x P:\}")
+    t |> equal(lexed_with_diags("a\\N\{\}) a\\N\{) a\\N) a\\NARG)"),
+               "I:a O:\\ I:N P:\{ P:\} P:) I:a O:\\ I:N P:\{ P:) I:a O:\\ I:N P:) I:a O:\\ I:NARG P:)")
+}
+
+[test(description = "a named UCN in a pp-number continues it when clang reads the name, its spelling kept; one it refuses ends the number before it, an OTHER token with clang's error (clang 22 -dump-tokens)")]
+def test_ucn_named_in_pp_number(t : T?) {
+    t |> equal(lexed_with_diags("1\\N\{GREEK SMALL LETTER ALPHA\} 0x1\\N\{GREEK SMALL LETTER ALPHA\}2 1\\N\{BOGUS\} 1\\N\{NULL\}"),
+               "N:1\\N\{GREEK SMALL LETTER ALPHA\} N:0x1\\N\{GREEK SMALL LETTER ALPHA\}2 N:1 O:\\N\{BOGUS\} N:1 O:\\N\{NULL\} | 1:68 'BOGUS' is not a valid Unicode character name | 1:76 universal character name refers to a control character")
 }
 
 [test(description = "comments are skipped as one space: `has_space` follows them, `at_bol` only a newline outside them (C11 6.10p2)")]

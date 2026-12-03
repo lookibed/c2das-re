@@ -8,7 +8,7 @@ reader and Dumper A read, the first stages of Dumper C's preprocessor - the pp-t
 section 4, the directive layer of `ARCHITECTURE_PP.md` (sections 5 to 13, 53 and 54: directives,
 `#include`, the macro table, the ledgers, diagnostics), the macro expansion of
 `ARCHITECTURE_EXPAND.md` (sections 29 to 37, and 55 to 57: the expansion record) and the `#if`
-evaluator of `ARCHITECTURE_EVAL.md` (sections 46 to 52 and 90) - and the first part of Dumper C's
+evaluator of `ARCHITECTURE_EVAL.md` (sections 46 to 52 and 90), named UCNs (`ARCHITECTURE_UCN.md`, 91, 92) - and the first part of Dumper C's
 parser, which reads the C tokens of a preprocessed unit or of C source the preprocessor expands, its
 expressions, type names, declarations, records, enums, statements and function definitions
 (`ARCHITECTURE_PARSER.md`, sections 14 to 22, and `ARCHITECTURE_STATEMENTS.md`, section 23), the
@@ -29,7 +29,7 @@ the C-IR byte diff (`ARCHITECTURE_DIFF.md`, 89), the layout (`ARCHITECTURE_LAYOU
 - `predefined/linux_features.defs`, `predefined/msvc_features.defs` - each dialect's answers to the
   `#if` feature queries, generated from the pinned clang (`ARCHITECTURE_EVAL.md#pp-eval-features`).
 - `pp_lexer.das` - the preprocessing-token lexer (section 4): translation phases 1 and 2, the
-  pp-token rules, the placing of a token in its original file. Requires dasFlex's `flex/flex_macro`.
+  pp-token rules, the placing of a token in its original file, a named UCN's code point from the generated name table `pp_ucn_names.das` (`ARCHITECTURE_UCN.md`). Requires dasFlex's `flex/flex_macro`.
 - `pp_directives.das` - the directive layer over the lexer (`ARCHITECTURE_PP.md`): the file
   providers, the `#include` stack and search, include guards, `#line`, the conditionals, the macro
   table, the pragma and pack ledgers, and the hook that asks PP.4's `#if` evaluator. It expands no
@@ -279,8 +279,8 @@ A UCN clang refuses (6.4.3p2: below U+00A0, `$` and `@` too, a surrogate, delimi
 bits) ends the name and is an OTHER token with clang's error, on a directive's line too; Unicode
 whitespace (`a\u00A0b`), a code point past U+10FFFF (clang refuses it at the compile) and, first,
 one D.1 does not admit (`\u0301x`) end it silently; any other is in the name past the first
-character, as clang's `-E` lexes them (`identifier_or_ucn`). A named UCN stays in the name unread,
-an error. A line splice in a raw string's body is removed; clang keeps it in the spelling.
+character, as clang's `-E` lexes them (`identifier_or_ucn`). A named UCN is the UCN of the code point
+it names (`ARCHITECTURE_UCN.md#pp-ucn-names`). A line splice in a raw string's body is removed; clang keeps it in the spelling.
 
 ### The token flags across comments {#pp-flags}
 

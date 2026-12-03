@@ -976,6 +976,14 @@ def test_refused_ucn_marks(t : T?) {
                                  "5:11 invalid UTF-8: byte 255 directive | 6:9 invalid universal character"))
 }
 
+[test(description = "a named UCN clang does not know is its error on a directive's line and none in a skipped group, one naming a control or basic character is its error in a skipped group too (clang 22 -E: 1:13, 3:13, 3:22)")]
+def test_named_ucn_marks(t : T?) {
+    var pp <- started([("main.c", "#define Q\\N\{BOGUS\} 1\n#if 0\nx\\N\{BOGUS\} x\\N\{NULL\} \\N\{LATIN CAPITAL LETTER A\}\n#endif\n")])
+    t |> equal(stream(pp), "")
+    t |> equal(lexer_marks(pp), ("1:13 'BOGUS' is not a valid Unicode character name | 3:5 'BOGUS' is not a valid Unicode character name skipped | " +
+                                 "3:13 universal character name refers to a control character | 3:22 character 'A' cannot be specified by a universal character name"))
+}
+
 [test(description = "a raw string clang refuses is its error on a directive's line too, and none in a skipped group, as clang lexes a skipped group raw (clang 22 -E: one error, 1:16)")]
 def test_refused_raw_string_marks(t : T?) {
     var pp <- started([("main.c", "#define F R\"q\";\n#if 0\ne = R\"a\";\n#endif\nF\n")])

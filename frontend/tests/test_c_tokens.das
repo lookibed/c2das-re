@@ -113,7 +113,8 @@ def test_ucn_identifiers(t : T?) {
     t |> equal(lexed("int \\u\{69\}nt"), "error: t.c:1:5: character 'i' cannot be specified by a universal character name")
     t |> equal(lexed("caf\\u\{1000000e9\}"), "error: t.c:1:5: hex escape sequence out of range")
     t |> equal(lexed("x\\u00A0y"), "error: t.c:1:2: stray '\\u00A0'")
-    t |> equal(lexed("int caf\\N\{LATIN SMALL LETTER E WITH ACUTE\};"), "error: t.c:1:5: a named universal character name is not supported")
+    t |> equal(lexed("int caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} = caf\\u00e9;"), "K:int I:caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} P:= I:caf\\u00e9 P:;")
+    t |> equal(lexed("int caf\\N\{NOT A NAME\};"), "error: t.c:1:11: 'NOT A NAME' is not a valid Unicode character name")
 }
 
 [test(description = "a pp-number is an integer or a floating constant by C11 6.4.4, its suffix checked; one that is neither is an error naming it")]

@@ -1282,6 +1282,13 @@ def test_query_ending_the_input(t : T?) {
     t |> equal(r.diags, "E 1:18 missing '(' after '__has_attribute'")
 }
 
+[test(description = "c-c++-common/cpp/named-universal-char-escape-6.c's shapes: an incomplete `\\N` leaves the macro name before it a call's name, a named UCN clang reads is in the name, which then is no macro, and a name pasted with a named UCN, and one a named UCN spells in `#define`, is the macro of its numeric spelling (clang 22 -E)")]
+def test_named_ucn_shapes(t : T?) {
+    let r = expanded("#define z(x) 0\n#define a z(\nint b = a\\N\{\});\nint c = a\\N\{);\nint d = a\\N);\nint e = a\\NARG);\nint j = a\\N\{LATIN SMALL LETTER A WITH ACUTE\});\n#define CAT(p, q) p##q\n#define x\\u03B1 pasted\nCAT(x, \\N\{GREEK SMALL LETTER ALPHA\})\n#define M\\N\{GREEK SMALL LETTER ALPHA\} 7\nM\\u03B1 M\\N\{GREEK SMALL LETTER ALPHA\}\n")
+    t |> equal(r.out, "int b = 0 ; | int c = 0 ; | int d = 0 ; | int e = 0 ; | int j = a\u00E1 ) ; | pasted | 7 7")
+    t |> equal(r.diags, "")
+}
+
 [test(description = "a UCN naming $ in a name is clang's error and keeps its bytes, a token of its own: \\u0024y is not the macro $y (clang 22)")]
 def test_dollar_ucn_is_not_dollar(t : T?) {
     var pp <- started([("main.c", "#define $y 5\n\\u0024y\n")])

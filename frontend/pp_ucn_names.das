@@ -9,6 +9,9 @@ module pp_ucn_names public
 //! The Unicode version the names are of.
 let UCN_NAMES_UNICODE = "15.1.0"
 
+//! A name's first byte in a block is this + n, n the bytes it shares with the name before it.
+let UCN_PREFIX_BASE = 35
+
 //! The names, sorted by their bytes, 16 a block: each a byte `#` + n, n the bytes it shares
 //! with the name before it in the block (0 for the first), the rest of the name, `:` and the code point
 //! in hex; a `,` between two.

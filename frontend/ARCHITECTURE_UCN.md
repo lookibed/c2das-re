@@ -9,7 +9,7 @@ in every other literal.
 ## 91. The name table {#pp-ucn-table}
 
 `pp_ucn_names.das` is generated, never written by hand: `das compare/pp/run.das -- --ucn-names`
-(`compare/pp/pp_ucn_names.das`) reads `UnicodeData.txt` and `NameAliases.txt` of the Unicode version
+(`compare/pp/pp_ucn_gen.das`) reads `UnicodeData.txt` and `NameAliases.txt` of the Unicode version
 the `VERSIONS.md` `unicode:` line pins - 15.1.0, the version of clang 22.1.8's own table - from
 `fetch/unicode/<version>/`, where `scripts/fetch_unicode.sh` downloads them at their pinned hashes;
 the data itself is never committed. A test of `compare/tests/test_pp_oracle.das` regenerates the
@@ -34,3 +34,30 @@ and its code point in hex, a `,` between two. That is a third of the bytes of th
 blocks by their first name, which each spells whole, then reads one block (`pp_ucn_name`).
 `UCN_DERIVED_PREFIXES` and `UCN_DERIVED_RANGES` hold the derived ranges, one prefix and its first
 and last code point a row, in code point order.
+
+## 92. Reading a name {#pp-ucn-names}
+
+`pp_ucn_name` maps a name's bytes to its code point as clang 22 does, by the exact bytes - case and
+blanks count, so `cjk unified ideograph-4e00` and ` LATIN ...` name nothing. A Hangul syllable is
+`HANGUL SYLLABLE ` and the longest leading consonant, vowel and trailing consonant short names in
+turn (the Unicode 3.12 jamo tables), with nothing after them; a derived name is its prefix and
+upper-case hex digits, leading zeros allowed, at most 64 bits, in its prefix's range; any other name
+is looked up in the table (section 91). Clang's recovery of a loosely matching name - an identifier
+and a note after its error - follows an error, so the pp-token stream does not carry it.
+
+The name runs from `\N{` to the first `}` of its line. In an identifier (`identifier_or_ucn`) a
+named UCN whose name resolves is the numeric UCN of its code point: the same checks end the name or
+refuse it (section 4), the same symbol is interned (`decode_name`), and the token keeps its
+spelling. A name clang does not know ends the identifier before the backslash; first, the `\N{...}`
+through its `}` is one OTHER token with clang's error `'<name>' is not a valid Unicode character
+name` at the name's first byte, on a directive's line too and not in a skipped group, where clang
+does not look the name up. `\N{}`, a `\N{` no `}` closes on its line and a `\N` with no `{` are no
+UCN: the name ends before the backslash, which first is an OTHER token alone, with no error.
+
+A pp-number (`pp_number`) takes a named UCN whose name resolves to a code point an identifier may
+continue with; one that does not ends the number before its backslash. In an `#if` character
+constant (`named_escape`, `pp_eval.das`) the escape's value is the code point, checked as a numeric
+UCN's; a missing `{`, a missing `}`, an empty name and an unknown one are clang's four errors. The
+C-token stage reads a named UCN in an identifier through the same lookup
+(`names_basic_character`). A named escape in any other literal stays unread (`compare/pp`
+`impl_ucn.c`).

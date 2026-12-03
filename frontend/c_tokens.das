@@ -384,8 +384,8 @@ def private hex_value(b : int) : int => b <= '9' ? b - '0' : (b | 0x20) - 'a' + 
 
 //! the identifier spelled by the `len` bytes at `data` holds a universal character name C11
 //! 6.4.3p2 forbids: one naming a character below U+00A0 other than `$`, `@` and a backquote, a
-//! surrogate, or a code point past U+10FFFF; the pp-lexer takes only well-formed UCNs into an
-//! identifier
+//! surrogate, a code point past U+10FFFF, or a name `\N{...}` clang does not know; the pp-lexer
+//! takes only well-formed UCNs into an identifier
 [arch(at="ARCHITECTURE_PARSER.md#c-tokens")]
 def private names_basic_character(data : uint8 const?; len : int) : bool {
     var i = 0
@@ -394,10 +394,20 @@ def private names_basic_character(data : uint8 const?; len : int) : bool {
             i++
             continue
         }
-        let digits = byte_of(data, i + 1) == 'u' ? 4 : 8
         var value = 0l
-        for (d in range(digits)) {
-            value = value * 16l + int64(hex_value(byte_of(data, i + 2 + d)))
+        var digits = byte_of(data, i + 1) == 'u' ? 4 : 8
+        if (byte_of(data, i + 1) == 'N') {
+            var close = i + 3
+            while (close < len && byte_of(data, close) != '}') {
+                close++
+            }
+            value = int64(pp_ucn_name(data, i + 3, close))
+            return true if (value < 0l)
+            digits = close - i - 1
+        } else {
+            for (d in range(digits)) {
+                value = value * 16l + int64(hex_value(byte_of(data, i + 2 + d)))
+            }
         }
         let basic = value < int64(0xA0) && value != int64(0x24) && value != int64(0x40) && value != int64(0x60)
         return true if (basic || (value >= int64(0xD800) && value <= int64(0xDFFF)) || value > int64(0x10FFFF))

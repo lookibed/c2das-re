@@ -6,7 +6,7 @@ require daslib/fio
 require daslib/strings_boost
 require ../pp/pp_oracle.das
 require ../pp/pp_features.das
-require ../pp/pp_ucn_names.das
+require ../pp/pp_ucn_gen.das
 require ../pp/pp_macros.das
 require ../pp/pp_token_oracle.das
 require ../../frontend/c_defines.das
@@ -1324,7 +1324,7 @@ def test_pp_answer(t : T?) {
     t |> equal(pp_answer(r), "pp accepts it")
 }
 
-[test(description = "gcc's answer: on impl_line.c clang and gcc disagree (__LINE__ in a call over two lines), on a plain unit and on __TIMESTAMP__ they agree; on impl_colons.c they disagree and the preprocessor's stream is gcc's, a # an expansion leaves at a line start of gcc's or clang's output read as text before or after the difference, on impl_ucn.c it is neither; on a unit clang refuses and gcc accepts the preprocessor is compared with gcc; one both refuse at the same line is refused alike", timeout = 1200)]
+[test(description = "gcc's answer: on impl_line.c clang and gcc disagree (__LINE__ in a call over two lines), on a plain unit and on __TIMESTAMP__ they agree; on impl_colons.c they disagree and the preprocessor's stream is gcc's, a # an expansion leaves at a line start of gcc's or clang's output read as text before or after the difference, on impl_ucn.c, a named UCN in a name, it is clang's; on a unit clang refuses and gcc accepts the preprocessor is compared with gcc; one both refuse at the same line is refused alike", timeout = 1200)]
 def test_gcc_answer(t : T?) {
     var error : string
     let flags <- preprocess_flags(error)
@@ -1363,9 +1363,11 @@ def test_gcc_answer(t : T?) {
     t |> success(hash_before_gcc.disagrees && hash_before_gcc.pp_agrees, hash_before_gcc.shown)
     t |> equal(hash_before_gcc.shown, "clang [::] | gcc [: :]")
     let ucn <- compare_unit_pp2("compare/pp/fixtures/pp6/impl_ucn.c", work, flags, setup.entries, setup.search, 5, true)
+    t |> equal(ucn.cls, Pp2Class.clean, "{ucn.shown} {ucn.errors}")
     let ucn_gcc = gcc_answer(ucn, work)
     t |> success(ucn_gcc.disagrees && !ucn_gcc.pp_agrees, ucn_gcc.shown)
-    t |> equal(pp6_class(ucn.cls, ucn_gcc, false), Pp6Class.differs)
+    t |> equal(ucn_gcc.shown, "clang [caf\u00E9] | gcc [caf\\U000000e9]")
+    t |> equal(pp6_class(ucn.cls, ucn_gcc, false), Pp6Class.clean)
     var paste <- compare_unit_pp2(unit_file("pp6_paste.c", "#define cat(x,y) x##########y\nint abcd;\nint *p = &cat(ab,cd);\n"), work, flags,
                                   setup.entries, setup.search, 5, true)
     t |> success(paste.clang_refused && empty(paste.errors), "{paste.error} {paste.errors}")
@@ -1382,7 +1384,7 @@ def test_gcc_answer(t : T?) {
     t |> success(refused_alike(stop))
     let both = gcc_answer(stop, work)
     t |> success(!both.disagrees && both.error == "gcc -E refuses the unit too", both.error)
-    let elsewhere <- compare_unit_pp2(unit_file("pp6_elsewhere.c", "int caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} = 1;\n#define F(...) __VA_OPT__ x\nint y = F(1);\n"), work, flags,
+    let elsewhere <- compare_unit_pp2(unit_file("pp6_elsewhere.c", "int z = 1; \x80\n#define F(...) __VA_OPT__ x\nint y = F(1);\n"), work, flags,
                                       setup.entries, setup.search, 5, true)
     t |> success(elsewhere.clang_refused && !empty(elsewhere.errors), "{elsewhere.error} {elsewhere.errors}")
     t |> success(!refused_alike(elsewhere), "{elsewhere.clang_error_at} {elsewhere.pp_error_at}")
@@ -1467,7 +1469,7 @@ def test_run_pp6_command_line(t : T?) {
     t |> equal(refused_rc, 0, out)
     t |> success(find(out, "pp6_cli_stop.c: refused by both: clang refuses at pp6_cli_stop.c:2, pp at pp6_cli_stop.c:2: 2:2 ") >= 0, out)
     let elsewhere = path_join(test_temp_dir(), "pp6_elsewhere.txt")
-    fwrite(elsewhere, "{unit_file("pp6_cli_line.c", "int caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} = 1;\n#define F(...) __VA_OPT__ x\nint y = F(1);\n")}\n")
+    fwrite(elsewhere, "{unit_file("pp6_cli_line.c", "int z = 1; \x80\n#define F(...) __VA_OPT__ x\nint y = F(1);\n")}\n")
     var other_line := argv
     other_line |> push_from(["--list", elsewhere])
     let other_rc = run_and_capture(other_line, out, 600.0)
@@ -1476,7 +1478,7 @@ def test_run_pp6_command_line(t : T?) {
     let fake_dir = path_join(dir, "fake/c-c++-common/cpp")
     mkdir_rec(fake_dir)
     let fake = path_join(fake_dir, "warning-zero-in-literals-1.c")
-    fwrite(fake, "int caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} = 1;\n")
+    fwrite(fake, "int z = 1; \x80\n")
     let fake_list = path_join(test_temp_dir(), "pp6_fake.txt")
     fwrite(fake_list, "{fake}\n")
     var changed := argv
@@ -1664,7 +1666,7 @@ def test_pp6_nothing_compared_fails(t : T?) {
 
 [test(description = "a unit listed as implementation-defined whose difference is no longer the listed one fails the run, named as listed with its old difference", timeout = 1200)]
 def test_pp6_listed_difference_pinned(t : T?) {
-    let unit = file_at("pp6_changed/fixtures/pp6/impl_colons.c", "int \\N\{LATIN SMALL LETTER A WITH GRAVE\} = 1;\n")
+    let unit = file_at("pp6_changed/fixtures/pp6/impl_colons.c", "int z = 1; \x80\n")
     let list = file_at("pp6_changed/list.txt", "{unit}\n")
     var out : string
     let rc12 = run_pp6_cli(["--list", list], array<string>(), out)

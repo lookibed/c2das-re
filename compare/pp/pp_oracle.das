@@ -14,7 +14,7 @@ require ../../frontend/c_defines.das
 require ../../converter/cir.das
 require ../../converter/dumper_a.das
 require pp_features
-require pp_ucn_names
+require pp_ucn_gen
 
 //! The pp-token oracle of `frontend/pp_lexer.das` (`compare/pp/ARCHITECTURE.md`): a unit
 //! preprocessed by clang under the dialect's flags, its output lexed by clang (`-dump-tokens`) and by

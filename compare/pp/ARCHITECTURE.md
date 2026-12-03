@@ -31,7 +31,7 @@ It starts clang and gcc, so it lives outside `frontend/`, whose code starts no p
   clang (`generate_features`), under the dialect's dumper flags (`dialect_flags`). The clang it runs
   and its flags are Dumper A's (`default_clang`, `dumper_frontend_flags`, `DUMPER_FLAGS` of
   `converter/dumper_a.das`): the oracle preprocesses as the converter does.
-- `pp_ucn_names.das` - the named-UCN table `frontend/pp_ucn_names.das` generated from the Unicode
+- `pp_ucn_gen.das` - the named-UCN table `frontend/pp_ucn_names.das` generated from the Unicode
   data the `VERSIONS.md` `unicode:` line pins (`generate_ucn_names`, `write_ucn_names`; section 6).
 - `pp_token_oracle.das` - the token oracle of section 8: the corpora and sets (`Pp6Corpus`,
   `pp6_corpus`, `pp6_set`), gcc's flags and answer (`gcc_flags`, `pinned_gcc`, `gcc_answer`), the
@@ -88,7 +88,7 @@ It starts clang and gcc, so it lives outside `frontend/`, whose code starts no p
   6.10.3.5 examples and macro tricks (`std/`), the hide-set tests (`hideset/`, `hideset2/`), the
   macro libraries' units (`macrolibs/`), and the oracle's own units: `impl_line.c`, which clang and
   gcc disagree on and the preprocessor reads as clang, and `impl_colons.c`, which it reads as gcc
-  (both in `corpus/pp6.txt`), and `impl_ucn.c`, which it reads as neither (a test's unit).
+  (both in `corpus/pp6.txt`), and `impl_ucn.c`, which it reads as clang (a test's unit).
 - The tests are `compare/tests/test_pp_oracle.das`.
 
 ## 2. What is compared {#flags}

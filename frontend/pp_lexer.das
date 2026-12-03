@@ -6,6 +6,8 @@ module pp_lexer public
 require strings
 require daslib/fio
 require flex/flex_macro public
+require pp_ucn_names
+require math
 
 //! The kind of a preprocessing token (C11 6.4). A one-byte punctuator's kind is its byte; a digraph
 //! has the kind of the punctuator it spells (`<:` is LBRACKET).
@@ -196,19 +198,165 @@ enum private UcnFault {
     control
     basic
     surrogate
+    unknown_name    //!< a named one whose name clang's table does not hold
+    incomplete      //!< `\N\{\}`, a `\N\{` no `\}` closes, a `\N` with no `\{`: no UCN, its backslash a token alone
 }
 
 //! A UCN read at a backslash: the code point it names, the index past it, whether its digits run past
-//! 32 bits, and whether it is a named one (`\N{...}`), which names no code point here.
+//! 32 bits; a named one (`\N\{...\}`) the code point of its name, or why it names none.
 struct private Ucn {
     cp : uint
     stop : int
     overflow : bool
     named : bool
+    unknown : bool
+    incomplete : bool
+}
+
+// whether the bytes `p[at .. stop)` start with `s`
+def private starts_with_text(p : uint8 const?; at, stop : int; s : string) : bool {
+    var k = 0
+    peek_data(s) $(bytes) {
+        while (k < length(bytes) && at + k < stop && unsafe(p[at + k]) == bytes[k]) {
+            k++
+        }
+        k = k == length(bytes) ? k : -1
+    }
+    return k >= 0
+}
+
+//! The short names of the Hangul jamo (Unicode 3.12): the leading consonants, the vowels, the
+//! trailing consonants of a syllable's name, each in its index order.
+let private HANGUL_L <- ["G", "GG", "N", "D", "DD", "R", "M", "B", "BB", "S", "SS", "", "J", "JJ", "C", "K", "T", "P", "H"]
+let private HANGUL_V <- ["A", "AE", "YA", "YAE", "EO", "E", "YEO", "YE", "O", "WA", "WAE", "OE", "YO", "U", "WEO", "WE", "WI", "YU", "EU", "YI", "I"]
+let private HANGUL_T <- ["", "G", "GG", "GS", "N", "NJ", "NH", "D", "L", "LG", "LM", "LB", "LS", "LT", "LP", "LH", "M", "B", "BS", "S", "SS",
+                         "NG", "J", "C", "K", "T", "P", "H"]
+
+// the index of the longest of `jamo` the bytes `p[at .. stop)` start with, -1 when none does
+def private longest_jamo(p : uint8 const?; at, stop : int; jamo : array<string>) : int {
+    var best = -1
+    for (k in range(length(jamo))) {
+        if ((best < 0 || length(jamo[k]) > length(jamo[best])) && starts_with_text(p, at, stop, jamo[k])) {
+            best = k
+        }
+    }
+    return best
+}
+
+// the Hangul syllable the name `p[from .. stop)` spells, `HANGUL SYLLABLE ` and the longest leading
+// consonant, vowel and trailing consonant in turn, nothing after them; -1 for another name
+[arch(at="ARCHITECTURE_UCN.md#pp-ucn-names")]
+def private hangul_syllable(p : uint8 const?; from, stop : int) : int {
+    let prefix = "HANGUL SYLLABLE "
+    return -1 if (!starts_with_text(p, from, stop, prefix))
+    var at = from + length(prefix)
+    let l = longest_jamo(p, at, stop, HANGUL_L)
+    at += l >= 0 ? length(HANGUL_L[l]) : 0
+    let v = longest_jamo(p, at, stop, HANGUL_V)
+    at += v >= 0 ? length(HANGUL_V[v]) : 0
+    let t = longest_jamo(p, at, stop, HANGUL_T)
+    at += t >= 0 ? length(HANGUL_T[t]) : 0
+    return -1 if (l < 0 || v < 0 || t < 0 || at != stop)
+    return 0xAC00 + (l * length(HANGUL_V) + v) * length(HANGUL_T) + t
+}
+
+// the code point a derived name `p[from .. stop)` spells: a prefix of `UCN_DERIVED_PREFIXES`, then
+// upper-case hex digits to the end - leading zeros too, at most 64 bits - in that prefix's range; -1
+// for another name
+[arch(at="ARCHITECTURE_UCN.md#pp-ucn-names")]
+def private derived_name(p : uint8 const?; from, stop : int) : int {
+    for (k in range(length(UCN_DERIVED_PREFIXES))) {
+        continue if (!starts_with_text(p, from, stop, UCN_DERIVED_PREFIXES[k]))
+        var at = from + length(UCN_DERIVED_PREFIXES[k])
+        var v = 0ul
+        var digits = true
+        while (digits && at < stop) {
+            let c = int(unsafe(p[at]))
+            let d = is_number(c) ? c - '0' : (c >= 'A' && c <= 'F') ? c - 'A' + 10 : -1
+            digits = d >= 0 && (v >> 60ul) == 0ul
+            v = (v << 4ul) | uint64(max(d, 0))
+            at++
+        }
+        let r = UCN_DERIVED_RANGES[k]
+        return int(v) if (digits && v >= uint64(r.x) && v <= uint64(r.y))
+    }
+    return -1
+}
+
+// the name `p[from .. stop)` against the zero-ended entry at `q`, which ends at its `:`: below 0,
+// 0 or above 0 as the name sorts before, equal to or after it by bytes
+def private compare_head(p : uint8 const?; from, stop : int; q : uint8 const?) : int {
+    var k = 0
+    while (true) {
+        let a = from + k < stop ? int(unsafe(p[from + k])) : -1
+        let b = int(unsafe(q[k])) == ':' ? -1 : int(unsafe(q[k]))
+        return a - b if (a != b || a < 0)
+        k++
+    }
+    return 0
+}
+
+// the code point of the explicit name `p[from .. stop)` in the block at `q` (`UCN_NAME_BLOCKS`):
+// each entry is the name before it cut to its prefix byte's length with the rest appended, read
+// against the name without building it, `m` the bytes the entry shares with the name; -1 when the
+// block does not hold it
+[arch(at="ARCHITECTURE_UCN.md#pp-ucn-table")]
+def private block_code_point(p : uint8 const?; from, stop : int; q : uint8 const?) : int {
+    let n = stop - from
+    var i = 0
+    var m = 0
+    while (int(unsafe(q[i])) != 0) {
+        let kept = int(unsafe(q[i])) - UCN_PREFIX_BASE
+        i++
+        var len = kept
+        let same = kept <= m
+        m = same ? kept : m
+        while (int(unsafe(q[i])) != ':') {
+            if (same && m == len && m < n && unsafe(p[from + m]) == unsafe(q[i])) {
+                m++
+            }
+            len++
+            i++
+        }
+        i++
+        var cp = 0
+        while (int(unsafe(q[i])) != ',' && int(unsafe(q[i])) != 0) {
+            let c = int(unsafe(q[i]))
+            cp = cp * 16 + (is_number(c) ? c - '0' : c - 'A' + 10)
+            i++
+        }
+        return cp if (same && m == n && len == n)
+        i += int(unsafe(q[i])) == ',' ? 1 : 0
+    }
+    return -1
+}
+
+//! The code point the name `p[from .. stop)` of a `\N\{...\}` names, as clang 22 reads one: an
+//! explicit name or alias of the generated table (`pp_ucn_names.das`), a Hangul syllable, a derived
+//! ideograph name; matched by its exact bytes. -1 for a name clang does not know.
+[arch(at="ARCHITECTURE_UCN.md#pp-ucn-names")]
+def pp_ucn_name(p : uint8 const?; from, stop : int) : int {
+    let hangul = hangul_syllable(p, from, stop)
+    return hangul if (hangul >= 0)
+    let derived = derived_name(p, from, stop)
+    return derived if (derived >= 0)
+    var lo = 0
+    var hi = length(UCN_NAME_BLOCKS) - 1
+    while (lo < hi) {
+        let mid = (lo + hi + 1) / 2
+        let head = unsafe(reinterpret<uint8 const?>(UCN_NAME_BLOCKS[mid]))
+        if (compare_head(p, from, stop, unsafe(head + 1)) < 0) {
+            hi = mid - 1
+        } else {
+            lo = mid
+        }
+    }
+    return block_code_point(p, from, stop, unsafe(reinterpret<uint8 const?>(UCN_NAME_BLOCKS[lo])))
 }
 
 //! the UCN at `p[i]`, a backslash, of the `len` bytes at `p`: `\uXXXX`, `\UXXXXXXXX`, the delimited
-//! `\u{...}` and the named `\N{...}` clang reads; a pasted name's malformed one reads as far as it goes
+//! `\u{...}` and the named `\N{...}` clang reads, a name to its first `}`; a pasted name's
+//! malformed one reads as far as it goes
 [arch(at="ARCHITECTURE.md#pp-tokens")]
 def private read_ucn(p : uint8 const?; i, len : int) : Ucn {
     let kind = i + 1 < len ? int(unsafe(p[i + 1])) : 0
@@ -218,7 +366,11 @@ def private read_ucn(p : uint8 const?; i, len : int) : Ucn {
         while (delimited && u.stop < len && int(unsafe(p[u.stop])) != '}') {
             u.stop++
         }
-        u.stop = delimited && u.stop < len ? u.stop + 1 : u.stop
+        u.incomplete = !delimited || u.stop >= len || u.stop == i + 3
+        let cp = u.incomplete ? -1 : pp_ucn_name(p, i + 3, u.stop)
+        u.unknown = !u.incomplete && cp < 0
+        u.cp = uint(max(cp, 0))
+        u.stop = u.incomplete ? i + 1 : u.stop + 1
         return u
     }
     let digits = kind == 'u' ? 4 : 8
@@ -239,7 +391,8 @@ def private read_ucn(p : uint8 const?; i, len : int) : Ucn {
 
 // why clang refuses UCN `u`, as its lexer reads one
 def private ucn_fault(u : Ucn) : UcnFault {
-    return UcnFault.none if (u.named)
+    return UcnFault.incomplete if (u.incomplete)
+    return UcnFault.unknown_name if (u.unknown)
     return UcnFault.overflow if (u.overflow)
     return UcnFault.control if (u.cp < 0x20u || (u.cp >= 0x7Fu && u.cp < 0xA0u))
     return UcnFault.basic if (u.cp < 0xA0u)
@@ -263,9 +416,9 @@ def private cut_token(var lx : FlexLexer; n : int) {
 //! the identifier rule's token, as clang lexes it: a UCN clang refuses (`UcnFault`) ends the name
 //! before it, and first is BAD_UCN, a token of its own; so does Unicode whitespace or a code point
 //! past U+10FFFF, which first is OTHER, as a first UCN Annex D.1 does not admit is - each cut back to
-//! the UCN. Else UCN_IDENTIFIER when a UCN is in it - any other past the first character, as clang
-//! takes one there, and a named `\N{...}`, which `pp_next` refuses - and IDENTIFIER, interned, when
-//! none is.
+//! the UCN. A `\N` that is no UCN ends the name before its backslash, which first is OTHER alone.
+//! Else UCN_IDENTIFIER when a UCN is in it - any other past the first character, as clang takes one
+//! there - and IDENTIFIER, interned, when none is.
 [arch(at="ARCHITECTURE.md#pp-tokens")]
 def private identifier_or_ucn(var lx : FlexLexer) : int {
     let p = unsafe(lx.data + lx.tok.start)
@@ -279,12 +432,17 @@ def private identifier_or_ucn(var lx : FlexLexer) : int {
         }
         let u = read_ucn(p, i, len)
         let fault = ucn_fault(u)
-        let ends = !u.named && (fault != UcnFault.none || unicode_space(u.cp) || u.cp > 0x10FFFFu)
+        if (fault == UcnFault.incomplete) {
+            cut_token(lx, max(i, 1))
+            return int(PpTok.OTHER) if (i == 0)
+            break
+        }
+        let ends = fault != UcnFault.none || unicode_space(u.cp) || u.cp > 0x10FFFFu
         if (ends && i > 0) {
             cut_token(lx, i)
             break
         }
-        if (i == 0 && !u.named && (ends || !in_ranges(ANNEX_D, u.cp) || in_ranges(ANNEX_D2, u.cp))) {
+        if (i == 0 && (ends || !in_ranges(ANNEX_D, u.cp) || in_ranges(ANNEX_D2, u.cp))) {
             cut_token(lx, u.stop)
             return int(fault != UcnFault.none ? PpTok.BAD_UCN : PpTok.OTHER)
         }
@@ -293,6 +451,28 @@ def private identifier_or_ucn(var lx : FlexLexer) : int {
     }
     intern(lx)
     return int(ucn ? PpTok.UCN_IDENTIFIER : PpTok.IDENTIFIER)
+}
+
+//! the pp-number rule's token, as clang lexes it: a named UCN continues the number when clang reads
+//! it as a name's, and else ends the number before its backslash
+[arch(at="ARCHITECTURE_UCN.md#pp-ucn-names")]
+def private pp_number(var lx : FlexLexer) : int {
+    let p = unsafe(lx.data + lx.tok.start)
+    let len = lx.tok.len
+    var i = 0
+    while (i < len) {
+        if (int(unsafe(p[i])) != '\\' || i + 1 >= len || int(unsafe(p[i + 1])) != 'N') {
+            i++
+            continue
+        }
+        let u = read_ucn(p, i, len)
+        if (ucn_fault(u) != UcnFault.none || unicode_space(u.cp)) {
+            cut_token(lx, i)
+            break
+        }
+        i = u.stop
+    }
+    return int(PpTok.PP_NUMBER)
 }
 
 // whether the `len` bytes at `p` hold a backslash, which only a UCN puts in an identifier
@@ -304,10 +484,10 @@ def private has_backslash(p : uint8 const?; len : int) : bool {
 }
 
 //! The name the identifier spelled by the `len` bytes at `p` stands for, into `lx.name` with a zero
-//! after it: each UCN the code point it names in UTF-8 (C11 6.4.3) - `\uXXXX`, `\UXXXXXXXX` and
-//! the delimited `\u{...}` clang reads - the other bytes as they are. False when a UCN names what
-//! an identifier cannot hold - a character below U+00A0, a surrogate, a code point past U+10FFFF -
-//! or is a named one, which is not read: such a name keeps its bytes.
+//! after it: each UCN the code point it names in UTF-8 (C11 6.4.3) - `\uXXXX`, `\UXXXXXXXX`, the
+//! delimited `\u{...}` and the named `\N{...}` clang reads - the other bytes as they are. False when
+//! a UCN names what an identifier cannot hold - a character below U+00A0, a surrogate, a code point
+//! past U+10FFFF - or a name clang does not know: such a name keeps its bytes.
 [arch(at="ARCHITECTURE.md#pp-tokens")]
 def private decode_name(var lx : PpLexer; p : uint8 const?; len : int) : bool {
     lx.name |> clear()
@@ -321,7 +501,7 @@ def private decode_name(var lx : PpLexer; p : uint8 const?; len : int) : bool {
             continue
         }
         let u = read_ucn(p, i, len)
-        return false if (u.named || ucn_fault(u) != UcnFault.none || u.cp > 0x10FFFFu)
+        return false if (ucn_fault(u) != UcnFault.none || u.cp > 0x10FFFFu)
         put_utf8(lx.name, u.cp)
         i = u.stop
     }
@@ -393,8 +573,8 @@ def private pp_scan(var lx : FlexLexer) : bool {  // nolint:STYLE038 - a rule li
     rule("(?:[a-zA-Z_$\\u00A8\\u00AA\\u00AD\\u00AF\\u00B2-\\u00B5\\u00B7-\\u00BA\\u00BC-\\u00BE\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u00FF\\u0100-\\u02FF\\u0370-\\u167F\\u1681-\\u180D\\u180F-\\u1DBF\\u1E00-\\u1FFF\\u200B-\\u200D\\u202A-\\u202E\\u203F-\\u2040\\u2054\\u2060-\\u206F\\u2070-\\u20CF\\u2100-\\u218F\\u2460-\\u24FF\\u2776-\\u2793\\u2C00-\\u2DFF\\u2E80-\\u2FFF\\u3004-\\u3007\\u3021-\\u302F\\u3031-\\u303F\\u3040-\\uD7FF\\uF900-\\uFD3D\\uFD40-\\uFDCF\\uFDF0-\\uFE1F\\uFE30-\\uFE44\\uFE47-\\uFFFD\\U00010000-\\U0001FFFD\\U00020000-\\U0002FFFD\\U00030000-\\U0003FFFD\\U00040000-\\U0004FFFD\\U00050000-\\U0005FFFD\\U00060000-\\U0006FFFD\\U00070000-\\U0007FFFD\\U00080000-\\U0008FFFD\\U00090000-\\U0009FFFD\\U000A0000-\\U000AFFFD\\U000B0000-\\U000BFFFD\\U000C0000-\\U000CFFFD\\U000D0000-\\U000DFFFD\\U000E0000-\\U000EFFFD]|\\\\u[0-9a-fA-F]\{4\}|\\\\U[0-9a-fA-F]\{8\}|\\\\u\\\{[0-9a-fA-F]+\\\}|\\\\N\\\{[^}\\n]*\\\})(?:[a-zA-Z_$0-9\\u0080-\\u0084\\u0086-\\u009F\\u00A1-\\u167F\\u1681-\\u180D\\u180F-\\u1FFF\\u200B-\\u2027\\u202A-\\u202E\\u2030-\\u205E\\u2060-\\u2FFF\\u3001-\\uD7FF\\uE000-\\U0010FFFF]|\\\\u[0-9a-fA-F]\{4\}|\\\\U[0-9a-fA-F]\{8\}|\\\\u\\\{[0-9a-fA-F]+\\\}|\\\\N\\\{[^}\\n]*\\\})*") {
         lx |> emit(identifier_or_ucn(lx))
     }
-    rule("\\.?[0-9](?:[0-9a-zA-Z_.\\u0080-\\u0084\\u0086-\\u009F\\u00A1-\\u167F\\u1681-\\u180D\\u180F-\\u1FFF\\u200B-\\u2027\\u202A-\\u202E\\u2030-\\u205E\\u2060-\\u2FFF\\u3001-\\uD7FF\\uE000-\\U0010FFFF]|\\\\u[0-9a-fA-F]\{4\}|\\\\U[0-9a-fA-F]\{8\}|[eEpP][+\\-])*") {
-        lx |> emit(PpTok.PP_NUMBER)
+    rule("\\.?[0-9](?:[0-9a-zA-Z_.\\u0080-\\u0084\\u0086-\\u009F\\u00A1-\\u167F\\u1681-\\u180D\\u180F-\\u1FFF\\u200B-\\u2027\\u202A-\\u202E\\u2030-\\u205E\\u2060-\\u2FFF\\u3001-\\uD7FF\\uE000-\\U0010FFFF]|\\\\u[0-9a-fA-F]\{4\}|\\\\U[0-9a-fA-F]\{8\}|\\\\N\\\{[^}\\n]*\\\}|[eEpP][+\\-])*") {
+        lx |> emit(pp_number(lx))
     }
     rule("[uUL]?'(?:[^'\\\\\\n]|\\\\[^\\n])+'") {
         lx |> emit(PpTok.CHAR_CONSTANT)
@@ -756,16 +936,19 @@ def private diagnose(var lx : PpLexer; what : string) {
     lx.diags |> push(PpDiag(file = lx.file, offset = lx.tok.offset, line = lx.tok.line, col = lx.tok.col, what = what))
 }
 
-//! clang's error at the BAD_UCN token just read, which names `u`: at its backslash, or at the `u`
-//! for digits past 32 bits; diagnosed on a directive's line, and but for those digits in a skipped
-//! group, as clang diagnoses it
+//! clang's error at the BAD_UCN token `t` just read: at its backslash, at the `u` for digits past 32
+//! bits, at the name for a name clang does not know; diagnosed on a directive's line, and but for
+//! those two in a skipped group, as clang diagnoses it
 [arch(at="ARCHITECTURE.md#pp-tokens")]
-def private diagnose_ucn(var lx : PpLexer; u : Ucn) {
+def private diagnose_ucn(var lx : PpLexer; t : FlexToken) {
+    let u = read_ucn(unsafe(lx.flex.data + t.start), 0, t.len)
     let fault = ucn_fault(u)
-    if (fault == UcnFault.overflow) {
-        diagnose(lx, "hex escape sequence out of range")
-        lx.diags[length(lx.diags) - 1].offset++
-        lx.diags[length(lx.diags) - 1].col++
+    if (fault == UcnFault.overflow || fault == UcnFault.unknown_name) {
+        let shift = fault == UcnFault.overflow ? 1 : 3
+        diagnose(lx, fault == UcnFault.overflow ? "hex escape sequence out of range"
+                 : "'{slice(lx.flex.bytes, t.start + 3, t.start + u.stop - 1)}' is not a valid Unicode character name")
+        lx.diags[length(lx.diags) - 1].offset += shift
+        lx.diags[length(lx.diags) - 1].col += shift
     } elif (fault == UcnFault.control) {
         diagnose(lx, "universal character name refers to a control character")
     } elif (fault == UcnFault.basic) {
@@ -774,7 +957,7 @@ def private diagnose_ucn(var lx : PpLexer; u : Ucn) {
         diagnose(lx, "invalid universal character")
     }
     lx.diags[length(lx.diags) - 1].on_lines = true
-    lx.diags[length(lx.diags) - 1].when_skipped = fault != UcnFault.overflow
+    lx.diags[length(lx.diags) - 1].when_skipped = fault != UcnFault.overflow && fault != UcnFault.unknown_name
 }
 
 // a delimiter byte as clang's diagnostic prints it: a printable ASCII byte and a blank but the newline
@@ -856,14 +1039,6 @@ def private diagnose_raw_string(var lx : PpLexer; t : FlexToken) {
     lx.diags[length(lx.diags) - 1].on_lines = true
 }
 
-// whether the `len` bytes at `p` hold a named UCN, `\N{`
-def private has_named_ucn(p : uint8 const?; len : int) : bool {
-    for (i in range(len - 2)) {
-        return true if (int(unsafe(p[i])) == '\\' && int(unsafe(p[i + 1])) == 'N' && int(unsafe(p[i + 2])) == '{')
-    }
-    return false
-}
-
 // whether the string literal token `t` is a raw string whose delimiter a line splice breaks
 def private is_spliced_raw_string(lx : PpLexer; t : FlexToken) : bool {
     let open = literal_open(lx, t)
@@ -904,10 +1079,7 @@ def pp_next(var lx : PpLexer) : bool {
         refuse_spliced_raw_string(lx)
     } elif (t.kind == int(PpTok.BAD_UCN)) {
         lx.tok.kind = int(PpTok.OTHER)
-        diagnose_ucn(lx, read_ucn(unsafe(lx.flex.data + t.start), 0, t.len))
-    } elif (t.kind == int(PpTok.UCN_IDENTIFIER) && has_named_ucn(unsafe(lx.flex.data + t.start), t.len)) {
-        diagnose(lx, "a named universal character name is not supported")
-        lx.diags[length(lx.diags) - 1].on_lines = true
+        diagnose_ucn(lx, t)
     }
     return true
 }

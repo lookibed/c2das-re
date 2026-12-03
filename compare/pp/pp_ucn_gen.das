@@ -1,6 +1,6 @@
 options gen2
 
-module pp_ucn_names public
+module pp_ucn_gen public
 
 require strings
 require math
@@ -17,12 +17,12 @@ require daslib/cmp
 let UCN_NAMES_PATH = "frontend/pp_ucn_names.das"
 
 //! The names a block holds.
-let UCN_BLOCK = 16
+let private UCN_BLOCK = 16
 
 //! A block entry's shared-prefix length is the byte `UCN_PREFIX_BASE + n`, `n` at most `UCN_PREFIX_MAX`:
 //! printable ASCII with no `"`, `\`, `{` or `}`, so a das string literal holds it as it is.
-let UCN_PREFIX_BASE = 35
-let UCN_PREFIX_MAX = 56
+let private UCN_PREFIX_BASE = 35
+let private UCN_PREFIX_MAX = 56
 
 // the alias kinds clang's table holds; an abbreviation or a figment is no name to it
 let private KEPT_ALIASES <- ["correction", "control", "alternate"]
@@ -191,6 +191,8 @@ def private module_text(data : UcnData; version : string) : string {
         w |> write("//! (`frontend/ARCHITECTURE_UCN.md#pp-ucn-table`).\n\n")
         w |> write("//! The Unicode version the names are of.\n")
         w |> write("let UCN_NAMES_UNICODE = \"{version}\"\n\n")
+        w |> write("//! A name's first byte in a block is this + n, n the bytes it shares with the name before it.\n")
+        w |> write("let UCN_PREFIX_BASE = {UCN_PREFIX_BASE}\n\n")
         w |> write("//! The names, sorted by their bytes, {UCN_BLOCK} a block: each a byte `{to_char(UCN_PREFIX_BASE)}` + n, n the bytes it shares\n")
         w |> write("//! with the name before it in the block (0 for the first), the rest of the name, `:` and the code point\n")
         w |> write("//! in hex; a `,` between two.\n")
