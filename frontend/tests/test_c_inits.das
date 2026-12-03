@@ -335,4 +335,5 @@ def test_embed_items(t : T?) {
     t |> equal(embed_inits_of("unsigned char g[] = \{\n#embed \"hi.bin\" prefix(1,)\n\};\n"), "error: t.c:2:1: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
     t |> equal(embed_inits_of("int f[] = \{\n  #  embed \"hi.bin\"\n\};\n"), "error: t.c:2:3: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
     t |> equal(embed_inits_of("int f[] = \{\n#\\\nembed \"hi.bin\"\n\};\n"), "error: t.c:2:1: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
+    t |> equal(embed_inits_of("int f[] = \{\n# \\\n  embed \"hi.bin\"\n\};\n"), "error: t.c:2:1: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
 }
