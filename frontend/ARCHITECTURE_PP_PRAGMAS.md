@@ -125,7 +125,7 @@ names, the switch's name or the `FENV_ROUND` line's end; 0 for every other entry
 Clang's `-E` and its compile read a pragma's operands differently, and the two views follow them:
 the print view (`Preprocessor.print_view`) is `-E`'s (section 13), and every other reader with an
 expansion takes the compile's. There `pack`, `STDC FENV_ROUND`, `push_macro`, `pop_macro`,
-`message` and `GCC warning`/`error` pull their operands one macro-expanded token at a time
+`message`, `GCC warning`/`error` and `clang section` pull their operands one macro-expanded token at a time
 (`pulled_operands`, the expansion's `operands_pull`), only as far as the handler's grammar looks
 (`operand_at`, `operand_is`), so a `_Pragma` past the token a handler stops at never runs. A
 `_Pragma` met while pulling is done as one, except a well-formed `pack` or `STDC` one - a pragma
@@ -166,7 +166,11 @@ token, `expected parameter declarator`, `declaration of anonymous struct must be
 
 `clang_section` reads `#pragma clang section` as clang's compile does, before its line goes into the
 ledger: `kind = "name"` pairs to the line's end, the kind one of `bss`, `data`, `rodata`, `text` and
-`relro`, the name one or more plain string literals concatenated and read unexpanded. A token that is
+`relro`, the name one or more plain string literals concatenated. The operands are pulled one token at
+a time (section 104) in the modes clang's handler lexes them: the first kind and every `=`
+macro-expanded, so a macro may give a kind, an `=` or a whole pair; the name's literals and the token
+after them, the next pair's kind, unexpanded (`raw_operand_at`, clang's `LexUnexpandedToken`), so a
+macro there is no string literal or kind, while a macro's expansion under way goes on. A token that is
 no kind, a kind without `=`, and a name that is no plain string literal are clang's errors at that
 token ("expected one of [bss|data|rodata|text|relro] section kind in '#pragma clang section'",
 "expected '=' following '#pragma clang section <kind>'", "expected string literal in pragma clang

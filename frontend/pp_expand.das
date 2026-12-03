@@ -129,7 +129,8 @@ class PpExpander : PpExpansion {
     def override operands_open(var pp : Preprocessor; from : int) : void {
         open_operands(self, pp, from)
     }
-    def override operands_pull(var pp : Preprocessor) : bool => pull_operand(self, pp)
+    def override operands_pull(var pp : Preprocessor) : bool => pull_operand(self, pp, false)
+    def override operands_pull_raw(var pp : Preprocessor) : bool => pull_operand(self, pp, true)
     def override operands_hand_on() : void {
         pull_last_macro = true
     }
@@ -1697,16 +1698,17 @@ def private open_operands(var ex : PpExpander; var pp : Preprocessor; from : int
 }
 
 //! the next operand macro-expanded onto `pp.line`, an inner pack or STDC `_Pragma` one annotation
-//! token, any other inner pragma done on the way with its entries `unprinted`; false at the line's end
+//! token, any other inner pragma done on the way with its entries `unprinted`; with `raw` the next
+//! token unexpanded (`read_raw`); false at the line's end
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
-def private pull_operand(var ex : PpExpander; var pp : Preprocessor) : bool {
+def private pull_operand(var ex : PpExpander; var pp : Preprocessor; raw : bool) : bool {
     return false if (ex.pull_ended)
     var line <- pp.line
     var line_text <- pp.line_text
     let outer = pp.in_unprinted_operands
     pp.in_unprinted_operands = true
     var t : PpOutToken
-    let more = next_expanded(ex, pp, t)
+    let more = raw ? read_raw(ex, pp, t) != -2 : next_expanded(ex, pp, t)
     pp.in_unprinted_operands = outer
     pp.line <- line
     pp.line_text <- line_text

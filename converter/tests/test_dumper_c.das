@@ -315,6 +315,12 @@ def test_dumper_c_pragma_clang_section(t : T?) {
     t |> equal(both_refuse("cs_macro.c", "#define D \".d\"\n#pragma clang section data=D\nint g;\n"), "2:28: expected string literal in pragma clang section")
     t |> equal(both_refuse("cs_wide.c", "#pragma clang section data=L\".w\"\nint g;\n"), "1:28: expected string literal in pragma clang section")
     t |> equal(both_refuse("cs_conflict.c", "#pragma clang section data=\".s\" bss=\".s\"\nint g = 1;\n"), "1:33: this causes a section type conflict with a prior #pragma section")
+    // clang refuses each: its first kind and every `=` read macro-expanded, a name and the kind after it unexpanded (clang 22.1.8 -fsyntax-only: probes zz/s06.c, s07.c, s11.c, s12.c, s14.c)
+    t |> equal(both_refuse("cs_kind_after.c", "#define K data\n#pragma clang section bss=\".b\" K=\".k\"\nint g;\n"), "2:32: expected one of [bss|data|rodata|text|relro] section kind in '#pragma clang section'")
+    t |> equal(both_refuse("cs_kind_bad.c", "#define B foo\n#pragma clang section B=\".k\"\nint g;\n"), "2:23: expected one of [bss|data|rodata|text|relro] section kind in '#pragma clang section'")
+    t |> equal(both_refuse("cs_name_after.c", "#define S \".k\"\n#pragma clang section data=\".a\" S\nint g;\n"), "2:33: expected one of [bss|data|rodata|text|relro] section kind in '#pragma clang section'")
+    t |> equal(both_refuse("cs_kind_conflict.c", "#define K data\n#pragma clang section bss=\".c\"\n#pragma clang section K=\".c\"\nint g;\n"), "3:23: this causes a section type conflict with a prior #pragma section")
+    t |> equal(both_refuse("cs_equal_macro.c", "#define EQ =\n#define S \".k\"\n#pragma clang section data EQ S\nint g;\n"), "3:31: expected string literal in pragma clang section")
 }
 
 [test(description = "loop hints through Dumper C - `clang loop` options, `unroll` with and without a count (a macro's too), `GCC unroll`, `nounroll`, `unroll_and_jam`, `nounroll_and_jam`, `_Pragma`, after a label and an `if`, malformed forms clang ignores - print what the native build prints and give Dumper A's C-IR; a hint before no loop and a duplicate option are clang's error at clang's place (clang 22.1.8: probes d1/pragma_loop_hints.c, lh2.c, lh/c01.c)", timeout = 600)]

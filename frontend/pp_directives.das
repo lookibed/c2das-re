@@ -366,6 +366,7 @@ class PpExpansion {
         pass
     }
     def operands_pull(var pp : Preprocessor) : bool => false
+    def operands_pull_raw(var pp : Preprocessor) : bool => false
     def operands_hand_on() : void {
         pass
     }
@@ -2427,6 +2428,17 @@ def private operand_at(var pp : Preprocessor; i : int) : bool {
     return i < length(pp.line)
 }
 
+//! whether `pp.line` has a token `i`, the operands pulled up to it unexpanded when they are read one
+//! at a time, as clang's `LexUnexpandedToken` reads them: a macro's expansion under way goes on, no
+//! other starts
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
+def private raw_operand_at(var pp : Preprocessor; i : int) : bool {
+    while (pp.pulling && length(pp.line) <= i && pp.expansion->operands_pull_raw(pp)) {
+        pass
+    }
+    return i < length(pp.line)
+}
+
 //! whether operand `i` of `pp.line`, pulled when the operands are read one at a time, is of `kind`
 def private operand_is(var pp : Preprocessor; i : int; kind : PpTok) : bool => operand_at(pp, i) && pp.line[i].kind == int(kind)
 
@@ -2820,7 +2832,12 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
         }
     }
     if (n >= 2 && pp.line[0].sym == pp.sym_clang && line_word(pp, 1) == "section") {
-        clang_section(pp)
+        let pulled = pulled_operands(pp, 2) {
+            clang_section(pp)
+        }
+        if (!pulled) {
+            clang_section(pp)
+        }
     }
     return if (layout_pragma(pp, at))
     let kept = length(pp.pragmas)
@@ -2856,30 +2873,31 @@ def private section_kind_flags(kind : string) : int {
 }
 
 //! `#pragma clang section` of `pp.line` read as clang's compile reads it: `kind = "name"` pairs, the
-//! name plain string literals concatenated and not macro-expanded; the first malformed pair is
-//! clang's error at its token and ends the line, and a name given flags other than those an earlier
-//! pair gave it is clang's section type conflict at its kind
+//! first kind and every `=` macro-expanded, each name's plain string literals concatenated and read
+//! unexpanded with the token after them, the next pair's kind; the first malformed pair is clang's error at its token and
+//! ends the line, and a name given flags other than those an earlier pair gave it is clang's section
+//! type conflict at its kind
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-section")]
 def private clang_section(var pp : Preprocessor) {
     var i = 2
-    while (i < length(pp.line)) {
+    while (operand_at(pp, i)) {
         let kind = line_is(pp, i, PpTok.IDENTIFIER) ? pp_name(pp, pp.line[i].sym) : ""
         let flags = section_kind_flags(kind)
         if (flags == 0) {
             diagnose_compile_as(pp, PpSeverity.error, pp.line[i], "expected one of [bss|data|rodata|text|relro] section kind in '#pragma clang section'")
             return
         }
-        if (!line_is(pp, i + 1, PpTok.ASSIGN)) {
+        if (!operand_is(pp, i + 1, PpTok.ASSIGN)) {
             diagnose_compile_as(pp, PpSeverity.error, i + 1 < length(pp.line) ? pp.line[i + 1] : line_end(pp), "expected '=' following '#pragma clang section {kind}'")
             return
         }
         var j = i + 2
-        if (!plain_string(pp, j)) {
+        if (!raw_operand_at(pp, j) || !plain_string(pp, j)) {
             diagnose_compile_as(pp, PpSeverity.error, j < length(pp.line) ? pp.line[j] : line_end(pp), "expected string literal in pragma clang section")
             return
         }
         var inscope text : array<uint8>
-        while (plain_string(pp, j)) {
+        while (raw_operand_at(pp, j) && plain_string(pp, j)) {
             read_plain_string(pp, text, pp.line_text, pp.line[j])
             j++
         }
