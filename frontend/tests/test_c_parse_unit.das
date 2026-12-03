@@ -476,6 +476,19 @@ def test_pragma_annotation_positions(t : T?) {
     t |> equal(source_error("static\n#pragma align=natural\nint x;\n"), "main.c:2:9: expected identifier or '('") // clang refuses
     t |> equal(source_error("int g(int a,\n#pragma align=natural\n int b);\n"), "main.c:2:9: expected parameter declarator") // clang refuses
     t |> equal(source_error("int h(void) \{ return 1 +\n#pragma align=natural\n 2; \}\n"), "main.c:2:9: expected expression") // clang refuses
+    // STDC between members, at a compound statement's start, at another statement's place; an ignored pack makes no
+    // annotation; two annotations of one place keep their lines' order; an annotation stands before a split `::` and at
+    // the unit's end (clang 22.1.8 -fsyntax-only: probes d1/ctl2, ctl2b, ctl6, ctl8, ctl12, ctl17, ctl19a, ctl19b, ctl20, ctl21)
+    t |> equal(source_error("struct S \{ int a;\n#pragma STDC FENV_ROUND FE_UPWARD\n int b; \};\n"), "main.c:2:34: this pragma cannot appear in struct declaration") // clang refuses
+    t |> equal(source_error("struct S \{ int a;\n#pragma STDC FP_CONTRACT ON\n int b; \};\n"), "main.c:2:14: this pragma cannot appear in struct declaration") // clang refuses
+    t |> equal(source_error("void f(void) \{\n#pragma STDC FP_CONTRACT ON\n#pragma STDC FENV_ROUND FE_UPWARD\n\}\n"), "")
+    t |> equal(source_error("void f(void) \{ int x = 0;\n#pragma STDC FENV_ACCESS ON\n\}\n"), "main.c:2:14: '#pragma STDC FENV_ACCESS' can only appear at file scope or at the start of a compound statement") // clang refuses
+    t |> equal(source_error("void f(void) \{ int x = 0;\n#pragma STDC FP_CONTRACT ON\n\}\n"), "main.c:2:14: '#pragma fp_contract' can only appear at file scope or at the start of a compound statement") // clang refuses
+    t |> equal(source_error("int x = 1 +\n#pragma pack(foo)\n2;\n"), "")
+    t |> equal(source_error("int x = 1 +\n#pragma STDC FP_CONTRACT ON\n#pragma pack(1)\n2;\n"), "main.c:2:14: expected expression") // clang refuses
+    t |> equal(source_error("int x = 1 +\n#pragma pack(1)\n#pragma STDC FP_CONTRACT ON\n2;\n"), "main.c:2:9: expected expression") // clang refuses
+    t |> equal(source_error("int a = 1 ? 2\n#pragma pack(1)\n:: 3;\n"), "main.c:2:9: expected ':'") // clang refuses
+    t |> equal(source_error("int a = 1 +\n#pragma pack(1)\n"), "main.c:2:9: expected expression") // clang refuses
     // a `ms_struct` annotation is taken at file scope, a compound statement's start and a statement's place, never among a
     // record's members (clang 22.1.8 -fsyntax-only: probes d1/ms_pos.c, ms2, ms9, ms13, ms14, ms_label_rbrace, op_pos)
     t |> equal(source_error("#pragma ms_struct on\nvoid f(int y) \{\n#pragma ms_struct off\nint z = 1;\n#pragma ms_struct on\n z++;\n if (y)\n#pragma ms_struct off\n ;\nl:\n#pragma ms_struct on\n z++;\n\}\n"), "")

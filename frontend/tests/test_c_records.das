@@ -183,6 +183,12 @@ def test_pragma_align(t : T?) {
     t |> equal(cir_of(text), "struct A 5/1 packed \{c:1@0 i:2@1\}; int:8:false:char; int:32:true:int; struct B 8/4 \{c:1@0 i:2@4\}; struct C 5/1 packed \{c:1@0 i:2@1\}; struct D 8/4 \{c:1@0 i:2@4\}; struct E 8/4 \{c:1@0 i:2@4\}; struct F 8/4 \{c:1@0 i:2@4\}; struct G 16/8 \{c:1@0 i:9@8\}; float:64:double; struct H 8/4 \{c:1@0 i:2@4\}; struct I 8/4 \{c:1@0 i:2@4\}; struct J 8/4 \{c:1@0 i:2@4\} | record 0 2:8 | record 3 4:8 | record 4 6:8 | record 5 8:8 | record 6 11:8 | record 7 14:8 | record 8 16:8 | record 10 18:8 | record 11 21:8 | record 12 27:8")
 }
 
+[test(description = "a pack inside a record's body, after three annotations, is not applied to that record: the ledger entry maps past every annotation before it (clang 22.1.8 native sizeof 8: probe d1/ctl22.c)")]
+def test_pack_after_annotations(t : T?) {
+    let text = "#pragma pack(4)\n#pragma pack(4)\n#pragma pack(4)\nstruct A \{\n#pragma pack(1)\n char c; int i; \};\n"
+    t |> success(starts_with(cir_of(text), "struct A 8/4 \{c:1@0 i:2@4\}"), cir_of(text))
+}
+
 [test(description = "a linux `long double` member is 16 bytes aligned to 16, in an array, a union, a nested record and a flexible member too, while sizeof keeps the C-IR's 8; under msvc it is 8 aligned to 8")]
 def test_long_double_members(t : T?) {
     t |> equal(cir_of("struct LD \{ char c; long double x; \}; struct LA \{ char c; long double x[2]; \}; union U \{ char c; long double x; \}; struct H \{ char c; union U u; \}; struct G \{ char c; long double fl[]; \};"),
