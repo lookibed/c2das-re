@@ -196,7 +196,7 @@ condition and body; clang nests each case's statement under its `CaseStmt`, and 
 under the other, which the dumper flattens into `case` and `default` marker statements followed
 by the statement, wherever in the body they sit (Duff's device keeps its nesting). A case value
 is clang's, since the JSON writes a `ConstantExpr` without its value on most labels: the libclang pass
-keeps `clang_Cursor_Evaluate`'s value of each end by the function, the label's first token and its ordinal among
+keeps the value of each end Sema folds in its constant context (`clang_Cursor_Evaluate`'s, else the fold of the `__builtin_constant_p` section) by the function, the label's first token and its ordinal among
 the labels there in tree order, whatever file spells it (a nested macro, a `.def` included twice), refused where libclang walks more labels
 there than the dump writes (one in a `typeof`), so a cast narrows it and a GNU-folded label is clang's value; a GNU case range (`case
 1 ... 3`) is a `case` with `hi`, and every value is as the controlling type holds it but a plain label of a signed type no wider than an unsigned controlling type, which keeps its own type's value (`case -1:` under `unsigned` is -1, the emitter's `-1u`); an empty one (`lo` above `hi` there) is no marker, its statement stays. A function's labels are read before its body (a `GotoStmt` names its
@@ -279,7 +279,7 @@ is 0) except across a comma operator, whose right operand the generator emits on
 (`probes/test_toolchain.das`), `(x, x)` with them. So does a key two calls share with different
 answers (one macro expansion spelling both from one token, a nested expansion placing two calls
 at one spelling and one expansion site included: a refusal, never a wrong value), and a call the
-pass never saw.
+pass never saw. A case label is folded in a constant context, where a call the evaluator cannot fold answers 0, or 1 when its argument folds there with a comma's left operand (`EvaluateBuiltinConstantP`): `context_value` computes the label in each node's type above such calls (an integer, a floating value, a null-based or string address, `__builtin_expect`); an `offsetof` or another builtin over one fails closed.
 
 ### Macro names {#macro-names}
 

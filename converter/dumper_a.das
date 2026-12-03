@@ -964,6 +964,326 @@ def private evaluated_int(var c : CXCursor; var v : int64&) : bool {
     return folded
 }
 
+// a value of a case label's constant-context fold (`context_value`): an integer, an address
+// counted from the null pointer included, a floating value, or an address into a string literal,
+// which only `__builtin_constant_p` reads
+let CV_INT = 0
+let CV_FLOAT = 1
+let CV_STRING = 2
+
+struct ContextValue {
+    k : int
+    i : int64
+    f : double
+}
+
+// the width and signedness of integer type `t` (an enum's, its underlying type's; `_Bool` one
+// bit, a pointer 64 unsigned bits), false for any other type
+def private int_shape(var t : CXType; var w : int&; var is_signed : bool&) : bool {
+    var ct = clang_getCanonicalType(t)
+    if (ct.kind == CXTypeKind.Enum) {
+        ct = clang_getCanonicalType(clang_getEnumDeclIntegerType(clang_getTypeDeclaration(ct)))
+    }
+    let k = ct.kind
+    is_signed = k == CXTypeKind.Char_S || k == CXTypeKind.SChar || k == CXTypeKind.Short || k == CXTypeKind.Int || k == CXTypeKind.Long || k == CXTypeKind.LongLong || k == CXTypeKind.Int128
+    let is_unsigned = k == CXTypeKind.Bool || k == CXTypeKind.Char_U || k == CXTypeKind.UChar || k == CXTypeKind.UShort || k == CXTypeKind.UInt || k == CXTypeKind.ULong || k == CXTypeKind.ULongLong || k == CXTypeKind.UInt128 || k == CXTypeKind.Pointer
+    w = k == CXTypeKind.Bool ? 1 : int(clang_Type_getSizeOf(ct)) * 8
+    return (is_signed || is_unsigned) && w > 0
+}
+
+def private is_floating(var t : CXType) : bool {
+    let k = clang_getCanonicalType(t).kind
+    return k == CXTypeKind.Float || k == CXTypeKind.Double || k == CXTypeKind.LongDouble
+}
+
+// value `x` of type `from` converted to type `t` as C converts it (C11 6.3.1): an integer held in
+// its width, a floating value truncated toward zero, which must fit; false where no constant
+// results (an address into a string turned into an integer)
+def private converted_value(var t : CXType; var from : CXType; x : ContextValue; var out : ContextValue&) : bool {
+    var w = 0
+    var is_signed = false
+    if (is_floating(t)) {
+        var fw = 0
+        var from_signed = false
+        let wide_unsigned = x.k == CV_INT && int_shape(from, fw, from_signed) && !from_signed && fw >= 64 && x.i < 0l
+        let f = x.k == CV_FLOAT ? x.f : wide_unsigned ? double(uint64(x.i)) : double(x.i)
+        out = ContextValue(k = CV_FLOAT, f = clang_getCanonicalType(t).kind == CXTypeKind.Float ? double(float(f)) : f)
+        return x.k != CV_STRING
+    }
+    if (!int_shape(t, w, is_signed)) {
+        return false
+    }
+    if (x.k == CV_STRING) {
+        out = x
+        return clang_getCanonicalType(t).kind == CXTypeKind.Pointer
+    }
+    if (x.k == CV_FLOAT) {
+        let limit = w >= 64 ? 9223372036854775808.0lf : double(1l << int64(w - (is_signed ? 1 : 0)))
+        let low = is_signed ? -limit : -1.0lf
+        if (w > 1 && (x.f <= low - 1.0lf || x.f >= limit || (w >= 64 && !is_signed && x.f < 0.0lf))) {
+            return false
+        }
+        out = ContextValue(k = CV_INT, i = w == 1 ? (x.f != 0.0lf ? 1l : 0l) : int64(x.f))
+        return true
+    }
+    out = ContextValue(k = CV_INT, i = w == 1 ? (x.i != 0l ? 1l : 0l) : held_in(CirType(k = "int", w = w, is_signed = is_signed), x.i))
+    return true
+}
+
+// the expression children of cursor `c`, a cast's type reference left out
+def private expr_kids(var c : CXCursor) : array<CXCursor> {
+    var kids : array<CXCursor>
+    clang_visitChildren(c) $(var kid, _parent) {
+        if (clang_isExpression(clang_getCursorKind(kid)) != 0u) {
+            kids |> push(kid)
+        }
+        return CXChildVisitResult.Continue
+    }
+    return <- kids
+}
+
+// the evaluator's fold of expression cursor `c` into `x`: an integer, a floating value or a string
+def private evaluated_value(var c : CXCursor; var x : ContextValue&) : bool {
+    var res = clang_Cursor_Evaluate(c)
+    if (res == null) {
+        return false
+    }
+    let kind = clang_EvalResult_getKind(res)
+    if (kind == CXEvalResultKind.Int) {
+        x = ContextValue(k = CV_INT, i = clang_EvalResult_getAsLongLong(res))
+    } elif (kind == CXEvalResultKind.Float) {
+        x = ContextValue(k = CV_FLOAT, f = clang_EvalResult_getAsDouble(res))
+    } elif (kind == CXEvalResultKind.StrLiteral) {
+        x = ContextValue(k = CV_STRING)
+    }
+    clang_EvalResult_dispose(res)
+    return kind == CXEvalResultKind.Int || kind == CXEvalResultKind.Float || kind == CXEvalResultKind.StrLiteral
+}
+
+let EXPECT = "__builtin_expect"
+let EXPECT_WITH_PROBABILITY = "__builtin_expect_with_probability"
+
+// clang's value of integer expression cursor `c` in a constant context, the one Sema folds a case
+// label in (`EvaluateKnownConstInt`)
+def private context_int(var c : CXCursor; var v : int64&) : bool {
+    var x : ContextValue
+    let folded = context_value(c, x, false) && x.k == CV_INT
+    v = x.i
+    return folded
+}
+
+// clang's value of expression cursor `c` in a constant context (`context_int`): the evaluator's
+// fold where it gives one; where it gives none only a `__builtin_constant_p` that folds in no
+// other context can be the cause, which a constant context answers 1 when its argument folds there
+// to a number, the null pointer's offsets or a string's, and 0 otherwise (ExprConstant's
+// `EvaluateBuiltinConstantP`), and each operator above it is computed in its own type. `strict` is
+// that argument's fold, where a comma's left operand must fold too: the evaluator alone takes
+// `(v, 3)` as 3, which the builtin answers 0
+[arch(at="ARCHITECTURE_DUMPER.md#builtin-constant-p")]
+def private context_value(var c : CXCursor; var x : ContextValue&; strict : bool) : bool {
+    let comma = string(clang_getCursorSpelling(c)) == "," || holds_comma(c)
+    if ((!strict || !comma) && evaluated_value(c, x)) {
+        return true
+    }
+    var kids <- expr_kids(c)
+    let kind = clang_getCursorKind(c)
+    var t = clang_getCursorType(c)
+    var a, b : ContextValue
+    if (kind == CXCursorKind.CallExpr) {
+        return context_call(c, kids, x, strict)
+    }
+    if (kind == CXCursorKind.ConditionalOperator) {
+        if (length(kids) != 3 || !context_value(kids[0], a, strict)) {
+            return false
+        }
+        let taken = a.k == CV_FLOAT ? a.f != 0.0lf : a.k == CV_STRING || a.i != 0l
+        var arm = taken ? kids[1] : kids[2]
+        return context_value(arm, b, strict) && converted_value(t, clang_getCursorType(arm), b, x)
+    }
+    let op = kind == CXCursorKind.UnaryOperator ? clang_getCursorUnaryOperatorKind(c) : CXUnaryOperatorKind.CXUnaryOperator_Invalid
+    if (op != CXUnaryOperatorKind.CXUnaryOperator_Invalid) {
+        if (length(kids) != 1 || !context_value(kids[0], a, strict) || a.k == CV_STRING) {
+            return false
+        }
+        if (op == CXUnaryOperatorKind.CXUnaryOperator_LNot) {
+            x = ContextValue(k = CV_INT, i = (a.k == CV_FLOAT ? a.f == 0.0lf : a.i == 0l) ? 1l : 0l)
+            return true
+        }
+        let known = op == CXUnaryOperatorKind.CXUnaryOperator_Minus || op == CXUnaryOperatorKind.CXUnaryOperator_Plus || op == CXUnaryOperatorKind.CXUnaryOperator_Extension || (op == CXUnaryOperatorKind.CXUnaryOperator_Not && a.k == CV_INT)
+        let minus = op == CXUnaryOperatorKind.CXUnaryOperator_Minus
+        let r = a.k == CV_FLOAT ? ContextValue(k = CV_FLOAT, f = minus ? -a.f : a.f) : ContextValue(k = CV_INT, i = minus ? int64(0ul - uint64(a.i)) : op == CXUnaryOperatorKind.CXUnaryOperator_Not ? ~a.i : a.i)
+        return known && converted_value(t, t, r, x)
+    }
+    if (kind == CXCursorKind.BinaryOperator && length(kids) == 2) {
+        return context_binary(c, kids[0], kids[1], x, strict)
+    }
+    // parentheses, a cast, and a node spanning its one operand's text, which is an implicit cast
+    // or a constant expression's wrapper (libclang gives it its operand's kind): the operand
+    // converted to the type. Any other node (an `offsetof`, a builtin call) is no fold here
+    let wraps = length(kids) == 1 && (kind == CXCursorKind.ParenExpr || kind == CXCursorKind.CStyleCastExpr || clang_equalRanges(clang_getCursorExtent(c), clang_getCursorExtent(kids[0])) != 0u)
+    return wraps && context_value(kids[0], a, strict) && converted_value(t, clang_getCursorType(kids[0]), a, x)
+}
+
+// `context_value` of call `c` with expression children `kids` (the callee first): a
+// `__builtin_constant_p`'s answer, `__builtin_expect`'s first argument, the hint aside
+def private context_call(var c : CXCursor; var kids : array<CXCursor>; var x : ContextValue&; strict : bool) : bool {
+    var a : ContextValue
+    var t = clang_getCursorType(c)
+    if (calls_builtin(c, EXPECT) || calls_builtin(c, EXPECT_WITH_PROBABILITY)) {
+        return length(kids) >= 3 && context_value(kids[1], a, strict) && converted_value(t, clang_getCursorType(kids[1]), a, x)
+    }
+    if (!calls_builtin(c, CONSTANT_P) || length(kids) != 2) {
+        return false
+    }
+    x = ContextValue(k = CV_INT, i = context_value(kids[1], a, true) ? 1l : 0l)
+    return true
+}
+
+// `context_value` of binary operator `c` over operands `l` and `r`, which clang has converted to
+// the common type its operator computes in (a shift's to their own, pointer arithmetic's offset
+// to an integer)
+def private context_binary(var c : CXCursor; var l : CXCursor; var r : CXCursor; var x : ContextValue&; strict : bool) : bool {
+    let op = clang_getCursorBinaryOperatorKind(c)
+    var a, b : ContextValue
+    if (!context_value(l, a, strict)) {
+        return false
+    }
+    let logical = op == CXBinaryOperatorKind.CXBinaryOperator_LAnd || op == CXBinaryOperatorKind.CXBinaryOperator_LOr
+    let a_true = a.k == CV_FLOAT ? a.f != 0.0lf : a.k == CV_STRING || a.i != 0l
+    if (logical && (op == CXBinaryOperatorKind.CXBinaryOperator_LAnd) != a_true) {
+        x = ContextValue(k = CV_INT, i = a_true ? 1l : 0l)
+        return true
+    }
+    if (!context_value(r, b, strict)) {
+        return false
+    }
+    if (op == CXBinaryOperatorKind.CXBinaryOperator_Comma) {
+        x = b
+        return true
+    }
+    if (logical) {
+        x = ContextValue(k = CV_INT, i = (b.k == CV_FLOAT ? b.f != 0.0lf : b.k == CV_STRING || b.i != 0l) ? 1l : 0l)
+        return true
+    }
+    var t = clang_getCursorType(c)
+    var lt = clang_getCursorType(l)
+    var rt = clang_getCursorType(r)
+    let l_ptr = clang_getCanonicalType(lt).kind == CXTypeKind.Pointer
+    let r_ptr = clang_getCanonicalType(rt).kind == CXTypeKind.Pointer
+    let additive = op == CXBinaryOperatorKind.CXBinaryOperator_Add || op == CXBinaryOperatorKind.CXBinaryOperator_Sub
+    if (additive && (l_ptr || r_ptr)) {
+        return pointer_arith(op == CXBinaryOperatorKind.CXBinaryOperator_Sub, l_ptr, r_ptr, lt, rt, a, b, x)
+    }
+    if (a.k == CV_STRING || b.k == CV_STRING) {
+        return false
+    }
+    if (a.k == CV_FLOAT || b.k == CV_FLOAT) {
+        return a.k == b.k && float_binary(op, t, a.f, b.f, x)
+    }
+    return int_binary(op, t, lt, a.i, b.i, x)
+}
+
+// integer operator `op` of type `t` over `ai` and `bi`, which hold the left operand's type `lt`
+// (a comparison's common type)
+def private int_binary(op : CXBinaryOperatorKind; var t : CXType; var lt : CXType; ai : int64; bi : int64; var x : ContextValue&) : bool {
+    var w = 0
+    var is_signed = false
+    if (!int_shape(lt, w, is_signed)) {
+        return false
+    }
+    let u64 = !is_signed && w >= 64
+    if (is_comparison(op)) {
+        let less = u64 ? uint64(ai) < uint64(bi) : ai < bi
+        let greater = u64 ? uint64(ai) > uint64(bi) : ai > bi
+        x = ContextValue(k = CV_INT, i = compared(op, less, greater, ai == bi) ? 1l : 0l)
+        return true
+    }
+    var raw = 0l
+    if (op == CXBinaryOperatorKind.CXBinaryOperator_Add || op == CXBinaryOperatorKind.CXBinaryOperator_Sub || op == CXBinaryOperatorKind.CXBinaryOperator_Mul) {
+        // in `uint64`, where an overflow wraps
+        let ua = uint64(ai)
+        let ub = uint64(bi)
+        raw = int64(op == CXBinaryOperatorKind.CXBinaryOperator_Add ? ua + ub : op == CXBinaryOperatorKind.CXBinaryOperator_Sub ? ua - ub : ua * ub)
+    } elif (op == CXBinaryOperatorKind.CXBinaryOperator_Div || op == CXBinaryOperatorKind.CXBinaryOperator_Rem) {
+        if (!int_divide(op == CXBinaryOperatorKind.CXBinaryOperator_Div, u64, ai, bi, raw)) {
+            return false
+        }
+    } elif (op == CXBinaryOperatorKind.CXBinaryOperator_And || op == CXBinaryOperatorKind.CXBinaryOperator_Or || op == CXBinaryOperatorKind.CXBinaryOperator_Xor) {
+        raw = op == CXBinaryOperatorKind.CXBinaryOperator_And ? ai & bi : op == CXBinaryOperatorKind.CXBinaryOperator_Or ? ai | bi : ai ^ bi
+    } elif (op == CXBinaryOperatorKind.CXBinaryOperator_Shl || op == CXBinaryOperatorKind.CXBinaryOperator_Shr) {
+        // a count past the left operand's width is no constant either
+        if (bi < 0l || bi >= int64(w)) {
+            return false
+        }
+        raw = op == CXBinaryOperatorKind.CXBinaryOperator_Shl ? int64(uint64(ai) << uint64(bi)) : u64 ? int64(uint64(ai) >> uint64(bi)) : ai >> bi
+    } else {
+        return false
+    }
+    return converted_value(t, t, ContextValue(k = CV_INT, i = raw), x)
+}
+
+// `ai / bi` (`div`) or `ai % bi` into `raw`, in `uint64` where `u64`: a zero divisor and the one
+// quotient past the type are no constant
+def private int_divide(div : bool; u64 : bool; ai : int64; bi : int64; var raw : int64&) : bool {
+    if (bi == 0l || (!u64 && ai == LONG_MIN && bi == -1l)) {
+        return false
+    }
+    raw = u64 ? int64(div ? uint64(ai) / uint64(bi) : uint64(ai) % uint64(bi)) : (div ? ai / bi : ai % bi)
+    return true
+}
+
+// `p + n`, `n + p`, `p - n` and `p - q` over values `a` and `b` of pointer and integer types `lt`
+// and `rt`: an offset counts the pointee's size, and a difference of two null-based addresses
+// counts it back
+def private pointer_arith(sub : bool; l_ptr : bool; r_ptr : bool; var lt : CXType; var rt : CXType; a : ContextValue; b : ContextValue; var x : ContextValue&) : bool {
+    let size = clang_Type_getSizeOf(clang_getPointeeType(clang_getCanonicalType(l_ptr ? lt : rt)))
+    if (size <= 0l) {
+        return false
+    }
+    if (l_ptr && r_ptr) {
+        let diff = int64(uint64(a.i) - uint64(b.i))
+        x = ContextValue(k = CV_INT, i = diff / size)
+        return sub && a.k == CV_INT && b.k == CV_INT && diff % size == 0l
+    }
+    let base = l_ptr ? a : b
+    let n = l_ptr ? b.i : a.i
+    x = ContextValue(k = base.k, i = int64(uint64(base.i) + uint64((sub ? -n : n) * size)))
+    return (l_ptr || !sub) && (l_ptr ? b.k : a.k) == CV_INT
+}
+
+def private is_comparison(op : CXBinaryOperatorKind) : bool =>
+    op == CXBinaryOperatorKind.CXBinaryOperator_LT || op == CXBinaryOperatorKind.CXBinaryOperator_GT || op == CXBinaryOperatorKind.CXBinaryOperator_LE || op == CXBinaryOperatorKind.CXBinaryOperator_GE || op == CXBinaryOperatorKind.CXBinaryOperator_EQ || op == CXBinaryOperatorKind.CXBinaryOperator_NE
+
+// comparison `op` given how its operands order (a NaN orders neither way and equals nothing)
+def private compared(op : CXBinaryOperatorKind; less : bool; greater : bool; same : bool) : bool {
+    if (op == CXBinaryOperatorKind.CXBinaryOperator_LT || op == CXBinaryOperatorKind.CXBinaryOperator_GT) {
+        return op == CXBinaryOperatorKind.CXBinaryOperator_LT ? less : greater
+    }
+    if (op == CXBinaryOperatorKind.CXBinaryOperator_LE || op == CXBinaryOperatorKind.CXBinaryOperator_GE) {
+        return op == CXBinaryOperatorKind.CXBinaryOperator_LE ? less || same : greater || same
+    }
+    return op == CXBinaryOperatorKind.CXBinaryOperator_EQ ? same : !same
+}
+
+// a floating operator over `a` and `b`, the result held in type `t`: arithmetic in `t`, a
+// comparison an `int`
+def private float_binary(op : CXBinaryOperatorKind; var t : CXType; a : double; b : double; var x : ContextValue&) : bool {
+    var f = 0.0lf
+    if (op == CXBinaryOperatorKind.CXBinaryOperator_Add) {
+        f = a + b
+    } elif (op == CXBinaryOperatorKind.CXBinaryOperator_Sub) {
+        f = a - b
+    } elif (op == CXBinaryOperatorKind.CXBinaryOperator_Mul) {
+        f = a * b
+    } elif (op == CXBinaryOperatorKind.CXBinaryOperator_Div && b != 0.0lf) {
+        f = a / b
+    } else {
+        x = ContextValue(k = CV_INT, i = compared(op, a < b, a > b, a == b) ? 1l : 0l)
+        return is_comparison(op)
+    }
+    return converted_value(t, t, ContextValue(k = CV_FLOAT, f = f), x)
+}
+
 // clang's value of each end of every case label of function definition `c`, whatever file the
 // label's text lives in, by its site (the function's name and the key of the label's first token)
 // and its ordinal among the site's labels in tree order, which the dump's walk numbers alike
@@ -994,7 +1314,7 @@ def private register_case_value(var d : Dumper; var c : CXCursor; ordinal : stri
         return CXChildVisitResult.Continue
     }
     var lo, hi : int64
-    if (!evaluated_int(kids[0], lo) || (length(kids) == 3 && !evaluated_int(kids[1], hi))) {
+    if (!context_int(kids[0], lo) || (length(kids) == 3 && !context_int(kids[1], hi))) {
         return
     }
     if (length(kids) == 2) {
