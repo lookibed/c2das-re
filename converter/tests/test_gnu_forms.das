@@ -432,6 +432,14 @@ def test_instances(t : T?) {
     t |> run("a `typeof` in the type operand of a `sizeof` or an `_Alignof` that a `.def` included under three types in one function and in another, or one macro argument expanded under two, spells at one location is each instance's own type") @(t : T?) {
         same_as_native(t, "p9_instance_typeof_operands", "")
     }
+    t |> run("an enum a `.def` included in two or more blocks of one function defines, unnamed or named, in sibling or nested blocks, as case labels, a typedef, array bounds, `static` initializers, casts and compound literals, and a macro's block defining one expanded twice and nested in itself, is each block's own enum to the end of the block") @(t : T?) {
+        same_as_native(t, "p9_instance_enum_blocks", "")
+        // a unit whose blocks declare no typedef twice
+        typeof_as_native(t, "enum_macro_blocks", "#include <stdio.h>\n#define BLK(v, body) \{ enum \{ K = v, K2 = K + 1 \} kv = K2; r = r * 10 + kv + K; body \}\nint main(void) \{\n    long r = 0;\n    BLK(1, ;)\n    BLK(2, BLK(3, r += K;) r += K;)\n    printf(\"%ld\\n\", r);\n    return 0;\n\}\n")
+    }
+    t |> run("an expression whose first token's expressions name two definitions of one tag, the block's and the outer one, takes each its own record") @(t : T?) {
+        typeof_as_native(t, "tag_two_in_one", "#include <stdio.h>\nint main(void) \{\n    struct T \{ int x; int z; \} s1 = \{1, 5\};\n    \{\n        struct T \{ int y; \} s2 = \{2\};\n        printf(\"%d %d %d\\n\", (s2.y, &s1)->x, (s2.y, &s1)->z, (int)sizeof(*(s2.y, &s1)) * 10 + (int)sizeof(s2));\n        return (s2.y, &s1)->x - 1;\n    \}\n\}\n")
+    }
     t |> run("two `_Alignof` or `__alignof__` one macro expansion spells from one token are each clang's value") @(t : T?) {
         typeof_as_native(t, "alignof_func_split", "#define D(x) (x(void) + x(void(void)))\nint main(void) \{ return (int) D(_Alignof) - 5; \}\n")
         typeof_as_native(t, "alignof_split", "#define D(x) (x(char) + x(double))\nint main(void) \{ return (int)D(__alignof__) - 9; \}\n")

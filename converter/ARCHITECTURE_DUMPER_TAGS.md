@@ -32,8 +32,12 @@ spells both types `struct T`, so its spelling alone cannot tell them apart; libc
   defines a tag more than once, a second libclang walk notes the record each expression's type
   names (through pointers and arrays), keyed by the expression's function and first token (a
   file included in two functions spells two expressions at one token), and the walk reads
-  an expression's type from that note alone. An expression with no note at its first token, or
-  with two notes of one tag there (`(s2.y, &s1)->x`), fails closed.
+  an expression's type from that note alone. Where one tag's notes at the token disagree
+  (`(s2.y, &s1)->x`, or a `.def` defining an enum included in two blocks of one function, each
+  its own definition), the expression's record is the one libclang gives the node at its site:
+  its scope, first token, spelling and ordinal there, as a shared typedef's expression is read
+  (`expr_site_records`, `site_record`), where the two walks count the site alike. An expression
+  with no note at its first token, or whose site the walks count apart, fails closed.
 - **Type operands.** A tag's scope begins just after the tag in the specifier that defines it
   (C99 6.2.1p7), so within one statement `sizeof(struct T) + sizeof(struct T { int a[3]; })`
   names two records. The same walk notes the records the type operand of a `sizeof` or an
