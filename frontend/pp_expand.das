@@ -1618,15 +1618,14 @@ def private expand_held_line(var ex : PpExpander; var pp : Preprocessor; conditi
     pp.line_text |> clear()
     pp.line |> reserve(length(out))
     for (o in out) {
-        if (condition && o.tok.sym == pp.sym_defined && o.call >= 0 && o.copy == 0
-                && !pp.macros[pp.expansion.calls[o.call].macro].function_like) {
-            diag(pp, PpSeverity.warning, o, "macro expansion producing 'defined' has undefined behavior")
-        }
+        let expanded_defined = (condition && o.tok.sym == pp.sym_defined && o.call >= 0
+                && (o.copy != 0 || !pp.macros[pp.expansion.calls[o.call].macro].function_like))
         let at = length(pp.line_text)
         put_spelling(ex, pp, o, pp.line_text)
         let place = pp_diag_place(pp, o)
         pp.line |> push(PpHeld(kind = o.tok.kind, sym = o.tok.sym, file = place.file, offset = place.offset, line = place.line, col = place.col,
-                               at = at, len = length(pp.line_text) - at, has_space = o.tok.has_space, spelling = place.spelling))
+                               at = at, len = length(pp.line_text) - at, has_space = o.tok.has_space, spelling = place.spelling,
+                               expanded_defined = expanded_defined))
     }
     recycle(ex, out)
 }

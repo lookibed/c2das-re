@@ -125,9 +125,11 @@ A name left after expansion is 0, `true` and `false` among them (C has no such k
 macro and for a builtin name the expansion answers (`__FILE__`, `__LINE__`, `__COUNTER__`, the
 `__has_*` family; `pp_is_defined`), which `#ifdef`, `#ifndef`, `#elifdef` and `#elifndef` ask too,
 so `#ifdef __has_include` takes its group as in clang; an `#undef` of a builtin removes it from
-both. A `defined` an object-like macro's body brings into the line is clang's warning "macro
-expansion producing 'defined' has undefined behavior" at the macro's use (`expand_held_line`); a
-function-like macro's is `-pedantic` only. `__has_cpp_attribute` is C++'s alone: clang under C has no such builtin, so it is a name and
+both. A `defined` an object-like macro's body or a macro argument brings into the line is clang's
+warning "macro expansion producing 'defined' has undefined behavior" at the macro's use, given as
+`defined_value` reads its operand whole (`expanded_defined`, set by `expand_held_line`), so a
+malformed operand or an earlier error leaves it out as clang does; a function-like macro's body's
+is `-pedantic` only. `__has_cpp_attribute` is C++'s alone: clang under C has no such builtin, so it is a name and
 `__has_cpp_attribute(x)` the function-like error.
 
 `__has_include` and `__has_include_next` take `( "name" )` or `( < ... > )`, the angled form left

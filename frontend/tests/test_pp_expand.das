@@ -1436,3 +1436,44 @@ def test_directives_in_macro_arguments(t : T?) {
     let ahead = expanded("#define F(x) [x]\n#define G 1\nF\n#embed \"small.bin\"\nG\n", files)
     t |> equal(ahead.out, "F 97 , 98 , 99 1")
 }
+
+[test(description = "a `defined` a macro expansion produces in a condition is clang's warning once its operand is read whole: from an object-like body or any macro argument, not from a function-like body; an error before or in its operand leaves it out (clang 22 -E: probes fixup_b/t12)")]
+def test_defined_from_expansion(t : T?) {
+    let cases <- [
+        ("#define D defined(X)\n#define P(x) x x\n#if P(D)\n#endif\n", "W 3:7 macro expansion producing 'defined' has undefined behavior | E 3:7 token is not a valid binary operator in a preprocessor subexpression"),
+        ("#define P(x) x\n#if P(defined X)\n#endif\n", "W 2:7 macro expansion producing 'defined' has undefined behavior"),
+        ("#define D defined(X)\n#define P(x) x\n#if P(D)\n#endif\n", "W 3:7 macro expansion producing 'defined' has undefined behavior"),
+        ("#define D defined(X)\n#define P(x) x || x\n#if P(D)\n#endif\n", "W 3:7 macro expansion producing 'defined' has undefined behavior | W 3:7 macro expansion producing 'defined' has undefined behavior"),
+        ("#define Q() defined X\n#if Q()\n#endif\n", ""),
+        ("#define D defined(X) || defined(Y)\n#if D\n#endif\n", "W 2:5 macro expansion producing 'defined' has undefined behavior | W 2:5 macro expansion producing 'defined' has undefined behavior"),
+        ("#define D defined(X)\n#define P(x) x\n#if P(D) || P(D)\n#endif\n", "W 3:7 macro expansion producing 'defined' has undefined behavior | W 3:15 macro expansion producing 'defined' has undefined behavior"),
+        ("#define P(x) x defined Y\n#if P(defined X ||)\n#endif\n", "W 2:7 macro expansion producing 'defined' has undefined behavior"),
+        ("#define D defined(X\n#if D\n#endif\n", "E 2:6 missing ')' after 'defined'"),
+        ("#define D defined\n#if D\n#endif\n", "E 2:6 macro name missing"),
+        ("#define D defined 1\n#if D\n#endif\n", "E 2:5 macro name must be an identifier"),
+        ("#define D defined(X)\n#if 0 && D\n#endif\n", "W 2:10 macro expansion producing 'defined' has undefined behavior"),
+        ("#define D defined(X)\n#if 1 ? 1 : D\n#endif\n", "W 2:13 macro expansion producing 'defined' has undefined behavior"),
+        ("#define Q() defined X\n#define P(x) x\n#if P(Q())\n#endif\n", "W 3:7 macro expansion producing 'defined' has undefined behavior"),
+        ("#define Q() defined X\n#define O Q()\n#if O\n#endif\n", ""),
+    ]
+    for (c in cases) {
+        t |> equal(expanded(c._0).diags, c._1)
+    }
+}
+
+[test(description = "what a pragma's end cuts off stands where clang puts it: a `_Pragma` operand's end at the operator (its use, for a macro's), a #pragma line's end past its last token, a splice after it included (clang 22 -fsyntax-only: probes fixup_b/t9)")]
+def test_pragma_end_places(t : T?) {
+    let cases <- [
+        ("_Pragma(\"GCC warning(\\\"x\\\"\")   int a;\n", "E 1:1 pragma warning requires parenthesized string"),
+        ("int x; _Pragma(\"GCC warning\")   int a;\n", "E 1:8 pragma warning requires parenthesized string"),
+        ("_Pragma(\"GCC error(\\\"x\\\" \\\"y\\\"\")\n", "E 1:1 pragma error requires parenthesized string"),
+        ("#define P _Pragma(\"GCC warning(\\\"x\\\"\")\n  P int a;\n", "E 2:3 pragma warning requires parenthesized string"),
+        ("  _Pragma(\"pack(push,\")\n", "W 1:3 expected integer or identifier in '#pragma pack' - ignored"),
+        ("#pragma pack(push,  \\\n\n", "W 1:21 expected integer or identifier in '#pragma pack' - ignored"),
+        ("#pragma pack(push \n", "W 1:19 missing ')' after '#pragma pack' - ignoring"),
+        ("#define Q(x) _Pragma(#x)\n Q(pack(push,))\n", "W 2:2 expected integer or identifier in '#pragma pack' - ignored"),
+    ]
+    for (c in cases) {
+        t |> equal(expanded(c._0).diags, c._1)
+    }
+}

@@ -117,6 +117,7 @@ struct PpHeld {
     len : int
     has_space : bool
     spelling : PpPlace  //!< where a macro's body wrote it when it stands at the macro's use, as a diagnostic's `spelling`; line 0 for none
+    expanded_defined : bool  //!< a condition's `defined` an object-like macro's body or a macro argument produced
 }
 
 //! One `#define`: the body is `count` tokens of `Preprocessor.macro_body` from `first`; a
@@ -1129,7 +1130,7 @@ def private load_eval(var pp : Preprocessor) {
     pp.eval.toks |> clear()
     pp.eval.toks |> reserve(length(pp.line))
     for (h in pp.line) {
-        pp.eval.toks |> push(PpEvalToken(kind = h.kind, sym = h.sym, at = h.at, len = h.len))
+        pp.eval.toks |> push(PpEvalToken(kind = h.kind, sym = h.sym, at = h.at, len = h.len, expanded_defined = h.expanded_defined))
     }
     pp.eval.text |> clear()
     pp.eval.text |> reserve(length(pp.line_text))
@@ -2271,12 +2272,7 @@ def private line_expanded(var pp : Preprocessor) {
 //! the warning a malformed `#pragma pack` gets at token `i` of `pp.line`, the line's end past its
 //! last token; false, the pragma ignored
 def private pack_ignored(var pp : Preprocessor; i : int; what : string) : bool {
-    let n = length(pp.line)
-    var place = pp.line[i < n ? i : n - 1]
-    if (i >= n) {
-        place.col += place.len
-    }
-    diagnose_compile(pp, place, what)
+    diagnose_compile(pp, i < length(pp.line) ? pp.line[i] : line_end(pp), what)
     return false
 }
 
@@ -2451,14 +2447,11 @@ def private poison(var pp : Preprocessor) {
     }
 }
 
-//! the place just past the last token of `pp.line`, where clang places what the line's end cut off
+//! the place just past the last token of `pp.line`, where clang places what the line's end cut off;
+//! a `_Pragma` operand's tokens all stand at the operator, its end too
 def private line_end(pp : Preprocessor) : PpHeld {
     var h = pp.line[length(pp.line) - 1]
-    if (pp.pragma_operator) {
-        h.offset += h.len
-        h.col += h.len
-        return h
-    }
+    return h if (pp.pragma_operator)
     let place = pp_line_end_place(pp.lx, pp.last_tok)
     h.offset = place.offset
     h.line = place.line

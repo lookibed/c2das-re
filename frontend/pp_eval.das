@@ -16,6 +16,7 @@ struct PpEvalToken {
     sym : int
     at : int
     len : int
+    expanded_defined : bool  //!< a `defined` a macro expansion produced where clang warns of it once its operand is read
 }
 
 //! The facts of the target a constant's value depends on, read off the dialect's predefined macros
@@ -1254,6 +1255,7 @@ def private feature_query(var ev : PpEval; q : string; var v : PpValue) : bool {
 
 // `defined X` or `defined ( X )`
 def private defined_value(var ev : PpEval; var v : PpValue; ask : block<(what : PpEvalAsk; sym, first, last : int) : int>) : bool {
+    let name = ev.pos - 1
     let paren = peek_kind(ev) == int(PpTok.LPAREN)
     if (paren) {
         ev.pos++
@@ -1271,6 +1273,9 @@ def private defined_value(var ev : PpEval; var v : PpValue; ask : block<(what : 
             return fail(ev, here(ev), "missing ')' after 'defined'")
         }
         ev.pos++
+    }
+    if (ev.toks[name].expanded_defined) {
+        warn(ev, name, "macro expansion producing 'defined' has undefined behavior")
     }
     return true
 }
