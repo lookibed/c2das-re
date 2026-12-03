@@ -2578,6 +2578,7 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
         }
     }
     if (n >= 1 && pp.line[0].sym == pp.sym_pack) {
+        return if (expand_line_tail(pp, 1))
         read_pack(pp, at)
         return
     }

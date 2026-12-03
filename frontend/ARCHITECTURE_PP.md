@@ -215,19 +215,19 @@ system_header` warn in the main file. `#pragma pack(...)` is a `PpPack` in `pp.p
 sets, `pack()` resets to the target's default (0), `push[, tag][, N]` saves the alignment, `pop[,
 tag][, N]` restores the last one saved, or the one `tag` names and every one after it, and `show`
 shows it (8 for none); each entry keeps the alignment in force after it (`current`) and the tokens
-handed out before it (`emitted`), for the layout phase. The form is clang's grammar: `(`, then `N`,
-`show`, or `push` or `pop` followed by nothing, `, N`, `, tag` or `, tag, N`, then `)` and the end
-of the line; N is 1, 2, 4, 8 or 16. Any other form gets clang's warning at clang's token (`missing
-')'`, `missing '('`, `unknown action`, `expected integer or identifier`, `extra tokens`, the
-alignment's) and is ignored; a `pop` on an empty stack warns and is still an entry, one naming both
-a tag and a value warns first; each pack warning is clang's compile's, not its `-E`'s (`compile`).
-`#pragma GCC poison` and `clang poison`, `#pragma GCC error` and `GCC warning` are done as section
-54 says and are no entry: clang's `-E` prints no poison line, and a message is a diagnostic. Every
-other pragma (`#pragma warning(...)`, `#pragma GCC ...`, `#pragma` alone) is a `PpPragma` in
-`pp.pragmas`: its place, the tokens handed out before it, and its tokens spelled with a blank where
-the source had space, for the C-IR's ledger. `#pragma GCC dependency` checks its file first
-(`dependency`), at the name: no `"name"` or `<name>` and an empty one are errors, a file the search
-does not find fatal; the file's time goes uncompared, as the provider has none.
+handed out before it (`emitted`), for the layout phase. Its form, macro-expanded, is clang's
+grammar: `(`, then `N`, `show`, or `push` or `pop` alone or with `, N`, `, tag` or `, tag, N`, then
+`)` and the end of the line; N is 1, 2, 4, 8 or 16. Any other form gets clang's warning at clang's
+token (`missing ')'`, `missing '('`, `unknown action`, `expected integer or identifier`, `extra
+tokens`, the alignment's) and is ignored; a `pop` on an empty stack warns and is still an entry, one
+naming both a tag and a value warns first; each pack warning is clang's compile's, not `-E`'s
+(`compile`). `#pragma GCC poison` and `clang poison`, `#pragma GCC error` and `GCC warning` are done
+as section 54 says and are no entry: clang's `-E` prints no poison line, and a message is a
+diagnostic. Every other pragma (`#pragma warning(...)`, `#pragma GCC ...`, `#pragma` alone) is a
+`PpPragma` in `pp.pragmas`: its place, the tokens handed out before it, and its tokens spelled with
+a blank where the source had space, for the C-IR's ledger. `#pragma GCC dependency` checks its file
+first (`dependency`), at the name: no `"name"` or `<name>` and an empty one are errors, a file the
+search does not find fatal; the file's time goes uncompared, as the provider has none.
 
 `#ident "text"` and `#sccs "text"` are directives clang's `-E` passes through as a line
 `#ident "text"`. PP.2 keeps each as a `PpPragma` with `ident` set and `text` its string literal, so

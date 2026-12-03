@@ -1464,7 +1464,7 @@ def test_defined_from_expansion(t : T?) {
     }
 }
 
-[test(description = "what a pragma's end cuts off stands where clang puts it: a `_Pragma` operand's end at the operator (its use, for a macro's), a #pragma line's end past its last token, a splice after it included (clang 22 -fsyntax-only: probes fixup_b/t9)")]
+[test(description = "what a pragma's end cuts off stands where clang puts it: a `_Pragma` operand's end at the operator (its use, for a macro's), a #pragma line's end past its last token, a splice after it included, a #pragma pack's operands macro-expanded first (clang 22 -fsyntax-only: probes fixup_b/t9)")]
 def test_pragma_end_places(t : T?) {
     let cases <- [
         ("_Pragma(\"GCC warning(\\\"x\\\"\")   int a;\n", "E 1:1 pragma warning requires parenthesized string"),
@@ -1475,6 +1475,7 @@ def test_pragma_end_places(t : T?) {
         ("#pragma pack(push,  \\\n\n", "W 1:21 expected integer or identifier in '#pragma pack' - ignored"),
         ("#pragma pack(push \n", "W 1:19 missing ')' after '#pragma pack' - ignoring"),
         ("#define Q(x) _Pragma(#x)\n Q(pack(push,))\n", "W 2:2 expected integer or identifier in '#pragma pack' - ignored"),
+        ("#define C ,\n#pragma pack(push C\n", "W 2:20 expected integer or identifier in '#pragma pack' - ignored"),
     ]
     for (c in cases) {
         t |> equal(expanded(c._0).diags, c._1)
