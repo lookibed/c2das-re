@@ -32,7 +32,8 @@ struct PpEvalTarget {
 
 //! What the evaluator asks the directive layer: whether a name is defined (a macro or a builtin
 //! name), whether a query's name is still the builtin (an `#undef` removes it), and whether
-//! `__has_include`, `__has_include_next` or `__has_embed` find their file; `next_start` tells it a
+//! `__has_include` or `__has_include_next` find their file, and the size of `__has_embed`'s (-1:
+//! none, the size clamped to `int`); `next_start` tells it a
 //! `__has_include_next` at token `first` is read, before its operand, where clang warns of a search
 //! from the include path's start.
 enum PpEvalAsk {
@@ -960,10 +961,14 @@ def private include_query(var ev : PpEval; q : string; name_at : int; var v : Pp
     } else {
         return query_token_error(ev, v, "expected \"FILENAME\" or <FILENAME>")
     }
-    if (peek_kind(ev) != int(PpTok.RPAREN)) {
-        if (q == "__has_embed" && !at_end(ev)) {
-            return fail(ev, here(ev), "__has_embed parameters are not read")
+    var params = PpEmbedParams(ok = true, limit = -1l, offset = -1l)
+    if (q == "__has_embed") {
+        params = pp_embed_params(ev, true, ask)
+        if (!params.ok) {
+            return fail(ev, here(ev), "expected value in expression")
         }
+    }
+    if (peek_kind(ev) != int(PpTok.RPAREN)) {
         ev.diags |> push(PpEvalDiag(error = true, token = first, what = "missing ')' after '{q}'", past = true))
         return eval_value(ev, v, live, ask)
     }
@@ -974,8 +979,193 @@ def private include_query(var ev : PpEval; q : string; name_at : int; var v : Pp
         v = signed_value(0l)
         return true
     }
-    let what = q == "__has_include" ? PpEvalAsk.has_include : q == "__has_include_next" ? PpEvalAsk.has_include_next : PpEvalAsk.has_embed
-    v = signed_value(int64(invoke(ask, what, -1, first, last)))
+    if (q != "__has_embed") {
+        v = signed_value(int64(invoke(ask, q == "__has_include" ? PpEvalAsk.has_include : PpEvalAsk.has_include_next, -1, first, last)))
+        return true
+    }
+    v = signed_value(params.unknown > 0 ? 0l : int64(pp_embed_answer(int64(invoke(ask, PpEvalAsk.has_embed, -1, first, last)), params)))
+    return true
+}
+
+//! `__has_embed`'s answer for a file of `size` bytes (-1: none found) under `params`: 0 for no
+//! file, 2 when nothing is left past `clang::offset` and within `limit`, 1 else
+[arch(at="ARCHITECTURE_EVAL_EMBED.md#pp-embed-params")]
+def pp_embed_answer(size : int64; params : PpEmbedParams) : int {
+    return 0 if (size < 0l)
+    return pp_embed_size(size, params) == 0l ? 2 : 1
+}
+
+//! the bytes of a file of `size` bytes that `params` keep: those past `clang::offset`, at most `limit`
+def pp_embed_size(size : int64; params : PpEmbedParams) : int64 {
+    var kept = params.offset >= 0l ? (params.offset >= size ? 0l : size - params.offset) : size
+    if (params.limit >= 0l && params.limit < kept) {
+        kept = params.limit
+    }
+    return kept
+}
+
+//! The parameters of an `#embed` line or a `__has_embed` operand, read as clang's
+//! `LexEmbedParameters` reads them: `limit` and `clang::offset` -1 when absent, each token soup the
+//! tokens `x` to `y` (exclusive) of the line, `x` -1 when absent; `unknown` counts the parameters
+//! clang does not know; `ok` false after an error that drops the directive.
+struct PpEmbedParams {
+    ok : bool
+    limit : int64
+    offset : int64
+    prefix : int2
+    suffix : int2
+    if_empty : int2
+    unknown : int
+}
+
+// an embed parameter's error at the current token, the line's end past the last
+def private embed_error(var ev : PpEval; what : string) {
+    ev.diags |> push(PpEvalDiag(error = true, token = here(ev), what = what))
+}
+
+// clang's ExpectOrDiagAndSkipToEOD: the current token is of `kind`, else the error "expected
+// `name`" there and the line read to its end
+def private embed_expect(var ev : PpEval; kind : PpTok; name : string) : bool {
+    return true if (peek_kind(ev) == int(kind))
+    embed_error(ev, "expected {name}")
+    ev.pos = length(ev.toks)
+    return false
+}
+
+// the closing bracket of the opening one `kind`, as clang names it
+def private closing_bracket(kind : int) : tuple<kind : int; name : string> {
+    return (kind = int(PpTok.RBRACE), name = "'}'") if (kind == int(PpTok.LBRACE))
+    return (kind = int(PpTok.RBRACKET), name = "']'") if (kind == int(PpTok.LBRACKET))
+    return (kind = int(PpTok.RPAREN), name = "')'")
+}
+
+// a parenthesized balanced token soup, the tokens between the parentheses into `soup`
+[arch(at="ARCHITECTURE_EVAL_EMBED.md#pp-embed-params")]
+def private embed_soup(var ev : PpEval; var soup : int2&) : bool {
+    return false if (!embed_expect(ev, PpTok.LPAREN, "'('"))
+    ev.pos++
+    soup = int2(ev.pos, ev.pos)
+    var stack : array<int>
+    var waiting = false
+    while (!at_end(ev) && (waiting || peek_kind(ev) != int(PpTok.RPAREN))) {
+        let kind = peek_kind(ev)
+        if (kind == int(PpTok.LPAREN) || kind == int(PpTok.LBRACE) || kind == int(PpTok.LBRACKET)) {
+            waiting = waiting || kind == int(PpTok.LPAREN)
+            stack |> push(kind)
+        } elif (kind == int(PpTok.RPAREN) || kind == int(PpTok.RBRACE) || kind == int(PpTok.RBRACKET)) {
+            waiting = waiting && kind != int(PpTok.RPAREN)
+            let matching = closing_bracket(empty(stack) ? int(PpTok.LPAREN) : stack[length(stack) - 1])
+            if (empty(stack) || kind != matching.kind) {
+                embed_error(ev, "expected {matching.name}")
+                ev.pos = length(ev.toks)
+                return false
+            }
+            stack |> pop()
+        }
+        ev.pos++
+    }
+    soup.y = ev.pos
+    return false if (!embed_expect(ev, PpTok.RPAREN, "')'"))
+    ev.pos++
+    return true
+}
+
+// a parenthesized integer expression, `#if`'s grammar from the token after `(` to the first token
+// no operator of `?`'s precedence or above continues it; -1 after its error
+[arch(at="ARCHITECTURE_EVAL_EMBED.md#pp-embed-params")]
+def private embed_integer(var ev : PpEval; ask : block<(what : PpEvalAsk; sym, first, last : int) : int>) : int64 {
+    return -1l if (!embed_expect(ev, PpTok.LPAREN, "'('"))
+    ev.pos++
+    var used_defined = false
+    var v : PpValue
+    let read = (eval_value(ev, v, true) $(what, sym, first, last) {
+        used_defined ||= what == PpEvalAsk.defined
+        return invoke(ask, what, sym, first, last)
+    } && sub_expr(ev, v, 3, true) $(what, sym, first, last) {
+        used_defined ||= what == PpEvalAsk.defined
+        return invoke(ask, what, sym, first, last)
+    })
+    if (!read) {
+        ev.pos = length(ev.toks)
+        return -1l
+    }
+    return -1l if (!embed_expect(ev, PpTok.RPAREN, "')'"))
+    ev.pos++
+    if (used_defined) {
+        embed_error(ev, "'defined' cannot appear within this context")
+        return -1l
+    }
+    if (is_negative(v)) {
+        embed_error(ev, "invalid value '{value_text(v)}'; must be positive")
+        return -1l
+    }
+    return int64(v.unsigned && (v.bits & SIGN_BIT) != 0ul ? 0x7FFFFFFFFFFFFFFFul : v.bits)
+}
+
+//! The embed parameters from `ev.pos` on (`PpEmbedParams`): to the line's end for `#embed`, to the
+//! `)` that closes `__has_embed` (`has_embed`); every error in `ev.diags` with clang's text and
+//! place, an unknown parameter an error of `#embed` alone.
+[arch(at="ARCHITECTURE_EVAL_EMBED.md#pp-embed-params")]
+def pp_embed_params(var ev : PpEval; has_embed : bool; ask : block<(what : PpEvalAsk; sym, first, last : int) : int>) : PpEmbedParams {
+    var params = PpEmbedParams(ok = false, limit = -1l, offset = -1l, prefix = int2(-1, -1), suffix = int2(-1, -1), if_empty = int2(-1, -1))
+    while (!at_end(ev) && !(has_embed && peek_kind(ev) == int(PpTok.RPAREN))) {
+        let start = ev.pos
+        return params if (!embed_expect(ev, PpTok.IDENTIFIER, "identifier"))
+        var name = spelling(ev, ev.pos)
+        ev.pos++
+        if (peek_kind(ev) == int(PpTok.COLONCOLON)) {
+            ev.pos++
+            return params if (!embed_expect(ev, PpTok.IDENTIFIER, "identifier"))
+            name = "{name}::{spelling(ev, ev.pos)}"
+            ev.pos++
+        }
+        let param = length(name) > 4 && starts_with(name, "__") && ends_with(name, "__") ? slice(name, 2, length(name) - 2) : name
+        return params if (!embed_param(ev, params, param, start, has_embed, ask))
+    }
+    params.ok = true
+    return params
+}
+
+// the value of the embed parameter `param`, its name read from token `start`, into `params`;
+// false after an error that drops the directive
+[arch(at="ARCHITECTURE_EVAL_EMBED.md#pp-embed-params")]
+def private embed_param(var ev : PpEval; var params : PpEmbedParams; param : string; start : int; has_embed : bool;
+                        ask : block<(what : PpEvalAsk; sym, first, last : int) : int>) : bool {
+    let twice = "cannot specify parameter '{param}' twice in the same '#embed' directive"
+    if (param == "limit" || param == "clang::offset") {
+        if ((param == "limit" ? params.limit : params.offset) >= 0l) {
+            embed_error(ev, twice)
+        }
+        let value = embed_integer(ev, ask)
+        return false if (value < 0l)
+        if (param == "limit") {
+            params.limit = value
+        } else {
+            params.offset = value
+        }
+        return true
+    }
+    var soup = int2(-1, -1)
+    if (param == "prefix" || param == "suffix" || param == "if_empty") {
+        if ((param == "prefix" ? params.prefix : param == "suffix" ? params.suffix : params.if_empty).x >= 0) {
+            embed_error(ev, twice)
+        }
+        return false if (!embed_soup(ev, soup))
+        if (param == "prefix") {
+            params.prefix = soup
+        } elif (param == "suffix") {
+            params.suffix = soup
+        } else {
+            params.if_empty = soup
+        }
+        return true
+    }
+    params.unknown++
+    return false if (peek_kind(ev) == int(PpTok.LPAREN) && !embed_soup(ev, soup))
+    if (!has_embed) {
+        ev.diags |> push(PpEvalDiag(error = true, token = start, what = "unknown embed preprocessor parameter '{param}'"))
+        return false
+    }
     return true
 }
 

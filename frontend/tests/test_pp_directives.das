@@ -165,14 +165,14 @@ def test_if_string_query_then_shift_not_split(t : T?) {
     t |> equal(diagnostics(pp), "")
 }
 
-[test(description = "with no macro expansion, __has_include_next's and __has_embed's <...> end at the first > byte of a >> too (clang 22: __has_include_next E 1:25 missing ')' then E 1:27; __has_embed E 1:20 expected identifier then E 1:22 expected value - PP's embed-parameter policy stands at 1:22)")]
+[test(description = "with no macro expansion, __has_include_next's and __has_embed's <...> end at the first > byte of a >> too (clang 22: __has_include_next E 1:25 missing ')' then E 1:27; __has_embed E 1:20 expected identifier then E 1:22 expected value)")]
 def test_if_include_next_and_embed_query_closed_by_shr(t : T?) {
     var next <- started([("main.c", "#if __has_include_next(<a>>)\nyes\n#endif\n")])
     t |> equal(stream(next), "")
     t |> equal(diagnostics(next), "W 1:5 #include_next in primary source file; will search from start of include path | E 1:25 missing ')' after '__has_include_next' | E 1:27 invalid token at start of a preprocessor expression")
     var embed <- started([("main.c", "#if __has_embed(<a>>)\nyes\n#endif\n")])
     t |> equal(stream(embed), "")
-    t |> equal(diagnostics(embed), "E 1:20 __has_embed parameters are not read")
+    t |> equal(diagnostics(embed), "E 1:20 expected identifier | E 1:22 expected value in expression")
 }
 
 [test(description = "a file with #pragma once is read once; a second #include of it is skipped and recorded so")]
@@ -1286,4 +1286,150 @@ def test_system_header_pragmas_and_markers(t : T?) {
         pass
     }
     t |> equal(placed_diagnostics(kept), "W main.c:10:9 'Z' macro redefined")
+}
+
+// the files every #embed test reads
+def private embed_files(main : string) : array<tuple<string; string>> =>
+    <- [("main.c", main), ("small.bin", "abc"), ("empty.bin", ""), ("high.bin", "\x7f\x80\xff\n"), ("inc/angled.bin", "xyz")]
+
+// the stream of `main` over `embed_files`, a `^` before each token that starts a line, and its diagnostics
+def private embed_run(main : string) : tuple<out : string; diags : string> {
+    var pp <- started(embed_files(main))
+    var parts : array<string>
+    while (pp_next_token(pp)) {
+        parts |> push("{pp.tok.tok.at_bol ? "^" : ""}{pp_token_spelling(pp)}")
+    }
+    return (out = join(parts, " "), diags = diagnostics(pp))
+}
+
+[test(description = "#embed hands out the kept bytes as decimal numbers with commas, its C23 extension warning at its name: a small file, an empty one with if_empty, limit(0), a limit under the size, prefix and suffix, clang::offset, offset with limit, bytes past 0x7f, one past the file's end, a 64-bit limit, an undefined name as a limit (clang 22 -E -P: probes s2f/i2 a.c, d_offlim.c, d_bigoff*.c, d_huge.c, d_undef_name.c)")]
+def test_embed_bytes(t : T?) {
+    let rows <- [
+        ("int a[] = \{\n#embed \"small.bin\"\n\};\n", "^int a [ ] = \{ 97 , 98 , 99 \} ;"),
+        ("int b[] = \{\n#embed \"empty.bin\" if_empty(42)\n\};\n", "^int b [ ] = \{ 42 \} ;"),
+        ("int c[] = \{\n#embed \"small.bin\" limit(0) if_empty(7)\n\};\n", "^int c [ ] = \{ 7 \} ;"),
+        ("int d[] = \{\n#embed \"small.bin\" limit(2)\n\};\n", "^int d [ ] = \{ 97 , 98 \} ;"),
+        ("int e[] = \{\n#embed \"small.bin\" prefix(1, ) suffix(, 2)\n\};\n", "^int e [ ] = \{ 1 , 97 , 98 , 99 , 2 \} ;"),
+        ("int f[] = \{\n#embed \"small.bin\" clang::offset(1)\n\};\n", "^int f [ ] = \{ 98 , 99 \} ;"),
+        ("int g[] = \{\n#embed \"high.bin\"\n\};\n", "^int g [ ] = \{ 127 , 128 , 255 , 10 \} ;"),
+        ("#embed \"small.bin\" clang::offset(1) limit(1)\nx\n", "^98 x"),
+        ("#embed \"small.bin\" clang::offset(10)\nx\n", "^x"),
+        ("#embed \"small.bin\" clang::offset(10) if_empty(e)\nx\n", "^e x"),
+        ("#embed \"small.bin\" limit(4294967296)\nx\n", "^97 , 98 , 99 x"),
+        ("#embed \"small.bin\" limit(Z)\nx\n", "^x"),
+        ("#embed \"small.bin\" __limit__(1) __prefix__(p) __suffix__(s) __if_empty__(e)\nx\n", "^p 97 s x"),
+        ("#embed <inc/angled.bin>\nx\n", "")
+    ]
+    for (row in rows) {
+        let got = embed_run(row._0)
+        t |> equal(got.out, row._1)
+    }
+    t |> equal(embed_run("int a[] = \{\n#embed \"small.bin\"\n\};\n").diags, "W 2:2 #embed is a C23 extension")
+    t |> equal(embed_run("#if 0\n#embed \"nothere.bin\"\n#endif\nx\n").out, "^x")
+    t |> equal(embed_run("#if 0\n#embed \"nothere.bin\"\n#endif\nx\n").diags, "")
+}
+
+[test(description = "clang's -E prints an #embed's tokens on the line before it and the first token of the line right after it on that line too; a blank line, a directive, the end of the included file or an embed that hands out nothing leaves the next token at a line start (clang 22 -E -P: probes s2f/i2 lay.c, l1.c-l9.c, after_pragma.c, after_pack.c, after_dep.c)")]
+def test_embed_line_starts(t : T?) {
+    let rows <- [
+        ("#embed \"small.bin\"\nx\n#embed \"small.bin\"\n   y z\n#embed \"small.bin\"\n#embed \"small.bin\"\n#define Q 1\nw\n",
+         "^97 , 98 , 99 x 97 , 98 , 99 y z 97 , 98 , 99 97 , 98 , 99 ^w"),
+        ("a\n#embed \"small.bin\"\n\nb\n", "^a 97 , 98 , 99 ^b"),
+        ("a\n#embed \"small.bin\"\n#if 1\nb\n#endif\n", "^a 97 , 98 , 99 ^b"),
+        ("a\n#embed \"empty.bin\" if_empty(q)\nb\n", "^a q b"),
+        ("a\n#embed \"empty.bin\" prefix(p) suffix(s)\nb\n", "^a ^b"),
+        ("a\n#embed \"small.bin\" limit(0)\nb\n", "^a ^b"),
+        ("a\n#embed \"small.bin\"\n  /* c */ b\n", "^a 97 , 98 , 99 b"),
+        ("a\n#embed \"small.bin\" // c\nb\n#embed \"small.bin\"\n#pragma foo\nc\n", "^a 97 , 98 , 99 b 97 , 98 , 99 ^c"),
+        ("int r[] = \{\n#embed \"empty.bin\"\n  \};\n", "^int r [ ] = \{ ^\} ;"),
+        ("a\n#pragma foo\n#embed \"small.bin\"\nb\n", "^a ^97 , 98 , 99 b"),
+        ("a\n#pragma pack(1)\n#embed \"small.bin\"\nb\n", "^a ^97 , 98 , 99 b"),
+        ("a\n#pragma GCC dependency \"small.bin\"\n#embed \"small.bin\"\nb\n", "^a 97 , 98 , 99 b")
+    ]
+    for (row in rows) {
+        t |> equal(embed_run(row._0).out, row._1)
+    }
+    var pp <- started([("main.c", "a\n#include \"l6.h\"\nb\n"), ("l6.h", "h\n#embed \"small.bin\"\n"), ("small.bin", "abc")])
+    var parts : array<string>
+    while (pp_next_token(pp)) {
+        parts |> push("{pp.tok.tok.at_bol ? "^" : ""}{pp_token_spelling(pp)}")
+    }
+    t |> equal(join(parts, " "), "^a ^h 97 , 98 , 99 ^b")
+}
+
+[test(description = "#embed's errors and their places are clang's: a missing or angled-only file is fatal at the name, no name, an empty name, a bad, negative, duplicate, unknown or vendor parameter, a parameter with no parentheses or an unclosed or unbalanced one, a comma in a limit, defined in a limit; a duplicate takes the later value and the embed stands, any other error drops it (clang 22 -E -P: probes s2f/i2 d_*.c)")]
+def test_embed_errors(t : T?) {
+    let ext = "W 1:2 #embed is a C23 extension | "
+    let rows <- [
+        ("#embed \"nothere.bin\"\nx\n", "", "F 1:8 'nothere.bin' file not found"),
+        ("#embed <angled.bin>\nx\n", "", "F 1:8 'angled.bin' file not found"),
+        ("#embed\nx\n", "^x", "E 1:7 expected \"FILENAME\" or <FILENAME>"),
+        ("#embed \"\"\nx\n", "^x", "E 1:8 empty filename"),
+        ("#embed \"small.bin\" limit(-1)\nx\n", "^x", "E 1:29 invalid value '-1'; must be positive"),
+        ("#embed \"small.bin\" limit(1) limit(2)\nx\n", "^97 , 98 x", "E 1:34 cannot specify parameter 'limit' twice in the same '#embed' directive"),
+        ("#embed \"small.bin\" foo(1)\nx\n", "^x", "E 1:20 unknown embed preprocessor parameter 'foo'"),
+        ("#embed \"small.bin\" gnu::foo(1)\nx\n", "^x", "E 1:20 unknown embed preprocessor parameter 'gnu::foo'"),
+        ("#embed \"small.bin\" clang::foo(1)\nx\n", "^x", "E 1:20 unknown embed preprocessor parameter 'clang::foo'"),
+        ("#embed \"small.bin\" limit\nx\n", "^x", "E 1:25 expected '('"),
+        ("#embed \"small.bin\" limit(\nx\n", "^x", "E 1:26 expected value in expression"),
+        ("#embed \"small.bin\" limit()\nx\n", "^x", "E 1:26 expected value in expression"),
+        ("#embed \"small.bin\" __limit__(1) __prefix__(p) __suffix__(s) __if_empty__(e) clang::__offset__(1)\nx\n", "^x",
+         "E 1:77 unknown embed preprocessor parameter 'clang::__offset__'"),
+        ("#embed \"small.bin\" limit(1) x\nx\n", "^x", "E 1:29 unknown embed preprocessor parameter 'x'"),
+        ("#embed \"small.bin\" 5\nx\n", "^x", "E 1:20 expected identifier"),
+        ("#embed \"small.bin\" clang::offset(-1)\nx\n", "^x", "E 1:37 invalid value '-1'; must be positive"),
+        ("#embed \"small.bin\" limit(1, 2)\nx\n", "^x", "E 1:27 expected ')'"),
+        ("#embed \"small.bin\" prefix(()\nx\n", "^x", "E 1:29 expected ')'"),
+        ("#embed \"small.bin\" limit(defined(X))\nx\n", "^x", "E 1:37 'defined' cannot appear within this context"),
+        ("#embed \"small.bin\" prefix([) suffix(])\nx\n", "^x", "E 1:37 expected ')'"),
+        ("#embed \"small.bin\" prefix(])\nx\n", "^x", "E 1:27 expected ')'"),
+        ("#embed \"small.bin\" prefix(\{])\nx\n", "^x", "E 1:28 expected '\}'"),
+        ("#embed \"inc\"\nx\n", "", "F 1:8 'inc' file not found")
+    ]
+    for (row in rows) {
+        let got = embed_run(row._0)
+        t |> equal(got.out, row._1)
+        t |> equal(got.diags, ext + row._2)
+    }
+}
+
+[test(description = "__has_embed reads its parameters as #embed does: 1 for a file with bytes kept, 2 for none kept (limit(0), an offset past the end, an empty file whatever if_empty says), 0 for a missing file or an unknown parameter; a duplicate is an error that keeps the value, a negative value, a parameter with no ( or a token that names none fails the condition after clang's expected-value error (clang 22 -E -P: probes s2f/i2 h1.c-h10.c, a.c)")]
+def test_has_embed_parameters(t : T?) {
+    t |> equal(embed_run("#if __has_embed(\"small.bin\") == 1 && __has_embed(\"empty.bin\") == 2 && __has_embed(\"no.bin\") == 0\nok\n#endif\n").out, "^ok")
+    let h1 = "#if __has_embed(\"small.bin\" limit(1)) == 1 && __has_embed(\"small.bin\" limit(0)) == 2 && __has_embed(\"small.bin\" foo(1)) == 0 && __has_embed(\"empty.bin\" if_empty(1)) == 2 && __has_embed(\"small.bin\" clang::offset(3)) == 2 && __has_embed(\"small.bin\" prefix(x) suffix(y)) == 1\nok\n#endif\n"
+    t |> equal(embed_run(h1).out, "^ok")
+    t |> equal(embed_run(h1).diags, "")
+    let rows <- [
+        ("#if __has_embed(\"small.bin\" limit(1) limit(2))\nA\n#endif\n", "^A", "E 1:43 cannot specify parameter 'limit' twice in the same '#embed' directive"),
+        ("#if __has_embed(\"small.bin\" limit(-1))\nA\n#endif\n", "", "E 1:38 invalid value '-1'; must be positive | E 1:38 expected value in expression"),
+        ("#if __has_embed(\"small.bin\" gnu::foo)\nA\n#else\nB\n#endif\n", "^B", ""),
+        ("#if __has_embed(\"small.bin\" limit)\nA\n#endif\n", "", "E 1:34 expected '(' | E 1:35 expected value in expression"),
+        ("#if __has_embed(<angled.bin>)\nA\n#else\nB\n#endif\n", "^B", ""),
+        ("#if __has_embed(\"small.bin\" limit(1)\nA\n#endif\n", "", "E 1:28 missing ')' after '__has_embed' | E 1:37 expected value in expression"),
+        ("#if __has_embed(\"nothere.bin\" foo)\nA\n#else\nB\n#endif\n", "^B", ""),
+        ("#if __has_embed(\"small.bin\" limit(1) 3)\nA\n#endif\n", "", "E 1:38 expected identifier | E 1:40 expected value in expression")
+    ]
+    for (row in rows) {
+        let got = embed_run(row._0)
+        t |> equal(got.out, row._1)
+        t |> equal(got.diags, row._2)
+    }
+}
+
+[test(description = "with no macro expansion, an #embed line naming a macro is left to PP.3, as an #include of macro-expanded tokens is")]
+def test_embed_macro_needs_expansion(t : T?) {
+    let got = embed_run("#define NAME \"small.bin\"\n#embed NAME\nx\n")
+    t |> equal(got.out, "^x")
+    t |> equal(got.diags, "W 2:2 #embed is a C23 extension | E 2:2 #embed of macro-expanded tokens needs PP.3: NAME")
+}
+
+[test(description = "an #embed of a device file is clang's error at its name and hands out nothing, while __has_embed finds it, an empty file, 2 (clang 22 -E -P: probes s2f/i2 devnull2.c, d_devnull.c)")]
+def test_embed_device_file(t : T?) {
+    let dir = get_full_file_name(path_join(test_temp_dir(), "pp2_embed_device"))
+    mkdir_rec(dir)
+    write_text(path_join(dir, "main.c"), "#if __has_embed(\"/dev/null\") == 2\ntwo\n#endif\n#embed \"/dev/null\"\nx\n")
+    var pp : Preprocessor
+    t |> success(pp_start(pp, new PpFioProvider(), path_join(dir, "main.c"), array<string>(), array<string>()))
+    t |> equal(stream(pp), "two x")
+    t |> equal(diagnostics(pp), "W 4:2 #embed is a C23 extension | E 4:8 device files are not yet supported by '#embed' directive")
 }

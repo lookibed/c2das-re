@@ -17,6 +17,7 @@ class PpFileProvider {
     def abstract exists(path : string) : bool
     def abstract read(path : string; var bytes : array<uint8>) : bool
     def abstract identity(path : string) : string
+    def device(path : string) : bool => false
 }
 
 //! The provider of the file system, read through `fio`: a file's identity is its real path, every
@@ -26,6 +27,10 @@ class PpFioProvider : PpFileProvider {
     def override exists(path : string) : bool => stat(path).is_reg
     def override read(path : string; var bytes : array<uint8>) : bool => pp_read_file(path, bytes)
     def override identity(path : string) : string => get_full_file_name(path)
+    def override device(path : string) : bool {
+        let st = stat(path)
+        return st.is_valid && !st.is_reg && !st.is_dir
+    }
 }
 
 //! A provider over texts in memory, a path each: `add` sets one, `link` makes a folder path stand
@@ -380,6 +385,7 @@ enum private PpDirective {
     warning
     pragma
     ident
+    embed
 }
 
 //! The nesting of `#include` clang allows: the main file and 199 more.
@@ -456,6 +462,8 @@ struct Preprocessor {
     sym_has_include : int
     sym_has_include_next : int
     sym_has_embed : int
+    embedded : array<PpOutToken>        //!< the tokens an `#embed` hands out before the line after it, from `embedded_next` on
+    embedded_next : int
     unexpanded_query : table<int; bool> //!< the queries whose operand clang does not expand (`PP_UNEXPANDED_QUERIES`)
     expanded_builtin : table<int; bool> //!< the builtin names the expansion replaces (`PP_EXPANDED_BUILTINS`)
     eval : PpEval                       //!< the `#if` evaluator: its line, target, feature table (the caller's to set) and last diagnostics
@@ -493,7 +501,7 @@ def private intern_directives(var pp : Preprocessor) {
                   ("ifndef", PpDirective.ifndef), ("elif", PpDirective.hash_elif), ("elifdef", PpDirective.hash_elifdef),
                   ("elifndef", PpDirective.hash_elifndef), ("else", PpDirective.hash_else), ("endif", PpDirective.endif),
                   ("line", PpDirective.line), ("error", PpDirective.error), ("warning", PpDirective.warning),
-                  ("pragma", PpDirective.pragma), ("import", PpDirective.hash_import), ("ident", PpDirective.ident),
+                  ("pragma", PpDirective.pragma), ("import", PpDirective.hash_import), ("ident", PpDirective.ident), ("embed", PpDirective.embed),
                   ("sccs", PpDirective.ident)]
     for (entry in names) {
         pp.directive_of |> insert(intern_text(pp, entry._0), entry._1)
@@ -1068,26 +1076,26 @@ def private next_search_from(pp : Preprocessor) : tuple<from : int; why : string
 
 //! the file `__has_embed`'s `name` names, looked up as clang's `LookupEmbedFile` with no
 //! `--embed-dir`: an absolute name as it stands, a `"..."` one also from the working directory and
-//! the includer's directory; "" when none has it
+//! the includer's directory, a device file too; "" when none has it
 [arch(at="ARCHITECTURE_EVAL.md#pp-eval-queries")]
 def private embed_file(var pp : Preprocessor; name : string; angled : bool) : string {
     let as_named = normalized_path(name)
     let absolute = starts_with(name, "/")
     return "" if (angled && !absolute)
-    return as_named if (pp.provider->exists(as_named))
+    return as_named if (pp.provider->exists(as_named) || pp.provider->device(as_named))
     return "" if (absolute)
     let local = normalized_path(path_join(pp.state.dir, name))
-    return pp.provider->exists(local) ? local : ""
+    return pp.provider->exists(local) || pp.provider->device(local) ? local : ""
 }
 
 //! the answer of `__has_include` (`next`: `__has_include_next`) for the header name of
-//! `pp.line`'s tokens `first` to `last`: 1 when the search finds a file; `embed`: `__has_embed`'s,
-//! 0 for none, 2 for an empty file, 1 for another
+//! `pp.line`'s tokens `first` to `last`: 1 when the search finds a file; `embed`: the size of
+//! `__has_embed`'s file, -1 for none
 [arch(at="ARCHITECTURE_EVAL.md#pp-eval-queries")]
 def private include_answer(var pp : Preprocessor; first, last : int; next, embed : bool) : int {
     let spelled = line_header_name(pp, first, last)
     let name = slice(spelled, 1, length(spelled) - 1)
-    return 0 if (empty(name))
+    return embed ? -1 : 0 if (empty(name))
     let angled = first_character(spelled) == '<'
     if (!embed) {
         var tried : array<string>
@@ -1095,8 +1103,8 @@ def private include_answer(var pp : Preprocessor; first, last : int; next, embed
     }
     let found = embed_file(pp, name, angled)
     var bytes : array<uint8>
-    return 0 if (empty(found) || !pp.provider->read(found, bytes))
-    return empty(bytes) ? 2 : 1
+    return -1 if (empty(found) || !pp.provider->read(found, bytes))
+    return length(bytes)
 }
 
 //! The `#if`/`#elif` condition of `pp.line` through the evaluator (`pp_eval.das`): 1 or 0, and -1
@@ -1104,6 +1112,17 @@ def private include_answer(var pp : Preprocessor; first, last : int; next, embed
 //! `pp.diags` at their tokens, those of an `undecided` line at or just past a macro name marked so.
 [arch(at="ARCHITECTURE_PP.md#pp-if-hook")]
 def private eval_condition(var pp : Preprocessor; undecided : bool) : int {
+    load_eval(pp)
+    let result = pp_eval_condition(pp.eval) $(what, sym, first, last) {
+        return eval_answer(pp, what, sym, first, last)
+    }
+    report_eval(pp, undecided)
+    return -1 if (result.failed)
+    return result.value ? 1 : 0
+}
+
+//! `pp.line` as the evaluator's tokens and text
+def private load_eval(var pp : Preprocessor) {
     pp.eval.toks |> clear()
     pp.eval.toks |> reserve(length(pp.line))
     for (h in pp.line) {
@@ -1112,20 +1131,27 @@ def private eval_condition(var pp : Preprocessor; undecided : bool) : int {
     pp.eval.text |> clear()
     pp.eval.text |> reserve(length(pp.line_text))
     pp.eval.text |> push_from(pp.line_text)
-    let result = pp_eval_condition(pp.eval) $(what, sym, first, last) {
-        if (what == PpEvalAsk.defined) {
-            return pp_is_defined(pp, sym) ? 1 : 0
-        } elif (what == PpEvalAsk.next_start) {
-            let why = next_search_from(pp).why
-            if (!empty(why)) {
-                diagnose_held(pp, PpSeverity.warning, pp.line[first], "#include_next {why}")
-            }
-            return 0
-        } elif (what == PpEvalAsk.builtin) {
-            return pp.expansion == null || pp.expansion->is_builtin(pp, sym) ? 1 : 0
+}
+
+//! the directive layer's answer to the evaluator's question `what` (`PpEvalAsk`)
+def private eval_answer(var pp : Preprocessor; what : PpEvalAsk; sym, first, last : int) : int {
+    if (what == PpEvalAsk.defined) {
+        return pp_is_defined(pp, sym) ? 1 : 0
+    } elif (what == PpEvalAsk.next_start) {
+        let why = next_search_from(pp).why
+        if (!empty(why)) {
+            diagnose_held(pp, PpSeverity.warning, pp.line[first], "#include_next {why}")
         }
-        return include_answer(pp, first, last, what == PpEvalAsk.has_include_next, what == PpEvalAsk.has_embed)
+        return 0
+    } elif (what == PpEvalAsk.builtin) {
+        return pp.expansion == null || pp.expansion->is_builtin(pp, sym) ? 1 : 0
     }
+    return include_answer(pp, first, last, what == PpEvalAsk.has_include_next, what == PpEvalAsk.has_embed)
+}
+
+//! the evaluator's diagnostics into `pp.diags` at their tokens of `pp.line`, those of an
+//! `undecided` line at or just past a macro name marked so
+def private report_eval(var pp : Preprocessor; undecided : bool) {
     for (d in pp.eval.diags) {
         let severity = d.error ? PpSeverity.error : PpSeverity.warning
         if (d.token >= 0) {
@@ -1148,8 +1174,6 @@ def private eval_condition(var pp : Preprocessor; undecided : bool) : int {
             diagnose_at(pp, severity, line_end_tok(pp), d.what)
         }
     }
-    return -1 if (result.failed)
-    return result.value ? 1 : 0
 }
 
 //! a directive outside the guard's group ends the file's chance of an include guard
@@ -1648,6 +1672,158 @@ def private enter_file(var pp : Preprocessor; at : PpToken; spelled : string; fr
     pp.files[id].system_lines |> clear()
     if (system) {
         pp.files[id].system_lines |> push(1)
+    }
+}
+
+//! `#embed` (C23 6.10.4, clang's extension under C17): its resource named as `#include` names a
+//! file - macro-expanded tokens under PP.3 -, its parameters (`pp_embed_params`), and the bytes
+//! kept handed out as clang's `-E` prints them (`embed_tokens`)
+[arch(at="ARCHITECTURE_EVAL_EMBED.md#pp-embed")]
+def private do_embed(var pp : Preprocessor; at : PpToken) {
+    diagnose_at(pp, PpSeverity.warning, at, "#embed is a C23 extension")
+    if (!pp_next_header_name(pp.lx) || pp.lx.tok.at_bol) {
+        pp.pending = true
+        diagnose_at(pp, PpSeverity.error, line_end_tok(pp), "expected \"FILENAME\" or <FILENAME>")
+        return
+    }
+    consumed_on_line(pp)
+    read_line(pp, true)
+    if (pp.expansion != null) {
+        pp.expansion->expand_line(pp, false)
+    } else {
+        for (h in pp.line) {
+            if (h.kind == int(PpTok.IDENTIFIER) && pp_defined(pp, h.sym)) {
+                diagnose_at(pp, PpSeverity.error, at, "#embed of macro-expanded tokens needs PP.3: {held_text(pp.line, pp.line_text)}")
+                return
+            }
+        }
+    }
+    let n = length(pp.line)
+    var spelled = ""
+    var used = 1
+    if (n >= 1 && (pp.line[0].kind == int(PpTok.HEADER_NAME) || (pp.line[0].kind == int(PpTok.STRING_LITERAL) && pp.line_text[pp.line[0].at] == '"'u8))) {
+        spelled = held_spelling(pp.line[0], pp.line_text)
+    } elif (n >= 1 && pp.line[0].kind == int(PpTok.LESS)) {
+        var close = 1
+        while (close < n && pp.line[close].kind != int(PpTok.GREATER)) {
+            close++
+        }
+        if (close == n) {
+            diagnose_at(pp, PpSeverity.error, line_end_tok(pp), "expected '>'")
+            return
+        }
+        spelled = line_header_name(pp, 0, close)
+        used = close + 1
+    }
+    if (empty(spelled)) {
+        diagnose_at(pp, PpSeverity.error, n >= 1 ? held_place(pp.line[0]) : line_end_tok(pp), "expected \"FILENAME\" or <FILENAME>")
+        return
+    }
+    load_eval(pp)
+    pp.eval.diags |> clear()
+    pp.eval.pos = used
+    pp.eval.in_text = false
+    let params = pp_embed_params(pp.eval, false) $(what, sym, first, last) {
+        return eval_answer(pp, what, sym, first, last)
+    }
+    report_eval(pp, false)
+    return if (!params.ok)
+    let name = slice(spelled, 1, length(spelled) - 1)
+    if (empty(name)) {
+        diagnose_held(pp, PpSeverity.error, pp.line[0], "empty filename")
+        return
+    }
+    let found = embed_file(pp, name, first_character(spelled) == '<')
+    if (!empty(found) && pp.provider->device(found)) {
+        diagnose_held(pp, PpSeverity.error, pp.line[0], "device files are not yet supported by '#embed' directive")
+        return
+    }
+    var bytes : array<uint8>
+    if (empty(found) || !pp.provider->read(found, bytes)) {
+        diagnose_held(pp, PpSeverity.fatal, pp.line[0], "'{pp_printable_text(name)}' file not found")
+        pp.fatal = true
+        return
+    }
+    embed_tokens(pp, at, bytes, params)
+}
+
+//! the tokens an `#embed` at `at` hands out for the file `bytes` under `params`: the `if_empty`
+//! tokens when no byte is kept, else the `prefix` tokens, each byte kept a decimal number with a
+//! comma between, and the `suffix` tokens; none starts a line but the unit's first, and the first
+//! token of the next line, right after the directive, starts none either, as clang's `-E` prints
+[arch(at="ARCHITECTURE_EVAL_EMBED.md#pp-embed")]
+def private embed_tokens(var pp : Preprocessor; at : PpToken; bytes : array<uint8>; params : PpEmbedParams) {
+    let start = params.offset <= 0l ? 0 : params.offset >= long_length(bytes) ? length(bytes) : int(params.offset)
+    let count = int(pp_embed_size(long_length(bytes), params))
+    var text : array<uint8>
+    var toks : array<PpOutToken>
+    text |> reserve(4 * count)
+    toks |> reserve(2 * count + 8)
+    let buffer = length(pp.buffer_data)
+    if (count == 0) {
+        embed_soup(pp, params.if_empty, buffer, text, toks)
+    } else {
+        embed_soup(pp, params.prefix, buffer, text, toks)
+        for (k in range(count)) {
+            if (k > 0) {
+                toks |> push(embed_token(pp, at, int(PpTok.COMMA), buffer, length(text), 1, false))
+                text |> push(','u8)
+            }
+            let digits = "{int(bytes[start + k])}"
+            toks |> push(embed_token(pp, at, int(PpTok.PP_NUMBER), buffer, length(text), length(digits), k > 0))
+            peek_data(digits) $(d) {
+                for (c in d) {
+                    text |> push(c)
+                }
+            }
+        }
+        embed_soup(pp, params.suffix, buffer, text, toks)
+    }
+    return if (empty(toks))
+    toks[0].tok.at_bol = pp.emitted == 0 || pragma_line_last(pp)
+    pp.closed |> emplace(text)
+    var kept & = unsafe(pp.closed[length(pp.closed) - 1])
+    pp.buffer_data |> push(unsafe(addr(kept[0])))
+    pp.embedded <- toks
+    pp.embedded_next = 0
+    if (pp.pending && pp.lx.tok.kind != int(PpTok.EOF) && pp.lx.tok.kind != int(PpTok.HASH) && pp.lx.tok.line == pp.last_tok.line + 1) {
+        pp.lx.tok.at_bol = false
+    }
+}
+
+// whether clang's `-E` printed a `#pragma` line after the last token handed out: a ledger pragma
+// it keeps (not `GCC system_header` or `GCC dependency`, which it consumes) or a `#pragma pack`
+def private pragma_line_last(pp : Preprocessor) : bool {
+    if (!empty(pp.packs) && pp.packs[length(pp.packs) - 1].emitted == pp.emitted) {
+        return true
+    }
+    return false if (empty(pp.pragmas))
+    let last & = unsafe(pp.pragmas[length(pp.pragmas) - 1])
+    return last.emitted == pp.emitted && !starts_with(last.text, "GCC system_header") && !starts_with(last.text, "GCC dependency")
+}
+
+// one token of an embed's byte list at the directive `at`: `len` bytes at `offset` of `buffer`
+def private embed_token(pp : Preprocessor; at : PpToken; kind, buffer, offset, len : int; space : bool) : PpOutToken {
+    return PpOutToken(tok = PpToken(kind = kind, file = at.file, offset = at.offset, len = at.len, line = at.line, col = at.col, sym = -1, has_space = space),
+                      pline = presumed_line(pp, at.line), pname = pp.state.pname, call = -1, spelled = PpSpelled.source, buffer = buffer,
+                      at = offset, len = len)
+}
+
+// the tokens `soup.x` to `soup.y` of `pp.line` - an embed parameter's - appended to `toks`, their
+// spellings to `text`; a name painted, as clang hands them out with expansion disabled
+def private embed_soup(var pp : Preprocessor; soup : int2; buffer : int; var text : array<uint8>; var toks : array<PpOutToken>) {
+    return if (soup.x < 0)
+    toks |> reserve(length(toks) + soup.y - soup.x)
+    for (i in range(soup.x, soup.y)) {
+        let h & = unsafe(pp.line[i])
+        toks |> push(PpOutToken(tok = PpToken(kind = h.kind, file = h.file, offset = h.offset, len = h.len, line = h.line, col = h.col, sym = h.sym,
+                                              has_space = h.has_space),
+                                pline = presumed_line(pp, h.line), pname = pp.state.pname, call = -1, spelled = PpSpelled.source,
+                                buffer = buffer, at = length(text), len = h.len, painted = h.kind == int(PpTok.IDENTIFIER)))
+        text |> reserve(length(text) + h.len)
+        for (j in range(h.len)) {
+            text |> push(pp.line_text[h.at + j])
+        }
     }
 }
 
@@ -2498,6 +2674,8 @@ def private active_directive(var pp : Preprocessor; at : PpToken; d : PpDirectiv
         do_pragma(pp, at)
     } elif (d == PpDirective.ident) {
         do_ident(pp, at)
+    } elif (d == PpDirective.embed) {
+        do_embed(pp, at)
     } elif (pp.lx.tok.kind == int(PpTok.PP_NUMBER)) {
         do_line(pp, true)
     } else {
@@ -2539,6 +2717,14 @@ def pp_next_token(var pp : Preprocessor) : bool {
 [arch(at="ARCHITECTURE_PP.md#pp-directives")]
 def pp_next_directive_token(var pp : Preprocessor) : bool {
     while (!pp.fatal) {
+        if (pp.embedded_next < length(pp.embedded)) {
+            pp.tok = pp.embedded[pp.embedded_next]
+            pp.embedded_next++
+            if (pp.state.guard != GuardState.inside) {
+                pp.state.guard = GuardState.none
+            }
+            return true
+        }
         if (!fetch(pp)) {
             return false if (!end_file(pp))
             continue

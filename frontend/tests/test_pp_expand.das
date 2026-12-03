@@ -1416,3 +1416,13 @@ def test_dollar_ucn_is_not_dollar(t : T?) {
     t |> equal(diagnostics(pp), "")
     t |> equal(join([for (d in pp.lx.diags); "{d.line}:{d.col} {d.what}"], " | "), "2:1 character '$' cannot be specified by a universal character name")
 }
+
+[test(description = "an #embed line is macro-expanded as clang lexes it: the resource name, a parameter name and the tokens of prefix and limit; the tokens it hands out expand no further, and a macro name in the directive layer alone is left to PP.3 (clang 22 -E -P: probes s2f/i2 macro_name.c, a.c, lay.c)")]
+def test_embed_macro_expanded(t : T?) {
+    let files <- [("small.bin", "abc")]
+    let named = expanded("#define NAME \"small.bin\"\n#define P 5\n#define L limit(1)\nint i[] = \{\n#embed NAME prefix(P,) L\n\};\n", files)
+    t |> equal(named.out, "int i [ ] = \{ 5 , 97 \} ;")
+    t |> equal(named.diags, "W 5:2 #embed is a C23 extension")
+    t |> equal(expanded("#define P 5\nint s[] = \{\n#embed \"small.bin\" prefix(P,) limit(P - 4)\n\};\n", files).out, "int s [ ] = \{ 5 , 97 \} ;")
+    t |> equal(expanded("#define F(x) x\n#embed \"small.bin\" limit(1) suffix(F)\n(2)\n", files).out, "97 F ( 2 )")
+}

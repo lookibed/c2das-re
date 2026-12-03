@@ -135,7 +135,7 @@ unexpanded by PP.3 and joined as `#include` joins it, or a macro that expands to
 directive layer searches as for `#include` and `#include_next` (`ARCHITECTURE_PP.md` section 8)
 and answers 1 when a file is found. `__has_embed` takes the same operand and answers 0 for no
 file, 2 for an empty one and 1 for another, clang's `__STDC_EMBED_*` values; its parameters are
-not read and fail the condition. Its file is looked up as clang's `LookupEmbedFile` looks it up,
+read as `#embed`'s (`ARCHITECTURE_EVAL_EMBED.md`). Its file is looked up as clang's `LookupEmbedFile` looks it up,
 never through the include path: an absolute name as it stands, a `"..."` one also from the
 working directory and the includer's directory, and the `--embed-dir` folders, which the dumper
 does not pass, so an angled relative name answers 0. An empty name in any of the three is clang's
