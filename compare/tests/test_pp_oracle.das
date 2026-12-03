@@ -1045,6 +1045,35 @@ let UCN_DATA_ROWS = ("0000;<control>;Cc;0;BN;;;;;N;NULL;;;;\n0041;LATIN CAPITAL 
 // a NameAliases.txt of one alias of each kind
 let UCN_ALIAS_ROWS = "# NameAliases\n\n01A2;LATIN CAPITAL LETTER GHA;correction\n0000;NULL;control\nFEFF;BOM;abbreviation\n0080;PADDING CHARACTER;figment\nFEFF;BYTE ORDER MARK;alternate\n"
 
+[test(description = "--ucn-names' writer in a stand-in root: no unicode pin, a pinned folder missing either file and data the generator refuses each write nothing and return 1; the pinned files' table is written to frontend/pp_ucn_names.das and 0 returned")]
+def test_write_ucn_names(t : T?) {
+    let root = path_join(test_temp_dir(), "ucn_writer")
+    let folder = path_join(root, ucn_fetch_folder("9.9.9"))
+    let written = path_join(root, UCN_NAMES_PATH)
+    mkdir_rec(folder)
+    mkdir_rec(path_join(root, "frontend"))
+    let unpinned = path_join(root, ucn_fetch_folder(""))
+    fwrite(path_join(unpinned, "UnicodeData.txt"), UCN_DATA_ROWS)
+    fwrite(path_join(unpinned, "NameAliases.txt"), UCN_ALIAS_ROWS)
+    fwrite(path_join(root, "VERSIONS.md"), "lua: 5.4.8\n")
+    t |> equal(write_ucn_names(root), 1)
+    fwrite(path_join(root, "VERSIONS.md"), "unicode: 9.9.9 (a stand-in)\n")
+    fwrite(path_join(folder, "NameAliases.txt"), UCN_ALIAS_ROWS)
+    t |> equal(write_ucn_names(root), 1)
+    fwrite(path_join(folder, "UnicodeData.txt"), UCN_DATA_ROWS)
+    t |> success(remove(path_join(folder, "NameAliases.txt")), "NameAliases.txt not removed")
+    t |> equal(write_ucn_names(root), 1)
+    fwrite(path_join(folder, "NameAliases.txt"), "FEFF;BOM\n")
+    t |> equal(write_ucn_names(root), 1)
+    t |> success(!fexist(written), "a refused run wrote {written}")
+    fwrite(path_join(folder, "NameAliases.txt"), UCN_ALIAS_ROWS)
+    t |> equal(write_ucn_names(root), 0)
+    var error = ""
+    let text = generate_ucn_names(UCN_DATA_ROWS, UCN_ALIAS_ROWS, "9.9.9", error)
+    t |> equal(error, "")
+    t |> equal(fread(written), text)
+}
+
 [test(description = "the named-UCN generator: the explicit names and the correction, control and alternate aliases sorted and front-coded in one block - no abbreviation, no figment -, a shared prefix past the byte's reach held at its cap, the NR2 ranges and a family spelled by its own code points as derived ranges, Hangul's and the unnamed ranges none; the code points past ASCII of no letter, mark, number, punctuation, symbol, space or format category - a control, a private-use range, the unassigned - the escaped ranges; an unknown range, a repeated name or a malformed row an error")]
 def test_ucn_names_generator(t : T?) {
     var error = ""

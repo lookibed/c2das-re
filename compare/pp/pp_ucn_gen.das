@@ -289,10 +289,11 @@ def ucn_unicode_pin(versions : string) : string {
 //! The folder `scripts/fetch_unicode.sh` puts the pinned files in, from the repository root.
 def ucn_fetch_folder(version : string) : string => "fetch/unicode/{version}"
 
-//! `frontend/pp_ucn_names.das` regenerated from the pinned, fetched files; 0 when it was written.
-def write_ucn_names : int {
-    let version = ucn_unicode_pin(fread("VERSIONS.md"))
-    let folder = ucn_fetch_folder(version)
+//! `frontend/pp_ucn_names.das` of the repository at `root` regenerated from the pinned, fetched
+//! files there; 0 when it was written.
+def write_ucn_names(root : string = ".") : int {
+    let version = ucn_unicode_pin(fread(path_join(root, "VERSIONS.md")))
+    let folder = path_join(root, ucn_fetch_folder(version))
     if (empty(version) || !fexist(path_join(folder, "UnicodeData.txt")) || !fexist(path_join(folder, "NameAliases.txt"))) {
         to_log(LOG_ERROR, "no Unicode data at {folder}: run scripts/fetch_unicode.sh\n")
         return 1
@@ -303,7 +304,7 @@ def write_ucn_names : int {
         to_log(LOG_ERROR, "{error}\n")
         return 1
     }
-    fwrite(UCN_NAMES_PATH, text)
+    fwrite(path_join(root, UCN_NAMES_PATH), text)
     to_log(LOG_INFO, "{UCN_NAMES_PATH}: written\n")
     return 0
 }
