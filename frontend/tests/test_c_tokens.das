@@ -382,11 +382,12 @@ def test_range_text(t : T?) {
     t |> equal(c_range_text(unit, 8, 13), ") ; int y = f")
 }
 
+// queue row F4: the refused pragmas; clang refuses none of them
 [test(description = "a pragma the C-IR refuses (`REFUSED_PRAGMAS`) is refused at its place; `pack` and a well-formed STDC one are an annotation token at clang's place (probes f3/n03, p04, p07); `#pragma GCC error` is an error; `weak`, `redefine_extname`, a diagnostic, message or ident pragma, which change no Dumper A output, pass")]
 def test_pragmas(t : T?) {
     t |> equal(expanded([("main.c", "int a;\n#pragma pack(1)\nint b;")]), "int@main.c:1:1 a@main.c:1:5 ;@main.c:1:6 @main.c:2:9 int@main.c:3:1 b@main.c:3:5 ;@main.c:3:6 $@main.c:3:7")
     t |> equal(expanded([("main.c", "int a;\n#pragma weak a\n")]), "int@main.c:1:1 a@main.c:1:5 ;@main.c:1:6 $@main.c:1:7")
-    t |> equal(expanded([("main.c", "struct S \{ int a; \};\n#pragma ms_struct on\n")]), "error: main.c:2:2: the pragma '#pragma ms_struct on' is not parsed") // queue row: Dumper C applies no ms_struct layout
+    t |> equal(expanded([("main.c", "struct S \{ int a; \};\n#pragma ms_struct on\n")]), "error: main.c:2:2: the pragma '#pragma ms_struct on' is not parsed") // queue row F4: Dumper C applies no ms_struct layout
     t |> equal(expanded([("main.c", "#pragma redefine_extname a b\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "int a = 1;\n#pragma GCC error \"boom\"\nint x;")]), "error: main.c:2:13: boom")
     t |> equal(expanded([("main.c", "_Pragma(\"GCC poison z\") int z;")]), "error: main.c:1:29: attempt to use a poisoned identifier")
@@ -568,7 +569,7 @@ def test_pragma_names(t : T?) {
     t |> equal(expanded([("main.c", "#pragma GCC diagnostic\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma messagex\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma ms_structx on\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
-    t |> equal(expanded([("main.c", "#pragma ms_struct(on)\nint a;")]), "error: main.c:1:2: the pragma '#pragma ms_struct(on)' is not parsed") // queue row: Dumper C applies no ms_struct layout
+    t |> equal(expanded([("main.c", "#pragma ms_struct(on)\nint a;")]), "error: main.c:1:2: the pragma '#pragma ms_struct(on)' is not parsed") // queue row F4: Dumper C applies no ms_struct layout
     t |> equal(expanded([("main.c", "#pragma GCC diagnosticx\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma GCC errorx\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma GCC error\nint a;")]), "error: main.c:1:13: pragma error requires parenthesized string")
@@ -634,5 +635,5 @@ def test_read_places(t : T?) {
 
 [test(description = "a _Pragma whose pragma the C-IR refuses is refused at the operator, as a #pragma line is")]
 def test_pragma_operator_refused(t : T?) {
-    t |> equal(expanded([("main.c", "void f(void);\n_Pragma(\"ms_struct on\")\nvoid f(void) \{\}\n")]), "error: main.c:2:1: the pragma '#pragma ms_struct on' is not parsed") // queue row: Dumper C applies no ms_struct layout
+    t |> equal(expanded([("main.c", "void f(void);\n_Pragma(\"ms_struct on\")\nvoid f(void) \{\}\n")]), "error: main.c:2:1: the pragma '#pragma ms_struct on' is not parsed") // queue row F4: Dumper C applies no ms_struct layout
 }
