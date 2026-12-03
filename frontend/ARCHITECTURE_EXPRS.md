@@ -169,15 +169,17 @@ the signed and unsigned types of each rank in turn; `u`, `l`, `ll` and their com
 lists; the widths the dialect's. Its `v` is the decimal value. Under msvc an `ll` literal without `u` past `long long` is a `long long`
 of the wrapped value, as clang's MSVC compatibility types it (`0xc000000080000000LL` is
 -4611686016279904256). A character constant is an `int` of the one byte it holds, read as plain
-`char` (unsigned under both dialects); with `L` the dialect's `wchar_t` (`int`, msvc's
-`unsigned short`), with `u` `unsigned short`, with `U` `unsigned int`, of the one character it holds
-(`wide_units`: an octal or hex escape its whole value, a code unit and not a byte, `L'\x100'` and
-`L'\400'` 256, a universal character name and a UTF-8 sequence of the source their code point).
+`char` (unsigned under both dialects); a multi-character one an `int` of its bytes in turn, the last
+four kept (`'abcde'` is `0x62636465`), as clang's literal parser values it; with `L` the dialect's
+`wchar_t` (`int`, msvc's `unsigned short`), with `u` `unsigned short`, with `U` `unsigned int`, of
+the one character it holds held in that type (`L'\x80000000'` is `INT_MIN`; `wide_units`: an octal or
+hex escape its whole value, a code unit and not a byte, `L'\x100'` and `L'\400'` 256, a universal
+character name and a UTF-8 sequence of the source their code point).
 Every escape - simple, octal, hex, `\u`, `\U`, and the delimited `\x{}`, `\o{}`, `\u{}` and
 named `\N{}` forms - is read by the preprocessor's escape reader (`pp_read_escape`,
 `ARCHITECTURE_UCN.md#pp-ucn-names`), so a literal's value is clang's; a literal one of its escapes
 makes an error is refused by the C token reader first (`ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags`),
-refused past its type's range; both set `is_char`. A string literal is `char[N]` of its bytes,
+and so is a prefixed constant of two characters or one past its type; both set `is_char`. A string literal is `char[N]` of its bytes,
 escapes decoded, a universal character name as its UTF-8 bytes, adjacent literals joined, the NUL appended; a prefixed one is
 refused. A floating constant is `float` with `f`, `long double` with `l`, else `double`, its `v` by
 section 45.

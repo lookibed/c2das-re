@@ -223,13 +223,13 @@ def test_literals(t : T?) {
         t |> equal(ir_of("void g(void) \{ 0xc000000080000000LL; 0xc000000080000000ULL; 0xc000000080000000; 0x7fffffffffffffffLL; \}", true),
                    "expr -4611686016279904256<long long> ; expr 13835058057429647360<unsigned long long> ; expr 13835058057429647360<unsigned long long> ; expr 9223372036854775807<long long>")
     }
-    t |> run("a prefixed constant's one octal or hexadecimal escape: a code unit, not a byte; one past its type's range refused") @(t : T?) {
+    t |> run("a prefixed constant's one octal or hexadecimal escape: a code unit, not a byte, held in its type; a second character clang's error at the constant") @(t : T?) {
         t |> equal(ir_of("void g(void) \{ L'\\400'; U'\\x41'; \}"), "expr '256'<int> ; expr '65'<unsigned int>")
         t |> equal(ir_of("void g(void) \{ L'\\400'; \}", true), "expr '256'<unsigned short>")
         t |> equal(ir_of("void g(void) \{ U'\\x80000000'; \}"), "expr '2147483648'<unsigned int>")
-        t |> equal(ir_of("void g(void) \{ L'\\x80000000'; \}"), "error: t.c:1:16: the character constant L'\\x80000000' is not typed yet")
-        t |> equal(ir_of("void g(void) \{ L'\\4000'; \}"), "error: t.c:1:16: the character constant L'\\4000' is not typed yet")
-        t |> equal(ir_of("void g(void) \{ L'\\4a'; \}"), "error: t.c:1:16: the character constant L'\\4a' is not typed yet")
+        t |> equal(ir_of("void g(void) \{ L'\\x80000000'; \}"), "expr '-2147483648'<int>")
+        t |> equal(ir_of("void g(void) \{ L'\\4000'; \}"), "parse error: t.c:1:16: wide character literals may not contain multiple characters")
+        t |> equal(ir_of("void g(void) \{ L'\\4a'; \}"), "parse error: t.c:1:16: wide character literals may not contain multiple characters")
     }
 }
 
@@ -353,7 +353,6 @@ def test_refusals(t : T?) {
     t |> equal(ir_of("void g(int x) \{ x[1]; \}"), "error: t.c:1:17: a subscript of a value that is no pointer is not typed yet")
     t |> equal(ir_of("void g(int x, int *p) \{ x ? p : 1.0; \}"), "error: t.c:1:25: a conditional of these arms is not typed yet")
     t |> equal(ir_of("void g(double d) \{ (int *)d; \}"), "error: t.c:1:20: this cast is not typed yet")
-    t |> equal(ir_of("void g(void) \{ 'ab'; \}"), "error: t.c:1:16: the character constant 'ab' is not typed yet")
     t |> equal(ir_of("void g(void) \{ 99999999999999999999; \}"), "error: t.c:1:16: the integer literal '99999999999999999999', which no type of its list holds, is not typed yet")
     t |> equal(ir_of("void g(void) \{ sizeof(void); \}"), "error: t.c:1:16: sizeof of a type without a size is not typed yet")
     t |> equal(ir_of("void g(int x) \{ switch (x) \{ case x: ; \} \}"), "error: t.c:1:30: this case label is not typed yet")
@@ -575,9 +574,23 @@ def test_literal_forms(t : T?) {
                "expr sizeof<unsigned long>=3:char[3] ; expr '65'<int> ; expr sizeof<unsigned long>=3:char[3] ; expr sizeof<unsigned long>=4:char[4] ; expr sizeof<unsigned long>=5:char[5] ; expr '39'<int> ; expr '92'<int> ; expr sizeof<unsigned long>=3:char[3]")
     t |> equal(ir_of("void g(void) \{ L'\\n'; L'\\u00e9'; L'\\''; L'é'; \}"), "expr '10'<int> ; expr '233'<int> ; expr '39'<int> ; expr '233'<int>")
     t |> equal(ir_of("void g(void) \{ L\"x\"; \}"), "error: t.c:1:16: a prefixed string literal is not typed yet")
-    t |> equal(ir_of("void g(void) \{ L'\\1234'; \}"), "error: t.c:1:16: the character constant L'\\1234' is not typed yet")
+    t |> equal(ir_of("void g(void) \{ L'\\1234'; \}"), "parse error: t.c:1:16: wide character literals may not contain multiple characters")
     t |> equal(ir_of("void g(void) \{ U'\\x10000000000000000'; \}"), "parse error: t.c:1:18: hex escape sequence out of range")
-    t |> equal(ir_of("void g(void) \{ L'\\x80000000'; \}"), "error: t.c:1:16: the character constant L'\\x80000000' is not typed yet")
+    t |> equal(ir_of("void g(void) \{ L'\\x80000000'; \}"), "expr '-2147483648'<int>")
+}
+
+[test(description = "character constants valued and refused as clang 22 -fsyntax-only does (gnu17, x86_64 linux): a multi-character plain constant is an int of its bytes, the last four kept; a prefixed one holds one character in its type, a second one is an error at the constant, as is a UTF-8 character past its type; a byte that starts no UTF-8 character is one character of a plain constant")]
+def test_char_constants_as_clang(t : T?) {
+    t |> equal(ir_of("void g(void) \{ 'ab'; 'abcd'; 'abcde'; '\\xff\\xff\\xff\\xff'; 'a\\0'; '\\xff\\x01'; \}"),
+               "expr '24930'<int> ; expr '1633837924'<int> ; expr '1650680933'<int> ; expr '-1'<int> ; expr '24832'<int> ; expr '65281'<int>")
+    t |> equal(ir_of("void g(void) \{ L'\\xFFFFFFFF'; u'\\777'; U'\\777'; L'\\777'; u'\\xffff'; U'\\xffffffff'; L'\\u00e9'; U'\\U0010FFFF'; \}"),
+               "expr '-1'<int> ; expr '511'<unsigned short> ; expr '511'<unsigned int> ; expr '511'<int> ; expr '65535'<unsigned short> ; expr '4294967295'<unsigned int> ; expr '233'<int> ; expr '1114111'<unsigned int>")
+    t |> equal(ir_of("void g(void) \{ (void)'\xc3\xa9'; \}"), "parse error: t.c:1:22: character too large for enclosing character literal type")
+    t |> equal(ir_of("void g(void) \{ (void)u'\xf0\x9f\x98\x80'; \}"), "parse error: t.c:1:22: character too large for enclosing character literal type")
+    t |> equal(ir_of("void g(void) \{ (void)L'a\\N\{BOGUS\}b'; \}"), "parse error: t.c:1:28: 'BOGUS' is not a valid Unicode character name")
+    t |> equal(ir_of("void g(void) \{ (void)u'\xc3\xa9\xc3\xa9'; \}"), "parse error: t.c:1:22: Unicode character literals may not contain multiple characters")
+    t |> equal(ir_of("void g(void) \{ (void)U'ab'; \}"), "parse error: t.c:1:22: Unicode character literals may not contain multiple characters")
+    t |> equal(ir_of("void g(void) \{ '\xff'; '\xff\xfe'; \}"), "expr '255'<int> ; expr '65534'<int>")
 }
 
 [test(description = "named, delimited and delimited-octal escapes in C literals are decoded as clang's compile decodes them, and each escape error is clang's at its byte: an unknown name, a control character, an empty or unopened name, a code point past Unicode, a bad digit, a UCN too large for a plain constant at the constant (clang 22 -fsyntax-only)")]

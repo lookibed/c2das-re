@@ -676,11 +676,25 @@ def pp_read_escape(p : uint8 const?; at, stop : int; mask : uint64; dropped : bo
     return r
 }
 
+// the code point of the source character at byte `j` of `p`, before `stop`, and its byte count: a
+// byte that starts no UTF-8 character is one character of its value, as clang's literal parser reads it
+def private source_char(p : uint8 const?; j, stop : int) : int2 {
+    let b = int(unsafe(p[j]))
+    let size = b < 0xC0 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4
+    return int2(b, 1) if (size == 1 || j + size > stop || !pp_valid_utf8(unsafe(p + j), size))
+    var code = b & (0x7F >> size)
+    for (k in range(1, size)) {
+        code = (code << 6) | (int(unsafe(p[j + k])) & 0x3F)
+    }
+    return int2(code, size)
+}
+
 //! The first error clang's compile gives in the escapes of the character constant or string
 //! literal spelled by the `len` bytes at `p` (a raw string holds none), whose `L` characters are
 //! `wchar_mask` wide: its byte in the spelling and its text, `what` "" for none. Each escape is read
-//! by `pp_read_escape`; a UCN past the constant's type - any past ASCII in a plain one - is clang's
-//! error at the constant's first byte.
+//! by `pp_read_escape`; a character past the constant's type - a UCN or a UTF-8 one, any past ASCII
+//! in a plain one - and a second character in a prefixed constant are clang's errors at the
+//! constant's first byte.
 [arch(at="ARCHITECTURE_UCN.md#pp-ucn-names")]
 def pp_literal_error(p : uint8 const?; len : int; wchar_mask : uint64) : tuple<at : int; what : string> {
     var quote = 0
@@ -691,11 +705,17 @@ def pp_literal_error(p : uint8 const?; len : int; wchar_mask : uint64) : tuple<a
     let first = quote > 0 ? int(unsafe(p[0])) : 0
     let constant = int(unsafe(p[quote])) == '\''
     let mask = first == 'L' ? wchar_mask : quote == 2 ? 0xFFul : first == 'u' ? 0xFFFFul : first == 'U' ? 0xFFFFFFFFul : 0xFFul
+    let too_large = (at = 0, what = "character too large for enclosing character literal type")
     var diags : array<PpEscapeDiag>
     var j = quote + 1
+    var count = 0
     while (j < len - 1) {
-        if (int(unsafe(p[j])) != '\\') {
-            j++
+        count++
+        let b = int(unsafe(p[j]))
+        if (b != '\\') {
+            let ch = source_char(p, j, len - 1)
+            return too_large if (constant && (b < 0x80 || ch.y > 1) && (quote == 0 ? b >= 0x80 : uint64(ch.x) > mask))
+            j += ch.y
             continue
         }
         let esc = pp_read_escape(p, j, len - 1, mask, false, diags)
@@ -703,10 +723,13 @@ def pp_literal_error(p : uint8 const?; len : int; wchar_mask : uint64) : tuple<a
             return (at = d.at, what = d.what) if (d.error)
         }
         if (constant && esc.ucn && !esc.failed && ((quote == 0 && esc.value >= 0x80ul) || esc.value > mask)) {
-            return (at = 0, what = "character too large for enclosing character literal type")
+            return too_large
         }
         diags |> clear()
         j = esc.next
+    }
+    if (constant && quote > 0 && count > 1) {
+        return (at = 0, what = "{first == 'L' ? "wide" : "Unicode"} character literals may not contain multiple characters")
     }
     return (at = 0, what = "")
 }

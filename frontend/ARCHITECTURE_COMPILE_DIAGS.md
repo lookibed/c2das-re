@@ -42,7 +42,8 @@ byte right after a splice is on the line after it (a token there starts at the s
   an expansion drops is no error.
 - An escape error in a character constant or a string literal - an unknown character name, a UCN
   clang refuses, a delimited escape empty or of a bad digit, a numeric escape past the literal's
-  character width, a UCN past a plain or prefixed constant's type - is clang's parser's error, which
+  character width, a UCN or a UTF-8 character past a plain or prefixed constant's type, a second
+  character in a prefixed constant - is clang's parser's error, which
   `-E` never gives: `pp_literal_error` reads the literal's escapes with `pp_read_escape` and the C
   token reader refuses with the first (`literal_escape_error`), at the escape's byte - the constant's
-  first byte for a UCN past its type - placed as the encoding error above. A raw string holds none.
+  first byte for a character past its type or a second one - placed as the encoding error above. A raw string holds none.

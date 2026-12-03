@@ -813,29 +813,34 @@ def private wide_units(spelled : string) : array<int64> {
     return <- units
 }
 
-// a character constant node from token `tok` (C11 6.4.4.4): plain, an `int` of the one byte it
-// holds, read as the dialect's plain `char` does; `L`, `u` or `U`, of the dialect's `wchar_t`
-// (`int`, msvc's `unsigned short`), `char16_t` or `char32_t`, the one character it holds
+// a character constant node from token `tok` (C11 6.4.4.4) as clang's literal parser values it:
+// plain, an `int` of the one byte it holds, read as the dialect's plain `char` does, or of its bytes
+// in turn, the last four kept (a multi-character constant); `L`, `u` or `U`, of the dialect's
+// `wchar_t` (`int`, msvc's `unsigned short`), `char16_t` or `char32_t`, the one character it holds
+// held in that type; the C token reader has refused one clang refuses
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-literals")]
 def private char_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
     let spelled = c_spelling(p.unit, tok)
     let quote = find(spelled, "'")
     let prefix = slice(spelled, 0, quote)
-    var bytes : array<uint8>
-    literal_body(slice(spelled, quote), bytes)
-    if (empty(prefix) && length(bytes) == 1) {
-        return new CirExpr(e = "int_lit", t = int_t(r), v = "{int(bytes[0])}", is_char = true)
+    if (empty(prefix)) {
+        var bytes : array<uint8>
+        literal_body(slice(spelled, quote), bytes)
+        if (length(bytes) == 1) {
+            return new CirExpr(e = "int_lit", t = int_t(r), v = "{int(bytes[0])}", is_char = true)
+        }
+        var acc = 0u
+        for (b in bytes) {
+            acc = (acc << 8u) | uint(b)
+        }
+        return new CirExpr(e = "int_lit", t = int_t(r), v = "{int(acc)}", is_char = true)
     }
     let units <- wide_units(slice(spelled, quote))
-    let code = length(units) == 1 ? units[0] : -1l
     let wide = is_msvc(r.tu.target) ? "unsigned short" : "int"
-    let spell = prefix == "L" ? wide : prefix == "u" ? "unsigned short" : prefix == "U" ? "unsigned int" : ""
-    let limit = spell == "unsigned short" ? 65535l : spell == "int" ? 2147483647l : 4294967295l
-    if (empty(spell) || code < 0l || code > limit) {
-        c_refuse(r, p, tok, "the character constant {spelled}")
-        return null
-    }
-    return new CirExpr(e = "int_lit", t = c_builtin(r, spell), v = "{code}", is_char = true)
+    let spell = prefix == "L" ? wide : prefix == "u" ? "unsigned short" : "unsigned int"
+    let code = uint(units[0])
+    let v = spell == "int" ? int64(int(code)) : int64(spell == "unsigned short" ? code & 0xFFFFu : code)
+    return new CirExpr(e = "int_lit", t = c_builtin(r, spell), v = "{v}", is_char = true)
 }
 
 // a floating literal node from token `tok` (C11 6.4.4.2): `float` with an `f` suffix, `long
