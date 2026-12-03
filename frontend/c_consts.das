@@ -691,7 +691,7 @@ def private ice_kind(r : CIr; x : CirExpr?) : int {
     } elif (e == "comma") {
         let a = ice_kind(r, x.a)
         let b = ice_kind(r, x.b)
-        return a == ICE && b == ICE ? ICE_IF_UNEVALUATED : max(a, b)
+        return max(max(a, b), ICE_IF_UNEVALUATED)
     } elif (e == "cond") {
         let c = ice_kind(r, x.c)
         let a = ice_kind(r, x.a)
