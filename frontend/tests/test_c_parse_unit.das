@@ -590,3 +590,17 @@ def test_bad_byte_after_untyped_specifiers(t : T?) {
         t |> equal(source_error(c._0), c._1, c._0)
     }
 }
+
+[test(description = "a missing ';' after a token that ends a call started inside an object-like macro's body and closed in the file stands past that call's ')', not at the macro's name (clang 22 -fsyntax-only)")]
+def test_missing_semi_after_inner_call(t : T?) {
+    let cases = fixed_array(
+        ("#define F(a) a\n#define O F(\nint x = O 1) @\n", "main.c:3:13: expected ';' after top level declarator"),
+        ("#define F(a) a\n#define O F(\n#define P O\nint x = P 1) @\n", "main.c:4:13: expected ';' after top level declarator"),
+        ("#define F(a) a\n#define O(b) F(b\nint x = O(1)) @\n", "main.c:3:14: expected ';' after top level declarator"),
+        ("#define F(a) a\n#define O F(\nvoid f(void) \{ int x = O 1) @ \}\n", "main.c:3:28: expected ';' at end of declaration"),
+        ("#define F(a) a\n#define OBJ F(1)\nint x = OBJ @\n", "main.c:3:12: expected ';' after top level declarator"),
+        ("#define F(a) a\n#define G(a) F(a)\nint x = G(1) @\n", "main.c:3:13: expected ';' after top level declarator"))
+    for (c in cases) {
+        t |> equal(source_error(c._0), c._1, c._0)
+    }
+}

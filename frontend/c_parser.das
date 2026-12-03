@@ -152,7 +152,7 @@ def private take_semi(var p : CParser; after : string) {
 
 //! the punctuator `k` that ends a construct at the cursor taken; at a bad byte clang's error
 //! `expected '<k>' <after>` where clang places a missing token: at the end of the token before it,
-//! the end of the outermost expansion that token ends (`c_expansion_end`), or the bad byte's own
+//! the end of the expansion that token ends (`c_expansion_end`), or the bad byte's own
 //! place when that expansion made the bad byte too
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
 def private take_ending(var p : CParser; k : CTok; after : string) {
@@ -164,14 +164,14 @@ def private take_ending(var p : CParser; k : CTok; after : string) {
 }
 
 //! the first error, `what`, where clang places a token missing before the cursor: at the end of the
-//! token before it, the end of the outermost expansion that token ends (`c_expansion_end`), or the
-//! cursor's own place when that expansion made the cursor's token too
+//! token before it, the end of the expansion that token ends (`c_expansion_end`), or the cursor's
+//! own place when the outermost expansion that made the token before made the cursor's token too
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
 def private missing(var p : CParser; what : string) {
     if (!p.failed) {
         let last = p.unit.toks[p.pos - 1]
         let at = (last.call < 0 ? "{c_file_name(p.unit, last.file)}:{last.line}:{last.col + last.len}"
-            : p.unit.toks[p.pos].call == last.call ? c_where(p.unit, p.pos) : c_expansion_end(p.unit, last.call))
+            : p.unit.toks[p.pos].call == last.call ? c_where(p.unit, p.pos) : c_expansion_end(p.unit, last.made_by))
         p.failed = true
         p.err = "{at}: {what}"
     }

@@ -41,9 +41,11 @@ byte right after a splice is on the line after it (a token there starts at the s
   `after top level declarator`, `at end of declaration`, `at end of declaration list`, `after
   'case'`).
   A token before that a macro expansion made ends that expansion or not, as clang's
-  `getLocForEndOfToken` asks: the missing `;` stands past the outermost call it ends - past the
-  call's `)`, past an object-like macro's name (`c_expansion_end`) -, or at the bad token's own
-  place when the same outermost expansion made that token too.
+  `getLocForEndOfToken` asks: from the innermost call that made the token (`made_by`) up the calls
+  whose expansion it also ends, to the first whose end lies in the file - the missing `;` stands
+  past that call's `)`, or past an object-like macro's name that ends it (`c_expansion_end`) -, or
+  at the bad token's own place when the same outermost expansion made that token too. A call
+  opened in an object-like macro's body and closed in the file ends at its own `)`.
 - A character past ASCII, or a UCN, that Annex D does not admit, taken into a name or a pp-number
   past its first character, is `character <U+XXXX> not allowed in an identifier` at its first byte or
   backslash, the first of the token - a UCN past U+10FFFF among them.
