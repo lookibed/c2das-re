@@ -243,6 +243,15 @@ struct Dumper {
     // `struct lconv`), since the walk skips its file, and one a `typeof`, a `sizeof`, a cast or a
     // compound literal defines in a block; each is anchored where it is first interned
     anchored_at_use : table<int>
+    // where each record `anchor_unwalked` anchors is defined, for the tag scope its block opens
+    unwalked_at : array<UnwalkedAt>
+}
+
+// the expansion site of a record defined outside a declaration statement, by index into `records`
+struct UnwalkedAt {
+    file : string
+    offset : int64
+    ridx : int
 }
 
 def private fail(var d : Dumper; what : string; at : CirLoc) {
@@ -1189,7 +1198,12 @@ def private register_walked_record(var d : Dumper; var c : CXCursor; parent : CX
 // no declaration of, and the records nested in it, are anchored where they are first interned
 [arch(at="ARCHITECTURE_DUMPER_TAGS.md#unwalked-records")]
 def private anchor_unwalked(var d : Dumper; var c : CXCursor) {
-    d.anchored_at_use |> insert(d.record_by_loc?[cursor_key(d, c)] ?? -1)
+    let ridx = d.record_by_loc?[cursor_key(d, c)] ?? -1
+    d.anchored_at_use |> insert(ridx)
+    var file : CXFile
+    var line, column, offset : uint
+    clang_getExpansionLocation(clang_getCursorLocation(c), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
+    d.unwalked_at |> push(UnwalkedAt(file = canonical_file(d, file_name(file)), offset = int64(offset), ridx = ridx))
     clang_visitChildren(c) $(var fc, _fp) {
         let fk = clang_getCursorKind(fc)
         if ((fk == CXCursorKind.StructDecl || fk == CXCursorKind.UnionDecl) && clang_isCursorDefinition(fc) != 0u) {
@@ -3836,6 +3850,50 @@ def private dump_decl_stmt(var d : Dumper; js : JsonValue?; var into : array<Cir
     return true
 }
 
+// a tag a statement `stmt` defines outside a declaration statement, in a `typeof`'s or a `sizeof`'s
+// operand, hides an outer definition of its tag from the statement to the end of the innermost
+// block or `for` holding the definition, as `anchor_type` does for a declaration statement's
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#unwalked-records")]
+def private open_unwalked_tags(var d : Dumper; stmt : JsonValue?) {
+    let first_at = expansion_of(stmt?["range"]?["begin"])
+    let file = canonical_file(d, first_at?["file"] ?? "")
+    let first = first_at?["offset"] ?? -1l
+    let last_at = expansion_of(stmt?["range"]?["end"])
+    let last = last_at?["offset"] ?? -1l
+    for (at in d.unwalked_at) {
+        let rec & = unsafe(d.records[at.ridx])
+        if (at.file == file && at.offset >= first && at.offset <= last && !rec.prototype_scope && key_exists(d.shared_tags, rec.c_spelling) && !in_inner_scope(stmt, at.offset)) {
+            d.tag_scopes[length(d.tag_scopes) - 1][rec.c_spelling] = at.ridx
+        }
+    }
+}
+
+// a range bound's expansion site, its own for a bound no macro produced
+def private expansion_of(at : JsonValue?) : JsonValue const? => is_present(at?["expansionLoc"]) ? at?["expansionLoc"] : at
+
+// whether expansion offset `offset` lies in a block or a `for` below node `js`, which opens its
+// own tag scope
+def private in_inner_scope(js : JsonValue?; offset : int64) : bool {
+    let kids = js?["inner"]
+    if (!(kids is _array)) {
+        return false
+    }
+    for (kid in kids as _array) {
+        let kind = node_kind(kid)
+        if (kind == "CompoundStmt" || kind == "ForStmt") {
+            let first_at = expansion_of(kid?["range"]?["begin"])
+            let last_at = expansion_of(kid?["range"]?["end"])
+            if (offset >= (first_at?["offset"] ?? -1l) && offset <= (last_at?["offset"] ?? -1l)) {
+                return true
+            }
+        }
+        if (in_inner_scope(kid, offset)) {
+            return true
+        }
+    }
+    return false
+}
+
 // a block: its tag scope open while its statements are dumped
 def private dump_compound(var d : Dumper; js : JsonValue?; at : CirLoc) : CirStmt? {
     d.tag_scopes |> emplace(table<string; int>())
@@ -3851,6 +3909,9 @@ def private dump_block(var d : Dumper; js : JsonValue?; at : CirLoc) : CirStmt? 
     st.body |> reserve(nkids)
     for (idx in range(nkids)) {
         let child = (kids as _array)[idx]
+        if (node_kind(child) != "CompoundStmt" && node_kind(child) != "ForStmt") {
+            open_unwalked_tags(d, child)
+        }
         if (node_kind(child) == "DeclStmt") {
             if (!dump_decl_stmt(d, child, st.body)) {
                 delete_stmt(st)
@@ -4260,6 +4321,7 @@ def private dump_stmt_node(var d : Dumper; js : JsonValue?) : CirStmt? {
     if (kind == "ForStmt") {
         // a `for`'s declarations, a tag's definition among them, end with the statement
         d.tag_scopes |> emplace(table<string; int>())
+        open_unwalked_tags(d, js)
         var st = dump_for(d, js, at)
         d.tag_scopes |> pop()
         return st

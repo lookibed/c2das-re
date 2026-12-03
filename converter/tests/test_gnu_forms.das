@@ -228,6 +228,10 @@ def test_gnu_keywords(t : T?) {
         // one definition for two variables is one struct
         has_text(t, text, "    var m : anon_16\n    var n : anon_16\n")
     }
+    t |> run("a named record a `typeof` or a `sizeof` defines in a block hides a file-scope record of its tag to the end of its block or `for`") @(t : T?) {
+        let text = same_as_native(t, "p7_typeof_shadowed_tags", "")
+        has_text(t, text, "    var after : T = T(a = 40)\n")
+    }
     t |> run("`sizeof` and `_Alignof` of a function type and of `void` are clang's GNU values, never a pointer's") @(t : T?) {
         let text = same_as_native(t, "p7_function_sizes", "")
         has_text(t, text, "cstr(\"sizeof %d %d %d %d %d\\n\"), 1, 1, 1, 1, 1)")
