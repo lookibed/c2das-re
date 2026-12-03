@@ -214,6 +214,9 @@ struct Dumper {
     typeof_operands : table<string; string>
     // the key of the type operand being read, for `typeof_operands`
     operand_site : string
+    // the type of the initializer list about to be read, its object's, for `node_type`: clang's
+    // semantic form holds lists the source's braces do not, which libclang's walk never numbers
+    list_type : int = -1
     // the names `typeof_name` gives canonical spellings under a declarator
     typeof_names : table<string; string>
     // the text of each source file `follows_typeof` reads, by its name
@@ -3386,6 +3389,12 @@ def private type_spelling(d : Dumper; type_js : JsonValue?) : string {
 // (`typeof (arr) **` of `&p`) is libclang's too, where the two walks number its site alike, else
 // read by its spelling
 def private node_type(var d : Dumper; js : JsonValue?; at : CirLoc) : int {
+    if (d.list_type >= 0 && node_kind(js) == "InitListExpr") {
+        // an initializer list is its object's type, where libclang's walk may number no list
+        let object_t = d.list_type
+        d.list_type = -1
+        return object_t
+    }
     let spelling = type_spelling(d, js?["type"])
     let named = js?["type"]?["qualType"] ?? ""
     let by_name = !empty(d.expr_key) && names_shared_typedef(d, spelling)
@@ -3939,14 +3948,23 @@ def private dump_init_list(var d : Dumper; js : JsonValue?; t : int; at : CirLoc
         // a file-scope compound literal wraps each left-out slot in a `ConstantExpr`
         let wrapped = node_kind(kid) == "ConstantExpr" && child_count(kid) == 1 && node_kind((kid?["inner"] as _array)[0]) == "ImplicitValueInitExpr"
         continue if (node_kind(kid) == "ImplicitValueInitExpr" || wrapped)
-        var v = dump_expr(d, kid)
+        let pos = k == "struct" ? initialized_field(d.tu.types[t], idx - first) : idx - first
+        let slot_t = k != "struct" ? d.tu.types[t].elem : (pos >= 0 && pos < length(d.tu.types[t].fields) ? d.tu.types[t].fields[pos].t : -1)
+        var v = dump_initializer(d, kid, slot_t)
         if (v == null) {
             delete_expr(x)
             return null
         }
-        let pos = k == "struct" ? initialized_field(d.tu.types[t], idx - first) : idx - first
         x.init_items |> push(CirInitItem(pos = pos, v = v))
     }
+    return x
+}
+
+// initializer `js` of an object of type `object_t`: a braced list is that type
+def private dump_initializer(var d : Dumper; js : JsonValue?; object_t : int) : CirExpr? {
+    d.list_type = node_kind(js) == "InitListExpr" ? object_t : -1
+    var x = dump_expr(d, js)
+    d.list_type = -1
     return x
 }
 
@@ -4751,7 +4769,7 @@ def private hoist_static(var d : Dumper; js : JsonValue?; at : CirLoc; t : int) 
         return false
     }
     if (init >= 0) {
-        g.init = dump_expr(d, (js?["inner"] as _array)[init])
+        g.init = dump_initializer(d, (js?["inner"] as _array)[init], t)
         if (g.init == null) {
             delete_decl(g)
             return false
@@ -4796,7 +4814,7 @@ def private dump_var(var d : Dumper; js : JsonValue?; at : CirLoc) : CirStmt? {
         return null
     }
     if (init >= 0) {
-        st.init = dump_expr(d, (js?["inner"] as _array)[init])
+        st.init = dump_initializer(d, (js?["inner"] as _array)[init], t)
         if (st.init == null) {
             delete_stmt(st)
             return null
@@ -5450,10 +5468,8 @@ def private dump_typedef_decl(var d : Dumper; js : JsonValue?) : bool {
         d.typedef_by_id[js?["id"] ?? ""] = spelled
     }
     if (key_exists(d.shared_typedefs, name) && !empty(d.tag_scopes)) {
-        if (empty(spelled)) {
-            fail(d, "libclang reports no typedef `{name}` at this location", at)
-            return false
-        }
+        // every block's typedef the dump meets is in a program function, whose body the libclang
+        // walk registers whole (`register_typedef`), at the key of the same name location
         d.tag_scopes[length(d.tag_scopes) - 1]["typedef {name}"] = length(d.block_typedefs)
         d.block_typedefs |> push(spelled)
     }
@@ -5581,7 +5597,7 @@ def dump_decl(var d : Dumper; js : JsonValue?) : CirDecl? {
             return null
         }
         if (init >= 0) {
-            g.init = dump_expr(d, (js?["inner"] as _array)[init])
+            g.init = dump_initializer(d, (js?["inner"] as _array)[init], t)
             if (g.init == null) {
                 delete_decl(g)
                 return null

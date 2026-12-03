@@ -4110,6 +4110,10 @@ def test_block_typedefs(t : T?) {
         // an array's designated initializer lists its elements beside clang's filler
         let filled = written_source("def_twice", "td_filled", "#include <stdio.h>\ntypedef int T;\nint main(void) \{\n    T v = 7;\n    \{\n        typedef T *T;\n        T arr[3] = \{ [2] = &v \};\n        T q = arr[0] ? arr[0] : arr[2];\n        struct \{ T a; T b; \} s = \{ .b = &v \};\n        printf(\"%d %d %d\\n\", arr[0] == 0, *q, *s.b + (s.a == 0));\n    \}\n    return 0;\n\}\n", "")
         as_native(t, filled, path_join(at, "filled"))
+        // a designator past a row's braces gives clang's semantic form a list of its own, which the
+        // source and libclang's walk do not have: a list is its object's type, numbered by neither walk
+        let elided = written_source("def_twice", "td_elided", "#include <stdio.h>\ntypedef int T;\nint main(void) \{\n    T v = 7;\n    \{\n        typedef T *T;\n        T q = &v;\n        T *arr2[2][2] = \{ [1][1] = &q \};\n        struct \{ T *a[2]; T *b; \} s = \{ .a[1] = &q, .b = arr2[1][1] \};\n        printf(\"%d %d %d\\n\", **arr2[1][1], arr2[0][0] == 0, **s.a[1] + **s.b);\n    \}\n    return 0;\n\}\n", "")
+        as_native(t, elided, path_join(at, "elided"))
         // a null constant of `T *` steps by the `T` each inclusion names
         fwrite(path_join(at, "e3_null.def"), "return (long)((T *) 0 + 1);\n")
         let null_step = written_source("def_twice", "td_null_step", "#include <stdio.h>\nlong f(void) \{\n    typedef int T;\n#include \"e3_null.def\"\n\}\nlong g(void) \{\n    typedef double T;\n#include \"e3_null.def\"\n\}\nint main(void) \{ printf(\"%ld %ld\\n\", f(), g()); return 0; \}\n", "")

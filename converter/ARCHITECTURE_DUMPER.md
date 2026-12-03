@@ -86,7 +86,7 @@ two types (`typedef T *T` in a block) is, in a declaration, the one in scope whe
 a node type naming a declaration whose resolved spelling holds such a name is that declaration's
 canonical spelling, and an expression's type holding it (`T [2]` of an outer object) or a `typeof` is
 libclang's type of the node by its first token, spelling and ordinal there (one `.def` included under two
-meanings of `T`), refused for a name where the two walks count apart. Records come from a libclang pass
+meanings of `T`), refused for a name where the two walks count apart; an initializer list is its object's type, the declaration's or the enclosing list's element or field, since clang's semantic form holds lists a designator past a row's braces makes that libclang's walk never meets. Records come from a libclang pass
 over the same file under the same flags (an error the pass reports fails the dump with its text, since a missing header leaves records and typedefs out), run before the JSON walk: every `struct`
 and `union` definition of the program, nested ones included, with clang's size, alignment and
 field offsets, keyed by the canonical spelling the JSON desugars to (`struct X`, `struct
