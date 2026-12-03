@@ -732,13 +732,17 @@ def private raw_string_state(line : string; var inside : bool&; var open : strin
                 if (k >= 2 && int(b[k - 2]) == 'u' && int(b[k - 1]) == '8') {
                     k -= 2
                 } elif (k >= 1 && (int(b[k - 1]) == 'u' || int(b[k - 1]) == 'U' || int(b[k - 1]) == 'L')) {
-                    k -= 1
+                    k--
                 }
             }
             if (raw && (k == 0 || !ident_byte(int(b[k - 1])))) {
                 let paren = find(line, "(", i)
                 return if (paren < 0)
-                open = slice(line, i, paren)
+                open = build_string() $(var w) {
+                    for (d in range(i, paren)) {
+                        w |> write_char(int(b[d]))
+                    }
+                }
                 let close = find(line, "){open}\"", paren + 1)
                 if (close < 0) {
                     inside = true

@@ -3,7 +3,6 @@ options indenting = 4
 
 module c_exprs public
 
-require math
 require strings
 require daslib/strings_boost
 require c_floats public
@@ -745,8 +744,8 @@ def private literal_body(spelled : string; var out : array<uint8>) {
                 i++
                 continue
             }
-            var diags : array<PpEscapeDiag>
-            let esc = pp_read_escape(unsafe(reinterpret<uint8 const?>(addr(text[0]))), i, stop, 0xFFul, false, diags)
+            var inscope diags : array<PpEscapeDiag>
+            let esc = pp_read_escape(unsafe(addr<uint8 const?>(text[0])), i, stop, 0xFFul, false, diags)
             if (esc.ucn) {
                 put_utf8(out, int(esc.value))
             } else {
@@ -782,7 +781,7 @@ def c_string_literal(var r : CIr; var p : CParser; first, count : int) : CirExpr
 // literal parser reads it (`pp_read_escape`), held at 32 bits: a UCN its code point
 def private escape_unit(text : array<uint8>#; at, stop : int) : tuple<v : int64; next : int> {
     var diags : array<PpEscapeDiag>
-    let esc = pp_read_escape(unsafe(reinterpret<uint8 const?>(addr(text[0]))), at, stop, 0xFFFFFFFFul, false, diags)
+    let esc = pp_read_escape(unsafe(addr<uint8 const?>(text[0])), at, stop, 0xFFFFFFFFul, false, diags)
     return (v = int64(esc.value), next = esc.next)
 }
 
