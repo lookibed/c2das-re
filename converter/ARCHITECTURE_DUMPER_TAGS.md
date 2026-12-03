@@ -89,8 +89,8 @@ naming a declaration the declaration's own (`__alignof__(f)` of a function decla
 `aligned(256)`), neither of which the interned type tells: its value is the fold of clang's
 evaluator over the node (`register_trait_value`, keyed like a `__builtin_constant_p` call). It is
 an `alignof_v` with that value, so the emitter spells das's alignment of the type where the two
-agree and the value elsewhere (a function's, an aligned declaration's). Two in one macro expansion
-spelled from one token that clang values apart fail closed. `sizeof` and `_Alignof` of a function
+agree and the value elsewhere (a function's, an aligned declaration's). Two at one key that clang
+values apart are each their instance's ([instances](#instance-keys)). `sizeof` and `_Alignof` of a function
 type or of `void`, GNU extensions, take clang's value the same way (`dump_clang_trait`): a size of
 1 and the target's alignment, never the pointer width the interned type would give.
 
@@ -124,9 +124,11 @@ value, never derived here: the libclang pass evaluates the node (`register_trait
 and the table `__alignof__` uses) and the dump's node reads it (`dump_folded`), so the operand of
 the first is neither dumped nor evaluated, as C leaves it. libclang shows the trait as an
 unexposed expression, which the pass knows by the text at its spelling location (`spells_types_compatible`).
-Two at one key (one macro expansion spelling both from one token) that clang values apart fail
-closed, and so do a node the pass gave no value (a trait spelled by token pasting) and
-`__builtin_classify_type` of a `_Bool`, which clang values 4 and GCC 1. `__builtin_choose_expr(c, a, b)` (clang's
+Two at one key (one macro expansion spelling both from one token, or two inclusions of one file)
+that clang values apart are each their instance's ([instances](#instance-keys)), an implicit
+conversion of a trait, unexposed as well, not counted (`wraps_own_location`); a node the pass gave
+no value (a trait spelled by token pasting) fails closed, and so does `__builtin_classify_type` of a
+`_Bool`, which clang values 4 and GCC 1. `__builtin_choose_expr(c, a, b)` (clang's
 `ChooseExpr`) is the operand clang chose, by the value the dump gives the `ConstantExpr` over
 `c`: the node of `a` or of `b` itself, an lvalue where it is one, and neither `c` nor the other
 operand is dumped; a condition with no value fails closed. A call is `__builtin_classify_type` or
@@ -149,7 +151,10 @@ at each key in tree order, each node id once, before the walk. A node's instance
 at its key. Where the pass meets the key and the two counts differ, or the ordinal has no cursor,
 the node fails closed at its location; a key the pass never meets pairs nothing, as before.
 Families keyed so: typedef declarations (`TypedefDecl`) and references to enum constants
-(`DeclRefExpr` whose declaration is an `EnumConstantDecl`).
+(`DeclRefExpr` whose declaration is an `EnumConstantDecl`); the values of `sizeof`-like traits
+(`UnaryExprOrTypeTraitExpr`, `TypeTraitExpr`, a `__builtin_classify_type` call) are paired so only at
+a key whose instances clang values apart, since libclang also walks a trait inside a declarator's
+array bound, which the dump does not write: a key where all agree keeps its one value.
 
 ### glibc's `jmp_buf` tag
 

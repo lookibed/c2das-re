@@ -238,9 +238,12 @@ struct Dumper {
     // the type being read is the operand of a `sizeof`, an `_Alignof` or a `va_arg`, a place the
     // libclang pass reads no type of: a `typeof` there is never resolved by its spelling
     type_operand : bool
-    // clang's value of each `sizeof`-like expression it folds, by its key (`register_trait_value`),
-    // `TRAIT_SPLIT` where two at one key differ: GNU `__alignof` reads it
+    // clang's value of each `sizeof`-like expression it folds, by its key (`register_trait_value`):
+    // GNU `__alignof` reads it; the keys where two instances differ, and each instance's value
     trait_by_loc : table<string; int64>
+    trait_splits : table<string>
+    trait_by_instance : table<string; int64>
+    trait_instances : InstanceSet
     // clang's value of each case label's ends and of a plain label's source before its conversion
     // to the controlling type, by its site (its function and the key of its first token) and its
     // ordinal among the site's labels in tree order, and how many labels each site holds
@@ -752,8 +755,8 @@ def private order_instances(var s : InstanceSet) {
     delete s.cursors
 }
 
-// the instance ordinal of each node of the dump's tree under `js` in `typedef_instances` or
-// `enum_ref_instances`, by node id, in tree order at its key; each node is numbered once
+// the instance ordinal of each node of the dump's tree under `js` in `typedef_instances`,
+// `enum_ref_instances` or `trait_instances`, by node id, in tree order at its key; each node is numbered once
 [arch(at="ARCHITECTURE_DUMPER_TAGS.md#instance-keys")]
 def private number_instances(var d : Dumper; js : JsonValue?) {
     let kind = node_kind(js)
@@ -761,6 +764,8 @@ def private number_instances(var d : Dumper; js : JsonValue?) {
         number_instance(d, d.typedef_instances, js)
     } elif (kind == "DeclRefExpr" && (js?["referencedDecl"]?["kind"] ?? "") == "EnumConstantDecl") {
         number_instance(d, d.enum_ref_instances, js)
+    } elif (kind == "UnaryExprOrTypeTraitExpr" || kind == "TypeTraitExpr" || (kind == "CallExpr" && child_count(js) > 0 && callee_is_builtin((js?["inner"] as _array)[0], CLASSIFY_TYPE))) {
+        number_instance(d, d.trait_instances, js)
     }
     for (key in fixed_array("array_filler", "inner")) {
         let kids = js?[key]
@@ -1268,14 +1273,12 @@ def private note_typeofs(var d : Dumper; var c : CXCursor) {
     }
 }
 
-// two `sizeof`-like expressions at one key (one macro expansion spelling both from one token)
-// that clang values apart
-let TRAIT_SPLIT = -1l
-
 // clang's value of `sizeof`-like expression `c`, where its evaluator folds one: the preferred
 // alignment GNU `__alignof` asks for, a declaration's own (`__alignof__(f)` of an `aligned`
-// function) included, is clang's to give
+// function) included, is clang's to give. Two at one key (one macro expansion spelling both from
+// one token, or two inclusions of one file) that clang values apart are each their instance's
 def private register_trait_value(var d : Dumper; var c : CXCursor) {
+    let instance = instance_key(d, d.trait_instances, c)
     var res = clang_Cursor_Evaluate(c)
     if (res == null) {
         return
@@ -1283,10 +1286,37 @@ def private register_trait_value(var d : Dumper; var c : CXCursor) {
     if (clang_EvalResult_getKind(res) == CXEvalResultKind.Int) {
         let v = clang_EvalResult_getAsLongLong(res)
         let key = cursor_key(d, c)
-        let earlier = d.trait_by_loc?[key] ?? v
-        d.trait_by_loc[key] = earlier == v ? v : TRAIT_SPLIT
+        if ((d.trait_by_loc?[key] ?? v) != v) {
+            d.trait_splits |> insert(key)
+        }
+        d.trait_by_loc[key] = v
+        d.trait_by_instance[instance] = v
     }
     clang_EvalResult_dispose(res)
+}
+
+// clang's value of trait node `js` (`what`) into `v` (`register_trait_value`): the key's, and where
+// its instances differ, the node's instance's; false with the error set where libclang gives none
+def private clang_trait_value(var d : Dumper; js : JsonValue?; at : CirLoc; what : string; var v : int64&) : bool {
+    let key = node_key(d, js)
+    if (key_exists(d.trait_splits, key)) {
+        let instance = node_instance_key(d, d.trait_instances, "`{what}`", js, at)
+        if (empty(instance)) {
+            return false
+        }
+        if (!key_exists(d.trait_by_instance, instance)) {
+            fail(d, "`{what}`: libclang gives no value at this location", at)
+            return false
+        }
+        v = d.trait_by_instance?[instance] ?? 0l
+        return true
+    }
+    if (!key_exists(d.trait_by_loc, key)) {
+        fail(d, "`{what}`: libclang gives no value at this location", at)
+        return false
+    }
+    v = d.trait_by_loc?[key] ?? 0l
+    return true
 }
 
 // clang's value of an expression cursor `c` into `v`, where its evaluator folds an integer
@@ -1907,6 +1937,21 @@ let TYPES_COMPATIBLE = "__builtin_types_compatible_p"
 // pays for a comparison only where the trait is used
 def private spells_types_compatible(var d : Dumper; var c : CXCursor) : bool => spells_word(c, TYPES_COMPATIBLE, d.trait_texts)
 
+// whether cursor `c` is an implicit conversion of an expression at its own location, which
+// libclang shows as an unexposed expression too: the conversion of a trait is not a trait
+def private wraps_own_location(var c : CXCursor) : bool {
+    var wraps = false
+    var at = clang_getCursorLocation(c)
+    clang_visitChildren(c) $(var kid, _parent) {
+        if (clang_isExpression(clang_getCursorKind(kid)) != 0u && clang_equalLocations(clang_getCursorLocation(kid), at) != 0u) {
+            wraps = true
+            return CXChildVisitResult.Break
+        }
+        return CXChildVisitResult.Continue
+    }
+    return wraps
+}
+
 // whether cursor `c` is spelled from a `word` token (`spells_types_compatible`), the texts of the
 // files read kept in `texts`
 def private spells_word(var c : CXCursor; word : string; var texts : table<string; string>) : bool {
@@ -2100,7 +2145,7 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
             walk_records(d, kid)
         } elif (kind == CXCursorKind.UnexposedExpr) {
             register_offsetof(d, kid)
-            if (spells_types_compatible(d, kid)) {
+            if (spells_types_compatible(d, kid) && !wraps_own_location(kid)) {
                 register_trait_value(d, kid)
             }
             walk_records(d, kid)
@@ -2261,6 +2306,7 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
         walk_records(d, root)
         order_instances(d.typedef_instances)
         order_instances(d.enum_ref_instances)
+        order_instances(d.trait_instances)
         share_enum_tags(d)
         if (!empty(d.case_refolds)) {
             refold_case_labels(d, idx, clang, frontend, args)
@@ -3831,14 +3877,8 @@ def private dump_constant_p(var d : Dumper; js : JsonValue?; t : int; at : CirLo
 // or an expression C never evaluates, and are not dumped
 [arch(at="ARCHITECTURE_DUMPER_TAGS.md#folded-builtins")]
 def private dump_folded(var d : Dumper; js : JsonValue?; t : int; at : CirLoc; what : string) : CirExpr? {
-    let key = node_key(d, js)
-    if (!key_exists(d.trait_by_loc, key)) {
-        fail(d, "`{what}`: libclang gives no value at this location", at)
-        return null
-    }
-    let v = d.trait_by_loc?[key] ?? TRAIT_SPLIT
-    if (v == TRAIT_SPLIT) {
-        fail(d, "two `{what}` of one macro expansion that clang values apart are not lowered", at)
+    var v = 0l
+    if (!clang_trait_value(d, js, at, what, v)) {
         return null
     }
     return new CirExpr(e = "int_lit", t = t, v = "{v}")
@@ -3944,14 +3984,8 @@ let GNU_ALIGNOF = "__alignof"
 // declaration its own, and GNU's size and alignment of a function type and of `void`, none of which
 // the interned type `of_t` tells; the emitter spells das's value of the type where the two agree
 def private dump_clang_trait(var d : Dumper; js : JsonValue?; t, of_t : int; at : CirLoc; e, what : string) : CirExpr? {
-    let key = node_key(d, js)
-    if (!key_exists(d.trait_by_loc, key)) {
-        fail(d, "`{what}`: libclang gives no value at this location", at)
-        return null
-    }
-    let v = d.trait_by_loc?[key] ?? TRAIT_SPLIT
-    if (v == TRAIT_SPLIT) {
-        fail(d, "two `{what}` of one macro expansion that clang values apart are not lowered", at)
+    var v = 0l
+    if (!clang_trait_value(d, js, at, what, v)) {
         return null
     }
     return new CirExpr(e = e, t = t, trait_v = uint64(v), of_t = of_t)

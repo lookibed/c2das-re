@@ -354,8 +354,6 @@ def test_gnu_keywords(t : T?) {
         typeof_as_native(t, "typeof_header", "#include \"../typeof_inc/ext.h\"\nlong gx = 5;\nstatic void set(struct E *e) \{ e->p = &gx; \}\nint main(void) \{ struct E e; set(&e); double gx = 1.0; typeof(gx) *q = &gx; return (int) *e.p - 5 + (int) *q - 1; \}\n")
     }
     t |> run("what the lowering refuses, each naming the construct") @(t : T?) {
-        rejects(t, "alignof_func_split", "#define D(x) (x(void) + x(void(void)))\nint main(void) \{ return (int) D(_Alignof) - 5; \}\n", "two `_Alignof` of one macro expansion that clang values apart are not lowered")
-        rejects(t, "alignof_split", "#define D(x) (x(char) + x(double))\nint main(void) \{ return (int)D(__alignof__) - 9; \}\n", "two `__alignof__` of one macro expansion that clang values apart are not lowered")
         // an empty range labels nothing, so its statement stands before the switch's first label
         rejects(t, "empty_range_first", "int main(void) \{ int x = 3; switch (x) \{ case 3 ... 2: return 9; case 3: return 0; default: return 1; \} \}\n", "a statement before the first case label is unreachable; not lowered")
     }
@@ -411,6 +409,13 @@ def test_instances(t : T?) {
     t |> run("an enum constant a `.def` names, included under two enums defining it in two functions and twice in one function, and one macro argument expanded under two, is each instance's own enum's") @(t : T?) {
         same_as_native(t, "p9_instance_enum_refs", "")
     }
+    t |> run("a `sizeof`, an `_Alignof`, an `__alignof__`, a `__builtin_types_compatible_p`, a `__builtin_classify_type` and a `__builtin_offsetof` one macro expansion spells twice from one token, or a `.def` included under two types spells, is each instance's own value") @(t : T?) {
+        same_as_native(t, "p9_instance_traits", "")
+    }
+    t |> run("two `_Alignof` or `__alignof__` one macro expansion spells from one token are each clang's value") @(t : T?) {
+        typeof_as_native(t, "alignof_func_split", "#define D(x) (x(void) + x(void(void)))\nint main(void) \{ return (int) D(_Alignof) - 5; \}\n")
+        typeof_as_native(t, "alignof_split", "#define D(x) (x(char) + x(double))\nint main(void) \{ return (int)D(__alignof__) - 9; \}\n")
+    }
     rmdir_rec(work_root)
     work_root = ""
 }
@@ -446,10 +451,12 @@ def test_gnu_builtins(t : T?) {
         has_text(t, text, "    n++\n    if (c_add_overflow(a, n, addr(a))) \{\n")
         has_text(t, text, "require c_runtime/c_builtins\n")
     }
-    t |> run("what the lowering refuses, each naming the construct") @(t : T?) {
+    t |> run("two `__builtin_classify_type` or `__builtin_types_compatible_p` one macro expansion spells from one token are each clang's value") @(t : T?) {
         let nested = "#define C(x) __builtin_classify_type(x)\n#define T(a, b) __builtin_types_compatible_p(a, b)\n"
-        rejects(t, "classify_split", nested + "#define BOTH(a, b) (C(a) + C(b))\nint main(void) \{ int i = 0; double d = 0; return BOTH(i, d) - 9; \}\n", "two `__builtin_classify_type` of one macro expansion that clang values apart are not lowered")
-        rejects(t, "compatible_split", nested + "#define BOTH(a, b, c) (T(a, b) + T(a, c))\nint main(void) \{ return BOTH(int, int, char) - 1; \}\n", "two `__builtin_types_compatible_p` of one macro expansion that clang values apart are not lowered")
+        typeof_as_native(t, "classify_split", nested + "#define BOTH(a, b) (C(a) + C(b))\nint main(void) \{ int i = 0; double d = 0; return BOTH(i, d) - 9; \}\n")
+        typeof_as_native(t, "compatible_split", nested + "#define BOTH(a, b, c) (T(a, b) + T(a, c))\nint main(void) \{ return BOTH(int, int, char) - 1; \}\n")
+    }
+    t |> run("what the lowering refuses, each naming the construct") @(t : T?) {
         // clang's 4 is not GCC's 1: a plain, a qualified and a typedef'd `_Bool`; a pointer to one is clang's value
         let of_bool = "`__builtin_classify_type` of a `_Bool` is not lowered (clang's value is not GCC's)"
         rejects(t, "classify_bool", "int main(void) \{ _Bool b = 1; return __builtin_classify_type(b) - 1; \}\n", of_bool)

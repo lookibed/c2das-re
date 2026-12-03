@@ -1,0 +1,3 @@
+r = r * 100 + (int) __alignof__(T) * 10 + (int) _Alignof(void) + (int) sizeof(void);
+r = r * 10 + __builtin_types_compatible_p(T, int) * 2 + __builtin_classify_type((T) 0);
+r = r * 100 + (int) __builtin_offsetof(struct S, f) + (int) sizeof(T);
