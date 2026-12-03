@@ -141,7 +141,7 @@ def test_refusals(t : T?) {
     t |> equal(types_of("void f(int x __attribute__((mode(DI))));"), "error: t.c:1:29: the attribute 'mode', which changes a type, is not typed yet")
     t |> equal(types_of("void f(int n) \{ int a[n]; \}"), "error: t.c:1:23: an array size other than an integer constant expression is not typed yet")
     t |> equal(types_of("int a[4294967296];"), "error: t.c:1:7: an array size below 0 or past 2^31 - 1 is not typed yet")
-    t |> equal(types_of("int a[1 - 2];"), "error: t.c:1:7: an array size below 0 or past 2^31 - 1 is not typed yet")
+    t |> equal(types_of("int a[1 - 2];"), "error: t.c:1:7: 'a' declared as an array with a negative size")
     t |> equal(types_of("void f(int n, int (*a)[*]);"), "error: t.c:1:19: a variable-length array is not typed yet")
     t |> equal(types_of("void f(int n) \{ int a[] = \{[n] = 1\}; \}"), "error: t.c:1:28: an array index other than an integer constant expression is not typed yet")
     t |> equal(types_of("int s[] = L\"x\";"), "error: t.c:1:11: a wide string literal is not typed yet")
@@ -268,4 +268,24 @@ def test_branch_scopes(t : T?) {
 [test(description = "a GNU binary literal sizes an array as its base-2 value")]
 def test_binary_size(t : T?) {
     t |> equal(types_of("int a[0b11];"), "int:32:true:int array:0:3")
+}
+
+[test(description = "an array declarator's constant size below 0 is clang's error where clang's Sema reads the declarator, at the size and naming the declarator's name, a parameter's too though it becomes a pointer; an abstract one's is 'array size is negative' (clang 22.1.8: probes zz/neg.c, neg2.c)")]
+def test_negative_array_sizes(t : T?) {
+    // clang refuses each row: its first error, in clang's words at clang's place (probes zz neg.clang.txt)
+    let rows <- [
+        ("int a[-1];", "error: t.c:1:7: 'a' declared as an array with a negative size"),
+        ("void f(int b[-2]);", "error: t.c:1:14: 'b' declared as an array with a negative size"),
+        ("int f2(void) \{ int c[-3]; return 0; }", "error: t.c:1:22: 'c' declared as an array with a negative size"),
+        ("struct S \{ int d[-4]; };", "error: t.c:1:18: 'd' declared as an array with a negative size"),
+        ("int (*e)[-5];", "error: t.c:1:10: 'e' declared as an array with a negative size"),
+        ("typedef int T[-6];", "error: t.c:1:15: 'T' declared as an array with a negative size"),
+        ("void g(int [-7]);", "error: t.c:1:13: array size is negative"),
+        ("int h[2][-8];", "error: t.c:1:10: 'h' declared as an array with a negative size"),
+        ("int k = sizeof(int[-9]);", "error: t.c:1:20: array size is negative"),
+        ("int b[(1) - 4];", "error: t.c:1:7: 'b' declared as an array with a negative size"),
+    ]
+    for (row in rows) {
+        t |> equal(types_of(row._0), row._1)
+    }
 }

@@ -41,7 +41,8 @@ struct CParser {
     body_at : int       //!< the `{` of the function body being read, -1 outside one
     items : array<int>  //!< per compound statement open in that body, outermost first: the first token of its item being read
     prefix : bool       //!< reading the constructs complete before the first error again (`c_parse_prefix`)
-    cut : int2          //!< at the first error, the constructs complete then: the tokens before `cut.x`, `cut.y` braces left open
+    open_nodes : table<int; bool>   //!< in a prefix (`c_parse_prefix`), each call, subscript, parenthesized expression, initializer list and array declarator its end closes: a construct clang's Sema has not read
+    cut : int2          //!< at the first error, the tokens before `cut.x` the constructs complete then, before `cut.y` the tokens the parser took
     err : string
     refusal : string    //!< the first refusal of a construct read whole, raised at the unit's end unless an error comes first
     int128_names : int2 //!< `__int128_t` and `__uint128_t`, typedef names of a refused type
@@ -126,6 +127,7 @@ def private parser_reset(var p : CParser; clean, msvc : bool) : bool {
     p.decl_start = 0
     p.body_at = -1
     p.items |> clear()
+    p.open_nodes |> clear()
     p.cut = int2(0, 0)
     for (builtin in fixed_array("__builtin_va_list", "__builtin_ms_va_list", "__NSConstantString")) {
         c_declare(p, c_symbol(p.unit, builtin), CBinding.TYPEDEF)
@@ -154,7 +156,7 @@ def private failure(var p : CParser; at : int; text : string) {
     p.failed = true
     p.failed_at = held ? -1 : at
     p.err = held ? p.unit.err : text
-    p.cut = empty(p.items) ? int2(p.decl_start, 0) : int2(p.items[length(p.items) - 1], length(p.items))
+    p.cut = int2(empty(p.items) ? p.decl_start : p.items[length(p.items) - 1], p.pos)
 }
 
 //! the first error, at the cursor's token; the cursor moves to the end so every loop stops
@@ -235,6 +237,26 @@ def private raise_refusal(var p : CParser) {
     }
 }
 
+//! a prefix's end met where the punctuator `k` closes a construct (`c_parse_prefix`): the construct
+//! closed there, as the tokens the parser took stop inside it
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
+def private closes_at_end(p : CParser; k : CTok) : bool {
+    return (p.prefix && kind(p) == int(CTok.EOF)
+        && (k == CTok.SEMI || k == CTok.RPAREN || k == CTok.RBRACKET || k == CTok.RBRACE))
+}
+
+//! the punctuator `k` that closes construct `n`, made from the tokens before the cursor, taken;
+//! `n` is marked open when a prefix's end closes it, `n` returned
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
+def private closing(var p : CParser; k : CTok; n : int) : int {
+    if (closes_at_end(p, k)) {
+        p.open_nodes[n] = true
+    } else {
+        take(p, k)
+    }
+    return n
+}
+
 def private accept(var p : CParser; k : CTok) : bool {
     return false if (kind(p) != int(k))
     p.pos++
@@ -244,6 +266,7 @@ def private accept(var p : CParser; k : CTok) : bool {
 //! the punctuator `k` at the cursor taken; `clang` is clang's text at a bad byte where it is not
 //! `expected '<k>'`
 def private take(var p : CParser; k : CTok; clang : string = "") {
+    return if (closes_at_end(p, k))
     if (!accept(p, k)) {
         fail(p, "'{c_kind_name(int(k))}'", clang)
     }
@@ -512,7 +535,7 @@ def private enumerators(var p : CParser) : int {
 [arch(at="ARCHITECTURE_PARSER.md#c-records")]
 def private member_declarations(var p : CParser) : int {
     var list = CList()
-    while (!p.failed && kind(p) != int(CTok.RBRACE)) {
+    while (!p.failed && kind(p) != int(CTok.RBRACE) && !closes_at_end(p, CTok.RBRACE)) {
         if (pass_pragmas(p, false, true, false)) {
             continue
         } elif (annot(p) == CAnnot.stdc || annot(p) == CAnnot.ms_struct || annot(p) == CAnnot.loop) {
@@ -541,7 +564,7 @@ def private member_declarations(var p : CParser) : int {
         }
         var members = CList()
         var first = true
-        var more = kind(p) != int(CTok.SEMI)
+        var more = kind(p) != int(CTok.SEMI) && !closes_at_end(p, CTok.SEMI)
         while (!p.failed && more) {
             var attrs = CList()
             c_append(p.ast, attrs, first ? -1 : attributes(p))
@@ -557,7 +580,7 @@ def private member_declarations(var p : CParser) : int {
             c_append(p.ast, attrs, attributes(p))
             c_append(p.ast, members, node(p, CNode.MEMBER_DECLARATOR, member_at, 0, d, width, attrs.head))
             first = false
-            more = accept(p, CTok.COMMA)
+            more = accept(p, CTok.COMMA) && !closes_at_end(p, CTok.SEMI)
         }
         take_semi(p, "at end of declaration list")
         c_append(p.ast, list, node(p, CNode.MEMBER_DECL, at, extension, specs, members.head))
@@ -837,6 +860,12 @@ def c_declarator_name(ast : CAst; d : int) : int {
     return name < 0 ? -1 : ast.nodes[name].a
 }
 
+//! The token of the name a declarator declares, -1 for an abstract one.
+def c_declarator_name_tok(ast : CAst; d : int) : int {
+    let name = name_node(ast, d)
+    return name < 0 ? -1 : ast.nodes[name].tok
+}
+
 //! an old-style identifier list (C11 6.7.6.3p3) at the cursor into node `f`, its names ordinary
 def private identifier_list(var p : CParser; f : int) {
     var list = CList()
@@ -903,7 +932,7 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
             c_declare(p, c_declarator_name(p.ast, d), CBinding.ORDINARY)
             let attrs = attributes(p)
             c_append(p.ast, list, node(p, CNode.PARAM, at, 0, specs, d, attrs))
-            break if (!accept(p, CTok.COMMA))
+            break if (!accept(p, CTok.COMMA) || closes_at_end(p, CTok.RPAREN))
         }
         keep_prototype_scope(p, f)
         c_scope_close(p)
@@ -965,8 +994,7 @@ def private declarator_suffixes(var p : CParser; first : int; mode : CDeclarator
             } elif (kind(p) != int(CTok.RBRACKET)) {
                 size = c_assignment(p)
             }
-            take(p, CTok.RBRACKET)
-            inner = node(p, CNode.D_ARRAY, at, flags, inner, size, quals)
+            inner = closing(p, CTok.RBRACKET, node(p, CNode.D_ARRAY, at, flags, inner, size, quals))
             p.ast.nodes[inner].d = bracket
         } elif (accept(p, CTok.LPAREN)) {
             let n = node(p, CNode.D_FUNCTION, at, 0, inner)
@@ -1113,9 +1141,8 @@ def private init_list(var p : CParser) : int {
         }
         break if (!accept(p, CTok.COMMA))
     }
-    take(p, CTok.RBRACE)
     leave(p)
-    return node(p, CNode.INIT_LIST, at, 0, items.head)
+    return closing(p, CTok.RBRACE, node(p, CNode.INIT_LIST, at, 0, items.head))
 }
 
 //! the count of numbers of the `#embed` byte list the cursor starts: clang's `EmbedExpr`, an
@@ -1175,8 +1202,7 @@ def private postfix(var p : CParser; first : int) : int {
         let k = kind(p)
         if (accept(p, CTok.LBRACKET)) {
             let index = c_expression(p)
-            take(p, CTok.RBRACKET)
-            lhs = node(p, CNode.INDEX, at, 0, lhs, index)
+            lhs = closing(p, CTok.RBRACKET, node(p, CNode.INDEX, at, 0, lhs, index))
         } elif (accept(p, CTok.LPAREN)) {
             var args = CList()
             if (kind(p) != int(CTok.RPAREN)) {
@@ -1185,8 +1211,7 @@ def private postfix(var p : CParser; first : int) : int {
                     c_append(p.ast, args, c_assignment(p))
                 }
             }
-            take(p, CTok.RPAREN)
-            lhs = node(p, CNode.CALL, at, 0, lhs, args.head)
+            lhs = closing(p, CTok.RPAREN, node(p, CNode.CALL, at, 0, lhs, args.head))
         } elif (k == int(CTok.PERIOD) || k == int(CTok.ARROW)) {
             p.pos++
             if (kind(p) != int(CTok.IDENTIFIER)) {
@@ -1253,8 +1278,7 @@ def private primary(var p : CParser) : int {
         }
         p.pos++
         let e = c_expression(p)
-        take(p, CTok.RPAREN)
-        return node(p, CNode.PAREN, at, 0, e)
+        return closing(p, CTok.RPAREN, node(p, CNode.PAREN, at, 0, e))
     } elif (k == int(CTok.VA_ARG)) {
         p.pos++
         take(p, CTok.LPAREN)
@@ -1416,12 +1440,32 @@ def private reduce(var p : CParser) {
     p.operands[top - 1] = n
 }
 
+//! the cursor at a prefix's end (`c_parse_prefix`)
+def private at_prefix_end(p : CParser) : bool => p.prefix && kind(p) == int(CTok.EOF)
+
+//! the operands `waiting` a prefix's end leaves before an operator's right operand, each read whole,
+//! as one open node (`CParser.open_nodes`) of kind `CALL`, its first operand the callee and the rest
+//! the arguments: the builder builds each and no operator over them, as clang's Sema built each and
+//! none of the operators waiting on them
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
+def private cut_operands(var p : CParser; waiting : array<int>) : int {
+    var rest = CList()
+    for (i in range(1, length(waiting))) {
+        c_append(p.ast, rest, waiting[i])
+    }
+    let n = node(p, CNode.CALL, p.pos, 0, empty(waiting) ? -1 : waiting[0], rest.head)
+    p.open_nodes[n] = true
+    return n
+}
+
 //! the left-associative binary operators by operator precedence over explicit stacks, so a binary
 //! expression of any shape costs no recursion: an operator waits on `p.operators` until one that
 //! binds no tighter follows it
 [arch(at="ARCHITECTURE_PARSER.md#c-expressions")]
 def private binary(var p : CParser) : int {
     let base = length(p.operators)
+    let base_operands = length(p.operands)
+    return cut_operands(p, array<int>()) if (at_prefix_end(p))
     let first = cast_expr(p)
     p.operands |> push(first)
     while (!p.failed) {
@@ -1433,6 +1477,12 @@ def private binary(var p : CParser) : int {
         }
         p.operators |> push(k)
         p.pos++
+        if (at_prefix_end(p)) {
+            var waiting <- [for (i in range(base_operands, length(p.operands))); p.operands[i]]
+            p.operands |> resize(base_operands)
+            p.operators |> resize(base)
+            return cut_operands(p, waiting)
+        }
         let operand = cast_expr(p)
         p.operands |> push(operand)
     }
@@ -1447,6 +1497,7 @@ def private binary(var p : CParser) : int {
 def private conditional(var p : CParser) : int {
     let c = binary(p)
     return c if (p.failed || !accept(p, CTok.QUESTION))
+    return cut_operands(p, [c]) if (at_prefix_end(p))
     let then_value = kind(p) != int(CTok.COLON) ? c_expression(p) : -1
     take(p, CTok.COLON)
     return -1 if (!enter(p))
@@ -1492,40 +1543,40 @@ def c_expression(var p : CParser) : int {
 }
 
 //! The constructs complete when the first error was raised (`cut`) read again as a unit: the tokens
-//! before `cut.x`, each compound statement it leaves open closed by a `}` at its place; the unit node, -1 when
-//! nothing comes before the error or the prefix does not parse. The tokens and the tree are the
-//! prefix's; the error and its place stay the unit's.
+//! the parser took before it, else the tokens before the item it was reading, each construct left open
+//! closed where the prefix ends (`closes_at_end`); the unit node, -1 when nothing comes before the error
+//! or neither prefix parses. The tokens and the tree are the prefix's; the error and its place stay the
+//! unit's.
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
 def c_parse_prefix(var p : CParser; msvc : bool) : int {
-    return -1 if (!p.failed || p.cut.x <= 0)
+    return -1 if (!p.failed)
     let failed_at = p.failed_at
     let err = p.err
     let cut = p.cut
     let refusal = p.refusal
     var inscope whole <- p.unit.toks
-    p.unit.toks |> reserve(cut.x + cut.y + 1)
-    for (t in range(cut.x)) {
-        p.unit.toks |> push(whole[t])
+    var u = -1
+    for (n in fixed_array(cut.y, cut.x)) {
+        continue if (n <= 0 || u >= 0)
+        p.unit.toks |> clear()
+        p.unit.toks |> reserve(n + 1)
+        for (t in range(n)) {
+            p.unit.toks |> push(whole[t])
+        }
+        p.unit.toks |> push(whole[length(whole) - 1])
+        p.refusal = ""
+        parser_reset(p, true, msvc)
+        p.prefix = true
+        let at = c_unit(p)
+        p.prefix = false
+        u = p.failed ? -1 : at
     }
-    var close = whole[cut.x]
-    close.kind = int(CTok.RBRACE)
-    close.annot = CAnnot.none
-    for (_ in range(cut.y)) {
-        p.unit.toks |> push(close)
-    }
-    p.unit.toks |> push(whole[length(whole) - 1])
-    p.refusal = ""
-    parser_reset(p, true, msvc)
-    p.prefix = true
-    let u = c_unit(p)
-    p.prefix = false
-    let parsed = !p.failed
     p.failed = true
     p.failed_at = failed_at
     p.err = err
     p.cut = cut
     p.refusal = refusal
-    return parsed ? u : -1
+    return u
 }
 
 //! The end of the unit at the cursor, or an error naming the token there, then a held refusal.
@@ -1852,7 +1903,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
     let binding = declares_typedef(p.ast, specs) ? CBinding.TYPEDEF : CBinding.ORDINARY
     var list = CList()
     var first = true
-    var more = kind(p) != int(CTok.SEMI)
+    var more = kind(p) != int(CTok.SEMI) && !closes_at_end(p, CTok.SEMI)
     while (!p.failed && more) {
         let before = first ? -1 : attributes(p)
         let d = declarator(p, CDeclarator.NAMED)
@@ -1880,7 +1931,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
             }
         }
         c_append(p.ast, list, id)
-        more = accept(p, CTok.COMMA)
+        more = accept(p, CTok.COMMA) && !closes_at_end(p, CTok.SEMI)
     }
     declaration_end(p, place)
     return node(p, CNode.DECL, at, extension, specs, list.head)
@@ -1964,6 +2015,10 @@ def private loop_hints(var p : CParser) {
             return if (p.failed)
             while (annot(p) != CAnnot.hint_end && kind(p) != int(CTok.EOF)) {
                 p.pos++
+            }
+            if (kind(p) == int(CTok.EOF)) {
+                fail(p, "the end of a loop hint's count")
+                return
             }
             p.pos++
             p.hint_values[j] = n
@@ -2273,6 +2328,12 @@ def private do_statement(var p : CParser) : int {
     p.pos++
     c_scope_open(p)
     let body = secondary(p)
+    if (p.prefix && kind(p) == int(CTok.EOF)) {
+        c_scope_close(p)
+        let n = node(p, CNode.FOR, at)
+        p.ast.nodes[n].d = body
+        return n
+    }
     take(p, CTok.WHILE)
     take(p, CTok.LPAREN)
     let e = c_expression(p)
@@ -2315,9 +2376,9 @@ def private for_statement(var p : CParser) : int {
         init = c_expression(p)
         take(p, CTok.SEMI, FOR_SEMI)
     }
-    let condition = kind(p) == int(CTok.SEMI) ? -1 : c_expression(p)
+    let condition = kind(p) == int(CTok.SEMI) || closes_at_end(p, CTok.SEMI) ? -1 : c_expression(p)
     take(p, CTok.SEMI, FOR_SEMI)
-    let step = kind(p) == int(CTok.RPAREN) ? -1 : c_expression(p)
+    let step = kind(p) == int(CTok.RPAREN) || closes_at_end(p, CTok.RPAREN) ? -1 : c_expression(p)
     take(p, CTok.RPAREN)
     let n = node(p, CNode.FOR, at, 0, init, condition, step)
     p.ast.nodes[n].d = secondary(p)
@@ -2444,6 +2505,7 @@ def private unlabeled(var p : CParser) : int {
     } elif (k == int(CTok.ASM)) {
         return asm_statement(p)
     }
+    return node(p, CNode.NULL_STMT, at) if (p.prefix && k == int(CTok.EOF))
     var n = -1
     if (k == int(CTok.GOTO)) {
         p.pos++

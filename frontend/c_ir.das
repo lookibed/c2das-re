@@ -39,6 +39,7 @@ def c_ir_open(var r : CIr; target : CirTarget; library_dir : string; program_dir
     r.init_count = @@c_init_count
     r.compound_literal = @@c_compound_literal
     r.constant_expr = @@c_constant_expr
+    r.statement_value = @@statement_value
     r.expr_type = @@c_expr_type
     r.tu_prefix = ""
     r.linkage_names |> clear()
@@ -769,6 +770,13 @@ def private statement_block(var p : CParser; e : int) : int {
         return statement_block(p, n.b)
     }
     return -1
+}
+
+// the compound statement `body` of a statement expression whose value is taken, built for the
+// errors clang raises in it before the builder refuses the value
+def private statement_value(var r : CIr; var p : CParser; body : int) : bool {
+    var slot : CirStmt?
+    return one(r, p, body, r.fn_name, slot)
 }
 
 // whether type-name node `t` is `void`: the keyword alone (qualifiers aside), no declarator

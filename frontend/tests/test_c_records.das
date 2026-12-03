@@ -265,7 +265,7 @@ def test_refusals(t : T?) {
     t |> equal(cir_of("void f(struct S \{ int a; \} s);"), "error: t.c:1:8: a struct defined in this place is not typed yet")
     t |> equal(cir_of("struct S \{ int; \};"), "error: t.c:1:12: a member declaration that declares no member is not typed yet")
     t |> equal(cir_of("struct S \{ float f : 3; \};"), "error: t.c:1:18: a bit-field of other than an integer type is not typed yet")
-    t |> equal(cir_of("int n; struct S \{ int f : n; \};"), "error: t.c:1:27: a bit-field width other than an integer constant from 0 to 64 is not typed yet")
+    t |> equal(cir_of("int n; struct S \{ int f : n; \};"), "error: t.c:1:27: a bit-field width other than an integer constant is not typed yet")
     t |> equal(cir_of("struct S \{ int a; \} __attribute__((aligned(sizeof(int))));"), "error: t.c:1:36: an `aligned` attribute of other than an integer literal is not typed yet")
     t |> equal(cir_of("typedef int T __attribute__((aligned(sizeof(int))));"), "error: t.c:1:30: an `aligned` attribute of other than an integer literal is not typed yet")
     t |> equal(cir_of("enum E \{ A \} __attribute__((packed));"), "error: t.c:1:1: a packed or aligned enum is not typed yet")
@@ -372,7 +372,7 @@ def test_audit_arms_3(t : T?) {
     t |> equal(cir_of("typedef struct P P; typedef struct Q T; struct Q \{ int z; \}; struct P \{ T x; \}; P gp;"), "struct P 4/4 \{x:1@0\}; struct Q 4/4 \{z:2@0\}; int:32:true:int; typedef:P:0; typedef:T:1 | record 1 1:48 | record 0 1:69 | gp:0", "AMC1")
     t |> equal(cir_of("typedef struct \{ int a; \} T; struct S \{ T; int b; \}; struct S gs;"), "error: t.c:1:41: a member declaration that declares no member is not typed yet", "AD1")
     t |> equal(cir_of("struct S \{ struct T \{ int x; \}; int b; \}; struct S gs;"), "error: t.c:1:12: a member declaration that declares no member is not typed yet", "AD2")
-    t |> equal(cir_of("struct S \{ int f : -1; \}; struct S gs;"), "error: t.c:1:20: a bit-field width other than an integer constant from 0 to 64 is not typed yet", "BW1")
+    t |> equal(cir_of("struct S \{ int f : -1; \}; struct S gs;"), "error: t.c:1:16: bit-field 'f' has negative width (-1)", "BW1")
     t |> equal(cir_of("struct S \{ int a : 3; int : 0; int b; \}; struct S gs;"), "struct S 8/4 \{a:1@0/0:3 :1@4/32:0 b:1@4\}; int:32:true:int | record 0 1:8 | gs:0", "UB1")
 }
 
@@ -446,4 +446,24 @@ def test_tag_kind_mismatch(t : T?) {
 [test(description = "a tag declared in a block before its definition there is refused, as Dumper A refuses it")]
 def test_block_forward_definition(t : T?) {
     t |> equal(cir_of("int f(void)\{ struct S; struct S \{ int a; \} s; s.a = 1; return s.a; \}"), "error: t.c:1:24: a struct declared in its block before its definition there, a new incomplete type Dumper A does not lower, is not typed yet")
+}
+
+[test(description = "a bit-field's width checked as clang's Sema checks it where it reads the member: a negative width, a named zero width and a width past its type's (a _Bool's is 1 bit) are clang's errors at the member's name, or at the declaration for an unnamed one (clang 22.1.8: probes zz/bw.c, bw2.c)")]
+def test_bitfield_width_errors(t : T?) {
+    // clang refuses each row: its first error, in clang's words at clang's place (probes zz bw.clang.txt, bw2.clang.txt)
+    let rows <- [
+        ("struct S1 \{ int a : 40; };", "error: t.c:1:17: width of bit-field 'a' (40 bits) exceeds the width of its type (32 bits)"),
+        ("struct S2 \{ int b : -1; };", "error: t.c:1:17: bit-field 'b' has negative width (-1)"),
+        ("struct S3 \{ int c : 0; };", "error: t.c:1:17: named bit-field 'c' has zero width"),
+        ("struct S4 \{ int : 33; };", "error: t.c:1:13: width of anonymous bit-field (33 bits) exceeds the width of its type (32 bits)"),
+        ("struct S5 \{ _Bool d : 2; };", "error: t.c:1:19: width of bit-field 'd' (2 bits) exceeds the width of its type (1 bit)"),
+        ("struct S6 \{ long long e : 65; };", "error: t.c:1:23: width of bit-field 'e' (65 bits) exceeds the width of its type (64 bits)"),
+        ("struct S7 \{ char f : 9; };", "error: t.c:1:18: width of bit-field 'f' (9 bits) exceeds the width of its type (8 bits)"),
+        ("struct S8 \{ int : -2; };", "error: t.c:1:13: anonymous bit-field has negative width (-2)"),
+        ("enum E \{ X }; struct S9 \{ enum E g : 33; };", "error: t.c:1:34: width of bit-field 'g' (33 bits) exceeds the width of its type (32 bits)"),
+    ]
+    for (row in rows) {
+        t |> equal(cir_of(row._0), row._1)
+    }
+    t |> equal(starts_with(cir_of("struct S \{ unsigned h : 32, : 0, i : 3; _Bool b : 1; long long e : 64; \}; struct S gs;"), "error"), false, "widths at their type's")
 }

@@ -108,13 +108,24 @@ builder each stop at their first error, and the unit's error is chosen from them
   as a token (`unit.err_at`, `held_at`): the parser's own error at a token before it comes first; once its
   cursor reaches that token (`failure`) - or the unit's end, a held refusal's place - it raises the
   read's error instead, whatever it would raise there.
-- At the first error the parser keeps the constructs complete then (`cut`): the external declarations
-  before the one it reads, and inside a function body each compound statement's items before the
-  one it reads (`items`), outermost to innermost. A loop's options' check (`loop_checked`) raised
-  after the loop keeps the loop too.
-- `c_ir_unit_error` hands the unit's error out: after a parse error, or the read's, it reads those
-  constructs again as a unit (`c_parse_prefix`, each compound statement left open closed by a `}`)
-  and builds them; an error of the builder there that clang raises (`rejected`: `c_reject`,
-  `c_clang_error`) comes first, as Sema raised it before the parser met its error. A refusal of ours
-  there, or a prefix that does not parse - a statement expression or a `do` body left open - leaves
-  the parse's error.
+- At the first error the parser keeps two cuts (`cut`): the tokens it took before the error, and
+  the tokens before the construct it was reading - the external declaration, or inside a function
+  body the item of the innermost compound statement (`items`). A loop's options' check
+  (`loop_checked`) raised after the loop keeps the loop too.
+- `c_ir_unit_error` hands the unit's error out: after a parse error, or the read's, it reads the
+  first cut again as a unit (`c_parse_prefix`), the second when the first does not parse, and builds
+  it; an error of the builder there that clang raises (`rejected`: `c_reject`, `c_clang_error`) comes
+  first, as Sema raised it before the parser met its error. A refusal of ours there, or no cut that
+  parses, leaves the parse's error.
+- A cut ends inside constructs left open, and the parser closes each where the cut ends, as clang's
+  Sema reads every construct complete before the error and none still open: a `;`, `)`, `]` or `}`
+  the grammar wants there is taken as present (`closes_at_end`), a list - members, parameters,
+  declarators, arguments, initializers - ends after its last whole element, a statement wanted there
+  is an empty one and a `do` body ends its loop. What clang read whole before its terminator - a
+  declaration with its initializer, a member, a parameter, a return or expression statement -
+  stands; what it has not finished reading - a call, a subscript, a parenthesized expression, an
+  initializer list, an array declarator, an operator still waiting on its right operand - is an open
+  node (`open_nodes`, `cut_operands`), whose operands the builder builds for their errors and then
+  refuses (`c_cut_short`), so no check of the construct itself, or of one around it, fires. A
+  statement expression's value is refused, and its statements are built before (`statement_value`),
+  so an error clang raises in them stands.

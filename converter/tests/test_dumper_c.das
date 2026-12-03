@@ -555,3 +555,68 @@ def test_dumper_c_first_error_order(t : T?) {
         t |> equal(first_error(row._0, row._1, headers), row._2)
     }
 }
+
+[test(description = "a unit clang refuses reports clang's first error where a parse error stands inside a construct: an open statement expression, a do, if, switch or for body, a nested block, an initializer list, a struct definition, a parameter list, a call's arguments, a declarator list, an operator waiting on its right operand; the construct Sema read before the error - a declaration, a member, a parameter, an expression, a loop hint's count - reports first, one it never completed (a list, a call, a subscript, a function body's labels, the unit's end) does not (clang 22.1.8 -fsyntax-only: probes zz/p*.c, c06.c)", timeout = 600)]
+def test_dumper_c_first_error_inside(t : T?) {
+    let headers : array<tuple<string; string>>
+    // clang refuses each row: its first error, in clang's words at clang's place (probes zz/<row>.clang.txt)
+    let rows <- [
+        ("p02.c", "int f(int n) \{ int s = 0; int x = (\{\n#pragma unroll (1 + n)\n for (int i = 0; i < n; i++) s += i;\n s @ }); return x; }\n", "p02.c:2:21: expression is not an integer constant expression"),
+        ("p02b.c", "int f(int n) \{ int s = 0; (\{\n#pragma unroll (1 + n)\n for (int i = 0; i < n; i++) s += i;\n s @ }); return s; }\n", "p02b.c:2:21: expression is not an integer constant expression"),
+        ("p03.c", "int f(int n) \{ int s = 0; do \{\n#pragma unroll (1 + n)\n for (int i = 0; i < n; i++) s += i;\n s @ } while (0); return s; }\n", "p03.c:2:21: expression is not an integer constant expression"),
+        ("p05.c", "struct S \{ int a : 40; int b @ };\nint g;\n", "p05.c:1:16: width of bit-field 'a' (40 bits) exceeds the width of its type (32 bits)"),
+        ("p05b.c", "int f(int n) \{ struct T \{ int a : 40; int b @ }; return n; }\n", "p05b.c:1:31: width of bit-field 'a' (40 bits) exceeds the width of its type (32 bits)"),
+        ("p06b.c", "int *b[2] = \{ 1.0, 2 @ };\n", "p06b.c:1:22: expected '}'"),
+        ("p07.c", "void f(int a[-1], int b @);\n", "p07.c:1:14: 'a' declared as an array with a negative size"),
+        ("p07b.c", "void f(int a[-1], @);\n", "p07b.c:1:14: 'a' declared as an array with a negative size"),
+        ("p08.c", "struct S s;\nint f(void) \{ return 1 @ }\nstruct S \{ int a; };\n", "p08.c:2:23: expected ';' after return statement"),
+        ("p09.c", "int f(void) \{ goto L; return 1 @ L: return 0; }\n", "p09.c:1:31: expected ';' after return statement"),
+        ("p10.c", "static int g(void);\nint f(void) \{ int x = 1; x @ }\n", "p10.c:2:27: expected ';' after expression"),
+        ("p15.c", "struct S s;\nint f(void) \{ int x = (\{ 1 @ }); return x; }\n", "p15.c:2:27: expected ';' after expression"),
+        ("p23.c", "int f(void) \{ int; return 1 @ }\n", "p23.c:1:28: expected ';' after return statement"),
+        ("p24.c", "struct S \{ int fam[]; int b @ };\n", "p24.c:1:28: expected ';' at end of declaration list"),
+        ("p25.c", "int g(int *, int);\nint f(void) \{ return g(1.0, 2 @); }\n", "p25.c:2:31: expected ')'"),
+        ("p27.c", "int f(void) \{ int a[2]; return a[1.0 @; }\n", "p27.c:1:38: expected ']'"),
+        ("p29.c", "int a[-1 @;\n", "p29.c:1:10: expected ']'"),
+        ("p31.c", "int g(int, int);\nint *f(void) \{ return g(1, 2 @); }\n", "p31.c:2:30: expected ')'"),
+        ("p33.c", "int f(void) \{ int x; x = 1.0 + \"a\" * @; return x; }\n", "p33.c:1:38: expected expression"),
+        ("p36.c", "int f(void) \{ const int c = 1; c = @; return c; }\n", "p36.c:1:36: expected expression"),
+        ("p39.c", "int f(void) \{ int *x = (1.0 @; return 0; }\n", "p39.c:1:29: expected ')'"),
+    ]
+    for (row in rows) {
+        t |> equal(first_error(row._0, row._1, headers), row._2)
+    }
+    // clang refuses each row: its first error a construct the builder rejects, at clang's line in the builder's words (probes zz/<row>.clang.txt)
+    let builder_rows <- [
+        ("c06.c", "int a[2] = \{ 1.0 + \"x\", 2 };\n", "c06.c:1:"),
+        ("p01.c", "int f(int n) \{ int *q = 1.0; int x = (\{ int y = 2; y @ }); return x; }\n", "p01.c:1:"),
+        ("p04.c", "int f(int n) \{ int s = 0; if (n) \{ int *q = 1.0; s @ } return s; }\n", "p04.c:1:"),
+        ("p04b.c", "int f(int n) \{ int s = 0; switch (n) \{ case 1: \{ int *q = 1.0; s @ } } return s; }\n", "p04b.c:1:"),
+        ("p04c.c", "int f(int n) \{ int s = 0; for (;;) \{ int *q = 1.0; s @ } return s; }\n", "p04c.c:1:"),
+        ("p06.c", "int a[2] = \{ 1.0 + \"x\", 2 @ };\n", "p06.c:1:"),
+        ("p11.c", "int f(void) \{ int *p = 1.0, x = 2 @; return x; }\n", "p11.c:1:"),
+        ("p12.c", "int f(void) \{ int x = (1.0 + \"a\") + 2 @; return x; }\n", "p12.c:1:"),
+        ("p13.c", "int g(int, int);\nint f(void) \{ return g(1.0 + \"a\", 2 @); }\n", "p13.c:2:"),
+        ("p14.c", "int f(void) \{ int *q = 1.0; return 1 @ }\n", "p14.c:1:"),
+        ("p16.c", "int f(void) \{ int *p = 1.0 @ return 0; }\n", "p16.c:1:"),
+        ("p17.c", "int *f(void) \{ return 1.0 @ }\n", "p17.c:1:"),
+        ("p18.c", "int *b[2] = \{ 1.0 } @\n", "p18.c:1:"),
+        ("p19.c", "int f(void) \{ int x; x = 1.0 + \"a\" @ return 0; }\n", "p19.c:1:"),
+        ("p20.c", "int f(void) \{ int s = 0; do s = 1.0 + \"a\" @ while (0); return s; }\n", "p20.c:1:"),
+        ("p21.c", "int f(int n) \{ if (n) n = 1.0 + \"a\" @ return n; }\n", "p21.c:1:"),
+        ("p22.c", "int f(int n) \{ int x = (2 * (\{ int *q = 1.0; n @ })); return x; }\n", "p22.c:1:"),
+        ("p26.c", "int g(int *, int);\nint f(void) \{ return g(1.0 + \"a\", @); }\n", "p26.c:2:"),
+        ("p28.c", "int f(void) \{ int *p = 1.0, @; return 0; }\n", "p28.c:1:"),
+        ("p30.c", "int f(void) \{ int x = (1.0 + \"a\" @; return x; }\n", "p30.c:1:"),
+        ("p32.c", "int f(void) \{ int x; x = 1.0 + \"a\" + @; return x; }\n", "p32.c:1:"),
+        ("p34.c", "int f(void) \{ int x; x = (1.0 + \"a\"), @; return x; }\n", "p34.c:1:"),
+        ("p35.c", "int f(int c) \{ int x; x = c ? 1.0 + \"a\" : @; return x; }\n", "p35.c:1:"),
+        ("p37.c", "int f(int n) \{ if (n == 1.0 + \"a\" @ return n; }\n", "p37.c:1:"),
+        ("p38.c", "int f(int n) \{ for (int *q = 1.0; @) n++; return n; }\n", "p38.c:1:"),
+        ("p40.c", "int f(void) \{ int x; x = 1.0 + \"a\" ? @; return x; }\n", "p40.c:1:"),
+    ]
+    for (row in builder_rows) {
+        let error = first_error(row._0, row._1, headers)
+        t |> equal(starts_with(error, row._2) && ends_with(error, "which clang rejects"), true, "{row._0}: {error}")
+    }
+}

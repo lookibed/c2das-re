@@ -469,6 +469,7 @@ def private size_flexible(var r : CIr; var x : CirExpr?) {
 //! assignment; null with the error set at the first construct refused.
 [arch(at="ARCHITECTURE_INITS.md#c-inits-lists")]
 def c_initializer(var r : CIr; var p : CParser; init, t : int) : CirExpr? {
+    return c_cut_short(r, p, init) if (key_exists(p.open_nodes, init))
     let n = p.ast.nodes[init]
     let lit = string_of(p, init)
     if (lit >= 0 && is_char_array(r, t)) {

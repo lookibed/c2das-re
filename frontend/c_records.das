@@ -248,6 +248,28 @@ def private typedef_name_alignment(var b : CTypes; var p : CParser; sym : int) :
 }
 
 // the field and the layout member of one member of type `t`, named `name` ("" for an unnamed
+// the width `v` of member declarator `node` of member declaration `md`, a bit-field of type `t`,
+// checked as clang's Sema checks it where it reads the member: its error at the member's name, or at
+// the declaration for an unnamed one
+def private width_checked(var b : CTypes; var p : CParser; md, node : CNodeRec; t : int; v : int64) : bool {
+    let sym = node.a >= 0 ? c_declarator_name(p.ast, node.a) : -1
+    let named = sym >= 0
+    let at = named ? c_where(p.unit, c_declarator_name_tok(p.ast, node.a)) : c_where(p.unit, md.tok)
+    let u = b.unqualified[t]
+    let bits = b.pool[u].k == "int" && b.pool[u].spell == "_Bool" ? 1l : c_type_size(b, t) * 8l
+    let name = named ? "bit-field '{c_symbol_text(p.unit, sym)}'" : "anonymous bit-field"
+    if (v < 0l) {
+        c_clang_error(b, at, "{name} has negative width ({v})")
+    } elif (v == 0l && named) {
+        c_clang_error(b, at, "named bit-field '{c_symbol_text(p.unit, sym)}' has zero width")
+    } elif (v > bits) {
+        let what = named ? "width of bit-field '{c_symbol_text(p.unit, sym)}' ({v} bits)" : "width of anonymous bit-field ({v} bits)"
+        let unit = bits == 1l ? "bit" : "bits"
+        c_clang_error(b, at, "{what} exceeds the width of its type ({bits} {unit})")
+    }
+    return empty(b.err)
+}
+
 // bitfield and an anonymous member), of bit width `width` (-1 for no bitfield), declared at
 // token `tok` with the attributes `packed` and `aligned`, what an `aligned` typedef makes of `t`
 // `aligns` (`c_typedef_alignment`): linux lays the member out by its alignment, msvc by the type's
@@ -305,10 +327,11 @@ def private member_declaration(var b : CTypes; var p : CParser; m : int; var fie
             if (k != "int" && k != "enum") {
                 c_refuse(b, p, node.tok, "a bit-field of other than an integer type")
                 return false
-            } elif (!invoke(b.fold, b, p, node.b, v) || v < 0l || v > 64l) {
-                c_refuse(b, p, p.ast.nodes[node.b].tok, "a bit-field width other than an integer constant from 0 to 64")
+            } elif (!invoke(b.fold, b, p, node.b, v)) {
+                c_refuse(b, p, p.ast.nodes[node.b].tok, "a bit-field width other than an integer constant")
                 return false
             }
+            return false if (!width_checked(b, p, md, node, t, v))
             width = int(v)
         }
         let sym = node.a >= 0 ? c_declarator_name(p.ast, node.a) : -1

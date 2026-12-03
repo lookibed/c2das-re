@@ -80,6 +80,7 @@ struct CTypes {
     compound_literal : function<(var b : CTypes; var p : CParser; n : int) : CirExpr?> //!< a compound literal's C-IR (`c_inits.das`); null for none
     expr_type : function<(var b : CTypes; var p : CParser; n : int) : int> //!< the pool type of an expression, which no conversion reaches (`typeof`); -1 with the error set
     constant_expr : function<(var b : CTypes; var p : CParser; n : int) : CirExpr?> //!< an `offsetof`, an alignment, a type trait or a `__builtin_constant_p` call's C-IR (`c_consts.das`); null for none
+    statement_value : function<(var b : CTypes; var p : CParser; n : int) : bool> //!< a statement expression's compound statement built for the errors clang raises in it (`c_ir.das`), as the expression's value is not typed yet; null for none
     aligned_spelled : int                   //!< 1 when the unit spells an `aligned` attribute or `_Alignas`, 0 when not, -1 before the unit is scanned
     tags : table<int; int>                  //!< a tag's symbol to its pool record or enum type
     tag_undo : array<tuple<sym : int; was : int>>   //!< the tag bindings a block's end restores
@@ -778,6 +779,19 @@ def c_initializer_count(var b : CTypes; var p : CParser; init, elem : int) : int
     return invoke(b.init_count, b, p, init, elem)
 }
 
+// array declarator `d`'s size checked as clang's Sema checks it where it reads the declarator, a
+// parameter's too: a constant below 0 is clang's error at the size, naming the declarator's name; one
+// a prefix's end closes (`CParser.open_nodes`) clang has not read
+def private size_not_negative(var b : CTypes; var p : CParser; d : int) : bool {
+    let n = p.ast.nodes[d]
+    var v = 0l
+    return true if (n.b < 0 || n.op == 2 || key_exists(p.open_nodes, d) || !invoke(b.fold, b, p, n.b, v) || v >= 0l)
+    let sym = c_declarator_name(p.ast, d)
+    let what = sym >= 0 ? "'{c_symbol_text(p.unit, sym)}' declared as an array with a negative size" : "array size is negative"
+    c_clang_error(b, c_where(p.unit, p.ast.nodes[n.b].tok), what)
+    return false
+}
+
 //! The pool type declarator `d` gives `base`, C's inside-out reading; `adjust` makes an array or a
 //! function at the end a pointer (a parameter, C11 6.7.6.3p7-8), the array never met; `init` is
 //! the initializer that sizes an unsized array at the end. `old_style` holds the promoted
@@ -796,6 +810,7 @@ def c_declarator_type(var b : CTypes; var p : CParser; base, d : int; adjust : b
         return c_declarator_type(b, p, c_qualified(b, pointer(b, base), qualifiers_of(p, n.b)), n.a, adjust, init)
     } elif (n.kind == CNode.D_ARRAY) {
         let last = is_end(p, n.a)
+        return -1 if (!size_not_negative(b, p, d))
         if (last && adjust) {
             return -1 if (!no_atomic(b, p, n.c))
             return c_qualified(b, pointer(b, base), qualifiers_of(p, n.c))

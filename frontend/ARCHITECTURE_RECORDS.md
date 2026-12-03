@@ -63,8 +63,10 @@ statement being read; one never defined is anchored nowhere.
 ## 63. Members {#c-records-members}
 
 A member declaration's specifiers give its type, each member declarator its declarator's type,
-its name and its bit width (an integer constant expression from 0 to 64 over an integer or enum
-type); a declaration with no declarator is an anonymous member, a field named "" of a record with
+its name and its bit width (an integer constant expression over an integer or enum type). The
+width is checked as clang's Sema checks it where it reads the member (`width_checked`): a negative
+width, a named member's zero width and a width past its type's (`_Bool`'s is 1 bit) are clang's
+errors at the member's name, or at the declaration for an unnamed one; a declaration with no declarator is an anonymous member, a field named "" of a record with
 no tag, and any other declaration that declares no member is refused. An array of unknown size is
 a flexible member. Each member is described to the layout by its type's size and alignment, its
 bit width, its own `packed` and `aligned`, and under msvc the layout requirement of a record it

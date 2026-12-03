@@ -91,7 +91,10 @@ array is then never used, as clang's parameter types are the adjusted ones.
 An array's size is an integer constant expression (C11 6.6) from 0 to 2^31 - 1, evaluated by the
 unit's one evaluator: `CTypes.fold`, which the walk sets to `c_exprs.das`'s `c_fold_node`
 (`ARCHITECTURE_EXPRS.md` section 41), so array sizes, index designators and `case` labels fold
-alike. Any other size - a variable one, which the spec leaves out of scope - is refused, and so is
+alike. A constant below 0 is clang's error where its Sema reads the declarator, a parameter's
+array too though it becomes a pointer: "'<name>' declared as an array with a negative size" at the
+size, "array size is negative" for an abstract declarator (`size_not_negative`); one past 2^31 - 1
+is refused. Any other size - a variable one, which the spec leaves out of scope - is refused, and so is
 `[*]` under a declarator; only while a loop-hint count is typed (`CTypes.variable_sizes`) does a
 variable size give count `C_VARIABLE_COUNT`, for clang's check of the count to reject
 (`ARCHITECTURE_CONSTS.md` section 109). An array with no size is count -1 unless its initializer sizes it (section

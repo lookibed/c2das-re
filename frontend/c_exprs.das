@@ -1277,10 +1277,40 @@ def private embed_byte(var r : CIr; var p : CParser; tok : int) : CirExpr? {
     return x
 }
 
+//! An expression or initializer list a prefix's end closes (`CParser.open_nodes`): its operands, or
+//! its items' values, built for the errors clang's Sema raised in them, then refused, as clang read
+//! no more of it before the unit's first error.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
+def c_cut_short(var r : CIr; var p : CParser; n : int) : CirExpr? {
+    let node = p.ast.nodes[n]
+    let list = node.kind == CNode.INIT_LIST
+    var operands : array<int>
+    if (!list) {
+        operands |> push(node.a)
+        operands |> push(node.kind == CNode.INDEX ? node.b : -1)
+    }
+    var at = list ? node.a : node.kind == CNode.CALL ? node.b : -1
+    while (at >= 0) {
+        operands |> push(list ? p.ast.nodes[at].b : at)
+        at = p.ast.nodes[at].next
+    }
+    for (x in operands) {
+        break if (!empty(r.err))
+        if (x >= 0 && p.ast.nodes[x].kind == CNode.INIT_LIST) {
+            c_cut_short(r, p, x)
+        } elif (x >= 0) {
+            c_expr(r, p, x)
+        }
+    }
+    c_refuse(r, p, node.tok, "an expression the unit's first error cuts short")
+    return null
+}
+
 //! The C-IR expression of parser expression node `n`, typed by pool types, with no conversion at
 //! its top; null with the error set at the first construct not typed yet.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nodes")]
 def c_expr(var r : CIr; var p : CParser; n : int) : CirExpr? {
+    return c_cut_short(r, p, n) if (key_exists(p.open_nodes, n))
     let node = p.ast.nodes[n]
     let kind = node.kind
     if (kind == CNode.INT && node.op == 1) {
@@ -1315,6 +1345,9 @@ def c_expr(var r : CIr; var p : CParser; n : int) : CirExpr? {
         return type_name_expr(r, p, node, n)
     } elif (kind == CNode.OFFSETOF || kind == CNode.TYPES_COMPATIBLE || kind == CNode.ALIGNOF_TYPE || kind == CNode.ALIGNOF_EXPR) {
         return invoke(r.constant_expr, r, p, n)
+    }
+    if (kind == CNode.STMT_EXPR && r.statement_value != null) {
+        invoke(r.statement_value, r, p, node.a)
     }
     c_refuse(r, p, node.tok, "this expression")
     return null

@@ -209,7 +209,7 @@ def test_constant_p_redeclared(t : T?) {
 [test(description = "integer constant expressions: LLONG_MIN / -1 wraps and % -1 is 0 with no trap, as clang folds them, another dividend's / -1 its negation; a shift count past the width is the width less one and one below 0 shifts the other way, as clang's evaluator gives them (clang 22.1.8: probes d1d/ar1.c, ar2.c, sh2.c)")]
 def test_constant_edges(t : T?) {
     t |> equal(consts_of("_Static_assert((-9223372036854775807L - 1) / -1 < 0, \"w\"); _Static_assert((-9223372036854775807L - 1) % -1 == 0, \"r\"); int a[(-2147483647 - 1) / -1 < 0];"), "a:int[1]=-")
-    t |> equal(consts_of("int a[1 << 40];"), "error: t.c:1:7: an array size below 0 or past 2^31 - 1 is not typed yet")
+    t |> equal(consts_of("int a[1 << 40];"), "error: t.c:1:7: 'a' declared as an array with a negative size")
     t |> equal(consts_of("int a[4 >> -1];"), "a:int[8]=-")
     t |> equal(consts_of("int a[10 / -1 + 12]; int b[10 % -1 + 3];"), "a:int[2]=- ; b:int[3]=-")
 }
