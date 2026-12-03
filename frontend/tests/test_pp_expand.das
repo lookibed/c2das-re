@@ -1505,6 +1505,28 @@ def test_pack_ignored_entries(t : T?) {
     }
 }
 
+[test(description = "a _Pragma that the operands of a #pragma STDC FENV_ROUND expand to is a ledger entry clang's -E prints no line of, as for a pack's, whatever pragma it is, inside a pack's operands too; one that the operands of push_macro, pop_macro or GCC warning expand to is printed, as -E expands those, and a FENV_ROUND whose operands hold no _Pragma is printed alone (clang 22 -E: probes pragma6b d1, d2, d4, d5, b2, c2, f1)")]
+def test_pragma_operands_unprinted(t : T?) {
+    let cases <- [
+        ("#define foo _Pragma(\"pack(2)\")\n#pragma STDC FENV_ROUND foo\n", "2:25@0 set 2 -> 2 unprinted || 2:2@0 STDC FENV_ROUND foo"),
+        ("#define foo FE_UPWARD _Pragma(\"pack(2)\")\n#pragma STDC FENV_ROUND foo\n", "2:25@0 set 2 -> 2 unprinted || 2:2@0 STDC FENV_ROUND foo"),
+        ("#define foo _Pragma(\"whatever 1\")\n#pragma STDC FENV_ROUND foo\n", " || 2:25@0 whatever 1 unprinted | 2:2@0 STDC FENV_ROUND foo"),
+        ("#define bar _Pragma(\"whatever 1\")\n#define foo _Pragma(\"STDC FENV_ROUND bar\")\n#pragma pack(foo)\n",
+         "3:2@0 reset 0 -> 0 || 3:14@0 whatever 1 unprinted | 3:14@0 STDC FENV_ROUND bar unprinted"),
+        ("#define X 1\n#define foo \"X\" _Pragma(\"pack(2)\")\n#pragma push_macro(foo)\n", "3:20@0 set 2 -> 2 || "),
+        ("#define X 1\n#define foo \"X\" _Pragma(\"pack(2)\")\n#pragma pop_macro(foo)\n", "3:19@0 set 2 -> 2 || "),
+        ("#define foo \"w\" _Pragma(\"pack(2)\")\n#pragma GCC warning foo\n", "2:21@0 set 2 -> 2 || "),
+        ("#define foo FE_UPWARD\n#pragma STDC FENV_ROUND foo\n", " || 2:2@0 STDC FENV_ROUND foo"),
+    ]
+    for (c in cases) {
+        var pp <- started([("main.c", c._0)])
+        stream(pp)
+        var inscope packs <- [for (p in pp.packs); "{p.line}:{p.col}@{p.emitted} {p.action} {p.value} -> {p.current}{p.unprinted ? " unprinted" : ""}"]
+        var inscope pragmas <- [for (p in pp.pragmas); "{p.line}:{p.col}@{p.emitted} {p.text}{p.unprinted ? " unprinted" : ""}"]
+        t |> equal("{join(packs, " | ")} || {join(pragmas, " | ")}", c._1, c._0)
+    }
+}
+
 [test(description = "a system header switch placed before one already made on a later line - a _Pragma a call's expansion places at its name, after a line marker inside the call's arguments - replaces the later one, so the header is a system one from the _Pragma's line on and its warnings are hidden as clang hides them (clang 22 -E: probe fixup_b/B17)")]
 def test_system_switch_before_a_later_one(t : T?) {
     let files <- [("h.h", "#define M(x) _Pragma(\"GCC system_header\") x\nM(\n# 20 \"h.h\" 3\n1)\n#define X 1\n#define X 2\n")]

@@ -170,7 +170,7 @@ struct PpPragma {
     emitted : int
     ident : bool        //!< an `#ident` or `#sccs` line, `text` its string literal
     text : string       //!< the tokens after `pragma`, a blank where the source had space
-    unprinted : bool    //!< a `_Pragma`'s that a `#pragma pack`'s operands expand to: clang's -E prints no line of it
+    unprinted : bool    //!< a `_Pragma`'s that the operands of a pragma clang's -E prints unexpanded expand to: -E prints no line of it
 }
 
 //! What a `#pragma pack` does.
@@ -194,7 +194,7 @@ struct PpPack {
     value : int
     tag : string
     current : int
-    unprinted : bool    //!< a `_Pragma`'s that a `#pragma pack`'s operands expand to: clang's -E prints no line of it
+    unprinted : bool    //!< a `_Pragma`'s that the operands of a pragma clang's -E prints unexpanded expand to: -E prints no line of it
 }
 
 //! A file the preprocessor opened, known by its provider's `identity`: `path` and `name` are those
@@ -463,7 +463,7 @@ struct Preprocessor {
     packs : array<PpPack>
     pack_stack : array<PpPackSlot>
     pack_now : int
-    in_pack_operands : bool             //!< a `#pragma pack`'s operands are being macro-expanded
+    in_unprinted_operands : bool        //!< the operands of a pragma clang's -E prints unexpanded are being macro-expanded
     inclusions : array<PpInclusion>
     directive_of : table<int; PpDirective>
     fatal : bool                        //!< a fatal diagnostic ended the translation unit
@@ -2209,6 +2209,17 @@ def private expand_line_tail(var pp : Preprocessor; from : int) : bool {
     return false
 }
 
+//! `expand_line_tail` for the operands of a pragma whose line clang's -E prints unexpanded (`pack`,
+//! `STDC FENV_ROUND`): every ledger entry a `_Pragma` among them makes is `unprinted`
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
+def private expand_unprinted_operands(var pp : Preprocessor; from : int) : bool {
+    let outer = pp.in_unprinted_operands
+    pp.in_unprinted_operands = true
+    let left = expand_line_tail(pp, from)
+    pp.in_unprinted_operands = outer
+    return left
+}
+
 //! the operands of a `#line` or line marker (`marker`) from token `from` of `pp.line`, its number
 //! `number` read: a plain string literal, the file name (`read_plain_string`), then a marker's flags
 //! or, for `#line`, nothing more but clang's warning; the directive ignored with clang's error for
@@ -2350,10 +2361,10 @@ def private line_is(pp : Preprocessor; i : int; kind : PpTok) : bool => i < leng
 //! reads it, an `ignored` one, the alignment kept, when it is malformed
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
 def private read_pack(var pp : Preprocessor; at : PpToken) {
-    var entry = PpPack(file = at.file, line = at.line, col = at.col, emitted = pp.emitted, action = PpPackAction.reset, unprinted = pp.in_pack_operands)
+    var entry = PpPack(file = at.file, line = at.line, col = at.col, emitted = pp.emitted, action = PpPackAction.reset, unprinted = pp.in_unprinted_operands)
     if (!pack_form(pp, entry)) {
         pp.packs |> push(PpPack(file = at.file, line = at.line, col = at.col, emitted = pp.emitted, action = PpPackAction.ignored, current = pp.pack_now,
-                                unprinted = pp.in_pack_operands))
+                                unprinted = pp.in_unprinted_operands))
         return
     }
     if (entry.action == PpPackAction.pop && entry.value != 0 && !empty(entry.tag)) {
@@ -2630,18 +2641,14 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
         }
     }
     if (n >= 1 && pp.line[0].sym == pp.sym_pack) {
-        let outer = pp.in_pack_operands
-        pp.in_pack_operands = true
-        let left = expand_line_tail(pp, 1)
-        pp.in_pack_operands = outer
-        return if (left)
+        return if (expand_unprinted_operands(pp, 1))
         read_pack(pp, at)
         return
     }
     let text = held_text(pp.line, pp.line_text)
     check_ledger_operands(pp)
     pp.pragmas |> push(PpPragma(file = at.file, line = at.line, col = at.col, pname = pp.state.pname, pline = presumed_line(pp, at.line),
-                                emitted = pp.emitted, text = text, unprinted = pp.in_pack_operands))
+                                emitted = pp.emitted, text = text, unprinted = pp.in_unprinted_operands))
 }
 
 //! the operands of a ledger pragma clang checks: `clang diagnostic` and `GCC diagnostic`, and `STDC`
@@ -2691,7 +2698,7 @@ def private stdc_operands(var pp : Preprocessor) {
         diagnose_compile(pp, n > 1 ? pp.line[1] : line_end(pp), "unknown pragma in STDC namespace")
         return
     }
-    return if (expand_line_tail(pp, 2))
+    return if (expand_unprinted_operands(pp, 2))
     let m = length(pp.line)
     if (!line_is(pp, 2, PpTok.IDENTIFIER)) {
         diagnose_compile(pp, m > 2 ? pp.line[2] : line_end(pp), "expected identifier in '#pragma FENV_ROUND' - ignored")

@@ -20,7 +20,9 @@ grammar: `(`, then `N`, `show`, or `push` or `pop` alone or with `, N`, `, tag` 
 token (`missing ')'`, `missing '('`, `unknown action`, `expected integer or identifier`, `extra
 tokens`, the alignment's) and is an `ignored` entry that keeps the alignment, as clang's `-E` still
 prints its line; a `_Pragma` the operands expand to makes its entry `unprinted`, as `-E` prints the
-pack line unexpanded; a `pop` on an empty stack warns and is still an entry, one
+pack line unexpanded (`expand_unprinted_operands`, shared with `STDC FENV_ROUND`, whose line `-E` prints
+unexpanded too; `push_macro`, `pop_macro` and `GCC warning`/`error` expand their operands in `-E`, so an
+entry made there is printed); a `pop` on an empty stack warns and is still an entry, one
 naming both a tag and a value warns first; each pack warning is clang's compile's, not `-E`'s
 (`compile`).
 
@@ -80,7 +82,8 @@ them, each check a `compile` warning, as clang's `-E` gives none (`stdc_operands
 or no name, is "unknown pragma in STDC namespace" at it or the line's end. A switch takes `ON`,
 `OFF` or `DEFAULT`, unexpanded: anything else, or nothing, is "expected 'ON' or 'OFF' or 'DEFAULT'
 in pragma", a token after it "expected end of directive in pragma". `FENV_ROUND` reads its mode
-macro-expanded (`expand_line_tail`, after the ledger's text is taken): no name is "expected
+macro-expanded (`expand_unprinted_operands`, after the ledger's text is taken; an entry a
+`_Pragma` there makes is `unprinted`, as for a pack): no name is "expected
 identifier in '#pragma FENV_ROUND' - ignored", a name no rounding mode spells "invalid or
 unsupported rounding mode in '#pragma STDC FENV_ROUND' - ignored", a token after it "extra tokens at
 end of '#pragma STDC FENV_ROUND' - ignored", and every mode read is "pragma STDC FENV_ROUND is not
