@@ -537,7 +537,7 @@ def test_pack_ledger(t : T?) {
     var pp <- started([("main.c", "#pragma pack(4)\n#pragma pack(push, 1)\n#pragma pack(push, outer, 2)\n#pragma pack(push)\n#pragma pack(pop, outer)\n#pragma pack(pop)\n#pragma pack()\n#pragma pack(show)\n#pragma pack(3)\n#pragma pack 1\n")])
     t |> equal(stream(pp), "")
     t |> equal(pack_rows(pp), "set 4  -> 4 | push 1  -> 1 | push 2 outer -> 2 | push 0  -> 2 | pop 0 outer -> 1 | pop 0  -> 4 | reset 0  -> 0 | show 0  -> 0")
-    t |> equal(diagnostics(pp), "W 9:9 expected #pragma pack parameter to be '1', '2', '4', '8', or '16' | W 10:14 missing '(' after '#pragma pack' - ignoring")
+    t |> equal(diagnostics(pp), "W 8:9 value of #pragma pack(show) == 8 | W 9:9 expected #pragma pack parameter to be '1', '2', '4', '8', or '16' | W 10:14 missing '(' after '#pragma pack' - ignoring")
     t |> equal(length(pp.pragmas), 0)
 }
 
@@ -781,12 +781,17 @@ def test_pack_malformed(t : T?) {
     t |> equal(diagnostics(pp), "W 1:18 missing ')' after '#pragma pack' - ignoring | W 2:14 missing '(' after '#pragma pack' - ignoring | W 3:14 unknown action for '#pragma pack' - ignored | W 4:19 missing ')' after '#pragma pack' - ignoring | W 5:20 expected integer or identifier in '#pragma pack' - ignored | W 6:16 missing ')' after '#pragma pack' - ignoring | W 7:14 missing ')' after '#pragma pack' - ignoring | W 8:21 missing ')' after '#pragma pack' - ignoring | W 9:23 expected integer or identifier in '#pragma pack' - ignored | W 10:17 extra tokens at end of '#pragma pack' - ignored | W 11:18 missing ')' after '#pragma pack' - ignoring | W 12:13 missing '(' after '#pragma pack' - ignoring")
 }
 
-[test(description = "pack(show) keeps the alignment in force, pop with a value sets it, a pop on an empty stack warns as clang does and keeps it, a pop of an unknown tag keeps it")]
+[test(description = "pack(show) keeps the alignment in force and shows it, 8 for none, pop with a value sets it, a pop on an empty stack warns as clang does and keeps it, a pop of an unknown tag keeps it, a pop with both a tag and a value warns before the empty stack's; each a warning of clang's compile, which its -E does not raise (clang 22 -fsyntax-only)")]
 def test_pack_stack_edges(t : T?) {
     var pp <- started([("main.c", "#pragma pack(pop)\n#pragma pack(8)\n#pragma pack(show)\n#pragma pack(push, 1)\n#pragma pack(pop, 2)\n#pragma pack(push, t, 4)\n#pragma pack(pop, nosuch)\n#pragma pack(pop, t, 1)\n")])
     t |> equal(stream(pp), "")
     t |> equal(pack_rows(pp), "pop 0  -> 0 | set 8  -> 8 | show 0  -> 8 | push 1  -> 1 | pop 2  -> 2 | push 4 t -> 4 | pop 0 nosuch -> 4 | pop 1 t -> 1")
-    t |> equal(diagnostics(pp), "W 1:9 #pragma pack(pop, ...) failed: stack empty")
+    t |> equal(diagnostics(pp), "W 1:9 #pragma pack(pop, ...) failed: stack empty | W 3:9 value of #pragma pack(show) == 8 | W 8:9 specifying both a name and alignment to 'pop' is undefined")
+    t |> equal([for (d in pp.diags); d.compile], [true, true, true])
+    var empty_pop <- started([("main.c", "#pragma pack(pop, t, 1)\n#pragma pack(show)\n#pragma pack(2)\n#pragma pack(show)\n")])
+    stream(empty_pop)
+    t |> equal(diagnostics(empty_pop), ("W 1:9 specifying both a name and alignment to 'pop' is undefined | W 1:9 #pragma pack(pop, ...) failed: stack empty | " +
+                                        "W 2:9 value of #pragma pack(show) == 1 | W 4:9 value of #pragma pack(show) == 2"))
 }
 
 [test(description = "push_macro of a wide string or with trailing tokens is malformed; popping a name saved undefined leaves it undefined to #ifdef")]

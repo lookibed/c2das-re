@@ -97,6 +97,7 @@ struct PpDiagnostic {
     undecided : bool    //!< raised in a group an undecided conditional chose, or at a macro name of a condition PP.2 alone reads
     raised : PpPlace    //!< where the reader stood when it raised it (`pp_reader_place`): past the place for a call or a conditional the end left open
     spelling : PpPlace  //!< where a macro's body wrote the token at fault when the diagnostic stands at the macro's use; line 0 for none
+    compile : bool      //!< clang's compile raises it and its `-E` does not
 }
 
 //! A token kept past its lexer: its spelling is `len` bytes at `at` of the owner's text pool.
@@ -382,6 +383,9 @@ enum private PpDirective {
 
 //! The nesting of `#include` clang allows: the main file and 199 more.
 let PP_MAX_INCLUDE_DEPTH = 200
+
+//! The alignment clang's `#pragma pack(show)` reports while no pack is in force, on every target.
+let PP_PACK_SHOWN_DEFAULT = 8
 
 //! The name the predefined macros' buffer reports.
 let PP_BUILTIN_NAME = "<built-in>"
@@ -2031,8 +2035,15 @@ def private pack_ignored(var pp : Preprocessor; i : int; what : string) : bool {
     if (i >= n) {
         place.col += place.len
     }
-    diagnose_held(pp, PpSeverity.warning, place, what)
+    diagnose_compile(pp, place, what)
     return false
+}
+
+//! clang's compile warning `what` at `at`, a pragma's token, which its `-E` does not raise
+[arch(at="ARCHITECTURE_PP.md#pp-pragmas")]
+def private diagnose_compile(var pp : Preprocessor; at : PpHeld; what : string) {
+    diagnose_held(pp, PpSeverity.warning, at, what)
+    pp.diags[length(pp.diags) - 1].compile = true
 }
 
 //! whether token `i` of `pp.line` is of `kind`
@@ -2081,10 +2092,16 @@ def private read_pack(var pp : Preprocessor; at : PpToken) : bool {
     if (entry.value != 0 && entry.value != 1 && entry.value != 2 && entry.value != 4 && entry.value != 8 && entry.value != 16) {
         return pack_ignored(pp, 0, "expected #pragma pack parameter to be '1', '2', '4', '8', or '16'")
     }
+    if (entry.action == PpPackAction.pop && entry.value != 0 && !empty(entry.tag)) {
+        diagnose_compile(pp, pp.line[0], "specifying both a name and alignment to 'pop' is undefined")
+    }
     if (entry.action == PpPackAction.pop && empty(pp.pack_stack)) {
-        diagnose_held(pp, PpSeverity.warning, pp.line[0], "#pragma pack(pop, ...) failed: stack empty")
+        diagnose_compile(pp, pp.line[0], "#pragma pack(pop, ...) failed: stack empty")
     }
     apply_pack(pp, entry)
+    if (entry.action == PpPackAction.show) {
+        diagnose_compile(pp, pp.line[0], "value of #pragma pack(show) == {pp.pack_now != 0 ? pp.pack_now : PP_PACK_SHOWN_DEFAULT}")
+    }
     pp.packs |> push(entry)
     return true
 }
