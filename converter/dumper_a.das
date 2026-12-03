@@ -3658,12 +3658,20 @@ def private dump_type_operator(var d : Dumper; js : JsonValue?; kind : string; t
 let EXPR_KINDS <- {"IntegerLiteral", "CharacterLiteral", "FloatingLiteral", "StringLiteral", "DeclRefExpr", "ImplicitCastExpr", "CStyleCastExpr", "UnaryOperator", "BinaryOperator", "CompoundAssignOperator", "ConditionalOperator", "CallExpr", "ArraySubscriptExpr", "UnaryExprOrTypeTraitExpr", "ParenExpr", "MemberExpr", "InitListExpr", "OffsetOfExpr", "VAArgExpr", "CompoundLiteralExpr", "ExprWithCleanups", "TypeTraitExpr", "ChooseExpr"}
 
 // an optional slot of a statement: clang spells an absent one as `{}`
+// a selection or iteration statement's substatement: a block of its own (C99 6.8.4p3, 6.8.5p5),
+// so a tag its operands define ends with it
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#unwalked-records")]
 def private slot_stmt(var d : Dumper; kids : JsonValue?; idx : int; var ok : bool&) : CirStmt? {
     let node = (kids as _array)[idx]
     if (!is_present(node) || empty(node_kind(node))) {
         return null
     }
+    d.tag_scopes |> emplace(table<string; int>())
+    if (!key_exists(SCOPE_STMTS, node_kind(node))) {
+        open_unwalked_tags(d, node)
+    }
     var st = dump_stmt(d, node)
+    d.tag_scopes |> pop()
     if (st == null) {
         ok = false
     }
@@ -3852,7 +3860,8 @@ def private dump_decl_stmt(var d : Dumper; js : JsonValue?; var into : array<Cir
 
 // a tag a statement `stmt` defines outside a declaration statement, in a `typeof`'s or a `sizeof`'s
 // operand, hides an outer definition of its tag from the statement to the end of the innermost
-// block or `for` holding the definition, as `anchor_type` does for a declaration statement's
+// block holding the definition (`SCOPE_STMTS`, a substatement), as `anchor_type` does for a
+// declaration statement's
 [arch(at="ARCHITECTURE_DUMPER_TAGS.md#unwalked-records")]
 def private open_unwalked_tags(var d : Dumper; stmt : JsonValue?) {
     let first_at = expansion_of(stmt?["range"]?["begin"])
@@ -3871,16 +3880,23 @@ def private open_unwalked_tags(var d : Dumper; stmt : JsonValue?) {
 // a range bound's expansion site, its own for a bound no macro produced
 def private expansion_of(at : JsonValue?) : JsonValue const? => is_present(at?["expansionLoc"]) ? at?["expansionLoc"] : at
 
-// whether expansion offset `offset` lies in a block or a `for` below node `js`, which opens its
-// own tag scope
+// the statements that are blocks (C99 6.8.2, 6.8.4p3, 6.8.5p5): each opens its own tag scope
+let private SCOPE_STMTS <- {"CompoundStmt", "ForStmt", "IfStmt", "WhileStmt", "DoStmt", "SwitchStmt"}
+
+// whether child `idx` of a node of kind `kind` is a selection or iteration statement's
+// substatement, a block of its own
+def private is_substatement(kind : string; idx : int) : bool => (kind == "IfStmt" && idx >= 1) || (kind == "DoStmt" && idx == 0) || (kind == "ForStmt" && idx == 4) || ((kind == "WhileStmt" || kind == "SwitchStmt") && idx == 1)
+
+// whether expansion offset `offset` lies in a block below node `js` (`SCOPE_STMTS`, a
+// substatement), which opens its own tag scope
 def private in_inner_scope(js : JsonValue?; offset : int64) : bool {
     let kids = js?["inner"]
     if (!(kids is _array)) {
         return false
     }
-    for (kid in kids as _array) {
+    for (idx, kid in count(), kids as _array) {
         let kind = node_kind(kid)
-        if (kind == "CompoundStmt" || kind == "ForStmt") {
+        if (key_exists(SCOPE_STMTS, kind) || is_substatement(node_kind(js), idx)) {
             let first_at = expansion_of(kid?["range"]?["begin"])
             let last_at = expansion_of(kid?["range"]?["end"])
             if (offset >= (first_at?["offset"] ?? -1l) && offset <= (last_at?["offset"] ?? -1l)) {
@@ -3909,7 +3925,7 @@ def private dump_block(var d : Dumper; js : JsonValue?; at : CirLoc) : CirStmt? 
     st.body |> reserve(nkids)
     for (idx in range(nkids)) {
         let child = (kids as _array)[idx]
-        if (node_kind(child) != "CompoundStmt" && node_kind(child) != "ForStmt") {
+        if (!key_exists(SCOPE_STMTS, node_kind(child))) {
             open_unwalked_tags(d, child)
         }
         if (node_kind(child) == "DeclStmt") {
@@ -4244,6 +4260,20 @@ def private dump_case(var d : Dumper; js : JsonValue?; var into : array<CirStmt?
     return true
 }
 
+def private dump_switch(var d : Dumper; js : JsonValue?; at : CirLoc) : CirStmt? {
+    let kids = js?["inner"]
+    var ok = true
+    var st = new CirStmt(s = "switch", loc = at)
+    st.cond = child_count(js) > 1 ? slot_expr(d, kids, 0, ok) : null
+    st.body_s = child_count(js) > 1 ? slot_stmt(d, kids, 1, ok) : null
+    if (!ok || st.cond == null || st.body_s == null) {
+        fail(d, "switch without a condition or a body", at)
+        delete_stmt(st)
+        return null
+    }
+    return st
+}
+
 def dump_stmt(var d : Dumper; js : JsonValue?) : CirStmt? {
     var st = dump_stmt_node(d, js)
     // an expression statement's marks are its expression's (`dump_expr`)
@@ -4281,20 +4311,13 @@ def private dump_stmt_node(var d : Dumper; js : JsonValue?) : CirStmt? {
     if (key_exists(GNU_STMT_KINDS, kind)) {
         return dump_gnu_stmt(d, js, kind, at)
     }
-    if (kind == "IfStmt" || kind == "WhileStmt" || kind == "DoStmt") {
-        return dump_loop_or_if(d, js, kind, at)
-    }
-    if (kind == "SwitchStmt") {
-        let kids = js?["inner"]
-        var ok = true
-        var st = new CirStmt(s = "switch", loc = at)
-        st.cond = child_count(js) > 1 ? slot_expr(d, kids, 0, ok) : null
-        st.body_s = child_count(js) > 1 ? slot_stmt(d, kids, 1, ok) : null
-        if (!ok || st.cond == null || st.body_s == null) {
-            fail(d, "switch without a condition or a body", at)
-            delete_stmt(st)
-            return null
-        }
+    if (key_exists(SCOPE_STMTS, kind)) {
+        // a selection or iteration statement is a block (C99 6.8.4p3, 6.8.5p5): a tag its
+        // operands or a `for`'s declarations define ends with it
+        d.tag_scopes |> emplace(table<string; int>())
+        open_unwalked_tags(d, js)
+        var st = kind == "SwitchStmt" ? dump_switch(d, js, at) : kind == "ForStmt" ? dump_for(d, js, at) : dump_loop_or_if(d, js, kind, at)
+        d.tag_scopes |> pop()
         return st
     }
     if (kind == "GotoStmt") {
@@ -4317,14 +4340,6 @@ def private dump_stmt_node(var d : Dumper; js : JsonValue?) : CirStmt? {
             return null
         }
         return wrapped
-    }
-    if (kind == "ForStmt") {
-        // a `for`'s declarations, a tag's definition among them, end with the statement
-        d.tag_scopes |> emplace(table<string; int>())
-        open_unwalked_tags(d, js)
-        var st = dump_for(d, js, at)
-        d.tag_scopes |> pop()
-        return st
     }
     if (key_exists(EXPR_KINDS, kind) || kind == "StmtExpr") {
         // a bare statement expression `({ ... });` is no expression kind: `dump_expr_stmt` takes it

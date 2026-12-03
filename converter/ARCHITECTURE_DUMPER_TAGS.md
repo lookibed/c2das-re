@@ -19,10 +19,11 @@ spells both types `struct T`, so its spelling alone cannot tell them apart; libc
   spelling (`ARCHITECTURE_LINK.md`): two units' `T1` with one layout and the same field names
   are one das struct, and any difference, field names included, fails the link, naming both
   definitions (`converter/tests/test_link.das`, `numbered_tag_fields`).
-- **Declarations.** The walk opens a tag scope for each compound statement and for each `for`
-  statement (its declarations through its body). When it meets a definition of a tag defined
+- **Declarations.** The walk opens a tag scope for each block (`SCOPE_STMTS`): a compound
+  statement, a selection or iteration statement (a `for`'s declarations through its body), and
+  each substatement of one (C99 6.8.4p3, 6.8.5p5). When it meets a definition of a tag defined
   more than once, the tag names that record from the definition to the end of the enclosing
-  compound statement or `for` statement. A spelled type (a variable's, a cast's, a `sizeof`'s,
+  block. A spelled type (a variable's, a cast's, a `sizeof`'s,
   a typedef's) takes the innermost binding, else the file-scope definition. A tag that only
   blocks define, spelled outside them (a file-scope `struct S *h(void)`, a new incomplete type
   in C), fails closed.
@@ -80,7 +81,8 @@ parameter list, has no node the walk anchors. The libclang pass knows such a rec
 meets it, outside a declaration statement (`anchor_unwalked`); it and every record nested in it are
 anchored where the walk first interns them, as an external record is. Such a record whose tag the file
 defines again hides the other definitions from the statement holding it to the end of the innermost block
-or `for` around it (`open_unwalked_tags`), as a declaration statement's definition does;
+around it (`open_unwalked_tags`), as a declaration statement's definition does: an `if`'s condition's
+ends with the `if`, a non-compound substatement's with the substatement;
 the dump spells its variable's type by the tag alone. A record defined in a statement
 expression's block inside a `typeof` is met in a declaration statement that the dump does not write:
 the end of the dump finds it interned and never anchored, and fails closed at its definition

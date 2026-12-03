@@ -232,6 +232,10 @@ def test_gnu_keywords(t : T?) {
         let text = same_as_native(t, "p7_typeof_shadowed_tags", "")
         has_text(t, text, "    var after : T = T(a = 40)\n")
     }
+    t |> run("a named record a `sizeof` defines in an `if`, a `switch`, a `while`, a `do`, a `for` or their substatement ends with that statement") @(t : T?) {
+        let text = same_as_native(t, "p7_statement_scoped_tags", "")
+        has_text(t, text, "    var after : T = T(c = 7u8)\n")
+    }
     t |> run("`sizeof` and `_Alignof` of a function type and of `void` are clang's GNU values, never a pointer's") @(t : T?) {
         let text = same_as_native(t, "p7_function_sizes", "")
         has_text(t, text, "cstr(\"sizeof %d %d %d %d %d\\n\"), 1, 1, 1, 1, 1)")
