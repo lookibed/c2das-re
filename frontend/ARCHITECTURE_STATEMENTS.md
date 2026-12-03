@@ -32,7 +32,7 @@ optional expression. A declaration where a body must stand is no statement: `if 
 `expected an expression`.
 
 The GNU forms: a statement expression `({ ... })` is a primary expression holding a compound
-statement, whose declarations end with it. An asm statement takes `volatile` and `inline`, each
+statement, whose declarations end with it. An asm statement takes `volatile`, `inline` and `goto`, each
 once, a template, and up to three sections: outputs and inputs, each operand an optional `[name]`,
 its constraint and its expression in parentheses, read as any expression, so an enumerator or a tag
 declared in it binds where clang binds it; then clobbers, string literals. The template, the
@@ -40,4 +40,6 @@ constraints and the clobbers are ordinary or raw string literals, as an asm labe
 (`asm_literal`): a wide or Unicode one is clang's error at the token after it, `cannot use wide
 string literal in 'asm'` or `cannot use unicode string literal in 'asm'`. The builder writes a compiler barrier - an empty template, no
 output and no input, clobbers aside - as the empty statement, as Dumper A does, and refuses every
-other asm, which Dumper A fails. `::` is two `:` tokens (section 14), as C17 has no `::`.
+other asm, which Dumper A fails. `asm goto` takes its labels after a fourth `:`, identifiers
+separated by `,` (a section ended before it is clang's `expected ':'`). `::` is two `:` tokens
+(section 14), as C17 has no `::`.

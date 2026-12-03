@@ -648,6 +648,22 @@ def test_bad_byte_after_construct(t : T?) {
     }
 }
 
+[test(description = "an asm goto is read whole, its labels after a fourth ':' too, and refused at its goto once the unit is read, as Dumper A refuses it: a bad byte in it or past it is clang's error first, an earlier refusal stands before a later one (clang 22 -fsyntax-only: probes fixup_b/E1)")]
+def test_asm_goto_read_before_refusal(t : T?) {
+    let cases = fixed_array(
+        ("void f(void) \{ asm goto (\"nop\" : : : : l); l: ; @ \}\n", "main.c:1:49: expected expression"),
+        ("void f(void) \{ asm goto (\"nop\" : : : : l @); l: ; \}\n", "main.c:1:42: expected ')'"),
+        ("void f(void) \{ asm goto (\"nop\" : : : : @); l: ; \}\n", "main.c:1:40: expected identifier"),
+        ("void f(void) \{ asm goto (\"nop\" : : : : l) @ l: ; \}\n", "main.c:1:42: expected ';' after asm statement"),
+        ("void f(void) \{ asm goto (\"nop\" : : : : l, m); l: m: ; \}\n", "main.c:1:20: asm goto is not parsed"),
+        ("void f(void) \{ asm volatile goto inline (\"nop\" : : : : l); l: ; \}\n", "main.c:1:29: asm goto is not parsed"),
+        ("void f(void) \{ asm goto (\"nop\"); \}\n", "main.c:1:20: asm goto is not parsed"),
+        ("void f(void) \{ asm goto (\"nop\" : : : : l); l: ; \}\nvoid g(void) \{ _Atomic(int) x; \}\n", "main.c:1:20: asm goto is not parsed"))
+    for (c in cases) {
+        t |> equal(source_error(c._0), c._1, c._0)
+    }
+}
+
 [test(description = "a bad byte where a member, label, parameter or asm operand name, a field designator, an asm or static_assert string literal, a type, or an attribute's or a declarator's parenthesis stands gets clang's text for that site (clang 22 -fsyntax-only)")]
 def test_bad_byte_site_texts(t : T?) {
     let cases = fixed_array(

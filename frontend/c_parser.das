@@ -36,6 +36,7 @@ struct CParser {
     operands : array<int>   //!< the operands waiting for their operator, of every `binary` running
     failed : bool
     err : string
+    refusal : string    //!< the first refusal of a construct read whole, raised at the unit's end unless an error comes first
     int128_names : int2 //!< `__int128_t` and `__uint128_t`, typedef names of a refused type
     prototype_bindings : array<int2>    //!< each prototype scope's bindings at its close, (symbol, binding), a run per function declarator
 }
@@ -180,7 +181,29 @@ def private missing(var p : CParser; what : string) {
 
 //! a construct the parser does not take
 def private refuse(var p : CParser; construct : string) {
+    if (!p.failed && !empty(p.refusal)) {
+        p.failed = true
+        p.err = p.refusal
+        p.pos = p.last
+        return
+    }
     stop(p, "{construct} is not parsed")
+}
+
+//! the construct at token `at`, read whole, refused once the unit is read, as Dumper A refuses it:
+//! an error clang's parser raises later in the unit comes first, and so does an earlier refusal
+def private refuse_later(var p : CParser; at : int; construct : string) {
+    if (empty(p.refusal)) {
+        p.refusal = "{c_where(p.unit, at)}: {construct} is not parsed"
+    }
+}
+
+// the refusal `refuse_later` held, raised at the unit's end
+def private raise_refusal(var p : CParser) {
+    if (!p.failed && !empty(p.refusal)) {
+        p.failed = true
+        p.err = p.refusal
+    }
 }
 
 def private accept(var p : CParser; k : CTok) : bool {
@@ -1420,11 +1443,12 @@ def c_expression(var p : CParser) : int {
     return lhs
 }
 
-//! The end of the unit at the cursor, or an error naming the token there.
+//! The end of the unit at the cursor, or an error naming the token there, then a held refusal.
 def c_expect_end(var p : CParser) {
     if (!p.failed && kind(p) != int(CTok.EOF)) {
         fail(p, "end of input")
     }
+    raise_refusal(p)
 }
 
 //! The function declarator a declarator applies to its name through parentheses only: the one a
@@ -1793,6 +1817,7 @@ def c_unit(var p : CParser) : int {
     while (!p.failed && kind(p) != int(CTok.EOF)) {
         c_append(p.ast, list, declaration(p, CPlace.FILE, -1))
     }
+    raise_refusal(p)
     return node(p, CNode.UNIT, at, 0, list.head)
 }
 
@@ -2062,20 +2087,20 @@ def private asm_operands(var p : CParser; clobbers : bool) : int {
     return list.head
 }
 
-//! an asm statement: `volatile` and `inline` once each, the template, then up to three sections of
-//! operands, outputs, inputs and clobbers; `asm goto` is refused
+//! an asm statement: `volatile`, `inline` and `goto` once each, the template, then up to three
+//! sections of operands, outputs, inputs and clobbers, and `asm goto`'s labels after a fourth `:`;
+//! `asm goto` is read whole, then refused (`refuse_later`)
 [arch(at="ARCHITECTURE_STATEMENTS.md#c-statements")]
 def private asm_statement(var p : CParser) : int {
     let at = p.pos
     p.pos++
     var flags = 0
+    var goto_at = -1
     while (!p.failed) {
         let k = kind(p)
-        let bit = k == int(CTok.VOLATILE) ? 1 : k == int(CTok.INLINE) ? 2 : 0
-        if (k == int(CTok.GOTO)) {
-            refuse(p, "asm goto")
-            break
-        } elif (bit == 0) {
+        let bit = k == int(CTok.VOLATILE) ? 1 : k == int(CTok.INLINE) ? 2 : k == int(CTok.GOTO) ? 4 : 0
+        goto_at = bit == 4 && goto_at < 0 ? p.pos : goto_at
+        if (bit == 0) {
             break
         } elif ((flags & bit) != 0) {
             fail(p, "'('")
@@ -2085,19 +2110,46 @@ def private asm_statement(var p : CParser) : int {
         p.pos++
     }
     take(p, CTok.LPAREN, "expected 'volatile', 'inline', 'goto', or '('")
-    let n = node(p, CNode.ASM, at, flags, p.failed ? -1 : asm_literal(p))
+    let n = node(p, CNode.ASM, at, flags & 3, p.failed ? -1 : asm_literal(p))
+    var sections = 0
     if (accept(p, CTok.COLON)) {
+        sections = 1
         p.ast.nodes[n].b = asm_operands(p, false)
         if (accept(p, CTok.COLON)) {
+            sections = 2
             p.ast.nodes[n].c = asm_operands(p, false)
             if (accept(p, CTok.COLON)) {
+                sections = 3
                 p.ast.nodes[n].d = asm_operands(p, true)
             }
         }
     }
+    if (goto_at >= 0 && sections > 0 && !p.failed) {
+        asm_labels(p, sections)
+    }
     take(p, CTok.RPAREN)
     take_semi(p, "after asm statement")
+    if (goto_at >= 0) {
+        refuse_later(p, goto_at, "asm goto")
+    }
     return n
+}
+
+// `asm goto`'s labels: after the clobbers, `:` and identifiers separated by `,`; a section ended
+// before it is clang's `expected ':'`
+def private asm_labels(var p : CParser; sections : int) {
+    if (sections < 3 || !accept(p, CTok.COLON)) {
+        fail(p, "':'")
+        return
+    }
+    while (!p.failed) {
+        if (kind(p) != int(CTok.IDENTIFIER)) {
+            fail(p, "identifier")
+            return
+        }
+        p.pos++
+        break if (!accept(p, CTok.COMMA))
+    }
 }
 
 //! a statement with no label at the cursor
