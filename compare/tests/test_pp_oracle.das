@@ -399,7 +399,7 @@ def test_pp2_tokens_bookkeeping(t : T?) {
     t |> equal(r.pp3_at |> length, 1)
     t |> equal(r.pp3_at[0], 22)
     t |> equal(r.pp_pragmas, 2)
-    t |> equal(join(r.errors, " | "), "10:2 #error inside | 17:2 invalid preprocessing directive")
+    t |> equal(join(r.errors, " | "), "10:2 inside | 17:2 invalid preprocessing directive")
     let queries = unit_file("queries.c", "#if __has_builtin(__builtin_expect) && !__has_feature(nope)\nint q;\n#endif\n")
     var rq = Pp2Result(unit = queries)
     let query_toks <- pp2_tokens(queries, setup.entries, setup.search, rq)
@@ -448,7 +448,7 @@ def test_error_before_the_mark_in_the_same_read(t : T?) {
     t |> equal(length(toks), 3)
     t |> equal(join([for (p in r.undecided_at); "{p}"], " "), "0")
     t |> equal(length(r.pp3_at), 0)
-    t |> equal(join(r.errors, " | "), "2:2 #error before")
+    t |> equal(join(r.errors, " | "), "2:2 before")
 }
 
 [test(description = "in an undecided group only an error is left to PP.3: a warning in the group PP.2 alone takes places nothing")]
@@ -476,7 +476,7 @@ def test_pp3_stream_never_marked(t : T?) {
     t |> equal(length(toks), 3)
     t |> equal(length(r.undecided_at), 0)
     t |> equal(length(r.pp3_at), 0)
-    t |> equal(join(r.errors, " | "), "5:2 #error taken | 9:2 #error after")
+    t |> equal(join(r.errors, " | "), "5:2 taken | 9:2 after")
 }
 
 [test(description = "a corpus that is unknown or whose folder is missing, a suite not fetched among them, is an error, never an empty corpus")]
@@ -813,7 +813,7 @@ def test_errors_in_chosen_groups(t : T?) {
     let own = unit_file("chosen_own.c", "#if 2 > 1\n#error taken\n#else\n#error skipped\n#endif\n#error boom\nx\n")
     var r = Pp2Result(unit = own)
     pp2_tokens(own, setup.entries, setup.search, r)
-    t |> equal(join(r.errors, " | "), "2:2 #error taken | 6:2 #error boom")
+    t |> equal(join(r.errors, " | "), "2:2 taken | 6:2 boom")
     let paste = unit_file("chosen_paste.c", "#if 2 > 1\n#define C(a,b) a##b\n#else\n#define C(a,b) a b\n#endif\nC(+,/) x\n")
     var rl = Pp2Result(unit = paste, expanded = true)
     pp2_tokens(paste, setup.entries, setup.search, rl)

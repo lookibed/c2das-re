@@ -386,6 +386,16 @@ let PP_MAX_INCLUDE_DEPTH = 200
 //! The name the predefined macros' buffer reports.
 let PP_BUILTIN_NAME = "<built-in>"
 
+//! clang's warning at a `__VA_ARGS__` (`-pedantic`, C99 6.10.3p5) or a `__VA_OPT__` met outside a C99 variadic
+//! macro's replacement list, `""` at any other name.
+[arch(at="ARCHITECTURE_VA_NAMES.md#pp-va-names")]
+def pp_va_name_warning(pp : Preprocessor; sym : int) : string {
+    return "" if (pp.va_args_param)
+    return "__VA_ARGS__ can only appear in the expansion of a C99 variadic macro" if (sym == pp.sym_va_args)
+    return "__VA_OPT__ can only appear in the expansion of a variadic macro" if (sym == pp.sym_va_opt)
+    return ""
+}
+
 //! The preprocessor over one translation unit: one lexer, the files it suspended for an
 //! `#include`, the macro table and the ledgers. Read it with `pp_next_token`; every field is the
 //! caller's to read and the preprocessor's to write.
@@ -445,6 +455,7 @@ struct Preprocessor {
     lexer_diags_seen : int              //!< the entries of `lx.diags` whose token was consumed, and so marked
     poisoned : table<int; bool>         //!< the names `#pragma GCC poison` poisoned: any later use is an error
     reading_raw : bool                  //!< a `#pragma` line is being read: a poisoned name in it is no use the read reports
+    va_args_param : bool                //!< a C99 variadic macro's replacement list is being read: `__VA_ARGS__` in it is its parameter
     sym_gcc : int
     sym_clang : int
     sym_poison : int
@@ -672,12 +683,19 @@ def private mark_lexer_diags(var pp : Preprocessor; upto : int) {
 }
 
 //! the current token consumed: its lexer diagnostics marked, and a poisoned name read outside a
-//! skipped group and a raw line an error
+//! skipped group and a raw line an error, `__VA_ARGS__` or `__VA_OPT__` read there outside a C99
+//! variadic macro's replacement list a warning
 [arch(at="ARCHITECTURE_PP.md#pp-poison")]
 def private consumed(var pp : Preprocessor) {
     mark_lexer_diags(pp, length(pp.lx.diags))
-    if (pp.lx.tok.kind == int(PpTok.IDENTIFIER) && !pp.reading_raw && key_exists(pp.poisoned, pp.lx.tok.sym) && !skipping(pp)) {
+    return if (pp.lx.tok.kind != int(PpTok.IDENTIFIER) || skipping(pp))
+    if (!pp.reading_raw && key_exists(pp.poisoned, pp.lx.tok.sym)) {
         diagnose(pp, PpSeverity.error, "attempt to use a poisoned identifier")
+    } elif (!pp.reading_raw) {
+        let what = pp_va_name_warning(pp, pp.lx.tok.sym)
+        if (!empty(what)) {
+            diagnose(pp, PpSeverity.warning, what)
+        }
     }
 }
 
@@ -1266,11 +1284,9 @@ def private read_params(var pp : Preprocessor; var m : PpMacro) : bool {
         if (pp.lx.tok.kind == int(PpTok.ELLIPSIS)) {
             m.variadic = true
             m.params |> push(pp.sym_va_args)
+            pp.va_args_param = true
         } elif (pp.lx.tok.kind != int(PpTok.IDENTIFIER)) {
             diagnose(pp, PpSeverity.error, "invalid token in macro parameter list")
-            return false
-        } elif (pp.lx.tok.sym == pp.sym_va_args) {
-            diagnose(pp, PpSeverity.error, "__VA_ARGS__ can only appear in the expansion of a C99 variadic macro")
             return false
         } elif (find_index(m.params, pp.lx.tok.sym) >= 0) {
             diagnose(pp, PpSeverity.error, "duplicate macro parameter name")
@@ -1405,6 +1421,7 @@ def private do_define(var pp : Preprocessor; at : PpToken) {
     if (more && pp.lx.tok.kind == int(PpTok.LPAREN) && !pp.lx.tok.has_space) {
         m.function_like = true
         if (!read_params(pp, m)) {
+            pp.va_args_param = false
             skip_rest(pp)
             return
         }
@@ -1418,15 +1435,8 @@ def private do_define(var pp : Preprocessor; at : PpToken) {
         m.stop = pp.lx.flex.tok.start + pp.lx.flex.tok.len
         more = next_on_line(pp)
     }
+    pp.va_args_param = false
     m.count = length(pp.macro_body) - m.first
-    if (!m.variadic) {
-        for (i in range(m.first, m.first + m.count)) {
-            if (pp.macro_body[i].sym == pp.sym_va_opt) {
-                diagnose_held(pp, PpSeverity.warning, pp.macro_body[i], "__VA_OPT__ can only appear in the expansion of a variadic macro")
-                break
-            }
-        }
-    }
     let error = body_error(pp, m)
     if (!empty(error.what)) {
         let past = error.at > m.first + m.count - 1
@@ -2134,8 +2144,11 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
         return
     }
     for (h in pp.line) {
-        if (h.kind == int(PpTok.IDENTIFIER) && key_exists(pp.poisoned, h.sym)) {
+        continue if (h.kind != int(PpTok.IDENTIFIER))
+        if (key_exists(pp.poisoned, h.sym)) {
             diagnose_held(pp, PpSeverity.error, h, "attempt to use a poisoned identifier")
+        } elif (!empty(pp_va_name_warning(pp, h.sym))) {
+            diagnose_held(pp, PpSeverity.warning, h, pp_va_name_warning(pp, h.sym))
         }
     }
     if (gcc && (pp.line[1].sym == pp.sym_error || pp.line[1].sym == pp.sym_warning)) {
@@ -2267,8 +2280,7 @@ def private active_directive(var pp : Preprocessor; at : PpToken; d : PpDirectiv
     } elif (d == PpDirective.line) {
         do_line(pp, false)
     } elif (d == PpDirective.error || d == PpDirective.warning) {
-        let what = "#{d == PpDirective.error ? "error" : "warning"} {message_text(pp_rest_of_line(pp.lx))}"
-        diagnose_at(pp, d == PpDirective.error ? PpSeverity.error : PpSeverity.warning, at, what)
+        diagnose_at(pp, d == PpDirective.error ? PpSeverity.error : PpSeverity.warning, at, message_text(pp_rest_of_line(pp.lx)))
     } elif (d == PpDirective.pragma) {
         do_pragma(pp, at)
     } elif (d == PpDirective.ident) {

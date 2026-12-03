@@ -477,15 +477,18 @@ def test_define(t : T?) {
 def test_define_errors(t : T?) {
     var pp <- started([("main.c", "#define\n#define 1\n#define defined\n#define A(x, x)\n#define B(x\n#define C(x y)\n#define D(1)\n#define E(...) # __VA_ARGS__\n#define F(x) # y\n#define G ## x\n#define H x ##\n#define I(__VA_ARGS__)\n#define R 1\n#define R  1\n#define R 2\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "E 1:2 macro name missing | E 2:9 macro name must be an identifier | E 3:9 'defined' cannot be used as a macro name | E 4:14 duplicate macro parameter name | E 5:11 missing ')' in macro parameter list | E 6:13 expected comma in macro parameter list | E 7:11 invalid token in macro parameter list | E 9:16 '#' is not followed by a macro parameter | E 10:11 '##' cannot appear at start of macro expansion | E 11:13 '##' cannot appear at end of macro expansion | E 12:11 __VA_ARGS__ can only appear in the expansion of a C99 variadic macro | W 15:2 'R' macro redefined")
-    t |> equal(join([for (m in pp.macros); pp_name(pp, m.name)], ","), "E,R,R,R")
+    t |> equal(diagnostics(pp), "E 1:2 macro name missing | E 2:9 macro name must be an identifier | E 3:9 'defined' cannot be used as a macro name | E 4:14 duplicate macro parameter name | E 5:11 missing ')' in macro parameter list | E 6:13 expected comma in macro parameter list | E 7:11 invalid token in macro parameter list | E 9:16 '#' is not followed by a macro parameter | E 10:11 '##' cannot appear at start of macro expansion | E 11:13 '##' cannot appear at end of macro expansion | W 12:11 __VA_ARGS__ can only appear in the expansion of a C99 variadic macro | W 15:2 'R' macro redefined")
+    t |> equal(join([for (m in pp.macros); pp_name(pp, m.name)], ","), "E,I,R,R,R")
 }
 
-[test(description = "#error and #warning are diagnostics at their place carrying their text, and the preprocessor reads on")]
+[test(description = "#error and #warning are diagnostics at their place carrying their text as clang words it - the line past its leading spaces, a splice taken out, no directive name - and the preprocessor reads on")]
 def test_error_warning(t : T?) {
     var pp <- started([("main.c", "a\n  #error  bad   thing \"here\"\n#warning careful\nb\n")])
     t |> equal(stream(pp), "a b")
-    t |> equal(diagnostics(pp), "E 2:4 #error bad   thing \"here\" | W 3:2 #warning careful")
+    t |> equal(diagnostics(pp), "E 2:4 bad   thing \"here\" | W 3:2 careful")
+    var spliced <- started([("main.c", "#warning  hello   world  \n#error x \"y\" \\\n z\n")])
+    t |> equal(stream(spliced), "")
+    t |> equal(diagnostics(spliced), "W 1:2 hello   world   | E 2:2 x \"y\"  z")
 }
 
 [test(description = "the null directive is nothing, an unknown directive is an error and its line is dropped")]
@@ -876,14 +879,14 @@ def test_preprocessed_stream(t : T?) {
     t |> equal(diagnostics(pp), "")
 }
 
-[test(description = "the directive layer follows clang's diagnostics: a #line operand that is no number asks for a positive integer, __VA_OPT__ in a macro that is not variadic warns")]
+[test(description = "the directive layer follows clang's diagnostics: a #line operand that is no number asks for a positive integer, __VA_OPT__ in a macro that is not variadic warns at each occurrence")]
 def test_clang_directive_messages(t : T?) {
     var line <- started([("main.c", "#line \"x\"\n#line 0x10\n")])
     stream(line)
     t |> equal(diagnostics(line), "E 1:7 #line directive requires a positive integer argument | E 2:8 #line directive requires a simple digit sequence")
     var va_opt <- started([("main.c", "#define F(x) #__VA_OPT__(x) __VA_OPT__(y)\n#define G(...) __VA_OPT__(x)\n")])
     stream(va_opt)
-    t |> equal(diagnostics(va_opt), "W 1:15 __VA_OPT__ can only appear in the expansion of a variadic macro")
+    t |> equal(diagnostics(va_opt), "W 1:15 __VA_OPT__ can only appear in the expansion of a variadic macro | W 1:29 __VA_OPT__ can only appear in the expansion of a variadic macro")
 }
 
 [test(description = "a macro defined, and a diagnostic met, in a group an #if chose belong to that group alone; the directive lines are counted in skipped groups too")]
@@ -891,7 +894,7 @@ def test_chosen_groups(t : T?) {
     var pp <- started([("main.c", "#define A 1\n#if X > 1\n#define B 2\n#else\n#define C 3\n#error in\n#endif\n#define D 4\n#error out\nz\n")])
     t |> equal(stream(pp), "z")
     t |> equal(join([for (m in pp.macros); pp_name(pp, m.name)], " "), "A C D")
-    t |> equal(join([for (d in pp.diags); d.what], " | "), "#error in | #error out")
+    t |> equal(join([for (d in pp.diags); d.what], " | "), "in | out")
     var counted <- started([("main.c", "#if 1\n#endif\n#define g(x) x\n#if 0\n#elif 1\n#endif\n")])
     stream(counted)
     t |> equal(counted.directives_read, 6)
@@ -1025,7 +1028,7 @@ def test_elif_else_after_active_group_read_active(t : T?) {
 def test_error_warning_lines_raw(t : T?) {
     var pp <- started([("main.c", "#pragma GCC poison zap\n#warning zap here\n#error zap\nzap\n")])
     t |> equal(stream(pp), "zap")
-    t |> equal(diagnostics(pp), "W 2:2 #warning zap here | E 3:2 #error zap | E 4:1 attempt to use a poisoned identifier")
+    t |> equal(diagnostics(pp), "W 2:2 zap here | E 3:2 zap | E 4:1 attempt to use a poisoned identifier")
 }
 
 [test(description = "an #error or #warning line is read to its end as clang reads it, no token lexed: a raw string on it is no error and one nothing closes ends with the line, a comment opening on it is message text, the message is the line past its leading blanks (clang 22 -E)")]
@@ -1033,7 +1036,7 @@ def test_error_warning_lines_read_to_their_end(t : T?) {
     var pp <- started([("main.c", ("#warning R\"a b\"\nint x;\n#warning R\"q(\nint y;\n#warning    a   b  // c /* d\nint z; */ int w;\n" +
                                    "#error R\"a b\"\nint v;\n"))])
     t |> equal(stream(pp), "int x ; int y ; int z ; * / int w ; int v ;")
-    t |> equal(diagnostics(pp), "W 1:2 #warning R\"a b\" | W 3:2 #warning R\"q( | W 5:2 #warning a   b  // c /* d | E 7:2 #error R\"a b\"")
+    t |> equal(diagnostics(pp), "W 1:2 R\"a b\" | W 3:2 R\"q( | W 5:2 a   b  // c /* d | E 7:2 R\"a b\"")
     t |> equal(lexer_marks(pp), "")
 }
 

@@ -903,6 +903,8 @@ def private paste(var ex : PpExpander; var pp : Preprocessor; call, op : int; va
         ex.text |> resize(at)
         if (pp_poisoned(pp, t.tok.sym)) {
             diag_in_body(pp, PpSeverity.error, call, pp.macro_body[op], "attempt to use a poisoned identifier")
+        } elif (!empty(pp_va_name_warning(pp, t.tok.sym))) {
+            diag_in_body(pp, PpSeverity.warning, call, pp.macro_body[op], pp_va_name_warning(pp, t.tok.sym))
         }
     }
     out[last] = t
