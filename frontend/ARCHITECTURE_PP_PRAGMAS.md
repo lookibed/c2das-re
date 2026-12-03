@@ -87,4 +87,7 @@ macro-expanded (`expand_unprinted_operands`, after the ledger's text is taken; a
 identifier in '#pragma FENV_ROUND' - ignored", a name no rounding mode spells "invalid or
 unsupported rounding mode in '#pragma STDC FENV_ROUND' - ignored", a token after it "extra tokens at
 end of '#pragma STDC FENV_ROUND' - ignored", and every mode read is "pragma STDC FENV_ROUND is not
-supported" at the line's end, as clang does not implement it.
+supported" at the line's end, as clang does not implement it. A well-formed switch - its token
+after the value aside - or `FENV_ROUND` with a mode alone is a pragma clang's parser takes only at
+file scope or a compound statement's start: its entry's `scoped_col` is the column clang's error
+names, the switch's name or the `FENV_ROUND` line's end; 0 for every other entry.

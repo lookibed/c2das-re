@@ -39,6 +39,7 @@ struct CParser {
     refusal : string    //!< the first refusal of a construct read whole, raised at the unit's end unless an error comes first
     int128_names : int2 //!< `__int128_t` and `__uint128_t`, typedef names of a refused type
     prototype_bindings : array<int2>    //!< each prototype scope's bindings at its close, (symbol, binding), a run per function declarator
+    scope_starts : table<int; bool>     //!< the token indices at file scope between external declarations and right after a compound statement's `{` (true), and between a record's members (false)
 }
 
 //! The deepest nesting the parser takes, in levels (`ARCHITECTURE_PARSER.md` section 19 lists what
@@ -106,6 +107,7 @@ def private parser_reset(var p : CParser; clean, msvc : bool) : bool {
     p.operators |> clear()
     p.operands |> clear()
     p.prototype_bindings |> clear()
+    p.scope_starts |> clear()
     p.failed = !clean
     p.err = p.unit.err
     for (builtin in fixed_array("__builtin_va_list", "__builtin_ms_va_list", "__NSConstantString")) {
@@ -484,6 +486,7 @@ def private enumerators(var p : CParser) : int {
 def private member_declarations(var p : CParser) : int {
     var list = CList()
     while (!p.failed && kind(p) != int(CTok.RBRACE)) {
+        p.scope_starts.insert(p.pos, false)
         if (accept(p, CTok.SEMI)) {
             continue
         } elif (kind(p) == int(CTok.STATIC_ASSERT)) {
@@ -1820,6 +1823,25 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
 //! identifier list outside one is refused.
 def c_declaration(var p : CParser) : int => declaration(p, CPlace.BLOCK, -1)
 
+// clang's error for the first pragma of the unit its parser takes only at file scope or a compound
+// statement's start (`PpPragma.scoped_col`) that stands elsewhere: between a record's members its
+// own text, at the pragma's place
+[arch(at="ARCHITECTURE_PARSER.md#c-tokens")]
+def private misplaced_pragma(var p : CParser) {
+    return if (p.failed)
+    for (pr in p.unit.pp.pragmas) {
+        let at = c_token_index(p.unit, pr.emitted)
+        continue if (pr.scoped_col == 0 || (p.scope_starts?[at] ?? false))
+        let rest = slice(pr.text, find(pr.text, " ") + 1)
+        let word = find(rest, " ") < 0 ? rest : slice(rest, 0, find(rest, " "))
+        let name = word == "FP_CONTRACT" ? "fp_contract" : "STDC {word}"
+        let what = key_exists(p.scope_starts, at) ? "this pragma cannot appear in struct declaration" : "'#pragma {name}' can only appear at file scope or at the start of a compound statement"
+        p.failed = true
+        p.err = "{p.unit.pp.names[pr.pname]}:{int(pr.pline)}:{pr.scoped_col}: {what}"
+        return
+    }
+}
+
 //! The unit at the cursor to its end (C11 6.9): its external declarations, function definitions
 //! among them, as the list of a `unit` node. A `;` alone declares nothing and makes no node; a
 //! file-scope asm is refused.
@@ -1828,8 +1850,11 @@ def c_unit(var p : CParser) : int {
     let at = p.pos
     var list = CList()
     while (!p.failed && kind(p) != int(CTok.EOF)) {
+        p.scope_starts.insert(p.pos, true)
         c_append(p.ast, list, declaration(p, CPlace.FILE, -1))
     }
+    p.scope_starts.insert(p.pos, true)
+    misplaced_pragma(p)
     raise_refusal(p)
     return node(p, CNode.UNIT, at, 0, list.head)
 }
@@ -1869,6 +1894,7 @@ def private compound(var p : CParser) : int {
     let at = p.pos
     return -1 if (!enter(p))
     p.pos++
+    p.scope_starts.insert(p.pos, true)
     c_scope_open(p)
     var items = CList()
     while (!p.failed && kind(p) != int(CTok.RBRACE) && kind(p) != int(CTok.EOF)) {

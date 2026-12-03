@@ -59,12 +59,12 @@ reads it in C17, the second a column on (at the macro name for an expansion's); 
 records each, so `c_token_index` maps a pragma's `emitted` count to a token. A `#`, a `##` and a
 pp-token of kind OTHER are `CTok.UNKNOWN` tokens (`ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags`).
 
-Directives are the preprocessor's: a line marker, `#line`, `#pragma` and every other directive
-are done there, and a `#` or `##` the preprocessor hands out is a `CTok.UNKNOWN` token. A pragma the
-preprocessor records in `pp.pragmas` is refused at its place, `the pragma '#pragma <text>' is not
-parsed`, unless the C-IR may pass it by (`PASSED_PRAGMAS`): a `GCC diagnostic`, `clang diagnostic`
-or `message` pragma and `#ident` change no C-IR. A `pack` is in `pp.packs`, read by the record
-layout; `GCC error`, `GCC warning` and `GCC poison` are the preprocessor's.
+Directives are the preprocessor's, and a `#` or `##` it hands out is a `CTok.UNKNOWN` token. A
+pragma it records in `pp.pragmas` is refused at its place, `the pragma '#pragma <text>' is not
+parsed`, unless the C-IR may pass it by (`PASSED_PRAGMAS`): `GCC diagnostic`, `clang diagnostic`,
+`message`, `STDC` and `#ident` change no C-IR, as in Dumper A. A `pack` is in `pp.packs`, read by
+the record layout; `GCC error`, `GCC warning` and `GCC poison` are the preprocessor's. A `STDC` one
+with a `scoped_col` not at file scope between declarations or after a block's `{` is clang's error.
 
 The first error ends the read, `file:line:col: what` in `unit.err`: a token's, a pragma's, the
 preprocessor's (`pp.diags`, a warning being none, where the read stood when it raised it) or the

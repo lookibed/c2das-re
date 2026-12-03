@@ -403,11 +403,12 @@ def private kept(var unit : CUnit; kind : int) : CToken {
     return tok
 }
 
-//! The pragmas the C-IR may pass by, as the text after `pragma` starts: a diagnostic's and a
-//! message's, which change no C-IR; `#ident` too. Any other pragma the preprocessor records is
-//! refused; `pack` is no such record (the record layout reads `pp.packs`), and `GCC error`,
-//! `GCC warning` and `GCC poison` the preprocessor does itself and records none.
-let PASSED_PRAGMAS <- fixed_array("GCC diagnostic", "clang diagnostic", "message")
+//! The pragmas the C-IR may pass by, as the text after `pragma` starts: a diagnostic's, a
+//! message's and a `STDC` one's, which change no C-IR (Dumper A writes none of them); `#ident` too.
+//! Any other pragma the preprocessor records is refused; `pack` is no such record (the record layout
+//! reads `pp.packs`), and `GCC error`, `GCC warning` and `GCC poison` the preprocessor does itself and
+//! records none.
+let PASSED_PRAGMAS <- fixed_array("GCC diagnostic", "clang diagnostic", "message", "STDC")
 
 //! how far the read took each record the preprocessor fills
 struct private ReadMarks {

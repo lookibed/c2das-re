@@ -382,14 +382,14 @@ def test_range_text(t : T?) {
     t |> equal(c_range_text(unit, 8, 13), ") ; int y = f")
 }
 
-[test(description = "a pragma the C-IR does not honour is refused at its place; `pack`, which the record layout reads, passes; `#pragma GCC error` is an error; a diagnostic, message or ident pragma, which changes no C-IR, passes")]
+[test(description = "a pragma the C-IR does not honour is refused at its place; `pack`, which the record layout reads, passes; `#pragma GCC error` is an error; a diagnostic, message, STDC or ident pragma, which changes no C-IR, passes")]
 def test_pragmas(t : T?) {
     t |> equal(expanded([("main.c", "int a;\n#pragma pack(1)\nint b;")]), "int@main.c:1:1 a@main.c:1:5 ;@main.c:1:6 int@main.c:3:1 b@main.c:3:5 ;@main.c:3:6 $@main.c:3:7")
     t |> equal(expanded([("main.c", "int a;\n#pragma weak a\n")]), "error: main.c:2:2: the pragma '#pragma weak a' is not parsed")
     t |> equal(expanded([("main.c", "#pragma redefine_extname a b\nint a;")]), "error: main.c:1:2: the pragma '#pragma redefine_extname a b' is not parsed")
     t |> equal(expanded([("main.c", "int a = 1;\n#pragma GCC error \"boom\"\nint x;")]), "error: main.c:2:13: boom")
     t |> equal(expanded([("main.c", "_Pragma(\"GCC poison z\") int z;")]), "error: main.c:1:29: attempt to use a poisoned identifier")
-    t |> equal(expanded([("main.c", "#pragma STDC FP_CONTRACT ON\nint a;")]), "error: main.c:1:2: the pragma '#pragma STDC FP_CONTRACT ON' is not parsed")
+    t |> equal(expanded([("main.c", "#pragma STDC FP_CONTRACT ON\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma GCC diagnostic push\n#pragma clang diagnostic ignored \"-Wall\"\n#pragma message(\"hi\")\n#pragma GCC warning \"w\"\n#ident \"v1\"\nint a;")]),
                "int@main.c:6:1 a@main.c:6:5 ;@main.c:6:6 $@main.c:6:7")
     t |> equal(lexed("x\n#pragma pack(2)\ny"), "I:x I:y")

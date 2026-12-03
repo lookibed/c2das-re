@@ -254,3 +254,44 @@ def test_dumper_c_int_minimums(t : T?) {
 def test_dumper_c_wide_char_constants(t : T?) {
     matches_native(t, "wide_char_constants")
 }
+
+// the error Dumper C gives unit `text`, written as `<name>` under the test folder, when Dumper A
+// refuses it too, else what each gives
+def private both_refuse(name, text : string) : string {
+    let path = path_join(test_temp_dir(), name)
+    fwrite(path, text)
+    var d = new Dumper
+    dump_tu(*d, path, target_lp64_linux(), default_clang(), DumpInputs())
+    let refused_a = !empty(d.error)
+    delete_tu(d.tu)
+    unsafe {
+        delete d
+    }
+    let c_error = dumper_c_error(path, DumpInputs())
+    return refused_a ? replace(c_error, "parser: {path}:", "") : "A converts; C: {c_error}"
+}
+
+[test(description = "#pragma STDC through Dumper C: every switch with each value, FENV_ROUND with each mode and a macro's, at file scope and at a compound statement's start, and the malformed forms anywhere give Dumper A's C-IR; a well-formed one anywhere else is clang's error at its place, refused by Dumper A too", timeout = 600)]
+def test_dumper_c_pragma_stdc(t : T?) {
+    t |> equal(both_dumpers("converter/tests/fixtures/pragma_stdc.c", DumpInputs()), "")
+    // clang refuses each: clang 22.1.8 -fsyntax-only gives the error at the same line and column
+    t |> equal(both_refuse("late.c", "int main(void) \{\n    int x = 1;\n#pragma STDC FP_CONTRACT ON\n    return x - 1;\n\}\n"),
+               "3:14: '#pragma fp_contract' can only appear at file scope or at the start of a compound statement")
+    t |> equal(both_refuse("late_round.c", "int main(void) \{\n    int x = 1;\n#pragma STDC FENV_ROUND FE_UPWARD\n    return x - 1;\n\}\n"),
+               "3:34: '#pragma STDC FENV_ROUND' can only appear at file scope or at the start of a compound statement")
+    t |> equal(both_refuse("substmt.c", "int main(void) \{\n    if (1)\n#pragma STDC FENV_ACCESS ON\n        return 0;\n    return 1;\n\}\n"),
+               "3:14: '#pragma STDC FENV_ACCESS' can only appear at file scope or at the start of a compound statement")
+    t |> equal(both_refuse("label.c", "int main(void) \{\n    switch (0) \{\n    case 0:\n#pragma STDC CX_LIMITED_RANGE ON\n        return 0;\n    \}\n    return 1;\n\}\n"),
+               "4:14: '#pragma STDC CX_LIMITED_RANGE' can only appear at file scope or at the start of a compound statement")
+    t |> equal(both_refuse("member.c", "struct S \{\n    int a;\n#pragma STDC FENV_ROUND FE_UPWARD\n    int b;\n\};\nint main(void) \{ return 0; \}\n"),
+               "3:34: this pragma cannot appear in struct declaration")
+    t |> equal(both_refuse("junk.c", "int main(void) \{\n    int x = 1;\n#pragma STDC FP_CONTRACT ON junk\n    return x - 1;\n\}\n"),
+               "3:14: '#pragma fp_contract' can only appear at file scope or at the start of a compound statement")
+    t |> equal(both_refuse("operator.c", "int main(void) \{\n    int x = 1;\n    _Pragma(\"STDC FENV_ACCESS OFF\") return x - 1;\n\}\n"),
+               "3:5: '#pragma STDC FENV_ACCESS' can only appear at file scope or at the start of a compound statement")
+    // clang's text differs here (`expected parameter declarator`, `expected expression`), its place does not
+    t |> equal(both_refuse("param.c", "int f(int a,\n#pragma STDC FENV_ACCESS ON\n    int b) \{ return a + b; \}\n"),
+               "2:14: '#pragma STDC FENV_ACCESS' can only appear at file scope or at the start of a compound statement")
+    t |> equal(both_refuse("initializer.c", "int a[] = \{\n#pragma STDC FP_CONTRACT ON\n1, 2 \};\n"),
+               "2:14: '#pragma fp_contract' can only appear at file scope or at the start of a compound statement")
+}

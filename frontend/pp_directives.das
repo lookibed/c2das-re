@@ -171,6 +171,7 @@ struct PpPragma {
     ident : bool        //!< an `#ident` or `#sccs` line, `text` its string literal
     text : string       //!< the tokens after `pragma`, a blank where the source had space
     unprinted : bool    //!< a `_Pragma`'s that the operands of a pragma clang's -E prints unexpanded expand to: -E prints no line of it
+    scoped_col : int    //!< a well-formed `STDC` switch or `FENV_ROUND`, which clang's parser takes only at file scope or a compound statement's start: the column its error names; 0 for any other
 }
 
 //! What a `#pragma pack` does.
@@ -195,6 +196,7 @@ struct PpPack {
     tag : string
     current : int
     unprinted : bool    //!< a `_Pragma`'s that the operands of a pragma clang's -E prints unexpanded expand to: -E prints no line of it
+    scoped_col : int    //!< a well-formed `STDC` switch or `FENV_ROUND`, which clang's parser takes only at file scope or a compound statement's start: the column its error names; 0 for any other
 }
 
 //! A file the preprocessor opened, known by its provider's `identity`: `path` and `name` are those
@@ -2646,19 +2648,21 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
         return
     }
     let text = held_text(pp.line, pp.line_text)
-    check_ledger_operands(pp)
+    let scoped_col = check_ledger_operands(pp)
     pp.pragmas |> push(PpPragma(file = at.file, line = at.line, col = at.col, pname = pp.state.pname, pline = presumed_line(pp, at.line),
-                                emitted = pp.emitted, text = text, unprinted = pp.in_unprinted_operands))
+                                emitted = pp.emitted, text = text, unprinted = pp.in_unprinted_operands, scoped_col = scoped_col))
 }
 
-//! the operands of a ledger pragma clang checks: `clang diagnostic` and `GCC diagnostic`, and `STDC`
-def private check_ledger_operands(var pp : Preprocessor) {
+//! the operands of a ledger pragma clang checks: `clang diagnostic` and `GCC diagnostic`, and `STDC`;
+//! the `scoped_col` of the pragma (`stdc_operands`)
+def private check_ledger_operands(var pp : Preprocessor) : int {
     let n = length(pp.line)
     if (n >= 2 && (pp.line[0].sym == pp.sym_gcc || pp.line[0].sym == pp.sym_clang) && pp.line[1].sym == pp.sym_diagnostic) {
         diagnostic_operands(pp)
     } elif (n >= 1 && pp.line[0].sym == pp.sym_stdc) {
-        stdc_operands(pp)
+        return stdc_operands(pp)
     }
+    return 0
 }
 
 //! the switches `#pragma STDC FP_CONTRACT`, `FENV_ACCESS` and `CX_LIMITED_RANGE` read
@@ -2682,23 +2686,26 @@ def private line_names_one_of(var pp : Preprocessor; i : int; names) : bool {
 
 //! the operands of `#pragma STDC` in `pp.line` checked as clang's compile reads them, each malformed
 //! form its warning at its token (`-E` gives none): a switch's `ON`, `OFF` or `DEFAULT` unexpanded,
-//! `FENV_ROUND`'s mode macro-expanded and unsupported once read; the pragma stays a ledger entry
+//! `FENV_ROUND`'s mode macro-expanded and unsupported once read; the pragma stays a ledger entry.
+//! The column clang's placement error names when the pragma is well-formed - a switch's name, the
+//! end of a `FENV_ROUND`'s line -, 0 when clang ignores it
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-stdc")]
-def private stdc_operands(var pp : Preprocessor) {
+def private stdc_operands(var pp : Preprocessor) : int {
     let n = length(pp.line)
     if (line_names_one_of(pp, 1, PP_STDC_SWITCHES)) {
         if (!line_names_one_of(pp, 2, PP_STDC_SWITCH_VALUES)) {
             diagnose_compile(pp, n > 2 ? pp.line[2] : line_end(pp), "expected 'ON' or 'OFF' or 'DEFAULT' in pragma")
+            return 0
         } elif (n > 3) {
             diagnose_compile(pp, pp.line[3], "expected end of directive in pragma")
         }
-        return
+        return pp.line[1].col
     }
     if (!line_is(pp, 1, PpTok.IDENTIFIER) || pp_name(pp, pp.line[1].sym) != "FENV_ROUND") {
         diagnose_compile(pp, n > 1 ? pp.line[1] : line_end(pp), "unknown pragma in STDC namespace")
-        return
+        return 0
     }
-    return if (expand_unprinted_operands(pp, 2))
+    return 0 if (expand_unprinted_operands(pp, 2))
     let m = length(pp.line)
     if (!line_is(pp, 2, PpTok.IDENTIFIER)) {
         diagnose_compile(pp, m > 2 ? pp.line[2] : line_end(pp), "expected identifier in '#pragma FENV_ROUND' - ignored")
@@ -2707,8 +2714,11 @@ def private stdc_operands(var pp : Preprocessor) {
     } elif (m > 3) {
         diagnose_compile(pp, pp.line[3], "extra tokens at end of '#pragma STDC FENV_ROUND' - ignored")
     } else {
-        diagnose_compile(pp, line_end(pp), "pragma STDC FENV_ROUND is not supported")
+        let end = line_end(pp)
+        diagnose_compile(pp, end, "pragma STDC FENV_ROUND is not supported")
+        return end.col
     }
+    return 0
 }
 
 //! clang's remark groups, the ones `-R<group>` names (clang 22); `everything` is known to `-W` and `-R` alike
