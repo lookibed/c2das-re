@@ -217,6 +217,23 @@ def test_nul_bytes_compared(t : T?) {
     t |> equal(clang[41].spelling, "\"\x011\x010\x011\"")
 }
 
+[test(description = "a name spelled with a UCN or a splice compares as clang spells it: PP.2's stream of such names is clean against clang -E's dump, the oracle spelling a name by its symbol, not its source bytes", timeout = 1200)]
+def test_ucn_and_spliced_names_compared(t : T?) {
+    var error : string
+    let flags <- preprocess_flags(error)
+    t |> equal(error, "")
+    let setup <- pp2_setup(error)
+    t |> equal(error, "")
+    let work = path_join(test_temp_dir(), "pp_names")
+    mkdir_rec(work)
+    var inscope bytes <- [for (ch in "int caf\\u00e9 = 1;\nint ab\\\ncd = caf\\U000000e9;\nint \\u00e9x\\u00e9 = 2;\n"); uint8(ch)]
+    let unit = unit_of(work, "names.c", bytes)
+    let r <- compare_unit_pp2(unit, work, flags, setup.entries, setup.search, 5, true)
+    t |> equal(r.error, "")
+    t |> equal(r.clang_tokens, 15)
+    t |> equal(r.cls, Pp2Class.clean, "{r.shown}")
+}
+
 [test(description = "a unit clang -E refuses is a clang failure, counted apart from the differences", timeout = 600)]
 def test_clang_failure(t : T?) {
     var error : string
