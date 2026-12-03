@@ -614,55 +614,99 @@ def private constant_value(var b : CTypes; var p : CParser; n : int; what : stri
     return int(v)
 }
 
-// the bytes of a UTF-8 encoding of code point `c`
-def private utf8_length(c : int) : int => c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4
+// the bytes of code point `c` in UTF-8 appended to `out`
+def private put_utf8(var out : array<uint8>; c : int) {
+    if (c < 0x80) {
+        out |> push(uint8(c))
+    } elif (c < 0x800) {
+        out |> push(uint8(0xC0 | (c >> 6)))
+        out |> push(uint8(0x80 | (c & 0x3F)))
+    } elif (c < 0x10000) {
+        out |> push(uint8(0xE0 | (c >> 12)))
+        out |> push(uint8(0x80 | ((c >> 6) & 0x3F)))
+        out |> push(uint8(0x80 | (c & 0x3F)))
+    } else {
+        out |> push(uint8(0xF0 | (c >> 18)))
+        out |> push(uint8(0x80 | ((c >> 12) & 0x3F)))
+        out |> push(uint8(0x80 | ((c >> 6) & 0x3F)))
+        out |> push(uint8(0x80 | (c & 0x3F)))
+    }
+}
 
-// the bytes a run of `count` adjacent string literals from token `first` makes, its NUL included:
-// each escape one byte, a universal character name its UTF-8 bytes; -2 with the error set for a
-// prefixed literal
-[arch(at="ARCHITECTURE_TYPES.md#c-types-arrays")]
-def private string_bytes(var b : CTypes; var p : CParser; first, count : int) : int {
-    var bytes = 1
-    for (t in range(first, first + count)) {
-        if (!starts_with(c_spelling(p.unit, t), "\"")) {
-            refuse(b, p, t, "a prefixed string literal")
-            return -2
-        }
-        peek_data(c_spelling(p.unit, t)) $(text) {
-            let stop = length(text) - 1
-            var i = 1
-            while (i < stop) {
-                var size = 1
-                if (text[i] == uint8('\\')) {
-                    i++
-                    let ch = int(text[i])
-                    if (ch == 'x') {
-                        while (i + 1 < stop && is_hex(int(text[i + 1]))) {
-                            i++
-                        }
-                    } elif (ch >= '0' && ch <= '7') {
-                        var k = 1
-                        while (k < 3 && i + 1 < stop && int(text[i + 1]) >= '0' && int(text[i + 1]) <= '7') {
-                            i++
-                            k++
-                        }
-                    } elif (ch == 'u' || ch == 'U') {
-                        let digits = ch == 'u' ? 4 : 8
-                        var code = 0
-                        for (k in range(digits)) {
-                            let h = int(text[i + 1 + k])
-                            code = code * 16 + (is_number(h) ? h - '0' : (h | 0x20) - 'a' + 10)
-                        }
-                        i += digits
-                        size = utf8_length(code)
-                    }
-                }
-                bytes += size
+// the bytes between the quotes of a character or string literal spelling, escapes decoded as
+// clang's literal parser decodes them (`pp_read_escape`), a universal character name as its UTF-8
+// bytes; the C token reader has refused a literal with an escape error
+def private literal_body(spelled : string; var out : array<uint8>) {
+    peek_data(spelled) $(text) {
+        let stop = length(text) - 1
+        var i = 1
+        while (i < stop) {
+            let b = int(text[i])
+            if (b != '\\') {
+                out |> push(uint8(b))
                 i++
+                continue
             }
+            var inscope diags : array<PpEscapeDiag>
+            let esc = pp_read_escape(unsafe(addr<uint8 const?>(text[0])), i, stop, 0xFFul, false, diags)
+            if (esc.ucn) {
+                put_utf8(out, int(esc.value))
+            } else {
+                out |> push(uint8(esc.value))
+            }
+            i = esc.next
         }
     }
-    return bytes
+}
+
+// the bytes between a raw string's `delimiter(` and `)delimiter`, its quote at `quote`, as written
+def private raw_body(spelled : string; quote : int; var out : array<uint8>) {
+    peek_data(spelled) $(text) {
+        var open = quote + 1
+        while (int(text[open]) != '(') {
+            open++
+        }
+        let close = length(text) - 1 - (open - quote)
+        out |> reserve(length(out) + close - open - 1)
+        for (i in range(open + 1, close)) {
+            out |> push(text[i])
+        }
+    }
+}
+
+//! Whether `spelled` is a wide string literal's spelling: `L`, `u` or `U`, raw or not.
+def c_wide_string(spelled : string) : bool => starts_with(spelled, "L") || starts_with(spelled, "U") || (starts_with(spelled, "u") && !starts_with(spelled, "u8"))
+
+//! The bytes of the plain, `u8` or raw (`R`, `u8R`) string literal or plain character constant
+//! spelled `spelled`, appended to `out`: a raw one's as written between its delimiters, any other's
+//! escapes decoded as clang's literal parser decodes them, a universal character name as its UTF-8
+//! bytes; the C token reader has refused a literal with an escape error.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-literals")]
+def c_string_bytes(spelled : string; var out : array<uint8>) {
+    let dq = find(spelled, "\"")
+    let sq = find(spelled, "'")
+    let quote = sq < 0 || (dq >= 0 && dq < sq) ? dq : sq
+    if (quote > 0 && starts_with(slice(spelled, quote - 1), "R")) {
+        raw_body(spelled, quote, out)
+    } else {
+        literal_body(slice(spelled, quote), out)
+    }
+}
+
+// the bytes a run of `count` adjacent string literals from token `first` makes, its NUL included
+// (`c_string_bytes`); -2 with the error set for a wide literal
+[arch(at="ARCHITECTURE_TYPES.md#c-types-arrays")]
+def private string_bytes(var b : CTypes; var p : CParser; first, count : int) : int {
+    var bytes : array<uint8>
+    for (t in range(first, first + count)) {
+        let spelled = c_spelling(p.unit, t)
+        if (c_wide_string(spelled)) {
+            refuse(b, p, t, "a wide string literal")
+            return -2
+        }
+        c_string_bytes(spelled, bytes)
+    }
+    return length(bytes) + 1
 }
 
 //! The count an unsized array of pool type `elem` takes from initializer `init` (the node after a

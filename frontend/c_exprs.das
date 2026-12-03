@@ -711,66 +711,6 @@ def private decimal(v : uint64) : string {
     }
 }
 
-// the bytes of code point `c` in UTF-8 appended to `out`
-def private put_utf8(var out : array<uint8>; c : int) {
-    if (c < 0x80) {
-        out |> push(uint8(c))
-    } elif (c < 0x800) {
-        out |> push(uint8(0xC0 | (c >> 6)))
-        out |> push(uint8(0x80 | (c & 0x3F)))
-    } elif (c < 0x10000) {
-        out |> push(uint8(0xE0 | (c >> 12)))
-        out |> push(uint8(0x80 | ((c >> 6) & 0x3F)))
-        out |> push(uint8(0x80 | (c & 0x3F)))
-    } else {
-        out |> push(uint8(0xF0 | (c >> 18)))
-        out |> push(uint8(0x80 | ((c >> 12) & 0x3F)))
-        out |> push(uint8(0x80 | ((c >> 6) & 0x3F)))
-        out |> push(uint8(0x80 | (c & 0x3F)))
-    }
-}
-
-// the bytes between the quotes of a character or string literal spelling, escapes decoded as
-// clang's literal parser decodes them (`pp_read_escape`), a universal character name as its UTF-8
-// bytes; the C token reader has refused a literal with an escape error
-def private literal_body(spelled : string; var out : array<uint8>) {
-    peek_data(spelled) $(text) {
-        let stop = length(text) - 1
-        var i = 1
-        while (i < stop) {
-            let b = int(text[i])
-            if (b != '\\') {
-                out |> push(uint8(b))
-                i++
-                continue
-            }
-            var inscope diags : array<PpEscapeDiag>
-            let esc = pp_read_escape(unsafe(addr<uint8 const?>(text[0])), i, stop, 0xFFul, false, diags)
-            if (esc.ucn) {
-                put_utf8(out, int(esc.value))
-            } else {
-                out |> push(uint8(esc.value))
-            }
-            i = esc.next
-        }
-    }
-}
-
-// the bytes between a raw string's `delimiter(` and `)delimiter`, its quote at `quote`, as written
-def private raw_body(spelled : string; quote : int; var out : array<uint8>) {
-    peek_data(spelled) $(text) {
-        var open = quote + 1
-        while (int(text[open]) != '(') {
-            open++
-        }
-        let close = length(text) - 1 - (open - quote)
-        out |> reserve(length(out) + close - open - 1)
-        for (i in range(open + 1, close)) {
-            out |> push(text[i])
-        }
-    }
-}
-
 //! The string literal node of the `count` adjacent literals from token `first`: its bytes, the
 //! NUL appended, typed `char[N]`, a `u8` one and a raw one (`R`, `u8R`: its bytes as written)
 //! among them; null with the error set for a wide one (`L`, `u`, `U`).
@@ -779,20 +719,14 @@ def c_string_literal(var r : CIr; var p : CParser; first, count : int) : CirExpr
     var x = new CirExpr(e = "str_lit")
     for (t in range(first, first + count)) {
         let spelled = c_spelling(p.unit, t)
-        let quote = find(spelled, "\"")
-        let prefix = slice(spelled, 0, quote)
-        if (prefix != "" && prefix != "u8" && prefix != "R" && prefix != "u8R") {
+        if (c_wide_string(spelled)) {
             c_refuse(r, p, t, "a wide string literal")
             unsafe {
                 delete x
             }
             return null
         }
-        if (ends_with(prefix, "R")) {
-            raw_body(spelled, quote, x.bytes)
-        } else {
-            literal_body(slice(spelled, quote), x.bytes)
-        }
+        c_string_bytes(spelled, x.bytes)
     }
     x.bytes |> push(uint8(0))
     x.t = c_array(r, c_builtin(r, "char"), length(x.bytes))
@@ -847,7 +781,7 @@ def private char_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
     let prefix = slice(spelled, 0, quote)
     if (empty(prefix)) {
         var bytes : array<uint8>
-        literal_body(slice(spelled, quote), bytes)
+        c_string_bytes(spelled, bytes)
         if (length(bytes) == 1) {
             return new CirExpr(e = "int_lit", t = int_t(r), v = "{int(bytes[0])}", is_char = true)
         }

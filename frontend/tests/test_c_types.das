@@ -144,8 +144,8 @@ def test_refusals(t : T?) {
     t |> equal(types_of("int a[1 - 2];"), "error: t.c:1:7: an array size below 0 or past 2^31 - 1 is not typed yet")
     t |> equal(types_of("void f(int n, int (*a)[*]);"), "error: t.c:1:19: a variable-length array is not typed yet")
     t |> equal(types_of("void f(int n) \{ int a[] = \{[n] = 1\}; \}"), "error: t.c:1:28: an array index other than an integer constant expression is not typed yet")
-    t |> equal(types_of("int s[] = L\"x\";"), "error: t.c:1:11: a prefixed string literal is not typed yet")
-    t |> equal(types_of("char s[] = L\"x\";"), "error: t.c:1:12: a prefixed string literal is not typed yet")
+    t |> equal(types_of("int s[] = L\"x\";"), "error: t.c:1:11: a wide string literal is not typed yet")
+    t |> equal(types_of("char s[] = L\"x\";"), "error: t.c:1:12: a wide string literal is not typed yet")
     t |> equal(types_of("int s[] = (\{ 1; \});"), "error: t.c:1:11: an unsized array initialized by this expression is not typed yet")
 }
 [test(description = "a declaration's specifiers name one type for all its declarators: a typedef one of them binds does not change the next")]
@@ -215,6 +215,12 @@ def test_branch_inputs(t : T?) {
     t |> equal(types_of("char a[0xA];"), "int:8:false:char array:0:10")
     t |> equal(types_of("char s[] = \"\\1012\";"), "int:8:false:char array:0:3")
     t |> equal(types_of("char s[] = \"\\U0001F600\";"), "int:8:false:char array:0:5")
+    // clang 22 -fsyntax-only sizes: a raw literal's bytes as written, u8 and named or delimited escapes decoded
+    t |> equal(types_of("char s[] = R\"(a\\n)\";"), "int:8:false:char array:0:4")
+    t |> equal(types_of("char s[] = u8\"\\u00e9\";"), "int:8:false:char array:0:3")
+    t |> equal(types_of("char s[] = \"\\N\{GREEK SMALL LETTER ALPHA\}\";"), "int:8:false:char array:0:3")
+    t |> equal(types_of("char s[] = \"\\x\{41\}\\o\{101\}\\u\{3b1\}\";"), "int:8:false:char array:0:5")
+    t |> equal(types_of("char s[] = u8R\"x(()x\" \"z\";"), "int:8:false:char array:0:3")
     t |> equal(types_of("char s[] = \"\\u20ac\";"), "int:8:false:char array:0:4")
     t |> equal(types_of("char s[] = \"\\u0024\";"), "int:8:false:char array:0:2")
     t |> equal(types_of("char s[] = \"\\u00E9\";"), "int:8:false:char array:0:3")

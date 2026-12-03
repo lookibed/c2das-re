@@ -98,11 +98,12 @@ alike. Any other size - a variable one, which the spec leaves out of scope - is 
 ## 27. Initializers and expression types {#c-types-arrays}
 
 An unsized array that has an initializer takes its count from it: a run of string literals gives
-its bytes - each escape one byte, a universal character name its UTF-8 bytes, the NUL included -
-and so does one braced alone for a character array; an initializer list gives one past the last
+its bytes as the C-IR's string node holds them (`c_string_bytes`, one decoder for both: escapes as
+clang decodes them, a universal character name its UTF-8 bytes, a raw literal's bytes as written, a
+`u8` one as a plain one), the NUL included - and so does one braced alone for a character array; an initializer list gives one past the last
 position it fills at its top (`ARCHITECTURE_INITS.md` section 68), a position past 2^31 - 2
 refused. An array of unknown size that a typedef names (`typedef char A[]; A a = "hello";`) is
-sized by the initializer the same way. A prefixed (wide or UTF) string literal and any other
+sized by the initializer the same way. A wide string literal (`L`, `u`, `U`) and any other
 initializer of an unsized array are refused.
 
 A file-scope declaration with no initializer and no `extern` is a tentative definition (C11
