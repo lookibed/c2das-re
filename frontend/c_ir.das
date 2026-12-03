@@ -627,6 +627,10 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
         return built
     }
     var st = new CirStmt(loc = at)
+    if ((n.kind == CNode.FOR || n.kind == CNode.WHILE || n.kind == CNode.DO) && key_exists(p.hinted_loops, n.tok) && !c_loop_hint_values(r, p, p.hinted_loops?[n.tok] ?? int2(0, 0))) {
+        delete_stmt(st)
+        return false
+    }
     let ok = n.kind == CNode.IF || n.kind == CNode.WHILE || n.kind == CNode.DO || n.kind == CNode.SWITCH || n.kind == CNode.FOR ? branch(r, p, n, fn, st) : simple(r, p, n, fn, st)
     if (!ok) {
         delete_stmt(st)

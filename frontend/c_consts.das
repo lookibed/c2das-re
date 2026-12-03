@@ -574,3 +574,105 @@ def c_case_value(var r : CIr; var p : CParser; n : int; tok : int; var v : int64
     }
     return true
 }
+
+//! The loop hints before one loop, annotation tokens `run.x` to `run.y`, checked as clang's parser and
+//! `Sema::CheckLoopHintExpr` check them once each count the parser read as an expression has its value:
+//! a count of no integer type, or of `_Bool` or a character type, no integer constant expression,
+//! negative, 0 where the hint takes no 0, or past 31 bits is clang's error at clang's place; then the
+//! options' check (`c_loop_hint_conflict`), an `unroll` count of 0 or 1 a `disable`. False with the error set.
+[arch(at="ARCHITECTURE_CONSTS.md#c-consts-loop-hints")]
+def c_loop_hint_values(var r : CIr; var p : CParser; run : int2) : bool {
+    var opts : array<CLoopHintOption>
+    opts |> reserve(run.y - run.x)
+    for (t in range(run.x, run.y)) {
+        let tok = p.unit.toks[t]
+        continue if (tok.kind != int(CTok.UNKNOWN) || tok.annot != CAnnot.loop)
+        let pr = p.unit.pp.pragmas[tok.annot_pragma]
+        for (j in range(pr.hint_first, pr.hint_first + pr.hint_count)) {
+            var o = p.unit.pp.loop_options[j]
+            if (o.expr_first >= 0) {
+                var v = 0l
+                return false if (!hint_count_value(r, p, p.hint_values?[j] ?? -1, o.allow_zero, v))
+                if (o.by_value) {
+                    o.numeric = v > 1l
+                    o.disable = !o.numeric
+                }
+                o.shown = o.numeric ? "{o.shown}({o.expr_text})" : o.shown
+            }
+            opts |> push(CLoopHintOption(annot = t, option = o))
+        }
+    }
+    let conflict = c_loop_hint_conflict(opts)
+    if (!empty(conflict.text)) {
+        c_clang_error(r, c_hint_place(p, conflict.annot, conflict.col), conflict.text)
+    }
+    return empty(conflict.text)
+}
+
+// the value of loop-hint count node `n` into `v`, checked as `Sema::CheckLoopHintExpr` checks it; false
+// with clang's error set at clang's place
+def private hint_count_value(var r : CIr; var p : CParser; n : int; allow_zero : bool; var v : int64&) : bool {
+    var x = c_expr(r, p, n)
+    return false if (x == null)
+    let t = r.unqualified[x.t]
+    let spell = r.pool[t].spell
+    let char_type = r.pool[t].k == "int" && (spell == "char" || spell == "signed char" || spell == "unsigned char" || spell == "_Bool")
+    if (!is_int(r, t) || char_type) {
+        c_clang_error(r, c_where(p.unit, expr_place(p, n)), "invalid argument of type '{type_text(r, x.t)}'; expected an integer type")
+        delete_expr(x)
+        return false
+    }
+    let folded = c_fold(r, x, v)
+    delete_expr(x)
+    if (!folded) {
+        c_clang_error(r, c_where(p.unit, not_constant_place(r, p, n)), "expression is not an integer constant expression")
+        return false
+    }
+    let unsigned_value = !r.pool[t].is_signed
+    let positive = unsigned_value ? (allow_zero || v != 0l) : (allow_zero ? v >= 0l : v > 0l)
+    let too_large = unsigned_value ? uint64(v) > 0x7FFFFFFFul : v > 2147483647l
+    let shown = unsigned_value && v < 0l ? "{int64(uint64(v) / 10ul)}{int64(uint64(v) % 10ul)}" : "{v}"
+    if (!positive) {
+        c_clang_error(r, c_where(p.unit, expr_place(p, n)), "invalid value '{shown}'; must be positive")
+        return false
+    } elif (too_large) {
+        c_clang_error(r, c_where(p.unit, expr_place(p, n)), "value '{shown}' is too large")
+        return false
+    }
+    return true
+}
+
+// the token clang's `getExprLoc` places expression node `n` at: a binary operator's operator, the
+// first token of any other
+def private expr_place(p : CParser; n : int) : int {
+    let node = p.ast.nodes[n]
+    return node.kind == CNode.BINARY ? p.ast.nodes[node.b].tok - 1 : node.tok
+}
+
+// the token of the part of node `n` that keeps it from being an integer constant expression, where
+// clang's check names it: the first operand that folds to no value, else `n` itself
+def private not_constant_place(var r : CIr; var p : CParser; n : int) : int {
+    let node = p.ast.nodes[n]
+    var parts : array<int>
+    if (node.kind == CNode.PAREN || node.kind == CNode.UNARY) {
+        parts |> push(node.a)
+    } elif (node.kind == CNode.BINARY) {
+        parts |> push_from([node.a, node.b])
+    } elif (node.kind == CNode.CAST) {
+        parts |> push(node.b)
+    } elif (node.kind == CNode.COND) {
+        parts |> push_from([node.a, node.b, node.c])
+    }
+    for (part in parts) {
+        var v = 0l
+        return not_constant_place(r, p, part) if (part >= 0 && !c_fold_node(r, p, part, v))
+    }
+    return node.tok
+}
+
+// pool type `t` as clang's diagnostics print it: a pointer `T *`, any other type its spelling
+def private type_text(r : CIr; t : int) : string {
+    let u = r.unqualified[t]
+    return "{type_text(r, r.pool[u].to)} *" if (r.pool[u].k == "ptr")
+    return r.pool[u].spell
+}

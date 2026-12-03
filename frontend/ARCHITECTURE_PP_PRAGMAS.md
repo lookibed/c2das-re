@@ -189,21 +189,33 @@ nounroll`, and `#pragma unroll` for a count of 0 or 1, which clang takes as `dis
 errors end the pragma with no hint, each at its token: "missing option; expected vectorize, ...",
 "invalid option '<x>'; expected ...", "expected '('", "expected ')'"; a token after a complete form is
 its warning "extra tokens at end of '#pragma <name>' - ignored", the pragma dropped, as is any operand
-of `nounroll` and `nounroll_and_jam`. A count is an integer literal of any radix and suffix, read by `pp_number_read` as the C reader
-reads one; `vectorize_width` also takes `(X, scalable)` and `(X, fixed)`, a second operand that is
-neither the malformed-hint error at it (past a `)` there), and `scalable` or `fixed` followed by a `,`
-the extra-tokens warning, the pragma ignored. A literal clang's lexer rejects (a bad digit, a `z`
-suffix, past 64 bits), one of no integer type (a floating or imaginary one), one clang's parser rejects
-(0 for a `clang loop` count, a negative one, one past `INT_MAX`, printed in decimal) and a state no
-option takes ("invalid argument; expected ...") are kept as the hint's `hint_error`, which the parser
-raises where it takes the hint, as clang's parser does. A count spelled as an expression in parentheses, or any other operand the reader
-does not evaluate, leaves the entry `unparsed`, refused by the C reader at its place.
+of `nounroll` and `nounroll_and_jam`. A count's tokens are read as clang's `ParseLoopHintValue` reads
+them (`value_end`): to the `)` closing the option's or the `unroll`'s `(`, parentheses nesting, else to
+the line's end; with no closing `)` it is "expected ')'" at the line's end, and an empty one the hint's
+"missing argument; expected an integer value" (a state option's lists its states) at the token after
+the `)`. A count that is an integer literal of any radix and suffix, a `-` before it allowed, is read
+here by `pp_number_read` as the C reader reads one; `vectorize_width` also takes `(X, scalable)` and
+`(X, fixed)` split at its first `,` outside parentheses, a second operand that is neither the
+malformed-hint error at it (past a `)` there), and `scalable` or `fixed` followed by a `,` the
+extra-tokens warning, the pragma ignored. A literal clang's lexer rejects (a bad digit, a `z` suffix,
+past 64 bits), one of no integer type (a floating or imaginary one), one clang's parser rejects (0 for a
+`clang loop` count, a negative one, one past `INT_MAX`, printed in decimal) and a state no option takes
+("invalid argument; expected ...") are kept as the hint's `hint_error`, which the parser raises where it
+takes the hint, as clang's parser does. Any other count is an expression clang's parser reads: its
+tokens go to `pp.hint_tokens` (`hint_value`) with the place clang gives their end - the token after the
+`)`, the `,` of a `vectorize_width` pair, else the line's end - and its option keeps them, the spelling
+clang's errors print (`expression_text`), and whether 0 is allowed (`unroll`, `GCC unroll`,
+`unroll_and_jam`) and decides a `disable` (`#pragma unroll`'s 0 or 1).
 
-The parser takes the hints at a statement's place only (`loop_hints`): each one's `hint_error` first,
-then `expected statement` before a `}`, "expected a for, while, or do-while loop to follow '#pragma
-<name>'" at a next token that is no `for`, `while` or `do` (the first hint's name), and clang's check
-by category in hint order: a second state or a second count of one category is "duplicate directives",
+The C reader hands each such count on after the hint's annotation token, its tokens then a `hint_end`
+annotation at the end's place (`hint_counts`). The parser takes the hints at a statement's place only
+(`loop_hints`): each one's `hint_error` first, each count read as a constant expression to its
+`hint_end` (a token left before it is clang's warning, passed by), then `expected statement` before a
+`}`, "expected a for, while, or do-while loop to follow '#pragma <name>'" at a next token that is no
+`for`, `while` or `do` (the first hint's name), and clang's check by category in hint order
+(`c_loop_hint_conflict`): a second state or a second count of one category is "duplicate directives",
 and a state with a count is "incompatible directives" when the state is `disable` or the category is
-`unroll` or `unroll_and_jam`; each at the second option's pragma name. Between a record's members it is
-"this pragma cannot appear in struct declaration"; anywhere else it is refused as any `CTok.UNKNOWN`
-token is. A hint changes no value a program computes, so the C-IR has no trace of it, as Dumper A's.
+`unroll` or `unroll_and_jam`; each at the second option's pragma name. When a count is an expression,
+the check waits for the builder, which has its value (`ARCHITECTURE_CONSTS.md#c-consts-loop-hints`).
+Between a record's members it is "this pragma cannot appear in struct declaration"; anywhere else it is
+refused as any `CTok.UNKNOWN` token is. A hint changes no value a program computes, so the C-IR has no trace of it, as Dumper A's.

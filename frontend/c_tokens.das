@@ -189,7 +189,8 @@ enum CAnnot {
     stdc    //!< a well-formed `STDC` switch or `FENV_ROUND` (`PpPragma.scoped_col`)
     align   //!< an `align=` that acts (`PpPack.align`)
     ms_struct   //!< a `ms_struct` that acts (`PpPackAction.ms_struct`)
-    loop        //!< a well-formed loop hint (`PpPragma.hint`)
+    loop        //!< a well-formed loop hint (`PpPragma.hint`), the tokens of each count it hands clang's parser after it
+    hint_end    //!< the end of a loop hint's count clang's parser reads, placed where clang's parser meets it
 }
 
 //! A unit's C tokens, an EOF token last, and what reading them needs: the preprocessor that hands
@@ -424,6 +425,7 @@ def private kept(var unit : CUnit; kind : int) : CToken {
 //! `pack`, `align=`, `options` and `ms_struct` are no record (the record layout reads `pp.packs`), a
 //! loop hint is an annotation (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-loop-hints`), and
 //! `GCC error`, `GCC warning` and `GCC poison` the preprocessor does itself.
+// queue row J2: `clang attribute`, which Dumper A converts, stays refused
 let REFUSED_PRAGMAS <- fixed_array("comment", "clang attribute", "clang fp", "float_control", "clang __debug", "clang module",
                                    "clang assume_nonnull")
 
@@ -512,8 +514,6 @@ def private earliest(unit : CUnit; var best : Met; m : Met) {
 // why pragma `pr` is refused (`REFUSED_PRAGMAS`, matched by its first tokens), "" when the C-IR passes it by
 def private pragma_refusal(pr : PpPragma) : string {
     return "" if (pr.ident)
-    // queue row H1: a loop hint's count the reader does not evaluate (an expression)
-    return "the pragma '#pragma {pr.text}' is not parsed" if (pr.unparsed)
     for (refused in REFUSED_PRAGMAS) {
         return "the pragma '#pragma {pr.text}' is not parsed" if (pr.head == refused || pr.head2 == refused)
     }
@@ -687,9 +687,41 @@ def private annotations(var unit : CUnit; var packs, pragmas : int&; upto : int;
             tok.annot_pragma = pragmas
             unit.annots |> push(e.emitted)
             pragmas++
+            unit.toks |> push(tok)
+            hint_counts(unit, e.hint_first, e.hint_count, e.emitted, tok)
+            continue
         }
         unit.toks |> push(tok)
     }
+}
+
+// the tokens of each count among loop options `first` to `first + count` that clang's parser reads as
+// an expression (`PpLoopOption.expr_first`), each run ended by a `hint_end` annotation at the place
+// the preprocessor gave its end; `emitted` the annotation's place in the preprocessor's tokens
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-loop-hints")]
+def private hint_counts(var unit : CUnit; first, count, emitted : int; annot : CToken) {
+    let held = unit.pp.tok
+    for (j in range(first, first + count)) {
+        let o = unit.pp.loop_options[j]
+        continue if (o.expr_first < 0)
+        unit.annots |> reserve(length(unit.annots) + o.expr_count + 1)
+        unit.toks |> reserve(length(unit.toks) + o.expr_count + 1)
+        for (k in range(o.expr_first, o.expr_first + o.expr_count)) {
+            unit.pp.tok = unit.pp.hint_tokens[k]
+            let kind = c_kind_of(unit)
+            if (kind == int(CTok.EOF) && empty(unit.err)) {
+                unit.err = number_error(unit)
+            }
+            unit.annots |> push(emitted)
+            unit.toks |> push(kept(unit, kind == int(CTok.EOF) ? int(CTok.UNKNOWN) : kind))
+        }
+        let end = unit.pp.hint_tokens[o.expr_first + o.expr_count]
+        unit.annots |> push(emitted)
+        unit.toks |> push(CToken(kind = int(CTok.UNKNOWN), sym = -1, spelled = PpSpelled.scratch, at = length(unit.pool), file = end.pname,
+                                 line = int(end.pline), col = end.tok.col, read_file = unit.pp.files[end.tok.file].name, read_line = end.tok.line,
+                                 expanded = annot.expanded, call = annot.call, made_by = annot.made_by, annot = CAnnot.hint_end))
+    }
+    unit.pp.tok = held
 }
 
 //! Read the unit's tokens to its end, as the preprocessor hands them out: identifiers become
@@ -737,6 +769,7 @@ def c_tokens_read(var unit : CUnit) : bool {
         }
         break if (!empty(unit.err))
         annotations(unit, packs, pragmas, unit.pp.emitted, tok)
+        break if (!empty(unit.err))
         unit.toks |> push(tok)
     }
     if (empty(unit.err)) {

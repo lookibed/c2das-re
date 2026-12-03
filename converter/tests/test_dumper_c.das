@@ -274,7 +274,7 @@ def private both_refuse(name, text : string) : string {
         delete d
     }
     let c_error = dumper_c_error(path, DumpInputs())
-    return refused_a ? replace(c_error, "parser: {path}:", "") : "A converts; C: {c_error}"
+    return refused_a ? replace(replace(c_error, "parser: {path}:", ""), "builder: {path}:", "") : "A converts; C: {c_error}"
 }
 
 [test(description = "pragmas clang ignores or applies to nothing Dumper A writes - an unknown one, one inside a pack's operands or a nested FENV_ROUND's, `GCC system_header` in the main file, `GCC visibility`, `GCC optimize`, `omp` without -fopenmp, `region`, `mark`, `weak` - pass through Dumper C, which prints what the native build prints", timeout = 600)]
@@ -343,6 +343,53 @@ def test_dumper_c_pragma_loop_counts(t : T?) {
                "2:39: vectorize_width loop hint malformed; use vectorize_width(X, fixed) or vectorize_width(X, scalable) where X is an integer, or vectorize_width('fixed' or 'scalable')")
     t |> equal(both_refuse("lc_vw_dup.c", "int f(void) \{ int s = 0;\n#pragma clang loop vectorize_width(4, scalable)\n#pragma clang loop vectorize_width(8)\n for (;;) break; return s; \}\n"),
                "3:15: duplicate directives 'vectorize_width(4, scalable)' and 'vectorize_width(8)'")
+}
+
+[test(description = "loop-hint counts written as constant expressions through Dumper C - parenthesized and bare arithmetic, enum constants, macros, sizeof, a character constant, a conditional, for every hint that takes a count - print what the native build prints and give Dumper A's C-IR; clang's errors for a count of a wrong type, no integer constant expression, out of range, missing, malformed, and the option check over counts' values, each at clang's place (clang 22.1.8: probes d1c/e01-e60)", timeout = 600)]
+def test_dumper_c_pragma_loop_exprs(t : T?) {
+    matches_native(t, "pragma_loop_exprs")
+    t |> equal(both_dumpers("converter/tests/fixtures/pragma_loop_exprs.c", DumpInputs()), "")
+    let head = "enum \{ E4 = 4, EZ = 0 \};\nint f(int n) \{ int s = 0;\n"
+    let tail = "\n for (int i = 0; i < n; i++) s += i;\n return s; \}\n"
+    // clang refuses each: clang 22.1.8 -fsyntax-only gives the error at the same line and column (probes d1c/e06-e60)
+    let rows <- [
+        ("#pragma unroll ((char)260)", "3:17: invalid argument of type 'char'; expected an integer type"),
+        ("#pragma unroll ((_Bool)1)", "3:17: invalid argument of type '_Bool'; expected an integer type"),
+        ("#pragma unroll (1.0 * 2)", "3:21: invalid argument of type 'double'; expected an integer type"),
+        ("#pragma unroll (1 + (int*)0)", "3:19: invalid argument of type 'int *'; expected an integer type"),
+        ("#pragma unroll (1 + n)", "3:21: expression is not an integer constant expression"),
+        ("#pragma unroll ((void*)0 == 0)", "3:17: expression is not an integer constant expression"),
+        ("#pragma unroll (1 / 0)", "3:17: expression is not an integer constant expression"),
+        ("#pragma clang loop vectorize_width(n, fixed)", "3:36: expression is not an integer constant expression"),
+        ("#pragma unroll (2 * 0 - 1)", "3:23: invalid value '-1'; must be positive"),
+        ("#pragma unroll (-E4)", "3:17: invalid value '-4'; must be positive"),
+        ("#pragma clang loop unroll_count(E4 - 4)", "3:36: invalid value '0'; must be positive"),
+        ("#pragma unroll (0x7fffffff + 1u)", "3:28: value '2147483648' is too large"),
+        ("#pragma unroll (-1 + 0u)", "3:20: value '4294967295' is too large"),
+        ("#pragma unroll (E4", "3:19: expected ')'"),
+        ("#pragma clang loop unroll_count((4)", "3:36: expected ')'"),
+        ("#pragma clang loop unroll_count()", "3:34: missing argument; expected an integer value"),
+        ("#pragma unroll ()", "3:18: missing argument; expected an integer value"),
+        ("#pragma clang loop unroll_count() interleave(enable)", "3:35: missing argument; expected an integer value"),
+        ("#pragma clang loop unroll()", "3:28: missing argument; expected 'enable', 'full' or 'disable'"),
+        ("#pragma clang loop unroll_count(+)", "3:35: expected expression"),
+        ("#pragma unroll (E4 +)", "3:22: expected expression"),
+        ("#pragma clang loop vectorize_width(E4 +, fixed)", "3:40: expected expression"),
+        ("#pragma clang loop unroll_count(E4)\n#pragma clang loop unroll_count(2*2)", "4:15: duplicate directives 'unroll_count(E4)' and 'unroll_count(2 * 2)'"),
+        ("#pragma unroll (2 * 2)\n#pragma clang loop unroll(disable)", "4:15: incompatible directives 'unroll(disable)' and '#pragma unroll(2 * 2)'"),
+        ("#pragma unroll (1 * 1)\n#pragma clang loop unroll_count(4)", "4:15: incompatible directives '#pragma unroll' and 'unroll_count(4)'")
+    ]
+    for (row, k in rows, range(100)) {
+        t |> equal(both_refuse("le{k}.c", head + row._0 + tail), row._1)
+    }
+    // clang accepts each with its warning, the hint kept (probes d1c/e28-e30, e51, e52, e57, e58)
+    for (form, k in fixed_array("#pragma clang loop unroll_count(4, 2)", "#pragma clang loop unroll_count(4 4)", "#pragma unroll (int)4",
+                                "#pragma clang loop vectorize(enable x)", "#pragma clang loop vectorize_width(4, fixed x)", "#pragma unroll (2) * 2",
+                                "#pragma clang loop vectorize_width(fixed x)"), range(100)) {
+        let path = path_join(test_temp_dir(), "lw{k}.c")
+        fwrite(path, head + form + tail + "int main(void) \{ return f(10) - 45; \}\n")
+        t |> equal(both_dumpers(path, DumpInputs()), "")
+    }
 }
 
 [test(description = "the ms_struct attribute before and after a record's body through Dumper C prints what the native build prints (Dumper A refuses the attribute: audit probes a8.c, a9.c)", timeout = 600)]

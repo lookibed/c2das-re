@@ -40,6 +40,8 @@ struct CParser {
     refusal : string    //!< the first refusal of a construct read whole, raised at the unit's end unless an error comes first
     int128_names : int2 //!< `__int128_t` and `__uint128_t`, typedef names of a refused type
     prototype_bindings : array<int2>    //!< each prototype scope's bindings at its close, (symbol, binding), a run per function declarator
+    hint_values : table<int; int>       //!< per loop option whose count clang's parser reads as an expression (`PpLoopOption.expr_first`), the expression's node
+    hinted_loops : table<int; int2>     //!< per loop whose hints hold such a count, its `for`, `while` or `do` token: the hints' annotation tokens, first and past the last, checked once the builder has the counts' values
 }
 
 //! The deepest nesting the parser takes, in levels (`ARCHITECTURE_PARSER.md` section 19 lists what
@@ -107,6 +109,8 @@ def private parser_reset(var p : CParser; clean, msvc : bool) : bool {
     p.operators |> clear()
     p.operands |> clear()
     p.prototype_bindings |> clear()
+    p.hint_values |> clear()
+    p.hinted_loops |> clear()
     p.failed = !clean
     p.failed_at = -1
     p.err = p.unit.err
@@ -1873,21 +1877,22 @@ def private statement_pragmas(var p : CParser) : bool {
 // clang's error `what` at column `col` of the line of annotation token `t`
 def private stop_at_hint(var p : CParser; t, col : int; what : string) {
     if (!p.failed) {
-        let tok = p.unit.toks[t]
         p.failed = true
         p.failed_at = t
-        p.err = "{c_file_name(p.unit, tok.file)}:{tok.line}:{col}: {what}"
+        p.err = "{c_hint_place(p, t, col)}: {what}"
     }
     p.pos = p.last
 }
 
 //! the loop hints at the cursor, at a statement's place, passed by as clang's parser takes them: each
-//! one's operand error first, then `expected statement` before a `}`, clang's error for a statement
-//! that is no `for`, `while` or `do`, and clang's check of their options by category - a second state
-//! or count of one category a duplicate, a count with a `disable` (or any unroll state) incompatible
+//! one's operand error first, each count it hands on read as a constant expression to its end (a token
+//! the expression leaves before it clang's warning, passed by), then `expected statement` before a `}`,
+//! clang's error for a statement that is no `for`, `while` or `do`, and their options' check
+//! (`c_loop_hint_conflict`) - by the builder once it has the counts' values when a count is an expression
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-loop-hints")]
 def private loop_hints(var p : CParser) {
     let first = p.pos
+    var counted = false
     while (annot(p) == CAnnot.loop) {
         let pr & = unsafe(p.unit.pp.pragmas[p.unit.toks[p.pos].annot_pragma])
         if (!empty(pr.hint_error)) {
@@ -1895,7 +1900,19 @@ def private loop_hints(var p : CParser) {
             return
         }
         p.pos++
+        for (j in range(pr.hint_first, pr.hint_first + pr.hint_count)) {
+            continue if (p.unit.pp.loop_options[j].expr_first < 0)
+            let n = c_constant_expression(p)
+            return if (p.failed)
+            while (annot(p) != CAnnot.hint_end) {
+                p.pos++
+            }
+            p.pos++
+            p.hint_values[j] = n
+            counted = true
+        }
     }
+    let last = p.pos
     if (kind(p) == int(CTok.RBRACE)) {
         stop(p, "expected statement")
         return
@@ -1903,30 +1920,66 @@ def private loop_hints(var p : CParser) {
         let name = p.unit.pp.pragmas[p.unit.toks[first].annot_pragma].hint
         stop(p, "expected a for, while, or do-while loop to follow '#pragma {name}'")
         return
+    } elif (counted) {
+        p.hinted_loops[p.pos] = int2(first, last)
+        return
     }
-    var states, counts : table<string; PpLoopOption>
-    for (t in range(first, p.pos)) {
+    var opts : array<CLoopHintOption>
+    opts |> reserve(last - first)
+    for (t in range(first, last)) {
+        continue if (annot_at(p, t) != CAnnot.loop)
         let pr = p.unit.pp.pragmas[p.unit.toks[t].annot_pragma]
         for (j in range(pr.hint_first, pr.hint_first + pr.hint_count)) {
-            let o = p.unit.pp.loop_options[j]
-            let prev = o.numeric ? counts?[o.category] ?? PpLoopOption() : states?[o.category] ?? PpLoopOption()
-            if (o.numeric) {
-                counts[o.category] = o
-            } else {
-                states[o.category] = o
-            }
-            if (!empty(prev.shown)) {
-                stop_at_hint(p, t, o.col, "duplicate directives '{prev.shown}' and '{o.shown}'")
-                return
-            }
-            let state = states?[o.category] ?? PpLoopOption()
-            let count = counts?[o.category] ?? PpLoopOption()
-            if (!empty(state.shown) && !empty(count.shown) && (o.category == "unroll" || o.category == "unroll_and_jam" || state.disable)) {
-                stop_at_hint(p, t, o.col, "incompatible directives '{state.shown}' and '{count.shown}'")
-                return
-            }
+            opts |> push(CLoopHintOption(annot = t, option = p.unit.pp.loop_options[j]))
         }
     }
+    let conflict = c_loop_hint_conflict(opts)
+    if (!empty(conflict.text)) {
+        stop_at_hint(p, conflict.annot, conflict.col, conflict.text)
+    }
+}
+
+// the annotation token `t` is, `none` for any other token
+def private annot_at(p : CParser; t : int) : CAnnot => p.unit.toks[t].kind == int(CTok.UNKNOWN) ? p.unit.toks[t].annot : CAnnot.none
+
+//! One option of the loop hints before a loop, as their check reads it: its hint's annotation token
+//! and the option, a count's state taken from its value.
+struct CLoopHintOption {
+    annot : int
+    option : PpLoopOption = PpLoopOption()
+}
+
+//! clang's check of the options of the hints before one loop, in order: a second state or count of
+//! one category a duplicate, a count with a `disable` (or any unroll state) incompatible - the error
+//! text, at column `col` of annotation token `annot`; "" when they agree
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-loop-hints")]
+def c_loop_hint_conflict(opts : array<CLoopHintOption>) : tuple<annot : int; col : int; text : string> {
+    var states, counts : table<string; PpLoopOption>
+    for (h in opts) {
+        let o = h.option
+        let prev = o.numeric ? counts?[o.category] ?? PpLoopOption() : states?[o.category] ?? PpLoopOption()
+        if (o.numeric) {
+            counts[o.category] = o
+        } else {
+            states[o.category] = o
+        }
+        if (!empty(prev.shown)) {
+            return (annot = h.annot, col = o.col, text = "duplicate directives '{prev.shown}' and '{o.shown}'")
+        }
+        let state = states?[o.category] ?? PpLoopOption()
+        let count = counts?[o.category] ?? PpLoopOption()
+        if (!empty(state.shown) && !empty(count.shown) && (o.category == "unroll" || o.category == "unroll_and_jam" || state.disable)) {
+            return (annot = h.annot, col = o.col, text = "incompatible directives '{state.shown}' and '{count.shown}'")
+        }
+    }
+    return (annot = -1, col = 0, text = "")
+}
+
+//! `file:line:col` of column `col` of the line of annotation token `t`, where clang's parser places a
+//! loop hint's errors.
+def c_hint_place(p : CParser; t, col : int) : string {
+    let tok = p.unit.toks[t]
+    return "{c_file_name(p.unit, tok.file)}:{tok.line}:{col}"
 }
 
 //! The unit at the cursor to its end (C11 6.9): its external declarations, function definitions

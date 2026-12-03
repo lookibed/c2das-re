@@ -100,3 +100,17 @@ empty range labels nothing. A value two labels share is invalid C, placed as cla
 (`case_taken`): at the later of two values, at the range of a value and a range, at the
 higher-starting of two ranges, each at the label's first value. A `case` outside a switch is
 invalid C.
+
+## 109. A loop hint's count {#c-consts-loop-hints}
+
+A loop hint's count the parser read as an expression is checked where the builder lowers the loop
+after it, in the scope the hint stands in (`c_loop_hint_values`), as `Sema::CheckLoopHintExpr` checks
+it: a count of no integer type, or of `_Bool` or a character type, is "invalid argument of type
+'<T>'; expected an integer type"; one `c_fold` gives no value is "expression is not an integer
+constant expression" at the first operand that folds to none (`not_constant_place`); a negative one, or
+0 where the hint takes no 0, is "invalid value '<v>'; must be positive", and one past 31 bits "value
+'<v>' is too large", an unsigned one printed unsigned. The type and value errors stand where clang's
+`getExprLoc` puts the count: a binary operator's operator, else its first token. A `#pragma unroll`
+or `unroll_and_jam` count of 0 or 1 is a `disable`, as a literal one is, and the hints' options are then
+checked as the parser checks them (`c_loop_hint_conflict`). Each error is clang's text at clang's
+place (`c_clang_error`).

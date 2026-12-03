@@ -586,8 +586,12 @@ def test_pragma_names(t : T?) {
     t |> equal(expanded([("main.c", "#pragma ali\\\ngn=packed\nint a;")]), "@main.c:1:9 int@main.c:3:1 a@main.c:3:5 ;@main.c:3:6 $@main.c:3:7")
     t |> equal(expanded([("main.c", "#pragma align=bogus\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma align=mac68k\nint a;")]), "error: main.c:1:9: mac68k alignment pragma is not supported on this target") // clang refuses: probe d2/a5
-    // queue row H1: a loop hint's count the reader does not evaluate (an expression), which clang 22.1.8 accepts (probe d1/lh/expr2.c)
-    t |> equal(expanded([("main.c", "void f(void) \{\n#pragma unroll (2 * 2)\nfor (;;) break; \}")]), "error: main.c:2:2: the pragma '#pragma unroll (2 * 2)' is not parsed")
+    // queue row J2: `#pragma clang attribute`, which Dumper A converts (probes d1b/pa_*.c), stays refused
+    t |> equal(expanded([("main.c", "#pragma clang attribute push (__attribute__((cold)), apply_to = function)\nvoid f(void);")]),
+               "error: main.c:1:2: the pragma '#pragma clang attribute push (__attribute__((cold)), apply_to = function)' is not parsed")
+    // a loop hint's count clang's parser reads as an expression, which clang 22.1.8 accepts (probes d1/lh/expr2.c, d1c/e01): its tokens after the annotation, then their end where clang's parser meets it
+    t |> equal(expanded([("main.c", "void f(void) \{\n#pragma unroll (2 * 2)\nfor (;;) break; \}")]),
+               "void@main.c:1:1 f@main.c:1:6 (@main.c:1:7 void@main.c:1:8 )@main.c:1:12 \{@main.c:1:14 @main.c:2:1 2@main.c:2:17 *@main.c:2:19 2@main.c:2:21 @main.c:2:23 for@main.c:3:1 (@main.c:3:5 ;@main.c:3:6 ;@main.c:3:7 )@main.c:3:8 break@main.c:3:10 ;@main.c:3:15 \}@main.c:3:17 $@main.c:3:18")
 }
 
 [test(description = "the first error in reading order: an unterminated conditional or call where the read stood at its file's end, the earlier column of one line, a bad byte on a directive's line no error, a file the read left for an include placed by its own state, and across files the one the read reaches first through its includes")]

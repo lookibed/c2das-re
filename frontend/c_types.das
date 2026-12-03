@@ -157,6 +157,13 @@ def c_reject(var b : CTypes; p : CParser; tok : int; what : string) {
     b.err = "{c_where(p.unit, tok)}: {what} is invalid C, which clang rejects"
 }
 
+//! The first error, at `place` (`file:line:col`): clang's error `what`, in clang's words.
+def c_clang_error(var b : CTypes; place, what : string) {
+    if (empty(b.err)) {
+        b.err = "{place}: {what}"
+    }
+}
+
 //! Bind identifier `sym` to `id` in the innermost scope.
 def c_ir_bind(var b : CTypes; sym : int; id : CId) {
     let had = key_exists(b.ids, sym)
