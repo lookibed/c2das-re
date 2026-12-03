@@ -33,6 +33,12 @@ spells both types `struct T`, so its spelling alone cannot tell them apart; libc
   names (through pointers and arrays), keyed by the expression's first token, and the walk reads
   an expression's type from that note alone. An expression with no note at its first token, or
   with two notes of one tag there (`(s2.y, &s1)->x`), fails closed.
+- **Type operands.** A tag's scope begins just after the tag in the specifier that defines it
+  (C99 6.2.1p7), so within one statement `sizeof(struct T) + sizeof(struct T { int a[3]; })`
+  names two records. The same walk notes the records the type operand of a `sizeof` or an
+  `_Alignof` names (libclang's references and definitions under the operator, not its operand's
+  own expressions), keyed by the operator's first token, and the operand reads that note before
+  the block scopes (`note_operand_records`, `scoped_record`).
 - **Fields.** A record's fields are read when its type is first reached. A file-scope record
   first reached inside a block (a pointer to it, its definition later in the file) reads its
   fields past the block scopes and past any expression's note, so they name the file-scope tags.
@@ -80,8 +86,9 @@ operand of a `typeof`, a `sizeof`, a cast or a compound literal defines in a blo
 parameter list, has no node the walk anchors. The libclang pass knows such a record by where it first
 meets it, outside a declaration statement (`anchor_unwalked`); it and every record nested in it are
 anchored where the walk first interns them, as an external record is. Such a record whose tag the file
-defines again hides the other definitions from the statement holding it to the end of the innermost block
-around it (`open_unwalked_tags`), as a declaration statement's definition does: an `if`'s condition's
+defines again hides the other definitions, for a typedef or a member that spells the tag alone, from the
+statement holding it to the end of the innermost block around it (`open_unwalked_tags`), as a declaration
+statement's definition does: an `if`'s condition's
 ends with the `if`, a non-compound substatement's with the substatement;
 the dump spells its variable's type by the tag alone. A record a statement expression's block
 defines is met in a declaration statement, which the dump does not write where the statement

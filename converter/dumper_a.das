@@ -143,6 +143,11 @@ struct Dumper {
     // outside its block when a `typeof` spells it (`decl_records`, `scoped_record`)
     decl_records : table<string; table<string; int>>
     decl_key : string
+    // the same for the type operand of a `sizeof` or an `_Alignof`, keyed by the operator's first
+    // token: the tag names the record in scope where the operand spells it, which a definition
+    // later in the same statement does not reach (C99 6.2.1p7)
+    operand_records : table<string; table<string; int>>
+    operand_key : string
     // the names of the program's functions and variables, which a numbered tag avoids: das
     // spells a record's constructor as a call of its name
     unit_names : table<string>
@@ -625,10 +630,34 @@ def private note_shared_exprs(var d : Dumper; var c : CXCursor) {
         if (!in_program(d, cursor_loc(kid).file)) {
             return CXChildVisitResult.Continue
         }
+        let key = extent_key(d, kid)
+        let typ = clang_getCursorType(kid)
+        if (clang_getCursorKind(kid) == CXCursorKind.UnaryExpr) {
+            note_operand_records(d, kid, key)
+        }
         if (clang_isExpression(clang_getCursorKind(kid)) != 0u) {
-            note_expr_record(d, kid, false)
+            note_type_record(d, typ, key, d.expr_records)
         } elif (clang_getCursorKind(kid) == CXCursorKind.VarDecl && in_block_scope(kid)) {
-            note_expr_record(d, kid, true)
+            note_type_record(d, typ, key, d.decl_records)
+        }
+        return CXChildVisitResult.Recurse
+    }
+}
+
+// the records of tags defined more than once that the type operand of `sizeof` or `_Alignof`
+// cursor `c` names, noted under `key`: libclang shows the operand as the references and the
+// definitions of its tags and typedefs, below which the operand's own expressions (an array
+// bound) are operators of their own
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#shared-tags")]
+def private note_operand_records(var d : Dumper; var c : CXCursor; key : string) {
+    clang_visitChildren(c) $(var kid, _parent) {
+        let kind = clang_getCursorKind(kid)
+        if (clang_isExpression(kind) != 0u) {
+            return CXChildVisitResult.Continue
+        }
+        if (kind == CXCursorKind.TypeRef || kind == CXCursorKind.StructDecl || kind == CXCursorKind.UnionDecl) {
+            note_type_record(d, clang_getCursorType(kid), key, d.operand_records)
+            return CXChildVisitResult.Continue
         }
         return CXChildVisitResult.Recurse
     }
@@ -658,11 +687,13 @@ def private note_typedef_exprs(var d : Dumper; var c : CXCursor) {
 // a type spelling with its spaces dropped, which the dump and libclang place apart (`T[2]`, `T [2]`)
 def private spaceless(spelled : string) : string => replace(spelled, " ", "")
 
-// the record of a tag defined more than once that expression `c`'s type names, through pointers
-// and arrays, noted at the expression's first token for `scoped_record`
+// the record of a tag defined more than once that type `typ` names, through pointers and arrays,
+// noted in `notes` under `key` (an expression's or a declaration's first token) for
+// `scoped_record`, -1 where two notes of one tag there disagree
 [arch(at="ARCHITECTURE_DUMPER_TAGS.md#shared-tags")]
-def private note_expr_record(var d : Dumper; var c : CXCursor; decl : bool) {
-    var t = clang_getCanonicalType(clang_getCursorType(c))
+def private note_type_record(var d : Dumper; typ : CXType; key : string; var notes : table<string; table<string; int>>) {
+    var given = typ
+    var t = clang_getCanonicalType(given)
     while (t.kind == CXTypeKind.Pointer || t.kind == CXTypeKind.ConstantArray || t.kind == CXTypeKind.IncompleteArray) {
         t = clang_getCanonicalType(t.kind == CXTypeKind.Pointer ? clang_getPointeeType(t) : clang_getArrayElementType(t))
     }
@@ -677,15 +708,9 @@ def private note_expr_record(var d : Dumper; var c : CXCursor; decl : bool) {
     if (ridx < 0 || !key_exists(d.shared_tags, d.records[ridx].c_spelling)) {
         return
     }
-    let key = extent_key(d, c)
     let tag = d.records[ridx].c_spelling
-    if (decl) {
-        let known = d.decl_records?[key]?[tag] ?? ridx
-        d.decl_records[key][tag] = known == ridx ? ridx : -1
-    } else {
-        let known = d.expr_records?[key]?[tag] ?? ridx
-        d.expr_records[key][tag] = known == ridx ? ridx : -1
-    }
+    let known = key_exists(notes, key) && key_exists(notes[key], tag) ? notes[key][tag] : ridx
+    notes[key][tag] = known == ridx ? ridx : -1
 }
 
 // an enum definition with clang's evaluated values; a typedef-named anonymous enum takes its
@@ -2252,6 +2277,12 @@ def private scoped_record(var d : Dumper; spelling : string; at : CirLoc) : stri
         }
         return d.records[named].spelling
     }
+    let operand = empty(d.operand_key) ? -1 : (d.operand_records?[d.operand_key]?[spelling] ?? -1)
+    if (operand >= 0) {
+        // a `sizeof`'s type operand names libclang's record, which a definition later in its
+        // statement does not hide
+        return d.records[operand].spelling
+    }
     let declared = empty(d.decl_key) ? -1 : (d.decl_records?[d.decl_key]?[spelling] ?? -1)
     if (declared >= 0) {
         // a block variable's type is libclang's record, which a `typeof`'s statement expression
@@ -2302,8 +2333,10 @@ def private record_type(var d : Dumper; qt : string; at : CirLoc) : int {
     let floor = d.tag_floor
     let expr_key = d.expr_key
     let decl_key = d.decl_key
+    let operand_key = d.operand_key
     d.expr_key = ""
     d.decl_key = ""
+    d.operand_key = ""
     if (!d.records[ridx].block_scope) {
         d.tag_floor = length(d.tag_scopes)
     }
@@ -2320,6 +2353,7 @@ def private record_type(var d : Dumper; qt : string; at : CirLoc) : int {
     d.tag_floor = floor
     d.expr_key = expr_key
     d.decl_key = decl_key
+    d.operand_key = operand_key
     if (!ok) {
         return -1
     }
@@ -2847,7 +2881,9 @@ def private dump_sizeof(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) :
     let arg_type = js?["argType"]
     if (is_present(arg_type)) {
         d.type_operand = true
+        d.operand_key = empty(d.shared_tags) ? "" : begin_key(d, js)
         of_t = type_from_qual(d, type_spelling(d, arg_type), at)
+        d.operand_key = ""
         d.type_operand = false
     } elif (child_count(js) > 0) {
         var operand = child_expr(d, js?["inner"], 0)

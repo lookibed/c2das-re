@@ -278,6 +278,9 @@ def test_block_scoped_types(t : T?) {
         let text = same_as_native(t, "p7_statement_scoped_tags", "")
         has_text(t, text, "    var after : T = T(c = 7u8)\n")
     }
+    t |> run("a tag a statement defines names its record from the definition on: a `sizeof` or `_Alignof` of the tag earlier in the statement is the outer record's") @(t : T?) {
+        same_as_native(t, "p7_tag_scope_start", "")
+    }
     rmdir_rec(work_root)
     work_root = ""
 }
