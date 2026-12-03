@@ -258,6 +258,7 @@ def test_gnu_keywords(t : T?) {
         // a record defined in a statement expression's block in a `typeof` is met by libclang in a declaration
         // statement, and clang's dump writes neither
         rejects(t, "typeof_stmt_record", "int main(void) \{ __typeof__((\{ struct \{ int a; \} r = \{ 1 \}; r; \})) w = \{ 0 \}; return w.a; \}\n", "typeof_stmt_record.c:1:32: `struct (unnamed at ")
+        rejects(t, "typeof_stmt_static", "int main(void) \{ static __typeof__((\{ struct \{ int a; \} r = \{ 1 \}; r; \})) w; return w.a; \}\n", "typeof_stmt_static.c:1:39: `struct (unnamed at ")
         // a `typeof`'s expression text holding `(unnamed ` is read as a record's location that never closes
         rejects(t, "typeof_unnamed_text", "int main(void) \{ typeof(*\"(unnamed \") *p = 0; return p != 0; \}\n", "unsupported type spelling `typeof (*\"(unnamed \") *`")
         rejects(t, "typeof_array", "int main(void) \{ int arr[3] = \{ 1, 2, 3 \}; typeof(arr) *p = &arr; return (*p)[0] - 1; \}\n", "`typeof (arr) *`: a `typeof` of a function, an array or a pointer to one (`int[3]`) under a declarator is not lowered yet")
