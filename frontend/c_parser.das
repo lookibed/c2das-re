@@ -517,6 +517,10 @@ def private tag_specifier(var p : CParser) : int {
         leave(p)
         has_body = 1
         c_append(p.ast, attrs, attributes(p))
+        if (kind(p) == int(CTok.UNKNOWN)) {
+            missing(p, "expected ';' after {c_kind_name(k)}")
+            return -1
+        }
     } elif (tag < 0) {
         fail(p, "a tag name or '\{' after '{c_kind_name(k)}'")
         return -1
@@ -1406,7 +1410,10 @@ def private static_assert_decl(var p : CParser) : int {
     take(p, CTok.LPAREN)
     let condition = c_constant_expression(p)
     var message = -1
-    if (accept(p, CTok.COMMA)) {
+    if (!p.failed && kind(p) == int(CTok.UNKNOWN)) {
+        missing(p, "expected ','")
+        return -1
+    } elif (accept(p, CTok.COMMA)) {
         if (kind(p) != int(CTok.STRING_LITERAL)) {
             fail(p, "a string literal")
             return -1
@@ -1414,7 +1421,7 @@ def private static_assert_decl(var p : CParser) : int {
         message = string_literal(p)
     }
     take(p, CTok.RPAREN)
-    take(p, CTok.SEMI)
+    take_semi(p, "after '_Static_assert'")
     return node(p, CNode.STATIC_ASSERT, at, 0, condition, message)
 }
 
@@ -1474,6 +1481,8 @@ enum CPlace {
 //! clang's error at a bad byte where a `for`'s clause wants its `;`
 let private FOR_SEMI = "expected ';' in 'for' statement specifier"
 
+let private FN_BODY = "expected function body after function declarator"
+
 //! the specifier list `specs` holds attributes only
 def private attributes_only(ast : CAst; specs : int) : bool {
     var at = specs
@@ -1487,11 +1496,14 @@ def private attributes_only(ast : CAst; specs : int) : bool {
 //! the first declarator `d` and its init-declarator `id` at file scope start a function definition:
 //! `d` declares a function whose own declarator holds the only identifier list, `id` has no asm
 //! label, the specifiers no `typedef`, and a body follows, or a declaration list after an
-//! identifier list
+//! identifier list; or `d` declares a function with no asm label and a bad byte follows, where clang
+//! wants a body
 [arch(at="ARCHITECTURE_PARSER.md#c-definitions")]
 def private starts_definition(p : CParser; d, id : int; binding : CBinding) : bool {
     let f = c_name_function(p.ast, d)
-    return false if (p.failed || f < 0 || binding != CBinding.ORDINARY || p.ast.nodes[id].c >= 0)
+    return false if (p.failed || f < 0 || p.ast.nodes[id].c >= 0)
+    return true if (kind(p) == int(CTok.UNKNOWN))
+    return false if (binding != CBinding.ORDINARY)
     let ids = identifier_list_in(p.ast, d)
     return false if (ids >= 0 && ids != f)
     let k = kind(p)
@@ -1556,6 +1568,10 @@ def c_parameters_declare(var p : CParser; f : int) {
 //! old-style declaration list types, every name of the identifier list once; then the body
 [arch(at="ARCHITECTURE_PARSER.md#c-definitions")]
 def private definition(var p : CParser; at, extension, specs, id, f : int) : int {
+    if (kind(p) == int(CTok.UNKNOWN)) {
+        stop(p, FN_BODY)
+        return -1
+    }
     var param = p.ast.nodes[f].op == 2 ? -1 : p.ast.nodes[f].b
     while (param >= 0) {
         array_context(p, p.ast.nodes[param].b, true, false)
@@ -1565,15 +1581,22 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
     c_scope_open(p)
     var old = CList()
     if (p.ast.nodes[f].op == 2) {
-        while (!p.failed && kind(p) != int(CTok.LBRACE)) {
+        while (!p.failed && kind(p) != int(CTok.LBRACE) && kind(p) != int(CTok.UNKNOWN)) {
             c_append(p.ast, old, declaration(p, CPlace.OLD_STYLE, f))
         }
         var listed = p.ast.nodes[f].b
         while (!p.failed && listed >= 0) {
-            if (p.ast.nodes[listed].b < 0) {
+            if (p.ast.nodes[listed].b < 0 && kind(p) == int(CTok.UNKNOWN)) {
+                let name = c_symbol_text(p.unit, p.ast.nodes[listed].a)
+                p.pos = p.ast.nodes[listed].tok
+                stop(p, "parameter '{name}' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int")
+            } elif (p.ast.nodes[listed].b < 0) {
                 fail(p, "a declaration of parameter '{c_symbol_text(p.unit, p.ast.nodes[listed].a)}'")
             }
             listed = p.ast.nodes[listed].next
+        }
+        if (!p.failed && kind(p) == int(CTok.UNKNOWN)) {
+            stop(p, FN_BODY)
         }
     }
     c_parameters_declare(p, f)
@@ -1995,7 +2018,7 @@ def private asm_statement(var p : CParser) : int {
         }
     }
     take(p, CTok.RPAREN)
-    take(p, CTok.SEMI)
+    take_semi(p, "after asm statement")
     return n
 }
 

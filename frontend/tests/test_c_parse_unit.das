@@ -604,3 +604,40 @@ def test_missing_semi_after_inner_call(t : T?) {
         t |> equal(source_error(c._0), c._1, c._0)
     }
 }
+
+[test(description = "a bad byte after a tag body, a _Static_assert, an asm statement or a function declarator is clang's error for that construct, at the end of the token before or at the bad byte as clang places it (clang 22 -fsyntax-only)")]
+def test_bad_byte_after_construct(t : T?) {
+    let cases = fixed_array(
+        ("struct S \{ int a; \} @\n", "main.c:1:20: expected ';' after struct"),
+        ("union U \{ int a; \} @\n", "main.c:1:19: expected ';' after union"),
+        ("enum E \{ A \} @\n", "main.c:1:13: expected ';' after enum"),
+        ("void f(void) \{ struct S \{ int a; \} @ \}\n", "main.c:1:35: expected ';' after struct"),
+        ("struct T \{ struct S \{ int a; \} @ \};\n", "main.c:1:31: expected ';' after struct"),
+        ("struct S \{ int a; \} __attribute__((packed)) @\n", "main.c:1:44: expected ';' after struct"),
+        ("typedef struct \{ int a; \} @\n", "main.c:1:26: expected ';' after struct"),
+        ("int a = sizeof(struct \{ int a; \} @);\n", "main.c:1:33: expected ';' after struct"),
+        ("void f(struct S \{ int a; \} @);\n", "main.c:1:27: expected ';' after struct"),
+        ("int b = (enum \{ A \} @)1;\n", "main.c:1:20: expected ';' after enum"),
+        ("_Static_assert(1, \"x\") @\n", "main.c:1:23: expected ';' after '_Static_assert'"),
+        ("void f(void) \{ _Static_assert(1, \"x\") @ \}\n", "main.c:1:38: expected ';' after '_Static_assert'"),
+        ("struct T \{ _Static_assert(1, \"x\") @ \};\n", "main.c:1:34: expected ';' after '_Static_assert'"),
+        ("_Static_assert(1 @, \"x\");\n", "main.c:1:17: expected ','"),
+        ("void f(void) \{ __asm__(\"nop\") @ \}\n", "main.c:1:30: expected ';' after asm statement"),
+        ("void f(void) \{ __asm__ volatile (\"nop\" : : ) @ \}\n", "main.c:1:45: expected ';' after asm statement"),
+        ("int f(void) @\n", "main.c:1:13: expected function body after function declarator"),
+        ("void g(void) \{ \} int f(int a) @\n", "main.c:1:31: expected function body after function declarator"),
+        ("typedef int f(void) @\n", "main.c:1:21: expected function body after function declarator"),
+        ("extern int f(int) @\n", "main.c:1:19: expected function body after function declarator"),
+        ("int f(void) __attribute__((noinline)) @\n", "main.c:1:39: expected function body after function declarator"),
+        ("int (*f(void))(void) @\n", "main.c:1:22: expected function body after function declarator"),
+        ("int f(a) @ int a; \{ return a; \}\n", "main.c:1:10: expected function body after function declarator"),
+        ("int f(a) int a; @ \{ return a; \}\n", "main.c:1:17: expected function body after function declarator"),
+        ("int f(a, b) int a; @ int b; \{ return a; \}\n", "main.c:1:10: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int"),
+        ("int f(void) asm(\"g\") @\n", "main.c:1:21: expected ';' after top level declarator"),
+        ("int x, f(void) @\n", "main.c:1:15: expected ';' after top level declarator"),
+        ("void g(void) \{ int f(void) @ \}\n", "main.c:1:27: expected ';' at end of declaration"),
+        ("struct S \{ int a; \} const @\n", "main.c:1:27: expected identifier or '('"))
+    for (c in cases) {
+        t |> equal(source_error(c._0), c._1, c._0)
+    }
+}

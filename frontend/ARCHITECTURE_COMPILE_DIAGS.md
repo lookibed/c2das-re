@@ -39,7 +39,11 @@ byte right after a splice is on the line after it (a token there starts at the s
   `expected ')'`, a member's, an enumerator's, a parameter's, a `for` clause's `;` at the bad byte -
   or a missing `;` or label `:` at the end of the token before (`take_ending`: `after expression`,
   `after top level declarator`, `at end of declaration`, `at end of declaration list`, `after
-  'case'`).
+  'case'`, `after '_Static_assert'`, `after asm statement`, and `after struct`, `union` or `enum`
+  right after a tag's body and its attributes). A first declarator at file scope that declares a
+  function and has no asm label, followed by a bad byte - or an old-style declaration list ended by
+  one - is `expected function body after function declarator` at the bad byte, after clang's
+  error at an identifier-list parameter the list leaves undeclared.
   A token before that a macro expansion made ends that expansion or not, as clang's
   `getLocForEndOfToken` asks: from the innermost call that made the token (`made_by`) up the calls
   whose expansion it also ends, to the first whose end lies in the file - the missing `;` stands
