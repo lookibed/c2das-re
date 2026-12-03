@@ -709,9 +709,24 @@ def private string_bytes(var b : CTypes; var p : CParser; first, count : int) : 
     return length(bytes) + 1
 }
 
+//! Initializer list `init` is one `#embed` of more than one byte and nothing else, a trailing comma
+//! aside: a character array takes it as its string.
+[arch(at="ARCHITECTURE_INITS.md#c-inits-embed")]
+def c_embed_string(p : CParser; init : int) : bool {
+    let first = p.ast.nodes[init].a
+    return false if (first < 0 || p.ast.nodes[first].op < 2)
+    var count = 0
+    var at = first
+    while (at >= 0) {
+        count++
+        at = p.ast.nodes[at].next
+    }
+    return count == p.ast.nodes[first].op
+}
+
 //! The count an unsized array of pool type `elem` takes from initializer `init` (the node after a
 //! declarator's `=`, or a compound literal's list): a string literal's bytes, braced alone or not
-//! for a character array; a list's count by `init_count` (`c_inits.das`); -1 for no initializer;
+//! or a whole-list `#embed`'s bytes for a character array; a list's count by `init_count` (`c_inits.das`); -1 for no initializer;
 //! -2 with the error set for any other.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-arrays")]
 def c_initializer_count(var b : CTypes; var p : CParser; init, elem : int) : int {
@@ -726,6 +741,8 @@ def c_initializer_count(var b : CTypes; var p : CParser; init, elem : int) : int
     let first = n.a
     if (first >= 0 && p.ast.nodes[first].next < 0 && p.ast.nodes[first].a < 0 && p.ast.nodes[p.ast.nodes[first].b].kind == CNode.STRING && b.pool[elem].k == "int" && b.pool[elem].w == 8) {
         return string_bytes(b, p, p.ast.nodes[p.ast.nodes[first].b].a, p.ast.nodes[p.ast.nodes[first].b].b)
+    } elif (c_embed_string(p, init) && b.pool[elem].k == "int" && b.pool[elem].w == 8) {
+        return p.ast.nodes[first].op
     }
     return invoke(b.init_count, b, p, init, elem)
 }

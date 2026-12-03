@@ -1228,13 +1228,25 @@ def private call_expr(var r : CIr; var p : CParser; node : CNodeRec; n : int) : 
     return fn == null ? null : call(r, p, fn, node.b, node.tok, p.ast.nodes[named].kind == CNode.IDENT ? p.ast.nodes[named].a : -1)
 }
 
+// a one-byte `#embed` in an initializer list: clang's `unsigned char` literal of the byte
+[arch(at="ARCHITECTURE_INITS.md#c-inits-embed")]
+def private embed_byte(var r : CIr; var p : CParser; tok : int) : CirExpr? {
+    var x = int_literal(r, p, tok)
+    if (x != null) {
+        x.t = c_builtin(r, "unsigned char")
+    }
+    return x
+}
+
 //! The C-IR expression of parser expression node `n`, typed by pool types, with no conversion at
 //! its top; null with the error set at the first construct not typed yet.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nodes")]
 def c_expr(var r : CIr; var p : CParser; n : int) : CirExpr? {
     let node = p.ast.nodes[n]
     let kind = node.kind
-    if (kind == CNode.INT) {
+    if (kind == CNode.INT && node.op == 1) {
+        return embed_byte(r, p, node.a)
+    } elif (kind == CNode.INT) {
         return int_literal(r, p, node.a)
     } elif (kind == CNode.FLOAT) {
         return float_literal(r, p, node.a)

@@ -4,6 +4,7 @@ options indenting = 4
 module c_inits public
 
 require math
+require strings
 require daslib/cmp
 require c_exprs public
 
@@ -390,6 +391,10 @@ def private aggregate_list(var r : CIr; var p : CParser; n, t : int) : CirExpr? 
     var item = p.ast.nodes[n].a
     while (item >= 0) {
         let it = p.ast.nodes[item]
+        if (it.op > 1) {
+            c_refuse(r, p, it.tok, "an #embed of more than one byte among initializer items (an EmbedExpr)")
+            return null
+        }
         var ok = true
         if (it.a >= 0) {
             stack |> resize(1)
@@ -485,10 +490,27 @@ def c_initializer(var r : CIr; var p : CParser; init, t : int) : CirExpr? {
         }
         return c_initializer(r, p, p.ast.nodes[first].b, t)
     }
-    if (is_char_array(r, t) && first >= 0 && p.ast.nodes[first].a < 0 && string_of(p, p.ast.nodes[first].b) >= 0) {
+    if (is_char_array(r, t) && c_embed_string(p, init)) {
+        return embed_string(p, init, t)
+    } elif (is_char_array(r, t) && first >= 0 && p.ast.nodes[first].a < 0 && string_of(p, p.ast.nodes[first].b) >= 0) {
         return braced_string(r, p, first, t)
     }
     return aggregate_list(r, p, init, t)
+}
+
+// a character array's list that is one `#embed`'s byte list alone: clang's string of those bytes,
+// typed as the array, its bytes zero-ended as every string literal's
+[arch(at="ARCHITECTURE_INITS.md#c-inits-embed")]
+def private embed_string(p : CParser; init, t : int) : CirExpr? {
+    var x = new CirExpr(e = "str_lit", t = t)
+    var item = p.ast.nodes[init].a
+    while (item >= 0) {
+        let value = p.ast.nodes[p.ast.nodes[item].b].tok
+        x.bytes |> push(uint8(to_int(c_spelling(p.unit, value))))
+        item = p.ast.nodes[item].next
+    }
+    x.bytes |> push(0u8)
+    return x
 }
 
 // a character array's braced list whose first item `first` is its string: the string typed as the

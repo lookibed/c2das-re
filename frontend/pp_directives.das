@@ -464,6 +464,7 @@ struct Preprocessor {
     sym_has_embed : int
     embedded : array<PpOutToken>        //!< the tokens an `#embed` hands out before the line after it, from `embedded_next` on
     embedded_next : int
+    embed_runs : array<int3>            //!< each `#embed`'s byte list: its working buffer, and the offsets of its first number and past its last
     in_macro_args : int                 //!< the macro calls whose arguments are being collected
     layer_tokens : int                  //!< the tokens the directive layer handed out, ahead of `emitted` by what the expansion read ahead
     unexpanded_query : table<int; bool> //!< the queries whose operand clang does not expand (`PP_UNEXPANDED_QUERIES`)
@@ -1766,6 +1767,7 @@ def private embed_tokens(var pp : Preprocessor; at : PpToken; bytes : array<uint
         embed_soup(pp, params.if_empty, buffer, text, toks)
     } else {
         embed_soup(pp, params.prefix, buffer, text, toks)
+        let first = length(text)
         for (k in range(count)) {
             if (k > 0) {
                 toks |> push(embed_token(pp, at, int(PpTok.COMMA), buffer, length(text), 1, false))
@@ -1779,6 +1781,7 @@ def private embed_tokens(var pp : Preprocessor; at : PpToken; bytes : array<uint
                 }
             }
         }
+        pp.embed_runs |> push(int3(buffer, first, length(text)))
         embed_soup(pp, params.suffix, buffer, text, toks)
     }
     return if (empty(toks))

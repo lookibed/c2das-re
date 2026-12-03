@@ -1041,13 +1041,55 @@ def private init_list(var p : CParser) : int {
             desigs = node(p, CNode.DESIG_FIELD, p.pos, 0, sym(p))
             p.pos += 2
         }
-        let value = kind(p) == int(CTok.LBRACE) ? init_list(p) : c_assignment(p)
-        c_append(p.ast, items, node(p, CNode.INIT_ITEM, item_at, 0, desigs, value))
+        let run = desigs < 0 ? embed_item(p) : 0
+        if (run > 0) {
+            embed_items(p, items, run)
+        } else {
+            let value = kind(p) == int(CTok.LBRACE) ? init_list(p) : c_assignment(p)
+            c_append(p.ast, items, node(p, CNode.INIT_ITEM, item_at, 0, desigs, value))
+        }
         break if (!accept(p, CTok.COMMA))
     }
     take(p, CTok.RBRACE)
     leave(p)
     return node(p, CNode.INIT_LIST, at, 0, items.head)
+}
+
+//! the count of numbers of the `#embed` byte list the cursor starts: clang's `EmbedExpr`, an
+//! initializer item of its own; 0 for any other token
+[arch(at="ARCHITECTURE_INITS.md#c-inits-embed")]
+def private embed_item(p : CParser) : int {
+    let first = p.unit.toks[p.pos]
+    return 0 if (first.kind != int(CTok.INT_CONSTANT) || first.spelled != PpSpelled.source)
+    for (run in p.unit.pp.embed_runs) {
+        if (run.x == first.buffer && run.y == first.at) {
+            var t = p.pos
+            var count = 1
+            while (t < p.last && p.unit.toks[t].buffer == run.x && p.unit.toks[t].at + p.unit.toks[t].len < run.z) {
+                t++
+                count += p.unit.toks[t].kind == int(CTok.INT_CONSTANT) ? 1 : 0
+            }
+            return count
+        }
+    }
+    return 0
+}
+
+//! the `count` numbers of the `#embed` byte list at the cursor as items of `items`, the first
+//! marked with the count (a one-byte list's number marked an `unsigned char` literal); the item
+//! ends there, so a token after it other than `,` or `}` is clang's `expected '}'`
+def private embed_items(var p : CParser; var items : CList; count : int) {
+    for (k in range(count)) {
+        if (k > 0) {
+            p.pos++
+        }
+        let value = node(p, CNode.INT, p.pos, count == 1 ? 1 : 0, p.pos)
+        c_append(p.ast, items, node(p, CNode.INIT_ITEM, p.pos, k == 0 ? count : 0, -1, value))
+        p.pos++
+    }
+    if (kind(p) != int(CTok.COMMA) && kind(p) != int(CTok.RBRACE)) {
+        stop(p, "expected '\}'")
+    }
 }
 
 def private postfix(var p : CParser; first : int) : int {
