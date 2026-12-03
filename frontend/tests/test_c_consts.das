@@ -7,7 +7,7 @@ require ../c_ir.das
 
 //! `frontend/c_consts.das` with `c_fold` of `c_exprs.das`: the `offsetof` node, `_Alignof` and
 //! `__alignof__`, `__builtin_types_compatible_p`, `__builtin_constant_p` with clang's answers, the
-//! integer constant expressions' edges, the `case` value checked against Dumper A's fold, the
+//! integer constant expressions' edges, the `case` value checked against Dumper C's own 64-bit fold, the
 //! constant check of a static object's initializer, and every refusal with its place.
 
 // a table entry as C spells it, short: a record its kind and name
@@ -214,7 +214,7 @@ def test_constant_edges(t : T?) {
     t |> equal(consts_of("int a[10 / -1 + 12]; int b[10 % -1 + 3];"), "a:int[2]=- ; b:int[3]=-")
 }
 
-[test(description = "a case value is clang's, refused where Dumper A's own fold (casts dropped, every step in 64 bits) gives another: a narrowing cast, an int overflow, a literal past 63 bits")]
+[test(description = "a case value is clang's, refused where Dumper C's own fold (casts dropped, every step in 64 bits) gives another: a narrowing cast, an int overflow, a literal past 63 bits")]
 def test_case_values(t : T?) {
     t |> equal(consts_of("void g(int x) \{ switch (x) \{ case (char)200: case 1 < 2: case sizeof(int): case 1 ? 5 : 6: ; \} \}"), "case 200 ; case 1 ; case 4 ; case 5")
     t |> equal(consts_of("void g(int x) \{ switch (x) \{ case (signed char)255: ; \} \}"),
@@ -404,7 +404,7 @@ def test_static_initializer_arms(t : T?) {
     t |> equal(consts_of("int e; void f(void) \{ extern int e; static int *p = &e; \}"), "e:int=- ; f_p:int*=unaddr<int*>(e, -)")
 }
 
-[test(description = "case values: an enumerator in Dumper A's fold, labels Dumper A does not fold written as clang's (a comparison operand, a division by zero only Dumper A's fold meets), refused where its 64-bit fold has no value or another (LLONG_MIN / -1, a shift count past 63); a case range refused; labels converted to the switch's promoted type, char and unsigned char")]
+[test(description = "case values: an enumerator in Dumper C's own fold, labels that fold has no value of written as clang's (a comparison operand, a division by zero only that fold meets), refused where its 64-bit fold has no value or another (LLONG_MIN / -1, a shift count past 63); a case range refused; labels converted to the switch's promoted type, char and unsigned char")]
 def test_case_value_arms(t : T?) {
     t |> equal(consts_of("enum \{ E0 \}; void f(int c) \{ switch (c) \{ case (signed char)255 + E0: ; \} \}"), "error: t.c:1:43: a case value clang's casts and widths decide is not typed yet (Dumper C's own fold drops the casts and holds every step in 64 bits)")
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case -(1 < 2): ; \} \}"), "case -1")

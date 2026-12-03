@@ -109,7 +109,7 @@ to the width, unsigned arithmetic for unsigned operands), as clang folds them: a
 wraps, `LLONG_MIN / -1` is `LLONG_MIN` and `% -1` 0 with no trap. A division by zero and a shift
 count below 0 or past the promoted left operand's width do not fold (clang's value there is no
 integer constant's), nor does a comma operator (no integer constant expression holds one). It is
-the unit's one evaluator: for a `case` label (its `v`, checked against Dumper A's own fold,
+the unit's one evaluator: for a `case` label (its `v`, checked against Dumper C's own 64-bit fold,
 `ARCHITECTURE_CONSTS.md` section 77; a GNU range is refused), an index designator, and through
 `CTypes.fold` an array size (`ARCHITECTURE_TYPES.md` section 26); `c_fold_node` types a parser
 expression and folds it. A typed size expression adds pool types only, as Dumper
@@ -188,7 +188,7 @@ order, and the walk of `c_ir.das` calls it where Dumper A dumps the expression: 
 initializer right after the variable's type; in a body each statement's expressions in source order
 - an `if`'s condition before its branches, a `while`'s before its body, a `do`'s after, a `for`'s
 initializer, condition and step before its body, a `switch`'s controlling expression, a `return`
-value. A `case` label's expression adds no type (Dumper A folds it from the tree).
+value. A `case` label's expression adds no type (Dumper A writes clang's value of it, not its tree).
 
 The statements are Dumper A's shapes: a block's declarations as its statements (a local's `decl`, a
 hoisted `static` a `null` with the static in `decls` as a global named `<function>_<name>` before
