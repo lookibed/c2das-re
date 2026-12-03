@@ -1,3 +1,2 @@
 # Units of the corpus lists where the preprocessor's stream is neither clang's nor gcc's: <unit path suffix><TAB><difference line><TAB><cause>.
 # compare/pp/ARCHITECTURE_TOKEN_ORACLE.md#pp6; never a unit of a strict corpus; a line passes its unit only when the --pp6 run gives that difference line.
-c-c++-common/cpp/warning-zero-in-literals-1.c	gcc agrees with clang; clang [] | pp [" " " " "]	an oracle artifact, not the preprocessor's: clang's lexer and the preprocessor both keep the literal with its NUL byte whole, but the das string the oracle reads clang's token dump into ends at the NUL, so clang's side reads no token

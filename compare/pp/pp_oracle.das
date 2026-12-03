@@ -115,7 +115,8 @@ def lexed_tokens(var bytes : array<uint8>) : array<OracleToken> {
     pp_open(lx, bytes, 0)
     var tokens : array<OracleToken>
     while (pp_next(lx)) {
-        tokens |> push(OracleToken(kind = lx.tok.kind, spelling = pp_spelling(lx), line = lx.tok.line, col = lx.tok.col,
+        let span = pp_token_range(lx)
+        tokens |> push(OracleToken(kind = lx.tok.kind, spelling = oracle_text(unsafe(pp_buffer_data(lx) + span.start), span.len), line = lx.tok.line, col = lx.tok.col,
                                    at_bol = lx.tok.at_bol, has_space = lx.tok.has_space))
     }
     return <- tokens
@@ -274,12 +275,52 @@ def run_set(name : string; units : array<string>; work : string; flags : array<s
 }
 
 //! clang's `-dump-tokens` of the preprocessed file `preprocessed` into `dump`, under the triple,
-//! `-undef` and `DUMPER_FLAGS`, so no macro is left to expand (`ARCHITECTURE.md#flags`); clang's
-//! exit code.
+//! `-undef` and `DUMPER_FLAGS`, so no macro is left to expand (`ARCHITECTURE.md#flags`), read as
+//! bytes into the oracle's text (`oracle_text`); clang's exit code.
 def clang_dump(preprocessed : string; var dump : string&) : int {
     var argv <- [default_clang(), "-target", target_lp64_linux().triple, "-undef"]
     argv |> push_from(DUMPER_FLAGS, ["-x", "c", "-fsyntax-only", "-Xclang", "-dump-tokens", preprocessed])
-    return run_and_capture(argv, dump, 300.0)
+    var bytes : array<uint8>
+    let noenv : array<string>
+    let rc = unsafe(popen_argv(argv, "", noenv, 300.0, $(f) {
+        return if (f == null)
+        var chunk : array<uint8>
+        chunk |> resize(65536)
+        var got = fread(f, chunk)
+        while (got > 0) {
+            for (i in range(got)) {
+                bytes |> push(chunk[i])
+            }
+            got = fread(f, chunk)
+        }
+    }))
+    dump = empty(bytes) ? "" : oracle_text(unsafe(addr(bytes[0])), length(bytes))
+    return rc
+}
+
+//! `len` bytes from `data` as the text the oracle compares, the same on every side: a das string
+//! ends at a NUL, so a NUL is written as the bytes 0x01 `0` and a 0x01 as 0x01 `1`, which keeps two
+//! different byte runs different.
+[arch(at="ARCHITECTURE.md#flags")]
+def oracle_text(data : uint8 const?; len : int) : string {
+    return build_string() $(var out) {
+        for (i in range(len)) {
+            let c = int(unsafe(data[i]))
+            if (c > 1) {
+                out |> write_char(c)
+            } else {
+                out |> write_char(1)
+                out |> write_char(c == 0 ? '0' : '1')
+            }
+        }
+    }
+}
+
+//! The spelling of the token `t` of the preprocessor's stream as `oracle_text` writes it.
+def pp_oracle_spelling(var pp : Preprocessor; t : PpOutToken) : string {
+    return pp_spelling_of(pp, t) if (t.spelled == PpSpelled.symbol || t.tok.kind == int(PpTok.IDENTIFIER))
+    let span = pp_span_of(pp, t)
+    return oracle_text(span.data, span.len)
 }
 
 // whether the directive text `directive`, the line past its `#`, starts with the whole name `word`
@@ -780,7 +821,7 @@ def pp2_tokens(unit : string; entries, search : array<string>; var result : Pp2R
                 depth = 1
             }
             called = macro && pp.macros[pp.macro_of?[pp.tok.tok.sym] ?? -1].function_like
-            tokens |> push(Pp2Token(tok = OracleToken(kind = kind, spelling = pp_token_spelling(pp), at_bol = pp.tok.tok.at_bol),
+            tokens |> push(Pp2Token(tok = OracleToken(kind = kind, spelling = pp_oracle_spelling(pp, pp.tok), at_bol = pp.tok.tok.at_bol),
                                     macro = macro, in_call = in_call, undecided = pp_in_undecided_group(pp)))
         }
     }

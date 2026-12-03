@@ -182,6 +182,41 @@ def test_clang_choices_raw(t : T?) {
     t |> equal("{r.error}{r.clang_tokens} {r.diffs}", "2 0", "{r.shown}")
 }
 
+// `text` as bytes, each `~` a NUL byte
+def private with_nuls(text : string) : array<uint8> => <- [for (ch in text); ch == '~' ? 0u8 : uint8(ch)]
+
+// a NUL byte in a string literal, a character constant, a comment, between tokens, inside a name, in
+// a stringified argument and inside a literal it stringifies, and a 0x01 byte in a literal
+let private NUL_CONTEXTS = ("char s[] = \"a~b\" \"~\";\nint c = '~';\nint d /* x~y */ = 1;\nint e = 1 ~ + 2;\nint f~g = 3;\n" +
+                            "#define S(x) #x\nchar *t = S(~ a \"~\");\nchar *u = \"\x01~\x01\";\nint z;\n")
+
+[test(description = "a NUL byte compares as the byte it is on both sides, past it too: clang's token dump is read as bytes and every spelling writes a NUL alike, so a unit with one in a literal, a comment, between tokens or in a name is clean against clang -E, PP.2's stream and the lexer's alike", timeout = 1200)]
+def test_nul_bytes_compared(t : T?) {
+    var error : string
+    let flags <- preprocess_flags(error)
+    t |> equal(error, "")
+    let setup <- pp2_setup(error)
+    t |> equal(error, "")
+    let work = path_join(test_temp_dir(), "pp_nul")
+    mkdir_rec(work)
+    let unit = unit_of(work, "nul_contexts.c", with_nuls(NUL_CONTEXTS))
+    let r <- compare_unit_pp2(unit, work, flags, setup.entries, setup.search, 5, true)
+    t |> equal(r.error, "")
+    t |> equal(r.clang_tokens, 46)
+    t |> equal(r.cls, Pp2Class.clean, "{r.shown}")
+    let lexed <- compare_unit(unit, work, flags, 5)
+    t |> equal("{lexed.error}{lexed.clang_tokens} {lexed.diffs}", "46 0", "{lexed.shown}")
+    var inscope raw_bytes <- with_nuls("char s[] = \"a~b\" \"~\";\nint c = '~';\nint d /* x~y */ = 1;\nint e = 1 ~ + 2;\nint f~g = 3;\nchar *u = \"\x01~\x01\";\n")
+    let raw <- compare_unit(unit_of(work, "nul_raw.c", raw_bytes), work, flags, 5, true)
+    t |> equal("{raw.error}{raw.clang_tokens} {raw.diffs}", "37 0", "{raw.shown}")
+    var dump : string
+    var inscope clang : array<OracleToken>
+    let rc = clang_output_tokens(path_join(work, "nul_contexts.c.i"), dump, clang)
+    t |> equal(length(clang), 46, "clang's exit code {rc}: `f g` is no declaration, its tokens are dumped")
+    t |> equal(clang[5].spelling, "\"a\x010b\"")
+    t |> equal(clang[41].spelling, "\"\x011\x010\x011\"")
+}
+
 [test(description = "a unit clang -E refuses is a clang failure, counted apart from the differences", timeout = 600)]
 def test_clang_failure(t : T?) {
     var error : string

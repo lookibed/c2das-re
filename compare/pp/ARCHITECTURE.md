@@ -110,7 +110,9 @@ never carries.
 
 A token is compared by its kind (clang's mapped to the lexer's `PpTok`: every keyword and
 `identifier` an IDENTIFIER, every literal class to CHAR_CONSTANT or STRING_LITERAL, `unknown` to
-OTHER), its spelling (clang's clean one, splices removed, as the lexer's `pp_spelling`), its line,
+OTHER), its spelling (clang's clean one, splices removed, as the lexer's `pp_spelling`; on both
+sides written by `oracle_text` - clang's dump is read as bytes, and since a das string ends at a NUL,
+a NUL is written as the bytes 0x01 `0` and a 0x01 as 0x01 `1`), its line,
 its column, `at_bol` against `[StartOfLine]`, and `has_space` against `[LeadingSpace]` or
 `[StartOfLine]` past the first line: clang sets `[LeadingSpace]` only for blanks or a comment on
 the token's own line, while the lexer's `has_space` counts the newline as skipped text too
