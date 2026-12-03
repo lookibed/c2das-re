@@ -382,6 +382,8 @@ def test_range_text(t : T?) {
     t |> equal(c_range_text(unit, 8, 13), ") ; int y = f")
 }
 
+// spec: docs/c-ir-spec.md:19 - the refused pragma is `comment`, which Dumper A also fails closed on (unsupported
+// declaration PragmaCommentDecl, probes f3b/dumper_a_comment.log)
 [test(description = "a pragma the C-IR refuses (`REFUSED_PRAGMAS`) is refused at its place; `pack`, `ms_struct` and a well-formed STDC one are an annotation token at clang's place (probes f3/n03, p04, p07, d1/ms1); `#pragma GCC error` is an error; `weak`, `redefine_extname`, a diagnostic, message or ident pragma, which change no Dumper A output, pass")]
 def test_pragmas(t : T?) {
     t |> equal(expanded([("main.c", "int a;\n#pragma pack(1)\nint b;")]), "int@main.c:1:1 a@main.c:1:5 ;@main.c:1:6 @main.c:2:9 int@main.c:3:1 b@main.c:3:5 ;@main.c:3:6 $@main.c:3:7")
