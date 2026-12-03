@@ -30,7 +30,8 @@ spells both types `struct T`, so its spelling alone cannot tell them apart; libc
 - **Expressions.** An expression's type follows its operands, not the scope it stands in:
   `s1.x` inside a block that hides `s1`'s tag is the outer record's member. When the file
   defines a tag more than once, a second libclang walk notes the record each expression's type
-  names (through pointers and arrays), keyed by the expression's first token, and the walk reads
+  names (through pointers and arrays), keyed by the expression's function and first token (a
+  file included in two functions spells two expressions at one token), and the walk reads
   an expression's type from that note alone. An expression with no note at its first token, or
   with two notes of one tag there (`(s2.y, &s1)->x`), fails closed.
 - **Type operands.** A tag's scope begins just after the tag in the specifier that defines it
@@ -150,8 +151,11 @@ expansion spells them (equal locations keep the visit order); the dump numbers t
 at each key in tree order, each node id once, before the walk. A node's instance is its ordinal
 at its key. Where the pass meets the key and the two counts differ, or the ordinal has no cursor,
 the node fails closed at its location; a key the pass never meets pairs nothing, as before.
-Families keyed so: typedef declarations (`TypedefDecl`) and references to enum constants
-(`DeclRefExpr` whose declaration is an `EnumConstantDecl`); the values of `sizeof`-like traits
+Families keyed so: typedef declarations (`TypedefDecl`), enum definitions (`EnumDecl` with
+enumerators), and references to enum constants (`DeclRefExpr` whose declaration is an
+`EnumConstantDecl`), each naming its own enum's instance. Two unnamed enums at one location, which
+clang spells alike as `(unnamed at f:l:c)`, are a tag defined again ([shared tags](#shared-tags)),
+each unnamed still; at file scope one names the declarations that follow it, up to the next; the values of `sizeof`-like traits
 (`UnaryExprOrTypeTraitExpr`, `TypeTraitExpr`, a `__builtin_classify_type` call) are paired so only at
 a key whose instances clang values apart, since libclang also walks a trait inside a declarator's
 array bound, which the dump does not write: a key where all agree keeps its one value.

@@ -1,0 +1,13 @@
+#if PART == 1
+enum { NAME = 1, NAME2 } VAR = NAME2;
+#elif PART == 2
+enum { P = 1, Q } v = Q;
+#elif PART == 3
+enum E { A = V }; r = r * 10 + A * 10 + (int) sizeof(enum E);
+#elif PART == 4
+enum { N = V }; int arr[N]; r = r * 10 + (int) (sizeof(arr) / sizeof(arr[0])) + N;
+#elif PART == 5
+enum { M = V } e; int a[M];
+#else
+typedef enum { TA = V, TB } T; T t = TB; r = r * 100 + t + (int) sizeof(T);
+#endif

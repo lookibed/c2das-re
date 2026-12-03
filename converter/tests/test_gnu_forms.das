@@ -394,8 +394,8 @@ def test_block_scoped_types(t : T?) {
         has_text(t, text, "enum E1 \{")
         has_text(t, text, "enum F1 \{")
     }
-    t |> run("two anonymous enums one macro expansion defines are refused at the expansion, never one enum for both") @(t : T?) {
-        rejects(t, "anon_macro_enums", "#define TWO enum \{ A1 = 3 \} x = A1; enum \{ B1 = 5 \} y = B1;\nTWO\nint main(void) \{ return x + y - 8; \}\n", "anon_macro_enums.c:2:1: anonymous enums from one macro expansion are not dumped yet")
+    t |> run("two anonymous enums one macro expansion defines are two enums") @(t : T?) {
+        typeof_as_native(t, "anon_macro_enums", "#define TWO enum \{ A1 = 3 \} x = A1; enum \{ B1 = 5 \} y = B1;\nTWO\nint main(void) \{ return x + y - 8; \}\n")
     }
     rmdir_rec(work_root)
     work_root = ""
@@ -411,6 +411,9 @@ def test_instances(t : T?) {
     }
     t |> run("a `sizeof`, an `_Alignof`, an `__alignof__`, a `__builtin_types_compatible_p`, a `__builtin_classify_type` and a `__builtin_offsetof` one macro expansion spells twice from one token, or a `.def` included under two types spells, is each instance's own value") @(t : T?) {
         same_as_native(t, "p9_instance_traits", "")
+    }
+    t |> run("an enum two inclusions of one `.def` or one macro expansion define at one location, unnamed or named, at file scope, in a block, in two functions, naming an array's bound, a member's or a typedef's, is each instance's own enum") @(t : T?) {
+        same_as_native(t, "p9_instance_enums", "")
     }
     t |> run("two `_Alignof` or `__alignof__` one macro expansion spells from one token are each clang's value") @(t : T?) {
         typeof_as_native(t, "alignof_func_split", "#define D(x) (x(void) + x(void(void)))\nint main(void) \{ return (int) D(_Alignof) - 5; \}\n")

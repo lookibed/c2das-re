@@ -67,9 +67,9 @@ struct ClangEnumRef {
 def private is_constant(r : ClangEnumRef) : bool => !empty(r.item)
 
 // the instances of one table family at each key (`instance_key`, `node_instance_key`): the
-// cursors the libclang walk meets there, a repeat visit of one cursor dropped, until
-// `order_instances` turns them into the visit index of each key's i-th instance in translation-unit
-// order; and the dump's nodes of the family, each node id numbered once in tree order at its key
+// cursors the libclang walk meets there, a repeat visit of one cursor dropped, kept for a later
+// lookup of a cursor's key, and the visit index of each key's i-th instance in translation-unit
+// order (`order_instances`); and the dump's nodes of the family, each node id numbered once in tree order at its key
 struct InstanceSet {
     cursors : table<string; array<CXCursor>>
     order : table<string; array<int>>
@@ -194,6 +194,7 @@ struct Dumper {
     enums : array<ClangEnum>
     enum_by_spelling : table<string; int>
     enum_by_loc : table<string; int>
+    enum_instances : InstanceSet
     enum_ref_by_loc : table<string; ClangEnumRef>
     enum_ref_instances : InstanceSet
     enum_dims_by_loc : table<string; array<ClangEnumRef>>
@@ -752,7 +753,6 @@ def private order_instances(var s : InstanceSet) {
         }
         s.order[key] <- order
     }
-    delete s.cursors
 }
 
 // the instance ordinal of each node of the dump's tree under `js` in `typedef_instances`,
@@ -766,6 +766,8 @@ def private number_instances(var d : Dumper; js : JsonValue?) {
         number_instance(d, d.enum_ref_instances, js)
     } elif (kind == "UnaryExprOrTypeTraitExpr" || kind == "TypeTraitExpr" || (kind == "CallExpr" && child_count(js) > 0 && callee_is_builtin((js?["inner"] as _array)[0], CLASSIFY_TYPE))) {
         number_instance(d, d.trait_instances, js)
+    } elif (kind == "EnumDecl" && child_count(js) > 0) {
+        number_instance(d, d.enum_instances, js)
     }
     for (key in fixed_array("array_filler", "inner")) {
         let kids = js?[key]
@@ -808,9 +810,19 @@ def private node_instance_key(var d : Dumper; var s : InstanceSet; what : string
 }
 
 // every program expression whose type names a tag defined more than once, noted for
-// `scoped_record`, once every definition is registered
+// `scoped_record`, once every definition is registered; an expression's key is its function's
+// name and its first token's, since a file included in two functions spells two at one token
 [arch(at="ARCHITECTURE_DUMPER_TAGS.md#shared-tags")]
-def private note_shared_exprs(var d : Dumper; var c : CXCursor) {
+def private note_shared_exprs(var d : Dumper; var root : CXCursor) {
+    clang_visitChildren(root) $(var top, _parent) {
+        let fn = clang_getCursorKind(top) == CXCursorKind.FunctionDecl ? string(clang_getCursorSpelling(top)) : ""
+        note_shared_exprs_in(d, top, fn)
+        return CXChildVisitResult.Continue
+    }
+}
+
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#shared-tags")]
+def private note_shared_exprs_in(var d : Dumper; var c : CXCursor; fn : string) {
     clang_visitChildren(c) $(var kid, _parent) {
         if (!in_program(d, cursor_loc(kid).file)) {
             return CXChildVisitResult.Continue
@@ -821,7 +833,7 @@ def private note_shared_exprs(var d : Dumper; var c : CXCursor) {
             note_operand_records(d, kid, key)
         }
         if (clang_isExpression(clang_getCursorKind(kid)) != 0u) {
-            note_type_record(d, typ, key, d.expr_records)
+            note_type_record(d, typ, "{fn}|{key}", d.expr_records)
         } elif (clang_getCursorKind(kid) == CXCursorKind.VarDecl && in_block_scope(kid)) {
             note_type_record(d, typ, key, d.decl_records)
         }
@@ -963,7 +975,7 @@ def private note_type_record(var d : Dumper; typ : CXType; key : string; var not
         return
     }
     let is_enum = t.kind == CXTypeKind.Enum
-    let ridx = is_enum ? (d.enum_by_loc?[cursor_key(d, definition)] ?? -1) : (d.record_by_loc?[cursor_key(d, definition)] ?? -1)
+    let ridx = is_enum ? (d.enum_by_loc?[instance_key(d, d.enum_instances, definition)] ?? -1) : (d.record_by_loc?[cursor_key(d, definition)] ?? -1)
     if (ridx < 0) {
         return
     }
@@ -978,8 +990,10 @@ def private note_type_record(var d : Dumper; typ : CXType; key : string; var not
 // an enum definition with clang's evaluated values; a typedef-named anonymous enum takes its
 // tag back the way a record does
 def private register_enum(var d : Dumper; var c : CXCursor) {
-    // a block-scoped enum is visited under its statement and again under the variable's type
-    if (key_exists(d.enum_by_loc, cursor_key(d, c))) {
+    // a block-scoped enum is visited under its statement and again under the variable's type;
+    // two inclusions of one file, or one macro expansion, define two at one location
+    let instance = instance_key(d, d.enum_instances, c)
+    if (key_exists(d.enum_by_loc, instance)) {
         return
     }
     var underlying = clang_getEnumDeclIntegerType(c)
@@ -995,11 +1009,8 @@ def private register_enum(var d : Dumper; var c : CXCursor) {
     let idx = length(d.enums)
     en.c_spelling = en.spelling
     if (key_exists(d.enum_by_spelling, en.spelling)) {
-        if (is_unnamed_tag(tag_of(en.spelling))) {
-            fail(d, "anonymous enums from one macro expansion are not dumped yet", cursor_loc(c))
-            return
-        }
-        // a tag defined again in another scope: keyed apart until `name_shared_tags` names it
+        // a tag defined again in another scope, or an unnamed one clang spells by the location
+        // two definitions share: keyed apart until `name_shared_tags` names it
         d.shared_tags |> insert(en.spelling)
         en.spelling = "{en.spelling}#{idx}"
     }
@@ -1007,8 +1018,8 @@ def private register_enum(var d : Dumper; var c : CXCursor) {
         d.file_record_by_tag[en.c_spelling] = idx
     }
     d.enum_by_spelling[en.spelling] = idx
-    d.enum_by_loc[cursor_key(d, c)] = idx
-    d.enum_ats[cursor_key(d, c)] = cursor_loc(c)
+    d.enum_by_loc[instance] = idx
+    d.enum_ats[instance] = cursor_loc(c)
     d.enums |> emplace(en)
 }
 
@@ -1030,7 +1041,7 @@ def private enum_constant_of(var d : Dumper; var c : CXCursor) : ClangEnumRef {
         return ClangEnumRef()
     }
     var owner = clang_getCursorSemanticParent(ref)
-    return ClangEnumRef(item = string(clang_getCursorSpelling(ref)), enum_spelling = unscoped_spelling(string(clang_getTypeSpelling(clang_getCursorType(owner)))), enum_key = cursor_key(d, owner))
+    return ClangEnumRef(item = string(clang_getCursorSpelling(ref)), enum_spelling = unscoped_spelling(string(clang_getTypeSpelling(clang_getCursorType(owner)))), enum_key = instance_key(d, d.enum_instances, owner))
 }
 
 // the enum type of the enum constant `ref` names: its own definition's, a block's that defines
@@ -2202,10 +2213,11 @@ def private register_walked_record(var d : Dumper; var c : CXCursor; parent : CX
 // where it is first interned where `register_walked_record` anchors a record so
 [arch(at="ARCHITECTURE_DUMPER_TAGS.md#unwalked-records")]
 def private register_walked_enum(var d : Dumper; var c : CXCursor; parent : CXCursorKind) {
-    let first = !key_exists(d.enum_by_loc, cursor_key(d, c))
+    let instance = instance_key(d, d.enum_instances, c)
+    let first = !key_exists(d.enum_by_loc, instance)
     register_enum(d, c)
     if (first && in_block_scope(c) && (parent != CXCursorKind.DeclStmt || d.stmt_exprs > 0)) {
-        d.enums_at_use |> insert(d.enum_by_loc?[cursor_key(d, c)] ?? -1)
+        d.enums_at_use |> insert(d.enum_by_loc?[instance] ?? -1)
     }
 }
 
@@ -2307,6 +2319,7 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
         order_instances(d.typedef_instances)
         order_instances(d.enum_ref_instances)
         order_instances(d.trait_instances)
+        order_instances(d.enum_instances)
         share_enum_tags(d)
         if (!empty(d.case_refolds)) {
             refold_case_labels(d, idx, clang, frontend, args)
@@ -4623,7 +4636,7 @@ def private dump_expr_node(var d : Dumper; js : JsonValue?) : CirExpr? {
         }
         return inner
     }
-    d.expr_key = empty(d.shared_tags) && empty(d.shared_typedefs) ? "" : begin_key(d, js)
+    d.expr_key = empty(d.shared_tags) && empty(d.shared_typedefs) ? "" : "{d.current_fn}|{begin_key(d, js)}"
     d.type_operand = kind == "VAArgExpr"
     let t = node_type(d, js, at)
     d.type_operand = false
@@ -5560,7 +5573,7 @@ def private dump_record_decl(var d : Dumper; js : JsonValue?) : bool {
 // the anchor of a record or enum definition: the type from the libclang entry at the node's
 // location, pushed as its `record` or `enumdef` declaration
 def private anchor_type(var d : Dumper; js : JsonValue?; at : CirLoc; is_enum : bool) : bool {
-    let key = node_key(d, js)
+    let key = is_enum ? node_instance_key(d, d.enum_instances, "enum definition", js, at) : node_key(d, js)
     let idx = is_enum ? (d.enum_by_loc?[key] ?? -1) : (d.record_by_loc?[key] ?? -1)
     if (idx < 0) {
         fail(d, "libclang reports no {is_enum ? "enum" : "record"} definition at this location", at)
@@ -5570,6 +5583,10 @@ def private anchor_type(var d : Dumper; js : JsonValue?; at : CirLoc; is_enum : 
     if (!empty(d.tag_scopes) && key_exists(d.shared_tags, tag)) {
         // the block's definition hides an outer one of its tag from here to the block's end
         d.tag_scopes[length(d.tag_scopes) - 1][tag] = idx
+    } elif (key_exists(d.shared_tags, tag) && is_unnamed_tag(tag_of(tag))) {
+        // an unnamed file-scope definition clang spells as another one names the declarations
+        // that follow it, up to the next
+        d.file_record_by_tag[tag] = idx
     }
     let t = is_enum ? enum_type(d, d.enums[idx].spelling, at) : record_type(d, d.records[idx].spelling, at)
     if (t < 0) {
@@ -5707,7 +5724,11 @@ def dump_decl(var d : Dumper; js : JsonValue?) : CirDecl? {
             d.fn_extern_names |> clear()
             collect_block_externs(js, d.fn_extern_names)
         }
-        if (!dump_fn_children(d, js, fn, defines)) {
+        let done = dump_fn_children(d, js, fn, defines)
+        if (defines) {
+            d.current_fn = ""
+        }
+        if (!done) {
             delete_decl(fn)
             return null
         }
@@ -6011,8 +6032,10 @@ def private check_layouts(var d : Dumper; frontend : array<string>; inputs : arr
     for (loc, ridx in keys(d.record_by_loc), values(d.record_by_loc)) {
         laid_out[ridx] = LaidOut(loc = loc, name = d.records[ridx].c_spelling, at = d.records[ridx].at)
     }
-    for (loc, eidx in keys(d.enum_by_loc), values(d.enum_by_loc)) {
-        laid_out[length(d.records) + eidx] = LaidOut(loc = loc, name = d.enums[eidx].spelling, at = d.enum_ats?[loc] ?? CirLoc())
+    for (instance, eidx in keys(d.enum_by_loc), values(d.enum_by_loc)) {
+        // the guard's layouts are by location: every instance there is checked against it
+        let loc = slice(instance, 0, rfind(instance, "#"))
+        laid_out[length(d.records) + eidx] = LaidOut(loc = loc, name = d.enums[eidx].spelling, at = d.enum_ats?[instance] ?? CirLoc())
     }
     for (item in laid_out) {
         // a record met twice has one place; clang's own builtin record (`__va_list_tag`) stands in
