@@ -429,6 +429,9 @@ def test_instances(t : T?) {
     t |> run("an enum two inclusions of one `.def` or one macro expansion define at one location, unnamed or named, at file scope, in a block, in two functions, naming an array's bound, a member's or a typedef's, is each instance's own enum") @(t : T?) {
         same_as_native(t, "p9_instance_enums", "")
     }
+    t |> run("a `typeof` in the type operand of a `sizeof` or an `_Alignof` that a `.def` included under three types in one function and in another, or one macro argument expanded under two, spells at one location is each instance's own type") @(t : T?) {
+        same_as_native(t, "p9_instance_typeof_operands", "")
+    }
     t |> run("two `_Alignof` or `__alignof__` one macro expansion spells from one token are each clang's value") @(t : T?) {
         typeof_as_native(t, "alignof_func_split", "#define D(x) (x(void) + x(void(void)))\nint main(void) \{ return (int) D(_Alignof) - 5; \}\n")
         typeof_as_native(t, "alignof_split", "#define D(x) (x(char) + x(double))\nint main(void) \{ return (int)D(__alignof__) - 9; \}\n")

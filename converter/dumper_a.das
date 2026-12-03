@@ -225,7 +225,8 @@ struct Dumper {
     // declaration's key and its type's spelling; "" where two there name different types
     typeof_decls : table<string; string>
     // libclang's canonical types of the `typeof` operands of each `sizeof` or `_Alignof` type
-    // operand by the operator's key, in source order, one per line; "?" where two there differ
+    // operand by the operator's key, in source order, one per line; "?" where two there differ;
+    // and by the operator's instance key (`trait_instances`)
     typeof_operands : table<string; string>
     // the key of the type operand being read, for `typeof_operands`
     operand_site : string
@@ -1238,6 +1239,9 @@ def private register_typeof_operands(var d : Dumper; var c : CXCursor) {
     let joined = join(found, "\n")
     let earlier = d.typeof_operands?[site] ?? joined
     d.typeof_operands[site] = earlier == joined ? joined : "?"
+    // each instance's too, the operator a trait (`instance_key`): two inclusions of one file
+    // spell two operands at one key
+    d.typeof_operands[instance_key(d, d.trait_instances, c)] = joined
 }
 
 // whether expression `kid` is the operand of a `typeof`, `__typeof__` or `__typeof` as the file or
@@ -3942,6 +3946,10 @@ def private dump_sizeof(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) :
         d.type_operand = true
         d.operand_key = empty(d.shared_tags) ? "" : begin_key(d, js)
         d.operand_site = begin_key(d, js)
+        if ((d.typeof_operands?[d.operand_site] ?? "") == "?") {
+            // the key's instances differ: the node's instance's operands
+            d.operand_site = node_instance_key(d, d.trait_instances, "`{trait}`", js, at)
+        }
         // an operand whose type holds a `typeof` is read as the source spells it, whose
         // `typeof (e)`s libclang's operands follow: the desugared spelling of `typeof (b)` is
         // `b`'s declared type, `typeof (n)[3]`, and of a typedef name `TB` its declaration's
