@@ -189,10 +189,14 @@ nounroll`, and `#pragma unroll` for a count of 0 or 1, which clang takes as `dis
 errors end the pragma with no hint, each at its token: "missing option; expected vectorize, ...",
 "invalid option '<x>'; expected ...", "expected '('", "expected ')'"; a token after a complete form is
 its warning "extra tokens at end of '#pragma <name>' - ignored", the pragma dropped, as is any operand
-of `nounroll` and `nounroll_and_jam`. A count is an integer literal; one clang's parser rejects (0 for a
-`clang loop` count, a negative one, one past `INT_MAX`) and a state no option takes ("invalid argument;
-expected ...") are kept as the hint's `hint_error`, which the parser raises where it takes the hint, as
-clang's parser does. A count spelled as an expression in parentheses, or any other operand the reader
+of `nounroll` and `nounroll_and_jam`. A count is an integer literal of any radix and suffix, read by `pp_number_read` as the C reader
+reads one; `vectorize_width` also takes `(X, scalable)` and `(X, fixed)`, a second operand that is
+neither the malformed-hint error at it (past a `)` there), and `scalable` or `fixed` followed by a `,`
+the extra-tokens warning, the pragma ignored. A literal clang's lexer rejects (a bad digit, a `z`
+suffix, past 64 bits), one of no integer type (a floating or imaginary one), one clang's parser rejects
+(0 for a `clang loop` count, a negative one, one past `INT_MAX`, printed in decimal) and a state no
+option takes ("invalid argument; expected ...") are kept as the hint's `hint_error`, which the parser
+raises where it takes the hint, as clang's parser does. A count spelled as an expression in parentheses, or any other operand the reader
 does not evaluate, leaves the entry `unparsed`, refused by the C reader at its place.
 
 The parser takes the hints at a statement's place only (`loop_hints`): each one's `hint_error` first,

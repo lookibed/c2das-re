@@ -3376,33 +3376,60 @@ def private loop_error(var err : LoopError; h : PpHeld; text : string) {
     }
 }
 
-//! a count of a loop hint at `pp.line[i]`, an integer literal with a `-` before it when `negative`:
-//! clang's error into `err` when it is negative, 0 and `allow_zero` unset, or past `INT_MAX`
-def private loop_count(pp : Preprocessor; i : int; negative, allow_zero : bool; var err : LoopError) : int64 {
-    let spelled = held_spelling(pp.line[i], pp.line_text)
-    let value = held_number(pp, i)
-    let place = negative ? pp.line[i - 1] : pp.line[i]
-    if (negative && value != 0l) {
-        loop_error(err, place, "invalid value '-{spelled}'; must be positive")
-    } elif (value == 0l && !allow_zero) {
-        loop_error(err, place, "invalid value '{spelled}'; must be positive")
-    } elif (value > 2147483647l) {
-        loop_error(err, place, "value '{spelled}' is too large")
+//! the C type clang gives integer literal `num`: its suffix's, widened as C's table widens a value
+//! that does not fit, an octal, hex or binary one through the unsigned types too
+def private literal_type(num : PpNumber) : string {
+    let long_name = num.longs == 2 ? "long long" : "long"
+    let fits_int = num.longs == 0 && num.value <= (num.unsigned ? 0xFFFFFFFFul : 0x7FFFFFFFul)
+    if (fits_int) {
+        return num.unsigned || num.value > 0x7FFFFFFFul ? "unsigned int" : "int"
+    } elif (num.longs == 0 && num.radix != 10 && num.value <= 0xFFFFFFFFul) {
+        return "unsigned int"
     }
-    return negative ? -value : value
+    let signed_fits = !num.unsigned && num.value <= 0x7FFFFFFFFFFFFFFFul
+    return signed_fits ? long_name : "unsigned {long_name}"
 }
 
-//! whether `pp.line[i]` is a decimal integer literal of digits alone
-def private plain_count(var pp : Preprocessor; i : int) : bool {
-    return false if (!operand_is(pp, i, PpTok.PP_NUMBER))
-    let spelled = held_spelling(pp.line[i], pp.line_text)
-    var digits = true
-    peek_data(spelled) $(chars) {
-        for (c in chars) {
-            digits = digits && int(c) >= '0' && int(c) <= '9'
-        }
+//! `value` in decimal, as clang prints an unsigned 64-bit count
+def private decimal_u64(value : uint64) : string => value / 10ul == 0ul ? "{int64(value)}" : "{int64(value / 10ul)}{int64(value % 10ul)}"
+
+//! the type name clang's loop-hint error gives a floating literal `num`
+def private floating_type(num : PpNumber) : string {
+    let base = num.float_kind == 'f' ? "float" : num.float_kind == 'l' ? "long double" : num.float_kind == 'q' ? "__float128" : num.float_kind == 16 ? "_Float16" : "double"
+    return num.imaginary ? "_Complex {base}" : base
+}
+
+//! a count of a loop hint at `pp.line[i]`, an integer literal (read by `pp_number_read`, as the C
+//! reader reads one) with a `-` before it when `negative`: clang's error into `err` for a literal
+//! clang's lexer rejects, one of no integer type, a negative value, 0 when `allow_zero` is unset, or
+//! one past `INT_MAX`
+def private loop_count(var pp : Preprocessor; i : int; negative, allow_zero : bool; var err : LoopError) : int64 {
+    let h = pp.line[i]
+    let num = pp_number_read(unsafe(addr(pp.line_text[h.at])), h.len, pp.eval.target.ms_extensions)
+    let place = negative ? pp.line[i - 1] : h
+    if (!empty(num.error)) {
+        var at = h
+        at.col += num.at
+        loop_error(err, at, num.error)
+    } elif (num.size_t) {
+        loop_error(err, h, "'size_t' suffix for literals is a C++23 feature")
+    } elif (num.too_large) {
+        loop_error(err, h, "integer literal is too large to be represented in any integer type")
+    } elif (num.floating || num.imaginary) {
+        let type_name = num.floating ? floating_type(num) : "_Complex {literal_type(num)}"
+        loop_error(err, place, "invalid argument of type '{type_name}'; expected an integer type")
+    } elif (negative && num.value != 0ul) {
+        loop_error(err, place, "invalid value '-{decimal_u64(num.value)}'; must be positive")
+    } elif (num.value == 0ul && !allow_zero) {
+        loop_error(err, place, "invalid value '0'; must be positive")
+    } elif (num.value > 2147483647ul) {
+        loop_error(err, place, "value '{decimal_u64(num.value)}' is too large")
     }
-    return digits && length(spelled) < 19
+    if (num.bit_int && empty(num.error)) {
+        diagnose_compile(pp, h, "'_BitInt' suffix for literals is a C23 extension")
+    }
+    let value = int64(num.value & 0x7FFFFFFFul)
+    return negative ? -value : value
 }
 
 //! `unroll`, `nounroll`, `unroll_and_jam` or `nounroll_and_jam` (`name`) with its operands from `from`
@@ -3422,7 +3449,7 @@ def private unroll_option(var pp : Preprocessor; name : string; from, col : int;
     if (negative) {
         i++
     }
-    return LoopRead.unparsed if (!plain_count(pp, i))
+    return LoopRead.unparsed if (!operand_is(pp, i, PpTok.PP_NUMBER))
     if (paren && !operand_is(pp, i + 1, PpTok.RPAREN)) {
         return LoopRead.unparsed if (operand_at(pp, i + 1))
         diagnose_compile_as(pp, PpSeverity.error, line_end(pp), "expected ')'")
@@ -3447,6 +3474,32 @@ def private loop_states(option : string) : string {
     return "'enable', 'assume_safety' or 'disable'"
 }
 
+//! `vectorize_width(X, scalable)` or `(X, fixed)` at value `v` of `pp.line`, a `,` after `X`: a count
+//! and the word, clang's malformed-hint error at the token after the `,` (past a `)` there) for
+//! any other second operand, its warning at the `,` and the pragma ignored after `scalable` or `fixed`
+def private vectorize_width_pair(var pp : Preprocessor; v, col : int; var opts : array<PpLoopOption>; var err : LoopError) : LoopRead {
+    let first = held_spelling(pp.line[v], pp.line_text)
+    if (operand_is(pp, v, PpTok.IDENTIFIER) && (first == "scalable" || first == "fixed")) {
+        diagnose_compile(pp, pp.line[v + 1], "extra tokens at end of '#pragma clang loop vectorize_width' - ignored")
+        return LoopRead.none
+    }
+    return LoopRead.unparsed if (!operand_is(pp, v, PpTok.PP_NUMBER))
+    let word = operand_at(pp, v + 2) ? held_spelling(pp.line[v + 2], pp.line_text) : ""
+    if (!operand_is(pp, v + 2, PpTok.IDENTIFIER) || (word != "scalable" && word != "fixed") || !operand_is(pp, v + 3, PpTok.RPAREN)) {
+        return LoopRead.unparsed if (operand_is(pp, v + 2, PpTok.IDENTIFIER) && (word == "scalable" || word == "fixed") && operand_at(pp, v + 3))
+        var at = operand_at(pp, v + 2) ? pp.line[v + 2] : line_end(pp)
+        if (operand_is(pp, v + 2, PpTok.RPAREN)) {
+            at.col++
+        }
+        loop_error(err, at, "vectorize_width loop hint malformed; use vectorize_width(X, fixed) or vectorize_width(X, scalable) where X is an integer, or vectorize_width('fixed' or 'scalable')")
+        opts |> push(PpLoopOption(category = "vectorize", numeric = true, shown = "vectorize_width({first})", col = col))
+        return LoopRead.hint
+    }
+    loop_count(pp, v, false, false, err)
+    opts |> push(PpLoopOption(category = "vectorize", numeric = true, shown = "vectorize_width({first}, {word})", col = col))
+    return LoopRead.hint
+}
+
 //! the `clang loop` options of `pp.line` from `from`, each `name(value)`
 def private loop_options(var pp : Preprocessor; from, col : int; var opts : array<PpLoopOption>; var err : LoopError) : LoopRead {
     var i = from
@@ -3465,6 +3518,13 @@ def private loop_options(var pp : Preprocessor; from, col : int; var opts : arra
             return LoopRead.none
         }
         let v = i + 2
+        if (option == "vectorize_width" && operand_is(pp, v + 1, PpTok.COMMA)) {
+            let before = err.text
+            let width = vectorize_width_pair(pp, v, col, opts, err)
+            return width if (width != LoopRead.hint || err.text != before)
+            i = v + 4
+            continue
+        }
         if (!operand_is(pp, v + 1, PpTok.RPAREN)) {
             return LoopRead.unparsed if (operand_at(pp, v + 1) || !operand_at(pp, v))
             diagnose_compile_as(pp, PpSeverity.error, line_end(pp), "expected ')'")
@@ -3475,7 +3535,7 @@ def private loop_options(var pp : Preprocessor; from, col : int; var opts : arra
         if (kind._1) {
             if (option == "vectorize_width" && (value == "scalable" || value == "fixed")) {
                 opts |> push(PpLoopOption(category = kind._0, numeric = true, shown = "{option}({value})", col = col))
-            } elif (!plain_count(pp, v)) {
+            } elif (!operand_is(pp, v, PpTok.PP_NUMBER)) {
                 return LoopRead.unparsed
             } else {
                 loop_count(pp, v, false, false, err)

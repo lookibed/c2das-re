@@ -326,6 +326,30 @@ def test_dumper_c_pragma_loop_hints(t : T?) {
     t |> equal(both_refuse("lh_dup.c", "int f(void) \{ int s = 0;\n#pragma unroll 4\n#pragma unroll 8\n for (;;) break; return s; \}\n"), "3:9: duplicate directives '#pragma unroll(4)' and '#pragma unroll(8)'")
 }
 
+[test(description = "loop-hint counts spelled as hex, octal, binary and suffixed integer literals and `vectorize_width(X, scalable|fixed)` through Dumper C print what the native build prints and give Dumper A's C-IR; a literal clang's lexer rejects, one of no integer type, a negative, zero or too large one and a malformed second operand are clang's errors at clang's place (clang 22.1.8: probes d1b/c20-c62)", timeout = 600)]
+def test_dumper_c_pragma_loop_counts(t : T?) {
+    matches_native(t, "pragma_loop_counts")
+    t |> equal(both_dumpers("converter/tests/fixtures/pragma_loop_counts.c", DumpInputs()), "")
+    // clang refuses each: clang 22.1.8 -fsyntax-only gives the error at the same line and column
+    t |> equal(both_refuse("lc_octal.c", "int f(void) \{ int s = 0;\n#pragma unroll 08\n for (;;) break; return s; \}\n"), "2:17: invalid digit '8' in octal constant")
+    t |> equal(both_refuse("lc_size.c", "int f(void) \{ int s = 0;\n#pragma unroll 4z\n for (;;) break; return s; \}\n"), "2:16: 'size_t' suffix for literals is a C++23 feature")
+    t |> equal(both_refuse("lc_float.c", "int f(void) \{ int s = 0;\n#pragma unroll (4.0)\n for (;;) break; return s; \}\n"), "2:17: invalid argument of type 'double'; expected an integer type")
+    t |> equal(both_refuse("lc_imag.c", "int f(void) \{ int s = 0;\n#pragma unroll 4i\n for (;;) break; return s; \}\n"), "2:16: invalid argument of type '_Complex int'; expected an integer type")
+    t |> equal(both_refuse("lc_neg.c", "int f(void) \{ int s = 0;\n#pragma unroll -0x4\n for (;;) break; return s; \}\n"), "2:16: invalid value '-4'; must be positive")
+    t |> equal(both_refuse("lc_zero.c", "int f(void) \{ int s = 0;\n#pragma clang loop unroll_count(0x0)\n for (;;) break; return s; \}\n"), "2:33: invalid value '0'; must be positive")
+    t |> equal(both_refuse("lc_big.c", "int f(void) \{ int s = 0;\n#pragma unroll 18446744073709551615u\n for (;;) break; return s; \}\n"), "2:16: value '18446744073709551615' is too large")
+    t |> equal(both_refuse("lc_huge.c", "int f(void) \{ int s = 0;\n#pragma unroll 0xffffffffffffffffff\n for (;;) break; return s; \}\n"), "2:16: integer literal is too large to be represented in any integer type")
+    t |> equal(both_refuse("lc_vw.c", "int f(void) \{ int s = 0;\n#pragma clang loop vectorize_width(4, foo)\n for (;;) break; return s; \}\n"),
+               "2:39: vectorize_width loop hint malformed; use vectorize_width(X, fixed) or vectorize_width(X, scalable) where X is an integer, or vectorize_width('fixed' or 'scalable')")
+    t |> equal(both_refuse("lc_vw_dup.c", "int f(void) \{ int s = 0;\n#pragma clang loop vectorize_width(4, scalable)\n#pragma clang loop vectorize_width(8)\n for (;;) break; return s; \}\n"),
+               "3:15: duplicate directives 'vectorize_width(4, scalable)' and 'vectorize_width(8)'")
+}
+
+[test(description = "the ms_struct attribute before and after a record's body through Dumper C prints what the native build prints (Dumper A refuses the attribute: audit probes a8.c, a9.c)", timeout = 600)]
+def test_dumper_c_ms_struct_attribute(t : T?) {
+    matches_native(t, "ms_struct_attribute")
+}
+
 [test(description = "#pragma STDC through Dumper C: every switch with each value, FENV_ROUND with each mode and a macro's, at file scope and at a compound statement's start, and the malformed forms anywhere give Dumper A's C-IR; a well-formed one anywhere else is clang's error at its place, refused by Dumper A too", timeout = 600)]
 def test_dumper_c_pragma_stdc(t : T?) {
     t |> equal(both_dumpers("converter/tests/fixtures/pragma_stdc.c", DumpInputs()), "")
