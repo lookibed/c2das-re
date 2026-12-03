@@ -145,8 +145,7 @@ def private escaped_ranges(text : string) : array<uint2> {
     for (line in split(text, "\n")) {
         var inscope fields <- split(line, ";")
         var cp = 0u
-        continue if (length(fields) < 3 || !parse_cp(fields[0], cp))
-        continue if (!printable_category(fields[2]) || cp < 0x80u)
+        continue if (length(fields) < 3 || !parse_cp(fields[0], cp) || !printable_category(fields[2]) || cp < 0x80u)
         if (cp > next && !ends_with(fields[1], ", Last>")) {
             escaped |> push(uint2(next, cp - 1u))
         }
