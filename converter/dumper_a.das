@@ -152,6 +152,11 @@ struct Dumper {
     // the expression whose type is being read
     expr_records : table<string; table<string; int>>
     expr_key : string
+    // where the first token's expressions disagree (a file included in two blocks of one
+    // function), the record each one names by its site and ordinal (`expr_sites`), and the node
+    // id of the expression whose type is being read
+    expr_site_records : table<string; table<string; int>>
+    expr_node : string
     // the same for a block variable's declared type, which names a statement expression's record
     // outside its block when a `typeof` spells it (`decl_records`, `scoped_record`)
     decl_records : table<string; table<string; int>>
@@ -886,11 +891,16 @@ def private walk_typed_exprs(var d : Dumper; var c : CXCursor; chain : string) {
         if (clang_isExpression(kind) != 0u) {
             var t = clang_getCursorType(kid)
             let spelled = string(clang_getTypeSpelling(t))
-            if (typed_by_node(d, spelled)) {
+            var tagged : table<string; table<string; int>>
+            note_type_record(d, t, "", tagged)
+            if (typed_by_node(d, spelled) || !empty(tagged)) {
                 let site = "{chain}|{extent_key(d, kid)}|{spelled}"
                 let ordinal = d.expr_counts?[site] ?? 0
                 d.expr_counts[site] = ordinal + 1
                 d.expr_typedefs["{site}#{ordinal}"] = string(clang_getTypeSpelling(clang_getCanonicalType(t)))
+                if (!empty(tagged)) {
+                    note_type_record(d, t, "{site}#{ordinal}", d.expr_site_records)
+                }
             }
         }
         // a declaration's key is its name's: libclang's extent of `struct { ... } s` begins at `s`
@@ -904,6 +914,20 @@ def private walk_typed_exprs(var d : Dumper; var c : CXCursor; chain : string) {
 // naming a shared typedef, or spelling a `typeof`
 def private typed_by_node(d : Dumper; spelled : string) : bool => names_shared_typedef(d, spelled) || find(spelled, TYPEOF) >= 0
 
+// whether JSON type `type_js` spells a tag defined more than once, by its own spelling or the
+// one it desugars to: the expressions `walk_typed_exprs` numbers by the record libclang gives
+// their type. A longer tag a shared one begins (`enum EN` of `enum E`) numbers a site no shared
+// tag's reading consults
+def private names_shared_tag(d : Dumper; type_js : JsonValue?) : bool {
+    var found = false
+    for (spelled in fixed_array(type_js?["qualType"] ?? "", type_js?["desugaredQualType"] ?? "")) {
+        for (tag in keys(d.shared_tags)) {
+            found = found || find(spelled, tag) >= 0
+        }
+    }
+    return found
+}
+
 // the site and ordinal of each expression under JSON node `js` whose type `typed_by_node` reads,
 // as `note_typed_exprs` counts them, `chain` the keys of the declarations and statements
 // enclosing `js`. Each node is numbered once: clang's semantic form of `[0 ... 1] = e` holds
@@ -912,7 +936,7 @@ def private number_typed_exprs(var d : Dumper; js : JsonValue?; chain : string) 
     let named = js?["type"]?["qualType"] ?? ""
     let id = js?["id"] ?? ""
     let typed = is_present(js?["valueCategory"])
-    if (typed && typed_by_node(d, named) && !key_exists(d.expr_sites, id)) {
+    if (typed && (typed_by_node(d, named) || names_shared_tag(d, js?["type"])) && !key_exists(d.expr_sites, id)) {
         let site = "{chain}|{begin_key(d, js)}|{named}"
         let ordinal = d.expr_dump_counts?[site] ?? 0
         d.expr_dump_counts[site] = ordinal + 1
@@ -2336,7 +2360,7 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
         if (!empty(d.typeof_spellings)) {
             note_typeofs(d, root)
         }
-        if (!empty(d.shared_typedefs) || !empty(d.typeof_spellings)) {
+        if (!empty(d.shared_typedefs) || !empty(d.typeof_spellings) || !empty(d.shared_tags)) {
             note_typed_exprs(d, root)
         }
         clang_disposeTranslationUnit(unit)
@@ -3310,6 +3334,17 @@ def private tagged_type(var d : Dumper; qt : string; at : CirLoc) : int {
     return -2
 }
 
+// the record of tag `spelling` that libclang gives the type of the expression the dump reads, by
+// its site and ordinal where both walks count the site alike; -1 elsewhere
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#shared-tags")]
+def private site_record(d : Dumper; spelling : string) : int {
+    let at_node = d.expr_sites?[d.expr_node] ?? (site = "", ordinal = -1)
+    if (at_node.ordinal < 0 || (d.expr_counts?[at_node.site] ?? 0) != (d.expr_dump_counts?[at_node.site] ?? 0)) {
+        return -1
+    }
+    return d.expr_site_records?["{at_node.site}#{at_node.ordinal}"]?[spelling] ?? -1
+}
+
 // the record a dump spelling names where the walk stands: a tag defined more than once is the
 // innermost block's definition the walk has passed, else the file-scope one; "" with the error
 // set for a tag only blocks define, named outside them (C's new incomplete type)
@@ -3319,8 +3354,12 @@ def private scoped_record(var d : Dumper; spelling : string; at : CirLoc) : stri
         return spelling
     }
     if (!empty(d.expr_key)) {
-        // an expression's record is libclang's note at its first token, never the scopes'
-        let named = d.expr_records?[d.expr_key]?[spelling] ?? -2
+        // an expression's record is libclang's note at its first token, never the scopes', or
+        // where the token's expressions name two of the tag's definitions, the expression's own
+        var named = d.expr_records?[d.expr_key]?[spelling] ?? -2
+        if (named == -1) {
+            named = site_record(d, spelling)
+        }
         if (named < 0) {
             fail(d, named == -1 ? "`{spelling}` names two of its definitions in one expression; not lowered yet" : "`{spelling}`: libclang names no record of this expression's type at its first token, while the file defines the tag more than once; not lowered yet", at)
             return ""
@@ -4647,10 +4686,12 @@ def private dump_expr_node(var d : Dumper; js : JsonValue?) : CirExpr? {
         return inner
     }
     d.expr_key = empty(d.shared_tags) && empty(d.shared_typedefs) ? "" : "{d.current_fn}|{begin_key(d, js)}"
+    d.expr_node = js?["id"] ?? ""
     d.type_operand = kind == "VAArgExpr"
     let t = node_type(d, js, at)
     d.type_operand = false
     d.expr_key = ""
+    d.expr_node = ""
     if (t < 0) {
         return null
     }

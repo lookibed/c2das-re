@@ -1,0 +1,13 @@
+#if PART == 1
+enum { P = V, Q } v = Q; r = r * 10 + v;
+#elif PART == 2
+enum EN { E0 = sizeof(T) * 2, E1 = E0 + 3 }; enum EN g = E0; typedef T R; R rv = (R)-1; switch (g) { case E0: r = r * 10 + 1; break; case E1: r = r * 10 + 2; break; default: r = r * 10 + 3; } r = r * 100 + E1 + (int)sizeof(R) + (rv > 0) * 50 + (int)sizeof(enum EN) + (int)sizeof(g);
+#elif PART == 3
+enum { S0 = V, S1 = V + 1 } sv = S1; switch (sv) { case S0: r = r * 10 + 1; break; case S1: r = r * 10 + 2; break; } switch (V) { case S0: r = r * 10 + 3; break; default: r = r * 10 + 4; }
+#elif PART == 4
+enum { N = V + 1, M = N * 2 }; int arr[N]; static int st[M] = { M, N }; static int s0 = N * 100 + M; arr[N - 1] = N; r = r * 1000 + (long)sizeof(arr) + st[0] + st[1] + s0 + arr[N - 1];
+#elif PART == 5
+typedef enum { TA = V, TB } TE; TE te = TB; r = r * 10 + te + TA + (int)sizeof(TE);
+#elif PART == 6
+enum EV { A = V, B = V * 2 + 1 }; enum EV ev = (enum EV)B; r = r * 100 + (enum EV){A} + (int)sizeof(ev + A) + (int)sizeof((enum EV)A); enum EV *pe = &ev; r += *pe; enum EV ar[2] = { A, B }; r += ar[1] + (ev ? A : B);
+#endif
