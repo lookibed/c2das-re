@@ -232,6 +232,11 @@ def test_gnu_keywords(t : T?) {
         let text = same_as_native(t, "p7_typeof_shadowed_tags", "")
         has_text(t, text, "    var after : T = T(a = 40)\n")
     }
+    t |> run("a record a statement expression's block defines in a `typeof`, an automatic's, a `static` local's, a `sizeof`'s, a cast's, is a das struct") @(t : T?) {
+        let text = same_as_native(t, "p7_typeof_stmt_records", "")
+        // the variable's type is the statement expression's `struct T`, the later variable's the file's
+        has_text(t, text, "    var after : T = T(c = 7u8)\n")
+    }
     t |> run("a named record a `sizeof` defines in an `if`, a `switch`, a `while`, a `do`, a `for` or their substatement ends with that statement") @(t : T?) {
         let text = same_as_native(t, "p7_statement_scoped_tags", "")
         has_text(t, text, "    var after : T = T(c = 7u8)\n")
@@ -259,10 +264,6 @@ def test_gnu_keywords(t : T?) {
         rejects(t, "typeof_header", "#include \"../typeof_inc/ext.h\"\nlong gx = 5;\nstatic void set(struct E *e) \{ e->p = &gx; \}\nint main(void) \{ struct E e; set(&e); double gx = 1.0; typeof(gx) *q = &gx; return (int) *e.p - 5 + (int) *q - 1; \}\n", "`typeof (gx)`: a `typeof` libclang resolves to no one type")
         // an empty range labels nothing, so its statement stands before the switch's first label
         rejects(t, "empty_range_first", "int main(void) \{ int x = 3; switch (x) \{ case 3 ... 2: return 9; case 3: return 0; default: return 1; \} \}\n", "a statement before the first case label is unreachable; not lowered")
-        // a record defined in a statement expression's block in a `typeof` is met by libclang in a declaration
-        // statement, and clang's dump writes neither
-        rejects(t, "typeof_stmt_record", "int main(void) \{ __typeof__((\{ struct \{ int a; \} r = \{ 1 \}; r; \})) w = \{ 0 \}; return w.a; \}\n", "typeof_stmt_record.c:1:32: `struct (unnamed at ")
-        rejects(t, "typeof_stmt_static", "int main(void) \{ static __typeof__((\{ struct \{ int a; \} r = \{ 1 \}; r; \})) w; return w.a; \}\n", "typeof_stmt_static.c:1:39: `struct (unnamed at ")
         // a `typeof`'s expression text holding `(unnamed ` is read as a record's location that never closes
         rejects(t, "typeof_unnamed_text", "int main(void) \{ typeof(*\"(unnamed \") *p = 0; return p != 0; \}\n", "unsupported type spelling `typeof (*\"(unnamed \") *`")
         rejects(t, "typeof_array", "int main(void) \{ int arr[3] = \{ 1, 2, 3 \}; typeof(arr) *p = &arr; return (*p)[0] - 1; \}\n", "`typeof (arr) *`: a `typeof` of a function, an array or a pointer to one (`int[3]`) under a declarator is not lowered yet")

@@ -83,10 +83,15 @@ anchored where the walk first interns them, as an external record is. Such a rec
 defines again hides the other definitions from the statement holding it to the end of the innermost block
 around it (`open_unwalked_tags`), as a declaration statement's definition does: an `if`'s condition's
 ends with the `if`, a non-compound substatement's with the substatement;
-the dump spells its variable's type by the tag alone. A record defined in a statement
-expression's block inside a `typeof` is met in a declaration statement that the dump does not write:
-the end of the dump finds it interned and never anchored, and fails closed at its definition
-(`check_record_anchors`). At file scope the dump declares every record.
+the dump spells its variable's type by the tag alone. A record a statement expression's block
+defines is met in a declaration statement, which the dump does not write where the statement
+expression is a `typeof`'s operand: the libclang walk counts the statement expressions it stands in,
+and such a record is anchored where it is first interned too, its declaration statement, where the
+dump writes one, adding no second declaration (`anchor_type`). Its tag ends with that block, and a
+block variable's type names it past the block, so the variable's type is libclang's record, noted
+at the declaration's first token (`decl_records`, read by `scoped_record`). Every other block record
+is declared where the dump walks its declaration statement, and at file scope the dump declares every
+record, so no record reaches the text undeclared.
 
 ### Folded builtins {#folded-builtins}
 
