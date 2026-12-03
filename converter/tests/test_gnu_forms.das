@@ -171,6 +171,21 @@ def test_case_labels(t : T?) {
         fwrite(path_join(dir, "prog/case_outside.c"), "#include <stdio.h>\nint f(int v) \{ switch (v) \{\n#include \"../shared/ops.def\"\n\} return 0; \}\nint main(void) \{ printf(\"%d %d %d\\n\", f(1), f(2), f(3)); return 0; \}\n")
         file_as_native(t, path_join(dir, "prog/case_outside.c"), "case_outside", "")
     }
+    t |> run("a label in a `typeof`, which libclang walks and the dump does not write, leaves the function's other labels their values") @(t : T?) {
+        let dir = work_dir("case_typeof_walk")
+        mkdir(dir)
+        fwrite(path_join(dir, "case_typeof_walk.c"), "#include <stdio.h>\nint f(int v) \{\n    typeof((\{ int r = 0; switch (v) \{ case 1: r = 1; break; \} r; \})) x = 0;\n    switch (v) \{ case 7: return 70; \}\n    return x;\n\}\nint main(void) \{ printf(\"%d %d\\n\", f(7), f(1)); return 0; \}\n")
+        file_as_native(t, path_join(dir, "case_typeof_walk.c"), "case_typeof_walk", "")
+    }
+    t |> run("one label text both in a `typeof` and in the body is refused at the label: libclang walks one more label there than the dump writes") @(t : T?) {
+        let dir = work_dir("case_typeof_def")
+        mkdir(dir)
+        fwrite(path_join(dir, "k.def"), "case K: r = K; break;\n")
+        fwrite(path_join(dir, "case_typeof_def.c"), "#define K 1\nint f(int v) \{\n    typeof((\{ int r = 0; switch (v) \{\n#include \"k.def\"\n    \} r; \})) x = 0;\n#undef K\n#define K 2\n    (\{ int r = 0; switch (v) \{\n#include \"k.def\"\n    \} x = r; \});\n    return x;\n\}\nint main(void) \{ return f(2) - 2; \}\n")
+        let res <- convert(path_join(dir, "case_typeof_def.c"), dir, "linux")
+        t |> equal(res.ok, false, res.das_text)
+        t |> success(res.error |> contains("k.def:1:1: a case label libclang gives no value of is not lowered"), res.error)
+    }
     rmdir_rec(work_root)
     work_root = ""
 }

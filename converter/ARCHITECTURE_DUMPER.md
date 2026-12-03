@@ -196,9 +196,9 @@ condition and body; clang nests each case's statement under its `CaseStmt`, and 
 under the other, which the dumper flattens into `case` and `default` marker statements followed
 by the statement, wherever in the body they sit (Duff's device keeps its nesting). A case value
 is clang's, since the JSON writes a `ConstantExpr` without its value on most labels: the libclang pass
-keeps `clang_Cursor_Evaluate`'s value of each end by the function and the label's ordinal among its
-labels in tree order, whatever file spells it (a nested macro, a `.def` included twice), checked against
-the label's first token, so a cast narrows it and a GNU-folded label is clang's value; a GNU case range (`case
+keeps `clang_Cursor_Evaluate`'s value of each end by the function, the label's first token and its ordinal among
+the labels there in tree order, whatever file spells it (a nested macro, a `.def` included twice), refused where libclang walks more labels
+there than the dump writes (one in a `typeof`), so a cast narrows it and a GNU-folded label is clang's value; a GNU case range (`case
 1 ... 3`) is a `case` with `hi`, and every value is as the controlling type holds it but a plain label of a signed type no wider than an unsigned controlling type, which keeps its own type's value (`case -1:` under `unsigned` is -1, the emitter's `-1u`); an empty one (`lo` above `hi` there) is no marker, its statement stays. A function's labels are read before its body (a `GotoStmt` names its
 label by declaration id, and the label may follow the goto): a `LabelStmt` is a `label` marker
 followed by its statement, flattened like a case, a `GotoStmt` is a `goto` naming the label, and

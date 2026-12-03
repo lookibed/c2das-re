@@ -198,11 +198,14 @@ struct Dumper {
     // clang's value of each `sizeof`-like expression it folds, by its key (`register_trait_value`),
     // `TRAIT_SPLIT` where two at one key differ: GNU `__alignof` reads it
     trait_by_loc : table<string; int64>
-    // clang's value of each case label's ends, by its function and its ordinal among the
-    // function's labels in tree order, with the key of its first token (`register_case_values`);
-    // the dump's ordinal of each label of the function being dumped by node id, and its name
-    case_values : table<string; tuple<key : string; lo : int64; hi : int64>>
-    case_ordinals : table<string; int>
+    // clang's value of each case label's ends, by its site (its function and the key of its first
+    // token) and its ordinal among the site's labels in tree order, and how many labels each site
+    // holds (`register_case_values`); the dump's site and ordinal of each label of the function
+    // being dumped by node id, how many labels each site holds there, and the function's name
+    case_values : table<string; tuple<lo : int64; hi : int64>>
+    case_counts : table<string; int>
+    case_ordinals : table<string; tuple<site : string; ordinal : int>>
+    case_dump_counts : table<string; int>
     case_fn : string
     // the text of each file that spells a `__builtin_types_compatible_p`, "" for any other file
     // (`spells_types_compatible`)
@@ -912,16 +915,19 @@ def private evaluated_int(var c : CXCursor; var v : int64&) : bool {
 }
 
 // clang's value of each end of every case label of function definition `c`, whatever file the
-// label's text lives in, by the function's name and the label's ordinal in tree order, which the
-// dump's walk numbers alike (`number_cases`): a macro expanded in a macro and a file included
-// twice spell labels at one place that clang values apart
+// label's text lives in, by its site (the function's name and the key of the label's first token)
+// and its ordinal among the site's labels in tree order, which the dump's walk numbers alike
+// (`number_cases`): a macro expanded in a macro and a file included twice spell labels at one site
+// that clang values apart. libclang also walks a label the dump does not write (one in a `typeof`
+// of a declaration, a cast or a `sizeof`), so a site's count is kept to check the two walks by
 def private register_case_values(var d : Dumper; var c : CXCursor) {
     let fn = string(clang_getCursorSpelling(c))
-    var ordinal = 0
     clang_visitChildren(c) $(var kid, _parent) {
         if (clang_getCursorKind(kid) == CXCursorKind.CaseStmt) {
-            register_case_value(d, kid, "{fn}#{ordinal}")
-            ordinal++
+            let site = "{fn}#{extent_key(d, kid)}"
+            let ordinal = d.case_counts?[site] ?? 0
+            d.case_counts[site] = ordinal + 1
+            register_case_value(d, kid, "{site}#{ordinal}")
         }
         return CXChildVisitResult.Recurse
     }
@@ -944,14 +950,17 @@ def private register_case_value(var d : Dumper; var c : CXCursor; ordinal : stri
     if (length(kids) == 2) {
         hi = lo
     }
-    d.case_values[ordinal] = (key = extent_key(d, c), lo = lo, hi = hi)
+    d.case_values[ordinal] = (lo = lo, hi = hi)
 }
 
-// the ordinal of each case label under JSON node `js` among the function's labels in tree
+// the site and ordinal of each case label under JSON node `js` among its site's labels in tree
 // order, as `register_case_values` counts them
 def private number_cases(var d : Dumper; js : JsonValue?) {
     if (node_kind(js) == "CaseStmt") {
-        d.case_ordinals[js?["id"] ?? ""] = length(d.case_ordinals)
+        let site = "{d.case_fn}#{begin_key(d, js)}"
+        let ordinal = d.case_dump_counts?[site] ?? 0
+        d.case_dump_counts[site] = ordinal + 1
+        d.case_ordinals[js?["id"] ?? ""] = (site = site, ordinal = ordinal)
     }
     for (idx in range(child_count(js))) {
         number_cases(d, (js?["inner"] as _array)[idx])
@@ -4104,9 +4113,11 @@ def private dump_case(var d : Dumper; js : JsonValue?; var into : array<CirStmt?
     } elif (kind == "CaseStmt") {
         // a GNU range's children are its two ends, then the statement
         let is_range = js?["isGNURange"] ?? false
-        // libclang's label of that ordinal starts where this one does, or the two walks part
-        let ends = d.case_values?["{d.case_fn}#{d.case_ordinals?[js?["id"] ?? ""] ?? -1}"] ?? (key = "", lo = 0l, hi = 0l)
-        if (nkids < 2 || (is_range && nkids < 3) || ends.key != begin_key(d, js)) {
+        // a site where libclang walks a label the dump does not write has no ordinal to trust
+        let at_label = d.case_ordinals?[js?["id"] ?? ""] ?? (site = "", ordinal = -1)
+        let value_key = "{at_label.site}#{at_label.ordinal}"
+        let ends = d.case_values?[value_key] ?? (lo = 0l, hi = 0l)
+        if (nkids < 2 || (is_range && nkids < 3) || !key_exists(d.case_values, value_key) || (d.case_counts?[at_label.site] ?? 0) != (d.case_dump_counts?[at_label.site] ?? 0)) {
             fail(d, "a case label libclang gives no value of is not lowered", at)
             return false
         }
@@ -4401,6 +4412,7 @@ def private dump_fn_children(var d : Dumper; js : JsonValue?; var fn : CirDecl?;
             collect_labels(d, child)
             d.case_fn = js?["name"] ?? ""
             d.case_ordinals |> clear()
+            d.case_dump_counts |> clear()
             number_cases(d, child)
             fn.body = dump_stmt(d, child)
             if (fn.body == null) {
