@@ -188,11 +188,12 @@ def test_punctuators(t : T?) {
         t |> equal(kind_of("<:"), int(CTok.LBRACKET))
         t |> equal(kind_of("%>"), int(CTok.RBRACE))
     }
-    t |> run("a stray character or a preprocessor-only punctuator") @(t : T?) {
+    t |> run("a preprocessor-only punctuator or an unterminated quote is stray; a bad byte is a token, which clang's parser refuses") @(t : T?) {
         t |> equal(lexed("a # b"), "error: t.c:1:3: stray '#'")
         t |> equal(lexed("a ## b"), "error: t.c:1:3: stray '##'")
-        t |> equal(lexed("a @"), "error: t.c:1:3: stray '@'")
-        t |> equal(lexed("\\"), "error: t.c:1:1: stray '\\'")
+        t |> equal(lexed("a @"), "I:a P:@")
+        t |> equal(lexed("\\"), "P:\\")
+        t |> equal(lexed("`"), "P:`")
         t |> equal(lexed("x \"abc"), "error: t.c:1:3: stray '\"abc'")
     }
     t |> run("an unterminated comment is an error at its `/*`") @(t : T?) {
@@ -366,7 +367,7 @@ def test_preprocessor_errors(t : T?) {
     t |> equal(expanded([("main.c", "int a;\n#include \"h.h\"")]), "error: main.c:2:10: 'h.h' file not found")
     t |> equal(expanded([("main.c", "#include \"h.h\""), ("h.h", "x\n#error inner")]), "error: h.h:2:2: inner")
     t |> equal(expanded([("main.c", "#line 10 \"q.c\"\nx /* b")]), "error: q.c:10:3: unterminated /* comment")
-    t |> equal(expanded([("main.c", "#define AT(x) x @\nint a;\n  AT(1)")]), "error: main.c:3:3: stray '@'")
+    t |> equal(expanded([("main.c", "#define AT(x) x @\nint a;\n  AT(1)")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 1@main.c:3:3 @@main.c:3:3 $@main.c:3:8")
     t |> equal(expanded([("main.c", "#define BAD 08\nint a = BAD;")]), "error: main.c:2:9: invalid digit '8' in octal constant")
 }
 

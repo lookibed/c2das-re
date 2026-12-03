@@ -132,10 +132,28 @@ def private stop(var p : CParser; what : string) {
     p.pos = p.last
 }
 
-//! malformed input: what the parser expected and the token it met
-def private fail(var p : CParser; expected : string) {
+//! malformed input: what the parser expected and the token it met; a bad byte (`CTok.UNKNOWN`)
+//! is clang's parser's error, `clang` its text where it is not `expected <what>`
+def private fail(var p : CParser; expected : string; clang : string = "") {
+    if (kind(p) == int(CTok.UNKNOWN)) {
+        stop(p, empty(clang) ? "expected {expected}" : clang)
+        return
+    }
     let got = kind(p) == int(CTok.EOF) ? "end of input" : "'{c_spelling(p.unit, p.pos)}'"
     stop(p, "expected {expected}, got {got}")
+}
+
+//! the `;` that ends a construct at the cursor taken; at a bad byte clang's error `expected ';'
+//! <after>` at the end of the token before it, where clang places a missing `;`
+def private take_semi(var p : CParser; after : string) {
+    if (kind(p) == int(CTok.UNKNOWN) && p.pos > 0 && !p.failed) {
+        let last = p.unit.toks[p.pos - 1]
+        p.failed = true
+        p.err = "{c_file_name(p.unit, last.file)}:{last.line}:{last.col + (last.expanded ? 0 : last.len)}: expected ';' {after}"
+        p.pos = p.last
+        return
+    }
+    take(p, CTok.SEMI)
 }
 
 //! a construct the parser does not take
@@ -746,7 +764,7 @@ def private declarator(var p : CParser; mode : CDeclarator) : int {
         take(p, CTok.RPAREN)
         leave(p)
     } elif (mode == CDeclarator.NAMED) {
-        fail(p, "a declarator")
+        fail(p, "a declarator", "expected identifier or '('")
         return -1
     }
     return declarator_suffixes(p, inner, mode)
@@ -960,7 +978,7 @@ def private primary(var p : CParser) : int {
     if (!empty(what)) {
         refuse(p, what)
     } else {
-        fail(p, "an expression")
+        fail(p, "an expression", "expected expression")
     }
     return -1
 }
@@ -1402,6 +1420,11 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
     return n
 }
 
+//! the `;` ending a declaration where `place` says, clang's text for a missing one by the place
+def private declaration_end(var p : CParser; place : CPlace) {
+    take_semi(p, place == CPlace.FILE ? "after top level declarator" : "at end of declaration")
+}
+
 //! a file-scope asm at the cursor refused, as Dumper A fails it closed, once its string literal is
 //! read as an asm statement's: a wide or Unicode one is clang's error
 def private file_scope_asm(var p : CParser) {
@@ -1438,7 +1461,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
     var typed = false
     let specs = specifiers(p, place == CPlace.OLD_STYLE ? CSpecifiers.PARAMETER : CSpecifiers.DECLARATION, typed)
     if (specs < 0) {
-        fail(p, "a declaration")
+        fail(p, "a declaration", "expected identifier or '('")
         return -1
     } elif (!typed && !((place == CPlace.FILE || extension == 1) && kind(p) == int(CTok.SEMI) && attributes_only(p.ast, specs))) {
         untyped(p, specs_at)
@@ -1482,7 +1505,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
         c_append(p.ast, list, id)
         more = accept(p, CTok.COMMA)
     }
-    take(p, CTok.SEMI)
+    declaration_end(p, place)
     return node(p, CNode.DECL, at, extension, specs, list.head)
 }
 
@@ -1687,7 +1710,7 @@ def private do_statement(var p : CParser) : int {
     take(p, CTok.LPAREN)
     let e = c_expression(p)
     take(p, CTok.RPAREN)
-    take(p, CTok.SEMI)
+    take_semi(p, "after do/while statement")
     c_scope_close(p)
     return node(p, CNode.DO, at, 0, body, e)
 }
@@ -1848,6 +1871,12 @@ def private unlabeled(var p : CParser) : int {
     } else {
         n = node(p, CNode.EXPR_STMT, at, 0, c_expression(p))
     }
-    take(p, CTok.SEMI)
+    let statements = fixed_array((CTok.GOTO, "after goto statement"), (CTok.CONTINUE, "after continue statement"),
+                                 (CTok.BREAK, "after break statement"), (CTok.RETURN, "after return statement"))
+    var after = "after expression"
+    for (named in statements) {
+        after = int(named._0) == k ? named._1 : after
+    }
+    take_semi(p, after)
     return n
 }

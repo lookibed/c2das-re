@@ -53,11 +53,11 @@ takes what clang takes: imaginary, `q`, `f16`, `wb` and `0o` forms too, and the 
 literal's error (`ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags`); so is a `z` suffix's and a value
 past 64 bits, at the number. A punctuator keeps the kind `PpTok` gives it, so a digraph has the kind of
 the punctuator it spells. A character constant and a string literal stay one token each; adjacent
-string literals are joined by the parser, which gives clang's `unsupported non-standard
-concatenation of string literals` at a literal whose prefix differs from an earlier one's. A `::`, which the pp-lexer reads as one token, is two
-`:` tokens, as clang reads it in C17, the second a column on (at the macro name for an expansion's);
-`unit.splits` records each, so `c_token_index` maps a pragma's `emitted` count to a token. A `#`, a
-`##` and a pp-token of kind OTHER are errors.
+string literals are joined by the parser (two prefixes that differ: clang's `unsupported
+non-standard concatenation of string literals` at the second). A `::` is two `:` tokens, as clang
+reads it in C17, the second a column on (at the macro name for an expansion's); `unit.splits`
+records each, so `c_token_index` maps a pragma's `emitted` count to a token. A `#`, a `##` and a
+pp-token of kind OTHER are errors, a bad byte aside (`ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags`).
 
 Directives are the preprocessor's: a line marker, `#line`, `#pragma` and every other directive
 are done there, and a `#` or `##` the preprocessor hands out is a stray token. A pragma the

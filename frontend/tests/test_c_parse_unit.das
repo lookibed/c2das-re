@@ -393,3 +393,47 @@ def test_source_unit(t : T?) {
     c_unit(bad)
     t |> equal(bad.err, "main.c:2:9: a generic selection (_Generic) is not parsed")
 }
+
+// the parser's error over C source `text` named `main.c`, read with macro expansion
+def private source_error(text : string) : string {
+    var mem = new PpMemoryProvider()
+    mem->add("main.c", text)
+    var p : CParser
+    c_parser_open_source(p, mem, "main.c", array<string>(), array<string>())
+    c_unit(p)
+    return p.err
+}
+
+[test(description = "a bad byte - `@`, a backquote, a stray backslash -, written or from a macro's body or argument, is no reader error: the parser refuses it by context with clang's text, at clang's place (clang 22 -fsyntax-only)")]
+def test_bad_byte_by_context(t : T?) {
+    let cases = fixed_array(
+        ("int a = 1 @ 2;\n", "main.c:1:10: expected ';' after top level declarator"),
+        ("#define AT @\nint b = AT;\n", "main.c:2:9: expected expression"),
+        ("#define ID(x) x\nint c = ID(@);\n", "main.c:2:12: expected expression"),
+        ("#define AT @\n#define ID(x) x\nint d = ID(AT);\n", "main.c:3:12: expected expression"),
+        ("int e = 1 ` 2;\n", "main.c:1:10: expected ';' after top level declarator"),
+        ("int f = 1 \\ 2;\n", "main.c:1:10: expected ';' after top level declarator"),
+        ("void s1(void) \{ @; \}\n", "main.c:1:17: expected expression"),
+        ("void s2(void) \{ int x; x = 1 @ 2; \}\n", "main.c:1:29: expected ';' after expression"),
+        ("int f(int);\nvoid s3(void) \{ f(@); \}\n", "main.c:2:19: expected expression"),
+        ("int f(int);\nvoid s4(void) \{ f(1 @); \}\n", "main.c:2:21: expected ')'"),
+        ("int @ d1;\n", "main.c:1:5: expected identifier or '('"),
+        ("#define AT @\nint *AT d2;\n", "main.c:2:6: expected identifier or '('"),
+        ("int i1 = \{ @ \};\n", "main.c:1:12: expected expression"),
+        ("int i2 = \{ 1 @ \};\n", "main.c:1:14: expected '\}'"),
+        ("int s5(void) \{ return @; \}\n", "main.c:1:23: expected expression"),
+        ("void s7(void) \{ if (@) ; \}\n", "main.c:1:21: expected expression"),
+        ("void s10(void) \{ int z @; \}\n", "main.c:1:23: expected ';' at end of declaration"),
+        ("int a2[@];\n", "main.c:1:8: expected expression"),
+        ("@\n", "main.c:1:1: expected identifier or '('"),
+        ("int s1(int x) \{ return x @; \}\n", "main.c:1:25: expected ';' after return statement"),
+        ("void s2(void) \{ for (;;) \{ break @; \} \}\n", "main.c:1:33: expected ';' after break statement"),
+        ("void s3(void) \{ for (;;) \{ continue @; \} \}\n", "main.c:1:36: expected ';' after continue statement"),
+        ("void s4(void) \{ l: goto l @; \}\n", "main.c:1:26: expected ';' after goto statement"),
+        ("void s5(void) \{ do ; while (0) @ \}\n", "main.c:1:31: expected ';' after do/while statement"),
+        ("int g(int @);\n", "main.c:1:11: expected ')'"),
+        ("int f(int, int);\nvoid s8(void) \{ f(1, `); \}\n", "main.c:2:22: expected expression"))
+    for (c in cases) {
+        t |> equal(source_error(c._0), c._1, c._0)
+    }
+}

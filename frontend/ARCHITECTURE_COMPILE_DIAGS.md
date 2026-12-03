@@ -28,6 +28,12 @@ byte right after a splice is on the line after it (a token there starts at the s
   no error: clang's compile reads it as whitespace, so the C token reader drops its OTHER token, in
   UTF-8 or as a UCN (`pp_unicode_space_token`). The same OTHER tokens spelled as a UCN are no
   lexer diagnostic: clang's parser refuses them.
+- A bad byte - `@`, a backquote, a stray backslash - is no lexer diagnostic: clang's lexer hands it
+  on and its parser refuses it by context. The C token reader hands it out as a `CTok.UNKNOWN`
+  token placed at clang's file location (`pp_diag_place`), and the parser's `fail` refuses it with
+  clang's text where the site gives one - `expected expression`, `expected identifier or '('`,
+  `expected ')'` - or a missing `;` at the end of the token before (`take_semi`: `after
+  expression`, `after top level declarator`, `at end of declaration`, `after return statement`).
 - A character past ASCII, or a UCN, that Annex D does not admit, taken into a name or a pp-number
   past its first character, is `character <U+XXXX> not allowed in an identifier` at its first byte or
   backslash, the first of the token - a UCN past U+10FFFF among them.
