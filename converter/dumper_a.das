@@ -1317,14 +1317,20 @@ def private int_type(var d : Dumper; w : int; is_signed : bool; spell : string) 
     return intern(d, "int:{w}:{is_signed}:{spell}", t)
 }
 
+// a parameter list split at its top-level commas; an unnamed record's location is one word,
+// whatever parentheses its file's path holds
 def private split_params(text : string) : array<string> {
     var out : array<string>
     peek_data(text) $(view) {
         var depth = 0
         var start = 0
         var idx = 0
-        for (ch in view) {
-            if (ch == '(') {
+        while (idx < length(view)) {
+            let ch = view[idx]
+            let location_end = opens_location(view, idx) ? location_close(view, idx) : -1
+            if (location_end >= 0) {
+                idx = location_end
+            } elif (ch == '(') {
                 depth++
             } elif (ch == ')') {
                 depth--
@@ -1503,9 +1509,9 @@ def private unnamed_record_type(var d : Dumper; qual : string; at : CirLoc) : in
     }
     var close = -1
     peek_data(bare) $(view) {
-        close = closing_paren(view, open)
+        close = location_close(view, open)
         while (close > 0 && close + 3 < length(view) && slice(view, close + 1, close + 4) == "::(") {
-            close = closing_paren(view, close + 3)
+            close = location_close(view, close + 3)
         }
     }
     if (close < 0) {
@@ -1558,12 +1564,59 @@ def private function_returning(var d : Dumper; ret : int; inside : string; at : 
     return intern(d, key, t)
 }
 
+// the index of the `)` that ends the location `(unnamed at <file>:<line>:<col>)` opening at `open`
+// of `view`: the first `)` after a `:<line>:<col>`, whatever parentheses the file's path holds; -1
+// when the text ends first
+def private location_close(view : array<uint8>#; open : int) : int {
+    for (idx in range(open + 1, length(view))) {
+        if (view[idx] == uint8(')') && ends_line_column(view, open, idx)) {
+            return idx
+        }
+    }
+    return -1
+}
+
+// whether `:<digits>:<digits>` ends just before index `close` of `view`, after index `open`
+def private ends_line_column(view : array<uint8>#; open, close : int) : bool {
+    var pos = close - 1
+    for (_ in range(2)) {
+        let last = pos
+        while (pos > open && is_number(int(view[pos]))) {
+            pos--
+        }
+        if (pos == last || view[pos] != uint8(':')) {
+            return false
+        }
+        pos--
+    }
+    return true
+}
+
+// whether an unnamed record's location `(unnamed at <file>:<line>:<col>)` or `(anonymous at ...)`
+// opens at index `idx` of `view`
+def private opens_location(view : array<uint8>#; idx : int) : bool {
+    for (opening in fixed_array("(unnamed ", "(anonymous ")) {
+        if (idx + length(opening) <= length(view) && slice(view, idx, idx + length(opening)) == opening) {
+            return true
+        }
+    }
+    return false
+}
+
 // the index of the `)` closing the `(` at `open` of `view` (the `]` of a `[`, which never nests
-// in a spelling), -1 when the text ends first
+// in a spelling), -1 when the text ends first; an unnamed record's location closes by its
+// `:<line>:<col>)`, whatever parentheses its file's path holds
 def private closing_paren(view : array<uint8>#; open : int) : int {
     var depth = 0
-    for (idx in range(open, length(view))) {
-        if (view[idx] == uint8('(') || view[idx] == uint8('[')) {
+    var idx = open
+    while (idx < length(view)) {
+        if (opens_location(view, idx)) {
+            let close = location_close(view, idx)
+            if (close < 0 || depth == 0) {
+                return close
+            }
+            idx = close
+        } elif (view[idx] == uint8('(') || view[idx] == uint8('[')) {
             depth++
         } elif (view[idx] == uint8(')') || view[idx] == uint8(']')) {
             depth--
@@ -1571,6 +1624,7 @@ def private closing_paren(view : array<uint8>#; open : int) : int {
                 return idx
             }
         }
+        idx++
     }
     return -1
 }

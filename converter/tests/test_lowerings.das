@@ -4013,3 +4013,31 @@ def test_p10_chibicc_shapes(t : T?) {
     }
     rmdir_rec(work_root)
 }
+
+[test]
+def test_unnamed_record_paths(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_record_paths", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    t |> run("an unnamed record in a file whose path holds an unmatched `(` or `)` ends at its location's `:<line>:<col>)`") @(t : T?) {
+        let source = fread("{FIXTURES}/p9_unnamed_rows.c")
+        for (folder in ["open(", "close)"]) {
+            let at = path_join(work_root, folder)
+            mkdir(at)
+            let c_path = path_join(at, "p9_unnamed_rows.c")
+            fwrite(c_path, source)
+            let want = native_run(default_clang(), ["-w", CLANG_DIALECT, "-lm"], c_path, path_join(at, "native"), 60.0)
+            t |> equal(want.built, true, want.output)
+            let res <- convert(c_path, path_join(at, "das"), "linux")
+            t |> equal(res.ok, true, "{folder}: {res.error}")
+            var out : string
+            let rc = run_tier(res.das_path, "interp", path_join(at, "das"), out, CONVERTED_MODULES, 600.0)
+            t |> equal(rc, want.rc, out)
+            t |> equal(out, want.output)
+        }
+    }
+    rmdir_rec(work_root)
+}
