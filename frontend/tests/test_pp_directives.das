@@ -119,15 +119,15 @@ def test_include_next(t : T?) {
     t |> equal(diagnostics(main_next), "W 1:15 #include_next in primary source file")
 }
 
-[test(description = "a missing file is a fatal error naming the folders searched, and the unit ends there, as clang's compile ends")]
+[test(description = "a missing file is clang's fatal error, its text clang's, and the unit ends there, as clang's compile ends")]
 def test_missing_file(t : T?) {
     var pp <- started([("src/main.c", "before\n#include \"nope.h\"\nafter\n#error never\n#if 1\n")], "src/main.c", array<string>(), ["inc"])
     t |> equal(stream(pp), "before")
-    t |> equal(diagnostics(pp), "F 2:10 'nope.h' file not found; searched: src, inc")
+    t |> equal(diagnostics(pp), "F 2:10 'nope.h' file not found")
     t |> equal(inclusions(pp), "\"nope.h\":-:not_found")
     var angled <- started([("src/main.c", "#include <gone.h>\nafter\n")], "src/main.c", array<string>(), ["inc"])
     t |> equal(stream(angled), "")
-    t |> equal(diagnostics(angled), "F 1:10 'gone.h' file not found; searched: inc")
+    t |> equal(diagnostics(angled), "F 1:10 'gone.h' file not found")
     var empty_name <- started([("main.c", "#include \"\"\n#include\n#include \"a.h\" extra\n"), ("a.h", "a\n")])
     t |> equal(stream(empty_name), "a")
     t |> equal(diagnostics(empty_name), "E 1:10 empty filename | E 2:2 expected \"FILENAME\" or <FILENAME> | W 3:16 extra tokens at end of #include directive")
@@ -671,12 +671,12 @@ def test_undef_errors(t : T?) {
     t |> equal(diagnostics(pp), "E 2:2 macro name missing | E 3:8 macro name must be an identifier | E 4:8 'defined' cannot be used as a macro name")
 }
 
-[test(description = "an absolute name is read as it is, not under the includer's folder; a missing one names itself as searched")]
+[test(description = "an absolute name is read as it is, not under the includer's folder; a missing one is clang's fatal error naming it")]
 def test_include_absolute(t : T?) {
     var pp <- started([("src/main.c", "#include \"/abs/./a.h\"\n#include \"/abs/none.h\"\n"), ("/abs/a.h", "abs_a\n")], "src/main.c")
     t |> equal(stream(pp), "abs_a")
     t |> equal(inclusions(pp), "\"/abs/./a.h\":/abs/a.h:none \"/abs/none.h\":-:not_found")
-    t |> equal(diagnostics(pp), "F 2:10 '/abs/none.h' file not found; searched: /abs/none.h")
+    t |> equal(diagnostics(pp), "F 2:10 '/abs/none.h' file not found")
 }
 
 [test(description = "a quoted #include_next skips the includer's folder; one in a file found by its quote folder warns and searches the whole path")]
@@ -1164,4 +1164,36 @@ def test_va_opt_missing_paren_after_number(t : T?) {
     var pp <- started([("main.c", "#define N(x,...) __VA_OPT__(1\n#define M(x,...) __VA_OPT__(a 1\n")])
     stream(pp)
     t |> equal(join([for (d in pp.diags); "{d.line} {d.what}"], " | "), "1 missing ')' after <numeric_constant> | 2 missing ')' after <numeric_constant>")
+}
+
+[test(description = "#pragma GCC warning and GCC error read their literals as clang's string parser reads them - an unknown escape's warning and an escape's error at its backslash, a raw invalid byte's warning at it, a refused UCN dropping the message - and print the value as clang prints source text: NUL as <U+0000>, a byte that starts no UTF-8 character as <FF> (clang 22 -E)")]
+def test_pragma_gcc_message_read_as_clang(t : T?) {
+    var pp <- started([("main.c", "#pragma GCC warning \"a\\qb\\0c\\777\\x80\"\n#pragma GCC error (\"x\\u0001\" \"y\")\n#pragma GCC warning \"\x80z\\u03b1\"\n")])
+    t |> equal(stream(pp), "")
+    t |> equal(diagnostics(pp), ("W 1:23 unknown escape sequence '\\q' | E 1:29 octal escape sequence out of range | W 1:13 aqb<U+0000>c<FF><80> | " +
+                                 "E 2:22 universal character name refers to a control character | W 3:22 illegal character encoding in string literal | W 3:13 <80>z\xce\xb1"))
+}
+
+[test(description = "a diagnostic quoting source text prints it as clang does: a byte that starts no UTF-8 character as <80>, a control, separator or unassigned code point as <U+XXXX>, any other as itself - #error and #warning text, a pop_macro name, a header not found (clang 22 -E)")]
+def test_quoted_source_printed_as_clang(t : T?) {
+    var pp <- started([("main.c", "#error a\x80\xcd\xb8\x01\x7f\xe2\x80\xa8" + "b\n#warning \xcd\xb8\n#pragma pop_macro(\"a\x80\xcd\xb8\")\n#pragma push_macro(\"b\\x80\")\n#pragma pop_macro(\"b\\x80\")\n")])
+    t |> equal(stream(pp), "")
+    t |> equal(diagnostics(pp), "E 1:2 a<80><U+0378><U+0001><U+007F><U+2028>b | W 2:2 <U+0378> | W 3:9 pragma pop_macro could not pop 'a<80><U+0378>', no matching push_macro")
+    var missing <- started([("main.c", "#include \"a\x80\xcd\xb8\xe2\x80\x8b\x01.h\"\n")])
+    t |> equal(stream(missing), "")
+    t |> equal(diagnostics(missing), "F 1:10 'a<80><U+0378>\xe2\x80\x8b<U+0001>.h' file not found")
+}
+
+[test(description = "an unterminated literal, an empty character constant and a backslash before a u, U or N that spells no UCN are clang's lexer warnings - \\U\{ its error - on a directive's line too and none in a skipped group, an #error line read raw (clang 22 -E)")]
+def test_lexer_literal_and_ucn_warnings(t : T?) {
+    var pp <- started([("main.c", "#if 0\n\"ab\n\\u12 ''\n#endif\n#define S \"ab\n#define T \\u12 \\N\{\} \\U\{41\} ''\nx 'a\n#if 1 \\u\n#endif\n#error \"ab \\u12\n")])
+    t |> equal(stream(pp), "x 'a")
+    t |> equal(lexer_diagnostics(pp), ("0:2:1 missing terminating '\"' character skipped | 0:3:1 incomplete universal character name; treating as '\\' followed by identifier skipped | " +
+                                       "0:3:6 empty character constant skipped | 0:5:11 missing terminating '\"' character | " +
+                                       "0:6:11 incomplete universal character name; treating as '\\' followed by identifier | " +
+                                       "0:6:16 empty delimited universal character name; treating as '\\' 'N' '\{' '\}' | 0:6:21 \\U used with no following hex digits | " +
+                                       "0:6:28 empty character constant | 0:7:3 missing terminating ' character | " +
+                                       "0:8:7 \\u used with no following hex digits; treating as '\\' followed by identifier"))
+    t |> equal([for (d in pp.lx.diags); d.warning ? "W" : "E"], ["W", "W", "W", "W", "W", "W", "E", "W", "W", "W"])
+    t |> equal(diagnostics(pp), "E 8:7 token is not a valid binary operator in a preprocessor subexpression | E 10:2 \"ab \\u12")
 }

@@ -5,7 +5,7 @@ describes how the pp-token lexer (section 4) and the `#if` evaluator (`ARCHITECT
 named UCN, `\N{NAME}`: a C23 form clang 22 also takes under the project's `-std=gnu17`, where its
 preprocessor reads the name in an identifier, a pp-number, an `#if` character constant and a `#line`
 or line-marker file name, and passes every other literal through as spelled. The preprocessor reads
-the first three as clang does, and not the last (section 92).
+all four as clang does (section 92).
 
 ## 91. The name table {#pp-ucn-table}
 
@@ -34,7 +34,10 @@ and its code point in hex, a `,` between two. That is a third of the bytes of th
 `table<string; uint>` literal, and a lookup needs no index built at load: it binary-searches the
 blocks by their first name, which each spells whole, then reads one block (`pp_ucn_name`).
 `UCN_DERIVED_PREFIXES` and `UCN_DERIVED_RANGES` hold the derived ranges, one prefix and its first
-and last code point a row, in code point order.
+and last code point a row, in code point order. `UCN_ESCAPED_RANGES` holds the code points from U+0080 on that clang's diagnostics print
+as `<U+XXXX>` (section 93), from the same `UnicodeData.txt`: every one whose general category is no
+letter, mark, number, punctuation, symbol, space separator or format character - controls, line and
+paragraph separators, surrogates, private use and the unassigned - in ordered first-last ranges.
 
 ## 92. Reading a name {#pp-ucn-names}
 
@@ -51,22 +54,42 @@ named UCN whose name resolves is the numeric UCN of its code point: the same che
 refuse it (section 4), the same symbol is interned (`decode_name`), and the token keeps its
 spelling. A name clang does not know ends the identifier before the backslash; first, the `\N{...}`
 through its `}` is one OTHER token with clang's error `'<name>' is not a valid Unicode character
-name` at the name's first byte - the name as clang prints it (`pp_printable_name`): a control,
-separator, private-use or noncharacter code point as `<U+XXXX>`, a byte that starts no UTF-8
-character as `<XX>`, but an unassigned code point as itself, which clang escapes too - on a
+name` at the name's first byte - the name printed as section 93 prints source text - on a
 directive's line too and not in a skipped group, where clang does not look the name up. `\N{}`, a
 `\N{` no `}` closes on its line and a `\N` with no `{` are no UCN: the name ends before the
-backslash, which first is an OTHER token alone, with no error.
+backslash, which first is an OTHER token alone, with clang's warning (section 94).
 
 A pp-number (`pp_number`) reads a UCN of every spelling - `\uXXXX`, `\UXXXXXXXX`, `\u{...}`,
 `\N{...}` - by the identifier's checks: one clang refuses (`UcnFault`) or one naming Unicode
 whitespace ends the number before its backslash - whose UCN is then read as the identifier rule
 reads one first, so for delimited digits past 32 bits the backslash alone - and any other continues
-it, a code point past U+10FFFF too, as clang lexes them. In an `#if` character constant (`named_escape`, `pp_eval.das`)
-the escape's value is the code point, checked as a numeric UCN's; a missing `{`, a missing `}`, an
-empty name and an unknown one are clang's four errors. The C-token stage sees the identifier's
-symbol, the decoded name. A named escape in any other literal stays unread (`compare/pp`
-`impl_ucn.c`), and so does a UCN, numeric or named, in a `#line` or line-marker file name
-(`unescape_line_name`, section 10): its letter stands for itself as an unknown escape's does
-(`a\u03b1` names `au03b1`), where clang decodes it and, refusing it, ignores the directive with its
-error.
+it, a code point past U+10FFFF too, as clang lexes them. In an `#if` character constant, a `#line`
+or line-marker file name and a `#pragma GCC warning` or `error` string (`pp_read_escape`,
+`pp_eval.das`) the escape's value is the code point, checked as a numeric UCN's; a missing `{`, a
+missing `}`, an empty name and an unknown one are clang's four errors. The C-token stage sees the
+identifier's symbol, the decoded name. A named escape in any other literal stays unread
+(`compare/pp` `impl_ucn.c`), as clang's `-E` passes it through.
+
+## 93. Printing source text in a message {#pp-ucn-printing}
+
+A diagnostic that quotes source bytes prints them as clang's `pushEscapedString` does, through one
+function, `pp_printable_name` (`pp_printable_text` for a string): printable ASCII and the blanks -
+space, tab, newline, vertical tab, form feed, carriage return - as themselves, any other ASCII byte
+as `<U+XXXX>`, a well-formed UTF-8 character as itself unless `UCN_ESCAPED_RANGES` holds its code
+point (section 91), then as `<U+XXXX>`, and a byte that starts no UTF-8 character as `<XX>`. The
+quoting messages are an unknown name's, `#error` and `#warning` text, `#pragma GCC warning` and
+`error` text, a pop_macro name, a header not found, a paste that forms no token and a number's
+invalid suffix. A probe of every code point through `#pragma GCC warning` under clang 22.1.8 prints
+exactly the table's code points escaped. An identifier clang quotes - a macro redefined, a
+function-like macro not defined - is printed raw, as clang prints an identifier.
+
+## 94. A backslash that spells no UCN {#pp-ucn-failed}
+
+A backslash the lexer hands out alone as an OTHER token, before a `u`, `U` or `N`, is read again as
+clang's `tryReadUCN` reads it (`failed_ucn`), and what clang says of it is a lexer diagnostic at the
+backslash: no hex digit after `\u` or `\U`, fewer than four or eight, a delimited `\u{` or `\N{`
+no `}` closes on its line, an empty `{}` and a `\N` with no `{` are clang's -Wunicode warnings
+(`treating as '\' followed by identifier` and its delimited forms); a delimited `\U{` is clang's
+error `\U used with no following hex digits`, and digits past 32 bits, closed or not, its error
+`hex escape sequence out of range` at the letter. Each is given on a directive's line too and
+none in a skipped group, which clang lexes raw.

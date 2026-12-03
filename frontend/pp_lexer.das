@@ -110,6 +110,7 @@ struct PpDiag {
     undecided : bool    //!< met in a group an undecided conditional chose, which may not be clang's
     compile : bool      //!< clang's compile raises it and its `-E` does not: `-E` passes the byte through
     literal : bool      //!< the bad byte of a prefixed literal, clang's compile error once its parser reads the token
+    warning : bool      //!< clang's warning, not its error: a literal no quote closes, an empty character constant, a UCN that fails
     pname : int         //!< the presumed file name `#line` gives the place, an index of the directive layer's `names`
     pline : uint        //!< the presumed line; both the directive layer's to set, 0 under the lexer alone
 }
@@ -145,8 +146,8 @@ def private hex_value(c : int) : int {
     return -1
 }
 
-// code point `cp` appended to `dst` in UTF-8
-def private put_utf8(var dst : array<uint8>; cp : uint) {
+//! Code point `cp` appended to `dst` in UTF-8.
+def pp_put_utf8(var dst : array<uint8>; cp : uint) {
     if (cp < 0x80u) {
         dst |> push(uint8(cp))
     } elif (cp < 0x800u) {
@@ -522,7 +523,7 @@ def private decode_name(var lx : PpLexer; p : uint8 const?; len : int) : bool {
         let u = read_ucn(p, i, len)
         return false if (ucn_fault(u) != UcnFault.none)
         if (u.cp <= 0x10FFFFu) {
-            put_utf8(lx.name, u.cp)
+            pp_put_utf8(lx.name, u.cp)
         }
         i = u.stop
     }
@@ -940,6 +941,103 @@ def private placed(var lx : PpLexer; t : FlexToken) {
     lx.tok.col = k > 0 && lx.splices[k - 1].at >= line_start ? lx.tok.offset - lx.splices[k - 1].orig + 1 : t.col
 }
 
+//! The place `shift` bytes of its spelling past the first byte of a token of the file `lx` reads,
+//! placed at `at`: the line splices in the token before that byte moved past, as clang places a
+//! character inside a token (`AdvanceToTokenCharacter`); the table is searched, `lx.applied` left.
+[arch(at="ARCHITECTURE.md#pp-phases")]
+def pp_place_past(lx : PpLexer; at : PpPlace; shift : int) : PpPlace {
+    var r = at
+    r.offset += shift
+    r.col += shift
+    return r if (empty(lx.splices) || shift <= 0)
+    var buffer = at.offset
+    for (sp in lx.splices) {
+        if (sp.from == at.offset) {
+            buffer = sp.at
+            break
+        }
+        break if (sp.from > at.offset)
+        buffer = at.offset - (sp.orig - sp.at)
+    }
+    let target = buffer + shift
+    var crossed = 0
+    for (sp in lx.splices) {
+        break if (sp.at > target)
+        continue if (sp.from < at.offset)
+        crossed++
+        r.offset = target + (sp.orig - sp.at)
+        r.col = r.offset - sp.orig + 1
+    }
+    r.line = at.line + crossed
+    return r
+}
+
+//! The place in the file of byte `at` of the working buffer of `lx`: its offset, line and column,
+//! the line splices before it counted.
+[arch(at="ARCHITECTURE.md#pp-phases")]
+def pp_buffer_place(lx : PpLexer; at : int) : PpPlace {
+    var shift = 0
+    var spliced = 0
+    var line_start = 0
+    for (sp in lx.splices) {
+        break if (sp.at > at)
+        shift = sp.orig - sp.at
+        spliced++
+        line_start = sp.orig
+    }
+    var newlines = 0
+    var last = -1
+    for (i in range(min(at, lx.flex.len))) {
+        if (unsafe(lx.flex.data[i]) == '\n'u8) {
+            newlines++
+            last = i
+        }
+    }
+    if (last >= 0) {
+        var last_shift = 0
+        for (sp in lx.splices) {
+            break if (sp.at > last)
+            last_shift = sp.orig - sp.at
+        }
+        line_start = max(line_start, last + last_shift + 1)
+    }
+    let offset = at + shift
+    return PpPlace(file = lx.file, offset = offset, line = 1 + newlines + spliced, col = offset - line_start + 1)
+}
+
+//! Where clang puts the end of a directive whose last token is `last` (its `eod` token): the
+//! newline or carriage return ending the line, past the blanks and the comments after the token,
+//! a block comment's own newlines and the line splices counted.
+[arch(at="ARCHITECTURE.md#pp-phases")]
+def pp_line_end_place(lx : PpLexer; last : PpToken) : PpPlace {
+    let end = last.offset + last.len
+    var b = end
+    for (sp in lx.splices) {
+        break if (sp.orig > end)
+        b = end - (sp.orig - sp.at)
+    }
+    let stop = lx.flex.len
+    while (b < stop) {
+        let c = int(unsafe(lx.flex.data[b]))
+        break if (c == '\n' || c == '\r')
+        let next = b + 1 < stop ? int(unsafe(lx.flex.data[b + 1])) : 0
+        if (c == '/' && next == '*') {
+            b += 2
+            while (b + 1 < stop && !(unsafe(lx.flex.data[b]) == '*'u8 && unsafe(lx.flex.data[b + 1]) == '/'u8)) {
+                b++
+            }
+            b += 2
+        } elif (c == '/' && next == '/') {
+            while (b < stop && unsafe(lx.flex.data[b]) != '\n'u8 && unsafe(lx.flex.data[b]) != '\r'u8) {
+                b++
+            }
+        } else {
+            b++
+        }
+    }
+    return pp_buffer_place(lx, min(b, stop))
+}
+
 //! `lx.tok` placed where the scanner's token `t` lies in the file
 def private place(var lx : PpLexer; t : FlexToken) {
     if (empty(lx.splices)) {
@@ -981,11 +1079,11 @@ def private diagnose_ucn(var lx : PpLexer; t : FlexToken) {
     lx.diags[length(lx.diags) - 1].when_skipped = fault != UcnFault.overflow && fault != UcnFault.unknown_name
 }
 
-// a delimiter byte as clang's diagnostic prints it: a printable ASCII byte and a blank but the newline
-// as itself, another ASCII byte as its code point, a byte past ASCII in hex
+// a byte as clang's diagnostic prints it: a printable ASCII byte and a blank as itself, another
+// ASCII byte as its code point, a byte past ASCII in hex
 def private raw_delimiter_char(b : int) : string {
     return "<{fmt(":02X", b)}>" if (b >= 0x80)
-    return to_char(b) if ((b >= ' ' && b < 0x7F) || b == '\t' || b == '\v' || b == '\f' || b == '\r')
+    return to_char(b) if ((b >= ' ' && b < 0x7F) || b == '\t' || b == '\n' || b == '\v' || b == '\f' || b == '\r')
     return "<U+{fmt(":04X", b)}>"
 }
 
@@ -1007,22 +1105,42 @@ def private utf8_char(p : uint8 const?; i, stop : int) : int2 {
     return int2(int(cp), n)
 }
 
-//! Whether the bytes `p[0 .. len)` are well-formed UTF-8 throughout, by the lexer's own reading
-//! (`utf8_char`).
-def pp_valid_utf8(p : uint8 const?; len : int) : bool {
-    var i = 0
-    while (i < len) {
-        let n = utf8_char(p, i, len).y
-        return false if (n == 0)
+//! The offset of the first byte of `p[from .. stop)` that starts no well-formed UTF-8 character, by
+//! the lexer's own reading (`utf8_char`); `stop` when there is none.
+def pp_first_invalid_utf8(p : uint8 const?; from, stop : int) : int {
+    var i = from
+    while (i < stop) {
+        let n = utf8_char(p, i, stop).y
+        return i if (n == 0)
         i += n
     }
-    return true
+    return stop
 }
 
-//! The bytes `p[from .. stop)` as clang's diagnostic prints a name in its message: an ASCII byte as
-//! `raw_delimiter_char` prints it, a code point that is a control character, a line or paragraph
-//! separator, a private-use character or a noncharacter as `<U+XXXX>`, any other as itself, and a
-//! byte that starts no UTF-8 character as `<XX>`.
+//! Whether the bytes `p[0 .. len)` are well-formed UTF-8 throughout (`pp_first_invalid_utf8`).
+def pp_valid_utf8(p : uint8 const?; len : int) : bool => pp_first_invalid_utf8(p, 0, len) == len
+
+// whether clang's diagnostics print code point `cp`, U+0080 or past, as `<U+XXXX>` (`UCN_ESCAPED_RANGES`)
+def private escaped_code_point(cp : uint) : bool {
+    var lo = 0
+    var hi = length(UCN_ESCAPED_RANGES) - 1
+    while (lo < hi) {
+        let mid = (lo + hi + 1) / 2
+        if (UCN_ESCAPED_RANGES[mid].x <= cp) {
+            lo = mid
+        } else {
+            hi = mid - 1
+        }
+    }
+    return cp >= UCN_ESCAPED_RANGES[lo].x && cp <= UCN_ESCAPED_RANGES[lo].y
+}
+
+//! The bytes `p[from .. stop)` as clang's diagnostic prints source text in its message
+//! (`pushEscapedString`): an ASCII byte as `raw_delimiter_char` prints it, a code point
+//! `UCN_ESCAPED_RANGES` holds - a control, a separator past U+0020's, a private-use, a surrogate or
+//! an unassigned one - as `<U+XXXX>`, any other as itself, and a byte that starts no UTF-8
+//! character as `<XX>`. Every diagnostic quoting source bytes prints them through it.
+[arch(at="ARCHITECTURE_UCN.md#pp-ucn-printing")]
 def pp_printable_name(p : uint8 const?; from, stop : int) : string {
     return build_string() $(var out) {
         var i = from
@@ -1036,8 +1154,7 @@ def pp_printable_name(p : uint8 const?; from, stop : int) : string {
             }
             if (c.y == 1) {
                 out |> write(raw_delimiter_char(cp))
-            } elif ((cp >= 0x80 && cp < 0xA0) || cp == 0x2028 || cp == 0x2029 || (cp >= 0xE000 && cp <= 0xF8FF) || cp >= 0xF0000
-                    || (cp >= 0xFDD0 && cp <= 0xFDEF) || (cp & 0xFFFE) == 0xFFFE) {
+            } elif (escaped_code_point(uint(cp))) {
                 out |> write("<U+{fmt(":04X", cp)}>")
             } else {
                 for (k in range(c.y)) {
@@ -1048,6 +1165,9 @@ def pp_printable_name(p : uint8 const?; from, stop : int) : string {
         }
     }
 }
+
+//! The bytes of `s` as clang's diagnostic prints source text in its message (`pp_printable_name`).
+def pp_printable_text(s : string) : string => empty(s) ? "" : pp_printable_name(unsafe(reinterpret<uint8 const?>(s)), 0, length(s))
 
 // the offset just past the first `"` of the string literal token `t`
 def private literal_open(lx : PpLexer; t : FlexToken) : int {
@@ -1215,6 +1335,110 @@ def private diagnose_name_chars(var lx : PpLexer; t : FlexToken) {
     }
 }
 
+//! What clang's lexer says of the backslash at `p[0]`, of the `len` bytes at `p`, when the `u`, `U`
+//! or `N` after it spells no UCN, read as clang reads one: `what` empty when it says nothing, else
+//! an error or a warning `shift` bytes past the backslash.
+struct private UcnFailure {
+    what : string
+    shift : int
+    error : bool
+}
+
+// clang's warning that the UCN of kind `kind` at a backslash is delimited but not closed or empty
+def private delimited_failure(kind : int; closed : bool) : UcnFailure {
+    return UcnFailure(what = (closed ? "empty delimited universal character name; treating as '\\' '{to_char(kind)}' '\{' '\}'"
+                                     : "incomplete delimited universal character name; treating as '\\' '{to_char(kind)}' '\{' identifier"))
+}
+
+// clang's warning that the UCN at a backslash ends before its digits do
+def private incomplete_failure : UcnFailure => UcnFailure(what = "incomplete universal character name; treating as '\\' followed by identifier")
+
+// what clang's `tryReadNamedUCN` says of the `\N` at `p[0]` when no name in braces follows it
+def private failed_named_ucn(p : uint8 const?; len : int) : UcnFailure {
+    return incomplete_failure() if (len < 3 || int(unsafe(p[2])) != '{')
+    var k = 3
+    while (k < len && int(unsafe(p[k])) != '}' && int(unsafe(p[k])) != '\n' && int(unsafe(p[k])) != '\r') {
+        k++
+    }
+    return delimited_failure('N', false) if (k == len || int(unsafe(p[k])) != '}')
+    return delimited_failure('N', true) if (k == 3)
+    return UcnFailure()
+}
+
+[arch(at="ARCHITECTURE_UCN.md#pp-ucn-failed")]
+def private failed_ucn(p : uint8 const?; len : int) : UcnFailure {
+    let kind = len > 1 ? int(unsafe(p[1])) : 0
+    return failed_named_ucn(p, len) if (kind == 'N')
+    return UcnFailure() if (kind != 'u' && kind != 'U')
+    let digits = kind == 'u' ? 4 : 8
+    var k = 2
+    var delimited = false
+    var closed = false
+    var count = 0
+    var cp = 0u
+    while (count != digits || delimited) {
+        let c = k < len ? int(unsafe(p[k])) : 0
+        if (!delimited && count == 0 && c == '{') {
+            delimited = true
+            k++
+            continue
+        }
+        if (delimited && c == '}') {
+            closed = true
+            break
+        }
+        let v = hex_value(c)
+        if (v < 0) {
+            break if (!delimited)
+            return delimited_failure(kind, false)
+        }
+        return UcnFailure(what = "hex escape sequence out of range", shift = 1, error = true) if ((cp & 0xF0000000u) != 0u)
+        cp = (cp << 4u) | uint(v)
+        k++
+        count++
+    }
+    if (count == 0) {
+        return delimited_failure(kind, true) if (closed)
+        return UcnFailure(what = "\\{to_char(kind)} used with no following hex digits; treating as '\\' followed by identifier")
+    }
+    return UcnFailure(what = "\\U used with no following hex digits", error = true) if (delimited && kind == 'U')
+    return incomplete_failure() if (!delimited && count != digits)
+    return UcnFailure()
+}
+
+//! clang's lexer diagnostic at the OTHER token `t` when it is a backslash before a `u`, `U` or `N`
+//! that spells no UCN (`failed_ucn`): diagnosed on a directive's line too; false for any other token
+[arch(at="ARCHITECTURE_UCN.md#pp-ucn-failed")]
+def private diagnose_failed_ucn(var lx : PpLexer; t : FlexToken) : bool {
+    return false if (t.len != 1 || int(unsafe(lx.flex.data[t.start])) != '\\')
+    let f = failed_ucn(unsafe(lx.flex.data + t.start), lx.flex.len - t.start)
+    return false if (empty(f.what))
+    diagnose(lx, f.what)
+    lx.diags[length(lx.diags) - 1].offset += f.shift
+    lx.diags[length(lx.diags) - 1].col += f.shift
+    lx.diags[length(lx.diags) - 1].on_lines = true
+    lx.diags[length(lx.diags) - 1].warning = !f.error
+    return true
+}
+
+//! clang's lexer warning at the OTHER token `t` when it is a literal no quote closes on its line,
+//! or an empty character constant: diagnosed on a directive's line too; false for any other token
+[arch(at="ARCHITECTURE_PP.md#pp-diags")]
+def private diagnose_open_literal(var lx : PpLexer; t : FlexToken) : bool {
+    var open = t.start
+    while (open < t.start + t.len && is_alnum(int(unsafe(lx.flex.data[open])))) {
+        open++
+    }
+    return false if (open == t.start + t.len)
+    let quote = int(unsafe(lx.flex.data[open]))
+    return false if (quote != '"' && quote != '\'')
+    let empty_char = quote == '\'' && open + 2 == t.start + t.len && int(unsafe(lx.flex.data[open + 1])) == '\''
+    diagnose(lx, empty_char ? "empty character constant" : quote == '"' ? "missing terminating '\"' character" : "missing terminating ' character")
+    lx.diags[length(lx.diags) - 1].on_lines = true
+    lx.diags[length(lx.diags) - 1].warning = true
+    return true
+}
+
 //! clang's compile error at the OTHER token `t` when it is one character past ASCII: one Annex D
 //! admits past a name's first character is not allowed at its start, Unicode whitespace is clang's
 //! whitespace (no error), any other is unexpected. Its `-E` passes them through.
@@ -1259,7 +1483,7 @@ def pp_next(var lx : PpLexer) : bool {
         diagnose_literal_encoding(lx, t)
     } elif (t.kind == int(PpTok.IDENTIFIER) || t.kind == int(PpTok.UCN_IDENTIFIER) || t.kind == int(PpTok.PP_NUMBER)) {
         diagnose_name_chars(lx, t)
-    } elif (t.kind == int(PpTok.OTHER)) {
+    } elif (t.kind == int(PpTok.OTHER) && !diagnose_open_literal(lx, t) && !diagnose_failed_ucn(lx, t)) {
         diagnose_other_char(lx, t)
     }
     if (t.kind == int(PpTok.BAD_RAW_STRING)) {

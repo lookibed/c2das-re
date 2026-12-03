@@ -801,7 +801,7 @@ def pp2_tokens(unit : string; entries, search : array<string>; var result : Pp2R
         seen = length(pp.diags)
         for (i in range(lexer_seen, length(pp.lx.diags))) {
             let d & = unsafe(pp.lx.diags[i])
-            if (d.compile) {
+            if (d.compile || d.warning) {
                 continue
             } elif (d.undecided) {
                 result.pp3_at |> push(length(tokens))

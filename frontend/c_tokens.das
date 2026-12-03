@@ -616,7 +616,7 @@ def private diagnosed(var unit : CUnit; var marks : ReadMarks&; done : bool) : b
     let consumed = done ? length(unit.pp.lx.diags) : unit.pp.lexer_diags_seen
     for (k in range(marks.lexer, consumed)) {
         let d & = unsafe(unit.pp.lx.diags[k])
-        continue if (d.skipped || d.directive || d.literal)
+        continue if (d.skipped || d.directive || d.literal || d.warning)
         if (d.pline != 0u) {
             earliest(unit, best, Met(file = d.file, line = d.line, col = d.col, text = "{unit.pp.names[d.pname]}:{int(d.pline)}:{d.col}: {d.what}"))
         } else {

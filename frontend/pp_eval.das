@@ -47,6 +47,27 @@ struct PpEvalDiag {
     token : int
     what : string
     past : bool     //!< placed just past `token`, as clang places the end of a token
+    shift : int     //!< placed this many bytes of its spelling past `token`'s first, as clang places an escape's
+}
+
+//! A diagnostic of an escape sequence `pp_read_escape` read: at byte `at` of the literal - the
+//! escape's backslash, a UCN name's first byte - an error or a warning, and whether clang's literal
+//! parser marks the literal failed for it (`drops`), which a `#line` name and an `#if` constant
+//! answer by dropping the literal.
+struct PpEscapeDiag {
+    at : int
+    error : bool
+    drops : bool
+    what : string
+}
+
+//! An escape sequence read (`pp_read_escape`): its value, a code point for a UCN (`ucn`), and the
+//! byte after it; `failed` for a UCN clang refuses, which gives no character.
+struct PpEscape {
+    value : uint64
+    next : int
+    ucn : bool
+    failed : bool
 }
 
 //! The answers of the feature queries of one dialect (`__has_builtin`, `__has_attribute`, ...), as
@@ -186,6 +207,12 @@ def private fail(var ev : PpEval; token : int; what : string) : bool {
     return false
 }
 
+// an error `shift` bytes into the spelling of token `token`, as clang places one in a number
+def private fail_at(var ev : PpEval; token, shift : int; what : string) : bool {
+    ev.diags |> push(PpEvalDiag(error = true, token = token, what = what, shift = shift))
+    return false
+}
+
 def private warn(var ev : PpEval; token : int; what : string) {
     ev.diags |> push(PpEvalDiag(error = false, token = token, what = what))
 }
@@ -270,22 +297,61 @@ def private read_suffix(ev : PpEval; i, from : int) : tuple<ok : bool; unsigned 
 // digit after a decimal or octal constant
 def private is_letter_digit(c : int) : bool => digit_value(c) >= 10 && digit_value(c) < 16 && c != 'e' && c != 'E'
 
-// the floating constant from byte `j` of token `i`, at its `.` or exponent: "exponent has no
-// digits" when an exponent has none, else the floating constant's error
+// whether bytes `from` to `stop` of token `i` are a floating suffix clang takes: at most one of
+// `f`, `l`, `q`, `f16` in either case and at most one imaginary `i` or `j`, in either order
+def private floating_suffix(ev : PpEval; i, from, stop : int) : bool {
+    var j = from
+    var kind = false
+    var imaginary = false
+    while (j < stop) {
+        let c = byte_at(ev, i, j) | 0x20
+        if (c == 'i' || c == 'j') {
+            return false if (imaginary)
+            imaginary = true
+            j++
+        } elif (c == 'f' || c == 'l' || c == 'q') {
+            return false if (kind)
+            kind = true
+            j += c == 'f' && byte_at(ev, i, j + 1) == '1' && byte_at(ev, i, j + 2) == '6' ? 3 : 1
+        } else {
+            return false
+        }
+    }
+    return true
+}
+
+// clang's error for the floating constant of token `i`, its digits in `radix` (10 or 16) ending at
+// byte `from`, a `.` or an exponent there, each at the byte clang places it: a hex one with no digit
+// or no exponent, an exponent with no digits, a suffix it does not take, else the floating constant
+// in a preprocessor expression at the token
+[arch(at="ARCHITECTURE_EVAL.md#pp-eval-literals")]
 def private floating_error(var ev : PpEval; i, from, radix : int) : bool {
     var j = from
     if (byte_at(ev, i, j) == '.') {
         j++
-        while (digit_value(byte_at(ev, i, j)) < radix) {
+        while (j < ev.toks[i].len && digit_value(byte_at(ev, i, j)) < radix) {
             j++
         }
     }
+    if (radix == 16 && from == 2 && j <= from + 1) {
+        return fail_at(ev, i, j, "hexadecimal floating constant requires a significand")
+    }
     let c = byte_at(ev, i, j)
     if (radix == 16 ? (c == 'p' || c == 'P') : (c == 'e' || c == 'E')) {
+        let exponent = j
         j += byte_at(ev, i, j + 1) == '+' || byte_at(ev, i, j + 1) == '-' ? 2 : 1
         if (!is_number(byte_at(ev, i, j))) {
-            return fail(ev, i, "exponent has no digits")
+            return fail_at(ev, i, exponent, "exponent has no digits")
         }
+        while (is_number(byte_at(ev, i, j))) {
+            j++
+        }
+    } elif (radix == 16) {
+        return fail_at(ev, i, j, "hexadecimal floating constant requires an exponent")
+    }
+    let n = ev.toks[i].len
+    if (!floating_suffix(ev, i, j, n)) {
+        return fail_at(ev, i, j, "invalid suffix '{pp_printable_name(unsafe(addr(ev.text[ev.toks[i].at + j])), 0, n - j)}' on floating constant")
     }
     return fail(ev, i, "floating point literal in preprocessor expression")
 }
@@ -316,8 +382,8 @@ def private number_value(var ev : PpEval; i : int; var v : PpValue; live : bool)
         j++
     }
     let c = byte_at(ev, i, j)
-    if (j < n && (c == '.' || (radix == 16 ? (c == 'p' || c == 'P') : radix != 2 && (c == 'e' || c == 'E')))) {
-        return floating_error(ev, i, j, radix)
+    if (j < n && radix != 2 && (c == '.' || (radix == 16 ? (c == 'p' || c == 'P') : (c == 'e' || c == 'E')))) {
+        return floating_error(ev, i, j, radix == 16 ? 16 : 10)
     }
     let digits_end = j
     let kind = radix == 2 ? "binary" : radix == 8 ? "octal" : "decimal"
@@ -326,13 +392,13 @@ def private number_value(var ev : PpEval; i : int; var v : PpValue; live : bool)
     for (k in range(digits_from, digits_end)) {
         let d = digit_value(byte_at(ev, i, k))
         if (d >= radix) {
-            return fail(ev, i, "invalid digit '{to_char(byte_at(ev, i, k))}' in {kind} constant")
+            return fail_at(ev, i, k, "invalid digit '{to_char(byte_at(ev, i, k))}' in {kind} constant")
         }
         too_large ||= value > (0xFFFFFFFFFFFFFFFFul - uint64(d)) / uint64(radix)
         value = value * uint64(radix) + uint64(d)
     }
     if (radix != 16 && j < n && is_letter_digit(c)) {
-        return fail(ev, i, "invalid digit '{to_char(c)}' in {kind} constant")
+        return fail_at(ev, i, j, "invalid digit '{to_char(c)}' in {kind} constant")
     }
     let suffix = read_suffix(ev, i, digits_end)
     if (!suffix.ok) {
@@ -340,7 +406,7 @@ def private number_value(var ev : PpEval; i : int; var v : PpValue; live : bool)
         if (last == 'i' || last == 'j') {
             return fail(ev, i, "floating point literal in preprocessor expression")
         }
-        return fail(ev, i, "invalid suffix '{slice_bytes(ev, ev.toks[i].at + digits_end, n - digits_end)}' on integer constant")
+        return fail_at(ev, i, digits_end, "invalid suffix '{pp_printable_name(unsafe(addr(ev.text[ev.toks[i].at + digits_end])), 0, n - digits_end)}' on integer constant")
     }
     if (suffix.size_t) {
         ev.diags |> push(PpEvalDiag(error = true, token = i, what = "'size_t' suffix for literals is a C++23 feature"))
@@ -374,132 +440,250 @@ def private utf8_at(ev : PpEval; i, j : int) : int2 {
     return int2(cp, j + count + 1)
 }
 
-// why clang refuses the code point `c` of a UCN (C11 6.4.3): a surrogate or a value past 0x10FFFF,
-// a control character, or a basic character other than `$`, `@` and `` ` ``; "" when it takes it
-def private ucn_error(c : uint64) : string {
-    return "invalid universal character" if ((c >= 0xD800ul && c <= 0xDFFFul) || c > 0x10FFFFul)
-    return "" if (c >= 0xA0ul || c == 0x24ul || c == 0x40ul || c == 0x60ul)
-    return "universal character name refers to a control character" if (c < 0x20ul || c >= 0x7Ful)
-    return "character '{to_char(int(c))}' cannot be specified by a universal character name"
+// clang's diagnostic of the escape at `at` into `diags`; false, so a reader can return it
+def private escape_diag(var diags : array<PpEscapeDiag>; at : int; error, drops : bool; what : string) : bool {
+    diags |> push(PpEscapeDiag(at = at, error = error, drops = drops, what = what))
+    return false
 }
 
-// a UCN's code point `c` checked (`ucn_error`), then against the literal's type: a plain constant
-// takes ASCII alone
-def private ucn_value(var ev : PpEval; i : int; c : uint64; ordinary : bool; mask : uint64) : bool {
-    let why = ucn_error(c)
-    return fail(ev, i, why) if (!empty(why))
-    return fail(ev, i, "character too large for enclosing character literal type") if ((ordinary && c >= 0x80ul) || c > mask)
-    return true
+// the escape's letter `e` as clang's unknown-escape warning prints it: a printable ASCII byte as
+// itself, any other as `x` and the hex of its value as a signed char widened to 32 bits
+def private unknown_escape_text(e : int) : string {
+    return to_char(e) if (e >= 0x20 && e < 0x7F)
+    let widened = e >= 0x80 ? uint(e) | 0xFFFFFF00u : uint(e)
+    return "x{fmt(":X", widened)}"
 }
 
-// a delimited escape `\x{...}`, `\o{...}` or `\u{...}` from its first digit at byte `from`, clang's
-// extension under C17: the digits to the `}` in base 16, or 8 for `\o`; one past the type fails
-def private delimited_escape(var ev : PpEval; i, from, e : int; ordinary : bool; mask : uint64) : tuple<ok : bool; value : uint64; next : int> {
-    let n = ev.toks[i].len
-    let radix = e == 'o' ? 8 : 16
-    var j = from
-    var c = 0ul
-    var over = false
-    while (j < n - 1 && digit_value(byte_at(ev, i, j)) < radix) {
-        over ||= (c >> 60ul) != 0ul
-        c = c * uint64(radix) + uint64(digit_value(byte_at(ev, i, j)))
-        j++
-    }
-    if (j == from || byte_at(ev, i, j) != '}') {
-        return (ok = fail(ev, i, "delimited escape sequence is malformed"), value = 0ul, next = j)
-    }
-    j++
-    if (e == 'u') {
-        return (ok = ucn_value(ev, i, over ? 0xFFFFFFFFFFFFFFFFul : c, ordinary, mask), value = c, next = j)
-    }
-    if (over || (c & ~mask) != 0ul) {
-        return (ok = fail(ev, i, "{e == 'o' ? "octal" : "hex"} escape sequence out of range"), value = 0ul, next = j)
-    }
-    return (ok = true, value = c, next = j)
+// the digits of a delimited escape (`delimited_digits`): their value, the byte after the `}`, whether
+// a `}` closed them, a digit of another radix was met, a digit shifted bits out of 32, and how many
+// digits, valid or not, there were
+struct private Delimited {
+    value : uint
+    next : int
+    closed : bool
+    bad : bool
+    over : bool
+    count : int
 }
 
-// a named escape `\N{...}` from the byte after its `N`, `j`: the code point its name names
-// (`pp_ucn_name`), checked as a UCN's; clang's error for no `{`, no `}`, no name or one it does not know
+// the hex (`radix` 16) or octal (8) digits of a delimited escape at `at` from `from`, past its `{`,
+// to the `}` before `stop`; a digit of neither radix is clang's error, which drops the literal
+def private delimited_digits(p : uint8 const?; at, from, stop, radix : int; var diags : array<PpEscapeDiag>) : Delimited {
+    var r = Delimited(next = from)
+    let bits = uint(radix == 16 ? 4 : 3)
+    while (r.next < stop) {
+        let c = int(unsafe(p[r.next]))
+        r.next++
+        if (c == '}') {
+            r.closed = true
+            return r
+        }
+        r.count++
+        let d = digit_value(c)
+        if (d >= radix) {
+            r.bad = true
+            escape_diag(diags, at, true, true, "invalid digit '{to_char(c)}' in escape sequence")
+            continue
+        }
+        r.over ||= (r.value >> (32u - bits)) != 0u
+        r.value = (r.value << bits) | uint(d)
+    }
+    return r
+}
+
+// a UCN escape `\u`, `\U`, `\u{...}` or `\N{...}` at `at` before `stop`, as clang's
+// ProcessUCNEscape reads one in a literal: its code point, or its error - every one drops the literal
 [arch(at="ARCHITECTURE_UCN.md#pp-ucn-names")]
-def private named_escape(var ev : PpEval; i, j : int; ordinary : bool; mask : uint64) : tuple<ok : bool; value : uint64; next : int> {
-    let n = ev.toks[i].len
-    if (byte_at(ev, i, j) != '{') {
-        return (ok = fail(ev, i, "expected '\{' after '\\N' escape sequence"), value = 0ul, next = j)
+def private ucn_escape(p : uint8 const?; at, stop : int; var diags : array<PpEscapeDiag>) : PpEscape {
+    let e = int(unsafe(p[at + 1]))
+    var r = PpEscape(next = at + 2, ucn = true, failed = true)
+    if (e == 'N') {
+        if (r.next >= stop || int(unsafe(p[r.next])) != '{') {
+            escape_diag(diags, at, true, true, "expected '\{' after '\\N' escape sequence")
+            return r
+        }
+        var close = r.next + 1
+        while (close < stop && int(unsafe(p[close])) != '}' && int(unsafe(p[close])) != '\n' && int(unsafe(p[close])) != '\r') {
+            close++
+        }
+        if (close >= stop || close == r.next + 1) {
+            escape_diag(diags, at, true, true, close >= stop ? "incomplete universal character name" : "delimited escape sequence cannot be empty")
+            r.next = close >= stop ? stop : close + 1
+            return r
+        }
+        r.next = close + 1
+        let cp = pp_ucn_name(p, at + 3, close)
+        if (cp < 0) {
+            escape_diag(diags, at + 3, true, true, "'{pp_printable_name(p, at + 3, close)}' is not a valid Unicode character name")
+            return r
+        }
+        r.value = uint64(cp)
+    } elif (e == 'u' && r.next < stop && int(unsafe(p[r.next])) == '{') {
+        let d = delimited_digits(p, at, r.next + 1, stop, 16, diags)
+        r.next = d.next
+        if (d.over) {
+            escape_diag(diags, at, true, true, "hex escape sequence out of range")
+            return r
+        }
+        if (!d.closed) {
+            escape_diag(diags, at, true, true, "expected '\}'")
+            return r
+        }
+        if (d.count == 0) {
+            escape_diag(diags, at, true, true, "delimited escape sequence cannot be empty")
+            return r
+        }
+        return r if (d.bad)
+        r.value = uint64(d.value)
+    } else {
+        if (r.next >= stop || digit_value(int(unsafe(p[r.next]))) >= 16) {
+            escape_diag(diags, at, true, true, "\\{to_char(e)} used with no following hex digits")
+            return r
+        }
+        let digits = e == 'u' ? 4 : 8
+        var value = 0u
+        var count = 0
+        while (count < digits && r.next < stop && digit_value(int(unsafe(p[r.next]))) < 16) {
+            value = (value << 4u) | uint(digit_value(int(unsafe(p[r.next]))))
+            r.next++
+            count++
+        }
+        if (count != digits) {
+            escape_diag(diags, at, true, true, "incomplete universal character name")
+            return r
+        }
+        r.value = uint64(value)
     }
-    var close = j + 1
-    while (close < n - 1 && byte_at(ev, i, close) != '}') {
-        close++
+    let c = r.value
+    if ((c >= 0xD800ul && c <= 0xDFFFul) || c > 0x10FFFFul) {
+        escape_diag(diags, at, true, true, "invalid universal character")
+        return r
     }
-    if (close >= n - 1 || close == j + 1) {
-        let what = close >= n - 1 ? "incomplete universal character name" : "delimited escape sequence cannot be empty"
-        return (ok = fail(ev, i, what), value = 0ul, next = close)
+    if (c < 0xA0ul && c != 0x24ul && c != 0x40ul && c != 0x60ul) {
+        let what = c >= 0x20ul && c < 0x7Ful ? "character '{to_char(int(c))}' cannot be specified by a universal character name" : "universal character name refers to a control character"
+        escape_diag(diags, at, true, true, what)
+        return r
     }
-    let at = ev.toks[i].at
-    let cp = pp_ucn_name(unsafe(addr(ev.text[at])), j + 1, close)
-    if (cp < 0) {
-        return (ok = fail(ev, i, "'{pp_printable_name(unsafe(addr(ev.text[at])), j + 1, close)}' is not a valid Unicode character name"), value = 0ul, next = close + 1)
-    }
-    return (ok = ucn_value(ev, i, uint64(cp), ordinary, mask), value = uint64(cp), next = close + 1)
+    r.failed = false
+    return r
 }
 
-// the escape sequence at byte `j` of the character constant `i` (C11 6.4.4.4): its value and the
-// byte after it; an octal escape past the type is clang's error and keeps its low bits, a hex
-// escape or a UCN past it fails the constant
-def private read_escape(var ev : PpEval; i, at : int; ordinary : bool; mask : uint64) : tuple<ok : bool; value : uint64; next : int> {
-    let n = ev.toks[i].len
-    let e = byte_at(ev, i, at + 1)
-    var j = at + 2
-    var c = 0ul
-    if ((e == 'x' || e == 'o' || e == 'u') && byte_at(ev, i, j) == '{') {
-        return delimited_escape(ev, i, j + 1, e, ordinary, mask)
-    } elif (e == 'N') {
-        return named_escape(ev, i, j, ordinary, mask)
+// a `\x` escape at `p[at]`, plain or delimited, as clang's `ProcessCharEscape` reads it (`pp_read_escape`)
+def private hex_escape(p : uint8 const?; at, stop : int; wide : uint; dropped : bool; var diags : array<PpEscapeDiag>) : PpEscape {
+    var r = PpEscape(next = at + 2)
+    if (r.next < stop && int(unsafe(p[r.next])) == '{') {
+        let d = delimited_digits(p, at, r.next + 1, stop, 16, diags)
+        r.next = d.next
+        if (d.count == 0 && d.closed) {
+            escape_diag(diags, at, true, true, "delimited escape sequence cannot be empty")
+        } elif (!dropped && !d.bad && (d.over || (d.value & ~wide) != 0u)) {
+            escape_diag(diags, at, true, true, "hex escape sequence out of range")
+        }
+        if (!d.closed) {
+            escape_diag(diags, at, true, false, "expected '\}'")
+        }
+        r.value = uint64(d.value & wide)
+        return r
+    }
+    if (r.next >= stop || digit_value(int(unsafe(p[r.next]))) >= 16) {
+        escape_diag(diags, at, true, false, "\\x used with no following hex digits")
+        return r
+    }
+    var value = 0u
+    var over = false
+    while (r.next < stop && digit_value(int(unsafe(p[r.next]))) < 16) {
+        over ||= (value & 0xF0000000u) != 0u
+        value = (value << 4u) | uint(digit_value(int(unsafe(p[r.next]))))
+        r.next++
+    }
+    if (!dropped && (over || (value & ~wide) != 0u)) {
+        escape_diag(diags, at, true, true, "hex escape sequence out of range")
+    }
+    r.value = uint64(value & wide)
+    return r
+}
+
+// a `\o\{...\}` escape at `p[at]` as clang's `ProcessCharEscape` reads it (`pp_read_escape`)
+def private delimited_octal_escape(p : uint8 const?; at, stop : int; wide : uint; dropped : bool; var diags : array<PpEscapeDiag>) : PpEscape {
+    var r = PpEscape(next = at + 2)
+    if (r.next >= stop || int(unsafe(p[r.next])) != '{') {
+        escape_diag(diags, at, true, true, "expected '\{' after '\\o' escape sequence")
+        return r
+    }
+    if (r.next + 1 < stop && int(unsafe(p[r.next + 1])) == '}') {
+        escape_diag(diags, at, true, true, "delimited escape sequence cannot be empty")
+    }
+    let d = delimited_digits(p, at, r.next + 1, stop, 8, diags)
+    r.next = d.next
+    if (!dropped && !d.bad && d.count > 0 && (d.over || (d.value & ~wide) != 0u)) {
+        escape_diag(diags, at, true, true, "octal escape sequence out of range")
+    }
+    if (!d.closed) {
+        escape_diag(diags, at, true, false, "expected '\}'")
+    }
+    r.value = uint64(d.value & wide)
+    return r
+}
+
+//! The escape sequence at `p[at]`, a backslash, of a literal whose characters end before `stop` and
+//! are `mask` wide (0xFF a plain one's), as clang's literal parser reads it (C11 6.4.4.4, its
+//! delimited and named extensions): its value - a code point for a UCN - and the byte after it, each
+//! diagnostic into `diags` at clang's byte. An octal escape past the width, a `\x` with no digit and
+//! a delimited one no `}` closes are errors that keep the literal, the value cut to the width; any
+//! other error drops it. A hex or a delimited octal escape past the width is no error once the
+//! literal is `dropped`, as clang tests its literal's failure there. An unknown escape is its
+//! character with clang's warning.
+def pp_read_escape(p : uint8 const?; at, stop : int; mask : uint64; dropped : bool; var diags : array<PpEscapeDiag>) : PpEscape {
+    let e = at + 1 < stop ? int(unsafe(p[at + 1])) : 0
+    var r = PpEscape(next = at + 2)
+    let wide = uint(mask & 0xFFFFFFFFul)
+    if (e == 'u' || e == 'U' || e == 'N') {
+        return ucn_escape(p, at, stop, diags)
+    } elif (e == 'x') {
+        return hex_escape(p, at, stop, wide, dropped, diags)
     } elif (e >= '0' && e <= '7') {
-        c = uint64(e - '0')
+        var value = uint(e - '0')
         var k = 1
-        while (k < 3 && byte_at(ev, i, j) >= '0' && byte_at(ev, i, j) <= '7' && j < n - 1) {
-            c = c * 8ul + uint64(byte_at(ev, i, j) - '0')
-            j++
+        while (k < 3 && r.next < stop && int(unsafe(p[r.next])) >= '0' && int(unsafe(p[r.next])) <= '7') {
+            value = value * 8u + uint(int(unsafe(p[r.next])) - '0')
+            r.next++
             k++
         }
-        if ((c & ~mask) != 0ul) {
-            ev.diags |> push(PpEvalDiag(error = true, token = i, what = "octal escape sequence out of range"))
+        if ((value & ~wide) != 0u) {
+            escape_diag(diags, at, true, false, "octal escape sequence out of range")
         }
-    } elif (e == 'x') {
-        var any = false
-        var over = false
-        while (j < n - 1 && digit_value(byte_at(ev, i, j)) < 16) {
-            over ||= (c >> 60ul) != 0ul
-            c = (c << 4ul) | uint64(digit_value(byte_at(ev, i, j)))
-            j++
-            any = true
-        }
-        if (!any) {
-            return (ok = fail(ev, i, "\\x used with no following hex digits"), value = 0ul, next = j)
-        }
-        if (over || (c & ~mask) != 0ul) {
-            return (ok = fail(ev, i, "hex escape sequence out of range"), value = 0ul, next = j)
-        }
-    } elif (e == 'u' || e == 'U') {
-        for (_k in range(e == 'u' ? 4 : 8)) {
-            let d = digit_value(byte_at(ev, i, j))
-            if (j >= n - 1 || d >= 16) {
-                return (ok = fail(ev, i, "incomplete universal character name"), value = 0ul, next = j)
-            }
-            c = (c << 4ul) | uint64(d)
-            j++
-        }
-        if (!ucn_value(ev, i, c, ordinary, mask)) {
-            return (ok = false, value = 0ul, next = j)
-        }
+        r.value = uint64(value & wide)
+    } elif (e == 'o') {
+        return delimited_octal_escape(p, at, stop, wide, dropped, diags)
     } else {
         let simple = pp_escape_value(e)
-        if (simple < 0) {
-            warn(ev, i, "unknown escape sequence '\\{to_char(e)}'")
+        if (simple < 0 && e != '(' && e != '{' && e != '[' && e != '%') {
+            escape_diag(diags, at, false, false, "unknown escape sequence '\\{unknown_escape_text(e)}'")
         }
-        c = uint64(simple < 0 ? e : simple)
+        r.value = uint64(simple >= 0 ? simple : e)
     }
-    return (ok = true, value = c, next = j)
+    return r
+}
+
+// the escape sequence at byte `j` of the character constant `i` (`pp_read_escape`, its diagnostics
+// at their bytes): its value and the byte after it; a UCN past the constant's type is clang's error
+// at the constant, and it and an error that drops the literal make `ok` false, the constant read on
+// to its end as clang reads it; `dropped` when an earlier escape dropped it
+def private read_escape(var ev : PpEval; i, j : int; ordinary : bool; mask : uint64; dropped : bool) : tuple<ok : bool; value : uint64; next : int> {
+    var diags : array<PpEscapeDiag>
+    let at = ev.toks[i].at
+    let esc = pp_read_escape(unsafe(addr(ev.text[at])), j, ev.toks[i].len - 1, mask, dropped, diags)
+    var ok = true
+    ev.diags |> reserve(length(ev.diags) + length(diags))
+    for (d in diags) {
+        ev.diags |> push(PpEvalDiag(error = d.error, token = i, what = d.what, shift = d.at))
+        ok &&= !d.drops
+    }
+    return (ok = false, value = 0ul, next = esc.next) if (!ok || esc.failed)
+    if (esc.ucn && ((ordinary && esc.value >= 0x80ul) || esc.value > mask)) {
+        return (ok = fail(ev, i, "character too large for enclosing character literal type"), value = 0ul, next = esc.next)
+    }
+    return (ok = true, value = esc.value, next = esc.next)
 }
 
 // a character constant as clang's CharLiteralParser reads it (C11 6.4.4.4), then its type's
@@ -519,6 +703,7 @@ def private char_value(var ev : PpEval; i : int; var v : PpValue) : bool {
     var acc = 0ul
     var too_long = false
     var first = 0ul
+    var dropped = false
     while (j < n - 1) {
         var c = 0ul
         var escaped = false
@@ -532,8 +717,8 @@ def private char_value(var ev : PpEval; i : int; var v : PpValue) : bool {
             c = uint64(cp.x)
         } else {
             escaped = true
-            let esc = read_escape(ev, i, j, ordinary, mask)
-            return false if (!esc.ok)
+            let esc = read_escape(ev, i, j, ordinary, mask, dropped)
+            dropped ||= !esc.ok
             c = esc.value
             j = esc.next
         }
@@ -548,27 +733,29 @@ def private char_value(var ev : PpEval; i : int; var v : PpValue) : bool {
         count++
     }
     if (count > 1 && !ordinary) {
-        return fail(ev, i, "wide character literals may not contain multiple characters")
+        return fail(ev, i, "{wide ? "wide" : "Unicode"} character literals may not contain multiple characters")
     }
-    var bits = 0ul
-    var unsigned = false
-    var vwidth = width
-    if (count > 1) {
-        warn(ev, i, too_long ? "character constant too long for its type" : "multi-character character constant")
-        bits = acc
-        vwidth = ev.target.int_width
-        unsigned = ev.target.char_unsigned
-    } else {
-        bits = first
-        unsigned = ordinary ? ev.target.char_unsigned : wide ? ev.target.wchar_unsigned : true
+    if (count > 1 && count != 4) {
+        warn(ev, i, "multi-character character constant")
     }
-    let vmask = vwidth >= 64 ? 0xFFFFFFFFFFFFFFFFul : (1ul << uint64(vwidth)) - 1ul
-    bits &= vmask
-    if (!unsigned && vwidth < 64 && (bits & (1ul << uint64(vwidth - 1))) != 0ul) {
+    return false if (dropped)
+    if (count > 1 && too_long) {
+        warn(ev, i, "character constant too long for its type")
+    }
+    let multi = count > 1
+    let unsigned = ordinary || multi ? ev.target.char_unsigned : wide ? ev.target.wchar_unsigned : true
+    v = typed_char_value(multi ? acc : first, multi ? ev.target.int_width : width, unsigned)
+    return true
+}
+
+// a character constant's `bits` in its type, `width` bits wide and `unsigned` or not, as intmax_t
+def private typed_char_value(bits_in : uint64; width : int; unsigned : bool) : PpValue {
+    let vmask = width >= 64 ? 0xFFFFFFFFFFFFFFFFul : (1ul << uint64(width)) - 1ul
+    var bits = bits_in & vmask
+    if (!unsigned && width < 64 && (bits & (1ul << uint64(width - 1))) != 0ul) {
         bits |= ~vmask
     }
-    v = PpValue(bits = bits, unsigned = unsigned)
-    return true
+    return PpValue(bits = bits, unsigned = unsigned)
 }
 
 //! The value of the simple escape `\e` (C11 6.4.4.4, GNU's `\e` among them), -1 for an unknown one.

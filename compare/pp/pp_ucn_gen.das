@@ -52,6 +52,7 @@ struct UcnRange {
 struct UcnData {
     names : array<tuple<name : string; cp : uint>>
     ranges : array<UcnRange>
+    escaped : array<uint2>
 }
 
 // `s` in upper-case hex, four digits at least, as UnicodeData spells a code point
@@ -129,6 +130,37 @@ def private read_unicode_data(text : string; var data : UcnData; var error : str
         }
     }
     return true
+}
+
+// whether general category `g` is one clang's `isPrintable` or `isFormatting` takes: a letter, a
+// mark, a number, a punctuation, a symbol, a space separator or a format character
+def private printable_category(g : string) : bool => g == "Zs" || g == "Cf" || (length(g) == 2 && find("LMNPS", slice(g, 0, 1)) >= 0)
+
+// the code points from U+0080 on that UnicodeData.txt `text` gives no category clang prints as
+// itself - unassigned ones among them -, merged ranges in order; its rows already checked
+def private escaped_ranges(text : string) : array<uint2> {
+    var escaped : array<uint2>
+    var next = 0x80u
+    var first = 0u
+    for (line in split(text, "\n")) {
+        var inscope fields <- split(line, ";")
+        var cp = 0u
+        continue if (length(fields) < 3 || !parse_cp(fields[0], cp))
+        if (ends_with(fields[1], ", First>")) {
+            first = cp
+            continue
+        }
+        let from = ends_with(fields[1], ", Last>") ? first : cp
+        continue if (!printable_category(fields[2]) || cp < 0x80u)
+        if (from > next) {
+            escaped |> push(uint2(next, from - 1u))
+        }
+        next = max(next, cp + 1u)
+    }
+    if (next <= 0x10FFFFu) {
+        escaped |> push(uint2(next, 0x10FFFFu))
+    }
+    return <- escaped
 }
 
 // the aliases clang's table holds from NameAliases.txt into `data`
@@ -214,6 +246,14 @@ def private module_text(data : UcnData; version : string) : string {
         for (r, i in data.ranges, count(0)) {
             w |> write("    uint2(0x{cp_hex(r.first)}u, 0x{cp_hex(r.last)}u){i + 1 < length(data.ranges) ? "," : ""}\n")
         }
+        w |> write(")\n\n")
+        w |> write("//! The code points from U+0080 on that clang's diagnostics print as `<U+XXXX>`: those of no letter,\n")
+        w |> write("//! mark, number, punctuation, symbol, space separator or format category, unassigned ones among them;\n")
+        w |> write("//! ordered first and last code points.\n")
+        w |> write("let UCN_ESCAPED_RANGES = fixed_array<uint2>(\n")
+        for (r, i in data.escaped, count(0)) {
+            w |> write("    uint2(0x{cp_hex(r.x)}u, 0x{cp_hex(r.y)}u){i + 1 < length(data.escaped) ? "," : ""}\n")
+        }
         w |> write(")\n")
     }
 }
@@ -232,6 +272,7 @@ def generate_ucn_names(unicode_data, name_aliases, version : string; var error :
         }
     }
     sort(data.ranges) <| cmp_by(_.first)
+    data.escaped <- escaped_ranges(unicode_data)
     return module_text(data, version)
 }
 

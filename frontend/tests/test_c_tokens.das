@@ -209,7 +209,7 @@ def test_line_markers(t : T?) {
         t |> equal(lexed("# 4294967296 \"a.c\""), "error: t.c:1:3: line marker directive requires a positive integer argument")
         t |> equal(lexed("x\n# 4 \"a.c\" 2\ny"), "error: t.c:2:11: invalid line marker flag '2': cannot pop empty include stack")
         t |> equal(lexed("#line x"), "error: t.c:1:7: #line directive requires a positive integer argument")
-        t |> equal(lexed("#include \"other.h\"\nx"), "error: t.c:1:10: 'other.h' file not found; searched: .")
+        t |> equal(lexed("#include \"other.h\"\nx"), "error: t.c:1:10: 'other.h' file not found")
     }
     t |> run("a warning is no error") @(t : T?) {
         t |> equal(lexed("#ifdef A\n#endif B\nx"), "I:x")
@@ -337,7 +337,7 @@ def test_scratch_spellings(t : T?) {
 [test(description = "an error of the preprocessor ends the read at its place: a directive's, a fatal `#include`'s, the lexer's under `#line`, and a token an expansion makes")]
 def test_preprocessor_errors(t : T?) {
     t |> equal(expanded([("main.c", "int a;\n#error boom\nint b;")]), "error: main.c:2:2: boom")
-    t |> equal(expanded([("main.c", "int a;\n#include \"h.h\"")]), "error: main.c:2:10: 'h.h' file not found; searched: .")
+    t |> equal(expanded([("main.c", "int a;\n#include \"h.h\"")]), "error: main.c:2:10: 'h.h' file not found")
     t |> equal(expanded([("main.c", "#include \"h.h\""), ("h.h", "x\n#error inner")]), "error: h.h:2:2: inner")
     t |> equal(expanded([("main.c", "#line 10 \"q.c\"\nx /* b")]), "error: q.c:10:3: unterminated /* comment")
     t |> equal(expanded([("main.c", "#define AT(x) x @\nint a;\n  AT(1)")]), "error: main.c:3:3: stray '@'")

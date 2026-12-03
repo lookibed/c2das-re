@@ -455,6 +455,7 @@ struct Preprocessor {
     lexer_diags_seen : int              //!< the entries of `lx.diags` whose token was consumed, and so marked
     poisoned : table<int; bool>         //!< the names `#pragma GCC poison` poisoned: any later use is an error
     reading_raw : bool                  //!< a `#pragma` line is being read: a poisoned name in it is no use the read reports
+    pragma_operator : bool              //!< `pp.line` is a `_Pragma` operand's, not a `#pragma` line's: its end is the operator's place
     va_args_param : bool                //!< a C99 variadic macro's replacement list is being read: `__VA_ARGS__` in it is its parameter
     sym_gcc : int
     sym_clang : int
@@ -1070,6 +1071,11 @@ def private eval_condition(var pp : Preprocessor; at : PpToken; undecided : bool
             if (d.past) {
                 place.col += place.len
                 place.offset += place.len
+            } elif (d.shift > 0 && place.spelling.line == 0) {
+                let moved = pp_place_past(pp.lx, PpPlace(file = place.file, offset = place.offset, line = place.line, col = place.col), d.shift)
+                place.offset = moved.offset
+                place.line = moved.line
+                place.col = moved.col
             }
             diagnose_held(pp, severity, place, d.what)
             pp.diags[length(pp.diags) - 1].undecided ||= undecided && near_macro(pp, d.token)
@@ -1541,7 +1547,7 @@ def private enter_file(var pp : Preprocessor; at : PpToken; spelled : string; ne
     var tried : array<string>
     let found = search_file(pp, name, angled, from, tried)
     if (empty(found._0)) {
-        include_failed(pp, at, spelled, "'{name}' file not found; searched: {join(tried, ", ")}")
+        include_failed(pp, at, spelled, "'{pp_printable_text(name)}' file not found")
         return
     }
     let identity = pp.provider->identity(found._0)
@@ -1685,52 +1691,64 @@ def private line_number_error(marker : bool; kind : int; number : int64) : strin
     return "{marker ? "GNU line marker" : "#line"} directive requires a simple digit sequence"
 }
 
-// the value of the hex digit `c`, -1 for none
-def private hex_digit(c : int) : int {
-    return c - '0' if (is_number(c))
-    return c - 'a' + 10 if (c >= 'a' && c <= 'f')
-    return c - 'A' + 10 if (c >= 'A' && c <= 'F')
-    return -1
-}
-
-//! the file name of the `#line` string literal `text[at .. at+len)`, its quotes off and its escapes
-//! read as clang's string literal reads them - simple, octal of up to three digits, hex keeping the
-//! low byte, an unknown one its character - into `scratch` with a zero after it
-def private unescape_line_name(var scratch : array<uint8>; text : array<uint8>; at, len : int) {
-    scratch |> clear()
-    let end = at + len - 1
-    var i = at + 1
-    while (i < end) {
-        var c = int(text[i])
-        i++
-        if (c == '\\' && i < end) {
-            let e = int(text[i])
-            i++
-            if (e >= '0' && e <= '7') {
-                c = e - '0'
-                for (_k in range(2)) {
-                    let d = i < end ? int(text[i]) - '0' : -1
-                    break if (d < 0 || d > 7)
-                    c = c * 8 + d
-                    i++
-                }
-            } elif (e == 'x') {
-                c = 0
-                while (i < end && hex_digit(int(text[i])) >= 0) {
-                    c = ((c << 4) | hex_digit(int(text[i]))) & 0xFF
-                    i++
-                }
-            } else {
-                let simple = pp_escape_value(e)
-                c = simple >= 0 ? simple : e
-            }
-        }
-        scratch |> push(uint8(c & 0xFF))
+//! the diagnostic `what` at the held token `at`, `shift` bytes of its spelling past its first when it
+//! stands at its own place (`pp_place_past`); one a macro's body wrote stays at the macro's use
+def private diagnose_held_past(var pp : Preprocessor; severity : PpSeverity; at : PpHeld; shift : int; what : string) {
+    var place = at
+    if (shift > 0 && at.spelling.line == 0) {
+        let moved = pp_place_past(pp.lx, PpPlace(file = at.file, offset = at.offset, line = at.line, col = at.col), shift)
+        place.offset = moved.offset
+        place.line = moved.line
+        place.col = moved.col
     }
-    scratch |> push(0u8)
+    diagnose_held(pp, severity, place, what)
 }
 
-//! the presumed name `pp.name_scratch` holds (`unescape_line_name`), an index of `pp.names`: looked
+//! the plain string literal `text[h.at ..]` of the held token `h` - a `#line` or line marker file
+//! name, a `#pragma GCC error` message - appended to `out` as clang's string literal parser reads
+//! it: each escape's value (`pp_read_escape`), a UCN's in UTF-8, every other byte as it is, and the
+//! first byte that starts no UTF-8 character of each run between two escapes clang's warning, each
+//! diagnostic at its byte (`diagnose_held_past`); false when clang's parser drops the literal
+[arch(at="ARCHITECTURE_PP.md#pp-line")]
+def private read_plain_string(var pp : Preprocessor; var out : array<uint8>; text : array<uint8>; h : PpHeld) : bool {
+    let p = unsafe(addr(text[0]))
+    let stop = h.at + h.len - 1
+    var kept = true
+    var run = h.at + 1
+    var i = run
+    var inscope diags : array<PpEscapeDiag>
+    out |> reserve(length(out) + h.len)
+    while (i <= stop) {
+        if (i < stop && text[i] != '\\'u8) {
+            i++
+            continue
+        }
+        let bad = pp_first_invalid_utf8(p, run, i)
+        if (bad < i) {
+            diagnose_held_past(pp, PpSeverity.warning, h, bad - h.at, "illegal character encoding in string literal")
+        }
+        for (k in range(run, i)) {
+            out |> push(text[k])
+        }
+        break if (i == stop)
+        diags |> clear()
+        let e = pp_read_escape(p, i, stop, 0xFFul, !kept, diags)
+        for (d in diags) {
+            diagnose_held_past(pp, d.error ? PpSeverity.error : PpSeverity.warning, h, d.at - h.at, d.what)
+            kept &&= !d.drops
+        }
+        if (!e.ucn) {
+            out |> push(uint8(e.value))
+        } elif (!e.failed) {
+            pp_put_utf8(out, uint(e.value))
+        }
+        i = e.next
+        run = i
+    }
+    return kept
+}
+
+//! the presumed name `pp.name_scratch` holds (`read_plain_string`), an index of `pp.names`: looked
 //! up in place, a string made only for a name the unit has not reported before
 def private scratch_name_id(var pp : Preprocessor) : int {
     let view = unsafe(reinterpret<string>(unsafe(addr(pp.name_scratch[0]))))
@@ -1759,11 +1777,29 @@ def private diagnose_number(var pp : Preprocessor; marker : bool; number : int64
     }
 }
 
+//! the number the held token `i` of `pp.line` spells, as `line_number` reads it, with the
+//! diagnostics of `diagnose_number` in `#line`'s words at that token (`diagnose_held_past`)
+def private held_number_checked(var pp : Preprocessor; i : int) : int64 {
+    let h = pp.line[i]
+    let number = h.kind == int(PpTok.PP_NUMBER) ? held_number(pp, i) : -1l
+    if (h.kind != int(PpTok.PP_NUMBER) || number < 0l) {
+        let shift = number == -1l && h.kind == int(PpTok.PP_NUMBER) ? first_non_digit(pp.line_text, h.at, h.len) : 0
+        diagnose_held_past(pp, PpSeverity.error, h, shift, line_number_error(false, h.kind, number))
+        return number
+    }
+    let warning = line_number_warning(false, pp.line_text, h.at, number)
+    if (!empty(warning)) {
+        diagnose_held(pp, PpSeverity.warning, h, warning)
+    }
+    return number
+}
+
 //! `#line N "name"`, and the line marker `# N "name" flags...` (`marker`, the number already read):
-//! the next line reports line N, and of file `name` when one is given
+//! the next line reports line N, and of file `name` when one is given. A `#line` whose first token
+//! names a macro reads its whole line expanded (`line_expanded`); otherwise the tokens after the
+//! number are read expanded (`line_tail`), as clang reads both
 [arch(at="ARCHITECTURE_PP.md#pp-line")]
 def private do_line(var pp : Preprocessor; marker : bool) {
-    let what = marker ? "line marker" : "#line"
     if (!marker && !next_on_line(pp)) {
         diagnose_at(pp, PpSeverity.error, past_last_tok(pp), "#line directive requires a positive integer argument")
         return
@@ -1773,63 +1809,135 @@ def private do_line(var pp : Preprocessor; marker : bool) {
         pp.unexpanded |> push(pp.emitted)
     }
     if (pp.lx.tok.kind == int(PpTok.IDENTIFIER) && pp.expansion != null) {
-        let named = pp.lx.tok
         read_line(pp, true)
         pp.expansion->expand_line(pp, false)
-        line_expanded(pp, named)
+        line_expanded(pp)
         return
     }
     let number = current_number(pp)
+    diagnose_number(pp, marker, number)
     if (pp.lx.tok.kind != int(PpTok.PP_NUMBER) || number < 0l) {
-        diagnose_number(pp, marker, number)
         pp.diags[length(pp.diags) - 1].undecided ||= by_macro
         skip_rest(pp)
         return
     }
-    diagnose_number(pp, marker, number)
+    let seen = length(pp.diags)
+    let undecided = line_tail(pp)
+    line_operands(pp, marker, 0, number)
+    for (k in range(seen, length(pp.diags))) {
+        pp.diags[k].undecided ||= undecided
+    }
+}
+
+//! the tokens of a `#line` or line marker line after its number into `pp.line`, macro-expanded as
+//! clang reads them when an expansion is set; with none, true when one of them names a macro, the
+//! line noted (`pp.unexpanded`) as one only the expansion reads as clang does
+def private line_tail(var pp : Preprocessor) : bool {
+    pp.line |> clear()
+    pp.line_text |> clear()
+    return false if (!next_on_line(pp))
+    read_line(pp, true)
+    if (pp.expansion != null) {
+        pp.expansion->expand_line(pp, false)
+        return false
+    }
+    for (h in pp.line) {
+        if (h.kind == int(PpTok.IDENTIFIER) && pp_defined(pp, h.sym)) {
+            pp.unexpanded |> push(pp.emitted)
+            return true
+        }
+    }
+    return false
+}
+
+//! the tokens of `pp.line` from `from` on macro-expanded, as a clang pragma handler lexes the tokens
+//! after its name, those before kept as read; with no expansion set, true when one of them names a
+//! macro, the line noted (`pp.unexpanded`) as one only the expansion reads as clang does
+def private expand_line_tail(var pp : Preprocessor; from : int) : bool {
+    if (pp.expansion == null) {
+        for (k in range(from, length(pp.line))) {
+            if (pp.line[k].kind == int(PpTok.IDENTIFIER) && pp_defined(pp, pp.line[k].sym)) {
+                pp.unexpanded |> push(pp.emitted)
+                return true
+            }
+        }
+        return false
+    }
+    var head : array<PpHeld>
+    var head_text : array<uint8>
+    head |> reserve(from + length(pp.line))
+    head_text |> reserve(length(pp.line_text))
+    for (k in range(from)) {
+        var h = pp.line[k]
+        let at = length(head_text)
+        for (i in range(h.at, h.at + h.len)) {
+            head_text |> push(pp.line_text[i])
+        }
+        h.at = at
+        head |> push(h)
+    }
+    pp.line |> erase(0, from)
+    pp.expansion->expand_line(pp, false)
+    let shift = length(head_text)
+    for (h in pp.line) {
+        h.at += shift
+    }
+    head_text |> push_from(pp.line_text)
+    pp.line_text <- head_text
+    head |> push_from(pp.line)
+    pp.line <- head
+    return false
+}
+
+//! the operands of a `#line` or line marker (`marker`) from token `from` of `pp.line`, its number
+//! `number` read: a plain string literal, the file name (`read_plain_string`), then a marker's flags
+//! or, for `#line`, nothing more but clang's warning; the directive ignored with clang's error for
+//! another token, a name clang's string parser drops, or a flag clang refuses
+[arch(at="ARCHITECTURE_PP.md#pp-line")]
+def private line_operands(var pp : Preprocessor; marker : bool; from : int; number : int64) {
+    let n = length(pp.line)
     var name = -1
-    if (next_on_line(pp)) {
-        let start = pp.lx.flex.tok.start
-        let len = pp.lx.flex.tok.len
-        if (pp.lx.tok.kind != int(PpTok.STRING_LITERAL) || pp.lx.flex.bytes[start] != '"'u8) {
-            diagnose(pp, PpSeverity.error, "invalid filename for {what} directive")
-            skip_rest(pp)
+    if (from < n) {
+        let h = pp.line[from]
+        if (h.kind != int(PpTok.STRING_LITERAL) || pp.line_text[h.at] != '"'u8) {
+            diagnose_held(pp, PpSeverity.error, h, "invalid filename for {marker ? "line marker" : "#line"} directive")
             return
         }
-        unescape_line_name(pp.name_scratch, pp.lx.flex.bytes, start, len)
+        pp.name_scratch |> clear()
+        let kept = read_plain_string(pp, pp.name_scratch, pp.line_text, h)
+        pp.name_scratch |> push(0u8)
+        return if (!kept)
         let unnamed = length(pp.name_scratch) == 1
         name = scratch_name_id(pp)
         if (marker) {
-            let left = marker_flags(pp)
+            let left = marker_flags(pp, from + 1)
             return if (left == -2)
             name = unnamed && left >= 0 ? left : name
-        } else {
-            extra_tokens(pp, "line")
+        } elif (from + 1 < n) {
+            diagnose_held(pp, PpSeverity.warning, pp.line[from + 1], "extra tokens at end of #line directive")
         }
     }
     line_applied(pp, number, name)
 }
 
-//! a line marker's flags, as clang reads them: 1 or 2, then 3, then 4, each at most once, every one
-//! a `#line` number (`marker_flag`); 1 enters a presumed file and 2 leaves one this file entered. The
-//! name in force before the flag 1 a 2 leaves (`pp.marker_names`), -1 when no 2 left one, and -2,
-//! the marker ignored with clang's error, for any other flag or a 2 with no file to leave
+//! a line marker's flags, tokens `from` on of `pp.line`, as clang reads them: 1 or 2, then 3, then
+//! 4, each at most once, every one a `#line` number (`marker_flag`); 1 enters a presumed file and 2
+//! leaves one this file entered. The name in force before the flag 1 a 2 leaves (`pp.marker_names`),
+//! -1 when no 2 left one, and -2, the marker ignored with clang's error, for any other flag or a 2
+//! with no file to leave
 [arch(at="ARCHITECTURE_PP.md#pp-line")]
-def private marker_flags(var pp : Preprocessor) : int {
+def private marker_flags(var pp : Preprocessor; from : int) : int {
     var last = 0
     var first = 0
-    while (next_on_line(pp)) {
-        let flag = marker_flag(pp)
+    for (i in range(from, length(pp.line))) {
+        let flag = marker_flag(pp, i)
         let empty_pop = flag == 2 && last == 0 && pp.state.markers == 0
         if (empty_pop) {
-            diagnose(pp, PpSeverity.error, "invalid line marker flag '2': cannot pop empty include stack")
+            diagnose_held(pp, PpSeverity.error, pp.line[i], "invalid line marker flag '2': cannot pop empty include stack")
         } elif (flag >= 0 && !flag_follows(last, flag)) {
-            diagnose(pp, PpSeverity.error, "invalid flag line marker directive")
+            diagnose_held(pp, PpSeverity.error, pp.line[i], "invalid flag line marker directive")
         }
-        if (empty_pop || !flag_follows(last, flag)) {
-            skip_rest(pp)
-            return -2
-        }
+        return -2 if (empty_pop || !flag_follows(last, flag))
         first = last == 0 ? flag : first
         last = flag
     }
@@ -1845,14 +1953,12 @@ def private marker_flags(var pp : Preprocessor) : int {
     return -1
 }
 
-// the line marker flag the lexer's current token spells, read as a `#line` number with its
-// diagnostics in `#line`'s words (`diagnose_number`): -1 after its error, 0 - no flag - for a token
-// that is no number or a number past 32 bits, the value else, 5 for any past 4
-def private marker_flag(var pp : Preprocessor) : int {
-    return 0 if (pp.lx.tok.kind != int(PpTok.PP_NUMBER))
-    let number = current_number(pp)
-    return 0 if (number == -2l)
-    diagnose_number(pp, false, number)
+// the line marker flag token `i` of `pp.line` spells, read as a `#line` number with its diagnostics
+// in `#line`'s words (`held_number_checked`): -1 after its error, 0 - no flag - for a token that is
+// no number or a number past 32 bits, the value else, 5 for any past 4
+def private marker_flag(var pp : Preprocessor; i : int) : int {
+    return 0 if (pp.line[i].kind != int(PpTok.PP_NUMBER) || held_number(pp, i) == -2l)
+    let number = held_number_checked(pp, i)
     return number < 0l ? -1 : number > 4l ? 5 : int(number)
 }
 
@@ -1877,36 +1983,17 @@ def private line_applied(var pp : Preprocessor; number : int64; name : int) {
     }
 }
 
-//! `#line` of the macro-expanded tokens in `pp.line`, the first of the line the macro name `named`:
-//! a number, then a file name or nothing; each diagnostic at its token, one a macro gave at that
-//! macro's name, as clang places them - the number's at `named` - or just past the line's last token
-//! when nothing is left
+//! `#line` of the macro-expanded tokens in `pp.line`, the first of its line a macro's name: a number, its diagnostics at its token (`held_number_checked`, a macro's at its use), or just
+//! past the line's last token when nothing is left; then its operands (`line_operands`)
 [arch(at="ARCHITECTURE_PP.md#pp-line")]
-def private line_expanded(var pp : Preprocessor; named : PpToken) {
-    let n = length(pp.line)
-    let number = n >= 1 ? held_number(pp, 0) : -1l
-    if (n == 0 || pp.line[0].kind != int(PpTok.PP_NUMBER) || number < 0l) {
-        let place = n == 0 ? past_last_tok(pp) : named
-        diagnose_at(pp, PpSeverity.error, place, line_number_error(false, n == 0 ? int(PpTok.EOF) : pp.line[0].kind, number))
+def private line_expanded(var pp : Preprocessor) {
+    if (empty(pp.line)) {
+        diagnose_at(pp, PpSeverity.error, past_last_tok(pp), line_number_error(false, int(PpTok.EOF), -1l))
         return
     }
-    let warning = line_number_warning(false, pp.line_text, pp.line[0].at, number)
-    if (!empty(warning)) {
-        diagnose_at(pp, PpSeverity.warning, named, warning)
-    }
-    var name = -1
-    if (n >= 2) {
-        if (pp.line[1].kind != int(PpTok.STRING_LITERAL) || pp.line_text[pp.line[1].at] != '"'u8) {
-            diagnose_held(pp, PpSeverity.error, pp.line[1], "invalid filename for #line directive")
-            return
-        }
-        unescape_line_name(pp.name_scratch, pp.line_text, pp.line[1].at, pp.line[1].len)
-        name = scratch_name_id(pp)
-        if (n > 2) {
-            diagnose_held(pp, PpSeverity.warning, pp.line[2], "extra tokens at end of #line directive")
-        }
-    }
-    line_applied(pp, number, name)
+    let number = held_number_checked(pp, 0)
+    return if (pp.line[0].kind != int(PpTok.PP_NUMBER) || number < 0l)
+    line_operands(pp, false, 1, number)
 }
 
 // #pragma
@@ -2028,7 +2115,7 @@ def private push_pop_macro(var pp : Preprocessor) : bool {
         }
     }
     if (saved == -2) {
-        let name = pp_name(pp, sym)
+        let name = pp_printable_text(pp_name(pp, sym))
         diagnose_held(pp, PpSeverity.warning, pp.line[0], "pragma pop_macro could not pop '{name}', no matching push_macro")
         return true
     }
@@ -2051,7 +2138,7 @@ def private message_text(line : string) : string {
             from++
         }
     }
-    return slice(line, from)
+    return pp_printable_text(slice(line, from))
 }
 
 def private do_pragma(var pp : Preprocessor; at : PpToken) {
@@ -2081,8 +2168,16 @@ def private poison(var pp : Preprocessor) {
 //! the place just past the last token of `pp.line`, where clang places what the line's end cut off
 def private line_end(pp : Preprocessor) : PpHeld {
     var h = pp.line[length(pp.line) - 1]
-    h.offset += h.len
-    h.col += h.len
+    if (pp.pragma_operator) {
+        h.offset += h.len
+        h.col += h.len
+        return h
+    }
+    let place = pp_line_end_place(pp.lx, pp.last_tok)
+    h.offset = place.offset
+    h.line = place.line
+    h.col = place.col
+    h.spelling = PpPlace()
     return h
 }
 
@@ -2090,10 +2185,12 @@ def private line_end(pp : Preprocessor) : PpHeld {
 def private plain_string(pp : Preprocessor; i : int) : bool => line_is(pp, i, PpTok.STRING_LITERAL) && pp.line_text[pp.line[i].at] == '"'u8
 
 //! `#pragma GCC error` and `#pragma GCC warning`: an error or a warning whose text is the value of
-//! the plain string literals after it, joined, parenthesized or not; any other form is clang's
-//! error at clang's token
+//! the plain string literals after it, macro-expanded (`expand_line_tail`), read (`read_plain_string`) and joined, as clang prints it
+//! (`pp_printable_name`), parenthesized or not - none when clang's string parser drops one; any
+//! other form is clang's error at clang's token
 [arch(at="ARCHITECTURE_PP.md#pp-poison")]
 def private pragma_message(var pp : Preprocessor) {
+    return if (expand_line_tail(pp, 2))
     let is_error = pp.line[1].sym == pp.sym_error
     let kind = is_error ? "error" : "warning"
     let malformed = "pragma {kind} requires parenthesized string"
@@ -2111,14 +2208,12 @@ def private pragma_message(var pp : Preprocessor) {
         return
     }
     var text : array<uint8>
+    var kept = true
     while (plain_string(pp, i)) {
-        unescape_line_name(pp.name_scratch, pp.line_text, pp.line[i].at, pp.line[i].len)
-        text |> reserve(length(text) + length(pp.name_scratch))
-        for (k in range(length(pp.name_scratch) - 1)) {
-            text |> push(pp.name_scratch[k])
-        }
+        kept = read_plain_string(pp, text, pp.line_text, pp.line[i]) && kept
         i++
     }
+    return if (!kept)
     if (paren && !line_is(pp, i, PpTok.RPAREN)) {
         diagnose_held(pp, PpSeverity.error, i < length(pp.line) ? pp.line[i] : line_end(pp), malformed)
         return
@@ -2130,7 +2225,8 @@ def private pragma_message(var pp : Preprocessor) {
         diagnose_held(pp, PpSeverity.error, pp.line[i], malformed)
         return
     }
-    diagnose_held(pp, is_error ? PpSeverity.error : PpSeverity.warning, pp.line[1], slice(text, 0, length(text)))
+    let shown = !empty(text) ? pp_printable_name(unsafe(addr(text[0])), 0, length(text)) : ""
+    diagnose_held(pp, is_error ? PpSeverity.error : PpSeverity.warning, pp.line[1], shown)
 }
 
 //! The pragma whose tokens after `pragma` are `pp.line`, at `at`: `#pragma`'s, or `_Pragma`'s
@@ -2206,7 +2302,7 @@ def private dependency(var pp : Preprocessor) {
     if (empty(name)) {
         diagnose_held(pp, PpSeverity.error, pp.line[2], "empty filename")
     } elif (empty(search_file(pp, name, !quoted, 0, tried)._0)) {
-        diagnose_held(pp, PpSeverity.fatal, pp.line[2], "'{name}' file not found")
+        diagnose_held(pp, PpSeverity.fatal, pp.line[2], "'{pp_printable_text(name)}' file not found")
         pp.fatal = true
     }
 }

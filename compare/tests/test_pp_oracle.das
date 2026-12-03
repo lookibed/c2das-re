@@ -1036,7 +1036,7 @@ let UCN_DATA_ROWS = ("0000;<control>;Cc;0;BN;;;;;N;NULL;;;;\n0041;LATIN CAPITAL 
 // a NameAliases.txt of one alias of each kind
 let UCN_ALIAS_ROWS = "# NameAliases\n\n01A2;LATIN CAPITAL LETTER GHA;correction\n0000;NULL;control\nFEFF;BOM;abbreviation\n0080;PADDING CHARACTER;figment\nFEFF;BYTE ORDER MARK;alternate\n"
 
-[test(description = "the named-UCN generator: the explicit names and the correction, control and alternate aliases sorted and front-coded in one block - no abbreviation, no figment -, a shared prefix past the byte's reach held at its cap, the NR2 ranges and a family spelled by its own code points as derived ranges, Hangul's and the unnamed ranges none; an unknown range, a repeated name or a malformed row an error")]
+[test(description = "the named-UCN generator: the explicit names and the correction, control and alternate aliases sorted and front-coded in one block - no abbreviation, no figment -, a shared prefix past the byte's reach held at its cap, the NR2 ranges and a family spelled by its own code points as derived ranges, Hangul's and the unnamed ranges none; the code points past ASCII of no letter, mark, number, punctuation, symbol, space or format category - a control, a private-use range, the unassigned - the escaped ranges; an unknown range, a repeated name or a malformed row an error")]
 def test_ucn_names_generator(t : T?) {
     var error = ""
     let text = generate_ucn_names(UCN_DATA_ROWS, UCN_ALIAS_ROWS, "9.9.9", error)
@@ -1047,6 +1047,8 @@ def test_ucn_names_generator(t : T?) {
     t |> success(text |> contains("let UCN_NAME_BLOCKS = fixed_array<string>(\n{first_block}"), text)
     t |> success(text |> contains("let UCN_DERIVED_PREFIXES = fixed_array<string>(\n    \"CJK UNIFIED IDEOGRAPH-\",\n    \"CJK COMPATIBILITY IDEOGRAPH-\",\n    \"CJK COMPATIBILITY IDEOGRAPH-\"\n)"), text)
     t |> success(text |> contains("let UCN_DERIVED_RANGES = fixed_array<uint2>(\n    uint2(0x3400u, 0x4DBFu),\n    uint2(0xF900u, 0xF901u),\n    uint2(0xFA70u, 0xFA70u)\n)"), text)
+    t |> success(text |> contains(("let UCN_ESCAPED_RANGES = fixed_array<uint2>(\n    uint2(0x0080u, 0x00E8u),\n    uint2(0x00EAu, 0x33FFu),\n    uint2(0x4DC0u, 0xABFFu),\n" +
+                                   "    uint2(0xD7A4u, 0xF8FFu),\n    uint2(0xF902u, 0xFA6Fu),\n    uint2(0xFA71u, 0xFFFFu),\n    uint2(0x10002u, 0x10FFFFu)\n)")), text)
     error = ""
     generate_ucn_names("13460;<Egyptian Hieroglyph, First>;Lo;;\n143FA;<Egyptian Hieroglyph, Last>;Lo;;\n", "", "9.9.9", error)
     t |> equal(error, "UnicodeData.txt: no name rule for the range <Egyptian Hieroglyph, Last>")

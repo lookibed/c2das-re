@@ -209,6 +209,44 @@ def test_ucn_past_the_code_points_in_names(t : T?) {
     t |> equal(r.diags, "E 11:1 pasting formed '1\\', an invalid preprocessing token")
 }
 
+[test(description = "a #line or line-marker file name is read as clang's string literal parser reads it - octal, hex, simple, numeric, delimited and named escapes, a UCN as its UTF-8, an unknown escape its character with clang's warning at it -, its errors at the escape: a refused UCN, a hex escape past a byte, an empty or malformed delimited one ignore the directive, an octal one past a byte, \\x with no digits and an unclosed \\x\{ keep the name, the value cut; a byte that starts no UTF-8 character clang's warning at the first of its run; __FILE__ spells the name with a newline or a carriage return as \\n (clang 22 -E)")]
+def test_line_name_read_as_clang(t : T?) {
+    var r = expanded("#line 10 \"a\\101\\x42\\u03b1\\U0001F600\\u\{3b1\}\\x\{43\}\\o\{104\}\\N\{GREEK SMALL LETTER BETA\}\\u0024\\t\\e\\qz\"\n__FILE__ __LINE__\n")
+    t |> equal(r.out, "\"aAB\xce\xb1\xf0\x9f\x98\x80\xce\xb1" + "CD\xce\xb2$\t\x1bqz\" 10")
+    t |> equal(r.diags, "W 1:93 unknown escape sequence '\\q'")
+    r = expanded(("#line 10 \"a\\u0001\\u0002\\N\{BOGUS\}\\x100b\"\n__FILE__ __LINE__\n# 20 \"\\uD800\" 3\n__FILE__ __LINE__\n#line 30 \"\\u\{110000\}\" x\n__FILE__ __LINE__\n" +
+                  "#line 40 \"\\x\{4g\}\\o\{\}\\N\{\}\\N\\u\{\}\\u03\"\n__FILE__ __LINE__\n"))
+    t |> equal(r.out, "\"main.c\" 2 | \"main.c\" 4 | \"main.c\" 6 | \"main.c\" 8")
+    t |> equal(r.diags, ("E 1:12 universal character name refers to a control character | E 1:18 universal character name refers to a control character | " +
+                         "E 1:27 'BOGUS' is not a valid Unicode character name | E 3:7 invalid universal character | E 5:11 invalid universal character | " +
+                         "E 7:11 invalid digit 'g' in escape sequence | E 7:17 delimited escape sequence cannot be empty | E 7:21 delimited escape sequence cannot be empty | " +
+                         "E 7:25 expected '\{' after '\\N' escape sequence | E 7:27 delimited escape sequence cannot be empty | E 7:31 incomplete universal character name"))
+    r = expanded("#line 10 \"a\\777\\xg\\x\{41\"\n__FILE__ __LINE__\n#line 20 \"b\\400\\x\{42\"\n__FILE__ __LINE__\n")
+    t |> equal(r.out, "\"a\xff\" 10 | \"b\" 20")
+    t |> equal(r.diags, ("E 1:12 octal escape sequence out of range | E 1:16 \\x used with no following hex digits | E 1:19 expected '\}' | " +
+                         "E 3:12 octal escape sequence out of range | E 3:16 expected '\}'"))
+    r = expanded("#line 10 \"a\x80\x80\\n\xc3(b\xe9\"\n__FILE__ __LINE__\n# 20 \"\xff\"\n__FILE__ __LINE__\n")
+    t |> equal(r.out, "\"a\x80\x80\\n\xc3(b\xe9\" 10 | \"\xff\" 20")
+    t |> equal(r.diags, "W 1:12 illegal character encoding in string literal | W 1:16 illegal character encoding in string literal | W 3:7 illegal character encoding in string literal")
+    r = expanded("#line 10 \"a\\r\\nb\\n\\rc\\r\\rd\"\n__FILE__ __LINE__\n#line 20 \"a\\\n\\u0001b\"\n__FILE__ __LINE__\n")
+    t |> equal(r.out, "\"a\\nb\\nc\\n\\nd\" 10 | \"a\\nb\\nc\\n\\nd\" 13")
+    t |> equal(r.diags, "E 4:1 universal character name refers to a control character")
+}
+
+[test(description = "everything after a #line or line-marker number is macro-expanded as clang expands it: the name and the flags, extra tokens warned only when the expansion leaves any, a name's escape errors at the macro body's literal placed at the use (clang 22 -E: extra tokens at 11:10, the control-character UCN at 16:10)")]
+def test_line_operands_expanded(t : T?) {
+    let r = expanded(("#define S \"f.c\"\n#define F 1\n#define E\n#define X \"g.c\" x\n# 5 S\n__FILE__ __LINE__\n# 10 \"h.c\" F\n__FILE__ __LINE__\n#line 15 S E\n__FILE__ __LINE__\n" +
+                      "#line 20 X\n__FILE__ __LINE__\n#line 25 E\n__FILE__ __LINE__\n#define B \"\\u0001\"\n#line 30 B\n__FILE__ __LINE__\n"))
+    t |> equal(r.out, "\"f.c\" 5 | \"h.c\" 10 | \"f.c\" 15 | \"g.c\" 20 | \"g.c\" 25 | \"g.c\" 28")
+    t |> equal(r.diags, "W 11:10 extra tokens at end of #line directive | E 16:10 universal character name refers to a control character")
+}
+
+[test(description = "a paste error quotes the pasted text as clang prints source text: an unassigned code point as <U+0378>, a byte that starts no UTF-8 character as <80> (clang 22 -E)")]
+def test_paste_error_printed_as_clang(t : T?) {
+    let r = expanded("#define C(a,b) a##b\nC(1,\\u0378)\nC(+,\xcd\xb8)\nC(-,\"\x80\")\n")
+    t |> equal(r.diags, "E 3:1 pasting formed '+<U+0378>', an invalid preprocessing token | E 4:1 pasting formed '-\"<80>\"', an invalid preprocessing token")
+}
+
 [test(description = "__COUNTER__ counts from 0, __INCLUDE_LEVEL__ the files open below the current, __BASE_FILE__ the main file, and __DATE__, __TIME__, __TIMESTAMP__ the start's time in UTC")]
 def test_builtins(t : T?) {
     let r = expanded("__COUNTER__ __COUNTER__ __INCLUDE_LEVEL__\n#include \"h.h\"\n__DATE__ __TIME__ __TIMESTAMP__\n", [("h.h", "__INCLUDE_LEVEL__ __BASE_FILE__ __FILE__ __COUNTER__\n")])
@@ -242,7 +280,7 @@ def test_include_and_line_operands(t : T?) {
     t |> equal(r.diags, "")
     let spaced = expanded("#define LT <\n#include LT a.h >\nnot_reached\n", files)
     t |> equal(spaced.out, "")
-    t |> equal(spaced.diags, "F 2:2 ' a.h ' file not found; searched: ")
+    t |> equal(spaced.diags, "F 2:2 ' a.h ' file not found")
     let none = expanded("#define NONE\n#include NONE\nx\n", files)
     t |> equal(none.out, "x")
     t |> equal(none.diags, "E 2:2 expected \"FILENAME\" or <FILENAME>")

@@ -184,7 +184,7 @@ interned from the pool's bytes, read in place; a paste allocates no string.
 A name with no macro definition that the preprocessor answers itself becomes one token, not
 rescanned: `__LINE__` the presumed line of the end of its outermost call (the `)`, clang's rule for
 a call over several lines) or, read from the source, its own; `__FILE__` the presumed file name of
-the outermost call's name, `\` and `"` escaped; `__FILE_NAME__` its last component; `__BASE_FILE__`
+the outermost call's name, `\` and `"` escaped, a newline or CR `\n`; `__FILE_NAME__` its last component; `__BASE_FILE__`
 the main file; `__INCLUDE_LEVEL__` the files open below the current one; `__COUNTER__` 0, 1, ... in
 the order read. Each value is spelled into the `text` pool directly, no string made. `__DATE__`,
 `__TIME__` and `__TIMESTAMP__` show the time `pp_expand_start` is given, in UTC (`"Sep 9 2001"`,

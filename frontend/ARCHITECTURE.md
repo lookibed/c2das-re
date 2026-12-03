@@ -133,16 +133,15 @@ inside a string's `{...}` stays: it runs), and reports, each with the file and l
 - a `require` of `crt`, of `c_runtime` or of one of its modules, outside `include/tests/`;
 - the word `include`: the gate follows no text include, so a file here has none.
 
-It follows every `require` that names a file, a path ending in `.das` or a module whose
-`<name>.das` sits beside the requiring file, and names for a finding outside this folder the file
-here that reaches it. Under the folder itself a file is a `.das` file, which is checked, or a `.h`
-or `.md` file or a `.defs` table of `predefined/`, which hold no daslang; any other file (`.inc`,
-`.das.inc`, a `.defs` elsewhere) is a finding, since daslang can load it as source and the gate
-does not read it. A module that a module folder or daslib
-resolves (`strings`, `daslib/fio`, `crt`, dasFlex's `flex/...`) has no file beside the requirer and
-is not followed; dasFlex's `flex/` modules name no spawner and require no `cbind`.
-`include/tests/test_headers.das` requires `converter/emit.das` for the emitter's libc tables, and
-the gate walks that file and the converter modules it requires.
+It follows every `require` that names a file, a path ending in `.das` or a module whose `<name>.das`
+sits beside the requiring file, and names for a finding outside this folder the file here that
+reaches it. Under the folder itself a file is a `.das` file, which is checked, or a `.h` or `.md`
+file or a `.defs` table of `predefined/`, which hold no daslang; any other file (`.inc`, `.das.inc`,
+a `.defs` elsewhere) is a finding, since daslang can load it as source and the gate does not read
+it. A module that a module folder or daslib resolves (`strings`, `daslib/fio`, `crt`, dasFlex's
+`flex/...`) has no file beside the requirer and is not followed; dasFlex's `flex/` modules name no
+spawner and require no `cbind`. `include/tests/test_headers.das` requires `converter/emit.das` for
+the emitter's libc tables, and the gate walks that file and the converter modules it requires.
 
 ## 3. Macro definitions and the predefined-macro tables
 
@@ -222,17 +221,17 @@ hold never reaches one (the rules below), so `\u0069nt` is no keyword.
 
 ### Translation phases 1 and 2 {#pp-phases}
 
-`pp_open` skips a UTF-8 byte order mark at offset 0, as clang and gcc do: the first token keeps its
-byte offset and column (4) and has no space. It replaces no trigraph, as clang does by default
-under gnu17. A lone `\r` (no `\n` after it) is a newline to clang, in the line count and wherever a
-newline ends a token, so `pp_open` turns it into `\n`, one byte for one. It removes every line
-splice - a backslash, any blanks, then `\n`, `\r\n` or a lone `\r`; the blanks are clang's and gcc's
+`pp_open` skips a UTF-8 byte order mark at offset 0, as clang and gcc do (the first token keeps
+its byte offset and column, 4, and has no space), and replaces no trigraph, as clang under gnu17.
+A lone `\r` (no `\n` after it) is a newline to clang, in the line count and wherever a newline
+ends a token, so `pp_open` turns it into `\n`, one byte for one. It removes every line splice - a
+backslash, any blanks, then `\n`, `\r\n` or a lone `\r`; the blanks are clang's and gcc's
 extension - before the scanner runs, since a scanner rule that skipped one would set `has_space`
-and one that matched across it would need it in every pattern. A file with neither is lexed in
-its own bytes: `pp_open` takes the array over (`<-`), and one byte of spare capacity
-(`pp_read_file` leaves it) holds the scanner's end zero without a reallocation. A file with either
-is copied once into a working buffer, and a table records, per removed splice, the file offset of
-its backslash, the buffer offset where the bytes after it start and their offset in the file.
+and one that matched across it would need it in every pattern. A file with neither is lexed in its
+own bytes: `pp_open` takes the array over (`<-`), and one byte of spare capacity (`pp_read_file`
+leaves it) holds the scanner's end zero without a reallocation. A file with either is copied once
+into a working buffer, and a table records, per removed splice, the file offset of its backslash,
+the buffer offset where the bytes after it start and their offset in the file.
 
 A token is placed back through that table: the splices before its first byte give its file offset
 (the buffer offset plus their removed bytes) and its line (the buffer line plus their count, each
@@ -240,8 +239,9 @@ splice removing one newline); its column is the buffer column, or, when a splice
 buffer line before it, the distance from the byte after that splice's newline. The splices before
 its last byte give its end, so a token split by a splice (`in\` newline `t`) is one token at the
 offset of `i`, its length counting the splice. A token whose first byte comes right after a splice
-starts at that splice's backslash, where clang places it. The table is walked forward with the
-tokens: no search, and a file without splices pays a field copy per token.
+starts at that splice's backslash, where clang places it. The tokens walk the table forward, no
+search (a file without splices pays a field copy per token); a diagnostic's place in a token or at a
+directive's end searches it (`pp_place_past`, `pp_line_end_place`).
 
 ### The rules {#pp-tokens}
 
@@ -284,17 +284,17 @@ symbol drops as clang's does (`a\U00110000b` is `ab`), as clang's `-E` lexes the
 
 ### The token flags across comments {#pp-flags}
 
-`has_space` is set when any skipped text - whitespace, a newline or a comment - lies between a
-token and the one before it: it is dasFlex's flag, the token's start against the previous token's
-end. Clang's `LeadingSpace` differs after a newline, which clang does not count: a token first on
-its line has `StartOfLine` and no `LeadingSpace` unless blanks precede it on that line. The oracle
-maps the one onto the other (`compare/pp/ARCHITECTURE.md#flags`). `at_bol` is set for the first
-token of a file and a token a newline separates from the previous one. A block comment is one space
-(phase 3), so a newline inside it does not set `at_bol`: `x /*` newline `*/ # y` holds no directive
-in clang or gcc. The `/*` rule's action skips the comment itself, scanning the bytes for `*/`, and
-moves dasFlex's `prev_end_line` by the lines the comment spans, so the next token's line is
-compared with the comment's last line. A comment opening after a newline still leaves the next
-token at the start of its line, as the space it stands for would. The action leaves the start
-condition alone, so a comment before a header name keeps `pp_next_header_name`'s condition; with no
-`*/` it moves to the end of the file and stops the scanner as failed (dasFlex's `failed` and
-`err`), its token still the `/*`, which `pp_next` places for the diagnostic.
+`has_space` is set when any skipped text - whitespace, a newline or a comment - lies between a token
+and the one before it: it is dasFlex's flag, the token's start against the previous token's end.
+Clang's `LeadingSpace` differs after a newline, which clang does not count: a token first on its
+line has `StartOfLine` and no `LeadingSpace` unless blanks precede it on that line. The oracle maps
+the one onto the other (`compare/pp/ARCHITECTURE.md#flags`). `at_bol` is set for the first token of
+a file and a token a newline separates from the previous one. A block comment is one space (phase
+3), so a newline inside it does not set `at_bol`: `x /*` newline `*/ # y` holds no directive in
+clang or gcc. The `/*` rule's action skips the comment itself, scanning the bytes for `*/`, and
+moves dasFlex's `prev_end_line` by the lines the comment spans, so the next token's line is compared
+with the comment's last line. A comment opening after a newline still leaves the next token at the
+start of its line, as the space it stands for would. The action leaves the start condition alone, so
+a comment before a header name keeps `pp_next_header_name`'s condition; with no `*/` it moves to the
+end of the file and stops the scanner as failed (dasFlex's `failed` and `err`), its token still the
+`/*`, which `pp_next` places for the diagnostic.

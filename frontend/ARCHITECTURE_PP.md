@@ -101,7 +101,7 @@ clang's lookup does: gcc's `limits.h` includes `"syslimits.h"` beside it, whose 
 that folder; with none - in the main file, or under an inclusion found by an absolute path or by
 the main file's folder - it searches like `#include`, with clang's warning. The folder is the
 inclusion's, not the file's: one file reached twice from two folders searches on from each. A
-name found nowhere is a fatal error naming every folder searched (section 5). `#import` is
+name found nowhere is clang's fatal error, `'<name>' file not found` (section 5). `#import` is
 `#include` that first marks the file once, so a later `#import` or `#include` of it is skipped,
 as clang marks it.
 
@@ -144,10 +144,11 @@ block comment spanning lines inside the directive is not counted. A presumed lin
 unsigned and wraps; N is read as clang reads it, the error where a digit makes the value smaller
 (C99 6.10.4p3 leaves N past 2147483647 undefined: 5000000000 reads 705032704, 4294967296 is the
 error) or at a byte no digit is, a warning on a leading 0. A diagnostic sits at its token (a macro's
-at its name), past the last one for a missing operand. The name's escapes are a string literal's but
-a UCN's (`ARCHITECTURE_UCN.md#pp-ucn-names`). A GNU line marker `# N "name" flags` does the same;
-its flags, each read as N is, are 1 or 2, then 3, then 4, once each: any other, and a 2 no 1 in its
-file opened, is clang's error and the marker is ignored. Flag 1 enters a presumed file, 2 leaves
+at its name), past the last one for a missing operand. What follows N is macro-expanded as clang
+expands it, the name read as clang's string parser reads it (`read_plain_string`): an error that
+drops the literal ignores the directive. A GNU line marker `# N "name" flags` does the same; its
+flags, read as N is, are 1 or 2, then 3, then 4, once each: any other, and a 2 no 1 in its file
+opened, is clang's error and the marker is ignored. Flag 1 enters a presumed file, 2 leaves
 one; each open flag-1 marker keeps the name in force before it (`pp.marker_names`; a file's close
 with it, `PpFileState.markers`): a flag 2 with an empty name returns to that name, as in clang.
 
@@ -247,7 +248,9 @@ active while clang reads it: an `#elif` line that is evaluated, or an `#else` li
 group, as the group it opens, and an `#elif` or `#else` line ending an active group as that group's,
 since clang lexes both off raw mode; only the line of one ending a skipped group, or met inside one,
 is skipped. A token of a directive's line marks its bad byte `directive`, since clang diagnoses
-invalid UTF-8 only outside a directive; an unterminated comment there is still clang's error. A
+invalid UTF-8 only outside a directive; an unterminated comment there is still clang's error, and the
+lexer's warnings (`warning`: an unclosed literal, `''`, `ARCHITECTURE_UCN.md#pp-ucn-failed`), which
+a reader refusing a unit passes over, are clang's warnings. A
 diagnostic met in a group an undecided conditional chose, skipped or read, is marked `undecided`
 (section 11): clang may choose the group otherwise. The same mark places the diagnostic at its
 presumed line and file (`pline`, `pname`, as a directive diagnostic and a token carry them): every
@@ -288,13 +291,10 @@ builtin name among them, is poisoned with clang's warning "poisoning existing ma
 is no name is clang's error "can only poison identifier tokens", ending the list.
 
 `#pragma GCC error` and `#pragma GCC warning` raise an error and a warning at the pragma's kind
-token whose text is the value of the plain string literals after it, joined, `\` escapes read as
-a `#line` name's (section 10), with or without parentheses around them. Any other form is clang's
-error at clang's token: no string at all is "pragma error requires parenthesized string" at the
-kind, no string after `(` "expected string literal in pragma error" at the token met, a missing
-`)` or a token after the message the first message at that token, or just past the line's end.
-`#pragma clang error` and `clang warning` are no such pragma in clang and stay ledger entries. The
-message is read as written: clang expands a macro naming the string, which a pragma line, read
-before any expansion, does not. A message ends at an escaped NUL, where clang prints it on, and an
-unknown escape such as `\q` is read as its character without clang's warning. A spliced last
-token puts "just past the line's end" at its length without the splices, which places it early.
+token whose text is the value of the plain string literals after it, macro-expanded as clang's
+handler reads them, joined and read as a `#line` name (section 10), parenthesized or not; a literal
+clang's parser drops drops the message, which prints as `ARCHITECTURE_UCN.md#pp-ucn-printing` says.
+Any other form is clang's error at clang's token: no string is "pragma error requires parenthesized
+string" at the kind, none after `(` "expected string literal in pragma error" at the token met, a
+missing `)` or a token after the message the first message at that token, or at the line's end
+(`pp_line_end_place`). `#pragma clang error` and `clang warning` stay ledger entries.

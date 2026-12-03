@@ -883,7 +883,7 @@ def private paste(var ex : PpExpander; var pp : Preprocessor; call, op : int; va
     put_spelling(ex, pp, rhs, ex.text)
     let kind = pasted_kind(ex, at)
     if (kind < 0) {
-        diag_in_body(pp, PpSeverity.error, call, pp.macro_body[op], "pasting formed '{slice(ex.text, at, length(ex.text))}', an invalid preprocessing token")
+        diag_in_body(pp, PpSeverity.error, call, pp.macro_body[op], "pasting formed '{pp_printable_name(unsafe(addr(ex.text[at])), 0, length(ex.text) - at)}', an invalid preprocessing token")
         ex.text |> resize(at)
         out |> push(rhs)
         return
@@ -1273,8 +1273,10 @@ def private put_two(var ex : PpExpander; n : int; pad : uint8) {
     ex.text |> push(uint8('0' + n % 10))
 }
 
-//! the bytes of `s` past its last `/` when `last_component`, appended to the text pool with `\` and
-//! `"` escaped when `escaped`
+//! the bytes of `s` past its last `/` when `last_component`, appended to the text pool, escaped when
+//! `escaped` as clang's `Lexer::Stringify` escapes a file name: `\` and `"` behind a `\`, and a
+//! newline or a carriage return - a `\r\n` or `\n\r` pair as one - as `\n`
+[arch(at="ARCHITECTURE_EXPAND.md#pp-builtins")]
 def private put_text(var ex : PpExpander; s : string; escaped, last_component : bool) {
     peek_data(s) $(chars) {
         var from = 0
@@ -1285,8 +1287,18 @@ def private put_text(var ex : PpExpander; s : string; escaped, last_component : 
                 }
             }
         }
-        for (i in range(from, length(chars))) {
+        var i = from
+        while (i < length(chars)) {
             let c = chars[i]
+            i++
+            if (escaped && (c == '\n'u8 || c == '\r'u8)) {
+                if (i < length(chars) && (chars[i] == '\n'u8 || chars[i] == '\r'u8) && chars[i] != c) {
+                    i++
+                }
+                ex.text |> push('\\'u8)  // nolint:STYLE012 - appends to the pool
+                ex.text |> push('n'u8)
+                continue
+            }
             if (escaped && (c == '\\'u8 || c == '"'u8)) {
                 ex.text |> push('\\'u8)
             }
@@ -1526,7 +1538,9 @@ def private do_pragma_operator(var ex : PpExpander; var pp : Preprocessor; var t
         pp.line |> push(PpHeld(kind = st.kind, sym = sym, file = place.file, offset = place.offset, line = place.line, col = place.col,
                                at = at, len = span.len, has_space = st.has_space))
     }
+    pp.pragma_operator = true
     pp_pragma_line(pp, place)
+    pp.pragma_operator = false
     ex.carry_bol = true
     return PragmaRead.done
 }
