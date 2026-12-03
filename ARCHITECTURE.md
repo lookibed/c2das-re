@@ -54,7 +54,9 @@ the continuous integration section 7.
   pin against the checkout, the script's branches over a local origin, and `das`'s module flag.
   `fetch/unicode/<version>/` - the two Unicode Character Database files the named-UCN table
   `frontend/pp_ucn_names.das` is generated from, downloaded at the `VERSIONS.md` `unicode:` pin by
-  `scripts/fetch_unicode.sh` (the preflight `env` gate runs it under the tests lane).
+  `scripts/fetch_unicode.sh` (the preflight `env` gate runs it under the tests lane), which keeps a
+  download only at its pinned hash; `tests/test_fetch_unicode.das` holds its branches, with a
+  stand-in `curl`.
 - `lua/`, `doom/`, `chibicc/` - the vendored programs, each fetched at a `VERSIONS.md` pin and never
   committed, with their sidecars and harnesses (`docs/implementation_order.md`, P5, P6 and P10):
   `chibicc/` converts the chibicc C compiler (`chibicc/ARCHITECTURE.md`);
