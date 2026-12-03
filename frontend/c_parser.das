@@ -35,6 +35,7 @@ struct CParser {
     operators : array<int>  //!< the binary operators waiting for their right operand, of every `binary` running
     operands : array<int>   //!< the operands waiting for their operator, of every `binary` running
     failed : bool
+    failed_at : int     //!< the token the parser's first error stands at; -1 for an error the reader met
     err : string
     refusal : string    //!< the first refusal of a construct read whole, raised at the unit's end unless an error comes first
     int128_names : int2 //!< `__int128_t` and `__uint128_t`, typedef names of a refused type
@@ -109,6 +110,7 @@ def private parser_reset(var p : CParser; clean, msvc : bool) : bool {
     p.prototype_bindings |> clear()
     p.scope_starts |> clear()
     p.failed = !clean
+    p.failed_at = -1
     p.err = p.unit.err
     for (builtin in fixed_array("__builtin_va_list", "__builtin_ms_va_list", "__NSConstantString")) {
         c_declare(p, c_symbol(p.unit, builtin), CBinding.TYPEDEF)
@@ -132,6 +134,7 @@ def private sym(p : CParser) : int => p.unit.toks[p.pos].sym
 def private stop(var p : CParser; what : string) {
     if (!p.failed) {
         p.failed = true
+        p.failed_at = p.pos
         p.err = "{c_where(p.unit, p.pos)}: {what}"
     }
     p.pos = p.last
@@ -1825,12 +1828,14 @@ def c_declaration(var p : CParser) : int => declaration(p, CPlace.BLOCK, -1)
 
 // clang's error for the first pragma of the unit its parser takes only at file scope or a compound
 // statement's start (`PpPragma.scoped_col`) that stands elsewhere: between a record's members its
-// own text, at the pragma's place
+// own text, at the pragma's place; it comes before a parser error at a later token or the token
+// after the pragma, as clang's parser meets the pragma first
 [arch(at="ARCHITECTURE_PARSER.md#c-tokens")]
 def private misplaced_pragma(var p : CParser) {
-    return if (p.failed)
+    let failed_at = p.failed ? p.failed_at : length(p.unit.toks)
     for (pr in p.unit.pp.pragmas) {
         let at = c_token_index(p.unit, pr.emitted)
+        break if (at > failed_at)
         continue if (pr.scoped_col == 0 || (p.scope_starts?[at] ?? false))
         let rest = slice(pr.text, find(pr.text, " ") + 1)
         let word = find(rest, " ") < 0 ? rest : slice(rest, 0, find(rest, " "))

@@ -1669,11 +1669,11 @@ def test_pp6_print_corpora_cli(t : T?) {
     let rc1 = run_pp6_cli(["--fast", "--print-corpora"], array<string>(), out)
     t |> equal(rc1, 0, out)
     t |> equal(join(printed(out), " "), join(pp6_set(false), " "))
-    t |> equal(length(printed(out)), 9, out)
+    t |> equal(length(printed(out)), 10, out)
     let rc2 = run_pp6_cli(["--full", "--print-corpora"], array<string>(), out)
     t |> equal(rc2, 0, out)
     t |> equal(join(printed(out), " "), join(pp6_set(true), " "))
-    t |> equal(length(printed(out)), 9 + 5 + 8, out)
+    t |> equal(length(printed(out)), 10 + 5 + 8, out)
     let rc3 = run_pp6_cli(["--print-corpora"], array<string>(), out)
     t |> equal(rc3, 1, out)
 }
