@@ -4022,21 +4022,24 @@ def test_unnamed_record_paths(t : T?) {
         t |> failure(dir_error)
         return
     }
+    // p7_typeof_records spells a `typeof` of an unnamed record under a declarator, whose parenthesis closes past the location
     t |> run("an unnamed record in a file whose path holds an unmatched `(` or `)` ends at its location's `:<line>:<col>)`") @(t : T?) {
-        let source = fread("{FIXTURES}/p9_unnamed_rows.c")
-        for (folder in ["open(", "close)"]) {
-            let at = path_join(work_root, folder)
-            mkdir(at)
-            let c_path = path_join(at, "p9_unnamed_rows.c")
-            fwrite(c_path, source)
-            let want = native_run(default_clang(), ["-w", CLANG_DIALECT, "-lm"], c_path, path_join(at, "native"), 60.0)
-            t |> equal(want.built, true, want.output)
-            let res <- convert(c_path, path_join(at, "das"), "linux")
-            t |> equal(res.ok, true, "{folder}: {res.error}")
-            var out : string
-            let rc = run_tier(res.das_path, "interp", path_join(at, "das"), out, CONVERTED_MODULES, 600.0)
-            t |> equal(rc, want.rc, out)
-            t |> equal(out, want.output)
+        for (name in ["p9_unnamed_rows", "p7_typeof_records"]) {
+            let source = fread("{FIXTURES}/{name}.c")
+            for (folder in ["open(", "close)"]) {
+                let at = path_join(work_root, "{name}_{folder}")
+                mkdir(at)
+                let c_path = path_join(at, "{name}.c")
+                fwrite(c_path, source)
+                let want = native_run(default_clang(), ["-w", CLANG_DIALECT, "-lm"], c_path, path_join(at, "native"), 60.0)
+                t |> equal(want.built, true, want.output)
+                let res <- convert(c_path, path_join(at, "das"), "linux")
+                t |> equal(res.ok, true, "{name} in {folder}: {res.error}")
+                var out : string
+                let rc = run_tier(res.das_path, "interp", path_join(at, "das"), out, CONVERTED_MODULES, 600.0)
+                t |> equal(rc, want.rc, out)
+                t |> equal(out, want.output)
+            }
         }
     }
     rmdir_rec(work_root)
@@ -4069,6 +4072,18 @@ def test_block_typedefs(t : T?) {
         let res <- convert(c_path, path_join(at, "das"), "linux")
         t |> equal(res.ok, false, res.das_text)
         t |> success(res.error |> contains("e3.def:1:2: `T *`: libclang gives no single type of this expression at its first token, while a typedef name in it is declared twice; not lowered yet"), res.error)
+    }
+    t |> run("a block's typedef of a twice-declared name in a file outside the program, which the libclang pass skips, is refused at the typedef") @(t : T?) {
+        let outside = path_join(work_root, "shared")
+        mkdir(outside)
+        fwrite(path_join(outside, "blk.inc"), "    \{ typedef T *T; T w = &v; printf(\"%d\\n\", *w); \}\n")
+        let prog = path_join(work_root, "prog")
+        mkdir(prog)
+        let c_path = path_join(prog, "outside_block.c")
+        fwrite(c_path, "#include <stdio.h>\ntypedef int T;\nint main(void) \{\n    T v = 5;\n    \{ typedef T *T; T z = &v; printf(\"%d\\n\", *z); \}\n#include \"../shared/blk.inc\"\n    return 0;\n\}\n")
+        let res <- convert(c_path, path_join(prog, "das"), "linux")
+        t |> equal(res.ok, false, res.das_text)
+        t |> success(res.error |> contains("blk.inc:1:18: libclang reports no typedef `T` at this location"), res.error)
     }
     rmdir_rec(work_root)
 }
