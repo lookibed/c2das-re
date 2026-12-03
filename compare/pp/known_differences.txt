@@ -1,7 +1,4 @@
 # Units of the corpus lists where the preprocessor's stream is neither clang's nor gcc's: <unit path suffix><TAB><difference line><TAB><cause>.
 # compare/pp/ARCHITECTURE_TOKEN_ORACLE.md#pp6; never a unit of a strict corpus; a line passes its unit only when the --pp6 run gives that difference line.
-c-c++-common/cpp/Winvalid-utf8-3.c	gcc agrees with clang; pp error: 9:3 invalid UTF-8: byte 128	invalid UTF-8 outside a skipped group: the preprocessor raises the lexer's error, clang -E passes the byte through
 c-c++-common/cpp/warning-zero-in-literals-1.c	gcc agrees with clang; clang [] | pp [" " " " "]	an oracle artifact, not the preprocessor's: clang's lexer and the preprocessor both keep the literal with its NUL byte whole, but the das string the oracle reads clang's token dump into ends at the NUL, so clang's side reads no token
-gcc.dg/cpp/strify2.c	gcc agrees with clang; pp error: 40:22 invalid UTF-8: byte 128	invalid UTF-8 outside a skipped group: the preprocessor raises the lexer's error, clang -E passes the byte through
-gcc.dg/cpp/ucnid-7-utf8.c	gcc agrees with clang; pp error: 21:6 invalid UTF-8: byte 207	invalid UTF-8 outside a skipped group: the preprocessor raises the lexer's error, clang -E passes the byte through
 mcpp/test-t/e_vargs.t	gcc agrees with clang; pp error: 10:32 __VA_ARGS__ can only appear in the expansion of a C99 variadic macro	__VA_ARGS__ outside a variadic macro's body, a constraint violation (C17 6.10.3p5): the preprocessor's error is the conforming answer, clang and gcc only warn - no debt

@@ -108,6 +108,8 @@ struct PpDiag {
     on_lines : bool     //!< diagnosed on a directive's line too, as clang diagnoses a UCN it refuses
     when_skipped : bool //!< diagnosed in a skipped group too, as clang diagnoses a UCN naming a basic character or a surrogate
     undecided : bool    //!< met in a group an undecided conditional chose, which may not be clang's
+    compile : bool      //!< clang's compile raises it and its `-E` does not: `-E` passes the byte through
+    literal : bool      //!< the bad byte of a prefixed literal, clang's compile error once its parser reads the token
     pname : int         //!< the presumed file name `#line` gives the place, an index of the directive layer's `names`
     pline : uint        //!< the presumed line; both the directive layer's to set, 0 under the lexer alone
 }
@@ -403,6 +405,21 @@ def private ucn_fault(u : Ucn) : UcnFault {
 def private unicode_space(cp : uint) : bool {
     return (cp == 0xA0u || cp == 0x1680u || cp == 0x180Eu || (cp >= 0x2000u && cp <= 0x200Au) || cp == 0x2028u || cp == 0x2029u
             || cp == 0x202Fu || cp == 0x205Fu || cp == 0x3000u)
+}
+
+//! Whether code point `cp` is whitespace to clang's compile: Unicode whitespace and U+0085, which a
+//! name does not take either.
+def pp_unicode_space(cp : uint) : bool => cp == 0x85u || unicode_space(cp)
+
+//! Whether the OTHER token spelled by the `len` bytes at `p` is one character clang's compile reads
+//! as whitespace (`pp_unicode_space`), in UTF-8 or as a UCN.
+def pp_unicode_space_token(p : uint8 const?; len : int) : bool {
+    if (int(unsafe(p[0])) == '\\') {
+        let u = read_ucn(p, 0, len)
+        return u.stop == len && ucn_fault(u) == UcnFault.none && pp_unicode_space(u.cp)
+    }
+    let c = utf8_char(p, 0, len)
+    return c.y == len && c.y > 1 && pp_unicode_space(uint(c.x))
 }
 
 // the scanned token cut back to its first `n` bytes, the scanner resuming after them
@@ -986,6 +1003,18 @@ def private utf8_char(p : uint8 const?; i, stop : int) : int2 {
     return int2(int(cp), n)
 }
 
+//! Whether the bytes `p[0 .. len)` are well-formed UTF-8 throughout, by the lexer's own reading
+//! (`utf8_char`).
+def pp_valid_utf8(p : uint8 const?; len : int) : bool {
+    var i = 0
+    while (i < len) {
+        let n = utf8_char(p, i, len).y
+        return false if (n == 0)
+        i += n
+    }
+    return true
+}
+
 //! The bytes `p[from .. stop)` as clang's diagnostic prints a name in its message: an ASCII byte as
 //! `raw_delimiter_char` prints it, a code point that is a control character, a line or paragraph
 //! separator, a private-use character or a noncharacter as `<U+XXXX>`, any other as itself, and a
@@ -1093,10 +1122,120 @@ def private is_spliced_raw_string(lx : PpLexer; t : FlexToken) : bool {
     return unsafe(lx.flex.data[open - 2]) == 'R'u8 && delimiter_splice(lx, open, raw_delimiter_end(lx.flex, open)) >= 0
 }
 
+// whether the literal token `t` has an encoding prefix: `L`, `u`, `U` or `u8`, a raw string's too
+def private is_prefixed(lx : PpLexer; t : FlexToken) : bool {
+    let first = int(unsafe(lx.flex.data[t.start]))
+    return first == 'L' || first == 'u' || first == 'U'
+}
+
+// clang's compile diagnostic `what` at byte `i` of the scanner's token `t`, which `-E` does not raise:
+// placed through the splices - a byte right after one on the line after it, not at its backslash as
+// a token is -, a newline of a raw string counted; `lx.tok` kept
+def private diagnose_compile_at(var lx : PpLexer; t : FlexToken; i : int; what : string) {
+    var at = t
+    var line_start = t.start - (t.col - 1)
+    for (k in range(t.start, i)) {
+        if (unsafe(lx.flex.data[k]) == '\n'u8) {
+            at.line++
+            line_start = k + 1
+        }
+    }
+    at.start = i
+    at.len = 1
+    at.col = i - line_start + 1
+    let token_place = lx.tok
+    place(lx, at)
+    var k = lx.applied
+    while (k < length(lx.splices) && lx.splices[k].at == i) {
+        lx.tok.offset = lx.splices[k].orig
+        lx.tok.line++
+        lx.tok.col = 1
+        k++
+    }
+    diagnose(lx, what)
+    lx.diags[length(lx.diags) - 1].compile = true
+    lx.tok = token_place
+}
+
+//! clang's compile error for the prefixed literal `t` when a byte of it starts no UTF-8 character:
+//! a string literal's at the first such byte, a character constant's at its start, as clang places
+//! them; clang's `-E` passes the literal through
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
+def private diagnose_literal_encoding(var lx : PpLexer; t : FlexToken) {
+    let stop = t.start + t.len
+    var i = t.start
+    while (i < stop) {
+        let n = utf8_char(lx.flex.data, i, stop).y
+        if (n == 0) {
+            let is_string = t.kind == int(PpTok.STRING_LITERAL)
+            diagnose_compile_at(lx, t, is_string ? i : t.start, "illegal character encoding in {is_string ? "string" : "character"} literal")
+            lx.diags[length(lx.diags) - 1].literal = true
+            return
+        }
+        i += n
+    }
+}
+
+// a code point as clang's diagnostic names it, `<U+XXXX>`
+def private code_point_name(cp : uint) : string => "<U+{fmt(":04X", cp)}>"
+
+//! clang's compile error at the first character of the name or pp-number `t` past ASCII that
+//! Annex D does not admit, a UCN's at its backslash: its `-E` takes the character into the token
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
+def private diagnose_name_chars(var lx : PpLexer; t : FlexToken) {
+    let p = lx.flex.data
+    let stop = t.start + t.len
+    var i = t.start
+    while (i < stop) {
+        let b = int(unsafe(p[i]))
+        if (b < 0x80 && b != '\\') {
+            i++
+            continue
+        }
+        var cp = 0u
+        var next = i + 1
+        if (b == '\\') {
+            let u = read_ucn(p, i, stop)
+            cp = u.cp
+            next = u.stop
+        } else {
+            let c = utf8_char(p, i, stop)
+            cp = uint(c.x)
+            next = i + max(c.y, 1)
+        }
+        if (cp >= 0x80u && !in_ranges(ANNEX_D, cp)) {
+            diagnose_compile_at(lx, t, i, "character {code_point_name(cp)} not allowed in an identifier")
+            return
+        }
+        i = next
+    }
+}
+
+//! clang's compile error at the OTHER token `t` when it is one character past ASCII: one Annex D
+//! admits past a name's first character is not allowed at its start, Unicode whitespace is clang's
+//! whitespace (no error), any other is unexpected; and when it is a UCN past U+10FFFF that ended the
+//! name right before it (`after_name`), not allowed in an identifier. Its `-E` passes them through.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
+def private diagnose_other_char(var lx : PpLexer; t : FlexToken; after_name : bool) {
+    if (after_name && int(unsafe(lx.flex.data[t.start])) == '\\') {
+        let u = read_ucn(lx.flex.data, t.start, t.start + t.len)
+        if (ucn_fault(u) == UcnFault.none && u.cp > 0x10FFFFu) {
+            diagnose_compile_at(lx, t, t.start, "character {code_point_name(u.cp)} not allowed in an identifier")
+        }
+        return
+    }
+    return if (int(unsafe(lx.flex.data[t.start])) < 0x80)
+    let cp = uint(utf8_char(lx.flex.data, t.start, t.start + t.len).x)
+    return if (pp_unicode_space(cp))
+    let what = in_ranges(ANNEX_D, cp) ? "not allowed at the start of an identifier" : ""
+    diagnose_compile_at(lx, t, t.start, empty(what) ? "unexpected character {code_point_name(cp)}" : "character {code_point_name(cp)} {what}")
+}
+
 //! Read the next token into `lx.tok`; false at the end of the file, `lx.tok.kind` then EOF.
 [arch(at="ARCHITECTURE.md#pp-lexer")]
 def pp_next(var lx : PpLexer) : bool {
     let t & = unsafe(lx.flex.tok)
+    let after_name = lx.tok.kind == int(PpTok.IDENTIFIER)
     if (!pp_scan(lx.flex)) {
         if (lx.flex.failed) {
             place(lx, t)
@@ -1119,8 +1258,16 @@ def pp_next(var lx : PpLexer) : bool {
     place(lx, t)
     if (t.kind == int(PpTok.INVALID_BYTE)) {
         lx.tok.kind = int(PpTok.OTHER)
-        diagnose(lx, "invalid UTF-8: byte {int(lx.flex.bytes[t.start])}")
-    } elif (t.kind == int(PpTok.BAD_RAW_STRING)) {
+        diagnose(lx, "source file is not valid UTF-8")
+        lx.diags[length(lx.diags) - 1].compile = true
+    } elif ((t.kind == int(PpTok.STRING_LITERAL) || t.kind == int(PpTok.CHAR_CONSTANT)) && is_prefixed(lx, t)) {
+        diagnose_literal_encoding(lx, t)
+    } elif (t.kind == int(PpTok.IDENTIFIER) || t.kind == int(PpTok.UCN_IDENTIFIER) || t.kind == int(PpTok.PP_NUMBER)) {
+        diagnose_name_chars(lx, t)
+    } elif (t.kind == int(PpTok.OTHER)) {
+        diagnose_other_char(lx, t, after_name && !t.has_space && !t.at_bol)
+    }
+    if (t.kind == int(PpTok.BAD_RAW_STRING)) {
         lx.tok.kind = int(PpTok.OTHER)
         diagnose_raw_string(lx, t)
     } elif (t.kind == int(PpTok.STRING_LITERAL) && !empty(lx.splices) && is_spliced_raw_string(lx, t)) {

@@ -820,7 +820,7 @@ def test_errors_in_chosen_groups(t : T?) {
     t |> equal(join(rl.errors, " | "), "6:1 pasting formed '+/', an invalid preprocessing token")
 }
 
-[test(description = "a bad byte and an unterminated character constant in a skipped group are no error, as clang reads nothing there: the unit is clean against clang; a bad byte outside one is an error of the preprocessor's own", timeout = 1200)]
+[test(description = "a bad byte, a UCN past 32 bits and an unterminated character constant in a skipped group are no error, as clang reads nothing there: the unit is clean against clang; outside one the UCN is an error of the preprocessor's own and the bad byte none, as clang's -E passes it through", timeout = 1200)]
 def test_lexer_diag_in_skipped_group(t : T?) {
     var error : string
     let flags <- preprocess_flags(error)
@@ -829,16 +829,35 @@ def test_lexer_diag_in_skipped_group(t : T?) {
     t |> equal(error, "")
     let work = path_join(test_temp_dir(), "pp_skipped_lexer")
     mkdir_rec(work)
-    let skipped = unit_file("skipped_bad_byte.c", "int a;\n#if 0\nx \xff y\nchar c = 'ab\n#endif\nint b;\n")
+    let skipped = unit_file("skipped_bad_byte.c", "int a;\n#if 0\nx \xff y \\u\{100000000\}\nchar c = 'ab\n#endif\nint b;\n")
     let r <- compare_unit_pp2(skipped, work, flags, setup.entries, setup.search, 5, true)
     t |> equal(r.error, "")
     t |> equal(join(r.errors, " | "), "")
     t |> equal(r.cls, Pp2Class.clean, "{r.shown}")
-    let active = unit_file("active_bad_byte.c", "int a \xff;\n")
+    let active = unit_file("active_bad_byte.c", "int a \xff \\u\{100000000\};\n")
     var ra = Pp2Result(unit = active, expanded = true)
     pp2_tokens(active, setup.entries, setup.search, ra)
-    t |> equal(join(ra.errors, " | "), "1:7 invalid UTF-8: byte 255")
+    t |> equal(join(ra.errors, " | "), "1:10 hex escape sequence out of range")
     t |> equal(pp2_class(ra), Pp2Class.differs)
+}
+
+[test(description = "a byte that starts no UTF-8 character, and a character past ASCII no name takes, are passed through as clang -E passes them - between tokens, in a name, a pp-number, a prefixed literal, a call's argument kept, dropped or stringified - with no error of the preprocessor's own: the unit is clean against clang", timeout = 1200)]
+def test_bad_bytes_pass_as_clang_e(t : T?) {
+    var error : string
+    let flags <- preprocess_flags(error)
+    t |> equal(error, "")
+    let setup <- pp2_setup(error)
+    t |> equal(error, "")
+    let work = path_join(test_temp_dir(), "pp_bad_bytes")
+    mkdir_rec(work)
+    let unit = unit_file("bad_bytes.c", ("#define I(x)\n#define ID(x) x\n#define S(x) #x\na \x80 b ab\x80cd 1\x80 2 \xc0\x80 \xed\xa0\x80 \xc2\n" +
+                                         "L\"\x80\" u8\"\x80\" L'\x80' \"s\x80\" I(\x80) ID(\x80) S(a \x80 b)\n" +
+                                         "I(\xc2\x80\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf\xee\x80\x80\xf0\x90\x80\x80\xf4\x8f\xbf\xbf) \xc2\x80 a\xee\x80\x80b\n"))
+    let r <- compare_unit_pp2(unit, work, flags, setup.entries, setup.search, 5, true)
+    t |> equal(r.error, "")
+    t |> equal(join(r.errors, " | "), "")
+    t |> success(r.clang_tokens > 20, "{r.clang_tokens} tokens")
+    t |> equal(r.cls, Pp2Class.clean, "{r.shown}")
 }
 
 [test(description = "a bad byte on a directive's line is no error, as clang does not diagnose it there: the unit is clean against clang; an unterminated comment on a directive's line is one", timeout = 1200)]
@@ -861,20 +880,20 @@ def test_lexer_diag_on_directive_line(t : T?) {
     t |> equal(join(ro.errors, " | "), "2:11 unterminated /* comment")
 }
 
-[test(description = "a bad byte in a group an undecided conditional chose is left to PP.3, as an undecided directive error is, not an error of the preprocessor's own; one after the #endif is")]
+[test(description = "a lexer error in a group an undecided conditional chose is left to PP.3, as an undecided directive error is, not an error of the preprocessor's own; one after the #endif is; a bad byte is none in either, as clang's -E passes it through")]
 def test_lexer_diag_in_undecided_group(t : T?) {
     var error : string
     let setup <- pp2_setup(error)
     t |> equal(error, "")
-    let unit = unit_file("undecided_bad_byte.c", "#define N 1\n#if N\n\xff a\n#endif\nint b;\n")
+    let unit = unit_file("undecided_bad_byte.c", "#define N 1\n#if N\n\\u\{100000000\} \xff a\n#endif\nint b;\n")
     var r = Pp2Result(unit = unit)
     pp2_tokens(unit, setup.entries, setup.search, r)
     t |> equal(join(r.errors, " | "), "")
     t |> equal(length(r.pp3_at), 1)
-    let after = unit_file("decided_bad_byte.c", "#define N 1\n#if N\n#endif\n\xff\n")
+    let after = unit_file("decided_bad_byte.c", "#define N 1\n#if N\n#endif\n\\u\{100000000\} \xff\n")
     var ra = Pp2Result(unit = after)
     pp2_tokens(after, setup.entries, setup.search, ra)
-    t |> equal(join(ra.errors, " | "), "4:1 invalid UTF-8: byte 255")
+    t |> equal(join(ra.errors, " | "), "4:2 hex escape sequence out of range")
 }
 
 [test(description = "#pragma GCC poison and GCC warning are no ledger entries, as clang's -E prints no poison line and PP.2 raises the warning: a unit with both, and a pragma kept, is clean against clang", timeout = 1200)]
@@ -1016,15 +1035,15 @@ def test_ucn_names_generator(t : T?) {
     t |> equal(error, "UnicodeData.txt: range row 4DBF <CJK Ideograph Extension A, Last> has no First before it")
 }
 
-[test(description = "a bad byte in the group an #else takes, or in the group a true #if takes, is an error of the preprocessor's own: the unit differs; one in the group the #if skips is none", timeout = 1200)]
+[test(description = "a lexer error in the group an #else takes, or in the group a true #if takes, is an error of the preprocessor's own: the unit differs; one in the group the #if skips is none", timeout = 1200)]
 def test_lexer_diag_live_inside_a_conditional(t : T?) {
     var error : string
     let setup <- pp2_setup(error)
     t |> equal(error, "")
-    let unit = unit_file("live_in_else.c", "#if 0\nint s \xff;\n#else\nint a \xff;\n#endif\n#if 1\nint b \xff;\n#endif\n")
+    let unit = unit_file("live_in_else.c", "#if 0\nint s \\u\{100000000\};\n#else\nint a \\u\{100000000\};\n#endif\n#if 1\nint b \\u\{100000000\};\n#endif\n")
     var r = Pp2Result(unit = unit, expanded = true)
     pp2_tokens(unit, setup.entries, setup.search, r)
-    t |> equal(join(r.errors, " | "), "4:7 invalid UTF-8: byte 255 | 7:7 invalid UTF-8: byte 255")
+    t |> equal(join(r.errors, " | "), "4:8 hex escape sequence out of range | 7:8 hex escape sequence out of range")
     t |> equal(pp2_class(r), Pp2Class.differs)
 }
 
@@ -1390,8 +1409,8 @@ def test_gcc_answer(t : T?) {
     t |> success(refused_alike(stop))
     let both = gcc_answer(stop, work)
     t |> success(!both.disagrees && both.error == "gcc -E refuses the unit too", both.error)
-    let elsewhere <- compare_unit_pp2(unit_file("pp6_elsewhere.c", "int z = 1; \x80\n#define F(...) __VA_OPT__ x\nint y = F(1);\n"), work, flags,
-                                      setup.entries, setup.search, 5, true)
+    let elsewhere <- compare_unit_pp2(unit_file("pp6_elsewhere.c", "char *s = R\"a b(x)a b\";\n#define F(...) __VA_OPT__ x\nint y = F(1);\n"), work, flags,
+                                      setup.entries, setup.search, 5, true, ["-std=c99"])
     t |> success(elsewhere.clang_refused && !empty(elsewhere.errors), "{elsewhere.error} {elsewhere.errors}")
     t |> success(!refused_alike(elsewhere), "{elsewhere.clang_error_at} {elsewhere.pp_error_at}")
 }
@@ -1475,7 +1494,7 @@ def test_run_pp6_command_line(t : T?) {
     t |> equal(refused_rc, 0, out)
     t |> success(find(out, "pp6_cli_stop.c: refused by both: clang refuses at pp6_cli_stop.c:2, pp at pp6_cli_stop.c:2: 2:2 ") >= 0, out)
     let elsewhere = path_join(test_temp_dir(), "pp6_elsewhere.txt")
-    fwrite(elsewhere, "{unit_file("pp6_cli_line.c", "int z = 1; \x80\n#define F(...) __VA_OPT__ x\nint y = F(1);\n")}\n")
+    fwrite(elsewhere, "{unit_file("pp6_cli_line.c", "char *s = R\"a b(x)a b\";\n#define F(...) __VA_OPT__ x\nint y = F(1);\n")} -std=c99\n")
     var other_line := argv
     other_line |> push_from(["--list", elsewhere])
     let other_rc = run_and_capture(other_line, out, 600.0)
@@ -1483,15 +1502,15 @@ def test_run_pp6_command_line(t : T?) {
     t |> success(find(out, "pp6_cli_line.c: differs") >= 0 && find(out, "0 refused by both") >= 0, out)
     let fake_dir = path_join(dir, "fake/c-c++-common/cpp")
     mkdir_rec(fake_dir)
-    let fake = path_join(fake_dir, "warning-zero-in-literals-1.c")
-    fwrite(fake, "int z = 1; \x80\n")
+    let fake = path_join(fake_dir, "pr58844-1.c")
+    fwrite(fake, "int z = 2 //* x */ 1;\n")
     let fake_list = path_join(test_temp_dir(), "pp6_fake.txt")
-    fwrite(fake_list, "{fake}\n")
+    fwrite(fake_list, "{fake} -std=c89\n")
     var changed := argv
     changed |> push_from(["--list", fake_list])
     let changed_rc = run_and_capture(changed, out, 600.0)
     t |> equal(changed_rc, 1, out)
-    t |> success(find(out, "warning-zero-in-literals-1.c: differs, listed as a known difference with another one: ") >= 0, out)
+    t |> success(find(out, "pr58844-1.c: differs, listed as implementation-defined: clang refuses, gcc accepts; pp accepts it") >= 0, out)
     t |> success(find(out, "    known difference: {list_suffix(fake)}\t") >= 0, out)
     let absent = path_join(test_temp_dir(), "pp6_absent.txt")
     fwrite(absent, "compare/pp/fetch_absent/mcpp/test-t/n_1.t\n")
@@ -1672,8 +1691,8 @@ def test_pp6_nothing_compared_fails(t : T?) {
 
 [test(description = "a unit listed as implementation-defined whose difference is no longer the listed one fails the run, named as listed with its old difference", timeout = 1200)]
 def test_pp6_listed_difference_pinned(t : T?) {
-    let unit = file_at("pp6_changed/fixtures/pp6/impl_colons.c", "int z = 1; \x80\n")
-    let list = file_at("pp6_changed/list.txt", "{unit}\n")
+    let unit = file_at("pp6_changed/fixtures/pp6/impl_colons.c", "int z = 2 //* x */ 1;\n")
+    let list = file_at("pp6_changed/list.txt", "{unit} -std=c89\n")
     var out : string
     let rc12 = run_pp6_cli(["--list", list], array<string>(), out)
     t |> equal(rc12, 1, out)

@@ -616,7 +616,7 @@ def private diagnosed(var unit : CUnit; var marks : ReadMarks&; done : bool) : b
     let consumed = done ? length(unit.pp.lx.diags) : unit.pp.lexer_diags_seen
     for (k in range(marks.lexer, consumed)) {
         let d & = unsafe(unit.pp.lx.diags[k])
-        continue if (d.skipped || d.directive)
+        continue if (d.skipped || d.directive || d.literal)
         if (d.pline != 0u) {
             earliest(unit, best, Met(file = d.file, line = d.line, col = d.col, text = "{unit.pp.names[d.pname]}:{int(d.pline)}:{d.col}: {d.what}"))
         } else {
@@ -633,6 +633,26 @@ def private diagnosed(var unit : CUnit; var marks : ReadMarks&; done : bool) : b
     marks = ReadMarks(diags = length(unit.pp.diags), lexer = max(marks.lexer, consumed), pragmas = length(unit.pp.pragmas))
     unit.err = best.text
     return !empty(unit.err)
+}
+
+// clang's compile error for the prefixed literal just handed out when a byte of it starts no UTF-8
+// character, "" when none does: at that byte where the literal is spelled in the file read - the
+// source's or an argument's token -, else (a macro body's, a pasted one) at the outermost macro name
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
+def private literal_encoding_error(var unit : CUnit; at : CToken) : string {
+    let pk = unit.pp.tok.tok.kind
+    return "" if (pk != int(PpTok.STRING_LITERAL) && pk != int(PpTok.CHAR_CONSTANT))
+    let span = pp_token_span(unit.pp)
+    let first = int(unsafe(span.data[0]))
+    return "" if ((first != 'L' && first != 'u' && first != 'U') || pp_valid_utf8(span.data, span.len))
+    let spelled = unit.pp.tok.tok
+    for (d in unit.pp.lx.diags) {
+        if (d.literal && !d.directive && d.file == spelled.file && d.offset >= spelled.offset && d.offset < spelled.offset + spelled.len) {
+            return "{unit.pp.names[d.pname]}:{int(d.pline)}:{d.col}: {d.what}" if (d.pline != 0u)
+            return met_at(unit, d.file, d.line, d.col, d.what).text
+        }
+    }
+    return "{c_file_name(unit, at.file)}:{at.line}:{at.col}: illegal character encoding in {pk == int(PpTok.STRING_LITERAL) ? "string" : "character"} literal"
 }
 
 //! The index in the unit's tokens of the preprocessor's token `emitted` (its count of the tokens
@@ -656,6 +676,10 @@ def c_tokens_read(var unit : CUnit) : bool {
         let more = pp_next_token(unit.pp)
         break if (diagnosed(unit, marks, !more) || !more)
         let pk = unit.pp.tok.tok.kind
+        if (pk == int(PpTok.OTHER)) {
+            let span = pp_token_span(unit.pp)
+            continue if (pp_unicode_space_token(span.data, span.len))
+        }
         let kind = c_kind_of(unit)
         if (pk == int(PpTok.COLONCOLON)) {
             var colon = kept(unit, int(CTok.COLON))
@@ -672,7 +696,10 @@ def c_tokens_read(var unit : CUnit) : bool {
             unit.err = "{c_file_name(unit, at.file)}:{at.line}:{at.col}: {what} '{pp_token_spelling(unit.pp)}'"
             break
         }
-        unit.toks |> push(kept(unit, kind))
+        let tok = kept(unit, kind)
+        unit.err = literal_encoding_error(unit, tok)
+        break if (!empty(unit.err))
+        unit.toks |> push(tok)
     }
     var end = CToken(kind = int(CTok.EOF), sym = -1, file = 0, line = 1, col = 1, read_line = 1)
     if (!empty(unit.toks)) {

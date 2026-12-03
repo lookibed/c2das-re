@@ -1,0 +1,42 @@
+# frontend Architecture - what clang's compile refuses and its -E passes
+
+Companion to `ARCHITECTURE.md` in this folder; section numbers are unique across the family. It
+describes the lexer diagnostics of section 4 that clang raises when it compiles a unit and not when
+it preprocesses one (`-E`): the pp lexer raises them, the token oracle passes over them, and the C
+token reader (`ARCHITECTURE_PARSER.md#c-tokens`) refuses a unit with them.
+
+## 58. Compile-only diagnostics {#pp-compile-diags}
+
+Clang's lexer checks some characters only outside preprocessed output: under `-E` it passes the
+byte or character through as an `unknown` token, or inside the token it belongs to, and says
+nothing. The pp lexer gives the same token and raises the diagnostic clang's compile raises, a
+`PpDiag` marked `compile`; the directive layer marks it as any lexer diagnostic
+(`ARCHITECTURE_PP.md#pp-diags`), so one in a skipped group or on a directive's line - a macro body,
+a pragma - is none, as clang's compile does not raise it there either. The token oracle's
+preprocessor stream answers `clang -E`, so `compare/pp` counts no `compile` diagnostic as the
+preprocessor's error; the C token reader answers `clang -fsyntax-only`, so it refuses with the first
+in reading order, as every lexer diagnostic. Each stands at its byte through the line splices; a
+byte right after a splice is on the line after it (a token there starts at the splice's backslash).
+
+- A byte that starts no UTF-8 character, outside a literal and a comment, is its OTHER token and
+  `source file is not valid UTF-8`: in text, in a name or a pp-number (each of which it ends), in a
+  call's argument - one the expansion drops too, since clang's lexer reads it - and in one stringified
+  or pasted. A comment takes the byte silently, and so does a literal but a prefixed one (below).
+- A character past ASCII that no name starts is its OTHER token and `unexpected character
+  <U+XXXX>`; one Annex D admits only past a name's first character, `character <U+XXXX> not allowed
+  at the start of an identifier`. Unicode whitespace (`pp_unicode_space`: clang's set and U+0085) is
+  no error: clang's compile reads it as whitespace, so the C token reader drops its OTHER token, in
+  UTF-8 or as a UCN (`pp_unicode_space_token`). The same OTHER tokens spelled as a UCN are no
+  lexer diagnostic: clang's parser refuses them.
+- A character past ASCII, or a UCN, that Annex D does not admit, taken into a name or a pp-number
+  past its first character, is `character <U+XXXX> not allowed in an identifier` at its first byte or
+  backslash, the first of the token; so is a UCN past U+10FFFF that ended a name right before it.
+- A prefixed literal (`L`, `u`, `U`, `u8`, a raw string's too) holding a byte that starts no UTF-8
+  character is `illegal character encoding in string literal` at that byte, or `in character
+  literal` at a character constant's first byte, as clang places them; a plain literal's byte is a
+  warning in clang and no diagnostic here. Clang raises it when its parser reads the token, so the
+  `PpDiag` is marked `literal` too and the C token reader passes over it in its lexer loop: it
+  refuses a prefixed literal it hands out (`literal_encoding_error`), at the lexer's place when the
+  literal is spelled in the file read - the source's token or an argument's - and at the outermost
+  macro name for a macro body's or a pasted one, where clang's expansion location stands. A literal
+  an expansion drops is no error.

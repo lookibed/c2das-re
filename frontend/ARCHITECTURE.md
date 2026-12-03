@@ -8,8 +8,8 @@ reader and Dumper A read, the first stages of Dumper C's preprocessor - the pp-t
 section 4, the directive layer of `ARCHITECTURE_PP.md` (sections 5 to 13, 53 and 54: directives,
 `#include`, the macro table, the ledgers, diagnostics), the macro expansion of
 `ARCHITECTURE_EXPAND.md` (sections 29 to 37, and 55 to 57: the expansion record) and the `#if`
-evaluator of `ARCHITECTURE_EVAL.md` (sections 46 to 52 and 90), named UCNs (`ARCHITECTURE_UCN.md`, 91, 92) - and the first part of Dumper C's
-parser, which reads the C tokens of a preprocessed unit or of C source the preprocessor expands, its
+evaluator of `ARCHITECTURE_EVAL.md` (sections 46 to 52 and 90), named UCNs (`ARCHITECTURE_UCN.md`, 91, 92), the lexer's
+compile-only diagnostics (`ARCHITECTURE_COMPILE_DIAGS.md`, 58) - and the first part of Dumper C's parser, which reads the C tokens of a preprocessed unit or of C source the preprocessor expands, its
 expressions, type names, declarations, records, enums, statements and function definitions
 (`ARCHITECTURE_PARSER.md`, sections 14 to 22, and `ARCHITECTURE_STATEMENTS.md`, section 23), the
 type table built from the parser's tree (`ARCHITECTURE_TYPES.md`, sections 24 to 28 and 60), the
@@ -270,9 +270,9 @@ The rule list is C11 6.4's pp-token grammar with clang's choices where the stand
 - a header name only in `pp_next_header_name`'s condition, which ends with its token;
 - a NUL byte is whitespace, as clang takes it;
 - any other code point is one OTHER token (6.4p3), and a byte that starts no UTF-8 character is
-  one too, with a diagnostic (`lx.diags`) at its file offset: dasFlex's `.` takes well-formed UTF-8
-  alone, so each byte of an ill-formed sequence - a surrogate, an overlong form, a code point past
-  U+10FFFF, one cut short - is an OTHER token and a diagnostic (clang's split);
+  one too, with clang's compile error, which its `-E` does not raise (`ARCHITECTURE_COMPILE_DIAGS.md`):
+  dasFlex's `.` takes well-formed UTF-8 alone, so each byte of an ill-formed sequence - a surrogate,
+  an overlong form, a code point past U+10FFFF, one cut short - is an OTHER token (clang's split);
 - an unterminated block comment ends the file with a diagnostic at its `/*`.
 
 A UCN clang refuses (6.4.3p2: below U+00A0, `$` and `@` too, a surrogate, delimited digits past 32

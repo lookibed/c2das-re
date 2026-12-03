@@ -916,9 +916,9 @@ def test_lexer_diags_in_skipped_groups(t : T?) {
     var pp <- started([("main.c", "a \xff\n#if 0\n\xff b\nc \xff\n#if 1\n\xff\n#endif\n#else\n\xff d\n#endif\n#include \"h.h\"\n\xff e\n#if 0\n/* open\n"),
                        ("h.h", "h \xff\n")])
     t |> equal(stream(pp), "a \xff \xff d h \xff \xff e")
-    t |> equal(lexer_diagnostics(pp), ("0:1:3 invalid UTF-8: byte 255 | 0:3:1 invalid UTF-8: byte 255 skipped | 0:4:3 invalid UTF-8: byte 255 skipped | " +
-                                       "0:6:1 invalid UTF-8: byte 255 skipped | 0:9:1 invalid UTF-8: byte 255 | 2:1:3 invalid UTF-8: byte 255 | " +
-                                       "0:12:1 invalid UTF-8: byte 255 | 0:14:1 unterminated /* comment skipped"))
+    t |> equal(lexer_diagnostics(pp), ("0:1:3 source file is not valid UTF-8 | 0:3:1 source file is not valid UTF-8 skipped | 0:4:3 source file is not valid UTF-8 skipped | " +
+                                       "0:6:1 source file is not valid UTF-8 skipped | 0:9:1 source file is not valid UTF-8 | 2:1:3 source file is not valid UTF-8 | " +
+                                       "0:12:1 source file is not valid UTF-8 | 0:14:1 unterminated /* comment skipped"))
     t |> equal(diagnostics(pp), "E 13:2 unterminated conditional directive")
 }
 
@@ -926,7 +926,7 @@ def test_lexer_diags_in_skipped_groups(t : T?) {
 def test_lexer_diag_after_include_met_after_the_header(t : T?) {
     var pp <- started([("main.c", "#include \"h.h\"\n\xff\n"), ("h.h", "#if 1\nx /* open\n")])
     t |> equal(stream(pp), "x \xff")
-    t |> equal(lexer_diagnostics(pp), "2:2:3 unterminated /* comment | 0:2:1 invalid UTF-8: byte 255")
+    t |> equal(lexer_diagnostics(pp), "2:2:3 unterminated /* comment | 0:2:1 source file is not valid UTF-8")
     t |> equal(diagnostics(pp), "E 1:2 unterminated conditional directive")
 }
 
@@ -934,7 +934,7 @@ def test_lexer_diag_after_include_met_after_the_header(t : T?) {
 def test_lexer_diags_nested_includes_held_per_frame(t : T?) {
     var pp <- started([("main.c", "#include \"a.h\"\n\xff\n"), ("a.h", "#include \"b.h\"\n\xff\n"), ("b.h", "h \xff\n")])
     t |> equal(stream(pp), "h \xff \xff \xff")
-    t |> equal(lexer_diagnostics(pp), "3:1:3 invalid UTF-8: byte 255 | 2:2:1 invalid UTF-8: byte 255 | 0:2:1 invalid UTF-8: byte 255")
+    t |> equal(lexer_diagnostics(pp), "3:1:3 source file is not valid UTF-8 | 2:2:1 source file is not valid UTF-8 | 0:2:1 source file is not valid UTF-8")
 }
 
 [test(description = "a lexer diagnostic carries the presumed line and file #line gives its place, kept when the header it was met in closes in the same read, and the includer's for the token after an #include line, met after the header's (clang 22: p.h:51:1, then m.c:21:1)")]
@@ -945,7 +945,7 @@ def test_lexer_diag_presumed_place(t : T?) {
     t |> success(pp_next_token(pp))
     t |> equal(pp_token_spelling(pp), "\xff")
     let shown <- [for (d in pp.lx.diags); "{pp.names[d.pname]}:{int64(d.pline)} {d.line}:{d.col} {d.what}"]
-    t |> equal(join(shown, " | "), "p.h:51 3:1 unterminated /* comment | m.c:21 3:1 invalid UTF-8: byte 255")
+    t |> equal(join(shown, " | "), "p.h:51 3:1 unterminated /* comment | m.c:21 3:1 source file is not valid UTF-8")
 }
 
 [test(description = "an unterminated conditional is placed at its #if and raised past the last byte of the file that left it open, an included one too; an unterminated comment's end counted; a directive diagnostic is raised at the token the reader stands on")]
@@ -990,7 +990,7 @@ def test_refused_ucn_marks(t : T?) {
     t |> equal(stream(pp), "")
     t |> equal(lexer_marks(pp), ("1:10 character '$' cannot be specified by a universal character name | " +
                                  "3:2 character '$' cannot be specified by a universal character name | 3:14 hex escape sequence out of range skipped | " +
-                                 "5:11 invalid UTF-8: byte 255 directive | 6:9 invalid universal character"))
+                                 "5:11 source file is not valid UTF-8 directive | 6:9 invalid universal character"))
 }
 
 [test(description = "a named UCN clang does not know is its error on a directive's line and none in a skipped group, one naming a control or basic character is its error in a skipped group too (clang 22 -E: 1:13, 3:13, 3:22)")]
@@ -1017,8 +1017,8 @@ def test_elif_else_after_active_group_read_active(t : T?) {
     t |> equal(diagnostics(pp), ("E 3:7 attempt to use a poisoned identifier | E 6:7 attempt to use a poisoned identifier | " +
                                  "W 6:7 extra tokens at end of #else directive | E 10:7 attempt to use a poisoned identifier | " +
                                  "W 10:7 extra tokens at end of #else directive"))
-    t |> equal(lexer_marks(pp), ("3:11 invalid UTF-8: byte 255 directive | 6:11 invalid UTF-8: byte 255 directive | " +
-                                 "14:11 invalid UTF-8: byte 255 skipped directive"))
+    t |> equal(lexer_marks(pp), ("3:11 source file is not valid UTF-8 directive | 6:11 source file is not valid UTF-8 directive | " +
+                                 "14:11 source file is not valid UTF-8 skipped directive"))
 }
 
 [test(description = "an #error or #warning line is read raw, as clang reads it: a poisoned name in its message is no error")]
@@ -1041,8 +1041,8 @@ def test_error_warning_lines_read_to_their_end(t : T?) {
 def test_lexer_diag_directive_mark(t : T?) {
     var pp <- started([("main.c", "#define X 1 \xff\n#pragma foo \xff\n#include \xff\n\xff y\n#define Y /* open\n")])
     t |> equal(stream(pp), "\xff y")
-    t |> equal(lexer_marks(pp), ("1:13 invalid UTF-8: byte 255 directive | 2:13 invalid UTF-8: byte 255 directive | " +
-                                 "3:10 invalid UTF-8: byte 255 directive | 4:1 invalid UTF-8: byte 255 | 5:11 unterminated /* comment"))
+    t |> equal(lexer_marks(pp), ("1:13 source file is not valid UTF-8 directive | 2:13 source file is not valid UTF-8 directive | " +
+                                 "3:10 source file is not valid UTF-8 directive | 4:1 source file is not valid UTF-8 | 5:11 unterminated /* comment"))
 }
 
 [test(description = "a lexer diagnostic met on a #line line keeps the presumed place the line had; the next line's takes the new one")]
@@ -1074,14 +1074,14 @@ def test_unterminated_comment_on_directive_line(t : T?) {
 def test_lexer_diag_undecided_mark(t : T?) {
     var pp <- started([("main.c", "#define N 1\n#if N\n\xff a\n#endif\n\xff b\n")])
     stream(pp)
-    t |> equal(lexer_marks(pp), "3:1 invalid UTF-8: byte 255 skipped undecided | 5:1 invalid UTF-8: byte 255")
+    t |> equal(lexer_marks(pp), "3:1 source file is not valid UTF-8 skipped undecided | 5:1 source file is not valid UTF-8")
 }
 
 [test(description = "a lexer diagnostic on the line after an #include inside a group an undecided conditional took is marked undecided when the includer resumes, after the header's (also undecided); one after the #endif is not (the order is clang 22's with the group taken, #if N: h.h:1:3, main.c:4:1, main.c:6:1)")]
 def test_lexer_diag_held_in_undecided_group(t : T?) {
     var pp <- started([("main.c", "#define N 1\n#if !N\n#include \"h.h\"\n\xff a\n#endif\n\xff b\n"), ("h.h", "h \xff\n")])
     t |> equal(stream(pp), "h \xff \xff a \xff b")
-    t |> equal(lexer_marks(pp), "1:3 invalid UTF-8: byte 255 undecided | 4:1 invalid UTF-8: byte 255 undecided | 6:1 invalid UTF-8: byte 255")
+    t |> equal(lexer_marks(pp), "1:3 source file is not valid UTF-8 undecided | 4:1 source file is not valid UTF-8 undecided | 6:1 source file is not valid UTF-8")
 }
 
 [test(description = "#pragma GCC poison passes over __VA_ARGS__ and __VA_OPT__, as clang does: a variadic body using them is no error")]
@@ -1108,7 +1108,7 @@ def test_pragma_gcc_message(t : T?) {
 def test_lexer_diag_on_skip_opening_line(t : T?) {
     var pp <- started([("main.c", "#ifdef NOPE \xff\n\xff\n#endif\n")])
     t |> equal(stream(pp), "")
-    t |> equal(lexer_diagnostics(pp), "0:1:13 invalid UTF-8: byte 255 | 0:2:1 invalid UTF-8: byte 255 skipped")
+    t |> equal(lexer_diagnostics(pp), "0:1:13 source file is not valid UTF-8 | 0:2:1 source file is not valid UTF-8 skipped")
     t |> equal(diagnostics(pp), "W 1:13 extra tokens at end of #ifdef directive")
 }
 

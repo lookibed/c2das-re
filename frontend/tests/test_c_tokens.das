@@ -94,7 +94,7 @@ def test_keywords(t : T?) {
     }
 }
 
-[test(description = "a universal character name naming a basic character - `$`, `@` and a backquote among them - or a surrogate, or digits past 32 bits, is the pp-lexer's error with clang's message, in either spelling and the delimited one, so no keyword or name is spelled through one; one past U+10FFFF, Unicode whitespace, or one Annex D.1 does not admit first is a stray token, as clang lexes it; any other UCN stays in its name")]
+[test(description = "a universal character name naming a basic character - `$`, `@` and a backquote among them - or a surrogate, or digits past 32 bits, is the pp-lexer's error with clang's message, in either spelling and the delimited one, so no keyword or name is spelled through one; one past U+10FFFF or one Annex D.1 does not admit first is a stray token, as clang lexes it, one naming Unicode whitespace is whitespace, as clang's compile reads it; any other UCN stays in its name")]
 def test_ucn_identifiers(t : T?) {
     t |> equal(lexed("\\u0069nt x"), "error: t.c:1:1: character 'i' cannot be specified by a universal character name")
     t |> equal(lexed("x \\U00000041"), "error: t.c:1:3: character 'A' cannot be specified by a universal character name")
@@ -107,12 +107,12 @@ def test_ucn_identifiers(t : T?) {
     t |> equal(lexed("a\\u0040"), "error: t.c:1:2: character '@' cannot be specified by a universal character name")
     t |> equal(lexed("a\\u00e9 \\U0001F600 x\\u\{e9\}"), "I:a\\u00e9 I:\\U0001F600 I:x\\u\{e9\}")
     t |> equal(lexed("x\\u00e9 x\\u00e9 \\u0069nt"), "error: t.c:1:17: character 'i' cannot be specified by a universal character name")
-    t |> equal(lexed("a\\u\{110000\}"), "error: t.c:1:2: stray '\\u\{110000\}'")
+    t |> equal(lexed("a\\u\{110000\}"), "error: t.c:1:2: character <U+110000> not allowed in an identifier")
     t |> equal(lexed("a\\u\{D800\}"), "error: t.c:1:2: invalid universal character")
     t |> equal(lexed("a\\u\{24\}b"), "error: t.c:1:2: character '$' cannot be specified by a universal character name")
     t |> equal(lexed("int \\u\{69\}nt"), "error: t.c:1:5: character 'i' cannot be specified by a universal character name")
     t |> equal(lexed("caf\\u\{1000000e9\}"), "error: t.c:1:5: hex escape sequence out of range")
-    t |> equal(lexed("x\\u00A0y"), "error: t.c:1:2: stray '\\u00A0'")
+    t |> equal(lexed("x\\u00A0y"), "I:x I:y")
     t |> equal(lexed("int caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} = caf\\u00e9;"), "K:int I:caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} P:= I:caf\\u00e9 P:;")
     t |> equal(lexed("int caf\\N\{NOT A NAME\};"), "error: t.c:1:11: 'NOT A NAME' is not a valid Unicode character name")
 }
@@ -389,9 +389,75 @@ def test_lexer_error_places(t : T?) {
 
 [test(description = "the first error is the first the unit's reading meets: a lexer error inside a call before the call's own unterminated error")]
 def test_error_order(t : T?) {
-    t |> equal(expanded([("main.c", "#define F(x) x\nF(\xff\n")]), "error: main.c:2:3: invalid UTF-8: byte 255")
+    t |> equal(expanded([("main.c", "#define F(x) x\nF(\xff\n")]), "error: main.c:2:3: source file is not valid UTF-8")
     t |> equal(expanded([("main.c", "#define F(x) x\nF(a /* open\n")]), "error: main.c:2:5: unterminated /* comment")
     t |> equal(expanded([("main.c", "int a;\n#error first\n\xff")]), "error: main.c:2:2: #error first")
+}
+
+[test(description = "a byte that starts no UTF-8 character is clang's compile error where its lexer reads text - between tokens, in a name, a pp-number, a call's argument, one stringified or pasted - at the byte; none in a comment, a plain literal, a skipped group or a macro body no expansion reads")]
+def test_invalid_utf8_refused_as_clang_compiles(t : T?) {
+    t |> equal(expanded([("main.c", "a \x80 b\n")]), "error: main.c:1:3: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "ab\x80cd\n")]), "error: main.c:1:3: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "ab\x80 \x80cd\n")]), "error: main.c:1:3: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "a \xc2 \xe2\x82 b\n")]), "error: main.c:1:3: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "int x = 1\x80;\n")]), "error: main.c:1:10: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "#define I(x)\nI(\x80)\nz\n")]), "error: main.c:2:3: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "#define S(x) #x\nS(a \x80 b)\nS(\x80)\n")]), "error: main.c:2:5: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "#define C(x,y) x##y\nC(a,\x80)\nC(\x80,b)\n")]), "error: main.c:2:5: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "/* \x80 */ int a; // \x80\n")]), "int@main.c:1:9 a@main.c:1:13 ;@main.c:1:14 $@main.c:1:15")
+    t |> equal(expanded([("main.c", "char *s = \"s\x80t\";\nint c = '\x80';\n")]),
+               "char@main.c:1:1 *@main.c:1:6 s@main.c:1:7 =@main.c:1:9 \"s\x80t\"@main.c:1:11 ;@main.c:1:16 int@main.c:2:1 c@main.c:2:5 =@main.c:2:7 '\x80'@main.c:2:9 ;@main.c:2:12 $@main.c:2:13")
+    t |> equal(expanded([("main.c", "#if 0\n\x80\n#endif\nint a;\n")]), "int@main.c:4:1 a@main.c:4:5 ;@main.c:4:6 $@main.c:4:7")
+    t |> equal(expanded([("main.c", "#define M a \x80 b\nint a;\n")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+}
+
+[test(description = "a character past ASCII is clang's compile error where its lexer reads text, as its -E is not: one no name starts is unexpected, one Annex D admits only past a name's start is not allowed there, one Annex D does not admit in a name or a pp-number - in UTF-8 or a UCN - is not allowed in an identifier, the first in reading order; Unicode whitespace is whitespace; none in a comment, a literal, a skipped group or a macro body")]
+def test_unicode_chars_refused_as_clang_compiles(t : T?) {
+    let shape = "\xc2\x80\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf\xee\x80\x80\xf0\x90\x80\x80\xf4\x8f\xbf\xbf"
+    t |> equal(expanded([("main.c", "#define I(x)\nI({shape})\nI(\x80)\n")]), "error: main.c:2:3: unexpected character <U+0080>")
+    t |> equal(expanded([("main.c", "#define I(x)\nI({slice(shape, 2)})\nI(\x80)\n")]), "error: main.c:2:11: character <U+E000> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "#define I(x)\nI(\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf\xf0\x90\x80\x80)\nI(\x80)\n")]),
+               "error: main.c:3:3: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "int a; \xc2\x80 int b;\n")]), "error: main.c:1:8: unexpected character <U+0080>")
+    t |> equal(expanded([("main.c", "int a\xee\x80\x80b;\n")]), "error: main.c:1:6: character <U+E000> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "int a\xf4\x8f\xbf\xbf;\n")]), "error: main.c:1:6: character <U+10FFFF> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "int a\xee\x80\x80b\xee\x80\x81;\n")]), "error: main.c:1:6: character <U+E000> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "int a\\uE000b;\n")]), "error: main.c:1:6: character <U+E000> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "int a\\u\{E000\}b;\n")]), "error: main.c:1:6: character <U+E000> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "int \xcc\x81a;\n")]), "error: main.c:1:5: character <U+0301> not allowed at the start of an identifier")
+    t |> equal(expanded([("main.c", "int a = 1\xee\x80\x80;\n")]), "error: main.c:1:10: character <U+E000> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "int a = 1\xc2\x80;\n")]), "error: main.c:1:10: character <U+0080> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "int a = 1\\uE000;\n")]), "error: main.c:1:10: character <U+E000> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "#define I(x)\nI(\xc2\x80\xdf\xbf\xee\x80\x80)\nint a;\n")]), "error: main.c:2:3: unexpected character <U+0080>")
+    t |> equal(expanded([("main.c", "#define S(x) #x\nchar *s = S(\xc2\x80);\n")]), "error: main.c:2:13: unexpected character <U+0080>")
+    t |> equal(expanded([("main.c", "int \xdf\xbf\xe0\xa0\x80;\n")]), "int@main.c:1:1 \xdf\xbf\xe0\xa0\x80@main.c:1:5 ;@main.c:1:10 $@main.c:1:11")
+    t |> equal(expanded([("main.c", "int\xc2\xa0a;\n")]), "int@main.c:1:1 a@main.c:1:6 ;@main.c:1:7 $@main.c:1:8")
+    t |> equal(expanded([("main.c", "int\\u00A0a;\n")]), "int@main.c:1:1 a@main.c:1:10 ;@main.c:1:11 $@main.c:1:12")
+    t |> equal(expanded([("main.c", "int\xc2\x85a\xe1\x9a\x80b;\n")]), "int@main.c:1:1 a@main.c:1:6 b@main.c:1:10 ;@main.c:1:11 $@main.c:1:12")
+    t |> equal(expanded([("main.c", "#define M \xc2\x80 a\xee\x80\x80\nint a;\n")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    t |> equal(expanded([("main.c", "#if 0\n\xc2\x80 a\xee\x80\x80\n#endif\nint a;\n")]), "int@main.c:4:1 a@main.c:4:5 ;@main.c:4:6 $@main.c:4:7")
+    t |> equal(expanded([("main.c", "char *s = \"\xc2\x80\xee\x80\x80\";\n")]), "char@main.c:1:1 *@main.c:1:6 s@main.c:1:7 =@main.c:1:9 \"\xc2\x80\xee\x80\x80\"@main.c:1:11 ;@main.c:1:18 $@main.c:1:19")
+    t |> equal(expanded([("main.c", "/* \xc2\x80 */ int a;\n")]), "int@main.c:1:10 a@main.c:1:14 ;@main.c:1:15 $@main.c:1:16")
+}
+
+[test(description = "a prefixed literal holding a byte that starts no UTF-8 character is clang's compile error once read: at the byte where the literal is spelled in the file, an argument's too, at the macro name for a macro body's or a pasted one; none for one an expansion drops or no expansion reads, and none for a plain literal")]
+def test_prefixed_literal_encoding(t : T?) {
+    t |> equal(expanded([("main.c", "int a = sizeof(L\"x\x80\");\n")]), "error: main.c:1:19: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "int a = sizeof(u8\"x\x80\");\n")]), "error: main.c:1:20: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "int a = sizeof(u\"x\x80\");\n")]), "error: main.c:1:19: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "int a = sizeof(U\"x\x80\");\n")]), "error: main.c:1:19: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "int a = L'\x80';\n")]), "error: main.c:1:9: illegal character encoding in character literal")
+    t |> equal(expanded([("main.c", "int a = u'\x80';\n")]), "error: main.c:1:9: illegal character encoding in character literal")
+    t |> equal(expanded([("main.c", "int a = U'\x80';\n")]), "error: main.c:1:9: illegal character encoding in character literal")
+    t |> equal(expanded([("main.c", "int a = sizeof(L\"x\x80\x81\");\n")]), "error: main.c:1:19: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "int a = sizeof(L\"\xc3\xa9\x80\");\n")]), "error: main.c:1:20: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "int a = sizeof(L\"x\\\n\x80\");\n")]), "error: main.c:2:1: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "int a = sizeof(L\"\x80\"); \x80\n")]), "error: main.c:1:18: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "#define W L\"x\x80\"\nint a = sizeof(W);\n")]), "error: main.c:2:16: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "#define ID(x) x\nint a = sizeof(ID(L\"x\x80\"));\n")]), "error: main.c:2:22: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "#define C(x,y) x##y\nint a = sizeof(C(L, \"\x80\"));\n")]), "error: main.c:2:16: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "#define I(x)\nI(L\"x\x80\")\nint a;\n")]), "int@main.c:3:1 a@main.c:3:5 ;@main.c:3:6 $@main.c:3:7")
+    t |> equal(expanded([("main.c", "#define W L\"x\x80\"\nint a;\n")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
 }
 
 [test(description = "a token range's text is the source bytes only where its tokens cover them with nothing but blanks between: an expansion, a directive, a skipped group, a comment or a dropped argument gives the spellings")]
@@ -461,7 +527,7 @@ def test_error_order_more(t : T?) {
     t |> equal(expanded([("main.c", "#define F(x) x\nF(a\n#error boom\n")]), "error: main.c:3:2: #error boom")
     t |> equal(expanded([("main.c", "_Pragma(\"weak a\") \xff")]), "error: main.c:1:1: the pragma '#pragma weak a' is not parsed")
     t |> equal(expanded([("main.c", "int a; _Pragma(\"weak a\") /* open")]), "error: main.c:1:8: the pragma '#pragma weak a' is not parsed")
-    t |> equal(expanded([("main.c", "_Pragma(\"pack(1)\") \xff")]), "error: main.c:1:20: invalid UTF-8: byte 255")
+    t |> equal(expanded([("main.c", "_Pragma(\"pack(1)\") \xff")]), "error: main.c:1:20: source file is not valid UTF-8")
     t |> equal(expanded([("main.c", "#line 30 \"m.c\"\n#define A \xff\n#include \"h.h\"\n"), ("h.h", "int x;")]), "int@h.h:1:1 x@h.h:1:5 ;@h.h:1:6 $@h.h:1:7")
     t |> equal(expanded([("main.c", "#line 30 \"m.c\"\n#pragma pack(1)\n#include \"h.h\"\n"), ("h.h", "int x;")]), "int@h.h:1:1 x@h.h:1:5 ;@h.h:1:6 $@h.h:1:7")
     t |> equal(expanded([("main.c", "#include \"h.h\"\nint y; \xff\n"), ("h.h", "#if 1\nx\n")]), "error: h.h:1:2: unterminated conditional directive")
