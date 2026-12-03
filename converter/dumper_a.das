@@ -5730,9 +5730,9 @@ let DROPPED_ATTRIBUTES <- {"NoInlineAttr", "UnusedAttr", "UsedAttr", "C11NoRetur
 let TAIL_CALL_ATTRIBUTES <- {"MustTailAttr"}
 
 // the attributes the conversion reads: `aligned` (the typedef pass, the record layout check)
-// and `packed` and `#pragma pack` (clang's record layout, which the layout law places or the
-// sidecar marshals)
-let READ_ATTRIBUTES <- {"AlignedAttr", "PackedAttr", "MaxFieldAlignmentAttr"}
+// and `packed`, `#pragma pack` and `ms_struct` (clang's record layout, which the layout law
+// places or the sidecar marshals)
+let READ_ATTRIBUTES <- {"AlignedAttr", "PackedAttr", "MaxFieldAlignmentAttr", "MSStructAttr"}
 
 //! An attribute's spelling from its node kind, a word break before each capital that follows no
 //! capital: `TransparentUnionAttr` is `transparent_union`, `CXX11NoReturnAttr` `cxx11_no_return`.
