@@ -918,7 +918,16 @@ def private register_typeof(var d : Dumper; var t : CXType) {
 // the `typeof`s of cursor `c` when it spells a type: a declaration, a cast, a compound literal
 def private register_typeof_site(var d : Dumper; var c : CXCursor; kind : CXCursorKind) {
     if (clang_isDeclaration(kind) != 0u || kind == CXCursorKind.CStyleCastExpr || kind == CXCursorKind.CompoundLiteralExpr) {
-        register_typeof(d, kind == CXCursorKind.TypedefDecl ? clang_getTypedefDeclUnderlyingType(c) : clang_getCursorType(c))
+        var t = kind == CXCursorKind.TypedefDecl ? clang_getTypedefDeclUnderlyingType(c) : clang_getCursorType(c)
+        register_typeof(d, t)
+        // the whole spelling too: a `typeof` of an array or a function under a declarator has
+        // no text of its own in its place, the whole type's canonical spelling does
+        let spelled = string(clang_getTypeSpelling(t))
+        if (find(spelled, TYPEOF) >= 0) {
+            let canonical = string(clang_getTypeSpelling(clang_getCanonicalType(t)))
+            let earlier = d.typeof_spellings?[spelled] ?? canonical
+            d.typeof_spellings[spelled] = earlier == canonical ? canonical : ""
+        }
     }
 }
 
@@ -1568,6 +1577,8 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
         register_typeof_site(d, kid, kind)
         if ((kind == CXCursorKind.StructDecl || kind == CXCursorKind.UnionDecl) && clang_isCursorDefinition(kid) != 0u) {
             register_walked_record(d, kid, clang_getCursorKind(c))
+            // the walk does not enter a record, whose members can spell a `typeof`
+            note_typeofs(d, kid)
         } elif (kind == CXCursorKind.EnumDecl && clang_isCursorDefinition(kid) != 0u) {
             register_walked_enum(d, kid, clang_getCursorKind(c))
         } elif (kind == CXCursorKind.VarDecl) {
@@ -2492,11 +2503,16 @@ def private special_type(var d : Dumper; qual : string; at : CirLoc) : int {
 }
 
 // spelling `qual` with each `typeof (...)` in it replaced by the type libclang resolves it to
-// (`register_typeof`); "" with the error set for one libclang resolves to no one type, or to a
+// (`register_typeof`), or the whole spelling's canonical one where the places that spell it whole
+// name one type; "" with the error set for one libclang resolves to no one type, or to a
 // function, an array or a pointer to one under a declarator, which no text in its place spells
 def private without_typeof(var d : Dumper; qual : string; at : CirLoc) : string {
     if (find(qual, TYPEOF) < 0) {
         return qual
+    }
+    let whole = d.type_operand ? "" : (d.typeof_spellings?[qual] ?? "")
+    if (!empty(whole)) {
+        return whole
     }
     var parts : array<string>
     var ok = true

@@ -236,6 +236,13 @@ def test_gnu_keywords(t : T?) {
         runs_clean(t, "typeof_param", "static long g = 2;\nstatic int take(long *p) \{ return (int) *p; \}\nint main(void) \{ int (*fp)(typeof(g) *) = take; return fp(&g) - 2; \}\n")
         runs_clean(t, "typeof_names", "typedef int _typeof; typedef int my_typeof_t; static int one(void) \{ return 1; \}\nint main(void) \{ _typeof (*fp)(void) = one; my_typeof_t v = 1; my_typeof_t *q = &v; return fp() - *q; \}\n")
     }
+    t |> run("a `typeof` in a function type's parameters or result that no parameter list spells, and of an array or a function under a declarator, is the type clang resolves") @(t : T?) {
+        same_as_native(t, "p7_typeof_fn_params", "")
+        runs_clean(t, "typeof_array", "int main(void) \{ int arr[3] = \{ 1, 2, 3 \}; typeof(arr) *p = &arr; return (*p)[0] - 1; \}\n")
+        // a `typeof`'s expression text holding `(unnamed ` is no record's location
+        runs_clean(t, "typeof_unnamed_text", "int main(void) \{ typeof(*\"(unnamed \") *p = 0; return p != 0; \}\n")
+        runs_clean(t, "typeof_fn_pointer", "static int one(void) \{ return 1; \}\nint main(void) \{ int (*fp)(void) = one; typeof(fp) *pp = &fp; return (*pp)() - 1; \}\n")
+    }
     t |> run("a record a `typeof`, a `sizeof`, a cast or a parameter list defines is a das struct, in a block too, where clang's dump writes no declaration of it") @(t : T?) {
         let text = same_as_native(t, "p7_typeof_records", "")
         // one definition for two variables is one struct
@@ -268,10 +275,6 @@ def test_gnu_keywords(t : T?) {
         rejects(t, "typeof_header", "#include \"../typeof_inc/ext.h\"\nlong gx = 5;\nstatic void set(struct E *e) \{ e->p = &gx; \}\nint main(void) \{ struct E e; set(&e); double gx = 1.0; typeof(gx) *q = &gx; return (int) *e.p - 5 + (int) *q - 1; \}\n", "`typeof (gx)`: a `typeof` libclang resolves to no one type")
         // an empty range labels nothing, so its statement stands before the switch's first label
         rejects(t, "empty_range_first", "int main(void) \{ int x = 3; switch (x) \{ case 3 ... 2: return 9; case 3: return 0; default: return 1; \} \}\n", "a statement before the first case label is unreachable; not lowered")
-        // a `typeof`'s expression text holding `(unnamed ` is read as a record's location that never closes
-        rejects(t, "typeof_unnamed_text", "int main(void) \{ typeof(*\"(unnamed \") *p = 0; return p != 0; \}\n", "unsupported type spelling `typeof (*\"(unnamed \") *`")
-        rejects(t, "typeof_array", "int main(void) \{ int arr[3] = \{ 1, 2, 3 \}; typeof(arr) *p = &arr; return (*p)[0] - 1; \}\n", "`typeof (arr) *`: a `typeof` of a function, an array or a pointer to one (`int[3]`) under a declarator is not lowered yet")
-        rejects(t, "typeof_fn_pointer", "static int one(void) \{ return 1; \}\nint main(void) \{ int (*fp)(void) = one; typeof(fp) *pp = &fp; return (*pp)() - 1; \}\n", "`typeof (fp) *`: a `typeof` of a function, an array or a pointer to one (`int (*)(void)`) under a declarator is not lowered yet")
     }
     rmdir_rec(work_root)
     work_root = ""

@@ -158,6 +158,17 @@ def private guard_convert(dir, name, source, sidecar : string) : ConvertResult {
     return <- convert(c_path, path_join(dir, name), "linux")
 }
 
+// `<dir>/<name>.c` built natively and its conversion `res` run in the interpreter print alike
+def private guard_as_native(t : T?; dir, name : string; res : ConvertResult) {
+    t |> equal(res.ok, true, res.error)
+    let native = native_run(default_clang(), ["-w"], path_join(dir, "{name}.c"), path_join(dir, "{name}_native"), 60.0)
+    t |> success(native.built, native.output)
+    var out : string
+    let rc = run_tier(res.das_path, "interp", path_join(dir, name), out, CONVERTED_MODULES, 600.0)
+    t |> equal(rc, native.rc, out)
+    t |> equal(out, native.output)
+}
+
 [test(description = "the layout guard: a record laid out one way under the table and another under clang's own macros, or defined under the table alone, fails the dump; a sidecar define selects the arm", timeout = 1200)]
 def test_layout_guard(t : T?) {
     var dir_error : string
@@ -299,12 +310,18 @@ def test_layout_guard_unnamed(t : T?) {
         // the same variable's type in both arms is one record: nothing differs
         let same <- guard_convert(dir, "typeof_same", "static struct \{ int a; \} gx;\n#ifdef __clang__\nstruct s \{ __typeof__(gx) f; \};\n#else\nstruct s \{ __typeof__(gx) f; \};\n#endif\nint main(void) \{ struct s v; gx.a = 0; return (int) sizeof(v) - 4; \}\n", "")
         t |> equal(same.ok, true, same.error)
-        // behind a pointer too the guard finds one record in both arms; the dumper then refuses that `typeof` for its own reason
+        // behind a pointer too the guard finds one record in both arms
         let same_pointed <- guard_convert(dir, "typeof_same_pointed", "static struct \{ int a; \} gx;\n#ifdef __clang__\nstruct s \{ __typeof__(gx) f; __typeof__(gx) *p; \};\n#else\nstruct s \{ __typeof__(gx) f; __typeof__(gx) *p; \};\n#endif\nint main(void) \{ struct s v; gx.a = 0; v.p = 0; return (int) sizeof(v.f) - 4; \}\n", "")
-        t |> success(!same_pointed.ok && same_pointed.error |> contains("`typeof (gx)`") && !(same_pointed.error |> contains("laid out as")), same_pointed.error)
-        // in a function pointer's type the guard finds nothing to differ; the dumper then refuses the `typeof` that `v.call`'s type carries for its own reason
+        t |> success(!(same_pointed.error |> contains("laid out as")), same_pointed.error)
+        guard_as_native(t, dir, "typeof_same_pointed", same_pointed)
+        // in a function pointer's type, a member's, the guard finds nothing to differ, and the `typeof` its parameter spells is the record
         let called <- guard_convert(dir, "typeof_called", "static struct \{ int a; \} gx;\nstruct s \{ void (*call)(__typeof__(gx) *); \};\nint main(void) \{ struct s v; gx.a = 0; v.call = 0; return v.call != 0; \}\n", "")
-        t |> success(!called.ok && called.error |> contains("`typeof (gx)`") && !(called.error |> contains("laid out as")), called.error)
+        t |> success(!(called.error |> contains("laid out as")), called.error)
+        guard_as_native(t, dir, "typeof_called", called)
+        // the variable a `static int` is
+        let called_int <- guard_convert(dir, "typeof_called_int", "#include <stdio.h>\nstatic int gx;\nstruct s \{ void (*call)(__typeof__(gx) *); \};\nstatic void bump(int *p) \{ *p += 3; \}\nint main(void) \{ struct s v; gx = 4; v.call = bump; v.call(&gx); printf(\"%d\\n\", gx); return 0; \}\n", "")
+        t |> success(!(called_int.error |> contains("laid out as")), called_int.error)
+        guard_as_native(t, dir, "typeof_called_int", called_int)
         // behind a pointer the record is named too, and a function type, which has no declaration, gets no name
         let pointed <- guard_convert(dir, "typeof_pointed", "static struct \{ int a; \} gx;\nstatic struct \{ float a; \} gy;\n#ifdef __clang__\nstruct s \{ void (*call)(__typeof__(gx) *); __typeof__(gx) *p; \};\n#else\nstruct s \{ void (*call)(__typeof__(gx) *); __typeof__(gy) *p; \};\n#endif\nint main(void) \{ struct s v; gx.a = 0; gy.a = 0; v.p = 0; return v.p != 0; \}\n", "")
         t |> equal(pointed.ok, false, pointed.das_text)
