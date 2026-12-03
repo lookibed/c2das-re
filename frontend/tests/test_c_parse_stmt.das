@@ -39,6 +39,11 @@ def test_simple(t : T?) {
                "(compound [(goto out) (continue) (break) (return -) (return (binary + (ident a) (int 1)))])")
 }
 
+[test(description = "a bad byte after an expression statement's expression is clang's error just past the expression: expected ';' after expression (clang 22 -fsyntax-only: probe fixup_b/C2/s.c)")]
+def test_bad_byte_after_expression(t : T?) {
+    t |> equal(stmt("\{ x @; \}"), "error: t.c:1:4: expected ';' after expression")
+}
+
 [test(description = "labels: a name, `case` with a constant expression and a GNU range, `default`, a run of labels each the statement of the one before, a label named like a typedef, attributes after a label, and a label at a block's end or before a declaration as clang takes them")]
 def test_labels(t : T?) {
     t |> equal(stmt("l: x;"), "(label l (expr_stmt (ident x)))")
