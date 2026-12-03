@@ -127,11 +127,37 @@ def test_numbers(t : T?) {
         t |> equal(lexed("1.0 .5 1. 1e10 1E-3 1.5f 1.5F 1.5l 2e+3L 09.5 0x1p3 0x1.8p-2 0x.8P1f 0X1P+4L 1.e5"),
                    "F:1.0 F:.5 F:1. F:1e10 F:1E-3 F:1.5f F:1.5F F:1.5l F:2e+3L F:09.5 F:0x1p3 F:0x1.8p-2 F:0x.8P1f F:0X1P+4L F:1.e5")
     }
-    t |> run("a pp-number that is no constant is an error at its place") @(t : T?) {
-        let bad = fixed_array("09", "0b2", "0x", "0xg", "1lL", "1uu", "1lul", "1lll", "1.5ff", "1.5u", "0x1.8", "1e", "1e+", "0x1p", "1i", "12abc", "1..2", "0b", ".5e3x", "0xp1", "0x.p1", "0b12", "0b1z", "08")
-        for (text in bad) {
-            t |> equal(lexed("x {text}"), "error: t.c:1:3: invalid numeric constant '{text}'", text)
+    t |> run("a pp-number that is no constant is clang's error at clang's byte") @(t : T?) {
+        let bad = fixed_array(("09", 1, "invalid digit '9' in octal constant"), ("0b2", 1, "invalid digit 'b' in octal constant"),
+                              ("0x", 1, "invalid suffix 'x' on integer constant"), ("0xg", 1, "invalid suffix 'xg' on integer constant"),
+                              ("1lL", 1, "invalid suffix 'lL' on integer constant"), ("1uu", 1, "invalid suffix 'uu' on integer constant"),
+                              ("1lul", 1, "invalid suffix 'lul' on integer constant"), ("1lll", 1, "invalid suffix 'lll' on integer constant"),
+                              ("1.5ff", 3, "invalid suffix 'ff' on floating constant"), ("1.5u", 3, "invalid suffix 'u' on floating constant"),
+                              ("0x1.8", 5, "hexadecimal floating constant requires an exponent"), ("1e", 1, "exponent has no digits"),
+                              ("1e+", 1, "exponent has no digits"), ("0x1p", 3, "exponent has no digits"),
+                              ("12abc", 2, "invalid digit 'a' in decimal constant"), ("1..2", 2, "invalid suffix '.2' on floating constant"),
+                              ("0b", 1, "invalid digit 'b' in octal constant"), (".5e3x", 4, "invalid suffix 'x' on floating constant"),
+                              ("0xp1", 1, "invalid suffix 'xp1' on integer constant"), ("0x.p1", 3, "hexadecimal floating constant requires a significand"),
+                              ("0b12", 3, "invalid digit '2' in binary constant"), ("0b1z", 0, "'size_t' suffix for literals is a C++23 feature"),
+                              ("08", 1, "invalid digit '8' in octal constant"), ("08u", 1, "invalid digit '8' in octal constant"),
+                              ("0x1g", 3, "invalid suffix 'g' on integer constant"), ("1z", 0, "'size_t' suffix for literals is a C++23 feature"),
+                              ("0o8", 1, "invalid suffix 'o8' on integer constant"), ("1i64", 1, "invalid suffix 'i64' on integer constant"),
+                              ("1.5e3ll", 5, "invalid suffix 'll' on floating constant"), ("0e", 1, "exponent has no digits"),
+                              ("0x1pz", 3, "exponent has no digits"), ("1.5ii", 3, "invalid suffix 'ii' on floating constant"),
+                              ("1\\u00e9", 1, "invalid suffix '\\u00e9' on integer constant"), ("1.0\\u00e9", 3, "invalid suffix '\\u00e9' on floating constant"),
+                              ("1\xC3\xA9", 1, "invalid suffix '\xC3\xA9' on integer constant"), ("1\xCD\xB8", 1, "invalid suffix '<U+0378>' on integer constant"),
+                              ("18446744073709551616", 0, "integer literal is too large to be represented in any integer type"))
+        for (b in bad) {
+            t |> equal(lexed("x {b._0}"), "error: t.c:1:{3 + b._1}: {b._2}", b._0)
         }
+    }
+    t |> run("the forms clang takes beyond C17's: imaginary, `q`, `f16`, `wb`, `0o`") @(t : T?) {
+        t |> equal(lexed("1i 1j 1ui 0x1i 1.5i 1.5fi 1.5if 1.5fj 1.5q 1.0f16 1e5q 1wb 1uwb 0o17 0x1.p1"),
+                   "N:1i N:1j N:1ui N:0x1i F:1.5i F:1.5fi F:1.5if F:1.5fj F:1.5q F:1.0f16 F:1e5q N:1wb N:1uwb N:0o17 F:0x1.p1")
+    }
+    t |> run("a macro body's number errs at the macro name, an argument's at its byte") @(t : T?) {
+        t |> equal(expanded([("main.c", "#define N 2\xC3\xA9\nint e = N;")]), "error: main.c:2:9: invalid suffix '\xC3\xA9' on integer constant")
+        t |> equal(expanded([("main.c", "#define ID(x) x\nint f = ID(3\xC3\xA9);")]), "error: main.c:2:13: invalid suffix '\xC3\xA9' on integer constant")
     }
 }
 
@@ -341,7 +367,7 @@ def test_preprocessor_errors(t : T?) {
     t |> equal(expanded([("main.c", "#include \"h.h\""), ("h.h", "x\n#error inner")]), "error: h.h:2:2: inner")
     t |> equal(expanded([("main.c", "#line 10 \"q.c\"\nx /* b")]), "error: q.c:10:3: unterminated /* comment")
     t |> equal(expanded([("main.c", "#define AT(x) x @\nint a;\n  AT(1)")]), "error: main.c:3:3: stray '@'")
-    t |> equal(expanded([("main.c", "#define BAD 08\nint a = BAD;")]), "error: main.c:2:9: invalid numeric constant '08'")
+    t |> equal(expanded([("main.c", "#define BAD 08\nint a = BAD;")]), "error: main.c:2:9: invalid digit '8' in octal constant")
 }
 
 [test(description = "the text of a token range: the bytes between its ends when they are source tokens of one file in order, else the spellings with a blank between")]

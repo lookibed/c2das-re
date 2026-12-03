@@ -263,67 +263,81 @@ def private digit_value(c : int) : int {
     return 99
 }
 
-// the integer suffix from byte `from` of token `i` as clang reads it: whether it is valid, makes the
-// constant unsigned, is `z` (size_t, clang's error under C) or `wb` (_BitInt, clang's warning).
-// `u` with one of `l` or `ll` (either case, `lL` not), `z`, `wb` or `WB`; under the Microsoft
-// extensions `i8`, `i16`, `i32`, `i64` or `i128` last, after `u` alone
-def private read_suffix(ev : PpEval; i, from : int) : tuple<ok : bool; unsigned : bool; size_t : bool; bit_int : bool> {
-    let n = ev.toks[i].len
-    var j = from
-    var saw_u = false
-    var size = 0
-    var size_t = false
-    var bit_int = false
-    while (j < n) {
-        let c = byte_at(ev, i, j)
-        let c1 = byte_at(ev, i, j + 1)
-        if ((c == 'u' || c == 'U') && !saw_u) {
-            saw_u = true
-            j++
-        } elif (size != 0) {
-            break
-        } elif (c == 'l' || c == 'L') {
-            size = 1
-            j += c1 == c ? 2 : 1
-        } elif (c == 'z' || c == 'Z') {
-            size = 1
-            size_t = true
-            j++
-        } elif ((c == 'w' && c1 == 'b') || (c == 'W' && c1 == 'B')) {
-            size = 1
-            bit_int = true
-            j += 2
-        } elif ((c == 'i' || c == 'I') && ev.target.ms_extensions) {
-            let bits = slice_bytes(ev, ev.toks[i].at + j + 1, n - j - 1)
-            j = bits == "8" || bits == "16" || bits == "32" || bits == "64" || bits == "128" ? n : j
-            break
-        } else {
-            break
-        }
-    }
-    return (ok = j == n, unsigned = saw_u, size_t = size_t, bit_int = bit_int)
+//! A pp-number as clang's NumericLiteralParser reads it (`pp_number_read`): clang's error and the
+//! byte it sits at, or what the constant is - floating or integer, imaginary, its radix, an
+//! integer's value, whether it passed 64 bits, and its suffix.
+struct PpNumber {
+    //! clang's error, "" when clang takes the number
+    error : string
+    //! the byte of the spelling the error sits at
+    at : int
+    floating : bool
+    imaginary : bool
+    radix : int
+    //! an integer's value, its low 64 bits when `too_large`
+    value : uint64
+    too_large : bool
+    unsigned : bool
+    //! an integer's count of `l`s: 0, 1 or 2
+    longs : int
+    //! an integer's `z` suffix, clang's error under C
+    size_t : bool
+    //! an integer's `wb` suffix, clang's warning under C17
+    bit_int : bool
+    //! the width of an integer's Microsoft `i8` to `i128` suffix, 0 for none
+    ms_width : int
+    //! a floating one's suffix: 0 for none, `f`, `l`, `q`, or 16 for `f16`
+    float_kind : int
 }
 
-// whether byte `c` is a hex digit that is no decimal one, other than `e` and `E`: clang's invalid
-// digit after a decimal or octal constant
-def private is_letter_digit(c : int) : bool => digit_value(c) >= 10 && digit_value(c) < 16 && c != 'e' && c != 'E'
+// byte `j` of the `len` bytes at `data`, 0 past them
+def private nbyte(data : uint8 const?; len, j : int) : int => j < len ? int(unsafe(data[j])) : 0
 
-// whether bytes `from` to `stop` of token `i` are a floating suffix clang takes: at most one of
-// `f`, `l`, `q`, `f16` in either case and at most one imaginary `i` or `j`, in either order
-def private floating_suffix(ev : PpEval; i, from, stop : int) : bool {
+// `num` with clang's error `what` at byte `at`
+def private number_error(var num : PpNumber; at : int; what : string) : PpNumber {
+    num.error = what
+    num.at = at
+    return num
+}
+
+// the suffix from byte `at` as clang prints it in an invalid-suffix error
+def private suffix_text(data : uint8 const?; len, at : int) : string => pp_printable_name(unsafe(data + at), 0, len - at)
+
+// the integer suffix from byte `from` into `num` as clang reads it, false when clang refuses it:
+// `u` with one of `l` or `ll` (either case, `lL` not), `z` or `wb`/`WB`, and one imaginary `i` or
+// `j`, in any order; under the Microsoft extensions `i8`, `i16`, `i32`, `i64` or `i128` last
+def private integer_suffix(data : uint8 const?; len, from : int; ms_extensions : bool; var num : PpNumber) : bool {
     var j = from
-    var kind = false
-    var imaginary = false
-    while (j < stop) {
-        let c = byte_at(ev, i, j) | 0x20
-        if (c == 'i' || c == 'j') {
-            return false if (imaginary)
-            imaginary = true
+    var sized = false
+    while (j < len) {
+        let c = nbyte(data, len, j)
+        let c1 = nbyte(data, len, j + 1)
+        if ((c == 'u' || c == 'U') && !num.unsigned) {
+            num.unsigned = true
             j++
-        } elif (c == 'f' || c == 'l' || c == 'q') {
-            return false if (kind)
-            kind = true
-            j += c == 'f' && byte_at(ev, i, j + 1) == '1' && byte_at(ev, i, j + 2) == '6' ? 3 : 1
+        } elif ((c == 'l' || c == 'L') && !sized) {
+            sized = true
+            num.longs = c1 == c ? 2 : 1
+            j += num.longs
+        } elif ((c == 'z' || c == 'Z') && !sized) {
+            sized = true
+            num.size_t = true
+            j++
+        } elif (((c == 'w' && c1 == 'b') || (c == 'W' && c1 == 'B')) && !sized) {
+            sized = true
+            num.bit_int = true
+            j += 2
+        } elif ((c == 'i' || c == 'I') && ms_extensions && is_number(c1)) {
+            let bits = build_string() $(var w) {
+                for (k in range(j + 1, len)) {
+                    w |> write_char(nbyte(data, len, k))
+                }
+            }
+            num.ms_width = bits == "8" || bits == "16" || bits == "32" || bits == "64" || bits == "128" ? to_int(bits) : 0
+            return !sized && num.ms_width != 0
+        } elif ((c == 'i' || c == 'I' || c == 'j' || c == 'J') && !num.imaginary) {
+            num.imaginary = true
+            j++
         } else {
             return false
         }
@@ -331,105 +345,134 @@ def private floating_suffix(ev : PpEval; i, from, stop : int) : bool {
     return true
 }
 
-// clang's error for the floating constant of token `i`, its digits in `radix` (10 or 16) ending at
-// byte `from`, a `.` or an exponent there, each at the byte clang places it: a hex one with no digit
-// or no exponent, an exponent with no digits, a suffix it does not take, else the floating constant
-// in a preprocessor expression at the token
-[arch(at="ARCHITECTURE_EVAL.md#pp-eval-literals")]
-def private floating_error(var ev : PpEval; i, from, radix : int) : bool {
+// whether a letter `c` is a hex digit that is no decimal one, other than `e` and `E`: clang's
+// invalid digit after a decimal or octal constant
+def private is_letter_digit(c : int) : bool => digit_value(c) >= 10 && digit_value(c) < 16 && c != 'e' && c != 'E'
+
+// the floating suffix from byte `from` into `num` as clang reads it, false when clang refuses it: at
+// most one of `f`, `l`, `q`, `f16` in either case and at most one imaginary `i` or `j`, in any order
+def private floating_suffix(data : uint8 const?; len, from : int; var num : PpNumber) : bool {
     var j = from
-    if (byte_at(ev, i, j) == '.') {
+    while (j < len) {
+        let c = nbyte(data, len, j) | 0x20
+        if (c == 'i' || c == 'j') {
+            return false if (num.imaginary)
+            num.imaginary = true
+            j++
+        } elif (c == 'f' || c == 'l' || c == 'q') {
+            return false if (num.float_kind != 0)
+            let f16 = c == 'f' && nbyte(data, len, j + 1) == '1' && nbyte(data, len, j + 2) == '6'
+            num.float_kind = f16 ? 16 : c
+            j += f16 ? 3 : 1
+        } else {
+            return false
+        }
+    }
+    return true
+}
+
+// the floating constant whose digits in `radix` (10 or 16) end at byte `from`, a `.` or an
+// exponent there, read into `num`: clang's errors at the byte clang places each - a hex one with no
+// digit or no exponent, an exponent with no digits, a suffix it does not take
+def private floating_read(data : uint8 const?; len, from, radix : int; var num : PpNumber) : PpNumber {
+    num.floating = true
+    var j = from
+    if (nbyte(data, len, j) == '.') {
         j++
-        while (j < ev.toks[i].len && digit_value(byte_at(ev, i, j)) < radix) {
+        while (j < len && digit_value(nbyte(data, len, j)) < radix) {
             j++
         }
     }
     if (radix == 16 && from == 2 && j <= from + 1) {
-        return fail_at(ev, i, j, "hexadecimal floating constant requires a significand")
+        return number_error(num, j, "hexadecimal floating constant requires a significand")
     }
-    let c = byte_at(ev, i, j)
+    let c = nbyte(data, len, j)
     if (radix == 16 ? (c == 'p' || c == 'P') : (c == 'e' || c == 'E')) {
         let exponent = j
-        j += byte_at(ev, i, j + 1) == '+' || byte_at(ev, i, j + 1) == '-' ? 2 : 1
-        if (!is_number(byte_at(ev, i, j))) {
-            return fail_at(ev, i, exponent, "exponent has no digits")
+        j += nbyte(data, len, j + 1) == '+' || nbyte(data, len, j + 1) == '-' ? 2 : 1
+        if (!is_number(nbyte(data, len, j))) {
+            return number_error(num, exponent, "exponent has no digits")
         }
-        while (is_number(byte_at(ev, i, j))) {
+        while (is_number(nbyte(data, len, j))) {
             j++
         }
     } elif (radix == 16) {
-        return fail_at(ev, i, j, "hexadecimal floating constant requires an exponent")
+        return number_error(num, j, "hexadecimal floating constant requires an exponent")
     }
-    let n = ev.toks[i].len
-    if (!floating_suffix(ev, i, j, n)) {
-        return fail_at(ev, i, j, "invalid suffix '{pp_printable_name(unsafe(addr(ev.text[ev.toks[i].at + j])), 0, n - j)}' on floating constant")
+    if (!floating_suffix(data, len, j, num)) {
+        return number_error(num, j, "invalid suffix '{suffix_text(data, len, j)}' on floating constant")
     }
-    return fail(ev, i, "floating point literal in preprocessor expression")
+    return num
 }
 
-// the radix of the pp-number `i` and the byte its digits start at: hex after `0x`, binary after
-// `0b` before a 0 or 1, octal after `0o` before an octal digit or after `0`, else decimal
-def private number_base(ev : PpEval; i : int) : int2 {
-    let c1 = byte_at(ev, i, 1)
-    let c2 = byte_at(ev, i, 2)
-    return int2(10, 0) if (byte_at(ev, i, 0) != '0')
+// the radix of the pp-number at `data` and the byte its digits start at: hex after `0x`, binary
+// after `0b` before a 0 or 1, octal after `0o` before an octal digit or after `0`, else decimal
+def private number_base(data : uint8 const?; len : int) : int2 {
+    let c1 = nbyte(data, len, 1)
+    let c2 = nbyte(data, len, 2)
+    return int2(10, 0) if (nbyte(data, len, 0) != '0')
     return int2(16, 2) if ((c1 == 'x' || c1 == 'X') && (digit_value(c2) < 16 || c2 == '.'))
     return int2(2, 2) if ((c1 == 'b' || c1 == 'B') && (c2 == '0' || c2 == '1'))
     return int2(8, 2) if ((c1 == 'o' || c1 == 'O') && c2 >= '0' && c2 <= '7')
     return int2(8, 0)
 }
 
-// a pp-number as clang's NumericLiteralParser reads an integer constant (C11 6.4.4.1): decimal,
-// octal after `0` or `0o`, hex and the binary `0b` clang takes under gnu17; a floating constant
-// is an error; a decimal one read as unsigned warns only when `live`
+//! The pp-number spelled by the `len` bytes at `data` as clang's NumericLiteralParser reads it
+//! (C11 6.4.4.1, 6.4.4.2): decimal, octal after `0` or `0o`, hex after `0x` and the binary `0b`
+//! clang takes under gnu17; a `.` or an exponent makes it floating. The one reader of a number's
+//! bytes: the `#if` evaluator's and the C token reader's.
 [arch(at="ARCHITECTURE_EVAL.md#pp-eval-literals")]
-def private number_value(var ev : PpEval; i : int; var v : PpValue; live : bool) : bool {
-    let n = ev.toks[i].len
-    let base = number_base(ev, i)
-    let radix = base.x
+def pp_number_read(data : uint8 const?; len : int; ms_extensions : bool) : PpNumber {
+    let base = number_base(data, len)
+    var num = PpNumber(radix = base.x)
     var j = base.y
     let digits_from = j
-    while (j < n && digit_value(byte_at(ev, i, j)) < (radix == 10 || radix == 8 ? 10 : 16)) {
+    while (j < len && digit_value(nbyte(data, len, j)) < (num.radix == 10 || num.radix == 8 ? 10 : 16)) {
         j++
     }
-    let c = byte_at(ev, i, j)
-    if (j < n && radix != 2 && (c == '.' || (radix == 16 ? (c == 'p' || c == 'P') : (c == 'e' || c == 'E')))) {
-        return floating_error(ev, i, j, radix == 16 ? 16 : 10)
+    let c = nbyte(data, len, j)
+    if (j < len && num.radix != 2 && (c == '.' || (num.radix == 16 ? (c == 'p' || c == 'P') : (c == 'e' || c == 'E')))) {
+        num.radix = num.radix == 16 ? 16 : 10
+        return floating_read(data, len, j, num.radix, num)
     }
     let digits_end = j
-    let kind = radix == 2 ? "binary" : radix == 8 ? "octal" : "decimal"
-    var value = 0ul
-    var too_large = false
+    let kind = num.radix == 2 ? "binary" : num.radix == 8 ? "octal" : "decimal"
     for (k in range(digits_from, digits_end)) {
-        let d = digit_value(byte_at(ev, i, k))
-        if (d >= radix) {
-            return fail_at(ev, i, k, "invalid digit '{to_char(byte_at(ev, i, k))}' in {kind} constant")
+        let d = digit_value(nbyte(data, len, k))
+        if (d >= num.radix) {
+            return number_error(num, k, "invalid digit '{to_char(nbyte(data, len, k))}' in {kind} constant")
         }
-        too_large ||= value > (0xFFFFFFFFFFFFFFFFul - uint64(d)) / uint64(radix)
-        value = value * uint64(radix) + uint64(d)
+        num.too_large ||= num.value > (0xFFFFFFFFFFFFFFFFul - uint64(d)) / uint64(num.radix)
+        num.value = num.value * uint64(num.radix) + uint64(d)
     }
-    if (radix != 16 && j < n && is_letter_digit(c)) {
-        return fail_at(ev, i, j, "invalid digit '{to_char(c)}' in {kind} constant")
+    if (num.radix != 16 && j < len && is_letter_digit(c)) {
+        return number_error(num, j, "invalid digit '{to_char(c)}' in {kind} constant")
     }
-    let suffix = read_suffix(ev, i, digits_end)
-    if (!suffix.ok) {
-        let last = byte_at(ev, i, n - 1)
-        if (last == 'i' || last == 'j') {
-            return fail(ev, i, "floating point literal in preprocessor expression")
-        }
-        return fail_at(ev, i, digits_end, "invalid suffix '{pp_printable_name(unsafe(addr(ev.text[ev.toks[i].at + digits_end])), 0, n - digits_end)}' on integer constant")
+    if (!integer_suffix(data, len, digits_end, ms_extensions, num)) {
+        return number_error(num, digits_end, "invalid suffix '{suffix_text(data, len, digits_end)}' on integer constant")
     }
-    if (suffix.size_t) {
+    return num
+}
+
+// the pp-number `i` as an integer constant of a preprocessor expression (`pp_number_read`): a
+// floating or an imaginary constant is an error; a decimal one read as unsigned warns only when
+// `live`
+[arch(at="ARCHITECTURE_EVAL.md#pp-eval-literals")]
+def private number_value(var ev : PpEval; i : int; var v : PpValue; live : bool) : bool {
+    let num = pp_number_read(unsafe(addr(ev.text[ev.toks[i].at])), ev.toks[i].len, ev.target.ms_extensions)
+    return fail_at(ev, i, num.at, num.error) if (!empty(num.error))
+    return fail(ev, i, "floating point literal in preprocessor expression") if (num.floating || num.imaginary)
+    if (num.size_t) {
         ev.diags |> push(PpEvalDiag(error = true, token = i, what = "'size_t' suffix for literals is a C++23 feature"))
-    } elif (suffix.bit_int) {
+    } elif (num.bit_int) {
         warn(ev, i, "'_BitInt' suffix for literals is a C23 extension")
     }
-    if (too_large) {
+    if (num.too_large) {
         ev.diags |> push(PpEvalDiag(error = true, token = i, what = "integer literal is too large to be represented in any integer type"))
     }
-    v = PpValue(bits = value, unsigned = suffix.unsigned || too_large)
-    if (!v.unsigned && (value & SIGN_BIT) != 0ul) {
-        if (radix == 10 && live) {
+    v = PpValue(bits = num.value, unsigned = num.unsigned || num.too_large)
+    if (!v.unsigned && (num.value & SIGN_BIT) != 0ul) {
+        if (num.radix == 10 && live) {
             warn(ev, i, "integer literal is too large to be represented in a signed integer type, interpreting as unsigned")
         }
         v.unsigned = true

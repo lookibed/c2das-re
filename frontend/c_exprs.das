@@ -660,39 +660,36 @@ def private literal_candidates(unsigned_suffix : bool; longs : int; decimal : bo
 // wrapped `long long`, as clang's MSVC compatibility types it
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-literals")]
 def private int_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
-    let spelled = to_lower(c_spelling(p.unit, tok))
-    var end = length(spelled)
-    var unsigned_suffix = false
-    var longs = 0
-    peek_data(spelled) $(text) {
-        while (end > 0 && (text[end - 1] == uint8('u') || text[end - 1] == uint8('l'))) {
-            unsigned_suffix ||= text[end - 1] == uint8('u')
-            longs += text[end - 1] == uint8('l') ? 1 : 0
-            end--
-        }
-    }
-    let digits = slice(spelled, 0, end)
-    let hex = starts_with(digits, "0x")
-    let binary = starts_with(digits, "0b")
-    let base = hex ? 16ul : binary ? 2ul : starts_with(digits, "0") && length(digits) > 1 ? 8ul : 10ul
-    var value = 0ul
-    var ok = true
-    for (ch in hex || binary ? slice(digits, 2) : digits) {
-        let d = is_number(ch) ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : 99
-        ok &&= value <= (0xFFFFFFFFFFFFFFFFul - uint64(d)) / base
-        value = value * base + uint64(d)
-    }
-    let decimal = base == 10ul
-    if (ok && is_msvc(r.tu.target) && longs == 2 && !unsigned_suffix && value > 0x7FFFFFFFFFFFFFFFul) {
-        // clang's MSVC compatibility: an `ll` literal past `long long` stays `long long`, wrapped
-        return new CirExpr(e = "int_lit", t = c_builtin(r, "long long"), v = "-{decimal(~value + 1ul)}")
-    }
-    let t = ok ? literal_type(r, value, literal_candidates(unsigned_suffix, longs, decimal)) : -1
-    if (t < 0) {
-        c_refuse(r, p, tok, "the integer literal '{c_spelling(p.unit, tok)}', which no type of its list holds,")
+    let span = c_span(p.unit, tok)
+    let num = pp_number_read(span.data, span.len, p.unit.pp.eval.target.ms_extensions)
+    let refused = num.imaginary ? "the imaginary constant" : num.bit_int ? "the _BitInt constant" : num.ms_width == 128 ? "the __int128 constant" : ""
+    if (!empty(refused)) {
+        c_refuse(r, p, tok, "{refused} '{c_spelling(p.unit, tok)}'")
         return null
     }
-    return new CirExpr(e = "int_lit", t = t, v = decimal(value))
+    if (num.ms_width != 0) {
+        return ms_int_literal(r, num)
+    }
+    let decimal = num.radix == 10
+    if (is_msvc(r.tu.target) && num.longs == 2 && !num.unsigned && num.value > 0x7FFFFFFFFFFFFFFFul) {
+        // clang's MSVC compatibility: an `ll` literal past `long long` stays `long long`, wrapped
+        return new CirExpr(e = "int_lit", t = c_builtin(r, "long long"), v = "-{decimal(~num.value + 1ul)}")
+    }
+    // a decimal one past `long long` is clang's `unsigned long long`, "interpreting as unsigned"
+    let t = literal_type(r, num.value, literal_candidates(num.unsigned, num.longs, decimal))
+    return new CirExpr(e = "int_lit", t = t < 0 ? c_builtin(r, "unsigned long long") : t, v = decimal(num.value))
+}
+
+// an integer literal with a Microsoft `i8` to `i64` suffix, as clang types it for its MSVC targets:
+// `char`, `short`, `int` or `long long`, unsigned under `u`, its value cut to that width
+def private ms_int_literal(var r : CIr; num : PpNumber) : CirExpr? {
+    let w = uint64(num.ms_width)
+    let mask = w == 64ul ? 0xFFFFFFFFFFFFFFFFul : (1ul << w) - 1ul
+    let cut = num.value & mask
+    let spell = num.ms_width == 8 ? "char" : num.ms_width == 16 ? "short" : num.ms_width == 32 ? "int" : "long long"
+    let negative = !num.unsigned && (cut >> (w - 1ul)) != 0ul
+    let v = negative ? "-{decimal((~cut + 1ul) & mask)}" : decimal(cut)
+    return new CirExpr(e = "int_lit", t = c_builtin(r, num.unsigned ? "unsigned {spell}" : spell), v = v)
 }
 
 // `v` in decimal digits
@@ -802,7 +799,14 @@ def private char_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
 // a floating literal node from token `tok` (C11 6.4.4.2): `float` with an `f` suffix, `long
 // double` with an `l`, else `double`; its value as Dumper A spells it (`c_float_literal`)
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-literals")]
-def private float_literal(var r : CIr; p : CParser; tok : int) : CirExpr? {
+def private float_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
+    let span = c_span(p.unit, tok)
+    let num = pp_number_read(span.data, span.len, p.unit.pp.eval.target.ms_extensions)
+    let refused = num.imaginary ? "the imaginary constant" : num.float_kind == 'q' ? "the __float128 constant" : num.float_kind == 16 ? "the _Float16 constant" : ""
+    if (!empty(refused)) {
+        c_refuse(r, p, tok, "{refused} '{c_spelling(p.unit, tok)}'")
+        return null
+    }
     let spelled = c_spelling(p.unit, tok)
     let last = to_lower(slice(spelled, length(spelled) - 1))
     let kind = last == "f" ? "float" : last == "l" ? "long double" : "double"

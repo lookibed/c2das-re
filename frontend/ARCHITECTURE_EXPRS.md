@@ -166,9 +166,14 @@ kinds as above, `ToVoid`, `NullToPointer` for a null pointer constant integer to
 An integer literal takes the first type of its list that holds its value (6.4.4.1): decimal with no
 suffix `int`, `long`, `long long`; octal, hex or GNU binary (`0b`, read in base 2) with no suffix
 the signed and unsigned types of each rank in turn; `u`, `l`, `ll` and their combinations their own
-lists; the widths the dialect's. Its `v` is the decimal value. Under msvc an `ll` literal without `u` past `long long` is a `long long`
+lists; the widths the dialect's; a decimal one no type of its list holds `unsigned long long`, clang's
+"interpreting as unsigned". Its base, digits and suffix are the preprocessor's number reader's
+(`pp_number_read`, `ARCHITECTURE_EVAL.md#pp-eval-literals`), `0o` octal among them; its `v` is the
+decimal value. Under msvc an `ll` literal without `u` past `long long` is a `long long`
 of the wrapped value, as clang's MSVC compatibility types it (`0xc000000080000000LL` is
--4611686016279904256). A character constant is an `int` of the one byte it holds, read as plain
+-4611686016279904256), and a Microsoft `i8`, `i16`, `i32` or `i64` suffix makes it `char`, `short`,
+`int` or `long long` (unsigned after `u`) of its value cut to that width. An imaginary constant, a
+`wb` (`_BitInt`) one, an `i128` one, and a floating one with `q` or `f16` are refused. A character constant is an `int` of the one byte it holds, read as plain
 `char` (unsigned under both dialects); a multi-character one an `int` of its bytes in turn, the last
 four kept (`'abcde'` is `0x62636465`), as clang's literal parser values it; with `L` the dialect's
 `wchar_t` (`int`, msvc's `unsigned short`), with `u` `unsigned short`, with `U` `unsigned int`, of

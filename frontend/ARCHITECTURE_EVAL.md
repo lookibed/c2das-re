@@ -70,11 +70,12 @@ cast does; 64 or more shifts by 63 and warns; a signed value shifts arithmetical
 
 ## 49. Constants {#pp-eval-literals}
 
-An integer constant is a pp-number read as clang's `NumericLiteralParser`: decimal, octal after
+An integer constant is a pp-number read as clang's `NumericLiteralParser` by `pp_number_read`, which
+the C token reader calls too: decimal, octal after
 `0` or `0o` (C2y's prefix, before an octal digit), hex after `0x`, and binary after `0b` before a
 0 or 1, which clang takes under gnu17. A `.` or an exponent (`e` in decimal or octal, `p` in hex)
 makes it a floating constant, the error "floating point literal in preprocessor expression", so
-does an imaginary `i` or `j` suffix; clang's earlier error stands instead - "exponent has no
+does an imaginary `i` or `j` suffix, one of either anywhere in an integer's suffix; clang's earlier error stands instead - "exponent has no
 digits" at the exponent's letter, a hex one's "requires a significand" or "requires an exponent"
 past its digits, "invalid suffix '...' on floating constant" for a suffix other than one of `f`,
 `l`, `q`, `f16` and one of `i`, `j`. The suffix is `u` with one of `l` or `ll` in either case (`lL` not), `z`

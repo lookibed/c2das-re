@@ -353,7 +353,7 @@ def test_refusals(t : T?) {
     t |> equal(ir_of("void g(int x) \{ x[1]; \}"), "error: t.c:1:17: a subscript of a value that is no pointer is not typed yet")
     t |> equal(ir_of("void g(int x, int *p) \{ x ? p : 1.0; \}"), "error: t.c:1:25: a conditional of these arms is not typed yet")
     t |> equal(ir_of("void g(double d) \{ (int *)d; \}"), "error: t.c:1:20: this cast is not typed yet")
-    t |> equal(ir_of("void g(void) \{ 99999999999999999999; \}"), "error: t.c:1:16: the integer literal '99999999999999999999', which no type of its list holds, is not typed yet")
+    t |> equal(ir_of("void g(void) \{ 99999999999999999999; \}"), "parse error: t.c:1:16: integer literal is too large to be represented in any integer type")
     t |> equal(ir_of("void g(void) \{ sizeof(void); \}"), "error: t.c:1:16: sizeof of a type without a size is not typed yet")
     t |> equal(ir_of("void g(int x) \{ switch (x) \{ case x: ; \} \}"), "error: t.c:1:30: this case label is not typed yet")
     t |> equal(ir_of("int a[2] = \{[0 + x] = 1\};"), "error: t.c:1:18: the identifier 'x', which names no variable or function the builder knows, is not typed yet")
@@ -697,11 +697,23 @@ def test_linkage_clash(t : T?) {
 def test_binary_literals(t : T?) {
     t |> equal(ir_of("int x = 0b11; int y = 0B101; unsigned long z = 0b1ul; long long w = 0b11LL;"), "x=3<int> ; y=5<int> ; z=1<unsigned long> ; w=3<long long>")
     t |> equal(ir_of("void g(void) \{ 0b10000000000000000000000000000000; 0b0; \}"), "expr 2147483648<unsigned int> ; expr 0<int>")
-    // a digit its base lacks never reaches the literal's value: the token reader refuses the number,
-    // on the -E path and the raw-C path alike, as clang does
-    for (bad in ["09", "08u", "0b12", "0b2", "0x1g"]) {
-        t |> equal(ir_of("int x = {bad};"), "parse error: t.c:1:9: invalid numeric constant '{bad}'", bad)
+    // a digit its base lacks never reaches the literal's value: the token reader refuses the number
+    // with clang's error at clang's byte
+    for (bad in [("09", "1:10: invalid digit '9' in octal constant"), ("08u", "1:10: invalid digit '8' in octal constant"),
+                 ("0b12", "1:12: invalid digit '2' in binary constant"), ("0b2", "1:10: invalid digit 'b' in octal constant"),
+                 ("0x1g", "1:12: invalid suffix 'g' on integer constant")]) {
+        t |> equal(ir_of("int x = {bad._0};"), "parse error: t.c:{bad._1}", bad._0)
     }
+    t |> equal(ir_of("int x = 0o17; unsigned y = 0O7u;"), "x=15<int> ; y=7<unsigned int>")
+    // the forms clang takes that the C-IR has no type for
+    for (taken in [("1i", "imaginary"), ("1.5fj", "imaginary"), ("1wb", "_BitInt"), ("1.5q", "__float128"), ("1.0f16", "_Float16")]) {
+        t |> equal(ir_of("double x = {taken._0};"), "error: t.c:1:12: the {taken._1} constant '{taken._0}' is not typed yet", taken._0)
+    }
+    // clang's MSVC targets type the Microsoft suffixes by their width, the value cut to it
+    t |> equal(ir_of("void g(void) \{ 1i8; 1i16; 1i32; 1i64; 1ui64; 0xFFFFFFFFi32; 0x80ui8; \}", true),
+               "expr 1<char> ; expr 1<short> ; expr 1<int> ; expr 1<long long> ; expr 1<unsigned long long> ; expr -1<int> ; expr 128<unsigned char>")
+    t |> equal(ir_of("long long x = 1i128;", true), "error: t.c:1:15: the __int128 constant '1i128' is not typed yet")
+    t |> equal(ir_of("long long x = 1i64;"), "parse error: t.c:1:16: invalid suffix 'i64' on integer constant")
 }
 
 [test(description = "a parenthesized callee calls what its name binds, as clang reads `(f)(1)`: its prototype counts the arguments, an old-style definition converts them; a block-scope function declaration with static storage is invalid C")]
@@ -756,5 +768,10 @@ def test_macro_parens_more(t : T?) {
         t |> success(find(source_ir_of("#define M(a) ((a) {op} 1)\nint f(int a) \{ return M(a) + 1; \}", true), ")()") >= 0, op)
     }
     t |> equal(source_ir_of("#define M(a) ((a) |= 1)\nint f(int a) \{ return M(a) + 1; \}", true), "return add<int>(assignbor<int>(a, 1<int>), 1<int>) ; TABLE int:32:true:int func:0:0:false")
-    t |> equal(ir_of("void g(void) \{ 0x1c000000080000000LL; \}", true), "error: t.c:1:16: the integer literal '0x1c000000080000000LL', which no type of its list holds, is not typed yet")
+    t |> equal(ir_of("void g(void) \{ 0x1c000000080000000LL; \}", true), "parse error: t.c:1:16: integer literal is too large to be represented in any integer type")
+    // a decimal literal past `long long` is `unsigned long long`, its `l` suffix or not; msvc's `ll` one wraps
+    t |> equal(ir_of("void g(void) \{ 18446744073709551615; 9223372036854775808l; 9223372036854775808ll; \}"),
+               "expr 18446744073709551615<unsigned long long> ; expr 9223372036854775808<unsigned long long> ; expr 9223372036854775808<unsigned long long>")
+    t |> equal(ir_of("void g(void) \{ 9223372036854775808l; 9223372036854775808ll; \}", true),
+               "expr 9223372036854775808<unsigned long long> ; expr -9223372036854775808<long long>")
 }

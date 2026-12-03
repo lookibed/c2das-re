@@ -79,10 +79,10 @@ def c_is_typedef(p : CParser; sym : int) : bool => sym >= 0 && sym < length(p.sc
 //! Open the parser over the tokens of `text`, named `name`, with an empty tree and the typedef
 //! names clang declares before every unit of the dialect (`msvc` for the Windows triple, else
 //! Linux): `__builtin_va_list`, `__builtin_ms_va_list`, `__int128_t`, `__uint128_t`,
-//! `__NSConstantString`, and under msvc `size_t`; false when the tokens hold an error, which `err`
-//! then holds.
+//! `__NSConstantString`, and under msvc `size_t`, its numbers read with the Microsoft suffixes;
+//! false when the tokens hold an error, which `err` then holds.
 def c_parser_open_text(var p : CParser; text, name : string; msvc : bool = false) : bool =>
-    parser_reset(p, c_tokens_of_text(p.unit, text, name), msvc)
+    parser_reset(p, c_tokens_of_text(p.unit, text, name, msvc), msvc)
 
 //! Open the parser as `c_parser_open_text` does, over the C source `main` read through `provider`
 //! and preprocessed with macro expansion (`c_tokens_expand`).

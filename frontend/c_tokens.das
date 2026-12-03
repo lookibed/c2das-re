@@ -278,108 +278,6 @@ def c_symbol(var unit : CUnit; name : string) : int => intern_name(unit.pp.lx.fl
 //! The text of symbol `sym`.
 def c_symbol_text(var unit : CUnit; sym : int) : string => pp_symbol_text(unit.pp.lx, sym)
 
-def private byte_of(data : uint8 const?; i : int) : int => int(unsafe(data[i]))
-
-def private is_digit(b : int) : bool => is_number(b)
-
-def private is_hex_digit(b : int) : bool => is_digit(b) || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
-
-//! the first byte at or after `at` and before `stop` that `digit` does not take
-def private digits_end(data : uint8 const?; at, stop : int; hex : bool) : int {
-    var i = at
-    while (i < stop && (hex ? is_hex_digit(byte_of(data, i)) : is_digit(byte_of(data, i)))) {
-        i++
-    }
-    return i
-}
-
-//! an integer suffix spans `[at, stop)`: `u` and `l`, `ll` (one case) in either order, each once
-def private is_int_suffix(data : uint8 const?; at, stop : int) : bool {
-    var i = at
-    var u = false
-    var l = false
-    while (i < stop) {
-        let b = byte_of(data, i)
-        if ((b == 'u' || b == 'U') && !u) {
-            u = true
-            i++
-        } elif ((b == 'l' || b == 'L') && !l) {
-            l = true
-            i += i + 1 < stop && byte_of(data, i + 1) == b ? 2 : 1
-        } else {
-            return false
-        }
-    }
-    return true
-}
-
-//! a floating suffix spans `[at, stop)`: none, or one of `f`, `F`, `l`, `L`
-def private is_float_suffix(data : uint8 const?; at, stop : int) : bool =>
-    at == stop || (at + 1 == stop && (byte_of(data, at) == 'f' || byte_of(data, at) == 'F' || byte_of(data, at) == 'l' || byte_of(data, at) == 'L'))
-
-//! after a mantissa ending at `at`: an exponent `e`/`p` (`binary` picks), its sign and digits, then
-//! a floating suffix, up to `stop`
-def private is_float_tail(data : uint8 const?; at, stop : int; binary : bool) : bool {
-    var i = at
-    let b = i < stop ? byte_of(data, i) : 0
-    if (binary ? (b == 'p' || b == 'P') : (b == 'e' || b == 'E')) {
-        i++
-        if (i < stop && (byte_of(data, i) == '+' || byte_of(data, i) == '-')) {
-            i++
-        }
-        let digits = digits_end(data, i, stop, false)
-        return false if (digits == i)
-        i = digits
-    }
-    return is_float_suffix(data, i, stop)
-}
-
-//! The constant kind of the pp-number spelled by the `len` bytes at `data` (C11 6.4.4.1, 6.4.4.2,
-//! binary `0b` as GNU C has it): INT_CONSTANT, FLOAT_CONSTANT, or EOF when it is no constant. Its
-//! value is not read here.
-[arch(at="ARCHITECTURE_PARSER.md#c-tokens")]
-def private number_kind(data : uint8 const?; len : int) : int {
-    let stop = len
-    let second = len > 1 ? byte_of(data, 1) : 0
-    let lead_zero = byte_of(data, 0) == '0'
-    if (lead_zero && (second == 'x' || second == 'X')) {
-        let whole = digits_end(data, 2, stop, true)
-        var i = whole
-        var frac = whole
-        if (i < stop && byte_of(data, i) == '.') {
-            frac = digits_end(data, i + 1, stop, true)
-            i = frac
-        }
-        let has_digits = whole > 2 || frac > whole + 1
-        if (has_digits && i < stop && (byte_of(data, i) == 'p' || byte_of(data, i) == 'P')) {
-            return int(is_float_tail(data, i, stop, true) ? CTok.FLOAT_CONSTANT : CTok.EOF)
-        }
-        return int(whole > 2 && whole == i && is_int_suffix(data, i, stop) ? CTok.INT_CONSTANT : CTok.EOF)
-    }
-    if (lead_zero && (second == 'b' || second == 'B')) {
-        var i = 2
-        while (i < stop && (byte_of(data, i) == '0' || byte_of(data, i) == '1')) {
-            i++
-        }
-        return int(i > 2 && is_int_suffix(data, i, stop) ? CTok.INT_CONSTANT : CTok.EOF)
-    }
-    let whole = digits_end(data, 0, stop, false)
-    var i = whole
-    let b = i < stop ? byte_of(data, i) : 0
-    if (b == '.' || b == 'e' || b == 'E') {
-        if (b == '.') {
-            i = digits_end(data, i + 1, stop, false)
-        }
-        return int(is_float_tail(data, i, stop, false) ? CTok.FLOAT_CONSTANT : CTok.EOF)
-    }
-    if (lead_zero) {
-        for (k in range(whole)) {
-            return int(CTok.EOF) if (byte_of(data, k) > '7')
-        }
-    }
-    return int(is_int_suffix(data, whole, stop) ? CTok.INT_CONSTANT : CTok.EOF)
-}
-
 //! the provider of one file in memory, the bytes of a preprocessed unit: read once, the bytes
 //! moved to the lexer
 class private TextProvider : PpFileProvider {
@@ -456,7 +354,8 @@ def private c_kind_of(var unit : CUnit) : int {
         return int(CTok.IDENTIFIER)
     } elif (k == int(PpTok.PP_NUMBER)) {
         let span = pp_token_span(unit.pp)
-        return number_kind(span.data, span.len)
+        let num = pp_number_read(span.data, span.len, unit.pp.eval.target.ms_extensions)
+        return int(!empty(num.error) || num.size_t || num.too_large ? CTok.EOF : num.floating ? CTok.FLOAT_CONSTANT : CTok.INT_CONSTANT)
     } elif (k == int(PpTok.CHAR_CONSTANT)) {
         return int(CTok.CHAR_CONSTANT)
     } elif (k == int(PpTok.STRING_LITERAL)) {
@@ -666,9 +565,27 @@ def private literal_escape_error(var unit : CUnit; at : CToken) : string {
     let width = unit.pp.eval.target.wchar_width > 0 ? unit.pp.eval.target.wchar_width : 32
     let found = pp_literal_error(span.data, span.len, width >= 64 ? 0xFFFFFFFFFFFFFFFFul : (1ul << uint64(width)) - 1ul)
     return "" if (empty(found.what))
+    return spelled_error(unit, at, found.at, found.what)
+}
+
+// error `what` of the token just handed out, `shift` bytes into its spelling: there where the token
+// is spelled in the file read - the source's or an argument's token -, else at the outermost macro
+// name
+def private spelled_error(unit : CUnit; at : CToken; shift : int; what : string) : string {
     let spelled = unit.pp.tok.tok
-    return met_at(unit, spelled.file, spelled.line, spelled.col + found.at, found.what).text if (unit.pp.tok.spelled == PpSpelled.source)
-    return "{c_file_name(unit, at.file)}:{at.line}:{at.col}: {found.what}"
+    return met_at(unit, spelled.file, spelled.line, spelled.col + shift, what).text if (unit.pp.tok.spelled == PpSpelled.source)
+    return "{c_file_name(unit, at.file)}:{at.line}:{at.col}: {what}"
+}
+
+// clang's compile error for the pp-number just handed out (`pp_number_read`): its own error at its
+// byte, the `z` suffix's or a value past 64 bits at the number
+[arch(at="ARCHITECTURE_PARSER.md#c-tokens")]
+def private number_error(var unit : CUnit; at : CToken) : string {
+    let span = pp_token_span(unit.pp)
+    let num = pp_number_read(span.data, span.len, unit.pp.eval.target.ms_extensions)
+    return spelled_error(unit, at, num.at, num.error) if (!empty(num.error))
+    return spelled_error(unit, at, 0, "'size_t' suffix for literals is a C++23 feature") if (num.size_t)
+    return spelled_error(unit, at, 0, "integer literal is too large to be represented in any integer type")
 }
 
 //! The index in the unit's tokens of the preprocessor's token `emitted` (its count of the tokens
@@ -707,9 +624,8 @@ def c_tokens_read(var unit : CUnit) : bool {
                                      file = colon.file, line = colon.line, col = colon.expanded ? colon.col : colon.col + 1))
             continue
         } elif (kind == int(CTok.EOF)) {
-            let what = pk == int(PpTok.PP_NUMBER) ? "invalid numeric constant" : "stray"
             let at = kept(unit, kind)
-            unit.err = "{c_file_name(unit, at.file)}:{at.line}:{at.col}: {what} '{pp_token_spelling(unit.pp)}'"
+            unit.err = pk == int(PpTok.PP_NUMBER) ? number_error(unit, at) : "{c_file_name(unit, at.file)}:{at.line}:{at.col}: stray '{pp_token_spelling(unit.pp)}'"
             break
         }
         let tok = kept(unit, kind)
@@ -741,8 +657,9 @@ def c_tokens_read(var unit : CUnit) : bool {
     return empty(unit.err)
 }
 
-//! `c_tokens_open` and `c_tokens_read` over the bytes of `text`, copied once.
-def c_tokens_of_text(var unit : CUnit; text : string; name : string) : bool {
+//! `c_tokens_open` and `c_tokens_read` over the bytes of `text`, copied once; `ms_extensions` reads
+//! its numbers with the Microsoft suffixes clang takes for its MSVC targets.
+def c_tokens_of_text(var unit : CUnit; text : string; name : string; ms_extensions : bool = false) : bool {
     var bytes : array<uint8>
     bytes |> reserve(length(text) + 1)
     peek_data(text) $(chars) {
@@ -751,6 +668,7 @@ def c_tokens_of_text(var unit : CUnit; text : string; name : string) : bool {
         }
     }
     c_tokens_open(unit, bytes, name)
+    unit.pp.eval.target.ms_extensions = ms_extensions
     return c_tokens_read(unit)
 }
 

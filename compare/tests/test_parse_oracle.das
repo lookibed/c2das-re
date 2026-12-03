@@ -35,6 +35,8 @@ def test_integer_value(t : T?) {
     t |> equal(integer_value("18446744073709551616"), "?")
     t |> equal(integer_value("0x"), "?")
     t |> equal(integer_value("09"), "?")
+    t |> equal(integer_value("0o17"), "15")
+    t |> equal(integer_value("1.5"), "?")
 }
 
 [test(description = "a byte offset is placed by the line markers before it: the line a marker names, its file, and the byte column")]
@@ -69,7 +71,7 @@ def test_fixture_verdicts(t : T?) {
     let flags <- flags_of(t)
     let work = test_temp_dir()
     let expected <- {"expressions.c" => "same", "types.c" => "same", "typedefs.c" => "same", "static_assert.c" => "same",
-                     "bodies.c" => "same", "edges.c" => "same", "semantic.c" => "differs", "builtin.c" => "differs", "pragma.c" => "same", "imaginary.c" => "parser refused",
+                     "bodies.c" => "same", "edges.c" => "same", "semantic.c" => "differs", "builtin.c" => "differs", "pragma.c" => "same", "imaginary.c" => "same",
                      "clang_refuses.c" => "clang refused", "refused.c" => "construct refused", "causes.c" => "differs",
                      "wildcards.c" => "same", "oldstyle.c" => "same", "param_bodies.c" => "same", "forward.c" => "same"}
     for (name, verdict in keys(expected), values(expected)) {
@@ -302,11 +304,14 @@ def test_forward_tags(t : T?) {
     }
 }
 
-[test(description = "a refusal names its place: the constant the tokens refuse, and clang's own error", timeout = 1200)]
+[test(description = "a refusal names its place: a number the tokens refuse in a unit clang took, and clang's own error", timeout = 1200)]
 def test_refusals_located(t : T?) {
     let flags <- flags_of(t)
-    let imaginary <- compare_unit("compare/parse/fixtures/imaginary.c", test_temp_dir(), flags)
-    t |> success(ends_with(imaginary.message, "imaginary.c:3:21: invalid numeric constant '2.0i'"), imaginary.message)
+    let unit = dumped(t, "imaginary.c")
+    t |> success(find(unit.text, "2.0i;") >= 0)
+    let refused <- compare_texts("imaginary.c", replace(unit.text, "2.0i;", "2.0ii;"), unit.json)
+    t |> equal(refused.verdict, "parser refused")
+    t |> success(ends_with(refused.message, "imaginary.c:3:24: invalid suffix 'ii' on floating constant"), refused.message)
     let clang <- compare_unit("compare/parse/fixtures/clang_refuses.c", test_temp_dir(), flags)
     t |> success(find(clang.message, "clang_refuses.c:2:9: error: use of undeclared identifier") >= 0, clang.message)
 }

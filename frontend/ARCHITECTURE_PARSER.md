@@ -46,12 +46,12 @@ construct instead of a stray identifier. `__builtin_va_arg`, `__builtin_offsetof
 `__builtin_types_compatible_p` are keywords because they take a type name. Every other `__builtin_*`
 name is an identifier and its use is a call.
 
-A pp-number becomes an integer or a floating constant by its bytes, read in place (C11 6.4.4.1,
-6.4.4.2): a decimal, octal, hexadecimal or GNU binary integer with `u` and `l`, `ll` (one case)
-in either order; a decimal floating constant with a `.` or an exponent; a hexadecimal one with its
-`p` exponent, which is required; a floating suffix `f` or `l` in either case. A pp-number that is
-neither is an error, `invalid numeric constant '<spelling>'`; so is an imaginary suffix. Its value
-is not computed here. A punctuator keeps the kind `PpTok` gives it, so a digraph has the kind of
+A pp-number becomes an integer or a floating constant by the preprocessor's number reader
+(`pp_number_read`, `ARCHITECTURE_EVAL.md#pp-eval-literals`), the one reader of a number's bytes, which
+takes what clang takes: imaginary, `q`, `f16`, `wb` and `0o` forms too, and the Microsoft `i8` to
+`i128` suffixes under msvc. A number it refuses is its error at its byte, by the place rule of a
+literal's error (`ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags`); so is a `z` suffix's and a value
+past 64 bits, at the number. A punctuator keeps the kind `PpTok` gives it, so a digraph has the kind of
 the punctuator it spells. A character constant and a string literal stay one token each; adjacent
 string literals are joined by the parser. A `::`, which the pp-lexer reads as one token, is two
 `:` tokens, as clang reads it in C17, the second a column on (at the macro name for an expansion's);
