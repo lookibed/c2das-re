@@ -206,8 +206,18 @@ struct Dumper {
     // libclang's canonical spelling of each `typeof (...)` a declaration or a cast of the program
     // spells, by clang's spelling of it; "" where two of one spelling name different types
     typeof_spellings : table<string; string>
-    // those naming a function, an array or a pointer to one, whose spelling takes a declarator
-    typeof_declarators : table<string>
+    // libclang's canonical spelling of each declaration's type that spells a `typeof`, by the
+    // declaration's key and its type's spaceless spelling; "" where two there name different types
+    typeof_decls : table<string; string>
+    // libclang's canonical types of the `typeof` operands of each `sizeof` or `_Alignof` type
+    // operand by the operator's key, in source order, one per line; "?" where two there differ
+    typeof_operands : table<string; string>
+    // the key of the type operand being read, for `typeof_operands`
+    operand_site : string
+    // the names `typeof_name` gives canonical spellings under a declarator
+    typeof_names : table<string; string>
+    // the text of each source file `follows_typeof` reads, by its name
+    source_texts : table<string; string>
     // the type being read is the operand of a `sizeof`, an `_Alignof` or a `va_arg`, a place the
     // libclang pass reads no type of: a `typeof` there is never resolved by its spelling
     type_operand : bool
@@ -1017,18 +1027,17 @@ def private register_typeof(var d : Dumper; var t : CXType) {
             let canonical = string(clang_getTypeSpelling(named))
             let earlier = d.typeof_spellings?[spelled] ?? canonical
             d.typeof_spellings[spelled] = earlier == canonical ? canonical : ""
-            while (named.kind == CXTypeKind.Pointer) {
-                named = clang_getCanonicalType(clang_getPointeeType(named))
-            }
-            if (named.kind == CXTypeKind.ConstantArray || named.kind == CXTypeKind.IncompleteArray || named.kind == CXTypeKind.FunctionProto || named.kind == CXTypeKind.FunctionNoProto) {
-                d.typeof_declarators |> insert(spelled)
-            }
         }
     }
 }
 
-// the `typeof`s of cursor `c` when it spells a type: a declaration, a cast, a compound literal
+// the `typeof`s of cursor `c` when it spells a type: a declaration, a cast, a compound literal,
+// the type operand of a `sizeof` or an `_Alignof` (a `va_arg`'s is its node's type)
 def private register_typeof_site(var d : Dumper; var c : CXCursor; kind : CXCursorKind) {
+    if (kind == CXCursorKind.UnaryExpr) {
+        register_typeof_operands(d, c)
+        return
+    }
     if (clang_isDeclaration(kind) != 0u || kind == CXCursorKind.CStyleCastExpr || kind == CXCursorKind.CompoundLiteralExpr) {
         var t = kind == CXCursorKind.TypedefDecl ? clang_getTypedefDeclUnderlyingType(c) : clang_getCursorType(c)
         register_typeof(d, t)
@@ -1039,8 +1048,68 @@ def private register_typeof_site(var d : Dumper; var c : CXCursor; kind : CXCurs
             let canonical = string(clang_getTypeSpelling(clang_getCanonicalType(t)))
             let earlier = d.typeof_spellings?[spelled] ?? canonical
             d.typeof_spellings[spelled] = earlier == canonical ? canonical : ""
+            if (clang_isDeclaration(kind) != 0u) {
+                let site = "{cursor_key(d, c)}|{spaceless(spelled)}"
+                let at_site = d.typeof_decls?[site] ?? canonical
+                d.typeof_decls[site] = at_site == canonical ? canonical : ""
+            }
         }
     }
+}
+
+// the canonical types of the `typeof (e)` operands in the type operand of `sizeof`-like cursor
+// `c`, in source order, by its key: the JSON leaves the operand's expressions out
+def private register_typeof_operands(var d : Dumper; var c : CXCursor) {
+    var found : array<string>
+    clang_visitChildren(c) $(var kid, _parent) {
+        // a direct child that a `typeof` spells is in the type operand, as an expression
+        // operand's own `typeof` is under it
+        if (follows_typeof(d, kid)) {
+            found |> push(string(clang_getTypeSpelling(clang_getCanonicalType(clang_getCursorType(kid)))))
+        }
+        return CXChildVisitResult.Continue
+    }
+    if (empty(found)) {
+        return
+    }
+    let site = extent_key(d, c)
+    let joined = join(found, "\n")
+    let earlier = d.typeof_operands?[site] ?? joined
+    d.typeof_operands[site] = earlier == joined ? joined : "?"
+}
+
+// whether expression `kid` is the operand of a `typeof`, `__typeof__` or `__typeof` as the file or
+// a macro's body spells it, the word right before it: clang's operand of `typeof(e)` is `(e)`
+def private follows_typeof(var d : Dumper; var kid : CXCursor) : bool {
+    var spelled_file, expanded_file : CXFile
+    var line, column, spelled, expanded : uint
+    var start = clang_getRangeStart(clang_getCursorExtent(kid))
+    clang_getSpellingLocation(start, safe_addr(spelled_file), safe_addr(line), safe_addr(column), safe_addr(spelled))
+    clang_getExpansionLocation(start, safe_addr(expanded_file), safe_addr(line), safe_addr(column), safe_addr(expanded))
+    // a macro's expansion whose first token is the operand (`typeof P(x)`) follows the word in
+    // the file that invokes it
+    return word_before(d, file_name(spelled_file), int(spelled)) || word_before(d, file_name(expanded_file), int(expanded))
+}
+
+// whether a `typeof` word ends right before offset `offset` of file `name`, spaces between
+def private word_before(var d : Dumper; name : string; offset : int) : bool {
+    if (!key_exists(d.source_texts, name)) {
+        d.source_texts[name] = stat(name).is_reg ? fread(name) : ""
+    }
+    var hit = false
+    peek_data(d.source_texts[name]) $(view) {
+        var at = min(offset, length(view)) - 1
+        while (at >= 0 && is_white_space(int(view[at]))) {
+            at--
+        }
+        let word_end = at + 1
+        while (at >= 0 && (is_alpha(int(view[at])) || is_number(int(view[at])) || view[at] == uint8('_'))) {
+            at--
+        }
+        let word = slice(view, at + 1, word_end)
+        hit = word == "typeof" || word == "__typeof__" || word == "__typeof"
+    }
+    return hit
 }
 
 // the same over every cursor of the unit, the files outside the program included: a header's
@@ -2862,46 +2931,106 @@ def private without_typeof(var d : Dumper; qual : string; at : CirLoc) : string 
     if (!empty(whole)) {
         return whole
     }
-    var parts : array<string>
-    var ok = true
+    // clang spells a `typeof` of a type name `typeof(T)`, of an expression `typeof (e)`: in a type
+    // operand the first is its type name read where the walk stands, each second libclang's type
+    // of its operand there, in source order
+    let site_operands = d.typeof_operands?[d.operand_site] ?? ""
+    let operands <- !empty(site_operands) && site_operands != "?" ? split(site_operands, "\n") : array<string>()
+    var resolved = ""
     peek_data(qual) $(view) {
-        // the text before `done` is in `parts`
+        let leaves <- typeof_leaves(view)
+        let of_names <- [for (leaf_at in leaves); view[leaf_at.x + length(TYPEOF)] == uint8('(')]
+        let by_operand = d.type_operand && site_operands != "?" && length(operands) == length([for (named in of_names); named; where !named])
+        var parts : array<string>
+        parts |> reserve(2 * length(leaves) + 1)
         var done = 0
-        var from = find(qual, TYPEOF)
-        while (from >= 0 && ok) {
-            let after = from + length(TYPEOF)
-            let open = after < length(view) && view[after] == uint8(' ') ? after + 1 : after
-            let in_name = from > 0 && (is_alpha(int(view[from - 1])) || is_number(int(view[from - 1])) || view[from - 1] == uint8('_'))
-            let close = !in_name && open < length(view) && view[open] == uint8('(') ? closing_paren(view, open) : -1
-            if (close < 0) {
-                // a name that holds the word (`typeof_unqual`, `my_typeof_t`)
-                from = find(qual, TYPEOF, after)
-                continue
+        var operand_idx = 0
+        for (leaf_at, of_name in leaves, of_names) {
+            let leaf = slice(view, leaf_at.x, leaf_at.y + 1)
+            var canonical = d.type_operand ? "" : (d.typeof_spellings?[leaf] ?? "")
+            if (by_operand && of_name) {
+                canonical = strip(slice(view, leaf_at.x + length(TYPEOF) + 1, leaf_at.y))
+            } elif (by_operand) {
+                canonical = operands[operand_idx]
+                operand_idx++
             }
-            let leaf = slice(view, from, close + 1)
-            let canonical = d.typeof_spellings?[leaf] ?? ""
-            if (d.type_operand) {
-                // another scope's declaration may spell the same `typeof` for another type
-                fail(d, "`{qual}`: a `typeof` under a declarator in the operand of `sizeof`, `_Alignof` or `va_arg` is not lowered yet (the libclang pass reads no type there)", at)
-                ok = false
-            } elif (empty(canonical)) {
+            if (empty(canonical) && d.type_operand) {
+                fail(d, "`{qual}`: a `typeof` in the operand of `sizeof`, `_Alignof` or `va_arg` libclang reads no type of is not lowered yet", at)
+                return
+            }
+            if (empty(canonical)) {
                 fail(d, "`{leaf}`: a `typeof` libclang resolves to no one type (two of this spelling name different types, or no declaration or cast spells it) is not lowered yet", at)
-                ok = false
-            } elif ((from > 0 || close + 1 < length(view)) && key_exists(d.typeof_declarators, leaf)) {
-                fail(d, "`{qual}`: a `typeof` of a function, an array or a pointer to one (`{canonical}`) under a declarator is not lowered yet", at)
-                ok = false
-            } else {
-                parts |> push(slice(view, done, from))
-                parts |> push(canonical)
-                done = close + 1
-                from = find(qual, TYPEOF, done)
+                return
             }
+            if (leaf_at.x == 0 && leaf_at.y + 1 == length(view)) {
+                resolved = canonical
+                return
+            }
+            parts |> push(slice(view, done, leaf_at.x))
+            // under a declarator the type stands as a name, which a function's or an array's
+            // spelling cannot (`int[3] *`): a name of the dump's own, read through its canonical
+            // spelling
+            parts |> push(typeof_name(d, canonical))
+            done = leaf_at.y + 1
         }
-        if (ok) {
-            parts |> push(slice(view, done, length(view)))
+        parts |> push(slice(view, done, length(view)))
+        resolved = join(parts, "")
+    }
+    return resolved
+}
+
+// the outermost `typeof (...)`s of a type spelling, each its first and last character
+def private typeof_leaves(view : array<uint8>#) : array<int2> {
+    var leaves : array<int2>
+    var from = find_bytes(view, TYPEOF, 0)
+    while (from >= 0) {
+        let after = from + length(TYPEOF)
+        let open = after < length(view) && view[after] == uint8(' ') ? after + 1 : after
+        let in_name = from > 0 && (is_alpha(int(view[from - 1])) || is_number(int(view[from - 1])) || view[from - 1] == uint8('_'))
+        let close = !in_name && open < length(view) && view[open] == uint8('(') ? closing_paren(view, open) : -1
+        if (close < 0) {
+            // a name that holds the word (`typeof_unqual`, `my_typeof_t`)
+            from = find_bytes(view, TYPEOF, after)
+            continue
+        }
+        leaves |> push(int2(from, close))
+        from = find_bytes(view, TYPEOF, close + 1)
+    }
+    return <- leaves
+}
+
+// the position of `word` in `view` at or after `start`, -1 for none
+def private find_bytes(view : array<uint8>#; word : string; start : int) : int {
+    var found = -1
+    peek_data(word) $(letters) {
+        let n = length(letters)
+        for (idx in range(start, length(view) - n + 1)) {
+            var hit = true
+            for (k in range(n)) {
+                if (view[idx + k] != letters[k]) {
+                    hit = false
+                    break
+                }
+            }
+            if (hit) {
+                found = idx
+                return
+            }
         }
     }
-    return ok ? join(parts, "") : ""
+    return found
+}
+
+// the typedef-like name the dump gives canonical type spelling `canonical` under a declarator
+def private typeof_name(var d : Dumper; canonical : string) : string {
+    let known = d.typeof_names?[canonical] ?? ""
+    if (!empty(known)) {
+        return known
+    }
+    let name = "__c2das_typeof_{length(d.typeof_names)}"
+    d.typeof_names[canonical] = name
+    d.typedef_spellings[name] = canonical
+    return name
 }
 
 def type_from_qual(var d : Dumper; spelled : string; at : CirLoc) : int {
@@ -3260,6 +3389,13 @@ def private node_type(var d : Dumper; js : JsonValue?; at : CirLoc) : int {
     let spelling = type_spelling(d, js?["type"])
     let named = js?["type"]?["qualType"] ?? ""
     let by_name = !empty(d.expr_key) && names_shared_typedef(d, spelling)
+    if (!is_present(js?["valueCategory"]) && find(named, TYPEOF) >= 0) {
+        // a declaration's type spelling a `typeof` is libclang's canonical type of the declaration
+        let declared = d.typeof_decls?["{node_key(d, js)}|{spaceless(named)}"] ?? ""
+        if (!empty(declared)) {
+            return type_from_qual(d, declared, at)
+        }
+    }
     if (!by_name && !(is_present(js?["valueCategory"]) && find(named, TYPEOF) >= 0)) {
         return type_from_qual(d, spelling, at)
     }
@@ -3650,7 +3786,9 @@ def private dump_sizeof(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) :
     if (is_present(arg_type)) {
         d.type_operand = true
         d.operand_key = empty(d.shared_tags) ? "" : begin_key(d, js)
+        d.operand_site = begin_key(d, js)
         of_t = type_from_qual(d, type_spelling(d, arg_type), at)
+        d.operand_site = ""
         d.operand_key = ""
         d.type_operand = false
     } elif (child_count(js) > 0) {

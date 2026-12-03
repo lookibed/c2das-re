@@ -60,6 +60,15 @@ def converted_source(name, source : string) : ConvertResult {
     return <- convert(c_path, dir, "linux")
 }
 
+// `source` as `<name>.c` under the work root runs as its native build does
+def typeof_as_native(t : T?; name, source : string) {
+    let dir = work_dir(name)
+    mkdir(dir)
+    let c_path = path_join(dir, "{name}.c")
+    fwrite(c_path, source)
+    file_as_native(t, c_path, name, "")
+}
+
 // `source` converts and exits 0 under the interpreter: its das text
 def runs_clean(t : T?; name, source : string) : string {
     let res <- converted_source(name, source)
@@ -280,20 +289,23 @@ def test_gnu_keywords(t : T?) {
         // a function type's alignment is clang's 4, where das gives a function its pointer's 8
         has_text(t, text, "cstr(\"alignof %d %d %d %d\\n\"), int(uint64(4)), int(uint64(typeinfo alignof(type<void>))), int(uint64(4)),")
     }
-    t |> run("what the lowering refuses, each naming the construct") @(t : T?) {
-        rejects(t, "alignof_func_split", "#define D(x) (x(void) + x(void(void)))\nint main(void) \{ return (int) D(_Alignof) - 5; \}\n", "two `_Alignof` of one macro expansion that clang values apart are not lowered")
-        rejects(t, "alignof_split", "#define D(x) (x(char) + x(double))\nint main(void) \{ return (int)D(__alignof__) - 9; \}\n", "two `__alignof__` of one macro expansion that clang values apart are not lowered")
-        rejects(t, "typeof_split", "int f(void) \{ int x = 1; typeof(x) *p = &x; return *p; \}\nint g(void) \{ char x = 2; typeof(x) *p = &x; return *p; \}\nint main(void) \{ return f() + g() - 3; \}\n", "`typeof (x)`: a `typeof` libclang resolves to no one type")
-        // a type operand is no place the libclang pass reads a type of: the spelling of a `typeof`
-        // there is never resolved by another scope's declaration (`f`'s `x` is an `int`)
+    t |> run("a `typeof` whose spelling names two types in two scopes is libclang's type of each declaration and each type operand, a header's field and a block's variable included") @(t : T?) {
+        let text = same_as_native(t, "p7_typeof_operands", "")
+        has_text(t, text, "var p : int[3]? = addr(arr)")
+        // the four shapes the lowering refused, each run as its native build
+        let split = "int f(void) \{ int x = 1; typeof(x) *p = &x; return *p; \}\nint g(void) \{ char x = 2; typeof(x) *p = &x; return *p; \}\n"
+        typeof_as_native(t, "typeof_split", split + "int main(void) \{ return f() + g() - 3; \}\n")
         let other_scope = "int f(void) \{ int x = 1; typeof(x) *p = &x; return *p; \}\n"
-        let operand = "a `typeof` under a declarator in the operand of `sizeof`, `_Alignof` or `va_arg` is not lowered yet"
-        rejects(t, "typeof_sizeof", other_scope + "int g(void) \{ double x = 0; return (int) sizeof(typeof(x)[3]); \}\nint main(void) \{ return f() + g() - 25; \}\n", "`typeof (x)[3]`: {operand}")
-        rejects(t, "typeof_alignof", other_scope + "int g(void) \{ double x = 0; return (int) _Alignof(typeof(x)[3]); \}\nint main(void) \{ return f() + g() - 9; \}\n", "`typeof (x)[3]`: {operand}")
+        typeof_as_native(t, "typeof_sizeof", other_scope + "int g(void) \{ double x = 0; return (int) sizeof(typeof(x)[3]); \}\nint main(void) \{ return f() + g() - 25; \}\n")
+        typeof_as_native(t, "typeof_alignof", other_scope + "int g(void) \{ double x = 0; return (int) _Alignof(typeof(x)[3]); \}\nint main(void) \{ return f() + g() - 9; \}\n")
         // a header outside the program spells the same `typeof` for another type
         mkdir(work_dir("typeof_inc"))
         fwrite(path_join(work_dir("typeof_inc"), "ext.h"), "extern long gx;\nstruct E \{ typeof(gx) *p; \};\n")
-        rejects(t, "typeof_header", "#include \"../typeof_inc/ext.h\"\nlong gx = 5;\nstatic void set(struct E *e) \{ e->p = &gx; \}\nint main(void) \{ struct E e; set(&e); double gx = 1.0; typeof(gx) *q = &gx; return (int) *e.p - 5 + (int) *q - 1; \}\n", "`typeof (gx)`: a `typeof` libclang resolves to no one type")
+        typeof_as_native(t, "typeof_header", "#include \"../typeof_inc/ext.h\"\nlong gx = 5;\nstatic void set(struct E *e) \{ e->p = &gx; \}\nint main(void) \{ struct E e; set(&e); double gx = 1.0; typeof(gx) *q = &gx; return (int) *e.p - 5 + (int) *q - 1; \}\n")
+    }
+    t |> run("what the lowering refuses, each naming the construct") @(t : T?) {
+        rejects(t, "alignof_func_split", "#define D(x) (x(void) + x(void(void)))\nint main(void) \{ return (int) D(_Alignof) - 5; \}\n", "two `_Alignof` of one macro expansion that clang values apart are not lowered")
+        rejects(t, "alignof_split", "#define D(x) (x(char) + x(double))\nint main(void) \{ return (int)D(__alignof__) - 9; \}\n", "two `__alignof__` of one macro expansion that clang values apart are not lowered")
         // an empty range labels nothing, so its statement stands before the switch's first label
         rejects(t, "empty_range_first", "int main(void) \{ int x = 3; switch (x) \{ case 3 ... 2: return 9; case 3: return 0; default: return 1; \} \}\n", "a statement before the first case label is unreachable; not lowered")
     }

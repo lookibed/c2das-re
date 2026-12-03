@@ -65,17 +65,21 @@ a declaration (a record's members and their parameters included), a cast and a c
 through pointers, arrays and function types, keyed by clang's spelling of the `typeof`
 (`register_typeof`), and the canonical spelling of each such whole type; once the program spells
 one, a second walk notes those of every file of the unit (`note_typeofs`), since a header's
-declaration gives a program expression its type. The type reader takes a whole spelling's
-canonical one where every place that spells it whole names one type, else puts the canonical
-spelling in the place of each `typeof (...)` before it reads the text (`without_typeof`). A spelling resolves only when every
-place that spells it names one type: two that name different types (`typeof (x)` in two functions
-whose `x` differ) fail closed, and so does one under a declarator in the operand of `sizeof` or
-`_Alignof`, where libclang gives the pass no type and another scope's declaration could answer
-for it (a whole `typeof` there is desugared by the dump). An expression's type that spells a
-`typeof` (`&p` of a `typeof (arr) *p`, a `va_arg`'s) is libclang's type of the node, where the two
-walks number it alike (`ARCHITECTURE_DUMPER.md`, `note_typed_exprs`). A `typeof` of a function,
-an array or a pointer to one under a declarator, whose type no text in its place spells, fails
-closed too where no declaration spells the whole type. A name that only holds the word
+declaration gives a program expression its type. A declaration's type that spells a `typeof` is
+libclang's canonical type of that declaration, by its key and its spelling (`typeof_decls`), so
+`typeof (x) *p` in two functions whose `x` differ is each function's. A `typeof (e)` in the type
+operand of a `sizeof` or an `_Alignof`, whose operand expressions the JSON leaves out, is libclang's
+type of `(e)`, the operator's child that the file or a macro's body spells after `typeof`, in source
+order by the operator's key (`register_typeof_operands`); where the dump's `typeof`s there do not
+pair with those one by one (a `typeof` of a type name beside one), the operand fails closed. Any
+other spelling takes a whole spelling's canonical one where every place that spells it whole names
+one type, else puts the canonical spelling in the place of each `typeof (...)` before it reads the
+text (`without_typeof`), resolving only when every place that spells it names one type. Under a
+declarator the type stands as a name of the dump's own read through its canonical spelling
+(`typeof_name`), so `typeof (fn) *` and `typeof (arr) (*)[4]` read as clang's pointer to the
+function and to the array. An expression's type that spells a `typeof` (`&p` of a `typeof (arr)
+*p`, a `va_arg`'s) is libclang's type of the node, where the two walks number it alike
+(`ARCHITECTURE_DUMPER.md`, `note_typed_exprs`). A name that only holds the word
 (`my_typeof_t`, C23's `typeof_unqual`) is no `typeof`.
 
 GNU `__alignof__` (clang's trait `__alignof`) is the preferred alignment, and of an expression
