@@ -503,6 +503,7 @@ struct Preprocessor {
     sym_show : int
     sym_push_macro : int
     sym_pop_macro : int
+    section_flags : table<string; int>  //!< `#pragma clang section`'s section names, each with the flags its kind gives it
     pushed_macros : table<int; array<int>>  //!< `#pragma push_macro`'s saved definitions of a name, -1 for none, -3 for the builtin the name is
     last_tok : PpToken                  //!< the directive's last token read
     expansion : PpExpansion?            //!< the macro expansion `pp_next_token` hands out through; none: the directive layer's tokens
@@ -2377,9 +2378,14 @@ def private pack_ignored(var pp : Preprocessor; i : int; what : string) : bool {
 //! clang's compile warning `what` at `at`, a pragma's token, which its `-E` does not raise
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
 def private diagnose_compile(var pp : Preprocessor; at : PpHeld; what : string) {
+    diagnose_compile_as(pp, PpSeverity.warning, at, what)
+}
+
+//! clang's compile diagnostic `what` of `severity` at `at`, a pragma's token, which its `-E` does not raise
+def private diagnose_compile_as(var pp : Preprocessor; severity : PpSeverity; at : PpHeld; what : string) {
     return if (pp.print_view)
     let kept = length(pp.diags)
-    diagnose_held(pp, PpSeverity.warning, at, what)
+    diagnose_held(pp, severity, at, what)
     if (length(pp.diags) > kept) {
         pp.diags[kept].compile = true
     }
@@ -2789,8 +2795,62 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
             diagnose_held(pp, PpSeverity.warning, pp.line[2], "extra tokens at end of #pragma directive")
         }
     }
+    if (n >= 2 && pp.line[0].sym == pp.sym_clang && line_word(pp, 1) == "section") {
+        clang_section(pp)
+    }
     return if (layout_pragma(pp, at))
     ledger_pragma(pp, at)
+}
+
+//! the section flags clang's `#pragma clang section` gives kind `kind` (read 1, write 2, zero-init 4,
+//! execute 8), 0 for no kind
+def private section_kind_flags(kind : string) : int {
+    return 7 if (kind == "bss")
+    return 3 if (kind == "data")
+    return 1 if (kind == "rodata" || kind == "relro")
+    return 9 if (kind == "text")
+    return 0
+}
+
+//! `#pragma clang section` of `pp.line` read as clang's compile reads it: `kind = "name"` pairs, the
+//! name plain string literals concatenated and not macro-expanded; the first malformed pair is
+//! clang's error at its token and ends the line, and a name given flags other than those an earlier
+//! pair gave it is clang's section type conflict at its kind
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-section")]
+def private clang_section(var pp : Preprocessor) {
+    var i = 2
+    while (i < length(pp.line)) {
+        let kind = line_is(pp, i, PpTok.IDENTIFIER) ? pp_name(pp, pp.line[i].sym) : ""
+        let flags = section_kind_flags(kind)
+        if (flags == 0) {
+            diagnose_compile_as(pp, PpSeverity.error, pp.line[i], "expected one of [bss|data|rodata|text|relro] section kind in '#pragma clang section'")
+            return
+        }
+        if (!line_is(pp, i + 1, PpTok.ASSIGN)) {
+            diagnose_compile_as(pp, PpSeverity.error, i + 1 < length(pp.line) ? pp.line[i + 1] : line_end(pp), "expected '=' following '#pragma clang section {kind}'")
+            return
+        }
+        var j = i + 2
+        if (!plain_string(pp, j)) {
+            diagnose_compile_as(pp, PpSeverity.error, j < length(pp.line) ? pp.line[j] : line_end(pp), "expected string literal in pragma clang section")
+            return
+        }
+        var inscope text : array<uint8>
+        while (plain_string(pp, j)) {
+            read_plain_string(pp, text, pp.line_text, pp.line[j])
+            j++
+        }
+        let name = string(text)
+        if (!empty(name)) {
+            let known = pp.section_flags?[name] ?? flags
+            if (known != flags) {
+                diagnose_compile_as(pp, PpSeverity.error, pp.line[i], "this causes a section type conflict with a prior #pragma section")
+            } else {
+                pp.section_flags[name] = flags
+            }
+        }
+        i = j
+    }
 }
 
 def private read_layout_pragma(var pp : Preprocessor; at : PpToken) {

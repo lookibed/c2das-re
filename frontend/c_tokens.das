@@ -422,7 +422,7 @@ def private kept(var unit : CUnit; kind : int) : CToken {
 //! it ignores, and the rest it knows change no Dumper A output (`ARCHITECTURE_PARSER.md#c-tokens`);
 //! `pack`, `align=`, `options` and `ms_struct` are no record (the record layout reads `pp.packs`), and
 //! `GCC error`, `GCC warning` and `GCC poison` the preprocessor does itself.
-let REFUSED_PRAGMAS <- fixed_array("comment", "clang attribute", "clang section", "clang fp",
+let REFUSED_PRAGMAS <- fixed_array("comment", "clang attribute", "clang fp",
                                    "float_control", "clang loop", "unroll", "nounroll", "unroll_and_jam", "nounroll_and_jam",
                                    "GCC unroll", "clang __debug", "clang module", "clang assume_nonnull")
 

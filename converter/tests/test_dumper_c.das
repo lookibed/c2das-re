@@ -305,6 +305,18 @@ def test_dumper_c_pragma_ms_struct(t : T?) {
     t |> equal(both_refuse("options_member.c", "struct S \{ char a;\n#pragma options align=mac68k\n int b; \};\n"), "2:9: mac68k alignment pragma is not supported on this target")
 }
 
+[test(description = "#pragma clang section through Dumper C: every kind, a concatenated name, an empty one, inside a function and a record body, alone, print what the native build prints and give Dumper A's C-IR; a malformed pair and a section type conflict are clang's errors at clang's token (clang 22.1.8: probes d1/pragma_clang_section.c, cs1.c, cs2.c, cs3.c)", timeout = 600)]
+def test_dumper_c_pragma_clang_section(t : T?) {
+    matches_native(t, "pragma_clang_section")
+    t |> equal(both_dumpers("converter/tests/fixtures/pragma_clang_section.c", DumpInputs()), "")
+    // clang refuses each: clang 22.1.8 -fsyntax-only gives the error at the same line and column
+    t |> equal(both_refuse("cs_kind.c", "#pragma clang section data=\".x\",\nint g;\n"), "1:32: expected one of [bss|data|rodata|text|relro] section kind in '#pragma clang section'")
+    t |> equal(both_refuse("cs_equal.c", "#pragma clang section data=\".x\" bss\nint g;\n"), "1:36: expected '=' following '#pragma clang section bss'")
+    t |> equal(both_refuse("cs_macro.c", "#define D \".d\"\n#pragma clang section data=D\nint g;\n"), "2:28: expected string literal in pragma clang section")
+    t |> equal(both_refuse("cs_wide.c", "#pragma clang section data=L\".w\"\nint g;\n"), "1:28: expected string literal in pragma clang section")
+    t |> equal(both_refuse("cs_conflict.c", "#pragma clang section data=\".s\" bss=\".s\"\nint g = 1;\n"), "1:33: this causes a section type conflict with a prior #pragma section")
+}
+
 [test(description = "#pragma STDC through Dumper C: every switch with each value, FENV_ROUND with each mode and a macro's, at file scope and at a compound statement's start, and the malformed forms anywhere give Dumper A's C-IR; a well-formed one anywhere else is clang's error at its place, refused by Dumper A too", timeout = 600)]
 def test_dumper_c_pragma_stdc(t : T?) {
     t |> equal(both_dumpers("converter/tests/fixtures/pragma_stdc.c", DumpInputs()), "")

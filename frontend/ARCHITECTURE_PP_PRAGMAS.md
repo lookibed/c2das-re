@@ -161,3 +161,17 @@ another statement's place or between members it is clang's placement error at it
 it is refused as any `CTok.UNKNOWN` token is, with clang's text for that context: `expected expression`,
 `expected identifier or '('`, `expected ';' after top level declarator` where clang places a missing
 token, `expected parameter declarator`, `declaration of anonymous struct must be a definition`.
+
+## 107. `#pragma clang section` {#pp-pragma-section}
+
+`clang_section` reads `#pragma clang section` as clang's compile does, before its line goes into the
+ledger: `kind = "name"` pairs to the line's end, the kind one of `bss`, `data`, `rodata`, `text` and
+`relro`, the name one or more plain string literals concatenated and read unexpanded. A token that is
+no kind, a kind without `=`, and a name that is no plain string literal are clang's errors at that
+token ("expected one of [bss|data|rodata|text|relro] section kind in '#pragma clang section'",
+"expected '=' following '#pragma clang section <kind>'", "expected string literal in pragma clang
+section"), each ending the line. Each kind gives a name section flags (`section_kind_flags`), kept in
+`pp.section_flags`; a name an earlier pair gave other flags is "this causes a section type conflict
+with a prior #pragma section" at the kind, and an empty name gives none. Every error is the compile's,
+so the print view raises none. The pragma changes no value a program computes, so the C-IR passes it
+by, as Dumper A writes nothing for it.
