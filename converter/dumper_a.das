@@ -2923,9 +2923,9 @@ def private special_type(var d : Dumper; qual : string; at : CirLoc) : int {
 }
 
 // spelling `qual` with each `typeof (...)` in it replaced by the type libclang resolves it to
-// (`register_typeof`), or the whole spelling's canonical one where the places that spell it whole
-// name one type; "" with the error set for one libclang resolves to no one type, or to a
-// function, an array or a pointer to one under a declarator, which no text in its place spells
+// (`register_typeof`, in a type operand `register_typeof_operands`), or the whole spelling's
+// canonical one where the places that spell it whole name one type; "" with the error set for one
+// libclang resolves to no one type
 def private without_typeof(var d : Dumper; qual : string; at : CirLoc) : string {
     if (find(qual, TYPEOF) < 0) {
         return qual
