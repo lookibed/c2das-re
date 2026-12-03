@@ -226,3 +226,20 @@ def test_pipeline_dumper_c(t : T?) {
         t |> success(stat(path_join(dir, "om/{stem}.dumper_c.cir.json")).is_reg, stem)
     }
 }
+
+[test(description = "every integer type's minimum through Dumper C - a wide character constant, `-2147483647 - 1`, a cast of `0x80000000`, LLONG_MIN, an enumerator, a static initializer, a case label - converts to das that compiles and prints what the native build prints", timeout = 600)]
+def test_dumper_c_int_minimums(t : T?) {
+    let dir = path_join(test_temp_dir(), "int_minimums")
+    mkdir_rec(dir)
+    let fixture = "converter/tests/fixtures/int_minimums.c"
+    let bin = path_join(dir, "native")
+    var want, have : string
+    let built = run_and_capture([default_clang(), "-w", "-funsigned-char", "-o", bin, fixture], want, 120.0)
+    t |> equal(built, 0, want)
+    let want_rc = run_and_capture([bin], want, 120.0)
+    var argv <- daslang_cmd(CONVERTED_MODULES)
+    argv |> push_from(["converter/main.das", "--", fixture, "--out", path_join(dir, "c"), "--target", "linux", "--dumper", "c", "--run", "interp"])
+    let have_rc = run_and_capture(argv, have, 600.0)
+    t |> equal(have_rc, want_rc, have)
+    t |> equal(join([for (ln in split(have, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n"), want)
+}
