@@ -713,6 +713,9 @@ def test_binary_literals(t : T?) {
     t |> equal(ir_of("void g(void) \{ 1i8; 1i16; 1i32; 1i64; 1ui64; 0xFFFFFFFFi32; 0x80ui8; \}", true),
                "expr 1<char> ; expr 1<short> ; expr 1<int> ; expr 1<long long> ; expr 1<unsigned long long> ; expr -1<int> ; expr 128<unsigned char>")
     t |> equal(ir_of("long long x = 1i128;", true), "error: t.c:1:15: the __int128 constant '1i128' is not typed yet")
+    // a macro's constant is refused where clang's tree places it, the expansion location
+    t |> equal(source_ir_of("#define C 1wb\n#define ID(a) a\ndouble x = C;\n"), "error: main.c:3:12: the _BitInt constant '1wb' is not typed yet")
+    t |> equal(source_ir_of("#define ID(a) a\ndouble y = ID(1.5q);\n"), "error: main.c:2:12: the __float128 constant '1.5q' is not typed yet")
     t |> equal(ir_of("long long x = 1i64;"), "parse error: t.c:1:16: invalid suffix 'i64' on integer constant")
 }
 
