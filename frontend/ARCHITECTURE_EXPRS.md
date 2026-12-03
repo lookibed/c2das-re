@@ -109,7 +109,7 @@ to the width, unsigned arithmetic for unsigned operands), as clang folds them: a
 wraps, `LLONG_MIN / -1` is `LLONG_MIN` and `% -1` 0 with no trap. A division by zero and a shift
 count below 0 or past the promoted left operand's width do not fold (clang's value there is no
 integer constant's), nor does a comma operator (no integer constant expression holds one). It is
-the unit's one evaluator: for a `case` label (its `v`, checked against Dumper A's own fold,
+the unit's one evaluator: for a `case` label (its `v`, checked against Dumper C's own 64-bit fold,
 `ARCHITECTURE_CONSTS.md` section 77; a GNU range is refused), an index designator, and through
 `CTypes.fold` an array size (`ARCHITECTURE_TYPES.md` section 26); `c_fold_node` types a parser
 expression and folds it. A typed size expression adds pool types only, as Dumper
@@ -118,8 +118,7 @@ A's table holds the folded array type and no node of its size. A null pointer co
 to `void *`. A floating constant cast at once to an integer type is an integer constant (6.6p6),
 its value truncated toward zero (`c_float_integer`), so `(int)0.0` is a null pointer constant; cast
 to `_Bool` it is 1 for any nonzero value (6.3.1.2p1), so `(_Bool)0.5` is 1. A `sizeof` of a
-function type folds to GNU's 1, as clang folds it, while its node keeps the pointer width Dumper A
-writes there. A `_Static_assert`'s condition is folded the same way where it stands, at file scope
+function type is GNU's 1, its node's value as Dumper A writes it and its fold, as clang folds it. A `_Static_assert`'s condition is folded the same way where it stands, at file scope
 or in a block, and adds nothing to the C-IR: 0 is invalid C, and a condition the builder cannot
 fold yet is refused.
 
@@ -189,7 +188,7 @@ order, and the walk of `c_ir.das` calls it where Dumper A dumps the expression: 
 initializer right after the variable's type; in a body each statement's expressions in source order
 - an `if`'s condition before its branches, a `while`'s before its body, a `do`'s after, a `for`'s
 initializer, condition and step before its body, a `switch`'s controlling expression, a `return`
-value. A `case` label's expression adds no type (Dumper A folds it from the tree).
+value. A `case` label's expression adds no type (Dumper A writes clang's value of it, not its tree).
 
 The statements are Dumper A's shapes: a block's declarations as its statements (a local's `decl`, a
 hoisted `static` a `null` with the static in `decls` as a global named `<function>_<name>` before

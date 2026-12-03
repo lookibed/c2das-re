@@ -4062,6 +4062,11 @@ def private emit_type_operator(var em : Emitter; tu : CirTu; x : CirExpr const?;
             // `va_list` is never laid out
             return value("{das_type(em, tu, x.t, loc)}({type_size(tu, x.of_t)})", PREC_PRIMARY)
         }
+        let k = kind_of(tu, x.of_t)
+        if (k == "func" || k == "void") {
+            // GNU's size of a function type and of `void`, which das never gives
+            return value("{das_type(em, tu, x.t, loc)}({int64(x.trait_v)})", PREC_PRIMARY)
+        }
         return value("{das_type(em, tu, x.t, loc)}(typeinfo sizeof(type<{das_type(em, tu, x.of_t, loc)}>))", PREC_PRIMARY)
     }
     if (x.e == "offsetof") {

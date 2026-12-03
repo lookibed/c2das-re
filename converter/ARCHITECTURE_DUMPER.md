@@ -72,7 +72,7 @@ space), `R (*)(P)` pointers to functions, `R (**)(P)` pointers to those and `R (
 arrays of them, the `(*` read as the pointer only outside every parenthesis (a function whose
 parameter is a function pointer, `void (void (*)(int), int)`, is a function type) and a `const`
 on the pointer (`R (* const)(P)`, a member read through a const record) dropped, since das
-spells none. Any other group (a parenthesis opening with `*`) is read inside out (`applied_declarator`) ahead of the text cuts of a trailing `[N]`: `int (*const)[3]`, `R (*(P1))(P2)`, `int (*(void))[3]`. clang spells every constant dimension as its count, so a dimension it leaves as an
+spells none. Any other group (a parenthesis opening with `*`) is read inside out (`applied_declarator`) ahead of the text cuts of a trailing `[N]`: `int (*const)[3]`, `R (*(P1))(P2)`, `int (*(void))[3]`; an anonymous record's spelling ends at the `)` after the `:l:c` of its `(unnamed at f:l:c)`, whatever parentheses the path holds, the declarator after it read the same way (`struct (unnamed at f:l:c) (*)[2]`, a pointer to its rows). clang spells every constant dimension as its count, so a dimension it leaves as an
 expression (`int[n]`) is a variable-length array, which fails closed naming it; a local's error
 spells the declaration (`int a[n]`). A VLA parameter is no array: clang decays it to a pointer. A builtin typedef in a builtin's prototype (`__size_t`, `__ptrdiff_t`) has no
 cursor and is the dialect's pointer-wide integer. Widths follow the selected dialect (`msvc`:
@@ -81,7 +81,11 @@ int 32, long 32, long long 64; `linux`: long 64); plain `char` is unsigned in bo
 start from the dialect's predefined-macro table in place of clang's own macros
 (`ARCHITECTURE_DUMPER_MACROS.md`, the frontend flags a unit is read under). The dump
 desugars only the top level of a spelling, so a typedef name inside `P_t *` or `P_t (P_t, int)`
-resolves through the canonical spelling libclang gives the typedef. Records come from a
+resolves through the canonical spelling libclang gives the typedef; a name two declarations give
+two types (`typedef T *T` in a block) is, in a declaration, the one in scope where the walk stands;
+a node type naming a declaration whose resolved spelling holds such a name is that declaration's
+canonical spelling, and an expression's type holding it (`T [2]` of an outer object) is libclang's
+canonical type at its first token, refused where two there disagree. Records come from a
 libclang pass over the same file under the same flags (an error the pass reports fails the dump
 with its text, since a missing header leaves records and typedefs out), run before the JSON walk: every `struct`
 and `union` definition of the program, nested ones included, with clang's size, alignment and
@@ -191,17 +195,15 @@ spelling offset, so `#define BOTH (A + B)` keys `A` and `B` apart. A `SwitchStmt
 condition and body; clang nests each case's statement under its `CaseStmt`, and shared labels one
 under the other, which the dumper flattens into `case` and `default` marker statements followed
 by the statement, wherever in the body they sit (Duff's device keeps its nesting). A case value
-is folded here, since the JSON writes a `ConstantExpr` without its value: literals, characters,
-the arithmetic and bitwise operators, parentheses, casts and enumerators; a GNU case range (`case
-1 ... 3`) is a `case` with `hi`, both ends as the controlling type holds them; an empty one (`lo` above `hi` there) is no marker, its statement stays. A function's labels are read before its body (a `GotoStmt` names its
+is clang's, since the JSON writes a `ConstantExpr` without its value on most labels: the libclang pass
+keeps `clang_Cursor_Evaluate`'s value of each end by the function, the label's first token and its ordinal among
+the labels there in tree order, whatever file spells it (a nested macro, a `.def` included twice), refused where libclang walks more labels
+there than the dump writes (one in a `typeof`), so a cast narrows it and a GNU-folded label is clang's value; a GNU case range (`case
+1 ... 3`) is a `case` with `hi`, and every value is as the controlling type holds it but a plain label of a signed type no wider than an unsigned controlling type, which keeps its own type's value (`case -1:` under `unsigned` is -1, the emitter's `-1u`); an empty one (`lo` above `hi` there) is no marker, its statement stays. A function's labels are read before its body (a `GotoStmt` names its
 label by declaration id, and the label may follow the goto): a `LabelStmt` is a `label` marker
 followed by its statement, flattened like a case, a `GotoStmt` is a `goto` naming the label, and
 an `IndirectGotoStmt` (a computed goto through a label address) is outside the dialect.
-Every type spelling that carries `__jmp_buf_tag` (glibc's `jmp_buf`, which the own `<setjmp.h>` keeps, `struct
-__jmp_buf_tag[1]`; its decay and a pointer to it, `struct __jmp_buf_tag *`; a pointer to the
-array, `(*)[1]`) is the one opaque record `jmp_buf` of one `int` field, or a pointer to it,
-which the lowering spells as the protocol's `CJmpBuf`; a main-file definition of `struct
-__jmp_buf_tag` (a file that includes no header declares glibc's tag itself) adds no record. A `va_list` is known by its declaration, since
+A `va_list` is known by its declaration, since
 msvc's desugaring to `char *` loses it and a program's own `typedef char *va_list` desugars
 alike: a typedef is one when its chain of typedefs reaches clang's implicit `__builtin_va_list`
 declaration, which the `va_list` and `__gnuc_va_list` of the own headers do. The JSON walk

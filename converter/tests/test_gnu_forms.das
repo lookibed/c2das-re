@@ -33,8 +33,12 @@ def has_text(t : T?; text, needle : string) {
 }
 
 // fixture `name` converted under `switch_dispatch` prints what its native build prints: its das text
-def same_as_native(t : T?; name, switch_dispatch : string) : string {
-    let c_path = "{FIXTURES}/{name}.c"
+def same_as_native(t : T?; name, switch_dispatch : string) : string =>
+    file_as_native(t, "{FIXTURES}/{name}.c", name, switch_dispatch)
+
+// C file `c_path` converted under `switch_dispatch` in work folder `name` prints what its native
+// build prints: its das text
+def file_as_native(t : T?; c_path, name, switch_dispatch : string) : string {
     let native = native_run(default_clang(), ["-w", "-funsigned-char"], c_path, work_dir("{name}_native"), 60.0)
     t |> success(native.built && native.rc == 0, native.output)
     let work = work_dir("{name}_{switch_dispatch}")
@@ -129,6 +133,67 @@ def test_case_ranges(t : T?) {
 }
 
 [test]
+def test_case_labels(t : T?) {
+    // the fixture prints what its native build prints
+    let text = same_as_native(t, "p7_case_labels", "chain")
+    t |> run("a cast narrows a case label and the label is converted to the controlling type") @(t : T?) {
+        has_text(t, function_text(text, "narrow"), "        case(-1) \{\n")
+        has_text(t, function_text(text, "narrow"), "        case(254) \{\n")
+        has_text(t, function_text(text, "narrow"), "        case(0) \{\n")
+        // an `int` label keeps its own value under `unsigned`, spelled as the source spells it; a
+        // wider one is the value the controlling type holds
+        has_text(t, function_text(text, "converted"), "        case(-1u) \{\n")
+        has_text(t, function_text(text, "converted"), "        case(5u) \{\n")
+    }
+    t |> run("a label clang folds past its type's range under the GNU extension is the value clang folds, `/` and `%` alike") @(t : T?) {
+        has_text(t, function_text(text, "folded"), "        case(-9223372036854775808l) \{\n")
+        has_text(t, function_text(text, "folded"), "        case(0l) \{\n")
+    }
+    t |> run("one label text included in two switches under two macro values is each switch's value") @(t : T?) {
+        let dir = work_dir("case_def_twice")
+        mkdir(dir)
+        fwrite(path_join(dir, "case_list.def"), "case BASE + 1: return 10;\ncase BASE + 2: return 20;\n")
+        fwrite(path_join(dir, "case_def_twice.c"), "#include <stdio.h>\n#define BASE 0\nint f(int v) \{ switch (v) \{\n#include \"case_list.def\"\n\} return 0; \}\n#undef BASE\n#define BASE 100\nint g(int v) \{ switch (v) \{\n#include \"case_list.def\"\n\} return 0; \}\nint main(void) \{ printf(\"%d %d %d %d\\n\", f(1), f(2), g(101), g(102)); return 0; \}\n")
+        file_as_native(t, path_join(dir, "case_def_twice.c"), "case_def_twice", "")
+    }
+    t |> run("two labels of one macro expanded inside another macro are each their own value") @(t : T?) {
+        let dir = work_dir("case_nested_macro")
+        mkdir(dir)
+        fwrite(path_join(dir, "case_nested_macro.c"), "#include <stdio.h>\n#define C(x) case x: r += x; break;\n#define TWO C(1) C(2)\nint f(int v) \{ int r = 0; switch (v) \{ TWO default: r = -1; \} return r; \}\nint main(void) \{ printf(\"%d %d %d\\n\", f(1), f(2), f(3)); return 0; \}\n")
+        file_as_native(t, path_join(dir, "case_nested_macro.c"), "case_nested_macro", "")
+    }
+    t |> run("labels written in a file outside the program's folder are clang's values") @(t : T?) {
+        let dir = work_dir("case_outside")
+        mkdir(dir)
+        mkdir(path_join(dir, "prog"))
+        mkdir(path_join(dir, "shared"))
+        fwrite(path_join(dir, "shared/ops.def"), "case 1: return 10;\ncase 2: return 20;\n")
+        fwrite(path_join(dir, "prog/case_outside.c"), "#include <stdio.h>\nint f(int v) \{ switch (v) \{\n#include \"../shared/ops.def\"\n\} return 0; \}\nint main(void) \{ printf(\"%d %d %d\\n\", f(1), f(2), f(3)); return 0; \}\n")
+        file_as_native(t, path_join(dir, "prog/case_outside.c"), "case_outside", "")
+    }
+    t |> run("a label in a `typeof`, which libclang walks and the dump does not write, leaves the function's other labels their values") @(t : T?) {
+        let dir = work_dir("case_typeof_walk")
+        mkdir(dir)
+        fwrite(path_join(dir, "case_typeof_walk.c"), "#include <stdio.h>\nint f(int v) \{\n    typeof((\{ int r = 0; switch (v) \{ case 1: r = 1; break; \} r; \})) x = 0;\n    switch (v) \{ case 7: return 70; \}\n    return x;\n\}\nint main(void) \{ printf(\"%d %d\\n\", f(7), f(1)); return 0; \}\n")
+        file_as_native(t, path_join(dir, "case_typeof_walk.c"), "case_typeof_walk", "")
+    }
+    t |> run("a label converted from a type the dumper has none of is refused naming that type") @(t : T?) {
+        rejects(t, "case_int128", "int f(unsigned v) \{ switch (v) \{ case (__int128) 5: return 1; \} return 9; \}\nint main(void) \{ return f(5) - 1; \}\n", "case_int128.c:1:34: unsupported type spelling `__int128`")
+    }
+    t |> run("one label text both in a `typeof` and in the body is refused at the label: libclang walks one more label there than the dump writes") @(t : T?) {
+        let dir = work_dir("case_typeof_def")
+        mkdir(dir)
+        fwrite(path_join(dir, "k.def"), "case K: r = K; break;\n")
+        fwrite(path_join(dir, "case_typeof_def.c"), "#define K 1\nint f(int v) \{\n    typeof((\{ int r = 0; switch (v) \{\n#include \"k.def\"\n    \} r; \})) x = 0;\n#undef K\n#define K 2\n    (\{ int r = 0; switch (v) \{\n#include \"k.def\"\n    \} x = r; \});\n    return x;\n\}\nint main(void) \{ return f(2) - 2; \}\n")
+        let res <- convert(path_join(dir, "case_typeof_def.c"), dir, "linux")
+        t |> equal(res.ok, false, res.das_text)
+        t |> success(res.error |> contains("k.def:1:1: a case label libclang gives no value of is not lowered"), res.error)
+    }
+    rmdir_rec(work_root)
+    work_root = ""
+}
+
+[test]
 def test_gnu_keywords(t : T?) {
     t |> run("`__alignof__` is das's alignment where it is clang's value, else the value; `typeof` and `__extension__` leave no trace") @(t : T?) {
         let text = same_as_native(t, "p7_gnu_keywords", "")
@@ -158,7 +223,14 @@ def test_gnu_keywords(t : T?) {
         runs_clean(t, "typeof_param", "static long g = 2;\nstatic int take(long *p) \{ return (int) *p; \}\nint main(void) \{ int (*fp)(typeof(g) *) = take; return fp(&g) - 2; \}\n")
         runs_clean(t, "typeof_names", "typedef int _typeof; typedef int my_typeof_t; static int one(void) \{ return 1; \}\nint main(void) \{ _typeof (*fp)(void) = one; my_typeof_t v = 1; my_typeof_t *q = &v; return fp() - *q; \}\n")
     }
+    t |> run("`sizeof` and `_Alignof` of a function type and of `void` are clang's GNU values, never a pointer's") @(t : T?) {
+        let text = same_as_native(t, "p7_function_sizes", "")
+        has_text(t, text, "cstr(\"sizeof %d %d %d %d %d\\n\"), 1, 1, 1, 1, 1)")
+        // a function type's alignment is clang's 4, where das gives a function its pointer's 8
+        has_text(t, text, "cstr(\"alignof %d %d %d %d\\n\"), int(uint64(4)), int(uint64(typeinfo alignof(type<void>))), int(uint64(4)),")
+    }
     t |> run("what the lowering refuses, each naming the construct") @(t : T?) {
+        rejects(t, "alignof_func_split", "#define D(x) (x(void) + x(void(void)))\nint main(void) \{ return (int) D(_Alignof) - 5; \}\n", "two `_Alignof` of one macro expansion that clang values apart are not lowered")
         rejects(t, "alignof_split", "#define D(x) (x(char) + x(double))\nint main(void) \{ return (int)D(__alignof__) - 9; \}\n", "two `__alignof__` of one macro expansion that clang values apart are not lowered")
         rejects(t, "typeof_split", "int f(void) \{ int x = 1; typeof(x) *p = &x; return *p; \}\nint g(void) \{ char x = 2; typeof(x) *p = &x; return *p; \}\nint main(void) \{ return f() + g() - 3; \}\n", "`typeof (x)`: a `typeof` libclang resolves to no one type")
         // a type operand is no place the libclang pass reads a type of: the spelling of a `typeof`
@@ -194,6 +266,14 @@ def test_gnu_builtins(t : T?) {
         has_text(t, text, "    let classified : bool = 8 != 0\n")
         has_text(t, text, "var private p7_folded_builtins__sized : uint8[2]\n")
         has_text(t, text, "var private p7_folded_builtins__chosen_global : int = 64\n")
+    }
+    t |> run("a builtin's name the program binds, a parameter or a local, is that declaration: the call is an indirect call through it") @(t : T?) {
+        let text = same_as_native(t, "p7_shadowed_builtins", "")
+        has_text(t, text, "    return invoke(_c___builtin_constant_p, 1)\n")
+        has_text(t, text, "    return invoke(_c___builtin_classify_type, 2)\n")
+        has_text(t, text, "    return invoke(_c___builtin_constant_p, 3)\n")
+        // the builtin itself, beside them, is still clang's answer
+        has_text(t, text, "p7_shadowed_builtins__through_local(), 1)\n")
     }
     t |> run("the checked arithmetic builtins: operands and result of any integer types, the typed spellings, an operand as the result") @(t : T?) {
         let text = same_as_native(t, "p7_overflow_builtins", "")

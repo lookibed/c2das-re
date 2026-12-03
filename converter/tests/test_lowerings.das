@@ -241,6 +241,34 @@ def test_setjmp_returns(t : T?) {
     rmdir_rec(work_root)
 }
 
+// a C source of the setjmp protocol whose callees take the buffer through every spelling that
+// mentions glibc's tag: a function, its prototype, a pointer to it, a record's field of that
+// pointer type, and a parameter of a pointer to the tag's pointer
+let private JMP_BUF_CALLEES = "#include <setjmp.h>\nint printf(const char *, ...);\nstatic void jump(jmp_buf b, int v);\nstatic void (*via)(jmp_buf, int) = jump;\nstruct Hook \{ void (*fire)(jmp_buf, int); int code; \};\nstatic struct Hook hook = \{ jump, 7 \};\nstatic void jump(jmp_buf b, int v) \{ longjmp(b, v); \}\nstatic void pick(struct __jmp_buf_tag **bufs, int v) \{ longjmp(bufs[1], v); \}\nstatic int run(int which) \{\n    jmp_buf env;\n    struct __jmp_buf_tag *bufs[2];\n    bufs[0] = env;\n    bufs[1] = env;\n    if (setjmp(env) == 0) \{\n        if (which == 0) via(env, 1);\n        else if (which == 1) hook.fire(env, hook.code);\n        else pick(bufs, 1);\n        return 0;\n    \}\n    return which + 10;\n\}\nint main(void) \{ printf(\"%d %d %d\\n\", run(0), run(1), run(2)); return 0; \}\n"
+
+[test(description = "a function taking a `jmp_buf` is a function of a pointer to the opaque record, not the record: its pointer, a field of that type and a `struct __jmp_buf_tag **` parameter convert and run as natively", timeout = 1200)]
+def test_jmp_buf_callees(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_jmp_buf_callees", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let c_path = written_source("jmp_buf_callees", "jmp_buf_callees", JMP_BUF_CALLEES, "")
+    let want = native_run(default_clang(), ["-w", CLANG_DIALECT], c_path, path_join(work_root, "jmp_buf_callees_native"), 60.0)
+    t |> equal(want.output, "10 11 12\n")
+    let res <- convert(c_path, path_join(work_root, "jmp_buf_callees_out"), "linux")
+    t |> equal(res.ok, true, res.error)
+    if (res.ok) {
+        has_text(t, res.das_text, "def private jmp_buf_callees__jump(var b : CJmpBuf?; v : int) \{\n")
+        var out : string
+        let rc = run_tier(res.das_path, "interp", work_root, out, CONVERTED_MODULES)
+        t |> equal(rc, 0, out)
+        t |> equal(out, want.output)
+    }
+    rmdir_rec(work_root)
+}
+
 // P8.7: setjmp arms that return, which das refuses inside a `try` or `recover` (F96)
 def p8_setjmp_return_fixtures(t : T?) {
     t |> run("setjmp arms that return are blocks answering whether they returned, the value returned after the pair; under interp, jit and exe as natively") @(t : T?) {
@@ -1046,6 +1074,19 @@ def p9_function_pointer_fixtures(t : T?) {
         // a variable-length dimension inside a group (`int (*(*[n])(int))(int)`) fails closed
         rejects(t, "group_vla", "int f(int n) \{ int (*(*g[n])(int))(int); g[0] = 0; return g[0] == 0; \}\nint main(void) \{ return f(2); \}\n", "`*[n]`: a variable-length array is not lowered")
     }
+    t |> run("an unnamed record under a declarator (the decay of an array of its rows, a pointer to a pointer, a parameter of the decayed type) is the one complete record") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_unnamed_rows", text)
+        let res <- convert("{FIXTURES}/p9_unnamed_rows.c", path_join(work_root, "p9_unnamed_rows_cir"), "linux")
+        t |> equal(res.cir_text |> find("\"size\": -1") < 0, true, "an incomplete record in:\n{res.cir_text}")
+    }
+    t |> run("a block's typedef taking a file-scope typedef's name is that name from its declarator on; a type spelled by the outer name stays the outer one's") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_shadowed_typedefs", text)
+        has_text(t, text, "var z : int? = addr(v)")
+        has_text(t, text, "var w : int ?? = addr(pv)")
+        has_text(t, text, "var q : int? = addr(v)")
+    }
 }
 
 // P7.5's C99 completeness fixtures
@@ -1673,7 +1714,6 @@ def p4_matrix_fixtures(t : T?) {
         rejects(t, "signed_char_field", "struct F \{ int n; signed char t[3]; \};\nint main(void) \{ struct F f = \{ 1, \"xy\" \}; return f.t[0]; \}\n", "`f`: a string literal initializing a `signed char` array is not lowered yet")
         rejects(t, "signed_char_whole", "int main(void) \{ signed char s[3] = \"ab\"; return s[0]; \}\n", "`s`: a string literal initializing a `signed char` array is not lowered yet")
         rejects(t, "signed_char_literal", "struct F \{ int n; signed char t[3]; \};\nint main(void) \{ return (struct F)\{ 1, \"xy\" \}.t[0]; \}\n", "a compound literal: a string literal initializing a `signed char` array is not lowered yet")
-        rejects(t, "alignof_void", "int main(void) \{ return (int) _Alignof(void) - 1; \}\n", "alignof of a type without an alignment")
         rejects(t, "vla", "int main(void) \{ int n = 3; int a[n]; a[0] = 0; return a[0]; \}\n", "`int a[n]`: a variable-length array is not lowered (out of scope in v1)")
         rejects(t, "vla_rows", "int main(void) \{ int n = 3; int a[n][2]; a[0][0] = 0; return a[0][0]; \}\n", "`int a[n][2]`: a variable-length array is not lowered (out of scope in v1)")
         rejects(t, "vla_row_pointer", "int main(void) \{ int n = 2; int (*rp)[n] = 0; return rp != 0; \}\n", "`int[n]`: a variable-length array is not lowered (out of scope in v1)")
@@ -3970,6 +4010,65 @@ def test_p10_chibicc_shapes(t : T?) {
         var out : string
         let rc = run_tier(converted_path("p10_no_argument"), "interp", work_root, out, CONVERTED_MODULES)
         t |> equal(rc, 0, out)
+    }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_unnamed_record_paths(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_record_paths", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    t |> run("an unnamed record in a file whose path holds an unmatched `(` or `)` ends at its location's `:<line>:<col>)`") @(t : T?) {
+        let source = fread("{FIXTURES}/p9_unnamed_rows.c")
+        for (folder in ["open(", "close)"]) {
+            let at = path_join(work_root, folder)
+            mkdir(at)
+            let c_path = path_join(at, "p9_unnamed_rows.c")
+            fwrite(c_path, source)
+            let want = native_run(default_clang(), ["-w", CLANG_DIALECT, "-lm"], c_path, path_join(at, "native"), 60.0)
+            t |> equal(want.built, true, want.output)
+            let res <- convert(c_path, path_join(at, "das"), "linux")
+            t |> equal(res.ok, true, "{folder}: {res.error}")
+            var out : string
+            let rc = run_tier(res.das_path, "interp", path_join(at, "das"), out, CONVERTED_MODULES, 600.0)
+            t |> equal(rc, want.rc, out)
+            t |> equal(out, want.output)
+        }
+    }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_block_typedefs(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_block_typedefs", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    t |> run("a block's typedef taking a file-scope typedef's name ends with its block: `T *` after it is the outer `T`'s pointer") @(t : T?) {
+        let c_path = written_source("after_block", "td_after_block", "#include <stdio.h>\ntypedef int T;\nint main(void) \{\n    int v = 5;\n    \{\n        typedef T *T;\n        T z = &v;\n        printf(\"%d\\n\", *z);\n    \}\n    T after = 6;\n    T *pa = &after;\n    printf(\"%d %d\\n\", *pa, (int) sizeof(*pa));\n    return 0;\n\}\n", "")
+        let want = native_run(default_clang(), ["-w", CLANG_DIALECT, "-lm"], c_path, path_join(work_root, "after_block_native"), 60.0)
+        t |> equal(want.built, true, want.output)
+        let res <- convert(c_path, path_join(work_root, "after_block_das"), "linux")
+        t |> equal(res.ok, true, res.error)
+        var out : string
+        let rc = run_tier(res.das_path, "interp", path_join(work_root, "after_block_das"), out, CONVERTED_MODULES, 600.0)
+        t |> equal(rc, want.rc, out)
+        t |> equal(out, want.output)
+    }
+    t |> run("one expression text under a typedef name two declarations give two types, in two scopes, is refused at its first token") @(t : T?) {
+        let at = path_join(work_root, "def_twice")
+        mkdir(at)
+        fwrite(path_join(at, "e3.def"), "((T *) 0 + 1)\n")
+        let c_path = written_source("def_twice", "td_def_twice3", "typedef int T;\nlong f(void) \{ return (long)\n#include \"e3.def\"\n; \}\nlong g(void) \{ typedef T *T; return (long)\n#include \"e3.def\"\n; \}\nint main(void) \{ return (int) (f() + g()); \}\n", "")
+        let res <- convert(c_path, path_join(at, "das"), "linux")
+        t |> equal(res.ok, false, res.das_text)
+        t |> success(res.error |> contains("e3.def:1:2: `T *`: libclang gives no single type of this expression at its first token, while a typedef name in it is declared twice; not lowered yet"), res.error)
     }
     rmdir_rec(work_root)
 }

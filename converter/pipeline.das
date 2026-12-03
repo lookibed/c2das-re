@@ -275,10 +275,12 @@ def private dumper_c_child(c_path, out_dir : string; target : CirTarget; clang :
 // Dumper C (`converter/dumper_c.das`) instead of Dumper A
 def private dump_checked(var d : Dumper; c_path, out_dir : string; target : CirTarget; clang : string; side : Sidecar; var res : ConvertResult; dumper : string) : CirTu {
     let dump_started = ref_time_ticks()
-    if (dumper == "c") {
-        dumper_c_child(c_path, out_dir, target, empty(clang) ? default_clang() : clang, dump_inputs(side), d.tu, d.error)
-    } else {
-        dump_tu(d, c_path, target, empty(clang) ? default_clang() : clang, dump_inputs(side))
+    let clang_path = empty(clang) ? default_clang() : clang
+    d.error = pinned_clang_refusal(clang_path)
+    if (empty(d.error) && dumper == "c") {
+        dumper_c_child(c_path, out_dir, target, clang_path, dump_inputs(side), d.tu, d.error)
+    } elif (empty(d.error)) {
+        dump_tu(d, c_path, target, clang_path, dump_inputs(side))
     }
     res.dump_seconds += seconds_since(dump_started)
     res.json_bytes += d.json_bytes

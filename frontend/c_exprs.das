@@ -275,8 +275,7 @@ def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
         v = held_in(r, x.t, negative ? -int64(u) : int64(u))
         return true
     } elif (x.e == "sizeof_v" || x.e == "alignof_v" || x.e == "offsetof") {
-        // a function type's size is GNU's 1 as clang folds it; the node keeps the width Dumper A writes
-        v = x.e == "sizeof_v" && r.pool[x.of_t].k == "func" ? 1l : int64(x.trait_v)
+        v = int64(x.trait_v)
         return true
     } elif (x.e == "enum_ref") {
         v = held_in(r, x.t, int64(x.trait_v))
@@ -927,7 +926,8 @@ def private sizeof_node(var r : CIr; var p : CParser; of_t : int; var operand : 
         c_reject(r, p, tok, "sizeof of a struct or union defined only after it")
         return null
     }
-    let size = c_size_of(r, of_t)
+    // a function type's size is GNU's 1, as clang and Dumper A give it
+    let size = kind_of(r, unq(r, of_t)) == "func" ? 1l : c_size_of(r, of_t)
     if (size < 0l) {
         c_refuse(r, p, tok, "sizeof of a type without a size")
         return null

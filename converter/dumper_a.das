@@ -146,7 +146,21 @@ struct Dumper {
     lone_tag_decl : bool
     record_by_loc : table<string; int>
     record_hash : table<string; uint>
+    // libclang's canonical spelling of each typedef name, a file-scope declaration's where the
+    // name has one; the names two declarations give two types (`typedef T T2, *T` in a block
+    // under a file-scope `T`), the canonical spelling of each declaration by its key and by its
+    // JSON id, and the spellings the block scopes bind a shared name to, which a tag scope holds
+    // as `typedef <name>` (`typedef_canonical`)
     typedef_spellings : table<string; string>
+    file_typedefs : table<string>
+    shared_typedefs : table<string>
+    typedef_by_loc : table<string; string>
+    typedef_by_id : table<string; string>
+    block_typedefs : array<string>
+    // libclang's canonical spelling of each program expression whose type names a shared
+    // typedef, by the key of its first token and its spelling without spaces; "" where two
+    // expressions there disagree (`node_type`)
+    expr_typedefs : table<string; string>
     anon_spellings : table<string; string>
     enums : array<ClangEnum>
     enum_by_spelling : table<string; int>
@@ -184,6 +198,15 @@ struct Dumper {
     // clang's value of each `sizeof`-like expression it folds, by its key (`register_trait_value`),
     // `TRAIT_SPLIT` where two at one key differ: GNU `__alignof` reads it
     trait_by_loc : table<string; int64>
+    // clang's value of each case label's ends, by its site (its function and the key of its first
+    // token) and its ordinal among the site's labels in tree order, and how many labels each site
+    // holds (`register_case_values`); the dump's site and ordinal of each label of the function
+    // being dumped by node id, how many labels each site holds there, and the function's name
+    case_values : table<string; tuple<lo : int64; hi : int64>>
+    case_counts : table<string; int>
+    case_ordinals : table<string; tuple<site : string; ordinal : int>>
+    case_dump_counts : table<string; int>
+    case_fn : string
     // the text of each file that spells a `__builtin_types_compatible_p`, "" for any other file
     // (`spells_types_compatible`)
     trait_texts : table<string; string>
@@ -591,6 +614,30 @@ def private note_shared_exprs(var d : Dumper; var c : CXCursor) {
     }
 }
 
+// every program expression whose type spells a typedef name two declarations give two types,
+// noted with libclang's canonical spelling for `node_type`, once every typedef is registered
+def private note_typedef_exprs(var d : Dumper; var c : CXCursor) {
+    clang_visitChildren(c) $(var kid, _parent) {
+        if (!in_program(d, cursor_loc(kid).file)) {
+            return CXChildVisitResult.Continue
+        }
+        if (clang_isExpression(clang_getCursorKind(kid)) != 0u) {
+            var t = clang_getCursorType(kid)
+            let spelled = string(clang_getTypeSpelling(t))
+            if (names_shared_typedef(d, spelled)) {
+                let key = "{extent_key(d, kid)}|{spaceless(spelled)}"
+                let canonical = string(clang_getTypeSpelling(clang_getCanonicalType(t)))
+                let known = d.expr_typedefs?[key] ?? canonical
+                d.expr_typedefs[key] = known == canonical ? canonical : ""
+            }
+        }
+        return CXChildVisitResult.Recurse
+    }
+}
+
+// a type spelling with its spaces dropped, which the dump and libclang place apart (`T[2]`, `T [2]`)
+def private spaceless(spelled : string) : string => replace(spelled, " ", "")
+
 // the record of a tag defined more than once that expression `c`'s type names, through pointers
 // and arrays, noted at the expression's first token for `scoped_record`
 [arch(at="ARCHITECTURE_DUMPER_TAGS.md#shared-tags")]
@@ -762,7 +809,7 @@ let CONSTANT_P_COMMA = -4
 // those two are refused (`probes/test_toolchain.das`)
 [arch(at="ARCHITECTURE_DUMPER.md#builtin-constant-p")]
 def private register_constant_p(var d : Dumper; var c : CXCursor) {
-    if (string(clang_getCursorSpelling(c)) != CONSTANT_P) {
+    if (!calls_builtin(c, CONSTANT_P)) {
         return
     }
     var v = 0
@@ -853,6 +900,73 @@ def private register_trait_value(var d : Dumper; var c : CXCursor) {
     clang_EvalResult_dispose(res)
 }
 
+// clang's value of an expression cursor `c` into `v`, where its evaluator folds an integer
+def private evaluated_int(var c : CXCursor; var v : int64&) : bool {
+    var res = clang_Cursor_Evaluate(c)
+    if (res == null) {
+        return false
+    }
+    let folded = clang_EvalResult_getKind(res) == CXEvalResultKind.Int
+    if (folded) {
+        v = clang_EvalResult_getAsLongLong(res)
+    }
+    clang_EvalResult_dispose(res)
+    return folded
+}
+
+// clang's value of each end of every case label of function definition `c`, whatever file the
+// label's text lives in, by its site (the function's name and the key of the label's first token)
+// and its ordinal among the site's labels in tree order, which the dump's walk numbers alike
+// (`number_cases`): a macro expanded in a macro and a file included twice spell labels at one site
+// that clang values apart. libclang also walks a label the dump does not write (one in a `typeof`
+// of a declaration, a cast or a `sizeof`), so a site's count is kept to check the two walks by
+def private register_case_values(var d : Dumper; var c : CXCursor) {
+    let fn = string(clang_getCursorSpelling(c))
+    clang_visitChildren(c) $(var kid, _parent) {
+        if (clang_getCursorKind(kid) == CXCursorKind.CaseStmt) {
+            let site = "{fn}#{extent_key(d, kid)}"
+            let ordinal = d.case_counts?[site] ?? 0
+            d.case_counts[site] = ordinal + 1
+            register_case_value(d, kid, "{site}#{ordinal}")
+        }
+        return CXChildVisitResult.Recurse
+    }
+}
+
+// clang's value of each end of case label `c` (a GNU range's children are its two ends and its
+// statement, a plain label's its value and its statement), registered only where clang folds
+// every end: the dump's JSON writes no value for a label, and clang's value is the one its
+// cast narrows and a GNU-folded overflow wraps
+def private register_case_value(var d : Dumper; var c : CXCursor; ordinal : string) {
+    var kids : array<CXCursor>
+    clang_visitChildren(c) $(var kid, _parent) {
+        kids |> push(kid)
+        return CXChildVisitResult.Continue
+    }
+    var lo, hi : int64
+    if (!evaluated_int(kids[0], lo) || (length(kids) == 3 && !evaluated_int(kids[1], hi))) {
+        return
+    }
+    if (length(kids) == 2) {
+        hi = lo
+    }
+    d.case_values[ordinal] = (lo = lo, hi = hi)
+}
+
+// the site and ordinal of each case label under JSON node `js` among its site's labels in tree
+// order, as `register_case_values` counts them
+def private number_cases(var d : Dumper; js : JsonValue?) {
+    if (node_kind(js) == "CaseStmt") {
+        let site = "{d.case_fn}#{begin_key(d, js)}"
+        let ordinal = d.case_dump_counts?[site] ?? 0
+        d.case_dump_counts[site] = ordinal + 1
+        d.case_ordinals[js?["id"] ?? ""] = (site = site, ordinal = ordinal)
+    }
+    for (idx in range(child_count(js))) {
+        number_cases(d, (js?["inner"] as _array)[idx])
+    }
+}
+
 // the builtins whose value is clang's fold of the node (`register_trait_value`): a call of the
 // first, and the type trait the second spells, which libclang shows as an unexposed expression
 let CLASSIFY_TYPE = "__builtin_classify_type"
@@ -873,11 +987,16 @@ def private spells_types_compatible(var d : Dumper; var c : CXCursor) : bool {
     return slice(d.trait_texts?[name] ?? "", int(offset), int(offset) + length(TYPES_COMPATIBLE)) == TYPES_COMPATIBLE
 }
 
+// whether call cursor `c` calls the builtin `name`: a parameter, a local or a global of that name
+// is the program's declaration, called indirectly
+def private calls_builtin(var c : CXCursor; name : string) : bool =>
+    string(clang_getCursorSpelling(c)) == name && clang_getCursorKind(clang_getCursorReferenced(c)) == CXCursorKind.FunctionDecl
+
 // whether a `__builtin_constant_p` call sits anywhere under cursor `c`
 def private holds_constant_p(var c : CXCursor) : bool {
     var found = false
     clang_visitChildren(c) $(var kid, _parent) {
-        found = clang_getCursorKind(kid) == CXCursorKind.CallExpr && string(clang_getCursorSpelling(kid)) == CONSTANT_P
+        found = clang_getCursorKind(kid) == CXCursorKind.CallExpr && calls_builtin(kid, CONSTANT_P)
         return found ? CXChildVisitResult.Break : CXChildVisitResult.Recurse
     }
     return found
@@ -957,9 +1076,37 @@ def private register_external_use(var d : Dumper; var c : CXCursor) {
     }
 }
 
+// a typedef's canonical spelling, by its name (a file-scope declaration's where the name has
+// one) and by its key; a name two declarations give two types is shared (`typedef_canonical`)
+def private register_typedef(var d : Dumper; var kid : CXCursor) {
+    var under = clang_getTypedefDeclUnderlyingType(kid)
+    var canonical = clang_getCanonicalType(under)
+    let name = string(clang_getCursorSpelling(kid))
+    let spelled = string(clang_getTypeSpelling(canonical))
+    if ((d.typedef_spellings?[name] ?? spelled) != spelled) {
+        d.shared_typedefs |> insert(name)
+    }
+    d.typedef_by_loc[cursor_key(d, kid)] = spelled
+    if (!in_block_scope(kid)) {
+        d.file_typedefs |> insert(name)
+        d.typedef_spellings[name] = spelled
+    } elif (!key_exists(d.file_typedefs, name)) {
+        d.typedef_spellings[name] = spelled
+    }
+    // the msvc `va_list` is canonically a `char *`, so a typedef is one by its declaration chain
+    if (typedef_reaches_va(kid)) {
+        d.va_names |> insert(name)
+    } else {
+        d.other_names |> insert(name)
+    }
+}
+
 def private walk_records(var d : Dumper; var c : CXCursor) {
     clang_visitChildren(c) $(var kid, _parent) {
         let kind = clang_getCursorKind(kid)
+        if (kind == CXCursorKind.FunctionDecl && clang_isCursorDefinition(kid) != 0u) {
+            register_case_values(d, kid)
+        }
         if (kind != CXCursorKind.TypedefDecl && kind != CXCursorKind.MacroDefinition && !in_program(d, cursor_loc(kid).file)) {
             return CXChildVisitResult.Continue
         }
@@ -991,7 +1138,7 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
             walk_records(d, kid)
         } elif (kind == CXCursorKind.CallExpr) {
             register_constant_p(d, kid)
-            if (string(clang_getCursorSpelling(kid)) == CLASSIFY_TYPE) {
+            if (calls_builtin(kid, CLASSIFY_TYPE)) {
                 register_trait_value(d, kid)
             }
             walk_records(d, kid)
@@ -1014,17 +1161,7 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
         } elif (kind == CXCursorKind.MacroDefinition) {
             register_macro_definition(d, kid)
         } elif (kind == CXCursorKind.TypedefDecl) {
-            var under = clang_getTypedefDeclUnderlyingType(kid)
-            var canonical = clang_getCanonicalType(under)
-            let name = string(clang_getCursorSpelling(kid))
-            d.typedef_spellings[name] = string(clang_getTypeSpelling(canonical))
-            // the msvc `va_list` is canonically a `char *`, so a typedef is one by its
-            // declaration chain
-            if (typedef_reaches_va(kid)) {
-                d.va_names |> insert(name)
-            } else {
-                d.other_names |> insert(name)
-            }
+            register_typedef(d, kid)
         } else {
             walk_records(d, kid)
         }
@@ -1108,6 +1245,9 @@ def private collect_records(var d : Dumper; frontend : array<string>; inputs : a
         if (!empty(d.shared_tags)) {
             note_shared_exprs(d, root)
         }
+        if (!empty(d.shared_typedefs)) {
+            note_typedef_exprs(d, root)
+        }
         if (!empty(d.typeof_spellings)) {
             note_typeofs(d, root)
         }
@@ -1123,6 +1263,10 @@ def private collect_records(var d : Dumper; frontend : array<string>; inputs : a
     let names <- [for (name in keys(d.typedef_spellings)); name]
     for (name in names) {
         d.typedef_spellings[name] = tagged_spelling(d, d.typedef_spellings[name])
+    }
+    let typedef_keys <- [for (key in keys(d.typedef_by_loc)); key]
+    for (key in typedef_keys) {
+        d.typedef_by_loc[key] = tagged_spelling(d, d.typedef_by_loc[key])
     }
     let typeofs <- [for (spelled in keys(d.typeof_spellings)); spelled]
     for (spelled in typeofs) {
@@ -1182,14 +1326,20 @@ def private int_type(var d : Dumper; w : int; is_signed : bool; spell : string) 
     return intern(d, "int:{w}:{is_signed}:{spell}", t)
 }
 
+// a parameter list split at its top-level commas; an unnamed record's location is one word,
+// whatever parentheses its file's path holds
 def private split_params(text : string) : array<string> {
     var out : array<string>
     peek_data(text) $(view) {
         var depth = 0
         var start = 0
         var idx = 0
-        for (ch in view) {
-            if (ch == '(') {
+        while (idx < length(view)) {
+            let ch = view[idx]
+            let location_end = opens_location(view, idx) ? location_close(view, idx) : -1
+            if (location_end >= 0) {
+                idx = location_end
+            } elif (ch == '(') {
                 depth++
             } elif (ch == ')') {
                 depth--
@@ -1353,41 +1503,38 @@ def private function_pointer(var d : Dumper; qt : string; at : CirLoc) : int {
     return intern(d, "array:{elem}:{count}", arr)
 }
 
-// an unnamed record is spelled with its location in parentheses, which the attribute
-// stripping would eat: it, a pointer to it and an array of it resolve before the normal walk
+// an unnamed record is spelled with its location in parentheses, which the text cuts would read
+// as a declarator group: a spelling led by one is the record up to that location's `)` (a scoped
+// one's scopes, `(anonymous struct)::`, carry no location), and the declarator after it applies to
+// the record (`struct (unnamed at f:l:c) (*)[2]`, a pointer to its rows); -2 for a spelling naming
+// one only inside a parameter list
 def private unnamed_record_type(var d : Dumper; qual : string; at : CirLoc) : int {
     let bare = strip(qual |> replace("const ", "") |> replace("volatile ", ""))
-    if (bare |> ends_with("*")) {
-        let to = unnamed_record_type(d, strip(slice(bare, 0, length(bare) - 1)), at)
-        if (to < 0) {
-            return -1
-        }
-        var t = CirType(k = "ptr", to = to)
-        return intern(d, "ptr:{to}", t)
-    }
-    if (bare |> ends_with("]")) {
-        // the first bracket is the outer dimension, as in `type_from_qual`
-        let open = find(bare, ")[") + 1
-        let close = find(bare, "]", open)
-        if (open > 0 && close > open) {
-            let elem = unnamed_record_type(d, slice(bare, 0, open) + slice(bare, close + 1), at)
-            if (elem < 0) {
-                return -1
-            }
-            let count = dimension_count(d, strip(slice(bare, open + 1, close)), qual, at)
-            if (count == -2) {
-                return -1
-            }
-            var t = CirType(k = "array", elem = elem, count = count)
-            return intern(d, "array:{elem}:{count}", t)
+    var open = -1
+    for (opening in fixed_array("(unnamed ", "(anonymous ")) {
+        let found = find(bare, opening)
+        if (found >= 0 && (open < 0 || found < open)) {
+            open = found
         }
     }
-    let tagged = tagged_type(d, bare, at)
-    if (tagged != -2) {
-        return tagged
+    var close = -1
+    peek_data(bare) $(view) {
+        close = location_close(view, open)
     }
-    fail(d, "unsupported type spelling `{qual}`", at)
-    return -1
+    if (close < 0) {
+        fail(d, "unsupported type spelling `{qual}`", at)
+        return -1
+    }
+    let rec = tagged_type(d, slice(bare, 0, close + 1), at)
+    if (rec < 0) {
+        return rec
+    }
+    let decl = strip(slice(bare, close + 1))
+    if (has_variable_dimension(decl)) {
+        fail(d, "`{qual}`: a variable-length array is not lowered (out of scope in v1)", at)
+        return -1
+    }
+    return empty(decl) ? rec : applied_declarator(d, rec, decl, at)
 }
 
 // `R (P, ...)`: the return type before the paren, the parameters split at the top level
@@ -1424,12 +1571,59 @@ def private function_returning(var d : Dumper; ret : int; inside : string; at : 
     return intern(d, key, t)
 }
 
+// the index of the `)` that ends the location `(unnamed at <file>:<line>:<col>)` opening at `open`
+// of `view`: the first `)` after a `:<line>:<col>`, whatever parentheses the file's path holds; -1
+// when the text ends first
+def private location_close(view : array<uint8>#; open : int) : int {
+    for (idx in range(open + 1, length(view))) {
+        if (view[idx] == uint8(')') && ends_line_column(view, open, idx)) {
+            return idx
+        }
+    }
+    return -1
+}
+
+// whether `:<digits>:<digits>` ends just before index `close` of `view`, after index `open`
+def private ends_line_column(view : array<uint8>#; open, close : int) : bool {
+    var pos = close - 1
+    for (_ in range(2)) {
+        let last = pos
+        while (pos > open && is_number(int(view[pos]))) {
+            pos--
+        }
+        if (pos == last || view[pos] != uint8(':')) {
+            return false
+        }
+        pos--
+    }
+    return true
+}
+
+// whether an unnamed record's location `(unnamed at <file>:<line>:<col>)` or `(anonymous at ...)`
+// opens at index `idx` of `view`
+def private opens_location(view : array<uint8>#; idx : int) : bool {
+    for (opening in fixed_array("(unnamed ", "(anonymous ")) {
+        if (idx + length(opening) <= length(view) && slice(view, idx, idx + length(opening)) == opening) {
+            return true
+        }
+    }
+    return false
+}
+
 // the index of the `)` closing the `(` at `open` of `view` (the `]` of a `[`, which never nests
-// in a spelling), -1 when the text ends first
+// in a spelling), -1 when the text ends first; an unnamed record's location closes by its
+// `:<line>:<col>)`, whatever parentheses its file's path holds
 def private closing_paren(view : array<uint8>#; open : int) : int {
     var depth = 0
-    for (idx in range(open, length(view))) {
-        if (view[idx] == uint8('(') || view[idx] == uint8('[')) {
+    var idx = open
+    while (idx < length(view)) {
+        if (opens_location(view, idx)) {
+            let close = location_close(view, idx)
+            if (close < 0 || depth == 0) {
+                return close
+            }
+            idx = close
+        } elif (view[idx] == uint8('(') || view[idx] == uint8('[')) {
             depth++
         } elif (view[idx] == uint8(')') || view[idx] == uint8(']')) {
             depth--
@@ -1437,6 +1631,7 @@ def private closing_paren(view : array<uint8>#; open : int) : int {
                 return idx
             }
         }
+        idx++
     }
     return -1
 }
@@ -1540,13 +1735,11 @@ def private pointer_to(var d : Dumper; to : int) : int {
     return intern(d, "ptr:{to}", p)
 }
 
-// glibc spells `jmp_buf` as `struct __jmp_buf_tag[1]`, and its decay and a pointer to it as
-// `struct __jmp_buf_tag *`: every such spelling is the one opaque `jmp_buf` record, which the
-// lowering fills with its own protocol (docs/lowering-examples.md "setjmp / longjmp")
-def private jmp_buf_type(var d : Dumper; qual : string) : int {
-    let r = opaque_record(d, "jmp_buf", 4, 4, "val", int_type(d, 32, true, "int"))
-    return qual |> ends_with("*") || find(qual, "(*)") >= 0 ? pointer_to(d, r) : r
-}
+// glibc spells `jmp_buf` as `struct __jmp_buf_tag[1]`: it and the tag alone are the one opaque
+// `jmp_buf` record, which the lowering fills with its own protocol (docs/lowering-examples.md
+// "setjmp / longjmp"); a spelling built over them (a pointer, an array, a function) is read as
+// any other, down to them
+def private jmp_buf_type(var d : Dumper) : int => opaque_record(d, "jmp_buf", 4, 4, "val", int_type(d, 32, true, "int"))
 
 // the name of clang's own `va_list` declaration, implicit in every unit; the headers' `va_list`
 // and `__gnuc_va_list` are typedefs over it
@@ -1780,8 +1973,9 @@ def private special_type(var d : Dumper; qual : string; at : CirLoc) : int {
             return va
         }
     }
-    if (find(qual, "__jmp_buf_tag") >= 0) {
-        return jmp_buf_type(d, unqualified(qual))
+    let bare = unqualified(qual)
+    if (bare == "struct __jmp_buf_tag" || bare == "struct __jmp_buf_tag[1]") {
+        return jmp_buf_type(d)
     }
     if (qual == "<builtin fn type>") {
         var void_t = CirType(k = "void")
@@ -1912,7 +2106,7 @@ def private type_from_text(var d : Dumper; qual : string; at : CirLoc) : int {
     }
     // the dump desugars only the top level of a spelling: a typedef name inside `P_t *` or
     // `P_t (P_t, int)` resolves through libclang's canonical spelling of the typedef
-    let canonical = d.typedef_spellings?[qt] ?? ""
+    let canonical = typedef_canonical(d, qt)
     if (!empty(canonical) && canonical != qt) {
         return type_from_qual(d, canonical, at)
     }
@@ -1927,6 +2121,21 @@ def private type_from_text(var d : Dumper; qual : string; at : CirLoc) : int {
     }
     fail(d, "unsupported type spelling `{qt}`", at)
     return -1
+}
+
+// libclang's canonical spelling of typedef name `name` where the walk stands: a shared name is
+// the innermost block's declaration the walk has passed, else the file-scope one; "" for no
+// typedef
+def private typedef_canonical(d : Dumper; name : string) : string {
+    if (key_exists(d.shared_typedefs, name)) {
+        for (depth in range(length(d.tag_scopes) - d.tag_floor)) {
+            let bound = d.tag_scopes[length(d.tag_scopes) - 1 - depth]?["typedef {name}"] ?? -1
+            if (bound >= 0) {
+                return d.block_typedefs[bound]
+            }
+        }
+    }
+    return d.typedef_spellings?[name] ?? ""
 }
 
 // a `struct`, `union` or `enum` spelling to its type; -2 for a spelling with no such tag
@@ -2106,10 +2315,33 @@ def private member_index(d : Dumper; rec : int; name : string; t : int) : int {
     return -1
 }
 
+// whether `spelled` holds, as a word, a typedef name two declarations give two types
+def private names_shared_typedef(d : Dumper; spelled : string) : bool {
+    if (empty(d.shared_typedefs)) {
+        return false
+    }
+    var found = false
+    peek_data(spelled) $(view) {
+        var start = -1
+        for (idx in range(length(view) + 1)) {
+            let ch = idx < length(view) ? int(view[idx]) : ' '
+            if (is_alnum(ch) || ch == '_') {
+                start = start < 0 ? idx : start
+            } elif (start >= 0) {
+                found = found || key_exists(d.shared_typedefs, slice(view, start, idx))
+                start = -1
+            }
+        }
+    }
+    return found
+}
+
 // the spelling of a JSON type: clang spells a typedef by its name and adds the resolved
 // spelling beside it, which is the one read; a typedef whose declaration reaches the builtin is
 // a `va_list`, which the msvc desugaring to `char *` loses, and a spelling with no declaration
-// beside it (`va_list *`) is read by its words
+// beside it (`va_list *`) is read by its words; where the resolved spelling names a shared
+// typedef name, which a declaration in scope here may give another type, the type is the
+// canonical spelling of the declaration the node names (`typedef_by_id`)
 def private type_spelling(d : Dumper; type_js : JsonValue?) : string {
     let alias = type_js?["typeAliasDeclId"] ?? ""
     if (key_exists(d.va_ids, alias)) {
@@ -2117,13 +2349,34 @@ def private type_spelling(d : Dumper; type_js : JsonValue?) : string {
     }
     let named = type_js?["qualType"] ?? ""
     let desugared = type_js?["desugaredQualType"]
+    let declared = d.typedef_by_id?[alias] ?? ""
+    if (!empty(declared) && names_shared_typedef(d, desugared ?? "")) {
+        // the desugared text spells a typedef name by its words, which another declaration of
+        // the name in scope here would take
+        return declared
+    }
     if (!is_present(desugared) || (empty(alias) && va_word(d, named) != VA_NONE)) {
         return named
     }
     return desugared ?? named
 }
 
-def private node_type(var d : Dumper; js : JsonValue?; at : CirLoc) : int => type_from_qual(d, type_spelling(d, js?["type"]), at)
+// an expression's type spelling naming a shared typedef anywhere (`T [2]` of the outer `T` in a
+// block whose own `T` hides it) is libclang's canonical type of the expression at its first
+// token, never the scope's reading of the name; a declaration's is the scope's
+def private node_type(var d : Dumper; js : JsonValue?; at : CirLoc) : int {
+    let spelling = type_spelling(d, js?["type"])
+    if (empty(d.expr_key) || !names_shared_typedef(d, spelling)) {
+        return type_from_qual(d, spelling, at)
+    }
+    let named = js?["type"]?["qualType"] ?? ""
+    let canonical = d.expr_typedefs?["{d.expr_key}|{spaceless(named)}"] ?? ""
+    if (empty(canonical)) {
+        fail(d, "`{named}`: libclang gives no single type of this expression at its first token, while a typedef name in it is declared twice; not lowered yet", at)
+        return -1
+    }
+    return type_from_qual(d, canonical, at)
+}
 
 // C qualifiers carry no meaning for the das type (docs/c-feature-matrix.md section 1)
 def private unqualified(qual : string) : string {
@@ -2369,10 +2622,10 @@ def private dump_call(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : C
         return null
     }
     let kids = js?["inner"]
-    if (callee_name((kids as _array)[0]) == CONSTANT_P) {
+    if (callee_is_builtin((kids as _array)[0], CONSTANT_P)) {
         return dump_constant_p(d, js, t, at)
     }
-    if (callee_name((kids as _array)[0]) == CLASSIFY_TYPE) {
+    if (callee_is_builtin((kids as _array)[0], CLASSIFY_TYPE)) {
         // clang classifies a `_Bool` as 4 where GCC, the suites' reference, gives 1
         let operand = nkids > 1 ? (kids as _array)[1]?["type"] : null
         let spelled = operand?["desugaredQualType"] ?? (operand?["qualType"] ?? "")
@@ -2402,6 +2655,10 @@ def private callee_name(js : JsonValue?) : string {
     }
     return kind == "DeclRefExpr" ? js?["referencedDecl"]?["name"] ?? "" : ""
 }
+
+// whether callee `js` is the builtin `name`, not a declaration of the program by that name
+def private callee_is_builtin(js : JsonValue?; name : string) : bool =>
+    callee_name(js) == name && callee_kind(js) == "FunctionDecl"
 
 // the declaration kind a callee references as `callee_name` reads it, "" for any other callee
 def private callee_kind(js : JsonValue?) : string {
@@ -2507,7 +2764,12 @@ def private dump_sizeof(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) :
         return null
     }
     if (trait == GNU_ALIGNOF) {
-        return dump_gnu_alignof(d, js, t, of_t, at)
+        return dump_clang_trait(d, js, t, of_t, at, "alignof_v", "__alignof__")
+    }
+    let k = d.tu.types[of_t].k
+    if (k == "func" || k == "void") {
+        // GNU sizes a function type and `void` 1 and aligns them as the target does: clang's values
+        return dump_clang_trait(d, js, t, of_t, at, trait == "sizeof" ? "sizeof_v" : "alignof_v", trait == "sizeof" ? "sizeof" : "_Alignof")
     }
     if (trait == "alignof") {
         let aligned = typedef_alignment(d, js, at)
@@ -2531,21 +2793,22 @@ def private dump_sizeof(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) :
 
 let GNU_ALIGNOF = "__alignof"
 
-// GNU `__alignof__` of a type or an expression: the value is clang's (`register_trait_value`),
-// since it is the preferred alignment, and of a declaration its own, neither of which the interned
-// type `of_t` tells; the emitter spells das's alignment of the type where the two agree
-def private dump_gnu_alignof(var d : Dumper; js : JsonValue?; t, of_t : int; at : CirLoc) : CirExpr? {
+// the `e` node (`sizeof_v` or `alignof_v`) of trait `what` with clang's value (`register_trait_value`):
+// GNU `__alignof__` of a type or an expression, since it is the preferred alignment, and of a
+// declaration its own, and GNU's size and alignment of a function type and of `void`, none of which
+// the interned type `of_t` tells; the emitter spells das's value of the type where the two agree
+def private dump_clang_trait(var d : Dumper; js : JsonValue?; t, of_t : int; at : CirLoc; e, what : string) : CirExpr? {
     let key = node_key(d, js)
     if (!key_exists(d.trait_by_loc, key)) {
-        fail(d, "`__alignof__`: libclang gives no value at this location", at)
+        fail(d, "`{what}`: libclang gives no value at this location", at)
         return null
     }
     let v = d.trait_by_loc?[key] ?? TRAIT_SPLIT
     if (v == TRAIT_SPLIT) {
-        fail(d, "two `__alignof__` of one macro expansion that clang values apart are not lowered", at)
+        fail(d, "two `{what}` of one macro expansion that clang values apart are not lowered", at)
         return null
     }
-    return new CirExpr(e = "alignof_v", t = t, trait_v = uint64(v), of_t = of_t)
+    return new CirExpr(e = e, t = t, trait_v = uint64(v), of_t = of_t)
 }
 
 // the JSON type of the operand of trait node `js`: its `argType`, else its expression's
@@ -3171,7 +3434,7 @@ def private dump_expr_node(var d : Dumper; js : JsonValue?) : CirExpr? {
         }
         return inner
     }
-    d.expr_key = empty(d.shared_tags) ? "" : begin_key(d, js)
+    d.expr_key = empty(d.shared_tags) && empty(d.shared_typedefs) ? "" : begin_key(d, js)
     d.type_operand = kind == "VAArgExpr"
     let t = node_type(d, js, at)
     d.type_operand = false
@@ -3799,86 +4062,6 @@ def private has_child_kind(js : JsonValue?; kind : string) : bool {
     return false
 }
 
-// a decimal integer as clang's JSON spells one, optionally negative
-def private parse_int64(text : string) : int64 {
-    var v = 0l
-    var negative = false
-    for (ch in text) {
-        if (ch == '-') {
-            negative = true
-        } elif (is_number(ch)) {
-            v = v * 10l + int64(ch - '0')
-        }
-    }
-    return negative ? -v : v
-}
-
-let FOLD_BINARY <- {"+" => 0, "-" => 1, "*" => 2, "/" => 3, "%" => 4, "<<" => 5, ">>" => 6, "&" => 7, "|" => 8, "^" => 9}
-
-// the value of a constant expression as the dump spells it, folded here since clang's JSON
-// writes a `ConstantExpr` without its value: the literals, the arithmetic and bitwise
-// operators, parentheses, casts and enumerators; false with `error` set for anything else
-def private fold_constant(var d : Dumper; js : JsonValue?; var v : int64&) : bool {
-    let at = loc_of(d, js)
-    let kind = node_kind(js)
-    if (kind == "IntegerLiteral") {
-        v = parse_int64(js?["value"] ?? "0")
-        return true
-    }
-    if (kind == "CharacterLiteral") {
-        v = js?["value"] ?? 0l
-        return true
-    }
-    if (kind == "ConstantExpr" || kind == "ParenExpr" || kind == "ImplicitCastExpr" || kind == "CStyleCastExpr") {
-        return child_count(js) > 0 && fold_constant(d, (js?["inner"] as _array)[0], v)
-    }
-    if (kind == "DeclRefExpr" && (js?["referencedDecl"]?["kind"] ?? "") == "EnumConstantDecl") {
-        var ref = dump_expr(d, js)
-        if (ref == null) {
-            return false
-        }
-        for (it in d.tu.types[ref.enum_t].items) {
-            if (it.name == ref.item) {
-                v = it.v
-            }
-        }
-        delete_expr(ref)
-        return true
-    }
-    if (kind == "UnaryOperator" && child_count(js) > 0) {
-        return fold_unary(d, js, v)
-    }
-    if (kind == "BinaryOperator" && child_count(js) == 2) {
-        return fold_binary(d, js, at, v)
-    }
-    fail(d, "a case value spelled by `{kind}` is not folded", at)
-    return false
-}
-
-def private fold_unary(var d : Dumper; js : JsonValue?; var v : int64&) : bool {
-    var a = 0l
-    if (!fold_constant(d, (js?["inner"] as _array)[0], a)) {
-        return false
-    }
-    let opcode = js?["opcode"] ?? ""
-    v = opcode == "-" ? -a : opcode == "~" ? ~a : opcode == "!" ? (a == 0l ? 1l : 0l) : a
-    return opcode == "-" || opcode == "~" || opcode == "!" || opcode == "+"
-}
-
-def private fold_binary(var d : Dumper; js : JsonValue?; at : CirLoc; var v : int64&) : bool {
-    var a, b : int64
-    if (!fold_constant(d, (js?["inner"] as _array)[0], a) || !fold_constant(d, (js?["inner"] as _array)[1], b)) {
-        return false
-    }
-    let op = FOLD_BINARY?[js?["opcode"] ?? ""] ?? -1
-    if (op < 0 || ((op == 3 || op == 4) && b == 0l)) {
-        fail(d, "a case value with `{js?["opcode"] ?? ""}` is not folded", at)
-        return false
-    }
-    v = op == 0 ? a + b : op == 1 ? a - b : op == 2 ? a * b : op == 3 ? a / b : op == 4 ? a % b : op == 5 ? a << b : op == 6 ? a >> b : op == 7 ? (a & b) : op == 8 ? (a | b) : (a ^ b)
-    return true
-}
-
 let MARKER_KINDS <- {"CaseStmt", "DefaultStmt", "LabelStmt"}
 
 // `case v:`, `default:` and `name:` are markers in the statement list, each followed by the
@@ -3903,6 +4086,22 @@ def private held_in(t : CirType; v : int64) : int64 {
     return t.is_signed && (low >> int64(t.w - 1)) != 0l ? low - (1l << int64(t.w)) : low
 }
 
+// clang's value `v` of the plain case label `operand` as the controlling type `cond` holds it, but
+// for a label converted from a signed type: its own type's value, so `case -1:` under `unsigned`
+// is -1 (the emitter's `-1u`), as the source spells it. clang's value is already converted, so a
+// signed `cond`, a 64-bit one or a wider label holds it as the label's type does
+def private label_value(var d : Dumper; operand : JsonValue?; cond : CirType; v : int64; at : CirLoc) : int64 {
+    if (node_kind(operand) != "ImplicitCastExpr") {
+        return held_in(cond, v)
+    }
+    let source_t = node_type(d, (operand?["inner"] as _array)[0], at)
+    if (source_t < 0) {
+        return held_in(cond, v)
+    }
+    let signed_source = d.tu.types[source_t].k == "int" && d.tu.types[source_t].is_signed
+    return signed_source ? held_in(d.tu.types[source_t], v) : held_in(cond, v)
+}
+
 def private dump_case(var d : Dumper; js : JsonValue?; var into : array<CirStmt?>) : bool {
     let at = loc_of(d, js)
     let kind = node_kind(js)
@@ -3913,23 +4112,23 @@ def private dump_case(var d : Dumper; js : JsonValue?; var into : array<CirStmt?
     } elif (kind == "CaseStmt") {
         // a GNU range's children are its two ends, then the statement
         let is_range = js?["isGNURange"] ?? false
-        var v = 0l
-        var hi = 0l
-        if (nkids < 1 || !fold_constant(d, (kids as _array)[0], v) || (is_range && (nkids < 3 || !fold_constant(d, (kids as _array)[1], hi)))) {
+        // a site where libclang walks a label the dump does not write has no ordinal to trust
+        let at_label = d.case_ordinals?[js?["id"] ?? ""] ?? (site = "", ordinal = -1)
+        let value_key = "{at_label.site}#{at_label.ordinal}"
+        let ends = d.case_values?[value_key] ?? (lo = 0l, hi = 0l)
+        if (!key_exists(d.case_values, value_key) || (d.case_counts?[at_label.site] ?? 0) != (d.case_dump_counts?[at_label.site] ?? 0)) {
+            fail(d, "a case label libclang gives no value of is not lowered", at)
             return false
         }
-        var empty_range = false
-        if (is_range) {
-            // clang converts both ends to the controlling type, which is each end's own type here
-            let cond_t = node_type(d, (kids as _array)[0], at)
-            if (cond_t < 0) {
-                return false
-            }
-            v = held_in(d.tu.types[cond_t], v)
-            hi = held_in(d.tu.types[cond_t], hi)
-            let unsigned64 = d.tu.types[cond_t].k == "int" && !d.tu.types[cond_t].is_signed && d.tu.types[cond_t].w >= 64
-            empty_range = unsigned64 ? uint64(v) > uint64(hi) : v > hi
+        // clang converts each end to the controlling type, which is the first end's own type here
+        let cond_t = node_type(d, (kids as _array)[0], at)
+        if (cond_t < 0) {
+            return false
         }
+        let v = is_range ? held_in(d.tu.types[cond_t], ends.lo) : label_value(d, (kids as _array)[0], d.tu.types[cond_t], ends.lo, at)
+        let hi = is_range ? held_in(d.tu.types[cond_t], ends.hi) : 0l
+        let unsigned64 = d.tu.types[cond_t].k == "int" && !d.tu.types[cond_t].is_signed && d.tu.types[cond_t].w >= 64
+        let empty_range = is_range && (unsigned64 ? uint64(v) > uint64(hi) : v > hi)
         // an empty range labels nothing: its statement stays, reached by falling into it
         if (!empty_range) {
             let is_char = is_char_literal((kids as _array)[0]) && (!is_range || is_char_literal((kids as _array)[1]))
@@ -4137,6 +4336,21 @@ def private dump_typedef_decl(var d : Dumper; js : JsonValue?) : bool {
         return false
     }
     let name = js?["name"] ?? ""
+    // a node's type naming this declaration is its canonical spelling where the desugared one
+    // names a shared typedef name (`type_spelling`); a shared name is this declaration's in a
+    // block, from here to the block's end
+    let spelled = d.typedef_by_loc?[node_key(d, js)] ?? ""
+    if (!empty(spelled)) {
+        d.typedef_by_id[js?["id"] ?? ""] = spelled
+    }
+    if (key_exists(d.shared_typedefs, name) && !empty(d.tag_scopes)) {
+        if (empty(spelled)) {
+            fail(d, "libclang reports no typedef `{name}` at this location", at)
+            return false
+        }
+        d.tag_scopes[length(d.tag_scopes) - 1]["typedef {name}"] = length(d.block_typedefs)
+        d.block_typedefs |> push(spelled)
+    }
     var t = CirType(k = "typedef", name = name, to = to)
     let idx = intern(d, "typedef:{name}", t)
     d.tu.decls |> push(new CirDecl(k = "typedefdecl", name = name, c_name = name, t = idx, loc = at))
@@ -4195,6 +4409,10 @@ def private dump_fn_children(var d : Dumper; js : JsonValue?; var fn : CirDecl?;
         } elif (ck == "CompoundStmt") {
             d.label_names |> clear()
             collect_labels(d, child)
+            d.case_fn = js?["name"] ?? ""
+            d.case_ordinals |> clear()
+            d.case_dump_counts |> clear()
+            number_cases(d, child)
             fn.body = dump_stmt(d, child)
             if (fn.body == null) {
                 return false
@@ -4269,13 +4487,6 @@ def dump_decl(var d : Dumper; js : JsonValue?) : CirDecl? {
     return null
 }
 
-def private clang_version(clang : string) : string {
-    var out : string
-    run_and_capture([clang, "--version"], out, 30.0)
-    let first = split(out, "\n")[0]
-    let at = find(first, "clang version ")
-    return at < 0 ? first : split(slice(first, at + length("clang version ")), " ")[0]
-}
 
 // one record or enum definition as the layout guard compares it: `key` names it across two parses
 // of the unit (its tag, the path through its owner for an unnamed record nested in a record, else
@@ -4598,6 +4809,58 @@ def private merge_tentative(var d : Dumper; var cd : CirDecl?) : bool {
 //! (`scripts/env.sh`), else whatever `clang` is on PATH.
 def default_clang : string =>
     has_env_variable("PATH_TO_LIBCLANG") ? get_env_variable("PATH_TO_LIBCLANG") + "/bin/clang" : "clang"
+
+// the version `clang --version` names of each clang this process has asked and that answered, by
+// its path: the query runs once per clang, never per unit, and again after a failed one
+var private clang_versions : table<string; string>
+
+// the version the first line of `clang --version` of the clang at `clang` names after `clang
+// version `, else that whole line ("" when the clang does not run or exits nonzero)
+def private clang_version(clang : string) : string {
+    if (!key_exists(clang_versions, clang)) {
+        var out : string
+        if (run_and_capture([clang, "--version"], out, 30.0) != 0) {
+            return ""
+        }
+        let first = split(out, "\n")[0]
+        let at = find(first, "clang version ")
+        clang_versions[clang] = at < 0 ? first : split(slice(first, at + length("clang version ")), " ")[0]
+    }
+    return clang_versions?[clang] ?? ""
+}
+
+//! The LLVM version `VERSIONS.md` (repo root) pins for libclang, from its `libclang: LLVM <version>`
+//! line, the one preflight's `env` gate reads; "" when the file or the line is missing.
+def pinned_llvm_version : string {
+    let at = get_line_info()
+    let versions = path_join(dir_name(dir_name(get_full_file_name(string(at.fileInfo.name)))), "VERSIONS.md")
+    for (line in split(stat(versions).is_reg ? fread(versions) : "", "\n")) {
+        if (line |> starts_with("libclang: LLVM ")) {
+            return split(slice(line, length("libclang: LLVM ")), " ")[0]
+        }
+    }
+    return ""
+}
+
+// the major version of the version `version`, its digits before the first `.`
+def private major_of(version : string) : string => split(version, ".")[0]
+
+//! Why a dump with the clang at `clang`, whose `--version` names `version` ("" when it did not
+//! run), is refused under the pinned LLVM version `pinned`: "" when the two major versions agree;
+//! else the dump would read another clang's AST and predefined state with no error.
+def clang_version_refusal(clang, version, pinned : string) : string {
+    if (!empty(pinned) && !empty(version) && major_of(version) == major_of(pinned)) {
+        return ""
+    }
+    let pin = empty(pinned) ? "no version (VERSIONS.md names no `libclang: LLVM` line)" : "LLVM {pinned}"
+    let clang_is = empty(version) ? "failed to run `--version` (it did not start, exited nonzero or timed out)" : "is version {version}"
+    return "the clang `{clang}` {clang_is}, and VERSIONS.md pins {pin} for libclang: a dump needs the pin's major version; set PATH_TO_LIBCLANG to the pinned archive (`. scripts/env.sh`), whose bin/clang the converter then runs"
+}
+
+//! `clang_version_refusal` of the clang at `clang` under `VERSIONS.md`'s pin: every dump runs it
+//! before clang does, and asks each clang its version once a process.
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#clang-pin")]
+def pinned_clang_refusal(clang : string) : string => clang_version_refusal(clang, clang_version(clang), pinned_llvm_version())
 
 //! The flags of every clang run of the dumper's frontend besides the target, the macros and the
 //! include path: plain `char` is unsigned under both dialects, and no warning is read.

@@ -68,7 +68,7 @@ the C-IR byte diff (`ARCHITECTURE_DIFF.md`, 89), the layout (`ARCHITECTURE_LAYOU
 - `c_exprs.das` - expressions as C-IR nodes with every conversion clang makes, the integer
   constant folder, the identifier scopes (`ARCHITECTURE_EXPRS.md` sections 38 to 44).
   `c_floats.das` - floating constants as Dumper A writes them, in das alone (section 45 there).
-- `c_consts.das` - constant forms, a `case` against Dumper A's fold, static initializers (`ARCHITECTURE_CONSTS.md`).
+- `c_consts.das` - constant forms, a `case` against Dumper C's own 64-bit fold, static initializers (`ARCHITECTURE_CONSTS.md`).
 - `c_ir.das` - the unit's C-IR: the walk over declarations, definitions and bodies in Dumper A's
   order, initializers, statements, the own headers' declarations, the names (`ARCHITECTURE_TYPES.md` 24, 28; `ARCHITECTURE_EXPRS.md` 42, 44; `ARCHITECTURE_NAMES.md`).
 - `diff.das` - the byte diff of two C-IR texts (`ARCHITECTURE_DIFF.md`; `tests/test_diff.das`).

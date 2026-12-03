@@ -314,3 +314,89 @@ def test_default_stack(t : T?) {
         t |> equal(convert_program_with_spare(test_temp_dir()), "")
     }
 }
+
+// a stand-in `clang` in the folder `dir`: `--version` prints the banner of `version`, any other
+// call runs the pinned clang
+def private fake_clang(t : T?; dir, version : string) : string {
+    mkdir(dir)
+    let path = path_join(dir, "clang")
+    fwrite(path, "#!/bin/sh\nif [ \"$1\" = --version ]; then printf 'clang version {version} (stand-in)\\nTarget: x86_64-unknown-linux-gnu\\n'; exit 0; fi\nexec {default_clang()} \"$@\"\n")
+    var out : string
+    let rc = run_and_capture(["chmod", "+x", path], out, 30.0)
+    t |> equal(rc, 0, out)
+    return path
+}
+
+[test]
+def test_clang_pin(t : T?) {
+    var dir_error : string
+    let dir = create_temp_directory("c2das_clang_pin", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure("no temp directory: {dir_error}")
+        return
+    }
+    let pinned = pinned_llvm_version()
+    let off_pin = fake_clang(t, path_join(dir, "off_pin"), "18.1.8")
+    t |> run("a clang of another major version than VERSIONS.md's libclang refuses the dump of either dumper before it runs, naming the clang, its version, the pin and PATH_TO_LIBCLANG") @(t : T?) {
+        t |> success(!empty(pinned), "VERSIONS.md names no `libclang: LLVM` version")
+        for (dumper in ["a", "c"]) {
+            let res <- convert(FIXTURE, path_join(dir, "refused_{dumper}"), "linux", off_pin, "", "", "", "", "", false, "", "", false, "", "", dumper)
+            t |> equal(res.ok, false, dumper)
+            t |> success(res.error |> contains("the clang `{off_pin}` is version 18.1.8, and VERSIONS.md pins LLVM {pinned} for libclang") && res.error |> contains("PATH_TO_LIBCLANG"), res.error)
+            t |> success(!fexist(path_join(path_join(dir, "refused_{dumper}"), "ret42.das")), "a module was written by Dumper {dumper}")
+        }
+    }
+    t |> run("with PATH_TO_LIBCLANG unset the default clang is PATH's, and one off the pin is refused") @(t : T?) {
+        // a child converter under `env`, so this process's environment stays as it was
+        var inscope argv <- ["env", "-u", "PATH_TO_LIBCLANG", "PATH={dir_name(off_pin)}:{get_env_variable("PATH")}"]
+        argv |> push_from(daslang_cmd(CONVERTED_MODULES), ["converter/main.das", "--", FIXTURE, "--out", path_join(dir, "on_path"), "--target", "linux"])
+        var out : string
+        t |> success(run_and_capture(argv, out, 300.0) != 0, out)
+        t |> success(out |> contains("the clang `clang` is version 18.1.8, and VERSIONS.md pins LLVM {pinned}"), out)
+        t |> success(!fexist(path_join(path_join(dir, "on_path"), "ret42.das")), "a module was written under PATH's clang")
+    }
+    t |> run("the pinned clang converts, and so does one of the pin's major version: the major version decides") @(t : T?) {
+        let pinned_run <- convert(FIXTURE, path_join(dir, "pinned"), "linux", default_clang())
+        t |> equal(pinned_run.ok, true, pinned_run.error)
+        let same_major <- convert(FIXTURE, path_join(dir, "same_major"), "linux", fake_clang(t, path_join(dir, "same_major_clang"), "{split(pinned, ".")[0]}.0.0"))
+        t |> equal(same_major.ok, true, same_major.error)
+    }
+    t |> run("a clang whose `--version` fails to run, and a pin VERSIONS.md does not name, refuse too") @(t : T?) {
+        t |> success(clang_version_refusal("/no/clang", "", "22.1.8") |> contains("the clang `/no/clang` failed to run `--version`"))
+        t |> success(clang_version_refusal("clang", "22.1.8", "") |> contains("pins no version"))
+        t |> equal(clang_version_refusal("clang", "22.0.1", "22.1.8"), "")
+    }
+    t |> run("a clang whose `--version` fails once is asked again: the failure is not kept") @(t : T?) {
+        let flaky = path_join(dir, "flaky")
+        mkdir(flaky)
+        let path = path_join(flaky, "clang")
+        let marker = path_join(flaky, "asked")
+        fwrite(path, "#!/bin/sh\nif [ ! -e '{marker}' ]; then : > '{marker}'; exit 1; fi\nprintf 'clang version {pinned} (stand-in)\\n'\n")
+        var out : string
+        t |> equal(run_and_capture(["chmod", "+x", path], out, 30.0), 0, out)
+        t |> success(pinned_clang_refusal(path) |> contains("failed to run `--version`"), "the first query did not fail")
+        t |> equal(pinned_clang_refusal(path), "")
+    }
+    t |> run("a clang is asked its version once a process: the next dump's check keeps the first answer, even when the clang would now answer another version") @(t : T?) {
+        let turning = path_join(dir, "turning")
+        mkdir(turning)
+        let path = path_join(turning, "clang")
+        let marker = path_join(turning, "asked")
+        fwrite(path, "#!/bin/sh\nif [ ! -e '{marker}' ]; then : > '{marker}'; printf 'clang version {pinned} (stand-in)\\n'; exit 0; fi\nprintf 'clang version 18.1.8 (stand-in)\\n'\n")
+        var out : string
+        t |> equal(run_and_capture(["chmod", "+x", path], out, 30.0), 0, out)
+        t |> equal(pinned_clang_refusal(path), "")
+        t |> equal(pinned_clang_refusal(path), "")
+    }
+    t |> run("a clang whose `--version` answers with no `clang version` line is refused, naming that answer's first line") @(t : T?) {
+        let other = path_join(dir, "no_banner")
+        mkdir(other)
+        let path = path_join(other, "clang")
+        fwrite(path, "#!/bin/sh\nprintf 'Ubuntu LLVM toolchain 22\\nInstalledDir: /x\\n'\n")
+        var out : string
+        t |> equal(run_and_capture(["chmod", "+x", path], out, 30.0), 0, out)
+        let refusal = pinned_clang_refusal(path)
+        t |> success(refusal |> contains("the clang `{path}` is version Ubuntu LLVM toolchain 22, and VERSIONS.md pins LLVM {pinned}"), refusal)
+    }
+    rmdir_rec(dir)
+}

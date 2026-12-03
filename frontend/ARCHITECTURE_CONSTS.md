@@ -46,8 +46,8 @@ a `typeof`. A function designator under `__alignof__` is the largest `aligned(N)
 declarations before the use spell, refused when none does, when a declaration spells an
 `aligned` its specifier and attribute lists do not show, and when the definition holding the use
 spells `aligned` before it, where a block's redeclaration can raise clang's answer; under `_Alignof` it is refused (Dumper
-A gives a function no alignment). A type without an alignment - `void`, a function, an array of
-unknown size, an incomplete record - is refused.
+A gives a function no alignment). A type without an alignment - an array of unknown size, an
+incomplete record - is refused; `void` and a function type are clang's GNU values.
 
 ## 75. `__builtin_constant_p` {#c-consts-constant-p}
 
@@ -89,13 +89,12 @@ what the builder cannot decide - a const object's value, an address narrowed - i
 
 ## 77. A `case` value {#c-consts-case}
 
-A `case` label's value is clang's (`c_fold`). Dumper A does not read clang's: it folds the
-label's expression itself (`fold_constant`), through every cast, each step in 64 signed bits,
-and dumps no unit where it meets anything but literals, enumerators, the unary operators and
-the arithmetic, shift and bitwise binary operators. `c_case_value` runs that fold beside
-clang's and refuses a label the two fold apart - a narrowing cast (`(signed char)255`), an
-overflow of a narrower type (`1 << 31`), unsigned 64-bit arithmetic, a literal past 63 bits -
-since writing Dumper A's value would be wrong C and clang's is not Dumper A's C-IR. Two labels
+A `case` label's value is clang's (`c_fold`), as Dumper A writes clang's value of every label.
+`c_case_value` also runs Dumper C's own fold of the label (`dumper_a_fold`), through every cast,
+each step in 64 signed bits, over literals, enumerators, the unary operators and the arithmetic,
+shift and bitwise binary operators, and refuses a label the two fold apart - a narrowing cast
+(`(signed char)255`), an overflow of a narrower type (`1 << 31`), unsigned 64-bit arithmetic, a
+literal past 63 bits; a label that fold has no value of is clang's alone. Two labels
 are duplicates when their values converted to the switch's promoted controlling type are equal,
 as clang compares them (`case 0` and `case 4294967296L` under an `int`), which is invalid C; the
 C-IR keeps the label's own value, as Dumper A writes it. A `case` outside a switch is invalid C.

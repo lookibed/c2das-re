@@ -1,4 +1,4 @@
-# converter Architecture - Dumper A's tags defined again and GNU type keywords
+# converter Architecture - Dumper A's tags defined again, GNU type keywords and the pinned clang
 
 Companion to `ARCHITECTURE.md` in this folder, continuing section 3 of `ARCHITECTURE_DUMPER.md`.
 
@@ -68,7 +68,9 @@ naming a declaration the declaration's own (`__alignof__(f)` of a function decla
 evaluator over the node (`register_trait_value`, keyed like a `__builtin_constant_p` call). It is
 an `alignof_v` with that value, so the emitter spells das's alignment of the type where the two
 agree and the value elsewhere (a function's, an aligned declaration's). Two in one macro expansion
-spelled from one token that clang values apart fail closed.
+spelled from one token that clang values apart fail closed. `sizeof` and `_Alignof` of a function
+type or of `void`, GNU extensions, take clang's value the same way (`dump_clang_trait`): a size of
+1 and the target's alignment, never the pointer width the interned type would give.
 
 ### Folded builtins {#folded-builtins}
 
@@ -82,4 +84,28 @@ closed, and so do a node the pass gave no value (a trait spelled by token pastin
 `__builtin_classify_type` of a `_Bool`, which clang values 4 and GCC 1. `__builtin_choose_expr(c, a, b)` (clang's
 `ChooseExpr`) is the operand clang chose, by the value the dump gives the `ConstantExpr` over
 `c`: the node of `a` or of `b` itself, an lvalue where it is one, and neither `c` nor the other
-operand is dumped; a condition with no value fails closed.
+operand is dumped; a condition with no value fails closed. A call is `__builtin_classify_type` or
+`__builtin_constant_p` only where its callee is clang's builtin declaration: a parameter, a local
+or a global the program names alike is that declaration, called indirectly (`calls_builtin` in the
+libclang pass, `callee_is_builtin` in the dump).
+
+### glibc's `jmp_buf` tag
+
+glibc's `jmp_buf`, which the own `<setjmp.h>` keeps, `struct __jmp_buf_tag[1]`, and the bare tag
+`struct __jmp_buf_tag` are the one opaque record `jmp_buf` of one `int` field, which the lowering
+spells as the protocol's `CJmpBuf`; a spelling built over them is read as any other, down to that
+record: the decay `struct __jmp_buf_tag *` and a pointer to the array, `(*)[1]`, are a pointer to
+it, and a function taking one (`void (struct __jmp_buf_tag *)`) is a function; a main-file
+definition of `struct __jmp_buf_tag` (a file that includes no header declares glibc's tag itself)
+adds no record.
+
+### The pinned clang {#clang-pin}
+
+Every dump, Dumper A's or Dumper C's, runs the clang `default_clang()` names (the libclang
+archive's `bin/clang` under `PATH_TO_LIBCLANG`, else `clang` on PATH) or the one the caller
+passes, and reads that clang's AST and predefined state, so a clang of another major version than
+the libclang `VERSIONS.md` pins (`libclang: LLVM <version>`, the line preflight's `env` gate
+reads) dumps another program with no error. The pipeline refuses such a dump before clang runs
+(`pinned_clang_refusal`), naming the clang's path, its version and the pin, and how to select the
+pinned one; the major version decides, as the AST and the predefined state change with it. The
+pin is read from `VERSIONS.md` at run time, and each clang's `--version` is asked once a process, again after a failed or timed-out query.

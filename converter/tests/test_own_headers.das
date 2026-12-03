@@ -302,9 +302,9 @@ def test_layout_guard_unnamed(t : T?) {
         // behind a pointer too the guard finds one record in both arms; the dumper then refuses that `typeof` for its own reason
         let same_pointed <- guard_convert(dir, "typeof_same_pointed", "static struct \{ int a; \} gx;\n#ifdef __clang__\nstruct s \{ __typeof__(gx) f; __typeof__(gx) *p; \};\n#else\nstruct s \{ __typeof__(gx) f; __typeof__(gx) *p; \};\n#endif\nint main(void) \{ struct s v; gx.a = 0; v.p = 0; return (int) sizeof(v.f) - 4; \}\n", "")
         t |> success(!same_pointed.ok && same_pointed.error |> contains("`typeof (gx)`") && !(same_pointed.error |> contains("laid out as")), same_pointed.error)
-        // in a function pointer's type the guard finds nothing to differ; the dumper refuses that spelling for its own reason
+        // in a function pointer's type the guard finds nothing to differ; the dumper then refuses the `typeof` that `v.call`'s type carries for its own reason
         let called <- guard_convert(dir, "typeof_called", "static struct \{ int a; \} gx;\nstruct s \{ void (*call)(__typeof__(gx) *); \};\nint main(void) \{ struct s v; gx.a = 0; v.call = 0; return v.call != 0; \}\n", "")
-        t |> success(!called.ok && called.error |> contains("unsupported type spelling") && !(called.error |> contains("laid out as")), called.error)
+        t |> success(!called.ok && called.error |> contains("`typeof (gx)`") && !(called.error |> contains("laid out as")), called.error)
         // behind a pointer the record is named too, and a function type, which has no declaration, gets no name
         let pointed <- guard_convert(dir, "typeof_pointed", "static struct \{ int a; \} gx;\nstatic struct \{ float a; \} gy;\n#ifdef __clang__\nstruct s \{ void (*call)(__typeof__(gx) *); __typeof__(gx) *p; \};\n#else\nstruct s \{ void (*call)(__typeof__(gx) *); __typeof__(gy) *p; \};\n#endif\nint main(void) \{ struct s v; gx.a = 0; gy.a = 0; v.p = 0; return v.p != 0; \}\n", "")
         t |> equal(pointed.ok, false, pointed.das_text)

@@ -9,7 +9,7 @@ require c_exprs public
 
 //! The constant evaluator's forms beside `c_fold` (`ARCHITECTURE_CONSTS.md`): the `offsetof` node,
 //! `_Alignof` and `__alignof__`, `__builtin_types_compatible_p` and `__builtin_constant_p` as
-//! Dumper A writes them, a `case` value checked against Dumper A's own fold, and the constant
+//! Dumper A writes them, a `case` value checked against Dumper C's own 64-bit fold, and the constant
 //! check of a static object's initializer. What clang's answer is not certain for is refused.
 
 // what clang's evaluator makes of an expression, as far as the builder can tell
@@ -560,10 +560,10 @@ def private initializer_state(r : CIr; x : CirExpr?; statics : int) : Fold {
     return s
 }
 
-//! The value of `case` label node `n` into `v`: clang's (`c_fold`), checked against Dumper A's own
-//! fold of the label, which drops the casts and holds every step in 64 bits; false with the error
-//! set when the label is no integer constant expression the builder folds, or when Dumper A's
-//! fold gives another value than clang's.
+//! The value of `case` label node `n` into `v`: clang's (`c_fold`), as Dumper A writes clang's value
+//! of every label, checked against Dumper C's own fold of the label (`dumper_a_fold`), which drops
+//! the casts and holds every step in 64 bits; false with the error set when the label is no integer
+//! constant expression the builder folds, or when that fold gives another value than clang's.
 [arch(at="ARCHITECTURE_CONSTS.md#c-consts-case")]
 def c_case_value(var r : CIr; var p : CParser; n : int; tok : int; var v : int64&) : bool {
     var x = c_expr(r, p, n)
@@ -575,15 +575,15 @@ def c_case_value(var r : CIr; var p : CParser; n : int; tok : int; var v : int64
         c_refuse(r, p, tok, "this case label")
         return false
     } elif (dumper_a < 0 || (dumper_a > 0 && theirs != v)) {
-        c_refuse(r, p, tok, "a case value Dumper A folds apart from clang's", " (its fold drops the casts and holds every step in 64 bits)")
+        c_refuse(r, p, tok, "a case value clang's casts and widths decide", " (Dumper C's own fold drops the casts and holds every step in 64 bits)")
         return false
     }
     return true
 }
 
-// Dumper A's fold of a `case` label over typed `x` into `v` (`fold_constant` of
-// `converter/dumper_a.das`): 1 with its value, 0 where it fails (so it dumps no C-IR), -1 where
-// its value is not certain (a literal past 64 signed bits, a shift past 63, a 64-bit division
+// Dumper C's own fold of a `case` label over typed `x` into `v`, every cast dropped and every step
+// in 64 signed bits: 1 with its value, 0 where it has none (the label is clang's value alone), -1
+// where its value is not certain (a literal past 64 signed bits, a shift past 63, a 64-bit division
 // overflow)
 def private dumper_a_fold(r : CIr; x : CirExpr?; var v : int64&) : int {
     if (x.e == "int_lit") {
