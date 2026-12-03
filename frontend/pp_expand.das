@@ -1293,6 +1293,24 @@ def private put_text(var ex : PpExpander; s : string; escaped, last_component : 
     }
 }
 
+//! file name `path` as `__FILE__` spells it: the first prefix of `pp.file_macro_map` that starts it
+//! replaced, and with any map set its `.` components dropped, as clang's `-fmacro-prefix-map` drops
+//! them from every name, one no prefix starts too (`./inc/c.h` is `inc/c.h`, a `#line` name
+//! `./x/../y.c` is `x/../y.c`); the caller gives one prefix
+def private macro_path(pp : Preprocessor; path : string) : string {
+    if (empty(pp.file_macro_map)) {
+        return path
+    }
+    var mapped = path
+    for (prefix in pp.file_macro_map) {
+        if (starts_with(path, prefix.from)) {
+            mapped = prefix.to + slice(path, length(prefix.from))
+            break
+        }
+    }
+    return join([for (part in split(mapped, "/")); part; where part != "."], "/")
+}
+
 //! the token a builtin name `t` stands for (C11 6.10.8, clang's extensions): its place, its value
 //! spelled in the text pool, no string made
 [arch(at="ARCHITECTURE_EXPAND.md#pp-builtins")]
@@ -1312,10 +1330,12 @@ def private builtin_token(var ex : PpExpander; pp : Preprocessor; b : PpBuiltin;
         return pooled_token(ex, int(PpTok.PP_NUMBER), at, t)
     }
     ex.text |> push('"'u8)
-    if (b == PpBuiltin.file || b == PpBuiltin.file_name) {
-        put_text(ex, pp.names[pname], true, b == PpBuiltin.file_name)
+    if (b == PpBuiltin.file_name) {
+        put_text(ex, pp.names[pname], true, true)
+    } elif (b == PpBuiltin.file) {
+        put_text(ex, macro_path(pp, pp.names[pname]), true, false)
     } elif (b == PpBuiltin.base_file) {
-        put_text(ex, pp.files[0].path, true, false)
+        put_text(ex, macro_path(pp, pp.files[0].path), true, false)
     } else {
         let c = civil(ex.epoch)
         if (b == PpBuiltin.timestamp) {

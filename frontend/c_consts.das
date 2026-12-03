@@ -560,85 +560,28 @@ def private initializer_state(r : CIr; x : CirExpr?; statics : int) : Fold {
     return s
 }
 
-//! The value of `case` label node `n` into `v`: clang's (`c_fold`), as Dumper A writes clang's value
-//! of every label, checked against Dumper C's own fold of the label (`dumper_a_fold`), which drops
-//! the casts and holds every step in 64 bits; false with the error set when the label is no integer
-//! constant expression the builder folds, or when that fold gives another value than clang's.
+//! The value of `case` label node `n` into `v` as Dumper A writes it: clang's (`c_fold`) held in
+//! the switch's promoted type `r.switch_t`, but under an unsigned one a signed label's own value
+//! where that type's width holds the held value as that signed value (`case -1:` and `case -2L:`
+//! under `unsigned` are -1 and -2); false with the error set when the label is no integer constant
+//! expression the builder folds.
 [arch(at="ARCHITECTURE_CONSTS.md#c-consts-case")]
 def c_case_value(var r : CIr; var p : CParser; n : int; tok : int; var v : int64&) : bool {
     var x = c_expr(r, p, n)
-    let folded = c_fold(r, x, v)
-    var theirs = 0l
-    let dumper_a = folded ? dumper_a_fold(r, x, theirs) : 0
+    var own = 0l
+    let folded = c_fold(r, x, own)
+    let signed_label = folded && is_int(r, x.t) && r.pool[x.t].is_signed
     delete_expr(x)
     if (!folded) {
         c_refuse(r, p, tok, "this case label")
         return false
-    } elif (dumper_a < 0 || (dumper_a > 0 && theirs != v)) {
-        c_refuse(r, p, tok, "a case value clang's casts and widths decide", " (Dumper C's own fold drops the casts and holds every step in 64 bits)")
-        return false
+    }
+    let cond = r.switch_t
+    v = c_converted(r, cond, own)
+    if (is_int(r, cond) && !r.pool[cond].is_signed && signed_label && r.pool[cond].w < 64) {
+        let w = int64(r.pool[cond].w)
+        let as_signed = (v >> (w - 1l)) != 0l ? v - (1l << w) : v
+        v = as_signed == own ? own : v
     }
     return true
-}
-
-// Dumper C's own fold of a `case` label over typed `x` into `v`, every cast dropped and every step
-// in 64 signed bits: 1 with its value, 0 where it has none (the label is clang's value alone), -1
-// where its value is not certain (a literal past 64 signed bits, a shift past 63, a 64-bit division
-// overflow)
-def private dumper_a_fold(r : CIr; x : CirExpr?; var v : int64&) : int {
-    if (x.e == "int_lit") {
-        return dumper_a_literal(x.v, v)
-    } elif (x.e == "enum_ref") {
-        v = int64(x.trait_v)
-        return 1
-    } elif (x.e == "cast") {
-        return dumper_a_fold(r, x.a, v)
-    } elif (x.e == "un") {
-        var a = 0l
-        let got = dumper_a_fold(r, x.a, a)
-        return got if (got <= 0)
-        let op = x.op
-        v = op == "neg" ? int64(0ul - uint64(a)) : op == "bnot" ? ~a : op == "not" ? (a == 0l ? 1l : 0l) : a
-        return op == "neg" || op == "bnot" || op == "not" || op == "plus" ? 1 : 0
-    } elif (x.e != "bin" || !key_exists(DUMPER_A_BINARY, x.op)) {
-        return 0
-    }
-    var a, b : int64
-    let ga = dumper_a_fold(r, x.a, a)
-    return ga if (ga <= 0)
-    let gb = dumper_a_fold(r, x.b, b)
-    return gb if (gb <= 0)
-    return dumper_a_binary(x.op, a, b, v)
-}
-
-// the binary operators Dumper A's `case` fold takes
-let private DUMPER_A_BINARY <- {"add", "sub", "mul", "div", "rem", "shl", "shr", "band", "bor", "bxor"}
-
-// decimal literal text `digits` as Dumper A reads it into `v`: 1, or -1 past 63 bits
-def private dumper_a_literal(digits : string; var v : int64&) : int {
-    var u = 0ul
-    for (ch in digits) {
-        return -1 if (u > 0x0CCCCCCCCCCCCCCCul)
-        u = u * 10ul + uint64(ch - '0')
-    }
-    v = int64(u)
-    return u > 0x7FFFFFFFFFFFFFFFul ? -1 : 1
-}
-
-// binary operator `op` of Dumper A's `case` fold over `a` and `b` into `v`, each step in 64
-// signed bits: 1, 0 for a division by zero, -1 where das's 64-bit arithmetic has no value
-def private dumper_a_binary(op : string; a, b : int64; var v : int64&) : int {
-    if (op == "div" || op == "rem") {
-        return 0 if (b == 0l)
-        return -1 if (b == -1l && a == -9223372036854775807l - 1l)
-        v = op == "div" ? a / b : a % b
-    } elif (op == "shl" || op == "shr") {
-        return -1 if (b < 0l || b > 63l)
-        v = op == "shl" ? int64(uint64(a) << uint64(b)) : a >> b
-    } else {
-        let ua = uint64(a)
-        let ub = uint64(b)
-        v = op == "add" ? int64(ua + ub) : op == "sub" ? int64(ua - ub) : op == "mul" ? int64(ua * ub) : op == "band" ? (a & b) : op == "bor" ? (a | b) : (a ^ b)
-    }
-    return 1
 }

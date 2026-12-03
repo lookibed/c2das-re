@@ -451,6 +451,7 @@ struct Preprocessor {
     sym_dependency : int
     sym_error : int
     sym_warning : int
+    file_macro_map : array<tuple<from : string; to : string>> //!< the caller's path prefixes `__FILE__` and `__BASE_FILE__` take another text under, clang's `-fmacro-prefix-map`
 }
 
 def private intern_text(var pp : Preprocessor; text : string) : int => intern_name(pp.lx.flex.syms, text)

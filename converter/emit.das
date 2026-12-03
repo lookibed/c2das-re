@@ -2863,7 +2863,7 @@ def private emit_libc_values(var em : Emitter; tu : CirTu) {
 }
 
 // whether `x` is a null pointer constant below its casts: `0` or `(void *)0` converted
-def private reaches_null(x : CirExpr?) : bool {
+def private reaches_null(x : CirExpr const?) : bool {
     var at = x
     while (at != null && at.e == "cast") {
         if (at.cast_kind == "NullToPointer") {
@@ -2872,6 +2872,16 @@ def private reaches_null(x : CirExpr?) : bool {
         at = at.a
     }
     return false
+}
+
+// operand `x` of a pointer sum, difference or index: a null constant of a data pointer
+// type is that type's `default<T?>`, as das's `null` is a `void?` none of them takes
+// (`(int *)0 + n`, `(char *)((T *)0 + 1) - (char *)0`, `&((T *)0)[i]`)
+def private pointer_operand(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : CirLoc) : Em {
+    if (is_data_pointer(tu, x.t) && reaches_null(x)) {
+        return value("default<{das_type(em, tu, x.t, loc)}>", PREC_PRIMARY)
+    }
+    return emit_expr(em, tu, x, loc)
 }
 
 // a null function pointer: `0` converted, or a null data pointer (`NULL` as `(void *)0`) cast
@@ -2929,8 +2939,8 @@ def private emit_binary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc)
         let b_bits = address_bits(em, emit_expr(em, tu, relation_operand(tu, x.b), loc))
         return truth("{a_bits} {spelled}{OPERATOR_MARK} {b_bits}", prec)
     }
-    let lhs = to_int(em, emit_expr(em, tu, x.a, loc))
-    var rhs = to_int(em, emit_expr(em, tu, x.b, loc))
+    let lhs = to_int(em, pointer_operand(em, tu, x.a, loc))
+    var rhs = to_int(em, pointer_operand(em, tu, x.b, loc))
     if (relation) {
         return truth("{wrap(lhs, prec + 1)} {spelled}{OPERATOR_MARK} {wrap(rhs, prec + 1)}", prec)
     }
@@ -4400,7 +4410,7 @@ def private emit_index(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) 
     if (marshal >= 0) {
         return value("{reader_name(em, tu, marshal, -1)}({bytes.text}, 0)", PREC_PRIMARY)
     }
-    let base = emit_expr(em, tu, x.base, loc)
+    let base = pointer_operand(em, tu, x.base, loc)
     let i = index_value(em, tu, x.i, loc)
     if (kind_of(tu, x.base.t) == "ptr") {
         return unsafe_value(em, "{wrap(base, PREC_PRIMARY)}[{i.text}]", PREC_PRIMARY)
@@ -4417,7 +4427,7 @@ def private pointer_sum_index(var em : Emitter; tu : CirTu; x : CirExpr; loc : C
         return Em()
     }
     let pointer_lhs = kind_of(tu, sum.a.t) == "ptr"
-    let base = emit_expr(em, tu, pointer_lhs ? sum.a : sum.b, loc)
+    let base = pointer_operand(em, tu, pointer_lhs ? sum.a : sum.b, loc)
     let i = index_value(em, tu, pointer_lhs ? sum.b : sum.a, loc)
     return unsafe_value(em, "{wrap(base, PREC_PRIMARY)}[{i.text}]", PREC_PRIMARY)
 }

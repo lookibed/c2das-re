@@ -22,8 +22,8 @@ other file is external, an own libc header's above all: its records stay out of 
 reference to one of its functions or objects binds by name (`strlen`, `stderr`). Paths compare
 canonical (`get_full_file_name`, symbolic links and `..` resolved, memoized per spelling), so
 `#include "../dir/x.h"` back into the folder is the program's too. The rule is one test,
-`in_program`, applied in both passes: the libclang walk keeps a cursor whose expansion file passes
-it, the JSON walk a top-level declaration whose location's file does. The rule draws the
+`in_program`, applied in both passes: the libclang walk keeps a top-level cursor whose expansion file
+passes it, and all under it (a block another file spells in a function), the JSON walk a top-level declaration whose location's file does. The rule draws the
 boundary per translation unit, so a program whose headers live outside the folder of its C files
 names a wider `program_root`; Lua's sources and headers share one folder. An external record the program reaches a member of, declares a
 variable or a record field of, or names under `sizeof` as a type or an operand's (`sizeof *p`)
@@ -84,10 +84,10 @@ desugars only the top level of a spelling, so a typedef name inside `P_t *` or `
 resolves through the canonical spelling libclang gives the typedef; a name two declarations give
 two types (`typedef T *T` in a block) is, in a declaration, the one in scope where the walk stands;
 a node type naming a declaration whose resolved spelling holds such a name is that declaration's
-canonical spelling, and an expression's type holding it (`T [2]` of an outer object) is libclang's
-canonical type at its first token, refused where two there disagree. Records come from a
-libclang pass over the same file under the same flags (an error the pass reports fails the dump
-with its text, since a missing header leaves records and typedefs out), run before the JSON walk: every `struct`
+canonical spelling, and an expression's type holding it (`T [2]` of an outer object) or a `typeof` is
+libclang's type of the node by its scope (the keys of the declarations and statements enclosing it, its function's first), first token, spelling and ordinal there (one `.def` included under two meanings of `T`):
+the type every node there has, else the ordinal's where the two walks count the site alike (the JSON numbering a node once, as a range designator lists it twice and an overridden initializer not at all), else refused for a name; an initializer list is its object's type, the declaration's or the enclosing list's element or field, since clang's semantic form holds lists a designator past a row's braces makes that libclang's walk never meets. Records come from a libclang pass
+over the same file under the same flags (an error the pass reports fails the dump with its text, since a missing header leaves records and typedefs out), run before the JSON walk: every `struct`
 and `union` definition of the program, nested ones included, with clang's size, alignment and
 field offsets, keyed by the canonical spelling the JSON desugars to (`struct X`, `struct
 thinker_t` for a typedef-named anonymous record, which libclang spells bare and the pass
@@ -179,8 +179,8 @@ mobjtype_t` for a typedef-named anonymous enum, re-tagged the way a record is) a
 which is how an `EnumDecl` of the walk finds its entry and pushes its `enumdef` anchor; a forward
 declaration (`enum E;`, no enumerators) adds nothing, and a nested `EnumDecl` or `RecordDecl`
 that is not a definition (`struct S { enum K *p; }`) is not registered. An enum whose width is
-not the dialect's `int` fails closed, and so does a spelling two block-scoped enums of one tag
-share, since the dump resolves types by spelling alone; an enum the walk never anchored (one
+not the dialect's `int` fails closed; a tag blocks define again is resolved by scope
+(`ARCHITECTURE_DUMPER_TAGS.md`, shared tags); an enum the walk never anchored (one
 defined inside a `sizeof` or cast operand) fails closed at the end of the dump. The pass also
 records, per declarator whose array dimensions the source spells by enum constants, the constant
 of each dimension (`clang_getCursorReferenced` on the size expression, a lone `DeclRefExpr` to an
@@ -196,10 +196,10 @@ condition and body; clang nests each case's statement under its `CaseStmt`, and 
 under the other, which the dumper flattens into `case` and `default` marker statements followed
 by the statement, wherever in the body they sit (Duff's device keeps its nesting). A case value
 is clang's, since the JSON writes a `ConstantExpr` without its value on most labels: the libclang pass
-keeps `clang_Cursor_Evaluate`'s value of each end by the function, the label's first token and its ordinal among
-the labels there in tree order, whatever file spells it (a nested macro, a `.def` included twice), refused where libclang walks more labels
-there than the dump writes (one in a `typeof`), so a cast narrows it and a GNU-folded label is clang's value; a GNU case range (`case
-1 ... 3`) is a `case` with `hi`, and every value is as the controlling type holds it but a plain label of a signed type no wider than an unsigned controlling type, which keeps its own type's value (`case -1:` under `unsigned` is -1, the emitter's `-1u`); an empty one (`lo` above `hi` there) is no marker, its statement stays. A function's labels are read before its body (a `GotoStmt` names its
+keeps the value of each end Sema folds in its constant context (`clang_Cursor_Evaluate`'s, else the fold of the `__builtin_constant_p` section) by the function, the label's first token and its ordinal among
+the labels there in tree order, whatever file spells it (a nested macro, a `.def` included twice); libclang's walk leaves a label in a type a declaration, a cast, a compound literal, a `sizeof` or a `va_arg` spells (a `typeof`'s operand) unnumbered, as the JSON writes only a typedef's, and a site where the two counts still differ fails closed,
+so a cast narrows it and a GNU-folded label is clang's value; a GNU case range (`case
+1 ... 3`) is a `case` with `hi`, and every value is as the controlling type holds it but a plain label of a signed type under an unsigned controlling type whose width holds the value as that signed value: it keeps its source's value (`case -1:` and `case -2L:` under `unsigned` are -1 and -2, the emitter's `-1u` and `-2u`), the source's type read by libclang, so an `__int128` label needs no C-IR type; an empty one (`lo` above `hi` there) is no marker, its statement stays. A function's labels are read before its body (a `GotoStmt` names its
 label by declaration id, and the label may follow the goto): a `LabelStmt` is a `label` marker
 followed by its statement, flattened like a case, a `GotoStmt` is a `goto` naming the label, and
 an `IndirectGotoStmt` (a computed goto through a label address) is outside the dialect.
@@ -279,7 +279,7 @@ is 0) except across a comma operator, whose right operand the generator emits on
 (`probes/test_toolchain.das`), `(x, x)` with them. So does a key two calls share with different
 answers (one macro expansion spelling both from one token, a nested expansion placing two calls
 at one spelling and one expansion site included: a refusal, never a wrong value), and a call the
-pass never saw.
+pass never saw. A case label is folded in a constant context, where a call the evaluator cannot fold answers 0, or 1 when its argument folds there with a comma's left operand to a number, a null-based address or a string literal's first character, never another address into the string (`EvaluateBuiltinConstantP`): `context_value` computes the label in each node's type above such calls (an integer, a floating value, a null-based or string address, `__builtin_expect`). Where an `offsetof` or another builtin sits above such a call (a parenthesized callee `(__builtin_constant_p)(v)` included), Sema folds the label over the unit's preprocessed text (`refold_case_labels`: `clang -E -dD` under the unit's flags, read as preprocessed input, so its code expands no macro while a pragma's macro argument still reads its definition): there each call has a text of its own that no other expansion, label or declaration reads, so the calls of every such label are overwritten by their answers at once, blanks and line breaks kept, and the overwritten text is parsed again. A label there pairs with the unit's by its function and its index among the function's labels in walk order; a function whose two walks count its labels apart, or a parse with an error, refolds none.
 
 ### Macro names {#macro-names}
 

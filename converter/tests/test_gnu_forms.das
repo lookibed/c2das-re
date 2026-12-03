@@ -60,6 +60,15 @@ def converted_source(name, source : string) : ConvertResult {
     return <- convert(c_path, dir, "linux")
 }
 
+// `source` as `<name>.c` under the work root runs as its native build does
+def typeof_as_native(t : T?; name, source : string) {
+    let dir = work_dir(name)
+    mkdir(dir)
+    let c_path = path_join(dir, "{name}.c")
+    fwrite(c_path, source)
+    file_as_native(t, c_path, name, "")
+}
+
 // `source` converts and exits 0 under the interpreter: its das text
 def runs_clean(t : T?; name, source : string) : string {
     let res <- converted_source(name, source)
@@ -132,6 +141,65 @@ def test_case_ranges(t : T?) {
     work_root = ""
 }
 
+// the labels Sema folds above a `__builtin_constant_p`, which libclang folds over the overwritten preprocessed text
+def case_labels_sema(t : T?) {
+    t |> run("a label whose `__builtin_constant_p` sits under a builtin or an `offsetof` is Sema's fold of the source with each call's text its answer, in the label, a macro's body or a macro naming the builtin alone") @(t : T?) {
+        let sema_text = same_as_native(t, "p7_case_constant_p_sema", "chain")
+        has_text(t, function_text(sema_text, "builtin"), "_cond == 12")
+        has_text(t, function_text(sema_text, "builtin"), "_cond == 102")
+        has_text(t, function_text(sema_text, "builtin"), "_cond == 104")
+        has_text(t, function_text(sema_text, "builtin"), "_cond == 112")
+        has_text(t, function_text(sema_text, "builtin"), "_cond == 122")
+        has_text(t, function_text(sema_text, "builtin"), "_cond == 131")
+        has_text(t, function_text(sema_text, "builtin"), "_cond == 232")
+        has_text(t, function_text(sema_text, "member"), "        case(14) \{\n")
+        has_text(t, function_text(sema_text, "member"), "        case(92) \{\n")
+    }
+    t |> run("a `__builtin_constant_p` of an address into a string literal is 1 at its first character alone, in a label, under a builtin and in ordinary code") @(t : T?) {
+        same_as_native(t, "p7_case_constant_p_strings", "chain")
+    }
+    t |> run("one label expanding one macro body's `__builtin_constant_p` twice under two answers is each expansion's answer") @(t : T?) {
+        typeof_as_native(t, "case_body_twice", "#include <stdio.h>\n#define W(x) (__builtin_popcount(__builtin_constant_p(x) + 6))\nint f(int v) \{ switch (v) \{ case W(v) + W(3) * 10: return 1; \} return 0; \}\nint main(void) \{ printf(\"%d %d\\n\", f(32), f(22)); return 0; \}\n")
+    }
+    t |> run("a label's call in a macro's body the unit expands outside the labels too (an array bound, an attribute, another macro's body) is Sema's fold, and that expansion keeps its own answer") @(t : T?) {
+        let switched = "int f(int v, int sel) \{ switch (sel) \{ case __builtin_offsetof(struct S, a[M(v)]) + 10: return 1; \} return -1; \}\nint main(void) \{ printf(\"%d %d %d %d\\n\", f(1, 13), f(1, 15), f(1, 12), (int)sizeof(struct S)); return 0; \}\n"
+        let body = "#include <stdio.h>\n#define M(x) (__builtin_constant_p(x) + 1)\n"
+        typeof_as_native(t, "case_body_bound", body + "struct S \{ char pad[M(3)]; char a[4]; \};\n" + switched)
+        // the attribute's record is marshal-only, which its sidecar lists
+        same_as_native(t, "p7_case_cp_attribute", "chain")
+        typeof_as_native(t, "case_body_nested", body + "#define N M(3)\nstruct S \{ char pad[N]; char a[4]; \};\n" + switched)
+    }
+    t |> run("a label's call in a macro's body another macro's body names converts where the unit expands both inside labels alone") @(t : T?) {
+        typeof_as_native(t, "case_body_named", "#include <stdio.h>\n#define CPH(x) __builtin_constant_p(x)\n#define POPH(x) __builtin_popcount(CPH(x) + 6)\nint f(int v) \{ switch (v) \{ case POPH(v) + 130: return 1; case POPH(3) + 140: return 2; \} return 0; \}\nint main(void) \{ printf(\"%d %d\\n\", f(132), f(143)); return 0; \}\n")
+    }
+}
+
+// the label calls the preprocessed text overwrites: the context operators over them, the macros naming them, and
+// the macros' bodies other code expands too
+def case_labels_arms(t : T?) {
+    t |> run("a label's call under `!`, `&&`, a string-conditioned `?:` and `__builtin_expect`, and in a body two macros name and a third names both, is clang's value; a longer word holding the macro's name names it not") @(t : T?) {
+        same_as_native(t, "p7_case_constant_p_arms", "chain")
+    }
+    t |> run("a label's call as the left operand of `&&` or `||` that decides it is the label's value, never the right operand's") @(t : T?) {
+        same_as_native(t, "p7_case_constant_p_short", "chain")
+    }
+    t |> run("a label's call in a macro's body the unit expands in a case's body, in a header whose offsets meet the label's, or under a range whose ends two files spell is Sema's fold, and the other expansion keeps its own answer") @(t : T?) {
+        same_as_native(t, "p7_case_body_switch", "chain")
+        same_as_native(t, "p7_case_own_file", "chain")
+        same_as_native(t, "p7_case_ends_files", "chain")
+    }
+    t |> run("a label's call in a macro's body an array bound or an enumerator expands through another macro's argument, a paste, a rescan, an alias or an enumerator is Sema's fold, and the other expansion keeps its own answer") @(t : T?) {
+        for (name in ["p7_case_cp_apply_arg", "p7_case_cp_paste", "p7_case_cp_rescan", "p7_case_cp_alias", "p7_case_cp_enum_apply", "p7_case_cp_enum_bound"]) {
+            same_as_native(t, name, "chain")
+        }
+    }
+    t |> run("a label's call in a file's text a record's bound also includes, through a macro naming the builtin, through a parenthesized callee, or over a record a macro-argument `#pragma pack` lays out is Sema's fold") @(t : T?) {
+        for (name in ["p7_case_cp_def_bound", "p7_case_cp_name_macro", "p7_case_cp_paren_callee", "p7_case_cp_pragma_pack"]) {
+            same_as_native(t, name, "chain")
+        }
+    }
+}
+
 [test]
 def test_case_labels(t : T?) {
     // the fixture prints what its native build prints
@@ -177,17 +245,44 @@ def test_case_labels(t : T?) {
         fwrite(path_join(dir, "case_typeof_walk.c"), "#include <stdio.h>\nint f(int v) \{\n    typeof((\{ int r = 0; switch (v) \{ case 1: r = 1; break; \} r; \})) x = 0;\n    switch (v) \{ case 7: return 70; \}\n    return x;\n\}\nint main(void) \{ printf(\"%d %d\\n\", f(7), f(1)); return 0; \}\n")
         file_as_native(t, path_join(dir, "case_typeof_walk.c"), "case_typeof_walk", "")
     }
-    t |> run("a label converted from a type the dumper has none of is refused naming that type") @(t : T?) {
-        rejects(t, "case_int128", "int f(unsigned v) \{ switch (v) \{ case (__int128) 5: return 1; \} return 9; \}\nint main(void) \{ return f(5) - 1; \}\n", "case_int128.c:1:34: unsupported type spelling `__int128`")
+    t |> run("a label holding a `__builtin_constant_p` the evaluator alone cannot fold is the value of the constant context clang folds a label in") @(t : T?) {
+        let cp_text = same_as_native(t, "p7_case_constant_p", "chain")
+        has_text(t, function_text(cp_text, "plain"), "        case(40) \{\n")
+        has_text(t, function_text(cp_text, "plain"), "        case(10) \{\n")
+        has_text(t, function_text(cp_text, "plain"), "        case(21) \{\n")
+        has_text(t, function_text(cp_text, "other"), "        case(11) \{\n")
+        has_text(t, function_text(cp_text, "other"), "        case(41) \{\n")
     }
-    t |> run("one label text both in a `typeof` and in the body is refused at the label: libclang walks one more label there than the dump writes") @(t : T?) {
-        let dir = work_dir("case_typeof_def")
-        mkdir(dir)
-        fwrite(path_join(dir, "k.def"), "case K: r = K; break;\n")
-        fwrite(path_join(dir, "case_typeof_def.c"), "#define K 1\nint f(int v) \{\n    typeof((\{ int r = 0; switch (v) \{\n#include \"k.def\"\n    \} r; \})) x = 0;\n#undef K\n#define K 2\n    (\{ int r = 0; switch (v) \{\n#include \"k.def\"\n    \} x = r; \});\n    return x;\n\}\nint main(void) \{ return f(2) - 2; \}\n")
-        let res <- convert(path_join(dir, "case_typeof_def.c"), dir, "linux")
-        t |> equal(res.ok, false, res.das_text)
-        t |> success(res.error |> contains("k.def:1:1: a case label libclang gives no value of is not lowered"), res.error)
+    case_labels_sema(t)
+    case_labels_arms(t)
+    t |> run("a label converted from an `__int128`, a type the dumper has none of, is clang's converted value, truncated past the controlling type") @(t : T?) {
+        let src_text = same_as_native(t, "p7_case_source_types", "chain")
+        has_text(t, function_text(src_text, "i128"), "        case(5) \{\n")
+        has_text(t, function_text(src_text, "i128"), "        case(9) \{\n")
+        has_text(t, function_text(src_text, "i128u"), "        case(-2u) \{\n")
+    }
+    t |> run("a signed label wider than its unsigned controlling type keeps its own value where that type's width holds it, as the source spells it") @(t : T?) {
+        let src_text = same_as_native(t, "p7_case_source_types", "goto")
+        has_text(t, function_text(src_text, "wide"), "-2u")
+        has_text(t, function_text(src_text, "wide"), "-3u")
+        has_text(t, function_text(src_text, "wide"), "3589934592u")
+        has_text(t, function_text(src_text, "wide"), "4294967290u")
+        t |> success(!(function_text(src_text, "wide") |> contains("4294967294u")), function_text(src_text, "wide"))
+    }
+    t |> run("one label text both in a type's `typeof` and in the body is the body's value: libclang's walk leaves the labels of a type's expressions unnumbered, as the dump does not write them") @(t : T?) {
+        same_as_native(t, "p7_case_type_operands", "chain")
+    }
+    rmdir_rec(work_root)
+    work_root = ""
+}
+
+[test]
+def test_typed_expr_scopes(t : T?) {
+    t |> run("one included expression under a typedef each function and block reads apart, in a range designator's and an overridden initializer's lists too, is its own scope's type") @(t : T?) {
+        same_as_native(t, "p9_typed_expr_scopes", "")
+    }
+    t |> run("a `typeof` of a typedef-named anonymous record's object in a block naming another typedef by that name is the record, in a declaration, a pointer, an array, an expression and a `sizeof` operand") @(t : T?) {
+        same_as_native(t, "p7_typeof_anon_tag", "")
     }
     rmdir_rec(work_root)
     work_root = ""
@@ -223,6 +318,15 @@ def test_gnu_keywords(t : T?) {
         runs_clean(t, "typeof_param", "static long g = 2;\nstatic int take(long *p) \{ return (int) *p; \}\nint main(void) \{ int (*fp)(typeof(g) *) = take; return fp(&g) - 2; \}\n")
         runs_clean(t, "typeof_names", "typedef int _typeof; typedef int my_typeof_t; static int one(void) \{ return 1; \}\nint main(void) \{ _typeof (*fp)(void) = one; my_typeof_t v = 1; my_typeof_t *q = &v; return fp() - *q; \}\n")
     }
+    t |> run("a `typeof` in a function type's parameters or result that no parameter list spells, and of an array or a function under a declarator, is the type clang resolves") @(t : T?) {
+        same_as_native(t, "p7_typeof_fn_params", "")
+        runs_clean(t, "typeof_array", "int main(void) \{ int arr[3] = \{ 1, 2, 3 \}; typeof(arr) *p = &arr; return (*p)[0] - 1; \}\n")
+        // a `typeof`'s expression text holding `(unnamed ` is no record's location
+        // a `va_arg`'s type is its expression's, libclang's, never another scope's reading of the spelling
+        runs_clean(t, "typeof_va_arg", "#include <stdarg.h>\nint f(void) \{ int x = 1; typeof(x) *p = &x; return *p; \}\nstatic double g(int n, ...) \{ double x = 0; va_list ap; va_start(ap, n); x = *va_arg(ap, typeof(x) *); va_end(ap); return x; \}\nint main(void) \{ double d = 2.0; return f() + (int) g(1, &d) - 3; \}\n")
+        runs_clean(t, "typeof_unnamed_text", "int main(void) \{ typeof(*\"(unnamed \") *p = 0; return p != 0; \}\n")
+        runs_clean(t, "typeof_fn_pointer", "static int one(void) \{ return 1; \}\nint main(void) \{ int (*fp)(void) = one; typeof(fp) *pp = &fp; return (*pp)() - 1; \}\n")
+    }
     t |> run("a record a `typeof`, a `sizeof`, a cast or a parameter list defines is a das struct, in a block too, where clang's dump writes no declaration of it") @(t : T?) {
         let text = same_as_native(t, "p7_typeof_records", "")
         // one definition for two variables is one struct
@@ -238,31 +342,99 @@ def test_gnu_keywords(t : T?) {
         // a function type's alignment is clang's 4, where das gives a function its pointer's 8
         has_text(t, text, "cstr(\"alignof %d %d %d %d\\n\"), int(uint64(4)), int(uint64(typeinfo alignof(type<void>))), int(uint64(4)),")
     }
-    t |> run("what the lowering refuses, each naming the construct") @(t : T?) {
-        rejects(t, "alignof_func_split", "#define D(x) (x(void) + x(void(void)))\nint main(void) \{ return (int) D(_Alignof) - 5; \}\n", "two `_Alignof` of one macro expansion that clang values apart are not lowered")
-        rejects(t, "alignof_split", "#define D(x) (x(char) + x(double))\nint main(void) \{ return (int)D(__alignof__) - 9; \}\n", "two `__alignof__` of one macro expansion that clang values apart are not lowered")
-        rejects(t, "typeof_split", "int f(void) \{ int x = 1; typeof(x) *p = &x; return *p; \}\nint g(void) \{ char x = 2; typeof(x) *p = &x; return *p; \}\nint main(void) \{ return f() + g() - 3; \}\n", "`typeof (x)`: a `typeof` libclang resolves to no one type")
-        // a type operand is no place the libclang pass reads a type of: the spelling of a `typeof`
-        // there is never resolved by another scope's declaration (`f`'s `x` is an `int`)
+    t |> run("a `typeof` of an object a `typeof` under a declarator declares is that object's type once, in a type operand, through a typedef and in every place a type is spelled") @(t : T?) {
+        same_as_native(t, "p7_typeof_chains", "")
+    }
+    t |> run("a `typeof` whose spelling names two types in two scopes is libclang's type of each declaration and each type operand, a header's field and a block's variable included") @(t : T?) {
+        let text = same_as_native(t, "p7_typeof_operands", "")
+        has_text(t, text, "var p : int[3]? = addr(arr)")
+        // the four shapes the lowering refused, each run as its native build
+        let split = "int f(void) \{ int x = 1; typeof(x) *p = &x; return *p; \}\nint g(void) \{ char x = 2; typeof(x) *p = &x; return *p; \}\n"
+        typeof_as_native(t, "typeof_split", split + "int main(void) \{ return f() + g() - 3; \}\n")
         let other_scope = "int f(void) \{ int x = 1; typeof(x) *p = &x; return *p; \}\n"
-        let operand = "a `typeof` under a declarator in the operand of `sizeof`, `_Alignof` or `va_arg` is not lowered yet"
-        rejects(t, "typeof_sizeof", other_scope + "int g(void) \{ double x = 0; return (int) sizeof(typeof(x)[3]); \}\nint main(void) \{ return f() + g() - 25; \}\n", "`typeof (x)[3]`: {operand}")
-        rejects(t, "typeof_alignof", other_scope + "int g(void) \{ double x = 0; return (int) _Alignof(typeof(x)[3]); \}\nint main(void) \{ return f() + g() - 9; \}\n", "`typeof (x)[3]`: {operand}")
-        rejects(t, "typeof_va_arg", "#include <stdarg.h>\n" + other_scope + "static double g(int n, ...) \{ double x = 0; va_list ap; va_start(ap, n); x = *va_arg(ap, typeof(x) *); va_end(ap); return x; \}\nint main(void) \{ double d = 2.0; return f() + (int) g(1, &d) - 3; \}\n", "`typeof (x) *`: {operand}")
+        typeof_as_native(t, "typeof_sizeof", other_scope + "int g(void) \{ double x = 0; return (int) sizeof(typeof(x)[3]); \}\nint main(void) \{ return f() + g() - 25; \}\n")
+        typeof_as_native(t, "typeof_alignof", other_scope + "int g(void) \{ double x = 0; return (int) _Alignof(typeof(x)[3]); \}\nint main(void) \{ return f() + g() - 9; \}\n")
         // a header outside the program spells the same `typeof` for another type
         mkdir(work_dir("typeof_inc"))
         fwrite(path_join(work_dir("typeof_inc"), "ext.h"), "extern long gx;\nstruct E \{ typeof(gx) *p; \};\n")
-        rejects(t, "typeof_header", "#include \"../typeof_inc/ext.h\"\nlong gx = 5;\nstatic void set(struct E *e) \{ e->p = &gx; \}\nint main(void) \{ struct E e; set(&e); double gx = 1.0; typeof(gx) *q = &gx; return (int) *e.p - 5 + (int) *q - 1; \}\n", "`typeof (gx)`: a `typeof` libclang resolves to no one type")
+        typeof_as_native(t, "typeof_header", "#include \"../typeof_inc/ext.h\"\nlong gx = 5;\nstatic void set(struct E *e) \{ e->p = &gx; \}\nint main(void) \{ struct E e; set(&e); double gx = 1.0; typeof(gx) *q = &gx; return (int) *e.p - 5 + (int) *q - 1; \}\n")
+    }
+    t |> run("what the lowering refuses, each naming the construct") @(t : T?) {
         // an empty range labels nothing, so its statement stands before the switch's first label
         rejects(t, "empty_range_first", "int main(void) \{ int x = 3; switch (x) \{ case 3 ... 2: return 9; case 3: return 0; default: return 1; \} \}\n", "a statement before the first case label is unreachable; not lowered")
-        // a record defined in a statement expression's block in a `typeof` is met by libclang in a declaration
-        // statement, and clang's dump writes neither
-        rejects(t, "typeof_stmt_record", "int main(void) \{ __typeof__((\{ struct \{ int a; \} r = \{ 1 \}; r; \})) w = \{ 0 \}; return w.a; \}\n", "typeof_stmt_record.c:1:32: `struct (unnamed at ")
-        rejects(t, "typeof_stmt_static", "int main(void) \{ static __typeof__((\{ struct \{ int a; \} r = \{ 1 \}; r; \})) w; return w.a; \}\n", "typeof_stmt_static.c:1:39: `struct (unnamed at ")
-        // a `typeof`'s expression text holding `(unnamed ` is read as a record's location that never closes
-        rejects(t, "typeof_unnamed_text", "int main(void) \{ typeof(*\"(unnamed \") *p = 0; return p != 0; \}\n", "unsupported type spelling `typeof (*\"(unnamed \") *`")
-        rejects(t, "typeof_array", "int main(void) \{ int arr[3] = \{ 1, 2, 3 \}; typeof(arr) *p = &arr; return (*p)[0] - 1; \}\n", "`typeof (arr) *`: a `typeof` of a function, an array or a pointer to one (`int[3]`) under a declarator is not lowered yet")
-        rejects(t, "typeof_fn_pointer", "static int one(void) \{ return 1; \}\nint main(void) \{ int (*fp)(void) = one; typeof(fp) *pp = &fp; return (*pp)() - 1; \}\n", "`typeof (fp) *`: a `typeof` of a function, an array or a pointer to one (`int (*)(void)`) under a declarator is not lowered yet")
+    }
+    rmdir_rec(work_root)
+    work_root = ""
+}
+
+[test]
+def test_block_scoped_types(t : T?) {
+    t |> run("a record a statement expression's block defines in a `typeof`, an automatic's, a `static` local's, a `sizeof`'s, a cast's, is a das struct") @(t : T?) {
+        let text = same_as_native(t, "p7_typeof_stmt_records", "")
+        // the variable's type is the statement expression's `struct T`, the later variable's the file's
+        has_text(t, text, "    var after : T = T(c = 7u8)\n")
+    }
+    t |> run("an enum a `typeof`, a `sizeof`, a cast or a parameter list defines in a block, and a block typedef's `typeof`'s record, union or enum, are declared where first used") @(t : T?) {
+        same_as_native(t, "p7_block_type_operands", "")
+    }
+    t |> run("a named record a `sizeof` defines in an `if`, a `switch`, a `while`, a `do`, a `for` or their substatement ends with that statement") @(t : T?) {
+        let text = same_as_native(t, "p7_statement_scoped_tags", "")
+        has_text(t, text, "    var after : T = T(c = 7u8)\n")
+    }
+    t |> run("a member of a file-scope tag in an `if`'s arms or condition, a `while`, a `do`, a `for` or a `switch` beside the statement's own record of that tag is the file's record, and a record nested in a block's record is the block's") @(t : T?) {
+        same_as_native(t, "p7_statement_scoped_members", "")
+    }
+    t |> run("a header's record first named in a block whose declaration or `sizeof` operand names a block's record of a tag the header's field names too keeps the header's record in that field") @(t : T?) {
+        mkdir(work_dir("header_tags"))
+        fwrite(path_join(work_dir("header_tags"), "th.h"), "struct T \{ int a; \};\nstruct A \{ struct T *q; \};\nextern struct T g;\n")
+        let head = "#include <stdio.h>\n#include \"../header_tags/th.h\"\nstruct T g = \{ 7 \};\nint main(void) \{\n    struct T \{ double z; char c; \};\n    struct T t1 = \{ 2.5, 'x' \};\n"
+        let tail = "    struct A a;\n    a.q = &g;\n    printf(\"%d %d %d\\n\", a.q->a, (int) t1.z, n);\n    return 0;\n\}\n"
+        typeof_as_native(t, "header_tag_decl", head + "    void (*fp)(struct A *, struct T *) = 0;\n    int n = fp == 0;\n" + tail)
+        typeof_as_native(t, "header_tag_operand", head + "    int n = (int) sizeof(void (*)(struct A *, struct T *));\n" + tail)
+    }
+    t |> run("a tag a statement defines names its record from the definition on: a `sizeof` or `_Alignof` of the tag earlier in the statement is the outer record's") @(t : T?) {
+        same_as_native(t, "p7_tag_scope_start", "")
+    }
+    t |> run("a file-scope enum tag a block defines again is the block's own numbered enum from its definition to its scope's end, its constants hiding the file's there, and a use earlier in the statement names the outer enum") @(t : T?) {
+        let text = same_as_native(t, "p7_block_enum_tags", "")
+        has_text(t, text, "        let _c_in : E1 = E1.X\n")
+        has_text(t, text, "            let third : E2 = E2.B\n")
+        has_text(t, text, "        printf(cstr(\"%d\\n\"), int(E1.B))\n")
+        has_text(t, text, "typeinfo sizeof(type<E1>)) + uint64(typeinfo sizeof(type<E4>))")
+        has_text(t, text, "            let z : E4 = E4.Q\n")
+    }
+    t |> run("a block's enum of a file-scope record's tag, and a block's record of a file-scope enum's tag, are das types of their own") @(t : T?) {
+        let text = same_as_native(t, "p7_block_enum_struct", "")
+        has_text(t, text, "enum E1 \{")
+        has_text(t, text, "enum F1 \{")
+    }
+    t |> run("two anonymous enums one macro expansion defines are two enums") @(t : T?) {
+        typeof_as_native(t, "anon_macro_enums", "#define TWO enum \{ A1 = 3 \} x = A1; enum \{ B1 = 5 \} y = B1;\nTWO\nint main(void) \{ return x + y - 8; \}\n")
+    }
+    rmdir_rec(work_root)
+    work_root = ""
+}
+
+[test]
+def test_instances(t : T?) {
+    t |> run("a block's `typedef T *T` in a `.def` included under int, unsigned, double, short, unsigned short and long long, twice in one function, over one buffer under int and unsigned, and in one macro argument expanded under two types, is each instance's own type") @(t : T?) {
+        same_as_native(t, "p9_instance_typedefs", "")
+    }
+    t |> run("an enum constant a `.def` names, included under two enums defining it in two functions and twice in one function, and one macro argument expanded under two, is each instance's own enum's") @(t : T?) {
+        same_as_native(t, "p9_instance_enum_refs", "")
+    }
+    t |> run("a `sizeof`, an `_Alignof`, an `__alignof__`, a `__builtin_types_compatible_p`, a `__builtin_classify_type` and a `__builtin_offsetof` one macro expansion spells twice from one token, or a `.def` included under two types spells, is each instance's own value") @(t : T?) {
+        same_as_native(t, "p9_instance_traits", "")
+    }
+    t |> run("an enum two inclusions of one `.def` or one macro expansion define at one location, unnamed or named, at file scope, in a block, in two functions, naming an array's bound, a member's or a typedef's, is each instance's own enum") @(t : T?) {
+        same_as_native(t, "p9_instance_enums", "")
+    }
+    t |> run("a `typeof` in the type operand of a `sizeof` or an `_Alignof` that a `.def` included under three types in one function and in another, or one macro argument expanded under two, spells at one location is each instance's own type") @(t : T?) {
+        same_as_native(t, "p9_instance_typeof_operands", "")
+    }
+    t |> run("two `_Alignof` or `__alignof__` one macro expansion spells from one token are each clang's value") @(t : T?) {
+        typeof_as_native(t, "alignof_func_split", "#define D(x) (x(void) + x(void(void)))\nint main(void) \{ return (int) D(_Alignof) - 5; \}\n")
+        typeof_as_native(t, "alignof_split", "#define D(x) (x(char) + x(double))\nint main(void) \{ return (int)D(__alignof__) - 9; \}\n")
     }
     rmdir_rec(work_root)
     work_root = ""
@@ -289,6 +461,8 @@ def test_gnu_builtins(t : T?) {
         has_text(t, text, "    return invoke(_c___builtin_constant_p, 3)\n")
         // the builtin itself, beside them, is still clang's answer
         has_text(t, text, "p7_shadowed_builtins__through_local(), 1)\n")
+        // a local of its name called in the builtin's argument is no nested builtin: the outer call is clang's 0
+        has_text(t, text, "def private p7_shadowed_builtins__local_in_argument(v : int) : int \{\n    return 0\n\}\n")
     }
     t |> run("the checked arithmetic builtins: operands and result of any integer types, the typed spellings, an operand as the result") @(t : T?) {
         let text = same_as_native(t, "p7_overflow_builtins", "")
@@ -297,10 +471,12 @@ def test_gnu_builtins(t : T?) {
         has_text(t, text, "    n++\n    if (c_add_overflow(a, n, addr(a))) \{\n")
         has_text(t, text, "require c_runtime/c_builtins\n")
     }
-    t |> run("what the lowering refuses, each naming the construct") @(t : T?) {
+    t |> run("two `__builtin_classify_type` or `__builtin_types_compatible_p` one macro expansion spells from one token are each clang's value") @(t : T?) {
         let nested = "#define C(x) __builtin_classify_type(x)\n#define T(a, b) __builtin_types_compatible_p(a, b)\n"
-        rejects(t, "classify_split", nested + "#define BOTH(a, b) (C(a) + C(b))\nint main(void) \{ int i = 0; double d = 0; return BOTH(i, d) - 9; \}\n", "two `__builtin_classify_type` of one macro expansion that clang values apart are not lowered")
-        rejects(t, "compatible_split", nested + "#define BOTH(a, b, c) (T(a, b) + T(a, c))\nint main(void) \{ return BOTH(int, int, char) - 1; \}\n", "two `__builtin_types_compatible_p` of one macro expansion that clang values apart are not lowered")
+        typeof_as_native(t, "classify_split", nested + "#define BOTH(a, b) (C(a) + C(b))\nint main(void) \{ int i = 0; double d = 0; return BOTH(i, d) - 9; \}\n")
+        typeof_as_native(t, "compatible_split", nested + "#define BOTH(a, b, c) (T(a, b) + T(a, c))\nint main(void) \{ return BOTH(int, int, char) - 1; \}\n")
+    }
+    t |> run("what the lowering refuses, each naming the construct") @(t : T?) {
         // clang's 4 is not GCC's 1: a plain, a qualified and a typedef'd `_Bool`; a pointer to one is clang's value
         let of_bool = "`__builtin_classify_type` of a `_Bool` is not lowered (clang's value is not GCC's)"
         rejects(t, "classify_bool", "int main(void) \{ _Bool b = 1; return __builtin_classify_type(b) - 1; \}\n", of_bool)
