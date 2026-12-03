@@ -298,6 +298,9 @@ def test_gnu_keywords(t : T?) {
         // a function type's alignment is clang's 4, where das gives a function its pointer's 8
         has_text(t, text, "cstr(\"alignof %d %d %d %d\\n\"), int(uint64(4)), int(uint64(typeinfo alignof(type<void>))), int(uint64(4)),")
     }
+    t |> run("a `typeof` of an object a `typeof` under a declarator declares is that object's type once, in a type operand, through a typedef and in every place a type is spelled") @(t : T?) {
+        same_as_native(t, "p7_typeof_chains", "")
+    }
     t |> run("a `typeof` whose spelling names two types in two scopes is libclang's type of each declaration and each type operand, a header's field and a block's variable included") @(t : T?) {
         let text = same_as_native(t, "p7_typeof_operands", "")
         has_text(t, text, "var p : int[3]? = addr(arr)")

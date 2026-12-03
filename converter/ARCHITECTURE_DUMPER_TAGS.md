@@ -70,7 +70,9 @@ libclang's canonical type of that declaration, by its key and its spelling (`typ
 `typeof (x) *p` in two functions whose `x` differ is each function's. A `typeof (e)` in the type
 operand of a `sizeof` or an `_Alignof`, whose operand expressions the JSON leaves out, is libclang's
 type of `(e)`, the operator's child that the file or a macro's body spells after `typeof`, in source
-order by the operator's key (`register_typeof_operands`); where the dump's `typeof`s there do not
+order by the operator's key (`register_typeof_operands`), paired with the operand's `typeof`s as the
+source spells them (the JSON's `qualType`: the desugared `typeof (n)[3]` of `typeof (b)` holds `b`'s
+declared type, and of a typedef name its declaration's); where the dump's `typeof`s there do not
 pair with those one by one (a `typeof` of a type name beside one), the operand fails closed. Any
 other spelling takes a whole spelling's canonical one where every place that spells it whole names
 one type, else puts the canonical spelling in the place of each `typeof (...)` before it reads the

@@ -3821,7 +3821,12 @@ def private dump_sizeof(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) :
         d.type_operand = true
         d.operand_key = empty(d.shared_tags) ? "" : begin_key(d, js)
         d.operand_site = begin_key(d, js)
-        of_t = type_from_qual(d, type_spelling(d, arg_type), at)
+        // an operand whose type holds a `typeof` is read as the source spells it, whose
+        // `typeof (e)`s libclang's operands follow: the desugared spelling of `typeof (b)` is
+        // `b`'s declared type, `typeof (n)[3]`, and of a typedef name `TB` its declaration's
+        let named = arg_type?["qualType"] ?? ""
+        let sugared = find(named, TYPEOF) >= 0 || find(arg_type?["desugaredQualType"] ?? "", TYPEOF) >= 0
+        of_t = type_from_qual(d, sugared ? named : type_spelling(d, arg_type), at)
         d.operand_site = ""
         d.operand_key = ""
         d.type_operand = false
