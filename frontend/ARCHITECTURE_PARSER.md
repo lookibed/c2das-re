@@ -60,7 +60,7 @@ records each, so `c_token_index` maps a pragma's `emitted` count to a token. A `
 pp-token of kind OTHER are `CTok.UNKNOWN` tokens (`ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags`).
 
 Directives are the preprocessor's: a line marker, `#line`, `#pragma` and every other directive
-are done there, and a `#` or `##` the preprocessor hands out is an UNKNOWN token. A pragma the
+are done there, and a `#` or `##` the preprocessor hands out is a `CTok.UNKNOWN` token. A pragma the
 preprocessor records in `pp.pragmas` is refused at its place, `the pragma '#pragma <text>' is not
 parsed`, unless the C-IR may pass it by (`PASSED_PRAGMAS`): a `GCC diagnostic`, `clang diagnostic`
 or `message` pragma and `#ident` change no C-IR. A `pack` is in `pp.packs`, read by the record
