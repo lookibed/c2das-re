@@ -1533,6 +1533,31 @@ def test_pragma_operands_unprinted(t : T?) {
     }
 }
 
+[test(description = "the print view reads clang's -E stream: a pack's and a STDC FENV_ROUND's operands stay as written, so a _Pragma, push_macro or poison among them does nothing and makes no entry; a message's operands expand, its inner pragma's entry made before its own; a diagnostic pragma that does not act is no entry in either view (clang 22 -E: probes pragma6b a7, a12, f3 k06, k10, k10c, k20)")]
+def test_pragma_print_view(t : T?) {
+    let cases <- [
+        ("#define foo _Pragma(\"GCC poison x\")\n#pragma pack(foo)\nint x;\n", "int x ;", "2:2@0 ignored 0 -> 0 || ", "W 2:14 unknown action for '#pragma pack' - ignored"),
+        ("#define X 1\n#define foo _Pragma(\"push_macro(\\\"X\\\")\")\n#pragma pack(foo)\n#undef X\n#pragma pop_macro(\"X\")\nint f = X;\n",
+         "int f = X ;", "3:2@0 ignored 0 -> 0 || ", "W 3:14 unknown action for '#pragma pack' - ignored | W 5:9 pragma pop_macro could not pop 'X', no matching push_macro"),
+        ("#define foo _Pragma(\"GCC poison x\") 4\n#pragma pack(foo)\nstruct S \{ char c; int x; \};\n", "struct S \{ char c ; int x ; \} ;", "2:2@0 ignored 0 -> 0 || ",
+         "W 2:14 unknown action for '#pragma pack' - ignored"),
+        ("#define foo _Pragma(\"pack(2)\")\n#pragma STDC FENV_ROUND foo\n", "", " || 2:2@0 STDC FENV_ROUND foo", "W 2:25 invalid or unsupported rounding mode in '#pragma STDC FENV_ROUND' - ignored"),
+        ("#define foo \"m\" _Pragma(\"pack(2)\")\n#pragma message(foo)\nint i;\n", "int i ;", "2:17@0 set 2 -> 2 || 2:2@0 message(\"m\")", ""),
+        ("#define foo ignored \"-Wunused-variable\"\n#pragma clang diagnostic foo\n#pragma GCC diagnostic pop\n#pragma GCC diagnostic push x\n#pragma GCC diagnostic pop\nint i;\n",
+         "int i ;", " || 4:2@0 GCC diagnostic push x | 5:2@0 GCC diagnostic pop",
+         "W 2:29 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 3:27 pragma diagnostic pop could not pop, no matching push | W 4:29 unexpected token in pragma diagnostic"),
+    ]
+    for (c in cases) {
+        var pp <- started([("main.c", c._0)])
+        pp.print_view = true
+        t |> equal(stream(pp), c._1, c._0)
+        var inscope packs <- [for (p in pp.packs); "{p.line}:{p.col}@{p.emitted} {p.action} {p.value} -> {p.current}{p.unprinted ? " unprinted" : ""}"]
+        var inscope pragmas <- [for (p in pp.pragmas); "{p.line}:{p.col}@{p.emitted} {p.text}{p.unprinted ? " unprinted" : ""}"]
+        t |> equal("{join(packs, " | ")} || {join(pragmas, " | ")}", c._2, c._0)
+        t |> equal(diagnostics(pp), c._3, c._0)
+    }
+}
+
 [test(description = "a system header switch placed before one already made on a later line - a _Pragma a call's expansion places at its name, after a line marker inside the call's arguments - replaces the later one, so the header is a system one from the _Pragma's line on and its warnings are hidden as clang hides them (clang 22 -E: probe fixup_b/B17)")]
 def test_system_switch_before_a_later_one(t : T?) {
     let files <- [("h.h", "#define M(x) _Pragma(\"GCC system_header\") x\nM(\n# 20 \"h.h\" 3\n1)\n#define X 1\n#define X 2\n")]

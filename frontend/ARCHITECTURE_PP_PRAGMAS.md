@@ -22,7 +22,10 @@ tokens`, the alignment's) and is an `ignored` entry that keeps the alignment, as
 prints its line; a `_Pragma` the operands expand to makes its entry `unprinted`, as `-E` prints the
 pack line unexpanded (`expand_unprinted_operands`, shared with `STDC FENV_ROUND`, whose line `-E` prints
 unexpanded too; `push_macro`, `pop_macro` and `GCC warning`/`error` expand their operands in `-E`, so an
-entry made there is printed); a `pop` on an empty stack warns and is still an entry, one
+entry made there is printed). The print view (`Preprocessor.print_view`, set by the token oracle, which
+reads clang's `-E` stream) reads those operands as written, as `-E` neither expands them nor runs a
+`_Pragma` among them: no `_Pragma`, `push_macro` or poison there acts, and the pack is read from its
+tokens as spelled. A `pop` on an empty stack warns and is still an entry, one
 naming both a tag and a value warns first; each pack warning is clang's compile's, not `-E`'s
 (`compile`).
 
@@ -40,7 +43,8 @@ kept, as no PP diagnostic carries a note.
 `#pragma GCC poison` and `clang poison`, `#pragma GCC error` and `GCC warning` are done
 as `ARCHITECTURE_PP.md` section 54 says and are no entry: clang's `-E` prints no poison line, and a message is a
 diagnostic. Every other pragma (`#pragma warning(...)`, `#pragma GCC ...`, `#pragma` alone) is a
-`PpPragma` in `pp.pragmas`: its place, the tokens handed out before it, and its tokens spelled with
+`PpPragma` in `pp.pragmas`. `#pragma message` expands its operands first, as clang's `-E` prints them
+expanded, so the entry of a `_Pragma` among them comes before its own. An entry keeps its place, the tokens handed out before it, and its tokens spelled with
 a blank where the source had space, for the C-IR's ledger. `#pragma GCC dependency` checks its file
 first (`dependency`), at the name: no `"name"` or `<name>` and an empty one are errors, a file the
 search does not find fatal; the file's time goes uncompared, as the provider has none.
@@ -54,7 +58,9 @@ it among the pragmas. Anything but a plain or wide string literal after it is cl
 
 `#pragma clang diagnostic` and `#pragma GCC diagnostic` stay ledger entries, and their operands are
 checked as clang's handler reads them, unexpanded (a macro naming an action or a string is not
-replaced), each check a warning of clang's `-E` and compile alike (`diagnostic_operands`). The
+replaced), each check a warning of clang's `-E` and compile alike (`diagnostic_operands`). Only one
+that acts is an entry - a `push`, a `pop` that takes one, a severity with a known group and nothing
+after it -, as clang's `-E` prints no line of the rest (`check_ledger_operands`). The
 word after `diagnostic` must be `push`, `pop`, `ignored`, `warning`, `error` or `fatal`: a token
 that is no name warns "pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or
 'pop'" at itself, a name that is none of them at the token after it, and none at all at the line's

@@ -7,7 +7,7 @@ Companion to `ARCHITECTURE.md` in this folder, its section 8.
 `--pp6` is the expansion oracle of section 5 over every corpus, with `gcc -E` as a second
 reference. `--fast` names the fixtures, the own headers, c-testsuite and the committed lists of
 the oracle's own fixtures, which need no fetch (`corpus/pp6.txt`, `std.txt`, `hideset.txt`,
-`hideset2.txt`; `PP6_FAST`); `--full` adds gcc-torture, every project's units - Lua under its
+`hideset2.txt`, `pragma_operands.txt` - pragmas whose operands come from a macro; `PP6_FAST`); `--full` adds gcc-torture, every project's units - Lua under its
 sidecar's defines, PureDOOM's units and host and chibicc's units under theirs, the Rust checkout's
 projects (each translation unit and its bench twin under `clang_args` and both sides' defines) -
 and every other list of `corpus/`: mcpp's `n.*`, `e.*`, `i.*` and `u.*`, `gcc.dg/cpp` with

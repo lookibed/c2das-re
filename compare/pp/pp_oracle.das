@@ -828,6 +828,7 @@ def private note_error_place(pp : Preprocessor; pname : int; pline : uint; line 
 def pp2_tokens(unit : string; entries, search : array<string>; var result : Pp2Result; system_from : int = -1) : array<Pp2Token> {
     var tokens : array<Pp2Token>
     var pp : Preprocessor
+    pp.print_view = true
     let started = (result.expanded ? pp_expand_start(pp, new PpFioProvider(), unit, entries, search, ORACLE_EPOCH, system_from)
                                    : pp_start(pp, new PpFioProvider(), unit, entries, search, system_from))
     if (!started) {

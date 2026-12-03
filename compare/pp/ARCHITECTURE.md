@@ -86,7 +86,8 @@ It starts clang and gcc, so it lives outside `frontend/`, whose code starts no p
   repository root; `fetch.sh` fetches the outside ones into `compare/pp/fetch/` (gitignored) at
   their `VERSIONS.md` pins. `fixtures/pp6/` - the inputs of those lists written here: the C11
   6.10.3.5 examples and macro tricks (`std/`), the hide-set tests (`hideset/`, `hideset2/`), the
-  macro libraries' units (`macrolibs/`), and the oracle's own units: `impl_line.c`, which clang and
+  pragmas whose operands come from a macro, clang's `-E` stream and its refusals
+  (`pragma_operands/`), the macro libraries' units (`macrolibs/`), and the oracle's own units: `impl_line.c`, which clang and
   gcc disagree on and the preprocessor reads as clang, and `impl_colons.c`, which it reads as gcc
   (both in `corpus/pp6.txt`), and `impl_ucn.c`, which it reads as clang (a test's unit).
 - The tests are `compare/tests/test_pp_oracle.das`.
@@ -153,7 +154,10 @@ it keeps, and each `#ident` or `#sccs`, as a `#pragma` or `#ident` line of its o
 token dump takes as a directive, not tokens; PP.2 keeps them in its ledgers, not its stream. So
 the oracle counts those lines of the `-E` output (`pragma_lines`) against PP.2's pragma and pack
 entries, an ignored pack's included and an `unprinted` one (a `_Pragma` the operands of a pack
-or a `STDC FENV_ROUND` expand to, which `-E` never expands) not, and places each: a line's place is the count of clang's tokens on the lines before it
+or a `STDC FENV_ROUND` expand to, which `-E` never expands) not, and places each. PP.2 runs in the
+print view (`Preprocessor.print_view`, `frontend/ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas`): those
+operands stay as written, so no such entry is made and the `unprinted` skip guards only a reader that
+is not the oracle's. Each place: a line's place is the count of clang's tokens on the lines before it
 (`pragma_places`), an entry's the tokens PP.2 handed out before it (`emitted`). Clang prints a
 `#pragma GCC warning` or `GCC error` too, which PP.2 raises as a diagnostic and keeps in no ledger
 (`frontend/ARCHITECTURE_PP.md#pp-poison`), so such a line is not counted: its kind is the whole

@@ -39,7 +39,7 @@ let KNOWN_DIFFERENCES = "compare/pp/known_differences.txt"
 //! The corpora of the fast set: the fixtures, the own headers, c-testsuite and the committed lists
 //! of the oracle's own fixtures, which need no fetch.
 let PP6_FAST <- ["frontend", "pp2", "pp3", "pp4", "c-testsuite", "compare/pp/corpus/pp6.txt", "compare/pp/corpus/std.txt",
-                 "compare/pp/corpus/hideset.txt", "compare/pp/corpus/hideset2.txt"]
+                 "compare/pp/corpus/hideset.txt", "compare/pp/corpus/hideset2.txt", "compare/pp/corpus/pragma_operands.txt"]
 
 //! The named corpora the full set adds before every list of `PP6_LISTS`: gcc-torture and every
 //! project's units.

@@ -1540,10 +1540,10 @@ def test_forced_include(t : T?) {
 [test(description = "the corpora and sets: the fast set's names, its fixture lists among them, the full set adding the programs and every other committed list in name order, a list corpus not strict, a named one strict; an unknown or missing corpus, a list with no unit, a list unit whose file or include folder is missing are errors")]
 def test_pp6_corpora(t : T?) {
     t |> equal(join(pp6_set(false), " "),
-               "frontend pp2 pp3 pp4 c-testsuite compare/pp/corpus/pp6.txt compare/pp/corpus/std.txt compare/pp/corpus/hideset.txt compare/pp/corpus/hideset2.txt")
+               "frontend pp2 pp3 pp4 c-testsuite compare/pp/corpus/pp6.txt compare/pp/corpus/std.txt compare/pp/corpus/hideset.txt compare/pp/corpus/hideset2.txt compare/pp/corpus/pragma_operands.txt")
     let full <- pp6_set(true)
-    t |> equal(join([for (i in range(9, 14)); full[i]], " "), "gcc-torture lua doom chibicc projects")
-    t |> success(length(full) > 14 && full[14] == "compare/pp/corpus/gcc_dg_cpp.txt", join(full, " "))
+    t |> equal(join([for (i in range(10, 15)); full[i]], " "), "gcc-torture lua doom chibicc projects")
+    t |> success(length(full) > 15 && full[15] == "compare/pp/corpus/gcc_dg_cpp.txt", join(full, " "))
     t |> equal(length([for (n in full); n; where n == "compare/pp/corpus/std.txt"]), 1)
     var error : string
     let hs <- pp6_corpus(getcwd(), "compare/pp/corpus/hideset.txt", error)
@@ -1698,6 +1698,15 @@ def test_pp6_known_difference_not_in_strict(t : T?) {
     let rc5 = run_pp6_cli(["--known-differences", known, unit], env, out)
     t |> equal(rc5, 1, out)
     t |> success(find(out, "c89_comment.c: differs\n") >= 0 && find(out, "1 differ,") >= 0, out)
+}
+
+[test(description = "the pragma-operand units: a pragma clang's -E prints unexpanded (pack, STDC) keeps its operands as written, so no _Pragma, push_macro or poison among them acts; message expands, its inner pragma's line printed first; a diagnostic pragma that does not act prints no line; the five clang -E refuses are refused by both at clang's line", timeout = 1200)]
+def test_pp6_pragma_operand_units(t : T?) {
+    var out : string
+    let rc = run_pp6_cli(["--list", "compare/pp/corpus/pragma_operands.txt"], array<string>(), out)
+    t |> equal(rc, 0, out)
+    t |> success(find(out, "pragma_operands.txt (pp6): 85 units, 80 clean, 5 refused by both,") >= 0, out)
+    t |> success(find(out, " 0 differ,") >= 0, out)
 }
 
 [test(description = "a unit clang refuses in a strict corpus is a reference failure, unlisted here, and fails the run, though the preprocessor refuses it at the same line", timeout = 1200)]
