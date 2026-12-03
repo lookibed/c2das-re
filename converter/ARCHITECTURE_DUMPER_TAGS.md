@@ -2,7 +2,7 @@
 
 Companion to `ARCHITECTURE.md` in this folder, continuing section 3 of `ARCHITECTURE_DUMPER.md`.
 
-### A struct or union tag defined again in a block {#shared-tags}
+### A tag defined again in a block {#shared-tags}
 
 C lets a block define a tag again (`struct T { int y; }` inside a block of a function, beside a
 file-scope `struct T`), which hides the outer definition until the block ends. The JSON dump
@@ -48,8 +48,13 @@ spells both types `struct T`, so its spelling alone cannot tell them apart; libc
   tag; the other two fail closed when the file defines it more than once. A first `struct W *b`
   of a tag defined once is that definition, as before (W's one file-scope definition later).
 
-An enum tag defined again in a block fails closed: its constants bind by location, its type by
-spelling.
+An enum tag defined again in a block is one more such tag: the block's enum is numbered (`enum
+E1`), bound from its definition to its scope's end, noted for expressions (a function type's
+parameters and result included, `int (*)(enum E)`) and type operands, and anchored like a
+record. Its constants bind by location, so the block's `B` hides the file's until the block
+ends. An enum whose tag a record of the unit has (`struct E` outside, `enum E` in a block: one
+name space of tags) is keyed apart the same way, so the two are two das types
+(`share_enum_tags`).
 
 ### GNU `typeof` and `__alignof__`
 

@@ -540,8 +540,12 @@ def p2_enum_fixtures(t : T?) {
         has_text(t, text, "p[int(t)]")
         has_text(t, text, "fixed_array(neg.N_HIGH, enum_from_int(type<neg>, 0))")
     }
+    t |> run("two functions' block enums of one tag are each block's own enum") @(t : T?) {
+        converts(t, "same_tag", "static int f(void) \{ enum e \{ A = 1 \}; return A; \}\nstatic int g(void) \{ enum e \{ B = 2 \}; return B; \}\nint main(void) \{ return f() + g(); \}\n")
+        var out : string
+        t |> equal(run_tier(converted_path("same_tag"), "interp", work_root, out, CONVERTED_MODULES), 3, out)
+    }
     t |> run("enums the dumper refuses, each with a located message naming the construct") @(t : T?) {
-        rejects(t, "same_tag", "static int f(void) \{ enum e \{ A = 1 \}; return A; \}\nstatic int g(void) \{ enum e \{ B = 2 \}; return B; \}\nint main(void) \{ return f() + g(); \}\n", "defined more than once")
         rejects(t, "packed", "enum __attribute__((packed)) P \{ P1 = 1 \};\nint main(void) \{ enum P p = P1; return p; \}\n", "bits wide")
     }
     t |> run("an enum a `sizeof` defines in a block is declared where it is first used") @(t : T?) {

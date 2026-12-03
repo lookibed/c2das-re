@@ -50,16 +50,18 @@ struct ClangRecord {
 // the integer type clang chose for it
 struct ClangEnum {
     spelling : string
+    c_spelling : string
     items : array<CirEnumItem>
     underlying_w : int64
     underlying_signed : bool
-    spelling_shared : bool
 }
 
 // an enum constant the source spells, by its enum's spelling
 struct ClangEnumRef {
     item : string
     enum_spelling : string
+    // the key of the enum's definition, which names it where blocks define its tag again
+    enum_key : string
 }
 
 def private is_constant(r : ClangEnumRef) : bool => !empty(r.item)
@@ -478,6 +480,26 @@ def private cursor_offset(var c : CXCursor) : int {
     return int(offset)
 }
 
+// an enum whose tag a record of the unit has too (`struct E` at file scope, `enum E` in a block:
+// one name space of tags, two das types) is keyed apart like a tag defined again, so
+// `name_shared_tags` numbers it and the scopes name it
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#shared-tags")]
+def private share_enum_tags(var d : Dumper) {
+    var record_tags : table<string>
+    for (rec in d.records) {
+        record_tags |> insert(tag_of(rec.c_spelling))
+    }
+    for (eidx in range(length(d.enums))) {
+        let spelling = d.enums[eidx].spelling
+        if (find(spelling, "#") < 0 && key_exists(record_tags, tag_of(spelling))) {
+            d.shared_tags |> insert(spelling)
+            d.enums[eidx].spelling = "{spelling}#{eidx}"
+            d.enum_by_spelling |> erase(spelling)
+            d.enum_by_spelling[d.enums[eidx].spelling] = eidx
+        }
+    }
+}
+
 // each record whose tag another definition took first gets the first numbered tag no record,
 // enum or typedef of the unit spells (`struct T` again in a block is `struct T1`)
 [arch(at="ARCHITECTURE_DUMPER_TAGS.md#shared-tags")]
@@ -513,6 +535,21 @@ def private name_shared_tags(var d : Dumper) {
         d.records[ridx].spelling = "{d.records[ridx].is_union ? "union" : "struct"} {tag}{n}"
         d.record_by_spelling |> erase(temp)
         d.record_by_spelling[d.records[ridx].spelling] = ridx
+    }
+    for (eidx in range(length(d.enums))) {
+        let temp = d.enums[eidx].spelling
+        if (find(temp, "#") < 0) {
+            continue
+        }
+        let tag = tag_of(d.enums[eidx].c_spelling)
+        var n = 1
+        while (key_exists(taken, "{tag}{n}")) {
+            n++
+        }
+        taken |> insert("{tag}{n}")
+        d.enums[eidx].spelling = "enum {tag}{n}"
+        d.enum_by_spelling |> erase(temp)
+        d.enum_by_spelling[d.enums[eidx].spelling] = eidx
     }
 }
 
@@ -668,7 +705,7 @@ def private note_operand_records(var d : Dumper; var c : CXCursor; key : string)
         if (clang_isExpression(kind) != 0u) {
             return CXChildVisitResult.Continue
         }
-        if (kind == CXCursorKind.TypeRef || kind == CXCursorKind.StructDecl || kind == CXCursorKind.UnionDecl) {
+        if (kind == CXCursorKind.TypeRef || kind == CXCursorKind.StructDecl || kind == CXCursorKind.UnionDecl || kind == CXCursorKind.EnumDecl) {
             note_type_record(d, clang_getCursorType(kid), key, d.operand_records)
             return CXChildVisitResult.Continue
         }
@@ -749,18 +786,30 @@ def private note_type_record(var d : Dumper; typ : CXType; key : string; var not
     while (t.kind == CXTypeKind.Pointer || t.kind == CXTypeKind.ConstantArray || t.kind == CXTypeKind.IncompleteArray) {
         t = clang_getCanonicalType(t.kind == CXTypeKind.Pointer ? clang_getPointeeType(t) : clang_getArrayElementType(t))
     }
-    if (t.kind != CXTypeKind.Record) {
+    if (t.kind == CXTypeKind.FunctionProto || t.kind == CXTypeKind.FunctionNoProto) {
+        // a function type names its result's and its parameters' tags (`int (*)(enum E)`)
+        note_type_record(d, clang_getResultType(t), key, notes)
+        for (i in range(max(clang_getNumArgTypes(t), 0))) {
+            note_type_record(d, clang_getArgType(t, uint(i)), key, notes)
+        }
+        return
+    }
+    if (t.kind != CXTypeKind.Record && t.kind != CXTypeKind.Enum) {
         return
     }
     var definition = clang_getCursorDefinition(clang_getTypeDeclaration(t))
     if (clang_Cursor_isNull(definition) != 0) {
         return
     }
-    let ridx = d.record_by_loc?[cursor_key(d, definition)] ?? -1
-    if (ridx < 0 || !key_exists(d.shared_tags, d.records[ridx].c_spelling)) {
+    let is_enum = t.kind == CXTypeKind.Enum
+    let ridx = is_enum ? (d.enum_by_loc?[cursor_key(d, definition)] ?? -1) : (d.record_by_loc?[cursor_key(d, definition)] ?? -1)
+    if (ridx < 0) {
         return
     }
-    let tag = d.records[ridx].c_spelling
+    let tag = is_enum ? d.enums[ridx].c_spelling : d.records[ridx].c_spelling
+    if (!key_exists(d.shared_tags, tag)) {
+        return
+    }
     let known = key_exists(notes, key) && key_exists(notes[key], tag) ? notes[key][tag] : ridx
     notes[key][tag] = known == ridx ? ridx : -1
 }
@@ -783,11 +832,18 @@ def private register_enum(var d : Dumper; var c : CXCursor) {
         return CXChildVisitResult.Continue
     }
     let idx = length(d.enums)
-    // block-scoped enums of one tag cannot be told apart by the dump's spelling
-    let earlier = d.enum_by_spelling?[en.spelling] ?? -1
-    if (earlier >= 0) {
-        d.enums[earlier].spelling_shared = true
-        en.spelling_shared = true
+    en.c_spelling = en.spelling
+    if (key_exists(d.enum_by_spelling, en.spelling)) {
+        if (is_unnamed_tag(tag_of(en.spelling))) {
+            fail(d, "anonymous enums from one macro expansion are not dumped yet", cursor_loc(c))
+            return
+        }
+        // a tag defined again in another scope: keyed apart until `name_shared_tags` names it
+        d.shared_tags |> insert(en.spelling)
+        en.spelling = "{en.spelling}#{idx}"
+    }
+    if (!in_block_scope(c) && !is_unnamed_tag(tag_of(en.spelling))) {
+        d.file_record_by_tag[en.c_spelling] = idx
     }
     d.enum_by_spelling[en.spelling] = idx
     d.enum_by_loc[cursor_key(d, c)] = idx
@@ -807,13 +863,20 @@ def private own_spelling(var d : Dumper; var c : CXCursor; tag : string) : strin
 }
 
 // the enum constant a `DeclRefExpr` names, with its enum's spelling; empty for any other cursor
-def private enum_constant_of(var c : CXCursor) : ClangEnumRef {
+def private enum_constant_of(var d : Dumper; var c : CXCursor) : ClangEnumRef {
     var ref = clang_getCursorReferenced(c)
     if (clang_getCursorKind(ref) != CXCursorKind.EnumConstantDecl) {
         return ClangEnumRef()
     }
     var owner = clang_getCursorSemanticParent(ref)
-    return ClangEnumRef(item = string(clang_getCursorSpelling(ref)), enum_spelling = unscoped_spelling(string(clang_getTypeSpelling(clang_getCursorType(owner)))))
+    return ClangEnumRef(item = string(clang_getCursorSpelling(ref)), enum_spelling = unscoped_spelling(string(clang_getTypeSpelling(clang_getCursorType(owner)))), enum_key = cursor_key(d, owner))
+}
+
+// the enum type of the enum constant `ref` names: its own definition's, a block's that defines
+// the tag again included
+def private ref_enum_type(var d : Dumper; ref : ClangEnumRef; at : CirLoc) : int {
+    let eidx = d.enum_by_loc?[ref.enum_key] ?? -1
+    return enum_type(d, eidx >= 0 ? d.enums[eidx].spelling : tagged_spelling(d, ref.enum_spelling), at)
 }
 
 // the dimensions of an array declarator, outermost first: libclang lists the size expressions
@@ -827,7 +890,7 @@ def private register_dims(var d : Dumper; var c : CXCursor) {
         if (clang_isExpression(kk) == 0u || clang_equalCursors(kid, init) != 0u) {
             return CXChildVisitResult.Continue
         }
-        let ref = enum_constant_of(kid)
+        let ref = enum_constant_of(d, kid)
         dims |> push(ref)
         named = named || is_constant(ref)
         return CXChildVisitResult.Continue
@@ -1894,7 +1957,7 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
         } elif (kind == CXCursorKind.DeclRefExpr) {
             // a reference to an enum constant resolves by its location, since C scopes let
             // two enums of one file spell the same constant name
-            let ref = enum_constant_of(kid)
+            let ref = enum_constant_of(d, kid)
             if (is_constant(ref)) {
                 d.enum_ref_by_loc[cursor_key(d, kid)] = ref
             }
@@ -2031,6 +2094,7 @@ def private collect_records(var d : Dumper; frontend : array<string>; inputs : a
         }
         var root = clang_getTranslationUnitCursor(unit)
         walk_records(d, root)
+        share_enum_tags(d)
         if (!empty(d.case_rewrites)) {
             refold_case_labels(d, idx, args)
         }
@@ -2950,7 +3014,8 @@ def private tagged_type(var d : Dumper; qt : string; at : CirLoc) : int {
         return empty(spelling) ? -1 : record_type(d, spelling, at)
     }
     if (qt |> starts_with("enum ")) {
-        return enum_type(d, qt, at)
+        let spelling = scoped_record(d, unscoped_spelling(qt), at)
+        return empty(spelling) ? -1 : enum_type(d, spelling, at)
     }
     return -2
 }
@@ -2970,24 +3035,24 @@ def private scoped_record(var d : Dumper; spelling : string; at : CirLoc) : stri
             fail(d, named == -1 ? "`{spelling}` names two of its definitions in one expression; not lowered yet" : "`{spelling}`: libclang names no record of this expression's type at its first token, while the file defines the tag more than once; not lowered yet", at)
             return ""
         }
-        return d.records[named].spelling
+        return tag_spelling(d, spelling, named)
     }
     let operand = empty(d.operand_key) ? -1 : (d.operand_records?[d.operand_key]?[spelling] ?? -1)
     if (operand >= 0) {
         // a `sizeof`'s type operand names libclang's record, which a definition later in its
         // statement does not hide
-        return d.records[operand].spelling
+        return tag_spelling(d, spelling, operand)
     }
     let declared = empty(d.decl_key) ? -1 : (d.decl_records?[d.decl_key]?[spelling] ?? -1)
     if (declared >= 0) {
         // a block variable's type is libclang's record, which a `typeof`'s statement expression
         // can define in a block that has ended
-        return d.records[declared].spelling
+        return tag_spelling(d, spelling, declared)
     }
     for (depth in range(length(d.tag_scopes) - d.tag_floor)) {
         let ridx = d.tag_scopes[length(d.tag_scopes) - 1 - depth]?[spelling] ?? -1
         if (ridx >= 0) {
-            return d.records[ridx].spelling
+            return tag_spelling(d, spelling, ridx)
         }
     }
     let ridx = d.file_record_by_tag?[spelling] ?? -1
@@ -2995,8 +3060,11 @@ def private scoped_record(var d : Dumper; spelling : string; at : CirLoc) : stri
         fail(d, "`{spelling}` names no definition in scope here, while blocks define it more than once; not lowered yet", at)
         return ""
     }
-    return d.records[ridx].spelling
+    return tag_spelling(d, spelling, ridx)
 }
+
+// the spelling of definition `idx` of tag `tag`: an enum's (`enum E`) or a record's
+def private tag_spelling(d : Dumper; tag : string; idx : int) : string => tag |> starts_with("enum ") ? d.enums[idx].spelling : d.records[idx].spelling
 
 // clang spells an unnamed tag by its location, `(unnamed at f:l:c)`
 def private is_unnamed_tag(tag : string) : bool => tag |> starts_with("(")
@@ -3074,10 +3142,6 @@ def private enum_type(var d : Dumper; qt : string; at : CirLoc) : int {
         fail(d, "`{qt}` has no definition in this file", at)
         return -1
     }
-    if (d.enums[eidx].spelling_shared) {
-        fail(d, "`{qt}` is defined more than once in this file; same-tag block-scoped enums are not lowered yet", at)
-        return -1
-    }
     if (d.enums[eidx].underlying_w != int64(d.tu.target.int_w)) {
         fail(d, "`{qt}` is {d.enums[eidx].underlying_w} bits wide; the C-IR's enum is the dialect's int of {d.tu.target.int_w}", at)
         return -1
@@ -3107,7 +3171,7 @@ def private enum_dims(var d : Dumper; key : string; t : int; at : CirLoc; var ou
         break if (d.tu.types[level].k != "array")
         var dim : CirDim
         if (is_constant(ref)) {
-            let enum_t = enum_type(d, tagged_spelling(d, ref.enum_spelling), at)
+            let enum_t = ref_enum_type(d, ref, at)
             if (enum_t < 0) {
                 return false
             }
@@ -4233,7 +4297,7 @@ def private dump_decl_ref(var d : Dumper; js : JsonValue?; t : int; at : CirLoc)
             fail(d, "enum constant `{item}`: libclang reports no reference at this location", at)
             return null
         }
-        let owner = enum_type(d, tagged_spelling(d, ref.enum_spelling), at)
+        let owner = ref_enum_type(d, ref, at)
         if (owner < 0) {
             return null
         }
@@ -5214,9 +5278,10 @@ def private anchor_type(var d : Dumper; js : JsonValue?; at : CirLoc; is_enum : 
         fail(d, "libclang reports no {is_enum ? "enum" : "record"} definition at this location", at)
         return false
     }
-    if (!is_enum && !empty(d.tag_scopes) && key_exists(d.shared_tags, d.records[idx].c_spelling)) {
+    let tag = is_enum ? d.enums[idx].c_spelling : d.records[idx].c_spelling
+    if (!empty(d.tag_scopes) && key_exists(d.shared_tags, tag)) {
         // the block's definition hides an outer one of its tag from here to the block's end
-        d.tag_scopes[length(d.tag_scopes) - 1][d.records[idx].c_spelling] = idx
+        d.tag_scopes[length(d.tag_scopes) - 1][tag] = idx
     }
     let t = is_enum ? enum_type(d, d.enums[idx].spelling, at) : record_type(d, d.records[idx].spelling, at)
     if (t < 0) {

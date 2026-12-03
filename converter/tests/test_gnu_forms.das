@@ -318,6 +318,19 @@ def test_block_scoped_types(t : T?) {
     t |> run("a tag a statement defines names its record from the definition on: a `sizeof` or `_Alignof` of the tag earlier in the statement is the outer record's") @(t : T?) {
         same_as_native(t, "p7_tag_scope_start", "")
     }
+    t |> run("a file-scope enum tag a block defines again is the block's own numbered enum from its definition to its scope's end, its constants hiding the file's there, and a use earlier in the statement names the outer enum") @(t : T?) {
+        let text = same_as_native(t, "p7_block_enum_tags", "")
+        has_text(t, text, "        let _c_in : E1 = E1.X\n")
+        has_text(t, text, "            let third : E2 = E2.B\n")
+        has_text(t, text, "        printf(cstr(\"%d\\n\"), int(E1.B))\n")
+        has_text(t, text, "typeinfo sizeof(type<E1>)) + uint64(typeinfo sizeof(type<E4>))")
+        has_text(t, text, "            let z : E4 = E4.Q\n")
+    }
+    t |> run("a block's enum of a file-scope record's tag, and a block's record of a file-scope enum's tag, are das types of their own") @(t : T?) {
+        let text = same_as_native(t, "p7_block_enum_struct", "")
+        has_text(t, text, "enum E1 \{")
+        has_text(t, text, "enum F1 \{")
+    }
     rmdir_rec(work_root)
     work_root = ""
 }

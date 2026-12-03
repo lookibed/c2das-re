@@ -179,8 +179,8 @@ mobjtype_t` for a typedef-named anonymous enum, re-tagged the way a record is) a
 which is how an `EnumDecl` of the walk finds its entry and pushes its `enumdef` anchor; a forward
 declaration (`enum E;`, no enumerators) adds nothing, and a nested `EnumDecl` or `RecordDecl`
 that is not a definition (`struct S { enum K *p; }`) is not registered. An enum whose width is
-not the dialect's `int` fails closed, and so does a spelling two block-scoped enums of one tag
-share, since the dump resolves types by spelling alone; an enum the walk never anchored (one
+not the dialect's `int` fails closed; a tag blocks define again is resolved by scope
+(`ARCHITECTURE_DUMPER_TAGS.md`, shared tags); an enum the walk never anchored (one
 defined inside a `sizeof` or cast operand) fails closed at the end of the dump. The pass also
 records, per declarator whose array dimensions the source spells by enum constants, the constant
 of each dimension (`clang_getCursorReferenced` on the size expression, a lone `DeclRefExpr` to an
