@@ -69,10 +69,11 @@ Against upstream the patched compiler differs in four more ways:
 
 ## 4. The oracle
 
-`fetch.sh` compiles the patched sources with `cc -std=c11 -O2 -fno-common -funsigned-char -w`,
-each file by its full path. Both flags are the converter's dialect: its plain `char` is unsigned
-(chibicc prints an initializer's bytes through a `char`, `.byte 215` where a signed `char` gives
-`.byte -41`), and the dumper reads each unit by its full path, which `__FILE__` in chibicc's
+`fetch.sh` compiles the patched sources with `cc -std=c11 -O2 -fno-common -funsigned-char -w
+-fmacro-prefix-map=./=` from the tree, each file by its path there. Both are the converter's
+dialect: its plain `char` is unsigned (chibicc prints an initializer's bytes through a `char`,
+`.byte 215` where a signed `char` gives `.byte -41`), and the converter names a unit in `__FILE__`
+by its path under the program root (`converter/ARCHITECTURE_DUMPER_MACROS.md`), which chibicc's
 `unreachable()` message carries. The oracle of a comparison is this build, not upstream's
 default one.
 

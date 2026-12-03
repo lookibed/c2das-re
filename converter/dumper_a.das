@@ -6046,6 +6046,15 @@ def private input_flags(inputs : DumpInputs) : array<string> {
     return <- flags
 }
 
+//! The path prefixes a unit's `__FILE__` and `__BASE_FILE__` take another text under, as the
+//! program's own build from its root names its files: the folder of the main file spelled `c_path`,
+//! which starts the main file's name and every header's its folder resolves, is that folder's path
+//! under the program root `program_dir` (canonical, `/`-ended), `./` for the root itself, which
+//! clang drops with the other `.` components of a name it remaps.
+[arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
+def file_macro_map(c_path, program_dir : string) : array<tuple<from : string; to : string>> =>
+    [(from = "{dir_name(c_path)}/", to = "{dir_name(slice(get_full_file_name(c_path), length(program_dir)))}/")]
+
 // the top-level declarations of the dump `js` the program owns, dumped into `d.tu.decls`; a `.c`
 // file outside the program root fails the dump naming it
 def private dump_top_level(var d : Dumper; js : JsonValue?) {
@@ -6229,7 +6238,8 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
         d.error = "the main file {get_full_file_name(c_path)} is no file of the program: it lies outside the program root {d.program_dir} or under the own libc headers' folder {d.own_headers_dir}"
         return
     }
-    let flags <- input_flags(inputs)
+    var flags <- input_flags(inputs)
+    flags |> push_from([for (prefix in file_macro_map(c_path, d.program_dir)); "-fmacro-prefix-map={prefix.from}={prefix.to}"])
     collect_records(d, frontend, flags)
     if (!empty(d.error)) {
         return

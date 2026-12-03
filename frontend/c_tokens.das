@@ -399,11 +399,13 @@ class private TextProvider : PpFileProvider {
 def private reset(var unit : CUnit) {
     flex_symbols_detach(unit.pp.lx.flex.syms)
     var syms <- unit.pp.lx.flex.syms
+    var file_macro_map <- unit.pp.file_macro_map
     unsafe {
         delete unit.pp
     }
     unit.pp <- Preprocessor()
     unit.pp.lx.flex.syms <- syms
+    unit.pp.file_macro_map <- file_macro_map
     unit.err = ""
     unit.toks |> clear()
     unit.pool |> clear()

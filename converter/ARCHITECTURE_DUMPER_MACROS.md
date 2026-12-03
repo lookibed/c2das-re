@@ -131,3 +131,16 @@ so `fn_macro` stays outermost first (`#define OUTP(x) (ADD1(x))`).
 The writer puts `macros` after `types`, `fn_macro` after `macro` on an expression and before `loc`
 on a statement, `macro_args` after `fn_macro`, each absent when empty; the reader takes them back,
 and `"cir": "0.2"` names the version that has them.
+
+### The file names `__FILE__` takes {#file-macro}
+
+`__FILE__`, `__BASE_FILE__` and the file argument of the own `assert` name a file as the program's
+own build from its root names it, never by the converter's work path: a name under the main file's
+folder is its path under the program root (`main.c`, `inc/where.h`, `src/a.c`). `file_macro_map`
+gives that folder's spelling as a prefix, its path under the root (`./` for the root) the text it
+takes, and every clang run of the unit gets it as
+`-fmacro-prefix-map`, which clang applies to those names alone, never to a location, and which drops
+the `.` components of a name it remapped: the name is clang's under
+`cd <root> && clang -fmacro-prefix-map=./= <file>`, where a bare build spells a header its folder
+resolves `./inc/where.h` and no prefix map gives that spelling back. Dumper C's preprocessor takes
+the same prefix (`frontend/ARCHITECTURE_EXPAND.md` section 36).
