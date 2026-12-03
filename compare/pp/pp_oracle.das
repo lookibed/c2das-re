@@ -705,12 +705,66 @@ def private is_pragma_message(directive : string) : bool {
     return false
 }
 
-// the numbers, from 1, of the `#pragma` and `#ident` lines of `text`
+// whether byte `c` continues an identifier
+def private ident_byte(c : int) : bool => is_alpha(c) || is_number(c) || c == '_' || c >= 0x80
+
+// the delimiter of the raw string still open at the end of `line`, read from the raw string of
+// delimiter `open` when `inside` one, else from outside any token; `inside` false when none is open.
+// clang's `-E` output prints a raw string's lines as written, and only `"` and `'` literals and raw
+// strings hold a `#` that is no directive's: the output has no comment and no splice.
+def private raw_string_state(line : string; var inside : bool&; var open : string&) {
+    peek_data(line) $(b) {
+        let n = length(b)
+        var i = 0
+        if (inside) {
+            let close = find(line, "){open}\"")
+            return if (close < 0)
+            inside = false
+            i = close + length(open) + 2
+        }
+        while (i < n) {
+            let c = int(b[i])
+            i++
+            continue if (c != '"' && c != '\'')
+            var k = i - 2
+            let raw = c == '"' && k >= 0 && int(b[k]) == 'R'
+            if (raw) {
+                if (k >= 2 && int(b[k - 2]) == 'u' && int(b[k - 1]) == '8') {
+                    k -= 2
+                } elif (k >= 1 && (int(b[k - 1]) == 'u' || int(b[k - 1]) == 'U' || int(b[k - 1]) == 'L')) {
+                    k -= 1
+                }
+            }
+            if (raw && (k == 0 || !ident_byte(int(b[k - 1])))) {
+                let paren = find(line, "(", i)
+                return if (paren < 0)
+                open = slice(line, i, paren)
+                let close = find(line, "){open}\"", paren + 1)
+                if (close < 0) {
+                    inside = true
+                    return
+                }
+                i = close + length(open) + 2
+                continue
+            }
+            while (i < n && int(b[i]) != c) {
+                i += int(b[i]) == '\\' ? 2 : 1
+            }
+            i++
+        }
+    }
+}
+
+// the numbers, from 1, of the `#pragma` and `#ident` lines of `text`, a line a raw string holds none
 def private pragma_line_numbers(text : string) : array<int> {
     var numbers : array<int>
+    var inside = false
+    var open = ""
     for (line, n in split(text, "\n"), count(1)) {
         let s = strip(line)
-        if (starts_with(s, "#")) {
+        let in_raw = inside
+        raw_string_state(line, inside, open)
+        if (!in_raw && starts_with(s, "#")) {
             let directive = strip(slice(s, 1))
             continue if (is_pragma_message(directive))
             if (names_directive(directive, "pragma") || names_directive(directive, "ident")) {

@@ -158,6 +158,9 @@ entries, and places each: a line's place is the count of clang's tokens on the l
 (`frontend/ARCHITECTURE_PP.md#pp-poison`), so such a line is not counted: its kind is the whole
 word `warning` or `error`, ended by the line or a blank, as clang's `-E` prints the line with one
 blank between its tokens - `GCC warningfoo` is a pragma PP.2 keeps.
+A line a raw string of the output holds is no directive, whatever it reads: the count reads the
+output's `"` and `'` literals and raw strings, their prefix and delimiter, as clang prints them,
+and starts no line inside one (the output holds no comment and no splice).
 
 A macro clang expands shifts every later token, so the two streams are aligned, not compared
 position by position: `pp2_differences` takes Myers' shortest edit script by kind, spelling and

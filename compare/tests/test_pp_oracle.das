@@ -297,6 +297,15 @@ def test_pragma_lines(t : T?) {
     t |> equal(pragma_lines("#pragma GCC warningfoo\n#pragma GCC errors x\n#pragma GCC warning \"p\"\n#pragma GCC error\n"), 2)
 }
 
+[test(description = "a line a raw string of clang's -E output holds is no #pragma or #ident line, whatever it reads: the raw string's delimiter, encoding prefix and closing are read as clang prints them; an R ending an identifier, a quote in an ordinary literal and a raw string closed on its own line open none (clang 22 -E)")]
+def test_pragma_lines_in_raw_strings(t : T?) {
+    t |> equal(pragma_lines("int a;\nconst char *s = R\"x(\n#pragma inside\n  # ident \"no\"\n)x\";\n#pragma once_not\n#ident \"yes\"\n"), 2)
+    t |> equal(pragma_lines("u8R\"(\n#pragma a\n)\" LR\"d(\n)\"\n#pragma b\n)d\"\n#pragma c\n"), 1)
+    t |> equal(pragma_lines("R\"(a)\" fooR\"(\" '\\'' \"R\\\"(\"\n#pragma d\n"), 1)
+    t |> equal(pragma_lines("s = \"a\\\"R\" (1);\n#pragma g\n"), 1)
+    t |> equal(pragma_lines("x = R\"y(\n)x\"\n#pragma e\n)y\";\n#pragma f\n"), 1)
+}
+
 // clang-side tokens of `spellings`, a blank between them, each an identifier
 def private clang_side(spellings : string) : array<OracleToken> =>
     <- [for (s in split(spellings, " ")); OracleToken(kind = int(PpTok.IDENTIFIER), spelling = s); where !empty(s)]
