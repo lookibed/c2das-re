@@ -6,6 +6,7 @@ require daslib/fio
 require daslib/strings_boost
 require ../pp/pp_oracle.das
 require ../pp/pp_features.das
+require ../pp/pp_ucn_names.das
 require ../pp/pp_macros.das
 require ../pp/pp_token_oracle.das
 require ../../frontend/c_defines.das
@@ -950,6 +951,63 @@ def test_feature_tables_match_clang(t : T?) {
     bad = ""
     read_features(path_join(work, "missing.defs"), bad)
     t |> equal(bad, "{path_join(work, "missing.defs")}: no such feature-query table")
+}
+
+[test(description = "the committed named-UCN table is what the generator makes of the Unicode data the `unicode:` line of VERSIONS.md pins: a table edited by hand, or a pin moved without regenerating, fails here; skipped where the data is not fetched")]
+def test_ucn_names_match_unicode_data(t : T?) {
+    let version = ucn_unicode_pin(fread("VERSIONS.md"))
+    t |> success(!empty(version), "VERSIONS.md names no unicode pin")
+    let folder = ucn_fetch_folder(version)
+    if (!fexist(path_join(folder, "UnicodeData.txt")) || !fexist(path_join(folder, "NameAliases.txt"))) {
+        t |> skip("no {folder}: scripts/fetch_unicode.sh")
+        return
+    }
+    var error = ""
+    let text = generate_ucn_names(fread(path_join(folder, "UnicodeData.txt")), fread(path_join(folder, "NameAliases.txt")), version, error)
+    t |> equal(error, "")
+    t |> success(text == fread(UCN_NAMES_PATH), "{UCN_NAMES_PATH} differs from the Unicode {version} data: regenerate it with `das compare/pp/run.das -- --ucn-names`")
+}
+
+// a UnicodeData.txt of a few rows: names, a control, a derived CJK range, Hangul's range, a family
+// spelled by its own code points with a gap, and two names sharing more bytes than a prefix byte holds
+let UCN_DATA_ROWS = ("0000;<control>;Cc;0;BN;;;;;N;NULL;;;;\n0041;LATIN CAPITAL LETTER A;Lu;0;L;;;;;N;;;;0061;\n" +
+                     "00E9;LATIN SMALL LETTER E WITH ACUTE;Ll;0;L;0065 0301;;;;N;;;00C9;;00C9\n3400;<CJK Ideograph Extension A, First>;Lo;0;L;;;;;N;;;;;\n" +
+                     "4DBF;<CJK Ideograph Extension A, Last>;Lo;0;L;;;;;N;;;;;\nAC00;<Hangul Syllable, First>;Lo;0;L;;;;;N;;;;;\n" +
+                     "D7A3;<Hangul Syllable, Last>;Lo;0;L;;;;;N;;;;;\nE000;<Private Use, First>;Co;0;L;;;;;N;;;;;\nF8FF;<Private Use, Last>;Co;0;L;;;;;N;;;;;\n" +
+                     "F900;CJK COMPATIBILITY IDEOGRAPH-F900;Lo;0;L;8C48;;;;N;;;;;\nF901;CJK COMPATIBILITY IDEOGRAPH-F901;Lo;0;L;66F4;;;;N;;;;;\n" +
+                     "FA70;CJK COMPATIBILITY IDEOGRAPH-FA70;Lo;0;L;4E26;;;;N;;;;;\n" +
+                     "10000;XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXA;Lo;0;L;;;;;N;;;;;\n" +
+                     "10001;XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXB;Lo;0;L;;;;;N;;;;;\n")
+
+// a NameAliases.txt of one alias of each kind
+let UCN_ALIAS_ROWS = "# NameAliases\n\n01A2;LATIN CAPITAL LETTER GHA;correction\n0000;NULL;control\nFEFF;BOM;abbreviation\n0080;PADDING CHARACTER;figment\nFEFF;BYTE ORDER MARK;alternate\n"
+
+[test(description = "the named-UCN generator: the explicit names and the correction, control and alternate aliases sorted and front-coded in one block - no abbreviation, no figment -, a shared prefix past the byte's reach held at its cap, the NR2 ranges and a family spelled by its own code points as derived ranges, Hangul's and the unnamed ranges none; an unknown range, a repeated name or a malformed row an error")]
+def test_ucn_names_generator(t : T?) {
+    var error = ""
+    let text = generate_ucn_names(UCN_DATA_ROWS, UCN_ALIAS_ROWS, "9.9.9", error)
+    t |> equal(error, "")
+    t |> success(text |> contains("let UCN_NAMES_UNICODE = \"9.9.9\"\n"), text)
+    let first_block = ("    \"#BYTE ORDER MARK:FEFF,#LATIN CAPITAL LETTER A:41,8GHA:1A2,)SMALL LETTER E WITH ACUTE:E9,#NULL:0," +
+                 "#XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXA:10000,[XXXXB:10001\"\n)")
+    t |> success(text |> contains("let UCN_NAME_BLOCKS = fixed_array<string>(\n{first_block}"), text)
+    t |> success(text |> contains("let UCN_DERIVED_PREFIXES = fixed_array<string>(\n    \"CJK UNIFIED IDEOGRAPH-\",\n    \"CJK COMPATIBILITY IDEOGRAPH-\",\n    \"CJK COMPATIBILITY IDEOGRAPH-\"\n)"), text)
+    t |> success(text |> contains("let UCN_DERIVED_RANGES = fixed_array<uint2>(\n    uint2(0x3400u, 0x4DBFu),\n    uint2(0xF900u, 0xF901u),\n    uint2(0xFA70u, 0xFA70u)\n)"), text)
+    error = ""
+    generate_ucn_names("13460;<Egyptian Hieroglyph, First>;Lo;;\n143FA;<Egyptian Hieroglyph, Last>;Lo;;\n", "", "9.9.9", error)
+    t |> equal(error, "UnicodeData.txt: no name rule for the range <Egyptian Hieroglyph, Last>")
+    error = ""
+    generate_ucn_names("FEFF;BYTE ORDER MARK;Cf;;\n", "FEFF;BYTE ORDER MARK;alternate\n", "9.9.9", error)
+    t |> equal(error, "the name BYTE ORDER MARK is given twice")
+    error = ""
+    generate_ucn_names("XYZ;NAME;Lo;;\n", "", "9.9.9", error)
+    t |> equal(error, "UnicodeData.txt: `XYZ;NAME;Lo;;` is no `<code point>;<name>;...` row")
+    error = ""
+    generate_ucn_names("", "FEFF;BOM\n", "9.9.9", error)
+    t |> equal(error, "NameAliases.txt: `FEFF;BOM` is no `<code point>;<alias>;<kind>` row")
+    error = ""
+    generate_ucn_names("4DBF;<CJK Ideograph Extension A, Last>;Lo;;\n", "", "9.9.9", error)
+    t |> equal(error, "UnicodeData.txt: range row 4DBF <CJK Ideograph Extension A, Last> has no First before it")
 }
 
 [test(description = "a bad byte in the group an #else takes, or in the group a true #if takes, is an error of the preprocessor's own: the unit differs; one in the group the #if skips is none", timeout = 1200)]

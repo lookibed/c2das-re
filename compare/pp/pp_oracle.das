@@ -14,6 +14,7 @@ require ../../frontend/c_defines.das
 require ../../converter/cir.das
 require ../../converter/dumper_a.das
 require pp_features
+require pp_ucn_names
 
 //! The pp-token oracle of `frontend/pp_lexer.das` (`compare/pp/ARCHITECTURE.md`): a unit
 //! preprocessed by clang under the dialect's flags, its output lexed by clang (`-dump-tokens`) and by
@@ -508,6 +509,8 @@ struct OracleArgs {
     check_lists : bool
     @clarg_doc = "regenerate the feature-query tables of frontend/predefined/ from the pinned clang, then exit"
     features : bool
+    @clarg_doc = "regenerate the named-UCN table frontend/pp_ucn_names.das from the Unicode data scripts/fetch_unicode.sh fetches, then exit"
+    ucn_names : bool
     @clarg_doc = "a corpus list for --pp2, --pp3, --pp4 and --pp5: a unit a line, its path then its -I, -D and -x flags (repeatable)"
     list : array<string>
     @clarg_positional
@@ -522,6 +525,7 @@ struct OracleArgs {
 def run_oracle(args : OracleArgs) : int {
     var error : string
     return write_features(args.work) if (args.features)
+    return write_ucn_names() if (args.ucn_names)
     let flags <- preprocess_flags(error)
     if (!empty(error)) {
         to_log(LOG_ERROR, "{error}\n")

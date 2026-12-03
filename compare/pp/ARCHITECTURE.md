@@ -31,6 +31,8 @@ It starts clang and gcc, so it lives outside `frontend/`, whose code starts no p
   clang (`generate_features`), under the dialect's dumper flags (`dialect_flags`). The clang it runs
   and its flags are Dumper A's (`default_clang`, `dumper_frontend_flags`, `DUMPER_FLAGS` of
   `converter/dumper_a.das`): the oracle preprocesses as the converter does.
+- `pp_ucn_names.das` - the named-UCN table `frontend/pp_ucn_names.das` generated from the Unicode
+  data the `VERSIONS.md` `unicode:` line pins (`generate_ucn_names`, `write_ucn_names`; section 6).
 - `pp_token_oracle.das` - the token oracle of section 8: the corpora and sets (`Pp6Corpus`,
   `pp6_corpus`, `pp6_set`), gcc's flags and answer (`gcc_flags`, `pinned_gcc`, `gcc_answer`), the
   classes and the lists (`refused_alike`, `pp6_class`, `pp_answer`, `pp6_difference`,
@@ -44,7 +46,7 @@ It starts clang and gcc, so it lives outside `frontend/`, whose code starts no p
   header of `frontend/include/`), `--corpus c-testsuite` (the fetched single-exec suite), `--corpus gcc-torture` (the fetched
   `execute` folder's own units), `--corpus pp2` and `--corpus pp3` (the directive and expansion
   fixtures), `--list <file>` (a corpus list, section 5), units named after the flags, `--raw`,
-  `--pp2` (section 4), `--pp3` and `--pp4` (section 5), `--corpus pp4`, `--features` (section 6),
+  `--pp2` (section 4), `--pp3` and `--pp4` (section 5), `--corpus pp4`, `--features` and `--ucn-names` (section 6),
   `--pp5` (section 7) with `--corpus fixtures` (the converter's test units), `--pp6` with
   `--fast`, `--full` or `--check-lists` (section 8),
   `--show N`, `--work <folder>` (default `compare/work/pp`, under
@@ -226,6 +228,11 @@ the query's default; an answer clang prints as `202003L` is stored as `202003`. 
 fails or answers a line short is an error and nothing is written. A test of
 `compare/tests/test_pp_oracle.das` regenerates both tables and fails when a committed one differs,
 so a hand edit or a clang bump shows up.
+
+`--ucn-names` regenerates `frontend/pp_ucn_names.das`, the names `\N{...}` is read by
+(`frontend/ARCHITECTURE_UCN.md#pp-ucn-table`), from `fetch/unicode/<version>/` (`scripts/fetch_unicode.sh`);
+no clang runs, the pin is clang's table's Unicode version. A test of `compare/tests/test_pp_oracle.das`
+regenerates it and fails when the committed one differs, skipped where the data is not fetched.
 
 ## 7. The expansion record's oracle {#pp5}
 
