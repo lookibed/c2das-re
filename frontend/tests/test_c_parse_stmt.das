@@ -142,11 +142,25 @@ def test_refusals(t : T?) {
     t |> equal(stmt("p = &&l;"), "error: t.c:1:5: a label address (&&label) is not parsed")
     t |> equal(stmt("\{ int g(void) \{ return 0; \} \}"), "error: t.c:1:15: a nested function definition is not parsed")
     t |> equal(stmt("\{ __attribute__((x)) x++; \}"), "error: t.c:1:3: a specifier list with no type specifier is not parsed")
-    t |> equal(stmt("asm(L\"nop\");"), "error: t.c:1:5: a prefixed string literal in an asm statement is not parsed")
-    t |> equal(stmt("asm(\"\" L\"nop\");"), "error: t.c:1:8: a prefixed string literal in an asm statement is not parsed")
-    t |> equal(stmt("asm(u8\"nop\");"), "error: t.c:1:5: a prefixed string literal in an asm statement is not parsed")
-    t |> equal(stmt("asm(\"\" : L\"=r\"(x));"), "error: t.c:1:10: a prefixed string literal in an asm statement is not parsed")
-    t |> equal(stmt("asm(\"\" ::: u\"memory\");"), "error: t.c:1:12: a prefixed string literal in an asm statement is not parsed")
+}
+
+[test(description = "an asm statement's template, constraints and clobbers take an ordinary or a raw string literal; a wide or Unicode one is clang's error at the token after it, two prefixes that differ the concatenation's error at the second (clang 22 -fsyntax-only)")]
+def test_asm_string_literals(t : T?) {
+    let cases = fixed_array(
+        ("asm(L\"nop\");", "t.c:1:11: cannot use wide string literal in 'asm'"),
+        ("asm(\"\" L\"nop\");", "t.c:1:14: cannot use wide string literal in 'asm'"),
+        ("asm(u8\"nop\");", "t.c:1:12: cannot use unicode string literal in 'asm'"),
+        ("asm(\"\" : L\"=r\"(x));", "t.c:1:15: cannot use wide string literal in 'asm'"),
+        ("asm(\"\" ::: u\"memory\");", "t.c:1:21: cannot use unicode string literal in 'asm'"),
+        ("asm(\"\" : [o] U\"=r\"(x));", "t.c:1:19: cannot use unicode string literal in 'asm'"),
+        ("asm(\"\" : \"=r\"(x) : u8\"r\"(y));", "t.c:1:25: cannot use unicode string literal in 'asm'"),
+        ("asm(LR\"(a)\");", "t.c:1:12: cannot use wide string literal in 'asm'"),
+        ("asm(u8\"a\" L\"b\");", "t.c:1:11: unsupported non-standard concatenation of string literals"))
+    for (c in cases) {
+        t |> equal(stmt(c._0), "error: {c._1}", c._0)
+    }
+    t |> success(!starts_with(stmt("asm(R\"(nop)\");"), "error"), stmt("asm(R\"(nop)\");"))
+    t |> success(!starts_with(stmt("asm(\"\" : \"=r\"(x) : \"r\"(y) : R\"(memory)\");"), "error"), stmt("asm(\"\" : \"=r\"(x) : \"r\"(y) : R\"(memory)\");"))
 }
 
 [test(description = "a malformed statement ends with a located error at each position: a block's end, each parenthesis, `while` after `do`, each `;` of a `for`, a label, a `case`, an asm statement's parts, and a declaration where a statement must stand")]

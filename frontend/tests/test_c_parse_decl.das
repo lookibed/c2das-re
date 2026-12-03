@@ -326,9 +326,11 @@ def test_declarator_contexts(t : T?) {
         ("int (*q)[*];", "t.c:1:9: '[*]' outside a function prototype's parameter is not parsed"),
         ("int n = sizeof(int[*]);", "t.c:1:19: '[*]' outside a function prototype's parameter is not parsed"),
         ("int f(...);", "t.c:1:7: a variadic parameter list with no parameter before '...' is not parsed"),
-        ("char *s __asm__(L\"w\");", "t.c:1:17: a prefixed string literal in an asm label is not parsed"),
-        ("char *s __asm__(u8\"x\");", "t.c:1:17: a prefixed string literal in an asm label is not parsed"),
-        ("char *s __asm__(\"a\" L\"b\");", "t.c:1:21: a prefixed string literal in an asm label is not parsed"))
+        ("int x asm(u8\"y\");", "t.c:1:16: cannot use unicode string literal in 'asm'"),
+        ("int q asm(L\"w\");", "t.c:1:15: cannot use wide string literal in 'asm'"),
+        ("int h asm(u8\"a\" \"b\");", "t.c:1:20: cannot use unicode string literal in 'asm'"),
+        ("char *s __asm__(\"a\" L\"b\");", "t.c:1:25: cannot use wide string literal in 'asm'"),
+        ("int g asm(u\"a\" U\"b\");", "t.c:1:16: unsupported non-standard concatenation of string literals"))
     for (c in cases) {
         t |> equal(decls(c._0), "error: {c._1}", c._0)
     }

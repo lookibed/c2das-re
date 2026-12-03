@@ -242,7 +242,7 @@ def test_malformed_definitions(t : T?) {
     t |> equal(unit("int f(a) int g(b); \{\}"), "error: t.c:1:16: an identifier list outside a function definition is not parsed")
 }
 
-[test(description = "file-scope forms: `;` alone, `__extension__` before a declaration and alone, `_Static_assert`, a declaration of attributes alone, an empty unit; a file-scope asm is refused, a declaration with no type specifier still is")]
+[test(description = "file-scope forms: `;` alone, `__extension__` before a declaration and alone, `_Static_assert`, a declaration of attributes alone, an empty unit; a file-scope asm is refused after its string literal is read, a wide or Unicode one clang's error, a concatenation of two prefixes clang's error; a declaration with no type specifier still is (clang 22 -fsyntax-only)")]
 def test_file_scope(t : T?) {
     t |> equal(unit(";; int x;; __extension__ ;"), "(decl 0 [(spec int)] [(init_decl (d_name x) - -)])")
     t |> equal(unit("__extension__ typedef long long ll; ll v;"),
@@ -253,6 +253,15 @@ def test_file_scope(t : T?) {
     t |> equal(unit(""), "")
     t |> equal(unit("int x; asm(\"nop\");"), "error: t.c:1:8: a file-scope asm is not parsed")
     t |> equal(unit("__extension__ __asm__ volatile(\"\");"), "error: t.c:1:15: a file-scope asm is not parsed")
+    t |> equal(unit("asm(R\"(nop)\");"), "error: t.c:1:1: a file-scope asm is not parsed")
+    t |> equal(unit("asm(u8\"nop\");"), "error: t.c:1:12: cannot use unicode string literal in 'asm'")
+    t |> equal(unit("asm(L\"nop\");"), "error: t.c:1:11: cannot use wide string literal in 'asm'")
+    t |> equal(unit("asm(\"a\" u8\"b\");"), "error: t.c:1:14: cannot use unicode string literal in 'asm'")
+    t |> equal(unit("const void *a = u8\"a\" L\"b\";"), "error: t.c:1:23: unsupported non-standard concatenation of string literals")
+    t |> equal(unit("const void *b = \"a\" u\"b\" U\"c\";"), "error: t.c:1:26: unsupported non-standard concatenation of string literals")
+    t |> equal(unit("const void *e = u\"a\" u8\"b\";"), "error: t.c:1:22: unsupported non-standard concatenation of string literals")
+    t |> success(!starts_with(unit("const void *c = L\"a\" \"b\" L\"c\";"), "error"), unit("const void *c = L\"a\" \"b\" L\"c\";"))
+    t |> success(!starts_with(unit("const void *d = u8\"a\" \"b\" u8\"c\";"), "error"), unit("const void *d = u8\"a\" \"b\" u8\"c\";"))
     t |> equal(unit("const;"), "error: t.c:1:1: a specifier list with no type specifier is not parsed")
     t |> equal(unit("__attribute__((x)) x;"), "error: t.c:1:1: a specifier list with no type specifier is not parsed")
     t |> equal(unit("__attribute__((unused)) const;"), "error: t.c:1:1: a specifier list with no type specifier is not parsed")

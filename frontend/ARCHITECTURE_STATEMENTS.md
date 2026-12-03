@@ -36,7 +36,8 @@ statement, whose declarations end with it. An asm statement takes `volatile` and
 once, a template, and up to three sections: outputs and inputs, each operand an optional `[name]`,
 its constraint and its expression in parentheses, read as any expression, so an enumerator or a tag
 declared in it binds where clang binds it; then clobbers, string literals. The template, the
-constraints and the clobbers are unprefixed string literals, as an asm label's are (clang takes no
-wide or Unicode one in an asm). The builder writes a compiler barrier - an empty template, no
+constraints and the clobbers are ordinary or raw string literals, as an asm label's are
+(`asm_literal`): a wide or Unicode one is clang's error at the token after it, `cannot use wide
+string literal in 'asm'` or `cannot use unicode string literal in 'asm'`. The builder writes a compiler barrier - an empty template, no
 output and no input, clobbers aside - as the empty statement, as Dumper A does, and refuses every
 other asm, which Dumper A fails. `::` is two `:` tokens (section 14), as C17 has no `::`.

@@ -53,7 +53,8 @@ takes what clang takes: imaginary, `q`, `f16`, `wb` and `0o` forms too, and the 
 literal's error (`ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags`); so is a `z` suffix's and a value
 past 64 bits, at the number. A punctuator keeps the kind `PpTok` gives it, so a digraph has the kind of
 the punctuator it spells. A character constant and a string literal stay one token each; adjacent
-string literals are joined by the parser. A `::`, which the pp-lexer reads as one token, is two
+string literals are joined by the parser, which gives clang's `unsupported non-standard
+concatenation of string literals` at a literal whose prefix differs from an earlier one's. A `::`, which the pp-lexer reads as one token, is two
 `:` tokens, as clang reads it in C17, the second a column on (at the macro name for an expansion's);
 `unit.splits` records each, so `c_token_index` maps a pragma's `emitted` count to a token. A `#`, a
 `##` and a pp-token of kind OTHER are errors.
@@ -215,8 +216,8 @@ class that breaks that rule is `expected a storage class that combines with thos
 token. A repeated one stays, as clang takes it with a warning. The type specifiers follow
 section 17, and a declaration with no type specifier is refused.
 
-An init-declarator is a named declarator, a GNU asm label `__asm__("name")` of unprefixed string
-literals (clang takes no wide or Unicode one there), then attributes; the
+An init-declarator is a named declarator, a GNU asm label `__asm__("name")` of ordinary or raw string
+literals (a wide or Unicode one clang's error, `ARCHITECTURE_STATEMENTS.md`), then attributes; the
 attributes written before a later declarator of the list join them. Each name is bound in the
 innermost scope right after its init-declarator, before its initializer: as a typedef name when the
 specifiers hold `typedef`, else as an ordinary identifier. So `int T = T;` reads its own `T`, and in
@@ -266,7 +267,7 @@ list ends with the prototype's scope. Which declaration a tag names is the check
 `c_unit` reads a unit to its end as a list of external declarations (C11 6.9). At file scope a
 `;` alone, after `__extension__`s too, declares nothing and makes no node; a declaration of
 attributes alone (`__attribute__((unused));`) is a declaration with no declarator, as clang takes
-it; a file-scope asm is refused, `a file-scope asm is not parsed`, as Dumper A fails it closed.
+it; a file-scope asm, its literal read as an asm statement's, is refused as Dumper A fails it closed.
 
 The first declarator of a file-scope declaration starts a function definition when it declares a
 function through its own function declarator, that declarator holds the only identifier list,

@@ -772,10 +772,33 @@ def c_type_name(var p : CParser) : int {
     return n
 }
 
-//! one string literal expression: adjacent literals, left for a later pass to join
+//! the encoding string literal token `t` names by its prefix: 0 an ordinary one (a raw one too),
+//! 1 `u8`, 2 `u`, 3 `U`, 4 `L`
+def private literal_prefix(p : CParser; t : int) : int {
+    let first = c_byte(p.unit, t, 0)
+    if (first == 'L') {
+        return 4
+    } elif (first == 'U') {
+        return 3
+    } elif (first == 'u') {
+        return c_byte(p.unit, t, 1) == '8' ? 1 : 2
+    }
+    return 0
+}
+
+//! one string literal expression: adjacent literals, left for a later pass to join; their encoding is
+//! the one their prefixed literals name, and a prefix that differs from an earlier one is clang's
+//! concatenation error at its literal
 def private string_literal(var p : CParser) : int {
     let at = p.pos
+    var prefix = 0
     while (kind(p) == int(CTok.STRING_LITERAL)) {
+        let own = literal_prefix(p, p.pos)
+        if (own != 0 && prefix != 0 && own != prefix) {
+            stop(p, "unsupported non-standard concatenation of string literals")
+            return -1
+        }
+        prefix = own != 0 ? own : prefix
         p.pos++
     }
     return node(p, CNode.STRING, at, 0, at, p.pos - at)
@@ -1217,24 +1240,26 @@ def private static_assert_decl(var p : CParser) : int {
     return node(p, CNode.STATIC_ASSERT, at, 0, condition, message)
 }
 
-//! adjacent string literals at the cursor, none of them prefixed, as one string node: the text an
-//! asm label, template, constraint or clobber takes (clang takes no wide or Unicode one there); -1
-//! and an error otherwise, the refusal naming `place`
-def private unprefixed_literal(var p : CParser; place : string) : int {
+//! adjacent string literals at the cursor as one string node, ordinary or raw: the text an asm
+//! label, template, constraint or clobber takes; -1 and clang's error at the token after them for
+//! a wide or a Unicode one
+def private asm_literal(var p : CParser) : int {
     if (kind(p) != int(CTok.STRING_LITERAL)) {
         fail(p, "a string literal")
         return -1
     }
     let at = p.pos
-    while (kind(p) == int(CTok.STRING_LITERAL) && c_byte(p.unit, p.pos, 0) == '"') {
-        p.pos++
+    let n = string_literal(p)
+    return -1 if (p.failed)
+    var prefix = 0
+    for (t in range(at, p.pos)) {
+        prefix = max(prefix, literal_prefix(p, t))
     }
-    if (kind(p) == int(CTok.STRING_LITERAL)) {
-        refuse(p, "a prefixed string literal in {place}")
+    if (prefix != 0) {
+        stop(p, "cannot use {prefix == 4 ? "wide" : "unicode"} string literal in 'asm'")
         return -1
     }
-    p.pos = at
-    return string_literal(p)
+    return n
 }
 
 //! a declarator's tail after it: a GNU asm label `__asm__("name")`, then attributes; `before` holds
@@ -1245,7 +1270,7 @@ def private init_declarator(var p : CParser; d, before : int) : int {
         let at = p.pos
         p.pos++
         take(p, CTok.LPAREN)
-        let name = unprefixed_literal(p, "an asm label")
+        let name = asm_literal(p)
         return -1 if (name < 0)
         take(p, CTok.RPAREN)
         asm_name = node(p, CNode.ASM_LABEL, at, 0, name)
@@ -1377,6 +1402,19 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
     return n
 }
 
+//! a file-scope asm at the cursor refused, as Dumper A fails it closed, once its string literal is
+//! read as an asm statement's: a wide or Unicode one is clang's error
+def private file_scope_asm(var p : CParser) {
+    let at = p.pos
+    if (kind_at(p, 1) == int(CTok.LPAREN) && kind_at(p, 2) == int(CTok.STRING_LITERAL)) {
+        p.pos += 2
+        asm_literal(p)
+        return if (p.failed)
+        p.pos = at
+    }
+    refuse(p, "a file-scope asm")
+}
+
 //! a declaration at the cursor where `place` says, and its `;`, or a function definition at file
 //! scope; `f` is the function declarator of an old-style declaration list
 [arch(at="ARCHITECTURE_PARSER.md#c-declarations")]
@@ -1390,7 +1428,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
     if (k == int(CTok.STATIC_ASSERT) && place != CPlace.OLD_STYLE) {
         return static_assert_decl(p)
     } elif (k == int(CTok.ASM) && place == CPlace.FILE) {
-        refuse(p, "a file-scope asm")
+        file_scope_asm(p)
         return -1
     } elif (k == int(CTok.SEMI) && place == CPlace.FILE) {
         p.pos++
@@ -1709,7 +1747,7 @@ def private asm_operands(var p : CParser; clobbers : bool) : int {
     while (!p.failed) {
         let at = p.pos
         if (clobbers) {
-            c_append(p.ast, list, unprefixed_literal(p, "an asm statement"))
+            c_append(p.ast, list, asm_literal(p))
         } else {
             var name = -1
             if (accept(p, CTok.LBRACKET)) {
@@ -1721,7 +1759,7 @@ def private asm_operands(var p : CParser; clobbers : bool) : int {
                 p.pos++
                 take(p, CTok.RBRACKET)
             }
-            let constraint = p.failed ? -1 : unprefixed_literal(p, "an asm statement")
+            let constraint = p.failed ? -1 : asm_literal(p)
             take(p, CTok.LPAREN)
             let e = p.failed ? -1 : c_expression(p)
             take(p, CTok.RPAREN)
@@ -1755,7 +1793,7 @@ def private asm_statement(var p : CParser) : int {
         p.pos++
     }
     take(p, CTok.LPAREN)
-    let n = node(p, CNode.ASM, at, flags, p.failed ? -1 : unprefixed_literal(p, "an asm statement"))
+    let n = node(p, CNode.ASM, at, flags, p.failed ? -1 : asm_literal(p))
     if (accept(p, CTok.COLON)) {
         p.ast.nodes[n].b = asm_operands(p, false)
         if (accept(p, CTok.COLON)) {
