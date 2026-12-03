@@ -484,6 +484,7 @@ def test_missing_semi_after_expansion(t : T?) {
         ("#define XX 12345\nint a = XX @;\n", "main.c:2:11: expected ';' after top level declarator"),
         ("#define TWO 1 + 2\nint a = TWO @;\n", "main.c:2:12: expected ';' after top level declarator"),
         ("#define F(x) x\nint a = F(1) @;\n", "main.c:2:13: expected ';' after top level declarator"),
+        ("#define FOO(x) x\nint a = FOO(1) @;\n", "main.c:2:15: expected ';' after top level declarator"),
         ("#define F(x) x\nint a = F( 12345 ) @;\n", "main.c:2:19: expected ';' after top level declarator"),
         ("#define G(x) (x)\nint a = G(1) @;\n", "main.c:2:13: expected ';' after top level declarator"),
         ("#define F(x) x\nint a = F(\n  1\n  ) @;\n", "main.c:4:4: expected ';' after top level declarator"),

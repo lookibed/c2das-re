@@ -146,7 +146,8 @@ def test_numbers(t : T?) {
                               ("0x1pz", 3, "exponent has no digits"), ("1.5ii", 3, "invalid suffix 'ii' on floating constant"),
                               ("1\\u00e9", 1, "invalid suffix '\\u00e9' on integer constant"), ("1.0\\u00e9", 3, "invalid suffix '\\u00e9' on floating constant"),
                               ("1\xC3\xA9", 1, "invalid suffix '\xC3\xA9' on integer constant"), ("1\xCD\xB8", 1, "invalid suffix '<U+0378>' on integer constant"),
-                              ("18446744073709551616", 0, "integer literal is too large to be represented in any integer type"))
+                              ("18446744073709551616", 0, "integer literal is too large to be represented in any integer type"),
+                              ("1Z", 0, "'size_t' suffix for literals is a C++23 feature"), ("1.0f1", 3, "invalid suffix 'f1' on floating constant"))
         for (b in bad) {
             t |> equal(lexed("x {b._0}"), "error: t.c:1:{3 + b._1}: {b._2}", b._0)
         }
@@ -483,6 +484,8 @@ def test_prefixed_literal_encoding(t : T?) {
     t |> equal(expanded([("main.c", "int a = sizeof(u8\"x\x80\");\n")]), "error: main.c:1:20: illegal character encoding in string literal")
     t |> equal(expanded([("main.c", "int a = sizeof(u\"x\x80\");\n")]), "error: main.c:1:19: illegal character encoding in string literal")
     t |> equal(expanded([("main.c", "int a = sizeof(U\"x\x80\");\n")]), "error: main.c:1:19: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "#line 10 \"x.c\"\nchar *s = u\"\xff\";\n")]), "error: x.c:10:13: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "#define ID(x) x\nchar *s = ID(u\"\xff\"\n#line 50 \"y.c\"\n);\n")]), "error: main.c:2:16: illegal character encoding in string literal")
     t |> equal(expanded([("main.c", "int a = L'\x80';\n")]), "error: main.c:1:9: illegal character encoding in character literal")
     t |> equal(expanded([("main.c", "int a = u'\x80';\n")]), "error: main.c:1:9: illegal character encoding in character literal")
     t |> equal(expanded([("main.c", "int a = U'\x80';\n")]), "error: main.c:1:9: illegal character encoding in character literal")

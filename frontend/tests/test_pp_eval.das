@@ -120,6 +120,7 @@ def test_integer_literals(t : T?) {
                ("18446744073709551616 - 1 > 0", "YES"), ("18446744073709551616 == 0", "YES")])
     t |> equal(run_text("#if 1.0\n#endif\n#if 08\n#endif\n#if 0x\n#endif\n#if 1lul\n#endif\n#if 0b12\n#endif\n").diags,
                "E 1:5 floating point literal in preprocessor expression | E 3:6 invalid digit '8' in octal constant | E 5:6 invalid suffix 'x' on integer constant | E 7:6 invalid suffix 'lul' on integer constant | E 9:8 invalid digit '2' in binary constant")
+    t |> equal(run_text("#if 1Z\n#endif\n").diags, "E 1:5 'size_t' suffix for literals is a C++23 feature")
     t |> equal(run_text("#if 9223372036854775808\n#endif\n").diags, "W 1:5 integer literal is too large to be represented in a signed integer type, interpreting as unsigned")
     t |> equal(run_text("#if 1wb\n#endif\n#if 1z\n#endif\n#if 0b2\n#endif\n#if 0x1p\n#endif\n#if 1b\n#endif\n#if 18446744073709551616\n#endif\n").diags,
                "W 1:5 '_BitInt' suffix for literals is a C23 extension | E 3:5 'size_t' suffix for literals is a C++23 feature | E 5:6 invalid digit 'b' in octal constant | E 7:8 exponent has no digits | E 9:6 invalid digit 'b' in decimal constant | E 11:5 integer literal is too large to be represented in any integer type")

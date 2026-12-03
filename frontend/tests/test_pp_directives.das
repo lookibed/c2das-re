@@ -1365,6 +1365,7 @@ def test_embed_errors(t : T?) {
         ("#embed <angled.bin>\nx\n", "", "F 1:8 'angled.bin' file not found"),
         ("#embed\nx\n", "^x", "E 1:7 expected \"FILENAME\" or <FILENAME>"),
         ("#embed \"\"\nx\n", "^x", "E 1:8 empty filename"),
+        ("#embed <abc\nx\n", "^x", "E 1:12 expected '>'"),
         ("#embed \"small.bin\" limit(-1)\nx\n", "^x", "E 1:29 invalid value '-1'; must be positive"),
         ("#embed \"small.bin\" limit(1) limit(2)\nx\n", "^97 , 98 x", "E 1:34 cannot specify parameter 'limit' twice in the same '#embed' directive"),
         ("#embed \"small.bin\" foo(1)\nx\n", "^x", "E 1:20 unknown embed preprocessor parameter 'foo'"),

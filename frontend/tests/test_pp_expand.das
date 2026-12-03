@@ -72,6 +72,7 @@ def test_argument_count(t : T?) {
     let bad = expanded("#define z() Z\n#define two(a,b) a+b\nz(1) two(1) two(1,2,3) after\n")
     t |> equal(bad.out, "z two two after")
     t |> equal(bad.diags, "E 3:3 too many arguments provided to function-like macro invocation | E 3:11 too few arguments provided to function-like macro invocation | E 3:21 too many arguments provided to function-like macro invocation")
+    t |> equal(expanded("#define F(a,b,c) a\nF(1, 2 )\n").diags, "E 2:8 too few arguments provided to function-like macro invocation")
     let open = expanded("#define f(x) x\na f(1, 2\n")
     t |> equal(open.out, "a")
     t |> equal(open.diags, "E 2:3 unterminated function-like macro invocation")
@@ -783,6 +784,8 @@ def test_va_args_outside_variadic(t : T?) {
                ("W 1:9 V | W 2:9 V | W 3:14 V | W 3:32 V | W 5:18 V | W 6:11 V | W 8:8 V | W 9:8 V | W 11:13 V | W 11:37 V | " +
                 "W 13:5 V | W 18:2 use of a '#elifdef' directive is a C23 extension | W 18:10 V | W 22:26 V | W 23:12 V | W 27:12 V | W 27:29 V | W 28:13 V | W 29:5 V | W 30:13 V | " +
                 "W 31:1 V | W 32:2 __VA_ARGS__ | W 34:7 V | W 37:9 V"))
+    t |> equal(expanded("#define F(..., x) x\n__VA_ARGS__\n").diags,
+               "E 1:14 missing ')' in macro parameter list | W 2:1 __VA_ARGS__ can only appear in the expansion of a C99 variadic macro")
 }
 
 [test(description = "__VA_OPT__ outside a C99 variadic macro's replacement list is clang's warning at every occurrence: text, every one in a non-variadic body before the body's own error, a named variadic body, where it still works, #ifdef, a paste, #pragma and _Pragma; none in a skipped group")]

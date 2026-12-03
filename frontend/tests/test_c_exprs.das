@@ -591,6 +591,7 @@ def test_char_constants_as_clang(t : T?) {
     t |> equal(ir_of("void g(void) \{ (void)u'\xc3\xa9\xc3\xa9'; \}"), "parse error: t.c:1:22: Unicode character literals may not contain multiple characters")
     t |> equal(ir_of("void g(void) \{ (void)U'ab'; \}"), "parse error: t.c:1:22: Unicode character literals may not contain multiple characters")
     t |> equal(ir_of("void g(void) \{ '\xff'; '\xff\xfe'; \}"), "expr '255'<int> ; expr '65534'<int>")
+    t |> equal(ir_of("void g(void) \{ '\"'; sizeof \"'\"; \}"), "expr '34'<int> ; expr sizeof<unsigned long>=2:char[2]")
 }
 
 [test(description = "named, delimited and delimited-octal escapes in C literals are decoded as clang's compile decodes them, and each escape error is clang's at its byte: an unknown name, a control character, an empty or unopened name, a code point past Unicode, a bad digit, a UCN too large for a plain constant at the constant (clang 22 -fsyntax-only)")]
