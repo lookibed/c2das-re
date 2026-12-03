@@ -141,15 +141,15 @@ not. A file whose guard macro was `#undef`ed is read again.
 when one is given, until the file ends; the file that included it keeps its own. The offset `N -
 (the line of the directive's last token + 1)` is added to each later token's physical line, so a
 block comment spanning lines inside the directive is not counted. A presumed line is clang's 32-bit
-unsigned and wraps; N's digits are read in as clang reads them, the error where a digit makes the
-value smaller (C99 6.10.4p3 leaves N past 2147483647 undefined: 5000000000 reads 705032704,
-4294967296 is the error) or at a byte no digit is, a warning on a leading 0, at a macro's name for
-its number. The name's `\\` and `\"` are one character each. A GNU line marker `# N "name" flags`
-does the same; flag 1 enters a presumed file and flag 2 leaves one, and a flag 2 with no flag 1
-before it in its file is clang's error and the marker is ignored. Each open flag-1 marker keeps the
-name in force before it (`pp.marker_names`, `PpFileState.markers` of them the file's, dropped when
-it closes): a flag 2 with an empty name returns to that name, as clang's line table pops its include
-stack.
+unsigned and wraps; N is read as clang reads it, the error where a digit makes the value smaller
+(C99 6.10.4p3 leaves N past 2147483647 undefined: 5000000000 reads 705032704, 4294967296 is the
+error) or at a byte no digit is, a warning on a leading 0. A diagnostic sits at its token (a macro's
+at its name), past the last one for a missing operand. The name's escapes are a string literal's but
+a UCN's (`ARCHITECTURE_UCN.md#pp-ucn-names`). A GNU line marker `# N "name" flags` does the same;
+its flags, each read as N is, are 1 or 2, then 3, then 4, once each: any other, and a 2 no 1 in its
+file opened, is clang's error and the marker is ignored. Flag 1 enters a presumed file, 2 leaves
+one; each open flag-1 marker keeps the name in force before it (`pp.marker_names`; a file's close
+with it, `PpFileState.markers`): a flag 2 with an empty name returns to that name, as in clang.
 
 ## 11. The `#if` evaluator hook {#pp-if-hook}
 

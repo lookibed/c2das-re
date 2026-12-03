@@ -406,7 +406,7 @@ def test_elif_line(t : T?) {
     t |> equal(expanded("#define ONE 1\n#if 0\n#elif ONE\nel\n#endif\n").out, "el")
 }
 
-[test(description = "a macro-built #include or #line refused or warned as clang does: a prefixed literal is no file name, a < with no > expects one, extra tokens warn, #import keeps its once-only reading; a #line number that is no number or no simple digit sequence, at the macro's name or past the line's last token when it expands to nothing, as clang places them, a file name that is no plain string, extra tokens")]
+[test(description = "a macro-built #include or #line refused or warned as clang does: a prefixed literal is no file name, a < with no > expects one, extra tokens warn, #import keeps its once-only reading; a #line number that is no number or no simple digit sequence, a file name that is no plain string and extra tokens, each at its token - one a macro gave at that macro's name - or past the line's last token when the line expands to nothing, as clang places them")]
 def test_include_and_line_operand_errors(t : T?) {
     let files <- [("a.h", "in_a\n")]
     t |> equal(expanded("#define LH L\"a.h\"\n#include LH\nx\n", files).diags, "E 2:2 expected \"FILENAME\" or <FILENAME>")
@@ -421,10 +421,13 @@ def test_include_and_line_operand_errors(t : T?) {
     t |> equal(expanded("#define X abc\n#line X\n").diags, "E 2:7 #line directive requires a positive integer argument")
     t |> equal(expanded("#define X\n#line X\n").diags, "E 2:8 #line directive requires a positive integer argument")
     t |> equal(expanded("#line \"x\"\n").diags, "E 1:7 #line directive requires a positive integer argument")
-    t |> equal(expanded("#define X 5 n\n#line X\n").diags, "E 2:2 invalid filename for #line directive")
+    t |> equal(expanded("#define X 5 n\n#line X\n").diags, "E 2:7 invalid filename for #line directive")
     let more = expanded("#define X 5 \"a.c\" b\n#line X\n__LINE__ __FILE__\n")
     t |> equal(more.out, "5 \"a.c\"")
-    t |> equal(more.diags, "W 2:2 extra tokens at end of #line directive")
+    t |> equal(more.diags, "W 2:7 extra tokens at end of #line directive")
+    t |> equal(expanded("#define M 5\n#line M \"f\" extra\n").diags, "W 2:13 extra tokens at end of #line directive")
+    t |> equal(expanded("#define M 5\n#line M 1 + 2\n").diags, "E 2:9 invalid filename for #line directive")
+    t |> equal(expanded("#define M 5\n#define G \"g\" extra\n#line M G\n").diags, "W 3:9 extra tokens at end of #line directive")
 }
 
 [test(description = "the spelling pool is emptied between tokens read at the top level: stringified and pasted tokens between source tokens do not grow it with the unit")]

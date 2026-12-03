@@ -247,7 +247,7 @@ def test_line(t : T?) {
     t |> equal(join(placed, " "), "a:main.c:1/1 b:main.c:100/3 c:main.c:102/5 d:other.c:7/7 e:marked.c:40/9 h:h.h:1/1 f:marked.c:42/11")
     var bad <- started([("main.c", "#line 0x10\n#line 4294967296\n#line 5 L\"w\"\n#line\n#line 9 \"n\" z\n#line N\n# 4294967296 \"m\"\ny\n")])
     t |> equal(stream(bad), "y")
-    t |> equal(diagnostics(bad), "E 1:8 #line directive requires a simple digit sequence | E 2:7 #line directive requires a positive integer argument | E 3:9 invalid filename for #line directive | E 4:2 #line directive requires a positive integer argument | W 5:13 extra tokens at end of #line directive | E 6:7 #line directive requires a positive integer argument | E 7:3 line marker directive requires a positive integer argument")
+    t |> equal(diagnostics(bad), "E 1:8 #line directive requires a simple digit sequence | E 2:7 #line directive requires a positive integer argument | E 3:9 invalid filename for #line directive | E 4:6 #line directive requires a positive integer argument | W 5:13 extra tokens at end of #line directive | E 6:7 #line directive requires a positive integer argument | E 7:3 line marker directive requires a positive integer argument")
     t |> equal(pp.diags |> length, 0)
 }
 
@@ -292,6 +292,20 @@ def test_line_marker_flags(t : T?) {
     }
     t |> equal(join(placed, " "), "a:main.c:1 b:main.c:3 c:y.h:6 d:z.h:7 e:z.h:9")
     t |> equal(diagnostics(pp), "E 2:11 invalid line marker flag '2': cannot pop empty include stack | E 8:11 invalid line marker flag '2': cannot pop empty include stack")
+}
+
+[test(description = "a line marker's flags are clang's: 1 or 2, then 3, then 4, each at most once; any other flag, one out of that order and a token that is no number are clang's error at the flag and the marker is ignored, its flag 1 entering nothing; a flag is a #line number, its digit-sequence error and its leading-0 warning in #line's words (clang 22 -E)")]
+def test_line_marker_flag_errors(t : T?) {
+    var pp <- started([("main.c", ("# 5 \"f\" 1\na\n# 9 \"g\" 7\nb\n# 9 \"g\" 3 1\nc\n# 9 \"g\" 1 3 4 5\nd\n# 9 \"g\" 1 x\ne\n# 9 \"g\" 1.0\nf\n" +
+                                   "# 9 \"g\" 4294967297\ng\n# 30 \"h\" 01 3\nh\n# 40 \"\" 2 3 4\ni\n# 60 \"\" 2\nj\n"))])
+    var placed : array<string>
+    while (pp_next_token(pp)) {
+        placed |> push("{pp_token_spelling(pp)}:{pp.names[pp.tok.pname]}:{int64(pp.tok.pline)}")
+    }
+    t |> equal(join(placed, " "), "a:f:5 b:f:7 c:f:9 d:f:11 e:f:13 f:f:15 g:f:17 h:h:30 i:f:40 j:main.c:60")
+    t |> equal(diagnostics(pp), ("E 3:9 invalid flag line marker directive | E 5:11 invalid flag line marker directive | E 7:15 invalid flag line marker directive | " +
+                                  "E 9:11 invalid flag line marker directive | E 11:10 #line directive requires a simple digit sequence | " +
+                                  "E 13:9 invalid flag line marker directive | W 15:10 #line directive interprets number as decimal, not octal"))
 }
 
 [test(description = "a line marker's flag 2 with an empty name returns to the name in force before the flag 1 it leaves, as clang does - the file's own name when none was - and a file's open flag-1 markers close with it; an empty name otherwise is the name \"\"")]

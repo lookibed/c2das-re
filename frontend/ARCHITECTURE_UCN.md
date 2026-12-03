@@ -1,10 +1,11 @@
 # frontend Architecture - named universal character names
 
 Companion to `ARCHITECTURE.md` in this folder; section numbers are unique across the family. It
-describes how the pp-token lexer (section 4) and the `#if` evaluator (`ARCHITECTURE_EVAL.md`) read
-a named UCN, `\N{NAME}`: a C23 form clang 22 also takes under the project's `-std=gnu17`, where it
-reads the name in an identifier, a pp-number and an `#if` character constant, and leaves it unread
-in every other literal.
+describes how the pp-token lexer (section 4) and the `#if` evaluator (`ARCHITECTURE_EVAL.md`) read a
+named UCN, `\N{NAME}`: a C23 form clang 22 also takes under the project's `-std=gnu17`, where its
+preprocessor reads the name in an identifier, a pp-number, an `#if` character constant and a `#line`
+or line-marker file name, and passes every other literal through as spelled. The preprocessor reads
+the first three as clang does, and not the last (section 92).
 
 ## 91. The name table {#pp-ucn-table}
 
@@ -61,4 +62,7 @@ U+10FFFF too, as clang lexes them. In an `#if` character constant (`named_escape
 the escape's value is the code point, checked as a numeric UCN's; a missing `{`, a missing `}`, an
 empty name and an unknown one are clang's four errors. The C-token stage reads a named UCN in an
 identifier through the same lookup (`names_basic_character`). A named escape in any other literal
-stays unread (`compare/pp` `impl_ucn.c`).
+stays unread (`compare/pp` `impl_ucn.c`), and so does a UCN, numeric or named, in a `#line` or
+line-marker file name (`unescape_line_name`, section 10): its letter stands for itself as an unknown
+escape's does (`a\u03b1` names `au03b1`), where clang decodes it and, refusing it, ignores the
+directive with its error.
