@@ -158,6 +158,16 @@ def case_labels_sema(t : T?) {
     t |> run("one label expanding one macro body's `__builtin_constant_p` twice under two answers is refused, never one answer for both") @(t : T?) {
         rejects(t, "case_body_twice", "#define W(x) (__builtin_popcount(__builtin_constant_p(x) + 6))\nint f(int v) \{ switch (v) \{ case W(v) + W(3) * 10: return 1; \} return 0; \}\nint main(void) \{ return f(32) - 1; \}\n", "a case label libclang gives no value of is not lowered")
     }
+    t |> run("a label's call in a macro's body the unit expands outside the labels too (an array bound, an attribute, another macro's body) is refused, never a reparse that changes that expansion") @(t : T?) {
+        let switched = "int f(int v, int sel) \{ switch (sel) \{ case __builtin_offsetof(struct S, a[M(v)]) + 10: return 1; \} return -1; \}\nint main(void) \{ return f(1, 13) - 1; \}\n"
+        let body = "#define M(x) (__builtin_constant_p(x) + 1)\n"
+        rejects(t, "case_body_bound", body + "struct S \{ char pad[M(3)]; char a[4]; \};\n" + switched, "a case label libclang gives no value of is not lowered")
+        rejects(t, "case_body_attribute", body + "struct S \{ char c; char a[4] __attribute__((aligned(M(3) * 2))); \};\n" + switched, "a case label libclang gives no value of is not lowered")
+        rejects(t, "case_body_nested", body + "#define N M(3)\nstruct S \{ char pad[N]; char a[4]; \};\n" + switched, "a case label libclang gives no value of is not lowered")
+    }
+    t |> run("a label's call in a macro's body another macro's body names converts where the unit expands both inside labels alone") @(t : T?) {
+        typeof_as_native(t, "case_body_named", "#include <stdio.h>\n#define CPH(x) __builtin_constant_p(x)\n#define POPH(x) __builtin_popcount(CPH(x) + 6)\nint f(int v) \{ switch (v) \{ case POPH(v) + 130: return 1; case POPH(3) + 140: return 2; \} return 0; \}\nint main(void) \{ printf(\"%d %d\\n\", f(132), f(143)); return 0; \}\n")
+    }
 }
 
 [test]
