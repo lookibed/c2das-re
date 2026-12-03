@@ -1,8 +1,8 @@
 # Preflight - the gates a change clears before it is pushed
 
 `scripts/preflight.sh` runs the **fast tier** serially and stops at the first red:
-`env`, `native`, `untracked`, `format`, `lint`, `compile`, `ast-verify`, `md-ascii`,
-`review-md`, `pp-oracle`, `criteria`. `--full` adds the **tests lane** and the token oracle's
+`env`, `native`, `untracked`, `format`, `lint`, `shortcut`, `compile`, `ast-verify`,
+`md-ascii`, `review-md`, `pp-oracle`, `criteria`. `--full` adds the **tests lane** and the token oracle's
 **`pp-oracle-full` lane** after it. The tests lane is every dastest suite folder `suite_order` in the
 script lists, which `--list-gates` prints (`probes/`, `dasCRuntime/tests`, `c_runtime/tests`,
 `frontend/tests`, `frontend/include/tests`, `converter/tests`, `lua/tests`, `perf/tests`,
@@ -29,6 +29,7 @@ lint gate with); a folder of house `.das` code outside that list is a defect of 
 | untracked | `git ls-files --others --exclude-standard` | an untracked file exists: commit it, ignore it with a reason, or delete it |
 | format | `utils/das-fmt/dasfmt.das -- --verify` per `.das` file of every `.das` folder outside `fetch/` and `work/`; the first unformatted file is named | a file is not formatted: run the formatter (MCP `format_file` or the CLI) |
 | lint | `utils/lint/main.das` over every `.das` folder outside `fetch/` and `work/`, LINT019 off, under `DAS_LOG_LEVEL=warning` (any output is read as findings, and a compile's LOG_INFO lines are none) | a finding: fix it; a `// nolint:CODE` needs its reason and is for a known false positive only |
+| shortcut | `scripts/shortcut_check.sh --repo <repo> <base> HEAD`: `git diff -U3 <base>...HEAD` (the diff from the merge base, committed work only), every added line that is a refusal arm of a `converter/`, `frontend/` or `compare/` test (`rejects(`, `.ok, false`, `success(!x.ok`, `refuse(` / `refuses(`, a `def` line aside), a line of `compare/pp/known_differences.txt`, `implementation_defined.txt`, `reference_failures.txt` or a `suites/*/skip.txt` (a blank or `#` line aside), or an `UNKNOWN` of a `.md` or `.txt`; the uncited lines and the count `N uncited line(s)` printed. `PREFLIGHT_SHORTCUT_REPO` names the repository the check reads (default this one), the hook `tests/test_shortcut_check.das` drives the gate with | such a line carries no citation on it or within the 3 diff lines above: `spec: <file>:<line>`, `queue row N` or `clang refuses`, for an `UNKNOWN` `probe: <path or command>`; or the diff cannot be read |
 | compile | `daslang -compile-only` per `.das` outside `fixtures/`, `fetch/` and `work/` | a file does not compile |
 | ast-verify | `daslang -dry-run --ast-verify` per changed `.das` outside `fixtures/` | an AST verify line or a crash: a bug in what built the node |
 | md-ascii | added lines of every `REVIEW*.md`, `ARCHITECTURE*.md`, `CLAUDE.md` and `AGENTS.md` in the tree and of `skills/internal/*.md` (`docs/` is never checked) | an em-dash, arrow or ellipsis in one of them |
