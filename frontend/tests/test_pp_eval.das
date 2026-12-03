@@ -190,7 +190,7 @@ def test_defined(t : T?) {
                ("defined(", "NO"), ("defined(X", "NO"), ("defined 1", "NO")])
     t |> equal(run_text("#ifdef __FILE__\na\n#endif\n#ifndef __has_include\nb\n#endif\n#undef __FILE__\n#ifdef __FILE__\nc\n#endif\n").out, "a")
     t |> equal(run_text("#if foo(1)\n#endif\n#if defined\n#endif\n#if defined(X\n#endif\n#if defined 1\n#endif\n").diags,
-               "E 1:5 function-like macro 'foo' is not defined | E 3:5 macro name missing | E 5:13 missing ')' after 'defined' | E 7:13 macro name must be an identifier")
+               "E 1:5 function-like macro 'foo' is not defined | E 3:12 macro name missing | E 5:14 missing ')' after 'defined' | E 7:13 macro name must be an identifier")
 }
 
 [test(description = "the errors: division by zero, unbalanced parentheses, a missing operand, an empty #if, a string, a comma at the top - the group is skipped, but tokens after a whole expression keep its value as clang does")]
@@ -201,7 +201,7 @@ def test_errors(t : T?) {
     t |> equal(run_text("#if 1%0\n#endif\n#if ()\n#endif\n#if (1 : 2)\n#endif\n").diags,
                "E 1:6 remainder by zero in preprocessor expression | E 3:6 expected value in expression | E 5:8 ':' without preceding '?'")
     t |> equal(run_text("#if 1/0\n#endif\n#if (1\n#endif\n#if 1 +\n#endif\n#if\n#endif\n#if \"s\"\n#endif\n#if 1, 2\n#endif\n").diags,
-               "E 1:6 division by zero in preprocessor expression | E 3:6 expected ')' in preprocessor expression | E 5:7 expected value in expression | E 7:2 expected value in expression | E 9:5 invalid token at start of a preprocessor expression | E 11:6 expected end of line in preprocessor expression")
+               "E 1:6 division by zero in preprocessor expression | E 3:7 expected ')' in preprocessor expression | E 5:8 expected value in expression | E 7:4 expected value in expression | E 9:5 invalid token at start of a preprocessor expression | E 11:6 expected end of line in preprocessor expression")
 }
 
 [test(description = "the feature queries answer as clang under the linux dialect: a known name, a known-false one, and an unknown one each")]
@@ -245,7 +245,7 @@ def test_has_include(t : T?) {
     t |> equal(verdict("__has_include(<nope.h>)", files), "NO")
     t |> equal(run_text("#define HDR <there.h>\n#define linux 1\n#if __has_include(HDR) && !__has_include(<linux/x.h>)\nyes\n#endif\n", files).out, "yes")
     t |> equal(run_text("#if __has_include\n#endif\n#if __has_include(there.h)\n#endif\n").diags,
-               "E 1:5 missing '(' after '__has_include' | E 3:19 expected \"FILENAME\" or <FILENAME> | E 3:24 token is not a valid binary operator in a preprocessor subexpression")
+               "E 1:18 missing '(' after '__has_include' | E 1:18 expected value in expression | E 3:19 expected \"FILENAME\" or <FILENAME> | E 3:24 token is not a valid binary operator in a preprocessor subexpression")
     let next <- [("inc/a.h", "#if __has_include_next(<a.h>)\nnext\n#else\nnone\n#endif\n"), ("inc2/a.h", "")]
     var mem = new PpMemoryProvider()
     mem->add("main.c", "#include <a.h>\n")

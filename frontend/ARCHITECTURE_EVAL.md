@@ -137,7 +137,9 @@ never through the include path: an absolute name as it stands, a `"..."` one als
 working directory and the includer's directory, and the `--embed-dir` folders, which the dumper
 does not pass, so an angled relative name answers 0. An empty name in any of the three is clang's
 error "empty filename", at the `)` of `__has_include` and at the name of `__has_embed`, answering
-0 with the condition standing.
+0 with the condition standing. A query the line's end cuts off is clang's error at that end, and
+`#if` then misses its operand there too ("expected value in expression"), a query in the text not
+(`fail_at_end`); `__has_include_next` in the main file warns at its name before its operand.
 
 Every other query - `__has_builtin`, `__has_constexpr_builtin`, `__has_feature`,
 `__has_extension`, `__has_attribute`, `__has_c_attribute`, `__has_declspec_attribute`,

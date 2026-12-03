@@ -433,6 +433,7 @@ struct Preprocessor {
     sym_va_args : int
     sym_va_opt : int
     sym_once : int
+    sym_system_header : int
     sym_pack : int
     sym_push : int
     sym_pop : int
@@ -495,6 +496,7 @@ def private intern_directives(var pp : Preprocessor) {
     pp.sym_va_args = intern_text(pp, "__VA_ARGS__")
     pp.sym_va_opt = intern_text(pp, "__VA_OPT__")
     pp.sym_once = intern_text(pp, "once")
+    pp.sym_system_header = intern_text(pp, "system_header")
     pp.sym_pack = intern_text(pp, "pack")
     pp.sym_push = intern_text(pp, "push")
     pp.sym_pop = intern_text(pp, "pop")
@@ -1005,7 +1007,7 @@ def private line_header_name(pp : Preprocessor; first, last : int) : string {
 //! absolute path or by the main file's folder)
 def private next_search_from(pp : Preprocessor) : tuple<from : int; why : string> {
     let found_at = pp.state.found_at
-    return (from = 0, why = "in primary source file") if (empty(pp.frames))
+    return (from = 0, why = "in primary source file; will search from start of include path") if (empty(pp.frames))
     return (from = 0, why = "in file found relative to primary source file or found by absolute path; will search from start of include path") if (found_at < 0)
     return (from = found_at + 1, why = "")
 }
@@ -1047,7 +1049,7 @@ def private include_answer(var pp : Preprocessor; first, last : int; next, embed
 //! when an error fails it, so its group is skipped as clang skips it. Its diagnostics go to
 //! `pp.diags` at their tokens, those of an `undecided` line at or just past a macro name marked so.
 [arch(at="ARCHITECTURE_PP.md#pp-if-hook")]
-def private eval_condition(var pp : Preprocessor; at : PpToken; undecided : bool) : int {
+def private eval_condition(var pp : Preprocessor; undecided : bool) : int {
     pp.eval.toks |> clear()
     pp.eval.toks |> reserve(length(pp.line))
     for (h in pp.line) {
@@ -1059,6 +1061,12 @@ def private eval_condition(var pp : Preprocessor; at : PpToken; undecided : bool
     let result = pp_eval_condition(pp.eval) $(what, sym, first, last) {
         if (what == PpEvalAsk.defined) {
             return pp_is_defined(pp, sym) ? 1 : 0
+        } elif (what == PpEvalAsk.next_start) {
+            let why = next_search_from(pp).why
+            if (!empty(why)) {
+                diagnose_held(pp, PpSeverity.warning, pp.line[first], "#include_next {why}")
+            }
+            return 0
         } elif (what == PpEvalAsk.builtin) {
             return pp.expansion == null || pp.expansion->is_builtin(pp, sym) ? 1 : 0
         }
@@ -1080,7 +1088,7 @@ def private eval_condition(var pp : Preprocessor; at : PpToken; undecided : bool
             diagnose_held(pp, severity, place, d.what)
             pp.diags[length(pp.diags) - 1].undecided ||= undecided && near_macro(pp, d.token)
         } else {
-            diagnose_at(pp, severity, !empty(pp.line) ? pp.last_tok : at, d.what)
+            diagnose_at(pp, severity, line_end_tok(pp), d.what)
         }
     }
     return -1 if (result.failed)
@@ -1105,13 +1113,13 @@ def private guard_opened(var pp : Preprocessor; sym : int) {
 
 //! `#ifdef`, `#ifndef` (`negate`), and `#elifdef`/`#elifndef` through `do_elif`: the macro named, or
 //! -1 with a diagnostic
-def private read_macro_name(var pp : Preprocessor; at : PpToken; name : string) : int {
+def private read_macro_name(var pp : Preprocessor) : int {
     if (!next_on_line(pp)) {
-        diagnose_at(pp, PpSeverity.error, at, "macro name missing in #{name}")
+        diagnose_at(pp, PpSeverity.error, line_end_tok(pp), "macro name missing")
         return -1
     }
     if (pp.lx.tok.kind != int(PpTok.IDENTIFIER)) {
-        diagnose(pp, PpSeverity.error, "macro names must be identifiers")
+        diagnose(pp, PpSeverity.error, "macro name must be an identifier")
         skip_rest(pp)
         return -1
     }
@@ -1120,7 +1128,7 @@ def private read_macro_name(var pp : Preprocessor; at : PpToken; name : string) 
 
 def private do_ifdef(var pp : Preprocessor; at : PpToken; negate : bool) {
     let name = negate ? "ifndef" : "ifdef"
-    let sym = read_macro_name(pp, at, name)
+    let sym = read_macro_name(pp)
     if (sym >= 0) {
         extra_tokens(pp, name)
     }
@@ -1187,7 +1195,7 @@ def private do_if(var pp : Preprocessor; at : PpToken) {
     let guard = if_guard_sym(pp)
     expand_condition(pp)
     let undecided = mark_undecided(pp, line_undecided(pp))
-    push_cond(pp, eval_condition(pp, at, undecided), at, undecided)
+    push_cond(pp, eval_condition(pp, undecided), at, undecided)
     guard_opened(pp, guard)
 }
 
@@ -1210,6 +1218,9 @@ def private guard_branched(var pp : Preprocessor) {
 
 def private do_elif(var pp : Preprocessor; at : PpToken; d : PpDirective) {
     let name = d == PpDirective.hash_elif ? "elif" : d == PpDirective.hash_elifdef ? "elifdef" : "elifndef"
+    if (d != PpDirective.hash_elif) {
+        diagnose_at(pp, PpSeverity.warning, at, "use of a '#{name}' directive is a C23 extension")
+    }
     return if (!has_open_cond(pp, at, name))
     guard_branched(pp)
     let top = length(pp.conds) - 1
@@ -1227,10 +1238,10 @@ def private do_elif(var pp : Preprocessor; at : PpToken; d : PpDirective) {
         read_line(pp, false)
         expand_condition(pp)
         let undecided = mark_undecided(pp, line_undecided(pp))
-        value = eval_condition(pp, at, undecided) == 1
+        value = eval_condition(pp, undecided) == 1
         pp.conds[top].undecided ||= undecided
     } else {
-        let sym = read_macro_name(pp, at, name)
+        let sym = read_macro_name(pp)
         if (sym >= 0) {
             extra_tokens(pp, name)
         }
@@ -1282,7 +1293,7 @@ def private do_endif(var pp : Preprocessor; at : PpToken) {
 def private read_params(var pp : Preprocessor; var m : PpMacro) : bool {
     let missing = "missing ')' in macro parameter list"
     if (!next_on_line(pp)) {
-        diagnose_at(pp, PpSeverity.error, pp.last_tok, missing)
+        diagnose_at(pp, PpSeverity.error, line_end_tok(pp), missing)
         return false
     }
     return true if (pp.lx.tok.kind == int(PpTok.RPAREN))
@@ -1301,13 +1312,13 @@ def private read_params(var pp : Preprocessor; var m : PpMacro) : bool {
             m.params |> push(pp.lx.tok.sym)
         }
         if (!next_on_line(pp)) {
-            diagnose_at(pp, PpSeverity.error, pp.last_tok, missing)
+            diagnose_at(pp, PpSeverity.error, line_end_tok(pp), m.variadic ? missing : "expected comma in macro parameter list")
             return false
         }
         if (!m.variadic && pp.lx.tok.kind == int(PpTok.ELLIPSIS)) {
             m.variadic = true
             if (!next_on_line(pp)) {
-                diagnose_at(pp, PpSeverity.error, pp.last_tok, missing)
+                diagnose_at(pp, PpSeverity.error, line_end_tok(pp), missing)
                 return false
             }
         }
@@ -1317,7 +1328,7 @@ def private read_params(var pp : Preprocessor; var m : PpMacro) : bool {
             return false
         }
         if (!next_on_line(pp)) {
-            diagnose_at(pp, PpSeverity.error, pp.last_tok, missing)
+            diagnose_at(pp, PpSeverity.error, line_end_tok(pp), missing)
             return false
         }
     }
@@ -1409,9 +1420,9 @@ def pp_same_definition(pp : Preprocessor; a, b : PpMacro) : bool {
     return true
 }
 
-def private do_define(var pp : Preprocessor; at : PpToken) {
+def private do_define(var pp : Preprocessor) {
     if (!next_on_line(pp)) {
-        diagnose_at(pp, PpSeverity.error, at, "macro name missing")
+        diagnose_at(pp, PpSeverity.error, line_end_tok(pp), "macro name missing")
         return
     }
     if (pp.lx.tok.kind != int(PpTok.IDENTIFIER) || pp.lx.tok.sym == pp.sym_defined) {
@@ -1456,7 +1467,7 @@ def private do_define(var pp : Preprocessor; at : PpToken) {
     }
     let old = pp.macro_of?[m.name] ?? -1
     if (old >= 0 && !pp_same_definition(pp, pp.macros[old], m)) {
-        diagnose_at(pp, PpSeverity.warning, at, "'{pp_name(pp, m.name)}' macro redefined")
+        diagnose_at(pp, PpSeverity.warning, name_at, "'{pp_name(pp, m.name)}' macro redefined")
     } elif (old < 0 && pp.expansion != null) {
         pp.expansion->macro_changed(pp, name_at, false)
     }
@@ -1464,9 +1475,9 @@ def private do_define(var pp : Preprocessor; at : PpToken) {
     pp.macros |> emplace(m)
 }
 
-def private do_undef(var pp : Preprocessor; at : PpToken) {
+def private do_undef(var pp : Preprocessor) {
     if (!next_on_line(pp)) {
-        diagnose_at(pp, PpSeverity.error, at, "macro name missing")
+        diagnose_at(pp, PpSeverity.error, line_end_tok(pp), "macro name missing")
         return
     }
     if (pp.lx.tok.kind != int(PpTok.IDENTIFIER) || pp.lx.tok.sym == pp.sym_defined) {
@@ -1524,7 +1535,7 @@ def private include_failed(var pp : Preprocessor; at : PpToken; spelled, what : 
 //! read the file `spelled` names, unless its `#pragma once` or include guard says it adds
 //! nothing; `#import` (`import`) marks it once first
 [arch(at="ARCHITECTURE_PP.md#pp-search")]
-def private enter_file(var pp : Preprocessor; at : PpToken; spelled : string; next, import : bool) {
+def private enter_file(var pp : Preprocessor; at : PpToken; spelled : string; from : int; import : bool) {
     let angled = first_character(spelled) == '<'
     let name = slice(spelled, 1, length(spelled) - 1)
     if (empty(name)) {
@@ -1535,14 +1546,6 @@ def private enter_file(var pp : Preprocessor; at : PpToken; spelled : string; ne
         diagnose_at(pp, PpSeverity.error, at, "#include nested depth {PP_MAX_INCLUDE_DEPTH} exceeds maximum of {PP_MAX_INCLUDE_DEPTH}")
         record_inclusion(pp, at, spelled, -1, PpIncludeSkip.too_deep)
         return
-    }
-    var from = 0
-    if (next) {
-        let start = next_search_from(pp)
-        if (!empty(start.why)) {
-            diagnose_at(pp, PpSeverity.warning, at, "#include_next {start.why}")
-        }
-        from = start.from
     }
     var tried : array<string>
     let found = search_file(pp, name, angled, from, tried)
@@ -1583,11 +1586,18 @@ def private include_name(d : PpDirective) : string =>
 //! `#include`, `#include_next` and `#import`: a header name, or the tokens PP.3 expands into one
 [arch(at="ARCHITECTURE_PP.md#pp-search")]
 def private do_include(var pp : Preprocessor; at : PpToken; d : PpDirective) {
-    let next = d == PpDirective.hash_include_next
+    var from = 0
+    if (d == PpDirective.hash_include_next) {
+        let start = next_search_from(pp)
+        if (!empty(start.why)) {
+            diagnose_at(pp, PpSeverity.warning, at, "#include_next {start.why}")
+        }
+        from = start.from
+    }
     let name = include_name(d)
     if (!pp_next_header_name(pp.lx) || pp.lx.tok.at_bol) {
         pp.pending = true
-        diagnose_at(pp, PpSeverity.error, at, "expected \"FILENAME\" or <FILENAME>")
+        diagnose_at(pp, PpSeverity.error, line_end_tok(pp), "expected \"FILENAME\" or <FILENAME>")
         return
     }
     consumed_on_line(pp)
@@ -1595,7 +1605,7 @@ def private do_include(var pp : Preprocessor; at : PpToken; d : PpDirective) {
         read_line(pp, true)
         if (pp.expansion != null) {
             pp.expansion->expand_line(pp, false)
-            include_expanded(pp, at, d)
+            include_expanded(pp, from, d)
             return
         }
         let text = held_text(pp.line, pp.line_text)
@@ -1606,13 +1616,13 @@ def private do_include(var pp : Preprocessor; at : PpToken; d : PpDirective) {
     let spelled = pp_spelling(pp.lx)
     let name_at = pp.lx.tok
     extra_tokens(pp, name)
-    enter_file(pp, name_at, spelled, next, d == PpDirective.hash_import)
+    enter_file(pp, name_at, spelled, from, d == PpDirective.hash_import)
 }
 
 //! `#include` of the macro-expanded tokens in `pp.line`: one `"..."` string literal, or the
 //! spellings from `<` to `>` joined, a blank where a token has space, as clang builds the name
 [arch(at="ARCHITECTURE_PP.md#pp-search")]
-def private include_expanded(var pp : Preprocessor; at : PpToken; d : PpDirective) {
+def private include_expanded(var pp : Preprocessor; from : int; d : PpDirective) {
     let n = length(pp.line)
     var spelled = ""
     var used = 0
@@ -1625,20 +1635,20 @@ def private include_expanded(var pp : Preprocessor; at : PpToken; d : PpDirectiv
             close++
         }
         if (close == n) {
-            diagnose_at(pp, PpSeverity.error, at, "expected '>'")
+            diagnose_at(pp, PpSeverity.error, line_end_tok(pp), "expected '>'")
             return
         }
         spelled = line_header_name(pp, 0, close)
         used = close + 1
     }
     if (empty(spelled)) {
-        diagnose_at(pp, PpSeverity.error, at, "expected \"FILENAME\" or <FILENAME>")
+        diagnose_at(pp, PpSeverity.error, n >= 1 ? held_place(pp.line[0]) : line_end_tok(pp), "expected \"FILENAME\" or <FILENAME>")
         return
     }
     if (used < n) {
-        diagnose_at(pp, PpSeverity.warning, at, "extra tokens at end of #{include_name(d)} directive")
+        diagnose_held(pp, PpSeverity.warning, pp.line[used], "extra tokens at end of #{include_name(d)} directive")
     }
-    enter_file(pp, at, spelled, d == PpDirective.hash_include_next, d == PpDirective.hash_import)
+    enter_file(pp, held_place(pp.line[0]), spelled, from, d == PpDirective.hash_import)
 }
 
 // #line
@@ -1801,7 +1811,7 @@ def private held_number_checked(var pp : Preprocessor; i : int) : int64 {
 [arch(at="ARCHITECTURE_PP.md#pp-line")]
 def private do_line(var pp : Preprocessor; marker : bool) {
     if (!marker && !next_on_line(pp)) {
-        diagnose_at(pp, PpSeverity.error, past_last_tok(pp), "#line directive requires a positive integer argument")
+        diagnose_at(pp, PpSeverity.error, line_end_tok(pp), "#line directive requires a positive integer argument")
         return
     }
     let by_macro = pp.lx.tok.kind == int(PpTok.IDENTIFIER) && pp.expansion == null && pp_defined(pp, pp.lx.tok.sym)
@@ -1966,13 +1976,19 @@ def private marker_flag(var pp : Preprocessor; i : int) : int {
 // then 3, then 4
 def private flag_follows(last, flag : int) : bool => (last == 0 && (flag == 1 || flag == 2)) || (last <= 2 && flag == 3) || (last == 3 && flag == 4)
 
-//! the place just past the directive's last token read, where clang places what the line's end cut off
-def private past_last_tok(pp : Preprocessor) : PpToken {
+//! the directive's end, where clang places what the line's end cut off: its eod token, the newline
+//! past the last token read and the blanks and comments after it (`pp_line_end_place`)
+def private line_end_tok(pp : Preprocessor) : PpToken {
     var place = pp.last_tok
-    place.offset += place.len
-    place.col += place.len
+    let end = pp_line_end_place(pp.lx, pp.last_tok)
+    place.offset = end.offset
+    place.line = end.line
+    place.col = end.col
     return place
 }
+
+//! the held token `h` as a place for `diagnose_at`
+def private held_place(h : PpHeld) : PpToken => PpToken(kind = h.kind, file = h.file, offset = h.offset, len = h.len, line = h.line, col = h.col, sym = h.sym)
 
 //! a `#line` or line marker's presumed line `number` and name, -1 for none, in force from the line
 //! after the directive
@@ -1988,7 +2004,7 @@ def private line_applied(var pp : Preprocessor; number : int64; name : int) {
 [arch(at="ARCHITECTURE_PP.md#pp-line")]
 def private line_expanded(var pp : Preprocessor) {
     if (empty(pp.line)) {
-        diagnose_at(pp, PpSeverity.error, past_last_tok(pp), line_number_error(false, int(PpTok.EOF), -1l))
+        diagnose_at(pp, PpSeverity.error, line_end_tok(pp), line_number_error(false, int(PpTok.EOF), -1l))
         return
     }
     let number = held_number_checked(pp, 0)
@@ -2097,7 +2113,7 @@ def private apply_pack(var pp : Preprocessor; var entry : PpPack) {
 [arch(at="ARCHITECTURE_PP.md#pp-pragmas")]
 def private push_pop_macro(var pp : Preprocessor) : bool {
     let n = length(pp.line)
-    return false if (n != 4 || pp.line[1].kind != int(PpTok.LPAREN) || pp.line[2].kind != int(PpTok.STRING_LITERAL) || pp.line[3].kind != int(PpTok.RPAREN))
+    return false if (n < 4 || pp.line[1].kind != int(PpTok.LPAREN) || pp.line[2].kind != int(PpTok.STRING_LITERAL) || pp.line[3].kind != int(PpTok.RPAREN))
     let spelled = held_spelling(pp.line[2], pp.line_text)
     return false if (first_character(spelled) != '"')
     let sym = intern_text(pp, slice(spelled, 1, length(spelled) - 1))
@@ -2256,19 +2272,29 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
     }
     if (n >= 1 && pp.line[0].sym == pp.sym_once) {
         if (n > 1) {
-            diagnose_at(pp, PpSeverity.warning, at, "extra tokens at end of #pragma once directive")
+            diagnose_held(pp, PpSeverity.warning, pp.line[1], "extra tokens at end of #pragma once directive")
         }
         if (empty(pp.frames)) {
-            diagnose_at(pp, PpSeverity.warning, at, "#pragma once in main file")
+            diagnose_held(pp, PpSeverity.warning, pp.line[0], "#pragma once in main file")
         }
         pp.files[pp.state.file].once = true
         return
     }
     if (n >= 1 && (pp.line[0].sym == pp.sym_push_macro || pp.line[0].sym == pp.sym_pop_macro)) {
+        return if (expand_line_tail(pp, 1))
         if (!push_pop_macro(pp)) {
-            diagnose_at(pp, PpSeverity.warning, at, "malformed #pragma {pp_name(pp, pp.line[0].sym)}, ignored")
+            let kind = pp_name(pp, pp.line[0].sym)
+            diagnose_held(pp, PpSeverity.error, pp.line[0], "pragma {kind} requires a parenthesized string")
         }
         return
+    }
+    if (n >= 2 && (gcc || pp.line[0].sym == pp.sym_clang) && pp.line[1].sym == pp.sym_system_header) {
+        if (empty(pp.frames)) {
+            diagnose_held(pp, PpSeverity.warning, pp.line[1], "#pragma system_header ignored in main file")
+        }
+        if (n > 2) {
+            diagnose_held(pp, PpSeverity.warning, pp.line[2], "extra tokens at end of #pragma directive")
+        }
     }
     if (n >= 1 && pp.line[0].sym == pp.sym_pack) {
         read_pack(pp, at)
@@ -2314,7 +2340,7 @@ def private do_ident(var pp : Preprocessor; at : PpToken) {
     let has = next_on_line(pp)
     let spelled = has ? pp_spelling(pp.lx) : ""
     if (!has || pp.lx.tok.kind != int(PpTok.STRING_LITERAL) || (!starts_with(spelled, "\"") && !starts_with(spelled, "L\""))) {
-        diagnose_at(pp, PpSeverity.error, has ? pp.lx.tok : at, "invalid #ident directive")
+        diagnose_at(pp, PpSeverity.error, has ? pp.lx.tok : line_end_tok(pp), "invalid #ident directive")
         skip_rest(pp)
         return
     }
@@ -2358,9 +2384,9 @@ def private directive(var pp : Preprocessor) {
 
 def private active_directive(var pp : Preprocessor; at : PpToken; d : PpDirective) {
     if (d == PpDirective.define) {
-        do_define(pp, at)
+        do_define(pp)
     } elif (d == PpDirective.undef) {
-        do_undef(pp, at)
+        do_undef(pp)
     } elif (d == PpDirective.hash_include || d == PpDirective.hash_include_next || d == PpDirective.hash_import) {
         do_include(pp, at, d)
     } elif (d == PpDirective.hash_if) {

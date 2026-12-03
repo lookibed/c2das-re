@@ -189,7 +189,7 @@ def test_c11_examples(t : T?) {
     let ex4 = "#define str(s) # s\n#define xstr(s) str(s)\n#define debug(s, t) printf(\"x\" # s \"= %d, x\" # t \"= %s\", \\\n x ## s, x ## t)\n#define INCFILE(n) vers ## n\n#define glue(a, b) a ## b\n#define xglue(a, b) glue(a, b)\n#define HIGHLOW \"hello\"\n#define LOW LOW \", world\"\ndebug(1, 2);\nfputs(str(strncmp(\"abc\\0d\", \"abc\", '\\4') // this goes away\n == 0) str(: @\\n), s);\n#include xstr(INCFILE(2).h)\nglue(HIGH, LOW);\nxglue(HIGH, LOW)\n"
     t |> equal(expanded(ex4, [("vers2.h", "vers2_h\n")]).out, "printf ( \"x\" \"1\" \"= %d, x\" \"2\" \"= %s\" , x1 , x2 ) ; | fputs ( \"strncmp(\\\"abc\\\\0d\\\", \\\"abc\\\", '\\\\4') == 0\" \": @\\n\" , s ) ; | vers2_h | \"hello\" ; | \"hello\" \", world\"")
     let ex6 = "#define OBJ_LIKE (1-1)\n#define OBJ_LIKE /* white space */ (1-1) /* other */\n#define FUNC_LIKE(a) ( a )\n#define FUNC_LIKE( a )( /* note the white space */ \\\n a /* other stuff on this line\n */ )\n#define OBJ_LIKE (0)\n#define OBJ_LIKE (1 - 1)\n#define FUNC_LIKE(b) ( a )\n#define FUNC_LIKE(b) ( b )\n"
-    t |> equal(expanded(ex6).diags, "W 7:2 'OBJ_LIKE' macro redefined | W 8:2 'OBJ_LIKE' macro redefined | W 9:2 'FUNC_LIKE' macro redefined | W 10:2 'FUNC_LIKE' macro redefined")
+    t |> equal(expanded(ex6).diags, "W 7:9 'OBJ_LIKE' macro redefined | W 8:9 'OBJ_LIKE' macro redefined | W 9:9 'FUNC_LIKE' macro redefined | W 10:9 'FUNC_LIKE' macro redefined")
     let ex7 = "#define debug(...) fprintf(stderr, __VA_ARGS__)\n#define showlist(...) puts(#__VA_ARGS__)\n#define report(test, ...) ((test)?puts(#test):\\\n printf(__VA_ARGS__))\ndebug(\"Flag\");\ndebug(\"X = %d\\n\", x);\nshowlist(The first, second, and third items.);\nreport(x>y, \"x is %d but y is %d\", x, y);\n"
     t |> equal(expanded(ex7).out, "fprintf ( stderr , \"Flag\" ) ; | fprintf ( stderr , \"X = %d\\n\" , x ) ; | puts ( \"The first, second, and third items.\" ) ; | ( ( x > y ) ? puts ( \"x>y\" ) : printf ( \"x is %d but y is %d\" , x , y ) ) ;")
     t |> equal(expanded("#define f(a) a*g\n#define g(a) f(a)\nf(2)(9)\n").out, "2 * 9 * g")
@@ -241,6 +241,30 @@ def test_line_operands_expanded(t : T?) {
     t |> equal(r.diags, "W 11:10 extra tokens at end of #line directive | E 16:10 universal character name refers to a control character")
 }
 
+[test(description = "an operand the line's end cuts off is clang's error at its eod token, the newline past blanks, comments and a splice's backslash: #line, #include, #import, #define, #undef, #ifdef, #ifndef, #elifdef (with its C23 extension warning), #if, #ident and a parameter list, after a name expected comma; clang 22 -E gives these diagnostics")]
+def test_empty_operands_at_line_end(t : T?) {
+    t |> equal(expanded("#line   \n#line /* c */\n#line \\\n  \n#include\n#include   \n#import /* c */\n#define\n#undef  \n#ifdef \\\n\n#endif\n#ifndef /* c */ \n#endif\n#if\n#endif\n#if 1 + /* */ \n#endif\n#ident  \n#define F(a\n#define G(a, /* */ \n#define H(a...  \n#if 0\n#elifdef\n#endif\n").diags,
+               "E 1:9 #line directive requires a positive integer argument | E 2:14 #line directive requires a positive integer argument | E 4:3 #line directive requires a positive integer argument | E 5:9 expected \"FILENAME\" or <FILENAME> | E 6:12 expected \"FILENAME\" or <FILENAME> | E 7:16 expected \"FILENAME\" or <FILENAME> | E 8:8 macro name missing | E 9:9 macro name missing | E 10:8 macro name missing | E 13:17 macro name missing | E 15:4 expected value in expression | E 17:15 expected value in expression | E 19:9 invalid #ident directive | E 20:12 expected comma in macro parameter list | E 21:20 missing ')' in macro parameter list | E 22:17 missing ')' in macro parameter list | W 24:2 use of a '#elifdef' directive is a C23 extension | E 24:9 macro name missing")
+}
+
+[test(description = "push_macro and pop_macro read their tokens expanded and refuse anything but (\"name\") with clang's error at the name, tokens after the ) ignored; system_header in the main file, #pragma once and a redefinition warn at clang's tokens")]
+def test_pragma_and_redefinition_places(t : T?) {
+    t |> equal(expanded("#pragma push_macro\n#pragma push_macro(\"A\"\n#pragma pop_macro(A)\n#pragma push_macro(\"A\") x\n#define S \"A\"\n#pragma push_macro(S)\n#pragma GCC system_header x\n#pragma clang system_header\n#pragma once x\n#define R 1\n#define R 2\n").diags,
+               "E 1:9 pragma push_macro requires a parenthesized string | E 2:9 pragma push_macro requires a parenthesized string | E 3:9 pragma pop_macro requires a parenthesized string | W 7:13 #pragma system_header ignored in main file | W 7:27 extra tokens at end of #pragma directive | W 8:15 #pragma system_header ignored in main file | W 9:14 extra tokens at end of #pragma once directive | W 9:9 #pragma once in main file | W 11:9 'R' macro redefined")
+}
+
+[test(description = "an #if query the line's end cuts off is clang's error there and then the missing operand's; __has_include's missing ( stands past its name, __has_feature's at the next token; __has_include_next in the main file warns at its name")]
+def test_query_ends_placed_as_clang(t : T?) {
+    t |> equal(expanded("#if __has_include\n#endif\n#if __has_include   x\n#endif\n#if __has_feature  /**/ \n#endif\n#if __has_feature   x\n#endif\n#if __has_include( /* */ \n#endif\n#if __has_feature(x\n#endif\n#if __has_include(<a.h\n#endif\n#if __has_include_next(<a.h>)\n#endif\n#if defined(x  \n#endif\n#if (1  \n#endif\n").diags,
+               "E 1:18 missing '(' after '__has_include' | E 1:18 expected value in expression | E 3:18 missing '(' after '__has_include' | E 5:25 missing '(' after '__has_feature' | E 5:25 expected value in expression | E 7:21 missing '(' after '__has_feature' | E 9:26 expected \"FILENAME\" or <FILENAME> | E 9:26 expected value in expression | E 11:20 unterminated function-like macro invocation | E 11:20 expected value in expression | E 13:23 expected '>' | E 13:23 expected value in expression | W 15:5 #include_next in primary source file; will search from start of include path | E 17:16 missing ')' after 'defined' | E 19:9 expected ')' in preprocessor expression")
+}
+
+[test(description = "an #include operand that is no header name is clang's error at its first token, or at the line's end when the expansion leaves none; an expanded name's extra tokens and its file's absence stand at the macro's use; #include_next in the main file warns before its operand is read")]
+def test_include_operands_placed_as_clang(t : T?) {
+    t |> equal(expanded("#include foo\n#define E\n#include E\n#include <a.h\n#include_next\n#define H <a.h> x\n#include H\n").diags,
+               "E 1:10 expected \"FILENAME\" or <FILENAME> | E 3:11 expected \"FILENAME\" or <FILENAME> | E 4:14 expected '>' | W 5:2 #include_next in primary source file; will search from start of include path | E 5:14 expected \"FILENAME\" or <FILENAME> | W 7:10 extra tokens at end of #include directive | F 7:10 'a.h' file not found")
+}
+
 [test(description = "a paste error quotes the pasted text as clang prints source text: an unassigned code point as <U+0378>, a byte that starts no UTF-8 character as <80> (clang 22 -E)")]
 def test_paste_error_printed_as_clang(t : T?) {
     let r = expanded("#define C(a,b) a##b\nC(1,\\u0378)\nC(+,\xcd\xb8)\nC(-,\"\x80\")\n")
@@ -280,10 +304,10 @@ def test_include_and_line_operands(t : T?) {
     t |> equal(r.diags, "")
     let spaced = expanded("#define LT <\n#include LT a.h >\nnot_reached\n", files)
     t |> equal(spaced.out, "")
-    t |> equal(spaced.diags, "F 2:2 ' a.h ' file not found")
+    t |> equal(spaced.diags, "F 2:10 ' a.h ' file not found")
     let none = expanded("#define NONE\n#include NONE\nx\n", files)
     t |> equal(none.out, "x")
-    t |> equal(none.diags, "E 2:2 expected \"FILENAME\" or <FILENAME>")
+    t |> equal(none.diags, "E 2:14 expected \"FILENAME\" or <FILENAME>")
     t |> equal(expanded("#define HUGE 4294967296\n#line HUGE\n").diags, "E 2:7 #line directive requires a positive integer argument")
     t |> equal(expanded("#define WRAPS 5000000000\n#line WRAPS\n__LINE__\n#line 9999999999\n__LINE__\n").out, "705032704 | 1410065407")
     let octal = expanded("#define OCT 010\n#line OCT\n__LINE__\n#line 010\n__LINE__\n")
@@ -454,13 +478,13 @@ def test_elif_line(t : T?) {
 [test(description = "a macro-built #include or #line refused or warned as clang does: a prefixed literal is no file name, a < with no > expects one, extra tokens warn, #import keeps its once-only reading; a #line number that is no number or no simple digit sequence, a file name that is no plain string and extra tokens, each at its token - one a macro gave at that macro's name - or past the line's last token when the line expands to nothing, as clang places them")]
 def test_include_and_line_operand_errors(t : T?) {
     let files <- [("a.h", "in_a\n")]
-    t |> equal(expanded("#define LH L\"a.h\"\n#include LH\nx\n", files).diags, "E 2:2 expected \"FILENAME\" or <FILENAME>")
+    t |> equal(expanded("#define LH L\"a.h\"\n#include LH\nx\n", files).diags, "E 2:10 expected \"FILENAME\" or <FILENAME>")
     let open = expanded("#define LT <\n#include LT a.h\nx\n", files)
     t |> equal(open.out, "x")
-    t |> equal(open.diags, "E 2:2 expected '>'")
+    t |> equal(open.diags, "E 2:16 expected '>'")
     let extra = expanded("#define H \"a.h\" extra\n#include H\n", files)
     t |> equal(extra.out, "in_a")
-    t |> equal(extra.diags, "W 2:2 extra tokens at end of #include directive")
+    t |> equal(extra.diags, "W 2:10 extra tokens at end of #include directive")
     t |> equal(expanded("#define HDR \"a.h\"\n#import HDR\n#import HDR\n", files).out, "in_a")
     t |> equal(expanded("#define X 0x10\n#line X\n").diags, "E 2:7 #line directive requires a simple digit sequence")
     t |> equal(expanded("#define X abc\n#line X\n").diags, "E 2:7 #line directive requires a positive integer argument")
@@ -600,9 +624,9 @@ def test_builtins_and_pastes_allocate_no_string(t : T?) {
 def test_has_include_operand(t : T?) {
     let defs = "#define linux 1\n#define HDR <stddef.h>\n"
     t |> equal(expanded("{defs}#if __has_include(<linux/version.h>) && linux\nyes\n#endif\n").diags, "")
-    t |> equal(expanded("{defs}#if __has_include_next( <linux/x.h> )\n#endif\n").diags, "")
+    t |> equal(expanded("{defs}#if __has_include_next( <linux/x.h> )\n#endif\n").diags, "W 3:5 #include_next in primary source file; will search from start of include path")
     t |> equal(expanded("{defs}#if __has_include(HDR) + __has_attribute(linux)\n#endif\n").diags, "E 3:42 builtin feature check macro requires a parenthesized identifier")
-    t |> equal(expanded("{defs}#if __has_include linux\n#endif\n").diags, "E 3:5 missing '(' after '__has_include'")
+    t |> equal(expanded("{defs}#if __has_include linux\n#endif\n").diags, "E 3:18 missing '(' after '__has_include'")
 }
 
 [test(description = "the < ... > of __has_include is a header name as written: a macro named like a path part is expanded next to it but not inside it, so the header is still found")]
@@ -621,7 +645,7 @@ def test_query_operand_unexpanded(t : T?) {
     let defs = "#define linux 1\n#define c_atomic nope\n#define W \"-Wunused\"\n"
     t |> equal(expanded("{defs}#if __is_target_os(linux)\nos\n#endif\n#if __has_feature(c_atomic)\nfeature\n#endif\n").diags, "")
     t |> equal(expanded("{defs}#if __has_warning(W)\n#endif\n").diags, "E 4:19 expected string literal in '__has_warning'")
-    t |> equal(expanded("#define B __builtin_expect\n#if __has_builtin(B) || __has_builtin B\n#endif\n").diags, "E 2:25 missing '(' after '__has_builtin'")
+    t |> equal(expanded("#define B __builtin_expect\n#if __has_builtin(B) || __has_builtin B\n#endif\n").diags, "E 2:39 missing '(' after '__has_builtin'")
 }
 
 [test(description = "an include guard is the #if !defined X a file writes: one a macro produces is no guard, so a second #include reads the file again as clang does")]
@@ -744,7 +768,7 @@ def test_va_args_outside_variadic(t : T?) {
                        "int __VA_ARGS__ = 1 ; | int n = __VA_ARGS__ ;"))
     t |> equal(r.diags |> replace("__VA_ARGS__ can only appear in the expansion of a C99 variadic macro", "V"),
                ("W 1:9 V | W 2:9 V | W 3:14 V | W 3:32 V | W 5:18 V | W 6:11 V | W 8:8 V | W 9:8 V | W 11:13 V | W 11:37 V | " +
-                "W 13:5 V | W 18:10 V | W 22:26 V | W 23:12 V | W 27:12 V | W 27:29 V | W 28:13 V | W 29:5 V | W 30:13 V | " +
+                "W 13:5 V | W 18:2 use of a '#elifdef' directive is a C23 extension | W 18:10 V | W 22:26 V | W 23:12 V | W 27:12 V | W 27:29 V | W 28:13 V | W 29:5 V | W 30:13 V | " +
                 "W 31:1 V | W 32:2 __VA_ARGS__ | W 34:7 V | W 37:9 V"))
 }
 
@@ -1244,14 +1268,14 @@ def test_include_query_missing_paren_gives_no_value(t : T?) {
     t |> equal(r.diags, "E 1:20 missing ')' after '__has_include' | E 4:24 missing ')' after '__has_include' | E 7:28 missing ')' after '__has_include' | E 7:30 expected end of line in preprocessor expression")
 }
 
-[test(description = "an include query's < that a macro body brings is no header name, so a >> there closes nothing: #define Q __has_include(<a>>) / #if Q is expected '>' with no 'missing )' and the group not taken (clang 22: E 2:6 expected '>' and E 2:6 expected value - the section 52 known difference, PP placing it at the < 2:5 once); #define L < / __has_include(L a.h>>0) the same at 2:19")]
+[test(description = "an include query's < that a macro body brings is no header name, so a >> there closes nothing: #define Q __has_include(<a>>) / #if Q is expected '>' with no 'missing )' and the group not taken (clang 22: E 2:6 expected '>' and E 2:6 expected value at the line's end); #define L < / __has_include(L a.h>>0) the same at 2:28")]
 def test_macro_body_shr_closes_no_header_name(t : T?) {
     let r = expanded("#define Q __has_include(<a>>)\n#if Q\nyes\n#endif\n")
     t |> equal(r.out, "")
-    t |> equal(r.diags, "E 2:5 expected '>'")
+    t |> equal(r.diags, "E 2:6 expected '>' | E 2:6 expected value in expression")
     let l = expanded("#define L <\n#if __has_include(L a.h>>0)\nyes\n#endif\n")
     t |> equal(l.out, "")
-    t |> equal(l.diags, "E 2:19 expected '>'")
+    t |> equal(l.diags, "E 2:28 expected '>' | E 2:28 expected value in expression")
 }
 
 [test(description = "an include query's missing ) for a name a macro body brings is placed past the macro's use (PP 2:6, clang 22 none: 'error: missing ')' after '__has_include'' with notes only), then clang's 'expected end of line' at the use 2:5; the group is taken")]

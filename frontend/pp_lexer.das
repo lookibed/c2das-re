@@ -975,12 +975,16 @@ def pp_place_past(lx : PpLexer; at : PpPlace; shift : int) : PpPlace {
 //! The place in the file of byte `at` of the working buffer of `lx`: its offset, line and column,
 //! the line splices before it counted.
 [arch(at="ARCHITECTURE.md#pp-phases")]
-def pp_buffer_place(lx : PpLexer; at : int) : PpPlace {
+def pp_buffer_place(lx : PpLexer; at : int) : PpPlace => buffer_place(lx, at, false)
+
+// `pp_buffer_place`; `at_splice`: a splice removed just before byte `at` not crossed, the place
+// the splice's backslash, where clang's lexer starts the character after it
+def private buffer_place(lx : PpLexer; at : int; at_splice : bool) : PpPlace {
     var shift = 0
     var spliced = 0
     var line_start = 0
     for (sp in lx.splices) {
-        break if (sp.at > at)
+        break if (sp.at > at || (at_splice && sp.at == at))
         shift = sp.orig - sp.at
         spliced++
         line_start = sp.orig
@@ -1007,7 +1011,8 @@ def pp_buffer_place(lx : PpLexer; at : int) : PpPlace {
 
 //! Where clang puts the end of a directive whose last token is `last` (its `eod` token): the
 //! newline or carriage return ending the line, past the blanks and the comments after the token,
-//! a block comment's own newlines and the line splices counted.
+//! a block comment's own newlines and the line splices counted; a splice right before the newline
+//! puts it at the splice's backslash, where clang's lexer starts the character after a splice.
 [arch(at="ARCHITECTURE.md#pp-phases")]
 def pp_line_end_place(lx : PpLexer; last : PpToken) : PpPlace {
     let end = last.offset + last.len
@@ -1035,7 +1040,7 @@ def pp_line_end_place(lx : PpLexer; last : PpToken) : PpPlace {
             b++
         }
     }
-    return pp_buffer_place(lx, min(b, stop))
+    return buffer_place(lx, min(b, stop), true)
 }
 
 //! `lx.tok` placed where the scanner's token `t` lies in the file

@@ -116,7 +116,7 @@ def test_include_next(t : T?) {
     t |> equal(stream(pp), "a_x b_x")
     var main_next <- started([("main.c", "#include_next <x.h>\n"), ("a/x.h", "a_x\n")], "main.c", array<string>(), ["a"])
     t |> equal(stream(main_next), "a_x")
-    t |> equal(diagnostics(main_next), "W 1:15 #include_next in primary source file")
+    t |> equal(diagnostics(main_next), "W 1:2 #include_next in primary source file; will search from start of include path")
 }
 
 [test(description = "a missing file is clang's fatal error, its text clang's, and the unit ends there, as clang's compile ends")]
@@ -130,7 +130,7 @@ def test_missing_file(t : T?) {
     t |> equal(diagnostics(angled), "F 1:10 'gone.h' file not found")
     var empty_name <- started([("main.c", "#include \"\"\n#include\n#include \"a.h\" extra\n"), ("a.h", "a\n")])
     t |> equal(stream(empty_name), "a")
-    t |> equal(diagnostics(empty_name), "E 1:10 empty filename | E 2:2 expected \"FILENAME\" or <FILENAME> | W 3:16 extra tokens at end of #include directive")
+    t |> equal(diagnostics(empty_name), "E 1:10 empty filename | E 2:9 expected \"FILENAME\" or <FILENAME> | W 3:16 extra tokens at end of #include directive")
 }
 
 [test(description = "an #include's <...> ends at the first > byte, as clang lexes a header name: the rest of a >> or >= after it is the extra tokens' warning, the header read (clang 22: W 1:15)")]
@@ -169,7 +169,7 @@ def test_if_string_query_then_shift_not_split(t : T?) {
 def test_if_include_next_and_embed_query_closed_by_shr(t : T?) {
     var next <- started([("main.c", "#if __has_include_next(<a>>)\nyes\n#endif\n")])
     t |> equal(stream(next), "")
-    t |> equal(diagnostics(next), "E 1:25 missing ')' after '__has_include_next' | E 1:27 invalid token at start of a preprocessor expression")
+    t |> equal(diagnostics(next), "W 1:5 #include_next in primary source file; will search from start of include path | E 1:25 missing ')' after '__has_include_next' | E 1:27 invalid token at start of a preprocessor expression")
     var embed <- started([("main.c", "#if __has_embed(<a>>)\nyes\n#endif\n")])
     t |> equal(stream(embed), "")
     t |> equal(diagnostics(embed), "E 1:20 __has_embed parameters are not read")
@@ -184,7 +184,7 @@ def test_pragma_once(t : T?) {
     t |> equal(length(pp.pragmas), 0)
     var main_once <- started([("main.c", "#pragma once\nx\n")])
     t |> equal(stream(main_once), "x")
-    t |> equal(diagnostics(main_once), "W 1:2 #pragma once in main file")
+    t |> equal(diagnostics(main_once), "W 1:9 #pragma once in main file")
 }
 
 [test(description = "a whole-file #ifndef/#define/#endif guard is recorded, so a second #include is skipped unopened while the macro is defined")]
@@ -391,7 +391,7 @@ def test_if_hook(t : T?) {
     t |> equal(preprocessed("#define X\n#if defined X\na\n#endif\n#if defined(X)\nb\n#endif\n#if !defined(Y)\nc\n#endif\n#if !!1\nd\n#endif\n#if 0\ne\n#endif\n"), "a b c d")
     var pp <- started([("main.c", "#if X > 1\nno\n#elif 2 * 3 == 6\nyes\n#endif\n#if\n#endif\n")])
     t |> equal(stream(pp), "yes")
-    t |> equal(diagnostics(pp), "E 6:2 expected value in expression")
+    t |> equal(diagnostics(pp), "E 6:4 expected value in expression")
 }
 
 [test(description = "a line marker and a #line read allocate nothing once their names are known: no string and no heap block per marker, a file name stored once, its simple, octal and hex escapes read as clang reads them")]
@@ -477,7 +477,7 @@ def test_define(t : T?) {
 def test_define_errors(t : T?) {
     var pp <- started([("main.c", "#define\n#define 1\n#define defined\n#define A(x, x)\n#define B(x\n#define C(x y)\n#define D(1)\n#define E(...) # __VA_ARGS__\n#define F(x) # y\n#define G ## x\n#define H x ##\n#define I(__VA_ARGS__)\n#define R 1\n#define R  1\n#define R 2\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "E 1:2 macro name missing | E 2:9 macro name must be an identifier | E 3:9 'defined' cannot be used as a macro name | E 4:14 duplicate macro parameter name | E 5:11 missing ')' in macro parameter list | E 6:13 expected comma in macro parameter list | E 7:11 invalid token in macro parameter list | E 9:16 '#' is not followed by a macro parameter | E 10:11 '##' cannot appear at start of macro expansion | E 11:13 '##' cannot appear at end of macro expansion | W 12:11 __VA_ARGS__ can only appear in the expansion of a C99 variadic macro | W 15:2 'R' macro redefined")
+    t |> equal(diagnostics(pp), "E 1:8 macro name missing | E 2:9 macro name must be an identifier | E 3:9 'defined' cannot be used as a macro name | E 4:14 duplicate macro parameter name | E 5:12 expected comma in macro parameter list | E 6:13 expected comma in macro parameter list | E 7:11 invalid token in macro parameter list | E 9:16 '#' is not followed by a macro parameter | E 10:11 '##' cannot appear at start of macro expansion | E 11:13 '##' cannot appear at end of macro expansion | W 12:11 __VA_ARGS__ can only appear in the expansion of a C99 variadic macro | W 15:9 'R' macro redefined")
     t |> equal(join([for (m in pp.macros); pp_name(pp, m.name)], ","), "E,I,R,R,R")
 }
 
@@ -503,7 +503,7 @@ def test_ident(t : T?) {
     var pp <- started([("main.c", "a\n#ident \"v1\"\n#sccs L\"v2\"\n#ident x\n#ident\n#ident \"v3\" junk\n#ident u8\"v4\"\n#if 0\n#ident bad\n#endif\nb\n")])
     t |> equal(stream(pp), "a b")
     t |> equal(pragma_rows(pp), "2:2@1 ident \"v1\" | 3:2@1 ident L\"v2\" | 6:2@1 ident \"v3\"")
-    t |> equal(diagnostics(pp), "E 4:8 invalid #ident directive | E 5:2 invalid #ident directive | W 6:13 extra tokens at end of #ident directive | E 7:8 invalid #ident directive")
+    t |> equal(diagnostics(pp), "E 4:8 invalid #ident directive | E 5:7 invalid #ident directive | W 6:13 extra tokens at end of #ident directive | E 7:8 invalid #ident directive")
 }
 
 [test(description = "an #include whose tokens are no header name is left for PP.3's expansion: a diagnostic, its tokens recorded")]
@@ -529,7 +529,7 @@ def test_push_pop_macro(t : T?) {
     t |> equal(pp_macro_body_text(pp, pp.macros[pp_macro_index(pp, "A")]), "1")
     t |> equal(pp_macro_index(pp, "U"), -1)
     t |> equal(length(pp.pragmas), 0)
-    t |> equal(diagnostics(pp), "W 11:9 pragma pop_macro could not pop 'A', no matching push_macro | W 12:2 malformed #pragma push_macro, ignored")
+    t |> equal(diagnostics(pp), "W 11:9 pragma pop_macro could not pop 'A', no matching push_macro")
 }
 
 [test(description = "#pragma pack lands in the pack ledger: set, reset, push and pop with a tag or a value, the alignment in force after each")]
@@ -576,7 +576,7 @@ def test_normalized_path(t : T?) {
 def test_ifdef_name_errors(t : T?) {
     var pp <- started([("main.c", "#ifdef\nno1\n#endif\n#ifndef 1\nno2\n#endif\n#if 0\n#elifndef\nno3\n#endif\nend\n")])
     t |> equal(stream(pp), "end")
-    t |> equal(diagnostics(pp), "E 1:2 macro name missing in #ifdef | E 4:9 macro names must be identifiers | E 8:2 macro name missing in #elifndef")
+    t |> equal(diagnostics(pp), "E 1:7 macro name missing | E 4:9 macro name must be an identifier | W 8:2 use of a '#elifndef' directive is a C23 extension | E 8:10 macro name missing")
 }
 
 [test(description = "tokens after an #else or #endif that close a group nested in a skipped one, or an #else after a taken group, are dropped without a warning")]
@@ -637,7 +637,7 @@ def test_presumed_place_of_ledgers(t : T?) {
 def test_define_param_list_ends(t : T?) {
     var pp <- started([("main.c", "#define A(\n#define B(x,\n#define C(x...\n#define D(..., y)\n#define E(x... y)\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "E 1:10 missing ')' in macro parameter list | E 2:12 missing ')' in macro parameter list | E 3:12 missing ')' in macro parameter list | E 4:14 missing ')' in macro parameter list | E 5:16 missing ')' in macro parameter list")
+    t |> equal(diagnostics(pp), "E 1:11 missing ')' in macro parameter list | E 2:13 missing ')' in macro parameter list | E 3:15 missing ')' in macro parameter list | E 4:14 missing ')' in macro parameter list | E 5:16 missing ')' in macro parameter list")
     t |> equal(length(pp.macros), 0)
 }
 
@@ -661,14 +661,14 @@ def test_define_no_space_after_name(t : T?) {
 def test_redefinition_differences(t : T?) {
     var pp <- started([("main.c", "#define A() a\n#define A a\n#define V(a...) a\n#define V(a) a\n#define P(a) 1\n#define P(a, b) 1\n#define C 1\n#define C 1 2\n#define N(a) 1\n#define N(b) 1\n#define L 1\n#define L 12\n#define W a+b\n#define W a + b\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "W 2:2 'A' macro redefined | W 4:2 'V' macro redefined | W 6:2 'P' macro redefined | W 8:2 'C' macro redefined | W 10:2 'N' macro redefined | W 12:2 'L' macro redefined | W 14:2 'W' macro redefined")
+    t |> equal(diagnostics(pp), "W 2:9 'A' macro redefined | W 4:9 'V' macro redefined | W 6:9 'P' macro redefined | W 8:9 'C' macro redefined | W 10:9 'N' macro redefined | W 12:9 'L' macro redefined | W 14:9 'W' macro redefined")
 }
 
 [test(description = "#undef with no name, a non-identifier or `defined` is an error")]
 def test_undef_errors(t : T?) {
     var pp <- started([("main.c", "#define defined_not 1\n#undef\n#undef 1\n#undef defined\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "E 2:2 macro name missing | E 3:8 macro name must be an identifier | E 4:8 'defined' cannot be used as a macro name")
+    t |> equal(diagnostics(pp), "E 2:7 macro name missing | E 3:8 macro name must be an identifier | E 4:8 'defined' cannot be used as a macro name")
 }
 
 [test(description = "an absolute name is read as it is, not under the includer's folder; a missing one is clang's fatal error naming it")]
@@ -686,7 +686,7 @@ def test_include_next_forms(t : T?) {
     t |> equal(diagnostics(quoted), "")
     var relative <- started([("main.c", "#include \"q.h\"\n"), ("q.h", "#include_next <r.h>\n"), ("inc/r.h", "r\n")], "main.c", array<string>(), ["inc"])
     t |> equal(stream(relative), "r")
-    t |> equal(diagnostics(relative), "W 1:15 #include_next in file found relative to primary source file or found by absolute path; will search from start of include path")
+    t |> equal(diagnostics(relative), "W 1:2 #include_next in file found relative to primary source file or found by absolute path; will search from start of include path")
 }
 
 [test(description = "#include_next searches after the folder of the inclusion, not of the file: a file found in its includer's folder inherits the includer's, as gcc's limits.h -> syslimits.h -> #include_next <limits.h> needs")]
@@ -710,7 +710,7 @@ def test_include_next_per_inclusion(t : T?) {
         let files <- [("main.c", "#include \"b/y.h\"\n#include <y.h>\n"), ("b/y.h", "#include_next <z.h>\n"), ("a/z.h", "a_z\n"), ("c/z.h", "c_z\n")]
         var pp <- started(files, "main.c", array<string>(), ["a", "b", "c"])
         t |> equal(stream(pp), "a_z c_z")
-        t |> equal(diagnostics(pp), "W 1:15 #include_next in file found relative to primary source file or found by absolute path; will search from start of include path")
+        t |> equal(diagnostics(pp), "W 1:2 #include_next in file found relative to primary source file or found by absolute path; will search from start of include path")
         t |> equal(length(pp.files), 5)
     }
 }
@@ -754,7 +754,7 @@ def test_import(t : T?) {
                        ("i.h", "i\n"), ("j.h", "j\n"), ("k.h", "k\n")])
     t |> equal(stream(pp), "i j k")
     t |> equal(inclusions(pp), "\"i.h\":i.h:none \"i.h\":i.h:pragma_once \"j.h\":j.h:none \"j.h\":j.h:pragma_once \"j.h\":j.h:pragma_once \"k.h\":k.h:none \"k.h\":k.h:pragma_once")
-    t |> equal(diagnostics(pp), "E 6:2 expected \"FILENAME\" or <FILENAME>")
+    t |> equal(diagnostics(pp), "E 6:8 expected \"FILENAME\" or <FILENAME>")
 }
 
 [test(description = "a file that exists but cannot be read is a fatal error naming it, recorded as not found, and the unit ends there")]
@@ -793,14 +793,14 @@ def test_pack_stack_edges(t : T?) {
 def test_push_pop_macro_edges(t : T?) {
     var pp <- started([("main.c", "#pragma push_macro(L\"A\")\n#pragma push_macro(\"A\") x\n#pragma push_macro(\"U\")\n#define U\n#pragma pop_macro(\"U\")\n#ifdef U\nu\n#endif\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "W 1:2 malformed #pragma push_macro, ignored | W 2:2 malformed #pragma push_macro, ignored")
+    t |> equal(diagnostics(pp), "E 1:9 pragma push_macro requires a parenthesized string")
 }
 
 [test(description = "tokens after #pragma once warn, and the file is still read once")]
 def test_pragma_once_extra_tokens(t : T?) {
     var pp <- started([("main.c", "#include \"a.h\"\n#include \"a.h\"\n"), ("a.h", "#pragma once junk\na\n")])
     t |> equal(stream(pp), "a")
-    t |> equal(diagnostics(pp), "W 1:2 extra tokens at end of #pragma once directive")
+    t |> equal(diagnostics(pp), "W 1:14 extra tokens at end of #pragma once directive")
 }
 
 [test(description = "a #line file name reads \\\\ and \\\" as one character each")]
@@ -1126,7 +1126,7 @@ def test_poison_include_operand(t : T?) {
 def test_poison_elifdef_evaluated(t : T?) {
     var pp <- started([("main.c", "#pragma GCC poison foo\n#if 0\n#elifdef foo\n#endif\n#if 0\n#elifndef foo\n#endif\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "E 3:10 attempt to use a poisoned identifier | E 6:11 attempt to use a poisoned identifier")
+    t |> equal(diagnostics(pp), "W 3:2 use of a '#elifdef' directive is a C23 extension | E 3:10 attempt to use a poisoned identifier | W 6:2 use of a '#elifndef' directive is a C23 extension | E 6:11 attempt to use a poisoned identifier")
 }
 
 [test(description = "#pragma GCC and #pragma clang alone are ledger entries, no poison or message: the two-token guards hold")]

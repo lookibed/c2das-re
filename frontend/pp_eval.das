@@ -32,13 +32,16 @@ struct PpEvalTarget {
 
 //! What the evaluator asks the directive layer: whether a name is defined (a macro or a builtin
 //! name), whether a query's name is still the builtin (an `#undef` removes it), and whether
-//! `__has_include`, `__has_include_next` or `__has_embed` find their file.
+//! `__has_include`, `__has_include_next` or `__has_embed` find their file; `next_start` tells it a
+//! `__has_include_next` at token `first` is read, before its operand, where clang warns of a search
+//! from the include path's start.
 enum PpEvalAsk {
     defined
     builtin
     has_include
     has_include_next
     has_embed
+    next_start
 }
 
 //! A diagnostic of the evaluator at token `token` of the line, -1 for the directive itself.
@@ -85,6 +88,7 @@ struct PpEval {
     target : PpEvalTarget
     features : PpFeatures
     pos : int
+    in_text : bool      //!< a query in the text (`pp_eval_query`), whose line's end leaves no `#if` operand missing
 }
 
 //! The answer of one `#if` or `#elif`: its value, and `failed` when an error makes clang skip the
@@ -215,6 +219,13 @@ def private fail_at(var ev : PpEval; token, shift : int; what : string) : bool {
 
 def private warn(var ev : PpEval; token : int; what : string) {
     ev.diags |> push(PpEvalDiag(error = false, token = token, what = what))
+}
+
+// an error at the line's end, where a query clang reads takes the end as its token: the operand it
+// leaves missing is clang's second error there
+def private fail_at_end(var ev : PpEval; what : string) : bool {
+    fail(ev, -1, what)
+    return ev.in_text ? false : fail(ev, -1, "expected value in expression")
 }
 
 def private here(ev : PpEval) : int => ev.pos < length(ev.toks) ? ev.pos : -1
@@ -820,8 +831,12 @@ def private normalized(name : string) : string {
 [arch(at="ARCHITECTURE_EVAL.md#pp-eval-queries")]
 def private include_query(var ev : PpEval; q : string; name_at : int; var v : PpValue; live : bool;
                           ask : block<(what : PpEvalAsk; sym, first, last : int) : int>) : bool {
+    if (q == "__has_include_next") {
+        invoke(ask, PpEvalAsk.next_start, -1, name_at, name_at)
+    }
     if (peek_kind(ev) != int(PpTok.LPAREN)) {
-        return fail(ev, name_at, "missing '(' after '{q}'")
+        ev.diags |> push(PpEvalDiag(error = true, token = name_at, what = "missing '(' after '{q}'", past = true))
+        return at_end(ev) && !ev.in_text ? fail(ev, -1, "expected value in expression") : false
     }
     ev.pos++
     let first = ev.pos
@@ -835,12 +850,12 @@ def private include_query(var ev : PpEval; q : string; name_at : int; var v : Pp
             k++
         }
         if (k == length(ev.toks)) {
-            return fail(ev, first, "expected '>'")
+            return fail_at_end(ev, "expected '>'")
         }
         last = k
         ev.pos = k + 1
     } elif (at_end(ev)) {
-        return fail(ev, -1, "expected \"FILENAME\" or <FILENAME>")
+        return fail_at_end(ev, "expected \"FILENAME\" or <FILENAME>")
     } else {
         return query_token_error(ev, v, "expected \"FILENAME\" or <FILENAME>")
     }
@@ -865,7 +880,7 @@ def private include_query(var ev : PpEval; q : string; name_at : int; var v : Pp
 
 // a query's error past its `(`, which leaves the condition standing as in clang: reported, and
 // the tokens skipped through the `)` that closes the query; the end of the line first fails it
-def private skip_query(var ev : PpEval; error_at, name_at : int; what : string) : bool {
+def private skip_query(var ev : PpEval; error_at : int; what : string) : bool {
     ev.diags |> push(PpEvalDiag(error = true, token = error_at, what = what))
     var depth = 0
     while (!at_end(ev)) {
@@ -874,7 +889,7 @@ def private skip_query(var ev : PpEval; error_at, name_at : int; what : string) 
         return true if (kind == int(PpTok.RPAREN) && depth == 0)
         depth += kind == int(PpTok.LPAREN) ? 1 : kind == int(PpTok.RPAREN) ? -1 : 0
     }
-    return fail(ev, name_at, "unterminated function-like macro invocation")
+    return fail_at_end(ev, "unterminated function-like macro invocation")
 }
 
 // an include query's error at the current token: reported, the token consumed, the answer 0
@@ -894,27 +909,27 @@ def private scope_name(scope : string) : string => scope == "__gnu__" ? "gnu" : 
 [arch(at="ARCHITECTURE_EVAL.md#pp-eval-queries")]
 def private feature_query(var ev : PpEval; q : string; name_at : int; var v : PpValue) : bool {
     if (peek_kind(ev) != int(PpTok.LPAREN)) {
-        return fail(ev, name_at, "missing '(' after '{q}'")
+        return at_end(ev) ? fail_at_end(ev, "missing '(' after '{q}'") : fail(ev, ev.pos, "missing '(' after '{q}'")
     }
     ev.pos++
     if (at_end(ev)) {
-        return fail(ev, name_at, "unterminated function-like macro invocation")
+        return fail_at_end(ev, "unterminated function-like macro invocation")
     }
     v = signed_value(0l)
     var name = ""
     let first = peek_kind(ev)
     if (q == "__has_warning") {
         if (first != int(PpTok.STRING_LITERAL) || byte_at(ev, ev.pos, 0) != '"') {
-            return skip_query(ev, here(ev), name_at, "expected string literal in '__has_warning'")
+            return skip_query(ev, here(ev), "expected string literal in '__has_warning'")
         }
         name = slice_bytes(ev, ev.toks[ev.pos].at + 1, ev.toks[ev.pos].len - 2)
         ev.pos++
     } elif (first == int(PpTok.RPAREN)) {
-        return skip_query(ev, here(ev), name_at, "too few arguments provided to function-like macro invocation")
+        return skip_query(ev, here(ev), "too few arguments provided to function-like macro invocation")
     } elif (first == int(PpTok.LPAREN)) {
-        return skip_query(ev, here(ev), name_at, "nested parentheses not permitted in '{q}'")
+        return skip_query(ev, here(ev), "nested parentheses not permitted in '{q}'")
     } elif (first != int(PpTok.IDENTIFIER)) {
-        return skip_query(ev, here(ev), name_at, "builtin feature check macro requires a parenthesized identifier")
+        return skip_query(ev, here(ev), "builtin feature check macro requires a parenthesized identifier")
     } else {
         name = spelling(ev, ev.pos)
         ev.pos++
@@ -936,10 +951,10 @@ def private feature_query(var ev : PpEval; q : string; name_at : int; var v : Pp
     v = signed_value(q == "__building_module" ? 0l : (ev.features.answers?["{q} {name}"] ?? fallback))
     if (peek_kind(ev) != int(PpTok.RPAREN)) {
         if (at_end(ev)) {
-            return fail(ev, name_at, "unterminated function-like macro invocation")
+            return fail_at_end(ev, "unterminated function-like macro invocation")
         }
         let comma = peek_kind(ev) == int(PpTok.COMMA)
-        return skip_query(ev, here(ev), name_at, comma ? "too many arguments provided to function-like macro invocation"
+        return skip_query(ev, here(ev), comma ? "too many arguments provided to function-like macro invocation"
                                                        : "missing ')' after '{spelling(ev, ev.pos - 1)}'")
     }
     ev.pos++
@@ -1248,6 +1263,7 @@ def private shift(var ev : PpEval; op, op_at : int; var lhs : PpValue; rhs : PpV
 def pp_eval_query(var ev : PpEval) : int64 {
     ev.diags |> clear()
     ev.pos = 1
+    ev.in_text = true
     var v : PpValue
     return feature_query(ev, query_of(ev, 0), 0, v) ? int64(v.bits) : 0l
 }
@@ -1261,6 +1277,7 @@ def pp_eval_query(var ev : PpEval) : int64 {
 def pp_eval_condition(var ev : PpEval; ask : block<(what : PpEvalAsk; sym, first, last : int) : int>) : PpEvalResult {
     ev.diags |> clear()
     ev.pos = 0
+    ev.in_text = false
     var v : PpValue
     if (!eval_value(ev, v, true, ask) || !sub_expr(ev, v, 3, true, ask)) {
         return PpEvalResult(value = false, failed = true)
