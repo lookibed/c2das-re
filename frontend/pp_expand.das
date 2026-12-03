@@ -166,7 +166,7 @@ def private body_of_copy(pp : Preprocessor; t : PpOutToken) : int {
 //! token of the source or an argument's token written there, else the use of the macro whose body
 //! wrote it (`use_place`), `t`'s own place kept as `spelling`
 [arch(at="ARCHITECTURE_EXPAND.md#pp-places")]
-def private diag_place(pp : Preprocessor; t : PpOutToken) : PpDiagnostic {
+def pp_diag_place(pp : Preprocessor; t : PpOutToken) : PpDiagnostic {
     var d = PpDiagnostic(file = t.tok.file, offset = t.tok.offset, line = t.tok.line, col = t.tok.col, pname = t.pname, pline = t.pline)
     return d if (t.call < 0)
     var call = t.call
@@ -190,7 +190,7 @@ def private diag_place(pp : Preprocessor; t : PpOutToken) : PpDiagnostic {
 }
 
 def private diag(var pp : Preprocessor; severity : PpSeverity; t : PpOutToken; what : string) {
-    var d = diag_place(pp, t)
+    var d = pp_diag_place(pp, t)
     d.severity = severity
     d.what = what
     d.raised = pp_reader_place(pp.lx)
@@ -1615,7 +1615,7 @@ def private expand_held_line(var ex : PpExpander; var pp : Preprocessor; conditi
         }
         let at = length(pp.line_text)
         put_spelling(ex, pp, o, pp.line_text)
-        let place = diag_place(pp, o)
+        let place = pp_diag_place(pp, o)
         pp.line |> push(PpHeld(kind = o.tok.kind, sym = o.tok.sym, file = place.file, offset = place.offset, line = place.line, col = place.col,
                                at = at, len = length(pp.line_text) - at, has_space = o.tok.has_space, spelling = place.spelling))
     }

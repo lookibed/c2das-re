@@ -37,8 +37,10 @@ byte right after a splice is on the line after it (a token there starts at the s
   warning in clang and no diagnostic here. Clang raises it when its parser reads the token, so the
   `PpDiag` is marked `literal` too and the C token reader passes over it in its lexer loop: it
   refuses a prefixed literal it hands out (`literal_encoding_error`), at the lexer's place when the
-  literal is spelled in the file read - the source's token or an argument's - and at the outermost
-  macro name for a macro body's or a pasted one, where clang's expansion location stands. A literal
+  literal is spelled in the file read - the source's token or an argument's - and else where clang's
+  `getFileLoc` stands (`pp_diag_place`, `ARCHITECTURE_EXPAND.md#pp-places`): the use of the macro
+  whose body wrote it, which is where an argument spells that macro's name when one does (`ID(S)`
+  at `S`), the same rule for every error the reader gives at a token (`spelled_error`). A literal
   an expansion drops is no error.
 - An escape error in a character constant or a string literal - an unknown character name, a UCN
   clang refuses, a delimited escape empty or of a bad digit, a numeric escape past the literal's

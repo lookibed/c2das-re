@@ -536,9 +536,10 @@ def private diagnosed(var unit : CUnit; var marks : ReadMarks&; done : bool) : b
 
 // clang's compile error for the prefixed literal just handed out when a byte of it starts no UTF-8
 // character, "" when none does: at that byte where the literal is spelled in the file read - the
-// source's or an argument's token -, else (a macro body's, a pasted one) at the outermost macro name
+// source's or an argument's token -, else (a macro body's, a pasted one) at clang's file location
+// (`spelled_error`)
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
-def private literal_encoding_error(var unit : CUnit; at : CToken) : string {
+def private literal_encoding_error(var unit : CUnit) : string {
     let pk = unit.pp.tok.tok.kind
     return "" if (pk != int(PpTok.STRING_LITERAL) && pk != int(PpTok.CHAR_CONSTANT))
     let span = pp_token_span(unit.pp)
@@ -551,41 +552,42 @@ def private literal_encoding_error(var unit : CUnit; at : CToken) : string {
             return met_at(unit, d.file, d.line, d.col, d.what).text
         }
     }
-    return "{c_file_name(unit, at.file)}:{at.line}:{at.col}: illegal character encoding in {pk == int(PpTok.STRING_LITERAL) ? "string" : "character"} literal"
+    return spelled_error(unit, 0, "illegal character encoding in {pk == int(PpTok.STRING_LITERAL) ? "string" : "character"} literal")
 }
 
 // clang's compile error for the escapes of the character constant or string literal just handed out
 // (`pp_literal_error`), "" when none: at its byte where the literal is spelled in the file read - the
-// source's or an argument's token -, else at the outermost macro name
+// source's or an argument's token -, else at clang's file location (`spelled_error`)
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
-def private literal_escape_error(var unit : CUnit; at : CToken) : string {
+def private literal_escape_error(var unit : CUnit) : string {
     let pk = unit.pp.tok.tok.kind
     return "" if (pk != int(PpTok.STRING_LITERAL) && pk != int(PpTok.CHAR_CONSTANT))
     let span = pp_token_span(unit.pp)
     let width = unit.pp.eval.target.wchar_width > 0 ? unit.pp.eval.target.wchar_width : 32
     let found = pp_literal_error(span.data, span.len, width >= 64 ? 0xFFFFFFFFFFFFFFFFul : (1ul << uint64(width)) - 1ul)
     return "" if (empty(found.what))
-    return spelled_error(unit, at, found.at, found.what)
+    return spelled_error(unit, found.at, found.what)
 }
 
-// error `what` of the token just handed out, `shift` bytes into its spelling: there where the token
-// is spelled in the file read - the source's or an argument's token -, else at the outermost macro
-// name
-def private spelled_error(unit : CUnit; at : CToken; shift : int; what : string) : string {
-    let spelled = unit.pp.tok.tok
-    return met_at(unit, spelled.file, spelled.line, spelled.col + shift, what).text if (unit.pp.tok.spelled == PpSpelled.source)
-    return "{c_file_name(unit, at.file)}:{at.line}:{at.col}: {what}"
+// error `what` of the token just handed out, `shift` bytes into its spelling: where clang's file
+// location puts it (`pp_diag_place`) - there where the token is spelled in the file read, the
+// source's or an argument's token, else at the use of the macro whose body wrote it
+[arch(at="ARCHITECTURE_EXPAND.md#pp-places")]
+def private spelled_error(unit : CUnit; shift : int; what : string) : string {
+    let d = pp_diag_place(unit.pp, unit.pp.tok)
+    return "{unit.pp.names[d.pname]}:{int(d.pline)}:{d.col}: {what}" if (d.spelling.line != 0)
+    return met_at(unit, d.file, d.line, d.col + shift, what).text
 }
 
 // clang's compile error for the pp-number just handed out (`pp_number_read`): its own error at its
 // byte, the `z` suffix's or a value past 64 bits at the number
 [arch(at="ARCHITECTURE_PARSER.md#c-tokens")]
-def private number_error(var unit : CUnit; at : CToken) : string {
+def private number_error(var unit : CUnit) : string {
     let span = pp_token_span(unit.pp)
     let num = pp_number_read(span.data, span.len, unit.pp.eval.target.ms_extensions)
-    return spelled_error(unit, at, num.at, num.error) if (!empty(num.error))
-    return spelled_error(unit, at, 0, "'size_t' suffix for literals is a C++23 feature") if (num.size_t)
-    return spelled_error(unit, at, 0, "integer literal is too large to be represented in any integer type")
+    return spelled_error(unit, num.at, num.error) if (!empty(num.error))
+    return spelled_error(unit, 0, "'size_t' suffix for literals is a C++23 feature") if (num.size_t)
+    return spelled_error(unit, 0, "integer literal is too large to be represented in any integer type")
 }
 
 //! The index in the unit's tokens of the preprocessor's token `emitted` (its count of the tokens
@@ -625,13 +627,13 @@ def c_tokens_read(var unit : CUnit) : bool {
             continue
         } elif (kind == int(CTok.EOF)) {
             let at = kept(unit, kind)
-            unit.err = pk == int(PpTok.PP_NUMBER) ? number_error(unit, at) : "{c_file_name(unit, at.file)}:{at.line}:{at.col}: stray '{pp_token_spelling(unit.pp)}'"
+            unit.err = pk == int(PpTok.PP_NUMBER) ? number_error(unit) : "{c_file_name(unit, at.file)}:{at.line}:{at.col}: stray '{pp_token_spelling(unit.pp)}'"
             break
         }
         let tok = kept(unit, kind)
-        unit.err = literal_encoding_error(unit, tok)
+        unit.err = literal_encoding_error(unit)
         if (empty(unit.err)) {
-            unit.err = literal_escape_error(unit, tok)
+            unit.err = literal_escape_error(unit)
         }
         break if (!empty(unit.err))
         unit.toks |> push(tok)

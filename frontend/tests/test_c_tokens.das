@@ -495,6 +495,16 @@ def test_prefixed_literal_encoding(t : T?) {
     t |> equal(expanded([("main.c", "#define W L\"x\x80\"\nint a;\n")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
 }
 
+[test(description = "a literal's error from the body of a macro whose name an argument writes stands where that name is spelled in the argument, clang's file location; a name a body writes goes up to that body's use (clang 22 -fsyntax-only)")]
+def test_literal_error_body_named_in_argument(t : T?) {
+    let ids = "#define ID(a) a\n"
+    t |> equal(expanded([("main.c", "#define S \"x\\N\{BOGUS\}\"\n{ids}const char *r = ID(S);\n")]), "error: main.c:3:20: 'BOGUS' is not a valid Unicode character name")
+    t |> equal(expanded([("main.c", "#define N 08\n{ids}int r = ID(N);\n")]), "error: main.c:3:12: invalid digit '8' in octal constant")
+    t |> equal(expanded([("main.c", "#define S \"x\\N\{BOGUS\}\"\n{ids}#define G ID(S)\nconst char *r = G;\n")]), "error: main.c:4:17: 'BOGUS' is not a valid Unicode character name")
+    t |> equal(expanded([("main.c", "#define E L\"x\x80\"\n{ids}const void *p = 0;\nconst void *r = ID(E);\n")]), "error: main.c:4:20: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "#define E L\"x\x80\"\n{ids}#define ID2(a) ID(a)\nconst void *r = ID2(  E);\n")]), "error: main.c:4:23: illegal character encoding in string literal")
+}
+
 [test(description = "a token range's text is the source bytes only where its tokens cover them with nothing but blanks between: an expansion, a directive, a skipped group, a comment or a dropped argument gives the spellings")]
 def test_range_text_contiguous(t : T?) {
     let cases = fixed_array(("#define E\n#define F(x) x\nint E y F(z) w;", "int y z w"), ("int a\n#define Q 1\n b;", "int a b"),
