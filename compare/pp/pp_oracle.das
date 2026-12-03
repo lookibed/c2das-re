@@ -318,7 +318,7 @@ def oracle_text(data : uint8 const?; len : int) : string {
 
 //! The spelling of the token `t` of the preprocessor's stream as `oracle_text` writes it.
 def pp_oracle_spelling(var pp : Preprocessor; t : PpOutToken) : string {
-    return pp_spelling_of(pp, t) if (t.spelled == PpSpelled.symbol || t.tok.kind == int(PpTok.IDENTIFIER))
+    return pp_spelling_of(pp, t) if (t.spelled == PpSpelled.symbol)
     let span = pp_span_of(pp, t)
     return oracle_text(span.data, span.len)
 }
