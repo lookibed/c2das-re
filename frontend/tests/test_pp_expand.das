@@ -1499,7 +1499,7 @@ def test_pack_ignored_entries(t : T?) {
         while (pp_next_token(pp)) {
             pass
         }
-        let rows <- [for (p in pp.packs); "{p.line}:{p.col}@{p.emitted} {p.action} {p.value} -> {p.current}{p.unprinted ? " unprinted" : ""}"]
+        var inscope rows <- [for (p in pp.packs); "{p.line}:{p.col}@{p.emitted} {p.action} {p.value} -> {p.current}{p.unprinted ? " unprinted" : ""}"]
         t |> equal(join(rows, " | "), c._1, c._0)
         t |> equal(join([for (d in pp.diags); "{d.severity == PpSeverity.error ? "E" : "W"} {d.line}:{d.col} {d.what}"], " | "), c._2, c._0)
     }

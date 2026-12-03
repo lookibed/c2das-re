@@ -886,25 +886,22 @@ def pp2_tokens(unit : string; entries, search : array<string>; var result : Pp2R
         }
     }
     result.undecided_at := pp.unexpanded
-    result.pp_pragma_at |> reserve(length(pp.pragmas) + length(pp.packs))
-    for (p in pp.pragmas) {
-        if (!p.unprinted && !clang_consumes_pragma(p.text)) {
-            result.pp_pragma_at |> push(p.emitted)
-        }
-    }
-    for (p in pp.packs) {
-        if (!p.unprinted) {
-            result.pp_pragma_at |> push(p.emitted)
-        }
-    }
+    result.pp_pragma_at <- printed_pragma_places(pp)
     result.pp_pragmas = length(result.pp_pragma_at)
-    sort(result.pp_pragma_at)
     unsafe {
         delete pp.provider
         delete pp.expansion
         delete pp
     }
     return <- tokens
+}
+
+//! the places, sorted, of the pragma and pack entries of `pp` that clang's `-E` prints a line of
+def private printed_pragma_places(pp : Preprocessor) : array<int> {
+    var places <- [for (p in pp.pragmas); p.emitted; where !p.unprinted && !clang_consumes_pragma(p.text)]
+    places |> push_from([for (p in pp.packs); p.emitted; where !p.unprinted])
+    sort(places)
+    return <- places
 }
 
 //! Whether two tokens are the same to the directive oracle: kind, spelling and `at_bol`, since

@@ -602,11 +602,12 @@ def test_run_set_pp2_counts(t : T?) {
     var units <- corpus_units(getcwd(), "pp2", error)
     units |> push(unit_file("pp3.c", "#define M 1\nint x = M;\n"))
     units |> push(unit_file("pp4.c", "#if 2 > 1\nint x;\n#endif\n"))
-    units |> push(unit_file("differs.c", "#pragma pack(3)\nint x;\n"))
     units |> push(unit_file("rejected.c", "#bogus\nint x;\n"))
     units |> push("compare/pp/fixtures/pp2/no_such_unit.c")
+    var inscope set <- oracle_units(units)
+    set |> emplace(OracleUnit(path = unit_file("differs.c", "int a = 4 //**/ 2;\n"), flags <- ["-std=c89"]))
     let listed <- reference_failures("pp2_units/rejected.c\tby decision\n")
-    let totals = run_set_pp2("t", oracle_units(units), work, flags, listed, setup.entries, setup.search, 0)
+    let totals = run_set_pp2("t", set, work, flags, listed, setup.entries, setup.search, 0)
     t |> equal("{totals.units}", "6,1,1")
     t |> equal("{totals.oracle.listed} {totals.oracle.unlisted} {totals.oracle.stale}", "1 1 0")
 }
@@ -634,8 +635,11 @@ def test_run_pp2_command_line(t : T?) {
     let listed_rc = run_and_capture(listed, out, 600.0)
     t |> equal(listed_rc, 0, out)
     t |> success(find(out, "0 differ, 1 reference failures (listed), 0 reference failures (unlisted)") >= 0, out)
+    mkdir_rec(work)
+    let differs_list = path_join(work, "differs.txt")
+    fwrite(differs_list, "{unit_file("cli_differs.c", "int a = 4 //**/ 2;\n")} -std=c89\n")
     var differs := argv
-    differs |> push(unit_file("cli_differs.c", "#pragma pack(3)\nint x;\n"))
+    differs |> push_from(["--list", differs_list])
     let differs_rc = run_and_capture(differs, out, 600.0)
     t |> equal(differs_rc, 1, out)
     var unknown := argv
