@@ -33,8 +33,12 @@ def has_text(t : T?; text, needle : string) {
 }
 
 // fixture `name` converted under `switch_dispatch` prints what its native build prints: its das text
-def same_as_native(t : T?; name, switch_dispatch : string) : string {
-    let c_path = "{FIXTURES}/{name}.c"
+def same_as_native(t : T?; name, switch_dispatch : string) : string =>
+    file_as_native(t, "{FIXTURES}/{name}.c", name, switch_dispatch)
+
+// C file `c_path` converted under `switch_dispatch` in work folder `name` prints what its native
+// build prints: its das text
+def file_as_native(t : T?; c_path, name, switch_dispatch : string) : string {
     let native = native_run(default_clang(), ["-w", "-funsigned-char"], c_path, work_dir("{name}_native"), 60.0)
     t |> success(native.built && native.rc == 0, native.output)
     let work = work_dir("{name}_{switch_dispatch}")
@@ -145,11 +149,27 @@ def test_case_labels(t : T?) {
         has_text(t, function_text(text, "folded"), "        case(-9223372036854775808l) \{\n")
         has_text(t, function_text(text, "folded"), "        case(0l) \{\n")
     }
-    t |> run("one label at one place that clang values apart, a header included twice under two macro values, is refused") @(t : T?) {
-        let dir = work_dir("case_split")
+    t |> run("one label text included in two switches under two macro values is each switch's value") @(t : T?) {
+        let dir = work_dir("case_def_twice")
         mkdir(dir)
-        fwrite(path_join(dir, "pick.h"), "static int NAME(int c) \{ switch (c) \{ case V: return 1; default: return 0; \} \}\n")
-        rejects(t, "case_split", "#define NAME one\n#define V 1\n#include \"pick.h\"\n#undef NAME\n#undef V\n#define NAME two\n#define V 2\n#include \"pick.h\"\nint main(void) \{ return one(1) + two(2) - 2; \}\n", "clang values apart")
+        fwrite(path_join(dir, "case_list.def"), "case BASE + 1: return 10;\ncase BASE + 2: return 20;\n")
+        fwrite(path_join(dir, "case_def_twice.c"), "#include <stdio.h>\n#define BASE 0\nint f(int v) \{ switch (v) \{\n#include \"case_list.def\"\n\} return 0; \}\n#undef BASE\n#define BASE 100\nint g(int v) \{ switch (v) \{\n#include \"case_list.def\"\n\} return 0; \}\nint main(void) \{ printf(\"%d %d %d %d\\n\", f(1), f(2), g(101), g(102)); return 0; \}\n")
+        file_as_native(t, path_join(dir, "case_def_twice.c"), "case_def_twice", "")
+    }
+    t |> run("two labels of one macro expanded inside another macro are each their own value") @(t : T?) {
+        let dir = work_dir("case_nested_macro")
+        mkdir(dir)
+        fwrite(path_join(dir, "case_nested_macro.c"), "#include <stdio.h>\n#define C(x) case x: r += x; break;\n#define TWO C(1) C(2)\nint f(int v) \{ int r = 0; switch (v) \{ TWO default: r = -1; \} return r; \}\nint main(void) \{ printf(\"%d %d %d\\n\", f(1), f(2), f(3)); return 0; \}\n")
+        file_as_native(t, path_join(dir, "case_nested_macro.c"), "case_nested_macro", "")
+    }
+    t |> run("labels written in a file outside the program's folder are clang's values") @(t : T?) {
+        let dir = work_dir("case_outside")
+        mkdir(dir)
+        mkdir(path_join(dir, "prog"))
+        mkdir(path_join(dir, "shared"))
+        fwrite(path_join(dir, "shared/ops.def"), "case 1: return 10;\ncase 2: return 20;\n")
+        fwrite(path_join(dir, "prog/case_outside.c"), "#include <stdio.h>\nint f(int v) \{ switch (v) \{\n#include \"../shared/ops.def\"\n\} return 0; \}\nint main(void) \{ printf(\"%d %d %d\\n\", f(1), f(2), f(3)); return 0; \}\n")
+        file_as_native(t, path_join(dir, "prog/case_outside.c"), "case_outside", "")
     }
     rmdir_rec(work_root)
     work_root = ""
