@@ -336,9 +336,9 @@ def test_scratch_spellings(t : T?) {
 
 [test(description = "an error of the preprocessor ends the read at its place: a directive's, a fatal `#include`'s, the lexer's under `#line`, and a token an expansion makes")]
 def test_preprocessor_errors(t : T?) {
-    t |> equal(expanded([("main.c", "int a;\n#error boom\nint b;")]), "error: main.c:2:2: #error boom")
+    t |> equal(expanded([("main.c", "int a;\n#error boom\nint b;")]), "error: main.c:2:2: boom")
     t |> equal(expanded([("main.c", "int a;\n#include \"h.h\"")]), "error: main.c:2:10: 'h.h' file not found; searched: .")
-    t |> equal(expanded([("main.c", "#include \"h.h\""), ("h.h", "x\n#error inner")]), "error: h.h:2:2: #error inner")
+    t |> equal(expanded([("main.c", "#include \"h.h\""), ("h.h", "x\n#error inner")]), "error: h.h:2:2: inner")
     t |> equal(expanded([("main.c", "#line 10 \"q.c\"\nx /* b")]), "error: q.c:10:3: unterminated /* comment")
     t |> equal(expanded([("main.c", "#define AT(x) x @\nint a;\n  AT(1)")]), "error: main.c:3:3: stray '@'")
     t |> equal(expanded([("main.c", "#define BAD 08\nint a = BAD;")]), "error: main.c:2:9: invalid numeric constant '08'")
@@ -391,7 +391,7 @@ def test_lexer_error_places(t : T?) {
 def test_error_order(t : T?) {
     t |> equal(expanded([("main.c", "#define F(x) x\nF(\xff\n")]), "error: main.c:2:3: source file is not valid UTF-8")
     t |> equal(expanded([("main.c", "#define F(x) x\nF(a /* open\n")]), "error: main.c:2:5: unterminated /* comment")
-    t |> equal(expanded([("main.c", "int a;\n#error first\n\xff")]), "error: main.c:2:2: #error first")
+    t |> equal(expanded([("main.c", "int a;\n#error first\n\xff")]), "error: main.c:2:2: first")
 }
 
 [test(description = "a byte that starts no UTF-8 character is clang's compile error where its lexer reads text - between tokens, in a name, a pp-number, a call's argument, one stringified or pasted - at the byte; none in a comment, a plain literal, a skipped group or a macro body no expansion reads")]
@@ -524,7 +524,7 @@ def test_pragma_names(t : T?) {
 [test(description = "the first error in reading order: an unterminated conditional or call where the read stood at its file's end, the earlier column of one line, a bad byte on a directive's line no error, a file the read left for an include placed by its own state, and across files the one the read reaches first through its includes")]
 def test_error_order_more(t : T?) {
     t |> equal(expanded([("main.c", "#if 1\nx /* open\n")]), "error: main.c:2:3: unterminated /* comment")
-    t |> equal(expanded([("main.c", "#define F(x) x\nF(a\n#error boom\n")]), "error: main.c:3:2: #error boom")
+    t |> equal(expanded([("main.c", "#define F(x) x\nF(a\n#error boom\n")]), "error: main.c:3:2: boom")
     t |> equal(expanded([("main.c", "_Pragma(\"weak a\") \xff")]), "error: main.c:1:1: the pragma '#pragma weak a' is not parsed")
     t |> equal(expanded([("main.c", "int a; _Pragma(\"weak a\") /* open")]), "error: main.c:1:8: the pragma '#pragma weak a' is not parsed")
     t |> equal(expanded([("main.c", "_Pragma(\"pack(1)\") \xff")]), "error: main.c:1:20: source file is not valid UTF-8")
