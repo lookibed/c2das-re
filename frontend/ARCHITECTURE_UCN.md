@@ -51,9 +51,12 @@ named UCN whose name resolves is the numeric UCN of its code point: the same che
 refuse it (section 4), the same symbol is interned (`decode_name`), and the token keeps its
 spelling. A name clang does not know ends the identifier before the backslash; first, the `\N{...}`
 through its `}` is one OTHER token with clang's error `'<name>' is not a valid Unicode character
-name` at the name's first byte, on a directive's line too and not in a skipped group, where clang
-does not look the name up. `\N{}`, a `\N{` no `}` closes on its line and a `\N` with no `{` are no
-UCN: the name ends before the backslash, which first is an OTHER token alone, with no error.
+name` at the name's first byte - the name as clang prints it (`pp_printable_name`): a control,
+separator, private-use or noncharacter code point as `<U+XXXX>`, a byte that starts no UTF-8
+character as `<XX>`, but an unassigned code point as itself, which clang escapes too - on a
+directive's line too and not in a skipped group, where clang does not look the name up. `\N{}`, a
+`\N{` no `}` closes on its line and a `\N` with no `{` are no UCN: the name ends before the
+backslash, which first is an OTHER token alone, with no error.
 
 A pp-number (`pp_number`) reads a UCN of every spelling - `\uXXXX`, `\UXXXXXXXX`, `\u{...}`,
 `\N{...}` - by the identifier's checks: one clang refuses (`UcnFault`) or one naming Unicode

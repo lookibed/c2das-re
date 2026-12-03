@@ -947,7 +947,7 @@ def private diagnose_ucn(var lx : PpLexer; t : FlexToken) {
     if (fault == UcnFault.overflow || fault == UcnFault.unknown_name) {
         let shift = fault == UcnFault.overflow ? 1 : 3
         diagnose(lx, fault == UcnFault.overflow ? "hex escape sequence out of range"
-                 : "'{slice(lx.flex.bytes, t.start + 3, t.start + u.stop - 1)}' is not a valid Unicode character name")
+                 : "'{pp_printable_name(unsafe(lx.flex.data + t.start), 3, u.stop - 1)}' is not a valid Unicode character name")
         lx.diags[length(lx.diags) - 1].offset += shift
         lx.diags[length(lx.diags) - 1].col += shift
     } elif (fault == UcnFault.control) {
@@ -967,6 +967,54 @@ def private raw_delimiter_char(b : int) : string {
     return "<{fmt(":02X", b)}>" if (b >= 0x80)
     return to_char(b) if ((b >= ' ' && b < 0x7F) || b == '\t' || b == '\v' || b == '\f' || b == '\r')
     return "<U+{fmt(":04X", b)}>"
+}
+
+// the code point of the UTF-8 character at `p[i]`, before `stop`, and its length; length 0 when the
+// bytes there start no well-formed one (Unicode table 3-7)
+def private utf8_char(p : uint8 const?; i, stop : int) : int2 {
+    let b = uint(unsafe(p[i]))
+    return int2(int(b), 1) if (b < 0x80u)
+    let n = b >= 0xC2u && b <= 0xDFu ? 2 : b >= 0xE0u && b <= 0xEFu ? 3 : b >= 0xF0u && b <= 0xF4u ? 4 : 0
+    return int2(0, 0) if (n == 0 || i + n > stop)
+    let lo = b == 0xE0u ? 0xA0u : b == 0xF0u ? 0x90u : 0x80u
+    let hi = b == 0xEDu ? 0x9Fu : b == 0xF4u ? 0x8Fu : 0xBFu
+    var cp = b & (0x7Fu >> uint(n))
+    for (k in range(1, n)) {
+        let c = uint(unsafe(p[i + k]))
+        return int2(0, 0) if (c < (k == 1 ? lo : 0x80u) || c > (k == 1 ? hi : 0xBFu))
+        cp = (cp << 6u) | (c & 0x3Fu)
+    }
+    return int2(int(cp), n)
+}
+
+//! The bytes `p[from .. stop)` as clang's diagnostic prints a name in its message: an ASCII byte as
+//! `raw_delimiter_char` prints it, a code point that is a control character, a line or paragraph
+//! separator, a private-use character or a noncharacter as `<U+XXXX>`, any other as itself, and a
+//! byte that starts no UTF-8 character as `<XX>`.
+def pp_printable_name(p : uint8 const?; from, stop : int) : string {
+    return build_string() $(var out) {
+        var i = from
+        while (i < stop) {
+            let c = utf8_char(p, i, stop)
+            let cp = c.x
+            if (c.y == 0) {
+                out |> write(raw_delimiter_char(int(unsafe(p[i]))))
+                i++
+                continue
+            }
+            if (c.y == 1) {
+                out |> write(raw_delimiter_char(cp))
+            } elif ((cp >= 0x80 && cp < 0xA0) || cp == 0x2028 || cp == 0x2029 || (cp >= 0xE000 && cp <= 0xF8FF) || cp >= 0xF0000
+                    || (cp >= 0xFDD0 && cp <= 0xFDEF) || (cp & 0xFFFE) == 0xFFFE) {
+                out |> write("<U+{fmt(":04X", cp)}>")
+            } else {
+                for (k in range(c.y)) {
+                    out |> write_char(int(unsafe(p[i + k])))
+                }
+            }
+            i += c.y
+        }
+    }
 }
 
 // the offset just past the first `"` of the string literal token `t`

@@ -177,6 +177,7 @@ def test_char_literals_named(t : T?) {
     t |> equal(run_text("#if U'\\N\{BOGUS NAME\}'\n#endif\n#if U'\\N\{NULL\}'\n#endif\n#if U'\\N\{LATIN CAPITAL LETTER A\}'\n#endif\n#if '\\N\{LATIN SMALL LETTER E WITH ACUTE\}'\n#endif\n#if U'\\N\{\}'\n#endif\n#if U'\\N\{OX'\n#endif\n#if U'\\N'\n#endif\n#if U'x\\N\{BOGUS\}'\n#endif\n").diags,
                ("E 1:5 'BOGUS NAME' is not a valid Unicode character name | E 3:5 universal character name refers to a control character | E 5:5 character 'A' cannot be specified by a universal character name | E 7:5 character too large for enclosing character literal type | " +
                 "E 9:5 delimited escape sequence cannot be empty | E 11:5 incomplete universal character name | E 13:5 expected '\{' after '\\N' escape sequence | E 15:5 'BOGUS' is not a valid Unicode character name"))
+    t |> equal(run_text("#if U'\\N\{AB\x01C\}'\n#endif\n").diags, "E 1:5 'AB<U+0001>C' is not a valid Unicode character name")
 }
 
 [test(description = "defined X and defined(X), of a macro and of a builtin name; an identifier that names no macro is 0, true and false among them; a function-like use of one is an error")]

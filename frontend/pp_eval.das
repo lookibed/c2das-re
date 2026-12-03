@@ -437,7 +437,7 @@ def private named_escape(var ev : PpEval; i, j : int; ordinary : bool; mask : ui
     let at = ev.toks[i].at
     let cp = pp_ucn_name(unsafe(addr(ev.text[at])), j + 1, close)
     if (cp < 0) {
-        return (ok = fail(ev, i, "'{slice_bytes(ev, at + j + 1, close - j - 1)}' is not a valid Unicode character name"), value = 0ul, next = close + 1)
+        return (ok = fail(ev, i, "'{pp_printable_name(unsafe(addr(ev.text[at])), j + 1, close)}' is not a valid Unicode character name"), value = 0ul, next = close + 1)
     }
     return (ok = ucn_value(ev, i, uint64(cp), ordinary, mask), value = uint64(cp), next = close + 1)
 }

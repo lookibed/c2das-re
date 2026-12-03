@@ -286,7 +286,7 @@ def test_ucn_named(t : T?) {
                "caf\u00E9 =caf\u00E9 g\u01A2 =g\u01A2 b\uFEFFx =b\uFEFFx h\uAC02 =h\uAC02 h\uC544 =h\uC544 h\uD7A3 =h\uD7A3 c\u4E00 =c\u4E00 d\u4E00 =d\u4E00 e\U0002EE5D =e\U0002EE5D t\U00018D08 =t\U00018D08 t\U00018800 =t\U00018800 k\U00018B00 =k\U00018B00 n\U0001B2FB =n\U0001B2FB p\U0002FA1D =p\U0002FA1D \u03B1first =\u03B1first s\u2FFC =s\u2FFC x\u0301 =x\u0301")
 }
 
-[test(description = "a named UCN whose name clang does not know - an abbreviation or figment alias, a Unicode 1 name, a name not in 15.1, lower case or a blank out of place, a derived name out of its range or malformed - ends the name before it and is an OTHER token through its `}` with clang's error at the name's first byte; clang recovers a loosely matching one as an identifier after the same error, the preprocessor keeps it OTHER")]
+[test(description = "a named UCN whose name clang does not know - an abbreviation or figment alias, a Unicode 1 name, a name not in 15.1, lower case or a blank out of place, a derived name out of its range or malformed - ends the name before it and is an OTHER token through its `}` with clang's error at the name's first byte, the name printed as clang prints it (a control, separator, private-use or noncharacter code point as `<U+XXXX>`, a byte no UTF-8 character starts as `<XX>`, a tab and the rest as themselves); clang recovers a loosely matching one as an identifier after the same error, the preprocessor keeps it OTHER")]
 def test_ucn_named_unknown(t : T?) {
     t |> equal(lexed_with_diags("x\\N\{ARABIC PEPET\} x\\N\{BOM\}y x\\N\{PADDING CHARACTER\} x\\N\{LINE FEED (LF)\} x\\N\{cjk unified ideograph-4e00\} x\\N\{CJK UNIFIED IDEOGRAPH-4e00\}"),
                "I:x O:\\N\{ARABIC PEPET\} I:x O:\\N\{BOM\} I:y I:x O:\\N\{PADDING CHARACTER\} I:x O:\\N\{LINE FEED (LF)\} I:x O:\\N\{cjk unified ideograph-4e00\} I:x O:\\N\{CJK UNIFIED IDEOGRAPH-4e00\} | 1:5 'ARABIC PEPET' is not a valid Unicode character name | 1:23 'BOM' is not a valid Unicode character name | 1:33 'PADDING CHARACTER' is not a valid Unicode character name | 1:56 'LINE FEED (LF)' is not a valid Unicode character name | 1:76 'cjk unified ideograph-4e00' is not a valid Unicode character name | 1:108 'CJK UNIFIED IDEOGRAPH-4e00' is not a valid Unicode character name")
@@ -302,6 +302,11 @@ def test_ucn_named_unknown(t : T?) {
                "I:a O:\\N\{);/* x \} | 1:5 ');/* x ' is not a valid Unicode character name")
     t |> equal(lexed_with_diags("x\\N\{HANGUL SYLLABLX GA\}"),
                "I:x O:\\N\{HANGUL SYLLABLX GA\} | 1:5 'HANGUL SYLLABLX GA' is not a valid Unicode character name")
+    t |> equal(lexed_with_diags("x\\N\{AB\x01C\} x\\N\{AB\tC\} x\\N\{AB\xc2\x85C\} x\\N\{AB\xee\x80\x80C\} x\\N\{AB\x80C\} x\\N\{AB\xc2\xa0C\} x\\N\{AB\x7fC\} x\\N\{AB\xef\xbf\xbeC\}"),
+               ("I:x O:\\N\{AB\x01C\} I:x O:\\N\{AB\tC\} I:x O:\\N\{AB\xc2\x85C\} I:x O:\\N\{AB\xee\x80\x80C\} I:x O:\\N\{AB\x80C\} I:x O:\\N\{AB\xc2\xa0C\} I:x O:\\N\{AB\x7fC\} I:x O:\\N\{AB\xef\xbf\xbeC\}" +
+                " | 1:5 'AB<U+0001>C' is not a valid Unicode character name | 1:15 'AB\tC' is not a valid Unicode character name | 1:25 'AB<U+0085>C' is not a valid Unicode character name" +
+                " | 1:36 'AB<U+E000>C' is not a valid Unicode character name | 1:48 'AB<80>C' is not a valid Unicode character name | 1:58 'AB\xc2\xa0C' is not a valid Unicode character name" +
+                " | 1:69 'AB<U+007F>C' is not a valid Unicode character name | 1:79 'AB<U+FFFE>C' is not a valid Unicode character name"))
 }
 
 [test(description = "a named UCN naming a control character or another character below U+00A0 (`$`, `@`, a backquote, a blank) is the numeric UCN's refusal: an OTHER token with clang's error at its backslash; one naming Unicode whitespace ends the name with none, and one Annex D.1 does not admit first is an OTHER token with none")]
