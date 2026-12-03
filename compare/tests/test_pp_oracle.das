@@ -217,7 +217,7 @@ def test_nul_bytes_compared(t : T?) {
     t |> equal(clang[41].spelling, "\"\x011\x010\x011\"")
 }
 
-[test(description = "a name spelled with a UCN or a splice compares as clang spells it: PP.2's stream of such names is clean against clang -E's dump, the oracle spelling a name by its symbol, not its source bytes", timeout = 1200)]
+[test(description = "a name spelled with a UCN or a splice compares as clang spells it: PP.2's stream of such names is clean against clang -E's dump, the oracle spelling a name by its symbol, not its source bytes, a macro body's and an argument's too (clang 22 -E: probes fixup_b/t13)", timeout = 1200)]
 def test_ucn_and_spliced_names_compared(t : T?) {
     var error : string
     let flags <- preprocess_flags(error)
@@ -232,6 +232,11 @@ def test_ucn_and_spliced_names_compared(t : T?) {
     t |> equal(r.error, "")
     t |> equal(r.clang_tokens, 15)
     t |> equal(r.cls, Pp2Class.clean, "{r.shown}")
+    var inscope body_bytes <- [for (ch in "#define N caf\\u00e9\n#define M ab\\\ncd\n#define ID(x) x\nint N = 1;\nint M = ID(caf\\u00e9);\nint ID(x\\u00e9) = 2;\n"); uint8(ch)]
+    let body <- compare_unit_pp2(unit_of(work, "body_names.c", body_bytes), work, flags, setup.entries, setup.search, 5, true)
+    t |> equal(body.error, "")
+    t |> equal(body.clang_tokens, 15)
+    t |> equal(body.cls, Pp2Class.clean, "{body.shown}")
 }
 
 [test(description = "a unit clang -E refuses is a clang failure, counted apart from the differences", timeout = 600)]
