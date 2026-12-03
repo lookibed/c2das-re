@@ -566,6 +566,11 @@ def test_bad_byte_in_attribute(t : T?) {
         ("__attribute__((availability(@))) void f(void);\n", "main.c:1:29: expected a platform name, e.g., 'macos'"),
         ("__attribute__((availability(macos, @))) void f(void);\n", "main.c:1:36: expected 'introduced', 'deprecated', or 'obsoleted'"),
         ("__attribute__((availability(macos, introduced=@))) void f(void);\n", "main.c:1:47: expected a version of the form 'major[.minor[.subminor]]'"),
+        ("__attribute__((availability(macos, message=@))) void f(void);\n", "main.c:1:44: expected string literal for optional message in 'availability' attribute"),
+        ("__attribute__((availability(macos, replacement=@))) void f(void);\n", "main.c:1:48: expected string literal for optional message in 'availability' attribute"),
+        ("__attribute__((availability(macos, introduced=10.4 @))) void f(void);\n", "main.c:1:52: expected ')'"),
+        ("__attribute__((availability(macos, strict @))) void f(void);\n", "main.c:1:43: expected ')'"),
+        ("__attribute__((availability(macos @))) void f(void);\n", "main.c:1:34: expected ','"),
         ("__attribute__((aligned)) int x @;\n", "main.c:1:31: expected ';' after top level declarator"))
     for (c in cases) {
         t |> equal(source_error(c._0), c._1, c._0)

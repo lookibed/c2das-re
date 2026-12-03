@@ -372,28 +372,33 @@ def private attribute_arguments(var p : CParser; name, written : string) {
 }
 
 //! one clause of `availability(platform, introduced=V, ...)`: the platform name first, then a
-//! version clause's keyword and version, with clang's texts at a bad byte
+//! clause's keyword and its version or message, with clang's texts at a bad byte: after the
+//! platform a missing `,` at the end of the token before, after any other clause `expected ')'`
 def private availability_argument(var p : CParser; arg : uint) {
-    if (arg == 0u) {
-        if (kind(p) != int(CTok.IDENTIFIER)) {
-            stop(p, "expected a platform name, e.g., 'macos'")
-            return
-        }
-        p.pos++
+    if (arg == 0u && kind(p) != int(CTok.IDENTIFIER)) {
+        stop(p, "expected a platform name, e.g., 'macos'")
         return
-    }
-    if (kind(p) != int(CTok.IDENTIFIER)) {
+    } elif (arg == 0u) {
+        p.pos++
+    } elif (kind(p) != int(CTok.IDENTIFIER)) {
         stop(p, "expected 'introduced', 'deprecated', or 'obsoleted'")
         return
-    }
-    let keyword = c_spelling(p.unit, p.pos)
-    p.pos++
-    if (accept(p, CTok.ASSIGN)) {
-        if (kind(p) == int(CTok.UNKNOWN) && (keyword == "introduced" || keyword == "deprecated" || keyword == "obsoleted")) {
-            stop(p, "expected a version of the form 'major[.minor[.subminor]]'")
-        } else {
+    } else {
+        let keyword = c_spelling(p.unit, p.pos)
+        p.pos++
+        let message = keyword == "message" || keyword == "replacement"
+        if (accept(p, CTok.ASSIGN) && kind(p) == int(CTok.UNKNOWN)) {
+            stop(p, message ? "expected string literal for optional message in 'availability' attribute"
+                : "expected a version of the form 'major[.minor[.subminor]]'")
+            return
+        } elif (p.unit.toks[p.pos - 1].kind == int(CTok.ASSIGN)) {
             c_assignment(p)
         }
+    }
+    if (!p.failed && kind(p) == int(CTok.UNKNOWN) && arg == 0u) {
+        missing(p, "expected ','")
+    } elif (!p.failed && kind(p) == int(CTok.UNKNOWN)) {
+        stop(p, "expected ')'")
     }
 }
 
