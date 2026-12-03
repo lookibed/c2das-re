@@ -109,8 +109,8 @@ to the width, unsigned arithmetic for unsigned operands), as clang folds them: a
 wraps, `LLONG_MIN / -1` is `LLONG_MIN` and `% -1` 0 with no trap. A division by zero and a shift
 count below 0 or past the promoted left operand's width do not fold (clang's value there is no
 integer constant's), nor does a comma operator (no integer constant expression holds one). It is
-the unit's one evaluator: for a `case` label (its `v`, checked against Dumper C's own 64-bit fold,
-`ARCHITECTURE_CONSTS.md` section 77; a GNU range is refused), an index designator, and through
+the unit's one evaluator: for a `case` label (its `v` and a GNU range's `hi`,
+`ARCHITECTURE_CONSTS.md` section 77), an index designator, and through
 `CTypes.fold` an array size (`ARCHITECTURE_TYPES.md` section 26); `c_fold_node` types a parser
 expression and folds it. A typed size expression adds pool types only, as Dumper
 A's table holds the folded array type and no node of its size. A null pointer constant

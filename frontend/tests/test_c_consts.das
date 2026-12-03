@@ -82,7 +82,7 @@ def private statements(types : array<CirType>; st : CirStmt?; var out : array<st
     if (st.s == "return" || st.s == "expr") {
         out |> push("{st.s} {shown(types, st.e)}")
     } elif (st.s == "case") {
-        out |> push("case {st.v}")
+        out |> push(st.is_range ? "case {st.v} ... {st.hi}" : "case {st.v}")
     }
     for (kid in st.body) {
         statements(types, kid, out)
@@ -294,9 +294,9 @@ def test_typeof_bitfield(t : T?) {
 
 [test(description = "case values are compared in the switch's promoted type, as clang converts them, while the C-IR keeps the label's value; a nested switch's type ends with it; a case outside a switch is invalid C")]
 def test_case_conversion(t : T?) {
-    t |> equal(consts_of("int f(int c) \{ switch (c) \{ case 0: return 1; case 4294967296L: return 2; \} return 0; \}"), "error: t.c:1:47: a duplicate case value is invalid C, which clang rejects")
+    t |> equal(consts_of("int f(int c) \{ switch (c) \{ case 0: return 1; case 4294967296L: return 2; \} return 0; \}"), "error: t.c:1:52: a duplicate case value is invalid C, which clang rejects")
     t |> equal(consts_of("int f(long c) \{ switch (c) \{ case 0: return 1; case 4294967296L: return 2; \} return 0; \}"), "case 0 ; return 1<int> ; case 4294967296 ; return 2<int> ; return 0<int>")
-    t |> equal(consts_of("int f(int c) \{ switch (c) \{ case 0: switch ((long)c) \{ case 4294967296L: ; \} case 4294967296L: ; \} return 0; \}"), "error: t.c:1:78: a duplicate case value is invalid C, which clang rejects")
+    t |> equal(consts_of("int f(int c) \{ switch (c) \{ case 0: switch ((long)c) \{ case 4294967296L: ; \} case 4294967296L: ; \} return 0; \}"), "error: t.c:1:83: a duplicate case value is invalid C, which clang rejects")
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1: ; \} case 2: ; \}"), "error: t.c:1:42: a case label outside a switch is invalid C, which clang rejects")
 }
 
@@ -399,7 +399,7 @@ def test_static_initializer_arms(t : T?) {
     t |> equal(consts_of("int e; void f(void) \{ extern int e; static int *p = &e; \}"), "e:int=- ; f_p:int*=unaddr<int*>(e, -)")
 }
 
-[test(description = "case values are clang's: a narrowing cast beside an enumerator, a comparison operand, a division by a cast's zero, LLONG_MIN / -1, a shift count a cast narrows; a case range refused; labels converted to the switch's promoted type, char and unsigned char")]
+[test(description = "case values are clang's: a narrowing cast beside an enumerator, a comparison operand, a division by a cast's zero, LLONG_MIN / -1, a shift count a cast narrows; a GNU case range's ends, an empty range labelling nothing, a range meeting another label invalid; labels converted to the switch's promoted type, char and unsigned char")]
 def test_case_value_arms(t : T?) {
     t |> equal(consts_of("enum \{ E0 \}; void f(int c) \{ switch (c) \{ case (signed char)255 + E0: ; \} \}"), "case -1")
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case -(1 < 2): ; \} \}"), "case -1")
@@ -408,7 +408,17 @@ def test_case_value_arms(t : T?) {
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 % ((signed char)255 - 255): ; \} \}"), "case 1")
     t |> equal(consts_of("void f(long c) \{ switch (c) \{ case (-9223372036854775807L - 1) / -1: ; \} \}"), "case -9223372036854775808")
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 << (char)256: ; \} \}"), "case 1")
-    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 ... 3: ; \} \}"), "error: t.c:1:30: this case label is not typed yet")
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 ... 3: case 9 ... 7: case 4 ... 4: ; \} \}"), "case 1 ... 3 ; case 4 ... 4")
+    // clang refuses: 1:35 duplicate case value '3' (probe audit323b i4 dup1)
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 ... 5: case 3: ; \} \}"), "error: t.c:1:35: a duplicate case value is invalid C, which clang rejects")
+    // clang refuses: 1:43 duplicate case value '3' (probe audit323b i4 dup2)
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 3: case 1 ... 5: ; \} \}"), "error: t.c:1:43: a duplicate case value is invalid C, which clang rejects")
+    // clang refuses: 1:50 duplicate case value '18446744073709551610' (probe audit323b i4 dup6)
+    t |> equal(consts_of("void f(unsigned long long c) \{ switch (c) \{ case 18446744073709551600ull ... 18446744073709551615ull: case 5: case 18446744073709551610ull: ; \} \}"),
+               "error: t.c:1:50: a duplicate case value is invalid C, which clang rejects")
+    // clang refuses: 1:49 and 1:35 duplicate case value, at the higher-starting range (probes audit323b i4 dup3, dup7)
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 ... 5: case 4 ... 8: ; \} \}"), "error: t.c:1:49: a duplicate case value is invalid C, which clang rejects")
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 4 ... 8: case 1 ... 5: ; \} \}"), "error: t.c:1:35: a duplicate case value is invalid C, which clang rejects")
     t |> equal(consts_of("void f(char c) \{ switch (c) \{ case 0: case 256: ; \} \}"), "case 0 ; case 256")
     t |> equal(consts_of("void f(unsigned char c) \{ switch (c) \{ case -1: case 255: ; \} \}"), "case -1 ; case 255")
 }

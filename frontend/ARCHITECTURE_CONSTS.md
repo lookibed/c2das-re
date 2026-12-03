@@ -94,4 +94,9 @@ so a narrowing cast, an overflow of a narrower type and unsigned 64-bit arithmet
 folds them - and Dumper A writes clang's value of every label. Two labels
 are duplicates when their values converted to the switch's promoted controlling type are equal,
 as clang compares them (`case 0` and `case 4294967296L` under an `int`), which is invalid C; the
-C-IR keeps the label's own value, as Dumper A writes it. A `case` outside a switch is invalid C.
+C-IR keeps the label's own value, as Dumper A writes it. A GNU range `case lo ... hi` keeps both
+ends converted to that type (`case_range`), compared unsigned under a 64-bit unsigned switch; an
+empty range labels nothing. A value two labels share is invalid C, placed as clang places it
+(`case_taken`): at the later of two values, at the range of a value and a range, at the
+higher-starting of two ranges, each at the label's first value. A `case` outside a switch is
+invalid C.

@@ -76,6 +76,49 @@ def private value_of(var r : CIr; var p : CParser; n : int) : CirExpr? {
 
 // whether expression node `n` is a character constant under parentheses, as Dumper A marks a
 // `case` label's value
+// whether the switch's controlling type is an unsigned one of 64 bits, whose case values compare unsigned
+def private unsigned_switch(r : CIr) : bool => !r.pool[r.switch_t].is_signed && r.pool[r.switch_t].w >= 64
+
+// whether `a` is below `b` as the switch's controlling type orders them
+def private case_below(r : CIr; a, b : int64) : bool => unsigned_switch(r) ? uint64(a) < uint64(b) : a < b
+
+// the token clang's duplicate case value error stands at when a value from `lo` to `hi`, converted
+// to the switch's type, of the label whose value starts at token `tok` (`is_range` a GNU range's) is one
+// an earlier label of the innermost switch took, -1 when none did: clang orders the labels by
+// value and reports at the later of two singles, at the range of a single and a range, and at the
+// higher-starting of two ranges
+def private case_taken(r : CIr; lo, hi : int64; tok : int; is_range : bool) : int {
+    for (k in keys(r.cases)) {
+        return tok if (!case_below(r, k, lo) && !case_below(r, hi, k))
+    }
+    for (e in r.case_ranges) {
+        if (!case_below(r, e.hi, lo) && !case_below(r, hi, e.lo)) {
+            return is_range && !case_below(r, lo, e.lo) ? tok : e.tok
+        }
+    }
+    return -1
+}
+
+// the GNU range label `n`, its first value `lo` folded, into `into` at `at`: both ends converted to
+// the switch's type, as Dumper A writes them; an empty range labels nothing, a range that meets an
+// earlier label is invalid C
+def private case_range(var r : CIr; var p : CParser; n : CNodeRec; lo : int64; at : CirLoc; var into : array<CirStmt?>) : bool {
+    var hi = 0l
+    return false if (!c_case_value(r, p, n.b, n.tok, hi))
+    let first = c_converted(r, r.switch_t, lo)
+    let last = c_converted(r, r.switch_t, hi)
+    return true if (case_below(r, last, first))
+    let taken = case_taken(r, first, last, n.tok + 1, true)
+    if (taken >= 0) {
+        c_reject(r, p, taken, "a duplicate case value")
+        return false
+    }
+    r.case_ranges |> push((lo = first, hi = last, tok = n.tok + 1))
+    let is_char = is_char_constant(p, n.a) && is_char_constant(p, n.b)
+    into |> push(new CirStmt(s = "case", v = first, is_char = is_char, is_range = true, hi = last, loc = at))
+    return true
+}
+
 def private is_char_constant(p : CParser; n : int) : bool {
     let k = p.ast.nodes[n].kind
     return k == CNode.CHAR || (k == CNode.PAREN && is_char_constant(p, p.ast.nodes[n].a))
@@ -548,24 +591,25 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
             into |> push(new CirStmt(s = "default", loc = at))
         } else {
             var v = 0l
-            if (n.b >= 0) {
-                c_refuse(r, p, n.tok, "this case label")
-                return false
-            }
             if (r.switch_t < 0) {
                 c_reject(r, p, n.tok, "a case label outside a switch")
                 return false
             }
             return false if (!c_case_value(r, p, n.a, n.tok, v))
-            // clang converts each value to the controlling type before it compares them; the C-IR
-            // keeps the label's own value, as Dumper A writes it
-            let converted = c_converted(r, r.switch_t, v)
-            if (key_exists(r.cases, converted)) {
-                c_reject(r, p, n.tok, "a duplicate case value")
-                return false
+            if (n.b >= 0) {
+                return false if (!case_range(r, p, n, v, at, into))
+            } else {
+                // clang converts each value to the controlling type before it compares them; the C-IR
+                // keeps the label's own value, as Dumper A writes it
+                let converted = c_converted(r, r.switch_t, v)
+                let taken = case_taken(r, converted, converted, n.tok + 1, false)
+                if (taken >= 0) {
+                    c_reject(r, p, taken, "a duplicate case value")
+                    return false
+                }
+                r.cases[converted] = true
+                into |> push(new CirStmt(s = "case", v = v, is_char = is_char_constant(p, n.a), loc = at))
             }
-            r.cases[converted] = true
-            into |> push(new CirStmt(s = "case", v = v, is_char = is_char_constant(p, n.a), loc = at))
         }
         let sub = n.kind == CNode.LABEL ? n.b : n.kind == CNode.DEFAULT ? n.a : n.c
         if (sub < 0) {
@@ -679,8 +723,10 @@ def private branch(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
         r.switch_t = c == null ? -1 : c.t
         st.cond = c == null ? null : used(r, p, c)
         var outer <- r.cases
+        var outer_ranges <- r.case_ranges
         ok = st.cond != null && one(r, p, n.b, fn, st.body_s)
         r.cases <- outer
+        r.case_ranges <- outer_ranges
         r.switch_t = outer_t
     } else {
         st.s = "for"

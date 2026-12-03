@@ -255,6 +255,12 @@ def test_dumper_c_wide_char_constants(t : T?) {
     matches_native(t, "wide_char_constants")
 }
 
+[test(description = "GNU case ranges through Dumper C - an enumerator and a wide character end, an empty range, ends a char switch converts, an unsigned 64-bit range - give Dumper A's C-IR and print what the native build prints", timeout = 600)]
+def test_dumper_c_case_ranges(t : T?) {
+    t |> equal(both_dumpers("converter/tests/fixtures/case_ranges.c", DumpInputs()), "")
+    matches_native(t, "case_ranges")
+}
+
 // the error Dumper C gives unit `text`, written as `<name>` under the test folder, when Dumper A
 // refuses it too, else what each gives
 def private both_refuse(name, text : string) : string {
