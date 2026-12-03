@@ -641,3 +641,43 @@ def test_bad_byte_after_construct(t : T?) {
         t |> equal(source_error(c._0), c._1, c._0)
     }
 }
+
+[test(description = "a bad byte where a member, label, parameter or asm operand name, a field designator, an asm or static_assert string literal, a type, or an attribute's or a declarator's parenthesis stands gets clang's text for that site (clang 22 -fsyntax-only)")]
+def test_bad_byte_site_texts(t : T?) {
+    let cases = fixed_array(
+        ("struct S \{ int a; \} s; int b = s.@;\n", "main.c:1:34: expected identifier"),
+        ("struct S \{ int a; \} *p; int b = p->@;\n", "main.c:1:36: expected identifier"),
+        ("struct S \{ int a; \}; int c = __builtin_offsetof(struct S, @);\n", "main.c:1:59: expected identifier"),
+        ("struct S \{ int a; \}; int c = __builtin_offsetof(struct S, a.@);\n", "main.c:1:61: expected identifier"),
+        ("struct S \{ int a; \}; int c = __builtin_offsetof(struct S @, a);\n", "main.c:1:57: expected ','"),
+        ("void f(void) \{ goto @; \}\n", "main.c:1:21: expected identifier"),
+        ("void f(void *q) \{ goto *@; \}\n", "main.c:1:25: expected expression"),
+        ("void f(void *q) \{ goto *q @ \}\n", "main.c:1:26: expected ';' after goto statement"),
+        ("struct S \{ int a; \} s = \{ .@ = 1 \};\n", "main.c:1:28: expected a field designator, such as '.field = 4'"),
+        ("struct S \{ int a; \} s = \{ .a @ 1 \};\n", "main.c:1:30: expected '=' or another designator"),
+        ("int f(a, @) int a; \{ return a; \}\n", "main.c:1:10: expected identifier"),
+        ("void g(void) \{ int x; __asm__(\"nop\" : [@] \"=r\" (x)); \}\n", "main.c:1:40: expected identifier"),
+        ("void g(void) \{ int x; __asm__(\"nop\" : \"=r\" @ (x)); \}\n", "main.c:1:44: expected '(' after 'asm operand'"),
+        ("void g(void) \{ int x; __asm__(\"nop\" : [o] @ \"=r\" (x)); \}\n", "main.c:1:43: expected string literal in 'asm'"),
+        ("void g(void) \{ __asm__(\"nop\" : : : @); \}\n", "main.c:1:36: expected ')'"),
+        ("void g(void) \{ __asm__(\"nop\" ::: \"memory\", @); \}\n", "main.c:1:44: expected string literal in 'asm'"),
+        ("void g(void) \{ __asm__ @ (\"nop\"); \}\n", "main.c:1:24: expected 'volatile', 'inline', 'goto', or '('"),
+        ("void g(void) \{ __asm__ volatile (@); \}\n", "main.c:1:34: expected string literal in 'asm'"),
+        ("_Static_assert(1, @);\n", "main.c:1:19: expected string literal for diagnostic message in static_assert"),
+        ("int x asm(@);\n", "main.c:1:11: expected string literal in 'asm'"),
+        ("struct S \{ int a; \}; int c = __builtin_offsetof(@, a);\n", "main.c:1:49: expected a type"),
+        ("int x = __builtin_types_compatible_p(int, @);\n", "main.c:1:43: expected a type"),
+        ("int x = __builtin_types_compatible_p(int @, int);\n", "main.c:1:42: expected ')'"),
+        ("__attribute__ @ int x;\n", "main.c:1:14: expected '(' after 'attribute'"),
+        ("__attribute__(@) int x;\n", "main.c:1:15: expected '(' after '('"),
+        ("__attribute__((vec_type_hint(int @))) void f(void);\n", "main.c:1:34: expected ')'"),
+        ("struct @ x;\n", "main.c:1:1: declaration of anonymous struct must be a definition"),
+        ("union @ \{ int a; \} u;\n", "main.c:1:1: declaration of anonymous union must be a definition"),
+        ("enum @ \{ A \} e;\n", "main.c:1:6: expected identifier or '\{'"),
+        ("void f(int (@));\n", "main.c:1:13: expected ')'"),
+        ("int a = sizeof(int (@));\n", "main.c:1:21: expected ')'"),
+        ("void f(int (*)(@));\n", "main.c:1:16: expected parameter declarator"))
+    for (c in cases) {
+        t |> equal(source_error(c._0), c._1, c._0)
+    }
+}

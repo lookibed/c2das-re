@@ -43,7 +43,14 @@ byte right after a splice is on the line after it (a token there starts at the s
   right after a tag's body and its attributes). A first declarator at file scope that declares a
   function and has no asm label, followed by a bad byte - or an old-style declaration list ended by
   one - is `expected function body after function declarator` at the bad byte, after clang's
-  error at an identifier-list parameter the list leaves undeclared.
+  error at an identifier-list parameter the list leaves undeclared. Every site where a name, a
+  literal or a type stands has clang's own text at the bad byte: `expected identifier` for a member,
+  label, identifier-list parameter or asm operand name, `expected a field designator, such as
+  '.field = 4'` after an initializer's `.`, `expected string literal in 'asm'`, `expected string
+  literal for diagnostic message in static_assert`, `expected a type` in a builtin's or an
+  attribute's type argument; a `(` an abstract declarator opens before a bad byte is grouping, so
+  `expected ')'`. A refused construct - a computed `goto *` - is read to its `;` first, so a bad
+  byte in it is clang's error before the refusal.
   A token before that a macro expansion made ends that expansion or not, as clang's
   `getLocForEndOfToken` asks: from the innermost call that made the token (`made_by`) up the calls
   whose expansion it also ends, to the first whose end lies in the file - the missing `;` stands

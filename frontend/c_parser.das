@@ -259,7 +259,14 @@ def private type_starts_at(p : CParser; t : int) : bool {
 def private attribute(var p : CParser) : int {
     let at = p.pos
     p.pos++
-    if (kind(p) != int(CTok.LPAREN) || kind_at(p, 1) != int(CTok.LPAREN)) {
+    if (kind(p) == int(CTok.UNKNOWN)) {
+        missing(p, "expected '(' after 'attribute'")
+        return -1
+    } elif (kind(p) == int(CTok.LPAREN) && kind_at(p, 1) == int(CTok.UNKNOWN)) {
+        p.pos++
+        missing(p, "expected '(' after '('")
+        return -1
+    } elif (kind(p) != int(CTok.LPAREN) || kind_at(p, 1) != int(CTok.LPAREN)) {
         fail(p, "'((' after __attribute__")
         return -1
     }
@@ -338,6 +345,9 @@ def private attribute_list(var p : CParser) {
 def private attribute_arguments(var p : CParser; name, written : string) {
     if (key_exists(ATTR_TYPE_ARGS, name)) {
         c_type_name(p)
+        if (!p.failed && kind(p) == int(CTok.UNKNOWN)) {
+            stop(p, "expected ')'")
+        }
     } else {
         let strings = ATTR_STRING_ARGS?[name] ?? 0u
         var arg = 0u
@@ -521,8 +531,12 @@ def private tag_specifier(var p : CParser) : int {
             missing(p, "expected ';' after {c_kind_name(k)}")
             return -1
         }
+    } elif (tag < 0 && kind(p) == int(CTok.UNKNOWN) && k != int(CTok.ENUM)) {
+        p.pos = at
+        stop(p, "declaration of anonymous {c_kind_name(k)} must be a definition")
+        return -1
     } elif (tag < 0) {
-        fail(p, "a tag name or '\{' after '{c_kind_name(k)}'")
+        fail(p, "a tag name or '\{' after '{c_kind_name(k)}'", "expected identifier or '\{'")
         return -1
     }
     let is_enum = k == int(CTok.ENUM)
@@ -722,7 +736,8 @@ enum CDeclarator {
 }
 
 //! the `(` at the cursor opens a nested declarator, not a parameter list: decided by the first
-//! token past any attributes after it
+//! token past any attributes after it; a bad byte there opens a nested one, as clang reads a `(` no
+//! parameter starts
 [arch(at="ARCHITECTURE_PARSER.md#c-type-names")]
 def private nested_paren(p : CParser; mode : CDeclarator) : bool {
     return true if (mode == CDeclarator.NAMED)
@@ -739,7 +754,7 @@ def private nested_paren(p : CParser; mode : CDeclarator) : bool {
     }
     let tok = p.unit.toks[min(at, p.last)]
     let k = tok.kind
-    return (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET)
+    return (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.UNKNOWN)
         || (mode == CDeclarator.EITHER && k == int(CTok.IDENTIFIER) && !c_is_typedef(p, tok.sym)))
 }
 
@@ -764,7 +779,7 @@ def private identifier_list(var p : CParser; f : int) {
     var list = CList()
     while (!p.failed) {
         if (kind(p) != int(CTok.IDENTIFIER) || c_is_typedef(p, sym(p))) {
-            fail(p, "a parameter name")
+            fail(p, "a parameter name", "expected identifier")
             break
         }
         c_append(p.ast, list, node(p, CNode.IDENT_PARAM, p.pos, 0, sym(p)))
@@ -993,7 +1008,7 @@ def private designators(var p : CParser; gnu_range : bool) : int {
         let at = p.pos
         if (accept(p, CTok.PERIOD)) {
             if (kind(p) != int(CTok.IDENTIFIER)) {
-                fail(p, "a member name")
+                fail(p, "a member name", gnu_range ? "expected a field designator, such as '.field = 4'" : "expected identifier")
                 break
             }
             c_append(p.ast, list, node(p, CNode.DESIG_FIELD, at, 0, sym(p)))
@@ -1020,7 +1035,7 @@ def private init_list(var p : CParser) : int {
         let item_at = p.pos
         var desigs = designators(p, true)
         if (desigs >= 0) {
-            take(p, CTok.ASSIGN)
+            take(p, CTok.ASSIGN, "expected '=' or another designator")
         } elif (kind(p) == int(CTok.IDENTIFIER) && kind_at(p, 1) == int(CTok.COLON)) {
             // the old GNU `member:`, the designator `.member =`
             desigs = node(p, CNode.DESIG_FIELD, p.pos, 0, sym(p))
@@ -1057,7 +1072,7 @@ def private postfix(var p : CParser; first : int) : int {
         } elif (k == int(CTok.PERIOD) || k == int(CTok.ARROW)) {
             p.pos++
             if (kind(p) != int(CTok.IDENTIFIER)) {
-                fail(p, "a member name")
+                fail(p, "a member name", "expected identifier")
                 break
             }
             lhs = node(p, CNode.MEMBER, at, k, lhs, sym(p))
@@ -1082,10 +1097,14 @@ def private compound_literal(var p : CParser; at, t : int) : int {
 def private offsetof_expr(var p : CParser; at : int) : int {
     take(p, CTok.LPAREN)
     let t = c_type_name(p)
+    if (!p.failed && kind(p) == int(CTok.UNKNOWN)) {
+        missing(p, "expected ','")
+        return -1
+    }
     take(p, CTok.COMMA)
     var path = CList()
     if (kind(p) != int(CTok.IDENTIFIER)) {
-        fail(p, "a member name")
+        fail(p, "a member name", "expected identifier")
         return -1
     }
     c_append(p.ast, path, node(p, CNode.DESIG_FIELD, p.pos, 0, sym(p)))
@@ -1133,7 +1152,7 @@ def private primary(var p : CParser) : int {
         p.pos++
         take(p, CTok.LPAREN)
         let first = c_type_name(p)
-        take(p, CTok.COMMA)
+        take(p, CTok.COMMA, "expected ')'")
         let second = c_type_name(p)
         take(p, CTok.RPAREN)
         return node(p, CNode.TYPES_COMPATIBLE, at, 0, first, second)
@@ -1415,7 +1434,7 @@ def private static_assert_decl(var p : CParser) : int {
         return -1
     } elif (accept(p, CTok.COMMA)) {
         if (kind(p) != int(CTok.STRING_LITERAL)) {
-            fail(p, "a string literal")
+            fail(p, "a string literal", "expected string literal for diagnostic message in static_assert")
             return -1
         }
         message = string_literal(p)
@@ -1430,7 +1449,7 @@ def private static_assert_decl(var p : CParser) : int {
 //! a wide or a Unicode one
 def private asm_literal(var p : CParser) : int {
     if (kind(p) != int(CTok.STRING_LITERAL)) {
-        fail(p, "a string literal")
+        fail(p, "a string literal", "expected string literal in 'asm'")
         return -1
     }
     let at = p.pos
@@ -1960,13 +1979,15 @@ def private asm_operands(var p : CParser; clobbers : bool) : int {
     }
     while (!p.failed) {
         let at = p.pos
-        if (clobbers) {
+        if (clobbers && list.head < 0 && kind(p) == int(CTok.UNKNOWN)) {
+            stop(p, "expected ')'")
+        } elif (clobbers) {
             c_append(p.ast, list, asm_literal(p))
         } else {
             var name = -1
             if (accept(p, CTok.LBRACKET)) {
                 if (kind(p) != int(CTok.IDENTIFIER)) {
-                    fail(p, "an asm operand name")
+                    fail(p, "an asm operand name", "expected identifier")
                     break
                 }
                 name = sym(p)
@@ -1974,7 +1995,7 @@ def private asm_operands(var p : CParser; clobbers : bool) : int {
                 take(p, CTok.RBRACKET)
             }
             let constraint = p.failed ? -1 : asm_literal(p)
-            take(p, CTok.LPAREN)
+            take(p, CTok.LPAREN, "expected '(' after 'asm operand'")
             let e = p.failed ? -1 : c_expression(p)
             take(p, CTok.RPAREN)
             c_append(p.ast, list, node(p, CNode.ASM_OPERAND, at, 0, name, constraint, e))
@@ -2006,7 +2027,7 @@ def private asm_statement(var p : CParser) : int {
         flags |= bit
         p.pos++
     }
-    take(p, CTok.LPAREN)
+    take(p, CTok.LPAREN, "expected 'volatile', 'inline', 'goto', or '('")
     let n = node(p, CNode.ASM, at, flags, p.failed ? -1 : asm_literal(p))
     if (accept(p, CTok.COLON)) {
         p.ast.nodes[n].b = asm_operands(p, false)
@@ -2043,9 +2064,17 @@ def private unlabeled(var p : CParser) : int {
     if (k == int(CTok.GOTO)) {
         p.pos++
         if (kind(p) == int(CTok.STAR)) {
-            refuse(p, "a computed goto (goto *)")
+            let star = p.pos
+            p.pos++
+            c_expression(p)
+            take_semi(p, "after goto statement")
+            if (!p.failed) {
+                p.pos = star
+                refuse(p, "a computed goto (goto *)")
+            }
+            return -1
         } elif (kind(p) != int(CTok.IDENTIFIER)) {
-            fail(p, "a label name")
+            fail(p, "a label name", "expected identifier")
         } else {
             n = node(p, CNode.GOTO, at, 0, sym(p))
             p.pos++
