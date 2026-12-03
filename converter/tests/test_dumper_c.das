@@ -393,29 +393,7 @@ def test_dumper_c_pragma_loop_exprs(t : T?) {
         ("#pragma unroll ((int)(1.5 * n))", "3:29: expression is not an integer constant expression"),
         ("#pragma unroll (n || 1)", "3:17: expression is not an integer constant expression"),
         ("#pragma unroll (-8 >> -1)", "3:20: invalid value '-16'; must be positive"),
-        ("#pragma unroll (1u << 33)", "3:20: value '2147483648' is too large"),
-        // clang refuses each: its CheckICE, the evaluator's stop, a variable-length array's sizeof (probes ctl2/h08-h64)
-        ("#pragma unroll ((1, 2))", "3:17: expression is not an integer constant expression"),
-        ("#pragma unroll ((1 / 0) ? 1 : 2)", "3:17: expression is not an integer constant expression"),
-        ("#pragma unroll (1L << 31)", "3:20: value '2147483648' is too large"),
-        ("#pragma unroll (0ul - 1)", "3:21: value '18446744073709551615' is too large"),
-        ("#pragma unroll (__builtin_expect(n, 4))", "3:34: expression is not an integer constant expression"),
-        ("#pragma unroll (__builtin_expect(4 + n, 4))", "3:38: expression is not an integer constant expression"),
-        ("#pragma unroll (4 + n || 1)", "3:21: expression is not an integer constant expression"),
-        ("#pragma unroll (4 + n && 0)", "3:21: expression is not an integer constant expression"),
-        ("#pragma unroll ((int)(long)((char*)0 + 1) + n)", "3:45: expression is not an integer constant expression"),
-        ("static const int K = 4;\n#pragma unroll (K + n)", "4:21: expression is not an integer constant expression"),
-        ("static int g2;\n#pragma unroll ((int)(long)(&g2 + 1) + n)", "4:17: expression is not an integer constant expression"),
-        ("static int g2;\n#pragma unroll ((int)(&g2 - &s) + n)", "4:17: expression is not an integer constant expression"),
-        ("static int g2[4];\n#pragma unroll ((int)(g2 + 9 - g2) + n)", "4:38: expression is not an integer constant expression"),
-        ("#pragma unroll (1 + 08)", "3:22: invalid digit '8' in octal constant"),
-        ("#pragma unroll (sizeof(int[n]))", "3:17: expression is not an integer constant expression"),
-        ("#pragma unroll (2 + sizeof(int[n]))", "3:21: expression is not an integer constant expression"),
-        ("#pragma unroll (4 + 0 * sizeof(int[n]))", "3:25: expression is not an integer constant expression"),
-        ("#pragma unroll (1.0 * sizeof(int[n]))", "3:21: invalid argument of type 'double'; expected an integer type"),
-        ("#pragma unroll ((int)sizeof(int[4][n]))", "3:22: expression is not an integer constant expression"),
-        ("#pragma unroll (((-2147483647 - 1) / -1) ? 1 : 2)", "3:17: expression is not an integer constant expression"),
-        ("static int g2[4];\n#pragma unroll ((int)(&g2[1] - &g2[0]) + n)", "4:42: expression is not an integer constant expression")
+        ("#pragma unroll (1u << 33)", "3:20: value '2147483648' is too large")
     ]
     for (row, k in rows, range(100)) {
         t |> equal(both_refuse("le{k}.c", head + row._0 + tail), row._1)
@@ -447,6 +425,39 @@ def test_dumper_c_pragma_loop_exprs(t : T?) {
     }
     matches_native(t, "shift_counts")
     t |> equal(both_dumpers("converter/tests/fixtures/shift_counts.c", DumpInputs()), "")
+}
+
+[test(description = "a loop-hint count clang refuses through Dumper C, refused by both at clang's place: an evaluated comma or INT_MIN / -1, a value past 31 bits, where clang's evaluator stops - `__builtin_expect`'s first argument, the left operand of && and ||, an address cast to a narrower integer, a difference of pointers into two objects - and a variable-length array's sizeof", timeout = 600)]
+def test_dumper_c_pragma_loop_count_stops(t : T?) {
+    let head = "enum \{ E4 = 4, EZ = 0 \};\nint f(int n) \{ int s = 0;\n"
+    let tail = "\n for (int i = 0; i < n; i++) s += i;\n return s; \}\n"
+    // clang refuses each: its CheckICE, the evaluator's stop, a variable-length array's sizeof (probes ctl2/h08-h64)
+    let rows <- [
+        ("#pragma unroll ((1, 2))", "3:17: expression is not an integer constant expression"),
+        ("#pragma unroll ((1 / 0) ? 1 : 2)", "3:17: expression is not an integer constant expression"),
+        ("#pragma unroll (1L << 31)", "3:20: value '2147483648' is too large"),
+        ("#pragma unroll (0ul - 1)", "3:21: value '18446744073709551615' is too large"),
+        ("#pragma unroll (__builtin_expect(n, 4))", "3:34: expression is not an integer constant expression"),
+        ("#pragma unroll (__builtin_expect(4 + n, 4))", "3:38: expression is not an integer constant expression"),
+        ("#pragma unroll (4 + n || 1)", "3:21: expression is not an integer constant expression"),
+        ("#pragma unroll (4 + n && 0)", "3:21: expression is not an integer constant expression"),
+        ("#pragma unroll ((int)(long)((char*)0 + 1) + n)", "3:45: expression is not an integer constant expression"),
+        ("static const int K = 4;\n#pragma unroll (K + n)", "4:21: expression is not an integer constant expression"),
+        ("static int g2;\n#pragma unroll ((int)(long)(&g2 + 1) + n)", "4:17: expression is not an integer constant expression"),
+        ("static int g2;\n#pragma unroll ((int)(&g2 - &s) + n)", "4:17: expression is not an integer constant expression"),
+        ("static int g2[4];\n#pragma unroll ((int)(g2 + 9 - g2) + n)", "4:38: expression is not an integer constant expression"),
+        ("#pragma unroll (1 + 08)", "3:22: invalid digit '8' in octal constant"),
+        ("#pragma unroll (sizeof(int[n]))", "3:17: expression is not an integer constant expression"),
+        ("#pragma unroll (2 + sizeof(int[n]))", "3:21: expression is not an integer constant expression"),
+        ("#pragma unroll (4 + 0 * sizeof(int[n]))", "3:25: expression is not an integer constant expression"),
+        ("#pragma unroll (1.0 * sizeof(int[n]))", "3:21: invalid argument of type 'double'; expected an integer type"),
+        ("#pragma unroll ((int)sizeof(int[4][n]))", "3:22: expression is not an integer constant expression"),
+        ("#pragma unroll (((-2147483647 - 1) / -1) ? 1 : 2)", "3:17: expression is not an integer constant expression"),
+        ("static int g2[4];\n#pragma unroll ((int)(&g2[1] - &g2[0]) + n)", "4:42: expression is not an integer constant expression")
+    ]
+    for (row, k in rows, range(100)) {
+        t |> equal(both_refuse("ls{k}.c", head + row._0 + tail), row._1)
+    }
 }
 
 [test(description = "a case label's own type enters the C-IR's type table where Dumper A interns it, a GNU range's first end aside; `__builtin_expect` folds in an enumerator and a case label to its first argument, the second never read", timeout = 600)]

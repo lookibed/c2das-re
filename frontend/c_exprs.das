@@ -260,9 +260,7 @@ def private held_in(r : CIr; t : int; v : int64) : int64 {
 }
 
 //! Whether C-IR call `x` is `__builtin_expect(v, e)`, whose value is `v`.
-def c_is_expect(x : CirExpr?) : bool {
-    return x.e == "call" && x.fn != null && x.fn.e == "cast" && x.fn.a != null && x.fn.a.e == "ref" && x.fn.a.name == "__builtin_expect" && length(x.args) == 2
-}
+def c_is_expect(x : CirExpr?) : bool => x.e == "call" && x.fn != null && x.fn.e == "cast" && x.fn.a != null && x.fn.a.e == "ref" && x.fn.a.name == "__builtin_expect" && length(x.args) == 2
 
 //! The value of integer constant expression `x` (C11 6.6) into `v`: literals, integer casts, the
 //! unary, binary, logical and conditional operators, `sizeof`, `__builtin_expect`; false for any other node.
