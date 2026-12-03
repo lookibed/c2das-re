@@ -79,6 +79,18 @@ def rejects(t : T?; name : string; source : string; needle : string; sidecar : s
 }
 
 
+// C file `c_path` built natively and converted into `work` print alike in the interpreter
+def as_native(t : T?; c_path, work : string) {
+    let want = native_run(default_clang(), ["-w", CLANG_DIALECT, "-lm"], c_path, "{work}_native", 60.0)
+    t |> equal(want.built, true, want.output)
+    let res <- convert(c_path, work, "linux")
+    t |> equal(res.ok, true, res.error)
+    var out : string
+    let rc = run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0)
+    t |> equal(rc, want.rc, out)
+    t |> equal(out, want.output)
+}
+
 // a C source the converter must take: its das text, "" with a failure when it refuses;
 // `sidecar` and `param_writes` as for `rejects`
 def converts(t : T?; name : string; source : string; sidecar : string = ""; param_writes : string = "") : string {
@@ -4068,26 +4080,27 @@ def test_block_typedefs(t : T?) {
         t |> equal(rc, want.rc, out)
         t |> equal(out, want.output)
     }
-    t |> run("one expression text under a typedef name two declarations give two types, in two scopes, is refused at its first token") @(t : T?) {
+    t |> run("one expression text under a typedef name two declarations give two types, in two functions or two blocks of one, is clang's type of each") @(t : T?) {
         let at = path_join(work_root, "def_twice")
         mkdir(at)
-        fwrite(path_join(at, "e3.def"), "((T *) 0 + 1)\n")
-        let c_path = written_source("def_twice", "td_def_twice3", "typedef int T;\nlong f(void) \{ return (long)\n#include \"e3.def\"\n; \}\nlong g(void) \{ typedef T *T; return (long)\n#include \"e3.def\"\n; \}\nint main(void) \{ return (int) (f() + g()); \}\n", "")
-        let res <- convert(c_path, path_join(at, "das"), "linux")
-        t |> equal(res.ok, false, res.das_text)
-        t |> success(res.error |> contains("e3.def:1:2: `T *`: libclang gives no single type of this expression at its first token, while a typedef name in it is declared twice; not lowered yet"), res.error)
+        fwrite(path_join(at, "e3.def"), "((char *) ((T *) buf + 1) - buf)\n")
+        let two_fns = written_source("def_twice", "td_def_twice3", "#include <stdio.h>\ntypedef int T;\nstatic char buf[64];\nlong f(void) \{ return (long)\n#include \"e3.def\"\n; \}\nlong g(void) \{ typedef T *T; return (long)\n#include \"e3.def\"\n; \}\nint main(void) \{ printf(\"%ld %ld\\n\", f(), g()); return (int) (f() + g()); \}\n", "")
+        as_native(t, two_fns, path_join(at, "fns"))
+        let one_fn = written_source("def_twice", "td_def_twice_one", "#include <stdio.h>\ntypedef int T;\nstatic char buf[64];\nlong h(void) \{ long a = (long)\n#include \"e3.def\"\n; \{ typedef T *T; return a * 100 + (long)\n#include \"e3.def\"\n; \} \}\nint main(void) \{ printf(\"%ld\\n\", h()); return 0; \}\n", "")
+        as_native(t, one_fn, path_join(at, "one"))
+        // an array's designated initializer lists its elements beside clang's filler
+        let filled = written_source("def_twice", "td_filled", "#include <stdio.h>\ntypedef int T;\nint main(void) \{\n    T v = 7;\n    \{\n        typedef T *T;\n        T arr[3] = \{ [2] = &v \};\n        T q = arr[0] ? arr[0] : arr[2];\n        struct \{ T a; T b; \} s = \{ .b = &v \};\n        printf(\"%d %d %d\\n\", arr[0] == 0, *q, *s.b + (s.a == 0));\n    \}\n    return 0;\n\}\n", "")
+        as_native(t, filled, path_join(at, "filled"))
     }
-    t |> run("a block's typedef of a twice-declared name in a file outside the program, which the libclang pass skips, is refused at the typedef") @(t : T?) {
+    t |> run("a block's typedef of a twice-declared name in a file outside the program is the block's") @(t : T?) {
         let outside = path_join(work_root, "shared")
         mkdir(outside)
-        fwrite(path_join(outside, "blk.inc"), "    \{ typedef T *T; T w = &v; printf(\"%d\\n\", *w); \}\n")
+        fwrite(path_join(outside, "blk.inc"), "    \{ typedef T *T; T w = &v; printf(\"%d\\n\", *w + 1); \}\n")
         let prog = path_join(work_root, "prog")
         mkdir(prog)
         let c_path = path_join(prog, "outside_block.c")
         fwrite(c_path, "#include <stdio.h>\ntypedef int T;\nint main(void) \{\n    T v = 5;\n    \{ typedef T *T; T z = &v; printf(\"%d\\n\", *z); \}\n#include \"../shared/blk.inc\"\n    return 0;\n\}\n")
-        let res <- convert(c_path, path_join(prog, "das"), "linux")
-        t |> equal(res.ok, false, res.das_text)
-        t |> success(res.error |> contains("blk.inc:1:18: libclang reports no typedef `T` at this location"), res.error)
+        as_native(t, c_path, path_join(prog, "das"))
     }
     rmdir_rec(work_root)
 }

@@ -1,6 +1,6 @@
 /* a `typeof` in the parameters or the result of a function type no declaration's parameter list
    spells (a member's, a typedef's, a variable's pointer to function), and one of an array or a
-   function under a declarator */
+   function under a declarator, and an expression's type holding one (`&pr`) */
 #include <stdio.h>
 
 static struct { int a; } gx;
@@ -39,6 +39,8 @@ int main(void) {
     __typeof__(rows) *pr = &rows;
     int (*fp)(void) = one;
     __typeof__(fp) *pp = &fp;
+    __typeof__(*"(unnamed ") ch = 'k';
+    __typeof__(*"(unnamed ") *pc = &ch;
     t.call = add7;
     t.call(&x);
     rec.call = touch;
@@ -53,5 +55,6 @@ int main(void) {
     res.fv = get_v;
     printf("%d %d %.1f %zu %d %zu %d\n", x, r.a, r.d, sizeof(struct by_record), arr[1], sizeof(__typeof__(arr)), e.call(&gi));
     printf("%d %d %d %d\n", res.fp()->a, res.fv().a, (*pr)[2], (*pp)());
+    printf("%d %d %c %d\n", (*&pr)[0][1], (int) sizeof(&pr), **&pc, (int) sizeof(&pc));
     return 0;
 }

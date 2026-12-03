@@ -240,6 +240,8 @@ def test_gnu_keywords(t : T?) {
         same_as_native(t, "p7_typeof_fn_params", "")
         runs_clean(t, "typeof_array", "int main(void) \{ int arr[3] = \{ 1, 2, 3 \}; typeof(arr) *p = &arr; return (*p)[0] - 1; \}\n")
         // a `typeof`'s expression text holding `(unnamed ` is no record's location
+        // a `va_arg`'s type is its expression's, libclang's, never another scope's reading of the spelling
+        runs_clean(t, "typeof_va_arg", "#include <stdarg.h>\nint f(void) \{ int x = 1; typeof(x) *p = &x; return *p; \}\nstatic double g(int n, ...) \{ double x = 0; va_list ap; va_start(ap, n); x = *va_arg(ap, typeof(x) *); va_end(ap); return x; \}\nint main(void) \{ double d = 2.0; return f() + (int) g(1, &d) - 3; \}\n")
         runs_clean(t, "typeof_unnamed_text", "int main(void) \{ typeof(*\"(unnamed \") *p = 0; return p != 0; \}\n")
         runs_clean(t, "typeof_fn_pointer", "static int one(void) \{ return 1; \}\nint main(void) \{ int (*fp)(void) = one; typeof(fp) *pp = &fp; return (*pp)() - 1; \}\n")
     }
@@ -268,7 +270,6 @@ def test_gnu_keywords(t : T?) {
         let operand = "a `typeof` under a declarator in the operand of `sizeof`, `_Alignof` or `va_arg` is not lowered yet"
         rejects(t, "typeof_sizeof", other_scope + "int g(void) \{ double x = 0; return (int) sizeof(typeof(x)[3]); \}\nint main(void) \{ return f() + g() - 25; \}\n", "`typeof (x)[3]`: {operand}")
         rejects(t, "typeof_alignof", other_scope + "int g(void) \{ double x = 0; return (int) _Alignof(typeof(x)[3]); \}\nint main(void) \{ return f() + g() - 9; \}\n", "`typeof (x)[3]`: {operand}")
-        rejects(t, "typeof_va_arg", "#include <stdarg.h>\n" + other_scope + "static double g(int n, ...) \{ double x = 0; va_list ap; va_start(ap, n); x = *va_arg(ap, typeof(x) *); va_end(ap); return x; \}\nint main(void) \{ double d = 2.0; return f() + (int) g(1, &d) - 3; \}\n", "`typeof (x) *`: {operand}")
         // a header outside the program spells the same `typeof` for another type
         mkdir(work_dir("typeof_inc"))
         fwrite(path_join(work_dir("typeof_inc"), "ext.h"), "extern long gx;\nstruct E \{ typeof(gx) *p; \};\n")

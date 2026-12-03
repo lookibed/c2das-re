@@ -167,9 +167,14 @@ struct Dumper {
     typedef_by_id : table<string; string>
     block_typedefs : array<string>
     // libclang's canonical spelling of each program expression whose type names a shared
-    // typedef, by the key of its first token and its spelling without spaces; "" where two
-    // expressions there disagree (`node_type`)
+    // typedef or spells a `typeof`, by its site (the key of its first token and its spelling
+    // without spaces) and its ordinal among the site's expressions in tree order, and how
+    // many each site holds (`note_typed_exprs`); the dump's site and ordinal of each such
+    // expression by node id, and how many each site holds there (`number_typed_exprs`)
     expr_typedefs : table<string; string>
+    expr_counts : table<string; int>
+    expr_sites : table<string; tuple<site : string; ordinal : int>>
+    expr_dump_counts : table<string; int>
     anon_spellings : table<string; string>
     enums : array<ClangEnum>
     enum_by_spelling : table<string; int>
@@ -666,24 +671,63 @@ def private note_operand_records(var d : Dumper; var c : CXCursor; key : string)
     }
 }
 
-// every program expression whose type spells a typedef name two declarations give two types,
-// noted with libclang's canonical spelling for `node_type`, once every typedef is registered
-def private note_typedef_exprs(var d : Dumper; var c : CXCursor) {
+// every expression of a program declaration whose type spells a typedef name two declarations
+// give two types or a `typeof`, noted with libclang's canonical spelling for `node_type` by its
+// site and its ordinal among the site's expressions in tree order, which the dump's walk numbers
+// alike (`number_typed_exprs`): a file included twice, or a macro, spells expressions at one first
+// token that clang types apart. The expressions of a type a declaration, a cast, a compound
+// literal or a `sizeof` spells, which the JSON leaves out, are left unnumbered (`in_type_operand`)
+def private note_typed_exprs(var d : Dumper; var c : CXCursor) {
     clang_visitChildren(c) $(var kid, _parent) {
-        if (!in_program(d, cursor_loc(kid).file)) {
+        if (in_program(d, cursor_loc(kid).file)) {
+            walk_typed_exprs(d, kid)
+        }
+        return CXChildVisitResult.Continue
+    }
+}
+
+def private walk_typed_exprs(var d : Dumper; var c : CXCursor) {
+    clang_visitChildren(c) $(var kid, _parent) {
+        if (in_type_operand(d, c, kid)) {
             return CXChildVisitResult.Continue
         }
         if (clang_isExpression(clang_getCursorKind(kid)) != 0u) {
             var t = clang_getCursorType(kid)
             let spelled = string(clang_getTypeSpelling(t))
-            if (names_shared_typedef(d, spelled)) {
-                let key = "{extent_key(d, kid)}|{spaceless(spelled)}"
-                let canonical = string(clang_getTypeSpelling(clang_getCanonicalType(t)))
-                let known = d.expr_typedefs?[key] ?? canonical
-                d.expr_typedefs[key] = known == canonical ? canonical : ""
+            if (typed_by_node(d, spelled)) {
+                let site = "{extent_key(d, kid)}|{spaceless(spelled)}"
+                let ordinal = d.expr_counts?[site] ?? 0
+                d.expr_counts[site] = ordinal + 1
+                d.expr_typedefs["{site}#{ordinal}"] = string(clang_getTypeSpelling(clang_getCanonicalType(t)))
             }
         }
-        return CXChildVisitResult.Recurse
+        walk_typed_exprs(d, kid)
+        return CXChildVisitResult.Continue
+    }
+}
+
+// whether an expression's type spelling `spelled` is read from libclang's type of the node: one
+// naming a shared typedef, or spelling a `typeof`
+def private typed_by_node(d : Dumper; spelled : string) : bool => names_shared_typedef(d, spelled) || find(spelled, TYPEOF) >= 0
+
+// the site and ordinal of each expression under JSON node `js` whose type `typed_by_node` reads,
+// as `note_typed_exprs` counts them
+def private number_typed_exprs(var d : Dumper; js : JsonValue?) {
+    let named = js?["type"]?["qualType"] ?? ""
+    if (is_present(js?["valueCategory"]) && typed_by_node(d, named)) {
+        let site = "{begin_key(d, js)}|{spaceless(named)}"
+        let ordinal = d.expr_dump_counts?[site] ?? 0
+        d.expr_dump_counts[site] = ordinal + 1
+        d.expr_sites[js?["id"] ?? ""] = (site = site, ordinal = ordinal)
+    }
+    // an array's initializer list with a filler lists its elements under `array_filler`
+    for (key in fixed_array("array_filler", "inner")) {
+        let kids = js?[key]
+        if (kids is _array) {
+            for (kid in kids as _array) {
+                number_typed_exprs(d, kid)
+            }
+        }
     }
 }
 
@@ -1565,7 +1609,8 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
     d.stmt_exprs += stmt_expr ? 1 : 0
     clang_visitChildren(c) $(var kid, _parent) {
         let kind = clang_getCursorKind(kid)
-        if (kind != CXCursorKind.TypedefDecl && kind != CXCursorKind.MacroDefinition && !in_program(d, cursor_loc(kid).file)) {
+        // a file outside the program spells a part of a program's function, a block, too
+        if (kind != CXCursorKind.TypedefDecl && kind != CXCursorKind.MacroDefinition && clang_getCursorKind(c) == CXCursorKind.TranslationUnit && !in_program(d, cursor_loc(kid).file)) {
             return CXChildVisitResult.Continue
         }
         if (kind == CXCursorKind.FunctionDecl) {
@@ -1759,11 +1804,11 @@ def private collect_records(var d : Dumper; frontend : array<string>; inputs : a
         if (!empty(d.shared_tags)) {
             note_shared_exprs(d, root)
         }
-        if (!empty(d.shared_typedefs)) {
-            note_typedef_exprs(d, root)
-        }
         if (!empty(d.typeof_spellings)) {
             note_typeofs(d, root)
+        }
+        if (!empty(d.shared_typedefs) || !empty(d.typeof_spellings)) {
+            note_typed_exprs(d, root)
         }
         clang_disposeTranslationUnit(unit)
     }
@@ -1785,6 +1830,10 @@ def private collect_records(var d : Dumper; frontend : array<string>; inputs : a
     let typeofs <- [for (spelled in keys(d.typeof_spellings)); spelled]
     for (spelled in typeofs) {
         d.typeof_spellings[spelled] = tagged_spelling(d, d.typeof_spellings[spelled])
+    }
+    let typed <- [for (key in keys(d.expr_typedefs)); key]
+    for (key in typed) {
+        d.expr_typedefs[key] = tagged_spelling(d, d.expr_typedefs[key])
     }
 }
 
@@ -2904,15 +2953,24 @@ def private type_spelling(d : Dumper; type_js : JsonValue?) : string {
 }
 
 // an expression's type spelling naming a shared typedef anywhere (`T [2]` of the outer `T` in a
-// block whose own `T` hides it) is libclang's canonical type of the expression at its first
-// token, never the scope's reading of the name; a declaration's is the scope's
+// block whose own `T` hides it) is libclang's canonical type of the expression, never the scope's
+// reading of the name; a declaration's is the scope's. An expression's type spelling a `typeof`
+// (`typeof (arr) **` of `&p`) is libclang's too, where the two walks number its site alike, else
+// read by its spelling
 def private node_type(var d : Dumper; js : JsonValue?; at : CirLoc) : int {
     let spelling = type_spelling(d, js?["type"])
-    if (empty(d.expr_key) || !names_shared_typedef(d, spelling)) {
+    let named = js?["type"]?["qualType"] ?? ""
+    let by_name = !empty(d.expr_key) && names_shared_typedef(d, spelling)
+    if (!by_name && !(is_present(js?["valueCategory"]) && find(named, TYPEOF) >= 0)) {
         return type_from_qual(d, spelling, at)
     }
-    let named = js?["type"]?["qualType"] ?? ""
-    let canonical = d.expr_typedefs?["{d.expr_key}|{spaceless(named)}"] ?? ""
+    // a site where the two walks count apart has no ordinal to trust
+    let at_node = d.expr_sites?[js?["id"] ?? ""] ?? (site = "", ordinal = -1)
+    let same_counts = (d.expr_counts?[at_node.site] ?? 0) == (d.expr_dump_counts?[at_node.site] ?? 0)
+    let canonical = same_counts ? (d.expr_typedefs?["{at_node.site}#{at_node.ordinal}"] ?? "") : ""
+    if (empty(canonical) && !by_name) {
+        return type_from_qual(d, spelling, at)
+    }
     if (empty(canonical)) {
         fail(d, "`{named}`: libclang gives no single type of this expression at its first token, while a typedef name in it is declared twice; not lowered yet", at)
         return -1
@@ -5547,6 +5605,12 @@ def private dump_top_level(var d : Dumper; js : JsonValue?) {
         let decl = (top as _array)[idx]
         if ((decl?["isImplicit"] ?? false) && node_kind(decl) == "FunctionDecl" && has_child_kind(decl, "BuiltinAttr")) {
             d.library_decls[decl?["id"] ?? ""] = decl?["type"]?["qualType"] ?? ""
+        }
+    }
+    for (idx in range(child_count(js))) {
+        let decl = (top as _array)[idx]
+        if (!empty(d.expr_counts) && in_program(d, loc_of(d, decl).file)) {
+            number_typed_exprs(d, decl)
         }
     }
     for (idx in range(child_count(js))) {

@@ -64,9 +64,11 @@ declaration gives a program expression its type. The type reader takes a whole s
 canonical one where every place that spells it whole names one type, else puts the canonical
 spelling in the place of each `typeof (...)` before it reads the text (`without_typeof`). A spelling resolves only when every
 place that spells it names one type: two that name different types (`typeof (x)` in two functions
-whose `x` differ) fail closed, and so does one under a declarator in the operand of `sizeof`,
-`_Alignof` or `va_arg`, where libclang gives the pass no type and another scope's declaration
-could answer for it (a whole `typeof` there is desugared by the dump). A `typeof` of a function,
+whose `x` differ) fail closed, and so does one under a declarator in the operand of `sizeof` or
+`_Alignof`, where libclang gives the pass no type and another scope's declaration could answer
+for it (a whole `typeof` there is desugared by the dump). An expression's type that spells a
+`typeof` (`&p` of a `typeof (arr) *p`, a `va_arg`'s) is libclang's type of the node, where the two
+walks number it alike (`ARCHITECTURE_DUMPER.md`, `note_typed_exprs`). A `typeof` of a function,
 an array or a pointer to one under a declarator, whose type no text in its place spells, fails
 closed too where no declaration spells the whole type. A name that only holds the word
 (`my_typeof_t`, C23's `typeof_unqual`) is no `typeof`.

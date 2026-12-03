@@ -22,8 +22,8 @@ other file is external, an own libc header's above all: its records stay out of 
 reference to one of its functions or objects binds by name (`strlen`, `stderr`). Paths compare
 canonical (`get_full_file_name`, symbolic links and `..` resolved, memoized per spelling), so
 `#include "../dir/x.h"` back into the folder is the program's too. The rule is one test,
-`in_program`, applied in both passes: the libclang walk keeps a cursor whose expansion file passes
-it, the JSON walk a top-level declaration whose location's file does. The rule draws the
+`in_program`, applied in both passes: the libclang walk keeps a top-level cursor whose expansion file
+passes it, and all under it (a block another file spells in a function), the JSON walk a top-level declaration whose location's file does. The rule draws the
 boundary per translation unit, so a program whose headers live outside the folder of its C files
 names a wider `program_root`; Lua's sources and headers share one folder. An external record the program reaches a member of, declares a
 variable or a record field of, or names under `sizeof` as a type or an operand's (`sizeof *p`)
@@ -84,10 +84,10 @@ desugars only the top level of a spelling, so a typedef name inside `P_t *` or `
 resolves through the canonical spelling libclang gives the typedef; a name two declarations give
 two types (`typedef T *T` in a block) is, in a declaration, the one in scope where the walk stands;
 a node type naming a declaration whose resolved spelling holds such a name is that declaration's
-canonical spelling, and an expression's type holding it (`T [2]` of an outer object) is libclang's
-canonical type at its first token, refused where two there disagree. Records come from a
-libclang pass over the same file under the same flags (an error the pass reports fails the dump
-with its text, since a missing header leaves records and typedefs out), run before the JSON walk: every `struct`
+canonical spelling, and an expression's type holding it (`T [2]` of an outer object) or a `typeof` is
+libclang's type of the node by its first token, spelling and ordinal there (one `.def` included under two
+meanings of `T`), refused for a name where the two walks count apart. Records come from a libclang pass
+over the same file under the same flags (an error the pass reports fails the dump with its text, since a missing header leaves records and typedefs out), run before the JSON walk: every `struct`
 and `union` definition of the program, nested ones included, with clang's size, alignment and
 field offsets, keyed by the canonical spelling the JSON desugars to (`struct X`, `struct
 thinker_t` for a typedef-named anonymous record, which libclang spells bare and the pass
