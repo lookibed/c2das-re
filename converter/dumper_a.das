@@ -28,6 +28,9 @@ struct ClangField {
     bit_off : int64
     bit_w : int
     is_bitfield : bool
+    // the record definition the field's type names through pointers and arrays, -1 for none:
+    // two unnamed records one macro expansion spells share their spelling
+    record : int = -1
 }
 
 // one record definition of the translation unit with clang's size, alignment and fields,
@@ -173,8 +176,11 @@ struct Dumper {
     lone_tag_decl : bool
     record_by_loc : table<string; int>
     record_instances : InstanceSet
-    // each unnamed record's spelling with the hash of the record holding it as a member's type
-    unnamed_members : table<string>
+    // the record of the member whose type is being read (a record's field, a member expression's
+    // type), which names it by a spelling another record of one macro expansion shares; and the
+    // record each member names by the dump's id of its `FieldDecl` (`note_member_records`)
+    member_record : int
+    member_records : table<string; int>
     // libclang's canonical spelling of each typedef name, a file-scope declaration's where the
     // name has one; the names two declarations give two types (`typedef T T2, *T` in a block
     // under a file-scope `T`), the canonical spelling of each declaration by its key and by its
@@ -437,27 +443,6 @@ def private register_record(var d : Dumper; var c : CXCursor) {
     rec.c_spelling = rec.spelling
     // an unnamed record is spelled by its expansion location, which a macro shares
     let unnamed = find(rec.spelling, "(anonymous ") >= 0 || find(rec.spelling, "(unnamed ") >= 0
-    var holder = clang_getCursorSemanticParent(c)
-    let holder_kind = clang_getCursorKind(holder)
-    let member = "{rec.spelling}|{clang_hashCursor(holder)}"
-    if (unnamed && (holder_kind == CXCursorKind.StructDecl || holder_kind == CXCursorKind.UnionDecl)) {
-        if (key_exists(d.unnamed_members, member)) {
-            // one record's members whose types one macro expansion spells twice, which the
-            // record's fields read by their spelling alone
-            fail(d, "anonymous records from one macro expansion are not dumped yet", cursor_loc(c))
-            return
-        }
-        d.unnamed_members |> insert(member)
-    }
-    if (key_exists(d.record_by_spelling, rec.spelling)) {
-        // a tag defined again in another scope, or an unnamed one clang spells by the location
-        // two definitions share: keyed apart until `name_shared_tags` names it
-        d.shared_tags |> insert(rec.spelling)
-        rec.spelling = "{rec.spelling}#{length(d.records)}"
-    }
-    if (!tagged) {
-        d.anon_spellings[raw] = rec.spelling
-    }
     clang_visitChildren(c) $(var fc, _fp) {
         let fk = clang_getCursorKind(fc)
         if ((fk == CXCursorKind.StructDecl || fk == CXCursorKind.UnionDecl) && clang_isCursorDefinition(fc) != 0u) {
@@ -471,7 +456,7 @@ def private register_record(var d : Dumper; var c : CXCursor) {
                     fail(d, "anonymous member of `{rec.spelling}` exposes no field name; not dumped yet", cursor_loc(fc))
                 }
                 var canonical = clang_getCanonicalType(clang_getCursorType(fc))
-                rec.fields |> push(ClangField(loc_key = inner_key, spelling = string(clang_getTypeSpelling(canonical)), bit_off = bit_off))
+                rec.fields |> push(ClangField(loc_key = inner_key, spelling = string(clang_getTypeSpelling(canonical)), bit_off = bit_off, record = inner))
             }
         } elif (fk == CXCursorKind.EnumDecl && clang_isCursorDefinition(fc) != 0u) {
             register_enum(d, fc)
@@ -489,11 +474,21 @@ def private register_record(var d : Dumper; var c : CXCursor) {
             if (va == VA_INSIDE) {
                 fail(d, "`{string(clang_getTypeSpelling(declared))}`: a pointer to a `va_list` or an array of them is not lowered yet", cursor_loc(fc))
             }
-            rec.fields |> push(ClangField(name = string(clang_getCursorSpelling(fc)), loc_key = cursor_key(d, fc), spelling = spelling, bit_off = clang_Cursor_getOffsetOfField(fc), bit_w = is_bf ? clang_getFieldDeclBitWidth(fc) : 0, is_bitfield = is_bf))
+            rec.fields |> push(ClangField(name = string(clang_getCursorSpelling(fc)), loc_key = cursor_key(d, fc), spelling = spelling, bit_off = clang_Cursor_getOffsetOfField(fc), bit_w = is_bf ? clang_getFieldDeclBitWidth(fc) : 0, is_bitfield = is_bf, record = named_definition(d, declared)))
         }
         return CXChildVisitResult.Continue
     }
     let idx = length(d.records)
+    if (key_exists(d.record_by_spelling, rec.spelling)) {
+        // a tag defined again in another scope, or an unnamed one clang spells by the location
+        // two definitions share, a record nested in this one included: keyed apart until
+        // `name_shared_tags` names it
+        d.shared_tags |> insert(rec.spelling)
+        rec.spelling = "{rec.spelling}#{idx}"
+    }
+    if (!tagged) {
+        d.anon_spellings[raw] = rec.spelling
+    }
     if (!rec.block_scope && !unnamed) {
         d.file_record_by_tag[rec.c_spelling] = idx
     }
@@ -891,7 +886,8 @@ def private walk_typed_exprs(var d : Dumper; var c : CXCursor; chain : string) {
             return CXChildVisitResult.Continue
         }
         let kind = clang_getCursorKind(kid)
-        if (clang_isExpression(kind) != 0u) {
+        // an initializer list is read as its object's type (`node_type`), never by its site
+        if (clang_isExpression(kind) != 0u && kind != CXCursorKind.InitListExpr) {
             var t = clang_getCursorType(kid)
             let spelled = string(clang_getTypeSpelling(t))
             var tagged : table<string; table<string; int>>
@@ -939,23 +935,45 @@ def private number_typed_exprs(var d : Dumper; js : JsonValue?; chain : string) 
     let named = js?["type"]?["qualType"] ?? ""
     let id = js?["id"] ?? ""
     let typed = is_present(js?["valueCategory"])
-    if (typed && (typed_by_node(d, named) || names_shared_tag(d, js?["type"])) && !key_exists(d.expr_sites, id)) {
+    let kind = node_kind(js)
+    // an initializer list is not numbered, as libclang's walk numbers none: clang's semantic form
+    // holds a list for each record or array whose braces the source leaves out
+    if (typed && kind != "InitListExpr" && (typed_by_node(d, named) || names_shared_tag(d, js?["type"])) && !key_exists(d.expr_sites, id)) {
         let site = "{chain}|{begin_key(d, js)}|{named}"
         let ordinal = d.expr_dump_counts?[site] ?? 0
         d.expr_dump_counts[site] = ordinal + 1
         d.expr_sites[id] = (site = site, ordinal = ordinal)
     }
-    let kind = node_kind(js)
     let inner_chain = typed ? chain : kind |> ends_with("Decl") ? "{chain}/{node_key(d, js)}" : kind |> ends_with("Stmt") ? "{chain}/{begin_key(d, js)}" : chain
     // an array's initializer list with a filler lists its elements under `array_filler`
     for (key in fixed_array("array_filler", "inner")) {
         let kids = js?[key]
         if (kids is _array) {
             for (kid in kids as _array) {
-                number_typed_exprs(d, kid, inner_chain)
+                if (kind != "InitListExpr" || !is_list_conversion(kid)) {
+                    number_typed_exprs(d, kid, inner_chain)
+                    continue
+                }
+                // the semantic form's conversion of a list item to its own type, which the
+                // source's form libclang walks does not hold, is its operand's site
+                let operand = (kid?["inner"] as _array)[0]
+                number_typed_exprs(d, operand, inner_chain)
+                let at_operand = d.expr_sites?[operand?["id"] ?? ""] ?? (site = "", ordinal = -1)
+                if (at_operand.ordinal >= 0) {
+                    d.expr_sites[kid?["id"] ?? ""] = at_operand
+                }
             }
         }
     }
+}
+
+// whether initializer list item `js` is an implicit conversion of its one operand to the
+// operand's own type (`LValueToRValue` of a record)
+def private is_list_conversion(js : JsonValue?) : bool {
+    if (node_kind(js) != "ImplicitCastExpr" || child_count(js) != 1) {
+        return false
+    }
+    return ((js?["inner"] as _array)[0]?["type"]?["qualType"] ?? "") == (js?["type"]?["qualType"] ?? "")
 }
 
 // libclang's canonical spelling of the expression at ordinal `ordinal` of site `at`: the one
@@ -977,16 +995,42 @@ def private typed_canonical(d : Dumper; at : string; ordinal : int) : string {
     return count == (d.expr_dump_counts?[at] ?? 0) ? (d.expr_typedefs?["{at}#{ordinal}"] ?? "") : ""
 }
 
-// the record of a tag defined more than once that type `typ` names, through pointers and arrays,
-// noted in `notes` under `key` (an expression's or a declaration's first token) for
-// `scoped_record`, -1 where two notes of one tag there disagree
-[arch(at="ARCHITECTURE_DUMPER_TAGS.md#shared-tags")]
-def private note_type_record(var d : Dumper; typ : CXType; key : string; var notes : table<string; table<string; int>>) {
+// the canonical type `typ` names through pointers and arrays
+def private pointed_type(typ : CXType) : CXType {
     var given = typ
     var t = clang_getCanonicalType(given)
     while (t.kind == CXTypeKind.Pointer || t.kind == CXTypeKind.ConstantArray || t.kind == CXTypeKind.IncompleteArray) {
         t = clang_getCanonicalType(t.kind == CXTypeKind.Pointer ? clang_getPointeeType(t) : clang_getArrayElementType(t))
     }
+    return t
+}
+
+// the index of the record or enum definition canonical type `t` names, -1 for another type or
+// one libclang registered no definition of
+def private definition_of(var d : Dumper; t : CXType) : int {
+    if (t.kind != CXTypeKind.Record && t.kind != CXTypeKind.Enum) {
+        return -1
+    }
+    var given = t
+    var definition = clang_getCursorDefinition(clang_getTypeDeclaration(given))
+    if (clang_Cursor_isNull(definition) != 0) {
+        return -1
+    }
+    return t.kind == CXTypeKind.Enum ? (d.enum_by_loc?[instance_key(d, d.enum_instances, definition)] ?? -1) : (d.record_by_loc?[instance_key(d, d.record_instances, definition)] ?? -1)
+}
+
+// the record definition type `typ` names through pointers and arrays, -1 for none
+def private named_definition(var d : Dumper; typ : CXType) : int {
+    let t = pointed_type(typ)
+    return t.kind == CXTypeKind.Record ? definition_of(d, t) : -1
+}
+
+// the record of a tag defined more than once that type `typ` names, through pointers and arrays,
+// noted in `notes` under `key` (an expression's or a declaration's first token) for
+// `scoped_record`, -1 where two notes of one tag there disagree
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#shared-tags")]
+def private note_type_record(var d : Dumper; typ : CXType; key : string; var notes : table<string; table<string; int>>) {
+    var t = pointed_type(typ)
     if (t.kind == CXTypeKind.FunctionProto || t.kind == CXTypeKind.FunctionNoProto) {
         // a function type names its result's and its parameters' tags (`int (*)(enum E)`)
         note_type_record(d, clang_getResultType(t), key, notes)
@@ -995,18 +1039,11 @@ def private note_type_record(var d : Dumper; typ : CXType; key : string; var not
         }
         return
     }
-    if (t.kind != CXTypeKind.Record && t.kind != CXTypeKind.Enum) {
-        return
-    }
-    var definition = clang_getCursorDefinition(clang_getTypeDeclaration(t))
-    if (clang_Cursor_isNull(definition) != 0) {
-        return
-    }
-    let is_enum = t.kind == CXTypeKind.Enum
-    let ridx = is_enum ? (d.enum_by_loc?[instance_key(d, d.enum_instances, definition)] ?? -1) : (d.record_by_loc?[instance_key(d, d.record_instances, definition)] ?? -1)
+    let ridx = definition_of(d, t)
     if (ridx < 0) {
         return
     }
+    let is_enum = t.kind == CXTypeKind.Enum
     let tag = is_enum ? d.enums[ridx].c_spelling : d.records[ridx].c_spelling
     if (!key_exists(d.shared_tags, tag)) {
         return
@@ -3357,6 +3394,11 @@ def private scoped_record(var d : Dumper; spelling : string; at : CirLoc) : stri
     if (!key_exists(d.shared_tags, spelling)) {
         return spelling
     }
+    if (d.member_record >= 0 && d.records[d.member_record].c_spelling == spelling) {
+        // a member's type is the record its declaration names, which one macro expansion can
+        // spell as another record of the expansion
+        return d.records[d.member_record].spelling
+    }
     if (!empty(d.expr_key)) {
         // an expression's record is libclang's note at its first token, never the scopes', or
         // where the token's expressions name two of the tag's definitions, the expression's own
@@ -3437,7 +3479,9 @@ def private record_type(var d : Dumper; qt : string; at : CirLoc) : int {
         d.tag_floor = length(d.tag_scopes)
     }
     var ok = true
+    let member_record = d.member_record
     for (f in d.records[ridx].fields) {
+        d.member_record = f.record
         let ft = type_from_qual(d, f.spelling, at)
         var fld = CirField(name = f.name, t = ft, off = int(f.bit_off / 8l), bit_off = int(f.bit_off), bit_w = f.bit_w, is_bitfield = f.is_bitfield)
         if (ft < 0 || !enum_dims(d, f.loc_key, ft, at, fld.dims)) {
@@ -3446,6 +3490,7 @@ def private record_type(var d : Dumper; qt : string; at : CirLoc) : int {
         }
         fields |> emplace(fld)
     }
+    d.member_record = member_record
     d.tag_floor = floor
     d.expr_key = expr_key
     d.decl_key = decl_key
@@ -3971,6 +4016,12 @@ def private dump_subscript(var d : Dumper; js : JsonValue?; t : int; at : CirLoc
     if (x.i == null) {
         delete_expr(x)
         return null
+    }
+    if (d.tu.types[x.base.t].k != "ptr") {
+        // C's `i[p]` is `p[i]`: the pointer operand is the base whichever side spells it
+        var index = x.base
+        x.base = x.i
+        x.i = index
     }
     return x
 }
@@ -4692,7 +4743,9 @@ def private dump_expr_node(var d : Dumper; js : JsonValue?) : CirExpr? {
     d.expr_key = empty(d.shared_tags) && empty(d.shared_typedefs) ? "" : "{d.current_fn}|{begin_key(d, js)}"
     d.expr_node = js?["id"] ?? ""
     d.type_operand = kind == "VAArgExpr"
+    d.member_record = member_of(d, js)
     let t = node_type(d, js, at)
+    d.member_record = -1
     d.type_operand = false
     d.expr_key = ""
     d.expr_node = ""
@@ -5625,6 +5678,30 @@ def private dump_record_decl(var d : Dumper; js : JsonValue?) : bool {
     return anchor_type(d, js, at, false)
 }
 
+// the record member expression `js` names by its field's declaration, -1 for another node
+def private member_of(d : Dumper; js : JsonValue?) : int => node_kind(js) == "MemberExpr" ? (d.member_records?[js?["referencedMemberDecl"] ?? ""] ?? -1) : -1
+
+// the record each field of record definition `js` (record `idx`) names, by the field's id:
+// the dump's `FieldDecl`s, an anonymous member's implicit one included, are libclang's fields in
+// order; where the counts differ no field is noted
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#shared-tags")]
+def private note_member_records(var d : Dumper; js : JsonValue?; idx : int) {
+    var ids : array<string>
+    let kids = js?["inner"]
+    if (kids is _array) {
+        for (kid in kids as _array) {
+            if (node_kind(kid) == "FieldDecl") {
+                ids |> push(kid?["id"] ?? "")
+            }
+        }
+    }
+    if (length(ids) == length(d.records[idx].fields)) {
+        for (id, f in ids, d.records[idx].fields) {
+            d.member_records[id] = f.record
+        }
+    }
+}
+
 // the anchor of a record or enum definition: the type from the libclang entry at the node's
 // location, pushed as its `record` or `enumdef` declaration
 def private anchor_type(var d : Dumper; js : JsonValue?; at : CirLoc; is_enum : bool) : bool {
@@ -5633,6 +5710,9 @@ def private anchor_type(var d : Dumper; js : JsonValue?; at : CirLoc; is_enum : 
     if (idx < 0) {
         fail(d, "libclang reports no {is_enum ? "enum" : "record"} definition at this location", at)
         return false
+    }
+    if (!is_enum) {
+        note_member_records(d, js, idx)
     }
     let tag = is_enum ? d.enums[idx].c_spelling : d.records[idx].c_spelling
     if (!empty(d.tag_scopes) && key_exists(d.shared_tags, tag)) {
@@ -6436,6 +6516,8 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     d.tu.tu = base_name(c_path)
     d.c_path = c_path
     d.cur_file = c_path
+    // the caller's `new Dumper` leaves field initializers unrun
+    d.member_record = -1
     let root = empty(inputs.program_root) ? dir_name(get_full_file_name(c_path)) : get_full_file_name(inputs.program_root)
     if (empty(root)) {
         d.error = "the program root `{inputs.program_root}` is no folder"
