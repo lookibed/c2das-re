@@ -144,22 +144,27 @@ def private fail(var p : CParser; expected : string; clang : string = "") {
     stop(p, "expected {expected}, got {got}")
 }
 
-//! the `;` that ends a construct at the cursor taken; at a bad byte clang's error `expected ';'
-//! <after>` where clang places a missing `;`: at the end of the token before it, the end of the
-//! outermost expansion that token ends (`c_expansion_end`), or the bad byte's own place when that
-//! expansion made the bad byte too
-[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
+//! the `;` that ends a construct at the cursor taken
 def private take_semi(var p : CParser; after : string) {
+    take_ending(p, CTok.SEMI, after)
+}
+
+//! the punctuator `k` that ends a construct at the cursor taken; at a bad byte clang's error
+//! `expected '<k>' <after>` where clang places a missing token: at the end of the token before it,
+//! the end of the outermost expansion that token ends (`c_expansion_end`), or the bad byte's own
+//! place when that expansion made the bad byte too
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
+def private take_ending(var p : CParser; k : CTok; after : string) {
     if (kind(p) == int(CTok.UNKNOWN) && p.pos > 0 && !p.failed) {
         let last = p.unit.toks[p.pos - 1]
         let at = (last.call < 0 ? "{c_file_name(p.unit, last.file)}:{last.line}:{last.col + last.len}"
             : p.unit.toks[p.pos].call == last.call ? c_where(p.unit, p.pos) : c_expansion_end(p.unit, last.call))
         p.failed = true
-        p.err = "{at}: expected ';' {after}"
+        p.err = "{at}: expected '{c_kind_name(int(k))}' {after}"
         p.pos = p.last
         return
     }
-    take(p, CTok.SEMI)
+    take(p, k)
 }
 
 //! a construct the parser does not take
@@ -173,9 +178,11 @@ def private accept(var p : CParser; k : CTok) : bool {
     return true
 }
 
-def private take(var p : CParser; k : CTok) {
+//! the punctuator `k` at the cursor taken; `clang` is clang's text at a bad byte where it is not
+//! `expected '<k>'`
+def private take(var p : CParser; k : CTok; clang : string = "") {
     if (!accept(p, k)) {
-        fail(p, "'{c_kind_name(int(k))}'")
+        fail(p, "'{c_kind_name(int(k))}'", clang)
     }
 }
 
@@ -281,7 +288,7 @@ def private enumerators(var p : CParser) : int {
     var list = CList()
     while (!p.failed) {
         if (kind(p) != int(CTok.IDENTIFIER)) {
-            fail(p, "an enumerator")
+            fail(p, "an enumerator", "expected identifier")
             break
         }
         let at = p.pos
@@ -289,6 +296,10 @@ def private enumerators(var p : CParser) : int {
         p.pos++
         let attrs = attributes(p)
         let value = accept(p, CTok.ASSIGN) ? c_constant_expression(p) : -1
+        if (!p.failed && kind(p) == int(CTok.UNKNOWN)) {
+            stop(p, value < 0 ? "expected '= constant-expression' or end of enumerator definition" : "expected '\}' or ','")
+            break
+        }
         c_declare(p, name, CBinding.ORDINARY)
         c_append(p.ast, list, node(p, CNode.ENUMERATOR, at, 0, name, value, attrs))
         break if (!accept(p, CTok.COMMA) || kind(p) == int(CTok.RBRACE))
@@ -319,7 +330,7 @@ def private member_declarations(var p : CParser) : int {
         var typed = false
         let specs = specifiers(p, CSpecifiers.TYPE_NAME, typed)
         if (specs < 0) {
-            fail(p, "a member declaration")
+            fail(p, "a member declaration", "type name requires a specifier or qualifier")
             break
         } elif (!typed && !(kind(p) == int(CTok.SEMI) && attributes_only(p.ast, specs))) {
             untyped(p, specs_at)
@@ -332,6 +343,10 @@ def private member_declarations(var p : CParser) : int {
             var attrs = CList()
             c_append(p.ast, attrs, first ? -1 : attributes(p))
             let member_at = p.pos
+            if (kind(p) == int(CTok.UNKNOWN)) {
+                stop(p, "expected member name or ';' after declaration specifiers")
+                break
+            }
             let d = kind(p) == int(CTok.COLON) ? -1 : declarator(p, CDeclarator.NAMED)
             array_context(p, d, false)
             break if (identifier_list_refused(p, d))
@@ -341,7 +356,7 @@ def private member_declarations(var p : CParser) : int {
             first = false
             more = accept(p, CTok.COMMA)
         }
-        take(p, CTok.SEMI)
+        take_semi(p, "at end of declaration list")
         c_append(p.ast, list, node(p, CNode.MEMBER_DECL, at, extension, specs, members.head))
     }
     return list.head
@@ -658,7 +673,7 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
             var typed = false
             let specs = specifiers(p, CSpecifiers.PARAMETER, typed)
             if (specs < 0) {
-                fail(p, "a parameter declaration")
+                fail(p, "a parameter declaration", "expected parameter declarator")
                 break
             } elif (!typed) {
                 untyped(p, at)
@@ -1314,7 +1329,11 @@ enum CPlace {
     FILE
     BLOCK
     OLD_STYLE
+    FOR_INIT    //!< a block's declaration as the first clause of a `for`
 }
+
+//! clang's error at a bad byte where a `for`'s clause wants its `;`
+let private FOR_SEMI = "expected ';' in 'for' statement specifier"
 
 //! the specifier list `specs` holds attributes only
 def private attributes_only(ast : CAst; specs : int) : bool {
@@ -1428,6 +1447,10 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
 
 //! the `;` ending a declaration where `place` says, clang's text for a missing one by the place
 def private declaration_end(var p : CParser; place : CPlace) {
+    if (place == CPlace.FOR_INIT) {
+        take(p, CTok.SEMI, FOR_SEMI)
+        return
+    }
     take_semi(p, place == CPlace.FILE ? "after top level declarator" : "at end of declaration")
 }
 
@@ -1485,7 +1508,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
     while (!p.failed && more) {
         let before = first ? -1 : attributes(p)
         let d = declarator(p, CDeclarator.NAMED)
-        array_context(p, d, place != CPlace.BLOCK && place != CPlace.FILE, false)
+        array_context(p, d, place == CPlace.OLD_STYLE, false)
         let id = init_declarator(p, d, before)
         if (first && starts_definition(p, d, id, binding)) {
             if (place == CPlace.FILE) {
@@ -1606,11 +1629,11 @@ def private label_at(var p : CParser) : int {
         p.pos++
         let value = c_constant_expression(p)
         let last = accept(p, CTok.ELLIPSIS) ? c_constant_expression(p) : -1
-        take(p, CTok.COLON)
+        take_ending(p, CTok.COLON, "after 'case'")
         return node(p, CNode.CASE, at, 0, value, last)
     } elif (k == int(CTok.DEFAULT)) {
         p.pos++
-        take(p, CTok.COLON)
+        take_ending(p, CTok.COLON, "after 'default'")
         return node(p, CNode.DEFAULT, at)
     }
     return -1
@@ -1748,14 +1771,14 @@ def private for_statement(var p : CParser) : int {
     take(p, CTok.LPAREN)
     var init = -1
     if (!p.failed && declaration_starts(p)) {
-        init = declaration(p, CPlace.BLOCK, -1)
+        init = declaration(p, CPlace.FOR_INIT, -1)
         for_storage(p, init)
     } elif (!accept(p, CTok.SEMI)) {
         init = c_expression(p)
-        take(p, CTok.SEMI)
+        take(p, CTok.SEMI, FOR_SEMI)
     }
     let condition = kind(p) == int(CTok.SEMI) ? -1 : c_expression(p)
-    take(p, CTok.SEMI)
+    take(p, CTok.SEMI, FOR_SEMI)
     let step = kind(p) == int(CTok.RPAREN) ? -1 : c_expression(p)
     take(p, CTok.RPAREN)
     let n = node(p, CNode.FOR, at, 0, init, condition, step)

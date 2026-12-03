@@ -35,8 +35,10 @@ byte right after a splice is on the line after it (a token there starts at the s
   context. The C token reader hands it out as a `CTok.UNKNOWN`
   token placed at clang's file location (`pp_diag_place`), and the parser's `fail` refuses it with
   clang's text where the site gives one - `expected expression`, `expected identifier or '('`,
-  `expected ')'` - or a missing `;` at the end of the token before (`take_semi`: `after
-  expression`, `after top level declarator`, `at end of declaration`, `after return statement`).
+  `expected ')'`, a member's, an enumerator's, a parameter's, a `for` clause's `;` at the bad byte -
+  or a missing `;` or label `:` at the end of the token before (`take_ending`: `after expression`,
+  `after top level declarator`, `at end of declaration`, `at end of declaration list`, `after
+  'case'`).
   A token before that a macro expansion made ends that expansion or not, as clang's
   `getLocForEndOfToken` asks: the missing `;` stands past the outermost call it ends - past the
   call's `)`, past an object-like macro's name (`c_expansion_end`) -, or at the bad token's own

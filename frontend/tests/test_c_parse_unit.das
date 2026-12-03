@@ -501,3 +501,41 @@ def test_missing_semi_after_expansion(t : T?) {
         t |> equal(source_error(c._0), c._1, c._0)
     }
 }
+
+[test(description = "a bad byte where a member, an enumerator, a parameter, a `case` or `default` label's `:` or a `for` clause's `;` stands is refused with clang's text for that site, at clang's place (clang 22 -fsyntax-only)")]
+def test_bad_byte_by_site(t : T?) {
+    let cases = fixed_array(
+        ("struct S \{ int a; @ \};\n", "main.c:1:19: type name requires a specifier or qualifier"),
+        ("struct S \{ int a @; \};\n", "main.c:1:17: expected ';' at end of declaration list"),
+        ("enum E \{ A, @ \};\n", "main.c:1:13: expected identifier"),
+        ("enum E \{ A @ \};\n", "main.c:1:12: expected '= constant-expression' or end of enumerator definition"),
+        ("int a[1 @];\n", "main.c:1:9: expected ']'"),
+        ("int b = (int @)1;\n", "main.c:1:14: expected ')'"),
+        ("void f(int x) \{ if (x @) ; \}\n", "main.c:1:23: expected ')'"),
+        ("void f(int x) \{ switch (x) \{ case 1 @: ; \} \}\n", "main.c:1:36: expected ':' after 'case'"),
+        ("int c = sizeof(@);\n", "main.c:1:16: expected expression"),
+        ("void f(void) \{ while (@) ; \}\n", "main.c:1:23: expected expression"),
+        ("int d = 1 ? @ : 2;\n", "main.c:1:13: expected expression"),
+        ("typedef int T @;\n", "main.c:1:14: expected ';' after top level declarator"),
+        ("void f(void) \{ int x = 1 @ \}\n", "main.c:1:25: expected ';' at end of declaration"),
+        ("int f(int a, @);\n", "main.c:1:14: expected parameter declarator"),
+        ("void f(void) \{ for (int i = 0 @; ;) ; \}\n", "main.c:1:31: expected ';' in 'for' statement specifier"),
+        ("struct S \{ int a : 1 @; \};\n", "main.c:1:21: expected ';' at end of declaration list"),
+        ("int e = (1 @);\n", "main.c:1:12: expected ')'"),
+        ("void f(void) \{ @ \}\n", "main.c:1:16: expected expression"),
+        ("void f(void) \{ x: @ \}\n", "main.c:1:19: expected expression"),
+        ("enum E \{ A = 1 @ \};\n", "main.c:1:16: expected '\}' or ','"),
+        ("void f(int x) \{ switch (x) \{ default @: ; \} \}\n", "main.c:1:37: expected ':' after 'default'"),
+        ("void f(int i) \{ for (i = 0 @; ;) ; \}\n", "main.c:1:28: expected ';' in 'for' statement specifier"),
+        ("void f(void) \{ for (;1 @;) ; \}\n", "main.c:1:24: expected ';' in 'for' statement specifier"),
+        ("void f(void) \{ for (;;1 @) ; \}\n", "main.c:1:25: expected ')'"),
+        ("void f(int x) \{ switch (x) \{ case 1 ... 2 @: ; \} \}\n", "main.c:1:42: expected ':' after 'case'"),
+        ("struct S \{ int a, @; \};\n", "main.c:1:19: expected member name or ';' after declaration specifiers"),
+        ("void f(void) \{ for (int i = 0, j @; ;) ; \}\n", "main.c:1:34: expected ';' in 'for' statement specifier"),
+        ("enum E \{ A, B @ \};\n", "main.c:1:15: expected '= constant-expression' or end of enumerator definition"),
+        ("#define X 1\nvoid f(int x) \{ switch (x) \{ case X @: ; \} \}\n", "main.c:2:36: expected ':' after 'case'"),
+        ("struct S \{ int @; \};\n", "main.c:1:16: expected member name or ';' after declaration specifiers"))
+    for (c in cases) {
+        t |> equal(source_error(c._0), c._1, c._0)
+    }
+}
