@@ -2344,21 +2344,21 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
             d.records[ridx].fields[fidx].spelling = tagged_spelling(d, d.records[ridx].fields[fidx].spelling)
         }
     }
-    let names <- [for (name in keys(d.typedef_spellings)); name]
-    for (name in names) {
-        d.typedef_spellings[name] = tagged_spelling(d, d.typedef_spellings[name])
-    }
-    let typedef_keys <- [for (key in keys(d.typedef_by_loc)); key]
-    for (key in typedef_keys) {
-        d.typedef_by_loc[key] = tagged_spelling(d, d.typedef_by_loc[key])
-    }
-    let typeofs <- [for (spelled in keys(d.typeof_spellings)); spelled]
-    for (spelled in typeofs) {
-        d.typeof_spellings[spelled] = tagged_spelling(d, d.typeof_spellings[spelled])
-    }
-    let typed <- [for (key in keys(d.expr_typedefs)); key]
-    for (key in typed) {
-        d.expr_typedefs[key] = tagged_spelling(d, d.expr_typedefs[key])
+    tag_spellings(d, d.typedef_spellings)
+    tag_spellings(d, d.typedef_by_loc)
+    tag_spellings(d, d.typeof_spellings)
+    tag_spellings(d, d.typeof_decls)
+    tag_spellings(d, d.typeof_operands)
+    tag_spellings(d, d.expr_typedefs)
+}
+
+// each spelling of `spellings` with libclang's typedef-named anonymous tags given back their
+// tag (`tagged_spelling`); a value of several spellings is one per line
+def private tag_spellings(d : Dumper; var spellings : table<string; string>) {
+    var inscope keys_of <- [for (key in keys(spellings)); key]
+    for (key in keys_of) {
+        var inscope tagged <- [for (spelled in split(spellings[key], "\n")); tagged_spelling(d, spelled)]
+        spellings[key] = join(tagged, "\n")
     }
 }
 

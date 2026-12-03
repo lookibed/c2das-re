@@ -180,6 +180,9 @@ def case_labels_arms(t : T?) {
     t |> run("a label's call under `!`, `&&`, a string-conditioned `?:` and `__builtin_expect`, and in a body two macros name and a third names both, is clang's value; a longer word holding the macro's name names it not") @(t : T?) {
         same_as_native(t, "p7_case_constant_p_arms", "chain")
     }
+    t |> run("a label's call as the left operand of `&&` or `||` that decides it is the label's value, never the right operand's") @(t : T?) {
+        same_as_native(t, "p7_case_constant_p_short", "chain")
+    }
     t |> run("a label's call in a macro's body the unit expands in a case's body, in a header whose offsets meet the label's, or under a range whose ends two files spell is Sema's fold, and the other expansion keeps its own answer") @(t : T?) {
         same_as_native(t, "p7_case_body_switch", "chain")
         same_as_native(t, "p7_case_own_file", "chain")
@@ -277,6 +280,9 @@ def test_case_labels(t : T?) {
 def test_typed_expr_scopes(t : T?) {
     t |> run("one included expression under a typedef each function and block reads apart, in a range designator's and an overridden initializer's lists too, is its own scope's type") @(t : T?) {
         same_as_native(t, "p9_typed_expr_scopes", "")
+    }
+    t |> run("a `typeof` of a typedef-named anonymous record's object in a block naming another typedef by that name is the record, in a declaration, a pointer, an array, an expression and a `sizeof` operand") @(t : T?) {
+        same_as_native(t, "p7_typeof_anon_tag", "")
     }
     rmdir_rec(work_root)
     work_root = ""
@@ -377,6 +383,14 @@ def test_block_scoped_types(t : T?) {
     }
     t |> run("a member of a file-scope tag in an `if`'s arms or condition, a `while`, a `do`, a `for` or a `switch` beside the statement's own record of that tag is the file's record, and a record nested in a block's record is the block's") @(t : T?) {
         same_as_native(t, "p7_statement_scoped_members", "")
+    }
+    t |> run("a header's record first named in a block whose declaration or `sizeof` operand names a block's record of a tag the header's field names too keeps the header's record in that field") @(t : T?) {
+        mkdir(work_dir("header_tags"))
+        fwrite(path_join(work_dir("header_tags"), "th.h"), "struct T \{ int a; \};\nstruct A \{ struct T *q; \};\nextern struct T g;\n")
+        let head = "#include <stdio.h>\n#include \"../header_tags/th.h\"\nstruct T g = \{ 7 \};\nint main(void) \{\n    struct T \{ double z; char c; \};\n    struct T t1 = \{ 2.5, 'x' \};\n"
+        let tail = "    struct A a;\n    a.q = &g;\n    printf(\"%d %d %d\\n\", a.q->a, (int) t1.z, n);\n    return 0;\n\}\n"
+        typeof_as_native(t, "header_tag_decl", head + "    void (*fp)(struct A *, struct T *) = 0;\n    int n = fp == 0;\n" + tail)
+        typeof_as_native(t, "header_tag_operand", head + "    int n = (int) sizeof(void (*)(struct A *, struct T *));\n" + tail)
     }
     t |> run("a tag a statement defines names its record from the definition on: a `sizeof` or `_Alignof` of the tag earlier in the statement is the outer record's") @(t : T?) {
         same_as_native(t, "p7_tag_scope_start", "")
