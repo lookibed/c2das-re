@@ -236,6 +236,15 @@ def test_case_labels(t : T?) {
 }
 
 [test]
+def test_typed_expr_scopes(t : T?) {
+    t |> run("one included expression under a typedef each function and block reads apart, in a range designator's and an overridden initializer's lists too, is its own scope's type") @(t : T?) {
+        same_as_native(t, "p9_typed_expr_scopes", "")
+    }
+    rmdir_rec(work_root)
+    work_root = ""
+}
+
+[test]
 def test_gnu_keywords(t : T?) {
     t |> run("`__alignof__` is das's alignment where it is clang's value, else the value; `typeof` and `__extension__` leave no trace") @(t : T?) {
         let text = same_as_native(t, "p7_gnu_keywords", "")

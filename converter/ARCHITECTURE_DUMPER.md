@@ -85,8 +85,8 @@ resolves through the canonical spelling libclang gives the typedef; a name two d
 two types (`typedef T *T` in a block) is, in a declaration, the one in scope where the walk stands;
 a node type naming a declaration whose resolved spelling holds such a name is that declaration's
 canonical spelling, and an expression's type holding it (`T [2]` of an outer object) or a `typeof` is
-libclang's type of the node by its first token, spelling and ordinal there (one `.def` included under two
-meanings of `T`), refused for a name where the two walks count apart; an initializer list is its object's type, the declaration's or the enclosing list's element or field, since clang's semantic form holds lists a designator past a row's braces makes that libclang's walk never meets. Records come from a libclang pass
+libclang's type of the node by its scope (the keys of the declarations and statements enclosing it, its function's first), first token, spelling and ordinal there (one `.def` included under two meanings of `T`):
+the type every node there has, else the ordinal's where the two walks count the site alike (the JSON numbering a node once, as a range designator lists it twice and an overridden initializer not at all), else refused for a name; an initializer list is its object's type, the declaration's or the enclosing list's element or field, since clang's semantic form holds lists a designator past a row's braces makes that libclang's walk never meets. Records come from a libclang pass
 over the same file under the same flags (an error the pass reports fails the dump with its text, since a missing header leaves records and typedefs out), run before the JSON walk: every `struct`
 and `union` definition of the program, nested ones included, with clang's size, alignment and
 field offsets, keyed by the canonical spelling the JSON desugars to (`struct X`, `struct

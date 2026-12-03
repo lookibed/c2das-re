@@ -169,10 +169,11 @@ struct Dumper {
     typedef_by_id : table<string; string>
     block_typedefs : array<string>
     // libclang's canonical spelling of each program expression whose type names a shared
-    // typedef or spells a `typeof`, by its site (the key of its first token and its spelling
-    // without spaces) and its ordinal among the site's expressions in tree order, and how
-    // many each site holds (`note_typed_exprs`); the dump's site and ordinal of each such
-    // expression by node id, and how many each site holds there (`number_typed_exprs`)
+    // typedef or spells a `typeof`, by its site (its scope, the key of its first token and its
+    // spelling) and its ordinal among the site's expressions in tree order, and how many each
+    // site holds (`note_typed_exprs`); the dump's sites and ordinals of each such expression by
+    // node id, and how many each site holds there (`number_typed_exprs`). A site's scope is the
+    // keys of every declaration and statement enclosing it, its function's first
     expr_typedefs : table<string; string>
     expr_counts : table<string; int>
     expr_sites : table<string; tuple<site : string; ordinal : int>>
@@ -735,28 +736,32 @@ def private note_operand_records(var d : Dumper; var c : CXCursor; key : string)
 def private note_typed_exprs(var d : Dumper; var c : CXCursor) {
     clang_visitChildren(c) $(var kid, _parent) {
         if (in_program(d, cursor_loc(kid).file)) {
-            walk_typed_exprs(d, kid)
+            walk_typed_exprs(d, kid, "/{cursor_key(d, kid)}")
         }
         return CXChildVisitResult.Continue
     }
 }
 
-def private walk_typed_exprs(var d : Dumper; var c : CXCursor) {
+// `chain` is the keys of every declaration and statement enclosing `c`'s children
+def private walk_typed_exprs(var d : Dumper; var c : CXCursor; chain : string) {
     clang_visitChildren(c) $(var kid, _parent) {
         if (in_type_operand(d, c, kid)) {
             return CXChildVisitResult.Continue
         }
-        if (clang_isExpression(clang_getCursorKind(kid)) != 0u) {
+        let kind = clang_getCursorKind(kid)
+        if (clang_isExpression(kind) != 0u) {
             var t = clang_getCursorType(kid)
             let spelled = string(clang_getTypeSpelling(t))
             if (typed_by_node(d, spelled)) {
-                let site = "{extent_key(d, kid)}|{spelled}"
+                let site = "{chain}|{extent_key(d, kid)}|{spelled}"
                 let ordinal = d.expr_counts?[site] ?? 0
                 d.expr_counts[site] = ordinal + 1
                 d.expr_typedefs["{site}#{ordinal}"] = string(clang_getTypeSpelling(clang_getCanonicalType(t)))
             }
         }
-        walk_typed_exprs(d, kid)
+        // a declaration's key is its name's: libclang's extent of `struct { ... } s` begins at `s`
+        let inner = clang_isDeclaration(kind) != 0u ? "{chain}/{cursor_key(d, kid)}" : clang_isStatement(kind) != 0u ? "{chain}/{extent_key(d, kid)}" : chain
+        walk_typed_exprs(d, kid, inner)
         return CXChildVisitResult.Continue
     }
 }
@@ -766,24 +771,49 @@ def private walk_typed_exprs(var d : Dumper; var c : CXCursor) {
 def private typed_by_node(d : Dumper; spelled : string) : bool => names_shared_typedef(d, spelled) || find(spelled, TYPEOF) >= 0
 
 // the site and ordinal of each expression under JSON node `js` whose type `typed_by_node` reads,
-// as `note_typed_exprs` counts them
-def private number_typed_exprs(var d : Dumper; js : JsonValue?) {
+// as `note_typed_exprs` counts them, `chain` the keys of the declarations and statements
+// enclosing `js`. Each node is numbered once: clang's semantic form of `[0 ... 1] = e` holds
+// one node `e` twice
+def private number_typed_exprs(var d : Dumper; js : JsonValue?; chain : string) {
     let named = js?["type"]?["qualType"] ?? ""
-    if (is_present(js?["valueCategory"]) && typed_by_node(d, named)) {
-        let site = "{begin_key(d, js)}|{named}"
+    let id = js?["id"] ?? ""
+    let typed = is_present(js?["valueCategory"])
+    if (typed && typed_by_node(d, named) && !key_exists(d.expr_sites, id)) {
+        let site = "{chain}|{begin_key(d, js)}|{named}"
         let ordinal = d.expr_dump_counts?[site] ?? 0
         d.expr_dump_counts[site] = ordinal + 1
-        d.expr_sites[js?["id"] ?? ""] = (site = site, ordinal = ordinal)
+        d.expr_sites[id] = (site = site, ordinal = ordinal)
     }
+    let kind = node_kind(js)
+    let inner_chain = typed ? chain : kind |> ends_with("Decl") ? "{chain}/{node_key(d, js)}" : kind |> ends_with("Stmt") ? "{chain}/{begin_key(d, js)}" : chain
     // an array's initializer list with a filler lists its elements under `array_filler`
     for (key in fixed_array("array_filler", "inner")) {
         let kids = js?[key]
         if (kids is _array) {
             for (kid in kids as _array) {
-                number_typed_exprs(d, kid)
+                number_typed_exprs(d, kid, inner_chain)
             }
         }
     }
+}
+
+// libclang's canonical spelling of the expression at ordinal `ordinal` of site `at`: the one
+// every expression of the site has, else the ordinal's where both walks count the site alike;
+// "" where neither holds or libclang numbers no expression there
+def private typed_canonical(d : Dumper; at : string; ordinal : int) : string {
+    let count = d.expr_counts?[at] ?? 0
+    if (count == 0) {
+        return ""
+    }
+    let first = d.expr_typedefs?["{at}#0"] ?? ""
+    var agreed = true
+    for (idx in range(1, count)) {
+        agreed = agreed && (d.expr_typedefs?["{at}#{idx}"] ?? "") == first
+    }
+    if (agreed) {
+        return first
+    }
+    return count == (d.expr_dump_counts?[at] ?? 0) ? (d.expr_typedefs?["{at}#{ordinal}"] ?? "") : ""
 }
 
 // the record of a tag defined more than once that type `typ` names, through pointers and arrays,
@@ -3405,10 +3435,8 @@ def private node_type(var d : Dumper; js : JsonValue?; at : CirLoc) : int {
     if (!by_name && !(is_present(js?["valueCategory"]) && find(named, TYPEOF) >= 0)) {
         return type_from_qual(d, spelling, at)
     }
-    // a site where the two walks count apart has no ordinal to trust
     let at_node = d.expr_sites?[js?["id"] ?? ""] ?? (site = "", ordinal = -1)
-    let same_counts = (d.expr_counts?[at_node.site] ?? 0) == (d.expr_dump_counts?[at_node.site] ?? 0)
-    let canonical = same_counts ? (d.expr_typedefs?["{at_node.site}#{at_node.ordinal}"] ?? "") : ""
+    let canonical = typed_canonical(d, at_node.site, at_node.ordinal)
     if (empty(canonical) && !by_name) {
         return type_from_qual(d, spelling, at)
     }
@@ -6070,7 +6098,7 @@ def private dump_top_level(var d : Dumper; js : JsonValue?) {
     for (idx in range(child_count(js))) {
         let decl = (top as _array)[idx]
         if (!empty(d.expr_counts) && in_program(d, loc_of(d, decl).file)) {
-            number_typed_exprs(d, decl)
+            number_typed_exprs(d, decl, "")
         }
     }
     for (idx in range(child_count(js))) {
