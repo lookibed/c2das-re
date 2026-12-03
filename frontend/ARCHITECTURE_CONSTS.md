@@ -124,6 +124,7 @@ with a note of its own (a division by zero, a difference of pointers into two ob
 0 where the hint takes no 0, is "invalid value '<v>'; must be positive", and one past 31 bits "value
 '<v>' is too large", an unsigned one printed unsigned. The type and value errors stand where clang's
 `getExprLoc` puts the count: a binary operator's operator, else its first token. A `#pragma unroll`
-or `unroll_and_jam` count of 0 or 1 is a `disable`, as a literal one is, and the hints' options are then
-checked as the parser checks them (`c_loop_hint_conflict`). Each error is clang's text at clang's
-place (`c_clang_error`).
+or `unroll_and_jam` count of 0 or 1 is a `disable`, as a literal one is. The counts are checked before
+the loop is built and the hints' options, as the parser checks them (`c_loop_hint_conflict`), once it
+is built, as clang checks a count at its hint and the options after the loop. Each error is clang's
+text at clang's place (`c_clang_error`).

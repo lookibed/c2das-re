@@ -215,7 +215,9 @@ annotation at the end's place (`hint_counts`). The parser takes the hints at a s
 `for`, `while` or `do` (the first hint's name), and clang's check by category in hint order
 (`c_loop_hint_conflict`): a second state or a second count of one category is "duplicate directives",
 and a state with a count is "incompatible directives" when the state is `disable` or the category is
-`unroll` or `unroll_and_jam`; each at the second option's pragma name. When a count is an expression,
-the check waits for the builder, which has its value (`ARCHITECTURE_CONSTS.md#c-consts-loop-hints`).
+`unroll` or `unroll_and_jam`; each at the second option's pragma name, raised once the loop is read
+(`loop_checked`), as clang's Sema checks the hints after its parser read the loop, while the errors
+before it stand at the hint. When a count is an expression, the check waits for the builder, which has
+its value (`ARCHITECTURE_CONSTS.md#c-consts-loop-hints`).
 Between a record's members it is "this pragma cannot appear in struct declaration"; anywhere else it is
 refused as any `CTok.UNKNOWN` token is. A hint changes no value a program computes, so the C-IR has no trace of it, as Dumper A's.

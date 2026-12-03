@@ -586,9 +586,10 @@ def c_case_value(var r : CIr; var p : CParser; n : int; tok : int; interned : bo
 //! `Sema::CheckLoopHintExpr` check them once each count the parser read as an expression has its value:
 //! a count of no integer type, or of `_Bool` or a character type, no integer constant expression,
 //! negative, 0 where the hint takes no 0, or past 31 bits is clang's error at clang's place; then the
-//! options' check (`c_loop_hint_conflict`), an `unroll` count of 0 or 1 a `disable`. False with the error set.
+//! options' check (`c_loop_hint_conflict`) when `check_options`, an `unroll` count of 0 or 1 a `disable`: the
+//! counts are checked at the hints, the options once the loop is built, as clang checks them. False with the error set.
 [arch(at="ARCHITECTURE_CONSTS.md#c-consts-loop-hints")]
-def c_loop_hint_values(var r : CIr; var p : CParser; run : int2) : bool {
+def c_loop_hint_values(var r : CIr; var p : CParser; run : int2; check_options : bool) : bool {
     var opts : array<CLoopHintOption>
     opts |> reserve(run.y - run.x)
     for (t in range(run.x, run.y)) {
@@ -609,6 +610,7 @@ def c_loop_hint_values(var r : CIr; var p : CParser; run : int2) : bool {
             opts |> push(CLoopHintOption(annot = t, option = o))
         }
     }
+    return true if (!check_options)
     let conflict = c_loop_hint_conflict(opts)
     if (!empty(conflict.text)) {
         c_clang_error(r, c_hint_place(p, conflict.annot, conflict.col), conflict.text)

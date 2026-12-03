@@ -3,7 +3,8 @@
 Companion to `ARCHITECTURE.md` in this folder; section numbers are unique across the family. It
 describes the lexer diagnostics of section 4 that clang raises when it compiles a unit and not when
 it preprocesses one (`-E`): the pp lexer raises them, the token oracle passes over them, and the C
-token reader (`ARCHITECTURE_PARSER.md#c-tokens`) refuses a unit with them.
+token reader (`ARCHITECTURE_PARSER.md#c-tokens`) refuses a unit with them; and the order in which a
+refused unit's errors come, the first reported (section 110).
 
 ## 58. Compile-only diagnostics {#pp-compile-diags}
 
@@ -93,3 +94,27 @@ the name as written), a type name for an attribute of clang's type-argument tabl
 type`), `availability`'s platform and version clauses with their own texts, and an assignment
 expression elsewhere, whose bad bytes the expression parser places. The tables are clang 22's
 `AttrParserStringSwitches.inc`, an attribute's `__name__` spelling looked up as `name`.
+
+## 110. The unit's first error {#c-first-error}
+
+Clang's compile is one pass: its parser pulls each token from the preprocessor when it takes it, so
+the preprocessor's and the lexer's errors stand where the parser reaches the token they come before,
+its Sema checks a declaration, a statement or a loop hint's count once that construct is read, and
+it reports every error in that order. A unit it refuses reports the first of them; the parser and the
+builder each stop at their first error, and the unit's error is chosen from them in clang's order:
+
+- The read stops at its first error, the unit's tokens ending with an EOF there, and the parser reads
+  them all the same. The error belongs to that EOF, or to a loop-hint count's literal the read kept
+  as a token (`unit.err_at`, `held_at`): the parser's own error at a token before it comes first; once its
+  cursor reaches that token (`failure`) - or the unit's end, a held refusal's place - it raises the
+  read's error instead, whatever it would raise there.
+- At the first error the parser keeps the constructs complete then (`cut`): the external declarations
+  before the one it reads, and inside a function body each compound statement's items before the
+  one it reads (`items`), outermost to innermost. A loop's options' check (`loop_checked`) raised
+  after the loop keeps the loop too.
+- `c_ir_unit_error` hands the unit's error out: after a parse error, or the read's, it reads those
+  constructs again as a unit (`c_parse_prefix`, each compound statement left open closed by a `}`)
+  and builds them; an error of the builder there that clang raises (`rejected`: `c_reject`,
+  `c_clang_error`) comes first, as Sema raised it before the parser met its error. A refusal of ours
+  there, or a prefix that does not parse - a statement expression or a `do` body left open - leaves
+  the parse's error.

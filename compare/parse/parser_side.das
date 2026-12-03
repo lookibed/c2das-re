@@ -794,14 +794,11 @@ def refused_construct(message : string) : string {
 [arch(at="ARCHITECTURE.md#unit")]
 def parse_unit(var p : CParser; text, name : string) : ParsedUnit {
     var unit : ParsedUnit
-    if (!c_parser_open_text(p, text, name)) {
-        unit.error = p.err
-        return <- unit
-    }
+    c_parser_open_text(p, text, name)
     let u = c_unit(p)
     if (p.failed) {
         unit.error = p.err
-        unit.construct = refused_construct(p.err)
+        unit.construct = p.err == p.unit.err ? "" : refused_construct(p.err)
         return <- unit
     }
     var at = nd(p, u).a

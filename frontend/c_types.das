@@ -102,6 +102,7 @@ struct CTypes {
     in_type_name : int                      //!< above 0 while a type name is read, where no specifier defines a tag
     next_tag : int                          //!< the identity the next record or enum takes
     err : string
+    rejected : bool                         //!< `err` is an error clang raises (`c_reject`, `c_clang_error`), no refusal of ours
 }
 
 //! Open the builder over the dialect `target`, with an empty table; a declaration in a file whose
@@ -150,18 +151,21 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.unit_items = -1
     b.aligned_spelled = -1
     b.err = ""
+    b.rejected = false
 }
 
 //! The error, at token `tok`: a construct clang rejects (`what` is invalid C there), so the unit
 //! has no C-IR, as Dumper A's clang gives it none; no rejection follows another error.
 def c_reject(var b : CTypes; p : CParser; tok : int; what : string) {
     b.err = "{c_where(p.unit, tok)}: {what} is invalid C, which clang rejects"
+    b.rejected = true
 }
 
 //! The first error, at `place` (`file:line:col`): clang's error `what`, in clang's words.
 def c_clang_error(var b : CTypes; place, what : string) {
     if (empty(b.err)) {
         b.err = "{place}: {what}"
+        b.rejected = true
     }
 }
 

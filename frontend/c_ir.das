@@ -627,11 +627,13 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
         return built
     }
     var st = new CirStmt(loc = at)
-    if ((n.kind == CNode.FOR || n.kind == CNode.WHILE || n.kind == CNode.DO) && key_exists(p.hinted_loops, n.tok) && !c_loop_hint_values(r, p, p.hinted_loops?[n.tok] ?? int2(0, 0))) {
+    let hints = (n.kind == CNode.FOR || n.kind == CNode.WHILE || n.kind == CNode.DO) ? p.hinted_loops?[n.tok] ?? int2(-1, -1) : int2(-1, -1)
+    if (hints.x >= 0 && !c_loop_hint_values(r, p, hints, false)) {
         delete_stmt(st)
         return false
     }
-    let ok = n.kind == CNode.IF || n.kind == CNode.WHILE || n.kind == CNode.DO || n.kind == CNode.SWITCH || n.kind == CNode.FOR ? branch(r, p, n, fn, st) : simple(r, p, n, fn, st)
+    var ok = n.kind == CNode.IF || n.kind == CNode.WHILE || n.kind == CNode.DO || n.kind == CNode.SWITCH || n.kind == CNode.FOR ? branch(r, p, n, fn, st) : simple(r, p, n, fn, st)
+    ok = ok && (hints.x < 0 || c_loop_hint_values(r, p, hints, true))
     if (!ok) {
         delete_stmt(st)
         return false
@@ -1001,6 +1003,19 @@ def private library_declaration(var r : CIr; var p : CParser; decl : int) {
         }
         id = is_def ? -1 : p.ast.nodes[id].next
     }
+}
+
+//! The unit's C-IR built over the parsed unit `u`, "" then, or its first error as clang's compile
+//! raises it, `parser: ` or `builder: ` before it: after a parse error, or a read's error the parse
+//! met, the builder's error of a construct complete before it (`c_parse_prefix`) when clang raises
+//! that one, as clang's Sema checks each construct once it is read; else the parse's.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
+def c_ir_unit_error(var r : CIr; var p : CParser; u : int) : string {
+    if (!p.failed) {
+        return c_ir_unit(r, p, u) ? "" : "builder: {r.err}"
+    }
+    let prefix = c_parse_prefix(p, is_msvc(r.tu.target))
+    return prefix >= 0 && !c_ir_unit(r, p, prefix) && r.rejected ? "builder: {r.err}" : "parser: {p.err}"
 }
 
 //! The C-IR of unit node `u`, which `c_unit` built, into `r.tu`: its declarations, bodies and

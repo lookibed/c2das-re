@@ -204,6 +204,7 @@ struct CUnit {
     annots : array<int>     //!< per annotation token, the count of the preprocessor's tokens before it
     kind_of_sym : array<int> //!< per symbol, its C kind once known: a keyword's kind or IDENTIFIER; 0 before
     err : string            //!< the first error, `file:line:col: what`; "" when the tokens are clean
+    err_at : int            //!< the token `err` belongs to, a loop-hint count's literal; -1 for the EOF the tokens end with
 }
 
 //! The bytes of token `t`'s spelling, valid while the unit is.
@@ -321,6 +322,7 @@ def private reset(var unit : CUnit) {
     unit.pp <- Preprocessor()
     unit.pp.lx.flex.syms <- syms
     unit.err = ""
+    unit.err_at = -1
     unit.toks |> clear()
     unit.pool |> clear()
     unit.splits |> clear()
@@ -711,6 +713,7 @@ def private hint_counts(var unit : CUnit; first, count, emitted : int; annot : C
             let kind = c_kind_of(unit)
             if (kind == int(CTok.EOF) && empty(unit.err)) {
                 unit.err = number_error(unit)
+                unit.err_at = length(unit.toks)
             }
             unit.annots |> push(emitted)
             unit.toks |> push(kept(unit, kind == int(CTok.EOF) ? int(CTok.UNKNOWN) : kind))

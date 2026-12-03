@@ -36,11 +36,18 @@ struct CParser {
     operands : array<int>   //!< the operands waiting for their operator, of every `binary` running
     failed : bool
     failed_at : int     //!< the token the parser's first error stands at; -1 for an error the reader met
+    held_at : int       //!< the token the read's error (`unit.err`) belongs to (`unit.err_at`, else the EOF), -1 after a clean read
+    decl_start : int    //!< the first token of the external declaration being read
+    body_at : int       //!< the `{` of the function body being read, -1 outside one
+    items : array<int>  //!< per compound statement open in that body, outermost first: the first token of its item being read
+    prefix : bool       //!< reading the constructs complete before the first error again (`c_parse_prefix`)
+    cut : int2          //!< at the first error, the constructs complete then: the tokens before `cut.x`, `cut.y` braces left open
     err : string
     refusal : string    //!< the first refusal of a construct read whole, raised at the unit's end unless an error comes first
     int128_names : int2 //!< `__int128_t` and `__uint128_t`, typedef names of a refused type
     prototype_bindings : array<int2>    //!< each prototype scope's bindings at its close, (symbol, binding), a run per function declarator
     hint_values : table<int; int>       //!< per loop option whose count clang's parser reads as an expression (`PpLoopOption.expr_first`), the expression's node
+    hint_conflicts : table<int; tuple<annot : int; col : int; text : string>> //!< per loop whose hints' options disagree, its `for`, `while` or `do` token: their check's error, raised once the loop is read
     hinted_loops : table<int; int2>     //!< per loop whose hints hold such a count, its `for`, `while` or `do` token: the hints' annotation tokens, first and past the last, checked once the builder has the counts' values
 }
 
@@ -85,7 +92,7 @@ def c_is_typedef(p : CParser; sym : int) : bool => sym >= 0 && sym < length(p.sc
 //! names clang declares before every unit of the dialect (`msvc` for the Windows triple, else
 //! Linux): `__builtin_va_list`, `__builtin_ms_va_list`, `__int128_t`, `__uint128_t`,
 //! `__NSConstantString`, and under msvc `size_t`, its numbers read with the Microsoft suffixes;
-//! false when the tokens hold an error, which `err` then holds.
+//! false when the read stopped at an error, which the parse raises where clang's compile meets it.
 def c_parser_open_text(var p : CParser; text, name : string; msvc : bool = false) : bool =>
     parser_reset(p, c_tokens_of_text(p.unit, text, name, msvc), msvc)
 
@@ -111,9 +118,15 @@ def private parser_reset(var p : CParser; clean, msvc : bool) : bool {
     p.prototype_bindings |> clear()
     p.hint_values |> clear()
     p.hinted_loops |> clear()
-    p.failed = !clean
+    p.hint_conflicts |> clear()
+    p.failed = false
     p.failed_at = -1
-    p.err = p.unit.err
+    p.err = ""
+    p.held_at = clean ? -1 : p.unit.err_at >= 0 ? p.unit.err_at : p.last
+    p.decl_start = 0
+    p.body_at = -1
+    p.items |> clear()
+    p.cut = int2(0, 0)
     for (builtin in fixed_array("__builtin_va_list", "__builtin_ms_va_list", "__NSConstantString")) {
         c_declare(p, c_symbol(p.unit, builtin), CBinding.TYPEDEF)
     }
@@ -132,12 +145,22 @@ def private kind_at(p : CParser; ahead : int) : int => p.unit.toks[min(p.pos + a
 
 def private sym(p : CParser) : int => p.unit.toks[p.pos].sym
 
+//! the first error, `text`, raised at token `at` with the cursor where it stands: the read's error
+//! instead once the cursor reached the token the read stopped at, as clang's lexer meets that error
+//! before its parser takes the token; the complete constructs kept in `cut`
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
+def private failure(var p : CParser; at : int; text : string) {
+    let held = p.held_at >= 0 && p.pos >= p.held_at
+    p.failed = true
+    p.failed_at = held ? -1 : at
+    p.err = held ? p.unit.err : text
+    p.cut = empty(p.items) ? int2(p.decl_start, 0) : int2(p.items[length(p.items) - 1], length(p.items))
+}
+
 //! the first error, at the cursor's token; the cursor moves to the end so every loop stops
 def private stop(var p : CParser; what : string) {
     if (!p.failed) {
-        p.failed = true
-        p.failed_at = p.pos
-        p.err = "{c_where(p.unit, p.pos)}: {what}"
+        failure(p, p.pos, "{c_where(p.unit, p.pos)}: {what}")
     }
     p.pos = p.last
 }
@@ -180,8 +203,7 @@ def private missing(var p : CParser; what : string) {
         let last = p.unit.toks[p.pos - 1]
         let at = (last.call < 0 ? "{c_file_name(p.unit, last.file)}:{last.line}:{last.col + last.len}"
             : p.unit.toks[p.pos].call == last.call ? c_where(p.unit, p.pos) : c_expansion_end(p.unit, last.made_by))
-        p.failed = true
-        p.err = "{at}: {what}"
+        failure(p, p.pos, "{at}: {what}")
     }
     p.pos = p.last
 }
@@ -189,8 +211,7 @@ def private missing(var p : CParser; what : string) {
 //! a construct the parser does not take
 def private refuse(var p : CParser; construct : string) {
     if (!p.failed && !empty(p.refusal)) {
-        p.failed = true
-        p.err = p.refusal
+        failure(p, p.pos, p.refusal)
         p.pos = p.last
         return
     }
@@ -205,11 +226,12 @@ def private refuse_later(var p : CParser; at : int; construct : string) {
     }
 }
 
-// the refusal `refuse_later` held, raised at the unit's end
+// at the unit's end the read's error, then the refusal `refuse_later` held
 def private raise_refusal(var p : CParser) {
-    if (!p.failed && !empty(p.refusal)) {
-        p.failed = true
-        p.err = p.refusal
+    if (!p.failed && p.held_at >= 0) {
+        failure(p, p.pos, p.unit.err)
+    } elif (!p.failed && !empty(p.refusal)) {
+        failure(p, p.pos, p.refusal)
     }
 }
 
@@ -1469,6 +1491,43 @@ def c_expression(var p : CParser) : int {
     return lhs
 }
 
+//! The constructs complete when the first error was raised (`cut`) read again as a unit: the tokens
+//! before `cut.x`, each compound statement it leaves open closed by a `}` at its place; the unit node, -1 when
+//! nothing comes before the error or the prefix does not parse. The tokens and the tree are the
+//! prefix's; the error and its place stay the unit's.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
+def c_parse_prefix(var p : CParser; msvc : bool) : int {
+    return -1 if (!p.failed || p.cut.x <= 0)
+    let failed_at = p.failed_at
+    let err = p.err
+    let cut = p.cut
+    let refusal = p.refusal
+    var inscope whole <- p.unit.toks
+    p.unit.toks |> reserve(cut.x + cut.y + 1)
+    for (t in range(cut.x)) {
+        p.unit.toks |> push(whole[t])
+    }
+    var close = whole[cut.x]
+    close.kind = int(CTok.RBRACE)
+    close.annot = CAnnot.none
+    for (_ in range(cut.y)) {
+        p.unit.toks |> push(close)
+    }
+    p.unit.toks |> push(whole[length(whole) - 1])
+    p.refusal = ""
+    parser_reset(p, true, msvc)
+    p.prefix = true
+    let u = c_unit(p)
+    p.prefix = false
+    let parsed = !p.failed
+    p.failed = true
+    p.failed_at = failed_at
+    p.err = err
+    p.cut = cut
+    p.refusal = refusal
+    return parsed ? u : -1
+}
+
 //! The end of the unit at the cursor, or an error naming the token there, then a held refusal.
 def c_expect_end(var p : CParser) {
     if (!p.failed && kind(p) != int(CTok.EOF)) {
@@ -1716,6 +1775,7 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
         }
     }
     c_parameters_declare(p, f)
+    p.body_at = p.pos
     let text = p.failed ? -1 : compound(p)
     c_scope_close(p)
     let n = node(p, CNode.FUNC_DEF, at, extension, specs, id, old.head)
@@ -1877,9 +1937,7 @@ def private statement_pragmas(var p : CParser) : bool {
 // clang's error `what` at column `col` of the line of annotation token `t`
 def private stop_at_hint(var p : CParser; t, col : int; what : string) {
     if (!p.failed) {
-        p.failed = true
-        p.failed_at = t
-        p.err = "{c_hint_place(p, t, col)}: {what}"
+        failure(p, t, "{c_hint_place(p, t, col)}: {what}")
     }
     p.pos = p.last
 }
@@ -1904,7 +1962,7 @@ def private loop_hints(var p : CParser) {
             continue if (p.unit.pp.loop_options[j].expr_first < 0)
             let n = c_constant_expression(p)
             return if (p.failed)
-            while (annot(p) != CAnnot.hint_end) {
+            while (annot(p) != CAnnot.hint_end && kind(p) != int(CTok.EOF)) {
                 p.pos++
             }
             p.pos++
@@ -1935,8 +1993,25 @@ def private loop_hints(var p : CParser) {
     }
     let conflict = c_loop_hint_conflict(opts)
     if (!empty(conflict.text)) {
+        p.hint_conflicts[p.pos] = conflict
+    }
+}
+
+//! the statement at the cursor with no label; a loop whose hints' options disagree then raises their
+//! check's error, as clang's Sema checks the hints once the loop is read
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-loop-hints")]
+def private loop_checked(var p : CParser) : int {
+    let at = p.pos
+    let n = unlabeled(p)
+    if (!p.failed && !p.prefix && key_exists(p.hint_conflicts, at)) {
+        let conflict = p.hint_conflicts?[at] ?? (annot = 0, col = 0, text = "")
+        let top = length(p.items) - 1
+        if (top >= 0 && p.items[top] == at) {
+            p.items[top] = p.pos
+        }
         stop_at_hint(p, conflict.annot, conflict.col, conflict.text)
     }
+    return n
 }
 
 // the annotation token `t` is, `none` for any other token
@@ -1990,6 +2065,7 @@ def c_unit(var p : CParser) : int {
     let at = p.pos
     var list = CList()
     while (!p.failed && kind(p) != int(CTok.EOF)) {
+        p.decl_start = p.pos
         continue if (pass_pragmas(p, true, true, true))
         c_append(p.ast, list, declaration(p, CPlace.FILE, -1))
     }
@@ -2035,11 +2111,28 @@ def private compound(var p : CParser) : int {
     pass_pragmas(p, true, true, true)
     c_scope_open(p)
     var items = CList()
+    let body = p.body_at >= 0
+    let top = length(p.items)
+    if (body) {
+        p.items |> push(p.pos)
+    }
     while (!p.failed && kind(p) != int(CTok.RBRACE) && kind(p) != int(CTok.EOF)) {
+        if (body) {
+            p.items[top] = p.pos
+        }
         continue if (statement_pragmas(p) || p.failed)
         c_append(p.ast, items, declaration_starts(p) ? declaration(p, CPlace.BLOCK, -1) : statement(p, true))
     }
+    if (body) {
+        p.items[top] = p.pos
+    }
     take(p, CTok.RBRACE)
+    if (body) {
+        p.items |> resize(top)
+    }
+    if (at == p.body_at) {
+        p.body_at = -1
+    }
     c_scope_close(p)
     leave(p)
     return node(p, CNode.COMPOUND, at, 0, items.head)
@@ -2115,13 +2208,13 @@ def private statement(var p : CParser; in_block : bool) : int {
         last = n
     }
     return -1 if (p.failed)
-    return unlabeled(p) if (last < 0)
+    return loop_checked(p) if (last < 0)
     if (!in_block) {
-        label_statement(p, last, unlabeled(p))
+        label_statement(p, last, loop_checked(p))
     } elif (passed && kind(p) == int(CTok.RBRACE)) {
         stop(p, "expected statement")
     } elif (kind(p) != int(CTok.RBRACE)) {
-        label_statement(p, last, declaration_starts(p) ? declaration(p, CPlace.BLOCK, -1) : unlabeled(p))
+        label_statement(p, last, declaration_starts(p) ? declaration(p, CPlace.BLOCK, -1) : loop_checked(p))
     }
     return first
 }

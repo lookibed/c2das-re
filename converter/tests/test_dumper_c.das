@@ -503,3 +503,55 @@ def test_dumper_c_pragma_stdc(t : T?) {
     t |> equal(both_refuse("initializer.c", "int a[] = \{\n#pragma STDC FP_CONTRACT ON\n1, 2 \};\n"),
                "2:14: expected expression")
 }
+
+// the first error Dumper C reports for C file `name` written into a folder of its own, with the
+// headers `headers` beside it: its place and text, the folder and the stage left out
+def private first_error(name, text : string; headers : array<tuple<string; string>>) : string {
+    let dir = path_join(test_temp_dir(), "ord")
+    mkdir(dir)
+    for (h in headers) {
+        fwrite(path_join(dir, h._0), h._1)
+    }
+    let path = path_join(dir, name)
+    fwrite(path, text)
+    let error = dumper_c_error(path, DumpInputs())
+    return replace(replace(replace(error, "parser: ", ""), "builder: ", ""), "{dir}/", "")
+}
+
+[test(description = "a unit clang refuses reports clang's first error through Dumper C: a preprocessor's, a lexer's or a literal's error and a parse error in the order clang's parser reaches their tokens, an included file's at its #include, a loop hint's operand and count errors at the hint, its options' check once the loop is read, and a count's or a construct's error found by the builder before a later parse or preprocessor error, a refusal of the builder's there not (clang 22.1.8 -fsyntax-only: probes ord/o*.c, t*.c)", timeout = 600)]
+def test_dumper_c_first_error_order(t : T?) {
+    let headers <- [("inc_bad.h", "int h(void) \{ return 2 @ \}\n"), ("inc_pp.h", "#if\n#endif\nint k;\n")]
+    // clang refuses each row: its first error, in clang's words at clang's place (probes ord, clang_out.txt, clang_out_t.txt)
+    let rows <- [
+        ("o02.c", "#if\n#endif\nint f(void) \{ return 1 \}\n", "o02.c:1:4: expected value in expression"),
+        ("o04.c", "#define F(x) x\nint b = F(2, 3); int a = 1 int c;\n", "o04.c:2:14: too many arguments provided to function-like macro invocation"),
+        ("o05.c", "int f(int n) \{ int s = 0;\n#pragma unroll (1 + n)\n for (int i = 0; i < n; i++) s += i;\n#pragma GCC error \"late\"\n return s; \}\n", "o05.c:2:21: expression is not an integer constant expression"),
+        ("o06.c", "int f(int n) \{ int s = 0;\n#pragma clang loop vectorize(bogus)\n for (int i = 0; i < n; i++) s += i\n return s; \}\n", "o06.c:2:30: invalid argument; expected 'enable', 'assume_safety' or 'disable'"),
+        ("o08.c", "int f(int n) \{ int s = 0;\n#pragma unroll (1 + n)\n for (int i = 0; i < n; i++) s += i;\n return s \}\nint main(void) \{ return f(10) - 45; \}\n", "o08.c:2:21: expression is not an integer constant expression"),
+        ("o14.c", "int c = 08;\nint a = 1 int b;\n", "o14.c:1:10: invalid digit '8' in octal constant"),
+        ("o19.c", "int f(void) \{ return 1 +\n#if\n#endif\n 2 \}\n", "o19.c:2:4: expected value in expression"),
+        ("o25.c", "int f(int n) \{ int s = 0;\n#pragma unroll 4\n#pragma unroll 8\n for (int i = 0; i < n; i++) s += i;\n return s \}\n", "o25.c:3:9: duplicate directives '#pragma unroll(4)' and '#pragma unroll(8)'"),
+        ("t01.c", "int f(void) \{ return 1 @ \}\n#if\n#endif\nint g;\n", "t01.c:1:23: expected ';' after return statement"),
+        ("t03.c", "#define F(x) x\nint a = 1 @ int b = F(2, 3);\n", "t03.c:2:10: expected ';' after top level declarator"),
+        ("t07.c", "int g(void) \{ return 1 @ \}\nint f(int n) \{ int s = 0;\n#pragma unroll (1 + n)\n for (int i = 0; i < n; i++) s += i;\n return s; \}\n", "t07.c:1:23: expected ';' after return statement"),
+        ("t09.c", "int a = 1 @ int b;\n#include \"inc_bad.h\"\n", "t09.c:1:10: expected ';' after top level declarator"),
+        ("t10.c", "#include \"inc_bad.h\"\nint a = 1 @ int b;\n", "inc_bad.h:1:23: expected ';' after return statement"),
+        ("t11.c", "int f(void) \{ return 1 @ \}\n#include \"inc_pp.h\"\n", "t11.c:1:23: expected ';' after return statement"),
+        ("t12.c", "int f(void) \{ return 1 @ \}\n#error stop here\nint g;\n", "t12.c:1:23: expected ';' after return statement"),
+        ("t13.c", "int a = 1 @ int b;\nint c = 08;\nint d = 2 @ int e;\n", "t13.c:1:10: expected ';' after top level declarator"),
+        ("t15.c", "int f(int n) \{ int s = 0;\n#pragma unroll (1 + n)\n for (int i = 0; i < n; i++) s += i;\n return s; \}\nint g(void) \{ return 1 @ \}\n", "t15.c:2:21: expression is not an integer constant expression"),
+        ("t16.c", "int f(int n) \{ int s = 0;\n#pragma clang loop unroll(enable) unroll(full)\n for (int i = 0; i < n; i++) s += i @\n return s; \}\n", "t16.c:3:36: expected ';' after expression"),
+        ("t17.c", "int f(void) \{ return 1 @ \}\nint g(void) \{ return 2 @ \}\n#pragma GCC error \"x\"\n", "t17.c:1:23: expected ';' after return statement"),
+        ("t18.c", "#define G(x) x\nint f(void) \{ return 1 @ \}\nint y = G(1, 2);\n", "t18.c:2:23: expected ';' after return statement"),
+        ("t20.c", "int f(void) \{ int x = 1 @ return x; \}\nint c = 1.0e;\n", "t20.c:1:24: expected ';' at end of declaration"),
+        ("t21.c", "int f(int n) \{ int s = 0;\n#pragma clang loop unroll(enable) unroll(full)\n for (int i = 0; i < n; i++) \{\n#pragma unroll (1 + n)\n  for (int j = 0; j < n; j++) s += j;\n \}\n return s; \}\n", "t21.c:4:21: expression is not an integer constant expression"),
+        ("t23.c", "int f(int n) \{ int s = 0; \{\n#pragma unroll (1 + n)\n for (int i = 0; i < n; i++) s += i; \}\n return s @ \}\n", "t23.c:2:21: expression is not an integer constant expression"),
+        ("t24.c", "int f(int n) \{ int s = 0; \{\n#pragma unroll (1 + n)\n for (int i = 0; i < n; i++) s += i;\n return s @ \} \}\n", "t24.c:2:21: expression is not an integer constant expression"),
+        ("t25.c", "int f(int n) \{ int s = 0;\n#pragma unroll 4\n#pragma unroll 8\n for (int i = 0; i < n; i++) s += i;\n return s @ \}\n", "t25.c:3:9: duplicate directives '#pragma unroll(4)' and '#pragma unroll(8)'"),
+        ("t27.c", "void g(void) \{ const int *w = L\"ab\"; (void)w; \}\nint f(void) \{ return 1 @ \}\n", "t27.c:2:23: expected ';' after return statement"),
+        ("t28.c", "int f(int n) \{ int s = 0;\n#pragma unroll (2)\n#pragma unroll (1 + 1)\n for (int i = 0; i < n; i++) \{\n#pragma unroll (1 + n)\n  for (int j = 0; j < n; j++) s += j;\n \}\n return s; \}\n", "t28.c:5:21: expression is not an integer constant expression")
+    ]
+    for (row in rows) {
+        t |> equal(first_error(row._0, row._1, headers), row._2)
+    }
+}
