@@ -440,6 +440,17 @@ def test_instances(t : T?) {
     t |> run("a record a `.def` included in two functions or in two or more blocks of one function, or a macro expanded twice, defines at one location, unnamed or named, its field's type or its size given by a macro, typedef-named, nested three deep, an unnamed member's, and a macro's block nested in itself, is each instance's own record") @(t : T?) {
         same_as_native(t, "p9_instance_record_blocks", "")
     }
+    t |> run("unnamed records one record's members spell from one macro expansion, at the expansion's one location, are each the record its member declares: structs, unions, three members, nested, in two records, arrays of and pointers to them, anonymous members, bit-fields, a macro argument's type, a `.def` in two records, designated initializers, `sizeof`, `offsetof`, copies, `typeof`, blocks, and anonymous members of a record a `.def` included in two blocks defines") @(t : T?) {
+        same_as_native(t, "p9_instance_member_records", "")
+        typeof_as_native(t, "anon_macro_two", "#include <stdio.h>\n#define REC(n) union \{ int n; \}\n#define TWO REC(a); REC(b)\nstruct S \{ TWO; \};\nint main(void) \{ struct S s; s.a = 1; s.b = 5; printf(\"%d %d %d\\n\", s.a, s.b, (int)sizeof(s)); return s.a - 1; \}\n")
+        typeof_as_native(t, "anon_macro_twou", "#include <stdio.h>\n#define TWOU union \{ int a; \} u1; union \{ int b; \} u2\nstruct S \{ TWOU; \};\nint main(void) \{ struct S s; s.u1.a = 1; s.u2.b = 2; printf(\"%d %d %d\\n\", s.u1.a, s.u2.b, (int)sizeof(s)); return s.u1.a - 1; \}\n")
+    }
+    t |> run("an expression whose first token's expressions name two definitions of one tag, where clang's semantic form of an initializer list holds nodes libclang's walk does not (lists the braces leave out, an item's conversion to its own type, a filler, designated items), in a `.def` included in two blocks and under an index-first subscript, takes each its own record") @(t : T?) {
+        same_as_native(t, "p9_instance_list_sites", "")
+    }
+    t |> run("a subscript spelling the index before the pointer (`1[a]`) indexes the pointer") @(t : T?) {
+        typeof_as_native(t, "index_first", "#include <stdio.h>\nint main(void) \{ int a[3] = \{ 1, 2, 3 \}; int *p = a; printf(\"%d %d\\n\", 1[a], 2[p]); return 0; \}\n")
+    }
     t |> run("an expression whose first token's expressions name two definitions of one tag, the block's and the outer one, takes each its own record") @(t : T?) {
         typeof_as_native(t, "tag_two_in_one", "#include <stdio.h>\nint main(void) \{\n    struct T \{ int x; int z; \} s1 = \{1, 5\};\n    \{\n        struct T \{ int y; \} s2 = \{2\};\n        printf(\"%d %d %d\\n\", (s2.y, &s1)->x, (s2.y, &s1)->z, (int)sizeof(*(s2.y, &s1)) * 10 + (int)sizeof(s2));\n        return (s2.y, &s1)->x - 1;\n    \}\n\}\n")
     }
