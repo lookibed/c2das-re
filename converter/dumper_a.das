@@ -1105,14 +1105,14 @@ def private register_typedef(var d : Dumper; var kid : CXCursor) {
 def private walk_records(var d : Dumper; var c : CXCursor) {
     clang_visitChildren(c) $(var kid, _parent) {
         let kind = clang_getCursorKind(kid)
-        if (kind == CXCursorKind.FunctionDecl && clang_isCursorDefinition(kid) != 0u) {
-            register_case_values(d, kid)
-        }
         if (kind != CXCursorKind.TypedefDecl && kind != CXCursorKind.MacroDefinition && !in_program(d, cursor_loc(kid).file)) {
             return CXChildVisitResult.Continue
         }
         if (kind == CXCursorKind.FunctionDecl) {
             d.unit_names |> insert(string(clang_getCursorSpelling(kid)))
+            if (clang_isCursorDefinition(kid) != 0u) {
+                register_case_values(d, kid)
+            }
         }
         register_typeof_site(d, kid, kind)
         if ((kind == CXCursorKind.StructDecl || kind == CXCursorKind.UnionDecl) && clang_isCursorDefinition(kid) != 0u) {
@@ -1139,7 +1139,9 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
             walk_records(d, kid)
         } elif (kind == CXCursorKind.CallExpr) {
             register_constant_p(d, kid)
-            if (calls_builtin(kid, CLASSIFY_TYPE)) {
+            // a call of a program's own declaration of the name has no value clang's evaluator
+            // folds, so only the builtin's registers one
+            if (string(clang_getCursorSpelling(kid)) == CLASSIFY_TYPE) {
                 register_trait_value(d, kid)
             }
             walk_records(d, kid)
