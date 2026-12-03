@@ -89,12 +89,9 @@ what the builder cannot decide - a const object's value, an address narrowed - i
 
 ## 77. A `case` value {#c-consts-case}
 
-A `case` label's value is clang's (`c_fold`), as Dumper A writes clang's value of every label.
-`c_case_value` also runs Dumper C's own fold of the label (`dumper_a_fold`), through every cast,
-each step in 64 signed bits, over literals, enumerators, the unary operators and the arithmetic,
-shift and bitwise binary operators, and refuses a label the two fold apart - a narrowing cast
-(`(signed char)255`), an overflow of a narrower type (`1 << 31`), unsigned 64-bit arithmetic, a
-literal past 63 bits; a label that fold has no value of is clang's alone. Two labels
+A `case` label's value is clang's (`c_fold`) - through every cast and in the label's own width,
+so a narrowing cast, an overflow of a narrower type and unsigned 64-bit arithmetic fold as clang
+folds them - and Dumper A writes clang's value of every label. Two labels
 are duplicates when their values converted to the switch's promoted controlling type are equal,
 as clang compares them (`case 0` and `case 4294967296L` under an `int`), which is invalid C; the
 C-IR keeps the label's own value, as Dumper A writes it. A `case` outside a switch is invalid C.

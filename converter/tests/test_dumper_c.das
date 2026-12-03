@@ -227,11 +227,12 @@ def test_pipeline_dumper_c(t : T?) {
     }
 }
 
-[test(description = "every integer type's minimum through Dumper C - a wide character constant, `-2147483647 - 1`, a cast of `0x80000000`, LLONG_MIN, an enumerator, a static initializer, a case label - converts to das that compiles and prints what the native build prints", timeout = 600)]
-def test_dumper_c_int_minimums(t : T?) {
-    let dir = path_join(test_temp_dir(), "int_minimums")
+// C fixture `name` under converter/tests/fixtures through Dumper C and interp: its exit code and
+// output against the native build's
+def private matches_native(t : T?; name : string) {
+    let dir = path_join(test_temp_dir(), name)
     mkdir_rec(dir)
-    let fixture = "converter/tests/fixtures/int_minimums.c"
+    let fixture = "converter/tests/fixtures/{name}.c"
     let bin = path_join(dir, "native")
     var want, have : string
     let built = run_and_capture([default_clang(), "-w", "-funsigned-char", "-o", bin, fixture], want, 120.0)
@@ -242,4 +243,14 @@ def test_dumper_c_int_minimums(t : T?) {
     let have_rc = run_and_capture(argv, have, 600.0)
     t |> equal(have_rc, want_rc, have)
     t |> equal(join([for (ln in split(have, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n"), want)
+}
+
+[test(description = "every integer type's minimum through Dumper C - a wide character constant, `-2147483647 - 1`, a cast of `0x80000000`, LLONG_MIN, an enumerator, a static initializer, a case label, a wide character case label - converts to das that compiles and prints what the native build prints", timeout = 600)]
+def test_dumper_c_int_minimums(t : T?) {
+    matches_native(t, "int_minimums")
+}
+
+[test(description = "wide, u and U character constants through Dumper C - top bit set, negative, past 0xFFFF - as case labels, enumerators, an array size, static initializers, bit-field widths and operands of -, casts, ?: and <, and case labels a narrowing cast, an int overflow or unsigned 64-bit arithmetic decides, print what the native build prints", timeout = 600)]
+def test_dumper_c_wide_char_constants(t : T?) {
+    matches_native(t, "wide_char_constants")
 }

@@ -10,7 +10,7 @@ static const int table[] = { INT_MIN, -2147483647 - 1, (int)0x80000000 };
 static int kind(int v) {
     switch (v) {
     case INT_MIN: return 1;
-    case -2147483647: return 2;
+    case L'\x80000001': return 2;
     case -1: return 3;
     default: return 0;
     }
