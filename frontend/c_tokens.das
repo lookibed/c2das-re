@@ -512,7 +512,7 @@ def private earliest(unit : CUnit; var best : Met; m : Met) {
 // why pragma `pr` is refused (`REFUSED_PRAGMAS`, matched by its first tokens), "" when the C-IR passes it by
 def private pragma_refusal(pr : PpPragma) : string {
     return "" if (pr.ident)
-    // queue row F4: a loop hint's count the reader does not evaluate - a macro or an expression
+    // queue row H1: a loop hint's count the reader does not evaluate (an expression)
     return "the pragma '#pragma {pr.text}' is not parsed" if (pr.unparsed)
     for (refused in REFUSED_PRAGMAS) {
         return "the pragma '#pragma {pr.text}' is not parsed" if (pr.head == refused || pr.head2 == refused)
