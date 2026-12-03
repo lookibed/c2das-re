@@ -360,6 +360,7 @@ def test_dumper_c_pragma_loop_exprs(t : T?) {
         ("#pragma unroll (1 + n)", "3:21: expression is not an integer constant expression"),
         ("#pragma unroll ((void*)0 == 0)", "3:17: expression is not an integer constant expression"),
         ("#pragma unroll (1 / 0)", "3:17: expression is not an integer constant expression"),
+        ("#pragma unroll (1 ? 2 : n)", "3:17: expression is not an integer constant expression"),
         ("#pragma clang loop vectorize_width(n, fixed)", "3:36: expression is not an integer constant expression"),
         ("#pragma unroll (2 * 0 - 1)", "3:23: invalid value '-1'; must be positive"),
         ("#pragma unroll (-E4)", "3:17: invalid value '-4'; must be positive"),

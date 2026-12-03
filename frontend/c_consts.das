@@ -627,6 +627,9 @@ def private hint_count_value(var r : CIr; var p : CParser; n : int; allow_zero :
     if (!folded) {
         c_clang_error(r, c_where(p.unit, not_constant_place(r, p, n)), "expression is not an integer constant expression")
         return false
+    } elif (not_constant_place(r, p, n, true) >= 0) {
+        c_clang_error(r, c_where(p.unit, p.ast.nodes[n].tok), "expression is not an integer constant expression")
+        return false
     }
     let unsigned_value = !r.pool[t].is_signed
     let positive = unsigned_value ? (allow_zero || v != 0l) : (allow_zero ? v >= 0l : v > 0l)
@@ -650,8 +653,10 @@ def private expr_place(p : CParser; n : int) : int {
 }
 
 // the token of the part of node `n` that keeps it from being an integer constant expression, where
-// clang's check names it: the first operand that folds to no value, else `n` itself
-def private not_constant_place(var r : CIr; var p : CParser; n : int) : int {
+// clang's check names it: the first operand that folds to no value, else `n` itself; with `parts_only`,
+// for a node that folds, the first part that does not - an unevaluated operand of `?:`, `&&` or `||`
+// that clang's check still rejects -, -1 for none
+def private not_constant_place(var r : CIr; var p : CParser; n : int; parts_only : bool = false) : int {
     let node = p.ast.nodes[n]
     var parts : array<int>
     if (node.kind == CNode.PAREN || node.kind == CNode.UNARY) {
@@ -665,9 +670,15 @@ def private not_constant_place(var r : CIr; var p : CParser; n : int) : int {
     }
     for (part in parts) {
         var v = 0l
-        return not_constant_place(r, p, part) if (part >= 0 && !c_fold_node(r, p, part, v))
+        if (part >= 0) {
+            let folds = c_fold_node(r, p, part, v)
+            return not_constant_place(r, p, part) if (!folds && !parts_only)
+            return part if (!folds)
+            let inner = parts_only ? not_constant_place(r, p, part, true) : -1
+            return inner if (inner >= 0)
+        }
     }
-    return node.tok
+    return parts_only ? -1 : node.tok
 }
 
 // pool type `t` as clang's diagnostics print it: a pointer `T *`, any other type its spelling
