@@ -251,7 +251,7 @@ def test_line(t : T?) {
     t |> equal(pp.diags |> length, 0)
 }
 
-[test(description = "a #line number is read as clang 22 reads it, C99 6.10.4p3 leaving one past 2147483647 undefined: decimal digits into clang's 32-bit unsigned line, which wraps, an error only where a digit makes the value smaller - 5000000000 and 9999999999 read 705032704 and 1410065407, while 4294967296, 4294967300, 42949672950, 2^64 and 30 digits are errors; a leading 0 warns that the number is decimal; a byte that is no digit is the error at that byte; a line marker the same, in its own words")]
+[test(description = "a #line number is read as clang 22 reads it, C99 6.10.4p3 leaving one past 2147483647 undefined: decimal digits into clang's 32-bit unsigned line, which wraps, an error only where a digit makes the value smaller - 5000000000 and 9999999999 read 705032704 and 1410065407, while 4294967296, 4294967300, 42949672950, 2^64 and 30 digits are errors; a leading 0 warns that the number is decimal; a byte that is no digit is the error at that byte, unless a digit before it made the value smaller; a line marker the same, in its own words")]
 def test_line_number_as_clang_reads_it(t : T?) {
     var pp <- started([("main.c", ("#line 5000000000\na\n#line 9999999999\nb\n#line 0\nc\n#line 010\nd\n#line 000005000000000\ne\n" +
                                    "# 5000000000 \"m.c\"\nf\n# 010 \"m.c\"\ng\n"))])
@@ -270,6 +270,9 @@ def test_line_number_as_clang_reads_it(t : T?) {
                                   "E 6:8 #line directive requires a simple digit sequence | E 7:9 #line directive requires a simple digit sequence | " +
                                   "E 8:8 #line directive requires a simple digit sequence | E 9:3 line marker directive requires a positive integer argument | " +
                                   "E 10:4 GNU line marker directive requires a simple digit sequence"))
+    var late <- started([("main.c", "#line 99999999999x\n# 99999999999x \"f\"\nz\n")])
+    t |> equal(stream(late), "z")
+    t |> equal(diagnostics(late), "E 1:7 {positive} | E 2:3 line marker directive requires a positive integer argument")
 }
 
 [test(description = "#line takes any number up to 4294967295, clang's unsigned line, and the presumed line wraps past it as clang's does")]

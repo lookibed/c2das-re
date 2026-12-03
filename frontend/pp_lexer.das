@@ -199,7 +199,7 @@ enum private UcnFault {
     basic
     surrogate
     unknown_name    //!< a named one whose name clang's table does not hold
-    incomplete      //!< `\N\{\}`, a `\N\{` no `\}` closes, a `\N` with no `\{`: no UCN, its backslash a token alone
+    incomplete      //!< `\N\{\}`, an empty name: no UCN, its backslash a token alone
 }
 
 //! A UCN read at a backslash: the code point it names, the index past it, whether its digits run past
@@ -251,12 +251,12 @@ def private hangul_syllable(p : uint8 const?; from, stop : int) : int {
     return -1 if (!starts_with_text(p, from, stop, prefix))
     var at = from + length(prefix)
     let l = longest_jamo(p, at, stop, HANGUL_L)
-    at += l >= 0 ? length(HANGUL_L[l]) : 0
+    at += length(HANGUL_L[l])
     let v = longest_jamo(p, at, stop, HANGUL_V)
     at += v >= 0 ? length(HANGUL_V[v]) : 0
     let t = longest_jamo(p, at, stop, HANGUL_T)
-    at += t >= 0 ? length(HANGUL_T[t]) : 0
-    return -1 if (l < 0 || v < 0 || t < 0 || at != stop)
+    at += length(HANGUL_T[t])
+    return -1 if (v < 0 || at != stop)
     return 0xAC00 + (l * length(HANGUL_V) + v) * length(HANGUL_T) + t
 }
 
@@ -309,10 +309,9 @@ def private block_code_point(p : uint8 const?; from, stop : int; q : uint8 const
         let kept = int(unsafe(q[i])) - UCN_PREFIX_BASE
         i++
         var len = kept
-        let same = kept <= m
-        m = same ? kept : m
+        m = min(kept, m)
         while (int(unsafe(q[i])) != ':') {
-            if (same && m == len && m < n && unsafe(p[from + m]) == unsafe(q[i])) {
+            if (m == len && m < n && unsafe(p[from + m]) == unsafe(q[i])) {
                 m++
             }
             len++
@@ -325,7 +324,7 @@ def private block_code_point(p : uint8 const?; from, stop : int; q : uint8 const
             cp = cp * 16 + (is_number(c) ? c - '0' : c - 'A' + 10)
             i++
         }
-        return cp if (same && m == n && len == n)
+        return cp if (m == n && len == n)
         i += int(unsafe(q[i])) == ',' ? 1 : 0
     }
     return -1
@@ -355,8 +354,8 @@ def pp_ucn_name(p : uint8 const?; from, stop : int) : int {
 }
 
 //! the UCN at `p[i]`, a backslash, of the `len` bytes at `p`: `\uXXXX`, `\UXXXXXXXX`, the delimited
-//! `\u{...}` and the named `\N{...}` clang reads, a name to its first `}`; a pasted name's
-//! malformed one reads as far as it goes
+//! `\u{...}` and the named `\N{...}` clang reads, a name to its first `}`, which every token the
+//! identifier and pp-number rules take holds
 [arch(at="ARCHITECTURE.md#pp-tokens")]
 def private read_ucn(p : uint8 const?; i, len : int) : Ucn {
     let kind = i + 1 < len ? int(unsafe(p[i + 1])) : 0
@@ -366,11 +365,11 @@ def private read_ucn(p : uint8 const?; i, len : int) : Ucn {
         while (delimited && u.stop < len && int(unsafe(p[u.stop])) != '}') {
             u.stop++
         }
-        u.incomplete = !delimited || u.stop >= len || u.stop == i + 3
+        u.incomplete = u.stop == i + 3
         let cp = u.incomplete ? -1 : pp_ucn_name(p, i + 3, u.stop)
         u.unknown = !u.incomplete && cp < 0
         u.cp = uint(max(cp, 0))
-        u.stop = u.incomplete ? i + 1 : u.stop + 1
+        u.stop++
         return u
     }
     let digits = kind == 'u' ? 4 : 8

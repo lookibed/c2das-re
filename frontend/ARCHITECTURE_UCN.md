@@ -63,9 +63,9 @@ A pp-number (`pp_number`) reads a UCN of every spelling - `\uXXXX`, `\UXXXXXXXX`
 whitespace ends the number before its backslash, and any other continues it, a code point past
 U+10FFFF too, as clang lexes them. In an `#if` character constant (`named_escape`, `pp_eval.das`)
 the escape's value is the code point, checked as a numeric UCN's; a missing `{`, a missing `}`, an
-empty name and an unknown one are clang's four errors. The C-token stage reads a named UCN in an
-identifier through the same lookup (`names_basic_character`). A named escape in any other literal
-stays unread (`compare/pp` `impl_ucn.c`), and so does a UCN, numeric or named, in a `#line` or
-line-marker file name (`unescape_line_name`, section 10): its letter stands for itself as an unknown
-escape's does (`a\u03b1` names `au03b1`), where clang decodes it and, refusing it, ignores the
-directive with its error.
+empty name and an unknown one are clang's four errors. The C-token stage sees the identifier's
+symbol, the decoded name. A named escape in any other literal stays unread (`compare/pp`
+`impl_ucn.c`), and so does a UCN, numeric or named, in a `#line` or line-marker file name
+(`unescape_line_name`, section 10): its letter stands for itself as an unknown escape's does
+(`a\u03b1` names `au03b1`), where clang decodes it and, refusing it, ignores the directive with its
+error.

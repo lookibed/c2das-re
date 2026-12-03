@@ -380,42 +380,6 @@ def private number_kind(data : uint8 const?; len : int) : int {
     return int(is_int_suffix(data, whole, stop) ? CTok.INT_CONSTANT : CTok.EOF)
 }
 
-def private hex_value(b : int) : int => b <= '9' ? b - '0' : (b | 0x20) - 'a' + 10
-
-//! the identifier spelled by the `len` bytes at `data` holds a universal character name C11
-//! 6.4.3p2 forbids: one naming a character below U+00A0 other than `$`, `@` and a backquote, a
-//! surrogate, a code point past U+10FFFF, or a name `\N{...}` clang does not know; the pp-lexer
-//! takes only well-formed UCNs into an identifier
-[arch(at="ARCHITECTURE_PARSER.md#c-tokens")]
-def private names_basic_character(data : uint8 const?; len : int) : bool {
-    var i = 0
-    while (i < len) {
-        if (byte_of(data, i) != '\\') {
-            i++
-            continue
-        }
-        var value = 0l
-        var digits = byte_of(data, i + 1) == 'u' ? 4 : 8
-        if (byte_of(data, i + 1) == 'N') {
-            var close = i + 3
-            while (close < len && byte_of(data, close) != '}') {
-                close++
-            }
-            value = int64(pp_ucn_name(data, i + 3, close))
-            return true if (value < 0l)
-            digits = close - i - 1
-        } else {
-            for (d in range(digits)) {
-                value = value * 16l + int64(hex_value(byte_of(data, i + 2 + d)))
-            }
-        }
-        let basic = value < int64(0xA0) && value != int64(0x24) && value != int64(0x40) && value != int64(0x60)
-        return true if (basic || (value >= int64(0xD800) && value <= int64(0xDFFF)) || value > int64(0x10FFFF))
-        i += 2 + digits
-    }
-    return false
-}
-
 //! the provider of one file in memory, the bytes of a preprocessed unit: read once, the bytes
 //! moved to the lexer
 class private TextProvider : PpFileProvider {
@@ -485,8 +449,6 @@ def private c_kind_of(var unit : CUnit) : int {
     if (k == int(PpTok.IDENTIFIER)) {
         let sym = unit.pp.tok.tok.sym
         return unit.kind_of_sym[sym] if (sym < length(unit.kind_of_sym) && unit.kind_of_sym[sym] != 0)
-        let span = pp_token_span(unit.pp)
-        return int(CTok.EOF) if (names_basic_character(span.data, span.len))
         if (sym >= length(unit.kind_of_sym)) {
             unit.kind_of_sym |> resize(max(sym + 1, 2 * length(unit.kind_of_sym)))
         }
@@ -705,7 +667,7 @@ def c_tokens_read(var unit : CUnit) : bool {
                                      file = colon.file, line = colon.line, col = colon.expanded ? colon.col : colon.col + 1))
             continue
         } elif (kind == int(CTok.EOF)) {
-            let what = pk == int(PpTok.PP_NUMBER) ? "invalid numeric constant" : pk == int(PpTok.IDENTIFIER) ? "invalid universal character name in" : "stray"
+            let what = pk == int(PpTok.PP_NUMBER) ? "invalid numeric constant" : "stray"
             let at = kept(unit, kind)
             unit.err = "{c_file_name(unit, at.file)}:{at.line}:{at.col}: {what} '{pp_token_spelling(unit.pp)}'"
             break

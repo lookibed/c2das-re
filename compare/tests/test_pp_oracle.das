@@ -1003,6 +1003,12 @@ def test_ucn_names_generator(t : T?) {
     generate_ucn_names("XYZ;NAME;Lo;;\n", "", "9.9.9", error)
     t |> equal(error, "UnicodeData.txt: `XYZ;NAME;Lo;;` is no `<code point>;<name>;...` row")
     error = ""
+    generate_ucn_names(";NAME;Lo;;\n", "", "9.9.9", error)
+    t |> equal(error, "UnicodeData.txt: `;NAME;Lo;;` is no `<code point>;<name>;...` row")
+    error = ""
+    generate_ucn_names("1000000;NAME;Lo;;\n", "", "9.9.9", error)
+    t |> equal(error, "UnicodeData.txt: `1000000;NAME;Lo;;` is no `<code point>;<name>;...` row")
+    error = ""
     generate_ucn_names("", "FEFF;BOM\n", "9.9.9", error)
     t |> equal(error, "NameAliases.txt: `FEFF;BOM` is no `<code point>;<alias>;<kind>` row")
     error = ""
