@@ -1495,3 +1495,16 @@ def test_every_identifier_lookalike(t : T?) {
         "0:41:2 treating Unicode character <U+FF5E> as an identifier character rather than as '~' symbol"
     ], ""))
 }
+
+[test(description = "a lookalike's warning inside a name a line splice crosses stands at the character's own line and column (clang 22 -E: probes fixup_b/D1 s3.c, s4.c)")]
+def test_lookalike_across_splices(t : T?) {
+    let cases <- [
+        ("int a\\\nb\xe2\x80\x8bc;\n", "0:2:2 identifier contains Unicode character <U+200B> that is invisible in some environments"),
+        ("int ab\xe2\x80\x8b\\\nc\xe2\x80\x8bd;\n", "0:1:7 identifier contains Unicode character <U+200B> that is invisible in some environments | 0:2:2 identifier contains Unicode character <U+200B> that is invisible in some environments"),
+    ]
+    for (c in cases) {
+        var pp <- started([("main.c", c._0)])
+        stream(pp)
+        t |> equal(lexer_diagnostics(pp), c._1)
+    }
+}

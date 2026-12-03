@@ -1486,3 +1486,20 @@ def test_system_switch_before_a_later_one(t : T?) {
     let files <- [("h.h", "#define M(x) _Pragma(\"GCC system_header\") x\nM(\n# 20 \"h.h\" 3\n1)\n#define X 1\n#define X 2\n")]
     t |> equal(expanded("#include \"h.h\"\nint main;\n", files).diags, "")
 }
+
+[test(description = "a place measured past a token's first byte or past a line's last token counts a line splice inside the token as clang does: an escape's byte, a #line name's bad byte, an exponent, a line's end after a spliced token (clang 22 -E and -fsyntax-only: probes fixup_b/D1)")]
+def test_places_across_splices(t : T?) {
+    let cases <- [
+        ("#pragma pack(push, ab\\\ncd\n", "W 2:3 missing ')' after '#pragma pack' - ignoring"),
+        ("#define F(x\\\ny\nF\n", "E 2:2 expected comma in macro parameter list"),
+        ("#if 'a\\\\\nq' \n#endif\n", "W 1:7 unknown escape sequence '\\q' | W 1:5 multi-character character constant"),
+        ("#if '\\\\\n400'\n#endif\n", "E 1:6 octal escape sequence out of range"),
+        ("#line 5 \"a\\\n\xff\"\nx\n", "W 2:1 illegal character encoding in string literal"),
+        ("#embed <ab\\\ncd\n", "W 1:2 #embed is a C23 extension | E 2:3 expected '>'"),
+        ("#if 1 +\\\n\n#endif\n", "E 1:8 expected value in expression"),
+        ("#if 0x1\\\np\n#endif\n", "E 2:1 exponent has no digits"),
+    ]
+    for (c in cases) {
+        t |> equal(expanded(c._0).diags, c._1)
+    }
+}
