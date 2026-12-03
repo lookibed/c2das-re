@@ -175,3 +175,31 @@ section"), each ending the line. Each kind gives a name section flags (`section_
 with a prior #pragma section" at the kind, and an empty name gives none. Every error is the compile's,
 so the print view raises none. The pragma changes no value a program computes, so the C-IR passes it
 by, as Dumper A writes nothing for it.
+
+## 108. Loop hints {#pp-pragma-loop-hints}
+
+`#pragma clang loop`, `unroll`, `GCC unroll`, `nounroll`, `unroll_and_jam` and `nounroll_and_jam` are
+read by `loop_hint` after their ledger entry is made, their operands macro-expanded as clang's compile
+reads them (section 104). A well-formed one sets the entry's `hint` (the name clang's placement error
+gives it; `GCC unroll`'s is `unroll`), its annotation column (the `#`'s, a `_Pragma`'s) and its options
+in `pp.loop_options`, each with its category (vectorize, interleave, unroll, unroll_and_jam, pipeline,
+distribute, vectorize_predicate), whether it is a count, a state's `disable`, and the name clang's
+compatibility error gives it: `unroll(enable)`, `vectorize_width(4)`, `#pragma unroll(4)`, `#pragma
+nounroll`, and `#pragma unroll` for a count of 0 or 1, which clang takes as `disable`. clang's handler
+errors end the pragma with no hint, each at its token: "missing option; expected vectorize, ...",
+"invalid option '<x>'; expected ...", "expected '('", "expected ')'"; a token after a complete form is
+its warning "extra tokens at end of '#pragma <name>' - ignored", the pragma dropped, as is any operand
+of `nounroll` and `nounroll_and_jam`. A count is an integer literal; one clang's parser rejects (0 for a
+`clang loop` count, a negative one, one past `INT_MAX`) and a state no option takes ("invalid argument;
+expected ...") are kept as the hint's `hint_error`, which the parser raises where it takes the hint, as
+clang's parser does. A count spelled as an expression in parentheses, or any other operand the reader
+does not evaluate, leaves the entry `unparsed`, refused by the C reader at its place.
+
+The parser takes the hints at a statement's place only (`loop_hints`): each one's `hint_error` first,
+then `expected statement` before a `}`, "expected a for, while, or do-while loop to follow '#pragma
+<name>'" at a next token that is no `for`, `while` or `do` (the first hint's name), and clang's check
+by category in hint order: a second state or a second count of one category is "duplicate directives",
+and a state with a count is "incompatible directives" when the state is `disable` or the category is
+`unroll` or `unroll_and_jam`; each at the second option's pragma name. Between a record's members it is
+"this pragma cannot appear in struct declaration"; anywhere else it is refused as any `CTok.UNKNOWN`
+token is. A hint changes no value a program computes, so the C-IR has no trace of it, as Dumper A's.

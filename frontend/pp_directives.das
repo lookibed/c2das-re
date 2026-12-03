@@ -174,6 +174,23 @@ struct PpPragma {
     head2 : string      //!< its first two tokens' spellings, a blank between; `head` alone when it has one
     unprinted : bool    //!< a `_Pragma`'s that the operands of a pragma clang's -E prints unexpanded expand to: -E prints no line of it
     scoped_col : int    //!< a well-formed `STDC` switch or `FENV_ROUND`, which clang's parser takes only at file scope or a compound statement's start: the column its error names; 0 for any other
+    hint : string       //!< a well-formed loop hint: its name as clang's placement error names it (`clang loop`, `unroll`, `nounroll`, `unroll_and_jam`, `nounroll_and_jam`); "" for any other
+    hint_col : int      //!< a loop hint's annotation column: the `#`'s, a `_Pragma`'s
+    hint_first : int    //!< a loop hint's options: `pp.loop_options` from `hint_first`, `hint_count` of them
+    hint_count : int
+    hint_error : string //!< the error clang's parser gives the hint's operands where it takes the hint: an argument no option takes, a count out of range
+    hint_error_col : int
+    unparsed : bool     //!< a loop hint whose operands the reader does not evaluate, a macro or an expression among them: refused
+}
+
+//! One option of a loop hint, as clang's compatibility check reads it: its category, a state or a
+//! numeric one, a state's `disable`, how clang's error names it and the column it places it at.
+struct PpLoopOption {
+    category : string
+    numeric : bool
+    disable : bool
+    shown : string
+    col : int
 }
 
 //! What a `#pragma pack` does.
@@ -483,6 +500,7 @@ struct Preprocessor {
     pack_stack : array<PpPackSlot>
     pack_now : int
     ms_now : bool                       //!< `#pragma ms_struct on` is in force
+    pragma_hash_col : int               //!< the column of the `#` of the `#pragma` line being done
     in_unprinted_operands : bool        //!< the operands of a pragma clang's -E prints unexpanded are being macro-expanded
     print_view : bool                   //!< the stream clang's -E prints is read: a pragma -E prints unexpanded keeps its operands as written
     pulling : bool                      //!< a pragma's operands are read one expanded token at a time, as clang's compile reads them
@@ -503,6 +521,7 @@ struct Preprocessor {
     sym_show : int
     sym_push_macro : int
     sym_pop_macro : int
+    loop_options : array<PpLoopOption>  //!< the options of every loop hint, each hint's in a run (`PpPragma.hint_first`)
     section_flags : table<string; int>  //!< `#pragma clang section`'s section names, each with the flags its kind gives it
     pushed_macros : table<int; array<int>>  //!< `#pragma push_macro`'s saved definitions of a name, -1 for none, -3 for the builtin the name is
     last_tok : PpToken                  //!< the directive's last token read
@@ -2799,7 +2818,26 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
         clang_section(pp)
     }
     return if (layout_pragma(pp, at))
+    let kept = length(pp.pragmas)
     ledger_pragma(pp, at)
+    let from = loop_hint_operands(pp)
+    if (length(pp.pragmas) > kept && !pp.print_view && from > 0) {
+        let pulled = pulled_operands(pp, from) {
+            loop_hint(pp, at, from, pp.pragmas[kept])
+        }
+        if (!pulled) {
+            loop_hint(pp, at, from, pp.pragmas[kept])
+        }
+    }
+}
+
+//! where a loop hint's operands start in `pp.line` (after `clang loop`, `GCC unroll`, `unroll`,
+//! `nounroll`, `unroll_and_jam`, `nounroll_and_jam`), 0 for another pragma
+def private loop_hint_operands(var pp : Preprocessor) : int {
+    let word = line_word(pp, 0)
+    return 2 if ((word == "GCC" && line_word(pp, 1) == "unroll") || (word == "clang" && line_word(pp, 1) == "loop"))
+    return 1 if (word == "unroll" || word == "nounroll" || word == "unroll_and_jam" || word == "nounroll_and_jam")
+    return 0
 }
 
 //! the section flags clang's `#pragma clang section` gives kind `kind` (read 1, write 2, zero-init 4,
@@ -3194,6 +3232,7 @@ def private active_directive(var pp : Preprocessor; hash, at : PpToken; d : PpDi
     } elif (d == PpDirective.error || d == PpDirective.warning) {
         diagnose_at(pp, d == PpDirective.error ? PpSeverity.error : PpSeverity.warning, at, message_text(pp_rest_of_line(pp.lx)), true)
     } elif (d == PpDirective.pragma) {
+        pp.pragma_hash_col = hash.col
         do_pragma(pp, at)
     } elif (d == PpDirective.ident) {
         do_ident(pp, at)
@@ -3276,3 +3315,185 @@ def pp_next_directive_token(var pp : Preprocessor) : bool {
     }
     return false
 }
+
+//! the clang loop options: each one's category, and whether it takes a count
+let private LOOP_OPTIONS <- {"vectorize" => ("vectorize", false), "vectorize_width" => ("vectorize", true), "interleave" => ("interleave", false),
+                             "interleave_count" => ("interleave", true), "unroll" => ("unroll", false), "unroll_count" => ("unroll", true),
+                             "pipeline" => ("pipeline", false), "pipeline_initiation_interval" => ("pipeline", true),
+                             "vectorize_predicate" => ("vectorize_predicate", false), "distribute" => ("distribute", false)}
+
+let private LOOP_EXPECTED = "expected vectorize, vectorize_width, interleave, interleave_count, unroll, unroll_count, pipeline, pipeline_initiation_interval, vectorize_predicate, or distribute"
+
+//! the loop hint `pr` of `pp.line` at `at`, read as clang's handlers read it: `clang loop` options,
+//! `unroll`, `GCC unroll` and `unroll_and_jam` with or without a count, `nounroll` and
+//! `nounroll_and_jam` alone; a malformed form clang's error, or its warning and the pragma ignored, at
+//! clang's token and no hint; a count is an integer literal, any other operand leaves it `unparsed`
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-loop-hints")]
+def private loop_hint(var pp : Preprocessor; at : PpToken; from : int; var pr : PpPragma) {
+    let word = line_word(pp, 0)
+    let gcc = word == "GCC"
+    let loop = word == "clang"
+    for (i in range(from, length(pp.line))) {
+        if (!pp.pulling && operand_is(pp, i, PpTok.IDENTIFIER) && pp_is_defined(pp, pp.line[i].sym)) {
+            pr.unparsed = true
+            return
+        }
+    }
+    let name_col = pp.pragma_operator ? at.col : pp.line[from - 1].col
+    var opts : array<PpLoopOption>
+    var err : LoopError
+    let read = loop ? loop_options(pp, from, name_col, opts, err) : unroll_option(pp, gcc ? "unroll" : word, from, name_col, opts, err)
+    if (read == LoopRead.unparsed) {
+        pr.unparsed = true
+    } elif (read == LoopRead.hint) {
+        pr.hint = gcc ? "unroll" : loop ? "clang loop" : word
+        pr.hint_col = pp.pragma_operator ? at.col : pp.pragma_hash_col
+        pr.hint_first = length(pp.loop_options)
+        pr.hint_count = length(opts)
+        pp.loop_options |> push_from(opts)
+        pr.hint_error = err.text
+        pr.hint_error_col = pp.pragma_operator ? at.col : err.col
+    }
+}
+
+//! what reading a loop hint's operands gave: a hint, nothing (clang's error or warning raised), or operands the reader does not evaluate
+enum private LoopRead {
+    hint
+    none
+    unparsed
+}
+
+//! the first error clang's parser gives a loop hint's operands, and its column
+struct private LoopError {
+    text : string
+    col : int
+}
+
+// `text` at `h` into `err` when it holds none yet
+def private loop_error(var err : LoopError; h : PpHeld; text : string) {
+    if (empty(err.text)) {
+        err = LoopError(text = text, col = h.col)
+    }
+}
+
+//! a count of a loop hint at `pp.line[i]`, an integer literal with a `-` before it when `negative`:
+//! clang's error into `err` when it is negative, 0 and `allow_zero` unset, or past `INT_MAX`
+def private loop_count(pp : Preprocessor; i : int; negative, allow_zero : bool; var err : LoopError) : int64 {
+    let spelled = held_spelling(pp.line[i], pp.line_text)
+    let value = held_number(pp, i)
+    let place = negative ? pp.line[i - 1] : pp.line[i]
+    if (negative && value != 0l) {
+        loop_error(err, place, "invalid value '-{spelled}'; must be positive")
+    } elif (value == 0l && !allow_zero) {
+        loop_error(err, place, "invalid value '{spelled}'; must be positive")
+    } elif (value > 2147483647l) {
+        loop_error(err, place, "value '{spelled}' is too large")
+    }
+    return negative ? -value : value
+}
+
+//! whether `pp.line[i]` is a decimal integer literal of digits alone
+def private plain_count(var pp : Preprocessor; i : int) : bool {
+    return false if (!operand_is(pp, i, PpTok.PP_NUMBER))
+    let spelled = held_spelling(pp.line[i], pp.line_text)
+    var digits = true
+    peek_data(spelled) $(chars) {
+        for (c in chars) {
+            digits = digits && int(c) >= '0' && int(c) <= '9'
+        }
+    }
+    return digits && length(spelled) < 19
+}
+
+//! `unroll`, `nounroll`, `unroll_and_jam` or `nounroll_and_jam` (`name`) with its operands from `from`
+def private unroll_option(var pp : Preprocessor; name : string; from, col : int; var opts : array<PpLoopOption>; var err : LoopError) : LoopRead {
+    let category = name == "unroll" || name == "nounroll" ? "unroll" : "unroll_and_jam"
+    if (!operand_at(pp, from)) {
+        opts |> push(PpLoopOption(category = category, disable = starts_with(name, "no"), shown = "#pragma {name}", col = col))
+        return LoopRead.hint
+    }
+    if (starts_with(name, "no")) {
+        diagnose_compile(pp, pp.line[from], "extra tokens at end of '#pragma {name}' - ignored")
+        return LoopRead.none
+    }
+    let paren = operand_is(pp, from, PpTok.LPAREN)
+    var i = paren ? from + 1 : from
+    let negative = operand_is(pp, i, PpTok.MINUS)
+    if (negative) {
+        i++
+    }
+    return LoopRead.unparsed if (!plain_count(pp, i))
+    if (paren && !operand_is(pp, i + 1, PpTok.RPAREN)) {
+        return LoopRead.unparsed if (operand_at(pp, i + 1))
+        diagnose_compile_as(pp, PpSeverity.error, line_end(pp), "expected ')'")
+        return LoopRead.none
+    }
+    let end = paren ? i + 2 : i + 1
+    if (operand_at(pp, end)) {
+        diagnose_compile(pp, pp.line[end], "extra tokens at end of '#pragma {name}' - ignored")
+        return LoopRead.none
+    }
+    let value = loop_count(pp, i, negative, true, err)
+    let shown = value > 1l ? "#pragma {name}({held_spelling(pp.line[i], pp.line_text)})" : "#pragma {name}"
+    opts |> push(PpLoopOption(category = category, numeric = value > 1l, disable = value <= 1l, shown = shown, col = col))
+    return LoopRead.hint
+}
+
+//! the states a clang loop option takes, as its error lists them
+def private loop_states(option : string) : string {
+    return "'enable', 'full' or 'disable'" if (option == "unroll")
+    return "'enable' or 'disable'" if (option == "distribute")
+    return "'disable'" if (option == "pipeline")
+    return "'enable', 'assume_safety' or 'disable'"
+}
+
+//! the `clang loop` options of `pp.line` from `from`, each `name(value)`
+def private loop_options(var pp : Preprocessor; from, col : int; var opts : array<PpLoopOption>; var err : LoopError) : LoopRead {
+    var i = from
+    if (!operand_is(pp, i, PpTok.IDENTIFIER)) {
+        diagnose_compile_as(pp, PpSeverity.error, i < length(pp.line) ? pp.line[i] : line_end(pp), "missing option; {LOOP_EXPECTED}")
+        return LoopRead.none
+    }
+    while (operand_is(pp, i, PpTok.IDENTIFIER)) {
+        let option = pp_name(pp, pp.line[i].sym)
+        if (!key_exists(LOOP_OPTIONS, option)) {
+            diagnose_compile_as(pp, PpSeverity.error, pp.line[i], "invalid option '{option}'; {LOOP_EXPECTED}")
+            return LoopRead.none
+        }
+        if (!operand_is(pp, i + 1, PpTok.LPAREN)) {
+            diagnose_compile_as(pp, PpSeverity.error, i + 1 < length(pp.line) ? pp.line[i + 1] : line_end(pp), "expected '('")
+            return LoopRead.none
+        }
+        let v = i + 2
+        if (!operand_is(pp, v + 1, PpTok.RPAREN)) {
+            return LoopRead.unparsed if (operand_at(pp, v + 1) || !operand_at(pp, v))
+            diagnose_compile_as(pp, PpSeverity.error, line_end(pp), "expected ')'")
+            return LoopRead.none
+        }
+        let kind = LOOP_OPTIONS?[option] ?? ("", false)
+        let value = held_spelling(pp.line[v], pp.line_text)
+        if (kind._1) {
+            if (option == "vectorize_width" && (value == "scalable" || value == "fixed")) {
+                opts |> push(PpLoopOption(category = kind._0, numeric = true, shown = "{option}({value})", col = col))
+            } elif (!plain_count(pp, v)) {
+                return LoopRead.unparsed
+            } else {
+                loop_count(pp, v, false, false, err)
+                opts |> push(PpLoopOption(category = kind._0, numeric = true, shown = "{option}({value})", col = col))
+            }
+        } else {
+            let states = loop_states(option)
+            if (!operand_is(pp, v, PpTok.IDENTIFIER) || find(states, "'{value}'") < 0) {
+                loop_error(err, pp.line[v], "invalid argument; expected {states}")
+            }
+            opts |> push(PpLoopOption(category = kind._0, disable = value == "disable", shown = "{option}({value})", col = col))
+        }
+        i = v + 2
+    }
+    if (operand_at(pp, i)) {
+        diagnose_compile(pp, pp.line[i], "extra tokens at end of '#pragma clang loop' - ignored")
+        return LoopRead.none
+    }
+    return LoopRead.hint
+}
+

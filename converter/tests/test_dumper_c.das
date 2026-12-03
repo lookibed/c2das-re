@@ -317,6 +317,15 @@ def test_dumper_c_pragma_clang_section(t : T?) {
     t |> equal(both_refuse("cs_conflict.c", "#pragma clang section data=\".s\" bss=\".s\"\nint g = 1;\n"), "1:33: this causes a section type conflict with a prior #pragma section")
 }
 
+[test(description = "loop hints through Dumper C - `clang loop` options, `unroll` with and without a count (a macro's too), `GCC unroll`, `nounroll`, `unroll_and_jam`, `nounroll_and_jam`, `_Pragma`, after a label and an `if`, malformed forms clang ignores - print what the native build prints and give Dumper A's C-IR; a hint before no loop and a duplicate option are clang's error at clang's place (clang 22.1.8: probes d1/pragma_loop_hints.c, lh2.c, lh/c01.c)", timeout = 600)]
+def test_dumper_c_pragma_loop_hints(t : T?) {
+    matches_native(t, "pragma_loop_hints")
+    t |> equal(both_dumpers("converter/tests/fixtures/pragma_loop_hints.c", DumpInputs()), "")
+    // clang refuses each: clang 22.1.8 -fsyntax-only gives the error at the same line and column
+    t |> equal(both_refuse("lh_noloop.c", "int f(void) \{ int s = 0;\n#pragma clang loop unroll(enable)\n s++; return s; \}\n"), "3:2: expected a for, while, or do-while loop to follow '#pragma clang loop'")
+    t |> equal(both_refuse("lh_dup.c", "int f(void) \{ int s = 0;\n#pragma unroll 4\n#pragma unroll 8\n for (;;) break; return s; \}\n"), "3:9: duplicate directives '#pragma unroll(4)' and '#pragma unroll(8)'")
+}
+
 [test(description = "#pragma STDC through Dumper C: every switch with each value, FENV_ROUND with each mode and a macro's, at file scope and at a compound statement's start, and the malformed forms anywhere give Dumper A's C-IR; a well-formed one anywhere else is clang's error at its place, refused by Dumper A too", timeout = 600)]
 def test_dumper_c_pragma_stdc(t : T?) {
     t |> equal(both_dumpers("converter/tests/fixtures/pragma_stdc.c", DumpInputs()), "")

@@ -489,7 +489,7 @@ def private member_declarations(var p : CParser) : int {
     while (!p.failed && kind(p) != int(CTok.RBRACE)) {
         if (pass_pragmas(p, false, true, false)) {
             continue
-        } elif (annot(p) == CAnnot.stdc || annot(p) == CAnnot.ms_struct) {
+        } elif (annot(p) == CAnnot.stdc || annot(p) == CAnnot.ms_struct || annot(p) == CAnnot.loop) {
             stop(p, "this pragma cannot appear in struct declaration")
             break
         } elif (accept(p, CTok.SEMI)) {
@@ -1857,13 +1857,76 @@ def private misplaced_pragma(var p : CParser) {
 }
 
 //! the pragma annotations at a statement's place passed by as clang's parser takes them there: a
-//! pack's, a STDC one's refused (`misplaced_pragma`); true when one was passed
+//! pack's, a loop hint's before a loop (`loop_hints`), a STDC one's refused (`misplaced_pragma`); true
+//! when one was passed
 def private statement_pragmas(var p : CParser) : bool {
     let passed = pass_pragmas(p, false, true, true)
     if (annot(p) == CAnnot.stdc) {
         misplaced_pragma(p)
+    } elif (annot(p) == CAnnot.loop) {
+        loop_hints(p)
+        return true
     }
     return passed
+}
+
+// clang's error `what` at column `col` of the line of annotation token `t`
+def private stop_at_hint(var p : CParser; t, col : int; what : string) {
+    if (!p.failed) {
+        let tok = p.unit.toks[t]
+        p.failed = true
+        p.failed_at = t
+        p.err = "{c_file_name(p.unit, tok.file)}:{tok.line}:{col}: {what}"
+    }
+    p.pos = p.last
+}
+
+//! the loop hints at the cursor, at a statement's place, passed by as clang's parser takes them: each
+//! one's operand error first, then `expected statement` before a `}`, clang's error for a statement
+//! that is no `for`, `while` or `do`, and clang's check of their options by category - a second state
+//! or count of one category a duplicate, a count with a `disable` (or any unroll state) incompatible
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-loop-hints")]
+def private loop_hints(var p : CParser) {
+    let first = p.pos
+    while (annot(p) == CAnnot.loop) {
+        let pr & = unsafe(p.unit.pp.pragmas[p.unit.toks[p.pos].annot_pragma])
+        if (!empty(pr.hint_error)) {
+            stop_at_hint(p, p.pos, pr.hint_error_col, pr.hint_error)
+            return
+        }
+        p.pos++
+    }
+    if (kind(p) == int(CTok.RBRACE)) {
+        stop(p, "expected statement")
+        return
+    } elif (kind(p) != int(CTok.FOR) && kind(p) != int(CTok.WHILE) && kind(p) != int(CTok.DO)) {
+        let name = p.unit.pp.pragmas[p.unit.toks[first].annot_pragma].hint
+        stop(p, "expected a for, while, or do-while loop to follow '#pragma {name}'")
+        return
+    }
+    var states, counts : table<string; PpLoopOption>
+    for (t in range(first, p.pos)) {
+        let pr = p.unit.pp.pragmas[p.unit.toks[t].annot_pragma]
+        for (j in range(pr.hint_first, pr.hint_first + pr.hint_count)) {
+            let o = p.unit.pp.loop_options[j]
+            let prev = o.numeric ? counts?[o.category] ?? PpLoopOption() : states?[o.category] ?? PpLoopOption()
+            if (o.numeric) {
+                counts[o.category] = o
+            } else {
+                states[o.category] = o
+            }
+            if (!empty(prev.shown)) {
+                stop_at_hint(p, t, o.col, "duplicate directives '{prev.shown}' and '{o.shown}'")
+                return
+            }
+            let state = states?[o.category] ?? PpLoopOption()
+            let count = counts?[o.category] ?? PpLoopOption()
+            if (!empty(state.shown) && !empty(count.shown) && (o.category == "unroll" || o.category == "unroll_and_jam" || state.disable)) {
+                stop_at_hint(p, t, o.col, "incompatible directives '{state.shown}' and '{count.shown}'")
+                return
+            }
+        }
+    }
 }
 
 //! The unit at the cursor to its end (C11 6.9): its external declarations, function definitions

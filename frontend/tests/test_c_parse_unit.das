@@ -405,6 +405,66 @@ def private source_error(text : string) : string {
     return p.err
 }
 
+[test(description = "loop hints: `clang loop`, `unroll`, `GCC unroll`, `nounroll`, `unroll_and_jam`, `nounroll_and_jam` before a loop each give clang's first error or none - an option or argument clang does not take, a count out of range, a duplicate or incompatible option of one category, a malformed form clang's warning and the pragma ignored, `_Pragma` at the operator (clang 22.1.8 -fsyntax-only: probes d1/lh/c00-c39.c)")]
+def test_loop_hint_operands(t : T?) {
+    let cases = fixed_array(
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop unroll(enable) unroll(full)\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:15: duplicate directives 'unroll(enable)' and 'unroll(full)'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma unroll 4\n#pragma unroll 8\n    for (;;) break;\n    return s;\n\}\n", "main.c:4:9: duplicate directives '#pragma unroll(4)' and '#pragma unroll(8)'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop unroll_count(0)\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:33: invalid value '0'; must be positive"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma unroll -1\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:16: invalid value '-1'; must be positive"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma unroll 0\n    for (;;) break;\n    return s;\n\}\n", ""),
+        ("int f(void) \{\n    int s = 0;\n#pragma unroll 1\n#pragma unroll 4\n    for (;;) break;\n    return s;\n\}\n", "main.c:4:9: incompatible directives '#pragma unroll' and '#pragma unroll(4)'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma GCC unroll 4\n    for (;;) break;\n    return s;\n\}\n", ""),
+        ("int f(void) \{\n    int s = 0;\n#pragma GCC unroll\n    for (;;) break;\n    return s;\n\}\n", ""),
+        ("int f(void) \{\n    int s = 0;\n#pragma unroll(4)\n    for (;;) break;\n    return s;\n\}\n", ""),
+        ("int f(void) \{\n    int s = 0;\n#pragma unroll(4\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:17: expected ')'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma unroll 4 x\n    for (;;) break;\n    return s;\n\}\n", ""),
+        ("int f(void) \{\n    int s = 0;\n#pragma nounroll 4\n    for (;;) break;\n    return s;\n\}\n", ""),
+        ("int f(void) \{\n    int s = 0;\n#pragma nounroll_and_jam x\n    for (;;) break;\n    return s;\n\}\n", ""),
+        ("int f(void) \{\n    int s = 0;\n#pragma unroll_and_jam 4\n#pragma nounroll_and_jam\n    for (;;) break;\n    return s;\n\}\n", "main.c:4:9: incompatible directives '#pragma nounroll_and_jam' and '#pragma unroll_and_jam(4)'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop vectorize(bogus)\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:30: invalid argument; expected 'enable', 'assume_safety' or 'disable'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop interleave(full)\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:31: invalid argument; expected 'enable', 'assume_safety' or 'disable'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop distribute(full)\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:31: invalid argument; expected 'enable' or 'disable'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop pipeline(enable)\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:29: invalid argument; expected 'disable'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop vectorize_predicate(assume_safety)\n    for (;;) break;\n    return s;\n\}\n", ""),
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop unroll\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:26: expected '('"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop unroll(enable\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:33: expected ')'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:19: missing option; expected vectorize, vectorize_width, interleave, interleave_count, unroll, unroll_count, pipeline, pipeline_initiation_interval, vectorize_predicate, or distribute"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop 1\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:20: missing option; expected vectorize, vectorize_width, interleave, interleave_count, unroll, unroll_count, pipeline, pipeline_initiation_interval, vectorize_predicate, or distribute"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop bogus(enable)\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:20: invalid option 'bogus'; expected vectorize, vectorize_width, interleave, interleave_count, unroll, unroll_count, pipeline, pipeline_initiation_interval, vectorize_predicate, or distribute"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop vectorize_width(scalable) vectorize_width(4)\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:15: duplicate directives 'vectorize_width(scalable)' and 'vectorize_width(4)'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop unroll(disable) unroll_count(4)\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:15: incompatible directives 'unroll(disable)' and 'unroll_count(4)'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop unroll(full) unroll_count(4)\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:15: incompatible directives 'unroll(full)' and 'unroll_count(4)'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop vectorize(disable) vectorize_width(4)\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:15: incompatible directives 'vectorize(disable)' and 'vectorize_width(4)'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop vectorize(enable) vectorize_width(4) interleave(enable) interleave_count(2)\n    for (;;) break;\n    return s;\n\}\n", ""),
+        ("int f(void) \{\n    int s = 0;\n#pragma unroll 4\n#pragma clang loop unroll_count(4)\n    for (;;) break;\n    return s;\n\}\n", "main.c:4:15: duplicate directives '#pragma unroll(4)' and 'unroll_count(4)'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma nounroll\n#pragma unroll 4\n    for (;;) break;\n    return s;\n\}\n", "main.c:4:9: incompatible directives '#pragma nounroll' and '#pragma unroll(4)'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop unroll_count(4) unroll(enable)\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:15: incompatible directives 'unroll(enable)' and 'unroll_count(4)'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop unroll_count(2147483648)\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:33: value '2147483648' is too large"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma unroll 2147483648\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:16: value '2147483648' is too large"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop vectorize(enable) unroll(enable),\n    for (;;) break;\n    return s;\n\}\n", ""),
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop pipeline(disable) pipeline_initiation_interval(2)\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:15: incompatible directives 'pipeline(disable)' and 'pipeline_initiation_interval(2)'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop distribute(enable) distribute(disable)\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:15: duplicate directives 'distribute(enable)' and 'distribute(disable)'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n#pragma clang loop vectorize(assume_safety) interleave(assume_safety) vectorize_predicate(enable) distribute(enable) pipeline_initiation_interval(4)\n    for (;;) break;\n    return s;\n\}\n", ""),
+        ("int f(void) \{\n    int s = 0;\n    _Pragma(\"unroll 4\") _Pragma(\"unroll 8\")\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:25: duplicate directives '#pragma unroll(4)' and '#pragma unroll(8)'"), // clang refuses
+        ("int f(void) \{\n    int s = 0;\n    _Pragma(\"clang loop unroll_count(0)\")\n    for (;;) break;\n    return s;\n\}\n", "main.c:3:5: invalid value '0'; must be positive")) // clang refuses
+    for (c in cases) {
+        t |> equal(source_error(c._0), c._1, c._0)
+    }
+}
+
+[test(description = "a loop hint's annotation stands where clang's parser takes it: before a loop, after a label or an `if`, never before another statement, a `}`, at file scope, among a record's members or in an expression (clang 22.1.8 -fsyntax-only: probes d1/lh1-lh17)")]
+def test_loop_hint_positions(t : T?) {
+    t |> equal(source_error("int f(void) \{ int s = 0;\nl:\n#pragma unroll\n for (;;) break;\n if (s)\n#pragma unroll\n for (;;) break;\n#pragma nounroll\n#pragma clang loop vectorize(enable)\n while (s) s--;\n#pragma unroll 2\n do s++; while (s < 3);\n return s; \}\n"), "")
+    t |> equal(source_error("#pragma clang loop unroll(enable)\nint x;\n"), "main.c:1:1: expected identifier or '('") // clang refuses
+    t |> equal(source_error("int f(void) \{ int s = 0;\n#pragma clang loop unroll(enable)\n s++; return s; \}\n"), "main.c:3:2: expected a for, while, or do-while loop to follow '#pragma clang loop'") // clang refuses
+    t |> equal(source_error("int f(void) \{ int s = 0;\n#pragma nounroll\n#pragma clang loop unroll(enable)\n s++; return s; \}\n"), "main.c:4:2: expected a for, while, or do-while loop to follow '#pragma nounroll'") // clang refuses
+    t |> equal(source_error("int f(void) \{ int s = 0;\n _Pragma(\"unroll\") s++; return s; \}\n"), "main.c:2:20: expected a for, while, or do-while loop to follow '#pragma unroll'") // clang refuses
+    t |> equal(source_error("int f(void) \{\n#pragma unroll\n\}\n"), "main.c:3:1: expected statement") // clang refuses
+    t |> equal(source_error("struct S \{ int a;\n#pragma unroll\n\};\n"), "main.c:2:1: this pragma cannot appear in struct declaration") // clang refuses
+    t |> equal(source_error("int f(int s) \{ return s +\n   #pragma unroll\n 1; \}\n"), "main.c:2:4: expected expression") // clang refuses
+}
+
 [test(description = "a pragma's operands read as clang's compile reads them: one expanded token at a time, a well-formed pack or STDC _Pragma among them one annotation the read consumes unapplied; when the last token read came from a macro the rest of a #pragma line and its end reach the parser, which refuses them by context at clang's place, else the rest is dropped; a STDC switch with a token past its value hands the line's end on; push_macro, pop_macro, message and GCC warning or error meeting an annotation are clang's error there (clang 22 -fsyntax-only: probes compare/pp/fixtures/pp6/pragma_operands)")]
 def test_pragma_operand_reads(t : T?) {
     let dir = "compare/pp/fixtures/pp6/pragma_operands"

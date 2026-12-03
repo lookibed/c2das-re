@@ -178,7 +178,7 @@ struct CToken {
     call : int = -1     //!< the outermost macro call whose expansion made it, an index of the expansion's `calls`; -1 for none
     made_by : int = -1  //!< the innermost macro call whose expansion made it; -1 for none
     annot : CAnnot      //!< of an `UNKNOWN` token, the pragma annotation it is
-    annot_pragma : int = -1 //!< of a `stdc` annotation, its entry in the preprocessor's `pragmas`
+    annot_pragma : int = -1 //!< of a `stdc` or `loop` annotation, its entry in the preprocessor's `pragmas`
 }
 
 //! The annotation token clang's preprocessor hands its parser for a pragma that parser takes: the
@@ -189,6 +189,7 @@ enum CAnnot {
     stdc    //!< a well-formed `STDC` switch or `FENV_ROUND` (`PpPragma.scoped_col`)
     align   //!< an `align=` that acts (`PpPack.align`)
     ms_struct   //!< a `ms_struct` that acts (`PpPackAction.ms_struct`)
+    loop        //!< a well-formed loop hint (`PpPragma.hint`)
 }
 
 //! A unit's C tokens, an EOF token last, and what reading them needs: the preprocessor that hands
@@ -417,14 +418,14 @@ def private kept(var unit : CUnit; kind : int) : CToken {
 }
 
 //! The pragmas the C-IR refuses, by the pragma's first one or two tokens: `comment`, which Dumper A
-//! refuses, and those clang applies to a statement, a floating expression or a declaration's
-//! attributes that Dumper C does not apply. Every other pragma is passed by: one clang does not know
+//! refuses, and those clang applies to a floating expression or a declaration's attributes that
+//! Dumper C does not apply. Every other pragma is passed by: one clang does not know
 //! it ignores, and the rest it knows change no Dumper A output (`ARCHITECTURE_PARSER.md#c-tokens`);
-//! `pack`, `align=`, `options` and `ms_struct` are no record (the record layout reads `pp.packs`), and
+//! `pack`, `align=`, `options` and `ms_struct` are no record (the record layout reads `pp.packs`), a
+//! loop hint is an annotation (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-loop-hints`), and
 //! `GCC error`, `GCC warning` and `GCC poison` the preprocessor does itself.
-let REFUSED_PRAGMAS <- fixed_array("comment", "clang attribute", "clang fp",
-                                   "float_control", "clang loop", "unroll", "nounroll", "unroll_and_jam", "nounroll_and_jam",
-                                   "GCC unroll", "clang __debug", "clang module", "clang assume_nonnull")
+let REFUSED_PRAGMAS <- fixed_array("comment", "clang attribute", "clang fp", "float_control", "clang __debug", "clang module",
+                                   "clang assume_nonnull")
 
 //! how far the read took each record the preprocessor fills
 struct private ReadMarks {
@@ -511,6 +512,8 @@ def private earliest(unit : CUnit; var best : Met; m : Met) {
 // why pragma `pr` is refused (`REFUSED_PRAGMAS`, matched by its first tokens), "" when the C-IR passes it by
 def private pragma_refusal(pr : PpPragma) : string {
     return "" if (pr.ident)
+    // queue row F4: a loop hint's count the reader does not evaluate - a macro or an expression
+    return "the pragma '#pragma {pr.text}' is not parsed" if (pr.unparsed)
     for (refused in REFUSED_PRAGMAS) {
         return "the pragma '#pragma {pr.text}' is not parsed" if (pr.head == refused || pr.head2 == refused)
     }
@@ -653,7 +656,7 @@ def private annotations(var unit : CUnit; var packs, pragmas : int&; upto : int;
         while (packs < length(unit.pp.packs) && unit.pp.packs[packs].action == PpPackAction.ignored) {
             packs++
         }
-        while (pragmas < length(unit.pp.pragmas) && unit.pp.pragmas[pragmas].scoped_col == 0) {
+        while (pragmas < length(unit.pp.pragmas) && unit.pp.pragmas[pragmas].scoped_col == 0 && empty(unit.pp.pragmas[pragmas].hint)) {
             pragmas++
         }
         let pk = packs < length(unit.pp.packs) && unit.pp.packs[packs].emitted < upto
@@ -677,10 +680,10 @@ def private annotations(var unit : CUnit; var packs, pragmas : int&; upto : int;
             let e & = unsafe(unit.pp.pragmas[pragmas])
             tok.file = e.pname
             tok.line = int(e.pline)
-            tok.col = e.scoped_col
+            tok.col = empty(e.hint) ? e.scoped_col : e.hint_col
             tok.read_file = unit.pp.files[e.file].name
             tok.read_line = e.line
-            tok.annot = CAnnot.stdc
+            tok.annot = empty(e.hint) ? CAnnot.stdc : CAnnot.loop
             tok.annot_pragma = pragmas
             unit.annots |> push(e.emitted)
             pragmas++
