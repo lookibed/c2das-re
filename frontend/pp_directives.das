@@ -502,6 +502,7 @@ struct Preprocessor {
     sym_poison : int
     sym_dependency : int
     sym_diagnostic : int
+    sym_stdc : int
     sym_ignored : int
     sym_fatal : int
     diagnostic_pushes : int             //!< the `#pragma clang diagnostic push`es not yet popped
@@ -551,6 +552,7 @@ def private intern_directives(var pp : Preprocessor) {
     pp.sym_poison = intern_text(pp, "poison")
     pp.sym_dependency = intern_text(pp, "dependency")
     pp.sym_diagnostic = intern_text(pp, "diagnostic")
+    pp.sym_stdc = intern_text(pp, "STDC")
     pp.sym_ignored = intern_text(pp, "ignored")
     pp.sym_fatal = intern_text(pp, "fatal")
     pp.sym_error = intern_text(pp, "error")
@@ -2584,9 +2586,6 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
     if (gcc && pp.line[1].sym == pp.sym_dependency) {
         dependency(pp)
     }
-    if (n >= 2 && (gcc || pp.line[0].sym == pp.sym_clang) && pp.line[1].sym == pp.sym_diagnostic) {
-        diagnostic_operands(pp)
-    }
     if (n >= 1 && pp.line[0].sym == pp.sym_once) {
         if (n > 1) {
             diagnose_held(pp, PpSeverity.warning, pp.line[1], "extra tokens at end of #pragma once directive")
@@ -2621,8 +2620,70 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
         read_pack(pp, at)
         return
     }
+    let text = held_text(pp.line, pp.line_text)
+    check_ledger_operands(pp)
     pp.pragmas |> push(PpPragma(file = at.file, line = at.line, col = at.col, pname = pp.state.pname, pline = presumed_line(pp, at.line),
-                                emitted = pp.emitted, text = held_text(pp.line, pp.line_text)))
+                                emitted = pp.emitted, text = text))
+}
+
+//! the operands of a ledger pragma clang checks: `clang diagnostic` and `GCC diagnostic`, and `STDC`
+def private check_ledger_operands(var pp : Preprocessor) {
+    let n = length(pp.line)
+    if (n >= 2 && (pp.line[0].sym == pp.sym_gcc || pp.line[0].sym == pp.sym_clang) && pp.line[1].sym == pp.sym_diagnostic) {
+        diagnostic_operands(pp)
+    } elif (n >= 1 && pp.line[0].sym == pp.sym_stdc) {
+        stdc_operands(pp)
+    }
+}
+
+//! the switches `#pragma STDC FP_CONTRACT`, `FENV_ACCESS` and `CX_LIMITED_RANGE` read
+let private PP_STDC_SWITCHES = fixed_array<string>("FP_CONTRACT", "FENV_ACCESS", "CX_LIMITED_RANGE")
+
+//! the values a `#pragma STDC` switch takes
+let private PP_STDC_SWITCH_VALUES = fixed_array<string>("ON", "OFF", "DEFAULT")
+
+//! the rounding modes `#pragma STDC FENV_ROUND` reads
+let private PP_STDC_ROUNDING = fixed_array<string>("FE_TOWARDZERO", "FE_TONEAREST", "FE_UPWARD", "FE_DOWNWARD", "FE_TONEARESTFROMZERO", "FE_DYNAMIC")
+
+//! whether token `i` of `pp.line` is a name `names` holds
+def private line_names_one_of(var pp : Preprocessor; i : int; names) : bool {
+    return false if (!line_is(pp, i, PpTok.IDENTIFIER))
+    let name = pp_name(pp, pp.line[i].sym)
+    for (k in names) {
+        return true if (k == name)
+    }
+    return false
+}
+
+//! the operands of `#pragma STDC` in `pp.line` checked as clang's compile reads them, each malformed
+//! form its warning at its token (`-E` gives none): a switch's `ON`, `OFF` or `DEFAULT` unexpanded,
+//! `FENV_ROUND`'s mode macro-expanded and unsupported once read; the pragma stays a ledger entry
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-stdc")]
+def private stdc_operands(var pp : Preprocessor) {
+    let n = length(pp.line)
+    if (line_names_one_of(pp, 1, PP_STDC_SWITCHES)) {
+        if (!line_names_one_of(pp, 2, PP_STDC_SWITCH_VALUES)) {
+            diagnose_compile(pp, n > 2 ? pp.line[2] : line_end(pp), "expected 'ON' or 'OFF' or 'DEFAULT' in pragma")
+        } elif (n > 3) {
+            diagnose_compile(pp, pp.line[3], "expected end of directive in pragma")
+        }
+        return
+    }
+    if (!line_is(pp, 1, PpTok.IDENTIFIER) || pp_name(pp, pp.line[1].sym) != "FENV_ROUND") {
+        diagnose_compile(pp, n > 1 ? pp.line[1] : line_end(pp), "unknown pragma in STDC namespace")
+        return
+    }
+    return if (expand_line_tail(pp, 2))
+    let m = length(pp.line)
+    if (!line_is(pp, 2, PpTok.IDENTIFIER)) {
+        diagnose_compile(pp, m > 2 ? pp.line[2] : line_end(pp), "expected identifier in '#pragma FENV_ROUND' - ignored")
+    } elif (!line_names_one_of(pp, 2, PP_STDC_ROUNDING)) {
+        diagnose_compile(pp, pp.line[2], "invalid or unsupported rounding mode in '#pragma STDC FENV_ROUND' - ignored")
+    } elif (m > 3) {
+        diagnose_compile(pp, pp.line[3], "extra tokens at end of '#pragma STDC FENV_ROUND' - ignored")
+    } else {
+        diagnose_compile(pp, line_end(pp), "pragma STDC FENV_ROUND is not supported")
+    }
 }
 
 //! clang's remark groups, the ones `-R<group>` names (clang 22); `everything` is known to `-W` and `-R` alike

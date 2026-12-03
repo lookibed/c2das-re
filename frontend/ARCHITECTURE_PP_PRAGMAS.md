@@ -69,3 +69,17 @@ a `-R` group is known when it is one of clang's remark groups (`PP_REMARK_GROUPS
 known to both. A warning in a system header is dropped as any (`ARCHITECTURE_PP_SYSTEM.md`). The
 severity a pragma sets does not change the PP's own diagnostics: the PP gives each warning as
 clang's defaults do.
+
+## 103. STDC pragmas {#pp-pragma-stdc}
+
+`#pragma STDC ...` stays a ledger entry, and its operands are checked as clang's compile reads
+them, each check a `compile` warning, as clang's `-E` gives none (`stdc_operands`). A name after
+`STDC` that is not `FP_CONTRACT`, `FENV_ACCESS`, `CX_LIMITED_RANGE` or `FENV_ROUND` (case matters),
+or no name, is "unknown pragma in STDC namespace" at it or the line's end. A switch takes `ON`,
+`OFF` or `DEFAULT`, unexpanded: anything else, or nothing, is "expected 'ON' or 'OFF' or 'DEFAULT'
+in pragma", a token after it "expected end of directive in pragma". `FENV_ROUND` reads its mode
+macro-expanded (`expand_line_tail`, after the ledger's text is taken): no name is "expected
+identifier in '#pragma FENV_ROUND' - ignored", a name no rounding mode spells "invalid or
+unsupported rounding mode in '#pragma STDC FENV_ROUND' - ignored", a token after it "extra tokens at
+end of '#pragma STDC FENV_ROUND' - ignored", and every mode read is "pragma STDC FENV_ROUND is not
+supported" at the line's end, as clang does not implement it.

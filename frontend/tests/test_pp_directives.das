@@ -1608,3 +1608,11 @@ def private diagnostic_rows(text : string) : string {
     return diagnostics(pp)
 }
 
+
+[test(description = "with no expansion set, a #pragma STDC FENV_ROUND whose mode names a macro is noted as a line only the expansion reads, and warns nothing")]
+def test_pragma_stdc_unexpanded(t : T?) {
+    var pp <- started([("main.c", "#define M FE_UPWARD\n#pragma STDC FENV_ROUND M\n")])
+    stream(pp)
+    t |> equal(diagnostics(pp), "")
+    t |> equal(length(pp.unexpanded), 1)
+}
