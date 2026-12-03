@@ -204,6 +204,21 @@ def test_end_index(t : T?) {
     rmdir_rec(work_root)
 }
 
+[test(description = "a null pointer constant of a known pointee type is that type's pointer as the operand of a sum, a difference, a relation and an index, as native")]
+def test_null_pointer_operands(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_null_operands", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    var text : string
+    check_fixture(t, "p9_null_pointer_operands", text)
+    has_text(t, text, "int64(intptr(default<int?> + 1))")
+    has_text(t, text, "int64(intptr(addr(default<int16?>[5])))")
+    rmdir_rec(work_root)
+}
+
 [test]
 def test_inline_helpers(t : T?) {
     var dir_error : string
@@ -4095,6 +4110,10 @@ def test_block_typedefs(t : T?) {
         // an array's designated initializer lists its elements beside clang's filler
         let filled = written_source("def_twice", "td_filled", "#include <stdio.h>\ntypedef int T;\nint main(void) \{\n    T v = 7;\n    \{\n        typedef T *T;\n        T arr[3] = \{ [2] = &v \};\n        T q = arr[0] ? arr[0] : arr[2];\n        struct \{ T a; T b; \} s = \{ .b = &v \};\n        printf(\"%d %d %d\\n\", arr[0] == 0, *q, *s.b + (s.a == 0));\n    \}\n    return 0;\n\}\n", "")
         as_native(t, filled, path_join(at, "filled"))
+        // a null constant of `T *` steps by the `T` each inclusion names
+        fwrite(path_join(at, "e3_null.def"), "return (long)((T *) 0 + 1);\n")
+        let null_step = written_source("def_twice", "td_null_step", "#include <stdio.h>\nlong f(void) \{\n    typedef int T;\n#include \"e3_null.def\"\n\}\nlong g(void) \{\n    typedef double T;\n#include \"e3_null.def\"\n\}\nint main(void) \{ printf(\"%ld %ld\\n\", f(), g()); return 0; \}\n", "")
+        as_native(t, null_step, path_join(at, "null_step"))
     }
     t |> run("a block's typedef of a twice-declared name in a file outside the program is the block's") @(t : T?) {
         let outside = path_join(work_root, "shared")
