@@ -252,12 +252,15 @@ struct Dumper {
     case_dump_counts : table<string; int>
     case_fn : string
     // the labels whose fold needs Sema's constant-context answer of a `__builtin_constant_p` under
-    // a builtin `context_value` does not compute, by ordinal: each call's spelled text and answer
-    // (`note_case_rewrites`); the walk over the rewritten sources reads only those
-    case_rewrites : table<string; array<CaseRewrite>>
-    // the file range of every case label's ends of the unit, by file (`note_label_ranges`)
-    label_ranges : table<string; array<int2>>
-    refolding : bool
+    // a builtin `context_value` does not compute, by ordinal (`refold_case_labels`); each
+    // function's label ordinals in walk order, which the walks over the preprocessed text pair
+    // their labels by; the walk under way (`REFOLD_*`), the labels it has met per function, and
+    // the calls its `REFOLD_NOTE` walk notes
+    case_refolds : table<string>
+    fn_cases : table<string; array<string>>
+    refold_pass : int
+    refold_met : table<string; int>
+    refold_calls : array<CaseRewrite>
     // the text of each file that spells a `__builtin_types_compatible_p`, "" for any other file
     // (`spells_types_compatible`)
     trait_texts : table<string; string>
@@ -1309,16 +1312,19 @@ struct CaseValue {
     source_signed : bool
 }
 
-// a `__builtin_constant_p` call of a case label as the source spells it: the file, the byte range
-// of its text, Sema's answer in the label's constant context, and whether the text is in the
-// label's own range, else a macro's body
+// a `__builtin_constant_p` call of a case label in the unit's preprocessed text: the byte range
+// of its text there and Sema's answer in the label's constant context
 struct CaseRewrite {
-    file : string
     begin : int
     end : int
     answer : int
-    own : bool
 }
+
+// the walks of case labels (`walk_case_values`): the unit's, the preprocessed text's that notes
+// the calls to overwrite, and the overwritten text's that reads the labels' values
+let REFOLD_NONE = 0
+let REFOLD_NOTE = 1
+let REFOLD_READ = 2
 
 // a value of a case label's constant-context fold (`context_value`): an integer, an address
 // counted from the null pointer included, a floating value, or an address into a string literal,
@@ -1494,7 +1500,7 @@ def private context_call(var c : CXCursor; var kids : array<CXCursor>; var x : C
     if (calls_builtin(c, EXPECT) || calls_builtin(c, EXPECT_WITH_PROBABILITY)) {
         return length(kids) >= 3 && context_value(kids[1], a, strict) && converted_value(t, clang_getCursorType(kids[1]), a, x)
     }
-    if (!calls_builtin(c, CONSTANT_P) || length(kids) != 2) {
+    if (!calls_constant_p(c) || length(kids) != 2) {
         return false
     }
     let folded = context_value(kids[1], a, true)
@@ -1664,11 +1670,19 @@ def private walk_case_values(var d : Dumper; var c : CXCursor; fn : string) {
         if (in_type_operand(d, c, kid)) {
             return CXChildVisitResult.Continue
         }
-        if (clang_getCursorKind(kid) == CXCursorKind.CaseStmt) {
+        if (clang_getCursorKind(kid) == CXCursorKind.CaseStmt && d.refold_pass == REFOLD_NONE) {
             let site = "{fn}#{extent_key(d, kid)}"
             let ordinal = d.case_counts?[site] ?? 0
             d.case_counts[site] = ordinal + 1
+            d.fn_cases[fn] |> push("{site}#{ordinal}")
             register_case_value(d, kid, "{site}#{ordinal}")
+        } elif (clang_getCursorKind(kid) == CXCursorKind.CaseStmt) {
+            let met = d.refold_met?[fn] ?? 0
+            d.refold_met[fn] = met + 1
+            let ordinal = refold_ordinal(d, fn, met)
+            if (key_exists(d.case_refolds, ordinal)) {
+                register_case_value(d, kid, ordinal)
+            }
         }
         walk_case_values(d, kid, fn)
         return CXChildVisitResult.Continue
@@ -1728,13 +1742,14 @@ def private register_case_value(var d : Dumper; var c : CXCursor; ordinal : stri
         kids |> push(kid)
         return CXChildVisitResult.Continue
     }
-    if (d.refolding && !key_exists(d.case_rewrites, ordinal)) {
+    if (d.refold_pass == REFOLD_NOTE) {
+        note_case_calls(d, kids)
         return
     }
     var value : CaseValue
     if (!context_int(kids[0], value.lo) || (length(kids) == 3 && !context_int(kids[1], value.hi))) {
-        if (!d.refolding) {
-            note_case_rewrites(d, kids, ordinal)
+        if (d.refold_pass == REFOLD_NONE && (holds_constant_p(kids[0]) || (length(kids) == 3 && holds_constant_p(kids[1])))) {
+            d.case_refolds |> insert(ordinal)
         }
         return
     }
@@ -1750,331 +1765,122 @@ def private register_case_value(var d : Dumper; var c : CXCursor; ordinal : stri
     d.case_values[ordinal] = value
 }
 
-// the `__builtin_constant_p` calls of case label `c`'s ends (`kids`, its statement last) where
-// `context_value` cannot fold the label: an `offsetof` or a builtin over such a call is Sema's to
-// fold. Each outermost call is noted with its answer, a call under it being its argument's
+// the ordinal the unit's walk gave the `met`-th label of function `fn`, "" past its labels
+def private refold_ordinal(var d : Dumper; fn : string; met : int) : string {
+    var ordinal = ""
+    get(d.fn_cases, fn) $(labels) {
+        if (met < length(labels)) {
+            ordinal = labels[met]
+        }
+    }
+    return ordinal
+}
+
+// the `__builtin_constant_p` calls of case label `ordinal`'s ends (`kids`, its statement last) in
+// the preprocessed text, each outermost call with its answer, a call under it being its argument's
 [arch(at="ARCHITECTURE_DUMPER.md#builtin-constant-p")]
-def private note_case_rewrites(var d : Dumper; var kids : array<CXCursor>; ordinal : string) {
-    var rewrites : array<CaseRewrite>
-    var spelled = true
-    var chain : array<CXCursor>
-    var own : CaseRewrite
+def private note_case_calls(var d : Dumper; var kids : array<CXCursor>) {
     for (i in range(length(kids) - 1)) {
-        note_constant_p_calls(kids[i], chain, rewrites, spelled)
-        var at_end : CaseRewrite
-        spelled = spelled && file_range(kids[i], at_end) && (i == 0 || at_end.file == own.file)
-        own.file = at_end.file
-        own.begin = i == 0 ? at_end.begin : min(own.begin, at_end.begin)
-        own.end = i == 0 ? at_end.end : max(own.end, at_end.end)
-    }
-    for (r in rewrites) {
-        r.own = r.file == own.file && r.begin >= own.begin && r.end <= own.end
-    }
-    if (spelled && !empty(rewrites)) {
-        d.case_rewrites[ordinal] <- rewrites
+        note_constant_p_calls(kids[i], d.refold_calls)
     }
 }
 
-// `note_case_rewrites` under cursor `c`, whose enclosing expressions are `chain`, nearest last
-def private note_constant_p_calls(var c : CXCursor; var chain : array<CXCursor>; var rewrites : array<CaseRewrite>; var spelled : bool&) {
-    chain |> push(c)
+// `note_case_calls` under cursor `c`
+def private note_constant_p_calls(var c : CXCursor; var calls : array<CaseRewrite>) {
     clang_visitChildren(c) $(var kid, _parent) {
-        if (clang_getCursorKind(kid) != CXCursorKind.CallExpr || !calls_builtin(kid, CONSTANT_P)) {
-            note_constant_p_calls(kid, chain, rewrites, spelled)
+        if (!calls_constant_p(kid)) {
+            note_constant_p_calls(kid, calls)
             return CXChildVisitResult.Continue
         }
-        var r : CaseRewrite
         var args <- expr_kids(kid)
         var a : ContextValue
         let folded = length(args) == 2 && context_value(args[1], a, true)
-        r.answer = constant_p_of(folded, a)
-        spelled = spelled && length(args) == 2 && constant_p_span(kid, chain, r)
-        // one text two calls of the label share (a macro's body expanded twice) holds one answer
-        for (other in rewrites) {
-            spelled = spelled && (other.file != r.file || other.begin != r.begin || other.answer == r.answer)
-        }
-        rewrites |> push(r)
+        // the preprocessed text spells each call whole in its one file
+        var file : CXFile
+        var line, column, begin, end : uint
+        var extent = clang_getCursorExtent(kid)
+        clang_getFileLocation(clang_getRangeStart(extent), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(begin))
+        clang_getFileLocation(clang_getRangeEnd(extent), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(end))
+        calls |> push(CaseRewrite(begin = int(begin), end = int(end), answer = constant_p_of(folded, a)))
         return CXChildVisitResult.Continue
     }
-    chain |> pop()
 }
 
-// the file range of cursor `c`'s extent
-def private file_range(var c : CXCursor; var r : CaseRewrite&) : bool {
-    var file, end_file : CXFile
-    var line, column, offset, end_offset : uint
-    var extent = clang_getCursorExtent(c)
-    clang_getFileLocation(clang_getRangeStart(extent), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
-    clang_getFileLocation(clang_getRangeEnd(extent), safe_addr(end_file), safe_addr(line), safe_addr(column), safe_addr(end_offset))
-    r.file = file_name(file)
-    r.begin = int(offset)
-    r.end = int(end_offset)
-    return file != null && file_name(end_file) == r.file && r.begin < r.end
-}
-
-// the text of `__builtin_constant_p` call `c` under expressions `chain` as a file spells it, into
-// `r`: the macro invocation a call is the whole expansion of (its file range, which no enclosing
-// expression but parentheses and implicit conversions spans), each expansion its own; else the name
-// and its parenthesized argument where a file or a macro's body spells them together
-def private constant_p_span(var c : CXCursor; chain : array<CXCursor>; var r : CaseRewrite&) : bool {
-    var file : CXFile
-    var line, column, offset, spelled_at : uint
-    var at = clang_getCursorLocation(c)
-    clang_getSpellingLocation(at, safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(spelled_at))
-    let spelled_file = file_name(file)
-    clang_getFileLocation(at, safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
-    if ((file_name(file) != spelled_file || offset != spelled_at) && file_range(c, r)) {
-        var whole = true
-        var outer : CaseRewrite
-        for (i in range(length(chain))) {
-            var up = chain[length(chain) - 1 - i]
-            if (!whole || !file_range(up, outer) || outer.file != r.file || outer.begin != r.begin || outer.end != r.end) {
-                break
-            }
-            let kind = clang_getCursorKind(up)
-            var inscope inner <- expr_kids(up)
-            whole = length(inner) == 1 && (kind == CXCursorKind.ParenExpr || kind == CXCursorKind.UnexposedExpr)
-        }
-        if (whole) {
-            return true
-        }
-    }
-    r.file = spelled_file
-    r.begin = int(spelled_at)
-    let text = stat(r.file).is_reg ? fread(r.file) : ""
-    r.end = slice(text, r.begin, r.begin + length(CONSTANT_P)) == CONSTANT_P ? paren_end(text, r.begin + length(CONSTANT_P)) : -1
-    return r.end > 0
-}
-
-// one past the `)` closing the parenthesized group that starts at or after `at` in `text` past
-// blanks and line continuations, string and character literals and comments skipped; -1 if none
-def private paren_end(text : string; at : int) : int {
-    var i = at
-    let n = length(text)
-    // the text's bytes, which `character_at` would measure again per read
-    let bytes <- [for (ch in text); ch]
-    while (i < n && (is_white_space(bytes[i]) || (bytes[i] == '\\' && i + 1 < n && bytes[i + 1] == '\n'))) {
-        i++
-    }
-    if (i >= n || bytes[i] != '(') {
-        return -1
-    }
-    var depth = 0
-    while (i < n) {
-        let ch = bytes[i]
-        if (ch == '"' || ch == '\'') {
-            i++
-            while (i < n && bytes[i] != ch) {
-                i += bytes[i] == '\\' ? 2 : 1
-            }
-        } elif (ch == '/' && i + 1 < n && bytes[i + 1] == '*') {
-            let close = find(text, "*/", i + 2)
-            i = close < 0 ? n : close + 1
-        } elif (ch == '/' && i + 1 < n && bytes[i + 1] == '/') {
-            let close = find(text, "\n", i)
-            i = close < 0 ? n : close - 1
-        } elif (ch == '(') {
-            depth++
-        } elif (ch == ')') {
-            depth--
-            if (depth == 0) {
-                return i + 1
-            }
-        }
-        i++
-    }
-    return -1
-}
-
-// `text` with each `rewrites` range of file `name` overwritten by its answer and spaces, line
-// breaks and continuations kept, so every other token keeps its offset, line and column
-def private rewritten_text(text : string; name : string; rewrites : array<CaseRewrite>) : string {
+// `text` with each call of `calls` overwritten by its answer and spaces, line breaks kept
+def private rewritten_text(text : string; calls : array<CaseRewrite>) : string {
     var bytes <- [for (ch in text); uint8(ch)]
-    for (r in rewrites) {
-        if (r.file == name) {
-            for (i in range(r.begin, r.end)) {
-                // a line break stays, a macro body's continuation with it
-                let breaks = bytes[i] == uint8('\n') || bytes[i] == uint8('\r') || (bytes[i] == uint8('\\') && i + 1 < r.end && (bytes[i + 1] == uint8('\n') || bytes[i + 1] == uint8('\r')))
-                bytes[i] = i == r.begin ? uint8('0' + r.answer) : breaks ? bytes[i] : uint8(' ')
-            }
+    for (r in calls) {
+        for (i in range(r.begin, r.end)) {
+            bytes[i] = i == r.begin ? uint8('0' + r.answer) : bytes[i] == uint8('\n') ? bytes[i] : uint8(' ')
         }
     }
     return string(bytes)
 }
 
-// the text a rewrite overwrites, by its file and range
-def private rewrite_key(r : CaseRewrite) : string => "{r.file}#{r.begin}#{r.end}"
+// the name the preprocessed text of the unit is parsed under, beside the main file: its `.i`
+// extension makes clang read it as preprocessed, expanding no macro in its code
+let REFOLD_SUFFIX = ".case-labels.i"
 
-// whether `rewrites` give each text `edits` already holds the same answer
-def private agrees(edits : table<string; int>; rewrites : array<CaseRewrite>) : bool {
-    for (r in rewrites) {
-        if ((edits?[rewrite_key(r)] ?? r.answer) != r.answer) {
-            return false
-        }
+// the labels `register_case_value` left in `case_refolds`, folded by Sema over the unit's
+// preprocessed text (`clang -E` under the unit's flags) with each such label's calls overwritten
+// by their answers: there each call has a text of its own, which no other expansion, label or
+// declaration reads, so one overwrite serves every label. A label pairs with the unit's by its
+// function and its index among the function's labels in walk order, where both walks count alike
+[arch(at="ARCHITECTURE_DUMPER.md#builtin-constant-p")]
+def private refold_case_labels(var d : Dumper; var idx : CXIndex; clang : string; frontend : array<string>; args : array<string>) {
+    var text : string
+    // `-dD` keeps the macro definitions in their places: a pragma's arguments (`#pragma pack(push,
+    // N)`), which the preprocessed text spells unexpanded, read them there
+    var cmd <- [clang, "-E", "-dD"]
+    cmd |> push_from(args, [d.c_path])
+    if (run_and_capture(cmd, text, 120.0) != 0) {
+        return
     }
-    return true
+    let name = "{d.c_path}{REFOLD_SUFFIX}"
+    d.va_arg_texts[name] = find(text, VA_ARG) >= 0 ? text : ""
+    d.refold_pass = REFOLD_NOTE
+    walk_refold(d, idx, name, text, frontend)
+    if (!empty(d.case_refolds)) {
+        d.refold_pass = REFOLD_READ
+        walk_refold(d, idx, name, rewritten_text(text, d.refold_calls), frontend)
+    }
+    d.refold_pass = REFOLD_NONE
 }
 
-// the labels `note_case_rewrites` noted, folded by libclang over the sources with each such
-// call's text overwritten by its answer: Sema folds the rest of the label itself. Labels whose
-// calls share a text with another answer are read in a parse of their own
-[arch(at="ARCHITECTURE_DUMPER.md#builtin-constant-p")]
-def private refold_case_labels(var d : Dumper; var idx : CXIndex; var unit_root : CXCursor; var args : array<string>) {
-    // a macro's body expanded outside the labels is never overwritten: the reparse would change
-    // that expansion (an array bound's, an attribute's, a layout's), and the label stays unfolded
-    note_label_ranges(d, unit_root)
-    let noted_labels <- [for (ordinal in keys(d.case_rewrites)); ordinal]
-    for (ordinal in noted_labels) {
-        if (!rewrites_own_text(d, unit_root, d.case_rewrites[ordinal])) {
-            d.case_rewrites |> erase(ordinal)
+// the labels of the unit's functions in preprocessed text `text` parsed as `name`, walked in
+// `d.refold_pass`; a function whose labels the two walks count apart, or a parse with an error,
+// refolds none
+def private walk_refold(var d : Dumper; var idx : CXIndex; name : string; text : string; frontend : array<string>) {
+    var inscope unsaved <- [CXUnsavedFile(Filename = name, Contents = text, Length = uint64(long_length(text)))]
+    var unit = clang_parseTranslationUnit(idx, name, unsafe(addr(frontend[0])), length(frontend), unsafe(addr(unsaved[0])), 1u, 0u)
+    var failed = unit == null
+    if (unit != null) {
+        for (i in urange(clang_getNumDiagnostics(unit))) {
+            var diag = clang_getDiagnostic(unit, i)
+            let severity = clang_getDiagnosticSeverity(diag)
+            failed = failed || severity == CXDiagnosticSeverity.Error || severity == CXDiagnosticSeverity.Fatal
+            clang_disposeDiagnostic(diag)
         }
-    }
-    var groups : array<array<string>>
-    var edits : array<table<string; int>>
-    let ordinals <- [for (ordinal in keys(d.case_rewrites)); ordinal]
-    for (ordinal in ordinals) {
-        var g = 0
-        while (g < length(groups) && !agrees(edits[g], d.case_rewrites[ordinal])) {
-            g++
-        }
-        if (g == length(groups)) {
-            groups |> emplace([ordinal])
-            edits |> emplace(default<table<string; int>>)
-        } else {
-            groups[g] |> push(ordinal)
-        }
-        for (r in d.case_rewrites[ordinal]) {
-            edits[g][rewrite_key(r)] = r.answer
-        }
-    }
-    var counts <- clone_to_move(d.case_counts)
-    var noted <- clone_to_move(d.case_rewrites)
-    for (group in groups) {
-        var inscope rewrites : array<CaseRewrite>
-        for (ordinal in group) {
-            rewrites |> push_from(noted[ordinal])
-        }
-        var inscope names <- [for (name in keys({for (r in rewrites); r.file})); name]
-        var inscope texts <- [for (name in names); rewritten_text(stat(name).is_reg ? fread(name) : "", name, rewrites)]
-        var inscope unsaved <- [for (name, text in names, texts); CXUnsavedFile(Filename = name, Contents = text, Length = uint64(long_length(text)))]
-        var unit = clang_parseTranslationUnit(idx, d.c_path, unsafe(addr(args[0])), length(args), unsafe(addr(unsaved[0])), uint(length(unsaved)), DETAILED_PREPROCESSING_RECORD)
-        if (unit == null) {
-            continue
-        }
-        d.case_rewrites.clear()
-        for (ordinal in group) {
-            d.case_rewrites[ordinal] := noted[ordinal]
-        }
-        d.case_counts.clear()
-        d.refolding = true
-        var root = clang_getTranslationUnitCursor(unit)
-        clang_visitChildren(root) $(var kid, _parent) {
-            if (in_program(d, cursor_loc(kid).file) && clang_getCursorKind(kid) == CXCursorKind.FunctionDecl && clang_isCursorDefinition(kid) != 0u) {
-                register_case_values(d, kid)
+        d.refold_met |> clear()
+        clang_visitChildren(clang_getTranslationUnitCursor(unit)) $(var kid, _parent) {
+            let fn = string(clang_getCursorSpelling(kid))
+            if (clang_getCursorKind(kid) == CXCursorKind.FunctionDecl && clang_isCursorDefinition(kid) != 0u && key_exists(d.fn_cases, fn)) {
+                walk_case_values(d, kid, fn)
             }
             return CXChildVisitResult.Continue
         }
-        d.refolding = false
         clang_disposeTranslationUnit(unit)
     }
-    d.case_counts := counts
-    d.case_rewrites := noted
-}
-
-// the file range of each case label's ends under cursor `c`, by file
-def private note_label_ranges(var d : Dumper; var c : CXCursor) {
-    var kids : array<CXCursor>
-    clang_visitChildren(c) $(var kid, _parent) {
-        kids |> push(kid)
-        return CXChildVisitResult.Continue
-    }
-    let is_case = clang_getCursorKind(c) == CXCursorKind.CaseStmt
-    for (i in range(length(kids))) {
-        var at : CaseRewrite
-        if (is_case && i < length(kids) - 1 && file_range(kids[i], at)) {
-            d.label_ranges[at.file] |> push(int2(at.begin, at.end))
-        }
-        note_label_ranges(d, kids[i])
-    }
-}
-
-// whether each of a label's `rewrites` outside its own text is in the body of a macro the unit
-// expands inside case labels' ends alone (`expanded_in_labels`): the reparse overwrites that body
-// for every expansion of it
-def private rewrites_own_text(var d : Dumper; var unit_root : CXCursor; rewrites : array<CaseRewrite>) : bool {
-    for (r in rewrites) {
-        if (!r.own && !labels_alone_expand(d, unit_root, r)) {
-            return false
-        }
-    }
-    return true
-}
-
-def private labels_alone_expand(var d : Dumper; var unit_root : CXCursor; r : CaseRewrite) : bool {
-    var body = clang_getNullCursor()
-    clang_visitChildren(unit_root) $(var kid, _parent) {
-        var at : CaseRewrite
-        if (clang_getCursorKind(kid) == CXCursorKind.MacroDefinition && file_range(kid, at) && at.file == r.file && at.begin <= r.begin && r.end <= at.end) {
-            body = kid
-            return CXChildVisitResult.Break
-        }
-        return CXChildVisitResult.Continue
-    }
-    var seen : table<string>
-    return clang_Cursor_isNull(body) == 0 && expanded_in_labels(d, unit_root, body, seen)
-}
-
-// whether the unit expands macro definition `body` inside case labels' ends alone, through every
-// other macro whose body names it too (`seen` holds the names already checked)
-def private expanded_in_labels(var d : Dumper; var unit_root : CXCursor; var body : CXCursor; var seen : table<string>) : bool {
-    let name = string(clang_getCursorSpelling(body))
-    if (key_exists(seen, name)) {
-        return true
-    }
-    seen |> insert(name)
-    var namers : array<CXCursor>
-    var alone = true
-    clang_visitChildren(unit_root) $(var kid, _parent) {
-        let kind = clang_getCursorKind(kid)
-        var at : CaseRewrite
-        if (kind == CXCursorKind.MacroExpansion && clang_equalCursors(clang_getCursorReferenced(kid), body) != 0u) {
-            var inside = false
-            if (file_range(kid, at)) {
-                for (span in d.label_ranges?[at.file] ?? default<array<int2>>) {
-                    inside = inside || (span.x <= at.begin && at.end <= span.y)
+    for (fn, labels in keys(d.fn_cases), values(d.fn_cases)) {
+        if (failed || (d.refold_met?[fn] ?? 0) != length(labels)) {
+            for (ordinal in labels) {
+                if (key_exists(d.case_refolds, ordinal)) {
+                    d.case_refolds |> erase(ordinal)
+                    d.case_values |> erase(ordinal)
                 }
             }
-            alone = alone && inside
-        } elif (kind == CXCursorKind.MacroDefinition && clang_equalCursors(kid, body) == 0u && file_range(kid, at)) {
-            if (!key_exists(d.source_texts, at.file)) {
-                d.source_texts[at.file] = stat(at.file).is_reg ? fread(at.file) : ""
-            }
-            if (spells_name(slice(d.source_texts[at.file], at.begin, at.end), name)) {
-                namers |> push(kid)
-            }
-        }
-        return alone ? CXChildVisitResult.Continue : CXChildVisitResult.Break
-    }
-    // a macro whose body names this one expands it wherever it is expanded itself
-    for (namer in namers) {
-        alone = alone && expanded_in_labels(d, unit_root, namer, seen)
-    }
-    return alone
-}
-
-// whether `text` holds identifier `name` as a whole word
-def private spells_name(text : string; name : string) : bool {
-    var hit = false
-    peek_data(text) $(view) {
-        var from = find(text, name)
-        while (from >= 0 && !hit) {
-            let after_at = from + length(name)
-            let open_before = from == 0 || !(is_alpha(int(view[from - 1])) || is_number(int(view[from - 1])) || view[from - 1] == uint8('_'))
-            hit = open_before && (after_at >= length(view) || !(is_alpha(int(view[after_at])) || is_number(int(view[after_at])) || view[after_at] == uint8('_')))
-            from = find(text, name, after_at)
         }
     }
-    return hit
 }
 
 // the site and ordinal of each case label under JSON node `js` among its site's labels in tree
@@ -2120,11 +1926,35 @@ def private spells_word(var c : CXCursor; word : string; var texts : table<strin
 def private calls_builtin(var c : CXCursor; name : string) : bool =>
     string(clang_getCursorSpelling(c)) == name && clang_getCursorKind(clang_getCursorReferenced(c)) == CXCursorKind.FunctionDecl
 
+// whether cursor `c` calls `__builtin_constant_p`, by its name or through a parenthesized callee
+// (`(__builtin_constant_p)(v)`), whose call libclang names nothing
+def private calls_constant_p(var c : CXCursor) : bool {
+    if (clang_getCursorKind(c) != CXCursorKind.CallExpr) {
+        return false
+    }
+    if (calls_builtin(c, CONSTANT_P)) {
+        return true
+    }
+    let kids <- expr_kids(c)
+    if (empty(kids)) {
+        return false
+    }
+    var callee = kids[0]
+    while (clang_getCursorKind(callee) == CXCursorKind.ParenExpr || clang_getCursorKind(callee) == CXCursorKind.UnexposedExpr) {
+        var inscope inner <- expr_kids(callee)
+        if (length(inner) != 1) {
+            return false
+        }
+        callee = inner[0]
+    }
+    return clang_getCursorKind(callee) == CXCursorKind.DeclRefExpr && calls_builtin(callee, CONSTANT_P)
+}
+
 // whether a `__builtin_constant_p` call sits anywhere under cursor `c`
 def private holds_constant_p(var c : CXCursor) : bool {
     var found = false
     clang_visitChildren(c) $(var kid, _parent) {
-        found = clang_getCursorKind(kid) == CXCursorKind.CallExpr && calls_builtin(kid, CONSTANT_P)
+        found = calls_constant_p(kid)
         return found ? CXChildVisitResult.Break : CXChildVisitResult.Recurse
     }
     return found
@@ -2410,7 +2240,7 @@ def private register_macro_definition(var d : Dumper; var c : CXCursor) {
 // libclang's `CXTranslationUnit_DetailedPreprocessingRecord`, which dasClangBind exports only as a type
 let private DETAILED_PREPROCESSING_RECORD = 1u
 
-def private collect_records(var d : Dumper; frontend : array<string>; inputs : array<string>) {
+def private collect_records(var d : Dumper; clang : string; frontend : array<string>; inputs : array<string>) {
     var args : array<string>
     args |> push_from(frontend, inputs)
     var idx = clang_createIndex(0, 0)
@@ -2432,8 +2262,8 @@ def private collect_records(var d : Dumper; frontend : array<string>; inputs : a
         order_instances(d.typedef_instances)
         order_instances(d.enum_ref_instances)
         share_enum_tags(d)
-        if (!empty(d.case_rewrites)) {
-            refold_case_labels(d, idx, root, args)
+        if (!empty(d.case_refolds)) {
+            refold_case_labels(d, idx, clang, frontend, args)
         }
         collect_layouts(d, root, "", d.layouts)
         name_unnamed_types(d.layouts)
@@ -6514,7 +6344,7 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     }
     var flags <- input_flags(inputs)
     flags |> push_from([for (prefix in file_macro_map(c_path, d.program_dir)); "-fmacro-prefix-map={prefix.from}={prefix.to}"])
-    collect_records(d, frontend, flags)
+    collect_records(d, clang, frontend, flags)
     if (!empty(d.error)) {
         return
     }
