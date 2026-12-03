@@ -91,6 +91,11 @@ to it is the output of `das compare/pp/run.das -- --features` (`ARCHITECTURE_EVA
 A hand-written answer is a guess about clang that no oracle can see, since the query's answer
 changes which group a unit reads.
 
+**`pp_ucn_names.das` is generated from the Unicode data `VERSIONS.md` pins, never edited by hand: a
+change to it is the output of `das compare/pp/run.das -- --ucn-names` (`ARCHITECTURE_UCN.md#pp-ucn-table`).**
+A hand-written name is a guess about clang's table that the regenerate-and-diff test reports as
+drift, and the oracle sees only the names its corpora use.
+
 **A diff to `pp_record.das` or to the record in `pp_expand.das` keeps every reader allocation-free
 for a token, a call and an argument - a text goes into the caller's buffer, a place or a copy is
 read in place, and a view in place is given only of bytes that live for the whole unit - and never

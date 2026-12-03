@@ -14,6 +14,7 @@ require ../../frontend/c_defines.das
 require ../../converter/cir.das
 require ../../converter/dumper_a.das
 require pp_features
+require pp_ucn_gen
 
 //! The pp-token oracle of `frontend/pp_lexer.das` (`compare/pp/ARCHITECTURE.md`): a unit
 //! preprocessed by clang under the dialect's flags, its output lexed by clang (`-dump-tokens`) and by
@@ -281,6 +282,109 @@ def clang_dump(preprocessed : string; var dump : string&) : int {
     return run_and_capture(argv, dump, 300.0)
 }
 
+// whether the directive text `directive`, the line past its `#`, starts with the whole name `word`
+def private names_directive(directive, word : string) : bool {
+    return false if (!starts_with(directive, word))
+    var whole = true
+    peek_data(directive) $(chars) {
+        if (length(chars) > length(word)) {
+            let c = int(chars[length(word)])
+            whole = !(is_alpha(c) || is_number(c) || c == '_' || c == '$' || c >= 0x80)
+        }
+    }
+    return whole
+}
+
+// the lines of the `-E` output `bytes` a `#` or `%:` token starts that is no `#pragma` or `#ident`
+// line clang's printer wrote: a `#` an expansion left at a line start, text to the output and a
+// directive to its token dump; each as its number, from 1, and the offset of its first byte. A line
+// inside a token - a raw string's - starts none.
+def private hash_text_lines(bytes : array<uint8>) : array<int2> {
+    var lines : array<int2>
+    var lx : PpLexer
+    var copy := bytes
+    pp_open(lx, copy, 0)
+    var hash = int2(0, 0)
+    var hash_spelled = false
+    while (pp_next(lx)) {
+        if (hash.x > 0) {
+            let word = lx.tok.kind == int(PpTok.IDENTIFIER) && !lx.tok.at_bol ? pp_spelling(lx) : ""
+            if (!hash_spelled || (word != "pragma" && word != "ident")) {
+                lines |> push(hash)
+            }
+            hash = int2(0, 0)
+        }
+        if (lx.tok.at_bol && lx.tok.kind == int(PpTok.HASH)) {
+            hash = int2(lx.tok.line, lx.tok.offset - lx.tok.col + 1)
+            hash_spelled = pp_spelling(lx) == "#"
+        }
+    }
+    if (hash.x > 0) {
+        lines |> push(hash)
+    }
+    return <- lines
+}
+
+//! clang's tokens of the file `preprocessed` into `tokens`, its `-dump-tokens` text into `dump`;
+//! clang's exit code. With `as_text` the file is `-E` output, read as the text it is: a line
+//! `hash_text_lines` names is dumped from a copy with `@` in front, a token, so its `#` starts no
+//! directive; the `@` is left out, the line's other tokens placed a column back and the first of
+//! them at the line's start.
+[arch(at="ARCHITECTURE.md#flags")]
+def clang_output_tokens(preprocessed : string; var dump : string&; var tokens : array<OracleToken>; as_text : bool = true) : int {
+    var bytes : array<uint8>
+    let has_text = as_text && pp_read_file(preprocessed, bytes)
+    var inscope marked <- has_text ? hash_text_lines(bytes) : array<int2>()
+    if (empty(marked)) {
+        let rc = clang_dump(preprocessed, dump)
+        var inscope read <- clang_tokens(dump)
+        tokens |> push_from(read)
+        return rc
+    }
+    var text : array<uint8>
+    text |> reserve(length(bytes) + length(marked))
+    var from = 0
+    for (m in marked) {
+        for (i in range(from, m.y)) {
+            text |> push(bytes[i])
+        }
+        text |> push('@'u8)
+        from = m.y
+    }
+    for (i in range(from, length(bytes))) {
+        text |> push(bytes[i])
+    }
+    let copy = "{preprocessed}.text.i"
+    fopen(copy, "wb") $(f) {
+        if (f != null) {
+            fwrite(f, text)
+        }
+    }
+    let rc = clang_dump(copy, dump)
+    var inscope read <- clang_tokens(dump)
+    var at = 0
+    var starts = false
+    for (tok in read) {
+        while (at < length(marked) && marked[at].x < tok.line) {
+            at++
+        }
+        let on_marked = at < length(marked) && marked[at].x == tok.line
+        if (on_marked && tok.col == 1) {
+            starts = true
+            continue
+        }
+        var kept = tok
+        if (on_marked) {
+            kept.col--
+            kept.at_bol = kept.at_bol || starts
+            kept.has_space = kept.has_space || (starts && kept.line > 1)
+            starts = false
+        }
+        tokens |> push(kept)
+    }
+    return rc
+}
+
 //! One unit through both sides: `clang -E -P` into `work`, then `-dump-tokens` and the pp lexer
 //! over that output; with `raw`, over the unit itself, which then holds no directive and names no
 //! macro, so clang's tokens are its lexer's: line splices, comments and a byte order mark reach both.
@@ -297,7 +401,8 @@ def compare_unit(unit, work : string; flags : array<string>; show : int; raw : b
         }
     }
     var dump : string
-    if (clang_dump(preprocessed, dump) != 0) {
+    var clang : array<OracleToken>
+    if (clang_output_tokens(preprocessed, dump, clang, !raw) != 0) {
         result.error = "clang -dump-tokens: {slice(dump, 0, 400)}"
         return <- result
     }
@@ -306,7 +411,6 @@ def compare_unit(unit, work : string; flags : array<string>; show : int; raw : b
         result.error = "cannot read {preprocessed}"
         return <- result
     }
-    let clang <- clang_tokens(dump)
     let ours <- lexed_tokens(bytes)
     result.clang_tokens = length(clang)
     result.pp_tokens = length(ours)
@@ -405,6 +509,8 @@ struct OracleArgs {
     check_lists : bool
     @clarg_doc = "regenerate the feature-query tables of frontend/predefined/ from the pinned clang, then exit"
     features : bool
+    @clarg_doc = "regenerate the named-UCN table frontend/pp_ucn_names.das from the Unicode data scripts/fetch_unicode.sh fetches, then exit"
+    ucn_names : bool
     @clarg_doc = "a corpus list for --pp2, --pp3, --pp4 and --pp5: a unit a line, its path then its -I, -D and -x flags (repeatable)"
     list : array<string>
     @clarg_positional
@@ -419,6 +525,7 @@ struct OracleArgs {
 def run_oracle(args : OracleArgs) : int {
     var error : string
     return write_features(args.work) if (args.features)
+    return write_ucn_names() if (args.ucn_names)
     let flags <- preprocess_flags(error)
     if (!empty(error)) {
         to_log(LOG_ERROR, "{error}\n")
@@ -542,7 +649,7 @@ def pragma_lines(text : string) : int => length(pragma_line_numbers(text))
 // whether the directive text after a `#` is a `pragma GCC warning` or `pragma GCC error`, which
 // PP.2 raises as a diagnostic (`frontend/ARCHITECTURE_PP.md#pp-poison`)
 def private is_pragma_message(directive : string) : bool {
-    return false if (!starts_with(directive, "pragma"))
+    return false if (!names_directive(directive, "pragma"))
     let rest = strip(slice(directive, 6))
     return false if (!starts_with(rest, "GCC "))
     let kind = strip(slice(rest, 3))
@@ -563,7 +670,7 @@ def private pragma_line_numbers(text : string) : array<int> {
         if (starts_with(s, "#")) {
             let directive = strip(slice(s, 1))
             continue if (is_pragma_message(directive))
-            if (starts_with(directive, "pragma") || starts_with(directive, "ident")) {
+            if (names_directive(directive, "pragma") || names_directive(directive, "ident")) {
                 numbers |> push(n)
             }
         }
@@ -1028,11 +1135,11 @@ def compare_unit_pp2(unit, work : string; flags : array<string>; entries, search
         return <- result
     }
     var dump : string
-    if (clang_dump(preprocessed, dump) != 0) {
+    var inscope clang : array<OracleToken>
+    if (clang_output_tokens(preprocessed, dump, clang) != 0) {
         result.error = "clang -dump-tokens: {slice(dump, 0, 400)}"
         return <- result
     }
-    var inscope clang <- clang_tokens(dump)
     let text = fread(preprocessed)
     result.clang_pragmas = pragma_lines(text)
     result.clang_pragma_at <- pragma_places(text, clang)

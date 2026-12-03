@@ -418,6 +418,30 @@ def private delimited_escape(var ev : PpEval; i, from, e : int; ordinary : bool;
     return (ok = true, value = c, next = j)
 }
 
+// a named escape `\N{...}` from the byte after its `N`, `j`: the code point its name names
+// (`pp_ucn_name`), checked as a UCN's; clang's error for no `{`, no `}`, no name or one it does not know
+[arch(at="ARCHITECTURE_UCN.md#pp-ucn-names")]
+def private named_escape(var ev : PpEval; i, j : int; ordinary : bool; mask : uint64) : tuple<ok : bool; value : uint64; next : int> {
+    let n = ev.toks[i].len
+    if (byte_at(ev, i, j) != '{') {
+        return (ok = fail(ev, i, "expected '\{' after '\\N' escape sequence"), value = 0ul, next = j)
+    }
+    var close = j + 1
+    while (close < n - 1 && byte_at(ev, i, close) != '}') {
+        close++
+    }
+    if (close >= n - 1 || close == j + 1) {
+        let what = close >= n - 1 ? "incomplete universal character name" : "delimited escape sequence cannot be empty"
+        return (ok = fail(ev, i, what), value = 0ul, next = close)
+    }
+    let at = ev.toks[i].at
+    let cp = pp_ucn_name(unsafe(addr(ev.text[at])), j + 1, close)
+    if (cp < 0) {
+        return (ok = fail(ev, i, "'{pp_printable_name(unsafe(addr(ev.text[at])), j + 1, close)}' is not a valid Unicode character name"), value = 0ul, next = close + 1)
+    }
+    return (ok = ucn_value(ev, i, uint64(cp), ordinary, mask), value = uint64(cp), next = close + 1)
+}
+
 // the escape sequence at byte `j` of the character constant `i` (C11 6.4.4.4): its value and the
 // byte after it; an octal escape past the type is clang's error and keeps its low bits, a hex
 // escape or a UCN past it fails the constant
@@ -428,8 +452,8 @@ def private read_escape(var ev : PpEval; i, at : int; ordinary : bool; mask : ui
     var c = 0ul
     if ((e == 'x' || e == 'o' || e == 'u') && byte_at(ev, i, j) == '{') {
         return delimited_escape(ev, i, j + 1, e, ordinary, mask)
-    } elif (e == 'N' && byte_at(ev, i, j) == '{') {
-        return (ok = fail(ev, i, "named universal character escapes are not read"), value = 0ul, next = j)
+    } elif (e == 'N') {
+        return named_escape(ev, i, j, ordinary, mask)
     } elif (e >= '0' && e <= '7') {
         c = uint64(e - '0')
         var k = 1

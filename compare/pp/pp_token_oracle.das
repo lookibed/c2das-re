@@ -167,12 +167,12 @@ def gcc_answer(r : Pp2Result; work : string) : GccAnswer {
         return answer
     }
     var gcc_dump_text : string
-    if (clang_dump(out_path, gcc_dump_text) != 0) {
+    var inscope gcc : array<OracleToken>
+    if (clang_output_tokens(out_path, gcc_dump_text, gcc) != 0) {
         answer.error = "clang -dump-tokens of gcc's output failed"
         answer.shown = answer.error
         return answer
     }
-    var inscope gcc <- clang_tokens(gcc_dump_text)
     let gcc_pragmas = pragma_lines(fread(out_path))
     var inscope pp <- [for (t in r.pp_stream); Pp2Token(tok = t)]
     answer.pp_agrees = empty(r.errors) && r.pp_pragmas == gcc_pragmas && empty(first_difference(gcc, pp, "pp"))
@@ -182,12 +182,12 @@ def gcc_answer(r : Pp2Result; work : string) : GccAnswer {
         return answer
     }
     var clang_dump_text : string
-    if (clang_dump(r.preprocessed, clang_dump_text) != 0) {
+    var inscope clang : array<OracleToken>
+    if (clang_output_tokens(r.preprocessed, clang_dump_text, clang) != 0) {
         answer.error = "clang -dump-tokens of clang's output failed"
         answer.shown = answer.error
         return answer
     }
-    var inscope clang <- clang_tokens(clang_dump_text)
     var inscope clang_flat <- [for (t in without_bol(clang)); t.tok]
     var inscope gcc_flat <- without_bol(gcc)
     answer.shown = first_difference(clang_flat, gcc_flat, "gcc")
