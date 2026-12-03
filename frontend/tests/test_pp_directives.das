@@ -1434,3 +1434,52 @@ def test_embed_device_file(t : T?) {
     t |> equal(stream(pp), "two x")
     t |> equal(diagnostics(pp), "W 4:2 #embed is a C23 extension | E 4:8 device files are not yet supported by '#embed' directive")
 }
+
+[test(description = "every entry of clang's homoglyph table past a name's first character is clang's warning, invisible or looking like its ASCII symbol (clang 22 -E: probe fixup_b/t10/all.c, one name per entry)")]
+def test_every_identifier_lookalike(t : T?) {
+    var pp <- started([("main.c", "a\xc2\xadb\na\xc7\x83b\na\xcd\xbeb\na\xe2\x80\x8bb\na\xe2\x80\x8cb\na\xe2\x80\x8db\na\xe2\x81\xa0b\na\xe2\x81\xa1b\na\xe2\x81\xa2b\na\xe2\x81\xa3b\na\xe2\x81\xa4b\na\xea\x9e\x89b\na\xef\xbb\xbfb\na\xef\xbc\x81b\na\xef\xbc\x83b\na\xef\xbc\x84b\na\xef\xbc\x85b\na\xef\xbc\x86b\na\xef\xbc\x88b\na\xef\xbc\x89b\na\xef\xbc\x8ab\na\xef\xbc\x8bb\na\xef\xbc\x8cb\na\xef\xbc\x8db\na\xef\xbc\x8eb\na\xef\xbc\x8fb\na\xef\xbc\x9ab\na\xef\xbc\x9bb\na\xef\xbc\x9cb\na\xef\xbc\x9db\na\xef\xbc\x9eb\na\xef\xbc\x9fb\na\xef\xbc\xa0b\na\xef\xbc\xbbb\na\xef\xbc\xbcb\na\xef\xbc\xbdb\na\xef\xbc\xbeb\na\xef\xbd\x9bb\na\xef\xbd\x9cb\na\xef\xbd\x9db\na\xef\xbd\x9eb\n")])
+    stream(pp)
+    t |> equal(lexer_diagnostics(pp), join([
+        "0:1:2 identifier contains Unicode character <U+00AD> that is invisible in some environments | ",
+        "0:2:2 treating Unicode character <U+01C3> as an identifier character rather than as '!' symbol | ",
+        "0:3:2 treating Unicode character <U+037E> as an identifier character rather than as ';' symbol | ",
+        "0:4:2 identifier contains Unicode character <U+200B> that is invisible in some environments | ",
+        "0:5:2 identifier contains Unicode character <U+200C> that is invisible in some environments | ",
+        "0:6:2 identifier contains Unicode character <U+200D> that is invisible in some environments | ",
+        "0:7:2 identifier contains Unicode character <U+2060> that is invisible in some environments | ",
+        "0:8:2 identifier contains Unicode character <U+2061> that is invisible in some environments | ",
+        "0:9:2 identifier contains Unicode character <U+2062> that is invisible in some environments | ",
+        "0:10:2 identifier contains Unicode character <U+2063> that is invisible in some environments | ",
+        "0:11:2 identifier contains Unicode character <U+2064> that is invisible in some environments | ",
+        "0:12:2 treating Unicode character <U+A789> as an identifier character rather than as ':' symbol | ",
+        "0:13:2 identifier contains Unicode character <U+FEFF> that is invisible in some environments | ",
+        "0:14:2 treating Unicode character <U+FF01> as an identifier character rather than as '!' symbol | ",
+        "0:15:2 treating Unicode character <U+FF03> as an identifier character rather than as '#' symbol | ",
+        "0:16:2 treating Unicode character <U+FF04> as an identifier character rather than as '$' symbol | ",
+        "0:17:2 treating Unicode character <U+FF05> as an identifier character rather than as '%' symbol | ",
+        "0:18:2 treating Unicode character <U+FF06> as an identifier character rather than as '&' symbol | ",
+        "0:19:2 treating Unicode character <U+FF08> as an identifier character rather than as '(' symbol | ",
+        "0:20:2 treating Unicode character <U+FF09> as an identifier character rather than as ')' symbol | ",
+        "0:21:2 treating Unicode character <U+FF0A> as an identifier character rather than as '*' symbol | ",
+        "0:22:2 treating Unicode character <U+FF0B> as an identifier character rather than as '+' symbol | ",
+        "0:23:2 treating Unicode character <U+FF0C> as an identifier character rather than as ',' symbol | ",
+        "0:24:2 treating Unicode character <U+FF0D> as an identifier character rather than as '-' symbol | ",
+        "0:25:2 treating Unicode character <U+FF0E> as an identifier character rather than as '.' symbol | ",
+        "0:26:2 treating Unicode character <U+FF0F> as an identifier character rather than as '/' symbol | ",
+        "0:27:2 treating Unicode character <U+FF1A> as an identifier character rather than as ':' symbol | ",
+        "0:28:2 treating Unicode character <U+FF1B> as an identifier character rather than as ';' symbol | ",
+        "0:29:2 treating Unicode character <U+FF1C> as an identifier character rather than as '<' symbol | ",
+        "0:30:2 treating Unicode character <U+FF1D> as an identifier character rather than as '=' symbol | ",
+        "0:31:2 treating Unicode character <U+FF1E> as an identifier character rather than as '>' symbol | ",
+        "0:32:2 treating Unicode character <U+FF1F> as an identifier character rather than as '?' symbol | ",
+        "0:33:2 treating Unicode character <U+FF20> as an identifier character rather than as '@' symbol | ",
+        "0:34:2 treating Unicode character <U+FF3B> as an identifier character rather than as '[' symbol | ",
+        "0:35:2 treating Unicode character <U+FF3C> as an identifier character rather than as '\\' symbol | ",
+        "0:36:2 treating Unicode character <U+FF3D> as an identifier character rather than as ']' symbol | ",
+        "0:37:2 treating Unicode character <U+FF3E> as an identifier character rather than as '^' symbol | ",
+        "0:38:2 treating Unicode character <U+FF5B> as an identifier character rather than as '\{' symbol | ",
+        "0:39:2 treating Unicode character <U+FF5C> as an identifier character rather than as '|' symbol | ",
+        "0:40:2 treating Unicode character <U+FF5D> as an identifier character rather than as '\}' symbol | ",
+        "0:41:2 treating Unicode character <U+FF5E> as an identifier character rather than as '~' symbol"
+    ], ""))
+}
