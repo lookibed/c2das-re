@@ -1286,26 +1286,26 @@ def private has_whole_delimiter(lx : PpLexer; t : FlexToken) : bool {
     return paren < lx.flex.len && unsafe(lx.flex.data[paren]) == '('u8 && delimiter_splice(lx, open, paren) < 0
 }
 
-// the raw string token `t`, its delimiter whole, read again in the file's own bytes: the bytes the
-// line splices after its `(` removed are put back before the byte they precede and a lone `\r` is
-// itself, until `)delim"` closes it there; `stop` is the working-buffer offset past that `"`, -1
-// when nothing closes it, `splices` the table entries it passed
-def private raw_string_as_written(lx : PpLexer; t : FlexToken) : tuple<body : array<uint8>; stop : int; splices : int; crs : int> {
-    let open = literal_open(lx, t)
-    let paren = raw_delimiter_end(lx.flex, open)
-    let delim = paren - open
+// the raw string token `t` read again in the file's own bytes from working-buffer offset `from`: the
+// bytes the line splices from there removed are put back before the byte they precede and a lone
+// `\r` is itself, until `)delim"` closes it there - its delimiter whole, `from` past its `(` - or,
+// its delimiter malformed (`delim` -1, `from` past its `R"`), until the next `"`, as clang's lexer
+// reads on in raw bytes; `stop` is the working-buffer offset past that `"`, -1 when nothing closes
+// it, `splices` the table entries it passed
+def private raw_string_as_written(lx : PpLexer; from, delim : int) : tuple<body : array<uint8>; stop : int; splices : int; crs : int> {
+    let open = from - delim - 1
     var body : array<uint8>
     var k = 0
-    while (k < length(lx.splices) && lx.splices[k].at <= paren) {
+    while (k < length(lx.splices) && lx.splices[k].at < from) {
         k++
     }
     let first = k
     var c = 0
-    while (c < length(lx.lone_crs) && lx.lone_crs[c] <= paren) {
+    while (c < length(lx.lone_crs) && lx.lone_crs[c] < from) {
         c++
     }
     let first_cr = c
-    var p = paren + 1
+    var p = from
     while (p < lx.flex.len) {
         while (k < length(lx.splices) && lx.splices[k].at == p) {
             let sp = lx.splices[k]
@@ -1324,7 +1324,9 @@ def private raw_string_as_written(lx : PpLexer; t : FlexToken) : tuple<body : ar
         }
         p++
         let n = length(body)
-        if (n >= delim + 2 && body[n - 1] == '"'u8 && body[n - delim - 2] == ')'u8) {
+        if (delim < 0 && body[n - 1] == '"'u8) {
+            return <- (body <- body, stop = p, splices = k - first, crs = c - first_cr)
+        } elif (delim >= 0 && n >= delim + 2 && body[n - 1] == '"'u8 && body[n - delim - 2] == ')'u8) {
             var closes = true
             for (i in range(delim)) {
                 if (body[n - delim - 1 + i] != unsafe(lx.flex.data[open + i])) {
@@ -1347,14 +1349,43 @@ def private raw_string_as_written(lx : PpLexer; t : FlexToken) : tuple<body : ar
 [arch(at="ARCHITECTURE.md#pp-tokens")]
 def private read_raw_string_as_written(var lx : PpLexer) {
     var t & = unsafe(lx.flex.tok)
-    let paren = raw_delimiter_end(lx.flex, literal_open(lx, t))
-    var r <- raw_string_as_written(lx, t)
+    let open = literal_open(lx, t)
+    let paren = raw_delimiter_end(lx.flex, open)
+    var r <- raw_string_as_written(lx, paren + 1, paren - open)
     if (r.stop < 0) {
         r.stop = lx.flex.len
         t.kind = int(PpTok.BAD_RAW_STRING)
     } elif (r.splices == 0 && r.crs == 0 && r.stop == t.start + t.len) {
         return
     }
+    put_back_as_written(lx, paren + 1, r)
+    lx.tok.kind = t.kind
+    place(lx, t)
+}
+
+//! the raw string token just read whose delimiter clang refuses, OTHER through the next `"` (or to
+//! the file's end), made the token clang's lexer spells in the file's own bytes: its line splices and
+//! lone `\r`s put back as `read_raw_string_as_written` puts them; its error already raised
+[arch(at="ARCHITECTURE.md#pp-tokens")]
+def private read_refused_raw_string_as_written(var lx : PpLexer) {
+    let t & = unsafe(lx.flex.tok)
+    let open = literal_open(lx, t)
+    var r <- raw_string_as_written(lx, open, -1)
+    if (r.stop < 0) {
+        r.stop = lx.flex.len
+    }
+    let kind = lx.tok.kind
+    put_back_as_written(lx, open, r)
+    lx.tok.kind = kind
+    place(lx, t)
+}
+
+// the bytes `r` of the scanner's token read again in the file's own bytes put into the working
+// buffer from offset `start` in place of those to `r.stop`, the table entries they had dropped and
+// the later ones moved; the scanner reads on past them
+def private put_back_as_written(var lx : PpLexer; start : int; var r : tuple<body : array<uint8>; stop : int; splices : int; crs : int>) {
+    var t & = unsafe(lx.flex.tok)
+    let paren = start - 1
     var first = 0
     while (first < length(lx.splices) && lx.splices[first].at <= paren) {
         first++
@@ -1394,8 +1425,6 @@ def private read_raw_string_as_written(var lx : PpLexer) {
     t.len = r.stop - t.start
     lx.flex.prev_end = r.stop
     lx.flex.prev_end_line = lx.flex.line
-    lx.tok.kind = t.kind
-    place(lx, t)
 }
 
 // whether the literal token `t` has an encoding prefix: `L`, `u`, `U` or `u8`, a raw string's too
@@ -1685,8 +1714,12 @@ def pp_next(var lx : PpLexer) : bool {
     if (t.kind == int(PpTok.BAD_RAW_STRING)) {
         lx.tok.kind = int(PpTok.OTHER)
         diagnose_raw_string(lx, t)
+        if ((!empty(lx.splices) || !empty(lx.lone_crs)) && is_raw_string(lx, t) && !has_whole_delimiter(lx, t)) {
+            read_refused_raw_string_as_written(lx)
+        }
     } elif (t.kind == int(PpTok.STRING_LITERAL) && !empty(lx.splices) && is_spliced_raw_string(lx, t)) {
         refuse_spliced_raw_string(lx)
+        read_refused_raw_string_as_written(lx)
     } elif (t.kind == int(PpTok.BAD_UCN)) {
         lx.tok.kind = int(PpTok.OTHER)
         diagnose_ucn(lx, t)

@@ -261,9 +261,9 @@ The rule list is C11 6.4's pp-token grammar with clang's choices where the stand
 - a raw string literal, `R"delim(...)delim"` with the string prefixes, is one STRING_LITERAL,
   newlines included (clang 22, gnu17); the `R"` rule's action reads the delimiter (up to 16
   printable ASCII bytes but a blank, `(`, `)` and `\`) and scans for `)delim"`, which no regular
-  expression matches. A malformed delimiter - a line splice in it is its `\` - makes it OTHER
-  through the next `"`, clang's error at the byte ending it, one nothing closes OTHER to the file's
-  end, clang's error at its start; past a whole delimiter its spelling is the file's own bytes;
+  expression matches. A malformed delimiter (a line splice in it is its `\`) makes it OTHER through
+  the next `"`, clang's error at the byte ending it; one nothing closes is OTHER to the file's end,
+  clang's error at its start. Its spelling is the file's own bytes, splices and lone `\r` kept;
 - every punctuator of 6.4.6, `#` and `##` among them, and `::`, which clang 22 lexes as one token
   under gnu17, the longest first; the six digraphs, which clang takes under gnu17, have the kind of
   the punctuator they spell and keep their spelling;

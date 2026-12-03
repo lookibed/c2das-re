@@ -205,7 +205,7 @@ def test_raw_string_errors(t : T?) {
     t |> equal(lexed_with_diags("x\\\ny R\"a b\";\n"), "I:xy O:R\"a b\" P:; | 2:6 invalid character ' '{use}")
 }
 
-[test(description = "a raw string's delimiter is read past its prefix (u8R, LR) and as clang reads its bytes: a vertical tab, a form feed and a carriage return - of a CRLF or a lone one - printed raw, a line splice in it the character '\\' or, as its 17th, a delimiter too long, the token then ending at the next quote, a quote no other closes on its line then clang's warning; the token keeps its own place (clang 22 -dump-tokens)")]
+[test(description = "a raw string's delimiter is read past its prefix (u8R, LR) and as clang reads its bytes: a vertical tab, a form feed and a carriage return - of a CRLF or a lone one - printed raw, a line splice in it the character '\\' or, as its 17th, a delimiter too long, the token then ending at the next quote, a quote no other closes on its line then clang's warning; the refused token spells the file's bytes, its line splices and a lone carriage return as written, and keeps its own place (clang 22 -dump-tokens)")]
 def test_raw_string_delimiter_bytes(t : T?) {
     let use = " in raw string delimiter; use PREFIX( )PREFIX to delimit raw string"
     t |> equal(lexed_with_diags("a = u8R\"aaaaaaaaaaaaaaaaa(x)\";\nb = LR\"q(x)\n"),
@@ -214,15 +214,18 @@ def test_raw_string_delimiter_bytes(t : T?) {
     t |> equal(lexed_with_diags("v = R\"\v(x)\v\";\nf = R\"\f(x)\f\";\n"),
                "I:v P:= O:R\"\v(x)\v\" P:; I:f P:= O:R\"\f(x)\f\" P:; | 1:7 invalid character '\v'{use} | 2:7 invalid character '\f'{use}")
     t |> equal(lexed_with_diags("x = R\"a\r\n"), "I:x P:= O:R\"a\r\n | 1:8 invalid character '\r'{use}")
-    t |> equal(lexed_with_diags("y = R\"a\rb\"\n"), "I:y P:= O:R\"a\nb\" | 1:8 invalid character '\r'{use}")
+    // clang 22 -dump-tokens: the unknown token spells the file's bytes, a lone \r and a line splice as written
+    t |> equal(lexed_with_diags("y = R\"a\rb\"\n"), "I:y P:= O:R\"a\rb\" | 1:8 invalid character '\r'{use}")
     t |> equal(lexed_with_diags(("a R\"a\\\nb(x)a\\\nb\" z\nc R\"\\\nq(x)q\" w\nd R\"a\\\n b(x)\" v\ne R\"0123456789abcde\\\nf(x)0123456789abcdef\" u\n" +
                                  "f R\"0123456789abcdef\\\n(x)0123456789abcdef\" s\ng R\"a\\\nb(\")ab\" t\n")),
-               ("I:a O:R\"ab(x)ab\" I:z I:c O:R\"q(x)q\" I:w I:d O:R\"a b(x)\" I:v I:e O:R\"0123456789abcdef(x)0123456789abcdef\" I:u " +
-                "I:f O:R\"0123456789abcdef(x)0123456789abcdef\" I:s I:g O:R\"ab(\" P:) I:ab O:\" t " +
+               ("I:a O:R\"a\\\nb(x)a\\\nb\" I:z I:c O:R\"\\\nq(x)q\" I:w I:d O:R\"a\\\n b(x)\" I:v I:e O:R\"0123456789abcde\\\nf(x)0123456789abcdef\" I:u " +
+                "I:f O:R\"0123456789abcdef\\\n(x)0123456789abcdef\" I:s I:g O:R\"a\\\nb(\" P:) I:ab O:\" t " +
                 "| 1:6 invalid character '\\'{use} | 4:5 invalid character '\\'{use} | 6:6 invalid character '\\'{use} | 8:20 invalid character '\\'{use} " +
                 "| 10:21 raw string delimiter longer than 16 characters; use PREFIX( )PREFIX to delimit raw string | 12:6 invalid character '\\'{use} | " +
                 "13:7 missing terminating '\"' character"))
     t |> equal(placed_tokens("a = R\"a b\";\n"), "a@0+1:1:1 =@2+1:1:3 R\"a b\"@4+6:1:5 ;@10+1:1:11")
+    t |> equal(placed_tokens("a R\"a\\\nb(x)a\\\nb\" z\ny R\"a\rb\" w\n"),
+               "a@0+1:1:1 R\"a\\\nb(x)a\\\nb\"@2+14:1:3 z@17+1:3:4 y@19+1:4:1 R\"a\rb\"@21+6:4:3 w@28+1:5:4")
 }
 
 [test(description = "a raw UTF-8 character past an identifier's first one continues it unless it is Unicode whitespace, whether Annex D admits it or not, as clang's lexer carries on for recovery: a\u00abb, a\u2030b, a C1 control, a private-use character, U+FFFE and U+10FFFF are each one name; U+00A0, U+0085, U+2028 and U+3000 end it (clang 22 -E)")]
