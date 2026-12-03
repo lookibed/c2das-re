@@ -434,7 +434,7 @@ def pp_unicode_space_token(p : uint8 const?; len : int) : bool {
         return u.stop == len && ucn_fault(u) == UcnFault.none && pp_unicode_space(u.cp)
     }
     let c = utf8_char(p, 0, len)
-    return c.y == len && c.y > 1 && pp_unicode_space(uint(c.x))
+    return c.y == len && pp_unicode_space(uint(c.x))
 }
 
 // the scanned token cut back to its first `n` bytes, the scanner resuming after them

@@ -688,7 +688,8 @@ def c_tokens_read(var unit : CUnit) : bool {
 }
 
 //! `c_tokens_open` and `c_tokens_read` over the bytes of `text`, copied once; `ms_extensions` reads
-//! its numbers with the Microsoft suffixes clang takes for its MSVC targets.
+//! it as the msvc dialect does: its numbers with the Microsoft suffixes clang takes for its MSVC
+//! targets, its `wchar_t` 16-bit and unsigned.
 def c_tokens_of_text(var unit : CUnit; text : string; name : string; ms_extensions : bool = false) : bool {
     var bytes : array<uint8>
     bytes |> reserve(length(text) + 1)
@@ -699,6 +700,10 @@ def c_tokens_of_text(var unit : CUnit; text : string; name : string; ms_extensio
     }
     c_tokens_open(unit, bytes, name)
     unit.pp.eval.target.ms_extensions = ms_extensions
+    if (ms_extensions) {
+        unit.pp.eval.target.wchar_width = 16
+        unit.pp.eval.target.wchar_unsigned = true
+    }
     return c_tokens_read(unit)
 }
 

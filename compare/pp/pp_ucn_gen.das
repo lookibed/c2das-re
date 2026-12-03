@@ -137,23 +137,18 @@ def private read_unicode_data(text : string; var data : UcnData; var error : str
 def private printable_category(g : string) : bool => g == "Zs" || g == "Cf" || (length(g) == 2 && find("LMNPS", slice(g, 0, 1)) >= 0)
 
 // the code points from U+0080 on that UnicodeData.txt `text` gives no category clang prints as
-// itself - unassigned ones among them -, merged ranges in order; its rows already checked
+// itself - unassigned ones among them -, merged ranges in order; its rows already checked. A range's
+// `, First>` row is read as a code point of its own and its `, Last>` row continues it, no gap before.
 def private escaped_ranges(text : string) : array<uint2> {
     var escaped : array<uint2>
     var next = 0x80u
-    var first = 0u
     for (line in split(text, "\n")) {
         var inscope fields <- split(line, ";")
         var cp = 0u
         continue if (length(fields) < 3 || !parse_cp(fields[0], cp))
-        if (ends_with(fields[1], ", First>")) {
-            first = cp
-            continue
-        }
-        let from = ends_with(fields[1], ", Last>") ? first : cp
         continue if (!printable_category(fields[2]) || cp < 0x80u)
-        if (from > next) {
-            escaped |> push(uint2(next, from - 1u))
+        if (cp > next && !ends_with(fields[1], ", Last>")) {
+            escaped |> push(uint2(next, cp - 1u))
         }
         next = max(next, cp + 1u)
     }

@@ -1113,7 +1113,6 @@ def private embed_file(var pp : Preprocessor; name : string; angled : bool) : st
 def private include_answer(var pp : Preprocessor; first, last : int; next, embed : bool) : int {
     let spelled = line_header_name(pp, first, last)
     let name = slice(spelled, 1, length(spelled) - 1)
-    return embed ? -1 : 0 if (empty(name))
     let angled = first_character(spelled) == '<'
     if (!embed) {
         var tried : array<string>
@@ -1771,7 +1770,6 @@ def private do_embed(var pp : Preprocessor; hash, at : PpToken) {
 //! token of the next line, right after the directive, starts none either, as clang's `-E` prints
 [arch(at="ARCHITECTURE_EVAL_EMBED.md#pp-embed")]
 def private embed_tokens(var pp : Preprocessor; hash, at : PpToken; bytes : array<uint8>; params : PpEmbedParams) {
-    let start = params.offset <= 0l ? 0 : params.offset >= long_length(bytes) ? length(bytes) : int(params.offset)
     let count = int(pp_embed_size(long_length(bytes), params))
     var text : array<uint8>
     var toks : array<PpOutToken>
@@ -1782,6 +1780,7 @@ def private embed_tokens(var pp : Preprocessor; hash, at : PpToken; bytes : arra
         embed_soup(pp, params.if_empty, buffer, text, toks)
     } else {
         embed_soup(pp, params.prefix, buffer, text, toks)
+        let start = params.offset <= 0l ? 0 : int(params.offset)
         let first = length(text)
         for (k in range(count)) {
             if (k > 0) {

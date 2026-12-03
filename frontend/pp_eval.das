@@ -347,9 +347,9 @@ def private integer_suffix(data : uint8 const?; len, from : int; ms_extensions :
     return true
 }
 
-// whether a letter `c` is a hex digit that is no decimal one, other than `e` and `E`: clang's
-// invalid digit after a decimal or octal constant
-def private is_letter_digit(c : int) : bool => digit_value(c) >= 10 && digit_value(c) < 16 && c != 'e' && c != 'E'
+// whether a letter `c` is a hex digit that is no decimal one: clang's invalid digit after a decimal
+// or octal constant (an `e` or `E` there starts an exponent, read before)
+def private is_letter_digit(c : int) : bool => digit_value(c) >= 10 && digit_value(c) < 16
 
 // the floating suffix from byte `from` into `num` as clang reads it, false when clang refuses it: at
 // most one of `f`, `l`, `q`, `f16` in either case and at most one imaginary `i` or `j`, in any order

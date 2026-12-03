@@ -793,3 +793,20 @@ def test_wide_string_refusal_places(t : T?) {
     t |> equal(source_ir_of("#define ID(a) a\nint g[] = ID(U\"x\");\n"), "error: main.c:2:11: {refused}")
     t |> equal(source_ir_of("void h(void) \{ (void)(\"a\" u\"x\"); \}\n"), "error: main.c:1:23: {refused}")
 }
+
+[test(description = "a 16-bit character constant - u'' everywhere, L'' under msvc - holds no value past 0xFFFF: every escape or character past it is clang's error at clang's byte, so its value is never cut to 16 bits (clang 22 -fsyntax-only, linux and msvc targets: probes fixup_b/B19)")]
+def test_16_bit_char_constants_past_0xffff(t : T?) {
+    t |> equal(ir_of("int a = L'\\U0001F600';", true), "parse error: t.c:1:9: character too large for enclosing character literal type")
+    t |> equal(ir_of("int a = L'\\x10000';", true), "parse error: t.c:1:11: hex escape sequence out of range")
+    t |> equal(ir_of("int a = L'\\x\{10000\}';", true), "parse error: t.c:1:11: hex escape sequence out of range")
+    t |> equal(ir_of("int a = L'\\o\{200000\}';", true), "parse error: t.c:1:11: octal escape sequence out of range")
+    t |> equal(ir_of("int a = u'\\x\{10000\}';", true), "parse error: t.c:1:11: hex escape sequence out of range")
+    t |> equal(ir_of("int a = u'\\x\{10000\}';"), "parse error: t.c:1:11: hex escape sequence out of range")
+    t |> equal(ir_of("int a = u'\\U0001F600';", true), "parse error: t.c:1:9: character too large for enclosing character literal type")
+    t |> equal(ir_of("int a = u'\\U0001F600';"), "parse error: t.c:1:9: character too large for enclosing character literal type")
+    t |> equal(ir_of("int a = u'\\o\{200000\}';", true), "parse error: t.c:1:11: octal escape sequence out of range")
+    t |> equal(ir_of("int a = u'\\o\{200000\}';"), "parse error: t.c:1:11: octal escape sequence out of range")
+    t |> equal(ir_of("int a = L'\\N\{GRINNING FACE\}';", true), "parse error: t.c:1:9: character too large for enclosing character literal type")
+    t |> equal(ir_of("int a = u'\\N\{GRINNING FACE\}';", true), "parse error: t.c:1:9: character too large for enclosing character literal type")
+    t |> equal(ir_of("int a = u'\\N\{GRINNING FACE\}';"), "parse error: t.c:1:9: character too large for enclosing character literal type")
+}

@@ -1480,3 +1480,9 @@ def test_pragma_end_places(t : T?) {
         t |> equal(expanded(c._0).diags, c._1)
     }
 }
+
+[test(description = "a system header switch placed before one already made on a later line - a _Pragma a call's expansion places at its name, after a line marker inside the call's arguments - replaces the later one, so the header is a system one from the _Pragma's line on and its warnings are hidden as clang hides them (clang 22 -E: probe fixup_b/B17)")]
+def test_system_switch_before_a_later_one(t : T?) {
+    let files <- [("h.h", "#define M(x) _Pragma(\"GCC system_header\") x\nM(\n# 20 \"h.h\" 3\n1)\n#define X 1\n#define X 2\n")]
+    t |> equal(expanded("#include \"h.h\"\nint main;\n", files).diags, "")
+}

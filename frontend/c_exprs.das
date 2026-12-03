@@ -792,7 +792,7 @@ def private char_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
     let wide = is_msvc(r.tu.target) ? "unsigned short" : "int"
     let spell = prefix == "L" ? wide : prefix == "u" ? "unsigned short" : "unsigned int"
     let code = uint(units[0])
-    let v = spell == "int" ? int64(int(code)) : int64(spell == "unsigned short" ? code & 0xFFFFu : code)
+    let v = spell == "int" ? int64(int(code)) : int64(code)
     return new CirExpr(e = "int_lit", t = c_builtin(r, spell), v = "{v}", is_char = true)
 }
 
