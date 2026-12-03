@@ -28,7 +28,8 @@ reads clang's `-E` stream) reads those operands as written, as `-E` neither expa
 `_Pragma` among them: no `_Pragma`, `push_macro` or poison there acts, and the pack is read from its
 tokens as spelled. A `pop` on an empty stack warns and is still an entry, one
 naming both a tag and a value warns first; each pack warning is clang's compile's, not `-E`'s
-(`compile`).
+(`compile`), so the print view raises none (`diagnose_compile`, `raise_pack_warning`), and no
+`STDC` one either.
 
 Clang's compile checks the pack stack at two more places, each a `compile` warning that
 `raise_pack_warning` keeps as the reader stands, so a system header's place shows none. When an
@@ -61,7 +62,9 @@ it among the pragmas. Anything but a plain or wide string literal after it is cl
 checked as clang's handler reads them, unexpanded (a macro naming an action or a string is not
 replaced), each check a warning of clang's `-E` and compile alike (`diagnostic_operands`). Only one
 that acts is an entry - a `push`, a `pop` that takes one, a severity with a known group and nothing
-after it -, as clang's `-E` prints no line of the rest (`check_ledger_operands`). The
+after it -, as clang's `-E` prints no line of the rest (`check_ledger_operands`); its text is the
+line `-E` prints, the namespace, `diagnostic` and the action, a severity's joined string after them
+in quotes, tokens after a `push` or `pop` dropped. The
 word after `diagnostic` must be `push`, `pop`, `ignored`, `warning`, `error` or `fatal`: a token
 that is no name warns "pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or
 'pop'" at itself, a name that is none of them at the token after it, and none at all at the line's

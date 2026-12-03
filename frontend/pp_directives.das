@@ -671,6 +671,7 @@ def private held_diagnostic(pp : Preprocessor; severity : PpSeverity; at : PpHel
 //! the pack warning `d` of clang's compile, kept as the reader stands now
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
 def private raise_pack_warning(var pp : Preprocessor; d : PpDiagnostic; what : string) {
+    return if (pp.print_view)
     var w = d
     w.what = what
     w.compile = true
@@ -2364,6 +2365,7 @@ def private pack_ignored(var pp : Preprocessor; i : int; what : string) : bool {
 //! clang's compile warning `what` at `at`, a pragma's token, which its `-E` does not raise
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas")]
 def private diagnose_compile(var pp : Preprocessor; at : PpHeld; what : string) {
+    return if (pp.print_view)
     let kept = length(pp.diags)
     diagnose_held(pp, PpSeverity.warning, at, what)
     if (length(pp.diags) > kept) {
@@ -2717,8 +2719,8 @@ def private ledger_pragma(var pp : Preprocessor; at : PpToken) {
     if (line_is(pp, 0, PpTok.IDENTIFIER) && pp_name(pp, pp.line[0].sym) == "message") {
         return if (pragma_message(pp, 1))
     }
-    let text = held_text(pp.line, pp.line_text)
-    let scoped_col = check_ledger_operands(pp)
+    var text = held_text(pp.line, pp.line_text)
+    let scoped_col = check_ledger_operands(pp, text)
     return if (scoped_col < 0)
     pp.pragmas |> push(PpPragma(file = at.file, line = at.line, col = at.col, pname = pp.state.pname, pline = presumed_line(pp, at.line),
                                 emitted = pp.emitted, text = text, unprinted = pp.in_unprinted_operands, scoped_col = scoped_col))
@@ -2734,12 +2736,14 @@ def private macro_pragma(var pp : Preprocessor) {
 
 //! the operands of a ledger pragma clang checks: `clang diagnostic` and `GCC diagnostic`, and `STDC`;
 //! the `scoped_col` of the pragma (`stdc_operands`), -1 for a diagnostic pragma that does not act,
-//! which clang's -E prints no line of and the ledger keeps no entry of
+//! which clang's -E prints no line of and the ledger keeps no entry of; `text` the line clang's -E
+//! prints for a diagnostic pragma that acts
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-diagnostic")]
-def private check_ledger_operands(var pp : Preprocessor) : int {
+def private check_ledger_operands(var pp : Preprocessor; var text : string&) : int {
     let n = length(pp.line)
     if (n >= 2 && (pp.line[0].sym == pp.sym_gcc || pp.line[0].sym == pp.sym_clang) && pp.line[1].sym == pp.sym_diagnostic) {
-        return diagnostic_operands(pp) ? 0 : -1
+        text = diagnostic_operands(pp)
+        return empty(text) ? -1 : 0
     } elif (n >= 1 && pp.line[0].sym == pp.sym_stdc) {
         return stdc_operands(pp)
     }
@@ -2823,18 +2827,20 @@ let private PP_REMARK_GROUPS = fixed_array<string>("module-build", "module-impor
 
 //! the operands of `#pragma clang diagnostic` or `GCC diagnostic` in `pp.line`, unexpanded, checked
 //! as clang's handler reads them: the push count kept, each malformed form clang's warning (no string
-//! literal its error) at clang's token; the pragma stays a ledger entry
+//! literal its error) at clang's token; the text clang's -E prints of a pragma that acts, empty for
+//! one that does not
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-diagnostic")]
-def private diagnostic_operands(var pp : Preprocessor) : bool {
+def private diagnostic_operands(var pp : Preprocessor) : string {
     let n = length(pp.line)
     let unexpected = "unexpected token in pragma diagnostic"
     if (!line_is(pp, 2, PpTok.IDENTIFIER) || !is_diagnostic_action(pp, pp.line[2].sym)) {
         let at = line_is(pp, 2, PpTok.IDENTIFIER) ? 3 : 2
         diagnose_held(pp, PpSeverity.warning, n > at ? pp.line[at] : line_end(pp),
                       "pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop'")
-        return false
+        return ""
     }
     let action = pp.line[2].sym
+    let head = "{pp_name(pp, pp.line[0].sym)} diagnostic {pp_name(pp, action)}"
     if (action == pp.sym_push || action == pp.sym_pop) {
         var acts = true
         if (action == pp.sym_push) {
@@ -2848,11 +2854,11 @@ def private diagnostic_operands(var pp : Preprocessor) : bool {
         if (n > 3) {
             diagnose_held(pp, PpSeverity.warning, pp.line[3], unexpected)
         }
-        return acts
+        return acts ? head : ""
     }
     if (!plain_string(pp, 3)) {
         diagnose_held(pp, PpSeverity.error, n > 3 ? pp.line[3] : line_end(pp), "expected string literal in pragma diagnostic")
-        return false
+        return ""
     }
     var name : array<uint8>
     var i = 3
@@ -2862,18 +2868,18 @@ def private diagnostic_operands(var pp : Preprocessor) : bool {
     }
     if (i < n) {
         diagnose_held(pp, PpSeverity.warning, pp.line[i], unexpected)
-        return false
+        return ""
     }
     let option = !empty(name) ? pp_printable_name(unsafe(addr(name[0])), 0, length(name)) : ""
     if (length(name) < 3 || name[0] != '-'u8 || name[1] != 'W'u8 && name[1] != 'R'u8) {
         diagnose_held(pp, PpSeverity.warning, pp.line[3], "pragma diagnostic expected option name (e.g. \"-Wundef\")")
-        return false
+        return ""
     }
     if (find_index(name, 0u8) >= 0 || !known_warning_group(pp, string(name))) {
         diagnose_held(pp, PpSeverity.warning, pp.line[3], "unknown warning group '{option}', ignored")
-        return false
+        return ""
     }
-    return true
+    return "{head} \"{option}\""
 }
 
 //! whether `sym` names an action of `#pragma clang diagnostic`

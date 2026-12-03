@@ -1536,19 +1536,24 @@ def test_pragma_operands_unprinted(t : T?) {
     }
 }
 
-[test(description = "the print view reads clang's -E stream: a pack's and a STDC FENV_ROUND's operands stay as written, so a _Pragma, push_macro or poison among them does nothing and makes no entry; a message's operands expand, its inner pragma's entry made before its own; a diagnostic pragma that does not act is no entry in either view (clang 22 -E: probes pragma6b a7, a12, f3 k06, k10, k10c, k20)")]
+[test(description = "the print view reads clang's -E stream: a pack's and a STDC FENV_ROUND's operands stay as written, so a _Pragma, push_macro or poison among them does nothing and makes no entry, and no pack or FENV_ROUND warning is raised, as clang's -E raises none; a message's operands expand, its inner pragma's entry made before its own; a diagnostic pragma that does not act is no entry in either view, one that acts is the line clang's -E prints (clang 22 -E: probes pragma6b a7, a12, f3 k06, k10, k10c, k20, b5 v1-v3, w1, r1, s1, k10, k10d, k10f, k10g)")]
 def test_pragma_print_view(t : T?) {
     let cases <- [
-        ("#define foo _Pragma(\"GCC poison x\")\n#pragma pack(foo)\nint x;\n", "int x ;", "2:2@0 ignored 0 -> 0 || ", "W 2:14 unknown action for '#pragma pack' - ignored"),
+        ("#define foo _Pragma(\"GCC poison x\")\n#pragma pack(foo)\nint x;\n", "int x ;", "2:2@0 ignored 0 -> 0 || ", ""),
         ("#define X 1\n#define foo _Pragma(\"push_macro(\\\"X\\\")\")\n#pragma pack(foo)\n#undef X\n#pragma pop_macro(\"X\")\nint f = X;\n",
-         "int f = X ;", "3:2@0 ignored 0 -> 0 || ", "W 3:14 unknown action for '#pragma pack' - ignored | W 5:9 pragma pop_macro could not pop 'X', no matching push_macro"),
-        ("#define foo _Pragma(\"GCC poison x\") 4\n#pragma pack(foo)\nstruct S \{ char c; int x; \};\n", "struct S \{ char c ; int x ; \} ;", "2:2@0 ignored 0 -> 0 || ",
-         "W 2:14 unknown action for '#pragma pack' - ignored"),
-        ("#define foo _Pragma(\"pack(2)\")\n#pragma STDC FENV_ROUND foo\n", "", " || 2:2@0 STDC FENV_ROUND foo", "W 2:25 invalid or unsupported rounding mode in '#pragma STDC FENV_ROUND' - ignored"),
+         "int f = X ;", "3:2@0 ignored 0 -> 0 || ", "W 5:9 pragma pop_macro could not pop 'X', no matching push_macro"),
+        ("#define foo _Pragma(\"GCC poison x\") 4\n#pragma pack(foo)\nstruct S \{ char c; int x; \};\n", "struct S \{ char c ; int x ; \} ;", "2:2@0 ignored 0 -> 0 || ", ""),
+        ("#pragma pack(bar)\nint x;\n", "int x ;", "1:2@0 ignored 0 -> 0 || ", ""),
+        ("#pragma STDC FP_CONTRACT junk\n#pragma STDC FOO\n#pragma STDC FENV_ROUND FE_UPWARD\n#pragma STDC FENV_ROUND bad\n#pragma STDC FP_CONTRACT ON x\nint i;\n", "int i ;",
+         " || 1:2@0 STDC FP_CONTRACT junk | 2:2@0 STDC FOO | 3:2@0 STDC FENV_ROUND FE_UPWARD | 4:2@0 STDC FENV_ROUND bad | 5:2@0 STDC FP_CONTRACT ON x", ""),
+        ("#define foo _Pragma(\"pack(2)\")\n#pragma STDC FENV_ROUND foo\n", "", " || 2:2@0 STDC FENV_ROUND foo", ""),
         ("#define foo \"m\" _Pragma(\"pack(2)\")\n#pragma message(foo)\nint i;\n", "int i ;", "2:17@0 set 2 -> 2 || 2:2@0 message(\"m\")", "W 2:9 m"),
         ("#define foo ignored \"-Wunused-variable\"\n#pragma clang diagnostic foo\n#pragma GCC diagnostic pop\n#pragma GCC diagnostic push x\n#pragma GCC diagnostic pop\nint i;\n",
-         "int i ;", " || 4:2@0 GCC diagnostic push x | 5:2@0 GCC diagnostic pop",
+         "int i ;", " || 4:2@0 GCC diagnostic push | 5:2@0 GCC diagnostic pop",
          "W 2:29 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 3:27 pragma diagnostic pop could not pop, no matching push | W 4:29 unexpected token in pragma diagnostic"),
+        ("#pragma clang diagnostic push x y\n#pragma clang diagnostic pop  z\n#pragma clang   diagnostic   ignored   \"-Rpa\" \"ss\"\n_Pragma(\"GCC diagnostic push   x\")\nint i;\n",
+         "int i ;", " || 1:2@0 clang diagnostic push | 2:2@0 clang diagnostic pop | 3:2@0 clang diagnostic ignored \"-Rpass\" | 4:1@0 GCC diagnostic push",
+         "W 1:31 unexpected token in pragma diagnostic | W 2:31 unexpected token in pragma diagnostic | W 4:1 unexpected token in pragma diagnostic"),
     ]
     for (c in cases) {
         var pp <- started([("main.c", c._0)])
