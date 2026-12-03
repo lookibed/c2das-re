@@ -195,6 +195,7 @@ struct Dumper {
     enum_by_spelling : table<string; int>
     enum_by_loc : table<string; int>
     enum_ref_by_loc : table<string; ClangEnumRef>
+    enum_ref_instances : InstanceSet
     enum_dims_by_loc : table<string; array<ClangEnumRef>>
     // the `offsetof` expressions at each key, in tree order: one macro expansion can spell two
     // (both keyed at the expansion site and at stddef.h's `__builtin_offsetof`), and the JSON walk
@@ -748,13 +749,15 @@ def private order_instances(var s : InstanceSet) {
     delete s.cursors
 }
 
-// the instance ordinal of each node of the dump's tree under `js` in family `typedefs`, by
-// node id, in tree order at its key; each node is numbered once
+// the instance ordinal of each node of the dump's tree under `js` in `typedef_instances` or
+// `enum_ref_instances`, by node id, in tree order at its key; each node is numbered once
 [arch(at="ARCHITECTURE_DUMPER_TAGS.md#instance-keys")]
 def private number_instances(var d : Dumper; js : JsonValue?) {
     let kind = node_kind(js)
     if (kind == "TypedefDecl") {
         number_instance(d, d.typedef_instances, js)
+    } elif (kind == "DeclRefExpr" && (js?["referencedDecl"]?["kind"] ?? "") == "EnumConstantDecl") {
+        number_instance(d, d.enum_ref_instances, js)
     }
     for (key in fixed_array("array_filler", "inner")) {
         let kids = js?[key]
@@ -2291,7 +2294,7 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
             // two enums of one file spell the same constant name
             let ref = enum_constant_of(d, kid)
             if (is_constant(ref)) {
-                d.enum_ref_by_loc[cursor_key(d, kid)] = ref
+                d.enum_ref_by_loc[instance_key(d, d.enum_ref_instances, kid)] = ref
             }
         } elif (kind == CXCursorKind.MacroExpansion) {
             register_macro_expansion(d, kid)
@@ -2427,6 +2430,7 @@ def private collect_records(var d : Dumper; frontend : array<string>; inputs : a
         var root = clang_getTranslationUnitCursor(unit)
         walk_records(d, root)
         order_instances(d.typedef_instances)
+        order_instances(d.enum_ref_instances)
         share_enum_tags(d)
         if (!empty(d.case_rewrites)) {
             refold_case_labels(d, idx, root, args)
@@ -4712,7 +4716,7 @@ def dump_expr(var d : Dumper; js : JsonValue?) : CirExpr? {
 def private dump_decl_ref(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : CirExpr? {
     if ((js?["referencedDecl"]?["kind"] ?? "") == "EnumConstantDecl") {
         let item = js?["referencedDecl"]?["name"] ?? ""
-        let ref = d.enum_ref_by_loc?[node_key(d, js)] ?? ClangEnumRef()
+        let ref = d.enum_ref_by_loc?[node_instance_key(d, d.enum_ref_instances, "enum constant reference", js, at)] ?? ClangEnumRef()
         if (ref.item != item) {
             fail(d, "enum constant `{item}`: libclang reports no reference at this location", at)
             return null

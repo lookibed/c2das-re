@@ -140,7 +140,7 @@ The pass and the dump meet at a location key (an expansion and a spelling offset
 place in a file, not in the unit: every inclusion of a file, and every expansion of one macro
 argument a body names twice, gives its declarations and references the same key. A table of a
 family whose instances differ by inclusion (a block's `typedef T *T` in a `.def` included under
-two outer `T`s) is keyed by the key and the
+two outer `T`s, an enum constant a `.def` names under two enums) is keyed by the key and the
 instance: the pass collects every cursor of the family at a key, a repeat visit of one cursor
 dropped (`clang_equalCursors`), and orders them by `clang_isBeforeInTranslationUnit`, which
 orders two inclusions as the preprocessor read them and two expansions of one argument as the
@@ -148,7 +148,8 @@ expansion spells them (equal locations keep the visit order); the dump numbers t
 at each key in tree order, each node id once, before the walk. A node's instance is its ordinal
 at its key. Where the pass meets the key and the two counts differ, or the ordinal has no cursor,
 the node fails closed at its location; a key the pass never meets pairs nothing, as before.
-Families keyed so: typedef declarations (`TypedefDecl`).
+Families keyed so: typedef declarations (`TypedefDecl`) and references to enum constants
+(`DeclRefExpr` whose declaration is an `EnumConstantDecl`).
 
 ### glibc's `jmp_buf` tag
 

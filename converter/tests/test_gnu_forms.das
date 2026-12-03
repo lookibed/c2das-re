@@ -405,6 +405,9 @@ def test_instances(t : T?) {
     t |> run("a block's `typedef T *T` in a `.def` included under int, unsigned, double, short, unsigned short and long long, twice in one function, over one buffer under int and unsigned, and in one macro argument expanded under two types, is each instance's own type") @(t : T?) {
         same_as_native(t, "p9_instance_typedefs", "")
     }
+    t |> run("an enum constant a `.def` names, included under two enums defining it in two functions and twice in one function, and one macro argument expanded under two, is each instance's own enum's") @(t : T?) {
+        same_as_native(t, "p9_instance_enum_refs", "")
+    }
     rmdir_rec(work_root)
     work_root = ""
 }
