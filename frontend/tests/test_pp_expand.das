@@ -227,7 +227,7 @@ def test_pragma_operator(t : T?) {
     t |> equal(expanded("_Pragma(once) x\n").diags, "E 1:1 _Pragma takes a parenthesized string literal")
 }
 
-[test(description = "the macros of #include and #line are expanded: a string literal, or < ... > rebuilt with a blank where a token had space")]
+[test(description = "the macros of #include and #line are expanded: a string literal, or < ... > rebuilt with a blank where a token had space; #line's number read as clang reads it (5000000000 wraps, a leading 0 warns), its diagnostics at the macro's name as clang's")]
 def test_include_and_line_operands(t : T?) {
     let files <- [("a.h", "in_a\n"), ("vers2.h", "in_vers2\n")]
     let r = expanded("#define HDR \"a.h\"\n#include HDR\n#define str(s) #s\n#define xstr(s) str(s)\n#define V(n) vers ## n.h\n#include xstr(V(2))\n#define LN 50\n#line LN\n__LINE__\n#line LN \"n.c\"\n__FILE__\n", files)
@@ -239,7 +239,11 @@ def test_include_and_line_operands(t : T?) {
     let none = expanded("#define NONE\n#include NONE\nx\n", files)
     t |> equal(none.out, "x")
     t |> equal(none.diags, "E 2:2 expected \"FILENAME\" or <FILENAME>")
-    t |> equal(expanded("#define HUGE 4294967296\n#line HUGE\n").diags, "E 2:2 #line directive requires a positive integer argument")
+    t |> equal(expanded("#define HUGE 4294967296\n#line HUGE\n").diags, "E 2:7 #line directive requires a positive integer argument")
+    t |> equal(expanded("#define WRAPS 5000000000\n#line WRAPS\n__LINE__\n#line 9999999999\n__LINE__\n").out, "705032704 | 1410065407")
+    let octal = expanded("#define OCT 010\n#line OCT\n__LINE__\n#line 010\n__LINE__\n")
+    t |> equal(octal.out, "10 | 10")
+    t |> equal(octal.diags, "W 2:7 #line directive interprets number as decimal, not octal | W 4:7 #line directive interprets number as decimal, not octal")
     t |> equal(expanded("#define BIG 4294967295\n#line BIG\n__LINE__\n").out, "4294967295")
 }
 
@@ -402,7 +406,7 @@ def test_elif_line(t : T?) {
     t |> equal(expanded("#define ONE 1\n#if 0\n#elif ONE\nel\n#endif\n").out, "el")
 }
 
-[test(description = "a macro-built #include or #line refused or warned as clang does: a prefixed literal is no file name, a < with no > expects one, extra tokens warn, #import keeps its once-only reading; a #line number that is no number or no simple digit sequence, a file name that is no plain string, extra tokens")]
+[test(description = "a macro-built #include or #line refused or warned as clang does: a prefixed literal is no file name, a < with no > expects one, extra tokens warn, #import keeps its once-only reading; a #line number that is no number or no simple digit sequence, a file name that is no plain string and extra tokens, each at its token - one a macro gave at that macro's name - or past the line's last token when the line expands to nothing, as clang places them")]
 def test_include_and_line_operand_errors(t : T?) {
     let files <- [("a.h", "in_a\n")]
     t |> equal(expanded("#define LH L\"a.h\"\n#include LH\nx\n", files).diags, "E 2:2 expected \"FILENAME\" or <FILENAME>")
@@ -413,14 +417,17 @@ def test_include_and_line_operand_errors(t : T?) {
     t |> equal(extra.out, "in_a")
     t |> equal(extra.diags, "W 2:2 extra tokens at end of #include directive")
     t |> equal(expanded("#define HDR \"a.h\"\n#import HDR\n#import HDR\n", files).out, "in_a")
-    t |> equal(expanded("#define X 0x10\n#line X\n").diags, "E 2:2 #line directive requires a simple digit sequence")
-    t |> equal(expanded("#define X abc\n#line X\n").diags, "E 2:2 #line directive requires a positive integer argument")
-    t |> equal(expanded("#define X\n#line X\n").diags, "E 2:2 #line directive requires a positive integer argument")
+    t |> equal(expanded("#define X 0x10\n#line X\n").diags, "E 2:7 #line directive requires a simple digit sequence")
+    t |> equal(expanded("#define X abc\n#line X\n").diags, "E 2:7 #line directive requires a positive integer argument")
+    t |> equal(expanded("#define X\n#line X\n").diags, "E 2:8 #line directive requires a positive integer argument")
     t |> equal(expanded("#line \"x\"\n").diags, "E 1:7 #line directive requires a positive integer argument")
-    t |> equal(expanded("#define X 5 n\n#line X\n").diags, "E 2:2 invalid filename for #line directive")
+    t |> equal(expanded("#define X 5 n\n#line X\n").diags, "E 2:7 invalid filename for #line directive")
     let more = expanded("#define X 5 \"a.c\" b\n#line X\n__LINE__ __FILE__\n")
     t |> equal(more.out, "5 \"a.c\"")
-    t |> equal(more.diags, "W 2:2 extra tokens at end of #line directive")
+    t |> equal(more.diags, "W 2:7 extra tokens at end of #line directive")
+    t |> equal(expanded("#define M 5\n#line M \"f\" extra\n").diags, "W 2:13 extra tokens at end of #line directive")
+    t |> equal(expanded("#define M 5\n#line M 1 + 2\n").diags, "E 2:9 invalid filename for #line directive")
+    t |> equal(expanded("#define M 5\n#define G \"g\" extra\n#line M G\n").diags, "W 3:9 extra tokens at end of #line directive")
 }
 
 [test(description = "the spelling pool is emptied between tokens read at the top level: stringified and pasted tokens between source tokens do not grow it with the unit")]
@@ -646,7 +653,7 @@ def test_unterminated_call_raised_at_end(t : T?) {
     var in_line <- started([("main.c", "#define f(x) x\n#line f(\n7)\nz\n")])
     stream(in_line)
     t |> equal(raised(in_line), ("2:7 raised 0:24:3:1 unterminated function-like macro invocation | " +
-                                 "2:2 raised 0:24:3:1 #line directive requires a positive integer argument"))
+                                 "2:9 raised 0:24:3:1 #line directive requires a positive integer argument"))
     var at_once <- started([("main.c", "#define z() Z\nz(1) after\n")])
     stream(at_once)
     t |> equal(raised(at_once), "2:1 raised 0:17:2:4 too many arguments provided to function-like macro invocation")
@@ -1276,6 +1283,13 @@ def test_query_ending_the_input(t : T?) {
     let r = expanded("a __has_attribute\n")
     t |> equal(r.out, "a")
     t |> equal(r.diags, "E 1:18 missing '(' after '__has_attribute'")
+}
+
+[test(description = "c-c++-common/cpp/named-universal-char-escape-6.c's shapes: an incomplete `\\N` leaves the macro name before it a call's name, a named UCN clang reads is in the name, which then is no macro, and a name pasted with a named UCN, and one a named UCN spells in `#define`, is the macro of its numeric spelling (clang 22 -E)")]
+def test_named_ucn_shapes(t : T?) {
+    let r = expanded("#define z(x) 0\n#define a z(\nint b = a\\N\{\});\nint c = a\\N\{);\nint d = a\\N);\nint e = a\\NARG);\nint j = a\\N\{LATIN SMALL LETTER A WITH ACUTE\});\n#define CAT(p, q) p##q\n#define x\\u03B1 pasted\nCAT(x, \\N\{GREEK SMALL LETTER ALPHA\})\n#define M\\N\{GREEK SMALL LETTER ALPHA\} 7\nM\\u03B1 M\\N\{GREEK SMALL LETTER ALPHA\}\n")
+    t |> equal(r.out, "int b = 0 ; | int c = 0 ; | int d = 0 ; | int e = 0 ; | int j = a\u00E1 ) ; | pasted | 7 7")
+    t |> equal(r.diags, "")
 }
 
 [test(description = "a UCN naming $ in a name is clang's error and keeps its bytes, a token of its own: \\u0024y is not the macro $y (clang 22)")]

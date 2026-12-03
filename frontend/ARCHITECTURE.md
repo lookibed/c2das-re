@@ -8,7 +8,7 @@ reader and Dumper A read, the first stages of Dumper C's preprocessor - the pp-t
 section 4, the directive layer of `ARCHITECTURE_PP.md` (sections 5 to 13, 53 and 54: directives,
 `#include`, the macro table, the ledgers, diagnostics), the macro expansion of
 `ARCHITECTURE_EXPAND.md` (sections 29 to 37, and 55 to 57: the expansion record) and the `#if`
-evaluator of `ARCHITECTURE_EVAL.md` (sections 46 to 52 and 90) - and the first part of Dumper C's
+evaluator of `ARCHITECTURE_EVAL.md` (sections 46 to 52 and 90), named UCNs (`ARCHITECTURE_UCN.md`, 91, 92) - and the first part of Dumper C's
 parser, which reads the C tokens of a preprocessed unit or of C source the preprocessor expands, its
 expressions, type names, declarations, records, enums, statements and function definitions
 (`ARCHITECTURE_PARSER.md`, sections 14 to 22, and `ARCHITECTURE_STATEMENTS.md`, section 23), the
@@ -29,7 +29,7 @@ the C-IR byte diff (`ARCHITECTURE_DIFF.md`, 89), the layout (`ARCHITECTURE_LAYOU
 - `predefined/linux_features.defs`, `predefined/msvc_features.defs` - each dialect's answers to the
   `#if` feature queries, generated from the pinned clang (`ARCHITECTURE_EVAL.md#pp-eval-features`).
 - `pp_lexer.das` - the preprocessing-token lexer (section 4): translation phases 1 and 2, the
-  pp-token rules, the placing of a token in its original file. Requires dasFlex's `flex/flex_macro`.
+  pp-token rules, the placing of a token in its original file, a named UCN's code point from the generated name table `pp_ucn_names.das` (`ARCHITECTURE_UCN.md`). Requires dasFlex's `flex/flex_macro`.
 - `pp_directives.das` - the directive layer over the lexer (`ARCHITECTURE_PP.md`): the file
   providers, the `#include` stack and search, include guards, `#line`, the conditionals, the macro
   table, the pragma and pack ledgers, and the hook that asks PP.4's `#if` evaluator. It expands no
@@ -252,18 +252,18 @@ The rule list is C11 6.4's pp-token grammar with clang's choices where the stand
   character but clang's Unicode whitespace continues it, as clang carries on past one its table
   does not admit (`a«b` is one name); each is IDENTIFIER, keywords included;
 - a pp-number (6.4.8) is a digit or a dot and a digit, then digits, letters, `_`, dots, a sign after
-  `e`, `E`, `p` or `P`, any UTF-8 character but Unicode whitespace (as a name), and `\uXXXX` and
-  `\UXXXXXXXX` UCNs unchecked - one naming whitespace too, never `\u{...}`: `1«` is one token, `1$` two;
+  `e`, `E`, `p` or `P`, any UTF-8 character but Unicode whitespace (as a name), and UCNs of every
+  spelling, each checked (`ARCHITECTURE_UCN.md#pp-ucn-names`): `1«` is one token, `1$` two;
 - a character constant takes the prefixes `L`, `u`, `U` (`u8'c'` is `u8` then `'c'` before C23)
   and one character at least, a string literal those prefixes and `u8`; a backslash escapes any
   one character, as clang lexes an unknown escape; an unterminated literal is one OTHER token to
   the end of its line, a backslash ending the file included, and `''` is one OTHER token (clang's);
 - a raw string literal, `R"delim(...)delim"` with the string prefixes, is one STRING_LITERAL, a
-  newline inside it included: clang 22 takes it under gnu17. Its end repeats the delimiter, which
-  no regular expression can match, so the `R"` rule's action reads the delimiter (up to 16
-  printable ASCII bytes but a blank, `(`, `)` and `\`) and scans the bytes for `)delim"`. As in
-  clang, a malformed delimiter makes the token OTHER through the next `"`, and a raw string nothing
-  closes is OTHER to the end of the file;
+  newline inside it included (clang 22 under gnu17). Its end repeats the delimiter, which no regular
+  expression matches, so the `R"` rule's action reads the delimiter (up to 16 printable ASCII bytes
+  but a blank, `(`, `)` and `\`) and scans for `)delim"`. As in clang, a malformed delimiter - a
+  line splice in it is its `\` - makes it OTHER through the next `"`, with clang's error at the byte
+  ending the delimiter, and one nothing closes OTHER to the file's end, with clang's error at its start;
 - every punctuator of 6.4.6, `#` and `##` among them, and `::`, which clang 22 lexes as one token
   under gnu17, the longest first; the six digraphs, which clang takes under gnu17, have the kind of
   the punctuator they spell and keep their spelling;
@@ -279,8 +279,8 @@ A UCN clang refuses (6.4.3p2: below U+00A0, `$` and `@` too, a surrogate, delimi
 bits) ends the name and is an OTHER token with clang's error, on a directive's line too; Unicode
 whitespace (`a\u00A0b`), a code point past U+10FFFF (clang refuses it at the compile) and, first,
 one D.1 does not admit (`\u0301x`) end it silently; any other is in the name past the first
-character, as clang's `-E` lexes them (`identifier_or_ucn`). A named UCN stays in the name unread,
-an error. A raw string's line splice is removed; clang keeps it in the spelling.
+character, as clang's `-E` lexes them (`identifier_or_ucn`). A named UCN is the UCN of the code point
+it names (`ARCHITECTURE_UCN.md#pp-ucn-names`). A line splice in a raw string's body is removed; clang keeps it in the spelling.
 
 ### The token flags across comments {#pp-flags}
 

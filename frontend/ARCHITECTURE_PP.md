@@ -114,16 +114,14 @@ whose number is a name is expanded the same way; with no expansion set the name 
 
 Before a found file is opened, two checks skip it with no read: it said `#pragma once` and was
 entered before, or its include guard (section 9) is a defined macro. Each `#include` of an active
-group is a `PpInclusion` in `pp.inclusions`, with the file and the reason it was skipped, if it
-was.
+group is a `PpInclusion` in `pp.inclusions`, with the file and the reason it was skipped, if it was.
 
-Opening a file suspends the current one: its lexer, with the token it stopped on, and its state
-(the file id, the `#line` offset and name, the conditional depth it started at, its guard
-progress) move into a `PpFrame` on `pp.frames`, and the one lexer opens the new file. The
-interner moves back into the lexer at once, so a name has one symbol across every file; before a
-file's bytes are freed at its end, the interner detaches from them. Nesting is clang's limit: the
-main file and 199 included files open at once (`PP_MAX_INCLUDE_DEPTH`); the include past it is an
-error and skipped.
+Opening a file suspends the current one: its lexer, with the token it stopped on, and its state (the
+file id, the `#line` offset and name, the conditional depth it started at, its guard progress) move
+into a `PpFrame` on `pp.frames`, and the one lexer opens the new file. The interner moves back into
+the lexer at once, so a name has one symbol across every file; before a file's bytes are freed at
+its end, the interner detaches from them. Nesting is clang's limit: the main file and 199 included
+files open at once (`PP_MAX_INCLUDE_DEPTH`); the include past it is an error and skipped.
 
 ## 9. Include guards {#pp-guards}
 
@@ -139,17 +137,19 @@ not. A file whose guard macro was `#undef`ed is read again.
 
 ## 10. `#line` {#pp-line}
 
-`#line N` and `#line N "name"` make the line after the directive report line N, and the file
-`name` when one is given, until the file ends; the file that included it keeps its own. The
-offset `N - (the line of the directive's last token + 1)` is added to each later token's physical
-line, so a block comment spanning lines inside the directive is not counted. A presumed line is
-clang's unsigned: N is a plain digit sequence of at most 4294967295, an error past it, and a
-presumed line past 4294967295 wraps to 0, as clang's does. The name's `\\` and `\"` are one
-character each. A GNU line marker `# N "name" flags` does the same; flag 1 enters a presumed file
-and flag 2 leaves one, and a flag 2 with no flag 1 before it in its file is clang's error and the
-marker is ignored. Each open flag-1 marker keeps the name in force before it (`pp.marker_names`,
-`PpFileState.markers` of them the file's, dropped when it closes): a flag 2 with an empty name
-returns to that name, as clang's line table pops its include stack.
+`#line N` and `#line N "name"` make the line after the directive report line N, and the file `name`
+when one is given, until the file ends; the file that included it keeps its own. The offset `N -
+(the line of the directive's last token + 1)` is added to each later token's physical line, so a
+block comment spanning lines inside the directive is not counted. A presumed line is clang's 32-bit
+unsigned and wraps; N is read as clang reads it, the error where a digit makes the value smaller
+(C99 6.10.4p3 leaves N past 2147483647 undefined: 5000000000 reads 705032704, 4294967296 is the
+error) or at a byte no digit is, a warning on a leading 0. A diagnostic sits at its token (a macro's
+at its name), past the last one for a missing operand. The name's escapes are a string literal's but
+a UCN's (`ARCHITECTURE_UCN.md#pp-ucn-names`). A GNU line marker `# N "name" flags` does the same;
+its flags, each read as N is, are 1 or 2, then 3, then 4, once each: any other, and a 2 no 1 in its
+file opened, is clang's error and the marker is ignored. Flag 1 enters a presumed file, 2 leaves
+one; each open flag-1 marker keeps the name in force before it (`pp.marker_names`; a file's close
+with it, `PpFileState.markers`): a flag 2 with an empty name returns to that name, as in clang.
 
 ## 11. The `#if` evaluator hook {#pp-if-hook}
 
@@ -278,14 +278,14 @@ use is a name consumed outside a skipped group (`consumed`, the moment section 5
 diagnostic): in the text, a macro argument, a `#define`'s name and body, `#ifdef`, `#undef`,
 `defined`'s operand, an `#elif` or `#else` line read as an active group's (section 53), and another
 pragma's line, which its pragma checks (`pp_pragma_line`, a `_Pragma` operand's too) since the
-poison line itself names them unchecked. A `#pragma`, `#error` or `#warning` line is read raw
-(`read_raw_line`), as clang reads it, so a poisoned name in a message is text; a name `##` forms is
-checked as it is pasted (`pp_poisoned`). A macro body read before the poison expands to the name
-with no error, as clang's does: its tokens were read before. A name poisoned again is passed over,
-and so are `__VA_ARGS__` and `__VA_OPT__`, which clang keeps poisoned outside a variadic body with
-diagnostics of their own; a defined macro, a builtin name among them, is poisoned with clang's
-warning "poisoning existing macro"; a token that is no name is clang's error "can only poison
-identifier tokens" and ends the list.
+poison line itself names them unchecked. A `#pragma` line is read raw (`read_raw_line`) and a
+`#error` or `#warning` line as text to its newline (`pp_rest_of_line`), as clang reads them, so a
+poisoned name in a message is text; a name `##` forms is checked as it is pasted (`pp_poisoned`). A
+macro body read before the poison expands to the name with no error, as clang's does: its tokens
+were read before. A name poisoned again is passed over, and so are `__VA_ARGS__` and `__VA_OPT__`,
+which clang keeps poisoned outside a variadic body with diagnostics of their own; a defined macro, a
+builtin name among them, is poisoned with clang's warning "poisoning existing macro"; a token that
+is no name is clang's error "can only poison identifier tokens", ending the list.
 
 `#pragma GCC error` and `#pragma GCC warning` raise an error and a warning at the pragma's kind
 token whose text is the value of the plain string literals after it, joined, `\` escapes read as

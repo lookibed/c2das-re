@@ -6,6 +6,7 @@ require daslib/fio
 require daslib/strings_boost
 require ../pp/pp_oracle.das
 require ../pp/pp_features.das
+require ../pp/pp_ucn_gen.das
 require ../pp/pp_macros.das
 require ../pp/pp_token_oracle.das
 require ../../frontend/c_defines.das
@@ -196,9 +197,9 @@ def test_clang_failure(t : T?) {
 [test(description = "the list of units the reference cannot preprocess: every line read with its reason, a unit matched by the end of its path")]
 def test_reference_failures(t : T?) {
     let listed <- reference_failures(fread(REFERENCE_FAILURES))
-    t |> equal(length(listed), 19)
+    t |> equal(length(listed), 17)
     for (f in listed) {
-        let corpus = starts_with(f.suffix, "gcc.c-torture/execute/") || starts_with(f.suffix, "chibicc/fetch/chibicc/") || starts_with(f.suffix, "gcc.dg/cpp/") || starts_with(f.suffix, "hideset2/")
+        let corpus = starts_with(f.suffix, "gcc.c-torture/execute/") || starts_with(f.suffix, "chibicc/fetch/chibicc/")
         t |> success(corpus && ends_with(f.suffix, ".c"), f.suffix)
         t |> success(!empty(f.reason), f.suffix)
     }
@@ -661,6 +662,62 @@ def test_pp3_fixtures_against_clang(t : T?) {
     }
 }
 
+[test(description = "a # an expansion leaves at a line start of clang's -E output is a token, as it is in the output's text, never a directive of the token dump: the lexer oracle and the expansion oracle read it with clang's place, line start and space; a #pragma line clang prints is still no token", timeout = 1200)]
+def test_hash_at_line_start_of_clang_output(t : T?) {
+    var error : string
+    let flags <- preprocess_flags(error)
+    t |> equal(error, "")
+    let setup <- pp2_setup(error)
+    t |> equal(error, "")
+    let work = path_join(test_temp_dir(), "hash_bol")
+    mkdir_rec(work)
+    let text = "#define E\n#define H #\nH include \"no_such_file\"\nint a;\nE # define X 1\nX;\n  E E # not_a_directive\n"
+    let lexed = compare_unit(unit_file("hash_bol_lexer.c", text), work, flags, 5)
+    t |> equal(lexed.error, "")
+    t |> equal(lexed.diffs, 0, "{lexed.shown}")
+    t |> equal(lexed.clang_tokens, 14)
+    let unit = unit_file("hash_bol.c", "{text}#pragma foo\nx _Pragma(\"bar\") y\n")
+    let r <- compare_unit_pp2(unit, work, flags, setup.entries, setup.search, 5, true)
+    t |> equal(r.error, "")
+    t |> equal(r.cls, Pp2Class.clean, "{r.shown} {r.errors}")
+    t |> equal(r.clang_tokens, 16)
+    t |> equal(r.clang_pragmas, 2)
+}
+
+[test(description = "a line of clang's -E output is a directive to the token dump only where a # token starts it: a raw string's line that starts with # is the string's, a %: line is one like a # line, and only the words pragma and ident whole are the printer's lines; a # at column 1 past the first line, which no printer writes but text may hold, starts its line with a space as clang's dump reads it", timeout = 1200)]
+def test_hash_line_is_a_hash_token(t : T?) {
+    var error : string
+    let flags <- preprocess_flags(error)
+    t |> equal(error, "")
+    let setup <- pp2_setup(error)
+    t |> equal(error, "")
+    let work = path_join(test_temp_dir(), "hash_tok")
+    mkdir_rec(work)
+    let text = "const char *s = R\"x(\n#not a directive\n  # nor this\n)x\";\n#define E\nE %: define Y 1\nY;\nE # identity x\nE # pragmatic y\n"
+    let lexed = compare_unit(unit_file("hash_tok_lexer.c", text), work, flags, 5)
+    t |> equal(lexed.error, "")
+    t |> equal(lexed.diffs, 0, "{lexed.shown}")
+    t |> equal(lexed.clang_tokens, 19)
+    let r <- compare_unit_pp2(unit_file("hash_tok.c", text), work, flags, setup.entries, setup.search, 5, true)
+    t |> equal(r.error, "")
+    t |> equal(r.cls, Pp2Class.clean, "{r.shown} {r.errors}")
+    t |> equal(r.clang_tokens, 19)
+    t |> equal(r.clang_pragmas, 0)
+    let col1 = path_join(work, "hash_col1.i")
+    fwrite(col1, "a\n# b\nc\n#\n")
+    var dump : string
+    var clang : array<OracleToken>
+    let rc = clang_output_tokens(col1, dump, clang)
+    t |> equal(rc, 0, dump)
+    var bytes : array<uint8>
+    t |> success(pp_read_file(col1, bytes))
+    let ours <- lexed_tokens(bytes)
+    var shown : array<string>
+    let diffs = compare_tokens(clang, ours, 5, shown)
+    t |> equal(diffs, 0, "{shown}")
+    t |> equal(length(clang), 5)
+}
+
 [test(description = "in PP.3's expanded stream no difference waits for PP.3: a name left as it is differs, where PP.2's stream would need PP.3")]
 def test_pp3_no_needs_pp3(t : T?) {
     let clang <- [OracleToken(kind = int(PpTok.IDENTIFIER), spelling = "one"), OracleToken(kind = int(PpTok.SEMI), spelling = ";")]
@@ -894,6 +951,69 @@ def test_feature_tables_match_clang(t : T?) {
     bad = ""
     read_features(path_join(work, "missing.defs"), bad)
     t |> equal(bad, "{path_join(work, "missing.defs")}: no such feature-query table")
+}
+
+[test(description = "the committed named-UCN table is what the generator makes of the Unicode data the `unicode:` line of VERSIONS.md pins: a table edited by hand, or a pin moved without regenerating, fails here; skipped where the data is not fetched")]
+def test_ucn_names_match_unicode_data(t : T?) {
+    let version = ucn_unicode_pin(fread("VERSIONS.md"))
+    t |> success(!empty(version), "VERSIONS.md names no unicode pin")
+    let folder = ucn_fetch_folder(version)
+    if (!fexist(path_join(folder, "UnicodeData.txt")) || !fexist(path_join(folder, "NameAliases.txt"))) {
+        t |> skip("no {folder}: scripts/fetch_unicode.sh")
+        return
+    }
+    var error = ""
+    let text = generate_ucn_names(fread(path_join(folder, "UnicodeData.txt")), fread(path_join(folder, "NameAliases.txt")), version, error)
+    t |> equal(error, "")
+    t |> success(text == fread(UCN_NAMES_PATH), "{UCN_NAMES_PATH} differs from the Unicode {version} data: regenerate it with `das compare/pp/run.das -- --ucn-names`")
+}
+
+// a UnicodeData.txt of a few rows: names, a control, a derived CJK range, Hangul's range, a family
+// spelled by its own code points with a gap, and two names sharing more bytes than a prefix byte holds
+let UCN_DATA_ROWS = ("0000;<control>;Cc;0;BN;;;;;N;NULL;;;;\n0041;LATIN CAPITAL LETTER A;Lu;0;L;;;;;N;;;;0061;\n" +
+                     "00E9;LATIN SMALL LETTER E WITH ACUTE;Ll;0;L;0065 0301;;;;N;;;00C9;;00C9\n3400;<CJK Ideograph Extension A, First>;Lo;0;L;;;;;N;;;;;\n" +
+                     "4DBF;<CJK Ideograph Extension A, Last>;Lo;0;L;;;;;N;;;;;\nAC00;<Hangul Syllable, First>;Lo;0;L;;;;;N;;;;;\n" +
+                     "D7A3;<Hangul Syllable, Last>;Lo;0;L;;;;;N;;;;;\nE000;<Private Use, First>;Co;0;L;;;;;N;;;;;\nF8FF;<Private Use, Last>;Co;0;L;;;;;N;;;;;\n" +
+                     "F900;CJK COMPATIBILITY IDEOGRAPH-F900;Lo;0;L;8C48;;;;N;;;;;\nF901;CJK COMPATIBILITY IDEOGRAPH-F901;Lo;0;L;66F4;;;;N;;;;;\n" +
+                     "FA70;CJK COMPATIBILITY IDEOGRAPH-FA70;Lo;0;L;4E26;;;;N;;;;;\n" +
+                     "10000;XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXA;Lo;0;L;;;;;N;;;;;\n" +
+                     "10001;XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXB;Lo;0;L;;;;;N;;;;;\n")
+
+// a NameAliases.txt of one alias of each kind
+let UCN_ALIAS_ROWS = "# NameAliases\n\n01A2;LATIN CAPITAL LETTER GHA;correction\n0000;NULL;control\nFEFF;BOM;abbreviation\n0080;PADDING CHARACTER;figment\nFEFF;BYTE ORDER MARK;alternate\n"
+
+[test(description = "the named-UCN generator: the explicit names and the correction, control and alternate aliases sorted and front-coded in one block - no abbreviation, no figment -, a shared prefix past the byte's reach held at its cap, the NR2 ranges and a family spelled by its own code points as derived ranges, Hangul's and the unnamed ranges none; an unknown range, a repeated name or a malformed row an error")]
+def test_ucn_names_generator(t : T?) {
+    var error = ""
+    let text = generate_ucn_names(UCN_DATA_ROWS, UCN_ALIAS_ROWS, "9.9.9", error)
+    t |> equal(error, "")
+    t |> success(text |> contains("let UCN_NAMES_UNICODE = \"9.9.9\"\n"), text)
+    let first_block = ("    \"#BYTE ORDER MARK:FEFF,#LATIN CAPITAL LETTER A:41,8GHA:1A2,)SMALL LETTER E WITH ACUTE:E9,#NULL:0," +
+                 "#XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXA:10000,[XXXXB:10001\"\n)")
+    t |> success(text |> contains("let UCN_NAME_BLOCKS = fixed_array<string>(\n{first_block}"), text)
+    t |> success(text |> contains("let UCN_DERIVED_PREFIXES = fixed_array<string>(\n    \"CJK UNIFIED IDEOGRAPH-\",\n    \"CJK COMPATIBILITY IDEOGRAPH-\",\n    \"CJK COMPATIBILITY IDEOGRAPH-\"\n)"), text)
+    t |> success(text |> contains("let UCN_DERIVED_RANGES = fixed_array<uint2>(\n    uint2(0x3400u, 0x4DBFu),\n    uint2(0xF900u, 0xF901u),\n    uint2(0xFA70u, 0xFA70u)\n)"), text)
+    error = ""
+    generate_ucn_names("13460;<Egyptian Hieroglyph, First>;Lo;;\n143FA;<Egyptian Hieroglyph, Last>;Lo;;\n", "", "9.9.9", error)
+    t |> equal(error, "UnicodeData.txt: no name rule for the range <Egyptian Hieroglyph, Last>")
+    error = ""
+    generate_ucn_names("FEFF;BYTE ORDER MARK;Cf;;\n", "FEFF;BYTE ORDER MARK;alternate\n", "9.9.9", error)
+    t |> equal(error, "the name BYTE ORDER MARK is given twice")
+    error = ""
+    generate_ucn_names("XYZ;NAME;Lo;;\n", "", "9.9.9", error)
+    t |> equal(error, "UnicodeData.txt: `XYZ;NAME;Lo;;` is no `<code point>;<name>;...` row")
+    error = ""
+    generate_ucn_names(";NAME;Lo;;\n", "", "9.9.9", error)
+    t |> equal(error, "UnicodeData.txt: `;NAME;Lo;;` is no `<code point>;<name>;...` row")
+    error = ""
+    generate_ucn_names("1000000;NAME;Lo;;\n", "", "9.9.9", error)
+    t |> equal(error, "UnicodeData.txt: `1000000;NAME;Lo;;` is no `<code point>;<name>;...` row")
+    error = ""
+    generate_ucn_names("", "FEFF;BOM\n", "9.9.9", error)
+    t |> equal(error, "NameAliases.txt: `FEFF;BOM` is no `<code point>;<alias>;<kind>` row")
+    error = ""
+    generate_ucn_names("4DBF;<CJK Ideograph Extension A, Last>;Lo;;\n", "", "9.9.9", error)
+    t |> equal(error, "UnicodeData.txt: range row 4DBF <CJK Ideograph Extension A, Last> has no First before it")
 }
 
 [test(description = "a bad byte in the group an #else takes, or in the group a true #if takes, is an error of the preprocessor's own: the unit differs; one in the group the #if skips is none", timeout = 1200)]
@@ -1210,7 +1330,7 @@ def test_pp_answer(t : T?) {
     t |> equal(pp_answer(r), "pp accepts it")
 }
 
-[test(description = "gcc's answer: on impl_line.c clang and gcc disagree (__LINE__ in a call over two lines), on a plain unit and on __TIMESTAMP__ they agree; on impl_colons.c they disagree and the preprocessor's stream is gcc's, on impl_ucn.c it is neither; on a unit clang refuses and gcc accepts the preprocessor is compared with gcc; one both refuse at the same line is refused alike", timeout = 1200)]
+[test(description = "gcc's answer: on impl_line.c clang and gcc disagree (__LINE__ in a call over two lines), on a plain unit and on __TIMESTAMP__ they agree; on impl_colons.c they disagree and the preprocessor's stream is gcc's, a # an expansion leaves at a line start of gcc's or clang's output read as text before or after the difference, on impl_ucn.c, a named UCN in a name, it is clang's; on a unit clang refuses and gcc accepts the preprocessor is compared with gcc; one both refuse at the same line is refused alike", timeout = 1200)]
 def test_gcc_answer(t : T?) {
     var error : string
     let flags <- preprocess_flags(error)
@@ -1238,10 +1358,22 @@ def test_gcc_answer(t : T?) {
     let colons_gcc = gcc_answer(colons, work)
     t |> success(colons_gcc.disagrees && colons_gcc.pp_agrees, colons_gcc.shown)
     t |> equal(pp6_difference(colons, colons_gcc), "clang [::] | gcc [: :]; clang [::] | pp [: :]")
+    let hash_line = "#define E\nE # define X 1\nX;\n"
+    let colons_text = fread("compare/pp/fixtures/pp6/impl_colons.c")
+    let hash_after <- compare_unit_pp2(unit_file("pp6_colons_hash_after.c", "{colons_text}{hash_line}"), work, flags, setup.entries, setup.search, 5, true)
+    let hash_after_gcc = gcc_answer(hash_after, work)
+    t |> success(hash_after_gcc.disagrees && hash_after_gcc.pp_agrees, hash_after_gcc.shown)
+    t |> equal(hash_after_gcc.shown, "clang [::] | gcc [: :]")
+    let hash_before <- compare_unit_pp2(unit_file("pp6_colons_hash_before.c", "{hash_line}{colons_text}"), work, flags, setup.entries, setup.search, 5, true)
+    let hash_before_gcc = gcc_answer(hash_before, work)
+    t |> success(hash_before_gcc.disagrees && hash_before_gcc.pp_agrees, hash_before_gcc.shown)
+    t |> equal(hash_before_gcc.shown, "clang [::] | gcc [: :]")
     let ucn <- compare_unit_pp2("compare/pp/fixtures/pp6/impl_ucn.c", work, flags, setup.entries, setup.search, 5, true)
+    t |> equal(ucn.cls, Pp2Class.clean, "{ucn.shown} {ucn.errors}")
     let ucn_gcc = gcc_answer(ucn, work)
     t |> success(ucn_gcc.disagrees && !ucn_gcc.pp_agrees, ucn_gcc.shown)
-    t |> equal(pp6_class(ucn.cls, ucn_gcc, false), Pp6Class.differs)
+    t |> equal(ucn_gcc.shown, "clang [caf\u00E9] | gcc [caf\\U000000e9]")
+    t |> equal(pp6_class(ucn.cls, ucn_gcc, false), Pp6Class.clean)
     var paste <- compare_unit_pp2(unit_file("pp6_paste.c", "#define cat(x,y) x##########y\nint abcd;\nint *p = &cat(ab,cd);\n"), work, flags,
                                   setup.entries, setup.search, 5, true)
     t |> success(paste.clang_refused && empty(paste.errors), "{paste.error} {paste.errors}")
@@ -1258,7 +1390,7 @@ def test_gcc_answer(t : T?) {
     t |> success(refused_alike(stop))
     let both = gcc_answer(stop, work)
     t |> success(!both.disagrees && both.error == "gcc -E refuses the unit too", both.error)
-    let elsewhere <- compare_unit_pp2(unit_file("pp6_elsewhere.c", "#line 5000000000\n#define F(...) __VA_OPT__ x\nint y = F(1);\n"), work, flags,
+    let elsewhere <- compare_unit_pp2(unit_file("pp6_elsewhere.c", "int z = 1; \x80\n#define F(...) __VA_OPT__ x\nint y = F(1);\n"), work, flags,
                                       setup.entries, setup.search, 5, true)
     t |> success(elsewhere.clang_refused && !empty(elsewhere.errors), "{elsewhere.error} {elsewhere.errors}")
     t |> success(!refused_alike(elsewhere), "{elsewhere.clang_error_at} {elsewhere.pp_error_at}")
@@ -1343,7 +1475,7 @@ def test_run_pp6_command_line(t : T?) {
     t |> equal(refused_rc, 0, out)
     t |> success(find(out, "pp6_cli_stop.c: refused by both: clang refuses at pp6_cli_stop.c:2, pp at pp6_cli_stop.c:2: 2:2 ") >= 0, out)
     let elsewhere = path_join(test_temp_dir(), "pp6_elsewhere.txt")
-    fwrite(elsewhere, "{unit_file("pp6_cli_line.c", "#line 5000000000\n#define F(...) __VA_OPT__ x\nint y = F(1);\n")}\n")
+    fwrite(elsewhere, "{unit_file("pp6_cli_line.c", "int z = 1; \x80\n#define F(...) __VA_OPT__ x\nint y = F(1);\n")}\n")
     var other_line := argv
     other_line |> push_from(["--list", elsewhere])
     let other_rc = run_and_capture(other_line, out, 600.0)
@@ -1352,7 +1484,7 @@ def test_run_pp6_command_line(t : T?) {
     let fake_dir = path_join(dir, "fake/c-c++-common/cpp")
     mkdir_rec(fake_dir)
     let fake = path_join(fake_dir, "warning-zero-in-literals-1.c")
-    fwrite(fake, "int caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} = 1;\n")
+    fwrite(fake, "int z = 1; \x80\n")
     let fake_list = path_join(test_temp_dir(), "pp6_fake.txt")
     fwrite(fake_list, "{fake}\n")
     var changed := argv
@@ -1428,15 +1560,15 @@ def test_pp6_print_corpora_cli(t : T?) {
 
 [test(description = "a unit a known-differences line names passes as known in a corpus list and differs as a unit of a strict corpus: the list never excuses a suite or project unit", timeout = 1200)]
 def test_pp6_known_difference_not_in_strict(t : T?) {
-    let unit = "compare/pp/fixtures/pp6/std/misc.c"
+    let unit = file_at("pp6_known/gcc.dg/cpp/ucnid-7-utf8.c", "{repeat("\n", 17)}#define a b(\n#define b(x) q\n\nint a\xcf);\n")
     let list = file_at("pp6_known/list.txt", "{unit}\n")
     var out : string
     let rc4 = run_pp6_cli(["--list", list], array<string>(), out)
     t |> equal(rc4, 0, out)
-    t |> success(find(out, "misc.c: differs (known): ") >= 0, out)
+    t |> success(find(out, "ucnid-7-utf8.c: differs (known): ") >= 0, out)
     let rc5 = run_pp6_cli([unit], array<string>(), out)
     t |> equal(rc5, 1, out)
-    t |> success(find(out, "misc.c: differs\n") >= 0 && find(out, "1 differ,") >= 0, out)
+    t |> success(find(out, "ucnid-7-utf8.c: differs\n") >= 0 && find(out, "1 differ,") >= 0, out)
 }
 
 [test(description = "a unit clang refuses in a strict corpus is a reference failure, unlisted here, and fails the run, though the preprocessor refuses it at the same line", timeout = 1200)]
@@ -1540,7 +1672,7 @@ def test_pp6_nothing_compared_fails(t : T?) {
 
 [test(description = "a unit listed as implementation-defined whose difference is no longer the listed one fails the run, named as listed with its old difference", timeout = 1200)]
 def test_pp6_listed_difference_pinned(t : T?) {
-    let unit = file_at("pp6_changed/fixtures/pp6/impl_colons.c", "int \\N\{LATIN SMALL LETTER A WITH GRAVE\} = 1;\n")
+    let unit = file_at("pp6_changed/fixtures/pp6/impl_colons.c", "int z = 1; \x80\n")
     let list = file_at("pp6_changed/list.txt", "{unit}\n")
     var out : string
     let rc12 = run_pp6_cli(["--list", list], array<string>(), out)

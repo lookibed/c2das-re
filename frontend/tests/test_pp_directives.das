@@ -247,8 +247,32 @@ def test_line(t : T?) {
     t |> equal(join(placed, " "), "a:main.c:1/1 b:main.c:100/3 c:main.c:102/5 d:other.c:7/7 e:marked.c:40/9 h:h.h:1/1 f:marked.c:42/11")
     var bad <- started([("main.c", "#line 0x10\n#line 4294967296\n#line 5 L\"w\"\n#line\n#line 9 \"n\" z\n#line N\n# 4294967296 \"m\"\ny\n")])
     t |> equal(stream(bad), "y")
-    t |> equal(diagnostics(bad), "E 1:7 #line directive requires a simple digit sequence | E 2:7 #line directive requires a positive integer argument | E 3:9 invalid filename for #line directive | E 4:2 #line directive requires a positive integer argument | W 5:13 extra tokens at end of #line directive | E 6:7 #line directive requires a positive integer argument | E 7:3 line marker directive requires a positive integer argument")
+    t |> equal(diagnostics(bad), "E 1:8 #line directive requires a simple digit sequence | E 2:7 #line directive requires a positive integer argument | E 3:9 invalid filename for #line directive | E 4:6 #line directive requires a positive integer argument | W 5:13 extra tokens at end of #line directive | E 6:7 #line directive requires a positive integer argument | E 7:3 line marker directive requires a positive integer argument")
     t |> equal(pp.diags |> length, 0)
+}
+
+[test(description = "a #line number is read as clang 22 reads it, C99 6.10.4p3 leaving one past 2147483647 undefined: decimal digits into clang's 32-bit unsigned line, which wraps, an error only where a digit makes the value smaller - 5000000000 and 9999999999 read 705032704 and 1410065407, while 4294967296, 4294967300, 42949672950, 2^64 and 30 digits are errors; a leading 0 warns that the number is decimal; a byte that is no digit is the error at that byte, unless a digit before it made the value smaller; a line marker the same, in its own words")]
+def test_line_number_as_clang_reads_it(t : T?) {
+    var pp <- started([("main.c", ("#line 5000000000\na\n#line 9999999999\nb\n#line 0\nc\n#line 010\nd\n#line 000005000000000\ne\n" +
+                                   "# 5000000000 \"m.c\"\nf\n# 010 \"m.c\"\ng\n"))])
+    var placed : array<string>
+    while (pp_next_token(pp)) {
+        placed |> push("{pp_token_spelling(pp)}:{pp.names[pp.tok.pname]}:{int64(pp.tok.pline)}")
+    }
+    t |> equal(join(placed, " "), "a:main.c:705032704 b:main.c:1410065407 c:main.c:0 d:main.c:10 e:main.c:705032704 f:m.c:705032704 g:m.c:10")
+    t |> equal(diagnostics(pp), ("W 7:7 #line directive interprets number as decimal, not octal | W 9:7 #line directive interprets number as decimal, not octal | " +
+                                 "W 13:3 GNU line marker directive interprets number as decimal, not octal"))
+    var bad <- started([("main.c", ("#line 4294967296\n#line 4294967300\n#line 42949672950\n#line 18446744073709551616\n#line 123456789012345678901234567890\n" +
+                                    "#line 1u\n#line 12abc\n#line 1.5\n# 4294967296 \"m\"\n# 1u \"m\"\ny\n"))])
+    t |> equal(stream(bad), "y")
+    let positive = "#line directive requires a positive integer argument"
+    t |> equal(diagnostics(bad), ("E 1:7 {positive} | E 2:7 {positive} | E 3:7 {positive} | E 4:7 {positive} | E 5:7 {positive} | " +
+                                  "E 6:8 #line directive requires a simple digit sequence | E 7:9 #line directive requires a simple digit sequence | " +
+                                  "E 8:8 #line directive requires a simple digit sequence | E 9:3 line marker directive requires a positive integer argument | " +
+                                  "E 10:4 GNU line marker directive requires a simple digit sequence"))
+    var late <- started([("main.c", "#line 99999999999x\n# 99999999999x \"f\"\nz\n")])
+    t |> equal(stream(late), "z")
+    t |> equal(diagnostics(late), "E 1:7 {positive} | E 2:3 line marker directive requires a positive integer argument")
 }
 
 [test(description = "#line takes any number up to 4294967295, clang's unsigned line, and the presumed line wraps past it as clang's does")]
@@ -271,6 +295,20 @@ def test_line_marker_flags(t : T?) {
     }
     t |> equal(join(placed, " "), "a:main.c:1 b:main.c:3 c:y.h:6 d:z.h:7 e:z.h:9")
     t |> equal(diagnostics(pp), "E 2:11 invalid line marker flag '2': cannot pop empty include stack | E 8:11 invalid line marker flag '2': cannot pop empty include stack")
+}
+
+[test(description = "a line marker's flags are clang's: 1 or 2, then 3, then 4, each at most once; any other flag, one out of that order and a token that is no number are clang's error at the flag and the marker is ignored, its flag 1 entering nothing; a flag is a #line number, its digit-sequence error and its leading-0 warning in #line's words (clang 22 -E)")]
+def test_line_marker_flag_errors(t : T?) {
+    var pp <- started([("main.c", ("# 5 \"f\" 1\na\n# 9 \"g\" 7\nb\n# 9 \"g\" 3 1\nc\n# 9 \"g\" 1 3 4 5\nd\n# 9 \"g\" 1 x\ne\n# 9 \"g\" 1.0\nf\n" +
+                                   "# 9 \"g\" 4294967297\ng\n# 30 \"h\" 01 3\nh\n# 40 \"\" 2 3 4\ni\n# 60 \"\" 2\nj\n"))])
+    var placed : array<string>
+    while (pp_next_token(pp)) {
+        placed |> push("{pp_token_spelling(pp)}:{pp.names[pp.tok.pname]}:{int64(pp.tok.pline)}")
+    }
+    t |> equal(join(placed, " "), "a:f:5 b:f:7 c:f:9 d:f:11 e:f:13 f:f:15 g:f:17 h:h:30 i:f:40 j:main.c:60")
+    t |> equal(diagnostics(pp), ("E 3:9 invalid flag line marker directive | E 5:11 invalid flag line marker directive | E 7:15 invalid flag line marker directive | " +
+                                  "E 9:11 invalid flag line marker directive | E 11:10 #line directive requires a simple digit sequence | " +
+                                  "E 13:9 invalid flag line marker directive | W 15:10 #line directive interprets number as decimal, not octal"))
 }
 
 [test(description = "a line marker's flag 2 with an empty name returns to the name in force before the flag 1 it leaves, as clang does - the file's own name when none was - and a file's open flag-1 markers close with it; an empty name otherwise is the name \"\"")]
@@ -447,7 +485,7 @@ def test_define_errors(t : T?) {
 def test_error_warning(t : T?) {
     var pp <- started([("main.c", "a\n  #error  bad   thing \"here\"\n#warning careful\nb\n")])
     t |> equal(stream(pp), "a b")
-    t |> equal(diagnostics(pp), "E 2:4 #error bad thing \"here\" | W 3:2 #warning careful")
+    t |> equal(diagnostics(pp), "E 2:4 #error bad   thing \"here\" | W 3:2 #warning careful")
 }
 
 [test(description = "the null directive is nothing, an unknown directive is an error and its line is dropped")]
@@ -842,7 +880,7 @@ def test_preprocessed_stream(t : T?) {
 def test_clang_directive_messages(t : T?) {
     var line <- started([("main.c", "#line \"x\"\n#line 0x10\n")])
     stream(line)
-    t |> equal(diagnostics(line), "E 1:7 #line directive requires a positive integer argument | E 2:7 #line directive requires a simple digit sequence")
+    t |> equal(diagnostics(line), "E 1:7 #line directive requires a positive integer argument | E 2:8 #line directive requires a simple digit sequence")
     var va_opt <- started([("main.c", "#define F(x) #__VA_OPT__(x) __VA_OPT__(y)\n#define G(...) __VA_OPT__(x)\n")])
     stream(va_opt)
     t |> equal(diagnostics(va_opt), "W 1:15 __VA_OPT__ can only appear in the expansion of a variadic macro")
@@ -955,6 +993,22 @@ def test_refused_ucn_marks(t : T?) {
                                  "5:11 invalid UTF-8: byte 255 directive | 6:9 invalid universal character"))
 }
 
+[test(description = "a named UCN clang does not know is its error on a directive's line and none in a skipped group, one naming a control or basic character is its error in a skipped group too (clang 22 -E: 1:13, 3:13, 3:22)")]
+def test_named_ucn_marks(t : T?) {
+    var pp <- started([("main.c", "#define Q\\N\{BOGUS\} 1\n#if 0\nx\\N\{BOGUS\} x\\N\{NULL\} \\N\{LATIN CAPITAL LETTER A\}\n#endif\n")])
+    t |> equal(stream(pp), "")
+    t |> equal(lexer_marks(pp), ("1:13 'BOGUS' is not a valid Unicode character name | 3:5 'BOGUS' is not a valid Unicode character name skipped | " +
+                                 "3:13 universal character name refers to a control character | 3:22 character 'A' cannot be specified by a universal character name"))
+}
+
+[test(description = "a raw string clang refuses is its error on a directive's line too, and none in a skipped group, as clang lexes a skipped group raw (clang 22 -E: one error, 1:16)")]
+def test_refused_raw_string_marks(t : T?) {
+    var pp <- started([("main.c", "#define F R\"q\";\n#if 0\ne = R\"a\";\n#endif\nF\n")])
+    t |> equal(stream(pp), "F")
+    t |> equal(lexer_marks(pp), ("1:16 invalid newline character in raw string delimiter; use PREFIX( )PREFIX to delimit raw string | " +
+                                 "3:10 invalid newline character in raw string delimiter; use PREFIX( )PREFIX to delimit raw string skipped"))
+}
+
 [test(description = "an #elif or #else line ending an active group is read as that group's, as clang reads it: a poisoned name on it is an error and its bad byte is not skipped; the line of one ending a skipped group or met in one stays quiet")]
 def test_elif_else_after_active_group_read_active(t : T?) {
     var pp <- started([("main.c", ("#pragma GCC poison zap\n#if 1\n#elif zap \xff\n#endif\n#if 1\n#else zap \xff\n#endif\n#if 0\n#elif 1\n#else zap\n#endif\n" +
@@ -972,6 +1026,15 @@ def test_error_warning_lines_raw(t : T?) {
     var pp <- started([("main.c", "#pragma GCC poison zap\n#warning zap here\n#error zap\nzap\n")])
     t |> equal(stream(pp), "zap")
     t |> equal(diagnostics(pp), "W 2:2 #warning zap here | E 3:2 #error zap | E 4:1 attempt to use a poisoned identifier")
+}
+
+[test(description = "an #error or #warning line is read to its end as clang reads it, no token lexed: a raw string on it is no error and one nothing closes ends with the line, a comment opening on it is message text, the message is the line past its leading blanks (clang 22 -E)")]
+def test_error_warning_lines_read_to_their_end(t : T?) {
+    var pp <- started([("main.c", ("#warning R\"a b\"\nint x;\n#warning R\"q(\nint y;\n#warning    a   b  // c /* d\nint z; */ int w;\n" +
+                                   "#error R\"a b\"\nint v;\n"))])
+    t |> equal(stream(pp), "int x ; int y ; int z ; * / int w ; int v ;")
+    t |> equal(diagnostics(pp), "W 1:2 #warning R\"a b\" | W 3:2 #warning R\"q( | W 5:2 #warning a   b  // c /* d | E 7:2 #error R\"a b\"")
+    t |> equal(lexer_marks(pp), "")
 }
 
 [test(description = "a bad byte on an active directive's line is marked directive, as clang does not diagnose it; one in the text is not, and an unterminated comment on a directive's line is no directive mark")]

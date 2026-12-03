@@ -31,6 +31,8 @@ It starts clang and gcc, so it lives outside `frontend/`, whose code starts no p
   clang (`generate_features`), under the dialect's dumper flags (`dialect_flags`). The clang it runs
   and its flags are Dumper A's (`default_clang`, `dumper_frontend_flags`, `DUMPER_FLAGS` of
   `converter/dumper_a.das`): the oracle preprocesses as the converter does.
+- `pp_ucn_gen.das` - the named-UCN table `frontend/pp_ucn_names.das` generated from the Unicode
+  data the `VERSIONS.md` `unicode:` line pins (`generate_ucn_names`, `write_ucn_names`; section 6).
 - `pp_token_oracle.das` - the token oracle of section 8: the corpora and sets (`Pp6Corpus`,
   `pp6_corpus`, `pp6_set`), gcc's flags and answer (`gcc_flags`, `pinned_gcc`, `gcc_answer`), the
   classes and the lists (`refused_alike`, `pp6_class`, `pp_answer`, `pp6_difference`,
@@ -44,7 +46,7 @@ It starts clang and gcc, so it lives outside `frontend/`, whose code starts no p
   header of `frontend/include/`), `--corpus c-testsuite` (the fetched single-exec suite), `--corpus gcc-torture` (the fetched
   `execute` folder's own units), `--corpus pp2` and `--corpus pp3` (the directive and expansion
   fixtures), `--list <file>` (a corpus list, section 5), units named after the flags, `--raw`,
-  `--pp2` (section 4), `--pp3` and `--pp4` (section 5), `--corpus pp4`, `--features` (section 6),
+  `--pp2` (section 4), `--pp3` and `--pp4` (section 5), `--corpus pp4`, `--features` and `--ucn-names` (section 6),
   `--pp5` (section 7) with `--corpus fixtures` (the converter's test units), `--pp6` with
   `--fast`, `--full` or `--check-lists` (section 8),
   `--show N`, `--work <folder>` (default `compare/work/pp`, under
@@ -86,7 +88,7 @@ It starts clang and gcc, so it lives outside `frontend/`, whose code starts no p
   6.10.3.5 examples and macro tricks (`std/`), the hide-set tests (`hideset/`, `hideset2/`), the
   macro libraries' units (`macrolibs/`), and the oracle's own units: `impl_line.c`, which clang and
   gcc disagree on and the preprocessor reads as clang, and `impl_colons.c`, which it reads as gcc
-  (both in `corpus/pp6.txt`), and `impl_ucn.c`, which it reads as neither (a test's unit).
+  (both in `corpus/pp6.txt`), and `impl_ucn.c`, which it reads as clang (a test's unit).
 - The tests are `compare/tests/test_pp_oracle.das`.
 
 ## 2. What is compared {#flags}
@@ -95,6 +97,13 @@ A unit is preprocessed by `clang -E -P` under Dumper A's flags for the `linux` d
 triple, `-undef` and the predefined-macro table as `-D`, `-funsigned-char`, `-nostdinc` and the own
 headers), into `<work>/<unit>.i`. Clang then lexes that output under `-dump-tokens` with the triple,
 `-undef` and the same flags, so no macro is left to expand, and the pp lexer lexes the same file.
+A line of that output a `#` or `%:` token starts is text, but a directive to the dump: a `#` an
+expansion left at a line start (`E # define X`, `E` empty, prints `# define X`). The pp lexer finds
+those lines, so a raw string's line that starts with `#` is none, and each but the `#pragma` and
+`#ident` lines clang's printer writes (the whole word after a `#`) is dumped from a copy with `@` in
+front, which keeps its `#` from starting the line; the `@` is left out of clang's tokens
+(`clang_output_tokens`), the line's tokens at their own columns, the first at the line's start. An
+expansion that leaves `#pragma` or `#ident` at a line start is still read as the printer's line.
 With `--raw` both read the unit itself, which then has no directive: clang's tokens are its
 lexer's, so line splices, comments and a byte order mark reach both sides, which `-E` output
 never carries.
@@ -201,10 +210,7 @@ A corpus list (`--list`, in either mode) names a unit a line, its path then its 
 entries, `-x <lang>` and `-std=<standard>` to clang alone (`split_unit_flags`); `-include <file>`
 makes both read a wrapper in the work folder that includes each such file, then the unit by its
 full path (`forced_include_unit`), as the preprocessor has no forced include; any other flag makes
-the unit a reference failure. The PP.6
-corpus lists are of this form. One kind of unit cannot compare by re-lexing clang's output, and
-is reported, not mapped: a `#` that an empty macro leaves at a line start (clang prints `#
-define X` as text, its token dump reads it as a directive).
+the unit a reference failure. The PP.6 corpus lists are of this form.
 
 ## 6. The feature tables {#features}
 
@@ -222,6 +228,11 @@ the query's default; an answer clang prints as `202003L` is stored as `202003`. 
 fails or answers a line short is an error and nothing is written. A test of
 `compare/tests/test_pp_oracle.das` regenerates both tables and fails when a committed one differs,
 so a hand edit or a clang bump shows up.
+
+`--ucn-names` regenerates `frontend/pp_ucn_names.das`, the names `\N{...}` is read by
+(`frontend/ARCHITECTURE_UCN.md#pp-ucn-table`), from `fetch/unicode/<version>/` (`scripts/fetch_unicode.sh`);
+no clang runs, the pin is clang's table's Unicode version. A test of `compare/tests/test_pp_oracle.das`
+regenerates it and fails when the committed one differs, skipped where the data is not fetched.
 
 ## 7. The expansion record's oracle {#pp5}
 

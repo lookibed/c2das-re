@@ -113,7 +113,8 @@ def test_ucn_identifiers(t : T?) {
     t |> equal(lexed("int \\u\{69\}nt"), "error: t.c:1:5: character 'i' cannot be specified by a universal character name")
     t |> equal(lexed("caf\\u\{1000000e9\}"), "error: t.c:1:5: hex escape sequence out of range")
     t |> equal(lexed("x\\u00A0y"), "error: t.c:1:2: stray '\\u00A0'")
-    t |> equal(lexed("int caf\\N\{LATIN SMALL LETTER E WITH ACUTE\};"), "error: t.c:1:5: a named universal character name is not supported")
+    t |> equal(lexed("int caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} = caf\\u00e9;"), "K:int I:caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} P:= I:caf\\u00e9 P:;")
+    t |> equal(lexed("int caf\\N\{NOT A NAME\};"), "error: t.c:1:11: 'NOT A NAME' is not a valid Unicode character name")
 }
 
 [test(description = "a pp-number is an integer or a floating constant by C11 6.4.4, its suffix checked; one that is neither is an error naming it")]
@@ -202,10 +203,10 @@ def test_line_markers(t : T?) {
     }
     t |> run("a malformed directive is the preprocessor's error at its place") @(t : T?) {
         t |> equal(lexed("x\n#assert y\nz"), "error: t.c:2:2: invalid preprocessing directive")
-        t |> equal(lexed("# 0x10 \"a.c\""), "error: t.c:1:3: line marker directive requires a simple digit sequence")
+        t |> equal(lexed("# 0x10 \"a.c\""), "error: t.c:1:4: GNU line marker directive requires a simple digit sequence")
         t |> equal(lexed("# 3 L\"w.h\"\nx"), "error: t.c:1:5: invalid filename for line marker directive")
         t |> equal(lexed("# 3 u8\"w.h\"\nx"), "error: t.c:1:5: invalid filename for line marker directive")
-        t |> equal(lexed("# 9999999999 \"a.c\""), "error: t.c:1:3: line marker directive requires a positive integer argument")
+        t |> equal(lexed("# 4294967296 \"a.c\""), "error: t.c:1:3: line marker directive requires a positive integer argument")
         t |> equal(lexed("x\n# 4 \"a.c\" 2\ny"), "error: t.c:2:11: invalid line marker flag '2': cannot pop empty include stack")
         t |> equal(lexed("#line x"), "error: t.c:1:7: #line directive requires a positive integer argument")
         t |> equal(lexed("#include \"other.h\"\nx"), "error: t.c:1:10: 'other.h' file not found; searched: .")

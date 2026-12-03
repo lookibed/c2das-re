@@ -160,6 +160,26 @@ def test_char_literals(t : T?) {
                "E 1:5 hex escape sequence out of range | E 3:5 invalid universal character | E 5:5 character 'A' cannot be specified by a universal character name | E 7:5 universal character name refers to a control character")
 }
 
+[test(description = "a named UCN in a character constant is the code point it names, as clang 22 reads it, its literal's checks as the numeric UCN's; a name clang does not know, an empty or unclosed one, and `\\N` with no `\{` are clang's errors")]
+def test_char_literals_named(t : T?) {
+    pinned(t, [("U'\\N\{OX\}' == 0x1F402", "YES"),
+               ("U'\\N\{HANGUL SYLLABLE GAGG\}' == 0xAC02", "YES"),
+               ("U'\\N\{CJK UNIFIED IDEOGRAPH-04E00\}' == 0x4E00", "YES"),
+               ("U'\\N\{LATIN CAPITAL LETTER GHA\}' == 0x1A2", "YES"),
+               ("U'\\N\{TANGUT COMPONENT-001\}' == 0x18800", "YES"),
+               ("L'\\N\{BYTE ORDER MARK\}' == 0xFEFF", "YES"),
+               ("u'\\N\{GREEK SMALL LETTER ALPHA\}' == 0x3B1", "YES"),
+               ("U'\\N\{DOLLAR SIGN\}' == 0x24", "YES"),
+               ("U'\\N\{BOX DRAWINGS LIGHT DIAGONAL UPPER CENTRE TO MIDDLE RIGHT AND MIDDLE LEFT TO LOWER CENTRE\}' == 0x1FBA9", "YES"),
+               ("U'\\N\{OX\}' == U'\\U0001F402' && U'\\N\{SCRIPT CAPITAL P\}' == U'\\N\{WEIERSTRASS ELLIPTIC FUNCTION\}'", "YES"),
+               ("U'\\N\{BOGUS\}'", "NO"),
+               ("U'\\N\{BOM\}'", "NO")])
+    t |> equal(run_text("#if U'\\N\{BOGUS NAME\}'\n#endif\n#if U'\\N\{NULL\}'\n#endif\n#if U'\\N\{LATIN CAPITAL LETTER A\}'\n#endif\n#if '\\N\{LATIN SMALL LETTER E WITH ACUTE\}'\n#endif\n#if U'\\N\{\}'\n#endif\n#if U'\\N\{OX'\n#endif\n#if U'\\N'\n#endif\n#if U'x\\N\{BOGUS\}'\n#endif\n").diags,
+               ("E 1:5 'BOGUS NAME' is not a valid Unicode character name | E 3:5 universal character name refers to a control character | E 5:5 character 'A' cannot be specified by a universal character name | E 7:5 character too large for enclosing character literal type | " +
+                "E 9:5 delimited escape sequence cannot be empty | E 11:5 incomplete universal character name | E 13:5 expected '\{' after '\\N' escape sequence | E 15:5 'BOGUS' is not a valid Unicode character name"))
+    t |> equal(run_text("#if U'\\N\{AB\x01C\}'\n#endif\n").diags, "E 1:5 'AB<U+0001>C' is not a valid Unicode character name")
+}
+
 [test(description = "defined X and defined(X), of a macro and of a builtin name; an identifier that names no macro is 0, true and false among them; a function-like use of one is an error")]
 def test_defined(t : T?) {
     t |> equal(run_text("#define X\n#if defined X && defined(X) && !defined Y && !defined(Y)\nyes\n#endif\n").out, "yes")

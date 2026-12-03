@@ -32,20 +32,19 @@ spellings with a blank between each two.
 Nothing is allocated per token. The token array and the pool grow by doubling; what a directive
 costs (a line marker's name, say) is the preprocessor's. Each open starts a new preprocessor and
 hands it the interner of the last one, so a name keeps its symbol from unit to unit. A keyword is
-found by its symbol: each open interns every keyword spelling in the interner once and records
-each one's kind in `kind_of_sym`, an array indexed by symbol, so an identifier's kind costs one
-index. A symbol the array does not know yet is read once, on its first token: a universal
-character name in it that C11 6.4.3p2 forbids (one naming a character below U+00A0 other than
-`$`, `@` and a backquote, a surrogate, or a code point past U+10FFFF) is an error,
-`invalid universal character name in '<spelling>'`, so no keyword is spelled through a UCN;
-otherwise the symbol is recorded as an identifier, the array growing by doubling. The keyword table
-`KEYWORDS` holds every spelling clang takes as a keyword under gnu17: the C99 and C11 keywords and
-the GNU alternates (`__const`, `__inline__`, `__restrict`, `__signed__`, `__volatile__`,
-`__attribute`, `asm`, `__typeof__`, `__alignof__`...), each alternate with its standard keyword's
-kind. It also holds the words the parser refuses by name (`_Generic`, `__int128`, `__real__`...),
-so a refusal names the construct instead of a stray identifier. `__builtin_va_arg`,
-`__builtin_offsetof` and `__builtin_types_compatible_p` are keywords because they take a type
-name. Every other `__builtin_*` name is an identifier and its use is a call.
+found by its symbol: each open interns every keyword spelling in the interner once and records each
+one's kind in `kind_of_sym`, an array indexed by symbol, so an identifier's kind costs one index. A
+symbol the array does not know yet is recorded as an identifier on its first token, the array
+growing by doubling. No keyword is spelled through a UCN: the pp-lexer keeps out of an identifier
+every UCN C11 6.4.3p2 forbids, a character below U+00A0 among them, and interns a name spelled with
+one by its decoded UTF-8 (`ARCHITECTURE.md#pp-tokens`). The keyword table `KEYWORDS` holds every
+spelling clang takes as a keyword under gnu17: the C99 and C11 keywords and the GNU alternates
+(`__const`, `__inline__`, `__restrict`, `__signed__`, `__volatile__`, `__attribute`, `asm`,
+`__typeof__`, `__alignof__`...), each alternate with its standard keyword's kind. It also holds the
+words the parser refuses by name (`_Generic`, `__int128`, `__real__`...), so a refusal names the
+construct instead of a stray identifier. `__builtin_va_arg`, `__builtin_offsetof` and
+`__builtin_types_compatible_p` are keywords because they take a type name. Every other `__builtin_*`
+name is an identifier and its use is a call.
 
 A pp-number becomes an integer or a floating constant by its bytes, read in place (C11 6.4.4.1,
 6.4.4.2): a decimal, octal, hexadecimal or GNU binary integer with `u` and `l`, `ll` (one case)
