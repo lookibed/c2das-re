@@ -6344,10 +6344,15 @@ def private input_flags(inputs : DumpInputs) : array<string> {
     flags |> reserve(length(flags) + 2 * length(inputs.include_files))
     for (file in inputs.include_files) {
         flags |> push("-include")
-        flags |> push(file)
+        flags |> push(forced_include_arg(file))
     }
     return <- flags
 }
+
+// the argument `-include` takes for the forced include `file`: an absolute path with a `.` component
+// before its name, so its name and the name of each header found beside it start with a folder
+// prefix no file the program's text names absolutely starts with
+def private forced_include_arg(file : string) : string => is_absolute(file) ? "{dir_name(file)}/./{base_name(file)}" : file
 
 // `path` made absolute against the working folder, its spelling kept: no link resolved, no `.` or
 // `..` component dropped
@@ -6381,7 +6386,8 @@ def private root_spelling(path, root, program_dir : string) : string {
 //! prefix (`/`-ended) for the main file's folder and each of `include_dirs` under the root, each
 //! its spelling from the root, a folder `./` for the root itself, the longest first; a path outside
 //! the root keeps clang's name. Clang names a forced include `X` as found from the working folder,
-//! `./X`, as the build from the root names it. Clang drops no `.` component of a name only under
+//! `./X`, as the build from the root names it, and a header found beside it under that folder name,
+//! so each forced include's folder gets a prefix too. Clang drops no `.` component of a name only under
 //! `-fno-file-reproducible`, which the caller passes with the map.
 [arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
 def file_macro_map(c_path, root, program_dir : string; include_dirs, include_files : array<string>) : array<tuple<from : string; to : string>> {
@@ -6394,8 +6400,14 @@ def file_macro_map(c_path, root, program_dir : string; include_dirs, include_fil
     }
     for (file in include_files) {
         let to = root_spelling(file, root, program_dir)
-        if (!empty(to)) {
-            map |> push((from = is_absolute(file) ? file : "./{file}", to = "./{to}"))
+        continue if (empty(to))
+        let arg = forced_include_arg(file)
+        let from = is_absolute(arg) ? arg : "./{arg}"
+        let named = "./{to}"
+        map |> push((from = from, to = named))
+        let folder = "{dir_name(from)}/"
+        if (!has_value([for (prefix in map); prefix.from], folder)) {
+            map |> push((from = folder, to = "{dir_name(named)}/"))
         }
     }
     for (dir in dirs) {

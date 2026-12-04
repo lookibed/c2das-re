@@ -141,13 +141,16 @@ forced includes spelled from the root as the sidecar spells them (`cd <root> && 
 under the root is read as its spelling from the root. `file_macro_map` gives one entry per path
 the converter spells under the root, each mapped to its spelling from the root, read past the
 root as spelled before the canonical root, so a symlinked folder, or the root reached through a
-link, keeps its own name (`lnk/x.h`): a folder's prefix (`/`-ended) for the main file's folder and
-each include folder, and a file's name, standing for that file alone, for the main file and each
+link, keeps its own name (`lnk/x.h`): a folder's prefix (`/`-ended) for the main file's folder,
+each include folder and each forced include's folder, and a file's name, standing for that file alone, for the main file and each
 forced include. The root's folder is `./` (`./top.h` under `-I.`, `./inc/where.h` from a main file
 in the root), and the spelling's `.` and `..` components stay (`./inc/x.h`, `inc/../inc/x.h`,
 `inc/./x.h`, `src/../include/check.h`). A forced include is named as `-include` finds it from the
 working folder: `./f.h` for `f.h`, `././f.h` for `./f.h`, `./src/../f.h` for `src/../f.h`, and a
-header beside it under that folder name (`./f.h.in`).
+header it finds beside itself or in a subfolder under that folder name (`./inner.h`,
+`././inner.h`, `./cfg/sub/deep.h`). A forced
+include given absolute goes to clang with a `.` component before its name (`/r/./f.h`), so its
+folder's prefix starts no name the program's text gives absolutely, which stays as written.
 
 Every clang run of the unit gets the map as `-fmacro-prefix-map` with `-fno-file-reproducible`:
 under a prefix map clang otherwise drops the `.` components of every name. The flag matches a
