@@ -6375,6 +6375,13 @@ def private root_spelling(path, root, program_dir : string) : string {
             return slice(spelled, length(top) + 1)
         }
     }
+    // a path that reaches the root by another spelling (`../wt/../root/./src/m.c`): its text past
+    // the first of its folders that is the root
+    let parts <- split(spelled, "/")
+    for (count in range(2, length(parts))) {
+        let head = join([for (at in range(count)); parts[at]], "/")
+        return join([for (at in range(count, length(parts))); parts[at]], "/") if (get_full_file_name(head) == trim_suffix(program_dir, "/"))
+    }
     let full = get_full_file_name(path)
     return full == trim_suffix(program_dir, "/") ? "." : starts_with(full, program_dir) ? slice(full, length(program_dir)) : ""
 }

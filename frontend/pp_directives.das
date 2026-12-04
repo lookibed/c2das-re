@@ -889,7 +889,7 @@ def pp_start(var pp : Preprocessor; var provider : PpFileProvider?; main : strin
     pp.eval.target = pp_eval_target(predefines)
     intern_directives(pp)
     var bytes : array<uint8>
-    let path = normalized_path(main)
+    let path = normalized_path(main, true)
     if (!provider->exists(path) || !provider->read(path, bytes)) {
         pp.diags |> push(PpDiagnostic(severity = PpSeverity.error, what = "cannot read {main}"))
         return false

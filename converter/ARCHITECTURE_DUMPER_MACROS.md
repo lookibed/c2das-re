@@ -138,7 +138,9 @@ and `"cir": "0.2"` names the version that has them.
 own build from its root names it, run with the main file and the sidecar's include folders and
 forced includes spelled from the root as the sidecar spells them (`cd <root> && clang -I. -Iinc
 -include f.h src/main.c`), never by the converter's work path; a path the sidecar gives absolute
-under the root is read as its spelling from the root. `file_macro_map` gives one entry per path
+under the root is read as its spelling from the root, and a path that reaches the root by
+another spelling (`../wt/../root/./src/m.c`) as its text past the first of its folders that is
+the root (`./src/m.c`). `file_macro_map` gives one entry per path
 the converter spells under the root, each mapped to its spelling from the root, read past the
 root as spelled before the canonical root, so a symlinked folder, or the root reached through a
 link, keeps its own name (`lnk/x.h`): a folder's prefix (`/`-ended) for the main file's folder,
@@ -162,7 +164,8 @@ the per-byte prefixes do not cover a name that adds a `=` to a mapped file's (`m
 Dumper A's name for it is a known difference from the native build's `./m.c=x.h` (fix queue row
 115), not the name this section states. Dumper C's preprocessor takes the same entries
 (`frontend/ARCHITECTURE_EXPAND.md` section 36), a file's by its whole name, and keeps each `.`
-component of an include name and of the includer's folder as clang does (`././inc/../inc/dots.h`,
+component of the main file's path, of an include name and of the includer's folder as clang does
+(`./src/m.c`, `src/./m.c`, `././inc/../inc/dots.h`,
 `src/sub/./h3.h` from `src/sub/./h2.h`); it refuses a sidecar's include folders and forced
 includes, so their entries reach Dumper A alone.
 

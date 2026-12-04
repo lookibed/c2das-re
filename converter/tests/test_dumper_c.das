@@ -1283,3 +1283,25 @@ def test_file_macro_forced_folder(t : T?) {
     t |> equal(rc, 0, out)
     t |> equal(out, native.output)
 }
+
+[test(description = "`__FILE__` and `__BASE_FILE__` of a main file whose path has a `.` or `..` component (`./src/m.c`, `src/./m.c`, `src/../src/m.c`), and of a header beside it, are the names the build from the root gives them, the components kept, the main file given by a relative or an absolute path, both dumpers alike with one C-IR", timeout = 900)]
+def test_file_macro_main_dots(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/main_dots"
+    mkdir_rec("{top}/src")
+    fwrite("{top}/src/m.c", "#include <stdio.h>\n#include \"h.h\"\nint main(void) \{ printf(\"main %s %d %s\\n\", __FILE__, (int)sizeof(__FILE__), __BASE_FILE__); h(); return 0; \}\n")
+    fwrite("{top}/src/h.h", "static void h(void) \{ printf(\"h %s %d %s\\n\", __FILE__, (int)sizeof(__FILE__), __BASE_FILE__); \}\n")
+    let sidecar = "{top}/root.c2das"
+    fwrite(sidecar, "\{\"program_root\": \"{top}\"\}\n")
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    for (spelled, tag in ["./src/m.c", "src/./m.c", "src/../src/m.c"], count()) {
+        let native = native_run(default_clang(), ["-w", "-working-directory", top], spelled, "{top}/native{tag}", 60.0)
+        let size = length(spelled) + 1
+        t |> equal(native.output, "main {spelled} {size} {spelled}\nh {dir_name(spelled)}/h.h {size} {spelled}\n")
+        for (dumper in ["a", "c"]) {
+            for (c_path in ["{top}/{spelled}", "{up}{top}/{spelled}"]) {
+                runs_as_native(t, c_path, sidecar, dumper, "{top}/w{dumper}{tag}{length(c_path)}", native.output)
+                t |> equal(both_dumpers(c_path, DumpInputs(program_root = top)), "", c_path)
+            }
+        }
+    }
+}
