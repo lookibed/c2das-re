@@ -11,6 +11,7 @@ require crt
 require cbind
 require daslib/safe_addr
 require daslib/algorithm
+require daslib/cmp
 require cir
 require bit_units
 require macro_sites
@@ -2152,32 +2153,44 @@ def private pair_folds(var d : Dumper; js : JsonValue?; nodes : array<FoldNode>;
 def private pair_list_items(var d : Dumper; js : JsonValue?; nodes : array<FoldNode>; n : int) {
     var leaves : array<int>
     syntactic_leaves(nodes, n, leaves)
-    var by_key : table<string; array<int>>
-    for (leaf in leaves) {
-        by_key[cursor_leaf_key(nodes, leaf)] |> push(leaf)
+    // the leaves sorted by key, each key's leaves one run in their own order
+    var inscope keyed <- [for (leaf in leaves); (cursor_leaf_key(nodes, leaf), leaf)]
+    sort(keyed) <| cmp_by(_._0, _._1)
+    var runs : table<string; int2>
+    for (i, entry in count(), keyed) {
+        let run = runs?[entry._0] ?? int2(i, i)
+        runs[entry._0] = int2(run.x, i + 1)
     }
     var items : array<JsonValue?>
     semantic_leaves(js, items)
     for (item in items) {
-        get(by_key, node_leaf_key(d, item)) $(alike) {
-            let type_name = dump_type_name(item)
-            var inscope typed <- [for (leaf in alike); leaf; where nodes[leaf].type_name == type_name]
-            // a type spelled apart on the two sides leaves the leaves of its shape and places
-            if (empty(typed)) {
-                typed := alike
-            }
-            if (!all_same_folds(nodes, typed)) {
-                // tokens no node begins at: a type name (a cast's, a `sizeof`'s operand), which the
-                // nodes' types and the `sizeof` and `_Alignof` values tell
-                let traits = node_traits(d, item)
-                var inscope told <- [for (leaf in typed); leaf; where cursor_traits(nodes, leaf) == traits]
-                typed <- told
-            }
-            if (!empty(typed) && all_same_folds(nodes, typed)) {
-                pair_folds(d, item, nodes, typed[0])
-            }
+        let run = runs?[node_leaf_key(d, item)] ?? int2(0, 0)
+        if (run.y == run.x) {
+            continue
+        }
+        var inscope alike <- [for (i in range(run.x, run.y)); keyed[i]._1]
+        let type_name = dump_type_name(item)
+        var inscope typed <- [for (leaf in alike); leaf; where nodes[leaf].type_name == type_name]
+        // a type spelled apart on the two sides leaves the leaves of its shape and places
+        if (empty(typed)) {
+            typed := alike
+        }
+        var inscope told <- told_apart(d, item, nodes, typed)
+        if (!empty(told) && all_same_folds(nodes, told)) {
+            pair_folds(d, item, nodes, told[0])
         }
     }
+}
+
+// the leaves of `typed` that semantic leaf `item` pairs with where their folds differ: tokens no
+// node begins at, a type name (a cast's, a `sizeof`'s operand), which the nodes' types and the
+// `sizeof` and `_Alignof` values tell (`pair_list_items`)
+def private told_apart(var d : Dumper; item : JsonValue?; nodes : array<FoldNode>; typed : array<int>) : array<int> {
+    if (all_same_folds(nodes, typed)) {
+        return <- [for (leaf in typed); leaf]
+    }
+    let traits = node_traits(d, item)
+    return <- [for (leaf in typed); leaf; where cursor_traits(nodes, leaf) == traits]
 }
 
 // the types of syntactic leaf `n` and the nodes under it in preorder, implicit conversions passed
@@ -2223,7 +2236,8 @@ def private add_node_traits(var d : Dumper; js : JsonValue?; var traits : array<
     if (kind == "UnaryExprOrTypeTraitExpr") {
         let trait = js?["name"] ?? ""
         let arg_type = js?["argType"]
-        let of_t = type_from_qual(d, type_spelling(d, is_present(arg_type) || child_count(js) == 0 ? arg_type : (js?["inner"] as _array)[0]?["type"]), loc_of(d, js))
+        let at = loc_of(d, js)
+        let of_t = type_from_qual(d, type_spelling(d, is_present(arg_type) || child_count(js) == 0 ? arg_type : (js?["inner"] as _array)[0]?["type"]), at)
         let value = of_t < 0 ? -1l : trait == "sizeof" ? type_size(d.tu, of_t) : trait == "alignof" ? int64(type_align(d.tu, of_t)) : -1l
         traits |> push(value < 0l ? "=?" : "={value}")
         return
@@ -3079,74 +3093,80 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
         }
         let index = clang_Cursor_isNull(value) == 0 && clang_equalCursors(kid, value) == 0u
         d.designator_indices += index ? 1 : 0
-        if (kind == CXCursorKind.FunctionDecl) {
-            d.unit_names |> insert(string(clang_getCursorSpelling(kid)))
-            if (clang_isCursorDefinition(kid) != 0u) {
-                register_case_values(d, kid)
-            }
-        }
-        register_typeof_site(d, kid, kind)
-        if ((kind == CXCursorKind.StructDecl || kind == CXCursorKind.UnionDecl) && clang_isCursorDefinition(kid) != 0u) {
-            register_walked_record(d, kid, clang_getCursorKind(c))
-            // the walk does not enter a record, whose members can spell a `typeof`
-            note_typeofs(d, kid)
-        } elif (kind == CXCursorKind.EnumDecl && clang_isCursorDefinition(kid) != 0u) {
-            register_walked_enum(d, kid, clang_getCursorKind(c))
-        } elif (kind == CXCursorKind.VarDecl) {
-            d.unit_names |> insert(string(clang_getCursorSpelling(kid)))
-            register_dims(d, kid)
-            register_static_folds(d, kid)
-            // a variable of an external record (`struct tm ts;`) needs its layout
-            register_external_type(d, clang_getCursorType(kid))
-            walk_records(d, kid)
-        } elif (kind == CXCursorKind.MemberRefExpr || kind == CXCursorKind.UnaryExpr) {
-            register_external_use(d, kid)
-            if (kind == CXCursorKind.UnaryExpr) {
-                register_trait_value(d, kid)
-            }
-            walk_records(d, kid)
-        } elif (kind == CXCursorKind.UnexposedExpr) {
-            register_offsetof(d, kid)
-            if (spells_types_compatible(d, kid) && !wraps_own_location(kid)) {
-                register_trait_value(d, kid)
-            }
-            walk_records(d, kid)
-        } elif (kind == CXCursorKind.CallExpr) {
-            register_constant_p(d, kid)
-            // a call of a program's own declaration of the name has no value clang's evaluator
-            // folds, so only the builtin's registers one
-            if (string(clang_getCursorSpelling(kid)) == CLASSIFY_TYPE) {
-                register_trait_value(d, kid)
-            }
-            walk_records(d, kid)
-        } elif (kind == CXCursorKind.AsmStmt) {
-            register_asm(d, kid)
-            walk_records(d, kid)
-        } elif (kind == CXCursorKind.InitListExpr) {
-            d.init_lists++
-            walk_records(d, kid)
-            d.init_lists--
-        } elif (kind == CXCursorKind.DeclRefExpr) {
-            // a reference to an enum constant resolves by its location, since C scopes let
-            // two enums of one file spell the same constant name
-            let ref = enum_constant_of(d, kid)
-            // a designation's index is the syntactic form's alone: the dump holds no node of it
-            if (is_constant(ref) && d.designator_indices == 0) {
-                d.enum_ref_by_loc[instance_key(d, d.enum_ref_instances, kid)] = ref
-            }
-        } elif (kind == CXCursorKind.MacroExpansion) {
-            register_macro_expansion(d, kid)
-        } elif (kind == CXCursorKind.MacroDefinition) {
-            register_macro_definition(d, kid)
-        } elif (kind == CXCursorKind.TypedefDecl) {
-            register_typedef(d, kid)
-        } else {
-            walk_records(d, kid)
-        }
+        walk_kid(d, kid, kind, clang_getCursorKind(c))
         d.designator_indices -= index ? 1 : 0
         return CXChildVisitResult.Continue
     }
     d.stmt_exprs -= stmt_expr ? 1 : 0
+}
+
+// child `kid` of kind `kind` the walk meets under a cursor of kind `parent` (`walk_records`):
+// registered by its kind, and walked into where its children can hold what the walk registers
+def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; parent : CXCursorKind) {
+    if (kind == CXCursorKind.FunctionDecl) {
+        d.unit_names |> insert(string(clang_getCursorSpelling(kid)))
+        if (clang_isCursorDefinition(kid) != 0u) {
+            register_case_values(d, kid)
+        }
+    }
+    register_typeof_site(d, kid, kind)
+    if ((kind == CXCursorKind.StructDecl || kind == CXCursorKind.UnionDecl) && clang_isCursorDefinition(kid) != 0u) {
+        register_walked_record(d, kid, parent)
+        // the walk does not enter a record, whose members can spell a `typeof`
+        note_typeofs(d, kid)
+    } elif (kind == CXCursorKind.EnumDecl && clang_isCursorDefinition(kid) != 0u) {
+        register_walked_enum(d, kid, parent)
+    } elif (kind == CXCursorKind.VarDecl) {
+        d.unit_names |> insert(string(clang_getCursorSpelling(kid)))
+        register_dims(d, kid)
+        register_static_folds(d, kid)
+        // a variable of an external record (`struct tm ts;`) needs its layout
+        register_external_type(d, clang_getCursorType(kid))
+        walk_records(d, kid)
+    } elif (kind == CXCursorKind.MemberRefExpr || kind == CXCursorKind.UnaryExpr) {
+        register_external_use(d, kid)
+        if (kind == CXCursorKind.UnaryExpr) {
+            register_trait_value(d, kid)
+        }
+        walk_records(d, kid)
+    } elif (kind == CXCursorKind.UnexposedExpr) {
+        register_offsetof(d, kid)
+        if (spells_types_compatible(d, kid) && !wraps_own_location(kid)) {
+            register_trait_value(d, kid)
+        }
+        walk_records(d, kid)
+    } elif (kind == CXCursorKind.CallExpr) {
+        register_constant_p(d, kid)
+        // a call of a program's own declaration of the name has no value clang's evaluator
+        // folds, so only the builtin's registers one
+        if (string(clang_getCursorSpelling(kid)) == CLASSIFY_TYPE) {
+            register_trait_value(d, kid)
+        }
+        walk_records(d, kid)
+    } elif (kind == CXCursorKind.AsmStmt) {
+        register_asm(d, kid)
+        walk_records(d, kid)
+    } elif (kind == CXCursorKind.InitListExpr) {
+        d.init_lists++
+        walk_records(d, kid)
+        d.init_lists--
+    } elif (kind == CXCursorKind.DeclRefExpr) {
+        // a reference to an enum constant resolves by its location, since C scopes let
+        // two enums of one file spell the same constant name
+        let ref = enum_constant_of(d, kid)
+        // a designation's index is the syntactic form's alone: the dump holds no node of it
+        if (is_constant(ref) && d.designator_indices == 0) {
+            d.enum_ref_by_loc[instance_key(d, d.enum_ref_instances, kid)] = ref
+        }
+    } elif (kind == CXCursorKind.MacroExpansion) {
+        register_macro_expansion(d, kid)
+    } elif (kind == CXCursorKind.MacroDefinition) {
+        register_macro_definition(d, kid)
+    } elif (kind == CXCursorKind.TypedefDecl) {
+        register_typedef(d, kid)
+    } else {
+        walk_records(d, kid)
+    }
 }
 
 // the value of designation `c` (`[i] = v`, `.m = v`, `[i ... j] = v`), its last expression
@@ -3171,8 +3191,10 @@ def private designated_value(var d : Dumper; var c : CXCursor) : CXCursor {
     if (!key_exists(d.source_texts, name)) {
         d.source_texts[name] = stat(name).is_reg ? fread(name) : ""
     }
-    let text & = unsafe(d.source_texts[name])
-    let first = int(offset) < length(text) ? character_at(text, int(offset)) : 0
+    var first = 0
+    peek_data(d.source_texts[name]) $(view) {
+        first = int(offset) < length(view) ? int(view[int(offset)]) : 0
+    }
     return first == '[' || first == '.' ? value : clang_getNullCursor()
 }
 
