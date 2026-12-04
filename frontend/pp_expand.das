@@ -22,10 +22,12 @@ struct PpContext {
 //! The arguments of one function-like call, a slot per nesting depth, reused: argument `i` is
 //! `raw[raw_at[i] .. raw_at[i + 1])` as written and `exp[exp_at[i].x .. exp_at[i].y)` macro-expanded,
 //! `exp_at[i].x` -1 until it is asked for; `elided` when the call wrote no variadic argument;
-//! `dirs[i]` the directive lines read when argument `i` began, a last entry when the call ended.
+//! `dirs[i]` the directive lines read when argument `i` began, a last entry when the call ended;
+//! `ends[i]` the `,` or `)` that ends argument `i`.
 struct PpInvocation {
     raw : array<PpOutToken>
     raw_at : array<int>
+    ends : array<PpOutToken>
     dirs : array<int>
     exp : array<PpOutToken>
     exp_at : array<int2>
@@ -46,6 +48,7 @@ enum PpBuiltin {
     file_name
     pragma
     evaluated       //!< clang's `__has_*` family and the like: the `#if` evaluator's, handed out as a name
+    flt_eval_method //!< `__FLT_EVAL_METHOD__`: the target's evaluation method, 0 on every target the reader takes
 }
 
 //! How a function-like macro's call ended: replaced, refused with clang's error, or unterminated.
@@ -76,6 +79,7 @@ class PpExpander : PpExpansion {
     disabled : array<int>               //!< per macro index: the contexts on the stack expanding it
     ahead : PpOutToken                  //!< a source token read past and given back
     has_ahead : bool
+    lparen : PpOutToken                 //!< the `(` of the call `next_is_lparen` found last
     carry_bol : bool                    //!< an empty expansion's place, given to the next token
     carry_space : bool
     condition : bool                    //!< expanding an `#if` line: `defined`'s operand stays
@@ -90,6 +94,11 @@ class PpExpander : PpExpansion {
     arg_call : int                      //!< the call whose argument `arg_k` is being macro-expanded, -1 for none
     arg_k : int
     in_line : int                       //!< the directive lines being expanded
+    annotating : int                    //!< a pragma's operands are being pulled: an inner pack or STDC `_Pragma` is one annotation token
+    pull_ended : bool                   //!< the operands pulled reached the line's end
+    pull_last_macro : bool              //!< the last operand pulled came from a macro or is an annotation
+    pull_bases : array<int>             //!< per operand read open, the index of its barrier context; a pragma's run while another's operands are pulled the inner one
+    macro_pragma : bool                 //!< the `_Pragma` being done came from a macro's expansion
 
     def override next_token(var pp : Preprocessor) : bool {
         while (!empty(self.ctx) && !self.ctx[length(self.ctx) - 1].barrier
@@ -116,6 +125,18 @@ class PpExpander : PpExpansion {
 
     def override restore_builtin(sym : int) : void {
         builtin_of[sym] = builtin_all?[sym] ?? PpBuiltin.none
+    }
+
+    def override operands_open(var pp : Preprocessor; from : int) : void {
+        open_operands(self, pp, from)
+    }
+    def override operands_pull(var pp : Preprocessor) : bool => pull_operand(self, pp, false)
+    def override operands_pull_raw(var pp : Preprocessor) : bool => pull_operand(self, pp, true)
+    def override operands_hand_on() : void {
+        pull_last_macro = true
+    }
+    def override operands_close(var pp : Preprocessor; eod : PpHeld) : void {
+        close_operands(self, pp, eod)
     }
 }
 
@@ -163,7 +184,7 @@ def private body_of_copy(pp : Preprocessor; t : PpOutToken) : int {
 //! token of the source or an argument's token written there, else the use of the macro whose body
 //! wrote it (`use_place`), `t`'s own place kept as `spelling`
 [arch(at="ARCHITECTURE_EXPAND.md#pp-places")]
-def private diag_place(pp : Preprocessor; t : PpOutToken) : PpDiagnostic {
+def pp_diag_place(pp : Preprocessor; t : PpOutToken) : PpDiagnostic {
     var d = PpDiagnostic(file = t.tok.file, offset = t.tok.offset, line = t.tok.line, col = t.tok.col, pname = t.pname, pline = t.pline)
     return d if (t.call < 0)
     var call = t.call
@@ -187,11 +208,11 @@ def private diag_place(pp : Preprocessor; t : PpOutToken) : PpDiagnostic {
 }
 
 def private diag(var pp : Preprocessor; severity : PpSeverity; t : PpOutToken; what : string) {
-    var d = diag_place(pp, t)
+    var d = pp_diag_place(pp, t)
     d.severity = severity
     d.what = what
     d.raised = pp_reader_place(pp.lx)
-    pp.diags |> push(d)
+    pp_add_diag(pp, d)
 }
 
 //! where the reader stands (`pp_reader_place`); at the end of a file whose last byte is a newline,
@@ -220,8 +241,8 @@ def private end_place(pp : Preprocessor) : PpPlace {
 [arch(at="ARCHITECTURE_PP.md#pp-diags")]
 def private diag_at_reader(var pp : Preprocessor; severity : PpSeverity; what : string) {
     let at = end_place(pp)
-    pp.diags |> push(PpDiagnostic(severity = severity, file = at.file, offset = at.offset, line = at.line, col = at.col,
-                                  pname = pp.state.pname, pline = uint(at.line) + pp.state.line_delta, what = what, raised = at))
+    pp_add_diag(pp, PpDiagnostic(severity = severity, file = at.file, offset = at.offset, line = at.line, col = at.col,
+                                 pname = pp.state.pname, pline = uint(at.line) + pp.state.line_delta, what = what, raised = at))
 }
 
 //! a diagnostic at the body token `at` of `call`'s replacement while it is built, placed at the
@@ -229,9 +250,9 @@ def private diag_at_reader(var pp : Preprocessor; severity : PpSeverity; what : 
 [arch(at="ARCHITECTURE_EXPAND.md#pp-places")]
 def private diag_in_body(var pp : Preprocessor; severity : PpSeverity; call : int; at : PpHeld; what : string) {
     let use = use_place(pp, call)
-    pp.diags |> push(PpDiagnostic(severity = severity, file = use.file, offset = use.offset, line = use.line, col = use.col,
-                                  pname = pp.expansion.calls[call].pname, pline = pp.expansion.calls[call].pline, what = what,
-                                  raised = pp_reader_place(pp.lx), spelling = PpPlace(file = at.file, offset = at.offset, line = at.line, col = at.col)))
+    pp_add_diag(pp, PpDiagnostic(severity = severity, file = use.file, offset = use.offset, line = use.line, col = use.col,
+                                 pname = pp.expansion.calls[call].pname, pline = pp.expansion.calls[call].pline, what = what,
+                                 raised = pp_reader_place(pp.lx), spelling = PpPlace(file = at.file, offset = at.offset, line = at.line, col = at.col)))
 }
 
 // Spellings
@@ -316,8 +337,9 @@ def private pop_context(var ex : PpExpander) {
 }
 
 //! the next token, unexpanded: of the top context, past the end of exhausted contexts (each popped,
-//! its macro enabled again), else of the source; the index of the context it came from, -1 for the
-//! source, -2 at a barrier's end or the end of the unit
+//! its macro enabled again), else of the source - first of the context a directive read on the way
+//! left, the rest of a pragma's line clang's parser meets; the index of the context it came from, -1
+//! for the source, -2 at a barrier's end or the end of the unit
 [arch(at="ARCHITECTURE_EXPAND.md#pp-context")]
 def private read_raw(var ex : PpExpander; var pp : Preprocessor; var t : PpOutToken) : int {
     while (!empty(ex.ctx)) {
@@ -335,8 +357,16 @@ def private read_raw(var ex : PpExpander; var pp : Preprocessor; var t : PpOutTo
         t = ex.ahead
         return -1
     }
-    return -2 if (!pp_next_directive_token(pp))
+    if (!pp_next_directive_token(pp)) {
+        return -2 if (empty(ex.ctx))
+        return read_raw(ex, pp, t)
+    }
     t = pp.tok
+    if (!empty(ex.ctx)) {
+        ex.ahead = t
+        ex.has_ahead = true
+        return read_raw(ex, pp, t)
+    }
     return -1
 }
 
@@ -348,7 +378,10 @@ def private next_is_lparen(var ex : PpExpander; var pp : Preprocessor) : bool {
     let directives = pp.directives_read
     let from = read_raw(ex, pp, n)
     return false if (from == -2)
-    return true if (n.tok.kind == int(PpTok.LPAREN) && (from >= 0 || pp.directives_read == directives))
+    if (n.tok.kind == int(PpTok.LPAREN) && (from >= 0 || pp.directives_read == directives)) {
+        ex.lparen = n
+        return true
+    }
     if (from >= 0) {
         ex.ctx[from].pos--
     } else {
@@ -389,6 +422,9 @@ def private next_expanded(var ex : PpExpander; var pp : Preprocessor; var t : Pp
                 let done = do_pragma_operator(ex, pp, t)
                 return done == PragmaRead.token if (done != PragmaRead.done)
                 continue
+            }
+            if (builtin == PpBuiltin.flt_eval_method && !pp.print_view && !empty(pp.fp_eval_scopes)) {
+                diag(pp, PpSeverity.error, t, "'__FLT_EVAL_METHOD__' cannot be expanded inside a scope containing '#pragma clang fp eval_method'")
             }
             t = builtin_token(ex, pp, builtin, t)
             return true
@@ -499,8 +535,18 @@ def private defined_operand(var ex : PpExpander; pp : Preprocessor; t : PpOutTok
 //! is read is painted (C11 6.10.3.4p2): reading on can leave that macro's context.
 [arch(at="ARCHITECTURE_EXPAND.md#pp-calls")]
 def private collect_args(var ex : PpExpander; var pp : Preprocessor; m, d : int; var rparen : PpOutToken) : bool {
+    pp.in_macro_args++
+    let done = collect_args_in(ex, pp, m, d, rparen)
+    pp.in_macro_args--
+    return done
+}
+
+// `collect_args` with `pp.in_macro_args` raised: the directives clang refuses there are errors
+[arch(at="ARCHITECTURE_EVAL_EMBED.md#pp-directives-in-args")]
+def private collect_args_in(var ex : PpExpander; var pp : Preprocessor; m, d : int; var rparen : PpOutToken) : bool {
     ex.inv[d].raw |> clear()
     ex.inv[d].raw_at |> clear()
+    ex.inv[d].ends |> clear()
     ex.inv[d].exp |> clear()
     ex.inv[d].exp_at |> clear()
     ex.inv[d].dirs |> clear()
@@ -526,12 +572,14 @@ def private collect_args(var ex : PpExpander; var pp : Preprocessor; m, d : int;
         } elif (kind == int(PpTok.RPAREN)) {
             if (nest == 0) {
                 rparen = t
+                ex.inv[d].ends |> push(t)
                 ex.inv[d].raw_at |> push(length(ex.inv[d].raw))
                 ex.inv[d].dirs |> push(pp.directives_read)
                 return true
             }
             nest--
         } elif (kind == int(PpTok.COMMA) && nest == 0 && !(variadic && length(ex.inv[d].raw_at) >= nparams)) {
+            ex.inv[d].ends |> push(t)
             ex.inv[d].raw_at |> push(length(ex.inv[d].raw))
             ex.inv[d].dirs |> push(pp.directives_read)
             continue
@@ -541,17 +589,26 @@ def private collect_args(var ex : PpExpander; var pp : Preprocessor; m, d : int;
     return false
 }
 
+// where clang places "too many arguments": the first token of argument `j` of slot `d`, the
+// first one past the parameters, or the `(` or `,` before it when it is empty
+def private first_extra_argument(ex : PpExpander; d, j : int; lparen : PpOutToken) : PpOutToken {
+    let at = ex.inv[d].raw_at[j]
+    return at < ex.inv[d].raw_at[j + 1] ? ex.inv[d].raw[at] : j == 0 ? lparen : ex.inv[d].ends[j - 1]
+}
+
 //! whether the arguments of slot `d` fit `m` (C11 6.10.3p4 and p12, clang's GNU reading): a
-//! missing variadic argument is an empty one, marked elided; false with clang's error
+//! missing variadic argument is an empty one, marked elided; false with clang's error, too many at
+//! the first argument past the parameters and too few at the `)`, as clang places them
 [arch(at="ARCHITECTURE_EXPAND.md#pp-calls")]
-def private arguments_fit(var ex : PpExpander; var pp : Preprocessor; m, d : int; name : PpOutToken) : bool {
+def private arguments_fit(var ex : PpExpander; var pp : Preprocessor; m, d : int; lparen : PpOutToken) : bool {
     let nparams = length(pp.macros[m].params)
     var k = length(ex.inv[d].raw_at) - 1
     let empty_call = k == 1 && ex.inv[d].raw_at[1] == 0
+    let too_few = "too few arguments provided to function-like macro invocation"
     ex.inv[d].elided = false
     if (nparams == 0) {
         if (!empty_call) {
-            diag(pp, PpSeverity.error, name, "too many arguments provided to function-like macro invocation")
+            diag(pp, PpSeverity.error, first_extra_argument(ex, d, 0, lparen), "too many arguments provided to function-like macro invocation")
             return false
         }
         ex.inv[d].raw_at |> resize(1)
@@ -559,7 +616,7 @@ def private arguments_fit(var ex : PpExpander; var pp : Preprocessor; m, d : int
     } elif (pp.macros[m].variadic) {
         let named = nparams - 1
         if (k < named) {
-            diag(pp, PpSeverity.error, name, "too few arguments provided to function-like macro invocation")
+            diag(pp, PpSeverity.error, ex.inv[d].ends[k - 1], too_few)
             return false
         }
         if (k == named) {
@@ -569,8 +626,11 @@ def private arguments_fit(var ex : PpExpander; var pp : Preprocessor; m, d : int
         } elif (named == 0 && empty_call) {
             ex.inv[d].elided = true
         }
-    } elif (k != nparams) {
-        diag(pp, PpSeverity.error, name, k > nparams ? "too many arguments provided to function-like macro invocation" : "too few arguments provided to function-like macro invocation")
+    } elif (k > nparams) {
+        diag(pp, PpSeverity.error, first_extra_argument(ex, d, nparams, lparen), "too many arguments provided to function-like macro invocation")
+        return false
+    } elif (k < nparams) {
+        diag(pp, PpSeverity.error, ex.inv[d].ends[k - 1], too_few)
         return false
     }
     ex.inv[d].exp_at |> resize(k)
@@ -585,6 +645,7 @@ def private arguments_fit(var ex : PpExpander; var pp : Preprocessor; m, d : int
 //! (`refused`), or with the call at the end of the input nothing is (`unterminated`)
 [arch(at="ARCHITECTURE_EXPAND.md#pp-calls")]
 def private call_function_like(var ex : PpExpander; var pp : Preprocessor; m : int; name : PpOutToken) : PpCallRead {
+    let lparen = ex.lparen
     let d = ex.depth
     if (d >= length(ex.inv)) {
         ex.inv |> resize(d + 1)
@@ -595,7 +656,7 @@ def private call_function_like(var ex : PpExpander; var pp : Preprocessor; m : i
     if (!collect_args(ex, pp, m, d, rparen)) {
         diag(pp, PpSeverity.error, name, "unterminated function-like macro invocation")
         read = PpCallRead.unterminated
-    } elif (!arguments_fit(ex, pp, m, d, name)) {
+    } elif (!arguments_fit(ex, pp, m, d, lparen)) {
         read = PpCallRead.refused
     } else {
         expand_macro(ex, pp, m, name, d, rparen)
@@ -883,7 +944,7 @@ def private paste(var ex : PpExpander; var pp : Preprocessor; call, op : int; va
     put_spelling(ex, pp, rhs, ex.text)
     let kind = pasted_kind(ex, at)
     if (kind < 0) {
-        diag_in_body(pp, PpSeverity.error, call, pp.macro_body[op], "pasting formed '{slice(ex.text, at, length(ex.text))}', an invalid preprocessing token")
+        diag_in_body(pp, PpSeverity.error, call, pp.macro_body[op], "pasting formed '{pp_printable_name(unsafe(addr(ex.text[at])), 0, length(ex.text) - at)}', an invalid preprocessing token")
         ex.text |> resize(at)
         out |> push(rhs)
         return
@@ -903,6 +964,8 @@ def private paste(var ex : PpExpander; var pp : Preprocessor; call, op : int; va
         ex.text |> resize(at)
         if (pp_poisoned(pp, t.tok.sym)) {
             diag_in_body(pp, PpSeverity.error, call, pp.macro_body[op], "attempt to use a poisoned identifier")
+        } elif (!empty(pp_va_name_warning(pp, t.tok.sym))) {
+            diag_in_body(pp, PpSeverity.warning, call, pp.macro_body[op], pp_va_name_warning(pp, t.tok.sym))
         }
     }
     out[last] = t
@@ -1113,7 +1176,7 @@ def private mark_copies(var ex : PpExpander; var out : array<PpOutToken>; from, 
         if (out[i].copy != before) {
             before = out[i].copy
             entry = length(ex.copies)
-            ex.copies |> push(PpArgCopy(call = call, k = k, outer = before))  // nolint:PERF006 - grows geometrically with the record
+            ex.copies |> push(PpArgCopy(call = call, k = k, outer = before))
         }
         out[i].copy = entry
     }
@@ -1199,25 +1262,33 @@ def private stringified(var ex : PpExpander; var pp : Preprocessor; src : array<
     return t
 }
 
-//! the bytes of the text pool from `from` on with `\` and `"` escaped
+//! the bytes of the text pool from `from` on as clang's `Lexer::Stringify` writes a literal: `\` and
+//! `"` escaped, a newline - `\n`, `\r`, `\r\n` or `\n\r`, which a raw string holds - the escape `\n`
+[arch(at="ARCHITECTURE_EXPAND.md#pp-stringify")]
 def private escape_from(var ex : PpExpander; from : int) {
-    var extra = 0
+    var changes = false
     for (i in range(from, length(ex.text))) {
-        extra += ex.text[i] == '\\'u8 || ex.text[i] == '"'u8 ? 1 : 0
+        let c = ex.text[i]
+        changes ||= c == '\\'u8 || c == '"'u8 || c == '\n'u8 || c == '\r'u8
     }
-    return if (extra == 0)
-    var j = length(ex.text) - 1
-    ex.text |> resize(length(ex.text) + extra)
-    var k = length(ex.text) - 1
-    while (j >= from) {
-        let c = ex.text[j]
-        ex.text[k] = c
-        k--
-        if (c == '\\'u8 || c == '"'u8) {
-            ex.text[k] = '\\'u8
-            k--
+    return if (!changes)
+    let src <- [for (i in range(from, length(ex.text))); ex.text[i]]
+    ex.text |> resize(from)
+    var i = 0
+    let n = length(src)
+    while (i < n) {
+        let c = src[i]
+        if (c == '\n'u8 || c == '\r'u8) {
+            ex.text |> push('\\'u8) // nolint:STYLE012 - appends to the pool's earlier tokens
+            ex.text |> push('n'u8)
+            i += i + 1 < n && (src[i + 1] == '\n'u8 || src[i + 1] == '\r'u8) && src[i + 1] != c ? 2 : 1
+        } else {
+            if (c == '\\'u8 || c == '"'u8) {
+                ex.text |> push('\\'u8)
+            }
+            ex.text |> push(c)
+            i++
         }
-        j--
     }
 }
 
@@ -1271,8 +1342,10 @@ def private put_two(var ex : PpExpander; n : int; pad : uint8) {
     ex.text |> push(uint8('0' + n % 10))
 }
 
-//! the bytes of `s` past its last `/` when `last_component`, appended to the text pool with `\` and
-//! `"` escaped when `escaped`
+//! the bytes of `s` past its last `/` when `last_component`, appended to the text pool, escaped when
+//! `escaped` as clang's `Lexer::Stringify` escapes a file name: `\` and `"` behind a `\`, and a
+//! newline or a carriage return - a `\r\n` or `\n\r` pair as one - as `\n`
+[arch(at="ARCHITECTURE_EXPAND.md#pp-builtins")]
 def private put_text(var ex : PpExpander; s : string; escaped, last_component : bool) {
     peek_data(s) $(chars) {
         var from = 0
@@ -1283,8 +1356,18 @@ def private put_text(var ex : PpExpander; s : string; escaped, last_component : 
                 }
             }
         }
-        for (i in range(from, length(chars))) {
+        var i = from
+        while (i < length(chars)) {
             let c = chars[i]
+            i++
+            if (escaped && (c == '\n'u8 || c == '\r'u8)) {
+                if (i < length(chars) && (chars[i] == '\n'u8 || chars[i] == '\r'u8) && chars[i] != c) {
+                    i++
+                }
+                ex.text |> push('\\'u8)  // nolint:STYLE012 - appends to the pool
+                ex.text |> push('n'u8)
+                continue
+            }
             if (escaped && (c == '\\'u8 || c == '"'u8)) {
                 ex.text |> push('\\'u8)
             }
@@ -1327,6 +1410,9 @@ def private builtin_token(var ex : PpExpander; pp : Preprocessor; b : PpBuiltin;
         return pooled_token(ex, int(PpTok.PP_NUMBER), at, t)
     } elif (b == PpBuiltin.include_level) {
         put_number(ex, long_length(pp.frames))
+        return pooled_token(ex, int(PpTok.PP_NUMBER), at, t)
+    } elif (b == PpBuiltin.flt_eval_method) {
+        put_number(ex, 0l)
         return pooled_token(ex, int(PpTok.PP_NUMBER), at, t)
     }
     ex.text |> push('"'u8)
@@ -1544,9 +1630,176 @@ def private do_pragma_operator(var ex : PpExpander; var pp : Preprocessor; var t
         pp.line |> push(PpHeld(kind = st.kind, sym = sym, file = place.file, offset = place.offset, line = place.line, col = place.col,
                                at = at, len = span.len, has_space = st.has_space))
     }
+    return run_operator_pragma(ex, pp, name, place, t)
+}
+
+//! the pragma `_Pragma` `name` placed at `place` holds, in `pp.line`, done: while a pragma's operands
+//! are pulled a well-formed pack or STDC one is an annotation token handed back in `t` instead
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
+def private run_operator_pragma(var ex : PpExpander; var pp : Preprocessor; name : PpOutToken; place : PpToken; var t : PpOutToken) : PragmaRead {
+    let annotating = ex.annotating
+    let parser_side = annotating > 0 && parser_pragma(pp)
+    let kept = (packs = length(pp.packs), pragmas = length(pp.pragmas), now = pp.pack_now)
+    var stack : array<PpPackSlot>
+    if (parser_side) {
+        stack := pp.pack_stack
+    }
+    let pulling = (on = pp.pulling, ended = ex.pull_ended, last_macro = ex.pull_last_macro, macro_pragma = ex.macro_pragma)
+    ex.annotating = 0
+    ex.macro_pragma = name.call >= 0
+    pp.pulling = false
+    pp.pragma_operator = true
     pp_pragma_line(pp, place)
+    pp.pragma_operator = false
+    pp.pulling = pulling.on
+    ex.pull_ended = pulling.ended
+    ex.pull_last_macro = pulling.last_macro
+    ex.macro_pragma = pulling.macro_pragma
+    ex.annotating = annotating
+    if (parser_side && parser_pragma_well_formed(pp, kept.packs, kept.pragmas)) {
+        pp.packs |> resize(kept.packs)
+        pp.pragmas |> resize(kept.pragmas)
+        pp.pack_now = kept.now
+        pp.pack_stack <- stack
+        t = name
+        t.tok.kind = int(PpTok.OTHER)
+        t.made = true
+        return PragmaRead.token
+    }
     ex.carry_bol = true
     return PragmaRead.done
+}
+
+//! whether the parser's pragma just done, whose entries start at `packs` and `pragmas`, is
+//! well-formed: a pack that is not `ignored`, a floating-point one clang's parser takes (`scoped_col`)
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
+def private parser_pragma_well_formed(pp : Preprocessor; packs, pragmas : int) : bool {
+    return pp.packs[length(pp.packs) - 1].action != PpPackAction.ignored if (length(pp.packs) > packs)
+    return length(pp.pragmas) > pragmas && pp.pragmas[length(pp.pragmas) - 1].scoped_col != 0
+}
+
+//! whether the pragma of `pp.line` is one clang's parser does, not its preprocessor: `pack`, the
+//! four `STDC` pragmas, `clang fp` and `float_control`, which a pragma's operands read in clang's compile meet, well-formed, as one
+//! annotation token, done no further
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
+def private parser_pragma(var pp : Preprocessor) : bool {
+    return false if (empty(pp.line) || pp.line[0].kind != int(PpTok.IDENTIFIER))
+    let word = pp_name(pp, pp.line[0].sym)
+    let clang_fp = word == "clang" && length(pp.line) >= 2 && pp.line[1].kind == int(PpTok.IDENTIFIER) && pp_name(pp, pp.line[1].sym) == "fp"
+    return true if (word == "pack" || word == "float_control" || clang_fp)
+    return false if (word != "STDC" || length(pp.line) < 2 || pp.line[1].kind != int(PpTok.IDENTIFIER))
+    let what = pp_name(pp, pp.line[1].sym)
+    return what == "FP_CONTRACT" || what == "FENV_ACCESS" || what == "CX_LIMITED_RANGE" || what == "FENV_ROUND"
+}
+
+//! the tokens of `pp.line` from `from` on made a barrier context the operands are pulled from, one
+//! at a time (`pull_operand`), `pp.line` keeping those before
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
+def private open_operands(var ex : PpExpander; var pp : Preprocessor; from : int) {
+    var toks <- buffer(ex)
+    toks |> reserve(length(pp.line) - from)
+    ex.text |> reserve(length(ex.text) + length(pp.line_text))
+    for (k in range(from, length(pp.line))) {
+        let h = pp.line[k]
+        var t = PpOutToken(tok = PpToken(kind = h.kind, file = h.file, offset = h.offset, len = h.len, line = h.line, col = h.col, sym = h.sym,
+                                         has_space = h.has_space), pline = uint(h.line) + pp.state.line_delta, pname = pp.state.pname, call = -1)
+        t.len = h.len
+        if (h.kind == int(PpTok.IDENTIFIER)) {
+            t.spelled = PpSpelled.symbol
+        } else {
+            t.spelled = PpSpelled.scratch
+            t.at = length(ex.text)
+            for (i in range(h.at, h.at + h.len)) {
+                ex.text |> push(pp.line_text[i])
+            }
+            t.len = h.len
+        }
+        toks |> push(t)
+    }
+    pp.line |> resize(from)
+    ex.pull_bases |> push(length(ex.ctx))
+    push_context(ex, toks, -1, true)
+    ex.in_line++
+    ex.annotating++
+    ex.pull_ended = false
+    ex.pull_last_macro = false
+}
+
+//! the next operand macro-expanded onto `pp.line`, an inner pack or STDC `_Pragma` one annotation
+//! token, any other inner pragma done on the way with its entries `unprinted`; with `raw` the next
+//! token unexpanded (`read_raw`); false at the line's end
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
+def private pull_operand(var ex : PpExpander; var pp : Preprocessor; raw : bool) : bool {
+    return false if (ex.pull_ended)
+    var line <- pp.line
+    var line_text <- pp.line_text
+    let outer = pp.in_unprinted_operands
+    pp.in_unprinted_operands = true
+    var t : PpOutToken
+    let more = raw ? read_raw(ex, pp, t) != -2 : next_expanded(ex, pp, t)
+    pp.in_unprinted_operands = outer
+    pp.line <- line
+    pp.line_text <- line_text
+    if (!more) {
+        ex.pull_ended = true
+        return false
+    }
+    ex.pull_last_macro = (t.call >= 0 && !expanded_in_place(ex, pp, t)) || t.made
+    let at = length(pp.line_text)
+    put_spelling(ex, pp, t, pp.line_text)
+    let place = pp_diag_place(pp, t)
+    pp.line |> push(PpHeld(kind = t.tok.kind, sym = t.tok.sym, file = place.file, offset = place.offset, line = place.line, col = place.col,
+                           at = at, len = length(pp.line_text) - at, has_space = t.tok.has_space, spelling = place.spelling))
+    return true
+}
+
+//! whether `t` is the one token of a macro called from the source that clang expands in place, no
+//! expansion of its own under way after it: its body that token alone, written there (no argument
+//! copy), and no name of another macro (clang's `isTrivialSingleTokenExpansion`)
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
+def private expanded_in_place(ex : PpExpander; pp : Preprocessor; t : PpOutToken) : bool {
+    let call & = unsafe(pp.expansion.calls[t.call])
+    return false if (call.parent >= 0 || t.copy != 0)
+    let m & = unsafe(pp.macros[call.macro])
+    return false if (m.count != 1)
+    let sym = pp.macro_body[m.first].sym
+    return sym == m.name || (!pp_defined(pp, sym) && !key_exists(ex.builtin_of, sym))
+}
+
+//! the operands' reading ended as clang's handler ends it: when the last one read came from a macro,
+//! the rest of the line, macro-expanded, and its end (`eod`, an OTHER token no C token is) go on to
+//! the token stream, as clang's parser meets them; else, and for a pragma an outer one's operands
+//! ran or a `_Pragma` a macro's expansion made, the rest is dropped unread
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
+def private close_operands(var ex : PpExpander; var pp : Preprocessor; eod : PpHeld) {
+    ex.annotating--
+    let base = ex.pull_bases[length(ex.pull_bases) - 1]
+    ex.pull_bases |> pop()
+    var rest <- buffer(ex)
+    if (empty(ex.pull_bases) && !ex.macro_pragma && !ex.pull_ended && ex.pull_last_macro) {
+        var line <- pp.line
+        var line_text <- pp.line_text
+        var t : PpOutToken
+        while (next_expanded(ex, pp, t)) {
+            rest |> push(t)
+        }
+        pp.line <- line
+        pp.line_text <- line_text
+        var end = PpOutToken(tok = PpToken(kind = int(PpTok.OTHER), file = eod.file, offset = eod.offset, line = eod.line, col = eod.col),
+                             pline = uint(eod.line) + pp.state.line_delta, pname = pp.state.pname, call = -1, spelled = PpSpelled.scratch,
+                             at = length(ex.text), made = true)
+        ex.text |> push(' 'u8)
+        rest |> push(end)
+    }
+    while (length(ex.ctx) > base) {
+        pop_context(ex)
+    }
+    ex.in_line--
+    if (empty(rest)) {
+        recycle(ex, rest)
+    } else {
+        push_context(ex, rest, -1, false)
+    }
 }
 
 // Directive lines
@@ -1591,11 +1844,14 @@ def private expand_held_line(var ex : PpExpander; var pp : Preprocessor; conditi
     pp.line_text |> clear()
     pp.line |> reserve(length(out))
     for (o in out) {
+        let expanded_defined = (condition && o.tok.sym == pp.sym_defined && o.call >= 0
+                && (o.copy != 0 || !pp.macros[pp.expansion.calls[o.call].macro].function_like))
         let at = length(pp.line_text)
         put_spelling(ex, pp, o, pp.line_text)
-        let place = diag_place(pp, o)
+        let place = pp_diag_place(pp, o)
         pp.line |> push(PpHeld(kind = o.tok.kind, sym = o.tok.sym, file = place.file, offset = place.offset, line = place.line, col = place.col,
-                               at = at, len = length(pp.line_text) - at, has_space = o.tok.has_space, spelling = place.spelling))
+                               at = at, len = length(pp.line_text) - at, has_space = o.tok.has_space, spelling = place.spelling,
+                               expanded_defined = expanded_defined))
     }
     recycle(ex, out)
 }
@@ -1608,8 +1864,8 @@ def private expand_held_line(var ex : PpExpander; var pp : Preprocessor; conditi
 //! UTC; -1 for now.
 [arch(at="ARCHITECTURE_EXPAND.md#pp-expansion")]
 def pp_expand_start(var pp : Preprocessor; var provider : PpFileProvider?; main : string; predefines : array<string>;
-                    search : array<string>; epoch : int64 = -1l) : bool {
-    let ok = pp_start(pp, provider, main, predefines, search)
+                    search : array<string>; epoch : int64 = -1l; system_from : int = -1) : bool {
+    let ok = pp_start(pp, provider, main, predefines, search, system_from)
     var ex = new PpExpander()
     ex.epoch = epoch >= 0l ? epoch : int64(get_clock())
     ex.inv |> resize(16)
@@ -1618,7 +1874,7 @@ def pp_expand_start(var pp : Preprocessor; var provider : PpFileProvider?; main 
     let names <- [("__FILE__", PpBuiltin.file), ("__LINE__", PpBuiltin.line), ("__COUNTER__", PpBuiltin.counter),
                   ("__DATE__", PpBuiltin.date), ("__TIME__", PpBuiltin.time), ("__TIMESTAMP__", PpBuiltin.timestamp),
                   ("__INCLUDE_LEVEL__", PpBuiltin.include_level), ("__BASE_FILE__", PpBuiltin.base_file),
-                  ("__FILE_NAME__", PpBuiltin.file_name), ("_Pragma", PpBuiltin.pragma)]
+                  ("__FILE_NAME__", PpBuiltin.file_name), ("_Pragma", PpBuiltin.pragma), ("__FLT_EVAL_METHOD__", PpBuiltin.flt_eval_method)]
     for (entry in names) {
         ex.builtin_of |> insert(intern_name(pp.lx.flex.syms, entry._0), entry._1)
     }

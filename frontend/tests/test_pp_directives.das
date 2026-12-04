@@ -11,13 +11,13 @@ require ../c_defines.das
 
 // a preprocessor over the in-memory `files` (path, text pairs), started at `main`
 def private started(files : array<tuple<string; string>>; main : string = "main.c"; predefines : array<string> = array<string>();
-                    search : array<string> = array<string>()) : Preprocessor {
+                    search : array<string> = array<string>(); system_from : int = -1) : Preprocessor {
     var mem = new PpMemoryProvider()
     for (f in files) {
         mem->add(f._0, f._1)
     }
     var pp : Preprocessor
-    pp_start(pp, mem, main, predefines, search)
+    pp_start(pp, mem, main, predefines, search, system_from)
     return <- pp
 }
 
@@ -116,21 +116,21 @@ def test_include_next(t : T?) {
     t |> equal(stream(pp), "a_x b_x")
     var main_next <- started([("main.c", "#include_next <x.h>\n"), ("a/x.h", "a_x\n")], "main.c", array<string>(), ["a"])
     t |> equal(stream(main_next), "a_x")
-    t |> equal(diagnostics(main_next), "W 1:15 #include_next in primary source file")
+    t |> equal(diagnostics(main_next), "W 1:2 #include_next in primary source file; will search from start of include path")
 }
 
-[test(description = "a missing file is a fatal error naming the folders searched, and the unit ends there, as clang's compile ends")]
+[test(description = "a missing file is clang's fatal error, its text clang's, and the unit ends there, as clang's compile ends")]
 def test_missing_file(t : T?) {
     var pp <- started([("src/main.c", "before\n#include \"nope.h\"\nafter\n#error never\n#if 1\n")], "src/main.c", array<string>(), ["inc"])
     t |> equal(stream(pp), "before")
-    t |> equal(diagnostics(pp), "F 2:10 'nope.h' file not found; searched: src, inc")
+    t |> equal(diagnostics(pp), "F 2:10 'nope.h' file not found")
     t |> equal(inclusions(pp), "\"nope.h\":-:not_found")
     var angled <- started([("src/main.c", "#include <gone.h>\nafter\n")], "src/main.c", array<string>(), ["inc"])
     t |> equal(stream(angled), "")
-    t |> equal(diagnostics(angled), "F 1:10 'gone.h' file not found; searched: inc")
+    t |> equal(diagnostics(angled), "F 1:10 'gone.h' file not found")
     var empty_name <- started([("main.c", "#include \"\"\n#include\n#include \"a.h\" extra\n"), ("a.h", "a\n")])
     t |> equal(stream(empty_name), "a")
-    t |> equal(diagnostics(empty_name), "E 1:10 empty filename | E 2:2 expected \"FILENAME\" or <FILENAME> | W 3:16 extra tokens at end of #include directive")
+    t |> equal(diagnostics(empty_name), "E 1:10 empty filename | E 2:9 expected \"FILENAME\" or <FILENAME> | W 3:16 extra tokens at end of #include directive")
 }
 
 [test(description = "an #include's <...> ends at the first > byte, as clang lexes a header name: the rest of a >> or >= after it is the extra tokens' warning, the header read (clang 22: W 1:15)")]
@@ -165,14 +165,14 @@ def test_if_string_query_then_shift_not_split(t : T?) {
     t |> equal(diagnostics(pp), "")
 }
 
-[test(description = "with no macro expansion, __has_include_next's and __has_embed's <...> end at the first > byte of a >> too (clang 22: __has_include_next E 1:25 missing ')' then E 1:27; __has_embed E 1:20 expected identifier then E 1:22 expected value - PP's embed-parameter policy stands at 1:22)")]
+[test(description = "with no macro expansion, __has_include_next's and __has_embed's <...> end at the first > byte of a >> too (clang 22: __has_include_next E 1:25 missing ')' then E 1:27; __has_embed E 1:20 expected identifier then E 1:22 expected value)")]
 def test_if_include_next_and_embed_query_closed_by_shr(t : T?) {
     var next <- started([("main.c", "#if __has_include_next(<a>>)\nyes\n#endif\n")])
     t |> equal(stream(next), "")
-    t |> equal(diagnostics(next), "E 1:25 missing ')' after '__has_include_next' | E 1:27 invalid token at start of a preprocessor expression")
+    t |> equal(diagnostics(next), "W 1:5 #include_next in primary source file; will search from start of include path | E 1:25 missing ')' after '__has_include_next' | E 1:27 invalid token at start of a preprocessor expression")
     var embed <- started([("main.c", "#if __has_embed(<a>>)\nyes\n#endif\n")])
     t |> equal(stream(embed), "")
-    t |> equal(diagnostics(embed), "E 1:20 __has_embed parameters are not read")
+    t |> equal(diagnostics(embed), "E 1:20 expected identifier | E 1:22 expected value in expression")
 }
 
 [test(description = "a file with #pragma once is read once; a second #include of it is skipped and recorded so")]
@@ -184,7 +184,7 @@ def test_pragma_once(t : T?) {
     t |> equal(length(pp.pragmas), 0)
     var main_once <- started([("main.c", "#pragma once\nx\n")])
     t |> equal(stream(main_once), "x")
-    t |> equal(diagnostics(main_once), "W 1:2 #pragma once in main file")
+    t |> equal(diagnostics(main_once), "W 1:9 #pragma once in main file")
 }
 
 [test(description = "a whole-file #ifndef/#define/#endif guard is recorded, so a second #include is skipped unopened while the macro is defined")]
@@ -232,7 +232,7 @@ def test_depth_limit(t : T?) {
     t |> equal(x, PP_MAX_INCLUDE_DEPTH - 1)
     t |> equal(last, "end")
     t |> equal(length(pp.diags), 1)
-    t |> equal(pp.diags[0].what, "#include nested depth 200 exceeds maximum of 200")
+    t |> equal(pp.diags[0].what, "#include nested too deeply")
     t |> equal(pp.inclusions[length(pp.inclusions) - 1].skip, PpIncludeSkip.too_deep)
 }
 
@@ -391,7 +391,7 @@ def test_if_hook(t : T?) {
     t |> equal(preprocessed("#define X\n#if defined X\na\n#endif\n#if defined(X)\nb\n#endif\n#if !defined(Y)\nc\n#endif\n#if !!1\nd\n#endif\n#if 0\ne\n#endif\n"), "a b c d")
     var pp <- started([("main.c", "#if X > 1\nno\n#elif 2 * 3 == 6\nyes\n#endif\n#if\n#endif\n")])
     t |> equal(stream(pp), "yes")
-    t |> equal(diagnostics(pp), "E 6:2 expected value in expression")
+    t |> equal(diagnostics(pp), "E 6:4 expected value in expression")
 }
 
 [test(description = "a line marker and a #line read allocate nothing once their names are known: no string and no heap block per marker, a file name stored once, its simple, octal and hex escapes read as clang reads them")]
@@ -477,15 +477,18 @@ def test_define(t : T?) {
 def test_define_errors(t : T?) {
     var pp <- started([("main.c", "#define\n#define 1\n#define defined\n#define A(x, x)\n#define B(x\n#define C(x y)\n#define D(1)\n#define E(...) # __VA_ARGS__\n#define F(x) # y\n#define G ## x\n#define H x ##\n#define I(__VA_ARGS__)\n#define R 1\n#define R  1\n#define R 2\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "E 1:2 macro name missing | E 2:9 macro name must be an identifier | E 3:9 'defined' cannot be used as a macro name | E 4:14 duplicate macro parameter name | E 5:11 missing ')' in macro parameter list | E 6:13 expected comma in macro parameter list | E 7:11 invalid token in macro parameter list | E 9:16 '#' is not followed by a macro parameter | E 10:11 '##' cannot appear at start of macro expansion | E 11:13 '##' cannot appear at end of macro expansion | E 12:11 __VA_ARGS__ can only appear in the expansion of a C99 variadic macro | W 15:2 'R' macro redefined")
-    t |> equal(join([for (m in pp.macros); pp_name(pp, m.name)], ","), "E,R,R,R")
+    t |> equal(diagnostics(pp), "E 1:8 macro name missing | E 2:9 macro name must be an identifier | E 3:9 'defined' cannot be used as a macro name | E 4:14 duplicate macro parameter name 'x' | E 5:12 expected comma in macro parameter list | E 6:13 expected comma in macro parameter list | E 7:11 invalid token in macro parameter list | E 9:16 '#' is not followed by a macro parameter | E 10:11 '##' cannot appear at start of macro expansion | E 11:13 '##' cannot appear at end of macro expansion | W 12:11 __VA_ARGS__ can only appear in the expansion of a C99 variadic macro | W 15:9 'R' macro redefined")
+    t |> equal(join([for (m in pp.macros); pp_name(pp, m.name)], ","), "E,I,R,R,R")
 }
 
-[test(description = "#error and #warning are diagnostics at their place carrying their text, and the preprocessor reads on")]
+[test(description = "#error and #warning are diagnostics at their place carrying their text as clang words it - the line past its leading spaces, a splice taken out, no directive name - and the preprocessor reads on")]
 def test_error_warning(t : T?) {
     var pp <- started([("main.c", "a\n  #error  bad   thing \"here\"\n#warning careful\nb\n")])
     t |> equal(stream(pp), "a b")
-    t |> equal(diagnostics(pp), "E 2:4 #error bad   thing \"here\" | W 3:2 #warning careful")
+    t |> equal(diagnostics(pp), "E 2:4 bad   thing \"here\" | W 3:2 careful")
+    var spliced <- started([("main.c", "#warning  hello   world  \n#error x \"y\" \\\n z\n")])
+    t |> equal(stream(spliced), "")
+    t |> equal(diagnostics(spliced), "W 1:2 hello   world   | E 2:2 x \"y\"  z")
 }
 
 [test(description = "the null directive is nothing, an unknown directive is an error and its line is dropped")]
@@ -500,7 +503,7 @@ def test_ident(t : T?) {
     var pp <- started([("main.c", "a\n#ident \"v1\"\n#sccs L\"v2\"\n#ident x\n#ident\n#ident \"v3\" junk\n#ident u8\"v4\"\n#if 0\n#ident bad\n#endif\nb\n")])
     t |> equal(stream(pp), "a b")
     t |> equal(pragma_rows(pp), "2:2@1 ident \"v1\" | 3:2@1 ident L\"v2\" | 6:2@1 ident \"v3\"")
-    t |> equal(diagnostics(pp), "E 4:8 invalid #ident directive | E 5:2 invalid #ident directive | W 6:13 extra tokens at end of #ident directive | E 7:8 invalid #ident directive")
+    t |> equal(diagnostics(pp), "E 4:8 invalid #ident directive | E 5:7 invalid #ident directive | W 6:13 extra tokens at end of #ident directive | E 7:8 invalid #ident directive")
 }
 
 [test(description = "an #include whose tokens are no header name is left for PP.3's expansion: a diagnostic, its tokens recorded")]
@@ -526,15 +529,15 @@ def test_push_pop_macro(t : T?) {
     t |> equal(pp_macro_body_text(pp, pp.macros[pp_macro_index(pp, "A")]), "1")
     t |> equal(pp_macro_index(pp, "U"), -1)
     t |> equal(length(pp.pragmas), 0)
-    t |> equal(diagnostics(pp), "W 11:9 pragma pop_macro could not pop 'A', no matching push_macro | W 12:2 malformed #pragma push_macro, ignored")
+    t |> equal(diagnostics(pp), "W 11:9 pragma pop_macro could not pop 'A', no matching push_macro")
 }
 
-[test(description = "#pragma pack lands in the pack ledger: set, reset, push and pop with a tag or a value, the alignment in force after each")]
+[test(description = "#pragma pack lands in the pack ledger: set, reset, push and pop with a tag or a value, the alignment in force after each; a malformed one is an ignored entry that keeps it")]
 def test_pack_ledger(t : T?) {
     var pp <- started([("main.c", "#pragma pack(4)\n#pragma pack(push, 1)\n#pragma pack(push, outer, 2)\n#pragma pack(push)\n#pragma pack(pop, outer)\n#pragma pack(pop)\n#pragma pack()\n#pragma pack(show)\n#pragma pack(3)\n#pragma pack 1\n")])
     t |> equal(stream(pp), "")
-    t |> equal(pack_rows(pp), "set 4  -> 4 | push 1  -> 1 | push 2 outer -> 2 | push 0  -> 2 | pop 0 outer -> 1 | pop 0  -> 4 | reset 0  -> 0 | show 0  -> 0")
-    t |> equal(diagnostics(pp), "W 9:9 expected #pragma pack parameter to be '1', '2', '4', '8', or '16' | W 10:14 missing '(' after '#pragma pack' - ignoring")
+    t |> equal(pack_rows(pp), "set 4  -> 4 | push 1  -> 1 | push 2 outer -> 2 | push 0  -> 2 | pop 0 outer -> 1 | pop 0  -> 4 | reset 0  -> 0 | show 0  -> 0 | ignored 0  -> 0 | ignored 0  -> 0")
+    t |> equal(diagnostics(pp), "W 8:9 value of #pragma pack(show) == 8 | W 9:9 expected #pragma pack parameter to be '1', '2', '4', '8', or '16' | W 10:14 missing '(' after '#pragma pack' - ignoring")
     t |> equal(length(pp.pragmas), 0)
 }
 
@@ -573,7 +576,7 @@ def test_normalized_path(t : T?) {
 def test_ifdef_name_errors(t : T?) {
     var pp <- started([("main.c", "#ifdef\nno1\n#endif\n#ifndef 1\nno2\n#endif\n#if 0\n#elifndef\nno3\n#endif\nend\n")])
     t |> equal(stream(pp), "end")
-    t |> equal(diagnostics(pp), "E 1:2 macro name missing in #ifdef | E 4:9 macro names must be identifiers | E 8:2 macro name missing in #elifndef")
+    t |> equal(diagnostics(pp), "E 1:7 macro name missing | E 4:9 macro name must be an identifier | W 8:2 use of a '#elifndef' directive is a C23 extension | E 8:10 macro name missing")
 }
 
 [test(description = "tokens after an #else or #endif that close a group nested in a skipped one, or an #else after a taken group, are dropped without a warning")]
@@ -634,7 +637,7 @@ def test_presumed_place_of_ledgers(t : T?) {
 def test_define_param_list_ends(t : T?) {
     var pp <- started([("main.c", "#define A(\n#define B(x,\n#define C(x...\n#define D(..., y)\n#define E(x... y)\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "E 1:10 missing ')' in macro parameter list | E 2:12 missing ')' in macro parameter list | E 3:12 missing ')' in macro parameter list | E 4:14 missing ')' in macro parameter list | E 5:16 missing ')' in macro parameter list")
+    t |> equal(diagnostics(pp), "E 1:11 missing ')' in macro parameter list | E 2:13 missing ')' in macro parameter list | E 3:15 missing ')' in macro parameter list | E 4:14 missing ')' in macro parameter list | E 5:16 missing ')' in macro parameter list")
     t |> equal(length(pp.macros), 0)
 }
 
@@ -658,22 +661,22 @@ def test_define_no_space_after_name(t : T?) {
 def test_redefinition_differences(t : T?) {
     var pp <- started([("main.c", "#define A() a\n#define A a\n#define V(a...) a\n#define V(a) a\n#define P(a) 1\n#define P(a, b) 1\n#define C 1\n#define C 1 2\n#define N(a) 1\n#define N(b) 1\n#define L 1\n#define L 12\n#define W a+b\n#define W a + b\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "W 2:2 'A' macro redefined | W 4:2 'V' macro redefined | W 6:2 'P' macro redefined | W 8:2 'C' macro redefined | W 10:2 'N' macro redefined | W 12:2 'L' macro redefined | W 14:2 'W' macro redefined")
+    t |> equal(diagnostics(pp), "W 2:9 'A' macro redefined | W 4:9 'V' macro redefined | W 6:9 'P' macro redefined | W 8:9 'C' macro redefined | W 10:9 'N' macro redefined | W 12:9 'L' macro redefined | W 14:9 'W' macro redefined")
 }
 
 [test(description = "#undef with no name, a non-identifier or `defined` is an error")]
 def test_undef_errors(t : T?) {
     var pp <- started([("main.c", "#define defined_not 1\n#undef\n#undef 1\n#undef defined\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "E 2:2 macro name missing | E 3:8 macro name must be an identifier | E 4:8 'defined' cannot be used as a macro name")
+    t |> equal(diagnostics(pp), "E 2:7 macro name missing | E 3:8 macro name must be an identifier | E 4:8 'defined' cannot be used as a macro name")
 }
 
-[test(description = "an absolute name is read as it is, not under the includer's folder; a missing one names itself as searched")]
+[test(description = "an absolute name is read as it is, not under the includer's folder; a missing one is clang's fatal error naming it")]
 def test_include_absolute(t : T?) {
     var pp <- started([("src/main.c", "#include \"/abs/./a.h\"\n#include \"/abs/none.h\"\n"), ("/abs/a.h", "abs_a\n")], "src/main.c")
     t |> equal(stream(pp), "abs_a")
     t |> equal(inclusions(pp), "\"/abs/./a.h\":/abs/a.h:none \"/abs/none.h\":-:not_found")
-    t |> equal(diagnostics(pp), "F 2:10 '/abs/none.h' file not found; searched: /abs/none.h")
+    t |> equal(diagnostics(pp), "F 2:10 '/abs/none.h' file not found")
 }
 
 [test(description = "a quoted #include_next skips the includer's folder; one in a file found by its quote folder warns and searches the whole path")]
@@ -683,7 +686,7 @@ def test_include_next_forms(t : T?) {
     t |> equal(diagnostics(quoted), "")
     var relative <- started([("main.c", "#include \"q.h\"\n"), ("q.h", "#include_next <r.h>\n"), ("inc/r.h", "r\n")], "main.c", array<string>(), ["inc"])
     t |> equal(stream(relative), "r")
-    t |> equal(diagnostics(relative), "W 1:15 #include_next in file found relative to primary source file or found by absolute path; will search from start of include path")
+    t |> equal(diagnostics(relative), "W 1:2 #include_next in file found relative to primary source file or found by absolute path; will search from start of include path")
 }
 
 [test(description = "#include_next searches after the folder of the inclusion, not of the file: a file found in its includer's folder inherits the includer's, as gcc's limits.h -> syslimits.h -> #include_next <limits.h> needs")]
@@ -707,7 +710,7 @@ def test_include_next_per_inclusion(t : T?) {
         let files <- [("main.c", "#include \"b/y.h\"\n#include <y.h>\n"), ("b/y.h", "#include_next <z.h>\n"), ("a/z.h", "a_z\n"), ("c/z.h", "c_z\n")]
         var pp <- started(files, "main.c", array<string>(), ["a", "b", "c"])
         t |> equal(stream(pp), "a_z c_z")
-        t |> equal(diagnostics(pp), "W 1:15 #include_next in file found relative to primary source file or found by absolute path; will search from start of include path")
+        t |> equal(diagnostics(pp), "W 1:2 #include_next in file found relative to primary source file or found by absolute path; will search from start of include path")
         t |> equal(length(pp.files), 5)
     }
 }
@@ -751,7 +754,7 @@ def test_import(t : T?) {
                        ("i.h", "i\n"), ("j.h", "j\n"), ("k.h", "k\n")])
     t |> equal(stream(pp), "i j k")
     t |> equal(inclusions(pp), "\"i.h\":i.h:none \"i.h\":i.h:pragma_once \"j.h\":j.h:none \"j.h\":j.h:pragma_once \"j.h\":j.h:pragma_once \"k.h\":k.h:none \"k.h\":k.h:pragma_once")
-    t |> equal(diagnostics(pp), "E 6:2 expected \"FILENAME\" or <FILENAME>")
+    t |> equal(diagnostics(pp), "E 6:8 expected \"FILENAME\" or <FILENAME>")
 }
 
 [test(description = "a file that exists but cannot be read is a fatal error naming it, recorded as not found, and the unit ends there")]
@@ -770,34 +773,53 @@ def test_if_hook_errors(t : T?) {
     t |> equal(diagnostics(pp), "E 8:13 macro name must be an identifier | E 11:15 missing ')' after 'defined' | E 17:7 token is not a valid binary operator in a preprocessor subexpression")
 }
 
-[test(description = "a #pragma pack read by clang's grammar: each malformed form gets clang's warning at clang's column and no ledger entry")]
+[test(description = "a #pragma pack read by clang's grammar: each malformed form gets clang's warning at clang's column and an ignored ledger entry, the line clang's -E prints, the alignment kept")]
 def test_pack_malformed(t : T?) {
     var pp <- started([("main.c", "#pragma pack(push\n#pragma pack 4)\n#pragma pack(foo)\n#pragma pack(push 1 2)\n#pragma pack(push, \"s\")\n#pragma pack(4 4)\n#pragma pack(,)\n#pragma pack(push, 4, id2)\n#pragma pack(push, a, b)\n#pragma pack(4) x\n#pragma pack(show, 1)\n#pragma pack\n")])
     t |> equal(stream(pp), "")
-    t |> equal(length(pp.packs), 0)
+    t |> equal(pack_rows(pp), join([for (_ in range(12)); "ignored 0  -> 0"], " | "))
     t |> equal(diagnostics(pp), "W 1:18 missing ')' after '#pragma pack' - ignoring | W 2:14 missing '(' after '#pragma pack' - ignoring | W 3:14 unknown action for '#pragma pack' - ignored | W 4:19 missing ')' after '#pragma pack' - ignoring | W 5:20 expected integer or identifier in '#pragma pack' - ignored | W 6:16 missing ')' after '#pragma pack' - ignoring | W 7:14 missing ')' after '#pragma pack' - ignoring | W 8:21 missing ')' after '#pragma pack' - ignoring | W 9:23 expected integer or identifier in '#pragma pack' - ignored | W 10:17 extra tokens at end of '#pragma pack' - ignored | W 11:18 missing ')' after '#pragma pack' - ignoring | W 12:13 missing '(' after '#pragma pack' - ignoring")
 }
 
-[test(description = "pack(show) keeps the alignment in force, pop with a value sets it, a pop on an empty stack warns as clang does and keeps it, a pop of an unknown tag keeps it")]
+[test(description = "#pragma ms_struct and #pragma options align= read by clang's handlers: on, off and reset are entries that set or clear ms_struct and keep the alignment, `options align=` shares the pack stack as `align=` does, and each malformed form is clang's compile warning at clang's column and no entry (clang 22.1.8 -fsyntax-only, probe d1/malformed.c; -E raises none)")]
+def test_ms_struct_and_options(t : T?) {
+    var pp <- started([("main.c", "#pragma ms_struct=on\n#pragma ms_struct on x\n#pragma ms_struct\n#pragma ms_struct bogus\n#pragma ms_struct on\n#pragma ms_struct reset\n#pragma options align=bogus\n#pragma options\n#pragma options x\n#pragma options align\n#pragma options align=\n#pragma options align=packed x\n#pragma options=x\n#pragma options align=reset\n#pragma options align=packed\n#pragma options align=reset\n")])
+    t |> equal(stream(pp), "")
+    t |> equal(pack_rows(pp), "ms_struct 0  -> 0 | ms_struct 0  -> 0 | push 1  -> 1 | pop 0  -> 0")
+    t |> equal([for (e in pp.packs); e.ms_on], [true, false, false, false])
+    t |> equal(diagnostics(pp), ("W 1:18 incorrect use of '#pragma ms_struct on|off' - ignored | W 2:22 extra tokens at end of '#pragma ms_struct' - ignored | " +
+                                 "W 3:18 incorrect use of '#pragma ms_struct on|off' - ignored | W 4:19 incorrect use of '#pragma ms_struct on|off' - ignored | " +
+                                 "W 7:23 invalid alignment option in '#pragma options align' - ignored | W 8:16 expected 'align' following '#pragma options' - ignored | " +
+                                 "W 9:17 expected 'align' following '#pragma options' - ignored | W 10:22 expected '=' following '#pragma options align' - ignored | " +
+                                 "W 11:23 expected identifier in '#pragma options' - ignored | W 12:30 extra tokens at end of '#pragma options' - ignored | " +
+                                 "W 13:16 expected 'align' following '#pragma options' - ignored | W 14:9 #pragma options align=reset failed: stack empty"))
+}
+
+[test(description = "pack(show) keeps the alignment in force and shows it, 8 for none, pop with a value sets it, a pop on an empty stack warns as clang does and keeps it, a pop of an unknown tag keeps it, a pop with both a tag and a value warns before the empty stack's; each a warning of clang's compile, which its -E does not raise (clang 22 -fsyntax-only)")]
 def test_pack_stack_edges(t : T?) {
     var pp <- started([("main.c", "#pragma pack(pop)\n#pragma pack(8)\n#pragma pack(show)\n#pragma pack(push, 1)\n#pragma pack(pop, 2)\n#pragma pack(push, t, 4)\n#pragma pack(pop, nosuch)\n#pragma pack(pop, t, 1)\n")])
     t |> equal(stream(pp), "")
     t |> equal(pack_rows(pp), "pop 0  -> 0 | set 8  -> 8 | show 0  -> 8 | push 1  -> 1 | pop 2  -> 2 | push 4 t -> 4 | pop 0 nosuch -> 4 | pop 1 t -> 1")
-    t |> equal(diagnostics(pp), "W 1:9 #pragma pack(pop, ...) failed: stack empty")
+    t |> equal(diagnostics(pp), "W 1:9 #pragma pack(pop, ...) failed: stack empty | W 3:9 value of #pragma pack(show) == 8 | W 8:9 specifying both a name and alignment to 'pop' is undefined")
+    t |> equal([for (d in pp.diags); d.compile], [true, true, true])
+    var empty_pop <- started([("main.c", "#pragma pack(pop, t, 1)\n#pragma pack(show)\n#pragma pack(2)\n#pragma pack(show)\n")])
+    stream(empty_pop)
+    t |> equal(diagnostics(empty_pop), ("W 1:9 specifying both a name and alignment to 'pop' is undefined | W 1:9 #pragma pack(pop, ...) failed: stack empty | " +
+                                        "W 2:9 value of #pragma pack(show) == 1 | W 4:9 value of #pragma pack(show) == 2"))
 }
 
 [test(description = "push_macro of a wide string or with trailing tokens is malformed; popping a name saved undefined leaves it undefined to #ifdef")]
 def test_push_pop_macro_edges(t : T?) {
     var pp <- started([("main.c", "#pragma push_macro(L\"A\")\n#pragma push_macro(\"A\") x\n#pragma push_macro(\"U\")\n#define U\n#pragma pop_macro(\"U\")\n#ifdef U\nu\n#endif\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "W 1:2 malformed #pragma push_macro, ignored | W 2:2 malformed #pragma push_macro, ignored")
+    t |> equal(diagnostics(pp), "E 1:9 pragma push_macro requires a parenthesized string")
 }
 
 [test(description = "tokens after #pragma once warn, and the file is still read once")]
 def test_pragma_once_extra_tokens(t : T?) {
     var pp <- started([("main.c", "#include \"a.h\"\n#include \"a.h\"\n"), ("a.h", "#pragma once junk\na\n")])
     t |> equal(stream(pp), "a")
-    t |> equal(diagnostics(pp), "W 1:2 extra tokens at end of #pragma once directive")
+    t |> equal(diagnostics(pp), "W 1:14 extra tokens at end of #pragma once directive")
 }
 
 [test(description = "a #line file name reads \\\\ and \\\" as one character each")]
@@ -876,14 +898,14 @@ def test_preprocessed_stream(t : T?) {
     t |> equal(diagnostics(pp), "")
 }
 
-[test(description = "the directive layer follows clang's diagnostics: a #line operand that is no number asks for a positive integer, __VA_OPT__ in a macro that is not variadic warns")]
+[test(description = "the directive layer follows clang's diagnostics: a #line operand that is no number asks for a positive integer, __VA_OPT__ in a macro that is not variadic warns at each occurrence")]
 def test_clang_directive_messages(t : T?) {
     var line <- started([("main.c", "#line \"x\"\n#line 0x10\n")])
     stream(line)
     t |> equal(diagnostics(line), "E 1:7 #line directive requires a positive integer argument | E 2:8 #line directive requires a simple digit sequence")
     var va_opt <- started([("main.c", "#define F(x) #__VA_OPT__(x) __VA_OPT__(y)\n#define G(...) __VA_OPT__(x)\n")])
     stream(va_opt)
-    t |> equal(diagnostics(va_opt), "W 1:15 __VA_OPT__ can only appear in the expansion of a variadic macro")
+    t |> equal(diagnostics(va_opt), "W 1:15 __VA_OPT__ can only appear in the expansion of a variadic macro | W 1:29 __VA_OPT__ can only appear in the expansion of a variadic macro")
 }
 
 [test(description = "a macro defined, and a diagnostic met, in a group an #if chose belong to that group alone; the directive lines are counted in skipped groups too")]
@@ -891,7 +913,7 @@ def test_chosen_groups(t : T?) {
     var pp <- started([("main.c", "#define A 1\n#if X > 1\n#define B 2\n#else\n#define C 3\n#error in\n#endif\n#define D 4\n#error out\nz\n")])
     t |> equal(stream(pp), "z")
     t |> equal(join([for (m in pp.macros); pp_name(pp, m.name)], " "), "A C D")
-    t |> equal(join([for (d in pp.diags); d.what], " | "), "#error in | #error out")
+    t |> equal(join([for (d in pp.diags); d.what], " | "), "in | out")
     var counted <- started([("main.c", "#if 1\n#endif\n#define g(x) x\n#if 0\n#elif 1\n#endif\n")])
     stream(counted)
     t |> equal(counted.directives_read, 6)
@@ -916,9 +938,9 @@ def test_lexer_diags_in_skipped_groups(t : T?) {
     var pp <- started([("main.c", "a \xff\n#if 0\n\xff b\nc \xff\n#if 1\n\xff\n#endif\n#else\n\xff d\n#endif\n#include \"h.h\"\n\xff e\n#if 0\n/* open\n"),
                        ("h.h", "h \xff\n")])
     t |> equal(stream(pp), "a \xff \xff d h \xff \xff e")
-    t |> equal(lexer_diagnostics(pp), ("0:1:3 invalid UTF-8: byte 255 | 0:3:1 invalid UTF-8: byte 255 skipped | 0:4:3 invalid UTF-8: byte 255 skipped | " +
-                                       "0:6:1 invalid UTF-8: byte 255 skipped | 0:9:1 invalid UTF-8: byte 255 | 2:1:3 invalid UTF-8: byte 255 | " +
-                                       "0:12:1 invalid UTF-8: byte 255 | 0:14:1 unterminated /* comment skipped"))
+    t |> equal(lexer_diagnostics(pp), ("0:1:3 source file is not valid UTF-8 | 0:3:1 source file is not valid UTF-8 skipped | 0:4:3 source file is not valid UTF-8 skipped | " +
+                                       "0:6:1 source file is not valid UTF-8 skipped | 0:9:1 source file is not valid UTF-8 | 2:1:3 source file is not valid UTF-8 | " +
+                                       "0:12:1 source file is not valid UTF-8 | 0:14:1 unterminated /* comment skipped"))
     t |> equal(diagnostics(pp), "E 13:2 unterminated conditional directive")
 }
 
@@ -926,7 +948,7 @@ def test_lexer_diags_in_skipped_groups(t : T?) {
 def test_lexer_diag_after_include_met_after_the_header(t : T?) {
     var pp <- started([("main.c", "#include \"h.h\"\n\xff\n"), ("h.h", "#if 1\nx /* open\n")])
     t |> equal(stream(pp), "x \xff")
-    t |> equal(lexer_diagnostics(pp), "2:2:3 unterminated /* comment | 0:2:1 invalid UTF-8: byte 255")
+    t |> equal(lexer_diagnostics(pp), "2:2:3 unterminated /* comment | 0:2:1 source file is not valid UTF-8")
     t |> equal(diagnostics(pp), "E 1:2 unterminated conditional directive")
 }
 
@@ -934,7 +956,7 @@ def test_lexer_diag_after_include_met_after_the_header(t : T?) {
 def test_lexer_diags_nested_includes_held_per_frame(t : T?) {
     var pp <- started([("main.c", "#include \"a.h\"\n\xff\n"), ("a.h", "#include \"b.h\"\n\xff\n"), ("b.h", "h \xff\n")])
     t |> equal(stream(pp), "h \xff \xff \xff")
-    t |> equal(lexer_diagnostics(pp), "3:1:3 invalid UTF-8: byte 255 | 2:2:1 invalid UTF-8: byte 255 | 0:2:1 invalid UTF-8: byte 255")
+    t |> equal(lexer_diagnostics(pp), "3:1:3 source file is not valid UTF-8 | 2:2:1 source file is not valid UTF-8 | 0:2:1 source file is not valid UTF-8")
 }
 
 [test(description = "a lexer diagnostic carries the presumed line and file #line gives its place, kept when the header it was met in closes in the same read, and the includer's for the token after an #include line, met after the header's (clang 22: p.h:51:1, then m.c:21:1)")]
@@ -945,7 +967,7 @@ def test_lexer_diag_presumed_place(t : T?) {
     t |> success(pp_next_token(pp))
     t |> equal(pp_token_spelling(pp), "\xff")
     let shown <- [for (d in pp.lx.diags); "{pp.names[d.pname]}:{int64(d.pline)} {d.line}:{d.col} {d.what}"]
-    t |> equal(join(shown, " | "), "p.h:51 3:1 unterminated /* comment | m.c:21 3:1 invalid UTF-8: byte 255")
+    t |> equal(join(shown, " | "), "p.h:51 3:1 unterminated /* comment | m.c:21 3:1 source file is not valid UTF-8")
 }
 
 [test(description = "an unterminated conditional is placed at its #if and raised past the last byte of the file that left it open, an included one too; an unterminated comment's end counted; a directive diagnostic is raised at the token the reader stands on")]
@@ -990,7 +1012,7 @@ def test_refused_ucn_marks(t : T?) {
     t |> equal(stream(pp), "")
     t |> equal(lexer_marks(pp), ("1:10 character '$' cannot be specified by a universal character name | " +
                                  "3:2 character '$' cannot be specified by a universal character name | 3:14 hex escape sequence out of range skipped | " +
-                                 "5:11 invalid UTF-8: byte 255 directive | 6:9 invalid universal character"))
+                                 "5:11 source file is not valid UTF-8 directive | 6:9 invalid universal character"))
 }
 
 [test(description = "a named UCN clang does not know is its error on a directive's line and none in a skipped group, one naming a control or basic character is its error in a skipped group too (clang 22 -E: 1:13, 3:13, 3:22)")]
@@ -1017,15 +1039,15 @@ def test_elif_else_after_active_group_read_active(t : T?) {
     t |> equal(diagnostics(pp), ("E 3:7 attempt to use a poisoned identifier | E 6:7 attempt to use a poisoned identifier | " +
                                  "W 6:7 extra tokens at end of #else directive | E 10:7 attempt to use a poisoned identifier | " +
                                  "W 10:7 extra tokens at end of #else directive"))
-    t |> equal(lexer_marks(pp), ("3:11 invalid UTF-8: byte 255 directive | 6:11 invalid UTF-8: byte 255 directive | " +
-                                 "14:11 invalid UTF-8: byte 255 skipped directive"))
+    t |> equal(lexer_marks(pp), ("3:11 source file is not valid UTF-8 directive | 6:11 source file is not valid UTF-8 directive | " +
+                                 "14:11 source file is not valid UTF-8 skipped directive"))
 }
 
 [test(description = "an #error or #warning line is read raw, as clang reads it: a poisoned name in its message is no error")]
 def test_error_warning_lines_raw(t : T?) {
     var pp <- started([("main.c", "#pragma GCC poison zap\n#warning zap here\n#error zap\nzap\n")])
     t |> equal(stream(pp), "zap")
-    t |> equal(diagnostics(pp), "W 2:2 #warning zap here | E 3:2 #error zap | E 4:1 attempt to use a poisoned identifier")
+    t |> equal(diagnostics(pp), "W 2:2 zap here | E 3:2 zap | E 4:1 attempt to use a poisoned identifier")
 }
 
 [test(description = "an #error or #warning line is read to its end as clang reads it, no token lexed: a raw string on it is no error and one nothing closes ends with the line, a comment opening on it is message text, the message is the line past its leading blanks (clang 22 -E)")]
@@ -1033,7 +1055,7 @@ def test_error_warning_lines_read_to_their_end(t : T?) {
     var pp <- started([("main.c", ("#warning R\"a b\"\nint x;\n#warning R\"q(\nint y;\n#warning    a   b  // c /* d\nint z; */ int w;\n" +
                                    "#error R\"a b\"\nint v;\n"))])
     t |> equal(stream(pp), "int x ; int y ; int z ; * / int w ; int v ;")
-    t |> equal(diagnostics(pp), "W 1:2 #warning R\"a b\" | W 3:2 #warning R\"q( | W 5:2 #warning a   b  // c /* d | E 7:2 #error R\"a b\"")
+    t |> equal(diagnostics(pp), "W 1:2 R\"a b\" | W 3:2 R\"q( | W 5:2 a   b  // c /* d | E 7:2 R\"a b\"")
     t |> equal(lexer_marks(pp), "")
 }
 
@@ -1041,8 +1063,8 @@ def test_error_warning_lines_read_to_their_end(t : T?) {
 def test_lexer_diag_directive_mark(t : T?) {
     var pp <- started([("main.c", "#define X 1 \xff\n#pragma foo \xff\n#include \xff\n\xff y\n#define Y /* open\n")])
     t |> equal(stream(pp), "\xff y")
-    t |> equal(lexer_marks(pp), ("1:13 invalid UTF-8: byte 255 directive | 2:13 invalid UTF-8: byte 255 directive | " +
-                                 "3:10 invalid UTF-8: byte 255 directive | 4:1 invalid UTF-8: byte 255 | 5:11 unterminated /* comment"))
+    t |> equal(lexer_marks(pp), ("1:13 source file is not valid UTF-8 directive | 2:13 source file is not valid UTF-8 directive | " +
+                                 "3:10 source file is not valid UTF-8 directive | 4:1 source file is not valid UTF-8 | 5:11 unterminated /* comment"))
 }
 
 [test(description = "a lexer diagnostic met on a #line line keeps the presumed place the line had; the next line's takes the new one")]
@@ -1074,14 +1096,14 @@ def test_unterminated_comment_on_directive_line(t : T?) {
 def test_lexer_diag_undecided_mark(t : T?) {
     var pp <- started([("main.c", "#define N 1\n#if N\n\xff a\n#endif\n\xff b\n")])
     stream(pp)
-    t |> equal(lexer_marks(pp), "3:1 invalid UTF-8: byte 255 skipped undecided | 5:1 invalid UTF-8: byte 255")
+    t |> equal(lexer_marks(pp), "3:1 source file is not valid UTF-8 skipped undecided | 5:1 source file is not valid UTF-8")
 }
 
 [test(description = "a lexer diagnostic on the line after an #include inside a group an undecided conditional took is marked undecided when the includer resumes, after the header's (also undecided); one after the #endif is not (the order is clang 22's with the group taken, #if N: h.h:1:3, main.c:4:1, main.c:6:1)")]
 def test_lexer_diag_held_in_undecided_group(t : T?) {
     var pp <- started([("main.c", "#define N 1\n#if !N\n#include \"h.h\"\n\xff a\n#endif\n\xff b\n"), ("h.h", "h \xff\n")])
     t |> equal(stream(pp), "h \xff \xff a \xff b")
-    t |> equal(lexer_marks(pp), "1:3 invalid UTF-8: byte 255 undecided | 4:1 invalid UTF-8: byte 255 undecided | 6:1 invalid UTF-8: byte 255")
+    t |> equal(lexer_marks(pp), "1:3 source file is not valid UTF-8 undecided | 4:1 source file is not valid UTF-8 undecided | 6:1 source file is not valid UTF-8")
 }
 
 [test(description = "#pragma GCC poison passes over __VA_ARGS__ and __VA_OPT__, as clang does: a variadic body using them is no error")]
@@ -1108,7 +1130,7 @@ def test_pragma_gcc_message(t : T?) {
 def test_lexer_diag_on_skip_opening_line(t : T?) {
     var pp <- started([("main.c", "#ifdef NOPE \xff\n\xff\n#endif\n")])
     t |> equal(stream(pp), "")
-    t |> equal(lexer_diagnostics(pp), "0:1:13 invalid UTF-8: byte 255 | 0:2:1 invalid UTF-8: byte 255 skipped")
+    t |> equal(lexer_diagnostics(pp), "0:1:13 source file is not valid UTF-8 | 0:2:1 source file is not valid UTF-8 skipped")
     t |> equal(diagnostics(pp), "W 1:13 extra tokens at end of #ifdef directive")
 }
 
@@ -1123,7 +1145,7 @@ def test_poison_include_operand(t : T?) {
 def test_poison_elifdef_evaluated(t : T?) {
     var pp <- started([("main.c", "#pragma GCC poison foo\n#if 0\n#elifdef foo\n#endif\n#if 0\n#elifndef foo\n#endif\n")])
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "E 3:10 attempt to use a poisoned identifier | E 6:11 attempt to use a poisoned identifier")
+    t |> equal(diagnostics(pp), "W 3:2 use of a '#elifdef' directive is a C23 extension | E 3:10 attempt to use a poisoned identifier | W 6:2 use of a '#elifndef' directive is a C23 extension | E 6:11 attempt to use a poisoned identifier")
 }
 
 [test(description = "#pragma GCC and #pragma clang alone are ledger entries, no poison or message: the two-token guards hold")]
@@ -1161,4 +1183,450 @@ def test_va_opt_missing_paren_after_number(t : T?) {
     var pp <- started([("main.c", "#define N(x,...) __VA_OPT__(1\n#define M(x,...) __VA_OPT__(a 1\n")])
     stream(pp)
     t |> equal(join([for (d in pp.diags); "{d.line} {d.what}"], " | "), "1 missing ')' after <numeric_constant> | 2 missing ')' after <numeric_constant>")
+}
+
+[test(description = "#pragma GCC warning and GCC error read their literals as clang's string parser reads them - an unknown escape's warning and an escape's error at its backslash, a raw invalid byte's warning at it, a refused UCN dropping the message - and print the value as clang prints source text: NUL as <U+0000>, a byte that starts no UTF-8 character as <FF> (clang 22 -E)")]
+def test_pragma_gcc_message_read_as_clang(t : T?) {
+    var pp <- started([("main.c", "#pragma GCC warning \"a\\qb\\0c\\777\\x80\"\n#pragma GCC error (\"x\\u0001\" \"y\")\n#pragma GCC warning \"\x80z\\u03b1\"\n")])
+    t |> equal(stream(pp), "")
+    t |> equal(diagnostics(pp), ("W 1:23 unknown escape sequence '\\q' | E 1:29 octal escape sequence out of range | W 1:13 aqb<U+0000>c<FF><80> | " +
+                                 "E 2:22 universal character name refers to a control character | W 3:22 illegal character encoding in string literal | W 3:13 <80>z\xce\xb1"))
+}
+
+[test(description = "a diagnostic quoting source text prints it as clang does: a byte that starts no UTF-8 character as <80>, a control, separator or unassigned code point as <U+XXXX>, any other as itself - #error and #warning text, a pop_macro name, a header not found (clang 22 -E)")]
+def test_quoted_source_printed_as_clang(t : T?) {
+    var pp <- started([("main.c", "#error a\x80\xcd\xb8\x01\x7f\xe2\x80\xa8" + "b\n#warning \xcd\xb8\n#pragma pop_macro(\"a\x80\xcd\xb8\")\n#pragma push_macro(\"b\\x80\")\n#pragma pop_macro(\"b\\x80\")\n")])
+    t |> equal(stream(pp), "")
+    t |> equal(diagnostics(pp), "E 1:2 a<80><U+0378><U+0001><U+007F><U+2028>b | W 2:2 <U+0378> | W 3:9 pragma pop_macro could not pop 'a<80><U+0378>', no matching push_macro")
+    var missing <- started([("main.c", "#include \"a\x80\xcd\xb8\xe2\x80\x8b\x01.h\"\n")])
+    t |> equal(stream(missing), "")
+    t |> equal(diagnostics(missing), "F 1:10 'a<80><U+0378>\xe2\x80\x8b<U+0001>.h' file not found")
+}
+
+[test(description = "a UTF-8 character of clang's homoglyph table past a name's first character, or in a pp-number, is clang's warning at its byte: invisible, or looking like an ASCII symbol; none at a name's start, for a UCN, in a literal or an #error line, and one in a skipped group is marked skipped (clang 22 -E)")]
+def test_identifier_lookalike_warnings(t : T?) {
+    var pp <- started([("main.c", "a\xe2\x80\x8bb\n\xe2\x80\x8bx\na\xc2\xadb\xef\xbc\x81c\na\\u200Bb\n1\xe2\x80\x8b2\n#define M m\xef\xbd\x9e\n#if 0\nx\xe2\x80\x8by\n#endif\n#error q\xe2\x80\x8bw\n\"s\xe2\x80\x8b\"\nn\xcd\xbe\n")])
+    stream(pp)
+    t |> equal(lexer_diagnostics(pp), "0:1:2 identifier contains Unicode character <U+200B> that is invisible in some environments | 0:3:2 identifier contains Unicode character <U+00AD> that is invisible in some environments | 0:3:5 treating Unicode character <U+FF01> as an identifier character rather than as '!' symbol | 0:5:2 identifier contains Unicode character <U+200B> that is invisible in some environments | 0:6:12 treating Unicode character <U+FF5E> as an identifier character rather than as '~' symbol | 0:8:2 identifier contains Unicode character <U+200B> that is invisible in some environments skipped | 0:12:2 treating Unicode character <U+037E> as an identifier character rather than as ';' symbol")
+    t |> equal([for (d in pp.lx.diags); d.warning ? "W" : "E"], ["W", "W", "W", "W", "W", "W", "W"])
+}
+
+[test(description = "an unterminated literal, an empty character constant and a backslash before a u, U or N that spells no UCN are clang's lexer warnings - \\U\{ its error - on a directive's line too and none in a skipped group, an #error line read raw (clang 22 -E)")]
+def test_lexer_literal_and_ucn_warnings(t : T?) {
+    var pp <- started([("main.c", "#if 0\n\"ab\n\\u12 ''\n#endif\n#define S \"ab\n#define T \\u12 \\N\{\} \\U\{41\} ''\nx 'a\n#if 1 \\u\n#endif\n#error \"ab \\u12\n")])
+    t |> equal(stream(pp), "x 'a")
+    t |> equal(lexer_diagnostics(pp), ("0:2:1 missing terminating '\"' character skipped | 0:3:1 incomplete universal character name; treating as '\\' followed by identifier skipped | " +
+                                       "0:3:6 empty character constant skipped | 0:5:11 missing terminating '\"' character | " +
+                                       "0:6:11 incomplete universal character name; treating as '\\' followed by identifier | " +
+                                       "0:6:16 empty delimited universal character name; treating as '\\' 'N' '\{' '\}' | 0:6:21 \\U used with no following hex digits | " +
+                                       "0:6:28 empty character constant | 0:7:3 missing terminating ' character | " +
+                                       "0:8:7 \\u used with no following hex digits; treating as '\\' followed by identifier"))
+    t |> equal([for (d in pp.lx.diags); d.warning ? "W" : "E"], ["W", "W", "W", "W", "W", "W", "E", "W", "W", "W"])
+    t |> equal(diagnostics(pp), "E 8:7 token is not a valid binary operator in a preprocessor subexpression | E 10:2 \"ab \\u12")
+}
+
+// every diagnostic, `<W|E|F> <file>:<line>:<col> <what>` at its physical place, a `|` between them
+def private placed_diagnostics(pp : Preprocessor) : string {
+    let parts <- [for (d in pp.diags); "{d.severity == PpSeverity.fatal ? "F" : d.severity == PpSeverity.error ? "E" : "W"} {pp.files[d.file].path}:{d.line}:{d.col} {d.what}"]
+    return join(parts, " | ")
+}
+
+[test(description = "after #pragma GCC system_header (or clang system_header) in an included file, clang shows no warning placed from that line on - the extra token on the pragma's own line, a redefinition, a lookalike, an extra-token, pop_macro, __VA_OPT__ or poison warning - and keeps #warning and every error; a warning before the pragma stays (clang 22: probes s2f/i1 m.c, mc.c)")]
+def test_pragma_system_header_hides_warnings(t : T?) {
+    let h = "#define W0 1\n#define W0 2\n#pragma GCC system_header extra\n#define A 1\n#define A 2\n#warning hw\n#if 1 +\n#endif\nint a​b;\n#undef __FILE__\n#define __STDC__ 2\n#ifdef X y\n#endif\n#line 5 \"h.h\" z\n#pragma once\n#pragma pop_macro(\"nope\")\n#define M(x) x\n#define D defined(Q)\n#if D\n#endif\n#elifdef K\n#pragma GCC poison A\n#define V __VA_OPT__\nchar c = 'ab';\n#define Q()x\n#include_next <nothere.h>\n"
+    for (spelling in ["GCC system_header extra", "clang system_header"]) {
+        var pp <- started([("main.c", "#include \"h.h\"\n#define B 1\n#define B 2\n"), ("h.h", replace(h, "GCC system_header extra", spelling))])
+        while (pp_next_token(pp)) {
+            pass
+        }
+        t |> equal(placed_diagnostics(pp), "W h.h:2:9 'W0' macro redefined | W h.h:6:2 hw | E h.h:7:8 expected value in expression | E h.h:21:2 #elifdef without #if | F h.h:26:15 'nothere.h' file not found")
+        var lexer_warnings = 0
+        for (d in pp.lx.diags) {
+            lexer_warnings += d.warning ? 1 : 0
+        }
+        t |> equal(lexer_warnings, 0)
+    }
+}
+
+[test(description = "#pragma system_header in the main file is clang's warning and no system state: the main file's later warnings stay, #warning too (clang 22: probes s2f/i1 main_pragma.c)")]
+def test_pragma_system_header_in_main_file(t : T?) {
+    var pp <- started([("main.c", "#pragma GCC system_header\n#define B 1\n#define B 2\n#warning mw\n")])
+    while (pp_next_token(pp)) {
+        pass
+    }
+    t |> equal(placed_diagnostics(pp), "W main.c:1:13 #pragma system_header ignored in main file | W main.c:3:9 'B' macro redefined | W main.c:4:2 mw")
+}
+
+[test(description = "the system state is the inclusion's from the pragma's line: a second inclusion warns again before the pragma; a file a system header includes is a system header, its includer's lines past the include too (clang 22: probes s2f/i1 twice.c, nest.c)")]
+def test_pragma_system_header_per_inclusion(t : T?) {
+    var twice <- started([("main.c", "#include \"twice.h\"\n#include \"twice.h\"\n"),
+                          ("twice.h", "#undef T\n#define T 1\n#define T 2\n#pragma GCC system_header\n#define U 1\n#define U 2\n")])
+    while (pp_next_token(twice)) {
+        pass
+    }
+    t |> equal(placed_diagnostics(twice), "W twice.h:3:9 'T' macro redefined | W twice.h:3:9 'T' macro redefined")
+    var nest <- started([("main.c", "#include \"outer.h\"\n"), ("outer.h", "#pragma GCC system_header\n#include \"inner.h\"\n#define O 1\n#define O 2\n"),
+                         ("inner.h", "#define I 1\n#define I 2\n")])
+    while (pp_next_token(nest)) {
+        pass
+    }
+    t |> equal(placed_diagnostics(nest), "")
+}
+
+[test(description = "a file found in a system folder of the include path (-isystem, the folders from system_from on) is a system header: its warnings hidden but #warning; a user folder's file warns (clang 22 -isystem sys -I usr: probes s2f/i1 isys.c)")]
+def test_isystem_folder_hides_warnings(t : T?) {
+    let header = "#define S 1\n#define S 2\n#warning sw\n#undef __FILE__\n"
+    var pp <- started([("main.c", "#include <s.h>\n#include <u.h>\n"), ("sys/s.h", header), ("usr/u.h", header)], "main.c", array<string>(), ["usr", "sys"], 1)
+    while (pp_next_token(pp)) {
+        pass
+    }
+    t |> equal(placed_diagnostics(pp), "W sys/s.h:3:2 sw | W usr/u.h:1:9 'S' macro redefined | W usr/u.h:2:9 'S' macro redefined | W usr/u.h:3:2 sw")
+}
+
+[test(description = "#pragma GCC warning is hidden in a system header, #pragma GCC error kept; a line marker's flag 3 makes the lines after it a system header's and a named marker without it a user file's again, a nameless marker and #line keep the state (clang 22: probes s2f/i1 pw.c, marker.c, marker2.c)")]
+def test_system_header_pragmas_and_markers(t : T?) {
+    var pw <- started([("main.c", "#include \"pw.h\"\n"), ("pw.h", "#pragma GCC system_header\n#pragma GCC warning \"pw\"\n#pragma GCC error \"pe\"\n#pragma once x\n#pragma clang system_header\n#define E1 1\n#define E1 2\n")])
+    while (pp_next_token(pw)) {
+        pass
+    }
+    t |> equal(placed_diagnostics(pw), "E pw.h:3:13 pe")
+    var marker <- started([("main.c", "# 1 \"marker.c\"\n# 1 \"x.h\" 1 3\n#define X 1\n#define X 2\n# 3 \"marker.c\" 2\n#define Y 1\n#define Y 2\n# 7 \"marker.c\" 3\n#define Z 1\n#define Z 2\n# 10 \"marker.c\"\n#define Q 1\n#define Q 2\n")])
+    while (pp_next_token(marker)) {
+        pass
+    }
+    t |> equal(placed_diagnostics(marker), "W main.c:7:9 'Y' macro redefined | W main.c:13:9 'Q' macro redefined")
+    var kept <- started([("main.c", "# 1 \"marker2.c\" 3\n# 10\n#define X 1\n#define X 2\n#line 20 \"z.c\"\n#define Y 1\n#define Y 2\n# 30 \"w.c\"\n#define Z 1\n#define Z 2\n")])
+    while (pp_next_token(kept)) {
+        pass
+    }
+    t |> equal(placed_diagnostics(kept), "W main.c:10:9 'Z' macro redefined")
+}
+
+// the files every #embed test reads
+def private embed_files(main : string) : array<tuple<string; string>> =>
+    <- [("main.c", main), ("small.bin", "abc"), ("empty.bin", ""), ("high.bin", "\x7f\x80\xff\n"), ("inc/angled.bin", "xyz"), ("once.h", "#pragma once\n")]
+
+// the stream of `main` over `embed_files`, a `^` before each token that starts a line, and its diagnostics
+def private embed_run(main : string) : tuple<out : string; diags : string> {
+    var pp <- started(embed_files(main))
+    var parts : array<string>
+    while (pp_next_token(pp)) {
+        parts |> push("{pp.tok.tok.at_bol ? "^" : ""}{pp_token_spelling(pp)}")
+    }
+    return (out = join(parts, " "), diags = diagnostics(pp))
+}
+
+[test(description = "#embed hands out the kept bytes as decimal numbers with commas, its C23 extension warning at its name: a small file, an empty one with if_empty, limit(0), a limit under the size, prefix and suffix, clang::offset, offset with limit, bytes past 0x7f, one past the file's end, a 64-bit limit, an undefined name as a limit (clang 22 -E -P: probes s2f/i2 a.c, d_offlim.c, d_bigoff*.c, d_huge.c, d_undef_name.c)")]
+def test_embed_bytes(t : T?) {
+    let rows <- [
+        ("int a[] = \{\n#embed \"small.bin\"\n\};\n", "^int a [ ] = \{ 97 , 98 , 99 \} ;"),
+        ("int b[] = \{\n#embed \"empty.bin\" if_empty(42)\n\};\n", "^int b [ ] = \{ 42 \} ;"),
+        ("int c[] = \{\n#embed \"small.bin\" limit(0) if_empty(7)\n\};\n", "^int c [ ] = \{ 7 \} ;"),
+        ("int d[] = \{\n#embed \"small.bin\" limit(2)\n\};\n", "^int d [ ] = \{ 97 , 98 \} ;"),
+        ("int e[] = \{\n#embed \"small.bin\" prefix(1, ) suffix(, 2)\n\};\n", "^int e [ ] = \{ 1 , 97 , 98 , 99 , 2 \} ;"),
+        ("int f[] = \{\n#embed \"small.bin\" clang::offset(1)\n\};\n", "^int f [ ] = \{ 98 , 99 \} ;"),
+        ("int g[] = \{\n#embed \"high.bin\"\n\};\n", "^int g [ ] = \{ 127 , 128 , 255 , 10 \} ;"),
+        ("#embed \"small.bin\" clang::offset(1) limit(1)\nx\n", "^98 x"),
+        ("#embed \"small.bin\" clang::offset(10)\nx\n", "^x"),
+        ("#embed \"small.bin\" clang::offset(10) if_empty(e)\nx\n", "^e x"),
+        ("#embed \"small.bin\" limit(4294967296)\nx\n", "^97 , 98 , 99 x"),
+        ("#embed \"small.bin\" limit(Z)\nx\n", "^x"),
+        ("#embed \"small.bin\" __limit__(1) __prefix__(p) __suffix__(s) __if_empty__(e)\nx\n", "^p 97 s x"),
+        ("#embed <inc/angled.bin>\nx\n", "")
+    ]
+    for (row in rows) {
+        let got = embed_run(row._0)
+        t |> equal(got.out, row._1)
+    }
+    t |> equal(embed_run("int a[] = \{\n#embed \"small.bin\"\n\};\n").diags, "W 2:2 #embed is a C23 extension")
+    t |> equal(embed_run("#if 0\n#embed \"nothere.bin\"\n#endif\nx\n").out, "^x")
+    t |> equal(embed_run("#if 0\n#embed \"nothere.bin\"\n#endif\nx\n").diags, "")
+}
+
+[test(description = "clang's -E prints an #embed's tokens on the line before it and the first token of the line right after it on that line too; a blank line, a directive, the end of the included file or an embed that hands out nothing leaves the next token at a line start (clang 22 -E -P: probes s2f/i2 lay.c, l1.c-l9.c, after_pragma.c, after_pack.c, after_dep.c)")]
+def test_embed_line_starts(t : T?) {
+    let rows <- [
+        ("#embed \"small.bin\"\nx\n#embed \"small.bin\"\n   y z\n#embed \"small.bin\"\n#embed \"small.bin\"\n#define Q 1\nw\n",
+         "^97 , 98 , 99 x 97 , 98 , 99 y z 97 , 98 , 99 97 , 98 , 99 ^w"),
+        ("a\n#embed \"small.bin\"\n\nb\n", "^a 97 , 98 , 99 ^b"),
+        ("a\n#embed \"small.bin\"\n#if 1\nb\n#endif\n", "^a 97 , 98 , 99 ^b"),
+        ("a\n#embed \"empty.bin\" if_empty(q)\nb\n", "^a q b"),
+        ("a\n#embed \"empty.bin\" prefix(p) suffix(s)\nb\n", "^a ^b"),
+        ("a\n#embed \"small.bin\" limit(0)\nb\n", "^a ^b"),
+        ("a\n#embed \"small.bin\"\n  /* c */ b\n", "^a 97 , 98 , 99 b"),
+        ("a\n#embed \"small.bin\" // c\nb\n#embed \"small.bin\"\n#pragma foo\nc\n", "^a 97 , 98 , 99 b 97 , 98 , 99 ^c"),
+        ("int r[] = \{\n#embed \"empty.bin\"\n  \};\n", "^int r [ ] = \{ ^\} ;"),
+        ("a\n#pragma foo\n#embed \"small.bin\"\nb\n", "^a ^97 , 98 , 99 b"),
+        ("a\n#pragma pack(1)\n#embed \"small.bin\"\nb\n", "^a ^97 , 98 , 99 b"),
+        ("a\n#pragma GCC dependency \"small.bin\"\n#embed \"small.bin\"\nb\n", "^a 97 , 98 , 99 b"),
+        ("a\n#pragma GCC system_header\n#embed \"small.bin\"\nb\n", "^a 97 , 98 , 99 b"),
+        ("a\n#pragma clang system_header\n#embed \"small.bin\"\nb\n", "^a 97 , 98 , 99 b"),
+        ("a\n#line 10\n#embed \"small.bin\"\nb\n", "^a ^97 , 98 , 99 b"),
+        ("a\n#line 10 \"x.c\"\n#embed \"small.bin\"\nb\n", "^a ^97 , 98 , 99 b"),
+        ("a\n#include \"empty.bin\"\n#embed \"small.bin\"\nb\n", "^a ^97 , 98 , 99 b"),
+        ("#include \"once.h\"\na\n#include \"once.h\"\n#embed \"small.bin\"\nb\n", "^a 97 , 98 , 99 b")
+    ]
+    for (row in rows) {
+        t |> equal(embed_run(row._0).out, row._1)
+    }
+    var pp <- started([("main.c", "a\n#include \"l6.h\"\nb\n"), ("l6.h", "h\n#embed \"small.bin\"\n"), ("small.bin", "abc")])
+    var parts : array<string>
+    while (pp_next_token(pp)) {
+        parts |> push("{pp.tok.tok.at_bol ? "^" : ""}{pp_token_spelling(pp)}")
+    }
+    t |> equal(join(parts, " "), "^a ^h 97 , 98 , 99 ^b")
+    var sys <- started([("main.c", "a\n#include \"h.h\"\nc\n"), ("h.h", "h\n#pragma GCC system_header\n#embed \"small.bin\"\nb\n"), ("small.bin", "abc")])
+    var sys_parts : array<string>
+    while (pp_next_token(sys)) {
+        sys_parts |> push("{sys.tok.tok.at_bol ? "^" : ""}{pp_token_spelling(sys)}")
+    }
+    t |> equal(join(sys_parts, " "), "^a ^h ^97 , 98 , 99 b ^c")
+}
+
+[test(description = "#embed's errors and their places are clang's: a missing or angled-only file is fatal at the name, no name, an empty name, a bad, negative, duplicate, unknown or vendor parameter, a parameter with no parentheses or an unclosed or unbalanced one, a comma in a limit, defined in a limit; a duplicate takes the later value and the embed stands, any other error drops it (clang 22 -E -P: probes s2f/i2 d_*.c)")]
+def test_embed_errors(t : T?) {
+    let ext = "W 1:2 #embed is a C23 extension | "
+    let rows <- [
+        ("#embed \"nothere.bin\"\nx\n", "", "F 1:8 'nothere.bin' file not found"),
+        ("#embed <angled.bin>\nx\n", "", "F 1:8 'angled.bin' file not found"),
+        ("#embed\nx\n", "^x", "E 1:7 expected \"FILENAME\" or <FILENAME>"),
+        ("#embed \"\"\nx\n", "^x", "E 1:8 empty filename"),
+        ("#embed <abc\nx\n", "^x", "E 1:12 expected '>'"),
+        ("#embed \"small.bin\" limit(-1)\nx\n", "^x", "E 1:29 invalid value '-1'; must be positive"),
+        ("#embed \"small.bin\" limit(1) limit(2)\nx\n", "^97 , 98 x", "E 1:34 cannot specify parameter 'limit' twice in the same '#embed' directive"),
+        ("#embed \"small.bin\" foo(1)\nx\n", "^x", "E 1:20 unknown embed preprocessor parameter 'foo'"),
+        ("#embed \"small.bin\" gnu::foo(1)\nx\n", "^x", "E 1:20 unknown embed preprocessor parameter 'gnu::foo'"),
+        ("#embed \"small.bin\" clang::foo(1)\nx\n", "^x", "E 1:20 unknown embed preprocessor parameter 'clang::foo'"),
+        ("#embed \"small.bin\" limit\nx\n", "^x", "E 1:25 expected '('"),
+        ("#embed \"small.bin\" limit(\nx\n", "^x", "E 1:26 expected value in expression"),
+        ("#embed \"small.bin\" limit()\nx\n", "^x", "E 1:26 expected value in expression"),
+        ("#embed \"small.bin\" __limit__(1) __prefix__(p) __suffix__(s) __if_empty__(e) clang::__offset__(1)\nx\n", "^x",
+         "E 1:77 unknown embed preprocessor parameter 'clang::__offset__'"),
+        ("#embed \"small.bin\" limit(1) x\nx\n", "^x", "E 1:29 unknown embed preprocessor parameter 'x'"),
+        ("#embed \"small.bin\" 5\nx\n", "^x", "E 1:20 expected identifier"),
+        ("#embed \"small.bin\" clang::offset(-1)\nx\n", "^x", "E 1:37 invalid value '-1'; must be positive"),
+        ("#embed \"small.bin\" limit(1, 2)\nx\n", "^x", "E 1:27 expected ')'"),
+        ("#embed \"small.bin\" prefix(()\nx\n", "^x", "E 1:29 expected ')'"),
+        ("#embed \"small.bin\" limit(defined(X))\nx\n", "^x", "E 1:37 'defined' cannot appear within this context"),
+        ("#embed \"small.bin\" prefix([) suffix(])\nx\n", "^x", "E 1:37 expected ')'"),
+        ("#embed \"small.bin\" prefix(])\nx\n", "^x", "E 1:27 expected ')'"),
+        ("#embed \"small.bin\" prefix(\{])\nx\n", "^x", "E 1:28 expected '\}'"),
+        ("#embed \"inc\"\nx\n", "", "F 1:8 'inc' file not found")
+    ]
+    for (row in rows) {
+        let got = embed_run(row._0)
+        t |> equal(got.out, row._1)
+        t |> equal(got.diags, ext + row._2)
+    }
+}
+
+[test(description = "__has_embed reads its parameters as #embed does: 1 for a file with bytes kept, 2 for none kept (limit(0), an offset past the end, an empty file whatever if_empty says), 0 for a missing file or an unknown parameter; a duplicate is an error that keeps the value, a negative value, a parameter with no ( or a token that names none fails the condition after clang's expected-value error (clang 22 -E -P: probes s2f/i2 h1.c-h10.c, a.c)")]
+def test_has_embed_parameters(t : T?) {
+    t |> equal(embed_run("#if __has_embed(\"small.bin\") == 1 && __has_embed(\"empty.bin\") == 2 && __has_embed(\"no.bin\") == 0\nok\n#endif\n").out, "^ok")
+    let h1 = "#if __has_embed(\"small.bin\" limit(1)) == 1 && __has_embed(\"small.bin\" limit(0)) == 2 && __has_embed(\"small.bin\" foo(1)) == 0 && __has_embed(\"empty.bin\" if_empty(1)) == 2 && __has_embed(\"small.bin\" clang::offset(3)) == 2 && __has_embed(\"small.bin\" prefix(x) suffix(y)) == 1\nok\n#endif\n"
+    t |> equal(embed_run(h1).out, "^ok")
+    t |> equal(embed_run(h1).diags, "")
+    let rows <- [
+        ("#if __has_embed(\"small.bin\" limit(1) limit(2))\nA\n#endif\n", "^A", "E 1:43 cannot specify parameter 'limit' twice in the same '#embed' directive"),
+        ("#if __has_embed(\"small.bin\" limit(-1))\nA\n#endif\n", "", "E 1:38 invalid value '-1'; must be positive | E 1:38 expected value in expression"),
+        ("#if __has_embed(\"small.bin\" gnu::foo)\nA\n#else\nB\n#endif\n", "^B", ""),
+        ("#if __has_embed(\"small.bin\" limit)\nA\n#endif\n", "", "E 1:34 expected '(' | E 1:35 expected value in expression"),
+        ("#if __has_embed(<angled.bin>)\nA\n#else\nB\n#endif\n", "^B", ""),
+        ("#if __has_embed(\"small.bin\" limit(1)\nA\n#endif\n", "", "E 1:28 missing ')' after '__has_embed' | E 1:37 expected value in expression"),
+        ("#if __has_embed(\"nothere.bin\" foo)\nA\n#else\nB\n#endif\n", "^B", ""),
+        ("#if __has_embed(\"small.bin\" limit(1) 3)\nA\n#endif\n", "", "E 1:38 expected identifier | E 1:40 expected value in expression")
+    ]
+    for (row in rows) {
+        let got = embed_run(row._0)
+        t |> equal(got.out, row._1)
+        t |> equal(got.diags, row._2)
+    }
+}
+
+[test(description = "with no macro expansion, an #embed line naming a macro is left to PP.3, as an #include of macro-expanded tokens is")]
+def test_embed_macro_needs_expansion(t : T?) {
+    let got = embed_run("#define NAME \"small.bin\"\n#embed NAME\nx\n")
+    t |> equal(got.out, "^x")
+    t |> equal(got.diags, "W 2:2 #embed is a C23 extension | E 2:2 #embed of macro-expanded tokens needs PP.3: NAME")
+}
+
+[test(description = "an #embed of a device file is clang's error at its name and hands out nothing, while __has_embed finds it, an empty file, 2 (clang 22 -E -P: probes s2f/i2 devnull2.c, d_devnull.c)")]
+def test_embed_device_file(t : T?) {
+    let dir = get_full_file_name(path_join(test_temp_dir(), "pp2_embed_device"))
+    mkdir_rec(dir)
+    write_text(path_join(dir, "main.c"), "#if __has_embed(\"/dev/null\") == 2\ntwo\n#endif\n#embed \"/dev/null\"\nx\n")
+    var pp : Preprocessor
+    t |> success(pp_start(pp, new PpFioProvider(), path_join(dir, "main.c"), array<string>(), array<string>()))
+    t |> equal(stream(pp), "two x")
+    t |> equal(diagnostics(pp), "W 4:2 #embed is a C23 extension | E 4:8 device files are not yet supported by '#embed' directive")
+}
+
+[test(description = "every entry of clang's homoglyph table past a name's first character is clang's warning, invisible or looking like its ASCII symbol (clang 22 -E: probe fixup_b/t10/all.c, one name per entry)")]
+def test_every_identifier_lookalike(t : T?) {
+    var pp <- started([("main.c", "a\xc2\xadb\na\xc7\x83b\na\xcd\xbeb\na\xe2\x80\x8bb\na\xe2\x80\x8cb\na\xe2\x80\x8db\na\xe2\x81\xa0b\na\xe2\x81\xa1b\na\xe2\x81\xa2b\na\xe2\x81\xa3b\na\xe2\x81\xa4b\na\xea\x9e\x89b\na\xef\xbb\xbfb\na\xef\xbc\x81b\na\xef\xbc\x83b\na\xef\xbc\x84b\na\xef\xbc\x85b\na\xef\xbc\x86b\na\xef\xbc\x88b\na\xef\xbc\x89b\na\xef\xbc\x8ab\na\xef\xbc\x8bb\na\xef\xbc\x8cb\na\xef\xbc\x8db\na\xef\xbc\x8eb\na\xef\xbc\x8fb\na\xef\xbc\x9ab\na\xef\xbc\x9bb\na\xef\xbc\x9cb\na\xef\xbc\x9db\na\xef\xbc\x9eb\na\xef\xbc\x9fb\na\xef\xbc\xa0b\na\xef\xbc\xbbb\na\xef\xbc\xbcb\na\xef\xbc\xbdb\na\xef\xbc\xbeb\na\xef\xbd\x9bb\na\xef\xbd\x9cb\na\xef\xbd\x9db\na\xef\xbd\x9eb\n")])
+    stream(pp)
+    t |> equal(lexer_diagnostics(pp), join([
+        "0:1:2 identifier contains Unicode character <U+00AD> that is invisible in some environments | ",
+        "0:2:2 treating Unicode character <U+01C3> as an identifier character rather than as '!' symbol | ",
+        "0:3:2 treating Unicode character <U+037E> as an identifier character rather than as ';' symbol | ",
+        "0:4:2 identifier contains Unicode character <U+200B> that is invisible in some environments | ",
+        "0:5:2 identifier contains Unicode character <U+200C> that is invisible in some environments | ",
+        "0:6:2 identifier contains Unicode character <U+200D> that is invisible in some environments | ",
+        "0:7:2 identifier contains Unicode character <U+2060> that is invisible in some environments | ",
+        "0:8:2 identifier contains Unicode character <U+2061> that is invisible in some environments | ",
+        "0:9:2 identifier contains Unicode character <U+2062> that is invisible in some environments | ",
+        "0:10:2 identifier contains Unicode character <U+2063> that is invisible in some environments | ",
+        "0:11:2 identifier contains Unicode character <U+2064> that is invisible in some environments | ",
+        "0:12:2 treating Unicode character <U+A789> as an identifier character rather than as ':' symbol | ",
+        "0:13:2 identifier contains Unicode character <U+FEFF> that is invisible in some environments | ",
+        "0:14:2 treating Unicode character <U+FF01> as an identifier character rather than as '!' symbol | ",
+        "0:15:2 treating Unicode character <U+FF03> as an identifier character rather than as '#' symbol | ",
+        "0:16:2 treating Unicode character <U+FF04> as an identifier character rather than as '$' symbol | ",
+        "0:17:2 treating Unicode character <U+FF05> as an identifier character rather than as '%' symbol | ",
+        "0:18:2 treating Unicode character <U+FF06> as an identifier character rather than as '&' symbol | ",
+        "0:19:2 treating Unicode character <U+FF08> as an identifier character rather than as '(' symbol | ",
+        "0:20:2 treating Unicode character <U+FF09> as an identifier character rather than as ')' symbol | ",
+        "0:21:2 treating Unicode character <U+FF0A> as an identifier character rather than as '*' symbol | ",
+        "0:22:2 treating Unicode character <U+FF0B> as an identifier character rather than as '+' symbol | ",
+        "0:23:2 treating Unicode character <U+FF0C> as an identifier character rather than as ',' symbol | ",
+        "0:24:2 treating Unicode character <U+FF0D> as an identifier character rather than as '-' symbol | ",
+        "0:25:2 treating Unicode character <U+FF0E> as an identifier character rather than as '.' symbol | ",
+        "0:26:2 treating Unicode character <U+FF0F> as an identifier character rather than as '/' symbol | ",
+        "0:27:2 treating Unicode character <U+FF1A> as an identifier character rather than as ':' symbol | ",
+        "0:28:2 treating Unicode character <U+FF1B> as an identifier character rather than as ';' symbol | ",
+        "0:29:2 treating Unicode character <U+FF1C> as an identifier character rather than as '<' symbol | ",
+        "0:30:2 treating Unicode character <U+FF1D> as an identifier character rather than as '=' symbol | ",
+        "0:31:2 treating Unicode character <U+FF1E> as an identifier character rather than as '>' symbol | ",
+        "0:32:2 treating Unicode character <U+FF1F> as an identifier character rather than as '?' symbol | ",
+        "0:33:2 treating Unicode character <U+FF20> as an identifier character rather than as '@' symbol | ",
+        "0:34:2 treating Unicode character <U+FF3B> as an identifier character rather than as '[' symbol | ",
+        "0:35:2 treating Unicode character <U+FF3C> as an identifier character rather than as '\\' symbol | ",
+        "0:36:2 treating Unicode character <U+FF3D> as an identifier character rather than as ']' symbol | ",
+        "0:37:2 treating Unicode character <U+FF3E> as an identifier character rather than as '^' symbol | ",
+        "0:38:2 treating Unicode character <U+FF5B> as an identifier character rather than as '\{' symbol | ",
+        "0:39:2 treating Unicode character <U+FF5C> as an identifier character rather than as '|' symbol | ",
+        "0:40:2 treating Unicode character <U+FF5D> as an identifier character rather than as '\}' symbol | ",
+        "0:41:2 treating Unicode character <U+FF5E> as an identifier character rather than as '~' symbol"
+    ], ""))
+}
+
+[test(description = "a lookalike's warning inside a name a line splice crosses stands at the character's own line and column (clang 22 -E: probes fixup_b/D1 s3.c, s4.c)")]
+def test_lookalike_across_splices(t : T?) {
+    let cases <- [
+        ("int a\\\nb\xe2\x80\x8bc;\n", "0:2:2 identifier contains Unicode character <U+200B> that is invisible in some environments"),
+        ("int ab\xe2\x80\x8b\\\nc\xe2\x80\x8bd;\n", "0:1:7 identifier contains Unicode character <U+200B> that is invisible in some environments | 0:2:2 identifier contains Unicode character <U+200B> that is invisible in some environments"),
+    ]
+    for (c in cases) {
+        var pp <- started([("main.c", c._0)])
+        stream(pp)
+        t |> equal(lexer_diagnostics(pp), c._1)
+    }
+}
+
+// every diagnostic whose text holds `part`, `<file> <line>:<col> <what>`, a `|` between them
+def private diagnostics_of(pp : Preprocessor; part : string) : string {
+    let parts <- [for (d in pp.diags); "{pp.names[d.pname]} {d.line}:{d.col} {d.what}"; where find(d.what, part) >= 0]
+    return join(parts, " | ")
+}
+
+[test(description = "a #pragma pack(push, ...) still open at the end of the translation unit is clang's compile warning at its pack, the innermost first, one opened in an included file at its line there, a _Pragma's at the operator or the macro use, one in a system header none; a push popped warns nothing (clang 22 -fsyntax-only, -E none: probes fixup_c/i2; the _Pragma form in test_pp_expand)")]
+def test_pack_unterminated(t : T?) {
+    let what = "unterminated '#pragma pack (push, ...)' at end of file"
+    t |> equal(pack_end_rows([("main.c", "#pragma pack(push, 2)\nint x;\n#pragma pack(push, 4)\n#pragma pack(push, r, 8)\n#pragma pack(pop)\n")]),
+               "main.c 3:9 {what} | main.c 1:9 {what}")
+    t |> equal(pack_end_rows([("main.c", "#pragma pack(push)\n#pragma pack(4)\n")]), "main.c 1:9 {what}")
+    t |> equal(pack_end_rows([("main.c", "#include \"uh.h\"\nint y;\n"), ("uh.h", "#pragma pack(push, 1)\n")]), "uh.h 1:9 {what}")
+    t |> equal(pack_end_rows([("main.c", "#include \"sh.h\"\n"), ("sh.h", "#pragma clang system_header\n#pragma pack(push, 1)\n")]), "")
+    t |> equal(pack_end_rows([("main.c", "#pragma pack(push, 2)\n#pragma pack(pop)\n#pragma pack(4)\n")]), "")
+}
+
+// the unterminated-push warnings of the files, `<file> <line>:<col> <what>` each, each checked to be clang's compile's
+def private pack_end_rows(files : array<tuple<string; string>>) : string {
+    var pp <- started(files)
+    stream(pp)
+    for (d in pp.diags) {
+        return "not compile: {d.what}" if (!d.compile)
+    }
+    return diagnostics_of(pp, "unterminated")
+}
+
+[test(description = "an included file that leaves the pack alignment changed is clang's compile warning at the #include's name, raised as the file ends: set, reset to a different value, pushed and left open, or restored by a pop in the includer; a value restored before the end, the same value set again, or a nested change undone warns nothing at the outer #include, a nested one warns at its own; a system header's change warns at a user #include (clang 22 -fsyntax-only, -E none: probes fixup_c/i3)")]
+def test_pack_modified_in_include(t : T?) {
+    let what = "the current #pragma pack alignment value is modified in the included file"
+    let files <- [("a.h", "#pragma pack(2)\n"), ("b.h", "#pragma pack(push, 4)\n#pragma pack(pop)\n"), ("c.h", "#include \"a.h\"\n"),
+                  ("d.h", "#pragma pack(4)\n#pragma pack()\n"), ("e.h", "#pragma pack(push, 2)\n"), ("f.h", "#pragma pack(4)\n"),
+                  ("g.h", "#pragma pack(1)\n#include \"a.h\"\n#pragma pack()\n"), ("s.h", "#pragma clang system_header\n#pragma pack(2)\n"),
+                  ("r.h", "#pragma pack()\n"), ("e8.h", "#pragma pack(8)\n"), ("uh.h", "#pragma pack(push, 1)\n")]
+    var cases <- [("#include \"a.h\"\nint x;\n#include \"b.h\"\n#include \"c.h\"\n#pragma pack()\n#include \"d.h\"\n", "main.c 1:10 {what}"),
+                  ("#pragma pack(4)\n#include \"f.h\"\n#include \"a.h\"\n", "main.c 3:10 {what}"),
+                  ("#include \"e.h\"\n", "main.c 1:10 {what}"),
+                  ("#include \"g.h\"\n#include \"s.h\"\n", "g.h 2:10 {what} | main.c 2:10 {what}"),
+                  ("#pragma pack(2)\n#include \"d.h\"\n", "main.c 2:10 {what}"),
+                  ("#include \"a.h\"\n#include \"a.h\"\n", "main.c 1:10 {what}"),
+                  ("#include \"r.h\"\n#include \"e8.h\"\n", "main.c 2:10 {what}"),
+                  ("#include \"uh.h\"\n#pragma pack(pop)\n", "main.c 1:10 {what}")]
+    for (c in cases) {
+        var inscope all <- [("main.c", c._0)]
+        all |> push_from(files)
+        var pp <- started(all)
+        stream(pp)
+        t |> equal(diagnostics_of(pp, "modified in the included"), c._1)
+        t |> success(all_true([for (d in pp.diags); d.compile]))
+    }
+}
+
+def private all_true(flags : array<bool>) : bool {
+    for (f in flags) {
+        return false if (!f)
+    }
+    return true
+}
+
+[test(description = "#pragma clang diagnostic and GCC diagnostic check their operands, unexpanded, as clang does, each a warning of -E and of the compile alike: no word or one not error, warning, ignored, fatal, push or pop; a token after push, pop or the string; no plain string literal (an error); a string not -W or -R with a name; a group clang does not know (the dialect's __has_warning answer for -W, clang's remark groups for -R), the strings joined and their escapes read; a pop with no push, at the token after it a string's escape error still names its group, a missing hex digit a NUL (clang 22: probes fixup_c/i1 t1.c, t2e.c, t3.c, d7.c)")]
+def test_pragma_diagnostic_operands(t : T?) {
+    t |> equal(diagnostic_rows(T1_TEXT), T1_DIAGS)
+    t |> equal(diagnostic_rows(T2_TEXT), T2_DIAGS)
+    t |> equal(diagnostic_rows(T3_TEXT), T3_DIAGS)
+    var pp <- started([("main.c", T3_TEXT)])
+    stream(pp)
+    t |> equal(join([for (d in pp.lx.diags); "{d.line}:{d.col} {d.what}"], " | "), "20:34 missing terminating '\"' character")
+    t |> equal(diagnostic_rows("#pragma clang diagnostic ignored \"-Wbog\\x\" junk\n#pragma clang diagnostic ignored \"-Wbog\\q\"\n#pragma clang diagnostic ignored \"-Wbog\\x\"\n#pragma clang diagnostic ignored \"-Wformat\\x\"\n#pragma clang diagnostic ignored \"-W\\x\"\n"),
+               ("E 1:40 \\x used with no following hex digits | W 1:44 unexpected token in pragma diagnostic | W 2:40 unknown escape sequence '\\q' | " +
+                "W 2:34 unknown warning group '-Wbogq', ignored | E 3:40 \\x used with no following hex digits | W 3:34 unknown warning group '-Wbog<U+0000>', ignored | " +
+                "E 4:43 \\x used with no following hex digits | W 4:34 unknown warning group '-Wformat<U+0000>', ignored | E 5:37 \\x used with no following hex digits | " +
+                "W 5:34 unknown warning group '-W<U+0000>', ignored"))
+}
+
+[test(description = "a #pragma clang diagnostic in a system header warns nothing, and a push left open at the end warns nothing (clang 22: probe fixup_c/i1 d3.c)")]
+def test_pragma_diagnostic_system_header(t : T?) {
+    var pp <- started([("main.c", "#include \"sys.h\"\n#include \"usr.h\"\n#pragma clang diagnostic push\n#pragma clang diagnostic push\n#pragma clang diagnostic pop\n"),
+                       ("sys.h", "#pragma clang system_header\n#pragma clang diagnostic foo\n#pragma clang diagnostic ignored \"-Wbogus\"\n#pragma clang diagnostic pop\n#pragma clang diagnostic push x\n"),
+                       ("usr.h", "#pragma clang diagnostic push\n")])
+    stream(pp)
+    t |> equal(diagnostics(pp), "")
+}
+
+let private T1_TEXT = "#pragma clang diagnostic\n#pragma clang diagnostic 1\n#pragma clang diagnostic \"x\"\n#pragma clang diagnostic foo\n#pragma clang diagnostic push x\n#pragma clang diagnostic pop y z\n#pragma clang diagnostic ignored\n#pragma clang diagnostic ignored foo\n#pragma clang diagnostic ignored \"-Wbogus\"\n#pragma clang diagnostic ignored \"Wformat\"\n#pragma clang diagnostic ignored \"-Wformat\" x\n#pragma clang diagnostic warning \"-W\"\n#pragma clang diagnostic error \"-Rbogus\"\n#pragma clang diagnostic fatal \"-Xfoo\"\n#pragma clang diagnostic ignored \"-Wformat\" \"-Wbogus2\"\n#pragma clang diagnostic ignored L\"-Wbogus3\"\n#pragma clang diagnostic ignored \"-Wbog\" \"us4\"\n"
+let private T1_DIAGS = "W 1:25 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 2:26 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 3:26 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 4:29 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 5:31 unexpected token in pragma diagnostic | W 6:30 unexpected token in pragma diagnostic | E 7:33 expected string literal in pragma diagnostic | E 8:34 expected string literal in pragma diagnostic | W 9:34 unknown warning group '-Wbogus', ignored | W 10:34 pragma diagnostic expected option name (e.g. \"-Wundef\") | W 11:45 unexpected token in pragma diagnostic | W 12:34 pragma diagnostic expected option name (e.g. \"-Wundef\") | W 13:32 unknown warning group '-Rbogus', ignored | W 14:32 pragma diagnostic expected option name (e.g. \"-Wundef\") | W 15:34 unknown warning group '-Wformat-Wbogus2', ignored | E 16:34 expected string literal in pragma diagnostic | W 17:34 unknown warning group '-Wbogus4', ignored"
+let private T2_TEXT = "#pragma clang diagnostic push x\n#pragma clang diagnostic pop\n#pragma clang diagnostic pop\n#pragma clang diagnostic push\n#pragma clang diagnostic pop y z\n#pragma clang diagnostic pop\n#pragma GCC diagnostic pop\n#pragma clang diagnostic ignored \"-Wformat\" \"-W\" \"bogus\"\n#pragma clang diagnostic ignored \"-Wpass\"\n#pragma clang diagnostic remark \"-Rpass\"\n#pragma clang diagnostic ignored \"-Rpass\"\n#pragma clang diagnostic ignored \"-Rformat\"\n#pragma clang diagnostic ignored \"-Wbogus\" junk\n#pragma clang diagnostic ignored \"\"\n#pragma clang diagnostic ignored \"-R\"\n#pragma clang diagnostic ignored \"-Wpragma-messages\"\n#pragma clang diagnostic ignored \"-Wcomment\"\n#pragma clang diagnostic warning \"-Reverything\"\n#pragma clang diagnostic ignored \"-Weverything\"\n"
+let private T2_DIAGS = "W 1:31 unexpected token in pragma diagnostic | W 3:29 pragma diagnostic pop could not pop, no matching push | W 5:30 unexpected token in pragma diagnostic | W 6:29 pragma diagnostic pop could not pop, no matching push | W 7:27 pragma diagnostic pop could not pop, no matching push | W 8:34 unknown warning group '-Wformat-Wbogus', ignored | W 9:34 unknown warning group '-Wpass', ignored | W 10:33 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 12:34 unknown warning group '-Rformat', ignored | W 13:44 unexpected token in pragma diagnostic | W 14:34 pragma diagnostic expected option name (e.g. \"-Wundef\") | W 15:34 pragma diagnostic expected option name (e.g. \"-Wundef\") | W 16:34 unknown warning group '-Wpragma-messages', ignored"
+let private T3_TEXT = "#define P push\n#define S \"-Wbogus\"\n#define IG ignored\n#pragma clang diagnostic P\n#pragma clang diagnostic ignored S\n#pragma clang diagnostic IG \"-Wbogus5\"\n#pragma GCC diagnostic foo\n#pragma GCC diagnostic ignored \"-Wbogus6\"\n#pragma GCC diagnostic push\n#pragma GCC diagnostic pop\n#pragma GCC diagnostic pop\n#pragma GCC diagnostic\n\n\n\n#pragma clang diagnostic ignored \"-W\" \"bogus8\"\n#pragma clang diagnostic ignored u8\"-Wbogus9\"\n#pragma clang diagnostic warning \"-Wno-format\"\n#pragma clang diagnostic ignored \"-Wbogus10\\n\"\n#pragma clang diagnostic ignored \"-Wformat\n"
+let private T3_DIAGS = "W 4:27 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | E 5:34 expected string literal in pragma diagnostic | W 6:29 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 7:27 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 8:32 unknown warning group '-Wbogus6', ignored | W 11:27 pragma diagnostic pop could not pop, no matching push | W 12:23 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 16:34 unknown warning group '-Wbogus8', ignored | E 17:34 expected string literal in pragma diagnostic | W 18:34 unknown warning group '-Wno-format', ignored | W 19:34 unknown warning group '-Wbogus10\n', ignored | E 20:34 expected string literal in pragma diagnostic"
+
+// the diagnostics of `main.c` holding `text`, read under a feature table that knows -Wformat and -Wcomment
+def private diagnostic_rows(text : string) : string {
+    var pp <- started([("main.c", text)])
+    pp.eval.features.answers |> insert("__has_warning -Wformat", 1l)
+    pp.eval.features.answers |> insert("__has_warning -Wcomment", 1l)
+    stream(pp)
+    return diagnostics(pp)
+}
+
+
+[test(description = "with no expansion set, a #pragma STDC FENV_ROUND whose mode names a macro is noted as a line only the expansion reads, and warns nothing")]
+def test_pragma_stdc_unexpanded(t : T?) {
+    var pp <- started([("main.c", "#define M FE_UPWARD\n#pragma STDC FENV_ROUND M\n")])
+    stream(pp)
+    t |> equal(diagnostics(pp), "")
+    t |> equal(length(pp.unexpanded), 1)
 }

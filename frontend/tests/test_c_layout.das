@@ -205,6 +205,37 @@ def test_pragma_pack(t : T?) {
     }
 }
 
+def private ms(var rec : CLayoutRecord) : CLayoutRecord {
+    rec.ms_struct = true
+    return <- rec
+}
+
+// the layout as clang's probe prints it: size, alignment and the bit offsets of the named members
+def private laid_named(rec : CLayoutRecord) : string {
+    let layout <- c_record_layout(rec)
+    return layout.err if (layout.failed)
+    let offsets = join([for (o, m in layout.offsets, rec.members); "{o}"; where !empty(m.name)], " ")
+    return "{layout.size} {layout.align} {offsets}"
+}
+
+[test(description = "ms_struct: a bitfield shares the unit of the run before it only when its type has that unit's size and it fits, else opens a whole unit aligned to its type; a zero-width one ends the run, aligning only right after one; pack caps, packed does not lower, a union's bitfield takes its whole unit (clang 22.1.8: probes d1/ms_layout.c)")]
+def test_ms_struct(t : T?) {
+    t |> equal(laid_named(ms(record([bits("a", 1l, 4), bits("b", 4l, 4), plain("c", 1l, 1)]))), "12 4 0 32 64")
+    t |> equal(laid_named(record([bits("a", 1l, 4), bits("b", 4l, 4), plain("c", 1l, 1)])), "4 4 0 4 8")
+    t |> equal(laid_named(ms(record([bits("a", 4l, 3), bits("b", 4l, 5), bits("c", 4l, 24), plain("d", 1l, 1)]))), "8 4 0 3 8 32")
+    t |> equal(laid_named(ms(record([bits("a", 4l, 30), bits("b", 4l, 4)]))), "8 4 0 32")
+    t |> equal(laid_named(ms(record([bits("a", 1l, 3), bits("", 4l, 0), plain("b", 1l, 1)]))), "8 4 0 32")
+    t |> equal(laid_named(ms(record([plain("a", 1l, 1), bits("", 4l, 0), plain("b", 1l, 1)]))), "2 1 0 8")
+    t |> equal(laid_named(ms(record([bits("", 4l, 18), bits("", 4l, 0), bits("m", 1l, 1), plain("n", 8l, 8), plain("o", 1l, 1)]))), "24 8 32 64 128")
+    t |> equal(laid_named(ms(record([bits("a", 1l, 3), bits("", 1l, 0), bits("b", 1l, 2)]))), "2 1 0 8")
+    t |> equal(laid_named(ms(record([bits("a", 2l, 4), bits("", 1l, 6), aligned(bits("b", 1l, 1), 8)]))), "8 8 0 22")
+    t |> equal(laid_named(ms(union_of([bits("a", 4l, 7)]))), "4 1 0")
+    t |> equal(laid_named(ms(union_of([bits("", 8l, 0), bits("m", 1l, 1)]))), "1 1 0")
+    t |> equal(laid_named(ms(with_pack(record([bits("a", 1l, 2), bits("b", 8l, 40), plain("c", 1l, 1)]), 2))), "12 2 0 16 80")
+    t |> equal(laid_named(ms(with_packed(record([bits("a", 1l, 2), bits("b", 4l, 3)])))), "8 4 0 32")
+    t |> equal(laid_named(ms(msvc(record([bits("a", 1l, 4), bits("b", 4l, 4), plain("c", 1l, 1)])))), laid_named(msvc(record([bits("a", 1l, 4), bits("b", 4l, 4), plain("c", 1l, 1)]))))
+}
+
 [test(description = "a union holds every member at 0, its size the largest member rounded to its alignment")]
 def test_unions(t : T?) {
     t |> run("Union, PackedUnion, UnionBits, UnionUnnamed") @(t : T?) {
@@ -231,16 +262,11 @@ def test_flexible(t : T?) {
 
 [test(description = "what the layout does not take is refused at its place, never laid out by guess")]
 def test_refusals(t : T?) {
-    t |> run("an unknown dialect, and an ms_struct record under either dialect") @(t : T?) {
+    t |> run("an unknown dialect") @(t : T?) {
         var rec = record([plain("a", 1l, 1)])
         rec.at = "r.c:1:8"
         rec.dialect = "win"
         t |> equal(laid(rec), "r.c:1:8: unknown dialect 'win': linux or msvc")
-        rec.dialect = "linux"
-        rec.ms_struct = true
-        t |> equal(laid(rec), "r.c:1:8: an `ms_struct` record is not laid out")
-        rec.dialect = "msvc"
-        t |> equal(laid(rec), "r.c:1:8: an `ms_struct` record is not laid out")
     }
     t |> run("a member or a record of 2^60 bytes or more, past clang's limit, under either dialect") @(t : T?) {
         let limit = 1l << 60l

@@ -1,7 +1,7 @@
 # frontend Architecture - macro expansion
 
 Companion to `ARCHITECTURE.md` in this folder; section numbers are unique across the family
-(`ARCHITECTURE_PP.md` holds sections 5 to 13, 53 and 54; this file 29 to 37 and 55 to 57).
+(`ARCHITECTURE_PP.md` holds sections 5 to 12, 53 and 54, `ARCHITECTURE_PP_PRAGMAS.md` 13; this file 29 to 37 and 55 to 57).
 
 ## 29. The expansion over the directive layer {#pp-expansion}
 
@@ -63,9 +63,9 @@ error "unterminated function-like macro invocation", and the name and the call's
 dropped, as clang's `-E` prints it. The count follows clang under gnu17: `f()` of a macro with no
 parameter is a call with none, of a macro with one an empty argument; a missing variadic argument
 is an empty one, marked elided; fewer arguments than named parameters, or more than the
-parameters, is clang's error, and the name is handed out as itself and the call's tokens are
-dropped. A call's arguments live in an invocation slot (`PpInvocation`), one per
-nesting depth, reused.
+parameters, is clang's error - too many at the first argument past them (or the `(` or `,` before
+an empty one), too few at the `)` - and the name is handed out as itself and the call's tokens are
+dropped. A call's arguments live in an invocation slot (`PpInvocation`), one per nesting depth.
 
 ## 32. Substitution {#pp-substitute}
 
@@ -161,10 +161,11 @@ holds the record against Dumper A's marks (`compare/pp/ARCHITECTURE.md#pp5`).
 ## 35. `#` and `##` {#pp-stringify}
 
 `#` makes a string literal of its argument as written (6.10.3.2): the tokens' spellings with one
-blank where a token has space (a newline in a call is one, section 31), none at either end, and
-`\` and `"` escaped inside string and character literals; a final `\` left unescaped is dropped
-with clang's warning "invalid string literal, ignoring final '\'" (`q(\)` is `""`). The result is
-spelled in the `text` pool at the place of the `#`.
+blank where a token has space (a newline in a call is one, section 31), none at either end, and `\`
+and `"` escaped inside string and character literals, and a newline there (a raw string's: `\n`,
+`\r`, `\r\n` or `\n\r`) the escape `\n`, as clang's `Lexer::Stringify` writes them; a final `\` left
+unescaped is dropped with clang's warning "invalid string literal, ignoring final '\'" (`q(\)` is
+`""`). The result is spelled in the `text` pool at the place of the `#`.
 
 ### Pasting {#pp-paste}
 
@@ -184,7 +185,7 @@ interned from the pool's bytes, read in place; a paste allocates no string.
 A name with no macro definition that the preprocessor answers itself becomes one token, not
 rescanned: `__LINE__` the presumed line of the end of its outermost call (the `)`, clang's rule for
 a call over several lines) or, read from the source, its own; `__FILE__` the presumed file name of
-the outermost call's name, `\` and `"` escaped; `__FILE_NAME__` its last component; `__BASE_FILE__`
+the outermost call's name, `\` and `"` escaped, a newline or CR `\n`; `__FILE_NAME__` its last component; `__BASE_FILE__`
 the main file; `__FILE__` and `__BASE_FILE__` with the first prefix of the caller's `file_macro_map` that starts it replaced and, with any prefix set, the `.` components of every name dropped, one no prefix starts too, clang's `-fmacro-prefix-map` (`macro_path`); `__INCLUDE_LEVEL__` the files open below the current one; `__COUNTER__` 0, 1, ... in
 the order read. Each value is spelled into the `text` pool directly, no string made. `__DATE__`,
 `__TIME__` and `__TIMESTAMP__` show the time `pp_expand_start` is given, in UTC (`"Sep 9 2001"`,
@@ -199,9 +200,9 @@ by its answer (`text_query`, `pp_eval_query`), as clang does - its `(` read unex
 with expansion but for the queries clang reads unexpanded, `__has_c_attribute`'s answer with clang's
 `L`, one the input ends in clang's error where the reader stands, with no answer - and an include
 query is clang's error "must be used within a preprocessing directive", handed out as it is. A
-`#define` of a builtin name no macro defines is clang's warning "redefining builtin macro" and the
-definition takes over; an `#undef` of one is "undefining builtin macro" and removes the builtin for
-the rest of the unit, so `__LINE__` after `#undef __LINE__` is a name, as it is after a `#define`
+`#define` of a builtin name no macro defines, or of a predefined `__STDC...` one (`language_builtin`), is clang's
+warning "redefining builtin macro" (not "macro redefined") and the definition takes over; an `#undef` of one is
+"undefining builtin macro" and removes the builtin for the rest of the unit, so `__LINE__` after `#undef __LINE__` is a name, as it is after a `#define`
 and `#undef` of it (the directive layer calls `PpExpansion.macro_changed`).
 
 `_Pragma ( string-literal )` reads its `(`, its operand and its `)` with expansion, as clang's
@@ -227,9 +228,7 @@ after them - as clang recovers: `_Pragma("x" y) z` leaves `y ) z`.
 
 A nesting deeper than section 30's 1 MB stack holds overflows it where clang's own stack still
 holds. A directive met while looking for a call's `(` is done before the name is handed out, so a
-`#pragma` there is placed one token earlier than clang's `-E` prints it. `defined` produced by a
-macro in an `#if` line is taken without clang's warning "macro expansion producing 'defined' has
-undefined behavior".
+`#pragma` there is placed one token earlier than clang's `-E` prints it.
 
 ## 55. Expansion places {#pp-places}
 

@@ -413,7 +413,7 @@ def test_places(t : T?) {
     t |> equal(parsed("a +\n  b * c", true), "(binary@1:1 + (ident@1:1 a) (binary@2:3 * (ident@2:3 b) (ident@2:7 c)))")
     t |> equal(parsed("# 7 \"x.h\"\n  f(\n(T)1)", true), "(call@7:3 (ident@7:3 f) [(cast@8:1 (type_name@8:2 [(typedef_name@8:2 T)] -) (int@8:4 1))])")
     t |> equal(parsed("# 7 \"x.h\"\na +"), "error: x.h:7:4: expected an expression, got end of input")
-    t |> equal(parsed("x @"), "error: t.c:1:3: stray '@'")
+    t |> equal(parsed("(x @)"), "error: t.c:1:4: expected ')'")
 }
 
 [test(description = "parsing a long expression allocates no string and a fixed number of heap blocks, however many tokens it holds")]

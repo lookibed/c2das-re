@@ -177,6 +177,18 @@ def test_pragma_pack(t : T?) {
     t |> equal(cir_of(text, true), "struct A 8/4 \{c:1@0 i:2@4\}; int:8:false:char; int:32:true:int; struct B 5/1 packed \{c:1@0 i:2@1\}; struct E 6/2 packed \{c:1@0 i:2@2\}; struct D 12/4 \{c:1@0 e:4@2 j:2@8\}; struct F 5/1 packed \{c:1@0 i:2@1\}; struct G 6/2 packed \{c:1@0 i:2@2\}; struct K 8/1 \{f0:2@0/0:15 f1:2@4/32:29\} | record 0 1:8 | record 3 4:8 | record 4 8:8 | record 5 6:8 | record 6 13:8 | record 7 15:8 | record 8 17:8")
 }
 
+[test(description = "`#pragma align=` shares the pack stack as clang's Sema does: `packed` pushes 1, `natural`, `power`, `native` push the default, `reset` pops, or with an empty stack sets the default back; a malformed one ignored, one inside a body not applied to it (clang 22.1.8 native sizeof/offsetof: probe d2/layout.c)")]
+def test_pragma_align(t : T?) {
+    let text = "#pragma align=packed\nstruct A \{ char c; int i; \};\n#pragma align=natural\nstruct B \{ char c; int i; \};\n#pragma align=reset\nstruct C \{ char c; int i; \};\n#pragma align=reset\nstruct D \{ char c; int i; \};\n#pragma pack(2)\n#pragma align=reset\nstruct E \{ char c; int i; \};\n#pragma align=packed\n#pragma pack(pop)\nstruct F \{ char c; int i; \};\n#pragma align=power\nstruct G \{ char c; double i; \};\n#pragma align=native\nstruct H \{ char c; int i; \};\n#pragma align=reset\n#pragma align=reset\nstruct I \{ char c;\n#pragma align=packed\nint i; \};\n#pragma align=reset\n#pragma align=bogus\n#pragma align=packed x\nstruct J \{ char c; int i; \};\n"
+    t |> equal(cir_of(text), "struct A 5/1 packed \{c:1@0 i:2@1\}; int:8:false:char; int:32:true:int; struct B 8/4 \{c:1@0 i:2@4\}; struct C 5/1 packed \{c:1@0 i:2@1\}; struct D 8/4 \{c:1@0 i:2@4\}; struct E 8/4 \{c:1@0 i:2@4\}; struct F 8/4 \{c:1@0 i:2@4\}; struct G 16/8 \{c:1@0 i:9@8\}; float:64:double; struct H 8/4 \{c:1@0 i:2@4\}; struct I 8/4 \{c:1@0 i:2@4\}; struct J 8/4 \{c:1@0 i:2@4\} | record 0 2:8 | record 3 4:8 | record 4 6:8 | record 5 8:8 | record 6 11:8 | record 7 14:8 | record 8 16:8 | record 10 18:8 | record 11 21:8 | record 12 27:8")
+}
+
+[test(description = "a pack inside a record's body, after three annotations, is not applied to that record: the ledger entry maps past every annotation before it (clang 22.1.8 native sizeof 8: probe d1/ctl22.c)")]
+def test_pack_after_annotations(t : T?) {
+    let text = "#pragma pack(4)\n#pragma pack(4)\n#pragma pack(4)\nstruct A \{\n#pragma pack(1)\n char c; int i; \};\n"
+    t |> success(starts_with(cir_of(text), "struct A 8/4 \{c:1@0 i:2@4\}"), cir_of(text))
+}
+
 [test(description = "a linux `long double` member is 16 bytes aligned to 16, in an array, a union, a nested record and a flexible member too, while sizeof keeps the C-IR's 8; under msvc it is 8 aligned to 8")]
 def test_long_double_members(t : T?) {
     t |> equal(cir_of("struct LD \{ char c; long double x; \}; struct LA \{ char c; long double x[2]; \}; union U \{ char c; long double x; \}; struct H \{ char c; union U u; \}; struct G \{ char c; long double fl[]; \};"),
@@ -253,7 +265,7 @@ def test_refusals(t : T?) {
     t |> equal(cir_of("void f(struct S \{ int a; \} s);"), "error: t.c:1:8: a struct defined in this place is not typed yet")
     t |> equal(cir_of("struct S \{ int; \};"), "error: t.c:1:12: a member declaration that declares no member is not typed yet")
     t |> equal(cir_of("struct S \{ float f : 3; \};"), "error: t.c:1:18: a bit-field of other than an integer type is not typed yet")
-    t |> equal(cir_of("int n; struct S \{ int f : n; \};"), "error: t.c:1:27: a bit-field width other than an integer constant from 0 to 64 is not typed yet")
+    t |> equal(cir_of("int n; struct S \{ int f : n; \};"), "error: t.c:1:27: a bit-field width other than an integer constant is not typed yet")
     t |> equal(cir_of("struct S \{ int a; \} __attribute__((aligned(sizeof(int))));"), "error: t.c:1:36: an `aligned` attribute of other than an integer literal is not typed yet")
     t |> equal(cir_of("typedef int T __attribute__((aligned(sizeof(int))));"), "error: t.c:1:30: an `aligned` attribute of other than an integer literal is not typed yet")
     t |> equal(cir_of("enum E \{ A \} __attribute__((packed));"), "error: t.c:1:1: a packed or aligned enum is not typed yet")
@@ -264,7 +276,7 @@ def test_refusals(t : T?) {
     t |> equal(cir_of("struct S; void f(struct S *s) \{ s->a; \}"), "error: t.c:1:33: a member access of other than a complete struct or union is not typed yet")
     t |> equal(cir_of("struct S; int n = sizeof(struct S);"), "error: t.c:1:19: sizeof of a type without a size is not typed yet")
     t |> equal(cir_of("struct S \{ struct T t; \};"), "error: t.c:1:21: member `t` has an incomplete type")
-    t |> equal(cir_of("struct S \{ int a; \} __attribute__((ms_struct));"), "error: t.c:1:1: an `ms_struct` record is not laid out")
+    t |> equal(cir_of("struct S \{ int a; \} __attribute__((ms_struct));"), "struct S 4/4 \{a:1@0\}; int:32:true:int | record 0 1:8") // clang 22.1.8: probe d1/ms_attr.c, 4 bytes aligned to 4
     t |> equal(cir_of("int f(void) \{ enum E \{ A \} a; return 0; \} enum E \{ B \};"), "error: t.c:1:43: an enum tag defined again in another scope is not typed yet")
     t |> equal(cir_of("struct __jmp_buf_tag \{ int a; \};"), "error: t.c:1:1: glibc's `struct __jmp_buf_tag`, which the C-IR holds as the opaque `jmp_buf`, is not typed yet")
 }
@@ -340,7 +352,7 @@ def test_audit_arms_1(t : T?) {
     t |> equal(cir_of("struct S \{ char c; \} __attribute__((aligned(16u))); struct S gs;"), "struct S 16/16 packed \{c:1@0\}; int:8:false:char | record 0 1:8 | gs:0", "LV3")
     t |> equal(cir_of("enum \{ K = 8 \}; struct S \{ char c; \} __attribute__((aligned(K))); struct S gs;"), "error: t.c:1:53: an `aligned` attribute of other than an integer literal is not typed yet", "LV4")
     t |> equal(cir_of("struct S \{ char c; \} __attribute__((aligned(4294967296))); struct S gs;"), "error: t.c:1:37: an `aligned` attribute of other than an integer literal is not typed yet", "LV5")
-    t |> equal(cir_of("struct S \{ int a; \} __attribute__((__ms_struct__)); struct S gs;"), "error: t.c:1:1: an `ms_struct` record is not laid out", "HW1")
+    t |> equal(cir_of("struct S \{ int a; \} __attribute__((__ms_struct__)); struct S gs;"), "struct S 4/4 \{a:1@0\}; int:32:true:int | record 0 1:8 | gs:0", "HW1")
     t |> equal(cir_of("struct P \{ char c; int i; \} __attribute__((__packed__)); struct P gp;"), "struct P 5/1 packed \{c:1@0 i:2@1\}; int:8:false:char; int:32:true:int | record 0 1:8 | gp:0", "PK1")
     t |> equal(cir_of("struct P \{ char c; \} __attribute__((__aligned__(8))); struct P gp;"), "struct P 8/8 packed \{c:1@0\}; int:8:false:char | record 0 1:8 | gp:0", "AL1")
     t |> equal(cir_of("struct P \{ char c; \} __attribute__((aligned(16), aligned(4))); struct P gp;"), "struct P 16/16 packed \{c:1@0\}; int:8:false:char | record 0 1:8 | gp:0", "AM1")
@@ -360,7 +372,7 @@ def test_audit_arms_3(t : T?) {
     t |> equal(cir_of("typedef struct P P; typedef struct Q T; struct Q \{ int z; \}; struct P \{ T x; \}; P gp;"), "struct P 4/4 \{x:1@0\}; struct Q 4/4 \{z:2@0\}; int:32:true:int; typedef:P:0; typedef:T:1 | record 1 1:48 | record 0 1:69 | gp:0", "AMC1")
     t |> equal(cir_of("typedef struct \{ int a; \} T; struct S \{ T; int b; \}; struct S gs;"), "error: t.c:1:41: a member declaration that declares no member is not typed yet", "AD1")
     t |> equal(cir_of("struct S \{ struct T \{ int x; \}; int b; \}; struct S gs;"), "error: t.c:1:12: a member declaration that declares no member is not typed yet", "AD2")
-    t |> equal(cir_of("struct S \{ int f : -1; \}; struct S gs;"), "error: t.c:1:20: a bit-field width other than an integer constant from 0 to 64 is not typed yet", "BW1")
+    t |> equal(cir_of("struct S \{ int f : -1; \}; struct S gs;"), "error: t.c:1:16: bit-field 'f' has negative width (-1)", "BW1")
     t |> equal(cir_of("struct S \{ int a : 3; int : 0; int b; \}; struct S gs;"), "struct S 8/4 \{a:1@0/0:3 :1@4/32:0 b:1@4\}; int:32:true:int | record 0 1:8 | gs:0", "UB1")
 }
 
@@ -434,4 +446,24 @@ def test_tag_kind_mismatch(t : T?) {
 [test(description = "a tag declared in a block before its definition there is refused, as Dumper A refuses it")]
 def test_block_forward_definition(t : T?) {
     t |> equal(cir_of("int f(void)\{ struct S; struct S \{ int a; \} s; s.a = 1; return s.a; \}"), "error: t.c:1:24: a struct declared in its block before its definition there, a new incomplete type Dumper A does not lower, is not typed yet")
+}
+
+[test(description = "a bit-field's width checked as clang's Sema checks it where it reads the member: a negative width, a named zero width and a width past its type's (a _Bool's is 1 bit) are clang's errors at the member's name, or at the declaration for an unnamed one (clang 22.1.8: probes zz/bw.c, bw2.c)")]
+def test_bitfield_width_errors(t : T?) {
+    // clang refuses each row: its first error, in clang's words at clang's place (probes zz bw.clang.txt, bw2.clang.txt)
+    let rows <- [
+        ("struct S1 \{ int a : 40; };", "error: t.c:1:17: width of bit-field 'a' (40 bits) exceeds the width of its type (32 bits)"),
+        ("struct S2 \{ int b : -1; };", "error: t.c:1:17: bit-field 'b' has negative width (-1)"),
+        ("struct S3 \{ int c : 0; };", "error: t.c:1:17: named bit-field 'c' has zero width"),
+        ("struct S4 \{ int : 33; };", "error: t.c:1:13: width of anonymous bit-field (33 bits) exceeds the width of its type (32 bits)"),
+        ("struct S5 \{ _Bool d : 2; };", "error: t.c:1:19: width of bit-field 'd' (2 bits) exceeds the width of its type (1 bit)"),
+        ("struct S6 \{ long long e : 65; };", "error: t.c:1:23: width of bit-field 'e' (65 bits) exceeds the width of its type (64 bits)"),
+        ("struct S7 \{ char f : 9; };", "error: t.c:1:18: width of bit-field 'f' (9 bits) exceeds the width of its type (8 bits)"),
+        ("struct S8 \{ int : -2; };", "error: t.c:1:13: anonymous bit-field has negative width (-2)"),
+        ("enum E \{ X }; struct S9 \{ enum E g : 33; };", "error: t.c:1:34: width of bit-field 'g' (33 bits) exceeds the width of its type (32 bits)"),
+    ]
+    for (row in rows) {
+        t |> equal(cir_of(row._0), row._1)
+    }
+    t |> equal(starts_with(cir_of("struct S \{ unsigned h : 32, : 0, i : 3; _Bool b : 1; long long e : 64; \}; struct S gs;"), "error"), false, "widths at their type's")
 }

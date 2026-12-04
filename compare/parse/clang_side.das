@@ -204,7 +204,7 @@ def private type_text(js : JsonValue?) : string => "\"{clang_type(js?["qualType"
 let private TRANSPARENT <- ["ImplicitCastExpr", "ConstantExpr", "FullExpr", "ExprWithCleanups"]
 
 // the literal kinds and their names in the form; an integer's value is compared, no other literal's
-let private LITERALS <- {"FloatingLiteral" => "float", "CharacterLiteral" => "char", "StringLiteral" => "string"}
+let private LITERALS <- {"FloatingLiteral" => "float", "CharacterLiteral" => "char", "StringLiteral" => "string", "ImaginaryLiteral" => "imaginary"}
 
 def private is_expression(k : string) : bool => !empty(k) && !ends_with(k, "Attr") && !ends_with(k, "Decl") && !ends_with(k, "Type") && !ends_with(k, "Comment")
 

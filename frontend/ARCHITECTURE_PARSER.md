@@ -46,24 +46,25 @@ construct instead of a stray identifier. `__builtin_va_arg`, `__builtin_offsetof
 `__builtin_types_compatible_p` are keywords because they take a type name. Every other `__builtin_*`
 name is an identifier and its use is a call.
 
-A pp-number becomes an integer or a floating constant by its bytes, read in place (C11 6.4.4.1,
-6.4.4.2): a decimal, octal, hexadecimal or GNU binary integer with `u` and `l`, `ll` (one case)
-in either order; a decimal floating constant with a `.` or an exponent; a hexadecimal one with its
-`p` exponent, which is required; a floating suffix `f` or `l` in either case. A pp-number that is
-neither is an error, `invalid numeric constant '<spelling>'`; so is an imaginary suffix. Its value
-is not computed here. A punctuator keeps the kind `PpTok` gives it, so a digraph has the kind of
+A pp-number becomes an integer or a floating constant by the preprocessor's number reader
+(`pp_number_read`, `ARCHITECTURE_EVAL.md#pp-eval-literals`), the one reader of a number's bytes, which
+takes what clang takes: imaginary, `q`, `f16`, `wb` and `0o` forms too, and the Microsoft `i8` to
+`i128` suffixes under msvc. A number it refuses is its error at its byte, by the place rule of a
+literal's error (`ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags`); so is a `z` suffix's and a value
+past 64 bits, at the number. A punctuator keeps the kind `PpTok` gives it, so a digraph has the kind of
 the punctuator it spells. A character constant and a string literal stay one token each; adjacent
-string literals are joined by the parser. A `::`, which the pp-lexer reads as one token, is two
-`:` tokens, as clang reads it in C17, the second a column on (at the macro name for an expansion's);
-`unit.splits` records each, so `c_token_index` maps a pragma's `emitted` count to a token. A `#`, a
-`##` and a pp-token of kind OTHER are errors.
+string literals are joined by the parser (two prefixes that differ: clang's `unsupported
+non-standard concatenation of string literals` at the second). A `::` is two `:` tokens, as clang
+reads it in C17, the second a column on (at the macro name for an expansion's); `unit.splits`
+records each, so `c_token_index` maps a pragma's `emitted` count to a token. A `#`, a `##` and a
+pp-token of kind OTHER are `CTok.UNKNOWN` tokens (`ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags`).
 
-Directives are the preprocessor's: a line marker, `#line`, `#pragma` and every other directive
-are done there, and a `#` or `##` the preprocessor hands out is a stray token. A pragma the
-preprocessor records in `pp.pragmas` is refused at its place, `the pragma '#pragma <text>' is not
-parsed`, unless the C-IR may pass it by (`PASSED_PRAGMAS`): a `GCC diagnostic`, `clang diagnostic`
-or `message` pragma and `#ident` change no C-IR. A `pack` is in `pp.packs`, read by the record
-layout; `GCC error`, `GCC warning` and `GCC poison` are the preprocessor's.
+Directives are the preprocessor's, and a `#` or `##` it hands out is a `CTok.UNKNOWN` token. A
+pragma in `pp.pragmas` is passed by unless refused at its place, `the pragma '#pragma <text>' is not
+parsed` (`REFUSED_PRAGMAS`: `comment`, refused by Dumper A, and those clang applies to a floating
+expression or attributes, matched by its first tokens, `PpPragma.head`/`head2`); others change none. `pp.packs` holds the packs the layout
+reads, `align=`, `options align=` and `ms_struct` among them; `GCC error`, `warning`, `poison` are the preprocessor's. An annotation is a
+token the parser passes or refuses (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-annotations`).
 
 The first error ends the read, `file:line:col: what` in `unit.err`: a token's, a pragma's, the
 preprocessor's (`pp.diags`, a warning being none, where the read stood when it raised it) or the
@@ -166,13 +167,13 @@ left operand's.
 ## 19. Errors and the nesting bound {#c-parser-errors}
 
 The parser stops at the first error: `failed` is set, `err` holds `file:line:col: what` at the
-token where it stopped, and the cursor moves to the EOF token, so every loop ends. Malformed input
+token where it stopped, and the cursor moves to the EOF token, so every loop ends; every loop consumes a token or stops. Malformed input
 reads `expected <what>, got '<token>'` (`got end of input` at the end). A construct the parser does
 not take reads `<construct> is not parsed`: a label address `&&label`, a computed goto `goto *`,
-`asm goto`, a nested function definition,
-`_Generic`, `__int128`, `_Atomic(T)`, `_Imaginary`, `__auto_type`,
-`__real__`, `__imag__` and `__label__`. Every loop either
-consumes a token or stops.
+`asm goto`, a nested function definition, `_Generic`, `__int128`, `_Atomic(T)`, `_Imaginary`,
+`__auto_type`, `__real__`, `__imag__` and `__label__`. `asm goto` is read whole first and its refusal held
+in `refusal` (`refuse_later`) until the unit's end, so an error clang raises later comes first, the read's
+too (`ARCHITECTURE_COMPILE_DIAGS.md#c-first-error`); a held refusal stands before any later one.
 
 Recursion is bounded so that deep input ends in a located refusal, never in a stack overflow,
 which ends the daslang context. A level is opened by each assignment expression, constant
@@ -215,8 +216,8 @@ class that breaks that rule is `expected a storage class that combines with thos
 token. A repeated one stays, as clang takes it with a warning. The type specifiers follow
 section 17, and a declaration with no type specifier is refused.
 
-An init-declarator is a named declarator, a GNU asm label `__asm__("name")` of unprefixed string
-literals (clang takes no wide or Unicode one there), then attributes; the
+An init-declarator is a named declarator, a GNU asm label `__asm__("name")` of ordinary or raw string
+literals (a wide or Unicode one clang's error, `ARCHITECTURE_STATEMENTS.md`), then attributes; the
 attributes written before a later declarator of the list join them. Each name is bound in the
 innermost scope right after its init-declarator, before its initializer: as a typedef name when the
 specifiers hold `typedef`, else as an ordinary identifier. So `int T = T;` reads its own `T`, and in
@@ -266,7 +267,7 @@ list ends with the prototype's scope. Which declaration a tag names is the check
 `c_unit` reads a unit to its end as a list of external declarations (C11 6.9). At file scope a
 `;` alone, after `__extension__`s too, declares nothing and makes no node; a declaration of
 attributes alone (`__attribute__((unused));`) is a declaration with no declarator, as clang takes
-it; a file-scope asm is refused, `a file-scope asm is not parsed`, as Dumper A fails it closed.
+it; a file-scope asm, read to its `;` as clang reads it, is refused as Dumper A fails it closed.
 
 The first declarator of a file-scope declaration starts a function definition when it declares a
 function through its own function declarator, that declarator holds the only identifier list,

@@ -19,6 +19,7 @@ enum CTok {
     FLOAT_CONSTANT = 258
     CHAR_CONSTANT = 259
     STRING_LITERAL = 260
+    UNKNOWN = 261       //!< a pp-token no C token is (a bad byte, `#`, `##`, an open quote): clang's lexer hands it on, its parser refuses it
     ELLIPSIS = 262
     ARROW = 263
     INC = 264
@@ -174,6 +175,22 @@ struct CToken {
     read_file : int     //!< an index of the preprocessor's `names`; a preprocessed unit's tokens have only their presumed place
     read_line : int
     expanded : bool
+    call : int = -1     //!< the outermost macro call whose expansion made it, an index of the expansion's `calls`; -1 for none
+    made_by : int = -1  //!< the innermost macro call whose expansion made it; -1 for none
+    annot : CAnnot      //!< of an `UNKNOWN` token, the pragma annotation it is
+    annot_pragma : int = -1 //!< of a `fp` or `loop` annotation, its entry in the preprocessor's `pragmas`
+}
+
+//! The annotation token clang's preprocessor hands its parser for a pragma that parser takes: the
+//! parser passes it by where clang's does and refuses it as any `CTok.UNKNOWN` token elsewhere.
+enum CAnnot {
+    none
+    pack    //!< a `pack` that acts (not `ignored`)
+    fp      //!< a well-formed pragma that sets floating-point options - a `STDC` switch, `FENV_ROUND`, `clang fp`, `float_control` (`PpPragma.scoped_col`, `PpPragma.fp`)
+    align   //!< an `align=` that acts (`PpPack.align`)
+    ms_struct   //!< a `ms_struct` that acts (`PpPackAction.ms_struct`)
+    loop        //!< a well-formed loop hint (`PpPragma.hint`), the tokens of each count it hands clang's parser after it
+    hint_end    //!< the end of a loop hint's count clang's parser reads, placed where clang's parser meets it
 }
 
 //! A unit's C tokens, an EOF token last, and what reading them needs: the preprocessor that hands
@@ -184,8 +201,10 @@ struct CUnit {
     toks : array<CToken>
     pool : array<uint8>     //!< the `scratch` spellings of `toks`, copied before the next token is read
     splits : array<int>     //!< per `::` read as two `:` tokens, its index among the preprocessor's tokens
+    annots : array<int>     //!< per annotation token, the count of the preprocessor's tokens before it
     kind_of_sym : array<int> //!< per symbol, its C kind once known: a keyword's kind or IDENTIFIER; 0 before
     err : string            //!< the first error, `file:line:col: what`; "" when the tokens are clean
+    err_at : int            //!< the token `err` belongs to, a loop-hint count's literal; -1 for the EOF the tokens end with
 }
 
 //! The bytes of token `t`'s spelling, valid while the unit is.
@@ -278,108 +297,6 @@ def c_symbol(var unit : CUnit; name : string) : int => intern_name(unit.pp.lx.fl
 //! The text of symbol `sym`.
 def c_symbol_text(var unit : CUnit; sym : int) : string => pp_symbol_text(unit.pp.lx, sym)
 
-def private byte_of(data : uint8 const?; i : int) : int => int(unsafe(data[i]))
-
-def private is_digit(b : int) : bool => is_number(b)
-
-def private is_hex_digit(b : int) : bool => is_digit(b) || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
-
-//! the first byte at or after `at` and before `stop` that `digit` does not take
-def private digits_end(data : uint8 const?; at, stop : int; hex : bool) : int {
-    var i = at
-    while (i < stop && (hex ? is_hex_digit(byte_of(data, i)) : is_digit(byte_of(data, i)))) {
-        i++
-    }
-    return i
-}
-
-//! an integer suffix spans `[at, stop)`: `u` and `l`, `ll` (one case) in either order, each once
-def private is_int_suffix(data : uint8 const?; at, stop : int) : bool {
-    var i = at
-    var u = false
-    var l = false
-    while (i < stop) {
-        let b = byte_of(data, i)
-        if ((b == 'u' || b == 'U') && !u) {
-            u = true
-            i++
-        } elif ((b == 'l' || b == 'L') && !l) {
-            l = true
-            i += i + 1 < stop && byte_of(data, i + 1) == b ? 2 : 1
-        } else {
-            return false
-        }
-    }
-    return true
-}
-
-//! a floating suffix spans `[at, stop)`: none, or one of `f`, `F`, `l`, `L`
-def private is_float_suffix(data : uint8 const?; at, stop : int) : bool =>
-    at == stop || (at + 1 == stop && (byte_of(data, at) == 'f' || byte_of(data, at) == 'F' || byte_of(data, at) == 'l' || byte_of(data, at) == 'L'))
-
-//! after a mantissa ending at `at`: an exponent `e`/`p` (`binary` picks), its sign and digits, then
-//! a floating suffix, up to `stop`
-def private is_float_tail(data : uint8 const?; at, stop : int; binary : bool) : bool {
-    var i = at
-    let b = i < stop ? byte_of(data, i) : 0
-    if (binary ? (b == 'p' || b == 'P') : (b == 'e' || b == 'E')) {
-        i++
-        if (i < stop && (byte_of(data, i) == '+' || byte_of(data, i) == '-')) {
-            i++
-        }
-        let digits = digits_end(data, i, stop, false)
-        return false if (digits == i)
-        i = digits
-    }
-    return is_float_suffix(data, i, stop)
-}
-
-//! The constant kind of the pp-number spelled by the `len` bytes at `data` (C11 6.4.4.1, 6.4.4.2,
-//! binary `0b` as GNU C has it): INT_CONSTANT, FLOAT_CONSTANT, or EOF when it is no constant. Its
-//! value is not read here.
-[arch(at="ARCHITECTURE_PARSER.md#c-tokens")]
-def private number_kind(data : uint8 const?; len : int) : int {
-    let stop = len
-    let second = len > 1 ? byte_of(data, 1) : 0
-    let lead_zero = byte_of(data, 0) == '0'
-    if (lead_zero && (second == 'x' || second == 'X')) {
-        let whole = digits_end(data, 2, stop, true)
-        var i = whole
-        var frac = whole
-        if (i < stop && byte_of(data, i) == '.') {
-            frac = digits_end(data, i + 1, stop, true)
-            i = frac
-        }
-        let has_digits = whole > 2 || frac > whole + 1
-        if (has_digits && i < stop && (byte_of(data, i) == 'p' || byte_of(data, i) == 'P')) {
-            return int(is_float_tail(data, i, stop, true) ? CTok.FLOAT_CONSTANT : CTok.EOF)
-        }
-        return int(whole > 2 && whole == i && is_int_suffix(data, i, stop) ? CTok.INT_CONSTANT : CTok.EOF)
-    }
-    if (lead_zero && (second == 'b' || second == 'B')) {
-        var i = 2
-        while (i < stop && (byte_of(data, i) == '0' || byte_of(data, i) == '1')) {
-            i++
-        }
-        return int(i > 2 && is_int_suffix(data, i, stop) ? CTok.INT_CONSTANT : CTok.EOF)
-    }
-    let whole = digits_end(data, 0, stop, false)
-    var i = whole
-    let b = i < stop ? byte_of(data, i) : 0
-    if (b == '.' || b == 'e' || b == 'E') {
-        if (b == '.') {
-            i = digits_end(data, i + 1, stop, false)
-        }
-        return int(is_float_tail(data, i, stop, false) ? CTok.FLOAT_CONSTANT : CTok.EOF)
-    }
-    if (lead_zero) {
-        for (k in range(whole)) {
-            return int(CTok.EOF) if (byte_of(data, k) > '7')
-        }
-    }
-    return int(is_int_suffix(data, whole, stop) ? CTok.INT_CONSTANT : CTok.EOF)
-}
-
 //! the provider of one file in memory, the bytes of a preprocessed unit: read once, the bytes
 //! moved to the lexer
 class private TextProvider : PpFileProvider {
@@ -407,6 +324,7 @@ def private reset(var unit : CUnit) {
     unit.pp.lx.flex.syms <- syms
     unit.pp.file_macro_map <- file_macro_map
     unit.err = ""
+    unit.err_at = -1
     unit.toks |> clear()
     unit.pool |> clear()
     unit.splits |> clear()
@@ -419,6 +337,7 @@ def private keywords(var unit : CUnit) {
     unit.kind_of_sym |> resize(symbol_count(unit.pp.lx.flex.syms))
     for (sym, kw in syms, KEYWORDS) {
         unit.kind_of_sym[sym] = int(kw._1)
+        unit.pp.c_keywords[sym] = true
     }
 }
 
@@ -439,13 +358,14 @@ def c_tokens_open(var unit : CUnit; var bytes : array<uint8>; name : string) {
 //! deletes it.
 [arch(at="ARCHITECTURE_PARSER.md#c-tokens")]
 def c_tokens_expand_open(var unit : CUnit; var provider : PpFileProvider?; main : string; predefines : array<string>;
-                         search : array<string>; epoch : int64 = -1l) {
+                         search : array<string>; epoch : int64 = -1l; system_from : int = -1) {
     reset(unit)
-    pp_expand_start(unit.pp, provider, main, predefines, search, epoch)
+    pp_expand_start(unit.pp, provider, main, predefines, search, epoch, system_from)
     keywords(unit)
 }
 
-//! the C token kind of the preprocessor's token, or EOF when it is no C token
+//! the C token kind of the preprocessor's token: EOF for a pp-number that is no constant, UNKNOWN for
+//! a pp-token no C token is (`#`, `##`, an OTHER token) - clang's parser refuses it
 def private c_kind_of(var unit : CUnit) : int {
     let k = unit.pp.tok.tok.kind
     if (k == int(PpTok.IDENTIFIER)) {
@@ -458,7 +378,8 @@ def private c_kind_of(var unit : CUnit) : int {
         return int(CTok.IDENTIFIER)
     } elif (k == int(PpTok.PP_NUMBER)) {
         let span = pp_token_span(unit.pp)
-        return number_kind(span.data, span.len)
+        let num = pp_number_read(span.data, span.len, unit.pp.eval.target.ms_extensions)
+        return int(!empty(num.error) || num.size_t || num.too_large ? CTok.EOF : num.floating ? CTok.FLOAT_CONSTANT : CTok.INT_CONSTANT)
     } elif (k == int(PpTok.CHAR_CONSTANT)) {
         return int(CTok.CHAR_CONSTANT)
     } elif (k == int(PpTok.STRING_LITERAL)) {
@@ -466,7 +387,7 @@ def private c_kind_of(var unit : CUnit) : int {
     } elif ((k > 0 && k < 256 && k != int(PpTok.HASH)) || (k >= int(PpTok.ELLIPSIS) && k <= int(PpTok.OR_ASSIGN))) {
         return k
     }
-    return int(CTok.EOF)
+    return int(CTok.UNKNOWN)
 }
 
 //! the preprocessor's token as a C token of kind `kind`: placed at its presumed line and file, and
@@ -488,7 +409,8 @@ def private kept(var unit : CUnit; kind : int) : CToken {
     let as_read = unit.pp.expansion != null
     var tok = CToken(kind = kind, sym = out.tok.sym, spelled = out.spelled, buffer = out.buffer, at = out.at, len = out.len,
                      file = out.pname, line = int(out.pline), col = at.col, read_file = as_read ? unit.pp.files[at.file].name : out.pname,
-                     read_line = as_read ? at.line : int(out.pline), expanded = out.call >= 0)
+                     read_line = as_read ? at.line : int(out.pline), expanded = out.call >= 0, call = call,
+                     made_by = out.call)
     if (out.spelled == PpSpelled.scratch || out.spelled == PpSpelled.symbol) {
         let span = pp_token_span(unit.pp)
         tok.spelled = PpSpelled.scratch
@@ -501,11 +423,17 @@ def private kept(var unit : CUnit; kind : int) : CToken {
     return tok
 }
 
-//! The pragmas the C-IR may pass by, as the text after `pragma` starts: a diagnostic's and a
-//! message's, which change no C-IR; `#ident` too. Any other pragma the preprocessor records is
-//! refused; `pack` is no such record (the record layout reads `pp.packs`), and `GCC error`,
-//! `GCC warning` and `GCC poison` the preprocessor does itself and records none.
-let PASSED_PRAGMAS <- fixed_array("GCC diagnostic", "clang diagnostic", "message")
+//! The pragmas the C-IR refuses, by the pragma's first one or two tokens: `comment`, which Dumper A
+//! refuses, and `clang attribute`, which clang applies to a declaration's attributes and Dumper C does
+//! not, and a `clang __debug` or `clang module` command its entry marks `refused`
+//! (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-debug`). Every other pragma is passed by: one clang does not know
+//! it ignores, and the rest it knows change no Dumper A output (`ARCHITECTURE_PARSER.md#c-tokens`);
+//! `pack`, `align=`, `options` and `ms_struct` are no record (the record layout reads `pp.packs`), a
+//! loop hint and a floating-point pragma are annotations (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-loop-hints`,
+//! `ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-fp`), and
+//! `GCC error`, `GCC warning` and `GCC poison` the preprocessor does itself.
+// queue row J2: `clang attribute`, which Dumper A converts, stays refused
+let REFUSED_PRAGMAS <- fixed_array("comment", "clang attribute")
 
 //! how far the read took each record the preprocessor fills
 struct private ReadMarks {
@@ -589,19 +517,20 @@ def private earliest(unit : CUnit; var best : Met; m : Met) {
     }
 }
 
-// why pragma `pr` is refused, "" when the C-IR may pass it by
+// why pragma `pr` is refused (`REFUSED_PRAGMAS`, matched by its first tokens), "" when the C-IR passes it by
 def private pragma_refusal(pr : PpPragma) : string {
     return "" if (pr.ident)
-    for (passed in PASSED_PRAGMAS) {
-        return "" if (pr.text == passed || starts_with(pr.text, "{passed} ") || starts_with(pr.text, "{passed}("))
+    return "the pragma '#pragma {pr.text}' is not parsed" if (pr.refused)
+    for (refused in REFUSED_PRAGMAS) {
+        return "the pragma '#pragma {pr.text}' is not parsed" if (pr.head == refused || pr.head2 == refused)
     }
-    return "the pragma '#pragma {pr.text}' is not parsed"
+    return ""
 }
 
 //! the first error the read met past `marks`, into `unit.err`: the preprocessor's (a warning is
 //! none) where the read stood when it raised it, the lexer's of a token consumed (`done`: every
 //! one, the read over) that clang diagnoses - none in a skipped group or of a directive's line -,
-//! a pragma's the C-IR does not pass by
+//! a pragma's the C-IR refuses
 [arch(at="ARCHITECTURE_PARSER.md#c-tokens")]
 def private diagnosed(var unit : CUnit; var marks : ReadMarks&; done : bool) : bool {
     var best : Met
@@ -618,7 +547,7 @@ def private diagnosed(var unit : CUnit; var marks : ReadMarks&; done : bool) : b
     let consumed = done ? length(unit.pp.lx.diags) : unit.pp.lexer_diags_seen
     for (k in range(marks.lexer, consumed)) {
         let d & = unsafe(unit.pp.lx.diags[k])
-        continue if (d.skipped || d.directive)
+        continue if (d.skipped || d.directive || d.literal || d.warning)
         if (d.pline != 0u) {
             earliest(unit, best, Met(file = d.file, line = d.line, col = d.col, text = "{unit.pp.names[d.pname]}:{int(d.pline)}:{d.col}: {d.what}"))
         } else {
@@ -637,14 +566,170 @@ def private diagnosed(var unit : CUnit; var marks : ReadMarks&; done : bool) : b
     return !empty(unit.err)
 }
 
+// clang's compile error for the prefixed literal just handed out when a byte of it starts no UTF-8
+// character, "" when none does: at that byte where the literal is spelled in the file read - the
+// source's or an argument's token -, else (a macro body's, a pasted one) at clang's file location
+// (`spelled_error`)
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
+def private literal_encoding_error(var unit : CUnit) : string {
+    let pk = unit.pp.tok.tok.kind
+    return "" if (pk != int(PpTok.STRING_LITERAL) && pk != int(PpTok.CHAR_CONSTANT))
+    let span = pp_token_span(unit.pp)
+    let first = int(unsafe(span.data[0]))
+    return "" if ((first != 'L' && first != 'u' && first != 'U') || pp_valid_utf8(span.data, span.len))
+    let spelled = unit.pp.tok.tok
+    for (d in unit.pp.lx.diags) {
+        if (d.literal && !d.directive && d.file == spelled.file && d.offset >= spelled.offset && d.offset < spelled.offset + spelled.len) {
+            return "{unit.pp.names[d.pname]}:{int(d.pline)}:{d.col}: {d.what}" if (d.pline != 0u)
+            return met_at(unit, d.file, d.line, d.col, d.what).text
+        }
+    }
+    return spelled_error(unit, 0, "illegal character encoding in {pk == int(PpTok.STRING_LITERAL) ? "string" : "character"} literal")
+}
+
+// clang's compile error for the escapes of the character constant or string literal just handed out
+// (`pp_literal_error`), "" when none: at its byte where the literal is spelled in the file read - the
+// source's or an argument's token -, else at clang's file location (`spelled_error`)
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
+def private literal_escape_error(var unit : CUnit) : string {
+    let pk = unit.pp.tok.tok.kind
+    return "" if (pk != int(PpTok.STRING_LITERAL) && pk != int(PpTok.CHAR_CONSTANT))
+    let span = pp_token_span(unit.pp)
+    let width = unit.pp.eval.target.wchar_width > 0 ? unit.pp.eval.target.wchar_width : 32
+    let found = pp_literal_error(span.data, span.len, width >= 64 ? 0xFFFFFFFFFFFFFFFFul : (1ul << uint64(width)) - 1ul)
+    return "" if (empty(found.what))
+    return spelled_error(unit, found.at, found.what)
+}
+
+// error `what` of the token just handed out, `shift` bytes into its spelling: where clang's file
+// location puts it (`pp_diag_place`) - there where the token is spelled in the file read, the
+// source's or an argument's token, else at the use of the macro whose body wrote it
+[arch(at="ARCHITECTURE_EXPAND.md#pp-places")]
+def private spelled_error(unit : CUnit; shift : int; what : string) : string {
+    let d = pp_diag_place(unit.pp, unit.pp.tok)
+    return "{unit.pp.names[d.pname]}:{int(d.pline)}:{d.col}: {what}" if (d.spelling.line != 0)
+    return met_at(unit, d.file, d.line, d.col + shift, what).text
+}
+
+// clang's compile error for the pp-number just handed out (`pp_number_read`): its own error at its
+// byte, the `z` suffix's or a value past 64 bits at the number
+[arch(at="ARCHITECTURE_PARSER.md#c-tokens")]
+def private number_error(var unit : CUnit) : string {
+    let span = pp_token_span(unit.pp)
+    let num = pp_number_read(span.data, span.len, unit.pp.eval.target.ms_extensions)
+    return spelled_error(unit, num.at, num.error) if (!empty(num.error))
+    return spelled_error(unit, 0, "'size_t' suffix for literals is a C++23 feature") if (num.size_t)
+    return spelled_error(unit, 0, "integer literal is too large to be represented in any integer type")
+}
+
+//! `file:line:col` where clang's `getLocForEndOfToken` puts the end of a token that is the last one
+//! macro call `call` (a token's `made_by`) made: past the end of that call's expansion in the file -
+//! the `)` of the call, or of the first call up its `parent` links whose `)` lies in the file, or past
+//! the name of an object-like macro whose name ends it.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
+def c_expansion_end(unit : CUnit; call : int) : string {
+    let calls & = unsafe(unit.pp.expansion.calls)
+    var at = call
+    while (calls[at].parent >= 0) {
+        let up = calls[at].parent
+        break if (calls[up].end_line != calls[at].end_line || calls[up].end_col != calls[at].end_col)
+        at = up
+    }
+    let c & = unsafe(calls[at])
+    let named = c.end_line == c.name.line && c.end_col == c.name.col
+    return "{c_file_name(unit, c.pname)}:{int(c.end_pline)}:{c.end_col + (named ? c.name.len : 1)}"
+}
+
 //! The index in the unit's tokens of the preprocessor's token `emitted` (its count of the tokens
-//! before it, as a pragma's `emitted` gives it): past one more for each `::` split before it.
+//! before it, as a pragma's `emitted` gives it): past one more for each `::` split before it and
+//! each annotation token before it.
 def c_token_index(unit : CUnit; emitted : int) : int {
     var at = emitted
     for (k in unit.splits) {
         at += k < emitted ? 1 : 0
     }
+    for (k in unit.annots) {
+        at += k < emitted ? 1 : 0
+    }
     return at
+}
+
+// the annotation tokens of the pack and STDC ledger entries past cursors `packs` and `pragmas`
+// whose place is before the preprocessor's token `upto`, in the order they were read, each taking
+// its place from its pragma and its macro call from `next`, the token after it
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-annotations")]
+def private annotations(var unit : CUnit; var packs, pragmas : int&; upto : int; next : CToken) {
+    while (true) {
+        while (packs < length(unit.pp.packs) && unit.pp.packs[packs].action == PpPackAction.ignored) {
+            packs++
+        }
+        while (pragmas < length(unit.pp.pragmas) && unit.pp.pragmas[pragmas].scoped_col == 0 && empty(unit.pp.pragmas[pragmas].hint)) {
+            pragmas++
+        }
+        let pk = packs < length(unit.pp.packs) && unit.pp.packs[packs].emitted < upto
+        let pr = pragmas < length(unit.pp.pragmas) && unit.pp.pragmas[pragmas].emitted < upto
+        break if (!pk && !pr)
+        let pack_first = pk && (!pr || unit.pp.packs[packs].emitted < unit.pp.pragmas[pragmas].emitted
+            || (unit.pp.packs[packs].emitted == unit.pp.pragmas[pragmas].emitted && unit.pp.packs[packs].line < unit.pp.pragmas[pragmas].line))
+        var tok = CToken(kind = int(CTok.UNKNOWN), sym = -1, spelled = PpSpelled.scratch, at = length(unit.pool), expanded = next.expanded,
+                         call = next.call, made_by = next.made_by)
+        if (pack_first) {
+            let e & = unsafe(unit.pp.packs[packs])
+            tok.file = e.pname
+            tok.line = int(e.pline)
+            tok.col = e.annot_col
+            tok.read_file = unit.pp.files[e.file].name
+            tok.read_line = e.line
+            tok.annot = e.align ? CAnnot.align : e.action == PpPackAction.ms_struct ? CAnnot.ms_struct : CAnnot.pack
+            unit.annots |> push(e.emitted)
+            packs++
+        } else {
+            let e & = unsafe(unit.pp.pragmas[pragmas])
+            tok.file = e.pname
+            tok.line = int(e.pline)
+            tok.col = empty(e.hint) ? e.scoped_col : e.hint_col
+            tok.read_file = unit.pp.files[e.file].name
+            tok.read_line = e.line
+            tok.annot = empty(e.hint) ? CAnnot.fp : CAnnot.loop
+            tok.annot_pragma = pragmas
+            unit.annots |> push(e.emitted)
+            pragmas++
+            unit.toks |> push(tok)
+            hint_counts(unit, e.hint_first, e.hint_count, e.emitted, tok)
+            continue
+        }
+        unit.toks |> push(tok)
+    }
+}
+
+// the tokens of each count among loop options `first` to `first + count` that clang's parser reads as
+// an expression (`PpLoopOption.expr_first`), each run ended by a `hint_end` annotation at the place
+// the preprocessor gave its end; `emitted` the annotation's place in the preprocessor's tokens
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-loop-hints")]
+def private hint_counts(var unit : CUnit; first, count, emitted : int; annot : CToken) {
+    let held = unit.pp.tok
+    for (j in range(first, first + count)) {
+        let o = unit.pp.loop_options[j]
+        continue if (o.expr_first < 0)
+        unit.annots |> reserve(length(unit.annots) + o.expr_count + 1)
+        unit.toks |> reserve(length(unit.toks) + o.expr_count + 1)
+        for (k in range(o.expr_first, o.expr_first + o.expr_count)) {
+            unit.pp.tok = unit.pp.hint_tokens[k]
+            let kind = c_kind_of(unit)
+            if (kind == int(CTok.EOF) && empty(unit.err)) {
+                unit.err = number_error(unit)
+                unit.err_at = length(unit.toks)
+            }
+            unit.annots |> push(emitted)
+            unit.toks |> push(kept(unit, kind == int(CTok.EOF) ? int(CTok.UNKNOWN) : kind))
+        }
+        let end = unit.pp.hint_tokens[o.expr_first + o.expr_count]
+        unit.annots |> push(emitted)
+        unit.toks |> push(CToken(kind = int(CTok.UNKNOWN), sym = -1, spelled = PpSpelled.scratch, at = length(unit.pool), file = end.pname,
+                                 line = int(end.pline), col = end.tok.col, read_file = unit.pp.files[end.tok.file].name, read_line = end.tok.line,
+                                 expanded = annot.expanded, call = annot.call, made_by = annot.made_by, annot = CAnnot.hint_end))
+    }
+    unit.pp.tok = held
 }
 
 //! Read the unit's tokens to its end, as the preprocessor hands them out: identifiers become
@@ -654,27 +739,49 @@ def c_token_index(unit : CUnit; emitted : int) : int {
 [arch(at="ARCHITECTURE_PARSER.md#c-tokens")]
 def c_tokens_read(var unit : CUnit) : bool {
     var marks : ReadMarks
+    var packs = 0
+    var pragmas = 0
     while (true) {
         let more = pp_next_token(unit.pp)
         break if (diagnosed(unit, marks, !more) || !more)
         let pk = unit.pp.tok.tok.kind
+        if (pk == int(PpTok.OTHER)) {
+            let span = pp_token_span(unit.pp)
+            continue if (pp_unicode_space_token(span.data, span.len))
+        }
         let kind = c_kind_of(unit)
         if (pk == int(PpTok.COLONCOLON)) {
             var colon = kept(unit, int(CTok.COLON))
+            annotations(unit, packs, pragmas, unit.pp.emitted, colon)
             colon.len = 1
             unit.splits |> push(unit.pp.emitted - 1)
             unit.toks |> push(colon) // nolint:STYLE012 - the colons append to the unit's tokens
             unit.toks |> push(CToken(kind = colon.kind, sym = -1, spelled = colon.spelled, buffer = colon.buffer, at = colon.at + 1, len = 1,
-                                     read_file = colon.read_file, read_line = colon.read_line, expanded = colon.expanded,
-                                     file = colon.file, line = colon.line, col = colon.expanded ? colon.col : colon.col + 1))
+                                     read_file = colon.read_file, read_line = colon.read_line, expanded = colon.expanded, call = colon.call,
+                                     made_by = colon.made_by, file = colon.file, line = colon.line, col = colon.expanded ? colon.col : colon.col + 1))
             continue
         } elif (kind == int(CTok.EOF)) {
-            let what = pk == int(PpTok.PP_NUMBER) ? "invalid numeric constant" : "stray"
-            let at = kept(unit, kind)
-            unit.err = "{c_file_name(unit, at.file)}:{at.line}:{at.col}: {what} '{pp_token_spelling(unit.pp)}'"
+            unit.err = number_error(unit)
             break
         }
-        unit.toks |> push(kept(unit, kind))
+        var tok = kept(unit, kind)
+        if (kind == int(CTok.UNKNOWN)) {
+            let d = pp_diag_place(unit.pp, unit.pp.tok)
+            tok.file = d.pname
+            tok.line = int(d.pline)
+            tok.col = d.col
+        }
+        unit.err = literal_encoding_error(unit)
+        if (empty(unit.err)) {
+            unit.err = literal_escape_error(unit)
+        }
+        break if (!empty(unit.err))
+        annotations(unit, packs, pragmas, unit.pp.emitted, tok)
+        break if (!empty(unit.err))
+        unit.toks |> push(tok)
+    }
+    if (empty(unit.err)) {
+        annotations(unit, packs, pragmas, unit.pp.emitted + 1, CToken())
     }
     var end = CToken(kind = int(CTok.EOF), sym = -1, file = 0, line = 1, col = 1, read_line = 1)
     if (!empty(unit.toks)) {
@@ -697,8 +804,10 @@ def c_tokens_read(var unit : CUnit) : bool {
     return empty(unit.err)
 }
 
-//! `c_tokens_open` and `c_tokens_read` over the bytes of `text`, copied once.
-def c_tokens_of_text(var unit : CUnit; text : string; name : string) : bool {
+//! `c_tokens_open` and `c_tokens_read` over the bytes of `text`, copied once; `ms_extensions` reads
+//! it as the msvc dialect does: its numbers with the Microsoft suffixes clang takes for its MSVC
+//! targets, its `wchar_t` 16-bit and unsigned.
+def c_tokens_of_text(var unit : CUnit; text : string; name : string; ms_extensions : bool = false) : bool {
     var bytes : array<uint8>
     bytes |> reserve(length(text) + 1)
     peek_data(text) $(chars) {
@@ -707,6 +816,11 @@ def c_tokens_of_text(var unit : CUnit; text : string; name : string) : bool {
         }
     }
     c_tokens_open(unit, bytes, name)
+    unit.pp.eval.target.ms_extensions = ms_extensions
+    if (ms_extensions) {
+        unit.pp.eval.target.wchar_width = 16
+        unit.pp.eval.target.wchar_unsigned = true
+    }
     return c_tokens_read(unit)
 }
 
@@ -717,8 +831,8 @@ var private feature_tables : table<string; PpFeatures>
 //! `features_path` (`read_features`, read once a path; "" for none, every query 0); a table that
 //! cannot be read is the unit's error.
 def c_tokens_expand(var unit : CUnit; var provider : PpFileProvider?; main : string; predefines : array<string>;
-                    search : array<string>; epoch : int64 = -1l; features_path : string = "") : bool {
-    c_tokens_expand_open(unit, provider, main, predefines, search, epoch)
+                    search : array<string>; epoch : int64 = -1l; features_path : string = ""; system_from : int = -1) : bool {
+    c_tokens_expand_open(unit, provider, main, predefines, search, epoch, system_from)
     var error : string
     if (!empty(features_path) && !key_exists(feature_tables, features_path)) {
         var read <- read_features(features_path, error)

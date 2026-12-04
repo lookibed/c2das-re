@@ -29,39 +29,10 @@ def private symbol(var p : CParser; s : int) : string => s < 0 ? "" : c_symbol_t
 //! spelling past 64 bits or not an integer constant.
 [arch(at="ARCHITECTURE.md#compared")]
 def integer_value(spelling : string) : string {
-    var value = 0ul
-    var valid = false
-    peek_data(spelling) $(b) {
-        var stop = length(b)
-        while (stop > 0) {
-            let suffix = int(b[stop - 1]) | 0x20
-            break if (suffix != 'u' && suffix != 'l')
-            stop--
-        }
-        var at = 0
-        var base = 10ul
-        let lead = stop > 1 && b[0] == uint8('0')
-        let prefix = stop > 2 ? int(b[1]) | 0x20 : 0
-        if (lead && prefix == 'x') {
-            base = 16ul
-            at = 2
-        } elif (lead && prefix == 'b') {
-            base = 2ul
-            at = 2
-        } elif (lead) {
-            base = 8ul
-            at = 1
-        }
-        return if (at >= stop)
-        while (at < stop) {
-            let c = int(b[at]) | 0x20
-            let digit = is_number(c) ? uint64(c - '0') : (c >= 'a' && c <= 'f') ? uint64(c - 'a' + 10) : 99ul
-            return if (digit >= base || value > (0xFFFFFFFFFFFFFFFFul - digit) / base)
-            value = value * base + digit
-            at++
-        }
-        valid = true
-    }
+    return "?" if (empty(spelling) || !is_number(first_character(spelling)))
+    let num = pp_number_read(unsafe(reinterpret<uint8 const?>(spelling)), length(spelling), false)
+    let valid = empty(num.error) && !num.floating && !num.too_large
+    var value = num.value
     return "?" if (!valid)
     var digits : array<string>
     while (true) {
@@ -327,6 +298,12 @@ def private list_text(var p : CParser; list : int) : string {
     return join(parts, " ")
 }
 
+// whether the constant token `tok` is an imaginary one
+def private imaginary(p : CParser; tok : int) : bool {
+    let span = c_span(p.unit, tok)
+    return pp_number_read(span.data, span.len, p.unit.pp.eval.target.ms_extensions).imaginary
+}
+
 //! The expression under node `n` in the oracle's form (`ARCHITECTURE.md#compared`).
 [arch(at="ARCHITECTURE.md#compared")]
 def parser_expression(var p : CParser; n : int) : string {
@@ -336,6 +313,8 @@ def parser_expression(var p : CParser; n : int) : string {
     let k = e.kind
     if (k == CNode.IDENT) {
         return "(ident{at} {symbol(p, e.a)})"
+    } elif ((k == CNode.INT || k == CNode.FLOAT) && imaginary(p, e.a)) {
+        return "(imaginary{at})"
     } elif (k == CNode.INT) {
         return "(int{at} {integer_value(c_spelling(p.unit, e.a))})"
     } elif (k == CNode.FLOAT || k == CNode.CHAR || k == CNode.STRING || k == CNode.FUNC_NAME || k == CNode.INIT_LIST || k == CNode.OFFSETOF || k == CNode.STMT_EXPR) {
@@ -815,14 +794,11 @@ def refused_construct(message : string) : string {
 [arch(at="ARCHITECTURE.md#unit")]
 def parse_unit(var p : CParser; text, name : string) : ParsedUnit {
     var unit : ParsedUnit
-    if (!c_parser_open_text(p, text, name)) {
-        unit.error = p.err
-        return <- unit
-    }
+    c_parser_open_text(p, text, name)
     let u = c_unit(p)
     if (p.failed) {
         unit.error = p.err
-        unit.construct = refused_construct(p.err)
+        unit.construct = p.err == p.unit.err ? "" : refused_construct(p.err)
         return <- unit
     }
     var at = nd(p, u).a

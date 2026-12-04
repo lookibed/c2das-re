@@ -91,19 +91,25 @@ array is then never used, as clang's parameter types are the adjusted ones.
 An array's size is an integer constant expression (C11 6.6) from 0 to 2^31 - 1, evaluated by the
 unit's one evaluator: `CTypes.fold`, which the walk sets to `c_exprs.das`'s `c_fold_node`
 (`ARCHITECTURE_EXPRS.md` section 41), so array sizes, index designators and `case` labels fold
-alike. Any other size - a variable one, which the spec leaves out of scope - is refused, and so is
-`[*]` under a declarator. An array with no size is count -1 unless its initializer sizes it (section
+alike. A constant below 0 is clang's error where its Sema reads the declarator, a parameter's
+array too though it becomes a pointer: "'<name>' declared as an array with a negative size" at the
+size, "array size is negative" for an abstract declarator (`size_not_negative`); one past 2^31 - 1
+is refused. Any other size - a variable one, which the spec leaves out of scope - is refused, and so is
+`[*]` under a declarator; only while a loop-hint count is typed (`CTypes.variable_sizes`) does a
+variable size give count `C_VARIABLE_COUNT`, for clang's check of the count to reject
+(`ARCHITECTURE_CONSTS.md` section 109). An array with no size is count -1 unless its initializer sizes it (section
 27) or it is a tentative definition the unit's end completes.
 
 ## 27. Initializers and expression types {#c-types-arrays}
 
 An unsized array that has an initializer takes its count from it: a run of string literals gives
-its bytes - each escape one byte, a universal character name its UTF-8 bytes, the NUL included -
-and so does one braced alone for a character array; an initializer list gives one past the last
+its bytes as the C-IR's string node holds them (`c_string_bytes`, one decoder for both: escapes as
+clang decodes them, a universal character name its UTF-8 bytes, a raw literal's bytes as written, a
+`u8` one as a plain one), the NUL included - and so does one braced alone for a character array; an initializer list gives one past the last
 position it fills at its top (`ARCHITECTURE_INITS.md` section 68), a position past 2^31 - 2
 refused. An array of unknown size that a typedef names (`typedef char A[]; A a = "hello";`) is
-sized by the initializer the same way. A prefixed (wide or UTF) string literal and any other
-initializer of an unsized array are refused.
+sized by the initializer the same way. A wide string literal (`L`, `u`, `U`), refused at its
+concatenation's first literal as clang places it, and any other initializer of an unsized array are refused.
 
 A file-scope declaration with no initializer and no `extern` is a tentative definition (C11
 6.9.2): clang completes the last such definition of an array of unknown size to one element at the

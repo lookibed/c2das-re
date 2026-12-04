@@ -9,6 +9,7 @@ require c_parser public
 require c_layout public
 require ../converter/cir.das public
 require ../converter/bit_units.das
+require c_floats public
 
 //! What an identifier names where the walk stands: a variable or a function, its declared pool
 //! type, the parameter types an old-style definition's calls convert to, and whether its
@@ -24,6 +25,7 @@ struct CId {
     enum_v : int64      //!< an enumerator's value
     automatic : bool    //!< a parameter or a block-scope object of automatic storage, whose address is no constant
     thread_local : bool //!< a `_Thread_local` object, whose address is no constant either
+    fold_at : int = -1  //!< a `const` arithmetic object's value clang's evaluator folds: its index in `CTypes.const_folds`; -1 for none
 }
 
 //! The C-IR type table of one unit as Dumper A builds it (`ARCHITECTURE_TYPES.md`): every type a
@@ -55,8 +57,14 @@ struct CTypes {
     id_marks : array<int>
     ret : int                       //!< the pool result type of the function being read
     cases : table<int64; bool>      //!< the case values of the innermost switch read so far, converted to its type
+    case_ranges : array<tuple<lo : int64; hi : int64; tok : int>>  //!< the GNU case ranges of the innermost switch read so far, each end converted to its type, and the token its first value starts at
     switch_t : int = -1             //!< the promoted pool type of the innermost switch's controlling expression
+    fp : CFpOptions                 //!< the floating-point options in force where the builder reads (`c_fp_at`)
     no_address_refs : table<uint64; bool>   //!< per reference node built (by its address), whether it names an automatic or thread-local object
+    float_spellings : table<uint64; tuple<v : string; digits : string; mode : int; tok : int>> //!< per floating literal node built (by its address), its value text, its digits, the rounding direction it was read in and its token
+    const_folds : array<CFloatValue>        //!< the folded values of `const` arithmetic objects (`CId.fold_at`)
+    ref_folds : table<uint64; tuple<at : int; name : string>> //!< per reference node built (by its address), the folded value of the `const` object it names and that object's C-IR name
+    vla_sizes : bool                        //!< a block's automatic object or typedef is declared: an array size no integer constant expression gives is a variable-length array, never folded
     tu_prefix : string              //!< the unit's file stem as an identifier, a file static's prefix
     linkage_names : table<string; string>   //!< a name with internal linkage to its C-IR name
     external_names : table<string>          //!< a name declared with external linkage
@@ -79,6 +87,7 @@ struct CTypes {
     compound_literal : function<(var b : CTypes; var p : CParser; n : int) : CirExpr?> //!< a compound literal's C-IR (`c_inits.das`); null for none
     expr_type : function<(var b : CTypes; var p : CParser; n : int) : int> //!< the pool type of an expression, which no conversion reaches (`typeof`); -1 with the error set
     constant_expr : function<(var b : CTypes; var p : CParser; n : int) : CirExpr?> //!< an `offsetof`, an alignment, a type trait or a `__builtin_constant_p` call's C-IR (`c_consts.das`); null for none
+    statement_value : function<(var b : CTypes; var p : CParser; n : int) : bool> //!< a statement expression's compound statement built for the errors clang raises in it (`c_ir.das`), as the expression's value is not typed yet; null for none
     aligned_spelled : int                   //!< 1 when the unit spells an `aligned` attribute or `_Alignas`, 0 when not, -1 before the unit is scanned
     tags : table<int; int>                  //!< a tag's symbol to its pool record or enum type
     tag_undo : array<tuple<sym : int; was : int>>   //!< the tag bindings a block's end restores
@@ -87,6 +96,7 @@ struct CTypes {
     defined_tags : table<string; bool>      //!< every `<kind> <tag>` a definition has named so far, in any scope
     tag_names_of : table<int; string>       //!< a record or enum specifier with a body to the name it takes (`c_tag_names`)
     typedef_defs : table<int; int2>         //!< a typedef name's one file-scope declaration (declaration, declarator), which a record built at an earlier use reads
+    variable_sizes : bool                   //!< a loop-hint count is typed: an array size no integer constant expression gives an array of `C_VARIABLE_COUNT` elements
     tag_defs : table<int; int>              //!< a tag's symbol to its one file-scope definition, built at the tag's first use
     tag_built : table<int; int>             //!< a record or enum specifier with a body to the pool type it defines
     tag_pending : array<int2>               //!< (definition, pool record) a use reached before the definition, not built yet
@@ -100,6 +110,7 @@ struct CTypes {
     in_type_name : int                      //!< above 0 while a type name is read, where no specifier defines a tag
     next_tag : int                          //!< the identity the next record or enum takes
     err : string
+    rejected : bool                         //!< `err` is an error clang raises (`c_reject`, `c_clang_error`), no refusal of ours
 }
 
 //! Open the builder over the dialect `target`, with an empty table; a declaration in a file whose
@@ -117,6 +128,9 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.unqualified |> clear()
     b.typedefs |> clear()
     b.no_address_refs |> clear()
+    b.float_spellings |> clear()
+    b.const_folds |> clear()
+    b.ref_folds |> clear()
     b.switch_t = -1
     b.typedef_aligns |> clear()
     b.untyped |> clear()
@@ -148,12 +162,22 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.unit_items = -1
     b.aligned_spelled = -1
     b.err = ""
+    b.rejected = false
 }
 
 //! The error, at token `tok`: a construct clang rejects (`what` is invalid C there), so the unit
 //! has no C-IR, as Dumper A's clang gives it none; no rejection follows another error.
 def c_reject(var b : CTypes; p : CParser; tok : int; what : string) {
     b.err = "{c_where(p.unit, tok)}: {what} is invalid C, which clang rejects"
+    b.rejected = true
+}
+
+//! The first error, at `place` (`file:line:col`): clang's error `what`, in clang's words.
+def c_clang_error(var b : CTypes; place, what : string) {
+    if (empty(b.err)) {
+        b.err = "{place}: {what}"
+        b.rejected = true
+    }
 }
 
 //! Bind identifier `sym` to `id` in the innermost scope.
@@ -170,8 +194,17 @@ def c_refuse(var b : CTypes; p : CParser; tok : int; what : string; why : string
 
 // the first error, at token `tok`: a construct the builder does not type yet, and `why` after it
 def private refuse(var b : CTypes; p : CParser; tok : int; what : string; why : string = "") {
+    refuse_where(b, c_where(p.unit, tok), what, why)
+}
+
+//! The first error, at `place` (`file:line:col`): a construct the builder does not type yet.
+def c_refuse_where(var b : CTypes; place, what : string) {
+    refuse_where(b, place, what, "")
+}
+
+def private refuse_where(var b : CTypes; place, what, why : string) {
     if (empty(b.err)) {
-        b.err = "{c_where(p.unit, tok)}: {what} is not typed yet{why}"
+        b.err = "{place}: {what} is not typed yet{why}"
     }
 }
 
@@ -225,6 +258,10 @@ def c_builtin_fn_type(var b : CTypes) : int {
 }
 
 //! The qualifier bits of a pool type.
+//! The count of an array of variable length, built only while a loop-hint count is typed, whose
+//! `sizeof` clang's integer-constant-expression check rejects.
+let C_VARIABLE_COUNT = -3
+
 let C_CONST = 1
 let C_VOLATILE = 2
 let C_RESTRICT = 4
@@ -604,7 +641,9 @@ def private is_end(p : CParser; d : int) : bool {
 def private constant_value(var b : CTypes; var p : CParser; n : int; what : string) : int {
     var v = 0l
     let folded = invoke(b.fold, b, p, n, v)
-    if (!folded) {
+    if (!folded && b.variable_sizes) {
+        return C_VARIABLE_COUNT
+    } elif (!folded) {
         refuse(b, p, p.ast.nodes[n].tok, "an {what} other than an integer constant expression")
         return -2
     } elif (v < 0l || v > 2147483647l) {
@@ -614,60 +653,122 @@ def private constant_value(var b : CTypes; var p : CParser; n : int; what : stri
     return int(v)
 }
 
-// the bytes of a UTF-8 encoding of code point `c`
-def private utf8_length(c : int) : int => c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4
+// the bytes of code point `c` in UTF-8 appended to `out`
+def private put_utf8(var out : array<uint8>; c : int) {
+    if (c < 0x80) {
+        out |> push(uint8(c))
+    } elif (c < 0x800) {
+        out |> push(uint8(0xC0 | (c >> 6)))
+        out |> push(uint8(0x80 | (c & 0x3F)))
+    } elif (c < 0x10000) {
+        out |> push(uint8(0xE0 | (c >> 12)))
+        out |> push(uint8(0x80 | ((c >> 6) & 0x3F)))
+        out |> push(uint8(0x80 | (c & 0x3F)))
+    } else {
+        out |> push(uint8(0xF0 | (c >> 18)))
+        out |> push(uint8(0x80 | ((c >> 12) & 0x3F)))
+        out |> push(uint8(0x80 | ((c >> 6) & 0x3F)))
+        out |> push(uint8(0x80 | (c & 0x3F)))
+    }
+}
 
-// the bytes a run of `count` adjacent string literals from token `first` makes, its NUL included:
-// each escape one byte, a universal character name its UTF-8 bytes; -2 with the error set for a
-// prefixed literal
-[arch(at="ARCHITECTURE_TYPES.md#c-types-arrays")]
-def private string_bytes(var b : CTypes; var p : CParser; first, count : int) : int {
-    var bytes = 1
-    for (t in range(first, first + count)) {
-        if (!starts_with(c_spelling(p.unit, t), "\"")) {
-            refuse(b, p, t, "a prefixed string literal")
-            return -2
-        }
-        peek_data(c_spelling(p.unit, t)) $(text) {
-            let stop = length(text) - 1
-            var i = 1
-            while (i < stop) {
-                var size = 1
-                if (text[i] == uint8('\\')) {
-                    i++
-                    let ch = int(text[i])
-                    if (ch == 'x') {
-                        while (i + 1 < stop && is_hex(int(text[i + 1]))) {
-                            i++
-                        }
-                    } elif (ch >= '0' && ch <= '7') {
-                        var k = 1
-                        while (k < 3 && i + 1 < stop && int(text[i + 1]) >= '0' && int(text[i + 1]) <= '7') {
-                            i++
-                            k++
-                        }
-                    } elif (ch == 'u' || ch == 'U') {
-                        let digits = ch == 'u' ? 4 : 8
-                        var code = 0
-                        for (k in range(digits)) {
-                            let h = int(text[i + 1 + k])
-                            code = code * 16 + (is_number(h) ? h - '0' : (h | 0x20) - 'a' + 10)
-                        }
-                        i += digits
-                        size = utf8_length(code)
-                    }
-                }
-                bytes += size
+// the bytes between the quotes of a character or string literal spelling, escapes decoded as
+// clang's literal parser decodes them (`pp_read_escape`), a universal character name as its UTF-8
+// bytes; the C token reader has refused a literal with an escape error
+def private literal_body(spelled : string; var out : array<uint8>) {
+    peek_data(spelled) $(text) {
+        let stop = length(text) - 1
+        var i = 1
+        while (i < stop) {
+            let b = int(text[i])
+            if (b != '\\') {
+                out |> push(uint8(b))
                 i++
+                continue
+            }
+            var inscope diags : array<PpEscapeDiag>
+            let esc = pp_read_escape(unsafe(addr<uint8 const?>(text[0])), i, stop, 0xFFul, false, diags)
+            if (esc.ucn) {
+                put_utf8(out, int(esc.value))
+            } else {
+                out |> push(uint8(esc.value))
+            }
+            i = esc.next
+        }
+    }
+}
+
+// the bytes between a raw string's `delimiter(` and `)delimiter`, its quote at `quote`, as written
+// but a `\r\n`, which is the newline `\n` as clang's literal parser reads it; a lone `\r` stays
+def private raw_body(spelled : string; quote : int; var out : array<uint8>) {
+    peek_data(spelled) $(text) {
+        var open = quote + 1
+        while (int(text[open]) != '(') {
+            open++
+        }
+        let close = length(text) - 1 - (open - quote)
+        out |> reserve(length(out) + close - open - 1)
+        for (i in range(open + 1, close)) {
+            if (text[i] != '\r'u8 || i + 1 >= close || text[i + 1] != '\n'u8) {
+                out |> push(text[i])
             }
         }
     }
-    return bytes
+}
+
+//! Whether `spelled` is a wide string literal's spelling: `L`, `u` or `U`, raw or not.
+def c_wide_string(spelled : string) : bool => starts_with(spelled, "L") || starts_with(spelled, "U") || (starts_with(spelled, "u") && !starts_with(spelled, "u8"))
+
+//! The bytes of the plain, `u8` or raw (`R`, `u8R`) string literal or plain character constant
+//! spelled `spelled`, appended to `out`: a raw one's as written between its delimiters, any other's
+//! escapes decoded as clang's literal parser decodes them, a universal character name as its UTF-8
+//! bytes; the C token reader has refused a literal with an escape error.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-literals")]
+def c_string_bytes(spelled : string; var out : array<uint8>) {
+    let dq = find(spelled, "\"")
+    let sq = find(spelled, "'")
+    let quote = sq < 0 || (dq >= 0 && dq < sq) ? dq : sq
+    if (quote > 0 && starts_with(slice(spelled, quote - 1), "R")) {
+        raw_body(spelled, quote, out)
+    } else {
+        literal_body(slice(spelled, quote), out)
+    }
+}
+
+// the bytes a run of `count` adjacent string literals from token `first` makes, its NUL included
+// (`c_string_bytes`); -2 with the error set for a wide literal
+[arch(at="ARCHITECTURE_TYPES.md#c-types-arrays")]
+def private string_bytes(var b : CTypes; var p : CParser; first, count : int) : int {
+    var bytes : array<uint8>
+    for (t in range(first, first + count)) {
+        let spelled = c_spelling(p.unit, t)
+        if (c_wide_string(spelled)) {
+            refuse(b, p, first, "a wide string literal")
+            return -2
+        }
+        c_string_bytes(spelled, bytes)
+    }
+    return length(bytes) + 1
+}
+
+//! Initializer list `init` is one `#embed` of more than one byte and nothing else, a trailing comma
+//! aside: a character array takes it as its string.
+[arch(at="ARCHITECTURE_INITS.md#c-inits-embed")]
+def c_embed_string(p : CParser; init : int) : bool {
+    let first = p.ast.nodes[init].a
+    return false if (first < 0 || p.ast.nodes[first].op < 2)
+    var count = 0
+    var at = first
+    while (at >= 0) {
+        count++
+        at = p.ast.nodes[at].next
+    }
+    return count == p.ast.nodes[first].op
 }
 
 //! The count an unsized array of pool type `elem` takes from initializer `init` (the node after a
 //! declarator's `=`, or a compound literal's list): a string literal's bytes, braced alone or not
-//! for a character array; a list's count by `init_count` (`c_inits.das`); -1 for no initializer;
+//! or a whole-list `#embed`'s bytes for a character array; a list's count by `init_count` (`c_inits.das`); -1 for no initializer;
 //! -2 with the error set for any other.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-arrays")]
 def c_initializer_count(var b : CTypes; var p : CParser; init, elem : int) : int {
@@ -682,8 +783,23 @@ def c_initializer_count(var b : CTypes; var p : CParser; init, elem : int) : int
     let first = n.a
     if (first >= 0 && p.ast.nodes[first].next < 0 && p.ast.nodes[first].a < 0 && p.ast.nodes[p.ast.nodes[first].b].kind == CNode.STRING && b.pool[elem].k == "int" && b.pool[elem].w == 8) {
         return string_bytes(b, p, p.ast.nodes[p.ast.nodes[first].b].a, p.ast.nodes[p.ast.nodes[first].b].b)
+    } elif (c_embed_string(p, init) && b.pool[elem].k == "int" && b.pool[elem].w == 8) {
+        return p.ast.nodes[first].op
     }
     return invoke(b.init_count, b, p, init, elem)
+}
+
+// array declarator `d`'s size checked as clang's Sema checks it where it reads the declarator, a
+// parameter's too: a constant below 0 is clang's error at the size, naming the declarator's name; one
+// a prefix's end closes (`CParser.open_nodes`) clang has not read
+def private size_not_negative(var b : CTypes; var p : CParser; d : int) : bool {
+    let n = p.ast.nodes[d]
+    var v = 0l
+    return true if (n.b < 0 || n.op == 2 || key_exists(p.open_nodes, d) || !invoke(b.fold, b, p, n.b, v) || v >= 0l)
+    let sym = c_declarator_name(p.ast, d)
+    let what = sym >= 0 ? "'{c_symbol_text(p.unit, sym)}' declared as an array with a negative size" : "array size is negative"
+    c_clang_error(b, c_where(p.unit, p.ast.nodes[n.b].tok), what)
+    return false
 }
 
 //! The pool type declarator `d` gives `base`, C's inside-out reading; `adjust` makes an array or a
@@ -704,6 +820,7 @@ def c_declarator_type(var b : CTypes; var p : CParser; base, d : int; adjust : b
         return c_declarator_type(b, p, c_qualified(b, pointer(b, base), qualifiers_of(p, n.b)), n.a, adjust, init)
     } elif (n.kind == CNode.D_ARRAY) {
         let last = is_end(p, n.a)
+        return -1 if (!size_not_negative(b, p, d))
         if (last && adjust) {
             return -1 if (!no_atomic(b, p, n.c))
             return c_qualified(b, pointer(b, base), qualifiers_of(p, n.c))

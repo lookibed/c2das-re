@@ -62,7 +62,8 @@ struct CRecordLayout {
 struct private Builder {
     data_bits : int64       // the end of the last member, rounded to a byte
     size_bits : int64
-    unfilled_bits : int64   // the bits a bitfield left unused in its last byte
+    unfilled_bits : int64   // the bits a bitfield left unused in its last byte; ms_struct: in its unit
+    last_unit_bits : int64  // ms_struct: the unit of the bitfield run the last member ended, 0 for none
     align : int             // bytes
 }
 
@@ -130,6 +131,7 @@ def private member_refusal(rec : CLayoutRecord; m : CLayoutMember; idx : int) : 
 [arch(at="ARCHITECTURE_LAYOUT.md#c-layout-members")]
 def private place_member(rec : CLayoutRecord; m : CLayoutMember; var b : Builder) : int64 {
     b.unfilled_bits = 0l
+    b.last_unit_bits = 0l
     var field_align = rec.packed || m.packed ? 1 : m.align
     field_align = max(field_align, m.aligned)
     if (rec.pack > 0) {
@@ -153,6 +155,7 @@ def private place_member(rec : CLayoutRecord; m : CLayoutMember; var b : Builder
 // unnamed one leaves the record's alignment alone
 [arch(at="ARCHITECTURE_LAYOUT.md#c-layout-bitfields")]
 def private place_bitfield(rec : CLayoutRecord; m : CLayoutMember; var b : Builder) : int64 {
+    return place_ms_bitfield(rec, m, b) if (rec.ms_struct)
     let width = int64(m.width)
     let unit_bits = m.size * 8l
     let field_packed = rec.packed || m.packed
@@ -185,6 +188,51 @@ def private place_bitfield(rec : CLayoutRecord; m : CLayoutMember; var b : Build
     if (!empty(m.name)) {
         b.align = max(b.align, int(align_bits / 8l))
     }
+    return off
+}
+
+// a bitfield of an `ms_struct` record: in the unit of the run before it when its type has that unit's
+// size and its bits fit, else in a new unit of its type at the type's size (raised by its `aligned`,
+// capped by `#pragma pack`, 1 in a union); a zero-width one ends the run, aligning to its type only
+// right after one
+[arch(at="ARCHITECTURE_LAYOUT.md#c-layout-ms-struct")]
+def private place_ms_bitfield(rec : CLayoutRecord; m : CLayoutMember; var b : Builder) : int64 {
+    let width = int64(m.width)
+    let unit_bits = m.size * 8l
+    var align_bits = unit_bits
+    if (b.last_unit_bits != unit_bits || b.unfilled_bits < width || width == 0l) {
+        if (b.last_unit_bits == 0l && width == 0l) {
+            align_bits = 1l
+        }
+        b.unfilled_bits = 0l
+        b.last_unit_bits = 0l
+    }
+    var off = rec.is_union ? 0l : b.data_bits - b.unfilled_bits
+    align_bits = max(align_bits, int64(m.aligned) * 8l)
+    if (rec.pack > 0 && width != 0l) {
+        align_bits = min(align_bits, int64(rec.pack) * 8l)
+    }
+    if (rec.is_union) {
+        align_bits = 1l
+    }
+    if (b.unfilled_bits == 0l) {
+        off = round_up_bits(off, align_bits)
+    }
+    if (rec.is_union) {
+        b.data_bits = max(b.data_bits, width != 0l ? unit_bits : 8l)
+    } elif (width != 0l) {
+        if (b.unfilled_bits == 0l) {
+            b.data_bits = off + unit_bits
+            b.unfilled_bits = unit_bits
+        }
+        b.unfilled_bits -= width
+        b.last_unit_bits = unit_bits
+    } else {
+        b.data_bits = round_up_bits(off, 8l)
+        b.unfilled_bits = b.data_bits - off
+    }
+    b.size_bits = max(b.size_bits, b.data_bits)
+    b.align = max(b.align, int((align_bits + 7l) / 8l))
     return off
 }
 
@@ -282,17 +330,13 @@ def private ms_layout(rec : CLayoutRecord; var layout : CRecordLayout) {
     layout.required_align = b.required
 }
 
-//! The layout of record `rec` under its dialect's rules; a refusal for `ms_struct`, a member type
+//! The layout of record `rec` under its dialect's rules; a refusal for a member type
 //! the C-IR has no type for, a malformed description, and a member or record of 2^60 bytes or more.
 [arch(at="ARCHITECTURE_LAYOUT.md#c-layout-record")]
 def c_record_layout(rec : CLayoutRecord) : CRecordLayout {
     var layout : CRecordLayout
     if (rec.dialect != "linux" && rec.dialect != "msvc") {
         refuse(layout, rec.at, "unknown dialect '{rec.dialect}': linux or msvc")
-        return <- layout
-    }
-    if (rec.ms_struct) {
-        refuse(layout, rec.at, "an `ms_struct` record is not laid out")
         return <- layout
     }
     if (rec.pack != 0 && !is_power_of_two(rec.pack)) {

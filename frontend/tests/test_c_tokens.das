@@ -94,25 +94,25 @@ def test_keywords(t : T?) {
     }
 }
 
-[test(description = "a universal character name naming a basic character - `$`, `@` and a backquote among them - or a surrogate, or digits past 32 bits, is the pp-lexer's error with clang's message, in either spelling and the delimited one, so no keyword or name is spelled through one; one past U+10FFFF, Unicode whitespace, or one Annex D.1 does not admit first is a stray token, as clang lexes it; any other UCN stays in its name")]
+[test(description = "a universal character name naming a basic character - `$`, `@` and a backquote among them - or a surrogate, or digits past 32 bits, is the pp-lexer's error with clang's message, in either spelling and the delimited one, so no keyword or name is spelled through one; one past U+10FFFF or one Annex D.1 does not admit first is a token no C token is, as clang lexes it, one naming Unicode whitespace is whitespace, as clang's compile reads it; any other UCN stays in its name")]
 def test_ucn_identifiers(t : T?) {
     t |> equal(lexed("\\u0069nt x"), "error: t.c:1:1: character 'i' cannot be specified by a universal character name")
     t |> equal(lexed("x \\U00000041"), "error: t.c:1:3: character 'A' cannot be specified by a universal character name")
     t |> equal(lexed("\\ud800"), "error: t.c:1:1: invalid universal character")
-    t |> equal(lexed("\\U00110000"), "error: t.c:1:1: stray '\\U00110000'")
+    t |> equal(lexed("\\U00110000"), "P:\\U00110000")
     t |> equal(lexed("\\u0080"), "error: t.c:1:1: universal character name refers to a control character")
     t |> equal(lexed("\\udfff"), "error: t.c:1:1: invalid universal character")
-    t |> equal(lexed("\\U0010FFFF"), "error: t.c:1:1: stray '\\U0010FFFF'")
+    t |> equal(lexed("\\U0010FFFF"), "P:\\U0010FFFF")
     t |> equal(lexed("\\u0024y"), "error: t.c:1:1: character '$' cannot be specified by a universal character name")
     t |> equal(lexed("a\\u0040"), "error: t.c:1:2: character '@' cannot be specified by a universal character name")
     t |> equal(lexed("a\\u00e9 \\U0001F600 x\\u\{e9\}"), "I:a\\u00e9 I:\\U0001F600 I:x\\u\{e9\}")
     t |> equal(lexed("x\\u00e9 x\\u00e9 \\u0069nt"), "error: t.c:1:17: character 'i' cannot be specified by a universal character name")
-    t |> equal(lexed("a\\u\{110000\}"), "error: t.c:1:2: stray '\\u\{110000\}'")
+    t |> equal(lexed("a\\u\{110000\}"), "error: t.c:1:2: character <U+110000> not allowed in an identifier")
     t |> equal(lexed("a\\u\{D800\}"), "error: t.c:1:2: invalid universal character")
     t |> equal(lexed("a\\u\{24\}b"), "error: t.c:1:2: character '$' cannot be specified by a universal character name")
     t |> equal(lexed("int \\u\{69\}nt"), "error: t.c:1:5: character 'i' cannot be specified by a universal character name")
     t |> equal(lexed("caf\\u\{1000000e9\}"), "error: t.c:1:5: hex escape sequence out of range")
-    t |> equal(lexed("x\\u00A0y"), "error: t.c:1:2: stray '\\u00A0'")
+    t |> equal(lexed("x\\u00A0y"), "I:x I:y")
     t |> equal(lexed("int caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} = caf\\u00e9;"), "K:int I:caf\\N\{LATIN SMALL LETTER E WITH ACUTE\} P:= I:caf\\u00e9 P:;")
     t |> equal(lexed("int caf\\N\{NOT A NAME\};"), "error: t.c:1:11: 'NOT A NAME' is not a valid Unicode character name")
 }
@@ -127,11 +127,38 @@ def test_numbers(t : T?) {
         t |> equal(lexed("1.0 .5 1. 1e10 1E-3 1.5f 1.5F 1.5l 2e+3L 09.5 0x1p3 0x1.8p-2 0x.8P1f 0X1P+4L 1.e5"),
                    "F:1.0 F:.5 F:1. F:1e10 F:1E-3 F:1.5f F:1.5F F:1.5l F:2e+3L F:09.5 F:0x1p3 F:0x1.8p-2 F:0x.8P1f F:0X1P+4L F:1.e5")
     }
-    t |> run("a pp-number that is no constant is an error at its place") @(t : T?) {
-        let bad = fixed_array("09", "0b2", "0x", "0xg", "1lL", "1uu", "1lul", "1lll", "1.5ff", "1.5u", "0x1.8", "1e", "1e+", "0x1p", "1i", "12abc", "1..2", "0b", ".5e3x", "0xp1", "0x.p1", "0b12", "0b1z", "08")
-        for (text in bad) {
-            t |> equal(lexed("x {text}"), "error: t.c:1:3: invalid numeric constant '{text}'", text)
+    t |> run("a pp-number that is no constant is clang's error at clang's byte") @(t : T?) {
+        let bad = fixed_array(("09", 1, "invalid digit '9' in octal constant"), ("0b2", 1, "invalid digit 'b' in octal constant"),
+                              ("0x", 1, "invalid suffix 'x' on integer constant"), ("0xg", 1, "invalid suffix 'xg' on integer constant"),
+                              ("1lL", 1, "invalid suffix 'lL' on integer constant"), ("1uu", 1, "invalid suffix 'uu' on integer constant"),
+                              ("1lul", 1, "invalid suffix 'lul' on integer constant"), ("1lll", 1, "invalid suffix 'lll' on integer constant"),
+                              ("1.5ff", 3, "invalid suffix 'ff' on floating constant"), ("1.5u", 3, "invalid suffix 'u' on floating constant"),
+                              ("0x1.8", 5, "hexadecimal floating constant requires an exponent"), ("1e", 1, "exponent has no digits"),
+                              ("1e+", 1, "exponent has no digits"), ("0x1p", 3, "exponent has no digits"),
+                              ("12abc", 2, "invalid digit 'a' in decimal constant"), ("1..2", 2, "invalid suffix '.2' on floating constant"),
+                              ("0b", 1, "invalid digit 'b' in octal constant"), (".5e3x", 4, "invalid suffix 'x' on floating constant"),
+                              ("0xp1", 1, "invalid suffix 'xp1' on integer constant"), ("0x.p1", 3, "hexadecimal floating constant requires a significand"),
+                              ("0b12", 3, "invalid digit '2' in binary constant"), ("0b1z", 0, "'size_t' suffix for literals is a C++23 feature"),
+                              ("08", 1, "invalid digit '8' in octal constant"), ("08u", 1, "invalid digit '8' in octal constant"),
+                              ("0x1g", 3, "invalid suffix 'g' on integer constant"), ("1z", 0, "'size_t' suffix for literals is a C++23 feature"),
+                              ("0o8", 1, "invalid suffix 'o8' on integer constant"), ("1i64", 1, "invalid suffix 'i64' on integer constant"),
+                              ("1.5e3ll", 5, "invalid suffix 'll' on floating constant"), ("0e", 1, "exponent has no digits"),
+                              ("0x1pz", 3, "exponent has no digits"), ("1.5ii", 3, "invalid suffix 'ii' on floating constant"),
+                              ("1\\u00e9", 1, "invalid suffix '\\u00e9' on integer constant"), ("1.0\\u00e9", 3, "invalid suffix '\\u00e9' on floating constant"),
+                              ("1\xC3\xA9", 1, "invalid suffix '\xC3\xA9' on integer constant"), ("1\xCD\xB8", 1, "invalid suffix '<U+0378>' on integer constant"),
+                              ("18446744073709551616", 0, "integer literal is too large to be represented in any integer type"),
+                              ("1Z", 0, "'size_t' suffix for literals is a C++23 feature"), ("1.0f1", 3, "invalid suffix 'f1' on floating constant"))
+        for (b in bad) {
+            t |> equal(lexed("x {b._0}"), "error: t.c:1:{3 + b._1}: {b._2}", b._0)
         }
+    }
+    t |> run("the forms clang takes beyond C17's: imaginary, `q`, `f16`, `wb`, `0o`") @(t : T?) {
+        t |> equal(lexed("1i 1j 1ui 0x1i 1.5i 1.5fi 1.5if 1.5fj 1.5q 1.0f16 1e5q 1wb 1uwb 0o17 0x1.p1"),
+                   "N:1i N:1j N:1ui N:0x1i F:1.5i F:1.5fi F:1.5if F:1.5fj F:1.5q F:1.0f16 F:1e5q N:1wb N:1uwb N:0o17 F:0x1.p1")
+    }
+    t |> run("a macro body's number errs at the macro name, an argument's at its byte") @(t : T?) {
+        t |> equal(expanded([("main.c", "#define N 2\xC3\xA9\nint e = N;")]), "error: main.c:2:9: invalid suffix '\xC3\xA9' on integer constant")
+        t |> equal(expanded([("main.c", "#define ID(x) x\nint f = ID(3\xC3\xA9);")]), "error: main.c:2:13: invalid suffix '\xC3\xA9' on integer constant")
     }
 }
 
@@ -141,7 +168,7 @@ def test_literals(t : T?) {
                "C:'a' C:L'b' C:u'c' C:U'd' C:'\\n' S:\"s\" S:u8\"s\" S:L\"s\" S:\"a\" S:\"b\"")
 }
 
-[test(description = "every C punctuator keeps the pp-lexer's kind, a digraph the kind of what it spells, `::` is two colons; `#`, `##` and any other character are stray errors")]
+[test(description = "every C punctuator keeps the pp-lexer's kind, a digraph the kind of what it spells, `::` is two colons; `#`, `##` and any other character are tokens no C token is, which clang's parser refuses")]
 def test_punctuators(t : T?) {
     t |> run("every punctuator of 6.4.6 but `#` and `##`") @(t : T?) {
         let puncts = "[ ] ( ) \{ \} . -> ++ -- & * + - ~ ! / % << >> < > <= >= == != ^ | && || ? : ; ... = *= /= %= += -= <<= >>= &= ^= |= ,"
@@ -162,12 +189,14 @@ def test_punctuators(t : T?) {
         t |> equal(kind_of("<:"), int(CTok.LBRACKET))
         t |> equal(kind_of("%>"), int(CTok.RBRACE))
     }
-    t |> run("a stray character or a preprocessor-only punctuator") @(t : T?) {
-        t |> equal(lexed("a # b"), "error: t.c:1:3: stray '#'")
-        t |> equal(lexed("a ## b"), "error: t.c:1:3: stray '##'")
-        t |> equal(lexed("a @"), "error: t.c:1:3: stray '@'")
-        t |> equal(lexed("\\"), "error: t.c:1:1: stray '\\'")
-        t |> equal(lexed("x \"abc"), "error: t.c:1:3: stray '\"abc'")
+    t |> run("a preprocessor-only punctuator, an unterminated quote, a bad byte or a control byte is a token, which clang's parser refuses") @(t : T?) {
+        t |> equal(lexed("a # b"), "I:a P:# I:b")
+        t |> equal(lexed("a ## b"), "I:a P:## I:b")
+        t |> equal(lexed("a @"), "I:a P:@")
+        t |> equal(lexed("\\"), "P:\\")
+        t |> equal(lexed("`"), "P:`")
+        t |> equal(lexed("x \"abc"), "I:x P:\"abc")
+        t |> equal(lexed("a \x01 b \x7F"), "I:a P:\x01 I:b P:\x7F")
     }
     t |> run("an unterminated comment is an error at its `/*`") @(t : T?) {
         t |> equal(lexed("a /* b"), "error: t.c:1:3: unterminated /* comment")
@@ -209,7 +238,7 @@ def test_line_markers(t : T?) {
         t |> equal(lexed("# 4294967296 \"a.c\""), "error: t.c:1:3: line marker directive requires a positive integer argument")
         t |> equal(lexed("x\n# 4 \"a.c\" 2\ny"), "error: t.c:2:11: invalid line marker flag '2': cannot pop empty include stack")
         t |> equal(lexed("#line x"), "error: t.c:1:7: #line directive requires a positive integer argument")
-        t |> equal(lexed("#include \"other.h\"\nx"), "error: t.c:1:10: 'other.h' file not found; searched: .")
+        t |> equal(lexed("#include \"other.h\"\nx"), "error: t.c:1:10: 'other.h' file not found")
     }
     t |> run("a warning is no error") @(t : T?) {
         t |> equal(lexed("#ifdef A\n#endif B\nx"), "I:x")
@@ -336,12 +365,12 @@ def test_scratch_spellings(t : T?) {
 
 [test(description = "an error of the preprocessor ends the read at its place: a directive's, a fatal `#include`'s, the lexer's under `#line`, and a token an expansion makes")]
 def test_preprocessor_errors(t : T?) {
-    t |> equal(expanded([("main.c", "int a;\n#error boom\nint b;")]), "error: main.c:2:2: #error boom")
-    t |> equal(expanded([("main.c", "int a;\n#include \"h.h\"")]), "error: main.c:2:10: 'h.h' file not found; searched: .")
-    t |> equal(expanded([("main.c", "#include \"h.h\""), ("h.h", "x\n#error inner")]), "error: h.h:2:2: #error inner")
+    t |> equal(expanded([("main.c", "int a;\n#error boom\nint b;")]), "error: main.c:2:2: boom")
+    t |> equal(expanded([("main.c", "int a;\n#include \"h.h\"")]), "error: main.c:2:10: 'h.h' file not found")
+    t |> equal(expanded([("main.c", "#include \"h.h\""), ("h.h", "x\n#error inner")]), "error: h.h:2:2: inner")
     t |> equal(expanded([("main.c", "#line 10 \"q.c\"\nx /* b")]), "error: q.c:10:3: unterminated /* comment")
-    t |> equal(expanded([("main.c", "#define AT(x) x @\nint a;\n  AT(1)")]), "error: main.c:3:3: stray '@'")
-    t |> equal(expanded([("main.c", "#define BAD 08\nint a = BAD;")]), "error: main.c:2:9: invalid numeric constant '08'")
+    t |> equal(expanded([("main.c", "#define AT(x) x @\nint a;\n  AT(1)")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 1@main.c:3:3 @@main.c:3:3 $@main.c:3:8")
+    t |> equal(expanded([("main.c", "#define BAD 08\nint a = BAD;")]), "error: main.c:2:9: invalid digit '8' in octal constant")
 }
 
 [test(description = "the text of a token range: the bytes between its ends when they are source tokens of one file in order, else the spellings with a blank between")]
@@ -353,17 +382,22 @@ def test_range_text(t : T?) {
     t |> equal(c_range_text(unit, 8, 13), ") ; int y = f")
 }
 
-[test(description = "a pragma the C-IR does not honour is refused at its place; `pack`, which the record layout reads, passes; `#pragma GCC error` is an error; a diagnostic, message or ident pragma, which changes no C-IR, passes")]
+// spec: docs/c-ir-spec.md:19 - the refused pragma is `comment`, which Dumper A also fails closed on (unsupported
+// declaration PragmaCommentDecl, probes f3b/dumper_a_comment.log)
+[test(description = "a pragma the C-IR refuses (`REFUSED_PRAGMAS`) is refused at its place; `pack`, `ms_struct` and a well-formed STDC one are an annotation token at clang's place (probes f3/n03, p04, p07, d1/ms1); `#pragma GCC error` is an error; `weak`, `redefine_extname`, a diagnostic, message or ident pragma, which change no Dumper A output, pass")]
 def test_pragmas(t : T?) {
-    t |> equal(expanded([("main.c", "int a;\n#pragma pack(1)\nint b;")]), "int@main.c:1:1 a@main.c:1:5 ;@main.c:1:6 int@main.c:3:1 b@main.c:3:5 ;@main.c:3:6 $@main.c:3:7")
-    t |> equal(expanded([("main.c", "int a;\n#pragma weak a\n")]), "error: main.c:2:2: the pragma '#pragma weak a' is not parsed")
-    t |> equal(expanded([("main.c", "#pragma redefine_extname a b\nint a;")]), "error: main.c:1:2: the pragma '#pragma redefine_extname a b' is not parsed")
+    t |> equal(expanded([("main.c", "int a;\n#pragma pack(1)\nint b;")]), "int@main.c:1:1 a@main.c:1:5 ;@main.c:1:6 @main.c:2:9 int@main.c:3:1 b@main.c:3:5 ;@main.c:3:6 $@main.c:3:7")
+    t |> equal(expanded([("main.c", "int a;\n#pragma weak a\n")]), "int@main.c:1:1 a@main.c:1:5 ;@main.c:1:6 $@main.c:1:7")
+    t |> equal(expanded([("main.c", "struct S \{ int a; \};\n#pragma ms_struct on\n")]), "struct@main.c:1:1 S@main.c:1:8 \{@main.c:1:10 int@main.c:1:12 a@main.c:1:16 ;@main.c:1:17 \}@main.c:1:19 ;@main.c:1:20 @main.c:2:9 $@main.c:2:9")
+    // Dumper A refuses: unsupported declaration PragmaCommentDecl (probes f3b/dumper_a_comment.log)
+    t |> equal(expanded([("main.c", "struct S \{ int a; \};\n#pragma comment(lib, \"m\")\n")]), "error: main.c:2:2: the pragma '#pragma comment(lib, \"m\")' is not parsed")
+    t |> equal(expanded([("main.c", "#pragma redefine_extname a b\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "int a = 1;\n#pragma GCC error \"boom\"\nint x;")]), "error: main.c:2:13: boom")
     t |> equal(expanded([("main.c", "_Pragma(\"GCC poison z\") int z;")]), "error: main.c:1:29: attempt to use a poisoned identifier")
-    t |> equal(expanded([("main.c", "#pragma STDC FP_CONTRACT ON\nint a;")]), "error: main.c:1:2: the pragma '#pragma STDC FP_CONTRACT ON' is not parsed")
+    t |> equal(expanded([("main.c", "#pragma STDC FP_CONTRACT ON\nint a;")]), "@main.c:1:14 int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma GCC diagnostic push\n#pragma clang diagnostic ignored \"-Wall\"\n#pragma message(\"hi\")\n#pragma GCC warning \"w\"\n#ident \"v1\"\nint a;")]),
                "int@main.c:6:1 a@main.c:6:5 ;@main.c:6:6 $@main.c:6:7")
-    t |> equal(lexed("x\n#pragma pack(2)\ny"), "I:x I:y")
+    t |> equal(lexed("x\n#pragma pack(2)\ny"), "I:x P: I:y")
 }
 
 [test(description = "a token the preprocessor counted is found in the unit's tokens past every `::` split before it, as a pragma's `emitted` count names it")]
@@ -389,9 +423,96 @@ def test_lexer_error_places(t : T?) {
 
 [test(description = "the first error is the first the unit's reading meets: a lexer error inside a call before the call's own unterminated error")]
 def test_error_order(t : T?) {
-    t |> equal(expanded([("main.c", "#define F(x) x\nF(\xff\n")]), "error: main.c:2:3: invalid UTF-8: byte 255")
+    t |> equal(expanded([("main.c", "#define F(x) x\nF(\xff\n")]), "error: main.c:2:3: source file is not valid UTF-8")
     t |> equal(expanded([("main.c", "#define F(x) x\nF(a /* open\n")]), "error: main.c:2:5: unterminated /* comment")
-    t |> equal(expanded([("main.c", "int a;\n#error first\n\xff")]), "error: main.c:2:2: #error first")
+    t |> equal(expanded([("main.c", "int a;\n#error first\n\xff")]), "error: main.c:2:2: first")
+}
+
+[test(description = "a byte that starts no UTF-8 character is clang's compile error where its lexer reads text - between tokens, in a name, a pp-number, a call's argument, one stringified or pasted - at the byte; none in a comment, a plain literal, a skipped group or a macro body no expansion reads")]
+def test_invalid_utf8_refused_as_clang_compiles(t : T?) {
+    t |> equal(expanded([("main.c", "a \x80 b\n")]), "error: main.c:1:3: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "ab\x80cd\n")]), "error: main.c:1:3: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "ab\x80 \x80cd\n")]), "error: main.c:1:3: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "a \xc2 \xe2\x82 b\n")]), "error: main.c:1:3: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "int x = 1\x80;\n")]), "error: main.c:1:10: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "#define I(x)\nI(\x80)\nz\n")]), "error: main.c:2:3: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "#define S(x) #x\nS(a \x80 b)\nS(\x80)\n")]), "error: main.c:2:5: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "#define C(x,y) x##y\nC(a,\x80)\nC(\x80,b)\n")]), "error: main.c:2:5: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "/* \x80 */ int a; // \x80\n")]), "int@main.c:1:9 a@main.c:1:13 ;@main.c:1:14 $@main.c:1:15")
+    t |> equal(expanded([("main.c", "char *s = \"s\x80t\";\nint c = '\x80';\n")]),
+               "char@main.c:1:1 *@main.c:1:6 s@main.c:1:7 =@main.c:1:9 \"s\x80t\"@main.c:1:11 ;@main.c:1:16 int@main.c:2:1 c@main.c:2:5 =@main.c:2:7 '\x80'@main.c:2:9 ;@main.c:2:12 $@main.c:2:13")
+    t |> equal(expanded([("main.c", "#if 0\n\x80\n#endif\nint a;\n")]), "int@main.c:4:1 a@main.c:4:5 ;@main.c:4:6 $@main.c:4:7")
+    t |> equal(expanded([("main.c", "#define M a \x80 b\nint a;\n")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+}
+
+[test(description = "a character past ASCII is clang's compile error where its lexer reads text, as its -E is not: one no name starts is unexpected, one Annex D admits only past a name's start is not allowed there, one Annex D does not admit in a name or a pp-number - in UTF-8 or a UCN - is not allowed in an identifier, the first in reading order; Unicode whitespace is whitespace; none in a comment, a literal, a skipped group or a macro body")]
+def test_unicode_chars_refused_as_clang_compiles(t : T?) {
+    let shape = "\xc2\x80\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf\xee\x80\x80\xf0\x90\x80\x80\xf4\x8f\xbf\xbf"
+    t |> equal(expanded([("main.c", "#define I(x)\nI({shape})\nI(\x80)\n")]), "error: main.c:2:3: unexpected character <U+0080>")
+    t |> equal(expanded([("main.c", "#define I(x)\nI({slice(shape, 2)})\nI(\x80)\n")]), "error: main.c:2:11: character <U+E000> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "#define I(x)\nI(\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf\xf0\x90\x80\x80)\nI(\x80)\n")]),
+               "error: main.c:3:3: source file is not valid UTF-8")
+    t |> equal(expanded([("main.c", "int a; \xc2\x80 int b;\n")]), "error: main.c:1:8: unexpected character <U+0080>")
+    t |> equal(expanded([("main.c", "int a\xee\x80\x80b;\n")]), "error: main.c:1:6: character <U+E000> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "int a\xf4\x8f\xbf\xbf;\n")]), "error: main.c:1:6: character <U+10FFFF> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "int a\xee\x80\x80b\xee\x80\x81;\n")]), "error: main.c:1:6: character <U+E000> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "int a\\uE000b;\n")]), "error: main.c:1:6: character <U+E000> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "int a\\u\{E000\}b;\n")]), "error: main.c:1:6: character <U+E000> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "int \xcc\x81a;\n")]), "error: main.c:1:5: character <U+0301> not allowed at the start of an identifier")
+    t |> equal(expanded([("main.c", "int a = 1\xee\x80\x80;\n")]), "error: main.c:1:10: character <U+E000> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "int a = 1\xc2\x80;\n")]), "error: main.c:1:10: character <U+0080> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "int a = 1\\uE000;\n")]), "error: main.c:1:10: character <U+E000> not allowed in an identifier")
+    t |> equal(expanded([("main.c", "#define I(x)\nI(\xc2\x80\xdf\xbf\xee\x80\x80)\nint a;\n")]), "error: main.c:2:3: unexpected character <U+0080>")
+    t |> equal(expanded([("main.c", "#define S(x) #x\nchar *s = S(\xc2\x80);\n")]), "error: main.c:2:13: unexpected character <U+0080>")
+    t |> equal(expanded([("main.c", "int \xdf\xbf\xe0\xa0\x80;\n")]), "int@main.c:1:1 \xdf\xbf\xe0\xa0\x80@main.c:1:5 ;@main.c:1:10 $@main.c:1:11")
+    t |> equal(expanded([("main.c", "int\xc2\xa0a;\n")]), "int@main.c:1:1 a@main.c:1:6 ;@main.c:1:7 $@main.c:1:8")
+    t |> equal(expanded([("main.c", "int\\u00A0a;\n")]), "int@main.c:1:1 a@main.c:1:10 ;@main.c:1:11 $@main.c:1:12")
+    t |> equal(expanded([("main.c", "int\xc2\x85a\xe1\x9a\x80b;\n")]), "int@main.c:1:1 a@main.c:1:6 b@main.c:1:10 ;@main.c:1:11 $@main.c:1:12")
+    t |> equal(expanded([("main.c", "#define M \xc2\x80 a\xee\x80\x80\nint a;\n")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    t |> equal(expanded([("main.c", "#if 0\n\xc2\x80 a\xee\x80\x80\n#endif\nint a;\n")]), "int@main.c:4:1 a@main.c:4:5 ;@main.c:4:6 $@main.c:4:7")
+    t |> equal(expanded([("main.c", "char *s = \"\xc2\x80\xee\x80\x80\";\n")]), "char@main.c:1:1 *@main.c:1:6 s@main.c:1:7 =@main.c:1:9 \"\xc2\x80\xee\x80\x80\"@main.c:1:11 ;@main.c:1:18 $@main.c:1:19")
+    t |> equal(expanded([("main.c", "/* \xc2\x80 */ int a;\n")]), "int@main.c:1:10 a@main.c:1:14 ;@main.c:1:15 $@main.c:1:16")
+}
+
+[test(description = "an escape error in a C literal is clang's compile error once read: at the escape's byte where the literal is spelled in the file, an argument's too, at the macro name for a macro body's (clang 22 -fsyntax-only)")]
+def test_literal_escape_error_places(t : T?) {
+    let defs = "#define S \"x\\N\{BOGUS\}\"\n#define ID(a) a\n"
+    t |> equal(expanded([("main.c", "{defs}const char *p = S;\n")]), "error: main.c:3:17: 'BOGUS' is not a valid Unicode character name")
+    t |> equal(expanded([("main.c", "{defs}const char *q = ID(\"ab\\N\{NULL\}\");\n")]), "error: main.c:3:23: universal character name refers to a control character")
+    t |> equal(expanded([("main.c", "const char *q = \"\\N\{GREEK SMALL LETTER ALPHA\}\\q\";\n")]),
+               "const@main.c:1:1 char@main.c:1:7 *@main.c:1:12 q@main.c:1:13 =@main.c:1:15 \"\\N\{GREEK SMALL LETTER ALPHA\}\\q\"@main.c:1:17 ;@main.c:1:49 $@main.c:1:50")
+}
+
+[test(description = "a prefixed literal holding a byte that starts no UTF-8 character is clang's compile error once read: at the byte where the literal is spelled in the file, an argument's too, at the macro name for a macro body's or a pasted one; none for one an expansion drops or no expansion reads, and none for a plain literal")]
+def test_prefixed_literal_encoding(t : T?) {
+    t |> equal(expanded([("main.c", "int a = sizeof(L\"x\x80\");\n")]), "error: main.c:1:19: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "int a = sizeof(u8\"x\x80\");\n")]), "error: main.c:1:20: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "int a = sizeof(u\"x\x80\");\n")]), "error: main.c:1:19: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "int a = sizeof(U\"x\x80\");\n")]), "error: main.c:1:19: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "#line 10 \"x.c\"\nchar *s = u\"\xff\";\n")]), "error: x.c:10:13: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "#define ID(x) x\nchar *s = ID(u\"\xff\"\n#line 50 \"y.c\"\n);\n")]), "error: main.c:2:16: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "int a = L'\x80';\n")]), "error: main.c:1:9: illegal character encoding in character literal")
+    t |> equal(expanded([("main.c", "int a = u'\x80';\n")]), "error: main.c:1:9: illegal character encoding in character literal")
+    t |> equal(expanded([("main.c", "int a = U'\x80';\n")]), "error: main.c:1:9: illegal character encoding in character literal")
+    t |> equal(expanded([("main.c", "int a = sizeof(L\"x\x80\x81\");\n")]), "error: main.c:1:19: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "int a = sizeof(L\"\xc3\xa9\x80\");\n")]), "error: main.c:1:20: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "int a = sizeof(L\"x\\\n\x80\");\n")]), "error: main.c:2:1: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "int a = sizeof(L\"\x80\"); \x80\n")]), "error: main.c:1:18: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "#define W L\"x\x80\"\nint a = sizeof(W);\n")]), "error: main.c:2:16: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "#define ID(x) x\nint a = sizeof(ID(L\"x\x80\"));\n")]), "error: main.c:2:22: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "#define C(x,y) x##y\nint a = sizeof(C(L, \"\x80\"));\n")]), "error: main.c:2:16: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "#define I(x)\nI(L\"x\x80\")\nint a;\n")]), "int@main.c:3:1 a@main.c:3:5 ;@main.c:3:6 $@main.c:3:7")
+    t |> equal(expanded([("main.c", "#define W L\"x\x80\"\nint a;\n")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+}
+
+[test(description = "a literal's error from the body of a macro whose name an argument writes stands where that name is spelled in the argument, clang's file location; a name a body writes goes up to that body's use (clang 22 -fsyntax-only)")]
+def test_literal_error_body_named_in_argument(t : T?) {
+    let ids = "#define ID(a) a\n"
+    t |> equal(expanded([("main.c", "#define S \"x\\N\{BOGUS\}\"\n{ids}const char *r = ID(S);\n")]), "error: main.c:3:20: 'BOGUS' is not a valid Unicode character name")
+    t |> equal(expanded([("main.c", "#define N 08\n{ids}int r = ID(N);\n")]), "error: main.c:3:12: invalid digit '8' in octal constant")
+    t |> equal(expanded([("main.c", "#define S \"x\\N\{BOGUS\}\"\n{ids}#define G ID(S)\nconst char *r = G;\n")]), "error: main.c:4:17: 'BOGUS' is not a valid Unicode character name")
+    t |> equal(expanded([("main.c", "#define E L\"x\x80\"\n{ids}const void *p = 0;\nconst void *r = ID(E);\n")]), "error: main.c:4:20: illegal character encoding in string literal")
+    t |> equal(expanded([("main.c", "#define E L\"x\x80\"\n{ids}#define ID2(a) ID(a)\nconst void *r = ID2(  E);\n")]), "error: main.c:4:23: illegal character encoding in string literal")
 }
 
 [test(description = "a token range's text is the source bytes only where its tokens cover them with nothing but blanks between: an expansion, a directive, a skipped group, a comment or a dropped argument gives the spellings")]
@@ -445,25 +566,45 @@ def test_reopened_unit(t : T?) {
     t |> equal(c_token_index(unit, 1), 1)
 }
 
-[test(description = "the passed pragmas match a whole name: alone, or before a blank or `(`; `GCC error` the same")]
+[test(description = "the refused pragmas match by the pragma's first tokens, a name spliced read as clang reads it; a name clang does not know passes, as clang ignores it (-Wunknown-pragmas); `GCC error` matches a whole name too; `align=` and `ms_struct` are applied, their annotation at the pragma's name, `mac68k` clang's error there, a malformed `ms_struct` ignored as clang ignores it (clang 22.1.8 -fsyntax-only: probes d2/a5, a6, a10, d1/ms5, ms_paren, ms_splice)")]
 def test_pragma_names(t : T?) {
-    t |> equal(expanded([("main.c", "#pragma message\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    t |> equal(expanded([("main.c", "#pragma message\nint a;")]), "error: main.c:1:9: pragma message requires parenthesized string") // clang refuses: probe f3/m1
     t |> equal(expanded([("main.c", "#pragma GCC diagnostic\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
-    t |> equal(expanded([("main.c", "#pragma messagex\nint a;")]), "error: main.c:1:2: the pragma '#pragma messagex' is not parsed")
-    t |> equal(expanded([("main.c", "#pragma GCC diagnosticx\nint a;")]), "error: main.c:1:2: the pragma '#pragma GCC diagnosticx' is not parsed")
-    t |> equal(expanded([("main.c", "#pragma GCC errorx\nint a;")]), "error: main.c:1:2: the pragma '#pragma GCC errorx' is not parsed")
+    t |> equal(expanded([("main.c", "#pragma messagex\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    t |> equal(expanded([("main.c", "#pragma ms_structx on\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    t |> equal(expanded([("main.c", "#pragma ms_struct(on)\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    // Dumper A refuses: unsupported declaration PragmaCommentDecl (probes f3b/dumper_a_comment.log)
+    t |> equal(expanded([("main.c", "#pragma comment(lib)\nint a;")]), "error: main.c:1:2: the pragma '#pragma comment(lib)' is not parsed")
+    t |> equal(expanded([("main.c", "#pragma GCC diagnosticx\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    t |> equal(expanded([("main.c", "#pragma GCC errorx\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
     t |> equal(expanded([("main.c", "#pragma GCC error\nint a;")]), "error: main.c:1:13: pragma error requires parenthesized string")
+    t |> equal(expanded([("main.c", "#pragma ms_st\\\nruct on\nint a;")]), "@main.c:1:9 int@main.c:3:1 a@main.c:3:5 ;@main.c:3:6 $@main.c:3:7")
+    t |> equal(expanded([("main.c", "#pragma ms_struct=on\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    // Dumper A refuses: unsupported declaration PragmaCommentDecl (probes f3b/dumper_a_comment.log); a name spliced is the name clang reads
+    t |> equal(expanded([("main.c", "#pragma comm\\\nent(lib)\nint a;")]), "error: main.c:1:2: the pragma '#pragma comment(lib)' is not parsed")
+    t |> equal(expanded([("main.c", "#pragma align=packed\nint a;")]), "@main.c:1:9 int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    t |> equal(expanded([("main.c", "#pragma ali\\\ngn=packed\nint a;")]), "@main.c:1:9 int@main.c:3:1 a@main.c:3:5 ;@main.c:3:6 $@main.c:3:7")
+    t |> equal(expanded([("main.c", "#pragma align=bogus\nint a;")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 $@main.c:2:7")
+    t |> equal(expanded([("main.c", "#pragma align=mac68k\nint a;")]), "error: main.c:1:9: mac68k alignment pragma is not supported on this target") // clang refuses: probe d2/a5
+    // queue row J2: `#pragma clang attribute`, which Dumper A converts (probes d1b/pa_*.c), stays refused
+    t |> equal(expanded([("main.c", "#pragma clang attribute push (__attribute__((cold)), apply_to = function)\nvoid f(void);")]),
+               "error: main.c:1:2: the pragma '#pragma clang attribute push (__attribute__((cold)), apply_to = function)' is not parsed")
+    // a loop hint's count clang's parser reads as an expression, which clang 22.1.8 accepts (probes d1/lh/expr2.c, d1c/e01): its tokens after the annotation, then their end where clang's parser meets it
+    t |> equal(expanded([("main.c", "void f(void) \{\n#pragma unroll (2 * 2)\nfor (;;) break; \}")]),
+               "void@main.c:1:1 f@main.c:1:6 (@main.c:1:7 void@main.c:1:8 )@main.c:1:12 \{@main.c:1:14 @main.c:2:1 2@main.c:2:17 *@main.c:2:19 2@main.c:2:21 @main.c:2:23 for@main.c:3:1 (@main.c:3:5 ;@main.c:3:6 ;@main.c:3:7 )@main.c:3:8 break@main.c:3:10 ;@main.c:3:15 \}@main.c:3:17 $@main.c:3:18")
 }
 
 [test(description = "the first error in reading order: an unterminated conditional or call where the read stood at its file's end, the earlier column of one line, a bad byte on a directive's line no error, a file the read left for an include placed by its own state, and across files the one the read reaches first through its includes")]
 def test_error_order_more(t : T?) {
     t |> equal(expanded([("main.c", "#if 1\nx /* open\n")]), "error: main.c:2:3: unterminated /* comment")
-    t |> equal(expanded([("main.c", "#define F(x) x\nF(a\n#error boom\n")]), "error: main.c:3:2: #error boom")
-    t |> equal(expanded([("main.c", "_Pragma(\"weak a\") \xff")]), "error: main.c:1:1: the pragma '#pragma weak a' is not parsed")
-    t |> equal(expanded([("main.c", "int a; _Pragma(\"weak a\") /* open")]), "error: main.c:1:8: the pragma '#pragma weak a' is not parsed")
-    t |> equal(expanded([("main.c", "_Pragma(\"pack(1)\") \xff")]), "error: main.c:1:20: invalid UTF-8: byte 255")
+    t |> equal(expanded([("main.c", "#define F(x) x\nF(a\n#error boom\n")]), "error: main.c:3:2: boom")
+    // Dumper A refuses: unsupported declaration PragmaCommentDecl (probes f3b/dumper_a_comment.log)
+    t |> equal(expanded([("main.c", "_Pragma(\"comment(lib)\") \xff")]), "error: main.c:1:1: the pragma '#pragma comment(lib)' is not parsed")
+    // Dumper A refuses: unsupported declaration PragmaCommentDecl (probes f3b/dumper_a_comment.log)
+    t |> equal(expanded([("main.c", "int a; _Pragma(\"comment(lib)\") /* open")]), "error: main.c:1:8: the pragma '#pragma comment(lib)' is not parsed")
+    t |> equal(expanded([("main.c", "_Pragma(\"pack(1)\") \xff")]), "error: main.c:1:20: source file is not valid UTF-8")
     t |> equal(expanded([("main.c", "#line 30 \"m.c\"\n#define A \xff\n#include \"h.h\"\n"), ("h.h", "int x;")]), "int@h.h:1:1 x@h.h:1:5 ;@h.h:1:6 $@h.h:1:7")
-    t |> equal(expanded([("main.c", "#line 30 \"m.c\"\n#pragma pack(1)\n#include \"h.h\"\n"), ("h.h", "int x;")]), "int@h.h:1:1 x@h.h:1:5 ;@h.h:1:6 $@h.h:1:7")
+    t |> equal(expanded([("main.c", "#line 30 \"m.c\"\n#pragma pack(1)\n#include \"h.h\"\n"), ("h.h", "int x;")]), "@m.c:30:9 int@h.h:1:1 x@h.h:1:5 ;@h.h:1:6 $@h.h:1:7")
     t |> equal(expanded([("main.c", "#include \"h.h\"\nint y; \xff\n"), ("h.h", "#if 1\nx\n")]), "error: h.h:1:2: unterminated conditional directive")
     t |> equal(expanded([("main.c", "#include \"h.h\"\n#error m\n"), ("h.h", "x /* open")]), "error: h.h:1:3: unterminated /* comment")
 }
@@ -513,7 +654,8 @@ def test_read_places(t : T?) {
     t |> equal("{end.read_file}:{end.read_line}", "0:3")
 }
 
-[test(description = "a _Pragma whose pragma the C-IR does not honour is refused at the operator, as a #pragma line is")]
+[test(description = "a _Pragma whose pragma the C-IR refuses is refused at the operator, as a #pragma line is")]
 def test_pragma_operator_refused(t : T?) {
-    t |> equal(expanded([("main.c", "void f(void);\n_Pragma(\"weak f\")\nvoid f(void) \{\}\n")]), "error: main.c:2:1: the pragma '#pragma weak f' is not parsed")
+    // Dumper A refuses: unsupported declaration PragmaCommentDecl (probes f3b/dumper_a_comment.log)
+    t |> equal(expanded([("main.c", "void f(void);\n_Pragma(\"comment(lib)\")\nvoid f(void) \{\}\n")]), "error: main.c:2:1: the pragma '#pragma comment(lib)' is not parsed")
 }
