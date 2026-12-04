@@ -309,7 +309,7 @@ def private run_harness(port : Port; variants : array<Variant>) : bool {
         }
     }
     let gen = tree_generation()
-    return write_or_log(stamp_of(port), "{gen.sha}\n{gen.describe}\n{gen.date}\n")
+    return write_work(stamp_of(port), "{gen.sha}\n{gen.describe}\n{gen.date}\n")
 }
 
 def private clipped(text : string) : string => length(text) > 160 ? slice(text, 0, 157) + "..." : text
@@ -801,7 +801,19 @@ def private variants_report(port : Port; variants : array<Variant>) : string {
 //! how the README names each layout a variant converts in
 let LAYOUT_WORDS <- {"source" => "a module per C file, every cycle of files one module of `.das.inc` fragments (c2das-re's source layout; its `program.layout.txt` lists the modules)", "source-cut" => "a module per C file, the cycles among files cut by late binding through `<stem>_link.das` (c2das-re's source-cut layout; its `program.layout.txt` lists the cut)", "single" => "the program as one module (c2das-re's single layout)"}
 
+// `text` written into the clone's file `path`, refused naming each line when it names a path of
+// the build machine (`local_path_lines`)
+[arch(at="ARCHITECTURE_RUN.md#no-local-paths")]
 def private write_or_log(path, text : string) : bool {
+    let local <- local_path_lines(path, text, RAW_CAPTURES)
+    for (line in local) {
+        to_log(LOG_ERROR, "ports: {line}: a path of the build machine; a file of the clone names none\n")
+    }
+    return empty(local) && write_work(path, text)
+}
+
+// `text` written into the file `path`, false with the failure logged
+def private write_work(path, text : string) : bool {
     if (!fwrite(path, text)) {
         to_log(LOG_ERROR, "ports: cannot write {path}\n")
         return false
@@ -932,7 +944,7 @@ def private publish_variant(port : Port; v : Variant; sidecar, dir : string; var
         }
     }
     ok = ok && write_or_log(path_join(dir, "{v.name}/{port.name}.c2das"), sidecar)
-    ok = ok && write_or_log(path_join(dir, "{v.name}/variant.json"), fread(variant_path(port.name, v.name)))
+    ok = ok && write_or_log(path_join(dir, "{v.name}/variant.json"), published_paths(fread(variant_path(port.name, v.name))))
     if (v.name == "readable") {
         column.criteria_fallback = criteria_total(LUA_PROGRAM_ROW)
         column.criteria_from = criteria_fallback_label(LUA_PROGRAM_ROW)
@@ -1401,7 +1413,7 @@ def private publish_project(p_row : Project; repo : string; var gen : Generation
         }
         ok = mirror_tree(path_join(work, "files"), path_join(into, "files"), converted) && ok
         ok = ok && write_or_log(path_join(into, "{p.name}.c2das"), replace(fread(path_join(whole, "{p.name}.c2das")), p.dir, "<c2das>/{MANUAL_DIR}/{p.name}"))
-        ok = ok && write_or_log(path_join(into, "variant.json"), fread(variant_path(p.name, v.name)))
+        ok = ok && write_or_log(path_join(into, "variant.json"), published_paths(fread(variant_path(p.name, v.name))))
         var column = VariantColumn(file := v)
         column.das_lines = empty(conv.refusal) ? lines_of("", conv.files) : lines_of("", converted)
         if (v.name == "readable") {
@@ -1746,12 +1758,12 @@ def private run_doom_harness(port : Port; variants : array<Variant>) : bool {
                 to_log(LOG_INFO, "{PUREDOOM}: {v.name} {tier} demo{demo}: {cells[length(cells) - 1].verdict}\n")
             }
         }
-        if (!write_or_log(doom_sync(v.name), sync_record(cells))) {
+        if (!write_work(doom_sync(v.name), sync_record(cells))) {
             return false
         }
     }
     let gen = tree_generation()
-    return write_or_log(stamp_of(port), "{gen.sha}\n{gen.describe}\n{gen.date}\n")
+    return write_work(stamp_of(port), "{gen.sha}\n{gen.describe}\n{gen.date}\n")
 }
 
 // the frame-rate capture at `path` read into `into`; false when it does not read
@@ -1874,7 +1886,7 @@ def private publish_puredoom(args : Args; repo : string; var gen : Generation) :
         var inscope files <- tree_files(tree)
         ok = mirror_tree(tree, path_join(dir, "{v.name}/doom"), [for (rel in files); path_join(tree, rel)]) && ok
         ok = ok && write_or_log(path_join(dir, "{v.name}/doom.c2das"), sidecar)
-        ok = ok && write_or_log(path_join(dir, "{v.name}/variant.json"), fread(variant_path(PUREDOOM, v.name)))
+        ok = ok && write_or_log(path_join(dir, "{v.name}/variant.json"), published_paths(fread(variant_path(PUREDOOM, v.name))))
         readme.syncs |> emplace((name = v.name, cells <- read_sync(fread(doom_sync(v.name)))))
         var column = VariantColumn(file := v, das_lines = lines_of(tree, files))
         var fps = FpsCapture()

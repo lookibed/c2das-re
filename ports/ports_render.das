@@ -449,8 +449,8 @@ def render_not_yet(c : Capture) : array<string> {
 //! times tables, the lanes' commands and what does not work yet.
 def render_perf(c : Capture) : string {
     return build_string() $(var w) {
-        w |> write("Captured {c.timestamp} on {c.machine.arch}, {machine_label(c.machine)}; {c.machine.clang} at `{c.machine.clang_path}`, ")
-        w |> write("the native lane's compiler; daslang {c.machine.daslang}; c2das-re `{c.commit}`. Reproduced by `{reproduce_command(c)}`. ")
+        w |> write("Captured {c.timestamp} on {c.machine.arch}, {machine_label(c.machine)}; {c.machine.clang} at `{published_paths(c.machine.clang_path)}`, ")
+        w |> write("the native lane's compiler; daslang {c.machine.daslang}; c2das-re `{c.commit}`. Reproduced by `{published_paths(reproduce_command(c))}`. ")
         w |> write("A sample is one run of the whole program, its own process spawned by the publisher (the spawn included); ")
         w |> write("a cell is the median of {samples_text(c.samples)}, ± half their range as a share of the median{spread_note(c.spread_rule)}; a run past ")
         w |> write("{c.timeout} s fails its cell. A das lane's cell stands only when every run prints what the native ")
@@ -489,7 +489,7 @@ def render_perf(c : Capture) : string {
         w |> write("Times, the raw medians of whole runs, the start included:\n\n{render_times(c)}\n")
         w |> write("Lanes:\n\n")
         for (lane in c.lanes) {
-            w |> write("- {lane_title(lane.name)}: `{lane.command}`\n")
+            w |> write("- {lane_title(lane.name)}: `{published_paths(lane.command)}`\n")
         }
         let not_yet <- render_not_yet(c)
         if (!empty(not_yet)) {
@@ -829,10 +829,10 @@ def render_variants(columns : array<VariantColumn>; execute_row : bool) : string
             let r & = c.file.results
             if (r.has_criteria) {
                 let row = empty(r.criteria.row) ? "" : ", row `{r.criteria.row}`"
-                sources |> push("- `{c.file.name}/` criteria: its search{row}, at c2das-re `{slice(r.criteria.commit, 0, 12)}` ({r.criteria.date})" + (empty(r.criteria.command) ? "." : ", `{r.criteria.command}`."))
+                sources |> push("- `{c.file.name}/` criteria: its search{row}, at c2das-re `{slice(r.criteria.commit, 0, 12)}` ({r.criteria.date})" + (empty(r.criteria.command) ? "." : ", `{published_paths(r.criteria.command)}`."))
             }
             if (r.has_speed) {
-                sources |> push("- `{c.file.name}/` speed: its search, {r.speed.over}, at c2das-re `{slice(r.speed.commit, 0, 12)}` ({r.speed.date}) on {box_label(r.speed.box, "")}, `{r.speed.command}`, an exclusive run on a quiet machine.")
+                sources |> push("- `{c.file.name}/` speed: its search, {r.speed.over}, at c2das-re `{slice(r.speed.commit, 0, 12)}` ({r.speed.date}) on {box_label(r.speed.box, "")}, `{published_paths(r.speed.command)}`, an exclusive run on a quiet machine.")
             }
             if (!empty(r.notes)) {
                 sources |> push("- `{c.file.name}/`: {r.notes}")
@@ -848,4 +848,102 @@ def render_variants(columns : array<VariantColumn>; execute_row : bool) : string
             w |> write("\n" + join(sources, "\n") + "\n")
         }
     }
+}
+
+//! The folders a path of the build machine starts under: a text the publish writes into the clone
+//! names none (`ARCHITECTURE_RUN.md` section 3).
+let LOCAL_ROOTS <- ["/root/", "/mnt/", "/home/"]
+
+// whether byte `c` can be part of a path name
+def private path_byte(c : int) : bool => is_alpha(c) || is_number(c) || c == '_' || c == '-' || c == '.' || c == '/' || c == '+' || c == '~'
+
+// the length of the path of the build machine at byte `at` of `text`, where `root` starts: the
+// root after no path byte or after an option (`-I`, the `-` of `${D:-...}`), and a name after it
+// (`/home/` a user's folder and a name in it); 0 when it is none, as `/root/` alone in prose or a
+// folder `root` inside another path (`/usr/root/x`, `src/root/a.c`)
+def private local_path_length(text, root : string; at : int) : int {
+    var start = at
+    while (start > 0 && path_byte(character_at(text, start - 1))) {
+        start--
+    }
+    let before = slice(text, start, at)
+    if (!empty(before) && !(starts_with(before, "-") && find(before, "/") < 0)) {
+        return 0
+    }
+    var n = length(root)
+    while (at + n < length(text) && path_byte(character_at(text, at + n))) {
+        n++
+    }
+    let name = slice(text, at + length(root), at + n)
+    let named = root == "/home/" ? find(trim_suffix(name, "/"), "/") > 0 : !empty(name) && name != "/"
+    return named ? n : 0
+}
+
+// the start and length of the first path of the build machine in `text` at or past byte `from`,
+// `(-1, 0)` when there is none
+def private next_local_path(text : string; from : int) : tuple<at : int; size : int> {
+    var first = (at = -1, size = 0)
+    for (root in LOCAL_ROOTS) {
+        var at = find(text, root, from)
+        while (at >= 0 && (first.at < 0 || at < first.at)) {
+            let n = local_path_length(text, root, at)
+            if (n > 0) {
+                first = (at = at, size = n)
+                break
+            }
+            at = find(text, root, at + 1)
+        }
+    }
+    return first
+}
+
+//! `text` with every path of the build machine written as its base name (`/root/libclang/bin/clang`
+//! as `clang`, a capture script as its file name), the rule a publish renders a recorded command, a
+//! compiler's path and a copied variant file under.
+[arch(at="ARCHITECTURE_RUN.md#no-local-paths")]
+def published_paths(text : string) : string {
+    var out = text
+    var p = next_local_path(out, 0)
+    while (p.at >= 0) {
+        let parts <- split(trim_suffix(slice(out, p.at, p.at + p.size), "/"), "/")
+        let base = parts[length(parts) - 1]
+        out = slice(out, 0, p.at) + base + slice(out, p.at + p.size)
+        p = next_local_path(out, p.at + length(base))
+    }
+    return out
+}
+
+//! Every line of the file `path` whose `text` names a path of the build machine, `path:line: text`
+//! each (the line clipped), none for a verbatim record (`verbatim_record`): the publish writes no
+//! file into the clone that `local_path_lines` names a line of.
+[arch(at="ARCHITECTURE_RUN.md#no-local-paths")]
+def local_path_lines(path, text : string; raw : array<string>) : array<string> {
+    var lines : array<string>
+    if (verbatim_record(path, raw)) {
+        return <- lines
+    }
+    var p = next_local_path(text, 0)
+    while (p.at >= 0) {
+        var start = p.at
+        while (start > 0 && character_at(text, start - 1) != '\n') {
+            start--
+        }
+        var stop = find(text, "\n", p.at)
+        stop = stop < 0 ? length(text) : stop
+        let line = slice(text, start, stop)
+        let shown = length(line) > 160 ? slice(line, 0, 157) + "..." : line
+        lines |> push("{path}:{count(slice(text, 0, start), "\n") + 1}: {shown}")
+        p = next_local_path(text, stop)
+    }
+    return <- lines
+}
+
+//! Whether the file `path` of the clone is a verbatim record, copied as measured with the paths
+//! of the machine that ran it: one of the raw captures `raw` (paths under the clone's top) or a
+//! program's `perf/capture_*.json`.
+def verbatim_record(path : string; raw : array<string>) : bool {
+    let parts <- split(path, "/")
+    let n = length(parts)
+    let in_perf = n >= 2 && parts[n - 2] == "perf" && starts_with(parts[n - 1], "capture_") && ends_with(parts[n - 1], ".json")
+    return in_perf || has_value([for (r in raw); path == r || ends_with(path, "/{r}")], true)
 }

@@ -678,3 +678,46 @@ def test_variants_upstream(t : T?) {
         }
     }
 }
+
+[test]
+def test_published_paths(t : T?) {
+    t |> run("a capture's command, compiler and lane command recorded under the build machine's folders render as base names: the README still names the script and the compiler, no `/root/` or `/mnt/` left") @(t : T?) {
+        var c <- fixture()
+        c.command = "heavy --exclusive --label TIMING --max 8G -- /root/notes/parallel/add38/cap2.sh (ab2.sh b2 5)"
+        c.machine.clang_path = "/root/libclang/bin/clang"
+        c.lanes[0].command = "/root/libclang/bin/clang -O3 -w -o lua_native /mnt/d/src/lapi.c"
+        let text = render_perf(c)
+        t |> success(!(text |> contains("/root/")) && !(text |> contains("/mnt/")), text)
+        t |> success(text |> contains("clang version 22 at `clang`, "), text)
+        t |> success(text |> contains("Reproduced by `heavy --exclusive --label TIMING --max 8G -- cap2.sh (ab2.sh b2 5)`. "), text)
+        t |> success(text |> contains(": `clang -O3 -w -o lua_native lapi.c`\n"), text)
+    }
+    t |> run("a user's folder under `/home/` and a path ended by `/` take the base name; prose naming `/root/` or `/home/` alone, a path under another folder and a relative one are kept; after an option the path is one") @(t : T?) {
+        t |> equal(published_paths("run /home/alice/bin/cap.sh, then `/mnt/d/work/`"), "run cap.sh, then `work`")
+        let kept = "the /root/ folder, /home/ and /home/alice, /usr/root/x, src/root/a.c, /opt/clang/bin/clang"
+        t |> equal(published_paths(kept), kept)
+        t |> equal(published_paths("\{\"command\": \"/root/a/b.sh x\"\}"), "\{\"command\": \"b.sh x\"\}")
+        t |> equal(published_paths("clang -I/root/c2das/inc -o a a.c; $\{D:-/root/daScript\}"), "clang -Iinc -o a a.c; $\{D:-daScript\}")
+    }
+}
+
+// the raw captures the gate tests pass as the clone's top-level records
+let RAW <- ["compare/results_linux.json", "perf/results_linux.json"]
+
+[test]
+def test_local_path_lines(t : T?) {
+    t |> run("a file naming a path of the build machine: each such line named `file:line: text`; a clean file and prose none") @(t : T?) {
+        let text = "def f \{\n    g(cstr(\"/root/c2das/tests/manual/w_wad.c\"), 410)\n    // the /root/ folder\n\}\n/mnt/d/x"
+        t |> equal(local_path_lines("clone/doomgeneric/readable/d.das", text, RAW), ["clone/doomgeneric/readable/d.das:2:     g(cstr(\"/root/c2das/tests/manual/w_wad.c\"), 410)", "clone/doomgeneric/readable/d.das:5: /mnt/d/x"])
+        t |> equal(length(local_path_lines("clone/lua/README.md", "clang at `clang`\nthe /root/ folder\n/home/x\n", RAW)), 0)
+    }
+    t |> run("a verbatim record is exempt: a raw capture of `raw` at the clone's top and a program's `perf/capture_*.json`; another file of a `perf/` folder or a capture of another name is not") @(t : T?) {
+        let text = "\"clang_path\" : \"/root/libclang/bin/clang\"\n"
+        t |> equal(length(local_path_lines("clone/compare/results_linux.json", text, RAW)), 0)
+        t |> equal(length(local_path_lines("clone/perf/results_linux.json", text, RAW)), 0)
+        t |> equal(length(local_path_lines("clone/lua/perf/capture_2026-11-14T095846Z.json", text, RAW)), 0)
+        t |> equal(length(local_path_lines("clone/lua/perf/notes.json", text, RAW)), 1)
+        t |> equal(length(local_path_lines("clone/lua/capture_1.json", text, RAW)), 1)
+        t |> equal(length(local_path_lines("clone/lua/compare/results_linux.json.bak", text, RAW)), 1)
+    }
+}
