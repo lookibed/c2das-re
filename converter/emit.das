@@ -1055,12 +1055,7 @@ def private stored(var em : Emitter; e : Em; tu : CirTu; t : int) : Em => is_c_b
 
 def private literal(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
     let spelled = das_type(em, tu, x.t, loc)
-    if (x.e == "float_lit" && (x.v == "inf" || x.v == "nan")) {
-        // das spells no infinity or NaN: the crt's `HUGE_VAL`, and a NaN made positive as clang folds one
-        em.requires |> insert("crt")
-        let special = x.v == "inf" ? "crt::HUGE_VAL" : "crt::copysign(crt::HUGE_VAL - crt::HUGE_VAL, 1.0lf)"
-        return value(spelled == "float" ? "float({special})" : special, PREC_PRIMARY)
-    } elif (x.e == "float_lit") {
+    if (x.e == "float_lit") {
         let text = unsafe(reinterpret<uint8?>(x.v))
         let v = unsafe(crt::strtod(text, null))
         if (spelled == "float") {
