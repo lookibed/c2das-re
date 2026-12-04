@@ -1519,7 +1519,7 @@ def test_file_macro_sidecar_spelling(t : T?) {
     }
 }
 
-[test(description = "a main file given through a folder outside its own (`../a/main.c` from `b`) is named by its spelling from the root as given, `b/../a/main.c`, which the native build from the root names so given that spelling; no normalising", timeout = 900)]
+[test(description = "a main file given through a folder outside its own (`../a/main.c` from `b`) is named by its spelling from the root as given, `b/../a/main.c`, which the native build from the root names so given that spelling, the sidecar given absolute or as `../p.c2das`; no normalising", timeout = 900)]
 def test_file_macro_through_folder(t : T?) {
     let top = get_full_file_name(test_temp_dir()) + "/through_folder"
     mkdir_rec("{top}/a")
@@ -1528,5 +1528,7 @@ def test_file_macro_through_folder(t : T?) {
     fwrite("{top}/p.c2das", "\{\"program_root\": \".\"\}\n")
     let native = native_run(default_clang(), ["-w", "-working-directory", top], "b/../a/main.c", "{top}/native", 60.0)
     t |> equal(native.output, "b/../a/main.c b/../a/main.c 14\n")
-    t |> equal(converted_in(t, "{top}/b", "../a/main.c", "{top}/p.c2das", "{top}/w", "main"), native.output)
+    for (sidecar, tag in ["{top}/p.c2das", "../p.c2das"], count()) {
+        t |> equal(converted_in(t, "{top}/b", "../a/main.c", sidecar, "{top}/w{tag}", "main"), native.output, sidecar)
+    }
 }

@@ -6480,7 +6480,8 @@ def private from_root(path, root, program_dir : string) : string {
 def private input_flags(inputs : DumpInputs; c_path, root, program_dir : string; var names : ClangNames) : array<string> {
     var flags <- [for (entry in inputs.defines); "-D{entry}"]
     flags |> push_from([for (dir in inputs.include_dirs); "-I{from_root(dir, root, program_dir)}"])
-    var folders <- [(clang = from_root(dir_name(c_path), root, program_dir), given = empty(dir_name(c_path)) ? "." : dir_name(c_path))]
+    let main_folder = main_spelling(dir_name(c_path), root, program_dir)
+    var folders <- [(clang = empty(main_folder) ? spelled_absolute(dir_name(c_path)) : main_folder, given = empty(dir_name(c_path)) ? "." : dir_name(c_path))]
     folders |> push_from([for (dir in inputs.include_dirs); (clang = from_root(dir, root, program_dir), given = dir)])
     flags |> reserve(length(flags) + 2 * length(inputs.include_files))
     for (file, at in inputs.include_files, count()) {
@@ -6536,6 +6537,16 @@ def private root_spelling(path, root, program_dir : string) : string {
     return full == trim_suffix(program_dir, "/") ? "." : starts_with(full, program_dir) ? slice(full, length(program_dir)) : ""
 }
 
+// `path`, the main file or its folder as the converter was given it, as the build from the root
+// spells it given that path: its text past the canonical root `program_dir` when its spelling from
+// the working folder lies there (`b/../a/main.c` from `b`), however the root is spelled; else
+// `root_spelling`
+def private main_spelling(path, root, program_dir : string) : string {
+    let spelled = trim_suffix(spelled_absolute(path), "/")
+    let top = trim_suffix(program_dir, "/")
+    return spelled == top ? "." : starts_with(spelled, "{top}/") ? slice(spelled, length(top) + 1) : root_spelling(path, root, program_dir)
+}
+
 //! The names Dumper C's preprocessor gives `__FILE__` and `__BASE_FILE__` another text under
 //! (`frontend/ARCHITECTURE_EXPAND.md` section 36), as the program's own build from its root `root`
 //! (spelled; canonical `program_dir`, `/`-ended) names them: the main file `c_path`'s name, standing
@@ -6545,11 +6556,11 @@ def private root_spelling(path, root, program_dir : string) : string {
 [arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
 def file_macro_map(c_path, root, program_dir : string) : array<tuple<from : string; to : string>> {
     var map : array<tuple<from : string; to : string>>
-    let main = root_spelling(c_path, root, program_dir)
+    let main = main_spelling(c_path, root, program_dir)
     if (!empty(main)) {
         map |> push((from = c_path, to = main))
     }
-    let folder = root_spelling(dir_name(c_path), root, program_dir)
+    let folder = main_spelling(dir_name(c_path), root, program_dir)
     if (!empty(dir_name(c_path)) && !empty(folder)) {
         map |> push((from = "{trim_suffix(dir_name(c_path), "/")}/", to = "{trim_suffix(folder, "/")}/"))
     }
@@ -6749,7 +6760,7 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     // clang runs as the program's own build from its root runs, every path spelled from the root,
     // so it names each file as that build's `__FILE__` does
     let spelled_root = empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root
-    d.clang_names = ClangNames(main = root_spelling(c_path, spelled_root, d.program_dir), c_path = c_path, root = trim_suffix(spelled_root, "/"))
+    d.clang_names = ClangNames(main = main_spelling(c_path, spelled_root, d.program_dir), c_path = c_path, root = trim_suffix(spelled_root, "/"))
     var flags <- input_flags(inputs, c_path, spelled_root, d.program_dir, d.clang_names)
     flags |> push("-working-directory")
     flags |> push(spelled_absolute(spelled_root))
