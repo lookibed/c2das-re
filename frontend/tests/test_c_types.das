@@ -492,6 +492,48 @@ def test_attribute_errors_kinds(t : T?) {
     ])
 }
 
+[test(description = "a fallthrough annotation whose next statement in clang's flow is no switch label - another statement, a plain label, a variable's declaration, the end of the switch, of a loop's body or of a statement expression - is clang's error at the annotation")]
+def test_attribute_errors_fallthrough_places(t : T?) {
+    rejected_as_clang(t, [
+        // clang refuses, probe: j2b_fallthrough_end
+        ("int f(int r) \{ switch (r) \{ case 0: r = 1; __attribute__((fallthrough)); \} return r; \}", "1:44: fallthrough annotation does not directly precede switch label"),
+        // clang refuses, probe: j2b_fallthrough_nolabel
+        ("int f(int r) \{ switch (r) \{ case 0: __attribute__((fallthrough)); r = 1; case 1: r += 3; \} return r; \}", "1:37: fallthrough annotation does not directly precede switch label"),
+        // clang refuses, probe: j2d_ft_before_label
+        ("int f(int r) \{ switch (r) \{ case 0: r = 1; __attribute__((__fallthrough__)); lab: case 1: r += 3; \} return r; \}", "1:44: fallthrough annotation does not directly precede switch label"),
+        // clang refuses, probe: j2d_ft_nested_block_end
+        ("int f(int r) \{ switch (r) \{ case 0: \{ r = 1; __attribute__((fallthrough)); \} \} return r; \}", "1:46: fallthrough annotation does not directly precede switch label"),
+        // clang refuses, probe: j2d_ft_in_if_nolabel
+        ("int f(int r) \{ switch (r) \{ case 0: if (r == 0) \{ __attribute__((fallthrough)); \} r = 1; case 1: r += 3; \} return r; \}", "1:51: fallthrough annotation does not directly precede switch label"),
+        // clang refuses, probe: j2d_ft_loop_in_switch
+        ("int f(int r) \{ switch (r) \{ case 0: while (r < 1) \{ r++; __attribute__((fallthrough)); \} case 1: r += 3; \} return r; \}", "1:58: fallthrough annotation does not directly precede switch label"),
+        // clang refuses, probe: j2d_ft_do0
+        ("int f(int r) \{ switch (r) \{ case 0: do \{ r = 1; __attribute__((fallthrough)); \} while (0); case 1: r += 3; \} return r; \}", "1:49: fallthrough annotation does not directly precede switch label"),
+        // clang refuses, probe: j2d_ft_loop_case
+        ("int f(int r) \{ switch (r) \{ case 0: for (;;) \{ case 1: r += 3; if (r > 5) break; __attribute__((fallthrough)); \} \} return r; \}", "1:82: fallthrough annotation does not directly precede switch label"),
+        // clang refuses, probe: j2d_ft_two
+        ("int f(int r) \{ switch (r) \{ case 0: r = 1; __attribute__((fallthrough)); __attribute__((fallthrough)); case 1: r += 3; \} return r; \}", "1:44: fallthrough annotation does not directly precede switch label"),
+        // clang refuses, probe: j2d_ft_then_decl
+        ("int f(int r) \{ switch (r) \{ case 0: r = 1; __attribute__((fallthrough)); int z; case 1: r += 3; \} return r; \}", "1:44: fallthrough annotation does not directly precede switch label"),
+        // clang refuses, probe: j2d_ft_then_extern
+        ("int f(int r) \{ switch (r) \{ case 0: r = 1; __attribute__((fallthrough)); extern int q; case 1: r += 3; \} return r; \}", "1:44: fallthrough annotation does not directly precede switch label"),
+        // clang refuses, probe: j2d_ft_then_static_init
+        ("int f(int r) \{ switch (r) \{ case 0: r = 1; __attribute__((fallthrough)); static int z = 4; case 1: r += 3; \} return r; \}", "1:44: fallthrough annotation does not directly precede switch label"),
+        // clang refuses, probe: j2d_ft_break_end
+        ("int f(int r) \{ switch (r) \{ case 0: r = 1; break; __attribute__((fallthrough)); \} return r; \}", "1:51: fallthrough annotation does not directly precede switch label"),
+        // clang refuses, probe: j2d_ft_if0
+        ("int f(int r) \{ switch (r) \{ case 0: r = 1; if (0) \{ __attribute__((fallthrough)); \} r = 2; case 1: r += 3; \} return r; \}", "1:53: fallthrough annotation does not directly precede switch label"),
+        // clang refuses, probe: j2d_ft_goto_after
+        ("int f(int r) \{ switch (r) \{ case 0: r = 1; __attribute__((fallthrough)); goto x; case 1: x: r += 3; \} return r; \}", "1:44: fallthrough annotation does not directly precede switch label"),
+        // clang refuses, probe: j2d_ft_stmt_expr
+        ("int f(int r) \{ switch (r) \{ case 0: (void)(\{ r = 1; __attribute__((fallthrough)); \}); case 1: r += 3; \} return r; \}", "1:53: fallthrough annotation does not directly precede switch label"),
+        // clang refuses, probe: j2d_ft_stmt_expr
+        ("int f(int r) \{ switch (r) \{ case 0: (\{ r = 1; __attribute__((fallthrough)); \}); case 1: r += 3; \} return r; \}", "1:47: fallthrough annotation does not directly precede switch label"),
+        // clang refuses, probe: j2d_ft_in_label_sub (an attribute after a label is the label's)
+        ("int f(int r) \{ switch (r) \{ case 0: r = 1; goto l; l: __attribute__((fallthrough)); case 1: r += 3; \} return r; \}", "1:70: 'fallthrough' attribute cannot be applied to a declaration")
+    ])
+}
+
 [test(description = "an attribute argument clang rejects - a non-string where clang's parser wants a string literal, a wrong argument count, an alignment no power of two, an unknown TLS model, a nonnull or format index out of the parameters - is clang's error at clang's place")]
 def test_attribute_errors_arguments(t : T?) {
     rejected_as_clang(t, [
@@ -635,7 +677,15 @@ def test_attribute_errors_neighbours(t : T?) {
         "static void lg(const char *f) __attribute__((format(printf, 1, 3)));",
         "static void lg(const char *f, ...) __attribute__((format(printf, 1, 0)));",
         "int f(int r) \{ switch (r) \{ case 0: r = 1; __attribute__((fallthrough)); case 1: r += 3; \} return r; \}",
-        "int f(int r) \{ switch (r) \{ case 0: \{ r = 1; __attribute__((fallthrough)); \} case 1: r += 3; \} return r; \}"
+        "int f(int r) \{ switch (r) \{ case 0: \{ r = 1; __attribute__((fallthrough)); \} case 1: r += 3; \} return r; \}",
+        "int f(int r) \{ switch (r) \{ case 0: r = 1; __attribute__((fallthrough)); ; case 1: r += 3; \} return r; \}",
+        "int f(int r) \{ switch (r) \{ case 0: r = 1; __attribute__((fallthrough)); typedef int T; struct S \{ int a; \}; enum \{ EA = 2 \}; _Static_assert(1, \"x\"); int g(void); \{ \} case 1: r += 3; \} return r; \}",
+        "int f(int r) \{ switch (r) \{ case 0: r = 1; __attribute__((fallthrough)); \{ case 2: r += 1; \} case 1: r += 3; \} return r; \}",
+        "int f(int r) \{ int s = 0; switch (r) \{ case 0: switch (s) \{ case 0: r = 1; __attribute__((fallthrough)); \} case 1: r += 3; \} return r; \}",
+        "int f(int r) \{ switch (r) \{ case 0: if (r) \{ r = 1; __attribute__((fallthrough)); \} else \{ r = 2; __attribute__((fallthrough)); \} case 1: r += 3; \} return r; \}",
+        "int f(int r) \{ switch (r) \{ case 0: if (r) r = 1; else __attribute__((fallthrough)); default: r += 3; \} return r; \}",
+        "int f(int r) \{ switch (r) \{ case 0: return 1; __attribute__((fallthrough)); case 1: r += 3; \} return r; \}",
+        "int f(int r) \{ switch (r) \{ case 0: __attribute__((fallthrough)); case 1: r += 3; \} return r; \}"
     ]
     for (text in accepted) {
         t |> equal(starts_with(types_of(text), "error"), false, text)

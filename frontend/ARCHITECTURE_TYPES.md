@@ -236,5 +236,13 @@ parameters of a non-variadic function, a `format` string index of 0 or past the 
 non-zero first-argument index of a variadic function other than one past them (at the name).
 A member's and a parameter's lists are judged the same way, as
 the member and the parameter are built. A null statement's `fallthrough` outside every switch is
-clang's error at its name. Each kind and argument shape is clang's, probed against a neighbour
+clang's error at its name; one after a label is the label's attribute, clang's declaration error
+at its name. Once a function body is built, a `fallthrough` statement whose next statement in
+clang's flow graph is no `case` or `default` label is clang's error at the statement
+(`fallthrough_precedes_label`): the next statement of its block, passing the ones the graph keeps
+nothing of (a null statement, a typedef, a tag or prototype declaration, a static assertion, an
+empty block, a block entered at a label), and past a block's, a branch's, a label's or a switch's
+end the statement after it; the end of a loop's body, of a statement expression or of the function
+is no label. The graph's reachability plays no part in the verdict: an unreachable annotation is
+judged the same way. Each kind and argument shape is clang's, probed against a neighbour
 clang accepts; the indexes of `nonnull` and `format` are read as single literals.

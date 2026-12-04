@@ -20,6 +20,10 @@ require c_consts public
 //! The producer Dumper C names in the C-IR it writes (`docs/c-ir-spec.md` section 1).
 let C_IR_PRODUCER = "c2das-dumper-c 0.1"
 
+let private FLOW_LABEL = 0 //!< a statement clang's flow graph enters at a switch label
+let private FLOW_OTHER = 1 //!< a statement it enters at anything else
+let private FLOW_PASSED = 2 //!< a statement it keeps nothing of
+
 //! Open the builder over the dialect `target` with an empty unit; `library_dir` is the own libc
 //! headers' folder (`c_types_open`), `program_dir` the program root ("": every other file is the
 //! program's), each with `/` last.
@@ -556,19 +560,107 @@ def private alignment_unread(var r : CIr; var p : CParser; specs, id : int) : bo
     return false
 }
 
+// the name of the first `fallthrough` among attributes `at`, -1 for none
+def private fallthrough_name(p : CParser; at : int) : int {
+    var found = -1
+    c_each_attribute(p, at) $(t) {
+        let word = c_spelling(p.unit, t)
+        if (found < 0 && (word == "fallthrough" || word == "__fallthrough__")) {
+            found = t
+        }
+    }
+    return found
+}
+
 // false with clang's error set when the attributes `at` of a null statement hold a `fallthrough`
 // outside every switch
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
 def private fallthrough_placed(var r : CIr; p : CParser; at : int) : bool {
-    var misplaced = -1
-    c_each_attribute(p, at) $(t) {
-        let word = c_spelling(p.unit, t)
-        if (misplaced < 0 && r.switch_t < 0 && (word == "fallthrough" || word == "__fallthrough__")) {
-            misplaced = t
-        }
-    }
+    let misplaced = r.switch_t < 0 ? fallthrough_name(p, at) : -1
     return true if (misplaced < 0)
     c_clang_error(r, c_where(p.unit, misplaced), "fallthrough annotation is outside switch statement")
+    return false
+}
+
+// how statement `s` meets the flow that enters it in clang's flow graph: FLOW_LABEL at a switch
+// label, FLOW_PASSED when the graph keeps nothing of it, FLOW_OTHER at anything else
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def private flow_entry(var p : CParser; s : int) : int {
+    let n = p.ast.nodes[s]
+    if (n.kind == CNode.CASE || n.kind == CNode.DEFAULT) {
+        return FLOW_LABEL
+    } elif (n.kind == CNode.COMPOUND) {
+        return flow_of_sequence(p, n.a, FLOW_PASSED)
+    } elif (n.kind == CNode.NULL_STMT) {
+        return fallthrough_name(p, n.d) < 0 ? FLOW_PASSED : FLOW_OTHER
+    } elif (n.kind == CNode.STATIC_ASSERT) {
+        return FLOW_PASSED
+    } elif (n.kind == CNode.DECL) {
+        return FLOW_PASSED if (c_declares_typedef(p, n.a))
+        var id = n.b
+        while (id >= 0) {
+            return FLOW_OTHER if (c_name_function(p.ast, p.ast.nodes[id].a) < 0)
+            id = p.ast.nodes[id].next
+        }
+        return FLOW_PASSED
+    }
+    return FLOW_OTHER
+}
+
+// how the statements from `item` on meet the flow, `after` when the graph keeps none of them
+def private flow_of_sequence(var p : CParser; item : int; after : int) : int {
+    var at = item
+    while (at >= 0) {
+        let entry = flow_entry(p, at)
+        return entry if (entry != FLOW_PASSED)
+        at = p.ast.nodes[at].next
+    }
+    return after
+}
+
+// the first `fallthrough` statement under statement `s` whose successor in clang's flow is no switch
+// label, -1 for none; `follow` is how the flow after `s` meets its next statement
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def private fallthrough_misplaced(var p : CParser; s : int; follow : int) : int {
+    return -1 if (s < 0)
+    let n = p.ast.nodes[s]
+    if (n.kind == CNode.NULL_STMT) {
+        return follow != FLOW_LABEL && fallthrough_name(p, n.d) >= 0 ? n.tok : -1
+    } elif (n.kind == CNode.COMPOUND) {
+        var item = n.a
+        while (item >= 0) {
+            let next = p.ast.nodes[item].next
+            let found = fallthrough_misplaced(p, item, flow_of_sequence(p, next, follow))
+            return found if (found >= 0)
+            item = next
+        }
+        return -1
+    } elif (n.kind == CNode.CASE) {
+        return fallthrough_misplaced(p, n.c, follow)
+    } elif (n.kind == CNode.DEFAULT || n.kind == CNode.DO) {
+        return fallthrough_misplaced(p, n.a, n.kind == CNode.DO ? FLOW_OTHER : follow)
+    } elif (n.kind == CNode.LABEL || n.kind == CNode.SWITCH) {
+        return fallthrough_misplaced(p, n.b, follow)
+    } elif (n.kind == CNode.WHILE) {
+        return fallthrough_misplaced(p, n.b, FLOW_OTHER)
+    } elif (n.kind == CNode.FOR) {
+        return fallthrough_misplaced(p, n.d, FLOW_OTHER)
+    } elif (n.kind == CNode.IF) {
+        let found = fallthrough_misplaced(p, n.b, follow)
+        return found >= 0 ? found : fallthrough_misplaced(p, n.c, follow)
+    } elif (n.kind == CNode.EXPR_STMT) {
+        return fallthrough_misplaced(p, statement_block(p, n.a), FLOW_OTHER)
+    }
+    return -1
+}
+
+// false with clang's error set at the first `fallthrough` statement of function body `body` that
+// precedes no switch label
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def private fallthrough_precedes_label(var r : CIr; var p : CParser; body : int) : bool {
+    let misplaced = fallthrough_misplaced(p, body, FLOW_OTHER)
+    return true if (misplaced < 0)
+    c_clang_error(r, c_where(p.unit, misplaced), "fallthrough annotation does not directly precede switch label")
     return false
 }
 
@@ -699,6 +791,29 @@ def private label_colon(p : CParser; n : CNodeRec) : int {
     return t
 }
 
+// the marker of `case` node `n` into `into`, a range's markers for a GNU range; false with the
+// error set at a case outside a switch, a value no constant or one the switch has
+def private case_marker(var r : CIr; var p : CParser; n : CNodeRec; at : CirLoc; var into : array<CirStmt?>) : bool {
+    var v = 0l
+    if (r.switch_t < 0) {
+        c_reject(r, p, n.tok, "a case label outside a switch")
+        return false
+    }
+    return false if (!c_case_value(r, p, n.a, n.tok, v))
+    return case_range(r, p, n, v, at, into) if (n.b >= 0)
+    // clang converts each value to the controlling type before it compares them; the C-IR
+    // holds the value as Dumper A writes it (`c_case_value`)
+    let converted = c_converted(r, r.switch_t, v)
+    let taken = case_taken(r, converted, converted, n.tok + 1, false)
+    if (taken >= 0) {
+        c_reject(r, p, taken, "a duplicate case value")
+        return false
+    }
+    r.cases[converted] = true
+    into |> push(new CirStmt(s = "case", v = v, is_char = is_char_constant(p, n.a), loc = at))
+    return true
+}
+
 // statement node `s` as C-IR statements into `into`, in Dumper A's order: a block's declarations
 // as their statements, `case`, `default` and a label as a marker before the statement under them,
 // every expression with its conversions; false with the error set at a statement not built yet
@@ -713,30 +828,16 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
         return static_assertion(r, p, n)
     } elif (n.kind == CNode.LABEL || n.kind == CNode.CASE || n.kind == CNode.DEFAULT) {
         if (n.kind == CNode.LABEL) {
+            let labelled = fallthrough_name(p, n.d)
+            if (labelled >= 0) {
+                c_clang_error(r, c_where(p.unit, labelled), "'fallthrough' attribute cannot be applied to a declaration")
+                return false
+            }
             into |> push(new CirStmt(s = "label", label_name = c_symbol_text(p.unit, n.a), loc = at))
         } elif (n.kind == CNode.DEFAULT) {
             into |> push(new CirStmt(s = "default", loc = at))
-        } else {
-            var v = 0l
-            if (r.switch_t < 0) {
-                c_reject(r, p, n.tok, "a case label outside a switch")
-                return false
-            }
-            return false if (!c_case_value(r, p, n.a, n.tok, v))
-            if (n.b >= 0) {
-                return false if (!case_range(r, p, n, v, at, into))
-            } else {
-                // clang converts each value to the controlling type before it compares them; the C-IR
-                // holds the value as Dumper A writes it (`c_case_value`)
-                let converted = c_converted(r, r.switch_t, v)
-                let taken = case_taken(r, converted, converted, n.tok + 1, false)
-                if (taken >= 0) {
-                    c_reject(r, p, taken, "a duplicate case value")
-                    return false
-                }
-                r.cases[converted] = true
-                into |> push(new CirStmt(s = "case", v = v, is_char = is_char_constant(p, n.a), loc = at))
-            }
+        } elif (!case_marker(r, p, n, at, into)) {
+            return false
         }
         let sub = n.kind == CNode.LABEL ? n.b : n.kind == CNode.DEFAULT ? n.a : n.c
         if (sub < 0) {
@@ -1052,7 +1153,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     }
     r.ret = r.pool[t].ret
     var body : array<CirStmt?>
-    ok = ok && statement(r, p, n.d, name, body)
+    ok = ok && statement(r, p, n.d, name, body) && fallthrough_precedes_label(r, p, n.d)
     c_types_scope_close(r)
     c_ir_close(r)
     if (ok) {
