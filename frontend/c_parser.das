@@ -50,7 +50,41 @@ struct CParser {
     hint_values : table<int; int>       //!< per loop option whose count clang's parser reads as an expression (`PpLoopOption.expr_first`), the expression's node
     hint_conflicts : table<int; tuple<annot : int; col : int; text : string>> //!< per loop whose hints' options disagree, its `for`, `while` or `do` token: their check's error, raised once the loop is read
     hinted_loops : table<int; int2>     //!< per loop whose hints hold such a count, its `for`, `while` or `do` token: the hints' annotation tokens, first and past the last, checked once the builder has the counts' values
+    fp : CFpOptions                     //!< the floating-point options in force at the cursor
+    fp_pushed : array<CFpOptions>       //!< `#pragma float_control`'s stack of options, pushed and popped at file scope
+    fp_eval_set : bool                  //!< a `#pragma clang fp eval_method` acted on in a scope still open (clang's last eval-method pragma place is valid)
+    fp_states : array<CFpOptions>       //!< the options of each place `fp_at` names; the first, the default
+    fp_at : table<int; int>             //!< per compound statement's `{` and external declaration's first token read under options other than the default, its `fp_states` entry
+    fp_state : int                      //!< the `fp_states` entry `fp` is, -1 once a pragma changed it
 }
+
+//! clang's floating-point options in force at a place of the unit (its `FPOptions`), as the
+//! floating-point pragmas set them (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-fp-state`).
+struct CFpOptions {
+    contract : PpFpContract     //!< `unset`: C's default, on
+    reassociate : bool
+    reciprocal : bool
+    no_signed_zeros : bool  //!< with `no_nans`, `no_infs` and `approx_func`, what `float_control(precise, off)` sets and `(precise, on)` clears
+    no_nans : bool
+    no_infs : bool
+    approx_func : bool
+    exceptions : PpFpExceptions //!< the exception mode a pragma gave; `unset`: strict under `fenv_access`, else ignore (`c_fp_exceptions`)
+    eval_method : PpFpEval      //!< `unset`: the target's, source
+    fenv_access : bool
+    cx_limited_range : bool
+    round : PpFpRound           //!< `#pragma STDC FENV_ROUND`'s mode; `unset`: clang's default, dynamic, which it reads as to-nearest unless `fenv_access`
+}
+
+//! The exception mode options `o` give (clang's `FPOptions::getExceptionMode`): the one a pragma set,
+//! else strict under `FENV_ACCESS ON` and ignore without it.
+def c_fp_exceptions(o : CFpOptions) : PpFpExceptions {
+    return o.exceptions if (o.exceptions != PpFpExceptions.unset)
+    return o.fenv_access ? PpFpExceptions.strict : PpFpExceptions.ignore
+}
+
+//! The floating-point options the builder reads at token `tok`, a compound statement's `{` or an
+//! external declaration's first token (`CParser.fp_at`).
+def c_fp_at(p : CParser; tok : int) : CFpOptions => p.fp_states[p.fp_at?[tok] ?? 0]
 
 //! The deepest nesting the parser takes, in levels (`ARCHITECTURE_PARSER.md` section 19 lists what
 //! opens one); past it the input is refused. 256 levels of the costliest form fit a 256 KiB stack
@@ -119,6 +153,13 @@ def private parser_reset(var p : CParser; clean, msvc : bool) : bool {
     p.prototype_bindings |> clear()
     p.hint_values |> clear()
     p.hinted_loops |> clear()
+    p.fp = CFpOptions()
+    p.fp_pushed |> clear()
+    p.fp_eval_set = false
+    p.fp_states |> clear()
+    p.fp_states |> push(CFpOptions())
+    p.fp_at |> clear()
+    p.fp_state = 0
     p.hint_conflicts |> clear()
     p.failed = false
     p.failed_at = -1
@@ -536,9 +577,9 @@ def private enumerators(var p : CParser) : int {
 def private member_declarations(var p : CParser) : int {
     var list = CList()
     while (!p.failed && kind(p) != int(CTok.RBRACE) && !closes_at_end(p, CTok.RBRACE)) {
-        if (pass_pragmas(p, false, true, false)) {
+        if (pass_pragmas(p, CFpPlace.none, true, false)) {
             continue
-        } elif (annot(p) == CAnnot.stdc || annot(p) == CAnnot.ms_struct || annot(p) == CAnnot.loop) {
+        } elif (annot(p) == CAnnot.fp || annot(p) == CAnnot.ms_struct || annot(p) == CAnnot.loop) {
             stop(p, "this pragma cannot appear in struct declaration")
             break
         } elif (accept(p, CTok.SEMI)) {
@@ -728,7 +769,7 @@ def private specifiers(var p : CParser; place : CSpecifiers; var typed : bool&) 
     var set = 0
     var storage = 0
     while (!p.failed) {
-        continue if (pass_pragmas(p, false, false, false))
+        continue if (pass_pragmas(p, CFpPlace.none, false, false))
         let k = kind(p)
         let is_storage = k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)
         if (is_storage && place == CSpecifiers.PARAMETER && k != int(CTok.REGISTER)) {
@@ -1947,36 +1988,169 @@ def c_declaration(var p : CParser) : int => declaration(p, CPlace.BLOCK, -1)
 //! the annotation of a pragma at the cursor (`CAnnot`), `none` for any other token
 def private annot(p : CParser) : CAnnot => kind(p) == int(CTok.UNKNOWN) ? p.unit.toks[p.pos].annot : CAnnot.none
 
-//! the pragma annotations at the cursor clang's parser takes here passed by: a pack's, a STDC one's
-//! when `stdc` (file scope and a compound statement's start), an `align=` one's when `align` (any
+//! Where clang's parser takes a floating-point pragma's annotation: nowhere, at file scope, at a
+//! compound statement's start.
+enum private CFpPlace {
+    none
+    file
+    compound
+}
+
+//! the pragma annotations at the cursor clang's parser takes here passed by: a pack's, a floating-point
+//! one's at `fp` (file scope and a compound statement's start), acted on (`fp_act`), an `align=` one's when `align` (any
 //! place but declaration specifiers), a `ms_struct` one's when `ms` (file scope, a compound
 //! statement's start, a statement's place); true when one was
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-annotations")]
-def private pass_pragmas(var p : CParser; stdc, align, ms : bool) : bool {
+def private pass_pragmas(var p : CParser; fp : CFpPlace; align, ms : bool) : bool {
     let at = p.pos
-    while (annot(p) == CAnnot.pack || (stdc && annot(p) == CAnnot.stdc) || (align && annot(p) == CAnnot.align) || (ms && annot(p) == CAnnot.ms_struct)) {
+    while (annot(p) == CAnnot.pack || (fp != CFpPlace.none && annot(p) == CAnnot.fp) || (align && annot(p) == CAnnot.align) || (ms && annot(p) == CAnnot.ms_struct)) {
+        if (annot(p) == CAnnot.fp) {
+            fp_act(p, fp == CFpPlace.file)
+            break if (p.failed)
+        }
         p.pos++
     }
     return p.pos != at
 }
 
-//! a STDC pragma's annotation at the cursor, which clang's parser takes only at file scope or a
+//! the floating-point pragma whose annotation is at the cursor acted on as clang's Sema acts on it, at
+//! file scope when `file`: the options it sets into `p.fp`, `float_control`'s stack pushed or popped, or
+//! clang's error where the options in force or the place forbid it
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-fp-state")]
+def private fp_act(var p : CParser; file : bool) {
+    let entry = p.unit.toks[p.pos].annot_pragma
+    let fp = p.unit.pp.pragmas[entry].fp
+    p.fp_state = -1
+    if (fp.control != PpFloatControl.none) {
+        float_control_act(p, fp, file)
+    } elif (p.unit.pp.pragmas[entry].head == "STDC") {
+        stdc_act(p, fp)
+    } else {
+        clang_fp_act(p, fp)
+    }
+}
+
+// whether options `o` are precise (clang's `isPreciseFPEnabled`): none of the value-changing ones `float_control(precise, off)` sets
+def private fp_precise(o : CFpOptions) : bool => !o.reassociate && !o.no_signed_zeros && !o.reciprocal && !o.approx_func
+
+// `float_control(precise, on|off)` into `o`, contraction on or fast with it
+def private set_fp_precise(var o : CFpOptions; on : bool) {
+    o.reassociate = !on
+    o.reciprocal = !on
+    o.no_signed_zeros = !on
+    o.no_nans = !on
+    o.no_infs = !on
+    o.approx_func = !on
+    o.contract = on ? PpFpContract.on : PpFpContract.fast
+}
+
+// `#pragma float_control` acted on, at file scope when `file`
+def private float_control_act(var p : CParser; fp : PpFpPragma; file : bool) {
+    let push = fp.control == PpFloatControl.push || fp.control_push
+    if ((push || fp.control == PpFloatControl.pop) && !file) {
+        stop(p, "'#pragma float_control push/pop' can only appear at file or namespace scope or within a language linkage specification")
+        return
+    } elif (fp.control == PpFloatControl.precise && !fp.control_on && c_fp_exceptions(p.fp) == PpFpExceptions.strict) {
+        stop(p, "'#pragma float_control(precise, off)' is illegal when except is enabled")
+        return
+    } elif (fp.control == PpFloatControl.precise && !fp.control_on && p.fp.fenv_access) {
+        stop(p, "'#pragma float_control(precise, off)' is illegal when fenv_access is enabled")
+        return
+    } elif (fp.control == PpFloatControl.except && fp.control_on && !fp_precise(p.fp)) {
+        stop(p, "'#pragma float_control(except, on)' is illegal when precise is disabled")
+        return
+    }
+    if (push) {
+        p.fp_pushed |> push(p.fp)
+    }
+    if (fp.control == PpFloatControl.precise) {
+        set_fp_precise(p.fp, fp.control_on)
+    } elif (fp.control == PpFloatControl.except) {
+        p.fp.exceptions = fp.control_on ? PpFpExceptions.strict : PpFpExceptions.ignore
+    } elif (fp.control == PpFloatControl.pop && !empty(p.fp_pushed)) {
+        p.fp = p.fp_pushed[length(p.fp_pushed) - 1]
+        p.fp_pushed |> pop()
+    }
+}
+
+// a `#pragma STDC` switch or `FENV_ROUND` acted on
+def private stdc_act(var p : CParser; fp : PpFpPragma) {
+    if (fp.fenv_access == PpFpSwitch.on && !fp_precise(p.fp)) {
+        stop(p, "'#pragma STDC FENV_ACCESS ON' is illegal when precise is disabled")
+        return
+    }
+    if (fp.contract != PpFpContract.unset) {
+        p.fp.contract = fp.contract
+    }
+    if (fp.fenv_access != PpFpSwitch.unset) {
+        p.fp.fenv_access = fp.fenv_access == PpFpSwitch.on
+    }
+    if (fp.cx_limited_range != PpFpSwitch.unset) {
+        p.fp.cx_limited_range = fp.cx_limited_range == PpFpSwitch.on
+    }
+    if (fp.round != PpFpRound.unset) {
+        p.fp.round = fp.round
+    }
+}
+
+// a `#pragma clang fp` acted on, its options in the order clang's parser hands them to Sema: reassociate,
+// reciprocal, contract, exceptions, eval_method
+def private clang_fp_act(var p : CParser; fp : PpFpPragma) {
+    if (p.fp_eval_set && (fp.reassociate == PpFpSwitch.on || fp.reciprocal == PpFpSwitch.on)) {
+        let option = fp.reassociate == PpFpSwitch.on ? "reassociate" : "reciprocal"
+        stop(p, "'#pragma clang fp eval_method' cannot be used with '#pragma clang fp {option}'")
+        return
+    }
+    if (fp.reassociate != PpFpSwitch.unset) {
+        p.fp.reassociate = fp.reassociate == PpFpSwitch.on
+    }
+    if (fp.reciprocal != PpFpSwitch.unset) {
+        p.fp.reciprocal = fp.reciprocal == PpFpSwitch.on
+    }
+    if (fp.contract != PpFpContract.unset) {
+        p.fp.contract = fp.contract
+    }
+    if (fp.exceptions != PpFpExceptions.unset) {
+        p.fp.exceptions = fp.exceptions
+    }
+    if (fp.eval_method != PpFpEval.unset) {
+        p.fp.eval_method = fp.eval_method
+        p.fp_eval_set = true
+    }
+}
+
+//! the options in force at token `tok`, a compound statement's `{` (past its leading pragmas) or an
+//! external declaration's first token, kept for the builder (`c_fp_at`)
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-fp-state")]
+def private fp_mark(var p : CParser; tok : int) {
+    if (p.fp_state < 0) {
+        p.fp_states |> push(p.fp)
+        p.fp_state = length(p.fp_states) - 1
+    }
+    if (p.fp_state != 0) {
+        p.fp_at[tok] = p.fp_state
+    }
+}
+
+//! a floating-point pragma's annotation at the cursor, which clang's parser takes only at file scope or a
 //! compound statement's start, refused with clang's text
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-annotations")]
 def private misplaced_pragma(var p : CParser) {
-    let text = p.unit.pp.pragmas[p.unit.toks[p.pos].annot_pragma].text
+    let entry = p.unit.toks[p.pos].annot_pragma
+    let text = p.unit.pp.pragmas[entry].text
     let rest = slice(text, find(text, " ") + 1)
     let word = find(rest, " ") < 0 ? rest : slice(rest, 0, find(rest, " "))
-    let name = word == "FP_CONTRACT" ? "fp_contract" : "STDC {word}"
+    let head = p.unit.pp.pragmas[entry].head
+    let name = head == "float_control" ? head : head != "STDC" ? "clang fp" : word == "FP_CONTRACT" ? "fp_contract" : "STDC {word}"
     stop(p, "'#pragma {name}' can only appear at file scope or at the start of a compound statement")
 }
 
 //! the pragma annotations at a statement's place passed by as clang's parser takes them there: a
-//! pack's, a loop hint's before a loop (`loop_hints`), a STDC one's refused (`misplaced_pragma`); true
+//! pack's, a loop hint's before a loop (`loop_hints`), a floating-point one's refused (`misplaced_pragma`); true
 //! when one was passed
 def private statement_pragmas(var p : CParser) : bool {
-    let passed = pass_pragmas(p, false, true, true)
-    if (annot(p) == CAnnot.stdc) {
+    let passed = pass_pragmas(p, CFpPlace.none, true, true)
+    if (annot(p) == CAnnot.fp) {
         misplaced_pragma(p)
     } elif (annot(p) == CAnnot.loop) {
         loop_hints(p)
@@ -2121,7 +2295,8 @@ def c_unit(var p : CParser) : int {
     var list = CList()
     while (!p.failed && kind(p) != int(CTok.EOF)) {
         p.decl_start = p.pos
-        continue if (pass_pragmas(p, true, true, true))
+        continue if (pass_pragmas(p, CFpPlace.file, true, true))
+        fp_mark(p, p.pos)
         c_append(p.ast, list, declaration(p, CPlace.FILE, -1))
     }
     raise_refusal(p)
@@ -2163,7 +2338,11 @@ def private compound(var p : CParser) : int {
     let at = p.pos
     return -1 if (!enter(p))
     p.pos++
-    pass_pragmas(p, true, true, true)
+    let outer_fp = p.fp
+    let outer_state = p.fp_state
+    let outer_eval = p.fp_eval_set
+    pass_pragmas(p, CFpPlace.compound, true, true)
+    fp_mark(p, at)
     c_scope_open(p)
     var items = CList()
     let body = p.body_at >= 0
@@ -2188,6 +2367,9 @@ def private compound(var p : CParser) : int {
     if (at == p.body_at) {
         p.body_at = -1
     }
+    p.fp = outer_fp
+    p.fp_state = outer_state
+    p.fp_eval_set = outer_eval
     c_scope_close(p)
     leave(p)
     return node(p, CNode.COMPOUND, at, 0, items.head)

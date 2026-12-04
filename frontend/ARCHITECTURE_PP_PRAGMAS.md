@@ -148,15 +148,15 @@ no parenthesized string is clang's error in both views, a well-formed one its wa
 ## 105. Pragma annotations in the C grammar {#pp-pragma-annotations}
 
 clang's preprocessor hands its parser an annotation token for a pack that acts and for a well-formed
-`STDC` pragma; the C reader makes the same token (`CToken.annot`, a `CTok.UNKNOWN` token), placed where
+floating-point pragma (section 114); the C reader makes the same token (`CToken.annot`, a `CTok.UNKNOWN` token), placed where
 clang places it - the word `pack`, a `_Pragma`, a `STDC` entry's `scoped_col` - and counted in
 `unit.annots` so `c_token_index` maps an `emitted` count past it. The parser passes it by where clang's
 does: a pack's at file scope, at a statement's place (a label then `}` with one between is clang's
 `expected statement`), between a record's members and anywhere in declaration specifiers (a parameter's,
 a member's, a type name's); an `align=` one's (`CAnnot.align`) where a pack's is but in declaration
 specifiers; a `ms_struct` one's (`CAnnot.ms_struct`) at file scope and at any statement's place, while
-between members it is clang's "this pragma cannot appear in struct declaration"; a `STDC` one's at file
-scope and a compound statement's start, while at
+between members it is clang's "this pragma cannot appear in struct declaration"; a floating-point one's at file
+scope and a compound statement's start (section 115), while at
 another statement's place or between members it is clang's placement error at its place. Anywhere else
 it is refused as any `CTok.UNKNOWN` token is, with clang's text for that context: `expected expression`,
 `expected identifier or '('`, `expected ';' after top level declarator` where clang places a missing
@@ -225,6 +225,37 @@ before it stand at the hint. When a count is an expression, the check waits for 
 its value (`ARCHITECTURE_CONSTS.md#c-consts-loop-hints`).
 Between a record's members it is "this pragma cannot appear in struct declaration"; anywhere else it is
 refused as any `CTok.UNKNOWN` token is. A hint changes no value a program computes, so the C-IR has no trace of it, as Dumper A's.
+
+## 114. `#pragma clang fp` and `#pragma float_control` {#pp-pragma-fp}
+
+Both read their operands macro-expanded, as clang's handlers do (`fp_pragma`), in the compile view
+alone, keywords being no names (`pp.c_keywords`). `clang fp` takes options `contract`, `reassociate`,
+`reciprocal`, `exceptions`, `eval_method` (whose `double` is a keyword), each `(value)`, a later value
+of an option over an earlier one; `float_control` takes `(push)`, `(pop)` or `(precise|except[, on|off|push]
+[, push])`. The first malformed token is clang's error with its text; a token past a whole form is its
+warning and the pragma ignored. A well-formed one is an annotation at its name - a `_Pragma`'s operator -
+as a `STDC` switch or `FENV_ROUND` is (`scoped_col`), carrying the options it sets (`PpPragma.fp`; a
+`STDC` switch's `DEFAULT` is C's default). `__FLT_EVAL_METHOD__` is clang's builtin, 0; once an
+`eval_method` pragma stands, its expansion is clang's error until the scope it stood in ends: the
+brace depth of the tokens handed out marks it (`fp_eval_scope`), a block's at the token after its `}`,
+as clang's compound statement restores its state once that token is read; `-E` acts on no pragma.
+
+## 115. The floating-point options state {#pp-pragma-fp-state}
+
+The parser holds clang's `FPOptions` (`CParser.fp`, a `CFpOptions`): every annotation above is acted
+on where it is taken (`fp_act`) - file scope and a compound statement's start; elsewhere clang's
+placement error, `float_control` push or pop outside file scope its Sema error. `float_control(precise,
+off)` sets the value-changing options and fast contraction, `(precise, on)` clears them; it is refused
+under strict exceptions (the mode a pragma set, else strict under `FENV_ACCESS ON`) or `FENV_ACCESS`,
+`(except, on)` and `FENV_ACCESS ON` while any of them is set, `reassociate(on)` or `reciprocal(on)`
+once an `eval_method` pragma stands in an open scope (`fp_eval_set`). `clang fp` options act in clang's
+order: reassociate, reciprocal, contract, exceptions, eval_method. The `float_control` stack holds
+whole states (`fp_pushed`); a pop of an empty one is clang's warning. A compound statement restores
+the options and `fp_eval_set` at its `}`. Each compound statement's `{` and external declaration's
+first token record the options in force (`fp_mark`, `c_fp_at`); the builder reads them into `r.fp`
+there, so a constant expression and an operand read the options of their place. Of them only
+`eval_method` changes the C-IR, as Dumper A's (`ARCHITECTURE_EXPRS.md#c-exprs-operands`): contraction,
+reassociation and exception modes change no value at -O0.
 
 ## 111. `#pragma clang assume_nonnull` {#pp-pragma-nonnull}
 

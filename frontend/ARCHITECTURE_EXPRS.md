@@ -67,7 +67,9 @@ and a dereference of an object pointer are the lvalues. No conversion reaches th
 ## 40. Operand conversions {#c-exprs-operands}
 
 `c_promote` is clang's usual unary conversions: a value, then an integer narrower than `int`
-converted to `int` (C11 6.3.1.1p2; `float` stays `float`). `c_arith` is the usual arithmetic
+converted to `int` (C11 6.3.1.1p2); a floating value stays as it is unless `#pragma clang fp
+eval_method` puts `double` or `extended` in force (`r.fp`, `ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-fp-state`),
+which widens a narrower one to `double` or `long double`, as clang's Sema does. `c_arith` is the usual arithmetic
 conversions (6.3.1.8): both operands promoted, then the one not of the common type converted to it:
 the wider floating type; else the higher rank of one sign; an unsigned operand of rank at least the
 signed one's; a signed type wider than the unsigned one; else the unsigned type of the signed one's

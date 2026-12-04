@@ -181,6 +181,75 @@ struct PpPragma {
     hint_count : int
     hint_error : string //!< the error clang's parser gives the hint's operands where it takes the hint: an argument no option takes, a count out of range
     hint_error_col : int
+    fp : PpFpPragma     //!< a well-formed `STDC` switch, `FENV_ROUND`, `clang fp` or `float_control`: the floating-point options it sets
+}
+
+//! A floating-point option a pragma leaves (`unset`) or sets to off or on.
+enum PpFpSwitch {
+    unset
+    off
+    on
+}
+
+//! `contract`'s value (`#pragma clang fp contract`, `STDC FP_CONTRACT`), `unset` when a pragma leaves it.
+enum PpFpContract {
+    unset
+    off
+    on
+    fast
+}
+
+//! `exceptions`'s value (`#pragma clang fp exceptions`, `float_control(except, ...)`), `unset` when a pragma leaves it.
+enum PpFpExceptions {
+    unset
+    ignore
+    maytrap
+    strict
+}
+
+//! `eval_method`'s value (`#pragma clang fp eval_method`), `unset` when a pragma leaves it.
+enum PpFpEval {
+    unset
+    source
+    as_double
+    extended
+}
+
+//! `#pragma STDC FENV_ROUND`'s mode, `unset` when a pragma leaves it.
+enum PpFpRound {
+    unset
+    toward_zero
+    to_nearest
+    upward
+    downward
+    to_nearest_from_zero
+    dynamic
+}
+
+//! What `#pragma float_control` does: nothing (another pragma), set `precise` or `except` to `control_on`, push, pop.
+enum PpFloatControl {
+    none
+    precise
+    except
+    push
+    pop
+}
+
+//! The floating-point options one well-formed pragma sets, as clang's handler hands them to its parser
+//! (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-fp`): every one it leaves `unset`. A `STDC` switch's `DEFAULT`
+//! is C's default, `FP_CONTRACT` on, the others off.
+struct PpFpPragma {
+    contract : PpFpContract
+    reassociate : PpFpSwitch
+    reciprocal : PpFpSwitch
+    exceptions : PpFpExceptions
+    eval_method : PpFpEval
+    fenv_access : PpFpSwitch
+    cx_limited_range : PpFpSwitch
+    round : PpFpRound
+    control : PpFloatControl
+    control_on : bool   //!< `float_control(precise|except, on)`, or with no value
+    control_push : bool //!< `float_control(precise|except, on|off, push)`: the options pushed first
 }
 
 //! One option of a loop hint, as clang's compatibility check reads it: its category, a state or a
@@ -531,6 +600,10 @@ struct Preprocessor {
     sym_pop_macro : int
     loop_options : array<PpLoopOption>  //!< the options of every loop hint, each hint's in a run (`PpPragma.hint_first`)
     hint_tokens : array<PpOutToken>     //!< the tokens of every loop-hint count clang's parser reads as an expression (`PpLoopOption.expr_first`)
+    c_keywords : table<int; bool>       //!< the C keywords' symbols, which clang's pragma handlers read as no identifier; the C reader's to fill
+    brace_depth : int                   //!< the `{` handed out not yet closed by a `}`
+    fp_eval_scopes : array<int>         //!< per `#pragma clang fp eval_method` clang's Sema has acted on and not yet forgotten, the `brace_depth` it stood at
+    fp_eval_closing : bool              //!< a `}` was just handed out: the scopes it closes end once the next token is
     section_flags : table<string; int>  //!< `#pragma clang section`'s section names, each with the flags its kind gives it
     pushed_macros : table<int; array<int>>  //!< `#pragma push_macro`'s saved definitions of a name, -1 for none, -3 for the builtin the name is
     last_tok : PpToken                  //!< the directive's last token read
@@ -572,7 +645,7 @@ def private intern_text(var pp : Preprocessor; text : string) : int => intern_na
 
 //! clang's builtin names the expansion replaces by a value (`Preprocessor::RegisterBuiltinMacros`),
 //! which PP.2 alone hands out as names.
-let PP_EXPANDED_BUILTINS <- ["__FILE__", "__LINE__", "__COUNTER__", "__DATE__", "__TIME__", "__TIMESTAMP__", "__INCLUDE_LEVEL__",
+let PP_EXPANDED_BUILTINS <- ["__FILE__", "__LINE__", "__COUNTER__", "__DATE__", "__TIME__", "__TIMESTAMP__", "__INCLUDE_LEVEL__", "__FLT_EVAL_METHOD__",
                              "__BASE_FILE__", "__FILE_NAME__", "_Pragma"]
 
 def private name_id(var pp : Preprocessor; name : string) : int {
@@ -2841,13 +2914,30 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
     if (refused && length(pp.pragmas) > kept) {
         pp.pragmas[kept].refused = true
     }
+    if (length(pp.pragmas) > kept && !pp.print_view) {
+        parser_operands(pp, at, kept)
+    }
+}
+
+//! the operands of the ledger pragma `pp.pragmas[kept]` of `pp.line` at `at` that clang's parser reads, read as
+//! clang's compile reads them: a loop hint's (`loop_hint`), a `clang fp` or `float_control` one's (`fp_pragma`)
+def private parser_operands(var pp : Preprocessor; at : PpToken; kept : int) {
     let from = loop_hint_operands(pp)
-    if (length(pp.pragmas) > kept && !pp.print_view && from > 0) {
+    if (from > 0) {
         let pulled = pulled_operands(pp, from) {
             loop_hint(pp, at, from, pp.pragmas[kept])
         }
         if (!pulled) {
             loop_hint(pp, at, from, pp.pragmas[kept])
+        }
+    }
+    let fp_from = fp_operands(pp)
+    if (fp_from > 0) {
+        let pulled = pulled_operands(pp, fp_from) {
+            fp_pragma(pp, fp_from, kept)
+        }
+        if (!pulled) {
+            fp_pragma(pp, fp_from, kept)
         }
     }
 }
@@ -3105,12 +3195,14 @@ def private ledger_pragma(var pp : Preprocessor; at : PpToken) {
         return if (pragma_message(pp, 1))
     }
     var text = held_text(pp.line, pp.line_text)
-    let scoped_col = check_ledger_operands(pp, text)
+    var fp : PpFpPragma
+    let scoped_col = check_ledger_operands(pp, text, fp)
     return if (scoped_col < 0)
     let head = line_word(pp, 0)
     let head2 = length(pp.line) > 1 ? "{head} {line_word(pp, 1)}" : head
     pp.pragmas |> push(PpPragma(file = at.file, line = at.line, col = at.col, pname = pp.state.pname, pline = presumed_line(pp, at.line),
-                                emitted = pp.emitted, text = text, head = head, head2 = head2, unprinted = pp.in_unprinted_operands, scoped_col = scoped_col))
+                                emitted = pp.emitted, text = text, head = head, head2 = head2, unprinted = pp.in_unprinted_operands, scoped_col = scoped_col,
+                                fp = fp))
 }
 
 //! `push_macro` or `pop_macro` of `pp.line` done, malformed clang's error at its name
@@ -3122,17 +3214,17 @@ def private macro_pragma(var pp : Preprocessor) {
 }
 
 //! the operands of a ledger pragma clang checks: `clang diagnostic` and `GCC diagnostic`, and `STDC`;
-//! the `scoped_col` of the pragma (`stdc_operands`), -1 for a diagnostic pragma that does not act,
+//! the `scoped_col` of the pragma (`stdc_operands`, which sets `fp`), -1 for a diagnostic pragma that does not act,
 //! which clang's -E prints no line of and the ledger keeps no entry of; `text` the line clang's -E
 //! prints for a diagnostic pragma that acts
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-diagnostic")]
-def private check_ledger_operands(var pp : Preprocessor; var text : string&) : int {
+def private check_ledger_operands(var pp : Preprocessor; var text : string&; var fp : PpFpPragma&) : int {
     let n = length(pp.line)
     if (n >= 2 && (pp.line[0].sym == pp.sym_gcc || pp.line[0].sym == pp.sym_clang) && pp.line[1].sym == pp.sym_diagnostic) {
         text = diagnostic_operands(pp)
         return empty(text) ? -1 : 0
     } elif (n >= 1 && pp.line[0].sym == pp.sym_stdc) {
-        return stdc_operands(pp)
+        return stdc_operands(pp, fp)
     }
     return 0
 }
@@ -3144,7 +3236,8 @@ let private PP_STDC_SWITCHES = fixed_array<string>("FP_CONTRACT", "FENV_ACCESS",
 let private PP_STDC_SWITCH_VALUES = fixed_array<string>("ON", "OFF", "DEFAULT")
 
 //! the rounding modes `#pragma STDC FENV_ROUND` reads
-let private PP_STDC_ROUNDING = fixed_array<string>("FE_TOWARDZERO", "FE_TONEAREST", "FE_UPWARD", "FE_DOWNWARD", "FE_TONEARESTFROMZERO", "FE_DYNAMIC")
+let private PP_STDC_ROUNDING <- { "FE_TOWARDZERO" => PpFpRound.toward_zero, "FE_TONEAREST" => PpFpRound.to_nearest, "FE_UPWARD" => PpFpRound.upward,
+                                  "FE_DOWNWARD" => PpFpRound.downward, "FE_TONEARESTFROMZERO" => PpFpRound.to_nearest_from_zero, "FE_DYNAMIC" => PpFpRound.dynamic }
 
 //! whether token `i` of `pp.line` is a name `names` holds
 def private line_names_one_of(var pp : Preprocessor; i : int; names) : bool {
@@ -3160,9 +3253,9 @@ def private line_names_one_of(var pp : Preprocessor; i : int; names) : bool {
 //! form its warning at its token (`-E` gives none): a switch's `ON`, `OFF` or `DEFAULT` unexpanded,
 //! `FENV_ROUND`'s mode macro-expanded and unsupported once read; the pragma stays a ledger entry.
 //! The column clang's placement error names when the pragma is well-formed - a switch's name, the
-//! end of a `FENV_ROUND`'s line -, 0 when clang ignores it
+//! end of a `FENV_ROUND`'s line -, 0 when clang ignores it; the option it sets into `fp`
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-stdc")]
-def private stdc_operands(var pp : Preprocessor) : int {
+def private stdc_operands(var pp : Preprocessor; var fp : PpFpPragma&) : int {
     let n = length(pp.line)
     if (line_names_one_of(pp, 1, PP_STDC_SWITCHES)) {
         if (!line_names_one_of(pp, 2, PP_STDC_SWITCH_VALUES)) {
@@ -3174,6 +3267,7 @@ def private stdc_operands(var pp : Preprocessor) : int {
                 pp.expansion->operands_hand_on()
             }
         }
+        stdc_switch(pp, fp)
         return pp.line[1].col
     }
     if (!line_is(pp, 1, PpTok.IDENTIFIER) || pp_name(pp, pp.line[1].sym) != "FENV_ROUND") {
@@ -3182,26 +3276,42 @@ def private stdc_operands(var pp : Preprocessor) : int {
     }
     var col = 0
     let pulled = pulled_operands(pp, 2) {
-        col = fenv_round_mode(pp)
+        col = fenv_round_mode(pp, fp)
     }
     return col if (pulled)
     return 0 if (expand_unprinted_operands(pp, 2))
-    return fenv_round_mode(pp)
+    return fenv_round_mode(pp, fp)
 }
 
-//! the mode of `#pragma STDC FENV_ROUND` in `pp.line` checked as `stdc_operands` says; the column of
+//! the option a well-formed `#pragma STDC` switch of `pp.line` sets into `fp`, `DEFAULT` C's default
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-fp")]
+def private stdc_switch(var pp : Preprocessor; var fp : PpFpPragma&) {
+    let value = line_word(pp, 2)
+    let on = value == "ON" ? PpFpSwitch.on : PpFpSwitch.off
+    let name = line_word(pp, 1)
+    if (name == "FP_CONTRACT") {
+        fp.contract = value == "OFF" ? PpFpContract.off : PpFpContract.on
+    } elif (name == "FENV_ACCESS") {
+        fp.fenv_access = on
+    } else {
+        fp.cx_limited_range = on
+    }
+}
+
+//! the mode of `#pragma STDC FENV_ROUND` in `pp.line` checked as `stdc_operands` says, into `fp`; the column of
 //! the line's end when it is read, 0 when clang ignores the pragma
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-stdc")]
-def private fenv_round_mode(var pp : Preprocessor) : int {
+def private fenv_round_mode(var pp : Preprocessor; var fp : PpFpPragma&) : int {
     if (!operand_is(pp, 2, PpTok.IDENTIFIER)) {
         diagnose_compile(pp, length(pp.line) > 2 ? pp.line[2] : line_end(pp), "expected identifier in '#pragma FENV_ROUND' - ignored")
-    } elif (!line_names_one_of(pp, 2, PP_STDC_ROUNDING)) {
+    } elif (!key_exists(PP_STDC_ROUNDING, line_word(pp, 2))) {
         diagnose_compile(pp, pp.line[2], "invalid or unsupported rounding mode in '#pragma STDC FENV_ROUND' - ignored")
     } elif (operand_at(pp, 3)) {
         diagnose_compile(pp, pp.line[3], "extra tokens at end of '#pragma STDC FENV_ROUND' - ignored")
     } else {
         let end = line_end(pp)
         diagnose_compile(pp, end, "pragma STDC FENV_ROUND is not supported")
+        fp.round = PP_STDC_ROUNDING?[line_word(pp, 2)] ?? PpFpRound.unset
         return end.col
     }
     return 0
@@ -3443,8 +3553,28 @@ def pp_next_token(var pp : Preprocessor) : bool {
     let got = pp.expansion != null ? pp.expansion->next_token(pp) : pp_next_directive_token(pp)
     if (got) {
         pp.emitted++
+        fp_eval_scope(pp)
     }
     return got
+}
+
+//! the braces of the token just handed out counted, and the `#pragma clang fp eval_method` scopes the
+//! last `}` closed ended now, one token after it, as clang's compound statement restores its state once
+//! the token after its `}` is read
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-fp")]
+def private fp_eval_scope(var pp : Preprocessor) {
+    if (pp.fp_eval_closing) {
+        pp.fp_eval_closing = false
+        while (!empty(pp.fp_eval_scopes) && pp.fp_eval_scopes[length(pp.fp_eval_scopes) - 1] > pp.brace_depth) {
+            pp.fp_eval_scopes |> pop()
+        }
+    }
+    if (pp.tok.tok.kind == int(PpTok.LBRACE)) {
+        pp.brace_depth++
+    } elif (pp.tok.tok.kind == int(PpTok.RBRACE) && pp.brace_depth > 0) {
+        pp.brace_depth--
+        pp.fp_eval_closing = true
+    }
 }
 
 //! Read the next token of the directive layer into `pp.tok`, every directive done and every
@@ -3479,6 +3609,152 @@ def pp_next_directive_token(var pp : Preprocessor) : bool {
         return true
     }
     return false
+}
+
+//! where the operands of `#pragma clang fp` (2) or `#pragma float_control` (1) start in `pp.line`, 0 for another pragma
+def private fp_operands(var pp : Preprocessor) : int {
+    let word = line_word(pp, 0)
+    return 2 if (word == "clang" && line_word(pp, 1) == "fp")
+    return 1 if (word == "float_control")
+    return 0
+}
+
+//! `#pragma clang fp` or `#pragma float_control` of `pp.line`, its operands from `from`, read as clang's
+//! handler reads them into its ledger entry `pp.pragmas[kept]`: well-formed, the options it sets and the column of the annotation clang's
+//! parser takes it as - the pragma's name, a `_Pragma`'s operator -; malformed, clang's error or warning and no
+//! annotation
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-fp")]
+def private fp_pragma(var pp : Preprocessor; from, kept : int) {
+    var fp : PpFpPragma
+    let read = from == 2 ? clang_fp_options(pp, from, fp) : float_control_operands(pp, from, fp)
+    return if (!read)
+    pp.pragmas[kept].fp = fp
+    pp.pragmas[kept].scoped_col = pp.line[from - 1].col
+    if (fp.eval_method != PpFpEval.unset) {
+        pp.fp_eval_scopes |> push(pp.brace_depth)
+    }
+}
+
+//! whether operand `i` of `pp.line` is a name clang's lexer hands its pragma handlers as an identifier: no keyword
+def private fp_name_at(var pp : Preprocessor; i : int) : bool => operand_is(pp, i, PpTok.IDENTIFIER) && !key_exists(pp.c_keywords, pp.line[i].sym)
+
+//! clang's compile error `what` at operand `i` of `pp.line`, or at its end when it has none
+def private fp_error(var pp : Preprocessor; i : int; what : string) {
+    diagnose_compile_as(pp, PpSeverity.error, operand_at(pp, i) ? pp.line[i] : line_end(pp), what)
+}
+
+//! the `#pragma clang fp` options, each with the values it takes and how clang's error lists them (`PragmaFPKind` order)
+let private PP_FP_OPTIONS <- { "contract" => ("fast on off", "'fast' or 'on' or 'off'"), "reassociate" => ("on off", "'on' or 'off'"),
+                               "reciprocal" => ("on off", "'on' or 'off'"), "exceptions" => ("ignore maytrap strict", "'ignore', 'maytrap' or 'strict'"),
+                               "eval_method" => ("source double extended", "'source', 'double' or 'extended'") }
+
+//! the options of `#pragma clang fp` in `pp.line` from `from` into `fp` as clang's `PragmaFPHandler` reads them,
+//! macro-expanded: names each with one value in parentheses, a later value of a name over an earlier one; false
+//! after clang's error at the first malformed one, or its warning at a token after them, which no name is
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-fp")]
+def private clang_fp_options(var pp : Preprocessor; from : int; var fp : PpFpPragma&) : bool {
+    let expected = "expected 'contract', 'reassociate', 'reciprocal', or 'exceptions'"
+    if (!fp_name_at(pp, from)) {
+        fp_error(pp, from, "missing option; {expected}")
+        return false
+    }
+    var i = from
+    while (fp_name_at(pp, i)) {
+        let option = line_word(pp, i)
+        if (!key_exists(PP_FP_OPTIONS, option)) {
+            fp_error(pp, i, "invalid option '{option}'; {expected}")
+            return false
+        } elif (!operand_is(pp, i + 1, PpTok.LPAREN)) {
+            fp_error(pp, i + 1, "expected '('")
+            return false
+        }
+        let value = operand_at(pp, i + 2) ? line_word(pp, i + 2) : "\n"
+        let named = fp_name_at(pp, i + 2) || (option == "eval_method" && value == "double")
+        let values = PP_FP_OPTIONS?[option] ?? ("", "")
+        if (!named || find(" {values._0} ", " {value} ") < 0) {
+            fp_error(pp, i + 2, "unexpected argument '{value}' to '#pragma clang fp {option}'; expected {values._1}")
+            return false
+        } elif (!operand_is(pp, i + 3, PpTok.RPAREN)) {
+            fp_error(pp, i + 3, "expected ')'")
+            return false
+        }
+        set_fp_option(fp, option, value)
+        i += 4
+    }
+    if (operand_at(pp, i)) {
+        diagnose_compile(pp, pp.line[i], "extra tokens at end of '#pragma clang fp' - ignored")
+        return false
+    }
+    return true
+}
+
+// option `option` of `#pragma clang fp` set to `value`, one `PP_FP_OPTIONS` gives it, in `fp`
+def private set_fp_option(var fp : PpFpPragma&; option, value : string) {
+    let on = value == "on" ? PpFpSwitch.on : PpFpSwitch.off
+    if (option == "contract") {
+        fp.contract = value == "fast" ? PpFpContract.fast : value == "on" ? PpFpContract.on : PpFpContract.off
+    } elif (option == "reassociate") {
+        fp.reassociate = on
+    } elif (option == "reciprocal") {
+        fp.reciprocal = on
+    } elif (option == "exceptions") {
+        fp.exceptions = value == "strict" ? PpFpExceptions.strict : value == "maytrap" ? PpFpExceptions.maytrap : PpFpExceptions.ignore
+    } else {
+        fp.eval_method = value == "double" ? PpFpEval.as_double : value == "extended" ? PpFpEval.extended : PpFpEval.source
+    }
+}
+
+//! the operands of `#pragma float_control` in `pp.line` from `from` into `fp` as clang's
+//! `PragmaFloatControlHandler` reads them, macro-expanded: `(push)`, `(pop)`, or `(precise|except)` with `, on`,
+//! `, off` or `, push` after it and `, push` after `on` or `off`; false after clang's error at the first
+//! malformed token, or its warning at a token after the `)`
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-fp")]
+def private float_control_operands(var pp : Preprocessor; from : int; var fp : PpFpPragma&) : bool {
+    let malformed = "pragma float_control is malformed; use 'float_control(\{push|pop\})' or 'float_control(\{precise|except\}, \{on|off\} [,push])'"
+    if (!operand_is(pp, from, PpTok.LPAREN)) {
+        diagnose_compile_as(pp, PpSeverity.error, pp.line[from - 1], "expected '('")
+        return false
+    } elif (!fp_name_at(pp, from + 1)) {
+        fp_error(pp, from + 1, malformed)
+        return false
+    }
+    let kind = line_word(pp, from + 1)
+    var i = from + 2
+    fp.control_on = true
+    if (kind == "push" || kind == "pop") {
+        fp.control = kind == "push" ? PpFloatControl.push : PpFloatControl.pop
+    } elif (kind == "precise" || kind == "except") {
+        fp.control = kind == "precise" ? PpFloatControl.precise : PpFloatControl.except
+        if (operand_is(pp, i, PpTok.COMMA)) {
+            let value = fp_name_at(pp, i + 1) ? line_word(pp, i + 1) : ""
+            if (value != "on" && value != "off" && value != "push") {
+                fp_error(pp, i + 1, malformed)
+                return false
+            }
+            fp.control_on = value != "off"
+            fp.control_push = value == "push"
+            i += 2
+            if (operand_is(pp, i, PpTok.COMMA)) {
+                if (!fp_name_at(pp, i + 1) || line_word(pp, i + 1) != "push") {
+                    fp_error(pp, i + 1, malformed)
+                    return false
+                }
+                fp.control_push = true
+                i += 2
+            }
+        }
+    } else {
+        fp_error(pp, i, malformed)
+        return false
+    }
+    if (!operand_is(pp, i, PpTok.RPAREN)) {
+        fp_error(pp, i, malformed)
+        return false
+    } elif (operand_at(pp, i + 1)) {
+        diagnose_compile(pp, pp.line[i + 1], "extra tokens at end of '#pragma float_control' - ignored")
+        return false
+    }
+    return true
 }
 
 //! the clang loop options: each one's category, and whether it takes a count

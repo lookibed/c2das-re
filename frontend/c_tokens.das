@@ -178,7 +178,7 @@ struct CToken {
     call : int = -1     //!< the outermost macro call whose expansion made it, an index of the expansion's `calls`; -1 for none
     made_by : int = -1  //!< the innermost macro call whose expansion made it; -1 for none
     annot : CAnnot      //!< of an `UNKNOWN` token, the pragma annotation it is
-    annot_pragma : int = -1 //!< of a `stdc` or `loop` annotation, its entry in the preprocessor's `pragmas`
+    annot_pragma : int = -1 //!< of a `fp` or `loop` annotation, its entry in the preprocessor's `pragmas`
 }
 
 //! The annotation token clang's preprocessor hands its parser for a pragma that parser takes: the
@@ -186,7 +186,7 @@ struct CToken {
 enum CAnnot {
     none
     pack    //!< a `pack` that acts (not `ignored`)
-    stdc    //!< a well-formed `STDC` switch or `FENV_ROUND` (`PpPragma.scoped_col`)
+    fp      //!< a well-formed pragma that sets floating-point options - a `STDC` switch, `FENV_ROUND`, `clang fp`, `float_control` (`PpPragma.scoped_col`, `PpPragma.fp`)
     align   //!< an `align=` that acts (`PpPack.align`)
     ms_struct   //!< a `ms_struct` that acts (`PpPackAction.ms_struct`)
     loop        //!< a well-formed loop hint (`PpPragma.hint`), the tokens of each count it hands clang's parser after it
@@ -335,6 +335,7 @@ def private keywords(var unit : CUnit) {
     unit.kind_of_sym |> resize(symbol_count(unit.pp.lx.flex.syms))
     for (sym, kw in syms, KEYWORDS) {
         unit.kind_of_sym[sym] = int(kw._1)
+        unit.pp.c_keywords[sym] = true
     }
 }
 
@@ -421,15 +422,16 @@ def private kept(var unit : CUnit; kind : int) : CToken {
 }
 
 //! The pragmas the C-IR refuses, by the pragma's first one or two tokens: `comment`, which Dumper A
-//! refuses, and those clang applies to a floating expression or a declaration's attributes that
-//! Dumper C does not apply, and a `clang __debug` or `clang module` command its entry marks `refused`
+//! refuses, and `clang attribute`, which clang applies to a declaration's attributes and Dumper C does
+//! not, and a `clang __debug` or `clang module` command its entry marks `refused`
 //! (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-debug`). Every other pragma is passed by: one clang does not know
 //! it ignores, and the rest it knows change no Dumper A output (`ARCHITECTURE_PARSER.md#c-tokens`);
 //! `pack`, `align=`, `options` and `ms_struct` are no record (the record layout reads `pp.packs`), a
-//! loop hint is an annotation (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-loop-hints`), and
+//! loop hint and a floating-point pragma are annotations (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-loop-hints`,
+//! `ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-fp`), and
 //! `GCC error`, `GCC warning` and `GCC poison` the preprocessor does itself.
 // queue row J2: `clang attribute`, which Dumper A converts, stays refused
-let REFUSED_PRAGMAS <- fixed_array("comment", "clang attribute", "clang fp", "float_control")
+let REFUSED_PRAGMAS <- fixed_array("comment", "clang attribute")
 
 //! how far the read took each record the preprocessor fills
 struct private ReadMarks {
@@ -686,7 +688,7 @@ def private annotations(var unit : CUnit; var packs, pragmas : int&; upto : int;
             tok.col = empty(e.hint) ? e.scoped_col : e.hint_col
             tok.read_file = unit.pp.files[e.file].name
             tok.read_line = e.line
-            tok.annot = empty(e.hint) ? CAnnot.stdc : CAnnot.loop
+            tok.annot = empty(e.hint) ? CAnnot.fp : CAnnot.loop
             tok.annot_pragma = pragmas
             unit.annots |> push(e.emitted)
             pragmas++

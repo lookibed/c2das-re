@@ -167,12 +167,19 @@ def private bitfield_width(r : CIr; v : CirExpr?) : int {
     return r.pool[rec].fields[m.field].is_bitfield ? r.pool[rec].fields[m.field].bit_w : -1
 }
 
-//! `x` as a value under the integer promotions (C11 6.3.1.1p2): an integer narrower than `int`
-//! is `int` (clang's usual unary conversions).
+//! `x` as a value under clang's usual unary conversions: the integer promotions (C11 6.3.1.1p2), an
+//! integer narrower than `int` `int`; a floating value narrower than the evaluation type `#pragma clang fp
+//! eval_method` puts in force (`r.fp`) widened to it, `double` or `long double`.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-operands")]
 def c_promote(var r : CIr; var x : CirExpr?) : CirExpr? {
     var v = c_rvalue(r, x)
-    let to = promoted(r, v, unq(r, v.t))
+    let t = unq(r, v.t)
+    if (is_float(r, t) && (r.fp.eval_method == PpFpEval.as_double || r.fp.eval_method == PpFpEval.extended)) {
+        let wide = r.fp.eval_method == PpFpEval.extended ? "long double" : "double"
+        let narrower = r.pool[t].spell != "long double" && (wide == "long double" || r.pool[t].w < 64)
+        return narrower ? c_implicit(v, c_builtin(r, wide), "FloatingCast") : v
+    }
+    let to = promoted(r, v, t)
     return to == v.t ? v : c_implicit(v, to, "IntegralCast")
 }
 

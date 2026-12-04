@@ -57,6 +57,7 @@ struct CTypes {
     cases : table<int64; bool>      //!< the case values of the innermost switch read so far, converted to its type
     case_ranges : array<tuple<lo : int64; hi : int64; tok : int>>  //!< the GNU case ranges of the innermost switch read so far, each end converted to its type, and the token its first value starts at
     switch_t : int = -1             //!< the promoted pool type of the innermost switch's controlling expression
+    fp : CFpOptions                 //!< the floating-point options in force where the builder reads (`c_fp_at`)
     no_address_refs : table<uint64; bool>   //!< per reference node built (by its address), whether it names an automatic or thread-local object
     tu_prefix : string              //!< the unit's file stem as an identifier, a file static's prefix
     linkage_names : table<string; string>   //!< a name with internal linkage to its C-IR name

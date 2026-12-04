@@ -663,11 +663,14 @@ def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
         st.s = "compound"
         c_types_scope_open(r)
         c_ir_open(r)
+        let outer_fp = r.fp
+        r.fp = c_fp_at(p, n.tok)
         var item = n.a
         while (ok && item >= 0) {
             ok = statement(r, p, item, fn, st.body)
             item = p.ast.nodes[item].next
         }
+        r.fp = outer_fp
         c_ir_close(r)
         c_types_scope_close(r)
     } elif (n.kind == CNode.EXPR_STMT) {
@@ -1047,6 +1050,7 @@ def c_ir_unit(var r : CIr; var p : CParser; u : int) : bool {
     var at = p.ast.nodes[u].a
     r.unit_items = at
     while (empty(r.err) && at >= 0) {
+        r.fp = c_fp_at(p, p.ast.nodes[at].tok)
         if (in_library(r, p, at)) {
             break if (outside_c_file(r, p, at))
             library_declaration(r, p, at)

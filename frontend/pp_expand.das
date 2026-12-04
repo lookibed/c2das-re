@@ -48,6 +48,7 @@ enum PpBuiltin {
     file_name
     pragma
     evaluated       //!< clang's `__has_*` family and the like: the `#if` evaluator's, handed out as a name
+    flt_eval_method //!< `__FLT_EVAL_METHOD__`: the target's evaluation method, 0 on every target the reader takes
 }
 
 //! How a function-like macro's call ended: replaced, refused with clang's error, or unterminated.
@@ -421,6 +422,9 @@ def private next_expanded(var ex : PpExpander; var pp : Preprocessor; var t : Pp
                 let done = do_pragma_operator(ex, pp, t)
                 return done == PragmaRead.token if (done != PragmaRead.done)
                 continue
+            }
+            if (builtin == PpBuiltin.flt_eval_method && !pp.print_view && !empty(pp.fp_eval_scopes)) {
+                diag(pp, PpSeverity.error, t, "'__FLT_EVAL_METHOD__' cannot be expanded inside a scope containing '#pragma clang fp eval_method'")
             }
             t = builtin_token(ex, pp, builtin, t)
             return true
@@ -1389,6 +1393,9 @@ def private builtin_token(var ex : PpExpander; pp : Preprocessor; b : PpBuiltin;
     } elif (b == PpBuiltin.include_level) {
         put_number(ex, long_length(pp.frames))
         return pooled_token(ex, int(PpTok.PP_NUMBER), at, t)
+    } elif (b == PpBuiltin.flt_eval_method) {
+        put_number(ex, 0l)
+        return pooled_token(ex, int(PpTok.PP_NUMBER), at, t)
     }
     ex.text |> push('"'u8)
     if (b == PpBuiltin.file || b == PpBuiltin.file_name) {
@@ -1644,21 +1651,22 @@ def private run_operator_pragma(var ex : PpExpander; var pp : Preprocessor; name
 }
 
 //! whether the parser's pragma just done, whose entries start at `packs` and `pragmas`, is
-//! well-formed: a pack that is not `ignored`, a STDC pragma clang's parser takes (`scoped_col`)
+//! well-formed: a pack that is not `ignored`, a floating-point one clang's parser takes (`scoped_col`)
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
 def private parser_pragma_well_formed(pp : Preprocessor; packs, pragmas : int) : bool {
     return pp.packs[length(pp.packs) - 1].action != PpPackAction.ignored if (length(pp.packs) > packs)
     return length(pp.pragmas) > pragmas && pp.pragmas[length(pp.pragmas) - 1].scoped_col != 0
 }
 
-//! whether the pragma of `pp.line` is one clang's parser does, not its preprocessor: `pack` and the
-//! four `STDC` pragmas, which a pragma's operands read in clang's compile meet, well-formed, as one
+//! whether the pragma of `pp.line` is one clang's parser does, not its preprocessor: `pack`, the
+//! four `STDC` pragmas, `clang fp` and `float_control`, which a pragma's operands read in clang's compile meet, well-formed, as one
 //! annotation token, done no further
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
 def private parser_pragma(var pp : Preprocessor) : bool {
     return false if (empty(pp.line) || pp.line[0].kind != int(PpTok.IDENTIFIER))
     let word = pp_name(pp, pp.line[0].sym)
-    return true if (word == "pack")
+    let clang_fp = word == "clang" && length(pp.line) >= 2 && pp.line[1].kind == int(PpTok.IDENTIFIER) && pp_name(pp, pp.line[1].sym) == "fp"
+    return true if (word == "pack" || word == "float_control" || clang_fp)
     return false if (word != "STDC" || length(pp.line) < 2 || pp.line[1].kind != int(PpTok.IDENTIFIER))
     let what = pp_name(pp, pp.line[1].sym)
     return what == "FP_CONTRACT" || what == "FENV_ACCESS" || what == "CX_LIMITED_RANGE" || what == "FENV_ROUND"
@@ -1833,7 +1841,7 @@ def pp_expand_start(var pp : Preprocessor; var provider : PpFileProvider?; main 
     let names <- [("__FILE__", PpBuiltin.file), ("__LINE__", PpBuiltin.line), ("__COUNTER__", PpBuiltin.counter),
                   ("__DATE__", PpBuiltin.date), ("__TIME__", PpBuiltin.time), ("__TIMESTAMP__", PpBuiltin.timestamp),
                   ("__INCLUDE_LEVEL__", PpBuiltin.include_level), ("__BASE_FILE__", PpBuiltin.base_file),
-                  ("__FILE_NAME__", PpBuiltin.file_name), ("_Pragma", PpBuiltin.pragma)]
+                  ("__FILE_NAME__", PpBuiltin.file_name), ("_Pragma", PpBuiltin.pragma), ("__FLT_EVAL_METHOD__", PpBuiltin.flt_eval_method)]
     for (entry in names) {
         ex.builtin_of |> insert(intern_name(pp.lx.flex.syms, entry._0), entry._1)
     }
