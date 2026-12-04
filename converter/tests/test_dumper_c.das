@@ -772,7 +772,13 @@ let private FP_ERRORS = fixed_array(
     ("fp_f41.c", "double f(double a, double b) \{\n#pragma clang fp exceptions(strict)\n#pragma float_control(precise, off)\n    return a * b + a;\n\}\n",
      "3:9: '#pragma float_control(precise, off)' is illegal when except is enabled"), // clang refuses f41
     ("fp_f43.c", "double f(double a, double b) \{\n#pragma STDC FENV_ACCESS ON\n#pragma float_control(precise, off)\n    return a * b + a;\n\}\n",
-     "3:9: '#pragma float_control(precise, off)' is illegal when except is enabled")) // clang refuses f43
+     "3:9: '#pragma float_control(precise, off)' is illegal when except is enabled"), // clang refuses f43
+    ("fp_e85.c", "double f(double a, double b) \{\n#pragma float_control(except, push)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "2:9: '#pragma float_control push/pop' can only appear at file or namespace scope or within a language linkage specification"), // clang refuses e85
+    ("fp_e86.c", "double f(double a, double b) \{\n#pragma float_control(bogus)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "2:28: pragma float_control is malformed; use 'float_control(\{push|pop\})' or 'float_control(\{precise|except\}, \{on|off\} [,push])'"), // clang refuses e86
+    ("fp_e88.c", "#pragma float_control(except, push)\n#pragma float_control(precise, off)\nint main(void) \{ return 0; \}\n",
+     "2:9: '#pragma float_control(precise, off)' is illegal when except is enabled")) // clang refuses e88
 
 [test(description = "#pragma clang fp and #pragma float_control through Dumper C: every option and form clang accepts, at file scope and at a compound statement's start, macro-expanded and by _Pragma, with the STDC pragmas on the same options, their scopes and the float_control stack, print what the native build prints and give Dumper A's C-IR - eval_method widening float operands to double, an inner block's options ending at its `}` (clang 22.1.8: probes fp1/v01-v15, e*.c)", timeout = 600)]
 def test_dumper_c_pragma_fp(t : T?) {
@@ -794,6 +800,10 @@ def test_dumper_c_pragma_fp_errors(t : T?) {
     for (c in FP_ERRORS) {
         t |> equal(both_refuse(c._0, c._1), c._2, c._0)
     }
+    // clang refuses e87, e89 at 1:51 and 1:54 "expected identifier or '('": the annotation a well-formed _Pragma inside
+    // a pack's pulled operands becomes ends the pack's operands; the parser's text there is queue row E1's
+    t |> equal(split(both_refuse("fp_e87.c", "#pragma pack(_Pragma(\"float_control(except, on)\") 2)\n#pragma float_control(precise, off)\nint main(void) \{ return 0; \}\n"), ": ")[0], "1:51")
+    t |> equal(split(both_refuse("fp_e89.c", "#pragma pack(_Pragma(\"clang fp eval_method(double)\") 2)\nint main(void) \{ return __FLT_EVAL_METHOD__; \}\n"), ": ")[0], "1:54")
 }
 
 // the first error Dumper C reports for C file `name` written into a folder of its own, with the
