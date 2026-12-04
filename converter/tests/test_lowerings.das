@@ -4180,6 +4180,29 @@ def test_fenv_round(t : T?) {
         has_text(t, text, "p9_fold_access_names__v2 : double = 0.33333333333333337lf\n")
         has_text(t, text, "p9_fold_access_names__nan2 : double = unsafe(reinterpret<double>(0x7ff8000000000000ul))\n")
     }
+    t |> run("a `FENV_ROUND` and a `FENV_ACCESS ON` a header holds fold the main file's static in the header's mode, as natively (0.33333333333333337)") @(t : T?) {
+        as_native(t, "{FIXTURES}/p9_fenv_round_header/access_header.c", path_join(work_root, "fenv_round_access_header"))
+    }
+    t |> run("a string spelling `FENV_ACCESS` after `#pragma`, as a macro `X_Pragma`'s argument, at its start or behind other text is no pragma: its character folds in the pragma's mode, as natively (23.333333333333336)") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_access_strings", text)
+    }
+    t |> run("a `#pragma STDC FENV_ACCESS ON` split by a CRLF line continuation, or with tabs between its words, is the pragma, as natively") @(t : T?) {
+        let dir = path_join(work_root, "access_blanks")
+        mkdir(dir)
+        let main = "static double third = 1.0 / 3.0;\nint main(void) \{ printf(\"%.17g\\n\", third); return 0; \}\n"
+        let crlf = path_join(dir, "crlf.c")
+        fwrite(crlf, replace("#include <stdio.h>\n#pragma STDC FENV_ROUND FE_UPWARD\n#pragma STDC \\\n  FENV_ACCESS ON\n{main}", "\n", "\r\n"))
+        as_native(t, crlf, path_join(dir, "crlf"))
+        let tabs = path_join(dir, "tabs.c")
+        fwrite(tabs, "#include <stdio.h>\n#pragma STDC FENV_ROUND FE_UPWARD\n#pragma\tSTDC\tFENV_ACCESS ON\n{main}")
+        as_native(t, tabs, path_join(dir, "tabs"))
+    }
+    t |> run("a static fold to negative infinity (FE_DOWNWARD `-3.4028235e38` as `float`) and a negative NaN fold keep their sign, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_neg_inf", text)
+        check_fixture(t, "p9_fold_neg_nan", text)
+    }
     t |> run("a unit without the pragma keeps every static initializer's expression") @(t : T?) {
         let text = converts(t, "fenv_round_none", "static double a = 1.0 / 3.0;\nstatic float b = 2.0f / 3.0f;\nstatic double c = sizeof(int) / 3.0;\nstatic int k = (int)((1.0 - 1e-17) * 10);\nstatic float fb = 9007199791611905LL;\nenum \{ N3 = 3 \};\nstatic double en = N3 / 2.0;\nstatic unsigned long long u = (unsigned long long)1e19;\nint main(void) \{ return (int)(a * 3 + b * 3 + c) + k - 14 + (fb > 9007199254740992.0f) - 1 + (en == 1.5) - 1; \}\n")
         has_text(t, text, "fenv_round_none__a : double = 1.0lf / 3.0lf\n")
@@ -4247,6 +4270,10 @@ def test_const_shift(t : T?) {
         has_text(t, text, "p9_fold_macros__arr : int[3] = fixed_array(1 << 3, 0, 4)\n")
         has_text(t, text, "p9_fold_macros__o : Out = Out(h = -2147483647 - 1, _c_in = fixed_array(In(), In(p = 5, q = -2147483647 - 1)), z = -2147483647 - 1)\n")
         has_text(t, text, "p9_fold_macros__cond2 : int = -2147483647 - 1\n")
+    }
+    t |> run("two designated items ending at one token whose first tokens differ (`[1] = A TAIL, [0] = B TAIL`) each hold their own fold, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_same_end", text)
     }
     t |> run("a list item whose node libclang exposes otherwise (`__builtin_choose_expr`, `__builtin_expect`) is paired by tree position, or takes the fold of the node enclosing it; a designated X-macro table whose items share every token's place is clang's fold") @(t : T?) {
         let text = converts(t, "fold_join_unexposed", "#define LIST X(0) X(1) X(2)\n#define X(n) [2 - n] = 1 << 40,\nstatic int t[] = \{ LIST \};\nstatic int c0 = __builtin_choose_expr(1, 1 << 40, 0);\nstatic int c2[] = \{ 2, __builtin_choose_expr(0, 0, 3 << 33) \};\nstatic int e1 = __builtin_expect(1 << 40, 0) + 1;\nint main(void) \{ return (t[0] == t[2]) + (c0 < 0) + (c2[1] < 0) + (e1 < 0) - 4; \}\n")
