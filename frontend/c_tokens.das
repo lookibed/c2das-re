@@ -422,14 +422,14 @@ def private kept(var unit : CUnit; kind : int) : CToken {
 
 //! The pragmas the C-IR refuses, by the pragma's first one or two tokens: `comment`, which Dumper A
 //! refuses, and those clang applies to a floating expression or a declaration's attributes that
-//! Dumper C does not apply. Every other pragma is passed by: one clang does not know
+//! Dumper C does not apply, and a `clang __debug` or `clang module` command its entry marks `refused`
+//! (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-debug`). Every other pragma is passed by: one clang does not know
 //! it ignores, and the rest it knows change no Dumper A output (`ARCHITECTURE_PARSER.md#c-tokens`);
 //! `pack`, `align=`, `options` and `ms_struct` are no record (the record layout reads `pp.packs`), a
 //! loop hint is an annotation (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-loop-hints`), and
 //! `GCC error`, `GCC warning` and `GCC poison` the preprocessor does itself.
 // queue row J2: `clang attribute`, which Dumper A converts, stays refused
-let REFUSED_PRAGMAS <- fixed_array("comment", "clang attribute", "clang fp", "float_control", "clang __debug", "clang module",
-                                   "clang assume_nonnull")
+let REFUSED_PRAGMAS <- fixed_array("comment", "clang attribute", "clang fp", "float_control")
 
 //! how far the read took each record the preprocessor fills
 struct private ReadMarks {
@@ -516,6 +516,7 @@ def private earliest(unit : CUnit; var best : Met; m : Met) {
 // why pragma `pr` is refused (`REFUSED_PRAGMAS`, matched by its first tokens), "" when the C-IR passes it by
 def private pragma_refusal(pr : PpPragma) : string {
     return "" if (pr.ident)
+    return "the pragma '#pragma {pr.text}' is not parsed" if (pr.refused)
     for (refused in REFUSED_PRAGMAS) {
         return "the pragma '#pragma {pr.text}' is not parsed" if (pr.head == refused || pr.head2 == refused)
     }

@@ -225,3 +225,42 @@ before it stand at the hint. When a count is an expression, the check waits for 
 its value (`ARCHITECTURE_CONSTS.md#c-consts-loop-hints`).
 Between a record's members it is "this pragma cannot appear in struct declaration"; anywhere else it is
 refused as any `CTok.UNKNOWN` token is. A hint changes no value a program computes, so the C-IR has no trace of it, as Dumper A's.
+
+## 111. `#pragma clang assume_nonnull` {#pp-pragma-nonnull}
+
+`assume_nonnull` reads its word unexpanded, as clang's preprocessor does, and raises its errors in
+both views, as `-E` raises them: a word other than `begin` or `end` is "expected 'begin' or 'end'"
+at it or at the line's end, a token after the word "extra tokens at end of #pragma directive", a
+`begin` inside a region "already inside '#pragma clang assume_nonnull'" and an `end` outside one
+"not currently inside '#pragma clang assume_nonnull'", both at the pragma's name. A region
+(`Preprocessor.nonnull_on`, its `begin` at `nonnull_at`) ends at its `end`; an `#include` inside it
+is "cannot #include files inside '#pragma clang assume_nonnull'" at the `#`, found or not
+(`nonnull_include`), and the end of the file inside it is "'#pragma clang assume_nonnull' was not
+ended within this file" at the `begin`'s pragma name (`nonnull_file_end`); each ends the region.
+The pragma changes no value a program computes, so the C-IR passes it by, as Dumper A writes nothing
+for it.
+
+## 112. `#pragma clang __debug` {#pp-pragma-debug}
+
+`clang_debug` reads the command and its operand unexpanded, in both views but `dump`'s missing
+operand, a warning of clang's parser. With no command, or a token that is no name, it is "missing
+debug command"; `dump`, `macro` and `module_lookup` with no operand "missing argument to debug
+command '<command>'"; `module_lookup X` "unable to find module 'X'" and `module_map X` "unknown
+module 'X'", as the unit has no module map, `module_map` with no name the error "expected module
+name"; any other command "unexpected debug command '<command>'". `llvm_unreachable` and `assert`
+do nothing in a release clang. The C-IR passes each of these by, as Dumper A converts the unit. The
+commands that crash, hang or stop clang (`crash`, `parser_crash`, `llvm_fatal_error`,
+`overflow_stack`), those that write to clang's streams (`dump` and `macro` with an operand,
+`diag_mapping`, `sloc_usage`) and `captured`, whose statement Dumper A does not convert, mark their
+entry `refused`, refused as Dumper A refuses them (`ARCHITECTURE_PARSER.md#c-tokens`).
+
+## 113. `#pragma clang module` {#pp-pragma-module}
+
+`clang_module` reads its words unexpanded, in both views, as clang does with no module map and no
+`-fmodules`, as Dumper A runs it: `begin M` is "must specify '-fmodule-name='M'' to enter this
+module" (`submodule of this module` for a dotted name) at the name, `end` "no matching '#pragma
+clang module begin' for this '#pragma clang module end'" at the word after "extra tokens at end of
+#pragma directive" at a token after it, `import M` and `load M` the fatal "module 'M' not found" at
+the name, and each with no name "expected module name" at the line's end. `build` marks its entry
+`refused`, as clang compiles no module there and Dumper A refuses the unit; `endbuild`, another word
+and none change nothing.

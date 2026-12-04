@@ -330,6 +330,57 @@ def test_dumper_c_pragma_clang_section(t : T?) {
     t |> equal(both_refuse("cs_equal_macro.c", "#define EQ =\n#define S \".k\"\n#pragma clang section data EQ S\nint g;\n"), "3:31: expected string literal in pragma clang section")
 }
 
+//! Dumper A's C-IR beside Dumper C's for a unit written to the test folder, "" when they agree
+def private both_convert(name, text : string) : string {
+    let path = path_join(test_temp_dir(), name)
+    fwrite(path, text)
+    return both_dumpers(path, DumpInputs())
+}
+
+[test(description = "`#pragma clang assume_nonnull`, `#pragma clang __debug` and `#pragma clang module` through Dumper C: the forms clang passes, warns about or ignores convert as Dumper A converts them; clang's errors - a word other than begin or end, a nested begin, an end outside a region, a region unended at its file's end or around an `#include`, a module command without a module map - at clang's place; the debug commands that crash, hang or stop clang or write to its streams, `captured` and `module build` are refused as Dumper A refuses them (clang 22.1.8: probes zz/cl d01-d34, m01-m19, n01-n17)", timeout = 600)]
+def test_dumper_c_pragma_nonnull_debug_module(t : T?) {
+    let tail = "int g = 1;\nint main(void) \{ return g - 1; \}\n"
+    for (row in fixed_array(("n_pair.c", "#pragma clang assume_nonnull begin\nint *p0;\n#pragma clang assume_nonnull end\n"),
+                            ("n_extra.c", "#pragma clang assume_nonnull begin x\n#pragma clang assume_nonnull end\n"),
+                            ("n_pragma.c", "_Pragma(\"clang assume_nonnull begin\") _Pragma(\"clang assume_nonnull end\")\n"),
+                            ("n_fn.c", "void f(void) \{\n#pragma clang assume_nonnull begin\n\}\n#pragma clang assume_nonnull end\n"),
+                            ("d_bogus.c", "#pragma clang __debug bogus x\n"), ("d_none.c", "#pragma clang __debug\n"),
+                            ("d_num.c", "#pragma clang __debug 1\n"), ("d_map.c", "#pragma clang __debug module_map M x\n"),
+                            ("d_lookup.c", "#pragma clang __debug module_lookup M\n"), ("d_dump.c", "#pragma clang __debug dump\n"),
+                            ("d_macro.c", "#pragma clang __debug macro\n"), ("d_assert.c", "#pragma clang __debug assert x\n"),
+                            ("d_unreach.c", "#pragma clang __debug llvm_unreachable\n"),
+                            ("d_cmd_macro.c", "#define CMD dump\n#pragma clang __debug CMD\n"),
+                            ("m_none.c", "#pragma clang module\n"), ("m_bogus.c", "#pragma clang module bogus\n"),
+                            ("m_endbuild.c", "#pragma clang module endbuild\n"))) {
+        t |> equal(both_convert(row._0, row._1 + tail), "", row._0)
+    }
+    // clang refuses each: clang 22.1.8 -fsyntax-only gives the error at the same line and column
+    t |> equal(both_refuse("n_end.c", "#pragma clang assume_nonnull end\n" + tail), "1:15: not currently inside '#pragma clang assume_nonnull'")
+    t |> equal(both_refuse("n_nest.c", "#pragma clang assume_nonnull begin\n#pragma clang assume_nonnull begin\n" + tail), "2:15: already inside '#pragma clang assume_nonnull'")
+    t |> equal(both_refuse("n_open.c", "#pragma clang assume_nonnull begin\n" + tail), "1:15: '#pragma clang assume_nonnull' was not ended within this file")
+    t |> equal(both_refuse("n_bare.c", "#pragma clang assume_nonnull\n" + tail), "1:29: expected 'begin' or 'end'")
+    t |> equal(both_refuse("n_macro.c", "#define B begin\n#pragma clang assume_nonnull B\n" + tail), "2:30: expected 'begin' or 'end'")
+    t |> equal(both_refuse("n_incl.c", "#pragma clang assume_nonnull begin\n#include \"absent.h\"\n" + tail), "2:1: cannot #include files inside '#pragma clang assume_nonnull'")
+    t |> equal(both_refuse("m_begin.c", "#pragma clang module begin M\n" + tail), "1:28: must specify '-fmodule-name='M'' to enter this module")
+    t |> equal(both_refuse("m_sub.c", "#pragma clang module begin M.N\n" + tail), "1:28: must specify '-fmodule-name='M'' to enter submodule of this module")
+    t |> equal(both_refuse("m_end.c", "#pragma clang module end x\n" + tail), "1:22: no matching '#pragma clang module begin' for this '#pragma clang module end'")
+    t |> equal(both_refuse("m_import.c", "#define MOD M\n#pragma clang module import MOD\n" + tail), "2:29: module 'MOD' not found")
+    t |> equal(both_refuse("m_load.c", "#pragma clang module load\n" + tail), "1:26: expected module name")
+    t |> equal(both_refuse("d_map_none.c", "#pragma clang __debug module_map\n" + tail), "1:33: expected module name")
+    // clang refuses each, or Dumper A refuses what clang prints or does: probes zz/cl d01 d03 d06 d08 d20 d23 m17
+    t |> equal(both_refuse("d_dump_g.c", "#pragma clang __debug dump g\n" + tail), "1:2: the pragma '#pragma clang __debug dump g' is not parsed")
+    t |> equal(both_refuse("d_diag.c", "#pragma clang __debug diag_mapping\n" + tail), "1:2: the pragma '#pragma clang __debug diag_mapping' is not parsed")
+    t |> equal(both_refuse("d_sloc.c", "#pragma clang __debug sloc_usage\n" + tail), "1:2: the pragma '#pragma clang __debug sloc_usage' is not parsed")
+    t |> equal(both_refuse("d_capt.c", "int g;\nint f(void) \{\n#pragma clang __debug captured\n \{ g = 2; \}\n return g; \}\n"), "3:2: the pragma '#pragma clang __debug captured' is not parsed")
+    t |> equal(both_refuse("m_build.c", "#pragma clang module build M\nmodule M \{ \}\n#pragma clang module endbuild\n" + tail), "1:2: the pragma '#pragma clang module build M' is not parsed")
+    // clang crashes, hangs or stops on each, and Dumper A refuses: probes zz/cl d11 d12 d13 d16
+    for (command in fixed_array("crash", "parser_crash", "llvm_fatal_error", "overflow_stack")) {
+        let path = path_join(test_temp_dir(), "d_{command}.c")
+        fwrite(path, "#pragma clang __debug {command}\n" + tail)
+        t |> equal(replace(dumper_c_error(path, DumpInputs()), "parser: {path}:", ""), "1:2: the pragma '#pragma clang __debug {command}' is not parsed")
+    }
+}
+
 [test(description = "loop hints through Dumper C - `clang loop` options, `unroll` with and without a count (a macro's too), `GCC unroll`, `nounroll`, `unroll_and_jam`, `nounroll_and_jam`, `_Pragma`, after a label and an `if`, malformed forms clang ignores - print what the native build prints and give Dumper A's C-IR; a hint before no loop and a duplicate option are clang's error at clang's place (clang 22.1.8: probes d1/pragma_loop_hints.c, lh2.c, lh/c01.c)", timeout = 600)]
 def test_dumper_c_pragma_loop_hints(t : T?) {
     matches_native(t, "pragma_loop_hints")

@@ -174,6 +174,7 @@ struct PpPragma {
     head2 : string      //!< its first two tokens' spellings, a blank between; `head` alone when it has one
     unprinted : bool    //!< a `_Pragma`'s that the operands of a pragma clang's -E prints unexpanded expand to: -E prints no line of it
     scoped_col : int    //!< a well-formed `STDC` switch or `FENV_ROUND`, which clang's parser takes only at file scope or a compound statement's start: the column its error names; 0 for any other
+    refused : bool      //!< a `clang __debug` or `clang module` command Dumper A refuses (`clang_debug`, `clang_module`)
     hint : string       //!< a well-formed loop hint: its name as clang's placement error names it (`clang loop`, `unroll`, `nounroll`, `unroll_and_jam`, `nounroll_and_jam`); "" for any other
     hint_col : int      //!< a loop hint's annotation column: the `#`'s, a `_Pragma`'s
     hint_first : int    //!< a loop hint's options: `pp.loop_options` from `hint_first`, `hint_count` of them
@@ -505,6 +506,8 @@ struct Preprocessor {
     pack_stack : array<PpPackSlot>
     pack_now : int
     ms_now : bool                       //!< `#pragma ms_struct on` is in force
+    nonnull_on : bool                   //!< `#pragma clang assume_nonnull begin` is in force, at `nonnull_at`
+    nonnull_at : PpHeld
     pragma_hash_col : int               //!< the column of the `#` of the `#pragma` line being done
     in_unprinted_operands : bool        //!< the operands of a pragma clang's -E prints unexpanded are being macro-expanded
     print_view : bool                   //!< the stream clang's -E prints is read: a pragma -E prints unexpanded keeps its operands as written
@@ -2839,9 +2842,17 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
             clang_section(pp)
         }
     }
+    let word = n >= 2 && pp.line[0].sym == pp.sym_clang ? line_word(pp, 1) : ""
+    if (word == "assume_nonnull") {
+        assume_nonnull(pp)
+    }
+    let refused = word == "__debug" ? clang_debug(pp) : word == "module" ? clang_module(pp) : false
     return if (layout_pragma(pp, at))
     let kept = length(pp.pragmas)
     ledger_pragma(pp, at)
+    if (refused && length(pp.pragmas) > kept) {
+        pp.pragmas[kept].refused = true
+    }
     let from = loop_hint_operands(pp)
     if (length(pp.pragmas) > kept && !pp.print_view && from > 0) {
         let pulled = pulled_operands(pp, from) {
@@ -2864,6 +2875,9 @@ def private loop_hint_operands(var pp : Preprocessor) : int {
 
 //! the section flags clang's `#pragma clang section` gives kind `kind` (read 1, write 2, zero-init 4,
 //! execute 8), 0 for no kind
+//! the `clang __debug` commands Dumper A refuses whatever follows them (`clang_debug`)
+let private DEBUG_REFUSED <- { "crash", "parser_crash", "llvm_fatal_error", "overflow_stack", "diag_mapping", "sloc_usage", "captured" }
+
 def private section_kind_flags(kind : string) : int {
     return 7 if (kind == "bss")
     return 3 if (kind == "data")
@@ -2912,6 +2926,122 @@ def private clang_section(var pp : Preprocessor) {
         }
         i = j
     }
+}
+
+//! the token `i` of `pp.line`, or the line's end past it, where clang places a diagnostic of it
+def private line_at(pp : Preprocessor; i : int) : PpHeld => i < length(pp.line) ? pp.line[i] : line_end(pp)
+
+//! `#pragma clang assume_nonnull begin` or `end` of `pp.line`, its word read unexpanded as clang's
+//! preprocessor reads it, in both views: a `begin` inside one, an `end` outside one and any other
+//! word are clang's errors, a token after the word its warning; the region a `begin` opens is closed
+//! by its `end`, an `#include` (`nonnull_include`) or the end of its file (`nonnull_file_end`), and
+//! changes no value a program computes
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-nonnull")]
+def private assume_nonnull(var pp : Preprocessor) {
+    let word = line_is(pp, 2, PpTok.IDENTIFIER) ? pp_name(pp, pp.line[2].sym) : ""
+    if (word != "begin" && word != "end") {
+        diagnose_held(pp, PpSeverity.error, line_at(pp, 2), "expected 'begin' or 'end'")
+        return
+    }
+    if (length(pp.line) > 3) {
+        diagnose_held(pp, PpSeverity.warning, pp.line[3], "extra tokens at end of #pragma directive")
+    }
+    if (word == "begin" && pp.nonnull_on) {
+        diagnose_held(pp, PpSeverity.error, pp.line[1], "already inside '#pragma clang assume_nonnull'")
+    } elif (word == "end" && !pp.nonnull_on) {
+        diagnose_held(pp, PpSeverity.error, pp.line[1], "not currently inside '#pragma clang assume_nonnull'")
+    }
+    pp.nonnull_on = word == "begin"
+    pp.nonnull_at = pp.line[1]
+}
+
+//! an `#include` at `hash` inside `#pragma clang assume_nonnull`: clang's error there, whether the
+//! file is found or not, and the region closed
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-nonnull")]
+def private nonnull_include(var pp : Preprocessor; hash : PpToken) {
+    if (pp.nonnull_on) {
+        diagnose_at(pp, PpSeverity.error, hash, "cannot #include files inside '#pragma clang assume_nonnull'")
+        pp.nonnull_on = false
+    }
+}
+
+//! the end of a file inside `#pragma clang assume_nonnull`: clang's error at the `begin`'s pragma
+//! name, and the region closed
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-nonnull")]
+def private nonnull_file_end(var pp : Preprocessor) {
+    if (pp.nonnull_on) {
+        diagnose_held(pp, PpSeverity.error, pp.nonnull_at, "'#pragma clang assume_nonnull' was not ended within this file")
+        pp.nonnull_on = false
+    }
+}
+
+//! `#pragma clang __debug <command>` of `pp.line`, its command and operand read unexpanded as clang's
+//! preprocessor reads them; true for a command Dumper A refuses: one that crashes, hangs or stops
+//! clang (`crash`, `parser_crash`, `llvm_fatal_error`, `overflow_stack`), one whose output on clang's
+//! streams Dumper A refuses (`dump` and `macro` with an operand, `diag_mapping`, `sloc_usage`), and
+//! `captured`, a statement Dumper A refuses. The rest are clang's warnings (an error for
+//! `module_map` with no name) and change nothing; `llvm_unreachable` and `assert` do nothing in a
+//! release clang.
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-debug")]
+def private clang_debug(var pp : Preprocessor) : bool {
+    if (!line_is(pp, 2, PpTok.IDENTIFIER)) {
+        diagnose_held(pp, PpSeverity.warning, line_at(pp, 2), "missing debug command")
+        return false
+    }
+    let command = pp_name(pp, pp.line[2].sym)
+    let operand = length(pp.line) > 3
+    if (command == "llvm_unreachable" || command == "assert") {
+        return false
+    } elif (command == "dump" || command == "macro" || command == "module_lookup") {
+        return true if (operand && command != "module_lookup")
+        if (operand) {
+            diagnose_held(pp, PpSeverity.warning, pp.line[3], "unable to find module '{line_word(pp, 3)}'")
+        } elif (command == "dump") {
+            diagnose_compile_as(pp, PpSeverity.warning, line_end(pp), "missing argument to debug command 'dump'")
+        } else {
+            diagnose_held(pp, PpSeverity.warning, line_end(pp), "missing argument to debug command '{command}'")
+        }
+        return false
+    } elif (command == "module_map") {
+        if (!line_is(pp, 3, PpTok.IDENTIFIER)) {
+            diagnose_held(pp, PpSeverity.error, line_at(pp, 3), "expected module name")
+        } else {
+            diagnose_held(pp, PpSeverity.warning, pp.line[3], "unknown module '{line_word(pp, 3)}'")
+        }
+        return false
+    }
+    return true if (key_exists(DEBUG_REFUSED, command))
+    diagnose_held(pp, PpSeverity.warning, pp.line[2], "unexpected debug command '{command}'")
+    return false
+}
+
+//! `#pragma clang module <word>` of `pp.line`, its words read unexpanded as clang's preprocessor reads
+//! them, in both views, with no module map and no `-fmodules`, as Dumper A runs clang: `begin` is
+//! clang's error that `-fmodule-name` names no module, `end` its error of no matching `begin`,
+//! `import` and `load` its fatal error of a module not found, each name missing "expected module
+//! name"; true for `build`, which clang refuses as it compiles no module without `-fmodules` and
+//! Dumper A refuses; `endbuild`, any other word and none change nothing
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-module")]
+def private clang_module(var pp : Preprocessor) : bool {
+    let word = line_is(pp, 2, PpTok.IDENTIFIER) ? pp_name(pp, pp.line[2].sym) : ""
+    if (word == "build") {
+        return true
+    } elif (word == "end") {
+        if (length(pp.line) > 3) {
+            diagnose_held(pp, PpSeverity.warning, pp.line[3], "extra tokens at end of #pragma directive")
+        }
+        diagnose_held(pp, PpSeverity.error, pp.line[2], "no matching '#pragma clang module begin' for this '#pragma clang module end'")
+    } elif (word == "begin" || word == "import" || word == "load") {
+        if (!line_is(pp, 3, PpTok.IDENTIFIER)) {
+            diagnose_held(pp, PpSeverity.error, line_at(pp, 3), "expected module name")
+        } elif (word != "begin") {
+            diagnose_held(pp, PpSeverity.fatal, pp.line[3], "module '{line_word(pp, 3)}' not found")
+        } else {
+            let sub = line_is(pp, 4, PpTok.PERIOD) ? "submodule of this module" : "this module"
+            diagnose_held(pp, PpSeverity.error, pp.line[3], "must specify '-fmodule-name='{line_word(pp, 3)}'' to enter {sub}")
+        }
+    }
+    return false
 }
 
 def private read_layout_pragma(var pp : Preprocessor; at : PpToken) {
@@ -3239,6 +3369,7 @@ def private active_directive(var pp : Preprocessor; hash, at : PpToken; d : PpDi
     } elif (d == PpDirective.undef) {
         do_undef(pp)
     } elif (d == PpDirective.hash_include || d == PpDirective.hash_include_next || d == PpDirective.hash_import) {
+        nonnull_include(pp, hash)
         do_include(pp, at, d)
     } elif (d == PpDirective.hash_if) {
         do_if(pp, at)
@@ -3281,6 +3412,7 @@ def private end_file(var pp : Preprocessor) : bool {
                                       raised = pp_reader_place(pp.lx)))
         pp.conds |> pop()
     }
+    nonnull_file_end(pp)
     if (pp.state.guard == GuardState.closed) {
         pp.files[pp.state.file].guard = pp.state.guard_sym
     }
