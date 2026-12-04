@@ -60,7 +60,7 @@ def private loc_of(p : CParser; tok : int) : CirLoc {
 
 // whether `x` holds a floating constant that is an infinity as the C-IR's double (`c_infinite_literal`,
 // a fold's placed at `fallback`), refused there and `x` deleted
-def private infinite_refused(var r : CIr; var p : CParser; var x : CirExpr?; fallback : int) : bool {
+def private infinite_refused(var r : CIr; p : CParser; var x : CirExpr?; fallback : int) : bool {
     let tok = c_infinite_literal(r, x, fallback)
     return false if (tok < 0)
     c_refuse(r, p, tok, "a floating constant that is an infinity as the C-IR's double")
