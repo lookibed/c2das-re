@@ -323,8 +323,8 @@ def private forced_include_folder(path, name : string; dirs : array<string>) : t
             return (dir = "", name = name)
         }
         let found = find_index_if(dirs) $(dir) => fexist(path_join(dir, name))
-        let system = path_join(get_full_file_name(own_include_dir()), name)
-        return (dir = found >= 0 ? dirs[found] : "", name = found < 0 && fexist(system) ? system : name)
+        let own = path_join(get_full_file_name(own_include_dir()), name)
+        return (dir = found >= 0 ? dirs[found] : "", name = found < 0 && fexist(own) ? own : name)
     }
     for (dir in dirs) {
         let folder = "{trim_suffix(dir, "/")}/"
