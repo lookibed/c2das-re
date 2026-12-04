@@ -223,8 +223,12 @@ an automatic variable or a name of internal linkage (its own `static`, or a `sta
 `weakref` in a block, `no_sanitize` on an automatic variable or a typedef, `section` on an
 automatic variable, `tls_model` on anything but a `_Thread_local` variable. Then the argument
 count, at the name: `aligned` takes at most one, `annotate` at least one, `section` and
-`tls_model` exactly one. Then a value: an `aligned` string argument (at the argument), an
-`aligned` integer literal that is no power of two (at the name), a `tls_model` other than clang's
+`tls_model` exactly one. Then a value: `aligned`'s argument is the expression clang's parser reads
+there (`attribute_values`, kept by the parser), folded by the builder's integer constant evaluator.
+A name no declaration binds yet, the declared name itself among them, is clang's undeclared
+identifier at that name; an argument that folds to no integer (a string, a variable, a floating
+value, a comma) is clang's `requires integer constant` at the argument; a value no power of two,
+or past 2^32, is clang's error at the name. Then a `tls_model` other than clang's
 four models (at the argument), and on a prototyped function, or a variable of static storage
 pointing to one, a `nonnull` index of 0 or past the
 parameters of a non-variadic function, a `format` string index of 0 or past the parameters, or a
@@ -232,4 +236,4 @@ non-zero first-argument index of a variadic function other than one past them (a
 A member's and a parameter's lists are judged the same way, as
 the member and the parameter are built. A null statement's `fallthrough` outside every switch is
 clang's error at its name. Each kind and argument shape is clang's, probed against a neighbour
-clang accepts; an argument that is no single literal is not evaluated.
+clang accepts; the indexes of `nonnull` and `format` are read as single literals.

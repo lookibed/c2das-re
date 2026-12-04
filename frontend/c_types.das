@@ -100,6 +100,7 @@ struct CTypes {
     defined_tags : table<string; bool>      //!< every `<kind> <tag>` a definition has named so far, in any scope
     tag_names_of : table<int; string>       //!< a record or enum specifier with a body to the name it takes (`c_tag_names`)
     typedef_defs : table<int; int2>         //!< a typedef name's one file-scope declaration (declaration, declarator), which a record built at an earlier use reads
+    attribute_argument : bool               //!< an attribute's argument is typed: a name no declaration binds is clang's undeclared identifier
     variable_sizes : bool                   //!< a loop-hint count is typed: an array size no integer constant expression gives an array of `C_VARIABLE_COUNT` elements
     tag_defs : table<int; int>              //!< a tag's symbol to its one file-scope definition, built at the tag's first use
     tag_built : table<int; int>             //!< a record or enum specifier with a body to the pool type it defines
@@ -784,18 +785,41 @@ def private index_error(p : CParser; word : string; args : array<int>; params : 
     return ""
 }
 
-// clang's error on the value of `aligned` or `tls_model` argument token `a`, with the token it stands at
-def private value_error(p : CParser; word : string; t, a : int) : tuple<at : int; what : string> {
+// clang's error on the value of `aligned` or `tls_model` argument token `a`, with the token it stands at;
+// at -2 when the value's own evaluation set clang's error
+def private value_error(var b : CTypes; var p : CParser; word : string; t, a : int) : tuple<at : int; what : string> {
     let single = p.unit.toks[a + 1].kind == int(CTok.RPAREN)
     if (word == "aligned") {
-        return (at = a, what = "'aligned' attribute requires integer constant") if (p.unit.toks[a].kind == int(CTok.STRING_LITERAL))
-        let v = c_integer_literal(c_spelling(p.unit, a))
-        return (at = t, what = "requested alignment is not a power of 2") if (single && v >= 0 && (v == 0 || (v & (v - 1)) != 0))
+        return aligned_value_error(b, p, t, a)
     } elif (word == "tls_model" && single) {
         let model = c_spelling(p.unit, a)
         let known = model == "\"global-dynamic\"" || model == "\"local-dynamic\"" || model == "\"initial-exec\"" || model == "\"local-exec\""
         return (at = a, what = "tls_model must be \"global-dynamic\", \"local-dynamic\", \"initial-exec\" or \"local-exec\"") if (!known)
     }
+    return (at = -1, what = "")
+}
+
+// clang's error on the value of `aligned` argument token `a` of the attribute named at `t`: the
+// argument's expression folded as an integer constant expression, which a power of two up to 2^32 is
+def private aligned_value_error(var b : CTypes; var p : CParser; t, a : int) : tuple<at : int; what : string> {
+    let n = p.attribute_values?[a] ?? -1
+    return (at = -1, what = "") if (n < 0)
+    var v = 0l
+    var ty = -1
+    b.attribute_argument = true
+    let folded = invoke(b.fold_type, b, p, n, v, ty)
+    b.attribute_argument = false
+    if (!folded) {
+        return (at = -2, what = "") if (!empty(b.err))
+        return (at = a, what = "'aligned' attribute requires integer constant")
+    } elif (b.pool[ty].k != "int" && b.pool[ty].k != "enum") {
+        return (at = a, what = "'aligned' attribute requires integer constant")
+    }
+    let unsigned_value = !b.pool[ty].is_signed
+    if (!unsigned_value && v < 0l || v == 0l || (v & (v - 1l)) != 0l) {
+        return (at = t, what = "requested alignment is not a power of 2")
+    }
+    return (at = t, what = "requested alignment must be 4294967296 bytes or smaller") if (uint64(v) > 4294967296ul)
     return (at = -1, what = "")
 }
 
@@ -818,7 +842,7 @@ def c_attribute_parse_error(p : CParser; t : int) : int {
 //! order: the declaration kind, the argument count, an argument's value; `what` "" for none, else
 //! the token it stands at.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
-def c_attribute_error(b : CTypes; p : CParser; t, id : int; decl : CAttrDecl) : tuple<at : int; what : string> {
+def c_attribute_error(var b : CTypes; var p : CParser; t, id : int; decl : CAttrDecl) : tuple<at : int; what : string> {
     let word = attribute_word(c_spelling(p.unit, t))
     let args <- attribute_arguments(p, t)
     let site = site_error(word, decl)
@@ -826,8 +850,8 @@ def c_attribute_error(b : CTypes; p : CParser; t, id : int; decl : CAttrDecl) : 
     let wrong_count = count_error(word, length(args))
     return (at = t, what = wrong_count) if (!empty(wrong_count))
     if (length(args) == 1) {
-        let value = value_error(p, word, t, args[0])
-        return value if (value.at >= 0)
+        let value = value_error(b, p, word, t, args[0])
+        return value if (value.at != -1)
     }
     let callable = decl.site == CAttrSite.FUNCTION || decl.site == CAttrSite.STATIC_OBJECT
     let index = callable ? index_error(p, word, args, declared_parameters(b, p, id)) : ""
@@ -840,7 +864,7 @@ def c_attribute_error(b : CTypes; p : CParser; t, id : int; decl : CAttrDecl) : 
 //! clang's parser's first error, else the first once parsed, at clang's place - or else one the
 //! builder refuses there, the first reported at its name.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def c_judged_attributes(var b : CTypes; p : CParser; specs, id : int; decl : CAttrDecl) : bool {
+def c_judged_attributes(var b : CTypes; var p : CParser; specs, id : int; decl : CAttrDecl) : bool {
     var error = (at = -1, what = "")
     c_each_declaration_attribute(p, specs, id) $(t) {
         let unparsed = error.at < 0 ? c_attribute_parse_error(p, t) : -1
@@ -850,13 +874,14 @@ def c_judged_attributes(var b : CTypes; p : CParser; specs, id : int; decl : CAt
     }
     var refused = -1
     c_each_declaration_attribute(p, specs, id) $(t) {
-        if (error.at < 0) {
+        if (error.at == -1) {
             error = c_attribute_error(b, p, t, id, decl)
         }
         if (refused < 0 && c_attribute_verdict(c_spelling(p.unit, t), decl.site, decl.defined) == CAttrVerdict.REFUSE) {
             refused = t
         }
     }
+    return false if (error.at == -2)
     if (error.at >= 0) {
         c_clang_error(b, c_where(p.unit, error.at), error.what)
         return false

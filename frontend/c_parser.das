@@ -47,6 +47,7 @@ struct CParser {
     refusal : string    //!< the first refusal of a construct read whole, raised at the unit's end unless an error comes first
     int128_names : int2 //!< `__int128_t` and `__uint128_t`, typedef names of a refused type
     prototype_bindings : array<int2>    //!< each prototype scope's bindings at its close, (symbol, binding), a run per function declarator
+    attribute_values : table<int; int>  //!< per argument of an `aligned` attribute, its first token: the expression clang's parser reads there
     hint_values : table<int; int>       //!< per loop option whose count clang's parser reads as an expression (`PpLoopOption.expr_first`), the expression's node
     hint_conflicts : table<int; tuple<annot : int; col : int; text : string>> //!< per loop whose hints' options disagree, its `for`, `while` or `do` token: their check's error, raised once the loop is read
     hinted_loops : table<int; int2>     //!< per loop whose hints hold such a count, its `for`, `while` or `do` token: the hints' annotation tokens, first and past the last, checked once the builder has the counts' values
@@ -151,6 +152,7 @@ def private parser_reset(var p : CParser; clean, msvc : bool) : bool {
     p.operators |> clear()
     p.operands |> clear()
     p.prototype_bindings |> clear()
+    p.attribute_values |> clear()
     p.hint_values |> clear()
     p.hinted_loops |> clear()
     p.fp = CFpOptions()
@@ -396,7 +398,28 @@ def private attribute(var p : CParser) : int {
             return -1
         }
     }
+    return -1 if (!attribute_values_read(p, first + 2, last - 1))
     return node(p, CNode.ATTRIBUTE, at, 0, at, last)
+}
+
+//! the argument of each `aligned` in the attribute list of tokens `first` to `last`, read as an
+//! assignment expression into `p.attribute_values`, as clang's parser reads it; false with the error set
+def private attribute_values_read(var p : CParser; first, last : int) : bool {
+    let resume = p.pos
+    var depth = 0
+    for (t in range(first, last)) {
+        let k = p.unit.toks[t].kind
+        let spelled = c_spelling(p.unit, t)
+        if (depth == 0 && (spelled == "aligned" || spelled == "__aligned__") && t + 2 < last && p.unit.toks[t + 1].kind == int(CTok.LPAREN) && p.unit.toks[t + 2].kind != int(CTok.RPAREN)) {
+            p.pos = t + 2
+            let n = c_assignment(p)
+            return false if (p.failed)
+            p.attribute_values[t + 2] = n
+        }
+        depth += k == int(CTok.LPAREN) ? 1 : k == int(CTok.RPAREN) ? -1 : 0
+    }
+    p.pos = resume
+    return true
 }
 
 //! clang's GNU attribute arguments that must be string literals, a bit per argument: clang 22's

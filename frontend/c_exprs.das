@@ -1320,7 +1320,10 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
             r.ids[sym] = CId(t = proto, is_function = true, proto = true, old_style = -1, builtin = true)
         }
     }
-    if (!key_exists(r.ids, sym)) {
+    if (!key_exists(r.ids, sym) && r.attribute_argument) {
+        c_clang_error(r, c_where(p.unit, tok), "use of undeclared identifier '{name}'")
+        return null
+    } elif (!key_exists(r.ids, sym)) {
         c_refuse(r, p, tok, "the identifier '{c_symbol_text(p.unit, sym)}', which names no variable or function the builder knows,")
         return null
     }
