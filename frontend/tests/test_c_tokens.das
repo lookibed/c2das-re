@@ -345,7 +345,7 @@ def test_expansion_places(t : T?) {
     }
     t |> run("a token of an included file names that file, and `#line` moves the place") @(t : T?) {
         t |> equal(expanded([("main.c", "#include \"h.h\"\n#line 40 \"m.c\"\nb"), ("h.h", "a")]),
-                   "a@h.h:1:1 b@m.c:40:1 $@m.c:40:2")
+                   "a@./h.h:1:1 b@m.c:40:1 $@m.c:40:2")
     }
 }
 
@@ -367,7 +367,7 @@ def test_scratch_spellings(t : T?) {
 def test_preprocessor_errors(t : T?) {
     t |> equal(expanded([("main.c", "int a;\n#error boom\nint b;")]), "error: main.c:2:2: boom")
     t |> equal(expanded([("main.c", "int a;\n#include \"h.h\"")]), "error: main.c:2:10: 'h.h' file not found")
-    t |> equal(expanded([("main.c", "#include \"h.h\""), ("h.h", "x\n#error inner")]), "error: h.h:2:2: inner")
+    t |> equal(expanded([("main.c", "#include \"h.h\""), ("h.h", "x\n#error inner")]), "error: ./h.h:2:2: inner")
     t |> equal(expanded([("main.c", "#line 10 \"q.c\"\nx /* b")]), "error: q.c:10:3: unterminated /* comment")
     t |> equal(expanded([("main.c", "#define AT(x) x @\nint a;\n  AT(1)")]), "int@main.c:2:1 a@main.c:2:5 ;@main.c:2:6 1@main.c:3:3 @@main.c:3:3 $@main.c:3:8")
     t |> equal(expanded([("main.c", "#define BAD 08\nint a = BAD;")]), "error: main.c:2:9: invalid digit '8' in octal constant")
@@ -415,7 +415,7 @@ def test_token_index(t : T?) {
 
 [test(description = "a lexer error takes its own file's place, a header's under the includer; one in a group the preprocessor skips is no error (clang lexes no skipped group's bytes as text)")]
 def test_lexer_error_places(t : T?) {
-    t |> equal(expanded([("main.c", "a\n#include \"h.h\"\n\n\n\nb"), ("h.h", "x\ny /* oops")]), "error: h.h:2:3: unterminated /* comment")
+    t |> equal(expanded([("main.c", "a\n#include \"h.h\"\n\n\n\nb"), ("h.h", "x\ny /* oops")]), "error: ./h.h:2:3: unterminated /* comment")
     t |> equal(expanded([("main.c", "#include \"h.h\"\nb"), ("h.h", "#line 40 \"q.h\"\nx /* oops")]), "error: q.h:40:3: unterminated /* comment")
     let skipped = expanded([("main.c", "#if 0\n\xff\n#endif\nint x;")])
     t |> equal(skipped, "int@main.c:4:1 x@main.c:4:5 ;@main.c:4:6 $@main.c:4:7")
@@ -603,16 +603,16 @@ def test_error_order_more(t : T?) {
     // Dumper A refuses: unsupported declaration PragmaCommentDecl (probes f3b/dumper_a_comment.log)
     t |> equal(expanded([("main.c", "int a; _Pragma(\"comment(lib)\") /* open")]), "error: main.c:1:8: the pragma '#pragma comment(lib)' is not parsed")
     t |> equal(expanded([("main.c", "_Pragma(\"pack(1)\") \xff")]), "error: main.c:1:20: source file is not valid UTF-8")
-    t |> equal(expanded([("main.c", "#line 30 \"m.c\"\n#define A \xff\n#include \"h.h\"\n"), ("h.h", "int x;")]), "int@h.h:1:1 x@h.h:1:5 ;@h.h:1:6 $@h.h:1:7")
-    t |> equal(expanded([("main.c", "#line 30 \"m.c\"\n#pragma pack(1)\n#include \"h.h\"\n"), ("h.h", "int x;")]), "@m.c:30:9 int@h.h:1:1 x@h.h:1:5 ;@h.h:1:6 $@h.h:1:7")
-    t |> equal(expanded([("main.c", "#include \"h.h\"\nint y; \xff\n"), ("h.h", "#if 1\nx\n")]), "error: h.h:1:2: unterminated conditional directive")
-    t |> equal(expanded([("main.c", "#include \"h.h\"\n#error m\n"), ("h.h", "x /* open")]), "error: h.h:1:3: unterminated /* comment")
+    t |> equal(expanded([("main.c", "#line 30 \"m.c\"\n#define A \xff\n#include \"h.h\"\n"), ("h.h", "int x;")]), "int@./h.h:1:1 x@./h.h:1:5 ;@./h.h:1:6 $@./h.h:1:7")
+    t |> equal(expanded([("main.c", "#line 30 \"m.c\"\n#pragma pack(1)\n#include \"h.h\"\n"), ("h.h", "int x;")]), "@m.c:30:9 int@./h.h:1:1 x@./h.h:1:5 ;@./h.h:1:6 $@./h.h:1:7")
+    t |> equal(expanded([("main.c", "#include \"h.h\"\nint y; \xff\n"), ("h.h", "#if 1\nx\n")]), "error: ./h.h:1:2: unterminated conditional directive")
+    t |> equal(expanded([("main.c", "#include \"h.h\"\n#error m\n"), ("h.h", "x /* open")]), "error: ./h.h:1:3: unterminated /* comment")
 }
 
 [test(description = "a lexer error on the line after an #include is met after the header's errors, as clang meets it")]
 def test_error_after_include(t : T?) {
     let after = expanded([("main.c", "#include \"h.h\"\n\xff\n"), ("h.h", "#if 1\nx /* open\n")])
-    t |> equal(after, "error: h.h:2:3: unterminated /* comment")
+    t |> equal(after, "error: ./h.h:2:3: unterminated /* comment")
 }
 
 [test(description = "tokens of two files are never in place, whatever bytes lie at the second's offset in the first's buffer; the end of an empty unit stands in its own file")]
