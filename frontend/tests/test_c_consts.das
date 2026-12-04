@@ -161,8 +161,8 @@ def test_alignof_refusals(t : T?) {
                "error: t.c:1:42: an alignment of a member, or of an expression in a unit that spells `aligned` or `_Alignas` is not typed yet")
     t |> equal(consts_of("typedef int A __attribute__((aligned(16))); unsigned long g = _Alignof(A);"),
                "error: t.c:1:63: an alignment of a type a typedef or `typeof` names in a unit that spells `aligned` or `_Alignas` is not typed yet")
-    t |> equal(consts_of("int v __attribute__((aligned(16))); unsigned long g = _Alignof(v);"),
-               "error: t.c:1:55: an alignment of a member, or of an expression in a unit that spells `aligned` or `_Alignas` is not typed yet")
+    t |> equal(consts_of("int v __attribute__((aligned(16))); int w; unsigned long g = _Alignof(w);"),
+               "error: t.c:1:62: an alignment of a member, or of an expression in a unit that spells `aligned` or `_Alignas` is not typed yet")
     t |> equal(consts_of("void h(void); unsigned long g = __alignof__(h);"),
                "error: t.c:1:33: an alignment of a function other than GNU's of one an `aligned(N)` attribute aligns is not typed yet")
     t |> equal(consts_of("void h(void) __attribute__((aligned(16))); void (__attribute__((aligned(512))) h)(void); unsigned long g = __alignof__(h);"),
@@ -320,7 +320,7 @@ def test_types_compatible_unprototyped(t : T?) {
 def test_alignof_arms(t : T?) {
     t |> equal(consts_of("unsigned long g = _Alignof(long double[2]);"), "error: t.c:1:19: `_Alignof` of linux's `long double` is not typed yet: clang's 16 is not the 8 Dumper A gives from the C-IR's 64-bit type")
     t |> equal(consts_of("unsigned long g = __alignof__(long double[2]);"), "g:unsigned long=alignof_v<unsigned long>=16:long double[2]")
-    t |> equal(consts_of("int v __attribute__((__aligned__(16))); unsigned long g = _Alignof(v);"), "error: t.c:1:59: an alignment of a member, or of an expression in a unit that spells `aligned` or `_Alignas` is not typed yet")
+    t |> equal(consts_of("int v __attribute__((__aligned__(16))); int w; unsigned long g = _Alignof(w);"), "error: t.c:1:66: an alignment of a member, or of an expression in a unit that spells `aligned` or `_Alignas` is not typed yet")
     t |> equal(consts_of("typedef int A; unsigned long g = _Alignof(A); struct S \{ _Alignas(8) int x; \};"), "error: t.c:1:34: an alignment of a type a typedef or `typeof` names in a unit that spells `aligned` or `_Alignas` is not typed yet")
     t |> equal(consts_of("struct __attribute__((aligned(16))) A16 \{ char c; \}; int z; unsigned long g = _Alignof(typeof(z));"), "error: t.c:1:79: an alignment of a type a typedef or `typeof` names in a unit that spells `aligned` or `_Alignas` is not typed yet")
     t |> equal(consts_of("struct __attribute__((aligned(16))) A16 \{ char c; \}; unsigned long g = _Alignof(typeof(int));"), "error: t.c:1:72: an alignment of a type a typedef or `typeof` names in a unit that spells `aligned` or `_Alignas` is not typed yet")
