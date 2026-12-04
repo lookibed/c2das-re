@@ -513,6 +513,8 @@ def test_attribute_errors_arguments(t : T?) {
         ("int g __attribute__((aligned(\"x\", 2))) = 5;", "1:22: 'aligned' attribute takes no more than 1 argument"),
         // clang refuses, probe: j2b_two_errors (clang's parser reads every argument first)
         ("int g __attribute__((aligned(3), section(1))) = 5;", "1:42: expected string literal as argument of 'section' attribute"),
+        // clang refuses, probe: j2b_two_parse_errors
+        ("int g __attribute__((section(1), annotate(2))) = 5;", "1:30: expected string literal as argument of 'section' attribute"),
         // clang refuses, probe: j2b_after_string_spec_sema
         ("__attribute__((aligned(3))) int g __attribute__((section(1))) = 5;", "1:58: expected string literal as argument of 'section' attribute"),
         // clang refuses, probe: j2b_spec_then_after_errors
