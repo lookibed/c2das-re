@@ -4267,12 +4267,14 @@ def private dump_offsetof(var d : Dumper; js : JsonValue?; t : int; at : CirLoc)
     return new CirExpr(e = "offsetof", t = t, of_t = of_t, field = field)
 }
 
+// a literal node; a character literal's value is clang's unsigned `value` held in the node's type,
+// as clang's evaluator reads it (`L'\x80000000'` is -2147483648)
 def private dump_literal(var d : Dumper; js : JsonValue?; kind : string; t : int; at : CirLoc) : CirExpr? {
     if (kind == "IntegerLiteral") {
         return new CirExpr(e = "int_lit", t = t, v = js?["value"] ?? "0")
     }
     if (kind == "CharacterLiteral") {
-        return new CirExpr(e = "int_lit", t = t, v = "{js?["value"] ?? 0l}", is_char = true)
+        return new CirExpr(e = "int_lit", t = t, v = "{held_in(d.tu.types[t], js?["value"] ?? 0l)}", is_char = true)
     }
     if (kind == "FloatingLiteral") {
         return new CirExpr(e = "float_lit", t = t, v = hex_float(js?["value"] ?? "0"))

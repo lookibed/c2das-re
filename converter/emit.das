@@ -1073,9 +1073,10 @@ def private literal(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : E
             return value(spelling, PREC_PRIMARY)
         }
     }
-    let negative = x.v |> starts_with("-")
-    let prec = negative ? PREC_UNARY : PREC_PRIMARY
-    let suffixed = int_literal(spelled, x.v)
+    // an `int` INT_MIN (`L'\x80000000'` under linux) as `int_text` spells it, a subtraction
+    let int_min = spelled == "int" && x.v == "{INT_MIN}"
+    let prec = int_min ? PREC_ADD : x.v |> starts_with("-") ? PREC_UNARY : PREC_PRIMARY
+    let suffixed = int_min ? int_text(int64(INT_MIN)) : int_literal(spelled, x.v)
     if (!empty(suffixed)) {
         return value(suffixed, prec)
     }
