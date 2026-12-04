@@ -43,7 +43,9 @@ leaves the unit's folds as they were.
 
 A NaN or infinite fold is written as das compiles it, with clang's bits: an infinity is the crt
 module's `HUGE_VAL`, a NaN `reinterpret` of its bits (the emitter's `non_finite`); `0.0 / 0.0`
-folds to the positive quiet NaN where the hardware's division gives the negative one.
+folds to the positive quiet NaN where the hardware's division gives the negative one. A node whose
+value is a NaN is written as clang's fold even where das's own evaluation gives the same bits: das
+compiles `NaN * -1.0` as a negation, which flips the sign clang's fold keeps.
 
 ### An integer static initializer is clang's fold where das computes another value {#integer-folds}
 

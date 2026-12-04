@@ -4307,7 +4307,7 @@ def test_const_shift(t : T?) {
         let rc = run_tier(converted_path("fold_join_unexposed"), "interp", work_root, out, CONVERTED_MODULES)
         t |> equal(rc, 0, out)
     }
-    t |> run("a static NaN or infinite fold is spelled as das compiles it with native's bits: `0.0 / 0.0` the positive quiet NaN, an overflow `HUGE_VAL`, as natively") @(t : T?) {
+    t |> run("a static NaN or infinite fold is spelled as das compiles it with native's bits: `0.0 / 0.0` the positive quiet NaN, `NaN * -1.0` (das's own folding flips its sign) the NaN operand's sign, an overflow `HUGE_VAL`, as natively") @(t : T?) {
         var text : string
         check_fixture(t, "p9_fold_nan", text)
         has_text(t, text, "p9_fold_nan__d2 : double = unsafe(reinterpret<double>(0x7ff8000000000000ul))\n")

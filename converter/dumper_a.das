@@ -2048,7 +2048,9 @@ def private static_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?; pendi
     let builtin = x.e == "call" && ty.k == "float"
     if (d.fold_pending == pending && !builtin) {
         if (computed) {
-            if (own.k == folded.k && own.i == folded.i && (own.k == CV_INT || bits_of(own.f) == bits_of(folded.f))) {
+            // a NaN is written as its bits: das's own folding of the expression may part from the
+            // hardware's (`NaN * -1.0` read as a negation flips the sign clang's fold keeps)
+            if (own.k == folded.k && own.i == folded.i && (own.k == CV_INT || (bits_of(own.f) == bits_of(folded.f) && !is_nan(own.f)))) {
                 return held_value(d, x, folded)
             }
         } elif (computes_in_integers(d, x) ? !INTEGER_ARITHMETIC |> has_value(x.e) : !d.fenv_round) {
