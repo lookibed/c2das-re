@@ -289,7 +289,7 @@ def test_typed_expr_scopes(t : T?) {
 }
 
 [test]
-def test_gnu_keywords(t : T?) {
+def test_ms_struct_layout(t : T?) {
     t |> run("an `ms_struct` record, by the attribute or `#pragma ms_struct`, has clang's layout under the linux target and under msvc, where it is the default") @(t : T?) {
         same_as_native(t, "p9_ms_struct", "")
         // msvc's sizes and offsets are clang's -fdump-record-layouts under x86_64-pc-windows-msvc
@@ -300,6 +300,12 @@ def test_gnu_keywords(t : T?) {
         t |> equal(run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0), 0, out)
         t |> equal(out, "24 3 -7 50 -200 9 16\n12 -2 1 77 8\n6 1 3 5 5\n16 8 1 1 -3 2\n24 4 12 1 2 6 1 -5\n12 8 1 -1 7 12 8 -1\n12 8\n")
     }
+    rmdir_rec(work_root)
+    work_root = ""
+}
+
+[test]
+def test_gnu_keywords(t : T?) {
     t |> run("`__alignof__` is das's alignment where it is clang's value, else the value; `typeof` and `__extension__` leave no trace") @(t : T?) {
         let text = same_as_native(t, "p7_gnu_keywords", "")
         has_text(t, text, "int(uint64(typeinfo alignof(type<uint8>))), int(uint64(typeinfo alignof(type<double>)))")

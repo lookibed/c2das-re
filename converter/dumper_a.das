@@ -1779,35 +1779,63 @@ def private default_integer_binary(var d : Dumper; x : CirExpr?; ty : CirType; v
         return false
     }
     let at & = unsafe(d.tu.types[x.a.t])
-    let wide_unsigned = at.k == "int" && !at.is_signed && at.w >= 64
     var r = 0l
     if (x.op == "shl" || x.op == "shr") {
-        if (at.k != "int" || b.i < 0l || b.i >= int64(at.w)) {
+        if (!integer_shift(at, x.op, a.i, b.i, r)) {
             return false
         }
-        r = x.op == "shl" ? a.i << b.i : wide_unsigned ? int64(uint64(a.i) >> uint64(b.i)) : a.i >> b.i
     } elif (x.op == "div" || x.op == "rem") {
-        // das refuses the least value of a signed type divided by -1, the hardware's overflow
-        if (b.i == 0l || (x.op == "div" && at.is_signed && b.i == -1l && a.i == (at.w >= 64 ? LEAST_INT64 : -(1l << int64(at.w - 1))))) {
+        if (!integer_division(at, x.op, a.i, b.i, r)) {
             return false
         }
-        let ua = uint64(a.i)
-        let ub = uint64(b.i)
-        r = wide_unsigned ? int64(x.op == "div" ? ua / ub : ua % ub) : x.op == "div" ? a.i / b.i : a.i % b.i
-    } elif (x.op == "add" || x.op == "sub" || x.op == "mul" || x.op == "band" || x.op == "bor" || x.op == "bxor") {
-        r = x.op == "add" ? a.i + b.i : x.op == "sub" ? a.i - b.i : x.op == "mul" ? a.i * b.i : x.op == "band" ? a.i & b.i : x.op == "bor" ? a.i | b.i : a.i ^ b.i
-    } elif (x.op == "lt" || x.op == "gt" || x.op == "le" || x.op == "ge" || x.op == "eq" || x.op == "ne") {
-        let ua = uint64(a.i)
-        let ub = uint64(b.i)
-        let lt = wide_unsigned ? ua < ub : a.i < b.i
-        let gt = wide_unsigned ? ua > ub : a.i > b.i
-        let holds = x.op == "lt" ? lt : x.op == "gt" ? gt : x.op == "le" ? !gt : x.op == "ge" ? !lt : x.op == "eq" ? a.i == b.i : a.i != b.i
-        r = holds ? 1l : 0l
-    } else {
+    } elif (!integer_arithmetic(at, x.op, a.i, b.i, r)) {
         return false
     }
     v = ContextValue(k = CV_INT, i = held_in(ty, r))
     return true
+}
+
+// whether operands of type `at` are unsigned and 64 bits wide, which das computes on `uint64`
+def private is_wide_unsigned(at : CirType) : bool => at.k == "int" && !at.is_signed && at.w >= 64
+
+// shift `op` of `a` of type `at` by `b` into `r` (`default_integer_binary`): false for a count past
+// the width or negative
+def private integer_shift(at : CirType; op : string; a, b : int64; var r : int64&) : bool {
+    if (at.k != "int" || b < 0l || b >= int64(at.w)) {
+        return false
+    }
+    r = op == "shl" ? a << b : is_wide_unsigned(at) ? int64(uint64(a) >> uint64(b)) : a >> b
+    return true
+}
+
+// division or remainder `op` of `a` of type `at` by `b` into `r` (`default_integer_binary`): false
+// for a division by zero or of the signed type's least value by -1
+def private integer_division(at : CirType; op : string; a, b : int64; var r : int64&) : bool {
+    // das refuses the least value of a signed type divided by -1, the hardware's overflow
+    if (b == 0l || (op == "div" && at.is_signed && b == -1l && a == (at.w >= 64 ? LEAST_INT64 : -(1l << int64(at.w - 1))))) {
+        return false
+    }
+    let ua = uint64(a)
+    let ub = uint64(b)
+    r = is_wide_unsigned(at) ? int64(op == "div" ? ua / ub : ua % ub) : op == "div" ? a / b : a % b
+    return true
+}
+
+// arithmetic, bitwise or comparison `op` of `a` and `b` of type `at` into `r`
+// (`default_integer_binary`): false for any other operator
+def private integer_arithmetic(at : CirType; op : string; a, b : int64; var r : int64&) : bool {
+    if (op == "add" || op == "sub" || op == "mul" || op == "band" || op == "bor" || op == "bxor") {
+        r = op == "add" ? a + b : op == "sub" ? a - b : op == "mul" ? a * b : op == "band" ? a & b : op == "bor" ? a | b : a ^ b
+        return true
+    } elif (op == "lt" || op == "gt" || op == "le" || op == "ge" || op == "eq" || op == "ne") {
+        let wide_unsigned = is_wide_unsigned(at)
+        let lt = wide_unsigned ? uint64(a) < uint64(b) : a < b
+        let gt = wide_unsigned ? uint64(a) > uint64(b) : a > b
+        let holds = op == "lt" ? lt : op == "gt" ? gt : op == "le" ? !gt : op == "ge" ? !lt : op == "eq" ? a == b : a != b
+        r = holds ? 1l : 0l
+        return true
+    }
+    return false
 }
 
 // binary node `x` of floating operands evaluated in the default mode into `v` (`default_value`)
@@ -1884,12 +1912,10 @@ def private static_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?) : Cir
 let private INTEGER_ARITHMETIC <- ["un", "bin", "cast", "cond"]
 
 // whether node `x` and its operands are integers, which no rounding mode reaches
-def private computes_in_integers(var d : Dumper; x : CirExpr?) : bool {
-    return is_integer_node(d, x) && is_integer_node(d, x.a) && is_integer_node(d, x.b) && is_integer_node(d, x.c)
-}
+def private computes_in_integers(d : Dumper; x : CirExpr?) : bool => is_integer_node(d, x) && is_integer_node(d, x.a) && is_integer_node(d, x.b) && is_integer_node(d, x.c)
 
 // whether node `x` is absent or of an integer type (`computes_in_integers`)
-def private is_integer_node(var d : Dumper; x : CirExpr?) : bool => x == null || unsafe(d.tu.types[x.t]).k == "int"
+def private is_integer_node(d : Dumper; x : CirExpr?) : bool => x == null || d.tu.types[x.t].k == "int"
 
 // node `x` of a static initializer, recorded as holding `v` for the nodes enclosing it
 // (`default_value`)
