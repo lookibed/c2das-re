@@ -494,6 +494,23 @@ def private object_initializer(var r : CIr; var p : CParser; init, t, sym : int;
     return value != null
 }
 
+// the kind of declaration an init-declarator of type `t` makes, which its attributes are judged at
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private declaration_site(r : CIr; t : int; typedef_decl, automatic : bool) : CAttrSite {
+    if (typedef_decl) {
+        return r.pool[t].k == "union" ? CAttrSite.UNION : CAttrSite.TYPEDEF
+    }
+    return r.pool[t].k == "func" ? CAttrSite.FUNCTION : automatic ? CAttrSite.AUTOMATIC : CAttrSite.STATIC_OBJECT
+}
+
+// whether the attributes of specifiers `specs` and of init-declarator `id`, after it and inside its
+// declarator, are taken at `site`; false with the error set at the first one refused
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private judged(var r : CIr; p : CParser; specs, id : int; site : CAttrSite) : bool {
+    let init_decl = p.ast.nodes[id]
+    return c_judged_attributes(r, p, specs, site) && c_judged_attributes(r, p, init_decl.d, site) && c_judged_declarator(r, p, init_decl.a, site)
+}
+
 // declaration node `decl` in Dumper A's order, per init-declarator its type, then its
 // initializer's or its parameters' types; `fn` the function holding a block declaration ("" at file
 // scope), `into` the block's statements: a local its `decl`, a hoisted `static` and an `extern` a
@@ -530,7 +547,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let declared = c_declarator_type(r, p, base, d, false, init_node)
         r.vla_sizes = false
         var t = c_sized_by_initializer(r, p, declared, d, init_node)
-        return false if (t < 0)
+        return false if (t < 0 || !judged(r, p, n.a, id, declaration_site(r, t, typedef_decl, local && !is_static && !is_extern)))
         r.anchor_at = at
         if (typedef_decl) {
             // an `aligned` the builder refuses has set the unit's error, which ends it
@@ -887,7 +904,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     let sym = c_declarator_name(p.ast, d)
     let name = c_symbol_text(p.unit, sym)
     let old_style = p.ast.nodes[f].op == 2
-    return false if (redeclares_constant_p(r, p, name, name_tok(p, d, n.tok)))
+    return false if (!judged(r, p, n.a, n.b, CAttrSite.FUNCTION) || redeclares_constant_p(r, p, name, name_tok(p, d, n.tok)))
     var typed : array<int>
     var names : array<string>
     return false if (old_style && !old_style_types(r, p, n, f, typed, names))

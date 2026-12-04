@@ -157,3 +157,35 @@ library's type (`unsigned long (char *)`) before the declaration's own (its
 `note_library_redeclaration`). The builder holds no table of clang's library builtins, so it
 interns the declaration's type alone, and `compare/types` reports such a unit as differing.
 
+
+## 119. Attributes {#c-types-attributes}
+
+The parser keeps each `__attribute__((...))` whole (`ARCHITECTURE_PARSER.md` section 17), so the
+attribute's name, its argument tokens and its place are the node's tokens; the builder reads them
+through one walk, `c_each_attribute`, which yields every name token at the attribute list's own
+parenthesis depth, in source order. A name is judged in its `__x__` spelling as its plain one.
+
+Each declaration's attributes are judged by the kind of declaration they land on (`CAttrSite`): a
+function's declaration or definition, a variable of static storage duration, a block's automatic
+variable, a typedef (a union's typedef is a union), a union's tag, and every other place - a
+struct or enum tag, a member, a parameter, an enumerator. The attributes of the specifiers, after
+the declarator, on its pointers and around its parentheses are the declaration's, as clang
+attaches them; a record's own list is its tag's, judged when the record is built.
+
+`c_attribute_verdict` is the one table. An attribute whose effect the converted program would not
+have is refused at the sites clang attaches it at, which are the places Dumper A refuses it:
+`constructor`, `destructor`, `ifunc` and `naked` on a function, `alias` and `weakref` on a
+function or a variable of static storage, `cleanup` on an automatic variable, `transparent_union`
+on a union. The refusal stands at the attribute's name and names it as the source spells it,
+`the attribute '<name>', which acts outside the C-IR, is not typed yet`. At any other site clang
+warns and attaches nothing, so the attribute is dropped and the declaration converts, as Dumper A
+converts it. `packed`, `aligned`, `ms_struct`, and the type-changing `mode`, `vector_size` and
+`ext_vector_type` are read: the layout readers of `ARCHITECTURE_RECORDS.md` section 64 and the
+type refusal of section 25 act on them. Every other attribute is dropped: Dumper A's drop list
+(`ARCHITECTURE_DUMPER.md` in `converter/`), and the attributes that change nothing for a run at
+-O0, which Dumper A refuses though the program's output is the native build's: `annotate`,
+`enum_extensibility`, `flag_enum` and `format_arg` are diagnostics or metadata, `gcc_struct` is the
+Linux layout already, `no_sanitize`, `noescape` and `returns_twice` are code-generation hints,
+`tls_model` picks an access sequence of one thread's variable, `overloadable` only mangles a lone
+definition's symbol, and `unavailable` on a function the unit never calls is a diagnostic. A
+library declaration is not judged: Dumper A leaves it out.

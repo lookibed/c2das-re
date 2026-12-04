@@ -536,6 +536,105 @@ def c_plain_attributes(var b : CTypes; var p : CParser; at : int) : bool {
     return true
 }
 
+//! The kind of declaration an attribute is written on, which decides what the attribute does.
+enum CAttrSite {
+    FUNCTION
+    STATIC_OBJECT
+    AUTOMATIC
+    TYPEDEF
+    UNION
+    OTHER
+}
+
+//! What the builder does with an attribute at a site.
+enum CAttrVerdict {
+    DROP
+    READ
+    REFUSE
+}
+
+// the attributes the converted program would not act on, each with the sites clang attaches it at
+let private REFUSED_ATTRIBUTES <- {
+    "constructor" => [CAttrSite.FUNCTION],
+    "destructor" => [CAttrSite.FUNCTION],
+    "ifunc" => [CAttrSite.FUNCTION],
+    "naked" => [CAttrSite.FUNCTION],
+    "alias" => [CAttrSite.FUNCTION, CAttrSite.STATIC_OBJECT],
+    "weakref" => [CAttrSite.FUNCTION, CAttrSite.STATIC_OBJECT],
+    "cleanup" => [CAttrSite.AUTOMATIC],
+    "transparent_union" => [CAttrSite.UNION]
+}
+
+// the attributes the builder's readers act on
+let private READ_ATTRIBUTES <- ["packed", "aligned", "ms_struct", "mode", "vector_size", "ext_vector_type"]
+
+//! The verdict on attribute `name`, in either spelling, written at `site`.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_attribute_verdict(name : string; site : CAttrSite) : CAttrVerdict {
+    let word = length(name) > 4 && starts_with(name, "__") && ends_with(name, "__") ? slice(name, 2, length(name) - 2) : name
+    var refused = false
+    get(REFUSED_ATTRIBUTES, word) $(sites) {
+        refused = has_value(sites, site)
+    }
+    return refused ? CAttrVerdict.REFUSE : has_value(READ_ATTRIBUTES, word) ? CAttrVerdict.READ : CAttrVerdict.DROP
+}
+
+//! Calls `blk` with the name token of each attribute of list `at`.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_each_attribute(p : CParser; at : int; blk : block<(name : int) : void>) {
+    var n = at
+    while (n >= 0) {
+        let node = p.ast.nodes[n]
+        if (node.kind == CNode.ATTRIBUTE) {
+            var depth = 0
+            var named = false
+            for (t in range(node.a + 1, node.b + 1)) {
+                let k = p.unit.toks[t].kind
+                if (k == int(CTok.LPAREN) || k == int(CTok.RPAREN)) {
+                    depth += k == int(CTok.LPAREN) ? 1 : -1
+                    named = k == int(CTok.LPAREN) && depth == 2
+                } elif (depth == 2 && k == int(CTok.COMMA)) {
+                    named = true
+                } elif (named) {
+                    invoke(blk, t)
+                    named = false
+                }
+            }
+        }
+        n = node.next
+    }
+}
+
+//! False with the error set when list `at`, written at `site`, holds an attribute the builder refuses there.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_judged_attributes(var b : CTypes; p : CParser; at : int; site : CAttrSite) : bool {
+    var refused = -1
+    c_each_attribute(p, at) $(t) {
+        if (refused < 0 && c_attribute_verdict(c_spelling(p.unit, t), site) == CAttrVerdict.REFUSE) {
+            refused = t
+        }
+    }
+    return true if (refused < 0)
+    refuse(b, p, refused, "the attribute '{c_spelling(p.unit, refused)}', which acts outside the C-IR,")
+    return false
+}
+
+//! `c_judged_attributes` over the attributes inside declarator `d`: on its pointers and around its parentheses.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_judged_declarator(var b : CTypes; p : CParser; d : int; site : CAttrSite) : bool {
+    var n = d
+    while (n >= 0) {
+        let node = p.ast.nodes[n]
+        if (node.kind == CNode.D_POINTER || node.kind == CNode.D_PAREN) {
+            return false if (!c_judged_attributes(b, p, node.b, site))
+        } elif (node.kind != CNode.D_ARRAY && node.kind != CNode.D_FUNCTION) {
+            break
+        }
+        n = node.a
+    }
+    return true
+}
+
 // the pool type specifier `at` names, a typedef name's, a `typeof` type name's, a struct's, union's
 // or enum's; -1 with the error set for one the builder does not type
 def private named_type(var b : CTypes; var p : CParser; at : int) : int {

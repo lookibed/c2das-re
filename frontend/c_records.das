@@ -399,11 +399,13 @@ def private build_record(var b : CTypes; var p : CParser; n, pt : int) : bool {
         c_refuse(b, p, node.tok, "glibc's `struct __jmp_buf_tag`, which the C-IR holds as the opaque `jmp_buf`,")
         return false
     }
-    if (in_library_file(b, p, node.tok)) {
+    let library = in_library_file(b, p, node.tok)
+    if (library) {
         b.library_tags[pt] = true
     }
     var rec = CLayoutRecord(dialect = is_msvc(b.tu.target) ? "msvc" : "linux", is_union = node.op == int(CTok.UNION), pack = pack_at(p, node.tok), at = c_where(p.unit, node.tok))
-    return false if (!c_layout_attributes(b, p, node.d, rec.packed, rec.aligned))
+    let judged = library || c_judged_attributes(b, p, node.d, rec.is_union ? CAttrSite.UNION : CAttrSite.OTHER)
+    return false if (!judged || !c_layout_attributes(b, p, node.d, rec.packed, rec.aligned))
     rec.ms_struct = has_word(p, node.d, "ms_struct") || has_word(p, node.d, "__ms_struct__") || ms_struct_at(p, node.tok)
     var fields : array<CirField>
     // every caller has raised `defining`: a member's own definition is built where it stands
