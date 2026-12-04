@@ -389,7 +389,12 @@ def private attribute(var p : CParser) : int {
         return -1
     }
     let first = p.pos
-    let last = balanced(p, CTok.LPAREN, CTok.RPAREN, "')' closing __attribute__")
+    let last = closes_before_end(p, first) ? balanced(p, CTok.LPAREN, CTok.RPAREN, "')' closing __attribute__") : -1
+    if (last < 0 && !p.failed) {
+        p.pos = first + 2
+        attribute_list(p)
+        return -1
+    }
     return -1 if (last < 0)
     for (t in range(first, last)) {
         if (p.unit.toks[t].kind == int(CTok.UNKNOWN)) {
@@ -448,9 +453,9 @@ let private ATTR_TYPE_ARGS <- {
     "sycl_kernel_entry_point", "vec_type_hint"
 }
 
-//! the attribute list of an `__attribute__((...))` that holds a bad byte, the cursor past its `((`,
-//! read as clang's parser reads it, to clang's first error: names (identifiers or keywords) with
-//! optional arguments, separated by commas, then `))`
+//! the attribute list of an `__attribute__((...))` that holds a bad byte or is not closed before
+//! the end of input, the cursor past its `((`, read as clang's parser reads it, to clang's first
+//! error: names (identifiers or keywords) with optional arguments, separated by commas, then `))`
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-attribute-bad-byte")]
 def private attribute_list(var p : CParser) {
     while (!p.failed) {
@@ -467,6 +472,7 @@ def private attribute_list(var p : CParser) {
         if (accept(p, CTok.LPAREN)) {
             attribute_arguments(p, name, written)
         }
+        break if (kind(p) != int(CTok.COMMA))
     }
     for (_ in range(2)) {
         if (!p.failed && !accept(p, CTok.RPAREN)) {
@@ -539,6 +545,18 @@ def private availability_argument(var p : CParser; arg : uint) {
     } elif (!p.failed && kind(p) == int(CTok.UNKNOWN)) {
         stop(p, "expected ')'")
     }
+}
+
+//! whether the `(` at token `first` is balanced before the end of input
+def private closes_before_end(p : CParser; first : int) : bool {
+    var depth = 0
+    for (t in range(first, length(p.unit.toks))) {
+        let k = p.unit.toks[t].kind
+        return false if (k == int(CTok.EOF))
+        depth += k == int(CTok.LPAREN) ? 1 : k == int(CTok.RPAREN) ? -1 : 0
+        return true if (depth == 0)
+    }
+    return false
 }
 
 //! the token that closes the `open` at the cursor, counting `open` and `close`, the cursor past

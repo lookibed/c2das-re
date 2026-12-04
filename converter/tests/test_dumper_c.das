@@ -1128,6 +1128,8 @@ def test_dumper_c_attributes_rejected(t : T?) {
         ("j2b_aligned_expr_np2.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((aligned(1 + 2))) = 5;\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "3:22: requested alignment is not a power of 2"),
         // clang refuses, probe: j2b_aligned_ident
         ("j2b_aligned_ident.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((aligned(g))) = 5;\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "3:30: use of undeclared identifier 'g'"),
+        // clang refuses, probe: illformed_unclosed
+        ("illformed_unclosed.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((cold) static int f(int x) \{ return x + 1; \}\nint main(void) \{ printf(\"%d\\n\", f(41)); return 0; \}\n", "3:21: expected ')'"),
         // clang refuses, probe: annot_badarg
         ("annot_badarg.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((annotate(3))) static int f(int x) \{ return x + 1; \}\nint main(void) \{ printf(\"%d\\n\", f(41)); return 0; \}\n", "3:25: expected string literal as argument of 'annotate' attribute"),
         // clang refuses, probe: fallthrough_fn
