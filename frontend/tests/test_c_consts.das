@@ -27,8 +27,9 @@ def private spelled(types : array<CirType>; t : int) : string {
 }
 
 // expression `x` as one line: a constant node its value and operand type, a cast its kind, any
-// other node its kind and operands
-def private shown(types : array<CirType>; x : CirExpr?) : string {
+// other node its kind and operands - with `deep`, every operand a call, a member, an index, a
+// conditional and a compound literal hold too
+def private shown(types : array<CirType>; x : CirExpr?; deep : bool = false) : string {
     return "-" if (x == null)
     let t = spelled(types, x.t)
     if (x.e == "offsetof") {
@@ -38,19 +39,20 @@ def private shown(types : array<CirType>; x : CirExpr?) : string {
     } elif (x.e == "int_lit" || x.e == "float_lit") {
         return "{x.v}<{t}>"
     } elif (x.e == "cast") {
-        return "{x.cast_kind}<{t}>({shown(types, x.a)})"
+        return "{x.cast_kind}<{t}>({shown(types, x.a, deep)})"
     } elif (x.e == "ref") {
         return x.name
     } elif (x.e == "init_list") {
-        return "\{" + join([for (it in x.init_items); shown(types, it.v)], ", ") + "\}"
+        return "\{" + join([for (it in x.init_items); shown(types, it.v, deep)], ", ") + "\}"
     }
-    return "{x.e}{x.op}<{t}>({shown(types, x.a)}, {shown(types, x.b)})"
+    let more = !deep ? "" : ", {shown(types, x.c, deep)}, {shown(types, x.fn, deep)}, {shown(types, x.base, deep)}, {shown(types, x.i, deep)}, {shown(types, x.init, deep)}" + join([for (arg in x.args); ", {shown(types, arg, deep)}"], "")
+    return "{x.e}{x.op}<{t}>({shown(types, x.a, deep)}, {shown(types, x.b, deep)}{more})"
 }
 
 // the C-IR of unit `text` (named `t.c`) joined by ` ; `: each global's `name:type=value`, each
 // function's returns, expression statements, case values and, with `decls`, its locals'
 // `decl name=value`; `error: ` and the builder's error
-def private consts_of(text : string; msvc : bool = false; decls : bool = false) : string {
+def private consts_of(text : string; msvc : bool = false; decls : bool = false; deep : bool = false) : string {
     var p : CParser
     c_parser_open_text(p, text, "t.c", msvc)
     let u = c_unit(p)
@@ -61,9 +63,9 @@ def private consts_of(text : string; msvc : bool = false; decls : bool = false) 
     if (c_ir_unit(*r, p, u)) {
         for (d in r.tu.decls) {
             if (d.k == "global") {
-                out |> push("{d.name}:{spelled(r.tu.types, d.t)}={shown(r.tu.types, d.init)}")
+                out |> push("{d.name}:{spelled(r.tu.types, d.t)}={shown(r.tu.types, d.init, deep)}")
             } elif (d.k == "func" && d.body != null) {
-                statements(r.tu.types, d.body, decls, out)
+                statements(r.tu.types, d.body, decls, deep, out)
             }
         }
     } else {
@@ -79,19 +81,19 @@ def private consts_of(text : string; msvc : bool = false; decls : bool = false) 
 
 // the returns, expression statements, case values and, with `decls`, locals of `st` and under it
 // into `out`
-def private statements(types : array<CirType>; st : CirStmt?; decls : bool; var out : array<string>) {
+def private statements(types : array<CirType>; st : CirStmt?; decls, deep : bool; var out : array<string>) {
     return if (st == null)
     if (st.s == "return" || st.s == "expr") {
-        out |> push("{st.s} {shown(types, st.e)}")
+        out |> push("{st.s} {shown(types, st.e, deep)}")
     } elif (decls && st.s == "decl") {
-        out |> push("decl {st.name}={shown(types, st.init)}")
+        out |> push("decl {st.name}={shown(types, st.init, deep)}")
     } elif (st.s == "case") {
         out |> push(st.is_range ? "case {st.v} ... {st.hi}" : "case {st.v}")
     }
     for (kid in st.body) {
-        statements(types, kid, decls, out)
+        statements(types, kid, decls, deep, out)
     }
-    statements(types, st.body_s, decls, out)
+    statements(types, st.body_s, decls, deep, out)
 }
 
 // `shown`'s left-leaning sum of `count` int literals `v`
@@ -515,6 +517,14 @@ def test_infinite_literals(t : T?) {
                            ("#pragma STDC FENV_ROUND FE_DOWNWARD\nstatic double k = 1e999;", "t__k:double=0x1.fffffffffffffp+1023<double>"))
     for (row in rows) {
         t |> equal(consts_of(row._0), row._1, row._0)
+    }
+    // every operand of a call, a compound literal, a member, an index, a conditional: no infinite literal left
+    let operands = fixed_array("double g(double); double f(void) \{ return g(1e999); \}", "double *f(void) \{ return (double[])\{ 1e999 \}; \}",
+                               "struct S \{ double x[2]; \}; double f(void) \{ return ((struct S)\{ \{ 1e999 \} \}).x[(int)(1e999 > 0)]; \}",
+                               "double f(int c) \{ return c ? 1e999 : -1e999; \}", "double f(double y) \{ return y < 1e999 ? 1.0 : 2.0; \}", "double (*h(double))(void); double f(void) \{ return h(1e999)(); \}")
+    for (text in operands) {
+        let deep = consts_of(text, deep = true)
+        t |> success(find(deep, "inf<") < 0 && find(deep, "nan<") < 0 && find(deep, "bindiv<double>(0x1p+0<double>, 0x0p+0<double>") >= 0, "{text}: {deep}")
     }
 }
 

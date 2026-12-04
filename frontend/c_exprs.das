@@ -1061,7 +1061,6 @@ def c_special_values_built(var r : CIr; var x : CirExpr?) : CirExpr? {
     x.base = c_special_values_built(r, x.base)
     x.i = c_special_values_built(r, x.i)
     x.init = c_special_values_built(r, x.init)
-    x.list = c_special_values_built(r, x.list)
     for (k in range(length(x.args))) {
         x.args[k] = c_special_values_built(r, x.args[k])
     }
