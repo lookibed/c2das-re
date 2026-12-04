@@ -51,13 +51,13 @@ def file_as_native(t : T?; c_path, name, switch_dispatch : string) : string {
     return res.das_text
 }
 
-// `source` as `<name>.c` under the work root, converted
-def converted_source(name, source : string) : ConvertResult {
+// `source` as `<name>.c` under the work root, converted for `target`
+def converted_source(name, source : string; target : string = "linux") : ConvertResult {
     let dir = work_dir(name)
     mkdir(dir)
     let c_path = path_join(dir, "{name}.c")
     fwrite(c_path, source)
-    return <- convert(c_path, dir, "linux")
+    return <- convert(c_path, dir, target)
 }
 
 // `source` as `<name>.c` under the work root runs as its native build does
@@ -79,8 +79,8 @@ def runs_clean(t : T?; name, source : string) : string {
     return res.das_text
 }
 
-def rejects(t : T?; name, source, needle : string) {
-    let res <- converted_source(name, source)
+def rejects(t : T?; name, source, needle : string; target : string = "linux") {
+    let res <- converted_source(name, source, target)
     t |> equal(res.ok, false, "{name} converted:\n{res.das_text}")
     t |> success(res.error |> contains(needle), "{name}: `{needle}` not in `{res.error}`")
 }
@@ -289,6 +289,22 @@ def test_typed_expr_scopes(t : T?) {
 }
 
 [test]
+def test_ms_struct_layout(t : T?) {
+    t |> run("an `ms_struct` record, by the attribute or `#pragma ms_struct`, has clang's layout under the linux target and under msvc, where it is the default") @(t : T?) {
+        same_as_native(t, "p9_ms_struct", "")
+        // msvc's sizes and offsets are clang's -fdump-record-layouts under x86_64-pc-windows-msvc
+        let work = work_dir("p9_ms_struct_msvc")
+        let res <- convert("{FIXTURES}/p9_ms_struct.c", work, "msvc")
+        t |> equal(res.ok, true, res.error)
+        var out : string
+        t |> equal(run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0), 0, out)
+        t |> equal(out, "24 3 -7 50 -200 9 16\n12 -2 1 77 8\n6 1 3 5 5\n16 8 1 1 -3 2\n24 4 12 1 2 6 1 -5\n12 8 1 -1 7 12 8 -1\n12 8\n")
+    }
+    rmdir_rec(work_root)
+    work_root = ""
+}
+
+[test]
 def test_gnu_keywords(t : T?) {
     t |> run("`__alignof__` is das's alignment where it is clang's value, else the value; `typeof` and `__extension__` leave no trace") @(t : T?) {
         let text = same_as_native(t, "p7_gnu_keywords", "")
@@ -432,9 +448,39 @@ def test_instances(t : T?) {
     t |> run("a `typeof` in the type operand of a `sizeof` or an `_Alignof` that a `.def` included under three types in one function and in another, or one macro argument expanded under two, spells at one location is each instance's own type") @(t : T?) {
         same_as_native(t, "p9_instance_typeof_operands", "")
     }
+    t |> run("an enum a `.def` included in two or more blocks of one function defines, unnamed or named, in sibling or nested blocks, as case labels, a typedef, array bounds, `static` initializers, casts and compound literals, and a macro's block defining one expanded twice and nested in itself, is each block's own enum to the end of the block") @(t : T?) {
+        same_as_native(t, "p9_instance_enum_blocks", "")
+        // a unit whose blocks declare no typedef twice
+        typeof_as_native(t, "enum_macro_blocks", "#include <stdio.h>\n#define BLK(v, body) \{ enum \{ K = v, K2 = K + 1 \} kv = K2; r = r * 10 + kv + K; body \}\nint main(void) \{\n    long r = 0;\n    BLK(1, ;)\n    BLK(2, BLK(3, r += K;) r += K;)\n    printf(\"%ld\\n\", r);\n    return 0;\n\}\n")
+    }
+    t |> run("a record a `.def` included in two functions or in two or more blocks of one function, or a macro expanded twice, defines at one location, unnamed or named, its field's type or its size given by a macro, typedef-named, nested three deep, an unnamed member's, and a macro's block nested in itself, is each instance's own record") @(t : T?) {
+        same_as_native(t, "p9_instance_record_blocks", "")
+    }
+    t |> run("unnamed records one record's members spell from one macro expansion, at the expansion's one location, are each the record its member declares: structs, unions, three members, nested, in two records, arrays of and pointers to them, anonymous members, bit-fields, a macro argument's type, a `.def` in two records, designated initializers, `sizeof`, `offsetof`, copies, `typeof`, blocks, and anonymous members of a record a `.def` included in two blocks defines") @(t : T?) {
+        same_as_native(t, "p9_instance_member_records", "")
+        typeof_as_native(t, "anon_macro_two", "#include <stdio.h>\n#define REC(n) union \{ int n; \}\n#define TWO REC(a); REC(b)\nstruct S \{ TWO; \};\nint main(void) \{ struct S s; s.a = 1; s.b = 5; printf(\"%d %d %d\\n\", s.a, s.b, (int)sizeof(s)); return s.a - 1; \}\n")
+        typeof_as_native(t, "anon_macro_twou", "#include <stdio.h>\n#define TWOU union \{ int a; \} u1; union \{ int b; \} u2\nstruct S \{ TWOU; \};\nint main(void) \{ struct S s; s.u1.a = 1; s.u2.b = 2; printf(\"%d %d %d\\n\", s.u1.a, s.u2.b, (int)sizeof(s)); return s.u1.a - 1; \}\n")
+    }
+    t |> run("an expression whose first token's expressions name two definitions of one tag, where clang's semantic form of an initializer list holds nodes libclang's walk does not (lists the braces leave out, an item's conversion to its own type, a filler, designated items), in a `.def` included in two blocks and under an index-first subscript, takes each its own record") @(t : T?) {
+        same_as_native(t, "p9_instance_list_sites", "")
+    }
+    t |> run("a subscript spelling the index before the pointer (`1[a]`) indexes the pointer") @(t : T?) {
+        typeof_as_native(t, "index_first", "#include <stdio.h>\nint main(void) \{ int a[3] = \{ 1, 2, 3 \}; int *p = a; printf(\"%d %d\\n\", 1[a], 2[p]); return 0; \}\n")
+    }
+    t |> run("an expression whose first token's expressions name two definitions of one tag, the block's and the outer one, takes each its own record") @(t : T?) {
+        typeof_as_native(t, "tag_two_in_one", "#include <stdio.h>\nint main(void) \{\n    struct T \{ int x; int z; \} s1 = \{1, 5\};\n    \{\n        struct T \{ int y; \} s2 = \{2\};\n        printf(\"%d %d %d\\n\", (s2.y, &s1)->x, (s2.y, &s1)->z, (int)sizeof(*(s2.y, &s1)) * 10 + (int)sizeof(s2));\n        return (s2.y, &s1)->x - 1;\n    \}\n\}\n")
+    }
+    t |> run("a file-scope declaration of a tag a block defined before it, read before any expression, is the file-scope definition") @(t : T?) {
+        typeof_as_native(t, "tag_before_any_expr", "int printf(const char *, ...);\nstatic void f(void) \{ struct T \{ int y; char c[12]; \}; \}\nstruct T \{ int x; \};\nstruct T g;\nint main(void) \{ g.x = 3; printf(\"%d %d\\n\", g.x, (int)sizeof(g)); return 0; \}\n")
+    }
     t |> run("two `_Alignof` or `__alignof__` one macro expansion spells from one token are each clang's value") @(t : T?) {
         typeof_as_native(t, "alignof_func_split", "#define D(x) (x(void) + x(void(void)))\nint main(void) \{ return (int) D(_Alignof) - 5; \}\n")
         typeof_as_native(t, "alignof_split", "#define D(x) (x(char) + x(double))\nint main(void) \{ return (int)D(__alignof__) - 9; \}\n")
+    }
+    t |> run("a Microsoft anonymous member a block's tag spells on the msvc target notes no member's record: `fa` stays the file's `struct A`, and the record is refused for its layout") @(t : T?) {
+        // queue row 112 converts it; the dump's implicit field, which libclang's field list lacks, would pair `fa` with the block's `struct A`
+        let source = "struct A \{ int x; short z; \};\ntypedef struct A FA;\nint main(void) \{\n    struct A \{ char c; \};\n    struct B \{ struct A; FA fa; struct A ba; \} b;\n    b.fa.x = 3;\n    b.ba.c = 1;\n    return b.fa.x + b.ba.c - 4;\n\}\n"
+        rejects(t, "ms_anon_tag_member", source, "record `B` is not laid out naturally: a packed record is marshal-only", "msvc")
     }
     rmdir_rec(work_root)
     work_root = ""

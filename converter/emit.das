@@ -1073,9 +1073,12 @@ def private literal(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : E
             return value(spelling, PREC_PRIMARY)
         }
     }
-    let suffixed = int_literal(spelled, x.v)
+    // an `int` INT_MIN (`L'\x80000000'` under linux) as `int_text` spells it, a subtraction
+    let int_min = spelled == "int" && x.v == "{INT_MIN}"
+    let prec = int_min ? PREC_ADD : x.v |> starts_with("-") ? PREC_UNARY : PREC_PRIMARY
+    let suffixed = int_min ? int_text(int64(INT_MIN)) : int_literal(spelled, x.v)
     if (!empty(suffixed)) {
-        return value(suffixed, literal_prec(suffixed))
+        return value(suffixed, prec)
     }
     if (spelled == "bool") {
         return value(x.v != "0" ? "true" : "false", PREC_PRIMARY)
@@ -1266,11 +1269,10 @@ def private char_literal(c : int) : string {
 let private NAMED_ESCAPES <- {0 => "0", 7 => "a", 8 => "b", 9 => "t", 10 => "n", 11 => "v", 12 => "f", 13 => "r"}
 
 // `digits` as a literal of the das integer type `spelled` by its suffix; "" for a type that has
-// no literal of its own (the small integers, `bool`); `int`'s minimum is `-2147483647 - 1`, since das
-// reads `-2147483648` as a negated constant out of `int`'s range (`int64`'s minimum it reads whole)
+// no literal of its own (the small integers, `bool`)
 def private int_literal(spelled, digits : string) : string {
     if (spelled == "int") {
-        return digits == "-2147483648" ? "-2147483647 - 1" : digits
+        return digits
     }
     if (spelled == "uint") {
         return digits + "u"
@@ -1293,10 +1295,6 @@ def private string_literal(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirL
     em.requires |> insert("c_runtime/cstr")
     return value("{CSTR}({quoted_literal(em, tu, x, loc)})", PREC_PRIMARY)
 }
-
-// the precedence of a text `int_literal` gives: a difference for `int`'s minimum, a negation for a
-// negative value, else a primary
-def private literal_prec(text : string) : int => find(text, " - ") >= 0 ? PREC_ADD : (starts_with(text, "-") ? PREC_UNARY : PREC_PRIMARY)
 
 // one hex digit of a value below 16
 def private hex_digit(v : int) : string => to_char(v < 10 ? '0' + v : 'a' + v - 10)
@@ -1572,7 +1570,7 @@ def private shift_count(var em : Emitter; tu : CirTu; count : CirExpr; rhs : Em;
     // a `#define` constant's name stays (`~0u << uint(SIZE_A)`)
     let named = !empty(count.macro) && rhs.text == reserved_rename(count.macro)
     let literal = count.e == "int_lit" && !named ? int_literal(left_type, count.v) : ""
-    return value(empty(literal) ? "{left_type}({rhs.text})" : literal, empty(literal) ? PREC_PRIMARY : literal_prec(literal))
+    return value(empty(literal) ? "{left_type}({rhs.text})" : literal, PREC_PRIMARY)
 }
 
 // the type C's integer promotion gives a value of type `t`: `int` or `uint` for the small
@@ -6912,7 +6910,7 @@ def private case_literal(var em : Emitter; tu : CirTu; cond_t : int; v : int64) 
     }
     // the C-IR holds a `uint64` value past `int64` as its bits: its decimal digits, the last apart
     let suffixed = int_literal(spelled, spelled == "uint64" && v < 0l ? "{int64(uint64(v) / 10ul)}{int64(uint64(v) % 10ul)}" : "{v}")
-    return !empty(suffixed) ? suffixed : "{spelled}({v})"
+    return v == int64(INT_MIN) && spelled == "int" ? "-2147483647 - 1" : (!empty(suffixed) ? suffixed : "{spelled}({v})")
 }
 
 // the value a re-dispatch stores into the condition so that no case test matches it: one below
@@ -6940,7 +6938,8 @@ def private restart_sentinel(var em : Emitter; tu : CirTu; cond_t : int; groups 
         return ""
     }
     let sentinel = lo > type_lo ? lo - 1l : hi + 1l
-    return on_enum ? int_to_enum(em, tu, cond_t, int_text(sentinel)) : case_literal(em, tu, cond_t, sentinel)
+    // daslang reads `-2147483648` as a negated constant out of `int`'s range
+    return on_enum ? int_to_enum(em, tu, cond_t, sentinel == int64(INT_MIN) ? "-2147483647 - 1" : "{sentinel}") : case_literal(em, tu, cond_t, sentinel)
 }
 
 // the switch's condition, evaluated once: the enum below C's promotion when there is one,
@@ -7353,8 +7352,8 @@ def private dispatch_jump(var em : Emitter; tu : CirTu; d : GotoDispatch; cond :
     }
 }
 
-// an `int` value as das reads it (`int_literal`)
-def private int_text(v : int64) : string => int_literal("int", "{v}")
+// an `int` value as das reads it: `-2147483648` is a negated constant out of `int`'s range
+def private int_text(v : int64) : string => v == int64(INT_MIN) ? "-2147483647 - 1" : "{v}"
 
 // the jump table's labels before a group: one per case value of `values`, and at `default`, or the
 // loop's end when the switch has none, one per value of [lo, hi] no case holds, then the
@@ -9644,8 +9643,12 @@ def private emit_enum(var em : Emitter; tu : CirTu; d : CirDecl) {
 }
 
 // an enumerator's value as an `int`-based das enum holds it: a value past INT_MAX (an unsigned
-// underlying type) wrapped to the negative int of the same bits, spelled as das reads an `int`
-def private enumerator_value(v : int64) : string => int_text(v > 2147483647l ? v - 4294967296l : v)
+// underlying type) wrapped to the negative int of the same bits, and INT_MIN as
+// `-2147483647 - 1`, since das reads `-2147483648` as a negated out-of-range constant
+def private enumerator_value(v : int64) : string {
+    let held = v > 2147483647l ? v - 4294967296l : v
+    return held == -2147483648l ? "-2147483647 - 1" : "{held}"
+}
 
 // the layout law checked where it is claimed: every emitted record's das size, alignment and
 // field offsets (each bitfield unit's included) against clang's, at compile time, zero cost at

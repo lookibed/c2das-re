@@ -1,0 +1,8 @@
+{
+    struct T { int a; int b; } x = { BASE, 2 }, *p = &x, *q = 0, elided[2] = { x.a, 2, 3, 4 }, filled[3] = { x };
+    struct U { struct T t; int c; } des[2] = { [1].t = x, [0].t.a = x.a, x.b };
+    total = total * 100 + elided[0].a + elided[1].b + filled[0].a + filled[2].b + des[1].t.a + des[0].t.a + des[0].c + (p ? p : q)->a;
+    enum EV { EA = BASE, EB } ev = EB;
+    enum EV ev_list[3] = { [1] = ev, ev, (enum EV)EA };
+    scalars = scalars * 100 + ev_list[0] + ev_list[1] + ev_list[2];
+}

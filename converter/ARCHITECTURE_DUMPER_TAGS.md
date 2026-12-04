@@ -32,8 +32,21 @@ spells both types `struct T`, so its spelling alone cannot tell them apart; libc
   defines a tag more than once, a second libclang walk notes the record each expression's type
   names (through pointers and arrays), keyed by the expression's function and first token (a
   file included in two functions spells two expressions at one token), and the walk reads
-  an expression's type from that note alone. An expression with no note at its first token, or
-  with two notes of one tag there (`(s2.y, &s1)->x`), fails closed.
+  an expression's type from that note alone. Where one tag's notes at the token disagree
+  (`(s2.y, &s1)->x`, or a `.def` defining an enum included in two blocks of one function, each
+  its own definition), the expression's record is the one libclang gives the node at its site:
+  its scope, first token, spelling and ordinal there, as a shared typedef's expression is read
+  (`expr_site_records`, `site_record`), where the two walks count the site alike. Neither walk
+  numbers an initializer list, which the dump reads as its object's type, and a list item's
+  conversion to its own type, which clang's semantic form holds and libclang's walk of the
+  source form does not, is its operand's site. An expression with no note at its first token,
+  or whose site the walks count apart, fails closed.
+- **Members.** A member's type is the record its declaration names through pointers and
+  arrays, read before any note or scope: libclang's record of each field (an anonymous member's
+  record too), and for a member expression the record of the field it names, by the dump's id
+  of the `FieldDecl` (the dump's field declarations, implicit ones included, are libclang's
+  fields in order; `note_member_records`). One macro expansion spells the unnamed records of
+  several members (`#define TWO union { int a; } u1; union { int b; } u2`) at one location.
 - **Type operands.** A tag's scope begins just after the tag in the specifier that defines it
   (C99 6.2.1p7), so within one statement `sizeof(struct T) + sizeof(struct T { int a[3]; })`
   names two records. The same walk notes the records the type operand of a `sizeof` or an
@@ -153,10 +166,12 @@ at each key in tree order, each node id once, before the walk. A node's instance
 at its key. Where the pass meets the key and the two counts differ, or the ordinal has no cursor,
 the node fails closed at its location; a key the pass never meets pairs nothing, as before.
 Families keyed so: typedef declarations (`TypedefDecl`), enum definitions (`EnumDecl` with
-enumerators), and references to enum constants (`DeclRefExpr` whose declaration is an
-`EnumConstantDecl`), each naming its own enum's instance. Two unnamed enums at one location, which
-clang spells alike as `(unnamed at f:l:c)`, are a tag defined again ([shared tags](#shared-tags)),
-each unnamed still; at file scope one names the declarations that follow it, up to the next; the values of `sizeof`-like traits
+enumerators), record definitions (`RecordDecl` with `completeDefinition`), and references to enum
+constants (`DeclRefExpr` whose declaration is an `EnumConstantDecl`), each naming its own enum's
+instance. Two unnamed enums or records at one location, which clang spells alike as
+`(unnamed at f:l:c)`, are a tag defined again ([shared tags](#shared-tags)), each unnamed still,
+and a member names its own (the Members bullet there); at
+file scope one names the declarations that follow it, up to the next; the values of `sizeof`-like traits
 (`UnaryExprOrTypeTraitExpr`, `TypeTraitExpr`, a `__builtin_classify_type` call) are paired so only at
 a key whose instances clang values apart, since libclang also walks a trait inside a declarator's
 array bound, which the dump does not write: a key where all agree keeps its one value. The

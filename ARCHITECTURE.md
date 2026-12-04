@@ -44,7 +44,9 @@ the continuous integration section 7.
   repository's own under `skills/internal/`.
 - `scripts/` - `env.sh` (the toolchain variables and `das`, daslang with both module folders
   loaded, and `fetch/dasFlex` once fetched), `verify_daslang.sh`, `fetch_dasflex.sh`,
-  `fetch_unicode.sh`, `preflight.sh`, `sync_daslang_skills.sh` and the runners
+  `fetch_unicode.sh`, `preflight.sh` with `shortcut_check.sh` (its `shortcut` gate's check; its line walk
+  is perl, which every Debian and Ubuntu base system carries),
+  `sync_daslang_skills.sh` and the runners
   `run_suite.sh`, `run_perf.sh` and `run_readability.sh`; `build_c2das_rust.sh` builds the Rust
   translator `compare/` runs, at its `VERSIONS.md` pin. Shell only; anything that reads `.das` is a daslang tool from
   `DASLANG_ROOT`.

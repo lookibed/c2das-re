@@ -1061,8 +1061,6 @@ def p4_union_rejects(t : T?) {
         rejects(t, "anon_name", "struct S \{ int _anon1; union \{ int i; \}; \};\nint main(void) \{ struct S s; s.i = 1; return s.i - 1; \}\n", "field `S._anon1` is spelled like the name of an anonymous member")
         rejects(t, "anon_no_name", "struct S \{ int t; struct \{ int : 4; \}; \};\nint main(void) \{ struct S s; s.t = 0; return s.t; \}\n", "anonymous member of `struct S` exposes no field name; not dumped yet")
         rejects(t, "anon_init", "union U \{ struct \{ int a; \}; int b; \};\nint main(void) \{ union U u = \{ \{ 1 \} \}; return u.a - 1; \}\n", "an initializer of an anonymous member of a union is not dumped yet")
-        rejects(t, "anon_macro_two", "#define REC(n) union \{ int n; \}\n#define TWO REC(a); REC(b)\nstruct S \{ TWO; \};\nint main(void) \{ struct S s; s.a = 1; return s.a - 1; \}\n", "anonymous records from one macro expansion are not dumped yet")
-        rejects(t, "anon_macro_twou", "#define TWOU union \{ int a; \} u1; union \{ int b; \} u2\nstruct S \{ TWOU; \};\nint main(void) \{ struct S s; s.u1.a = 1; s.u2.b = 2; return s.u1.a - 1; \}\n", "anonymous records from one macro expansion are not dumped yet")
         rejects(t, "zero_length", "struct Z \{ int n; char z[0]; \};\nint main(void) \{ struct Z s; s.n = 0; return s.n; \}\n", "a zero-length array (a GNU extension) is not lowered yet")
     }
 }
@@ -1159,7 +1157,6 @@ def p7_block_tag_fixtures(t : T?) {
         rejects(t, "tag_outside_blocks", "static int f(void) \{ struct S \{ int a; \} s = \{1\}; return s.a; \}\nstatic int g(void) \{ struct S \{ int b; \} s = \{2\}; return s.b; \}\nstruct S *h(void) \{ return 0; \}\nint main(void) \{ return f() + g() - 3 + (h() != 0); \}\n", "`struct S` names no definition in scope here, while blocks define it more than once")
         rejects(t, "tag_block_forward", "struct T \{ int x; \};\nint main(void) \{\n    struct T o = \{1\};\n    \{\n        struct T;\n        struct T *q = 0;\n        return o.x - 1 + (q != 0);\n    \}\n\}\n", "`struct T` declared in a block hides its definitions elsewhere in this file with a new incomplete type")
         rejects(t, "tag_parameter_list", "struct T \{ int x; \};\nstatic int f(struct T \{ int y; \} *p) \{ return p ? p->y : 0; \}\nint main(void) \{ struct T o = \{0\}; return o.x + f(0); \}\n", "`struct T` defined in a parameter list, while the file defines it elsewhere too")
-        rejects(t, "tag_two_in_one", "int main(void) \{\n    struct T \{ int x; \} s1 = \{1\};\n    \{\n        struct T \{ int y; \} s2 = \{2\};\n        return (s2.y, &s1)->x - 1;\n    \}\n\}\n", "`struct T` names two of its definitions in one expression")
     }
 }
 
@@ -4128,6 +4125,31 @@ def test_block_typedefs(t : T?) {
         let c_path = path_join(prog, "outside_block.c")
         fwrite(c_path, "#include <stdio.h>\ntypedef int T;\nint main(void) \{\n    T v = 5;\n    \{ typedef T *T; T z = &v; printf(\"%d\\n\", *z); \}\n#include \"../shared/blk.inc\"\n    return 0;\n\}\n")
         as_native(t, c_path, path_join(prog, "das"))
+    }
+    rmdir_rec(work_root)
+}
+
+[test(description = "character constants run as natively: a wide one past `int` held in `int` (`L'\\x80000000'` -2147483648), multi-character ones, the escapes, UCNs, in every position, and msvc's 16-bit unsigned `wchar_t` (the native build's `-fshort-wchar`)", timeout = 900)]
+def test_char_constants(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_char_constants", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let runs <- [("p9_char_constants", "linux"), ("p9_char_constants_wide16", "linux"), ("p9_char_constants_wide16", "msvc")]
+    for (r in runs) {
+        let fixture = "{FIXTURES}/{r._0}.c"
+        var inscope flags <- r._1 == "msvc" ? ["-w", CLANG_DIALECT, "-fshort-wchar"] : ["-w", CLANG_DIALECT]
+        let native = native_run(default_clang(), flags, fixture, path_join(work_root, "{r._0}_{r._1}_native"), 60.0)
+        t |> success(native.built && native.rc == 0, native.output)
+        let work = path_join(work_root, "{r._0}_{r._1}")
+        let res <- convert(fixture, work, r._1)
+        t |> success(res.ok, "{r._0} {r._1}: {res.error}")
+        var out : string
+        let rc = run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0)
+        t |> equal(rc, 0, out)
+        t |> equal(out, native.output, "{r._0} {r._1}")
     }
     rmdir_rec(work_root)
 }
