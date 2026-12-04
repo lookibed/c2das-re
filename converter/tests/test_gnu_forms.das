@@ -470,6 +470,9 @@ def test_instances(t : T?) {
     t |> run("an expression whose first token's expressions name two definitions of one tag, the block's and the outer one, takes each its own record") @(t : T?) {
         typeof_as_native(t, "tag_two_in_one", "#include <stdio.h>\nint main(void) \{\n    struct T \{ int x; int z; \} s1 = \{1, 5\};\n    \{\n        struct T \{ int y; \} s2 = \{2\};\n        printf(\"%d %d %d\\n\", (s2.y, &s1)->x, (s2.y, &s1)->z, (int)sizeof(*(s2.y, &s1)) * 10 + (int)sizeof(s2));\n        return (s2.y, &s1)->x - 1;\n    \}\n\}\n")
     }
+    t |> run("a file-scope declaration of a tag a block defined before it, read before any expression, is the file-scope definition") @(t : T?) {
+        typeof_as_native(t, "tag_before_any_expr", "int printf(const char *, ...);\nstatic void f(void) \{ struct T \{ int y; char c[12]; \}; \}\nstruct T \{ int x; \};\nstruct T g;\nint main(void) \{ g.x = 3; printf(\"%d %d\\n\", g.x, (int)sizeof(g)); return 0; \}\n")
+    }
     t |> run("two `_Alignof` or `__alignof__` one macro expansion spells from one token are each clang's value") @(t : T?) {
         typeof_as_native(t, "alignof_func_split", "#define D(x) (x(void) + x(void(void)))\nint main(void) \{ return (int) D(_Alignof) - 5; \}\n")
         typeof_as_native(t, "alignof_split", "#define D(x) (x(char) + x(double))\nint main(void) \{ return (int)D(__alignof__) - 9; \}\n")
