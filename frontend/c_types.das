@@ -71,6 +71,7 @@ struct CTypes {
     program_dir : string                    //!< the program root, `/` last; "" for none: every file but the own headers'
     in_program_of : table<int; bool>        //!< per file name of the unit, whether its declarations are the program's
     file_scope_names : table<string>        //!< every name declared at file scope or by a block-scope `extern` or prototype
+    defined_names : table<string>           //!< every name the unit defines at file scope: a function with a body, an object not `extern` or initialized
     hoisted_names : table<string>           //!< the names of the statics hoisted so far
     fn_all_locals : table<string>           //!< the parameter and variable names of the function being read, renames included
     fn_extern_names : table<string>         //!< the names its block-scope `extern` declarations and prototypes declare
@@ -570,12 +571,13 @@ let private READ_ATTRIBUTES <- ["packed", "aligned", "ms_struct", "mode", "vecto
 
 //! The verdict on attribute `name`, in either spelling, written at `site`.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def c_attribute_verdict(name : string; site : CAttrSite) : CAttrVerdict {
+def c_attribute_verdict(name : string; site : CAttrSite; defined : bool = true) : CAttrVerdict {
     let word = length(name) > 4 && starts_with(name, "__") && ends_with(name, "__") ? slice(name, 2, length(name) - 2) : name
     var refused = false
     get(REFUSED_ATTRIBUTES, word) $(sites) {
         refused = has_value(sites, site)
     }
+    refused ||= word == "weak" && !defined && (site == CAttrSite.FUNCTION || site == CAttrSite.STATIC_OBJECT)
     return refused ? CAttrVerdict.REFUSE : has_value(READ_ATTRIBUTES, word) ? CAttrVerdict.READ : CAttrVerdict.DROP
 }
 
@@ -605,12 +607,12 @@ def c_each_attribute(p : CParser; at : int; blk : block<(name : int) : void>) {
     }
 }
 
-//! False with the error set when list `at`, written at `site`, holds an attribute the builder refuses there.
+//! False with the error set when list `at`, written at `site` on a name the unit defines or not, holds an attribute the builder refuses there.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def c_judged_attributes(var b : CTypes; p : CParser; at : int; site : CAttrSite) : bool {
+def c_judged_attributes(var b : CTypes; p : CParser; at : int; site : CAttrSite; defined : bool = true) : bool {
     var refused = -1
     c_each_attribute(p, at) $(t) {
-        if (refused < 0 && c_attribute_verdict(c_spelling(p.unit, t), site) == CAttrVerdict.REFUSE) {
+        if (refused < 0 && c_attribute_verdict(c_spelling(p.unit, t), site, defined) == CAttrVerdict.REFUSE) {
             refused = t
         }
     }
@@ -621,12 +623,12 @@ def c_judged_attributes(var b : CTypes; p : CParser; at : int; site : CAttrSite)
 
 //! `c_judged_attributes` over the attributes inside declarator `d`: on its pointers and around its parentheses.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def c_judged_declarator(var b : CTypes; p : CParser; d : int; site : CAttrSite) : bool {
+def c_judged_declarator(var b : CTypes; p : CParser; d : int; site : CAttrSite; defined : bool = true) : bool {
     var n = d
     while (n >= 0) {
         let node = p.ast.nodes[n]
         if (node.kind == CNode.D_POINTER || node.kind == CNode.D_PAREN) {
-            return false if (!c_judged_attributes(b, p, node.b, site))
+            return false if (!c_judged_attributes(b, p, node.b, site, defined))
         } elif (node.kind != CNode.D_ARRAY && node.kind != CNode.D_FUNCTION) {
             break
         }

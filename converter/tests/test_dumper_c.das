@@ -1023,7 +1023,7 @@ def test_file_macro(t : T?) {
     }
 }
 
-[test(description = "an attribute whose effect the converted program would not have - constructor, destructor, cleanup on an automatic variable, alias, ifunc, naked, weakref, transparent_union on a union - refused by Dumper C where Dumper A refuses it, at the attribute's name as the source spells it", timeout = 600)]
+[test(description = "an attribute whose effect the converted program would not have - constructor, destructor, cleanup on an automatic variable, alias, ifunc, naked, weakref, transparent_union on a union, weak on a name the unit never defines - refused by Dumper C where Dumper A refuses it, at the attribute's name as the source spells it", timeout = 600)]
 def test_dumper_c_attributes_refused(t : T?) {
     let rows = [
         // probe: d1b_ctor, Dumper A refuses at 3:16
@@ -1066,6 +1066,8 @@ def test_dumper_c_attributes_refused(t : T?) {
         ("naked_fn.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((naked)) static int f(void) \{ __asm__(\"movl $5, %eax\\n\\tret\"); \}\nint main(void) \{ printf(\"%d\\n\", f()); return 0; \}\n", "3:16: the attribute 'naked', which acts outside the C-IR, is not typed yet"),
         // probe: weakref_fn, Dumper A refuses at 4:36
         ("weakref_fn.c", "#include <stdio.h>\n#include <stdlib.h>\nint impl(void) \{ return 6; \}\nstatic int wr(void) __attribute__((weakref(\"impl\")));\nint main(void) \{ printf(\"%d\\n\", wr()); return 0; \}\n", "4:36: the attribute 'weakref', which acts outside the C-IR, is not typed yet"),
+        // probe: weak_undef, Dumper A refuses at 3:35
+        ("weak_undef.c", "#include <stdio.h>\n#include <stdlib.h>\nextern int w(void) __attribute__((weak));\nint main(void) \{ printf(\"%d\\n\", w ? 1 : 0); return 0; \}\n", "3:35: the attribute 'weak', which acts outside the C-IR, is not typed yet"),
         // probe: tunion_tag, Dumper A refuses at 3:47
         ("tunion_tag.c", "#include <stdio.h>\n#include <stdlib.h>\nunion U \{ int *ip; long *lp; \} __attribute__((transparent_union));\nstatic int f(union U u) \{ return *u.ip + 1; \}\nint main(void) \{ int x = 41; printf(\"%d\\n\", f(&x)); return 0; \}\n", "3:47: the attribute 'transparent_union', which acts outside the C-IR, is not typed yet"),
         // probe: tunion_typedef, Dumper A refuses at 3:55

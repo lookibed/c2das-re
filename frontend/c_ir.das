@@ -44,6 +44,7 @@ def c_ir_open(var r : CIr; target : CirTarget; library_dir : string; program_dir
     r.tu_prefix = ""
     r.linkage_names |> clear()
     r.file_scope_names |> clear()
+    r.defined_names |> clear()
     r.hoisted_names |> clear()
     r.fn_all_locals |> clear()
     r.fn_extern_names |> clear()
@@ -311,11 +312,16 @@ def private collect_file_scope_names(var r : CIr; var p : CParser; u : int) {
         let n = p.ast.nodes[at]
         if (n.kind == CNode.FUNC_DEF) {
             r.file_scope_names |> insert(name_of(p, p.ast.nodes[n.b].a))
+            r.defined_names |> insert(name_of(p, p.ast.nodes[n.b].a))
             collect_names(p, n.d, locals, r.file_scope_names)
         } elif (n.kind == CNode.DECL && !c_declares_typedef(p, n.a)) {
+            let is_extern = has_storage(p, n.a, CTok.EXTERN)
             var id = n.b
             while (id >= 0) {
                 r.file_scope_names |> insert(name_of(p, p.ast.nodes[id].a))
+                if (c_name_function(p.ast, p.ast.nodes[id].a) < 0 && (!is_extern || p.ast.nodes[id].b >= 0)) {
+                    r.defined_names |> insert(name_of(p, p.ast.nodes[id].a))
+                }
                 id = p.ast.nodes[id].next
             }
         }
@@ -504,11 +510,12 @@ def private declaration_site(r : CIr; t : int; typedef_decl, automatic : bool) :
 }
 
 // whether the attributes of specifiers `specs` and of init-declarator `id`, after it and inside its
-// declarator, are taken at `site`; false with the error set at the first one refused
+// declarator, are taken at `site` on a name the unit defines or not; false with the error set at the first one refused
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def private judged(var r : CIr; p : CParser; specs, id : int; site : CAttrSite) : bool {
+def private judged(var r : CIr; var p : CParser; specs, id : int; site : CAttrSite) : bool {
     let init_decl = p.ast.nodes[id]
-    return c_judged_attributes(r, p, specs, site) && c_judged_attributes(r, p, init_decl.d, site) && c_judged_declarator(r, p, init_decl.a, site)
+    let defined = key_exists(r.defined_names, name_of(p, init_decl.a))
+    return c_judged_attributes(r, p, specs, site, defined) && c_judged_attributes(r, p, init_decl.d, site, defined) && c_judged_declarator(r, p, init_decl.a, site, defined)
 }
 
 // declaration node `decl` in Dumper A's order, per init-declarator its type, then its

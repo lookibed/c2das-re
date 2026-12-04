@@ -176,7 +176,10 @@ attaches them; a record's own list is its tag's, judged when the record is built
 have is refused at the sites clang attaches it at, which are the places Dumper A refuses it:
 `constructor`, `destructor`, `ifunc` and `naked` on a function, `alias` and `weakref` on a
 function or a variable of static storage, `cleanup` on an automatic variable, `transparent_union`
-on a union. The refusal stands at the attribute's name and names it as the source spells it,
+on a union, and `weak` on a function or a variable of static storage the unit never defines - a
+name with no function body and no object definition at file scope, `defined_names`, which the walk
+of the file-scope names collects before the first declaration is built: its value there is null,
+the converted program's a missing symbol. The refusal stands at the attribute's name and names it as the source spells it,
 `the attribute '<name>', which acts outside the C-IR, is not typed yet`. At any other site clang
 warns and attaches nothing, so the attribute is dropped and the declaration converts, as Dumper A
 converts it. `packed`, `aligned`, `ms_struct`, and the type-changing `mode`, `vector_size` and

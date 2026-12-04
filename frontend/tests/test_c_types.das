@@ -290,7 +290,7 @@ def test_negative_array_sizes(t : T?) {
     }
 }
 
-[test(description = "the attribute table: each attribute's verdict at each kind of declaration, the refused ones only where clang attaches them, either spelling")]
+[test(description = "the attribute table: each attribute's verdict at each kind of declaration, the refused ones only where clang attaches them, either spelling; `weak` refused only on a function or static object the unit never defines")]
 def test_attribute_verdicts(t : T?) {
     let F = CAttrSite.FUNCTION
     let S = CAttrSite.STATIC_OBJECT
@@ -318,14 +318,23 @@ def test_attribute_verdicts(t : T?) {
     for (row in rows) {
         t |> equal(c_attribute_verdict(row._0, row._1), row._2, "{row._0} at {row._1}")
     }
+    t |> equal(c_attribute_verdict("weak", F, false), refuse)
+    t |> equal(c_attribute_verdict("__weak__", S, false), refuse)
+    t |> equal(c_attribute_verdict("weak", A, false), drop)
+    t |> equal(c_attribute_verdict("weak", O, false), drop)
+    t |> equal(c_attribute_verdict("weak", F, true), drop)
+    t |> equal(c_attribute_verdict("weak", S, true), drop)
 }
 
-[test(description = "an attribute the builder refuses is refused at its name, in the specifiers, after a declarator, on a pointer, around a parenthesised declarator, after a definition's declarator, on a union, after a typedef of a union; the same attributes at a site clang ignores them, and in an own header, type")]
+[test(description = "an attribute the builder refuses is refused at its name, in the specifiers, after a declarator, on a pointer, around a parenthesised declarator, after a definition's declarator, on a union, after a typedef of a union, `weak` on a name the unit never defines; the same attributes at a site clang ignores them, and in an own header, type")]
 def test_attribute_refusals(t : T?) {
     let tail = ", which acts outside the C-IR, is not typed yet"
     t |> equal(types_of("__attribute__((cold, __constructor__)) void f(void);"), "error: t.c:1:22: the attribute '__constructor__'{tail}")
     t |> equal(types_of("__attribute__((naked, constructor)) void f(void);"), "error: t.c:1:16: the attribute 'naked'{tail}")
     t |> equal(types_of("__attribute__((unknown_attribute(constructor), cold)) void f(void);"), "void func:0::false")
+    t |> equal(types_of("extern int w(void) __attribute__((weak));"), "error: t.c:1:35: the attribute 'weak'{tail}")
+    t |> equal(types_of("extern int v __attribute__((weak));"), "error: t.c:1:29: the attribute 'weak'{tail}")
+    t |> equal(types_of("int w(void) __attribute__((weak));\nint w(void) \{ return 0; \}\nint v __attribute__((weak));\n"), "int:32:true:int func:0::false")
     t |> equal(types_of("void f(void) __attribute__((destructor));"), "error: t.c:1:29: the attribute 'destructor'{tail}")
     t |> equal(types_of("void * __attribute__((naked)) f(void);"), "error: t.c:1:23: the attribute 'naked'{tail}")
     t |> equal(types_of("int (__attribute__((ifunc(\"r\"))) f)(void);"), "error: t.c:1:21: the attribute 'ifunc'{tail}")
