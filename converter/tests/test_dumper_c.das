@@ -1138,3 +1138,26 @@ def test_file_macro_siblings(t : T?) {
         runs_as_native(t, path_join(root, "src/a.c"), "", dumper, path_join(dir, "{dumper}a"), unit.output)
     }
 }
+
+[test(description = "`__FILE__` of a sidecar's forced include, and of the header beside it, is the name `-include` gives it in the build from the root: `./f.h` for `f.h`, `././f.h` for `./f.h`, `./src/../f.h` for `src/../f.h`, and `./f.h` for the absolute path under the root; Dumper A, Dumper C refusing forced includes", timeout = 900)]
+def test_file_macro_forced_include(t : T?) {
+    let root = "converter/tests/fixtures/p9_file_macro_siblings"
+    let top = get_full_file_name(root)
+    let dir = path_join(test_temp_dir(), "file_macro_forced")
+    mkdir_rec(dir)
+    let absolute = path_join(dir, "absolute.c2das")
+    fwrite(absolute, "\{\"include_files\": [\"{top}/f.h\"], \"program_root\": \"{top}\"\}\n")
+    let rows = [
+        ("f.h", path_join(root, "force_plain.c2das"), "./f.h 6 ./f.h.in"),
+        ("./f.h", path_join(root, "force_dot.c2das"), "././f.h 8 ././f.h.in"),
+        ("src/../f.h", path_join(root, "force_up.c2das"), "./src/../f.h 13 ./src/../f.h.in"),
+        ("f.h", "{top}/force_plain.c2das", "./f.h 6 ./f.h.in"),
+        ("f.h", absolute, "./f.h 6 ./f.h.in")
+    ]
+    for (row, tag in rows, count()) {
+        let native = native_run(default_clang(), ["-w", "-working-directory", top, "-include", row._0], "m.c", path_join(get_full_file_name(dir), "native{tag}"), 60.0)
+        t |> equal(native.output, "main m.c 4\nsiblings ./m.c.h 8 ./m.c2 ./m.cc ./m.c.inc/x.h\nforced {row._2}\n", row._0)
+        let c_path = starts_with(row._1, "/") ? "{top}/m.c" : path_join(root, "m.c")
+        runs_as_native(t, c_path, row._1, "a", path_join(dir, "w{tag}"), native.output)
+    }
+}

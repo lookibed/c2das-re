@@ -6395,7 +6395,7 @@ def file_macro_map(c_path, root, program_dir : string; include_dirs, include_fil
     for (file in include_files) {
         let to = root_spelling(file, root, program_dir)
         if (!empty(to)) {
-            map |> push((from = file, to = to))
+            map |> push((from = is_absolute(file) ? file : "./{file}", to = "./{to}"))
         }
     }
     for (dir in dirs) {
