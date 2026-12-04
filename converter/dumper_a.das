@@ -220,8 +220,6 @@ struct Dumper {
     // cursor libclang's walk is at
     offsetof_at : table<string; CirLoc>
     init_lists : int
-    // the walk is under a designation's index expressions (`designated_value`)
-    designator_indices : int
     // the text of each file a macro expansion names, read on first use, and one past the offset
     // of the object-like macro expansion whose node the dump is in (0 outside one)
     macro_texts : table<string; string>
@@ -1362,10 +1360,6 @@ def private note_typeofs(var d : Dumper; var c : CXCursor) {
 // function) included, is clang's to give. Two at one key (one macro expansion spelling both from
 // one token, or two inclusions of one file) that clang values apart are each their instance's
 def private register_trait_value(var d : Dumper; var c : CXCursor) {
-    if (d.designator_indices > 0) {
-        // a designation's index is the syntactic form's alone: the dump holds no node of it
-        return
-    }
     let instance = instance_key(d, d.trait_instances, c)
     var res = clang_Cursor_Evaluate(c)
     if (res == null) {
@@ -2200,17 +2194,13 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
     // a statement expression's declaration statements are no block's the dump is sure to write
     let stmt_expr = clang_getCursorKind(c) == CXCursorKind.StmtExpr
     d.stmt_exprs += stmt_expr ? 1 : 0
-    var value = designated_value(d, c)
     clang_visitChildren(c) $(var kid, _parent) {
         let kind = clang_getCursorKind(kid)
         // a file outside the program spells a part of a program's function, a block, too
         if (kind != CXCursorKind.TypedefDecl && kind != CXCursorKind.MacroDefinition && clang_getCursorKind(c) == CXCursorKind.TranslationUnit && !in_program(d, cursor_loc(kid).file)) {
             return CXChildVisitResult.Continue
         }
-        let index = clang_Cursor_isNull(value) == 0 && clang_equalCursors(kid, value) == 0u
-        d.designator_indices += index ? 1 : 0
         walk_kid(d, kid, kind, clang_getCursorKind(c))
-        d.designator_indices -= index ? 1 : 0
         return CXChildVisitResult.Continue
     }
     d.stmt_exprs -= stmt_expr ? 1 : 0
@@ -2269,8 +2259,7 @@ def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; pa
         // a reference to an enum constant resolves by its location, since C scopes let
         // two enums of one file spell the same constant name
         let ref = enum_constant_of(d, kid)
-        // a designation's index is the syntactic form's alone: the dump holds no node of it
-        if (is_constant(ref) && d.designator_indices == 0) {
+        if (is_constant(ref)) {
             d.enum_ref_by_loc[instance_key(d, d.enum_ref_instances, kid)] = ref
         }
     } elif (kind == CXCursorKind.MacroExpansion) {
@@ -2282,35 +2271,6 @@ def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; pa
     } else {
         walk_records(d, kid)
     }
-}
-
-// the value of designation `c` (`[i] = v`, `.m = v`, `[i ... j] = v`), its last expression
-// child, which the semantic form holds; a null cursor where `c` is no designation, an
-// `UnexposedExpr` whose first token, a `[` or a `.`, is no child's
-[arch(at="ARCHITECTURE_DUMPER_TAGS.md#instance-keys")]
-def private designated_value(var d : Dumper; var c : CXCursor) : CXCursor {
-    var value = clang_getNullCursor()
-    if (clang_getCursorKind(c) != CXCursorKind.UnexposedExpr) {
-        return value
-    }
-    clang_visitChildren(c) $(var kid, _parent) {
-        if (clang_isExpression(clang_getCursorKind(kid)) != 0u) {
-            value = kid
-        }
-        return CXChildVisitResult.Continue
-    }
-    var file : CXFile
-    var line, column, offset : uint
-    clang_getSpellingLocation(clang_getRangeStart(clang_getCursorExtent(c)), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
-    let name = file_name(file)
-    if (!key_exists(d.source_texts, name)) {
-        d.source_texts[name] = stat(name).is_reg ? fread(name) : ""
-    }
-    var first = 0
-    peek_data(d.source_texts[name]) $(view) {
-        first = int(offset) < length(view) ? int(view[int(offset)]) : 0
-    }
-    return first == '[' || first == '.' ? value : clang_getNullCursor()
 }
 
 // record definition `c` the walk meets under a cursor of kind `parent`: registered, and anchored

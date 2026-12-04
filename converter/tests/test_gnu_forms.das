@@ -482,15 +482,6 @@ def test_instances(t : T?) {
 }
 
 [test]
-def test_enum_ref_counts(t : T?) {
-    t |> run("an enumerator a macro body names in an item's designation and in its value, at file and block scope, is counted once, in the value") @(t : T?) {
-        typeof_as_native(t, "enum_ref_designation", "#include <stdio.h>\nenum \{ A = 1, B = 2 \};\n#define X(n) [n - 1] = n + 0,\nstatic int t[] = \{ X(A) X(B) \};\nint main(void) \{\n    int u[] = \{ X(B) X(A) \};\n    printf(\"%d %d %d %d\\n\", t[0], t[1], u[0], u[1]);\n    return 0;\n\}\n")
-    }
-    rmdir_rec(work_root)
-    work_root = ""
-}
-
-[test]
 def test_gnu_builtins(t : T?) {
     t |> run("the folded builtins are clang's values, the chosen operand is the expression itself, and no operand left out is evaluated") @(t : T?) {
         let text = same_as_native(t, "p7_folded_builtins", "")
