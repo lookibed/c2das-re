@@ -6350,12 +6350,22 @@ def private input_flags(inputs : DumpInputs) : array<string> {
 
 //! The path prefixes a unit's `__FILE__` and `__BASE_FILE__` take another text under, as the
 //! program's own build from its root names its files: the folder of the main file spelled `c_path`,
-//! which starts the main file's name and every header's its folder resolves, is that folder's path
-//! under the program root `program_dir` (canonical, `/`-ended), `./` for the root itself, which
-//! clang drops with the other `.` components of a name it remaps.
+//! which starts the main file's name and every header's its folder resolves, then each of
+//! `include_dirs` under the program root `program_dir` (canonical, `/`-ended) as it is spelled, then
+//! the root itself, each its path under the root, `./` for the root, which clang drops with the
+//! other `.` components of a name it remaps; a folder outside the root keeps clang's name.
 [arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
-def file_macro_map(c_path, program_dir : string) : array<tuple<from : string; to : string>> =>
-    [(from = "{dir_name(c_path)}/", to = "{dir_name(slice(get_full_file_name(c_path), length(program_dir)))}/")]
+def file_macro_map(c_path, program_dir : string; include_dirs : array<string>) : array<tuple<from : string; to : string>> {
+    var map <- [(from = "{dir_name(c_path)}/", to = "{dir_name(slice(get_full_file_name(c_path), length(program_dir)))}/")]
+    for (dir in include_dirs) {
+        let full = "{get_full_file_name(dir)}/"
+        if (starts_with(full, program_dir)) {
+            map |> push((from = "{trim_suffix(dir, "/")}/", to = full == program_dir ? "./" : slice(full, length(program_dir))))
+        }
+    }
+    map |> push((from = program_dir, to = "./"))
+    return <- map
+}
 
 // the top-level declarations of the dump `js` the program owns, dumped into `d.tu.decls`; a `.c`
 // file outside the program root fails the dump naming it
@@ -6546,7 +6556,7 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
         return
     }
     var flags <- input_flags(inputs)
-    flags |> push_from([for (prefix in file_macro_map(c_path, d.program_dir)); "-fmacro-prefix-map={prefix.from}={prefix.to}"])
+    flags |> push_from([for (prefix in file_macro_map(c_path, d.program_dir, inputs.include_dirs)); "-fmacro-prefix-map={prefix.from}={prefix.to}"])
     collect_records(d, clang, frontend, flags)
     if (!empty(d.error)) {
         return

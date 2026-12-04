@@ -290,3 +290,44 @@ def test_file_macro(t : T?) {
         delete d
     }
 }
+
+[test(description = "`__FILE__` of a file an include folder under the program root resolves, the main file in a subfolder: its path under the root, as the build from the root with relative `-I` prints it, the folders absolute as compare's sidecars give them or beside a sidecar named relative; the root's own prefix maps a header included by its absolute name, both dumpers alike: no path of the build machine left", timeout = 900)]
+def test_file_macro_include_dirs(t : T?) {
+    let root = "converter/tests/fixtures/p9_file_macro_dirs"
+    let top = get_full_file_name(root)
+    let dir = path_join(test_temp_dir(), "file_macro_dirs")
+    mkdir_rec(dir)
+    let native = native_run(default_clang(), ["-w", "-working-directory", top, "-Iinclude", "-Iup/lib"], "src/main.c", path_join(get_full_file_name(dir), "native"), 60.0)
+    t |> success(native.built && native.rc == 0, native.output)
+    t |> equal(native.output, "main src/main.c src/main.c\ncheck 2 > 1 at up/lib/unit.c:2\nunit up/lib/unit.c header include/check.h\ncheck 1 at src/main.c:10\n")
+    let absolute = path_join(dir, "absolute.c2das")
+    fwrite(absolute, "\{\"include_dirs\": [\"{top}/include\", \"{top}/up/lib\"], \"program_root\": \"{top}\"\}\n")
+    for (sidecar in [absolute, path_join(root, "dirs.c2das")]) {
+        let work = path_join(dir, "w{length(sidecar)}")
+        let res <- convert(path_join(root, "src/main.c"), work, "linux", "", sidecar)
+        t |> equal(res.ok, true, res.error)
+        var out : string
+        let rc = run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0)
+        t |> equal(rc, 0, out)
+        t |> equal(out, native.output, sidecar)
+        for (machine in ["/root/", top, root]) {
+            t |> equal(find(res.das_text, machine), -1, "{sidecar}: `{machine}` in the module")
+        }
+    }
+    let abs_root = get_full_file_name(dir) + "/abs"
+    mkdir_rec(path_join(abs_root, "src"))
+    mkdir_rec(path_join(abs_root, "inc"))
+    fwrite(path_join(abs_root, "inc/h.h"), "static const char *name(void) \{ return __FILE__; \}\n")
+    fwrite(path_join(abs_root, "src/m.c"), "#include \"{abs_root}/inc/h.h\"\nint main(void) \{ return name()[0]; \}\n")
+    let inputs = DumpInputs(program_root = abs_root)
+    t |> equal(both_dumpers(path_join(abs_root, "src/m.c"), inputs), "")
+    var d = new Dumper
+    dump_tu(*d, path_join(abs_root, "src/m.c"), target_lp64_linux(), default_clang(), inputs)
+    let cir = write_cir(d.tu)
+    // `__FILE__`'s bytes, `inc/h.h`; the locations keep clang's spelling
+    t |> success(find(cir, "\"bytes\": [105, 110, 99, 47, 104, 46, 104, 0]") >= 0, cir)
+    delete_tu(d.tu)
+    unsafe {
+        delete d
+    }
+}
