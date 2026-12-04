@@ -214,11 +214,12 @@ def test_aligned_typedef_scope(t : T?) {
     t |> equal(cir_of("typedef int T; int f(void)\{ typedef int T __attribute__((aligned(8))); struct S *p = 0; return p == 0; \} struct S \{ char c; T x; \}; struct S gs;"), "int:32:true:int; typedef:T:0; func:0::false; struct S 8/4 \{c:4@0 x:0@4\}; int:8:false:char; ptr:3 | p:5=NullToPointer<5>(0<0>) | eq<0>(LValueToRValue<5>(p), NullToPointer<5>(0<0>)) | record 3 1:113 | gs:3")
 }
 
-[test(description = "an own header's `aligned` typedef reaches a member of the unit; one whose `aligned` is no integer literal is a typedef the builder does not type")]
+[test(description = "an own header's `aligned` typedef reaches a member of the unit; one whose `aligned` is a constant expression too")]
 def test_library_aligned_typedef(t : T?) {
     let lib = "# 1 \"/lib/a.h\" 1\ntypedef int la __attribute__((aligned(8)));\ntypedef int lb __attribute__((aligned(sizeof(int))));\n# 2 \"t.c\" 2\n"
     t |> equal(cir_of(lib + "struct S \{ char c; la x; \};\n", false, "/lib/"), "struct S 16/8 packed \{c:1@0 x:2@8\}; int:8:false:char; int:32:true:int | record 0 2:8")
-    t |> equal(cir_of(lib + "struct S \{ char c; lb x; \};\n", false, "/lib/"), "error: t.c:2:20: the typedef name 'lb' is not typed yet: /lib/a.h:2:31: an `aligned` attribute of other than an integer literal is not typed yet")
+    // probe: j2d_al_lib_member (clang and native: 8 4 4)
+    t |> equal(cir_of(lib + "struct S \{ char c; lb x; \};\n", false, "/lib/"), "struct S 8/4 \{c:1@0 x:2@4\}; int:8:false:char; int:32:true:int | record 0 2:8")
 }
 
 [test(description = "a tag defined again in another scope takes the first free numbered name, the first definition keeping the tag")]
@@ -266,8 +267,10 @@ def test_refusals(t : T?) {
     t |> equal(cir_of("struct S \{ int; \};"), "error: t.c:1:12: a member declaration that declares no member is not typed yet")
     t |> equal(cir_of("struct S \{ float f : 3; \};"), "error: t.c:1:18: a bit-field of other than an integer type is not typed yet")
     t |> equal(cir_of("int n; struct S \{ int f : n; \};"), "error: t.c:1:27: a bit-field width other than an integer constant is not typed yet")
-    t |> equal(cir_of("struct S \{ int a; \} __attribute__((aligned(sizeof(int))));"), "error: t.c:1:36: an `aligned` attribute of other than an integer literal is not typed yet")
-    t |> equal(cir_of("typedef int T __attribute__((aligned(sizeof(int))));"), "error: t.c:1:30: an `aligned` attribute of other than an integer literal is not typed yet")
+    // probe: j2d_al_tag_sizeof (clang and native: 4 4)
+    t |> equal(cir_of("struct S \{ int a; \} __attribute__((aligned(sizeof(int))));"), "struct S 4/4 \{a:1@0\}; int:32:true:int | record 0 1:8")
+    // probe: j2d_al_typedef_sizeof (clang accepts)
+    t |> equal(cir_of("typedef int T __attribute__((aligned(sizeof(int))));"), "int:32:true:int; typedef:T:0")
     // probe: packed_enum, packed_enum_after, packed_enum_anon: Dumper A refuses at the tag's name, the keyword when none
     t |> equal(cir_of("enum E \{ A \} __attribute__((packed));"), "error: t.c:1:6: a packed or aligned enum is not typed yet")
     t |> equal(cir_of("enum __attribute__((packed)) E \{ A \};"), "error: t.c:1:30: a packed or aligned enum is not typed yet")
@@ -348,13 +351,17 @@ def test_enum_pointer_assign(t : T?) {
 
 let LIB_TM = "# 1 \"/lib/time.h\" 1\nstruct tm \{ int tm_sec; long off; \};\n# 2 \"t.c\" 2\n"
 
-[test(description = "layout attributes: `aligned` with a hex, octal or suffixed literal, a name or an overflow refused; the `__ms_struct__`, `__packed__` and `__aligned__` spellings; the largest `aligned` wins; a member's type-changing attribute refused")]
+[test(description = "layout attributes: `aligned` with a hex, octal or suffixed literal, an enumerator, an alignment of 2^29 bytes or more none, as clang holds it in 32 bits of bits; the `__ms_struct__`, `__packed__` and `__aligned__` spellings; the largest `aligned` wins; a member's type-changing attribute refused")]
 def test_audit_arms_1(t : T?) {
+    // probe: j2d_al_bits (clang and native: aligned(134217728) 134217728/134217728, aligned(536870912) 1/1)
+    t |> equal(cir_of("struct S \{ char c; \} __attribute__((aligned(134217728))); struct S gs;"), "struct S 134217728/134217728 packed \{c:1@0\}; int:8:false:char | record 0 1:8 | gs:0", "LV6")
+    t |> equal(cir_of("struct S \{ char c; \} __attribute__((aligned(536870912))); struct S gs;"), "struct S 1/1 \{c:1@0\}; int:8:false:char | record 0 1:8 | gs:0", "LV7")
     t |> equal(cir_of("struct S \{ char c; \} __attribute__((aligned(0x10))); struct S gs;"), "struct S 16/16 packed \{c:1@0\}; int:8:false:char | record 0 1:8 | gs:0", "LV1")
     t |> equal(cir_of("struct S \{ char c; \} __attribute__((aligned(010))); struct S gs;"), "struct S 8/8 packed \{c:1@0\}; int:8:false:char | record 0 1:8 | gs:0", "LV2")
     t |> equal(cir_of("struct S \{ char c; \} __attribute__((aligned(16u))); struct S gs;"), "struct S 16/16 packed \{c:1@0\}; int:8:false:char | record 0 1:8 | gs:0", "LV3")
-    t |> equal(cir_of("enum \{ K = 8 \}; struct S \{ char c; \} __attribute__((aligned(K))); struct S gs;"), "error: t.c:1:53: an `aligned` attribute of other than an integer literal is not typed yet", "LV4")
-    t |> equal(cir_of("struct S \{ char c; \} __attribute__((aligned(4294967296))); struct S gs;"), "error: t.c:1:37: an `aligned` attribute of other than an integer literal is not typed yet", "LV5")
+    // probe: j2d_al_tag_enum (clang and native: 8 8); j2d_al_lv5 (clang and native: 1 1, an alignment of 2^29 bytes or more is none)
+    t |> equal(cir_of("enum \{ K = 8 \}; struct S \{ char c; \} __attribute__((aligned(K))); struct S gs;"), "enum  'enum (unnamed at t.c:1:1)' unsigned \{K=8\}; struct S 8/8 packed \{c:2@0\}; int:8:false:char | enumdef 0 1:1 | record 1 1:24 | gs:1", "LV4")
+    t |> equal(cir_of("struct S \{ char c; \} __attribute__((aligned(4294967296))); struct S gs;"), "struct S 1/1 \{c:1@0\}; int:8:false:char | record 0 1:8 | gs:0", "LV5")
     t |> equal(cir_of("struct S \{ int a; \} __attribute__((__ms_struct__)); struct S gs;"), "struct S 4/4 \{a:1@0\}; int:32:true:int | record 0 1:8 | gs:0", "HW1")
     t |> equal(cir_of("struct P \{ char c; int i; \} __attribute__((__packed__)); struct P gp;"), "struct P 5/1 packed \{c:1@0 i:2@1\}; int:8:false:char; int:32:true:int | record 0 1:8 | gp:0", "PK1")
     t |> equal(cir_of("struct P \{ char c; \} __attribute__((__aligned__(8))); struct P gp;"), "struct P 8/8 packed \{c:1@0\}; int:8:false:char | record 0 1:8 | gp:0", "AL1")
