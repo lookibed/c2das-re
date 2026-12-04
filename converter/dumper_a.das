@@ -275,7 +275,8 @@ struct Dumper {
     fenv_round : bool
     // a fold the evaluator refused, as it does any under `#pragma STDC FENV_ACCESS ON`
     static_fold_missed : bool
-    // a static initializer holds a `long double` node, whose folds the dialect takes as `double`'s
+    // a static initializer holds a `long double` node, whose folds the dialect takes as `double`'s,
+    // or a `sizeof`, `_Alignof` or `offsetof`, whose value its layout may set
     static_long_double : bool
     // the folds are taken from a parse with `long double` laid out as `double` (`-mlong-double-64`)
     long_double_64 : bool
@@ -1645,6 +1646,8 @@ def private record_fold_node(var d : Dumper; var c : CXCursor; var nodes : array
     let at = length(nodes)
     let kind = clang_getCursorKind(c)
     let binary = kind == CXCursorKind.BinaryOperator || kind == CXCursorKind.CompoundAssignOperator
+    // a `sizeof`, `_Alignof` or `offsetof` (libclang's `UnaryExpr`) may read the layout of `long double`
+    d.static_long_double = d.static_long_double || kind == CXCursorKind.UnaryExpr
     nodes |> emplace(FoldNode(kind = string(clang_getCursorKindSpelling(kind)), op = binary ? string(clang_getCursorSpelling(c)) : "", tag = fold_tag(d, clang_getCursorType(c)), begin = extent_key(d, c), end = cursor_end(d, c)))
     var x : ContextValue
     var folded = false

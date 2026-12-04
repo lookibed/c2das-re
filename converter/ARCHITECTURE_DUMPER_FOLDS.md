@@ -16,8 +16,9 @@ a static-storage variable with an initializer, in the initializer's cursor tree
 the walk met before, so a file included twice gives each inclusion its own), and the dump joins
 that tree to its own by position ([the join](#fold-join)). `long double` is `double`
 (`docs/c-ir-spec.md:65`), so its folds are `double`'s: a unit whose static initializers hold a
-`long double` node takes its folds from the parse with `-mlong-double-64` (`refold_static_folds`),
-never the 80-bit evaluation (`1.0L / 3.0L` upward is 0.33333333333333337, as the native build
+`long double` node, or a `sizeof`, `_Alignof` or `offsetof` (whose value the layout of `long double`
+sets: `sizeof(long double) << 40 >> 40` is 8), takes its folds from the parse with `-mlong-double-64`
+(`refold_static_folds`), never the 80-bit evaluation (`1.0L / 3.0L` upward is 0.33333333333333337, as the native build
 with `-mlong-double-64` gives).
 
 The dump of a static initializer evaluates each node's C-IR as the program will, in the default
