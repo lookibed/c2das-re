@@ -1487,11 +1487,9 @@ struct FoldNode {
     kids : array<int>
     others : int
     shape : string
-    // a list's struct or union, by its definition's key, "" for any other list or node, and whether
-    // a union's; the member a designation `.m` names, by its index among its record's members, and
-    // that record
+    // a list's struct, by its definition's key, "" for any other list or node; the member a
+    // designation `.m` names, by its index among its record's members, and that record
     record : string
-    union_list : bool
     member : int = -1
     member_of : string
 }
@@ -1661,9 +1659,7 @@ def private record_fold_node(var d : Dumper; var c : CXCursor; var nodes : array
         nodes[at].value = x
     }
     if (kind == CXCursorKind.InitListExpr) {
-        var decl = clang_getTypeDeclaration(clang_getCanonicalType(clang_getCursorType(c)))
-        nodes[at].record = struct_key(d, decl)
-        nodes[at].union_list = clang_getCursorKind(clang_getCursorDefinition(decl)) == CXCursorKind.UnionDecl
+        nodes[at].record = struct_key(d, clang_getTypeDeclaration(clang_getCanonicalType(clang_getCursorType(c))))
     }
     var kids : array<int>
     var others = 0
@@ -1684,11 +1680,11 @@ def private record_fold_node(var d : Dumper; var c : CXCursor; var nodes : array
     return at
 }
 
-// the key of struct or union declaration `decl`'s definition, "" for any other declaration
+// the key of struct declaration `decl`'s definition, "" for any other declaration (a union's list
+// holds the one member it initializes, its leaf)
 def private struct_key(var d : Dumper; var decl : CXCursor) : string {
     var definition = clang_getCursorDefinition(decl)
-    let kind = clang_getCursorKind(definition)
-    return kind == CXCursorKind.StructDecl || kind == CXCursorKind.UnionDecl ? cursor_key(d, definition) : ""
+    return clang_getCursorKind(definition) == CXCursorKind.StructDecl ? cursor_key(d, definition) : ""
 }
 
 // the member member reference `ref` of a designation names, into fold node `node`: its index among
@@ -2217,15 +2213,15 @@ def private pair_list_items(var d : Dumper; js : JsonValue?; nodes : array<FoldN
 
 // the item of syntactic list `n` that initializes each element or member of the dump's semantic
 // list, by its index, into `places`, as C places them: an item one past the last placed, a
-// designation `[i]` at clang's value of its index, `.m` at its member's index in the list's struct
-// (a union's list holds one), a later item over an earlier one; false where an item is designated
-// otherwise (a member of another record, an anonymous member's among them, a range, more than one
-// designator: libclang spells `[i][j]` and `[i ... j]` alike), or an index has no fold
+// designation `[i]` at clang's value of its index, `.m` at its member's index in the list's struct,
+// a later item over an earlier one; false where an item is designated otherwise (a union's member,
+// a member of another record, an anonymous member's among them, a range, more than one designator:
+// libclang spells `[i][j]` and `[i ... j]` alike), or an index has no fold. A designation is an
+// `UnexposedExpr` beginning at its `[` or `.`, before its first operand: any other (`_Generic`,
+// which the dump refuses before, spells one over a constant) is an item
 def private designated_places(nodes : array<FoldNode>; n : int; var places : table<int; int>) : bool {
     var at = 0
     for (k in nodes[n].kids) {
-        // a designation is an `UnexposedExpr` over its index expressions and its value, beginning at
-        // its `[` or `.`, before its first operand; any other is an item
         let item & = unsafe(nodes[k])
         if (item.kind != "UnexposedExpr" || is_fold_wrapper(item) || empty(item.kids) || item.begin == nodes[item.kids[0]].begin) {
             places[at] = k
@@ -2233,10 +2229,8 @@ def private designated_places(nodes : array<FoldNode>; n : int; var places : tab
             continue
         }
         if (length(item.kids) == 1 && item.others == 1 && item.member >= 0 && !empty(item.member_of) && item.member_of == nodes[n].record) {
-            // a union's list holds the one member it initializes
-            let place = nodes[n].union_list ? 0 : item.member
-            places[place] = item.kids[0]
-            at = place + 1
+            places[item.member] = item.kids[0]
+            at = item.member + 1
             continue
         }
         let index & = unsafe(nodes[item.kids[0]])

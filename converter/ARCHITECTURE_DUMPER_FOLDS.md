@@ -84,7 +84,7 @@ only one tree holds is passed over. An initializer list's items are paired by po
 dump's semantic list and libclang's syntactic list have items of one shape each (kinds, operators,
 integer literals' values); else each syntactic item is placed where C places it (one past the last placed,
 a designation `[i]` at clang's fold of its index, `.m` at its member's index in the list's struct,
-a union's list holding its one member, a later item over an earlier one), where every place is a
+a later item over an earlier one), where every place is a
 list on both sides or on neither (`designated_places`); under elided braces, ranges, several
 designators or an anonymous member's designation each semantic leaf is paired with
 the syntactic leaf of its shape and first token, the leaves alike in every fold being

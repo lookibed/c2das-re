@@ -4203,6 +4203,16 @@ def test_fenv_round(t : T?) {
         check_fixture(t, "p9_fold_access_macro", text)
         has_text(t, text, "p9_fold_access_macro__third : double = 0.6666666666666667lf\n")
     }
+    t |> run("under `FENV_ACCESS ON` a static-storage variable of a header outside the program, which the unit's walk does not register, leaves the program's statics joined to their own folds, as natively") @(t : T?) {
+        let outside = path_join(work_root, "access_shared")
+        mkdir(outside)
+        fwrite(path_join(outside, "k.h"), "static int k_outside = 3;\n")
+        let prog = path_join(work_root, "access_prog")
+        mkdir(prog)
+        let c_path = path_join(prog, "main.c")
+        fwrite(c_path, "#include <stdio.h>\n#include \"../access_shared/k.h\"\n#pragma STDC FENV_ROUND FE_UPWARD\n#pragma STDC FENV_ACCESS ON\nstatic double third = 1.0 / 3.0;\nint main(void) \{ printf(\"%.17g %d\\n\", third, k_outside); return 0; \}\n")
+        as_native(t, c_path, path_join(prog, "das"))
+    }
     t |> run("a static fold to negative infinity (FE_DOWNWARD `-3.4028235e38` as `float`) and a negative NaN fold keep their sign, as natively") @(t : T?) {
         var text : string
         check_fixture(t, "p9_fold_neg_inf", text)
