@@ -142,6 +142,10 @@ def private type_attribute_places(t : T?) {
         ("void f(void) \{ __attribute__((vector_size(16))) int v; \}", "1:53: the attribute 'vector_size'"),
         // probe: j2b_vector_size_member, Dumper A refuses at 3:8
         ("struct S \{ int a __attribute__((vector_size(16))); \};", "1:8: the attribute 'vector_size'"),
+        // probe: j2b_vector_size_member_spec, Dumper A refuses at 3:8
+        ("struct S \{ __attribute__((vector_size(16))) int a; \};", "1:8: the attribute 'vector_size'"),
+        // probe: j2b_vector_size_second, Dumper A refuses at 3:8
+        ("int a, b __attribute__((vector_size(16)));", "1:8: the attribute 'vector_size'"),
         // probe: j2b_vector_size_member_anon, Dumper A refuses at 3:1
         ("struct \{ int a __attribute__((vector_size(16))); \} s;", "1:1: the attribute 'vector_size'"),
         // probe: j2b_vector_size_param (a definition's parameter), Dumper A refuses at 3:12
@@ -387,6 +391,8 @@ def test_attribute_refusals(t : T?) {
     t |> equal(types_of("typedef union \{ int a; \} U __attribute__((transparent_union));"), "error: t.c:1:43: the attribute 'transparent_union'{tail}")
     t |> equal(types_of("void f(void) \{ int v __attribute__((cleanup(g))) = 1; \}"), "error: t.c:1:37: the attribute 'cleanup'{tail}")
     t |> equal(types_of("int f(int x __attribute__((weakref(\"y\"))));"), "error: t.c:1:28: the attribute 'weakref'{tail}")
+    // probe: j2b_weakref_static_var (clang accepts a file-scope weakref)
+    t |> equal(types_of("static int v __attribute__((weakref(\"x\")));"), "error: t.c:1:29: the attribute 'weakref'{tail}")
     t |> equal(types_of("int v __attribute__((constructor, naked, cleanup(f), ifunc(\"r\")));"), "int:32:true:int")
     t |> equal(types_of("void f(void) \{ static int v __attribute__((cleanup(g))) = 1; \}"), "void func:0::false int:32:true:int")
     t |> equal(types_of("struct S \{ int a; \} __attribute__((transparent_union));"), "tag:0 int:32:true:int")
@@ -421,6 +427,10 @@ def test_attribute_errors_kinds(t : T?) {
         ("struct S \{ int a __attribute__((section(\"xs\"))); \};", "1:33: 'section' attribute only applies to functions, global variables, Objective-C methods, and Objective-C properties"),
         // clang refuses, probe: j2b_section_param
         ("int f(int x __attribute__((section(\"xs\"))));", "1:28: 'section' attribute only applies to functions, global variables, Objective-C methods, and Objective-C properties"),
+        // clang refuses, probe: j2b_section_param_spec
+        ("int f(__attribute__((section(\"xs\"))) int x);", "1:22: 'section' attribute only applies to functions, global variables, Objective-C methods, and Objective-C properties"),
+        // clang refuses, probe: j2b_section_member_spec
+        ("struct S \{ __attribute__((section(\"xs\"))) int a; \};", "1:27: 'section' attribute only applies to functions, global variables, Objective-C methods, and Objective-C properties"),
         // clang refuses, probe: j2b_section_typedef
         ("typedef int I __attribute__((section(\"xs\")));", "1:30: 'section' attribute only applies to functions, global variables, Objective-C methods, and Objective-C properties"),
         // clang refuses, probe: no_sanitize_local
@@ -501,6 +511,14 @@ def test_attribute_errors_arguments(t : T?) {
         ("int g __attribute__((aligned(1, 2))) = 5;", "1:22: 'aligned' attribute takes no more than 1 argument"),
         // clang refuses, probe: j2b_aligned_two_str
         ("int g __attribute__((aligned(\"x\", 2))) = 5;", "1:22: 'aligned' attribute takes no more than 1 argument"),
+        // clang refuses, probe: j2b_two_errors (clang's parser reads every argument first)
+        ("int g __attribute__((aligned(3), section(1))) = 5;", "1:42: expected string literal as argument of 'section' attribute"),
+        // clang refuses, probe: j2b_after_string_spec_sema
+        ("__attribute__((aligned(3))) int g __attribute__((section(1))) = 5;", "1:58: expected string literal as argument of 'section' attribute"),
+        // clang refuses, probe: j2b_spec_then_after_errors
+        ("__attribute__((section(1))) int g __attribute__((aligned(3))) = 5;", "1:24: expected string literal as argument of 'section' attribute"),
+        // clang refuses, probe: j2b_two_sema_errors
+        ("int g __attribute__((aligned(3), section)) = 5;", "1:22: requested alignment is not a power of 2"),
         // clang refuses, probe: annot_badarg
         ("__attribute__((annotate(3))) static int f(int x) \{ return x + 1; \}", "1:25: expected string literal as argument of 'annotate' attribute"),
         // clang refuses, probe: j2b_annot_ident_local
@@ -561,7 +579,9 @@ def test_attribute_errors_neighbours(t : T?) {
         "static void lg(const char *f) __attribute__((format(printf, 1, 0)));",
         "static void lg(const char *f) __attribute__((format(printf, 1, 2)));",
         "static int f(int *p) __attribute__((nonnull(1)));", "static int (*fp)(int *p) __attribute__((nonnull(1)));", "static int f(int *p, ...) __attribute__((nonnull(2)));",
-        "static int f() __attribute__((nonnull(3)));",
+        "static int f() __attribute__((nonnull(3)));", "static int (*a[2])(int *p) __attribute__((nonnull(2)));",
+        "static void lg(const char *f) __attribute__((format(printf, 1, 3)));",
+        "static void lg(const char *f, ...) __attribute__((format(printf, 1, 0)));",
         "int f(int r) \{ switch (r) \{ case 0: r = 1; __attribute__((fallthrough)); case 1: r += 3; \} return r; \}",
         "int f(int r) \{ switch (r) \{ case 0: \{ r = 1; __attribute__((fallthrough)); \} case 1: r += 3; \} return r; \}"
     ]
