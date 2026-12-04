@@ -29,12 +29,15 @@ any program file included). A unit without the pragma folds in the default mode,
 initializers keep their expressions, a NaN aside.
 
 Under `#pragma STDC FENV_ACCESS ON` libclang's evaluator folds no floating expression, though
-clang folds a static initializer alike with or without it; the unit is parsed again with each
-`FENV_ACCESS` of the files read blanked to spaces, every location keeping its offset, and that
-parse's folds are taken (`refold_static_folds`). Only the pragma's
-own token is blanked: the `FENV_ACCESS` after `STDC` in a `#pragma` directive (line continuations
-between its tokens) or at the start of a `_Pragma` string, an identifier, macro or other string
-spelling it kept (`access_pragmas_blanked`).
+clang folds a static initializer alike with or without it; the unit's preprocessed text (`clang
+-E -dD` under the unit's flags), where clang's preprocessor writes every pragma as a line
+`#pragma STDC FENV_ACCESS ...` of its own, whatever spelled it (a directive across line
+continuations or tabs, a `_Pragma`, a macro stringizing one) and no other line so, is parsed again
+with each such line's `FENV_ACCESS` blanked and `long double` laid out as `double`
+(`refold_static_folds`). Its fold trees are taken into the unit's by the order the two walks meet
+the program files' static-storage variables, where both meet as many and every node pair agrees in
+kind, operator and operand count: one token stream gives one tree (`join_refolds`); a disagreement
+leaves the unit's folds as they were.
 
 A NaN or infinite fold is written as das compiles it, with clang's bits: an infinity is the crt
 module's `HUGE_VAL`, a NaN `reinterpret` of its bits (the emitter's `non_finite`); `0.0 / 0.0`
@@ -75,10 +78,15 @@ libclang to the dump starts from such an instance key.
 The variable's instance pairs the initializer's root with the dump's. From there `pair_folds` walks
 the two trees in lockstep: a node is paired with the cursor at its place where both have one kind
 (the kinds libclang exposes as `UnexposedExpr`, `__builtin_choose_expr` among them, counted as
-that), one operator and one count of expression operands; an implicit conversion or `ConstantExpr`
+that), one operator and one count of expression operands (a `sizeof` or `_Alignof` shaped without its
+operand: libclang exposes a type operand's expressions, `sizeof(char[n])`'s `n`, the dump does not); an implicit conversion or `ConstantExpr`
 only one tree holds is passed over. An initializer list's items are paired by position where the
 dump's semantic list and libclang's syntactic list have items of one shape each (kinds, operators,
-integer literals' values); under designators and elided braces each semantic leaf is paired with
+integer literals' values); else each syntactic item is placed where C places it (one past the last placed,
+a designation `[i]` at clang's fold of its index, `.m` at its member's index in the list's struct,
+a union's list holding its one member, a later item over an earlier one), where every place is a
+list on both sides or on neither (`designated_places`); under elided braces, ranges, several
+designators or an anonymous member's designation each semantic leaf is paired with
 the syntactic leaf of its shape and first token, the leaves alike in every fold being
 interchangeable, else the one whose last token is spelled where the item's is; the end's place is
 only that check. A node where the trees part, and everything under it, is paired with none.

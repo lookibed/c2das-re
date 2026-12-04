@@ -268,6 +268,8 @@ struct Dumper {
     // address (`static_fold`)
     static_values : table<uint64; ContextValue>
     static_vars_met : table<string; int>
+    // the instances of `fold_trees` in the order the unit's walk registered them
+    fold_order : array<string>
     static_vars_dumped : table<string; int>
     static_var : string
     fenv_round : bool
@@ -1485,6 +1487,13 @@ struct FoldNode {
     kids : array<int>
     others : int
     shape : string
+    // a list's struct or union, by its definition's key, "" for any other list or node, and whether
+    // a union's; the member a designation `.m` names, by its index among its record's members, and
+    // that record
+    record : string
+    union_list : bool
+    member : int = -1
+    member_of : string
 }
 
 // the fold a dump node is paired with (`pair_folds`): the cursor's type tag and clang's value
@@ -1606,8 +1615,18 @@ def private register_static_folds(var d : Dumper; var c : CXCursor) {
     let var_key = cursor_key(d, c)
     let instance = "{var_key}#{d.static_vars_met?[var_key] ?? 0}"
     d.static_vars_met[var_key] = (d.static_vars_met?[var_key] ?? 0) + 1
-    // the initializer as the walk meets it, the variable's last expression child: a cursor
-    // `clang_Cursor_getVarDeclInitializer` makes lacks the walk's context
+    var nodes : array<FoldNode>
+    if (!record_initializer(d, c, nodes)) {
+        return
+    }
+    d.fold_trees[instance] <- nodes
+    d.fold_order |> push(instance)
+}
+
+// the fold tree of variable `c`'s initializer into `nodes`, false where it has none: the initializer
+// as the walk meets it, the variable's last expression child (a cursor
+// `clang_Cursor_getVarDeclInitializer` makes lacks the walk's context)
+def private record_initializer(var d : Dumper; var c : CXCursor; var nodes : array<FoldNode>) : bool {
     var init : array<CXCursor>
     clang_visitChildren(c) $(var kid, _parent) {
         if (clang_isExpression(clang_getCursorKind(kid)) != 0u) {
@@ -1616,11 +1635,10 @@ def private register_static_folds(var d : Dumper; var c : CXCursor) {
         return CXChildVisitResult.Continue
     }
     if (empty(init)) {
-        return
+        return false
     }
-    var nodes : array<FoldNode>
     record_fold_node(d, init.back(), nodes)
-    d.fold_trees[instance] <- nodes
+    return true
 }
 
 // cursor `c` and the expressions under it appended to `nodes` in preorder, each with clang's fold
@@ -1642,12 +1660,20 @@ def private record_fold_node(var d : Dumper; var c : CXCursor; var nodes : array
         nodes[at].folded = folded
         nodes[at].value = x
     }
+    if (kind == CXCursorKind.InitListExpr) {
+        var decl = clang_getTypeDeclaration(clang_getCanonicalType(clang_getCursorType(c)))
+        nodes[at].record = struct_key(d, decl)
+        nodes[at].union_list = clang_getCursorKind(clang_getCursorDefinition(decl)) == CXCursorKind.UnionDecl
+    }
     var kids : array<int>
     var others = 0
     clang_visitChildren(c) $(var kid, _parent) {
         if (clang_isExpression(clang_getCursorKind(kid)) != 0u) {
             kids |> push(record_fold_node(d, kid, nodes))
         } else {
+            if (clang_getCursorKind(kid) == CXCursorKind.MemberRef) {
+                note_designated_member(d, kid, nodes[at])
+            }
             others++
         }
         return CXChildVisitResult.Continue
@@ -1658,13 +1684,40 @@ def private record_fold_node(var d : Dumper; var c : CXCursor; var nodes : array
     return at
 }
 
+// the key of struct or union declaration `decl`'s definition, "" for any other declaration
+def private struct_key(var d : Dumper; var decl : CXCursor) : string {
+    var definition = clang_getCursorDefinition(decl)
+    let kind = clang_getCursorKind(definition)
+    return kind == CXCursorKind.StructDecl || kind == CXCursorKind.UnionDecl ? cursor_key(d, definition) : ""
+}
+
+// the member member reference `ref` of a designation names, into fold node `node`: its index among
+// its struct's members and that struct
+def private note_designated_member(var d : Dumper; var ref : CXCursor; var node : FoldNode) {
+    var member = clang_getCursorReferenced(ref)
+    var owner = clang_getCursorSemanticParent(member)
+    var index = 0
+    clang_visitChildren(owner) $(var kid, _parent) {
+        if (clang_getCursorKind(kid) == CXCursorKind.FieldDecl) {
+            if (clang_equalCursors(kid, member) != 0u) {
+                node.member = index
+                node.member_of = struct_key(d, owner)
+            }
+            index++
+        }
+        return CXChildVisitResult.Continue
+    }
+}
+
 // the shape of fold node `n`: its kind, operator, integer literal's value `value` and its operands'
 // shapes, a wrapper (`is_fold_wrapper`) its operand's (`node_shape` gives a dump node's)
 def private cursor_shape(nodes : array<FoldNode>; n : int; value : string) : string {
     if (is_fold_wrapper(nodes[n])) {
         return nodes[nodes[n].kids[0]].shape
     }
-    let kids <- [for (k in nodes[n].kids); nodes[k].shape]
+    // a `sizeof` or `_Alignof` is shaped without its operand: libclang exposes the expressions of a
+    // type operand (`sizeof(char[n])`'s `n`) the dump does not
+    let kids <- [for (k in nodes[n].kind == "UnaryExpr" ? array<int>() : nodes[n].kids); nodes[k].shape]
     return "{nodes[n].kind}{nodes[n].op}{value}({join(kids, ",")})"
 }
 
@@ -1701,51 +1754,108 @@ def private note_fenv_round(var d : Dumper; name : string) {
 }
 let FENV_ACCESS = "FENV_ACCESS"
 
+// the name the preprocessed text of the unit is parsed under for its static folds, beside the main
+// file (`refold_static_folds`)
+let STATIC_FOLDS_SUFFIX = ".static-folds.i"
+
 // the static folds the evaluator refused under `#pragma STDC FENV_ACCESS ON`, which leaves clang's
 // fold of a static initializer as it is (the -O0 build's globals are alike without it), and those
-// of a `long double` node, which the dialect computes as `double`: the unit parsed again with
-// `long double` laid out as `double` and the pragma's own `FENV_ACCESS` token in the program's
-// files read so far blanked to spaces (`access_pragmas_blanked`), so every location keeps its offset
+// of a `long double` node, which the dialect computes as `double`: the unit's preprocessed text
+// (`clang -E -dD` under the unit's flags), where every such pragma, a `_Pragma` or a macro's
+// among them, is a line of its own, parsed again with each pragma's `FENV_ACCESS` blanked
+// (`access_pragmas_blanked`) and `long double` laid out as `double`; its trees are joined to the
+// unit's by the walk's order (`join_refolds`)
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
-def private refold_static_folds(var d : Dumper; var idx : CXIndex; args : array<string>) {
-    var texts : array<string>
-    var inscope unsaved : array<CXUnsavedFile>
-    for (name, text in keys(d.source_texts), values(d.source_texts)) {
-        let blanked = access_pragmas_blanked(text)
-        if (blanked != text) {
-            // the blanked text lives in `texts` while the parse reads it
-            texts |> push(blanked)
-            unsaved |> push(CXUnsavedFile(Filename = name, Contents = texts.back(), Length = uint64(long_length(texts.back()))))
-        }
+def private refold_static_folds(var d : Dumper; var idx : CXIndex; clang : string; frontend : array<string>; args : array<string>) {
+    var text : string
+    var cmd <- [clang, "-E", "-dD"]
+    cmd |> push_from(args, [d.c_path])
+    var trees : array<array<FoldNode>>
+    let parsed = run_and_capture(cmd, text, 120.0) == 0 && refold_preprocessed(d, idx, access_pragmas_blanked(text), frontend, trees)
+    if (!parsed && d.static_long_double && empty(d.error)) {
+        // the 80-bit folds of a `long double` node are not the dialect's
+        d.error = "libclang: the parse with `long double` as `double` failed"
     }
-    if (empty(unsaved) && !d.static_long_double) {
-        return
+    if (parsed) {
+        join_refolds(d, trees)
     }
-    var wide_args := args
+}
+
+// the fold trees of the static-storage variables of the program's files in preprocessed text `text`
+// parsed with `long double` as `double`, in walk order, into `trees`; false where the parse fails
+def private refold_preprocessed(var d : Dumper; var idx : CXIndex; text : string; frontend : array<string>; var trees : array<array<FoldNode>>) : bool {
+    let name = "{d.c_path}{STATIC_FOLDS_SUFFIX}"
+    var inscope unsaved <- [CXUnsavedFile(Filename = name, Contents = text, Length = uint64(long_length(text)))]
+    var wide_args := frontend
     wide_args |> push("-mlong-double-64")
-    var unit = clang_parseTranslationUnit(idx, d.c_path, unsafe(addr(wide_args[0])), length(wide_args), empty(unsaved) ? null : unsafe(addr(unsaved[0])), uint(length(unsaved)), 0u)
+    var unit = clang_parseTranslationUnit(idx, name, unsafe(addr(wide_args[0])), length(wide_args), unsafe(addr(unsaved[0])), 1u, 0u)
     if (unit == null) {
-        if (d.static_long_double && empty(d.error)) {
-            // the 80-bit folds of a `long double` node are not the dialect's
-            d.error = "libclang: the parse with `long double` as `double` failed"
-        }
-        return
+        return false
+    }
+    var failed = false
+    for (i in urange(clang_getNumDiagnostics(unit))) {
+        var diag = clang_getDiagnostic(unit, i)
+        let severity = clang_getDiagnosticSeverity(diag)
+        failed = failed || severity == CXDiagnosticSeverity.Error || severity == CXDiagnosticSeverity.Fatal
+        clang_disposeDiagnostic(diag)
     }
     d.long_double_64 = true
-    d.static_vars_met |> clear()
     clang_visitChildren(clang_getTranslationUnitCursor(unit)) $(var kid, _parent) {
-        if (clang_getCursorKind(kid) == CXCursorKind.VarDecl && is_static_initialized(kid)) {
-            register_static_folds(d, kid)
+        if (!failed && clang_getCursorKind(kid) == CXCursorKind.VarDecl && is_static_initialized(kid) && in_program(d, presumed_file(kid))) {
+            var nodes : array<FoldNode>
+            if (record_initializer(d, kid, nodes)) {
+                trees |> emplace(nodes)
+            }
         }
         return CXChildVisitResult.Recurse
     }
     clang_disposeTranslationUnit(unit)
+    return !failed
 }
 
-// program text `text` with the `FENV_ACCESS` of each `#pragma STDC FENV_ACCESS` and
-// `_Pragma("STDC FENV_ACCESS ...")` blanked to spaces, an identifier, string or comment spelling
-// it otherwise kept (`refold_static_folds`)
+// the file the line markers of preprocessed text name for cursor `c`'s place
+def private presumed_file(var c : CXCursor) : string {
+    var name : CXString
+    var line, column : uint
+    clang_getPresumedLocation(clang_getCursorLocation(c), safe_addr(name), safe_addr(line), safe_addr(column))
+    return string(name)
+}
+
+// the folds of trees `trees` taken into the unit's trees, the `i`-th into `d.fold_order[i]`'s, where
+// the two walks met as many variables and every node pair agrees in kind, operator and operands:
+// one token stream gives one tree, so a disagreement leaves every unit fold as it was
+def private join_refolds(var d : Dumper; var trees : array<array<FoldNode>>) {
+    if (length(trees) != length(d.fold_order)) {
+        return
+    }
+    var agree = true
+    for (instance, tree in d.fold_order, trees) {
+        get(d.fold_trees, instance) $(nodes) {
+            agree = agree && length(nodes) == length(tree)
+            for (i in range(agree ? length(nodes) : 0)) {
+                agree = agree && nodes[i].kind == tree[i].kind && nodes[i].op == tree[i].op && length(nodes[i].kids) == length(tree[i].kids) && nodes[i].others == tree[i].others
+            }
+        }
+    }
+    if (!agree) {
+        return
+    }
+    for (instance, tree in d.fold_order, trees) {
+        get(d.fold_trees, instance) $(var nodes) {
+            for (node, fold in nodes, tree) {
+                node.tag = fold.tag
+                node.folded = fold.folded
+                node.value = fold.value
+            }
+        }
+    }
+}
+
+// preprocessed text `text` with the `FENV_ACCESS` of each `#pragma STDC FENV_ACCESS` line blanked:
+// clang's preprocessor writes every pragma, a `_Pragma` operator's and a macro's included, as a line
+// of its own spelled so, and no other line so (`refold_static_folds`)
 def private access_pragmas_blanked(text : string) : string {
+    let pragma = "\n#pragma STDC {FENV_ACCESS}"
     var blanked = false
     var inscope out : array<uint8>
     peek_data(text) $(b) {
@@ -1753,79 +1863,19 @@ def private access_pragmas_blanked(text : string) : string {
         for (ch in b) {
             out |> push(ch)
         }
-        var at = find(text, FENV_ACCESS)
+        var at = find(text, pragma)
         while (at >= 0) {
-            if (is_access_pragma(b, at)) {
-                for (i in range(at, at + length(FENV_ACCESS))) {
+            let past = at + length(pragma)
+            if (past == length(b) || !is_word_char(int(b[past]))) {
+                for (i in range(past - length(FENV_ACCESS), past)) {
                     out[i] = uint8(' ')
                 }
                 blanked = true
             }
-            at = find(text, FENV_ACCESS, at + 1)
+            at = find(text, pragma, past)
         }
     }
     return blanked ? string(out) : text
-}
-
-// whether the `FENV_ACCESS` at `at` of text `b` is a pragma's: a token of its own after `STDC`,
-// which follows `#pragma` at a line's start or opens `_Pragma("`, blanks and line continuations
-// between
-def private is_access_pragma(b : array<uint8>#; at : int) : bool {
-    let past = at + length(FENV_ACCESS)
-    if (past < length(b) && is_word_char(int(b[past]))) {
-        return false
-    }
-    var i = blanks_before(b, at)
-    if (i == at || !word_ends(b, i, "STDC")) {
-        return false
-    }
-    i = blanks_before(b, i - 4)
-    if (i > 0 && int(b[i - 1]) == '"') {
-        i = blanks_before(b, i - 1)
-        return i > 0 && int(b[i - 1]) == '(' && word_ends(b, blanks_before(b, i - 1), "_Pragma")
-    }
-    if (!word_ends(b, i, "pragma")) {
-        return false
-    }
-    i = blanks_before(b, i - 6)
-    if (i == 0 || int(b[i - 1]) != '#') {
-        return false
-    }
-    i = blanks_before(b, i - 1)
-    return i == 0 || int(b[i - 1]) == '\n'
-}
-
-// position `i` of text `b` moved back over blanks and line continuations
-def private blanks_before(b : array<uint8>#; i : int) : int {
-    var at = i
-    while (at > 0) {
-        let ch = int(b[at - 1])
-        if (ch == ' ' || ch == '\t') {
-            at--
-        } elif (ch == '\n' && at >= 2 && int(b[at - 2]) == '\\') {
-            at -= 2
-        } elif (ch == '\n' && at >= 3 && int(b[at - 2]) == '\r' && int(b[at - 3]) == '\\') {
-            at -= 3
-        } else {
-            break
-        }
-    }
-    return at
-}
-
-// whether text `b` spells word `word` ending at `i`, no identifier character before it
-def private word_ends(b : array<uint8>#; i : int; word : string) : bool {
-    let from = i - length(word)
-    if (from < 0 || (from > 0 && is_word_char(int(b[from - 1])))) {
-        return false
-    }
-    var same = true
-    peek_data(word) $(w) {
-        for (k in range(length(w))) {
-            same = same && b[from + k] == w[k]
-        }
-    }
-    return same
 }
 
 def private is_word_char(ch : int) : bool => is_alpha(ch) || is_number(ch) || ch == '_'
@@ -2072,7 +2122,7 @@ def private node_shape(js : JsonValue?) : string {
     let kind = node_kind(js)
     let op = kind == "BinaryOperator" || kind == "CompoundAssignOperator" ? js?["opcode"] ?? "" : ""
     let value = kind == "IntegerLiteral" ? "={js?["value"] ?? ""}" : ""
-    var inscope kids <- [for (kid in kind == "InitListExpr" ? list_entries(js) : inner_nodes(js)); node_shape(kid)]
+    var inscope kids <- [for (kid in kind == "InitListExpr" ? list_entries(js) : kind == "UnaryExprOrTypeTraitExpr" ? array<JsonValue?>() : inner_nodes(js)); node_shape(kid)]
     return "{cursor_kind_of(kind)}{op}{value}({join(kids, ",")})"
 }
 
@@ -2128,6 +2178,23 @@ def private pair_list_items(var d : Dumper; js : JsonValue?; nodes : array<FoldN
         }
         return
     }
+    var places : table<int; int>
+    if (designated_places(nodes, n, places)) {
+        // a place C gives an item is the semantic entry's where both are lists or neither is: braces
+        // elided around an item place it deeper
+        var placed = true
+        for (i, k in keys(places), values(places)) {
+            placed = placed && i < length(entries) && (node_kind(entries[i]) == "InitListExpr") == (nodes[k].kind == "InitListExpr")
+        }
+        if (placed) {
+            for (entry, i in entries, count()) {
+                if (key_exists(places, i)) {
+                    pair_folds(d, entry, nodes, places[i])
+                }
+            }
+            return
+        }
+    }
     // designators and elided braces: the semantic items are the syntactic list's leaves, met by
     // their first token and shape where that pair names one leaf alone
     var leaves : array<int>
@@ -2146,6 +2213,40 @@ def private pair_list_items(var d : Dumper; js : JsonValue?; nodes : array<FoldN
             pair_folds(d, item, nodes, ending[0])
         }
     }
+}
+
+// the item of syntactic list `n` that initializes each element or member of the dump's semantic
+// list, by its index, into `places`, as C places them: an item one past the last placed, a
+// designation `[i]` at clang's value of its index, `.m` at its member's index in the list's struct
+// (a union's list holds one), a later item over an earlier one; false where an item is designated
+// otherwise (a member of another record, an anonymous member's among them, a range, more than one
+// designator: libclang spells `[i][j]` and `[i ... j]` alike), or an index has no fold
+def private designated_places(nodes : array<FoldNode>; n : int; var places : table<int; int>) : bool {
+    var at = 0
+    for (k in nodes[n].kids) {
+        // a designation is an `UnexposedExpr` over its index expressions and its value, beginning at
+        // its `[` or `.`, before its first operand; any other is an item
+        let item & = unsafe(nodes[k])
+        if (item.kind != "UnexposedExpr" || is_fold_wrapper(item) || empty(item.kids) || item.begin == nodes[item.kids[0]].begin) {
+            places[at] = k
+            at++
+            continue
+        }
+        if (length(item.kids) == 1 && item.others == 1 && item.member >= 0 && !empty(item.member_of) && item.member_of == nodes[n].record) {
+            // a union's list holds the one member it initializes
+            let place = nodes[n].union_list ? 0 : item.member
+            places[place] = item.kids[0]
+            at = place + 1
+            continue
+        }
+        let index & = unsafe(nodes[item.kids[0]])
+        if (length(item.kids) != 2 || item.others != 0 || !index.folded || index.value.k != CV_INT) {
+            return false
+        }
+        places[int(index.value.i)] = nodes[k].kids[1]
+        at = int(index.value.i) + 1
+    }
+    return true
 }
 
 // whether fold nodes `leaves` and the nodes under them hold the same folds
@@ -3123,7 +3224,7 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
         walk_records(d, root)
         note_included_pragmas(d, root)
         if ((d.static_fold_missed && d.fenv_round) || d.static_long_double) {
-            refold_static_folds(d, idx, args)
+            refold_static_folds(d, idx, clang, frontend, args)
         }
         order_instances(d.typedef_instances)
         order_instances(d.enum_ref_instances)

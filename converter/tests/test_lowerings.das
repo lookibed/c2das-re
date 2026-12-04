@@ -4198,6 +4198,11 @@ def test_fenv_round(t : T?) {
         fwrite(tabs, "#include <stdio.h>\n#pragma STDC FENV_ROUND FE_UPWARD\n#pragma\tSTDC\tFENV_ACCESS ON\n{main}")
         as_native(t, tabs, path_join(dir, "tabs"))
     }
+    t |> run("a `#pragma STDC FENV_ACCESS ON` a macro gives through `_Pragma(#x)`, in a block and at file scope, is the pragma: the statics after it fold in FE_UPWARD, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_access_macro", text)
+        has_text(t, text, "p9_fold_access_macro__third : double = 0.6666666666666667lf\n")
+    }
     t |> run("a static fold to negative infinity (FE_DOWNWARD `-3.4028235e38` as `float`) and a negative NaN fold keep their sign, as natively") @(t : T?) {
         var text : string
         check_fixture(t, "p9_fold_neg_inf", text)
@@ -4274,6 +4279,10 @@ def test_const_shift(t : T?) {
     t |> run("two designated items ending at one token whose first tokens differ (`[1] = A TAIL, [0] = B TAIL`) each hold their own fold, as natively") @(t : T?) {
         var text : string
         check_fixture(t, "p9_fold_same_end", text)
+    }
+    t |> run("list items alike in shape, first token and end whose folds differ are placed as C places them: by a designation's index or member, a union's one member, a later designation over an earlier one, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_designated", text)
     }
     t |> run("a list item whose node libclang exposes otherwise (`__builtin_choose_expr`, `__builtin_expect`) is paired by tree position, or takes the fold of the node enclosing it; a designated X-macro table whose items share every token's place is clang's fold") @(t : T?) {
         let text = converts(t, "fold_join_unexposed", "#define LIST X(0) X(1) X(2)\n#define X(n) [2 - n] = 1 << 40,\nstatic int t[] = \{ LIST \};\nstatic int c0 = __builtin_choose_expr(1, 1 << 40, 0);\nstatic int c2[] = \{ 2, __builtin_choose_expr(0, 0, 3 << 33) \};\nstatic int e1 = __builtin_expect(1 << 40, 0) + 1;\nint main(void) \{ return (t[0] == t[2]) + (c0 < 0) + (c2[1] < 0) + (e1 < 0) - 4; \}\n")
