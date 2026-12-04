@@ -2036,7 +2036,10 @@ def private static_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?; pendi
         return x
     }
     let folded = paired.value
-    if (d.fold_pending == pending) {
+    // a floating builtin call clang folds (`__builtin_nan("5")`) is its fold: it has no run-time
+    // counterpart to keep
+    let builtin = x.e == "call" && ty.k == "float"
+    if (d.fold_pending == pending && !builtin) {
         if (computed) {
             if (own.k == folded.k && own.i == folded.i && (own.k == CV_INT || bits_of(own.f) == bits_of(folded.f))) {
                 return held_value(d, x, folded)

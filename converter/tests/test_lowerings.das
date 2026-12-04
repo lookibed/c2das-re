@@ -4348,6 +4348,10 @@ def test_fold_places(t : T?) {
         var text : string
         check_fixture(t, "p9_fold_leaves", text)
     }
+    t |> run("a floating builtin call in a static initializer (`-__builtin_nan(\"5\") * 1.0`) is clang's fold of it, sign and payload kept, without FENV_ROUND too, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_builtin_calls", text)
+    }
     t |> run("a static initializer reading the layout of `long double` (`sizeof`, `_Alignof`) folds with `long double` as `double`, as the `-mlong-double-64` native build gives: `sizeof(long double) << 40 >> 40` is 8") @(t : T?) {
         let name = "p9_fold_layout"
         let want = native_run(default_clang(), ["-w", CLANG_DIALECT, "-mlong-double-64", "-lm"], "{FIXTURES}/{name}.c", path_join(work_root, "{name}_native"), 60.0, array<string>())

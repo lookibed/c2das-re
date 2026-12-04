@@ -27,7 +27,8 @@ floating operands, conversions to and from floating types, an integer past 2^53 
 `int64` not read), and writes clang's fold as a literal only where the two differ, or, where the
 evaluation reads no value, in a unit that spells `FENV_ROUND` (in a file of a static variable or
 any program file included). A unit without the pragma folds in the default mode, so its
-initializers keep their expressions, a NaN aside.
+initializers keep their expressions, a NaN aside, and a floating builtin call clang folds
+(`-__builtin_nan("5") * 1.0`), which has no run-time counterpart, is its fold in any unit.
 
 Under `#pragma STDC FENV_ACCESS ON` libclang's evaluator folds no floating expression, though
 clang folds a static initializer alike with or without it; the unit's preprocessed text (`clang
