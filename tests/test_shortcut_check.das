@@ -104,6 +104,12 @@ def test_refusal_arms(t : T?) {
         t |> equal(check(t, "outside", "converter/emit_stand_in.das", "a\n", "a\n{refusal}\n", out), 0, out)
         t |> equal(check(t, "not_das", "converter/tests/notes.txt", "a\n", "a\n{refusal}\n", out), 0, out)
     }
+    t |> run("removed lines take no place in the 3-line window nor in the head's line numbers") @(t : T?) {
+        var out : string
+        t |> equal(check(t, "removed_window", path, "a\n// queue row 4\nold1\nold2\nold3\n", "a\n// queue row 4\n{refusal}\n", out), 0, out)
+        t |> equal(check(t, "removed_lineno", path, "a\nold1\nold2\nb\n", "a\n{refusal}\nb\n", out), 1, out)
+        t |> success(out |> contains("{path}:2: new refusal arm"), out)
+    }
 }
 
 [test(description = "an added line of a known-difference, implementation-defined, reference-failure or skip list counts unless blank, a `#` line or cited; an UNKNOWN of a .md or .txt counts unless a `probe:` sits within the 3 lines above", timeout = 1200)]
