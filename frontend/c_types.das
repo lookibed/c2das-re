@@ -745,7 +745,8 @@ def private vector_element(var b : CTypes; var p : CParser; specs, d : int) : tu
     }
     let t = builtin_type(b, set)
     return unjudged if (t < 0)
-    return (t = b.pool[t].spell == "_Bool" || b.pool[t].k == "void" ? -1 : t, spelled = b.pool[t].spell)
+    let void_t = b.pool[t].k == "void"
+    return (t = b.pool[t].spell == "_Bool" || void_t ? -1 : t, spelled = void_t ? "void" : b.pool[t].spell)
 }
 
 // the token clang reports a `vector_size` argument at whose expression `n` starts at token `a`: a

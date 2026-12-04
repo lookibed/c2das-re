@@ -117,7 +117,7 @@ def test_offsetof_refusals(t : T?) {
     t |> equal(consts_of("struct Z; unsigned long g = __builtin_offsetof(struct Z, x);"), "error: t.c:1:29: an offsetof of other than a complete struct or union is invalid C, which clang rejects")
     t |> equal(consts_of(RECORD + "unsigned long g = __builtin_offsetof(struct S, zz);"), "error: t.c:1:188: an offsetof of a member 'zz' its record does not have is invalid C, which clang rejects")
     t |> equal(consts_of(RECORD + "unsigned long g = __builtin_offsetof(struct S, bits);"), "error: t.c:1:188: an offsetof of a bit-field is invalid C, which clang rejects")
-    t |> equal(consts_of("struct S \{ int a; \}; unsigned long g = __builtin_offsetof(typeof(yy), a);"), "error: t.c:1:66: the identifier 'yy', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(consts_of("struct S \{ int a; \}; unsigned long g = __builtin_offsetof(typeof(yy), a);"), "error: t.c:1:66: use of undeclared identifier 'yy'")
 }
 
 [test(description = "offsetof of a record defined only after the use is invalid C, as clang rejects an incomplete type there: in an array size, a function body, and after a pointer declaration built the record early")]
@@ -313,7 +313,7 @@ def test_types_compatible_unprototyped(t : T?) {
     t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(int (*[2])(), int); \}"), "error: t.c:1:22: a type trait over a function type with no parameter is not typed yet (whether it has a prototype is not in its type)")
     t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(int (*(*)(int))(), int); \}"), "error: t.c:1:22: a type trait over a function type with no parameter is not typed yet (whether it has a prototype is not in its type)")
     t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(void (*)(int (*)()), int); \}"), "error: t.c:1:22: a type trait over a function type with no parameter is not typed yet (whether it has a prototype is not in its type)")
-    t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(int, typeof(yy)); \}"), "error: t.c:1:63: the identifier 'yy', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(int, typeof(yy)); \}"), "error: t.c:1:63: use of undeclared identifier 'yy'")
 }
 
 [test(description = "alignments: an array of linux's long double (refused under _Alignof, 16 under __alignof__); the __aligned__ and _Alignas spellings and a typeof alias in a unit that spells them refused; a function type refused; a function's aligned(N) spelled __aligned__, two declarators of it refused, a definition holding the use refused whatever item follows; __alignof__ of a function folds in an array size; an operand naming no variable is the identifier's error")]
@@ -330,8 +330,8 @@ def test_alignof_arms(t : T?) {
     t |> equal(consts_of("void h(void) __attribute__((aligned(16))), h(void); unsigned long g = __alignof__(h);"), "error: t.c:1:71: an alignment of a function other than GNU's of one an `aligned(N)` attribute aligns is not typed yet")
     t |> equal(consts_of("int fa(void) __attribute__((aligned(8))); int use(void) \{ int fa(void) __attribute__((aligned(32))); return __alignof__(fa); \} int z;"), "error: t.c:1:109: an alignment of a function other than GNU's of one an `aligned(N)` attribute aligns is not typed yet")
     t |> equal(consts_of("void h(void) __attribute__((__aligned__(32))); unsigned long g = __alignof__(h);"), "g:unsigned long=alignof_v<unsigned long>=32:func")
-    t |> equal(consts_of("unsigned long g = _Alignof(typeof(yy));"), "error: t.c:1:35: the identifier 'yy', which names no variable or function the builder knows, is not typed yet")
-    t |> equal(consts_of("unsigned long g = __alignof__(yy);"), "error: t.c:1:31: the identifier 'yy', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(consts_of("unsigned long g = _Alignof(typeof(yy));"), "error: t.c:1:35: use of undeclared identifier 'yy'")
+    t |> equal(consts_of("unsigned long g = __alignof__(yy);"), "error: t.c:1:31: use of undeclared identifier 'yy'")
     t |> equal(consts_of("void h(void) __attribute__((aligned(64))); int a[__alignof__(h)];"), "a:int[64]=-")
 }
 
@@ -350,7 +350,7 @@ def test_constant_p_argument_walk(t : T?) {
     t |> equal(consts_of("int f(void) \{ return __builtin_constant_p((int)\{1\}); \}"), "error: t.c:1:22: a `__builtin_constant_p` over a comma operator, another such call, a compound literal or a statement expression is not typed yet (the -O0 answer is the code generator's)")
     t |> equal(consts_of("int f(void) \{ return __builtin_constant_p((\{ 1; \})); \}"), "error: t.c:1:22: a `__builtin_constant_p` over a comma operator, another such call, a compound literal or a statement expression is not typed yet (the -O0 answer is the code generator's)")
     t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(0 && (int)\{1\}); \}"), "error: t.c:1:22: a `__builtin_constant_p` over a comma operator, another such call, a compound literal or a statement expression is not typed yet (the -O0 answer is the code generator's)")
-    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(yy); \}"), "error: t.c:1:43: the identifier 'yy', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(yy); \}"), "error: t.c:1:43: use of undeclared identifier 'yy'")
 }
 
 [test(description = "__builtin_constant_p's verdict in each arm of the walk: an enum value, a conditional's false arm, a failing operand under each cast kind, every increment and decrement, the unary operators, && and || after a non-deciding left operand, member, index and dereference reads over a failing base, a member chain, an element's address over a failing index; refused where the evaluator alone answers - a const array's element, a builtin's call, a float out of range, an address compared, a divisor or a shift count the builder cannot fold")]

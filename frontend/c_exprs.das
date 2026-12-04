@@ -1320,8 +1320,14 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
             r.ids[sym] = CId(t = proto, is_function = true, proto = true, old_style = -1, builtin = true)
         }
     }
-    if (!key_exists(r.ids, sym) && r.attribute_argument) {
+    // an unbound name the unit declares is one a library declaration left untyped, a `__` one may be
+    // a builtin clang knows
+    let undeclared = !starts_with(name, "__") && !key_exists(r.file_scope_names, name)
+    if (!key_exists(r.ids, sym) && (r.attribute_argument || undeclared && !callee)) {
         c_clang_error(r, c_where(p.unit, tok), "use of undeclared identifier '{name}'")
+        return null
+    } elif (!key_exists(r.ids, sym) && undeclared) {
+        c_clang_error(r, c_where(p.unit, tok), "call to undeclared function '{name}'; ISO C99 and later do not support implicit function declarations")
         return null
     } elif (!key_exists(r.ids, sym)) {
         c_refuse(r, p, tok, "the identifier '{c_symbol_text(p.unit, sym)}', which names no variable or function the builder knows,")

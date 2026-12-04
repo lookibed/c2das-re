@@ -32,8 +32,11 @@ argument to `double`). The builtin functions typed are `__builtin_expect` and `_
 fn type>` (`c_builtin_fn_type`, in the table `void (...)`, keyed apart), and its decay is to a
 pointer to its prototype, `long (long, long)` and `void (void)`.
 
-Refused, at the construct's place: an identifier no variable, function or enumerator in scope
-names, a builtin other than as a callee, GNU's `?:` with
+An identifier no variable, function or enumerator in scope names is clang's error at it, `use of
+undeclared identifier`, or as a call's callee `call to undeclared function` (C99 has no implicit
+declaration), unless the unit declares the name at file scope (a library declaration the builder
+left untyped, or one after the use) or the name begins with `__` (a builtin clang may know): those
+are refused there. Refused, at the construct's place: a builtin other than as a callee, GNU's `?:` with
 no middle operand, `va_arg`, `__func__`, a statement expression other than a statement block
 (section 44), a dereference,
 subscript or call of a value of the wrong type, a cast or a conditional of types clang refuses.

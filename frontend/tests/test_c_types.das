@@ -166,9 +166,9 @@ def test_refusals(t : T?) {
     t |> equal(types_of("_Atomic int a;"), "error: t.c:1:1: an _Atomic type is not typed yet")
     t |> equal(types_of("__builtin_va_list ap;"), "error: t.c:1:1: the typedef name '__builtin_va_list' is not typed yet")
     t |> equal(types_of("typeof(1) x;"), "int:32:true:int")
-    t |> equal(types_of("typeof(y) x;"), "error: t.c:1:8: the identifier 'y', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(types_of("typeof(y) x;"), "error: t.c:1:8: use of undeclared identifier 'y'")
     // clang refuses, probe: j2c_undeclared_after_aligned (an `aligned` argument's undeclared-identifier error ends with it)
-    t |> equal(types_of("int g __attribute__((aligned(4)));\ntypeof(y) x;"), "error: t.c:2:8: the identifier 'y', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(types_of("int g __attribute__((aligned(4)));\ntypeof(__y) x;"), "error: t.c:2:8: the identifier '__y', which names no variable or function the builder knows, is not typed yet")
     t |> equal(types_of("_Alignas(8) int x;"), "error: t.c:1:1: an _Alignas alignment is not typed yet")
     t |> equal(types_of("int x __attribute__((mode(DI)));"), "error: t.c:1:5: the attribute 'mode', which changes a type, is not typed yet")
     // probe: vector_size_typedef, Dumper A refuses its type spelling at the declaration's name
@@ -602,6 +602,38 @@ def test_attribute_errors_vector_size(t : T?) {
         // clang refuses, probe: j2d_vs_paren
         ("typedef int (vq) __attribute__((vector_size(6)));", "1:33: vector size not an integral multiple of component size")
     ])
+}
+
+[test(description = "a name no declaration in scope binds, outside a call's callee, is clang's undeclared identifier at it wherever it stands: an initializer, a statement expression, an array size, sizeof, an assignment, an enumerator, a case value, a static assertion")]
+def test_undeclared_identifiers(t : T?) {
+    rejected_as_clang(t, [
+        // clang refuses, probe: j2d_undeclared_sites
+        ("int x = y;", "1:9: use of undeclared identifier 'y'"),
+        // clang refuses, probe: j2d_undeclared_sites
+        ("int f(void) \{ return y; \}", "1:22: use of undeclared identifier 'y'"),
+        // clang refuses, probe: j2d_undeclared_sites
+        ("int f(void) \{ return (\{ y; \}); \}", "1:25: use of undeclared identifier 'y'"),
+        // clang refuses, probe: j2d_undeclared_sites
+        ("int a[y];", "1:7: use of undeclared identifier 'y'"),
+        // clang refuses, probe: j2d_undeclared_sites
+        ("int f(void) \{ int a[y]; return 0; \}", "1:21: use of undeclared identifier 'y'"),
+        // clang refuses, probe: j2d_undeclared_sites
+        ("int f(void) \{ return sizeof(y); \}", "1:29: use of undeclared identifier 'y'"),
+        // clang refuses, probe: j2d_undeclared_sites
+        ("int f(void) \{ y = 3; return 0; \}", "1:15: use of undeclared identifier 'y'"),
+        // clang refuses, probe: j2d_undeclared_sites
+        ("int f(void) \{ return y + 1; \}", "1:22: use of undeclared identifier 'y'"),
+        // clang refuses, probe: j2d_undeclared_sites
+        ("enum \{ A = y \};", "1:12: use of undeclared identifier 'y'"),
+        // clang refuses, probe: j2d_undeclared_sites
+        ("int f(void) \{ switch (1) \{ case y: return 1; \} return 0; \}", "1:33: use of undeclared identifier 'y'"),
+        // clang refuses, probe: j2d_undeclared_sites
+        ("_Static_assert(y, \"x\");", "1:16: use of undeclared identifier 'y'"),
+        // clang refuses, probe: j2d_undeclared_sites
+        ("struct S \{ int a[y]; \};", "1:18: use of undeclared identifier 'y'")
+    ])
+    // clang refuses, probe: j2d_undeclared_sites
+    t |> equal(types_of("int f(void) \{ return y(1); \}"), "error: t.c:1:22: call to undeclared function 'y'; ISO C99 and later do not support implicit function declarations")
 }
 
 [test(description = "an attribute argument clang rejects - a non-string where clang's parser wants a string literal, a wrong argument count, an alignment no power of two, an unknown TLS model, a nonnull or format index out of the parameters - is clang's error at clang's place")]
