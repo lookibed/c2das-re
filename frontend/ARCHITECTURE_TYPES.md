@@ -223,7 +223,8 @@ automatic variable, `tls_model` on anything but a `_Thread_local` variable. Then
 count, at the name: `aligned` takes at most one, `annotate` at least one, `section` and
 `tls_model` exactly one. Then a value: an `aligned` string argument (at the argument), an
 `aligned` integer literal that is no power of two (at the name), a `tls_model` other than clang's
-four models (at the argument), and on a prototyped function a `nonnull` index of 0 or past the
+four models (at the argument), and on a prototyped function, or a variable of static storage
+pointing to one, a `nonnull` index of 0 or past the
 parameters of a non-variadic function, a `format` string index of 0 or past the parameters, or a
 non-zero first-argument index of a variadic function other than one past them (at the name).
 A member's and a parameter's lists are judged the same way, as

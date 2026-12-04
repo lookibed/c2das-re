@@ -714,10 +714,16 @@ def private attribute_arguments(p : CParser; t : int) : array<int> {
     return <- args
 }
 
-// the parameter count of function init-declarator `id` and whether it is variadic; x -1 for a
-// declarator with no prototype or no function
+// the parameter count of the function init-declarator `id` declares or points to and whether it is
+// variadic; x -1 for one with no prototype, an array, or no function
 def private declared_parameters(b : CTypes; p : CParser; id : int) : int2 {
-    let f = id < 0 ? -1 : c_name_function(p.ast, p.ast.nodes[id].a)
+    var f = -1
+    var at = id < 0 ? -1 : p.ast.nodes[id].a
+    while (at >= 0 && p.ast.nodes[at].kind != CNode.D_NAME) {
+        let k = p.ast.nodes[at].kind
+        f = k == CNode.D_FUNCTION ? at : k == CNode.D_ARRAY ? -1 : f
+        at = p.ast.nodes[at].a
+    }
     return int2(-1, 0) if (!c_has_prototype(p, f))
     var count = 0
     var param = c_is_void_list(b, p, p.ast.nodes[f].b) ? -1 : p.ast.nodes[f].b
@@ -815,7 +821,8 @@ def c_attribute_error(b : CTypes; p : CParser; t, id : int; decl : CAttrDecl) : 
         let value = value_error(p, word, t, args[0])
         return value if (value.at >= 0)
     }
-    let index = decl.site == CAttrSite.FUNCTION ? index_error(p, word, args, declared_parameters(b, p, id)) : ""
+    let callable = decl.site == CAttrSite.FUNCTION || decl.site == CAttrSite.STATIC_OBJECT
+    let index = callable ? index_error(p, word, args, declared_parameters(b, p, id)) : ""
     return (at = t, what = index) if (!empty(index))
     return (at = -1, what = "")
 }
