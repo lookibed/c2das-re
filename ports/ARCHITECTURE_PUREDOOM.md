@@ -63,12 +63,27 @@ the tier's (`slowdown`).
 
 ## 3. puredoom-readable
 
-The ports repository's `puredoom-readable/` is kept by hand: the publisher writes none of it, and
-`vendor_runtime.das` writes only its `runtime/` (`daslang ports/vendor_runtime.das --
-<clone>/puredoom-readable/runtime`): the files section 1 names and `c2das-re.commit`. Everything
-else there is written and committed by hand in the ports repository: `check.sh` (the demo-sync
-check, which builds `crt` from `runtime/dasCRuntime/` on first use), `fetch_wad.sh` (the pinned
-`freedoom2.wad`), `README.md`, `TASKS.md`, `tasks/`, `ref/`, `patches/`, `.gitignore`, and the two
-conversions `ugly/` and `processed/`, each converted here at the commit its own `c2das-re.commit`
-names and copied in. A runtime copied again after the repository's runtime changed is committed
-there by hand like any other file of the folder.
+The publisher writes none of the ports repository's `puredoom-readable/`. Two tools of this
+repository write parts of it, each into a folder of its own run, from which the folder's files
+are copied:
+
+- `processed/doom/` and `ugly/doom/`: the converter through `doom/run.das --convert --layout
+  source` under the folder's `doom.c2das` (the same text as `doom/doom.c2das`), into
+  `doom/work/source/`, at the commit each folder's `c2das-re.commit` names. A `__FILE__` there is
+  the unit's path under the program root (`converter/ARCHITECTURE_DUMPER_MACROS.md`), so the
+  converted text names no path of the build machine.
+- `runtime/`: `vendor_runtime.das` (`daslang ports/vendor_runtime.das --
+  <clone>/puredoom-readable/runtime`), the files section 1 names and `c2das-re.commit`.
+
+Everything else there is written and committed by hand in the ports repository: `check.sh` (the
+demo-sync check, which builds `crt` from `runtime/dasCRuntime/` on first use), `fetch_wad.sh` (the
+pinned `freedoom2.wad`), `README.md`, `TASKS.md`, `tasks/`, `patches/`, `.gitignore`, and `ref/`,
+the native reference logs `doom/run.das --native --demo` writes into `doom/work/ref/`, copied in.
+
+### 3.1 The runtime names no path of the build machine {#vendor-no-local-paths}
+
+`vendor_runtime` reads every file it would copy and refuses, before the first write, when one
+names a path of the build machine: `local_path_lines` of `ports_render.das`, the rule the
+publisher's stage applies (`ARCHITECTURE_RUN.md` section 3), each line in the error as
+`<file>:<line>: <text>`. The runtime's files are sources and build files, none of them a verbatim
+record, so none is exempt.
