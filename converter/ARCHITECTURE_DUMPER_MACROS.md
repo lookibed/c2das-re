@@ -142,5 +142,14 @@ takes, and every clang run of the unit gets it as
 `-fmacro-prefix-map`, which clang applies to those names alone, never to a location, and which drops
 the `.` components of every such name, one no prefix starts too (a `#line` name): the name is clang's under
 `cd <root> && clang -fmacro-prefix-map=./= <file>`, where a bare build spells a header its folder
-resolves `./inc/where.h` and no prefix map gives that spelling back. Dumper C's preprocessor takes
-the same prefix (`frontend/ARCHITECTURE_EXPAND.md` section 36).
+resolves `./inc/where.h` and no prefix map gives that spelling back. After the main file's folder
+come the sidecar's include folders that lie under the root, each as it is spelled (absolute as
+compare's sidecars write them, or beside a sidecar named by a relative path), then the root's own
+canonical prefix: a file an include folder resolves, a forced include and a header included by its
+absolute name take their paths under the root too (`up/lib/unit.c`, `include/check.h`), as the
+build from the root with relative `-I` prints them, so a converted program holds no path of the
+build machine. A file outside the root (a system header, a folder reached by an absolute include
+folder elsewhere) keeps clang's name. Every prefix maps to the same root-relative name, so their
+order is free. Dumper C's preprocessor takes the same prefixes, the first that starts a name
+applied (`frontend/ARCHITECTURE_EXPAND.md` section 36); it refuses a sidecar's include folders, so
+the include-folder prefixes reach Dumper A alone.
