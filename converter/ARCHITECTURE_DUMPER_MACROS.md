@@ -154,9 +154,10 @@ under a prefix map clang otherwise drops the `.` components of every name. The f
 prefix and clang tries the longer of two prefixes that start a name first, so `file_macro_flags`
 gives a file's name one more prefix per byte a longer name can add to it, each named as a file
 beside it is: beside a main file `m.c` in the root, `m.c.h`, `m.cc` and a folder `m.c.inc` are
-`./m.c.h`, `./m.cc` and `./m.c.inc/x.h`. No prefix can hold a `=`, which ends the flag's prefix, so
-under Dumper A a name that adds a `=` to a mapped file's (`m.c=x.h`) keeps that file's mapping
-(`m.c=x.h` where the native build prints `./m.c=x.h`). Dumper C's preprocessor takes the same entries
+`./m.c.h`, `./m.cc` and `./m.c.inc/x.h`. No prefix can hold a `=`, which ends the flag's prefix:
+the per-byte prefixes do not cover a name that adds a `=` to a mapped file's (`m.c=x.h`), and
+Dumper A's name for it is a known difference from the native build's `./m.c=x.h` (fix queue row
+115), not the name this section states. Dumper C's preprocessor takes the same entries
 (`frontend/ARCHITECTURE_EXPAND.md` section 36), a file's by its whole name, and keeps each `.`
 component of an include name and of the includer's folder as clang does (`././inc/../inc/dots.h`,
 `src/sub/./h3.h` from `src/sub/./h2.h`); it refuses a sidecar's include folders and forced
