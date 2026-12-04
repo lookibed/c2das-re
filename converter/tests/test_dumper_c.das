@@ -1548,15 +1548,15 @@ def test_file_macro_line_own_path(t : T?) {
     t |> equal(both_dumpers("{top}/src/m.c", DumpInputs(program_root = top)), "")
 }
 
-[test(description = "a case label `__builtin_constant_p` folds over the unit's preprocessed text holding `sizeof(__FILE__)`, the main file given relative from a folder other than the root: the label is the native build's", timeout = 900)]
+[test(description = "a case label whose `__builtin_constant_p` sits under a builtin folds over the unit's preprocessed text holding `sizeof(__FILE__)`, the main file given relative from a folder other than the root: the label is the native build's", timeout = 900)]
 def test_file_macro_case_refold(t : T?) {
     let top = get_full_file_name(test_temp_dir()) + "/case_refold"
     mkdir_rec("{top}/src")
-    fwrite("{top}/src/m.c", "#include <stdio.h>\nint main(void) \{ int n = (int)sizeof(__FILE__);\nswitch (n) \{ case __builtin_constant_p(sizeof(__FILE__)) ? (int)sizeof(__FILE__) : 1: printf(\"hit %s %d\\n\", __FILE__, n); break; default: printf(\"miss %d\\n\", n); \}\nreturn 0; \}\n")
+    fwrite("{top}/src/m.c", "#include <stdio.h>\nint main(void) \{ int n = 3 + (int)sizeof(__FILE__);\nswitch (n) \{ case __builtin_popcount(__builtin_constant_p(sizeof(__FILE__)) + 6) + (int)sizeof(__FILE__): printf(\"hit %s %d\\n\", __FILE__, n); break; default: printf(\"miss %d\\n\", n); \}\nreturn 0; \}\n")
     let sidecar = "{top}/root.c2das"
     fwrite(sidecar, "\{\"program_root\": \"{top}\"\}\n")
     let native = native_run(default_clang(), ["-w", "-working-directory", top], "src/m.c", "{top}/native", 60.0)
-    t |> equal(native.output, "hit src/m.c 8\n")
+    t |> equal(native.output, "hit src/m.c 11\n")
     let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
     runs_as_native(t, "{up}{top}/src/m.c", sidecar, "a", "{top}/w", native.output)
 }
