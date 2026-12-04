@@ -6374,21 +6374,25 @@ def private root_spelling(path, root, program_dir : string) : string {
     return full == trim_suffix(program_dir, "/") ? "." : starts_with(full, program_dir) ? slice(full, length(program_dir)) : ""
 }
 
-//! The path prefixes a unit's `__FILE__` and `__BASE_FILE__` take another text under, as the
-//! program's own build from its root `root` (spelled; canonical `program_dir`, `/`-ended) names
-//! its files when run with the paths spelled from the root: the main file `c_path` itself, its
-//! folder, each of `include_dirs` and each of `include_files` under the root, each its spelling
-//! from the root, a folder `./` for the root itself, the longest prefix first; a path outside the
-//! root keeps clang's name. Clang drops no `.` component of a name only under
+//! The names a unit's `__FILE__` and `__BASE_FILE__` take another text under, as the program's own
+//! build from its root `root` (spelled; canonical `program_dir`, `/`-ended) names its files when
+//! run with the paths spelled from the root: a file's name (no `/` at its end), standing for that
+//! file alone, for the main file `c_path` and each of `include_files` under the root, and a folder's
+//! prefix (`/`-ended) for the main file's folder and each of `include_dirs` under the root, each
+//! its spelling from the root, a folder `./` for the root itself, the longest first; a path outside
+//! the root keeps clang's name. Clang names a forced include `X` as found from the working folder,
+//! `./X`, as the build from the root names it. Clang drops no `.` component of a name only under
 //! `-fno-file-reproducible`, which the caller passes with the map.
 [arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
 def file_macro_map(c_path, root, program_dir : string; include_dirs, include_files : array<string>) : array<tuple<from : string; to : string>> {
-    var files <- [c_path]
-    files |> push_from(include_files)
     var dirs <- empty(dir_name(c_path)) ? array<string>() : [dir_name(c_path)]
     dirs |> push_from(include_dirs)
     var map : array<tuple<from : string; to : string>>
-    for (file in files) {
+    let main = root_spelling(c_path, root, program_dir)
+    if (!empty(main)) {
+        map |> push((from = c_path, to = main))
+    }
+    for (file in include_files) {
         let to = root_spelling(file, root, program_dir)
         if (!empty(to)) {
             map |> push((from = file, to = to))
@@ -6402,6 +6406,29 @@ def file_macro_map(c_path, root, program_dir : string; include_dirs, include_fil
     }
     sort(map) <| cmp_by(-length(_.from))
     return <- map
+}
+
+//! `map` as clang's `-fmacro-prefix-map` flags. The flag matches a prefix, so a file's name gets
+//! one more prefix per byte a longer name can add to it (no `/` past a file, no `=`, which the flag
+//! cannot carry), each named as a file beside it is (`./m.c.h` beside a main file `m.c` in the root);
+//! clang tries the longer of two prefixes that start a name first, as `map` lists them.
+[arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
+def file_macro_flags(map : array<tuple<from : string; to : string>>) : array<string> {
+    let named <- {for (prefix in map); prefix.from => true}
+    var flags : array<string>
+    flags |> reserve(256 * length(map))
+    for (prefix in map) {
+        flags |> push("-fmacro-prefix-map={prefix.from}={prefix.to}")
+        continue if (ends_with(prefix.from, "/"))
+        let beside = find(prefix.to, "/") >= 0 ? prefix.to : "./{prefix.to}"
+        for (byte in range(1, 256)) {
+            let from = "{prefix.from}{to_char(byte)}"
+            if (byte != '/' && byte != '=' && !key_exists(named, from)) {
+                flags |> push("-fmacro-prefix-map={from}={beside}{to_char(byte)}")
+            }
+        }
+    }
+    return <- flags
 }
 
 // the top-level declarations of the dump `js` the program owns, dumped into `d.tu.decls`; a `.c`
@@ -6594,7 +6621,7 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     }
     var flags <- input_flags(inputs)
     let spelled_root = empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root
-    flags |> push_from([for (prefix in file_macro_map(c_path, spelled_root, d.program_dir, inputs.include_dirs, inputs.include_files)); "-fmacro-prefix-map={prefix.from}={prefix.to}"])
+    flags |> push_from(file_macro_flags(file_macro_map(c_path, spelled_root, d.program_dir, inputs.include_dirs, inputs.include_files)))
     flags |> push("-fno-file-reproducible")
     collect_records(d, clang, frontend, flags)
     if (!empty(d.error)) {

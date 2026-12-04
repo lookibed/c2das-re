@@ -1106,3 +1106,35 @@ def test_file_macro_roots(t : T?) {
     t |> equal(rc, 0, out)
     t |> equal(out, native.output, c_path)
 }
+
+// the output of `c_path` converted by `dumper` with `sidecar` ("" for the file's own) and run on
+// interp, against `want`; no path of the build machine left in the module
+def private runs_as_native(t : T?; c_path, sidecar, dumper, work, want : string) {
+    let res <- convert(c_path, work, "linux", "", sidecar, "", "", "", "", false, "", "", false, "", "", dumper)
+    t |> equal(res.ok, true, res.error)
+    var out : string
+    let rc = run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0)
+    t |> equal(rc, 0, out)
+    t |> equal(out, want, "{dumper} {c_path} {sidecar}")
+    for (machine in ["/root/", getcwd(), get_full_file_name(work)]) {
+        t |> equal(find(res.das_text, machine), -1, "{dumper} {c_path} {sidecar}: `{machine}` in the module")
+    }
+}
+
+[test(description = "`__FILE__` of a file whose name starts with the main file's name, a sibling `m.c.h`, `m.c2`, `m.cc` or a folder `m.c.inc`, is the name the build from the root gives a file beside the main file (`./m.c.h`), both dumpers alike, the main file in the root or in a subfolder, given by a relative or an absolute path", timeout = 900)]
+def test_file_macro_siblings(t : T?) {
+    let root = "converter/tests/fixtures/p9_file_macro_siblings"
+    let top = get_full_file_name(root)
+    let dir = path_join(test_temp_dir(), "file_macro_siblings")
+    mkdir_rec(dir)
+    let native = native_run(default_clang(), ["-w", "-working-directory", top], "m.c", path_join(get_full_file_name(dir), "native"), 60.0)
+    t |> equal(native.output, "main m.c 4\nsiblings ./m.c.h 8 ./m.c2 ./m.cc ./m.c.inc/x.h\n")
+    let unit = native_run(default_clang(), ["-w", "-working-directory", top], "src/a.c", path_join(get_full_file_name(dir), "native_a"), 60.0)
+    t |> equal(unit.output, "a src/a.c src/a.c.h 10\n")
+    for (dumper in ["a", "c"]) {
+        for (c_path in [path_join(root, "m.c"), "{top}/m.c"]) {
+            runs_as_native(t, c_path, "", dumper, path_join(dir, "{dumper}{length(c_path)}"), native.output)
+        }
+        runs_as_native(t, path_join(root, "src/a.c"), "", dumper, path_join(dir, "{dumper}a"), unit.output)
+    }
+}

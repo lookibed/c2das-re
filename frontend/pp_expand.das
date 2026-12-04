@@ -1376,12 +1376,12 @@ def private put_text(var ex : PpExpander; s : string; escaped, last_component : 
     }
 }
 
-//! file name `path` as `__FILE__` spells it: the first prefix of `pp.file_macro_map` that starts it
-//! replaced, as clang's `-fmacro-prefix-map` under `-fno-file-reproducible` replaces it, its `.`
-//! components kept
+//! file name `path` as `__FILE__` spells it: the first entry of `pp.file_macro_map` that names it
+//! replaced, a folder's (`/`-ended) as a prefix, a file's as the whole name, as clang's
+//! `-fmacro-prefix-map` under `-fno-file-reproducible` replaces it, its `.` components kept
 def private macro_path(pp : Preprocessor; path : string) : string {
     for (prefix in pp.file_macro_map) {
-        if (starts_with(path, prefix.from)) {
+        if (ends_with(prefix.from, "/") ? starts_with(path, prefix.from) : path == prefix.from) {
             return prefix.to + slice(path, length(prefix.from))
         }
     }
