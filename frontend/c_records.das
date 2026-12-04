@@ -283,9 +283,27 @@ def private add_member(var b : CTypes; var p : CParser; t : int; name : string; 
 // member declaration `m` of a record into `fields` and `rec`: its specifiers' type, then each
 // member declarator's type, name and bit width; one with no declarator is an anonymous member,
 // a record with no tag; false with the error set for any other member it does not type
+// the first type-changing attribute of member declaration `m`, its specifiers' or a declarator's;
+// -1 for none: Dumper A refuses the type's spelling at the record's tag
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private member_type_attribute(p : CParser; m : int) : int {
+    var found = c_type_attribute(p, p.ast.nodes[m].a, -1, -1)
+    var x = p.ast.nodes[m].b
+    while (x >= 0 && found < 0) {
+        found = c_type_attribute(p, -1, p.ast.nodes[x].c, p.ast.nodes[x].a)
+        x = p.ast.nodes[x].next
+    }
+    return found
+}
+
 [arch(at="ARCHITECTURE_RECORDS.md#c-records-members")]
-def private member_declaration(var b : CTypes; var p : CParser; m : int; var fields : array<CirField>; var rec : CLayoutRecord) : bool {
+def private member_declaration(var b : CTypes; var p : CParser; m, tag : int; var fields : array<CirField>; var rec : CLayoutRecord) : bool {
     let md = p.ast.nodes[m]
+    let typed = member_type_attribute(p, m)
+    if (typed >= 0) {
+        c_refuse(b, p, tag, "the attribute '{c_spelling(p.unit, typed)}', which changes a type,")
+        return false
+    }
     let base = c_specifier_type(b, p, md.a)
     return false if (base < 0)
     var packed = false
@@ -392,7 +410,7 @@ def private build_record(var b : CTypes; var p : CParser; n, pt : int) : bool {
     var ok = true
     while (ok && m >= 0) {
         if (p.ast.nodes[m].kind == CNode.MEMBER_DECL) {
-            ok = member_declaration(b, p, m, fields, rec)
+            ok = member_declaration(b, p, m, tag_token(p, node), fields, rec)
         }
         m = p.ast.nodes[m].next
     }

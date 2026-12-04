@@ -572,6 +572,24 @@ def private fallthrough_placed(var r : CIr; p : CParser; at : int) : bool {
     return false
 }
 
+// false with the error set at the name of the first init-declarator from `id` on whose declaration,
+// with specifiers `specs` (the first one's only), holds a type-changing attribute: Dumper A refuses
+// the type's spelling at the declared name
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private type_attributes_named(var r : CIr; var p : CParser; specs, id : int) : bool {
+    var at = id
+    while (at >= 0) {
+        let node = p.ast.nodes[at]
+        let t = c_type_attribute(p, at == id ? specs : -1, node.d, node.a)
+        if (t >= 0) {
+            c_refuse(r, p, name_tok(p, node.a, node.tok), "the attribute '{c_spelling(p.unit, t)}', which changes a type,")
+            return false
+        }
+        at = node.next
+    }
+    return true
+}
+
 // the kind of declaration an init-declarator of type `t` makes, which its attributes are judged at
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def private declaration_site(r : CIr; t : int; typedef_decl, automatic : bool) : CAttrSite {
@@ -603,7 +621,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
     let typedef_decl = c_declares_typedef(p, n.a)
     let is_static = has_storage(p, n.a, CTok.STATIC)
     let is_extern = has_storage(p, n.a, CTok.EXTERN)
-    return false if (!declaration_tags(r, p, decl))
+    return false if (!declaration_tags(r, p, decl) || !type_attributes_named(r, p, n.a, n.b))
     if (n.b < 0) {
         return c_specifier_type(r, p, n.a) >= 0
     }
@@ -620,7 +638,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let name = c_symbol_text(p.unit, sym)
         let f = c_name_function(p.ast, d)
         let at = loc_of(p, name_tok(p, d, p.ast.nodes[id].tok))
-        return false if (!c_plain_attributes(r, p, p.ast.nodes[id].d, name_tok(p, d, p.ast.nodes[id].tok)))
+        return false if (!c_plain_attributes(r, p, p.ast.nodes[id].d))
         let init_node = p.ast.nodes[id].b
         // a block's automatic object or typedef takes a variable-length array where its size is no integer constant expression
         r.vla_sizes = !empty(fn) && !is_static && !is_extern
@@ -985,7 +1003,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     let sym = c_declarator_name(p.ast, d)
     let name = c_symbol_text(p.unit, sym)
     let old_style = p.ast.nodes[f].op == 2
-    return false if (!judged(r, p, n.a, n.b, CAttrSite.FUNCTION, false) || redeclares_constant_p(r, p, name, name_tok(p, d, n.tok)))
+    return false if (!judged(r, p, n.a, n.b, CAttrSite.FUNCTION, false) || !type_attributes_named(r, p, n.a, n.b) || redeclares_constant_p(r, p, name, name_tok(p, d, n.tok)))
     var typed : array<int>
     var names : array<string>
     return false if (old_style && !old_style_types(r, p, n, f, typed, names))

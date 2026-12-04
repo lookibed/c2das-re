@@ -525,15 +525,14 @@ def private builtin_type(var b : CTypes; set : int) : int {
 // the attribute words that change the type they stand on
 let private TYPE_ATTRIBUTES <- ["mode", "__mode__", "vector_size", "__vector_size__", "ext_vector_type", "__ext_vector_type__"]
 
-//! False with the error set when list `at` holds an attribute naming one of `TYPE_ATTRIBUTES`: at
-//! token `place`, the name of the declaration the list follows, or else at the attribute.
-def c_plain_attributes(var b : CTypes; var p : CParser; at : int; place : int = -1) : bool {
+//! False with the error set at the attribute when list `at` holds one naming one of `TYPE_ATTRIBUTES`.
+def c_plain_attributes(var b : CTypes; var p : CParser; at : int) : bool {
     var n = at
     while (n >= 0) {
         if (p.ast.nodes[n].kind == CNode.ATTRIBUTE) {
             for (t in range(p.ast.nodes[n].a, p.ast.nodes[n].b + 1)) {
                 if (has_value(TYPE_ATTRIBUTES, c_spelling(p.unit, t))) {
-                    refuse(b, p, place >= 0 ? place : t, "the attribute '{c_spelling(p.unit, t)}', which changes a type,")
+                    refuse(b, p, t, "the attribute '{c_spelling(p.unit, t)}', which changes a type,")
                     return false
                 }
             }
@@ -620,10 +619,16 @@ def c_each_attribute(p : CParser; at : int; blk : block<(name : int) : void>) {
 //! around its parentheses.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def c_each_declaration_attribute(p : CParser; specs, id : int; blk : block<(name : int) : void>) {
+    c_each_attribute_of(p, specs, id < 0 ? -1 : p.ast.nodes[id].d, id < 0 ? -1 : p.ast.nodes[id].a, blk)
+}
+
+//! Calls `blk` with the name token of each attribute of specifiers `specs`, of list `after` past a
+//! declarator, on the pointers of declarator `d` and around its parentheses.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_each_attribute_of(p : CParser; specs, after, d : int; blk : block<(name : int) : void>) {
     c_each_attribute(p, specs, blk)
-    return if (id < 0)
-    c_each_attribute(p, p.ast.nodes[id].d, blk)
-    var n = p.ast.nodes[id].a
+    c_each_attribute(p, after, blk)
+    var n = d
     while (n >= 0) {
         let node = p.ast.nodes[n]
         if (node.kind == CNode.D_POINTER || node.kind == CNode.D_PAREN) {
@@ -633,6 +638,48 @@ def c_each_declaration_attribute(p : CParser; specs, id : int; blk : block<(name
         }
         n = node.a
     }
+}
+
+// the name token of the first type-changing attribute (`TYPE_ATTRIBUTES`) of list `at`, -1 for none
+def private type_word(p : CParser; at : int) : int {
+    var found = -1
+    c_each_attribute(p, at) $(t) {
+        if (found < 0 && has_value(TYPE_ATTRIBUTES, c_spelling(p.unit, t))) {
+            found = t
+        }
+    }
+    return found
+}
+
+//! The name token of the first type-changing attribute (`TYPE_ATTRIBUTES`) Dumper A refuses at the
+//! declared name, of a declaration of specifiers `specs`, attribute list `after` past its declarator
+//! and declarator `d`: of the specifiers, of `after` unless the declared type is a pointer or a
+//! function, around the declarator's parentheses, and in its parameters' declarations; -1 for none.
+//! One on a pointer, or after a pointer or function declarator, makes a vector of a pointer or a
+//! function, clang's error at the attribute, where the declarator's reader refuses it.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_type_attribute(p : CParser; specs, after, d : int) : int {
+    var found = -1
+    var top = CNode.D_NAME
+    var n = d
+    while (n >= 0 && found < 0) {
+        let node = p.ast.nodes[n]
+        break if (node.kind != CNode.D_POINTER && node.kind != CNode.D_PAREN && node.kind != CNode.D_ARRAY && node.kind != CNode.D_FUNCTION)
+        if (node.kind == CNode.D_PAREN) {
+            found = type_word(p, node.b)
+        } else {
+            top = node.kind
+        }
+        var param = node.kind == CNode.D_FUNCTION && node.op != 2 ? node.b : -1
+        while (param >= 0 && found < 0) {
+            found = c_type_attribute(p, p.ast.nodes[param].a, p.ast.nodes[param].c, p.ast.nodes[param].b)
+            param = p.ast.nodes[param].next
+        }
+        n = node.a
+    }
+    let in_specs = type_word(p, specs)
+    let past = top == CNode.D_POINTER || top == CNode.D_FUNCTION ? -1 : type_word(p, after)
+    return in_specs >= 0 ? in_specs : past >= 0 ? past : found
 }
 
 //! What the builder knows of the declaration an attribute is judged on.

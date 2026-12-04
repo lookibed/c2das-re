@@ -202,8 +202,11 @@ name declared again with another type is refused at the first `overloadable` of 
 clang takes the two as overloads. `aligned` on a variable is refused at the variable's name when an
 `__alignof__` or `_Alignof` of the unit reads the name or an expression other than a name
 (`alignof_read`, `alignof_expression`), since only those observe the alignment. A type-changing
-attribute after a declarator is refused at the declaration's name, where Dumper A refuses the
-type's spelling. A packed or aligned enum is refused at its tag's name, the keyword for an enum
+attribute (`c_type_attribute`) is refused where Dumper A refuses the type's spelling: in the
+specifiers, after a declarator or around a parenthesised one at the declaration's name, in a
+parameter's declaration at its function's name, in a member's at the record's tag (the keyword of a
+record with none). One on a pointer, or after a pointer or function declarator, makes a vector or
+a mode of a pointer or a function, which clang rejects at the attribute, so it is refused there. A packed or aligned enum is refused at its tag's name, the keyword for an enum
 with none, where Dumper A refuses its width.
 
 
