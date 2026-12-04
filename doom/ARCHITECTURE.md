@@ -187,8 +187,9 @@ In `ARCHITECTURE_RUN.md`: the headless host, its arguments and its timing line.
 ## 6. The reference logs
 
 A reference log is the `tic=` lines of a `-timedemo` run in order under one `# ` header line: the
-PureDOOM pin with each patch and its sha256, clang's version line, the build's compiler, flags and
-defines, the wad's name and sha256, the demo and the exit code. `demo_log` refuses a run that does
+PureDOOM pin with each patch and its sha256, clang's version line, the build's compiler by its base
+name (`native_build_line`: the logs are copied into the ports repository, whose files name no path
+of the build machine), flags and defines, the wad's name and sha256, the demo and the exit code. `demo_log` refuses a run that does
 not end in the `timed N gametics` line (a crash, a hang the timeout kills) or prints other than `N`
 tic lines. `ref/` holds the logs of demo1, demo2 and demo3 on freedoom2.wad: 2664, 5444 (a
 two-player demo, `consoleplayer` 1) and 2743 tics; the native build at `-O0` prints the same lines

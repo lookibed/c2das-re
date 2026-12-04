@@ -329,6 +329,11 @@ let PATCHES <- ["doom/patches/0001-per-tic-checksum.patch", "doom/patches/0002-t
 //! The patches a reference log's header names: each path with its sha256, joined by ` + `.
 def patch_list(patches : array<string>) : string => join([for (patch in patches); "{patch} (sha256 {file_sha256(patch)})"], " + ")
 
+//! The native build a reference log's header names: the compiler by its base name (the log is
+//! copied into the ports repository, which names no path of the build machine), the flags and
+//! each define as `-D<define>`.
+def native_build_line(clang : string; flags, defines : array<string>) : string => join([base_name(clang), join(flags, " "), join([for (define in defines); "-D{define}"], " ")], " ")
+
 //! One line on `sync`: the first desync with the fields that differ, a run short of the compared tics, or `N tics in sync`.
 def sync_summary(sync : TicSync) : string {
     if (!empty(sync.desync)) {

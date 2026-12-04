@@ -76,6 +76,14 @@ def test_checksum(t : T?) {
 }
 
 [test]
+def test_native_build_line(t : T?) {
+    t |> run("the compiler by its base name, the flags, each define as -D") @(t : T?) {
+        t |> equal(native_build_line("/root/libclang/bin/clang", ["-O2", "-w"], ["DOOM_A", "DOOM_B"]), "clang -O2 -w -DDOOM_A -DDOOM_B")
+        t |> equal(native_build_line("clang", ["-O2"], ["DOOM_A"]), "clang -O2 -DDOOM_A")
+    }
+}
+
+[test]
 def test_pins(t : T?) {
     t |> run("the puredoom and freedoom lines of VERSIONS.md") @(t : T?) {
         let versions = fread("VERSIONS.md")
