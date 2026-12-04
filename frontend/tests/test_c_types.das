@@ -523,6 +523,10 @@ def test_attribute_errors_arguments(t : T?) {
         ("int g __attribute__((aligned((3)))) = 5;", "1:22: requested alignment is not a power of 2"),
         // clang refuses, probe: j2c_aligned_toobig
         ("int g __attribute__((aligned(1LL << 33))) = 5;", "1:22: requested alignment must be 4294967296 bytes or smaller"),
+        // clang refuses, probe: j2c_aligned_ullbig
+        ("int g __attribute__((aligned(1ULL << 63))) = 5;", "1:22: requested alignment must be 4294967296 bytes or smaller"),
+        // clang refuses, probe: j2c_aligned_ptr
+        ("int g __attribute__((aligned((void *)8))) = 5;", "1:30: 'aligned' attribute requires integer constant"),
         // clang refuses, probe: j2c_aligned_member
         ("struct S \{ char c; int x __attribute__((aligned(2 + 1))); \};", "1:41: requested alignment is not a power of 2"),
         // clang refuses, probe: j2c_aligned_spec_expr
@@ -605,6 +609,7 @@ def test_attribute_errors_neighbours(t : T?) {
         "enum \{ A = 8 \}; int g __attribute__((aligned(A))) = 5;", "int g __attribute__((aligned(sizeof(int) * 2))) = 5;",
         "int g __attribute__((aligned((char)4))) = 5;", "int g __attribute__((aligned(1 << 30))) = 5;", "int g __attribute__((aligned(1u << 31))) = 5;",
         "enum \{ g0 = 16 \}; int g __attribute__((aligned(g0))) = 5;", "int g __attribute__((aligned())) = 5;",
+        "int g __attribute__((aligned(-9223372036854775807LL - 1))) = 5;",
         "__thread int g __attribute__((tls_model(\"initial-\" \"exec\"))) = 5;", "__thread int g __attribute__((tls_model(\"global-dynamic\"))) = 5;",
         "__thread int g __attribute__((tls_model(\"local-dynamic\"))) = 5;", "int g __attribute__((aligned(0x10))) = 5;", "int g __attribute__((aligned(16u))) = 5;",
         "__attribute__((annotate(\"a\", 3))) static int f(int x) \{ return x + 1; \}",

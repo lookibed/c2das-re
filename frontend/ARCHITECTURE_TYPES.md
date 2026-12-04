@@ -227,8 +227,9 @@ count, at the name: `aligned` takes at most one, `annotate` at least one, `secti
 there (`attribute_values`, kept by the parser), folded by the builder's integer constant evaluator.
 A name no declaration binds yet, the declared name itself among them, is clang's undeclared
 identifier at that name; an argument that folds to no integer (a string, a variable, a floating
-value, a comma) is clang's `requires integer constant` at the argument; a value no power of two,
-or past 2^32, is clang's error at the name. Then a `tls_model` other than clang's
+value, a comma, a pointer) is clang's `requires integer constant` at the argument; a value whose
+bits make no power of two, or past 2^32 compared in its own signedness, is clang's error at the
+name. Then a `tls_model` other than clang's
 four models (at the argument), and on a prototyped function, or a variable of static storage
 pointing to one, a `nonnull` index of 0 or past the
 parameters of a non-variadic function, a `format` string index of 0 or past the parameters, or a

@@ -785,8 +785,7 @@ def private index_error(p : CParser; word : string; args : array<int>; params : 
     return ""
 }
 
-// clang's error on the value of `aligned` or `tls_model` argument token `a`, with the token it stands at;
-// at -2 when the value's own evaluation set clang's error
+// clang's error on the value of `aligned` or `tls_model` argument token `a`, with the token it stands at
 def private value_error(var b : CTypes; var p : CParser; word : string; t, a : int) : tuple<at : int; what : string> {
     let single = p.unit.toks[a + 1].kind == int(CTok.RPAREN)
     if (word == "aligned") {
@@ -800,7 +799,8 @@ def private value_error(var b : CTypes; var p : CParser; word : string; t, a : i
 }
 
 // clang's error on the value of `aligned` argument token `a` of the attribute named at `t`: the
-// argument's expression folded as an integer constant expression, which a power of two up to 2^32 is
+// argument's expression folded as an integer constant expression, whose bits make a power of two
+// no greater than 2^32, compared in the argument's own signedness
 def private aligned_value_error(var b : CTypes; var p : CParser; t, a : int) : tuple<at : int; what : string> {
     let n = p.attribute_values?[a] ?? -1
     return (at = -1, what = "") if (n < 0)
@@ -809,17 +809,10 @@ def private aligned_value_error(var b : CTypes; var p : CParser; t, a : int) : t
     b.attribute_argument = true
     let folded = invoke(b.fold_type, b, p, n, v, ty)
     b.attribute_argument = false
-    if (!folded) {
-        return (at = -2, what = "") if (!empty(b.err))
-        return (at = a, what = "'aligned' attribute requires integer constant")
-    } elif (b.pool[ty].k != "int" && b.pool[ty].k != "enum") {
-        return (at = a, what = "'aligned' attribute requires integer constant")
-    }
-    let unsigned_value = !b.pool[ty].is_signed
-    if (!unsigned_value && v < 0l || v == 0l || (v & (v - 1l)) != 0l) {
-        return (at = t, what = "requested alignment is not a power of 2")
-    }
-    return (at = t, what = "requested alignment must be 4294967296 bytes or smaller") if (uint64(v) > 4294967296ul)
+    return (at = a, what = "'aligned' attribute requires integer constant") if (!folded)
+    return (at = t, what = "requested alignment is not a power of 2") if (v == 0l || (v & (v - 1l)) != 0l)
+    let too_large = b.pool[ty].is_signed ? v > 4294967296l : uint64(v) > 4294967296ul
+    return (at = t, what = "requested alignment must be 4294967296 bytes or smaller") if (too_large)
     return (at = -1, what = "")
 }
 
@@ -851,7 +844,7 @@ def c_attribute_error(var b : CTypes; var p : CParser; t, id : int; decl : CAttr
     return (at = t, what = wrong_count) if (!empty(wrong_count))
     if (length(args) == 1) {
         let value = value_error(b, p, word, t, args[0])
-        return value if (value.at != -1)
+        return value if (value.at >= 0)
     }
     let callable = decl.site == CAttrSite.FUNCTION || decl.site == CAttrSite.STATIC_OBJECT
     let index = callable ? index_error(p, word, args, declared_parameters(b, p, id)) : ""
@@ -874,14 +867,13 @@ def c_judged_attributes(var b : CTypes; var p : CParser; specs, id : int; decl :
     }
     var refused = -1
     c_each_declaration_attribute(p, specs, id) $(t) {
-        if (error.at == -1) {
+        if (error.at < 0) {
             error = c_attribute_error(b, p, t, id, decl)
         }
         if (refused < 0 && c_attribute_verdict(c_spelling(p.unit, t), decl.site, decl.defined) == CAttrVerdict.REFUSE) {
             refused = t
         }
     }
-    return false if (error.at == -2)
     if (error.at >= 0) {
         c_clang_error(b, c_where(p.unit, error.at), error.what)
         return false
