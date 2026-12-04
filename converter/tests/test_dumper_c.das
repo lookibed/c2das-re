@@ -1518,3 +1518,15 @@ def test_file_macro_sidecar_spelling(t : T?) {
         t |> equal(modules[tag], modules[0], run._1)
     }
 }
+
+[test(description = "a main file given through a folder outside its own (`../a/main.c` from `b`) is named by its spelling from the root as given, `b/../a/main.c`, which the native build from the root names so given that spelling; no normalising", timeout = 900)]
+def test_file_macro_through_folder(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/through_folder"
+    mkdir_rec("{top}/a")
+    mkdir_rec("{top}/b")
+    fwrite("{top}/a/main.c", "#include <stdio.h>\nint main(void) \{ printf(\"%s %s %d\\n\", __FILE__, __BASE_FILE__, (int)sizeof(__FILE__)); return 0; \}\n")
+    fwrite("{top}/p.c2das", "\{\"program_root\": \".\"\}\n")
+    let native = native_run(default_clang(), ["-w", "-working-directory", top], "b/../a/main.c", "{top}/native", 60.0)
+    t |> equal(native.output, "b/../a/main.c b/../a/main.c 14\n")
+    t |> equal(converted_in(t, "{top}/b", "../a/main.c", "{top}/p.c2das", "{top}/w", "main"), native.output)
+}

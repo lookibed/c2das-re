@@ -151,7 +151,10 @@ with no prefix map: `./top.h` under `-I.`, `./inc/x.h` for `inc/x.h` from a main
 root, the `.` and `..` components kept (`src/../include/check.h`, `inc/./x.h`), `./f.h` for
 `-include f.h`, `inc/cfg.h` for one found in `inc` and `inc/inner.h` beside it, `./m.c=x.h` beside
 a main file `m.c`; a name the program's text gives absolutely, an `#include` or a `#line` name,
-stays as written. A sidecar's relative entry (`include_dirs`, `include_files`, `program_root`) is spelled from the
+stays as written. A main file given through a folder outside its own is named by its spelling
+from the root as given, with no normalising: run from `b` with `../a/main.c`, the name is
+`b/../a/main.c`, as the native build from the root names the main file given `b/../a/main.c`.
+A sidecar's relative entry (`include_dirs`, `include_files`, `program_root`) is spelled from the
 root as the sidecar writes it, whatever the spelling of the sidecar's own path: `inc` stays `inc`
 for `p.c2das`, `./p.c2das` or `../p.c2das`, and `./inc` stays `./inc`.
 
