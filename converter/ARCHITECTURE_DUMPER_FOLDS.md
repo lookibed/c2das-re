@@ -14,7 +14,11 @@ So the libclang pass records clang's own fold (`clang_Cursor_Evaluate`) of each 
 a static-storage variable with an initializer, in the initializer's cursor tree
 (`register_static_folds`), by the variable's instance (its location and how many variables there
 the walk met before, so a file included twice gives each inclusion its own), and the dump joins
-that tree to its own by position ([the join](#fold-join)). `long double` has no fold here.
+that tree to its own by position ([the join](#fold-join)). `long double` is `double`
+(`docs/c-ir-spec.md:65`), so its folds are `double`'s: a unit whose static initializers hold a
+`long double` node takes its folds from the parse with `-mlong-double-64` (`refold_static_folds`),
+never the 80-bit evaluation (`1.0L / 3.0L` upward is 0.33333333333333337, as the native build
+with `-mlong-double-64` gives).
 
 The dump of a static initializer evaluates each node's C-IR as the program will, in the default
 mode (`default_value`: literals, `sizeof`, negation, the four operations and comparisons of

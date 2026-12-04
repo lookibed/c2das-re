@@ -273,6 +273,10 @@ struct Dumper {
     fenv_round : bool
     // a fold the evaluator refused, as it does any under `#pragma STDC FENV_ACCESS ON`
     static_fold_missed : bool
+    // a static initializer holds a `long double` node, whose folds the dialect takes as `double`'s
+    static_long_double : bool
+    // the folds are taken from a parse with `long double` laid out as `double` (`-mlong-double-64`)
+    long_double_64 : bool
     trait_splits : table<string>
     trait_by_instance : table<string; int64>
     trait_instances : InstanceSet
@@ -1578,11 +1582,13 @@ def private evaluated_value(var c : CXCursor; var x : ContextValue&) : bool {
 
 // the type tag of a static fold's key: `float`, `double`, or an integer's width and signedness
 // (`register_static_folds`); empty for any other type, `long double` included
-def private fold_tag(var t : CXType) : string {
+def private fold_tag(var d : Dumper; var t : CXType) : string {
     let k = clang_getCanonicalType(t).kind
     var w = 0
     var is_signed = false
-    return k == CXTypeKind.Float ? "f32" : k == CXTypeKind.Double ? "f64" : k != CXTypeKind.Pointer && int_shape(t, w, is_signed) ? "i{w}{is_signed ? "s" : "u"}" : ""
+    d.static_long_double = d.static_long_double || k == CXTypeKind.LongDouble
+    let double_wide = k == CXTypeKind.Double || (k == CXTypeKind.LongDouble && d.long_double_64)
+    return k == CXTypeKind.Float ? "f32" : double_wide ? "f64" : k != CXTypeKind.Pointer && k != CXTypeKind.LongDouble && int_shape(t, w, is_signed) ? "i{w}{is_signed ? "s" : "u"}" : ""
 }
 
 // clang's folds of the arithmetic expressions under static-storage variable `c`: those that
@@ -1623,7 +1629,7 @@ def private record_fold_node(var d : Dumper; var c : CXCursor; var nodes : array
     let at = length(nodes)
     let kind = clang_getCursorKind(c)
     let binary = kind == CXCursorKind.BinaryOperator || kind == CXCursorKind.CompoundAssignOperator
-    nodes |> emplace(FoldNode(kind = string(clang_getCursorKindSpelling(kind)), op = binary ? string(clang_getCursorSpelling(c)) : "", tag = fold_tag(clang_getCursorType(c)), begin = extent_key(d, c), end = cursor_end(d, c)))
+    nodes |> emplace(FoldNode(kind = string(clang_getCursorKindSpelling(kind)), op = binary ? string(clang_getCursorSpelling(c)) : "", tag = fold_tag(d, clang_getCursorType(c)), begin = extent_key(d, c), end = cursor_end(d, c)))
     var x : ContextValue
     var folded = false
     if (!empty(nodes[at].tag)) {
@@ -1696,9 +1702,10 @@ def private note_fenv_round(var d : Dumper; name : string) {
 let FENV_ACCESS = "FENV_ACCESS"
 
 // the static folds the evaluator refused under `#pragma STDC FENV_ACCESS ON`, which leaves clang's
-// fold of a static initializer as it is (the -O0 build's globals are alike without it): the unit
-// parsed again with the pragma's own `FENV_ACCESS` token in the program's files read so far
-// blanked to spaces (`access_pragmas_blanked`), so every location keeps its offset
+// fold of a static initializer as it is (the -O0 build's globals are alike without it), and those
+// of a `long double` node, which the dialect computes as `double`: the unit parsed again with
+// `long double` laid out as `double` and the pragma's own `FENV_ACCESS` token in the program's
+// files read so far blanked to spaces (`access_pragmas_blanked`), so every location keeps its offset
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
 def private refold_static_folds(var d : Dumper; var idx : CXIndex; args : array<string>) {
     var texts : array<string>
@@ -1711,13 +1718,20 @@ def private refold_static_folds(var d : Dumper; var idx : CXIndex; args : array<
             unsaved |> push(CXUnsavedFile(Filename = name, Contents = texts.back(), Length = uint64(long_length(texts.back()))))
         }
     }
-    if (empty(unsaved)) {
+    if (empty(unsaved) && !d.static_long_double) {
         return
     }
-    var unit = clang_parseTranslationUnit(idx, d.c_path, unsafe(addr(args[0])), length(args), unsafe(addr(unsaved[0])), uint(length(unsaved)), 0u)
+    var wide_args := args
+    wide_args |> push("-mlong-double-64")
+    var unit = clang_parseTranslationUnit(idx, d.c_path, unsafe(addr(wide_args[0])), length(wide_args), empty(unsaved) ? null : unsafe(addr(unsaved[0])), uint(length(unsaved)), 0u)
     if (unit == null) {
+        if (d.static_long_double && empty(d.error)) {
+            // the 80-bit folds of a `long double` node are not the dialect's
+            d.error = "libclang: the parse with `long double` as `double` failed"
+        }
         return
     }
+    d.long_double_64 = true
     d.static_vars_met |> clear()
     clang_visitChildren(clang_getTranslationUnitCursor(unit)) $(var kid, _parent) {
         if (clang_getCursorKind(kid) == CXCursorKind.VarDecl && is_static_initialized(kid)) {
@@ -1966,7 +1980,7 @@ def private default_binary(var d : Dumper; x : CirExpr?; single : bool; var v : 
 // value `a` converted to type `ty` as the default mode converts it into `v` (`default_value`)
 def private default_conversion(ty : CirType; a : ContextValue; var v : ContextValue&) : bool {
     let single = ty.k == "float" && ty.w == 32
-    if (ty.k == "float" && ty.spell != "long double") {
+    if (ty.k == "float") {
         // an integer past 2^53 would round twice through `double`
         if (a.k == CV_INT && (a.i > (1l << 53l) || a.i < -(1l << 53l))) {
             return false
@@ -1995,7 +2009,7 @@ def private static_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?; pendi
         return x
     }
     let ty & = unsafe(d.tu.types[x.t])
-    let tag = ty.k == "float" && ty.spell != "long double" ? "f{ty.w}" : ty.k == "int" ? "i{ty.w}{ty.is_signed ? "s" : "u"}" : ""
+    let tag = ty.k == "float" ? "f{ty.w}" : ty.k == "int" ? "i{ty.w}{ty.is_signed ? "s" : "u"}" : ""
     let paired = d.node_folds?[unsafe(reinterpret<uint64>(js))] ?? PairedFold()
     var own : ContextValue
     let computed = default_value(d, x, own)
@@ -3108,7 +3122,7 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
         var root = clang_getTranslationUnitCursor(unit)
         walk_records(d, root)
         note_included_pragmas(d, root)
-        if (d.static_fold_missed && d.fenv_round) {
+        if ((d.static_fold_missed && d.fenv_round) || d.static_long_double) {
             refold_static_folds(d, idx, args)
         }
         order_instances(d.typedef_instances)
