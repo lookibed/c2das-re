@@ -126,7 +126,7 @@ def convert_units(c_paths : array<string>; side : Sidecar) : array<Verdict> {
     verdicts |> reserve(length(c_paths))
     tus |> reserve(length(c_paths))
     for (c_path in c_paths) {
-        var d : Dumper
+        var d = Dumper()
         dump_tu(d, c_path, target_by_name(TARGET), default_clang(), dump_inputs(side))
         verdicts |> push(Verdict(name = file_stem(c_path), error = empty(d.error) ? "" : first_error_line("dumper: {d.error}")))
         for (decl in d.tu.decls) {

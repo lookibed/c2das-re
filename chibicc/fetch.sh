@@ -24,6 +24,6 @@ for patch in "$here"/patches/*.patch; do
     git -C "$tree" apply "$patch" || { echo "fetch: $patch does not apply to $tree" >&2; exit 1; }
     echo "fetch: applied $(basename "$patch")"
 done
-# the oracle is compiled as the converter reads the sources: by their full paths (`__FILE__`) and
-# with plain `char` unsigned, the converter's dialect
-cc -std=c11 -O2 -fno-common -funsigned-char -w -o "$tree/chibicc" "$tree"/*.c
+# the oracle is compiled as the converter names the sources in `__FILE__`, by their paths under the
+# program root (the tree), and with plain `char` unsigned, the converter's dialect
+(cd "$tree" && cc -std=c11 -O2 -fno-common -funsigned-char -w -fmacro-prefix-map=./= -o chibicc ./*.c)

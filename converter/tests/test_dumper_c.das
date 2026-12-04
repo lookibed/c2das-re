@@ -938,3 +938,67 @@ def test_dumper_c_first_error_inside(t : T?) {
         t |> equal(starts_with(error, row._2) && ends_with(error, "which clang rejects"), true, "{row._0}: {error}")
     }
 }
+
+[test(description = "Dumper C writes every case label as Dumper A does, clang's value held in the controlling type and a signed label's own value under an unsigned one where it fits: the case-label fixtures give one C-IR", timeout = 600)]
+def test_dumper_c_case_labels(t : T?) {
+    for (name in ["p7_case_labels", "p7_flat_cases"]) {
+        t |> equal(both_dumpers("converter/tests/fixtures/{name}.c", DumpInputs()), "", name)
+    }
+    // signed labels wider than the controlling type, under `unsigned`, a promoted `unsigned char`
+    // and `unsigned long`
+    let wide = path_join(test_temp_dir(), "case_wide.c")
+    fwrite(wide, "int f(unsigned v) \{ switch (v) \{ case -2L: return 1; case -3LL: return 2; case -5000000000LL: return 3; case 4294967290L: return 4; \} return 0; \}\nint g(unsigned char v) \{ switch (v) \{ case -2L: return 1; case 254: return 2; \} return 0; \}\nint h(unsigned long v) \{ switch (v) \{ case -2LL: return 1; case -3L: return 2; \} return 0; \}\n")
+    t |> equal(both_dumpers(wide, DumpInputs()), "")
+    // and through Dumper C the narrowing casts' labels run as the native build does
+    let fixture = "converter/tests/fixtures/p7_case_labels.c"
+    let native = native_run(default_clang(), ["-w", "-funsigned-char"], fixture, path_join(test_temp_dir(), "case_labels_native"), 60.0)
+    t |> success(native.built && native.rc == 0, native.output)
+    let work = path_join(test_temp_dir(), "case_labels_c")
+    let res <- convert(fixture, work, "linux", "", "", "", "", "", "", false, "", "", false, "", "", "c")
+    t |> success(res.ok, res.error)
+    var out : string
+    let rc = run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0)
+    t |> equal(rc, 0, out)
+    t |> equal(out, native.output)
+}
+
+[test(description = "`__FILE__` and `__BASE_FILE__` in the main file and in headers its folder resolves name each file by its path under the program root, both dumpers alike, as the program's own build from the root prints them, the file given by a relative or an absolute path or under a wider sidecar root: no path of the build machine left in the module", timeout = 900)]
+def test_file_macro(t : T?) {
+    let root = "converter/tests/fixtures/p9_file_macro"
+    let dir = path_join(test_temp_dir(), "file_macro")
+    mkdir_rec(dir)
+    let native = native_run(default_clang(), ["-w", "-working-directory", get_full_file_name(root), "-fmacro-prefix-map=./="], "main.c", path_join(get_full_file_name(dir), "native"), 60.0)
+    t |> success(native.built && native.rc == 0, native.output)
+    t |> success(find(native.output, "header inc/where.h inc/beside.h main.c inc/../inc/dots.h\n") >= 0, native.output)
+    t |> success(find(native.output, "dots x/../y.c 60\n") >= 0, native.output)
+    for (dumper in ["a", "c"]) {
+        for (c_path in [path_join(root, "main.c"), get_full_file_name(path_join(root, "main.c"))]) {
+            let work = path_join(dir, "{dumper}{length(c_path)}")
+            let res <- convert(c_path, work, "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+            t |> equal(res.ok, true, res.error)
+            var out : string
+            let rc = run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0)
+            t |> equal(rc, 0, out)
+            t |> equal(out, native.output, "{dumper} {c_path}")
+            for (machine in ["/root/", getcwd(), get_full_file_name(dir)]) {
+                t |> equal(find(res.das_text, machine), -1, "{dumper} {c_path}: `{machine}` in the module")
+            }
+        }
+    }
+    // the file the own `assert` names, Dumper A's: Dumper C types no `assert` yet
+    let asserted <- convert(get_full_file_name(path_join(root, "inc/asserted.c")), path_join(dir, "asserted"), "linux")
+    t |> success(find(asserted.das_text, "c_assert_fail(cstr(\"n > 0\"), cstr(\"asserted.c\"), 5u") >= 0, "{asserted.error}{asserted.das_text}")
+    t |> equal(both_dumpers(path_join(root, "agree.c"), DumpInputs()), "")
+    t |> equal(both_dumpers(get_full_file_name(path_join(root, "agree.c")), DumpInputs()), "")
+    // under the fixtures' folder as the root, the names carry the program's folder
+    let wider = DumpInputs(program_root = "converter/tests/fixtures")
+    t |> equal(both_dumpers(path_join(root, "agree.c"), wider), "")
+    var d = new Dumper
+    dump_tu(*d, path_join(root, "agree.c"), target_lp64_linux(), default_clang(), wider)
+    let cir = write_cir(d.tu)
+    t |> success(find(cir, "p9_file_macro/inc/where.h") >= 0 && find(cir, "/root/") < 0, cir)
+    delete_tu(d.tu)
+    unsafe {
+        delete d
+    }
+}

@@ -1,0 +1,9 @@
+x = x * 10 + (long) sizeof(typeof((T) -1)); y = y * 1000 + (T) -1;
+{
+    T v = (T) 3;
+    z = z * 100 + (long) sizeof(typeof(v)) + (long) _Alignof(typeof(v + 0));
+    c = c * 1000 + (long) (typeof(v)) -1;
+    u = u * 100 + (long) sizeof(typeof(v) *) + (long) sizeof(typeof(v)[3]);
+    u = u * 100 + (long) _Alignof(typeof(v)[2]) + (long) sizeof(typeof(v) (*)[4]);
+    w = w * 100 + (long) sizeof(typeof(v)) * 10 + (long) sizeof(typeof(int));
+}

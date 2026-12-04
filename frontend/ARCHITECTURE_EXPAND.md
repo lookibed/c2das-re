@@ -186,7 +186,7 @@ A name with no macro definition that the preprocessor answers itself becomes one
 rescanned: `__LINE__` the presumed line of the end of its outermost call (the `)`, clang's rule for
 a call over several lines) or, read from the source, its own; `__FILE__` the presumed file name of
 the outermost call's name, `\` and `"` escaped, a newline or CR `\n`; `__FILE_NAME__` its last component; `__BASE_FILE__`
-the main file; `__INCLUDE_LEVEL__` the files open below the current one; `__COUNTER__` 0, 1, ... in
+the main file; `__FILE__` and `__BASE_FILE__` with the first prefix of the caller's `file_macro_map` that starts it replaced and, with any prefix set, the `.` components of every name dropped, one no prefix starts too, clang's `-fmacro-prefix-map` (`macro_path`); `__INCLUDE_LEVEL__` the files open below the current one; `__COUNTER__` 0, 1, ... in
 the order read. Each value is spelled into the `text` pool directly, no string made. `__DATE__`,
 `__TIME__` and `__TIMESTAMP__` show the time `pp_expand_start` is given, in UTC (`"Sep 9 2001"`,
 `"01:46:40"`, `"Sun Sep 9 01:46:40 2001"`), the current time by default: clang shows

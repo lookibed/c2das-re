@@ -618,7 +618,7 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
                 return false if (!case_range(r, p, n, v, at, into))
             } else {
                 // clang converts each value to the controlling type before it compares them; the C-IR
-                // keeps the label's own value, as Dumper A writes it
+                // holds the value as Dumper A writes it (`c_case_value`)
                 let converted = c_converted(r, r.switch_t, v)
                 let taken = case_taken(r, converted, converted, n.tok + 1, false)
                 if (taken >= 0) {

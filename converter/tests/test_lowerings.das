@@ -79,6 +79,18 @@ def rejects(t : T?; name : string; source : string; needle : string; sidecar : s
 }
 
 
+// C file `c_path` built natively and converted into `work` print alike in the interpreter
+def as_native(t : T?; c_path, work : string) {
+    let want = native_run(default_clang(), ["-w", CLANG_DIALECT, "-lm"], c_path, "{work}_native", 60.0)
+    t |> equal(want.built, true, want.output)
+    let res <- convert(c_path, work, "linux")
+    t |> equal(res.ok, true, res.error)
+    var out : string
+    let rc = run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0)
+    t |> equal(rc, want.rc, out)
+    t |> equal(out, want.output)
+}
+
 // a C source the converter must take: its das text, "" with a failure when it refuses;
 // `sidecar` and `param_writes` as for `rejects`
 def converts(t : T?; name : string; source : string; sidecar : string = ""; param_writes : string = "") : string {
@@ -189,6 +201,21 @@ def test_end_index(t : T?) {
         return
     }
     p7_end_index_fixtures(t)
+    rmdir_rec(work_root)
+}
+
+[test(description = "a null pointer constant of a known pointee type is that type's pointer as the operand of a sum, a difference, a relation and an index, as native")]
+def test_null_pointer_operands(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_null_operands", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    var text : string
+    check_fixture(t, "p9_null_pointer_operands", text)
+    has_text(t, text, "int64(intptr(default<int?> + 1))")
+    has_text(t, text, "int64(intptr(addr(default<int16?>[5])))")
     rmdir_rec(work_root)
 }
 
@@ -528,10 +555,18 @@ def p2_enum_fixtures(t : T?) {
         has_text(t, text, "p[int(t)]")
         has_text(t, text, "fixed_array(neg.N_HIGH, enum_from_int(type<neg>, 0))")
     }
+    t |> run("two functions' block enums of one tag are each block's own enum") @(t : T?) {
+        converts(t, "same_tag", "static int f(void) \{ enum e \{ A = 1 \}; return A; \}\nstatic int g(void) \{ enum e \{ B = 2 \}; return B; \}\nint main(void) \{ return f() + g(); \}\n")
+        var out : string
+        t |> equal(run_tier(converted_path("same_tag"), "interp", work_root, out, CONVERTED_MODULES), 3, out)
+    }
     t |> run("enums the dumper refuses, each with a located message naming the construct") @(t : T?) {
-        rejects(t, "same_tag", "static int f(void) \{ enum e \{ A = 1 \}; return A; \}\nstatic int g(void) \{ enum e \{ B = 2 \}; return B; \}\nint main(void) \{ return f() + g(); \}\n", "defined more than once")
         rejects(t, "packed", "enum __attribute__((packed)) P \{ P1 = 1 \};\nint main(void) \{ enum P p = P1; return p; \}\n", "bits wide")
-        rejects(t, "in_sizeof", "int main(void) \{ return (int) sizeof(enum Q \{ Q1 = 5 \}); \}\n", "defined inside an expression")
+    }
+    t |> run("an enum a `sizeof` defines in a block is declared where it is first used") @(t : T?) {
+        converts(t, "in_sizeof", "int main(void) \{ return (int) sizeof(enum Q \{ Q1 = 5 \}) - 4 + Q1 - 5; \}\n")
+        var out : string
+        t |> equal(run_tier(converted_path("in_sizeof"), "interp", work_root, out, CONVERTED_MODULES), 0, out)
     }
     t |> run("enumerators reached through a macro bind by their spellings' locations") @(t : T?) {
         let text = converts(t, "macro_constant", "enum E \{ A = 1, B = 2 \};\n#define BOTH (A + B)\n#define TWICE(x) ((x) + (x))\nint main(void) \{ return BOTH + TWICE(B); \}\n")
@@ -4064,26 +4099,35 @@ def test_block_typedefs(t : T?) {
         t |> equal(rc, want.rc, out)
         t |> equal(out, want.output)
     }
-    t |> run("one expression text under a typedef name two declarations give two types, in two scopes, is refused at its first token") @(t : T?) {
+    t |> run("one expression text under a typedef name two declarations give two types, in two functions or two blocks of one, is clang's type of each") @(t : T?) {
         let at = path_join(work_root, "def_twice")
         mkdir(at)
-        fwrite(path_join(at, "e3.def"), "((T *) 0 + 1)\n")
-        let c_path = written_source("def_twice", "td_def_twice3", "typedef int T;\nlong f(void) \{ return (long)\n#include \"e3.def\"\n; \}\nlong g(void) \{ typedef T *T; return (long)\n#include \"e3.def\"\n; \}\nint main(void) \{ return (int) (f() + g()); \}\n", "")
-        let res <- convert(c_path, path_join(at, "das"), "linux")
-        t |> equal(res.ok, false, res.das_text)
-        t |> success(res.error |> contains("e3.def:1:2: `T *`: libclang gives no single type of this expression at its first token, while a typedef name in it is declared twice; not lowered yet"), res.error)
+        fwrite(path_join(at, "e3.def"), "((char *) ((T *) buf + 1) - buf)\n")
+        let two_fns = written_source("def_twice", "td_def_twice3", "#include <stdio.h>\ntypedef int T;\nstatic char buf[64];\nlong f(void) \{ return (long)\n#include \"e3.def\"\n; \}\nlong g(void) \{ typedef T *T; return (long)\n#include \"e3.def\"\n; \}\nint main(void) \{ printf(\"%ld %ld\\n\", f(), g()); return (int) (f() + g()); \}\n", "")
+        as_native(t, two_fns, path_join(at, "fns"))
+        let one_fn = written_source("def_twice", "td_def_twice_one", "#include <stdio.h>\ntypedef int T;\nstatic char buf[64];\nlong h(void) \{ long a = (long)\n#include \"e3.def\"\n; \{ typedef T *T; return a * 100 + (long)\n#include \"e3.def\"\n; \} \}\nint main(void) \{ printf(\"%ld\\n\", h()); return 0; \}\n", "")
+        as_native(t, one_fn, path_join(at, "one"))
+        // an array's designated initializer lists its elements beside clang's filler
+        let filled = written_source("def_twice", "td_filled", "#include <stdio.h>\ntypedef int T;\nint main(void) \{\n    T v = 7;\n    \{\n        typedef T *T;\n        T arr[3] = \{ [2] = &v \};\n        T q = arr[0] ? arr[0] : arr[2];\n        struct \{ T a; T b; \} s = \{ .b = &v \};\n        printf(\"%d %d %d\\n\", arr[0] == 0, *q, *s.b + (s.a == 0));\n    \}\n    return 0;\n\}\n", "")
+        as_native(t, filled, path_join(at, "filled"))
+        // a designator past a row's braces gives clang's semantic form a list of its own, which the
+        // source and libclang's walk do not have: a list is its object's type, numbered by neither walk
+        let elided = written_source("def_twice", "td_elided", "#include <stdio.h>\ntypedef int T;\nint main(void) \{\n    T v = 7;\n    \{\n        typedef T *T;\n        T q = &v;\n        T *arr2[2][2] = \{ [1][1] = &q \};\n        struct \{ T *a[2]; T *b; \} s = \{ .a[1] = &q, .b = arr2[1][1] \};\n        printf(\"%d %d %d\\n\", **arr2[1][1], arr2[0][0] == 0, **s.a[1] + **s.b);\n    \}\n    return 0;\n\}\n", "")
+        as_native(t, elided, path_join(at, "elided"))
+        // a null constant of `T *` steps by the `T` each inclusion names
+        fwrite(path_join(at, "e3_null.def"), "return (long)((T *) 0 + 1);\n")
+        let null_step = written_source("def_twice", "td_null_step", "#include <stdio.h>\nlong f(void) \{\n    typedef int T;\n#include \"e3_null.def\"\n\}\nlong g(void) \{\n    typedef double T;\n#include \"e3_null.def\"\n\}\nint main(void) \{ printf(\"%ld %ld\\n\", f(), g()); return 0; \}\n", "")
+        as_native(t, null_step, path_join(at, "null_step"))
     }
-    t |> run("a block's typedef of a twice-declared name in a file outside the program, which the libclang pass skips, is refused at the typedef") @(t : T?) {
+    t |> run("a block's typedef of a twice-declared name in a file outside the program is the block's") @(t : T?) {
         let outside = path_join(work_root, "shared")
         mkdir(outside)
-        fwrite(path_join(outside, "blk.inc"), "    \{ typedef T *T; T w = &v; printf(\"%d\\n\", *w); \}\n")
+        fwrite(path_join(outside, "blk.inc"), "    \{ typedef T *T; T w = &v; printf(\"%d\\n\", *w + 1); \}\n")
         let prog = path_join(work_root, "prog")
         mkdir(prog)
         let c_path = path_join(prog, "outside_block.c")
         fwrite(c_path, "#include <stdio.h>\ntypedef int T;\nint main(void) \{\n    T v = 5;\n    \{ typedef T *T; T z = &v; printf(\"%d\\n\", *z); \}\n#include \"../shared/blk.inc\"\n    return 0;\n\}\n")
-        let res <- convert(c_path, path_join(prog, "das"), "linux")
-        t |> equal(res.ok, false, res.das_text)
-        t |> success(res.error |> contains("blk.inc:1:18: libclang reports no typedef `T` at this location"), res.error)
+        as_native(t, c_path, path_join(prog, "das"))
     }
     rmdir_rec(work_root)
 }

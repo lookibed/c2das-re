@@ -701,14 +701,18 @@ def c_constant_automatic(r : CIr; t : int; x : CirExpr?) : bool {
     return constant && x.e != "init_list" && fold_state(r, x, BLOCK_STATIC) == Fold.folds
 }
 
-//! The value of `case` label node `n` into `v`: clang's (`c_fold`), as Dumper A writes clang's value
-//! of every label; the label's own type interned when `interned`, as Dumper A interns a single
-//! label's type; false with the error set when the label is no integer constant expression the
-//! builder folds.
+//! The value of `case` label node `n` into `v` as Dumper A writes it: clang's (`c_fold`) held in
+//! the switch's promoted type `r.switch_t`, but under an unsigned one a signed label's own value
+//! where that type's width holds the held value as that signed value (`case -1:` and `case -2L:`
+//! under `unsigned` are -1 and -2); the label's own type interned when `interned`, as Dumper A
+//! interns a single label's type; false with the error set when the label is no integer constant
+//! expression the builder folds.
 [arch(at="ARCHITECTURE_CONSTS.md#c-consts-case")]
 def c_case_value(var r : CIr; var p : CParser; n : int; tok : int; interned : bool; var v : int64&) : bool {
     var x = c_expr(r, p, n)
-    let folded = c_fold(r, x, v)
+    var own = 0l
+    let folded = c_fold(r, x, own)
+    let signed_label = folded && is_int(r, x.t) && r.pool[x.t].is_signed
     if (folded && interned) {
         c_types_use(r, x.t)
     }
@@ -716,6 +720,13 @@ def c_case_value(var r : CIr; var p : CParser; n : int; tok : int; interned : bo
     if (!folded) {
         c_refuse(r, p, tok, "this case label")
         return false
+    }
+    let cond = r.switch_t
+    v = c_converted(r, cond, own)
+    if (is_int(r, cond) && !r.pool[cond].is_signed && signed_label && r.pool[cond].w < 64) {
+        let w = int64(r.pool[cond].w)
+        let as_signed = (v >> (w - 1l)) != 0l ? v - (1l << w) : v
+        v = as_signed == own ? own : v
     }
     return true
 }

@@ -1,0 +1,1 @@
+{ typedef T *T; T w = (T) &v; r = (long long) sizeof(*w) * 1000 + (long long) (*w / 2); }
