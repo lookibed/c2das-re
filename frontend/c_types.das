@@ -61,7 +61,7 @@ struct CTypes {
     switch_t : int = -1             //!< the promoted pool type of the innermost switch's controlling expression
     fp : CFpOptions                 //!< the floating-point options in force where the builder reads (`c_fp_at`)
     no_address_refs : table<uint64; bool>   //!< per reference node built (by its address), whether it names an automatic or thread-local object
-    float_spellings : table<uint64; tuple<v : string; digits : string; mode : int>> //!< per floating literal node built (by its address), its value text, its digits and the rounding direction it was read in
+    float_spellings : table<uint64; tuple<v : string; digits : string; mode : int; tok : int>> //!< per floating literal node built (by its address), its value text, its digits, the rounding direction it was read in and its token
     const_folds : array<CFloatValue>        //!< the folded values of `const` arithmetic objects (`CId.fold_at`)
     ref_folds : table<uint64; tuple<at : int; name : string>> //!< per reference node built (by its address), the folded value of the `const` object it names and that object's C-IR name
     vla_sizes : bool                        //!< a block's automatic object or typedef is declared: an array size no integer constant expression gives is a variable-length array, never folded

@@ -58,13 +58,19 @@ def private loc_of(p : CParser; tok : int) : CirLoc {
     return CirLoc(file = c_file_name(p.unit, t.read_file), line = t.read_line, col = t.col)
 }
 
-// typed expression `x` interned and handed out; null stays null
+// typed expression `x` interned and handed out; null stays null, and null with the error set for a
+// literal das would read otherwise than clang (`c_overflowed_literal`)
 def private used(var r : CIr; var p : CParser; var x : CirExpr?) : CirExpr? {
     if (x != null && !c_tag_complete(r, p)) {
         delete_expr(x)
         return null
     }
-    c_fold_nans(r, x)
+    let overflowed = c_overflowed_literal(r, x, false)
+    if (overflowed >= 0) {
+        c_refuse(r, p, overflowed, "a floating constant read as an infinity in the rounding direction in force and as a finite value to nearest, as das reads its text")
+        delete_expr(x)
+        return null
+    }
     c_exprs_use(r, x)
     return x
 }
@@ -485,8 +491,9 @@ def private object_initializer(var r : CIr; var p : CParser; init, t, sym : int;
         delete_expr(built)
         return false
     }
-    if (built != null && (statics || c_constant_automatic(r, t, built))) {
-        c_fold_constants(r, built)
+    if (built != null && (statics || c_constant_automatic(r, t, built)) && !c_fold_constants(r, p, p.ast.nodes[init].tok, built)) {
+        delete_expr(built)
+        return false
     }
     c_fold_const_object(r, sym, t, built)
     value = used(r, p, built)

@@ -466,15 +466,56 @@ def private settled(var v : CFloatValue&; var value : CFloatValue) : bool {
 }
 
 // the value of floating literal node `x` into `v`: its digits read in the direction in force where
-// it was read (`CTypes.float_spellings`)
+// it was read (`CTypes.float_spellings`); an infinite reading folded to nearest is read to nearest,
+// as das's arithmetic reads the literal (`c_overflowed_literal`)
 def private literal_value(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
     let kind = c_float_kind(r, x.t)
     var read = false
     get(r.float_spellings, intptr(x)) $(known) {
-        read = known.v == x.v && settled(v, c_float_exact(known.digits, kind, known.mode))
+        let mode = known.v == "inf" && c_round_mode(r) == C_ROUND_NEAREST ? C_ROUND_NEAREST : known.mode
+        read = known.v == x.v && settled(v, c_float_exact(known.digits, kind, mode))
     }
     // a literal copied after its reading: its double text holds a `float`'s or a double's value
     return read || (kind != "extended" && settled(v, c_float_rounded(c_float_of_hex(x.v), kind, C_ROUND_NEAREST)))
+}
+
+//! The token of the first floating literal in `x` that reads as an infinity in the rounding direction
+//! it was read in and as a finite value to nearest; -1 for none. With `to_nearest` each such literal
+//! is given its reading to nearest instead - the value das's arithmetic computes the expression with -
+//! and -1 is the answer.
+def c_overflowed_literal(var r : CIr; var x : CirExpr?; to_nearest : bool) : int {
+    return -1 if (x == null)
+    if (x.e == "float_lit") {
+        var tok = -1
+        let kind = c_float_kind(r, x.t)
+        var nearest = ""
+        get(r.float_spellings, intptr(x)) $(known) {
+            nearest = c_float_literal(known.digits, kind)
+            tok = known.v == x.v && x.v == "inf" && nearest != "inf" ? known.tok : -1
+        }
+        if (tok >= 0 && to_nearest) {
+            x.v = nearest
+            r.float_spellings[intptr(x)].v = nearest
+            r.float_spellings[intptr(x)].mode = C_ROUND_NEAREST
+            return -1
+        }
+        return tok
+    }
+    var tok = c_overflowed_literal(r, x.a, to_nearest)
+    tok = tok >= 0 ? tok : c_overflowed_literal(r, x.b, to_nearest)
+    tok = tok >= 0 ? tok : c_overflowed_literal(r, x.c, to_nearest)
+    tok = tok >= 0 ? tok : c_overflowed_literal(r, x.fn, to_nearest)
+    tok = tok >= 0 ? tok : c_overflowed_literal(r, x.base, to_nearest)
+    tok = tok >= 0 ? tok : c_overflowed_literal(r, x.i, to_nearest)
+    tok = tok >= 0 ? tok : c_overflowed_literal(r, x.init, to_nearest)
+    tok = tok >= 0 ? tok : c_overflowed_literal(r, x.list, to_nearest)
+    for (arg in x.args) {
+        tok = tok >= 0 ? tok : c_overflowed_literal(r, arg, to_nearest)
+    }
+    for (item in x.init_items) {
+        tok = tok >= 0 ? tok : c_overflowed_literal(r, item.v, to_nearest)
+    }
+    return tok
 }
 
 // the value of conversion node `x` to a floating type into `v`, rounded in the direction in force
@@ -1008,7 +1049,7 @@ def private float_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
     let extended = kind == "long double" && !is_msvc(r.tu.target)
     let mode = c_round_mode(r)
     var x = new CirExpr(e = "float_lit", t = c_builtin(r, kind), v = c_float_literal(digits, extended ? "extended" : kind, mode))
-    r.float_spellings[intptr(x)] = (v = x.v, digits = digits, mode = mode)
+    r.float_spellings[intptr(x)] = (v = x.v, digits = digits, mode = mode, tok = tok)
     return x
 }
 

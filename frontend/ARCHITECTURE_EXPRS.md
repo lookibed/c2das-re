@@ -254,11 +254,15 @@ Clang's code generation writes the folded value of a static object's initializer
 native -O0 build computes every other automatic expression at run time, to nearest unless the program
 calls `fesetround` (at -O1 and up clang folds those in the direction as well). `c_fold_constants`
 replaces each such item that holds a floating operation by its folded literal under a directed
-rounding, and wherever it reads a `const` object's value; a NaN result is written as a NaN of the
-folded sign in any direction, and `c_fold_nans` does the same for any floating expression under
-clang's default floating-point state, where its code generation folds constants, since das's own
-`0.0 / 0.0` gives the other sign. A conversion of a static's floating constant to an integer type
-that does not hold it is clamped to the type's range, as clang writes it. Each replacement is a new
+rounding, and wherever it reads a `const` object's value. An infinite or NaN value is no literal: the
+item stays the expression where its fold to nearest - das's run-time arithmetic - gives the same
+class (an infinity of the same sign, or a NaN), and where it does not (a sum overflowing to `inf`
+upward and to the largest finite to nearest) the item is refused at the initializer. A literal whose
+digits read as an infinity in its direction and as a finite value to nearest (`FLT_MAX`'s under
+`FE_UPWARD`) counts to nearest in that comparison and is handed on with that reading, as das reads
+it; anywhere else - alone, or in an expression computed at run time - it is refused at its token
+(`c_overflowed_literal`). A conversion
+of a static's floating constant to an integer type that does not hold it is clamped to the type's range, as clang writes it. Each replacement is a new
 node of the item's own, so no folded value reaches another node, and it carries no macro mark: the
 expansion prints expanded.
 

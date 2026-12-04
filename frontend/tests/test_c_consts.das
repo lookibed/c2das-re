@@ -48,8 +48,9 @@ def private shown(types : array<CirType>; x : CirExpr?) : string {
 }
 
 // the C-IR of unit `text` (named `t.c`) joined by ` ; `: each global's `name:type=value`, each
-// function's returns, expression statements and case values; `error: ` and the builder's error
-def private consts_of(text : string; msvc : bool = false) : string {
+// function's returns, expression statements, case values and, with `decls`, its locals'
+// `decl name=value`; `error: ` and the builder's error
+def private consts_of(text : string; msvc : bool = false; decls : bool = false) : string {
     var p : CParser
     c_parser_open_text(p, text, "t.c", msvc)
     let u = c_unit(p)
@@ -62,7 +63,7 @@ def private consts_of(text : string; msvc : bool = false) : string {
             if (d.k == "global") {
                 out |> push("{d.name}:{spelled(r.tu.types, d.t)}={shown(r.tu.types, d.init)}")
             } elif (d.k == "func" && d.body != null) {
-                statements(r.tu.types, d.body, out)
+                statements(r.tu.types, d.body, decls, out)
             }
         }
     } else {
@@ -76,18 +77,21 @@ def private consts_of(text : string; msvc : bool = false) : string {
     return listed
 }
 
-// the returns, expression statements and case values of `st` and under it into `out`
-def private statements(types : array<CirType>; st : CirStmt?; var out : array<string>) {
+// the returns, expression statements, case values and, with `decls`, locals of `st` and under it
+// into `out`
+def private statements(types : array<CirType>; st : CirStmt?; decls : bool; var out : array<string>) {
     return if (st == null)
     if (st.s == "return" || st.s == "expr") {
         out |> push("{st.s} {shown(types, st.e)}")
+    } elif (decls && st.s == "decl") {
+        out |> push("decl {st.name}={shown(types, st.init)}")
     } elif (st.s == "case") {
         out |> push(st.is_range ? "case {st.v} ... {st.hi}" : "case {st.v}")
     }
     for (kid in st.body) {
-        statements(types, kid, out)
+        statements(types, kid, decls, out)
     }
-    statements(types, st.body_s, out)
+    statements(types, st.body_s, decls, out)
 }
 
 // `shown`'s left-leaning sum of `count` int literals `v`
@@ -425,4 +429,49 @@ def test_case_value_arms(t : T?) {
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 4 ... 8: case 1 ... 5: ; \} \}"), "error: t.c:1:35: a duplicate case value is invalid C, which clang rejects")
     t |> equal(consts_of("void f(char c) \{ switch (c) \{ case 0: case 256: ; \} \}"), "case 0 ; case 256")
     t |> equal(consts_of("void f(unsigned char c) \{ switch (c) \{ case -1: case 255: ; \} \}"), "case -1 ; case 255")
+}
+
+// the largest finite float, double and x87 long double, exact in any rounding direction
+let private FMAX = "0x1.fffffep127f"
+let private DMAX = "0x1.fffffffffffffp1023"
+let private LMAX = "0xf.fffffffffffffffp16380L"
+
+[test(description = "an initializer clang folds to an infinity or a NaN keeps its expression where das's arithmetic to nearest gives that value too: a static 0.0/0.0, 1.0/0.0, -(0.0/0.0), the largest double doubled under FE_UPWARD, an automatic 0.0/0.0, an overflowing literal's product; a finite neighbour folds to its literal (clang 22.1.8: probes g1b/nan.c, nan2.c, nanfix/*.c)")]
+def test_infinite_nan_constants(t : T?) {
+    t |> equal(consts_of("static double n = 0.0 / 0.0; static double i = 1.0 / 0.0; static double m = -(0.0 / 0.0);"),
+               "t__n:double=bindiv<double>(0x0p+0<double>, 0x0p+0<double>) ; t__i:double=bindiv<double>(0x1p+0<double>, 0x0p+0<double>) ; t__m:double=unneg<double>(bindiv<double>(0x0p+0<double>, 0x0p+0<double>), -)")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double u = {DMAX} * 2.0; static double g = 0.1 * 3.0;"),
+               "t__u:double=binmul<double>(0x1.fffffffffffffp+1023<double>, 0x1p+1<double>) ; t__g:double=0x1.3333333333334p-2<double>")
+    t |> equal(consts_of("double f(void) \{ double a = 0.0 / 0.0; const double b = 1.0 / 3.0; return a + b; \}", decls = true),
+               "decl a=bindiv<double>(0x0p+0<double>, 0x0p+0<double>) ; decl b=bindiv<double>(0x1p+0<double>, 0x1.8p+1<double>) ; return binadd<double>(LValueToRValue<double>(a), LValueToRValue<double>(b))")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double p = 1e308 * 10; static double q = 1e999;"),
+               "t__p:double=binmul<double>(0x1.1ccf385ebc8ap+1023<double>, IntegralToFloating<double>(10<int>)) ; t__q:double=inf<double>")
+}
+
+[test(description = "an infinite or NaN fold in the rounding direction in force: kept as its expression where the fold to nearest is the same class, refused at the initializer where it is not - a sum past the largest finite by less than half its ulp upward, its negative mirror downward, for float, double and x87 long double; a directed fold that is finite where the fold to nearest overflows is its finite literal; a literal read as an infinity upward and finite to nearest is refused at its token unless a fold consumes it (clang 22.1.8: probes nanfix/*.c)")]
+def test_infinite_constants_by_direction(t : T?) {
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double s = {DMAX} + {DMAX} * 1e-16;"),
+               "t__s:double=binadd<double>(0x1.fffffffffffffp+1023<double>, binmul<double>(0x1.fffffffffffffp+1023<double>, 0x1.cd2b297d889bdp-54<double>))")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_DOWNWARD\nstatic double s = -{DMAX} - {DMAX} * 1e-16;"),
+               "t__s:double=binsub<double>(unneg<double>(0x1.fffffffffffffp+1023<double>, -), binmul<double>(0x1.fffffffffffffp+1023<double>, 0x1.cd2b297d889bcp-54<double>))")
+    let refused = "a constant whose infinite or NaN value in the rounding direction in force das's arithmetic to nearest does not give is not typed yet"
+    // queue row M2: the emitter's infinity and NaN spelling, then a directed infinite fold is its literal
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double s = {DMAX} + {DMAX} * 1e-17;"), "error: t.c:2:19: {refused}")
+    // queue row M2: the negative mirror
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_DOWNWARD\nstatic double s = -{DMAX} - {DMAX} * 1e-17;"), "error: t.c:2:19: {refused}")
+    // queue row M2: float
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic float s = {FMAX} + {FMAX} * 1e-8f;"), "error: t.c:2:18: {refused}")
+    // queue row M2: x87 long double
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic long double s = {LMAX} + {LMAX} * 1e-20L;"), "error: t.c:2:24: {refused}")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_DOWNWARD\nstatic double s = {DMAX} + {DMAX} * 1e-16; static double l = 1e308 * 10; static double k = 1e999;"),
+               "t__s:double=0x1.fffffffffffffp+1023<double> ; t__l:double=0x1.fffffffffffffp+1023<double> ; t__k:double=0x1.fffffffffffffp+1023<double>")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_TOWARDZERO\nstatic double s = {DMAX} + {DMAX} * 1e-16;"), "t__s:double=0x1.fffffffffffffp+1023<double>")
+    // queue row M2: a literal past the largest double by less than half its ulp
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\ndouble f(void) \{ return 1.7976931348623158e308; \}"),
+               "error: t.c:2:25: a floating constant read as an infinity in the rounding direction in force and as a finite value to nearest, as das reads its text is not typed yet")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic int k = 1.7976931348623158e308 > 0;"), "t__k:int=1<int>")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic float o = 3.40282347e+38f * 2.0f;"), "t__o:float=binmul<float>(0x1.fffffe091ff3dp+127<float>, 0x1p+1<float>)")
+    // queue row M2: a literal alone
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic float s = 3.40282347e+38f;"),
+               "error: t.c:2:18: a floating constant read as an infinity in the rounding direction in force and as a finite value to nearest, as das reads its text is not typed yet")
 }
