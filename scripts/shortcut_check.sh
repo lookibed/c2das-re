@@ -37,7 +37,16 @@ my (@bad, $path, @window);
 my $lineno = 0;
 for my $raw (@lines) {
     if (substr($raw, 0, 4) eq "+++ ") {
-        $path = substr($raw, 0, 6) eq "+++ b/" ? substr($raw, 6) : undef;
+        # git ends a header naming a path with a space with a tab, and quotes one with a byte past
+        # ASCII, a quote or a backslash, C-style with octal escapes of its UTF-8 bytes
+        my $header = substr($raw, 4);
+        $header =~ s/\t+\z//;
+        if ($header =~ /\A"(.*)"\z/s) {
+            my %named = (n => "\n", t => "\t", a => "\a", b => "\b", f => "\f", r => "\r", v => "\x0b");
+            ($header = $1) =~ s{\\([0-7]{3}|.)}{length($1) == 3 ? chr(oct($1)) : ($named{$1} // $1)}ge;
+            utf8::decode($header);
+        }
+        $path = substr($header, 0, 2) eq "b/" ? substr($header, 2) : undef;
         @window = ();
         next;
     }
