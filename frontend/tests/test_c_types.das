@@ -509,44 +509,6 @@ def test_attribute_errors_arguments(t : T?) {
         ("struct S \{ int a; \} __attribute__((aligned(3)));", "1:36: requested alignment is not a power of 2"),
         // clang refuses, probe: aligned_str
         ("int g __attribute__((aligned(\"x\"))) = 5;", "1:30: 'aligned' attribute requires integer constant"),
-        // clang refuses, probe: j2b_aligned_expr_np2
-        ("int g __attribute__((aligned(1 + 2))) = 5;", "1:22: requested alignment is not a power of 2"),
-        // clang refuses, probe: j2c_aligned_enum
-        ("enum \{ A = 3 \}; int g __attribute__((aligned(A))) = 5;", "1:38: requested alignment is not a power of 2"),
-        // clang refuses, probe: j2c_aligned_sizeof
-        ("int g __attribute__((aligned(sizeof(int) * 3))) = 5;", "1:22: requested alignment is not a power of 2"),
-        // clang refuses, probe: j2c_aligned_cast
-        ("int g __attribute__((aligned((char)6))) = 5;", "1:22: requested alignment is not a power of 2"),
-        // clang refuses, probe: j2c_aligned_neg
-        ("int g __attribute__((aligned(-4))) = 5;", "1:22: requested alignment is not a power of 2"),
-        // clang refuses, probe: j2c_aligned_zero_expr
-        ("int g __attribute__((aligned(2 - 2))) = 5;", "1:22: requested alignment is not a power of 2"),
-        // clang refuses, probe: j2c_aligned_paren
-        ("int g __attribute__((aligned((3)))) = 5;", "1:22: requested alignment is not a power of 2"),
-        // clang refuses, probe: j2c_aligned_toobig
-        ("int g __attribute__((aligned(1LL << 33))) = 5;", "1:22: requested alignment must be 4294967296 bytes or smaller"),
-        // clang refuses, probe: j2c_aligned_ullbig
-        ("int g __attribute__((aligned(1ULL << 63))) = 5;", "1:22: requested alignment must be 4294967296 bytes or smaller"),
-        // clang refuses, probe: j2c_aligned_ptr
-        ("int g __attribute__((aligned((void *)8))) = 5;", "1:30: 'aligned' attribute requires integer constant"),
-        // clang refuses, probe: j2c_aligned_member
-        ("struct S \{ char c; int x __attribute__((aligned(2 + 1))); \};", "1:41: requested alignment is not a power of 2"),
-        // clang refuses, probe: j2c_aligned_spec_expr
-        ("__attribute__((aligned(5 - 2))) int g = 5;", "1:16: requested alignment is not a power of 2"),
-        // clang refuses, probe: j2c_aligned_local_expr
-        ("int f(void) \{ int g __attribute__((aligned(1 + 2))) = 5; return g; \}", "1:36: requested alignment is not a power of 2"),
-        // clang refuses, probe: j2c_aligned_nonconst
-        ("int h = 4; int g __attribute__((aligned(h))) = 5;", "1:41: 'aligned' attribute requires integer constant"),
-        // clang refuses, probe: j2c_aligned_nonconst_bin
-        ("int h = 4; int g __attribute__((aligned(h + 4))) = 5;", "1:41: 'aligned' attribute requires integer constant"),
-        // clang refuses, probe: j2c_aligned_float
-        ("int g __attribute__((aligned(4.0))) = 5;", "1:30: 'aligned' attribute requires integer constant"),
-        // clang refuses, probe: j2c_aligned_comma
-        ("int g __attribute__((aligned((2, 4)))) = 5;", "1:30: 'aligned' attribute requires integer constant"),
-        // clang refuses, probe: j2b_aligned_ident
-        ("int g __attribute__((aligned(g))) = 5;", "1:30: use of undeclared identifier 'g'"),
-        // clang refuses, probe: j2c_aligned_undecl
-        ("int g __attribute__((aligned(nosuch))) = 5;", "1:30: use of undeclared identifier 'nosuch'"),
         // clang refuses, probe: illformed_noarg
         ("int g __attribute__((aligned(1, 2))) = 5;", "1:22: 'aligned' attribute takes no more than 1 argument"),
         // clang refuses, probe: j2b_aligned_two_str
@@ -601,6 +563,50 @@ def test_attribute_errors_arguments(t : T?) {
         ("static int f(int *p, int *q) __attribute__((nonnull(1, 3)));", "1:45: 'nonnull' attribute parameter 2 is out of bounds"),
         // clang refuses, probe: j2b_nonnull_def
         ("static int f(int *p) __attribute__((nonnull(2))) \{ return *p; \}", "1:37: 'nonnull' attribute parameter 1 is out of bounds")
+    ])
+}
+
+[test(description = "an `aligned` argument clang folds as an integer constant expression - an enumerator, `sizeof`, a cast, a negative, a parenthesised or arithmetic one - is clang's error at clang's place when no power of two, past 2^32, no integer constant, or a name not declared yet")]
+def test_attribute_errors_aligned_values(t : T?) {
+    rejected_as_clang(t, [
+        // clang refuses, probe: j2b_aligned_expr_np2
+        ("int g __attribute__((aligned(1 + 2))) = 5;", "1:22: requested alignment is not a power of 2"),
+        // clang refuses, probe: j2c_aligned_enum
+        ("enum \{ A = 3 \}; int g __attribute__((aligned(A))) = 5;", "1:38: requested alignment is not a power of 2"),
+        // clang refuses, probe: j2c_aligned_sizeof
+        ("int g __attribute__((aligned(sizeof(int) * 3))) = 5;", "1:22: requested alignment is not a power of 2"),
+        // clang refuses, probe: j2c_aligned_cast
+        ("int g __attribute__((aligned((char)6))) = 5;", "1:22: requested alignment is not a power of 2"),
+        // clang refuses, probe: j2c_aligned_neg
+        ("int g __attribute__((aligned(-4))) = 5;", "1:22: requested alignment is not a power of 2"),
+        // clang refuses, probe: j2c_aligned_zero_expr
+        ("int g __attribute__((aligned(2 - 2))) = 5;", "1:22: requested alignment is not a power of 2"),
+        // clang refuses, probe: j2c_aligned_paren
+        ("int g __attribute__((aligned((3)))) = 5;", "1:22: requested alignment is not a power of 2"),
+        // clang refuses, probe: j2c_aligned_toobig
+        ("int g __attribute__((aligned(1LL << 33))) = 5;", "1:22: requested alignment must be 4294967296 bytes or smaller"),
+        // clang refuses, probe: j2c_aligned_ullbig
+        ("int g __attribute__((aligned(1ULL << 63))) = 5;", "1:22: requested alignment must be 4294967296 bytes or smaller"),
+        // clang refuses, probe: j2c_aligned_ptr
+        ("int g __attribute__((aligned((void *)8))) = 5;", "1:30: 'aligned' attribute requires integer constant"),
+        // clang refuses, probe: j2c_aligned_member
+        ("struct S \{ char c; int x __attribute__((aligned(2 + 1))); \};", "1:41: requested alignment is not a power of 2"),
+        // clang refuses, probe: j2c_aligned_spec_expr
+        ("__attribute__((aligned(5 - 2))) int g = 5;", "1:16: requested alignment is not a power of 2"),
+        // clang refuses, probe: j2c_aligned_local_expr
+        ("int f(void) \{ int g __attribute__((aligned(1 + 2))) = 5; return g; \}", "1:36: requested alignment is not a power of 2"),
+        // clang refuses, probe: j2c_aligned_nonconst
+        ("int h = 4; int g __attribute__((aligned(h))) = 5;", "1:41: 'aligned' attribute requires integer constant"),
+        // clang refuses, probe: j2c_aligned_nonconst_bin
+        ("int h = 4; int g __attribute__((aligned(h + 4))) = 5;", "1:41: 'aligned' attribute requires integer constant"),
+        // clang refuses, probe: j2c_aligned_float
+        ("int g __attribute__((aligned(4.0))) = 5;", "1:30: 'aligned' attribute requires integer constant"),
+        // clang refuses, probe: j2c_aligned_comma
+        ("int g __attribute__((aligned((2, 4)))) = 5;", "1:30: 'aligned' attribute requires integer constant"),
+        // clang refuses, probe: j2b_aligned_ident
+        ("int g __attribute__((aligned(g))) = 5;", "1:30: use of undeclared identifier 'g'"),
+        // clang refuses, probe: j2c_aligned_undecl
+        ("int g __attribute__((aligned(nosuch))) = 5;", "1:30: use of undeclared identifier 'nosuch'")
     ])
 }
 

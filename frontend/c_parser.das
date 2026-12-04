@@ -407,6 +407,19 @@ def private attribute(var p : CParser) : int {
     return node(p, CNode.ATTRIBUTE, at, 0, at, last)
 }
 
+//! whether token `t` is spelled `word`, read in place
+def private spells(unit : CUnit; t : int; word : string) : bool {
+    let span = c_span(unit, t)
+    return false if (span.len != length(word))
+    var same = true
+    peek_data(word) $(chars) {
+        for (i in range(span.len)) {
+            same = same && unsafe(span.data[i]) == chars[i]
+        }
+    }
+    return same
+}
+
 //! the argument of each `aligned` in the attribute list of tokens `first` to `last`, read as an
 //! assignment expression into `p.attribute_values`, as clang's parser reads it; false with the error set
 def private attribute_values_read(var p : CParser; first, last : int) : bool {
@@ -414,8 +427,7 @@ def private attribute_values_read(var p : CParser; first, last : int) : bool {
     var depth = 0
     for (t in range(first, last)) {
         let k = p.unit.toks[t].kind
-        let spelled = c_spelling(p.unit, t)
-        if (depth == 0 && (spelled == "aligned" || spelled == "__aligned__") && t + 2 < last && p.unit.toks[t + 1].kind == int(CTok.LPAREN) && p.unit.toks[t + 2].kind != int(CTok.RPAREN)) {
+        if (depth == 0 && (spells(p.unit, t, "aligned") || spells(p.unit, t, "__aligned__")) && t + 2 < last && p.unit.toks[t + 1].kind == int(CTok.LPAREN) && p.unit.toks[t + 2].kind != int(CTok.RPAREN)) {
             p.pos = t + 2
             let n = c_assignment(p)
             return false if (p.failed)
