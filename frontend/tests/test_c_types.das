@@ -320,7 +320,7 @@ def test_attribute_verdicts(t : T?) {
     }
 }
 
-[test(description = "an attribute the builder refuses is refused at its name, in the specifiers, after a declarator, on a pointer, around a parenthesised declarator, after a definition's declarator, on a union, after a typedef of a union; the same attributes at a site clang ignores them type")]
+[test(description = "an attribute the builder refuses is refused at its name, in the specifiers, after a declarator, on a pointer, around a parenthesised declarator, after a definition's declarator, on a union, after a typedef of a union; the same attributes at a site clang ignores them, and in an own header, type")]
 def test_attribute_refusals(t : T?) {
     let tail = ", which acts outside the C-IR, is not typed yet"
     t |> equal(types_of("__attribute__((cold, __constructor__)) void f(void);"), "error: t.c:1:22: the attribute '__constructor__'{tail}")
@@ -334,4 +334,5 @@ def test_attribute_refusals(t : T?) {
     t |> equal(types_of("int v __attribute__((constructor, naked, cleanup(f), ifunc(\"r\")));"), "int:32:true:int")
     t |> equal(types_of("void f(void) \{ static int v __attribute__((cleanup(g))) = 1; \}"), "void func:0::false int:32:true:int")
     t |> equal(types_of("struct S \{ int a; \} __attribute__((transparent_union));"), "tag:0 int:32:true:int")
+    t |> equal(types_of("# 1 \"/lib/h.h\" 1\nunion W \{ int a; \} __attribute__((transparent_union));\nvoid f(void) __attribute__((constructor));\n# 2 \"t.c\" 2\nunion W w;\n", false, "/lib/"), "tag:0 int:32:true:int")
 }
