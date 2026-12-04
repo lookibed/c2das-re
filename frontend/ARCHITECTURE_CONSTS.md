@@ -69,8 +69,8 @@ follows `&&`, `||` and `?:` past a deciding left operand. It finds no value in a
 variable that is not const, a call, an assignment or an increment, an integer division by zero,
 or the address of an object or a function (the evaluator holds an address, not a constant
 value). A read of a const object (whose initializer clang may fold), a dereference, a builtin's
-call, a negative shift count and an address used as anything but a pointer or a pointer-wide
-integer have answers the builder cannot give: refused. `compare/types/fixtures/constants.c`
+call and an address used as anything but a pointer or a pointer-wide integer have answers the
+builder cannot give: refused. `compare/types/fixtures/constants.c`
 holds the pinned clang's answers.
 
 ## 76. Static initializers {#c-consts-statics}
@@ -129,3 +129,17 @@ or `unroll_and_jam` count of 0 or 1 is a `disable`, as a literal one is. The cou
 the loop is built and the hints' options, as the parser checks them (`c_loop_hint_conflict`), once it
 is built, as clang checks a count at its hint and the options after the loop. Each error is clang's
 text at clang's place (`c_clang_error`).
+
+## 118. Shifts past the width {#c-consts-wide-shifts}
+
+A shift whose count is below 0 or past its promoted left operand's width less one folds in clang's
+evaluator to a value (`ARCHITECTURE_EXPRS.md#c-exprs-constants`), and clang's code generation writes that value where it
+writes a constant: a static object's initializer, an automatic `const` scalar's, an automatic
+array's or record's whose items all fold (`c_fold_constants`; `__builtin_expect` folds to its first
+argument in an automatic one, as in an evaluated constant). das's run-time shift masks the count
+to the width instead, so `fold_item` hands each such shift on as its folded value's literal of the
+shift's type (`wide_shifts_folded`), under casts, operators and an address's index alike; the rest
+of the item stays as written. An enumerator, a case label and an array size take the folded value
+already. An automatic shift computed at run time stays as written: clang's code there has no
+defined value.
+

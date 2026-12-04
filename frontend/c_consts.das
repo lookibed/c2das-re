@@ -361,6 +361,7 @@ def private constant_p_node(var r : CIr; var p : CParser; node : CNodeRec) : Cir
 let private NO_STATIC = 0
 let private BLOCK_STATIC = 1
 let private FILE_STATIC = 2
+let private AUTOMATIC = 3   //!< an automatic object's initializer clang's code generation writes as a constant: a block static's rules, with `__builtin_expect` its first argument
 
 // the verdict of clang's evaluator on value `x`, evaluated for `statics`: in a static object's
 // initializer the address of an automatic object is no constant
@@ -383,7 +384,7 @@ def private fold_state(r : CIr; x : CirExpr?; statics : int) : Fold {
         let known = is_float(r, x.c.t) ? c_fold_float(r, x.c, f) : c_fold(r, x.c, v)
         return Fold.unsure if (c != Fold.folds || !known)
         return fold_state(r, (is_float(r, x.c.t) ? c_float_nonzero(f) : v != 0l) ? x.a : x.b, statics)
-    } elif (e == "call" && statics == NO_STATIC && c_is_expect(x)) {
+    } elif (e == "call" && (statics == NO_STATIC || statics == AUTOMATIC) && c_is_expect(x)) {
         return fold_state(r, x.args[0], statics)
     } elif (e == "call") {
         // a builtin can fold; a function never does
@@ -461,8 +462,7 @@ def private binary_state(r : CIr; x : CirExpr?; statics : int) : Fold {
         return Fold.unsure if (!c_fold(r, x.b, d))
         return d == 0l ? Fold.fails : Fold.folds
     } elif (op == "shl" || op == "shr") {
-        // an emitted static initializer shifts by a negative count as das does
-        return c_fold(r, x.b, d) && (d >= 0l || statics == NO_STATIC) ? Fold.folds : Fold.unsure
+        return c_fold(r, x.b, d) ? Fold.folds : Fold.unsure
     }
     return Fold.folds
 }
@@ -590,7 +590,9 @@ def private float_node(r : CIr; f : CFloatValue; t : int) : CirExpr? {
 // rounding; an infinite or NaN value keeps `x`, its literals as das reads them, where das's
 // arithmetic gives that value too, and is refused at `tok` where it does not
 def private fold_item(var r : CIr; p : CParser; tok : int; var x : CirExpr?&) : bool {
-    return true if (x == null || !holds_floating_op(r, x))
+    return true if (x == null)
+    x = wide_shifts_folded(r, x)
+    return true if (!holds_floating_op(r, x))
     // a `const` object's value read is written folded in any direction: a hoisted static cannot name a local
     let directed = c_round_mode(r) != C_ROUND_NEAREST || c_reads_folded_const(r, x)
     var folded : CirExpr?
@@ -631,6 +633,34 @@ def private nan_signed_item(var r : CIr; var x : CirExpr?) : CirExpr? {
     x.a = nan_signed_item(r, x.a)
     x.b = nan_signed_item(r, x.b)
     return c_nan_signed(r, x)
+}
+
+// item `x` with each shift clang's evaluator folds from a count past its left operand's width or below
+// 0 replaced by that value's literal of the shift's type, every other node kept: das's run-time shift
+// masks the count
+[arch(at="ARCHITECTURE_CONSTS.md#c-consts-wide-shifts")]
+def private wide_shifts_folded(var r : CIr; var x : CirExpr?) : CirExpr? {
+    return x if (x == null)
+    var v = 0l
+    if (x.e == "bin" && (x.op == "shl" || x.op == "shr") && is_int(r, x.t) && count_outside(r, x) && c_fold(r, x, v)) {
+        let u = unq(r, x.t)
+        delete_expr(x)
+        return new CirExpr(e = "int_lit", t = u, v = r.pool[u].is_signed ? "{v}" : "{uint64(v)}")
+    }
+    x.a = wide_shifts_folded(r, x.a)
+    x.b = wide_shifts_folded(r, x.b)
+    x.c = wide_shifts_folded(r, x.c)
+    x.i = wide_shifts_folded(r, x.i)
+    for (k in range(length(x.args))) {
+        x.args[k] = wide_shifts_folded(r, x.args[k])
+    }
+    return x
+}
+
+// whether shift `x`'s count folds to a value past its left operand's width less one or below 0
+def private count_outside(r : CIr; x : CirExpr?) : bool {
+    var d = 0l
+    return c_fold(r, x.b, d) && (d < 0l || d >= int64(r.pool[x.a.t].w))
 }
 
 // whether floating expression `x`, folded to infinite or NaN value `f`, folds to nearest - as das's
@@ -709,10 +739,10 @@ def c_constant_automatic(r : CIr; t : int; x : CirExpr?) : bool {
     return false if (x == null)
     let k = kind_of(r, t)
     if (k == "array" || k == "struct" || k == "union") {
-        return initializer_state(r, x, BLOCK_STATIC) == Fold.folds
+        return initializer_state(r, x, AUTOMATIC) == Fold.folds
     }
     let constant = (r.quals[t] & C_CONST) != 0 && (r.quals[t] & C_VOLATILE) == 0
-    return constant && x.e != "init_list" && fold_state(r, x, BLOCK_STATIC) == Fold.folds
+    return constant && x.e != "init_list" && fold_state(r, x, AUTOMATIC) == Fold.folds
 }
 
 //! The value of `case` label node `n` into `v` as Dumper A writes it: clang's (`c_fold`) held in

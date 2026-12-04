@@ -491,6 +491,11 @@ def test_dumper_c_pragma_loop_exprs(t : T?) {
     t |> equal(both_dumpers("converter/tests/fixtures/shift_counts.c", DumpInputs()), "")
 }
 
+[test(description = "a static initializer's, an automatic constant's shift whose count is past its left operand's width or below 0 is handed on as the value clang's evaluator folds it to, an integer literal of its type, where das's run-time shift would mask the count: under casts, a bit-field, a ?: and its condition, a comparison, an operand, an address's index, __builtin_expect's argument in an automatic constant (clang 22.1.8 -O0 native: probes d1d/sh2.c, d1d/st1.c, g1b/red_f8_int_types.c, c4fix p3/sh3.c)")]
+def test_dumper_c_shift_statics(t : T?) {
+    matches_native(t, "shift_statics")
+}
+
 [test(description = "a loop-hint count clang refuses through Dumper C, refused by both at clang's place: an evaluated comma or INT_MIN / -1, a value past 31 bits, where clang's evaluator stops - `__builtin_expect`'s first argument, the left operand of && and ||, an address cast to a narrower integer, a difference of pointers into two objects - and a variable-length array's sizeof", timeout = 600)]
 def test_dumper_c_pragma_loop_count_stops(t : T?) {
     let head = "enum \{ E4 = 4, EZ = 0 \};\nint f(int n) \{ int s = 0;\n"

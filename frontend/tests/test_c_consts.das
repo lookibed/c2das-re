@@ -438,6 +438,18 @@ let private FMAX = "0x1.fffffep127f"
 let private DMAX = "0x1.fffffffffffffp1023"
 let private LMAX = "0xf.fffffffffffffffp16380L"
 
+[test(description = "a shift clang's evaluator folds from a count past its left operand's width or below 0, in an initializer clang's code generation writes as a constant, is its folded value's literal of the shift's type, every other node kept: a static's, an automatic const's and array's (clang 22.1.8 -O0 native: probes d1d/sh2.c, c4fix p3/sh3.c)")]
+def test_wide_shifts_folded(t : T?) {
+    t |> equal(consts_of("static int s1 = 1 << 40, n1 = -8 >> -1; static unsigned s2 = 1u << 33; static long long s3 = 3ll << 70; static int k = 1 << 3;"),
+               "t__s1:int=-2147483648<int> ; t__n1:int=-16<int> ; t__s2:unsigned int=0x80000000<unsigned int> ; t__s3:long long=-9223372036854775808<long long> ; t__k:int=binshl<int>(1<int>, 3<int>)")
+    t |> equal(consts_of("static int q = 1 + (1 << 40), m = 2 + 40, c = (1 << 64 >> 63) ? 3 : 4;"),
+               "t__q:int=binadd<int>(1<int>, -2147483648<int>) ; t__m:int=binadd<int>(2<int>, 40<int>) ; t__c:int=cond<int>(3<int>, 4<int>)")
+    t |> equal(consts_of("static unsigned char c = (unsigned char)(1 << 40) + 1;"),
+               "t__c:unsigned char=IntegralCast<unsigned char>(binadd<int>(IntegralCast<int>(IntegralCast<unsigned char>(-2147483648<int>)), 1<int>))")
+    t |> equal(consts_of("int f(void) \{ const int k = 1 << 40; int arr[2] = \{ 1 << 40, 3 << -1 \}; int j = 1 << 3; return k; \}", decls = true),
+               "decl k=-2147483648<int> ; decl arr=\{-2147483648<int>, 1<int>\} ; decl j=binshl<int>(1<int>, 3<int>) ; return LValueToRValue<int>(k)")
+}
+
 // a double `0.0 / 0.0`, and node `x` negated
 let private NAN0 = "bindiv<double>(0x0p+0<double>, 0x0p+0<double>)"
 def private negated(x : string) : string => "unneg<double>({x}, -)"
