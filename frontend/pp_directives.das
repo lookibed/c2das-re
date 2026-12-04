@@ -640,7 +640,7 @@ struct Preprocessor {
     diagnostic_pushes : int             //!< the `#pragma clang diagnostic push`es not yet popped
     sym_error : int
     sym_warning : int
-    file_macro_map : array<tuple<from : string; to : string>> //!< the caller's names `__FILE__` and `__BASE_FILE__` take another text under, clang's `-fmacro-prefix-map`: a folder's prefix (`/`-ended), a file's whole name
+    file_macro_map : array<tuple<from : string; to : string>> //!< the caller's names `__FILE__` and `__BASE_FILE__` of a file's own path take another text under, as the native build from the root names them: a folder's prefix (`/`-ended), a file's whole name
 }
 
 def private intern_text(var pp : Preprocessor; text : string) : int => intern_name(pp.lx.flex.syms, text)
