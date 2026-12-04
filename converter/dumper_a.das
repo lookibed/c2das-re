@@ -970,13 +970,16 @@ def private number_typed_exprs(var d : Dumper; js : JsonValue?; chain : string) 
     }
 }
 
-// whether initializer list item `js` is an implicit conversion of its one operand to the
-// operand's own type (`LValueToRValue` of a record)
+// whether initializer list item `js` is an implicit conversion of its one record operand to the
+// operand's own type (`LValueToRValue` of a record), which the source's form does not hold; a
+// scalar item's conversion (`[1] = ev` of an enum `ev`) is in both forms
 def private is_list_conversion(js : JsonValue?) : bool {
     if (node_kind(js) != "ImplicitCastExpr" || child_count(js) != 1) {
         return false
     }
-    return ((js?["inner"] as _array)[0]?["type"]?["qualType"] ?? "") == (js?["type"]?["qualType"] ?? "")
+    let given = js?["type"]
+    let record = given?["desugaredQualType"] ?? given?["qualType"] ?? ""
+    return (record |> starts_with("struct ") || record |> starts_with("union ")) && ((js?["inner"] as _array)[0]?["type"]?["qualType"] ?? "") == (given?["qualType"] ?? "")
 }
 
 // libclang's canonical spelling of the expression at ordinal `ordinal` of site `at`: the one
