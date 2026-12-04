@@ -9,7 +9,11 @@ require daslib/strings_boost
 //! lets one pass, and the gate's verdict. The check is a shell script over git's output, so git and
 //! the script run as child processes.
 
-let refusal = "    t |> success(!res.ok, \"refused\")"
+// the stand-in arms are spelled through `dot_ok` and `paren` so that this file's own lines are test
+// data to the check, never refusal arms of this repository
+let dot_ok = ".ok"
+let paren = "("
+let refusal = "    t |> success(!res{dot_ok}, \"refused\")"
 
 // `script` run by `sh -c` with its stdout and stderr in `out`
 def private shell(script : string; var out : string&) : int => run_and_capture(["sh", "-c", "{script} 2>&1"], out, 120.0)
@@ -51,7 +55,7 @@ def private check(t : T?; name, path, before, after : string; var out : string&)
     return run_and_capture(["bash", "scripts/shortcut_check.sh", "--repo", dir, "base", "HEAD"], out, 120.0)
 }
 
-[test(description = "an added refusal arm of a converter, frontend or compare test counts until a citation sits on it or within the 3 diff lines above; a removed, an unchanged or a `def` line, or one outside those tests, never counts", timeout = 1200)]
+[test(description = "an added refusal arm of a test under any `tests` folder counts until a citation sits on it or within the 3 diff lines above; a removed, an unchanged or a `def` line, or one outside those tests, never counts", timeout = 1200)]
 def test_refusal_arms(t : T?) {
     let path = "converter/tests/test_stand_in.das"
     t |> run("an uncited arm is printed with its file and line, the count last, exit 1") @(t : T?) {
@@ -62,8 +66,8 @@ def test_refusal_arms(t : T?) {
     }
     t |> run("each refusal form counts, in each tests folder") @(t : T?) {
         var n = 0
-        for (form in ["    rejects(\"a.c\", \"msg\")", "    t |> equal(res.ok , false)", "    t |> success( ! res.ok)", "    refuse(src)", "    refuses (src)"]) {
-            for (folder in ["converter", "frontend", "compare"]) {
+        for (form in ["    rejects{paren}\"a.c\", \"msg\")", "    t |> equal(res{dot_ok} , false)", "    t |> success( ! res{dot_ok})", "    refuse{paren}src)", "    refuses {paren}src)"]) {
+            for (folder in ["converter", "frontend", "compare", "doom"]) {
                 var out : string
                 n++
                 t |> equal(check(t, "form{n}", "{folder}/tests/test_x.das", "a\n", "a\n{form}\n", out), 1, "{folder}: {form}: {out}")
@@ -100,7 +104,7 @@ def test_refusal_arms(t : T?) {
         var out : string
         t |> equal(check(t, "removed", path, "a\n{refusal}\nb\n", "a\nb\n", out), 0, out)
         t |> equal(check(t, "unchanged", path, "a\n{refusal}\nb\n", "a\n{refusal}\nb\nc\n", out), 0, out)
-        t |> equal(check(t, "def", path, "a\n", "a\ndef rejects(src : string) : bool\n", out), 0, out)
+        t |> equal(check(t, "def", path, "a\n", "a\ndef rejects{paren}src : string) : bool\n", out), 0, out)
         t |> equal(check(t, "outside", "converter/emit_stand_in.das", "a\n", "a\n{refusal}\n", out), 0, out)
         t |> equal(check(t, "not_das", "converter/tests/notes.txt", "a\n", "a\n{refusal}\n", out), 0, out)
     }
@@ -109,6 +113,33 @@ def test_refusal_arms(t : T?) {
         t |> equal(check(t, "removed_window", path, "a\n// queue row 4\nold1\nold2\nold3\n", "a\n// queue row 4\n{refusal}\n", out), 0, out)
         t |> equal(check(t, "removed_lineno", path, "a\nold1\nold2\nb\n", "a\n{refusal}\nb\n", out), 1, out)
         t |> success(out |> contains("{path}:2: new refusal arm"), out)
+    }
+    t |> run("an arm of a `tests` folder at the root or under any folder counts uncited and passes cited") @(t : T?) {
+        for (named in ["tests/x.das", "doom/tests/x.das"]) {
+            var out : string
+            t |> equal(check(t, "any_{length(named)}", named, "a\n", "a\n{refusal}\n", out), 1, out)
+            t |> success(out |> contains("{named}:2: new refusal arm"), out)
+            t |> equal(check(t, "any_cited_{length(named)}", named, "a\n", "a\n// clang refuses\n{refusal}\n", out), 0, out)
+        }
+    }
+    t |> run("git's `\\ No newline at end of file` marker takes no place in the 3-line window nor in the head's line numbers") @(t : T?) {
+        var out : string
+        t |> equal(check(t, "no_newline", path, "// queue row 5\nx\nb", "// queue row 5\nx\nb\n{refusal}\n", out), 0, out)
+        t |> success(out |> ends_with(": 0 uncited line(s)\n"), out)
+        t |> equal(check(t, "no_newline_lineno", path, "a\nb", "a\nb\n{refusal}\n", out), 1, out)
+        t |> success(out |> contains("{path}:3: new refusal arm"), out)
+    }
+    t |> run("an unreadable diff (an unknown ref) exits 1 and never prints a count") @(t : T?) {
+        let dir = stand_in(t, "no_ref", path, "a\n", "a\nb\n")
+        var out : string
+        t |> equal(run_and_capture(["bash", "scripts/shortcut_check.sh", "--repo", dir, "nosuchref", "HEAD"], out, 120.0), 1, out)
+        t |> success(!(out |> contains("uncited line(s)")), out)
+    }
+    t |> run("a quoted `+++` path's named escapes (`\\t`) are read as their byte") @(t : T?) {
+        let named = "converter/tests/test\ttab.das"
+        var out : string
+        t |> equal(check(t, "named_tab", named, "a\n", "a\n{refusal}\n", out), 1, out)
+        t |> success(out |> contains("{named}:2: new refusal arm"), out)
     }
     t |> run("a file whose `+++` header git ends with a tab (a path with a space) or quotes (a path past ASCII) is read: its uncited arm counts under its own path, a cited one passes") @(t : T?) {
         for (named in ["converter/tests/test stand in.das", "converter/tests/test_\u00e9t\u00e9.das"]) {
