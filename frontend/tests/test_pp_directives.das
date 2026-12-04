@@ -180,7 +180,7 @@ def test_pragma_once(t : T?) {
     let files <- [("main.c", "#include \"a.h\"\n#include \"./a.h\"\n#include \"a.h\"\nend\n"), ("a.h", "#pragma once\nonce_a\n")]
     var pp <- started(files)
     t |> equal(stream(pp), "once_a end")
-    t |> equal(inclusions(pp), "\"a.h\":a.h:none \"./a.h\":a.h:pragma_once \"a.h\":a.h:pragma_once")
+    t |> equal(inclusions(pp), "\"a.h\":./a.h:none \"./a.h\":./a.h:pragma_once \"a.h\":./a.h:pragma_once")
     t |> equal(length(pp.pragmas), 0)
     var main_once <- started([("main.c", "#pragma once\nx\n")])
     t |> equal(stream(main_once), "x")
@@ -195,7 +195,7 @@ def test_include_guards(t : T?) {
                       ("b.h", "#if !defined(B_H)\n#define B_H\nb\n#endif\n"), ("c.h", "#if !defined C_H\n#define C_H\nc\n#endif\n")]
         var pp <- started(files)
         t |> equal(stream(pp), "a b c")
-        t |> equal(inclusions(pp), "\"a.h\":a.h:none \"a.h\":a.h:guard \"b.h\":b.h:none \"b.h\":b.h:guard \"c.h\":c.h:none \"c.h\":c.h:guard")
+        t |> equal(inclusions(pp), "\"a.h\":./a.h:none \"a.h\":./a.h:guard \"b.h\":./b.h:none \"b.h\":./b.h:guard \"c.h\":./c.h:none \"c.h\":./c.h:guard")
         let a_h = pp.file_of?["a.h"] ?? -1
         t |> equal(pp_name(pp, pp.files[a_h].guard), "A_H")
         t |> equal(pp.files[a_h].entered, 1)
@@ -206,7 +206,7 @@ def test_include_guards(t : T?) {
                       ("e.h", "#ifndef E_H\n#define E_H\n#else\ne\n#endif\n")]
         var pp <- started(files)
         t |> equal(stream(pp), "t t d d e")
-        t |> equal(inclusions(pp), "\"t.h\":t.h:none \"t.h\":t.h:none \"d.h\":d.h:none \"d.h\":d.h:none \"e.h\":e.h:none \"e.h\":e.h:none")
+        t |> equal(inclusions(pp), "\"t.h\":./t.h:none \"t.h\":./t.h:none \"d.h\":./d.h:none \"d.h\":./d.h:none \"e.h\":./e.h:none \"e.h\":./e.h:none")
         for (f in pp.files) {
             t |> equal(f.guard, -1, f.path)
         }
@@ -216,7 +216,7 @@ def test_include_guards(t : T?) {
                       ("n.h", "#ifndef N_H\n#define N_H\n#if 1\nn\n#else\nm\n#endif\n#endif\n")]
         var pp <- started(files)
         t |> equal(stream(pp), "n n")
-        t |> equal(inclusions(pp), "\"n.h\":n.h:none \"n.h\":n.h:guard \"n.h\":n.h:none")
+        t |> equal(inclusions(pp), "\"n.h\":./n.h:none \"n.h\":./n.h:guard \"n.h\":./n.h:none")
     }
 }
 
@@ -244,7 +244,7 @@ def test_line(t : T?) {
     while (pp_next_token(pp)) {
         placed |> push("{pp_token_spelling(pp)}:{pp.names[pp.tok.pname]}:{int64(pp.tok.pline)}/{pp.tok.tok.line}")
     }
-    t |> equal(join(placed, " "), "a:main.c:1/1 b:main.c:100/3 c:main.c:102/5 d:other.c:7/7 e:marked.c:40/9 h:h.h:1/1 f:marked.c:42/11")
+    t |> equal(join(placed, " "), "a:main.c:1/1 b:main.c:100/3 c:main.c:102/5 d:other.c:7/7 e:marked.c:40/9 h:./h.h:1/1 f:marked.c:42/11")
     var bad <- started([("main.c", "#line 0x10\n#line 4294967296\n#line 5 L\"w\"\n#line\n#line 9 \"n\" z\n#line N\n# 4294967296 \"m\"\ny\n")])
     t |> equal(stream(bad), "y")
     t |> equal(diagnostics(bad), "E 1:8 #line directive requires a simple digit sequence | E 2:7 #line directive requires a positive integer argument | E 3:9 invalid filename for #line directive | E 4:6 #line directive requires a positive integer argument | W 5:13 extra tokens at end of #line directive | E 6:7 #line directive requires a positive integer argument | E 7:3 line marker directive requires a positive integer argument")
@@ -612,17 +612,17 @@ def test_guard_negatives(t : T?) {
                   ("f.h", "#ifndef F_H\n#define F_H\nf\n#elif 1\n#endif\n")]
     var pp <- started(files)
     t |> equal(stream(pp), "v w d f")
-    t |> equal(inclusions(pp), "\"v.h\":v.h:none \"v.h\":v.h:none \"w.h\":w.h:none \"w.h\":w.h:none \"x.h\":x.h:none \"x.h\":x.h:none \"y.h\":y.h:none \"y.h\":y.h:none \"z.h\":z.h:none \"z.h\":z.h:none \"d.h\":d.h:none \"d.h\":d.h:none \"f.h\":f.h:none \"f.h\":f.h:none")
+    t |> equal(inclusions(pp), "\"v.h\":./v.h:none \"v.h\":./v.h:none \"w.h\":./w.h:none \"w.h\":./w.h:none \"x.h\":./x.h:none \"x.h\":./x.h:none \"y.h\":./y.h:none \"y.h\":./y.h:none \"z.h\":./z.h:none \"z.h\":./z.h:none \"d.h\":./d.h:none \"d.h\":./d.h:none \"f.h\":./f.h:none \"f.h\":./f.h:none")
     let v_h = pp.file_of?["v.h"] ?? -1
     t |> equal(pp.files[v_h].entered, 2)
-    t |> equal(length([for (f in pp.files); f; where f.path == "v.h"]), 1)
+    t |> equal(length([for (f in pp.files); f; where f.path == "./v.h"]), 1)
 }
 
 [test(description = "a null directive before the #ifndef keeps the include guard, as clang's include-guard detection ignores it")]
 def test_guard_after_null_directive(t : T?) {
     var pp <- started([("main.c", "#include \"u.h\"\n#include \"u.h\"\n"), ("u.h", "#\n#ifndef U_H\n#define U_H\nu\n#endif\n#\n")])
     t |> equal(stream(pp), "u")
-    t |> equal(inclusions(pp), "\"u.h\":u.h:none \"u.h\":u.h:guard")
+    t |> equal(inclusions(pp), "\"u.h\":./u.h:none \"u.h\":./u.h:guard")
 }
 
 [test(description = "a diagnostic and a pragma ledger entry carry the presumed line and file #line gives their place")]
@@ -753,7 +753,7 @@ def test_import(t : T?) {
     var pp <- started([("main.c", "#include \"i.h\"\n#import \"i.h\"\n#import \"j.h\"\n#import \"j.h\"\n#include \"j.h\"\n#import\n#import \"k.h\"\n#include \"k.h\"\n"),
                        ("i.h", "i\n"), ("j.h", "j\n"), ("k.h", "k\n")])
     t |> equal(stream(pp), "i j k")
-    t |> equal(inclusions(pp), "\"i.h\":i.h:none \"i.h\":i.h:pragma_once \"j.h\":j.h:none \"j.h\":j.h:pragma_once \"j.h\":j.h:pragma_once \"k.h\":k.h:none \"k.h\":k.h:pragma_once")
+    t |> equal(inclusions(pp), "\"i.h\":./i.h:none \"i.h\":./i.h:pragma_once \"j.h\":./j.h:none \"j.h\":./j.h:pragma_once \"j.h\":./j.h:pragma_once \"k.h\":./k.h:none \"k.h\":./k.h:pragma_once")
     t |> equal(diagnostics(pp), "E 6:8 expected \"FILENAME\" or <FILENAME>")
 }
 
@@ -762,7 +762,7 @@ def test_include_read_fails(t : T?) {
     var pp : Preprocessor
     t |> success(pp_start(pp, new ReadFailsProvider(), "main.c", array<string>(), array<string>()))
     t |> equal(stream(pp), "")
-    t |> equal(diagnostics(pp), "F 1:10 cannot read 'x.h'")
+    t |> equal(diagnostics(pp), "F 1:10 cannot read './x.h'")
     t |> equal(inclusions(pp), "\"x.h\":-:not_found")
 }
 
@@ -1239,7 +1239,7 @@ def test_pragma_system_header_hides_warnings(t : T?) {
         while (pp_next_token(pp)) {
             pass
         }
-        t |> equal(placed_diagnostics(pp), "W h.h:2:9 'W0' macro redefined | W h.h:6:2 hw | E h.h:7:8 expected value in expression | E h.h:21:2 #elifdef without #if | F h.h:26:15 'nothere.h' file not found")
+        t |> equal(placed_diagnostics(pp), "W ./h.h:2:9 'W0' macro redefined | W ./h.h:6:2 hw | E ./h.h:7:8 expected value in expression | E ./h.h:21:2 #elifdef without #if | F ./h.h:26:15 'nothere.h' file not found")
         var lexer_warnings = 0
         for (d in pp.lx.diags) {
             lexer_warnings += d.warning ? 1 : 0
@@ -1264,7 +1264,7 @@ def test_pragma_system_header_per_inclusion(t : T?) {
     while (pp_next_token(twice)) {
         pass
     }
-    t |> equal(placed_diagnostics(twice), "W twice.h:3:9 'T' macro redefined | W twice.h:3:9 'T' macro redefined")
+    t |> equal(placed_diagnostics(twice), "W ./twice.h:3:9 'T' macro redefined | W ./twice.h:3:9 'T' macro redefined")
     var nest <- started([("main.c", "#include \"outer.h\"\n"), ("outer.h", "#pragma GCC system_header\n#include \"inner.h\"\n#define O 1\n#define O 2\n"),
                          ("inner.h", "#define I 1\n#define I 2\n")])
     while (pp_next_token(nest)) {
@@ -1289,7 +1289,7 @@ def test_system_header_pragmas_and_markers(t : T?) {
     while (pp_next_token(pw)) {
         pass
     }
-    t |> equal(placed_diagnostics(pw), "E pw.h:3:13 pe")
+    t |> equal(placed_diagnostics(pw), "E ./pw.h:3:13 pe")
     var marker <- started([("main.c", "# 1 \"marker.c\"\n# 1 \"x.h\" 1 3\n#define X 1\n#define X 2\n# 3 \"marker.c\" 2\n#define Y 1\n#define Y 2\n# 7 \"marker.c\" 3\n#define Z 1\n#define Z 2\n# 10 \"marker.c\"\n#define Q 1\n#define Q 2\n")])
     while (pp_next_token(marker)) {
         pass
@@ -1535,7 +1535,7 @@ def test_pack_unterminated(t : T?) {
     t |> equal(pack_end_rows([("main.c", "#pragma pack(push, 2)\nint x;\n#pragma pack(push, 4)\n#pragma pack(push, r, 8)\n#pragma pack(pop)\n")]),
                "main.c 3:9 {what} | main.c 1:9 {what}")
     t |> equal(pack_end_rows([("main.c", "#pragma pack(push)\n#pragma pack(4)\n")]), "main.c 1:9 {what}")
-    t |> equal(pack_end_rows([("main.c", "#include \"uh.h\"\nint y;\n"), ("uh.h", "#pragma pack(push, 1)\n")]), "uh.h 1:9 {what}")
+    t |> equal(pack_end_rows([("main.c", "#include \"uh.h\"\nint y;\n"), ("uh.h", "#pragma pack(push, 1)\n")]), "./uh.h 1:9 {what}")
     t |> equal(pack_end_rows([("main.c", "#include \"sh.h\"\n"), ("sh.h", "#pragma clang system_header\n#pragma pack(push, 1)\n")]), "")
     t |> equal(pack_end_rows([("main.c", "#pragma pack(push, 2)\n#pragma pack(pop)\n#pragma pack(4)\n")]), "")
 }
@@ -1560,7 +1560,7 @@ def test_pack_modified_in_include(t : T?) {
     var cases <- [("#include \"a.h\"\nint x;\n#include \"b.h\"\n#include \"c.h\"\n#pragma pack()\n#include \"d.h\"\n", "main.c 1:10 {what}"),
                   ("#pragma pack(4)\n#include \"f.h\"\n#include \"a.h\"\n", "main.c 3:10 {what}"),
                   ("#include \"e.h\"\n", "main.c 1:10 {what}"),
-                  ("#include \"g.h\"\n#include \"s.h\"\n", "g.h 2:10 {what} | main.c 2:10 {what}"),
+                  ("#include \"g.h\"\n#include \"s.h\"\n", "./g.h 2:10 {what} | main.c 2:10 {what}"),
                   ("#pragma pack(2)\n#include \"d.h\"\n", "main.c 2:10 {what}"),
                   ("#include \"a.h\"\n#include \"a.h\"\n", "main.c 1:10 {what}"),
                   ("#include \"r.h\"\n#include \"e8.h\"\n", "main.c 2:10 {what}"),

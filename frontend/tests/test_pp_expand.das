@@ -294,7 +294,7 @@ def test_paste_error_printed_as_clang(t : T?) {
 [test(description = "__COUNTER__ counts from 0, __INCLUDE_LEVEL__ the files open below the current, __BASE_FILE__ the main file, and __DATE__, __TIME__, __TIMESTAMP__ the start's time in UTC")]
 def test_builtins(t : T?) {
     let r = expanded("__COUNTER__ __COUNTER__ __INCLUDE_LEVEL__\n#include \"h.h\"\n__DATE__ __TIME__ __TIMESTAMP__\n", [("h.h", "__INCLUDE_LEVEL__ __BASE_FILE__ __FILE__ __COUNTER__\n")])
-    t |> equal(r.out, "0 1 0 | 1 \"main.c\" \"h.h\" 2 | \"Sep  9 2001\" \"01:46:40\" \"Sun Sep  9 01:46:40 2001\"")
+    t |> equal(r.out, "0 1 0 | 1 \"main.c\" \"./h.h\" 2 | \"Sep  9 2001\" \"01:46:40\" \"Sun Sep  9 01:46:40 2001\"")
     t |> equal(expanded("#define __LINE__ mine\n__LINE__\n").out, "mine")
     for (epoch, shown in [951782400l, 0l], ["\"Feb 29 2000\" \"00:00:00\" \"Tue Feb 29 00:00:00 2000\"", "\"Jan  1 1970\" \"00:00:00\" \"Thu Jan  1 00:00:00 1970\""]) {
         var mem = new PpMemoryProvider()
