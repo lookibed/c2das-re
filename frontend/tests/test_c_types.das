@@ -289,3 +289,49 @@ def test_negative_array_sizes(t : T?) {
         t |> equal(types_of(row._0), row._1)
     }
 }
+
+[test(description = "the attribute table: each attribute's verdict at each kind of declaration, the refused ones only where clang attaches them, either spelling")]
+def test_attribute_verdicts(t : T?) {
+    let F = CAttrSite.FUNCTION
+    let S = CAttrSite.STATIC_OBJECT
+    let A = CAttrSite.AUTOMATIC
+    let D = CAttrSite.TYPEDEF
+    let U = CAttrSite.UNION
+    let O = CAttrSite.OTHER
+    let drop = CAttrVerdict.DROP
+    let read = CAttrVerdict.READ
+    let refuse = CAttrVerdict.REFUSE
+    let rows = [
+        ("constructor", F, refuse), ("__constructor__", F, refuse), ("constructor", S, drop), ("constructor", A, drop),
+        ("constructor", D, drop), ("constructor", O, drop), ("destructor", F, refuse), ("__destructor__", F, refuse),
+        ("destructor", S, drop), ("ifunc", F, refuse), ("ifunc", S, drop), ("naked", F, refuse), ("naked", S, drop),
+        ("alias", F, refuse), ("alias", S, refuse), ("alias", A, drop), ("weakref", F, refuse), ("weakref", S, refuse),
+        ("weakref", A, drop), ("cleanup", A, refuse), ("__cleanup__", A, refuse), ("cleanup", S, drop), ("cleanup", F, drop),
+        ("cleanup", O, drop), ("transparent_union", U, refuse), ("transparent_union", D, drop), ("transparent_union", O, drop),
+        ("packed", O, read), ("__packed__", U, read), ("aligned", D, read), ("ms_struct", O, read), ("mode", D, read),
+        ("vector_size", D, read), ("ext_vector_type", D, read), ("annotate", F, drop), ("enum_extensibility", O, drop),
+        ("flag_enum", O, drop), ("format_arg", F, drop), ("gcc_struct", O, drop), ("no_sanitize", F, drop),
+        ("noescape", O, drop), ("overloadable", F, drop), ("returns_twice", F, drop), ("tls_model", S, drop),
+        ("unavailable", F, drop), ("cold", F, drop), ("noinline", F, drop), ("weak", F, drop), ("section", S, drop),
+        ("used", S, drop), ("unknown_word", F, drop), ("__", F, drop)
+    ]
+    for (row in rows) {
+        t |> equal(c_attribute_verdict(row._0, row._1), row._2, "{row._0} at {row._1}")
+    }
+}
+
+[test(description = "an attribute the builder refuses is refused at its name, in the specifiers, after a declarator, on a pointer, around a parenthesised declarator, after a definition's declarator, on a union, after a typedef of a union; the same attributes at a site clang ignores them type")]
+def test_attribute_refusals(t : T?) {
+    let tail = ", which acts outside the C-IR, is not typed yet"
+    t |> equal(types_of("__attribute__((cold, __constructor__)) void f(void);"), "error: t.c:1:22: the attribute '__constructor__'{tail}")
+    t |> equal(types_of("void f(void) __attribute__((destructor));"), "error: t.c:1:29: the attribute 'destructor'{tail}")
+    t |> equal(types_of("void * __attribute__((naked)) f(void);"), "error: t.c:1:23: the attribute 'naked'{tail}")
+    t |> equal(types_of("int (__attribute__((ifunc(\"r\"))) f)(void);"), "error: t.c:1:21: the attribute 'ifunc'{tail}")
+    t |> equal(types_of("void f(void) __attribute__((constructor)) \{\}"), "error: t.c:1:29: the attribute 'constructor'{tail}")
+    t |> equal(types_of("union U \{ int a; \} __attribute__((transparent_union));"), "error: t.c:1:35: the attribute 'transparent_union'{tail}")
+    t |> equal(types_of("typedef union \{ int a; \} U __attribute__((transparent_union));"), "error: t.c:1:43: the attribute 'transparent_union'{tail}")
+    t |> equal(types_of("void f(void) \{ int v __attribute__((cleanup(g))) = 1; \}"), "error: t.c:1:37: the attribute 'cleanup'{tail}")
+    t |> equal(types_of("int v __attribute__((constructor, naked, cleanup(f), ifunc(\"r\")));"), "int:32:true:int")
+    t |> equal(types_of("void f(void) \{ static int v __attribute__((cleanup(g))) = 1; \}"), "void func:0::false int:32:true:int")
+    t |> equal(types_of("struct S \{ int a; \} __attribute__((transparent_union));"), "tag:0 int:32:true:int")
+}

@@ -1022,3 +1022,61 @@ def test_file_macro(t : T?) {
         delete d
     }
 }
+
+[test(description = "an attribute whose effect the converted program would not have - constructor, destructor, cleanup on an automatic variable, alias, ifunc, naked, weakref, transparent_union on a union - refused by Dumper C where Dumper A refuses it, at the attribute's name as the source spells it", timeout = 600)]
+def test_dumper_c_attributes_refused(t : T?) {
+    let rows = [
+        // probe: d1b_ctor, Dumper A refuses at 3:16
+        ("d1b_ctor.c", "#include <stdio.h>\nint g = 1;\n__attribute__((constructor)) static void init(void) \{ g = 7; \}\nint main(void)\{ printf(\"%d\\n\", g); return 0; \}\n", "3:16: the attribute 'constructor', which acts outside the C-IR, is not typed yet"),
+        // probe: ctor_proto, Dumper A refuses at 4:39
+        ("ctor_proto.c", "#include <stdio.h>\n#include <stdlib.h>\nint g = 1;\nstatic void init(void) __attribute__((constructor));\nstatic void init(void) \{ g = 7; \}\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "4:39: the attribute 'constructor', which acts outside the C-IR, is not typed yet"),
+        // probe: ctor_defafter, Dumper A refuses at 4:39
+        ("ctor_defafter.c", "#include <stdio.h>\n#include <stdlib.h>\nint g = 1;\nstatic void init(void) __attribute__((constructor)) \{ g = 7; \}\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "4:39: the attribute 'constructor', which acts outside the C-IR, is not typed yet"),
+        // probe: ctor_prio, Dumper A refuses at 4:16
+        ("ctor_prio.c", "#include <stdio.h>\n#include <stdlib.h>\nint g = 1;\n__attribute__((constructor(200))) static void b(void) \{ g = g * 10 + 2; \}\n__attribute__((constructor(150))) static void a(void) \{ g = g * 10 + 1; \}\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "4:16: the attribute 'constructor', which acts outside the C-IR, is not typed yet"),
+        // probe: ctor_prio_reserved, Dumper A refuses at 4:16
+        ("ctor_prio_reserved.c", "#include <stdio.h>\n#include <stdlib.h>\nint g = 1;\n__attribute__((constructor(50))) static void a(void) \{ g = 9; \}\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "4:16: the attribute 'constructor', which acts outside the C-IR, is not typed yet"),
+        // probe: ctor_macro, Dumper A refuses at 5:1
+        ("ctor_macro.c", "#include <stdio.h>\n#include <stdlib.h>\n#define CTOR __attribute__((constructor))\nint g = 1;\nCTOR static void init(void) \{ g = 7; \}\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "5:1: the attribute 'constructor', which acts outside the C-IR, is not typed yet"),
+        // probe: ctor_multi, Dumper A refuses at 4:22
+        ("ctor_multi.c", "#include <stdio.h>\n#include <stdlib.h>\nint g = 1;\n__attribute__((cold, constructor)) static void init(void) \{ g = 7; \}\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "4:22: the attribute 'constructor', which acts outside the C-IR, is not typed yet"),
+        // probe: ctor_uscore, Dumper A refuses at 4:16
+        ("ctor_uscore.c", "#include <stdio.h>\n#include <stdlib.h>\nint g = 1;\n__attribute__((__constructor__)) static void init(void) \{ g = 7; \}\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "4:16: the attribute '__constructor__', which acts outside the C-IR, is not typed yet"),
+        // probe: ctor_attr_kw, Dumper A refuses at 4:14
+        ("ctor_attr_kw.c", "#include <stdio.h>\n#include <stdlib.h>\nint g = 1;\n__attribute((constructor)) static void init(void) \{ g = 7; \}\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "4:14: the attribute 'constructor', which acts outside the C-IR, is not typed yet"),
+        // probe: dtor, Dumper A refuses at 3:16
+        ("dtor.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((destructor)) static void fin(void) \{ printf(\"bye\\n\"); \}\nint main(void) \{ printf(\"hi\\n\"); return 0; \}\n", "3:16: the attribute 'destructor', which acts outside the C-IR, is not typed yet"),
+        // probe: dtor_proto, Dumper A refuses at 3:38
+        ("dtor_proto.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic void fin(void) __attribute__((destructor));\nstatic void fin(void) \{ printf(\"bye\\n\"); \}\nint main(void) \{ printf(\"hi\\n\"); return 0; \}\n", "3:38: the attribute 'destructor', which acts outside the C-IR, is not typed yet"),
+        // probe: dtor_prio, Dumper A refuses at 3:16
+        ("dtor_prio.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((destructor(200))) static void b(void) \{ printf(\"b\\n\"); \}\n__attribute__((destructor(150))) static void a(void) \{ printf(\"a\\n\"); \}\nint main(void) \{ printf(\"hi\\n\"); return 0; \}\n", "3:16: the attribute 'destructor', which acts outside the C-IR, is not typed yet"),
+        // probe: cleanup_local, Dumper A refuses at 4:41
+        ("cleanup_local.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic void done(int *p) \{ printf(\"cleanup %d\\n\", *p); \}\nint main(void) \{ \{ int v __attribute__((cleanup(done))) = 3; printf(\"in %d\\n\", v); v = 4; \} printf(\"out\\n\"); return 0; \}\n", "4:41: the attribute 'cleanup', which acts outside the C-IR, is not typed yet"),
+        // probe: cleanup_early_ret, Dumper A refuses at 4:44
+        ("cleanup_early_ret.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic void done(int *p) \{ printf(\"cleanup %d\\n\", *p); \}\nstatic int f(int x) \{ int v __attribute__((cleanup(done))) = x; if (x > 1) return 10; return 20; \}\nint main(void) \{ printf(\"%d\\n\", f(2)); return 0; \}\n", "4:44: the attribute 'cleanup', which acts outside the C-IR, is not typed yet"),
+        // probe: alias_fn, Dumper A refuses at 4:28
+        ("alias_fn.c", "#include <stdio.h>\n#include <stdlib.h>\nint f(void) \{ return 3; \}\nint g(void) __attribute__((alias(\"f\")));\nint main(void) \{ printf(\"%d\\n\", g()); return 0; \}\n", "4:28: the attribute 'alias', which acts outside the C-IR, is not typed yet"),
+        // probe: alias_var, Dumper A refuses at 4:29
+        ("alias_var.c", "#include <stdio.h>\n#include <stdlib.h>\nint v = 8;\nextern int w __attribute__((alias(\"v\")));\nint main(void) \{ w = 9; printf(\"%d\\n\", v); return 0; \}\n", "4:29: the attribute 'alias', which acts outside the C-IR, is not typed yet"),
+        // probe: alias_missing, Dumper A refuses at 3:28
+        ("alias_missing.c", "#include <stdio.h>\n#include <stdlib.h>\nint g(void) __attribute__((alias(\"nosuch\")));\nint main(void) \{ printf(\"%d\\n\", g()); return 0; \}\n", "3:28: the attribute 'alias', which acts outside the C-IR, is not typed yet"),
+        // probe: ifunc_fn, Dumper A refuses at 5:28
+        ("ifunc_fn.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic int impl(void) \{ return 5; \}\nstatic void *resolve(void) \{ return (void *)impl; \}\nint f(void) __attribute__((ifunc(\"resolve\")));\nint main(void) \{ printf(\"%d\\n\", f()); return 0; \}\n", "5:28: the attribute 'ifunc', which acts outside the C-IR, is not typed yet"),
+        // probe: naked_fn, Dumper A refuses at 3:16
+        ("naked_fn.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((naked)) static int f(void) \{ __asm__(\"movl $5, %eax\\n\\tret\"); \}\nint main(void) \{ printf(\"%d\\n\", f()); return 0; \}\n", "3:16: the attribute 'naked', which acts outside the C-IR, is not typed yet"),
+        // probe: weakref_fn, Dumper A refuses at 4:36
+        ("weakref_fn.c", "#include <stdio.h>\n#include <stdlib.h>\nint impl(void) \{ return 6; \}\nstatic int wr(void) __attribute__((weakref(\"impl\")));\nint main(void) \{ printf(\"%d\\n\", wr()); return 0; \}\n", "4:36: the attribute 'weakref', which acts outside the C-IR, is not typed yet"),
+        // probe: tunion_tag, Dumper A refuses at 3:47
+        ("tunion_tag.c", "#include <stdio.h>\n#include <stdlib.h>\nunion U \{ int *ip; long *lp; \} __attribute__((transparent_union));\nstatic int f(union U u) \{ return *u.ip + 1; \}\nint main(void) \{ int x = 41; printf(\"%d\\n\", f(&x)); return 0; \}\n", "3:47: the attribute 'transparent_union', which acts outside the C-IR, is not typed yet"),
+        // probe: tunion_typedef, Dumper A refuses at 3:55
+        ("tunion_typedef.c", "#include <stdio.h>\n#include <stdlib.h>\ntypedef union \{ int *ip; long *lp; \} U __attribute__((transparent_union));\nstatic int f(U u) \{ return *u.ip + 1; \}\nint main(void) \{ int x = 41; printf(\"%d\\n\", f(&x)); return 0; \}\n", "3:55: the attribute 'transparent_union', which acts outside the C-IR, is not typed yet")
+    ]
+    for (row in rows) {
+        t |> equal(both_refuse(row._0, row._1), row._2)
+    }
+}
+
+[test(description = "attributes clang ignores at their site or that change nothing for a run - constructor, cleanup, naked and ms_struct on a variable, transparent_union on a struct, annotate, enum_extensibility, flag_enum, format_arg, gcc_struct, no_sanitize, noescape, overloadable, returns_twice, tls_model, unavailable, cold, noinline, always_inline, weak on a definition, section - pass through Dumper C, which prints what the native build prints", timeout = 600)]
+def test_dumper_c_attributes_dropped(t : T?) {
+    matches_native(t, "attributes")
+}
