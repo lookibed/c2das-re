@@ -165,6 +165,9 @@ expansion spells them (equal locations keep the visit order); the dump numbers t
 at each key in tree order, each node id once, before the walk. A node's instance is its ordinal
 at its key. Where the pass meets the key and the two counts differ, or the ordinal has no cursor,
 the node fails closed at its location; a key the pass never meets pairs nothing, as before.
+A designation's index expressions (`[n - 1] = ...`) are the syntactic form's alone, which libclang
+walks; the dump writes an initializer list's semantic form, which holds none of them, so the pass
+counts no enum constant reference nor trait under them (`designated_value`).
 Families keyed so: typedef declarations (`TypedefDecl`), enum definitions (`EnumDecl` with
 enumerators), record definitions (`RecordDecl` with `completeDefinition`), and references to enum
 constants (`DeclRefExpr` whose declaration is an `EnumConstantDecl`), each naming its own enum's
