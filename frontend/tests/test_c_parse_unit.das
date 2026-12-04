@@ -502,6 +502,32 @@ def test_pragma_operand_reads(t : T?) {
     }
 }
 
+[test(description = "a macro expanding to one token clang expands in place - object-like, or function-like with that token no parameter, the token no enabled macro's name - is no macro the rest of a #pragma line goes on after: an ignored pack's rest is dropped; a longer, nested or parameter expansion hands the rest on (clang 22.1.8 -fsyntax-only: probes c4fix, pragma6/n6_mixed_one_line.c, b5/w5.c)")]
+def test_pragma_operand_trivial_expansion(t : T?) {
+    let cases = fixed_array(
+        ("#define foo bar\n#pragma pack(foo)\nint x;\n", ""), ("#define foo\n#pragma pack(foo)\nint x;\n", ""),
+        ("#define push bar\n_Pragma(\"pack(push)\") _Pragma(\"pack(4)\") _Pragma(\"pack(pop)\") int e;\n", ""),
+        ("#define foo bar\n_Pragma(\"pack(foo)\") int x;\n", ""), ("#define foo bar\n#pragma pack(foo) junk\nint x;\n", ""),
+        ("#define foo bar\n#pragma pack(foo, 4)\nint x;\n", ""), ("#define foo bar\n#pragma pack(push, 4 foo)\nint x;\n", ""),
+        ("#define foo +\n#pragma pack(foo)\nint x;\n", ""), ("#define G() bar\n#pragma pack(G())\nint x;\n", ""),
+        ("#define G(a) bar\n#pragma pack(G(1))\nint x;\n", ""), ("#define bar bar\n#pragma pack(bar)\nint x;\n", ""),
+        ("#define foo \"s\"\n#pragma pack(foo)\nint x;\n", ""),
+        ("#define P(x) _Pragma(#x)\n#define foo bar\nP(pack(foo)) int x;\n", ""),
+        ("#define foo bar\nstruct S \{ int a;\n#pragma pack(foo)\n int b; \};\n", ""), ("#define foo bar\nvoid f(void) \{\n#pragma pack(foo)\n\}\n", ""))
+    for (c in cases) {
+        t |> equal(source_error(c._0), c._1, c._0)
+    }
+    let places = fixed_array( // clang refuses each at this place; the token there is one the parser names in its own words
+        ("#define foo bar\n#define baz foo\n#pragma pack(baz)\nint x;\n", "main.c:3:17: "), ("#define F(a) a\n#pragma pack(F(bar))\nint x;\n", "main.c:2:20: "),
+        ("#define foo 4 bar\n#pragma pack(foo)\nint x;\n", "main.c:2:17: "), ("#define foo push bar\n#pragma pack(foo)\nint x;\n", "main.c:2:17: "),
+        ("#define foo bar )\n#pragma pack(foo\nint x;\n", "main.c:2:14: "), ("#define bar(x) x\n#define foo bar\n#pragma pack(foo)\nint x;\n", "main.c:3:17: "),
+        ("#define foo __FILE__\n#pragma pack(foo)\nint x;\n", "main.c:2:17: "))
+    for (c in places) {
+        let err = source_error(c._0)
+        t |> success(starts_with(err, c._1), "{c._0}: {err}")
+    }
+}
+
 [test(description = "a pack or STDC pragma's annotation is passed by where clang's parser takes it - file scope, a statement's place, a record's members, any declaration specifiers, a compound statement's start for STDC - and refused elsewhere with clang's text at clang's place (clang 22.1.8 -fsyntax-only, probes in compare/pp/fixtures/pp6/pragma_operands)")]
 def test_pragma_annotation_positions(t : T?) {
     let dir = "compare/pp/fixtures/pp6/pragma_operands"

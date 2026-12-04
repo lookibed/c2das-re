@@ -134,16 +134,18 @@ operand the outer handler reads like any other, consumed and never applied, so i
 (`parser_pragma_well_formed`); a malformed one gives its warnings and the read goes on. An entry
 another `_Pragma` makes while pulling is `unprinted`.
 
-Where the reading ends decides what follows it (`operands_close`). When the last token read came
-from a macro or is an annotation, and the line was not read to its end, the rest of the line,
-macro-expanded, and an OTHER token at the line's end - clang's end of directive, which no C token
-is - go on to the token stream ahead of the next line's tokens (`read_raw`), so the C parser meets
-them and refuses them by context at clang's place; else the rest is dropped unread. A `_Pragma` a
-macro's expansion made, and a pragma run while an outer one's operands are pulled, drop their rest
-too, as clang does. A well-formed `STDC` switch with a token after its value hands its line's end on
-alone, the token itself not. `push_macro`, `pop_macro`, `message` and `GCC warning`/`error` meeting
-an annotation where their grammar wants another token are their error there; `#pragma message` with
-no parenthesized string is clang's error in both views, a well-formed one its warning, the text.
+Where the reading ends decides what follows it (`operands_close`). When the last token read came from a macro or
+is an annotation, and the line was not read to its end, the rest of the line, macro-expanded, and an OTHER token
+at the line's end - clang's end of directive, which no C token is - go on to the token stream ahead of the next
+line's tokens (`read_raw`), so the C parser meets them and refuses them by context at clang's place; else the
+rest is dropped unread. A macro clang expands in place - one token, written in its body, that names no other
+macro, called from the line itself (`expanded_in_place`, clang's trivial single-token expansion) - leaves no
+expansion under way, so its token counts as the line's own. A `_Pragma` a macro's expansion made, and a pragma
+run while an outer one's operands are pulled, drop their rest too, as clang does. A well-formed `STDC` switch
+with a token after its value hands its line's end on alone, the token itself not. `push_macro`, `pop_macro`,
+`message` and `GCC warning`/`error` meeting an annotation where their grammar wants another token are their
+error there; `#pragma message` with no parenthesized string is clang's error in both views, a well-formed one
+its warning, the text.
 
 ## 105. Pragma annotations in the C grammar {#pp-pragma-annotations}
 

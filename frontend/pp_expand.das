@@ -1744,13 +1744,26 @@ def private pull_operand(var ex : PpExpander; var pp : Preprocessor; raw : bool)
         ex.pull_ended = true
         return false
     }
-    ex.pull_last_macro = t.call >= 0 || t.made
+    ex.pull_last_macro = (t.call >= 0 && !expanded_in_place(ex, pp, t)) || t.made
     let at = length(pp.line_text)
     put_spelling(ex, pp, t, pp.line_text)
     let place = pp_diag_place(pp, t)
     pp.line |> push(PpHeld(kind = t.tok.kind, sym = t.tok.sym, file = place.file, offset = place.offset, line = place.line, col = place.col,
                            at = at, len = length(pp.line_text) - at, has_space = t.tok.has_space, spelling = place.spelling))
     return true
+}
+
+//! whether `t` is the one token of a macro called from the source that clang expands in place, no
+//! expansion of its own under way after it: its body that token alone, written there (no argument
+//! copy), and no name of another macro (clang's `isTrivialSingleTokenExpansion`)
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-operands")]
+def private expanded_in_place(ex : PpExpander; pp : Preprocessor; t : PpOutToken) : bool {
+    let call & = unsafe(pp.expansion.calls[t.call])
+    return false if (call.parent >= 0 || t.copy != 0)
+    let m & = unsafe(pp.macros[call.macro])
+    return false if (m.count != 1)
+    let sym = pp.macro_body[m.first].sym
+    return sym == m.name || (!pp_defined(pp, sym) && !key_exists(ex.builtin_of, sym))
 }
 
 //! the operands' reading ended as clang's handler ends it: when the last one read came from a macro,
