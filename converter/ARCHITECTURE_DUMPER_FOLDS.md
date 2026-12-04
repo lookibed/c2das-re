@@ -16,7 +16,7 @@ a static-storage variable with an initializer, in the initializer's cursor tree
 the walk met before, so a file included twice gives each inclusion its own), and the dump joins
 that tree to its own by position ([the join](#fold-join)). `long double` is `double`
 (`docs/c-ir-spec.md:65`), so its folds are `double`'s: a unit whose static initializers hold a
-`long double` node, or a `sizeof`, `_Alignof` or `offsetof` (whose value the layout of `long double`
+`long double` node, or a `sizeof` or `_Alignof` (whose value the layout of `long double`
 sets: `sizeof(long double) << 40 >> 40` is 8), takes its folds from the parse with `-mlong-double-64`
 (`refold_static_folds`), never the 80-bit evaluation (`1.0L / 3.0L` upward is 0.33333333333333337, as the native build
 with `-mlong-double-64` gives).
@@ -81,16 +81,19 @@ the two trees in lockstep: a node is paired with the cursor at its place where b
 (the kinds libclang exposes as `UnexposedExpr`, `__builtin_choose_expr` among them, counted as
 that), one operator and one count of expression operands (a `sizeof` or `_Alignof` shaped without its
 operand: libclang exposes a type operand's expressions, `sizeof(char[n])`'s `n`, the dump does not); an implicit conversion or `ConstantExpr`
-only one tree holds is passed over. An initializer list's items are paired by position where the
-dump's semantic list and libclang's syntactic list have items of one shape each (kinds, operators,
-integer literals' values); else each syntactic item is placed where C places it (one past the last placed,
-a designation `[i]` at clang's fold of its index, `.m` at its member's index in the list's struct,
-a later item over an earlier one), where every place is a
-list on both sides or on neither (`designated_places`); under elided braces, ranges, several
-designators or an anonymous member's designation each semantic leaf is paired with
-the syntactic leaf of its shape and first token, the leaves alike in every fold being
-interchangeable, else the one whose last token is spelled where the item's is; the end's place is
-only that check. A node where the trees part, and everything under it, is paired with none.
+only one tree holds is passed over.
+
+An initializer list is paired leaf by leaf. Clang's semantic form of a list (the dump's) holds one
+entry per subobject, with elided braces restored, designators resolved, a range's value at each of
+its elements and a later item over an earlier one, and its leaves are the very expressions of the
+syntactic form (libclang's), converted to the subobject's type; designations, ranges and elided
+braces exist only in the syntactic form, where libclang spells `[i ... j]` and `[i][j]` alike. So a
+semantic leaf is paired with the syntactic leaf of its shape, its type and the places of its nodes'
+first tokens (`pair_list_items`: each `X(n)` of an X-macro list has one first token, but its
+argument's tokens are spelled apart). Leaves alike in all three are one token sequence up to the
+tokens no node begins at, type names: where their folds differ, the nodes' types and the values of
+their `sizeof` and `_Alignof` tell them apart (`sizeof(char[n])`); leaves alike in those too hold
+the same folds, and any of them gives the item its folds. A node where the trees part, and everything under it, is paired with none.
 
 A node paired with no fold keeps its spelling where it needs none: das computes it as clang folds
 it. Where it may need one (an integer operation whose operands das computes and which itself it
