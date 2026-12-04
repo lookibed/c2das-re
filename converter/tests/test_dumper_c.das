@@ -1429,3 +1429,52 @@ def test_file_macro_from_root(t : T?) {
     t |> equal(both_dumpers("{top}/eq/m.c", DumpInputs()), "")
     t |> equal(both_dumpers("{top}/o1/src/line.c", DumpInputs()), "")
 }
+
+[test(description = "clang's own error text names a file by the path the converter was given, as the dumper's own refusals do: libclang's first error in a header two folders deep and in the main file, the layout guard's quoted error in a header and in the main file, a clang child's diagnostics with their include stack; the main file and the sidecar given relative and absolute; every named path exists as given", timeout = 900)]
+def test_clang_text_names(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/clang_text"
+    mkdir_rec("{top}/inc")
+    mkdir_rec("{top}/src")
+    let files <- [
+        ("inc/mid.h", "#include \"bad.h\"\n"),
+        ("inc/bad.h", "static int broken(void) \{ return undeclared_name; \}\n"),
+        ("inc/arm.h", "#ifdef __clang__\n#error the clang arm\n#else\nstruct late \{ int v; \};\n#endif\n"),
+        ("src/b.c", "#include \"mid.h\"\nint main(void) \{ return 0; \}\n"),
+        ("src/c.c", "int main(void) \{ return missing_x; \}\n"),
+        ("src/g.c", "#include \"arm.h\"\nint main(void) \{ return 0; \}\n"),
+        ("src/h.c", "#ifdef __clang__\n#error the clang arm\n#else\nstruct late \{ int v; \};\n#endif\nint main(void) \{ return 0; \}\n"),
+        ("p.c2das", "\{\"include_dirs\": [\"inc\"], \"program_root\": \".\"\}\n")
+    ]
+    for (f in files) {
+        fwrite(path_join(top, f._0), f._1)
+    }
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    for (given in [top, "{up}{top}"]) {
+        var inscope rows = [
+            ("b.c", "{given}/inc/bad.h", "libclang: {given}/inc/bad.h:1:34: error: use of undeclared identifier 'undeclared_name'"),
+            ("c.c", "{given}/src/c.c", "libclang: {given}/src/c.c:1:25: error: use of undeclared identifier 'missing_x'"),
+            ("g.c", "{given}/inc/arm.h", "(that pass met an error: {given}/inc/arm.h:2:2: error: the clang arm)"),
+            ("h.c", "{given}/src/h.c", "(that pass met an error: {given}/src/h.c:2:2: error: the clang arm)")
+        ]
+        for (row in rows) {
+            let res <- convert("{given}/src/{row._0}", "{top}/w{length(given)}{row._0}", "linux", "", "{given}/p.c2das")
+            t |> equal(res.ok, false, row._0)
+            t |> success(find(res.error, row._2) >= 0, "{row._2}\n{res.error}")
+            t |> success(stat(row._1).is_reg, row._1)
+        }
+        // a clang child run from the root as the dump runs it: each diagnostic and include-stack line
+        var d = new Dumper
+        dump_tu(*d, "{given}/src/b.c", target_lp64_linux(), default_clang(), DumpInputs(include_dirs <- ["{given}/inc"], program_root = "{given}/."))
+        var out : string
+        let rc = run_and_capture([default_clang(), "-fsyntax-only", "-working-directory", top, "-Iinc", "src/b.c"], out, 60.0)
+        t |> success(rc != 0, out)
+        let text = clang_text(d.clang_names, out)
+        for (line in ["In file included from {given}/src/b.c:1:", "In file included from {given}/inc/mid.h:1:", "{given}/inc/bad.h:1:34: error: use of undeclared identifier 'undeclared_name'"]) {
+            t |> success(find(text, "{line}\n") >= 0, "{line}\n{text}")
+        }
+        t |> success(find(out, "In file included from src/b.c:1:\n") >= 0, out)
+        unsafe {
+            delete d
+        }
+    }
+}

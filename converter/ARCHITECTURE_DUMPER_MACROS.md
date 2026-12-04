@@ -162,7 +162,11 @@ include's) under that folder as the converter spells it, the longest first; any 
 name under the root as the converter spells it; an absolute name or a buffer's (`<built-in>`) as
 clang gives it. So `CirLoc.file`, `MacroDef.file`, the instance keys, the program-folder test,
 the per-file sidecar options and every file read past the dump take one text whatever folder
-the converter runs in.
+the converter runs in. The text of clang's own that the dumper quotes names files the same way:
+a libclang diagnostic is worded from its location (the file through `file_name`, line, column),
+severity, spelling and option, as `clang_formatDiagnostic` words it; a clang child's diagnostics
+(`clang_text`) have the file each diagnostic line and each `In file included from` line starts
+with read through `clang_name`.
 
 Dumper C's preprocessor gives `__FILE__` and `__BASE_FILE__` the same names
 (`frontend/ARCHITECTURE_EXPAND.md` section 36) by `file_macro_map`: the main file's name and its

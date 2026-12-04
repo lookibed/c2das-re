@@ -2395,7 +2395,7 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
             var diag = clang_getDiagnostic(unit, i)
             let severity = clang_getDiagnosticSeverity(diag)
             if (empty(d.error) && (severity == CXDiagnosticSeverity.Error || severity == CXDiagnosticSeverity.Fatal)) {
-                d.error = "libclang: {string(clang_formatDiagnostic(diag, clang_defaultDiagnosticDisplayOptions()))}"
+                d.error = "libclang: {diagnostic_text(d.clang_names, diag)}"
             }
             clang_disposeDiagnostic(diag)
         }
@@ -6196,7 +6196,7 @@ def private check_layouts(var d : Dumper; frontend : array<string>; inputs : arr
             var diag = clang_getDiagnostic(unit, i)
             let severity = clang_getDiagnosticSeverity(diag)
             if (empty(stopped) && (severity == CXDiagnosticSeverity.Error || severity == CXDiagnosticSeverity.Fatal)) {
-                stopped = string(clang_formatDiagnostic(diag, clang_defaultDiagnosticDisplayOptions()))
+                stopped = diagnostic_text(d.clang_names, diag)
             }
             clang_disposeDiagnostic(diag)
         }
@@ -6400,6 +6400,69 @@ def private clang_name(names : ClangNames; name : string) : string {
         return "{prefix.given}{slice(name, length(prefix.clang))}" if (starts_with(name, prefix.clang))
     }
     return empty(names.root) ? name : "{names.root}/{name}"
+}
+
+// the word `clang_formatDiagnostic` gives a diagnostic of `severity`
+def private severity_word(severity : CXDiagnosticSeverity) : string {
+    if (severity == CXDiagnosticSeverity.Fatal) {
+        return "fatal error"
+    } elif (severity == CXDiagnosticSeverity.Error) {
+        return "error"
+    } elif (severity == CXDiagnosticSeverity.Warning) {
+        return "warning"
+    }
+    return severity == CXDiagnosticSeverity.Note ? "note" : "ignored"
+}
+
+// libclang's diagnostic `diag` as `clang_formatDiagnostic` with the default options words it, its
+// file named as `names` reads it (`clang_name`): the path as the converter was given it
+[arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
+def private diagnostic_text(names : ClangNames; var diag : void?) : string {
+    var file : CXFile
+    var line, column, offset : uint
+    clang_getSpellingLocation(clang_getDiagnosticLocation(diag), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
+    let at = file == null ? "" : "{file_name(names, file)}:{int(line)}:{int(column)}: "
+    let option = string(clang_getDiagnosticOption(diag, null))
+    let flag = empty(option) ? "" : " [{option}]"
+    return "{at}{severity_word(clang_getDiagnosticSeverity(diag))}: {string(clang_getDiagnosticSpelling(diag))}{flag}"
+}
+
+// the text that starts an include-stack line of a clang child's diagnostics
+let private INCLUDED_FROM = "In file included from "
+
+//! The diagnostics `out` a clang child, run from the root, prints, the file each diagnostic line and
+//! each `In file included from` line (and its `from` continuation) starts with named as `names` reads
+//! it (`clang_name`): the path as the converter was given it; a name that reads no file is left as is.
+[arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
+def clang_text(names : ClangNames; out : string) : string {
+    var lines <- split(out, "\n")
+    for (line in lines) {
+        let indent = length(line) - length(strip_left(line))
+        let lead = starts_with(line, INCLUDED_FROM) ? length(INCLUDED_FROM) : indent == 0 ? 0 : starts_with(slice(line, indent), "from ") ? indent + 5 : -1
+        continue if (lead < 0)
+        let end = file_name_end(line, lead)
+        continue if (end < 0)
+        let named = clang_name(names, slice(line, lead, end))
+        if (stat(named).is_reg) {
+            line = "{slice(line, 0, lead)}{named}{slice(line, end)}"
+        }
+    }
+    return join(lines, "\n")
+}
+
+// the end of the file name of a diagnostic line `line` that starts at `lead`: the first `:` a line
+// number and a `:` or `,` follow; -1 for none
+def private file_name_end(line : string; lead : int) : int {
+    let chars <- [for (ch in line); ch]
+    for (at in range(lead + 1, length(chars))) {
+        continue if (chars[at] != ':')
+        var digit = at + 1
+        while (digit < length(chars) && is_number(chars[digit])) {
+            digit++
+        }
+        return at if (digit > at + 1 && digit < length(chars) && (chars[digit] == ':' || chars[digit] == ','))
+    }
+    return -1
 }
 
 // `path`, a folder or a file the converter names, as clang is given it run from the root spelled
@@ -6703,7 +6766,7 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     dump_args |> push_from(frontend, flags, [d.clang_names.main])
     let rc = run_and_capture(dump_args, out, 120.0)
     if (rc != 0) {
-        d.error = "clang exited {rc}:\n{out}"
+        d.error = "clang exited {rc}:\n{clang_text(d.clang_names, out)}"
         return
     }
     d.json_bytes = long_length(out)
