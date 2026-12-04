@@ -268,18 +268,27 @@ def test_tree_refusals(t : T?) {
 
 [test]
 def test_local_path_refused(t : T?) {
-    t |> run_stand_in("a converted module naming a path of the build machine: the publish refuses it naming the file and line, writes no such file and commits nothing; a variant file's recorded command is copied with the path as its base name", "c2das_ports_local_path") @(t : T?; root, clone : string) {
-        let head = git(clone, ["rev-parse", "HEAD"])
-        fwrite(path_join(root, "lua/work/variants/fast/luac/sub/deep.das"), "// deep\nlet at = \"/root/box/src/lcode.c\"\n")
+    t |> run_stand_in("a variant file's recorded command is copied with the path as its base name; a file naming a path of the build machine, written after the modules, beside a module gone from the list, a new one and a changed one: the publish refuses it naming the file and line before its first write or removal, the clone as the last publish left it", "c2das_ports_local_path") @(t : T?; root, clone : string) {
         let readable = path_join(root, "ports/variants/lua.readable.json")
         fwrite(readable, replace(fread(readable), "\"results\": \{\}", "\"results\": \{\"notes\": \"measured by /root/box/cap5.sh (ab2.sh)\"\}"))
         var out : string
-        t |> equal(publish(root, ["--repo", clone, "--no-convert", "--allow-dirty", "--commit"], out), 1, out)
-        t |> success(out |> contains("ports: {clone}/lua/fast/luac/sub/deep.das:2: let at = \"/root/box/src/lcode.c\": a path of the build machine; a file of the clone names none"), out)
-        t |> success(!fexist(path_join(clone, "lua/fast/luac/sub/deep.das")), out)
-        t |> equal(git(clone, ["rev-parse", "HEAD"]), head, out)
+        t |> equal(publish(root, ["--repo", clone, "--no-convert", "--allow-dirty", "--commit"], out), 0, out)
         let copied = fread(path_join(clone, "lua/readable/variant.json"))
         t |> success(copied |> contains("measured by cap5.sh (ab2.sh)") && !(copied |> contains("/root/")), copied)
+        let readme = fread(path_join(clone, "lua/README.md"))
+        t |> success(readme |> contains("- `readable/`: measured by cap5.sh (ab2.sh)") && !(readme |> contains("/root/")), readme)
+        let head = git(clone, ["rev-parse", "HEAD"])
+        // a module gone from the list, a new one and a changed one
+        fwrite(path_join(root, "lua/work/variants/fast/luac/sub/new.das"), "// new\n")
+        fwrite(path_join(root, "lua/work/variants/fast/luac/program.modules.txt"), "lcode.das.inc\nlcode_cluster.das\nluac.das\nsub/new.das\n")
+        let lua_module = path_join(root, "lua/work/variants/readable/lua/lua.das")
+        fwrite(lua_module, fread(lua_module) + "// changed\n")
+        let timed = path_join(root, "ports/lua/bench/timed.lua")
+        fwrite(timed, fread(timed) + "-- measured by /root/box/cap5.sh\n")
+        let at = length(split(fread(timed), "\n")) - 1
+        t |> equal(publish(root, ["--repo", clone, "--no-convert", "--allow-dirty", "--commit"], out), 1, out)
+        t |> success(out |> contains("ports: {clone}/lua/bench/timed.lua:{at}: -- measured by /root/box/cap5.sh: a path of the build machine; a file of the clone names none"), out)
+        untouched(t, clone, head, out)
     }
 }
 

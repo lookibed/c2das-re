@@ -835,7 +835,7 @@ def render_variants(columns : array<VariantColumn>; execute_row : bool) : string
                 sources |> push("- `{c.file.name}/` speed: its search, {r.speed.over}, at c2das-re `{slice(r.speed.commit, 0, 12)}` ({r.speed.date}) on {box_label(r.speed.box, "")}, `{published_paths(r.speed.command)}`, an exclusive run on a quiet machine.")
             }
             if (!empty(r.notes)) {
-                sources |> push("- `{c.file.name}/`: {r.notes}")
+                sources |> push("- `{c.file.name}/`: {published_paths(r.notes)}")
             }
         }
         for (source, idx in labels, count()) {

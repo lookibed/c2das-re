@@ -51,9 +51,14 @@ no path. Each source of such a path is closed where it enters:
   beside it; the captures on disk keep what they recorded;
 - a variant file is copied as `variant.json` through the same rule.
 
-`write_or_log`, the one write every file of the clone passes, refuses a text that still names one,
-each line logged as `<file>:<line>: <text>`, and the file is not written; the program's publish
-fails and is not committed. The files written outside the clone (the conversion's stamp, a
+A program's publish does not touch the clone while it builds: every file it would write and every
+stale file it would remove goes into a `Stage` (`stage_file`, `drop_unlisted`), the program's
+files, its capture under `--perf` and the top-level README together, the README reading the staged
+capture and folders beside the clone's. `write_stage`, the one place that writes or removes a file
+of the clone, checks every staged text first and refuses one that still names such a path, each
+line logged as `<file>:<line>: <text>`; a refusal writes and removes nothing, so the clone stays as
+the last publish left it, and the program's publish fails and is not committed. The files written
+outside the clone (the conversion's stamp, a
 PureDOOM sync record) pass `write_work` alone. A verbatim record is exempt (`verbatim_record`):
 the raw captures the top-level README copies (`RAW_CAPTURES`) and a program's
 `perf/capture_*.json` are the measurement's record, the paths and commands of the run included,
