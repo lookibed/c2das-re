@@ -125,6 +125,37 @@ def test_library(t : T?) {
     t |> equal(types_of(LIBRARY), "error: /lib/h.h:2:9: a complex type is not typed yet")
 }
 
+// a type-changing attribute stands where Dumper A refuses the type's spelling: the declaration's
+// name, a parameter's function's name, a member's tag; on a vector of a pointer or a function, where
+// clang rejects it, at the attribute
+def private type_attribute_places(t : T?) {
+    let rows = [
+        // probe: vector_size_spec, Dumper A refuses at 2:46
+        ("void f(void);\n__attribute__((vector_size(16))) int g;", "2:38: the attribute 'vector_size'"),
+        // probe: j2b_vector_size_ret, Dumper A refuses at 3:38
+        ("int __attribute__((vector_size(16))) f(void);", "1:38: the attribute 'vector_size'"),
+        // probe: j2b_vector_size_typedef_spec, Dumper A refuses at 3:46
+        ("typedef __attribute__((vector_size(16))) int V;", "1:46: the attribute 'vector_size'"),
+        // probe: j2b_ext_vector_spec, Dumper A refuses at 3:41
+        ("__attribute__((ext_vector_type(4))) int g;", "1:41: the attribute 'ext_vector_type'"),
+        // probe: j2b_vector_size_local_spec, Dumper A refuses at 3:55
+        ("void f(void) \{ __attribute__((vector_size(16))) int v; \}", "1:53: the attribute 'vector_size'"),
+        // probe: j2b_vector_size_member, Dumper A refuses at 3:8
+        ("struct S \{ int a __attribute__((vector_size(16))); \};", "1:8: the attribute 'vector_size'"),
+        // probe: j2b_vector_size_member_anon, Dumper A refuses at 3:1
+        ("struct \{ int a __attribute__((vector_size(16))); \} s;", "1:1: the attribute 'vector_size'"),
+        // probe: j2b_vector_size_param (a definition's parameter), Dumper A refuses at 3:12
+        ("static int f(int x __attribute__((vector_size(16)))) \{ return 0; \}", "1:12: the attribute 'vector_size'"),
+        // clang refuses, probe: j2b_vector_size_fn_after (a vector of a function, at the attribute)
+        ("int f(void) __attribute__((vector_size(16)));", "1:28: the attribute 'vector_size'"),
+        // clang refuses, probe: j2b_mode_ptr_after (a mode of a pointer, at the attribute)
+        ("int *p __attribute__((mode(DI)));", "1:23: the attribute 'mode'")
+    ]
+    for (row in rows) {
+        t |> equal(types_of(row._0), "error: t.c:{row._1}, which changes a type, is not typed yet", row._0)
+    }
+}
+
 [test(description = "every construct the builder does not type yet is refused at its place")]
 def test_refusals(t : T?) {
     t |> equal(types_of("_Complex double c;"), "error: t.c:1:1: a complex type is not typed yet")
@@ -136,10 +167,15 @@ def test_refusals(t : T?) {
     t |> equal(types_of("int x __attribute__((mode(DI)));"), "error: t.c:1:5: the attribute 'mode', which changes a type, is not typed yet")
     // probe: vector_size_typedef, Dumper A refuses its type spelling at the declaration's name
     t |> equal(types_of("typedef int v4 __attribute__((__vector_size__(16)));"), "error: t.c:1:13: the attribute '__vector_size__', which changes a type, is not typed yet")
-    t |> equal(types_of("int __attribute__((vector_size(8))) *p;"), "error: t.c:1:20: the attribute 'vector_size', which changes a type, is not typed yet")
+    // probe: j2b_vector_size_spec_ptr, Dumper A refuses its type spelling at the declaration's name
+    t |> equal(types_of("int __attribute__((vector_size(8))) *p;"), "error: t.c:1:38: the attribute 'vector_size', which changes a type, is not typed yet")
+    // clang refuses, probe: j2b_vector_size_ptr (a vector of a pointer, clang's error at the attribute)
     t |> equal(types_of("int * __attribute__((mode(DI))) p;"), "error: t.c:1:22: the attribute 'mode', which changes a type, is not typed yet")
-    t |> equal(types_of("int (__attribute__((mode(DI))) p);"), "error: t.c:1:21: the attribute 'mode', which changes a type, is not typed yet")
-    t |> equal(types_of("void f(int x __attribute__((mode(DI))));"), "error: t.c:1:29: the attribute 'mode', which changes a type, is not typed yet")
+    // probe: j2b_mode_paren, j2b_vector_size_paren (Dumper A refuses at 3:39, the name)
+    t |> equal(types_of("int (__attribute__((mode(DI))) p);"), "error: t.c:1:32: the attribute 'mode', which changes a type, is not typed yet")
+    // probe: j2b_mode_param, j2b_vector_size_param (Dumper A refuses at 3:12, the function's name)
+    t |> equal(types_of("void f(int x __attribute__((mode(DI))));"), "error: t.c:1:6: the attribute 'mode', which changes a type, is not typed yet")
+    type_attribute_places(t)
     t |> equal(types_of("void f(int n) \{ int a[n]; \}"), "error: t.c:1:23: an array size other than an integer constant expression is not typed yet")
     t |> equal(types_of("int a[4294967296];"), "error: t.c:1:7: an array size below 0 or past 2^31 - 1 is not typed yet")
     t |> equal(types_of("int a[1 - 2];"), "error: t.c:1:7: 'a' declared as an array with a negative size")

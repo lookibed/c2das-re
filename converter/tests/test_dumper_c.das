@@ -1098,6 +1098,25 @@ def test_dumper_c_attributes_refused(t : T?) {
     }
 }
 
+[test(description = "a type-changing attribute in the specifiers, around a parenthesised declarator, on a parameter or a member is refused where Dumper A refuses the type's spelling: the declaration's name, the function's, the record's tag", timeout = 600)]
+def test_dumper_c_type_attribute_places(t : T?) {
+    let rows = [
+        // probe: vector_size_spec, Dumper A refuses at 2:46
+        ("vector_size_spec.c", "#include <stdio.h>\ntypedef int __attribute__((vector_size(16))) v4;\nint main(void) \{ v4 a = \{ 1, 2, 3, 4 \}; printf(\"%d\\n\", a[1]); return 0; \}\n", "2:46: the attribute 'vector_size', which changes a type, is not typed yet"),
+        // probe: j2b_vector_size_param, Dumper A refuses at 3:12
+        ("j2b_vector_size_param.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic int f(int x __attribute__((vector_size(16)))) \{ return 0; \}\nint main(void) \{ printf(\"%d\\n\", 42); return 0; \}\n", "3:12: the attribute 'vector_size', which changes a type, is not typed yet"),
+        // probe: j2b_vector_size_member, Dumper A refuses at 3:8
+        ("j2b_vector_size_member.c", "#include <stdio.h>\n#include <stdlib.h>\nstruct S \{ int a __attribute__((vector_size(16))); \};\nint main(void) \{ printf(\"%d\\n\", 42); return 0; \}\n", "3:8: the attribute 'vector_size', which changes a type, is not typed yet"),
+        // probe: j2b_vector_size_paren, Dumper A refuses at 3:39
+        ("j2b_vector_size_paren.c", "#include <stdio.h>\n#include <stdlib.h>\nint (__attribute__((vector_size(16))) g);\nint main(void) \{ printf(\"%d\\n\", 42); return 0; \}\n", "3:39: the attribute 'vector_size', which changes a type, is not typed yet"),
+        // probe: j2b_ext_vector_spec, Dumper A refuses at 3:41
+        ("j2b_ext_vector_spec.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((ext_vector_type(4))) int g;\nint main(void) \{ printf(\"%d\\n\", 42); return 0; \}\n", "3:41: the attribute 'ext_vector_type', which changes a type, is not typed yet")
+    ]
+    for (row in rows) {
+        t |> equal(both_refuse(row._0, row._1), row._2)
+    }
+}
+
 [test(description = "a program clang rejects for an attribute - a non-string argument where clang wants a string literal, a wrong argument count, an alignment no power of two, an unknown TLS model, a declaration kind clang errors on, a fallthrough outside a switch, a nonnull or format index out of the parameters - is refused by Dumper C with clang's error at clang's place", timeout = 600)]
 def test_dumper_c_attributes_rejected(t : T?) {
     let rows = [
