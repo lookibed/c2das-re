@@ -802,7 +802,7 @@ def test_dumper_c_pragma_fp(t : T?) {
     t |> success(starts_with(late, "2:9: "), late)
 }
 
-[test(description = "#pragma STDC FENV_ROUND through Dumper C: literals rounded in the mode in every context, file-scope and block-scope pragmas with a nested block's mode ending at its `}`, static initializers, enumerators, array sizes and case labels folded in each mode, automatic `const` scalars and constant aggregates folded where clang's code generation writes them as constants while run-time arithmetic stays nearest, a `const` object's value read, X-macro tables, a .def table, macro arguments and identifiers spelled like the pragma's words, infinity, -0, the largest finite under directed rounding and a clamped conversion, print what the native -O0 build prints (clang 22.1.8: probes g1b/*.c, g1/*.c)", timeout = 600)]
+[test(description = "#pragma STDC FENV_ROUND through Dumper C: literals rounded in the mode in every context, file-scope and block-scope pragmas with a nested block's mode ending at its `}`, static initializers, enumerators, array sizes and case labels folded in each mode, automatic `const` scalars and constant aggregates folded where clang's code generation writes them as constants while run-time arithmetic stays nearest, a `const` object's value read, X-macro tables, a .def table, macro arguments and identifiers spelled like the pragma's words, NaN, infinity (a literal past the largest double, a directed fold past it), -0, the largest finite under directed rounding and a clamped conversion, print what the native -O0 build prints (clang 22.1.8: probes g1b/*.c, g1/*.c)", timeout = 600)]
 def test_dumper_c_fenv_round(t : T?) {
     matches_native(t, "fenv_round")
 }

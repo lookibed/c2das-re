@@ -467,9 +467,9 @@ def test_sizeof_function(t : T?) {
     t |> equal(ir_of("unsigned long s = sizeof(int(void));"), "s=sizeof<unsigned long>=1:func")
 }
 
-[test(description = "a long double literal: under linux through x87's 64-bit value and clang's 21-digit text, under msvc a double")]
+[test(description = "a long double literal is a double, as the C-IR's long double is, under linux as under msvc: its digits rounded straight to a double (clang 22.1.8 -O0 -mlong-double-64 native: probe inffix/ld_lit.c)")]
 def test_long_double_literal(t : T?) {
-    t |> equal(ir_of("long double x = 0x1.00000000000008001p0L;"), "x=0x1p+0<long double>")
+    t |> equal(ir_of("long double x = 0x1.00000000000008001p0L;"), "x=0x1.0000000000001p+0<long double>")
     t |> equal(ir_of("long double x = 0x1.00000000000008001p0L;", true), "x=0x1.0000000000001p+0<long double>")
 }
 
