@@ -1,0 +1,12 @@
+#if PART == 1
+struct { int a; short b; } s = { 3, 4 };
+union { int i; char c[8]; } u = { 9 };
+#elif PART == 2
+struct S { FT a; char b; } s = { -7, 1 }; r = (int) (s.a / 2) + (int) sizeof(struct S) * 1000;
+#elif PART == 3
+struct S { int a; FT pad[3]; }; r = (int) sizeof(struct S);
+#elif PART == 4
+enum { E0 = sizeof(T), E1 = E0 + 1 } e = E1; typedef struct { T a; char b; } R; r += (int)sizeof(R) * 10 + e + (int)__alignof__(R);
+#elif PART == 5
+struct S { T a; char b; union { short h; T w; } u; }; struct S s = { (T)-3, 2, { 5 } }; union { T x; char c[sizeof(T) + 1]; } un = { 7 }; r = r * 100 + (int)sizeof(struct S) + (int)sizeof(un) + s.b + s.u.h + (int)s.a + (int)un.x;
+#endif

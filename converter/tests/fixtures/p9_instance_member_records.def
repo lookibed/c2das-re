@@ -1,0 +1,5 @@
+#if PART == 1
+MEMBERS
+#else
+{ struct S { int lead; union { int a; short b; }; struct { char c; }; } s; s.lead = 1; s.a = BASE; s.c = 3; struct S *p = &s; total = total * 100 + p->a + s.c + s.lead + (int)sizeof(s); }
+#endif
