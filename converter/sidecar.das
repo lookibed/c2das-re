@@ -297,8 +297,23 @@ def private read_layout(js : JsonValue?; path : string; var side : Sidecar; var 
     }
 }
 
-// `name` read beside the sidecar at `path`: itself when absolute
-def private beside(path, name : string) : string => is_absolute(name) ? name : path_join(dir_name(path), name)
+// `name` read beside the sidecar at `path`: itself when absolute, else joined to the sidecar's
+// folder, each leading `..` of `name` stepping out of a named folder of it (`sub` and `../inc` give
+// `inc`, as a build from above the sidecar spells the folder)
+def private beside(path, name : string) : string {
+    if (is_absolute(name)) {
+        return name
+    }
+    var folder <- split(dir_name(path), "/")
+    var rest <- split(name, "/")
+    while (length(rest) > 0 && rest[0] == ".." && length(folder) > 0 && !empty(folder[length(folder) - 1]) && folder[length(folder) - 1] != "." && folder[length(folder) - 1] != "..") {
+        folder |> pop()
+        rest |> erase(0)
+    }
+    let joined = join(rest, "/")
+    let top = join(folder, "/")
+    return !empty(top) ? path_join(top, joined) : starts_with(dir_name(path), "/") ? "/{joined}" : empty(joined) ? "." : joined
+}
 
 // why the sidecar document `js` at `path` is refused before its keys are read: it is no object, or
 // it holds a key outside `SIDECAR_KEYS`; "" when neither

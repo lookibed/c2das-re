@@ -6348,22 +6348,57 @@ def private input_flags(inputs : DumpInputs) : array<string> {
     return <- flags
 }
 
-//! The path prefixes a unit's `__FILE__` and `__BASE_FILE__` take another text under, as the
-//! program's own build from its root names its files: the folder of the main file spelled `c_path`,
-//! which starts the main file's name and every header's its folder resolves, then each of
-//! `include_dirs` under the program root `program_dir` (canonical, `/`-ended) as it is spelled, then
-//! the root itself, each its path under the root, `./` for the root, which clang drops with the
-//! other `.` components of a name it remaps; a folder outside the root keeps clang's name.
-[arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
-def file_macro_map(c_path, program_dir : string; include_dirs : array<string>) : array<tuple<from : string; to : string>> {
-    var map <- [(from = "{dir_name(c_path)}/", to = "{dir_name(slice(get_full_file_name(c_path), length(program_dir)))}/")]
-    for (dir in include_dirs) {
-        let full = "{get_full_file_name(dir)}/"
-        if (starts_with(full, program_dir)) {
-            map |> push((from = "{trim_suffix(dir, "/")}/", to = full == program_dir ? "./" : slice(full, length(program_dir))))
+// `path` made absolute against the working folder, its spelling kept: no link resolved, no `.` or
+// `..` component dropped
+def private spelled_absolute(path : string) : string => is_absolute(path) ? path : empty(path) ? getcwd() : "{getcwd()}/{path}"
+
+// `path` as the build from the program root spells it: its text past the root spelled `root`
+// (no `/` or `/.` at its end), then past the canonical root `program_dir`; "." for the root itself, "" for
+// a path outside the root
+def private root_spelling(path, root, program_dir : string) : string {
+    let spelled = trim_suffix(spelled_absolute(path), "/")
+    var top_spelled = trim_suffix(spelled_absolute(root), "/")
+    while (ends_with(top_spelled, "/.")) {
+        top_spelled = slice(top_spelled, 0, length(top_spelled) - 2)
+    }
+    for (top in [top_spelled, trim_suffix(program_dir, "/")]) {
+        if (spelled == top) {
+            return "."
+        } elif (starts_with(spelled, "{top}/")) {
+            return slice(spelled, length(top) + 1)
         }
     }
-    map |> push((from = program_dir, to = "./"))
+    let full = get_full_file_name(path)
+    return full == trim_suffix(program_dir, "/") ? "." : starts_with(full, program_dir) ? slice(full, length(program_dir)) : ""
+}
+
+//! The path prefixes a unit's `__FILE__` and `__BASE_FILE__` take another text under, as the
+//! program's own build from its root `root` (spelled; canonical `program_dir`, `/`-ended) names
+//! its files when run with the paths spelled from the root: the main file `c_path` itself, its
+//! folder, each of `include_dirs` and each of `include_files` under the root, each its spelling
+//! from the root, a folder `./` for the root itself, the longest prefix first; a path outside the
+//! root keeps clang's name. Clang drops no `.` component of a name only under
+//! `-fno-file-reproducible`, which the caller passes with the map.
+[arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
+def file_macro_map(c_path, root, program_dir : string; include_dirs, include_files : array<string>) : array<tuple<from : string; to : string>> {
+    var files <- [c_path]
+    files |> push_from(include_files)
+    var dirs <- empty(dir_name(c_path)) ? array<string>() : [dir_name(c_path)]
+    dirs |> push_from(include_dirs)
+    var map : array<tuple<from : string; to : string>>
+    for (file in files) {
+        let to = root_spelling(file, root, program_dir)
+        if (!empty(to)) {
+            map |> push((from = file, to = to))
+        }
+    }
+    for (dir in dirs) {
+        let to = root_spelling(dir, root, program_dir)
+        if (!empty(to)) {
+            map |> push((from = "{trim_suffix(dir, "/")}/", to = "{trim_suffix(to, "/")}/"))
+        }
+    }
+    sort(map) <| $(a, b) => length(a.from) > length(b.from)
     return <- map
 }
 
@@ -6556,7 +6591,9 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
         return
     }
     var flags <- input_flags(inputs)
-    flags |> push_from([for (prefix in file_macro_map(c_path, d.program_dir, inputs.include_dirs)); "-fmacro-prefix-map={prefix.from}={prefix.to}"])
+    let spelled_root = empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root
+    flags |> push_from([for (prefix in file_macro_map(c_path, spelled_root, d.program_dir, inputs.include_dirs, inputs.include_files)); "-fmacro-prefix-map={prefix.from}={prefix.to}"])
+    flags |> push("-fno-file-reproducible")
     collect_records(d, clang, frontend, flags)
     if (!empty(d.error)) {
         return

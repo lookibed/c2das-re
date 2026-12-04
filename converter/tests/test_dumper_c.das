@@ -987,10 +987,10 @@ def test_file_macro(t : T?) {
     let root = "converter/tests/fixtures/p9_file_macro"
     let dir = path_join(test_temp_dir(), "file_macro")
     mkdir_rec(dir)
-    let native = native_run(default_clang(), ["-w", "-working-directory", get_full_file_name(root), "-fmacro-prefix-map=./="], "main.c", path_join(get_full_file_name(dir), "native"), 60.0)
+    let native = native_run(default_clang(), ["-w", "-working-directory", get_full_file_name(root)], "main.c", path_join(get_full_file_name(dir), "native"), 60.0)
     t |> success(native.built && native.rc == 0, native.output)
-    t |> success(find(native.output, "header inc/where.h inc/beside.h main.c inc/../inc/dots.h\n") >= 0, native.output)
-    t |> success(find(native.output, "dots x/../y.c 60\n") >= 0, native.output)
+    t |> success(find(native.output, "header ./inc/where.h ./inc/beside.h main.c ././inc/../inc/dots.h\n") >= 0, native.output)
+    t |> success(find(native.output, "dots ./x/../y.c 60\n") >= 0, native.output)
     for (dumper in ["a", "c"]) {
         for (c_path in [path_join(root, "main.c"), get_full_file_name(path_join(root, "main.c"))]) {
             let work = path_join(dir, "{dumper}{length(c_path)}")
@@ -1023,7 +1023,7 @@ def test_file_macro(t : T?) {
     }
 }
 
-[test(description = "`__FILE__` of a file an include folder under the program root resolves, the main file in a subfolder: its path under the root, as the build from the root with relative `-I` prints it, the folders absolute as compare's sidecars give them or beside a sidecar named relative; the root's own prefix maps a header included by its absolute name, both dumpers alike: no path of the build machine left", timeout = 900)]
+[test(description = "`__FILE__` of a file an include folder under the program root resolves, the main file in a subfolder: its path under the root, as the build from the root with relative `-I` prints it, the folders absolute as compare's sidecars give them or beside a sidecar named relative; a header included by its absolute name keeps that name, both dumpers alike: no other path of the build machine left", timeout = 900)]
 def test_file_macro_include_dirs(t : T?) {
     let root = "converter/tests/fixtures/p9_file_macro_dirs"
     let top = get_full_file_name(root)
@@ -1056,10 +1056,54 @@ def test_file_macro_include_dirs(t : T?) {
     var d = new Dumper
     dump_tu(*d, path_join(abs_root, "src/m.c"), target_lp64_linux(), default_clang(), inputs)
     let cir = write_cir(d.tu)
-    // `__FILE__`'s bytes, `inc/h.h`; the locations keep clang's spelling
-    t |> success(find(cir, "\"bytes\": [105, 110, 99, 47, 104, 46, 104, 0]") >= 0, cir)
+    // `__FILE__`'s bytes: the name the program's own text gives, as the native build prints it
+    let bytes = join([for (c in "{abs_root}/inc/h.h"); "{c}"], ", ")
+    t |> success(find(cir, "\"bytes\": [{bytes}, 0]") >= 0, cir)
     delete_tu(d.tu)
     unsafe {
         delete d
     }
+}
+
+[test(description = "`__FILE__` of a file an include folder resolves is the name the build from the root gives it with the folders spelled as the sidecar spells them: `.`, a symlinked folder by its own name, `./inc`, `inc/`, `inc/../inc`, `inc/.`; a header outside the root adds no name, its macro expanding `__FILE__` in the program names the program's file; an absolute `#line` name stays as written", timeout = 900)]
+def test_file_macro_roots(t : T?) {
+    let root = "converter/tests/fixtures/p9_file_macro_roots"
+    let top = get_full_file_name(root)
+    let dir = path_join(test_temp_dir(), "file_macro_roots")
+    mkdir_rec(dir)
+    for (spelled, tag in ["inc", "./inc", "inc/", "inc/../inc", "inc/.", "lnk"], count()) {
+        let native = native_run(default_clang(), ["-w", "-working-directory", top, "-I.", "-I{spelled}", "-I../p9_file_macro_roots_ext"], "src/main.c", path_join(get_full_file_name(dir), "native{tag}"), 60.0)
+        t |> success(native.built && native.rc == 0, native.output)
+        let x_name = spelled == "inc/" ? "inc/x.h" : "{spelled}/x.h"
+        t |> equal(native.output, "src/main.c ./top.h {x_name} src/../include/check.h src/main.c\n", spelled)
+        let sidecar = path_join(dir, "s{tag}.c2das")
+        fwrite(sidecar, "\{\"include_dirs\": [\"{top}/.\", \"{top}/{spelled}\", \"{top}/../p9_file_macro_roots_ext\"], \"program_root\": \"{top}\"\}\n")
+        let work = path_join(dir, "w{tag}")
+        let res <- convert(path_join(root, "src/main.c"), work, "linux", "", sidecar)
+        t |> equal(res.ok, true, res.error)
+        var out : string
+        let rc = run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0)
+        t |> equal(rc, 0, out)
+        t |> equal(out, native.output, spelled)
+    }
+    // a `#line` naming an absolute path under the root: the program's own text, kept as written
+    let line_root = get_full_file_name(dir) + "/line"
+    mkdir_rec(path_join(line_root, "src"))
+    fwrite(path_join(line_root, "src/m.c"), "#include <stdio.h>\nint main(void) \{\n#line 50 \"{line_root}/src/ren.c\"\n    printf(\"%s %d\\n\", __FILE__, __LINE__);\n    return 0;\n\}\n")
+    let native = native_run(default_clang(), ["-w", "-working-directory", line_root], "src/m.c", path_join(get_full_file_name(dir), "native_line"), 60.0)
+    t |> equal(native.output, "{line_root}/src/ren.c 50\n")
+    var up = ""
+    for (part in split(getcwd(), "/")) {
+        if (!empty(part)) {
+            up += "../"
+        }
+    }
+    let c_path = "{up}{slice(line_root, 1)}/src/m.c"
+    let work = path_join(dir, "wline")
+    let res <- convert(c_path, work, "linux", "", "", "", "", "", "", false, "", "", false, "", "", "a")
+    t |> equal(res.ok, true, res.error)
+    var out : string
+    let rc = run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0)
+    t |> equal(rc, 0, out)
+    t |> equal(out, native.output, c_path)
 }
