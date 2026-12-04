@@ -4499,8 +4499,13 @@ def private hex_float(decimal : string) : string {
     return hex_of(unsafe(crt::strtod(text, null)))
 }
 
-// `v` in C's hexadecimal floating spelling (`%a`)
+// `v` in C's hexadecimal floating spelling (`%a`), a NaN as `nan(<payload>)`
 def private hex_of(v : double) : string {
+    if (is_nan(v)) {
+        // strtod reads a NaN's payload back from `nan(0x...)`, its sign from `-`
+        let bits = bits_of(v)
+        return "{(bits >> 63ul) != 0ul ? "-" : ""}nan({bits & 0x7fffffffffffful})"
+    }
     var buf : uint8[64]
     var out = unsafe(addr(buf[0]))
     let spec = unsafe(reinterpret<uint8?>("%a"))

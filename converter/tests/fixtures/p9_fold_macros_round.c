@@ -2,6 +2,7 @@
    fold of each of its own nodes in the pragma's mode; an infinite fold, a name or a macro that
    spells `FENV_ACCESS`, and a pragma produced by `_Pragma` */
 #include <stdio.h>
+#include <string.h>
 #pragma STDC FENV_ROUND FE_UPWARD
 #define LIST X(1) X(2) X(3)
 #define X(n) 1.0 / (n + 2),
@@ -35,6 +36,7 @@ static double after = 1.0 / 3.0;
 #define PAIRS P(0, 3.0) P(1, 7.0)
 #define P(i, v) [1 - i] = 1.0 / v,
 static double pairs[] = { PAIRS };
+static double nanp = __builtin_nan("5") + 1.0;
 static double fn(void) { static double s1 = ID(1.0 / 3.0); return s1; }
 int main(void) {
   printf("%.17g %.17g %.17g %d %d %.17g\n", t[0], t[1], t[2], ti[0], ti[1], w);
@@ -43,5 +45,8 @@ int main(void) {
   printf("%.17g %.17g %.9g %.17g %.9g %d\n", oe.h, oe.in[0].p, oe.in[0].q, oe.in[1].p, oe.in[1].q, oe.z);
   printf("%.17g %.17g %g %g %g\n", cl[0], cl[1], big, bigf, nbig);
   printf("%.17g %.17g %s %.17g %.17g %.17g %.17g\n", v, v2, s, after, fn(), pairs[0], pairs[1]);
+  unsigned long long bits;
+  memcpy(&bits, &nanp, 8);
+  printf("%llx\n", bits);
   return 0;
 }
