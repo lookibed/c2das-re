@@ -1515,6 +1515,81 @@ def test_clang_text_places(t : T?) {
     }
 }
 
+[test(description = "a forced include an include folder outside the root finds (`-include f.h -I../ext/inc`) is given to clang as the native build from the root finds it, that folder listed twice in `include_dirs` once named: the module runs as the native build", timeout = 900)]
+def test_file_macro_folder_outside_root(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/outside_root"
+    mkdir_rec("{top}/ext/inc")
+    mkdir_rec("{top}/r/src")
+    fwrite("{top}/ext/inc/f.h", "#define FV 7\n")
+    fwrite("{top}/ext/inc/x.h", "#define XV 5\n")
+    fwrite("{top}/r/src/m.c", "#include <stdio.h>\n#include \"x.h\"\nint main(void) \{ printf(\"%s %d %d %d\\n\", __FILE__, (int)sizeof(__FILE__), FV, XV); return 0; \}\n")
+    fwrite("{top}/r/p.c2das", "\{\"include_dirs\": [\"../ext/inc\", \"../ext/inc\"], \"include_files\": [\"f.h\"], \"program_root\": \".\"\}\n")
+    let native = native_run(default_clang(), ["-w", "-working-directory", "{top}/r", "-include", "f.h", "-I../ext/inc", "-I../ext/inc"], "src/m.c", "{top}/native", 60.0)
+    t |> equal(native.output, "src/m.c 8 7 5\n")
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    for (c_path in ["{top}/r/src/m.c", "{up}{top}/r/src/m.c"]) {
+        runs_as_native(t, c_path, "{top}/r/p.c2das", "a", "{top}/w{length(c_path)}", native.output)
+    }
+}
+
+[test(description = "a `#line` name with the text of the main file's own path, absolute as the converter was given it or as the root spells it, stays as written: `__FILE__` is the native build's from the root, both dumpers alike with one C-IR", timeout = 900)]
+def test_file_macro_line_own_path(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/line_own_path"
+    mkdir_rec("{top}/src")
+    fwrite("{top}/src/m.c", "#include <stdio.h>\nint main(void) \{ printf(\"%s\\n\", __FILE__);\n#line 5 \"{top}/src/m.c\"\nprintf(\"%s %d\\n\", __FILE__, __LINE__);\n#line 9 \"src/m.c\"\nprintf(\"%s %d\\n\", __FILE__, __LINE__); return 0; \}\n")
+    let sidecar = "{top}/root.c2das"
+    fwrite(sidecar, "\{\"program_root\": \"{top}\"\}\n")
+    let native = native_run(default_clang(), ["-w", "-working-directory", top], "src/m.c", "{top}/native", 60.0)
+    t |> equal(native.output, "src/m.c\n{top}/src/m.c 5\nsrc/m.c 9\n")
+    // the program's own `#line` writes the machine path, so the module holds it
+    for (dumper in ["a", "c"]) {
+        runs_as(t, "{top}/src/m.c", sidecar, dumper, "{top}/w{dumper}", native.output)
+    }
+    t |> equal(both_dumpers("{top}/src/m.c", DumpInputs(program_root = top)), "")
+}
+
+[test(description = "a case label `__builtin_constant_p` folds over the unit's preprocessed text holding `sizeof(__FILE__)`, the main file given relative from a folder other than the root: the label is the native build's", timeout = 900)]
+def test_file_macro_case_refold(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/case_refold"
+    mkdir_rec("{top}/src")
+    fwrite("{top}/src/m.c", "#include <stdio.h>\nint main(void) \{ int n = (int)sizeof(__FILE__);\nswitch (n) \{ case __builtin_constant_p(sizeof(__FILE__)) ? (int)sizeof(__FILE__) : 1: printf(\"hit %s %d\\n\", __FILE__, n); break; default: printf(\"miss %d\\n\", n); \}\nreturn 0; \}\n")
+    let sidecar = "{top}/root.c2das"
+    fwrite(sidecar, "\{\"program_root\": \"{top}\"\}\n")
+    let native = native_run(default_clang(), ["-w", "-working-directory", top], "src/m.c", "{top}/native", 60.0)
+    t |> equal(native.output, "hit src/m.c 8\n")
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    runs_as_native(t, "{up}{top}/src/m.c", sidecar, "a", "{top}/w", native.output)
+}
+
+[test(description = "an unnamed struct and an unnamed enum in a header an include folder finds, clang's `(unnamed at <file>:<line>:<col>)` read as the converter names the file: the module runs as the native build from the root, the main file given relative and absolute", timeout = 900)]
+def test_file_macro_unnamed_through_folder(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/unnamed_folder"
+    mkdir_rec("{top}/inc")
+    mkdir_rec("{top}/src")
+    fwrite("{top}/inc/u.h", "static struct \{ int w; const char *f; \} shape = \{ 3, __FILE__ \};\nstatic enum \{ U_ONE = 1, U_TWO \} pick = U_TWO;\n")
+    fwrite("{top}/src/m.c", "#include <stdio.h>\n#include \"u.h\"\nint main(void) \{ printf(\"%s %d %s %d\\n\", __FILE__, shape.w, shape.f, (int)pick); return 0; \}\n")
+    fwrite("{top}/p.c2das", "\{\"include_dirs\": [\"inc\"], \"program_root\": \".\"\}\n")
+    let native = native_run(default_clang(), ["-w", "-working-directory", top, "-Iinc"], "src/m.c", "{top}/native", 60.0)
+    t |> equal(native.output, "src/m.c 3 inc/u.h 2\n")
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    for (c_path in ["{top}/src/m.c", "{up}{top}/src/m.c"]) {
+        runs_as_native(t, c_path, "{top}/p.c2das", "a", "{top}/w{length(c_path)}", native.output)
+    }
+    // the header in two units of one program
+    fwrite("{top}/src/n.c", "#include \"u.h\"\nconst char *nf(void) \{ return shape.f; \}\nint np(void) \{ return (int)pick + shape.w; \}\n")
+    fwrite("{top}/src/p.c", "#include <stdio.h>\n#include \"u.h\"\nconst char *nf(void);\nint np(void);\nint main(void) \{ printf(\"%s %s %d %d\\n\", shape.f, nf(), np(), (int)pick); return 0; \}\n")
+    let two = native_run(default_clang(), ["-w", "-working-directory", top, "-Iinc", "src/n.c"], "src/p.c", "{top}/native_two", 60.0)
+    t |> equal(two.output, "inc/u.h inc/u.h 5 2\n")
+    for (c_path in ["{top}/src", "{up}{top}/src"]) {
+        let res <- convert_program(["{c_path}/p.c", "{c_path}/n.c"], "{top}/two{length(c_path)}", "linux", "", "{top}/p.c2das", "", "", "main", "single")
+        t |> equal(res.ok, true, res.error)
+        var out : string
+        let rc = run_tier(res.das_path, "interp", "{top}/two{length(c_path)}", out, CONVERTED_MODULES, 600.0)
+        t |> equal(rc, 0, out)
+        t |> equal(out, two.output, c_path)
+    }
+}
+
 // the output on interp of `c_path` converted by main.das run in the folder `cwd` with the sidecar
 // `sidecar`, both as spelled there, into `work`, its module `<stem>.das`
 def private converted_in(t : T?; cwd, c_path, sidecar, work, stem : string) : string {
