@@ -305,6 +305,16 @@ def test_builtins(t : T?) {
     }
 }
 
+[test(description = "a header the search list finds is named by the folder joined as spelled: `__FILE__` in `x.h` found in `./inc` is `./inc/x.h`, as clang -E -I./inc names it")]
+def test_search_folder_spelled(t : T?) {
+    var mem = new PpMemoryProvider()
+    mem->add("main.c", "#include <x.h>\n")
+    mem->add("inc/x.h", "__FILE__\n")
+    var pp : Preprocessor
+    pp_expand_start(pp, mem, "main.c", array<string>(), ["./inc"], 1000000000l)
+    t |> equal(stream(pp), "\"./inc/x.h\"")
+}
+
 [test(description = "_Pragma's destringized operand is done as a #pragma line (C11 6.10.9): into the ledgers, once marking the file, the next token starting a line")]
 def test_pragma_operator(t : T?) {
     let all <- [("main.c", "#define LISTING(x) PRAGMA(listing on #x)\n#define PRAGMA(x) _Pragma(#x)\nLISTING ( ..\\listing.dir ) a _Pragma(\"pack(push, 2)\") b _Pragma(L\"foo \\\"bar\\\" \\\\x\")\n")]

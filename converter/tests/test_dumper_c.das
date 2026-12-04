@@ -11,6 +11,7 @@ require ../cir.das
 require ../dumper_a.das
 require ../../frontend/diff.das
 require ../../frontend/c_defines.das
+require ../../frontend/pp_expand.das
 
 //! `converter/dumper_c.das` and `--dumper` (`converter/ARCHITECTURE_DUMPER_C.md`): a scalar unit
 //! converted with Dumper C gives the C-IR Dumper A gives, byte for byte past the macro fields and
@@ -1121,6 +1122,50 @@ def private runs_as_native(t : T?; c_path, sidecar, dumper, work, want : string)
     }
 }
 
+[test(description = "`__FILE__` of a file an include folder resolves, the main file and the folders spelled through a symlink to the root: the name the build from the root gives it, the program root spelled as the real folder, or through the symlink with a trailing `.`, `lnk/x.h` for a symlinked folder", timeout = 900)]
+def test_file_macro_roots_spelled(t : T?) {
+    let top = get_full_file_name("converter/tests/fixtures/p9_file_macro_roots")
+    let via = "{dir_name(top)}/p9_file_macro_roots_via"
+    let dir = path_join(test_temp_dir(), "file_macro_roots_spelled")
+    mkdir_rec(dir)
+    let rows = [
+        ("inc", top),
+        ("lnk", "{via}/.")
+    ]
+    for (row, tag in rows, count()) {
+        let native = native_run(default_clang(), ["-w", "-working-directory", top, "-I.", "-I{row._0}", "-I../p9_file_macro_roots_ext"], "src/main.c", path_join(get_full_file_name(dir), "native{tag}"), 60.0)
+        t |> equal(native.output, "src/main.c ./top.h {row._0}/x.h src/../include/check.h src/main.c\n", row._0)
+        let sidecar = path_join(dir, "s{tag}.c2das")
+        fwrite(sidecar, "\{\"include_dirs\": [\"{via}/.\", \"{via}/{row._0}\", \"{via}/../p9_file_macro_roots_ext\"], \"program_root\": \"{row._1}\"\}\n")
+        runs_as_native(t, "{via}/src/main.c", sidecar, "a", path_join(dir, "w{tag}"), native.output)
+    }
+}
+
+[test(description = "the frontend names a header a main file `main.c` in its own folder includes as clang does: `__FILE__` in `h.h` is `./h.h`, the native build from that folder's", timeout = 600)]
+def test_file_macro_bare_main(t : T?) {
+    let dir = get_full_file_name(path_join(test_temp_dir(), "file_macro_bare_main"))
+    mkdir_rec(dir)
+    let files <- [
+        ("main.c", "int puts(const char *s);\n#include \"h.h\"\nint main(void) \{ puts(header); return 0; \}\n"),
+        ("h.h", "static const char *header = __FILE__;\n")
+    ]
+    var mem = new PpMemoryProvider()
+    for (f in files) {
+        fwrite(path_join(dir, f._0), f._1)
+        mem->add(f._0, f._1)
+    }
+    let native = native_run(default_clang(), ["-w", "-working-directory", dir], "main.c", path_join(dir, "native"), 60.0)
+    t |> equal(native.output, "./h.h\n")
+    var pp : Preprocessor
+    pp_expand_start(pp, mem, "main.c", array<string>(), array<string>(), 0l)
+    var spellings : array<string>
+    while (pp_next_token(pp)) {
+        spellings |> push(pp_token_spelling(pp))
+    }
+    let at = find_index(spellings, "=")
+    t |> equal(at >= 0 ? spellings[at + 1] : "", "\"{trim_suffix(native.output, "\n")}\"")
+}
+
 [test(description = "`__FILE__` of a file whose name starts with the main file's name, a sibling `m.c.h`, `m.c2`, `m.cc` or a folder `m.c.inc`, is the name the build from the root gives a file beside the main file (`./m.c.h`), both dumpers alike, the main file in the root or in a subfolder, given by a relative or an absolute path", timeout = 900)]
 def test_file_macro_siblings(t : T?) {
     let root = "converter/tests/fixtures/p9_file_macro_siblings"
@@ -1139,7 +1184,7 @@ def test_file_macro_siblings(t : T?) {
     }
 }
 
-[test(description = "`__FILE__` of a sidecar's forced include, and of the header beside it, is the name `-include` gives it in the build from the root: `./f.h` for `f.h`, `././f.h` for `./f.h`, `./src/../f.h` for `src/../f.h`, and `./f.h` for the absolute path under the root; Dumper A, Dumper C refusing forced includes", timeout = 900)]
+[test(description = "`__FILE__` of a sidecar's forced include, and of the header beside it, is the name `-include` gives it in the build from the root: `./f.h` for `f.h`, `././f.h` for `./f.h`, `./src/../f.h` for `src/../f.h`, and `./f.h` for the absolute path under the root, the main file given by an absolute or a relative path; Dumper A, Dumper C refusing forced includes", timeout = 900)]
 def test_file_macro_forced_include(t : T?) {
     let root = "converter/tests/fixtures/p9_file_macro_siblings"
     let top = get_full_file_name(root)
@@ -1160,6 +1205,10 @@ def test_file_macro_forced_include(t : T?) {
         let c_path = starts_with(row._1, "/") ? "{top}/m.c" : path_join(root, "m.c")
         runs_as_native(t, c_path, row._1, "a", path_join(dir, "w{tag}"), native.output)
     }
+    // the absolute row with the main file by a relative path: the forced include's own entry names it
+    let native = native_run(default_clang(), ["-w", "-working-directory", top, "-include", "f.h"], "m.c", path_join(get_full_file_name(dir), "native_rel"), 60.0)
+    t |> equal(native.output, "main m.c 4\nsiblings ./m.c.h 8 ./m.c2 ./m.cc ./m.c.inc/x.h\nforced ./f.h 6 ./f.h.in\n")
+    runs_as_native(t, path_join(root, "m.c"), absolute, "a", path_join(dir, "wrel"), native.output)
 }
 
 [test(description = "`__FILE__` of a header a quote include finds beside a header whose path has `.` components keeps them as clang names it (`src/sub/./h3.h`, `src/./inc/../sub/./h5.h`), both dumpers alike with one C-IR; a `#pragma once` header and a guarded one reached by three spellings each are one file", timeout = 900)]
