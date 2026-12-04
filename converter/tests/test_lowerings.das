@@ -4170,8 +4170,8 @@ def test_fenv_round(t : T?) {
         has_text(t, text, "p9_fold_macros_round__big : double = crt::HUGE_VAL\n")
         has_text(t, text, "p9_fold_macros_round__bigf : float = float(crt::HUGE_VAL)\n")
         has_text(t, text, "p9_fold_macros_round__v : double = 7.1000000000000005lf\n")
-        // a NaN's payload is clang's
-        has_text(t, text, "p9_fold_macros_round__nanp : double = unsafe(reinterpret<double>(0x7ff8000000000005ul)) + 1.0lf\n")
+        // a NaN's payload is clang's, written as its fold (`ARCHITECTURE_DUMPER_FOLDS.md`: a NaN node is its bits)
+        has_text(t, text, "p9_fold_macros_round__nanp : double = unsafe(reinterpret<double>(0x7ff8000000000005ul))\n")
     }
     t |> run("only the `FENV_ACCESS` of a `#pragma STDC` directive, across a line continuation, or of a `_Pragma` a macro gives is the pragma: an enumerator, a macro or a string spelling it keeps its text, as natively") @(t : T?) {
         var text : string
