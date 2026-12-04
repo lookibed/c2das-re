@@ -11,6 +11,7 @@ require crt
 require cbind
 require daslib/safe_addr
 require daslib/algorithm
+require daslib/cmp
 require cir
 require bit_units
 require macro_sites
@@ -6348,14 +6349,87 @@ def private input_flags(inputs : DumpInputs) : array<string> {
     return <- flags
 }
 
-//! The path prefixes a unit's `__FILE__` and `__BASE_FILE__` take another text under, as the
-//! program's own build from its root names its files: the folder of the main file spelled `c_path`,
-//! which starts the main file's name and every header's its folder resolves, is that folder's path
-//! under the program root `program_dir` (canonical, `/`-ended), `./` for the root itself, which
-//! clang drops with the other `.` components of a name it remaps.
+// `path` made absolute against the working folder, its spelling kept: no link resolved, no `.` or
+// `..` component dropped
+def private spelled_absolute(path : string) : string => is_absolute(path) ? path : empty(path) ? getcwd() : "{getcwd()}/{path}"
+
+// `path` as the build from the program root spells it: its text past the root spelled `root`
+// (no `/` or `/.` at its end), then past the canonical root `program_dir`; "." for the root itself, "" for
+// a path outside the root
+def private root_spelling(path, root, program_dir : string) : string {
+    let spelled = trim_suffix(spelled_absolute(path), "/")
+    var root_parts <- split(trim_suffix(spelled_absolute(root), "/"), "/")
+    while (length(root_parts) > 1 && root_parts[length(root_parts) - 1] == ".") {
+        root_parts |> pop()
+    }
+    let top_spelled = join(root_parts, "/")
+    for (top in [top_spelled, trim_suffix(program_dir, "/")]) {
+        if (spelled == top) {
+            return "."
+        } elif (starts_with(spelled, "{top}/")) {
+            return slice(spelled, length(top) + 1)
+        }
+    }
+    let full = get_full_file_name(path)
+    return full == trim_suffix(program_dir, "/") ? "." : starts_with(full, program_dir) ? slice(full, length(program_dir)) : ""
+}
+
+//! The names a unit's `__FILE__` and `__BASE_FILE__` take another text under, as the program's own
+//! build from its root `root` (spelled; canonical `program_dir`, `/`-ended) names its files when
+//! run with the paths spelled from the root: a file's name (no `/` at its end), standing for that
+//! file alone, for the main file `c_path` and each of `include_files` under the root, and a folder's
+//! prefix (`/`-ended) for the main file's folder and each of `include_dirs` under the root, each
+//! its spelling from the root, a folder `./` for the root itself, the longest first; a path outside
+//! the root keeps clang's name. Clang names a forced include `X` as found from the working folder,
+//! `./X`, as the build from the root names it. Clang drops no `.` component of a name only under
+//! `-fno-file-reproducible`, which the caller passes with the map.
 [arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
-def file_macro_map(c_path, program_dir : string) : array<tuple<from : string; to : string>> =>
-    [(from = "{dir_name(c_path)}/", to = "{dir_name(slice(get_full_file_name(c_path), length(program_dir)))}/")]
+def file_macro_map(c_path, root, program_dir : string; include_dirs, include_files : array<string>) : array<tuple<from : string; to : string>> {
+    var dirs <- empty(dir_name(c_path)) ? array<string>() : [dir_name(c_path)]
+    dirs |> push_from(include_dirs)
+    var map : array<tuple<from : string; to : string>>
+    let main = root_spelling(c_path, root, program_dir)
+    if (!empty(main)) {
+        map |> push((from = c_path, to = main))
+    }
+    for (file in include_files) {
+        let to = root_spelling(file, root, program_dir)
+        if (!empty(to)) {
+            map |> push((from = is_absolute(file) ? file : "./{file}", to = "./{to}"))
+        }
+    }
+    for (dir in dirs) {
+        let to = root_spelling(dir, root, program_dir)
+        if (!empty(to)) {
+            map |> push((from = "{trim_suffix(dir, "/")}/", to = "{trim_suffix(to, "/")}/"))
+        }
+    }
+    sort(map) <| cmp_by(-length(_.from))
+    return <- map
+}
+
+//! `map` as clang's `-fmacro-prefix-map` flags. The flag matches a prefix, so a file's name gets
+//! one more prefix per byte a longer name can add to it (no `/` past a file, no `=`, which the flag
+//! cannot carry), each named as a file beside it is (`./m.c.h` beside a main file `m.c` in the root);
+//! clang tries the longer of two prefixes that start a name first, as `map` lists them.
+[arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
+def file_macro_flags(map : array<tuple<from : string; to : string>>) : array<string> {
+    let named <- {for (prefix in map); prefix.from => true}
+    var flags : array<string>
+    flags |> reserve(256 * length(map))
+    for (prefix in map) {
+        flags |> push("-fmacro-prefix-map={prefix.from}={prefix.to}")
+        continue if (ends_with(prefix.from, "/"))
+        let beside = find(prefix.to, "/") >= 0 ? prefix.to : "./{prefix.to}"
+        for (byte in range(1, 256)) {
+            let from = "{prefix.from}{to_char(byte)}"
+            if (byte != '/' && byte != '=' && !key_exists(named, from)) {
+                flags |> push("-fmacro-prefix-map={from}={beside}{to_char(byte)}")
+            }
+        }
+    }
+    return <- flags
+}
 
 // the top-level declarations of the dump `js` the program owns, dumped into `d.tu.decls`; a `.c`
 // file outside the program root fails the dump naming it
@@ -6546,7 +6620,9 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
         return
     }
     var flags <- input_flags(inputs)
-    flags |> push_from([for (prefix in file_macro_map(c_path, d.program_dir)); "-fmacro-prefix-map={prefix.from}={prefix.to}"])
+    let spelled_root = empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root
+    flags |> push_from(file_macro_flags(file_macro_map(c_path, spelled_root, d.program_dir, inputs.include_dirs, inputs.include_files)))
+    flags |> push("-fno-file-reproducible")
     collect_records(d, clang, frontend, flags)
     if (!empty(d.error)) {
         return

@@ -639,7 +639,7 @@ struct Preprocessor {
     diagnostic_pushes : int             //!< the `#pragma clang diagnostic push`es not yet popped
     sym_error : int
     sym_warning : int
-    file_macro_map : array<tuple<from : string; to : string>> //!< the caller's path prefixes `__FILE__` and `__BASE_FILE__` take another text under, clang's `-fmacro-prefix-map`
+    file_macro_map : array<tuple<from : string; to : string>> //!< the caller's names `__FILE__` and `__BASE_FILE__` take another text under, clang's `-fmacro-prefix-map`: a folder's prefix (`/`-ended), a file's whole name
 }
 
 def private intern_text(var pp : Preprocessor; text : string) : int => intern_name(pp.lx.flex.syms, text)
@@ -703,17 +703,22 @@ def private intern_directives(var pp : Preprocessor) {
     }
 }
 
-//! `path` with its `.` components and doubled `/` removed; a `..` stays, since only the file
-//! system knows where it leads past a link
+//! `path` with its doubled `/` and, unless `keep_dots`, its `.` components removed; a `..` stays,
+//! since only the file system knows where it leads past a link
 [arch(at="ARCHITECTURE_PP.md#pp-files")]
-def normalized_path(path : string) : string {
+def normalized_path(path : string; keep_dots : bool = false) : string {
     var parts : array<string>
     for (part in split(path, "/")) {
-        continue if (part == "." || (empty(part) && !empty(parts)))
+        continue if ((part == "." && !keep_dots) || (empty(part) && !empty(parts)))
         parts |> push(part)
     }
     return length(parts) == 1 && empty(parts[0]) ? "/" : join(parts, "/")
 }
+
+// the file the search names `name` in the folder `dir`: the folder and the name joined, each `.`
+// component kept, as clang names it (`src/./inc/x.h` for `#include "./inc/x.h"` from `src`, `src/sub/./h3.h`
+// for `#include "h3.h"` from `src/sub/./h2.h`)
+def private searched_path(dir, name : string) : string => normalized_path(empty(dir) ? name : path_join(dir, name), true)
 
 def private register_file(var pp : Preprocessor; path, identity : string) : int {
     let id = length(pp.files)
@@ -1788,13 +1793,13 @@ def private search_file(var pp : Preprocessor; name : string; angled : bool; fro
     }
     if (!angled && from == 0) {
         let dir = pp.state.dir
-        let path = normalized_path(path_join(dir, name))
+        let path = searched_path(dir, name)
         return (path, pp.state.found_at) if (pp.provider->exists(path))
         tried |> push(dir)
     }
     tried |> reserve(length(tried) + length(pp.search))
     for (i in range(from, length(pp.search))) {
-        let path = normalized_path(path_join(pp.search[i], name))
+        let path = searched_path(pp.search[i], name)
         return (path, i) if (pp.provider->exists(path))
         tried |> push(pp.search[i])
     }

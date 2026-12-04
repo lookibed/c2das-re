@@ -294,7 +294,7 @@ def test_paste_error_printed_as_clang(t : T?) {
 [test(description = "__COUNTER__ counts from 0, __INCLUDE_LEVEL__ the files open below the current, __BASE_FILE__ the main file, and __DATE__, __TIME__, __TIMESTAMP__ the start's time in UTC")]
 def test_builtins(t : T?) {
     let r = expanded("__COUNTER__ __COUNTER__ __INCLUDE_LEVEL__\n#include \"h.h\"\n__DATE__ __TIME__ __TIMESTAMP__\n", [("h.h", "__INCLUDE_LEVEL__ __BASE_FILE__ __FILE__ __COUNTER__\n")])
-    t |> equal(r.out, "0 1 0 | 1 \"main.c\" \"h.h\" 2 | \"Sep  9 2001\" \"01:46:40\" \"Sun Sep  9 01:46:40 2001\"")
+    t |> equal(r.out, "0 1 0 | 1 \"main.c\" \"./h.h\" 2 | \"Sep  9 2001\" \"01:46:40\" \"Sun Sep  9 01:46:40 2001\"")
     t |> equal(expanded("#define __LINE__ mine\n__LINE__\n").out, "mine")
     for (epoch, shown in [951782400l, 0l], ["\"Feb 29 2000\" \"00:00:00\" \"Tue Feb 29 00:00:00 2000\"", "\"Jan  1 1970\" \"00:00:00\" \"Thu Jan  1 00:00:00 1970\""]) {
         var mem = new PpMemoryProvider()
@@ -303,6 +303,16 @@ def test_builtins(t : T?) {
         pp_expand_start(pp, mem, "main.c", array<string>(), array<string>(), epoch)
         t |> equal(stream(pp), shown)
     }
+}
+
+[test(description = "a header the search list finds is named by the folder joined as spelled: `__FILE__` in `x.h` found in `./inc` is `./inc/x.h`, as clang -E -I./inc names it")]
+def test_search_folder_spelled(t : T?) {
+    var mem = new PpMemoryProvider()
+    mem->add("main.c", "#include <x.h>\n")
+    mem->add("inc/x.h", "__FILE__\n")
+    var pp : Preprocessor
+    pp_expand_start(pp, mem, "main.c", array<string>(), ["./inc"], 1000000000l)
+    t |> equal(stream(pp), "\"./inc/x.h\"")
 }
 
 [test(description = "_Pragma's destringized operand is done as a #pragma line (C11 6.10.9): into the ledgers, once marking the file, the next token starting a line")]
