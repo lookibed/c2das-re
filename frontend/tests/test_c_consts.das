@@ -471,6 +471,8 @@ def test_infinite_constants_by_direction(t : T?) {
                "error: t.c:2:25: a floating constant read as an infinity in the rounding direction in force and as a finite value to nearest, as das reads its text is not typed yet")
     t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic int k = 1.7976931348623158e308 > 0;"), "t__k:int=1<int>")
     t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic float o = 3.40282347e+38f * 2.0f;"), "t__o:float=binmul<float>(0x1.fffffe091ff3dp+127<float>, 0x1p+1<float>)")
+    // queue row M2: the literal read to nearest leaves the sum finite
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double e = 1.7976931348623158e308 + 0.0;"), "error: t.c:2:19: {refused}")
     // queue row M2: a literal alone
     t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic float s = 3.40282347e+38f;"),
                "error: t.c:2:18: a floating constant read as an infinity in the rounding direction in force and as a finite value to nearest, as das reads its text is not typed yet")
