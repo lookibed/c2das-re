@@ -167,9 +167,7 @@ at its key. Where the pass meets the key and the two counts differ, or the ordin
 the node fails closed at its location; a key the pass never meets pairs nothing, as before.
 A designation's index expressions (`[n - 1] = ...`) are the syntactic form's alone, which libclang
 walks; the dump writes an initializer list's semantic form, which holds none of them, so the pass
-counts no enum constant reference nor trait under them (`designated_value`), nor under the
-expressions of a type a cursor spells (`sizeof(char[n])`, a cast's or a compound literal's type,
-an array bound), which the JSON leaves out as the case labels' walk does (`in_type_operand`).
+counts no enum constant reference nor trait under them (`designated_value`).
 Families keyed so: typedef declarations (`TypedefDecl`), enum definitions (`EnumDecl` with
 enumerators), record definitions (`RecordDecl` with `completeDefinition`), and references to enum
 constants (`DeclRefExpr` whose declaration is an `EnumConstantDecl`), each naming its own enum's
