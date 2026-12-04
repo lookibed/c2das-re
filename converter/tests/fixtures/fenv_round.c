@@ -11,7 +11,7 @@ static double near_div = 1.0 / 3.0;
 #pragma STDC FENV_ROUND FE_UPWARD
 static double up_div = 1.0 / 3.0, up_neg = -1.0 / 3.0, up_negp = -(1.0 / 3.0), up_mul = (1.0 + 0x1p-52) * (1.0 + 0x1p-52);
 static float up_f = 1.0f / 3.0f, up_fi = (float)16777217, up_fc = (float)(1.0 / 3.0);
-static double up_i = (double)9007199254740993LL, up_sub0 = 0x1p-1074 * 0.5, up_ovfn = -DBL_MAX * 2.0, up_ld = (double)(1.0L / 3.0L);
+static double up_i = (double)9007199254740993LL, up_sub0 = 0x1p-1074 * 0.5, up_ovfn = -DBL_MAX * 2.0, up_ld = (double)(1.0L / 3.0L), up_inf = DBL_MAX * 2.0;
 static int up_cmp = 1.0 / 3.0 > 0.33333333333333331, up_not = !(1.0 / 3.0 - 0.33333333333333331), up_ci = (1.0 / 3.0 - 0.33333333333333331) ? 1 : 2;
 static double up_cd = (1.0 / 3.0 - 0.33333333333333331) ? 1.5 : 2.5;
 #define X(n) n / 3.0,
@@ -64,7 +64,7 @@ static double scoped(void) {
 int main(void) {
     double a = 0.0 / 0.0;
     printf("%a %a %a %a %a %a %a %a\n", near_div, up_div, up_neg, up_negp, up_mul, (double)up_f, (double)up_fi, (double)up_fc);
-    printf("%a %a %a %a %d %d %d %a %a\n", up_i, up_sub0, up_ovfn, up_ld, up_cmp, up_not, up_ci, up_cd, up_k);
+    printf("%a %a %a %a %d %d %d %a %a %a\n", up_i, up_sub0, up_ovfn, up_ld, up_cmp, up_not, up_ci, up_cd, up_k, up_inf);
     for (int i = 0; i < 3; i++) printf("%a %a ", up_t[i], up_u[i]);
     for (int i = 0; i < 5; i++) printf("%a ", up_m[i]);
     printf("%a %a %a %d\n", up_names[0], up_names[1], up_names[2], (int)sizeof(struct S));

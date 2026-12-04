@@ -127,8 +127,13 @@ def private computed(mode : int; kind, op, a, b : string) : CFloatValue {
 }
 
 // per rounding direction: kind, operation, operands, and what the native -O0 build of the g1b probe
-// row named after it prints for the folded static (clang 22.1.8, x86_64 linux)
+// row named after it prints for the folded static (clang 22.1.8, x86_64 linux); the sticky rows'
+// quotient has three zero bits past the precision and a nonzero remainder
 let private FOLDS = [
+    (C_ROUND_UP, "double", "/", "1.0", "0x1.fffffff8p-1", "0x1.0000000400001p+0"), // sticky: up
+    (C_ROUND_DOWN, "double", "/", "1.0", "0x1.fffffff8p-1", "0x1.00000004p+0"), // sticky: dn
+    (C_ROUND_DOWN, "double", "/", "-1.0", "0x1.fffffff8p-1", "-0x1.0000000400001p+0"), // sticky: dnn
+    (C_ROUND_NEAREST, "double", "/", "1.0", "0x1.fffffff8p-1", "0x1.00000004p+0"), // sticky: nr
     (C_ROUND_NEAREST, "float", "/", "1.0", "3.0", "0x1.555556p-2"), // ops_near: f_div
     (C_ROUND_NEAREST, "float", "*", "0x1.000002p0", "0x1.000002p0", "0x1.000004p+0"), // ops_near: f_mul
     (C_ROUND_NEAREST, "float", "i", "16777217", "", "0x1p+24"), // ops_near: f_i
@@ -246,7 +251,7 @@ let private FOLDS = [
     (C_ROUND_AWAY, "extended", "l", "0.1", "", "0x1.999999999999ap-4"), // lit_away: sl
 ]
 
-[test(description = "constants folded in each rounding direction #pragma STDC FENV_ROUND sets - to nearest, upward, downward, toward zero, to nearest from zero: float, double and x87 literals that are not exact, divisions, products, sums, int to float and double to float conversions that round, negative quotients, a subnormal half and an overflow past the largest finite, each the value the native build prints (clang 22.1.8: probes g1b/ops_*.c, lit_*.c)")]
+[test(description = "constants folded in each rounding direction #pragma STDC FENV_ROUND sets - to nearest, upward, downward, toward zero, to nearest from zero: float, double and x87 literals that are not exact, divisions, products, sums, int to float and double to float conversions that round, negative quotients, a subnormal half and an overflow past the largest finite, each the value the native build prints (clang 22.1.8: probes g1b/ops_*.c, lit_*.c, sticky.c)")]
 def test_rounding_directions(t : T?) {
     for (row in FOLDS) {
         t |> equal(folded(row._0, row._1, row._2, row._3, row._4), row._5, "{row._0} {row._1} {row._3} {row._2} {row._4}")
