@@ -220,8 +220,9 @@ struct Dumper {
     // cursor libclang's walk is at
     offsetof_at : table<string; CirLoc>
     init_lists : int
-    // the walk is under a designation's index expressions (`designated_value`)
-    designator_indices : int
+    // the walk is under a designation's index expressions (`designated_value`) or the expressions
+    // of a type a cursor spells (`in_type_operand`), which the dump holds no node of
+    unwritten_exprs : int
     // the text of each file a macro expansion names, read on first use, and one past the offset
     // of the object-like macro expansion whose node the dump is in (0 outside one)
     macro_texts : table<string; string>
@@ -1359,8 +1360,8 @@ def private note_typeofs(var d : Dumper; var c : CXCursor) {
 // function) included, is clang's to give. Two at one key (one macro expansion spelling both from
 // one token, or two inclusions of one file) that clang values apart are each their instance's
 def private register_trait_value(var d : Dumper; var c : CXCursor) {
-    if (d.designator_indices > 0) {
-        // a designation's index is the syntactic form's alone: the dump holds no node of it
+    if (d.unwritten_exprs > 0) {
+        // a designation's index or a type operand's expression: the dump holds no node of it
         return
     }
     let instance = instance_key(d, d.trait_instances, c)
@@ -2204,8 +2205,8 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
         if (kind != CXCursorKind.TypedefDecl && kind != CXCursorKind.MacroDefinition && clang_getCursorKind(c) == CXCursorKind.TranslationUnit && !in_program(d, cursor_loc(kid).file)) {
             return CXChildVisitResult.Continue
         }
-        let index = clang_Cursor_isNull(value) == 0 && clang_equalCursors(kid, value) == 0u
-        d.designator_indices += index ? 1 : 0
+        let unwritten = (clang_Cursor_isNull(value) == 0 && clang_equalCursors(kid, value) == 0u) || in_type_operand(d, c, kid)
+        d.unwritten_exprs += unwritten ? 1 : 0
         if (kind == CXCursorKind.FunctionDecl) {
             d.unit_names |> insert(string(clang_getCursorSpelling(kid)))
             if (clang_isCursorDefinition(kid) != 0u) {
@@ -2256,8 +2257,8 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
             // a reference to an enum constant resolves by its location, since C scopes let
             // two enums of one file spell the same constant name
             let ref = enum_constant_of(d, kid)
-            // a designation's index is the syntactic form's alone: the dump holds no node of it
-            if (is_constant(ref) && d.designator_indices == 0) {
+            // a designation's index or a type operand's expression: the dump holds no node of it
+            if (is_constant(ref) && d.unwritten_exprs == 0) {
                 d.enum_ref_by_loc[instance_key(d, d.enum_ref_instances, kid)] = ref
             }
         } elif (kind == CXCursorKind.MacroExpansion) {
@@ -2269,7 +2270,7 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
         } else {
             walk_records(d, kid)
         }
-        d.designator_indices -= index ? 1 : 0
+        d.unwritten_exprs -= unwritten ? 1 : 0
         return CXChildVisitResult.Continue
     }
     d.stmt_exprs -= stmt_expr ? 1 : 0

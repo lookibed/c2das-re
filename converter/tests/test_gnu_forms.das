@@ -483,6 +483,9 @@ def test_enum_ref_counts(t : T?) {
     t |> run("an enumerator a macro body names in an item's designation and in its value, at file and block scope, is counted once, in the value") @(t : T?) {
         typeof_as_native(t, "enum_ref_designation", "#include <stdio.h>\nenum \{ A = 1, B = 2 \};\n#define X(n) [n - 1] = n + 0,\nstatic int t[] = \{ X(A) X(B) \};\nint main(void) \{\n    int u[] = \{ X(B) X(A) \};\n    printf(\"%d %d %d %d\\n\", t[0], t[1], u[0], u[1]);\n    return 0;\n\}\n")
     }
+    t |> run("an enumerator a macro body names in an item's designation, inside a type operand of its value and in its value, at file and block scope, is counted once, in the value") @(t : T?) {
+        typeof_as_native(t, "enum_ref_type_operand", "#include <stdio.h>\nenum \{ A = 1, B = 2 \};\n#define X(n) [n] = sizeof(char[n]) + n,\nstatic int t[] = \{ X(A) X(B) \};\nint main(void) \{\n    int u[] = \{ X(B) X(A) \};\n    printf(\"%d %d %d %d %d %d\\n\", t[0], t[1], t[2], u[0], u[1], u[2]);\n    return 0;\n\}\n")
+    }
     rmdir_rec(work_root)
     work_root = ""
 }
