@@ -547,7 +547,9 @@ def test_attribute_errors_arguments(t : T?) {
 [test(description = "the neighbours clang accepts of the attribute errors still type")]
 def test_attribute_errors_neighbours(t : T?) {
     let accepted = [
-        "int g __attribute__((aligned(1))) = 5;", "int g __attribute__((aligned(0x10))) = 5;", "int g __attribute__((aligned(16u))) = 5;",
+        "int g __attribute__((aligned(1))) = 5;", "int g __attribute__((aligned(3 - 1))) = 5;",
+        "__thread int g __attribute__((tls_model(\"initial-\" \"exec\"))) = 5;", "__thread int g __attribute__((tls_model(\"global-dynamic\"))) = 5;",
+        "__thread int g __attribute__((tls_model(\"local-dynamic\"))) = 5;", "int g __attribute__((aligned(0x10))) = 5;", "int g __attribute__((aligned(16u))) = 5;",
         "__attribute__((annotate(\"a\", 3))) static int f(int x) \{ return x + 1; \}",
         "int g __attribute__((section(\"x\" \"s\"))) = 5;", "void f(void) \{ static int g __attribute__((section(\"xs\"))) = 5; \}",
         "void f(void) \{ static int g __attribute__((no_sanitize(\"address\"))) = 5; \}",
