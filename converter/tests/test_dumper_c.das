@@ -788,6 +788,22 @@ def test_dumper_c_pragma_fp(t : T?) {
     t |> equal(both_convert("fp_extended.c", "double ext(double a, double b) \{\n#pragma clang fp eval_method(extended)\n    return a * b / a;\n\}\n#pragma clang fp eval_method(extended)\ndouble d = 1e300 * 1e300 / 1e300;\nfloat f = 1e30f * 1e30f / 1e30f;\n"), "")
 }
 
+[test(description = "#pragma STDC FENV_ROUND through Dumper C: literals rounded in the mode in every context, file-scope and block-scope pragmas with a nested block's mode ending at its `}`, static initializers, enumerators, array sizes and case labels folded in each mode, automatic `const` scalars and constant aggregates folded where clang's code generation writes them as constants while run-time arithmetic stays nearest, a `const` object's value read, X-macro tables, a .def table, macro arguments and identifiers spelled like the pragma's words, NaN, infinity, -0, the largest finite under directed rounding and a clamped conversion, print what the native -O0 build prints (clang 22.1.8: probes g1b/*.c, g1/*.c)", timeout = 600)]
+def test_dumper_c_fenv_round(t : T?) {
+    matches_native(t, "fenv_round")
+}
+
+[test(description = "an array size clang's evaluator folds from floating arithmetic (GNU: a variable-length array folded to a constant array) converts through Dumper C with Dumper A's C-IR in a struct, an enumerator and a block's static array, with and without eval_method(double); a block's automatic array with the same size is a variable-length array, refused by both (clang 22.1.8: probes fp1/v14.c, v14n.c, g1b/vla.c, vla14.c)", timeout = 600)]
+def test_dumper_c_folded_array_sizes(t : T?) {
+    let body = "struct S \{ int a[(int)(1e-30f * 1e-30f * 1e30f * 1e30f) + 1]; \};\nenum E \{ K = (int)(1e-30f * 1e-30f * 1e30f * 1e30f) \};\nint f(void) \{\n    static char g[(int)(1e-30f * 1e-30f * 1e30f * 1e30f) + 1];\n    return (int)sizeof(struct S) + K + (int)sizeof g;\n\}\n"
+    t |> equal(both_convert("v14.c", "#pragma clang fp eval_method(double)\n" + body), "")
+    t |> equal(both_convert("v14n.c", body), "")
+    t |> equal(both_convert("fenv_sizes.c", "#pragma STDC FENV_ROUND FE_DOWNWARD\nstatic char g[(int)(0.1 * 3.0 * 10.0)];\nstruct T \{ char c[(int)(0.1 * 3.0 * 10.0)]; \};\nint f(void) \{ static char s[(int)(0.1 * 3.0 * 10.0)]; return (int)sizeof s + (int)sizeof g; \}\n"), "")
+    // spec: docs/c-ir-spec.md:184 - a variable-length array is out of scope; Dumper A refuses it too (probes g1b/vla.c, vla14.c)
+    let vla = both_convert("fenv_vla.c", "int f(void) \{\n  char a[(int)(1e-30f * 1e-30f * 1e30f * 1e30f) + 1];\n  return (int)sizeof a;\n\}\n")
+    t |> success(starts_with(vla, "C: ") && find(vla, "fenv_vla.c:2:10: an array size other than an integer constant expression") >= 0, vla)
+}
+
 [test(description = "#pragma clang fp, #pragma float_control and the STDC pragmas through Dumper C, unit by unit: the forms clang accepts give Dumper A's C-IR - each option and value, an option twice, a nested block's options, a block after one that set eval_method, push and pop across functions, a pop of an empty stack and malformed forms clang ignores after its warning (clang 22.1.8: probes fp1/e*.c, d1/fp/f*.c)", timeout = 600)]
 def test_dumper_c_pragma_fp_forms(t : T?) {
     for (c in FP_FORMS) {

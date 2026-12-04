@@ -64,6 +64,7 @@ def private used(var r : CIr; var p : CParser; var x : CirExpr?) : CirExpr? {
         delete_expr(x)
         return null
     }
+    c_fold_nans(r, x)
     c_exprs_use(r, x)
     return x
 }
@@ -471,10 +472,11 @@ def private object_name(var r : CIr; p : CParser; name : string; global, is_stat
     return hoisted
 }
 
-// initializer node `init` (-1 for none) of an object of pool type `t` into `value`, built with its
-// types used: a static object's (`statics`; `global` at file scope) a constant clang takes; false
-// with the error set
-def private object_initializer(var r : CIr; var p : CParser; init, t : int; global, statics : bool; var value : CirExpr?&) : bool {
+// initializer node `init` (-1 for none) of object `sym` of pool type `t` into `value`, built with its
+// types used: a static object's (`statics`; `global` at file scope) a constant clang takes, and
+// what clang's code generation writes as a constant folded (`c_fold_constants`); false with the
+// error set
+def private object_initializer(var r : CIr; var p : CParser; init, t, sym : int; global, statics : bool; var value : CirExpr?&) : bool {
     return true if (init < 0)
     r.init_static = statics
     var built = c_initializer(r, p, init, t)
@@ -483,6 +485,10 @@ def private object_initializer(var r : CIr; var p : CParser; init, t : int; glob
         delete_expr(built)
         return false
     }
+    if (built != null && (statics || c_constant_automatic(r, t, built))) {
+        c_fold_constants(r, built)
+    }
+    c_fold_const_object(r, sym, t, built)
     value = used(r, p, built)
     return value != null
 }
@@ -518,7 +524,11 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let at = loc_of(p, name_tok(p, d, p.ast.nodes[id].tok))
         return false if (!c_plain_attributes(r, p, p.ast.nodes[id].d))
         let init_node = p.ast.nodes[id].b
-        var t = c_sized_by_initializer(r, p, c_declarator_type(r, p, base, d, false, init_node), d, init_node)
+        // a block's automatic object or typedef takes a variable-length array where its size is no integer constant expression
+        r.vla_sizes = !empty(fn) && !is_static && !is_extern
+        let declared = c_declarator_type(r, p, base, d, false, init_node)
+        r.vla_sizes = false
+        var t = c_sized_by_initializer(r, p, declared, d, init_node)
         return false if (t < 0)
         r.anchor_at = at
         if (typedef_decl) {
@@ -543,7 +553,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         c_ir_bind(r, sym, CId(t = t, old_style = -1, name = linked, automatic = !global && !is_static && !is_extern, thread_local = has_storage(p, n.a, CTok.THREAD_LOCAL)))
         let init = p.ast.nodes[id].b
         var value : CirExpr? = null
-        return false if (!object_initializer(r, p, init, t, global, global || is_static, value))
+        return false if (!object_initializer(r, p, init, t, sym, global, global || is_static, value))
         var dims <- table_dims(r, p, d, t)
         var g = new CirDecl(k = "global", name = linked, c_name = name, t = ti, is_static = key_exists(r.linkage_names, name), init = value, loc = at)
         g.dims <- dims

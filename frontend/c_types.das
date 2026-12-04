@@ -9,6 +9,7 @@ require c_parser public
 require c_layout public
 require ../converter/cir.das public
 require ../converter/bit_units.das
+require c_floats public
 
 //! What an identifier names where the walk stands: a variable or a function, its declared pool
 //! type, the parameter types an old-style definition's calls convert to, and whether its
@@ -24,6 +25,7 @@ struct CId {
     enum_v : int64      //!< an enumerator's value
     automatic : bool    //!< a parameter or a block-scope object of automatic storage, whose address is no constant
     thread_local : bool //!< a `_Thread_local` object, whose address is no constant either
+    fold_at : int = -1  //!< a `const` arithmetic object's value clang's evaluator folds: its index in `CTypes.const_folds`; -1 for none
 }
 
 //! The C-IR type table of one unit as Dumper A builds it (`ARCHITECTURE_TYPES.md`): every type a
@@ -59,6 +61,10 @@ struct CTypes {
     switch_t : int = -1             //!< the promoted pool type of the innermost switch's controlling expression
     fp : CFpOptions                 //!< the floating-point options in force where the builder reads (`c_fp_at`)
     no_address_refs : table<uint64; bool>   //!< per reference node built (by its address), whether it names an automatic or thread-local object
+    float_spellings : table<uint64; tuple<v : string; digits : string; mode : int>> //!< per floating literal node built (by its address), its value text, its digits and the rounding direction it was read in
+    const_folds : array<CFloatValue>        //!< the folded values of `const` arithmetic objects (`CId.fold_at`)
+    ref_folds : table<uint64; tuple<at : int; name : string>> //!< per reference node built (by its address), the folded value of the `const` object it names and that object's C-IR name
+    vla_sizes : bool                        //!< a block's automatic object or typedef is declared: an array size no integer constant expression gives is a variable-length array, never folded
     tu_prefix : string              //!< the unit's file stem as an identifier, a file static's prefix
     linkage_names : table<string; string>   //!< a name with internal linkage to its C-IR name
     external_names : table<string>          //!< a name declared with external linkage
@@ -122,6 +128,9 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.unqualified |> clear()
     b.typedefs |> clear()
     b.no_address_refs |> clear()
+    b.float_spellings |> clear()
+    b.const_folds |> clear()
+    b.ref_folds |> clear()
     b.switch_t = -1
     b.typedef_aligns |> clear()
     b.untyped |> clear()

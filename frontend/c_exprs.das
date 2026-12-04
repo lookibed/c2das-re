@@ -291,6 +291,8 @@ def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
         return true
     } elif (x.e == "cast") {
         return fold_cast(r, x, v)
+    } elif ((x.e == "un" && x.op == "not" && x.a != null && is_float(r, x.a.t)) || (x.e == "cond" && x.c != null && is_float(r, x.c.t))) {
+        return floating_operand(r, x, v)
     } elif (x.e == "un") {
         var a = 0l
         return false if (!c_fold(r, x.a, a))
@@ -309,6 +311,7 @@ def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
 
 // the value of binary operator node `x` into `v`, folded as clang's evaluator folds it
 def private fold_bin(r : CIr; x : CirExpr?; var v : int64&) : bool {
+    return fold_floating_bin(r, x, v) if (x.a != null && is_float(r, x.a.t))
     var a, b : int64
     return false if (!c_fold(r, x.a, a))
     if (x.op == "land" || x.op == "lor") {
@@ -342,14 +345,157 @@ def private fold_cast(r : CIr; x : CirExpr?; var v : int64&) : bool {
     if (x.a != null && x.a.e == "float_lit" && is_bool(r, x.t)) {
         v = x.a.v != "0x0p+0" ? 1l : 0l
         return true
-    } elif (x.a != null && x.a.e == "float_lit") {
+    } elif (x.a != null && x.a.e == "float_lit" && c_float_integer(x.a.v, inner)) {
         // a floating constant's value the integer type does not hold is no integer constant (C11 6.3.1.4p1)
-        return false if (!c_float_integer(x.a.v, inner) || held_in(r, x.t, inner) != inner)
+        return false if (held_in(r, x.t, inner) != inner)
+    } elif (x.a != null && is_float(r, x.a.t)) {
+        // clang's evaluator folds a floating operand, the integer type holding its truncated value
+        var f : CFloatValue
+        return false if (!c_fold_float(r, x.a, f))
+        if (is_bool(r, x.t)) {
+            v = c_float_nonzero(f) ? 1l : 0l
+            return true
+        }
+        let unsigned = !r.pool[unq(r, x.t)].is_signed
+        return false if (!c_float_truncated(f, unsigned, inner) || held_in(r, x.t, inner) != inner)
     } elif (x.a == null || !is_int(r, x.a.t) || !c_fold(r, x.a, inner)) {
         return false
     }
     v = is_bool(r, x.t) ? (inner != 0l ? 1l : 0l) : held_in(r, x.t, inner)
     return true
+}
+
+// the value of `!` over a floating operand, or of `?:` with a floating condition, node `x` into `v`
+def private floating_operand(r : CIr; x : CirExpr?; var v : int64&) : bool {
+    var f : CFloatValue
+    return false if (!c_fold_float(r, x.e == "un" ? x.a : x.c, f))
+    if (x.e == "un") {
+        v = c_float_nonzero(f) ? 0l : 1l
+        return true
+    }
+    return c_fold(r, c_float_nonzero(f) ? x.a : x.b, v)
+}
+
+// the value of comparison or logical operator node `x` over floating operands into `v`, folded as
+// clang's evaluator folds it: a comparison with a NaN is false but for `!=`
+def private fold_floating_bin(r : CIr; x : CirExpr?; var v : int64&) : bool {
+    var a : CFloatValue
+    return false if (!c_fold_float(r, x.a, a))
+    if (x.op == "land" || x.op == "lor") {
+        let decided = c_float_nonzero(a) == (x.op == "lor")
+        var b : CFloatValue
+        var right = 0l
+        if (!decided) {
+            if (is_float(r, x.b.t)) {
+                return false if (!c_fold_float(r, x.b, b))
+                right = c_float_nonzero(b) ? 1l : 0l
+            } else {
+                return false if (!c_fold(r, x.b, right))
+            }
+        }
+        v = decided ? (x.op == "lor" ? 1l : 0l) : right != 0l ? 1l : 0l
+        return true
+    }
+    var b : CFloatValue
+    return false if (!c_fold_float(r, x.b, b))
+    let c = c_float_compared(a, b)
+    let op = x.op
+    let truth = (op == "lt" ? c == -1 : op == "gt" ? c == 1 : op == "le" ? c == -1 || c == 0 : op == "ge" ? c == 1 || c == 0
+        : op == "eq" ? c == 0 : op == "ne" ? c != 0 : false)
+    return false if (op != "lt" && op != "gt" && op != "le" && op != "ge" && op != "eq" && op != "ne")
+    v = truth ? 1l : 0l
+    return true
+}
+
+// the folded value of the `const` object reference `x` names into `v` (`CTypes.ref_folds`); false
+// for any other lvalue
+def private const_read(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
+    return false if (x == null || x.e != "ref")
+    var read = false
+    get(r.ref_folds, intptr(x)) $(known) {
+        read = known.name == x.name && settled(v, clone_to_move(r.const_folds[known.at]))
+    }
+    return read
+}
+
+//! Whether `x` reads a `const` object whose value clang's evaluator folds (`c_fold_float`).
+def c_reads_folded_const(r : CIr; x : CirExpr?) : bool {
+    return false if (x == null)
+    return true if (x.e == "ref" && key_exists(r.ref_folds, intptr(x)))
+    return c_reads_folded_const(r, x.a) || c_reads_folded_const(r, x.b) || c_reads_folded_const(r, x.c)
+}
+
+//! The value of floating expression `x` into `v` as clang's evaluator folds it
+//! (`ARCHITECTURE_EXPRS.md#c-exprs-fold-floats`): each literal, operation and conversion exact and
+//! then rounded to its type in the direction `#pragma STDC FENV_ROUND` puts in force; false for any
+//! expression it does not fold.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-fold-floats")]
+def c_fold_float(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
+    return false if (x == null || !is_float(r, x.t))
+    if (x.e == "float_lit") {
+        return literal_value(r, x, v)
+    } elif (x.e == "cast") {
+        return float_cast(r, x, v)
+    } elif (x.e == "un" && (x.op == "neg" || x.op == "plus")) {
+        var a : CFloatValue
+        return c_fold_float(r, x.a, a) && settled(v, x.op == "neg" ? c_float_negated(a) : clone_to_move(a))
+    } elif (x.e == "cond") {
+        var c = 0l
+        var cf : CFloatValue
+        let floating = is_float(r, x.c.t)
+        return false if (!(floating ? c_fold_float(r, x.c, cf) : c_fold(r, x.c, c)))
+        return c_fold_float(r, (floating ? c_float_nonzero(cf) : c != 0l) ? x.a : x.b, v)
+    } elif (x.e != "bin" || (x.op != "add" && x.op != "sub" && x.op != "mul" && x.op != "div")) {
+        return false
+    }
+    var a, b : CFloatValue
+    return false if (!c_fold_float(r, x.a, a) || !c_fold_float(r, x.b, b))
+    let kind = c_float_kind(r, x.t)
+    let mode = c_round_mode(r)
+    if (x.op == "div") {
+        return settled(v, c_float_quotient(a, b, kind, mode))
+    }
+    return settled(v, c_float_rounded(x.op == "mul" ? c_float_product(a, b) : c_float_sum(a, b, x.op == "sub", mode), kind, mode))
+}
+
+// `value` into `v`, `v`'s old contents released; true
+def private settled(var v : CFloatValue&; var value : CFloatValue) : bool {
+    delete v
+    v <- value
+    return true
+}
+
+// the value of floating literal node `x` into `v`: its digits read in the direction in force where
+// it was read (`CTypes.float_spellings`)
+def private literal_value(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
+    let kind = c_float_kind(r, x.t)
+    var read = false
+    get(r.float_spellings, intptr(x)) $(known) {
+        read = known.v == x.v && settled(v, c_float_exact(known.digits, kind, known.mode))
+    }
+    // a literal copied after its reading: its double text holds a `float`'s or a double's value
+    return read || (kind != "extended" && settled(v, c_float_rounded(c_float_of_hex(x.v), kind, C_ROUND_NEAREST)))
+}
+
+// the value of conversion node `x` to a floating type into `v`, rounded in the direction in force
+def private float_cast(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
+    let ck = x.cast_kind
+    let kind = c_float_kind(r, x.t)
+    let mode = c_round_mode(r)
+    var a : CFloatValue
+    var i = 0l
+    if (ck == "NoOp") {
+        return c_fold_float(r, x.a, v)
+    } elif (ck == "LValueToRValue") {
+        return const_read(r, x.a, v)
+    } elif (ck == "FloatingCast") {
+        return c_fold_float(r, x.a, a) && settled(v, c_float_rounded(a, kind, mode))
+    } elif (ck != "IntegralToFloating" || x.a == null) {
+        return false
+    } elif (x.a.e == "cast" && x.a.cast_kind == "LValueToRValue" && const_read(r, x.a.a, a)) {
+        return settled(v, c_float_rounded(a, kind, mode))
+    }
+    return c_fold(r, x.a, i) && settled(v, c_float_rounded(c_float_of_int(i, !r.pool[unq(r, x.a.t)].is_signed), kind, mode))
 }
 
 // the value of binary C-IR operator `op` over `a` and `b`, unsigned when `unsigned_operands`;
@@ -398,9 +544,21 @@ def private truth_of(op : string; unsigned_operands : bool; a, b : int64) : bool
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-constants")]
 def c_fold_node(var r : CIr; var p : CParser; n : int; var v : int64&) : bool {
     var x = c_expr(r, p, n)
-    let folded = x != null && c_fold(r, x, v)
+    // a floating operation makes no integer constant expression (C11 6.6p6): clang folds it only
+    // where no variable-length array may stand
+    let folded = x != null && !(r.vla_sizes && folds_floating(r, x)) && c_fold(r, x, v)
     delete_expr(x)
     return folded
+}
+
+// whether integer expression `x` reads a floating value other than a floating constant cast at once
+// to an integer type, which an integer constant expression may hold (C11 6.6p6)
+def private folds_floating(r : CIr; x : CirExpr?) : bool {
+    return false if (x == null)
+    if (x.e == "cast" && x.a != null && is_float(r, x.a.t)) {
+        return !(x.explicit_cast && x.a.e == "float_lit")
+    }
+    return is_float(r, x.t) || folds_floating(r, x.a) || folds_floating(r, x.b) || folds_floating(r, x.c)
 }
 
 //! The pool type of parser expression node `n` as GNU `typeof` reads it: no conversion, its
@@ -848,7 +1006,25 @@ def private float_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
     let digits = kind == "double" ? spelled : slice(spelled, 0, length(spelled) - 1)
     // under msvc `long double` is a double; under linux it is x87's 64-bit significand
     let extended = kind == "long double" && !is_msvc(r.tu.target)
-    return new CirExpr(e = "float_lit", t = c_builtin(r, kind), v = c_float_literal(digits, extended ? "extended" : kind))
+    let mode = c_round_mode(r)
+    var x = new CirExpr(e = "float_lit", t = c_builtin(r, kind), v = c_float_literal(digits, extended ? "extended" : kind, mode))
+    r.float_spellings[intptr(x)] = (v = x.v, digits = digits, mode = mode)
+    return x
+}
+
+//! The rounding direction `#pragma STDC FENV_ROUND` puts in force where the builder reads (`r.fp`):
+//! nearest for none and for `FE_DYNAMIC`, whose constants clang folds to nearest.
+def c_round_mode(r : CIr) : int {
+    let m = r.fp.round
+    return (m == PpFpRound.upward ? C_ROUND_UP : m == PpFpRound.downward ? C_ROUND_DOWN : m == PpFpRound.toward_zero ? C_ROUND_ZERO
+        : m == PpFpRound.to_nearest_from_zero ? C_ROUND_AWAY : C_ROUND_NEAREST)
+}
+
+//! The floating kind of pool type `t` as `c_floats.das` reads it: `float`, `double`, `extended` for
+//! linux's x87 `long double`, `long double` for msvc's, a double.
+def c_float_kind(r : CIr; t : int) : string {
+    let spell = r.pool[unq(r, t)].spell
+    return spell == "long double" && !is_msvc(r.tu.target) ? "extended" : spell
 }
 
 //! The size in bytes Dumper A gives pool type `t` (`c_type_size`); -1 for one it has none for.
@@ -1113,6 +1289,11 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     // what the object is, by the node (two objects in scope can share a C-IR name), set for every
     // node, so one at a freed node's address never reads that node's
     r.no_address_refs[intptr(x)] = id.automatic || id.thread_local
+    if (id.fold_at >= 0) {
+        r.ref_folds[intptr(x)] = (at = id.fold_at, name = x.name)
+    } else {
+        r.ref_folds |> erase(intptr(x))
+    }
     return x
 }
 

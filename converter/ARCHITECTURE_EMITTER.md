@@ -256,7 +256,7 @@ frame frees them with it. Every alloca goes through the arena, a constant size i
 a fixed array hoisted inside a loop body would die with the iteration (F24). The limit is the
 sidecar's `alloca_limit`, 65536 by default, which the module's 8 MiB stack holds. A `__builtin_` name whose libc twin the call
 tables carry is that twin (the shim list), so `__builtin_alloca`, `__builtin_memcpy` and
-`__builtin_abort` lower like their plain names; `__builtin_expect(e, c)` is `e`, and `__builtin_huge_val()` (`HUGE_VAL`) the constant `crt::HUGE_VAL`.
+`__builtin_abort` lower like their plain names; `__builtin_expect(e, c)` is `e`, and `__builtin_huge_val()` (`HUGE_VAL`) the constant `crt::HUGE_VAL`. A floating literal whose value is infinite is that constant too, and a NaN literal (a folded `0.0 / 0.0`) is `crt::copysign(crt::HUGE_VAL - crt::HUGE_VAL, 1.0lf)`, a positive NaN, das spelling neither.
 `__builtin_constant_p(e)` never reaches the emitter from Dumper A: the dumper writes clang's
 answer as an integer literal (`ARCHITECTURE_DUMPER.md` "`__builtin_constant_p`"). The bit builtins
 (`ffs`, `ctz`, `clz`, `popcount`, `parity`, `clrsb`, each with its `l` and `ll` spellings),

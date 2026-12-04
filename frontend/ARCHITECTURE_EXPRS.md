@@ -221,8 +221,10 @@ Dumper A writes a floating constant as clang's decimal text of its value read ba
 library's `strtod` and printed by `%a`. `c_floats.das` does it in das alone, since the frontend
 loads no native module (`ARCHITECTURE.md` section 2): the literal's exact value - a decimal one as a
 big integer times a power of ten, a hex one as a big integer times a power of two - is rounded to
-the nearest value of the type with ties to even, a value below the smallest normal keeping fewer
-bits and one past the largest finite infinite (`c_float_value`). A `float` constant's value then
+the nearest value of the type with ties to even - or in the direction `#pragma STDC FENV_ROUND`
+puts in force where the literal stands, in every context (section 116) - a value below the smallest
+normal keeping fewer bits and one past the largest finite infinite, or the largest finite where the
+direction rounds toward zero (`c_float_value`). A `float` constant's value then
 goes through clang's text of it, nine significant digits cut and rounded up when the first digit
 cut is 5 or more, as LLVM's `APFloat::toString` does (`c_float_decimal`), read back as a double. A
 double's seventeen digits read back to the same double, so it is printed as it is. A `long double`
@@ -232,3 +234,31 @@ text read back as a double is the value Dumper A prints - which can differ from 
 straight to a double (`0x1.00000000000008001p0L` is `0x1p+0`, not `0x1.0000000000001p+0`). The print
 (`c_hex_float`) is glibc's `%a` of a double: `0x1.<hex digits>p<exponent>` without trailing zero
 digits, a subnormal `0x0.<hex digits>p-1022`, zero `0x0p+0`, infinity `inf`.
+
+## 116. Floating folds {#c-exprs-fold-floats}
+
+`c_fold_float` folds a floating expression as clang's evaluator does: each literal, `+ - * /`, unary
+minus, conversion from an integer, between floating types and a `const` object's recorded value
+(`CTypes.const_folds`, recorded where the object's initializer folds) exact over big integers
+(`CFloatValue`), then rounded to the node's type in the direction in force (`c_round_mode`: none and
+`FE_DYNAMIC` are nearest, as clang folds them), a quotient carrying three bits past the precision and
+its remainder. An exact zero sum is `-0` only rounding downward, `0/0` and `inf - inf` give a positive
+NaN, `x/0` an infinity. `c_fold` reads a floating operand through it - a conversion to an integer
+truncated toward zero, `!`, `?:`, comparisons and `&&`/`||` - so an enumerator, a case label and an
+array size clang's evaluator folds from floating arithmetic fold in the direction too; a block's
+automatic object or typedef (`CTypes.vla_sizes`) takes no such fold, its array being a
+variable-length array to clang.
+
+Clang's code generation writes the folded value of a static object's initializer, of an automatic
+`const`, not `volatile`, scalar's and of an automatic array's or record's whose items all fold; the
+native -O0 build computes every other automatic expression at run time, to nearest unless the program
+calls `fesetround` (at -O1 and up clang folds those in the direction as well). `c_fold_constants`
+replaces each such item that holds a floating operation by its folded literal under a directed
+rounding, and wherever it reads a `const` object's value; a NaN result is written as a NaN of the
+folded sign in any direction, and `c_fold_nans` does the same for any floating expression under
+clang's default floating-point state, where its code generation folds constants, since das's own
+`0.0 / 0.0` gives the other sign. A conversion of a static's floating constant to an integer type
+that does not hold it is clamped to the type's range, as clang writes it. Each replacement is a new
+node of the item's own, so no folded value reaches another node, and it carries no macro mark: the
+expansion prints expanded.
+

@@ -29,6 +29,8 @@ def private is_int(r : CIr; t : int) : bool => kind_of(r, t) == "int" || kind_of
 
 def private is_float(r : CIr; t : int) : bool => kind_of(r, t) == "float"
 
+def private is_bool(r : CIr; t : int) : bool => kind_of(r, t) == "int" && r.pool[r.unqualified[t]].spell == "_Bool"
+
 def private is_ptr(r : CIr; t : int) : bool => kind_of(r, t) == "ptr"
 
 // whether an object of pool type `t` is const-qualified: its own qualifiers, or an array's element's
@@ -377,8 +379,10 @@ def private fold_state(r : CIr; x : CirExpr?; statics : int) : Fold {
         let c = fold_state(r, x.c, statics)
         return c if (c == Fold.fails)
         var v = 0l
-        return Fold.unsure if (c != Fold.folds || !c_fold(r, x.c, v))
-        return fold_state(r, v != 0l ? x.a : x.b, statics)
+        var f : CFloatValue
+        let known = is_float(r, x.c.t) ? c_fold_float(r, x.c, f) : c_fold(r, x.c, v)
+        return Fold.unsure if (c != Fold.folds || !known)
+        return fold_state(r, (is_float(r, x.c.t) ? c_float_nonzero(f) : v != 0l) ? x.a : x.b, statics)
     } elif (e == "call" && statics == NO_STATIC && c_is_expect(x)) {
         return fold_state(r, x.args[0], statics)
     } elif (e == "call") {
@@ -410,7 +414,8 @@ def private cast_state(r : CIr; x : CirExpr?; statics : int) : Fold {
         return a == Fold.fails ? a : a == Fold.address && wide ? Fold.address : Fold.unsure
     } elif (ck == "FloatingToIntegral") {
         var v = 0l
-        return a == Fold.fails ? a : c_fold(r, x, v) ? Fold.folds : Fold.unsure
+        // a static object's value the integer type does not hold clang writes clamped (`saturated`)
+        return a == Fold.fails ? a : c_fold(r, x, v) || (statics != NO_STATIC && saturated(r, x, v)) ? Fold.folds : Fold.unsure
     } elif (ck == "IntegralCast" || ck == "IntegralToBoolean" || ck == "IntegralToFloating" || ck == "FloatingCast" || ck == "FloatingToBoolean") {
         return a == Fold.folds || a == Fold.fails ? a : Fold.unsure
     }
@@ -466,6 +471,7 @@ def private binary_state(r : CIr; x : CirExpr?; statics : int) : Fold {
 def private read_state(r : CIr; x : CirExpr?; statics : int) : Fold {
     if (x.e == "ref") {
         // a const object's initializer clang may fold; any other object's value it does not know
+        return Fold.folds if (is_float(r, x.t) && c_reads_folded_const(r, x))
         return is_const(r, x.t) ? Fold.unsure : Fold.fails
     } elif (x.e == "member") {
         let base = x.arrow ? fold_state(r, x.base, statics) : Fold.unsure
@@ -561,6 +567,150 @@ def private initializer_state(r : CIr; x : CirExpr?; statics : int) : Fold {
         return is_ptr(r, x.t) || is_int(r, x.t) ? Fold.folds : Fold.unsure
     }
     return s
+}
+
+// whether `x` holds a floating operation or conversion clang's code generation folds: any floating
+// node but a literal alone
+def private holds_floating_op(r : CIr; x : CirExpr?) : bool {
+    return false if (x == null || x.e == "float_lit")
+    return true if (is_float(r, x.t) || (x.a != null && x.e == "cast" && is_float(r, x.a.t)))
+    return holds_floating_op(r, x.a) || holds_floating_op(r, x.b) || holds_floating_op(r, x.c)
+}
+
+// the C-IR node of folded value `f` of pool type `t`: a literal, negated for a negative value
+def private float_node(r : CIr; f : CFloatValue; t : int) : CirExpr? {
+    let u = unq(r, t)
+    let text = c_float_text(f, c_float_kind(r, u))
+    var lit = new CirExpr(e = "float_lit", t = u, v = text.text)
+    return text.neg ? new CirExpr(e = "un", op = "neg", t = u, a = lit) : lit
+}
+
+// scalar item `x` replaced by its value folded in the rounding direction in force, where clang's
+// code generation writes that value and das's arithmetic, nearest, would not: under a directed
+// rounding, and for a NaN, whose sign das's own division does not give
+def private fold_item(var r : CIr; var x : CirExpr?&) {
+    return if (x == null || !holds_floating_op(r, x))
+    // a `const` object's value read is written folded in any direction: a hoisted static cannot name a local
+    let directed = c_round_mode(r) != C_ROUND_NEAREST || c_reads_folded_const(r, x)
+    var folded : CirExpr?
+    if (is_float(r, x.t)) {
+        var f : CFloatValue
+        if (c_fold_float(r, x, f) && (directed || f.nan)) {
+            folded = float_node(r, f, x.t)
+        }
+    } elif (is_int(r, x.t)) {
+        var v = 0l
+        let u = unq(r, x.t)
+        if ((directed && c_fold(r, x, v)) || saturated(r, x, v)) {
+            folded = new CirExpr(e = "int_lit", t = u, v = r.pool[u].is_signed ? "{v}" : "{uint64(v)}")
+        }
+    }
+    return if (folded == null)
+    delete_expr(x)
+    x = folded
+}
+
+// the value of conversion `x` of a floating constant to an integer type whose range, as clang has
+// it, does not hold it into `v`: clamped to that range, as clang's code generation writes a static
+// initializer's
+def private saturated(r : CIr; x : CirExpr?; var v : int64&) : bool {
+    return false if (x.e != "cast" || x.cast_kind != "FloatingToIntegral" || is_bool(r, x.t))
+    var f : CFloatValue
+    return false if (!c_fold_float(r, x.a, f) || f.nan)
+    let u = unq(r, x.t)
+    let w = r.pool[u].w
+    let signed = r.pool[u].is_signed
+    let top = c_float_of_int(signed ? int64((1ul << uint64(w - 1)) - 1ul) : w >= 64 ? -1l : int64((1ul << uint64(w)) - 1ul), !signed)
+    let bottom = c_float_of_int(signed ? int64(0ul - (1ul << uint64(w - 1))) : 0l, false)
+    if (c_float_compared(f, top) > 0) {
+        v = signed ? int64((1ul << uint64(w - 1)) - 1ul) : w >= 64 ? -1l : int64((1ul << uint64(w)) - 1ul)
+    } elif (c_float_compared(f, bottom) < 0) {
+        v = signed ? int64(0ul - (1ul << uint64(w - 1))) : 0l
+    } else {
+        return false
+    }
+    return true
+}
+
+//! Initializer `x` of an object whose value clang's code generation emits as a constant - a static
+//! object's, an automatic `const` scalar's, an automatic array's or record's whose items are all
+//! constants - with every scalar item clang folds holding its folded value
+//! (`ARCHITECTURE_EXPRS.md#c-exprs-fold-floats`).
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-fold-floats")]
+def c_fold_constants(var r : CIr; var x : CirExpr?&) {
+    return if (x == null)
+    if (x.e == "init_list") {
+        for (item in x.init_items) {
+            c_fold_constants(r, item.v)
+        }
+    } elif (x.e != "str_lit") {
+        fold_item(r, x)
+    }
+}
+
+//! The value of `const`, not `volatile`, arithmetic object `sym` of pool type `t` initialized by
+//! `x`, recorded where clang's evaluator folds it, for an initializer reading the object
+//! (`c_fold_float`).
+def c_fold_const_object(var r : CIr; sym : int; t : int; x : CirExpr?) {
+    let constant = (r.quals[t] & C_CONST) != 0 && (r.quals[t] & C_VOLATILE) == 0
+    return if (x == null || x.e == "init_list" || !constant || !key_exists(r.ids, sym))
+    var f : CFloatValue
+    var i = 0l
+    if (is_int(r, t) && c_fold(r, x, i)) {
+        r.const_folds |> emplace(c_float_of_int(i, !r.pool[unq(r, t)].is_signed))
+    } elif (is_float(r, t) && c_fold_float(r, x, f)) {
+        r.const_folds |> emplace(f)
+    } else {
+        return
+    }
+    r.ids[sym].fold_at = length(r.const_folds) - 1
+}
+
+//! Whether automatic object of pool type `t` initialized by `x` is one clang's code generation
+//! writes as a constant: a `const`, not `volatile`, scalar whose initializer folds, an array or a
+//! record whose initializer's items all fold.
+def c_constant_automatic(r : CIr; t : int; x : CirExpr?) : bool {
+    return false if (x == null)
+    let k = kind_of(r, t)
+    if (k == "array" || k == "struct" || k == "union") {
+        return initializer_state(r, x, BLOCK_STATIC) == Fold.folds
+    }
+    let constant = (r.quals[t] & C_CONST) != 0 && (r.quals[t] & C_VOLATILE) == 0
+    return constant && x.e != "init_list" && fold_state(r, x, BLOCK_STATIC) == Fold.folds
+}
+
+//! Every floating subexpression of full expression `x` that folds to a NaN replaced by that NaN,
+//! where the floating-point state is clang's default and its code generation folds constants
+//! (no rounding direction, no `FENV_ACCESS`, exceptions ignored).
+def c_fold_nans(var r : CIr; var x : CirExpr?&) {
+    return if (x == null)
+    let fp = r.fp
+    return if ((fp.round != PpFpRound.unset && fp.round != PpFpRound.to_nearest) || fp.fenv_access || c_fp_exceptions(fp) != PpFpExceptions.ignore)
+    if (is_float(r, x.t) && holds_floating_op(r, x)) {
+        var f : CFloatValue
+        if (c_fold_float(r, x, f)) {
+            if (f.nan) {
+                var folded = float_node(r, f, x.t)
+                delete_expr(x)
+                x = folded
+            }
+            return
+        }
+    }
+    c_fold_nans(r, x.a)
+    c_fold_nans(r, x.b)
+    c_fold_nans(r, x.c)
+    c_fold_nans(r, x.fn)
+    c_fold_nans(r, x.base)
+    c_fold_nans(r, x.i)
+    c_fold_nans(r, x.init)
+    c_fold_nans(r, x.list)
+    for (arg in x.args) {
+        c_fold_nans(r, arg)
+    }
+    for (item in x.init_items) {
+        c_fold_nans(r, item.v)
+    }
 }
 
 //! The value of `case` label node `n` into `v`: clang's (`c_fold`), as Dumper A writes clang's value
