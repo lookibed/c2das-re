@@ -257,5 +257,8 @@ nothing of (a null statement, a typedef, a tag or prototype declaration, a stati
 empty block, a block entered at a label), and past a block's, a branch's, a label's or a switch's
 end the statement after it; the end of a loop's body, of a statement expression or of the function
 is no label. The graph's reachability plays no part in the verdict: an unreachable annotation is
-judged the same way. Each kind and argument shape is clang's, probed against a neighbour
+judged the same way. A use of a function or an object a declaration before it marks `unavailable`
+(`note_unavailable`) is clang's error at the use, `'<name>' is unavailable`, the attribute's
+string after `: `, except inside a function marked so; a block's automatic object shadows a
+file-scope name, its own mark lasts for its function. Each kind and argument shape is clang's, probed against a neighbour
 clang accepts; the indexes of `nonnull` and `format` are read as single literals.

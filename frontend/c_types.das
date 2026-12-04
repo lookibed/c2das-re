@@ -101,6 +101,9 @@ struct CTypes {
     tag_names_of : table<int; string>       //!< a record or enum specifier with a body to the name it takes (`c_tag_names`)
     typedef_defs : table<int; int2>         //!< a typedef name's one file-scope declaration (declaration, declarator), which a record built at an earlier use reads
     attribute_argument : bool               //!< an attribute's argument is typed: a name no declaration binds is clang's undeclared identifier
+    unavailable : table<int; string>        //!< per name a declaration other than a block's automatic object marks `unavailable`, its message (`: ` and the text, or "")
+    unavailable_locals : table<int; string> //!< the same for the automatic objects of the function being built
+    in_unavailable : bool                   //!< the function being built is itself `unavailable`: its uses of such names are no error
     variable_sizes : bool                   //!< a loop-hint count is typed: an array size no integer constant expression gives an array of `C_VARIABLE_COUNT` elements
     tag_defs : table<int; int>              //!< a tag's symbol to its one file-scope definition, built at the tag's first use
     tag_built : table<int; int>             //!< a record or enum specifier with a body to the pool type it defines
@@ -139,6 +142,9 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.switch_t = -1
     b.typedef_aligns |> clear()
     b.untyped |> clear()
+    b.unavailable |> clear()
+    b.unavailable_locals |> clear()
+    b.in_unavailable = false
     b.undo |> clear()
     b.marks |> clear()
     b.declared |> clear()

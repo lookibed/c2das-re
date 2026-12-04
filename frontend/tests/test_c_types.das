@@ -636,6 +636,51 @@ def test_undeclared_identifiers(t : T?) {
     t |> equal(types_of("int f(void) \{ return y(1); \}"), "error: t.c:1:22: call to undeclared function 'y'; ISO C99 and later do not support implicit function declarations")
 }
 
+[test(description = "a use of a name an `unavailable` attribute marks - a call, its address, inside sizeof or typeof, a variable, a static initializer, after a redeclaration that adds or inherits it - is clang's error at the use, with the attribute's message; a use inside a function marked so, before the mark, or of a local that shadows the name still types")]
+def test_attribute_errors_unavailable(t : T?) {
+    rejected_as_clang(t, [
+        // clang refuses, probe: j2d_unavailable_uses
+        ("int g(void) __attribute__((unavailable)); int main(void) \{ return g(); \}", "1:67: 'g' is unavailable"),
+        // clang refuses, probe: j2d_unavailable_uses
+        ("int g(void) __attribute__((unavailable)); int main(void) \{ int (*p)(void) = &g; return 0; \}", "1:78: 'g' is unavailable"),
+        // clang refuses, probe: j2d_unavailable_uses
+        ("int g(void) __attribute__((unavailable)); int main(void) \{ return sizeof(g()); \}", "1:74: 'g' is unavailable"),
+        // clang refuses, probe: j2d_unavailable_uses
+        ("int v __attribute__((unavailable)); int main(void) \{ return v; \}", "1:61: 'v' is unavailable"),
+        // clang refuses, probe: j2d_unavailable_uses
+        ("int g(void) __attribute__((unavailable(\"gone\"))); int main(void) \{ return g(); \}", "1:75: 'g' is unavailable: gone"),
+        // clang refuses, probe: j2d_unavailable_uses
+        ("int g(void) __attribute__((unavailable(\"a\" \"b\"))); int main(void) \{ return g(); \}", "1:76: 'g' is unavailable: ab"),
+        // clang refuses, probe: j2d_unavailable_uses
+        ("int g(void) __attribute__((unavailable(\"a\\\"b\"))); int main(void) \{ return g(); \}", "1:75: 'g' is unavailable: a\"b"),
+        // clang refuses, probe: j2d_unavailable_uses
+        ("int g(void) __attribute__((unavailable)); static int (*p)(void) = g; int main(void) \{ return 0; \}", "1:67: 'g' is unavailable"),
+        // clang refuses, probe: j2d_unavailable_uses
+        ("int g(void) __attribute__((unavailable)); int main(void) \{ typeof(g) *p = 0; return 0; \}", "1:67: 'g' is unavailable"),
+        // clang refuses, probe: j2d_unavailable_uses
+        ("int g(void); int g(void) __attribute__((unavailable)); int main(void) \{ return g(); \}", "1:80: 'g' is unavailable"),
+        // clang refuses, probe: j2d_unavailable_uses
+        ("int g(void) __attribute__((unavailable)); int g(void) \{ return 1; \} int main(void) \{ return g(); \}", "1:93: 'g' is unavailable"),
+        // clang refuses, probe: j2d_unavailable_uses
+        ("int g(void) __attribute__((__unavailable__)); int main(void) \{ return g(); \}", "1:71: 'g' is unavailable"),
+        // clang refuses, probe: j2d_unavailable_uses
+        ("int g(void) __attribute__((unavailable)); int main(void) \{ if (0) return g(); return 0; \}", "1:74: 'g' is unavailable"),
+        // clang refuses, probe: j2d_unavailable_uses
+        ("int g(void) __attribute__((unavailable)); int h(void) \{ return g(); \}", "1:64: 'g' is unavailable"),
+        // clang refuses, probe: j2d_unavailable_uses
+        ("int main(void) \{ int v __attribute__((unavailable)) = 1; return v; \}", "1:65: 'v' is unavailable"),
+        // clang refuses, probe: j2d_unavailable_uses
+        ("int main(void) \{ extern int g __attribute__((unavailable)); return g; \}", "1:68: 'g' is unavailable")
+    ])
+    for (text in ["int g(void) __attribute__((unavailable)); int main(void) \{ return 0; \}",
+                  "int g(void) __attribute__((unavailable)); int h(void) __attribute__((unavailable)); int h(void) \{ return g(); \}",
+                  "int g(void); int f(void) \{ return g(); \} int g(void) __attribute__((unavailable));",
+                  "int v __attribute__((unavailable)); int main(void) \{ \{ int v = 3; return v; \} \}",
+                  "void f(void) \{ int v __attribute__((unavailable)) = 1; \} int main(void) \{ int v = 1; return v; \}"]) {
+        t |> equal(starts_with(types_of(text), "error"), false, text)
+    }
+}
+
 [test(description = "an attribute argument clang rejects - a non-string where clang's parser wants a string literal, a wrong argument count, an alignment no power of two, an unknown TLS model, a nonnull or format index out of the parameters - is clang's error at clang's place")]
 def test_attribute_errors_arguments(t : T?) {
     rejected_as_clang(t, [

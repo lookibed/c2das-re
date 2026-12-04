@@ -703,7 +703,42 @@ def private judged(var r : CIr; var p : CParser; specs, id : int; site : CAttrSi
     let name = name_of(p, p.ast.nodes[id].a)
     let internal = has_storage(p, specs, CTok.STATIC) || key_exists(r.linkage_names, name)
     let decl = CAttrDecl(site = site, defined = key_exists(r.defined_names, name), internal = internal, local = local, thread_local = has_storage(p, specs, CTok.THREAD_LOCAL), name = name)
-    return c_judged_attributes(r, p, specs, id, decl)
+    return false if (!c_judged_attributes(r, p, specs, id, decl))
+    if (site != CAttrSite.TYPEDEF) {
+        note_unavailable(r, p, specs, id, site == CAttrSite.AUTOMATIC)
+    }
+    return true
+}
+
+// the `unavailable` of a declaration of specifiers `specs` and init-declarator `id` noted for its
+// name, with clang's message: `: ` and its string's text, or "" for none
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def private note_unavailable(var r : CIr; var p : CParser; specs, id : int; automatic : bool) {
+    var at = -1
+    c_each_declaration_attribute(p, specs, id) $(t) {
+        let word = c_spelling(p.unit, t)
+        if (at < 0 && (word == "unavailable" || word == "__unavailable__")) {
+            at = t
+        }
+    }
+    return if (at < 0)
+    var last = at + 1
+    while (p.unit.toks[at + 1].kind == int(CTok.LPAREN) && p.unit.toks[last + 1].kind == int(CTok.STRING_LITERAL)) {
+        last++
+    }
+    let text = build_string() $(var writer) {
+        for (t in range(at + 2, last + 1)) {
+            let lit = c_spelling(p.unit, t)
+            writer |> write(replace(replace(slice(lit, 1, length(lit) - 1), "\\\"", "\""), "\\\\", "\\"))
+        }
+    }
+    let message = last > at + 1 ? ": {text}" : ""
+    let sym = c_declarator_name(p.ast, p.ast.nodes[id].a)
+    if (automatic) {
+        r.unavailable_locals[sym] = message
+    } else {
+        r.unavailable[sym] = message
+    }
 }
 
 // declaration node `decl` in Dumper A's order, per init-declarator its type, then its
@@ -1157,8 +1192,11 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
         }
     }
     r.ret = r.pool[t].ret
+    r.unavailable_locals |> clear()
+    r.in_unavailable = key_exists(r.unavailable, sym)
     var body : array<CirStmt?>
     ok = ok && statement(r, p, n.d, name, body) && fallthrough_precedes_label(r, p, n.d)
+    r.in_unavailable = false
     c_types_scope_close(r)
     c_ir_close(r)
     if (ok) {

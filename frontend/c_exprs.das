@@ -1334,6 +1334,11 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
         return null
     }
     let id = r.ids?[sym] ?? CId()
+    if (!r.in_unavailable && (id.automatic ? key_exists(r.unavailable_locals, sym) : key_exists(r.unavailable, sym))) {
+        let message = id.automatic ? r.unavailable_locals?[sym] ?? "" : r.unavailable?[sym] ?? ""
+        c_clang_error(r, c_where(p.unit, tok), "'{name}' is unavailable{message}")
+        return null
+    }
     if (id.builtin && !callee) {
         c_refuse(r, p, tok, "the builtin '{name}' other than as a callee")
         return null

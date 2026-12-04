@@ -1152,6 +1152,8 @@ def test_dumper_c_attributes_rejected(t : T?) {
         ("tls_model_bad.c", "#include <stdio.h>\n#include <stdlib.h>\n__thread int t __attribute__((tls_model(\"bogus\"))) = 4;\nint main(void) \{ printf(\"%d\\n\", t); return 0; \}\n", "3:41: tls_model must be \"global-dynamic\", \"local-dynamic\", \"initial-exec\" or \"local-exec\""),
         // clang refuses, probe: tls_model_nontls
         ("tls_model_nontls.c", "#include <stdio.h>\n#include <stdlib.h>\nint t __attribute__((tls_model(\"initial-exec\"))) = 4;\nint main(void) \{ printf(\"%d\\n\", t); return 0; \}\n", "3:22: 'tls_model' attribute only applies to thread-local variables"),
+        // clang refuses, probe: unavailable_used
+        ("unavailable_used.c", "#include <stdio.h>\n#include <stdlib.h>\nint g(void) __attribute__((unavailable));\nint main(void) \{ printf(\"%d\\n\", g()); return 0; \}\n", "4:33: 'g' is unavailable"),
         // clang refuses, probe: vector_size_bad
         ("vector_size_bad.c", "#include <stdio.h>\n#include <stdlib.h>\ntypedef int v3 __attribute__((vector_size(6)));\nint main(void) \{ printf(\"%d\\n\", (int)sizeof(v3)); return 0; \}\n", "3:31: vector size not an integral multiple of component size"),
         // clang refuses, probe: weak_def
