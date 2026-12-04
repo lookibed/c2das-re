@@ -546,4 +546,7 @@ def test_infinite_constants_by_direction(t : T?) {
     t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic float o = 3.40282347e+38f * 2.0f;"), "t__o:float={infinity("float")}")
     t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double e = 1.7976931348623158e308 + 0.0;"), "t__e:double={d}")
     t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic float s = 3.40282347e+38f;"), "t__s:float={infinity("float")}")
+    // a directed NaN fold of a `const` object, its value read by another initializer (probe inffix/nan_const_read.c)
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic const double c = 0.0 / 0.0; static double d = c + 1.0, e = -c;"),
+               "t__c:double={negated(NAN0)} ; t__d:double={negated(NAN0)} ; t__e:double={negated(negated(NAN0))}")
 }
