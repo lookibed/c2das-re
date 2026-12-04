@@ -51,13 +51,13 @@ def file_as_native(t : T?; c_path, name, switch_dispatch : string) : string {
     return res.das_text
 }
 
-// `source` as `<name>.c` under the work root, converted
-def converted_source(name, source : string) : ConvertResult {
+// `source` as `<name>.c` under the work root, converted for `target`
+def converted_source(name, source : string; target : string = "linux") : ConvertResult {
     let dir = work_dir(name)
     mkdir(dir)
     let c_path = path_join(dir, "{name}.c")
     fwrite(c_path, source)
-    return <- convert(c_path, dir, "linux")
+    return <- convert(c_path, dir, target)
 }
 
 // `source` as `<name>.c` under the work root runs as its native build does
@@ -79,8 +79,8 @@ def runs_clean(t : T?; name, source : string) : string {
     return res.das_text
 }
 
-def rejects(t : T?; name, source, needle : string) {
-    let res <- converted_source(name, source)
+def rejects(t : T?; name, source, needle : string; target : string = "linux") {
+    let res <- converted_source(name, source, target)
     t |> equal(res.ok, false, "{name} converted:\n{res.das_text}")
     t |> success(res.error |> contains(needle), "{name}: `{needle}` not in `{res.error}`")
 }
@@ -476,6 +476,11 @@ def test_instances(t : T?) {
     t |> run("two `_Alignof` or `__alignof__` one macro expansion spells from one token are each clang's value") @(t : T?) {
         typeof_as_native(t, "alignof_func_split", "#define D(x) (x(void) + x(void(void)))\nint main(void) \{ return (int) D(_Alignof) - 5; \}\n")
         typeof_as_native(t, "alignof_split", "#define D(x) (x(char) + x(double))\nint main(void) \{ return (int)D(__alignof__) - 9; \}\n")
+    }
+    t |> run("a Microsoft anonymous member a block's tag spells on the msvc target notes no member's record: `fa` stays the file's `struct A`, and the record is refused for its layout") @(t : T?) {
+        // queue row 112 converts it; the dump's implicit field, which libclang's field list lacks, would pair `fa` with the block's `struct A`
+        let source = "struct A \{ int x; short z; \};\ntypedef struct A FA;\nint main(void) \{\n    struct A \{ char c; \};\n    struct B \{ struct A; FA fa; struct A ba; \} b;\n    b.fa.x = 3;\n    b.ba.c = 1;\n    return b.fa.x + b.ba.c - 4;\n\}\n"
+        rejects(t, "ms_anon_tag_member", source, "record `B` is not laid out naturally: a packed record is marshal-only", "msvc")
     }
     rmdir_rec(work_root)
     work_root = ""
