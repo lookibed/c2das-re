@@ -254,9 +254,10 @@ options act in clang's order: reassociate, reciprocal, contract, exceptions, eva
 holds whole states (`fp_pushed`); a pop of an empty one is clang's warning. A compound statement restores the options
 and `fp_eval_set` at its `}`. Each compound statement's `{` and external declaration's first token record the options
 in force (`fp_mark`, `c_fp_at`); the builder reads them into `r.fp` there, so a constant expression and an operand
-read the options of their place. Of them only `eval_method` changes the C-IR: `double` widens float operands as Dumper
-A's (`ARCHITECTURE_EXPRS.md#c-exprs-operands`); `extended` is refused at the pragma once the unit is read
-(`refuse_later`), the C-IR's `long double` being a double (docs/c-ir-spec.md). Contraction, reassociation and
+read the options of their place. Of them only `eval_method` changes the C-IR, as Dumper A's
+(`ARCHITECTURE_EXPRS.md#c-exprs-operands`): `double` widens float operands to double, `extended` widens float and
+double operands to `long double`, which is a double in the C-IR (docs/c-ir-spec.md), so its values are clang's
+under `-mlong-double-64`. Contraction, reassociation and
 exception modes change no value at -O0 but a folded NaN's sign (`ARCHITECTURE_EXPRS.md#c-exprs-nan-signs`).
 
 ## 111. `#pragma clang assume_nonnull` {#pp-pragma-nonnull}

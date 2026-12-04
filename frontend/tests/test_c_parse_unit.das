@@ -945,13 +945,14 @@ def private fp_changes(a, b : CFpOptions) : string {
 
 // per compound statement of C source `text`, in source order, its floating-point options spelled as clang's
 // -ast-dump spells the changes its compound statement holds: a function body's from the default, a nested one's
-// from those of the compound statement it stands in
+// from those of the compound statement it stands in; the parse's error when it fails
 def private fp_compounds(text : string) : string {
     var mem = new PpMemoryProvider()
     mem->add("main.c", text)
     var p : CParser
     c_parser_open_source(p, mem, "main.c", array<string>(), array<string>())
     c_unit(p)
+    return "error: {p.err}" if (p.failed)
     var outer : array<CFpOptions>
     var parts : array<string>
     for (t in range(length(p.unit.toks))) {

@@ -2116,9 +2116,6 @@ def private clang_fp_act(var p : CParser; fp : PpFpPragma) {
     if (fp.eval_method != PpFpEval.unset) {
         p.fp.eval_method = fp.eval_method
         p.fp_eval_set = true
-        if (fp.eval_method == PpFpEval.extended) {
-            refuse_later(p, p.pos, "x87 extended evaluation ('#pragma clang fp eval_method(extended)')")
-        }
     }
 }
 
