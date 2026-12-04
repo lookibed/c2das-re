@@ -4344,7 +4344,7 @@ def test_fold_places(t : T?) {
         var text : string
         check_fixture(t, "p9_fold_designated", text)
     }
-    t |> run("list items whose folds differ are paired leaf by leaf, by shape, type and token places, wherever C places them: a range, two designators, a member path, an anonymous member, elided braces, overlapping ranges, a cast's type, an `offsetof`'s member, as natively") @(t : T?) {
+    t |> run("list items whose folds differ are paired leaf by leaf, by shape, type and token places, wherever C places them: a range, two designators, a member path, an anonymous member, elided braces, overlapping ranges, an enumerator spelled twice in an item, once in its designation (a10), a cast's type, an `offsetof`'s member, as natively") @(t : T?) {
         var text : string
         check_fixture(t, "p9_fold_leaves", text)
     }
