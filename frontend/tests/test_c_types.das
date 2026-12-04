@@ -167,6 +167,8 @@ def test_refusals(t : T?) {
     t |> equal(types_of("__builtin_va_list ap;"), "error: t.c:1:1: the typedef name '__builtin_va_list' is not typed yet")
     t |> equal(types_of("typeof(1) x;"), "int:32:true:int")
     t |> equal(types_of("typeof(y) x;"), "error: t.c:1:8: the identifier 'y', which names no variable or function the builder knows, is not typed yet")
+    // clang refuses, probe: j2c_undeclared_after_aligned (an `aligned` argument's undeclared-identifier error ends with it)
+    t |> equal(types_of("int g __attribute__((aligned(4)));\ntypeof(y) x;"), "error: t.c:2:8: the identifier 'y', which names no variable or function the builder knows, is not typed yet")
     t |> equal(types_of("_Alignas(8) int x;"), "error: t.c:1:1: an _Alignas alignment is not typed yet")
     t |> equal(types_of("int x __attribute__((mode(DI)));"), "error: t.c:1:5: the attribute 'mode', which changes a type, is not typed yet")
     // probe: vector_size_typedef, Dumper A refuses its type spelling at the declaration's name
