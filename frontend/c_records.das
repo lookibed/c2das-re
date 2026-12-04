@@ -404,7 +404,7 @@ def private build_record(var b : CTypes; var p : CParser; n, pt : int) : bool {
         b.library_tags[pt] = true
     }
     var rec = CLayoutRecord(dialect = is_msvc(b.tu.target) ? "msvc" : "linux", is_union = node.op == int(CTok.UNION), pack = pack_at(p, node.tok), at = c_where(p.unit, node.tok))
-    let judged = library || c_judged_attributes(b, p, node.d, rec.is_union ? CAttrSite.UNION : CAttrSite.OTHER)
+    let judged = library || c_judged_attributes(b, p, node.d, -1, rec.is_union ? CAttrSite.UNION : CAttrSite.OTHER)
     return false if (!judged || !c_layout_attributes(b, p, node.d, rec.packed, rec.aligned))
     rec.ms_struct = has_word(p, node.d, "ms_struct") || has_word(p, node.d, "__ms_struct__") || ms_struct_at(p, node.tok)
     var fields : array<CirField>
@@ -441,6 +441,21 @@ def private as_int(v : int64) : int64 {
 // linux `unsigned int` with no negative value, else `int`. An enumerator is an `int`, or under
 // linux the enum's `unsigned int` when a value is past INT_MAX; false with the error set for a
 // value that is no integer constant expression or no type of 32 bits holds
+// the token of tag node `node`'s name, past the attributes written before it; its keyword's for
+// a tag with no name
+def private tag_token(p : CParser; node : CNodeRec) : int {
+    return node.tok if (node.a < 0)
+    var t = node.tok + 1
+    var n = node.d
+    while (n >= 0) {
+        if (p.ast.nodes[n].a == t) {
+            t = p.ast.nodes[n].b + 1
+        }
+        n = p.ast.nodes[n].next
+    }
+    return t
+}
+
 [arch(at="ARCHITECTURE_RECORDS.md#c-records-enums")]
 def private build_enum(var b : CTypes; var p : CParser; n, pt : int) : bool {
     b.tag_built[n] = pt
@@ -452,7 +467,7 @@ def private build_enum(var b : CTypes; var p : CParser; n, pt : int) : bool {
     var aligned = 0
     return false if (!c_layout_attributes(b, p, node.d, packed, aligned))
     if (packed || aligned != 0) {
-        c_refuse(b, p, node.tok, "a packed or aligned enum")
+        c_refuse(b, p, tag_token(p, node), "a packed or aligned enum")
         return false
     }
     let msvc = is_msvc(b.tu.target)

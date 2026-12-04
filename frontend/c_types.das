@@ -72,6 +72,9 @@ struct CTypes {
     in_program_of : table<int; bool>        //!< per file name of the unit, whether its declarations are the program's
     file_scope_names : table<string>        //!< every name declared at file scope or by a block-scope `extern` or prototype
     defined_names : table<string>           //!< every name the unit defines at file scope: a function with a body, an object not `extern` or initialized
+    overloadable_at : table<int; int>       //!< per file-scope name declared `overloadable`, the token of the first such attribute
+    alignof_read : table<int>               //!< the names an `__alignof__` or `_Alignof` of the unit takes as its operand
+    alignof_expression : bool               //!< whether an `__alignof__` or `_Alignof` of the unit takes an expression other than a name
     hoisted_names : table<string>           //!< the names of the statics hoisted so far
     fn_all_locals : table<string>           //!< the parameter and variable names of the function being read, renames included
     fn_extern_names : table<string>         //!< the names its block-scope `extern` declarations and prototypes declare
@@ -162,6 +165,8 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.library_functions |> clear()
     b.unit_items = -1
     b.aligned_spelled = -1
+    b.alignof_read |> clear()
+    b.alignof_expression = false
     b.err = ""
     b.rejected = false
 }
@@ -520,14 +525,15 @@ def private builtin_type(var b : CTypes; set : int) : int {
 // the attribute words that change the type they stand on
 let private TYPE_ATTRIBUTES <- ["mode", "__mode__", "vector_size", "__vector_size__", "ext_vector_type", "__ext_vector_type__"]
 
-//! False with the error set when list `at` holds an attribute naming one of `TYPE_ATTRIBUTES`.
-def c_plain_attributes(var b : CTypes; var p : CParser; at : int) : bool {
+//! False with the error set when list `at` holds an attribute naming one of `TYPE_ATTRIBUTES`: at
+//! token `place`, the name of the declaration the list follows, or else at the attribute.
+def c_plain_attributes(var b : CTypes; var p : CParser; at : int; place : int = -1) : bool {
     var n = at
     while (n >= 0) {
         if (p.ast.nodes[n].kind == CNode.ATTRIBUTE) {
             for (t in range(p.ast.nodes[n].a, p.ast.nodes[n].b + 1)) {
                 if (has_value(TYPE_ATTRIBUTES, c_spelling(p.unit, t))) {
-                    refuse(b, p, t, "the attribute '{c_spelling(p.unit, t)}', which changes a type,")
+                    refuse(b, p, place >= 0 ? place : t, "the attribute '{c_spelling(p.unit, t)}', which changes a type,")
                     return false
                 }
             }
@@ -607,11 +613,33 @@ def c_each_attribute(p : CParser; at : int; blk : block<(name : int) : void>) {
     }
 }
 
-//! False with the error set when list `at`, written at `site` on a name the unit defines or not, holds an attribute the builder refuses there.
+//! Calls `blk` with the name token of each attribute of a declaration: of specifiers `specs`, of
+//! init-declarator `id` (-1 for none) after its declarator, on the declarator's pointers and
+//! around its parentheses.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def c_judged_attributes(var b : CTypes; p : CParser; at : int; site : CAttrSite; defined : bool = true) : bool {
+def c_each_declaration_attribute(p : CParser; specs, id : int; blk : block<(name : int) : void>) {
+    c_each_attribute(p, specs, blk)
+    return if (id < 0)
+    c_each_attribute(p, p.ast.nodes[id].d, blk)
+    var n = p.ast.nodes[id].a
+    while (n >= 0) {
+        let node = p.ast.nodes[n]
+        if (node.kind == CNode.D_POINTER || node.kind == CNode.D_PAREN) {
+            c_each_attribute(p, node.b, blk)
+        } elif (node.kind != CNode.D_ARRAY && node.kind != CNode.D_FUNCTION) {
+            break
+        }
+        n = node.a
+    }
+}
+
+//! False with the error set when the attributes of specifiers `specs` and of init-declarator `id`
+//! (-1 for none, as for a tag's own list), written at `site` on a name the unit defines or not,
+//! hold one the builder refuses there; the first is reported, at its name.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_judged_attributes(var b : CTypes; p : CParser; specs, id : int; site : CAttrSite; defined : bool = true) : bool {
     var refused = -1
-    c_each_attribute(p, at) $(t) {
+    c_each_declaration_attribute(p, specs, id) $(t) {
         if (refused < 0 && c_attribute_verdict(c_spelling(p.unit, t), site, defined) == CAttrVerdict.REFUSE) {
             refused = t
         }
@@ -619,22 +647,6 @@ def c_judged_attributes(var b : CTypes; p : CParser; at : int; site : CAttrSite;
     return true if (refused < 0)
     refuse(b, p, refused, "the attribute '{c_spelling(p.unit, refused)}', which acts outside the C-IR,")
     return false
-}
-
-//! `c_judged_attributes` over the attributes inside declarator `d`: on its pointers and around its parentheses.
-[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def c_judged_declarator(var b : CTypes; p : CParser; d : int; site : CAttrSite; defined : bool = true) : bool {
-    var n = d
-    while (n >= 0) {
-        let node = p.ast.nodes[n]
-        if (node.kind == CNode.D_POINTER || node.kind == CNode.D_PAREN) {
-            return false if (!c_judged_attributes(b, p, node.b, site, defined))
-        } elif (node.kind != CNode.D_ARRAY && node.kind != CNode.D_FUNCTION) {
-            break
-        }
-        n = node.a
-    }
-    return true
 }
 
 // the pool type specifier `at` names, a typedef name's, a `typeof` type name's, a struct's, union's
@@ -1277,7 +1289,12 @@ def c_linked(var b : CTypes; var p : CParser; t, sym, f, tok : int) : int {
         if ((functions && !proto && prev_proto) || (arrays && n.count < 0)) {
             result = prev
         } elif (!(functions && (proto || old_style) && !prev_proto) && !(arrays && a.count < 0)) {
-            refuse(b, p, tok, "a redeclaration of '{c_symbol_text(p.unit, sym)}' whose type differs from the earlier one's", " (its composite type waits for the Aggregates phase)")
+            let overload = b.overloadable_at?[sym] ?? -1
+            if (overload >= 0) {
+                refuse(b, p, overload, "the attribute '{c_spelling(p.unit, overload)}', which acts outside the C-IR,")
+            } else {
+                refuse(b, p, tok, "a redeclaration of '{c_symbol_text(p.unit, sym)}' whose type differs from the earlier one's", " (its composite type waits for the Aggregates phase)")
+            }
             return -1
         }
     }

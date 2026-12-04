@@ -45,6 +45,7 @@ def c_ir_open(var r : CIr; target : CirTarget; library_dir : string; program_dir
     r.linkage_names |> clear()
     r.file_scope_names |> clear()
     r.defined_names |> clear()
+    r.overloadable_at |> clear()
     r.hoisted_names |> clear()
     r.fn_all_locals |> clear()
     r.fn_extern_names |> clear()
@@ -302,6 +303,24 @@ def private collect_names(var p : CParser; s : int; var locals, externs : table<
     }
 }
 
+// the first `overloadable` attribute of specifiers `specs` and of init-declarator `id`, kept for
+// its name: the place a redeclaration of another type is refused, as clang takes it for an overload
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private note_overloadable(var r : CIr; p : CParser; specs, id : int) {
+    let sym = c_declarator_name(p.ast, p.ast.nodes[id].a)
+    return if (sym < 0 || key_exists(r.overloadable_at, sym))
+    var first = -1
+    c_each_declaration_attribute(p, specs, id) $(t) {
+        let word = c_spelling(p.unit, t)
+        if (first < 0 && (word == "overloadable" || word == "__overloadable__")) {
+            first = t
+        }
+    }
+    if (first >= 0) {
+        r.overloadable_at[sym] = first
+    }
+}
+
 // every name the unit declares at file scope, the own headers' included, and every name a
 // block-scope `extern` or prototype declares anywhere: the names a hoisted static must not take
 [arch(at="ARCHITECTURE_NAMES.md#c-names-locals")]
@@ -313,12 +332,14 @@ def private collect_file_scope_names(var r : CIr; var p : CParser; u : int) {
         if (n.kind == CNode.FUNC_DEF) {
             r.file_scope_names |> insert(name_of(p, p.ast.nodes[n.b].a))
             r.defined_names |> insert(name_of(p, p.ast.nodes[n.b].a))
+            note_overloadable(r, p, n.a, n.b)
             collect_names(p, n.d, locals, r.file_scope_names)
         } elif (n.kind == CNode.DECL && !c_declares_typedef(p, n.a)) {
             let is_extern = has_storage(p, n.a, CTok.EXTERN)
             var id = n.b
             while (id >= 0) {
                 r.file_scope_names |> insert(name_of(p, p.ast.nodes[id].a))
+                note_overloadable(r, p, n.a, id)
                 if (c_name_function(p.ast, p.ast.nodes[id].a) < 0 && (!is_extern || p.ast.nodes[id].b >= 0)) {
                     r.defined_names |> insert(name_of(p, p.ast.nodes[id].a))
                 }
@@ -500,6 +521,41 @@ def private object_initializer(var r : CIr; var p : CParser; init, t, sym : int;
     return value != null
 }
 
+// the operands of the unit's `__alignof__` and `_Alignof` expressions: the names, and whether any
+// is another expression
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private collect_alignof_operands(var r : CIr; p : CParser) {
+    for (node in p.ast.nodes) {
+        continue if (node.kind != CNode.ALIGNOF_EXPR)
+        var operand = node.a
+        while (p.ast.nodes[operand].kind == CNode.PAREN) {
+            operand = p.ast.nodes[operand].a
+        }
+        if (p.ast.nodes[operand].kind == CNode.IDENT) {
+            r.alignof_read |> insert(p.ast.nodes[operand].a)
+        } else {
+            r.alignof_expression = true
+        }
+    }
+}
+
+// false with the error set at the name of object init-declarator `id` when it carries an `aligned`
+// attribute an `__alignof__` of the unit reads: of the name, or of an expression other than a name
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private alignment_unread(var r : CIr; var p : CParser; specs, id : int) : bool {
+    var aligned = -1
+    c_each_declaration_attribute(p, specs, id) $(t) {
+        let word = c_spelling(p.unit, t)
+        if (aligned < 0 && (word == "aligned" || word == "__aligned__")) {
+            aligned = t
+        }
+    }
+    let sym = c_declarator_name(p.ast, p.ast.nodes[id].a)
+    return true if (aligned < 0 || !(r.alignof_expression || key_exists(r.alignof_read, sym)))
+    c_refuse(r, p, name_tok(p, p.ast.nodes[id].a, p.ast.nodes[id].tok), "`{c_symbol_text(p.unit, sym)}`: the attribute '{c_spelling(p.unit, aligned)}' on a variable an alignment operator reads")
+    return false
+}
+
 // the kind of declaration an init-declarator of type `t` makes, which its attributes are judged at
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def private declaration_site(r : CIr; t : int; typedef_decl, automatic : bool) : CAttrSite {
@@ -512,11 +568,7 @@ def private declaration_site(r : CIr; t : int; typedef_decl, automatic : bool) :
 // whether the attributes of specifiers `specs` and of init-declarator `id`, after it and inside its
 // declarator, are taken at `site` on a name the unit defines or not; false with the error set at the first one refused
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def private judged(var r : CIr; var p : CParser; specs, id : int; site : CAttrSite) : bool {
-    let init_decl = p.ast.nodes[id]
-    let defined = key_exists(r.defined_names, name_of(p, init_decl.a))
-    return c_judged_attributes(r, p, specs, site, defined) && c_judged_attributes(r, p, init_decl.d, site, defined) && c_judged_declarator(r, p, init_decl.a, site, defined)
-}
+def private judged(var r : CIr; var p : CParser; specs, id : int; site : CAttrSite) : bool => c_judged_attributes(r, p, specs, id, site, key_exists(r.defined_names, name_of(p, p.ast.nodes[id].a)))
 
 // declaration node `decl` in Dumper A's order, per init-declarator its type, then its
 // initializer's or its parameters' types; `fn` the function holding a block declaration ("" at file
@@ -547,7 +599,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let name = c_symbol_text(p.unit, sym)
         let f = c_name_function(p.ast, d)
         let at = loc_of(p, name_tok(p, d, p.ast.nodes[id].tok))
-        return false if (!c_plain_attributes(r, p, p.ast.nodes[id].d))
+        return false if (!c_plain_attributes(r, p, p.ast.nodes[id].d, name_tok(p, d, p.ast.nodes[id].tok)))
         let init_node = p.ast.nodes[id].b
         // a block's automatic object or typedef takes a variable-length array where its size is no integer constant expression
         r.vla_sizes = !empty(fn) && !is_static && !is_extern
@@ -570,7 +622,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
             continue
         }
         t = object_type(r, p, t, id, local, is_extern)
-        return false if (t < 0)
+        return false if (t < 0 || !alignment_unread(r, p, n.a, id))
         let ti = c_types_use(r, t)
         let global = empty(fn)
         let linked = object_name(r, p, name, global, is_static, is_extern, p.ast.nodes[id].tok)
@@ -1079,6 +1131,7 @@ def c_ir_unit(var r : CIr; var p : CParser; u : int) : bool {
     r.tu.tu = slice(c_file_name(p.unit, 0), slash + 1)
     r.tu_prefix = ident_of(slice(r.tu.tu, 0, max(find(r.tu.tu, "."), 0)))
     collect_file_scope_names(r, p, u)
+    collect_alignof_operands(r, p)
     c_tag_lookahead(r, p, u)
     c_tag_names(r, p, u)
     var none : array<CirStmt?>

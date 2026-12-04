@@ -179,10 +179,12 @@ function or a variable of static storage, `cleanup` on an automatic variable, `t
 on a union, and `weak` on a function or a variable of static storage the unit never defines - a
 name with no function body and no object definition at file scope, `defined_names`, which the walk
 of the file-scope names collects before the first declaration is built: its value there is null,
-the converted program's a missing symbol. The refusal stands at the attribute's name and names it as the source spells it,
-`the attribute '<name>', which acts outside the C-IR, is not typed yet`. At any other site clang
-warns and attaches nothing, so the attribute is dropped and the declaration converts, as Dumper A
-converts it. `packed`, `aligned`, `ms_struct`, and the type-changing `mode`, `vector_size` and
+the converted program's a missing symbol. The refusal stands at the attribute's name and names it
+as the source spells it, `the attribute '<name>', which acts outside the C-IR, is not typed yet`.
+At any other site clang warns and attaches nothing, so the attribute is dropped and the
+declaration converts, as Dumper A converts it.
+
+`packed`, `aligned`, `ms_struct`, and the type-changing `mode`, `vector_size` and
 `ext_vector_type` are read: the layout readers of `ARCHITECTURE_RECORDS.md` section 64 and the
 type refusal of section 25 act on them. Every other attribute is dropped: Dumper A's drop list
 (`ARCHITECTURE_DUMPER.md` in `converter/`), and the attributes that change nothing for a run at
@@ -192,3 +194,13 @@ Linux layout already, `no_sanitize`, `noescape` and `returns_twice` are code-gen
 `tls_model` picks an access sequence of one thread's variable, `overloadable` only mangles a lone
 definition's symbol, and `unavailable` on a function the unit never calls is a diagnostic. A
 library declaration is not judged: Dumper A leaves it out.
+
+Four refusals are judged outside the table but stand where Dumper A's stand. `overloadable` on a
+name declared again with another type is refused at the first `overloadable` of that name
+(`overloadable_at`, collected with the file-scope names) instead of at the redeclaration, since
+clang takes the two as overloads. `aligned` on a variable is refused at the variable's name when an
+`__alignof__` or `_Alignof` of the unit reads the name or an expression other than a name
+(`alignof_read`, `alignof_expression`), since only those observe the alignment. A type-changing
+attribute after a declarator is refused at the declaration's name, where Dumper A refuses the
+type's spelling. A packed or aligned enum is refused at its tag's name, the keyword for an enum
+with none, where Dumper A refuses its width.
