@@ -4180,6 +4180,32 @@ def test_fenv_round(t : T?) {
         has_text(t, text, "p9_fold_access_names__v2 : double = 0.33333333333333337lf\n")
         has_text(t, text, "p9_fold_access_names__nan2 : double = unsafe(reinterpret<double>(0x7ff8000000000000ul))\n")
     }
+    t |> run("a unit without the pragma keeps every static initializer's expression") @(t : T?) {
+        let text = converts(t, "fenv_round_none", "static double a = 1.0 / 3.0;\nstatic float b = 2.0f / 3.0f;\nstatic double c = sizeof(int) / 3.0;\nstatic int k = (int)((1.0 - 1e-17) * 10);\nstatic float fb = 9007199791611905LL;\nenum \{ N3 = 3 \};\nstatic double en = N3 / 2.0;\nstatic unsigned long long u = (unsigned long long)1e19;\nint main(void) \{ return (int)(a * 3 + b * 3 + c) + k - 14 + (fb > 9007199254740992.0f) - 1 + (en == 1.5) - 1; \}\n")
+        has_text(t, text, "fenv_round_none__a : double = 1.0lf / 3.0lf\n")
+        has_text(t, text, "fenv_round_none__b : float = 2f / 3f\n")
+        has_text(t, text, "fenv_round_none__c : double = double(uint64(typeinfo sizeof(type<int>))) / 3.0lf\n")
+        has_text(t, text, "fenv_round_none__k : int = int((1.0lf - 1e-17lf) * 10.0lf)\n")
+        // an integer past 2^53 the evaluation would round twice through `double`
+        has_text(t, text, "fenv_round_none__fb : float = float(9007199791611905l)\n")
+        has_text(t, text, "fenv_round_none__en : double = double(uint(anon_5.N3)) / 2.0lf\n")
+        // a `double` past `int64` the evaluation does not convert
+        has_text(t, text, "fenv_round_none__u : uint64 = uint64(1e+19lf)\n")
+        var out : string
+        let rc = run_tier(converted_path("fenv_round_none"), "interp", work_root, out, CONVERTED_MODULES)
+        t |> equal(rc, 0, out)
+    }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_fenv_access(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_fenv_access", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
     t |> run("a `FENV_ROUND` and a `FENV_ACCESS ON` a header holds fold the main file's static in the header's mode, as natively (0.33333333333333337)") @(t : T?) {
         as_native(t, "{FIXTURES}/p9_fenv_round_header/access_header.c", path_join(work_root, "fenv_round_access_header"))
     }
@@ -4217,21 +4243,6 @@ def test_fenv_round(t : T?) {
         var text : string
         check_fixture(t, "p9_fold_neg_inf", text)
         check_fixture(t, "p9_fold_neg_nan", text)
-    }
-    t |> run("a unit without the pragma keeps every static initializer's expression") @(t : T?) {
-        let text = converts(t, "fenv_round_none", "static double a = 1.0 / 3.0;\nstatic float b = 2.0f / 3.0f;\nstatic double c = sizeof(int) / 3.0;\nstatic int k = (int)((1.0 - 1e-17) * 10);\nstatic float fb = 9007199791611905LL;\nenum \{ N3 = 3 \};\nstatic double en = N3 / 2.0;\nstatic unsigned long long u = (unsigned long long)1e19;\nint main(void) \{ return (int)(a * 3 + b * 3 + c) + k - 14 + (fb > 9007199254740992.0f) - 1 + (en == 1.5) - 1; \}\n")
-        has_text(t, text, "fenv_round_none__a : double = 1.0lf / 3.0lf\n")
-        has_text(t, text, "fenv_round_none__b : float = 2f / 3f\n")
-        has_text(t, text, "fenv_round_none__c : double = double(uint64(typeinfo sizeof(type<int>))) / 3.0lf\n")
-        has_text(t, text, "fenv_round_none__k : int = int((1.0lf - 1e-17lf) * 10.0lf)\n")
-        // an integer past 2^53 the evaluation would round twice through `double`
-        has_text(t, text, "fenv_round_none__fb : float = float(9007199791611905l)\n")
-        has_text(t, text, "fenv_round_none__en : double = double(uint(anon_5.N3)) / 2.0lf\n")
-        // a `double` past `int64` the evaluation does not convert
-        has_text(t, text, "fenv_round_none__u : uint64 = uint64(1e+19lf)\n")
-        var out : string
-        let rc = run_tier(converted_path("fenv_round_none"), "interp", work_root, out, CONVERTED_MODULES)
-        t |> equal(rc, 0, out)
     }
     rmdir_rec(work_root)
 }
@@ -4286,14 +4297,6 @@ def test_const_shift(t : T?) {
         has_text(t, text, "p9_fold_macros__o : Out = Out(h = -2147483647 - 1, _c_in = fixed_array(In(), In(p = 5, q = -2147483647 - 1)), z = -2147483647 - 1)\n")
         has_text(t, text, "p9_fold_macros__cond2 : int = -2147483647 - 1\n")
     }
-    t |> run("two designated items ending at one token whose first tokens differ (`[1] = A TAIL, [0] = B TAIL`) each hold their own fold, as natively") @(t : T?) {
-        var text : string
-        check_fixture(t, "p9_fold_same_end", text)
-    }
-    t |> run("list items alike in shape, first token and end whose folds differ are placed as C places them: by a designation's index or member, a union's one member, a later designation over an earlier one, as natively") @(t : T?) {
-        var text : string
-        check_fixture(t, "p9_fold_designated", text)
-    }
     t |> run("a list item whose node libclang exposes otherwise (`__builtin_choose_expr`, `__builtin_expect`) is paired by tree position, or takes the fold of the node enclosing it; a designated X-macro table whose items share every token's place is clang's fold") @(t : T?) {
         let text = converts(t, "fold_join_unexposed", "#define LIST X(0) X(1) X(2)\n#define X(n) [2 - n] = 1 << 40,\nstatic int t[] = \{ LIST \};\nstatic int c0 = __builtin_choose_expr(1, 1 << 40, 0);\nstatic int c2[] = \{ 2, __builtin_choose_expr(0, 0, 3 << 33) \};\nstatic int e1 = __builtin_expect(1 << 40, 0) + 1;\nint main(void) \{ return (t[0] == t[2]) + (c0 < 0) + (c2[1] < 0) + (e1 < 0) - 4; \}\n")
         has_text(t, text, "fold_join_unexposed__t : int[3] = fixed_array(-2147483647 - 1, -2147483647 - 1, -2147483647 - 1)\n")
@@ -4321,6 +4324,25 @@ def test_const_shift(t : T?) {
         t |> equal(have.rc, want.rc)
         has_text(t, text, "p9_fold_long_double__x : double = 0.33333333333333337lf\n")
         has_text(t, text, "p9_fold_long_double__one : double = 1.0lf\n")
+    }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_fold_places(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_fold_places", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    t |> run("two designated items ending at one token whose first tokens differ (`[1] = A TAIL, [0] = B TAIL`) each hold their own fold, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_same_end", text)
+    }
+    t |> run("list items alike in shape, first token and end whose folds differ are placed as C places them: by a designation's index or member, a union's one member, a later designation over an earlier one, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_designated", text)
     }
     rmdir_rec(work_root)
 }
