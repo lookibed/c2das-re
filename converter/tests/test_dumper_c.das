@@ -1457,6 +1457,7 @@ def test_clang_text_names(t : T?) {
             ("h.c", "{given}/src/h.c", "(that pass met an error: {given}/src/h.c:2:2: error: the clang arm)")
         ]
         for (row in rows) {
+            // clang refuses each unit: an undeclared name, or an `#error` under clang's own macros
             let res <- convert("{given}/src/{row._0}", "{top}/w{length(given)}{row._0}", "linux", "", "{given}/p.c2das")
             t |> equal(res.ok, false, row._0)
             t |> success(find(res.error, row._2) >= 0, "{row._2}\n{res.error}")
