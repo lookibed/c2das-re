@@ -568,6 +568,234 @@ def test_dumper_c_pragma_stdc(t : T?) {
                "2:14: expected expression")
 }
 
+// the units clang accepts, warnings aside (clang 22.1.8 -fsyntax-only: probes fp1/e*.c, d1/fp/f*.c), each named after its probe
+let private FP_FORMS = fixed_array(
+    ("fp_e13.c", "#pragma float_control(pop)\n#include <stdio.h>\nint main(void) \{ printf(\"%a\\n\", 0.1 * 3.0); return 0; \}\n"),
+    ("fp_e15.c", "double f(double a, double b) \{\n#pragma STDC FENV_ACCESS ON\n#pragma STDC FENV_ACCESS OFF\n#pragma float_control(precise, off)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n"),
+    ("fp_e16.c", "double f(double a, double b) \{\n#pragma clang fp exceptions(strict)\n#pragma clang fp exceptions(ignore)\n#pragma float_control(precise, off)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n"),
+    ("fp_e19.c", "double f(double a, double b) \{\n#pragma float_control(precise, off)\n#pragma float_control(precise, on)\n#pragma float_control(except, on)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n"),
+    ("fp_e21.c", "double f(double a, double b) \{\n#pragma clang fp eval_method(double) reassociate(on)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n"),
+    ("fp_e23.c", "int f(void) \{\n    \{\n#pragma clang fp eval_method(double)\n    \}\n    return __FLT_EVAL_METHOD__;\n\}\nint main(void) \{ return f(); \}\n"),
+    ("fp_e31b.c", "double f(double a, double b) \{\n    \{\n#pragma STDC FENV_ACCESS ON\n    \}\n    \{\n#pragma float_control(precise, off)\n    return a * b + a;\n    \}\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n"),
+    ("fp_e32.c", "double f(double a) \{\n#pragma float_control(except, on)\n    return a;\n\}\ndouble g(double a) \{\n#pragma float_control(precise, off)\n    return a;\n\}\nint main(void) \{ return f(1.0) + g(1.0) != 2.0; \}\n"),
+    ("fp_e34.c", "#pragma float_control(except, on, push)\n#pragma float_control(pop)\ndouble g(double a) \{\n#pragma float_control(precise, off)\n    return a;\n\}\nint main(void) \{ return g(1.0) != 1.0; \}\n"),
+    ("fp_e35.c", "#define ON fast\n#define CON contract(fast)\ndouble f(double a, double b) \{\n#pragma clang fp contract(ON)\n    return a * b + a;\n\}\ndouble g(double a, double b) \{\n#pragma clang fp CON\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) + g(1.0, 2.0) != 6.0; \}\n"),
+    ("fp_e36.c", "#define P precise\n#define OFF off\ndouble f(double a, double b) \{\n#pragma float_control(P, OFF)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n"),
+    ("fp_e39.c", "double f(double a, double b) \{\n#pragma float_control(except)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n"),
+    ("fp_e47b.c", "double f(double a, double b) \{\n    \{\n#pragma clang fp exceptions(strict)\n        a = a + 1;\n    \}\n    \{\n#pragma float_control(precise, off)\n        return a * b + a;\n    \}\n\}\nint main(void) \{ return f(0.0, 2.0) != 3.0; \}\n"),
+    ("fp_e51.c", "double f(double a, double b) \{\n#pragma float_control(precise, off)\n#pragma clang fp exceptions(strict)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n"),
+    ("fp_e55.c", "#pragma float_control(push)\n#pragma float_control(push)\n#pragma float_control(pop)\n#pragma float_control(pop)\n#pragma float_control(pop)\n#pragma float_control(pop)\nint main(void) \{ return 0; \}\n"),
+    ("fp_e58.c", "double f(double a, double b) \{\n#pragma float_control(except, on)\n#pragma clang fp exceptions(ignore)\n#pragma float_control(precise, off)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n"),
+    ("fp_e59.c", "double f(double a, double b) \{\n#pragma clang fp contract(fast)\n#pragma float_control(except, on)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n"),
+    ("fp_e60.c", "#include <stdio.h>\nfloat g(float a, float b, float c) \{\n#pragma clang fp eval_method(double) ,\n    return a * b * c;\n\}\nint main(void) \{ volatile float a = 1e-30f, c = 1e30f; printf(\"%a\\n\", g(a, a, c)); return 0; \}\n"),
+    ("fp_e61.c", "double f(double a, double b) \{\n#pragma float_control(except, on) x\n#pragma float_control(precise, off)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n"),
+    ("fp_e66.c", "void f(void) \{\n#pragma clang fp eval_method(double)\n\}\nint y[__FLT_EVAL_METHOD__ + 1];\nint main(void) \{ return sizeof y != sizeof(int); \}\n"),
+    ("fp_e68.c", "double f(double a, double b) \{\n#pragma clang fp contract(on) int\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n"),
+    ("fp_e69.c", "#define FC float_control(push)\n_Pragma(\"clang fp contract(fast)\")\n#pragma FC\nint main(void) \{ return 0; \}\n"),
+    ("fp_e74.c", "void f(void) \{\n    \{\n#pragma clang fp eval_method(double)\n    \}\n    \{\n#pragma clang fp reassociate(on)\n    \}\n\}\nint main(void) \{ f(); return 0; \}\n"),
+    ("fp_e75.c", "double f(double a, double b) \{\n#pragma clang fp reassociate(on)\n#pragma clang fp eval_method(double)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n"),
+    ("fp_e76.c", "struct S \{ int a; \};\n#pragma float_control(push)\nstruct T \{ int b; \};\n#pragma float_control(pop)\nint main(void) \{ return 0; \}\n"),
+    ("fp_e84.c", "#define FP _Pragma(\"clang fp eval_method(double)\")\nfloat f(float a, float b, float c) \{\n    FP\n    return a * b * c;\n\}\n#include <stdio.h>\nint main(void) \{ volatile float a = 1e-30f, c = 1e30f; printf(\"%a\\n\", f(a, a, c)); return 0; \}\n"),
+    ("fp_f00.c", "double f(double a, double b) \{\n#pragma clang fp contract(fast)\n    return a * b + a;\n\}\n"),
+    ("fp_f01.c", "double f(double a, double b) \{\n#pragma clang fp contract(on) reassociate(off) reciprocal(on) exceptions(maytrap)\n    return a * b + a;\n\}\n"),
+    ("fp_f11.c", "double f(double a, double b) \{\n#pragma clang fp eval_method(source)\n    return a * b + a;\n\}\n"),
+    ("fp_f12.c", "double f(double a, double b) \{\n#pragma clang fp eval_method(source) reassociate(on)\n    return a * b + a;\n\}\n"),
+    ("fp_f13.c", "double f(double a, double b) \{\n#pragma clang fp reassociate(on) eval_method(source)\n    return a * b + a;\n\}\n"),
+    ("fp_f14.c", "double f(double a, double b) \{\n#pragma clang fp reciprocal(on) eval_method(source)\n    return a * b + a;\n\}\n"),
+    ("fp_f15.c", "double f(double a, double b) \{\n#pragma clang fp contract(on) contract(off)\n    return a * b + a;\n\}\n"),
+    ("fp_f17.c", "double f(double a, double b) \{\n#pragma clang fp contract(on),\n    return a * b + a;\n\}\n"),
+    ("fp_f18.c", "#pragma clang fp contract(fast)\ndouble f(double a, double b) \{\n    return a * b + a;\n\}\n"),
+    ("fp_f19.c", "double f(double a, double b) \{\n#pragma float_control(precise, on)\n    return a * b + a;\n\}\n"),
+    ("fp_f20.c", "double f(double a, double b) \{\n#pragma float_control(precise, off)\n    return a * b + a;\n\}\n"),
+    ("fp_f21.c", "double f(double a, double b) \{\n#pragma float_control(except, on)\n    return a * b + a;\n\}\n"),
+    ("fp_f22.c", "double f(double a, double b) \{\n#pragma float_control(except, off)\n    return a * b + a;\n\}\n"),
+    ("fp_f30.c", "double f(double a, double b) \{\n#pragma float_control(precise)\n    return a * b + a;\n\}\n"),
+    ("fp_f31.c", "double f(double a, double b) \{\n#pragma float_control(precise, on) x\n    return a * b + a;\n\}\n"),
+    ("fp_f34.c", "double f(double a, double b) \{\n#pragma float_control(precise, on, push) x\n    return a * b + a;\n\}\n"),
+    ("fp_f38.c", "#pragma float_control(push)\n#pragma float_control(pop)\n#pragma float_control(pop)\ndouble f(double a, double b) \{\n    return a * b + a;\n\}\n"),
+    ("fp_f39.c", "double f(double a, double b) \{\n#pragma float_control(precise, off)\n#pragma clang fp eval_method(source)\n    return a * b + a;\n\}\n"),
+    ("fp_f40.c", "double f(double a, double b) \{\n#pragma clang fp eval_method(source)\n#pragma float_control(precise, off)\n    return a * b + a;\n\}\n"),
+    ("fp_f42.c", "double f(double a, double b) \{\n#pragma clang fp exceptions(strict) reassociate(on)\n    return a * b + a;\n\}\n"),
+    ("fp_f44.c", "double f(double a, double b) \{\n#pragma float_control(except, on)\n#pragma clang fp reassociate(on)\n    return a * b + a;\n\}\n"),
+    ("fp_f45.c", "double f(double a, double b) \{\n#pragma clang fp contract(fast)\n#pragma float_control(precise, on)\n    return a * b + a;\n\}\n"))
+
+// the units clang refuses, each with the first error clang 22.1.8 -fsyntax-only gives, at its line and column (probes fp1/e*.c, d1/fp/f*.c)
+let private FP_ERRORS = fixed_array(
+    ("fp_e01.c", "double f(double a, double b) \{\n    double c = a;\n#pragma clang fp contract(on)\n    return a * b + c;\n\}\n",
+     "3:15: '#pragma clang fp' can only appear at file scope or at the start of a compound statement"), // clang refuses e01
+    ("fp_e02.c", "double f(double a, double b) \{\n    double c = a;\n#pragma float_control(precise, on)\n    return a * b + c;\n\}\n",
+     "3:9: '#pragma float_control' can only appear at file scope or at the start of a compound statement"), // clang refuses e02
+    ("fp_e04.c", "struct S \{\n    int a;\n#pragma clang fp contract(on)\n    int b;\n\};\n",
+     "3:15: this pragma cannot appear in struct declaration"), // clang refuses e04
+    ("fp_e05.c", "struct S \{\n    int a;\n#pragma float_control(precise, on)\n    int b;\n\};\n",
+     "3:9: this pragma cannot appear in struct declaration"), // clang refuses e05
+    ("fp_e06.c", "struct S \{\n    int a;\n#pragma float_control(push)\n    int b;\n\};\n",
+     "3:9: this pragma cannot appear in struct declaration"), // clang refuses e06
+    ("fp_e07.c", "double f(double a) \{\n    if (a)\n#pragma clang fp contract(on)\n        return a;\n    return 0;\n\}\n",
+     "3:15: '#pragma clang fp' can only appear at file scope or at the start of a compound statement"), // clang refuses e07
+    ("fp_e08.c", "double f(double a) \{\n    if (a)\n#pragma float_control(precise, on)\n        return a;\n    return 0;\n\}\n",
+     "3:9: '#pragma float_control' can only appear at file scope or at the start of a compound statement"), // clang refuses e08
+    ("fp_e09.c", "double a[] = \{\n#pragma clang fp contract(on)\n1.0 \};\n",
+     "2:15: expected expression"), // clang refuses e09
+    ("fp_e10.c", "double f(double a, double b) \{\n    double c = a _Pragma(\"clang fp contract(fast)\") * b;\n    return c;\n\}\n",
+     "2:17: expected ';' at end of declaration"), // clang refuses e10
+    ("fp_e11.c", "double f(double a,\n#pragma float_control(precise, on)\n    double b) \{ return a + b; \}\n",
+     "2:9: expected parameter declarator"), // clang refuses e11
+    ("fp_e12.c", "static\n#pragma float_control(precise, on)\ndouble x;\n",
+     "2:9: expected identifier or '('"), // clang refuses e12
+    ("fp_e14.c", "double f(double a, double b) \{\n#pragma float_control(precise, off)\n#pragma STDC FENV_ACCESS ON\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "3:14: '#pragma STDC FENV_ACCESS ON' is illegal when precise is disabled"), // clang refuses e14
+    ("fp_e17.c", "double f(double a, double b) \{\n#pragma clang fp reassociate(on)\n#pragma float_control(except, on)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "3:9: '#pragma float_control(except, on)' is illegal when precise is disabled"), // clang refuses e17
+    ("fp_e18.c", "double f(double a, double b) \{\n#pragma clang fp reciprocal(on)\n#pragma float_control(except, on)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "3:9: '#pragma float_control(except, on)' is illegal when precise is disabled"), // clang refuses e18
+    ("fp_e20.c", "double f(double a, double b) \{\n#pragma clang fp eval_method(double)\n#pragma clang fp reassociate(on)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "3:15: '#pragma clang fp eval_method' cannot be used with '#pragma clang fp reassociate'"), // clang refuses e20
+    ("fp_e22.c", "int f(void) \{\n#pragma clang fp eval_method(double)\n    return __FLT_EVAL_METHOD__;\n\}\n",
+     "3:12: '__FLT_EVAL_METHOD__' cannot be expanded inside a scope containing '#pragma clang fp eval_method'"), // clang refuses e22
+    ("fp_e24.c", "#pragma float_control(push)\ndouble f(double a) \{\n#pragma float_control(pop)\n    return a;\n\}\n",
+     "3:9: '#pragma float_control push/pop' can only appear at file or namespace scope or within a language linkage specification"), // clang refuses e24
+    ("fp_e25.c", "double f(double a, int k) \{\n    switch (k) \{\n    case 0:\n#pragma float_control(precise, on)\n        return a;\n    \}\n    return 0;\n\}\n",
+     "4:9: '#pragma float_control' can only appear at file scope or at the start of a compound statement"), // clang refuses e25
+    ("fp_e26.c", "double f(double a, double b) \{\n#pragma float_control(except, on, push)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "2:9: '#pragma float_control push/pop' can only appear at file or namespace scope or within a language linkage specification"), // clang refuses e26
+    ("fp_e28.c", "double f(double a, double b) \{\n#pragma STDC FENV_ACCESS ON\n#pragma clang fp exceptions(ignore)\n#pragma float_control(precise, off)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "4:9: '#pragma float_control(precise, off)' is illegal when fenv_access is enabled"), // clang refuses e28
+    ("fp_e31.c", "double f(double a, double b) \{\n    \{\n#pragma STDC FENV_ACCESS ON\n    \}\n#pragma float_control(precise, off)\n    return a * b + a;\n\}\n",
+     "5:9: '#pragma float_control' can only appear at file scope or at the start of a compound statement"), // clang refuses e31
+    ("fp_e33.c", "#pragma float_control(except, on)\ndouble g(double a) \{\n#pragma float_control(precise, off)\n    return a;\n\}\n",
+     "3:9: '#pragma float_control(precise, off)' is illegal when except is enabled"), // clang refuses e33
+    ("fp_e41.c", "double f(double a, double b) \{\n#pragma float_control()\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "2:23: pragma float_control is malformed; use 'float_control(\{push|pop\})' or 'float_control(\{precise|except\}, \{on|off\} [,push])'"), // clang refuses e41
+    ("fp_e42.c", "double f(double a, double b) \{\n#pragma float_control(precise, on, push, x)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "2:40: pragma float_control is malformed; use 'float_control(\{push|pop\})' or 'float_control(\{precise|except\}, \{on|off\} [,push])'"), // clang refuses e42
+    ("fp_e44.c", "double f(double a, double b) \{\n#pragma clang fp contract(on)\n    a = a + 1;\n#pragma clang fp contract(off)\n    return a * b + a;\n\}\n",
+     "4:15: '#pragma clang fp' can only appear at file scope or at the start of a compound statement"), // clang refuses e44
+    ("fp_e45.c", "double f(double a, double b) \{\n#pragma float_control(precise, off)\n#pragma STDC FENV_ACCESS ON\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "3:14: '#pragma STDC FENV_ACCESS ON' is illegal when precise is disabled"), // clang refuses e45
+    ("fp_e46.c", "double f(double a, double b) \{\n#pragma clang fp reassociate(on)\n#pragma STDC FENV_ACCESS ON\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "3:14: '#pragma STDC FENV_ACCESS ON' is illegal when precise is disabled"), // clang refuses e46
+    ("fp_e47.c", "double f(double a, double b) \{\n    \{\n#pragma clang fp exceptions(strict)\n        a = a + 1;\n    \}\n#pragma float_control(precise, off)\n    return a * b + a;\n\}\n",
+     "6:9: '#pragma float_control' can only appear at file scope or at the start of a compound statement"), // clang refuses e47
+    ("fp_e48.c", "#define PUSH _Pragma(\"float_control(push)\")\ndouble f(double a) \{\n    PUSH\n    return a;\n\}\n",
+     "3:5: '#pragma float_control push/pop' can only appear at file or namespace scope or within a language linkage specification"), // clang refuses e48
+    ("fp_e49.c", "#pragma float_control(push)\n#pragma clang fp eval_method(double)\n#pragma float_control(pop)\nint main(void) \{ return __FLT_EVAL_METHOD__; \}\n",
+     "4:25: '__FLT_EVAL_METHOD__' cannot be expanded inside a scope containing '#pragma clang fp eval_method'"), // clang refuses e49
+    ("fp_e50.c", "double f(double a, double b) \{\n#pragma clang fp exceptions(strict)\n#pragma STDC FENV_ACCESS OFF\n#pragma float_control(precise, off)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "4:9: '#pragma float_control(precise, off)' is illegal when except is enabled"), // clang refuses e50
+    ("fp_e52.c", "double f(double a, double b) \{\n#pragma float_control(precise, off)\n#pragma clang fp reassociate(off) reciprocal(off)\n#pragma float_control(except, on)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "4:9: '#pragma float_control(except, on)' is illegal when precise is disabled"), // clang refuses e52
+    ("fp_e53.c", "double f(double a, double b) \{\n#pragma float_control(precise, off)\n#pragma STDC FP_CONTRACT ON\n#pragma float_control(except, on)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "4:9: '#pragma float_control(except, on)' is illegal when precise is disabled"), // clang refuses e53
+    ("fp_e54.c", "void g(void);\ndouble f(double a) \{\n    g();\n#pragma float_control(precise, on)\n    return a;\n\}\n",
+     "4:9: '#pragma float_control' can only appear at file scope or at the start of a compound statement"), // clang refuses e54
+    ("fp_e56.c", "double f(double a, double b) \{\n#pragma clang fp eval_method(double)\n#pragma clang fp reciprocal(on)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "3:15: '#pragma clang fp eval_method' cannot be used with '#pragma clang fp reciprocal'"), // clang refuses e56
+    ("fp_e57.c", "int main(void) \{\n#pragma clang fp eval_method(source)\n    return __FLT_EVAL_METHOD__;\n\}\n",
+     "3:12: '__FLT_EVAL_METHOD__' cannot be expanded inside a scope containing '#pragma clang fp eval_method'"), // clang refuses e57
+    ("fp_e62.c", "double f(double a, double b) \{\n#pragma clang fp int(on)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "2:18: missing option; expected 'contract', 'reassociate', 'reciprocal', or 'exceptions'"), // clang refuses e62
+    ("fp_e63.c", "double f(double a, double b) \{\n#pragma clang fp contract(default)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "2:27: unexpected argument 'default' to '#pragma clang fp contract'; expected 'fast' or 'on' or 'off'"), // clang refuses e63
+    ("fp_e64.c", "double f(double a, double b) \{\n#pragma clang fp eval_method(float)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "2:30: unexpected argument 'float' to '#pragma clang fp eval_method'; expected 'source', 'double' or 'extended'"), // clang refuses e64
+    ("fp_e65.c", "int f(void) \{\n    int x;\n    \{\n#pragma clang fp eval_method(double)\n    \} __FLT_EVAL_METHOD__;\n    x = 0;\n    return x;\n\}\n",
+     "5:7: '__FLT_EVAL_METHOD__' cannot be expanded inside a scope containing '#pragma clang fp eval_method'"), // clang refuses e65
+    ("fp_e67.c", "int f(void) \{\n#pragma clang fp eval_method(source)\n#if __FLT_EVAL_METHOD__ == 0\n    return 1;\n#endif\n    return 0;\n\}\n",
+     "3:5: '__FLT_EVAL_METHOD__' cannot be expanded inside a scope containing '#pragma clang fp eval_method'"), // clang refuses e67
+    ("fp_e70.c", "double f(double a, double b) \{\n#pragma float_control(precise, off)\n#pragma clang fp exceptions(strict)\n#pragma float_control(except, on)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "4:9: '#pragma float_control(except, on)' is illegal when precise is disabled"), // clang refuses e70
+    ("fp_e71.c", "double f(double a, double b) \{\n#pragma STDC FENV_ACCESS ON\n#pragma clang fp reassociate(on)\n#pragma float_control(except, on)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "4:9: '#pragma float_control(except, on)' is illegal when precise is disabled"), // clang refuses e71
+    ("fp_e72.c", "double f(double a, double b) \{\n#pragma STDC FENV_ROUND FE_UPWARD\n#pragma float_control(precise, off)\n#pragma STDC FENV_ACCESS ON\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "4:14: '#pragma STDC FENV_ACCESS ON' is illegal when precise is disabled"), // clang refuses e72
+    ("fp_e73.c", "#pragma clang fp eval_method(double)\nvoid f(void) \{\n#pragma clang fp reassociate(on)\n\}\n",
+     "3:15: '#pragma clang fp eval_method' cannot be used with '#pragma clang fp reassociate'"), // clang refuses e73
+    ("fp_e77.c", "int f(int a) \{\n    for (;;)\n#pragma clang fp contract(on)\n        return a;\n\}\n",
+     "3:15: '#pragma clang fp' can only appear at file scope or at the start of a compound statement"), // clang refuses e77
+    ("fp_e78.c", "double f(double a, double b) \{\n#pragma clang fp contract(\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "2:27: unexpected argument '\n' to '#pragma clang fp contract'; expected 'fast' or 'on' or 'off'"), // clang refuses e78
+    ("fp_e79.c", "double f(double a, double b) \{\n#pragma float_control(precise,\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "2:31: pragma float_control is malformed; use 'float_control(\{push|pop\})' or 'float_control(\{precise|except\}, \{on|off\} [,push])'"), // clang refuses e79
+    ("fp_e80.c", "double f(double a, double b) \{\n#pragma float_control(int, on)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "2:23: pragma float_control is malformed; use 'float_control(\{push|pop\})' or 'float_control(\{precise|except\}, \{on|off\} [,push])'"), // clang refuses e80
+    ("fp_e81.c", "double f(double a, double b) \{\n#pragma clang fp contract(1)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "2:27: unexpected argument '1' to '#pragma clang fp contract'; expected 'fast' or 'on' or 'off'"), // clang refuses e81
+    ("fp_e82.c", "#pragma clang fp eval_method(double)\n#if __FLT_EVAL_METHOD__\nint x;\n#endif\n",
+     "2:5: '__FLT_EVAL_METHOD__' cannot be expanded inside a scope containing '#pragma clang fp eval_method'"), // clang refuses e82
+    ("fp_e83.c", "double f(double a, double b) \{\n#pragma float_control(precise, int)\n    return a * b + a;\n\}\nint main(void) \{ return f(1.0, 2.0) != 3.0; \}\n",
+     "2:32: pragma float_control is malformed; use 'float_control(\{push|pop\})' or 'float_control(\{precise|except\}, \{on|off\} [,push])'"), // clang refuses e83
+    ("fp_f02.c", "double f(double a, double b) \{\n#pragma clang fp contract(bogus)\n    return a * b + a;\n\}\n",
+     "2:27: unexpected argument 'bogus' to '#pragma clang fp contract'; expected 'fast' or 'on' or 'off'"), // clang refuses f02
+    ("fp_f03.c", "double f(double a, double b) \{\n#pragma clang fp\n    return a * b + a;\n\}\n",
+     "2:17: missing option; expected 'contract', 'reassociate', 'reciprocal', or 'exceptions'"), // clang refuses f03
+    ("fp_f04.c", "double f(double a, double b) \{\n#pragma clang fp foo(on)\n    return a * b + a;\n\}\n",
+     "2:18: invalid option 'foo'; expected 'contract', 'reassociate', 'reciprocal', or 'exceptions'"), // clang refuses f04
+    ("fp_f05.c", "double f(double a, double b) \{\n#pragma clang fp contract(on) x\n    return a * b + a;\n\}\n",
+     "2:31: invalid option 'x'; expected 'contract', 'reassociate', 'reciprocal', or 'exceptions'"), // clang refuses f05
+    ("fp_f06.c", "double f(double a, double b) \{\n#pragma clang fp contract\n    return a * b + a;\n\}\n",
+     "2:26: expected '('"), // clang refuses f06
+    ("fp_f07.c", "double f(double a, double b) \{\n#pragma clang fp contract(on\n    return a * b + a;\n\}\n",
+     "2:29: expected ')'"), // clang refuses f07
+    ("fp_f08.c", "double f(double a, double b) \{\n#pragma clang fp reassociate(maybe)\n    return a * b + a;\n\}\n",
+     "2:30: unexpected argument 'maybe' to '#pragma clang fp reassociate'; expected 'on' or 'off'"), // clang refuses f08
+    ("fp_f09.c", "double f(double a, double b) \{\n#pragma clang fp exceptions(bogus)\n    return a * b + a;\n\}\n",
+     "2:29: unexpected argument 'bogus' to '#pragma clang fp exceptions'; expected 'ignore', 'maytrap' or 'strict'"), // clang refuses f09
+    ("fp_f10.c", "double f(double a, double b) \{\n#pragma clang fp eval_method(bogus)\n    return a * b + a;\n\}\n",
+     "2:30: unexpected argument 'bogus' to '#pragma clang fp eval_method'; expected 'source', 'double' or 'extended'"), // clang refuses f10
+    ("fp_f16.c", "double f(double a, double b) \{\n#pragma clang fp contract(fast-honor-pragmas)\n    return a * b + a;\n\}\n",
+     "2:31: expected ')'"), // clang refuses f16
+    ("fp_f23.c", "double f(double a, double b) \{\n#pragma float_control(push)\n    return a * b + a;\n\}\n",
+     "2:9: '#pragma float_control push/pop' can only appear at file or namespace scope or within a language linkage specification"), // clang refuses f23
+    ("fp_f24.c", "double f(double a, double b) \{\n#pragma float_control(pop)\n    return a * b + a;\n\}\n",
+     "2:9: '#pragma float_control push/pop' can only appear at file or namespace scope or within a language linkage specification"), // clang refuses f24
+    ("fp_f25.c", "double f(double a, double b) \{\n#pragma float_control(precise, off, push)\n    return a * b + a;\n\}\n",
+     "2:9: '#pragma float_control push/pop' can only appear at file or namespace scope or within a language linkage specification"), // clang refuses f25
+    ("fp_f26.c", "double f(double a, double b) \{\n#pragma float_control(precise, off)\n#pragma float_control(except, on)\n    return a * b + a;\n\}\n",
+     "3:9: '#pragma float_control(except, on)' is illegal when precise is disabled"), // clang refuses f26
+    ("fp_f27.c", "double f(double a, double b) \{\n#pragma float_control(except, on)\n#pragma float_control(precise, off)\n    return a * b + a;\n\}\n",
+     "3:9: '#pragma float_control(precise, off)' is illegal when except is enabled"), // clang refuses f27
+    ("fp_f28.c", "double f(double a, double b) \{\n#pragma float_control(bogus, on)\n    return a * b + a;\n\}\n",
+     "2:28: pragma float_control is malformed; use 'float_control(\{push|pop\})' or 'float_control(\{precise|except\}, \{on|off\} [,push])'"), // clang refuses f28
+    ("fp_f29.c", "double f(double a, double b) \{\n#pragma float_control\n    return a * b + a;\n\}\n",
+     "2:9: expected '('"), // clang refuses f29
+    ("fp_f32.c", "double f(double a, double b) \{\n#pragma float_control(precise, maybe)\n    return a * b + a;\n\}\n",
+     "2:32: pragma float_control is malformed; use 'float_control(\{push|pop\})' or 'float_control(\{precise|except\}, \{on|off\} [,push])'"), // clang refuses f32
+    ("fp_f33.c", "double f(double a, double b) \{\n#pragma float_control(precise, on, pop)\n    return a * b + a;\n\}\n",
+     "2:36: pragma float_control is malformed; use 'float_control(\{push|pop\})' or 'float_control(\{precise|except\}, \{on|off\} [,push])'"), // clang refuses f33
+    ("fp_f35.c", "double f(double a, double b) \{\n#pragma float_control(push, x)\n    return a * b + a;\n\}\n",
+     "2:27: pragma float_control is malformed; use 'float_control(\{push|pop\})' or 'float_control(\{precise|except\}, \{on|off\} [,push])'"), // clang refuses f35
+    ("fp_f36.c", "double f(double a, double b) \{\n#pragma float_control(precise on)\n    return a * b + a;\n\}\n",
+     "2:31: pragma float_control is malformed; use 'float_control(\{push|pop\})' or 'float_control(\{precise|except\}, \{on|off\} [,push])'"), // clang refuses f36
+    ("fp_f37.c", "double f(double a, double b) \{\n#pragma float_control(precise, on\n    return a * b + a;\n\}\n",
+     "2:34: pragma float_control is malformed; use 'float_control(\{push|pop\})' or 'float_control(\{precise|except\}, \{on|off\} [,push])'"), // clang refuses f37
+    ("fp_f41.c", "double f(double a, double b) \{\n#pragma clang fp exceptions(strict)\n#pragma float_control(precise, off)\n    return a * b + a;\n\}\n",
+     "3:9: '#pragma float_control(precise, off)' is illegal when except is enabled"), // clang refuses f41
+    ("fp_f43.c", "double f(double a, double b) \{\n#pragma STDC FENV_ACCESS ON\n#pragma float_control(precise, off)\n    return a * b + a;\n\}\n",
+     "3:9: '#pragma float_control(precise, off)' is illegal when except is enabled")) // clang refuses f43
+
+[test(description = "#pragma clang fp and #pragma float_control through Dumper C: every option and form clang accepts, at file scope and at a compound statement's start, macro-expanded and by _Pragma, with the STDC pragmas on the same options, their scopes and the float_control stack, print what the native build prints and give Dumper A's C-IR - eval_method widening float operands to double, an inner block's options ending at its `}` (clang 22.1.8: probes fp1/v01-v15, e*.c)", timeout = 600)]
+def test_dumper_c_pragma_fp(t : T?) {
+    t |> equal(both_dumpers("converter/tests/fixtures/pragma_fp.c", DumpInputs()), "")
+    matches_native(t, "pragma_fp")
+    // spec: docs/c-ir-spec.md:65 - `long double` dumps as double: eval_method(extended) gives Dumper A's C-IR, whose run leaves double's range where the native one does not (probes fp1/v02.c, v05.c)
+    t |> equal(both_convert("fp_extended.c", "double ext(double a, double b) \{\n#pragma clang fp eval_method(extended)\n    return a * b / a;\n\}\n#pragma clang fp eval_method(extended)\ndouble d = 1e300 * 1e300 / 1e300;\nfloat f = 1e30f * 1e30f / 1e30f;\n"), "")
+}
+
+[test(description = "#pragma clang fp, #pragma float_control and the STDC pragmas through Dumper C, unit by unit: the forms clang accepts give Dumper A's C-IR - each option and value, an option twice, a nested block's options, a block after one that set eval_method, push and pop across functions, a pop of an empty stack and malformed forms clang ignores after its warning (clang 22.1.8: probes fp1/e*.c, d1/fp/f*.c)", timeout = 600)]
+def test_dumper_c_pragma_fp_forms(t : T?) {
+    for (c in FP_FORMS) {
+        t |> equal(both_convert(c._0, c._1), "", c._0)
+    }
+}
+
+[test(description = "#pragma clang fp, #pragma float_control, the STDC pragmas and __FLT_EVAL_METHOD__ clang refuses through Dumper C, refused by both at clang's place with clang's text: a malformed operand, an option or value no form takes, a misplaced pragma (after a statement, in a substatement, among members, in an expression, a parameter list or declaration specifiers), float_control push or pop in a function, options the options in force forbid (except on without precise, precise off under except or FENV_ACCESS, FENV_ACCESS ON without precise, eval_method with reassociate or reciprocal), __FLT_EVAL_METHOD__ in a scope holding an eval_method pragma (clang 22.1.8: probes fp1/e*.c, d1/fp/f*.c)", timeout = 600)]
+def test_dumper_c_pragma_fp_errors(t : T?) {
+    for (c in FP_ERRORS) {
+        t |> equal(both_refuse(c._0, c._1), c._2, c._0)
+    }
+}
+
 // the first error Dumper C reports for C file `name` written into a folder of its own, with the
 // headers `headers` beside it: its place and text, the folder and the stage left out
 def private first_error(name, text : string; headers : array<tuple<string; string>>) : string {

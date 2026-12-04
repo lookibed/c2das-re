@@ -1626,3 +1626,17 @@ def test_pragma_stdc_ledger_unexpanded(t : T?) {
     t |> equal(join([for (p in pp.pragmas); p.text], " | "), "STDC FENV_ROUND M")
     t |> equal(diagnostics(pp), "W 2:26 pragma STDC FENV_ROUND is not supported")
 }
+
+[test(description = "__FLT_EVAL_METHOD__ is clang's builtin: defined, 0 on the targets the reader takes; after a well-formed `#pragma clang fp eval_method` clang's Sema acted on, its expansion in the pragma's scope - a block up to the token after its `}`, the rest of the file from file scope, float_control pops aside, a #if too - is clang's compile error at it, while -E, which acts on no pragma, prints 0 (clang 22.1.8 -E and -fsyntax-only: probes fp1/e22.c, e23.c, e49.c, e65.c, e82.c)")]
+def test_flt_eval_method(t : T?) {
+    t |> equal(expanded("int x = __FLT_EVAL_METHOD__;\n#ifdef __FLT_EVAL_METHOD__\nint y;\n#endif\n#if __FLT_EVAL_METHOD__ == 0\nint z;\n#endif\n").out, "int x = 0 ; | int y ; | int z ;")
+    // clang refuses each: the error at the use
+    t |> equal(expanded("int f(void) \{\n    int x;\n    \{\n#pragma clang fp eval_method(double)\n    \} __FLT_EVAL_METHOD__;\n    x = 0;\n    return x;\n\}\n").diags, "E 5:7 '__FLT_EVAL_METHOD__' cannot be expanded inside a scope containing '#pragma clang fp eval_method'")
+    t |> equal(expanded("#pragma float_control(push)\n#pragma clang fp eval_method(double)\n#pragma float_control(pop)\nint main(void) \{ return __FLT_EVAL_METHOD__; \}\n").diags, "E 4:25 '__FLT_EVAL_METHOD__' cannot be expanded inside a scope containing '#pragma clang fp eval_method'")
+    t |> equal(expanded("#pragma clang fp eval_method(double)\n#if __FLT_EVAL_METHOD__\nint x;\n#endif\n").diags, "E 2:5 '__FLT_EVAL_METHOD__' cannot be expanded inside a scope containing '#pragma clang fp eval_method'")
+    t |> equal(expanded("int f(void) \{\n    \{\n#pragma clang fp eval_method(double)\n    \}\n    return __FLT_EVAL_METHOD__;\n\}\nint main(void) \{ return f(); \}\n").diags, "")
+    var pp <- started([("main.c", "int f(void) \{\n#pragma clang fp eval_method(double)\n    return __FLT_EVAL_METHOD__;\n\}\n")])
+    pp.print_view = true
+    t |> equal(stream(pp), "int f ( void ) \{ | return 0 ; | \}")
+    t |> equal(diagnostics(pp), "")
+}

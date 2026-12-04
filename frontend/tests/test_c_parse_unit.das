@@ -875,3 +875,73 @@ def test_file_scope_asm_bad_byte(t : T?) {
         t |> equal(source_error(c._0), c._1, c._0)
     }
 }
+
+// the -ast-dump spelling of what `b` changes from `a`, field by field, in clang's order
+def private fp_changes(a, b : CFpOptions) : string {
+    let rounds = fixed_array("", "towardzero", "tonearest", "upward", "downward", "tonearestaway", "")
+    let ra = a.round == PpFpRound.dynamic ? PpFpRound.unset : a.round
+    let rb = b.round == PpFpRound.dynamic ? PpFpRound.unset : b.round
+    let ca = a.contract == PpFpContract.unset ? PpFpContract.on : a.contract
+    let cb = b.contract == PpFpContract.unset ? PpFpContract.on : b.contract
+    let ea = a.eval_method == PpFpEval.unset ? PpFpEval.source : a.eval_method
+    let eb = b.eval_method == PpFpEval.unset ? PpFpEval.source : b.eval_method
+    var parts : array<string>
+    if (ca != cb) {
+        parts |> push("FPContractMode={int(cb) - 1}")
+    }
+    if (a.fenv_access != b.fenv_access) {
+        parts |> push("RoundingMath={b.fenv_access ? 1 : 0}")
+    }
+    if (ra != rb) {
+        parts |> push("ConstRoundingMode={rounds[int(rb)]}")
+    }
+    if (a.exceptions != b.exceptions) {
+        parts |> push("SpecifiedExceptionMode={int(b.exceptions) - 1}")
+    }
+    if (a.fenv_access != b.fenv_access) {
+        parts |> push("AllowFEnvAccess={b.fenv_access ? 1 : 0}")
+    }
+    let flags = [("AllowFPReassociate", a.reassociate, b.reassociate), ("NoHonorNaNs", a.no_nans, b.no_nans), ("NoHonorInfs", a.no_infs, b.no_infs),
+                 ("NoSignedZero", a.no_signed_zeros, b.no_signed_zeros), ("AllowReciprocal", a.reciprocal, b.reciprocal), ("AllowApproxFunc", a.approx_func, b.approx_func)]
+    for (f in flags) {
+        if (f._1 != f._2) {
+            parts |> push("{f._0}={f._2 ? 1 : 0}")
+        }
+    }
+    if (ea != eb) {
+        parts |> push("FPEvalMethod={int(eb) - 1}")
+    }
+    if (a.cx_limited_range != b.cx_limited_range) {
+        parts |> push("ComplexRange={b.cx_limited_range ? 3 : 0}")
+    }
+    return join(parts, " ")
+}
+
+// per compound statement of C source `text`, in source order, its floating-point options spelled as clang's
+// -ast-dump spells the changes its compound statement holds: a function body's from the default, a nested one's
+// from those of the compound statement it stands in
+def private fp_compounds(text : string) : string {
+    var mem = new PpMemoryProvider()
+    mem->add("main.c", text)
+    var p : CParser
+    c_parser_open_source(p, mem, "main.c", array<string>(), array<string>())
+    c_unit(p)
+    var outer : array<CFpOptions>
+    var parts : array<string>
+    for (t in range(length(p.unit.toks))) {
+        if (p.unit.toks[t].kind == int(CTok.LBRACE)) {
+            let o = c_fp_at(p, t)
+            parts |> push(fp_changes(empty(outer) ? CFpOptions() : outer[length(outer) - 1], o))
+            outer |> push(o)
+        } elif (p.unit.toks[t].kind == int(CTok.RBRACE)) {
+            outer |> pop()
+        }
+    }
+    return join(parts, "; ")
+}
+
+[test(description = "the floating-point options in force in each compound statement - the STDC pragmas, `clang fp`, `float_control` with its stack across functions, a nested block's own options ending at its `}` - are clang's: each compound statement's changes spelled as clang's -ast-dump spells them, MathErrno, which `float_control(precise, on)` sets to the default, left out (clang 22.1.8 -ast-dump: probe fp1/state.c)")]
+def test_fp_options_state(t : T?) {
+    t |> equal(fp_compounds("void a(void) \{\n#pragma STDC FP_CONTRACT OFF\n#pragma STDC CX_LIMITED_RANGE ON\n\}\nvoid b(void) \{\n#pragma STDC FENV_ROUND FE_UPWARD\n#pragma clang fp reassociate(on) reciprocal(on) exceptions(maytrap)\n    \{\n#pragma STDC FENV_ROUND FE_TOWARDZERO\n    \}\n    \{ \}\n\}\nvoid c(void) \{\n#pragma STDC FENV_ACCESS ON\n#pragma clang fp eval_method(double) contract(fast)\n\}\nvoid d(void) \{\n#pragma float_control(precise, off)\n    \{\n#pragma float_control(precise, on)\n    \}\n\}\nvoid e(void) \{\n#pragma float_control(except, on)\n#pragma STDC FENV_ROUND FE_DOWNWARD\n\}\n#pragma float_control(push)\n#pragma clang fp eval_method(extended) exceptions(maytrap)\n#pragma STDC FENV_ROUND FE_TONEARESTFROMZERO\nvoid f(void) \{ \}\n#pragma float_control(precise, off, push)\nvoid g(void) \{ \}\n#pragma float_control(pop)\nvoid h(void) \{ \}\n#pragma float_control(pop)\nvoid i(void) \{\n#pragma STDC FENV_ACCESS ON\n#pragma clang fp exceptions(ignore)\n#pragma STDC FENV_ROUND FE_TONEAREST\n\}\n"),
+               "FPContractMode=0 ComplexRange=3; ConstRoundingMode=upward SpecifiedExceptionMode=1 AllowFPReassociate=1 AllowReciprocal=1; ConstRoundingMode=towardzero; ; FPContractMode=2 RoundingMath=1 AllowFEnvAccess=1 FPEvalMethod=1; FPContractMode=2 AllowFPReassociate=1 NoHonorNaNs=1 NoHonorInfs=1 NoSignedZero=1 AllowReciprocal=1 AllowApproxFunc=1; FPContractMode=1 AllowFPReassociate=0 NoHonorNaNs=0 NoHonorInfs=0 NoSignedZero=0 AllowReciprocal=0 AllowApproxFunc=0; ConstRoundingMode=downward SpecifiedExceptionMode=2; ConstRoundingMode=tonearestaway SpecifiedExceptionMode=1 FPEvalMethod=2; FPContractMode=2 ConstRoundingMode=tonearestaway SpecifiedExceptionMode=1 AllowFPReassociate=1 NoHonorNaNs=1 NoHonorInfs=1 NoSignedZero=1 AllowReciprocal=1 AllowApproxFunc=1 FPEvalMethod=2; ConstRoundingMode=tonearestaway SpecifiedExceptionMode=1 FPEvalMethod=2; RoundingMath=1 ConstRoundingMode=tonearest SpecifiedExceptionMode=0 AllowFEnvAccess=1")
+}
