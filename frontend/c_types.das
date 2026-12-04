@@ -579,7 +579,7 @@ let private READ_ATTRIBUTES <- ["packed", "aligned", "ms_struct", "mode", "vecto
 //! The verdict on attribute `name`, in either spelling, written at `site`.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def c_attribute_verdict(name : string; site : CAttrSite; defined : bool = true) : CAttrVerdict {
-    let word = length(name) > 4 && starts_with(name, "__") && ends_with(name, "__") ? slice(name, 2, length(name) - 2) : name
+    let word = attribute_word(name)
     var refused = false
     get(REFUSED_ATTRIBUTES, word) $(sites) {
         refused = has_value(sites, site)
@@ -799,20 +799,28 @@ def private value_error(p : CParser; word : string; t, a : int) : tuple<at : int
     return (at = -1, what = "")
 }
 
-//! clang's error on the attribute named at token `t` of declaration `decl`, in clang's order: an
-//! argument clang's parser wants a string literal, the declaration kind, the argument count, an
-//! argument's value; `what` "" for none, else the token it stands at.
+// the plain name of attribute spelling `name`, `__x__` as `x`
+def private attribute_word(name : string) : string => length(name) > 4 && starts_with(name, "__") && ends_with(name, "__") ? slice(name, 2, length(name) - 2) : name
+
+//! clang's parser's error on the attribute named at token `t`: an argument where clang's generated
+//! table wants a string literal, at that argument; -1 for none.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def c_attribute_parse_error(p : CParser; t : int) : int {
+    let strings = ATTR_STRING_ARGS?[attribute_word(c_spelling(p.unit, t))] ?? 0u
+    let args <- attribute_arguments(p, t)
+    for (i, a in count(), args) {
+        return a if (i < 32 && (strings & (1u << uint(i))) != 0u && p.unit.toks[a].kind != int(CTok.STRING_LITERAL))
+    }
+    return -1
+}
+
+//! clang's error on the attribute named at token `t` of declaration `decl` once parsed, in clang's
+//! order: the declaration kind, the argument count, an argument's value; `what` "" for none, else
+//! the token it stands at.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
 def c_attribute_error(b : CTypes; p : CParser; t, id : int; decl : CAttrDecl) : tuple<at : int; what : string> {
-    let name = c_spelling(p.unit, t)
-    let word = length(name) > 4 && starts_with(name, "__") && ends_with(name, "__") ? slice(name, 2, length(name) - 2) : name
+    let word = attribute_word(c_spelling(p.unit, t))
     let args <- attribute_arguments(p, t)
-    let strings = ATTR_STRING_ARGS?[word] ?? 0u
-    for (i, a in count(), args) {
-        if (i < 32 && (strings & (1u << uint(i))) != 0u && p.unit.toks[a].kind != int(CTok.STRING_LITERAL)) {
-            return (at = a, what = "expected string literal as argument of '{word}' attribute")
-        }
-    }
     let site = site_error(word, decl)
     return (at = t, what = site) if (!empty(site))
     let wrong_count = count_error(word, length(args))
@@ -829,11 +837,17 @@ def c_attribute_error(b : CTypes; p : CParser; t, id : int; decl : CAttrDecl) : 
 
 //! False with the error set when the attributes of specifiers `specs` and of init-declarator `id`
 //! (-1 for none, as for a tag's own list), written on declaration `decl`, hold one clang rejects -
-//! the first, clang's error at clang's place - or else one the builder refuses there, the first
-//! reported at its name.
+//! clang's parser's first error, else the first once parsed, at clang's place - or else one the
+//! builder refuses there, the first reported at its name.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def c_judged_attributes(var b : CTypes; p : CParser; specs, id : int; decl : CAttrDecl) : bool {
     var error = (at = -1, what = "")
+    c_each_declaration_attribute(p, specs, id) $(t) {
+        let unparsed = error.at < 0 ? c_attribute_parse_error(p, t) : -1
+        if (unparsed >= 0) {
+            error = (at = unparsed, what = "expected string literal as argument of '{attribute_word(c_spelling(p.unit, t))}' attribute")
+        }
+    }
     var refused = -1
     c_each_declaration_attribute(p, specs, id) $(t) {
         if (error.at < 0) {

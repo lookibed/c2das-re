@@ -214,9 +214,11 @@ with none, where Dumper A refuses its width.
 
 A unit clang rejects for an attribute has no C-IR, so the judge first asks `c_attribute_error`
 for clang's error on each attribute of the declaration, in source order; the first one stands
-(`c_clang_error`) before any refusal of section 119. The checks run in clang's order. An argument
-clang's parser wants a string literal (`ATTR_STRING_ARGS`, clang's generated table) is rejected at
-that argument. Then the declaration kind, at the name: `fallthrough` on any declaration, `weak` on
+(`c_clang_error`) before any refusal of section 119. The checks run in clang's order. clang's parser
+reads every attribute of the declaration before its semantic checks run, so an argument the
+parser wants a string literal (`ATTR_STRING_ARGS`, clang's generated table;
+`c_attribute_parse_error`) is the first error, at that argument, wherever its attribute stands.
+Then per attribute in source order (`c_attribute_error`) the declaration kind, at the name: `fallthrough` on any declaration, `weak` on
 an automatic variable or a name of internal linkage (its own `static`, or a `static` before it),
 `weakref` in a block, `no_sanitize` on an automatic variable or a typedef, `section` on an
 automatic variable, `tls_model` on anything but a `_Thread_local` variable. Then the argument
