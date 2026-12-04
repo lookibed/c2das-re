@@ -2782,20 +2782,26 @@ def private clang_spelling(names : ClangNames; spelling : string) : string {
     peek_data(spelling) $(view) {
         for (idx in range(length(view))) {
             continue if (idx < from || !opens_location(view, idx))
-            let file = find(spelling, " at ", idx) + 4
+            // past `(unnamed at ` or `(anonymous at `
+            let file = idx + (view[idx + 1] == uint8('u') ? 9 : 11) + 3
             let close = location_close(view, idx)
-            continue if (file < 4 || close < 0 || file > close)
-            var tail = close
+            continue if (close < 0)
+            // the `:<line>:<col>` before the `)`
+            var tail = close - 1
             for (_ in range(2)) {
-                tail = rfind(slice(spelling, 0, tail), ":")
+                while (tail > file && view[tail] != uint8(':')) {
+                    tail--
+                }
+                tail--
             }
-            continue if (tail < file)
-            parts |> push(slice(spelling, from, file))
-            parts |> push(clang_name(names, slice(spelling, file, tail)))
+            tail++
+            continue if (tail <= file)
+            parts |> push(slice(view, from, file))
+            parts |> push(clang_name(names, slice(view, file, tail)))
             from = tail
         }
+        parts |> push(slice(view, from, length(view)))
     }
-    parts |> push(slice(spelling, from))
     return join(parts, "")
 }
 
@@ -6384,7 +6390,7 @@ struct ClangNames {
 //! The name the converter reads the file clang names `name` by (`ClangNames`); clang names it as the
 //! program's own build from the root does, `__FILE__`'s text.
 [arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
-def clang_name(names : ClangNames; name : string) : string {
+def private clang_name(names : ClangNames; name : string) : string {
     if (empty(names.main) || empty(name) || starts_with(name, "<") || is_absolute(name)) {
         return name
     } elif (name == names.main) {
@@ -6431,7 +6437,7 @@ def private input_flags(inputs : DumpInputs; c_path, root, program_dir : string;
             names.prefixes |> push((clang = clang, given = "{trim_suffix(folder.given, "/")}/"))
         }
     }
-    sort(names.prefixes) <| $(a, b) => length(a.clang) > length(b.clang)
+    sort(names.prefixes) <| cmp_by(-length(_.clang))
     return <- flags
 }
 
