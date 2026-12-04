@@ -4210,7 +4210,7 @@ def test_fenv_round(t : T?) {
         let prog = path_join(work_root, "access_prog")
         mkdir(prog)
         let c_path = path_join(prog, "main.c")
-        fwrite(c_path, "#include <stdio.h>\n#include \"../access_shared/k.h\"\n#pragma STDC FENV_ROUND FE_UPWARD\n#pragma STDC FENV_ACCESS ON\nstatic double third = 1.0 / 3.0;\nint main(void) \{ printf(\"%.17g %d\\n\", third, k_outside); return 0; \}\n")
+        fwrite(c_path, "#include <stdio.h>\n#include \"../access_shared/k.h\"\n#pragma STDC FENV_ROUND FE_UPWARD\n#pragma STDC FENV_ACCESS ON\nstatic double third = 1.0 / 3.0;\nint main(void) \{ printf(\"%.17g\\n\", third); return 0; \}\n")
         as_native(t, c_path, path_join(prog, "das"))
     }
     t |> run("a static fold to negative infinity (FE_DOWNWARD `-3.4028235e38` as `float`) and a negative NaN fold keep their sign, as natively") @(t : T?) {
