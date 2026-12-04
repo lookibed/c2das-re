@@ -584,8 +584,8 @@ def private build_lanes(port : Port; variants : array<Variant>; lanes : array<st
     return <- runs
 }
 
-// a capture of every workload under every lane of `lanes`, staged for the clone
-def private measure_program(var stage : Stage; args : Args; port : Port; variants : array<Variant>; release : Release; lanes : array<string>; repo_dir : string; gen : Generation) : bool {
+// a capture of every workload under every lane of `lanes`, written into the clone at once
+def private measure_program(args : Args; port : Port; variants : array<Variant>; release : Release; lanes : array<string>; repo_dir : string; gen : Generation) : bool {
     var measured = Capture(program = port.name, commit = gen.sha, command = publish_command(args, port), samples = args.samples, spread_rule = spread_rule_of(args.samples > 0 ? args.samples : DEFAULT_SAMPLES), pinned_core = pinned_core(), timeout = args.timeout)
     let cpu = cpu_name()
     measured.machine = Machine(arch = strip(captured(["uname", "-m"])), cpu = cpu, box = capture_box(args.box, cpu), clang_path = default_clang())
@@ -642,8 +642,11 @@ def private measure_program(var stage : Stage; args : Args; port : Port; variant
         return false
     }
     measured.timestamp = ended[0]
-    stage |> stage_file(path_join(repo_dir, "perf/capture_{ended[1]}.json"), write_json(JV(measured)) + "\n")
-    return true
+    // the measurement written at once, its own stage, so no refusal of a file of the program's
+    // stage loses it (`ARCHITECTURE_RUN.md` section 3)
+    var inscope record : Stage
+    record |> stage_file(path_join(repo_dir, "perf/capture_{ended[1]}.json"), write_json(JV(measured)) + "\n")
+    return write_stage(record, dir_name(repo_dir))
 }
 
 // the latest capture under `<dir>/perf/`, the clone's or one `stage` holds, by its name's
@@ -816,6 +819,13 @@ def private stage_file(var stage : Stage; path, text : string) {
     stage.writes |> emplace((path = path, text = text))
 }
 
+// a text the publish renders (a README) or copies as written by hand (a variant file) staged as the
+// clone's file `path` through `published_paths`, each path of the build machine its base name
+[arch(at="ARCHITECTURE_RUN.md#no-local-paths")]
+def private stage_rendered(var stage : Stage; path, text : string) {
+    stage |> stage_file(path, published_paths(text))
+}
+
 // the text `stage` holds for `path` into `text`, false when it stages no such file
 def private staged_text(stage : Stage; path : string; var text : string&) : bool {
     for (w in stage.writes) {
@@ -827,14 +837,15 @@ def private staged_text(stage : Stage; path : string; var text : string&) : bool
     return false
 }
 
-// `stage` applied to the clone after every staged text is checked: refused naming each line that
+// `stage` applied to the clone `repo` after every staged text is checked: refused naming each line that
 // names a path of the build machine (`local_path_lines`), the clone then untouched; else the
 // removals, then the writes; the stage emptied either way
 [arch(at="ARCHITECTURE_RUN.md#no-local-paths")]
-def private write_stage(var stage : Stage) : bool {
+def private write_stage(var stage : Stage; repo : string) : bool {
     var refused = false
+    var inscope raw <- [for (rel in RAW_CAPTURES); path_join(repo, rel)]
     for (w in stage.writes) {
-        var inscope local <- local_path_lines(w.path, w.text, RAW_CAPTURES)
+        var inscope local <- local_path_lines(w.path, w.text, raw)
         for (line in local) {
             to_log(LOG_ERROR, "ports: {line}: a path of the build machine; a file of the clone names none\n")
         }
@@ -983,7 +994,7 @@ def private publish_variant(var stage : Stage; port : Port; v : Variant; sidecar
         }
     }
     stage |> stage_file(path_join(dir, "{v.name}/{port.name}.c2das"), sidecar)
-    stage |> stage_file(path_join(dir, "{v.name}/variant.json"), published_paths(fread(variant_path(port.name, v.name))))
+    stage |> stage_rendered(path_join(dir, "{v.name}/variant.json"), fread(variant_path(port.name, v.name)))
     if (v.name == "readable") {
         column.criteria_fallback = criteria_total(LUA_PROGRAM_ROW)
         column.criteria_from = criteria_fallback_label(LUA_PROGRAM_ROW)
@@ -1040,7 +1051,7 @@ def private publish_program(var stage : Stage; args : Args; port : Port; lanes :
         }
     }
     if (ok && args.perf) {
-        ok = measure_program(stage, args, port, variants, release, lanes, dir, gen)
+        ok = measure_program(args, port, variants, release, lanes, dir, gen)
     }
     // the tables render from the latest capture, this publish's or an earlier one's
     var latest = Capture()
@@ -1055,7 +1066,7 @@ def private publish_program(var stage : Stage; args : Args; port : Port; lanes :
     }
     let perf_text = found ? measured_note(latest.commit, "", gen) + render_perf(latest) : "{PERF_NOT_YET}\n"
     let variants_text = render_variants(columns, true)
-    stage |> stage_file(path_join(dir, "README.md"), readme_text(port, variants, release, gen, publish_command(args, port), variants_text, perf_text, variants_report(port, variants), found))
+    stage |> stage_rendered(path_join(dir, "README.md"), readme_text(port, variants, release, gen, publish_command(args, port), variants_text, perf_text, variants_report(port, variants), found))
     return ok
 }
 
@@ -1099,7 +1110,7 @@ def private publish_top_readme(var stage : Stage; repo : string; failures : arra
     let held <- [for (rel in RAW_CAPTURES); rel; where fexist(path_join(repo, rel)) || has_value(raw, rel)]
     let path = path_join(repo, "README.md")
     let programs <- [for (name in names); name; where !has_value(RAW_DIRS, name)]
-    stage |> stage_file(path, render_top_readme(fread(path), captures, held) + render_programs(programs, failures) + criteria + head_to_head)
+    stage |> stage_rendered(path, render_top_readme(fread(path), captures, held) + render_programs(programs, failures) + criteria + head_to_head)
     return true
 }
 
@@ -1446,7 +1457,7 @@ def private publish_project(var stage : Stage; p_row : Project; repo : string; v
         }
         stage |> mirror_tree(path_join(work, "files"), path_join(into, "files"), converted)
         stage |> stage_file(path_join(into, "{p.name}.c2das"), replace(fread(path_join(whole, "{p.name}.c2das")), p.dir, "<c2das>/{MANUAL_DIR}/{p.name}"))
-        stage |> stage_file(path_join(into, "variant.json"), published_paths(fread(variant_path(p.name, v.name))))
+        stage |> stage_rendered(path_join(into, "variant.json"), fread(variant_path(p.name, v.name)))
         var column = VariantColumn(file := v)
         column.das_lines = empty(conv.refusal) ? lines_of("", conv.files) : lines_of("", converted)
         if (v.name == "readable") {
@@ -1462,7 +1473,7 @@ def private publish_project(var stage : Stage; p_row : Project; repo : string; v
     stage |> stage_file(path_join(dir, "LICENSE"), license)
     let command = "scripts/publish_ports.sh --program {p.name}"
     let rust_sha = git_line(rust_checkout(), ["rev-parse", "HEAD"])
-    stage |> stage_file(path_join(dir, "README.md"), project_readme_text(p, gen, rust_sha, conversions, command, render_variants(columns, false), project_perf_text(p), project_criteria(p, gen)))
+    stage |> stage_rendered(path_join(dir, "README.md"), project_readme_text(p, gen, rust_sha, conversions, command, render_variants(columns, false), project_perf_text(p), project_criteria(p, gen)))
     return true
 }
 
@@ -1563,7 +1574,7 @@ def private publish_projects(args : Args; projects : array<Project>; repo : stri
             failures |> push("{p.name}: the top-level README was not written")
             continue
         }
-        if (!write_stage(stage)) {
+        if (!write_stage(stage, repo)) {
             failures |> push("{p.name}: a file of its directory was not written (the log names it)")
             continue
         }
@@ -1626,7 +1637,7 @@ def private flags_hold(args : Args; var lanes : array<string>) : bool {
 def private publish_and_commit_port(args : Args; port : Port; lanes : array<string>; repo : string; var failures : array<string>; var published : int&) {
     var gen : Generation
     var inscope stage : Stage
-    if (!publish_program(stage, args, port, lanes, repo, gen) || !publish_top_readme(stage, repo, failures) || !write_stage(stage)) {
+    if (!publish_program(stage, args, port, lanes, repo, gen) || !publish_top_readme(stage, repo, failures) || !write_stage(stage, repo)) {
         failures |> push("{port.name}: the publish failed (its log names why)")
         return
     }
@@ -1729,7 +1740,7 @@ def private publish_apart(name : string; var failures : array<string>; var publi
 // was committed pushed with `--push`, the failures logged; 1 when any program failed or the push did
 def private finish(args : Args; repo : string; failures : array<string>; published : int) : int {
     var inscope stage : Stage
-    if (!empty(failures) && published > 0 && publish_top_readme(stage, repo, failures) && write_stage(stage) && args.commit) {
+    if (!empty(failures) && published > 0 && publish_top_readme(stage, repo, failures) && write_stage(stage, repo) && args.commit) {
         var out : string
         if (git_in(repo, ["add", "README.md"], out) == 0 && git_in(repo, ["diff", "--cached", "--quiet"], out) != 0) {
             var argv <- clone_to_move(IDENTITY)
@@ -1862,7 +1873,7 @@ def private publish_and_commit_puredoom(args : Args; repo : string; var failures
     }
     var gen : Generation
     var inscope stage : Stage
-    if (!publish_puredoom(stage, args, repo, gen) || !publish_top_readme(stage, repo, failures) || !write_stage(stage)) {
+    if (!publish_puredoom(stage, args, repo, gen) || !publish_top_readme(stage, repo, failures) || !write_stage(stage, repo)) {
         failures |> push("{PUREDOOM}: the publish failed (its log names why)")
         return
     }
@@ -1926,7 +1937,7 @@ def private publish_puredoom(var stage : Stage; args : Args; repo : string; var 
         var inscope files <- tree_files(tree)
         stage |> mirror_tree(tree, path_join(dir, "{v.name}/doom"), [for (rel in files); path_join(tree, rel)])
         stage |> stage_file(path_join(dir, "{v.name}/doom.c2das"), sidecar)
-        stage |> stage_file(path_join(dir, "{v.name}/variant.json"), published_paths(fread(variant_path(PUREDOOM, v.name))))
+        stage |> stage_rendered(path_join(dir, "{v.name}/variant.json"), fread(variant_path(PUREDOOM, v.name)))
         readme.syncs |> emplace((name = v.name, cells <- read_sync(fread(doom_sync(v.name)))))
         var column = VariantColumn(file := v, das_lines = lines_of(tree, files))
         var fps = FpsCapture()
@@ -1944,6 +1955,6 @@ def private publish_puredoom(var stage : Stage; args : Args; repo : string; var 
     for (name in patches) {
         readme.patches |> push((name = name, note = patch_note(fread(path_join(DOOM_PATCHES, name)))))
     }
-    stage |> stage_file(path_join(dir, "README.md"), puredoom_readme_text(readme))
+    stage |> stage_rendered(path_join(dir, "README.md"), puredoom_readme_text(readme))
     return true
 }

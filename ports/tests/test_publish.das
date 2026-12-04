@@ -913,6 +913,32 @@ def test_earlier_capture(t : T?) {
 }
 
 [test]
+def test_rendered_paths(t : T?) {
+    t |> run_stand_in("a capture whose failed lane and cell name a path of the build machine publishes, the README naming the file by its base name", "c2das_ports_rendered_paths") @(t : T?; root, clone : string) {
+        var c = Capture(program = "lua", commit = OTHER_SHA, command = "scripts/publish_ports.sh --program lua --perf", timestamp = "2026-01-02 03:04 UTC", samples = 1, timeout = 60, machine = Machine(arch = "x86_64", cpu = "Bench CPU"))
+        c.lanes <- [Lane(name = "native", command = "run native"), Lane(name = "interp", command = "run interp"), Lane(name = "jit", command = "run jit", error = "cannot open /root/box/x.das")]
+        c.workloads <- [Workload(name = "startup", args = "-e", startup = true), Workload(name = "fib", args = "bench/fib.lua")]
+        c.cells <- [LaneCell(workload = "startup", lane = "native", time = 0.5lf), LaneCell(workload = "startup", lane = "interp", time = 10.0lf), LaneCell(workload = "fib", lane = "native", time = 1.5lf), LaneCell(workload = "fib", lane = "interp", error = "/root/box/x.das:3: error")]
+        mkdir_rec(path_join(clone, "lua/perf"))
+        fwrite(path_join(clone, "lua/perf/capture_2026-01-02T030405Z.json"), write_json(JV(c)) + "\n")
+        var out : string
+        t |> equal(publish(root, ["--repo", clone, "--no-convert"], out), 0, out)
+        let readme = fread(path_join(clone, "lua/README.md"))
+        t |> success(readme |> contains("every workload: not yet: cannot open x.das") && readme |> contains("not yet: x.das:3: error") && !(readme |> contains("/root/")), readme)
+    }
+    t |> run_stand_in("under --perf the capture is written though the program's stage is refused", "c2das_ports_perf_kept") @(t : T?; root, clone : string) {
+        let timed = path_join(root, "ports/lua/bench/timed.lua")
+        fwrite(timed, fread(timed) + "-- measured by /root/box/cap5.sh\n")
+        var out : string
+        t |> equal(publish(root, ["--repo", clone, "--no-convert", "--allow-dirty", "--perf", "--samples", "1", "--lanes", "interp"], out), 1, out)
+        t |> success(out |> contains("/lua/bench/timed.lua:"), out)
+        var name : string
+        let kept <- capture_of(clone, name)
+        t |> equal(kept.program, "lua", out)
+    }
+}
+
+[test]
 def test_criteria_section(t : T?) {
     t |> run_stand_in("the top-level README carries the readability criteria from metrics/criteria_linux.json after the programs and before the head-to-head, none without the file, and refuses one that does not read", "c2das_ports_criteria") @(t : T?; root, clone : string) {
         let args <- ["--repo", clone, "--no-convert", "--allow-dirty"]

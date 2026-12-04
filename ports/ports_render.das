@@ -449,8 +449,8 @@ def render_not_yet(c : Capture) : array<string> {
 //! times tables, the lanes' commands and what does not work yet.
 def render_perf(c : Capture) : string {
     return build_string() $(var w) {
-        w |> write("Captured {c.timestamp} on {c.machine.arch}, {machine_label(c.machine)}; {c.machine.clang} at `{published_paths(c.machine.clang_path)}`, ")
-        w |> write("the native lane's compiler; daslang {c.machine.daslang}; c2das-re `{c.commit}`. Reproduced by `{published_paths(reproduce_command(c))}`. ")
+        w |> write("Captured {c.timestamp} on {c.machine.arch}, {machine_label(c.machine)}; {c.machine.clang} at `{c.machine.clang_path}`, ")
+        w |> write("the native lane's compiler; daslang {c.machine.daslang}; c2das-re `{c.commit}`. Reproduced by `{reproduce_command(c)}`. ")
         w |> write("A sample is one run of the whole program, its own process spawned by the publisher (the spawn included); ")
         w |> write("a cell is the median of {samples_text(c.samples)}, ± half their range as a share of the median{spread_note(c.spread_rule)}; a run past ")
         w |> write("{c.timeout} s fails its cell. A das lane's cell stands only when every run prints what the native ")
@@ -489,7 +489,7 @@ def render_perf(c : Capture) : string {
         w |> write("Times, the raw medians of whole runs, the start included:\n\n{render_times(c)}\n")
         w |> write("Lanes:\n\n")
         for (lane in c.lanes) {
-            w |> write("- {lane_title(lane.name)}: `{published_paths(lane.command)}`\n")
+            w |> write("- {lane_title(lane.name)}: `{lane.command}`\n")
         }
         let not_yet <- render_not_yet(c)
         if (!empty(not_yet)) {
@@ -829,13 +829,13 @@ def render_variants(columns : array<VariantColumn>; execute_row : bool) : string
             let r & = c.file.results
             if (r.has_criteria) {
                 let row = empty(r.criteria.row) ? "" : ", row `{r.criteria.row}`"
-                sources |> push("- `{c.file.name}/` criteria: its search{row}, at c2das-re `{slice(r.criteria.commit, 0, 12)}` ({r.criteria.date})" + (empty(r.criteria.command) ? "." : ", `{published_paths(r.criteria.command)}`."))
+                sources |> push("- `{c.file.name}/` criteria: its search{row}, at c2das-re `{slice(r.criteria.commit, 0, 12)}` ({r.criteria.date})" + (empty(r.criteria.command) ? "." : ", `{r.criteria.command}`."))
             }
             if (r.has_speed) {
-                sources |> push("- `{c.file.name}/` speed: its search, {r.speed.over}, at c2das-re `{slice(r.speed.commit, 0, 12)}` ({r.speed.date}) on {box_label(r.speed.box, "")}, `{published_paths(r.speed.command)}`, an exclusive run on a quiet machine.")
+                sources |> push("- `{c.file.name}/` speed: its search, {r.speed.over}, at c2das-re `{slice(r.speed.commit, 0, 12)}` ({r.speed.date}) on {box_label(r.speed.box, "")}, `{r.speed.command}`, an exclusive run on a quiet machine.")
             }
             if (!empty(r.notes)) {
-                sources |> push("- `{c.file.name}/`: {published_paths(r.notes)}")
+                sources |> push("- `{c.file.name}/`: {r.notes}")
             }
         }
         for (source, idx in labels, count()) {
@@ -851,17 +851,36 @@ def render_variants(columns : array<VariantColumn>; execute_row : bool) : string
 }
 
 //! The folders a path of the build machine starts under: a text the publish writes into the clone
-//! names none (`ARCHITECTURE_RUN.md` section 3).
-let LOCAL_ROOTS <- ["/root/", "/mnt/", "/home/"]
+//! names none (`ARCHITECTURE_RUN.md` section 3). `/tmp/claude-` is the agents' scratch; other
+//! `/tmp/` names stay, upstream sources holding `mkstemp` templates (`/tmp/chibicc-XXXXXX`).
+let LOCAL_ROOTS <- ["/root/", "/mnt/", "/home/", "~root/", "/tmp/claude-"]
 
 // whether byte `c` can be part of a path name
 def private path_byte(c : int) : bool => is_alpha(c) || is_number(c) || c == '_' || c == '-' || c == '.' || c == '/' || c == '+' || c == '~'
 
-// the length of the path of the build machine at byte `at` of `text`, where `root` starts: the
-// root after no path byte or after an option (`-I`, the `-` of `${D:-...}`), and a name after it
-// (`/home/` a user's folder and a name in it); 0 when it is none, as `/root/` alone in prose or a
-// folder `root` inside another path (`/usr/root/x`, `src/root/a.c`)
-def private local_path_length(text, root : string; at : int) : int {
+// whether the bytes of `text` before `start` end in a `<placeholder>` (`<root>/root/a` names a
+// folder `root` under the placeholder, no path of the build machine)
+def private after_placeholder(text : string; start : int) : bool {
+    var placeholder = false
+    peek_data(text) $(d) {
+        if (start < 2 || int(d[start - 1]) != '>') {
+            return
+        }
+        var i = start - 2
+        while (i >= 0 && int(d[i]) != '<' && int(d[i]) != '>' && !is_white_space(int(d[i]))) {
+            i--
+        }
+        placeholder = i >= 0 && int(d[i]) == '<' && i < start - 2
+    }
+    return placeholder
+}
+
+// the path of the build machine at byte `at` of `text`, where `root` starts, as its start and
+// length: the root after no path byte, after an option (`-I`, the `-` of `${D:-...}`) or after
+// `file://` (the start then at `file:`), and a name after it (`/home/` a user's folder and a name
+// in it); length 0 when it is none, as `/root/` alone in prose, a folder `root` inside another
+// path (`/usr/root/x`, `src/root/a.c`) or under a `<placeholder>`
+def private local_path_at(text, root : string; at : int) : tuple<at : int; size : int> {
     var start = at
     var n = length(root)
     let size = length(text)
@@ -874,12 +893,14 @@ def private local_path_length(text, root : string; at : int) : int {
         }
     }
     let before = slice(text, start, at)
-    if (!empty(before) && !(starts_with(before, "-") && find(before, "/") < 0)) {
-        return 0
-    }
+    let url = before == "//" && slice(text, start - 5, start) == "file:"
+    let starts = empty(before) ? !after_placeholder(text, start) : url || (starts_with(before, "-") && find(before, "/") < 0)
     let name = slice(text, at + length(root), at + n)
     let named = root == "/home/" ? find(trim_suffix(name, "/"), "/") > 0 : !empty(name) && name != "/"
-    return named ? n : 0
+    if (!starts || !named) {
+        return (at = at, size = 0)
+    }
+    return url ? (at = start - 5, size = n + 7) : (at = at, size = n)
 }
 
 // the start and length of the first path of the build machine in `text` at or past byte `from`,
@@ -889,9 +910,9 @@ def private next_local_path(text : string; from : int) : tuple<at : int; size : 
     for (root in LOCAL_ROOTS) {
         var at = find(text, root, from)
         while (at >= 0 && (first.at < 0 || at < first.at)) {
-            let n = local_path_length(text, root, at)
-            if (n > 0) {
-                first = (at = at, size = n)
+            let p = local_path_at(text, root, at)
+            if (p.size > 0) {
+                first = p
                 break
             }
             at = find(text, root, at + 1)
@@ -900,31 +921,70 @@ def private next_local_path(text : string; from : int) : tuple<at : int; size : 
     return first
 }
 
-//! `text` with every path of the build machine written as its base name (`/root/libclang/bin/clang`
-//! as `clang`, a capture script as its file name), the rule a publish renders a recorded command, a
-//! compiler's path and a copied variant file under.
-[arch(at="ARCHITECTURE_RUN.md#no-local-paths")]
-def published_paths(text : string) : string {
-    let p = next_local_path(text, 0)
-    if (p.at < 0) {
-        return text
+// whether the path at `p` of `text` starts a quoted or backticked span and a space then a word
+// holding a `/` follows it before the span closes: the path may hold that space (`/root/a b/c`),
+// so no base name is sound
+def private spaced_path(text : string; p : tuple<at : int; size : int>) : bool {
+    if (p.at == 0) {
+        return false
     }
-    var inscope parts <- split(trim_suffix(slice(text, p.at, p.at + p.size), "/"), "/")
-    return slice(text, 0, p.at) + parts[length(parts) - 1] + published_paths(slice(text, p.at + p.size))
+    let quote = slice(text, p.at - 1, p.at)
+    if (quote != "`" && quote != "\"" && quote != "'") {
+        return false
+    }
+    let rest = slice(text, p.at + p.size)
+    let close = find(rest, quote)
+    if (close < 1 || !starts_with(rest, " ")) {
+        return false
+    }
+    let span = slice(rest, 1, close)
+    let word = slice(span, 0, find(span, " ") < 0 ? length(span) : find(span, " "))
+    return find(word, "/") >= 0 && !starts_with(word, "-") && find(slice(rest, 0, close), "\n") < 0
 }
 
-//! Every line of the file `path` whose `text` names a path of the build machine, `path:line: text`
-//! each (the line clipped), none for a verbatim record (`verbatim_record`): the publish writes no
-//! file into the clone that `local_path_lines` names a line of.
+// `text` past byte `from` with every path of the build machine written as its base name, a
+// spaced one (`spaced_path`) kept for the gate to refuse
+def private base_named(text : string; from : int) : string {
+    let p = next_local_path(text, from)
+    if (p.at < 0) {
+        return slice(text, from)
+    }
+    if (spaced_path(text, p)) {
+        return slice(text, from, p.at + p.size) + base_named(text, p.at + p.size)
+    }
+    var inscope parts <- split(trim_suffix(slice(text, p.at, p.at + p.size), "/"), "/")
+    return slice(text, from, p.at) + parts[length(parts) - 1] + base_named(text, p.at + p.size)
+}
+
+// `text` with a JSON-escaped `\/` read as `/` when that unescaped text names a path of the build
+// machine (a hand-written variant file may escape its slashes; JSON reads both the same)
+def private unescaped_paths(text : string) : string {
+    if (find(text, "\\/") < 0) {
+        return text
+    }
+    let plain = replace(text, "\\/", "/")
+    return next_local_path(plain, 0).at >= 0 ? plain : text
+}
+
+//! `text` with every path of the build machine written as its base name (`/root/libclang/bin/clang`
+//! as `clang`, a capture script as its file name), the rule every README and copied variant file
+//! is staged under (`stage_rendered` of `publish.das`).
+[arch(at="ARCHITECTURE_RUN.md#no-local-paths")]
+def published_paths(text : string) : string => base_named(unescaped_paths(text), 0)
+
+//! Every line of the file `path` whose `text` names a path of the build machine, a JSON-escaped one
+//! included, `path:line: text` each (the line clipped), none for a verbatim record
+//! (`verbatim_record`): the publish writes no file into the clone that `local_path_lines` names a
+//! line of.
 [arch(at="ARCHITECTURE_RUN.md#no-local-paths")]
 def local_path_lines(path, text : string; raw : array<string>) : array<string> {
     var lines : array<string>
-    if (verbatim_record(path, raw) || next_local_path(text, 0).at < 0) {
+    if (verbatim_record(path, raw) || next_local_path(unescaped_paths(text), 0).at < 0) {
         return <- lines
     }
     var inscope all <- split(text, "\n")
     for (line, idx in all, count()) {
-        if (next_local_path(line, 0).at >= 0) {
+        if (next_local_path(unescaped_paths(line), 0).at >= 0) {
             lines |> push("{path}:{idx + 1}: {length(line) > 160 ? slice(line, 0, 157) + "..." : line}")
         }
     }
@@ -932,11 +992,11 @@ def local_path_lines(path, text : string; raw : array<string>) : array<string> {
 }
 
 //! Whether the file `path` of the clone is a verbatim record, copied as measured with the paths
-//! of the machine that ran it: one of the raw captures `raw` (paths under the clone's top) or a
-//! program's `perf/capture_*.json`.
+//! of the machine that ran it: one of the raw captures `raw` (the clone's top-level records, each
+//! as the path the stage writes) or a program's `perf/capture_*.json`.
 def verbatim_record(path : string; raw : array<string>) : bool {
     let parts <- split(path, "/")
     let n = length(parts)
     let in_perf = n >= 2 && parts[n - 2] == "perf" && starts_with(parts[n - 1], "capture_") && ends_with(parts[n - 1], ".json")
-    return in_perf || has_value([for (r in raw); path == r || ends_with(path, "/{r}")], true)
+    return in_perf || has_value(raw, path)
 }

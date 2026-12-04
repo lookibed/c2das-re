@@ -650,6 +650,11 @@ def test_variants(t : T?) {
         t |> success(!(text |> contains("`readable/` is converted with `checks: off`")), text)
         let no_execute = render_variants(columns, false)
         t |> equal(length(row_of(no_execute, "`luaV_execute` lines")), 0)
+        // the commands render as recorded; the README's staging writes their paths as base names
+        columns[0].file.results.criteria.command = "/root/notes/p/crit.sh lua"
+        columns[1].file.results.speed.command = "heavy -- /root/notes/p/cap.sh"
+        let named = published_paths(render_variants(columns, true))
+        t |> success(named |> contains(", `crit.sh lua`.\n") && named |> contains(", `heavy -- cap.sh`, an exclusive") && !(named |> contains("/root/")), named)
     }
 }
 
@@ -686,8 +691,11 @@ def test_published_paths(t : T?) {
         c.command = "heavy --exclusive --label TIMING --max 8G -- /root/notes/parallel/add38/cap2.sh (ab2.sh b2 5)"
         c.machine.clang_path = "/root/libclang/bin/clang"
         c.lanes[0].command = "/root/libclang/bin/clang -O3 -w -o lua_native /mnt/d/src/lapi.c"
-        let text = render_perf(c)
+        c.lanes[1].error = "cannot open /root/box/x.das"
+        c.cells |> emplace(failed("fib", "jit", "/root/box/x.das:3: error"))
+        let text = published_paths(render_perf(c))
         t |> success(!(text |> contains("/root/")) && !(text |> contains("/mnt/")), text)
+        t |> success(text |> contains("every workload: not yet: cannot open x.das") && text |> contains("not yet: x.das:3: error"), text)
         t |> success(text |> contains("clang version 22 at `clang`, "), text)
         t |> success(text |> contains("Reproduced by `heavy --exclusive --label TIMING --max 8G -- cap2.sh (ab2.sh b2 5)`. "), text)
         t |> success(text |> contains(": `clang -O3 -w -o lua_native lapi.c`\n"), text)
@@ -699,10 +707,25 @@ def test_published_paths(t : T?) {
         t |> equal(published_paths("\{\"command\": \"/root/a/b.sh x\"\}"), "\{\"command\": \"b.sh x\"\}")
         t |> equal(published_paths("clang -I/root/c2das/inc -o a a.c; $\{D:-/root/daScript\}"), "clang -Iinc -o a a.c; $\{D:-daScript\}")
     }
+    t |> run("every path-name byte continues a path: a name after the root or a user starting with `.`, `+`, `~` or holding `_` is rewritten") @(t : T?) {
+        t |> equal(published_paths("/root/.cache/x.das /home/build_user/a.c"), "x.das a.c")
+        t |> equal(published_paths("/root/+x/a /home/~u/a"), "a a")
+    }
+    t |> run("an option word holding `/`, a user's folder alone and an empty name are kept; `file://`, a JSON-escaped path, `~root/` and the agents' `/tmp/claude-` scratch are paths") @(t : T?) {
+        for (kept in ["-I/opt/root/inc", "/home/alice/", "x /root// y", "/tmp/chibicc-XXXXXX", "<root>/root/a"]) {
+            t |> equal(published_paths(kept), kept)
+        }
+        t |> equal(published_paths("see file:///root/x/y.html."), "see y.html.")
+        t |> equal(published_paths("\{\"notes\": \"by \\/root\\/box\\/cap.sh\"\}"), "\{\"notes\": \"by cap.sh\"\}")
+        t |> equal(published_paths("~root/x/a.c and /tmp/claude-0/s/b.c"), "a.c and b.c")
+    }
+    t |> run("a quoted path a space then a word with `/` follows may hold that space: kept for the gate, never cut to the part after the space") @(t : T?) {
+        t |> equal(published_paths("`/root/a b/c` and \"/root/x/cap.sh -o y\""), "`/root/a b/c` and \"cap.sh -o y\"")
+    }
 }
 
 // the raw captures the gate tests pass as the clone's top-level records
-let RAW <- ["compare/results_linux.json", "perf/results_linux.json"]
+let RAW <- ["clone/compare/results_linux.json", "clone/perf/results_linux.json"]
 
 [test]
 def test_local_path_lines(t : T?) {
@@ -719,5 +742,15 @@ def test_local_path_lines(t : T?) {
         t |> equal(length(local_path_lines("clone/lua/perf/notes.json", text, RAW)), 1)
         t |> equal(length(local_path_lines("clone/lua/capture_1.json", text, RAW)), 1)
         t |> equal(length(local_path_lines("clone/lua/compare/results_linux.json.bak", text, RAW)), 1)
+        t |> equal(length(local_path_lines("clone/lua/perf/results_linux.json", text, RAW)), 1)
+        t |> equal(length(local_path_lines("clone/lua/perf/capture_1.txt", text, RAW)), 1)
+    }
+    t |> run("each path form the rewrite takes is a reported line, a long line clipped") @(t : T?) {
+        t |> equal(local_path_lines("f", "/root/.cache/x.das /home/build_user/a.c", RAW), ["f:1: /root/.cache/x.das /home/build_user/a.c"])
+        for (line in ["/root/+x/a", "/home/~u/a", "file:///root/x", "\"\\/root\\/x\"", "~root/x", "/tmp/claude-0/x", "`/root/a b/c`"]) {
+            t |> equal(length(local_path_lines("f", line, RAW)), 1, line)
+        }
+        let long = "/root/" + repeat("x", 194)
+        t |> equal(local_path_lines("f", long, RAW), ["f:1: {slice(long, 0, 157)}..."])
     }
 }
