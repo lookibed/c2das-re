@@ -1478,7 +1478,7 @@ def private binary(var p : CParser) : int {
         p.operators |> push(k)
         p.pos++
         if (at_prefix_end(p)) {
-            var waiting <- [for (i in range(base_operands, length(p.operands))); p.operands[i]]
+            var inscope waiting <- [for (i in range(base_operands, length(p.operands))); p.operands[i]]
             p.operands |> resize(base_operands)
             p.operators |> resize(base)
             return cut_operands(p, waiting)
