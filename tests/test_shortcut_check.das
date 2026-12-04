@@ -114,6 +114,19 @@ def test_refusal_arms(t : T?) {
         t |> equal(check(t, "removed_lineno", path, "a\nold1\nold2\nb\n", "a\n{refusal}\nb\n", out), 1, out)
         t |> success(out |> contains("{path}:2: new refusal arm"), out)
     }
+    t |> run("a file whose `+++` header git ends with a tab (a path with a space) or quotes (a path past ASCII) is read: its uncited arm counts under its own path, a cited one passes") @(t : T?) {
+        for (named in ["converter/tests/test stand in.das", "converter/tests/test_\u00e9t\u00e9.das"]) {
+            var out : string
+            t |> equal(check(t, "named_{length(named)}", named, "a\n", "a\n{refusal}\n", out), 1, out)
+            t |> success(out |> contains("{named}:2: new refusal arm"), out)
+            t |> equal(check(t, "named_cited_{length(named)}", named, "a\n", "a\n// queue row 5\n{refusal}\n", out), 0, out)
+        }
+    }
+}
+
+[test(description = "an arm of any `tests` folder counts; the `\\ No newline at end of file` marker is no line; an unreadable diff exits 1 with no count; a quoted path's named escapes are read", timeout = 1200)]
+def test_refusal_arm_reading(t : T?) {
+    let path = "converter/tests/test_stand_in.das"
     t |> run("an arm of a `tests` folder at the root or under any folder counts uncited and passes cited") @(t : T?) {
         for (named in ["tests/x.das", "doom/tests/x.das"]) {
             var out : string
@@ -140,14 +153,6 @@ def test_refusal_arms(t : T?) {
         var out : string
         t |> equal(check(t, "named_tab", named, "a\n", "a\n{refusal}\n", out), 1, out)
         t |> success(out |> contains("{named}:2: new refusal arm"), out)
-    }
-    t |> run("a file whose `+++` header git ends with a tab (a path with a space) or quotes (a path past ASCII) is read: its uncited arm counts under its own path, a cited one passes") @(t : T?) {
-        for (named in ["converter/tests/test stand in.das", "converter/tests/test_\u00e9t\u00e9.das"]) {
-            var out : string
-            t |> equal(check(t, "named_{length(named)}", named, "a\n", "a\n{refusal}\n", out), 1, out)
-            t |> success(out |> contains("{named}:2: new refusal arm"), out)
-            t |> equal(check(t, "named_cited_{length(named)}", named, "a\n", "a\n// queue row 5\n{refusal}\n", out), 0, out)
-        }
     }
 }
 
