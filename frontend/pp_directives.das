@@ -715,12 +715,10 @@ def normalized_path(path : string; keep_dots : bool = false) : string {
     return length(parts) == 1 && empty(parts[0]) ? "/" : join(parts, "/")
 }
 
-// the file the search names `name` in the folder `dir`: the folder normalized, the name's own `.`
-// components kept, as clang names it (`src/./inc/x.h` for `#include "./inc/x.h"`)
-def private searched_path(dir, name : string) : string {
-    let base = normalized_path(dir)
-    return empty(base) ? normalized_path(name, true) : normalized_path(path_join(base, name), true)
-}
+// the file the search names `name` in the folder `dir`: the folder and the name joined, each `.`
+// component kept, as clang names it (`src/./inc/x.h` for `#include "./inc/x.h"` from `src`, `src/sub/./h3.h`
+// for `#include "h3.h"` from `src/sub/./h2.h`)
+def private searched_path(dir, name : string) : string => normalized_path(empty(dir) ? name : path_join(dir, name), true)
 
 def private register_file(var pp : Preprocessor; path, identity : string) : int {
     let id = length(pp.files)

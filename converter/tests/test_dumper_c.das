@@ -1161,3 +1161,17 @@ def test_file_macro_forced_include(t : T?) {
         runs_as_native(t, c_path, row._1, "a", path_join(dir, "w{tag}"), native.output)
     }
 }
+
+[test(description = "`__FILE__` of a header a quote include finds beside a header whose path has `.` components keeps them as clang names it (`src/sub/./h3.h`, `src/./inc/../sub/./h5.h`), both dumpers alike with one C-IR; a `#pragma once` header and a guarded one reached by three spellings each are one file", timeout = 900)]
+def test_file_macro_includer_dots(t : T?) {
+    let root = "converter/tests/fixtures/p9_file_macro_dots"
+    let top = get_full_file_name(root)
+    let dir = path_join(test_temp_dir(), "file_macro_dots")
+    mkdir_rec(dir)
+    let native = native_run(default_clang(), ["-w", "-working-directory", top], "src/m.c", path_join(get_full_file_name(dir), "native"), 60.0)
+    t |> equal(native.output, "m src/m.c\nh2 src/sub/./h2.h h3 src/sub/./h3.h\nh4 src/./inc/../sub/h4.h h5 src/./inc/../sub/./h5.h\nonce 1 src/inc/once.h guarded 1 src/sub/guarded.h\n")
+    for (dumper in ["a", "c"]) {
+        runs_as_native(t, path_join(root, "src/m.c"), "", dumper, path_join(dir, dumper), native.output)
+    }
+    t |> equal(both_dumpers(path_join(root, "src/m.c"), DumpInputs(program_root = root)), "")
+}
