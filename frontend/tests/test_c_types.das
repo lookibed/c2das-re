@@ -533,6 +533,10 @@ def test_attribute_errors_arguments(t : T?) {
         ("static int f(int *p) __attribute__((nonnull(5)));", "1:37: 'nonnull' attribute parameter 1 is out of bounds"),
         // clang refuses, probe: j2b_nonnull_zero
         ("static int f(int *p) __attribute__((nonnull(0)));", "1:37: 'nonnull' attribute parameter 1 is out of bounds"),
+        // clang refuses, probe: j2b_nonnull_void
+        ("static int f(void) __attribute__((nonnull(1)));", "1:35: 'nonnull' attribute parameter 1 is out of bounds"),
+        // clang refuses, probe: j2b_nonnull_fnptr
+        ("static int (*fp)(int *p) __attribute__((nonnull(2)));", "1:41: 'nonnull' attribute parameter 1 is out of bounds"),
         // clang refuses, probe: j2b_nonnull_two
         ("static int f(int *p, int *q) __attribute__((nonnull(1, 3)));", "1:45: 'nonnull' attribute parameter 2 is out of bounds"),
         // clang refuses, probe: j2b_nonnull_def
@@ -554,7 +558,7 @@ def test_attribute_errors_neighbours(t : T?) {
         "static void lg(const char *f, ...) __attribute__((format(printf, 1, 2)));",
         "static void lg(const char *f) __attribute__((format(printf, 1, 0)));",
         "static void lg(const char *f) __attribute__((format(printf, 1, 2)));",
-        "static int f(int *p) __attribute__((nonnull(1)));", "static int f(int *p, ...) __attribute__((nonnull(2)));",
+        "static int f(int *p) __attribute__((nonnull(1)));", "static int (*fp)(int *p) __attribute__((nonnull(1)));", "static int f(int *p, ...) __attribute__((nonnull(2)));",
         "static int f() __attribute__((nonnull(3)));",
         "int f(int r) \{ switch (r) \{ case 0: r = 1; __attribute__((fallthrough)); case 1: r += 3; \} return r; \}",
         "int f(int r) \{ switch (r) \{ case 0: \{ r = 1; __attribute__((fallthrough)); \} case 1: r += 3; \} return r; \}"
