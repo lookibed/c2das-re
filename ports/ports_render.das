@@ -863,16 +863,19 @@ def private path_byte(c : int) : bool => is_alpha(c) || is_number(c) || c == '_'
 // folder `root` inside another path (`/usr/root/x`, `src/root/a.c`)
 def private local_path_length(text, root : string; at : int) : int {
     var start = at
-    while (start > 0 && path_byte(character_at(text, start - 1))) {
-        start--
+    var n = length(root)
+    let size = length(text)
+    peek_data(text) $(d) {
+        while (start > 0 && path_byte(int(d[start - 1]))) {
+            start--
+        }
+        while (at + n < size && path_byte(int(d[at + n]))) {
+            n++
+        }
     }
     let before = slice(text, start, at)
     if (!empty(before) && !(starts_with(before, "-") && find(before, "/") < 0)) {
         return 0
-    }
-    var n = length(root)
-    while (at + n < length(text) && path_byte(character_at(text, at + n))) {
-        n++
     }
     let name = slice(text, at + length(root), at + n)
     let named = root == "/home/" ? find(trim_suffix(name, "/"), "/") > 0 : !empty(name) && name != "/"
@@ -902,15 +905,12 @@ def private next_local_path(text : string; from : int) : tuple<at : int; size : 
 //! compiler's path and a copied variant file under.
 [arch(at="ARCHITECTURE_RUN.md#no-local-paths")]
 def published_paths(text : string) : string {
-    var out = text
-    var p = next_local_path(out, 0)
-    while (p.at >= 0) {
-        var inscope parts <- split(trim_suffix(slice(out, p.at, p.at + p.size), "/"), "/")
-        let base = parts[length(parts) - 1]
-        out = slice(out, 0, p.at) + base + slice(out, p.at + p.size)
-        p = next_local_path(out, p.at + length(base))
+    let p = next_local_path(text, 0)
+    if (p.at < 0) {
+        return text
     }
-    return out
+    var inscope parts <- split(trim_suffix(slice(text, p.at, p.at + p.size), "/"), "/")
+    return slice(text, 0, p.at) + parts[length(parts) - 1] + published_paths(slice(text, p.at + p.size))
 }
 
 //! Every line of the file `path` whose `text` names a path of the build machine, `path:line: text`
@@ -919,10 +919,7 @@ def published_paths(text : string) : string {
 [arch(at="ARCHITECTURE_RUN.md#no-local-paths")]
 def local_path_lines(path, text : string; raw : array<string>) : array<string> {
     var lines : array<string>
-    if (verbatim_record(path, raw)) {
-        return <- lines
-    }
-    if (next_local_path(text, 0).at < 0) {
+    if (verbatim_record(path, raw) || next_local_path(text, 0).at < 0) {
         return <- lines
     }
     var inscope all <- split(text, "\n")
