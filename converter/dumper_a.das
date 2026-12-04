@@ -6380,10 +6380,12 @@ def dumper_frontend_flags(target : CirTarget; var error : string&) : array<strin
 //! (a folder's, `/`-ended, as clang names it against as the converter spells it, the longest first)
 //! is read under the converter's folder; any other relative name under `root`, the root as the
 //! converter spells it; an absolute name or a buffer's (`<built-in>`) as clang gives it.
+//! `command_lines` counts the frontend's own `-D` lines that open `<command line>`.
 struct ClangNames {
     main : string
     c_path : string
     root : string
+    command_lines : int
     prefixes : array<tuple<clang : string; given : string>>
 }
 
@@ -6414,14 +6416,23 @@ def private severity_word(severity : CXDiagnosticSeverity) : string {
     return severity == CXDiagnosticSeverity.Note ? "note" : "ignored"
 }
 
-// libclang's diagnostic `diag` as `clang_formatDiagnostic` with the default options words it, its
-// file named as `names` reads it (`clang_name`): the path as the converter was given it
+// libclang's diagnostic `diag` as clang words it with the default options: its place the presumed
+// one (a macro's expansion, a `#line` name and line, `<command line>` counted past the frontend's own
+// lines), a file's own name read as `names` reads it (`clang_name`): the path as the converter was given it
 [arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
 def private diagnostic_text(names : ClangNames; var diag : void?) : string {
+    var loc = clang_getDiagnosticLocation(diag)
+    var presumed : CXString
     var file : CXFile
-    var line, column, offset : uint
-    clang_getSpellingLocation(clang_getDiagnosticLocation(diag), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
-    let at = file == null ? "" : "{file_name(names, file)}:{int(line)}:{int(column)}: "
+    var line, column, file_line, unused : uint
+    clang_getPresumedLocation(loc, safe_addr(presumed), safe_addr(line), safe_addr(column))
+    let name = string(presumed)
+    clang_getExpansionLocation(loc, safe_addr(file), safe_addr(file_line), safe_addr(unused), safe_addr(unused))
+    // a `#line` name stays as written, even the file's own; the file's own place is read as given
+    let own = file != null && line == file_line && name == string(clang_getFileName(file))
+    let shown = own ? file_name(names, file) : name
+    let row = name == "<command line>" ? int(line) - names.command_lines : int(line)
+    let at = empty(name) ? "" : "{shown}:{row}:{int(column)}: "
     let option = string(clang_getDiagnosticOption(diag, null))
     let flag = empty(option) ? "" : " [{option}]"
     return "{at}{severity_word(clang_getDiagnosticSeverity(diag))}: {string(clang_getDiagnosticSpelling(diag))}{flag}"
@@ -6760,7 +6771,8 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     // clang runs as the program's own build from its root runs, every path spelled from the root,
     // so it names each file as that build's `__FILE__` does
     let spelled_root = empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root
-    d.clang_names = ClangNames(main = main_spelling(c_path, spelled_root, d.program_dir), c_path = c_path, root = trim_suffix(spelled_root, "/"))
+    d.clang_names = ClangNames(main = main_spelling(c_path, spelled_root, d.program_dir), c_path = c_path, root = trim_suffix(spelled_root, "/"),
+        command_lines = length([for (flag in frontend); flag; where starts_with(flag, "-D") || starts_with(flag, "-U")]))
     var flags <- input_flags(inputs, c_path, spelled_root, d.program_dir, d.clang_names)
     flags |> push("-working-directory")
     flags |> push(spelled_absolute(spelled_root))

@@ -1480,6 +1480,41 @@ def test_clang_text_names(t : T?) {
     }
 }
 
+[test(description = "libclang's first error is placed as clang's own text places it, its file the path the converter was given: a macro's expansion place for a sidecar define and for a header's macro, a `#line` name and line as written (the file's own name too), the `<command line>` line of a sidecar define counted as the native build counts it; the `fatal error` word and the `[-W...]` option kept", timeout = 900)]
+def test_clang_text_places(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/clang_places"
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    // the folder, its main file, the sidecar's `defines`, the native flag, clang's text, `@` where the
+    // file's folder goes: none in clang's own, the path given in the converter's
+    let rows = [
+        ("define", "int main(void) \{ int a = X; return a; \}\n", "\"X=)\"", "-DX=)", "@main.c:1:26: error: expected expression"),
+        ("header", "#include \"h.h\"\nint main(void) \{ int a = BAD; return a; \}\n", "", "-w", "@main.c:2:26: error: expected expression"),
+        ("line", "#line 100 \"gen.c\"\nint main(void) \{ return missing_y; \}\n", "", "-w", "gen.c:100:25: error: use of undeclared identifier 'missing_y'"),
+        ("own", "int main(void) \{\n#line 5 \"main.c\"\nreturn missing_z; \}\n", "", "-w", "main.c:5:8: error: use of undeclared identifier 'missing_z'"),
+        ("option", "int main(void) \{ return foo(); \}\n", "", "-w", "@main.c:1:25: error: call to undeclared function 'foo'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]"),
+        ("fatal", "#include \"nope.h\"\nint main(void) \{ return 0; \}\n", "", "-w", "@main.c:1:10: fatal error: 'nope.h' file not found"),
+        ("command", "int main(void) \{ return 0; \}\n", "\"F(a,a)=1\"", "-DF(a,a)=1", "<command line>:1:13: error: duplicate macro parameter name 'a'")
+    ]
+    for (row in rows) {
+        let dir = "{top}/{row._0}"
+        mkdir_rec(dir)
+        fwrite("{dir}/main.c", row._1)
+        fwrite("{dir}/h.h", "#define BAD )\n")
+        fwrite("{dir}/p.c2das", "\{\"defines\": [{row._2}], \"program_root\": \".\"\}\n")
+        var out : string
+        let rc = run_and_capture([default_clang(), "-fsyntax-only", "-working-directory", dir, row._3, "main.c"], out, 60.0)
+        let native = replace(row._4, "@", "")
+        t |> success(rc != 0 && find(out, "{native}\n") >= 0, "{row._0}\n{out}")
+        for (given in [dir, "{up}{dir}"]) {
+            // clang refuses each unit
+            let res <- convert("{given}/main.c", "{dir}/w{length(given)}", "linux", "", "{given}/p.c2das")
+            let text = "libclang: " + replace(row._4, "@", given + "/")
+            t |> equal(res.ok, false, row._0)
+            t |> success(find(res.error, text) >= 0, "{text}\n{res.error}")
+        }
+    }
+}
+
 // the output on interp of `c_path` converted by main.das run in the folder `cwd` with the sidecar
 // `sidecar`, both as spelled there, into `work`, its module `<stem>.das`
 def private converted_in(t : T?; cwd, c_path, sidecar, work, stem : string) : string {
