@@ -2,7 +2,7 @@
 # The shortcut check of the full-execution rule, the preflight `shortcut` gate's check:
 #   scripts/shortcut_check.sh [--repo DIR] BASE HEAD     exit 1 when an added line lacks its citation
 # It reads `git diff -U3 BASE...HEAD` and prints every ADDED line that is a refusal arm in a
-# converter/, frontend/ or compare/ test, a line of a known-difference or skip list, or an UNKNOWN in
+# `*/tests/*.das` test (any folder's), a line of a known-difference or skip list, or an UNKNOWN in
 # a .md or .txt, unless the line or one of the 3 diff lines above it carries a citation:
 #   spec: <path>:<line>        the normative text that specifies the refusal / difference
 #   queue row <N>              the fix-queue row that converts it later
@@ -32,7 +32,7 @@ my $cite = qr/spec:\s*\S+:\d+|queue row \d+|clang refuses/i;
 my $probe = qr/probe:\s*\S+/i;
 my $refusal = qr/\brejects\s*\(|\.ok\s*,\s*false|success\s*\(\s*!\s*\w+\.ok|\brefuses?\s*\(/;
 my $lists = qr/(compare\/pp\/(known_differences|implementation_defined|reference_failures)\.txt|suites\/[^\/]+\/skip\.txt)$/;
-my $tests = qr/^(converter|frontend|compare)\/tests\/.*\.das$/;
+my $tests = qr/(^|\/)tests\/.*\.das$/;
 my (@bad, $path, @window);
 my $lineno = 0;
 for my $raw (@lines) {
@@ -55,7 +55,8 @@ for my $raw (@lines) {
         @window = ();
         next;
     }
-    next if !defined $path || substr($raw, 0, 3) eq "---";
+    # the `\ No newline at end of file` marker git writes is no line of either file
+    next if !defined $path || substr($raw, 0, 3) eq "---" || substr($raw, 0, 1) eq "\\";
     next if substr($raw, 0, 1) eq "-";
     $lineno++;
     my $text = length($raw) ? substr($raw, 1) : "";
