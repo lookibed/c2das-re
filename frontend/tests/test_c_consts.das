@@ -462,8 +462,8 @@ def test_infinite_nan_constants(t : T?) {
                "t__u:double=binmul<double>(0x1.fffffffffffffp+1023<double>, 0x1p+1<double>) ; t__g:double=0x1.3333333333334p-2<double>")
     t |> equal(consts_of("double f(void) \{ double a = 0.0 / 0.0; const double b = 1.0 / 3.0; return a + b; \}", decls = true),
                "decl a={negated(NAN0)} ; decl b=bindiv<double>(0x1p+0<double>, 0x1.8p+1<double>) ; return binadd<double>(LValueToRValue<double>(a), LValueToRValue<double>(b))")
-    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double p = 1e308 * 10; static double q = 1e999;"),
-               "t__p:double=binmul<double>(0x1.1ccf385ebc8ap+1023<double>, IntegralToFloating<double>(10<int>)) ; t__q:double=inf<double>")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double p = 1e308 * 10;"),
+               "t__p:double=binmul<double>(0x1.1ccf385ebc8ap+1023<double>, IntegralToFloating<double>(10<int>))")
 }
 
 [test(description = "a floating operation clang folds to a NaN from operands that are none - 0/0, inf - inf, 0 * inf - is clang's positive NaN and das's run-time one on x86-64 negative, so it is handed on negated: every such operation where clang's code generation folds (the default environment, FE_TONEAREST, FE_DYNAMIC), and under a directed rounding, FENV_ACCESS or trapping exceptions only in an initializer clang's evaluator folds (a static's, an automatic const's), the rest computed at run time natively too; a NaN operand's sign is carried as both carry it (clang 22.1.8 -O0 native: probes c4fix p2/ctx.c, p2/acc.c, close1/nan3.c, g1b/nan2.c)")]
@@ -491,6 +491,28 @@ def test_nan_signs(t : T?) {
         t |> equal(consts_of("double f(void) \{\n#pragma {mode}\n double a = 0.0 / 0.0; const double c = 0.0 / 0.0; static double s = 0.0 / 0.0; return 0.0 / 0.0; \}", decls = true),
                    "f_s:double={n} ; decl a={NAN0} ; decl c={n} ; return {NAN0}", mode)
     }
+}
+
+[test(description = "a floating constant that is an infinity as the C-IR's double - a literal past the largest double to nearest or upward, the x87 largest value, a directed fold of a long double past the double range - is refused at the literal, or at the initializer for a fold, for das has no infinite literal; a literal finite in its direction stays (clang 22.1.8 -O0 native: probes nanfix/lit_up_over.c, down_fin_ld.c, up_keep_ld.c, close1/ops_*.c)")]
+def test_infinite_literals_refused(t : T?) {
+    let refused = "a floating constant that is an infinity as the C-IR's double is not typed yet"
+    // queue row M2: the emitter's infinity spelling; until it lands, an infinite literal is refused
+    let rows = fixed_array(("static double q = 1e999;", "1:19"), ("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double q = 1e999;", "2:19"),
+                           ("double f(void) \{ return 1e999; \}", "1:25"), ("double f(void) \{ return -1e999 + 1.0; \}", "1:26"),
+                           ("static int k = 1e999 > 0;", "1:16"), ("static long double m = {LMAX};", "1:24"),
+                           ("#pragma STDC FENV_ROUND FE_DOWNWARD\nstatic long double l = {LMAX} + {LMAX} * 1e-19L;", "2:24"),
+                           ("double f(void) \{ return 1.0 + 1e999; \}", "1:31"),
+                           ("int f(void) \{ return 1e999 ? 1 : 2; \}", "1:22"),
+                           ("double g(double); double f(void) \{ return g(1e999); \}", "1:45"),
+                           ("double a[2] = \{ 1.0, 1e999 \};", "1:22"),
+                           ("double *f(void) \{ return (double[])\{ 1e999 \}; \}", "1:38"),
+                           ("struct S \{ double x; \}; double f(void) \{ return ((struct S)\{ 1e999 \}).x; \}", "1:62"),
+                           ("int a[2]; int f(void) \{ return a[(int)1e999]; \}", "1:39"),
+                           ("double g(void); double f(void) \{ return (1e999, g)(); \}", "1:42"))
+    for (row in rows) {
+        t |> equal(consts_of(row._0), "error: t.c:{row._1}: {refused}", row._0) // queue row M2
+    }
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_DOWNWARD\nstatic double k = 1e999;"), "t__k:double=0x1.fffffffffffffp+1023<double>")
 }
 
 [test(description = "an infinite or NaN fold in the rounding direction in force: kept as its expression where the fold to nearest is the same class, refused at the initializer where it is not - a sum past the largest finite by less than half its ulp upward, its negative mirror downward, for float, double and x87 long double; a directed fold that is finite where the fold to nearest overflows is its finite literal; a literal read as an infinity upward and finite to nearest is refused at its token unless a fold consumes it (clang 22.1.8: probes nanfix/*.c)")]

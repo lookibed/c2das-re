@@ -518,6 +518,35 @@ def c_overflowed_literal(var r : CIr; var x : CirExpr?; to_nearest : bool) : int
     return tok
 }
 
+//! The token of the first floating literal in `x` that is an infinity as the C-IR's double - its
+//! source token, `fallback` for one no source literal spells (a fold's) - or -1 for none: das has no
+//! infinite literal.
+def c_infinite_literal(r : CIr; x : CirExpr?; fallback : int) : int {
+    return -1 if (x == null)
+    if (x.e == "float_lit") {
+        return -1 if (x.v != "inf")
+        var tok = fallback
+        get(r.float_spellings, intptr(x)) $(known) {
+            tok = known.tok
+        }
+        return tok
+    }
+    var tok = c_infinite_literal(r, x.a, fallback)
+    tok = tok >= 0 ? tok : c_infinite_literal(r, x.b, fallback)
+    tok = tok >= 0 ? tok : c_infinite_literal(r, x.c, fallback)
+    tok = tok >= 0 ? tok : c_infinite_literal(r, x.fn, fallback)
+    tok = tok >= 0 ? tok : c_infinite_literal(r, x.base, fallback)
+    tok = tok >= 0 ? tok : c_infinite_literal(r, x.i, fallback)
+    tok = tok >= 0 ? tok : c_infinite_literal(r, x.init, fallback)
+    for (arg in x.args) {
+        tok = tok >= 0 ? tok : c_infinite_literal(r, arg, fallback)
+    }
+    for (item in x.init_items) {
+        tok = tok >= 0 ? tok : c_infinite_literal(r, item.v, fallback)
+    }
+    return tok
+}
+
 // the value of conversion node `x` to a floating type into `v`, rounded in the direction in force
 def private float_cast(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
     let ck = x.cast_kind

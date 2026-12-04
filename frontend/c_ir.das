@@ -58,6 +58,16 @@ def private loc_of(p : CParser; tok : int) : CirLoc {
     return CirLoc(file = c_file_name(p.unit, t.read_file), line = t.read_line, col = t.col)
 }
 
+// whether `x` holds a floating constant that is an infinity as the C-IR's double (`c_infinite_literal`,
+// a fold's placed at `fallback`), refused there and `x` deleted
+def private infinite_refused(var r : CIr; var p : CParser; var x : CirExpr?; fallback : int) : bool {
+    let tok = c_infinite_literal(r, x, fallback)
+    return false if (tok < 0)
+    c_refuse(r, p, tok, "a floating constant that is an infinity as the C-IR's double")
+    delete_expr(x)
+    return true
+}
+
 // typed expression `x` interned and handed out; null stays null, and null with the error set for a
 // literal das would read otherwise than clang (`c_overflowed_literal`)
 def private used(var r : CIr; var p : CParser; var x : CirExpr?) : CirExpr? {
@@ -71,6 +81,7 @@ def private used(var r : CIr; var p : CParser; var x : CirExpr?) : CirExpr? {
         delete_expr(x)
         return null
     }
+    return null if (infinite_refused(r, p, x, -1))
     c_exprs_use(r, x)
     return x
 }
@@ -495,6 +506,7 @@ def private object_initializer(var r : CIr; var p : CParser; init, t, sym : int;
         delete_expr(built)
         return false
     }
+    return false if (c_overflowed_literal(r, built, false) < 0 && infinite_refused(r, p, built, p.ast.nodes[init].tok))
     c_fold_const_object(r, sym, t, built)
     value = used(r, p, built)
     return value != null
