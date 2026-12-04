@@ -834,7 +834,7 @@ def private staged_text(stage : Stage; path : string; var text : string&) : bool
 def private write_stage(var stage : Stage) : bool {
     var refused = false
     for (w in stage.writes) {
-        let local <- local_path_lines(w.path, w.text, RAW_CAPTURES)
+        var inscope local <- local_path_lines(w.path, w.text, RAW_CAPTURES)
         for (line in local) {
             to_log(LOG_ERROR, "ports: {line}: a path of the build machine; a file of the clone names none\n")
         }
@@ -1071,7 +1071,7 @@ def private publish_top_readme(var stage : Stage; repo : string; failures : arra
         }
     }
     for (w in stage.writes) {
-        let parts <- split(relative_to(w.path, repo), "/")
+        var inscope parts <- split(relative_to(w.path, repo), "/")
         if (length(parts) > 1 && !has_value(names, parts[0])) {
             names |> push(parts[0])
         }
