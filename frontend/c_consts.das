@@ -704,18 +704,14 @@ def c_constant_automatic(r : CIr; t : int; x : CirExpr?) : bool {
 //! The value of `case` label node `n` into `v` as Dumper A writes it: clang's (`c_fold`) held in
 //! the switch's promoted type `r.switch_t`, but under an unsigned one a signed label's own value
 //! where that type's width holds the held value as that signed value (`case -1:` and `case -2L:`
-//! under `unsigned` are -1 and -2); the label's own type interned when `interned`, as Dumper A
-//! interns a single label's type; false with the error set when the label is no integer constant
+//! under `unsigned` are -1 and -2); false with the error set when the label is no integer constant
 //! expression the builder folds.
 [arch(at="ARCHITECTURE_CONSTS.md#c-consts-case")]
-def c_case_value(var r : CIr; var p : CParser; n : int; tok : int; interned : bool; var v : int64&) : bool {
+def c_case_value(var r : CIr; var p : CParser; n : int; tok : int; var v : int64&) : bool {
     var x = c_expr(r, p, n)
     var own = 0l
     let folded = c_fold(r, x, own)
     let signed_label = folded && is_int(r, x.t) && r.pool[x.t].is_signed
-    if (folded && interned) {
-        c_types_use(r, x.t)
-    }
     delete_expr(x)
     if (!folded) {
         c_refuse(r, p, tok, "this case label")

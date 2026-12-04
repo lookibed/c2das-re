@@ -112,7 +112,7 @@ def private case_taken(r : CIr; lo, hi : int64; tok : int; is_range : bool) : in
 // earlier label is invalid C
 def private case_range(var r : CIr; var p : CParser; n : CNodeRec; lo : int64; at : CirLoc; var into : array<CirStmt?>) : bool {
     var hi = 0l
-    return false if (!c_case_value(r, p, n.b, n.tok, false, hi))
+    return false if (!c_case_value(r, p, n.b, n.tok, hi))
     let first = c_converted(r, r.switch_t, lo)
     let last = c_converted(r, r.switch_t, hi)
     return true if (case_below(r, last, first))
@@ -613,7 +613,7 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
                 c_reject(r, p, n.tok, "a case label outside a switch")
                 return false
             }
-            return false if (!c_case_value(r, p, n.a, n.tok, n.b < 0, v))
+            return false if (!c_case_value(r, p, n.a, n.tok, v))
             if (n.b >= 0) {
                 return false if (!case_range(r, p, n, v, at, into))
             } else {

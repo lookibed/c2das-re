@@ -96,8 +96,7 @@ one a signed label keeps its own value where that type's width holds the held va
 value (`case -1:` and `case -2L:` under `unsigned` are -1 and -2, `case -5000000000LL:` is
 3589934592), so both dumpers give one C-IR of a label. Two labels are duplicates when their values
 converted to the switch's promoted controlling type are equal, as clang compares them (`case 0` and
-`case 4294967296L` under an `int`), which is invalid C; the type table takes a single label's own
-type where Dumper A interns it, a GNU range's ends' types not. A GNU range `case lo ... hi` keeps
+`case 4294967296L` under an `int`), which is invalid C. A GNU range `case lo ... hi` keeps
 both ends converted to that type (`case_range`), compared unsigned under a 64-bit unsigned switch;
 an empty range labels nothing. A value two labels share is invalid C, placed as clang places it
 (`case_taken`): at the later of two values, at the range of a value and a range, at the
