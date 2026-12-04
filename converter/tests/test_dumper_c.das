@@ -242,8 +242,7 @@ def private matches_native(t : T?; name : string; flags : array<string>) {
     let bin = path_join(dir, "native")
     var want, have : string
     var cc <- [default_clang(), "-w", "-funsigned-char"]
-    cc |> push_from(flags)
-    cc |> push_from(["-o", bin, fixture])
+    cc |> push_from(flags, ["-o", bin, fixture])
     let built = run_and_capture(cc, want, 120.0)
     t |> equal(built, 0, want)
     let want_rc = run_and_capture([bin], want, 120.0)
