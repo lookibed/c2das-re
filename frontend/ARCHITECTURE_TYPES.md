@@ -180,7 +180,14 @@ weak reference; Dumper A refuses it as an alias), `cleanup` on an automatic vari
 on a union, and `weak` on a function or a variable of static storage the unit never defines - a
 name with no function body and no object definition at file scope, `defined_names`, which the walk
 of the file-scope names collects before the first declaration is built: its value there is null,
-the converted program's a missing symbol. The refusal stands at the attribute's name and names it
+the converted program's a missing symbol. `alias` and `weakref` act only through the name, so a
+declaration that gives the program nothing to run converts (`unread_reference`): no definition, a
+name the unit declares once and names in no expression outside a `sizeof`, `_Alignof` or `typeof`
+operand (`unreferenced`, collected by a walk of the unit before the first declaration is built), one
+plain string literal argument, a `weakref`'s name of internal linkage, an `alias`'s target a name
+the unit defines that no `alias` or `weakref` declares (`aliased_names`), on a `static` or `extern`
+object or a function prototype; every other form is one clang or its code generation rejects, or
+one whose run reads the target. The refusal stands at the attribute's name and names it
 as the source spells it, `the attribute '<name>', which acts outside the C-IR, is not typed yet`.
 At any other site clang warns and attaches nothing, so the attribute is dropped and the
 declaration converts, as Dumper A converts it.
@@ -205,8 +212,9 @@ clang takes the two as overloads. `aligned` on a variable is refused at the vari
 attribute (`c_type_attribute`) is refused where Dumper A refuses the type's spelling: in the
 specifiers, after a declarator or around a parenthesised one at the declaration's name, in a
 parameter's declaration at its function's name, in a member's at the record's tag (the keyword of a
-record with none). One on a pointer, or after a pointer or function declarator, makes a vector or
-a mode of a pointer or a function, which clang rejects at the attribute, so it is refused there. A packed or aligned enum is refused at its tag's name, the keyword for an enum
+record with none). One on a pointer, or after a pointer, array or function declarator, makes a
+vector or a mode of a pointer, an array or a function, which clang rejects at the attribute, so it is
+refused there. A packed or aligned enum is refused at its tag's name, the keyword for an enum
 with none, where Dumper A refuses its width.
 
 
@@ -223,7 +231,12 @@ builder folds the same way: no integer constant, too large (2^60 bytes or more i
 signedness, or more than 2^32 - 1 elements), zero, or no multiple of the element's size (linux's
 `long double` 16 bytes, `c_clang_size`), each at the name; a negative one at the argument, a binary
 operator's own token for a binary one. One on a pointer, an array or a function, or inside a
-declarator's parentheses, keeps the refusal at the attribute or the name.
+declarator's parentheses, keeps the refusal at the attribute or the name. A `mode` with no
+argument, a literal one, or a machine mode clang does not know (`mode_error`: clang's two-letter
+modes, `byte`, `word`, `pointer`, `unwind_word`, a `V<n>` prefix with `n` a power of two, each also
+as `__x__`) on a variable, a typedef, a parameter or a member is clang's error at the attribute's
+name, before the refusal; on a function or a tag clang's subject error comes first, so the refusal
+stands.
 
 A unit clang rejects for an attribute has no C-IR, so the judge first asks `c_attribute_error`
 for clang's error on each attribute of the declaration, in source order; the first one stands

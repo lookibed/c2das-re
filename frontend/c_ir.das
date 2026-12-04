@@ -543,6 +543,59 @@ def private collect_alignof_operands(var r : CIr; p : CParser) {
     }
 }
 
+// the names under node `n`: each name a declarator declares, counted (`declared`); each an
+// expression names outside a `sizeof`, `_Alignof` or `typeof` operand (`named`); and those a
+// declaration carrying `alias` or `weakref` declares (`r.aliased_names`)
+def private gather_references(var r : CIr; var p : CParser; n : int; var declared : table<int; int>; var named : table<int>) {
+    let node = p.ast.nodes[n]
+    if (node.kind == CNode.IDENT) {
+        named |> insert(node.a)
+    } elif (node.kind == CNode.D_NAME) {
+        declared[node.a] = (declared?[node.a] ?? 0) + 1
+    } elif (node.kind == CNode.SIZEOF_EXPR || node.kind == CNode.ALIGNOF_EXPR || node.kind == CNode.SPEC_TYPEOF_EXPR) {
+        return
+    } elif (node.kind == CNode.DECL || node.kind == CNode.FUNC_DEF) {
+        var id = node.b
+        while (id >= 0) {
+            c_each_declaration_attribute(p, node.a, id) $(t) {
+                let word = c_spelling(p.unit, t)
+                if (word == "alias" || word == "__alias__" || word == "weakref" || word == "__weakref__") {
+                    r.aliased_names |> insert(name_of(p, p.ast.nodes[id].a))
+                }
+            }
+            id = node.kind == CNode.DECL ? p.ast.nodes[id].next : -1
+        }
+    }
+    let form = NODE_FORMS[int(node.kind)]._1
+    peek_data(form) $(roles) {
+        for (k, child in range(1, 5), fixed_array(node.a, node.b, node.c, node.d)) {
+            let role = int(roles[k])
+            if (role == 'n' && child >= 0) {
+                gather_references(r, p, child, declared, named)
+            } elif (role == 'l' || role == 'a') {
+                var at = child
+                while (at >= 0) {
+                    gather_references(r, p, at, declared, named)
+                    at = p.ast.nodes[at].next
+                }
+            }
+        }
+    }
+}
+
+// the names unit node `u` declares once and names in no evaluated expression (`r.unreferenced`)
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private collect_unreferenced(var r : CIr; var p : CParser; u : int) {
+    var declared : table<int; int>
+    var named : table<int>
+    gather_references(r, p, u, declared, named)
+    for (sym, count in keys(declared), values(declared)) {
+        if (count == 1 && !key_exists(named, sym)) {
+            r.unreferenced |> insert(sym)
+        }
+    }
+}
+
 // false with the error set at the name of object init-declarator `id` when it carries an `aligned`
 // attribute an `__alignof__` of the unit reads: of the name, or of an expression other than a name
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
@@ -674,7 +727,7 @@ def private type_attributes_named(var r : CIr; var p : CParser; specs, id : int)
         let node = p.ast.nodes[at]
         let t = c_type_attribute_at(p, at == id ? specs : -1, node.d, node.a)
         if (t.x >= 0) {
-            let error = c_type_attribute_error(r, p, t, specs, node.a)
+            let error = c_type_attribute_error(r, p, t, specs, node.a, c_name_function(p.ast, node.a) >= 0)
             if (error.at >= 0) {
                 c_clang_error(r, c_where(p.unit, error.at), error.what)
                 return false
@@ -702,7 +755,9 @@ def private declaration_site(r : CIr; t : int; typedef_decl, automatic : bool) :
 def private judged(var r : CIr; var p : CParser; specs, id : int; site : CAttrSite; local : bool; t : int = -1) : bool {
     let name = name_of(p, p.ast.nodes[id].a)
     let internal = has_storage(p, specs, CTok.STATIC) || key_exists(r.linkage_names, name)
-    let decl = CAttrDecl(site = site, defined = key_exists(r.defined_names, name), internal = internal, local = local, thread_local = has_storage(p, specs, CTok.THREAD_LOCAL), name = name, t = t)
+    let decl = CAttrDecl(site = site, defined = key_exists(r.defined_names, name), internal = internal, local = local, thread_local = has_storage(p, specs, CTok.THREAD_LOCAL), name = name, t = t,
+                         unread = !local && key_exists(r.unreferenced, c_declarator_name(p.ast, p.ast.nodes[id].a)), initialized = site == CAttrSite.STATIC_OBJECT && p.ast.nodes[id].b >= 0,
+                         external = has_storage(p, specs, CTok.EXTERN))
     return false if (!c_judged_attributes(r, p, specs, id, decl))
     if (site != CAttrSite.TYPEDEF) {
         note_unavailable(r, p, specs, id, site == CAttrSite.AUTOMATIC)
@@ -770,7 +825,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let name = c_symbol_text(p.unit, sym)
         let f = c_name_function(p.ast, d)
         let at = loc_of(p, name_tok(p, d, p.ast.nodes[id].tok))
-        return false if (!c_plain_attributes(r, p, p.ast.nodes[id].d))
+        return false if (!c_plain_attributes(r, p, p.ast.nodes[id].d, f < 0))
         let init_node = p.ast.nodes[id].b
         // a block's automatic object or typedef takes a variable-length array where its size is no integer constant expression
         r.vla_sizes = !empty(fn) && !is_static && !is_extern
@@ -1125,7 +1180,7 @@ def private old_style_types(var r : CIr; var p : CParser; n : CNodeRec; f : int;
         while (typed_by >= 0 && p.ast.nodes[typed_by].a != typing) {
             typed_by = p.ast.nodes[typed_by].next
         }
-        return false if (!c_plain_attributes(r, p, p.ast.nodes[typed_by].d))
+        return false if (!c_plain_attributes(r, p, p.ast.nodes[typed_by].d, true))
         let pt = c_parameter_type(r, p, p.ast.nodes[old].a, typing)
         return false if (pt < 0)
         typed |> push(pt)
@@ -1316,6 +1371,7 @@ def c_ir_unit(var r : CIr; var p : CParser; u : int) : bool {
     r.tu_prefix = ident_of(slice(r.tu.tu, 0, max(find(r.tu.tu, "."), 0)))
     collect_file_scope_names(r, p, u)
     collect_alignof_operands(r, p)
+    collect_unreferenced(r, p, u)
     c_tag_lookahead(r, p, u)
     c_tag_names(r, p, u)
     var none : array<CirStmt?>

@@ -153,7 +153,25 @@ def private type_attribute_places(t : T?) {
         // clang refuses, probe: j2b_vector_size_fn_after (a vector of a function, at the attribute)
         ("int f(void) __attribute__((vector_size(16)));", "1:28: the attribute 'vector_size'"),
         // clang refuses, probe: j2b_mode_ptr_after (a mode of a pointer, at the attribute)
-        ("int *p __attribute__((mode(DI)));", "1:23: the attribute 'mode'")
+        ("int *p __attribute__((mode(DI)));", "1:23: the attribute 'mode'"),
+        // clang refuses, probe: j2d_vs_arr (a vector of an array, at the attribute)
+        ("typedef int va[2] __attribute__((vector_size(6)));", "1:34: the attribute 'vector_size'"),
+        // clang refuses, probe: j2e_vs_arr_var
+        ("int a[2] __attribute__((vector_size(8)));", "1:25: the attribute 'vector_size'"),
+        // clang refuses, probe: j2e_vs_arr_member
+        ("struct S \{ int a[2] __attribute__((vector_size(8))); \};", "1:36: the attribute 'vector_size'"),
+        // clang refuses, probe: j2e_vs_arr_param
+        ("void f(int a[2] __attribute__((vector_size(8))));", "1:32: the attribute 'vector_size'"),
+        // clang refuses, probe: j2e_vs_arr_local
+        ("int main(void) \{ int a[2] __attribute__((vector_size(8))); return 0; \}", "1:42: the attribute 'vector_size'"),
+        // clang refuses, probe: j2e_vs_arr_ptrs
+        ("typedef int *X[2] __attribute__((vector_size(8)));", "1:34: the attribute 'vector_size'"),
+        // clang refuses, probe: j2e_vs_arr_2d
+        ("typedef int X[2][3] __attribute__((vector_size(8)));", "1:36: the attribute 'vector_size'"),
+        // clang refuses, probe: j2e_ext_vector_arr
+        ("typedef int X[2] __attribute__((ext_vector_type(2)));", "1:33: the attribute 'ext_vector_type'"),
+        // clang refuses, probe: j2e_mode_arr (a mode of an array, at the attribute)
+        ("typedef int X[2] __attribute__((mode(QI)));", "1:33: the attribute 'mode'")
     ]
     for (row in rows) {
         t |> equal(types_of(row._0), "error: t.c:{row._1}, which changes a type, is not typed yet", row._0)
@@ -394,8 +412,6 @@ def test_attribute_refusals(t : T?) {
     // clang accepts (the undeclared-name form is clang's error, probe: j2d_cleanup_args)
     t |> equal(types_of("void g(int *p); void f(void) \{ int v __attribute__((cleanup(g))) = 1; \}"), "error: t.c:1:53: the attribute 'cleanup'{tail}")
     t |> equal(types_of("int f(int x __attribute__((weakref(\"y\"))));"), "error: t.c:1:28: the attribute 'weakref'{tail}")
-    // probe: j2b_weakref_static_var (clang accepts a file-scope weakref)
-    t |> equal(types_of("static int v __attribute__((weakref(\"x\")));"), "error: t.c:1:29: the attribute 'weakref'{tail}")
     t |> equal(types_of("void f(int *p); int v __attribute__((constructor, naked, cleanup(f), ifunc(\"r\")));"), "void int:32:true:int ptr:1 func:0:2:false")
     t |> equal(types_of("void g(int *p); void f(void) \{ static int v __attribute__((cleanup(g))) = 1; \}"), "void int:32:true:int ptr:1 func:0:2:false func:0::false")
     t |> equal(types_of("struct S \{ int a; \} __attribute__((transparent_union));"), "tag:0 int:32:true:int")
@@ -533,6 +549,90 @@ def test_attribute_errors_fallthrough_places(t : T?) {
         // clang refuses, probe: j2d_ft_in_label_sub (an attribute after a label is the label's)
         ("int f(int r) \{ switch (r) \{ case 0: r = 1; goto l; l: __attribute__((fallthrough)); case 1: r += 3; \} return r; \}", "1:70: 'fallthrough' attribute cannot be applied to a declaration")
     ])
+}
+
+[test(description = "`weakref` and `alias` on a function or a static object the unit declares once and never names outside a `sizeof`, `_Alignof` or `typeof` operand give the program nothing to run, so the declaration converts; read, written, called, its address taken, declared again, with no string target, a non-static `weakref`, an `alias` whose target the unit does not define or is an alias, or a definition stay refused at the attribute's name")]
+def test_attribute_unread_references(t : T?) {
+    let tail = ", which acts outside the C-IR, is not typed yet"
+    let main = "\nint main(void) \{ return 0; \}"
+    // probes: j2b_weakref_static_var, j2e_wr_sizeof, j2e_wr_typeof, j2e_wr_alignof, j2e_wr_fn_unused, j2e_wr_fn_sizeof, j2e_al_static, j2e_al_extern, j2e_al_fn, j2e_al_static_fn, j2e_al_obj_to_fn
+    for (row in [("static int v __attribute__((weakref(\"x\")));", ""), ("static int v __attribute__((weakref(\"x\")));", "int s = sizeof(v);"),
+                 ("static int v __attribute__((__weakref__(\"x\")));", "__typeof__(v) y;"), ("static int v __attribute__((weakref(\"x\")));", "int s = _Alignof(v);"),
+                 ("static int f(void) __attribute__((weakref(\"g\")));", ""), ("static int f(void) __attribute__((weakref(\"g\")));", "int s = sizeof(f());"),
+                 ("int x = 7;\nstatic int v __attribute__((alias(\"x\")));", ""), ("int x = 7;\nextern int v __attribute__((alias(\"x\")));", ""),
+                 ("int g(void) \{ return 6; \}\nint f(void) __attribute__((alias(\"g\")));", ""), ("int g(void) \{ return 6; \}\nstatic int f(void) __attribute__((__alias__(\"g\")));", ""),
+                 ("int g(void) \{ return 6; \}\nstatic int v __attribute__((alias(\"g\")));", "")]) {
+        let have = types_of("{row._0}\n{row._1}{main}")
+        t |> equal(find(have, "error"), -1, "{row._0} {row._1}: {have}")
+    }
+    // probes: j2e_wr_read, j2e_wr_write, j2e_wr_addr, j2e_wr_addr_static, j2e_wr_fn_call, j2e_wr_fn_addr, j2e_wr_twice, j2e_wr_fn_redecl, j2e_wr_dead_read
+    for (row in [("int main(void) \{ return v; \}", "1:29"), ("int main(void) \{ v = 9; return 0; \}", "1:29"), ("int main(void) \{ return &v != 0; \}", "1:29"),
+                 ("static int *p = &v;", "1:29"), ("static int v;", "1:29"), ("int main(void) \{ if (0) return v; return 0; \}", "1:29")]) {
+        t |> equal(types_of("static int v __attribute__((weakref(\"x\")));\n{row._0}"), "error: t.c:{row._1}: the attribute 'weakref'{tail}", row._0)
+    }
+    for (row in [("int main(void) \{ return f(); \}", "1:35"), ("int main(void) \{ return f != 0; \}", "1:35"), ("static int f(void);", "1:35")]) {
+        t |> equal(types_of("static int f(void) __attribute__((weakref(\"g\")));\n{row._0}"), "error: t.c:{row._1}: the attribute 'weakref'{tail}", row._0)
+    }
+    // clang refuses, probes: j2e_wr_extern (internal linkage), j2e_wr_init (a definition), j2e_wr_noarg (no alias), j2e_al_tentative and j2e_al_init (a definition),
+    // j2e_al_fn_def (a definition); probes: j2e_al_missing and j2e_al_cycle (clang's code generation errors), j2e_al_to_alias
+    for (row in [("int v __attribute__((weakref(\"x\")));", "1:22: the attribute 'weakref'"), ("static int v __attribute__((weakref(\"x\"))) = 3;", "1:29: the attribute 'weakref'"),
+                 ("static int v __attribute__((weakref));", "1:29: the attribute 'weakref'"), ("int x = 7;\nint v __attribute__((alias(\"x\")));", "2:22: the attribute 'alias'"),
+                 ("int x = 7;\nstatic int v __attribute__((alias(\"x\"))) = 3;", "2:29: the attribute 'alias'"), ("int g(void) \{ return 6; \}\n__attribute__((alias(\"g\"))) int f(void) \{ return 1; \}", "2:16: the attribute 'alias'"),
+                 ("static int v __attribute__((alias(\"x\")));", "1:29: the attribute 'alias'"), ("int x = 7;\nstatic int v __attribute__((alias(\"v\")));", "2:29: the attribute 'alias'"),
+                 ("int x = 7;\nstatic int w __attribute__((alias(\"x\")));\nstatic int v __attribute__((alias(\"w\")));", "3:29: the attribute 'alias'")]) {
+        t |> equal(types_of("{row._0}{main}"), "error: t.c:{row._1}{tail}", row._0)
+    }
+}
+
+[test(description = "a `mode` clang rejects by its argument - none, a literal, a machine mode clang does not know - on a variable, a typedef, a parameter or a member is clang's error at the attribute's name, before the type's refusal; on a function or a tag it is not, clang's subject error coming first; a known mode, `__x__`-spelled, a vector one, `byte`, `word`, `pointer`, `unwind_word`, is not")]
+def test_attribute_errors_mode(t : T?) {
+    rejected_as_clang(t, [
+        // clang refuses, probe: mode_bad
+        ("typedef int X __attribute__((mode(bogus)));", "1:30: unknown machine mode 'bogus'"),
+        // clang refuses, probe: j2e_mode_bad_spelled
+        ("typedef int X __attribute__((__mode__(__bogus__)));", "1:30: unknown machine mode '__bogus__'"),
+        // clang refuses, probe: j2e_mode_bad_param
+        ("int f(int x __attribute__((mode(bogus)))) \{ return x; \}", "1:28: unknown machine mode 'bogus'"),
+        // clang refuses, probe: j2e_mode_bad_member
+        ("struct S \{ int x __attribute__((mode(bogus))); \};", "1:33: unknown machine mode 'bogus'"),
+        // clang refuses, probe: j2e_mode_literal
+        ("typedef int X __attribute__((mode(1)));", "1:30: 'mode' attribute requires an identifier"),
+        // clang refuses, probe: j2e_mode_string
+        ("typedef int X __attribute__((mode(\"QI\")));", "1:30: 'mode' attribute requires an identifier"),
+        // clang refuses, probe: j2e_mode_noarg
+        ("typedef int X __attribute__((mode));", "1:30: 'mode' attribute takes one argument"),
+        // clang refuses, probe: j2e_mode_bad_var
+        ("int v __attribute__((mode(bogus)));", "1:22: unknown machine mode 'bogus'"),
+        // clang refuses, probe: j2e_mode_bad_spec
+        ("typedef int __attribute__((mode(bogus))) X;", "1:28: unknown machine mode 'bogus'"),
+        // clang refuses, probe: j2e_mode_bad_local
+        ("int main(void) \{ int q __attribute__((mode(bogus))) = 3; return q; \}", "1:39: unknown machine mode 'bogus'"),
+        // clang refuses, probe: j2e_mode_bad_ptr
+        ("typedef int *X __attribute__((mode(bogus)));", "1:31: unknown machine mode 'bogus'"),
+        // clang refuses, probe: j2e_mode_bad_paren
+        ("typedef int (__attribute__((mode(bogus))) X);", "1:29: unknown machine mode 'bogus'"),
+        // clang refuses, probe: j2e_mode_bad_arr
+        ("typedef int X[2] __attribute__((mode(bogus)));", "1:33: unknown machine mode 'bogus'"),
+        // clang refuses, probe: j2e_mode_bad_fp_param
+        ("void g(int (*fp)(void) __attribute__((mode(bogus))));", "1:39: unknown machine mode 'bogus'"),
+        // clang refuses, probe: j2e_mode_bad_old_style
+        ("int f(x) int x __attribute__((mode(bogus))); \{ return x; \}", "1:31: unknown machine mode 'bogus'")
+    ])
+    // clang refuses with its subject error first, probes: j2e_mode_bad_fn, j2e_mode_bad_fn_spec, j2e_mode_bad_fn_def, j2e_mode_bad_fn_paren, j2e_mode_bad_tag
+    for (text in ["int f(void) __attribute__((mode(bogus)));", "int __attribute__((mode(bogus))) f(void);", "__attribute__((mode(bogus))) int f(void) \{ return 0; \}",
+                  "int (__attribute__((mode(bogus))) f)(void);", "struct S \{ int a; \} __attribute__((mode(bogus)));"]) {
+        t |> equal(find(types_of(text), "unknown machine mode"), -1, text)
+    }
+    // probe: j2e_mode_names (clang's verdict on each name under `typedef long double X`)
+    let unknown = ["KI", "II", "ZI", "QX", "Qi", "qi", "libgcc_cmp_return", "V3SI", "V0SI", "VSI", "V4", "V4II", "QI__", "__QI", "_QI_", "BI", "OI"]
+    let known = ["QI", "HI", "SI", "DI", "TI", "XI", "QF", "HF", "SF", "DF", "XF", "KF", "TF", "IF", "QC", "TC", "IC", "KC", "byte", "word", "pointer", "unwind_word",
+                 "V4SI", "V16QI", "V4SF", "V4byte", "V04SI", "V18446744073709551616SI", "__QI__", "__V4SI__", "__unwind_word__"]
+    for (name in unknown) {
+        t |> equal(types_of("typedef int X __attribute__((mode({name})));"), "error: t.c:1:30: unknown machine mode '{name}'", name)
+    }
+    for (name in known) {
+        t |> equal(find(types_of("typedef int X __attribute__((mode({name})));"), "unknown machine mode"), -1, name)
+    }
 }
 
 [test(description = "a `vector_size` clang rejects - a wrong argument count, an element type of no integer or floating type, a size no integer constant, negative, zero, too large or no multiple of the element's - is clang's error at clang's place, before the type's refusal")]

@@ -38,6 +38,12 @@ static void lg_two(const char *f) __attribute__((format(printf, 1, 2)));
 static void lg_two(const char *f) { printf("%s", f); }
 static int nn_var(int *p, ...) __attribute__((nonnull(2)));
 static int nn_var(int *p, ...) { return *p + 1; }
+static int wr_unused __attribute__((weakref("wr_missing")));
+static int wr_sized __attribute__((weakref("wr_missing")));
+static int wr_fn(void) __attribute__((weakref("wr_fn_missing")));
+static int al_target(void) { return 12; }
+int al_fn(void) __attribute__((alias("al_target")));
+static int al_obj __attribute__((alias("g_aligned1")));
 static int fall(int r) {
     switch (r) {
     case 0: r = 1; __attribute__((fallthrough));
@@ -71,5 +77,6 @@ int main(void) {
     lg_plain("p\n");
     lg_two("q\n");
     printf("%d %d %d %d %d\n", fall(0), fall(5), s_section, s_nosan, s_tls + w);
+    printf("%d %d %d\n", (int)sizeof(wr_sized), (int)sizeof(wr_fn()), al_target());
     return 0;
 }

@@ -75,6 +75,8 @@ struct CTypes {
     overloadable_at : table<int; int>       //!< per file-scope name declared `overloadable`, the token of the first such attribute
     alignof_read : table<int>               //!< the names an `__alignof__` or `_Alignof` of the unit takes as its operand
     alignof_expression : bool               //!< whether an `__alignof__` or `_Alignof` of the unit takes an expression other than a name
+    unreferenced : table<int>               //!< the names the unit declares once and names in no expression outside a `sizeof`, `_Alignof` or `typeof` operand
+    aliased_names : table<string>           //!< the names a declaration carrying `alias` or `weakref` declares
     hoisted_names : table<string>           //!< the names of the statics hoisted so far
     fn_all_locals : table<string>           //!< the parameter and variable names of the function being read, renames included
     fn_extern_names : table<string>         //!< the names its block-scope `extern` declarations and prototypes declare
@@ -174,6 +176,8 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.aligned_spelled = -1
     b.alignof_read |> clear()
     b.alignof_expression = false
+    b.unreferenced |> clear()
+    b.aliased_names |> clear()
     b.err = ""
     b.rejected = false
 }
@@ -548,12 +552,19 @@ def private builtin_type(var b : CTypes; set : int) : int {
 // the attribute words that change the type they stand on
 let private TYPE_ATTRIBUTES <- ["mode", "__mode__", "vector_size", "__vector_size__", "ext_vector_type", "__ext_vector_type__"]
 
-//! False with the error set at the attribute when list `at` holds one naming one of `TYPE_ATTRIBUTES`.
-def c_plain_attributes(var b : CTypes; var p : CParser; at : int) : bool {
+//! False with the error set at the attribute when list `at` holds one naming one of `TYPE_ATTRIBUTES`:
+//! on a list of a variable, a typedef or a parameter (`subject`), clang's for a `mode` whose argument
+//! clang rejects (`mode_error`), else the refusal.
+def c_plain_attributes(var b : CTypes; var p : CParser; at : int; subject : bool = false) : bool {
     var n = at
     while (n >= 0) {
         if (p.ast.nodes[n].kind == CNode.ATTRIBUTE) {
             for (t in range(p.ast.nodes[n].a, p.ast.nodes[n].b + 1)) {
+                let mode = subject ? mode_error(p, t) : ""
+                if (!empty(mode)) {
+                    c_clang_error(b, c_where(p.unit, t), mode)
+                    return false
+                }
                 if (has_value(TYPE_ATTRIBUTES, c_spelling(p.unit, t))) {
                     refuse(b, p, t, "the attribute '{c_spelling(p.unit, t)}', which changes a type,")
                     return false
@@ -708,7 +719,7 @@ def c_type_attribute_at(p : CParser; specs, after, d : int) : int2 {
         n = node.a
     }
     let in_specs = type_word(p, specs)
-    let past = top == CNode.D_POINTER || top == CNode.D_FUNCTION ? -1 : type_word(p, after)
+    let past = top == CNode.D_POINTER || top == CNode.D_FUNCTION || top == CNode.D_ARRAY ? -1 : type_word(p, after)
     return in_specs >= 0 ? int2(in_specs, -1) : past >= 0 ? int2(past, -1) : found
 }
 
@@ -778,11 +789,79 @@ def private vector_argument_place(p : CParser; n, a : int) : int {
 //! element type, the argument's value (an integer constant, not negative, under 2^60 bytes, not
 //! zero, a multiple of the element's size, no more than 2^32 - 1 elements).
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
-def c_type_attribute_error(var b : CTypes; var p : CParser; found : int2; specs, d : int) : tuple<at : int; what : string> {
+def c_type_attribute_error(var b : CTypes; var p : CParser; found : int2; specs, d : int; declares_function : bool = false) : tuple<at : int; what : string> {
     let none = (at = -1, what = "")
+    let mode = declares_function && found.y < 0 ? "" : mode_error(p, found.x)
+    return (at = found.x, what = mode) if (!empty(mode))
     return none if (found.y == -2)
     let own = found.y < 0
     return vector_size_error(b, p, found.x, own ? specs : p.ast.nodes[found.y].a, own ? d : p.ast.nodes[found.y].b)
+}
+
+// whether decimal digits `s` spell a power of two, of any length
+def private decimal_power_of_two(s : string) : bool {
+    var digits <- [for (c in s); c - '0']
+    while (length(digits) > 1 && digits[0] == 0) {
+        digits |> erase(0)
+    }
+    while (length(digits) > 1 || digits[0] > 1) {
+        return false if ((digits[length(digits) - 1] & 1) != 0)
+        var carry = 0
+        for (digit in digits) {
+            let v = carry * 10 + digit
+            digit = v / 2
+            carry = v % 2
+        }
+        if (digits[0] == 0) {
+            digits |> erase(0)
+        }
+    }
+    return digits[0] == 1
+}
+
+// the width clang's `mode` gives machine mode `s` (no vector prefix), 0 for one it does not know
+def private mode_width(s : string) : int {
+    var w = s == "word" || s == "pointer" || s == "unwind_word" ? 64 : s == "byte" ? 8 : 0
+    if (length(s) == 2) {
+        peek_data(s) $(c) {
+            let c0 = int(c[0])
+            let c1 = int(c[1])
+            w = c0 == 'Q' ? 8 : c0 == 'H' ? 16 : c0 == 'S' ? 32 : c0 == 'D' ? 64 : c0 == 'X' ? 96 : c0 == 'T' ? 128 : 0
+            w = (c0 == 'K' || c0 == 'I') && c1 != 'I' ? 128 : w
+            w = c1 == 'F' || c1 == 'C' || c1 == 'I' ? w : 0
+        }
+    }
+    return w
+}
+
+// whether clang's `mode` knows machine mode `name`: `__x__` read as `x`, a `V<n>` prefix with `n` a
+// power of two before a known mode
+def private known_mode(name : string) : bool {
+    let s = length(name) >= 4 && starts_with(name, "__") && ends_with(name, "__") ? slice(name, 2, length(name) - 2) : name
+    var n = 1
+    peek_data(s) $(c) {
+        while (length(s) >= 4 && c[0] == uint8('V') && n + 1 < length(s) && is_number(int(c[n]))) {
+            n++
+        }
+    }
+    return mode_width(slice(s, n)) != 0 if (n > 1 && decimal_power_of_two(slice(s, 1, n)))
+    return mode_width(s) != 0
+}
+
+// clang's error, at its name, on a `mode` named at token `t` whose argument clang rejects: none, a
+// literal, or a machine mode it does not know; "" for any other token
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def private mode_error(p : CParser; t : int) : string {
+    return "" if (t < 0 || attribute_word(c_spelling(p.unit, t)) != "mode")
+    let args <- attribute_arguments(p, t)
+    return "'mode' attribute takes one argument" if (empty(args))
+    return "" if (length(args) != 1 || p.unit.toks[args[0] + 1].kind != int(CTok.RPAREN))
+    let k = p.unit.toks[args[0]].kind
+    if (k == int(CTok.INT_CONSTANT) || k == int(CTok.FLOAT_CONSTANT) || k == int(CTok.CHAR_CONSTANT) || k == int(CTok.STRING_LITERAL)) {
+        return "'mode' attribute requires an identifier"
+    }
+    let name = c_spelling(p.unit, args[0])
+    return k != int(CTok.IDENTIFIER) || known_mode(name) ? "" : "unknown machine mode '{name}'"
 }
 
 // clang's error on `vector_size` named at `t` of a declaration of specifiers `specs` and declarator
@@ -824,6 +903,9 @@ struct CAttrDecl {
     thread_local : bool
     name : string
     t : int = -1 //!< the declared pool type, -1 when not known
+    unread : bool //!< the unit declares the name once and names it in no evaluated expression
+    initialized : bool //!< an object declaration with an initializer
+    external : bool //!< declared `extern`
 }
 
 // the first token of each argument of the attribute named at token `t`
@@ -1048,6 +1130,25 @@ def c_attribute_error(var b : CTypes; var p : CParser; t, id : int; decl : CAttr
     return (at = -1, what = "")
 }
 
+// whether `alias` or `weakref` named at token `t` on declaration `decl` gives the program nothing to
+// run: a function's or a static object's declaration, no definition, the name unread, the argument
+// one plain string literal; `weakref`'s name of internal linkage, `alias`'s target a name the unit
+// defines with no `alias` or `weakref` of its own, and `decl` no definition clang errors on
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private unread_reference(b : CTypes; p : CParser; t : int; decl : CAttrDecl) : bool {
+    let word = attribute_word(c_spelling(p.unit, t))
+    let site = decl.site == CAttrSite.STATIC_OBJECT || decl.site == CAttrSite.FUNCTION && !decl.defined
+    return false if (!decl.unread || decl.initialized || !site || (word != "alias" && word != "weakref"))
+    let args <- attribute_arguments(p, t)
+    return false if (length(args) != 1 || p.unit.toks[args[0]].kind != int(CTok.STRING_LITERAL) || p.unit.toks[args[0] + 1].kind != int(CTok.RPAREN))
+    return decl.internal if (word == "weakref")
+    let quoted = c_spelling(p.unit, args[0])
+    return false if (!starts_with(quoted, "\"") || find(quoted, "\\") >= 0)
+    let target = slice(quoted, 1, length(quoted) - 1)
+    let declares = decl.site == CAttrSite.FUNCTION || decl.internal || decl.external
+    return declares && target != decl.name && key_exists(b.defined_names, target) && !key_exists(b.aliased_names, target)
+}
+
 //! False with the error set when the attributes of specifiers `specs` and of init-declarator `id`
 //! (-1 for none, as for a tag's own list), written on declaration `decl`, hold one clang rejects -
 //! clang's parser's first error, else the first once parsed, at clang's place - or else one the
@@ -1069,7 +1170,7 @@ def c_judged_attributes(var b : CTypes; var p : CParser; specs, id : int; decl :
         if (error.at < 0) {
             error = c_attribute_error(b, p, t, id, decl)
         }
-        if (refused < 0 && c_attribute_verdict(c_spelling(p.unit, t), decl.site, decl.defined) == CAttrVerdict.REFUSE) {
+        if (refused < 0 && c_attribute_verdict(c_spelling(p.unit, t), decl.site, decl.defined) == CAttrVerdict.REFUSE && !unread_reference(b, p, t, decl)) {
             refused = t
         }
     }
@@ -1463,7 +1564,7 @@ def c_parameter_type(var b : CTypes; var p : CParser; specs, d : int) : int {
 def c_param_type(var b : CTypes; var p : CParser; param : int) : int {
     let n = p.ast.nodes[param]
     let decl = CAttrDecl(site = CAttrSite.PARAMETER)
-    return -1 if (!c_plain_attributes(b, p, n.c) || !c_judged_attributes(b, p, n.a, -1, decl) || !c_judged_attributes(b, p, n.c, -1, decl))
+    return -1 if (!c_plain_attributes(b, p, n.c, true) || !c_judged_attributes(b, p, n.a, -1, decl) || !c_judged_attributes(b, p, n.c, -1, decl))
     return c_parameter_type(b, p, n.a, n.b)
 }
 
