@@ -2207,73 +2207,79 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
         }
         let unwritten = (clang_Cursor_isNull(value) == 0 && clang_equalCursors(kid, value) == 0u) || in_type_operand(d, c, kid)
         d.unwritten_exprs += unwritten ? 1 : 0
-        if (kind == CXCursorKind.FunctionDecl) {
-            d.unit_names |> insert(string(clang_getCursorSpelling(kid)))
-            if (clang_isCursorDefinition(kid) != 0u) {
-                register_case_values(d, kid)
-            }
-        }
-        register_typeof_site(d, kid, kind)
-        if ((kind == CXCursorKind.StructDecl || kind == CXCursorKind.UnionDecl) && clang_isCursorDefinition(kid) != 0u) {
-            register_walked_record(d, kid, clang_getCursorKind(c))
-            // the walk does not enter a record, whose members can spell a `typeof`
-            note_typeofs(d, kid)
-        } elif (kind == CXCursorKind.EnumDecl && clang_isCursorDefinition(kid) != 0u) {
-            register_walked_enum(d, kid, clang_getCursorKind(c))
-        } elif (kind == CXCursorKind.VarDecl) {
-            d.unit_names |> insert(string(clang_getCursorSpelling(kid)))
-            register_dims(d, kid)
-            // a variable of an external record (`struct tm ts;`) needs its layout
-            register_external_type(d, clang_getCursorType(kid))
-            walk_records(d, kid)
-        } elif (kind == CXCursorKind.MemberRefExpr || kind == CXCursorKind.UnaryExpr) {
-            register_external_use(d, kid)
-            if (kind == CXCursorKind.UnaryExpr) {
-                register_trait_value(d, kid)
-            }
-            walk_records(d, kid)
-        } elif (kind == CXCursorKind.UnexposedExpr) {
-            register_offsetof(d, kid)
-            if (spells_types_compatible(d, kid) && !wraps_own_location(kid)) {
-                register_trait_value(d, kid)
-            }
-            walk_records(d, kid)
-        } elif (kind == CXCursorKind.CallExpr) {
-            register_constant_p(d, kid)
-            // a call of a program's own declaration of the name has no value clang's evaluator
-            // folds, so only the builtin's registers one
-            if (string(clang_getCursorSpelling(kid)) == CLASSIFY_TYPE) {
-                register_trait_value(d, kid)
-            }
-            walk_records(d, kid)
-        } elif (kind == CXCursorKind.AsmStmt) {
-            register_asm(d, kid)
-            walk_records(d, kid)
-        } elif (kind == CXCursorKind.InitListExpr) {
-            d.init_lists++
-            walk_records(d, kid)
-            d.init_lists--
-        } elif (kind == CXCursorKind.DeclRefExpr) {
-            // a reference to an enum constant resolves by its location, since C scopes let
-            // two enums of one file spell the same constant name
-            let ref = enum_constant_of(d, kid)
-            // a designation's index or a type operand's expression: the dump holds no node of it
-            if (is_constant(ref) && d.unwritten_exprs == 0) {
-                d.enum_ref_by_loc[instance_key(d, d.enum_ref_instances, kid)] = ref
-            }
-        } elif (kind == CXCursorKind.MacroExpansion) {
-            register_macro_expansion(d, kid)
-        } elif (kind == CXCursorKind.MacroDefinition) {
-            register_macro_definition(d, kid)
-        } elif (kind == CXCursorKind.TypedefDecl) {
-            register_typedef(d, kid)
-        } else {
-            walk_records(d, kid)
-        }
+        walk_kid(d, kid, kind, clang_getCursorKind(c))
         d.unwritten_exprs -= unwritten ? 1 : 0
         return CXChildVisitResult.Continue
     }
     d.stmt_exprs -= stmt_expr ? 1 : 0
+}
+
+// child `kid` of kind `kind` the walk meets under a cursor of kind `parent` (`walk_records`):
+// registered by its kind, and walked into where its children can hold what the walk registers
+def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; parent : CXCursorKind) {
+    if (kind == CXCursorKind.FunctionDecl) {
+        d.unit_names |> insert(string(clang_getCursorSpelling(kid)))
+        if (clang_isCursorDefinition(kid) != 0u) {
+            register_case_values(d, kid)
+        }
+    }
+    register_typeof_site(d, kid, kind)
+    if ((kind == CXCursorKind.StructDecl || kind == CXCursorKind.UnionDecl) && clang_isCursorDefinition(kid) != 0u) {
+        register_walked_record(d, kid, parent)
+        // the walk does not enter a record, whose members can spell a `typeof`
+        note_typeofs(d, kid)
+    } elif (kind == CXCursorKind.EnumDecl && clang_isCursorDefinition(kid) != 0u) {
+        register_walked_enum(d, kid, parent)
+    } elif (kind == CXCursorKind.VarDecl) {
+        d.unit_names |> insert(string(clang_getCursorSpelling(kid)))
+        register_dims(d, kid)
+        // a variable of an external record (`struct tm ts;`) needs its layout
+        register_external_type(d, clang_getCursorType(kid))
+        walk_records(d, kid)
+    } elif (kind == CXCursorKind.MemberRefExpr || kind == CXCursorKind.UnaryExpr) {
+        register_external_use(d, kid)
+        if (kind == CXCursorKind.UnaryExpr) {
+            register_trait_value(d, kid)
+        }
+        walk_records(d, kid)
+    } elif (kind == CXCursorKind.UnexposedExpr) {
+        register_offsetof(d, kid)
+        if (spells_types_compatible(d, kid) && !wraps_own_location(kid)) {
+            register_trait_value(d, kid)
+        }
+        walk_records(d, kid)
+    } elif (kind == CXCursorKind.CallExpr) {
+        register_constant_p(d, kid)
+        // a call of a program's own declaration of the name has no value clang's evaluator
+        // folds, so only the builtin's registers one
+        if (string(clang_getCursorSpelling(kid)) == CLASSIFY_TYPE) {
+            register_trait_value(d, kid)
+        }
+        walk_records(d, kid)
+    } elif (kind == CXCursorKind.AsmStmt) {
+        register_asm(d, kid)
+        walk_records(d, kid)
+    } elif (kind == CXCursorKind.InitListExpr) {
+        d.init_lists++
+        walk_records(d, kid)
+        d.init_lists--
+    } elif (kind == CXCursorKind.DeclRefExpr) {
+        // a reference to an enum constant resolves by its location, since C scopes let
+        // two enums of one file spell the same constant name
+        let ref = enum_constant_of(d, kid)
+        // a designation's index or a type operand's expression: the dump holds no node of it
+        if (is_constant(ref) && d.unwritten_exprs == 0) {
+            d.enum_ref_by_loc[instance_key(d, d.enum_ref_instances, kid)] = ref
+        }
+    } elif (kind == CXCursorKind.MacroExpansion) {
+        register_macro_expansion(d, kid)
+    } elif (kind == CXCursorKind.MacroDefinition) {
+        register_macro_definition(d, kid)
+    } elif (kind == CXCursorKind.TypedefDecl) {
+        register_typedef(d, kid)
+    } else {
+        walk_records(d, kid)
+    }
 }
 
 // the value of designation `c` (`[i] = v`, `.m = v`, `[i ... j] = v`), its last expression
@@ -2298,8 +2304,10 @@ def private designated_value(var d : Dumper; var c : CXCursor) : CXCursor {
     if (!key_exists(d.source_texts, name)) {
         d.source_texts[name] = stat(name).is_reg ? fread(name) : ""
     }
-    let text & = unsafe(d.source_texts[name])
-    let first = int(offset) < length(text) ? character_at(text, int(offset)) : 0
+    var first = 0
+    peek_data(d.source_texts[name]) $(view) {
+        first = int(offset) < length(view) ? int(view[int(offset)]) : 0
+    }
     return first == '[' || first == '.' ? value : clang_getNullCursor()
 }
 
