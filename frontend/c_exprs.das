@@ -809,7 +809,8 @@ def private binary(var r : CIr; p : CParser; op : string; var a, b : CirExpr?; t
     let pb = kind_of(r, b.t) == "array" || kind_of(r, b.t) == "func" || is_ptr(r, b.t)
     if (!pa && !pb) {
         let common = c_arith(r, a, b)
-        return new CirExpr(e = "bin", t = compare ? int_t(r) : common, op = op, a = a, b = b)
+        var x = new CirExpr(e = "bin", t = compare ? int_t(r) : common, op = op, a = a, b = b)
+        return c_fp_constrained(r) ? x : c_nan_signed(r, x)
     } elif (compare) {
         a = c_rvalue(r, a)
         b = c_rvalue(r, b)
@@ -1059,6 +1060,23 @@ def c_round_mode(r : CIr) : int {
     let m = r.fp.round
     return (m == PpFpRound.upward ? C_ROUND_UP : m == PpFpRound.downward ? C_ROUND_DOWN : m == PpFpRound.toward_zero ? C_ROUND_ZERO
         : m == PpFpRound.to_nearest_from_zero ? C_ROUND_AWAY : C_ROUND_NEAREST)
+}
+
+//! Whether clang's code generation computes the floating operations at run time where the builder
+//! reads (`r.fp`): a directed rounding, `FENV_ACCESS ON` or an exception mode other than ignore - its
+//! constrained floating point, which folds only what its evaluator folds for an initializer.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nan-signs")]
+def c_fp_constrained(r : CIr) : bool => c_round_mode(r) != C_ROUND_NEAREST || r.fp.fenv_access || c_fp_exceptions(r.fp) != PpFpExceptions.ignore
+
+//! Floating operation `x` negated where clang folds it to a NaN from operands that are none
+//! (`0/0`, `inf - inf`, `0 * inf`): clang's NaN is positive, das's run-time one on x86-64 negative;
+//! else `x`.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nan-signs")]
+def c_nan_signed(var r : CIr; var x : CirExpr?) : CirExpr? {
+    return x if (!is_float(r, x.t))
+    var v, a, b : CFloatValue
+    return x if (!c_fold_float(r, x, v) || !v.nan || !c_fold_float(r, x.a, a) || a.nan || !c_fold_float(r, x.b, b) || b.nan)
+    return new CirExpr(e = "un", op = "neg", t = x.t, a = x)
 }
 
 //! The floating kind of pool type `t` as `c_floats.das` reads it: `float`, `double`, `extended` for

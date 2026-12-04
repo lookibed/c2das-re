@@ -266,3 +266,17 @@ of a static's floating constant to an integer type that does not hold it is clam
 node of the item's own, so no folded value reaches another node, and it carries no macro mark: the
 expansion prints expanded.
 
+
+## 117. NaN signs {#c-exprs-nan-signs}
+
+A NaN's sign is part of what the program prints (`%a`, `%f` show `-nan`). Clang's folds make an
+invalid operation's NaN (`0/0`, `inf - inf`, `0 * inf`) positive; the x86-64 run time - the native
+build's unfolded arithmetic and das's arithmetic alike - makes it negative; both carry a NaN
+operand's sign through an operation and flip it under unary minus. Clang's code generation folds
+every operation `c_fold_float` folds unless its floating point is constrained (`c_fp_constrained`: a
+directed rounding, `FENV_ACCESS ON`, an exception mode other than ignore - `FE_TONEAREST` and
+`FE_DYNAMIC` are not); constrained, it computes them at run time and folds only an initializer its
+evaluator folds (section 116's items). So the builder hands each such folded invalid operation on
+negated (`c_nan_signed`): `binary` as it makes the node where nothing is constrained, `fold_item` over
+an item's operations innermost first where it is. The negation is the run-time NaN's, so das prints
+clang's sign; an operation with a NaN operand needs none, its operand already signed as clang's.

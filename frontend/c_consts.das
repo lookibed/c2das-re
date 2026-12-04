@@ -613,10 +613,24 @@ def private fold_item(var r : CIr; p : CParser; tok : int; var x : CirExpr?&) : 
             folded = new CirExpr(e = "int_lit", t = u, v = r.pool[u].is_signed ? "{v}" : "{uint64(v)}")
         }
     }
-    return true if (folded == null)
+    if (folded == null) {
+        x = c_fp_constrained(r) ? nan_signed_item(r, x) : x
+        return true
+    }
     delete_expr(x)
     x = folded
     return true
+}
+
+// item `x` with each floating operation clang's evaluator folds to a NaN from operands that are none
+// negated (`c_nan_signed`), innermost first: under constrained floating point the builder leaves
+// them for the item, the one place clang folds them
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nan-signs")]
+def private nan_signed_item(var r : CIr; var x : CirExpr?) : CirExpr? {
+    return x if (x == null)
+    x.a = nan_signed_item(r, x.a)
+    x.b = nan_signed_item(r, x.b)
+    return c_nan_signed(r, x)
 }
 
 // whether floating expression `x`, folded to infinite or NaN value `f`, folds to nearest - as das's
