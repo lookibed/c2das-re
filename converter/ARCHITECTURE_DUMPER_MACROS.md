@@ -135,21 +135,23 @@ and `"cir": "0.2"` names the version that has them.
 ### The file names `__FILE__` takes {#file-macro}
 
 `__FILE__`, `__BASE_FILE__` and the file argument of the own `assert` name a file as the program's
-own build from its root names it, never by the converter's work path: a name under the main file's
-folder is its path under the program root (`main.c`, `inc/where.h`, `src/a.c`). `file_macro_map`
-gives that folder's spelling as a prefix, its path under the root (`./` for the root) the text it
-takes, and every clang run of the unit gets it as
-`-fmacro-prefix-map`, which clang applies to those names alone, never to a location, and which drops
-the `.` components of every such name, one no prefix starts too (a `#line` name): the name is clang's under
-`cd <root> && clang -fmacro-prefix-map=./= <file>`, where a bare build spells a header its folder
-resolves `./inc/where.h` and no prefix map gives that spelling back. After the main file's folder
-come the sidecar's include folders that lie under the root, each as it is spelled (absolute as
-compare's sidecars write them, or beside a sidecar named by a relative path), then the root's own
-canonical prefix: a file an include folder resolves, a forced include and a header included by its
-absolute name take their paths under the root too (`up/lib/unit.c`, `include/check.h`), as the
-build from the root with relative `-I` prints them, so a converted program holds no path of the
-build machine. A file outside the root (a system header, a folder reached by an absolute include
-folder elsewhere) keeps clang's name. Every prefix maps to the same root-relative name, so their
-order is free. Dumper C's preprocessor takes the same prefixes, the first that starts a name
-applied (`frontend/ARCHITECTURE_EXPAND.md` section 36); it refuses a sidecar's include folders, so
-the include-folder prefixes reach Dumper A alone.
+own build from its root names it, run with the main file and the sidecar's include folders and
+forced includes spelled from the root as the sidecar spells them (`cd <root> && clang -I. -Iinc
+src/main.c`), never by the converter's work path. `file_macro_map` gives one prefix per path the
+converter spells under the root: the main file, its folder, each include folder and forced
+include, each mapped to its spelling from the root, read past the root as spelled before the
+canonical root, so a symlinked folder, or the root reached through a link, keeps its own name
+(`lnk/x.h`). The root's folder is `./` (`./top.h` under `-I.`, `./inc/where.h` from a main file in
+the root), and the spelling's `.` and `..` components stay (`./inc/x.h`, `inc/../inc/x.h`,
+`inc/./x.h`, `src/../include/check.h`). Clang applies the first prefix that starts a name, so
+the longest comes first. Every clang run of the unit gets the map as `-fmacro-prefix-map` with
+`-fno-file-reproducible`: under a prefix map clang otherwise drops the `.` components of every
+name. Dumper C's preprocessor takes the same prefixes (`frontend/ARCHITECTURE_EXPAND.md` section
+36) and keeps a quote include's own `.` components as clang does (`././inc/../inc/dots.h`); it
+refuses a sidecar's include folders, so their prefixes reach Dumper A alone.
+
+No prefix stands for the root as a whole: a name the program's own text gives, an absolute
+`#include` or `#line` name that starts with no prefix of the map, stays as written, as the
+native build prints it. A path outside the root gets no prefix and keeps clang's name; a header
+there adds no definition to the program, and its macro expanding `__FILE__` in the program names
+the program's file.

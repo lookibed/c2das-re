@@ -1095,13 +1095,9 @@ def test_file_macro_roots(t : T?) {
     fwrite(path_join(line_root, "src/m.c"), "#include <stdio.h>\nint main(void) \{\n#line 50 \"{line_root}/src/ren.c\"\n    printf(\"%s %d\\n\", __FILE__, __LINE__);\n    return 0;\n\}\n")
     let native = native_run(default_clang(), ["-w", "-working-directory", line_root], "src/m.c", path_join(get_full_file_name(dir), "native_line"), 60.0)
     t |> equal(native.output, "{line_root}/src/ren.c 50\n")
-    var up = ""
-    for (part in split(getcwd(), "/")) {
-        if (!empty(part)) {
-            up += "../"
-        }
-    }
-    let c_path = "{up}{slice(line_root, 1)}/src/m.c"
+    // the main file by a relative path, so no prefix of the map starts the absolute `#line` name
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    let c_path = "{up}{line_root}/src/m.c"
     let work = path_join(dir, "wline")
     let res <- convert(c_path, work, "linux", "", "", "", "", "", "", false, "", "", false, "", "", "a")
     t |> equal(res.ok, true, res.error)

@@ -11,6 +11,7 @@ require crt
 require cbind
 require daslib/safe_addr
 require daslib/algorithm
+require daslib/cmp
 require cir
 require bit_units
 require macro_sites
@@ -6357,10 +6358,11 @@ def private spelled_absolute(path : string) : string => is_absolute(path) ? path
 // a path outside the root
 def private root_spelling(path, root, program_dir : string) : string {
     let spelled = trim_suffix(spelled_absolute(path), "/")
-    var top_spelled = trim_suffix(spelled_absolute(root), "/")
-    while (ends_with(top_spelled, "/.")) {
-        top_spelled = slice(top_spelled, 0, length(top_spelled) - 2)
+    var root_parts <- split(trim_suffix(spelled_absolute(root), "/"), "/")
+    while (length(root_parts) > 1 && root_parts[length(root_parts) - 1] == ".") {
+        root_parts |> pop()
     }
+    let top_spelled = join(root_parts, "/")
     for (top in [top_spelled, trim_suffix(program_dir, "/")]) {
         if (spelled == top) {
             return "."
@@ -6398,7 +6400,7 @@ def file_macro_map(c_path, root, program_dir : string; include_dirs, include_fil
             map |> push((from = "{trim_suffix(dir, "/")}/", to = "{trim_suffix(to, "/")}/"))
         }
     }
-    sort(map) <| $(a, b) => length(a.from) > length(b.from)
+    sort(map) <| cmp_by(-length(_.from))
     return <- map
 }
 
