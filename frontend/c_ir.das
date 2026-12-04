@@ -756,7 +756,7 @@ def private judged(var r : CIr; var p : CParser; specs, id : int; site : CAttrSi
     let name = name_of(p, p.ast.nodes[id].a)
     let internal = has_storage(p, specs, CTok.STATIC) || key_exists(r.linkage_names, name)
     let decl = CAttrDecl(site = site, defined = key_exists(r.defined_names, name), internal = internal, local = local, thread_local = has_storage(p, specs, CTok.THREAD_LOCAL), name = name, t = t,
-                         unread = !local && key_exists(r.unreferenced, c_declarator_name(p.ast, p.ast.nodes[id].a)), initialized = site == CAttrSite.STATIC_OBJECT && p.ast.nodes[id].b >= 0,
+                         unread = key_exists(r.unreferenced, c_declarator_name(p.ast, p.ast.nodes[id].a)), initialized = site == CAttrSite.STATIC_OBJECT && p.ast.nodes[id].b >= 0,
                          external = has_storage(p, specs, CTok.EXTERN))
     return false if (!c_judged_attributes(r, p, specs, id, decl))
     if (site != CAttrSite.TYPEDEF) {

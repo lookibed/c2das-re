@@ -1143,10 +1143,9 @@ def private unread_reference(b : CTypes; p : CParser; t : int; decl : CAttrDecl)
     return false if (length(args) != 1 || p.unit.toks[args[0]].kind != int(CTok.STRING_LITERAL) || p.unit.toks[args[0] + 1].kind != int(CTok.RPAREN))
     return decl.internal if (word == "weakref")
     let quoted = c_spelling(p.unit, args[0])
-    return false if (!starts_with(quoted, "\"") || find(quoted, "\\") >= 0)
     let target = slice(quoted, 1, length(quoted) - 1)
     let declares = decl.site == CAttrSite.FUNCTION || decl.internal || decl.external
-    return declares && target != decl.name && key_exists(b.defined_names, target) && !key_exists(b.aliased_names, target)
+    return declares && key_exists(b.defined_names, target) && !key_exists(b.aliased_names, target)
 }
 
 //! False with the error set when the attributes of specifiers `specs` and of init-declarator `id`
