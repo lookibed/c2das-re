@@ -791,8 +791,12 @@ def private vector_argument_place(p : CParser; n, a : int) : int {
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
 def c_type_attribute_error(var b : CTypes; var p : CParser; found : int2; specs, d : int; declares_function : bool = false) : tuple<at : int; what : string> {
     let none = (at = -1, what = "")
-    let mode = declares_function && found.y < 0 ? "" : mode_error(p, found.x)
+    let on_function = declares_function && found.y < 0
+    let mode = on_function ? "" : mode_error(p, found.x)
     return (at = found.x, what = mode) if (!empty(mode))
+    if (on_function && attribute_word(c_spelling(p.unit, found.x)) == "mode") {
+        return (at = found.x, what = "'mode' attribute only applies to variables, enums, typedefs, and non-static data members")
+    }
     return none if (found.y == -2)
     let own = found.y < 0
     return vector_size_error(b, p, found.x, own ? specs : p.ast.nodes[found.y].a, own ? d : p.ast.nodes[found.y].b)
@@ -848,13 +852,27 @@ def private known_mode(name : string) : bool {
     return mode_width(s) != 0
 }
 
-// clang's error, at its name, on a `mode` named at token `t` whose argument clang rejects: none, a
-// literal, or a machine mode it does not know; "" for any other token
+// whether an identifier stands among an attribute's tokens from `k` to the list's closing parenthesis
+def private names_past(p : CParser; k : int) : bool {
+    var depth = 0
+    var at = k
+    while (at < length(p.unit.toks) && (depth > 0 || p.unit.toks[at].kind != int(CTok.RPAREN))) {
+        let kind = p.unit.toks[at].kind
+        return true if (kind == int(CTok.IDENTIFIER))
+        depth += kind == int(CTok.LPAREN) ? 1 : kind == int(CTok.RPAREN) ? -1 : 0
+        at++
+    }
+    return false
+}
+
+// clang's error, at its name, on a `mode` named at token `t` whose arguments clang rejects: none, more
+// than one with no name past the first, a literal, or a machine mode it does not know; "" for any
+// other token
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
 def private mode_error(p : CParser; t : int) : string {
     return "" if (t < 0 || attribute_word(c_spelling(p.unit, t)) != "mode")
     let args <- attribute_arguments(p, t)
-    return "'mode' attribute takes one argument" if (empty(args))
+    return "'mode' attribute takes one argument" if (empty(args) || length(args) > 1 && !names_past(p, args[1]))
     return "" if (length(args) != 1 || p.unit.toks[args[0] + 1].kind != int(CTok.RPAREN))
     let k = p.unit.toks[args[0]].kind
     if (k == int(CTok.INT_CONSTANT) || k == int(CTok.FLOAT_CONSTANT) || k == int(CTok.CHAR_CONSTANT) || k == int(CTok.STRING_LITERAL)) {

@@ -618,10 +618,26 @@ def test_attribute_errors_mode(t : T?) {
         // clang refuses, probe: j2e_mode_bad_old_style
         ("int f(x) int x __attribute__((mode(bogus))); \{ return x; \}", "1:31: unknown machine mode 'bogus'")
     ])
-    // clang refuses with its subject error first, probes: j2e_mode_bad_fn, j2e_mode_bad_fn_spec, j2e_mode_bad_fn_def, j2e_mode_bad_fn_paren, j2e_mode_bad_tag
-    for (text in ["int f(void) __attribute__((mode(bogus)));", "int __attribute__((mode(bogus))) f(void);", "__attribute__((mode(bogus))) int f(void) \{ return 0; \}",
-                  "int (__attribute__((mode(bogus))) f)(void);", "struct S \{ int a; \} __attribute__((mode(bogus)));"]) {
+    let subject = "'mode' attribute only applies to variables, enums, typedefs, and non-static data members"
+    rejected_as_clang(t, [
+        // clang refuses, probe: j2e_mode_bad_fn_spec
+        ("int __attribute__((mode(bogus))) f(void);", "1:20: {subject}"),
+        // clang refuses, probe: j2e_mode_bad_fn_def
+        ("__attribute__((mode(bogus))) int f(void) \{ return 0; \}", "1:16: {subject}"),
+        // clang refuses, probe: j2e_mode_bad_fn_paren
+        ("int (__attribute__((mode(bogus))) f)(void);", "1:21: {subject}"),
+        // clang refuses, probe: j2e_mode_fn_known (a known mode)
+        ("int __attribute__((mode(DI))) f(void), g;", "1:20: {subject}"),
+        // clang refuses, probe: j2e_mode_twoargs
+        ("typedef int X __attribute__((mode(QI, 1)));", "1:30: 'mode' attribute takes one argument"),
+        // clang refuses, probe: j2e_mode_twoargs (a parenthesised second argument, two literals)
+        ("typedef int X __attribute__((mode(QI, (1))));", "1:30: 'mode' attribute takes one argument"),
+        ("typedef int X __attribute__((mode(1, 2)));", "1:30: 'mode' attribute takes one argument")
+    ])
+    // clang refuses with its subject error first, the refusal at the attribute, probes: j2e_mode_bad_fn, j2e_mode_bad_tag; with an undeclared name, probe: j2e_mode_undecl_arg
+    for (text in ["int f(void) __attribute__((mode(bogus)));", "struct S \{ int a; \} __attribute__((mode(bogus)));", "typedef int X __attribute__((mode(QI, HI)));"]) {
         t |> equal(find(types_of(text), "unknown machine mode"), -1, text)
+        t |> equal(find(types_of(text), "takes one argument"), -1, text)
     }
     // probe: j2e_mode_names (clang's verdict on each name under `typedef long double X`)
     let unknown = ["KI", "II", "ZI", "QX", "Qi", "qi", "libgcc_cmp_return", "V3SI", "V0SI", "VSI", "V4", "V4II", "QI__", "__QI", "_QI_", "BI", "OI"]

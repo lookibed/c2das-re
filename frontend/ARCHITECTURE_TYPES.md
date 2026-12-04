@@ -232,11 +232,12 @@ signedness, or more than 2^32 - 1 elements), zero, or no multiple of the element
 `long double` 16 bytes, `c_clang_size`), each at the name; a negative one at the argument, a binary
 operator's own token for a binary one. One on a pointer, an array or a function, or inside a
 declarator's parentheses, keeps the refusal at the attribute or the name. A `mode` with no
-argument, a literal one, or a machine mode clang does not know (`mode_error`: clang's two-letter
+argument, more than one with no name past the first, a literal one, or a machine mode clang does not know (`mode_error`: clang's two-letter
 modes, `byte`, `word`, `pointer`, `unwind_word`, a `V<n>` prefix with `n` a power of two, each also
 as `__x__`) on a variable, a typedef, a parameter or a member is clang's error at the attribute's
-name, before the refusal; on a function or a tag clang's subject error comes first, so the refusal
-stands.
+name, before the refusal. On a function's own declaration a `mode` is clang's subject error at the
+attribute, `'mode' attribute only applies to variables, enums, typedefs, and non-static data
+members`; on a tag that error comes first too, and the refusal stands.
 
 A unit clang rejects for an attribute has no C-IR, so the judge first asks `c_attribute_error`
 for clang's error on each attribute of the declaration, in source order; the first one stands
