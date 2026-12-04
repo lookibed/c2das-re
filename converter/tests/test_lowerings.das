@@ -4364,6 +4364,21 @@ def test_fold_places(t : T?) {
     rmdir_rec(work_root)
 }
 
+[test]
+def test_fold_trait_leaves(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_fold_trait_leaves", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    t |> run("list leaves alike in shape and places are told apart by the values of `__alignof__`, `__builtin_types_compatible_p` and `__builtin_classify_type`; a compound literal's list overriding an item at two levels and one with an implicit member pair the kept initializers; an enumerator inside a type operand of a designated item (`[n] = sizeof(char[n]) + n`) is no reference the dump holds: each as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_trait_leaves", text)
+    }
+    rmdir_rec(work_root)
+}
+
 [test(description = "character constants run as natively: a wide one past `int` held in `int` (`L'\\x80000000'` -2147483648), multi-character ones, the escapes, UCNs, in every position, and msvc's 16-bit unsigned `wchar_t` (the native build's `-fshort-wchar`)", timeout = 900)]
 def test_char_constants(t : T?) {
     var dir_error : string

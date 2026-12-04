@@ -221,8 +221,9 @@ struct Dumper {
     // cursor libclang's walk is at
     offsetof_at : table<string; CirLoc>
     init_lists : int
-    // the walk is under a designation's index expressions (`designated_value`)
-    designator_indices : int
+    // the walk is under a designation's index expressions (`designated_value`) or the expressions
+    // of a type a cursor spells (`in_type_operand`), which the dump holds no node of
+    unwritten_exprs : int
     // the text of each file a macro expansion names, read on first use, and one past the offset
     // of the object-like macro expansion whose node the dump is in (0 outside one)
     macro_texts : table<string; string>
@@ -1384,8 +1385,8 @@ def private note_typeofs(var d : Dumper; var c : CXCursor) {
 // function) included, is clang's to give. Two at one key (one macro expansion spelling both from
 // one token, or two inclusions of one file) that clang values apart are each their instance's
 def private register_trait_value(var d : Dumper; var c : CXCursor) {
-    if (d.designator_indices > 0) {
-        // a designation's index is the syntactic form's alone: the dump holds no node of it
+    if (d.unwritten_exprs > 0) {
+        // a designation's index or a type operand's expression: the dump holds no node of it
         return
     }
     let instance = instance_key(d, d.trait_instances, c)
@@ -1494,6 +1495,9 @@ struct FoldNode {
     kids : array<int>
     others : int
     shape : string
+    // a `__builtin_types_compatible_p` or a `__builtin_classify_type` call, whose value clang gives
+    // by the instance (`register_trait_value`)
+    valued_trait : bool
 }
 
 // the fold a dump node is paired with (`pair_folds`): the cursor's type tag and clang's value
@@ -1662,6 +1666,7 @@ def private record_fold_node(var d : Dumper; var c : CXCursor; var nodes : array
         nodes[at].folded = folded
         nodes[at].value = x
     }
+    nodes[at].valued_trait = (kind == CXCursorKind.UnexposedExpr && spells_types_compatible(d, c) && !wraps_own_location(c)) || (kind == CXCursorKind.CallExpr && string(clang_getCursorSpelling(c)) == CLASSIFY_TYPE)
     var kids : array<int>
     var others = 0
     clang_visitChildren(c) $(var kid, _parent) {
@@ -2084,7 +2089,11 @@ def private needs_fold(var d : Dumper; x : CirExpr?; computed : bool; own : Cont
 let private SHIFT_OR_DIVISION <- ["shl", "shr", "div", "rem"]
 
 // the expression kinds libclang exposes as an `UnexposedExpr` (`pair_folds`)
-let private UNEXPOSED_KINDS <- ["OffsetOfExpr", "ChooseExpr", "BinaryConditionalOperator", "DesignatedInitExpr", "ImplicitValueInitExpr", "OpaqueValueExpr", "VAArgExpr"]
+let private UNEXPOSED_KINDS <- ["OffsetOfExpr", "TypeTraitExpr", "ChooseExpr", "BinaryConditionalOperator", "DesignatedInitExpr", "ImplicitValueInitExpr", "OpaqueValueExpr", "VAArgExpr"]
+
+// the dump kinds of a trait over a type, whose operands, a type's nodes, libclang does not expose
+// as expressions (`node_shape`, `node_places`)
+let private TYPE_TRAIT_KINDS <- ["UnaryExprOrTypeTraitExpr", "OffsetOfExpr", "TypeTraitExpr"]
 
 // the libclang kind of an expression whose dump kind is `kind` (`pair_folds`)
 def private cursor_kind_of(kind : string) : string => kind == "MemberExpr" ? "MemberRefExpr" : kind == "UnaryExprOrTypeTraitExpr" ? "UnaryExpr" : UNEXPOSED_KINDS |> has_value(kind) ? "UnexposedExpr" : kind
@@ -2103,7 +2112,7 @@ def private node_shape(js : JsonValue?) : string {
     let kind = node_kind(js)
     let op = kind == "BinaryOperator" || kind == "CompoundAssignOperator" ? js?["opcode"] ?? "" : ""
     let value = kind == "IntegerLiteral" ? "={js?["value"] ?? ""}" : ""
-    var inscope kids <- [for (kid in kind == "InitListExpr" || kind == "UnaryExprOrTypeTraitExpr" || kind == "OffsetOfExpr" ? array<JsonValue?>() : inner_nodes(js)); node_shape(kid)]
+    var inscope kids <- [for (kid in kind == "InitListExpr" || TYPE_TRAIT_KINDS |> has_value(kind) ? array<JsonValue?>() : inner_nodes(js)); node_shape(kid)]
     return "{cursor_kind_of(kind)}{op}{value}({join(kids, ",")})"
 }
 
@@ -2165,10 +2174,10 @@ def private pair_list_items(var d : Dumper; js : JsonValue?; nodes : array<FoldN
     semantic_leaves(js, items)
     for (item in items) {
         let run = runs?[node_leaf_key(d, item)] ?? int2(0, 0)
-        if (run.y == run.x) {
+        var inscope alike <- run.y > run.x ? [for (i in range(run.x, run.y)); keyed[i]._1] : overriding_leaves(d, item, nodes, leaves)
+        if (empty(alike)) {
             continue
         }
-        var inscope alike <- [for (i in range(run.x, run.y)); keyed[i]._1]
         let type_name = dump_type_name(item)
         var inscope typed <- [for (leaf in alike); leaf; where nodes[leaf].type_name == type_name]
         // a type spelled apart on the two sides leaves the leaves of its shape and places
@@ -2180,6 +2189,30 @@ def private pair_list_items(var d : Dumper; js : JsonValue?; nodes : array<FoldN
             pair_folds(d, item, nodes, told[0])
         }
     }
+}
+
+// the syntactic leaves of `leaves` that semantic leaf `item` takes where none has its key: a list
+// under the item (a compound literal's) that designates one of its subobjects twice holds the
+// tokens of the initializer the later one overrides, which the semantic form drops (C99 6.7.8p19),
+// so the item's places are a part of the leaf's; a leaf of the item's shape differs from it only
+// in its lists' items, which the shape leaves out
+def private overriding_leaves(var d : Dumper; item : JsonValue?; nodes : array<FoldNode>; leaves : array<int>) : array<int> {
+    var places : table<string>
+    node_places(d, item, places)
+    let shape = node_shape(item)
+    return <- [for (leaf in leaves); leaf; where nodes[leaf].shape == shape && holds_places(nodes, leaf, places)]
+}
+
+// whether syntactic leaf `n` holds every place of `places` (`overriding_leaves`)
+def private holds_places(nodes : array<FoldNode>; n : int; places : table<string>) : bool {
+    var held : table<string>
+    cursor_places(nodes, n, held)
+    for (place in keys(places)) {
+        if (!key_exists(held, place)) {
+            return false
+        }
+    }
+    return true
 }
 
 // the leaves of `typed` that semantic leaf `item` pairs with where their folds differ: tokens no
@@ -2207,8 +2240,10 @@ def private add_cursor_traits(nodes : array<FoldNode>; n : int; var traits : arr
         return
     }
     traits |> push(nodes[n].type_name)
-    if (nodes[n].kind == "UnaryExpr") {
+    if (nodes[n].kind == "UnaryExpr" || nodes[n].valued_trait) {
         traits |> push(nodes[n].folded && nodes[n].value.k == CV_INT ? "={nodes[n].value.i}" : "=?")
+    }
+    if (nodes[n].kind == "UnaryExpr") {
         return
     }
     for (k in nodes[n].kind == "InitListExpr" ? array<int>() : nodes[n].kids) {
@@ -2238,12 +2273,23 @@ def private add_node_traits(var d : Dumper; js : JsonValue?; var traits : array<
         let arg_type = js?["argType"]
         let at = loc_of(d, js)
         let of_t = type_from_qual(d, type_spelling(d, is_present(arg_type) || child_count(js) == 0 ? arg_type : (js?["inner"] as _array)[0]?["type"]), at)
-        let value = of_t < 0 ? -1l : trait == "sizeof" ? type_size(d.tu, of_t) : trait == "alignof" ? int64(type_align(d.tu, of_t)) : -1l
+        var value = of_t < 0 ? -1l : trait == "sizeof" ? type_size(d.tu, of_t) : trait == "alignof" ? int64(type_align(d.tu, of_t)) : -1l
+        // GNU `__alignof__` is the preferred alignment, clang's to give (`dump_clang_trait`)
+        if (trait == GNU_ALIGNOF && !clang_trait_value(d, js, at, "__alignof__", value)) {
+            value = -1l
+        }
         traits |> push(value < 0l ? "=?" : "={value}")
         return
+    } elif (kind == "TypeTraitExpr" || (kind == "CallExpr" && child_count(js) > 0 && callee_is_builtin((js?["inner"] as _array)[0], CLASSIFY_TYPE))) {
+        var v = 0l
+        let valued = clang_trait_value(d, js, loc_of(d, js), kind == "TypeTraitExpr" ? TYPES_COMPATIBLE : CLASSIFY_TYPE, v)
+        traits |> push(valued ? "={v}" : "=?")
+        if (kind == "TypeTraitExpr") {
+            // its operands are types, which the cursor holds no node of
+            return
+        }
     } elif (kind == "OffsetOfExpr") {
-        // its member is no node's: no value tells two apart
-        traits |> push("=?")
+        // its member is no node's, and its cursor no trait's: no value tells two apart
         return
     }
     for (kid in kind == "InitListExpr" ? array<JsonValue?>() : inner_nodes(js)) {
@@ -2304,19 +2350,23 @@ def private node_places(var d : Dumper; js : JsonValue?; var places : table<stri
         var items : array<JsonValue?>
         semantic_leaves(js, items)
         for (item in items) {
-            if (node_kind(item) != "ImplicitValueInitExpr") {
+            if (!is_implicit_value(item)) {
                 node_places(d, item, places)
             }
         }
         return
     }
     places |> insert(begin_key(d, js))
-    if (kind != "UnaryExprOrTypeTraitExpr" && kind != "OffsetOfExpr") {
+    if (!TYPE_TRAIT_KINDS |> has_value(kind)) {
         for (kid in inner_nodes(js)) {
             node_places(d, kid, places)
         }
     }
 }
+
+// whether dump node `js` is an implicit value of no token, under the implicit nodes over it (a
+// compound literal's list in a static wraps its entries in a `ConstantExpr`)
+def private is_implicit_value(js : JsonValue?) : bool => is_dump_wrapper(js) ? is_implicit_value((js?["inner"] as _array)[0]) : node_kind(js) == "ImplicitValueInitExpr"
 
 // whether fold nodes `leaves` and the nodes under them hold the same folds
 def private all_same_folds(nodes : array<FoldNode>; leaves : array<int>) : bool {
@@ -3091,10 +3141,10 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
         if (kind != CXCursorKind.TypedefDecl && kind != CXCursorKind.MacroDefinition && clang_getCursorKind(c) == CXCursorKind.TranslationUnit && !in_program(d, cursor_loc(kid).file)) {
             return CXChildVisitResult.Continue
         }
-        let index = clang_Cursor_isNull(value) == 0 && clang_equalCursors(kid, value) == 0u
-        d.designator_indices += index ? 1 : 0
+        let unwritten = (clang_Cursor_isNull(value) == 0 && clang_equalCursors(kid, value) == 0u) || in_type_operand(d, c, kid)
+        d.unwritten_exprs += unwritten ? 1 : 0
         walk_kid(d, kid, kind, clang_getCursorKind(c))
-        d.designator_indices -= index ? 1 : 0
+        d.unwritten_exprs -= unwritten ? 1 : 0
         return CXChildVisitResult.Continue
     }
     d.stmt_exprs -= stmt_expr ? 1 : 0
@@ -3154,8 +3204,8 @@ def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; pa
         // a reference to an enum constant resolves by its location, since C scopes let
         // two enums of one file spell the same constant name
         let ref = enum_constant_of(d, kid)
-        // a designation's index is the syntactic form's alone: the dump holds no node of it
-        if (is_constant(ref) && d.designator_indices == 0) {
+        // a designation's index or a type operand's expression: the dump holds no node of it
+        if (is_constant(ref) && d.unwritten_exprs == 0) {
             d.enum_ref_by_loc[instance_key(d, d.enum_ref_instances, kid)] = ref
         }
     } elif (kind == CXCursorKind.MacroExpansion) {

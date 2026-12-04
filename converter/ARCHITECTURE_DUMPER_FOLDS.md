@@ -93,8 +93,15 @@ semantic leaf is paired with the syntactic leaf of its shape, its type and the p
 first tokens (`pair_list_items`: each `X(n)` of an X-macro list has one first token, but its
 argument's tokens are spelled apart). Leaves alike in all three are one token sequence up to the
 tokens no node begins at, type names: where their folds differ, the nodes' types and the values of
-their `sizeof` and `_Alignof` tell them apart (`sizeof(char[n])`); leaves alike in those too hold
-the same folds, and any of them gives the item its folds. A node where the trees part, and everything under it, is paired with none.
+their traits tell them apart (`sizeof(char[n])`; `_Alignof`; GNU `__alignof__`,
+`__builtin_types_compatible_p` and `__builtin_classify_type` by clang's value of their instance); a
+trait over a type is shaped and placed without its operand on both sides. Leaves alike in those too
+hold the same folds, and any of them gives the item its folds. A list under a leaf (a compound
+literal's) that designates one subobject twice keeps the later initializer (C99 6.7.8p19) and its
+semantic form drops the earlier, whose tokens only the syntactic leaf holds: a semantic leaf no
+syntactic leaf has the key of takes the leaves of its shape that hold all its places, and the list's
+own items pair by their keys, the overridden one with none. A node where the trees part, and
+everything under it, is paired with none.
 
 A node paired with no fold keeps its spelling where it needs none: das computes it as clang folds
 it. Where it may need one (an integer operation whose operands das computes and which itself it
