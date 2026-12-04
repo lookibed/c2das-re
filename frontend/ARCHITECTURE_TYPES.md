@@ -212,6 +212,19 @@ with none, where Dumper A refuses its width.
 
 ## 120. Attribute errors {#c-types-attribute-errors}
 
+clang applies a type-changing attribute while it builds the declaration's type, before any
+declaration attribute, so `c_type_attribute_error` asks for its error before the refusal of
+section 119. A `vector_size` whose declarator declares the specifiers' type itself (a name,
+parenthesised or not) is judged in clang's order: one argument, else its error at the name; a
+name in the argument no declaration binds, the undeclared identifier there; an element type of no
+integer or real floating type (`_Bool`, `void`, an enum, a struct or union, or a typedef of one),
+`invalid vector element type`; then the argument, which the parser keeps as `aligned`'s and the
+builder folds the same way: no integer constant, too large (2^60 bytes or more in its own
+signedness, or more than 2^32 - 1 elements), zero, or no multiple of the element's size (linux's
+`long double` 16 bytes, `c_clang_size`), each at the name; a negative one at the argument, a binary
+operator's own token for a binary one. One on a pointer, an array or a function, or inside a
+declarator's parentheses, keeps the refusal at the attribute or the name.
+
 A unit clang rejects for an attribute has no C-IR, so the judge first asks `c_attribute_error`
 for clang's error on each attribute of the declaration, in source order; the first one stands
 (`c_clang_error`) before any refusal of section 119. The checks run in clang's order. clang's parser

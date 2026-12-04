@@ -534,6 +534,76 @@ def test_attribute_errors_fallthrough_places(t : T?) {
     ])
 }
 
+[test(description = "a `vector_size` clang rejects - a wrong argument count, an element type of no integer or floating type, a size no integer constant, negative, zero, too large or no multiple of the element's - is clang's error at clang's place, before the type's refusal")]
+def test_attribute_errors_vector_size(t : T?) {
+    // clang accepts: the type stays refused at the declared name, as Dumper A refuses its spelling
+    for (row in [("typedef int v4 __attribute__((vector_size(16)));", "1:13"), ("typedef int v3ok __attribute__((vector_size(12)));", "1:13"),
+                 ("typedef char vb __attribute__((vector_size(1 << 30)));", "1:14"), ("typedef long double vl __attribute__((vector_size(32)));", "1:21"),
+                 ("typedef int vx __attribute__((vector_size(sizeof(int) * 4)));", "1:13")]) {
+        t |> equal(types_of(row._0), "error: t.c:{row._1}: the attribute 'vector_size', which changes a type, is not typed yet", row._0)
+    }
+    rejected_as_clang(t, [
+        // clang refuses, probe: vector_size_bad
+        ("typedef int v3 __attribute__((vector_size(6)));", "1:31: vector size not an integral multiple of component size"),
+        // clang refuses, probe: j2d_vs_zero
+        ("typedef int v0 __attribute__((vector_size(0)));", "1:31: zero vector size"),
+        // clang refuses, probe: j2d_vs_nonconst
+        ("int n = 8; typedef int vn __attribute__((vector_size(n)));", "1:42: vector_size attribute requires an integer constant"),
+        // clang refuses, probe: j2d_vs_float_size
+        ("typedef int vf __attribute__((vector_size(8.0)));", "1:31: vector_size attribute requires an integer constant"),
+        // clang refuses, probe: j2d_vs_str
+        ("typedef int vu __attribute__((vector_size(\"8\")));", "1:31: vector_size attribute requires an integer constant"),
+        // clang refuses, probe: j2d_vs_bad_elem
+        ("struct P \{ int a; \}; typedef struct P vs __attribute__((vector_size(8)));", "1:57: invalid vector element type 'struct P'"),
+        // clang refuses, probe: j2d_vs_bad_elem (union)
+        ("union U \{ int a; \}; typedef union U vu2 __attribute__((vector_size(8)));", "1:56: invalid vector element type 'union U'"),
+        // clang refuses, probe: j2d_vs_neg
+        ("typedef int vneg __attribute__((vector_size(-8)));", "1:45: vector must have non-negative size"),
+        // clang refuses, probe: j2d_vs_negbin
+        ("typedef int vneg __attribute__((vector_size(0 - 8)));", "1:47: vector must have non-negative size"),
+        // clang refuses, probe: j2d_vs_var
+        ("int v __attribute__((vector_size(6)));", "1:22: vector size not an integral multiple of component size"),
+        // clang refuses, probe: j2d_vs_spec
+        ("typedef __attribute__((vector_size(6))) int v3;", "1:24: vector size not an integral multiple of component size"),
+        // clang refuses, probe: j2d_vs_noarg
+        ("typedef int vz __attribute__((vector_size));", "1:31: 'vector_size' attribute takes one argument"),
+        // clang refuses, probe: j2d_vs_twoargs
+        ("typedef int vu __attribute__((vector_size(8, 8)));", "1:31: 'vector_size' attribute takes one argument"),
+        // clang refuses, probe: j2d_vs_toolarge61
+        ("typedef char vb __attribute__((vector_size(1LL << 61)));", "1:32: vector size too large"),
+        // clang refuses, probe: j2d_vs_toolargeu
+        ("typedef char vb __attribute__((vector_size(1ULL << 60)));", "1:32: vector size too large"),
+        // clang refuses, probe: j2d_vs_toolarge (elements)
+        ("typedef char vbig __attribute__((vector_size(4294967296LL * 2)));", "1:34: vector size too large"),
+        // clang refuses, probe: j2d_vs_bool
+        ("typedef _Bool vb __attribute__((vector_size(8)));", "1:33: invalid vector element type '_Bool'"),
+        // clang refuses, probe: j2d_vs_void
+        ("typedef void vv __attribute__((vector_size(8)));", "1:32: invalid vector element type 'void'"),
+        // clang refuses, probe: j2d_vs_enum
+        ("enum E \{ EA \}; typedef enum E ve __attribute__((vector_size(8)));", "1:49: invalid vector element type 'enum E'"),
+        // clang refuses, probe: j2d_vs_tdstruct
+        ("typedef struct \{ int a; \} S_t; typedef S_t vs __attribute__((vector_size(8)));", "1:62: invalid vector element type 'S_t'"),
+        // clang refuses, probe: j2d_vs_tdint
+        ("typedef int I; typedef I vi __attribute__((vector_size(6)));", "1:44: vector size not an integral multiple of component size"),
+        // clang refuses, probe: j2d_vs_ld_bad
+        ("typedef long double vl __attribute__((vector_size(8)));", "1:39: vector size not an integral multiple of component size"),
+        // clang refuses, probe: j2d_vs_ld_bad (float)
+        ("typedef float vfl __attribute__((vector_size(6)));", "1:34: vector size not an integral multiple of component size"),
+        // clang refuses, probe: j2d_vs_member
+        ("struct T \{ int a __attribute__((vector_size(6))); \};", "1:33: vector size not an integral multiple of component size"),
+        // clang refuses, probe: j2d_vs_order (type attributes before declaration attributes)
+        ("int v __attribute__((aligned(3), vector_size(6)));", "1:34: vector size not an integral multiple of component size"),
+        // clang refuses, probe: j2d_vs_undecl
+        ("typedef int vu __attribute__((vector_size(nosuch)));", "1:43: use of undeclared identifier 'nosuch'"),
+        // clang refuses, probe: j2d_vs_local
+        ("void f(void) \{ int v __attribute__((vector_size(6))); \}", "1:37: vector size not an integral multiple of component size"),
+        // clang refuses, probe: j2d_vs_param
+        ("void f(int v __attribute__((vector_size(6))));", "1:29: vector size not an integral multiple of component size"),
+        // clang refuses, probe: j2d_vs_paren
+        ("typedef int (vq) __attribute__((vector_size(6)));", "1:33: vector size not an integral multiple of component size")
+    ])
+}
+
 [test(description = "an attribute argument clang rejects - a non-string where clang's parser wants a string literal, a wrong argument count, an alignment no power of two, an unknown TLS model, a nonnull or format index out of the parameters - is clang's error at clang's place")]
 def test_attribute_errors_arguments(t : T?) {
     rejected_as_clang(t, [

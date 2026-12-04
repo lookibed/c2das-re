@@ -47,7 +47,7 @@ struct CParser {
     refusal : string    //!< the first refusal of a construct read whole, raised at the unit's end unless an error comes first
     int128_names : int2 //!< `__int128_t` and `__uint128_t`, typedef names of a refused type
     prototype_bindings : array<int2>    //!< each prototype scope's bindings at its close, (symbol, binding), a run per function declarator
-    attribute_values : table<int; int>  //!< per argument of an `aligned` attribute, its first token: the expression clang's parser reads there
+    attribute_values : table<int; int>  //!< per argument of an `aligned` or `vector_size` attribute, its first token: the expression clang's parser reads there
     hint_values : table<int; int>       //!< per loop option whose count clang's parser reads as an expression (`PpLoopOption.expr_first`), the expression's node
     hint_conflicts : table<int; tuple<annot : int; col : int; text : string>> //!< per loop whose hints' options disagree, its `for`, `while` or `do` token: their check's error, raised once the loop is read
     hinted_loops : table<int; int2>     //!< per loop whose hints hold such a count, its `for`, `while` or `do` token: the hints' annotation tokens, first and past the last, checked once the builder has the counts' values
@@ -420,14 +420,14 @@ def private spells(unit : CUnit; t : int; word : string) : bool {
     return same
 }
 
-//! the argument of each `aligned` in the attribute list of tokens `first` to `last`, read as an
+//! the argument of each `aligned` and `vector_size` in the attribute list of tokens `first` to `last`, read as an
 //! assignment expression into `p.attribute_values`, as clang's parser reads it; false with the error set
 def private attribute_values_read(var p : CParser; first, last : int) : bool {
     let resume = p.pos
     var depth = 0
     for (t in range(first, last)) {
         let k = p.unit.toks[t].kind
-        if (depth == 0 && (spells(p.unit, t, "aligned") || spells(p.unit, t, "__aligned__")) && t + 2 < last && p.unit.toks[t + 1].kind == int(CTok.LPAREN) && p.unit.toks[t + 2].kind != int(CTok.RPAREN)) {
+        if (depth == 0 && (spells(p.unit, t, "aligned") || spells(p.unit, t, "__aligned__") || spells(p.unit, t, "vector_size") || spells(p.unit, t, "__vector_size__")) && t + 2 < last && p.unit.toks[t + 1].kind == int(CTok.LPAREN) && p.unit.toks[t + 2].kind != int(CTok.RPAREN)) {
             p.pos = t + 2
             let n = c_assignment(p)
             return false if (p.failed)

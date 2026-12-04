@@ -400,6 +400,22 @@ def private array_of(var b : CTypes; elem, count : int) : int {
     return pooled(b, t)
 }
 
+//! Whether pool type `t` is linux's x87 `long double` or an array of them: clang's `long double` is
+//! 16 bytes aligned to 16 where the C-IR's 64-bit type and `sizeof` have 8.
+def c_is_x87(b : CTypes; t : int) : bool {
+    var u = b.unqualified[t]
+    while (b.pool[u].k == "array") {
+        u = b.unqualified[b.pool[u].elem]
+    }
+    return !is_msvc(b.tu.target) && b.pool[u].k == "float" && b.pool[u].spell == "long double"
+}
+
+//! The bytes clang gives a value of pool type `t`: `c_type_size`, an x87 `long double`'s 16.
+def c_clang_size(b : CTypes; t : int) : int64 {
+    let size = c_type_size(b, t)
+    return c_is_x87(b, t) && size > 0l ? size * 2l : size
+}
+
 //! The size in bytes pool type `t` has as clang lays it out: a scalar's width, a pointer's and a
 //! function's the pointer width, an enum's 4, an array its count of elements, a complete record its
 //! layout's; -1 for a type without one.
@@ -659,28 +675,137 @@ def private type_word(p : CParser; at : int) : int {
 //! One on a pointer, or after a pointer or function declarator, makes a vector of a pointer or a
 //! function, clang's error at the attribute, where the declarator's reader refuses it.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def c_type_attribute(p : CParser; specs, after, d : int) : int {
-    var found = -1
+def c_type_attribute(p : CParser; specs, after, d : int) : int => c_type_attribute_at(p, specs, after, d).x
+
+//! `c_type_attribute`'s token (x) with the declaration it stands on (y): -1 for the declaration's
+//! own specifiers or `after`, a parameter node for one in a parameter's declaration, -2 for one
+//! around the declarator's parentheses.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_type_attribute_at(p : CParser; specs, after, d : int) : int2 {
+    var found = int2(-1, -1)
     var top = CNode.D_NAME
     var n = d
-    while (n >= 0 && found < 0) {
+    while (n >= 0 && found.x < 0) {
         let node = p.ast.nodes[n]
         break if (node.kind != CNode.D_POINTER && node.kind != CNode.D_PAREN && node.kind != CNode.D_ARRAY && node.kind != CNode.D_FUNCTION)
         if (node.kind == CNode.D_PAREN) {
-            found = type_word(p, node.b)
+            found = int2(type_word(p, node.b), -2)
         } else {
             top = node.kind
         }
         var param = node.kind == CNode.D_FUNCTION && node.op != 2 ? node.b : -1
-        while (param >= 0 && found < 0) {
-            found = c_type_attribute(p, p.ast.nodes[param].a, p.ast.nodes[param].c, p.ast.nodes[param].b)
+        while (param >= 0 && found.x < 0) {
+            found = c_type_attribute_at(p, p.ast.nodes[param].a, p.ast.nodes[param].c, p.ast.nodes[param].b)
+            found.y = found.y == -1 ? param : found.y
             param = p.ast.nodes[param].next
         }
         n = node.a
     }
     let in_specs = type_word(p, specs)
     let past = top == CNode.D_POINTER || top == CNode.D_FUNCTION ? -1 : type_word(p, after)
-    return in_specs >= 0 ? in_specs : past >= 0 ? past : found
+    return in_specs >= 0 ? int2(in_specs, -1) : past >= 0 ? int2(past, -1) : found
+}
+
+// the type a `vector_size` on a declaration of specifiers `specs` and declarator `d` makes a vector
+// of, when the declarator declares the specifiers' type itself: x the pool type, -1 for one clang
+// takes no vector of, spelled as clang prints it; x -2 for one the builder does not judge
+def private vector_element(var b : CTypes; var p : CParser; specs, d : int) : tuple<t : int; spelled : string> {
+    let unjudged = (t = -2, spelled = "")
+    var n = d
+    while (n >= 0 && p.ast.nodes[n].kind == CNode.D_PAREN) {
+        n = p.ast.nodes[n].a
+    }
+    return unjudged if (n >= 0 && p.ast.nodes[n].kind != CNode.D_NAME)
+    var at = specs
+    while (at >= 0) {
+        let s = p.ast.nodes[at]
+        if (s.kind == CNode.SPEC_RECORD || s.kind == CNode.SPEC_ENUM) {
+            return unjudged if (s.a < 0)
+            let kind = s.kind == CNode.SPEC_ENUM ? "enum" : s.op == int(CTok.UNION) ? "union" : "struct"
+            return (t = -1, spelled = "{kind} {c_symbol_text(p.unit, s.a)}")
+        } elif (s.kind == CNode.SPEC_TYPEDEF_NAME) {
+            let named = b.typedefs?[s.a] ?? -1
+            return unjudged if (named < 0)
+            let u = b.unqualified[named]
+            let scalar = b.pool[u].k == "float" || b.pool[u].k == "int" && b.pool[u].spell != "_Bool"
+            return (t = scalar ? named : -1, spelled = c_symbol_text(p.unit, s.a))
+        } elif (s.kind == CNode.SPEC_TYPEOF_EXPR || s.kind == CNode.SPEC_TYPEOF_TYPE || s.kind == CNode.SPEC_KEYWORD && (s.op == int(CTok.COMPLEX) || s.op == int(CTok.ATOMIC))) {
+            return unjudged
+        }
+        at = s.next
+    }
+    var set = 0
+    at = specs
+    while (at >= 0) {
+        let k = p.ast.nodes[at].op
+        if (p.ast.nodes[at].kind == CNode.SPEC_KEYWORD && k >= int(CTok.VOID) && k <= int(CTok.BOOL)) {
+            set |= k == int(CTok.LONG) && (set & bit(CTok.LONG)) != 0 ? LONG_LONG : 1 << (k - int(CTok.VOID))
+        }
+        at = p.ast.nodes[at].next
+    }
+    let t = builtin_type(b, set)
+    return unjudged if (t < 0)
+    return (t = b.pool[t].spell == "_Bool" || b.pool[t].k == "void" ? -1 : t, spelled = b.pool[t].spell)
+}
+
+// the token clang reports a `vector_size` argument at whose expression `n` starts at token `a`: a
+// binary operator's own token, the last of its kind at the argument's top level, else `a`
+def private vector_argument_place(p : CParser; n, a : int) : int {
+    return a if (p.ast.nodes[n].kind != CNode.BINARY)
+    var place = a
+    var depth = 0
+    var k = a
+    while (k < length(p.unit.toks) && (depth > 0 || p.unit.toks[k].kind != int(CTok.RPAREN) && p.unit.toks[k].kind != int(CTok.COMMA))) {
+        let kind = p.unit.toks[k].kind
+        place = depth == 0 && kind == p.ast.nodes[n].op ? k : place
+        depth += kind == int(CTok.LPAREN) ? 1 : kind == int(CTok.RPAREN) ? -1 : 0
+        k++
+    }
+    return place
+}
+
+//! clang's error on the type-changing attribute `found` (`c_type_attribute_at`) of a declaration of
+//! specifiers `specs` and declarator `d`, with the token it stands at; at -1 for none or one the
+//! builder does not judge, and the error already set for a name in the argument no declaration binds.
+//! A `vector_size` is judged in clang's order: its argument count, the argument's names, the
+//! element type, the argument's value (an integer constant, not negative, under 2^60 bytes, not
+//! zero, a multiple of the element's size, no more than 2^32 - 1 elements).
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def c_type_attribute_error(var b : CTypes; var p : CParser; found : int2; specs, d : int) : tuple<at : int; what : string> {
+    let none = (at = -1, what = "")
+    return none if (found.y == -2)
+    let own = found.y < 0
+    return vector_size_error(b, p, found.x, own ? specs : p.ast.nodes[found.y].a, own ? d : p.ast.nodes[found.y].b)
+}
+
+// clang's error on `vector_size` named at `t` of a declaration of specifiers `specs` and declarator
+// `d` (`c_type_attribute_error`)
+def private vector_size_error(var b : CTypes; var p : CParser; t, specs, d : int) : tuple<at : int; what : string> {
+    let none = (at = -1, what = "")
+    let word = attribute_word(c_spelling(p.unit, t))
+    return none if (word != "vector_size")
+    let args <- attribute_arguments(p, t)
+    return (at = t, what = "'vector_size' attribute takes one argument") if (length(args) != 1)
+    let n = p.attribute_values?[args[0]] ?? -1
+    var v = 0l
+    var ty = -1
+    b.attribute_argument = true
+    let folded = n >= 0 && invoke(b.fold_type, b, p, n, v, ty)
+    b.attribute_argument = false
+    return (at = args[0], what = "") if (!empty(b.err))
+    let elem = vector_element(b, p, specs, d)
+    return none if (elem.t == -2)
+    return (at = t, what = "invalid vector element type '{elem.spelled}'") if (elem.t < 0)
+    return (at = t, what = "vector_size attribute requires an integer constant") if (!folded)
+    let signed = b.pool[ty].is_signed
+    return (at = vector_argument_place(p, n, args[0]), what = "vector must have non-negative size") if (signed && v < 0l)
+    let too_large = signed ? v >= 1152921504606846976l : uint64(v) >= 2305843009213693952ul
+    return (at = t, what = "vector size too large") if (too_large)
+    return (at = t, what = "zero vector size") if (v == 0l)
+    let size = c_clang_size(b, elem.t)
+    return (at = t, what = "vector size not an integral multiple of component size") if (size <= 0l || uint64(v) % uint64(size) != 0ul)
+    return (at = t, what = "vector size too large") if (uint64(v) / uint64(size) > 4294967295ul)
+    return none
 }
 
 //! What the builder knows of the declaration an attribute is judged on.

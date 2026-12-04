@@ -672,9 +672,14 @@ def private type_attributes_named(var r : CIr; var p : CParser; specs, id : int)
     var at = id
     while (at >= 0) {
         let node = p.ast.nodes[at]
-        let t = c_type_attribute(p, at == id ? specs : -1, node.d, node.a)
-        if (t >= 0) {
-            c_refuse(r, p, name_tok(p, node.a, node.tok), "the attribute '{c_spelling(p.unit, t)}', which changes a type,")
+        let t = c_type_attribute_at(p, at == id ? specs : -1, node.d, node.a)
+        if (t.x >= 0) {
+            let error = c_type_attribute_error(r, p, t, specs, node.a)
+            if (error.at >= 0) {
+                c_clang_error(r, c_where(p.unit, error.at), error.what)
+                return false
+            }
+            c_refuse(r, p, name_tok(p, node.a, node.tok), "the attribute '{c_spelling(p.unit, t.x)}', which changes a type,")
             return false
         }
         at = node.next

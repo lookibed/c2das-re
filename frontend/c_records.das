@@ -152,22 +152,6 @@ def private required_align(b : CTypes; t : int) : int {
     return req
 }
 
-// whether pool type `t` is linux's x87 `long double` or an array of them, whose `long double` is
-// 16 bytes aligned to 16 in a record, where the C-IR's type and `sizeof` have 8
-def private is_x87(b : CTypes; t : int) : bool {
-    var u = b.unqualified[t]
-    while (b.pool[u].k == "array") {
-        u = b.unqualified[b.pool[u].elem]
-    }
-    return !is_msvc(b.tu.target) && b.pool[u].k == "float" && b.pool[u].spell == "long double"
-}
-
-// the bytes clang lays a member of pool type `t` out in: an x87 `long double`'s 16
-def private member_size(b : CTypes; t : int) : int64 {
-    let size = c_type_size(b, t)
-    return is_x87(b, t) && size > 0l ? size * 2l : size
-}
-
 // the alignment an `ms_struct` record gives a member that is no bit-field, before `packed`, its
 // `aligned` and `#pragma pack`: at least the size of its element type when that is an integer or
 // floating type of a power-of-two size, through typedefs and arrays, as clang's record layout rounds
@@ -184,7 +168,7 @@ def private ms_builtin_align(b : CTypes; t : int) : int {
 
 // the alignment clang gives a member of pool type `t` below any `aligned` typedef: an x87 `long
 // double`'s 16
-def private member_align(b : CTypes; t : int) : int => is_x87(b, t) ? 16 : max(c_type_align(b, t), 1)
+def private member_align(b : CTypes; t : int) : int => c_is_x87(b, t) ? 16 : max(c_type_align(b, t), 1)
 
 //! The `aligned` value a typedef declaration's specifier list `specs` and its init-declarator's
 //! attribute list `attrs` give it, 0 for none; -1 with the error set for one the builder refuses.
@@ -273,7 +257,7 @@ def private add_member(var b : CTypes; var p : CParser; t : int; name : string; 
     let flexible = width < 0 && b.pool[u].k == "array" && b.pool[u].count < 0
     let typed = aligns.x <= 0 ? member_align(b, t) : is_msvc(b.tu.target) ? aligns.y : aligns.x
     let align = rec.ms_struct && width < 0 ? max(typed, ms_builtin_align(b, t)) : typed
-    var m = CLayoutMember(name = name, size = member_size(b, t), align = align, is_bitfield = width >= 0, width = max(width, 0), is_flexible = flexible, packed = packed, aligned = aligned, required_align = max(required_align(b, t), aligns.x), at = c_where(p.unit, tok))
+    var m = CLayoutMember(name = name, size = c_clang_size(b, t), align = align, is_bitfield = width >= 0, width = max(width, 0), is_flexible = flexible, packed = packed, aligned = aligned, required_align = max(required_align(b, t), aligns.x), at = c_where(p.unit, tok))
     rec.members |> push(m)
     var f = CirField(name = name, t = t, is_bitfield = width >= 0, bit_w = max(width, 0))
     f.dims <- dims
@@ -283,25 +267,33 @@ def private add_member(var b : CTypes; var p : CParser; t : int; name : string; 
 // member declaration `m` of a record into `fields` and `rec`: its specifiers' type, then each
 // member declarator's type, name and bit width; one with no declarator is an anonymous member,
 // a record with no tag; false with the error set for any other member it does not type
-// the first type-changing attribute of member declaration `m`, its specifiers' or a declarator's;
-// -1 for none: Dumper A refuses the type's spelling at the record's tag
+// the first type-changing attribute of member declaration `m`, its specifiers' or a declarator's,
+// x -1 for none (Dumper A refuses the type's spelling at the record's tag); y where it stands
+// (`c_type_attribute_at`), z the member declarator it is judged with
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def private member_type_attribute(p : CParser; m : int) : int {
-    var found = c_type_attribute(p, p.ast.nodes[m].a, -1, -1)
+def private member_type_attribute(p : CParser; m : int) : int3 {
+    var found = c_type_attribute_at(p, p.ast.nodes[m].a, -1, -1)
     var x = p.ast.nodes[m].b
-    while (x >= 0 && found < 0) {
-        found = c_type_attribute(p, -1, p.ast.nodes[x].c, p.ast.nodes[x].a)
+    var d = p.ast.nodes[m].b >= 0 ? p.ast.nodes[p.ast.nodes[m].b].a : -1
+    while (x >= 0 && found.x < 0) {
+        found = c_type_attribute_at(p, -1, p.ast.nodes[x].c, p.ast.nodes[x].a)
+        d = p.ast.nodes[x].a
         x = p.ast.nodes[x].next
     }
-    return found
+    return int3(found.x, found.y, d)
 }
 
 [arch(at="ARCHITECTURE_RECORDS.md#c-records-members")]
 def private member_declaration(var b : CTypes; var p : CParser; m, tag : int; var fields : array<CirField>; var rec : CLayoutRecord) : bool {
     let md = p.ast.nodes[m]
     let typed = member_type_attribute(p, m)
-    if (typed >= 0) {
-        c_refuse(b, p, tag, "the attribute '{c_spelling(p.unit, typed)}', which changes a type,")
+    if (typed.x >= 0) {
+        let error = c_type_attribute_error(b, p, typed.xy, md.a, typed.z)
+        if (error.at >= 0) {
+            c_clang_error(b, c_where(p.unit, error.at), error.what)
+            return false
+        }
+        c_refuse(b, p, tag, "the attribute '{c_spelling(p.unit, typed.x)}', which changes a type,")
         return false
     }
     let base = c_specifier_type(b, p, md.a)
