@@ -556,6 +556,22 @@ def private alignment_unread(var r : CIr; var p : CParser; specs, id : int) : bo
     return false
 }
 
+// false with clang's error set when the attributes `at` of a null statement hold a `fallthrough`
+// outside every switch
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def private fallthrough_placed(var r : CIr; p : CParser; at : int) : bool {
+    var misplaced = -1
+    c_each_attribute(p, at) $(t) {
+        let word = c_spelling(p.unit, t)
+        if (misplaced < 0 && r.switch_t < 0 && (word == "fallthrough" || word == "__fallthrough__")) {
+            misplaced = t
+        }
+    }
+    return true if (misplaced < 0)
+    c_clang_error(r, c_where(p.unit, misplaced), "fallthrough annotation is outside switch statement")
+    return false
+}
+
 // the kind of declaration an init-declarator of type `t` makes, which its attributes are judged at
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def private declaration_site(r : CIr; t : int; typedef_decl, automatic : bool) : CAttrSite {
@@ -566,9 +582,14 @@ def private declaration_site(r : CIr; t : int; typedef_decl, automatic : bool) :
 }
 
 // whether the attributes of specifiers `specs` and of init-declarator `id`, after it and inside its
-// declarator, are taken at `site` on a name the unit defines or not; false with the error set at the first one refused
+// declarator, are taken at `site` (in a block when `local`); false with the error set at the first one clang rejects or refused
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def private judged(var r : CIr; var p : CParser; specs, id : int; site : CAttrSite) : bool => c_judged_attributes(r, p, specs, id, site, key_exists(r.defined_names, name_of(p, p.ast.nodes[id].a)))
+def private judged(var r : CIr; var p : CParser; specs, id : int; site : CAttrSite; local : bool) : bool {
+    let name = name_of(p, p.ast.nodes[id].a)
+    let internal = has_storage(p, specs, CTok.STATIC) || key_exists(r.linkage_names, name)
+    let decl = CAttrDecl(site = site, defined = key_exists(r.defined_names, name), internal = internal, local = local, thread_local = has_storage(p, specs, CTok.THREAD_LOCAL), name = name)
+    return c_judged_attributes(r, p, specs, id, decl)
+}
 
 // declaration node `decl` in Dumper A's order, per init-declarator its type, then its
 // initializer's or its parameters' types; `fn` the function holding a block declaration ("" at file
@@ -606,7 +627,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let declared = c_declarator_type(r, p, base, d, false, init_node)
         r.vla_sizes = false
         var t = c_sized_by_initializer(r, p, declared, d, init_node)
-        return false if (t < 0 || !judged(r, p, n.a, id, declaration_site(r, t, typedef_decl, local && !is_static && !is_extern)))
+        return false if (t < 0 || !judged(r, p, n.a, id, declaration_site(r, t, typedef_decl, local && !is_static && !is_extern), local))
         r.anchor_at = at
         if (typedef_decl) {
             // an `aligned` the builder refuses has set the unit's error, which ends it
@@ -766,6 +787,7 @@ def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
         ok = st.e != null
     } elif (n.kind == CNode.NULL_STMT || (n.kind == CNode.ASM && asm_barrier(p, n))) {
         st.s = "null"
+        ok = n.kind != CNode.NULL_STMT || fallthrough_placed(r, p, n.d)
     } elif (n.kind == CNode.GOTO) {
         st.s = "goto"
         st.label_name = c_symbol_text(p.unit, n.a)
@@ -963,7 +985,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     let sym = c_declarator_name(p.ast, d)
     let name = c_symbol_text(p.unit, sym)
     let old_style = p.ast.nodes[f].op == 2
-    return false if (!judged(r, p, n.a, n.b, CAttrSite.FUNCTION) || redeclares_constant_p(r, p, name, name_tok(p, d, n.tok)))
+    return false if (!judged(r, p, n.a, n.b, CAttrSite.FUNCTION, false) || redeclares_constant_p(r, p, name, name_tok(p, d, n.tok)))
     var typed : array<int>
     var names : array<string>
     return false if (old_style && !old_style_types(r, p, n, f, typed, names))

@@ -401,7 +401,7 @@ def private attribute(var p : CParser) : int {
 
 //! clang's GNU attribute arguments that must be string literals, a bit per argument: clang 22's
 //! generated `CLANG_ATTR_STRING_LITERAL_ARG_LIST` for the GNU spelling
-let private ATTR_STRING_ARGS <- {
+let ATTR_STRING_ARGS <- {
     "__arm_agnostic" => 4294967295u, "__arm_in" => 4294967295u, "__arm_inout" => 4294967295u, "__arm_new" => 4294967295u,
     "__arm_out" => 4294967295u, "__arm_preserves" => 4294967295u, "abi_tag" => 4294967295u, "acquire_handle" => 1u,
     "alias" => 1u, "allocate" => 1u, "annotate" => 1u, "annotate_type" => 1u, "blocks" => 1u, "btf_decl_tag" => 1u,

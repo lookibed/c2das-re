@@ -550,6 +550,8 @@ enum CAttrSite {
     AUTOMATIC
     TYPEDEF
     UNION
+    MEMBER
+    PARAMETER
     OTHER
 }
 
@@ -567,7 +569,7 @@ let private REFUSED_ATTRIBUTES <- {
     "ifunc" => [CAttrSite.FUNCTION],
     "naked" => [CAttrSite.FUNCTION],
     "alias" => [CAttrSite.FUNCTION, CAttrSite.STATIC_OBJECT],
-    "weakref" => [CAttrSite.FUNCTION, CAttrSite.STATIC_OBJECT],
+    "weakref" => [CAttrSite.FUNCTION, CAttrSite.STATIC_OBJECT, CAttrSite.PARAMETER],
     "cleanup" => [CAttrSite.AUTOMATIC],
     "transparent_union" => [CAttrSite.UNION]
 }
@@ -633,21 +635,191 @@ def c_each_declaration_attribute(p : CParser; specs, id : int; blk : block<(name
     }
 }
 
+//! What the builder knows of the declaration an attribute is judged on.
+struct CAttrDecl {
+    site : CAttrSite
+    defined : bool = true //!< the unit defines the declared name
+    internal : bool //!< the name has internal linkage, or none as a block's `static`
+    local : bool //!< declared in a block
+    thread_local : bool
+    name : string
+}
+
+// the first token of each argument of the attribute named at token `t`
+def private attribute_arguments(p : CParser; t : int) : array<int> {
+    var args : array<int>
+    return <- args if (t + 1 >= length(p.unit.toks) || p.unit.toks[t + 1].kind != int(CTok.LPAREN))
+    var depth = 0
+    var first = true
+    for (k in range(t + 2, length(p.unit.toks))) {
+        let kind = p.unit.toks[k].kind
+        break if (depth == 0 && kind == int(CTok.RPAREN))
+        if (depth == 0 && kind == int(CTok.COMMA)) {
+            first = true
+            continue
+        }
+        if (first) {
+            args |> push(k)
+            first = false
+        }
+        depth += kind == int(CTok.LPAREN) ? 1 : kind == int(CTok.RPAREN) ? -1 : 0
+    }
+    return <- args
+}
+
+// the parameter count of function init-declarator `id` and whether it is variadic; x -1 for a
+// declarator with no prototype or no function
+def private declared_parameters(b : CTypes; p : CParser; id : int) : int2 {
+    let f = id < 0 ? -1 : c_name_function(p.ast, p.ast.nodes[id].a)
+    return int2(-1, 0) if (!c_has_prototype(p, f))
+    var count = 0
+    var param = c_is_void_list(b, p, p.ast.nodes[f].b) ? -1 : p.ast.nodes[f].b
+    while (param >= 0) {
+        count++
+        param = p.ast.nodes[param].next
+    }
+    return int2(count, p.ast.nodes[f].op == 1 ? 1 : 0)
+}
+
+// clang's error on the declaration attribute `word` is written on, at its name
+def private site_error(word : string; decl : CAttrDecl) : string {
+    let s = decl.site
+    let unnamed = s == CAttrSite.AUTOMATIC || s == CAttrSite.TYPEDEF || s == CAttrSite.PARAMETER
+    if (word == "fallthrough") {
+        return "'fallthrough' attribute cannot be applied to a declaration"
+    } elif (word == "weak" && (s == CAttrSite.AUTOMATIC || decl.internal && (s == CAttrSite.FUNCTION || s == CAttrSite.STATIC_OBJECT))) {
+        return "weak declaration cannot have internal linkage"
+    } elif (word == "weakref" && decl.local && (s == CAttrSite.AUTOMATIC || s == CAttrSite.STATIC_OBJECT)) {
+        return "weakref declaration of '{decl.name}' must be in a global context"
+    } elif (word == "no_sanitize" && unnamed) {
+        return "'no_sanitize' attribute only applies to functions, Objective-C methods, and global variables"
+    } elif (word == "section" && (unnamed || s == CAttrSite.MEMBER)) {
+        return "'section' attribute only applies to functions, global variables, Objective-C methods, and Objective-C properties"
+    } elif (word == "tls_model" && (unnamed || s == CAttrSite.FUNCTION || s == CAttrSite.STATIC_OBJECT && !decl.thread_local)) {
+        return "'tls_model' attribute only applies to thread-local variables"
+    }
+    return ""
+}
+
+// clang's error on the argument count of attribute `word` with `n` arguments, at its name
+def private count_error(word : string; n : int) : string {
+    if (word == "aligned" && n > 1) {
+        return "'aligned' attribute takes no more than 1 argument"
+    } elif (word == "annotate" && n == 0) {
+        return "'annotate' attribute takes at least 1 argument"
+    } elif ((word == "section" || word == "tls_model") && n != 1) {
+        return "'{word}' attribute takes one argument"
+    }
+    return ""
+}
+
+// clang's error on a parameter index argument of `nonnull` or `format` on a function of
+// `params` (x the count, y 1 when variadic), at the attribute's name
+def private index_error(p : CParser; word : string; args : array<int>; params : int2) : string {
+    return "" if (params.x < 0)
+    if (word == "nonnull") {
+        for (i, a in count(), args) {
+            let v = c_integer_literal(c_spelling(p.unit, a))
+            return "'nonnull' attribute parameter {i + 1} is out of bounds" if (v == 0 || v > params.x && params.y == 0)
+        }
+    } elif (word == "format" && length(args) == 3) {
+        let index = c_integer_literal(c_spelling(p.unit, args[1]))
+        let first = c_integer_literal(c_spelling(p.unit, args[2]))
+        return "'format' attribute parameter 2 is out of bounds" if (index == 0 || index > params.x)
+        return "'format' attribute parameter 3 is out of bounds" if (first > 0 && params.y == 1 && first != params.x + 1)
+    }
+    return ""
+}
+
+// clang's error on the value of `aligned` or `tls_model` argument token `a`, with the token it stands at
+def private value_error(p : CParser; word : string; t, a : int) : tuple<at : int; what : string> {
+    let single = p.unit.toks[a + 1].kind == int(CTok.RPAREN)
+    if (word == "aligned") {
+        return (at = a, what = "'aligned' attribute requires integer constant") if (p.unit.toks[a].kind == int(CTok.STRING_LITERAL))
+        let v = c_integer_literal(c_spelling(p.unit, a))
+        return (at = t, what = "requested alignment is not a power of 2") if (single && v >= 0 && (v == 0 || (v & (v - 1)) != 0))
+    } elif (word == "tls_model" && single) {
+        let model = c_spelling(p.unit, a)
+        let known = model == "\"global-dynamic\"" || model == "\"local-dynamic\"" || model == "\"initial-exec\"" || model == "\"local-exec\""
+        return (at = a, what = "tls_model must be \"global-dynamic\", \"local-dynamic\", \"initial-exec\" or \"local-exec\"") if (!known)
+    }
+    return (at = -1, what = "")
+}
+
+//! clang's error on the attribute named at token `t` of declaration `decl`, in clang's order: an
+//! argument clang's parser wants a string literal, the declaration kind, the argument count, an
+//! argument's value; `what` "" for none, else the token it stands at.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def c_attribute_error(b : CTypes; p : CParser; t, id : int; decl : CAttrDecl) : tuple<at : int; what : string> {
+    let name = c_spelling(p.unit, t)
+    let word = length(name) > 4 && starts_with(name, "__") && ends_with(name, "__") ? slice(name, 2, length(name) - 2) : name
+    let args <- attribute_arguments(p, t)
+    let strings = ATTR_STRING_ARGS?[word] ?? 0u
+    for (i, a in count(), args) {
+        if (i < 32 && (strings & (1u << uint(i))) != 0u && p.unit.toks[a].kind != int(CTok.STRING_LITERAL)) {
+            return (at = a, what = "expected string literal as argument of '{word}' attribute")
+        }
+    }
+    let site = site_error(word, decl)
+    return (at = t, what = site) if (!empty(site))
+    let wrong_count = count_error(word, length(args))
+    return (at = t, what = wrong_count) if (!empty(wrong_count))
+    if (length(args) == 1) {
+        let value = value_error(p, word, t, args[0])
+        return value if (value.at >= 0)
+    }
+    let index = decl.site == CAttrSite.FUNCTION ? index_error(p, word, args, declared_parameters(b, p, id)) : ""
+    return (at = t, what = index) if (!empty(index))
+    return (at = -1, what = "")
+}
+
 //! False with the error set when the attributes of specifiers `specs` and of init-declarator `id`
-//! (-1 for none, as for a tag's own list), written at `site` on a name the unit defines or not,
-//! hold one the builder refuses there; the first is reported, at its name.
+//! (-1 for none, as for a tag's own list), written on declaration `decl`, hold one clang rejects -
+//! the first, clang's error at clang's place - or else one the builder refuses there, the first
+//! reported at its name.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def c_judged_attributes(var b : CTypes; p : CParser; specs, id : int; site : CAttrSite; defined : bool = true) : bool {
+def c_judged_attributes(var b : CTypes; p : CParser; specs, id : int; decl : CAttrDecl) : bool {
+    var error = (at = -1, what = "")
     var refused = -1
     c_each_declaration_attribute(p, specs, id) $(t) {
-        if (refused < 0 && c_attribute_verdict(c_spelling(p.unit, t), site, defined) == CAttrVerdict.REFUSE) {
+        if (error.at < 0) {
+            error = c_attribute_error(b, p, t, id, decl)
+        }
+        if (refused < 0 && c_attribute_verdict(c_spelling(p.unit, t), decl.site, decl.defined) == CAttrVerdict.REFUSE) {
             refused = t
         }
+    }
+    if (error.at >= 0) {
+        c_clang_error(b, c_where(p.unit, error.at), error.what)
+        return false
     }
     return true if (refused < 0)
     refuse(b, p, refused, "the attribute '{c_spelling(p.unit, refused)}', which acts outside the C-IR,")
     return false
 }
+
+//! The value of integer literal spelling `s` (decimal, octal or hexadecimal, a suffix aside); -1 for
+//! any other spelling.
+def c_integer_literal(s : string) : int {
+    let lower = to_lower(s)
+    var end = length(lower)
+    peek_data(lower) $(text) {
+        while (end > 0 && (text[end - 1] == uint8('u') || text[end - 1] == uint8('l'))) {
+            end--
+        }
+    }
+    let digits = slice(lower, 0, end)
+    let hex = starts_with(digits, "0x")
+    let base = hex ? 16 : starts_with(digits, "0") && length(digits) > 1 ? 8 : 10
+    var v = 0
+    for (ch in hex ? slice(digits, 2) : digits) {
+        let d = is_number(ch) ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : 99
+        return -1 if (d >= base || v > 0x7FFFFFF)
+        v = v * base + d
+    }
+    return empty(digits) ? -1 : v
+}
+
 
 // the pool type specifier `at` names, a typedef name's, a `typeof` type name's, a struct's, union's
 // or enum's; -1 with the error set for one the builder does not type
@@ -1006,7 +1178,8 @@ def c_parameter_type(var b : CTypes; var p : CParser; specs, d : int) : int {
 //! The adjusted pool type of parameter node `param`: an array or a function is a pointer.
 def c_param_type(var b : CTypes; var p : CParser; param : int) : int {
     let n = p.ast.nodes[param]
-    return -1 if (!c_plain_attributes(b, p, n.c))
+    let decl = CAttrDecl(site = CAttrSite.PARAMETER)
+    return -1 if (!c_plain_attributes(b, p, n.c) || !c_judged_attributes(b, p, n.a, -1, decl) || !c_judged_attributes(b, p, n.c, -1, decl))
     return c_parameter_type(b, p, n.a, n.b)
 }
 

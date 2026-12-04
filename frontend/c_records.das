@@ -46,28 +46,6 @@ def private new_tag(var b : CTypes; kind, name : string) : int {
     return c_pool_type(b, t)
 }
 
-// the value of integer literal spelling `s` (decimal, octal or hexadecimal, a suffix aside); -1 for
-// any other spelling
-def private literal_value(s : string) : int {
-    let lower = to_lower(s)
-    var end = length(lower)
-    peek_data(lower) $(text) {
-        while (end > 0 && (text[end - 1] == uint8('u') || text[end - 1] == uint8('l'))) {
-            end--
-        }
-    }
-    let digits = slice(lower, 0, end)
-    let hex = starts_with(digits, "0x")
-    let base = hex ? 16 : starts_with(digits, "0") && length(digits) > 1 ? 8 : 10
-    var v = 0
-    for (ch in hex ? slice(digits, 2) : digits) {
-        let d = is_number(ch) ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : 99
-        return -1 if (d >= base || v > 0x7FFFFFF)
-        v = v * base + d
-    }
-    return empty(digits) ? -1 : v
-}
-
 // whether an attribute of list `at` holds the word `word`
 def private has_word(p : CParser; at : int; word : string) : bool {
     var n = at
@@ -100,7 +78,7 @@ def c_layout_attributes(var b : CTypes; var p : CParser; at : int; var packed : 
                 } elif (word == "aligned" || word == "__aligned__") {
                     var v = 16
                     if (t + 1 <= node.b && c_spelling(p.unit, t + 1) == "(") {
-                        v = t + 3 <= node.b && c_spelling(p.unit, t + 3) == ")" ? literal_value(c_spelling(p.unit, t + 2)) : -1
+                        v = t + 3 <= node.b && c_spelling(p.unit, t + 3) == ")" ? c_integer_literal(c_spelling(p.unit, t + 2)) : -1
                         if (v < 0) {
                             c_refuse(b, p, t, "an `aligned` attribute of other than an integer literal")
                             return false
@@ -312,7 +290,8 @@ def private member_declaration(var b : CTypes; var p : CParser; m : int; var fie
     return false if (base < 0)
     var packed = false
     var aligned = 0
-    return false if (!c_layout_attributes(b, p, md.a, packed, aligned))
+    let member = CAttrDecl(site = CAttrSite.MEMBER)
+    return false if (!c_judged_attributes(b, p, md.a, -1, member) || !c_layout_attributes(b, p, md.a, packed, aligned))
     if (md.b < 0) {
         let u = b.unqualified[base]
         var spec = md.a
@@ -334,7 +313,7 @@ def private member_declaration(var b : CTypes; var p : CParser; m : int; var fie
         return false if (t < 0)
         var own_packed = packed
         var own_aligned = aligned
-        return false if (!c_layout_attributes(b, p, node.c, own_packed, own_aligned))
+        return false if (!c_judged_attributes(b, p, node.c, -1, member) || !c_layout_attributes(b, p, node.c, own_packed, own_aligned))
         var width = -1
         if (node.b >= 0) {
             let k = b.pool[b.unqualified[t]].k
@@ -404,7 +383,7 @@ def private build_record(var b : CTypes; var p : CParser; n, pt : int) : bool {
         b.library_tags[pt] = true
     }
     var rec = CLayoutRecord(dialect = is_msvc(b.tu.target) ? "msvc" : "linux", is_union = node.op == int(CTok.UNION), pack = pack_at(p, node.tok), at = c_where(p.unit, node.tok))
-    let judged = library || c_judged_attributes(b, p, node.d, -1, rec.is_union ? CAttrSite.UNION : CAttrSite.OTHER)
+    let judged = library || c_judged_attributes(b, p, node.d, -1, CAttrDecl(site = rec.is_union ? CAttrSite.UNION : CAttrSite.OTHER))
     return false if (!judged || !c_layout_attributes(b, p, node.d, rec.packed, rec.aligned))
     rec.ms_struct = has_word(p, node.d, "ms_struct") || has_word(p, node.d, "__ms_struct__") || ms_struct_at(p, node.tok)
     var fields : array<CirField>

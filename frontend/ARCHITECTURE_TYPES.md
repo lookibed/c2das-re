@@ -167,15 +167,16 @@ parenthesis depth, in source order. A name is judged in its `__x__` spelling as 
 
 Each declaration's attributes are judged by the kind of declaration they land on (`CAttrSite`): a
 function's declaration or definition, a variable of static storage duration, a block's automatic
-variable, a typedef (a union's typedef is a union), a union's tag, and every other place - a
-struct or enum tag, a member, a parameter, an enumerator. The attributes of the specifiers, after
+variable, a typedef (a union's typedef is a union), a union's tag, a member, a parameter, and
+every other place - a struct or enum tag, an enumerator. The attributes of the specifiers, after
 the declarator, on its pointers and around its parentheses are the declaration's, as clang
 attaches them; a record's own list is its tag's, judged when the record is built.
 
 `c_attribute_verdict` is the one table. An attribute whose effect the converted program would not
 have is refused at the sites clang attaches it at, which are the places Dumper A refuses it:
 `constructor`, `destructor`, `ifunc` and `naked` on a function, `alias` and `weakref` on a
-function or a variable of static storage, `cleanup` on an automatic variable, `transparent_union`
+function or a variable of static storage, `weakref` on a parameter (clang makes the parameter a
+weak reference; Dumper A refuses it as an alias), `cleanup` on an automatic variable, `transparent_union`
 on a union, and `weak` on a function or a variable of static storage the unit never defines - a
 name with no function body and no object definition at file scope, `defined_names`, which the walk
 of the file-scope names collects before the first declaration is built: its value there is null,
@@ -204,3 +205,25 @@ clang takes the two as overloads. `aligned` on a variable is refused at the vari
 attribute after a declarator is refused at the declaration's name, where Dumper A refuses the
 type's spelling. A packed or aligned enum is refused at its tag's name, the keyword for an enum
 with none, where Dumper A refuses its width.
+
+
+## 120. Attribute errors {#c-types-attribute-errors}
+
+A unit clang rejects for an attribute has no C-IR, so the judge first asks `c_attribute_error`
+for clang's error on each attribute of the declaration, in source order; the first one stands
+(`c_clang_error`) before any refusal of section 119. The checks run in clang's order. An argument
+clang's parser wants a string literal (`ATTR_STRING_ARGS`, clang's generated table) is rejected at
+that argument. Then the declaration kind, at the name: `fallthrough` on any declaration, `weak` on
+an automatic variable or a name of internal linkage (its own `static`, or a `static` before it),
+`weakref` in a block, `no_sanitize` on an automatic variable or a typedef, `section` on an
+automatic variable, `tls_model` on anything but a `_Thread_local` variable. Then the argument
+count, at the name: `aligned` takes at most one, `annotate` at least one, `section` and
+`tls_model` exactly one. Then a value: an `aligned` string argument (at the argument), an
+`aligned` integer literal that is no power of two (at the name), a `tls_model` other than clang's
+four models (at the argument), and on a prototyped function a `nonnull` index of 0 or past the
+parameters of a non-variadic function, a `format` string index of 0 or past the parameters, or a
+non-zero first-argument index of a variadic function other than one past them (at the name).
+A member's and a parameter's lists are judged the same way, as
+the member and the parameter are built. A null statement's `fallthrough` outside every switch is
+clang's error at its name. Each kind and argument shape is clang's, probed against a neighbour
+clang accepts; an argument that is no single literal is not evaluated.
