@@ -324,6 +324,8 @@ def test_attribute_verdicts(t : T?) {
 def test_attribute_refusals(t : T?) {
     let tail = ", which acts outside the C-IR, is not typed yet"
     t |> equal(types_of("__attribute__((cold, __constructor__)) void f(void);"), "error: t.c:1:22: the attribute '__constructor__'{tail}")
+    t |> equal(types_of("__attribute__((naked, constructor)) void f(void);"), "error: t.c:1:16: the attribute 'naked'{tail}")
+    t |> equal(types_of("__attribute__((unknown_attribute(constructor), cold)) void f(void);"), "void func:0::false")
     t |> equal(types_of("void f(void) __attribute__((destructor));"), "error: t.c:1:29: the attribute 'destructor'{tail}")
     t |> equal(types_of("void * __attribute__((naked)) f(void);"), "error: t.c:1:23: the attribute 'naked'{tail}")
     t |> equal(types_of("int (__attribute__((ifunc(\"r\"))) f)(void);"), "error: t.c:1:21: the attribute 'ifunc'{tail}")
