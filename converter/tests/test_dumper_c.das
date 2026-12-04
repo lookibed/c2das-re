@@ -1088,6 +1088,8 @@ def test_dumper_c_attributes_refused(t : T?) {
         ("aligned_ptr_alignof.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int x = 6; int * __attribute__((aligned(16))) p = &x; printf(\"%d %d\\n\", *p, (int)__alignof__(p)); return 0; \}\n", "3:64: `p`: the attribute 'aligned' on a variable an alignment operator reads is not typed yet"),
         // probe: tunion_tag, Dumper A refuses at 3:47
         ("tunion_tag.c", "#include <stdio.h>\n#include <stdlib.h>\nunion U \{ int *ip; long *lp; \} __attribute__((transparent_union));\nstatic int f(union U u) \{ return *u.ip + 1; \}\nint main(void) \{ int x = 41; printf(\"%d\\n\", f(&x)); return 0; \}\n", "3:47: the attribute 'transparent_union', which acts outside the C-IR, is not typed yet"),
+        // probe: j2b_weakref_param, Dumper A refuses at 3:35
+        ("j2b_weakref_param.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic int f(int x __attribute__((weakref(\"y\")))) \{ return x; \}\nint main(void) \{ printf(\"%d\\n\", f(5)); return 0; \}\n", "3:35: the attribute 'weakref', which acts outside the C-IR, is not typed yet"),
         // probe: tunion_typedef, Dumper A refuses at 3:55
         ("tunion_typedef.c", "#include <stdio.h>\n#include <stdlib.h>\ntypedef union \{ int *ip; long *lp; \} U __attribute__((transparent_union));\nstatic int f(U u) \{ return *u.ip + 1; \}\nint main(void) \{ int x = 41; printf(\"%d\\n\", f(&x)); return 0; \}\n", "3:55: the attribute 'transparent_union', which acts outside the C-IR, is not typed yet")
     ]
@@ -1096,7 +1098,48 @@ def test_dumper_c_attributes_refused(t : T?) {
     }
 }
 
-[test(description = "attributes clang ignores at their site or that change nothing for a run - constructor, cleanup, naked and ms_struct on a variable, transparent_union on a struct, annotate, enum_extensibility, flag_enum, format_arg, gcc_struct, no_sanitize, noescape, overloadable, returns_twice, tls_model, unavailable, cold, noinline, always_inline, weak on a definition, section - pass through Dumper C, which prints what the native build prints", timeout = 600)]
+[test(description = "a program clang rejects for an attribute - a non-string argument where clang wants a string literal, a wrong argument count, an alignment no power of two, an unknown TLS model, a declaration kind clang errors on, a fallthrough outside a switch, a nonnull or format index out of the parameters - is refused by Dumper C with clang's error at clang's place", timeout = 600)]
+def test_dumper_c_attributes_rejected(t : T?) {
+    let rows = [
+        // clang refuses, probe: aligned_np2
+        ("aligned_np2.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((aligned(3))) = 5;\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "3:22: requested alignment is not a power of 2"),
+        // clang refuses, probe: aligned_str
+        ("aligned_str.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((aligned(\"x\"))) = 5;\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "3:30: 'aligned' attribute requires integer constant"),
+        // clang refuses, probe: annot_badarg
+        ("annot_badarg.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((annotate(3))) static int f(int x) \{ return x + 1; \}\nint main(void) \{ printf(\"%d\\n\", f(41)); return 0; \}\n", "3:25: expected string literal as argument of 'annotate' attribute"),
+        // clang refuses, probe: fallthrough_fn
+        ("fallthrough_fn.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((fallthrough)) static int f(int x) \{ return x + 1; \}\nint main(void) \{ printf(\"%d\\n\", f(41)); return 0; \}\n", "3:16: 'fallthrough' attribute cannot be applied to a declaration"),
+        // clang refuses, probe: fallthrough_wrong
+        ("fallthrough_wrong.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int r = 0;\n  __attribute__((fallthrough));\n  r = 4; printf(\"%d\\n\", r); return 0; \}\n", "4:18: fallthrough annotation is outside switch statement"),
+        // clang refuses, probe: format_badidx
+        ("format_badidx.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic void lg(const char *f, ...) __attribute__((format(printf, 3, 4)));\nstatic void lg(const char *f, ...) \{ printf(\"%s\", f); \}\nint main(void) \{ lg(\"x\\n\"); return 0; \}\n", "3:51: 'format' attribute parameter 2 is out of bounds"),
+        // clang refuses, probe: illformed_noarg
+        ("illformed_noarg.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((aligned(1, 2))) = 5;\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "3:22: 'aligned' attribute takes no more than 1 argument"),
+        // clang refuses, probe: no_sanitize_local
+        ("no_sanitize_local.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int v __attribute__((no_sanitize(\"address\"))) = 5; printf(\"%d\\n\", v); return 0; \}\n", "3:39: 'no_sanitize' attribute only applies to functions, Objective-C methods, and global variables"),
+        // clang refuses, probe: nonnull_badidx
+        ("nonnull_badidx.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic int f(int *p) __attribute__((nonnull(5)));\nstatic int f(int *p) \{ return *p + 1; \}\nint main(void) \{ int x = 41; printf(\"%d\\n\", f(&x)); return 0; \}\n", "3:37: 'nonnull' attribute parameter 1 is out of bounds"),
+        // clang refuses, probe: section_badarg
+        ("section_badarg.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((section(3))) = 5;\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "3:30: expected string literal as argument of 'section' attribute"),
+        // clang refuses, probe: section_local
+        ("section_local.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int v __attribute__((section(\"x\"))) = 5; printf(\"%d\\n\", v); return 0; \}\n", "3:39: 'section' attribute only applies to functions, global variables, Objective-C methods, and Objective-C properties"),
+        // clang refuses, probe: tls_model_bad
+        ("tls_model_bad.c", "#include <stdio.h>\n#include <stdlib.h>\n__thread int t __attribute__((tls_model(\"bogus\"))) = 4;\nint main(void) \{ printf(\"%d\\n\", t); return 0; \}\n", "3:41: tls_model must be \"global-dynamic\", \"local-dynamic\", \"initial-exec\" or \"local-exec\""),
+        // clang refuses, probe: tls_model_nontls
+        ("tls_model_nontls.c", "#include <stdio.h>\n#include <stdlib.h>\nint t __attribute__((tls_model(\"initial-exec\"))) = 4;\nint main(void) \{ printf(\"%d\\n\", t); return 0; \}\n", "3:22: 'tls_model' attribute only applies to thread-local variables"),
+        // clang refuses, probe: weak_def
+        ("weak_def.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((weak)) static int f(int x) \{ return x + 1; \}\nint main(void) \{ printf(\"%d\\n\", f(41)); return 0; \}\n", "3:16: weak declaration cannot have internal linkage"),
+        // clang refuses, probe: weak_local
+        ("weak_local.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int v __attribute__((weak)) = 5; printf(\"%d\\n\", v); return 0; \}\n", "3:39: weak declaration cannot have internal linkage"),
+        // clang refuses, probe: weakref_local
+        ("weakref_local.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int v __attribute__((weakref(\"x\"))) = 5; printf(\"%d\\n\", v); return 0; \}\n", "3:39: weakref declaration of 'v' must be in a global context")
+    ]
+    for (row in rows) {
+        t |> equal(both_refuse(row._0, row._1), row._2)
+    }
+}
+
+[test(description = "attributes clang ignores at their site or that change nothing for a run - constructor, cleanup, naked and ms_struct on a variable, transparent_union on a struct, annotate, enum_extensibility, flag_enum, format_arg, gcc_struct, no_sanitize, noescape, overloadable, returns_twice, tls_model, unavailable, cold, noinline, always_inline, weak on a definition, section; the neighbours clang accepts of the attributes it rejects - aligned(1), a concatenated section, section, no_sanitize and tls_model on a block's static, weak and cleanup on a parameter, a weak typedef, format and nonnull indexes in bounds, fallthrough before a label - pass through Dumper C, which prints what the native build prints", timeout = 600)]
 def test_dumper_c_attributes_dropped(t : T?) {
     matches_native(t, "attributes")
 }

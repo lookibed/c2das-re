@@ -350,6 +350,7 @@ def test_attribute_refusals(t : T?) {
     t |> equal(types_of("union U \{ int a; \} __attribute__((transparent_union));"), "error: t.c:1:35: the attribute 'transparent_union'{tail}")
     t |> equal(types_of("typedef union \{ int a; \} U __attribute__((transparent_union));"), "error: t.c:1:43: the attribute 'transparent_union'{tail}")
     t |> equal(types_of("void f(void) \{ int v __attribute__((cleanup(g))) = 1; \}"), "error: t.c:1:37: the attribute 'cleanup'{tail}")
+    t |> equal(types_of("int f(int x __attribute__((weakref(\"y\"))));"), "error: t.c:1:28: the attribute 'weakref'{tail}")
     t |> equal(types_of("int v __attribute__((constructor, naked, cleanup(f), ifunc(\"r\")));"), "int:32:true:int")
     t |> equal(types_of("void f(void) \{ static int v __attribute__((cleanup(g))) = 1; \}"), "void func:0::false int:32:true:int")
     t |> equal(types_of("struct S \{ int a; \} __attribute__((transparent_union));"), "tag:0 int:32:true:int")
@@ -366,4 +367,163 @@ def test_attribute_refusals(t : T?) {
     t |> equal(types_of("int g __attribute__((aligned(8)));\nint h;\nint a = __alignof__((h));"), "error: t.c:3:9: an alignment of a member, or of an expression in a unit that spells `aligned` or `_Alignas` is not typed yet")
     t |> equal(types_of("int * __attribute__((aligned(16))) p;\nint g __attribute__((aligned(64)));\nint s = sizeof(g);\nint a = __alignof__(int);"), "int:32:true:int ptr:0 int:64:false:unsigned long")
     t |> equal(types_of("# 1 \"/lib/h.h\" 1\nunion W \{ int a; \} __attribute__((transparent_union));\nvoid f(void) __attribute__((constructor));\n# 2 \"t.c\" 2\nunion W w;\n", false, "/lib/"), "tag:0 int:32:true:int")
+}
+
+// each row's text is clang's error, at clang's line:col of the one-line unit
+def private rejected_as_clang(t : T?; rows : array<tuple<string; string>>) {
+    for (row in rows) {
+        t |> equal(types_of(row._0), "error: t.c:{row._1}", row._0)
+    }
+}
+
+[test(description = "an attribute on a declaration kind clang errors on - fallthrough on any declaration or outside a switch, weak with internal linkage, weakref in a block, no_sanitize, section and tls_model where clang's subjects exclude them - is clang's error at its name, before a refusal")]
+def test_attribute_errors_kinds(t : T?) {
+    rejected_as_clang(t, [
+        // clang refuses, probe: section_local
+        ("void f(void) \{ int v __attribute__((section(\"x\"))) = 5; \}", "1:37: 'section' attribute only applies to functions, global variables, Objective-C methods, and Objective-C properties"),
+        // clang refuses, probe: j2b_section_member
+        ("struct S \{ int a __attribute__((section(\"xs\"))); \};", "1:33: 'section' attribute only applies to functions, global variables, Objective-C methods, and Objective-C properties"),
+        // clang refuses, probe: j2b_section_param
+        ("int f(int x __attribute__((section(\"xs\"))));", "1:28: 'section' attribute only applies to functions, global variables, Objective-C methods, and Objective-C properties"),
+        // clang refuses, probe: j2b_section_typedef
+        ("typedef int I __attribute__((section(\"xs\")));", "1:30: 'section' attribute only applies to functions, global variables, Objective-C methods, and Objective-C properties"),
+        // clang refuses, probe: no_sanitize_local
+        ("void f(void) \{ int v __attribute__((no_sanitize(\"address\"))) = 5; \}", "1:37: 'no_sanitize' attribute only applies to functions, Objective-C methods, and global variables"),
+        // clang refuses, probe: j2b_no_sanitize_typedef
+        ("typedef int I __attribute__((no_sanitize(\"address\")));", "1:30: 'no_sanitize' attribute only applies to functions, Objective-C methods, and global variables"),
+        // clang refuses, probe: j2b_no_sanitize_param
+        ("int f(int x __attribute__((no_sanitize(\"address\"))));", "1:28: 'no_sanitize' attribute only applies to functions, Objective-C methods, and global variables"),
+        // clang refuses, probe: tls_model_nontls
+        ("int t __attribute__((tls_model(\"initial-exec\"))) = 4;", "1:22: 'tls_model' attribute only applies to thread-local variables"),
+        // clang refuses, probe: j2b_tls_model_bad_nontls
+        ("int g __attribute__((tls_model(\"bogus\"))) = 5;", "1:22: 'tls_model' attribute only applies to thread-local variables"),
+        // clang refuses, probe: j2b_tls_model_fn
+        ("__attribute__((tls_model(\"local-exec\"))) static int f(int x) \{ return x + 1; \}", "1:16: 'tls_model' attribute only applies to thread-local variables"),
+        // clang refuses, probe: j2b_tls_model_auto
+        ("void f(void) \{ int g __attribute__((tls_model(\"local-exec\"))) = 5; \}", "1:37: 'tls_model' attribute only applies to thread-local variables"),
+        // clang refuses, probe: j2b_tls_model_typedef
+        ("typedef int I __attribute__((tls_model(\"local-exec\")));", "1:30: 'tls_model' attribute only applies to thread-local variables"),
+        // clang refuses, probe: j2b_tls_model_param
+        ("int f(int x __attribute__((tls_model(\"local-exec\"))));", "1:28: 'tls_model' attribute only applies to thread-local variables"),
+        // clang refuses, probe: weak_def
+        ("__attribute__((weak)) static int f(int x) \{ return x + 1; \}", "1:16: weak declaration cannot have internal linkage"),
+        // clang refuses, probe: weak_local
+        ("void f(void) \{ int v __attribute__((weak)) = 5; \}", "1:37: weak declaration cannot have internal linkage"),
+        // clang refuses, probe: j2b_weak_static_var
+        ("static int g __attribute__((weak)) = 5;", "1:29: weak declaration cannot have internal linkage"),
+        // clang refuses, probe: j2b_weak_static_local
+        ("void f(void) \{ static int g __attribute__((weak)) = 5; \}", "1:44: weak declaration cannot have internal linkage"),
+        // clang refuses, probe: j2b_weak_static_proto
+        ("static int f(int x) __attribute__((weak));", "1:36: weak declaration cannot have internal linkage"),
+        // clang refuses, probe: j2b_weak_after_static
+        ("static int f(int x);\nint f(int x) __attribute__((weak));", "2:29: weak declaration cannot have internal linkage"),
+        // clang refuses, probe: weakref_local
+        ("void f(void) \{ int v __attribute__((weakref(\"x\"))) = 5; \}", "1:37: weakref declaration of 'v' must be in a global context"),
+        // clang refuses, probe: j2b_weakref_static_local
+        ("void f(void) \{ static int g __attribute__((weakref(\"x\"))) = 5; \}", "1:44: weakref declaration of 'g' must be in a global context"),
+        // clang refuses, probe: fallthrough_fn
+        ("__attribute__((fallthrough)) static int f(int x) \{ return x + 1; \}", "1:16: 'fallthrough' attribute cannot be applied to a declaration"),
+        // clang refuses, probe: j2b_fallthrough_var
+        ("int g __attribute__((fallthrough)) = 5;", "1:22: 'fallthrough' attribute cannot be applied to a declaration"),
+        // clang refuses, probe: j2b_fallthrough_local
+        ("void f(void) \{ int g __attribute__((fallthrough)) = 5; \}", "1:37: 'fallthrough' attribute cannot be applied to a declaration"),
+        // clang refuses, probe: j2b_fallthrough_typedef
+        ("typedef int I __attribute__((fallthrough));", "1:30: 'fallthrough' attribute cannot be applied to a declaration"),
+        // clang refuses, probe: j2b_fallthrough_member
+        ("struct S \{ int a __attribute__((fallthrough)); \};", "1:33: 'fallthrough' attribute cannot be applied to a declaration"),
+        // clang refuses, probe: j2b_fallthrough_tag
+        ("struct S \{ int a; \} __attribute__((fallthrough));", "1:36: 'fallthrough' attribute cannot be applied to a declaration"),
+        // clang refuses, probe: j2b_fallthrough_param
+        ("int f(int x __attribute__((fallthrough)));", "1:28: 'fallthrough' attribute cannot be applied to a declaration"),
+        // clang refuses, probe: fallthrough_wrong
+        ("void f(void) \{ __attribute__((fallthrough)); \}", "1:31: fallthrough annotation is outside switch statement"),
+        // clang refuses, probe: j2b_fallthrough_in_loop
+        ("void f(void) \{ for (int i = 0; i < 2; i++) \{ __attribute__((__fallthrough__)); \} \}", "1:61: fallthrough annotation is outside switch statement"),
+        // clang refuses, probe: j2b_ctor_fallthrough (clang's error after a refused attribute stands)
+        ("static void f(void) __attribute__((constructor, fallthrough));", "1:49: 'fallthrough' attribute cannot be applied to a declaration")
+    ])
+}
+
+[test(description = "an attribute argument clang rejects - a non-string where clang's parser wants a string literal, a wrong argument count, an alignment no power of two, an unknown TLS model, a nonnull or format index out of the parameters - is clang's error at clang's place")]
+def test_attribute_errors_arguments(t : T?) {
+    rejected_as_clang(t, [
+        // clang refuses, probe: aligned_np2
+        ("int g __attribute__((aligned(3))) = 5;", "1:22: requested alignment is not a power of 2"),
+        // clang refuses, probe: j2b_aligned_zero
+        ("int g __attribute__((__aligned__(0))) = 5;", "1:22: requested alignment is not a power of 2"),
+        // clang refuses, probe: j2b_aligned_np2_local
+        ("void f(void) \{ int g __attribute__((aligned(6))) = 5; \}", "1:37: requested alignment is not a power of 2"),
+        // clang refuses, probe: j2b_aligned_np2_member
+        ("struct S \{ int a __attribute__((aligned(3))); \};", "1:33: requested alignment is not a power of 2"),
+        // clang refuses, probe: j2b_aligned_np2_param
+        ("int f(int x __attribute__((aligned(3))));", "1:28: requested alignment is not a power of 2"),
+        // clang refuses, probe: j2b_aligned_np2_tag
+        ("struct S \{ int a; \} __attribute__((aligned(3)));", "1:36: requested alignment is not a power of 2"),
+        // clang refuses, probe: aligned_str
+        ("int g __attribute__((aligned(\"x\"))) = 5;", "1:30: 'aligned' attribute requires integer constant"),
+        // clang refuses, probe: illformed_noarg
+        ("int g __attribute__((aligned(1, 2))) = 5;", "1:22: 'aligned' attribute takes no more than 1 argument"),
+        // clang refuses, probe: j2b_aligned_two_str
+        ("int g __attribute__((aligned(\"x\", 2))) = 5;", "1:22: 'aligned' attribute takes no more than 1 argument"),
+        // clang refuses, probe: annot_badarg
+        ("__attribute__((annotate(3))) static int f(int x) \{ return x + 1; \}", "1:25: expected string literal as argument of 'annotate' attribute"),
+        // clang refuses, probe: j2b_annot_ident_local
+        ("void f(void) \{ int g __attribute__((annotate(g))) = 5; \}", "1:46: expected string literal as argument of 'annotate' attribute"),
+        // clang refuses, probe: j2b_annot_noarg
+        ("__attribute__((annotate)) static int f(int x) \{ return x + 1; \}", "1:16: 'annotate' attribute takes at least 1 argument"),
+        // clang refuses, probe: j2b_annot_noarg_member
+        ("struct S \{ int a __attribute__((annotate)); \};", "1:33: 'annotate' attribute takes at least 1 argument"),
+        // clang refuses, probe: section_badarg
+        ("int g __attribute__((section(3))) = 5;", "1:30: expected string literal as argument of 'section' attribute"),
+        // clang refuses, probe: j2b_section_ident
+        ("int g __attribute__((__section__(g))) = 5;", "1:34: expected string literal as argument of 'section' attribute"),
+        // clang refuses, probe: j2b_section_noarg
+        ("int g __attribute__((section)) = 5;", "1:22: 'section' attribute takes one argument"),
+        // clang refuses, probe: tls_model_bad
+        ("__thread int t __attribute__((tls_model(\"bogus\"))) = 4;", "1:41: tls_model must be \"global-dynamic\", \"local-dynamic\", \"initial-exec\" or \"local-exec\""),
+        // clang refuses, probe: j2b_tls_model_ident
+        ("__thread int g __attribute__((tls_model(g))) = 5;", "1:41: expected string literal as argument of 'tls_model' attribute"),
+        // clang refuses, probe: format_badidx
+        ("static void lg(const char *f, ...) __attribute__((format(printf, 3, 4)));", "1:51: 'format' attribute parameter 2 is out of bounds"),
+        // clang refuses, probe: j2b_format_idx0
+        ("static void lg(const char *f, ...) __attribute__((format(printf, 0, 2)));", "1:51: 'format' attribute parameter 2 is out of bounds"),
+        // clang refuses, probe: j2b_format_first3
+        ("static void lg(const char *f, ...) __attribute__((format(printf, 1, 3)));", "1:51: 'format' attribute parameter 3 is out of bounds"),
+        // clang refuses, probe: j2b_format_first1
+        ("static void lg(const char *f, ...) __attribute__((format(printf, 1, 1)));", "1:51: 'format' attribute parameter 3 is out of bounds"),
+        // clang refuses, probe: j2b_format_def
+        ("static void lg(const char *f, ...) __attribute__((format(printf, 2, 3))) \{ \}", "1:51: 'format' attribute parameter 2 is out of bounds"),
+        // clang refuses, probe: nonnull_badidx
+        ("static int f(int *p) __attribute__((nonnull(5)));", "1:37: 'nonnull' attribute parameter 1 is out of bounds"),
+        // clang refuses, probe: j2b_nonnull_zero
+        ("static int f(int *p) __attribute__((nonnull(0)));", "1:37: 'nonnull' attribute parameter 1 is out of bounds"),
+        // clang refuses, probe: j2b_nonnull_two
+        ("static int f(int *p, int *q) __attribute__((nonnull(1, 3)));", "1:45: 'nonnull' attribute parameter 2 is out of bounds"),
+        // clang refuses, probe: j2b_nonnull_def
+        ("static int f(int *p) __attribute__((nonnull(2))) \{ return *p; \}", "1:37: 'nonnull' attribute parameter 1 is out of bounds")
+    ])
+}
+
+[test(description = "the neighbours clang accepts of the attribute errors still type")]
+def test_attribute_errors_neighbours(t : T?) {
+    let accepted = [
+        "int g __attribute__((aligned(1))) = 5;", "int g __attribute__((aligned(0x10))) = 5;", "int g __attribute__((aligned(16u))) = 5;",
+        "__attribute__((annotate(\"a\", 3))) static int f(int x) \{ return x + 1; \}",
+        "int g __attribute__((section(\"x\" \"s\"))) = 5;", "void f(void) \{ static int g __attribute__((section(\"xs\"))) = 5; \}",
+        "void f(void) \{ static int g __attribute__((no_sanitize(\"address\"))) = 5; \}",
+        "void f(void) \{ static __thread int g __attribute__((tls_model(\"local-exec\"))) = 5; \}",
+        "_Thread_local int g __attribute__((tls_model(\"initial-exec\"))) = 5;",
+        "int f(int x __attribute__((weak)));", "typedef int I __attribute__((weak));",
+        "int g = 5;\nvoid f(void) \{ extern int g __attribute__((weak)); \}",
+        "static void lg(const char *f, ...) __attribute__((format(printf, 1, 2)));",
+        "static void lg(const char *f) __attribute__((format(printf, 1, 0)));",
+        "static void lg(const char *f) __attribute__((format(printf, 1, 2)));",
+        "static int f(int *p) __attribute__((nonnull(1)));", "static int f(int *p, ...) __attribute__((nonnull(2)));",
+        "static int f() __attribute__((nonnull(3)));",
+        "int f(int r) \{ switch (r) \{ case 0: r = 1; __attribute__((fallthrough)); case 1: r += 3; \} return r; \}",
+        "int f(int r) \{ switch (r) \{ case 0: \{ r = 1; __attribute__((fallthrough)); \} case 1: r += 3; \} return r; \}"
+    ]
+    for (text in accepted) {
+        t |> equal(starts_with(types_of(text), "error"), false, text)
+    }
 }

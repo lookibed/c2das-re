@@ -26,11 +26,36 @@ static int never_called(void) __attribute__((unavailable));
 __attribute__((cold, noinline)) static int cold_one(int x) { return x + 6; }
 __attribute__((__always_inline__, __unused__)) static inline int hot_one(int x) { return x + 7; }
 __attribute__((weak)) int weak_defined(void) { return 9; }
+int g_aligned1 __attribute__((aligned(1))) = 10;
+int g_section_cat __attribute__((section(".data." "cat"))) = 11;
+_Thread_local int t_c11 __attribute__((tls_model("initial-exec"))) = 12;
+typedef int WeakInt __attribute__((weak));
+__attribute__((annotate("a", 3))) static int annotated2(int x) { return x + 13; }
+static int param_attrs(int x __attribute__((weak)), int y __attribute__((cleanup(done)))) { return x + y; }
+static void lg_plain(const char *f) __attribute__((format(printf, 1, 0)));
+static void lg_plain(const char *f) { printf("%s", f); }
+static void lg_two(const char *f) __attribute__((format(printf, 1, 2)));
+static void lg_two(const char *f) { printf("%s", f); }
+static int nn_var(int *p, ...) __attribute__((nonnull(2)));
+static int nn_var(int *p, ...) { return *p + 1; }
+static int fall(int r) {
+    switch (r) {
+    case 0: r = 1; __attribute__((fallthrough));
+    case 1: r += 3; __attribute__((fallthrough));
+    default: { r *= 2; __attribute__((fallthrough)); }
+    case 5: r++;
+    }
+    return r;
+}
 
 int main(void) {
     int __attribute__((constructor)) v_ctor = 4;
     int v_packed __attribute__((packed)) = 5;
     static int v_static_cleanup __attribute__((cleanup(done))) = 6;
+    static int s_section __attribute__((section(".data.local"))) = 14;
+    static int s_nosan __attribute__((no_sanitize("address"))) = 15;
+    static __thread int s_tls __attribute__((tls_model("local-exec"))) = 16;
+    WeakInt w = 17;
     int x = 41;
     struct TU tu = { 1, 2 };
     enum Open o = O2;
@@ -42,5 +67,9 @@ int main(void) {
     printf(tr("%d %d %d %d %d\n"), annotated(x), unsanitized(x), no_escape(&x), overloaded(x), twice(x));
     printf("%d %d %d\n", cold_one(x), hot_one(x), weak_defined());
     printf("%d %d %d\n", v_ctor, v_packed, v_static_cleanup);
+    printf("%d %d %d %d %d %d\n", g_aligned1, g_section_cat, t_c11, annotated2(x), param_attrs(1, 2), nn_var(&x));
+    lg_plain("p\n");
+    lg_two("q\n");
+    printf("%d %d %d %d %d\n", fall(0), fall(5), s_section, s_nosan, s_tls + w);
     return 0;
 }
