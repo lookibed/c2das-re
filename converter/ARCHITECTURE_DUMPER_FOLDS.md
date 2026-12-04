@@ -11,15 +11,10 @@ in the hardware's default mode, its constrained intrinsics' `round.upward` notwi
 reads a literal in the pragma's mode. The converted program computes in das, in the default mode.
 
 So the libclang pass records clang's own fold (`clang_Cursor_Evaluate`) of each expression under
-a static-storage variable with an initializer that computes in floating point: a `float` or
-`double` result, or an integer converted or compared from one (`register_static_folds`). A fold's
-key is the variable's instance (its location and how many variables there the walk met before, so
-a file included twice gives each inclusion its own), the expression's extent (its first token's
-key and the expansion offset past its last token: libclang ends a cursor whose last token a macro
-expansion gives where the expansion ends, which the dump's node reaches through the expansion's
-end, `note_expansion_end`), the expressions enclosing it with that extent (`1.0` and `1.0 / 3.0`
-of `#define THIRD (1.0 / 3.0)` share one), and its type's width and signedness. The dump folds
-bottom up, so a node an outer one encloses at one extent is written again by the outer node's fold.
+a static-storage variable with an initializer, in the initializer's cursor tree
+(`register_static_folds`), by the variable's instance (its location and how many variables there
+the walk met before, so a file included twice gives each inclusion its own), and the dump joins
+that tree to its own by position ([the join](#fold-join)). `long double` has no fold here.
 
 The dump of a static initializer evaluates each node's C-IR as the program will, in the default
 mode (`default_value`: literals, `sizeof`, negation, the four operations and comparisons of
@@ -27,12 +22,19 @@ floating operands, conversions to and from floating types, an integer past 2^53 
 `int64` not read), and writes clang's fold as a literal only where the two differ, or, where the
 evaluation reads no value, in a unit that spells `FENV_ROUND` (in a file of a static variable or
 any program file included). A unit without the pragma folds in the default mode, so its
-initializers keep their expressions.
+initializers keep their expressions, a NaN aside.
 
 Under `#pragma STDC FENV_ACCESS ON` libclang's evaluator folds no floating expression, though
 clang folds a static initializer alike with or without it; the unit is parsed again with each
 `FENV_ACCESS` of the files read blanked to spaces, every location keeping its offset, and that
-parse's folds are taken (`refold_static_folds`). `long double` has no fold here.
+parse's folds are taken (`refold_static_folds`). Only the pragma's
+own token is blanked: the `FENV_ACCESS` after `STDC` in a `#pragma` directive (line continuations
+between its tokens) or at the start of a `_Pragma` string, an identifier, macro or other string
+spelling it kept (`access_pragmas_blanked`).
+
+A NaN or infinite fold is written as das compiles it, with clang's bits: an infinity is the crt
+module's `HUGE_VAL`, a NaN `reinterpret` of its bits (the emitter's `non_finite`); `0.0 / 0.0`
+folds to the positive quiet NaN where the hardware's division gives the negative one.
 
 ### An integer static initializer is clang's fold where das computes another value {#integer-folds}
 
@@ -45,7 +47,7 @@ operation (wrapping `+ - *`, `/` and `%` toward zero, conversions modulo the wid
 alike on both sides (`docs/lowering-examples.md`, "Semantics that match with NO shim").
 
 So the libclang pass records clang's fold of every integer expression of a static-storage
-initializer too, keyed as the floating ones are, and the dump evaluates each integer node as das
+initializer too, joined as the floating ones are, and the dump evaluates each integer node as das
 will compute it (`default_integer_binary` and the integer arms of `default_value`: literals,
 `sizeof`, `- + ~ !`, the binary operators, `&& ||`, an integer `?:`, conversions between integer
 types). For a node whose operands are integers (`computes_in_integers`) the fold is written as a
@@ -58,3 +60,28 @@ above. An initializer das computes as clang folds it keeps every expression as
 spelled (`sizeof(int) * 2`, `E3 | 4`, `1 << 31`, `INT_MAX + 1`). Run-time shifts are not folds:
 the -O0 build shifts as the hardware does, as das does; an automatic `int x = 1 << 40` is
 `poison` in clang's IR and has no value to match.
+
+### The fold table joins by tree position {#fold-join}
+
+A fold is joined to the dump's node by instance and tree position, never by location text alone:
+one macro expansion gives many nodes one location (each `X(n)` of an X-macro list, the body `4 * n`
+and its operand `4`), so a location key hands a node another node's fold. Every table that joins
+libclang to the dump starts from such an instance key.
+
+The variable's instance pairs the initializer's root with the dump's. From there `pair_folds` walks
+the two trees in lockstep: a node is paired with the cursor at its place where both have one kind
+(the kinds libclang exposes as `UnexposedExpr`, `__builtin_choose_expr` among them, counted as
+that), one operator and one count of expression operands; an implicit conversion or `ConstantExpr`
+only one tree holds is passed over. An initializer list's items are paired by position where the
+dump's semantic list and libclang's syntactic list have items of one shape each (kinds, operators,
+integer literals' values); under designators and elided braces each semantic leaf is paired with
+the syntactic leaf of its shape and first token, the leaves alike in every fold being
+interchangeable, else the one whose last token is spelled where the item's is; the end's place is
+only that check. A node where the trees part, and everything under it, is paired with none.
+
+A node paired with no fold keeps its spelling where it needs none: das computes it as clang folds
+it. Where it may need one (an integer operation whose operands das computes and which itself it
+does not: a shift count out of range, a division by zero or of the least value by -1; a floating
+operation in a unit spelling `FENV_ROUND`, or of a NaN value), the nearest paired node enclosing
+it is written as clang's fold of that whole node (`static_fold`'s pending count); with none, the
+initializer fails closed at its variable.

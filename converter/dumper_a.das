@@ -256,24 +256,23 @@ struct Dumper {
     // clang's value of each `sizeof`-like expression it folds, by its key (`register_trait_value`):
     // GNU `__alignof` reads it; the keys where two instances differ, and each instance's value
     trait_by_loc : table<string; int64>
-    // clang's fold of each arithmetic expression of a static-storage initializer that computes in
-    // floating point, by its variable's instance, its extent and its type (`register_static_folds`);
-    // the variables each walk has met at each key; the instance of the variable whose initializer
-    // is being dumped, empty outside one, and the fold extents of the expressions enclosing the one
-    // being dumped there
-    static_folds : table<string; ContextValue>
+    // the cursor tree of each static-storage initializer with clang's folds, by its variable's
+    // instance (`register_static_folds`); the variables each walk has met at each key; the instance
+    // of the variable whose initializer is being dumped, empty outside one; the fold each of its
+    // nodes is paired with, by address (`pair_folds`), and how many nodes the dump has met there
+    // that need a fold and have none, which the nearest paired node enclosing them takes
+    fold_trees : table<string; array<FoldNode>>
+    node_folds : table<uint64; PairedFold>
+    fold_pending : int
     // the value each node the dump keeps or writes in the initializer being dumped holds, by its
     // address (`static_fold`)
     static_values : table<uint64; ContextValue>
     static_vars_met : table<string; int>
     static_vars_dumped : table<string; int>
     static_var : string
-    fold_outer : array<string>
     fenv_round : bool
     // a fold the evaluator refused, as it does any under `#pragma STDC FENV_ACCESS ON`
     static_fold_missed : bool
-    // one past the last character of each macro expansion, by the file and offset of its name
-    expansion_ends : table<string; int>
     trait_splits : table<string>
     trait_by_instance : table<string; int64>
     trait_instances : InstanceSet
@@ -1466,6 +1465,30 @@ struct ContextValue {
     f : double
 }
 
+// one expression cursor of a static-storage initializer (`record_fold_node`): its kind's spelling,
+// a binary operator's spelling, its type's tag (`fold_tag`), its first token's key and its last
+// token's end (`cursor_end`), clang's fold
+// where it has one, its expression operands' indices, how many other children it has, and its
+// shape (`cursor_shape`)
+struct FoldNode {
+    kind : string
+    op : string
+    tag : string
+    begin : string
+    end : string
+    folded : bool
+    value : ContextValue
+    kids : array<int>
+    others : int
+    shape : string
+}
+
+// the fold a dump node is paired with (`pair_folds`): the cursor's type tag and clang's value
+struct PairedFold {
+    tag : string
+    value : ContextValue
+}
+
 // the width and signedness of integer type `t` (an enum's, its underlying type's; `_Bool` one
 // bit, a pointer 64 unsigned bits), false for any other type
 def private int_shape(var t : CXType; var w : int&; var is_signed : bool&) : bool {
@@ -1476,8 +1499,12 @@ def private int_shape(var t : CXType; var w : int&; var is_signed : bool&) : boo
     let k = ct.kind
     is_signed = k == CXTypeKind.Char_S || k == CXTypeKind.SChar || k == CXTypeKind.Short || k == CXTypeKind.Int || k == CXTypeKind.Long || k == CXTypeKind.LongLong || k == CXTypeKind.Int128
     let is_unsigned = k == CXTypeKind.Bool || k == CXTypeKind.Char_U || k == CXTypeKind.UChar || k == CXTypeKind.UShort || k == CXTypeKind.UInt || k == CXTypeKind.ULong || k == CXTypeKind.ULongLong || k == CXTypeKind.UInt128 || k == CXTypeKind.Pointer
+    if (!is_signed && !is_unsigned) {
+        // libclang's size of a builtin function's type crashes
+        return false
+    }
     w = k == CXTypeKind.Bool ? 1 : int(clang_Type_getSizeOf(ct)) * 8
-    return (is_signed || is_unsigned) && w > 0
+    return w > 0
 }
 
 def private is_floating(var t : CXType) : bool {
@@ -1558,19 +1585,12 @@ def private fold_tag(var t : CXType) : string {
     return k == CXTypeKind.Float ? "f32" : k == CXTypeKind.Double ? "f64" : k != CXTypeKind.Pointer && int_shape(t, w, is_signed) ? "i{w}{is_signed ? "s" : "u"}" : ""
 }
 
-// the extent of expression cursor `c` in a static fold's key: its first token's key and the
-// expansion offset one past its last token
-def private fold_extent(var d : Dumper; var c : CXCursor) : string {
-    var file : CXFile
-    var line, column, offset : uint
-    clang_getExpansionLocation(clang_getRangeEnd(clang_getCursorExtent(c)), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
-    return "{extent_key(d, c)}:{int(offset)}"
-}
-
 // clang's folds of the arithmetic expressions under static-storage variable `c`: those that
 // compute in floating point clang folds in the rounding mode a `#pragma STDC FENV_ROUND` sets
 // there, where the program's run-time arithmetic is the default mode's, and an integer one its
-// evaluator defines where C does not, a shift count past the width among them (`static_fold`)
+// evaluator defines where C does not, a shift count past the width among them (`static_fold`):
+// the initializer's cursor tree, by the variable's instance, which the dump joins to its own tree
+// by position (`pair_folds`)
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
 def private register_static_folds(var d : Dumper; var c : CXCursor) {
     if (!is_static_initialized(c)) {
@@ -1578,51 +1598,73 @@ def private register_static_folds(var d : Dumper; var c : CXCursor) {
     }
     note_fenv_round(d, cursor_loc(c).file)
     let var_key = cursor_key(d, c)
-    let instance = "{var_key}#{d.static_vars_met?[var_key] ?? 0}|"
+    let instance = "{var_key}#{d.static_vars_met?[var_key] ?? 0}"
     d.static_vars_met[var_key] = (d.static_vars_met?[var_key] ?? 0) + 1
-    var outer : array<string>
-    register_folds_under(d, c, instance, outer)
-}
-
-// the static folds of the expressions under cursor `c` whose enclosing expressions have extent
-// keys `outer`: a key counts the enclosing expressions sharing its extent, since libclang ends
-// every cursor whose last token a macro expansion gives where the expansion ends (`1.0` and
-// `1.0 / 3.0` of `#define THIRD (1.0 / 3.0)`)
-def private register_folds_under(var d : Dumper; var c : CXCursor; instance : string; var outer : array<string>) {
+    // the initializer as the walk meets it, the variable's last expression child: a cursor
+    // `clang_Cursor_getVarDeclInitializer` makes lacks the walk's context
+    var init : array<CXCursor>
     clang_visitChildren(c) $(var kid, _parent) {
-        if (clang_isExpression(clang_getCursorKind(kid)) == 0u) {
-            register_folds_under(d, kid, instance, outer)
-            return CXChildVisitResult.Continue
+        if (clang_isExpression(clang_getCursorKind(kid)) != 0u) {
+            init |> push(kid)
         }
-        let extent = fold_extent(d, kid)
-        let tag = fold_tag(clang_getCursorType(kid))
-        if (!empty(tag)) {
-            var floating = is_floating(clang_getCursorType(kid))
-            for (sub in expr_kids(kid)) {
-                floating = floating || is_floating(clang_getCursorType(sub))
-            }
-            var x : ContextValue
-            let folded = evaluated_value(kid, x)
-            d.static_fold_missed = d.static_fold_missed || (floating && !folded)
-            if (folded && x.k != CV_STRING) {
-                d.static_folds["{instance}{extent}:{tag}#{count_of(outer, extent)}"] = x
-            }
-        }
-        outer |> push(extent)
-        register_folds_under(d, kid, instance, outer)
-        outer |> pop()
         return CXChildVisitResult.Continue
     }
+    if (empty(init)) {
+        return
+    }
+    var nodes : array<FoldNode>
+    record_fold_node(d, init.back(), nodes)
+    d.fold_trees[instance] <- nodes
 }
 
-// how many of `keys` are `key`
-def private count_of(keys : array<string>; key : string) : int {
-    var n = 0
-    for (k in keys) {
-        n += k == key ? 1 : 0
+// cursor `c` and the expressions under it appended to `nodes` in preorder, each with clang's fold
+// where its type has a tag (`fold_tag`); its index
+def private record_fold_node(var d : Dumper; var c : CXCursor; var nodes : array<FoldNode>) : int {
+    let at = length(nodes)
+    let kind = clang_getCursorKind(c)
+    let binary = kind == CXCursorKind.BinaryOperator || kind == CXCursorKind.CompoundAssignOperator
+    nodes |> emplace(FoldNode(kind = string(clang_getCursorKindSpelling(kind)), op = binary ? string(clang_getCursorSpelling(c)) : "", tag = fold_tag(clang_getCursorType(c)), begin = extent_key(d, c), end = cursor_end(d, c)))
+    var x : ContextValue
+    var folded = false
+    if (!empty(nodes[at].tag)) {
+        folded = evaluated_value(c, x) && x.k != CV_STRING
+        var floating = is_floating(clang_getCursorType(c))
+        for (sub in expr_kids(c)) {
+            floating = floating || is_floating(clang_getCursorType(sub))
+        }
+        d.static_fold_missed = d.static_fold_missed || (floating && !folded)
+        nodes[at].folded = folded
+        nodes[at].value = x
     }
-    return n
+    var kids : array<int>
+    var others = 0
+    clang_visitChildren(c) $(var kid, _parent) {
+        if (clang_isExpression(clang_getCursorKind(kid)) != 0u) {
+            kids |> push(record_fold_node(d, kid, nodes))
+        } else {
+            others++
+        }
+        return CXChildVisitResult.Continue
+    }
+    nodes[at].others = others
+    nodes[at].kids <- kids
+    nodes[at].shape = cursor_shape(nodes, at, folded && kind == CXCursorKind.IntegerLiteral ? "={x.i}" : "")
+    return at
 }
+
+// the shape of fold node `n`: its kind, operator, integer literal's value `value` and its operands'
+// shapes, a wrapper (`is_fold_wrapper`) its operand's (`node_shape` gives a dump node's)
+def private cursor_shape(nodes : array<FoldNode>; n : int; value : string) : string {
+    if (is_fold_wrapper(nodes[n])) {
+        return nodes[nodes[n].kids[0]].shape
+    }
+    let kids <- [for (k in nodes[n].kids); nodes[k].shape]
+    return "{nodes[n].kind}{nodes[n].op}{value}({join(kids, ",")})"
+}
+
+// whether fold node `n` is an implicit conversion, which libclang exposes as an `UnexposedExpr` of
+// one operand and nothing else
+def private is_fold_wrapper(n : FoldNode) : bool => n.kind == "UnexposedExpr" && length(n.kids) == 1 && n.others == 0
 
 let FENV_ROUND = "FENV_ROUND"
 
@@ -1655,16 +1697,17 @@ let FENV_ACCESS = "FENV_ACCESS"
 
 // the static folds the evaluator refused under `#pragma STDC FENV_ACCESS ON`, which leaves clang's
 // fold of a static initializer as it is (the -O0 build's globals are alike without it): the unit
-// parsed again with each `FENV_ACCESS` of the program's files read so far blanked to spaces, so
-// every location keeps its offset
+// parsed again with the pragma's own `FENV_ACCESS` token in the program's files read so far
+// blanked to spaces (`access_pragmas_blanked`), so every location keeps its offset
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
 def private refold_static_folds(var d : Dumper; var idx : CXIndex; args : array<string>) {
     var texts : array<string>
     var inscope unsaved : array<CXUnsavedFile>
     for (name, text in keys(d.source_texts), values(d.source_texts)) {
-        if (find(text, FENV_ACCESS) >= 0) {
+        let blanked = access_pragmas_blanked(text)
+        if (blanked != text) {
             // the blanked text lives in `texts` while the parse reads it
-            texts |> push(replace(text, FENV_ACCESS, repeat(" ", length(FENV_ACCESS))))
+            texts |> push(blanked)
             unsaved |> push(CXUnsavedFile(Filename = name, Contents = texts.back(), Length = uint64(long_length(texts.back()))))
         }
     }
@@ -1685,31 +1728,95 @@ def private refold_static_folds(var d : Dumper; var idx : CXIndex; args : array<
     clang_disposeTranslationUnit(unit)
 }
 
-def private bits_of(f : double) : uint64 => unsafe(reinterpret<uint64>(f))
-
-// one past the last character of macro expansion `c`, which libclang ends a cursor's extent at
-// when the cursor's last token comes from the expansion (`node_fold_key`)
-[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
-def private note_expansion_end(var d : Dumper; var c : CXCursor) {
-    var file, end_file : CXFile
-    var line, column, offset, end_offset : uint
-    var extent = clang_getCursorExtent(c)
-    clang_getExpansionLocation(clang_getRangeStart(extent), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
-    clang_getExpansionLocation(clang_getRangeEnd(extent), safe_addr(end_file), safe_addr(line), safe_addr(column), safe_addr(end_offset))
-    d.expansion_ends["{canonical_file(d, file_name(file))}:{int(offset)}"] = int(end_offset)
-}
-
-// the extent of dump node `js` in a static fold's key, as `fold_extent` gives its cursor's: a last
-// token a macro expansion gives ends where the expansion does
-def private node_fold_extent(var d : Dumper; js : JsonValue?) : string {
-    let given = js?["range"]?["end"]
-    let expansion = given?["expansionLoc"]
-    var past = int((given?["offset"] ?? -1l) + (given?["tokLen"] ?? 0l))
-    if (is_present(expansion)) {
-        past = d.expansion_ends?["{canonical_file(d, expansion?["file"] ?? "")}:{int(expansion?["offset"] ?? -1l)}"] ?? -1
+// program text `text` with the `FENV_ACCESS` of each `#pragma STDC FENV_ACCESS` and
+// `_Pragma("STDC FENV_ACCESS ...")` blanked to spaces, an identifier, string or comment spelling
+// it otherwise kept (`refold_static_folds`)
+def private access_pragmas_blanked(text : string) : string {
+    var blanked = false
+    var inscope out : array<uint8>
+    peek_data(text) $(b) {
+        out |> reserve(length(b))
+        for (ch in b) {
+            out |> push(ch)
+        }
+        var at = find(text, FENV_ACCESS)
+        while (at >= 0) {
+            if (is_access_pragma(b, at)) {
+                for (i in range(at, at + length(FENV_ACCESS))) {
+                    out[i] = uint8(' ')
+                }
+                blanked = true
+            }
+            at = find(text, FENV_ACCESS, at + 1)
+        }
     }
-    return "{begin_key(d, js)}:{past}"
+    return blanked ? string(out) : text
 }
+
+// whether the `FENV_ACCESS` at `at` of text `b` is a pragma's: a token of its own after `STDC`,
+// which follows `#pragma` at a line's start or opens `_Pragma("`, blanks and line continuations
+// between
+def private is_access_pragma(b : array<uint8>#; at : int) : bool {
+    let past = at + length(FENV_ACCESS)
+    if (past < length(b) && is_word_char(int(b[past]))) {
+        return false
+    }
+    var i = blanks_before(b, at)
+    if (i == at || !word_ends(b, i, "STDC")) {
+        return false
+    }
+    i = blanks_before(b, i - 4)
+    if (i > 0 && int(b[i - 1]) == '"') {
+        i = blanks_before(b, i - 1)
+        return i > 0 && int(b[i - 1]) == '(' && word_ends(b, blanks_before(b, i - 1), "_Pragma")
+    }
+    if (!word_ends(b, i, "pragma")) {
+        return false
+    }
+    i = blanks_before(b, i - 6)
+    if (i == 0 || int(b[i - 1]) != '#') {
+        return false
+    }
+    i = blanks_before(b, i - 1)
+    return i == 0 || int(b[i - 1]) == '\n'
+}
+
+// position `i` of text `b` moved back over blanks and line continuations
+def private blanks_before(b : array<uint8>#; i : int) : int {
+    var at = i
+    while (at > 0) {
+        let ch = int(b[at - 1])
+        if (ch == ' ' || ch == '\t') {
+            at--
+        } elif (ch == '\n' && at >= 2 && int(b[at - 2]) == '\\') {
+            at -= 2
+        } elif (ch == '\n' && at >= 3 && int(b[at - 2]) == '\r' && int(b[at - 3]) == '\\') {
+            at -= 3
+        } else {
+            break
+        }
+    }
+    return at
+}
+
+// whether text `b` spells word `word` ending at `i`, no identifier character before it
+def private word_ends(b : array<uint8>#; i : int; word : string) : bool {
+    let from = i - length(word)
+    if (from < 0 || (from > 0 && is_word_char(int(b[from - 1])))) {
+        return false
+    }
+    var same = true
+    peek_data(word) $(w) {
+        for (k in range(length(w))) {
+            same = same && b[from + k] == w[k]
+        }
+    }
+    return same
+}
+
+def private is_word_char(ch : int) : bool => is_alpha(ch) || is_number(ch) || ch == '_'
+
+def private bits_of(f : double) : uint64 => unsafe(reinterpret<uint64>(f))
 
 // expression `x` of a static-storage initializer evaluated as the program's run-time arithmetic
 // does, in the default rounding mode, into `v`; false where it holds anything but literals and
@@ -1879,33 +1986,251 @@ def private default_conversion(ty : CirType; a : ContextValue; var v : ContextVa
 
 // node `x` the dump gives for `js` in a static-storage initializer, or clang's fold of it as a
 // literal where the program's default-mode evaluation of `x` gives another value or none: for an
-// integer arithmetic node always, for a floating one in a unit spelling `FENV_ROUND`
+// integer arithmetic node always, for a floating one in a unit spelling `FENV_ROUND`. The fold is
+// the one `pair_folds` paired `js` with; a node that needs one and has none leaves it to the
+// nearest paired node enclosing it, which `pending` (the count of such nodes before `js`) tells
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
-def private static_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?) : CirExpr? {
-    if (x.e == "float_lit" || x.e == "int_lit" || empty(d.static_folds)) {
+def private static_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?; pending : int) : CirExpr? {
+    if (x.e == "float_lit" || x.e == "int_lit") {
         return x
     }
     let ty & = unsafe(d.tu.types[x.t])
     let tag = ty.k == "float" && ty.spell != "long double" ? "f{ty.w}" : ty.k == "int" ? "i{ty.w}{ty.is_signed ? "s" : "u"}" : ""
-    let extent = node_fold_extent(d, js)
-    let key = "{d.static_var}{extent}:{tag}#{count_of(d.fold_outer, extent)}"
-    if (!key_exists(d.static_folds, key)) {
+    let paired = d.node_folds?[unsafe(reinterpret<uint64>(js))] ?? PairedFold()
+    var own : ContextValue
+    let computed = default_value(d, x, own)
+    if (empty(tag) || paired.tag != tag) {
+        d.fold_pending += needs_fold(d, x, computed, own) ? 1 : 0
         return x
     }
-    let folded = d.static_folds?[key] ?? ContextValue()
-    var own : ContextValue
-    if (default_value(d, x, own)) {
-        if (own.k == folded.k && own.i == folded.i && (own.k == CV_INT || bits_of(own.f) == bits_of(folded.f))) {
+    let folded = paired.value
+    if (d.fold_pending == pending) {
+        if (computed) {
+            if (own.k == folded.k && own.i == folded.i && (own.k == CV_INT || bits_of(own.f) == bits_of(folded.f))) {
+                return held_value(d, x, folded)
+            }
+        } elif (computes_in_integers(d, x) ? !INTEGER_ARITHMETIC |> has_value(x.e) : !d.fenv_round) {
+            // an operand clang's fold reads as das does: an enumerator, `offsetof`, a reference
             return held_value(d, x, folded)
         }
-    } elif (computes_in_integers(d, x) ? !INTEGER_ARITHMETIC |> has_value(x.e) : !d.fenv_round) {
-        // an operand clang's fold reads as das does: an enumerator, `offsetof`, a reference
-        return held_value(d, x, folded)
     }
+    // the nodes under this one that needed a fold take this one's
+    d.fold_pending = pending
     let t = x.t
     var lit = folded.k == CV_FLOAT ? new CirExpr(e = "float_lit", t = t, v = hex_of(folded.f)) : new CirExpr(e = "int_lit", t = t, v = ty.is_signed ? "{folded.i}" : "{uint64(folded.i)}")
     lit.macro = x.macro
     return held_value(d, lit, folded)
+}
+
+// whether node `x` of a static initializer, which `pair_folds` paired with no fold, may compute
+// in das another value than clang's fold (`static_fold`): a floating node in a unit spelling
+// `FENV_ROUND` or of a NaN value, an integer arithmetic node whose operands das computes and which
+// itself it does not (a shift count out of range, a division by zero or of the least value by -1)
+def private needs_fold(var d : Dumper; x : CirExpr?; computed : bool; own : ContextValue) : bool {
+    if (!INTEGER_ARITHMETIC |> has_value(x.e) || (x.e == "un" && x.op != "neg" && x.op != "plus" && x.op != "not" && x.op != "bnot")) {
+        // an address or a load computes nothing
+        return false
+    } elif (!computes_in_integers(d, x)) {
+        let floating = is_floating_node(d, x) || is_floating_node(d, x.a) || is_floating_node(d, x.b) || is_floating_node(d, x.c)
+        return floating && (d.fenv_round || (computed && own.k == CV_FLOAT && is_nan(own.f)))
+    }
+    var v : ContextValue
+    return !computed && (x.a == null || default_value(d, x.a, v)) && (x.b == null || default_value(d, x.b, v)) && (x.c == null || default_value(d, x.c, v))
+}
+
+// the expression kinds libclang exposes as an `UnexposedExpr` (`pair_folds`)
+let private UNEXPOSED_KINDS <- ["ChooseExpr", "BinaryConditionalOperator", "DesignatedInitExpr", "ImplicitValueInitExpr", "OpaqueValueExpr", "VAArgExpr"]
+
+// the libclang kind of an expression whose dump kind is `kind` (`pair_folds`)
+def private cursor_kind_of(kind : string) : string => kind == "MemberExpr" ? "MemberRefExpr" : kind == "UnaryExprOrTypeTraitExpr" ? "UnaryExpr" : UNEXPOSED_KINDS |> has_value(kind) ? "UnexposedExpr" : kind
+
+// whether dump node `js` is an implicit node over one operand that libclang may not expose
+def private is_dump_wrapper(js : JsonValue?) : bool {
+    let kind = node_kind(js)
+    return (kind == "ImplicitCastExpr" || kind == "ConstantExpr") && child_count(js) == 1
+}
+
+// the shape of dump node `js` as `cursor_shape` gives a cursor's
+def private node_shape(js : JsonValue?) : string {
+    if (is_dump_wrapper(js)) {
+        return node_shape((js?["inner"] as _array)[0])
+    }
+    let kind = node_kind(js)
+    let op = kind == "BinaryOperator" || kind == "CompoundAssignOperator" ? js?["opcode"] ?? "" : ""
+    let value = kind == "IntegerLiteral" ? "={js?["value"] ?? ""}" : ""
+    var inscope kids <- [for (kid in kind == "InitListExpr" ? list_entries(js) : inner_nodes(js)); node_shape(kid)]
+    return "{cursor_kind_of(kind)}{op}{value}({join(kids, ",")})"
+}
+
+// the folds of dump node `js` and the nodes under it, joined by tree position to fold node `n` of
+// `nodes` and the cursors under it: a node is paired with the cursor at its place where the two
+// have one kind, operator and operand count, the implicit conversions either tree holds alone
+// passed over; a node at a place where the trees part, and every node under it, is paired with
+// none. An initializer list's items are paired by position where they and the syntactic list's
+// items have one shape each, else each with the syntactic item of its first token and shape where
+// one item alone has both (`pair_list_items`)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#fold-join")]
+def private pair_folds(var d : Dumper; js : JsonValue?; nodes : array<FoldNode>; n : int) {
+    let dump_wrapper = is_dump_wrapper(js)
+    let cursor_wrapper = is_fold_wrapper(nodes[n])
+    if (dump_wrapper && cursor_wrapper && node_kind(js) == "ImplicitCastExpr") {
+        give_fold(d, js, nodes[n])
+        pair_folds(d, (js?["inner"] as _array)[0], nodes, nodes[n].kids[0])
+        return
+    } elif (dump_wrapper) {
+        pair_folds(d, (js?["inner"] as _array)[0], nodes, n)
+        return
+    } elif (cursor_wrapper) {
+        pair_folds(d, js, nodes, nodes[n].kids[0])
+        return
+    }
+    let kind = node_kind(js)
+    let op = kind == "BinaryOperator" || kind == "CompoundAssignOperator" ? js?["opcode"] ?? "" : ""
+    let count = child_count(js)
+    if (nodes[n].kind != cursor_kind_of(kind) || nodes[n].op != op || (length(nodes[n].kids) != count && kind != "InitListExpr")) {
+        return
+    }
+    give_fold(d, js, nodes[n])
+    if (kind == "InitListExpr") {
+        pair_list_items(d, js, nodes, n)
+        return
+    }
+    for (i in range(count)) {
+        pair_folds(d, (js?["inner"] as _array)[i], nodes, nodes[n].kids[i])
+    }
+}
+
+// the items of initializer list `js`, the dump's semantic form, paired with those of fold node
+// `n`, libclang's syntactic form (`pair_folds`)
+def private pair_list_items(var d : Dumper; js : JsonValue?; nodes : array<FoldNode>; n : int) {
+    var entries <- list_entries(js)
+    var aligned = length(nodes[n].kids) == length(entries)
+    for (entry, k in entries, nodes[n].kids) {
+        aligned = aligned && node_shape(entry) == nodes[k].shape
+    }
+    if (aligned) {
+        for (entry, k in entries, nodes[n].kids) {
+            pair_folds(d, entry, nodes, k)
+        }
+        return
+    }
+    // designators and elided braces: the semantic items are the syntactic list's leaves, met by
+    // their first token and shape where that pair names one leaf alone
+    var leaves : array<int>
+    syntactic_leaves(nodes, n, leaves)
+    var items : array<JsonValue?>
+    semantic_leaves(js, items)
+    for (item in items) {
+        let shape = node_shape(item)
+        let begin = begin_key(d, item)
+        var inscope alike <- [for (leaf in leaves); leaf; where nodes[leaf].shape == shape && nodes[leaf].begin == begin]
+        let ends = end_key(d, item)
+        // of leaves that differ in a fold, those whose last token is spelled where the item's is
+        var inscope ending <- [for (leaf in alike); leaf; where all_same_folds(nodes, alike) || nodes[leaf].end == ends]
+        if (!empty(ending) && all_same_folds(nodes, ending)) {
+            // leaves alike in every fold give the item the same folds, whichever it is
+            pair_folds(d, item, nodes, ending[0])
+        }
+    }
+}
+
+// whether fold nodes `leaves` and the nodes under them hold the same folds
+def private all_same_folds(nodes : array<FoldNode>; leaves : array<int>) : bool {
+    for (leaf in leaves) {
+        if (!same_folds(nodes, leaves[0], leaf)) {
+            return false
+        }
+    }
+    return true
+}
+
+// the spelling location one past the last token of dump node `js`, as `cursor_end` gives a
+// cursor's
+def private end_key(var d : Dumper; js : JsonValue?) : string {
+    let given = js?["range"]?["end"]
+    let spelled = is_present(given?["spellingLoc"]) ? given?["spellingLoc"] : given
+    return "{canonical_file(d, spelled?["file"] ?? "")}:{int((spelled?["offset"] ?? -1l) + (spelled?["tokLen"] ?? 0l))}"
+}
+
+// the spelling location of the end of cursor `c`'s extent (`end_key`)
+def private cursor_end(var d : Dumper; var c : CXCursor) : string {
+    var file : CXFile
+    var line, column, offset : uint
+    clang_getSpellingLocation(clang_getRangeEnd(clang_getCursorExtent(c)), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
+    return "{canonical_file(d, file_name(file))}:{int(offset)}"
+}
+
+// whether fold nodes `a` and `b` and the nodes under them hold the same folds
+def private same_folds(nodes : array<FoldNode>; a, b : int) : bool {
+    let x & = unsafe(nodes[a])
+    let y & = unsafe(nodes[b])
+    if (x.folded != y.folded || x.tag != y.tag || length(x.kids) != length(y.kids) || (x.folded && (x.value.k != y.value.k || x.value.i != y.value.i || bits_of(x.value.f) != bits_of(y.value.f)))) {
+        return false
+    }
+    for (i, j in x.kids, y.kids) {
+        if (!same_folds(nodes, i, j)) {
+            return false
+        }
+    }
+    return true
+}
+
+// the children of dump node `js` (`node_shape`)
+def private inner_nodes(js : JsonValue?) : array<JsonValue?> {
+    if (child_count(js) == 0) {
+        return <- array<JsonValue?>()
+    }
+    return <- [for (kid in js?["inner"] as _array); unsafe(reinterpret<JsonValue?>(kid))]
+}
+
+// the entries of semantic initializer list `js`: its `inner`, or past the filler under its
+// `array_filler` (`dump_init_list`)
+def private list_entries(js : JsonValue?) : array<JsonValue?> {
+    let filled = is_present(js?["array_filler"])
+    let given = filled ? js?["array_filler"] : js?["inner"]
+    if (given == null || !(given is _array)) {
+        return <- array<JsonValue?>()
+    }
+    return <- [for (i in range(filled ? 1 : 0, length(given as _array))); unsafe(reinterpret<JsonValue?>((given as _array)[i]))]
+}
+
+// the items under syntactic initializer list `n` that are no list nor designation, into `leaves`
+def private syntactic_leaves(nodes : array<FoldNode>; n : int; var leaves : array<int>) {
+    for (k in nodes[n].kids) {
+        if (nodes[k].kind == "InitListExpr") {
+            syntactic_leaves(nodes, k, leaves)
+            continue
+        }
+        leaves |> push(k)
+        // a designation is an `UnexposedExpr` over its index expressions and its value, the last
+        // (an expression libclang exposes so, such as `__builtin_choose_expr`, is an item itself)
+        if (nodes[k].kind == "UnexposedExpr" && !is_fold_wrapper(nodes[k]) && !empty(nodes[k].kids)) {
+            let item = nodes[k].kids.back()
+            if (nodes[item].kind == "InitListExpr") {
+                syntactic_leaves(nodes, item, leaves)
+            } else {
+                leaves |> push(item)
+            }
+        }
+    }
+}
+
+// the items under semantic initializer list `js` that are no list, into `items`
+def private semantic_leaves(js : JsonValue?; var items : array<JsonValue?>) {
+    for (entry in list_entries(js)) {
+        if (node_kind(entry) == "InitListExpr") {
+            semantic_leaves(entry, items)
+        } else {
+            items |> push(entry)
+        }
+    }
+}
+
+// fold node `c`'s fold given to dump node `js`, where it has one
+def private give_fold(var d : Dumper; js : JsonValue?; c : FoldNode) {
+    if (c.folded && !empty(c.tag)) {
+        d.node_folds[unsafe(reinterpret<uint64>(js))] = PairedFold(tag = c.tag, value = c.value)
+    }
 }
 
 // the integer nodes whose value das computes and clang's fold may give another
@@ -1913,6 +2238,9 @@ let private INTEGER_ARITHMETIC <- ["un", "bin", "cast", "cond"]
 
 // whether node `x` and its operands are integers, which no rounding mode reaches
 def private computes_in_integers(d : Dumper; x : CirExpr?) : bool => is_integer_node(d, x) && is_integer_node(d, x.a) && is_integer_node(d, x.b) && is_integer_node(d, x.c)
+
+// whether node `x` is present and of a floating type (`needs_fold`)
+def private is_floating_node(d : Dumper; x : CirExpr?) : bool => x != null && d.tu.types[x.t].k == "float"
 
 // whether node `x` is absent or of an integer type (`computes_in_integers`)
 def private is_integer_node(d : Dumper; x : CirExpr?) : bool => x == null || d.tu.types[x.t].k == "int"
@@ -2713,7 +3041,6 @@ def private anchor_unwalked(var d : Dumper; var c : CXCursor; scoped : bool) {
 // find where an expansion's tokens are spelled
 [arch(at="ARCHITECTURE_DUMPER_MACROS.md#fn-macros")]
 def private register_macro_expansion(var d : Dumper; var c : CXCursor) {
-    note_expansion_end(d, c)
     var target = clang_getCursorReferenced(c)
     if (clang_Cursor_isNull(target) != 0) {
         return
@@ -4624,11 +4951,20 @@ def private dump_initializer(var d : Dumper; js : JsonValue?; object_t : int) : 
 // walk does, in the unit's order, so a file included twice gives each inclusion its own
 def private dump_static_initializer(var d : Dumper; decl : JsonValue?; init : int; object_t : int) : CirExpr? {
     let var_key = node_key(d, decl)
-    d.static_var = "{var_key}#{d.static_vars_dumped?[var_key] ?? 0}|"
+    d.static_var = "{var_key}#{d.static_vars_dumped?[var_key] ?? 0}"
     d.static_vars_dumped[var_key] = (d.static_vars_dumped?[var_key] ?? 0) + 1
-    var x = dump_initializer(d, (decl?["inner"] as _array)[init], object_t)
+    let root = (decl?["inner"] as _array)[init]
+    get(d.fold_trees, d.static_var) $(nodes) {
+        pair_folds(d, root, nodes, 0)
+    }
+    d.fold_pending = 0
+    var x = dump_initializer(d, root, object_t)
+    if (d.fold_pending > 0) {
+        fail(d, "a static initializer node clang folds where das computes another value, joined to no fold of clang's", loc_of(d, decl))
+    }
     d.static_var = ""
     d.static_values |> clear()
+    d.node_folds |> clear()
     return x
 }
 
@@ -5081,16 +5417,10 @@ def dump_expr(var d : Dumper; js : JsonValue?) : CirExpr? {
     if (!empty(name)) {
         d.macro_in = offset + 1l
     }
-    let folding = !empty(d.static_var)
-    if (folding) {
-        d.fold_outer |> push(node_fold_extent(d, js))
-    }
+    let pending = d.fold_pending
     var x = dump_expr_node(d, js)
-    if (folding) {
-        d.fold_outer |> pop()
-    }
-    if (x != null && folding) {
-        x = static_fold(d, js, x)
+    if (x != null && !empty(d.static_var)) {
+        x = static_fold(d, js, x, pending)
     }
     d.macro_in = outer
     d.parent_begin = outer_begin

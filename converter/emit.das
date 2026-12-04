@@ -1058,6 +1058,9 @@ def private literal(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : E
     if (x.e == "float_lit") {
         let text = unsafe(reinterpret<uint8?>(x.v))
         let v = unsafe(crt::strtod(text, null))
+        if (!is_finite(v)) {
+            return non_finite(em, v, spelled == "float")
+        }
         if (spelled == "float") {
             return value("{float(v)}f", PREC_PRIMARY)
         }
@@ -1084,6 +1087,18 @@ def private literal(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : E
         return value(x.v != "0" ? "true" : "false", PREC_PRIMARY)
     }
     return value("{spelled}({x.v})", PREC_PRIMARY)
+}
+
+// infinity or NaN `v`, a `float` where `single`, as das spells it: an infinity is the crt
+// module's `HUGE_VAL`, a NaN its bits, its sign among them
+def private non_finite(var em : Emitter; v : double; single : bool) : Em {
+    if (!is_nan(v)) {
+        em.requires |> insert("crt")
+        let inf = single ? "float(crt::HUGE_VAL)" : "crt::HUGE_VAL"
+        return v < 0.0lf ? value("-{inf}", PREC_UNARY) : value(inf, PREC_PRIMARY)
+    }
+    let bits = single ? "{unsafe(reinterpret<uint>(float(v)))}u" : "{unsafe(reinterpret<uint64>(v))}ul"
+    return value("unsafe(reinterpret<{single ? "float" : "double"}>({bits}))", PREC_PRIMARY)
 }
 
 // the comments of one C source by line (from 0): each line's comment text, "" for none,

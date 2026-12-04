@@ -4164,6 +4164,20 @@ def test_fenv_round(t : T?) {
         as_native(t, "{FIXTURES}/p9_fenv_round_header/main.c", path_join(work_root, "fenv_round_header"))
         as_native(t, "{FIXTURES}/p9_fenv_round_header/header_only.c", path_join(work_root, "fenv_round_header_only"))
     }
+    t |> run("under `FENV_ROUND` a static initializer built by macros holds clang's fold of each of its own nodes in the pragma's mode; an infinite fold is `HUGE_VAL`; a name spelling `FENV_ACCESS` is no pragma, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_macros_round", text)
+        has_text(t, text, "p9_fold_macros_round__big : double = crt::HUGE_VAL\n")
+        has_text(t, text, "p9_fold_macros_round__bigf : float = float(crt::HUGE_VAL)\n")
+        has_text(t, text, "p9_fold_macros_round__v : double = 7.1000000000000005lf\n")
+    }
+    t |> run("only the `FENV_ACCESS` of a `#pragma STDC` directive, across a line continuation, or of a `_Pragma` a macro gives is the pragma: an enumerator, a macro or a string spelling it keeps its text, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_access_names", text)
+        has_text(t, text, "p9_fold_access_names__v : double = 7.1000000000000005lf\n")
+        has_text(t, text, "p9_fold_access_names__v2 : double = 0.33333333333333337lf\n")
+        has_text(t, text, "p9_fold_access_names__nan2 : double = unsafe(reinterpret<double>(0x7ff8000000000000ul))\n")
+    }
     t |> run("a unit without the pragma keeps every static initializer's expression") @(t : T?) {
         let text = converts(t, "fenv_round_none", "static double a = 1.0 / 3.0;\nstatic float b = 2.0f / 3.0f;\nstatic double c = sizeof(int) / 3.0;\nstatic int k = (int)((1.0 - 1e-17) * 10);\nstatic float fb = 9007199791611905LL;\nenum \{ N3 = 3 \};\nstatic double en = N3 / 2.0;\nstatic unsigned long long u = (unsigned long long)1e19;\nint main(void) \{ return (int)(a * 3 + b * 3 + c) + k - 14 + (fb > 9007199254740992.0f) - 1 + (en == 1.5) - 1; \}\n")
         has_text(t, text, "fenv_round_none__a : double = 1.0lf / 3.0lf\n")
@@ -4215,6 +4229,39 @@ def test_const_shift(t : T?) {
         has_text(t, text, "p9_const_shift__m4 : int = 1 != 0 ? -2147483647 - 1 : 2\n")
         has_text(t, text, "p9_const_shift__o1 : int = 2147483647 + 1\n")
         has_text(t, text, "p9_const_shift__o4 : int = -(-2147483647 - 1)\n")
+    }
+    t |> run("a static initializer built by macros holds clang's fold of each of its own nodes, joined by tree position under its variable: X-macro tables, a macro body over an argument, shifts through macro arguments three deep, token pasting, designators out of order, elided braces, `?:`, `.def` inclusions and block statics expanded twice, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_macros", text)
+        // each X-macro item keeps its own expression; a macro body keeps its operator
+        has_text(t, text, "p9_fold_macros__t : int[3] = fixed_array(10 * 1 + 1, 10 * 2 + 1, 10 * 3 + 1)\n")
+        has_text(t, text, "p9_fold_macros__u : double[3] = fixed_array(1.5lf * 1.0lf, 1.5lf * 2.0lf, 1.5lf * 3.0lf)\n")
+        has_text(t, text, "p9_fold_macros__w : int = 4 * 2\n")
+        has_text(t, text, "p9_fold_macros__mk : int = 1 + 3\n")
+        // a shift through a macro argument is clang's fold
+        has_text(t, text, "p9_fold_macros__a1 : int = -2147483647 - 1\n")
+        has_text(t, text, "p9_fold_macros__a2 : int = -2147483647 - 1\n")
+        has_text(t, text, "p9_fold_macros__a3 : int = -2147483647 - 1\n")
+        has_text(t, text, "p9_fold_macros__arr : int[3] = fixed_array(1 << 3, 0, 4)\n")
+        has_text(t, text, "p9_fold_macros__o : Out = Out(h = -2147483647 - 1, _c_in = fixed_array(In(), In(p = 5, q = -2147483647 - 1)), z = -2147483647 - 1)\n")
+        has_text(t, text, "p9_fold_macros__cond2 : int = -2147483647 - 1\n")
+    }
+    t |> run("a list item whose node libclang exposes otherwise (`__builtin_choose_expr`, `__builtin_expect`) is paired by tree position, or takes the fold of the node enclosing it; a designated X-macro table whose items share every token's place is clang's fold") @(t : T?) {
+        let text = converts(t, "fold_join_unexposed", "#define LIST X(0) X(1) X(2)\n#define X(n) [2 - n] = 1 << 40,\nstatic int t[] = \{ LIST \};\nstatic int c0 = __builtin_choose_expr(1, 1 << 40, 0);\nstatic int c2[] = \{ 2, __builtin_choose_expr(0, 0, 3 << 33) \};\nstatic int e1 = __builtin_expect(1 << 40, 0) + 1;\nint main(void) \{ return (t[0] == t[2]) + (c0 < 0) + (c2[1] < 0) + (e1 < 0) - 4; \}\n")
+        has_text(t, text, "fold_join_unexposed__t : int[3] = fixed_array(-2147483647 - 1, -2147483647 - 1, -2147483647 - 1)\n")
+        has_text(t, text, "fold_join_unexposed__c0 : int = -2147483647 - 1\n")
+        has_text(t, text, "fold_join_unexposed__c2 : int[2] = fixed_array(2, -2147483647 - 1)\n")
+        has_text(t, text, "fold_join_unexposed__e1 : int = int(int64(-2147483647 - 1) + 1l)\n")
+        var out : string
+        let rc = run_tier(converted_path("fold_join_unexposed"), "interp", work_root, out, CONVERTED_MODULES)
+        t |> equal(rc, 0, out)
+    }
+    t |> run("a static NaN or infinite fold is spelled as das compiles it with native's bits: `0.0 / 0.0` the positive quiet NaN, an overflow `HUGE_VAL`, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_nan", text)
+        has_text(t, text, "p9_fold_nan__d2 : double = unsafe(reinterpret<double>(0x7ff8000000000000ul))\n")
+        has_text(t, text, "p9_fold_nan__f2 : float = unsafe(reinterpret<float>(0x7fc00000u))\n")
+        has_text(t, text, "p9_fold_nan__lit : double = crt::HUGE_VAL\n")
     }
     rmdir_rec(work_root)
 }

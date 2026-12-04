@@ -1,0 +1,1 @@
+{ static int sv = (1 << (SEED + 35)) + SEED; r += sv; }
