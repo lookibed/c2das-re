@@ -785,12 +785,21 @@ let private FP_ERRORS = fixed_array(
     ("fp_e88.c", "#pragma float_control(except, push)\n#pragma float_control(precise, off)\nint main(void) \{ return 0; \}\n",
      "2:9: '#pragma float_control(precise, off)' is illegal when except is enabled")) // clang refuses e88
 
-[test(description = "#pragma clang fp and #pragma float_control through Dumper C: every option and form clang accepts, at file scope and at a compound statement's start, macro-expanded and by _Pragma, with the STDC pragmas on the same options, their scopes and the float_control stack, print what the native build prints and give Dumper A's C-IR - eval_method widening float operands to double, an inner block's options ending at its `}` (clang 22.1.8: probes fp1/v01-v15, e*.c)", timeout = 600)]
+[test(description = "#pragma clang fp and #pragma float_control through Dumper C: every option and form clang accepts, at file scope and at a compound statement's start, macro-expanded and by _Pragma, with the STDC pragmas on the same options, their scopes and the float_control stack, print what the native build prints and give Dumper A's C-IR - eval_method(double) widening float operands to double, an inner block's options ending at its `}`; eval_method(extended) refused at the pragma, its x87 values beyond the C-IR's double long double (clang 22.1.8: probes fp1/v01-v15, e*.c)", timeout = 600)]
 def test_dumper_c_pragma_fp(t : T?) {
     t |> equal(both_dumpers("converter/tests/fixtures/pragma_fp.c", DumpInputs()), "")
     matches_native(t, "pragma_fp")
-    // spec: docs/c-ir-spec.md:65 - `long double` dumps as double: eval_method(extended) gives Dumper A's C-IR, whose run leaves double's range where the native one does not (probes fp1/v02.c, v05.c)
-    t |> equal(both_convert("fp_extended.c", "double ext(double a, double b) \{\n#pragma clang fp eval_method(extended)\n    return a * b / a;\n\}\n#pragma clang fp eval_method(extended)\ndouble d = 1e300 * 1e300 / 1e300;\nfloat f = 1e30f * 1e30f / 1e30f;\n"), "")
+    let refused = "x87 extended evaluation ('#pragma clang fp eval_method(extended)') is not parsed"
+    for (row in fixed_array(("fp_extended.c", "double ext(double a, double b) \{\n#pragma clang fp eval_method(extended)\n    return a * b / a;\n\}\n#pragma clang fp eval_method(extended)\ndouble d = 1e300 * 1e300 / 1e300;\nfloat f = 1e30f * 1e30f / 1e30f;\n", "2:15: "),
+                            ("fp_extended_file.c", "#pragma clang fp eval_method(extended)\nfloat f = 1e30f * 1e30f / 1e30f;\n", "1:15: "),
+                            ("fp_extended_op.c", "float g(float a) \{\n    _Pragma(\"clang fp eval_method(extended)\") return a * a;\n\}\n", "2:5: "),
+                            ("fp_extended_push.c", "#pragma float_control(push)\n#pragma clang fp eval_method(double) eval_method(extended)\n#pragma float_control(pop)\nint x;\n", "2:15: "))) {
+        // spec: docs/c-ir-spec.md:65 - `long double` dumps as double: x87 extended evaluation gives values double arithmetic does not (probes fp1/v02.c, v04.c, v05.c)
+        t |> equal(both_refuse(row._0, row._1), "A converts; C: parser: {path_join(test_temp_dir(), row._0)}:{row._2}{refused}", row._0)
+    }
+    // clang refuses: its error later in the unit comes first
+    let late = both_refuse("fp_extended_late.c", "#pragma clang fp eval_method(extended)\nint x = ;\n")
+    t |> success(starts_with(late, "2:9: "), late)
 }
 
 [test(description = "#pragma STDC FENV_ROUND through Dumper C: literals rounded in the mode in every context, file-scope and block-scope pragmas with a nested block's mode ending at its `}`, static initializers, enumerators, array sizes and case labels folded in each mode, automatic `const` scalars and constant aggregates folded where clang's code generation writes them as constants while run-time arithmetic stays nearest, a `const` object's value read, X-macro tables, a .def table, macro arguments and identifiers spelled like the pragma's words, infinity, -0, the largest finite under directed rounding and a clamped conversion, print what the native -O0 build prints (clang 22.1.8: probes g1b/*.c, g1/*.c)", timeout = 600)]

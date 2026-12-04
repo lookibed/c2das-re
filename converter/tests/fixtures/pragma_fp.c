@@ -30,11 +30,6 @@ float ops(float a, float b, float c, int k) {
 
 float plain(float a, float b, float c) { return a * b * c; }
 
-float extf(float a, float b, float c) {
-#pragma clang fp eval_method(extended)
-    return a * b / c;
-}
-
 float blocks(float a, float b, float c) {
     float in, out;
     {
@@ -129,11 +124,11 @@ float popped(float a, float b, float c) { return a * b * c; }
 float s = 1e-30f * 1e-30f * 1e30f;
 
 int main(void) {
-    volatile float a = 1e-30f, b = 1e-30f, c = 1e30f, big = 1e30f;
+    volatile float a = 1e-30f, b = 1e-30f, c = 1e30f;
     volatile double x = 0.1, y = 10.0, z = -1.0, huge = 1e16;
     static float in_block = 1e-30f * 1e-30f * 1e30f;
     float r = ops(a, b, c, 1);
-    printf("%a %a %a\n", r, plain(a, b, c), extf(big, big, big));
+    printf("%a %a\n", r, plain(a, b, c));
     blocks(a, b, c);
     printf("%a %a %a %a %a %a\n", pushed(a, b, c), popped(a, b, c), g, h, s, in_block);
     printf("%a %a %a %a\n", c_fast(x, y, z), c_on(x, y, z), c_off(x, y, z), imprecise(x, y, z));

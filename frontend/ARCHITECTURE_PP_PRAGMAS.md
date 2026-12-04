@@ -244,20 +244,20 @@ as clang's compound statement restores its state once that token is read; `-E` a
 
 ## 115. The floating-point options state {#pp-pragma-fp-state}
 
-The parser holds clang's `FPOptions` (`CParser.fp`, a `CFpOptions`): every annotation above is acted
-on where it is taken (`fp_act`) - file scope and a compound statement's start; elsewhere clang's
-placement error, `float_control` push or pop outside file scope its Sema error. `float_control(precise,
-off)` sets the value-changing options and fast contraction, `(precise, on)` clears them; it is refused
-under strict exceptions (the mode a pragma set, else strict under `FENV_ACCESS ON`) or `FENV_ACCESS`,
-`(except, on)` and `FENV_ACCESS ON` while any of them is set, `reassociate(on)` or `reciprocal(on)`
-once an `eval_method` pragma stands in an open scope (`fp_eval_set`). `clang fp` options act in clang's
-order: reassociate, reciprocal, contract, exceptions, eval_method. The `float_control` stack holds
-whole states (`fp_pushed`); a pop of an empty one is clang's warning. A compound statement restores
-the options and `fp_eval_set` at its `}`. Each compound statement's `{` and external declaration's
-first token record the options in force (`fp_mark`, `c_fp_at`); the builder reads them into `r.fp`
-there, so a constant expression and an operand read the options of their place. Of them only
-`eval_method` changes the C-IR, as Dumper A's (`ARCHITECTURE_EXPRS.md#c-exprs-operands`): contraction,
-reassociation and exception modes change no value at -O0.
+The parser holds clang's `FPOptions` (`CParser.fp`, a `CFpOptions`): every annotation above is acted on where it is
+taken (`fp_act`) - file scope and a compound statement's start; elsewhere clang's placement error, `float_control`
+push or pop outside file scope its Sema error. `float_control(precise, off)` sets the value-changing options and fast
+contraction, `(precise, on)` clears them; it is refused under strict exceptions (the mode a pragma set, else strict
+under `FENV_ACCESS ON`) or `FENV_ACCESS`, `(except, on)` and `FENV_ACCESS ON` while any of them is set,
+`reassociate(on)` or `reciprocal(on)` once an `eval_method` pragma stands in an open scope (`fp_eval_set`). `clang fp`
+options act in clang's order: reassociate, reciprocal, contract, exceptions, eval_method. The `float_control` stack
+holds whole states (`fp_pushed`); a pop of an empty one is clang's warning. A compound statement restores the options
+and `fp_eval_set` at its `}`. Each compound statement's `{` and external declaration's first token record the options
+in force (`fp_mark`, `c_fp_at`); the builder reads them into `r.fp` there, so a constant expression and an operand
+read the options of their place. Of them only `eval_method` changes the C-IR: `double` widens float operands as Dumper
+A's (`ARCHITECTURE_EXPRS.md#c-exprs-operands`); `extended` is refused at the pragma once the unit is read
+(`refuse_later`), the C-IR's `long double` being a double (docs/c-ir-spec.md). Contraction, reassociation and
+exception modes change no value at -O0 but a folded NaN's sign (`ARCHITECTURE_EXPRS.md#c-exprs-nan-signs`).
 
 ## 111. `#pragma clang assume_nonnull` {#pp-pragma-nonnull}
 
