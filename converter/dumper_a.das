@@ -1683,9 +1683,10 @@ def private cursor_shape(nodes : array<FoldNode>; n : int; value : string) : str
     if (is_fold_wrapper(nodes[n])) {
         return nodes[nodes[n].kids[0]].shape
     }
-    // a `sizeof` or `_Alignof` is shaped without its operand: libclang exposes the expressions of a
-    // type operand (`sizeof(char[n])`'s `n`) the dump does not
-    let kids <- [for (k in nodes[n].kind == "UnaryExpr" ? array<int>() : nodes[n].kids); nodes[k].shape]
+    // a `sizeof` or `_Alignof` is shaped without its operand (libclang exposes the expressions of a
+    // type operand, `sizeof(char[n])`'s `n`, the dump does not), a list without its items (the two
+    // forms differ; `cursor_places` takes its leaves)
+    let kids <- [for (k in nodes[n].kind == "UnaryExpr" || nodes[n].kind == "InitListExpr" ? array<int>() : nodes[n].kids); nodes[k].shape]
     return "{nodes[n].kind}{nodes[n].op}{value}({join(kids, ",")})"
 }
 
@@ -2101,7 +2102,7 @@ def private node_shape(js : JsonValue?) : string {
     let kind = node_kind(js)
     let op = kind == "BinaryOperator" || kind == "CompoundAssignOperator" ? js?["opcode"] ?? "" : ""
     let value = kind == "IntegerLiteral" ? "={js?["value"] ?? ""}" : ""
-    var inscope kids <- [for (kid in kind == "InitListExpr" ? list_entries(js) : kind == "UnaryExprOrTypeTraitExpr" || kind == "OffsetOfExpr" ? array<JsonValue?>() : inner_nodes(js)); node_shape(kid)]
+    var inscope kids <- [for (kid in kind == "InitListExpr" || kind == "UnaryExprOrTypeTraitExpr" || kind == "OffsetOfExpr" ? array<JsonValue?>() : inner_nodes(js)); node_shape(kid)]
     return "{cursor_kind_of(kind)}{op}{value}({join(kids, ",")})"
 }
 

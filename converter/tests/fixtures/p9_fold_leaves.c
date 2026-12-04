@@ -28,6 +28,8 @@ static int plain[] = { PLAIN(B) PLAIN(A) };
 struct S { char a; char b; int c; };
 #define OFF(m) (int)offsetof(struct S, m) << 40,
 static int off[] = { OFF(a) OFF(b) OFF(c) };
+static struct P lits[2] = { [1] = (struct P){ .v = 1 << 40 }, [0] = (struct P){ .v = 3 << 33 } };
+static struct Q { int a; int b; } qs[2] = { [1] = (struct Q){ .b = 1 << 40, .a = 2 }, [0] = (struct Q){ .b = 3 << 40, .a = 4 } };
 static void block(void) {
   static int range_b[2] = { RANGE(1) RANGE(2) };
   printf("%d %d\n", range_b[0], range_b[1]);
@@ -40,6 +42,7 @@ int main(void) {
   printf("%d %d %d %d %d %d %d\n", enums[0], enums[1], enums[2], twice[0], twice[1], plain[0], plain[1]);
   int local[] = { PLAIN(B) PLAIN(A) };
   printf("%d %d\n", local[0], local[1]);
+  printf("%d %d %d %d %d %d\n", lits[0].v, lits[1].v, qs[0].a, qs[0].b, qs[1].a, qs[1].b);
   block();
   return 0;
 }
