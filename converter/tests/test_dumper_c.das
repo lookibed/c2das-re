@@ -1575,6 +1575,17 @@ def test_file_macro_unnamed_through_folder(t : T?) {
     for (c_path in ["{top}/src/m.c", "{up}{top}/src/m.c"]) {
         runs_as_native(t, c_path, "{top}/p.c2das", "a", "{top}/w{length(c_path)}", native.output)
     }
+    // the C-IR's spelling of the unnamed enum names the header as its own place does (the struct is
+    // spelled through its owner `shape`)
+    var d = new Dumper
+    dump_tu(*d, "{top}/src/m.c", target_lp64_linux(), default_clang(), DumpInputs(include_dirs <- ["{top}/inc"], program_root = top))
+    t |> equal(d.error, "")
+    let cir = write_cir(d.tu)
+    t |> success(find(cir, "unnamed at {top}/inc/u.h:2:8)") >= 0, cir)
+    t |> equal(find(cir, " at inc/u.h"), -1)
+    unsafe {
+        delete d
+    }
     // the header in two units of one program
     fwrite("{top}/src/n.c", "#include \"u.h\"\nconst char *nf(void) \{ return shape.f; \}\nint np(void) \{ return (int)pick + shape.w; \}\n")
     fwrite("{top}/src/p.c", "#include <stdio.h>\n#include \"u.h\"\nconst char *nf(void);\nint np(void);\nint main(void) \{ printf(\"%s %s %d %d\\n\", shape.f, nf(), np(), (int)pick); return 0; \}\n")
