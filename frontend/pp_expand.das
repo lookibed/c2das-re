@@ -1376,10 +1376,13 @@ def private put_text(var ex : PpExpander; s : string; escaped, last_component : 
     }
 }
 
-//! file name `path` as `__FILE__` spells it: the first entry of `pp.file_macro_map` that names it
-//! replaced, a folder's (`/`-ended) as a prefix, a file's as the whole name, as clang's
-//! `-fmacro-prefix-map` under `-fno-file-reproducible` replaces it, its `.` components kept
-def private macro_path(pp : Preprocessor; path : string) : string {
+//! presumed name `name` (an index of `pp.names`) as `__FILE__` spells it: a file's own path with the
+//! first entry of `pp.file_macro_map` that names it replaced, a folder's (`/`-ended) as a prefix, a
+//! file's as the whole name, its `.` components kept, as the native build from the root names it; a
+//! name a `#line` or line marker writes as written
+def private macro_path(pp : Preprocessor; name : int) : string {
+    let path = pp.names[name]
+    return path if ((pp.name_of?[path] ?? -1) != name)
     for (prefix in pp.file_macro_map) {
         if (ends_with(prefix.from, "/") ? starts_with(path, prefix.from) : path == prefix.from) {
             return prefix.to + slice(path, length(prefix.from))
@@ -1421,9 +1424,9 @@ def private builtin_token(var ex : PpExpander; pp : Preprocessor; b : PpBuiltin;
     if (b == PpBuiltin.file_name) {
         put_text(ex, pp.names[pname], true, true)
     } elif (b == PpBuiltin.file) {
-        put_text(ex, macro_path(pp, pp.names[pname]), true, false)
+        put_text(ex, macro_path(pp, pname), true, false)
     } elif (b == PpBuiltin.base_file) {
-        put_text(ex, macro_path(pp, pp.names[base_name_id(pp)]), true, false)
+        put_text(ex, macro_path(pp, base_name_id(pp)), true, false)
     } else {
         let c = civil(ex.epoch)
         if (b == PpBuiltin.timestamp) {

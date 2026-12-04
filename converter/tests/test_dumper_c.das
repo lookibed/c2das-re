@@ -1108,15 +1108,22 @@ def test_file_macro_roots(t : T?) {
     t |> equal(out, native.output, c_path)
 }
 
-// the output of `c_path` converted by `dumper` with `sidecar` ("" for the file's own) and run on
-// interp, against `want`; no path of the build machine left in the module, nor the folder `work` lies in
-def private runs_as_native(t : T?; c_path, sidecar, dumper, work, want : string) {
-    let res <- convert(c_path, work, "linux", "", sidecar, "", "", "", "", false, "", "", false, "", "", dumper)
+// the output of `c_path` converted by `dumper` with `sidecar` ("" for the file's own) into `work`
+// and run on interp, against `want`; the conversion's result
+def private runs_as(t : T?; c_path, sidecar, dumper, work, want : string) : ConvertResult {
+    var res <- convert(c_path, work, "linux", "", sidecar, "", "", "", "", false, "", "", false, "", "", dumper)
     t |> equal(res.ok, true, res.error)
     var out : string
     let rc = run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0)
     t |> equal(rc, 0, out)
     t |> equal(out, want, "{dumper} {c_path} {sidecar}")
+    return <- res
+}
+
+// the output of `c_path` converted by `dumper` with `sidecar` ("" for the file's own) and run on
+// interp, against `want`; no path of the build machine left in the module, nor the folder `work` lies in
+def private runs_as_native(t : T?; c_path, sidecar, dumper, work, want : string) {
+    let res <- runs_as(t, c_path, sidecar, dumper, work, want)
     for (machine in ["/root/", getcwd(), "{dir_name(get_full_file_name(work))}/"]) {
         t |> equal(find(res.das_text, machine), -1, "{dumper} {c_path} {sidecar}: `{machine}` in the module")
     }
@@ -1365,4 +1372,60 @@ def test_file_macro_main_dots(t : T?) {
             }
         }
     }
+}
+
+[test(description = "Dumper A runs clang as the program's own build runs, from the root with every path spelled from it, so `__FILE__` names what the native build names: the main file and the include folders given absolute keep a `#line` name and an `#include` written absolute as written; a header a main file in the root includes as `inc/x.h`, `inc` also an include folder, is `./inc/x.h`; a header `m.c=x.h` beside the main file `m.c` is `./m.c=x.h`, both dumpers alike; Dumper C keeps an absolute `#line` name and a relative one as written", timeout = 900)]
+def test_file_macro_from_root(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/from_root"
+    mkdir_rec("{top}/o1/src")
+    mkdir_rec("{top}/o1/inc")
+    mkdir_rec("{top}/o1/include")
+    mkdir_rec("{top}/o2/inc")
+    mkdir_rec("{top}/eq")
+    let files <- [
+        ("o1/top.h", "static const char *top(void) \{ return __FILE__; \}\n"),
+        ("o1/inc/x.h", "static const char *x(void) \{ return __FILE__; \}\n"),
+        ("o1/include/check.h", "static const char *chk(void) \{ return __FILE__; \}\n"),
+        ("o1/inc/abs.h", "static const char *ab(void) \{ return __FILE__; \}\n"),
+        ("o1/src/m.c", "#include <stdio.h>\n#include \"top.h\"\n#include \"x.h\"\n#include \"../include/check.h\"\n#include \"{top}/o1/inc/abs.h\"\nint main(void) \{ printf(\"%s %s %s %s %s\\n\", __FILE__, top(), x(), chk(), ab());\n#line 50 \"{top}/o1/src/ren.c\"\nprintf(\"%s %d\\n\", __FILE__, __LINE__);\n#line 70 \"other.c\"\nprintf(\"%s %d\\n\", __FILE__, __LINE__); return 0; \}\n"),
+        ("o1/abs.c2das", "\{\"include_dirs\": [\"{top}/o1\", \"{top}/o1/inc\"], \"program_root\": \"{top}/o1\"\}\n"),
+        ("o2/inc/x.h", "static const char *x(void) \{ return __FILE__; \}\n"),
+        ("o2/main.c", "#include <stdio.h>\n#include \"inc/x.h\"\nint main(void) \{ printf(\"%s %s\\n\", __FILE__, x()); return 0; \}\n"),
+        ("o2/side.c2das", "\{\"include_dirs\": [\"inc\"], \"program_root\": \".\"\}\n"),
+        ("eq/m.c=x.h", "static void show(void) \{ printf(\"eq %s\\n\", __FILE__); \}\n"),
+        ("eq/m.c", "#include <stdio.h>\n#include \"m.c=x.h\"\nint main(void) \{ printf(\"main %s\\n\", __FILE__); show(); return 0; \}\n")
+    ]
+    for (f in files) {
+        fwrite(path_join(top, f._0), f._1)
+    }
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    // O1: the folders and the main file absolute; the absolute `#include` and `#line` names stay
+    let o1 = native_run(default_clang(), ["-w", "-working-directory", "{top}/o1", "-I.", "-Iinc"], "src/m.c", "{top}/native_o1", 60.0)
+    t |> equal(o1.output, "src/m.c ./top.h inc/x.h src/../include/check.h {top}/o1/inc/abs.h\n{top}/o1/src/ren.c 50\nother.c 70\n")
+    runs_as(t, "{top}/o1/src/m.c", "{top}/o1/abs.c2das", "a", "{top}/wo1", o1.output)
+    // a main file whose folder is the root, no sidecar: both dumpers
+    fwrite("{top}/o1/src/line.c", "#include <stdio.h>\nint main(void) \{ printf(\"%s\\n\", __FILE__);\n#line 50 \"{top}/o1/src/ren.c\"\nprintf(\"%s %d\\n\", __FILE__, __LINE__);\n#line 70 \"other.c\"\nprintf(\"%s %d\\n\", __FILE__, __LINE__); return 0; \}\n")
+    let line = native_run(default_clang(), ["-w", "-working-directory", "{top}/o1/src"], "line.c", "{top}/native_line", 60.0)
+    t |> equal(line.output, "line.c\n{top}/o1/src/ren.c 50\nother.c 70\n")
+    for (dumper in ["a", "c"]) {
+        for (c_path in ["{top}/o1/src/line.c", "{up}{top}/o1/src/line.c"]) {
+            runs_as(t, c_path, "", dumper, "{top}/wline{dumper}{length(c_path)}", line.output)
+        }
+    }
+    // O2: a main file in the root includes `inc/x.h`, `inc` also an include folder
+    let o2 = native_run(default_clang(), ["-w", "-working-directory", "{top}/o2", "-Iinc"], "main.c", "{top}/native_o2", 60.0)
+    t |> equal(o2.output, "main.c ./inc/x.h\n")
+    for (c_path in ["{top}/o2/main.c", "{up}{top}/o2/main.c"]) {
+        runs_as_native(t, c_path, "{top}/o2/side.c2das", "a", "{top}/wo2{length(c_path)}", o2.output)
+    }
+    // `=`: a header whose name adds `=x.h` to the main file's
+    let eq = native_run(default_clang(), ["-w", "-working-directory", "{top}/eq"], "m.c", "{top}/native_eq", 60.0)
+    t |> equal(eq.output, "main m.c\neq ./m.c=x.h\n")
+    for (dumper in ["a", "c"]) {
+        for (c_path in ["{top}/eq/m.c", "{up}{top}/eq/m.c"]) {
+            runs_as_native(t, c_path, "", dumper, "{top}/weq{dumper}{length(c_path)}", eq.output)
+        }
+    }
+    t |> equal(both_dumpers("{top}/eq/m.c", DumpInputs()), "")
+    t |> equal(both_dumpers("{top}/o1/src/line.c", DumpInputs()), "")
 }

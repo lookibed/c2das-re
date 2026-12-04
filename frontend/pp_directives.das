@@ -557,7 +557,8 @@ struct Preprocessor {
     file_of : table<string; int>
     names : array<string>               //!< the presumed file names: every file's path, every `#line` name
     marker_names : array<int>           //!< per open flag-1 line marker, the presumed name in force before it, the open files' in order
-    name_of : table<string; int>
+    name_of : table<string; int>        //!< per file's own path, its index of `names`
+    written_of : table<string; int>     //!< per name a `#line` or line marker writes, its own index of `names`, kept apart from a file's path of the same text
     tok : PpOutToken                    //!< the token `pp_next_token` read
     emitted : int                       //!< the tokens `pp_next_token` handed out
     marker_emitted : int                //!< `emitted` when clang's `-E` last moved to a new line marker: a file entered or left, a `#line`, a system header switch in a header
@@ -2205,13 +2206,16 @@ def private read_plain_string(var pp : Preprocessor; var out : array<uint8>; tex
     return kept
 }
 
-//! the presumed name `pp.name_scratch` holds (`read_plain_string`), an index of `pp.names`: looked
-//! up in place, a string made only for a name the unit has not reported before
+//! the presumed name `pp.name_scratch` holds (`read_plain_string`), an index of `pp.names` of its own
+//! (`written_of`): looked up in place, a string made only for a name no directive has written before
 def private scratch_name_id(var pp : Preprocessor) : int {
     let view = unsafe(reinterpret<string>(unsafe(addr(pp.name_scratch[0]))))
-    let known = pp.name_of?[view] ?? -1
+    let known = pp.written_of?[view] ?? -1
     return known if (known >= 0)
-    return name_id(pp, clone_string(view))
+    let name = clone_string(view)
+    pp.names |> push(name)
+    pp.written_of |> insert(name, length(pp.names) - 1)
+    return length(pp.names) - 1
 }
 
 //! clang's diagnostic for the `#line` or line marker (`marker`) number the lexer's current token
