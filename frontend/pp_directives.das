@@ -2834,19 +2834,7 @@ def pp_pragma_line(var pp : Preprocessor; at : PpToken) {
             diagnose_held(pp, PpSeverity.warning, pp.line[2], "extra tokens at end of #pragma directive")
         }
     }
-    if (n >= 2 && pp.line[0].sym == pp.sym_clang && line_word(pp, 1) == "section") {
-        let pulled = pulled_operands(pp, 2) {
-            clang_section(pp)
-        }
-        if (!pulled) {
-            clang_section(pp)
-        }
-    }
-    let word = n >= 2 && pp.line[0].sym == pp.sym_clang ? line_word(pp, 1) : ""
-    if (word == "assume_nonnull") {
-        assume_nonnull(pp)
-    }
-    let refused = word == "__debug" ? clang_debug(pp) : word == "module" ? clang_module(pp) : false
+    let refused = n >= 2 && pp.line[0].sym == pp.sym_clang && clang_command(pp)
     return if (layout_pragma(pp, at))
     let kept = length(pp.pragmas)
     ledger_pragma(pp, at)
@@ -2928,6 +2916,23 @@ def private clang_section(var pp : Preprocessor) {
     }
 }
 
+//! `#pragma clang section`, `assume_nonnull`, `__debug` or `module` of `pp.line`, its operands read as
+//! clang reads them; true for a command Dumper A refuses
+def private clang_command(var pp : Preprocessor) : bool {
+    let word = line_word(pp, 1)
+    if (word == "section") {
+        let pulled = pulled_operands(pp, 2) {
+            clang_section(pp)
+        }
+        if (!pulled) {
+            clang_section(pp)
+        }
+    } elif (word == "assume_nonnull") {
+        assume_nonnull(pp)
+    }
+    return word == "__debug" ? clang_debug(pp) : word == "module" ? clang_module(pp) : false
+}
+
 //! the token `i` of `pp.line`, or the line's end past it, where clang places a diagnostic of it
 def private line_at(pp : Preprocessor; i : int) : PpHeld => i < length(pp.line) ? pp.line[i] : line_end(pp)
 
@@ -2995,7 +3000,8 @@ def private clang_debug(var pp : Preprocessor) : bool {
     } elif (command == "dump" || command == "macro" || command == "module_lookup") {
         return true if (operand && command != "module_lookup")
         if (operand) {
-            diagnose_held(pp, PpSeverity.warning, pp.line[3], "unable to find module '{line_word(pp, 3)}'")
+            let name = line_word(pp, 3)
+            diagnose_held(pp, PpSeverity.warning, pp.line[3], "unable to find module '{name}'")
         } elif (command == "dump") {
             diagnose_compile_as(pp, PpSeverity.warning, line_end(pp), "missing argument to debug command 'dump'")
         } else {
@@ -3006,7 +3012,8 @@ def private clang_debug(var pp : Preprocessor) : bool {
         if (!line_is(pp, 3, PpTok.IDENTIFIER)) {
             diagnose_held(pp, PpSeverity.error, line_at(pp, 3), "expected module name")
         } else {
-            diagnose_held(pp, PpSeverity.warning, pp.line[3], "unknown module '{line_word(pp, 3)}'")
+            let name = line_word(pp, 3)
+            diagnose_held(pp, PpSeverity.warning, pp.line[3], "unknown module '{name}'")
         }
         return false
     }
@@ -3034,11 +3041,14 @@ def private clang_module(var pp : Preprocessor) : bool {
     } elif (word == "begin" || word == "import" || word == "load") {
         if (!line_is(pp, 3, PpTok.IDENTIFIER)) {
             diagnose_held(pp, PpSeverity.error, line_at(pp, 3), "expected module name")
-        } elif (word != "begin") {
-            diagnose_held(pp, PpSeverity.fatal, pp.line[3], "module '{line_word(pp, 3)}' not found")
+            return false
+        }
+        let name = line_word(pp, 3)
+        if (word != "begin") {
+            diagnose_held(pp, PpSeverity.fatal, pp.line[3], "module '{name}' not found")
         } else {
             let sub = line_is(pp, 4, PpTok.PERIOD) ? "submodule of this module" : "this module"
-            diagnose_held(pp, PpSeverity.error, pp.line[3], "must specify '-fmodule-name='{line_word(pp, 3)}'' to enter {sub}")
+            diagnose_held(pp, PpSeverity.error, pp.line[3], "must specify '-fmodule-name='{name}'' to enter {sub}")
         }
     }
     return false

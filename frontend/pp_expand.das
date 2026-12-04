@@ -1172,7 +1172,7 @@ def private mark_copies(var ex : PpExpander; var out : array<PpOutToken>; from, 
         if (out[i].copy != before) {
             before = out[i].copy
             entry = length(ex.copies)
-            ex.copies |> push(PpArgCopy(call = call, k = k, outer = before))  // nolint:PERF006 - grows geometrically with the record
+            ex.copies |> push(PpArgCopy(call = call, k = k, outer = before))
         }
         out[i].copy = entry
     }
