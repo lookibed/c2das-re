@@ -228,10 +228,8 @@ direction rounds toward zero (`c_float_value`). A `float` constant's value then
 goes through clang's text of it, nine significant digits cut and rounded up when the first digit
 cut is 5 or more, as LLVM's `APFloat::toString` does (`c_float_decimal`), read back as a double. A
 double's seventeen digits read back to the same double, so it is printed as it is. A `long double`
-constant under msvc is a double. Under linux it is x87's extended type: the value is rounded to a
-64-bit significand (exponents -16382 to 16383), clang's text of it has twenty-one digits, and that
-text read back as a double is the value Dumper A prints - which can differ from the source rounded
-straight to a double (`0x1.00000000000008001p0L` is `0x1p+0`, not `0x1.0000000000001p+0`). The print
+constant is a double, as the C-IR's `long double` is (`docs/c-ir-spec.md`, the `float` kind), under
+linux as under msvc: its digits are rounded to a double in the direction in force. The print
 (`c_hex_float`) is glibc's `%a` of a double: `0x1.<hex digits>p<exponent>` without trailing zero
 digits, a subnormal `0x0.<hex digits>p-1022`, zero `0x0p+0`, infinity `inf`.
 
@@ -254,14 +252,9 @@ Clang's code generation writes the folded value of a static object's initializer
 native -O0 build computes every other automatic expression at run time, to nearest unless the program
 calls `fesetround` (at -O1 and up clang folds those in the direction as well). `c_fold_constants`
 replaces each such item that holds a floating operation by its folded literal under a directed
-rounding, and wherever it reads a `const` object's value. An infinite or NaN value is no literal: the
-item stays the expression where its fold to nearest - das's run-time arithmetic - gives the same
-class (an infinity of the same sign, or a NaN), and where it does not (a sum overflowing to `inf`
-upward and to the largest finite to nearest) the item is refused at the initializer. A literal whose
-digits read as an infinity in its direction and as a finite value to nearest (`FLT_MAX`'s under
-`FE_UPWARD`) counts to nearest in that comparison and is handed on with that reading, as das reads
-it; anywhere else - alone, or in an expression computed at run time - it is refused at its token
-(`c_overflowed_literal`). A conversion
+rounding, and wherever it reads a `const` object's value - an infinite or NaN value too, its literal
+handed on as section 118 builds it, whatever das's arithmetic to nearest would make of the source
+expression. A conversion
 of a static's floating constant to an integer type that does not hold it is clamped to the type's range, as clang writes it. Each replacement is a new
 node of the item's own, so no folded value reaches another node, and it carries no macro mark: the
 expansion prints expanded.
@@ -280,3 +273,14 @@ evaluator folds (section 116's items). So the builder hands each such folded inv
 negated (`c_nan_signed`): `binary` as it makes the node where nothing is constrained, `fold_item` over
 an item's operations innermost first where it is. The negation is the run-time NaN's, so das prints
 clang's sign; an operation with a NaN operand needs none, its operand already signed as clang's.
+
+## 118. Infinite and NaN constants {#c-exprs-special-values}
+
+das has no literal for an infinity or a NaN, so no such literal reaches the emitter: `used` hands
+every expression on through `c_special_values_built`, which replaces a floating literal whose value
+is an infinity - a literal past the largest finite in the direction it was read in, a fold's
+(section 116) - by `1.0 / 0.0` of the literal's type, and a NaN fold's by `-(0.0 / 0.0)`, positive as
+clang's (section 117). A negative one is that node under the unary minus the literal already carries.
+das evaluates the quotient to that value in any rounding direction, so the program prints the value
+clang has; an integer context (a comparison, `?:`, an array size, a case label) folds the literal
+itself, before the replacement.

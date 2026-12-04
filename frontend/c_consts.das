@@ -587,26 +587,19 @@ def private float_node(r : CIr; f : CFloatValue; t : int) : CirExpr? {
 
 // scalar item `x` replaced by its value folded in the rounding direction in force, where clang's
 // code generation writes that value and das's arithmetic, nearest, would not: under a directed
-// rounding; an infinite or NaN value keeps `x`, its literals as das reads them, where das's
-// arithmetic gives that value too, and is refused at `tok` where it does not
-def private fold_item(var r : CIr; p : CParser; tok : int; var x : CirExpr?&) : bool {
-    return true if (x == null)
+// rounding - an infinite or NaN value too, its literal handed on as the expression das evaluates to
+// it (`c_special_values_built`)
+def private fold_item(var r : CIr; var x : CirExpr?&) {
+    return if (x == null)
     x = wide_shifts_folded(r, x)
-    return true if (!holds_floating_op(r, x))
+    return if (!holds_floating_op(r, x))
     // a `const` object's value read is written folded in any direction: a hoisted static cannot name a local
     let directed = c_round_mode(r) != C_ROUND_NEAREST || c_reads_folded_const(r, x)
     var folded : CirExpr?
     if (is_float(r, x.t)) {
         var f : CFloatValue
         if (directed && c_fold_float(r, x, f)) {
-            if (!f.inf && !f.nan) {
-                folded = float_node(r, f, x.t)
-            } elif (!nearest_agrees(r, x, f)) {
-                c_refuse(r, p, tok, "a constant whose infinite or NaN value in the rounding direction in force das's arithmetic to nearest does not give")
-                return false
-            } else {
-                c_overflowed_literal(r, x, true)
-            }
+            folded = float_node(r, f, x.t)
         }
     } elif (is_int(r, x.t)) {
         var v = 0l
@@ -617,11 +610,10 @@ def private fold_item(var r : CIr; p : CParser; tok : int; var x : CirExpr?&) : 
     }
     if (folded == null) {
         x = c_fp_constrained(r) ? nan_signed_item(r, x) : x
-        return true
+        return
     }
     delete_expr(x)
     x = folded
-    return true
 }
 
 // item `x` with each floating operation clang's evaluator folds to a NaN from operands that are none
@@ -663,18 +655,6 @@ def private count_outside(r : CIr; x : CirExpr?) : bool {
     return c_fold(r, x.b, d) && (d < 0l || d >= int64(r.pool[x.a.t].w))
 }
 
-// whether floating expression `x`, folded to infinite or NaN value `f`, folds to nearest - as das's
-// arithmetic computes it at run time, a literal read as an infinity read to nearest - to an infinity
-// of the same sign, or to a NaN when `f` is one
-def private nearest_agrees(var r : CIr; x : CirExpr?; f : CFloatValue) : bool {
-    let round = r.fp.round
-    r.fp.round = PpFpRound.to_nearest
-    var g : CFloatValue
-    let folded = c_fold_float(r, x, g)
-    r.fp.round = round
-    return folded && (f.nan ? g.nan : g.inf && g.neg == f.neg)
-}
-
 // the value of conversion `x` of a floating constant to an integer type whose range, as clang has
 // it, does not hold it into `v`: clamped to that range, as clang's code generation writes a static
 // initializer's
@@ -700,18 +680,17 @@ def private saturated(r : CIr; x : CirExpr?; var v : int64&) : bool {
 //! Initializer `x` of an object whose value clang's code generation emits as a constant - a static
 //! object's, an automatic `const` scalar's, an automatic array's or record's whose items are all
 //! constants - with every scalar item clang folds holding its folded value
-//! (`ARCHITECTURE_EXPRS.md#c-exprs-fold-floats`); false with the error set at token `tok` for an
-//! item whose infinite or NaN value das's arithmetic to nearest does not give.
+//! (`ARCHITECTURE_EXPRS.md#c-exprs-fold-floats`).
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-fold-floats")]
-def c_fold_constants(var r : CIr; p : CParser; tok : int; var x : CirExpr?&) : bool {
-    return true if (x == null)
+def c_fold_constants(var r : CIr; var x : CirExpr?&) {
+    return if (x == null)
     if (x.e == "init_list") {
         for (item in x.init_items) {
-            return false if (!c_fold_constants(r, p, tok, item.v))
+            c_fold_constants(r, item.v)
         }
-        return true
+    } elif (x.e != "str_lit") {
+        fold_item(r, x)
     }
-    return x.e == "str_lit" || fold_item(r, p, tok, x)
 }
 
 //! The value of `const`, not `volatile`, arithmetic object `sym` of pool type `t` initialized by

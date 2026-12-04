@@ -425,6 +425,7 @@ def c_float_exact(spelled : string; kind : string; mode : int) : CFloatValue => 
 //! The value of double `hex` as `c_hex_float` writes it (`inf` too), exact.
 def c_float_of_hex(hex : string) : CFloatValue {
     return <- CFloatValue(inf = true) if (hex == "inf")
+    return <- CFloatValue(nan = true) if (hex == "nan")
     return <- exact_of(c_float_value(hex, 53, -1022, 1023), false)
 }
 

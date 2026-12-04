@@ -466,85 +466,15 @@ def private settled(var v : CFloatValue&; var value : CFloatValue) : bool {
 }
 
 // the value of floating literal node `x` into `v`: its digits read in the direction in force where
-// it was read (`CTypes.float_spellings`); an infinite reading folded to nearest is read to nearest,
-// as das's arithmetic reads the literal (`c_overflowed_literal`)
+// it was read (`CTypes.float_spellings`), as clang reads them
 def private literal_value(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
     let kind = c_float_kind(r, x.t)
     var read = false
     get(r.float_spellings, intptr(x)) $(known) {
-        let mode = known.v == "inf" && c_round_mode(r) == C_ROUND_NEAREST ? C_ROUND_NEAREST : known.mode
-        read = known.v == x.v && settled(v, c_float_exact(known.digits, kind, mode))
+        read = known.v == x.v && settled(v, c_float_exact(known.digits, kind, known.mode))
     }
-    // a literal copied after its reading: its double text holds a `float`'s or a double's value
-    return read || (kind != "extended" && settled(v, c_float_rounded(c_float_of_hex(x.v), kind, C_ROUND_NEAREST)))
-}
-
-//! The token of the first floating literal in `x` that reads as an infinity in the rounding direction
-//! it was read in and as a finite value to nearest; -1 for none. With `to_nearest` each such literal
-//! is given its reading to nearest instead - the value das's arithmetic computes the expression with -
-//! and -1 is the answer.
-def c_overflowed_literal(var r : CIr; var x : CirExpr?; to_nearest : bool) : int {
-    return -1 if (x == null)
-    if (x.e == "float_lit") {
-        var tok = -1
-        let kind = c_float_kind(r, x.t)
-        var nearest = ""
-        get(r.float_spellings, intptr(x)) $(known) {
-            nearest = c_float_literal(known.digits, kind)
-            tok = known.v == x.v && x.v == "inf" && nearest != "inf" ? known.tok : -1
-        }
-        if (tok >= 0 && to_nearest) {
-            x.v = nearest
-            r.float_spellings[intptr(x)].v = nearest
-            r.float_spellings[intptr(x)].mode = C_ROUND_NEAREST
-            return -1
-        }
-        return tok
-    }
-    var tok = c_overflowed_literal(r, x.a, to_nearest)
-    tok = tok >= 0 ? tok : c_overflowed_literal(r, x.b, to_nearest)
-    tok = tok >= 0 ? tok : c_overflowed_literal(r, x.c, to_nearest)
-    tok = tok >= 0 ? tok : c_overflowed_literal(r, x.fn, to_nearest)
-    tok = tok >= 0 ? tok : c_overflowed_literal(r, x.base, to_nearest)
-    tok = tok >= 0 ? tok : c_overflowed_literal(r, x.i, to_nearest)
-    tok = tok >= 0 ? tok : c_overflowed_literal(r, x.init, to_nearest)
-    tok = tok >= 0 ? tok : c_overflowed_literal(r, x.list, to_nearest)
-    for (arg in x.args) {
-        tok = tok >= 0 ? tok : c_overflowed_literal(r, arg, to_nearest)
-    }
-    for (item in x.init_items) {
-        tok = tok >= 0 ? tok : c_overflowed_literal(r, item.v, to_nearest)
-    }
-    return tok
-}
-
-//! The token of the first floating literal in `x` that is an infinity as the C-IR's double - its
-//! source token, `fallback` for one no source literal spells (a fold's) - or -1 for none: das has no
-//! infinite literal.
-def c_infinite_literal(r : CIr; x : CirExpr?; fallback : int) : int {
-    return -1 if (x == null)
-    if (x.e == "float_lit") {
-        return -1 if (x.v != "inf")
-        var tok = fallback
-        get(r.float_spellings, intptr(x)) $(known) {
-            tok = known.tok
-        }
-        return tok
-    }
-    var tok = c_infinite_literal(r, x.a, fallback)
-    tok = tok >= 0 ? tok : c_infinite_literal(r, x.b, fallback)
-    tok = tok >= 0 ? tok : c_infinite_literal(r, x.c, fallback)
-    tok = tok >= 0 ? tok : c_infinite_literal(r, x.fn, fallback)
-    tok = tok >= 0 ? tok : c_infinite_literal(r, x.base, fallback)
-    tok = tok >= 0 ? tok : c_infinite_literal(r, x.i, fallback)
-    tok = tok >= 0 ? tok : c_infinite_literal(r, x.init, fallback)
-    for (arg in x.args) {
-        tok = tok >= 0 ? tok : c_infinite_literal(r, arg, fallback)
-    }
-    for (item in x.init_items) {
-        tok = tok >= 0 ? tok : c_infinite_literal(r, item.v, fallback)
-    }
-    return tok
+    // a literal copied after its reading: its text holds a `float`'s or a double's value
+    return read || settled(v, c_float_rounded(c_float_of_hex(x.v), kind, C_ROUND_NEAREST))
 }
 
 // the value of conversion node `x` to a floating type into `v`, rounded in the direction in force
@@ -1075,10 +1005,8 @@ def private float_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
     let last = to_lower(slice(spelled, length(spelled) - 1))
     let kind = last == "f" ? "float" : last == "l" ? "long double" : "double"
     let digits = kind == "double" ? spelled : slice(spelled, 0, length(spelled) - 1)
-    // under msvc `long double` is a double; under linux it is x87's 64-bit significand
-    let extended = kind == "long double" && !is_msvc(r.tu.target)
     let mode = c_round_mode(r)
-    var x = new CirExpr(e = "float_lit", t = c_builtin(r, kind), v = c_float_literal(digits, extended ? "extended" : kind, mode))
+    var x = new CirExpr(e = "float_lit", t = c_builtin(r, kind), v = c_float_literal(digits, kind, mode))
     r.float_spellings[intptr(x)] = (v = x.v, digits = digits, mode = mode, tok = tok)
     return x
 }
@@ -1108,12 +1036,44 @@ def c_nan_signed(var r : CIr; var x : CirExpr?) : CirExpr? {
     return new CirExpr(e = "un", op = "neg", t = x.t, a = x)
 }
 
-//! The floating kind of pool type `t` as `c_floats.das` reads it: `float`, `double`, `extended` for
-//! linux's x87 `long double`, `long double` for msvc's, a double.
-def c_float_kind(r : CIr; t : int) : string {
-    let spell = r.pool[unq(r, t)].spell
-    return spell == "long double" && !is_msvc(r.tu.target) ? "extended" : spell
+//! Expression `x` with each floating literal whose value is an infinity or a NaN replaced by the
+//! expression das evaluates to that value - das has no literal for either: `1.0 / 0.0` of the
+//! literal's type for an infinity, `-(0.0 / 0.0)` for a NaN, positive as clang's.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-special-values")]
+def c_special_values_built(var r : CIr; var x : CirExpr?) : CirExpr? {
+    return x if (x == null)
+    if (x.e == "float_lit") {
+        return x if (x.v != "inf" && x.v != "nan")
+        let u = x.t
+        let nan = x.v == "nan"
+        let kind = c_float_kind(r, u)
+        let one = c_float_text(c_float_of_int(nan ? 0l : 1l, false), kind).text
+        let zero = c_float_text(c_float_of_int(0l, false), kind).text
+        r.float_spellings |> erase(intptr(x))
+        delete_expr(x)
+        var q = new CirExpr(e = "bin", op = "div", t = u, a = new CirExpr(e = "float_lit", t = u, v = one), b = new CirExpr(e = "float_lit", t = u, v = zero))
+        return nan ? new CirExpr(e = "un", op = "neg", t = u, a = q) : q
+    }
+    x.a = c_special_values_built(r, x.a)
+    x.b = c_special_values_built(r, x.b)
+    x.c = c_special_values_built(r, x.c)
+    x.fn = c_special_values_built(r, x.fn)
+    x.base = c_special_values_built(r, x.base)
+    x.i = c_special_values_built(r, x.i)
+    x.init = c_special_values_built(r, x.init)
+    x.list = c_special_values_built(r, x.list)
+    for (k in range(length(x.args))) {
+        x.args[k] = c_special_values_built(r, x.args[k])
+    }
+    for (item in x.init_items) {
+        item.v = c_special_values_built(r, item.v)
+    }
+    return x
 }
+
+//! The floating kind of pool type `t` as `c_floats.das` reads it: `float`, `double`, or `long double`,
+//! a double in the C-IR (`docs/c-ir-spec.md`, the `float` kind).
+def c_float_kind(r : CIr; t : int) : string => r.pool[unq(r, t)].spell
 
 //! The size in bytes Dumper A gives pool type `t` (`c_type_size`); -1 for one it has none for.
 def c_size_of(r : CIr; t : int) : int64 => c_type_size(r, t)
