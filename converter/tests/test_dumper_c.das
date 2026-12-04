@@ -1023,7 +1023,7 @@ def test_file_macro(t : T?) {
     }
 }
 
-[test(description = "an attribute whose effect the converted program would not have - constructor, destructor, cleanup on an automatic variable, alias, ifunc, naked, weakref, transparent_union on a union, weak on a name the unit never defines - refused by Dumper C where Dumper A refuses it, at the attribute's name as the source spells it", timeout = 600)]
+[test(description = "an attribute whose effect the converted program would not have - constructor, destructor, cleanup on an automatic variable, alias, ifunc, naked, weakref, transparent_union on a union, weak on a name the unit never defines, overloadable on a name declared again with another type, aligned on a variable an alignment operator reads, a type-changing attribute after a declarator, packed on an enum - refused by Dumper C where Dumper A refuses it, at the attribute's name as the source spells it", timeout = 600)]
 def test_dumper_c_attributes_refused(t : T?) {
     let rows = [
         // probe: d1b_ctor, Dumper A refuses at 3:16
@@ -1068,6 +1068,24 @@ def test_dumper_c_attributes_refused(t : T?) {
         ("weakref_fn.c", "#include <stdio.h>\n#include <stdlib.h>\nint impl(void) \{ return 6; \}\nstatic int wr(void) __attribute__((weakref(\"impl\")));\nint main(void) \{ printf(\"%d\\n\", wr()); return 0; \}\n", "4:36: the attribute 'weakref', which acts outside the C-IR, is not typed yet"),
         // probe: weak_undef, Dumper A refuses at 3:35
         ("weak_undef.c", "#include <stdio.h>\n#include <stdlib.h>\nextern int w(void) __attribute__((weak));\nint main(void) \{ printf(\"%d\\n\", w ? 1 : 0); return 0; \}\n", "3:35: the attribute 'weak', which acts outside the C-IR, is not typed yet"),
+        // probe: vector_size_typedef, Dumper A refuses at 3:13
+        ("vector_size_typedef.c", "#include <stdio.h>\n#include <stdlib.h>\ntypedef int v4 __attribute__((vector_size(16)));\nint main(void) \{ v4 a = \{ 1, 2, 3, 4 \}; v4 b = a + a; printf(\"%d %d\\n\", b[1], (int)sizeof(v4)); return 0; \}\n", "3:13: the attribute 'vector_size', which changes a type, is not typed yet"),
+        // probe: vector_size_var, Dumper A refuses at 3:22
+        ("vector_size_var.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int v __attribute__((vector_size(8))) = \{ 1, 2 \}; printf(\"%d\\n\", v[1]); return 0; \}\n", "3:22: the attribute 'vector_size', which changes a type, is not typed yet"),
+        // probe: packed_enum, Dumper A refuses at 3:30
+        ("packed_enum.c", "#include <stdio.h>\n#include <stdlib.h>\nenum __attribute__((packed)) E \{ E1 = 1, E2 = 2, E4 = 4 \};\nint main(void) \{ enum E e = E2; printf(\"%d %d\\n\", (int)e, (int)sizeof(enum E)); return 0; \}\n", "3:30: a packed or aligned enum is not typed yet"),
+        // probe: overloadable_fn, Dumper A refuses at 3:16
+        ("overloadable_fn.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((overloadable)) static int f(int x) \{ return x + 1; \}\n__attribute__((overloadable)) static int f(double x) \{ return 100; \}\nint main(void) \{ printf(\"%d %d\\n\", f(41), f(1.0)); return 0; \}\n", "3:16: the attribute 'overloadable', which acts outside the C-IR, is not typed yet"),
+        // probe: aligned_var, Dumper A refuses at 3:5
+        ("aligned_var.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((aligned(64))) = 5;\nint main(void) \{ printf(\"%d %d\\n\", g, (int)__alignof__(g)); return 0; \}\n", "3:5: `g`: the attribute 'aligned' on a variable an alignment operator reads is not typed yet"),
+        // probe: aligned_expr, Dumper A refuses at 3:5
+        ("aligned_expr.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((aligned(4 * 4))) = 5;\nint main(void) \{ printf(\"%d %d\\n\", g, (int)__alignof__(g)); return 0; \}\n", "3:5: `g`: the attribute 'aligned' on a variable an alignment operator reads is not typed yet"),
+        // probe: aligned_local, Dumper A refuses at 3:22
+        ("aligned_local.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int v __attribute__((aligned(32))) = 5; printf(\"%d %d\\n\", v, (int)__alignof__(v)); return 0; \}\n", "3:22: `v`: the attribute 'aligned' on a variable an alignment operator reads is not typed yet"),
+        // probe: aligned_typespec_local, Dumper A refuses at 3:51
+        ("aligned_typespec_local.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int __attribute__((aligned(16))) v = 4; printf(\"%d %d\\n\", v, (int)__alignof__(v)); return 0; \}\n", "3:51: `v`: the attribute 'aligned' on a variable an alignment operator reads is not typed yet"),
+        // probe: aligned_ptr_alignof, Dumper A refuses at 3:64
+        ("aligned_ptr_alignof.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int x = 6; int * __attribute__((aligned(16))) p = &x; printf(\"%d %d\\n\", *p, (int)__alignof__(p)); return 0; \}\n", "3:64: `p`: the attribute 'aligned' on a variable an alignment operator reads is not typed yet"),
         // probe: tunion_tag, Dumper A refuses at 3:47
         ("tunion_tag.c", "#include <stdio.h>\n#include <stdlib.h>\nunion U \{ int *ip; long *lp; \} __attribute__((transparent_union));\nstatic int f(union U u) \{ return *u.ip + 1; \}\nint main(void) \{ int x = 41; printf(\"%d\\n\", f(&x)); return 0; \}\n", "3:47: the attribute 'transparent_union', which acts outside the C-IR, is not typed yet"),
         // probe: tunion_typedef, Dumper A refuses at 3:55

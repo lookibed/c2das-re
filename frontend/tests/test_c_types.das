@@ -133,8 +133,9 @@ def test_refusals(t : T?) {
     t |> equal(types_of("typeof(1) x;"), "int:32:true:int")
     t |> equal(types_of("typeof(y) x;"), "error: t.c:1:8: the identifier 'y', which names no variable or function the builder knows, is not typed yet")
     t |> equal(types_of("_Alignas(8) int x;"), "error: t.c:1:1: an _Alignas alignment is not typed yet")
-    t |> equal(types_of("int x __attribute__((mode(DI)));"), "error: t.c:1:22: the attribute 'mode', which changes a type, is not typed yet")
-    t |> equal(types_of("typedef int v4 __attribute__((__vector_size__(16)));"), "error: t.c:1:31: the attribute '__vector_size__', which changes a type, is not typed yet")
+    t |> equal(types_of("int x __attribute__((mode(DI)));"), "error: t.c:1:5: the attribute 'mode', which changes a type, is not typed yet")
+    // probe: vector_size_typedef, Dumper A refuses its type spelling at the declaration's name
+    t |> equal(types_of("typedef int v4 __attribute__((__vector_size__(16)));"), "error: t.c:1:13: the attribute '__vector_size__', which changes a type, is not typed yet")
     t |> equal(types_of("int __attribute__((vector_size(8))) *p;"), "error: t.c:1:20: the attribute 'vector_size', which changes a type, is not typed yet")
     t |> equal(types_of("int * __attribute__((mode(DI))) p;"), "error: t.c:1:22: the attribute 'mode', which changes a type, is not typed yet")
     t |> equal(types_of("int (__attribute__((mode(DI))) p);"), "error: t.c:1:21: the attribute 'mode', which changes a type, is not typed yet")
@@ -196,8 +197,9 @@ def test_void_typedef(t : T?) {
 def test_refusals_everywhere(t : T?) {
     t |> equal(types_of("int * _Atomic p;"), "error: t.c:1:7: an _Atomic type is not typed yet")
     t |> equal(types_of("void f(int a[_Atomic 2]);"), "error: t.c:1:14: an _Atomic type is not typed yet")
+    // probe: ext_vector_typedef, Dumper A refuses its type spelling at the declaration's name
     t |> equal(types_of("typedef int V __attribute__((__ext_vector_type__(4))); V a;"),
-               "error: t.c:1:30: the attribute '__ext_vector_type__', which changes a type, is not typed yet")
+               "error: t.c:1:13: the attribute '__ext_vector_type__', which changes a type, is not typed yet")
     t |> equal(types_of("# 1 \"/lib/h.h\" 1\ntypedef int V __attribute__((vector_size(16)));\n# 2 \"t.c\" 2\nV a;\n", false, "/lib/"),
                "error: t.c:2:1: the typedef name 'V' is not typed yet: /lib/h.h:1:30: the attribute 'vector_size', which changes a type, is not typed yet")
     t |> equal(types_of("int a[] = \{[2147483647] = 1\};"), "error: t.c:1:12: an array sized past 2^31 - 1 is not typed yet")
@@ -207,8 +209,9 @@ def test_refusals_everywhere(t : T?) {
 
 [test(description = "the branches each unit reaches: the other spellings of a type-changing attribute, a parameter's parenthesised or abstract declarator, hex sizes, octal and UCN escapes by length, a designator of another kind, a size a later designator does not shrink, an unsized array inside a declarator, the boundaries of old-style promotion and of a void typedef list, a function typedef parameter")]
 def test_branch_inputs(t : T?) {
-    t |> equal(types_of("int x __attribute__((__mode__(DI)));"), "error: t.c:1:22: the attribute '__mode__', which changes a type, is not typed yet")
-    t |> equal(types_of("typedef int V __attribute__((ext_vector_type(4))); V a;"), "error: t.c:1:30: the attribute 'ext_vector_type', which changes a type, is not typed yet")
+    t |> equal(types_of("int x __attribute__((__mode__(DI)));"), "error: t.c:1:5: the attribute '__mode__', which changes a type, is not typed yet")
+    // probe: ext_vector_typedef, Dumper A refuses its type spelling at the declaration's name
+    t |> equal(types_of("typedef int V __attribute__((ext_vector_type(4))); V a;"), "error: t.c:1:13: the attribute 'ext_vector_type', which changes a type, is not typed yet")
     t |> equal(types_of("void f(int (a)[3]);"), "void int:32:true:int ptr:1 func:0:2:false")
     t |> equal(types_of("void f(int []);"), "void int:32:true:int ptr:1 func:0:2:false")
     t |> equal(types_of("typedef char row[8]; void g(row);"), "int:8:false:char array:0:8 typedef:row:1 void ptr:0 func:3:4:false")
@@ -326,7 +329,7 @@ def test_attribute_verdicts(t : T?) {
     t |> equal(c_attribute_verdict("weak", S, true), drop)
 }
 
-[test(description = "an attribute the builder refuses is refused at its name, in the specifiers, after a declarator, on a pointer, around a parenthesised declarator, after a definition's declarator, on a union, after a typedef of a union, `weak` on a name the unit never defines; the same attributes at a site clang ignores them, and in an own header, type")]
+[test(description = "an attribute the builder refuses is refused at its name, in the specifiers, after a declarator, on a pointer, around a parenthesised declarator, after a definition's declarator, on a union, after a typedef of a union, `weak` on a name the unit never defines, `overloadable` on a name declared again with another type, `aligned` on a variable an alignment operator reads; the same attributes at a site clang ignores them, and in an own header, type")]
 def test_attribute_refusals(t : T?) {
     let tail = ", which acts outside the C-IR, is not typed yet"
     t |> equal(types_of("__attribute__((cold, __constructor__)) void f(void);"), "error: t.c:1:22: the attribute '__constructor__'{tail}")
@@ -350,5 +353,13 @@ def test_attribute_refusals(t : T?) {
     t |> equal(types_of("int v __attribute__((constructor, naked, cleanup(f), ifunc(\"r\")));"), "int:32:true:int")
     t |> equal(types_of("void f(void) \{ static int v __attribute__((cleanup(g))) = 1; \}"), "void func:0::false int:32:true:int")
     t |> equal(types_of("struct S \{ int a; \} __attribute__((transparent_union));"), "tag:0 int:32:true:int")
+    t |> equal(types_of("__attribute__((overloadable)) int f(int x);\n__attribute__((overloadable)) int f(double x);"), "error: t.c:1:16: the attribute 'overloadable'{tail}")
+    t |> equal(types_of("int f(int x) __attribute__((__overloadable__));\n__attribute__((overloadable)) int f(double x);"), "error: t.c:1:29: the attribute '__overloadable__'{tail}")
+    t |> equal(types_of("__attribute__((overloadable)) int f(int x);\n__attribute__((overloadable)) int f(int y);"), "int:32:true:int func:0:0:false")
+    let read = " on a variable an alignment operator reads is not typed yet"
+    t |> equal(types_of("int g __attribute__((aligned(64))) = 5;\nint h = __alignof__(g);"), "error: t.c:1:5: `g`: the attribute 'aligned'{read}")
+    t |> equal(types_of("void f(void) \{ int * __attribute__((__aligned__(16))) p = 0; int s = __alignof__((p)); \}"), "error: t.c:1:55: `p`: the attribute '__aligned__'{read}")
+    t |> equal(types_of("struct S \{ int m; \} s;\nint __attribute__((aligned(8))) g;\nint a = __alignof__(s.m);"), "error: t.c:2:33: `g`: the attribute 'aligned'{read}")
+    t |> equal(types_of("int * __attribute__((aligned(16))) p;\nint g __attribute__((aligned(64)));\nint s = sizeof(g);\nint a = __alignof__(int);"), "int:32:true:int ptr:0 int:64:false:unsigned long")
     t |> equal(types_of("# 1 \"/lib/h.h\" 1\nunion W \{ int a; \} __attribute__((transparent_union));\nvoid f(void) __attribute__((constructor));\n# 2 \"t.c\" 2\nunion W w;\n", false, "/lib/"), "tag:0 int:32:true:int")
 }

@@ -268,7 +268,10 @@ def test_refusals(t : T?) {
     t |> equal(cir_of("int n; struct S \{ int f : n; \};"), "error: t.c:1:27: a bit-field width other than an integer constant is not typed yet")
     t |> equal(cir_of("struct S \{ int a; \} __attribute__((aligned(sizeof(int))));"), "error: t.c:1:36: an `aligned` attribute of other than an integer literal is not typed yet")
     t |> equal(cir_of("typedef int T __attribute__((aligned(sizeof(int))));"), "error: t.c:1:30: an `aligned` attribute of other than an integer literal is not typed yet")
-    t |> equal(cir_of("enum E \{ A \} __attribute__((packed));"), "error: t.c:1:1: a packed or aligned enum is not typed yet")
+    // probe: packed_enum, packed_enum_after, packed_enum_anon: Dumper A refuses at the tag's name, the keyword when none
+    t |> equal(cir_of("enum E \{ A \} __attribute__((packed));"), "error: t.c:1:6: a packed or aligned enum is not typed yet")
+    t |> equal(cir_of("enum __attribute__((packed)) E \{ A \};"), "error: t.c:1:30: a packed or aligned enum is not typed yet")
+    t |> equal(cir_of("enum __attribute__((packed)) \{ A \} e;"), "error: t.c:1:1: a packed or aligned enum is not typed yet")
     t |> equal(cir_of("int n; enum E \{ A = n \};"), "error: t.c:1:21: an enumerator value other than an integer constant expression is not typed yet")
     t |> equal(cir_of("enum E \{ A = -1, B = 0x80000000u \};"), "error: t.c:1:1: an enum whose values no 32-bit type holds is not typed yet")
     t |> equal(cir_of("enum E \{ A = 0x100000000 \};"), "error: t.c:1:1: an enum whose values no 32-bit type holds is not typed yet")
