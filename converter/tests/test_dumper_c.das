@@ -1325,6 +1325,26 @@ def test_file_macro_forced_found(t : T?) {
     }
 }
 
+[test(description = "`__BASE_FILE__` is the main file's presumed name, as clang walks the include stack: its `#line` or line-marker name in the main file, its name at the `#include` in a header (a header's own `#line` aside), the name before a flag-1 line marker inside the file it opens; `__FILE__` follows each `#line`; both dumpers alike with one C-IR", timeout = 900)]
+def test_file_macro_base_after_line(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/base_after_line"
+    mkdir_rec(top)
+    let files <- [
+        ("main.c", "#include <stdio.h>\n#include \"a.h\"\n#line 7 \"other.c\"\n#include \"b.h\"\nstatic void m1(void) \{ printf(\"m1 %s %s %d\\n\", __FILE__, __BASE_FILE__, (int)sizeof(__BASE_FILE__)); \}\n# 30 \"./dot/./y.c\"\nstatic void m2(void) \{ printf(\"m2 %s %s\\n\", __FILE__, __BASE_FILE__); \}\nint run2(void);\nint main(void) \{ a(); m1(); b(); m2(); return run2(); \}\n# 1 \"virt.h\" 1\nstatic void v(void) \{ printf(\"v %s %s\\n\", __FILE__, __BASE_FILE__); \}\n# 40 \"y2.c\" 2\nstatic void m3(void) \{ printf(\"m3 %s %s\\n\", __FILE__, __BASE_FILE__); v(); \}\nint run2(void) \{ m3(); return 0; \}\n"),
+        ("a.h", "static void a0(void) \{ printf(\"a0 %s %s\\n\", __FILE__, __BASE_FILE__); \}\n#line 5 \"renamed.h\"\nstatic void a(void) \{ a0(); printf(\"a1 %s %s\\n\", __FILE__, __BASE_FILE__); \}\n"),
+        ("b.h", "static void b(void) \{ printf(\"b %s %s\\n\", __FILE__, __BASE_FILE__); \}\n")
+    ]
+    for (f in files) {
+        fwrite(path_join(top, f._0), f._1)
+    }
+    let native = native_run(default_clang(), ["-w", "-working-directory", top], "main.c", "{top}/native", 60.0)
+    t |> equal(native.output, "a0 ./a.h main.c\na1 renamed.h main.c\nm1 other.c other.c 8\nb ./b.h other.c\nm2 ./dot/./y.c ./dot/./y.c\nm3 y2.c y2.c\nv virt.h ./dot/./y.c\n")
+    for (dumper in ["a", "c"]) {
+        runs_as_native(t, "{top}/main.c", "", dumper, "{top}/w{dumper}", native.output)
+    }
+    t |> equal(both_dumpers("{top}/main.c", DumpInputs()), "")
+}
+
 [test(description = "`__FILE__` and `__BASE_FILE__` of a main file whose path has a `.` or `..` component (`./src/m.c`, `src/./m.c`, `src/../src/m.c`), and of a header beside it, are the names the build from the root gives them, the components kept, the main file given by a relative or an absolute path, both dumpers alike with one C-IR", timeout = 900)]
 def test_file_macro_main_dots(t : T?) {
     let top = get_full_file_name(test_temp_dir()) + "/main_dots"

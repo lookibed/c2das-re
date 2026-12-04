@@ -1388,6 +1388,14 @@ def private macro_path(pp : Preprocessor; path : string) : string {
     return path
 }
 
+// the presumed name `__BASE_FILE__` takes, as clang walks the include stack from the current place
+// to its outermost: the name in force before the main file's first open flag-1 line marker, else the
+// main file's own presumed name where it is (its `#line` name at the `#include` the current file is under)
+def private base_name_id(pp : Preprocessor) : int {
+    let main = empty(pp.frames) ? pp.state : pp.frames[0].state
+    return main.markers > 0 ? pp.marker_names[0] : main.pname
+}
+
 //! the token a builtin name `t` stands for (C11 6.10.8, clang's extensions): its place, its value
 //! spelled in the text pool, no string made
 [arch(at="ARCHITECTURE_EXPAND.md#pp-builtins")]
@@ -1415,7 +1423,7 @@ def private builtin_token(var ex : PpExpander; pp : Preprocessor; b : PpBuiltin;
     } elif (b == PpBuiltin.file) {
         put_text(ex, macro_path(pp, pp.names[pname]), true, false)
     } elif (b == PpBuiltin.base_file) {
-        put_text(ex, macro_path(pp, pp.files[0].path), true, false)
+        put_text(ex, macro_path(pp, pp.names[base_name_id(pp)]), true, false)
     } else {
         let c = civil(ex.epoch)
         if (b == PpBuiltin.timestamp) {
