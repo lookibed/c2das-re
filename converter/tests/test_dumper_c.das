@@ -1065,7 +1065,7 @@ def test_file_macro_include_dirs(t : T?) {
     }
 }
 
-[test(description = "`__FILE__` of a file an include folder resolves is the name the build from the root gives it with the folders spelled as the sidecar spells them: `.`, a symlinked folder by its own name, `./inc`, `inc/`, `inc/../inc`, `inc/.`; a header outside the root adds no name, its macro expanding `__FILE__` in the program names the program's file; an absolute `#line` name stays as written", timeout = 900)]
+[test(description = "`__FILE__` of a file an include folder resolves is the name the build from the root gives it with the folders spelled as the sidecar spells them: `.`, a symlinked folder by its own name, `./inc`, `inc/`, `inc/../inc`, `inc/.`, the root itself reached through a symlink; a header outside the root adds no name, its macro expanding `__FILE__` in the program names the program's file; an absolute `#line` name stays as written", timeout = 900)]
 def test_file_macro_roots(t : T?) {
     let root = "converter/tests/fixtures/p9_file_macro_roots"
     let top = get_full_file_name(root)
@@ -1076,15 +1076,18 @@ def test_file_macro_roots(t : T?) {
         t |> success(native.built && native.rc == 0, native.output)
         let x_name = spelled == "inc/" ? "inc/x.h" : "{spelled}/x.h"
         t |> equal(native.output, "src/main.c ./top.h {x_name} src/../include/check.h src/main.c\n", spelled)
-        let sidecar = path_join(dir, "s{tag}.c2das")
-        fwrite(sidecar, "\{\"include_dirs\": [\"{top}/.\", \"{top}/{spelled}\", \"{top}/../p9_file_macro_roots_ext\"], \"program_root\": \"{top}\"\}\n")
-        let work = path_join(dir, "w{tag}")
-        let res <- convert(path_join(root, "src/main.c"), work, "linux", "", sidecar)
-        t |> equal(res.ok, true, res.error)
-        var out : string
-        let rc = run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0)
-        t |> equal(rc, 0, out)
-        t |> equal(out, native.output, spelled)
+        // the root as it is, and reached through a symlink to it
+        for (base in [top, "{dir_name(top)}/p9_file_macro_roots_via"]) {
+            let sidecar = path_join(dir, "s{tag}{length(base)}.c2das")
+            fwrite(sidecar, "\{\"include_dirs\": [\"{base}/.\", \"{base}/{spelled}\", \"{base}/../p9_file_macro_roots_ext\"], \"program_root\": \"{base}\"\}\n")
+            let work = path_join(dir, "w{tag}{length(base)}")
+            let res <- convert("{base}/src/main.c", work, "linux", "", sidecar)
+            t |> equal(res.ok, true, res.error)
+            var out : string
+            let rc = run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0)
+            t |> equal(rc, 0, out)
+            t |> equal(out, native.output, "{base} {spelled}")
+        }
     }
     // a `#line` naming an absolute path under the root: the program's own text, kept as written
     let line_root = get_full_file_name(dir) + "/line"
