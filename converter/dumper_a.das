@@ -6393,11 +6393,12 @@ def private root_spelling(path, root, program_dir : string) : string {
 //! prefix (`/`-ended) for the main file's folder and each of `include_dirs` under the root, each
 //! its spelling from the root, a folder `./` for the root itself, the longest first; a path outside
 //! the root keeps clang's name. Clang names a forced include `X` as found from the working folder,
-//! `./X`, as the build from the root names it, and a header found beside it under that folder name,
+//! `./X`, as the build from the root names it, and one found in the include folder `found_in[i]`
+//! under that folder's spelling (`inc/X`), and a header found beside it under that folder name,
 //! so each forced include's folder gets a prefix too. Clang drops no `.` component of a name only under
 //! `-fno-file-reproducible`, which the caller passes with the map.
 [arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
-def file_macro_map(c_path, root, program_dir : string; include_dirs, include_files : array<string>) : array<tuple<from : string; to : string>> {
+def file_macro_map(c_path, root, program_dir : string; include_dirs, include_files, found_in : array<string>) : array<tuple<from : string; to : string>> {
     var dirs <- empty(dir_name(c_path)) ? array<string>() : [dir_name(c_path)]
     dirs |> push_from(include_dirs)
     var map : array<tuple<from : string; to : string>>
@@ -6405,12 +6406,13 @@ def file_macro_map(c_path, root, program_dir : string; include_dirs, include_fil
     if (!empty(main)) {
         map |> push((from = c_path, to = main))
     }
-    for (file in include_files) {
+    for (file, at in include_files, count()) {
         let to = root_spelling(file, root, program_dir)
         continue if (empty(to))
         let arg = forced_include_arg(file)
         let from = is_absolute(arg) ? arg : "./{arg}"
-        let named = "./{to}"
+        let dir = at < length(found_in) ? found_in[at] : ""
+        let named = empty(dir) ? "./{to}" : "{trim_suffix(root_spelling(dir, root, program_dir), "/")}/{slice(file, length(trim_suffix(dir, "/")) + 1)}"
         map |> push((from = from, to = named))
         let folder = "{dir_name(from)}/"
         if (!has_value([for (prefix in map); prefix.from], folder)) {
@@ -6599,12 +6601,14 @@ def private library_value(var d : Dumper; name : string; t : int; at : CirLoc) :
 
 //! What a unit is dumped under beyond its file and dialect: the sidecar's `defines` (`-D<entry>`
 //! each), its `include_dirs` (`-I<dir>` each, both passes), its `include_files` (`-include <file>`
-//! each) and its `program_root` ("" for the main
+//! each) with the entry of `include_dirs` each was found in ("" for none, the sidecar's
+//! `include_found_in`) and its `program_root` ("" for the main
 //! file's folder).
 struct DumpInputs {
     defines : array<string>
     include_dirs : array<string>
     include_files : array<string>
+    include_found_in : array<string>
     program_root : string
 }
 
@@ -6640,7 +6644,7 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     }
     var flags <- input_flags(inputs)
     let spelled_root = empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root
-    flags |> push_from(file_macro_flags(file_macro_map(c_path, spelled_root, d.program_dir, inputs.include_dirs, inputs.include_files)))
+    flags |> push_from(file_macro_flags(file_macro_map(c_path, spelled_root, d.program_dir, inputs.include_dirs, inputs.include_files, inputs.include_found_in)))
     flags |> push("-fno-file-reproducible")
     collect_records(d, clang, frontend, flags)
     if (!empty(d.error)) {

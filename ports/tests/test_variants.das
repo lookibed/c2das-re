@@ -122,6 +122,23 @@ def test_variant_sidecar(t : T?) {
         t |> success(text |> contains("\"program_root\" : \"src\""), text)
         rmdir_rec(dir)
     }
+    t |> run("a forced include found through an include folder, as clang's `-include` finds it, is that folder's file in the copy, found there again") @(t : T?) {
+        let dir = scratch(t, "c2das_variant_sidecar_found")
+        mkdir_rec(path_join(dir, "inc"))
+        fwrite(path_join(dir, "inc/cfg.h"), "\n")
+        let base = path_join(dir, "prog.c2das")
+        fwrite(base, "\{\"include_dirs\": [\"inc\"], \"include_files\": [\"cfg.h\"]\}\n")
+        fwrite(path_join(dir, "prog.fast.json"), "\{\"knobs\": \{\}\}")
+        var error : string
+        let v <- read_variant(path_join(dir, "prog.fast.json"), error)
+        let into = path_join(dir, "work/prog.c2das")
+        t |> success(variant_sidecar(v, base, into, error), error)
+        let side <- read_sidecar(into, error)
+        t |> equal(error, "")
+        t |> equal(side.include_files[0], get_full_file_name(path_join(dir, "inc/cfg.h")))
+        t |> equal(side.include_found_in[0], get_full_file_name(path_join(dir, "inc")))
+        rmdir_rec(dir)
+    }
     t |> run("a knob's value the converter refuses is refused, naming the variant and the key; a base that does not read is refused") @(t : T?) {
         let dir = scratch(t, "c2das_variant_sidecar_refusal")
         let base = path_join(dir, "prog.c2das")

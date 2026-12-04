@@ -1284,6 +1284,47 @@ def test_file_macro_forced_folder(t : T?) {
     t |> equal(out, native.output)
 }
 
+[test(description = "a sidecar's forced include is found as clang's `-include` finds it, beside the sidecar first, then in the include folders in order, then among the own libc headers, and `__FILE__` of it and of the header beside it is the name the build from the root gives it (`inc/cfg.h`, `./inc/cfg.h` under `-I./inc`, `inc2/cfg.h` before `inc`, `./cfg.h` beside the root's own); the forced include given absolute in an include folder (compare's form) is named as that folder finds it, one given by its path from the root as `-include` spells it; Dumper A, Dumper C refusing forced includes", timeout = 900)]
+def test_file_macro_forced_found(t : T?) {
+    let base = get_full_file_name(test_temp_dir()) + "/forced_found"
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    let cfg = "#include <stdio.h>\n#include \"inner.h\"\nstatic void show(void) \{ printf(\"%s %s %d\\n\", WHO, __FILE__, (int)sizeof(__FILE__)); inner(); \}\n"
+    let inner = "static void inner(void) \{ printf(\"inner %s %d\\n\", __FILE__, (int)sizeof(__FILE__)); \}\n"
+    for (tree in ["dirs", "root"]) {
+        let top = "{base}/{tree}"
+        for (folder in ["", "inc", "inc2"]) {
+            continue if (folder == "" && tree == "dirs")
+            mkdir_rec("{top}/{folder}")
+            fwrite(path_join("{top}/{folder}", "cfg.h"), "#define WHO \"{empty(folder) ? "root" : folder}\"\n{cfg}")
+            fwrite(path_join("{top}/{folder}", "inner.h"), inner)
+        }
+        mkdir_rec("{top}/src")
+        fwrite("{top}/src/main.c", "#include <stdio.h>\nint main(void) \{ printf(\"main %s %s\\n\", __FILE__, __BASE_FILE__); show(); return 0; \}\n")
+    }
+    // the native build's flags from the root, the sidecar's `include_files` and `include_dirs`, the output
+    let rows = [
+        ("dirs", "-include cfg.h -Iinc", "\"cfg.h\"", "\"inc\"", "inc inc/cfg.h 10\ninner inc/inner.h 12\n"),
+        ("dirs", "-include cfg.h -I./inc", "\"cfg.h\"", "\"./inc\"", "inc ./inc/cfg.h 12\ninner ./inc/inner.h 14\n"),
+        ("dirs", "-include cfg.h -Iinc2 -Iinc", "\"cfg.h\"", "\"inc2\", \"inc\"", "inc2 inc2/cfg.h 11\ninner inc2/inner.h 13\n"),
+        ("dirs", "-include inc/cfg.h -Iinc", "\"inc/cfg.h\"", "\"inc\"", "inc ./inc/cfg.h 12\ninner ./inc/inner.h 14\n"),
+        ("dirs", "-include cfg.h -Iinc", "\"{base}/dirs/inc/cfg.h\"", "\"{base}/dirs/inc\"", "inc inc/cfg.h 10\ninner inc/inner.h 12\n"),
+        ("dirs", "-include stdint.h -include cfg.h -Iinc", "\"stdint.h\", \"cfg.h\"", "\"inc\"", "inc inc/cfg.h 10\ninner inc/inner.h 12\n"),
+        ("root", "-include cfg.h -Iinc", "\"cfg.h\"", "\"inc\"", "root ./cfg.h 8\ninner ./inner.h 10\n")
+    ]
+    for (row, tag in rows, count()) {
+        let top = "{base}/{row._0}"
+        var inscope flags <- ["-w", "-working-directory", top]
+        flags |> push_from(split(row._1, " "))
+        let native = native_run(default_clang(), flags, "src/main.c", "{top}/native{tag}", 60.0)
+        t |> equal(native.output, "main src/main.c src/main.c\n{row._4}", row._1)
+        let sidecar = "{top}/s{tag}.c2das"
+        fwrite(sidecar, "\{\"include_files\": [{row._2}], \"include_dirs\": [{row._3}], \"program_root\": \".\"\}\n")
+        for (c_path in ["{top}/src/main.c", "{up}{top}/src/main.c"]) {
+            runs_as_native(t, c_path, sidecar, "a", "{top}/w{tag}{length(c_path)}", native.output)
+        }
+    }
+}
+
 [test(description = "`__FILE__` and `__BASE_FILE__` of a main file whose path has a `.` or `..` component (`./src/m.c`, `src/./m.c`, `src/../src/m.c`), and of a header beside it, are the names the build from the root gives them, the components kept, the main file given by a relative or an absolute path, both dumpers alike with one C-IR", timeout = 900)]
 def test_file_macro_main_dots(t : T?) {
     let top = get_full_file_name(test_temp_dir()) + "/main_dots"

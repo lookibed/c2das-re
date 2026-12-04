@@ -39,7 +39,7 @@ def dumper_c_tu(c_path : string; target : CirTarget; clang : string; inputs : Du
         return
     }
     var p = new CParser
-    p.unit.pp.file_macro_map <- file_macro_map(c_path, empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root, program_dir, inputs.include_dirs, inputs.include_files)
+    p.unit.pp.file_macro_map <- file_macro_map(c_path, empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root, program_dir, inputs.include_dirs, inputs.include_files, inputs.include_found_in)
     var provider = new PpFioProvider()
     c_parser_open_source(*p, provider, c_path, predefines, [headers], is_msvc(target), -1l, features_path(is_msvc(target) ? "msvc" : "linux"), 0)
     let u = c_unit(*p)

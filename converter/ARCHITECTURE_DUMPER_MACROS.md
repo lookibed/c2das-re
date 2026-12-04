@@ -150,7 +150,14 @@ in the root), and the spelling's `.` and `..` components stay (`./inc/x.h`, `inc
 `inc/./x.h`, `src/../include/check.h`). A forced include is named as `-include` finds it from the
 working folder: `./f.h` for `f.h`, `././f.h` for `./f.h`, `./src/../f.h` for `src/../f.h`, and a
 header it finds beside itself or in a subfolder under that folder name (`./inner.h`,
-`././inner.h`, `./cfg/sub/deep.h`). A forced
+`././inner.h`, `./cfg/sub/deep.h`). The sidecar finds a forced include as `-include` does
+(`converter/sidecar.das`, `include_found_in`): beside the sidecar, the build's working folder,
+first, then in each include folder in order, then among the own libc headers; one found in an
+include folder is named under that folder's spelling, `inc/cfg.h` for `-include cfg.h -Iinc`
+(`./inc/cfg.h` under `-I./inc`), and so is the header beside it (`inc/inner.h`). An absolute entry
+under an include folder whose search for its name past the folder reaches it (compare's form, the
+`-include` of a project's build written absolute) is named as that folder finds it too; any other
+is named by its path from the root (`./inc/cfg.h`). A forced
 include given absolute goes to clang with a `.` component before its name (`/r/./f.h`), so its
 folder's prefix starts no name the program's text gives absolutely, which stays as written.
 
