@@ -151,7 +151,9 @@ with no prefix map: `./top.h` under `-I.`, `./inc/x.h` for `inc/x.h` from a main
 root, the `.` and `..` components kept (`src/../include/check.h`, `inc/./x.h`), `./f.h` for
 `-include f.h`, `inc/cfg.h` for one found in `inc` and `inc/inner.h` beside it, `./m.c=x.h` beside
 a main file `m.c`; a name the program's text gives absolutely, an `#include` or a `#line` name,
-stays as written.
+stays as written. A sidecar's relative entry (`include_dirs`, `include_files`, `program_root`) is spelled from the
+root as the sidecar writes it, whatever the spelling of the sidecar's own path: `inc` stays `inc`
+for `p.c2das`, `./p.c2das` or `../p.c2das`, and `./inc` stays `./inc`.
 
 `clang_name` reads each name clang gives a file by the name the converter has always read it by,
 at the two places names enter the dumper: `complete_locs` for every location of the JSON dump and

@@ -1478,3 +1478,43 @@ def test_clang_text_names(t : T?) {
         }
     }
 }
+
+// the output on interp of `c_path` converted by main.das run in the folder `cwd` with the sidecar
+// `sidecar`, both as spelled there, into `work`, its module `<stem>.das`
+def private converted_in(t : T?; cwd, c_path, sidecar, work, stem : string) : string {
+    var argv <- ["bash", "-c", "cd \"$1\" && shift && exec \"$@\"", "conv", cwd]
+    argv |> push_from(daslang_cmd([for (dir in CONVERTED_MODULES); get_full_file_name(dir)]), [get_full_file_name("converter/main.das"), "--", c_path, "--sidecar", sidecar, "--out", work, "--target", "linux"])
+    var text : string
+    let built = run_and_capture(argv, text, 600.0)
+    t |> equal(built, 0, text)
+    var out : string
+    let rc = run_tier("{work}/{stem}.das", "interp", work, out, CONVERTED_MODULES, 600.0)
+    t |> equal(rc, 0, out)
+    return out
+}
+
+[test(description = "a sidecar's relative `include_dirs`, `include_files` and `program_root` are spelled from the root as the sidecar writes them, however the sidecar's own path is spelled (bare, `./`, from another folder, absolute): `__FILE__` is the native build's from the root and the module one text", timeout = 900)]
+def test_file_macro_sidecar_spelling(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/sidecar_spelling"
+    mkdir_rec("{top}/inc")
+    mkdir_rec("{top}/src")
+    let files <- [
+        ("inc/x.h", "static const char *x(void) \{ return __FILE__; \}\n"),
+        ("f.h", "static const char *f(void) \{ return __FILE__; \}\n"),
+        ("src/m.c", "#include <stdio.h>\n#include \"x.h\"\nint main(void) \{ printf(\"%s %s %s %d\\n\", __FILE__, x(), f(), (int)sizeof(__FILE__)); return 0; \}\n"),
+        ("p.c2das", "\{\"include_dirs\": [\"inc\"], \"include_files\": [\"f.h\"], \"program_root\": \".\"\}\n")
+    ]
+    for (f in files) {
+        fwrite(path_join(top, f._0), f._1)
+    }
+    let native = native_run(default_clang(), ["-w", "-working-directory", top, "-include", "f.h", "-Iinc"], "src/m.c", "{top}/native", 60.0)
+    t |> equal(native.output, "src/m.c inc/x.h ./f.h 8\n")
+    var inscope modules : array<string>
+    let runs = [(top, "p.c2das"), (top, "./p.c2das"), ("{top}/src", "../p.c2das"), ("{top}/src", "{top}/p.c2das")]
+    for (run, tag in runs, count()) {
+        let work = "{top}/w{tag}"
+        t |> equal(converted_in(t, run._0, "{top}/src/m.c", run._1, work, "m"), native.output, run._1)
+        modules |> push(fread("{work}/m.das"))
+        t |> equal(modules[tag], modules[0], run._1)
+    }
+}

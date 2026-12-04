@@ -302,8 +302,14 @@ def private read_layout(js : JsonValue?; path : string; var side : Sidecar; var 
     }
 }
 
-// `name` read beside the sidecar at `path`: itself when absolute
-def private beside(path, name : string) : string => is_absolute(name) ? name : path_join(dir_name(path), name)
+// `name` read beside the sidecar at `path`: itself when absolute; a relative one under the sidecar's
+// folder with that folder's `.` components dropped, so an entry keeps the spelling the sidecar writes
+// it by however the sidecar's own path is spelled (`inc` for `p.c2das`, `./p.c2das` and `sub/./p.c2das`
+// alike, `./inc` where the sidecar writes `./inc`)
+def private beside(path, name : string) : string {
+    let folder = join([for (part in split(dir_name(path), "/")); part; where part != "."], "/")
+    return is_absolute(name) || empty(folder) ? name : path_join(folder, name)
+}
 
 // the entry of `dirs` clang's `-include` search finds the forced include `name` in, read beside the
 // sidecar at `path`, and the name past that folder: "" when the file is beside the sidecar (the
