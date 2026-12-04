@@ -905,7 +905,7 @@ def published_paths(text : string) : string {
     var out = text
     var p = next_local_path(out, 0)
     while (p.at >= 0) {
-        let parts <- split(trim_suffix(slice(out, p.at, p.at + p.size), "/"), "/")
+        var inscope parts <- split(trim_suffix(slice(out, p.at, p.at + p.size), "/"), "/")
         let base = parts[length(parts) - 1]
         out = slice(out, 0, p.at) + base + slice(out, p.at + p.size)
         p = next_local_path(out, p.at + length(base))
@@ -922,18 +922,14 @@ def local_path_lines(path, text : string; raw : array<string>) : array<string> {
     if (verbatim_record(path, raw)) {
         return <- lines
     }
-    var p = next_local_path(text, 0)
-    while (p.at >= 0) {
-        var start = p.at
-        while (start > 0 && character_at(text, start - 1) != '\n') {
-            start--
+    if (next_local_path(text, 0).at < 0) {
+        return <- lines
+    }
+    var inscope all <- split(text, "\n")
+    for (line, idx in all, count()) {
+        if (next_local_path(line, 0).at >= 0) {
+            lines |> push("{path}:{idx + 1}: {length(line) > 160 ? slice(line, 0, 157) + "..." : line}")
         }
-        var stop = find(text, "\n", p.at)
-        stop = stop < 0 ? length(text) : stop
-        let line = slice(text, start, stop)
-        let shown = length(line) > 160 ? slice(line, 0, 157) + "..." : line
-        lines |> push("{path}:{count(slice(text, 0, start), "\n") + 1}: {shown}")
-        p = next_local_path(text, stop)
     }
     return <- lines
 }

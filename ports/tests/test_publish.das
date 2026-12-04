@@ -271,8 +271,8 @@ def test_local_path_refused(t : T?) {
     t |> run_stand_in("a converted module naming a path of the build machine: the publish refuses it naming the file and line, writes no such file and commits nothing; a variant file's recorded command is copied with the path as its base name", "c2das_ports_local_path") @(t : T?; root, clone : string) {
         let head = git(clone, ["rev-parse", "HEAD"])
         fwrite(path_join(root, "lua/work/variants/fast/luac/sub/deep.das"), "// deep\nlet at = \"/root/box/src/lcode.c\"\n")
-        let variant = path_join(root, "ports/variants/lua.readable.json")
-        fwrite(variant, replace(fread(variant), "\"results\": \{\}", "\"results\": \{\"notes\": \"measured by /root/box/cap5.sh (ab2.sh)\"\}"))
+        let readable = path_join(root, "ports/variants/lua.readable.json")
+        fwrite(readable, replace(fread(readable), "\"results\": \{\}", "\"results\": \{\"notes\": \"measured by /root/box/cap5.sh (ab2.sh)\"\}"))
         var out : string
         t |> equal(publish(root, ["--repo", clone, "--no-convert", "--allow-dirty", "--commit"], out), 1, out)
         t |> success(out |> contains("ports: {clone}/lua/fast/luac/sub/deep.das:2: let at = \"/root/box/src/lcode.c\": a path of the build machine; a file of the clone names none"), out)
