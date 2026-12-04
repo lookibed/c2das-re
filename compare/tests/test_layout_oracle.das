@@ -158,7 +158,7 @@ def test_units(t : T?) {
     for (unit in fixed_array(first, second, broken)) {
         compare_layout_unit(unit, "linux", with_dir, seen_here, totals)
     }
-    t |> equal(describe_layout_totals("set", totals), "set: 3 units (1 clang failures), 8 records (0 compared again under another description): 5 agree, 0 differ, 2 refused, 1 undescribed [1 an `ms_struct` record is not laid out; 1 an anonymous member that makes no name visible; 1 member `v` has a vector type, which the C-IR has no type for]; not compared: 1 units clang rejects, 1 undescribed records")
+    t |> equal(describe_layout_totals("set", totals), "set: 3 units (1 clang failures), 8 records (0 compared again under another description): 6 agree, 0 differ, 1 refused, 1 undescribed [1 an anonymous member that makes no name visible; 1 member `v` has a vector type, which the C-IR has no type for]; not compared: 1 units clang rejects, 1 undescribed records")
     t |> success(length(totals.lines) == 2 && find(totals.lines[0], "undescribed: an anonymous member that makes no name visible") >= 0 && find(totals.lines[1], "broken.c: clang: ") >= 0, join(totals.lines, "\n"))
 }
 
