@@ -391,12 +391,13 @@ def test_attribute_refusals(t : T?) {
     t |> equal(types_of("void f(void) __attribute__((constructor)) \{\}"), "error: t.c:1:29: the attribute 'constructor'{tail}")
     t |> equal(types_of("union U \{ int a; \} __attribute__((transparent_union));"), "error: t.c:1:35: the attribute 'transparent_union'{tail}")
     t |> equal(types_of("typedef union \{ int a; \} U __attribute__((transparent_union));"), "error: t.c:1:43: the attribute 'transparent_union'{tail}")
-    t |> equal(types_of("void f(void) \{ int v __attribute__((cleanup(g))) = 1; \}"), "error: t.c:1:37: the attribute 'cleanup'{tail}")
+    // clang accepts (the undeclared-name form is clang's error, probe: j2d_cleanup_args)
+    t |> equal(types_of("void g(int *p); void f(void) \{ int v __attribute__((cleanup(g))) = 1; \}"), "error: t.c:1:53: the attribute 'cleanup'{tail}")
     t |> equal(types_of("int f(int x __attribute__((weakref(\"y\"))));"), "error: t.c:1:28: the attribute 'weakref'{tail}")
     // probe: j2b_weakref_static_var (clang accepts a file-scope weakref)
     t |> equal(types_of("static int v __attribute__((weakref(\"x\")));"), "error: t.c:1:29: the attribute 'weakref'{tail}")
-    t |> equal(types_of("int v __attribute__((constructor, naked, cleanup(f), ifunc(\"r\")));"), "int:32:true:int")
-    t |> equal(types_of("void f(void) \{ static int v __attribute__((cleanup(g))) = 1; \}"), "void func:0::false int:32:true:int")
+    t |> equal(types_of("void f(int *p); int v __attribute__((constructor, naked, cleanup(f), ifunc(\"r\")));"), "void int:32:true:int ptr:1 func:0:2:false")
+    t |> equal(types_of("void g(int *p); void f(void) \{ static int v __attribute__((cleanup(g))) = 1; \}"), "void int:32:true:int ptr:1 func:0:2:false func:0::false")
     t |> equal(types_of("struct S \{ int a; \} __attribute__((transparent_union));"), "tag:0 int:32:true:int")
     t |> equal(types_of("__attribute__((overloadable)) int f(int x);\n__attribute__((overloadable)) int f(double x);"), "error: t.c:1:16: the attribute 'overloadable'{tail}")
     t |> equal(types_of("int f(int x) __attribute__((__overloadable__));\n__attribute__((overloadable)) int f(double x);"), "error: t.c:1:29: the attribute '__overloadable__'{tail}")
@@ -678,6 +679,78 @@ def test_attribute_errors_unavailable(t : T?) {
                   "int v __attribute__((unavailable)); int main(void) \{ \{ int v = 3; return v; \} \}",
                   "void f(void) \{ int v __attribute__((unavailable)) = 1; \} int main(void) \{ int v = 1; return v; \}"]) {
         t |> equal(starts_with(types_of(text), "error"), false, text)
+    }
+}
+
+[test(description = "a `cleanup` clang rejects on a block's automatic object - an argument no function, a function of other than one parameter, a parameter a pointer to the object does not assign to, a wrong argument count, a name no declaration binds at any declaration - is clang's error at clang's place before the table's refusal; the ones clang accepts keep the refusal")]
+def test_attribute_errors_cleanup(t : T?) {
+    rejected_as_clang(t, [
+        // clang refuses, probe: j2d_cleanup_args
+        ("static void done(double *p) \{ \} int main(void) \{ int v __attribute__((cleanup(done))) = 3; return v; \}", "1:79: 'cleanup' function 'done' parameter has type 'double *' which is incompatible with type 'int *'"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("static void done(long *p) \{ \} int main(void) \{ int v __attribute__((cleanup(done))) = 3; return v; \}", "1:77: 'cleanup' function 'done' parameter has type 'long *' which is incompatible with type 'int *'"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("static void done(int *p) \{ \} int main(void) \{ char v __attribute__((cleanup(done))) = 3; return v; \}", "1:77: 'cleanup' function 'done' parameter has type 'int *' which is incompatible with type 'char *'"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("static void done(unsigned *p) \{ \} int main(void) \{ int v __attribute__((cleanup(done))) = 3; return v; \}", "1:81: 'cleanup' function 'done' parameter has type 'unsigned int *' which is incompatible with type 'int *'"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("static void done(unsigned char *p) \{ \} int main(void) \{ char v __attribute__((cleanup(done))) = 3; return v; \}", "1:87: 'cleanup' function 'done' parameter has type 'unsigned char *' which is incompatible with type 'char *'"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("struct S \{ int a; \}; static void done(struct S *p) \{ \} int main(void) \{ int v __attribute__((cleanup(done))) = 3; return v; \}", "1:102: 'cleanup' function 'done' parameter has type 'struct S *' which is incompatible with type 'int *'"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("static void done(void **p) \{ \} int main(void) \{ int *v __attribute__((cleanup(done))) = 0; return 0; \}", "1:79: 'cleanup' function 'done' parameter has type 'void **' which is incompatible with type 'int **'"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("static void done(int p) \{ \} int main(void) \{ int v __attribute__((cleanup(done))) = 3; return v; \}", "1:75: 'cleanup' function 'done' parameter has type 'int' which is incompatible with type 'int *'"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("static void done(int *p, int q) \{ \} int main(void) \{ int v __attribute__((cleanup(done))) = 3; return v; \}", "1:83: 'cleanup' function 'done' must take 1 parameter"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("static void done(void) \{ \} int main(void) \{ int v __attribute__((cleanup(done))) = 3; return v; \}", "1:74: 'cleanup' function 'done' must take 1 parameter"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("static void done(); int main(void) \{ int v __attribute__((cleanup(done))) = 3; return v; \}", "1:67: 'cleanup' function 'done' must take 1 parameter"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("int main(void) \{ int v __attribute__((cleanup(main))) = 3; return v; \}", "1:47: 'cleanup' function 'main' must take 1 parameter"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("int g; int main(void) \{ int v __attribute__((cleanup(g))) = 3; return v; \}", "1:54: 'cleanup' argument 'g' is not a function"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("static void (*fp)(int *); int main(void) \{ int v __attribute__((cleanup(fp))) = 3; return v; \}", "1:73: 'cleanup' argument 'fp' is not a function"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("enum \{ E1 \}; int main(void) \{ int v __attribute__((cleanup(E1))) = 3; return v; \}", "1:60: 'cleanup' argument 'E1' is not a function"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("int main(void) \{ int v __attribute__((cleanup(3))) = 3; return v; \}", "1:47: 'cleanup' argument is not a function"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("int main(void) \{ int v __attribute__((cleanup(\"x\"))) = 3; return v; \}", "1:47: 'cleanup' argument is not a function"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("static void done(int *p) \{ \} int main(void) \{ int v __attribute__((cleanup((done)))) = 3; return v; \}", "1:76: 'cleanup' argument is not a function"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("static void done(int *p) \{ \} int main(void) \{ int v __attribute__((cleanup(done, done))) = 3; return v; \}", "1:68: 'cleanup' attribute takes one argument"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("static void done(int *p) \{ \} int main(void) \{ int v __attribute__((cleanup)) = 3; return v; \}", "1:68: 'cleanup' attribute takes one argument"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("int main(void) \{ int v __attribute__((cleanup(nosuch))) = 3; return v; \}", "1:47: use of undeclared identifier 'nosuch'"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("static void done(int *p) \{ \} int v __attribute__((cleanup(nosuch))) = 3; int main(void) \{ return v; \}", "1:59: use of undeclared identifier 'nosuch'"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("int v __attribute__((cleanup(a, b))) = 3; int main(void) \{ return v; \}", "1:30: use of undeclared identifier 'a'"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("static void done(int *p) \{ \} int main(void) \{ int v __attribute__((aligned(3), cleanup(nosuch))) = 3; return v; \}", "1:88: use of undeclared identifier 'nosuch'"),
+        // clang refuses, probe: j2d_cleanup_args
+        ("int g; int main(void) \{ int v __attribute__((aligned(3), cleanup(g))) = 3; return v; \}", "1:46: requested alignment is not a power of 2")
+    ])
+    for (text in [
+        "static void done(int *p) \{ \} int main(void) \{ int v __attribute__((cleanup(done))) = 3; return v; \}",
+        "static void done(const int *p) \{ \} int main(void) \{ int v __attribute__((cleanup(done))) = 3; return v; \}",
+        "static void done(void *p) \{ \} int main(void) \{ int v __attribute__((cleanup(done))) = 3; return v; \}",
+        "static void done(int **p) \{ \} int main(void) \{ int *v __attribute__((cleanup(done))) = 0; return 0; \}",
+        "static void done(int *p, ...) \{ \} int main(void) \{ int v __attribute__((cleanup(done))) = 3; return v; \}",
+        "static int done(int *p) \{ return 0; \} int main(void) \{ int v __attribute__((cleanup(done))) = 3; return v; \}",
+        "typedef int I; static void done(I *p) \{ \} int main(void) \{ int v __attribute__((cleanup(done))) = 3; return v; \}",
+        "static void done(int *p) \{ \} int main(void) \{ const int v __attribute__((cleanup(done))) = 3; return v; \}",
+        "enum E \{ EA \}; static void done(enum E *p) \{ \} int main(void) \{ unsigned v __attribute__((cleanup(done))) = 3; return v; \}",
+        "static void done(int (*p)[]) \{ \} int main(void) \{ int v[2] __attribute__((cleanup(done))); return 0; \}",
+        "static void done(int *p) \{ \} int main(void) \{ static int v __attribute__((cleanup(done))) = 3; return v; \}",
+        "static void done(int *p) \{ \} int v __attribute__((cleanup(3))) = 3;"
+    ]) {
+        t |> equal(find(types_of(text), "the attribute 'cleanup', which acts outside the C-IR") >= 0 || !starts_with(types_of(text), "error"), true, text)
     }
 }
 

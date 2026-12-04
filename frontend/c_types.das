@@ -823,6 +823,7 @@ struct CAttrDecl {
     local : bool //!< declared in a block
     thread_local : bool
     name : string
+    t : int = -1 //!< the declared pool type, -1 when not known
 }
 
 // the first token of each argument of the attribute named at token `t`
@@ -951,6 +952,65 @@ def private aligned_value_error(var b : CTypes; var p : CParser; t, a : int) : t
 // the plain name of attribute spelling `name`, `__x__` as `x`
 def private attribute_word(name : string) : string => length(name) > 4 && starts_with(name, "__") && ends_with(name, "__") ? slice(name, 2, length(name) - 2) : name
 
+// the first argument of `cleanup` named at token `t` that is a name no declaration binds, which
+// clang's parser reports at every declaration kind; -1 for none
+def private cleanup_unbound(b : CTypes; p : CParser; t : int) : int {
+    return -1 if (attribute_word(c_spelling(p.unit, t)) != "cleanup")
+    let args <- attribute_arguments(p, t)
+    for (a in args) {
+        let k = p.unit.toks[a + 1].kind
+        let single = k == int(CTok.RPAREN) || k == int(CTok.COMMA)
+        return a if (single && p.unit.toks[a].kind == int(CTok.IDENTIFIER) && !key_exists(b.ids, p.unit.toks[a].sym))
+    }
+    return -1
+}
+
+// pool type `t` as clang prints it, for a type of builtins, named records and pointers with no
+// qualifier; "" for any other
+def private clang_spelling(b : CTypes; t : int) : string {
+    return "" if (b.quals[t] != 0)
+    let k = b.pool[t].k
+    if (k == "ptr") {
+        let inner = clang_spelling(b, b.pool[t].to)
+        return empty(inner) ? "" : ends_with(inner, "*") ? "{inner}*" : "{inner} *"
+    } elif (k == "int" || k == "float") {
+        return b.pool[t].spell
+    } elif (k == "void") {
+        return "void"
+    } elif ((k == "struct" || k == "union") && !empty(b.pool[t].name)) {
+        return "{k} {b.pool[t].name}"
+    }
+    return ""
+}
+
+// clang's error on `cleanup` named at `t` with arguments `args` on a block's automatic object of
+// pool type `object`: the argument no function, a function of other than one parameter, or one whose
+// parameter a pointer to the object does not assign to without a diagnostic (the same type its
+// qualifiers aside, or `void`); at -1 for none or a type `clang_spelling` does not spell
+def private cleanup_error(b : CTypes; var p : CParser; t : int; args : array<int>; object : int) : tuple<at : int; what : string> {
+    let none = (at = -1, what = "")
+    return (at = t, what = "'cleanup' attribute takes one argument") if (length(args) != 1)
+    let a = args[0]
+    let named = p.unit.toks[a].kind == int(CTok.IDENTIFIER) && p.unit.toks[a + 1].kind == int(CTok.RPAREN)
+    return (at = a, what = "'cleanup' argument is not a function") if (!named)
+    let sym = p.unit.toks[a].sym
+    let name = c_symbol_text(p.unit, sym)
+    let id = b.ids?[sym] ?? CId(t = -1, old_style = -1)
+    return (at = a, what = "'cleanup' argument '{name}' is not a function") if (!id.is_function || id.t < 0)
+    let f = b.unqualified[id.t]
+    return (at = a, what = "'cleanup' function '{name}' must take 1 parameter") if (length(b.pool[f].params) != 1)
+    return none if (object < 0)
+    let param = b.unqualified[b.pool[f].params[0]]
+    let k = b.pool[param].k
+    let to = k == "ptr" ? b.unqualified[b.pool[param].to] : -1
+    return none if (to >= 0 && (to == b.unqualified[object] || b.pool[to].k == "void"))
+    let param_text = clang_spelling(b, param)
+    let object_text = clang_spelling(b, b.unqualified[object])
+    return none if (empty(param_text) || empty(object_text))
+    let pointer_text = ends_with(object_text, "*") ? "{object_text}*" : "{object_text} *"
+    return (at = a, what = "'cleanup' function '{name}' parameter has type '{param_text}' which is incompatible with type '{pointer_text}'")
+}
+
 //! clang's parser's error on the attribute named at token `t`: an argument where clang's generated
 //! table wants a string literal, at that argument; -1 for none.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
@@ -974,6 +1034,10 @@ def c_attribute_error(var b : CTypes; var p : CParser; t, id : int; decl : CAttr
     return (at = t, what = site) if (!empty(site))
     let wrong_count = count_error(word, length(args))
     return (at = t, what = wrong_count) if (!empty(wrong_count))
+    if (word == "cleanup" && decl.site == CAttrSite.AUTOMATIC) {
+        let cleanup = cleanup_error(b, p, t, args, decl.t)
+        return cleanup if (cleanup.at >= 0)
+    }
     if (length(args) == 1) {
         let value = value_error(b, p, word, t, args[0])
         return value if (value.at >= 0)
@@ -993,8 +1057,11 @@ def c_judged_attributes(var b : CTypes; var p : CParser; specs, id : int; decl :
     var error = (at = -1, what = "")
     c_each_declaration_attribute(p, specs, id) $(t) {
         let unparsed = error.at < 0 ? c_attribute_parse_error(p, t) : -1
+        let unbound = error.at < 0 ? cleanup_unbound(b, p, t) : -1
         if (unparsed >= 0) {
             error = (at = unparsed, what = "expected string literal as argument of '{attribute_word(c_spelling(p.unit, t))}' attribute")
+        } elif (unbound >= 0) {
+            error = (at = unbound, what = "use of undeclared identifier '{c_spelling(p.unit, unbound)}'")
         }
     }
     var refused = -1

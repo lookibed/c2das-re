@@ -1132,6 +1132,8 @@ def test_dumper_c_attributes_rejected(t : T?) {
         ("illformed_unclosed.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((cold) static int f(int x) \{ return x + 1; \}\nint main(void) \{ printf(\"%d\\n\", f(41)); return 0; \}\n", "3:21: expected ')'"),
         // clang refuses, probe: annot_badarg
         ("annot_badarg.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((annotate(3))) static int f(int x) \{ return x + 1; \}\nint main(void) \{ printf(\"%d\\n\", f(41)); return 0; \}\n", "3:25: expected string literal as argument of 'annotate' attribute"),
+        // clang refuses, probe: cleanup_badfn
+        ("cleanup_badfn.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic void done(double *p) \{ \}\nint main(void) \{ int v __attribute__((cleanup(done))) = 3; printf(\"%d\\n\", v); return 0; \}\n", "4:47: 'cleanup' function 'done' parameter has type 'double *' which is incompatible with type 'int *'"),
         // clang refuses, probe: fallthrough_fn
         ("fallthrough_fn.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((fallthrough)) static int f(int x) \{ return x + 1; \}\nint main(void) \{ printf(\"%d\\n\", f(41)); return 0; \}\n", "3:16: 'fallthrough' attribute cannot be applied to a declaration"),
         // clang refuses, probe: fallthrough_wrong

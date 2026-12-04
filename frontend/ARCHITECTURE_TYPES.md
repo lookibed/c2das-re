@@ -236,7 +236,12 @@ an automatic variable or a name of internal linkage (its own `static`, or a `sta
 `weakref` in a block, `no_sanitize` on an automatic variable or a typedef, `section` on an
 automatic variable, `tls_model` on anything but a `_Thread_local` variable. Then the argument
 count, at the name: `aligned` takes at most one, `annotate` at least one, `section` and
-`tls_model` exactly one. Then a value: `aligned`'s argument is the expression clang's parser reads
+`tls_model` exactly one. Then a `cleanup` on a block's automatic object (`cleanup_error`): an argument other than one name
+is no function, at the argument; so is a name of no function; a function of other than one
+parameter (one with no prototype has none), or one whose parameter a pointer to the object does
+not assign to (the same type, qualifiers aside, or `void`), is clang's error there, the two types
+printed as clang prints them; a name no declaration binds is clang's parser's error at any
+declaration (`cleanup_unbound`). Then a value: `aligned`'s argument is the expression clang's parser reads
 there (`attribute_values`, kept by the parser), folded by the builder's integer constant evaluator.
 A name no declaration binds yet, the declared name itself among them, is clang's undeclared
 identifier at that name; an argument that folds to no integer (a string, a variable, a floating

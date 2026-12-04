@@ -699,10 +699,10 @@ def private declaration_site(r : CIr; t : int; typedef_decl, automatic : bool) :
 // whether the attributes of specifiers `specs` and of init-declarator `id`, after it and inside its
 // declarator, are taken at `site` (in a block when `local`); false with the error set at the first one clang rejects or refused
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def private judged(var r : CIr; var p : CParser; specs, id : int; site : CAttrSite; local : bool) : bool {
+def private judged(var r : CIr; var p : CParser; specs, id : int; site : CAttrSite; local : bool; t : int = -1) : bool {
     let name = name_of(p, p.ast.nodes[id].a)
     let internal = has_storage(p, specs, CTok.STATIC) || key_exists(r.linkage_names, name)
-    let decl = CAttrDecl(site = site, defined = key_exists(r.defined_names, name), internal = internal, local = local, thread_local = has_storage(p, specs, CTok.THREAD_LOCAL), name = name)
+    let decl = CAttrDecl(site = site, defined = key_exists(r.defined_names, name), internal = internal, local = local, thread_local = has_storage(p, specs, CTok.THREAD_LOCAL), name = name, t = t)
     return false if (!c_judged_attributes(r, p, specs, id, decl))
     if (site != CAttrSite.TYPEDEF) {
         note_unavailable(r, p, specs, id, site == CAttrSite.AUTOMATIC)
@@ -777,7 +777,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let declared = c_declarator_type(r, p, base, d, false, init_node)
         r.vla_sizes = false
         var t = c_sized_by_initializer(r, p, declared, d, init_node)
-        return false if (t < 0 || !judged(r, p, n.a, id, declaration_site(r, t, typedef_decl, local && !is_static && !is_extern), local))
+        return false if (t < 0 || !judged(r, p, n.a, id, declaration_site(r, t, typedef_decl, local && !is_static && !is_extern), local, t))
         r.anchor_at = at
         if (typedef_decl) {
             // an `aligned` the builder refuses has set the unit's error, which ends it
