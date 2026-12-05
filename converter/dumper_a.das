@@ -2495,7 +2495,7 @@ def private register_entry_sizes(var d : Dumper; var fn : CXCursor) {
             }
             continue
         }
-        var earlier : array<string>
+        var inscope earlier : array<string>
         for (q in params) {
             var q_file : CXFile
             let q_at = spelled_offset(clang_getCursorLocation(q), q_file)
@@ -2519,7 +2519,7 @@ let private ENTRY_BOUND = "__c2das_bound"
 // the outer size expression of parameter `p` when its type is variably modified only there (a
 // null cursor otherwise: an inner bound keeps the type a VLA, refused by its type)
 def private size_cursor(var p : CXCursor) : CXCursor {
-    var none = clang_getNullCursor()
+    let none = clang_getNullCursor()
     var t = clang_getCursorType(p)
     if (t.kind != CXTypeKind.VariableArray || clang_getArrayElementType(t).kind == CXTypeKind.VariableArray) {
         return none
@@ -2565,8 +2565,7 @@ def private expanded_offset(var at : CXSourceLocation; var file : CXFile&) : int
 
 // the source text of cursor `c`'s extent in file `path`
 def private extent_text(path : string; var c : CXCursor) : string {
-    var file : CXFile
-    var end_file : CXFile
+    var file, end_file : CXFile
     var extent = clang_getCursorExtent(c)
     let from = spelled_offset(clang_getRangeStart(extent), file)
     let to = spelled_offset(clang_getRangeEnd(extent), end_file)
@@ -2766,23 +2765,26 @@ def private write_entry_overlay(var d : Dumper; dir : string; var texts : table<
     var roots : array<string>
     for (path, sizes in keys(d.entry_sizes), values(d.entry_sizes)) {
         let text = stat(path).is_reg ? fread(path) : ""
-        var sorted <- clone_to_move(sizes)
-        sort(sorted) <| $(a, b) => a.at < b.at
-        var parts : array<string>
-        var from = 0
-        var grown = 0
-        var shift = 0
-        for (size in sorted) {
-            if (size.at != from) {
-                shift = grown
+        var inscope sorted <- clone_to_move(sizes)
+        sort(sorted) <| cmp_by(_.at)
+        var inscope parts : array<string>
+        parts |> reserve(2 * length(sorted) + 1)
+        peek_data(text) $(view) {
+            var from = 0
+            var grown = 0
+            var shift = 0
+            for (size in sorted) {
+                if (size.at != from) {
+                    shift = grown
+                }
+                parts |> push(slice(view, from, size.at))
+                from = size.at
+                let helper = "static void {ENTRY_HELPER}{size.param_at + shift}{size.text}"
+                parts |> push(helper)
+                grown += length(helper)
             }
-            parts |> push(slice(text, from, size.at))
-            from = size.at
-            let helper = "static void {ENTRY_HELPER}{size.param_at + shift}{size.text}"
-            parts |> push(helper)
-            grown += length(helper)
+            parts |> push(slice(view, from))
         }
-        parts |> push(slice(text, from))
         let copy = join(parts, "")
         let copy_path = path_join(dir, "{length(roots)}_{base_name(path)}")
         if (!fwrite(copy_path, copy)) {
@@ -6590,16 +6592,12 @@ def private dump_fn_children(var d : Dumper; js : JsonValue?; var fn : CirDecl?;
 // a size typed so far reads a file-scope name it spells, which it would shadow in the body
 [arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
 def private entry_expressions(var d : Dumper; js : JsonValue?; var entry : array<CirExpr?>; var names : table<string; string>) : bool {
-    var params : array<int>
-    for (idx in range(child_count(js))) {
-        if (node_kind((js?["inner"] as _array)[idx]) == "ParmVarDecl") {
-            params |> push(idx)
-        }
-    }
+    let params <- [for (idx in range(child_count(js))); idx; where node_kind((js?["inner"] as _array)[idx]) == "ParmVarDecl"]
     entry |> resize(length(params))
     var order <- [for (i in range(length(params))); i]
-    sort(order) <| $(a, b) => param_offset(js, params[a]) < param_offset(js, params[b])
+    sort(order) <| cmp_by(param_offset(js, params[_]))
     var done : array<int>
+    done |> reserve(length(order))
     for (i in order) {
         let param = (js?["inner"] as _array)[params[i]]
         let helper = d.entry_helpers?["{ENTRY_HELPER}{param_offset(js, params[i])}"] ?? null
@@ -6639,9 +6637,8 @@ def private entry_expressions(var d : Dumper; js : JsonValue?; var entry : array
 }
 
 // the file offset of the name of parameter `idx` of function node `js`
-def private param_offset(js : JsonValue?; idx : int) : int {
-    return int((js?["inner"] as _array)[idx]?["loc"]?["offset"] ?? -1l)
-}
+def private param_offset(js : JsonValue?; idx : int) : int =>
+    int((js?["inner"] as _array)[idx]?["loc"]?["offset"] ?? -1l)
 
 // whether size expression `x` has an effect: anything but a literal, a reference to a non-volatile
 // object or an enumerator, a unary operator other than ++ and --, a binary one other than an
@@ -6685,12 +6682,7 @@ def private refers_to(x : CirExpr?; name : string) : bool {
 // body `body` opened with an expression statement per entry expression of `entry`, in parameter
 // order, each at the body's `{`; `entry` is taken
 def private open_with_entry(var body : CirStmt?; var entry : array<CirExpr?>) {
-    var opened : array<CirStmt?>
-    for (x in entry) {
-        if (x != null) {
-            opened |> push(new CirStmt(s = "expr", e = x, loc = body.loc))
-        }
-    }
+    var opened <- [for (x in entry); new CirStmt(s = "expr", e = x, loc = body.loc); where x != null]
     entry |> clear()
     if (!empty(opened)) {
         opened |> push_from(body.body)
@@ -7306,7 +7298,8 @@ def private from_root(path, root, program_dir : string) : string {
 // spelled `root`, `-D<entry>`, `-I<dir>` and `-include <file>` each, every path as the build from the
 // root spells it; a forced include an include folder finds by its name past that folder, as the
 // native build's `-include cfg.h -Iinc`. `names` gets the prefix of each folder clang names a file
-// under: the main file's, each include folder's and each forced include's
+// under: the main file's, each include folder's and each forced include's. The re-dump's overlay
+// (`redump_with_entries`) is `-ivfsoverlay <yaml>`
 def private input_flags(inputs : DumpInputs; c_path, root, program_dir : string; var names : ClangNames) : array<string> {
     var flags <- [for (entry in inputs.defines); "-D{entry}"]
     flags |> push_from([for (dir in inputs.include_dirs); "-I{from_root(dir, root, program_dir)}"])
@@ -7334,6 +7327,9 @@ def private input_flags(inputs : DumpInputs; c_path, root, program_dir : string;
         }
     }
     sort(names.prefixes) <| cmp_by(-length(_.clang))
+    if (!empty(inputs.entry_overlay)) {
+        flags |> push_from(["-ivfsoverlay", inputs.entry_overlay])
+    }
     return <- flags
 }
 
@@ -7605,7 +7601,7 @@ def private redump_with_entries(var d : Dumper; c_path : string; target : CirTar
     again.entry_overlay = yaml
     dump_tu(*fresh, c_path, target, clang, again)
     rmdir_rec(dir)
-    d <- *fresh
+    d <- *fresh // nolint:PERF030 - the first pass's tables live as long as the one conversion
     unsafe {
         delete fresh
     }
@@ -7649,10 +7645,6 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     var flags <- input_flags(inputs, c_path, spelled_root, d.program_dir, d.clang_names)
     flags |> push("-working-directory")
     flags |> push(spelled_absolute(spelled_root))
-    if (!empty(inputs.entry_overlay)) {
-        flags |> push("-ivfsoverlay")
-        flags |> push(inputs.entry_overlay)
-    }
     collect_records(d, clang, frontend, flags)
     if (!empty(d.error)) {
         return
