@@ -733,6 +733,8 @@ def test_attribute_pragma_sections(t : T?) {
     for (sec in [".preinit_array", ".ctors", ".dtors", ".ctors.65535", ".init_array.101"]) {
         t |> equal(types_of("{k}#pragma clang section data=\"{sec}\"\nvoid (*fp)(void) = k;{m42}"), "error: t.c:3:8: `fp`: the section '{sec}' a `#pragma clang section{tail}", sec)
     }
+    // probe: j2j_pr_def_under_then_tentative (native 7|42): a tentative after the definition changes neither its section nor its kind
+    t |> equal(types_of("{k}#pragma clang section data=\".init_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"\nvoid (*fp)(void);{m42}"), "error: t.c:3:8: `fp`: the section '.init_array' a `#pragma clang section{tail}")
     t |> equal(types_of("#pragma clang section text=\".fini\"\nvoid hook(void) \{ \}{m42}"), "error: t.c:2:6: `hook`: the section '.fini' a `#pragma clang section{tail}")
     t |> equal(types_of("{k}#pragma clang section data=\".CRT$XCU\"\nvoid (*fp)(void) = k;{m42}", true), "error: t.c:3:8: `fp`: the section '.CRT$XCU' a `#pragma clang section{tail}")
     // probes: j2i_pr_bss_data_obj, j2i_pr_reset, j2i_pr_text_proto_only, j2i_pr_static_unref, j2i_pr_attr_overrides, j2i_pr_plain, j2i_pr_const_rodata_only,
@@ -745,6 +747,8 @@ def test_attribute_pragma_sections(t : T?) {
                  "{k}#pragma clang section data=\".init_array\"\nextern void (*fp)(void);\n#pragma clang section data=\"\"\nvoid (*fp)(void) = k;{m42}",
                  // probes: j2j_pr_tentative_bss_then_def (the definition's kind is data), j2j_pr_first_kind_wins, j2j_pr_def_then_tentative, j2j_pr_crt_xcu (linux runs no `.CRT$`)
                  "{k}#pragma clang section data=\".CRT$XCU\"\nvoid (*fp)(void) = k;{m42}",
+                 // probes: j2j_pr_zero_def_then_tentative_bss, j2j_pr_after_def
+                 "void (*fp)(void) = 0;\n#pragma clang section bss=\".init_array\"\nvoid (*fp)(void);\n#pragma clang section bss=\"\"{m42}", "{k}void (*fp)(void) = k;\n#pragma clang section data=\".init_array\"{m42}",
                  "{k}#pragma clang section bss=\".init_array\"\nvoid (*fp)(void);\n#pragma clang section bss=\"\"\nvoid (*fp)(void) = k;{m42}",
                  "{k}#pragma clang section data=\".data.mine\"\nvoid (*fp)(void);\n#pragma clang section data=\".init_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"{m42}",
                  "{k}void (*fp)(void) = k;\n#pragma clang section data=\".init_array\"\nvoid (*fp)(void);\n#pragma clang section data=\"\"{m42}"]) {
