@@ -219,7 +219,7 @@ def test_null_pointer_operands(t : T?) {
     rmdir_rec(work_root)
 }
 
-[test(description = "a `section` the C runtime calls through at startup or exit - `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, a `.`-suffixed one, msvc's `.CRT$` ones - on a function or a variable clang emits is refused at the attribute's name, the name read with macros expanded and literals joined; one clang does not emit and another section name convert as native")]
+[test(description = "a `section` the target's C runtime calls through at startup or exit - linux's `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, alone or `.`-suffixed, msvc's `.CRT$X*` - on a function or a variable clang emits is refused at the attribute's name, the name read with macros expanded and literals joined; the latest declaration's section decides; one clang does not emit, another target's table and another section name convert as native")]
 def test_startup_sections(t : T?) {
     var dir_error : string
     work_root = create_temp_directory("c2das_startup_sections", dir_error)
@@ -230,7 +230,7 @@ def test_startup_sections(t : T?) {
     let tail = ": the attribute 'section', which acts outside the C-IR, is not lowered (the C runtime calls through the section '"
     let k = "static void k(void) \{ \}\n"
     let m42 = "\nint main(void) \{ return 42; \}\n"
-    // probes: records fix-silent-121 init1, fini1, preinit1, ctors1, dtors1, init_prio, init_ctor, emit (native runs the entry; main converts without it)
+    // probes: records fix-silent-121 init1, fini1, preinit1, ctors1, dtors1, init_prio, init_ctor, emit, d_second, d_none_later (native runs the entry; main converts without it)
     // queue row 121: the converter has no startup or exit call, as for `constructor`
     for (row in [("init_used", "{k}__attribute__((used, section(\".init_array\"))) static void (*fp)(void) = k;", "2:22", ".init_array"),
                  ("fini_used", "{k}__attribute__((used, section(\".fini_array\"))) static void (*fp)(void) = k;", "2:22", ".fini_array"),
@@ -245,22 +245,51 @@ def test_startup_sections(t : T?) {
                  ("init_block", "{k}int f(void) \{ __attribute__((section(\".init_array\"))) static void (*fp)(void) = k; return fp != 0; \}", "2:30", ".init_array"),
                  ("init_referenced", "{k}__attribute__((section(\".init_array\"))) static void (*fp)(void) = k;\nint g(void) \{ return fp != 0; \}", "2:16", ".init_array"),
                  ("init_used_earlier", "{k}static void (*fp)(void) __attribute__((used));\n__attribute__((section(\".init_array\"))) static void (*fp)(void) = k;", "3:16", ".init_array"),
-                 ("init_int", "__attribute__((section(\".init_array\"))) int x = 0;", "1:16", ".init_array"),
-                 ("crt_linux", "{k}__attribute__((used, section(\".CRT$XCU\"))) static void (*fp)(void) = k;", "2:22", ".CRT$XCU")]) {
+                 ("init_later", "{k}extern void (*fp)(void) __attribute__((section(\"mydata\")));\nvoid (*fp)(void) __attribute__((section(\".init_array\"))) = k;", "3:33", ".init_array"),
+                 ("init_earlier_inherited", "{k}extern void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid (*fp)(void) = k;", "2:40", ".init_array"),
+                 // queue row 121: the listed exception - a non-pointer `int x = 0` there, native 42 and main 42 (step 1's var_in_init), is refused with the table
+                 ("init_int", "__attribute__((section(\".init_array\"))) int x = 0;", "1:16", ".init_array")]) {
         // queue row 121: refused until a startup and exit call is lowered
         rejects(t, "section_{row._0}", "{row._1}{m42}", ".c:{row._2}{tail}{row._3}' at startup or exit")
     }
-    // queue row 121: msvc's CRT runs `.CRT$XI*`, `.CRT$XC*` at startup and `.CRT$XP*`, `.CRT$XT*` at exit
-    for (row in [("crt_xcu", ".CRT$XCU"), ("crt_xia", ".CRT$XIA"), ("crt_xpz", ".CRT$XPZ"), ("crt_xtz", ".CRT$XTZ"), ("elf_init", ".init_array")]) {
-        let c_path = written_source("msvc", row._0, "{k}__attribute__((used, section(\"{row._1}\"))) static void (*fp)(void) = k;{m42}", "")
-        let res <- convert(c_path, path_join(work_root, "msvc_{row._0}"), "msvc")
-        // queue row 121: refused on the msvc target too
-        t |> equal(res.ok, false, "{row._0} converted:\n{res.das_text}")
-        t |> equal(res.error |> find(".c:2:22{tail}{row._1}' at startup or exit") >= 0, true, "{row._0}: {res.error}")
+    // probes: records fix-silent-121 p24, r02, r03, pr_op (native runs the entry or crashes; main converts without it)
+    for (row in [("pragma_data", "{k}#pragma clang section data=\".init_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"", "2:23", "data", ".init_array"),
+                 ("pragma_fini", "{k}#pragma clang section bss=\"b\" data=\".fini_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"", "2:31", "data", ".fini_array"),
+                 ("pragma_text", "#pragma clang section text=\".init\"\nvoid hook(void) \{ \}\n#pragma clang section text=\"\"", "1:23", "text", ".init"),
+                 ("pragma_operator", "{k}_Pragma(\"clang section data=\\\".init\\\" \\\"_array\\\"\")\nvoid (*fp)(void) = k;", "2:1", "data", ".init_array")]) {
+        // queue row 121: a pragma-placed table entry is refused at the pragma as a `section` one
+        rejects(t, "section_{row._0}", "{row._1}{m42}", ".c:{row._2}: the pragma 'clang section {row._3}', which acts outside the C-IR, is not lowered (the C runtime calls through the section '{row._4}' at startup or exit")
     }
-    // probes: records fix-silent-121 init_noused, emit (clang emits no unused static at -O0 or -O2), other_sec, fn_sec, crt_xcu: converted output = native
+    // queue row 121: msvc's CRT runs the `.CRT$X*` tables (`XI`, `XC` at startup, `XP`, `XT` at exit, `XL`, `XD` for threads)
+    for (row in [("crt_xcu", "__attribute__((used, section(\".CRT$XCU\")))", "2:22", ".CRT$XCU"), ("crt_xia", "__attribute__((used, section(\".CRT$XIA\")))", "2:22", ".CRT$XIA"),
+                 ("crt_xpz", "__attribute__((used, section(\".CRT$XPZ\")))", "2:22", ".CRT$XPZ"), ("crt_xtz", "__attribute__((used, section(\".CRT$XTZ\")))", "2:22", ".CRT$XTZ"),
+                 ("crt_xlb", "__attribute__((used, section(\".CRT$XLB\")))", "2:22", ".CRT$XLB"), ("crt_xdu", "__attribute__((used, section(\".CRT$XDU\")))", "2:22", ".CRT$XDU"),
+                 ("crt_pragma", "#pragma clang section data=\".CRT$XCU\"\n", "2:23", ".CRT$XCU")]) {
+        let c_path = written_source("msvc", row._0, "{k}{row._1} void (*fp)(void) = k;{m42}", "")
+        let res <- convert(c_path, path_join(work_root, "msvc_{row._0}"), "msvc")
+        // queue row 121: refused on the msvc target
+        t |> equal(res.ok, false, "{row._0} converted:\n{res.das_text}")
+        t |> equal(res.error |> find(".c:{row._2}: the ") >= 0 && res.error |> find("the section '{row._3}' at startup or exit") >= 0, true, "{row._0}: {res.error}")
+    }
+    // probes: records fix-silent-121 init1 --target msvc: COFF has no `.init_array` table, main converts it and the run prints main's line alone
+    let elf_on_msvc = "#include <stdio.h>\nstatic void k(void) \{ printf(\"7|\"); \}\n__attribute__((used, section(\".init_array\"))) static void (*fp)(void) = k;\n#pragma clang section data=\".fini_array\"\nvoid (*gp)(void) = k;\n#pragma clang section data=\"\"\nint main(void) \{ printf(\"42\\n\"); return 0; \}\n"
+    let msvc_res <- convert(written_source("msvc", "elf_on_msvc", elf_on_msvc, ""), path_join(work_root, "msvc_elf"), "msvc")
+    t |> equal(msvc_res.ok, true, msvc_res.error)
+    if (msvc_res.ok) {
+        var msvc_out : string
+        let msvc_rc = run_tier(msvc_res.das_path, "interp", path_join(work_root, "msvc_elf"), msvc_out, CONVERTED_MODULES, 600.0)
+        t |> equal(msvc_rc, 0, msvc_out)
+        t |> equal(msvc_out, "42\n")
+    }
+    // probes: records fix-silent-121 init_noused, emit (clang emits no unused static at -O0 or -O2), other_sec, fn_sec: converted output = native
     let source = "#include <stdio.h>\nstatic void k(void) \{ printf(\"k|\"); \}\n__attribute__((section(\".init_array\"))) static void (*a)(void) = k;\n__attribute__((section(\".init\"))) static void quiet(void) \{ \}\n__attribute__((used, section(\".init_arrayx\"))) static void (*b)(void) = k;\n__attribute__((used, section(\".ctorsfoo\"))) static void (*c)(void) = k;\n__attribute__((used, section(\".initx\"))) static void (*e)(void) = k;\n__attribute__((section(\"mydata\"))) void (*fp)(void) = k;\n__attribute__((section(\".data.x\"))) int g = 35;\n__attribute__((section(\".text.boot\"))) static int boot(void) \{ return 7; \}\nint main(void) \{ fp(); printf(\"%d|42\\n\", boot() + g); return 0; \}\n"
     as_native(t, written_source("kept", "sections_kept", source, ""), path_join(work_root, "sections_kept"))
+    // probes: records fix-silent-121 crt_xcu (linux: an ordinary section, native 42, main 42)
+    let crt_linux = "#include <stdio.h>\nstatic void k(void) \{ printf(\"7|\"); \}\n__attribute__((used, section(\".CRT$XCU\"))) static void (*fp)(void) = k;\n#pragma clang section data=\".CRT$XIA\"\nvoid (*gp)(void) = k;\n#pragma clang section data=\"\"\nint main(void) \{ printf(\"42\\n\"); return 0; \}\n"
+    as_native(t, written_source("kept", "crt_linux", crt_linux, ""), path_join(work_root, "crt_linux"))
+    // probes: records fix-silent-121 d_first (a later `section` moves the object out of the table, native 42), a pragma naming another section, an unemitted static, a pragma in `#if 0` or a comment, a `section` over the pragma
+    let pragma_kept = "#include <stdio.h>\nstatic void k(void) \{ printf(\"k|\"); \}\nextern void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid (*fp)(void) __attribute__((section(\"mydata\"))) = k;\n#pragma clang section data=\"mydata\" text=\".text.boot\"\nvoid (*gp)(void) = k;\nstatic int boot(void) \{ return 7; \}\n#pragma clang section data=\".init_array\" text=\"\"\nstatic void (*quiet)(void) = k;\n__attribute__((section(\"mydata\"))) void (*hp)(void) = k;\n#pragma clang section data=\"\"\n#if 0\n#pragma clang section data=\".init_array\"\n#endif\n/* #pragma clang section data=\".init_array\" */\nvoid (*ip)(void) = k;\nint main(void) \{ fp(); gp(); hp(); ip(); printf(\"%d|42\\n\", boot()); return 0; \}\n"
+    as_native(t, written_source("kept", "pragma_kept", pragma_kept, ""), path_join(work_root, "pragma_kept"))
     rmdir_rec(work_root)
 }
 

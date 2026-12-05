@@ -322,6 +322,9 @@ struct Dumper {
     // the section name each declaration with a `section` attribute names, by its key, as clang
     // printed it (`register_section`)
     section_by_decl : table<string; string>
+    // the key of the last file-scope declaration of each name that writes a `section` attribute:
+    // clang places the object in that declaration's section, a later one without one inheriting it
+    section_decl_of : table<string; string>
     // the records whose definition the dump's walk never meets, by index into `records`: an
     // external file's the program reaches a member, a variable or the size of (`struct tm`,
     // `struct lconv`), since the walk skips its file, and one a `typeof`, a `sizeof`, a cast or a
@@ -1220,12 +1223,14 @@ def private register_section(var d : Dumper; var c : CXCursor) {
     d.section_by_decl[cursor_key(d, c)] = slice(printed, open + 9, close < 0 ? length(printed) : close)
 }
 
-//! Whether section `name` is one the C runtime calls through at startup or exit: `.init_array`,
-//! `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, each alone or with a `.`
-//! suffix, or msvc's `.CRT$` ones; a name clang prints with an escape is taken as one.
+//! Whether section `name` is one the C runtime of the target (`msvc` or linux) calls through at
+//! startup or exit: linux's `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`,
+//! `.init`, `.fini`, each alone or with a `.` suffix, msvc's `.CRT$X` ones; a name clang prints with
+//! an escape is taken as one.
 [arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
-def startup_section_name(name : string) : bool {
-    return true if (starts_with(name, ".CRT$") || find(name, "\\") >= 0)
+def startup_section_name(name : string; msvc : bool) : bool {
+    return true if (find(name, "\\") >= 0)
+    return starts_with(name, ".CRT$X") if (msvc)
     for (run in [".init_array", ".fini_array", ".preinit_array", ".ctors", ".dtors", ".init", ".fini"]) {
         return true if (name == run || starts_with(name, "{run}."))
     }
@@ -5465,14 +5470,22 @@ def private check_attributes(var d : Dumper; js : JsonValue?; owner : string = "
     return true
 }
 
-// a `section` declaration `js` writes (`file_scope` at the unit's level) naming a section the C
-// runtime calls through at startup or exit fails the conversion at the attribute, the call lost,
-// where clang emits the declaration: a file-scope static only when a declaration marks it `used`
-// or the unit odr-uses it (`unemitted_names`), at -O0 as at -O2
+// a `section` declaration `js` writes (`file_scope` at the unit's level) naming a section the
+// target's C runtime calls through at startup or exit fails the conversion at the attribute, the
+// call lost, where clang places and emits the declaration: a file-scope one only when no later
+// declaration writes another `section`, a file-scope static only when a declaration marks it `used`
+// or the unit odr-uses it (`unemitted_names`), at -O0 as at -O2; a `#pragma clang section` the
+// declaration falls under with no `section` of its own fails alike at the pragma
 [arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
 def private check_section(var d : Dumper; js : JsonValue?; file_scope : bool) : bool {
+    let msvc = is_msvc(d.tu.target)
+    let name_of = js?["name"] ?? ""
+    let emitted = !(file_scope && key_exists(d.unemitted_names, name_of))
+    let placed = !file_scope || (d.section_decl_of?[name_of] ?? "") == node_key(d, js)
+    var sectioned = false
     for (idx in range(child_count(js))) {
         let attr = (js?["inner"] as _array)[idx]
+        sectioned ||= node_kind(attr) == "SectionAttr"
         continue if (node_kind(attr) != "SectionAttr" || (attr?["inherited"] ?? false) || (attr?["implicit"] ?? false))
         let key = node_key(d, js)
         if (!key_exists(d.section_by_decl, key)) {
@@ -5480,12 +5493,93 @@ def private check_section(var d : Dumper; js : JsonValue?; file_scope : bool) : 
             return false
         }
         let name = d.section_by_decl?[key] ?? ""
-        if (startup_section_name(name) && !(file_scope && key_exists(d.unemitted_names, js?["name"] ?? ""))) {
+        if (startup_section_name(name, msvc) && emitted && placed) {
             fail(d, "the attribute 'section', which acts outside the C-IR, is not lowered (the C runtime calls through the section '{name}' at startup or exit, a call the converted program would lose)", loc_of(d, attr))
             return false
         }
     }
+    return true if (sectioned || !emitted)
+    for (idx in range(child_count(js))) {
+        let attr = (js?["inner"] as _array)[idx]
+        let kind = node_kind(attr)
+        continue if (!starts_with(kind, "PragmaClang") || !ends_with(kind, "SectionAttr"))
+        let keyword = to_lower(slice(kind, 11, length(kind) - 11))
+        var name = ""
+        if (!pragma_section_name(d, attr, keyword, name)) {
+            fail(d, "a `#pragma clang section` the dumper reads no `{keyword}` section name of is not lowered", loc_of(d, attr))
+            return false
+        }
+        if (startup_section_name(name, msvc)) {
+            fail(d, "the pragma 'clang section {keyword}', which acts outside the C-IR, is not lowered (the C runtime calls through the section '{name}' at startup or exit, a call the converted program would lose)", loc_of(d, attr))
+            return false
+        }
+    }
     return true
+}
+
+// the section `name` a `#pragma clang section` sets for `keyword` (`data`, `text`, ...), its
+// string literals joined, read where clang puts the implicit attribute `attr` it gives a
+// declaration: the keyword of a `#pragma` line, or the `_Pragma` operator whose string spells
+// one; false where the text there holds no `keyword =` followed by a literal
+def private pragma_section_name(var d : Dumper; attr : JsonValue?; keyword : string; var name : string&) : bool {
+    let at = loc_given(attr)
+    let file = at?["file"] ?? ""
+    let offset = int(at?["offset"] ?? -1l)
+    return false if (empty(file) || offset < 0)
+    if (!key_exists(d.source_texts, file)) {
+        d.source_texts[file] = stat(file).is_reg ? fread(file) : ""
+    }
+    let text = d.source_texts?[file] ?? ""
+    let stop = find(text, "\n", offset)
+    var line = slice(text, offset, stop < 0 ? length(text) : stop)
+    if (starts_with(line, "_Pragma")) {
+        let words <- pragma_words(line)
+        return false if (length(words) < 3 || words[1] != "(" || !starts_with(words[2], "\""))
+        line = replace(replace(slice(words[2], 1), "\\\"", "\""), "\\\\", "\\")
+    }
+    let words <- pragma_words(line)
+    var found = false
+    for (idx in range(length(words) - 1)) {
+        continue if (words[idx] != keyword || words[idx + 1] != "=")
+        var lit = idx + 2
+        while (lit < length(words) && starts_with(words[lit], "\"")) {
+            lit++
+        }
+        found = lit > idx + 2
+        name = join([for (word in words[idx + 2..lit]); slice(word, 1)], "")
+    }
+    return found
+}
+
+// the tokens of a pragma's text: a word, a punctuator, a string literal as `"` and its spelling
+// between the quotes; an unterminated literal ends the list
+def private pragma_words(text : string) : array<string> {
+    var words : array<string>
+    peek_data(text) $(view) {
+        var at = 0
+        let size = length(view)
+        while (at < size) {
+            let ch = int(view[at])
+            var stop = at + 1
+            if (ch == '"') {
+                while (stop < size && int(view[stop]) != '"') {
+                    stop += int(view[stop]) == '\\' ? 2 : 1
+                }
+                break if (stop >= size)
+                words |> push("\"{slice(view, at + 1, stop)}")
+                stop++
+            } elif (is_alnum(ch) || ch == '_') {
+                while (stop < size && (is_alnum(int(view[stop])) || int(view[stop]) == '_')) {
+                    stop++
+                }
+                words |> push(slice(view, at, stop))
+            } elif (!is_white_space(ch)) {
+                words |> push(slice(view, at, stop))
+            }
+            at = stop
+        }
+    }
+    return <- words
 }
 
 // the names every parameter and variable declared under `js` takes
@@ -5518,6 +5612,15 @@ def private collect_block_externs(js : JsonValue?; var names : table<string>) {
     }
 }
 
+// whether declaration `js` writes a `section` attribute itself
+def private has_written_section(js : JsonValue?) : bool {
+    for (idx in range(child_count(js))) {
+        let attr = (js?["inner"] as _array)[idx]
+        return true if (node_kind(attr) == "SectionAttr" && !(attr?["inherited"] ?? false) && !(attr?["implicit"] ?? false))
+    }
+    return false
+}
+
 // the names the program's top-level declarations define: a function with a body, a variable
 // that is not `extern` or carries an initializer
 def private collect_defined_names(var d : Dumper; js : JsonValue?) {
@@ -5537,6 +5640,9 @@ def private collect_defined_names(var d : Dumper; js : JsonValue?) {
             if (decl?["isUsed"] ?? false) {
                 emitted |> insert(name)
                 d.unemitted_names |> erase(name)
+            }
+            if (has_written_section(decl)) {
+                d.section_decl_of[name] = node_key(d, decl)
             }
         }
         let extern_var = kind == "VarDecl" && (decl?["storageClass"] ?? "") == "extern" && !is_present(decl?["init"])
