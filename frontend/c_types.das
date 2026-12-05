@@ -10,7 +10,6 @@ require c_layout public
 require ../converter/cir.das public
 require ../converter/bit_units.das
 require c_floats public
-require c_defines
 
 //! What an identifier names where the walk stands: a variable or a function, its declared pool
 //! type, the parameter types an old-style definition's calls convert to, and whether its
@@ -1211,15 +1210,17 @@ def private redefinition_error(var b : CTypes; decl : CAttrDecl; aliasing : bool
 def private startup_section(p : CParser; t : int) : bool {
     let args <- attribute_arguments(p, t)
     return false if (length(args) != 1)
-    var name = ""
-    var k = args[0]
-    while (k < length(p.unit.toks) && p.unit.toks[k].kind == int(CTok.STRING_LITERAL)) {
-        let quoted = c_spelling(p.unit, k)
-        return true if (!starts_with(quoted, "\"") || find(quoted, "\\") >= 0)
-        name += slice(quoted, 1, length(quoted) - 1)
-        k++
+    var plain = true
+    let name = build_string() $(var writer) {
+        var k = args[0]
+        while (k < length(p.unit.toks) && p.unit.toks[k].kind == int(CTok.STRING_LITERAL)) {
+            let quoted = c_spelling(p.unit, k)
+            plain &&= starts_with(quoted, "\"") && find(quoted, "\\") < 0
+            writer |> write(slice(quoted, 1, length(quoted) - 1))
+            k++
+        }
     }
-    return true if (starts_with(name, ".CRT$"))
+    return true if (!plain || starts_with(name, ".CRT$"))
     for (run in [".init_array", ".fini_array", ".preinit_array", ".ctors", ".dtors", ".init", ".fini"]) {
         return true if (name == run || starts_with(name, "{run}."))
     }

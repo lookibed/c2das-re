@@ -1366,10 +1366,7 @@ def private first_reference_in(r : CIr; linked : table<string; int>; s : CirStmt
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def private references_unread(var r : CIr; p : CParser) : bool {
     return true if (empty(r.references) && empty(r.startup_statics))
-    var linked : table<string; int>
-    for (c_name, t in keys(r.references), values(r.references)) {
-        linked[r.linkage_names?[c_name] ?? c_name] = t
-    }
+    var linked <- {for (c_name, t in keys(r.references), values(r.references)); r.linkage_names?[c_name] ?? c_name => t}
     for (c_name, t in keys(r.startup_statics), values(r.startup_statics)) {
         linked[r.linkage_names?[c_name] ?? c_name] = t
     }
