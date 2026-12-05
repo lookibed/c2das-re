@@ -719,8 +719,9 @@ def test_published_paths(t : T?) {
         t |> equal(published_paths("\{\"notes\": \"by \\/root\\/box\\/cap.sh\"\}"), "\{\"notes\": \"by cap.sh\"\}")
         t |> equal(published_paths("~root/x/a.c and /tmp/claude-0/s/b.c"), "a.c and b.c")
     }
-    t |> run("a quoted path a space then a word with `/` follows may hold that space: kept for the gate, never cut to the part after the space") @(t : T?) {
+    t |> run("a quoted path a space then a word with `/` follows may hold that space: kept for the gate, never cut to the part after the space; an option word with `/` after the space ends the path") @(t : T?) {
         t |> equal(published_paths("`/root/a b/c` and \"/root/x/cap.sh -o y\""), "`/root/a b/c` and \"cap.sh -o y\"")
+        t |> equal(published_paths("\"/root/x/cap.sh -I/opt/y\""), "\"cap.sh -I/opt/y\"")
     }
 }
 
