@@ -1477,11 +1477,20 @@ def private publish_project(var stage : Stage; p_row : Project; repo : string; v
     return true
 }
 
+// the clone as `--repo`, then `$C2DAS_PORTS`, then `../c2das-ports` names it, through `plain_path`, so
+// every path the publish joins under it starts with the clone's own spelling
 def private repo_of(args : Args) : string {
     if (!empty(args.repo)) {
-        return args.repo
+        return plain_path(args.repo)
     }
-    return has_env_variable("C2DAS_PORTS") ? get_env_variable("C2DAS_PORTS") : "../c2das-ports"
+    return plain_path(has_env_variable("C2DAS_PORTS") ? get_env_variable("C2DAS_PORTS") : "../c2das-ports")
+}
+
+// `path` without its empty and `.` components: `<clone>/`, `<clone>//` and `./<clone>` as `<clone>`
+def private plain_path(path : string) : string {
+    let parts <- [for (part in split(path, "/")); part; where !empty(part) && part != "."]
+    let joined = join(parts, "/")
+    return starts_with(path, "/") ? "/{joined}" : empty(joined) && !empty(path) ? "." : joined
 }
 
 // every compare project of `projects` that `--program` names (all without it) published, the

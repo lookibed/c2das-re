@@ -293,6 +293,27 @@ def test_local_path_refused(t : T?) {
 }
 
 [test]
+def test_repo_spelling(t : T?) {
+    t |> run_stand_in("the clone spelled with a trailing slash, two, or a leading `./`, by --repo or $C2DAS_PORTS: the same top README and nothing more to commit", "c2das_ports_repo_spelling") @(t : T?; root, clone : string) {
+        var out : string
+        t |> equal(publish(root, ["--repo", clone, "--no-convert", "--commit"], out), 0, out)
+        let head = git(clone, ["rev-parse", "HEAD"])
+        let top = fread(path_join(clone, "README.md"))
+        t |> success(top |> ends_with("## Directories\n\n- [lua](lua/)\n"), top)
+        for (spelling in ["{clone}/", "{clone}//", "./clone", "./clone/"]) {
+            t |> equal(publish(root, ["--repo", spelling, "--no-convert", "--commit"], out), 0, out)
+            t |> equal(fread(path_join(clone, "README.md")), top, spelling)
+            untouched(t, clone, head, spelling)
+        }
+        var argv <- ["env", "C2DAS_RUST={path_join(root, "rust")}", "C2DAS_PORTS={clone}/"]
+        argv |> push_from(publish_argv(["--no-convert", "--commit"]))
+        t |> equal(run_in(root, argv, out), 0, out)
+        t |> equal(fread(path_join(clone, "README.md")), top, "$C2DAS_PORTS")
+        untouched(t, clone, head, "$C2DAS_PORTS")
+    }
+}
+
+[test]
 def test_input_refusals(t : T?) {
     t |> run_stand_in("a refused input leaves the clone as the last publish left it: the pin, the stamp, a module, the license block, the sidecar", "c2das_ports_inputs") @(t : T?; root, clone : string) {
         var out : string
