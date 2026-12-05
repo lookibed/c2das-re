@@ -248,7 +248,10 @@ def test_startup_sections(t : T?) {
                  ("init_later", "{k}extern void (*fp)(void) __attribute__((section(\"mydata\")));\nvoid (*fp)(void) __attribute__((section(\".init_array\"))) = k;", "3:33", ".init_array"),
                  ("init_earlier_inherited", "{k}extern void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid (*fp)(void) = k;", "2:40", ".init_array"),
                  // queue row 121: the listed exception - a non-pointer `int x = 0` there, native 42 and main 42 (step 1's var_in_init), is refused with the table
-                 ("init_int", "__attribute__((section(\".init_array\"))) int x = 0;", "1:16", ".init_array")]) {
+                 ("init_int", "__attribute__((section(\".init_array\"))) int x = 0;", "1:16", ".init_array"),
+                 // queue row 121: a simple escape after a table's `.` decodes to a table name the linker's `.init_array.*` takes (native 7|42)
+                 ("init_dot_backslash", "{k}__attribute__((used, section(\".init_array.\\\\x\"))) static void (*fp)(void) = k;", "2:22", ".init_array.\\x"),
+                 ("init_dot_tab", "{k}__attribute__((used, section(\".init_array.\\t\"))) static void (*fp)(void) = k;", "2:22", ".init_array.\t")]) {
         // queue row 121: refused until a startup and exit call is lowered
         rejects(t, "section_{row._0}", "{row._1}{m42}", ".c:{row._2}{tail}{row._3}' at startup or exit")
     }
@@ -256,7 +259,9 @@ def test_startup_sections(t : T?) {
     for (row in [("pragma_data", "{k}#pragma clang section data=\".init_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"", "2:23", "fp", ".init_array"),
                  ("pragma_fini", "{k}#pragma clang section bss=\"b\" data=\".fini_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"", "2:31", "fp", ".fini_array"),
                  ("pragma_text", "#pragma clang section text=\".init\"\nvoid hook(void) \{ \}\n#pragma clang section text=\"\"", "1:23", "hook", ".init"),
-                 ("pragma_operator", "{k}_Pragma(\"clang section data=\\\".init\\\" \\\"_array\\\"\")\nvoid (*fp)(void) = k;", "2:1", "fp", ".init_array")]) {
+                 ("pragma_operator", "{k}_Pragma(\"clang section data=\\\".init\\\" \\\"_array\\\"\")\nvoid (*fp)(void) = k;", "2:1", "fp", ".init_array"),
+                 // a pragma's literal is decoded, a hexadecimal escape too (probe fix-silent-12x s7 d_pragma_hex, native 7|42)
+                 ("pragma_hex", "{k}#pragma clang section data=\".init_arr\\x61y\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"", "2:23", "fp", ".init_array")]) {
         // queue row 121: a pragma-placed table entry is refused at the pragma as a `section` one
         rejects(t, "section_{row._0}", "{row._1}{m42}", ".c:{row._2}: `{row._3}`: the section '{row._4}' a `#pragma clang section` gives it, which acts outside the C-IR, is not lowered (the C runtime calls through the section '{row._4}' at startup or exit")
     }
@@ -290,6 +295,11 @@ def test_startup_sections(t : T?) {
     // probes: records fix-silent-121 d_first (a later `section` moves the object out of the table, native 42), a pragma naming another section, an unemitted static, a pragma in `#if 0` or a comment, a `section` over the pragma
     let pragma_kept = "#include <stdio.h>\nstatic void k(void) \{ printf(\"k|\"); \}\nextern void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid (*fp)(void) __attribute__((section(\"mydata\"))) = k;\n#pragma clang section data=\"mydata\" text=\".text.boot\"\nvoid (*gp)(void) = k;\nstatic int boot(void) \{ return 7; \}\n#pragma clang section data=\".init_array\" text=\"\"\nstatic void (*quiet)(void) = k;\n__attribute__((section(\"mydata\"))) void (*hp)(void) = k;\n#pragma clang section data=\"\"\n#if 0\n#pragma clang section data=\".init_array\"\n#endif\n/* #pragma clang section data=\".init_array\" */\nvoid (*ip)(void) = k;\nint main(void) \{ fp(); gp(); hp(); ip(); printf(\"%d|42\\n\", boot()); return 0; \}\n"
     as_native(t, written_source("kept", "pragma_kept", pragma_kept, ""), path_join(work_root, "pragma_kept"))
+    // probes: records fix-silent-121 esc_bs, fix-silent-12x s7 d_init_bs, d_pragma_bs: a name whose escapes decode to no table is an ordinary section (native 7|42)
+    let escaped_kept = "#include <stdio.h>\nstatic void k(void) \{ printf(\"7|\"); \}\n__attribute__((used, section(\"my\\\\data\"))) static void (*a)(void) = k;\n__attribute__((used, section(\".init\\\\_array\"))) static void (*b)(void) = k;\n#pragma clang section data=\"my\\\\data\"\nvoid (*c)(void) = k;\n#pragma clang section data=\"\"\nint main(void) \{ a(); printf(\"%d\\n\", 42); return 0; \}\n"
+    as_native(t, written_source("kept", "escaped_kept", escaped_kept, ""), path_join(work_root, "escaped_kept"))
+    // clang refuses: a numeric escape in a `section` name (`invalid escape sequence '\x5f' in an unevaluated string literal`), at clang's place
+    rejects(t, "section_hex_escape", "{k}__attribute__((used, section(\".init\\x5f\" \"array\"))) static void (*fp)(void) = k;{m42}", ".c:2:36: error: invalid escape sequence '\\x5f' in an unevaluated string literal")
     rmdir_rec(work_root)
 }
 

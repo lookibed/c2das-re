@@ -1301,11 +1301,10 @@ def private register_section(var d : Dumper; var c : CXCursor) {
 
 //! Whether section `name` is one the C runtime of the target (`msvc` or linux) calls through at
 //! startup or exit: linux's `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`,
-//! `.init`, `.fini`, each alone or with a `.` suffix, msvc's `.CRT$X` ones; a name clang prints with
-//! an escape is taken as one.
+//! `.init`, `.fini`, each alone or with a `.` suffix, msvc's `.CRT$X` ones. `name` is the section's
+//! own text, its literal's escapes decoded.
 [arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
 def startup_section_name(name : string; msvc : bool) : bool {
-    return true if (find(name, "\\") >= 0)
     return starts_with(name, ".CRT$X") if (msvc)
     for (run in [".init_array", ".fini_array", ".preinit_array", ".ctors", ".dtors", ".init", ".fini"]) {
         return true if (name == run || starts_with(name, "{run}."))
@@ -6009,10 +6008,62 @@ def private pragma_section_name(var d : Dumper; attr : JsonValue?; keyword : str
             lit++
         }
         found = lit > idx + 2
-        name = join([for (word in words[idx + 2..lit]); slice(word, 1)], "")
+        name = ""
+        for (word in words[idx + 2..lit]) {
+            var value : string
+            // a universal character name is not decoded: the name is taken as a startup table's
+            name += literal_value(slice(word, 1), value) ? value : ".init_array"
+        }
     }
     return found
 }
+
+// the bytes string literal text `raw` (between its quotes) stands for into `value`: C99 6.4.4.4's
+// simple, octal and hexadecimal escapes decoded; false for a universal character name
+[arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
+def private literal_value(raw : string; var value : string&) : bool {
+    var bytes : array<uint8>
+    var ok = true
+    peek_data(raw) $(view) {
+        var at = 0
+        while (at < length(view)) {
+            var ch = int(view[at])
+            at++
+            if (ch == '\\' && at < length(view)) {
+                let e = int(view[at])
+                at++
+                let simple = find("abfnrtv", to_char(e))
+                if (simple >= 0) {
+                    ch = int(SIMPLE_ESCAPES[simple])
+                } elif (e >= '0' && e <= '7') {
+                    ch = e - '0'
+                    for (_ in range(2)) {
+                        break if (at >= length(view) || int(view[at]) < '0' || int(view[at]) > '7')
+                        ch = ch * 8 + int(view[at]) - '0'
+                        at++
+                    }
+                } elif (e == 'x') {
+                    ch = 0
+                    while (at < length(view) && is_hex(int(view[at]))) {
+                        let h = int(view[at])
+                        ch = ch * 16 + (h <= '9' ? h - '0' : (h | 32) - 'a' + 10)
+                        at++
+                    }
+                } elif (e == 'u' || e == 'U') {
+                    ok = false
+                } else {
+                    ch = e
+                }
+            }
+            bytes |> push(uint8(ch & 255))
+        }
+    }
+    value = string(bytes)
+    return ok
+}
+
+// the bytes `\a \b \f \n \r \t \v` stand for, in that order
+let private SIMPLE_ESCAPES = fixed_array<uint8>(7u8, 8u8, 12u8, 10u8, 13u8, 9u8, 11u8)
 
 // the text cursor `c`'s extent spans in its file, and the file's name; "" outside a file
 def private extent_text(var d : Dumper; var c : CXCursor; var name : string&) : string {
