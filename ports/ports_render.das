@@ -876,9 +876,7 @@ def private path_byte(c : int) : bool => c >= 0x80 || is_alpha(c) || is_number(c
 // control byte and the bytes that end a path in the texts the publish writes - a quote or backtick,
 // `<`, `>`, `|`, `[`, `]`, `\`, the `:` of a `PATH` list or a `file:line` and the `;` of a shell
 // line; a `)` the path opened no `(` for ends it too (`name_end`)
-def private name_byte(c : int) : bool {
-    return c > ' ' && c != 0x7f && c != '"' && c != '\'' && c != '`' && c != '<' && c != '>' && c != '|' && c != '[' && c != ']' && c != '\\' && c != ':' && c != ';'
-}
+def private name_byte(c : int) : bool => c > ' ' && c != 0x7f && c != '"' && c != '\'' && c != '`' && c != '<' && c != '>' && c != '|' && c != '[' && c != ']' && c != '\\' && c != ':' && c != ';'
 
 // the end of the path whose name bytes start at byte `at` of `text`: past every `name_byte`, a
 // `\` too in a Windows path, and a `)` closing a `(` of the path (`/root/(1)/a.c`), not the `)`
@@ -961,9 +959,7 @@ def private local_path_at(text, root : string; at : int) : tuple<at : int; size 
 }
 
 // the folders of the Windows path in `span`, its separators `\`, `\\` (as JSON escapes it) and `/`
-def private windows_folders(span : string) : array<string> {
-    return <- [for (part in split(replace(span, "\\", "/"), "/")); part; where !empty(part)]
-}
+def private windows_folders(span : string) : array<string> => <- [for (part in split(replace(span, "\\", "/"), "/")); part; where !empty(part)]
 
 // the Windows path of the build machine at byte `at` of `text`, as its start and length, length 0
 // when it is none: a drive's `Users` folder, a user's folder in it and a name in that (`C:\Users\
