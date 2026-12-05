@@ -1984,6 +1984,20 @@ def private error_place(error, path : string) : string {
     return length(parts) < 2 ? "" : "{parts[0]}:{parts[1]}"
 }
 
+// Dumper A's verdict on unit `text` written as `name` on linux: "converts", or the place and text of its error
+def private a_verdict(name, text : string) : string {
+    let path = path_join(test_temp_dir(), name)
+    fwrite(path, text)
+    var d = new Dumper
+    dump_tu(*d, path, target_lp64_linux(), default_clang(), DumpInputs())
+    let verdict = empty(d.error) ? "converts" : "refused at {error_place(d.error, path)}: {d.error}"
+    delete_tu(d.tu)
+    unsafe {
+        delete d
+    }
+    return verdict
+}
+
 [test(description = "a `section` naming a table the target's C runtime calls through at startup or exit: Dumper A and Dumper C refuse it at one line and column on linux and on msvc, and convert another target's table, a near-miss name, an unemitted static and an overridden earlier table to one C-IR", timeout = 900)]
 def test_startup_sections_both_dumpers(t : T?) {
     let k = "static void k(void) \{ \}\n"
@@ -2021,4 +2035,19 @@ def test_startup_sections_both_dumpers(t : T?) {
                  ("crt_near_misses", "__attribute__((used, section(\".CRT$A\"))) static void (*a)(void) = k;\n__attribute__((used, section(\".crt$xcu\"))) static void (*b)(void) = k;\n__attribute__((used, section(\".CRT\"))) static void (*c)(void) = k;", true)]) {
         t |> equal(same_verdict("startup_{row._0}.c", "{k}{row._1}{m42}", row._2), "", row._0)
     }
+    // Dumper A alone where the two still differ (probes: records fix-silent-121 s4 p24, r03, pr_op, esc_init, esc_bs):
+    // queue row 130 moves Dumper C's halves (a pragma-placed table refused at the pragma, clang's escape error)
+    for (row in [("pragma_data", "{k}#pragma clang section data=\".init_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"", "refused at 2:23: "),
+                 // queue row 130
+                 ("pragma_text", "#pragma clang section text=\".init\"\nvoid hook(void) \{ \}\n#pragma clang section text=\"\"", "refused at 1:23: "),
+                 // queue row 130
+                 ("pragma_operator", "{k}_Pragma(\"clang section data=\\\".init_array\\\"\")\nvoid (*fp)(void) = k;", "refused at 2:1: "),
+                 // queue row 130; clang refuses
+                 ("numeric_escape", "{k}__attribute__((used, section(\".init\\x5f\" \"array\"))) static void (*fp)(void) = k;", "refused at 2:36: "),
+                 // queue row 130
+                 ("escaped_backslash", "{k}__attribute__((used, section(\"my\\\\data\"))) static void (*fp)(void) = k;", "converts")]) {
+        let verdict = a_verdict("startup_a_{row._0}.c", "{row._1}{m42}")
+        t |> success(starts_with(verdict, row._2), "{row._0}: {verdict}")
+    }
+    t |> success(find(a_verdict("startup_a_escape_text.c", "{k}__attribute__((section(\".init\\x5f\" \"array\"))) void (*fp)(void) = k;{m42}"), "error: invalid escape sequence '\\x5f' in an unevaluated string literal") >= 0, "clang's escape error")
 }
