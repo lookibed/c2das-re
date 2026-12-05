@@ -1181,9 +1181,17 @@ def private copy_moved(top : string) {
     }
 }
 
-// every file a conversion wrote, by its name under the output folder, then its text
-def private written_text(res : ConvertResult) : string {
-    return join([for (f in res.files); "{f}\n{fread(path_join(dir_name(res.das_path), f))}"], "\n")
+// every file a conversion wrote into `out` but its C-IR (whose locations name the folder), by its
+// name under `out`, then its text
+def private written_text(out : string) : string {
+    var names : array<string>
+    dir_rec(out) $(name, is_dir) {
+        if (!is_dir && !ends_with(name, ".json")) {
+            names |> push(name)
+        }
+    }
+    sort(names)
+    return join([for (name in names); "{name}\n{fread(path_join(out, name))}"], "\n")
 }
 
 [test(description = "a program converted from two folders whose absolute paths differ in length gives byte-equal modules, every file of the source, source-cut and single layouts: `__FILE__` in a header and in the main file is named from the program root, so a string literal's array type and the unnamed records declared after it keep their `anon_<n>` numbers; the sidecar's include folder and forced include absolute; the main files given as `<root>//main.c` too; Dumper C alike over one file", timeout = 900)]
@@ -1197,9 +1205,10 @@ def test_file_macro_moved(t : T?) {
         var text = ""
         for (layout in ["source", "source-cut", "single"]) {
             for (sep in ["/", "//"]) {
-                let res <- convert_program([for (f in ["main.c", "util.c"]); "{top}{sep}{f}"], path_join(dir, "w{length(top)}{layout}{length(sep)}"), "linux", "", sidecar, "", "", "main", layout)
+                let out = path_join(dir, "w{length(top)}{layout}{length(sep)}")
+                let res <- convert_program([for (f in ["main.c", "util.c"]); "{top}{sep}{f}"], out, "linux", "", sidecar, "", "", "main", layout)
                 t |> equal(res.ok, true, "{layout} {sep}: {res.error}")
-                let written = written_text(res)
+                let written = written_text(out)
                 t |> equal(find(written, "anon_") >= 0, true, written)
                 text = "{text}{layout}\n{written}"
             }
