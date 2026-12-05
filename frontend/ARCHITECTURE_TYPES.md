@@ -181,13 +181,26 @@ on a union, and `weak` on a function or a variable of static storage the unit ne
 name with no function body and no object definition at file scope, `defined_names`, which the walk
 of the file-scope names collects before the first declaration is built: its value there is null,
 the converted program's a missing symbol. `alias` and `weakref` act only through the name, so a
-declaration that gives the program nothing to run converts (`unread_reference`): no definition, a
-name the unit declares once and names in no expression outside a `sizeof`, `_Alignof` or `typeof`
-operand (`unreferenced`, collected by a walk of the unit before the first declaration is built), one
-plain string literal argument, a `weakref`'s name of internal linkage, an `alias`'s target a name
-the unit defines that no `alias` or `weakref` declares (`aliased_names`), on a `static` or `extern`
-object or a function prototype; every other form is one clang or its code generation rejects, or
-one whose run reads the target. The refusal stands at the attribute's name and names it
+declaration converts (`reference_converts`) when it is no definition, its argument one plain string
+literal, a `weakref`'s name of internal linkage, an `alias` on a `static` or `extern` object or a
+function prototype whose target, followed through the `alias` names (`alias_targets`), ends at a
+name the unit defines that no `alias` or `weakref` declares; every other form is one clang or its
+code generation rejects. Such a name is refused, at its first `alias` or `weakref`, once the unit is
+built, when a reference a run can reach names it (`references_unread`): reached are the functions
+with external linkage other than an inline definition (C11 6.7.4p7, `inline_only`), the objects
+with an initializer and external linkage, and the functions and objects a reached reference names;
+in a reached body, an arm or operand a constant condition or a deciding left operand of `&&` or
+`||` skips, a `case` a constant switch skips, and the statements after a `return`, `break`,
+`continue` or `goto` up to a label a `goto` names or a reached `case` are not. The walk is over
+the C-IR, whose references are resolved by scope, so a block's own declaration of the name shadows
+it, a member, a label or a tag is no reference, and a `sizeof`, `_Alignof` or `typeof` operand is
+folded away. clang emits a reference in a constant `while (0)` or `for` body and under a label no
+`goto` names, which no run reaches, so those convert too. A file-scope redeclaration clang accepts
+(a tentative object or `extern` one after it, a prototype before or after) converts with it; one
+clang rejects (`redefinition_error`) is clang's error at the later name: the attribute on a name
+an initializer, a body, an `alias` or a `weakref` defined, `redefinition of '<name>'`, after a
+tentative definition `alias definition of '<name>' after tentative definition`, and an initializer
+or a body after an `alias` or `weakref`, `redefinition of '<name>'`. The refusal stands at the attribute's name and names it
 as the source spells it, `the attribute '<name>', which acts outside the C-IR, is not typed yet`.
 At any other site clang warns and attaches nothing, so the attribute is dropped and the
 declaration converts, as Dumper A converts it.

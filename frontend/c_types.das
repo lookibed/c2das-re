@@ -75,8 +75,11 @@ struct CTypes {
     overloadable_at : table<int; int>       //!< per file-scope name declared `overloadable`, the token of the first such attribute
     alignof_read : table<int>               //!< the names an `__alignof__` or `_Alignof` of the unit takes as its operand
     alignof_expression : bool               //!< whether an `__alignof__` or `_Alignof` of the unit takes an expression other than a name
-    unreferenced : table<int>               //!< the names the unit declares once and names in no expression outside a `sizeof`, `_Alignof` or `typeof` operand
-    aliased_names : table<string>           //!< the names a declaration carrying `alias` or `weakref` declares
+    aliased_names : table<string>           //!< the names a file-scope declaration carrying `weakref` declares
+    alias_targets : table<string; string>   //!< per name a file-scope declaration carrying `alias` declares, the target its string names
+    references : table<string; int>         //!< per name an `alias` or `weakref` converts on, the attribute's token, refused where the program uses the name
+    definitions : table<string; int>        //!< per file-scope name, what its declarations so far made (`DEFINES_*`)
+    inline_only : table<string; bool>       //!< per function name declared at file scope, whether every such declaration is `inline` and none `extern` (C11 6.7.4p7)
     hoisted_names : table<string>           //!< the names of the statics hoisted so far
     fn_all_locals : table<string>           //!< the parameter and variable names of the function being read, renames included
     fn_extern_names : table<string>         //!< the names its block-scope `extern` declarations and prototypes declare
@@ -176,8 +179,11 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.aligned_spelled = -1
     b.alignof_read |> clear()
     b.alignof_expression = false
-    b.unreferenced |> clear()
     b.aliased_names |> clear()
+    b.alias_targets |> clear()
+    b.references |> clear()
+    b.definitions |> clear()
+    b.inline_only |> clear()
     b.err = ""
     b.rejected = false
 }
@@ -921,8 +927,9 @@ struct CAttrDecl {
     thread_local : bool
     name : string
     t : int = -1 //!< the declared pool type, -1 when not known
-    unread : bool //!< the unit declares the name once and names it in no evaluated expression
     initialized : bool //!< an object declaration with an initializer
+    body : bool //!< a function definition
+    at : int = -1 //!< the declared name's token, -1 when not known
     external : bool //!< declared `extern`
 }
 
@@ -1148,22 +1155,48 @@ def c_attribute_error(var b : CTypes; var p : CParser; t, id : int; decl : CAttr
     return (at = -1, what = "")
 }
 
-// whether `alias` or `weakref` named at token `t` on declaration `decl` gives the program nothing to
-// run: a function's or a static object's declaration, no definition, the name unread, the argument
-// one plain string literal; `weakref`'s name of internal linkage, `alias`'s target a name the unit
-// defines with no `alias` or `weakref` of its own, and `decl` no definition clang errors on
+// whether `alias` or `weakref` named at token `t` on declaration `decl` converts, refused later
+// where the program uses the name: a function's declaration or a static object's, no definition,
+// the argument one plain string literal; `weakref`'s name of internal linkage, `alias`'s target a
+// chain of `alias` names ending at one the unit defines with no `alias` or `weakref` of its own
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def private unread_reference(b : CTypes; p : CParser; t : int; decl : CAttrDecl) : bool {
+def private reference_converts(b : CTypes; p : CParser; t : int; decl : CAttrDecl) : bool {
     let word = attribute_word(c_spelling(p.unit, t))
-    let site = decl.site == CAttrSite.STATIC_OBJECT || decl.site == CAttrSite.FUNCTION && !decl.defined
-    return false if (!decl.unread || decl.initialized || !site || (word != "alias" && word != "weakref"))
+    let site = decl.site == CAttrSite.STATIC_OBJECT || decl.site == CAttrSite.FUNCTION && !decl.body
+    return false if (decl.initialized || !site || (word != "alias" && word != "weakref"))
     let args <- attribute_arguments(p, t)
     return false if (length(args) != 1 || p.unit.toks[args[0]].kind != int(CTok.STRING_LITERAL) || p.unit.toks[args[0] + 1].kind != int(CTok.RPAREN))
     return decl.internal if (word == "weakref")
     let quoted = c_spelling(p.unit, args[0])
-    let target = slice(quoted, 1, length(quoted) - 1)
+    var target = slice(quoted, 1, length(quoted) - 1)
+    for (_ in range(length(b.alias_targets))) {
+        break if (!key_exists(b.alias_targets, target))
+        target = b.alias_targets?[target] ?? ""
+    }
     let declares = decl.site == CAttrSite.FUNCTION || decl.internal || decl.external
-    return declares && key_exists(b.defined_names, target) && !key_exists(b.aliased_names, target)
+    return declares && !key_exists(b.alias_targets, target) && key_exists(b.defined_names, target) && !key_exists(b.aliased_names, target)
+}
+
+let private DEFINES_TENTATIVE = 1 //!< a static object's declaration with no initializer
+let private DEFINES_DEFINITION = 2 //!< an initializer or a function body
+let private DEFINES_ALIAS = 3 //!< an `alias` or a `weakref`
+
+// clang's redefinition error of file-scope declaration `decl` whose attributes hold an `alias` or
+// `weakref` (`aliasing`), or which defines a name one of those defined, at its name; noted as made
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private redefinition_error(var b : CTypes; decl : CAttrDecl; aliasing : bool) : tuple<at : int; what : string> {
+    return (at = -1, what = "") if (decl.local || decl.at < 0 || (decl.site != CAttrSite.FUNCTION && decl.site != CAttrSite.STATIC_OBJECT))
+    let tentative = decl.site == CAttrSite.STATIC_OBJECT && !decl.external ? DEFINES_TENTATIVE : 0
+    let made = aliasing ? DEFINES_ALIAS : decl.initialized || decl.body ? DEFINES_DEFINITION : tentative
+    let before = b.definitions?[decl.name] ?? 0
+    if (made > before) {
+        b.definitions[decl.name] = made
+    }
+    if ((aliasing && before >= DEFINES_DEFINITION) || (made == DEFINES_DEFINITION && before == DEFINES_ALIAS)) {
+        return (at = decl.at, what = "redefinition of '{decl.name}'")
+    }
+    return (at = decl.at, what = "alias definition of '{decl.name}' after tentative definition") if (aliasing && before == DEFINES_TENTATIVE)
+    return (at = -1, what = "")
 }
 
 //! False with the error set when the attributes of specifiers `specs` and of init-declarator `id`
@@ -1183,13 +1216,22 @@ def c_judged_attributes(var b : CTypes; var p : CParser; specs, id : int; decl :
         }
     }
     var refused = -1
+    var aliasing = false
     c_each_declaration_attribute(p, specs, id) $(t) {
         if (error.at < 0) {
             error = c_attribute_error(b, p, t, id, decl)
         }
-        if (refused < 0 && c_attribute_verdict(c_spelling(p.unit, t), decl.site, decl.defined) == CAttrVerdict.REFUSE && !unread_reference(b, p, t, decl)) {
+        let word = attribute_word(c_spelling(p.unit, t))
+        aliasing ||= word == "alias" || word == "weakref"
+        let refuses = refused < 0 && c_attribute_verdict(c_spelling(p.unit, t), decl.site, decl.defined) == CAttrVerdict.REFUSE
+        if (refuses && reference_converts(b, p, t, decl)) {
+            b.references[decl.name] = b.references?[decl.name] ?? t
+        } elif (refuses) {
             refused = t
         }
+    }
+    if (error.at < 0) {
+        error = redefinition_error(b, decl, aliasing)
     }
     if (error.at >= 0) {
         c_clang_error(b, c_where(p.unit, error.at), error.what)

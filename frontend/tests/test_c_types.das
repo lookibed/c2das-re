@@ -565,12 +565,12 @@ def test_attribute_unread_references(t : T?) {
         let have = types_of("{row._0}\n{row._1}{main}")
         t |> equal(find(have, "error"), -1, "{row._0} {row._1}: {have}")
     }
-    // probes: j2e_wr_read, j2e_wr_write, j2e_wr_addr, j2e_wr_addr_static, j2e_wr_fn_call, j2e_wr_fn_addr, j2e_wr_twice, j2e_wr_fn_redecl, j2e_wr_dead_read
+    // probes: j2e_wr_read, j2e_wr_write, j2e_wr_addr, j2e_wr_addr_static, j2e_wr_fn_call, j2e_wr_fn_addr
     for (row in [("int main(void) \{ return v; \}", "1:29"), ("int main(void) \{ v = 9; return 0; \}", "1:29"), ("int main(void) \{ return &v != 0; \}", "1:29"),
-                 ("static int *p = &v;", "1:29"), ("static int v;", "1:29"), ("int main(void) \{ if (0) return v; return 0; \}", "1:29")]) {
+                 ("int *p = &v;", "1:29")]) {
         t |> equal(types_of("static int v __attribute__((weakref(\"x\")));\n{row._0}"), "error: t.c:{row._1}: the attribute 'weakref'{tail}", row._0)
     }
-    for (row in [("int main(void) \{ return f(); \}", "1:35"), ("int main(void) \{ return f != 0; \}", "1:35"), ("static int f(void);", "1:35")]) {
+    for (row in [("int main(void) \{ return f(); \}", "1:35"), ("int main(void) \{ return f != 0; \}", "1:35")]) {
         t |> equal(types_of("static int f(void) __attribute__((weakref(\"g\")));\n{row._0}"), "error: t.c:{row._1}: the attribute 'weakref'{tail}", row._0)
     }
     // clang refuses, probes: j2e_wr_extern (internal linkage), j2e_wr_init (a definition), j2e_wr_noarg (no alias), j2e_al_tentative and j2e_al_init (a definition),
@@ -578,10 +578,90 @@ def test_attribute_unread_references(t : T?) {
     for (row in [("int v __attribute__((weakref(\"x\")));", "1:22: the attribute 'weakref'"), ("static int v __attribute__((weakref(\"x\"))) = 3;", "1:29: the attribute 'weakref'"),
                  ("static int v __attribute__((weakref));", "1:29: the attribute 'weakref'"), ("int x = 7;\nint v __attribute__((alias(\"x\")));", "2:22: the attribute 'alias'"),
                  ("int x = 7;\nstatic int v __attribute__((alias(\"x\"))) = 3;", "2:29: the attribute 'alias'"), ("int g(void) \{ return 6; \}\n__attribute__((alias(\"g\"))) int f(void) \{ return 1; \}", "2:16: the attribute 'alias'"),
-                 ("static int v __attribute__((alias(\"x\")));", "1:29: the attribute 'alias'"), ("int x = 7;\nstatic int v __attribute__((alias(\"v\")));", "2:29: the attribute 'alias'"),
-                 ("int x = 7;\nstatic int w __attribute__((alias(\"x\")));\nstatic int v __attribute__((alias(\"w\")));", "3:29: the attribute 'alias'")]) {
+                 ("static int v __attribute__((alias(\"x\")));", "1:29: the attribute 'alias'"), ("int x = 7;\nstatic int v __attribute__((alias(\"v\")));", "2:29: the attribute 'alias'")]) {
         t |> equal(types_of("{row._0}{main}"), "error: t.c:{row._1}{tail}", row._0)
     }
+}
+
+[test(description = "`weakref` and `alias` convert where no reference the run can reach names the declaration: one in an arm or operand a constant condition skips, after a `return` or `break`, in a `case` a constant switch skips, in a static function or object nothing reached names, or one a block's own declaration shadows; a reachable one stays refused at the attribute's name")]
+def test_attribute_reference_reach(t : T?) {
+    let w = "static int v __attribute__((weakref(\"x\")));\n"
+    // probes: j2e_wr_dead_read, j2f_wr_dead_ifelse, j2f_wr_dead_while, j2f_wr_dead_for0, j2f_wr_dead_and, j2f_wr_dead_or, j2f_wr_dead_cond, j2f_wr_dead_return, j2f_wr_dead_break,
+    // j2f_wr_dead_switch, j2f_wr_dead_static_fn, j2f_wr_dead_inline_fn, j2f_wr_dead_chain_static, j2f_wr_dead_sizeof_cond, j2f_wr_dead_enum_cond, j2f_wr_dead_do0, j2f_wr_dead_ifdecl,
+    // j2f_wr_dead_static_init, j2f_wr_dead_label, j2f_wr_dead_goto_label, j2f_wr_inline_extern
+    for (row in ["if (0) return v;", "if (1) \{ \} else return v;", "while (0) v = 1;", "for (; 0; ) v = 1;", "if (0 && v) return 1;", "if (1 || v) return 0;", "return 0 ? v : 0;",
+                 "return 0; v = 1;", "for (;;) \{ break; v = 1; \}", "switch (1) \{ case 0: v = 1; break; default: break; \}", "switch (1) \{ case 1: break; default: v = 1; \}",
+                 "if (sizeof(int) == 1) v = 1;", "do \{ \} while (0 && v);", "if (0) \{ int y = v; \}", "if (0) \{ l: v = 1; \}", "goto m; if (0) \{ l: v = 1; \} m:;"]) {
+        let have = types_of("{w}enum \{ OFF \};\nint main(void) \{ {row} return 0; \}")
+        t |> equal(find(have, "error"), -1, "{row}: {have}")
+    }
+    for (row in ["static int h(void) \{ return v; \}", "static inline int h(void) \{ return v; \}", "static int h(void) \{ return v; \}\nstatic int k(void) \{ return h(); \}",
+                 "static int *p = &v;", "int main(void) \{ if (OFF) v = 1; return 0; \}", "inline int h(void) \{ return v; \}"]) {
+        let have = types_of("{w}enum \{ OFF \};\n{row}")
+        t |> equal(find(have, "error"), -1, "{row}: {have}")
+    }
+    // probes: j2f_wr_live_if1, j2f_wr_live_goto_label, j2f_wr_dead_called_static, j2f_wr_live_static_init, j2f_wr_sh_ended, j2f_wr_live_switch, j2f_wr_inline_called,
+    // j2f_wr_inline_declared
+    for (row in ["int main(void) \{ if (1) return &v != 0; return 0; \}", "int main(void) \{ goto l; if (0) \{ l: return &v != 0; \} return 0; \}",
+                 "static int h(void) \{ return &v != 0; \}\nint main(void) \{ return h(); \}", "static int *p = &v;\nint main(void) \{ return p != 0; \}",
+                 "int main(void) \{ \{ int v = 3; \} return v; \}", "int main(void) \{ switch (1) \{ case 1: v = 1; \} return 0; \}",
+                 "inline int h(void) \{ return &v != 0; \}\nint main(void) \{ return h(); \}", "inline int h(void) \{ return &v != 0; \}\nint h(void);"]) {
+        t |> equal(types_of("{w}{row}"), "error: t.c:1:29: the attribute 'weakref', which acts outside the C-IR, is not typed yet", row)
+    }
+}
+
+[test(description = "a block's declaration of the name - a parameter, a nested block's object, a `for` header's, a block's `static` or enumerator - shadows the `weakref`, and a member, label or tag of the name is no reference, so the declaration converts")]
+def test_attribute_reference_shadow(t : T?) {
+    // probes: j2e_wr_shadow, j2f_wr_sh_param, j2f_wr_sh_nested, j2f_wr_sh_for, j2f_wr_sh_static_local, j2f_wr_sh_enum, j2f_wr_sh_member, j2f_wr_sh_label, j2f_wr_sh_tag,
+    // j2f_wr_sh_fn_param, j2f_wr_sh_extern_local
+    for (row in ["int main(void) \{ int v = 3; return v; \}", "static int h(int v) \{ return v; \}\nint main(void) \{ return h(3); \}",
+                 "int main(void) \{ \{ \{ int v = 3; return v; \} \} \}", "int main(void) \{ for (int v = 0; v < 1; v++) return v; return 0; \}",
+                 "int main(void) \{ static int v = 5; return v; \}", "int main(void) \{ enum \{ v = 3 \}; return v; \}",
+                 "struct S \{ int v; \};\nint main(void) \{ struct S s = \{ 3 \}; return s.v; \}", "int main(void) \{ goto v; v: return 0; \}",
+                 "struct v \{ int a; \};\nint main(void) \{ struct v s = \{ 3 \}; return s.a; \}", "int main(void) \{ \{ extern int v; \} return 0; \}"]) {
+        let have = types_of("static int v __attribute__((weakref(\"x\")));\n{row}")
+        t |> equal(find(have, "error"), -1, "{row}: {have}")
+    }
+    let have = types_of("static int f(void) __attribute__((weakref(\"g\")));\nstatic int h(int f) \{ return f; \}\nint main(void) \{ return h(3); \}")
+    t |> equal(find(have, "error"), -1, have)
+}
+
+[test(description = "a declaration of a `weakref` or `alias` name clang accepts again - a tentative object, an `extern` one, a prototype before or after - converts while unused; another definition of it, or the attribute after a tentative definition or a definition, is clang's error at the later name; an `alias` to an `alias` follows the chain")]
+def test_attribute_reference_redeclared(t : T?) {
+    // probes: j2e_wr_twice, j2e_wr_fn_redecl, j2f_wr_rd_extern_after, j2f_wr_rd_fn_first, j2f_wr_rd_fn_extern, j2f_wr_rd_fn_plain, j2f_wr_rd_fn_two_redecl, j2f_al_rd_twice,
+    // j2f_al_rd_extern_after, j2f_al_rd_fn, j2f_al_rd_fn_first, j2e_al_to_alias, j2f_al_chain3, j2f_al_chain_fn, j2f_al_to_weakref_target
+    let wv = "static int v __attribute__((weakref(\"x\")));"
+    let wf = "static int f(void) __attribute__((weakref(\"g\")));"
+    let av = "int x = 7;\nstatic int v __attribute__((alias(\"x\")));"
+    for (row in ["{wv}\nstatic int v;", "{wv}\nextern int v;", "{wf}\nstatic int f(void);", "static int f(void);\n{wf}", "{wf}\nextern int f(void);", "{wf}\nint f(void);",
+                 "{wf}\nstatic int f(void);\nstatic int f(void);", "{av}\nstatic int v;", "int x = 7;\nextern int v __attribute__((alias(\"x\")));\nextern int v;",
+                 "int g(void) \{ return 6; \}\nint f(void) __attribute__((alias(\"g\")));\nint f(void);", "int g(void) \{ return 6; \}\nint f(void);\nint f(void) __attribute__((alias(\"g\")));",
+                 "{av}\nstatic int u __attribute__((alias(\"v\")));", "{av}\nstatic int u __attribute__((alias(\"v\")));\nstatic int s __attribute__((alias(\"u\")));",
+                 "int g(void) \{ return 6; \}\nint h(void) __attribute__((alias(\"g\")));\nint f(void) __attribute__((alias(\"h\")));",
+                 "int x = 7;\nstatic int w __attribute__((weakref(\"x\")));\nstatic int v __attribute__((alias(\"x\")));"]) {
+        let have = types_of("{row}\nint main(void) \{ return 0; \}")
+        t |> equal(find(have, "error"), -1, "{row}: {have}")
+    }
+    // probes: j2f_wr_rd_used_after, j2f_wr_rd_fn_used_after, j2f_wr_rd_fn_used_first, j2f_al_chain_used_end, j2f_al_chain_used_mid, j2f_al_extern_local_use;
+    // j2f_al_chain_weakref, j2f_al_chain_missing, j2f_al_chain_cycle3 (clang's code generation errors)
+    let tail = ", which acts outside the C-IR, is not typed yet"
+    for (row in [("{wv}\nstatic int v;\nint main(void) \{ return v; \}", "1:29: the attribute 'weakref'"), ("{wf}\nstatic int f(void);\nint main(void) \{ return f(); \}", "1:35: the attribute 'weakref'"),
+                 ("static int f(void);\nint main(void) \{ return f(); \}\n{wf}", "3:35: the attribute 'weakref'"),
+                 ("{av}\nstatic int u __attribute__((alias(\"v\")));\nint main(void) \{ return u; \}", "3:29: the attribute 'alias'"),
+                 ("{av}\nstatic int u __attribute__((alias(\"v\")));\nint main(void) \{ return v; \}", "2:29: the attribute 'alias'"),
+                 ("{av}\nint main(void) \{ \{ extern int v; return v; \} \}", "2:29: the attribute 'alias'"),
+                 ("int x = 7;\nstatic int w __attribute__((weakref(\"x\")));\nstatic int v __attribute__((alias(\"w\")));\nint main(void) \{ return 0; \}", "3:29: the attribute 'alias'"),
+                 ("static int w __attribute__((alias(\"x\")));\nstatic int v __attribute__((alias(\"w\")));\nint main(void) \{ return 0; \}", "1:29: the attribute 'alias'"),
+                 ("static int u __attribute__((alias(\"v\")));\nstatic int w __attribute__((alias(\"u\")));\nstatic int v __attribute__((alias(\"w\")));\nint main(void) \{ return 0; \}", "1:29: the attribute 'alias'")]) {
+        t |> equal(types_of(row._0), "error: t.c:{row._1}{tail}", row._0)
+    }
+    // clang refuses, probes: j2f_wr_rd_both, j2f_wr_rd_def_after, j2f_wr_rd_fn_both, j2f_wr_rd_fn_def, j2f_wr_rd_plain_first, j2f_wr_rd_init_first, j2f_al_rd_both,
+    // j2f_al_rd_tentative_first, j2f_al_rd_def_after, j2f_al_rd_fn_def_after
+    rejected_as_clang(t, [("{wv}\n{wv}", "2:12: redefinition of 'v'"), ("{wv}\nstatic int v = 3;", "2:12: redefinition of 'v'"), ("{wf}\n{wf}", "2:12: redefinition of 'f'"),
+                          ("{wf}\nstatic int f(void) \{ return 1; \}", "2:12: redefinition of 'f'"), ("static int v;\n{wv}", "2:12: alias definition of 'v' after tentative definition"),
+                          ("static int v = 3;\n{wv}", "2:12: redefinition of 'v'"), ("int x = 7;\nextern int v __attribute__((alias(\"x\")));\nextern int v __attribute__((alias(\"x\")));", "3:12: redefinition of 'v'"),
+                          ("int x = 7;\nstatic int v;\nstatic int v __attribute__((alias(\"x\")));", "3:12: alias definition of 'v' after tentative definition"),
+                          ("{av}\nstatic int v = 3;", "3:12: redefinition of 'v'"), ("int g(void) \{ return 6; \}\nint f(void) __attribute__((alias(\"g\")));\nint f(void) \{ return 1; \}", "3:5: redefinition of 'f'")])
 }
 
 [test(description = "a `mode` clang rejects by its argument - none, a literal, a machine mode clang does not know - on a variable, a typedef, a parameter or a member is clang's error at the attribute's name, before the type's refusal; on a function or a tag it is not, clang's subject error coming first; a known mode, `__x__`-spelled, a vector one, `byte`, `word`, `pointer`, `unwind_word`, is not")]
