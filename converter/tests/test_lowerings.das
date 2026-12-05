@@ -353,6 +353,24 @@ def test_entry_size_expressions(t : T?) {
         ("pure", "#define N 4\ntypedef double D;\nstatic int f(int n, int a[n]) \{ return a[0] + n; \}\nstatic int g(int a[N + 1]) \{ return a[1]; \}\nstatic int k(int n, int a[n * 2 + r]) \{ return a[0]; \}\nstatic int m(int a[sizeof(D)], int n, int c[n > 0 ? n : 1]) \{ return a[0] + c[0]; \}\nstatic int p(int a[], int c[static 4]) \{ return a[0] + c[1]; \}\nint main(void) \{ int b[5] = \{1, 2, 0, 0, 0\}; printf(\"%d %d %d %d %d %d\\n\", f(2, b), g(b), k(1, b), m(b, 2, b), p(b, b), r); return 0; \}\n")]) {
         as_native(t, written_source("entry", row._0, "{head}{row._1}", ""), path_join(work_root, "entry_{row._0}"))
     }
+    // a header's definition and the main file's, or two headers', with a parameter at one offset (39),
+    // and one header two units include (native 4212, 4213, `422 422`)
+    let entry_dir = path_join(work_root, "entry")
+    fwrite(path_join(entry_dir, "t_entry.h"), "#ifndef T_ENTRY_H\n#define T_ENTRY_H\n{head}#endif\n")
+    for (h, at in ["h1_entry.h", "h2_entry.h", "h3_entry.h"], range(1, 4)) {
+        fwrite(path_join(entry_dir, h), "#include \"t_entry.h\"\nstatic int f{at}(int a[t({at})]) \{ return a[0]; \}\n")
+    }
+    as_native(t, written_source("entry", "header_and_main", "#include \"t_entry.h\"\nstatic int g9(int a[t(2)]) \{ return a[0]; \}\n#include \"h1_entry.h\"\nint main(void) \{ int b[1] = \{0\}; f1(b); g9(b); printf(\"%d\\n\", r); return 0; \}\n", ""), path_join(work_root, "entry_header_and_main"))
+    as_native(t, written_source("entry", "two_headers", "#include \"h3_entry.h\"\n#include \"h1_entry.h\"\nint main(void) \{ int b[1] = \{0\}; f1(b); f3(b); printf(\"%d\\n\", r); return 0; \}\n", ""), path_join(work_root, "entry_two_headers"))
+    let units <- [written_source("entry", "unit_a", "#include \"h2_entry.h\"\nint other(void);\nint main(void) \{ int b[1] = \{0\}; f2(b); other(); printf(\"%d\\n\", r); return 0; \}\n", ""),
+        written_source("entry", "unit_b", "#include \"h2_entry.h\"\nint other(void) \{ int b[1] = \{0\}; f2(b); return printf(\"%d \", r); \}\n", "")]
+    let want = native_run(default_clang(), ["-w", CLANG_DIALECT], units, path_join(work_root, "entry_units_native"), 60.0, array<string>())
+    t |> equal(want.built, true, want.output)
+    let res <- convert_program(units, path_join(work_root, "entry_units"), "linux")
+    t |> equal(res.ok, true, res.error)
+    var units_out : string
+    t |> equal(run_tier(res.das_path, "interp", path_join(work_root, "entry_units"), units_out, CONVERTED_MODULES, 600.0), want.rc)
+    t |> equal(units_out, want.output)
     // a column past the inserted statements on the body's line is the source's (`{` at 26, `__asm__` at 28);
     // spec: docs/c-ir-spec.md:184 (inline asm out of scope)
     rejects(t, "entry_column", "{head}static int f(int a[h()]) \{ __asm__(\"nop\"); return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; return f(b); \}\n", ".c:5:28: ")

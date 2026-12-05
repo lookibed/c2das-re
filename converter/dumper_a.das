@@ -348,6 +348,9 @@ struct Dumper {
     entry_pass : bool
     // in the re-dump, the outer bound each helper must print, by the helper's name
     entry_bounds : table<string; EntryBound>
+    // in the re-dump, the index each copied file's helpers carry in their names, by the name clang
+    // gives the file
+    entry_files : table<string; int>
 }
 
 // a variably modified parameter's outer bound as clang prints it, and its size's place
@@ -2516,6 +2519,11 @@ def private register_entry_sizes(var d : Dumper; var fn : CXCursor) {
 let private ENTRY_HELPER = "__c2das_size_"
 let private ENTRY_BOUND = "__c2das_bound"
 
+// the name of the helper of the parameter at offset `offset` of the copied file of index `file`:
+// a header and the main file, or two headers, can hold a parameter at one offset
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private entry_helper_name(file, offset : int) : string => "{ENTRY_HELPER}{file}_{offset}"
+
 // the outer size expression of parameter `p` when its type is variably modified only there (a
 // null cursor otherwise: an inner bound keeps the type a VLA, refused by its type)
 def private size_cursor(var p : CXCursor) : CXCursor {
@@ -2750,20 +2758,21 @@ def private check_entry_bound(var d : Dumper; var fn : CXCursor) {
         if (clang_Cursor_isNull(size) == 0) {
             var file : CXFile
             let at = spelled_offset(clang_getCursorLocation(p), file)
-            d.entry_bounds["{ENTRY_HELPER}{at}"] = EntryBound(bound = printed_bound(string(clang_getTypeSpelling(clang_getCursorType(p)))), at = cursor_loc(d, size))
+            d.entry_bounds[entry_helper_name(d.entry_files?[file_name(d.clang_names, file)] ?? -1, at)] = EntryBound(bound = printed_bound(string(clang_getTypeSpelling(clang_getCursorType(p)))), at = cursor_loc(d, size))
         }
     }
 }
 
 // the overlay the re-dump reads: each file of `d.entry_sizes` copied into folder `dir` with its
 // helpers inserted, the YAML mapping each path to its copy (`use-external-names` off, so clang
-// names the file as before); each copy's text goes to `texts` by the file's name. A helper is
-// named by its parameter's offset in the copy, where the helpers of the definitions before it
-// have moved the parameter on
+// names the file as before); each copy's text goes to `fresh`'s source texts and its index to its
+// `entry_files`, by the file's name. A helper is named by its file's index and its parameter's
+// offset in the copy, where the helpers of the definitions before it have moved the parameter on
 [arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
-def private write_entry_overlay(var d : Dumper; dir : string; var texts : table<string; string>) : string {
+def private write_entry_overlay(var d : Dumper; dir : string; var fresh : Dumper) : string {
     var roots : array<string>
     for (path, sizes in keys(d.entry_sizes), values(d.entry_sizes)) {
+        let index = length(roots)
         let text = stat(path).is_reg ? fread(path) : ""
         var inscope sorted <- clone_to_move(sizes)
         sort(sorted) <| cmp_by(_.at)
@@ -2779,18 +2788,19 @@ def private write_entry_overlay(var d : Dumper; dir : string; var texts : table<
                 }
                 parts |> push(slice(view, from, size.at))
                 from = size.at
-                let helper = "static void {ENTRY_HELPER}{size.param_at + shift}{size.text}"
+                let helper = "static void {entry_helper_name(index, size.param_at + shift)}{size.text}"
                 parts |> push(helper)
                 grown += length(helper)
             }
             parts |> push(slice(view, from))
         }
         let copy = join(parts, "")
-        let copy_path = path_join(dir, "{length(roots)}_{base_name(path)}")
+        let copy_path = path_join(dir, "{index}_{base_name(path)}")
         if (!fwrite(copy_path, copy)) {
             return ""
         }
-        texts[sorted[0].name] = copy
+        fresh.source_texts[sorted[0].name] = copy
+        fresh.entry_files[sorted[0].name] = index
         roots |> push("\{ 'type': 'file', 'name': '{path}', 'external-contents': '{copy_path}' \}")
     }
     let yaml = path_join(dir, "entry.yaml")
@@ -6600,7 +6610,8 @@ def private entry_expressions(var d : Dumper; js : JsonValue?; var entry : array
     done |> reserve(length(order))
     for (i in order) {
         let param = (js?["inner"] as _array)[params[i]]
-        let helper = d.entry_helpers?["{ENTRY_HELPER}{param_offset(js, params[i])}"] ?? null
+        let file = d.entry_files?[param?["loc"]?["file"] ?? ""] ?? -1
+        let helper = d.entry_helpers?[entry_helper_name(file, param_offset(js, params[i]))] ?? null
         if (helper != null) {
             var m = 0
             var size = -1
@@ -7582,7 +7593,7 @@ def private redump_with_entries(var d : Dumper; c_path : string; target : CirTar
         return
     }
     var fresh = new Dumper
-    let yaml = write_entry_overlay(d, dir, fresh.source_texts)
+    let yaml = write_entry_overlay(d, dir, *fresh)
     if (empty(yaml)) {
         d.error = "cannot write the entry statements' overlay in {dir}"
         rmdir_rec(dir)
