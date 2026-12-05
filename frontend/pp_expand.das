@@ -1376,16 +1376,27 @@ def private put_text(var ex : PpExpander; s : string; escaped, last_component : 
     }
 }
 
-//! file name `path` as `__FILE__` spells it: the first entry of `pp.file_macro_map` that names it
-//! replaced, a folder's (`/`-ended) as a prefix, a file's as the whole name, as clang's
-//! `-fmacro-prefix-map` under `-fno-file-reproducible` replaces it, its `.` components kept
-def private macro_path(pp : Preprocessor; path : string) : string {
+//! presumed name `name` (an index of `pp.names`) as `__FILE__` spells it: a file's own path with the
+//! first entry of `pp.file_macro_map` that names it replaced, a folder's (`/`-ended) as a prefix, a
+//! file's as the whole name, its `.` components kept, as the native build from the root names it; a
+//! name a `#line` or line marker writes as written
+def private macro_path(pp : Preprocessor; name : int) : string {
+    let path = pp.names[name]
+    return path if ((pp.name_of?[path] ?? -1) != name)
     for (prefix in pp.file_macro_map) {
         if (ends_with(prefix.from, "/") ? starts_with(path, prefix.from) : path == prefix.from) {
             return prefix.to + slice(path, length(prefix.from))
         }
     }
     return path
+}
+
+// the presumed name `__BASE_FILE__` takes, as clang walks the include stack from the current place
+// to its outermost: the name in force before the main file's first open flag-1 line marker, else the
+// main file's own presumed name where it is (its `#line` name at the `#include` the current file is under)
+def private base_name_id(pp : Preprocessor) : int {
+    let main = empty(pp.frames) ? pp.state : pp.frames[0].state
+    return main.markers > 0 ? pp.marker_names[0] : main.pname
 }
 
 //! the token a builtin name `t` stands for (C11 6.10.8, clang's extensions): its place, its value
@@ -1413,9 +1424,9 @@ def private builtin_token(var ex : PpExpander; pp : Preprocessor; b : PpBuiltin;
     if (b == PpBuiltin.file_name) {
         put_text(ex, pp.names[pname], true, true)
     } elif (b == PpBuiltin.file) {
-        put_text(ex, macro_path(pp, pp.names[pname]), true, false)
+        put_text(ex, macro_path(pp, pname), true, false)
     } elif (b == PpBuiltin.base_file) {
-        put_text(ex, macro_path(pp, pp.files[0].path), true, false)
+        put_text(ex, macro_path(pp, base_name_id(pp)), true, false)
     } else {
         let c = civil(ex.epoch)
         if (b == PpBuiltin.timestamp) {

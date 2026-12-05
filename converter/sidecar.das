@@ -77,8 +77,13 @@ struct Sidecar {
     // dumper, in order; absolute (a relative entry is read beside the sidecar)
     include_dirs : array<string>
     // the headers clang reads before the main file, each passed as `-include <file>` to both passes
-    // of the dumper, in order; absolute (a relative entry is read beside the sidecar)
+    // of the dumper, in order; absolute (a relative entry is found as clang's `-include` finds it,
+    // beside the sidecar, then in `include_dirs` in order)
     include_files : array<string>
+    // for each of `include_files`, the entry of `include_dirs` it was found in, "" for one found
+    // beside the sidecar; an absolute entry is found in the first include folder whose search for
+    // its name past that folder reaches it, as the program's build that passes it by that name
+    include_found_in : array<string>
     // the folder whose files are the program's (`converter/ARCHITECTURE_DUMPER.md`, the file
     // policy), absolute; "" for the main file's own folder
     program_root : string
@@ -297,8 +302,49 @@ def private read_layout(js : JsonValue?; path : string; var side : Sidecar; var 
     }
 }
 
-// `name` read beside the sidecar at `path`: itself when absolute
-def private beside(path, name : string) : string => is_absolute(name) ? name : path_join(dir_name(path), name)
+// `name` read beside the sidecar at `path`: itself when absolute; a relative one under the sidecar's
+// folder with that folder's `.` components dropped, so an entry keeps the spelling the sidecar writes
+// it by however the sidecar's own path is spelled (`inc` for `p.c2das`, `./p.c2das` and `sub/./p.c2das`
+// alike, `./inc` where the sidecar writes `./inc`)
+def private beside(path, name : string) : string {
+    let folder = join([for (part in split(dir_name(path), "/")); part; where part != "."], "/")
+    return is_absolute(name) || empty(folder) ? name : path_join(folder, name)
+}
+
+// the entry of `dirs` clang's `-include` search finds the forced include `name` in, read beside the
+// sidecar at `path`, and the name past that folder: "" when the file is beside the sidecar (the
+// working folder of the program's build, searched first), in no folder (clang's error names it) or
+// only among the own libc headers, the system folder searched last (the name then that header's path);
+// an absolute `name` is the path of a file in the first folder whose search for its name past that
+// folder reaches the file, as the program's build that passes the file by that name finds it
+def private forced_include_folder(path, name : string; dirs : array<string>) : tuple<dir : string; name : string> {
+    if (!is_absolute(name)) {
+        if (fexist(beside(path, name))) {
+            return (dir = "", name = name)
+        }
+        let found = find_index_if(dirs) $(dir) => fexist(path_join(dir, name))
+        let own = path_join(get_full_file_name(own_include_dir()), name)
+        return (dir = found >= 0 ? dirs[found] : "", name = found < 0 && fexist(own) ? own : name)
+    }
+    for (dir in dirs) {
+        let folder = "{trim_suffix(dir, "/")}/"
+        continue if (!starts_with(name, folder))
+        let rest = name |> trim_prefix(folder)
+        let first = find_index_if(dirs) $(d) => fexist(path_join(d, rest))
+        if (first >= 0 && get_full_file_name(path_join(dirs[first], rest)) == get_full_file_name(name)) {
+            return (dir = dirs[first], name = rest)
+        }
+    }
+    return (dir = "", name = name)
+}
+
+// the path of the forced include `found` of the sidecar at `path` (`forced_include_folder`)
+def private forced_include_path(path : string; found : tuple<dir : string; name : string>) : string => empty(found.dir) ? beside(path, found.name) : path_join(found.dir, found.name)
+
+//! The path of the forced include `name` of the sidecar at `path` whose include folders are `dirs`
+//! (each read beside it): the file clang's `-include` search finds, beside the sidecar, in `dirs` in
+//! order or among the own libc headers, else `name` read beside the sidecar.
+def forced_include_file(path, name : string; dirs : array<string>) : string => forced_include_path(path, forced_include_folder(path, name, dirs))
 
 // why the sidecar document `js` at `path` is refused before its keys are read: it is no object, or
 // it holds a key outside `SIDECAR_KEYS`; "" when neither
@@ -376,7 +422,13 @@ def private read_inputs(js : JsonValue?; path : string; var side : Sidecar; var 
     if (key_exists(js, "include_files")) {
         var inscope files : array<string>
         strings_of(js?["include_files"], "{path}: `include_files`", files, error)
-        side.include_files |> push_from([for (f in files); beside(path, f)])
+        side.include_files |> reserve(length(side.include_files) + length(files))
+        side.include_found_in |> reserve(length(side.include_found_in) + length(files))
+        for (f in files) {
+            let found = forced_include_folder(path, f, side.include_dirs)
+            side.include_files |> push(forced_include_path(path, found))
+            side.include_found_in |> push(found.dir)
+        }
     }
     if (key_exists(js, "program_root")) {
         let root = js?["program_root"]

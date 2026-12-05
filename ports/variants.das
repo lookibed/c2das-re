@@ -311,14 +311,22 @@ def read_variant(path : string; var error : string&) : Variant {
 // `name` read beside the sidecar at `path` made absolute, as the sidecar reads it
 def private rebased(path, name : string) : string => is_absolute(name) ? name : get_full_file_name(path_join(dir_name(path), name))
 
+// `file` made absolute against the working folder
+def private absolute_file(file : string) : string => is_absolute(file) ? file : get_full_file_name(file)
+
 // the paths of the sidecar object `js`, read from `path`, made absolute, so the object reads the
-// same from another folder: `include_dirs`, `include_files`, `program_root` and `layout.profile`
+// same from another folder: `include_dirs`, `include_files` (each the file the sidecar's search
+// finds), `program_root` and `layout.profile`
 def private rebase_paths(var js : JsonValue?; path : string) {
-    for (key in ["include_dirs", "include_files"]) {
-        let list = js?[key]
-        if (key_exists(js, key) && list is _array) {
-            (js as _object)[key] = JV([for (entry in list as _array); rebased(path, entry ?? "")])
-        }
+    let dirs = js?["include_dirs"]
+    let listed = key_exists(js, "include_dirs") && dirs is _array
+    var inscope folders <- listed ? [for (entry in dirs as _array); rebased(path, entry ?? "")] : array<string>()
+    if (listed) {
+        (js as _object)["include_dirs"] = JV(folders)
+    }
+    let files = js?["include_files"]
+    if (key_exists(js, "include_files") && files is _array) {
+        (js as _object)["include_files"] = JV([for (entry in files as _array); absolute_file(forced_include_file(path, entry ?? "", folders))])
     }
     let root = js?["program_root"]
     if (key_exists(js, "program_root") && root is _string) {
