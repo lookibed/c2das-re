@@ -26,6 +26,9 @@ Read `ARCHITECTURE.md` (this folder) first. This companion holds how the publish
   `c_runtime/c_runtime/` or `dasCRuntime/src/`, and a runtime source under `<into>` the copy
   would not write, whose removal is left to the folder's owner. `tests/test_vendor_runtime.das`
   covers it.
+- `puredoom-readable/check.sh` - the ports repository's `puredoom-readable/check.sh` (section 3),
+  copied as it is into the assembled folder before each import; it names no path of the build
+  machine, finding daslang by `DASLANG`, `DASLANG_ROOT` or `PATH`.
 
 ## 2. The publish
 
@@ -76,9 +79,10 @@ machine. Two tools of this repository write parts of it, each into a folder of i
 - `runtime/`: `vendor_runtime.das` (`daslang ports/vendor_runtime.das --
   <folder>/runtime`), the files section 1 names and `c2das-re.commit`.
 
+`check.sh`, the demo-sync check, which builds `crt` from `runtime/dasCRuntime/` on first use, is
+this folder's `puredoom-readable/check.sh`, copied into the assembled folder before each import.
 Everything else there is written by hand and kept in the ports repository, copied into the
-assembled folder before each import: `check.sh` (the
-demo-sync check, which builds `crt` from `runtime/dasCRuntime/` on first use), `fetch_wad.sh` (the
+assembled folder before each import: `fetch_wad.sh` (the
 pinned `freedoom2.wad`), `README.md`, `TASKS.md`, `tasks/`, `patches/`, `.gitignore`, and `ref/`,
 the native reference logs `doom/run.das --native --demo` writes into `doom/work/ref/`, copied in.
 
