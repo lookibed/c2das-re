@@ -266,6 +266,8 @@ def test_parameter_size_effects(t : T?) {
                "t() ; f(a) ; f(a) ; expr call<int>(FunctionToPointerDecay<func*>(t); 1<int>) ; return 0<int> ; k(c,n) ; return LValueToRValue<int>(n) ; m(a)")
     t |> equal(ir_of("int g; int t(int); int f(int a[t(g)], int g) \{ return g; \}", false, "t.c", true),
                "g ; t() ; f(a,g1) ; expr call<int>(FunctionToPointerDecay<func*>(t); LValueToRValue<int>(g)) ; return LValueToRValue<int>(g1)")
+    t |> equal(ir_of("int g; int t(int); int f(a, g) int a[t(g)]; int g; \{ return g; \}", false, "t.c", true),
+               "g ; t() ; f(a,g1) ; expr call<int>(FunctionToPointerDecay<func*>(t); LValueToRValue<int>(g)) ; return LValueToRValue<int>(g1)")
     t |> equal(ir_of("int t(int); int f(int n, int a[t(n)]) \{ return n; \} int k(int n, int a[n * 2]);", false, "t.c", true),
                "t() ; f(n,a) ; expr call<int>(FunctionToPointerDecay<func*>(t); LValueToRValue<int>(n)) ; return LValueToRValue<int>(n) ; k(n,a)")
     t |> equal(ir_of("int t(int); int f(a, b) int b[t(2)]; int a[t(1)]; \{ return 0; \} int k(n, a) int n; int a[t(n)]; \{ return n; \}", false, "t.c", true),

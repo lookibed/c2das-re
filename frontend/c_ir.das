@@ -1458,9 +1458,14 @@ def private old_style_parameters(var r : CIr; var p : CParser; n : CNodeRec; f :
     var ok = true
     var marked <- c_pend(r, p, -1, p.ast.nodes[f].b)
     c_ir_open(r)
+    var done : array<int>
     for (i in old_style_order(p, n, f)) {
         let param = old_style_param(p, f, i)
         ok = ok && entry_size(r, p, p.ast.nodes[param].b, at_entry[i])
+        done |> push(i)
+        for (j in done) {
+            locals[i] = entry_safe_name(r, at_entry[j], locals[i])
+        }
         c_ir_bind(r, p.ast.nodes[param].a, CId(t = typed[i], old_style = -1, name = locals[i], automatic = true))
     }
     c_ir_close(r)
