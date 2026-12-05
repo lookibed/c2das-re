@@ -1469,7 +1469,8 @@ def private is_end(p : CParser; d : int) : bool {
 
 // the value of integer constant expression node `n` (C11 6.6) as an array size or index (`what`),
 // through the unit's one evaluator (`fold`, `c_exprs.das`'s); -2 with the error set for any other
-// expression (a variable-length array is out of scope) and for a value below 0 or past 2^31 - 1
+// expression (a variable-length array is out of scope, spec: docs/very-detailed-plan.md:33) and for a
+// value below 0 or past 2^31 - 1
 [arch(at="ARCHITECTURE_TYPES.md#c-types-declarators")]
 def private constant_value(var b : CTypes; var p : CParser; n : int; what : string) : int {
     var v = 0l
