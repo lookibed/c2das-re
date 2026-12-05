@@ -260,6 +260,9 @@ def test_startup_sections(t : T?) {
         // queue row 121: a pragma-placed table entry is refused at the pragma as a `section` one
         rejects(t, "section_{row._0}", "{row._1}{m42}", ".c:{row._2}: the pragma 'clang section {row._3}', which acts outside the C-IR, is not lowered (the C runtime calls through the section '{row._4}' at startup or exit")
     }
+    // probes: records fix-silent-122 item4 pm (native runs the entry; the JSON spells the pragma in clang's scratch space, the macro's use at the expansion)
+    // queue row 121: a `_Pragma` a macro body spells gives no section name the dumper reads, so it fails closed at the macro's use
+    rejects(t, "section_pragma_macro", "{k}#define SEC _Pragma(\"clang section data=\\\".init_array\\\"\")\nSEC\nvoid (*fp)(void) = k;{m42}", ".c:3:1: a `#pragma clang section` the dumper reads no `data` section name of is not lowered")
     // queue row 121: msvc's CRT runs the `.CRT$X*` tables (`XI`, `XC` at startup, `XP`, `XT` at exit, `XL`, `XD` for threads)
     for (row in [("crt_xcu", "__attribute__((used, section(\".CRT$XCU\")))", "2:22", ".CRT$XCU"), ("crt_xia", "__attribute__((used, section(\".CRT$XIA\")))", "2:22", ".CRT$XIA"),
                  ("crt_xpz", "__attribute__((used, section(\".CRT$XPZ\")))", "2:22", ".CRT$XPZ"), ("crt_xtz", "__attribute__((used, section(\".CRT$XTZ\")))", "2:22", ".CRT$XTZ"),
