@@ -1173,6 +1173,47 @@ def test_file_macro_bare_main(t : T?) {
     t |> equal(at >= 0 ? spellings[at + 1] : "", "\"{trim_suffix(native.output, "\n")}\"")
 }
 
+// the fixture p9_file_macro_moved copied into `top`: its C files and its include folder
+def private copy_moved(top : string) {
+    mkdir_rec(path_join(top, "inc"))
+    for (name in ["main.c", "util.c", "one.c", "inc/check.h", "inc/force.h"]) {
+        fwrite(path_join(top, name), fread(path_join("converter/tests/fixtures/p9_file_macro_moved", name)))
+    }
+}
+
+// every file a conversion wrote, by its name under the output folder, then its text
+def private written_text(res : ConvertResult) : string {
+    return join([for (f in res.files); "{f}\n{fread(path_join(dir_name(res.das_path), f))}"], "\n")
+}
+
+[test(description = "a program converted from two folders whose absolute paths differ in length gives byte-equal modules, every file of the source, source-cut and single layouts: `__FILE__` in a header and in the main file is named from the program root, so a string literal's array type and the unnamed records declared after it keep their `anon_<n>` numbers; the sidecar's include folder and forced include absolute; the main files given as `<root>//main.c` too; Dumper C alike over one file", timeout = 900)]
+def test_file_macro_moved(t : T?) {
+    let dir = get_full_file_name(test_temp_dir())
+    var texts : array<string>
+    for (top in [path_join(dir, "m"), path_join(dir, "moved_into_a_much_longer_folder_name")]) {
+        copy_moved(top)
+        let sidecar = path_join(top, "out.c2das")
+        fwrite(sidecar, "\{\"include_dirs\": [\"{top}/inc\"], \"include_files\": [\"{top}/inc/force.h\"], \"program_root\": \"{top}\"\}\n")
+        var text = ""
+        for (layout in ["source", "source-cut", "single"]) {
+            for (sep in ["/", "//"]) {
+                let res <- convert_program([for (f in ["main.c", "util.c"]); "{top}{sep}{f}"], path_join(dir, "w{length(top)}{layout}{length(sep)}"), "linux", "", sidecar, "", "", "main", layout)
+                t |> equal(res.ok, true, "{layout} {sep}: {res.error}")
+                t |> equal(find(res.das_text, "anon_") >= 0, true, res.das_text)
+                text = "{text}{layout}\n{written_text(res)}"
+            }
+        }
+        for (sep in ["/", "//"]) {
+            let one <- convert("{top}{sep}one.c", path_join(dir, "c{length(top)}{length(sep)}"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", "c")
+            t |> equal(one.ok, true, "{sep}: {one.error}")
+            text = "{text}c\n{one.das_text}"
+        }
+        texts |> push(text)
+        t |> equal(find(texts[length(texts) - 1], dir), -1, "the test's folder in the modules")
+    }
+    t |> equal(texts[0], texts[1])
+}
+
 [test(description = "`__FILE__` of a file whose name starts with the main file's name, a sibling `m.c.h`, `m.c2`, `m.cc` or a folder `m.c.inc`, is the name the build from the root gives a file beside the main file (`./m.c.h`), both dumpers alike, the main file in the root or in a subfolder, given by a relative or an absolute path", timeout = 900)]
 def test_file_macro_siblings(t : T?) {
     let root = "converter/tests/fixtures/p9_file_macro_siblings"
