@@ -3,6 +3,7 @@ options gen2
 require strings
 require daslib/strings_boost
 require daslib/fio
+require ports_render
 
 //! The runtime a converted program runs on, copied out of the repository so a folder of converted
 //! code runs without a c2das-re checkout: the `c_runtime` das modules and the sources of the native
@@ -134,7 +135,9 @@ def private stale_files(into : string; files : array<string>) : array<string> {
 //! Copies the runtime's files from the c2das-re checkout at `root` into `into`, then writes `stamp`
 //! into `into/c2das-re.commit`. Refuses before the first write, with the reason in `error`, when
 //! `runtime_files` refuses `root` or when `into` holds a runtime source file the copy would not
-//! write (removing a file is left to the folder's owner).
+//! write (removing a file is left to the folder's owner), or when a file it would write names a
+//! path of the build machine (`local_path_lines`, each line `<file>:<line>: <text>` in `error`).
+[arch(at="ARCHITECTURE_PUREDOOM.md#vendor-no-local-paths")]
 def vendor_runtime(root, into, stamp : string; var error : string&) : bool {
     let files <- runtime_files(root, error)
     if (!empty(error)) {
@@ -145,10 +148,19 @@ def vendor_runtime(root, into, stamp : string; var error : string&) : bool {
         error = "{into} holds runtime files the repository no longer has; remove them first: " + join(stale, ", ")
         return false
     }
-    for (rel in files) {
+    let texts <- [for (rel in files); fread(path_join(root, rel))]
+    var local : array<string>
+    for (rel, text in files, texts) {
+        local |> push_from(local_path_lines(rel, text, array<string>()))
+    }
+    if (!empty(local)) {
+        error = "the runtime names a path of the build machine, nothing is copied: " + join(local, "; ")
+        return false
+    }
+    for (rel, text in files, texts) {
         let target = path_join(into, rel)
         mkdir_rec(dir_name(target))
-        if (!fwrite(target, fread(path_join(root, rel)))) {
+        if (!fwrite(target, text)) {
             error = "cannot write {target}"
             return false
         }

@@ -269,6 +269,12 @@ def test_headers_constant_values(t : T?) {
     }
 }
 
+[test(description = "the C11 header <stdnoreturn.h> defines `noreturn` once, as the keyword `_Noreturn`")]
+def test_headers_stdnoreturn(t : T?) {
+    let scan <- scan_headers()
+    t |> equal(defined_as(scan, "noreturn"), "noreturn _Noreturn")
+}
+
 // a header `t.h` of the lines `body` inside its include guard
 def private guarded(body : string) : string => "#ifndef _T_H\n#define _T_H\n{body}#endif\n"
 

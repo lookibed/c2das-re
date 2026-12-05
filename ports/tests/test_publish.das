@@ -267,6 +267,74 @@ def test_tree_refusals(t : T?) {
 }
 
 [test]
+def test_local_path_refused(t : T?) {
+    t |> run_stand_in("a variant file's recorded command is copied with the path as its base name; a file naming a path of the build machine, written after the modules, beside a module gone from the list, a new one and a changed one: the publish refuses it naming the file and line before its first write or removal, the clone as the last publish left it", "c2das_ports_local_path") @(t : T?; root, clone : string) {
+        let readable = path_join(root, "ports/variants/lua.readable.json")
+        fwrite(readable, replace(fread(readable), "\"results\": \{\}", "\"results\": \{\"notes\": \"measured by /root/box/cap5.sh (ab2.sh)\"\}"))
+        var out : string
+        t |> equal(publish(root, ["--repo", clone, "--no-convert", "--allow-dirty", "--commit"], out), 0, out)
+        let copied = fread(path_join(clone, "lua/readable/variant.json"))
+        t |> success(copied |> contains("measured by cap5.sh (ab2.sh)") && !(copied |> contains("/root/")), copied)
+        let readme = fread(path_join(clone, "lua/README.md"))
+        t |> success(readme |> contains("- `readable/`: measured by cap5.sh (ab2.sh)") && !(readme |> contains("/root/")), readme)
+        let head = git(clone, ["rev-parse", "HEAD"])
+        // a module gone from the list, a new one and a changed one
+        fwrite(path_join(root, "lua/work/variants/fast/luac/sub/new.das"), "// new\n")
+        fwrite(path_join(root, "lua/work/variants/fast/luac/program.modules.txt"), "lcode.das.inc\nlcode_cluster.das\nluac.das\nsub/new.das\n")
+        let lua_module = path_join(root, "lua/work/variants/readable/lua/lua.das")
+        fwrite(lua_module, fread(lua_module) + "// changed\n")
+        let timed = path_join(root, "ports/lua/bench/timed.lua")
+        fwrite(timed, fread(timed) + "-- measured by /root/box/cap5.sh\n")
+        let at = length(split(fread(timed), "\n")) - 1
+        t |> equal(publish(root, ["--repo", clone, "--no-convert", "--allow-dirty", "--commit"], out), 1, out)
+        t |> success(out |> contains("ports: {clone}/lua/bench/timed.lua:{at}: -- measured by /root/box/cap5.sh: a path of the build machine; a file of the clone names none"), out)
+        untouched(t, clone, head, out)
+    }
+}
+
+[test]
+def test_repo_spelling(t : T?) {
+    t |> run_stand_in("the clone spelled with a trailing slash, two, or a leading `./`, by --repo or $C2DAS_PORTS: the same top README and nothing more to commit", "c2das_ports_repo_spelling") @(t : T?; root, clone : string) {
+        var out : string
+        t |> equal(publish(root, ["--repo", clone, "--no-convert", "--commit"], out), 0, out)
+        let head = git(clone, ["rev-parse", "HEAD"])
+        let top = fread(path_join(clone, "README.md"))
+        t |> success(top |> ends_with("## Directories\n\n- [lua](lua/)\n"), top)
+        for (spelling in ["{clone}/", "{clone}//", "./clone", "./clone/"]) {
+            t |> equal(publish(root, ["--repo", spelling, "--no-convert", "--commit"], out), 0, out)
+            t |> equal(fread(path_join(clone, "README.md")), top, spelling)
+            untouched(t, clone, head, spelling)
+        }
+        var argv <- ["env", "C2DAS_RUST={path_join(root, "rust")}", "C2DAS_PORTS={clone}/"]
+        argv |> push_from(publish_argv(["--no-convert", "--commit"]))
+        t |> equal(run_in(root, argv, out), 0, out)
+        t |> equal(fread(path_join(clone, "README.md")), top, "$C2DAS_PORTS")
+        untouched(t, clone, head, "$C2DAS_PORTS")
+    }
+}
+
+[test]
+def test_stray_file(t : T?) {
+    t |> run_stand_in("a commit holds what the stage wrote and the program's captures: a file lying untracked in the program's folder, naming a path of the build machine, stays out of it", "c2das_ports_stray") @(t : T?; root, clone : string) {
+        var out : string
+        t |> equal(publish(root, ["--repo", clone, "--no-convert", "--commit"], out), 0, out)
+        let head = git(clone, ["rev-parse", "HEAD"])
+        fwrite(path_join(clone, "lua/stray.txt"), "left by /root/x/stray.sh\n")
+        var c = Capture(program = "lua", commit = OTHER_SHA, timestamp = "2026-11-07 04:04 UTC", samples = 1, timeout = 1)
+        c.workloads |> push(Workload(name = "startup", startup = true))
+        mkdir_rec(path_join(clone, "lua/perf"))
+        fwrite(path_join(clone, "lua/perf/capture_2026-11-07T040400Z.json"), write_json(JV(c)) + "\n")
+        let lua_module = path_join(root, "lua/work/variants/readable/lua/lua.das")
+        fwrite(lua_module, fread(lua_module) + "// changed\n")
+        t |> equal(publish(root, ["--repo", clone, "--no-convert", "--allow-dirty", "--commit"], out), 0, out)
+        t |> success(git(clone, ["rev-parse", "HEAD"]) != head, out)
+        t |> equal(git(clone, ["ls-files", "lua/stray.txt"]), "", "the stray file is not committed")
+        t |> equal(git(clone, ["ls-files", "lua/perf"]), "lua/perf/capture_2026-11-07T040400Z.json", "the capture is committed")
+        t |> equal(git(clone, ["status", "--porcelain"]), "?? lua/stray.txt")
+    }
+}
+
+[test]
 def test_input_refusals(t : T?) {
     t |> run_stand_in("a refused input leaves the clone as the last publish left it: the pin, the stamp, a module, the license block, the sidecar", "c2das_ports_inputs") @(t : T?; root, clone : string) {
         var out : string
@@ -887,6 +955,32 @@ def test_earlier_capture(t : T?) {
 }
 
 [test]
+def test_rendered_paths(t : T?) {
+    t |> run_stand_in("a capture whose failed lane and cell name a path of the build machine publishes, the README naming the file by its base name", "c2das_ports_rendered_paths") @(t : T?; root, clone : string) {
+        var c = Capture(program = "lua", commit = OTHER_SHA, command = "scripts/publish_ports.sh --program lua --perf", timestamp = "2026-01-02 03:04 UTC", samples = 1, timeout = 60, machine = Machine(arch = "x86_64", cpu = "Bench CPU"))
+        c.lanes <- [Lane(name = "native", command = "run native"), Lane(name = "interp", command = "run interp"), Lane(name = "jit", command = "run jit", error = "cannot open /root/box/x.das")]
+        c.workloads <- [Workload(name = "startup", args = "-e", startup = true), Workload(name = "fib", args = "bench/fib.lua")]
+        c.cells <- [LaneCell(workload = "startup", lane = "native", time = 0.5lf), LaneCell(workload = "startup", lane = "interp", time = 10.0lf), LaneCell(workload = "fib", lane = "native", time = 1.5lf), LaneCell(workload = "fib", lane = "interp", error = "/root/box/x.das:3: error")]
+        mkdir_rec(path_join(clone, "lua/perf"))
+        fwrite(path_join(clone, "lua/perf/capture_2026-01-02T030405Z.json"), write_json(JV(c)) + "\n")
+        var out : string
+        t |> equal(publish(root, ["--repo", clone, "--no-convert"], out), 0, out)
+        let readme = fread(path_join(clone, "lua/README.md"))
+        t |> success(readme |> contains("every workload: not yet: cannot open x.das") && readme |> contains("not yet: x.das:3: error") && !(readme |> contains("/root/")), readme)
+    }
+    t |> run_stand_in("under --perf the capture is written though the program's stage is refused", "c2das_ports_perf_kept") @(t : T?; root, clone : string) {
+        let timed = path_join(root, "ports/lua/bench/timed.lua")
+        fwrite(timed, fread(timed) + "-- measured by /root/box/cap5.sh\n")
+        var out : string
+        t |> equal(publish(root, ["--repo", clone, "--no-convert", "--allow-dirty", "--perf", "--samples", "1", "--lanes", "interp"], out), 1, out)
+        t |> success(out |> contains("/lua/bench/timed.lua:"), out)
+        var name : string
+        let kept <- capture_of(clone, name)
+        t |> equal(kept.program, "lua", out)
+    }
+}
+
+[test]
 def test_criteria_section(t : T?) {
     t |> run_stand_in("the top-level README carries the readability criteria from metrics/criteria_linux.json after the programs and before the head-to-head, none without the file, and refuses one that does not read", "c2das_ports_criteria") @(t : T?; root, clone : string) {
         let args <- ["--repo", clone, "--no-convert", "--allow-dirty"]
@@ -1101,6 +1195,66 @@ def test_project_refusal(t : T?) {
     }
 }
 
+// the variant file `ports/variants/<program>.readable.json` of `root` recording notes that name
+// `/root/box/x.das`
+def private variant_notes(root, program : string) {
+    let file = path_join(root, "ports/variants/{program}.readable.json")
+    fwrite(file, replace(fread(file), "\"results\": \{\}", "\"results\": \{\"notes\": \"measured by /root/box/x.das\"\}"))
+}
+
+[test]
+def test_project_paths(t : T?) {
+    t |> run_stand_in("a project's copied variant file and a refusal naming a path outside the project publish its base name", "c2das_ports_project_paths") @(t : T?; root, clone : string) {
+        stand_in_projects(root)
+        variant_notes(root, "binjgb")
+        stand_in_project(root, "wasm3", [
+            (path = "src/all.c", text = "#include <stdio.h>\n#include \"m3_add.c\"\n#include \"m3_vla.c\"\n#include \"m3_lost.c\"\n"),
+            (path = "upstream/wasm3/source/m3_lost.c", text = "#include \"/root/box/lost.h\"\nint lost(void) \{ return 0; \}\n")])
+        git(root, ["add", "-A"])
+        git(root, ["commit", "-q", "-m", "projects"])
+        var out : string
+        t |> equal(publish(root, ["--repo", clone, "--commit"], out), 0, out)
+        let copied = fread(path_join(clone, "binjgb/readable/variant.json"))
+        t |> success(copied |> contains("measured by x.das") && !(copied |> contains("/root/")), copied)
+        let wasm3 = fread(path_join(clone, "wasm3/README.md"))
+        t |> success(wasm3 |> contains("| upstream/wasm3/source/m3_lost.c | refused: ") && wasm3 |> contains("lost.h") && !(wasm3 |> contains("/root/")), wasm3)
+    }
+    t |> run_stand_in("a project's converted file naming a path of the build machine: the project fails, nothing of it written or committed", "c2das_ports_project_local") @(t : T?; root, clone : string) {
+        stand_in_projects(root)
+        stand_in_project(root, "binjgb", [(path = "src/binjgb_all.c", text = "#include <stdio.h>\nint main(void) \{ const char *p = \"/root/x/y\"; printf(\"hi\\n\"); return p[0] == '/' ? 0 : 1; \}\n")])
+        git(root, ["add", "-A"])
+        git(root, ["commit", "-q", "-m", "projects"])
+        let head = git(clone, ["rev-parse", "HEAD"])
+        var out : string
+        t |> equal(publish(root, ["--repo", clone, "--program", "binjgb", "--commit"], out), 1, out)
+        t |> success(out |> contains("ports: failed: binjgb: a file of its directory was not written (the log names it)") && out |> contains("/root/x/y"), out)
+        t |> success(!(out |> contains("binjgb: published into")) && !fexist(path_join(clone, "binjgb")), out)
+        untouched(t, clone, head, out)
+    }
+}
+
+[test]
+def test_puredoom_paths(t : T?) {
+    t |> run_stand_in("puredoom/: the copied variant file publishes the base name", "c2das_ports_doom_variant") @(t : T?; root, clone : string) {
+        variant_notes(root, "puredoom")
+        stand_in_doom(root, "interp\t1\t2664 tics in sync\n")
+        var out : string
+        t |> equal(publish(root, ["--repo", clone, "--no-convert", "--program", "puredoom", "--commit"], out), 0, out)
+        let copied = fread(path_join(clone, "puredoom/readable/variant.json"))
+        t |> success(copied |> contains("measured by x.das") && !(copied |> contains("/root/")), copied)
+    }
+    t |> run_stand_in("puredoom/: a converted file naming a path of the build machine fails the publish, nothing written", "c2das_ports_doom_local") @(t : T?; root, clone : string) {
+        stand_in_doom(root, "interp\t1\t2664 tics in sync\n")
+        fwrite(path_join(root, "doom/work/variants/readable/source/doom_main.das"), "// main readable\n// by /root/x/y\n")
+        let head = git(clone, ["rev-parse", "HEAD"])
+        var out : string
+        t |> equal(publish(root, ["--repo", clone, "--no-convert", "--program", "puredoom", "--commit"], out), 1, out)
+        t |> success(out |> contains("ports: failed: puredoom: the publish failed (its log names why)") && out |> contains("// by /root/x/y"), out)
+        t |> success(!(out |> contains("puredoom: published into")) && !fexist(path_join(clone, "puredoom")), out)
+        untouched(t, clone, head, out)
+    }
+}
+
 [test]
 def test_apart(t : T?) {
     t |> run_stand_in("each program in a process of its own, a skipped one in none; a process that ends without an outcome is a failure naming how it ended, and the next program still publishes", "c2das_ports_apart_killed") @(t : T?; root, clone : string) {
@@ -1239,5 +1393,50 @@ def test_puredoom(t : T?) {
         t |> success(out |> contains("no demo verdicts in doom/work/variants/readable/publish_sync.txt"), out)
         untouched(t, clone, head, out)
         t |> success(!fexist(path_join(clone, "puredoom")), out)
+    }
+}
+
+[test]
+def test_import(t : T?) {
+    t |> run_stand_in("--import stages a folder through the publish's check (a gate on c2das-re's own output): the commit holds exactly its files and the removal of a tracked file it no longer has, an ignored one kept; a second import with no change commits nothing; a line naming `/root/x` or a binary file refuses it, file and line named, the clone untouched", "c2das_ports_import") @(t : T?; root, clone : string) {
+        // the clone holds folders copied by hand, as puredoom-readable/ and chibicc/ are today
+        mkdir_rec(path_join(clone, "puredoom-readable"))
+        mkdir_rec(path_join(clone, "chibicc"))
+        fwrite(path_join(clone, "puredoom-readable/check.sh"), "echo check\n")
+        fwrite(path_join(clone, "chibicc/old.txt"), "an earlier publish\n")
+        fwrite(path_join(clone, ".gitignore"), "_build/\n")
+        git(clone, ["add", "-A"])
+        git(clone, ["commit", "-q", "-m", "by hand"])
+        mkdir_rec(path_join(clone, "chibicc/_build"))
+        fwrite(path_join(clone, "chibicc/_build/built.txt"), "ignored\n")
+        let top = fread(path_join(clone, "README.md"))
+        let from = path_join(root, "plain/chibicc")
+        mkdir_rec(path_join(from, "readable"))
+        mkdir_rec(path_join(from, "port"))
+        fwrite(path_join(from, "README.md"), "# chibicc\n")
+        fwrite(path_join(from, "readable/main.das"), "// main\n")
+        fwrite(path_join(from, "port/fetch.sh"), "echo fetch\n")
+        var out : string
+        run_and_capture(["chmod", "+x", path_join(from, "port/fetch.sh")], out, 30.0)
+        let import <- ["--repo", clone, "--import", "chibicc", "--from", from, "--commit"]
+        t |> equal(publish(root, import, out), 0, out)
+        t |> equal(git(clone, ["show", "--name-status", "--format=", "HEAD"]), "A\tchibicc/README.md\nD\tchibicc/old.txt\nA\tchibicc/port/fetch.sh\nA\tchibicc/readable/main.das", out)
+        t |> success(git(clone, ["ls-files", "-s", "chibicc/port/fetch.sh"]) |> starts_with("100755 "), "the executable stays executable")
+        t |> equal(fread(path_join(clone, "README.md")), top, "an import renders no top README")
+        t |> success(fexist(path_join(clone, "chibicc/_build/built.txt")), "an ignored file of the folder stays")
+        t |> equal(git(clone, ["status", "--porcelain"]), "", out)
+        let head = git(clone, ["rev-parse", "HEAD"])
+        t |> equal(publish(root, import, out), 0, out)
+        untouched(t, clone, head, "a second import with no change commits nothing")
+        fwrite(path_join(from, "readable/main.das"), "// main\n// from /root/x/main.c\n")
+        fwrite(path_join(from, "readable/new.das"), "// new\n")
+        t |> equal(publish(root, import, out), 1, out)
+        t |> success(out |> contains("ports: {clone}/chibicc/readable/main.das:2: // from /root/x/main.c: a path of the build machine; a file of the clone names none"), out)
+        untouched(t, clone, head, out)
+        fwrite(path_join(from, "readable/main.das"), "// main\n")
+        run_and_capture(["bash", "-c", "printf 'IWAD\\0\\0' > \"$1\"", "_", path_join(from, "doom2.wad")], out, 30.0)
+        t |> equal(publish(root, import, out), 1, out)
+        t |> success(out |> contains("ports: {from}/doom2.wad: a binary file; an import copies text files only"), out)
+        untouched(t, clone, head, out)
     }
 }
