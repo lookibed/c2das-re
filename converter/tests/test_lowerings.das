@@ -247,12 +247,14 @@ def test_startup_sections(t : T?) {
                  ("init_used_earlier", "{k}static void (*fp)(void) __attribute__((used));\n__attribute__((section(\".init_array\"))) static void (*fp)(void) = k;", "3:16", ".init_array"),
                  ("init_int", "__attribute__((section(\".init_array\"))) int x = 0;", "1:16", ".init_array"),
                  ("crt_linux", "{k}__attribute__((used, section(\".CRT$XCU\"))) static void (*fp)(void) = k;", "2:22", ".CRT$XCU")]) {
+        // queue row 121: refused until a startup and exit call is lowered
         rejects(t, "section_{row._0}", "{row._1}{m42}", ".c:{row._2}{tail}{row._3}' at startup or exit")
     }
     // queue row 121: msvc's CRT runs `.CRT$XI*`, `.CRT$XC*` at startup and `.CRT$XP*`, `.CRT$XT*` at exit
     for (row in [("crt_xcu", ".CRT$XCU"), ("crt_xia", ".CRT$XIA"), ("crt_xpz", ".CRT$XPZ"), ("crt_xtz", ".CRT$XTZ"), ("elf_init", ".init_array")]) {
         let c_path = written_source("msvc", row._0, "{k}__attribute__((used, section(\"{row._1}\"))) static void (*fp)(void) = k;{m42}", "")
         let res <- convert(c_path, path_join(work_root, "msvc_{row._0}"), "msvc")
+        // queue row 121: refused on the msvc target too
         t |> equal(res.ok, false, "{row._0} converted:\n{res.das_text}")
         t |> equal(res.error |> find(".c:2:22{tail}{row._1}' at startup or exit") >= 0, true, "{row._0}: {res.error}")
     }
