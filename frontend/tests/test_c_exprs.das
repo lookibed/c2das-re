@@ -278,6 +278,8 @@ def test_parameter_size_effects(t : T?) {
                "t() ; f(n,a) ; expr call<int>(FunctionToPointerDecay<func*>(t); LValueToRValue<int>(n)) ; return LValueToRValue<int>(n) ; k(n,a)")
     t |> equal(ir_of("int t(int); int f(a, b) int b[t(2)]; int a[t(1)]; \{ return 0; \} int k(n, a) int n; int a[t(n)]; \{ return n; \}", false, "t.c", true),
                "t() ; f(a,b) ; expr call<int>(FunctionToPointerDecay<func*>(t); 1<int>) ; expr call<int>(FunctionToPointerDecay<func*>(t); 2<int>) ; return 0<int> ; k(n,a) ; expr call<int>(FunctionToPointerDecay<func*>(t); LValueToRValue<int>(n)) ; return LValueToRValue<int>(n)")
+    // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs), docs/c-feature-matrix.md:29: a VLA type in a size is refused at its bound (probe: r126 p16, native 423)
+    t |> equal(ir_of("int t(int); int f(int n, int a[sizeof(int[t(n)])]) \{ return 0; \}"), "error: t.c:1:43: an array size other than an integer constant expression is not typed yet")
     t |> equal(ir_of("int f(int a[n], int n) \{ return n; \}"), "error: t.c:1:13: use of undeclared identifier 'n'")
     t |> equal(ir_of("int f(a, n) int a[n]; int n; \{ return n; \}"), "error: t.c:1:19: use of undeclared identifier 'n'")
     t |> equal(places_of("int h(void);\nint f(int a[h()])\n  \{ return a[0]; \}\n"), "h@t.c:1:5 f@t.c:2:5 expr@3:3 return@3:5")
