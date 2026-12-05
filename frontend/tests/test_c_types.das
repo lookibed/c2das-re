@@ -405,6 +405,8 @@ def test_folded_variable_sizes(t : T?) {
     t |> equal(types_of("void f(int n) \{ static int (*p)[n]; }"), "error: t.c:1:33: an array size other than an integer constant expression is not typed yet")
     t |> equal(types_of("void f(int n) \{ typedef int T[n]; }"), "error: t.c:1:31: an array size other than an integer constant expression is not typed yet")
     t |> equal(types_of("int g(int n, int (*a)[n]);"), "error: t.c:1:23: an array size other than an integer constant expression is not typed yet")
+    // spec: docs/very-detailed-plan.md:33: a block's automatic array sized by a `const` object is a variable-length array to clang (probe: clang 22 -Wvla warns `variable length array used`), never GNU-folded
+    t |> equal(types_of("void f(void) \{ const int m = 3; int a[m]; }"), "error: t.c:1:39: an array size other than an integer constant expression is not typed yet")
 }
 
 [test(description = "the attribute table: each attribute's verdict at each kind of declaration, the refused ones only where clang attaches them, either spelling; `weak` refused only on a function or static object the unit never defines")]
