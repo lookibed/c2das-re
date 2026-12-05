@@ -14,8 +14,9 @@ expressions. Dumper A gets them from clang itself, typed in the scope C gives th
   an array with a non-constant outer bound and no variably modified element. Per such parameter it
   forms one helper, `static void __c2das_size_<offset>(<earlier parameters>, int
   (*__c2das_bound)[<size>]) { <size>; }`, to append right after the definition's `}`. The earlier
-  parameters are those declared before it, by their text (K&R: `__typeof__` of their type and
-  their name), so the size sees them and not the later ones, the body's names or the function.
+  parameters are those declared before it, by their tokens on one line (`token_text`: joined by
+  blanks, comments left out, a line splice inside a token dropped; K&R: `__typeof__` of their type
+  and their name), so the size sees them and not the later ones, the body's names or the function.
 - The size's text is the token stream libclang gives for the parameter's extent
   (`bound_text`): the tokens between the first `[` or `<:` past the name at the declarator's
   nesting and the matching `]` or `:>`, past `static` and the qualifiers C allows there, comment
@@ -23,7 +24,8 @@ expressions. Dumper A gets them from clang itself, typed in the scope C gives th
   then not separate cases.
 - The unit is dumped again by a fresh Dumper (`redump_with_entries`) through a `-ivfsoverlay`
   whose copy of each file holds its helpers. A helper sits after the `}` with no line break, so
-  no line or column of the source moves. A helper's name is its file's index in the overlay and
+  no line or column of the source moves; a helper holding one is an internal error of the writer
+  (`write_entry_overlay`), naming the definition. A helper's name is its file's index in the overlay and
   its parameter's offset in the copy, `__c2das_size_<index>_<offset>`: the source offset plus the
   length of the helpers inserted at earlier `}`s, since the re-dump reports offsets in the copy,
   and the index since a header and the main file, or two headers, can hold a parameter at one

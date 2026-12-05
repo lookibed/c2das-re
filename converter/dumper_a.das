@@ -403,6 +403,8 @@ struct EntrySize {
     tokens : array<EntryToken>
     bound_at : int
     body_at : int
+    // the definition's function, which names it in the overlay writer's internal error
+    fn_name : string
 }
 
 // the expansion site of a record defined outside a declaration statement, by index into `records`
@@ -2562,7 +2564,7 @@ def private register_entry_sizes(var d : Dumper; var fn : CXCursor) {
             var q_file : CXFile
             let q_at = spelled_offset(clang_getCursorLocation(q), q_file)
             if (q_at >= 0 && q_at < name_at) {
-                earlier |> push(knr ? "__typeof__({string(clang_getTypeSpelling(clang_getCursorType(q)))}) {string(clang_getCursorSpelling(q))}" : extent_text(path, q))
+                earlier |> push(knr ? "__typeof__({string(clang_getTypeSpelling(clang_getCursorType(q)))}) {string(clang_getCursorSpelling(q))}" : token_text(q))
             }
         }
         earlier |> push("int (*{ENTRY_BOUND})[{bound}]")
@@ -2571,7 +2573,8 @@ def private register_entry_sizes(var d : Dumper; var fn : CXCursor) {
         }
         let text = "({join(earlier, ", ")}) \{ {bound}; \}"
         d.entry_sizes[path] |> emplace(EntrySize(at = close_at + 1, param_at = name_at, text = text, name = file_name(d.clang_names, close_file),
-            tokens <- places, bound_at = length(text) - length(bound) * 2 - 8, body_at = length(text) - length(bound) - 3))
+            tokens <- places, bound_at = length(text) - length(bound) * 2 - 8, body_at = length(text) - length(bound) - 3,
+            fn_name = string(clang_getCursorSpelling(fn))))
     }
 }
 
@@ -2632,15 +2635,31 @@ def private expanded_offset(var at : CXSourceLocation; var file : CXFile&) : int
     return e_file == null ? -1 : int(offset)
 }
 
-// the source text of cursor `c`'s extent in file `path`
-def private extent_text(path : string; var c : CXCursor) : string {
-    var file, end_file : CXFile
-    var extent = clang_getCursorExtent(c)
-    let from = spelled_offset(clang_getRangeStart(extent), file)
-    let to = spelled_offset(clang_getRangeEnd(extent), end_file)
-    let text = stat(path).is_reg ? fread(path) : ""
-    return from < 0 || to < from ? "" : slice(text, from, to)
+// the text of cursor `c`'s extent on one line, from libclang's token stream: its tokens joined by
+// blanks, so no two join into another, a comment left out and a line splice inside a token
+// dropped, a literal otherwise verbatim; a helper written on the line of the definition's `}`
+// then moves no later line of the copy
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private token_text(var c : CXCursor) : string {
+    var tu = clang_Cursor_getTranslationUnit(c)
+    var tokens : CXToken?
+    var count : uint
+    clang_tokenize(tu, clang_getCursorExtent(c), safe_addr(tokens), safe_addr(count))
+    var spelled : array<string>
+    for (i in range(int(count))) {
+        var tok = unsafe(tokens[i])
+        continue if (clang_getTokenKind(tok) == CXTokenKind.Comment)
+        spelled |> push(unspliced(string(clang_getTokenSpelling(tu, tok))))
+    }
+    if (tokens != null) {
+        clang_disposeTokens(tu, tokens, count)
+    }
+    return join(spelled, " ")
 }
+
+// token spelling `text` with its line splices (a backslash before a line break) removed, as
+// translation phase 2 removes them
+def private unspliced(text : string) : string => replace(replace(text, "\\\r\n", ""), "\\\n", "")
 
 // whether expression cursor `c` may have an effect, by its syntax alone: a call, a statement
 // expression, an assignment or compound assignment, `++` or `--`, or a volatile-qualified operand
@@ -2703,7 +2722,7 @@ def private bound_text(var p : CXCursor; name_at : int; var places : array<Entry
         var file : CXFile
         var line, column, offset : uint
         clang_getExpansionLocation(clang_getTokenLocation(tu, tok), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
-        spelled |> push(string(clang_getTokenSpelling(tu, tok)))
+        spelled |> push(unspliced(string(clang_getTokenSpelling(tu, tok))))
         offsets |> push(int(offset))
         at_source |> push(int2(int(line), int(column)))
     }
@@ -2868,6 +2887,9 @@ def private write_entry_overlay(var d : Dumper; dir : string; var fresh : Dumper
                 from = size.at
                 let head = "static void {entry_helper_name(index, size.param_at + shift)}"
                 let helper = "{head}{size.text}"
+                if (find(helper, "\n") >= 0 || find(helper, "\r") >= 0) {
+                    d.error = "internal: the entry helper of `{size.fn_name}` ({size.name}, line {line}) holds a line break, which would move every later line of the copy"
+                }
                 let col = size.at - line_start + 1 + grown - line_grown
                 var cols : array<int>
                 for (copy in fixed_array(size.bound_at, size.body_at)) {
@@ -2879,6 +2901,7 @@ def private write_entry_overlay(var d : Dumper; dir : string; var fresh : Dumper
             }
             parts |> push(slice(view, from))
         }
+        return "" if (!empty(d.error))
         let copy = join(parts, "")
         let copy_path = path_join(dir, "{index}_{base_name(path)}")
         if (!fwrite(copy_path, copy)) {
@@ -7904,7 +7927,7 @@ def private redump_with_entries(var d : Dumper; c_path : string; target : CirTar
     var fresh = new Dumper
     let yaml = write_entry_overlay(d, dir, *fresh)
     if (empty(yaml)) {
-        d.error = "cannot write the entry statements' overlay in {dir}"
+        d.error = empty(d.error) ? "cannot write the entry statements' overlay in {dir}" : d.error
         rmdir_rec(dir)
         unsafe {
             delete fresh
