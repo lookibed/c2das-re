@@ -251,7 +251,7 @@ def test_string_forms(t : T?) {
                "s:char[4]=str<char[4]> ; u:char[4]=str<char[4]> ; g:struct =\{0:str<char[4]>, 1:1\}")
     t |> equal(paren_string("char s[4] = (\"ab\");"), "true")
     t |> equal(paren_string("char s[4] = \"ab\";"), "false")
-    t |> equal(inits_of("char u[4] = \{\"ab\", zz\};"), "error: t.c:1:20: the identifier 'zz', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(inits_of("char u[4] = \{\"ab\", zz\};"), "error: t.c:1:20: use of undeclared identifier 'zz'")
     t |> equal(inits_of("char u[4] = \{\"ab\", [3] = 'c'\};"), "error: t.c:1:20: a designator after a character array's string is not typed yet")
 }
 

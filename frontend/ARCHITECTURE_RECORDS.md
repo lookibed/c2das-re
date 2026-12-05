@@ -84,8 +84,9 @@ type.
 
 `packed` and `aligned(N)` (`__packed__`, `__aligned__`) on a record (after its keyword or its body)
 and on a member (in its specifiers or after its declarator) reach the layout; `aligned` alone is
-16, x86-64's largest alignment, and an `aligned` of other than an integer literal is refused, as is
-an attribute that changes a type. `ms_struct` on a record, or `#pragma ms_struct on` in force where
+16, x86-64's largest alignment; an argument is the integer constant expression the parser keeps
+(`attribute_values`), folded by the builder's evaluator, and clang holds the alignment in bits in 32
+bits, so one of 2^29 bytes or more is none. An attribute that changes a type is refused. `ms_struct` on a record, or `#pragma ms_struct on` in force where
 its definition starts, lays it out by `ARCHITECTURE_LAYOUT.md#c-layout-ms-struct`; there a member
 that is no bit-field, of an integer or floating type of a power-of-two size through typedefs and
 arrays, is aligned to at least that size before `packed`, its `aligned` and the pack apply

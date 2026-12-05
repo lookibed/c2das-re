@@ -294,7 +294,8 @@ def test_audit_arms(t : T?) {
     t |> equal(stmt("\{ __extension__ __extension__ int x; \}"), "(compound [(decl 1 [(spec int)] [(init_decl (d_name x) - -)])])")
     t |> equal(stmt("\{ __attribute__((unused)) __attribute__((unused)); \}"),
                "(compound [(null [(attribute __attribute__((unused))) (attribute __attribute__((unused)))])])")
-    t |> equal(stmt("\{ __attribute__((unused)"), "error: t.c:1:25: expected ')' closing __attribute__, got end of input")
+    // clang refuses, probe: j2c_unclosed_stmt
+    t |> equal(stmt("\{ __attribute__((unused)"), "error: t.c:1:25: expected ')'")
     t |> equal(stmt("asm(\"\" : \"=r\"(x));"), "(asm 0 (string \"\") [(asm_operand - (string \"=r\") (ident x))] [] [])")
     t |> equal(stmt("for (_Static_assert(1);;) ;"), "(for (static_assert (int 1) -) - - (null))")
     t |> success(stmt("{repeat("if (1) ", 256)};") |> starts_with("(if (int 1) (if (int 1)"))

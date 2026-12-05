@@ -1024,6 +1024,186 @@ def test_file_macro(t : T?) {
     }
 }
 
+[test(description = "an attribute whose effect the converted program would not have - constructor, destructor, cleanup on an automatic variable, alias, ifunc, naked, weakref, transparent_union on a union, weak on a name the unit never defines, overloadable on a name declared again with another type, aligned on a variable an alignment operator reads, a type-changing attribute after a declarator, packed on an enum - refused by Dumper C where Dumper A refuses it, at the attribute's name as the source spells it", timeout = 600)]
+def test_dumper_c_attributes_refused(t : T?) {
+    let rows = [
+        // probe: d1b_ctor, Dumper A refuses at 3:16
+        ("d1b_ctor.c", "#include <stdio.h>\nint g = 1;\n__attribute__((constructor)) static void init(void) \{ g = 7; \}\nint main(void)\{ printf(\"%d\\n\", g); return 0; \}\n", "3:16: the attribute 'constructor', which acts outside the C-IR, is not typed yet"),
+        // probe: ctor_proto, Dumper A refuses at 4:39
+        ("ctor_proto.c", "#include <stdio.h>\n#include <stdlib.h>\nint g = 1;\nstatic void init(void) __attribute__((constructor));\nstatic void init(void) \{ g = 7; \}\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "4:39: the attribute 'constructor', which acts outside the C-IR, is not typed yet"),
+        // probe: ctor_defafter, Dumper A refuses at 4:39
+        ("ctor_defafter.c", "#include <stdio.h>\n#include <stdlib.h>\nint g = 1;\nstatic void init(void) __attribute__((constructor)) \{ g = 7; \}\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "4:39: the attribute 'constructor', which acts outside the C-IR, is not typed yet"),
+        // probe: ctor_prio, Dumper A refuses at 4:16
+        ("ctor_prio.c", "#include <stdio.h>\n#include <stdlib.h>\nint g = 1;\n__attribute__((constructor(200))) static void b(void) \{ g = g * 10 + 2; \}\n__attribute__((constructor(150))) static void a(void) \{ g = g * 10 + 1; \}\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "4:16: the attribute 'constructor', which acts outside the C-IR, is not typed yet"),
+        // probe: ctor_prio_reserved, Dumper A refuses at 4:16
+        ("ctor_prio_reserved.c", "#include <stdio.h>\n#include <stdlib.h>\nint g = 1;\n__attribute__((constructor(50))) static void a(void) \{ g = 9; \}\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "4:16: the attribute 'constructor', which acts outside the C-IR, is not typed yet"),
+        // probe: ctor_macro, Dumper A refuses at 5:1
+        ("ctor_macro.c", "#include <stdio.h>\n#include <stdlib.h>\n#define CTOR __attribute__((constructor))\nint g = 1;\nCTOR static void init(void) \{ g = 7; \}\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "5:1: the attribute 'constructor', which acts outside the C-IR, is not typed yet"),
+        // probe: ctor_multi, Dumper A refuses at 4:22
+        ("ctor_multi.c", "#include <stdio.h>\n#include <stdlib.h>\nint g = 1;\n__attribute__((cold, constructor)) static void init(void) \{ g = 7; \}\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "4:22: the attribute 'constructor', which acts outside the C-IR, is not typed yet"),
+        // probe: ctor_uscore, Dumper A refuses at 4:16
+        ("ctor_uscore.c", "#include <stdio.h>\n#include <stdlib.h>\nint g = 1;\n__attribute__((__constructor__)) static void init(void) \{ g = 7; \}\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "4:16: the attribute '__constructor__', which acts outside the C-IR, is not typed yet"),
+        // probe: ctor_attr_kw, Dumper A refuses at 4:14
+        ("ctor_attr_kw.c", "#include <stdio.h>\n#include <stdlib.h>\nint g = 1;\n__attribute((constructor)) static void init(void) \{ g = 7; \}\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "4:14: the attribute 'constructor', which acts outside the C-IR, is not typed yet"),
+        // probe: dtor, Dumper A refuses at 3:16
+        ("dtor.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((destructor)) static void fin(void) \{ printf(\"bye\\n\"); \}\nint main(void) \{ printf(\"hi\\n\"); return 0; \}\n", "3:16: the attribute 'destructor', which acts outside the C-IR, is not typed yet"),
+        // probe: dtor_proto, Dumper A refuses at 3:38
+        ("dtor_proto.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic void fin(void) __attribute__((destructor));\nstatic void fin(void) \{ printf(\"bye\\n\"); \}\nint main(void) \{ printf(\"hi\\n\"); return 0; \}\n", "3:38: the attribute 'destructor', which acts outside the C-IR, is not typed yet"),
+        // probe: dtor_prio, Dumper A refuses at 3:16
+        ("dtor_prio.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((destructor(200))) static void b(void) \{ printf(\"b\\n\"); \}\n__attribute__((destructor(150))) static void a(void) \{ printf(\"a\\n\"); \}\nint main(void) \{ printf(\"hi\\n\"); return 0; \}\n", "3:16: the attribute 'destructor', which acts outside the C-IR, is not typed yet"),
+        // probe: cleanup_local, Dumper A refuses at 4:41
+        ("cleanup_local.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic void done(int *p) \{ printf(\"cleanup %d\\n\", *p); \}\nint main(void) \{ \{ int v __attribute__((cleanup(done))) = 3; printf(\"in %d\\n\", v); v = 4; \} printf(\"out\\n\"); return 0; \}\n", "4:41: the attribute 'cleanup', which acts outside the C-IR, is not typed yet"),
+        // probe: cleanup_early_ret, Dumper A refuses at 4:44
+        ("cleanup_early_ret.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic void done(int *p) \{ printf(\"cleanup %d\\n\", *p); \}\nstatic int f(int x) \{ int v __attribute__((cleanup(done))) = x; if (x > 1) return 10; return 20; \}\nint main(void) \{ printf(\"%d\\n\", f(2)); return 0; \}\n", "4:44: the attribute 'cleanup', which acts outside the C-IR, is not typed yet"),
+        // probe: alias_fn, Dumper A refuses at 4:28
+        ("alias_fn.c", "#include <stdio.h>\n#include <stdlib.h>\nint f(void) \{ return 3; \}\nint g(void) __attribute__((alias(\"f\")));\nint main(void) \{ printf(\"%d\\n\", g()); return 0; \}\n", "4:28: the attribute 'alias', which acts outside the C-IR, is not typed yet"),
+        // probe: alias_var, Dumper A refuses at 4:29
+        ("alias_var.c", "#include <stdio.h>\n#include <stdlib.h>\nint v = 8;\nextern int w __attribute__((alias(\"v\")));\nint main(void) \{ w = 9; printf(\"%d\\n\", v); return 0; \}\n", "4:29: the attribute 'alias', which acts outside the C-IR, is not typed yet"),
+        // probe: alias_missing, Dumper A refuses at 3:28
+        ("alias_missing.c", "#include <stdio.h>\n#include <stdlib.h>\nint g(void) __attribute__((alias(\"nosuch\")));\nint main(void) \{ printf(\"%d\\n\", g()); return 0; \}\n", "3:28: the attribute 'alias', which acts outside the C-IR, is not typed yet"),
+        // probe: ifunc_fn, Dumper A refuses at 5:28
+        ("ifunc_fn.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic int impl(void) \{ return 5; \}\nstatic void *resolve(void) \{ return (void *)impl; \}\nint f(void) __attribute__((ifunc(\"resolve\")));\nint main(void) \{ printf(\"%d\\n\", f()); return 0; \}\n", "5:28: the attribute 'ifunc', which acts outside the C-IR, is not typed yet"),
+        // probe: naked_fn, Dumper A refuses at 3:16
+        ("naked_fn.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((naked)) static int f(void) \{ __asm__(\"movl $5, %eax\\n\\tret\"); \}\nint main(void) \{ printf(\"%d\\n\", f()); return 0; \}\n", "3:16: the attribute 'naked', which acts outside the C-IR, is not typed yet"),
+        // probe: weakref_fn, Dumper A refuses at 4:36
+        ("weakref_fn.c", "#include <stdio.h>\n#include <stdlib.h>\nint impl(void) \{ return 6; \}\nstatic int wr(void) __attribute__((weakref(\"impl\")));\nint main(void) \{ printf(\"%d\\n\", wr()); return 0; \}\n", "4:36: the attribute 'weakref', which acts outside the C-IR, is not typed yet"),
+        // probe: weak_undef, Dumper A refuses at 3:35
+        ("weak_undef.c", "#include <stdio.h>\n#include <stdlib.h>\nextern int w(void) __attribute__((weak));\nint main(void) \{ printf(\"%d\\n\", w ? 1 : 0); return 0; \}\n", "3:35: the attribute 'weak', which acts outside the C-IR, is not typed yet"),
+        // probe: vector_size_typedef, Dumper A refuses at 3:13
+        ("vector_size_typedef.c", "#include <stdio.h>\n#include <stdlib.h>\ntypedef int v4 __attribute__((vector_size(16)));\nint main(void) \{ v4 a = \{ 1, 2, 3, 4 \}; v4 b = a + a; printf(\"%d %d\\n\", b[1], (int)sizeof(v4)); return 0; \}\n", "3:13: the attribute 'vector_size', which changes a type, is not typed yet"),
+        // probe: vector_size_var, Dumper A refuses at 3:22
+        ("vector_size_var.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int v __attribute__((vector_size(8))) = \{ 1, 2 \}; printf(\"%d\\n\", v[1]); return 0; \}\n", "3:22: the attribute 'vector_size', which changes a type, is not typed yet"),
+        // probe: packed_enum, Dumper A refuses at 3:30
+        ("packed_enum.c", "#include <stdio.h>\n#include <stdlib.h>\nenum __attribute__((packed)) E \{ E1 = 1, E2 = 2, E4 = 4 \};\nint main(void) \{ enum E e = E2; printf(\"%d %d\\n\", (int)e, (int)sizeof(enum E)); return 0; \}\n", "3:30: a packed or aligned enum is not typed yet"),
+        // probe: overloadable_fn, Dumper A refuses at 3:16
+        ("overloadable_fn.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((overloadable)) static int f(int x) \{ return x + 1; \}\n__attribute__((overloadable)) static int f(double x) \{ return 100; \}\nint main(void) \{ printf(\"%d %d\\n\", f(41), f(1.0)); return 0; \}\n", "3:16: the attribute 'overloadable', which acts outside the C-IR, is not typed yet"),
+        // probe: aligned_var, Dumper A refuses at 3:5
+        ("aligned_var.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((aligned(64))) = 5;\nint main(void) \{ printf(\"%d %d\\n\", g, (int)__alignof__(g)); return 0; \}\n", "3:5: `g`: the attribute 'aligned' on a variable an alignment operator reads is not typed yet"),
+        // probe: aligned_expr, Dumper A refuses at 3:5
+        ("aligned_expr.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((aligned(4 * 4))) = 5;\nint main(void) \{ printf(\"%d %d\\n\", g, (int)__alignof__(g)); return 0; \}\n", "3:5: `g`: the attribute 'aligned' on a variable an alignment operator reads is not typed yet"),
+        // probe: aligned_local, Dumper A refuses at 3:22
+        ("aligned_local.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int v __attribute__((aligned(32))) = 5; printf(\"%d %d\\n\", v, (int)__alignof__(v)); return 0; \}\n", "3:22: `v`: the attribute 'aligned' on a variable an alignment operator reads is not typed yet"),
+        // probe: aligned_typespec_local, Dumper A refuses at 3:51
+        ("aligned_typespec_local.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int __attribute__((aligned(16))) v = 4; printf(\"%d %d\\n\", v, (int)__alignof__(v)); return 0; \}\n", "3:51: `v`: the attribute 'aligned' on a variable an alignment operator reads is not typed yet"),
+        // probe: aligned_ptr_alignof, Dumper A refuses at 3:64
+        ("aligned_ptr_alignof.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int x = 6; int * __attribute__((aligned(16))) p = &x; printf(\"%d %d\\n\", *p, (int)__alignof__(p)); return 0; \}\n", "3:64: `p`: the attribute 'aligned' on a variable an alignment operator reads is not typed yet"),
+        // probe: tunion_tag, Dumper A refuses at 3:47
+        ("tunion_tag.c", "#include <stdio.h>\n#include <stdlib.h>\nunion U \{ int *ip; long *lp; \} __attribute__((transparent_union));\nstatic int f(union U u) \{ return *u.ip + 1; \}\nint main(void) \{ int x = 41; printf(\"%d\\n\", f(&x)); return 0; \}\n", "3:47: the attribute 'transparent_union', which acts outside the C-IR, is not typed yet"),
+        // probe: j2b_weakref_param, Dumper A refuses at 3:35
+        ("j2b_weakref_param.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic int f(int x __attribute__((weakref(\"y\")))) \{ return x; \}\nint main(void) \{ printf(\"%d\\n\", f(5)); return 0; \}\n", "3:35: the attribute 'weakref', which acts outside the C-IR, is not typed yet"),
+        // probe: tunion_typedef, Dumper A refuses at 3:55
+        ("tunion_typedef.c", "#include <stdio.h>\n#include <stdlib.h>\ntypedef union \{ int *ip; long *lp; \} U __attribute__((transparent_union));\nstatic int f(U u) \{ return *u.ip + 1; \}\nint main(void) \{ int x = 41; printf(\"%d\\n\", f(&x)); return 0; \}\n", "3:55: the attribute 'transparent_union', which acts outside the C-IR, is not typed yet")
+    ]
+    for (row in rows) {
+        t |> equal(both_refuse(row._0, row._1), row._2)
+    }
+}
+
+[test(description = "a type-changing attribute in the specifiers, around a parenthesised declarator, on a parameter or a member is refused where Dumper A refuses the type's spelling: the declaration's name, the function's, the record's tag", timeout = 600)]
+def test_dumper_c_type_attribute_places(t : T?) {
+    let rows = [
+        // probe: vector_size_spec, Dumper A refuses at 2:46
+        ("vector_size_spec.c", "#include <stdio.h>\ntypedef int __attribute__((vector_size(16))) v4;\nint main(void) \{ v4 a = \{ 1, 2, 3, 4 \}; printf(\"%d\\n\", a[1]); return 0; \}\n", "2:46: the attribute 'vector_size', which changes a type, is not typed yet"),
+        // probe: j2b_vector_size_param, Dumper A refuses at 3:12
+        ("j2b_vector_size_param.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic int f(int x __attribute__((vector_size(16)))) \{ return 0; \}\nint main(void) \{ printf(\"%d\\n\", 42); return 0; \}\n", "3:12: the attribute 'vector_size', which changes a type, is not typed yet"),
+        // probe: j2b_vector_size_member, Dumper A refuses at 3:8
+        ("j2b_vector_size_member.c", "#include <stdio.h>\n#include <stdlib.h>\nstruct S \{ int a __attribute__((vector_size(16))); \};\nint main(void) \{ printf(\"%d\\n\", 42); return 0; \}\n", "3:8: the attribute 'vector_size', which changes a type, is not typed yet"),
+        // probe: j2b_vector_size_paren, Dumper A refuses at 3:39
+        ("j2b_vector_size_paren.c", "#include <stdio.h>\n#include <stdlib.h>\nint (__attribute__((vector_size(16))) g);\nint main(void) \{ printf(\"%d\\n\", 42); return 0; \}\n", "3:39: the attribute 'vector_size', which changes a type, is not typed yet"),
+        // probe: j2b_ext_vector_spec, Dumper A refuses at 3:41
+        ("j2b_ext_vector_spec.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((ext_vector_type(4))) int g;\nint main(void) \{ printf(\"%d\\n\", 42); return 0; \}\n", "3:41: the attribute 'ext_vector_type', which changes a type, is not typed yet")
+    ]
+    for (row in rows) {
+        t |> equal(both_refuse(row._0, row._1), row._2)
+    }
+}
+
+[test(description = "a program clang rejects for an attribute - a non-string argument where clang wants a string literal, a wrong argument count, an alignment no power of two, an unknown TLS model, a declaration kind clang errors on, a fallthrough outside a switch, a nonnull or format index out of the parameters - is refused by Dumper C with clang's error at clang's place", timeout = 600)]
+def test_dumper_c_attributes_rejected(t : T?) {
+    let rows = [
+        // clang refuses, probe: aligned_np2
+        ("aligned_np2.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((aligned(3))) = 5;\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "3:22: requested alignment is not a power of 2"),
+        // clang refuses, probe: aligned_str
+        ("aligned_str.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((aligned(\"x\"))) = 5;\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "3:30: 'aligned' attribute requires integer constant"),
+        // clang refuses, probe: j2b_aligned_expr_np2
+        ("j2b_aligned_expr_np2.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((aligned(1 + 2))) = 5;\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "3:22: requested alignment is not a power of 2"),
+        // clang refuses, probe: j2b_aligned_ident
+        ("j2b_aligned_ident.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((aligned(g))) = 5;\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "3:30: use of undeclared identifier 'g'"),
+        // clang refuses, probe: illformed_unclosed
+        ("illformed_unclosed.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((cold) static int f(int x) \{ return x + 1; \}\nint main(void) \{ printf(\"%d\\n\", f(41)); return 0; \}\n", "3:21: expected ')'"),
+        // clang refuses, probe: annot_badarg
+        ("annot_badarg.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((annotate(3))) static int f(int x) \{ return x + 1; \}\nint main(void) \{ printf(\"%d\\n\", f(41)); return 0; \}\n", "3:25: expected string literal as argument of 'annotate' attribute"),
+        // clang refuses, probe: cleanup_badfn
+        ("cleanup_badfn.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic void done(double *p) \{ \}\nint main(void) \{ int v __attribute__((cleanup(done))) = 3; printf(\"%d\\n\", v); return 0; \}\n", "4:47: 'cleanup' function 'done' parameter has type 'double *' which is incompatible with type 'int *'"),
+        // clang refuses, probe: fallthrough_fn
+        ("fallthrough_fn.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((fallthrough)) static int f(int x) \{ return x + 1; \}\nint main(void) \{ printf(\"%d\\n\", f(41)); return 0; \}\n", "3:16: 'fallthrough' attribute cannot be applied to a declaration"),
+        // clang refuses, probe: fallthrough_wrong
+        ("fallthrough_wrong.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int r = 0;\n  __attribute__((fallthrough));\n  r = 4; printf(\"%d\\n\", r); return 0; \}\n", "4:18: fallthrough annotation is outside switch statement"),
+        // clang refuses, probe: format_badidx
+        ("format_badidx.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic void lg(const char *f, ...) __attribute__((format(printf, 3, 4)));\nstatic void lg(const char *f, ...) \{ printf(\"%s\", f); \}\nint main(void) \{ lg(\"x\\n\"); return 0; \}\n", "3:51: 'format' attribute parameter 2 is out of bounds"),
+        // clang refuses, probe: illformed_noarg
+        ("illformed_noarg.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((aligned(1, 2))) = 5;\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "3:22: 'aligned' attribute takes no more than 1 argument"),
+        // clang refuses, probe: no_sanitize_local
+        ("no_sanitize_local.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int v __attribute__((no_sanitize(\"address\"))) = 5; printf(\"%d\\n\", v); return 0; \}\n", "3:39: 'no_sanitize' attribute only applies to functions, Objective-C methods, and global variables"),
+        // clang refuses, probe: nonnull_badidx
+        ("nonnull_badidx.c", "#include <stdio.h>\n#include <stdlib.h>\nstatic int f(int *p) __attribute__((nonnull(5)));\nstatic int f(int *p) \{ return *p + 1; \}\nint main(void) \{ int x = 41; printf(\"%d\\n\", f(&x)); return 0; \}\n", "3:37: 'nonnull' attribute parameter 1 is out of bounds"),
+        // clang refuses, probe: section_badarg
+        ("section_badarg.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((section(3))) = 5;\nint main(void) \{ printf(\"%d\\n\", g); return 0; \}\n", "3:30: expected string literal as argument of 'section' attribute"),
+        // clang refuses, probe: section_local
+        ("section_local.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int v __attribute__((section(\"x\"))) = 5; printf(\"%d\\n\", v); return 0; \}\n", "3:39: 'section' attribute only applies to functions, global variables, Objective-C methods, and Objective-C properties"),
+        // clang refuses, probe: tls_model_bad
+        ("tls_model_bad.c", "#include <stdio.h>\n#include <stdlib.h>\n__thread int t __attribute__((tls_model(\"bogus\"))) = 4;\nint main(void) \{ printf(\"%d\\n\", t); return 0; \}\n", "3:41: tls_model must be \"global-dynamic\", \"local-dynamic\", \"initial-exec\" or \"local-exec\""),
+        // clang refuses, probe: tls_model_nontls
+        ("tls_model_nontls.c", "#include <stdio.h>\n#include <stdlib.h>\nint t __attribute__((tls_model(\"initial-exec\"))) = 4;\nint main(void) \{ printf(\"%d\\n\", t); return 0; \}\n", "3:22: 'tls_model' attribute only applies to thread-local variables"),
+        // clang refuses, probe: unavailable_used
+        ("unavailable_used.c", "#include <stdio.h>\n#include <stdlib.h>\nint g(void) __attribute__((unavailable));\nint main(void) \{ printf(\"%d\\n\", g()); return 0; \}\n", "4:33: 'g' is unavailable"),
+        // clang refuses, probe: vector_size_bad
+        ("vector_size_bad.c", "#include <stdio.h>\n#include <stdlib.h>\ntypedef int v3 __attribute__((vector_size(6)));\nint main(void) \{ printf(\"%d\\n\", (int)sizeof(v3)); return 0; \}\n", "3:31: vector size not an integral multiple of component size"),
+        // clang refuses, probe: weak_def
+        ("weak_def.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((weak)) static int f(int x) \{ return x + 1; \}\nint main(void) \{ printf(\"%d\\n\", f(41)); return 0; \}\n", "3:16: weak declaration cannot have internal linkage"),
+        // clang refuses, probe: weak_local
+        ("weak_local.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int v __attribute__((weak)) = 5; printf(\"%d\\n\", v); return 0; \}\n", "3:39: weak declaration cannot have internal linkage"),
+        // clang refuses, probe: weakref_local
+        ("weakref_local.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int v __attribute__((weakref(\"x\"))) = 5; printf(\"%d\\n\", v); return 0; \}\n", "3:39: weakref declaration of 'v' must be in a global context")
+    ]
+    for (row in rows) {
+        t |> equal(both_refuse(row._0, row._1), row._2)
+    }
+}
+
+[test(description = "an object an `aligned` places past its type's alignment whose address the program takes - a global under `&`, an array, which decays, a block's array and `static` - is refused at its name, where Dumper A refuses it: the converted program would print another address (probes: j2i_p30_aligned_global_addr, j2i_q17_aligned_global_arr, j2i_p15_aligned_local_addr)", timeout = 600)]
+def test_dumper_c_aligned_objects_refused(t : T?) {
+    let tail = ": an alignment past its type's on an object whose address the unit takes is not typed yet"
+    let rows = [
+        ("j2i_p30.c", "#include <stdio.h>\n#include <stdint.h>\nchar c1 = 1;\nint big __attribute__((aligned(4096))) = 5;\nint main(void)\{ printf(\"%d %d\\n\", (int)((uintptr_t)&big % 4096), big + c1); return 0; \}\n", "4:5: `big`{tail}"),
+        ("j2i_q17.c", "#include <stdio.h>\n#include <stdint.h>\nchar c0 = 1;\nlong arr[2] __attribute__((aligned(64))) = \{1, 2\};\nchar c1 = 2;\nint main(void)\{ printf(\"%d %ld\\n\", (int)((uintptr_t)arr % 64), arr[1] + c0 + c1); return 0; \}\n", "4:6: `arr`{tail}"),
+        ("j2i_p15.c", "#include <stdio.h>\n#include <stdint.h>\nint main(void)\{ char pad = 1; char buf[3] __attribute__((aligned(64))) = \{1,2,3\}; static char sb __attribute__((aligned(256)));\n  printf(\"%d %d %d\\n\", (int)((uintptr_t)buf % 64), (int)((uintptr_t)&sb % 256), pad + buf[2]); return 0; \}\n", "3:36: `buf`{tail}")
+    ]
+    for (row in rows) {
+        t |> equal(both_refuse(row._0, row._1), row._2)
+    }
+}
+
+[test(description = "attributes clang ignores at their site or that change nothing for a run - constructor, cleanup, naked and ms_struct on a variable, transparent_union on a struct, annotate, enum_extensibility, flag_enum, format_arg, gcc_struct, no_sanitize, noescape, overloadable, returns_twice, tls_model, unavailable, cold, noinline, always_inline, weak on a definition, section; the neighbours clang accepts of the attributes it rejects - aligned(1), a concatenated section, section, no_sanitize and tls_model on a block's static, weak and cleanup on a parameter, a weak typedef, format and nonnull indexes in bounds, fallthrough before a label, a `weakref` or `alias` the unit never names outside a `sizeof` operand, a shadowing block object or a redeclaration, an object in a section named by a C identifier, an object an `aligned` places past its type's alignment whose address the program never takes - pass through Dumper C, which prints what the native build prints", timeout = 600)]
+def test_dumper_c_attributes_dropped(t : T?) {
+    matches_native(t, "attributes")
+}
+
+[test(description = "a `weakref` an external function reads is refused at its name in a program of several units, whether another unit calls that function or not (probes: j2g_two_units, p.c and n.c), and in the unit converted alone, as compare's per-file path converts it (j2h_s4_per_file); a reference no run reaches refuses it too (j2e_wr_dead_read)", timeout = 600)]
+def test_dumper_c_weakref_program_of_two(t : T?) {
+    let top = get_full_file_name(path_join(test_temp_dir(), "weakref_two"))
+    mkdir_rec(top)
+    fwrite("{top}/p.c", "#include <stdio.h>\nstatic int v __attribute__((weakref(\"x\")));\nint h(void) \{ return &v != 0; \}\nint k(void);\nint main(void) \{ printf(\"%d\\n\", k()); return 0; \}\n")
+    for (row in [("n.c", "int h(void);\nint k(void) \{ return h() + 42; \}\n"), ("m.c", "int k(void) \{ return 42; \}\n")]) {
+        fwrite("{top}/{row._0}", row._1)
+        let res <- convert_program(["{top}/p.c", "{top}/{row._0}"], "{top}/o_{row._0}", "linux", "", "", "", "", "main", "single", false, "", "", false, "", "", false, "", "", "c")
+        t |> success(find(res.error, "p.c:2:29: the attribute 'weakref', which acts outside the C-IR, is not typed yet") >= 0, res.error)
+    }
+    let alone <- convert("{top}/p.c", "{top}/o_alone", "linux", "", "", "", "", "", "", false, "", "", false, "", "", "c")
+    t |> success(find(alone.error, "p.c:2:29: the attribute 'weakref', which acts outside the C-IR, is not typed yet") >= 0, alone.error)
+    t |> equal(both_refuse("j2e_wr_dead_read.c", "#include <stdio.h>\nstatic int v __attribute__((weakref(\"x\")));\nint main(void) \{ if (0) printf(\"%d\\n\", v); printf(\"42\\n\"); return 0; \}\n"), "2:29: the attribute 'weakref', which acts outside the C-IR, is not typed yet")
+}
+
 [test(description = "`__FILE__` of a file an include folder under the program root resolves, the main file in a subfolder: its path under the root, as the build from the root with relative `-I` prints it, the folders absolute as compare's sidecars give them or beside a sidecar named relative; a header included by its absolute name keeps that name, both dumpers alike: no other path of the build machine left", timeout = 900)]
 def test_file_macro_include_dirs(t : T?) {
     let root = "converter/tests/fixtures/p9_file_macro_dirs"
