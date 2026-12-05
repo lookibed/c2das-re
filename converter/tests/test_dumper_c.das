@@ -1199,8 +1199,9 @@ def test_file_macro_moved(t : T?) {
             for (sep in ["/", "//"]) {
                 let res <- convert_program([for (f in ["main.c", "util.c"]); "{top}{sep}{f}"], path_join(dir, "w{length(top)}{layout}{length(sep)}"), "linux", "", sidecar, "", "", "main", layout)
                 t |> equal(res.ok, true, "{layout} {sep}: {res.error}")
-                t |> equal(find(res.das_text, "anon_") >= 0, true, res.das_text)
-                text = "{text}{layout}\n{written_text(res)}"
+                let written = written_text(res)
+                t |> equal(find(written, "anon_") >= 0, true, written)
+                text = "{text}{layout}\n{written}"
             }
         }
         for (sep in ["/", "//"]) {
