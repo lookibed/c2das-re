@@ -253,12 +253,12 @@ def test_startup_sections(t : T?) {
         rejects(t, "section_{row._0}", "{row._1}{m42}", ".c:{row._2}{tail}{row._3}' at startup or exit")
     }
     // probes: records fix-silent-121 p24, r02, r03, pr_op (native runs the entry or crashes; main converts without it)
-    for (row in [("pragma_data", "{k}#pragma clang section data=\".init_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"", "2:23", "data", ".init_array"),
-                 ("pragma_fini", "{k}#pragma clang section bss=\"b\" data=\".fini_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"", "2:31", "data", ".fini_array"),
-                 ("pragma_text", "#pragma clang section text=\".init\"\nvoid hook(void) \{ \}\n#pragma clang section text=\"\"", "1:23", "text", ".init"),
-                 ("pragma_operator", "{k}_Pragma(\"clang section data=\\\".init\\\" \\\"_array\\\"\")\nvoid (*fp)(void) = k;", "2:1", "data", ".init_array")]) {
+    for (row in [("pragma_data", "{k}#pragma clang section data=\".init_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"", "2:23", "fp", ".init_array"),
+                 ("pragma_fini", "{k}#pragma clang section bss=\"b\" data=\".fini_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"", "2:31", "fp", ".fini_array"),
+                 ("pragma_text", "#pragma clang section text=\".init\"\nvoid hook(void) \{ \}\n#pragma clang section text=\"\"", "1:23", "hook", ".init"),
+                 ("pragma_operator", "{k}_Pragma(\"clang section data=\\\".init\\\" \\\"_array\\\"\")\nvoid (*fp)(void) = k;", "2:1", "fp", ".init_array")]) {
         // queue row 121: a pragma-placed table entry is refused at the pragma as a `section` one
-        rejects(t, "section_{row._0}", "{row._1}{m42}", ".c:{row._2}: the pragma 'clang section {row._3}', which acts outside the C-IR, is not lowered (the C runtime calls through the section '{row._4}' at startup or exit")
+        rejects(t, "section_{row._0}", "{row._1}{m42}", ".c:{row._2}: `{row._3}`: the section '{row._4}' a `#pragma clang section` gives it, which acts outside the C-IR, is not lowered (the C runtime calls through the section '{row._4}' at startup or exit")
     }
     // queue row 121: msvc's CRT runs the `.CRT$X*` tables (`XI`, `XC` at startup, `XP`, `XT` at exit, `XL`, `XD` for threads)
     for (row in [("crt_xcu", "__attribute__((used, section(\".CRT$XCU\")))", "2:22", ".CRT$XCU"), ("crt_xia", "__attribute__((used, section(\".CRT$XIA\")))", "2:22", ".CRT$XIA"),
@@ -269,7 +269,7 @@ def test_startup_sections(t : T?) {
         let res <- convert(c_path, path_join(work_root, "msvc_{row._0}"), "msvc")
         // queue row 121: refused on the msvc target
         t |> equal(res.ok, false, "{row._0} converted:\n{res.das_text}")
-        t |> equal(res.error |> find(".c:{row._2}: the ") >= 0 && res.error |> find("the section '{row._3}' at startup or exit") >= 0, true, "{row._0}: {res.error}")
+        t |> equal(res.error |> find(".c:{row._2}: ") >= 0 && res.error |> find("the section '{row._3}' at startup or exit") >= 0, true, "{row._0}: {res.error}")
     }
     // probes: records fix-silent-121 init1 --target msvc: COFF has no `.init_array` table, main converts it and the run prints main's line alone
     let elf_on_msvc = "#include <stdio.h>\nstatic void k(void) \{ printf(\"7|\"); \}\n__attribute__((used, section(\".init_array\"))) static void (*fp)(void) = k;\n#pragma clang section data=\".fini_array\"\nvoid (*gp)(void) = k;\n#pragma clang section data=\"\"\nint main(void) \{ printf(\"42\\n\"); return 0; \}\n"
@@ -310,7 +310,7 @@ def test_startup_section_macros(t : T?) {
                  ("macro_argument", "#define P(x) _Pragma(#x)\nP(clang section data=\".init_array\")\n", "3:1"),
                  ("macro_redefined", "{mydata}SEC\nint a = 1;\n#undef SEC\n{sec}SEC\n", "7:1")]) {
         // queue row 121: a table entry a macro's `_Pragma` places is refused at the macro's use as a `section` one
-        rejects(t, "section_pragma_{row._0}", "{k}{row._1}void (*fp)(void) = k;{m42}", ".c:{row._2}: the pragma 'clang section data', which acts outside the C-IR, is not lowered (the C runtime calls through the section '.init_array' at startup or exit")
+        rejects(t, "section_pragma_{row._0}", "{k}{row._1}void (*fp)(void) = k;{m42}", ".c:{row._2}: `fp`: the section '.init_array' a `#pragma clang section` gives it, which acts outside the C-IR, is not lowered (the C runtime calls through the section '.init_array' at startup or exit")
     }
     // probes: records fix-silent-122 s2 pm_mydata, pn_nested_mydata, pf_arg_mydata (a macro's `_Pragma` naming another section, native k|k|k|42)
     let macro_kept = "#include <stdio.h>\nstatic void k(void) \{ printf(\"k|\"); \}\n#define SEC _Pragma(\"clang section data=\\\"mydata\\\"\")\nSEC\nvoid (*fp)(void) = k;\n#define S2 SEC\nS2\nvoid (*gp)(void) = k;\n#define P(x) _Pragma(#x)\nP(clang section data=\"mydata\")\nvoid (*hp)(void) = k;\nint main(void) \{ fp(); gp(); hp(); printf(\"42\\n\"); return 0; \}\n"

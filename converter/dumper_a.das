@@ -5517,7 +5517,7 @@ def private check_section(var d : Dumper; js : JsonValue?; file_scope : bool) : 
             return false
         }
         if (startup_section_name(name, msvc)) {
-            fail(d, "the pragma 'clang section {keyword}', which acts outside the C-IR, is not lowered (the C runtime calls through the section '{name}' at startup or exit, a call the converted program would lose)", loc_of(d, attr))
+            fail(d, "`{name_of}`: the section '{name}' a `#pragma clang section` gives it, which acts outside the C-IR, is not lowered (the C runtime calls through the section '{name}' at startup or exit, a call the converted program would lose)", loc_of(d, attr))
             return false
         }
     }

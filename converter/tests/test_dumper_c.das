@@ -1952,3 +1952,73 @@ def test_file_macro_through_folder(t : T?) {
         t |> equal(converted_in(t, "{top}/b", "../a/main.c", sidecar, "{top}/w{tag}", "main"), native.output, sidecar)
     }
 }
+
+// `refused at <line>:<col>` when Dumper A and Dumper C both refuse unit `text`, written as `<name>`
+// under the test folder, on the target `msvc` names there, "" when both give it one C-IR; else what
+// each gives
+def private same_verdict(name, text : string; msvc : bool) : string {
+    let path = path_join(test_temp_dir(), name)
+    fwrite(path, text)
+    let target = msvc ? target_llp64_msvc() : target_lp64_linux()
+    var tu : CirTu
+    var c_error : string
+    dumper_c_tu(path, target, default_clang(), DumpInputs(), tu, c_error)
+    var d = new Dumper
+    dump_tu(*d, path, target, default_clang(), DumpInputs())
+    let a_at = error_place(d.error, path)
+    let both_convert = empty(d.error) && empty(c_error)
+    let listed = both_convert ? cir_diff(write_cir(tu), write_cir(d.tu)) : !empty(a_at) && a_at == error_place(c_error, path) ? "refused at {a_at}" : "A: {d.error}; C: {c_error}"
+    delete_tu(tu)
+    delete_tu(d.tu)
+    unsafe {
+        delete d
+    }
+    return listed
+}
+
+// the `line:col` of the first place in file `path` error text `error` names, "" for none
+def private error_place(error, path : string) : string {
+    let at = find(error, "{path}:")
+    return "" if (at < 0)
+    let parts <- split(slice(error, at + length(path) + 1), ":")
+    return length(parts) < 2 ? "" : "{parts[0]}:{parts[1]}"
+}
+
+[test(description = "a `section` naming a table the target's C runtime calls through at startup or exit: Dumper A and Dumper C refuse it at one line and column on linux and on msvc, and convert another target's table, a near-miss name, an unemitted static and an overridden earlier table to one C-IR", timeout = 900)]
+def test_startup_sections_both_dumpers(t : T?) {
+    let k = "static void k(void) \{ \}\n"
+    let m42 = "\nint main(void) \{ return 42; \}\n"
+    // probes: records fix-silent-121 s4 (the two dumpers on both targets); queue row 121: both refuse a table entry clang emits
+    for (row in [("used_static", "__attribute__((used, section(\".init_array\"))) static void (*fp)(void) = k;", false),
+                 ("fini_extern", "__attribute__((section(\".fini_array\"))) void (*fp)(void) = k;", false),
+                 ("preinit", "__attribute__((section(\".preinit_array\"))) void (*fp)(void) = k;", false),
+                 ("ctors", "static void (*fp)(void) __attribute__((used, section(\".ctors\"))) = k;", false),
+                 ("dtors", "__attribute__((section(\".dtors\"), used)) static void (*fp)(void) = k;", false),
+                 ("priority", "__attribute__((used, section(\".init_array.00101\"))) static void (*fp)(void) = k;", false),
+                 ("init_function", "__attribute__((section(\".init\"))) void h(void) \{ \}", false),
+                 ("fini_suffix", "__attribute__((section(\".fini.x\"))) void h(void) \{ \}", false),
+                 ("block_static", "int f(void) \{ __attribute__((section(\".init_array\"))) static void (*fp)(void) = k; return fp != 0; \}", false),
+                 ("later_table", "extern void (*fp)(void) __attribute__((section(\"mydata\")));\nvoid (*fp)(void) __attribute__((section(\".init_array\"))) = k;", false),
+                 ("earlier_inherited", "extern void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid (*fp)(void) = k;", false),
+                 ("int_zero", "__attribute__((section(\".init_array\"))) int x = 0;", false),
+                 ("crt_xcu", "__attribute__((used, section(\".CRT$XCU\"))) static void (*fp)(void) = k;", true),
+                 ("crt_xia", "__attribute__((section(\".CRT$XIA\"))) void (*fp)(void) = k;", true),
+                 ("crt_xpz", "__attribute__((used, section(\".CRT$XPZ\"))) static void (*fp)(void) = k;", true),
+                 ("crt_xtz", "__attribute__((used, section(\".CRT$XTZ\"))) static void (*fp)(void) = k;", true),
+                 ("crt_xlb", "__attribute__((used, section(\".CRT$XLB\"))) static void (*fp)(void) = k;", true),
+                 ("crt_xda", "__attribute__((used, section(\".CRT$XDA\"))) static void (*fp)(void) = k;", true)]) {
+        let verdict = same_verdict("startup_{row._0}.c", "{k}{row._1}{m42}", row._2)
+        t |> success(starts_with(verdict, "refused at "), "{row._0}: {verdict}")
+    }
+    // probes: records fix-silent-121 s4 crt_xcu linux, init1 and p24 msvc, init_noused, d_first, other_sec, fn_sec (native = converted on linux)
+    for (row in [("crt_on_linux", "__attribute__((used, section(\".CRT$XCU\"))) static void (*fp)(void) = k;", false),
+                 ("near_misses", "__attribute__((used, section(\".init_arrayx\"))) static void (*a)(void) = k;\n__attribute__((used, section(\".ctorsfoo\"))) static void (*b)(void) = k;\n__attribute__((used, section(\".initx\"))) static void (*c)(void) = k;\n__attribute__((used, section(\".finish\"))) static void (*e)(void) = k;\n__attribute__((used, section(\"init_array\"))) static void (*g)(void) = k;", false),
+                 ("other_sections", "__attribute__((section(\"mydata\"))) void (*fp)(void) = k;\n__attribute__((section(\".text.boot\"))) int boot(void) \{ return 7; \}\n__attribute__((section(\".data.x\"))) int g = 35;", false),
+                 ("unemitted_static", "__attribute__((section(\".init_array\"))) static void (*fp)(void) = k;", false),
+                 ("table_overridden", "extern void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid (*fp)(void) __attribute__((section(\"mydata\"))) = k;", false),
+                 ("elf_on_msvc", "__attribute__((used, section(\".init_array\"))) static void (*fp)(void) = k;\n__attribute__((section(\".fini\"))) void h(void) \{ \}", true),
+                 ("pragma_on_msvc", "#pragma clang section data=\".init_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"", true),
+                 ("crt_near_misses", "__attribute__((used, section(\".CRT$A\"))) static void (*a)(void) = k;\n__attribute__((used, section(\".crt$xcu\"))) static void (*b)(void) = k;\n__attribute__((used, section(\".CRT\"))) static void (*c)(void) = k;", true)]) {
+        t |> equal(same_verdict("startup_{row._0}.c", "{k}{row._1}{m42}", row._2), "", row._0)
+    }
+}
