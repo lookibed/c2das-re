@@ -1171,7 +1171,20 @@ def test_dumper_c_attributes_rejected(t : T?) {
     }
 }
 
-[test(description = "attributes clang ignores at their site or that change nothing for a run - constructor, cleanup, naked and ms_struct on a variable, transparent_union on a struct, annotate, enum_extensibility, flag_enum, format_arg, gcc_struct, no_sanitize, noescape, overloadable, returns_twice, tls_model, unavailable, cold, noinline, always_inline, weak on a definition, section; the neighbours clang accepts of the attributes it rejects - aligned(1), a concatenated section, section, no_sanitize and tls_model on a block's static, weak and cleanup on a parameter, a weak typedef, format and nonnull indexes in bounds, fallthrough before a label, a `weakref` or `alias` the unit never names outside a `sizeof` operand, a shadowing block object or a redeclaration, an object in a section named by a C identifier - pass through Dumper C, which prints what the native build prints", timeout = 600)]
+[test(description = "an object an `aligned` places past its type's alignment whose address the program takes - a global under `&`, an array, which decays, a block's array and `static` - is refused at its name, where Dumper A refuses it: the converted program would print another address (probes: j2i_p30_aligned_global_addr, j2i_q17_aligned_global_arr, j2i_p15_aligned_local_addr)", timeout = 600)]
+def test_dumper_c_aligned_objects_refused(t : T?) {
+    let tail = ": an alignment past its type's on an object whose address the unit takes is not typed yet"
+    let rows = [
+        ("j2i_p30.c", "#include <stdio.h>\n#include <stdint.h>\nchar c1 = 1;\nint big __attribute__((aligned(4096))) = 5;\nint main(void)\{ printf(\"%d %d\\n\", (int)((uintptr_t)&big % 4096), big + c1); return 0; \}\n", "4:5: `big`{tail}"),
+        ("j2i_q17.c", "#include <stdio.h>\n#include <stdint.h>\nchar c0 = 1;\nlong arr[2] __attribute__((aligned(64))) = \{1, 2\};\nchar c1 = 2;\nint main(void)\{ printf(\"%d %ld\\n\", (int)((uintptr_t)arr % 64), arr[1] + c0 + c1); return 0; \}\n", "4:6: `arr`{tail}"),
+        ("j2i_p15.c", "#include <stdio.h>\n#include <stdint.h>\nint main(void)\{ char pad = 1; char buf[3] __attribute__((aligned(64))) = \{1,2,3\}; static char sb __attribute__((aligned(256)));\n  printf(\"%d %d %d\\n\", (int)((uintptr_t)buf % 64), (int)((uintptr_t)&sb % 256), pad + buf[2]); return 0; \}\n", "3:36: `buf`{tail}")
+    ]
+    for (row in rows) {
+        t |> equal(both_refuse(row._0, row._1), row._2)
+    }
+}
+
+[test(description = "attributes clang ignores at their site or that change nothing for a run - constructor, cleanup, naked and ms_struct on a variable, transparent_union on a struct, annotate, enum_extensibility, flag_enum, format_arg, gcc_struct, no_sanitize, noescape, overloadable, returns_twice, tls_model, unavailable, cold, noinline, always_inline, weak on a definition, section; the neighbours clang accepts of the attributes it rejects - aligned(1), a concatenated section, section, no_sanitize and tls_model on a block's static, weak and cleanup on a parameter, a weak typedef, format and nonnull indexes in bounds, fallthrough before a label, a `weakref` or `alias` the unit never names outside a `sizeof` operand, a shadowing block object or a redeclaration, an object in a section named by a C identifier, an object an `aligned` places past its type's alignment whose address the program never takes - pass through Dumper C, which prints what the native build prints", timeout = 600)]
 def test_dumper_c_attributes_dropped(t : T?) {
     matches_native(t, "attributes")
 }

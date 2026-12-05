@@ -61,6 +61,23 @@ def private has_word(p : CParser; at : int; word : string) : bool {
     return false
 }
 
+//! The alignment the `aligned` attribute named at token `t` asks for: its argument folded by the
+//! integer constant evaluator, 16 with none; 0 from 2^29 bytes on, as clang holds an alignment in
+//! bits in 32 bits, and for a negative one, clang's error before it; -1 with the error set for an argument of no integer constant.
+[arch(at="ARCHITECTURE_RECORDS.md#c-records-attributes")]
+def c_aligned_value(var b : CTypes; var p : CParser; t : int) : int {
+    var v = 16l
+    if (c_spelling(p.unit, t + 1) == "(" && c_spelling(p.unit, t + 2) != ")") {
+        var ty = -1
+        let value = p.attribute_values?[t + 2] ?? -1
+        if (value < 0 || !invoke(b.fold_type, b, p, value, v, ty)) {
+            c_refuse(b, p, t, "an `aligned` attribute of other than an integer constant")
+            return -1
+        }
+    }
+    return v >= 536870912l || v < 0l ? 0 : int(v)
+}
+
 //! What the attributes of list `at` say of a layout: `packed`, and the largest `aligned(N)`
 //! (`aligned` alone is 16, x86-64's largest alignment, `aligned()` too); an argument is the
 //! expression the parser keeps, folded by the integer constant evaluator. False with the error set
@@ -77,17 +94,9 @@ def c_layout_attributes(var b : CTypes; var p : CParser; at : int; var packed : 
                 if (word == "packed" || word == "__packed__") {
                     packed = true
                 } elif (word == "aligned" || word == "__aligned__") {
-                    var v = 16l
-                    if (t + 2 <= node.b && c_spelling(p.unit, t + 1) == "(" && c_spelling(p.unit, t + 2) != ")") {
-                        var ty = -1
-                        let value = p.attribute_values?[t + 2] ?? -1
-                        if (value < 0 || !invoke(b.fold_type, b, p, value, v, ty)) {
-                            c_refuse(b, p, t, "an `aligned` attribute of other than an integer constant")
-                            return false
-                        }
-                    }
-                    // clang holds an alignment in bits in 32 bits: from 2^29 bytes on it is none
-                    aligned = max(aligned, v >= 536870912l ? 0 : int(v))
+                    let v = c_aligned_value(b, p, t)
+                    return false if (v < 0)
+                    aligned = max(aligned, v)
                 }
             }
         }

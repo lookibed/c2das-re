@@ -1360,6 +1360,11 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     // node, so one at a freed node's address never reads that node's
     r.no_address_refs[intptr(x)] = id.automatic || id.thread_local
     r.automatic_refs[intptr(x)] = id.automatic
+    if (id.aligned_at >= 0) {
+        r.aligned_refs[intptr(x)] = int2(id.aligned_at, r.pool[r.unqualified[id.t]].k == "array" ? 1 : 0)
+    } else {
+        r.aligned_refs |> erase(intptr(x))
+    }
     if (id.fold_at >= 0) {
         r.ref_folds[intptr(x)] = (at = id.fold_at, name = x.name)
     } else {

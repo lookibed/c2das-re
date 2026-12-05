@@ -51,6 +51,7 @@ static int wr_redecl(void) __attribute__((weakref("wr_fn_missing")));
 static int wr_redecl(void);
 static int wr_shadow __attribute__((weakref("wr_missing")));
 int g_hooked __attribute__((section("hk"))) = 20;
+long g_page __attribute__((aligned(4096))) = 21;
 static int fall(int r) {
     switch (r) {
     case 0: r = 1; __attribute__((fallthrough));
@@ -87,7 +88,9 @@ int main(void) {
     printf("%d %d %d\n", (int)sizeof(wr_sized), (int)sizeof(wr_fn()), al_target());
     {
         int wr_shadow = 18;
-        printf("%d %d\n", wr_shadow, g_hooked);
+        int v_aligned __attribute__((aligned(64))) = 22;
+        g_page += v_aligned;
+        printf("%d %d %ld\n", wr_shadow, g_hooked, g_page);
     }
     return 0;
 }

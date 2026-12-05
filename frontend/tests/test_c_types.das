@@ -665,6 +665,40 @@ def test_attribute_startup_sections(t : T?) {
     }
 }
 
+[test(description = "an object an `aligned` places past its type's alignment - its own, an `aligned` typedef's - at file scope, in a block, `static` or not, or a parameter is refused once the unit takes its address: under `&`, of a member or an element, or any reference to an array, which decays; at its name, a parameter's at the attribute. An object whose address the unit never takes, a natural alignment, a `sizeof` operand, a shadowing local and a struct copy convert")]
+def test_attribute_aligned_objects(t : T?) {
+    let tail = ": an alignment past its type's on an object whose address the unit takes is not typed yet"
+    let m = "\nint main(void) \{ return 0; \}"
+    // probes: j2i_p30_aligned_global_addr, j2i_q17_aligned_global_arr, j2i_al_arr_index, j2i_al_member_addr, j2i_al_ptr_escape, j2i_q18_aligned_static_local_lowbits,
+    // j2i_al_auto_addr, j2i_p15_aligned_local_addr, j2i_al_typedef_addr, j2i_al_param_addr (native 0 for each address; main and the old head convert another value)
+    for (row in [("int big __attribute__((aligned(4096))) = 5;\nint *p = &big;", "1:5: `big`"),
+                 ("long arr[2] __attribute__((aligned(64))) = \{ 1, 2 \};\nlong f(void) \{ return arr[1]; \}", "1:6: `arr`"),
+                 ("struct P \{ int a, b; \};\nstruct P s __attribute__((aligned(256)));\nint *f(void) \{ return &s.b; \}", "2:10: `s`"),
+                 ("struct P \{ int a[2]; \};\nstruct P s __attribute__((aligned(256)));\nint f(void) \{ return s.a[1]; \}", "2:10: `s`"),
+                 ("int f(void) \{ int x __attribute__((aligned(64))) = 3; int *p = &x; return *p; \}", "1:19: `x`"),
+                 ("int f(void) \{ static char sb __attribute__((aligned(256))); return (int)(long)&sb; \}", "1:27: `sb`"),
+                 ("int f(void) \{ char buf[3] __attribute__((aligned(64))) = \{ 1, 2, 3 \}; return buf[2]; \}", "1:20: `buf`"),
+                 ("typedef int ai __attribute__((aligned(64)));\nai x;\nint *p = &x;", "2:4: `x`"),
+                 ("int f(char c, int p __attribute__((aligned(64)))) \{ return (int)(long)&p + c; \}", "1:36: `p`")]) {
+        t |> equal(types_of("{row._0}{m}"), "error: t.c:{row._1}{tail}", row._0)
+    }
+    // probes: j2i_al_global_noaddr, j2i_al_auto_noaddr, j2i_al_block_static_noaddr, j2i_al_struct_copy, j2i_al_natural, j2i_al_sizeof_addr, j2i_al_shadow,
+    // j2i_al_typedef_noaddr, j2i_al_param_noaddr, j2i_al_arr_sizeof: converted output = native
+    for (row in ["int big __attribute__((aligned(4096))) = 5;\nint f(void) \{ big += 2; return big; \}",
+                 "int f(void) \{ int x __attribute__((aligned(64))) = 3; x *= 5; return x; \}",
+                 "int f(void) \{ static char sb __attribute__((aligned(256))) = 4; return ++sb; \}",
+                 "struct P \{ int a, b; \};\nstruct P s __attribute__((aligned(256)));\nint f(void) \{ struct P t = s; return t.a; \}",
+                 "int four __attribute__((aligned(4))) = 3;\nint one __attribute__((aligned(1))) = 4;\nint *p = &four, *q = &one;",
+                 "int x __attribute__((aligned(64))) = 3;\nunsigned long f(void) \{ return sizeof(&x); \}",
+                 "int arr[4] __attribute__((aligned(64)));\nunsigned long f(void) \{ return sizeof arr / sizeof arr[0]; \}",
+                 "int x __attribute__((aligned(64))) = 3;\nint f(void) \{ int x = 4; int *p = &x; return *p; \}",
+                 "typedef int ai __attribute__((aligned(64)));\nai x;\nint f(void) \{ return x + 1; \}",
+                 "int f(char c, int p __attribute__((aligned(64)))) \{ return c + p * 3; \}"]) {
+        let got = types_of("{row}{m}")
+        t |> equal(find(got, "error"), -1, "{row}: {got}")
+    }
+}
+
 [test(description = "a reference to a `weakref` or `alias` name no run reaches is a reference all the same, so the attribute is refused at its name: in an arm or operand a constant condition skips, after a `return` or `break`, in a `case` a constant switch skips, under a label no `goto` names, in a static function or object nothing names; char, unsigned and enumerator conditions alike")]
 def test_attribute_reference_dead_code(t : T?) {
     let w = "static int v __attribute__((weakref(\"x\")));\n"

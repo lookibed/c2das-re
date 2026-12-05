@@ -26,6 +26,7 @@ struct CId {
     automatic : bool    //!< a parameter or a block-scope object of automatic storage, whose address is no constant
     thread_local : bool //!< a `_Thread_local` object, whose address is no constant either
     fold_at : int = -1  //!< a `const` arithmetic object's value clang's evaluator folds: its index in `CTypes.const_folds`; -1 for none
+    aligned_at : int = -1   //!< an object an alignment past its type's places: the token it is refused at once the unit takes its address; -1 for none
 }
 
 //! The C-IR type table of one unit as Dumper A builds it (`ARCHITECTURE_TYPES.md`): every type a
@@ -80,6 +81,8 @@ struct CTypes {
     aliased_names : table<string>           //!< the names a file-scope declaration carrying `weakref` declares
     alias_targets : table<string; string>   //!< per name a file-scope declaration carrying `alias` declares, the target its string names
     references : table<string; int>         //!< per name an `alias` or `weakref` converts on, the attribute's token, refused where the program uses the name
+    aligned_refs : table<uint64; int2>      //!< per reference node built (by its address) to an object `CId.aligned_at` marks, that token and whether the object is an array
+    aligned_names : table<int; string>      //!< per token `CId.aligned_at` holds, the object's name as the source spells it
     startup_statics : table<string; int>    //!< per file-scope static no `used` marks, in a section the C runtime calls through, the `section`'s token, refused where the unit names it
     definitions : table<string; int>        //!< per file-scope name, what its declarations so far made (`DEFINES_*`)
     hoisted_names : table<string>           //!< the names of the statics hoisted so far
@@ -187,6 +190,8 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.alias_targets |> clear()
     b.references |> clear()
     b.startup_statics |> clear()
+    b.aligned_refs |> clear()
+    b.aligned_names |> clear()
     b.definitions |> clear()
     b.err = ""
     b.rejected = false

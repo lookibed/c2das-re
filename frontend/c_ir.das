@@ -584,6 +584,37 @@ def private alignment_unread(var r : CIr; var p : CParser; specs, id : int) : bo
     return false
 }
 
+// the token an object of pool type `t` is refused at once the unit takes its address, declared by
+// specifiers `specs` of pool type `base`, attribute list `after` and declarator `d` named at `name`,
+// when an alignment past its type's places it: its own largest `aligned` (at that attribute where
+// `at_attribute`, else at `name`) or an `aligned` typedef's (at `name`); -1 for none, -2 with the
+// error set
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private raised_alignment(var r : CIr; var p : CParser; specs, after, d, base, t, name : int; at_attribute : bool) : int {
+    var own = 0
+    var own_at = -1
+    var failed = false
+    c_each_attribute_of(p, specs, after, d) $(a) {
+        let word = c_spelling(p.unit, a)
+        if (!failed && (word == "aligned" || word == "__aligned__")) {
+            let v = c_aligned_value(r, p, a)
+            failed = v < 0
+            if (v > own) {
+                own = v
+                own_at = a
+            }
+        }
+    }
+    return -2 if (failed)
+    let natural = c_type_align(r, t)
+    let at = own > natural && at_attribute ? own_at : name
+    let raised = own > natural || c_typedef_alignment(r, p, specs, base, t, 0).x > natural
+    if (raised) {
+        r.aligned_names[at] = c_spelling(p.unit, name)
+    }
+    return raised ? at : -1
+}
+
 // the name of the first `fallthrough` among attributes `at`, -1 for none
 def private fallthrough_name(p : CParser; at : int) : int {
     var found = -1
@@ -821,11 +852,13 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         }
         t = object_type(r, p, t, id, local, is_extern)
         return false if (t < 0 || !alignment_unread(r, p, n.a, id))
+        let aligned_at = raised_alignment(r, p, n.a, p.ast.nodes[id].d, d, base, t, name_tok(p, d, p.ast.nodes[id].tok), false)
+        return false if (aligned_at == -2)
         let ti = c_types_use(r, t)
         let global = empty(fn)
         let linked = object_name(r, p, name, global, is_static, is_extern, p.ast.nodes[id].tok)
         return false if (empty(linked))
-        c_ir_bind(r, sym, CId(t = t, old_style = -1, name = linked, automatic = !global && !is_static && !is_extern, thread_local = has_storage(p, n.a, CTok.THREAD_LOCAL)))
+        c_ir_bind(r, sym, CId(t = t, old_style = -1, name = linked, automatic = !global && !is_static && !is_extern, thread_local = has_storage(p, n.a, CTok.THREAD_LOCAL), aligned_at = aligned_at))
         let init = p.ast.nodes[id].b
         var value : CirExpr? = null
         return false if (!object_initializer(r, p, init, t, sym, global, global || is_static, value))
@@ -1210,9 +1243,13 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
         var param = p.ast.nodes[f].b
         var at = 0
         while (ok && param >= 0) {
-            let psym = c_declarator_name(p.ast, p.ast.nodes[param].b)
+            let pn = p.ast.nodes[param]
+            let psym = c_declarator_name(p.ast, pn.b)
             if (psym >= 0) {
-                c_ir_bind(r, psym, CId(t = c_param_type(r, p, param), old_style = -1, name = cd.params[at].name, automatic = true))
+                let pt = c_param_type(r, p, param)
+                let aligned_at = raised_alignment(r, p, pn.a, pn.c, pn.b, c_specifier_type(r, p, pn.a), pt, name_tok(p, pn.b, pn.tok), true)
+                ok = aligned_at != -2
+                c_ir_bind(r, psym, CId(t = pt, old_style = -1, name = cd.params[at].name, automatic = true, aligned_at = aligned_at))
             }
             at++
             param = p.ast.nodes[param].next
@@ -1327,18 +1364,27 @@ def c_ir_unit_error(var r : CIr; var p : CParser; u : int) : string {
     return prefix >= 0 && !c_ir_unit(r, p, prefix) && r.rejected ? "builder: {r.err}" : "parser: {p.err}"
 }
 
-// the first `alias` or `weakref` token of `linked` (per C-IR name an `alias` or `weakref` converts
-// on) a reference node under expression `x` names, a parameter's or a block's automatic object's
-// aside, or `at` when it comes first
-def private first_reference(r : CIr; linked : table<string; int>; x : CirExpr?; at : int) : int {
+// the earlier of tokens `a` and `b`, -1 for none
+def private earliest(a, b : int) : int => a < 0 || (b >= 0 && b < a) ? b : a
+
+// the first token under expression `x` a reference node refuses: the `alias` or `weakref` token of
+// `linked` (per C-IR name an `alias` or `weakref` converts on) the node names, a parameter's or a
+// block's automatic object's aside, and an object `CId.aligned_at` marks where the node is an array
+// or `address` holds (its address taken: under `&`, an array's decay, and the base of a `.` member or
+// an index whose address is taken); `at` when it comes first
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private first_reference(r : CIr; linked : table<string; int>; x : CirExpr?; at : int; address : bool = false) : int {
     return at if (x == null)
     var first = at
-    if (x.e == "ref" && !(r.automatic_refs?[intptr(x)] ?? false)) {
-        let t = linked?[x.name] ?? -1
-        first = t >= 0 && (first < 0 || t < first) ? t : first
+    if (x.e == "ref") {
+        let aligned = r.aligned_refs?[intptr(x)] ?? int2(-1, 0)
+        first = earliest(first, (r.automatic_refs?[intptr(x)] ?? false) ? -1 : linked?[x.name] ?? -1)
+        first = address || aligned.y != 0 ? earliest(first, aligned.x) : first
     }
-    first = first_reference(r, linked, x.a, first_reference(r, linked, x.b, first_reference(r, linked, x.c, first_reference(r, linked, x.fn, first))))
-    first = first_reference(r, linked, x.base, first_reference(r, linked, x.i, first_reference(r, linked, x.list, first_reference(r, linked, x.init, first))))
+    let taken = (x.e == "un" && x.op == "addr") || (x.e == "cast" && x.cast_kind == "ArrayToPointerDecay")
+    let through = address && ((x.e == "member" && !x.arrow) || x.e == "index")
+    first = first_reference(r, linked, x.a, first_reference(r, linked, x.b, first_reference(r, linked, x.c, first_reference(r, linked, x.fn, first))), taken)
+    first = first_reference(r, linked, x.base, first_reference(r, linked, x.i, first_reference(r, linked, x.list, first_reference(r, linked, x.init, first))), through)
     for (arg in x.args) {
         first = first_reference(r, linked, arg, first)
     }
@@ -1365,7 +1411,7 @@ def private first_reference_in(r : CIr; linked : table<string; int>; s : CirStmt
 // through that a reference names
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def private references_unread(var r : CIr; p : CParser) : bool {
-    return true if (empty(r.references) && empty(r.startup_statics))
+    return true if (empty(r.references) && empty(r.startup_statics) && empty(r.aligned_names))
     var linked <- {for (c_name, t in keys(r.references), values(r.references)); r.linkage_names?[c_name] ?? c_name => t}
     for (c_name, t in keys(r.startup_statics), values(r.startup_statics)) {
         linked[r.linkage_names?[c_name] ?? c_name] = t
@@ -1376,7 +1422,11 @@ def private references_unread(var r : CIr; p : CParser) : bool {
         at = first_reference_in(r, linked, d.body, at)
     }
     return true if (at < 0)
-    c_refuse(r, p, at, "the attribute '{c_spelling(p.unit, at)}', which acts outside the C-IR,")
+    if (key_exists(r.aligned_names, at)) {
+        c_refuse(r, p, at, "`{r.aligned_names?[at] ?? ""}`: an alignment past its type's on an object whose address the unit takes")
+    } else {
+        c_refuse(r, p, at, "the attribute '{c_spelling(p.unit, at)}', which acts outside the C-IR,")
+    }
     return false
 }
 
