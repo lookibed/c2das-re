@@ -631,31 +631,88 @@ def private holds_address(x : CirExpr?) : bool {
 
 // false with the refusal set when a `#pragma clang section` places object `name` of static storage
 // and pool type `t`, initialized by `init`, declared at name token `tok`, in a section the C runtime
-// calls through: a definition takes the pragma's sections in force at its name, an `extern`
-// declaration's not reaching it, and an explicit `section` overrides them; the object's kind picks one -
-// `rodata` or `relro` for a `const` one, by its relocation, `bss` for a zero one, `data` for
-// another. A block's `static` is refused at once, a file-scope name noted for the unit's end
+// calls through: per kind the first tentative or real definition up to the real definition gives
+// the section in force at its name, an `extern` declaration's or a later tentative's not reaching
+// it, and an explicit `section` overrides them; the object's kind picks one by the latest
+// definition - `rodata` or `relro` for a `const` one, by its relocation, `bss` for a zero one,
+// `data` for another. A block's `static` is refused at once, a file-scope name noted for the
+// unit's end at the declaration that gave the section
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def private object_pragma_section(var r : CIr; p : CParser; name : string; tok, t : int; in_block, declaration_only : bool; init : CirExpr?) : bool {
-    return true if (declaration_only || (!in_block && key_exists(r.explicit_sections, name)))
+    return true if (declaration_only || (!in_block && (key_exists(r.explicit_sections, name) || key_exists(r.pragma_defined, name))))
     let zero = zero_initializer(init)
     let constant = (r.quals[t] & C_CONST) != 0 || (r.pool[r.unqualified[t]].k == "array" && (r.quals[r.pool[r.unqualified[t]].elem] & C_CONST) != 0)
     var startup = ""
+    var at = tok
     for (kind in ["bss", "data", "rodata", "relro"]) {
         let picked = constant ? kind == (holds_address(init) ? "relro" : "rodata") : kind == "bss" ? zero != 0 : kind == "data" && zero != 1
-        let section = pragma_section(p, kind, tok)
-        if (picked && empty(startup) && c_startup_section_name(section)) {
-            startup = section
+        let key = "{name}\n{kind}"
+        let own = pragma_section(p, kind, tok)
+        if (!in_block && !empty(own) && !key_exists(r.pragma_kinds, key)) {
+            r.pragma_kinds[key] = (at = tok, section = own)
+        }
+        let given = in_block ? (at = tok, section = own) : r.pragma_kinds?[key] ?? (at = tok, section = "")
+        if (picked && empty(startup) && c_startup_section_name(given.section, is_msvc(r.tu.target))) {
+            startup = given.section
+            at = given.at
         }
     }
-    return true if (empty(startup))
-    if (in_block) {
+    if (in_block && !empty(startup)) {
         c_refuse(r, p, tok, "`{name}`: the section '{startup}' a `#pragma clang section` gives it, which acts outside the C-IR,")
         return false
     }
-    r.startup_sections[name] = tok
-    r.pragma_placed[tok] = startup
+    return true if (in_block)
+    if (init != null) {
+        r.pragma_defined |> insert(name)
+    }
+    r.startup_sections |> erase(name)
+    if (!empty(startup)) {
+        r.startup_sections[name] = at
+        r.pragma_placed[at] = startup
+    }
     return true
+}
+
+// object init-declarator `id` of specifiers `specs` (pool type `base`) and pool type `t`, declaring
+// `sym` (`name`) in function `fn` ("" at file scope) at `at`, `after_definition` where a definition
+// of the name came before: bound, its C-IR declaration built into `into`; false with the error set
+def private object_declaration(var r : CIr; var p : CParser; specs, id, base, t, sym : int; name, fn : string; is_static, is_extern, after_definition : bool; at : CirLoc; var into : array<CirStmt?>) : bool {
+    let d = p.ast.nodes[id].a
+    let local = !empty(fn)
+    let automatic = local && !is_static && !is_extern
+    let aligned_at = (automatic || !after_definition) ? raised_alignment(r, p, specs, p.ast.nodes[id].d, d, base, t, name_tok(p, d, p.ast.nodes[id].tok), false) : -1
+    return false if (aligned_at == -2)
+    let ti = c_types_use(r, t)
+    let global = empty(fn)
+    let linked = object_name(r, p, name, global, is_static, is_extern, p.ast.nodes[id].tok)
+    return false if (empty(linked))
+    c_ir_bind(r, sym, CId(t = t, old_style = -1, name = linked, automatic = automatic, thread_local = has_storage(p, specs, CTok.THREAD_LOCAL), aligned_at = aligned_at))
+    if (aligned_at >= 0 && !automatic && !key_exists(r.aligned_objects, linked)) {
+        // an `aligned` on any declaration before the definition is the object's, read by the references to its C-IR name
+        r.aligned_objects[linked] = int2(aligned_at, r.pool[r.unqualified[t]].k == "array" ? 1 : 0)
+    }
+    let init = p.ast.nodes[id].b
+    var value : CirExpr? = null
+    return false if (!object_initializer(r, p, init, t, sym, global, global || is_static, value))
+    if (!static_object_sections(r, p, specs, name, name_tok(p, d, p.ast.nodes[id].tok), t, local, is_static, is_extern, init < 0, value)) {
+        delete_expr(value)
+        return false
+    }
+    var dims <- table_dims(r, p, d, t)
+    var g = new CirDecl(k = "global", name = linked, c_name = name, t = ti, is_static = key_exists(r.linkage_names, name), init = value, loc = at)
+    g.dims <- dims
+    variable(r, g, sym, global, is_static, is_extern, init < 0, into)
+    if (empty(fn) || is_extern) {
+        r.declared[sym] = true
+    }
+    return true
+}
+
+// `object_pragma_section` for an object declared by specifiers `specs` of static storage - at file
+// scope, `static` or `extern` - and no thread's own; true for any other
+def private static_object_sections(var r : CIr; p : CParser; specs : int; name : string; tok, t : int; local, is_static, is_extern, no_initializer : bool; init : CirExpr?) : bool {
+    return true if ((local && !is_static && !is_extern) || has_storage(p, specs, CTok.THREAD_LOCAL))
+    return object_pragma_section(r, p, name, tok, t, local && is_static, is_extern && no_initializer, init)
 }
 
 // the token an object of pool type `t` is refused at once the unit takes its address, declared by
@@ -927,34 +984,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
             continue
         }
         t = object_type(r, p, t, id, local, is_extern)
-        return false if (t < 0 || !alignment_unread(r, p, n.a, id))
-        let automatic = local && !is_static && !is_extern
-        let aligned_at = (automatic || !after_definition) ? raised_alignment(r, p, n.a, p.ast.nodes[id].d, d, base, t, name_tok(p, d, p.ast.nodes[id].tok), false) : -1
-        return false if (aligned_at == -2)
-        let ti = c_types_use(r, t)
-        let global = empty(fn)
-        let linked = object_name(r, p, name, global, is_static, is_extern, p.ast.nodes[id].tok)
-        return false if (empty(linked))
-        c_ir_bind(r, sym, CId(t = t, old_style = -1, name = linked, automatic = automatic, thread_local = has_storage(p, n.a, CTok.THREAD_LOCAL), aligned_at = aligned_at))
-        if (aligned_at >= 0 && !automatic && !key_exists(r.aligned_objects, linked)) {
-            // an `aligned` on any declaration before the definition is the object's, read by the references to its C-IR name
-            r.aligned_objects[linked] = int2(aligned_at, r.pool[r.unqualified[t]].k == "array" ? 1 : 0)
-        }
-        let init = p.ast.nodes[id].b
-        var value : CirExpr? = null
-        return false if (!object_initializer(r, p, init, t, sym, global, global || is_static, value))
-        let static_storage = global || is_static || is_extern
-        if (static_storage && !has_storage(p, n.a, CTok.THREAD_LOCAL) && !object_pragma_section(r, p, name, name_tok(p, d, p.ast.nodes[id].tok), t, local && is_static, is_extern && init < 0, value)) {
-            delete_expr(value)
-            return false
-        }
-        var dims <- table_dims(r, p, d, t)
-        var g = new CirDecl(k = "global", name = linked, c_name = name, t = ti, is_static = key_exists(r.linkage_names, name), init = value, loc = at)
-        g.dims <- dims
-        variable(r, g, sym, global, is_static, is_extern, init < 0, into)
-        if (empty(fn) || is_extern) {
-            r.declared[sym] = true
-        }
+        return false if (t < 0 || !alignment_unread(r, p, n.a, id) || !object_declaration(r, p, n.a, id, base, t, sym, name, fn, is_static, is_extern, after_definition, at, into))
     }
     return true
 }
@@ -1260,9 +1290,10 @@ def private function_names(var r : CIr; var p : CParser; name : string; f, body 
 // function definition `def_node`: its type (an old-style one's parameters promoted, as clang types
 // it), each parameter, then its body; the function's declaration after the statics its body hoists
 // the parameters of old-style definition `n`'s function declarator `f`, each typed by its
-// declaration list, into `typed` and `names`, and the promoted types its calls convert by into
-// `r.old_style`; false with the error set for one the builder does not type
-def private old_style_types(var r : CIr; var p : CParser; n : CNodeRec; f : int; var typed : array<int>; var names : array<string>) : bool {
+// declaration list, into `typed` and `names`, the token each is refused at once the unit takes its
+// address (`raised_alignment`, -1 for none) into `aligned`, and the promoted types its calls convert
+// by into `r.old_style`; false with the error set for one the builder does not type
+def private old_style_types(var r : CIr; var p : CParser; n : CNodeRec; f : int; var typed : array<int>; var names : array<string>; var aligned : array<int>) : bool {
     var param = p.ast.nodes[f].b
     while (param >= 0) {
         let typing = p.ast.nodes[param].b
@@ -1274,12 +1305,27 @@ def private old_style_types(var r : CIr; var p : CParser; n : CNodeRec; f : int;
         return false if (!c_plain_attributes(r, p, p.ast.nodes[typed_by].d, true))
         let pt = c_parameter_type(r, p, p.ast.nodes[old].a, typing)
         return false if (pt < 0)
+        let specs = p.ast.nodes[old].a
+        let base = c_specifier_type(r, p, specs)
+        let aligned_at = raised_alignment(r, p, specs, p.ast.nodes[typed_by].d, typing, base, pt, name_tok(p, typing, p.ast.nodes[typed_by].tok), true)
+        return false if (aligned_at == -2)
+        aligned |> push(aligned_at)
         typed |> push(pt)
         names |> push(c_symbol_text(p.unit, p.ast.nodes[param].a))
         r.old_style |> push(c_promoted(r, pt))
         param = p.ast.nodes[param].next
     }
     return true
+}
+
+// the parameters `old_style_types` typed, named and placed into `params`, each bound in the open scope
+def private old_style_parameters(var r : CIr; var p : CParser; var params : array<CirParam>; typed : array<int>; names : array<string>; aligned : array<int>) {
+    params |> reserve(length(typed))
+    for (pt, pname, aligned_at in typed, names, aligned) {
+        let local = local_name(r, pname)
+        params |> push(CirParam(name = local, t = c_types_use(r, pt)))
+        c_ir_bind(r, c_symbol(p.unit, pname), CId(t = pt, old_style = -1, name = local, automatic = true, aligned_at = aligned_at))
+    }
 }
 
 [arch(at="ARCHITECTURE_TYPES.md#c-types-order")]
@@ -1293,7 +1339,8 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     return false if (!judged(r, p, n.a, n.b, CAttrSite.FUNCTION, false, -1, true) || !type_attributes_named(r, p, n.a, n.b) || redeclares_constant_p(r, p, name, name_tok(p, d, n.tok)))
     var typed : array<int>
     var names : array<string>
-    return false if (old_style && !old_style_types(r, p, n, f, typed, names))
+    var aligned : array<int>
+    return false if (old_style && !old_style_types(r, p, n, f, typed, names, aligned))
     r.anchor_at = loc_of(p, name_tok(p, d, n.tok))
     return false if (!c_tag_definitions(r, p, n.a, false))
     let spelled = c_declarator_type(r, p, c_specifier_type(r, p, n.a), d, false)
@@ -1306,7 +1353,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     var cd = new CirDecl(k = "func", name = linked, c_name = name, t = ti, is_static = key_exists(r.linkage_names, name), loc = loc_of(p, name_tok(p, d, n.tok)))
     r.declared[sym] = true
     let text = pragma_section(p, "text", name_tok(p, d, n.tok))
-    if (c_startup_section_name(text) && !key_exists(r.explicit_sections, name)) {
+    if (c_startup_section_name(text, is_msvc(r.tu.target)) && !key_exists(r.explicit_sections, name)) {
         // a function definition takes the text section of the pragma in force at its name, an explicit `section` overriding it
         r.startup_sections[name] = name_tok(p, d, n.tok)
         r.pragma_placed[name_tok(p, d, n.tok)] = text
@@ -1324,12 +1371,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     c_types_scope_open(r)
     var ok = true
     if (old_style) {
-        cd.params |> reserve(length(typed))
-        for (pt, pname in typed, names) {
-            let local = local_name(r, pname)
-            cd.params |> push(CirParam(name = local, t = c_types_use(r, pt)))
-            c_ir_bind(r, c_symbol(p.unit, pname), CId(t = pt, old_style = -1, name = local, automatic = true))
-        }
+        old_style_parameters(r, p, cd.params, typed, names, aligned)
     } else {
         ok = parameters(r, p, f, cd.params, true)
         var param = p.ast.nodes[f].b
@@ -1339,7 +1381,8 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
             let psym = c_declarator_name(p.ast, pn.b)
             if (psym >= 0) {
                 let pt = c_param_type(r, p, param)
-                let aligned_at = raised_alignment(r, p, pn.a, pn.c, pn.b, c_specifier_type(r, p, pn.a), pt, name_tok(p, pn.b, pn.tok), true)
+                let base = c_specifier_type(r, p, pn.a)
+                let aligned_at = raised_alignment(r, p, pn.a, pn.c, pn.b, base, pt, name_tok(p, pn.b, pn.tok), true)
                 ok = aligned_at != -2
                 c_ir_bind(r, psym, CId(t = pt, old_style = -1, name = cd.params[at].name, automatic = true, aligned_at = aligned_at))
             }

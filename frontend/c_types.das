@@ -89,6 +89,8 @@ struct CTypes {
     explicit_sections : table<string>       //!< the file-scope names a declaration gives a `section` attribute
     defined_with : table<string>            //!< per file-scope name defined so far, `<name>\n<word>` for each attribute its definition carries
     pragma_placed : table<int; string>      //!< per name token `startup_sections` holds for a `#pragma clang section`, the section it names
+    pragma_kinds : table<string; tuple<at : int; section : string>> //!< per `<name>\n<kind>` of a file-scope object, the first tentative or real definition's `#pragma clang section` of that kind: its name token and the section
+    pragma_defined : table<string>          //!< the file-scope objects a real definition the pragma sections were read at defined
     definitions : table<string; int>        //!< per file-scope name, what its declarations so far made (`DEFINES_*`)
     hoisted_names : table<string>           //!< the names of the statics hoisted so far
     fn_all_locals : table<string>           //!< the parameter and variable names of the function being read, renames included
@@ -199,6 +201,8 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.explicit_sections |> clear()
     b.defined_with |> clear()
     b.pragma_placed |> clear()
+    b.pragma_kinds |> clear()
+    b.pragma_defined |> clear()
     b.aligned_refs |> clear()
     b.aligned_names |> clear()
     b.aligned_objects |> clear()
@@ -1204,9 +1208,8 @@ let private DEFINES_ALIAS = 3 //!< an `alias` or a `weakref`
 //! definition of the name (a body or an initializer) came before, carrying no attribute of that
 //! kind; clang warns that the attribute must precede the definition.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def c_attribute_after_definition(b : CTypes; name, word : string) : bool {
-    return (b.definitions?[name] ?? 0) == DEFINES_DEFINITION && word != "alias" && word != "weakref" && word != "ifunc" && !key_exists(b.defined_with, "{name}\n{word}")
-}
+def c_attribute_after_definition(b : CTypes; name, word : string) : bool =>
+    (b.definitions?[name] ?? 0) == DEFINES_DEFINITION && word != "alias" && word != "weakref" && word != "ifunc" && !key_exists(b.defined_with, "{name}\n{word}")
 
 // clang's redefinition error of file-scope declaration `decl` whose attributes hold an `alias` or
 // `weakref` (`aliasing`), or which defines a name one of those defined, at its name; noted as made
@@ -1226,10 +1229,10 @@ def private redefinition_error(var b : CTypes; decl : CAttrDecl; aliasing : bool
     return (at = -1, what = "")
 }
 
-// whether `section` attribute `t` names a section the C runtime calls through at startup or exit
-// (`c_startup_section_name`); a name spelled with an escape is taken as one
+// whether `section` attribute `t` names a section the C runtime of target `msvc` calls through at
+// startup or exit (`c_startup_section_name`); a name spelled with an escape is taken as one
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def private startup_section(p : CParser; t : int) : bool {
+def private startup_section(p : CParser; t : int; msvc : bool) : bool {
     let args <- attribute_arguments(p, t)
     return false if (length(args) != 1)
     var plain = true
@@ -1242,15 +1245,15 @@ def private startup_section(p : CParser; t : int) : bool {
             k++
         }
     }
-    return !plain || c_startup_section_name(name)
+    return !plain || c_startup_section_name(name, msvc)
 }
 
 //! Whether section `name` is one the C runtime calls through at startup or exit: `.init_array`,
 //! `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, each alone or with a `.`
-//! suffix, or msvc's `.CRT$` ones.
+//! suffix, or under the `msvc` target the `.CRT$` ones.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def c_startup_section_name(name : string) : bool {
-    return true if (starts_with(name, ".CRT$"))
+def c_startup_section_name(name : string; msvc : bool) : bool {
+    return msvc if (starts_with(name, ".CRT$"))
     for (run in [".init_array", ".fini_array", ".preinit_array", ".ctors", ".dtors", ".init", ".fini"]) {
         return true if (name == run || starts_with(name, "{run}."))
     }
@@ -1291,7 +1294,7 @@ def c_judged_attributes(var b : CTypes; var p : CParser; specs, id : int; decl :
         aliasing ||= word == "alias" || word == "weakref"
         let ignored = file_scope && c_attribute_after_definition(b, decl.name, word)
         let sectioned = !ignored && word == "section" && (decl.site == CAttrSite.FUNCTION || decl.site == CAttrSite.STATIC_OBJECT)
-        let runs = sectioned && startup_section(p, t)
+        let runs = sectioned && startup_section(p, t, is_msvc(b.tu.target))
         let refuses = !ignored && refused < 0 && c_attribute_verdict(c_spelling(p.unit, t), decl.site, decl.defined) == CAttrVerdict.REFUSE
         if (sectioned && file_scope) {
             // the latest declaration's section is the one clang emits the name in

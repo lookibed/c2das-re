@@ -629,7 +629,7 @@ def test_attribute_reference_anywhere(t : T?) {
     t |> equal(find(api, "error"), -1, api)
 }
 
-[test(description = "a section the C runtime calls through at startup or exit - `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, a `.`-suffixed one, msvc's `.CRT$` ones - on a function or a variable of static storage clang emits loses its call in the converted program, so the `section` is refused at its name: at once for an external, a `used` or a block's one, for a file-scope static once the unit names it; another section name is dropped")]
+[test(description = "a section the C runtime calls through at startup or exit - `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, a `.`-suffixed one, under msvc its `.CRT$` ones - on a function or a variable of static storage clang emits loses its call in the converted program, so the `section` is refused at its name: at once for an external, a `used` or a block's one, for a file-scope static once the unit names it; another section name is dropped")]
 def test_attribute_startup_sections(t : T?) {
     let tail = ", which acts outside the C-IR, is not typed yet"
     let fn = "static void k(void) \{ \}\n"
@@ -647,11 +647,14 @@ def test_attribute_startup_sections(t : T?) {
                  ("__attribute__((section(\".init\"))) void k(void) \{ \}", "1:16: the attribute 'section'"),
                  ("void k(void) __attribute__((section(\".fini\")));\nvoid k(void) \{ \}", "1:29: the attribute 'section'"),
                  ("{fn}int f(void) \{ __attribute__((section(\".init_array\"))) static void (*fp)(void) = k; return 0; \}", "2:30: the attribute 'section'"),
-                 ("{fn}__attribute__((used, section(\".CRT$XCU\"))) static void (*fp)(void) = k;", "2:22: the attribute 'section'"),
+                 ("{fn}__attribute__((used, section(\".ctors.65535\"))) static void (*fp)(void) = k;", "2:22: the attribute 'section'"),
                  ("{fn}__attribute__((section(\".init_array\"))) static void (*fp)(void) = k;\nint g(void) \{ return fp != 0; \}", "2:16: the attribute 'section'"),
                  ("static int v __attribute__((weakref(\"x\")));\nstatic void h(void) \{ (void)(&v != 0); \}\n__attribute__((used, section(\".init_array\"))) static void (*fp)(void) = h;", "1:29: the attribute 'weakref'")]) {
         t |> equal(types_of("{row._0}{m42}"), "error: t.c:{row._1}{tail}", row._0)
     }
+    // probe: j2j_sec_ctors_prio (native 7|42) above; msvc's CRT calls its `.CRT$X?` sections, linux runs none (probe: j2j_sec_crt_xcu, native 42)
+    t |> equal(types_of("{fn}__attribute__((used, section(\".CRT$XCU\"))) static void (*fp)(void) = k;{m42}", true), "error: t.c:2:22: the attribute 'section'{tail}")
+    t |> equal(find(types_of("{fn}__attribute__((used, section(\".CRT$XCU\"))) static void (*fp)(void) = k;{m42}"), "error"), -1)
     // a file-scope static nothing names and no `used` marks clang does not emit, so no startup call is lost (probe: j2h_sec_init_array)
     for (row in ["{fn}__attribute__((section(\".init_array\"))) static void (*fp)(void) = k;", "{fn}__attribute__((section(\".ctors\"))) static void (*fp)(void) = k;",
                  "__attribute__((section(\".init\"))) static void k(void) \{ \}"]) {
@@ -666,7 +669,7 @@ def test_attribute_startup_sections(t : T?) {
     }
 }
 
-[test(description = "an object an `aligned` places past its type's alignment - its own, an `aligned` typedef's - at file scope, in a block, `static` or not, or a parameter is refused once the unit takes its address: under `&`, of a member or an element, or any reference to an array, which decays; at its name, a parameter's at the attribute. An object whose address the unit never takes, a natural alignment, a `sizeof` operand, a shadowing local and a struct copy convert")]
+[test(description = "an object an `aligned` places past its type's alignment - its own, an `aligned` typedef's - at file scope, in a block, `static` or not, or a parameter, an old-style one too, is refused once the unit takes its address: under `&`, of a member or an element, or any reference to an array, which decays; at its name, a parameter's at the attribute. An object whose address the unit never takes, a natural alignment, a `sizeof` operand, a shadowing local and a struct copy convert")]
 def test_attribute_aligned_objects(t : T?) {
     let tail = ": an alignment past its type's on an object whose address the unit takes is not typed yet"
     let m = "\nint main(void) \{ return 0; \}"
@@ -680,7 +683,10 @@ def test_attribute_aligned_objects(t : T?) {
                  ("int f(void) \{ static char sb __attribute__((aligned(256))); return (int)(long)&sb; \}", "1:27: `sb`"),
                  ("int f(void) \{ char buf[3] __attribute__((aligned(64))) = \{ 1, 2, 3 \}; return buf[2]; \}", "1:20: `buf`"),
                  ("typedef int ai __attribute__((aligned(64)));\nai x;\nint *p = &x;", "2:4: `x`"),
-                 ("int f(char c, int p __attribute__((aligned(64)))) \{ return (int)(long)&p + c; \}", "1:36: `p`")]) {
+                 ("int f(char c, int p __attribute__((aligned(64)))) \{ return (int)(long)&p + c; \}", "1:36: `p`"),
+                 // probes: j2j_al_kr_param_addr, j2j_al_kr_param_two (an old-style parameter; native 3 and 7, the old head 55 for the second)
+                 ("int f(a) int a __attribute__((aligned(64))); \{ return (int)(long)&a + a; \}", "1:31: `a`"),
+                 ("int f(a, b) int a; int b __attribute__((aligned(128))); \{ int *p = &b; return (int)(long)p + a + b; \}", "1:41: `b`")]) {
         t |> equal(types_of("{row._0}{m}"), "error: t.c:{row._1}{tail}", row._0)
     }
     // probes: j2i_al_global_noaddr, j2i_al_auto_noaddr, j2i_al_block_static_noaddr, j2i_al_struct_copy, j2i_al_natural, j2i_al_sizeof_addr, j2i_al_shadow,
@@ -694,13 +700,15 @@ def test_attribute_aligned_objects(t : T?) {
                  "int arr[4] __attribute__((aligned(64)));\nunsigned long f(void) \{ return sizeof arr / sizeof arr[0]; \}",
                  "int x __attribute__((aligned(64))) = 3;\nint f(void) \{ int x = 4; int *p = &x; return *p; \}",
                  "typedef int ai __attribute__((aligned(64)));\nai x;\nint f(void) \{ return x + 1; \}",
-                 "int f(char c, int p __attribute__((aligned(64)))) \{ return c + p * 3; \}"]) {
+                 "int f(char c, int p __attribute__((aligned(64)))) \{ return c + p * 3; \}",
+                 // probes: j2j_al_kr_param_value, j2j_al_kr_param_natural
+                 "int f(a) int a __attribute__((aligned(64))); \{ return a + 1; \}", "int f(a) int a __attribute__((aligned(4))); \{ return (int)(long)&a + a; \}"]) {
         let got = types_of("{row}{m}")
         t |> equal(find(got, "error"), -1, "{row}: {got}")
     }
 }
 
-[test(description = "a `#pragma clang section` placing a function definition or an object of static storage in a section the C runtime calls through is refused at the name as the `section` attribute is: an object's kind picks the pragma's section - `bss` for a zero one, `data` for another, `rodata` or `relro` for a `const` one by its relocation - an `extern` declaration's pragma not reaching the definition; a reset, a plain name, an explicit `section`, a prototype, another kind's section and an unnamed static convert")]
+[test(description = "a `#pragma clang section` placing a function definition or an object of static storage in a section the C runtime calls through is refused at the name as the `section` attribute is: an object's kind picks the pragma's section - `bss` for a zero one, `data` for another, `rodata` or `relro` for a `const` one by its relocation - per kind the first tentative or real definition's pragma up to the real definition counts, an `extern` declaration's or a later tentative's not reaching it, and the kind is the definition's; a reset, a plain name, an explicit `section`, a prototype, another kind's section, an unnamed static and linux's `.CRT$` names convert")]
 def test_attribute_pragma_sections(t : T?) {
     let tail = "` gives it, which acts outside the C-IR, is not typed yet"
     let k = "static void k(void) \{ \}\n"
@@ -713,9 +721,20 @@ def test_attribute_pragma_sections(t : T?) {
                  ("#pragma clang section bss=\".init_array\"\nvoid (*fp)(void);{m42}", "2:8: `fp`: the section '.init_array"),
                  ("{k}#pragma clang section data=\".init_array\"\nstatic void (*fp)(void) = k;\n#pragma clang section data=\"\"\nint main(void) \{ return fp != 0; \}", "3:15: `fp`: the section '.init_array"),
                  ("{k}#pragma clang section data=\".init_array\"\nint main(void) \{ static void (*fp)(void) = k; return fp != 0; \}", "3:32: `fp`: the section '.init_array"),
-                 ("{k}#pragma clang section relro=\".init_array\"\nvoid (*const fp)(void) = k;{m42}", "3:14: `fp`: the section '.init_array")]) {
+                 ("{k}#pragma clang section relro=\".init_array\"\nvoid (*const fp)(void) = k;{m42}", "3:14: `fp`: the section '.init_array"),
+                 // probes: j2j_pr_tentative_then_def, j2j_pr_static_tentative_then_def, j2j_pr_extern_def_under, j2j_pr_text_def_then_proto (native runs it or crashes)
+                 ("{k}#pragma clang section data=\".init_array\"\nvoid (*fp)(void);\n#pragma clang section data=\"\"\nvoid (*fp)(void) = k;{m42}", "3:8: `fp`: the section '.init_array"),
+                 ("{k}#pragma clang section data=\".init_array\"\nstatic void (*fp)(void);\n#pragma clang section data=\"\"\nstatic void (*fp)(void) = k;\nint main(void) \{ return fp != 0; \}", "3:15: `fp`: the section '.init_array"),
+                 ("{k}extern void (*fp)(void);\n#pragma clang section data=\".init_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"{m42}", "4:8: `fp`: the section '.init_array"),
+                 ("#pragma clang section text=\".init\"\nvoid hook(void) \{ \}\n#pragma clang section text=\"\"\nvoid hook(void);{m42}", "2:6: `hook`: the section '.init")]) {
         t |> equal(types_of(row._0), "error: t.c:{row._1}' a `#pragma clang section{tail}", row._0)
     }
+    // probes: j2j_pr_preinit_array, j2j_pr_ctors, j2j_pr_dtors, j2j_pr_ctors_prio, j2j_pr_init_array_prio, j2j_pr_text_fini (native runs it or crashes); msvc's `.CRT$XCU`
+    for (sec in [".preinit_array", ".ctors", ".dtors", ".ctors.65535", ".init_array.101"]) {
+        t |> equal(types_of("{k}#pragma clang section data=\"{sec}\"\nvoid (*fp)(void) = k;{m42}"), "error: t.c:3:8: `fp`: the section '{sec}' a `#pragma clang section{tail}", sec)
+    }
+    t |> equal(types_of("#pragma clang section text=\".fini\"\nvoid hook(void) \{ \}{m42}"), "error: t.c:2:6: `hook`: the section '.fini' a `#pragma clang section{tail}")
+    t |> equal(types_of("{k}#pragma clang section data=\".CRT$XCU\"\nvoid (*fp)(void) = k;{m42}", true), "error: t.c:3:8: `fp`: the section '.CRT$XCU' a `#pragma clang section{tail}")
     // probes: j2i_pr_bss_data_obj, j2i_pr_reset, j2i_pr_text_proto_only, j2i_pr_static_unref, j2i_pr_attr_overrides, j2i_pr_plain, j2i_pr_const_rodata_only,
     // j2i_pr_extern_then_def (clang leaves the definition in .data): converted output = native
     for (row in ["{k}#pragma clang section bss=\".init_array\"\nvoid (*fp)(void) = k;{m42}", "{k}#pragma clang section data=\".init_array\"\n#pragma clang section data=\"\"\nvoid (*fp)(void) = k;{m42}",
@@ -723,7 +742,12 @@ def test_attribute_pragma_sections(t : T?) {
                  "{k}#pragma clang section data=\".init_array\"\n__attribute__((section(\"hk\"))) void (*fp)(void) = k;{m42}",
                  "#pragma clang section data=\".mydata\" bss=\".mybss\" text=\".mytext\"\nint g = 40;\nint z;\nint add(int a) \{ return a + g + z; \}{m42}",
                  "{k}#pragma clang section rodata=\".init_array\"\nvoid (*const fp)(void) = k;{m42}",
-                 "{k}#pragma clang section data=\".init_array\"\nextern void (*fp)(void);\n#pragma clang section data=\"\"\nvoid (*fp)(void) = k;{m42}"]) {
+                 "{k}#pragma clang section data=\".init_array\"\nextern void (*fp)(void);\n#pragma clang section data=\"\"\nvoid (*fp)(void) = k;{m42}",
+                 // probes: j2j_pr_tentative_bss_then_def (the definition's kind is data), j2j_pr_first_kind_wins, j2j_pr_def_then_tentative, j2j_pr_crt_xcu (linux runs no `.CRT$`)
+                 "{k}#pragma clang section data=\".CRT$XCU\"\nvoid (*fp)(void) = k;{m42}",
+                 "{k}#pragma clang section bss=\".init_array\"\nvoid (*fp)(void);\n#pragma clang section bss=\"\"\nvoid (*fp)(void) = k;{m42}",
+                 "{k}#pragma clang section data=\".data.mine\"\nvoid (*fp)(void);\n#pragma clang section data=\".init_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"{m42}",
+                 "{k}void (*fp)(void) = k;\n#pragma clang section data=\".init_array\"\nvoid (*fp)(void);\n#pragma clang section data=\"\"{m42}"]) {
         let got = types_of(row)
         t |> equal(find(got, "error"), -1, "{row}: {got}")
     }
