@@ -629,7 +629,7 @@ def test_attribute_reference_anywhere(t : T?) {
     t |> equal(find(api, "error"), -1, api)
 }
 
-[test(description = "a section the C runtime calls through at startup or exit - `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, a `.`-suffixed one, under msvc its `.CRT$` ones - on a function or a variable of static storage clang emits loses its call in the converted program, so the `section` is refused at its name: at once for an external, a `used` or a block's one, for a file-scope static once the unit names it; another section name is dropped")]
+[test(description = "a section the C runtime calls through at startup or exit - `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, a `.`-suffixed one on the linux target, the `.CRT$X` ones on the msvc target - on a function or a variable of static storage clang emits loses its call in the converted program, so the `section` is refused at its name: at once for an external, a `used` or a block's one, for a file-scope static once the unit names it; another section name is dropped")]
 def test_attribute_startup_sections(t : T?) {
     let tail = ", which acts outside the C-IR, is not typed yet"
     let fn = "static void k(void) \{ \}\n"
@@ -655,6 +655,9 @@ def test_attribute_startup_sections(t : T?) {
     // probe: j2j_sec_ctors_prio (native 7|42) above; msvc's CRT calls its `.CRT$X?` sections, linux runs none (probe: j2j_sec_crt_xcu, native 42)
     t |> equal(types_of("{fn}__attribute__((used, section(\".CRT$XCU\"))) static void (*fp)(void) = k;{m42}", true), "error: t.c:2:22: the attribute 'section'{tail}")
     t |> equal(find(types_of("{fn}__attribute__((used, section(\".CRT$XCU\"))) static void (*fp)(void) = k;{m42}"), "error"), -1)
+    // msvc's CRT runs no ELF table: the ELF names are plain sections on the msvc target
+    t |> equal(find(types_of("{fn}__attribute__((used, section(\".init_array\"))) static void (*fp)(void) = k;{m42}", true), "error"), -1)
+    t |> equal(find(types_of("{fn}__attribute__((used, section(\".CRT$ABC\"))) static void (*fp)(void) = k;{m42}", true), "error"), -1)
     // a file-scope static nothing names and no `used` marks clang does not emit, so no startup call is lost (probe: j2h_sec_init_array)
     for (row in ["{fn}__attribute__((section(\".init_array\"))) static void (*fp)(void) = k;", "{fn}__attribute__((section(\".ctors\"))) static void (*fp)(void) = k;",
                  "__attribute__((section(\".init\"))) static void k(void) \{ \}"]) {
@@ -737,6 +740,7 @@ def test_attribute_pragma_sections(t : T?) {
     t |> equal(types_of("{k}#pragma clang section data=\".init_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"\nvoid (*fp)(void);{m42}"), "error: t.c:3:8: `fp`: the section '.init_array' a `#pragma clang section{tail}")
     t |> equal(types_of("#pragma clang section text=\".fini\"\nvoid hook(void) \{ \}{m42}"), "error: t.c:2:6: `hook`: the section '.fini' a `#pragma clang section{tail}")
     t |> equal(types_of("{k}#pragma clang section data=\".CRT$XCU\"\nvoid (*fp)(void) = k;{m42}", true), "error: t.c:3:8: `fp`: the section '.CRT$XCU' a `#pragma clang section{tail}")
+    t |> equal(find(types_of("{k}#pragma clang section data=\".init_array\"\nvoid (*fp)(void) = k;{m42}", true), "error"), -1)
     // probes: j2i_pr_bss_data_obj, j2i_pr_reset, j2i_pr_text_proto_only, j2i_pr_static_unref, j2i_pr_attr_overrides, j2i_pr_plain, j2i_pr_const_rodata_only,
     // j2i_pr_extern_then_def (clang leaves the definition in .data): converted output = native
     for (row in ["{k}#pragma clang section bss=\".init_array\"\nvoid (*fp)(void) = k;{m42}", "{k}#pragma clang section data=\".init_array\"\n#pragma clang section data=\"\"\nvoid (*fp)(void) = k;{m42}",

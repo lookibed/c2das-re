@@ -205,10 +205,10 @@ readers (`ARCHITECTURE_RECORDS.md` section 64) and the type refusal (section 25)
 object's alignment: an object an `aligned` (its own largest, or its typedef's) places past its
 type's is refused once a reference takes its address (`raised_alignment`, `first_reference`) - under
 `&`, as the base of a member or element whose address is taken, an array's decay - at its name, a
-parameter's (old-style too) at the attribute. A `section` the C runtime calls at startup or exit
-(`c_startup_section_name`: `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`,
-`.init`, `.fini`, alone or `.`-suffixed, under msvc `.CRT$` ones) on a function or a static-storage
-variable is refused at its name, its call lost; Dumper A drops it. A `#pragma clang section` places
+parameter's (old-style too) at the attribute. A `section` the target's C runtime calls at startup or
+exit (`c_startup_section_name`: `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`,
+`.init`, `.fini`, alone or `.`-suffixed, on linux; `.CRT$X` ones on msvc) on a function or a
+static-storage variable is refused at its name; Dumper A drops it. A `#pragma clang section` places
 as clang does: a function definition takes the `text` in force at its name; an object, per kind, the
 one in force at the first tentative or real definition naming one up to the real definition (never
 an `extern` declaration's or a later tentative's), its kind the definition's: `bss` zero, `data`

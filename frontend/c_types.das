@@ -1246,12 +1246,12 @@ def private startup_section(p : CParser; t : int; msvc : bool) : bool {
     return !plain || c_startup_section_name(name, msvc)
 }
 
-//! Whether section `name` is one the C runtime calls through at startup or exit: `.init_array`,
-//! `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, each alone or with a `.`
-//! suffix, or under the `msvc` target the `.CRT$` ones.
+//! Whether section `name` is one the C runtime of the target calls through at startup or exit: on
+//! linux `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, each
+//! alone or with a `.` suffix; on the `msvc` target the `.CRT$X` ones only.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def c_startup_section_name(name : string; msvc : bool) : bool {
-    return msvc if (starts_with(name, ".CRT$"))
+    return starts_with(name, ".CRT$X") if (msvc)
     for (run in [".init_array", ".fini_array", ".preinit_array", ".ctors", ".dtors", ".init", ".fini"]) {
         return true if (name == run || starts_with(name, "{run}."))
     }
