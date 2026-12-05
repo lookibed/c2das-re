@@ -51,9 +51,10 @@ static int wr_redecl(void) __attribute__((weakref("wr_fn_missing")));
 static int wr_redecl(void);
 static int wr_shadow __attribute__((weakref("wr_missing")));
 static int wr_unreached(void) { return wr_dead; }
-inline int wr_inline_declared(void) { return wr_dead; }
+static int wr_external __attribute__((weakref("wr_missing")));
+inline int wr_inline_declared(void) { return &wr_external != 0; }
 int wr_inline_declared(void);
-int wr_external_unreached(void) { return wr_dead + wr_inline_declared(); }
+int wr_external_unreached(void) { return wr_external + wr_inline_declared(); }
 static int (*wr_unread_hook)(void) __attribute__((section("hk"))) = wr_external_unreached;
 static int fall(int r) {
     switch (r) {

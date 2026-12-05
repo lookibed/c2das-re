@@ -552,7 +552,7 @@ def test_attribute_errors_fallthrough_places(t : T?) {
     ])
 }
 
-[test(description = "`weakref` and `alias` on a function or a static object the unit declares once and never names outside a `sizeof`, `_Alignof` or `typeof` operand give the program nothing to run, so the declaration converts; read, written, called, its address taken, declared again, with no string target, a non-static `weakref`, an `alias` whose target the unit does not define or is an alias, or a definition stay refused at the attribute's name; in the whole program with a `main` an external function or object no reference reached from `main` names is not reached, and with no `main` or in a program of several units every external one is")]
+[test(description = "`weakref` and `alias` on a function or a static object the unit declares once and never names outside a `sizeof`, `_Alignof` or `typeof` operand give the program nothing to run, so the declaration converts; read, written, called, its address taken, declared again, with no string target, a non-static `weakref`, an `alias` whose target the unit does not define or is an alias, or a definition stay refused at the attribute's name")]
 def test_attribute_unread_references(t : T?) {
     let tail = ", which acts outside the C-IR, is not typed yet"
     let main = "\nint main(void) \{ return 0; \}"
@@ -582,6 +582,11 @@ def test_attribute_unread_references(t : T?) {
                  ("static int v __attribute__((alias(\"x\")));", "1:29: the attribute 'alias'"), ("int x = 7;\nstatic int v __attribute__((alias(\"v\")));", "2:29: the attribute 'alias'")]) {
         t |> equal(types_of("{row._0}{main}"), "error: t.c:{row._1}{tail}", row._0)
     }
+}
+
+[test(description = "in the whole program with a `main` an external function or object that no reference reached from `main` names is not reached, so a `weakref` or `alias` read only there converts; a call, an address taken, a table, a member, a callback, an alias called, a jump into a `while (0)` body and a pointer in a section the loader reads stay refused; with no `main`, a declared or `static` one, or in a program of several units every external function is reached")]
+def test_attribute_reference_whole_program(t : T?) {
+    let tail = ", which acts outside the C-IR, is not typed yet"
     // the whole program with a `main`: an external function or object no reached reference names is not reached
     // probes: j2f_wr_inline_declared, j2g_wr_ext_uncalled, j2g_wr_chain_uncalled, j2g_wr_extern_inline, j2g_wr_used, j2g_wr_addr_init, j2g_wr_addr_static_init_unused,
     // j2g_doubt_addr_dead_main, j2g_doubt_alias_uncalled, j2g_doubt_weak_fn, j2g_doubt_recursive_uncalled, j2g_doubt_section_unread, j2g_doubt_section_plain (a section named
@@ -636,6 +641,7 @@ def test_attribute_unread_references(t : T?) {
     // one builder over two units in turn: the first unit's sectioned names are not the second's
     var r = new CIr
     var built : array<bool>
+    built |> reserve(2)
     for (text in ["static void k(void) \{ \}\n__attribute__((used, section(\".init_array\"))) static void (*h)(void) = k;{m42}", "{w}static int h(void) \{ return &v != 0; \}{m42}"]) {
         var p : CParser
         c_parser_open_text(p, text, "t.c", false)
