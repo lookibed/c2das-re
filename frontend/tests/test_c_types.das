@@ -630,6 +630,25 @@ def test_attribute_unread_references(t : T?) {
     t |> equal(types_of("{w}{h}", false, "", true), "error: t.c:1:29: the attribute 'weakref'{tail}")
     t |> equal(types_of("{w}{h}int main(void) \{ return 42; \}"), "error: t.c:1:29: the attribute 'weakref'{tail}")
     t |> equal(types_of("{w}static void k(void) \{ (void)(&v != 0); \}\n__attribute__((section(\".init_array\"))) static void (*fp)(void) = k;{m42}"), "error: t.c:1:29: the attribute 'weakref'{tail}")
+    // a whole program whose `main` is only declared (j2g_main_proto) or `static`, which links as no entry (j2g_static_main): every external function is reached
+    t |> equal(types_of("{w}{h}int main(void);", false, "", true), "error: t.c:1:29: the attribute 'weakref'{tail}")
+    t |> equal(types_of("{w}{h}static int main(void) \{ return 42; \}", false, "", true), "error: t.c:1:29: the attribute 'weakref'{tail}")
+    // one builder over two units in turn: the first unit's sectioned names are not the second's
+    var r = new CIr
+    var built : array<bool>
+    for (text in ["static void k(void) \{ \}\n__attribute__((used, section(\".init_array\"))) static void (*h)(void) = k;{m42}", "{w}static int h(void) \{ return &v != 0; \}{m42}"]) {
+        var p : CParser
+        c_parser_open_text(p, text, "t.c", false)
+        let u = c_unit(p)
+        c_ir_open(*r, target_lp64_linux(), "")
+        r.whole_program = true
+        built |> push(c_ir_unit(*r, p, u))
+        delete_tu(r.tu)
+    }
+    unsafe {
+        delete r
+    }
+    t |> equal(built[0] && built[1], true)
 }
 
 [test(description = "`weakref` and `alias` convert where no reference the run can reach names the declaration: one in an arm or operand a constant condition skips, after a `return` or `break`, in a `case` a constant switch skips, in a static function or object nothing reached names, or one a block's own declaration shadows; a reachable one stays refused at the attribute's name")]
