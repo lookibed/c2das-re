@@ -1517,7 +1517,7 @@ def test_clang_text_places(t : T?) {
         let rc = run_and_capture(native, out, 60.0)
         t |> success(rc != 0 && find(out, "{row._4}\n") >= 0, "{row._0}\n{out}")
         for (given in [dir, "{up}{dir}"]) {
-            // clang refuses each unit, its text given the converter's paths the converter's
+            // clang's text given the converter's paths
             var inscope own <- [default_clang(), "-fsyntax-only"]
             own |> push_from([for (flag in split(row._3, " ")); replace(flag, "@", "{given}/")], ["{given}/main.c"])
             var given_out : string
@@ -1526,6 +1526,7 @@ def test_clang_text_places(t : T?) {
             var inscope lines <- [for (line in split(given_out, "\n")); line; where find(line, "error: ") >= 0]
             t |> success(!empty(lines), given_out)
             let res <- convert("{given}/main.c", "{dir}/w{length(given)}", "linux", "", "{given}/p.c2das")
+            // clang refuses the unit, so the converter does
             t |> equal(res.ok, false, row._0)
             let text = "libclang: {!empty(lines) ? lines[0] : "?"}\n"
             t |> success(find("{res.error}\n", text) >= 0, "{text}{res.error}")
