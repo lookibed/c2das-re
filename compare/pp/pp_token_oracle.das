@@ -39,7 +39,7 @@ let KNOWN_DIFFERENCES = "compare/pp/known_differences.txt"
 //! The corpora of the fast set: the fixtures, the own headers, c-testsuite and the committed lists
 //! of the oracle's own fixtures, which need no fetch.
 let PP6_FAST <- ["frontend", "pp2", "pp3", "pp4", "c-testsuite", "compare/pp/corpus/pp6.txt", "compare/pp/corpus/std.txt",
-                 "compare/pp/corpus/hideset.txt", "compare/pp/corpus/hideset2.txt"]
+                 "compare/pp/corpus/hideset.txt", "compare/pp/corpus/hideset2.txt", "compare/pp/corpus/pragma_operands.txt"]
 
 //! The named corpora the full set adds before every list of `PP6_LISTS`: gcc-torture and every
 //! project's units.
@@ -597,7 +597,7 @@ def run_pp6(args : OracleArgs; root : string; flags : array<string>; refs : arra
     var error : string
     let setup <- pp2_setup(error)
     let lists <- Pp6Lists(impl <- reference_failures(fread(IMPLEMENTATION_DEFINED)),
-                          known <- reference_failures(fread(KNOWN_DIFFERENCES)))
+                          known <- reference_failures(fread(empty(args.known_differences) ? KNOWN_DIFFERENCES : args.known_differences)))
     var names <- (args.fast || args.full) && !args.check_lists ? pp6_set(args.full) : array<string>()
     let named = !empty(names) || !empty(args.corpus) || !empty(args.list) || !empty(args.units)
     if (!named && !args.check_lists) {

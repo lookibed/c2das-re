@@ -45,11 +45,13 @@ group starts taken, so none of its groups is read. Each file closes its own cond
 still open at the end of its file is an error there, and an `#endif` cannot close an includer's.
 The tokens after the directive name of `#ifdef`, `#ifndef`, `#else`, `#endif`, `#undef`, `#line`,
 `#ident` and `#include` past what the directive takes are a warning and dropped, the `#endif` that
-closes a skipped group included when no outer group is skipped. An unknown directive name
+closes a skipped group included when no outer group is skipped. A directive whose operand the
+line's end cuts off is clang's error at its eod token (`line_end_tok`); `#elifdef` and `#elifndef`
+warn as a C23 extension in a skipped group too, as clang reads them. An unknown directive name
 (`#assert` among them) is an error; a `#` alone on its line is the null directive, which touches
 nothing, an include guard (section 9) included; a number after `#` is a GNU line marker, read as
 `#line` (section 10). `#import` is an `#include` that marks its file once (section 8); `#ident
-"text"` and its `#sccs` spelling are a pragma ledger entry (section 13).
+"text"` and its `#sccs` spelling are a pragma ledger entry (`ARCHITECTURE_PP_PRAGMAS.md`, section 13).
 
 A `#define` or `#undef` of a builtin name (`__FILE__`, `__LINE__`, `_Pragma`, the `__has_*`
 family) is clang's warning, which the expansion gives through `PpExpansion.macro_changed`
@@ -73,8 +75,11 @@ through the one `#define` path, and a macro defined there reports `<built-in>` a
 
 ## 7. File identity {#pp-files}
 
-A path is the one the search built, with `.` components and doubled `/` removed
-(`normalized_path`) and every `..` kept: past a symbolic link to a folder, `name/..` is the link
+A path is the one the search built, the search folder and the include name joined as clang
+names the file, with doubled `/` removed and every `.` component kept (`searched_path`:
+`#include "./inc/x.h"` from `src` is `src/./inc/x.h`, `#include "h3.h"` from `src/sub/./h2.h` is
+`src/sub/./h3.h`), and the main file's is its path as given, each `.` component kept as clang
+names it (`./src/m.c`, `src/./m.c`), so a header beside it is `./src/h.h`; every `..` is kept: past a symbolic link to a folder, `name/..` is the link
 target's parent, which only the file system knows, so the path is read as spelled and the file
 system resolves it. A file is known by its provider's `identity` of that path: `PpFioProvider`'s
 is fio's `get_full_file_name`, `realpath` on Linux, every link and `..` resolved through the file
@@ -91,19 +96,18 @@ its `PpFileState` (section 8).
 
 ## 8. The include search {#pp-search}
 
-`#include "name"` searches the includer's folder, then the include path in order; `#include
-<name>` searches only the include path; an absolute name is itself. This is clang's order with
-no `-iquote` folder: the quote folder is the current inclusion's, never the folders of the files
-that included it. Each inclusion records the include-path folder it was found in
-(`PpFileState.found_at`), and a file found in its includer's folder records the includer's, as
-clang's lookup does: gcc's `limits.h` includes `"syslimits.h"` beside it, whose `#include_next
-<limits.h>` must search past `limits.h`'s folder. `#include_next` searches the include path after
-that folder; with none - in the main file, or under an inclusion found by an absolute path or by
-the main file's folder - it searches like `#include`, with clang's warning. The folder is the
-inclusion's, not the file's: one file reached twice from two folders searches on from each. A
-name found nowhere is a fatal error naming every folder searched (section 5). `#import` is
-`#include` that first marks the file once, so a later `#import` or `#include` of it is skipped,
-as clang marks it.
+`#include "name"` searches the includer's folder, then the include path in order; `#include <name>`
+searches only the include path; an absolute name is itself. This is clang's order with no `-iquote`
+folder: the quote folder is the current inclusion's, never the folders of the files that included
+it. Each inclusion records the include-path folder it was found in (`PpFileState.found_at`), and a
+file found in its includer's folder records the includer's, as clang's lookup does: gcc's `limits.h`
+includes `"syslimits.h"` beside it, whose `#include_next <limits.h>` must search past `limits.h`'s
+folder. `#include_next` searches the include path after that folder; with none - in the main file,
+or under an inclusion found by an absolute path or by the main file's folder - it searches like
+`#include`, with clang's warning. The folder is the inclusion's, not the file's: one file reached
+twice from two folders searches on from each. A name found nowhere is clang's fatal error, `'<name>'
+file not found` (section 5). `#import` is `#include` that first marks the file once, so a later
+`#import` or `#include` of it is skipped, as clang marks it.
 
 `#include` reads its name with `pp_next_header_name`. A token that is no header name - a macro
 naming the header - makes the directive's tokens a line in `pp.line`, which the expansion expands
@@ -144,37 +148,37 @@ block comment spanning lines inside the directive is not counted. A presumed lin
 unsigned and wraps; N is read as clang reads it, the error where a digit makes the value smaller
 (C99 6.10.4p3 leaves N past 2147483647 undefined: 5000000000 reads 705032704, 4294967296 is the
 error) or at a byte no digit is, a warning on a leading 0. A diagnostic sits at its token (a macro's
-at its name), past the last one for a missing operand. The name's escapes are a string literal's but
-a UCN's (`ARCHITECTURE_UCN.md#pp-ucn-names`). A GNU line marker `# N "name" flags` does the same;
-its flags, each read as N is, are 1 or 2, then 3, then 4, once each: any other, and a 2 no 1 in its
-file opened, is clang's error and the marker is ignored. Flag 1 enters a presumed file, 2 leaves
+at its name), past the last one for a missing operand. What follows N is macro-expanded as clang
+expands it, the name read as clang's string parser reads it (`read_plain_string`): an error that
+drops the literal ignores the directive. A GNU line marker `# N "name" flags` does the same; its
+flags, read as N is, are 1 or 2, then 3, then 4, once each: any other, and a 2 no 1 in its file
+opened, is clang's error and the marker is ignored. Flag 1 enters a presumed file, 2 leaves
 one; each open flag-1 marker keeps the name in force before it (`pp.marker_names`; a file's close
 with it, `PpFileState.markers`): a flag 2 with an empty name returns to that name, as in clang.
 
 ## 11. The `#if` evaluator hook {#pp-if-hook}
 
-`#if` and `#elif` copy their expression's tokens into `pp.line`, have the expansion expand them
-with `defined`'s operands left as written (`expand_condition`), and ask `eval_condition`, which
-hands the line to the evaluator of `ARCHITECTURE_EVAL.md` (`pp.eval`) and answers its questions:
-`defined` and `#ifdef` by `pp_is_defined` (a macro, or a builtin name the expansion still has),
-`__has_include` and `__has_include_next` by the search of section 8 (`include_answer`, the header
-name built as `#include` builds it, `line_header_name`), `__has_embed` by reading the file clang's
-embed lookup finds (`embed_file`, `ARCHITECTURE_EVAL.md`).
-Every condition is decided: an error the evaluator reports skips the group, as clang skips it, and
-stands in `pp.diags` at its token. With no expansion set (`pp_start` alone) a macro in the line is
-a name worth 0, the queries are answered, and no builtin name is defined. A conditional line that
-so reads a macro otherwise than clang (`line_undecided`: an object-like macro, or a function-like
-one before `(`, outside `defined`'s operand, the operand of a query clang reads unexpanded and
-`__has_include`'s `< ... >`; or `defined`, `#ifdef` and their kin asking for a macro defined in an
-undecided group) makes its conditional undecided (`PpCond.undecided`): the group it chooses may
-not be clang's, so every diagnostic raised and every macro defined while an undecided conditional
-is open is marked so, and so is an evaluator diagnostic of that line at a macro name or just past
-one. Each such line, and each `#line` line that names a macro, records the tokens handed out
-before it (`pp.unexpanded`). The dialect's char and
-`wchar_t` facts come from the predefined entries (`pp_eval_target`); the feature table is the
-caller's to load into `pp.eval.features` (`read_features`), else every feature query answers 0. An
-`#elif` whose conditional already took a group evaluates nothing, and a conditional opened in a
-skipped group evaluates none of its lines.
+`#if` and `#elif` copy their expression's tokens into `pp.line`, have the expansion expand them with
+`defined`'s operands left as written (`expand_condition`), and ask `eval_condition`, which hands the
+line to the evaluator of `ARCHITECTURE_EVAL.md` (`pp.eval`) and answers its questions: `defined` and
+`#ifdef` by `pp_is_defined` (a macro, or a builtin name the expansion still has), `__has_include`
+and `__has_include_next` by the search of section 8 (`include_answer`, the header name built as
+`#include` builds it, `line_header_name`), `__has_embed` by reading the file clang's embed lookup
+finds (`embed_file`, `ARCHITECTURE_EVAL.md`). Every condition is decided: an error the evaluator
+reports skips the group, as clang skips it, and stands in `pp.diags` at its token. With no expansion
+set (`pp_start` alone) a macro in the line is a name worth 0, the queries are answered, and no
+builtin name is defined. A conditional line that so reads a macro otherwise than clang
+(`line_undecided`: an object-like macro, or a function-like one before `(`, outside `defined`'s
+operand, the operand of a query clang reads unexpanded and `__has_include`'s `< ... >`; or
+`defined`, `#ifdef` and their kin asking for a macro defined in an undecided group) makes its
+conditional undecided (`PpCond.undecided`): the group it chooses may not be clang's, so every
+diagnostic raised and every macro defined while an undecided conditional is open is marked so, and
+so is an evaluator diagnostic of that line at a macro name or just past one. Each such line, and
+each `#line` line that names a macro, records the tokens handed out before it (`pp.unexpanded`). The
+dialect's char and `wchar_t` facts come from the predefined entries (`pp_eval_target`); the feature
+table is the caller's to load into `pp.eval.features` (`read_features`), else every feature query
+answers 0. An `#elif` whose conditional already took a group evaluates nothing, and a conditional
+opened in a skipped group evaluates none of its lines.
 
 ## 12. The macro table {#pp-macros}
 
@@ -190,7 +194,7 @@ a `#` in a function-like body before no parameter (`__VA_OPT__` counts as one, a
 no `)` closing it, a `__VA_OPT__` inside or `##` at an end of its contents (`va_opt_error`), and
 `##` at the start or the end of the body, in clang's order - the body read left to right, the two
 ends last (`body_error`) - with clang's message at clang's token: the offending one, the token after
-a `#` or a `__VA_OPT__`, or just past the body's last token for what the line's end cut off. The
+a `#` or a `__VA_OPT__`, or the line's end (`line_end_tok`) for what it cut off. The
 operand of "missing ')' after" is named as clang names it - `identifier`, a literal by its prefix
 (`<wide_string_literal>`), `<unknown>`, a punctuator's spelling - but for a keyword, which clang
 names by its spelling (`int`) and this names `identifier`. `__VA_OPT__` in a macro that is not variadic is clang's warning at its place,
@@ -198,39 +202,12 @@ once a definition and before those errors (`ARCHITECTURE_EXPAND.md` section 32 r
 redefinition that differs in parameters, spellings or the presence of whitespace between tokens
 is a warning, and the new definition holds, as in clang.
 
-`#pragma push_macro("X")` saves the current definition of `X`, none and a builtin name's
-included, and `#pragma pop_macro("X")` makes the last saved one current - a builtin through
-`PpExpansion.restore_builtin`, after an `#undef` too, as clang saves a builtin's definition - and
-with none saved warns as clang does; neither is a ledger entry, as clang's `-E` prints neither. An object-like body whose first
-token follows the name with no space (`#define X+`) warns as clang's C99 mode does.
-
-## 13. The pragma and pack ledgers {#pp-pragmas}
-
-A `#pragma` is never dropped silently. `pp_pragma_line` does the pragma whose tokens are in
-`pp.line`, of a `#pragma` line or of a `_Pragma` operator (`ARCHITECTURE_EXPAND.md` section 36).
-`#pragma once` marks the file; `push_macro` and
-`pop_macro` act on the macro table (section 12). `#pragma pack(...)` is a `PpPack` in
-`pp.packs`: `pack(N)` sets, `pack()` resets to the target's default (0), `pack(push[, tag][,
-N])` saves the current alignment, `pack(pop[, tag][, N])` restores the one saved last, or the one
-saved with `tag` and every one after it, and `pack(show)` changes nothing; each entry keeps the
-alignment in force after it (`current`) and the tokens handed out before it (`emitted`), which
-places it among the declarations for the layout phase. The form is clang's grammar: `(`, then
-`N`, `show`, or `push` or `pop` followed by nothing, `, N`, `, tag` or `, tag, N`, then `)` and
-the end of the line; N is 1, 2, 4, 8 or 16. Any other form gets clang's warning at clang's token
-(`missing ')'`, `missing '('`, `unknown action`, `expected integer or identifier`, `extra
-tokens`, the alignment's) and is ignored; a `pop` on an empty stack warns and is still an entry.
-`#pragma GCC poison` and `clang poison`, `#pragma GCC error` and `GCC warning` are done as
-section 54 says and are no entry: clang's `-E` prints no poison line, and a message is a
-diagnostic. Every other pragma (`#pragma warning(...)`, `#pragma GCC ...`, `#pragma` alone) is a
-`PpPragma` in `pp.pragmas`: its place, the tokens handed out before it, and its tokens spelled with a blank where
-the source had space, for the C-IR's ledger. `#pragma GCC dependency` checks its file first, as
-clang does (`dependency`), at the name: no `"name"` or `<name>` and an empty one are errors, a file
-the search does not find fatal; the file's time goes uncompared, as the provider has none.
-
-`#ident "text"` and `#sccs "text"` are directives clang's `-E` passes through as a line
-`#ident "text"`. PP.2 keeps each as a `PpPragma` with `ident` set and `text` its string literal, so
-an `-E`-style printer writes `#ident <text>` where `emitted` places it, and the C-IR's ledger sees
-it among the pragmas. Anything but a plain or wide string literal after it is clang's error.
+`#pragma push_macro("X")` saves the current definition of `X`, none and a builtin name's included, and `#pragma
+pop_macro("X")` makes the last saved one current - a builtin through `PpExpansion.restore_builtin`, after an `#undef`
+too, as clang saves a builtin's definition - and with none saved warns as clang does; neither is a ledger entry, as
+clang's `-E` prints neither. Their tokens after the name are macro-expanded, as clang's handler lexes them; anything
+but `(`, a plain string and `)` there is clang's error "pragma push_macro requires a parenthesized string". An
+object-like body whose first token follows the name with no space (`#define X+`) warns as clang's C99 mode does.
 
 ## 53. Diagnostics {#pp-diags}
 
@@ -247,7 +224,9 @@ active while clang reads it: an `#elif` line that is evaluated, or an `#else` li
 group, as the group it opens, and an `#elif` or `#else` line ending an active group as that group's,
 since clang lexes both off raw mode; only the line of one ending a skipped group, or met inside one,
 is skipped. A token of a directive's line marks its bad byte `directive`, since clang diagnoses
-invalid UTF-8 only outside a directive; an unterminated comment there is still clang's error. A
+invalid UTF-8 only outside a directive; an unterminated comment there is still clang's error, and the
+lexer's warnings (`warning`: an unclosed literal, `''`, `ARCHITECTURE_UCN.md#pp-ucn-failed`), which
+a reader refusing a unit passes over, are clang's warnings. A
 diagnostic met in a group an undecided conditional chose, skipped or read, is marked `undecided`
 (section 11): clang may choose the group otherwise. The same mark places the diagnostic at its
 presumed line and file (`pline`, `pname`, as a directive diagnostic and a token carry them): every
@@ -260,15 +239,14 @@ marked as the line's when the line ends (`mark_line_end_diags`), before the dire
 
 A directive or expansion diagnostic (`PpDiagnostic`) is placed where its trouble is - for a token a
 macro's body wrote, the macro's use, the body's place kept as `spelling`
-(`ARCHITECTURE_EXPAND.md#pp-places`) - and carries
-apart from that where the reader stood when it raised it (`raised`, `pp_reader_place`): the
-lexer's current token, or past the last byte of its file once the lexer met the end. The two
-differ for what only the end of the input settles - an unterminated function-like macro call is
-placed at its name, an unterminated conditional at its `#if`, and both are raised at the end of
-the unit or file, or, for a call in a directive line, at the token after that line. The lexer
-raises its own diagnostics as it reads the token they come with, so the raise position orders the
-two lists by reading: a lexer diagnostic at or before a directive diagnostic's `raised` place, in
-the same file, came first.
+(`ARCHITECTURE_EXPAND.md#pp-places`) - and carries apart from that where the reader stood when it
+raised it (`raised`, `pp_reader_place`): the lexer's current token, or past the last byte of its
+file once the lexer met the end. The two differ for what only the end of the input settles - an
+unterminated function-like macro call is placed at its name, an unterminated conditional at its
+`#if`, and both are raised at the end of the unit or file, or, for a call in a directive line, at
+the token after that line. The lexer raises its own diagnostics as it reads the token they come
+with, so the raise position orders the two lists by reading: a lexer diagnostic at or before a
+directive diagnostic's `raised` place, in the same file, came first.
 
 ## 54. Poisoned identifiers and pragma messages {#pp-poison}
 
@@ -288,13 +266,10 @@ builtin name among them, is poisoned with clang's warning "poisoning existing ma
 is no name is clang's error "can only poison identifier tokens", ending the list.
 
 `#pragma GCC error` and `#pragma GCC warning` raise an error and a warning at the pragma's kind
-token whose text is the value of the plain string literals after it, joined, `\` escapes read as
-a `#line` name's (section 10), with or without parentheses around them. Any other form is clang's
-error at clang's token: no string at all is "pragma error requires parenthesized string" at the
-kind, no string after `(` "expected string literal in pragma error" at the token met, a missing
-`)` or a token after the message the first message at that token, or just past the line's end.
-`#pragma clang error` and `clang warning` are no such pragma in clang and stay ledger entries. The
-message is read as written: clang expands a macro naming the string, which a pragma line, read
-before any expansion, does not. A message ends at an escaped NUL, where clang prints it on, and an
-unknown escape such as `\q` is read as its character without clang's warning. A spliced last
-token puts "just past the line's end" at its length without the splices, which places it early.
+token whose text is the value of the plain string literals after it, macro-expanded as clang's
+handler reads them, joined and read as a `#line` name (section 10), parenthesized or not; a literal
+clang's parser drops drops the message, which prints as `ARCHITECTURE_UCN.md#pp-ucn-printing` says.
+Any other form is clang's error at clang's token: no string is "pragma error requires parenthesized
+string" at the kind, none after `(` "expected string literal in pragma error" at the token met, a
+missing `)` or a token after the message the first message at that token, or at the line's end
+(`pp_line_end_place`). `#pragma clang error` and `clang warning` stay ledger entries.

@@ -280,7 +280,8 @@ def private read_record(var side : RecordSide; unit : string; entries, search, d
     our_entries |> push_from(defines)
     var our_search := dirs
     our_search |> push_from(search)
-    if (!pp_expand_start(side.pp, new PpFioProvider(), unit, our_entries, our_search, ORACLE_EPOCH)) {
+    side.pp.print_view = true
+    if (!pp_expand_start(side.pp, new PpFioProvider(), unit, our_entries, our_search, ORACLE_EPOCH, length(dirs))) {
         result.error = "the record cannot open {unit}"
     }
     while (pp_next_token(side.pp)) {

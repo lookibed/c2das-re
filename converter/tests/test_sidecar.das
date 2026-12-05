@@ -4,6 +4,7 @@ require strings
 require daslib/fio
 require daslib/strings_boost
 require ../sidecar.das
+require ../../frontend/c_defines.das
 
 // the sidecar `text` written to a fresh `.c2das` file under `dir`, read back
 def read_text(dir, name, text : string; var error : string&) : Sidecar {
@@ -515,6 +516,20 @@ def test_sidecar_inputs(t : T?) {
         let plain <- read_text(dir, "no_inputs", "\{\}\n", error)
         t |> equal(length(plain.include_dirs), 0)
         t |> equal(plain.program_root, "")
+    }
+    t |> run("`include_files` entries are found as clang's `-include` finds them: beside the sidecar first, then in `include_dirs` in order, then among the own libc headers; an absolute entry in the first include folder whose search for its name reaches it") @(t : T?) {
+        for (folder in ["a", "b", "b/sub"]) {
+            mkdir_rec(path_join(dir, folder))
+        }
+        for (file in ["both.h", "a/both.h", "b/both.h", "b/only.h", "a/sub.h", "b/sub/sub.h"]) {
+            fwrite(path_join(dir, file), "\n")
+        }
+        var error : string
+        let side <- read_text(dir, "found", "\{\"include_dirs\": [\"a\", \"b\", \"b/sub\"], \"include_files\": [\"both.h\", \"only.h\", \"stdint.h\", \"none.h\", \"{dir}/b/only.h\", \"{dir}/b/both.h\", \"{dir}/b/sub/sub.h\"]\}\n", error)
+        t |> equal(error, "")
+        let own = path_join(get_full_file_name(own_include_dir()), "stdint.h")
+        t |> equal(join(side.include_files, " "), "{path_join(dir, "both.h")} {path_join(dir, "b/only.h")} {own} {path_join(dir, "none.h")} {dir}/b/only.h {dir}/b/both.h {dir}/b/sub/sub.h")
+        t |> equal(join([for (found in side.include_found_in); empty(found) ? "-" : found], " "), "- {path_join(dir, "b")} - - {path_join(dir, "b")} - {path_join(dir, "b")}")
     }
     t |> run("`include_dirs` or `program_root` of the wrong shape, an unknown key and a sidecar that is no object are refused naming them") @(t : T?) {
         let cases <- [

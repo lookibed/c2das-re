@@ -39,22 +39,19 @@ def dumper_c_tu(c_path : string; target : CirTarget; clang : string; inputs : Du
         return
     }
     var p = new CParser
-    p.unit.pp.file_macro_map <- file_macro_map(c_path, program_dir, inputs.include_dirs)
+    p.unit.pp.file_macro_map <- file_macro_map(c_path, empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root, program_dir)
     var provider = new PpFioProvider()
-    c_parser_open_source(*p, provider, c_path, predefines, [headers], is_msvc(target), -1l, features_path(is_msvc(target) ? "msvc" : "linux"))
+    c_parser_open_source(*p, provider, c_path, predefines, [headers], is_msvc(target), -1l, features_path(is_msvc(target) ? "msvc" : "linux"), 0)
     let u = c_unit(*p)
-    if (p.failed) {
-        error = "parser: {p.err}"
-    } else {
-        var r = new CIr
-        c_ir_open(*r, target, headers + "/", program_dir)
-        if (!c_ir_unit(*r, *p, u)) {
-            error = "builder: {r.err}"
-        }
+    let parsed = !p.failed
+    var r = new CIr
+    c_ir_open(*r, target, headers + "/", program_dir)
+    error = c_ir_unit_error(*r, *p, u)
+    if (parsed) {
         swap(tu, r.tu)
-        unsafe {
-            delete r
-        }
+    }
+    unsafe {
+        delete r
     }
     unsafe {
         delete p

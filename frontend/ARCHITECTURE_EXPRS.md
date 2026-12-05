@@ -67,7 +67,9 @@ and a dereference of an object pointer are the lvalues. No conversion reaches th
 ## 40. Operand conversions {#c-exprs-operands}
 
 `c_promote` is clang's usual unary conversions: a value, then an integer narrower than `int`
-converted to `int` (C11 6.3.1.1p2; `float` stays `float`). `c_arith` is the usual arithmetic
+converted to `int` (C11 6.3.1.1p2); a floating value stays as it is unless `#pragma clang fp
+eval_method` puts `double` or `extended` in force (`r.fp`, `ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-fp-state`),
+which widens a narrower one to `double` or `long double`, as clang's Sema does. `c_arith` is the usual arithmetic
 conversions (6.3.1.8): both operands promoted, then the one not of the common type converted to it:
 the wider floating type; else the higher rank of one sign; an unsigned operand of rank at least the
 signed one's; a signed type wider than the unsigned one; else the unsigned type of the signed one's
@@ -106,11 +108,13 @@ rank. Rank follows the spelling (`long` above `int` at one width, `long long` ab
 literals, enumerators, integer casts, `sizeof`, `_Alignof`, `offsetof` (`ARCHITECTURE_CONSTS.md`),
 the unary, binary, logical and conditional operators, each step held in its node's type (wrapped
 to the width, unsigned arithmetic for unsigned operands), as clang folds them: a signed overflow
-wraps, `LLONG_MIN / -1` is `LLONG_MIN` and `% -1` 0 with no trap. A division by zero and a shift
-count below 0 or past the promoted left operand's width do not fold (clang's value there is no
-integer constant's), nor does a comma operator (no integer constant expression holds one). It is
-the unit's one evaluator: for a `case` label (its `v`, checked against Dumper C's own 64-bit fold,
-`ARCHITECTURE_CONSTS.md` section 77; a GNU range is refused), an index designator, and through
+wraps, `LLONG_MIN / -1` is `LLONG_MIN` and `% -1` 0 with no trap, a shift count below 0 shifts the
+other way by its magnitude and one past the promoted left operand's width less one is that width less
+one, `&&` and `||` leave the right operand unevaluated where the left one decides, and
+`__builtin_expect(v, e)` is `v`, `e` never evaluated, as clang's evaluator reads it. A division by zero does not fold, nor does a comma operator (no
+integer constant expression holds one). It is
+the unit's one evaluator: for a `case` label (its `v` and a GNU range's `hi`,
+`ARCHITECTURE_CONSTS.md` section 77), an index designator, and through
 `CTypes.fold` an array size (`ARCHITECTURE_TYPES.md` section 26); `c_fold_node` types a parser
 expression and folds it. A typed size expression adds pool types only, as Dumper
 A's table holds the folded array type and no node of its size. A null pointer constant
@@ -166,17 +170,29 @@ kinds as above, `ToVoid`, `NullToPointer` for a null pointer constant integer to
 An integer literal takes the first type of its list that holds its value (6.4.4.1): decimal with no
 suffix `int`, `long`, `long long`; octal, hex or GNU binary (`0b`, read in base 2) with no suffix
 the signed and unsigned types of each rank in turn; `u`, `l`, `ll` and their combinations their own
-lists; the widths the dialect's. Its `v` is the decimal value. Under msvc an `ll` literal without `u` past `long long` is a `long long`
+lists; the widths the dialect's; a decimal one no type of its list holds `unsigned long long`, clang's
+"interpreting as unsigned". Its base, digits and suffix are the preprocessor's number reader's
+(`pp_number_read`, `ARCHITECTURE_EVAL.md#pp-eval-literals`), `0o` octal among them; its `v` is the
+decimal value. Under msvc an `ll` literal without `u` past `long long` is a `long long`
 of the wrapped value, as clang's MSVC compatibility types it (`0xc000000080000000LL` is
--4611686016279904256). A character constant is an `int` of the one byte it holds, read as plain
-`char` (unsigned under both dialects); with `L` the dialect's `wchar_t` (`int`, msvc's
-`unsigned short`), with `u` `unsigned short`, with `U` `unsigned int`, of the one character it holds
-(`wide_units`: an octal or hex escape its whole value, a code unit and not a byte, `L'\x100'` and
-`L'\400'` 256, a universal character name and a UTF-8 sequence of the source their code point),
-refused past its type's range; both set `is_char`. A string literal is `char[N]` of its bytes,
-escapes decoded, a universal
-character name as its UTF-8 bytes, adjacent literals joined, the NUL appended; a prefixed one is
-refused. A floating constant is `float` with `f`, `long double` with `l`, else `double`, its `v` by
+-4611686016279904256), and a Microsoft `i8`, `i16`, `i32` or `i64` suffix makes it `char`, `short`,
+`int` or `long long` (unsigned after `u`) of its value cut to that width. An imaginary constant, a
+`wb` (`_BitInt`) one, an `i128` one, and a floating one with `q` or `f16` are refused. A character constant is an `int` of the one byte it holds, read as plain
+`char` (unsigned under both dialects); a multi-character one an `int` of its bytes in turn, the last
+four kept (`'abcde'` is `0x62636465`), as clang's literal parser values it; with `L` the dialect's
+`wchar_t` (`int`, msvc's `unsigned short`), with `u` `unsigned short`, with `U` `unsigned int`, of
+the one character it holds held in that type (`L'\x80000000'` is `INT_MIN`; `wide_units`: an octal or
+hex escape its whole value, a code unit and not a byte, `L'\x100'` and `L'\400'` 256, a universal
+character name and a UTF-8 sequence of the source their code point).
+Every escape - simple, octal, hex, `\u`, `\U`, and the delimited `\x{}`, `\o{}`, `\u{}` and
+named `\N{}` forms - is read by the preprocessor's escape reader (`pp_read_escape`,
+`ARCHITECTURE_UCN.md#pp-ucn-names`), so a literal's value is clang's; a literal one of its escapes
+makes an error is refused by the C token reader first (`ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags`),
+and so is a prefixed constant of two characters or one past its type; both set `is_char`. A string literal is `char[N]` of its bytes,
+escapes decoded, a universal character name as its UTF-8 bytes, adjacent literals joined, the NUL appended; a
+`u8` one the same, a raw one (`R`, `u8R`, which clang takes under gnu17) its bytes as written between
+`delimiter(` and `)delimiter`; a wide one (`L`, `u`, `U`, raw too), which `docs/c-ir-spec.md` scopes out, is
+refused at the place clang's tree gives the literal, its first token's, a concatenation's first literal. A floating constant is `float` with `f`, `long double` with `l`, else `double`, its `v` by
 section 45.
 
 ## 44. Order and statements {#c-exprs-order}
@@ -205,14 +221,66 @@ Dumper A writes a floating constant as clang's decimal text of its value read ba
 library's `strtod` and printed by `%a`. `c_floats.das` does it in das alone, since the frontend
 loads no native module (`ARCHITECTURE.md` section 2): the literal's exact value - a decimal one as a
 big integer times a power of ten, a hex one as a big integer times a power of two - is rounded to
-the nearest value of the type with ties to even, a value below the smallest normal keeping fewer
-bits and one past the largest finite infinite (`c_float_value`). A `float` constant's value then
+the nearest value of the type with ties to even - or in the direction `#pragma STDC FENV_ROUND`
+puts in force where the literal stands, in every context (section 116) - a value below the smallest
+normal keeping fewer bits and one past the largest finite infinite, or the largest finite where the
+direction rounds toward zero (`c_float_value`). A `float` constant's value then
 goes through clang's text of it, nine significant digits cut and rounded up when the first digit
 cut is 5 or more, as LLVM's `APFloat::toString` does (`c_float_decimal`), read back as a double. A
 double's seventeen digits read back to the same double, so it is printed as it is. A `long double`
-constant under msvc is a double. Under linux it is x87's extended type: the value is rounded to a
-64-bit significand (exponents -16382 to 16383), clang's text of it has twenty-one digits, and that
-text read back as a double is the value Dumper A prints - which can differ from the source rounded
-straight to a double (`0x1.00000000000008001p0L` is `0x1p+0`, not `0x1.0000000000001p+0`). The print
+constant is a double, as the C-IR's `long double` is (`docs/c-ir-spec.md`, the `float` kind), under
+linux as under msvc: its digits are rounded to a double in the direction in force. The print
 (`c_hex_float`) is glibc's `%a` of a double: `0x1.<hex digits>p<exponent>` without trailing zero
 digits, a subnormal `0x0.<hex digits>p-1022`, zero `0x0p+0`, infinity `inf`.
+
+## 116. Floating folds {#c-exprs-fold-floats}
+
+`c_fold_float` folds a floating expression as clang's evaluator does: each literal, `+ - * /`, unary
+minus, conversion from an integer, between floating types and a `const` object's recorded value
+(`CTypes.const_folds`, recorded where the object's initializer folds) exact over big integers
+(`CFloatValue`), then rounded to the node's type in the direction in force (`c_round_mode`: none and
+`FE_DYNAMIC` are nearest, as clang folds them), a quotient carrying three bits past the precision and
+its remainder. An exact zero sum is `-0` only rounding downward, `0/0` and `inf - inf` give a positive
+NaN, `x/0` an infinity. `c_fold` reads a floating operand through it - a conversion to an integer
+truncated toward zero, `!`, `?:`, comparisons and `&&`/`||` - so an enumerator, a case label and an
+array size clang's evaluator folds from floating arithmetic fold in the direction too; a block's
+automatic object or typedef (`CTypes.vla_sizes`) takes no such fold, its array being a
+variable-length array to clang.
+
+Clang's code generation writes the folded value of a static object's initializer, of an automatic
+`const`, not `volatile`, scalar's and of an automatic array's or record's whose items all fold; the
+native -O0 build computes every other automatic expression at run time, to nearest unless the program
+calls `fesetround` (at -O1 and up clang folds those in the direction as well). `c_fold_constants`
+replaces each such item that holds a floating operation by its folded literal under a directed
+rounding, and wherever it reads a `const` object's value - an infinite or NaN value too, its literal
+handed on as section 118 builds it, whatever das's arithmetic to nearest would make of the source
+expression. A conversion
+of a static's floating constant to an integer type that does not hold it is clamped to the type's range, as clang writes it. Each replacement is a new
+node of the item's own, so no folded value reaches another node, and it carries no macro mark: the
+expansion prints expanded.
+
+
+## 117. NaN signs {#c-exprs-nan-signs}
+
+A NaN's sign is part of what the program prints (`%a`, `%f` show `-nan`). Clang's folds make an
+invalid operation's NaN (`0/0`, `inf - inf`, `0 * inf`) positive; the x86-64 run time - the native
+build's unfolded arithmetic and das's arithmetic alike - makes it negative; both carry a NaN
+operand's sign through an operation and flip it under unary minus. Clang's code generation folds
+every operation `c_fold_float` folds unless its floating point is constrained (`c_fp_constrained`: a
+directed rounding, `FENV_ACCESS ON`, an exception mode other than ignore - `FE_TONEAREST` and
+`FE_DYNAMIC` are not); constrained, it computes them at run time and folds only an initializer its
+evaluator folds (section 116's items). So the builder hands each such folded invalid operation on
+negated (`c_nan_signed`): `binary` as it makes the node where nothing is constrained, `fold_item` over
+an item's operations innermost first where it is. The negation is the run-time NaN's, so das prints
+clang's sign; an operation with a NaN operand needs none, its operand already signed as clang's.
+
+## 118. Infinite and NaN constants {#c-exprs-special-values}
+
+das has no literal for an infinity or a NaN, so no such literal reaches the emitter: `used` hands
+every expression on through `c_special_values_built`, which replaces a floating literal whose value
+is an infinity - a literal past the largest finite in the direction it was read in, a fold's
+(section 116) - by `1.0 / 0.0` of the literal's type, and a NaN fold's by `-(0.0 / 0.0)`, positive as
+clang's (section 117). A negative one is that node under the unary minus the literal already carries.
+das evaluates the quotient to that value in any rounding direction, so the program prints the value
+clang has; an integer context (a comparison, `?:`, an array size, a case label) folds the literal
+itself, before the replacement.

@@ -39,6 +39,7 @@ def c_ir_open(var r : CIr; target : CirTarget; library_dir : string; program_dir
     r.init_count = @@c_init_count
     r.compound_literal = @@c_compound_literal
     r.constant_expr = @@c_constant_expr
+    r.statement_value = @@statement_value
     r.expr_type = @@c_expr_type
     r.tu_prefix = ""
     r.linkage_names |> clear()
@@ -57,12 +58,14 @@ def private loc_of(p : CParser; tok : int) : CirLoc {
     return CirLoc(file = c_file_name(p.unit, t.read_file), line = t.read_line, col = t.col)
 }
 
-// typed expression `x` interned and handed out; null stays null
+// typed expression `x` interned and handed out, its infinite and NaN literals as the expressions das
+// evaluates to them (`c_special_values_built`); null stays null
 def private used(var r : CIr; var p : CParser; var x : CirExpr?) : CirExpr? {
     if (x != null && !c_tag_complete(r, p)) {
         delete_expr(x)
         return null
     }
+    x = c_special_values_built(r, x)
     c_exprs_use(r, x)
     return x
 }
@@ -76,6 +79,49 @@ def private value_of(var r : CIr; var p : CParser; n : int) : CirExpr? {
 
 // whether expression node `n` is a character constant under parentheses, as Dumper A marks a
 // `case` label's value
+// whether the switch's controlling type is an unsigned one of 64 bits, whose case values compare unsigned
+def private unsigned_switch(r : CIr) : bool => !r.pool[r.switch_t].is_signed && r.pool[r.switch_t].w >= 64
+
+// whether `a` is below `b` as the switch's controlling type orders them
+def private case_below(r : CIr; a, b : int64) : bool => unsigned_switch(r) ? uint64(a) < uint64(b) : a < b
+
+// the token clang's duplicate case value error stands at when a value from `lo` to `hi`, converted
+// to the switch's type, of the label whose value starts at token `tok` (`is_range` a GNU range's) is one
+// an earlier label of the innermost switch took, -1 when none did: clang orders the labels by
+// value and reports at the later of two singles, at the range of a single and a range, and at the
+// higher-starting of two ranges
+def private case_taken(r : CIr; lo, hi : int64; tok : int; is_range : bool) : int {
+    for (k in keys(r.cases)) {
+        return tok if (!case_below(r, k, lo) && !case_below(r, hi, k))
+    }
+    for (e in r.case_ranges) {
+        if (!case_below(r, e.hi, lo) && !case_below(r, hi, e.lo)) {
+            return is_range && !case_below(r, lo, e.lo) ? tok : e.tok
+        }
+    }
+    return -1
+}
+
+// the GNU range label `n`, its first value `lo` folded, into `into` at `at`: both ends converted to
+// the switch's type, as Dumper A writes them; an empty range labels nothing, a range that meets an
+// earlier label is invalid C
+def private case_range(var r : CIr; var p : CParser; n : CNodeRec; lo : int64; at : CirLoc; var into : array<CirStmt?>) : bool {
+    var hi = 0l
+    return false if (!c_case_value(r, p, n.b, n.tok, hi))
+    let first = c_converted(r, r.switch_t, lo)
+    let last = c_converted(r, r.switch_t, hi)
+    return true if (case_below(r, last, first))
+    let taken = case_taken(r, first, last, n.tok + 1, true)
+    if (taken >= 0) {
+        c_reject(r, p, taken, "a duplicate case value")
+        return false
+    }
+    r.case_ranges |> push((lo = first, hi = last, tok = n.tok + 1))
+    let is_char = is_char_constant(p, n.a) && is_char_constant(p, n.b)
+    into |> push(new CirStmt(s = "case", v = first, is_char = is_char, is_range = true, hi = last, loc = at))
+    return true
+}
+
 def private is_char_constant(p : CParser; n : int) : bool {
     let k = p.ast.nodes[n].kind
     return k == CNode.CHAR || (k == CNode.PAREN && is_char_constant(p, p.ast.nodes[n].a))
@@ -427,10 +473,11 @@ def private object_name(var r : CIr; p : CParser; name : string; global, is_stat
     return hoisted
 }
 
-// initializer node `init` (-1 for none) of an object of pool type `t` into `value`, built with its
-// types used: a static object's (`statics`; `global` at file scope) a constant clang takes; false
-// with the error set
-def private object_initializer(var r : CIr; var p : CParser; init, t : int; global, statics : bool; var value : CirExpr?&) : bool {
+// initializer node `init` (-1 for none) of object `sym` of pool type `t` into `value`, built with its
+// types used: a static object's (`statics`; `global` at file scope) a constant clang takes, and
+// what clang's code generation writes as a constant folded (`c_fold_constants`); false with the
+// error set
+def private object_initializer(var r : CIr; var p : CParser; init, t, sym : int; global, statics : bool; var value : CirExpr?&) : bool {
     return true if (init < 0)
     r.init_static = statics
     var built = c_initializer(r, p, init, t)
@@ -439,6 +486,10 @@ def private object_initializer(var r : CIr; var p : CParser; init, t : int; glob
         delete_expr(built)
         return false
     }
+    if (built != null && (statics || c_constant_automatic(r, t, built))) {
+        c_fold_constants(r, built)
+    }
+    c_fold_const_object(r, sym, t, built)
     value = used(r, p, built)
     return value != null
 }
@@ -474,7 +525,11 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let at = loc_of(p, name_tok(p, d, p.ast.nodes[id].tok))
         return false if (!c_plain_attributes(r, p, p.ast.nodes[id].d))
         let init_node = p.ast.nodes[id].b
-        var t = c_sized_by_initializer(r, p, c_declarator_type(r, p, base, d, false, init_node), d, init_node)
+        // a block's automatic object or typedef takes a variable-length array where its size is no integer constant expression
+        r.vla_sizes = !empty(fn) && !is_static && !is_extern
+        let declared = c_declarator_type(r, p, base, d, false, init_node)
+        r.vla_sizes = false
+        var t = c_sized_by_initializer(r, p, declared, d, init_node)
         return false if (t < 0)
         r.anchor_at = at
         if (typedef_decl) {
@@ -499,7 +554,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         c_ir_bind(r, sym, CId(t = t, old_style = -1, name = linked, automatic = !global && !is_static && !is_extern, thread_local = has_storage(p, n.a, CTok.THREAD_LOCAL)))
         let init = p.ast.nodes[id].b
         var value : CirExpr? = null
-        return false if (!object_initializer(r, p, init, t, global, global || is_static, value))
+        return false if (!object_initializer(r, p, init, t, sym, global, global || is_static, value))
         var dims <- table_dims(r, p, d, t)
         var g = new CirDecl(k = "global", name = linked, c_name = name, t = ti, is_static = key_exists(r.linkage_names, name), init = value, loc = at)
         g.dims <- dims
@@ -548,24 +603,25 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
             into |> push(new CirStmt(s = "default", loc = at))
         } else {
             var v = 0l
-            if (n.b >= 0) {
-                c_refuse(r, p, n.tok, "this case label")
-                return false
-            }
             if (r.switch_t < 0) {
                 c_reject(r, p, n.tok, "a case label outside a switch")
                 return false
             }
             return false if (!c_case_value(r, p, n.a, n.tok, v))
-            // clang converts each value to the controlling type before it compares them; the C-IR
-            // holds the value as Dumper A writes it (`c_case_value`)
-            let converted = c_converted(r, r.switch_t, v)
-            if (key_exists(r.cases, converted)) {
-                c_reject(r, p, n.tok, "a duplicate case value")
-                return false
+            if (n.b >= 0) {
+                return false if (!case_range(r, p, n, v, at, into))
+            } else {
+                // clang converts each value to the controlling type before it compares them; the C-IR
+                // holds the value as Dumper A writes it (`c_case_value`)
+                let converted = c_converted(r, r.switch_t, v)
+                let taken = case_taken(r, converted, converted, n.tok + 1, false)
+                if (taken >= 0) {
+                    c_reject(r, p, taken, "a duplicate case value")
+                    return false
+                }
+                r.cases[converted] = true
+                into |> push(new CirStmt(s = "case", v = v, is_char = is_char_constant(p, n.a), loc = at))
             }
-            r.cases[converted] = true
-            into |> push(new CirStmt(s = "case", v = v, is_char = is_char_constant(p, n.a), loc = at))
         }
         let sub = n.kind == CNode.LABEL ? n.b : n.kind == CNode.DEFAULT ? n.a : n.c
         if (sub < 0) {
@@ -583,7 +639,13 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
         return built
     }
     var st = new CirStmt(loc = at)
-    let ok = n.kind == CNode.IF || n.kind == CNode.WHILE || n.kind == CNode.DO || n.kind == CNode.SWITCH || n.kind == CNode.FOR ? branch(r, p, n, fn, st) : simple(r, p, n, fn, st)
+    let hints = (n.kind == CNode.FOR || n.kind == CNode.WHILE || n.kind == CNode.DO) ? p.hinted_loops?[n.tok] ?? int2(-1, -1) : int2(-1, -1)
+    if (hints.x >= 0 && !c_loop_hint_values(r, p, hints, false)) {
+        delete_stmt(st)
+        return false
+    }
+    var ok = n.kind == CNode.IF || n.kind == CNode.WHILE || n.kind == CNode.DO || n.kind == CNode.SWITCH || n.kind == CNode.FOR ? branch(r, p, n, fn, st) : simple(r, p, n, fn, st)
+    ok = ok && (hints.x < 0 || c_loop_hint_values(r, p, hints, true))
     if (!ok) {
         delete_stmt(st)
         return false
@@ -612,11 +674,14 @@ def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
         st.s = "compound"
         c_types_scope_open(r)
         c_ir_open(r)
+        let outer_fp = r.fp
+        r.fp = c_fp_at(p, n.tok)
         var item = n.a
         while (ok && item >= 0) {
             ok = statement(r, p, item, fn, st.body)
             item = p.ast.nodes[item].next
         }
+        r.fp = outer_fp
         c_ir_close(r)
         c_types_scope_close(r)
     } elif (n.kind == CNode.EXPR_STMT) {
@@ -679,8 +744,10 @@ def private branch(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
         r.switch_t = c == null ? -1 : c.t
         st.cond = c == null ? null : used(r, p, c)
         var outer <- r.cases
+        var outer_ranges <- r.case_ranges
         ok = st.cond != null && one(r, p, n.b, fn, st.body_s)
         r.cases <- outer
+        r.case_ranges <- outer_ranges
         r.switch_t = outer_t
     } else {
         st.s = "for"
@@ -717,6 +784,13 @@ def private statement_block(var p : CParser; e : int) : int {
         return statement_block(p, n.b)
     }
     return -1
+}
+
+// the compound statement `body` of a statement expression whose value is taken, built for the
+// errors clang raises in it before the builder refuses the value
+def private statement_value(var r : CIr; var p : CParser; body : int) : bool {
+    var slot : CirStmt?
+    return one(r, p, body, r.fn_name, slot)
 }
 
 // whether type-name node `t` is `void`: the keyword alone (qualifiers aside), no declarator
@@ -953,6 +1027,19 @@ def private library_declaration(var r : CIr; var p : CParser; decl : int) {
     }
 }
 
+//! The unit's C-IR built over the parsed unit `u`, "" then, or its first error as clang's compile
+//! raises it, `parser: ` or `builder: ` before it: after a parse error, or a read's error the parse
+//! met, the builder's error of a construct complete before it (`c_parse_prefix`) when clang raises
+//! that one, as clang's Sema checks each construct once it is read; else the parse's.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
+def c_ir_unit_error(var r : CIr; var p : CParser; u : int) : string {
+    if (!p.failed) {
+        return c_ir_unit(r, p, u) ? "" : "builder: {r.err}"
+    }
+    let prefix = c_parse_prefix(p, is_msvc(r.tu.target))
+    return prefix >= 0 && !c_ir_unit(r, p, prefix) && r.rejected ? "builder: {r.err}" : "parser: {p.err}"
+}
+
 //! The C-IR of unit node `u`, which `c_unit` built, into `r.tu`: its declarations, bodies and
 //! expressions, and the type table in the order Dumper A's walk interns it; false with the error
 //! set at the first construct not built yet. Under the msvc dialect `size_t`, which clang declares
@@ -974,6 +1061,7 @@ def c_ir_unit(var r : CIr; var p : CParser; u : int) : bool {
     var at = p.ast.nodes[u].a
     r.unit_items = at
     while (empty(r.err) && at >= 0) {
+        r.fp = c_fp_at(p, p.ast.nodes[at].tok)
         if (in_library(r, p, at)) {
             break if (outside_c_file(r, p, at))
             library_declaration(r, p, at)

@@ -115,7 +115,8 @@ def lexed_tokens(var bytes : array<uint8>) : array<OracleToken> {
     pp_open(lx, bytes, 0)
     var tokens : array<OracleToken>
     while (pp_next(lx)) {
-        tokens |> push(OracleToken(kind = lx.tok.kind, spelling = pp_spelling(lx), line = lx.tok.line, col = lx.tok.col,
+        let span = pp_token_range(lx)
+        tokens |> push(OracleToken(kind = lx.tok.kind, spelling = oracle_text(unsafe(pp_buffer_data(lx) + span.start), span.len), line = lx.tok.line, col = lx.tok.col,
                                    at_bol = lx.tok.at_bol, has_space = lx.tok.has_space))
     }
     return <- tokens
@@ -274,12 +275,52 @@ def run_set(name : string; units : array<string>; work : string; flags : array<s
 }
 
 //! clang's `-dump-tokens` of the preprocessed file `preprocessed` into `dump`, under the triple,
-//! `-undef` and `DUMPER_FLAGS`, so no macro is left to expand (`ARCHITECTURE.md#flags`); clang's
-//! exit code.
+//! `-undef` and `DUMPER_FLAGS`, so no macro is left to expand (`ARCHITECTURE.md#flags`), read as
+//! bytes into the oracle's text (`oracle_text`); clang's exit code.
 def clang_dump(preprocessed : string; var dump : string&) : int {
     var argv <- [default_clang(), "-target", target_lp64_linux().triple, "-undef"]
     argv |> push_from(DUMPER_FLAGS, ["-x", "c", "-fsyntax-only", "-Xclang", "-dump-tokens", preprocessed])
-    return run_and_capture(argv, dump, 300.0)
+    var bytes : array<uint8>
+    let noenv : array<string>
+    let rc = unsafe(popen_argv(argv, "", noenv, 300.0, $(f) {
+        return if (f == null)
+        var chunk : array<uint8>
+        chunk |> resize(65536)
+        var got = fread(f, chunk)
+        while (got > 0) {
+            for (i in range(got)) {
+                bytes |> push(chunk[i])
+            }
+            got = fread(f, chunk)
+        }
+    }))
+    dump = empty(bytes) ? "" : oracle_text(unsafe(addr(bytes[0])), length(bytes))
+    return rc
+}
+
+//! `len` bytes from `data` as the text the oracle compares, the same on every side: a das string
+//! ends at a NUL, so a NUL is written as the bytes 0x01 `0` and a 0x01 as 0x01 `1`, which keeps two
+//! different byte runs different.
+[arch(at="ARCHITECTURE.md#flags")]
+def oracle_text(data : uint8 const?; len : int) : string {
+    return build_string() $(var out) {
+        for (i in range(len)) {
+            let c = int(unsafe(data[i]))
+            if (c > 1) {
+                out |> write_char(c)
+            } else {
+                out |> write_char(1)
+                out |> write_char(c == 0 ? '0' : '1')
+            }
+        }
+    }
+}
+
+//! The spelling of the token `t` of the preprocessor's stream as `oracle_text` writes it.
+def pp_oracle_spelling(var pp : Preprocessor; t : PpOutToken) : string {
+    return pp_spelling_of(pp, t) if (t.spelled == PpSpelled.symbol)
+    let span = pp_span_of(pp, t)
+    return oracle_text(span.data, span.len)
 }
 
 // whether the directive text `directive`, the line past its `#`, starts with the whole name `word`
@@ -507,6 +548,8 @@ struct OracleArgs {
     print_corpora : bool
     @clarg_doc = "with --pp6, compare nothing: fail when a line of the implementation-defined, known-difference or reference-failure list names no unit of the full set's corpora"
     check_lists : bool
+    @clarg_doc = "with --pp6, the known-difference list read in place of compare/pp/known_differences.txt"
+    known_differences : string
     @clarg_doc = "regenerate the feature-query tables of frontend/predefined/ from the pinned clang, then exit"
     features : bool
     @clarg_doc = "regenerate the named-UCN table frontend/pp_ucn_names.das from the Unicode data scripts/fetch_unicode.sh fetches, then exit"
@@ -599,7 +642,7 @@ struct Pp2Result {
     clang_pragmas : int
     pp_pragmas : int
     clang_pragma_at : array<int>    //!< the place of each `#pragma` and `#ident` line of clang's output, in order
-    pp_pragma_at : array<int>       //!< the place of each pragma and pack entry, in order
+    pp_pragma_at : array<int>       //!< the place of each pragma and pack entry clang's -E prints a line of, in order
     errors : array<string>  //!< the preprocessor's errors, past those naming PP.3 and those an undecided conditional explains
     undecided_at : array<int>   //!< PP.2's stream alone: the places of the conditional and `#line` lines that read a macro only PP.3 reads (`Preprocessor.unexpanded`)
     gave_up : bool          //!< the alignment passed its limit: the streams past their common ends are one difference
@@ -662,12 +705,70 @@ def private is_pragma_message(directive : string) : bool {
     return false
 }
 
-// the numbers, from 1, of the `#pragma` and `#ident` lines of `text`
+// whether byte `c` continues an identifier
+def private ident_byte(c : int) : bool => is_alpha(c) || is_number(c) || c == '_' || c >= 0x80
+
+// the delimiter of the raw string still open at the end of `line`, read from the raw string of
+// delimiter `open` when `inside` one, else from outside any token; `inside` false when none is open.
+// clang's `-E` output prints a raw string's lines as written, and only `"` and `'` literals and raw
+// strings hold a `#` that is no directive's: the output has no comment and no splice.
+def private raw_string_state(line : string; var inside : bool&; var open : string&) {
+    peek_data(line) $(b) {
+        let n = length(b)
+        var i = 0
+        if (inside) {
+            let close = find(line, "){open}\"")
+            return if (close < 0)
+            inside = false
+            i = close + length(open) + 2
+        }
+        while (i < n) {
+            let c = int(b[i])
+            i++
+            continue if (c != '"' && c != '\'')
+            var k = i - 2
+            let raw = c == '"' && k >= 0 && int(b[k]) == 'R'
+            if (raw) {
+                if (k >= 2 && int(b[k - 2]) == 'u' && int(b[k - 1]) == '8') {
+                    k -= 2
+                } elif (k >= 1 && (int(b[k - 1]) == 'u' || int(b[k - 1]) == 'U' || int(b[k - 1]) == 'L')) {
+                    k--
+                }
+            }
+            if (raw && (k == 0 || !ident_byte(int(b[k - 1])))) {
+                let paren = find(line, "(", i)
+                return if (paren < 0)
+                open = build_string() $(var w) {
+                    for (d in range(i, paren)) {
+                        w |> write_char(int(b[d]))
+                    }
+                }
+                let close = find(line, "){open}\"", paren + 1)
+                if (close < 0) {
+                    inside = true
+                    return
+                }
+                i = close + length(open) + 2
+                continue
+            }
+            while (i < n && int(b[i]) != c) {
+                i += int(b[i]) == '\\' ? 2 : 1
+            }
+            i++
+        }
+    }
+}
+
+// the numbers, from 1, of the `#pragma` and `#ident` lines of `text`, a line a raw string holds none
 def private pragma_line_numbers(text : string) : array<int> {
     var numbers : array<int>
+    var inside = false
+    var open = ""
     for (line, n in split(text, "\n"), count(1)) {
         let s = strip(line)
-        if (starts_with(s, "#")) {
+        let in_raw = inside
+        raw_string_state(line, inside, open)
+        if (!in_raw && starts_with(s, "#")) {
             let directive = strip(slice(s, 1))
             continue if (is_pragma_message(directive))
             if (names_directive(directive, "pragma") || names_directive(directive, "ident")) {
@@ -697,7 +798,7 @@ def pragma_places(text : string; clang : array<OracleToken>) : array<int> {
 
 //! Whether the pragma ledger entry of text `text` is one clang consumes and its `-E` output prints
 //! no line for: `GCC system_header` and `GCC dependency`, which the ledger keeps as it keeps every
-//! pragma (`frontend/ARCHITECTURE_PP.md#pp-pragmas`), so the oracle counts them on neither side.
+//! pragma (`frontend/ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas`), so the oracle counts them on neither side.
 [arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
 def clang_consumes_pragma(text : string) : bool {
     for (kind in ["GCC system_header", "GCC dependency"]) {
@@ -718,17 +819,18 @@ def private note_error_place(pp : Preprocessor; pname : int; pline : uint; line 
 //! The tokens PP.2 hands out for `unit` read through `fio`, the `linux` feature table answering
 //! the `#if` queries, and what it left to PP.3, into `result`. A diagnostic is placed at the tokens
 //! handed out before it; an error counts as the preprocessor's own unless it names PP.3, and so does
-//! a lexer diagnostic met outside a skipped group, except a bad byte on a directive's line, which
-//! clang does not diagnose, and one in a group an undecided conditional chose, skipped or read,
-//! left to PP.3. With
+//! a lexer diagnostic met outside a skipped group, except a bad byte, which clang's `-E` passes
+//! through (`compile`), and one in a group an undecided conditional chose, skipped or read, left to
+//! PP.3. With
 //! `result.expanded`, PP.3's expanded tokens, the time builtins at `ORACLE_EPOCH`, none marked as
 //! a macro's.
 [arch(at="ARCHITECTURE.md#pp2")]
-def pp2_tokens(unit : string; entries, search : array<string>; var result : Pp2Result) : array<Pp2Token> {
+def pp2_tokens(unit : string; entries, search : array<string>; var result : Pp2Result; system_from : int = -1) : array<Pp2Token> {
     var tokens : array<Pp2Token>
     var pp : Preprocessor
-    let started = (result.expanded ? pp_expand_start(pp, new PpFioProvider(), unit, entries, search, ORACLE_EPOCH)
-                                   : pp_start(pp, new PpFioProvider(), unit, entries, search))
+    pp.print_view = true
+    let started = (result.expanded ? pp_expand_start(pp, new PpFioProvider(), unit, entries, search, ORACLE_EPOCH, system_from)
+                                   : pp_start(pp, new PpFioProvider(), unit, entries, search, system_from))
     if (!started) {
         result.unreadable = true
         result.errors |> push("cannot read {unit}")
@@ -758,7 +860,7 @@ def pp2_tokens(unit : string; entries, search : array<string>; var result : Pp2R
         seen = length(pp.diags)
         for (i in range(lexer_seen, length(pp.lx.diags))) {
             let d & = unsafe(pp.lx.diags[i])
-            if (d.directive) {
+            if (d.compile || d.warning) {
                 continue
             } elif (d.undecided) {
                 result.pp3_at |> push(length(tokens))
@@ -780,28 +882,27 @@ def pp2_tokens(unit : string; entries, search : array<string>; var result : Pp2R
                 depth = 1
             }
             called = macro && pp.macros[pp.macro_of?[pp.tok.tok.sym] ?? -1].function_like
-            tokens |> push(Pp2Token(tok = OracleToken(kind = kind, spelling = pp_token_spelling(pp), at_bol = pp.tok.tok.at_bol),
+            tokens |> push(Pp2Token(tok = OracleToken(kind = kind, spelling = pp_oracle_spelling(pp, pp.tok), at_bol = pp.tok.tok.at_bol),
                                     macro = macro, in_call = in_call, undecided = pp_in_undecided_group(pp)))
         }
     }
     result.undecided_at := pp.unexpanded
-    result.pp_pragma_at |> reserve(length(pp.pragmas) + length(pp.packs))
-    for (p in pp.pragmas) {
-        if (!clang_consumes_pragma(p.text)) {
-            result.pp_pragma_at |> push(p.emitted)
-        }
-    }
-    for (p in pp.packs) {
-        result.pp_pragma_at |> push(p.emitted)
-    }
+    result.pp_pragma_at <- printed_pragma_places(pp)
     result.pp_pragmas = length(result.pp_pragma_at)
-    sort(result.pp_pragma_at)
     unsafe {
         delete pp.provider
         delete pp.expansion
         delete pp
     }
     return <- tokens
+}
+
+//! the places, sorted, of the pragma and pack entries of `pp` that clang's `-E` prints a line of
+def private printed_pragma_places(pp : Preprocessor) : array<int> {
+    var places <- [for (p in pp.pragmas); p.emitted; where !p.unprinted && !clang_consumes_pragma(p.text)]
+    places |> push_from([for (p in pp.packs); p.emitted; where !p.unprinted])
+    sort(places)
+    return <- places
 }
 
 //! Whether two tokens are the same to the directive oracle: kind, spelling and `at_bol`, since
@@ -1110,6 +1211,7 @@ def compare_unit_pp2(unit, work : string; flags : array<string>; entries, search
         result.error = own.error
         return <- result
     }
+    let user_dirs = length(own.search)
     var our_search <- own.search
     var our_entries := entries
     our_entries |> push_from(own.entries)
@@ -1129,7 +1231,7 @@ def compare_unit_pp2(unit, work : string; flags : array<string>; entries, search
         result.error = "clang -E: {out}"
         result.clang_refused = true
         result.clang_error_at = clang_error_place(out)
-        var inscope refused <- pp2_tokens(result.read, our_entries, our_search, result)
+        var inscope refused <- pp2_tokens(result.read, our_entries, our_search, result, user_dirs)
         result.pp_tokens = length(refused)
         result.pp_stream <- [for (o in refused); o.tok]
         return <- result
@@ -1143,7 +1245,7 @@ def compare_unit_pp2(unit, work : string; flags : array<string>; entries, search
     let text = fread(preprocessed)
     result.clang_pragmas = pragma_lines(text)
     result.clang_pragma_at <- pragma_places(text, clang)
-    var inscope ours <- pp2_tokens(result.read, our_entries, our_search, result)
+    var inscope ours <- pp2_tokens(result.read, our_entries, our_search, result, user_dirs)
     result.preprocessed = preprocessed
     result.clang_tokens = length(clang)
     result.pp_tokens = length(ours)

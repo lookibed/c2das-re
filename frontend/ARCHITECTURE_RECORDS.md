@@ -63,8 +63,10 @@ statement being read; one never defined is anchored nowhere.
 ## 63. Members {#c-records-members}
 
 A member declaration's specifiers give its type, each member declarator its declarator's type,
-its name and its bit width (an integer constant expression from 0 to 64 over an integer or enum
-type); a declaration with no declarator is an anonymous member, a field named "" of a record with
+its name and its bit width (an integer constant expression over an integer or enum type). The
+width is checked as clang's Sema checks it where it reads the member (`width_checked`): a negative
+width, a named member's zero width and a width past its type's (`_Bool`'s is 1 bit) are clang's
+errors at the member's name, or at the declaration for an unnamed one; a declaration with no declarator is an anonymous member, a field named "" of a record with
 no tag, and any other declaration that declares no member is refused. An array of unknown size is
 a flexible member. Each member is described to the layout by its type's size and alignment, its
 bit width, its own `packed` and `aligned`, and under msvc the layout requirement of a record it
@@ -83,11 +85,18 @@ type.
 `packed` and `aligned(N)` (`__packed__`, `__aligned__`) on a record (after its keyword or its body)
 and on a member (in its specifiers or after its declarator) reach the layout; `aligned` alone is
 16, x86-64's largest alignment, and an `aligned` of other than an integer literal is refused, as is
-an attribute that changes a type. `ms_struct` on a record is the layout's refusal. The `#pragma
+an attribute that changes a type. `ms_struct` on a record, or `#pragma ms_struct on` in force where
+its definition starts, lays it out by `ARCHITECTURE_LAYOUT.md#c-layout-ms-struct`; there a member
+that is no bit-field, of an integer or floating type of a power-of-two size through typedefs and
+arrays, is aligned to at least that size before `packed`, its `aligned` and the pack apply
+(`ms_builtin_align`), so an `aligned` typedef lowers no such member, as clang's record layout rounds
+it up. The `#pragma
 pack` value in force where a record's definition starts, at its keyword, reaches the layout as
 clang applies it: the `current` of the last entry of the preprocessor's pack ledger placed before
-that token (`ARCHITECTURE_PP.md#pp-pragmas`), 0 before the first; a pack a body sets reaches the
-records defined after it, never the record it stands in.
+that token (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas`), 0 before the first; a pack a body sets reaches the
+records defined after it, never the record it stands in. The `ms_struct` switch is read from the
+same entry's `ms_on`, so a forward declaration under `on` and a definition under `off` is not
+`ms_struct`, as clang has it.
 
 ## 65. Enums {#c-records-enums}
 

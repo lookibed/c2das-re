@@ -35,6 +35,8 @@ def test_integer_value(t : T?) {
     t |> equal(integer_value("18446744073709551616"), "?")
     t |> equal(integer_value("0x"), "?")
     t |> equal(integer_value("09"), "?")
+    t |> equal(integer_value("0o17"), "15")
+    t |> equal(integer_value("1.5"), "?")
 }
 
 [test(description = "a byte offset is placed by the line markers before it: the line a marker names, its file, and the byte column")]
@@ -69,7 +71,7 @@ def test_fixture_verdicts(t : T?) {
     let flags <- flags_of(t)
     let work = test_temp_dir()
     let expected <- {"expressions.c" => "same", "types.c" => "same", "typedefs.c" => "same", "static_assert.c" => "same",
-                     "bodies.c" => "same", "edges.c" => "same", "semantic.c" => "differs", "builtin.c" => "differs", "pragma.c" => "same", "imaginary.c" => "parser refused",
+                     "bodies.c" => "same", "edges.c" => "same", "semantic.c" => "differs", "builtin.c" => "differs", "pragma.c" => "same", "imaginary.c" => "same",
                      "clang_refuses.c" => "clang refused", "refused.c" => "construct refused", "causes.c" => "differs",
                      "wildcards.c" => "same", "oldstyle.c" => "same", "param_bodies.c" => "same", "forward.c" => "same"}
     for (name, verdict in keys(expected), values(expected)) {
@@ -302,11 +304,14 @@ def test_forward_tags(t : T?) {
     }
 }
 
-[test(description = "a refusal names its place: the constant the tokens refuse, and clang's own error", timeout = 1200)]
+[test(description = "a refusal names its place: a number the tokens refuse in a unit clang took, and clang's own error", timeout = 1200)]
 def test_refusals_located(t : T?) {
     let flags <- flags_of(t)
-    let imaginary <- compare_unit("compare/parse/fixtures/imaginary.c", test_temp_dir(), flags)
-    t |> success(ends_with(imaginary.message, "imaginary.c:3:21: invalid numeric constant '2.0i'"), imaginary.message)
+    let unit = dumped(t, "imaginary.c")
+    t |> success(find(unit.text, "2.0i;") >= 0)
+    let refused <- compare_texts("imaginary.c", replace(unit.text, "2.0i;", "2.0ii;"), unit.json)
+    t |> equal(refused.verdict, "parser refused")
+    t |> success(ends_with(refused.message, "imaginary.c:3:24: invalid suffix 'ii' on floating constant"), refused.message)
     let clang <- compare_unit("compare/parse/fixtures/clang_refuses.c", test_temp_dir(), flags)
     t |> success(find(clang.message, "clang_refuses.c:2:9: error: use of undeclared identifier") >= 0, clang.message)
 }
@@ -605,14 +610,17 @@ def test_run_das(t : T?) {
     t |> success(find(out, "clang refused: clang -E: a") >= 0, out)
 }
 
-[test(description = "run_parse_oracle: a unit the parser refuses fails the run and a same one passes it, an unknown corpus fails it, a --define reaches the preprocessing; the frontend corpus is the own headers", timeout = 1200)]
+[test(description = "run_parse_oracle: a unit with a difference no cause names (clang's semantic adjustment, semantic.c) fails the run and a same one passes it, an unknown corpus fails it, a --define reaches the preprocessing; the frontend corpus is the own headers", timeout = 1200)]
 def test_run_parse_oracle(t : T?) {
     let work = path_join(test_temp_dir(), "work")
-    t |> equal(run_parse_oracle(ParseOracleArgs(work = work, show = 3, units <- ["compare/parse/fixtures/imaginary.c"])), 1)
+    t |> equal(run_parse_oracle(ParseOracleArgs(work = work, show = 3, units <- ["compare/parse/fixtures/semantic.c"])), 1)
+    var out : string
+    t |> equal(run_and_capture(run_das(["--work", work, "compare/parse/fixtures/semantic.c"]), out, 600.0), 1)
+    t |> success(find(out, "semantic.c: differs (2 lines, 1 with no named cause;") >= 0, out)
     t |> equal(run_parse_oracle(ParseOracleArgs(work = work, show = 3, units <- ["compare/parse/fixtures/expressions.c"])), 0)
     t |> equal(run_parse_oracle(ParseOracleArgs(work = work, show = 3, corpus <- ["nope"])), 1)
     let unit = path_join(test_temp_dir(), "defined.c")
-    t |> success(fwrite(unit, "#ifndef X\ndouble _Complex z = 2.0i;\n#endif\nint a;\n"))
+    t |> success(fwrite(unit, "#ifndef X\ntypedef int F(int);\nvoid g(F f);\n#endif\nint a;\n"))
     t |> equal(run_parse_oracle(ParseOracleArgs(work = work, show = 3, units <- [unit])), 1)
     t |> equal(run_parse_oracle(ParseOracleArgs(work = work, show = 3, define <- ["X"], units <- [unit])), 0)
     var error : string

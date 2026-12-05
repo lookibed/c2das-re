@@ -3,7 +3,6 @@ options indenting = 4
 
 module c_exprs public
 
-require math
 require strings
 require daslib/strings_boost
 require c_floats public
@@ -168,12 +167,19 @@ def private bitfield_width(r : CIr; v : CirExpr?) : int {
     return r.pool[rec].fields[m.field].is_bitfield ? r.pool[rec].fields[m.field].bit_w : -1
 }
 
-//! `x` as a value under the integer promotions (C11 6.3.1.1p2): an integer narrower than `int`
-//! is `int` (clang's usual unary conversions).
+//! `x` as a value under clang's usual unary conversions: the integer promotions (C11 6.3.1.1p2), an
+//! integer narrower than `int` `int`; a floating value narrower than the evaluation type `#pragma clang fp
+//! eval_method` puts in force (`r.fp`) widened to it, `double` or `long double`.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-operands")]
 def c_promote(var r : CIr; var x : CirExpr?) : CirExpr? {
     var v = c_rvalue(r, x)
-    let to = promoted(r, v, unq(r, v.t))
+    let t = unq(r, v.t)
+    if (is_float(r, t) && (r.fp.eval_method == PpFpEval.as_double || r.fp.eval_method == PpFpEval.extended)) {
+        let wide = r.fp.eval_method == PpFpEval.extended ? "long double" : "double"
+        let narrower = r.pool[t].spell != "long double" && (wide == "long double" || r.pool[t].w < 64)
+        return narrower ? c_implicit(v, c_builtin(r, wide), "FloatingCast") : v
+    }
+    let to = promoted(r, v, t)
     return to == v.t ? v : c_implicit(v, to, "IntegralCast")
 }
 
@@ -260,8 +266,11 @@ def private held_in(r : CIr; t : int; v : int64) : int64 {
     return r.pool[t].is_signed && (low >> int64(w - 1)) != 0l ? low - (1l << int64(w)) : low
 }
 
+//! Whether C-IR call `x` is `__builtin_expect(v, e)`, whose value is `v`.
+def c_is_expect(x : CirExpr?) : bool => x.e == "call" && x.fn != null && x.fn.e == "cast" && x.fn.a != null && x.fn.a.e == "ref" && x.fn.a.name == "__builtin_expect" && length(x.args) == 2
+
 //! The value of integer constant expression `x` (C11 6.6) into `v`: literals, integer casts, the
-//! unary, binary, logical and conditional operators, `sizeof`; false for any other node.
+//! unary, binary, logical and conditional operators, `sizeof`, `__builtin_expect`; false for any other node.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-constants")]
 def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
     return false if (x == null || !is_int(r, x.t))
@@ -282,6 +291,8 @@ def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
         return true
     } elif (x.e == "cast") {
         return fold_cast(r, x, v)
+    } elif ((x.e == "un" && x.op == "not" && x.a != null && is_float(r, x.a.t)) || (x.e == "cond" && x.c != null && is_float(r, x.c.t))) {
+        return floating_operand(r, x, v)
     } elif (x.e == "un") {
         var a = 0l
         return false if (!c_fold(r, x.a, a))
@@ -291,11 +302,37 @@ def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
         var c = 0l
         return false if (!c_fold(r, x.c, c))
         return c_fold(r, c != 0l ? x.a : x.b, v)
+    } elif (x.e == "call") {
+        // `__builtin_expect(v, e)` is `v`; clang's evaluator never evaluates `e`
+        return c_is_expect(x) && c_fold(r, x.args[0], v)
     }
+    return x.e == "bin" && fold_bin(r, x, v)
+}
+
+// the value of binary operator node `x` into `v`, folded as clang's evaluator folds it
+def private fold_bin(r : CIr; x : CirExpr?; var v : int64&) : bool {
+    return fold_floating_bin(r, x, v) if (x.a != null && is_float(r, x.a.t))
     var a, b : int64
-    // a shift count past the promoted left operand's width, or below 0, has no value clang states
-    let counted = x.e == "bin" && c_fold(r, x.a, a) && c_fold(r, x.b, b) && (x.op != "shl" && x.op != "shr" || (b >= 0l && b < int64(r.pool[x.t].w)))
-    return false if (!counted || !fold_binary(x.op, !r.pool[x.a.t].is_signed, a, b, v))
+    return false if (!c_fold(r, x.a, a))
+    if (x.op == "land" || x.op == "lor") {
+        // the left operand that decides leaves the right one unevaluated
+        let decided = (a != 0l) == (x.op == "lor")
+        return false if (!decided && !c_fold(r, x.b, b))
+        v = decided ? a != 0l ? 1l : 0l : b != 0l ? 1l : 0l
+        return true
+    }
+    return false if (!c_fold(r, x.b, b))
+    var op = x.op
+    if (op == "shl" || op == "shr") {
+        // a negative count shifts the other way; a count past the left operand's width is its width less one
+        if (b < 0l && r.pool[x.b.t].is_signed) {
+            op = op == "shl" ? "shr" : "shl"
+            b = -b
+        }
+        let top = int64(r.pool[x.a.t].w) - 1l
+        b = b < 0l || b > top ? top : b
+    }
+    return false if (!fold_binary(op, !r.pool[x.a.t].is_signed, a, b, v))
     v = held_in(r, x.t, v)
     return true
 }
@@ -308,14 +345,157 @@ def private fold_cast(r : CIr; x : CirExpr?; var v : int64&) : bool {
     if (x.a != null && x.a.e == "float_lit" && is_bool(r, x.t)) {
         v = x.a.v != "0x0p+0" ? 1l : 0l
         return true
-    } elif (x.a != null && x.a.e == "float_lit") {
+    } elif (x.a != null && x.a.e == "float_lit" && c_float_integer(x.a.v, inner)) {
         // a floating constant's value the integer type does not hold is no integer constant (C11 6.3.1.4p1)
-        return false if (!c_float_integer(x.a.v, inner) || held_in(r, x.t, inner) != inner)
+        return false if (held_in(r, x.t, inner) != inner)
+    } elif (x.a != null && is_float(r, x.a.t)) {
+        // clang's evaluator folds a floating operand, the integer type holding its truncated value
+        var f : CFloatValue
+        return false if (!c_fold_float(r, x.a, f))
+        if (is_bool(r, x.t)) {
+            v = c_float_nonzero(f) ? 1l : 0l
+            return true
+        }
+        let unsigned = !r.pool[unq(r, x.t)].is_signed
+        return false if (!c_float_truncated(f, unsigned, inner) || held_in(r, x.t, inner) != inner)
     } elif (x.a == null || !is_int(r, x.a.t) || !c_fold(r, x.a, inner)) {
         return false
     }
     v = is_bool(r, x.t) ? (inner != 0l ? 1l : 0l) : held_in(r, x.t, inner)
     return true
+}
+
+// the value of `!` over a floating operand, or of `?:` with a floating condition, node `x` into `v`
+def private floating_operand(r : CIr; x : CirExpr?; var v : int64&) : bool {
+    var f : CFloatValue
+    return false if (!c_fold_float(r, x.e == "un" ? x.a : x.c, f))
+    if (x.e == "un") {
+        v = c_float_nonzero(f) ? 0l : 1l
+        return true
+    }
+    return c_fold(r, c_float_nonzero(f) ? x.a : x.b, v)
+}
+
+// the value of comparison or logical operator node `x` over floating operands into `v`, folded as
+// clang's evaluator folds it: a comparison with a NaN is false but for `!=`
+def private fold_floating_bin(r : CIr; x : CirExpr?; var v : int64&) : bool {
+    var a : CFloatValue
+    return false if (!c_fold_float(r, x.a, a))
+    if (x.op == "land" || x.op == "lor") {
+        let decided = c_float_nonzero(a) == (x.op == "lor")
+        var b : CFloatValue
+        var right = 0l
+        if (!decided) {
+            if (is_float(r, x.b.t)) {
+                return false if (!c_fold_float(r, x.b, b))
+                right = c_float_nonzero(b) ? 1l : 0l
+            } else {
+                return false if (!c_fold(r, x.b, right))
+            }
+        }
+        v = decided ? (x.op == "lor" ? 1l : 0l) : right != 0l ? 1l : 0l
+        return true
+    }
+    var b : CFloatValue
+    return false if (!c_fold_float(r, x.b, b))
+    let c = c_float_compared(a, b)
+    let op = x.op
+    let truth = (op == "lt" ? c == -1 : op == "gt" ? c == 1 : op == "le" ? c == -1 || c == 0 : op == "ge" ? c == 1 || c == 0
+        : op == "eq" ? c == 0 : op == "ne" ? c != 0 : false)
+    return false if (op != "lt" && op != "gt" && op != "le" && op != "ge" && op != "eq" && op != "ne")
+    v = truth ? 1l : 0l
+    return true
+}
+
+// the folded value of the `const` object reference `x` names into `v` (`CTypes.ref_folds`); false
+// for any other lvalue
+def private const_read(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
+    return false if (x == null || x.e != "ref")
+    var read = false
+    get(r.ref_folds, intptr(x)) $(known) {
+        read = known.name == x.name && settled(v, clone_to_move(r.const_folds[known.at]))
+    }
+    return read
+}
+
+//! Whether `x` reads a `const` object whose value clang's evaluator folds (`c_fold_float`).
+def c_reads_folded_const(r : CIr; x : CirExpr?) : bool {
+    return false if (x == null)
+    return true if (x.e == "ref" && key_exists(r.ref_folds, intptr(x)))
+    return c_reads_folded_const(r, x.a) || c_reads_folded_const(r, x.b) || c_reads_folded_const(r, x.c)
+}
+
+//! The value of floating expression `x` into `v` as clang's evaluator folds it
+//! (`ARCHITECTURE_EXPRS.md#c-exprs-fold-floats`): each literal, operation and conversion exact and
+//! then rounded to its type in the direction `#pragma STDC FENV_ROUND` puts in force; false for any
+//! expression it does not fold.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-fold-floats")]
+def c_fold_float(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
+    return false if (x == null || !is_float(r, x.t))
+    if (x.e == "float_lit") {
+        return literal_value(r, x, v)
+    } elif (x.e == "cast") {
+        return float_cast(r, x, v)
+    } elif (x.e == "un" && (x.op == "neg" || x.op == "plus")) {
+        var a : CFloatValue
+        return c_fold_float(r, x.a, a) && settled(v, x.op == "neg" ? c_float_negated(a) : clone_to_move(a))
+    } elif (x.e == "cond") {
+        var c = 0l
+        var cf : CFloatValue
+        let floating = is_float(r, x.c.t)
+        return false if (!(floating ? c_fold_float(r, x.c, cf) : c_fold(r, x.c, c)))
+        return c_fold_float(r, (floating ? c_float_nonzero(cf) : c != 0l) ? x.a : x.b, v)
+    } elif (x.e != "bin" || (x.op != "add" && x.op != "sub" && x.op != "mul" && x.op != "div")) {
+        return false
+    }
+    var a, b : CFloatValue
+    return false if (!c_fold_float(r, x.a, a) || !c_fold_float(r, x.b, b))
+    let kind = c_float_kind(r, x.t)
+    let mode = c_round_mode(r)
+    if (x.op == "div") {
+        return settled(v, c_float_quotient(a, b, kind, mode))
+    }
+    return settled(v, c_float_rounded(x.op == "mul" ? c_float_product(a, b) : c_float_sum(a, b, x.op == "sub", mode), kind, mode))
+}
+
+// `value` into `v`, `v`'s old contents released; true
+def private settled(var v : CFloatValue&; var value : CFloatValue) : bool {
+    delete v
+    v <- value
+    return true
+}
+
+// the value of floating literal node `x` into `v`: its digits read in the direction in force where
+// it was read (`CTypes.float_spellings`), as clang reads them
+def private literal_value(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
+    let kind = c_float_kind(r, x.t)
+    var read = false
+    get(r.float_spellings, intptr(x)) $(known) {
+        read = known.v == x.v && settled(v, c_float_exact(known.digits, kind, known.mode))
+    }
+    // a literal copied after its reading: its text holds a `float`'s or a double's value
+    return read || settled(v, c_float_rounded(c_float_of_hex(x.v), kind, C_ROUND_NEAREST))
+}
+
+// the value of conversion node `x` to a floating type into `v`, rounded in the direction in force
+def private float_cast(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
+    let ck = x.cast_kind
+    let kind = c_float_kind(r, x.t)
+    let mode = c_round_mode(r)
+    var a : CFloatValue
+    var i = 0l
+    if (ck == "NoOp") {
+        return c_fold_float(r, x.a, v)
+    } elif (ck == "LValueToRValue") {
+        return const_read(r, x.a, v)
+    } elif (ck == "FloatingCast") {
+        return c_fold_float(r, x.a, a) && settled(v, c_float_rounded(a, kind, mode))
+    } elif (ck != "IntegralToFloating" || x.a == null) {
+        return false
+    } elif (x.a.e == "cast" && x.a.cast_kind == "LValueToRValue" && const_read(r, x.a.a, a)) {
+        return settled(v, c_float_rounded(a, kind, mode))
+    }
+    return c_fold(r, x.a, i) && settled(v, c_float_rounded(c_float_of_int(i, !r.pool[unq(r, x.a.t)].is_signed), kind, mode))
 }
 
 // the value of binary C-IR operator `op` over `a` and `b`, unsigned when `unsigned_operands`;
@@ -364,9 +544,21 @@ def private truth_of(op : string; unsigned_operands : bool; a, b : int64) : bool
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-constants")]
 def c_fold_node(var r : CIr; var p : CParser; n : int; var v : int64&) : bool {
     var x = c_expr(r, p, n)
-    let folded = x != null && c_fold(r, x, v)
+    // a floating operation makes no integer constant expression (C11 6.6p6): clang folds it only
+    // where no variable-length array may stand
+    let folded = x != null && !(r.vla_sizes && folds_floating(r, x)) && c_fold(r, x, v)
     delete_expr(x)
     return folded
+}
+
+// whether integer expression `x` reads a floating value other than a floating constant cast at once
+// to an integer type, which an integer constant expression may hold (C11 6.6p6)
+def private folds_floating(r : CIr; x : CirExpr?) : bool {
+    return false if (x == null)
+    if (x.e == "cast" && x.a != null && is_float(r, x.a.t)) {
+        return !(x.explicit_cast && x.a.e == "float_lit")
+    }
+    return is_float(r, x.t) || folds_floating(r, x.a) || folds_floating(r, x.b) || folds_floating(r, x.c)
 }
 
 //! The pool type of parser expression node `n` as GNU `typeof` reads it: no conversion, its
@@ -576,7 +768,8 @@ def private binary(var r : CIr; p : CParser; op : string; var a, b : CirExpr?; t
     let pb = kind_of(r, b.t) == "array" || kind_of(r, b.t) == "func" || is_ptr(r, b.t)
     if (!pa && !pb) {
         let common = c_arith(r, a, b)
-        return new CirExpr(e = "bin", t = compare ? int_t(r) : common, op = op, a = a, b = b)
+        var x = new CirExpr(e = "bin", t = compare ? int_t(r) : common, op = op, a = a, b = b)
+        return c_fp_constrained(r) ? x : c_nan_signed(r, x)
     } elif (compare) {
         a = c_rvalue(r, a)
         b = c_rvalue(r, b)
@@ -661,39 +854,36 @@ def private literal_candidates(unsigned_suffix : bool; longs : int; decimal : bo
 // wrapped `long long`, as clang's MSVC compatibility types it
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-literals")]
 def private int_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
-    let spelled = to_lower(c_spelling(p.unit, tok))
-    var end = length(spelled)
-    var unsigned_suffix = false
-    var longs = 0
-    peek_data(spelled) $(text) {
-        while (end > 0 && (text[end - 1] == uint8('u') || text[end - 1] == uint8('l'))) {
-            unsigned_suffix ||= text[end - 1] == uint8('u')
-            longs += text[end - 1] == uint8('l') ? 1 : 0
-            end--
-        }
-    }
-    let digits = slice(spelled, 0, end)
-    let hex = starts_with(digits, "0x")
-    let binary = starts_with(digits, "0b")
-    let base = hex ? 16ul : binary ? 2ul : starts_with(digits, "0") && length(digits) > 1 ? 8ul : 10ul
-    var value = 0ul
-    var ok = true
-    for (ch in hex || binary ? slice(digits, 2) : digits) {
-        let d = is_number(ch) ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : 99
-        ok &&= value <= (0xFFFFFFFFFFFFFFFFul - uint64(d)) / base
-        value = value * base + uint64(d)
-    }
-    let decimal = base == 10ul
-    if (ok && is_msvc(r.tu.target) && longs == 2 && !unsigned_suffix && value > 0x7FFFFFFFFFFFFFFFul) {
-        // clang's MSVC compatibility: an `ll` literal past `long long` stays `long long`, wrapped
-        return new CirExpr(e = "int_lit", t = c_builtin(r, "long long"), v = "-{decimal(~value + 1ul)}")
-    }
-    let t = ok ? literal_type(r, value, literal_candidates(unsigned_suffix, longs, decimal)) : -1
-    if (t < 0) {
-        c_refuse(r, p, tok, "the integer literal '{c_spelling(p.unit, tok)}', which no type of its list holds,")
+    let span = c_span(p.unit, tok)
+    let num = pp_number_read(span.data, span.len, p.unit.pp.eval.target.ms_extensions)
+    let refused = num.imaginary ? "the imaginary constant" : num.bit_int ? "the _BitInt constant" : num.ms_width == 128 ? "the __int128 constant" : ""
+    if (!empty(refused)) {
+        c_refuse(r, p, tok, "{refused} '{c_spelling(p.unit, tok)}'")
         return null
     }
-    return new CirExpr(e = "int_lit", t = t, v = decimal(value))
+    if (num.ms_width != 0) {
+        return ms_int_literal(r, num)
+    }
+    let decimal = num.radix == 10
+    if (is_msvc(r.tu.target) && num.longs == 2 && !num.unsigned && num.value > 0x7FFFFFFFFFFFFFFFul) {
+        // clang's MSVC compatibility: an `ll` literal past `long long` stays `long long`, wrapped
+        return new CirExpr(e = "int_lit", t = c_builtin(r, "long long"), v = "-{decimal(~num.value + 1ul)}")
+    }
+    // a decimal one past `long long` is clang's `unsigned long long`, "interpreting as unsigned"
+    let t = literal_type(r, num.value, literal_candidates(num.unsigned, num.longs, decimal))
+    return new CirExpr(e = "int_lit", t = t < 0 ? c_builtin(r, "unsigned long long") : t, v = decimal(num.value))
+}
+
+// an integer literal with a Microsoft `i8` to `i64` suffix, as clang types it for its MSVC targets:
+// `char`, `short`, `int` or `long long`, unsigned under `u`, its value cut to that width
+def private ms_int_literal(var r : CIr; num : PpNumber) : CirExpr? {
+    let w = uint64(num.ms_width)
+    let mask = w == 64ul ? 0xFFFFFFFFFFFFFFFFul : (1ul << w) - 1ul
+    let cut = num.value & mask
+    let spell = num.ms_width == 8 ? "char" : num.ms_width == 16 ? "short" : num.ms_width == 32 ? "int" : "long long"
+    let negative = !num.unsigned && (cut >> (w - 1ul)) != 0ul
+    let v = negative ? "-{decimal((~cut + 1ul) & mask)}" : decimal(cut)
+    return new CirExpr(e = "int_lit", t = c_builtin(r, num.unsigned ? "unsigned {spell}" : spell), v = v)
 }
 
 // `v` in decimal digits
@@ -712,130 +902,34 @@ def private decimal(v : uint64) : string {
     }
 }
 
-// the code point of the universal character name of `digits` hex digits at `at` of `text`
-def private ucn(text : array<uint8>#; at, digits : int) : int {
-    var code = 0
-    for (k in range(digits)) {
-        let h = int(text[at + k])
-        code = code * 16 + (is_number(h) ? h - '0' : (h | 0x20) - 'a' + 10)
-    }
-    return code
-}
-
-// the bytes of code point `c` in UTF-8 appended to `out`
-def private put_utf8(var out : array<uint8>; c : int) {
-    if (c < 0x80) {
-        out |> push(uint8(c))
-    } elif (c < 0x800) {
-        out |> push(uint8(0xC0 | (c >> 6)))
-        out |> push(uint8(0x80 | (c & 0x3F)))
-    } elif (c < 0x10000) {
-        out |> push(uint8(0xE0 | (c >> 12)))
-        out |> push(uint8(0x80 | ((c >> 6) & 0x3F)))
-        out |> push(uint8(0x80 | (c & 0x3F)))
-    } else {
-        out |> push(uint8(0xF0 | (c >> 18)))
-        out |> push(uint8(0x80 | ((c >> 12) & 0x3F)))
-        out |> push(uint8(0x80 | ((c >> 6) & 0x3F)))
-        out |> push(uint8(0x80 | (c & 0x3F)))
-    }
-}
-
-// the character simple escape `\\e` stands for, -1 for a letter that is no simple escape
-def private simple_escape(e : int) : int => e == 'n' ? 10 : e == 't' ? 9 : e == 'r' ? 13 : e == 'a' ? 7 : e == 'b' ? 8 : e == 'f' ? 12 : e == 'v' ? 11 : e == 'e' ? 27 : -1
-
-// the bytes between the quotes of a character or string literal spelling, escapes decoded
-// (C11 6.4.4.4), a universal character name as its UTF-8 bytes
-def private literal_body(spelled : string; var out : array<uint8>) {
-    peek_data(spelled) $(text) {
-        let stop = length(text) - 1
-        var i = 1
-        while (i < stop) {
-            let b = int(text[i])
-            i++
-            if (b != '\\') {
-                out |> push(uint8(b))
-                continue
-            }
-            let e = int(text[i])
-            i++
-            let simple = simple_escape(e)
-            if (simple >= 0) {
-                out |> push(uint8(simple))
-            } elif (e == 'x') {
-                var v = 0
-                while (i < stop && is_hex(int(text[i]))) {
-                    let h = int(text[i])
-                    v = v * 16 + (is_number(h) ? h - '0' : (h | 0x20) - 'a' + 10)
-                    i++
-                }
-                out |> push(uint8(v & 255))
-            } elif (e >= '0' && e <= '7') {
-                var v = e - '0'
-                var digits = 1
-                while (i < stop && digits < 3 && int(text[i]) >= '0' && int(text[i]) <= '7') {
-                    v = v * 8 + int(text[i]) - '0'
-                    i++
-                    digits++
-                }
-                out |> push(uint8(v & 255))
-            } elif (e == 'u' || e == 'U') {
-                let digits = e == 'u' ? 4 : 8
-                put_utf8(out, ucn(text, i, digits))
-                i += digits
-            } else {
-                out |> push(uint8(e))
-            }
-        }
-    }
-}
-
 //! The string literal node of the `count` adjacent literals from token `first`: its bytes, the
-//! NUL appended, typed `char[N]`; null with the error set for a prefixed one.
+//! NUL appended, typed `char[N]`, a `u8` one and a raw one (`R`, `u8R`: its bytes as written)
+//! among them; null with the error set for a wide one (`L`, `u`, `U`).
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-literals")]
 def c_string_literal(var r : CIr; var p : CParser; first, count : int) : CirExpr? {
     var x = new CirExpr(e = "str_lit")
     for (t in range(first, first + count)) {
         let spelled = c_spelling(p.unit, t)
-        if (!starts_with(spelled, "\"")) {
-            c_refuse(r, p, t, "a prefixed string literal")
+        if (c_wide_string(spelled)) {
+            c_refuse(r, p, first, "a wide string literal")
             unsafe {
                 delete x
             }
             return null
         }
-        literal_body(spelled, x.bytes)
+        c_string_bytes(spelled, x.bytes)
     }
     x.bytes |> push(uint8(0))
     x.t = c_array(r, c_builtin(r, "char"), length(x.bytes))
     return x
 }
 
-// the value of the escape whose letter is at `at` of `text` (past the backslash) and the index
-// past it, by C11 6.4.4.4: a simple escape its character, an octal or hex one its whole value (held
-// at 2^32 past 32 bits), a universal character name its code point
+// the value of the escape whose backslash is at `at` of `text` and the index past it, as clang's
+// literal parser reads it (`pp_read_escape`), held at 32 bits: a UCN its code point
 def private escape_unit(text : array<uint8>#; at, stop : int) : tuple<v : int64; next : int> {
-    let e = int(text[at])
-    var i = at + 1
-    let simple = simple_escape(e)
-    if (simple >= 0) {
-        return (v = int64(simple), next = i)
-    } elif (e == 'u' || e == 'U') {
-        let digits = e == 'u' ? 4 : 8
-        return (v = int64(ucn(text, i, digits)), next = i + digits)
-    } elif (e != 'x' && (e < '0' || e > '7')) {
-        return (v = int64(e), next = i)
-    }
-    let hex = e == 'x'
-    var v = hex ? 0l : int64(e - '0')
-    var digits = hex ? 0 : 1
-    while (i < stop && (hex ? is_hex(int(text[i])) : int(text[i]) >= '0' && int(text[i]) <= '7' && digits < 3)) {
-        let h = int(text[i])
-        v = min(v * (hex ? 16l : 8l) + int64(is_number(h) ? h - '0' : (h | 0x20) - 'a' + 10), 4294967296l)
-        i++
-        digits++
-    }
-    return (v = v, next = i)
+    var diags : array<PpEscapeDiag>
+    let esc = pp_read_escape(unsafe(addr<uint8 const?>(text[0])), at, stop, 0xFFFFFFFFul, false, diags)
+    return (v = int64(esc.value), next = esc.next)
 }
 
 // the values of the characters between the quotes of a wide character constant's spelling (C11
@@ -849,7 +943,7 @@ def private wide_units(spelled : string) : array<int64> {
             let b = int(text[i])
             i++
             if (b == '\\') {
-                let unit = escape_unit(text, i, stop)
+                let unit = escape_unit(text, i - 1, stop)
                 units |> push(unit.v)
                 i = unit.next
                 continue
@@ -866,43 +960,119 @@ def private wide_units(spelled : string) : array<int64> {
     return <- units
 }
 
-// a character constant node from token `tok` (C11 6.4.4.4): plain, an `int` of the one byte it
-// holds, read as the dialect's plain `char` does; `L`, `u` or `U`, of the dialect's `wchar_t`
-// (`int`, msvc's `unsigned short`), `char16_t` or `char32_t`, the one character it holds
+// a character constant node from token `tok` (C11 6.4.4.4) as clang's literal parser values it:
+// plain, an `int` of the one byte it holds, read as the dialect's plain `char` does, or of its bytes
+// in turn, the last four kept (a multi-character constant); `L`, `u` or `U`, of the dialect's
+// `wchar_t` (`int`, msvc's `unsigned short`), `char16_t` or `char32_t`, the one character it holds
+// held in that type; the C token reader has refused one clang refuses
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-literals")]
 def private char_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
     let spelled = c_spelling(p.unit, tok)
     let quote = find(spelled, "'")
     let prefix = slice(spelled, 0, quote)
-    var bytes : array<uint8>
-    literal_body(slice(spelled, quote), bytes)
-    if (empty(prefix) && length(bytes) == 1) {
-        return new CirExpr(e = "int_lit", t = int_t(r), v = "{int(bytes[0])}", is_char = true)
+    if (empty(prefix)) {
+        var bytes : array<uint8>
+        c_string_bytes(spelled, bytes)
+        if (length(bytes) == 1) {
+            return new CirExpr(e = "int_lit", t = int_t(r), v = "{int(bytes[0])}", is_char = true)
+        }
+        var acc = 0u
+        for (b in bytes) {
+            acc = (acc << 8u) | uint(b)
+        }
+        return new CirExpr(e = "int_lit", t = int_t(r), v = "{int(acc)}", is_char = true)
     }
     let units <- wide_units(slice(spelled, quote))
-    let code = length(units) == 1 ? units[0] : -1l
     let wide = is_msvc(r.tu.target) ? "unsigned short" : "int"
-    let spell = prefix == "L" ? wide : prefix == "u" ? "unsigned short" : prefix == "U" ? "unsigned int" : ""
-    let limit = spell == "unsigned short" ? 65535l : spell == "int" ? 2147483647l : 4294967295l
-    if (empty(spell) || code < 0l || code > limit) {
-        c_refuse(r, p, tok, "the character constant {spelled}")
-        return null
-    }
-    return new CirExpr(e = "int_lit", t = c_builtin(r, spell), v = "{code}", is_char = true)
+    let spell = prefix == "L" ? wide : prefix == "u" ? "unsigned short" : "unsigned int"
+    let code = uint(units[0])
+    let v = spell == "int" ? int64(int(code)) : int64(code)
+    return new CirExpr(e = "int_lit", t = c_builtin(r, spell), v = "{v}", is_char = true)
 }
 
 // a floating literal node from token `tok` (C11 6.4.4.2): `float` with an `f` suffix, `long
 // double` with an `l`, else `double`; its value as Dumper A spells it (`c_float_literal`)
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-literals")]
-def private float_literal(var r : CIr; p : CParser; tok : int) : CirExpr? {
+def private float_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
+    let span = c_span(p.unit, tok)
+    let num = pp_number_read(span.data, span.len, p.unit.pp.eval.target.ms_extensions)
+    let refused = num.imaginary ? "the imaginary constant" : num.float_kind == 'q' ? "the __float128 constant" : num.float_kind == 16 ? "the _Float16 constant" : ""
+    if (!empty(refused)) {
+        c_refuse(r, p, tok, "{refused} '{c_spelling(p.unit, tok)}'")
+        return null
+    }
     let spelled = c_spelling(p.unit, tok)
     let last = to_lower(slice(spelled, length(spelled) - 1))
     let kind = last == "f" ? "float" : last == "l" ? "long double" : "double"
     let digits = kind == "double" ? spelled : slice(spelled, 0, length(spelled) - 1)
-    // under msvc `long double` is a double; under linux it is x87's 64-bit significand
-    let extended = kind == "long double" && !is_msvc(r.tu.target)
-    return new CirExpr(e = "float_lit", t = c_builtin(r, kind), v = c_float_literal(digits, extended ? "extended" : kind))
+    let mode = c_round_mode(r)
+    var x = new CirExpr(e = "float_lit", t = c_builtin(r, kind), v = c_float_literal(digits, kind, mode))
+    r.float_spellings[intptr(x)] = (v = x.v, digits = digits, mode = mode, tok = tok)
+    return x
 }
+
+//! The rounding direction `#pragma STDC FENV_ROUND` puts in force where the builder reads (`r.fp`):
+//! nearest for none and for `FE_DYNAMIC`, whose constants clang folds to nearest.
+def c_round_mode(r : CIr) : int {
+    let m = r.fp.round
+    return (m == PpFpRound.upward ? C_ROUND_UP : m == PpFpRound.downward ? C_ROUND_DOWN : m == PpFpRound.toward_zero ? C_ROUND_ZERO
+        : m == PpFpRound.to_nearest_from_zero ? C_ROUND_AWAY : C_ROUND_NEAREST)
+}
+
+//! Whether clang's code generation computes the floating operations at run time where the builder
+//! reads (`r.fp`): a directed rounding, `FENV_ACCESS ON` or an exception mode other than ignore - its
+//! constrained floating point, which folds only what its evaluator folds for an initializer.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nan-signs")]
+def c_fp_constrained(r : CIr) : bool => c_round_mode(r) != C_ROUND_NEAREST || r.fp.fenv_access || c_fp_exceptions(r.fp) != PpFpExceptions.ignore
+
+//! Floating operation `x` negated where clang folds it to a NaN from operands that are none
+//! (`0/0`, `inf - inf`, `0 * inf`): clang's NaN is positive, das's run-time one on x86-64 negative;
+//! else `x`.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nan-signs")]
+def c_nan_signed(var r : CIr; var x : CirExpr?) : CirExpr? {
+    return x if (!is_float(r, x.t))
+    var v, a, b : CFloatValue
+    return x if (!c_fold_float(r, x, v) || !v.nan || !c_fold_float(r, x.a, a) || a.nan || !c_fold_float(r, x.b, b) || b.nan)
+    return new CirExpr(e = "un", op = "neg", t = x.t, a = x)
+}
+
+//! Expression `x` with each floating literal whose value is an infinity or a NaN replaced by the
+//! expression das evaluates to that value - das has no literal for either: `1.0 / 0.0` of the
+//! literal's type for an infinity, `-(0.0 / 0.0)` for a NaN, positive as clang's.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-special-values")]
+def c_special_values_built(var r : CIr; var x : CirExpr?) : CirExpr? {
+    return x if (x == null)
+    if (x.e == "float_lit") {
+        return x if (x.v != "inf" && x.v != "nan")
+        let u = x.t
+        let nan = x.v == "nan"
+        let kind = c_float_kind(r, u)
+        let one = c_float_text(c_float_of_int(nan ? 0l : 1l, false), kind).text
+        let zero = c_float_text(c_float_of_int(0l, false), kind).text
+        r.float_spellings |> erase(intptr(x))
+        delete_expr(x)
+        var q = new CirExpr(e = "bin", op = "div", t = u, a = new CirExpr(e = "float_lit", t = u, v = one), b = new CirExpr(e = "float_lit", t = u, v = zero))
+        return nan ? new CirExpr(e = "un", op = "neg", t = u, a = q) : q
+    }
+    x.a = c_special_values_built(r, x.a)
+    x.b = c_special_values_built(r, x.b)
+    x.c = c_special_values_built(r, x.c)
+    x.fn = c_special_values_built(r, x.fn)
+    x.base = c_special_values_built(r, x.base)
+    x.i = c_special_values_built(r, x.i)
+    x.init = c_special_values_built(r, x.init)
+    for (k in range(length(x.args))) {
+        x.args[k] = c_special_values_built(r, x.args[k])
+    }
+    for (item in x.init_items) {
+        item.v = c_special_values_built(r, item.v)
+    }
+    return x
+}
+
+//! The floating kind of pool type `t` as `c_floats.das` reads it: `float`, `double`, or `long double`,
+//! a double in the C-IR (`docs/c-ir-spec.md`, the `float` kind).
+def c_float_kind(r : CIr; t : int) : string => r.pool[unq(r, t)].spell
 
 //! The size in bytes Dumper A gives pool type `t` (`c_type_size`); -1 for one it has none for.
 def c_size_of(r : CIr; t : int) : int64 => c_type_size(r, t)
@@ -917,12 +1087,23 @@ def c_defined_later(r : CIr; t, tok : int) : bool {
     return (r.complete_from?[u] ?? -1) > tok
 }
 
+// whether pool type `t` is an array of variable length, or an array of such arrays
+def private variable_length(r : CIr; t : int) : bool {
+    var u = unq(r, t)
+    while (r.pool[u].k == "array" && r.pool[u].count != C_VARIABLE_COUNT) {
+        u = unq(r, r.pool[u].elem)
+    }
+    return r.pool[u].k == "array"
+}
+
 // a `sizeof` node of pool type `of_t` at token `tok`, its operand expression (or null) kept in
 // `a` until `c_exprs_use` has interned its types; the size of a record defined only after `tok`
 // is invalid C
 def private sizeof_node(var r : CIr; var p : CParser; of_t : int; var operand : CirExpr?; tok : int) : CirExpr? {
     return null if (!c_tag_complete(r, p))
-    if (c_defined_later(r, of_t, tok)) {
+    if (variable_length(r, of_t)) {
+        return new CirExpr(e = "sizeof_variable", t = c_size_t(r), of_t = of_t, a = operand)
+    } elif (c_defined_later(r, of_t, tok)) {
         c_reject(r, p, tok, "sizeof of a struct or union defined only after it")
         return null
     }
@@ -1155,6 +1336,11 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     // what the object is, by the node (two objects in scope can share a C-IR name), set for every
     // node, so one at a freed node's address never reads that node's
     r.no_address_refs[intptr(x)] = id.automatic || id.thread_local
+    if (id.fold_at >= 0) {
+        r.ref_folds[intptr(x)] = (at = id.fold_at, name = x.name)
+    } else {
+        r.ref_folds |> erase(intptr(x))
+    }
     return x
 }
 
@@ -1316,13 +1502,55 @@ def private call_expr(var r : CIr; var p : CParser; node : CNodeRec; n : int) : 
     return fn == null ? null : call(r, p, fn, node.b, node.tok, p.ast.nodes[named].kind == CNode.IDENT ? p.ast.nodes[named].a : -1)
 }
 
+// a one-byte `#embed` in an initializer list: clang's `unsigned char` literal of the byte
+[arch(at="ARCHITECTURE_INITS.md#c-inits-embed")]
+def private embed_byte(var r : CIr; var p : CParser; tok : int) : CirExpr? {
+    var x = int_literal(r, p, tok)
+    if (x != null) {
+        x.t = c_builtin(r, "unsigned char")
+    }
+    return x
+}
+
+//! An expression or initializer list a prefix's end closes (`CParser.open_nodes`): its operands, or
+//! its items' values, built for the errors clang's Sema raised in them, then refused, as clang read
+//! no more of it before the unit's first error.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
+def c_cut_short(var r : CIr; var p : CParser; n : int) : CirExpr? {
+    let node = p.ast.nodes[n]
+    let list = node.kind == CNode.INIT_LIST
+    var operands : array<int>
+    if (!list) {
+        operands |> push(node.a)
+        operands |> push(node.kind == CNode.INDEX ? node.b : -1)
+    }
+    var at = list ? node.a : node.kind == CNode.CALL ? node.b : -1
+    while (at >= 0) {
+        operands |> push(list ? p.ast.nodes[at].b : at)
+        at = p.ast.nodes[at].next
+    }
+    for (x in operands) {
+        break if (!empty(r.err))
+        if (x >= 0 && p.ast.nodes[x].kind == CNode.INIT_LIST) {
+            c_cut_short(r, p, x)
+        } elif (x >= 0) {
+            c_expr(r, p, x)
+        }
+    }
+    c_refuse(r, p, node.tok, "an expression the unit's first error cuts short")
+    return null
+}
+
 //! The C-IR expression of parser expression node `n`, typed by pool types, with no conversion at
 //! its top; null with the error set at the first construct not typed yet.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nodes")]
 def c_expr(var r : CIr; var p : CParser; n : int) : CirExpr? {
+    return c_cut_short(r, p, n) if (key_exists(p.open_nodes, n))
     let node = p.ast.nodes[n]
     let kind = node.kind
-    if (kind == CNode.INT) {
+    if (kind == CNode.INT && node.op == 1) {
+        return embed_byte(r, p, node.a)
+    } elif (kind == CNode.INT) {
         return int_literal(r, p, node.a)
     } elif (kind == CNode.FLOAT) {
         return float_literal(r, p, node.a)
@@ -1352,6 +1580,9 @@ def c_expr(var r : CIr; var p : CParser; n : int) : CirExpr? {
         return type_name_expr(r, p, node, n)
     } elif (kind == CNode.OFFSETOF || kind == CNode.TYPES_COMPATIBLE || kind == CNode.ALIGNOF_TYPE || kind == CNode.ALIGNOF_EXPR) {
         return invoke(r.constant_expr, r, p, n)
+    }
+    if (kind == CNode.STMT_EXPR && r.statement_value != null) {
+        invoke(r.statement_value, r, p, node.a)
     }
     c_refuse(r, p, node.tok, "this expression")
     return null
