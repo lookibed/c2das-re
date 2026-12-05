@@ -6378,28 +6378,31 @@ def dumper_frontend_flags(target : CirTarget; var error : string&) : array<strin
 //! How clang, run from the program root, names the unit's files, and the names the converter reads
 //! them by: `main`, the main file as clang is given it, is read as `c_path`; a name `prefixes` starts
 //! (a folder's, `/`-ended, as clang names it against as the converter spells it, the longest first)
-//! is read under the converter's folder; any other relative name under `root`, the root as the
-//! converter spells it; an absolute name or a buffer's (`<built-in>`) as clang gives it.
-//! `command_lines` counts the frontend's own `-D` lines that open `<command line>`.
+//! is read under the converter's folder, and named in a message under `shown`, that folder as clang
+//! run from the converter's folder names it (`./R/cfg/` for a forced include `R/cfg/force.h`); any
+//! other relative name under `root`, the root as the converter spells it; an absolute name or a
+//! buffer's (`<built-in>`) as clang gives it. `command_lines` counts the frontend's own `-D` lines
+//! that open `<command line>`.
 struct ClangNames {
     main : string
     c_path : string
     root : string
     command_lines : int
-    prefixes : array<tuple<clang : string; given : string>>
+    prefixes : array<tuple<clang : string; given : string; shown : string>>
 }
 
-//! The name the converter reads the file clang names `name` by (`ClangNames`); clang names it as the
+//! The name the converter reads the file clang names `name` by (`ClangNames`), or with `shown` the
+//! name clang's own message gives it run from the converter's folder; clang names it as the
 //! program's own build from the root does, `__FILE__`'s text.
 [arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
-def private clang_name(names : ClangNames; name : string) : string {
+def private clang_name(names : ClangNames; name : string; shown : bool = false) : string {
     if (empty(names.main) || empty(name) || starts_with(name, "<") || is_absolute(name)) {
         return name
     } elif (name == names.main) {
         return names.c_path
     }
     for (prefix in names.prefixes) {
-        return "{prefix.given}{slice(name, length(prefix.clang))}" if (starts_with(name, prefix.clang))
+        return "{shown ? prefix.shown : prefix.given}{slice(name, length(prefix.clang))}" if (starts_with(name, prefix.clang))
     }
     return empty(names.root) ? name : "{names.root}/{name}"
 }
@@ -6430,7 +6433,7 @@ def private diagnostic_text(names : ClangNames; var diag : void?) : string {
     clang_getExpansionLocation(loc, safe_addr(file), safe_addr(file_line), safe_addr(unused), safe_addr(unused))
     // a `#line` name stays as written, even the file's own; the file's own place is read as given
     let own = file != null && line == file_line && name == string(clang_getFileName(file))
-    let shown = own ? file_name(names, file) : name
+    let shown = own ? clang_name(names, string(clang_getFileName(file)), true) : name
     let row = name == "<command line>" ? int(line) - names.command_lines : int(line)
     let at = empty(name) ? "" : "{shown}:{row}:{int(column)}: "
     let option = string(clang_getDiagnosticOption(diag, null))
@@ -6455,7 +6458,7 @@ def clang_text(names : ClangNames; out : string) : string {
         continue if (end < 0)
         let named = clang_name(names, slice(line, lead, end))
         if (stat(named).is_reg) {
-            line = "{slice(line, 0, lead)}{named}{slice(line, end)}"
+            line = "{slice(line, 0, lead)}{clang_name(names, slice(line, lead, end), true)}{slice(line, end)}"
         }
     }
     return join(lines, "\n")
@@ -6492,8 +6495,9 @@ def private input_flags(inputs : DumpInputs; c_path, root, program_dir : string;
     var flags <- [for (entry in inputs.defines); "-D{entry}"]
     flags |> push_from([for (dir in inputs.include_dirs); "-I{from_root(dir, root, program_dir)}"])
     let main_folder = main_spelling(dir_name(c_path), root, program_dir)
-    var folders <- [(clang = empty(main_folder) ? spelled_absolute(dir_name(c_path)) : main_folder, given = empty(dir_name(c_path)) ? "." : dir_name(c_path))]
-    folders |> push_from([for (dir in inputs.include_dirs); (clang = from_root(dir, root, program_dir), given = dir)])
+    let main_given = empty(dir_name(c_path)) ? "." : dir_name(c_path)
+    var folders <- [(clang = empty(main_folder) ? spelled_absolute(dir_name(c_path)) : main_folder, given = main_given, shown = main_given)]
+    folders |> push_from([for (dir in inputs.include_dirs); (clang = from_root(dir, root, program_dir), given = dir, shown = dir)])
     flags |> reserve(length(flags) + 2 * length(inputs.include_files))
     for (file, at in inputs.include_files, count()) {
         let dir = at < length(inputs.include_found_in) ? inputs.include_found_in[at] : ""
@@ -6504,12 +6508,13 @@ def private input_flags(inputs : DumpInputs; c_path, root, program_dir : string;
         // clang names a forced include it finds from the root `./<arg>`, one an include folder finds
         // under that folder, and the headers beside it alike
         let named = !empty(past) ? "{trim_suffix(from_root(dir, root, program_dir), "/")}/{past}" : is_absolute(arg) ? arg : "./{arg}"
-        folders |> push((clang = dir_name(named), given = dir_name(file)))
+        // and clang run from the converter's folder given `-include <file>` names it `./<file>`
+        folders |> push((clang = dir_name(named), given = dir_name(file), shown = !empty(past) || is_absolute(file) ? dir_name(file) : find(file, "/") < 0 ? "." : "./{dir_name(file)}"))
     }
     for (folder in folders) {
         let clang = "{trim_suffix(folder.clang, "/")}/"
         if (!is_absolute(clang) && !has_value([for (prefix in names.prefixes); prefix.clang], clang)) {
-            names.prefixes |> push((clang = clang, given = "{trim_suffix(folder.given, "/")}/"))
+            names.prefixes |> push((clang = clang, given = "{trim_suffix(folder.given, "/")}/", shown = "{trim_suffix(folder.shown, "/")}/"))
         }
     }
     sort(names.prefixes) <| cmp_by(-length(_.clang))

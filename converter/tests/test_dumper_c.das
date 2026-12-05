@@ -1482,37 +1482,70 @@ def test_clang_text_names(t : T?) {
     }
 }
 
-[test(description = "libclang's first error is placed as clang's own text places it, its file the path the converter was given: a macro's expansion place for a sidecar define and for a header's macro, a `#line` name and line as written (the file's own name too), the `<command line>` line of a sidecar define counted as the native build counts it; the `fatal error` word and the `[-W...]` option kept", timeout = 900)]
+[test(description = "libclang's first error is placed as clang's own text places it, its file named as clang's text names it given the paths the converter was given: a macro's expansion place for a sidecar define and for a header's macro, a `#line` name and line as written (the file's own name too), the `<command line>` line of a sidecar define counted as the native build counts it, a forced include and a header it includes `./`-prefixed, a header an include folder `./inc` finds; the `fatal error` word and the `[-W...]` option kept", timeout = 900)]
 def test_clang_text_places(t : T?) {
     let top = get_full_file_name(test_temp_dir()) + "/clang_places"
     let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
-    // the folder, its main file, the sidecar's `defines`, the native flag, clang's text, `@` where the
-    // file's folder goes: none in clang's own, the path given in the converter's
+    // the folder, its main file, the sidecar's entries, the native flags (`@` where the folder goes),
+    // clang's text from the folder
     let rows = [
-        ("define", "int main(void) \{ int a = X; return a; \}\n", "\"X=)\"", "-DX=)", "@main.c:1:26: error: expected expression"),
-        ("header", "#include \"h.h\"\nint main(void) \{ int a = BAD; return a; \}\n", "", "-w", "@main.c:2:26: error: expected expression"),
+        ("define", "int main(void) \{ int a = X; return a; \}\n", "\"defines\": [\"X=)\"], ", "-DX=)", "main.c:1:26: error: expected expression"),
+        ("header", "#include \"h.h\"\nint main(void) \{ int a = BAD; return a; \}\n", "", "-w", "main.c:2:26: error: expected expression"),
         ("line", "#line 100 \"gen.c\"\nint main(void) \{ return missing_y; \}\n", "", "-w", "gen.c:100:25: error: use of undeclared identifier 'missing_y'"),
         ("own", "int main(void) \{\n#line 5 \"main.c\"\nreturn missing_z; \}\n", "", "-w", "main.c:5:8: error: use of undeclared identifier 'missing_z'"),
-        ("option", "int main(void) \{ return foo(); \}\n", "", "-w", "@main.c:1:25: error: call to undeclared function 'foo'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]"),
-        ("fatal", "#include \"nope.h\"\nint main(void) \{ return 0; \}\n", "", "-w", "@main.c:1:10: fatal error: 'nope.h' file not found"),
-        ("command", "int main(void) \{ return 0; \}\n", "\"F(a,a)=1\"", "-DF(a,a)=1", "<command line>:1:13: error: duplicate macro parameter name 'a'")
+        ("option", "int main(void) \{ return foo(); \}\n", "", "-w", "main.c:1:25: error: call to undeclared function 'foo'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]"),
+        ("fatal", "#include \"nope.h\"\nint main(void) \{ return 0; \}\n", "", "-w", "main.c:1:10: fatal error: 'nope.h' file not found"),
+        ("command", "int main(void) \{ return 0; \}\n", "\"defines\": [\"F(a,a)=1\"], ", "-DF(a,a)=1", "<command line>:1:13: error: duplicate macro parameter name 'a'"),
+        ("forced", "int main(void) \{ return 0; \}\n", "\"include_files\": [\"cfg/bad.h\"], ", "-w -include @cfg/bad.h", "./cfg/bad.h:1:16: error: use of undeclared identifier 'undeclared_in_cfg'"),
+        ("forced_header", "int main(void) \{ return 0; \}\n", "\"include_files\": [\"cfg/inc.h\"], ", "-w -include @cfg/inc.h", "./cfg/bad.h:1:16: error: use of undeclared identifier 'undeclared_in_cfg'"),
+        ("dot_folder", "#include \"x.h\"\nint main(void) \{ return 0; \}\n", "\"include_dirs\": [\"./inc\"], ", "-w -I@./inc", "./inc/x.h:1:16: error: use of undeclared identifier 'undeclared_in_inc'"),
+        ("plain", "#include \"inc/x.h\"\nint main(void) \{ return 0; \}\n", "", "-w", "inc/x.h:1:16: error: use of undeclared identifier 'undeclared_in_inc'")
     ]
     for (row in rows) {
         let dir = "{top}/{row._0}"
-        mkdir_rec(dir)
+        mkdir_rec("{dir}/cfg")
+        mkdir_rec("{dir}/inc")
         fwrite("{dir}/main.c", row._1)
         fwrite("{dir}/h.h", "#define BAD )\n")
-        fwrite("{dir}/p.c2das", "\{\"defines\": [{row._2}], \"program_root\": \".\"\}\n")
+        fwrite("{dir}/cfg/bad.h", "static int z = undeclared_in_cfg;\n")
+        fwrite("{dir}/cfg/inc.h", "#include \"bad.h\"\n")
+        fwrite("{dir}/inc/x.h", "static int x = undeclared_in_inc;\n")
+        fwrite("{dir}/p.c2das", "\{{row._2}\"program_root\": \".\"\}\n")
         var out : string
-        let rc = run_and_capture([default_clang(), "-fsyntax-only", "-working-directory", dir, row._3, "main.c"], out, 60.0)
-        let native = replace(row._4, "@", "")
-        t |> success(rc != 0 && find(out, "{native}\n") >= 0, "{row._0}\n{out}")
+        var inscope native <- [default_clang(), "-fsyntax-only", "-working-directory", dir]
+        native |> push_from([for (flag in split(row._3, " ")); replace(flag, "@", "")], ["main.c"])
+        let rc = run_and_capture(native, out, 60.0)
+        t |> success(rc != 0 && find(out, "{row._4}\n") >= 0, "{row._0}\n{out}")
         for (given in [dir, "{up}{dir}"]) {
-            // clang refuses each unit
+            // clang refuses each unit, its text given the converter's paths the converter's
+            var inscope own <- [default_clang(), "-fsyntax-only"]
+            own |> push_from([for (flag in split(row._3, " ")); replace(flag, "@", "{given}/")], ["{given}/main.c"])
+            var given_out : string
+            let own_rc = run_and_capture(own, given_out, 60.0)
+            t |> success(own_rc != 0, given_out)
+            var inscope lines <- [for (line in split(given_out, "\n")); line; where find(line, "error: ") >= 0]
+            t |> success(!empty(lines), given_out)
             let res <- convert("{given}/main.c", "{dir}/w{length(given)}", "linux", "", "{given}/p.c2das")
-            let text = "libclang: " + replace(row._4, "@", given + "/")
             t |> equal(res.ok, false, row._0)
-            t |> success(find(res.error, text) >= 0, "{text}\n{res.error}")
+            let text = "libclang: {!empty(lines) ? lines[0] : "?"}\n"
+            t |> success(find("{res.error}\n", text) >= 0, "{text}{res.error}")
+            continue if (!starts_with(row._3, "-w -"))
+            // a clang child run from the root names each file as clang given the converter's paths
+            var d = new Dumper
+            var inputs <- DumpInputs(program_root = "{given}/.")
+            if (row._0 == "dot_folder") {
+                inputs.include_dirs |> push("{given}/./inc")
+            } else {
+                inputs.include_files |> push("{given}/{slice(row._3, length("-w -include @"))}")
+            }
+            dump_tu(*d, "{given}/main.c", target_lp64_linux(), default_clang(), inputs)
+            var child : string
+            let child_rc = run_and_capture(native, child, 60.0)
+            t |> success(child_rc != 0, child)
+            t |> equal(clang_text(d.clang_names, child), given_out, row._0)
+            unsafe {
+                delete d
+            }
         }
     }
 }
