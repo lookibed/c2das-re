@@ -606,6 +606,7 @@ struct Preprocessor {
     fp_eval_scopes : array<int>         //!< per `#pragma clang fp eval_method` clang's Sema has acted on and not yet forgotten, the `brace_depth` it stood at
     fp_eval_closing : bool              //!< a `}` was just handed out: the scopes it closes end once the next token is
     section_flags : table<string; int>  //!< `#pragma clang section`'s section names, each with the flags its kind gives it
+    clang_sections : array<tuple<emitted : int; kind : string; name : string>> //!< every `kind = "name"` pair of a `#pragma clang section`, in order, at the count of the tokens before it; "" resets the kind
     pushed_macros : table<int; array<int>>  //!< `#pragma push_macro`'s saved definitions of a name, -1 for none, -3 for the builtin the name is
     last_tok : PpToken                  //!< the directive's last token read
     expansion : PpExpansion?            //!< the macro expansion `pp_next_token` hands out through; none: the directive layer's tokens
@@ -3004,6 +3005,7 @@ def private clang_section(var pp : Preprocessor) {
             j++
         }
         let name = string(text)
+        pp.clang_sections |> push((emitted = pp.emitted, kind = kind, name = name))
         if (!empty(name)) {
             let known = pp.section_flags?[name] ?? flags
             if (known != flags) {

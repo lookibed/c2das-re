@@ -339,7 +339,8 @@ def test_malformed(t : T?) {
         ("__builtin_va_arg(ap)", "t.c:1:20: expected ',', got ')'"),
         ("__builtin_va_arg(ap, 1)", "t.c:1:22: expected a type name, got '1'"),
         ("(T)\{. = 2\}", "t.c:1:7: expected a member name, got '='"),
-        ("(__attribute__((x int)x", "t.c:1:24: expected ')' closing __attribute__, got end of input"),
+        // clang refuses, probe: j2c_unclosed_expr
+        ("(__attribute__((x int)x", "t.c:1:18: expected ')'"),
         ("(int __attribute__ x)y", "t.c:1:20: expected '((' after __attribute__, got 'x'"),
         ("T", "t.c:1:1: expected an expression, got 'T'"),
         ("(static int)x", "t.c:1:2: expected an expression, got 'static'"),
