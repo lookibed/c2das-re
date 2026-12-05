@@ -1670,30 +1670,35 @@ def c_declarator_type(var b : CTypes; var p : CParser; base, d : int; adjust : b
     if (n.op == 2) {
         params := b.old_style
     }
-    var param = n.op == 2 || c_is_void_list(b, p, n.b) ? -1 : n.b
-    var marked <- c_pend(b, p, n.a, param)
+    let param = n.op == 2 || c_is_void_list(b, p, n.b) ? -1 : n.b
+    let marked <- c_pend(b, p, n.a, param)
     c_ir_open(b)
-    while (param >= 0) {
-        let pt = c_param_type(b, p, param)
-        if (pt < 0) {
-            c_ir_close(b)
-            c_unpend(b, marked)
-            return -1
-        }
-        params |> push(pt)
-        let sym = c_declarator_name(p.ast, p.ast.nodes[param].b)
-        if (sym >= 0) {
-            c_ir_bind(b, sym, CId(t = pt, old_style = -1, name = c_symbol_text(p.unit, sym), automatic = true))
-        }
-        param = p.ast.nodes[param].next
-    }
+    let ok = prototype_params(b, p, param, params)
     c_ir_close(b)
     c_unpend(b, marked)
+    return -1 if (!ok)
     let f = function_of(b, base, params, n.op == 1)
     if (is_end(p, n.a) && adjust) {
         return pointer(b, f)
     }
     return c_declarator_type(b, p, f, n.a, adjust, init)
+}
+
+// the types of parameter list `param` pushed onto `params`, each bound in the open scope for the
+// ones after it; false with the error set for one the builder does not type
+def private prototype_params(var b : CTypes; var p : CParser; param : int; var params : array<int>) : bool {
+    var at = param
+    while (at >= 0) {
+        let pt = c_param_type(b, p, at)
+        return false if (pt < 0)
+        params |> push(pt)
+        let sym = c_declarator_name(p.ast, p.ast.nodes[at].b)
+        if (sym >= 0) {
+            c_ir_bind(b, sym, CId(t = pt, old_style = -1, name = c_symbol_text(p.unit, sym), automatic = true))
+        }
+        at = p.ast.nodes[at].next
+    }
+    return true
 }
 
 //! Mark pending (`CTypes.pending`) the name declarator `d` declares and those of parameter list

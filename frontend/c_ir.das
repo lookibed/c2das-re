@@ -158,7 +158,7 @@ def private parameters(var r : CIr; var p : CParser; f : int; var into : array<C
     c_ir_open(r) if (!defines)
     var ok = true
     var param = p.ast.nodes[f].b
-    var marked <- c_pend(r, p, -1, param)
+    let marked <- c_pend(r, p, -1, param)
     while (ok && param >= 0) {
         ok = parameter(r, p, param, into, entry, defines)
         param = p.ast.nodes[param].next
@@ -1411,7 +1411,7 @@ def private old_style_types(var r : CIr; var p : CParser; n : CNodeRec; f : int;
     typed |> resize(count)
     aligned |> resize(count)
     var ok = true
-    var marked <- c_pend(r, p, p.ast.nodes[n.b].a, p.ast.nodes[f].b)
+    let marked <- c_pend(r, p, p.ast.nodes[n.b].a, p.ast.nodes[f].b)
     c_ir_open(r)
     for (i in old_style_order(p, n, f)) {
         ok = ok && old_style_type(r, p, n, old_style_param(p, f, i), typed[i], aligned[i])
@@ -1456,9 +1456,10 @@ def private old_style_parameters(var r : CIr; var p : CParser; n : CNodeRec; f :
     var at_entry : array<array<CirExpr?>>
     at_entry |> resize(length(names))
     var ok = true
-    var marked <- c_pend(r, p, -1, p.ast.nodes[f].b)
+    let marked <- c_pend(r, p, -1, p.ast.nodes[f].b)
     c_ir_open(r)
     var done : array<int>
+    done |> reserve(length(names))
     for (i in old_style_order(p, n, f)) {
         let param = old_style_param(p, f, i)
         ok = ok && entry_size(r, p, p.ast.nodes[param].b, at_entry[i])
