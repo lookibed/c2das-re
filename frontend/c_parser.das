@@ -1047,23 +1047,43 @@ def private ends_here(p : CParser; d : int) : bool {
 
 //! the array declarators of `d` checked against where they stand (C11 6.7.6.2p1, 6.7.6.3p7): a
 //! qualifier or `static` only in a parameter's outermost array, `[*]` only in a parameter's;
-//! `in_param` for a parameter's declarator; `star_ok` false where `[*]` is refused even there, in a
-//! definition's own parameters. A function declarator's own parameters were checked where they
-//! were read
+//! `in_param` for a parameter's declarator; `star_ok` false where `[*]` is clang's error even there,
+//! in a definition's own parameters (`defines`) and an old-style declaration list. A function
+//! declarator's own parameters were checked where they were read
 [arch(at="ARCHITECTURE_PARSER.md#c-type-names")]
-def private array_context(var p : CParser; d : int; in_param : bool; star_ok : bool = true) {
+def private array_context(var p : CParser; d : int; in_param : bool; star_ok : bool = true; defines : bool = false) {
     var at = d
+    var star = -1
     while (!p.failed && at >= 0) {
         let n = p.ast.nodes[at]
         if (n.kind == CNode.D_ARRAY && ((n.op & 1) != 0 || n.c >= 0) && !(in_param && ends_here(p, n.a))) {
             p.pos = n.d
             refuse(p, "a qualifier or 'static' in an array declarator outside a parameter's outermost array")
-        } elif (n.kind == CNode.D_ARRAY && (n.op & 2) != 0 && !(in_param && star_ok)) {
+        } elif (n.kind == CNode.D_ARRAY && (n.op & 2) != 0 && !(in_param && star_ok) && !defines) {
             p.pos = n.d
-            refuse(p, "'[*]' outside a function prototype's parameter")
+            stop(p, "star modifier used outside of function prototype")
+        } elif (n.kind == CNode.D_ARRAY && (n.op & 2) != 0 && !star_ok && star < 0) {
+            star = n.d
         }
         at = n.kind == CNode.D_NAME ? -1 : n.a
     }
+    if (!p.failed && star >= 0) {
+        unbound_star(p, d, star)
+    }
+}
+
+//! clang's error at a `[*]` in definition parameter declarator `d`: at its name, or at the first
+//! bracket of an abstract one, the `[*]`'s own (`star`) where none ends it
+def private unbound_star(var p : CParser; d, star : int) {
+    p.pos = c_declarator_name_tok(p.ast, d)
+    var at = d
+    while (p.pos < 0 && at >= 0) {
+        let n = p.ast.nodes[at]
+        p.pos = n.kind == CNode.D_ARRAY && n.a < 0 ? n.d : -1
+        at = n.a
+    }
+    p.pos = p.pos < 0 ? star : p.pos
+    stop(p, "variable length array must be bound in function definition")
 }
 
 //! the array and function suffixes after the direct declarator `inner`
@@ -1894,7 +1914,7 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
     }
     var param = p.ast.nodes[f].op == 2 ? -1 : p.ast.nodes[f].b
     while (param >= 0) {
-        array_context(p, p.ast.nodes[param].b, true, false)
+        array_context(p, p.ast.nodes[param].b, true, false, true)
         param = p.ast.nodes[param].next
     }
     c_declare(p, c_declarator_name(p.ast, p.ast.nodes[id].a), CBinding.ORDINARY)

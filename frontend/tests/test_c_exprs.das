@@ -273,6 +273,15 @@ def test_parameter_size_effects(t : T?) {
     t |> equal(ir_of("int f(int a[n], int n) \{ return n; \}"), "error: t.c:1:13: use of undeclared identifier 'n'")
     t |> equal(ir_of("int f(a, n) int a[n]; int n; \{ return n; \}"), "error: t.c:1:19: use of undeclared identifier 'n'")
     t |> equal(places_of("int h(void);\nint f(int a[h()])\n  \{ return a[0]; \}\n"), "h@t.c:1:5 f@t.c:2:5 expr@3:3 return@3:5")
+    // clang refuses, probe: r126 p02, p23, p04, p08, s1 (clang 22.1.8): after an own header a later parameter or the function's own name is still undeclared
+    let lib = "# 1 \"/lib/h.h\" 1\nint puts(const char *);\n# 2 \"t.c\" 2\n"
+    t |> equal(ir_of("{lib}int f(int a[n], int n) \{ return n; \}", false, "t.c", false, false, "/lib/"), "error: t.c:2:13: use of undeclared identifier 'n'")
+    t |> equal(ir_of("{lib}int f(int a[n], int n);", false, "t.c", false, false, "/lib/"), "error: t.c:2:13: use of undeclared identifier 'n'")
+    t |> equal(ir_of("{lib}int t(int); int f(a, n) int a[t(n)]; int n; \{ return n; \}", false, "t.c", false, false, "/lib/"), "error: t.c:2:33: use of undeclared identifier 'n'")
+    t |> equal(ir_of("{lib}int f(int k, int a[f(k, 0)]) \{ return k; \}", false, "t.c", false, false, "/lib/"), "error: t.c:2:20: call to undeclared function 'f'; ISO C99 and later do not support implicit function declarations")
+    t |> equal(ir_of("int f(int a[(\{ 1; \})]) \{ return 0; \}"), "error: t.c:1:13: statement expression not allowed at file scope")
+    t |> equal(ir_of("int f(int a[(\{ 1; \})]);"), "error: t.c:1:13: statement expression not allowed at file scope")
+    t |> equal(ir_of("int x = (\{ 1; \});"), "error: t.c:1:9: statement expression not allowed at file scope")
 }
 
 // the places the builder gives unit `text`: each declaration's `name@file:line:col`, then its body's

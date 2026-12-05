@@ -63,6 +63,12 @@ with no effect adds no statement and the C-IR of such a definition is unchanged.
 
 Each parameter is in scope from the end of its declarator (C11 6.2.1p4): a later parameter's size
 reads it, an earlier one's reads what the name meant before, a later parameter being clang's
-`use of undeclared identifier`. A parameter whose name a statement before it reads as a
+`use of undeclared identifier`. The function's own name and its parameters' are pending
+(`c_pend`) while the declarator is typed: an unbound use of one is clang's undeclared identifier
+or undeclared function even after an own header, as no libc header's name stands in for it. A
+size outside any body is at file scope, where a statement expression is clang's error; a `[*]`
+in a definition's parameter is clang's `variable length array must be bound in function
+definition` at the parameter's name, and outside a prototype `star modifier used outside of
+function prototype`. A parameter whose name a statement before it reads as a
 file-scope name takes a free name (`ARCHITECTURE_NAMES.md#c-names-locals`), as the statement
 stands in the body the parameter's name would otherwise shadow.

@@ -63,6 +63,8 @@ struct CTypes {
     fp : CFpOptions                 //!< the floating-point options in force where the builder reads (`c_fp_at`)
     no_address_refs : table<uint64; bool>   //!< per reference node built (by its address), whether it names an automatic or thread-local object
     library_read : bool                     //!< a declaration of an own header has been read: a libc header of its name may declare more than it
+    in_body : bool                          //!< a function's body is typed; outside one the builder is at file scope, a definition's parameter sizes too
+    pending : table<int>                    //!< the names a declarator being typed declares after the point read: a function's own and its parameters', out of scope until their declarator ends
     automatic_refs : table<uint64; bool>    //!< per reference node built (by its address), whether it names a parameter or a block's automatic object
     float_spellings : table<uint64; tuple<v : string; digits : string; mode : int; tok : int>> //!< per floating literal node built (by its address), its value text, its digits, the rounding direction it was read in and its token
     const_folds : array<CFloatValue>        //!< the folded values of `const` arithmetic objects (`CId.fold_at`)
@@ -154,6 +156,7 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.no_address_refs |> clear()
     b.automatic_refs |> clear()
     b.library_read = false
+    b.pending |> clear()
     b.float_spellings |> clear()
     b.const_folds |> clear()
     b.ref_folds |> clear()
@@ -1668,11 +1671,13 @@ def c_declarator_type(var b : CTypes; var p : CParser; base, d : int; adjust : b
         params := b.old_style
     }
     var param = n.op == 2 || c_is_void_list(b, p, n.b) ? -1 : n.b
+    var marked <- c_pend(b, p, n.a, param)
     c_ir_open(b)
     while (param >= 0) {
         let pt = c_param_type(b, p, param)
         if (pt < 0) {
             c_ir_close(b)
+            c_unpend(b, marked)
             return -1
         }
         params |> push(pt)
@@ -1683,11 +1688,40 @@ def c_declarator_type(var b : CTypes; var p : CParser; base, d : int; adjust : b
         param = p.ast.nodes[param].next
     }
     c_ir_close(b)
+    c_unpend(b, marked)
     let f = function_of(b, base, params, n.op == 1)
     if (is_end(p, n.a) && adjust) {
         return pointer(b, f)
     }
     return c_declarator_type(b, p, f, n.a, adjust, init)
+}
+
+//! Mark pending (`CTypes.pending`) the name declarator `d` declares and those of parameter list
+//! `param`, an identifier list's too: none is in scope before its own declarator ends (C11 6.2.1p4,
+//! p7). The names not marked before are returned for `c_unpend`.
+[arch(at="ARCHITECTURE_STATEMENTS.md#c-parameter-sizes")]
+def c_pend(var b : CTypes; p : CParser; d, param : int) : array<int> {
+    var marked : array<int>
+    var at = param
+    var sym = d >= 0 ? c_declarator_name(p.ast, d) : -1
+    while (true) {
+        if (sym >= 0 && !key_exists(b.pending, sym)) {
+            b.pending |> insert(sym)
+            marked |> push(sym)
+        }
+        break if (at < 0)
+        let pn = p.ast.nodes[at]
+        sym = pn.kind == CNode.IDENT_PARAM ? pn.a : c_declarator_name(p.ast, pn.b)
+        at = pn.next
+    }
+    return <- marked
+}
+
+//! Unmark the names `c_pend` marked.
+def c_unpend(var b : CTypes; marked : array<int>) {
+    for (sym in marked) {
+        b.pending |> erase(sym)
+    }
 }
 
 //! The size expression node of the array declarator a parameter's declarator `d` adjusts to a

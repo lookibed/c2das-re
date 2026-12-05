@@ -1301,7 +1301,7 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     // an unbound name the unit declares is one a library declaration left untyped, a `__` one may be
     // a builtin clang knows, and after an own header one the libc header of its name may declare
     let unbound = !starts_with(name, "__") && !key_exists(r.file_scope_names, name)
-    let undeclared = unbound && !r.library_read
+    let undeclared = unbound && !r.library_read || key_exists(r.pending, sym)
     if (!key_exists(r.ids, sym) && (r.attribute_argument || undeclared && !callee)) {
         c_clang_error(r, c_where(p.unit, tok), "use of undeclared identifier '{name}'")
         return null
@@ -1588,7 +1588,10 @@ def c_expr(var r : CIr; var p : CParser; n : int) : CirExpr? {
     } elif (kind == CNode.OFFSETOF || kind == CNode.TYPES_COMPATIBLE || kind == CNode.ALIGNOF_TYPE || kind == CNode.ALIGNOF_EXPR) {
         return invoke(r.constant_expr, r, p, n)
     }
-    if (kind == CNode.STMT_EXPR && r.statement_value != null) {
+    if (kind == CNode.STMT_EXPR && !r.in_body) {
+        c_clang_error(r, c_where(p.unit, node.tok), "statement expression not allowed at file scope")
+        return null
+    } elif (kind == CNode.STMT_EXPR && r.statement_value != null) {
         invoke(r.statement_value, r, p, node.a)
     }
     c_refuse(r, p, node.tok, "this expression")

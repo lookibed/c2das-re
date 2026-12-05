@@ -158,10 +158,12 @@ def private parameters(var r : CIr; var p : CParser; f : int; var into : array<C
     c_ir_open(r) if (!defines)
     var ok = true
     var param = p.ast.nodes[f].b
+    var marked <- c_pend(r, p, -1, param)
     while (ok && param >= 0) {
         ok = parameter(r, p, param, into, entry, defines)
         param = p.ast.nodes[param].next
     }
+    c_unpend(r, marked)
     c_ir_close(r) if (!defines)
     return ok
 }
@@ -1409,11 +1411,13 @@ def private old_style_types(var r : CIr; var p : CParser; n : CNodeRec; f : int;
     typed |> resize(count)
     aligned |> resize(count)
     var ok = true
+    var marked <- c_pend(r, p, p.ast.nodes[n.b].a, p.ast.nodes[f].b)
     c_ir_open(r)
     for (i in old_style_order(p, n, f)) {
         ok = ok && old_style_type(r, p, n, old_style_param(p, f, i), typed[i], aligned[i])
     }
     c_ir_close(r)
+    c_unpend(r, marked)
     return false if (!ok)
     r.old_style |> reserve(length(typed))
     for (pt in typed) {
@@ -1452,6 +1456,7 @@ def private old_style_parameters(var r : CIr; var p : CParser; n : CNodeRec; f :
     var at_entry : array<array<CirExpr?>>
     at_entry |> resize(length(names))
     var ok = true
+    var marked <- c_pend(r, p, -1, p.ast.nodes[f].b)
     c_ir_open(r)
     for (i in old_style_order(p, n, f)) {
         let param = old_style_param(p, f, i)
@@ -1459,6 +1464,7 @@ def private old_style_parameters(var r : CIr; var p : CParser; n : CNodeRec; f :
         c_ir_bind(r, p.ast.nodes[param].a, CId(t = typed[i], old_style = -1, name = locals[i], automatic = true))
     }
     c_ir_close(r)
+    c_unpend(r, marked)
     for (i in range(length(names))) {
         entry |> push_from(at_entry[i])
         at_entry[i] |> clear()
@@ -1558,7 +1564,9 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     var opened : array<CirStmt?>
     ok = entry_statements(r, p, ok, entry, loc_of(p, p.ast.nodes[n.d].tok), opened)
     var body : array<CirStmt?>
+    r.in_body = true
     ok = ok && statement(r, p, n.d, name, body) && fallthrough_precedes_label(r, p, n.d)
+    r.in_body = false
     if (ok && !empty(opened)) {
         opened |> push_from(body[0].body)
         body[0].body <- opened
