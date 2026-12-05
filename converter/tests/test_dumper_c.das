@@ -270,6 +270,11 @@ def test_dumper_c_case_ranges(t : T?) {
     matches_native(t, "case_ranges")
 }
 
+[test(description = "a definition's parameter array sizes are evaluated at its entry, once per call, in parameter order, the outer bound only: calls, ++, assignments, comma and ?: in them, `static` and qualifiers in the brackets, a `[*]` or other prototype before, K&R definitions in identifier-list order, a function returning a function pointer, an earlier parameter in a later size, a global a later parameter shadows; a prototype's sizes and a function pointer parameter's own never - through Dumper C print what the native build prints (clang 22.1.8 native: r126 probes m01-m18, p03-p25)", timeout = 600)]
+def test_dumper_c_param_size_effects(t : T?) {
+    matches_native(t, "param_size_effects")
+}
+
 // the error Dumper C gives unit `text`, written as `<name>` under the test folder, when Dumper A
 // refuses it too, else what each gives
 def private both_refuse(name, text : string) : string {
