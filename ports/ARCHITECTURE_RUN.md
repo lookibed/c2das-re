@@ -76,3 +76,21 @@ PureDOOM sync record) pass `write_work` alone. A verbatim record is exempt (`ver
 the raw captures the top-level README copies (`RAW_CAPTURES`, at the clone's top only) and a program's
 `perf/capture_*.json` are the measurement's record, the paths and commands of the run included,
 kept as measured; the READMEs render from them through `published_paths`.
+
+### 3.1 A folder imported {#import}
+
+`--import <name> --from <folder>` puts into the clone a folder that c2das-re's tools make and no
+program publish writes (`puredoom-readable/`, `chibicc/`, assembled from the tools' output and the
+hand-written files the clone keeps for them), through the same `Stage` and `write_stage`: every
+file of `<folder>` is staged at its path under `<name>`, every file the clone tracks in `<name>/`
+that `<folder>` no longer holds is staged for removal (an ignored file there, such as a build
+folder, stays), and the check above runs over every staged text
+before the first write, so a line naming a path of the build machine refuses the whole import
+with the file and line named and the clone untouched. An import copies text files only: a file
+holding a NUL byte is refused by name before anything is staged, so no game data (a WAD, a pak)
+and no build output enters the clone through it. A file executable in `<folder>` is made
+executable in the clone. `<name>` is one folder at the clone's top, never a program the publisher
+writes nor a folder of the raw captures. With `--commit` the commit (`commit_program`) holds
+exactly the files the import wrote and removed; an import that changes nothing commits nothing.
+The top-level README is not rendered by an import: its program list names every folder at the
+clone's top, an imported one as a folder copied by hand before, at the next program's publish.

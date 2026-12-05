@@ -1395,3 +1395,48 @@ def test_puredoom(t : T?) {
         t |> success(!fexist(path_join(clone, "puredoom")), out)
     }
 }
+
+[test]
+def test_import(t : T?) {
+    t |> run_stand_in("--import stages a folder through the publish's check (a gate on c2das-re's own output): the commit holds exactly its files and the removal of a tracked file it no longer has, an ignored one kept; a second import with no change commits nothing; a line naming `/root/x` or a binary file refuses it, file and line named, the clone untouched", "c2das_ports_import") @(t : T?; root, clone : string) {
+        // the clone holds folders copied by hand, as puredoom-readable/ and chibicc/ are today
+        mkdir_rec(path_join(clone, "puredoom-readable"))
+        mkdir_rec(path_join(clone, "chibicc"))
+        fwrite(path_join(clone, "puredoom-readable/check.sh"), "echo check\n")
+        fwrite(path_join(clone, "chibicc/old.txt"), "an earlier publish\n")
+        fwrite(path_join(clone, ".gitignore"), "_build/\n")
+        git(clone, ["add", "-A"])
+        git(clone, ["commit", "-q", "-m", "by hand"])
+        mkdir_rec(path_join(clone, "chibicc/_build"))
+        fwrite(path_join(clone, "chibicc/_build/built.txt"), "ignored\n")
+        let top = fread(path_join(clone, "README.md"))
+        let from = path_join(root, "plain/chibicc")
+        mkdir_rec(path_join(from, "readable"))
+        mkdir_rec(path_join(from, "port"))
+        fwrite(path_join(from, "README.md"), "# chibicc\n")
+        fwrite(path_join(from, "readable/main.das"), "// main\n")
+        fwrite(path_join(from, "port/fetch.sh"), "echo fetch\n")
+        var out : string
+        run_and_capture(["chmod", "+x", path_join(from, "port/fetch.sh")], out, 30.0)
+        let import <- ["--repo", clone, "--import", "chibicc", "--from", from, "--commit"]
+        t |> equal(publish(root, import, out), 0, out)
+        t |> equal(git(clone, ["show", "--name-status", "--format=", "HEAD"]), "A\tchibicc/README.md\nD\tchibicc/old.txt\nA\tchibicc/port/fetch.sh\nA\tchibicc/readable/main.das", out)
+        t |> success(git(clone, ["ls-files", "-s", "chibicc/port/fetch.sh"]) |> starts_with("100755 "), "the executable stays executable")
+        t |> equal(fread(path_join(clone, "README.md")), top, "an import renders no top README")
+        t |> success(fexist(path_join(clone, "chibicc/_build/built.txt")), "an ignored file of the folder stays")
+        t |> equal(git(clone, ["status", "--porcelain"]), "", out)
+        let head = git(clone, ["rev-parse", "HEAD"])
+        t |> equal(publish(root, import, out), 0, out)
+        untouched(t, clone, head, "a second import with no change commits nothing")
+        fwrite(path_join(from, "readable/main.das"), "// main\n// from /root/x/main.c\n")
+        fwrite(path_join(from, "readable/new.das"), "// new\n")
+        t |> equal(publish(root, import, out), 1, out)
+        t |> success(out |> contains("ports: {clone}/chibicc/readable/main.das:2: // from /root/x/main.c: a path of the build machine; a file of the clone names none"), out)
+        untouched(t, clone, head, out)
+        fwrite(path_join(from, "readable/main.das"), "// main\n")
+        run_and_capture(["bash", "-c", "printf 'IWAD\\0\\0' > \"$1\"", "_", path_join(from, "doom2.wad")], out, 30.0)
+        t |> equal(publish(root, import, out), 1, out)
+        t |> success(out |> contains("ports: {from}/doom2.wad: a binary file; an import copies text files only"), out)
+        untouched(t, clone, head, out)
+    }
+}

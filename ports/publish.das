@@ -136,6 +136,11 @@ struct Args {
     @clarg_name = "convert-variant"
     @clarg_doc = "set by the publisher on the process it converts one variant of the --program project in: the conversion, into the project's work folder, written to --results as JSON"
     convert_variant : string = ""
+    @clarg_name = "import"
+    @clarg_doc = "import the folder --from as the clone's folder of this name instead of publishing a program: every file of it staged, a file of the clone's folder it no longer holds removed, all checked before the first write (a folder c2das-re's tools make that no program publish writes: puredoom-readable, chibicc)"
+    import_name : string = ""
+    @clarg_doc = "the folder --import copies, its files text only"
+    from : string = ""
     @clarg_short = "?"
     @clarg_name = "show-help"
     @clarg_doc = "show this help and exit"
@@ -1717,6 +1722,9 @@ def main : int {
         return 1
     }
     let repo = repo_of(args)
+    if (!empty(args.import_name) || !empty(args.from)) {
+        return import_folder(args, repo, known)
+    }
     var failures : array<string>
     var published = 0
     if (empty(args.program)) {
@@ -1745,6 +1753,83 @@ def main : int {
         return fwrite(args.results, join(lines, "\n") + "\n") ? 0 : 1
     }
     return finish(args, repo, failures, published)
+}
+
+// the folder `--from` imported as the clone's folder `--import` (a name no program publish writes):
+// its files, each read and checked for a NUL byte, staged under their paths in it, every other file
+// the clone tracks in that folder staged for removal (an ignored build folder there stays), all through `write_stage` and its check; an executable
+// file of the folder is executable in the clone; committed with `--commit`, pushed with `--push`;
+// 1 with nothing written when an argument, a binary file or a staged line refuses it
+[arch(at="ARCHITECTURE_RUN.md#import")]
+def private import_folder(args : Args; repo : string; known : array<string>) : int {
+    let name = args.import_name
+    let from = plain_path(args.from)
+    if (empty(name) || empty(args.from) || !empty(args.program)) {
+        to_log(LOG_ERROR, "ports: --import <name> takes --from <folder>, and no --program\n")
+        return 1
+    }
+    if (find(name, "/") >= 0 || starts_with(name, ".") || has_value(known, name) || has_value(RAW_DIRS, name)) {
+        to_log(LOG_ERROR, "ports: --import `{name}`: a folder at the clone's top that no program publish writes, not {join(known, ", ")}, {join(RAW_DIRS, ", ")}\n")
+        return 1
+    }
+    var files : array<string>
+    dir_rec(from) $(rel, is_dir) {
+        if (!is_dir) {
+            files |> push(rel)
+        }
+    }
+    sort(files)
+    if (empty(files)) {
+        to_log(LOG_ERROR, "ports: --from {from} holds no file\n")
+        return 1
+    }
+    let into = path_join(repo, name)
+    var inscope stage : Stage
+    var binary = false
+    for (rel in files) {
+        let path = path_join(from, rel)
+        let text = fread(path)
+        if (long_length(text) != int64(stat(path).size)) {
+            to_log(LOG_ERROR, "ports: {path}: a binary file; an import copies text files only\n")
+            binary = true
+        } else {
+            stage |> stage_file(path_join(into, rel), text)
+        }
+    }
+    if (binary) {
+        return 1
+    }
+    var tracked : string
+    if (git_in(repo, ["ls-files", "--", name], tracked) != 0) {
+        to_log(LOG_ERROR, "ports: git ls-files failed in {repo}: {tracked}\n")
+        return 1
+    }
+    for (rel in split(tracked, "\n")) {
+        if (!empty(rel) && !has_value(files, relative_to(rel, name))) {
+            stage.removals |> push(path_join(repo, rel))
+        }
+    }
+    var paths : StagedPaths
+    if (!write_program_stage(stage, repo, paths)) {
+        return 1
+    }
+    var out : string
+    run_and_capture(["find", from, "-type", "f", "-perm", "-u+x"], out, 60.0)
+    for (exe in split(out, "\n")) {
+        if (!empty(exe) && run_and_capture(["chmod", "+x", path_join(into, relative_to(exe, from))], out, 60.0) != 0) {
+            to_log(LOG_ERROR, "ports: cannot make {path_join(into, relative_to(exe, from))} executable\n")
+            return 1
+        }
+    }
+    to_log(LOG_INFO, "{name}: imported from {from} into {into}\n")
+    if (args.commit && !commit_program(name, repo, tree_generation(), paths)) {
+        return 1
+    }
+    if (args.push && git_in(repo, ["push", "-q", "origin", "HEAD"], out) != 0) {
+        to_log(LOG_ERROR, "ports: git push failed: {out}\n")
+        return 1
+    }
+    return 0
 }
 
 // the program `name` published by this script run again in a process of its own with `--program

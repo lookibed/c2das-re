@@ -63,9 +63,10 @@ the tier's (`slowdown`).
 
 ## 3. puredoom-readable
 
-The publisher writes none of the ports repository's `puredoom-readable/`. Two tools of this
-repository write parts of it, each into a folder of its own run, from which the folder's files
-are copied:
+No program publish writes the ports repository's `puredoom-readable/`. The folder is assembled
+outside the clone and put there by the publisher's `--import puredoom-readable --from <folder>`
+(`ARCHITECTURE_RUN.md` section 3.1), which checks every file of it for a path of the build
+machine. Two tools of this repository write parts of it, each into a folder of its own run:
 
 - `processed/doom/` and `ugly/doom/`: the converter through `doom/run.das --convert --layout
   source` under the folder's `doom.c2das` (the same text as `doom/doom.c2das`), into
@@ -73,9 +74,10 @@ are copied:
   the unit's path under the program root (`converter/ARCHITECTURE_DUMPER_MACROS.md`), so the
   converted text names no path of the build machine.
 - `runtime/`: `vendor_runtime.das` (`daslang ports/vendor_runtime.das --
-  <clone>/puredoom-readable/runtime`), the files section 1 names and `c2das-re.commit`.
+  <folder>/runtime`), the files section 1 names and `c2das-re.commit`.
 
-Everything else there is written and committed by hand in the ports repository: `check.sh` (the
+Everything else there is written by hand and kept in the ports repository, copied into the
+assembled folder before each import: `check.sh` (the
 demo-sync check, which builds `crt` from `runtime/dasCRuntime/` on first use), `fetch_wad.sh` (the
 pinned `freedoom2.wad`), `README.md`, `TASKS.md`, `tasks/`, `patches/`, `.gitignore`, and `ref/`,
 the native reference logs `doom/run.das --native --demo` writes into `doom/work/ref/`, copied in.
