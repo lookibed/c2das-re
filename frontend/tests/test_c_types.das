@@ -642,7 +642,7 @@ def test_attribute_startup_sections(t : T?) {
                  ("{fn}static void (*fp)(void) __attribute__((used, section(\".ctors\"))) = k;", "2:46: the attribute 'section'"),
                  ("{fn}__attribute__((section(\".dtors\"), used)) static void (*fp)(void) = k;", "2:16: the attribute 'section'"),
                  ("{fn}__attribute__((used, section(\".init_array.00101\"))) static void (*fp)(void) = k;", "2:22: the attribute 'section'"),
-                 ("{fn}__attribute__((used, section(\".init\" \"_array\"))) static void (*fp)(void) = k;", "2:22: the attribute 'section'"),
+                 ("{fn}__attribute__((used, section(\".ini\" \"t_array\"))) static void (*fp)(void) = k;", "2:22: the attribute 'section'"),
                  ("__attribute__((section(\".init\"))) void k(void) \{ \}", "1:16: the attribute 'section'"),
                  ("void k(void) __attribute__((section(\".fini\")));\nvoid k(void) \{ \}", "1:29: the attribute 'section'"),
                  ("{fn}int f(void) \{ __attribute__((section(\".init_array\"))) static void (*fp)(void) = k; return 0; \}", "2:30: the attribute 'section'"),
@@ -680,8 +680,8 @@ def test_attribute_reference_dead_code(t : T?) {
     }
     // probes: j2f_wr_dead_static_fn, j2f_wr_dead_inline_fn, j2f_wr_dead_chain_static, j2f_wr_dead_static_init, j2f_wr_dead_enum_cond, j2f_wr_inline_extern; j2f_wr_live_if1,
     // j2f_wr_live_goto_label, j2f_wr_dead_called_static, j2f_wr_live_static_init, j2f_wr_sh_ended, j2f_wr_live_switch, j2f_wr_inline_called, j2f_wr_inline_declared; S1:
-    // j2h_s1_tls_fp, j2h_s1_tls_block, j2h_s1_c11_tls, j2h_s1_extern_tls, j2h_s1_tls_struct
-    for (row in ["static int h(void) \{ return v; \}", "static inline int h(void) \{ return v; \}", "static int h(void) \{ return v; \}\nstatic int k(void) \{ return h(); \}",
+    // j2h_s1_tls_fp, j2h_s1_tls_block, j2h_s1_c11_tls, j2h_s1_extern_tls, j2h_s1_tls_struct; an initializer list's items: j2h_rule_init_items
+    for (row in ["static int *tab[] = \{ 0, &v \};", "struct w \{ int a; int *p; \};\nstatic struct w o = \{ .p = &v \};", "static int h(void) \{ return v; \}", "static inline int h(void) \{ return v; \}", "static int h(void) \{ return v; \}\nstatic int k(void) \{ return h(); \}",
                  "static int *p = &v;", "int main(void) \{ if (OFF) v = 1; return 0; \}", "inline int h(void) \{ return v; \}",
                  "int main(void) \{ if (1) return &v != 0; return 0; \}", "int main(void) \{ goto l; if (0) \{ l: return &v != 0; \} return 0; \}",
                  "static int h(void) \{ return &v != 0; \}\nint main(void) \{ return h(); \}", "static int *p = &v;\nint main(void) \{ return p != 0; \}",
