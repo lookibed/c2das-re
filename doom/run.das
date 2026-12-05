@@ -182,7 +182,7 @@ def private run_demo(demo : int; wad : string; trace : bool) : bool {
     var clang_version : string
     run_and_capture([default_clang(), "--version"], clang_version, 60.0)
     let versions = fread("VERSIONS.md")
-    let build = join([default_clang(), join(::NATIVE_FLAGS, " "), join([for (define in defines); "-D{define}"], " ")], " ")
+    let build = native_build_line(default_clang(), ::NATIVE_FLAGS, defines)
     let header = "PureDOOM {puredoom_pin(versions)} + {patch_list(PATCHES)}; {split(clang_version, "\n")[0]}; build: {build} over sources.das's units and host; wad {base_name(wad)} sha256 {wad_sha}; -timedemo demo{demo}, exit {rc}"
     let log = demo_log(output, header, error)
     if (empty(log)) {

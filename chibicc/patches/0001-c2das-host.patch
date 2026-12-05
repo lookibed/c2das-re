@@ -1,10 +1,24 @@
 c2das-re's port of chibicc (Copyright (c) 2019 Rui Ueyama, MIT License, `LICENSE` of the checkout); the changes below are under the same license.
 
 diff --git a/chibicc.h b/chibicc.h
-index f73eeec..34f985c 100644
+index f73eeec..2192459 100644
 --- a/chibicc.h
 +++ b/chibicc.h
-@@ -18,6 +18,18 @@
+@@ -2,8 +2,7 @@
+ #include <assert.h>
+ #include <ctype.h>
+ #include <errno.h>
+-#include <glob.h>
+-#include <libgen.h>
++// c2das-re port: no <glob.h>, <libgen.h> or <sys/wait.h>, whose calls the port removes
+ #include <stdarg.h>
+ #include <stdbool.h>
+ #include <stdint.h>
+@@ -14,10 +13,21 @@
+ #include <strings.h>
+ #include <sys/stat.h>
+ #include <sys/types.h>
+-#include <sys/wait.h>
  #include <time.h>
  #include <unistd.h>
  
@@ -23,7 +37,7 @@ index f73eeec..34f985c 100644
  #define MAX(x, y) ((x) < (y) ? (y) : (x))
  #define MIN(x, y) ((x) < (y) ? (x) : (y))
  
-@@ -75,7 +87,7 @@ struct Token {
+@@ -75,7 +85,7 @@ struct Token {
    TokenKind kind;   // Token kind
    Token *next;      // Next token
    int64_t val;      // If kind is TK_NUM, its value
@@ -32,7 +46,7 @@ index f73eeec..34f985c 100644
    char *loc;        // Token location
    int len;          // Token length
    Type *ty;         // Used if TK_NUM or TK_STR
-@@ -287,7 +299,7 @@ struct Node {
+@@ -287,7 +297,7 @@ struct Node {
  
    // Numeric literal
    int64_t val;

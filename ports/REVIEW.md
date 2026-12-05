@@ -9,8 +9,9 @@ clone, other than a `perf/capture_*.json`, depend on the time of the publish. Ke
 `publish.das` writes (`--repo`, then `$C2DAS_PORTS`, then `../c2das-ports`). A publish without
 `--perf` of an unchanged tree with the same flags then changes no file.
 
-**A diff that adds or moves a refusal of `publish.das` makes it refuse before the first write into
-the clone - never after it.**
+**A diff that adds or moves a refusal of `publish.das` makes it check the whole stage the refusal
+guards before that stage's first write into the clone - never after it; the capture a `--perf`
+publish writes is a stage of its own.**
 
 **Never make `publish.das` delete a file in the clone - a file it no longer writes is removed by
 hand in the ports repository instead.**

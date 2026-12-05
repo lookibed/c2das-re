@@ -1,0 +1,15 @@
+--- a/converter/emit.das
++++ b/converter/emit.das
+@@ -460,10 +460,10 @@
+     names |> push_from(EMITTED_NAMES, C_RUNTIME_EXPORTS)
+     let crt = get_module("crt")
+     module_for_each_function(crt) $(info) {
+-        names |> push(info.name)
++        names |> push(clone_string(info.name))
+     }
+     module_for_each_global(crt) $(info) {
+-        names |> push(info.name)
++        names |> push(clone_string(info.name))
+     }
+     sort(names)
+     return <- names
