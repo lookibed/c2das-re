@@ -219,7 +219,7 @@ def private conversion_setup(out_dir, sidecar, param_writes, loops : string; var
 
 //! The dumper's inputs a sidecar carries: its defines, include folders and files, and the
 //! program root.
-def dump_inputs(side : Sidecar) : DumpInputs => DumpInputs(defines := side.defines, include_dirs := side.include_dirs, include_files := side.include_files, program_root = side.program_root)
+def dump_inputs(side : Sidecar) : DumpInputs => DumpInputs(defines := side.defines, include_dirs := side.include_dirs, include_files := side.include_files, include_found_in := side.include_found_in, program_root = side.program_root)
 
 // one unit dumped under the sidecar's `defines`, `include_dirs` and `program_root`, its C-IR
 // written to `<out_dir>/<stem>.cir.json`, read back and rewritten (the bytes must match); the

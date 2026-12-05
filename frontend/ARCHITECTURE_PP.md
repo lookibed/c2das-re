@@ -78,7 +78,8 @@ through the one `#define` path, and a macro defined there reports `<built-in>` a
 A path is the one the search built, the search folder and the include name joined as clang
 names the file, with doubled `/` removed and every `.` component kept (`searched_path`:
 `#include "./inc/x.h"` from `src` is `src/./inc/x.h`, `#include "h3.h"` from `src/sub/./h2.h` is
-`src/sub/./h3.h`), and every `..` kept: past a symbolic link to a folder, `name/..` is the link
+`src/sub/./h3.h`), and the main file's is its path as given, each `.` component kept as clang
+names it (`./src/m.c`, `src/./m.c`), so a header beside it is `./src/h.h`; every `..` is kept: past a symbolic link to a folder, `name/..` is the link
 target's parent, which only the file system knows, so the path is read as spelled and the file
 system resolves it. A file is known by its provider's `identity` of that path: `PpFioProvider`'s
 is fio's `get_full_file_name`, `realpath` on Linux, every link and `..` resolved through the file

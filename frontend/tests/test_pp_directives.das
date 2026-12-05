@@ -857,7 +857,8 @@ def test_provider_edges(t : T?) {
     t |> success(!pp_start(folder, fio, dir, array<string>(), array<string>()))
     var dotted <- started([("main.c", "m\n")], "./main.c")
     t |> equal(stream(dotted), "m")
-    t |> equal(dotted.files[0].path, "main.c")
+    // clang names the main file as given, its `.` components kept (`__FILE__` is `./main.c`)
+    t |> equal(dotted.files[0].path, "./main.c")
 }
 
 // the bytes of `span` as a string

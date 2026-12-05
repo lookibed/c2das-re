@@ -113,6 +113,9 @@ struct Dumper {
     enum_ats : table<string; CirLoc>
     // each file name the dump or libclang spells, made canonical
     canonical_files : table<string; string>
+    // how clang, run from the program root, names the unit's files against the names the
+    // converter reads them by (`clang_name`)
+    clang_names : ClangNames
     linkage_names : table<string; string>
     current_fn : string
     // the C-IR name of every declaration of the program by clang's declaration id: a reference
@@ -375,12 +378,13 @@ struct LocState {
 
 // one location without a `spellingLoc` split: the state clang compared it against moves on, and
 // a `file` or `line` clang omitted is written back from it
-def private complete_bare(var at : JsonValue?; var last : LocState&) {
+def private complete_bare(var at : JsonValue?; var last : LocState&; names : ClangNames) {
     if (!is_present(at?["offset"])) {
         return
     }
     if (is_present(at?["file"])) {
-        last.file = at?["file"] ?? ""
+        last.file = clang_name(names, at?["file"] ?? "")
+        (at as _object)["file"] = JV(last.file)
         last.line = at?["line"] ?? 0l
         return
     }
@@ -392,12 +396,12 @@ def private complete_bare(var at : JsonValue?; var last : LocState&) {
     (at as _object)["file"] = JV(last.file)
 }
 
-def private complete_loc(var at : JsonValue?; var last : LocState&) {
+def private complete_loc(var at : JsonValue?; var last : LocState&; names : ClangNames) {
     if (is_present(at?["spellingLoc"])) {
-        complete_bare(at?["spellingLoc"], last)
-        complete_bare(at?["expansionLoc"], last)
+        complete_bare(at?["spellingLoc"], last, names)
+        complete_bare(at?["expansionLoc"], last, names)
     } else {
-        complete_bare(at, last)
+        complete_bare(at, last, names)
     }
 }
 
@@ -405,20 +409,21 @@ def private complete_loc(var at : JsonValue?; var last : LocState&) {
 // wrote, over every location of the dump in print order: a node's `loc` (a macro-produced one as
 // its `spellingLoc`, then its `expansionLoc`), its `range.begin` and `range.end`, then its
 // children, `array_filler` before `inner`; an `includedFrom` file is not part of that state.
-// This walk writes the omitted values back, so every valid location names its own file and line
+// This walk writes the omitted values back, so every valid location names its own file and line,
+// each file by the name `names` reads it by
 [arch(at="ARCHITECTURE_DUMPER.md#file-policy")]
-def private complete_locs(var js : JsonValue?; var last : LocState&) {
+def private complete_locs(var js : JsonValue?; var last : LocState&; names : ClangNames) {
     if (!(js is _object)) {
         return
     }
-    complete_loc(js?["loc"], last)
-    complete_loc(js?["range"]?["begin"], last)
-    complete_loc(js?["range"]?["end"], last)
+    complete_loc(js?["loc"], last, names)
+    complete_loc(js?["range"]?["begin"], last, names)
+    complete_loc(js?["range"]?["end"], last, names)
     for (key in fixed_array("array_filler", "inner")) {
         var kids = js?[key]
         if (kids is _array) {
             for (kid in kids as _array) {
-                complete_locs(kid, last)
+                complete_locs(kid, last, names)
             }
         }
     }
@@ -440,7 +445,7 @@ def private register_record(var d : Dumper; var c : CXCursor) {
     // JSON dump keeps the tag (`struct thinker_t`); the dump's spelling is the key
     let raw = unscoped_spelling(string(clang_getTypeSpelling(ct)))
     let tagged = raw |> starts_with("struct ") || raw |> starts_with("union ")
-    var rec = ClangRecord(spelling = tagged ? raw : (is_union ? "union " : "struct ") + raw, is_union = is_union, size = clang_Type_getSizeOf(ct), align = clang_Type_getAlignOf(ct), block_scope = in_block_scope(c), prototype_scope = in_prototype_scope(c), at = cursor_loc(c))
+    var rec = ClangRecord(spelling = tagged ? raw : (is_union ? "union " : "struct ") + raw, is_union = is_union, size = clang_Type_getSizeOf(ct), align = clang_Type_getAlignOf(ct), block_scope = in_block_scope(c), prototype_scope = in_prototype_scope(c), at = cursor_loc(d, c))
     rec.c_spelling = rec.spelling
     // an unnamed record is spelled by its expansion location, which a macro shares
     let unnamed = find(rec.spelling, "(anonymous ") >= 0 || find(rec.spelling, "(unnamed ") >= 0
@@ -454,7 +459,7 @@ def private register_record(var d : Dumper; var c : CXCursor) {
                 // an anonymous member: libclang visits its record, never the implicit field
                 let bit_off = anonymous_offset(d, ct, inner)
                 if (bit_off < 0l) {
-                    fail(d, "anonymous member of `{rec.spelling}` exposes no field name; not dumped yet", cursor_loc(fc))
+                    fail(d, "anonymous member of `{rec.spelling}` exposes no field name; not dumped yet", cursor_loc(d, fc))
                 }
                 var canonical = clang_getCanonicalType(clang_getCursorType(fc))
                 rec.fields |> push(ClangField(loc_key = inner_key, spelling = string(clang_getTypeSpelling(canonical)), bit_off = bit_off, record = inner))
@@ -473,7 +478,7 @@ def private register_record(var d : Dumper; var c : CXCursor) {
             let va = type_holds_va(declared)
             let spelling = va == VA_EXACT ? VA_BUILTIN : string(clang_getTypeSpelling(canonical))
             if (va == VA_INSIDE) {
-                fail(d, "`{string(clang_getTypeSpelling(declared))}`: a pointer to a `va_list` or an array of them is not lowered yet", cursor_loc(fc))
+                fail(d, "`{string(clang_getTypeSpelling(declared))}`: a pointer to a `va_list` or an array of them is not lowered yet", cursor_loc(d, fc))
             }
             rec.fields |> push(ClangField(name = string(clang_getCursorSpelling(fc)), loc_key = cursor_key(d, fc), spelling = spelling, bit_off = clang_Cursor_getOffsetOfField(fc), bit_w = is_bf ? clang_getFieldDeclBitWidth(fc) : 0, is_bitfield = is_bf, record = named_definition(d, declared)))
         }
@@ -661,15 +666,17 @@ def private in_program(var d : Dumper; name : string) : bool {
     return full |> starts_with(d.program_dir) && !(full |> starts_with(d.own_headers_dir))
 }
 
-// the file of a libclang location, as `clang_getExpansionLocation` and its siblings give it
-def private file_name(var file : CXFile) : string => file == null ? "" : string(clang_getFileName(file))
+// the file of a libclang location, as `clang_getExpansionLocation` and its siblings give it, by
+// the name `names` reads it by
+[arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
+def private file_name(names : ClangNames; var file : CXFile) : string => file == null ? "" : clang_name(names, string(clang_getFileName(file)))
 
 // a cursor's location as the dump reports it: the expansion file, line and column
-def private cursor_loc(var c : CXCursor) : CirLoc {
+def private cursor_loc(d : Dumper; var c : CXCursor) : CirLoc {
     var file : CXFile
     var line, column, offset : uint
     clang_getExpansionLocation(clang_getCursorLocation(c), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
-    return CirLoc(file = file_name(file), line = int(line), col = int(column))
+    return CirLoc(file = file_name(d.clang_names, file), line = int(line), col = int(column))
 }
 
 // the key that joins a libclang cursor to the JSON dump's node for it: the canonical file and
@@ -683,7 +690,7 @@ def private cursor_key(var d : Dumper; var c : CXCursor) : string {
     var loc = clang_getCursorLocation(c)
     clang_getExpansionLocation(loc, safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
     clang_getSpellingLocation(loc, safe_addr(spelled_file), safe_addr(line), safe_addr(column), safe_addr(spelled))
-    return "{canonical_file(d, file_name(file))}:{int(offset)}:{canonical_file(d, file_name(spelled_file))}:{int(spelled)}"
+    return "{canonical_file(d, file_name(d.clang_names, file))}:{int(offset)}:{canonical_file(d, file_name(d.clang_names, spelled_file))}:{int(spelled)}"
 }
 
 def private node_key(var d : Dumper; js : JsonValue?) : string {
@@ -708,7 +715,7 @@ def private extent_key(var d : Dumper; var c : CXCursor) : string {
     var loc = clang_getRangeStart(clang_getCursorExtent(c))
     clang_getExpansionLocation(loc, safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
     clang_getSpellingLocation(loc, safe_addr(spelled_file), safe_addr(line), safe_addr(column), safe_addr(spelled))
-    return "{canonical_file(d, file_name(file))}:{int(offset)}:{canonical_file(d, file_name(spelled_file))}:{int(spelled)}"
+    return "{canonical_file(d, file_name(d.clang_names, file))}:{int(offset)}:{canonical_file(d, file_name(d.clang_names, spelled_file))}:{int(spelled)}"
 }
 
 // the key of cursor `c` in family `s`'s table: its location key and the index of its visit
@@ -829,7 +836,7 @@ def private note_shared_exprs(var d : Dumper; var root : CXCursor) {
 [arch(at="ARCHITECTURE_DUMPER_TAGS.md#shared-tags")]
 def private note_shared_exprs_in(var d : Dumper; var c : CXCursor; fn : string) {
     clang_visitChildren(c) $(var kid, _parent) {
-        if (!in_program(d, cursor_loc(kid).file)) {
+        if (!in_program(d, cursor_loc(d, kid).file)) {
             return CXChildVisitResult.Continue
         }
         let key = extent_key(d, kid)
@@ -873,7 +880,7 @@ def private note_operand_records(var d : Dumper; var c : CXCursor; key : string)
 // literal or a `sizeof` spells, which the JSON leaves out, are left unnumbered (`in_type_operand`)
 def private note_typed_exprs(var d : Dumper; var c : CXCursor) {
     clang_visitChildren(c) $(var kid, _parent) {
-        if (in_program(d, cursor_loc(kid).file)) {
+        if (in_program(d, cursor_loc(d, kid).file)) {
             walk_typed_exprs(d, kid, "/{cursor_key(d, kid)}")
         }
         return CXChildVisitResult.Continue
@@ -1088,7 +1095,7 @@ def private register_enum(var d : Dumper; var c : CXCursor) {
     }
     d.enum_by_spelling[en.spelling] = idx
     d.enum_by_loc[instance] = idx
-    d.enum_ats[instance] = cursor_loc(c)
+    d.enum_ats[instance] = cursor_loc(d, c)
     d.enums |> emplace(en)
 }
 
@@ -1322,7 +1329,7 @@ def private follows_typeof(var d : Dumper; var kid : CXCursor) : bool {
     clang_getExpansionLocation(start, safe_addr(expanded_file), safe_addr(line), safe_addr(column), safe_addr(expanded))
     // a macro's expansion whose first token is the operand (`typeof P(x)`) follows the word in
     // the file that invokes it
-    return word_before(d, file_name(spelled_file), int(spelled)) || word_before(d, file_name(expanded_file), int(expanded))
+    return word_before(d, file_name(d.clang_names, spelled_file), int(spelled)) || word_before(d, file_name(d.clang_names, expanded_file), int(expanded))
 }
 
 // whether a `typeof` word ends right before offset `offset` of file `name`, spaces between
@@ -1823,7 +1830,7 @@ def private in_type_operand(var d : Dumper; var parent : CXCursor; var kid : CXC
     if (kind == CXCursorKind.UnaryExpr) {
         return extent_edge(kid, true) < extent_edge(parent, true)
     }
-    if (kind == CXCursorKind.UnexposedExpr && spells_word(parent, VA_ARG, d.va_arg_texts)) {
+    if (kind == CXCursorKind.UnexposedExpr && spells_word(parent, VA_ARG, d.va_arg_texts, d.clang_names)) {
         // libclang visits the type before the list, which the source spells first
         var kids <- expr_kids(parent)
         if (length(kids) != 2) {
@@ -1945,11 +1952,11 @@ def private refold_case_labels(var d : Dumper; var idx : CXIndex; clang : string
     // `-dD` keeps the macro definitions in their places: a pragma's arguments (`#pragma pack(push,
     // N)`), which the preprocessed text spells unexpanded, read them there
     var cmd <- [clang, "-E", "-dD"]
-    cmd |> push_from(args, [d.c_path])
+    cmd |> push_from(args, [d.clang_names.main])
     if (run_and_capture(cmd, text, 120.0) != 0) {
         return
     }
-    let name = "{d.c_path}{REFOLD_SUFFIX}"
+    let name = "{spelled_absolute(d.c_path)}{REFOLD_SUFFIX}"
     d.va_arg_texts[name] = find(text, VA_ARG) >= 0 ? text : ""
     d.refold_pass = REFOLD_NOTE
     walk_refold(d, idx, name, text, frontend)
@@ -2018,7 +2025,7 @@ let TYPES_COMPATIBLE = "__builtin_types_compatible_p"
 // whether cursor `c` is spelled from a `__builtin_types_compatible_p` token, by its file's text at
 // the spelling location; the text of a file that never spells one is kept empty, so the pass
 // pays for a comparison only where the trait is used
-def private spells_types_compatible(var d : Dumper; var c : CXCursor) : bool => spells_word(c, TYPES_COMPATIBLE, d.trait_texts)
+def private spells_types_compatible(var d : Dumper; var c : CXCursor) : bool => spells_word(c, TYPES_COMPATIBLE, d.trait_texts, d.clang_names)
 
 // whether cursor `c` is an implicit conversion of an expression at its own location, which
 // libclang shows as an unexposed expression too: the conversion of a trait is not a trait
@@ -2037,11 +2044,11 @@ def private wraps_own_location(var c : CXCursor) : bool {
 
 // whether cursor `c` is spelled from a `word` token (`spells_types_compatible`), the texts of the
 // files read kept in `texts`
-def private spells_word(var c : CXCursor; word : string; var texts : table<string; string>) : bool {
+def private spells_word(var c : CXCursor; word : string; var texts : table<string; string>; names : ClangNames) : bool {
     var file : CXFile
     var line, column, offset : uint
     clang_getSpellingLocation(clang_getCursorLocation(c), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
-    let name = file_name(file)
+    let name = file_name(names, file)
     if (!key_exists(texts, name)) {
         let text = stat(name).is_reg ? fread(name) : ""
         texts[name] = find(text, word) >= 0 ? text : ""
@@ -2108,7 +2115,7 @@ def private register_external(var d : Dumper; var decl : CXCursor) {
         return
     }
     var definition = clang_getCursorDefinition(decl)
-    if (clang_Cursor_isNull(definition) != 0 || in_program(d, cursor_loc(definition).file)) {
+    if (clang_Cursor_isNull(definition) != 0 || in_program(d, cursor_loc(d, definition).file)) {
         return
     }
     // a record nested in an external one (`mbstate_t`'s anonymous union) is registered with it,
@@ -2185,7 +2192,7 @@ def private register_typedef(var d : Dumper; var kid : CXCursor) {
     } else {
         d.other_names |> insert(name)
     }
-    if (in_program(d, cursor_loc(kid).file)) {
+    if (in_program(d, cursor_loc(d, kid).file)) {
         // a `typeof`'s operand defines a record or an enum under a program's typedef
         walk_records(d, kid)
     }
@@ -2198,7 +2205,7 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
     clang_visitChildren(c) $(var kid, _parent) {
         let kind = clang_getCursorKind(kid)
         // a file outside the program spells a part of a program's function, a block, too
-        if (kind != CXCursorKind.TypedefDecl && kind != CXCursorKind.MacroDefinition && clang_getCursorKind(c) == CXCursorKind.TranslationUnit && !in_program(d, cursor_loc(kid).file)) {
+        if (kind != CXCursorKind.TypedefDecl && kind != CXCursorKind.MacroDefinition && clang_getCursorKind(c) == CXCursorKind.TranslationUnit && !in_program(d, cursor_loc(d, kid).file)) {
             return CXChildVisitResult.Continue
         }
         walk_kid(d, kid, kind, clang_getCursorKind(c))
@@ -2312,7 +2319,7 @@ def private anchor_unwalked(var d : Dumper; var c : CXCursor; scoped : bool) {
         var file : CXFile
         var line, column, offset : uint
         clang_getExpansionLocation(clang_getCursorLocation(c), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
-        d.unwalked_at |> push(UnwalkedAt(file = canonical_file(d, file_name(file)), offset = int64(offset), ridx = ridx))
+        d.unwalked_at |> push(UnwalkedAt(file = canonical_file(d, file_name(d.clang_names, file)), offset = int64(offset), ridx = ridx))
     }
     clang_visitChildren(c) $(var fc, _fp) {
         let fk = clang_getCursorKind(fc)
@@ -2336,14 +2343,14 @@ def private register_macro_expansion(var d : Dumper; var c : CXCursor) {
     var line, column, offset, def_line, def_offset : uint
     clang_getSpellingLocation(clang_getCursorLocation(c), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
     clang_getSpellingLocation(clang_getCursorLocation(target), safe_addr(def_file), safe_addr(def_line), safe_addr(column), safe_addr(def_offset))
-    let given = file_name(def_file)
+    let given = file_name(d.clang_names, def_file)
     let def_at = canonical_file(d, given)
-    let at = canonical_file(d, file_name(file))
+    let at = canonical_file(d, file_name(d.clang_names, file))
     if (empty(def_at) || empty(at)) {
         return
     }
     let fn_like = clang_Cursor_isMacroFunctionLike(target) != 0u
-    if ((fn_like && !in_program(d, given)) || !in_program(d, file_name(file))) {
+    if ((fn_like && !in_program(d, given)) || !in_program(d, file_name(d.clang_names, file))) {
         return
     }
     let idx = macro_def_index(d.fn_macros, string(clang_getCursorSpelling(target)), def_at, given, int(def_line), int(def_offset), fn_like)
@@ -2357,7 +2364,7 @@ def private register_macro_definition(var d : Dumper; var c : CXCursor) {
     var file : CXFile
     var line, column, offset : uint
     clang_getSpellingLocation(clang_getCursorLocation(c), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
-    let given = file_name(file)
+    let given = file_name(d.clang_names, file)
     let at = canonical_file(d, given)
     if (empty(at)) {
         return
@@ -2380,7 +2387,7 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
     args |> push_from(frontend, inputs)
     var idx = clang_createIndex(0, 0)
     // the detailed record lists each macro expansion of a file with its definition
-    var unit = clang_parseTranslationUnit(idx, d.c_path, unsafe(addr(args[0])), length(args), null, 0u, DETAILED_PREPROCESSING_RECORD)
+    var unit = clang_parseTranslationUnit(idx, d.clang_names.main, unsafe(addr(args[0])), length(args), null, 0u, DETAILED_PREPROCESSING_RECORD)
     if (unit != null) {
         // an error libclang meets (a header the own set lacks) leaves records and
         // typedefs out of what the pass collects
@@ -2388,7 +2395,7 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
             var diag = clang_getDiagnostic(unit, i)
             let severity = clang_getDiagnosticSeverity(diag)
             if (empty(d.error) && (severity == CXDiagnosticSeverity.Error || severity == CXDiagnosticSeverity.Fatal)) {
-                d.error = "libclang: {string(clang_formatDiagnostic(diag, clang_defaultDiagnosticDisplayOptions()))}"
+                d.error = "libclang: {diagnostic_text(d.clang_names, diag)}"
             }
             clang_disposeDiagnostic(diag)
         }
@@ -2764,6 +2771,38 @@ def private ends_line_column(view : array<uint8>#; open, close : int) : bool {
         pos--
     }
     return true
+}
+
+// type spelling `spelling` with the file of each unnamed record's or enum's location `(unnamed at
+// <file>:<line>:<col>)`, `(anonymous at ...)`, named as the converter reads it (`clang_name`)
+[arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
+def private clang_spelling(names : ClangNames; spelling : string) : string {
+    var parts : array<string>
+    var from = 0
+    peek_data(spelling) $(view) {
+        for (idx in range(length(view))) {
+            continue if (idx < from || !opens_location(view, idx))
+            // past `(unnamed at ` or `(anonymous at `
+            let file = idx + (view[idx + 1] == uint8('u') ? 9 : 11) + 3
+            let close = location_close(view, idx)
+            continue if (close < 0)
+            // the `:<line>:<col>` before the `)`
+            var tail = close - 1
+            for (_ in range(2)) {
+                while (tail > file && view[tail] != uint8(':')) {
+                    tail--
+                }
+                tail--
+            }
+            tail++
+            continue if (tail <= file)
+            parts |> push(slice(view, from, file))
+            parts |> push(clang_name(names, slice(view, file, tail)))
+            from = tail
+        }
+        parts |> push(slice(view, from, length(view)))
+    }
+    return join(parts, "")
 }
 
 // whether an unnamed record's location `(unnamed at <file>:<line>:<col>)` or `(anonymous at ...)`
@@ -3465,7 +3504,7 @@ def private record_type(var d : Dumper; qt : string; at : CirLoc) : int {
     let is_union = qt |> starts_with("union ")
     let tag = slice(qt, is_union ? 6 : 7)
     let ridx = d.record_by_spelling?[qt] ?? -1
-    var t = CirType(k = is_union ? "union" : "struct", name = is_unnamed_tag(tag) ? "" : tag, spell = qt, size = -1, align = -1)
+    var t = CirType(k = is_union ? "union" : "struct", name = is_unnamed_tag(tag) ? "" : tag, spell = clang_spelling(d.clang_names, qt), size = -1, align = -1)
     if (ridx >= 0) {
         t.size = int(d.records[ridx].size)
         t.align = int(d.records[ridx].align)
@@ -3535,7 +3574,7 @@ def private enum_type(var d : Dumper; qt : string; at : CirLoc) : int {
         return -1
     }
     let tag = slice(qt, length("enum "))
-    var t = CirType(k = "enum", name = is_unnamed_tag(tag) ? "" : tag, spell = qt, is_signed = d.enums[eidx].underlying_signed)
+    var t = CirType(k = "enum", name = is_unnamed_tag(tag) ? "" : tag, spell = clang_spelling(d.clang_names, qt), is_signed = d.enums[eidx].underlying_signed)
     t.items := d.enums[eidx].items
     let idx = intern(d, key, t)
     if (key_exists(d.enums_at_use, eidx)) {
@@ -6151,13 +6190,13 @@ def private check_layouts(var d : Dumper; frontend : array<string>; inputs : arr
     var inscope theirs : LayoutSet
     var stopped : string
     var idx = clang_createIndex(0, 0)
-    var unit = clang_parseTranslationUnit(idx, d.c_path, unsafe(addr(args[0])), length(args), null, 0u, 0u)
+    var unit = clang_parseTranslationUnit(idx, d.clang_names.main, unsafe(addr(args[0])), length(args), null, 0u, 0u)
     if (unit != null) {
         for (i in urange(clang_getNumDiagnostics(unit))) {
             var diag = clang_getDiagnostic(unit, i)
             let severity = clang_getDiagnosticSeverity(diag)
             if (empty(stopped) && (severity == CXDiagnosticSeverity.Error || severity == CXDiagnosticSeverity.Fatal)) {
-                stopped = string(clang_formatDiagnostic(diag, clang_defaultDiagnosticDisplayOptions()))
+                stopped = diagnostic_text(d.clang_names, diag)
             }
             clang_disposeDiagnostic(diag)
         }
@@ -6336,16 +6375,149 @@ def dumper_frontend_flags(target : CirTarget; var error : string&) : array<strin
     return <- frontend_flags(target, predefined_table(target), own_include_dir(), error)
 }
 
-// the sidecar's `defines`, `include_dirs` and `include_files` as clang flags, `-D<entry>`, `-I<dir>`
-// and `-include <file>` each
-def private input_flags(inputs : DumpInputs) : array<string> {
-    var flags <- [for (entry in inputs.defines); "-D{entry}"]
-    flags |> push_from([for (dir in inputs.include_dirs); "-I{dir}"])
-    flags |> reserve(length(flags) + 2 * length(inputs.include_files))
-    for (file in inputs.include_files) {
-        flags |> push("-include")
-        flags |> push(file)
+//! How clang, run from the program root, names the unit's files, and the names the converter reads
+//! them by: `main`, the main file as clang is given it, is read as `c_path`; a name `prefixes` starts
+//! (a folder's, `/`-ended, as clang names it against as the converter spells it, the longest first)
+//! is read under the converter's folder, and named in a message under `shown`, that folder as clang
+//! run from the converter's folder names it (`./R/cfg/` for a forced include `R/cfg/force.h`); any
+//! other relative name under `root`, the root as the converter spells it; an absolute name or a
+//! buffer's (`<built-in>`) as clang gives it. `command_lines` counts the frontend's own `-D` lines
+//! that open `<command line>`.
+struct ClangNames {
+    main : string
+    c_path : string
+    root : string
+    command_lines : int
+    prefixes : array<tuple<clang : string; given : string; shown : string>>
+}
+
+//! The name the converter reads the file clang names `name` by (`ClangNames`), or with `shown` the
+//! name clang's own message gives it run from the converter's folder; clang names it as the
+//! program's own build from the root does, `__FILE__`'s text.
+[arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
+def private clang_name(names : ClangNames; name : string; shown : bool = false) : string {
+    if (empty(names.main) || empty(name) || starts_with(name, "<") || is_absolute(name)) {
+        return name
+    } elif (name == names.main) {
+        return names.c_path
     }
+    for (prefix in names.prefixes) {
+        return "{shown ? prefix.shown : prefix.given}{slice(name, length(prefix.clang))}" if (starts_with(name, prefix.clang))
+    }
+    return empty(names.root) ? name : "{names.root}/{name}"
+}
+
+// the word `clang_formatDiagnostic` gives a diagnostic of `severity`
+def private severity_word(severity : CXDiagnosticSeverity) : string {
+    if (severity == CXDiagnosticSeverity.Fatal) {
+        return "fatal error"
+    } elif (severity == CXDiagnosticSeverity.Error) {
+        return "error"
+    } elif (severity == CXDiagnosticSeverity.Warning) {
+        return "warning"
+    }
+    return severity == CXDiagnosticSeverity.Note ? "note" : "ignored"
+}
+
+// libclang's diagnostic `diag` as clang words it with the default options: its place the presumed
+// one (a macro's expansion, a `#line` name and line, `<command line>` counted past the frontend's own
+// lines), a file's own name read as `names` reads it (`clang_name`): the path as the converter was given it
+[arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
+def private diagnostic_text(names : ClangNames; var diag : void?) : string {
+    var loc = clang_getDiagnosticLocation(diag)
+    var presumed : CXString
+    var file : CXFile
+    var line, column, file_line, unused : uint
+    clang_getPresumedLocation(loc, safe_addr(presumed), safe_addr(line), safe_addr(column))
+    let name = string(presumed)
+    clang_getExpansionLocation(loc, safe_addr(file), safe_addr(file_line), safe_addr(unused), safe_addr(unused))
+    // a `#line` name stays as written, even the file's own; the file's own place is read as given
+    let own = file != null && line == file_line && name == string(clang_getFileName(file))
+    let shown = own ? clang_name(names, string(clang_getFileName(file)), true) : name
+    let row = name == "<command line>" ? int(line) - names.command_lines : int(line)
+    let at = empty(name) ? "" : "{shown}:{row}:{int(column)}: "
+    let option = string(clang_getDiagnosticOption(diag, null))
+    let flag = empty(option) ? "" : " [{option}]"
+    return "{at}{severity_word(clang_getDiagnosticSeverity(diag))}: {string(clang_getDiagnosticSpelling(diag))}{flag}"
+}
+
+// the text that starts an include-stack line of a clang child's diagnostics
+let private INCLUDED_FROM = "In file included from "
+
+//! The diagnostics `out` a clang child, run from the root, prints, the file each diagnostic line and
+//! each `In file included from` line (and its `from` continuation) starts with named as `names` reads
+//! it (`clang_name`): the path as the converter was given it; a name that reads no file is left as is.
+[arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
+def clang_text(names : ClangNames; out : string) : string {
+    var lines <- split(out, "\n")
+    for (line in lines) {
+        let indent = length(line) - length(strip_left(line))
+        let lead = starts_with(line, INCLUDED_FROM) ? length(INCLUDED_FROM) : indent == 0 ? 0 : starts_with(slice(line, indent), "from ") ? indent + 5 : -1
+        continue if (lead < 0)
+        let end = file_name_end(line, lead)
+        continue if (end < 0)
+        let named = clang_name(names, slice(line, lead, end))
+        if (stat(named).is_reg) {
+            line = "{slice(line, 0, lead)}{clang_name(names, slice(line, lead, end), true)}{slice(line, end)}"
+        }
+    }
+    return join(lines, "\n")
+}
+
+// the end of the file name of a diagnostic line `line` that starts at `lead`: the first `:` a line
+// number and a `:` or `,` follow; -1 for none
+def private file_name_end(line : string; lead : int) : int {
+    let chars <- [for (ch in line); ch]
+    for (at in range(lead + 1, length(chars))) {
+        continue if (chars[at] != ':')
+        var digit = at + 1
+        while (digit < length(chars) && is_number(chars[digit])) {
+            digit++
+        }
+        return at if (digit > at + 1 && digit < length(chars) && (chars[digit] == ':' || chars[digit] == ','))
+    }
+    return -1
+}
+
+// `path`, a folder or a file the converter names, as clang is given it run from the root spelled
+// `root`: its spelling from the root, its absolute path outside the root
+def private from_root(path, root, program_dir : string) : string {
+    let spelled = root_spelling(path, root, program_dir)
+    return empty(spelled) ? spelled_absolute(path) : spelled
+}
+
+// the sidecar's `defines`, `include_dirs` and `include_files` as clang flags run from the root
+// spelled `root`, `-D<entry>`, `-I<dir>` and `-include <file>` each, every path as the build from the
+// root spells it; a forced include an include folder finds by its name past that folder, as the
+// native build's `-include cfg.h -Iinc`. `names` gets the prefix of each folder clang names a file
+// under: the main file's, each include folder's and each forced include's
+def private input_flags(inputs : DumpInputs; c_path, root, program_dir : string; var names : ClangNames) : array<string> {
+    var flags <- [for (entry in inputs.defines); "-D{entry}"]
+    flags |> push_from([for (dir in inputs.include_dirs); "-I{from_root(dir, root, program_dir)}"])
+    let main_folder = main_spelling(dir_name(c_path), root, program_dir)
+    let main_given = empty(dir_name(c_path)) ? "." : dir_name(c_path)
+    var folders <- [(clang = empty(main_folder) ? spelled_absolute(dir_name(c_path)) : main_folder, given = main_given, shown = main_given)]
+    folders |> push_from([for (dir in inputs.include_dirs); (clang = from_root(dir, root, program_dir), given = dir, shown = dir)])
+    flags |> reserve(length(flags) + 2 * length(inputs.include_files))
+    for (file, at in inputs.include_files, count()) {
+        let dir = at < length(inputs.include_found_in) ? inputs.include_found_in[at] : ""
+        let past = empty(dir) || empty(root_spelling(dir, root, program_dir)) ? "" : slice(file, length(trim_suffix(dir, "/")) + 1)
+        let arg = empty(past) ? from_root(file, root, program_dir) : past
+        flags |> push("-include")
+        flags |> push(arg)
+        // clang names a forced include it finds from the root `./<arg>`, one an include folder finds
+        // under that folder, and the headers beside it alike
+        let named = !empty(past) ? "{trim_suffix(from_root(dir, root, program_dir), "/")}/{past}" : is_absolute(arg) ? arg : "./{arg}"
+        // and clang run from the converter's folder given `-include <file>` names it `./<file>`
+        folders |> push((clang = dir_name(named), given = dir_name(file), shown = !empty(past) || is_absolute(file) ? dir_name(file) : find(file, "/") < 0 ? "." : "./{dir_name(file)}"))
+    }
+    for (folder in folders) {
+        let clang = "{trim_suffix(folder.clang, "/")}/"
+        if (!is_absolute(clang) && !has_value([for (prefix in names.prefixes); prefix.clang], clang)) {
+            names.prefixes |> push((clang = clang, given = "{trim_suffix(folder.given, "/")}/", shown = "{trim_suffix(folder.shown, "/")}/"))
+        }
+    }
+    sort(names.prefixes) <| cmp_by(-length(_.clang))
     return <- flags
 }
 
@@ -6370,65 +6542,46 @@ def private root_spelling(path, root, program_dir : string) : string {
             return slice(spelled, length(top) + 1)
         }
     }
+    // a path that reaches the root by another spelling (`../wt/../root/./src/m.c`): its text past
+    // the first of its folders that is the root
+    let parts <- split(spelled, "/")
+    for (count in range(2, length(parts))) {
+        let head = join([for (at in range(count)); parts[at]], "/")
+        return join([for (at in range(count, length(parts))); parts[at]], "/") if (get_full_file_name(head) == trim_suffix(program_dir, "/"))
+    }
     let full = get_full_file_name(path)
     return full == trim_suffix(program_dir, "/") ? "." : starts_with(full, program_dir) ? slice(full, length(program_dir)) : ""
 }
 
-//! The names a unit's `__FILE__` and `__BASE_FILE__` take another text under, as the program's own
-//! build from its root `root` (spelled; canonical `program_dir`, `/`-ended) names its files when
-//! run with the paths spelled from the root: a file's name (no `/` at its end), standing for that
-//! file alone, for the main file `c_path` and each of `include_files` under the root, and a folder's
-//! prefix (`/`-ended) for the main file's folder and each of `include_dirs` under the root, each
-//! its spelling from the root, a folder `./` for the root itself, the longest first; a path outside
-//! the root keeps clang's name. Clang names a forced include `X` as found from the working folder,
-//! `./X`, as the build from the root names it. Clang drops no `.` component of a name only under
-//! `-fno-file-reproducible`, which the caller passes with the map.
+// `path`, the main file or its folder as the converter was given it, as the build from the root
+// spells it given that path: its text past the canonical root `program_dir` when its spelling from
+// the working folder lies there (`b/../a/main.c` from `b`), however the root is spelled; else
+// `root_spelling`
+def private main_spelling(path, root, program_dir : string) : string {
+    let spelled = trim_suffix(spelled_absolute(path), "/")
+    let top = trim_suffix(program_dir, "/")
+    return spelled == top ? "." : starts_with(spelled, "{top}/") ? slice(spelled, length(top) + 1) : root_spelling(path, root, program_dir)
+}
+
+//! The names Dumper C's preprocessor gives `__FILE__` and `__BASE_FILE__` another text under
+//! (`frontend/ARCHITECTURE_EXPAND.md` section 36), as the program's own build from its root `root`
+//! (spelled; canonical `program_dir`, `/`-ended) names them: the main file `c_path`'s name, standing
+//! for that file alone, and its folder's prefix (`/`-ended), each its spelling from the root, a
+//! folder `./` for the root itself, the file's first; a path outside the root keeps its name.
+//! Dumper A's clang runs from the root and names them so itself (`clang_name`).
 [arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
-def file_macro_map(c_path, root, program_dir : string; include_dirs, include_files : array<string>) : array<tuple<from : string; to : string>> {
-    var dirs <- empty(dir_name(c_path)) ? array<string>() : [dir_name(c_path)]
-    dirs |> push_from(include_dirs)
+def file_macro_map(c_path, root, program_dir : string) : array<tuple<from : string; to : string>> {
     var map : array<tuple<from : string; to : string>>
-    let main = root_spelling(c_path, root, program_dir)
+    let main = main_spelling(c_path, root, program_dir)
     if (!empty(main)) {
         map |> push((from = c_path, to = main))
     }
-    for (file in include_files) {
-        let to = root_spelling(file, root, program_dir)
-        if (!empty(to)) {
-            map |> push((from = is_absolute(file) ? file : "./{file}", to = "./{to}"))
-        }
+    // a bare name's folder `.` is the frontend's alone: the native build names its headers from the folder itself
+    let folder = main_spelling(find(c_path, "/") < 0 ? "" : dir_name(c_path), root, program_dir)
+    if (!empty(dir_name(c_path)) && !empty(folder)) {
+        map |> push((from = "{trim_suffix(dir_name(c_path), "/")}/", to = "{trim_suffix(folder, "/")}/"))
     }
-    for (dir in dirs) {
-        let to = root_spelling(dir, root, program_dir)
-        if (!empty(to)) {
-            map |> push((from = "{trim_suffix(dir, "/")}/", to = "{trim_suffix(to, "/")}/"))
-        }
-    }
-    sort(map) <| cmp_by(-length(_.from))
     return <- map
-}
-
-//! `map` as clang's `-fmacro-prefix-map` flags. The flag matches a prefix, so a file's name gets
-//! one more prefix per byte a longer name can add to it (no `/` past a file, no `=`, which the flag
-//! cannot carry), each named as a file beside it is (`./m.c.h` beside a main file `m.c` in the root);
-//! clang tries the longer of two prefixes that start a name first, as `map` lists them.
-[arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
-def file_macro_flags(map : array<tuple<from : string; to : string>>) : array<string> {
-    let named <- {for (prefix in map); prefix.from => true}
-    var flags : array<string>
-    flags |> reserve(256 * length(map))
-    for (prefix in map) {
-        flags |> push("-fmacro-prefix-map={prefix.from}={prefix.to}")
-        continue if (ends_with(prefix.from, "/"))
-        let beside = find(prefix.to, "/") >= 0 ? prefix.to : "./{prefix.to}"
-        for (byte in range(1, 256)) {
-            let from = "{prefix.from}{to_char(byte)}"
-            if (byte != '/' && byte != '=' && !key_exists(named, from)) {
-                flags |> push("-fmacro-prefix-map={from}={beside}{to_char(byte)}")
-            }
-        }
-    }
-    return <- flags
 }
 
 // the top-level declarations of the dump `js` the program owns, dumped into `d.tu.decls`; a `.c`
@@ -6580,12 +6733,14 @@ def private library_value(var d : Dumper; name : string; t : int; at : CirLoc) :
 
 //! What a unit is dumped under beyond its file and dialect: the sidecar's `defines` (`-D<entry>`
 //! each), its `include_dirs` (`-I<dir>` each, both passes), its `include_files` (`-include <file>`
-//! each) and its `program_root` ("" for the main
+//! each) with the entry of `include_dirs` each was found in ("" for none, the sidecar's
+//! `include_found_in`) and its `program_root` ("" for the main
 //! file's folder).
 struct DumpInputs {
     defines : array<string>
     include_dirs : array<string>
     include_files : array<string>
+    include_found_in : array<string>
     program_root : string
 }
 
@@ -6619,10 +6774,14 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
         d.error = "the main file {get_full_file_name(c_path)} is no file of the program: it lies outside the program root {d.program_dir} or under the own libc headers' folder {d.own_headers_dir}"
         return
     }
-    var flags <- input_flags(inputs)
+    // clang runs as the program's own build from its root runs, every path spelled from the root,
+    // so it names each file as that build's `__FILE__` does
     let spelled_root = empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root
-    flags |> push_from(file_macro_flags(file_macro_map(c_path, spelled_root, d.program_dir, inputs.include_dirs, inputs.include_files)))
-    flags |> push("-fno-file-reproducible")
+    d.clang_names = ClangNames(main = main_spelling(c_path, spelled_root, d.program_dir), c_path = c_path, root = trim_suffix(spelled_root, "/"),
+        command_lines = length([for (flag in frontend); flag; where starts_with(flag, "-D") || starts_with(flag, "-U")]))
+    var flags <- input_flags(inputs, c_path, spelled_root, d.program_dir, d.clang_names)
+    flags |> push("-working-directory")
+    flags |> push(spelled_absolute(spelled_root))
     collect_records(d, clang, frontend, flags)
     if (!empty(d.error)) {
         return
@@ -6633,10 +6792,10 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     }
     var out : string
     var dump_args <- [clang, "-Xclang", "-ast-dump=json", "-fsyntax-only"]
-    dump_args |> push_from(frontend, flags, [c_path])
+    dump_args |> push_from(frontend, flags, [d.clang_names.main])
     let rc = run_and_capture(dump_args, out, 120.0)
     if (rc != 0) {
-        d.error = "clang exited {rc}:\n{out}"
+        d.error = "clang exited {rc}:\n{clang_text(d.clang_names, out)}"
         return
     }
     d.json_bytes = long_length(out)
@@ -6650,7 +6809,7 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
         return
     }
     var last : LocState
-    complete_locs(js, last)
+    complete_locs(js, last, d.clang_names)
     collect_va_ids(d, js)
     collect_aligned_typedefs(d, js)
     collect_convention_macros(d, js)

@@ -1260,16 +1260,23 @@ def test_file_macro_roots(t : T?) {
     t |> equal(out, native.output, c_path)
 }
 
-// the output of `c_path` converted by `dumper` with `sidecar` ("" for the file's own) and run on
-// interp, against `want`; no path of the build machine left in the module
-def private runs_as_native(t : T?; c_path, sidecar, dumper, work, want : string) {
-    let res <- convert(c_path, work, "linux", "", sidecar, "", "", "", "", false, "", "", false, "", "", dumper)
+// the output of `c_path` converted by `dumper` with `sidecar` ("" for the file's own) into `work`
+// and run on interp, against `want`; the conversion's result
+def private runs_as(t : T?; c_path, sidecar, dumper, work, want : string) : ConvertResult {
+    var res <- convert(c_path, work, "linux", "", sidecar, "", "", "", "", false, "", "", false, "", "", dumper)
     t |> equal(res.ok, true, res.error)
     var out : string
     let rc = run_tier(res.das_path, "interp", work, out, CONVERTED_MODULES, 600.0)
     t |> equal(rc, 0, out)
     t |> equal(out, want, "{dumper} {c_path} {sidecar}")
-    for (machine in ["/root/", getcwd(), get_full_file_name(work)]) {
+    return <- res
+}
+
+// the output of `c_path` converted by `dumper` with `sidecar` ("" for the file's own) and run on
+// interp, against `want`; no path of the build machine left in the module, nor the folder `work` lies in
+def private runs_as_native(t : T?; c_path, sidecar, dumper, work, want : string) {
+    let res <- runs_as(t, c_path, sidecar, dumper, work, want)
+    for (machine in ["/root/", getcwd(), "{dir_name(get_full_file_name(work))}/"]) {
         t |> equal(find(res.das_text, machine), -1, "{dumper} {c_path} {sidecar}: `{machine}` in the module")
     }
 }
@@ -1373,6 +1380,494 @@ def test_file_macro_includer_dots(t : T?) {
     t |> equal(native.output, "m src/m.c\nh2 src/sub/./h2.h h3 src/sub/./h3.h\nh4 src/./inc/../sub/h4.h h5 src/./inc/../sub/./h5.h\nonce 1 src/inc/once.h guarded 1 src/sub/guarded.h\n")
     for (dumper in ["a", "c"]) {
         runs_as_native(t, path_join(root, "src/m.c"), "", dumper, path_join(dir, dumper), native.output)
+        // the main file by its bare name from its own folder
+        t |> equal(converted_in(t, "{top}/src", "m.c", "m.c2das", "{get_full_file_name(dir)}/bare{dumper}", "m", dumper), native.output, dumper)
     }
     t |> equal(both_dumpers(path_join(root, "src/m.c"), DumpInputs(program_root = root)), "")
+}
+
+[test(description = "`__FILE__` of a header a sidecar's forced include finds beside itself, in its folder or a subfolder of it, is the name the build from the root gives it under the forced include's folder as `-include` spells it (`./inner.h`, `././inner.h`, `./cfg/sub/deep.h`), the forced include given relative, `./`-prefixed, in a subfolder, by its absolute path under the root, or two in two folders, the main file by a relative or an absolute path; a header the program's text names by its absolute path in that folder keeps it; Dumper A, Dumper C refusing forced includes", timeout = 900)]
+def test_file_macro_forced_folder(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/forced_folder"
+    mkdir_rec("{top}/cfg/sub")
+    mkdir_rec("{top}/src")
+    let files <- [
+        ("force.h", "#include <stdio.h>\n#include \"inner.h\"\nstatic void f1(void) \{ printf(\"1 %s %d\\n\", __FILE__, (int)sizeof(__FILE__)); \}\n"),
+        ("inner.h", "static void f2(void) \{ printf(\"2 %s %d\\n\", __FILE__, (int)sizeof(__FILE__)); \}\n"),
+        ("cfg/force.h", "#include <stdio.h>\n#include \"inner.h\"\n#include \"sub/deep.h\"\nstatic void c1(void) \{ printf(\"c1 %s %d\\n\", __FILE__, (int)sizeof(__FILE__)); \}\n"),
+        ("cfg/inner.h", "static void c2(void) \{ printf(\"c2 %s %d\\n\", __FILE__, (int)sizeof(__FILE__)); \}\n"),
+        ("cfg/sub/deep.h", "static void c3(void) \{ printf(\"c3 %s %d\\n\", __FILE__, (int)sizeof(__FILE__)); \}\n"),
+        ("src/main.c", "#include <stdio.h>\n#ifdef ROOTF\n#define R1 f1(); f2();\n#else\n#define R1\n#endif\n#ifdef CFGF\n#define R2 c1(); c2(); c3();\n#else\n#define R2\n#endif\nint main(void) \{ printf(\"main %s %s\\n\", __FILE__, __BASE_FILE__); R1 R2 return 0; \}\n")
+    ]
+    for (f in files) {
+        fwrite(path_join(top, f._0), f._1)
+    }
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    let rows = [
+        ("force.h", "\"force.h\"", "\"ROOTF\"", "main src/main.c src/main.c\n1 ./force.h 10\n2 ./inner.h 10\n"),
+        ("./force.h", "\"./force.h\"", "\"ROOTF\"", "main src/main.c src/main.c\n1 ././force.h 12\n2 ././inner.h 12\n"),
+        ("cfg/force.h", "\"cfg/force.h\"", "\"CFGF\"", "main src/main.c src/main.c\nc1 ./cfg/force.h 14\nc2 ./cfg/inner.h 14\nc3 ./cfg/sub/deep.h 17\n"),
+        ("force.h", "\"{top}/force.h\"", "\"ROOTF\"", "main src/main.c src/main.c\n1 ./force.h 10\n2 ./inner.h 10\n"),
+        ("force.h cfg/force.h", "\"force.h\", \"cfg/force.h\"", "\"ROOTF\", \"CFGF\"", "main src/main.c src/main.c\n1 ./force.h 10\n2 ./inner.h 10\nc1 ./cfg/force.h 14\nc2 ./cfg/inner.h 14\nc3 ./cfg/sub/deep.h 17\n")
+    ]
+    for (row, tag in rows, count()) {
+        var inscope flags <- ["-w"]
+        flags |> reserve(16)
+        for (define in split(replace(row._2, "\"", ""), ", ")) {
+            flags |> push("-D{define}")
+        }
+        for (file in split(row._0, " ")) {
+            flags |> push("-include")
+            flags |> push(file)
+        }
+        flags |> push("-working-directory")
+        flags |> push(top)
+        let native = native_run(default_clang(), flags, "src/main.c", "{top}/native{tag}", 60.0)
+        t |> equal(native.output, row._3, row._1)
+        let sidecar = "{top}/s{tag}.c2das"
+        fwrite(sidecar, "\{\"include_files\": [{row._1}], \"defines\": [{row._2}], \"program_root\": \".\"\}\n")
+        for (c_path in ["{top}/src/main.c", "{up}{top}/src/main.c"]) {
+            runs_as_native(t, c_path, sidecar, "a", "{top}/w{tag}{length(c_path)}", native.output)
+        }
+    }
+    // the program's own absolute name of a header beside the absolute forced include stays as written
+    fwrite("{top}/other.h", "static const char *other = __FILE__;\n")
+    fwrite("{top}/src/abs.c", "#include <stdio.h>\n#include \"{top}/other.h\"\nint main(void) \{ printf(\"%s\\n\", other); f2(); return 0; \}\n")
+    let native = native_run(default_clang(), ["-w", "-working-directory", top, "-include", "force.h"], "src/abs.c", "{top}/native_abs", 60.0)
+    t |> equal(native.output, "{top}/other.h\n2 ./inner.h 10\n")
+    let sidecar = "{top}/abs.c2das"
+    fwrite(sidecar, "\{\"include_files\": [\"{top}/force.h\"], \"program_root\": \"{top}\"\}\n")
+    let res <- convert("{top}/src/abs.c", "{top}/wabs", "linux", "", sidecar, "", "", "", "", false, "", "", false, "", "", "a")
+    t |> equal(res.ok, true, res.error)
+    var out : string
+    let rc = run_tier(res.das_path, "interp", "{top}/wabs", out, CONVERTED_MODULES, 600.0)
+    t |> equal(rc, 0, out)
+    t |> equal(out, native.output)
+}
+
+[test(description = "a sidecar's forced include is found as clang's `-include` finds it, beside the sidecar first, then in the include folders in order, then among the own libc headers, and `__FILE__` of it and of the header beside it is the name the build from the root gives it (`inc/cfg.h`, `./inc/cfg.h` under `-I./inc`, `inc2/cfg.h` before `inc`, `./cfg.h` beside the root's own); the forced include given absolute in an include folder (compare's form) is named as that folder finds it, one given by its path from the root as `-include` spells it; Dumper A, Dumper C refusing forced includes", timeout = 900)]
+def test_file_macro_forced_found(t : T?) {
+    let base = get_full_file_name(test_temp_dir()) + "/forced_found"
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    let cfg = "#include <stdio.h>\n#include \"inner.h\"\nstatic void show(void) \{ printf(\"%s %s %d\\n\", WHO, __FILE__, (int)sizeof(__FILE__)); inner(); \}\n"
+    let inner = "static void inner(void) \{ printf(\"inner %s %d\\n\", __FILE__, (int)sizeof(__FILE__)); \}\n"
+    for (tree in ["dirs", "root"]) {
+        let top = "{base}/{tree}"
+        for (folder in ["", "inc", "inc2"]) {
+            continue if (folder == "" && tree == "dirs")
+            mkdir_rec("{top}/{folder}")
+            fwrite(path_join("{top}/{folder}", "cfg.h"), "#define WHO \"{empty(folder) ? "root" : folder}\"\n{cfg}")
+            fwrite(path_join("{top}/{folder}", "inner.h"), inner)
+        }
+        mkdir_rec("{top}/src")
+        fwrite("{top}/src/main.c", "#include <stdio.h>\nint main(void) \{ printf(\"main %s %s\\n\", __FILE__, __BASE_FILE__); show(); return 0; \}\n")
+    }
+    // the native build's flags from the root, the sidecar's `include_files` and `include_dirs`, the output
+    let rows = [
+        ("dirs", "-include cfg.h -Iinc", "\"cfg.h\"", "\"inc\"", "inc inc/cfg.h 10\ninner inc/inner.h 12\n"),
+        ("dirs", "-include cfg.h -I./inc", "\"cfg.h\"", "\"./inc\"", "inc ./inc/cfg.h 12\ninner ./inc/inner.h 14\n"),
+        ("dirs", "-include cfg.h -Iinc2 -Iinc", "\"cfg.h\"", "\"inc2\", \"inc\"", "inc2 inc2/cfg.h 11\ninner inc2/inner.h 13\n"),
+        ("dirs", "-include inc/cfg.h -Iinc", "\"inc/cfg.h\"", "\"inc\"", "inc ./inc/cfg.h 12\ninner ./inc/inner.h 14\n"),
+        ("dirs", "-include cfg.h -Iinc", "\"{base}/dirs/inc/cfg.h\"", "\"{base}/dirs/inc\"", "inc inc/cfg.h 10\ninner inc/inner.h 12\n"),
+        ("dirs", "-include stdint.h -include cfg.h -Iinc", "\"stdint.h\", \"cfg.h\"", "\"inc\"", "inc inc/cfg.h 10\ninner inc/inner.h 12\n"),
+        ("root", "-include cfg.h -Iinc", "\"cfg.h\"", "\"inc\"", "root ./cfg.h 8\ninner ./inner.h 10\n")
+    ]
+    for (row, tag in rows, count()) {
+        let top = "{base}/{row._0}"
+        var inscope flags <- ["-w", "-working-directory", top]
+        flags |> push_from(split(row._1, " "))
+        let native = native_run(default_clang(), flags, "src/main.c", "{top}/native{tag}", 60.0)
+        t |> equal(native.output, "main src/main.c src/main.c\n{row._4}", row._1)
+        let sidecar = "{top}/s{tag}.c2das"
+        fwrite(sidecar, "\{\"include_files\": [{row._2}], \"include_dirs\": [{row._3}], \"program_root\": \".\"\}\n")
+        for (c_path in ["{top}/src/main.c", "{up}{top}/src/main.c"]) {
+            runs_as_native(t, c_path, sidecar, "a", "{top}/w{tag}{length(c_path)}", native.output)
+        }
+    }
+}
+
+[test(description = "`__BASE_FILE__` is the main file's presumed name, as clang walks the include stack: its `#line` or line-marker name in the main file, its name at the `#include` in a header (a header's own `#line` aside), the name before a flag-1 line marker inside the file it opens; `__FILE__` follows each `#line`; both dumpers alike with one C-IR", timeout = 900)]
+def test_file_macro_base_after_line(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/base_after_line"
+    mkdir_rec(top)
+    let files <- [
+        ("main.c", "#include <stdio.h>\n#include \"a.h\"\n#line 7 \"other.c\"\n#include \"b.h\"\nstatic void m1(void) \{ printf(\"m1 %s %s %d\\n\", __FILE__, __BASE_FILE__, (int)sizeof(__BASE_FILE__)); \}\n# 30 \"./dot/./y.c\"\nstatic void m2(void) \{ printf(\"m2 %s %s\\n\", __FILE__, __BASE_FILE__); \}\nint run2(void);\nint main(void) \{ a(); m1(); b(); m2(); return run2(); \}\n# 1 \"virt.h\" 1\nstatic void v(void) \{ printf(\"v %s %s\\n\", __FILE__, __BASE_FILE__); \}\n# 40 \"y2.c\" 2\nstatic void m3(void) \{ printf(\"m3 %s %s\\n\", __FILE__, __BASE_FILE__); v(); \}\nint run2(void) \{ m3(); return 0; \}\n"),
+        ("a.h", "static void a0(void) \{ printf(\"a0 %s %s\\n\", __FILE__, __BASE_FILE__); \}\n#line 5 \"renamed.h\"\nstatic void a(void) \{ a0(); printf(\"a1 %s %s\\n\", __FILE__, __BASE_FILE__); \}\n"),
+        ("b.h", "static void b(void) \{ printf(\"b %s %s\\n\", __FILE__, __BASE_FILE__); \}\n")
+    ]
+    for (f in files) {
+        fwrite(path_join(top, f._0), f._1)
+    }
+    let native = native_run(default_clang(), ["-w", "-working-directory", top], "main.c", "{top}/native", 60.0)
+    t |> equal(native.output, "a0 ./a.h main.c\na1 renamed.h main.c\nm1 other.c other.c 8\nb ./b.h other.c\nm2 ./dot/./y.c ./dot/./y.c\nm3 y2.c y2.c\nv virt.h ./dot/./y.c\n")
+    for (dumper in ["a", "c"]) {
+        runs_as_native(t, "{top}/main.c", "", dumper, "{top}/w{dumper}", native.output)
+    }
+    t |> equal(both_dumpers("{top}/main.c", DumpInputs()), "")
+}
+
+[test(description = "`__FILE__` and `__BASE_FILE__` of a main file whose path has a `.` or `..` component (`./src/m.c`, `src/./m.c`, `src/../src/m.c`), and of a header beside it, are the names the build from the root gives them, the components kept, the main file given by a relative or an absolute path, both dumpers alike with one C-IR", timeout = 900)]
+def test_file_macro_main_dots(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/main_dots"
+    mkdir_rec("{top}/src")
+    fwrite("{top}/src/m.c", "#include <stdio.h>\n#include \"h.h\"\nint main(void) \{ printf(\"main %s %d %s\\n\", __FILE__, (int)sizeof(__FILE__), __BASE_FILE__); h(); return 0; \}\n")
+    fwrite("{top}/src/h.h", "static void h(void) \{ printf(\"h %s %d %s\\n\", __FILE__, (int)sizeof(__FILE__), __BASE_FILE__); \}\n")
+    let sidecar = "{top}/root.c2das"
+    fwrite(sidecar, "\{\"program_root\": \"{top}\"\}\n")
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    for (spelled, tag in ["./src/m.c", "src/./m.c", "src/../src/m.c"], count()) {
+        let native = native_run(default_clang(), ["-w", "-working-directory", top], spelled, "{top}/native{tag}", 60.0)
+        let size = length(spelled) + 1
+        t |> equal(native.output, "main {spelled} {size} {spelled}\nh {dir_name(spelled)}/h.h {size} {spelled}\n")
+        for (dumper in ["a", "c"]) {
+            for (c_path in ["{top}/{spelled}", "{up}{top}/{spelled}"]) {
+                runs_as_native(t, c_path, sidecar, dumper, "{top}/w{dumper}{tag}{length(c_path)}", native.output)
+                t |> equal(both_dumpers(c_path, DumpInputs(program_root = top)), "", c_path)
+            }
+        }
+    }
+}
+
+[test(description = "Dumper A runs clang as the program's own build runs, from the root with every path spelled from it, so `__FILE__` names what the native build names: the main file and the include folders given absolute keep a `#line` name and an `#include` written absolute as written; a header a main file in the root includes as `inc/x.h`, `inc` also an include folder, is `./inc/x.h`; a header `m.c=x.h` beside the main file `m.c` is `./m.c=x.h`, both dumpers alike; Dumper C keeps an absolute `#line` name and a relative one as written", timeout = 900)]
+def test_file_macro_from_root(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/from_root"
+    mkdir_rec("{top}/o1/src")
+    mkdir_rec("{top}/o1/inc")
+    mkdir_rec("{top}/o1/include")
+    mkdir_rec("{top}/o2/inc")
+    mkdir_rec("{top}/eq")
+    let files <- [
+        ("o1/top.h", "static const char *top(void) \{ return __FILE__; \}\n"),
+        ("o1/inc/x.h", "static const char *x(void) \{ return __FILE__; \}\n"),
+        ("o1/include/check.h", "static const char *chk(void) \{ return __FILE__; \}\n"),
+        ("o1/inc/abs.h", "static const char *ab(void) \{ return __FILE__; \}\n"),
+        ("o1/src/m.c", "#include <stdio.h>\n#include \"top.h\"\n#include \"x.h\"\n#include \"../include/check.h\"\n#include \"{top}/o1/inc/abs.h\"\nint main(void) \{ printf(\"%s %s %s %s %s\\n\", __FILE__, top(), x(), chk(), ab());\n#line 50 \"{top}/o1/src/ren.c\"\nprintf(\"%s %d\\n\", __FILE__, __LINE__);\n#line 70 \"other.c\"\nprintf(\"%s %d\\n\", __FILE__, __LINE__); return 0; \}\n"),
+        ("o1/abs.c2das", "\{\"include_dirs\": [\"{top}/o1\", \"{top}/o1/inc\"], \"program_root\": \"{top}/o1\"\}\n"),
+        ("o2/inc/x.h", "static const char *x(void) \{ return __FILE__; \}\n"),
+        ("o2/main.c", "#include <stdio.h>\n#include \"inc/x.h\"\nint main(void) \{ printf(\"%s %s\\n\", __FILE__, x()); return 0; \}\n"),
+        ("o2/side.c2das", "\{\"include_dirs\": [\"inc\"], \"program_root\": \".\"\}\n"),
+        ("eq/m.c=x.h", "static void show(void) \{ printf(\"eq %s\\n\", __FILE__); \}\n"),
+        ("eq/m.c", "#include <stdio.h>\n#include \"m.c=x.h\"\nint main(void) \{ printf(\"main %s\\n\", __FILE__); show(); return 0; \}\n")
+    ]
+    for (f in files) {
+        fwrite(path_join(top, f._0), f._1)
+    }
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    // O1: the folders and the main file absolute; the absolute `#include` and `#line` names stay
+    let o1 = native_run(default_clang(), ["-w", "-working-directory", "{top}/o1", "-I.", "-Iinc"], "src/m.c", "{top}/native_o1", 60.0)
+    t |> equal(o1.output, "src/m.c ./top.h inc/x.h src/../include/check.h {top}/o1/inc/abs.h\n{top}/o1/src/ren.c 50\nother.c 70\n")
+    runs_as(t, "{top}/o1/src/m.c", "{top}/o1/abs.c2das", "a", "{top}/wo1", o1.output)
+    // a main file whose folder is the root, no sidecar: both dumpers
+    fwrite("{top}/o1/src/line.c", "#include <stdio.h>\nint main(void) \{ printf(\"%s\\n\", __FILE__);\n#line 50 \"{top}/o1/src/ren.c\"\nprintf(\"%s %d\\n\", __FILE__, __LINE__);\n#line 70 \"other.c\"\nprintf(\"%s %d\\n\", __FILE__, __LINE__); return 0; \}\n")
+    let line = native_run(default_clang(), ["-w", "-working-directory", "{top}/o1/src"], "line.c", "{top}/native_line", 60.0)
+    t |> equal(line.output, "line.c\n{top}/o1/src/ren.c 50\nother.c 70\n")
+    for (dumper in ["a", "c"]) {
+        for (c_path in ["{top}/o1/src/line.c", "{up}{top}/o1/src/line.c"]) {
+            runs_as(t, c_path, "", dumper, "{top}/wline{dumper}{length(c_path)}", line.output)
+        }
+    }
+    // O2: a main file in the root includes `inc/x.h`, `inc` also an include folder
+    let o2 = native_run(default_clang(), ["-w", "-working-directory", "{top}/o2", "-Iinc"], "main.c", "{top}/native_o2", 60.0)
+    t |> equal(o2.output, "main.c ./inc/x.h\n")
+    for (c_path in ["{top}/o2/main.c", "{up}{top}/o2/main.c"]) {
+        runs_as_native(t, c_path, "{top}/o2/side.c2das", "a", "{top}/wo2{length(c_path)}", o2.output)
+    }
+    // `=`: a header whose name adds `=x.h` to the main file's
+    let eq = native_run(default_clang(), ["-w", "-working-directory", "{top}/eq"], "m.c", "{top}/native_eq", 60.0)
+    t |> equal(eq.output, "main m.c\neq ./m.c=x.h\n")
+    for (dumper in ["a", "c"]) {
+        for (c_path in ["{top}/eq/m.c", "{up}{top}/eq/m.c"]) {
+            runs_as_native(t, c_path, "", dumper, "{top}/weq{dumper}{length(c_path)}", eq.output)
+        }
+    }
+    t |> equal(both_dumpers("{top}/eq/m.c", DumpInputs()), "")
+    t |> equal(both_dumpers("{top}/o1/src/line.c", DumpInputs()), "")
+}
+
+[test(description = "clang's own error text names a file by the path the converter was given, as the dumper's own refusals do: libclang's first error in a header two folders deep and in the main file, the layout guard's quoted error in a header and in the main file, a clang child's diagnostics with their include stack; the main file and the sidecar given relative and absolute; every named path exists as given", timeout = 900)]
+def test_clang_text_names(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/clang_text"
+    mkdir_rec("{top}/inc")
+    mkdir_rec("{top}/src")
+    let files <- [
+        ("inc/mid.h", "#include \"bad.h\"\n"),
+        ("inc/bad.h", "static int broken(void) \{ return undeclared_name; \}\n"),
+        ("inc/arm.h", "#ifdef __clang__\n#error the clang arm\n#else\nstruct late \{ int v; \};\n#endif\n"),
+        ("src/b.c", "#include \"mid.h\"\nint main(void) \{ return 0; \}\n"),
+        ("src/c.c", "int main(void) \{ return missing_x; \}\n"),
+        ("src/g.c", "#include \"arm.h\"\nint main(void) \{ return 0; \}\n"),
+        ("src/h.c", "#ifdef __clang__\n#error the clang arm\n#else\nstruct late \{ int v; \};\n#endif\nint main(void) \{ return 0; \}\n"),
+        ("p.c2das", "\{\"include_dirs\": [\"inc\"], \"program_root\": \".\"\}\n")
+    ]
+    for (f in files) {
+        fwrite(path_join(top, f._0), f._1)
+    }
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    for (given in [top, "{up}{top}"]) {
+        var inscope rows = [
+            ("b.c", "{given}/inc/bad.h", "libclang: {given}/inc/bad.h:1:34: error: use of undeclared identifier 'undeclared_name'"),
+            ("c.c", "{given}/src/c.c", "libclang: {given}/src/c.c:1:25: error: use of undeclared identifier 'missing_x'"),
+            ("g.c", "{given}/inc/arm.h", "(that pass met an error: {given}/inc/arm.h:2:2: error: the clang arm)"),
+            ("h.c", "{given}/src/h.c", "(that pass met an error: {given}/src/h.c:2:2: error: the clang arm)")
+        ]
+        for (row in rows) {
+            // clang refuses each unit: an undeclared name, or an `#error` under clang's own macros
+            let res <- convert("{given}/src/{row._0}", "{top}/w{length(given)}{row._0}", "linux", "", "{given}/p.c2das")
+            t |> equal(res.ok, false, row._0)
+            t |> success(find(res.error, row._2) >= 0, "{row._2}\n{res.error}")
+            t |> success(stat(row._1).is_reg, row._1)
+        }
+        // a clang child run from the root as the dump runs it: each diagnostic and include-stack line
+        var d = new Dumper
+        dump_tu(*d, "{given}/src/b.c", target_lp64_linux(), default_clang(), DumpInputs(include_dirs <- ["{given}/inc"], program_root = "{given}/."))
+        var out : string
+        let rc = run_and_capture([default_clang(), "-fsyntax-only", "-working-directory", top, "-Iinc", "src/b.c"], out, 60.0)
+        t |> success(rc != 0, out)
+        let text = clang_text(d.clang_names, out)
+        for (line in ["In file included from {given}/src/b.c:1:", "In file included from {given}/inc/mid.h:1:", "{given}/inc/bad.h:1:34: error: use of undeclared identifier 'undeclared_name'"]) {
+            t |> success(find(text, "{line}\n") >= 0, "{line}\n{text}")
+        }
+        t |> success(find(out, "In file included from src/b.c:1:\n") >= 0, out)
+        unsafe {
+            delete d
+        }
+    }
+}
+
+[test(description = "libclang's first error is placed as clang's own text places it, its file named as clang's text names it given the paths the converter was given: a macro's expansion place for a sidecar define and for a header's macro, a `#line` name and line as written (the file's own name too), the `<command line>` line of a sidecar define counted as the native build counts it, a forced include and a header it includes `./`-prefixed, a header an include folder `./inc` finds; the `fatal error` word and the `[-W...]` option kept", timeout = 900)]
+def test_clang_text_places(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/clang_places"
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    // the folder, its main file, the sidecar's entries, the native flags (`@` where the folder goes),
+    // clang's text from the folder
+    let rows = [
+        ("define", "int main(void) \{ int a = X; return a; \}\n", "\"defines\": [\"X=)\"], ", "-DX=)", "main.c:1:26: error: expected expression"),
+        ("header", "#include \"h.h\"\nint main(void) \{ int a = BAD; return a; \}\n", "", "-w", "main.c:2:26: error: expected expression"),
+        ("line", "#line 100 \"gen.c\"\nint main(void) \{ return missing_y; \}\n", "", "-w", "gen.c:100:25: error: use of undeclared identifier 'missing_y'"),
+        ("own", "int main(void) \{\n#line 5 \"main.c\"\nreturn missing_z; \}\n", "", "-w", "main.c:5:8: error: use of undeclared identifier 'missing_z'"),
+        ("option", "int main(void) \{ return foo(); \}\n", "", "-w", "main.c:1:25: error: call to undeclared function 'foo'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]"),
+        ("fatal", "#include \"nope.h\"\nint main(void) \{ return 0; \}\n", "", "-w", "main.c:1:10: fatal error: 'nope.h' file not found"),
+        ("command", "int main(void) \{ return 0; \}\n", "\"defines\": [\"F(a,a)=1\"], ", "-DF(a,a)=1", "<command line>:1:13: error: duplicate macro parameter name 'a'"),
+        ("forced", "int main(void) \{ return 0; \}\n", "\"include_files\": [\"cfg/bad.h\"], ", "-w -include @cfg/bad.h", "./cfg/bad.h:1:16: error: use of undeclared identifier 'undeclared_in_cfg'"),
+        ("forced_header", "int main(void) \{ return 0; \}\n", "\"include_files\": [\"cfg/inc.h\"], ", "-w -include @cfg/inc.h", "./cfg/bad.h:1:16: error: use of undeclared identifier 'undeclared_in_cfg'"),
+        ("dot_folder", "#include \"x.h\"\nint main(void) \{ return 0; \}\n", "\"include_dirs\": [\"./inc\"], ", "-w -I@./inc", "./inc/x.h:1:16: error: use of undeclared identifier 'undeclared_in_inc'"),
+        ("plain", "#include \"inc/x.h\"\nint main(void) \{ return 0; \}\n", "", "-w", "inc/x.h:1:16: error: use of undeclared identifier 'undeclared_in_inc'")
+    ]
+    for (row in rows) {
+        let dir = "{top}/{row._0}"
+        mkdir_rec("{dir}/cfg")
+        mkdir_rec("{dir}/inc")
+        fwrite("{dir}/main.c", row._1)
+        fwrite("{dir}/h.h", "#define BAD )\n")
+        fwrite("{dir}/cfg/bad.h", "static int z = undeclared_in_cfg;\n")
+        fwrite("{dir}/cfg/inc.h", "#include \"bad.h\"\n")
+        fwrite("{dir}/inc/x.h", "static int x = undeclared_in_inc;\n")
+        fwrite("{dir}/p.c2das", "\{{row._2}\"program_root\": \".\"\}\n")
+        var out : string
+        var inscope native <- [default_clang(), "-fsyntax-only", "-working-directory", dir]
+        native |> push_from([for (flag in split(row._3, " ")); replace(flag, "@", "")], ["main.c"])
+        let rc = run_and_capture(native, out, 60.0)
+        t |> success(rc != 0 && find(out, "{row._4}\n") >= 0, "{row._0}\n{out}")
+        for (given in [dir, "{up}{dir}"]) {
+            // clang's text given the converter's paths
+            var inscope own <- [default_clang(), "-fsyntax-only"]
+            own |> push_from([for (flag in split(row._3, " ")); replace(flag, "@", "{given}/")], ["{given}/main.c"])
+            var given_out : string
+            let own_rc = run_and_capture(own, given_out, 60.0)
+            t |> success(own_rc != 0, given_out)
+            var inscope lines <- [for (line in split(given_out, "\n")); line; where find(line, "error: ") >= 0]
+            t |> success(!empty(lines), given_out)
+            let res <- convert("{given}/main.c", "{dir}/w{length(given)}", "linux", "", "{given}/p.c2das")
+            // clang refuses the unit, so the converter does
+            t |> equal(res.ok, false, row._0)
+            let text = "libclang: {!empty(lines) ? lines[0] : "?"}\n"
+            t |> success(find("{res.error}\n", text) >= 0, "{text}{res.error}")
+            continue if (!starts_with(row._3, "-w -"))
+            // a clang child run from the root names each file as clang given the converter's paths
+            var d = new Dumper
+            var inputs <- DumpInputs(program_root = "{given}/.")
+            if (row._0 == "dot_folder") {
+                inputs.include_dirs |> push("{given}/./inc")
+            } else {
+                inputs.include_files |> push("{given}/{slice(row._3, length("-w -include @"))}")
+            }
+            dump_tu(*d, "{given}/main.c", target_lp64_linux(), default_clang(), inputs)
+            var child : string
+            let child_rc = run_and_capture(native, child, 60.0)
+            t |> success(child_rc != 0, child)
+            t |> equal(clang_text(d.clang_names, child), given_out, row._0)
+            unsafe {
+                delete d
+            }
+        }
+    }
+}
+
+[test(description = "a forced include an include folder outside the root finds (`-include f.h -I../ext/inc`) is given to clang as the native build from the root finds it, that folder listed twice in `include_dirs` once named: the module runs as the native build", timeout = 900)]
+def test_file_macro_folder_outside_root(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/outside_root"
+    mkdir_rec("{top}/ext/inc")
+    mkdir_rec("{top}/r/src")
+    fwrite("{top}/ext/inc/f.h", "#define FV 7\n")
+    fwrite("{top}/ext/inc/x.h", "#define XV 5\n")
+    fwrite("{top}/r/src/m.c", "#include <stdio.h>\n#include \"x.h\"\nint main(void) \{ printf(\"%s %d %d %d\\n\", __FILE__, (int)sizeof(__FILE__), FV, XV); return 0; \}\n")
+    fwrite("{top}/r/p.c2das", "\{\"include_dirs\": [\"../ext/inc\", \"../ext/inc\"], \"include_files\": [\"f.h\"], \"program_root\": \".\"\}\n")
+    let native = native_run(default_clang(), ["-w", "-working-directory", "{top}/r", "-include", "f.h", "-I../ext/inc", "-I../ext/inc"], "src/m.c", "{top}/native", 60.0)
+    t |> equal(native.output, "src/m.c 8 7 5\n")
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    for (c_path in ["{top}/r/src/m.c", "{up}{top}/r/src/m.c"]) {
+        runs_as_native(t, c_path, "{top}/r/p.c2das", "a", "{top}/w{length(c_path)}", native.output)
+    }
+}
+
+[test(description = "a `#line` name with the text of the main file's own path, absolute as the converter was given it or as the root spells it, stays as written: `__FILE__` is the native build's from the root, both dumpers alike with one C-IR", timeout = 900)]
+def test_file_macro_line_own_path(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/line_own_path"
+    mkdir_rec("{top}/src")
+    fwrite("{top}/src/m.c", "#include <stdio.h>\nint main(void) \{ printf(\"%s\\n\", __FILE__);\n#line 5 \"{top}/src/m.c\"\nprintf(\"%s %d\\n\", __FILE__, __LINE__);\n#line 9 \"src/m.c\"\nprintf(\"%s %d\\n\", __FILE__, __LINE__); return 0; \}\n")
+    let sidecar = "{top}/root.c2das"
+    fwrite(sidecar, "\{\"program_root\": \"{top}\"\}\n")
+    let native = native_run(default_clang(), ["-w", "-working-directory", top], "src/m.c", "{top}/native", 60.0)
+    t |> equal(native.output, "src/m.c\n{top}/src/m.c 5\nsrc/m.c 9\n")
+    // the program's own `#line` writes the machine path, so the module holds it
+    for (dumper in ["a", "c"]) {
+        runs_as(t, "{top}/src/m.c", sidecar, dumper, "{top}/w{dumper}", native.output)
+    }
+    t |> equal(both_dumpers("{top}/src/m.c", DumpInputs(program_root = top)), "")
+}
+
+[test(description = "a case label whose `__builtin_constant_p` sits under a builtin folds over the unit's preprocessed text holding `sizeof(__FILE__)`, the main file given relative from a folder other than the root: the label is the native build's", timeout = 900)]
+def test_file_macro_case_refold(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/case_refold"
+    mkdir_rec("{top}/src")
+    fwrite("{top}/src/m.c", "#include <stdio.h>\nint main(void) \{ int n = 2 + (int)sizeof(__FILE__);\nswitch (n) \{ case __builtin_popcount(__builtin_constant_p(n) + 6) + (int)sizeof(__FILE__): printf(\"hit %s %d\\n\", __FILE__, n); break; default: printf(\"miss %d\\n\", n); \}\nreturn 0; \}\n")
+    let sidecar = "{top}/root.c2das"
+    fwrite(sidecar, "\{\"program_root\": \"{top}\"\}\n")
+    let native = native_run(default_clang(), ["-w", "-working-directory", top], "src/m.c", "{top}/native", 60.0)
+    t |> equal(native.output, "hit src/m.c 10\n")
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    runs_as_native(t, "{up}{top}/src/m.c", sidecar, "a", "{top}/w", native.output)
+}
+
+[test(description = "an unnamed struct and an unnamed enum in a header an include folder finds, clang's `(unnamed at <file>:<line>:<col>)` read as the converter names the file: the module runs as the native build from the root, the main file given relative and absolute", timeout = 900)]
+def test_file_macro_unnamed_through_folder(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/unnamed_folder"
+    mkdir_rec("{top}/inc")
+    mkdir_rec("{top}/src")
+    fwrite("{top}/inc/u.h", "static struct \{ int w; const char *f; \} shape = \{ 3, __FILE__ \};\nstatic enum \{ U_ONE = 1, U_TWO \} pick = U_TWO;\n")
+    fwrite("{top}/src/m.c", "#include <stdio.h>\n#include \"u.h\"\nint main(void) \{ printf(\"%s %d %s %d\\n\", __FILE__, shape.w, shape.f, (int)pick); return 0; \}\n")
+    fwrite("{top}/p.c2das", "\{\"include_dirs\": [\"inc\"], \"program_root\": \".\"\}\n")
+    let native = native_run(default_clang(), ["-w", "-working-directory", top, "-Iinc"], "src/m.c", "{top}/native", 60.0)
+    t |> equal(native.output, "src/m.c 3 inc/u.h 2\n")
+    let up = join([for (part in split(getcwd(), "/")); ".."; where !empty(part)], "/")
+    for (c_path in ["{top}/src/m.c", "{up}{top}/src/m.c"]) {
+        runs_as_native(t, c_path, "{top}/p.c2das", "a", "{top}/w{length(c_path)}", native.output)
+    }
+    // the C-IR's spelling of the unnamed enum names the header as its own place does (the struct is
+    // spelled through its owner `shape`)
+    var d = new Dumper
+    dump_tu(*d, "{top}/src/m.c", target_lp64_linux(), default_clang(), DumpInputs(include_dirs <- ["{top}/inc"], program_root = top))
+    t |> equal(d.error, "")
+    let cir = write_cir(d.tu)
+    t |> success(find(cir, "unnamed at {top}/inc/u.h:2:8)") >= 0, cir)
+    t |> equal(find(cir, " at inc/u.h"), -1)
+    unsafe {
+        delete d
+    }
+    // the header in two units of one program
+    fwrite("{top}/src/n.c", "#include \"u.h\"\nconst char *nf(void) \{ return shape.f; \}\nint np(void) \{ return (int)pick + shape.w; \}\n")
+    fwrite("{top}/src/p.c", "#include <stdio.h>\n#include \"u.h\"\nconst char *nf(void);\nint np(void);\nint main(void) \{ printf(\"%s %s %d %d\\n\", shape.f, nf(), np(), (int)pick); return 0; \}\n")
+    let two = native_run(default_clang(), ["-w", "-working-directory", top, "-Iinc", "src/n.c"], "src/p.c", "{top}/native_two", 60.0)
+    t |> equal(two.output, "inc/u.h inc/u.h 5 2\n")
+    for (c_path in ["{top}/src", "{up}{top}/src"]) {
+        let res <- convert_program(["{c_path}/p.c", "{c_path}/n.c"], "{top}/two{length(c_path)}", "linux", "", "{top}/p.c2das", "", "", "main", "single")
+        t |> equal(res.ok, true, res.error)
+        var out : string
+        let rc = run_tier(res.das_path, "interp", "{top}/two{length(c_path)}", out, CONVERTED_MODULES, 600.0)
+        t |> equal(rc, 0, out)
+        t |> equal(out, two.output, c_path)
+    }
+}
+
+// the output on interp of `c_path` converted by main.das's `dumper` run in the folder `cwd` with the
+// sidecar `sidecar`, both as spelled there, into `work`, its module `<stem>.das`
+def private converted_in(t : T?; cwd, c_path, sidecar, work, stem : string; dumper : string = "a") : string {
+    var argv <- ["bash", "-c", "cd \"$1\" && shift && exec \"$@\"", "conv", cwd]
+    argv |> push_from(daslang_cmd([for (dir in CONVERTED_MODULES); get_full_file_name(dir)]), [get_full_file_name("converter/main.das"), "--", c_path, "--sidecar", sidecar, "--out", work, "--target", "linux", "--dumper", dumper])
+    var text : string
+    let built = run_and_capture(argv, text, 600.0)
+    t |> equal(built, 0, text)
+    var out : string
+    let rc = run_tier("{work}/{stem}.das", "interp", work, out, CONVERTED_MODULES, 600.0)
+    t |> equal(rc, 0, out)
+    return out
+}
+
+[test(description = "a sidecar's relative `include_dirs`, `include_files` and `program_root` are spelled from the root as the sidecar writes them, however the sidecar's own path is spelled (bare, `./`, from another folder, absolute): `__FILE__` is the native build's from the root and the module one text", timeout = 900)]
+def test_file_macro_sidecar_spelling(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/sidecar_spelling"
+    mkdir_rec("{top}/inc")
+    mkdir_rec("{top}/src")
+    let files <- [
+        ("inc/x.h", "static const char *x(void) \{ return __FILE__; \}\n"),
+        ("f.h", "static const char *f(void) \{ return __FILE__; \}\n"),
+        ("src/m.c", "#include <stdio.h>\n#include \"x.h\"\nint main(void) \{ printf(\"%s %s %s %d\\n\", __FILE__, x(), f(), (int)sizeof(__FILE__)); return 0; \}\n"),
+        ("p.c2das", "\{\"include_dirs\": [\"inc\"], \"include_files\": [\"f.h\"], \"program_root\": \".\"\}\n")
+    ]
+    for (f in files) {
+        fwrite(path_join(top, f._0), f._1)
+    }
+    let native = native_run(default_clang(), ["-w", "-working-directory", top, "-include", "f.h", "-Iinc"], "src/m.c", "{top}/native", 60.0)
+    t |> equal(native.output, "src/m.c inc/x.h ./f.h 8\n")
+    var inscope modules : array<string>
+    let runs = [(top, "p.c2das"), (top, "./p.c2das"), ("{top}/src", "../p.c2das"), ("{top}/src", "{top}/p.c2das")]
+    for (run, tag in runs, count()) {
+        let work = "{top}/w{tag}"
+        t |> equal(converted_in(t, run._0, "{top}/src/m.c", run._1, work, "m"), native.output, run._1)
+        modules |> push(fread("{work}/m.das"))
+        t |> equal(modules[tag], modules[0], run._1)
+    }
+}
+
+[test(description = "a main file given by its bare name or as `./main.c` from its own folder below the root, or by its bare name in the root itself, is named as the native build from the root names it given `a/main.c`, `a/./main.c` or `main.c`, its headers `a/h.h`, `a/./h.h`, `./h.h`: both dumpers alike", timeout = 900)]
+def test_file_macro_bare_main_below_root(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/bare_main"
+    let main = "#include <stdio.h>\n#include \"h.h\"\n#include \"./d.h\"\nint main(void) \{ printf(\"%s %s %d\\n\", __FILE__, __BASE_FILE__, (int)sizeof(__FILE__)); h(); d(); return 0; \}\n"
+    let h = "static void h(void) \{ printf(\"h %s %d\\n\", __FILE__, (int)sizeof(__FILE__)); \}\n"
+    let d = "static void d(void) \{ printf(\"d %s %d\\n\", __FILE__, (int)sizeof(__FILE__)); \}\n"
+    for (folder in ["{top}/a", "{top}/r"]) {
+        mkdir_rec(folder)
+        fwrite("{folder}/main.c", main)
+        fwrite("{folder}/h.h", h)
+        fwrite("{folder}/d.h", d)
+    }
+    fwrite("{top}/p.c2das", "\{\"program_root\": \".\"\}\n")
+    fwrite("{top}/r/p.c2das", "\{\"program_root\": \".\"\}\n")
+    // the root, the name the native build from it is given, the converter's folder, main file and sidecar
+    let rows = [
+        (top, "a/main.c", "{top}/a", "main.c", "../p.c2das", "a/main.c a/main.c 9\nh a/h.h 6\nd a/./d.h 8\n"),
+        (top, "a/./main.c", "{top}/a", "./main.c", "../p.c2das", "a/./main.c a/./main.c 11\nh a/./h.h 8\nd a/././d.h 10\n"),
+        ("{top}/r", "main.c", "{top}/r", "main.c", "p.c2das", "main.c main.c 7\nh ./h.h 6\nd ././d.h 8\n")
+    ]
+    for (row, tag in rows, count()) {
+        let native = native_run(default_clang(), ["-w", "-working-directory", row._0], row._1, "{top}/native{tag}", 60.0)
+        t |> equal(native.output, row._5, row._1)
+        for (dumper in ["a", "c"]) {
+            t |> equal(converted_in(t, row._2, row._3, row._4, "{top}/w{tag}{dumper}", "main", dumper), native.output, "{row._3} {dumper}")
+        }
+    }
+}
+
+[test(description = "a main file given through a folder outside its own (`../a/main.c` from `b`) is named by its spelling from the root as given, `b/../a/main.c`, which the native build from the root names so given that spelling, the sidecar given absolute or as `../p.c2das`; no normalising", timeout = 900)]
+def test_file_macro_through_folder(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/through_folder"
+    mkdir_rec("{top}/a")
+    mkdir_rec("{top}/b")
+    fwrite("{top}/a/main.c", "#include <stdio.h>\nint main(void) \{ printf(\"%s %s %d\\n\", __FILE__, __BASE_FILE__, (int)sizeof(__FILE__)); return 0; \}\n")
+    fwrite("{top}/p.c2das", "\{\"program_root\": \".\"\}\n")
+    let native = native_run(default_clang(), ["-w", "-working-directory", top], "b/../a/main.c", "{top}/native", 60.0)
+    t |> equal(native.output, "b/../a/main.c b/../a/main.c 14\n")
+    for (sidecar, tag in ["{top}/p.c2das", "../p.c2das"], count()) {
+        t |> equal(converted_in(t, "{top}/b", "../a/main.c", sidecar, "{top}/w{tag}", "main"), native.output, sidecar)
+    }
 }
