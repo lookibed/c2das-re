@@ -85,10 +85,12 @@ machine. Two tools of this repository write parts of it, each into a folder of i
 
 `check.sh`, the demo-sync check, which builds `crt` from `runtime/dasCRuntime/` on first use, is
 this folder's `puredoom-readable/check.sh`, copied into the assembled folder before each import.
-Everything else there is written by hand and kept in the ports repository, copied into the
-assembled folder before each import: `fetch_wad.sh` (the
-pinned `freedoom2.wad`), `README.md`, `TASKS.md`, `tasks/`, `patches/`, `.gitignore`, and `ref/`,
-the native reference logs `doom/run.das --native --demo` writes into `doom/work/ref/`, copied in.
+`ref/` holds the native reference logs `doom/run.das --native --demo` writes into
+`doom/work/ref/`, copied in. Everything else there is written by hand and kept in the ports
+repository, copied into the assembled folder before each import: `fetch_wad.sh` (the pinned
+`freedoom2.wad`), `README.md`, `LICENSE`, `TASKS.md`, `tasks/`, `patches/`, `.gitignore`,
+`doom.c2das` and the `c2das-re.commit` of `processed/` and of `ugly/`, each naming the commit its
+conversion ran at.
 
 ### 3.1 The runtime names no path of the build machine {#vendor-no-local-paths}
 
