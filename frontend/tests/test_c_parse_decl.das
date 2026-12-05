@@ -238,7 +238,14 @@ def test_malformed(t : T?) {
         ("int x, ;", "t.c:1:8: expected a declarator, got ';'"),
         ("char *s __asm__(x);", "t.c:1:17: expected a string literal, got 'x'"),
         ("char *s __asm__(\"n\";", "t.c:1:20: expected ')', got ';'"),
-        ("int x __attribute__((u);", "t.c:1:25: expected ')' closing __attribute__, got end of input"),
+        // clang refuses, probe: j2c_unclosed_decl
+        ("int x __attribute__((u);", "t.c:1:24: expected ')'"),
+        // clang refuses, probe: j2c_unclosed_section
+        ("__attribute__((section(\"x\") int g = 5;", "t.c:1:28: expected ')'"),
+        // clang refuses, probe: j2c_unclosed_list
+        ("int g __attribute__((cold, unused = 5;", "t.c:1:34: expected ')'"),
+        // clang refuses, probe: j2c_unclosed_argparen
+        ("int g __attribute__((aligned(4) = 5;", "t.c:1:32: expected ')'"),
         ("_Static_assert(1, 2);", "t.c:1:19: expected a string literal, got '2'"),
         ("_Static_assert(1", "t.c:1:17: expected ')', got end of input"),
         ("_Static_assert(1, \"m\")", "t.c:1:23: expected ';', got end of input"),

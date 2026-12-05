@@ -1320,13 +1320,36 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
             r.ids[sym] = CId(t = proto, is_function = true, proto = true, old_style = -1, builtin = true)
         }
     }
-    if (!key_exists(r.ids, sym)) {
+    // an unbound name the unit declares is one a library declaration left untyped, a `__` one may be
+    // a builtin clang knows, and after an own header one the libc header of its name may declare
+    let unbound = !starts_with(name, "__") && !key_exists(r.file_scope_names, name)
+    let undeclared = unbound && !r.library_read
+    if (!key_exists(r.ids, sym) && (r.attribute_argument || undeclared && !callee)) {
+        c_clang_error(r, c_where(p.unit, tok), "use of undeclared identifier '{name}'")
+        return null
+    } elif (!key_exists(r.ids, sym) && undeclared) {
+        c_clang_error(r, c_where(p.unit, tok), "call to undeclared function '{name}'; ISO C99 and later do not support implicit function declarations")
+        return null
+    } elif (!key_exists(r.ids, sym) && unbound) {
+        c_refuse(r, p, tok, "the identifier '{name}', which no own header declares,")
+        return null
+    } elif (!key_exists(r.ids, sym)) {
         c_refuse(r, p, tok, "the identifier '{c_symbol_text(p.unit, sym)}', which names no variable or function the builder knows,")
         return null
     }
     let id = r.ids?[sym] ?? CId()
+    // the declaration the name resolves to: a block's automatic or `static` object, or an enumerator, shadows a file-scope mark
+    let in_block = id.automatic || key_exists(r.hoisted_names, id.name)
+    if (!r.in_unavailable && id.enum_t < 0 && (in_block ? key_exists(r.unavailable_locals, sym) : key_exists(r.unavailable, sym))) {
+        let message = in_block ? r.unavailable_locals?[sym] ?? "" : r.unavailable?[sym] ?? ""
+        c_clang_error(r, c_where(p.unit, tok), "'{name}' is unavailable{message}")
+        return null
+    }
     if (id.builtin && !callee) {
         c_refuse(r, p, tok, "the builtin '{name}' other than as a callee")
+        return null
+    } elif (!id.is_function && (starts_with(name, "__start_") || starts_with(name, "__stop_")) && !key_exists(r.defined_names, name)) {
+        c_refuse(r, p, tok, "the section bound '{name}', which the linker defines,")
         return null
     } elif (id.enum_t >= 0) {
         return new CirExpr(e = "enum_ref", t = id.t, enum_t = id.enum_t, item = name, trait_v = uint64(id.enum_v))
@@ -1336,6 +1359,12 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     // what the object is, by the node (two objects in scope can share a C-IR name), set for every
     // node, so one at a freed node's address never reads that node's
     r.no_address_refs[intptr(x)] = id.automatic || id.thread_local
+    r.automatic_refs[intptr(x)] = id.automatic
+    if (id.aligned_at >= 0 && id.automatic) {
+        r.aligned_refs[intptr(x)] = id.aligned_at
+    } else {
+        r.aligned_refs |> erase(intptr(x))
+    }
     if (id.fold_at >= 0) {
         r.ref_folds[intptr(x)] = (at = id.fold_at, name = x.name)
     } else {

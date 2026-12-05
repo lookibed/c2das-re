@@ -340,7 +340,7 @@ def test_table_order(t : T?) {
 
 [test(description = "every construct not typed yet is refused at its place")]
 def test_refusals(t : T?) {
-    t |> equal(ir_of("void g(void) \{ y; \}"), "error: t.c:1:16: the identifier 'y', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(ir_of("void g(void) \{ y; \}"), "error: t.c:1:16: use of undeclared identifier 'y'")
     t |> equal(ir_of("void g(void) \{ __builtin_expect; \}"), "error: t.c:1:16: the builtin '__builtin_expect' other than as a callee is not typed yet")
     t |> equal(ir_of("long __builtin_expect(long, long); void g(void) \{ __builtin_expect; \}"), "error: t.c:1:51: the builtin '__builtin_expect' other than as a callee is not typed yet")
     t |> equal(ir_of("void g(int x) \{ x ?: 1; \}"), "error: t.c:1:17: GNU's ?: with no middle operand is not typed yet")
@@ -356,7 +356,7 @@ def test_refusals(t : T?) {
     t |> equal(ir_of("void g(void) \{ 99999999999999999999; \}"), "parse error: t.c:1:16: integer literal is too large to be represented in any integer type")
     t |> equal(ir_of("void g(void) \{ sizeof(void); \}"), "error: t.c:1:16: sizeof of a type without a size is not typed yet")
     t |> equal(ir_of("void g(int x) \{ switch (x) \{ case x: ; \} \}"), "error: t.c:1:30: this case label is not typed yet")
-    t |> equal(ir_of("int a[2] = \{[0 + x] = 1\};"), "error: t.c:1:18: the identifier 'x', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(ir_of("int a[2] = \{[0 + x] = 1\};"), "error: t.c:1:18: use of undeclared identifier 'x'")
     t |> equal(ir_of("int n = \{1, 2\};"), "error: t.c:1:9: a braced scalar initializer of other than one value is not typed yet")
     t |> equal(ir_of("void g(void) \{ __func__; \}"), "error: t.c:1:16: this expression is not typed yet")
 }
@@ -629,7 +629,7 @@ def test_operator_forms(t : T?) {
                "expr cond<void>(LValueToRValue<int>(c), ToVoid!<void>(0<int>), ToVoid!<void>(0<int>)) ; expr cond<int*>(LValueToRValue<int>(c), NullToPointer<int*>(0<int>), LValueToRValue<int*>(p)) ; expr cond<int*>(LValueToRValue<int>(c), LValueToRValue<int*>(p), LValueToRValue<int*>(p)) ; expr cond<void*>(LValueToRValue<int>(c), LValueToRValue<void*>(cv), BitCast<void*>(LValueToRValue<int*>(p))) ; expr cond<void*>(LValueToRValue<int>(c), BitCast<void*>(LValueToRValue<int*>(p)), LValueToRValue<void*>(cv))")
     t |> equal(ir_of("int *p = (const void *)0; int (*q)[2]; const int (*cq)[2]; void h(void) \{ cq = q; \}"),
                "p=BitCast<int*>(NullToPointer!<void*>(0<int>)) ; expr assign<int[2]*>(cq, NoOp<int[2]*>(LValueToRValue<int[2]*>(q)))")
-    t |> equal(ir_of("void g(void) \{ \{ int y; \} y; \}"), "error: t.c:1:27: the identifier 'y', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(ir_of("void g(void) \{ \{ int y; \} y; \}"), "error: t.c:1:27: use of undeclared identifier 'y'")
     t |> equal(ir_of("void g(int *p) \{ (double)p; \}"), "error: t.c:1:18: this cast is not typed yet")
     t |> equal(ir_of("void g(void) \{ (int)(void)0; \}"), "error: t.c:1:16: this cast is not typed yet")
 }

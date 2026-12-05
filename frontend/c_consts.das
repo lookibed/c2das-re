@@ -40,13 +40,6 @@ def private is_const(r : CIr; t : int) : bool {
     return r.pool[u].k == "array" && is_const(r, r.pool[u].elem)
 }
 
-// whether pool type `t` is linux's `long double`, x87's type, whose alignment clang gives as 16
-// where the C-IR's 64-bit model gives 8; an array's element counts
-def private is_x87(r : CIr; t : int) : bool {
-    let u = r.unqualified[t]
-    return is_x87(r, r.pool[u].elem) if (r.pool[u].k == "array")
-    return !is_msvc(r.tu.target) && r.pool[u].k == "float" && r.pool[u].spell == "long double"
-}
 
 //! The C-IR of an `offsetof`, `_Alignof`, `__alignof__` or `__builtin_types_compatible_p` node, or
 //! of a `__builtin_constant_p` call, at parser node `n`; null with the error set.
@@ -212,12 +205,12 @@ def private alignof_node(var r : CIr; var p : CParser; node : CNodeRec) : CirExp
             delete_expr(operand)
             c_refuse(r, p, node.tok, "an alignment of a type without one")
             return null
-        } elif (is_x87(r, of_t) && !gnu) {
+        } elif (c_is_x87(r, of_t) && !gnu) {
             delete_expr(operand)
             c_refuse(r, p, node.tok, "`_Alignof` of linux's `long double`", ": clang's 16 is not the 8 Dumper A gives from the C-IR's 64-bit type")
             return null
         }
-        align = is_x87(r, of_t) ? 16 : align
+        align = c_is_x87(r, of_t) ? 16 : align
     }
     return new CirExpr(e = "alignof_v", t = c_size_t(r), trait_v = uint64(align), of_t = of_t, a = operand)
 }

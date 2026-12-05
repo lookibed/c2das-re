@@ -83,11 +83,13 @@ byte right after a splice is on the line after it (a token there starts at the s
 ## 100. A bad byte inside an attribute {#c-attribute-bad-byte}
 
 The parser keeps an `__attribute__((...))` whole, its tokens to the `)` that balances the first
-`(`, and reads none of its arguments; clang reads them, so a bad byte among them is clang's error
-there. An attribute that holds a `CTok.UNKNOWN` is read again as clang's GNU attribute parser
-reads it (`attribute_list`), to that error: names - identifiers or keywords - separated by commas,
-each with optional arguments, then `))`. A token that is no name, at the name's place, is `expected
-')'` at the end of the token before, as a missing `)` after an argument is. An argument is a
+`(`, and reads only `aligned`'s argument (`ARCHITECTURE_TYPES.md` section 120); clang reads them
+all, so a bad byte among them is clang's error there. An attribute that holds a `CTok.UNKNOWN`, or
+whose first `(` no `)` balances before the end of input, is read again as clang's GNU attribute
+parser reads it (`attribute_list`), to clang's first error: names - identifiers or keywords -
+separated by commas, each with optional arguments, then `))`. A token that is no name at the
+name's place, or neither `,` nor `)` after a name and its arguments, is `expected ')'` at the end
+of the token before, as a missing `)` after an argument is. An argument is a
 string literal where clang's generated string-literal argument table for the GNU spelling sets
 that argument's bit (`expected string literal as argument of '<name>' attribute` at the bad byte,
 the name as written), a type name for an attribute of clang's type-argument table (`expected a

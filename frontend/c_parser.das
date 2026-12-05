@@ -47,6 +47,7 @@ struct CParser {
     refusal : string    //!< the first refusal of a construct read whole, raised at the unit's end unless an error comes first
     int128_names : int2 //!< `__int128_t` and `__uint128_t`, typedef names of a refused type
     prototype_bindings : array<int2>    //!< each prototype scope's bindings at its close, (symbol, binding), a run per function declarator
+    attribute_values : table<int; int>  //!< per argument of an `aligned` or `vector_size` attribute, its first token: the expression clang's parser reads there
     hint_values : table<int; int>       //!< per loop option whose count clang's parser reads as an expression (`PpLoopOption.expr_first`), the expression's node
     hint_conflicts : table<int; tuple<annot : int; col : int; text : string>> //!< per loop whose hints' options disagree, its `for`, `while` or `do` token: their check's error, raised once the loop is read
     hinted_loops : table<int; int2>     //!< per loop whose hints hold such a count, its `for`, `while` or `do` token: the hints' annotation tokens, first and past the last, checked once the builder has the counts' values
@@ -151,6 +152,7 @@ def private parser_reset(var p : CParser; clean, msvc : bool) : bool {
     p.operators |> clear()
     p.operands |> clear()
     p.prototype_bindings |> clear()
+    p.attribute_values |> clear()
     p.hint_values |> clear()
     p.hinted_loops |> clear()
     p.fp = CFpOptions()
@@ -387,7 +389,12 @@ def private attribute(var p : CParser) : int {
         return -1
     }
     let first = p.pos
-    let last = balanced(p, CTok.LPAREN, CTok.RPAREN, "')' closing __attribute__")
+    let last = closes_before_end(p, first) ? balanced(p, CTok.LPAREN, CTok.RPAREN, "')' closing __attribute__") : -1
+    if (last < 0 && !p.failed) {
+        p.pos = first + 2
+        attribute_list(p)
+        return -1
+    }
     return -1 if (last < 0)
     for (t in range(first, last)) {
         if (p.unit.toks[t].kind == int(CTok.UNKNOWN)) {
@@ -396,12 +403,45 @@ def private attribute(var p : CParser) : int {
             return -1
         }
     }
+    return -1 if (!attribute_values_read(p, first + 2, last - 1))
     return node(p, CNode.ATTRIBUTE, at, 0, at, last)
+}
+
+//! whether token `t` is spelled `word`, read in place
+def private spells(unit : CUnit; t : int; word : string) : bool {
+    let span = c_span(unit, t)
+    return false if (span.len != length(word))
+    var same = true
+    peek_data(word) $(chars) {
+        for (i in range(span.len)) {
+            same = same && unsafe(span.data[i]) == chars[i]
+        }
+    }
+    return same
+}
+
+//! the argument of each `aligned` and `vector_size` in the attribute list of tokens `first` to `last`, read as an
+//! assignment expression into `p.attribute_values`, as clang's parser reads it; false with the error set
+def private attribute_values_read(var p : CParser; first, last : int) : bool {
+    let resume = p.pos
+    var depth = 0
+    for (t in range(first, last)) {
+        let k = p.unit.toks[t].kind
+        if (depth == 0 && (spells(p.unit, t, "aligned") || spells(p.unit, t, "__aligned__") || spells(p.unit, t, "vector_size") || spells(p.unit, t, "__vector_size__")) && t + 2 < last && p.unit.toks[t + 1].kind == int(CTok.LPAREN) && p.unit.toks[t + 2].kind != int(CTok.RPAREN)) {
+            p.pos = t + 2
+            let n = c_assignment(p)
+            return false if (p.failed)
+            p.attribute_values[t + 2] = n
+        }
+        depth += k == int(CTok.LPAREN) ? 1 : k == int(CTok.RPAREN) ? -1 : 0
+    }
+    p.pos = resume
+    return true
 }
 
 //! clang's GNU attribute arguments that must be string literals, a bit per argument: clang 22's
 //! generated `CLANG_ATTR_STRING_LITERAL_ARG_LIST` for the GNU spelling
-let private ATTR_STRING_ARGS <- {
+let ATTR_STRING_ARGS <- {
     "__arm_agnostic" => 4294967295u, "__arm_in" => 4294967295u, "__arm_inout" => 4294967295u, "__arm_new" => 4294967295u,
     "__arm_out" => 4294967295u, "__arm_preserves" => 4294967295u, "abi_tag" => 4294967295u, "acquire_handle" => 1u,
     "alias" => 1u, "allocate" => 1u, "annotate" => 1u, "annotate_type" => 1u, "blocks" => 1u, "btf_decl_tag" => 1u,
@@ -425,9 +465,9 @@ let private ATTR_TYPE_ARGS <- {
     "sycl_kernel_entry_point", "vec_type_hint"
 }
 
-//! the attribute list of an `__attribute__((...))` that holds a bad byte, the cursor past its `((`,
-//! read as clang's parser reads it, to clang's first error: names (identifiers or keywords) with
-//! optional arguments, separated by commas, then `))`
+//! the attribute list of an `__attribute__((...))` that holds a bad byte or is not closed before
+//! the end of input, the cursor past its `((`, read as clang's parser reads it, to clang's first
+//! error: names (identifiers or keywords) with optional arguments, separated by commas, then `))`
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-attribute-bad-byte")]
 def private attribute_list(var p : CParser) {
     while (!p.failed) {
@@ -444,6 +484,7 @@ def private attribute_list(var p : CParser) {
         if (accept(p, CTok.LPAREN)) {
             attribute_arguments(p, name, written)
         }
+        break if (kind(p) != int(CTok.COMMA))
     }
     for (_ in range(2)) {
         if (!p.failed && !accept(p, CTok.RPAREN)) {
@@ -516,6 +557,18 @@ def private availability_argument(var p : CParser; arg : uint) {
     } elif (!p.failed && kind(p) == int(CTok.UNKNOWN)) {
         stop(p, "expected ')'")
     }
+}
+
+//! whether the `(` at token `first` is balanced before the end of input
+def private closes_before_end(p : CParser; first : int) : bool {
+    var depth = 0
+    for (t in range(first, length(p.unit.toks))) {
+        let k = p.unit.toks[t].kind
+        return false if (k == int(CTok.EOF))
+        depth += k == int(CTok.LPAREN) ? 1 : k == int(CTok.RPAREN) ? -1 : 0
+        return true if (depth == 0)
+    }
+    return false
 }
 
 //! the token that closes the `open` at the cursor, counting `open` and `close`, the cursor past
