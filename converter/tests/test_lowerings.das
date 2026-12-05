@@ -353,7 +353,8 @@ def test_entry_size_expressions(t : T?) {
         ("pure", "#define N 4\ntypedef double D;\nstatic int f(int n, int a[n]) \{ return a[0] + n; \}\nstatic int g(int a[N + 1]) \{ return a[1]; \}\nstatic int k(int n, int a[n * 2 + r]) \{ return a[0]; \}\nstatic int m(int a[sizeof(D)], int n, int c[n > 0 ? n : 1]) \{ return a[0] + c[0]; \}\nstatic int p(int a[], int c[static 4]) \{ return a[0] + c[1]; \}\nint main(void) \{ int b[5] = \{1, 2, 0, 0, 0\}; printf(\"%d %d %d %d %d %d\\n\", f(2, b), g(b), k(1, b), m(b, 2, b), p(b, b), r); return 0; \}\n")]) {
         as_native(t, written_source("entry", row._0, "{head}{row._1}", ""), path_join(work_root, "entry_{row._0}"))
     }
-    // a column past the inserted statements on the body's line is the source's (`{` at 26, `__asm__` at 28)
+    // a column past the inserted statements on the body's line is the source's (`{` at 26, `__asm__` at 28);
+    // spec: docs/c-ir-spec.md:184 (inline asm out of scope)
     rejects(t, "entry_column", "{head}static int f(int a[h()]) \{ __asm__(\"nop\"); return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; return f(b); \}\n", ".c:5:28: ")
     // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs): an inner bound or a pointer to a VLA stays a variably modified type
     rejects(t, "entry_inner_bound", "{head}static int f(int a[h()][t(2)]) \{ return a[1][0]; \}\nint main(void) \{ int b[4] = \{0\}; return f((void *)b); \}\n", "a variable-length array is not lowered (out of scope in v1)")
