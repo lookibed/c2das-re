@@ -353,6 +353,60 @@ def test_negative_array_sizes(t : T?) {
     }
 }
 
+[test(description = "an array size no integer constant expression gives where no variable-length array may stand is clang's error at the declarator's name: at file scope, in a block's `extern` or `static` declaration, in a member, in a function's result, and in a static object's initializer at the initializer (clang 22.1.8: probes r126 fourth/f*, b*)")]
+def test_file_scope_variable_sizes(t : T?) {
+    // clang refuses each row: its first error, in clang's words at clang's place
+    let rows <- [
+        ("int t(int); int x[t(1)];", "error: t.c:1:17: variable length array declaration not allowed at file scope"),
+        ("int t(int); int x[t(1)], y[t(2)];", "error: t.c:1:17: variable length array declaration not allowed at file scope"),
+        ("int t(int); int x[2], y[t(2)];", "error: t.c:1:23: variable length array declaration not allowed at file scope"),
+        ("int t(int); extern int x[t(1)];", "error: t.c:1:24: variable length array declaration not allowed at file scope"),
+        ("int t(int); typedef int A[2][t(1)];", "error: t.c:1:25: variable length array declaration not allowed at file scope"),
+        ("int t(int); static int x[t(1)];", "error: t.c:1:24: variable length array declaration not allowed at file scope"),
+        ("int t(int); int (*p)[t(1)];", "error: t.c:1:19: variably modified type declaration not allowed at file scope"),
+        ("int t(int); int a[t(1)][2];", "error: t.c:1:17: variable length array declaration not allowed at file scope"),
+        ("int t(int); typedef int (*P)[t(1)];", "error: t.c:1:27: variably modified type declaration not allowed at file scope"),
+        ("int t(int); struct S \{ int n; int m[t(1)]; };", "error: t.c:1:35: fields must have a constant size: 'variable length array in structure' extension will never be supported"),
+        ("int t(int); struct S \{ int (*q)[t(1)]; };", "error: t.c:1:30: fields must have a constant size: 'variable length array in structure' extension will never be supported"),
+        ("int t(int); int y = sizeof(int[t(1)]);", "error: t.c:1:21: initializer element is not a compile-time constant"),
+        ("int t(int); int y = 1 + sizeof(int[t(1)]);", "error: t.c:1:21: initializer element is not a compile-time constant"),
+        ("const int n = 3; int y = sizeof(int[n]);", "error: t.c:1:26: initializer element is not a compile-time constant"),
+        ("int t(int); int (*g(void))[t(1)];", "error: t.c:1:19: function declaration cannot have variably modified type"),
+        ("int t(int); int (*g(void))[t(1)] \{ return 0; }", "error: t.c:1:19: function declaration cannot have variably modified type"),
+        ("void f(int n) \{ extern int a[n]; }", "error: t.c:1:28: variable length array declaration cannot have 'extern' linkage"),
+        ("void f(int n) \{ static int a[n]; }", "error: t.c:1:28: variable length array declaration cannot have 'static' storage duration"),
+        ("void f(int n) \{ extern int (*p)[n]; }", "error: t.c:1:30: variably modified type declaration cannot have 'extern' linkage"),
+        ("void f(int n) \{ extern int (*g(void))[n]; }", "error: t.c:1:30: function declaration cannot have variably modified type"),
+        ("void f(int n) \{ struct S \{ int m[n]; }; }", "error: t.c:1:32: fields must have a constant size: 'variable length array in structure' extension will never be supported"),
+        ("void f(int n) \{ static int y = sizeof(int[n]); }", "error: t.c:1:32: initializer element is not a compile-time constant"),
+        ("int n; int a[n];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+    ]
+    for (row in rows) {
+        t |> equal(types_of(row._0), row._1)
+    }
+}
+
+[test(description = "an array size GNU folds where no variable-length array may stand - a `const` integer object, a comma - is the folded constant; a prototype's parameter sizes stay its parameters' (clang 22.1.8 accepts each: probes r126 fourth/f11, f17-f19, f22-f24, b05, b07, f14)")]
+def test_folded_variable_sizes(t : T?) {
+    let rows <- [
+        ("const int n = 3; int a[n];", "int:32:true:int array:0:3"),
+        ("int a[(1, 2)];", "int:32:true:int array:0:2"),
+        ("const int n = 3; struct S \{ int m[n]; } s;", "int:32:true:int tag:0 array:0:3"),
+        ("const int n = 3; int (*p)[n];", "int:32:true:int array:0:3 ptr:1"),
+        ("void f(void) \{ const int m = 3; static int a[m]; }", "void func:0::false int:32:true:int array:2:3"),
+        ("int t(int); int g(int n, int a[t(n)]);", "int:32:true:int func:0:0:false ptr:0 func:0:0,2:false"),
+        ("const int n = 3; typedef int B[n]; B b;", "int:32:true:int array:0:3 typedef:B:1"),
+        ("const int n = 3; extern int a[n];", "int:32:true:int array:0:3"),
+    ]
+    for (row in rows) {
+        t |> equal(types_of(row._0), row._1)
+    }
+    // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs): clang takes a block's `static` pointer to a variable-length array, a block's typedef of one and a prototype's parameter of one; refused at the size
+    t |> equal(types_of("void f(int n) \{ static int (*p)[n]; }"), "error: t.c:1:33: an array size other than an integer constant expression is not typed yet")
+    t |> equal(types_of("void f(int n) \{ typedef int T[n]; }"), "error: t.c:1:31: an array size other than an integer constant expression is not typed yet")
+    t |> equal(types_of("int g(int n, int (*a)[n]);"), "error: t.c:1:23: an array size other than an integer constant expression is not typed yet")
+}
+
 [test(description = "the attribute table: each attribute's verdict at each kind of declaration, the refused ones only where clang attaches them, either spelling; `weak` refused only on a function or static object the unit never defines")]
 def test_attribute_verdicts(t : T?) {
     let F = CAttrSite.FUNCTION

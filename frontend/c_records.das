@@ -331,7 +331,9 @@ def private member_declaration(var b : CTypes; var p : CParser; m, tag : int; va
     var x = md.b
     while (x >= 0) {
         let node = p.ast.nodes[x]
+        let site = c_size_site(b, CSizeSite.FIELD, c_declarator_name_tok(p.ast, node.a))
         let t = node.a >= 0 ? c_declarator_type(b, p, base, node.a, false) : base
+        c_size_site_leave(b, site)
         return false if (t < 0)
         var own_packed = packed
         var own_aligned = aligned

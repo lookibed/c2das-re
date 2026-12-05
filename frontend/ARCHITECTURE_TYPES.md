@@ -88,17 +88,17 @@ function at the end of its declarator are pointers to the element and to the fun
 typedef of an array or function type used with no declarator of its own adjusts the same way. The
 array is then never used, as clang's parameter types are the adjusted ones.
 
-An array's size is an integer constant expression (C11 6.6) from 0 to 2^31 - 1, evaluated by the
-unit's one evaluator: `CTypes.fold`, which the walk sets to `c_exprs.das`'s `c_fold_node`
-(`ARCHITECTURE_EXPRS.md` section 41), so array sizes, index designators and `case` labels fold
-alike. A constant below 0 is clang's error where its Sema reads the declarator, a parameter's
-array too though it becomes a pointer: "'<name>' declared as an array with a negative size" at the
-size, "array size is negative" for an abstract declarator (`size_not_negative`); one past 2^31 - 1
-is refused. Any other size - a variable one, which the spec leaves out of scope - is refused, and so is
-`[*]` under a declarator; only while a loop-hint count is typed (`CTypes.variable_sizes`) does a
-variable size give count `C_VARIABLE_COUNT`, for clang's check of the count to reject
-(`ARCHITECTURE_CONSTS.md` section 109). An array with no size is count -1 unless its initializer sizes it (section
-27) or it is a tentative definition the unit's end completes.
+An array's size is an integer constant expression (C11 6.6) from 0 to 2^31 - 1, folded by the unit's
+one evaluator `CTypes.fold` (`c_exprs.das`'s `c_fold_node`, `ARCHITECTURE_EXPRS.md` section 41). A
+constant below 0 is clang's error, a parameter's array's too: "'<name>' declared as an array with a
+negative size" at the size, "array size is negative" for an abstract one (`size_not_negative`); one
+past 2^31 - 1 is refused. A variable size (out of the spec's scope) and `[*]` under a declarator are
+refused, but where no variable-length array may stand clang folds the size as GNU's extension (`const`
+integer objects, commas: `folds_consts`) or raises its error at the site `CTypes.size_site` names - a
+file-scope, block `extern` or `static` declaration, a member, a static initializer - worded for the
+site and what the declarator ends in (`size_site_error`); a parameter list clears the site. A loop-hint count (`CTypes.variable_sizes`) takes one as `C_VARIABLE_COUNT`, for
+clang's count check (`ARCHITECTURE_CONSTS.md` section 109). An array with no size is count -1 unless
+its initializer sizes it (section 27) or it is a tentative definition the unit's end completes.
 
 ## 27. Initializers and expression types {#c-types-arrays}
 

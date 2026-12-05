@@ -618,7 +618,9 @@ def private object_name(var r : CIr; p : CParser; name : string; global, is_stat
 def private object_initializer(var r : CIr; var p : CParser; init, t, sym : int; global, statics : bool; var value : CirExpr?&) : bool {
     return true if (init < 0)
     r.init_static = statics
+    let site = c_size_site(r, statics ? CSizeSite.STATIC_INIT : CSizeSite.TAKES_VLA, p.ast.nodes[init].tok)
     var built = c_initializer(r, p, init, t)
+    c_size_site_leave(r, site)
     r.init_static = false
     if (built != null && statics && !c_static_initializer(r, p, built, p.ast.nodes[init].tok, global)) {
         delete_expr(built)
@@ -1071,7 +1073,9 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let init_node = p.ast.nodes[id].b
         // a block's automatic object or typedef takes a variable-length array where its size is no integer constant expression
         r.vla_sizes = !empty(fn) && !is_static && !is_extern
+        let site = c_size_site(r, !local ? CSizeSite.FILE_SCOPE : is_extern ? CSizeSite.EXTERN_BLOCK : is_static ? CSizeSite.STATIC_BLOCK : CSizeSite.TAKES_VLA, name_tok(p, d, p.ast.nodes[id].tok))
         let declared = c_declarator_type(r, p, base, d, false, init_node)
+        c_size_site_leave(r, site)
         r.vla_sizes = false
         var t = c_sized_by_initializer(r, p, declared, d, init_node)
         let after_definition = !local && c_attribute_after_definition(r, name, "aligned")
@@ -1531,7 +1535,9 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     return false if (old_style && !old_style_types(r, p, n, f, typed, names, aligned))
     r.anchor_at = loc_of(p, name_tok(p, d, n.tok))
     return false if (!c_tag_definitions(r, p, n.a, false))
+    let site = c_size_site(r, CSizeSite.FILE_SCOPE, name_tok(p, d, n.tok))
     let spelled = c_declarator_type(r, p, c_specifier_type(r, p, n.a), d, false)
+    c_size_site_leave(r, site)
     r.old_style |> clear()
     return false if (!c_tag_complete(r, p))
     let t = spelled < 0 ? spelled : c_linked(r, p, spelled, sym, f, p.ast.nodes[n.b].tok)

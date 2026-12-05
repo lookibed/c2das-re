@@ -284,7 +284,23 @@ def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
         // `__builtin_expect(v, e)` is `v`; clang's evaluator never evaluates `e`
         return c_is_expect(x) && c_fold(r, x.args[0], v)
     }
-    return x.e == "bin" && fold_bin(r, x, v)
+    return fold_operation(r, x, v)
+}
+
+// the value of binary operator node `x` into `v`, and of a `const` integer object's reference and a
+// comma where an array size is folded as GNU's extension folds it (`CTypes.folds_consts`)
+def private fold_operation(r : CIr; x : CirExpr?; var v : int64&) : bool {
+    if (x.e == "bin") {
+        return fold_bin(r, x, v)
+    } elif (!r.folds_consts) {
+        return false
+    } elif (x.e == "ref") {
+        var f : CFloatValue
+        return const_read(r, x, f) && c_float_truncated(f, !r.pool[unq(r, x.t)].is_signed, v)
+    }
+    var left = 0l
+    var f : CFloatValue
+    return x.e == "comma" && (c_fold(r, x.a, left) || c_fold_float(r, x.a, f)) && c_fold(r, x.b, v)
 }
 
 // the value of binary operator node `x` into `v`, folded as clang's evaluator folds it
