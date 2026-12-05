@@ -349,8 +349,29 @@ struct Dumper {
     // in the re-dump, the outer bound each helper must print, by the helper's name
     entry_bounds : table<string; EntryBound>
     // in the re-dump, the index each copied file's helpers carry in their names, by the name clang
-    // gives the file
+    // gives the file, and the text each helper takes in its copy
     entry_files : table<string; int>
+    entry_spans : array<EntrySpan>
+}
+
+// a token of a parameter's size: its offset in the helper's size text, its length and its place
+// in the source
+struct EntryToken {
+    at : int
+    len : int
+    line : int
+    col : int
+}
+
+// the columns `from` up to `to` a helper takes on line `line` of file `file`'s copy, and the
+// column there of each token of its two copies of the size, the source's token by its index
+struct EntrySpan {
+    file : string
+    line : int
+    from : int
+    to : int
+    cols : array<int>
+    tokens : array<EntryToken>
 }
 
 // a variably modified parameter's outer bound as clang prints it, and its size's place
@@ -360,12 +381,16 @@ struct EntryBound {
 }
 
 // a helper the overlay's copy appends: the offset just past the definition's `}`, the offset of
-// its parameter's name in the source, its text after its name and the name clang gives the file
+// its parameter's name in the source, its text after its name, the name clang gives the file, the
+// size's tokens and the offsets in `text` of the size's two copies (the bound's, the body's)
 struct EntrySize {
     at : int
     param_at : int
     text : string
     name : string
+    tokens : array<EntryToken>
+    bound_at : int
+    body_at : int
 }
 
 // the expansion site of a record defined outside a declaration statement, by index into `records`
@@ -375,9 +400,30 @@ struct UnwalkedAt {
     ridx : int
 }
 
+// location `at` of the re-dump as the source has it: a column inside a helper's text is the place
+// of the size's token it lies in, or follows (the size's first token before any); every other
+// location is the source's own
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private source_place(d : Dumper; at : CirLoc) : CirLoc {
+    for (span in d.entry_spans) {
+        continue if (span.file != at.file || span.line != at.line || at.col < span.from || at.col >= span.to || empty(span.cols))
+        var mark = 0
+        for (col, idx in span.cols, count()) {
+            if (col <= at.col) {
+                mark = idx
+            }
+        }
+        let tok = span.tokens[mark % length(span.tokens)]
+        let past = at.col - span.cols[mark]
+        return CirLoc(file = at.file, line = tok.line, col = tok.col + (past < tok.len ? past : 0))
+    }
+    return at
+}
+
 def private fail(var d : Dumper; what : string; at : CirLoc) {
     if (empty(d.error)) {
-        d.error = "{at.file}:{at.line}:{at.col}: {what}"
+        let place = source_place(d, at)
+        d.error = "{place.file}:{place.line}:{place.col}: {what}"
     }
 }
 
@@ -2490,7 +2536,8 @@ def private register_entry_sizes(var d : Dumper; var fn : CXCursor) {
         let name_at = spelled_offset(clang_getCursorLocation(p), name_file)
         expanded_offset(clang_getRangeEnd(clang_getCursorExtent(p)), end_file)
         let path = file_path(d, close_file)
-        let bound = close_at < 0 || name_at < 0 || path != file_path(d, name_file) || path != file_path(d, end_file) ? "" : bound_text(p, name_at)
+        var places : array<EntryToken>
+        let bound = close_at < 0 || name_at < 0 || path != file_path(d, name_file) || path != file_path(d, end_file) ? "" : bound_text(p, name_at, places)
         if (empty(bound)) {
             if (cursor_has_effect(size)) {
                 // queue row 129: the sizes are not read from the cursor tree
@@ -2510,7 +2557,9 @@ def private register_entry_sizes(var d : Dumper; var fn : CXCursor) {
         if (!key_exists(d.entry_sizes, path)) {
             d.entry_sizes[path] <- array<EntrySize>()
         }
-        d.entry_sizes[path] |> push(EntrySize(at = close_at + 1, param_at = name_at, text = "({join(earlier, ", ")}) \{ {bound}; \}", name = file_name(d.clang_names, close_file)))
+        let text = "({join(earlier, ", ")}) \{ {bound}; \}"
+        d.entry_sizes[path] |> emplace(EntrySize(at = close_at + 1, param_at = name_at, text = text, name = file_name(d.clang_names, close_file),
+            tokens <- places, bound_at = length(text) - length(bound) * 2 - 8, body_at = length(text) - length(bound) - 3))
     }
 }
 
@@ -2623,15 +2672,17 @@ def private file_path(d : Dumper; var file : CXFile) : string {
 // between the first `[` (or `<:`) past its name, `name_at`, at the declarator's nesting and the
 // `]` (or `:>`) matching it, past `static` and the qualifiers C allows there, joined by blanks;
 // "" when the file spells no such bracket (a macro does). A literal's `]` and a line splice are
-// then no tokens of their own, and a comment token is left out
+// then no tokens of their own, and a comment token is left out. Each token of the size goes to
+// `places` with its offset in the text and its place in the source
 [arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
-def private bound_text(var p : CXCursor; name_at : int) : string {
+def private bound_text(var p : CXCursor; name_at : int; var places : array<EntryToken>) : string {
     var tu = clang_Cursor_getTranslationUnit(p)
     var tokens : CXToken?
     var count : uint
     clang_tokenize(tu, clang_getCursorExtent(p), safe_addr(tokens), safe_addr(count))
     var spelled : array<string>
     var offsets : array<int>
+    var at_source : array<int2>
     for (i in range(int(count))) {
         var tok = unsafe(tokens[i])
         if (clang_getTokenKind(tok) == CXTokenKind.Comment) {
@@ -2642,6 +2693,7 @@ def private bound_text(var p : CXCursor; name_at : int) : string {
         clang_getExpansionLocation(clang_getTokenLocation(tu, tok), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
         spelled |> push(string(clang_getTokenSpelling(tu, tok)))
         offsets |> push(int(offset))
+        at_source |> push(int2(int(line), int(column)))
     }
     if (tokens != null) {
         clang_disposeTokens(tu, tokens, count)
@@ -2662,6 +2714,7 @@ def private bound_text(var p : CXCursor; name_at : int) : string {
     }
     var depth = 0
     var size : array<string>
+    var text_at = 0
     while (i < length(spelled)) {
         let s = spelled[i]
         if (s == "[" || s == "<:") {
@@ -2672,9 +2725,12 @@ def private bound_text(var p : CXCursor; name_at : int) : string {
             }
             depth--
         }
+        places |> push(EntryToken(at = text_at, len = length(s), line = at_source[i].x, col = at_source[i].y))
+        text_at += length(s) + 1
         size |> push(s)
         i++
     }
+    places |> clear()
     return ""
 }
 
@@ -2782,13 +2838,30 @@ def private write_entry_overlay(var d : Dumper; dir : string; var fresh : Dumper
             var from = 0
             var grown = 0
             var shift = 0
+            var line = 1
+            var line_start = 0
+            var line_grown = 0
             for (size in sorted) {
                 if (size.at != from) {
                     shift = grown
                 }
+                for (at in range(from, size.at)) {
+                    if (int(view[at]) == '\n') {
+                        line++
+                        line_start = at + 1
+                        line_grown = grown
+                    }
+                }
                 parts |> push(slice(view, from, size.at))
                 from = size.at
-                let helper = "static void {entry_helper_name(index, size.param_at + shift)}{size.text}"
+                let head = "static void {entry_helper_name(index, size.param_at + shift)}"
+                let helper = "{head}{size.text}"
+                let col = size.at - line_start + 1 + grown - line_grown
+                var cols : array<int>
+                for (copy in fixed_array(size.bound_at, size.body_at)) {
+                    cols |> push_from([for (tok in size.tokens); col + length(head) + copy + tok.at])
+                }
+                fresh.entry_spans |> emplace(EntrySpan(file = size.name, line = line, from = col, to = col + length(helper), cols <- cols, tokens := size.tokens))
                 parts |> push(helper)
                 grown += length(helper)
             }
@@ -2820,7 +2893,7 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
             var diag = clang_getDiagnostic(unit, i)
             let severity = clang_getDiagnosticSeverity(diag)
             if (empty(d.error) && (severity == CXDiagnosticSeverity.Error || severity == CXDiagnosticSeverity.Fatal)) {
-                d.error = "libclang: {diagnostic_text(d.clang_names, diag)}"
+                d.error = "libclang: {diagnostic_text(d, diag)}"
             }
             clang_disposeDiagnostic(diag)
         }
@@ -4523,7 +4596,9 @@ def private dump_sizeof(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) :
         // `b`'s declared type, `typeof (n)[3]`, and of a typedef name `TB` its declaration's
         let named = arg_type?["qualType"] ?? ""
         let sugared = find(named, TYPEOF) >= 0 || find(arg_type?["desugaredQualType"] ?? "", TYPEOF) >= 0
-        of_t = type_from_qual(d, sugared ? named : type_spelling(d, arg_type), at)
+        // a variable-length operand type is refused at its size expression, the node's first child
+        let type_at = child_count(js) > 0 && has_variable_dimension(named) ? loc_of(d, (js?["inner"] as _array)[0]) : at
+        of_t = type_from_qual(d, sugared ? named : type_spelling(d, arg_type), type_at)
         d.operand_site = ""
         d.operand_key = ""
         d.type_operand = false
@@ -7015,7 +7090,7 @@ def private check_layouts(var d : Dumper; frontend : array<string>; inputs : arr
             var diag = clang_getDiagnostic(unit, i)
             let severity = clang_getDiagnosticSeverity(diag)
             if (empty(stopped) && (severity == CXDiagnosticSeverity.Error || severity == CXDiagnosticSeverity.Fatal)) {
-                stopped = diagnostic_text(d.clang_names, diag)
+                stopped = diagnostic_text(d, diag)
             }
             clang_disposeDiagnostic(diag)
         }
@@ -7240,9 +7315,10 @@ def private severity_word(severity : CXDiagnosticSeverity) : string {
 
 // libclang's diagnostic `diag` as clang words it with the default options: its place the presumed
 // one (a macro's expansion, a `#line` name and line, `<command line>` counted past the frontend's own
-// lines), a file's own name read as `names` reads it (`clang_name`): the path as the converter was given it
+// lines), a file's own name read as `d` reads it (`clang_name`): the path as the converter was given
+// it; a place inside an entry helper's text is the source's (`source_place`)
 [arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
-def private diagnostic_text(names : ClangNames; var diag : void?) : string {
+def private diagnostic_text(d : Dumper; var diag : void?) : string {
     var loc = clang_getDiagnosticLocation(diag)
     var presumed : CXString
     var file : CXFile
@@ -7252,9 +7328,15 @@ def private diagnostic_text(names : ClangNames; var diag : void?) : string {
     clang_getExpansionLocation(loc, safe_addr(file), safe_addr(file_line), safe_addr(unused), safe_addr(unused))
     // a `#line` name stays as written, even the file's own; the file's own place is read as given
     let own = file != null && line == file_line && name == string(clang_getFileName(file))
-    let shown = own ? clang_name(names, string(clang_getFileName(file)), true) : name
-    let row = name == "<command line>" ? int(line) - names.command_lines : int(line)
-    let at = empty(name) ? "" : "{shown}:{row}:{int(column)}: "
+    let shown = own ? clang_name(d.clang_names, string(clang_getFileName(file)), true) : name
+    var row = name == "<command line>" ? int(line) - d.clang_names.command_lines : int(line)
+    var col = int(column)
+    if (own) {
+        let place = source_place(d, CirLoc(file = clang_name(d.clang_names, string(clang_getFileName(file))), line = row, col = col))
+        row = place.line
+        col = place.col
+    }
+    let at = empty(name) ? "" : "{shown}:{row}:{col}: "
     let option = string(clang_getDiagnosticOption(diag, null))
     let flag = empty(option) ? "" : " [{option}]"
     return "{at}{severity_word(clang_getDiagnosticSeverity(diag))}: {string(clang_getDiagnosticSpelling(diag))}{flag}"

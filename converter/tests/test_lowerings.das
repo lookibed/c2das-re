@@ -381,7 +381,15 @@ def test_entry_size_expressions(t : T?) {
     // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs)
     rejects(t, "entry_pointer_to_vla", "{head}static int f(int (*p)[t(3) + 1]) \{ return p[1][0]; \}\nint main(void) \{ int b[4] = \{0\}; return f((void *)b); \}\n", "a variable-length array is not lowered (out of scope in v1)")
     // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs): the size names a VLA type
-    rejects(t, "entry_sizeof_vla", "{head}static int f(int n, int a[sizeof(int[t(n)])]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; return f(3, b); \}\n", "a variable-length array is not lowered (out of scope in v1)")
+    rejects(t, "entry_sizeof_vla", "{head}static int f(int n, int a[sizeof(int[t(n)])]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; return f(3, b); \}\n", ".c:5:38: `int[t(n)]`: a variable-length array is not lowered (out of scope in v1)")
+    // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs): in a body too the place is the VLA's size
+    rejects(t, "sizeof_vla_body", "{head}static int f(int n) \{ return (int)sizeof(int[t(n)]); \}\nint main(void) \{ return f(3); \}\n", ".c:5:46: `int[t(n)]`: a variable-length array is not lowered (out of scope in v1)")
+    // clang refuses: a size clang rejects fails at clang's place in the source, never in a helper's text
+    rejects(t, "entry_undeclared", "{head}static int f(int a[u(1)]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; return f(b); \}\n", ".c:5:20: error: call to undeclared function 'u'")
+    // clang refuses
+    rejects(t, "entry_incomplete", "{head}struct S;\nstatic int f(int a[sizeof(struct S) + t(1)]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; return f(b); \}\n", ".c:6:20: error: invalid application of 'sizeof' to an incomplete type 'struct S'")
+    // a diagnostic a pragma makes an error is no error in a helper either (native 421)
+    as_native(t, written_source("entry", "pragma_error", "{head}#pragma clang diagnostic error \"-Wunused-value\"\nstatic int f(int a[(t(1), 2)]) \{ return a[0]; \}\nint main(void) \{ int b[2] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", ""), path_join(work_root, "entry_pragma_error"))
     // queue row 129: a macro defined again inside the body expands another size after the `}` (native 421)
     rejects(t, "entry_macro_redefined", "{head}#define H() t(1)\nstatic int f(int a[H()]) \{\n#undef H\n#define H() t(9)\n  return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", ".c:6:20: a parameter size spelled through a macro defined again")
     // queue row 129: a definition a macro expands has no `}` of the file to append to
