@@ -880,10 +880,10 @@ def private name_byte(c : int) : bool {
     return c > ' ' && c != 0x7f && c != '"' && c != '\'' && c != '`' && c != '<' && c != '>' && c != '|' && c != '[' && c != ']' && c != '\\' && c != ':' && c != ';'
 }
 
-// the end of the path whose name bytes start at byte `at` of `text`: past every `name_byte` and
-// a `)` closing a `(` of the path (`/root/(1)/a.c`), not the `)`
+// the end of the path whose name bytes start at byte `at` of `text`: past every `name_byte`, a
+// `\` too in a Windows path, and a `)` closing a `(` of the path (`/root/(1)/a.c`), not the `)`
 // of a parenthesis or markdown link around it (`(see /root/x/a.c)`)
-def private name_end(text : string; at : int) : int {
+def private name_end(text : string; at : int; windows : bool) : int {
     var end = at
     peek_data(text) $(d) {
         var open = 0
@@ -896,7 +896,7 @@ def private name_end(text : string; at : int) : int {
                 open--
             } elif (c == '(') {
                 open++
-            } elif (!name_byte(c)) {
+            } elif (!name_byte(c) && !(windows && c == '\\')) {
                 break
             }
             end++
@@ -939,7 +939,7 @@ def private local_path_at(text, root : string; at : int) : tuple<at : int; size 
             start--
         }
     }
-    let n = name_end(text, at + length(root)) - at
+    let n = name_end(text, at + length(root), false) - at
     let before = slice(text, start, at)
     let url = before == "//" && slice(text, start - 5, start) == "file:"
     let starts = empty(before) ? !after_placeholder(text, start) : url || (starts_with(before, "-") && find(before, "/") < 0)
@@ -951,10 +951,59 @@ def private local_path_at(text, root : string; at : int) : tuple<at : int; size 
     return url ? (at = start - 5, size = n + 7) : (at = at, size = n)
 }
 
-// the start and length of the first path of the build machine in `text` at or past byte `from`,
-// `(-1, 0)` when there is none
+// the folders of the Windows path in `span`, its separators `\`, `\\` (as JSON escapes it) and `/`
+def private windows_folders(span : string) : array<string> {
+    return <- [for (part in split(replace(span, "\\", "/"), "/")); part; where !empty(part)]
+}
+
+// the Windows path of the build machine at byte `at` of `text`, as its start and length, length 0
+// when it is none: a drive's `Users` folder, a user's folder in it and a name in that (`C:\Users\
+// <user>\a.c`, any drive letter, any case, `/` or a JSON-escaped `\\` as the separator, after
+// `file:///` too), or a WSL share's distribution and a name in it (`\\wsl$\<distro>\...`,
+// `\\wsl.localhost\...`); `at` is the drive letter or the first `\` of the share
+def private windows_path_at(text : string; at : int) : tuple<at : int; size : int> {
+    let drive = slice(text, at + 1, at + 2) == ":"
+    let from = drive ? at + 2 : at
+    let end = name_end(text, from, true)
+    var inscope folders <- windows_folders(slice(text, from, end))
+    let top = empty(folders) ? "" : to_lower(folders[0])
+    let path = length(folders) >= 3 && (drive ? top == "users" : top == "wsl$" || top == "wsl.localhost")
+    if (!path) {
+        return (at = at, size = 0)
+    }
+    let start = drive && slice(text, at - 8, at) == "file:///" ? at - 8 : at
+    return (at = start, size = end - start)
+}
+
+// the start and length of the first Windows path of the build machine (`windows_path_at`) in
+// `text` at or past byte `from`, `(-1, 0)` when there is none: a drive letter after no letter,
+// digit or `_` (the `p` of `http://` is no drive) with `:` and a separator after it, or a run of
+// `\` starting a share
+def private next_windows_path(text : string; from : int) : tuple<at : int; size : int> {
+    var found = (at = -1, size = 0)
+    peek_data(text) $(d) {
+        let size = length(d)
+        for (i in range(from, size)) {
+            let c = int(d[i])
+            let word = i > 0 && (is_alpha(int(d[i - 1])) || is_number(int(d[i - 1])) || int(d[i - 1]) == '_')
+            let drive = is_alpha(c) && !word && i + 2 < size && int(d[i + 1]) == ':' && (int(d[i + 2]) == '\\' || int(d[i + 2]) == '/')
+            let share = c == '\\' && (i == 0 || int(d[i - 1]) != '\\') && i + 1 < size && int(d[i + 1]) == '\\'
+            if (drive || share) {
+                let p = windows_path_at(text, i)
+                if (p.size > 0) {
+                    found = p
+                    break
+                }
+            }
+        }
+    }
+    return found
+}
+
+// the start and length of the first path of the build machine in `text` at or past byte `from`, a
+// Windows one (`next_windows_path`) included, `(-1, 0)` when there is none
 def private next_local_path(text : string; from : int) : tuple<at : int; size : int> {
-    var first = (at = -1, size = 0)
+    var first = next_windows_path(text, from)
     for (root in LOCAL_ROOTS) {
         var at = find(text, root, from)
         while (at >= 0 && (first.at < 0 || at < first.at)) {
@@ -1000,7 +1049,7 @@ def private base_named(text : string; from : int) : string {
     if (spaced_path(text, p)) {
         return slice(text, from, p.at + p.size) + base_named(text, p.at + p.size)
     }
-    var inscope parts <- split(trim_suffix(slice(text, p.at, p.at + p.size), "/"), "/")
+    var inscope parts <- windows_folders(slice(text, p.at, p.at + p.size))
     return slice(text, from, p.at) + parts[length(parts) - 1] + base_named(text, p.at + p.size)
 }
 

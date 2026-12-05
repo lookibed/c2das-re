@@ -736,6 +736,16 @@ def test_published_paths(t : T?) {
         t |> equal(published_paths("PATH=/root/bin:/usr/bin; cd /root/a/b;make | /root/c/d.c:3: e"), "PATH=bin:/usr/bin; cd b;make | d.c:3: e")
         t |> equal(published_paths("\"/root/x/a.c\" '/root/x/b.c'"), "\"a.c\" 'b.c'")
     }
+    t |> run("a Windows user's folder and a name in it on any drive, any case, any separator, JSON-escaped or after `file:///`, and a WSL share's path are paths; a drive path outside `Users`, `p://` of a URL and a user's folder alone are kept") @(t : T?) {
+        t |> equal(published_paths("C:\\Users\\someone\\src\\a.c"), "a.c")
+        t |> equal(published_paths("see d:/users/someone/x.c, then"), "see x.c, then")
+        t |> equal(published_paths("\{\"p\": \"C:\\\\Users\\\\someone\\\\b.c\"\}"), "\{\"p\": \"b.c\"\}")
+        t |> equal(published_paths("E:\\Users/someone\\x/c.c file:///C:/Users/someone/d.html"), "c.c d.html")
+        t |> equal(published_paths("\\\\wsl$\\Ubuntu\\root\\x.c \\\\wsl.localhost\\Ubuntu\\y.c"), "x.c y.c")
+        t |> equal(published_paths("/mnt/c/Users/someone/x.txt"), "x.txt")
+        let kept = "c:\\doomdata\\ \"C:\\foo\" D:\\work\\a.c C:\\Users\\someone http://x.org/Users/a/b %USERPROFILE%\\x \\\\host\\share\\a.c"
+        t |> equal(published_paths(kept), kept)
+    }
 }
 
 // the raw captures the gate tests pass as the clone's top-level records
@@ -764,10 +774,10 @@ def test_local_path_lines(t : T?) {
         for (line in ["/root/+x/a", "/home/~u/a", "file:///root/x", "\"\\/root\\/x\"", "~root/x", "/tmp/claude-0/x", "`/root/a b/c`"]) {
             t |> equal(length(local_path_lines("f", line, RAW)), 1, line)
         }
-        for (line in ["/root/été/a.c", "/home/bob@corp/src/a.c", "/home/andré/src/a.c", "/root/(1)/a.c", "<td>/root/c2das-re/x.c</td>", "<code>/root/c2das-re/x.c</code>", "(see /root/x/y.c)", "[/root/x](/root/x)", "\"/root/a b/c\""]) {
+        for (line in ["/root/été/a.c", "/home/bob@corp/src/a.c", "/home/andré/src/a.c", "/root/(1)/a.c", "<td>/root/c2das-re/x.c</td>", "<code>/root/c2das-re/x.c</code>", "(see /root/x/y.c)", "[/root/x](/root/x)", "\"/root/a b/c\"", "C:\\Users\\someone\\a.c", "c:/users/someone/a.c", "C:\\\\Users\\\\someone\\\\a.c", "\\\\wsl$\\Ubuntu\\x", "/mnt/c/Users/someone/x.txt"]) {
             t |> equal(length(local_path_lines("f", line, RAW)), 1, line)
         }
-        for (line in ["<root>/root/a"]) {
+        for (line in ["<root>/root/a", "c:\\doomdata\\", "D:\\work\\a.c", "http://x.org/Users/a/b"]) {
             t |> equal(length(local_path_lines("f", line, RAW)), 0, line)
         }
         let long = "/root/" + repeat("x", 194)
