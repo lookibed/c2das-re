@@ -588,10 +588,11 @@ def test_attribute_reference_reach(t : T?) {
     let w = "static int v __attribute__((weakref(\"x\")));\n"
     // probes: j2e_wr_dead_read, j2f_wr_dead_ifelse, j2f_wr_dead_while, j2f_wr_dead_for0, j2f_wr_dead_and, j2f_wr_dead_or, j2f_wr_dead_cond, j2f_wr_dead_return, j2f_wr_dead_break,
     // j2f_wr_dead_switch, j2f_wr_dead_static_fn, j2f_wr_dead_inline_fn, j2f_wr_dead_chain_static, j2f_wr_dead_sizeof_cond, j2f_wr_dead_enum_cond, j2f_wr_dead_do0, j2f_wr_dead_ifdecl,
-    // j2f_wr_dead_static_init, j2f_wr_dead_label, j2f_wr_dead_goto_label, j2f_wr_inline_extern
+    // j2f_wr_dead_static_init, j2f_wr_dead_label, j2f_wr_dead_goto_label, j2f_wr_inline_extern, j2f_wr_dead_after_block
     for (row in ["if (0) return v;", "if (1) \{ \} else return v;", "while (0) v = 1;", "for (; 0; ) v = 1;", "if (0 && v) return 1;", "if (1 || v) return 0;", "return 0 ? v : 0;",
                  "return 0; v = 1;", "for (;;) \{ break; v = 1; \}", "switch (1) \{ case 0: v = 1; break; default: break; \}", "switch (1) \{ case 1: break; default: v = 1; \}",
-                 "if (sizeof(int) == 1) v = 1;", "do \{ \} while (0 && v);", "if (0) \{ int y = v; \}", "if (0) \{ l: v = 1; \}", "goto m; if (0) \{ l: v = 1; \} m:;"]) {
+                 "if (sizeof(int) == 1) v = 1;", "do \{ \} while (0 && v);", "if (0) \{ int y = v; \}", "if (0) \{ l: v = 1; \}", "goto m; if (0) \{ l: v = 1; \} m:;",
+                 "\{ return 0; \} v = 1;"]) {
         let have = types_of("{w}enum \{ OFF \};\nint main(void) \{ {row} return 0; \}")
         t |> equal(find(have, "error"), -1, "{row}: {have}")
     }
@@ -613,7 +614,7 @@ def test_attribute_reference_reach(t : T?) {
 [test(description = "a block's declaration of the name - a parameter, a nested block's object, a `for` header's, a block's `static` or enumerator - shadows the `weakref`, and a member, label or tag of the name is no reference, so the declaration converts")]
 def test_attribute_reference_shadow(t : T?) {
     // probes: j2e_wr_shadow, j2f_wr_sh_param, j2f_wr_sh_nested, j2f_wr_sh_for, j2f_wr_sh_static_local, j2f_wr_sh_enum, j2f_wr_sh_member, j2f_wr_sh_label, j2f_wr_sh_tag,
-    // j2f_wr_sh_fn_param, j2f_wr_sh_extern_local
+    // j2f_wr_sh_extern_local
     for (row in ["int main(void) \{ int v = 3; return v; \}", "static int h(int v) \{ return v; \}\nint main(void) \{ return h(3); \}",
                  "int main(void) \{ \{ \{ int v = 3; return v; \} \} \}", "int main(void) \{ for (int v = 0; v < 1; v++) return v; return 0; \}",
                  "int main(void) \{ static int v = 5; return v; \}", "int main(void) \{ enum \{ v = 3 \}; return v; \}",
@@ -622,20 +623,24 @@ def test_attribute_reference_shadow(t : T?) {
         let have = types_of("static int v __attribute__((weakref(\"x\")));\n{row}")
         t |> equal(find(have, "error"), -1, "{row}: {have}")
     }
-    let have = types_of("static int f(void) __attribute__((weakref(\"g\")));\nstatic int h(int f) \{ return f; \}\nint main(void) \{ return h(3); \}")
-    t |> equal(find(have, "error"), -1, have)
+    // probes: j2f_wr_sh_fn_param, j2f_al_sh_local
+    for (unit in ["static int f(void) __attribute__((weakref(\"g\")));\nstatic int h(int f) \{ return f; \}\nint main(void) \{ return h(3); \}",
+                  "int x = 7;\nextern int v __attribute__((alias(\"x\")));\nint main(void) \{ int v = 3; return v; \}"]) {
+        let have = types_of(unit)
+        t |> equal(find(have, "error"), -1, have)
+    }
 }
 
 [test(description = "a declaration of a `weakref` or `alias` name clang accepts again - a tentative object, an `extern` one, a prototype before or after - converts while unused; another definition of it, or the attribute after a tentative definition or a definition, is clang's error at the later name; an `alias` to an `alias` follows the chain")]
 def test_attribute_reference_redeclared(t : T?) {
     // probes: j2e_wr_twice, j2e_wr_fn_redecl, j2f_wr_rd_extern_after, j2f_wr_rd_fn_first, j2f_wr_rd_fn_extern, j2f_wr_rd_fn_plain, j2f_wr_rd_fn_two_redecl, j2f_al_rd_twice,
-    // j2f_al_rd_extern_after, j2f_al_rd_fn, j2f_al_rd_fn_first, j2e_al_to_alias, j2f_al_chain3, j2f_al_chain_fn, j2f_al_to_weakref_target
+    // j2f_al_rd_extern_after, j2f_al_rd_extern_first, j2f_al_rd_fn, j2f_al_rd_fn_first, j2e_al_to_alias, j2f_al_chain3, j2f_al_chain_fn, j2f_al_to_weakref_target
     let wv = "static int v __attribute__((weakref(\"x\")));"
     let wf = "static int f(void) __attribute__((weakref(\"g\")));"
     let av = "int x = 7;\nstatic int v __attribute__((alias(\"x\")));"
     for (row in ["{wv}\nstatic int v;", "{wv}\nextern int v;", "{wf}\nstatic int f(void);", "static int f(void);\n{wf}", "{wf}\nextern int f(void);", "{wf}\nint f(void);",
                  "{wf}\nstatic int f(void);\nstatic int f(void);", "{av}\nstatic int v;", "int x = 7;\nextern int v __attribute__((alias(\"x\")));\nextern int v;",
-                 "int g(void) \{ return 6; \}\nint f(void) __attribute__((alias(\"g\")));\nint f(void);", "int g(void) \{ return 6; \}\nint f(void);\nint f(void) __attribute__((alias(\"g\")));",
+                 "int g(void) \{ return 6; \}\nint f(void) __attribute__((alias(\"g\")));\nint f(void);", "int g(void) \{ return 6; \}\nint f(void);\nint f(void) __attribute__((alias(\"g\")));", "int x = 7;\nextern int v;\nextern int v __attribute__((alias(\"x\")));",
                  "{av}\nstatic int u __attribute__((alias(\"v\")));", "{av}\nstatic int u __attribute__((alias(\"v\")));\nstatic int s __attribute__((alias(\"u\")));",
                  "int g(void) \{ return 6; \}\nint h(void) __attribute__((alias(\"g\")));\nint f(void) __attribute__((alias(\"h\")));",
                  "int x = 7;\nstatic int w __attribute__((weakref(\"x\")));\nstatic int v __attribute__((alias(\"x\")));"]) {

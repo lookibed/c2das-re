@@ -1225,7 +1225,7 @@ def c_judged_attributes(var b : CTypes; var p : CParser; specs, id : int; decl :
         aliasing ||= word == "alias" || word == "weakref"
         let refuses = refused < 0 && c_attribute_verdict(c_spelling(p.unit, t), decl.site, decl.defined) == CAttrVerdict.REFUSE
         if (refuses && reference_converts(b, p, t, decl)) {
-            b.references[decl.name] = b.references?[decl.name] ?? t
+            b.references[decl.name] = t
         } elif (refuses) {
             refused = t
         }
