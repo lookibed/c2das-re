@@ -287,8 +287,9 @@ def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
     return fold_operation(r, x, v)
 }
 
-// the value of binary operator node `x` into `v`, and of a `const` integer object's reference and a
-// comma where an array size is folded as GNU's extension folds it (`CTypes.folds_consts`)
+// the value of binary operator node `x` into `v`, and of a `const` object's reference, a member or
+// element read of a `const` aggregate and a comma where an array size is folded as GNU's extension
+// folds it (`CTypes.folds_consts`)
 def private fold_operation(r : CIr; x : CirExpr?; var v : int64&) : bool {
     if (x.e == "bin") {
         return fold_bin(r, x, v)
@@ -297,8 +298,148 @@ def private fold_operation(r : CIr; x : CirExpr?; var v : int64&) : bool {
     } elif (x.e == "ref") {
         var f : CFloatValue
         return const_read(r, x, f) && c_float_truncated(f, !r.pool[unq(r, x.t)].is_signed, v)
+    } elif (x.e == "member" || x.e == "index") {
+        var f : CFloatValue
+        return item_read(r, x, f) && c_float_truncated(f, !r.pool[unq(r, x.t)].is_signed, v)
     }
     return x.e == "comma" && discarded_folds(r, x.a) && c_fold(r, x.b, v)
+}
+
+// the `CConstInit` of the `const` aggregate or pointer reference `x` names, -1 for none
+def private init_of(r : CIr; x : CirExpr?) : int {
+    var at = -1
+    get(r.ref_inits, intptr(x)) $(known) {
+        at = known.name == x.name ? known.at : -1
+    }
+    return at
+}
+
+// the object and the path of positions (`CConstInit`) member or element read `x` names in a
+// `const` aggregate, the object -1 where clang's evaluator reads none: an inactive union member, an
+// element out of the array's bounds, a read through a pointer
+def private item_path(r : CIr; x : CirExpr?) : tuple<at : int; path : string> {
+    if (x == null) {
+        return (at = -1, path = "")
+    } elif (x.e == "ref") {
+        return (at = init_of(r, x), path = "")
+    } elif (x.e == "cast" && x.cast_kind == "ArrayToPointerDecay") {
+        return item_path(r, x.a)
+    } elif (x.e == "member" && !x.arrow && x.base != null) {
+        let outer = item_path(r, x.base)
+        return outer if (outer.at < 0)
+        if (kind_of(r, unq(r, x.base.t)) == "union") {
+            // clang's evaluator reads only the union's initialized member, the first one for none
+            let active = r.const_inits[outer.at].unions?[outer.path] ?? 0
+            return (at = -1, path = "") if (active != x.field)
+        }
+        return (at = outer.at, path = "{outer.path}/{x.field}")
+    } elif (x.e == "index" && x.base != null && x.i != null) {
+        let arr = is_ptr(r, x.base.t) ? x.base : x.i
+        let i = is_ptr(r, x.base.t) ? x.i : x.base
+        var n = 0l
+        return (at = -1, path = "") if (arr.e != "cast" || arr.cast_kind != "ArrayToPointerDecay" || !c_fold(r, i, n))
+        let count = r.pool[unq(r, arr.a.t)].count
+        return (at = -1, path = "") if (n < 0l || n >= int64(count))
+        let outer = item_path(r, arr.a)
+        return outer.at < 0 ? outer : (at = outer.at, path = "{outer.path}/{n}")
+    }
+    return (at = -1, path = "")
+}
+
+// the value of scalar member or element read `x` of a `const` aggregate into `v` (`CConstInit`)
+def private item_read(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
+    let item = item_path(r, x)
+    return false if (item.at < 0)
+    var prefix = ""
+    for (part in split(item.path, "/")) {
+        prefix = empty(part) ? prefix : "{prefix}/{part}"
+        return false if (key_exists(r.const_inits[item.at].opaque, prefix))
+    }
+    var read = false
+    get(r.const_inits[item.at].leaves, item.path) $(known) {
+        read = settled(v, clone_to_move(known))
+    }
+    return read || settled(v, c_float_of_int(0l, false))
+}
+
+//! What clang's evaluator reads of `const` aggregate or pointer initializer `x` of pool type `t`
+//! (`CConstInit`).
+def c_const_init(r : CIr; t : int; x : CirExpr?) : CConstInit {
+    var ci = CConstInit()
+    if (kind_of(r, unq(r, t)) == "ptr") {
+        ci.null_ptr = pointer_null(r, x)
+        ci.discards = discarded_folds(r, x)
+    } else {
+        const_items(r, ci, "", t, x)
+    }
+    return <- ci
+}
+
+// the items of initializer `x` of pool type `t` at path `path` into `ci`
+def private const_items(r : CIr; var ci : CConstInit; path : string; t : int; x : CirExpr?) {
+    let u = unq(r, t)
+    let k = kind_of(r, u)
+    var i = 0l
+    var f : CFloatValue
+    if (x == null) {
+        ci.opaque |> insert(path)
+    } elif (x.e == "init_list" && (k == "struct" || k == "union" || k == "array")) {
+        if (k == "union" && length(x.init_items) == 1) {
+            ci.unions[path] = x.init_items[0].pos
+        }
+        for (item in x.init_items) {
+            let ft = k == "array" ? r.pool[u].elem : r.pool[u].fields[item.pos].t
+            const_items(r, ci, "{path}/{item.pos}", ft, item.v)
+        }
+    } elif (x.e == "init_list" && length(x.init_items) == 1) {
+        // a braced scalar
+        const_items(r, ci, path, t, x.init_items[0].v)
+    } elif (x.e == "init_list" && empty(x.init_items)) {
+        return
+    } elif (x.e == "str_lit" && k == "array") {
+        let e = unq(r, r.pool[u].elem)
+        for (b, n in x.bytes, count()) {
+            break if (n >= r.pool[u].count)
+            let value = r.pool[e].is_signed && int64(b) >= 128l ? int64(b) - 256l : int64(b)
+            ci.leaves["{path}/{n}"] <- c_float_of_int(value, false)
+        }
+    } elif (is_int(r, u) && c_fold(r, x, i)) {
+        ci.leaves[path] <- c_float_of_int(i, !r.pool[u].is_signed)
+    } elif (is_float(r, u) && c_fold_float(r, x, f)) {
+        ci.leaves[path] <- f
+    } else {
+        ci.opaque |> insert(path)
+    }
+}
+
+// whether pointer value `x` is null as clang's evaluator folds it: 1 null, 0 not null, -1 unknown
+// (a null pointer constant, a static object's or a function's address, a `const` pointer's value)
+def private pointer_null(r : CIr; x : CirExpr?) : int {
+    var n = 0l
+    if (x == null) {
+        return -1
+    } elif (x.e == "cast" && x.a != null && is_int(r, x.a.t)) {
+        return c_fold(r, x.a, n) && n == 0l ? 1 : -1
+    } elif (x.e == "cast" && (x.cast_kind == "ArrayToPointerDecay" || x.cast_kind == "FunctionToPointerDecay") && x.a != null && x.a.e == "ref") {
+        return r.no_address_refs?[intptr(x.a)] ?? true ? -1 : 0
+    } elif (x.e == "cast" && x.cast_kind == "LValueToRValue" && x.a != null && x.a.e == "ref") {
+        let at = init_of(r, x.a)
+        return at >= 0 ? r.const_inits[at].null_ptr : -1
+    } elif (x.e == "cast") {
+        return pointer_null(r, x.a)
+    } elif (x.e == "un" && x.op == "addr" && x.a != null && x.a.e == "ref") {
+        return r.no_address_refs?[intptr(x.a)] ?? true ? -1 : 0
+    }
+    return -1
+}
+
+// the value of `==` or `!=` node `x` over pointers into `v`, where one side folds to null
+def private fold_pointer_compare(r : CIr; x : CirExpr?; var v : int64&) : bool {
+    let a = pointer_null(r, x.a)
+    let b = pointer_null(r, x.b)
+    return false if (a < 0 || b < 0 || (a == 0 && b == 0))
+    v = (a == b) == (x.op == "eq") ? 1l : 0l
+    return true
 }
 
 // whether comma left operand `x` is one clang's evaluator evaluates and discards without a side
@@ -317,6 +458,8 @@ def private discarded_folds(r : CIr; x : CirExpr?) : bool {
         return discarded_folds(r, x.a)
     } elif (x.e == "un" && x.op == "addr") {
         return x.a != null && x.a.e == "ref" && !(r.no_address_refs?[intptr(x.a)] ?? true)
+    } elif (x.e == "ref" && r.folds_consts && init_of(r, x) >= 0) {
+        return r.const_inits[init_of(r, x)].discards
     }
     return c_fold(r, x, left) || c_fold_float(r, x, f)
 }
@@ -324,6 +467,7 @@ def private discarded_folds(r : CIr; x : CirExpr?) : bool {
 // the value of binary operator node `x` into `v`, folded as clang's evaluator folds it
 def private fold_bin(r : CIr; x : CirExpr?; var v : int64&) : bool {
     return fold_floating_bin(r, x, v) if (x.a != null && is_float(r, x.a.t))
+    return fold_pointer_compare(r, x, v) if (r.folds_consts && (x.op == "eq" || x.op == "ne") && x.a != null && x.b != null && is_ptr(r, x.a.t))
     var a, b : int64
     return false if (!c_fold(r, x.a, a))
     if (x.op == "land" || x.op == "lor") {
@@ -1381,6 +1525,11 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
         r.ref_folds[intptr(x)] = (at = id.fold_at, name = x.name)
     } else {
         r.ref_folds |> erase(intptr(x))
+    }
+    if (id.init_at >= 0) {
+        r.ref_inits[intptr(x)] = (at = id.init_at, name = x.name)
+    } else {
+        r.ref_inits |> erase(intptr(x))
     }
     return x
 }

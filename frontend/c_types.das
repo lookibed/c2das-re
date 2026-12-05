@@ -27,6 +27,18 @@ enum CSizeSite {
     STATIC_INIT
 }
 
+//! What clang's evaluator reads of a `const` aggregate or pointer, by the path of positions from
+//! the object (`/1/0`, "" for the object): each scalar item's folded value, the items that do not
+//! fold, each union's initialized member; a pointer's nullness (-1 unknown, 0 not null, 1 null) and
+//! whether its value is discarded without a side effect. An item the initializer leaves out is 0.
+struct CConstInit {
+    leaves : table<string; CFloatValue>
+    opaque : table<string>
+    unions : table<string; int>
+    null_ptr : int = -1
+    discards : bool
+}
+
 struct CId {
     t : int
     is_function : bool
@@ -39,6 +51,7 @@ struct CId {
     automatic : bool    //!< a parameter or a block-scope object of automatic storage, whose address is no constant
     thread_local : bool //!< a `_Thread_local` object, whose address is no constant either
     fold_at : int = -1  //!< a `const` arithmetic object's value clang's evaluator folds: its index in `CTypes.const_folds`; -1 for none
+    init_at : int = -1  //!< a `const` aggregate's or pointer's initializer clang's evaluator reads: its index in `CTypes.const_inits`; -1 for none
     aligned_at : int = -1   //!< a parameter or a block's automatic object an alignment past its type's places: the token it is refused at once the unit takes its address; -1 for none
 }
 
@@ -83,6 +96,9 @@ struct CTypes {
     float_spellings : table<uint64; tuple<v : string; digits : string; mode : int; tok : int>> //!< per floating literal node built (by its address), its value text, its digits, the rounding direction it was read in and its token
     const_folds : array<CFloatValue>        //!< the folded values of `const` arithmetic objects (`CId.fold_at`)
     ref_folds : table<uint64; tuple<at : int; name : string>> //!< per reference node built (by its address), the folded value of the `const` object it names and that object's C-IR name
+    const_inits : array<CConstInit>         //!< what clang's evaluator reads of `const` aggregates and pointers (`CId.init_at`)
+    ref_inits : table<uint64; tuple<at : int; name : string>> //!< per reference node built (by its address), the initializer of the `const` aggregate or pointer it names and that object's C-IR name
+    linked_folds : table<string; int2>      //!< per C-IR name of a `const` object of static storage, its `CId.fold_at` and `CId.init_at`, which a redeclaration takes
     vla_sizes : bool                        //!< a block's automatic object or typedef is declared: an array size no integer constant expression gives is a variable-length array, never folded
     tu_prefix : string              //!< the unit's file stem as an identifier, a file static's prefix
     linkage_names : table<string; string>   //!< a name with internal linkage to its C-IR name
@@ -179,6 +195,9 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.float_spellings |> clear()
     b.const_folds |> clear()
     b.ref_folds |> clear()
+    b.const_inits |> clear()
+    b.ref_inits |> clear()
+    b.linked_folds |> clear()
     b.switch_t = -1
     b.typedef_aligns |> clear()
     b.untyped |> clear()

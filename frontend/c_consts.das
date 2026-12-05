@@ -727,22 +727,41 @@ def c_fold_constants(var r : CIr; var x : CirExpr?&) {
     }
 }
 
-//! The value of `const`, not `volatile`, arithmetic object `sym` of pool type `t` initialized by
-//! `x`, recorded where clang's evaluator folds it, for an initializer reading the object
-//! (`c_fold_float`).
+//! The value of `const`, not `volatile`, object `sym` of pool type `t` initialized by `x`, recorded
+//! where clang's evaluator reads it, for an expression reading the object (`c_fold_float`, `c_fold`):
+//! an arithmetic object's folded value, an aggregate's or a pointer's initializer; an object of
+//! static storage's under its C-IR name too, for its redeclarations.
 def c_fold_const_object(var r : CIr; sym : int; t : int; x : CirExpr?) {
-    let constant = (r.quals[t] & C_CONST) != 0 && (r.quals[t] & C_VOLATILE) == 0
-    return if (x == null || x.e == "init_list" || !constant || !key_exists(r.ids, sym))
+    return if (x == null || !key_exists(r.ids, sym) || !c_const_object(r, t))
     var f : CFloatValue
     var i = 0l
-    if (is_int(r, t) && c_fold(r, x, i)) {
+    let k = kind_of(r, t)
+    if (k == "array" || k == "struct" || k == "union" || k == "ptr") {
+        r.const_inits |> emplace(c_const_init(r, t, x))
+        r.ids[sym].init_at = length(r.const_inits) - 1
+    } elif (x.e == "init_list") {
+        return
+    } elif (is_int(r, t) && c_fold(r, x, i)) {
         r.const_folds |> emplace(c_float_of_int(i, !r.pool[unq(r, t)].is_signed))
+        r.ids[sym].fold_at = length(r.const_folds) - 1
     } elif (is_float(r, t) && c_fold_float(r, x, f)) {
         r.const_folds |> emplace(f)
+        r.ids[sym].fold_at = length(r.const_folds) - 1
     } else {
         return
     }
-    r.ids[sym].fold_at = length(r.const_folds) - 1
+    if (!r.ids[sym].automatic) {
+        r.linked_folds[r.ids[sym].name] = int2(r.ids[sym].fold_at, r.ids[sym].init_at)
+    }
+}
+
+//! Whether pool type `t` is `const` and not `volatile`: an array's by its innermost element type.
+def c_const_object(r : CIr; t : int) : bool {
+    var e = t
+    while (kind_of(r, e) == "array") {
+        e = r.pool[unq(r, e)].elem
+    }
+    return (r.quals[e] & C_CONST) != 0 && (r.quals[e] & C_VOLATILE) == 0
 }
 
 //! Whether automatic object of pool type `t` initialized by `x` is one clang's code generation

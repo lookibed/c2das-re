@@ -801,6 +801,13 @@ def private object_declaration(var r : CIr; var p : CParser; specs, id, base, t,
         r.aligned_objects[linked] = aligned_at
     }
     let init = p.ast.nodes[id].b
+    if (init < 0 && !automatic && c_const_object(r, t)) {
+        // a redeclaration reads the value its definition's initializer gave
+        get(r.linked_folds, linked) $(defined) {
+            r.ids[sym].fold_at = defined.x
+            r.ids[sym].init_at = defined.y
+        }
+    }
     var value : CirExpr? = null
     return false if (!object_initializer(r, p, init, t, sym, global, global || is_static, value))
     if (!static_object_sections(r, p, specs, name, name_tok(p, d, p.ast.nodes[id].tok), t, local, is_static, is_extern, init < 0, value)) {

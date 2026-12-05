@@ -403,6 +403,10 @@ def test_file_scope_variable_sizes(t : T?) {
         ("void f(void) \{ float x = 1; int a[x]; }", "error: t.c:1:35: size of array has non-integer type 'float'"),
         ("int g; int a[(g, 2)];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
         ("int g; int a[(g = 1, 2)];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+        ("const union \{ int a; int b; } u = \{ 3 }; int a[u.b];", "error: t.c:1:46: variable length array declaration not allowed at file scope"),
+        ("const int k[] = \{ 3, 4 }; int a[k[2]];", "error: t.c:1:31: variable length array declaration not allowed at file scope"),
+        ("const int k[] = \{ 3, 4 }; int a[k[-1]];", "error: t.c:1:31: variable length array declaration not allowed at file scope"),
+        ("int f(void) \{ extern const int n; static int a[n]; return sizeof a; } const int n = 3;", "error: t.c:1:46: variable length array declaration cannot have 'static' storage duration"),
     ]
     for (row in rows) {
         t |> equal(types_of(row._0), row._1)
@@ -427,6 +431,19 @@ def test_folded_variable_sizes(t : T?) {
         ("int g = 4; int a[(&g, 2)];", "int:32:true:int array:0:2"),
         ("const int n = 3; int a[(n, 2.5, 4)];", "int:32:true:int array:0:4"),
         ("int a[(1.5, 2)];", "int:32:true:int array:0:2"),
+        ("struct S \{ int a, b, c; }; const struct S s = \{ .c = 5 }; int a[s.c]; int b[s.b + 1];", "tag:0 int:32:true:int array:1:5 array:1:1"),
+        ("const union \{ int a; float f; } u = \{ 3 }; int a[u.a];", "tag:0 int:32:true:int float:32 array:1:3"),
+        ("struct P \{ int x, y; }; const struct \{ struct P p; int z; } s = \{ \{ 1, 2 }, 3 }; int a[s.p.y];", "tag:0 int:32:true:int tag:1 array:1:2"),
+        ("struct P \{ int x, y; }; const struct P ps[] = \{ \{ 1, 2 }, \{ 3, 4 } }; int a[ps[1].y];", "tag:0 int:32:true:int array:0:2 array:1:4"),
+        ("const char str[] = \"abc\"; int a[str[1]]; int b[str[3] + 1];", "int:8:false:char array:0:4 int:32:true:int array:2:98 array:2:1"),
+        ("const int i = 1; const int k[] = \{ 3, 4 }; int a[k[i]];", "int:32:true:int array:0:2 array:0:4"),
+        ("const int k[4] = \{ 3, 4 }; int a[k[3] + 1];", "int:32:true:int array:0:4 array:0:1"),
+        ("const int k[] = \{ [3] = 7 }; int a[k[3]];", "int:32:true:int array:0:4 array:0:7"),
+        ("const int *const cp = 0; int a[cp == 0 ? 2 : 3];", "int:32:true:int ptr:0 array:0:2"),
+        ("int g; const int *const cp = &g; int a[cp == 0 ? 2 : 3];", "int:32:true:int ptr:0 array:0:3"),
+        ("int g; const int *const cp = &g; const int n = 2; int a[(cp, n)];", "int:32:true:int ptr:0 array:0:2"),
+        ("const int n = 3; int f(void) \{ extern const int n; static int a[n]; return sizeof a; }", "int:32:true:int func:0::false array:0:3 int:64:false:unsigned long"),
+        ("struct S \{ int a, b; }; const struct S s = \{ 1, 2 }; struct T \{ int m[s.b]; } t;", "tag:0 int:32:true:int tag:1 array:1:2"),
     ]
     for (row in rows) {
         t |> equal(types_of(row._0), row._1)
