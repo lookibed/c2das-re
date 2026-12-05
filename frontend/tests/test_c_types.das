@@ -636,6 +636,7 @@ def test_attribute_startup_sections(t : T?) {
     let m42 = "\nint main(void) \{ return 42; \}"
     // probes: j2g_doubt_init_array_noweak, j2h_sec_init_array_used, j2h_sec_init_array_prio, j2h_sec_fini_array, j2h_sec_preinit_array, j2h_sec_ctors, j2h_sec_dtors,
     // j2h_sec_init_array_block, j2h_sec_init_fn; j2g_doubt_init_array, j2g_doubt_init_array_ext, j2g_doubt_fini_array, j2g_doubt_ctors, j2g_doubt_init_array_block
+    // both refusals of a unit stand at its end, the first in the source reported: the last row's `weakref`, where Dumper A refuses it (probe: j2g_doubt_init_array, Dumper A 3:29)
     for (row in [("{fn}__attribute__((used, section(\".init_array\"))) static void (*fp)(void) = k;", "2:22: the attribute 'section'"),
                  ("{fn}__attribute__((used, section(\".fini_array\"))) static void (*fp)(void) = k;", "2:22: the attribute 'section'"),
                  ("{fn}__attribute__((section(\".preinit_array\"))) void (*fp)(void) = k;", "2:16: the attribute 'section'"),
@@ -648,7 +649,7 @@ def test_attribute_startup_sections(t : T?) {
                  ("{fn}int f(void) \{ __attribute__((section(\".init_array\"))) static void (*fp)(void) = k; return 0; \}", "2:30: the attribute 'section'"),
                  ("{fn}__attribute__((used, section(\".CRT$XCU\"))) static void (*fp)(void) = k;", "2:22: the attribute 'section'"),
                  ("{fn}__attribute__((section(\".init_array\"))) static void (*fp)(void) = k;\nint g(void) \{ return fp != 0; \}", "2:16: the attribute 'section'"),
-                 ("static int v __attribute__((weakref(\"x\")));\nstatic void h(void) \{ (void)(&v != 0); \}\n__attribute__((used, section(\".init_array\"))) static void (*fp)(void) = h;", "3:22: the attribute 'section'")]) {
+                 ("static int v __attribute__((weakref(\"x\")));\nstatic void h(void) \{ (void)(&v != 0); \}\n__attribute__((used, section(\".init_array\"))) static void (*fp)(void) = h;", "1:29: the attribute 'weakref'")]) {
         t |> equal(types_of("{row._0}{m42}"), "error: t.c:{row._1}{tail}", row._0)
     }
     // a file-scope static nothing names and no `used` marks clang does not emit, so no startup call is lost (probe: j2h_sec_init_array)
@@ -695,6 +696,71 @@ def test_attribute_aligned_objects(t : T?) {
                  "typedef int ai __attribute__((aligned(64)));\nai x;\nint f(void) \{ return x + 1; \}",
                  "int f(char c, int p __attribute__((aligned(64)))) \{ return c + p * 3; \}"]) {
         let got = types_of("{row}{m}")
+        t |> equal(find(got, "error"), -1, "{row}: {got}")
+    }
+}
+
+[test(description = "a `#pragma clang section` placing a function definition or an object of static storage in a section the C runtime calls through is refused at the name as the `section` attribute is: an object's kind picks the pragma's section - `bss` for a zero one, `data` for another, `rodata` or `relro` for a `const` one by its relocation - an `extern` declaration's pragma not reaching the definition; a reset, a plain name, an explicit `section`, a prototype, another kind's section and an unnamed static convert")]
+def test_attribute_pragma_sections(t : T?) {
+    let tail = "` gives it, which acts outside the C-IR, is not typed yet"
+    let k = "static void k(void) \{ \}\n"
+    let m42 = "\nint main(void) \{ return 42; \}"
+    // probes: j2i_p24_section_pragma_clang, j2i_r02_pragma_section_fini, j2i_r03_pragma_section_text_init, j2i_pr_bss_zero, j2i_pr_static_ref, j2i_pr_block_static,
+    // j2i_pr_const_relro (native runs the function or crashes; main converts without it)
+    for (row in [("{k}#pragma clang section data=\".init_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"{m42}", "3:8: `fp`: the section '.init_array"),
+                 ("{k}#pragma clang section data=\".fini_array\"\nvoid (*fp)(void) = k;{m42}", "3:8: `fp`: the section '.fini_array"),
+                 ("#pragma clang section text=\".init\"\nvoid hook(void) \{ \}\n#pragma clang section text=\"\"{m42}", "2:6: `hook`: the section '.init"),
+                 ("#pragma clang section bss=\".init_array\"\nvoid (*fp)(void);{m42}", "2:8: `fp`: the section '.init_array"),
+                 ("{k}#pragma clang section data=\".init_array\"\nstatic void (*fp)(void) = k;\n#pragma clang section data=\"\"\nint main(void) \{ return fp != 0; \}", "3:15: `fp`: the section '.init_array"),
+                 ("{k}#pragma clang section data=\".init_array\"\nint main(void) \{ static void (*fp)(void) = k; return fp != 0; \}", "3:32: `fp`: the section '.init_array"),
+                 ("{k}#pragma clang section relro=\".init_array\"\nvoid (*const fp)(void) = k;{m42}", "3:14: `fp`: the section '.init_array")]) {
+        t |> equal(types_of(row._0), "error: t.c:{row._1}' a `#pragma clang section{tail}", row._0)
+    }
+    // probes: j2i_pr_bss_data_obj, j2i_pr_reset, j2i_pr_text_proto_only, j2i_pr_static_unref, j2i_pr_attr_overrides, j2i_pr_plain, j2i_pr_const_rodata_only,
+    // j2i_pr_extern_then_def (clang leaves the definition in .data): converted output = native
+    for (row in ["{k}#pragma clang section bss=\".init_array\"\nvoid (*fp)(void) = k;{m42}", "{k}#pragma clang section data=\".init_array\"\n#pragma clang section data=\"\"\nvoid (*fp)(void) = k;{m42}",
+                 "#pragma clang section text=\".init\"\nvoid hook(void);\n#pragma clang section text=\"\"\nvoid hook(void) \{ \}{m42}", "{k}#pragma clang section data=\".init_array\"\nstatic void (*fp)(void) = k;{m42}",
+                 "{k}#pragma clang section data=\".init_array\"\n__attribute__((section(\"hk\"))) void (*fp)(void) = k;{m42}",
+                 "#pragma clang section data=\".mydata\" bss=\".mybss\" text=\".mytext\"\nint g = 40;\nint z;\nint add(int a) \{ return a + g + z; \}{m42}",
+                 "{k}#pragma clang section rodata=\".init_array\"\nvoid (*const fp)(void) = k;{m42}",
+                 "{k}#pragma clang section data=\".init_array\"\nextern void (*fp)(void);\n#pragma clang section data=\"\"\nvoid (*fp)(void) = k;{m42}"]) {
+        let got = types_of(row)
+        t |> equal(find(got, "error"), -1, "{row}: {got}")
+    }
+}
+
+[test(description = "an attribute on any declaration of a file-scope name before its definition is the name's: `used` on another declaration makes a static in a startup section emitted, the latest declaration's `section` is the one clang emits it in, `constructor` and `aligned` on an earlier declaration act; one after the definition clang drops, warning that it must precede it, so it converts - `destructor`, `unavailable`, `weak`, `used`, `constructor`, `section`, `aligned` alike; `main` as an `alias` of an `alias` is refused at the chain's first")]
+def test_attribute_redeclarations_merged(t : T?) {
+    let tail = ", which acts outside the C-IR, is not typed yet"
+    let k = "static void k(void) \{ \}\n"
+    let m42 = "\nint main(void) \{ return 42; \}"
+    // probes: j2i_r04_used_on_earlier_decl, j2i_r06_fn_used_proto, j2i_m_used_later_decl, j2i_m_section_later_startup, j2i_r07_used_tentative_then_def,
+    // j2i_d_section_after_tentative, j2i_m_ctor_later_decl, j2i_d_dtor_before_def, j2i_p10_alias_alias_main, j2i_f6_alias_chain_ext
+    for (row in [("{k}static void (*fp)(void) __attribute__((used));\n__attribute__((section(\".init_array\"))) static void (*fp)(void) = k;{m42}", "3:16: the attribute 'section'"),
+                 ("static void k(void) __attribute__((used));\n__attribute__((section(\".init\"))) static void k(void) \{ \}{m42}", "2:16: the attribute 'section'"),
+                 ("{k}static void (*fp)(void) __attribute__((section(\".init_array\")));\nstatic void (*fp)(void) __attribute__((used));\nstatic void (*fp)(void) = k;{m42}", "2:40: the attribute 'section'"),
+                 ("{k}void (*gp)(void) __attribute__((section(\".data.y\")));\nvoid (*gp)(void) __attribute__((section(\".init_array\"))) = k;{m42}", "3:33: the attribute 'section'"),
+                 ("{k}void (*fp)(void);\nvoid (*fp)(void) __attribute__((section(\".init_array\")));\nvoid (*fp)(void) = k;{m42}", "3:33: the attribute 'section'"),
+                 ("static void init(void);\nstatic void init(void) __attribute__((constructor));\nstatic void init(void) \{ \}{m42}", "2:39: the attribute 'constructor'"),
+                 ("static void d(void) __attribute__((destructor));\nstatic void d(void) \{ \}{m42}", "1:36: the attribute 'destructor'"),
+                 ("int real_main(void) \{ return 42; \}\nint mid(void) __attribute__((alias(\"real_main\")));\nint main(void) __attribute__((alias(\"mid\")));", "2:30: the attribute 'alias'"),
+                 ("int real_main(void) \{ return 42; \}\nint mid(void) __attribute__((alias(\"real_main\")));\nint top(void) __attribute__((alias(\"mid\")));\nint main(void) __attribute__((alias(\"top\")));", "2:30: the attribute 'alias'")]) {
+        t |> equal(types_of(row._0), "error: t.c:{row._1}{tail}", row._0)
+    }
+    // probes: j2i_m_aligned_extern_first, j2i_m_aligned_tentative_first: an earlier declaration's `aligned` is the object's
+    let aligned = ": an alignment past its type's on an object whose address the unit takes is not typed yet"
+    t |> equal(types_of("extern int big;\nint *p = &big;\nint big __attribute__((aligned(4096))) = 5;{m42}"), "error: t.c:3:5: `big`{aligned}")
+    t |> equal(types_of("int big __attribute__((aligned(4096)));\nint big = 5;\nint *p = &big;{m42}"), "error: t.c:1:5: `big`{aligned}")
+    // probes: j2i_q11_dtor_after_def, j2i_d_after_def_all, j2i_d_aligned_after_def, j2i_d_used_after_def_static, j2i_r05_section_on_later_decl, j2i_m_section_later_plain,
+    // j2i_f6_alias_mid_unused: converted output = native
+    for (row in ["static void d(void) \{ \}\nstatic void d(void) __attribute__((destructor));{m42}",
+                 "int f(void) \{ return 42; \}\nint f(void) __attribute__((unavailable));\nint g(void) \{ return 1; \}\nint g(void) __attribute__((weak, used, constructor, section(\".init_array\"), deprecated));\nint main(void) \{ return f() + g(); \}",
+                 "int big = 5;\nint big __attribute__((aligned(4096)));\nint *p = &big;{m42}",
+                 "{k}__attribute__((section(\".init_array\"))) static void (*fp)(void) = k;\nstatic void (*fp)(void) __attribute__((used));{m42}",
+                 "{k}__attribute__((used)) static void (*fp)(void) = k;\nstatic void (*fp)(void) __attribute__((section(\".init_array\")));{m42}",
+                 "{k}void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid (*fp)(void) __attribute__((section(\".data.x\"))) = k;{m42}",
+                 "int real_main(void) \{ return 0; \}\nint mid(void) __attribute__((alias(\"real_main\")));{m42}"]) {
+        let got = types_of(row)
         t |> equal(find(got, "error"), -1, "{row}: {got}")
     }
 }

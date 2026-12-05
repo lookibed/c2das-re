@@ -584,6 +584,80 @@ def private alignment_unread(var r : CIr; var p : CParser; specs, id : int) : bo
     return false
 }
 
+// the section a `#pragma clang section` of kind `kind` in force at token `tok` names, "" for none
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private pragma_section(p : CParser; kind : string; tok : int) : string {
+    var name = ""
+    for (e in p.unit.pp.clang_sections) {
+        break if (tok < 0 || c_token_index(p.unit, e.emitted) > tok)
+        if (e.kind == kind) {
+            name = e.name
+        }
+    }
+    return name
+}
+
+// whether static initializer `x` is all zero, as clang's code generation reads it: 1 for none or
+// zero, 0 for a value or an address, -1 where the builder cannot tell
+def private zero_initializer(x : CirExpr?) : int {
+    return 1 if (x == null)
+    if (x.e == "int_lit") {
+        return x.v == "0" ? 1 : 0
+    } elif (x.e == "un" && x.op == "addr") {
+        return 0
+    } elif (x.e == "cast") {
+        return x.cast_kind == "ArrayToPointerDecay" || x.cast_kind == "FunctionToPointerDecay" ? 0 : zero_initializer(x.a)
+    } elif (x.e == "init_list") {
+        var all = 1
+        for (item in x.init_items) {
+            let z = zero_initializer(item.v)
+            return 0 if (z == 0)
+            all = z < 0 ? -1 : all
+        }
+        return all
+    }
+    return -1
+}
+
+// whether static initializer `x` holds an address, which a `const` object's relocation reads
+def private holds_address(x : CirExpr?) : bool {
+    return false if (x == null)
+    return true if ((x.e == "un" && x.op == "addr") || (x.e == "cast" && (x.cast_kind == "ArrayToPointerDecay" || x.cast_kind == "FunctionToPointerDecay")))
+    for (item in x.init_items) {
+        return true if (holds_address(item.v))
+    }
+    return holds_address(x.a)
+}
+
+// false with the refusal set when a `#pragma clang section` places object `name` of static storage
+// and pool type `t`, initialized by `init`, declared at name token `tok`, in a section the C runtime
+// calls through: a definition takes the pragma's sections in force at its name, an `extern`
+// declaration's not reaching it, and an explicit `section` overrides them; the object's kind picks one -
+// `rodata` or `relro` for a `const` one, by its relocation, `bss` for a zero one, `data` for
+// another. A block's `static` is refused at once, a file-scope name noted for the unit's end
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private object_pragma_section(var r : CIr; p : CParser; name : string; tok, t : int; in_block, declaration_only : bool; init : CirExpr?) : bool {
+    return true if (declaration_only || (!in_block && key_exists(r.explicit_sections, name)))
+    let zero = zero_initializer(init)
+    let constant = (r.quals[t] & C_CONST) != 0 || (r.pool[r.unqualified[t]].k == "array" && (r.quals[r.pool[r.unqualified[t]].elem] & C_CONST) != 0)
+    var startup = ""
+    for (kind in ["bss", "data", "rodata", "relro"]) {
+        let picked = constant ? kind == (holds_address(init) ? "relro" : "rodata") : kind == "bss" ? zero != 0 : kind == "data" && zero != 1
+        let section = pragma_section(p, kind, tok)
+        if (picked && empty(startup) && c_startup_section_name(section)) {
+            startup = section
+        }
+    }
+    return true if (empty(startup))
+    if (in_block) {
+        c_refuse(r, p, tok, "`{name}`: the section '{startup}' a `#pragma clang section` gives it, which acts outside the C-IR,")
+        return false
+    }
+    r.startup_sections[name] = tok
+    r.pragma_placed[tok] = startup
+    return true
+}
+
 // the token an object of pool type `t` is refused at once the unit takes its address, declared by
 // specifiers `specs` of pool type `base`, attribute list `after` and declarator `d` named at `name`,
 // when an alignment past its type's places it: its own largest `aligned` (at that attribute where
@@ -760,8 +834,9 @@ def private judged(var r : CIr; var p : CParser; specs, id : int; site : CAttrSi
     let decl = CAttrDecl(site = site, defined = key_exists(r.defined_names, name), internal = internal, local = local, thread_local = has_storage(p, specs, CTok.THREAD_LOCAL), name = name, t = t,
                          initialized = site == CAttrSite.STATIC_OBJECT && p.ast.nodes[id].b >= 0, body = body, at = name_tok(p, p.ast.nodes[id].a, p.ast.nodes[id].tok),
                          external = has_storage(p, specs, CTok.EXTERN))
+    let dropped = !local && (site == CAttrSite.FUNCTION || site == CAttrSite.STATIC_OBJECT) && c_attribute_after_definition(r, name, "unavailable")
     return false if (!c_judged_attributes(r, p, specs, id, decl))
-    if (site != CAttrSite.TYPEDEF) {
+    if (site != CAttrSite.TYPEDEF && !dropped) {
         note_unavailable(r, p, specs, id, site == CAttrSite.AUTOMATIC || (local && has_storage(p, specs, CTok.STATIC)))
     }
     return true
@@ -835,6 +910,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let declared = c_declarator_type(r, p, base, d, false, init_node)
         r.vla_sizes = false
         var t = c_sized_by_initializer(r, p, declared, d, init_node)
+        let after_definition = !local && c_attribute_after_definition(r, name, "aligned")
         return false if (t < 0 || !judged(r, p, n.a, id, declaration_site(r, t, typedef_decl, local && !is_static && !is_extern), local, t))
         r.anchor_at = at
         if (typedef_decl) {
@@ -852,16 +928,26 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         }
         t = object_type(r, p, t, id, local, is_extern)
         return false if (t < 0 || !alignment_unread(r, p, n.a, id))
-        let aligned_at = raised_alignment(r, p, n.a, p.ast.nodes[id].d, d, base, t, name_tok(p, d, p.ast.nodes[id].tok), false)
+        let automatic = local && !is_static && !is_extern
+        let aligned_at = (automatic || !after_definition) ? raised_alignment(r, p, n.a, p.ast.nodes[id].d, d, base, t, name_tok(p, d, p.ast.nodes[id].tok), false) : -1
         return false if (aligned_at == -2)
         let ti = c_types_use(r, t)
         let global = empty(fn)
         let linked = object_name(r, p, name, global, is_static, is_extern, p.ast.nodes[id].tok)
         return false if (empty(linked))
-        c_ir_bind(r, sym, CId(t = t, old_style = -1, name = linked, automatic = !global && !is_static && !is_extern, thread_local = has_storage(p, n.a, CTok.THREAD_LOCAL), aligned_at = aligned_at))
+        c_ir_bind(r, sym, CId(t = t, old_style = -1, name = linked, automatic = automatic, thread_local = has_storage(p, n.a, CTok.THREAD_LOCAL), aligned_at = aligned_at))
+        if (aligned_at >= 0 && !automatic && !key_exists(r.aligned_objects, linked)) {
+            // an `aligned` on any declaration before the definition is the object's, read by the references to its C-IR name
+            r.aligned_objects[linked] = int2(aligned_at, r.pool[r.unqualified[t]].k == "array" ? 1 : 0)
+        }
         let init = p.ast.nodes[id].b
         var value : CirExpr? = null
         return false if (!object_initializer(r, p, init, t, sym, global, global || is_static, value))
+        let static_storage = global || is_static || is_extern
+        if (static_storage && !has_storage(p, n.a, CTok.THREAD_LOCAL) && !object_pragma_section(r, p, name, name_tok(p, d, p.ast.nodes[id].tok), t, local && is_static, is_extern && init < 0, value)) {
+            delete_expr(value)
+            return false
+        }
         var dims <- table_dims(r, p, d, t)
         var g = new CirDecl(k = "global", name = linked, c_name = name, t = ti, is_static = key_exists(r.linkage_names, name), init = value, loc = at)
         g.dims <- dims
@@ -1219,6 +1305,12 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     return false if (empty(linked))
     var cd = new CirDecl(k = "func", name = linked, c_name = name, t = ti, is_static = key_exists(r.linkage_names, name), loc = loc_of(p, name_tok(p, d, n.tok)))
     r.declared[sym] = true
+    let text = pragma_section(p, "text", name_tok(p, d, n.tok))
+    if (c_startup_section_name(text) && !key_exists(r.explicit_sections, name)) {
+        // a function definition takes the text section of the pragma in force at its name, an explicit `section` overriding it
+        r.startup_sections[name] = name_tok(p, d, n.tok)
+        r.pragma_placed[name_tok(p, d, n.tok)] = text
+    }
     if (old_style) {
         var none : array<int>
         c_ir_bind(r, sym, CId(t = c_function(r, r.pool[t].ret, none, false), is_function = true, old_style = t, name = linked))
@@ -1377,7 +1469,7 @@ def private first_reference(r : CIr; linked : table<string; int>; x : CirExpr?; 
     return at if (x == null)
     var first = at
     if (x.e == "ref") {
-        let aligned = r.aligned_refs?[intptr(x)] ?? int2(-1, 0)
+        let aligned = (r.automatic_refs?[intptr(x)] ?? false) ? r.aligned_refs?[intptr(x)] ?? int2(-1, 0) : r.aligned_objects?[x.name] ?? int2(-1, 0)
         first = earliest(first, (r.automatic_refs?[intptr(x)] ?? false) ? -1 : linked?[x.name] ?? -1)
         first = address || aligned.y != 0 ? earliest(first, aligned.x) : first
     }
@@ -1407,16 +1499,29 @@ def private first_reference_in(r : CIr; linked : table<string; int>; s : CirStmt
 
 // false with the refusal set at the first `alias` or `weakref` the unit converts on whose name a
 // reference anywhere in the unit names, run or not, or that declares `main` with external linkage,
-// the name the C runtime calls; or at the `section` of a static in a section the C runtime calls
-// through that a reference names
+// the name the C runtime calls; at the `section`, or the name a `#pragma clang section` placed, of a
+// name in a section the C runtime calls through that clang emits - an external or `used` one, a
+// static a reference names; or at an object `CId.aligned_at` marks whose address a reference takes
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def private references_unread(var r : CIr; p : CParser) : bool {
-    return true if (empty(r.references) && empty(r.startup_statics) && empty(r.aligned_names))
+    return true if (empty(r.references) && empty(r.startup_sections) && empty(r.aligned_names))
     var linked <- {for (c_name, t in keys(r.references), values(r.references)); r.linkage_names?[c_name] ?? c_name => t}
-    for (c_name, t in keys(r.startup_statics), values(r.startup_statics)) {
-        linked[r.linkage_names?[c_name] ?? c_name] = t
-    }
     var at = key_exists(r.linkage_names, "main") ? -1 : r.references?["main"] ?? -1
+    var callee = at >= 0 ? r.alias_targets?["main"] ?? "" : ""
+    for (_ in range(length(r.alias_targets))) {
+        // the C runtime calls every `alias` of the chain `main` names
+        break if (!key_exists(r.references, callee))
+        at = earliest(at, r.references?[callee] ?? -1)
+        callee = r.alias_targets?[callee] ?? ""
+    }
+    for (c_name, t in keys(r.startup_sections), values(r.startup_sections)) {
+        if (key_exists(r.linkage_names, c_name) && !key_exists(r.used_names, c_name)) {
+            // clang emits no file-scope static that nothing names and no `used` marks
+            linked[r.linkage_names?[c_name] ?? c_name] = t
+        } else {
+            at = earliest(at, t)
+        }
+    }
     for (d in r.tu.decls) {
         at = first_reference(r, linked, d.init, at)
         at = first_reference_in(r, linked, d.body, at)
@@ -1424,6 +1529,8 @@ def private references_unread(var r : CIr; p : CParser) : bool {
     return true if (at < 0)
     if (key_exists(r.aligned_names, at)) {
         c_refuse(r, p, at, "`{r.aligned_names?[at] ?? ""}`: an alignment past its type's on an object whose address the unit takes")
+    } elif (key_exists(r.pragma_placed, at)) {
+        c_refuse(r, p, at, "`{c_spelling(p.unit, at)}`: the section '{r.pragma_placed?[at] ?? ""}' a `#pragma clang section` gives it, which acts outside the C-IR,")
     } else {
         c_refuse(r, p, at, "the attribute '{c_spelling(p.unit, at)}', which acts outside the C-IR,")
     }
