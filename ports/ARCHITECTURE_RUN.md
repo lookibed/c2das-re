@@ -68,7 +68,9 @@ a file of the program's stage loses it; the program's stage, the README reading 
 the clone, is checked and written after it. `write_stage`, the one place that writes or removes a file
 of the clone, checks every staged text first and refuses one that still names such a path, each
 line logged as `<file>:<line>: <text>`; a refusal writes and removes nothing, so the clone stays as
-the last publish left it, and the program's publish fails and is not committed. The files written
+the last publish left it, and the program's publish fails and is not committed. Its commit
+(`commit_program`) holds the files the stage wrote and removed, the program's captures and the raw
+captures: a file lying in the program's folder that no stage checked stays out of it. The files written
 outside the clone (the conversion's stamp, a
 PureDOOM sync record) pass `write_work` alone. A verbatim record is exempt (`verbatim_record`):
 the raw captures the top-level README copies (`RAW_CAPTURES`, at the clone's top only) and a program's

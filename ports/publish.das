@@ -1163,12 +1163,45 @@ def private criteria_section(var section : string&) : bool {
 //! c2das-re's raw captures, each copied into the clone under its own path when present
 let RAW_CAPTURES <- [COMPARE_CAPTURE, CRITERIA_CAPTURE, "perf/results_linux.json", "perf/results_method_linux.json", "perf/dasprofile_linux.json"]
 
-def private commit_program(name : string; repo : string; gen : Generation) : bool {
+//! the clone's files one program's stage writes and removes, each relative to the clone: what its
+//! commit holds beside the program's captures and the raw captures
+struct StagedPaths {
+    written : array<string>
+    removed : array<string>
+}
+
+// `stage` written through `write_stage`, the files it writes and removes into `paths` first
+def private write_program_stage(var stage : Stage; repo : string; var paths : StagedPaths&) : bool {
+    paths.written <- [for (w in stage.writes); relative_to(w.path, repo)]
+    paths.removed <- [for (path in stage.removals); relative_to(path, repo)]
+    return write_stage(stage, repo)
+}
+
+// the program `name` committed: the files its stage wrote and removed (`paths`), its
+// `perf/capture_*.json` and the raw captures the clone holds; any other file of its folder, one a
+// stage never checked, stays out of the commit
+[arch(at="ARCHITECTURE_RUN.md#no-local-paths")]
+def private commit_program(name : string; repo : string; gen : Generation; paths : StagedPaths) : bool {
     var out : string
-    var paths <- ["add", "-A", "{name}/", "README.md"]
-    paths |> push_from([for (rel in RAW_CAPTURES); rel; where fexist(path_join(repo, rel))])
-    if (git_in(repo, paths, out) != 0) {
+    let perf = path_join(repo, "{name}/perf")
+    var captures : array<string>
+    if (stat(perf).is_dir) {
+        dir(perf) $(file) {
+            if (verbatim_record("{name}/perf/{file}", array<string>())) {
+                captures |> push("{name}/perf/{file}")
+            }
+        }
+    }
+    var add <- ["add", "--"]
+    add |> push_from(paths.written, captures, [for (rel in RAW_CAPTURES); rel; where fexist(path_join(repo, rel))])
+    if (git_in(repo, add, out) != 0) {
         to_log(LOG_ERROR, "{name}: git add failed: {out}\n")
+        return false
+    }
+    var rm <- ["rm", "-q", "--cached", "--ignore-unmatch", "--"]
+    rm |> push_from(paths.removed)
+    if (!empty(paths.removed) && git_in(repo, rm, out) != 0) {
+        to_log(LOG_ERROR, "{name}: git rm failed: {out}\n")
         return false
     }
     if (git_in(repo, ["diff", "--cached", "--quiet"], out) == 0) {
@@ -1583,13 +1616,14 @@ def private publish_projects(args : Args; projects : array<Project>; repo : stri
             failures |> push("{p.name}: the top-level README was not written")
             continue
         }
-        if (!write_stage(stage, repo)) {
+        var paths : StagedPaths
+        if (!write_program_stage(stage, repo, paths)) {
             failures |> push("{p.name}: a file of its directory was not written (the log names it)")
             continue
         }
         to_log(LOG_INFO, "{p.name}: published into {path_join(repo, p.name)}\n")
         published++
-        if (args.commit && !commit_program(p.name, repo, gen)) {
+        if (args.commit && !commit_program(p.name, repo, gen, paths)) {
             failures |> push("{p.name}: the commit failed")
         }
     }
@@ -1646,13 +1680,14 @@ def private flags_hold(args : Args; var lanes : array<string>) : bool {
 def private publish_and_commit_port(args : Args; port : Port; lanes : array<string>; repo : string; var failures : array<string>; var published : int&) {
     var gen : Generation
     var inscope stage : Stage
-    if (!publish_program(stage, args, port, lanes, repo, gen) || !publish_top_readme(stage, repo, failures) || !write_stage(stage, repo)) {
+    var paths : StagedPaths
+    if (!publish_program(stage, args, port, lanes, repo, gen) || !publish_top_readme(stage, repo, failures) || !write_program_stage(stage, repo, paths)) {
         failures |> push("{port.name}: the publish failed (its log names why)")
         return
     }
     to_log(LOG_INFO, "{port.name}: published into {path_join(repo, port.name)}\n")
     published++
-    if (args.commit && !commit_program(port.name, repo, gen)) {
+    if (args.commit && !commit_program(port.name, repo, gen, paths)) {
         failures |> push("{port.name}: the commit failed")
     }
 }
@@ -1882,13 +1917,14 @@ def private publish_and_commit_puredoom(args : Args; repo : string; var failures
     }
     var gen : Generation
     var inscope stage : Stage
-    if (!publish_puredoom(stage, args, repo, gen) || !publish_top_readme(stage, repo, failures) || !write_stage(stage, repo)) {
+    var paths : StagedPaths
+    if (!publish_puredoom(stage, args, repo, gen) || !publish_top_readme(stage, repo, failures) || !write_program_stage(stage, repo, paths)) {
         failures |> push("{PUREDOOM}: the publish failed (its log names why)")
         return
     }
     to_log(LOG_INFO, "{PUREDOOM}: published into {path_join(repo, PUREDOOM)}\n")
     published++
-    if (args.commit && !commit_program(PUREDOOM, repo, gen)) {
+    if (args.commit && !commit_program(PUREDOOM, repo, gen, paths)) {
         failures |> push("{PUREDOOM}: the commit failed")
     }
 }
