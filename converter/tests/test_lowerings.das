@@ -295,6 +295,19 @@ def test_startup_sections(t : T?) {
     // probes: records fix-silent-121 d_first (a later `section` moves the object out of the table, native 42), a pragma naming another section, an unemitted static, a pragma in `#if 0` or a comment, a `section` over the pragma
     let pragma_kept = "#include <stdio.h>\nstatic void k(void) \{ printf(\"k|\"); \}\nextern void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid (*fp)(void) __attribute__((section(\"mydata\"))) = k;\n#pragma clang section data=\"mydata\" text=\".text.boot\"\nvoid (*gp)(void) = k;\nstatic int boot(void) \{ return 7; \}\n#pragma clang section data=\".init_array\" text=\"\"\nstatic void (*quiet)(void) = k;\n__attribute__((section(\"mydata\"))) void (*hp)(void) = k;\n#pragma clang section data=\"\"\n#if 0\n#pragma clang section data=\".init_array\"\n#endif\n/* #pragma clang section data=\".init_array\" */\nvoid (*ip)(void) = k;\nint main(void) \{ fp(); gp(); hp(); ip(); printf(\"%d|42\\n\", boot()); return 0; \}\n"
     as_native(t, written_source("kept", "pragma_kept", pragma_kept, ""), path_join(work_root, "pragma_kept"))
+    rmdir_rec(work_root)
+}
+
+[test(description = "a `section` name's escapes are decoded before the table test: one that decodes to no table converts as native; a numeric escape, which clang refuses in the attribute, fails with clang's error at clang's place", timeout = 1200)]
+def test_startup_section_escapes(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_startup_section_escapes", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let k = "static void k(void) \{ \}\n"
+    let m42 = "\nint main(void) \{ return 42; \}\n"
     // probes: records fix-silent-121 esc_bs, fix-silent-12x s7 d_init_bs, d_pragma_bs: a name whose escapes decode to no table is an ordinary section (native 7|42)
     let escaped_kept = "#include <stdio.h>\nstatic void k(void) \{ printf(\"7|\"); \}\n__attribute__((used, section(\"my\\\\data\"))) static void (*a)(void) = k;\n__attribute__((used, section(\".init\\\\_array\"))) static void (*b)(void) = k;\n#pragma clang section data=\"my\\\\data\"\nvoid (*c)(void) = k;\n#pragma clang section data=\"\"\nint main(void) \{ a(); printf(\"%d\\n\", 42); return 0; \}\n"
     as_native(t, written_source("kept", "escaped_kept", escaped_kept, ""), path_join(work_root, "escaped_kept"))

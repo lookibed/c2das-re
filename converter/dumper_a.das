@@ -5976,46 +5976,11 @@ def private check_section(var d : Dumper; js : JsonValue?; file_scope : bool) : 
     return true
 }
 
-// the section `name` a `#pragma clang section` sets for `keyword` (`data`, `text`, ...), its
-// string literals joined, read where clang puts the implicit attribute `attr` it gives a
-// declaration: the keyword of a `#pragma` line, or the `_Pragma` operator whose string spells
-// one; false where the text there holds no `keyword =` followed by a literal
-def private pragma_section_name(var d : Dumper; attr : JsonValue?; keyword : string; var name : string&) : bool {
-    let at = loc_given(attr)
-    let file = at?["file"] ?? ""
-    let offset = int(at?["offset"] ?? -1l)
-    return false if (empty(file) || offset < 0)
-    if (!key_exists(d.source_texts, file)) {
-        d.source_texts[file] = stat(file).is_reg ? fread(file) : ""
-    }
-    let text = d.source_texts?[file] ?? ""
-    let stop = find(text, "\n", offset)
-    var line = slice(text, offset, stop < 0 ? length(text) : stop)
-    let expanded = d.pragma_by_use?["{file}:{offset}"] ?? ""
-    if (!empty(expanded)) {
-        line = expanded
-    } elif (starts_with(line, "_Pragma")) {
-        let words <- pragma_words(line)
-        return false if (length(words) < 3 || words[1] != "(" || !starts_with(words[2], "\""))
-        line = destringized(words[2])
-    }
-    let words <- pragma_words(line)
-    var found = false
-    for (idx in range(length(words) - 1)) {
-        continue if (words[idx] != keyword || words[idx + 1] != "=")
-        var lit = idx + 2
-        while (lit < length(words) && starts_with(words[lit], "\"")) {
-            lit++
-        }
-        found = lit > idx + 2
-        name = ""
-        for (word in words[idx + 2..lit]) {
-            var value : string
-            // a universal character name is not decoded: the name is taken as a startup table's
-            name += literal_value(slice(word, 1), value) ? value : ".init_array"
-        }
-    }
-    return found
+// the section name string literal text `raw` (between its quotes) spells: its value, or a startup
+// table's name for a universal character name, which is not decoded
+def private section_part(raw : string) : string {
+    var value : string
+    return literal_value(raw, value) ? value : ".init_array"
 }
 
 // the bytes string literal text `raw` (between its quotes) stands for into `value`: C99 6.4.4.4's
@@ -6064,6 +6029,43 @@ def private literal_value(raw : string; var value : string&) : bool {
 
 // the bytes `\a \b \f \n \r \t \v` stand for, in that order
 let private SIMPLE_ESCAPES = fixed_array<uint8>(7u8, 8u8, 12u8, 10u8, 13u8, 9u8, 11u8)
+
+// the section `name` a `#pragma clang section` sets for `keyword` (`data`, `text`, ...), its
+// string literals joined, read where clang puts the implicit attribute `attr` it gives a
+// declaration: the keyword of a `#pragma` line, or the `_Pragma` operator whose string spells
+// one; false where the text there holds no `keyword =` followed by a literal
+def private pragma_section_name(var d : Dumper; attr : JsonValue?; keyword : string; var name : string&) : bool {
+    let at = loc_given(attr)
+    let file = at?["file"] ?? ""
+    let offset = int(at?["offset"] ?? -1l)
+    return false if (empty(file) || offset < 0)
+    if (!key_exists(d.source_texts, file)) {
+        d.source_texts[file] = stat(file).is_reg ? fread(file) : ""
+    }
+    let text = d.source_texts?[file] ?? ""
+    let stop = find(text, "\n", offset)
+    var line = slice(text, offset, stop < 0 ? length(text) : stop)
+    let expanded = d.pragma_by_use?["{file}:{offset}"] ?? ""
+    if (!empty(expanded)) {
+        line = expanded
+    } elif (starts_with(line, "_Pragma")) {
+        let words <- pragma_words(line)
+        return false if (length(words) < 3 || words[1] != "(" || !starts_with(words[2], "\""))
+        line = destringized(words[2])
+    }
+    let words <- pragma_words(line)
+    var found = false
+    for (idx in range(length(words) - 1)) {
+        continue if (words[idx] != keyword || words[idx + 1] != "=")
+        var lit = idx + 2
+        while (lit < length(words) && starts_with(words[lit], "\"")) {
+            lit++
+        }
+        found = lit > idx + 2
+        name = join([for (word in words[idx + 2..lit]); section_part(slice(word, 1))], "")
+    }
+    return found
+}
 
 // the text cursor `c`'s extent spans in its file, and the file's name; "" outside a file
 def private extent_text(var d : Dumper; var c : CXCursor; var name : string&) : string {
