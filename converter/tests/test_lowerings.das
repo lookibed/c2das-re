@@ -316,7 +316,7 @@ def test_startup_section_escapes(t : T?) {
     rmdir_rec(work_root)
 }
 
-[test(description = "a `#pragma clang section` a macro's `_Pragma` spells - plain, nested, `_Pragma(#x)` of the argument, redefined between uses - is placed by the section its definition names: a startup table is refused at the macro's use, another section converts as native")]
+[test(description = "a `#pragma clang section` a macro's `_Pragma` spells - plain, nested, `_Pragma(#x)` of the argument, redefined between uses - or whose operands macros spell on the `#pragma` line - a pair, a keyword, `=`, function-like, nested, pasted, stringized - is placed by the section the expansion names: a startup table is refused at the macro's use, another section converts as native; a macro after `=` is clang's error")]
 def test_startup_section_macros(t : T?) {
     var dir_error : string
     work_root = create_temp_directory("c2das_startup_section_macros", dir_error)
@@ -338,6 +338,23 @@ def test_startup_section_macros(t : T?) {
     // probes: records fix-silent-122 s2 pm_mydata, pn_nested_mydata, pf_arg_mydata (a macro's `_Pragma` naming another section, native k|k|k|42)
     let macro_kept = "#include <stdio.h>\nstatic void k(void) \{ printf(\"k|\"); \}\n#define SEC _Pragma(\"clang section data=\\\"mydata\\\"\")\nSEC\nvoid (*fp)(void) = k;\n#define S2 SEC\nS2\nvoid (*gp)(void) = k;\n#define P(x) _Pragma(#x)\nP(clang section data=\"mydata\")\nvoid (*hp)(void) = k;\nint main(void) \{ fp(); gp(); hp(); printf(\"42\\n\"); return 0; \}\n"
     as_native(t, written_source("kept", "macro_kept", macro_kept, ""), path_join(work_root, "macro_kept"))
+    // probes: records fix-silent-12x s8 d2_table_macro, d2_head, d2_eq, d2_fn, d2_nested, d2_nested_fn, d2_residual_paste, d2_stringize (a `#pragma clang section` whose operands a macro spells, read after expansion; native 7|42, d2_nested_fn native 42 then 7| at exit)
+    for (row in [("pair", "#define SP data=\".init_array\"\n#pragma clang section SP", "3:23", ".init_array"),
+                 ("head", "#define H data=\n#pragma clang section H \".init_array\"", "3:23", ".init_array"),
+                 ("equals", "#define EQ =\n#pragma clang section data EQ \".init_array\"", "3:23", ".init_array"),
+                 ("function_like", "#define ID(x) x\n#pragma clang section ID(data)=\".init_array\"", "3:23", ".init_array"),
+                 ("nested", "#define SP data=\".init_array\"\n#define SP2 SP\n#pragma clang section SP2", "4:23", ".init_array"),
+                 ("nested_function_like", "#define ID(x) x\n#define KW ID(data)\n#pragma clang section KW = \".fini_array\"", "4:23", ".fini_array"),
+                 ("pasted", "#define CAT(a, b) a##b\n#pragma clang section CAT(da, ta)=\".init_array\"", "3:23", ".init_array"),
+                 ("stringized", "#define P(k, v) k = #v\n#pragma clang section P(data, .init_array)", "3:23", ".init_array")]) {
+        // queue row 121: a table entry a pragma's macro-spelled operands place is refused at the pragma as a `section` one
+        rejects(t, "section_pragma_operands_{row._0}", "{k}{row._1}\nvoid (*fp)(void) = k;{m42}", ".c:{row._2}: `fp`: the section '{row._3}' a `#pragma clang section` gives it, which acts outside the C-IR, is not lowered (the C runtime calls through the section '{row._3}' at startup or exit")
+    }
+    // clang refuses: a macro after `=` is not expanded (probe fix-silent-12x s8 d2_name_macro)
+    rejects(t, "section_pragma_name_macro", "{k}#define NAME \".init_array\"\n#pragma clang section data=NAME\nvoid (*fp)(void) = k;{m42}", ".c:3:28: error: expected string literal in pragma clang section")
+    // probes: records fix-silent-12x s8 d2_macro_pair, d2_redef, d2_operands_kept: macro-spelled operands naming another section convert as native
+    let operands_kept = "#include <stdio.h>\nstatic void k(void) \{ printf(\"k|\"); \}\n#define SP data=\"mydata\"\n#define ID(x) x\n#define CAT(a, b) a##b\n#pragma clang section SP\nvoid (*fp)(void) = k;\n#pragma clang section ID(data)=\".md\"\nvoid (*gp)(void) = k;\n#pragma clang section CAT(b, ss)=\".mb\"\nint z;\n#pragma clang section data=\"\" bss=\"\"\nint main(void) \{ fp(); gp(); printf(\"%d|42\\n\", z); return 0; \}\n"
+    as_native(t, written_source("kept", "operands_kept", operands_kept, ""), path_join(work_root, "operands_kept"))
     rmdir_rec(work_root)
 }
 
