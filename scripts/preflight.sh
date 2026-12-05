@@ -176,8 +176,9 @@ read -ra per_file_suites <<< "${PREFLIGHT_PER_FILE_SUITES-lua/tests}"
 # a suite's whole-run budget in seconds where dastest's default (1200) is too short on a loaded box:
 # compare/tests converts real projects in test_projects.das (13 minutes alone under load) and shares a
 # work folder, so it cannot run isolated; converter/tests runs past 1200 s on two isolated workers under
-# the full lane; PREFLIGHT_SUITE_TIMEOUTS replaces the list, `suite=seconds`
-read -ra suite_timeouts <<< "${PREFLIGHT_SUITE_TIMEOUTS-compare/tests=3600 converter/tests=2400}"
+# the full lane; ports/tests runs whole stand-in publishes in test_publish.das (15 minutes alone, past
+# 1200 s under the full lane); PREFLIGHT_SUITE_TIMEOUTS replaces the list, `suite=seconds`
+read -ra suite_timeouts <<< "${PREFLIGHT_SUITE_TIMEOUTS-compare/tests=3600 converter/tests=2400 ports/tests=2400}"
 suite_timeout() {
     local e
     for e in "${suite_timeouts[@]}"; do [ "${e%%=*}" = "$1" ] && { echo "${e#*=}"; return; }; done
