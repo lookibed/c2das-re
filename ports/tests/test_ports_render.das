@@ -746,6 +746,11 @@ def test_published_paths(t : T?) {
         let kept = "c:\\doomdata\\ \"C:\\foo\" D:\\work\\a.c C:\\Users\\someone http://x.org/Users/a/b %USERPROFILE%\\x \\\\host\\share\\a.c"
         t |> equal(published_paths(kept), kept)
     }
+    t |> run("a `/tmp/` path is one, a `mkstemp` template (one name ending in six `X`) and `/tmp/` alone are kept") @(t : T?) {
+        t |> equal(published_paths("/tmp/c2das_publish_ab12/x.das /tmp/claude-0/s/b.c /tmp/x"), "x.das b.c x")
+        let kept = "strdup(\"/tmp/chibicc-XXXXXX\") \"/tmp/.tccrunXXXXXX\" the /tmp/ folder"
+        t |> equal(published_paths(kept), kept)
+    }
 }
 
 // the raw captures the gate tests pass as the clone's top-level records
@@ -774,10 +779,10 @@ def test_local_path_lines(t : T?) {
         for (line in ["/root/+x/a", "/home/~u/a", "file:///root/x", "\"\\/root\\/x\"", "~root/x", "/tmp/claude-0/x", "`/root/a b/c`"]) {
             t |> equal(length(local_path_lines("f", line, RAW)), 1, line)
         }
-        for (line in ["/root/été/a.c", "/home/bob@corp/src/a.c", "/home/andré/src/a.c", "/root/(1)/a.c", "<td>/root/c2das-re/x.c</td>", "<code>/root/c2das-re/x.c</code>", "(see /root/x/y.c)", "[/root/x](/root/x)", "\"/root/a b/c\"", "C:\\Users\\someone\\a.c", "c:/users/someone/a.c", "C:\\\\Users\\\\someone\\\\a.c", "\\\\wsl$\\Ubuntu\\x", "/mnt/c/Users/someone/x.txt"]) {
+        for (line in ["/root/été/a.c", "/home/bob@corp/src/a.c", "/home/andré/src/a.c", "/root/(1)/a.c", "<td>/root/c2das-re/x.c</td>", "<code>/root/c2das-re/x.c</code>", "(see /root/x/y.c)", "[/root/x](/root/x)", "\"/root/a b/c\"", "C:\\Users\\someone\\a.c", "c:/users/someone/a.c", "C:\\\\Users\\\\someone\\\\a.c", "\\\\wsl$\\Ubuntu\\x", "/mnt/c/Users/someone/x.txt", "/tmp/c2das_publish_ab12/x.das", "/tmp/x"]) {
             t |> equal(length(local_path_lines("f", line, RAW)), 1, line)
         }
-        for (line in ["<root>/root/a", "c:\\doomdata\\", "D:\\work\\a.c", "http://x.org/Users/a/b"]) {
+        for (line in ["<root>/root/a", "c:\\doomdata\\", "D:\\work\\a.c", "http://x.org/Users/a/b", "-  char *path = strdup(\"/tmp/chibicc-XXXXXX\");", "the /tmp/ folder"]) {
             t |> equal(length(local_path_lines("f", line, RAW)), 0, line)
         }
         let long = "/root/" + repeat("x", 194)

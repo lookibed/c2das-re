@@ -38,14 +38,28 @@ project's publish, naming how the child ended.
 ## 3. No path of the build machine {#no-local-paths}
 
 A file the publish writes into the clone names no path of the machine that ran it: no text under
-`/root/`, `/mnt/`, a user's `/home/<user>/`, `~root/` or the agents' scratch `/tmp/claude-`
-(`ports_render.das`'s `LOCAL_ROOTS`), the root at the start of a path (after no path-name byte,
-after an option's `-`, or after `file://`, the URL then the path), a name after it, and the root
-not right after a `<placeholder>`; a JSON-escaped `\/` reads as `/`. So `/root/` alone in prose,
-`/home/alice` (a user's folder, no file of it), `<root>/root/a` and an option word holding a `/`
-(`-I/opt/root/inc`) are no path. Other `/tmp/` names are kept: upstream sources hold `mkstemp`
-templates (`/tmp/chibicc-XXXXXX`). Windows forms (`D:\...`, `\\wsl$\...`) and `/Users/` are not
-this box's and are not matched. Where a path is data the publish writes, it is closed where it
+`/root/`, `/mnt/`, a user's `/home/<user>/`, `~root/` or `/tmp/` (`ports_render.das`'s
+`LOCAL_ROOTS`), the root at the start of a path (after no path-name byte, after an option's `-`,
+or after `file://`, the URL then the path), a name after it, and the root not right after a
+`<placeholder>`; a JSON-escaped `\/` reads as `/`. A placeholder is a word of letters, digits, `-`
+and `_` in `<>` that names no HTML element (`HTML_ELEMENTS`, a closed set; the placeholders the
+texts write are not one): `<td>/root/a` and `<code>/root/a` are paths. A name runs over every byte
+a file name holds, a byte past ASCII, `@`, `(`, `,`, `=` and `!` included, and ends at a space or
+control byte, a quote or backtick, `<`, `>`, `|`, `[`, `]`, `\`, the `:` of a `PATH` list or a
+`file:line`, the `;` of a shell line, and a `)` it opened no `(` for (`/root/(1)/a.c` is one path;
+`(see /root/x/a.c)` and `[/root/x](/root/x)` keep their brackets). So `/root/` alone in prose,
+`/home/alice` (a user's folder, no file of it), `<root>/root/a`, an option word holding a `/`
+(`-I/opt/root/inc`) and a `mkstemp` template, one name after `/tmp/` ending in six `X`, which
+upstream sources hold (`/tmp/chibicc-XXXXXX`), are no path. The build machine is WSL on a Windows
+host, so a Windows user's folder and a name in it are a path too: a drive letter after no letter,
+digit or `_`, `:`, then `Users` (any case) and the user's folder, the separators `\`, a
+JSON-escaped `\\` or `/` in any mix, after `file:///` too (`C:\Users\<user>\a.c`,
+`d:/users/<user>/a.c`); and a WSL share's distribution and a name in it (`\\wsl$\<distro>\...`,
+`\\wsl.localhost\...`). `/mnt/<drive>/Users/...` is under `/mnt/`. Another drive path
+(`D:\work\a.c`) is not matched: upstream sources hold drive paths their converted modules keep
+(`c:\doomdata\` in Doom's, `"C:\foo"` in a chibicc comment), and no name tells the build machine's
+apart. A share of another host (`\\host\share`) is not matched for the same reason, and
+`%USERPROFILE%` names no folder. Where a path is data the publish writes, it is closed where it
 enters:
 
 - a converted module's `__FILE__` names a file by its path under the program root

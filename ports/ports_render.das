@@ -851,9 +851,9 @@ def render_variants(columns : array<VariantColumn>; execute_row : bool) : string
 }
 
 //! The folders a path of the build machine starts under: a text the publish writes into the clone
-//! names none (`ARCHITECTURE_RUN.md` section 3). `/tmp/claude-` is the agents' scratch; other
-//! `/tmp/` names stay, upstream sources holding `mkstemp` templates (`/tmp/chibicc-XXXXXX`).
-let LOCAL_ROOTS <- ["/root/", "/mnt/", "/home/", "~root/", "/tmp/claude-"]
+//! names none (`ARCHITECTURE_RUN.md` section 3). A `/tmp/` name is one but for a `mkstemp`
+//! template (`mkstemp_template`), which upstream sources hold (`/tmp/chibicc-XXXXXX`).
+let LOCAL_ROOTS <- ["/root/", "/mnt/", "/home/", "~root/", "/tmp/"]
 
 //! The HTML elements: a `<td>` or `<code>` right before a root is markup, no `<placeholder>`
 //! (`after_placeholder`); the element set is closed, the placeholders the texts write are not.
@@ -905,6 +905,10 @@ def private name_end(text : string; at : int; windows : bool) : int {
     return end
 }
 
+// whether `name`, the name after `/tmp/`, is a `mkstemp` template: one file name ending in six `X`
+// (`chibicc-XXXXXX`, `.tccrunXXXXXX`), no temporary file of the build machine
+def private mkstemp_template(name : string) : bool => find(name, "/") < 0 && ends_with(name, "XXXXXX")
+
 // whether the bytes of `text` before `start` end in a `<placeholder>` (`<root>/root/a` names a
 // folder `root` under the placeholder, no path of the build machine): a word of letters, digits,
 // `-` and `_` in `<>` that names no HTML element (`<td>/root/a` is a path in a table cell)
@@ -929,7 +933,7 @@ def private after_placeholder(text : string; start : int) : bool {
 // the path of the build machine at byte `at` of `text`, where `root` starts, as its start and
 // length: the root after no path byte, after an option (`-I`, the `-` of `${D:-...}`) or after
 // `file://` (the start then at `file:`), and a name after it (`/home/` a user's folder and a name
-// in it); length 0 when it is none, as `/root/` alone in
+// in it, `/tmp/` a name no `mkstemp` template); length 0 when it is none, as `/root/` alone in
 // prose, a folder `root` inside another path (`/usr/root/x`, `src/root/a.c`) or under a
 // `<placeholder>`
 def private local_path_at(text, root : string; at : int) : tuple<at : int; size : int> {
@@ -944,7 +948,12 @@ def private local_path_at(text, root : string; at : int) : tuple<at : int; size 
     let url = before == "//" && slice(text, start - 5, start) == "file:"
     let starts = empty(before) ? !after_placeholder(text, start) : url || (starts_with(before, "-") && find(before, "/") < 0)
     let name = slice(text, at + length(root), at + n)
-    let named = root == "/home/" ? find(trim_suffix(name, "/"), "/") > 0 : !empty(name) && name != "/"
+    var named = !empty(name) && name != "/"
+    if (root == "/home/") {
+        named = find(trim_suffix(name, "/"), "/") > 0
+    } elif (root == "/tmp/") {
+        named = named && !mkstemp_template(name)
+    }
     if (!starts || !named) {
         return (at = at, size = 0)
     }
