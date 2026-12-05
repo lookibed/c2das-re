@@ -316,6 +316,12 @@ struct Dumper {
     // the names the program defines (a function with a body, a variable with no `extern` or
     // with an initializer): a `weak` attribute is dropped only on one of these
     defined_names : table<string>
+    // the file-scope statics clang does not emit: no declaration marks them `used` and the unit
+    // odr-uses them nowhere
+    unemitted_names : table<string>
+    // the section name each declaration with a `section` attribute names, by its key, as clang
+    // printed it (`register_section`)
+    section_by_decl : table<string; string>
     // the records whose definition the dump's walk never meets, by index into `records`: an
     // external file's the program reaches a member, a variable or the size of (`struct tm`,
     // `struct lconv`), since the walk skips its file, and one a `typeof`, a `sizeof`, a cast or a
@@ -1197,6 +1203,33 @@ def private register_asm(var d : Dumper; var c : CXCursor) {
     let key = cursor_key(d, c)
     let earlier = d.asm_by_loc?[key] ?? ""
     d.asm_by_loc[key] = empty(earlier) ? reason : earlier
+}
+
+// the section a declaration's `section` attribute names, as clang prints the declaration: the
+// macros expanded and the string literals joined, which the JSON dump's `SectionAttr` omits
+[arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
+def private register_section(var d : Dumper; var c : CXCursor) {
+    return if (clang_Cursor_hasAttrs(c) == 0u)
+    var policy = clang_getCursorPrintingPolicy(c)
+    clang_PrintingPolicy_setProperty(policy, CXPrintingPolicyProperty.TerseOutput, 1u)
+    let printed = string(clang_getCursorPrettyPrinted(c, policy))
+    clang_PrintingPolicy_dispose(policy)
+    let open = find(printed, "section(\"")
+    return if (open < 0)
+    let close = find(printed, "\")", open)
+    d.section_by_decl[cursor_key(d, c)] = slice(printed, open + 9, close < 0 ? length(printed) : close)
+}
+
+//! Whether section `name` is one the C runtime calls through at startup or exit: `.init_array`,
+//! `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, each alone or with a `.`
+//! suffix, or msvc's `.CRT$` ones; a name clang prints with an escape is taken as one.
+[arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
+def startup_section_name(name : string) : bool {
+    return true if (starts_with(name, ".CRT$") || find(name, "\\") >= 0)
+    for (run in [".init_array", ".fini_array", ".preinit_array", ".ctors", ".dtors", ".init", ".fini"]) {
+        return true if (name == run || starts_with(name, "{run}."))
+    }
+    return false
 }
 
 let CONSTANT_P = "__builtin_constant_p"
@@ -2219,6 +2252,7 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
 def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; parent : CXCursorKind) {
     if (kind == CXCursorKind.FunctionDecl) {
         d.unit_names |> insert(string(clang_getCursorSpelling(kid)))
+        register_section(d, kid)
         if (clang_isCursorDefinition(kid) != 0u) {
             register_case_values(d, kid)
         }
@@ -2232,6 +2266,7 @@ def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; pa
         register_walked_enum(d, kid, parent)
     } elif (kind == CXCursorKind.VarDecl) {
         d.unit_names |> insert(string(clang_getCursorSpelling(kid)))
+        register_section(d, kid)
         register_dims(d, kid)
         // a variable of an external record (`struct tm ts;`) needs its layout
         register_external_type(d, clang_getCursorType(kid))
@@ -5410,6 +5445,9 @@ def attribute_spelling(kind : string) : string {
 [arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
 def private check_attributes(var d : Dumper; js : JsonValue?; owner : string = "") : bool {
     let kind = node_kind(js)
+    if (kind == "VarDecl" || kind == "FunctionDecl") {
+        return false if (!check_section(d, js, empty(owner)))
+    }
     if (kind |> ends_with("Attr") && !(js?["implicit"] ?? false) && !(js?["inherited"] ?? false)) {
         let dropped = key_exists(DROPPED_ATTRIBUTES, kind) && (kind != "WeakAttr" || key_exists(d.defined_names, owner))
         if (!dropped && !key_exists(READ_ATTRIBUTES, kind) && !key_exists(TAIL_CALL_ATTRIBUTES, kind)) {
@@ -5421,6 +5459,29 @@ def private check_attributes(var d : Dumper; js : JsonValue?; owner : string = "
     let name = kind |> ends_with("Decl") ? js?["name"] ?? owner : owner
     for (idx in range(child_count(js))) {
         if (!check_attributes(d, (js?["inner"] as _array)[idx], name)) {
+            return false
+        }
+    }
+    return true
+}
+
+// a `section` declaration `js` writes (`file_scope` at the unit's level) naming a section the C
+// runtime calls through at startup or exit fails the conversion at the attribute, the call lost,
+// where clang emits the declaration: a file-scope static only when a declaration marks it `used`
+// or the unit odr-uses it (`unemitted_names`), at -O0 as at -O2
+[arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
+def private check_section(var d : Dumper; js : JsonValue?; file_scope : bool) : bool {
+    for (idx in range(child_count(js))) {
+        let attr = (js?["inner"] as _array)[idx]
+        continue if (node_kind(attr) != "SectionAttr" || (attr?["inherited"] ?? false) || (attr?["implicit"] ?? false))
+        let key = node_key(d, js)
+        if (!key_exists(d.section_by_decl, key)) {
+            fail(d, "a `section` attribute libclang prints no section name of is not lowered", loc_of(d, attr))
+            return false
+        }
+        let name = d.section_by_decl?[key] ?? ""
+        if (startup_section_name(name) && !(file_scope && key_exists(d.unemitted_names, js?["name"] ?? ""))) {
+            fail(d, "the attribute 'section', which acts outside the C-IR, is not lowered (the C runtime calls through the section '{name}' at startup or exit, a call the converted program would lose)", loc_of(d, attr))
             return false
         }
     }
@@ -5463,11 +5524,20 @@ def private collect_defined_names(var d : Dumper; js : JsonValue?) {
     // a block-scope `extern` names a unit-level entity a hoisted static must not take; the walk
     // covers the whole AST, so it meets the top-level declarations the loop below adds again
     collect_block_externs(js, d.file_scope_names)
+    var emitted : table<string>
     for (idx in range(child_count(js))) {
         let decl = (js?["inner"] as _array)[idx]
         let kind = node_kind(decl)
         if (kind == "FunctionDecl" || kind == "VarDecl") {
-            d.file_scope_names |> insert(decl?["name"] ?? "")
+            let name = decl?["name"] ?? ""
+            d.file_scope_names |> insert(name)
+            if ((decl?["storageClass"] ?? "") == "static" && !key_exists(emitted, name)) {
+                d.unemitted_names |> insert(name)
+            }
+            if (decl?["isUsed"] ?? false) {
+                emitted |> insert(name)
+                d.unemitted_names |> erase(name)
+            }
         }
         let extern_var = kind == "VarDecl" && (decl?["storageClass"] ?? "") == "extern" && !is_present(decl?["init"])
         let body = kind == "FunctionDecl" && has_child_kind(decl, "CompoundStmt")

@@ -233,7 +233,7 @@ the declaration is dumped (`check_attributes`). The dropped list holds the attri
 nothing a das run observes: inlining and optimizer hints (`noinline`, `always_inline`, `hot`,
 `cold`, `const`, `pure`, `leaf`, `nothrow`, `malloc`, `alloc_size`), diagnostics (`unused`,
 `used`, `format`, `nonnull`, `returns_nonnull`, `warn_unused_result`, `deprecated`, `nodebug`,
-`no_instrument_function`, `fallthrough`), a symbol's `visibility` or `section`, `gnu_inline`
+`no_instrument_function`, `fallthrough`), a symbol's `visibility` or `section` (a startup or exit table's aside, below), `gnu_inline`
 (a definition the unit uses either way), `_Noreturn` and `[[noreturn]]`
 (GNU `noreturn` is part of the function type, not an attribute node), `mode` (clang has already
 given the declaration the type the mode names, `typedef int DI __attribute__((mode(DI)))` dumping
@@ -250,7 +250,7 @@ stack per call until it returns, where clang's build takes none (a chain deeper 
 `options stack` allows ends the run). Any other attribute (`cleanup`,
 `constructor`, `destructor`, `transparent_union`, `alias`, `weak` on a name the unit never
 defines) fails the conversion naming it; one clang wrote itself (`implicit`) or carried from an
-earlier declaration (`inherited`) was judged where it was written or belongs to the library.
+earlier declaration (`inherited`) was judged where it was written or belongs to the library. A `section` naming a table the C runtime calls through at startup or exit (`.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, alone or `.`-suffixed, and msvc's `.CRT$` ones, on either target) fails the conversion at the attribute (`check_section`), the call lost in the converted program, where clang emits the declaration: a file-scope static that no declaration marks `used` and the unit never odr-uses is not emitted at -O0 or -O2, so it converts; a block-scope static, an external one and a non-pointer object or a function placed there are refused alike. The JSON dump's `SectionAttr` carries no name, so the libclang pass prints each declaration with attributes (`clang_getCursorPrettyPrinted`, terse) and keys the name it gives, macros expanded and literals joined, by the declaration (`register_section`).
 
 A statement that carries attributes (`AttributedStmt`: `__attribute__((fallthrough));`,
 `[[fallthrough]];`) is its statement, the attributes judged with the declaration around it.
