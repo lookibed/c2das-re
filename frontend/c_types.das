@@ -78,6 +78,7 @@ struct CTypes {
     in_body : bool                          //!< a function's body is typed; outside one the builder is at file scope, a definition's parameter sizes too
     pending : table<int>                    //!< the names a declarator being typed declares after the point read: a function's own and its parameters', out of scope until their declarator ends
     automatic_refs : table<uint64; bool>    //!< per reference node built (by its address), whether it names a parameter or a block's automatic object
+    expr_toks : table<uint64; int>          //!< per expression node built from the source (by its address), the token clang places a diagnostic about it at
     float_spellings : table<uint64; tuple<v : string; digits : string; mode : int; tok : int>> //!< per floating literal node built (by its address), its value text, its digits, the rounding direction it was read in and its token
     const_folds : array<CFloatValue>        //!< the folded values of `const` arithmetic objects (`CId.fold_at`)
     ref_folds : table<uint64; tuple<at : int; name : string>> //!< per reference node built (by its address), the folded value of the `const` object it names and that object's C-IR name
@@ -170,6 +171,7 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.typedefs |> clear()
     b.no_address_refs |> clear()
     b.automatic_refs |> clear()
+    b.expr_toks |> clear()
     b.library_read = false
     b.pending |> clear()
     b.float_spellings |> clear()

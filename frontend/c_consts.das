@@ -384,6 +384,9 @@ def private fold_state(r : CIr; x : CirExpr?; statics : int) : Fold {
         return x.fn != null && x.fn.e == "cast" && x.fn.a != null && x.fn.a.e == "ref" && starts_with(x.fn.a.name, "__builtin_") ? Fold.unsure : Fold.fails
     } elif (e == "assign") {
         return Fold.fails
+    } elif (e == "comma") {
+        // probe: `int h = (1, g);` is clang's error at the `,`
+        return fold_state(r, x.a, statics) == Fold.fails || fold_state(r, x.b, statics) == Fold.fails ? Fold.fails : Fold.unsure
     }
     return Fold.unsure
 }
@@ -449,6 +452,8 @@ def private binary_state(r : CIr; x : CirExpr?; statics : int) : Fold {
         let addressed = pointer == Fold.address || (pointer == Fold.literal && statics != NO_STATIC)
         return addressed && offset == Fold.folds ? Fold.address : Fold.unsure
     }
+    // probe: `long y = &a - &b;` over two objects is clang's error at the `-`; one object's two places fold
+    return Fold.fails if (op == "sub" && a == Fold.address && b == Fold.address && distinct_objects(x.a, x.b))
     return Fold.unsure if (a != Fold.folds || b != Fold.folds)
     var d = 0l
     if ((op == "div" || op == "rem") && is_int(r, x.b.t)) {
@@ -458,6 +463,13 @@ def private binary_state(r : CIr; x : CirExpr?; statics : int) : Fold {
         return c_fold(r, x.b, d) ? Fold.folds : Fold.unsure
     }
     return Fold.folds
+}
+
+// whether pointers `a` and `b` are the addresses of two different named objects
+def private distinct_objects(a, b : CirExpr?) : bool {
+    let x = a.e == "un" && a.op == "addr" ? a.a : null
+    let y = b.e == "un" && b.op == "addr" ? b.a : null
+    return x != null && y != null && x.e == "ref" && y.e == "ref" && x.name != y.name
 }
 
 // the verdict on reading lvalue `x`'s value
@@ -527,20 +539,49 @@ def private place_state(r : CIr; x : CirExpr?; statics : int) : Fold {
 }
 
 //! Whether static object initializer `x` (a list, a string literal, an expression in its slot)
-//! is a constant clang takes; false with the error set: invalid C where clang's evaluator
-//! certainly finds no constant (a variable read, a call, an effect, an automatic object's
-//! address), refused where the builder cannot tell. At token `tok`.
+//! is a constant clang takes; false with the error set: clang's error at the element it names
+//! where clang's evaluator certainly finds no constant (a variable read, a call, an effect, an
+//! automatic object's address), refused at token `tok` where the builder cannot tell.
 [arch(at="ARCHITECTURE_CONSTS.md#c-consts-statics")]
 def c_static_initializer(var r : CIr; p : CParser; x : CirExpr?; tok : int; file_scope : bool) : bool {
     let state = initializer_state(r, x, file_scope ? FILE_STATIC : BLOCK_STATIC)
     if (state == Fold.fails) {
-        c_reject(r, p, tok, "a static object's initializer that is no constant")
+        // clang refuses: the element clang's constant-initializer walk stops at, at its expression's place
+        let at = place_tok(r, culprit(r, x, file_scope ? FILE_STATIC : BLOCK_STATIC), tok)
+        c_clang_error(r, c_where(p.unit, at), "initializer element is not a compile-time constant")
         return false
     } elif (state == Fold.unsure) {
         c_refuse(r, p, tok, "a static object's initializer whose constancy clang's evaluator decides and the builder cannot")
         return false
     }
     return true
+}
+
+// the part of failing initializer `x` clang names: its walk looks through a list to the first
+// failing item, a file-scope compound literal (under `&` too) to its initializer, an implicit
+// conversion and an explicit one that changes no type (probe: `(int)g` named at `g`, `(void *)q` at `(`)
+def private culprit(r : CIr; x : CirExpr?; statics : int) : CirExpr const? {
+    if (x.e == "init_list") {
+        for (item in x.init_items) {
+            return culprit(r, item.v, statics) if (initializer_state(r, item.v, statics) == Fold.fails)
+        }
+    } elif (statics == FILE_STATIC && x.e == "compound_lit") {
+        return culprit(r, x.init, statics)
+    } elif (statics == FILE_STATIC && x.e == "un" && x.op == "addr" && x.a.e == "compound_lit") {
+        return culprit(r, x.a.init, statics)
+    } elif (x.e == "cast" && (!key_exists(r.expr_toks, intptr(x)) || x.cast_kind == "NoOp")) {
+        return culprit(r, x.a, statics)
+    }
+    return x
+}
+
+// the token clang places a diagnostic about `x` at, `tok` for a node the source spells nowhere
+def private place_tok(r : CIr; x : CirExpr const?; tok : int) : int {
+    var at = x
+    while (at != null && !key_exists(r.expr_toks, intptr(at))) {
+        at = at.e == "cast" ? at.a : null
+    }
+    return at != null ? r.expr_toks?[intptr(at)] ?? tok : tok
 }
 
 def private initializer_state(r : CIr; x : CirExpr?; statics : int) : Fold {

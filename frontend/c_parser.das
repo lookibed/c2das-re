@@ -32,7 +32,7 @@ struct CParser {
     pos : int
     last : int          //!< the index of the EOF token
     depth : int         //!< the nesting the parser is in, bounded by `C_MAX_DEPTH`
-    operators : array<int>  //!< the binary operators waiting for their right operand, of every `binary` running
+    operators : array<int>  //!< the tokens of the binary operators waiting for their right operand, of every `binary` running
     operands : array<int>   //!< the operands waiting for their operator, of every `binary` running
     failed : bool
     failed_at : int     //!< the token the parser's first error stands at; -1 for an error the reader met
@@ -1332,11 +1332,11 @@ def private postfix(var p : CParser; first : int) : int {
                 fail(p, "a member name", "expected identifier")
                 break
             }
-            lhs = node(p, CNode.MEMBER, at, k, lhs, sym(p))
+            lhs = node(p, CNode.MEMBER, at, k, lhs, sym(p), p.pos)
             p.pos++
         } elif (k == int(CTok.INC) || k == int(CTok.DEC)) {
+            lhs = node(p, CNode.POSTFIX, at, k, lhs, -1, p.pos)
             p.pos++
-            lhs = node(p, CNode.POSTFIX, at, k, lhs)
         } else {
             break
         }
@@ -1547,10 +1547,10 @@ def private reduce(var p : CParser) {
     let top = length(p.operands) - 1
     let lhs = p.operands[top - 1]
     let rhs = p.operands[top]
-    let op = p.operators[length(p.operators) - 1]
+    let at = p.operators[length(p.operators) - 1]
     p.operators |> pop()
     p.operands |> pop()
-    let n = node(p, CNode.BINARY, start_of(p, lhs), op, lhs, rhs)
+    let n = node(p, CNode.BINARY, start_of(p, lhs), p.unit.toks[at].kind, lhs, rhs, at)
     p.operands[top - 1] = n
 }
 
@@ -1586,10 +1586,10 @@ def private binary(var p : CParser) : int {
         let k = kind(p)
         let level = binary_level(k)
         break if (level == 0)
-        while (length(p.operators) > base && binary_level(p.operators[length(p.operators) - 1]) >= level) {
+        while (length(p.operators) > base && binary_level(p.unit.toks[p.operators[length(p.operators) - 1]].kind) >= level) {
             reduce(p)
         }
-        p.operators |> push(k)
+        p.operators |> push(p.pos)
         p.pos++
         if (at_prefix_end(p)) {
             var inscope waiting <- [for (i in range(base_operands, length(p.operands))); p.operands[i]]
@@ -1638,9 +1638,10 @@ def c_assignment(var p : CParser) : int {
     var n = conditional(p)
     let k = kind(p)
     if (!p.failed && is_assign_op(k)) {
+        let at = p.pos
         p.pos++
         let rhs = c_assignment(p)
-        n = node(p, CNode.ASSIGN, start_of(p, n), k, n, rhs)
+        n = node(p, CNode.ASSIGN, start_of(p, n), k, n, rhs, at)
     }
     leave(p)
     return n
@@ -1650,8 +1651,9 @@ def c_assignment(var p : CParser) : int {
 def c_expression(var p : CParser) : int {
     var lhs = c_assignment(p)
     while (!p.failed && accept(p, CTok.COMMA)) {
+        let at = p.pos - 1
         let rhs = c_assignment(p)
-        lhs = node(p, CNode.BINARY, start_of(p, lhs), int(CTok.COMMA), lhs, rhs)
+        lhs = node(p, CNode.BINARY, start_of(p, lhs), int(CTok.COMMA), lhs, rhs, at)
     }
     return lhs
 }

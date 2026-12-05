@@ -82,11 +82,10 @@ typedef it does not type, whose own refusal follows the message.
 ## 26. Declarators {#c-types-declarators}
 
 A declarator is read inside-out over its tree (`ARCHITECTURE_PARSER.md` section 17): a pointer
-points at what is built so far, an array holds it, a function returns it with its parameters'
-types. A parameter's type is adjusted (C11 6.7.6.3p7-8): an array, an array of unknown size and a
-function at the end of its declarator are pointers to the element and to the function, and a
-typedef of an array or function type used with no declarator of its own adjusts the same way. The
-array is then never used, as clang's parameter types are the adjusted ones.
+points at what is built so far, an array holds it, a function returns it with its parameters' types.
+A parameter's type is adjusted (C11 6.7.6.3p7-8) as clang's parameter types are: an array, an array
+of unknown size and a function at the end of its declarator, or a typedef of an array or function
+type used with no declarator of its own, are pointers to the element and to the function.
 
 An array's size is an integer constant expression (C11 6.6) from 0 to 2^31 - 1, folded by the unit's
 one evaluator `CTypes.fold` (`c_exprs.das`'s `c_fold_node`, `ARCHITECTURE_EXPRS.md` section 41). A
@@ -96,9 +95,10 @@ past 2^31 - 1 is refused. A variable size (out of the spec's scope) and `[*]` un
 refused, but where no variable-length array may stand clang folds the size as GNU's extension (`const`
 integer objects, commas: `folds_consts`) or raises its error at the site `CTypes.size_site` names - a
 file-scope, block `extern` or `static` declaration, a member, a static initializer - worded for the
-site and what the declarator ends in (`size_site_error`); a parameter list clears the site. A loop-hint count (`CTypes.variable_sizes`) takes one as `C_VARIABLE_COUNT`, for
-clang's count check (`ARCHITECTURE_CONSTS.md` section 109). An array with no size is count -1 unless
-its initializer sizes it (section 27) or it is a tentative definition the unit's end completes.
+site and what the declarator ends in (`size_site_error`); a parameter list clears the site. A
+loop-hint count (`CTypes.variable_sizes`) takes one as `C_VARIABLE_COUNT`, for clang's count check
+(`ARCHITECTURE_CONSTS.md` section 109). An array with no size is count -1 unless its initializer
+sizes it (section 27) or it is a tentative definition the unit's end completes.
 
 ## 27. Initializers and expression types {#c-types-arrays}
 
@@ -114,10 +114,9 @@ concatenation's first literal as clang places it, and any other initializer of a
 A file-scope declaration with no initializer and no `extern` is a tentative definition (C11
 6.9.2): clang completes the last such definition of an array of unknown size to one element at the
 unit's end, and Dumper A reads that type at the declaration. So the builder gives the declaration
-`T[1]` when no later declaration of the name defines it, and keeps the size unknown when a later
-one does (with a size, an initializer, or tentatively); a later `extern` declaration with no size
-changes nothing, and one with a size is refused (the completion it makes waits for the Aggregates
-phase).
+`T[1]` when no later declaration of the name defines it, and keeps the size unknown when a later one
+does (with a size, an initializer, or tentatively); a later `extern` declaration with no size changes
+nothing, and one with a size is refused (the completion it makes waits for the Aggregates phase).
 
 ## 28. The own libc headers {#c-types-library}
 

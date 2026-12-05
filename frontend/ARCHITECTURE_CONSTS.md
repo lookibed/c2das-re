@@ -83,9 +83,13 @@ member of one, an element at a constant index, a pointer step from one, a string
 a file-scope compound literal whose items are constants (a block's is automatic), and an address
 as an integer of the pointer's width. A read of a variable, a call, an effect, an integer division
 by zero and the address of a parameter, an automatic object (`CId.automatic`) or a thread-local
-one (`CId.thread_local`) are invalid C, each told by the reference's own identifier
-(`CTypes.no_address_refs`), since a parameter can spell a file static's C-IR name;
-what the builder cannot decide - a const object's value, an address narrowed - is refused.
+one (`CId.thread_local`), a comma over one of those, and the difference of two objects' addresses
+are invalid C, each told by the reference's own identifier (`CTypes.no_address_refs`), since a
+parameter can spell a file static's C-IR name. Clang's error names the part its walk stops at: a
+list's first failing item, a file-scope compound literal's (under `&` too), through parentheses, an
+implicit conversion and an explicit one that keeps the type; that part's place is the token
+`CTypes.expr_toks` holds for its node (an operator's, a member name's, else the expression's first).
+What the builder cannot decide - a const object's value, an address narrowed - is refused.
 
 ## 77. A `case` value {#c-consts-case}
 

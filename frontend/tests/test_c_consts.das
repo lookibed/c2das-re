@@ -238,14 +238,32 @@ def test_static_constants(t : T?) {
     t |> equal(consts_of("int f(void) \{ static int k; static int *p = &k; static const char *q = \"xy\" + 1; return 0; \}"), "f_k:int=- ; f_p:int*=unaddr<int*>(f_k, -) ; f_q:char*=NoOp<char*>(binadd<char*>(ArrayToPointerDecay<char*>(str_lit<char[3]>(-, -)), 1<int>)) ; return 0<int>")
 }
 
-[test(description = "a static object's initializer that is no constant is invalid C - a variable read, a call, a division by zero, an automatic object's address; refused where clang's evaluator decides - a const object, an address narrowed, a block's compound literal")]
+[test(description = "a static object's initializer that is no constant is clang's error at the part clang names (an operator at its token, a call at its callee, a cast that changes the type at its parenthesis, a parenthesis or a list looked through) - a variable read, a call, a division by zero, an automatic object's address; refused where clang's evaluator decides - a const object, an address narrowed, a block's compound literal")]
 def test_static_refusals(t : T?) {
-    t |> equal(consts_of("int g; int h = g;"), "error: t.c:1:16: a static object's initializer that is no constant is invalid C, which clang rejects")
-    t |> equal(consts_of("int f(void); int h = f();"), "error: t.c:1:22: a static object's initializer that is no constant is invalid C, which clang rejects")
-    t |> equal(consts_of("int h = 1 / 0;"), "error: t.c:1:9: a static object's initializer that is no constant is invalid C, which clang rejects")
-    t |> equal(consts_of("void f(int x) \{ static int *p = &x; \}"), "error: t.c:1:33: a static object's initializer that is no constant is invalid C, which clang rejects")
-    t |> equal(consts_of("void f(x) int x; \{ static int *p = &x; \}"), "error: t.c:1:36: a static object's initializer that is no constant is invalid C, which clang rejects")
-    t |> equal(consts_of("void f(void) \{ int y; static int *q = &y; \}"), "error: t.c:1:39: a static object's initializer that is no constant is invalid C, which clang rejects")
+    t |> equal(consts_of("int g; int h = g;"), "error: t.c:1:16: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int f(void); int h = f();"), "error: t.c:1:22: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int h = 1 / 0;"), "error: t.c:1:11: initializer element is not a compile-time constant")
+    t |> equal(consts_of("void f(int x) \{ static int *p = &x; \}"), "error: t.c:1:33: initializer element is not a compile-time constant")
+    t |> equal(consts_of("void f(x) int x; \{ static int *p = &x; \}"), "error: t.c:1:36: initializer element is not a compile-time constant")
+    t |> equal(consts_of("void f(void) \{ int y; static int *q = &y; \}"), "error: t.c:1:39: initializer element is not a compile-time constant")
+    // probe: each row's text through clang 22 -fsyntax-only, the column clang's caret names
+    t |> equal(consts_of("int t(int); int y = 1 + t(1);"), "error: t.c:1:23: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int x; int y = x + 1;"), "error: t.c:1:18: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int a, b; long y = (long)(&a - &b);"), "error: t.c:1:30: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int t(int); int y[2] = \{1, 2 + t(1)\};"), "error: t.c:1:30: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int t(int); void f(void) \{ static int y = t(1); \}"), "error: t.c:1:43: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int x; void f(void) \{ static int y = 2 * x + 1; \}"), "error: t.c:1:44: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int x; struct S \{ int a, b; \} s = \{1, (x)\};"), "error: t.c:1:40: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int g; int h = -g;"), "error: t.c:1:16: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int g; int h = g++;"), "error: t.c:1:17: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int g; int h = (g = 1);"), "error: t.c:1:19: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int g; int h = (1, g);"), "error: t.c:1:18: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int g; long h = (long)g;"), "error: t.c:1:17: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int g; int h = (int)g;"), "error: t.c:1:21: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int *q; void *v = (void *)q;"), "error: t.c:1:19: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int g; int h = g ? 1 : 2;"), "error: t.c:1:16: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int g[2]; int h = g[1];"), "error: t.c:1:19: initializer element is not a compile-time constant")
+    t |> equal(consts_of("int g; int h = (g);"), "error: t.c:1:17: initializer element is not a compile-time constant")
     t |> equal(consts_of("const int c = 1; int h = c;"),
                "error: t.c:1:26: a static object's initializer whose constancy clang's evaluator decides and the builder cannot is not typed yet")
     t |> equal(consts_of("int g; int h = (int)&g;"),
@@ -280,15 +298,15 @@ def test_function_alignment_block(t : T?) {
 
 [test(description = "the address of a thread-local object is no address constant: invalid C in a static object's initializer, file-scope or block-scope, _Thread_local or __thread")]
 def test_thread_local_address(t : T?) {
-    t |> equal(consts_of("_Thread_local int tl; int *ptl = &tl;"), "error: t.c:1:34: a static object's initializer that is no constant is invalid C, which clang rejects")
-    t |> equal(consts_of("__thread int t2; int *p2 = &t2;"), "error: t.c:1:28: a static object's initializer that is no constant is invalid C, which clang rejects")
-    t |> equal(consts_of("void f(void) \{ static _Thread_local int t; static int *p = &t; \}"), "error: t.c:1:60: a static object's initializer that is no constant is invalid C, which clang rejects")
+    t |> equal(consts_of("_Thread_local int tl; int *ptl = &tl;"), "error: t.c:1:34: initializer element is not a compile-time constant")
+    t |> equal(consts_of("__thread int t2; int *p2 = &t2;"), "error: t.c:1:28: initializer element is not a compile-time constant")
+    t |> equal(consts_of("void f(void) \{ static _Thread_local int t; static int *p = &t; \}"), "error: t.c:1:60: initializer element is not a compile-time constant")
 }
 
 [test(description = "an automatic object is told by the reference's own identifier, not by its C-IR name: a parameter spelled as a file static's C-IR name leaves the static's address a constant")]
 def test_automatic_by_reference(t : T?) {
     t |> equal(consts_of("static int x; int f(int t__x) \{ static int *p = &x; return *p + t__x; \}"), "t__x:int=- ; f_p:int*=unaddr<int*>(t__x, -) ; return binadd<int>(LValueToRValue<int>(underef<int>(LValueToRValue<int*>(f_p), -)), LValueToRValue<int>(t__x))")
-    t |> equal(consts_of("static int x; int f(int t__x) \{ static int *p = &t__x; return *p; \}"), "error: t.c:1:49: a static object's initializer that is no constant is invalid C, which clang rejects")
+    t |> equal(consts_of("static int x; int f(int t__x) \{ static int *p = &t__x; return *p; \}"), "error: t.c:1:49: initializer element is not a compile-time constant")
 }
 
 [test(description = "typeof of a bit-field is invalid C, through -> too")]
@@ -394,18 +412,18 @@ def test_static_initializer_arms(t : T?) {
     t |> equal(consts_of("int u1 = +1; int u2 = ~1; int u3 = !1;"), "u1:int=unplus<int>(1<int>, -) ; u2:int=unbnot<int>(1<int>, -) ; u3:int=unnot<int>(1<int>, -)")
     t |> equal(consts_of("int arr[4]; int *p = 1 + arr;"), "arr:int[4]=- ; p:int*=binadd<int*>(1<int>, ArrayToPointerDecay<int*>(arr))")
     t |> equal(consts_of("int g; int arr[4]; int *p = arr + (long)&g;"), "error: t.c:1:29: a static object's initializer whose constancy clang's evaluator decides and the builder cannot is not typed yet")
-    t |> equal(consts_of("struct P \{ int a; \} ps; int h = ps.a;"), "error: t.c:1:33: a static object's initializer that is no constant is invalid C, which clang rejects")
+    t |> equal(consts_of("struct P \{ int a; \} ps; int h = ps.a;"), "error: t.c:1:36: initializer element is not a compile-time constant")
     t |> equal(consts_of("int x = (int)\{1\};"), "x:int=LValueToRValue<int>(compound_lit<int>(-, -))")
     t |> equal(consts_of("struct S \{ int a, b; \}; struct S s2 = (struct S)\{1, 2\};"), "s2:struct S=LValueToRValue<struct S>(compound_lit<struct S>(-, -))")
-    t |> equal(consts_of("int g; int x = (int)\{g\};"), "error: t.c:1:16: a static object's initializer that is no constant is invalid C, which clang rejects")
+    t |> equal(consts_of("int g; int x = (int)\{g\};"), "error: t.c:1:22: initializer element is not a compile-time constant")
     t |> equal(consts_of("int f(void) \{ static int x = (int)\{1\}; return x; \}"), "error: t.c:1:30: a static object's initializer whose constancy clang's evaluator decides and the builder cannot is not typed yet")
     t |> equal(consts_of("char (*sp)[4] = &\"abc\";"), "sp:char[4]*=unaddr<char[4]*>(str_lit<char[4]>(-, -), -)")
-    t |> equal(consts_of("int g; int *p = &(int)\{g\};"), "error: t.c:1:17: a static object's initializer that is no constant is invalid C, which clang rejects")
+    t |> equal(consts_of("int g; int *p = &(int)\{g\};"), "error: t.c:1:24: initializer element is not a compile-time constant")
     t |> equal(consts_of("struct S \{ int a, b; \} s; int *q = &((struct S *)&s)->b;"), "s:struct S=- ; q:int*=unaddr<int*>(member<int>(-, -), -)")
     t |> equal(consts_of("int g; int arr[4]; int *p = &arr[(long)&g];"), "error: t.c:1:29: a static object's initializer whose constancy clang's evaluator decides and the builder cannot is not typed yet")
-    t |> equal(consts_of("int g; int a[2] = \{g, 1\};"), "error: t.c:1:19: a static object's initializer that is no constant is invalid C, which clang rejects")
-    t |> equal(consts_of("const int c = 1; int g; int a[2] = \{g, c\};"), "error: t.c:1:36: a static object's initializer that is no constant is invalid C, which clang rejects")
-    t |> equal(consts_of("const int c = 1; int g; int a[2] = \{c, g\};"), "error: t.c:1:36: a static object's initializer that is no constant is invalid C, which clang rejects")
+    t |> equal(consts_of("int g; int a[2] = \{g, 1\};"), "error: t.c:1:20: initializer element is not a compile-time constant")
+    t |> equal(consts_of("const int c = 1; int g; int a[2] = \{g, c\};"), "error: t.c:1:37: initializer element is not a compile-time constant")
+    t |> equal(consts_of("const int c = 1; int g; int a[2] = \{c, g\};"), "error: t.c:1:40: initializer element is not a compile-time constant")
     t |> equal(consts_of("int e; void f(void) \{ extern int e; static int *p = &e; \}"), "e:int=- ; f_p:int*=unaddr<int*>(e, -)")
 }
 

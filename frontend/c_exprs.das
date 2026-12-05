@@ -1568,6 +1568,16 @@ def c_cut_short(var r : CIr; var p : CParser; n : int) : CirExpr? {
 //! its top; null with the error set at the first construct not typed yet.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nodes")]
 def c_expr(var r : CIr; var p : CParser; n : int) : CirExpr? {
+    var x = expr_node(r, p, n)
+    let node = p.ast.nodes[n]
+    if (x != null && node.kind != CNode.PAREN && node.kind != CNode.EXTENSION) {
+        let named = node.kind == CNode.BINARY || node.kind == CNode.ASSIGN || node.kind == CNode.POSTFIX || node.kind == CNode.MEMBER
+        r.expr_toks[intptr(x)] = named && node.c >= 0 ? node.c : node.tok
+    }
+    return x
+}
+
+def private expr_node(var r : CIr; var p : CParser; n : int) : CirExpr? {
     return c_cut_short(r, p, n) if (key_exists(p.open_nodes, n))
     let node = p.ast.nodes[n]
     let kind = node.kind
