@@ -15,14 +15,15 @@ def private entry(t : CirType) : string => t.k == "typedef" ? "typedef:{t.name}:
 
 // the type table of unit `text` (named `t.c`) as its entries in order, blank-separated; `error: `
 // and the builder's error, or `parse error: ` and the parser's; `library` is the own headers'
-// folder
-def private types_of(text : string; msvc : bool = false; library : string = "") : string {
+// folder; `whole` builds the unit as the whole program
+def private types_of(text : string; msvc : bool = false; library : string = ""; whole : bool = false) : string {
     var p : CParser
     c_parser_open_text(p, text, "t.c", msvc)
     let u = c_unit(p)
     return "parse error: {p.err}" if (p.failed)
     var r = new CIr
     c_ir_open(*r, msvc ? target_llp64_msvc() : target_lp64_linux(), library)
+    r.whole_program = whole
     let ok = c_ir_unit(*r, p, u)
     let listed = ok ? join([for (t in r.tu.types); entry(t)], " ") : "error: {r.err}"
     delete_tu(r.tu)
@@ -551,7 +552,7 @@ def test_attribute_errors_fallthrough_places(t : T?) {
     ])
 }
 
-[test(description = "`weakref` and `alias` on a function or a static object the unit declares once and never names outside a `sizeof`, `_Alignof` or `typeof` operand give the program nothing to run, so the declaration converts; read, written, called, its address taken, declared again, with no string target, a non-static `weakref`, an `alias` whose target the unit does not define or is an alias, or a definition stay refused at the attribute's name")]
+[test(description = "`weakref` and `alias` on a function or a static object the unit declares once and never names outside a `sizeof`, `_Alignof` or `typeof` operand give the program nothing to run, so the declaration converts; read, written, called, its address taken, declared again, with no string target, a non-static `weakref`, an `alias` whose target the unit does not define or is an alias, or a definition stay refused at the attribute's name; in the whole program with a `main` an external function or object no reference reached from `main` names is not reached, and with no `main` or in a program of several units every external one is")]
 def test_attribute_unread_references(t : T?) {
     let tail = ", which acts outside the C-IR, is not typed yet"
     let main = "\nint main(void) \{ return 0; \}"
@@ -581,6 +582,54 @@ def test_attribute_unread_references(t : T?) {
                  ("static int v __attribute__((alias(\"x\")));", "1:29: the attribute 'alias'"), ("int x = 7;\nstatic int v __attribute__((alias(\"v\")));", "2:29: the attribute 'alias'")]) {
         t |> equal(types_of("{row._0}{main}"), "error: t.c:{row._1}{tail}", row._0)
     }
+    // the whole program with a `main`: an external function or object no reached reference names is not reached
+    // probes: j2f_wr_inline_declared, j2g_wr_ext_uncalled, j2g_wr_chain_uncalled, j2g_wr_extern_inline, j2g_wr_used, j2g_wr_addr_init, j2g_wr_addr_static_init_unused,
+    // j2g_doubt_addr_dead_main, j2g_doubt_alias_uncalled, j2g_doubt_weak_fn, j2g_doubt_recursive_uncalled, j2g_doubt_section_unread, j2g_doubt_section_plain (a section named
+    // by a C identifier is read outside the C-IR only through `__start_`/`__stop_`, which no unit defines: j2g_doubt_section, j2g_doubt_section_scalar_noweak)
+    let w = "static int v __attribute__((weakref(\"x\")));\n"
+    let m42 = "\nint main(void) \{ return 42; \}"
+    for (row in ["inline int h(void) \{ return &v != 0; \}\nint h(void);{m42}", "int h(void) \{ return &v != 0; \}{m42}",
+                 "int h(void) \{ return &v != 0; \}\nint g(void) \{ return h(); \}{m42}", "extern inline int h(void) \{ return &v != 0; \}{m42}",
+                 "__attribute__((used)) int h(void) \{ return &v != 0; \}{m42}", "int h(void) \{ return &v != 0; \}\nint (*fp)(void) = h;{m42}",
+                 "int h(void) \{ return &v != 0; \}\nstatic int (*fp)(void) = h;{m42}",
+                 "int h(void) \{ return &v != 0; \}\nint main(void) \{ if (0) \{ int (*p)(void) = h; return p(); \} return 42; \}",
+                 "int h(void) \{ return &v != 0; \}\nint g(void) __attribute__((alias(\"h\")));{m42}", "__attribute__((weak)) int h(void) \{ return &v != 0; \}{m42}",
+                 "int h(int n) \{ return n ? h(n - 1) : (&v != 0); \}{m42}",
+                 "int h(void) \{ return &v != 0; \}\n__attribute__((section(\"hk\"))) static int (*fp)(void) = h;{m42}",
+                 "int h(void) \{ return &v != 0; \}\n__attribute__((section(\"hk\"))) static int k = 3;{m42}"]) {
+        let have = types_of("{w}{row}", false, "", true)
+        t |> equal(find(have, "error"), -1, "{row}: {have}")
+    }
+    // reached from `main`: called, its address taken (directly, of a caller, in a table or a member `main` reads, stored at run time), an object
+    // whose initializer names it read by `main`, an alias of it called, a body a `case` or a `goto` enters in a `while (0)`, a callback `main` passes,
+    // a pointer in a section the loader calls through (any section whose name is no C identifier)
+    // probes: j2g_wr_called_main, j2g_doubt_addr_main, j2g_doubt_addr_callee, j2g_doubt_table, j2g_doubt_member, j2g_doubt_member_runtime, j2g_wr_addr_static_init_used,
+    // j2g_wr_addr_init_used, j2g_doubt_alias_called, j2g_doubt_case_in_while0, j2g_doubt_goto_while0, j2g_doubt_qsort_cb, j2g_doubt_init_array, j2g_doubt_init_array_ext,
+    // j2g_doubt_fini_array, j2g_doubt_ctors, j2g_doubt_init_array_block
+    let h = "int h(void) \{ return &v != 0; \}\n"
+    for (row in [("inline int h(void) \{ return &v != 0; \}\nint h(void);\nint main(void) \{ return h(); \}", "1:29: the attribute 'weakref'"),
+                 ("{h}int main(void) \{ int (*p)(void) = h; return p(); \}", "1:29: the attribute 'weakref'"),
+                 ("{h}int g(void) \{ return h(); \}\nint main(void) \{ int (*p)(void) = g; return p(); \}", "1:29: the attribute 'weakref'"),
+                 ("{h}static int (*tab[])(void) = \{ h \};\nint main(void) \{ return tab[0](); \}", "1:29: the attribute 'weakref'"),
+                 ("{h}struct ops \{ int (*f)(void); \};\nstatic struct ops o = \{ h \};\nint main(void) \{ return o.f(); \}", "1:29: the attribute 'weakref'"),
+                 ("{h}struct ops \{ int (*f)(void); \};\nint main(void) \{ struct ops o; o.f = h; return o.f(); \}", "1:29: the attribute 'weakref'"),
+                 ("{h}static int (*fp)(void) = h;\nint main(void) \{ return fp(); \}", "1:29: the attribute 'weakref'"),
+                 ("{h}int (*fp)(void) = h;\nint main(void) \{ return fp(); \}", "1:29: the attribute 'weakref'"),
+                 ("{h}int g(void) __attribute__((alias(\"h\")));\nint main(void) \{ return g(); \}", "3:28: the attribute 'alias'"),
+                 ("int main(int argc, char **argv) \{ int r = 0; switch (argc) \{ while (0) \{ case 1: r = &v != 0; \} \} return r; \}", "1:29: the attribute 'weakref'"),
+                 ("int main(void) \{ int r = 0; goto in; while (0) \{ in: r = &v != 0; \} return r; \}", "1:29: the attribute 'weakref'"),
+                 ("int cmp(const void *a, const void *b) \{ return (&v != 0) + (a != b); \}\nvoid qsort(void *, unsigned long, unsigned long, int (*)(const void *, const void *));\nint main(void) \{ int a[2] = \{ 2, 1 \}; qsort(a, 2, sizeof(int), cmp); return a[0]; \}", "1:29: the attribute 'weakref'"),
+                 ("static void h(void) \{ (void)(&v != 0); \}\n__attribute__((used, section(\".init_array\"))) static void (*fp)(void) = h;{m42}", "1:29: the attribute 'weakref'"),
+                 ("void h(void) \{ (void)(&v != 0); \}\n__attribute__((section(\".init_array\"))) void (*fp)(void) = h;{m42}", "1:29: the attribute 'weakref'"),
+                 ("static void h(void) \{ (void)(&v != 0); \}\n__attribute__((used, section(\".fini_array\"))) static void (*fp)(void) = h;{m42}", "1:29: the attribute 'weakref'"),
+                 ("static void h(void) \{ (void)(&v != 0); \}\n__attribute__((used, section(\".ctors\"))) static void (*fp)(void) = h;{m42}", "1:29: the attribute 'weakref'"),
+                 ("static void h(void) \{ (void)(&v != 0); \}\nvoid f(void) \{ __attribute__((used, section(\".init_array\"))) static void (*fp)(void) = h; \}{m42}", "1:29: the attribute 'weakref'")]) {
+        t |> equal(types_of("{w}{row._0}", false, "", true), "error: t.c:{row._1}{tail}", row._0)
+    }
+    // the whole program with no `main` (j2g_wr_no_main), and a unit of a program of several (no `whole`): every external function is reached
+    t |> equal(types_of("{w}{h}", false, "", true), "error: t.c:1:29: the attribute 'weakref'{tail}")
+    t |> equal(types_of("{w}{h}int main(void) \{ return 42; \}"), "error: t.c:1:29: the attribute 'weakref'{tail}")
+    t |> equal(types_of("{w}static void k(void) \{ (void)(&v != 0); \}\n__attribute__((section(\".init_array\"))) static void (*fp)(void) = k;{m42}"), "error: t.c:1:29: the attribute 'weakref'{tail}")
 }
 
 [test(description = "`weakref` and `alias` convert where no reference the run can reach names the declaration: one in an arm or operand a constant condition skips, after a `return` or `break`, in a `case` a constant switch skips, in a static function or object nothing reached names, or one a block's own declaration shadows; a reachable one stays refused at the attribute's name")]

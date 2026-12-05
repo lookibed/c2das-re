@@ -1463,9 +1463,10 @@ def private reach_stmt(r : CIr; var w : ReferenceWalk; s : CirStmt?; live : bool
 }
 
 // false with the refusal set at the first `alias` or `weakref` the unit converts on whose name a
-// reference the run can reach names: in a function with external linkage, an object's initializer,
-// other than an inline definition, an object's initializer, or a function or an object such a
-// reference names
+// reference the run can reach names: in a function or an object's initializer carrying a `section`
+// whose name is no C identifier, in `main` when the unit is the whole program and defines it, else in a function with external
+// linkage other than an inline definition or an object's initializer with external linkage, or in
+// a function or an object such a reference names
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def private references_unread(var r : CIr; p : CParser) : bool {
     return true if (empty(r.references))
@@ -1473,12 +1474,15 @@ def private references_unread(var r : CIr; p : CParser) : bool {
     for (c_name, t in keys(r.references), values(r.references)) {
         w.linked[r.linkage_names?[c_name] ?? c_name] = t
     }
+    let main_at = find_index_if(r.tu.decls) $(d) => d.k == "func" && d.c_name == "main" && d.body != null && !d.is_static
+    let closed = r.whole_program && main_at >= 0
     var by_name : table<string; int>
     for (d, k in r.tu.decls, count()) {
         if ((d.k == "func" && d.body != null) || (d.k == "global" && d.init != null)) {
             by_name[d.name] = k
         }
-        if (!d.is_static && ((d.k == "func" && d.body != null && !(r.inline_only?[d.c_name] ?? false)) || (d.k == "global" && d.init != null))) {
+        let external_root = !d.is_static && (closed ? d.c_name == "main" : (d.k == "func" && !(r.inline_only?[d.c_name] ?? false)) || d.k == "global")
+        if ((external_root || key_exists(r.sectioned, d.c_name)) && ((d.k == "func" && d.body != null) || (d.k == "global" && d.init != null))) {
             w.reached |> insert(d.name)
             w.queue |> push(d.name)
         }

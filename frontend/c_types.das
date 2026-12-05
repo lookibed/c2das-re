@@ -10,6 +10,7 @@ require c_layout public
 require ../converter/cir.das public
 require ../converter/bit_units.das
 require c_floats public
+require c_defines
 
 //! What an identifier names where the walk stands: a variable or a function, its declared pool
 //! type, the parameter types an old-style definition's calls convert to, and whether its
@@ -80,6 +81,8 @@ struct CTypes {
     references : table<string; int>         //!< per name an `alias` or `weakref` converts on, the attribute's token, refused where the program uses the name
     definitions : table<string; int>        //!< per file-scope name, what its declarations so far made (`DEFINES_*`)
     inline_only : table<string; bool>       //!< per function name declared at file scope, whether every such declaration is `inline` and none `extern` (C11 6.7.4p7)
+    whole_program : bool                    //!< whether the unit is the whole program the conversion links: no other unit names its external functions and objects
+    sectioned : table<string>               //!< the names a declaration carrying a `section` whose name is no C identifier declares
     hoisted_names : table<string>           //!< the names of the statics hoisted so far
     fn_all_locals : table<string>           //!< the parameter and variable names of the function being read, renames included
     fn_extern_names : table<string>         //!< the names its block-scope `extern` declarations and prototypes declare
@@ -184,6 +187,7 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.references |> clear()
     b.definitions |> clear()
     b.inline_only |> clear()
+    b.sectioned |> clear()
     b.err = ""
     b.rejected = false
 }
@@ -1199,6 +1203,14 @@ def private redefinition_error(var b : CTypes; decl : CAttrDecl; aliasing : bool
     return (at = -1, what = "")
 }
 
+// whether `section` attribute `t` names its section by one string literal spelling a C identifier
+def private identifier_section(p : CParser; t : int) : bool {
+    let args <- attribute_arguments(p, t)
+    return false if (length(args) != 1 || p.unit.toks[args[0]].kind != int(CTok.STRING_LITERAL))
+    let quoted = c_spelling(p.unit, args[0])
+    return is_identifier(slice(quoted, 1, length(quoted) - 1))
+}
+
 //! False with the error set when the attributes of specifiers `specs` and of init-declarator `id`
 //! (-1 for none, as for a tag's own list), written on declaration `decl`, hold one clang rejects -
 //! clang's parser's first error, else the first once parsed, at clang's place - or else one the
@@ -1223,6 +1235,9 @@ def c_judged_attributes(var b : CTypes; var p : CParser; specs, id : int; decl :
         }
         let word = attribute_word(c_spelling(p.unit, t))
         aliasing ||= word == "alias" || word == "weakref"
+        if (word == "section" && !identifier_section(p, t)) {
+            b.sectioned |> insert(decl.name)
+        }
         let refuses = refused < 0 && c_attribute_verdict(c_spelling(p.unit, t), decl.site, decl.defined) == CAttrVerdict.REFUSE
         if (refuses && reference_converts(b, p, t, decl)) {
             b.references[decl.name] = t

@@ -186,7 +186,7 @@ def private dumper_c_main(args : array<string>) : tuple<rc : int; out : string> 
 def test_dumper_c_main(t : T?) {
     let usage = dumper_c_main(["x.c", "linux"])
     t |> equal(usage.rc, 1)
-    t |> success(find(usage.out, "usage: dumper_c_main.das -- <file.c> <linux|msvc> <clang> <out.cir.json> [<program root>]") >= 0, usage.out)
+    t |> success(find(usage.out, "usage: dumper_c_main.das -- <file.c> <linux|msvc> <clang> <out.cir.json> [<program root> [whole]]") >= 0, usage.out)
     let refused = dumper_c_main(["compare/types/fixtures/refused.c", "linux", default_clang(), path_join(test_temp_dir(), "refused.cir.json")])
     t |> equal(refused.rc, 1)
     t |> success(find(refused.out, "dumper C: builder: ") >= 0 && find(refused.out, "a wide string literal is not typed yet") >= 0, refused.out)
@@ -1171,9 +1171,21 @@ def test_dumper_c_attributes_rejected(t : T?) {
     }
 }
 
-[test(description = "attributes clang ignores at their site or that change nothing for a run - constructor, cleanup, naked and ms_struct on a variable, transparent_union on a struct, annotate, enum_extensibility, flag_enum, format_arg, gcc_struct, no_sanitize, noescape, overloadable, returns_twice, tls_model, unavailable, cold, noinline, always_inline, weak on a definition, section; the neighbours clang accepts of the attributes it rejects - aligned(1), a concatenated section, section, no_sanitize and tls_model on a block's static, weak and cleanup on a parameter, a weak typedef, format and nonnull indexes in bounds, fallthrough before a label - pass through Dumper C, which prints what the native build prints", timeout = 600)]
+[test(description = "attributes clang ignores at their site or that change nothing for a run - constructor, cleanup, naked and ms_struct on a variable, transparent_union on a struct, annotate, enum_extensibility, flag_enum, format_arg, gcc_struct, no_sanitize, noescape, overloadable, returns_twice, tls_model, unavailable, cold, noinline, always_inline, weak on a definition, section; the neighbours clang accepts of the attributes it rejects - aligned(1), a concatenated section, section, no_sanitize and tls_model on a block's static, weak and cleanup on a parameter, a weak typedef, format and nonnull indexes in bounds, fallthrough before a label, a `weakref` read only by external functions and a pointer in a section named by a C identifier that no code reached from `main` names - pass through Dumper C, which prints what the native build prints", timeout = 600)]
 def test_dumper_c_attributes_dropped(t : T?) {
     matches_native(t, "attributes")
+}
+
+[test(description = "a unit of a program of several is no whole program: its external functions are reached, so a `weakref` an external function reads stays refused at its name when another unit calls that function (probes: j2g_two_units, p.c and n.c), as when no unit calls it", timeout = 600)]
+def test_dumper_c_weakref_program_of_two(t : T?) {
+    let top = get_full_file_name(path_join(test_temp_dir(), "weakref_two"))
+    mkdir_rec(top)
+    fwrite("{top}/p.c", "#include <stdio.h>\nstatic int v __attribute__((weakref(\"x\")));\nint h(void) \{ return &v != 0; \}\nint k(void);\nint main(void) \{ printf(\"%d\\n\", k()); return 0; \}\n")
+    for (row in [("n.c", "int h(void);\nint k(void) \{ return h() + 42; \}\n"), ("m.c", "int k(void) \{ return 42; \}\n")]) {
+        fwrite("{top}/{row._0}", row._1)
+        let res <- convert_program(["{top}/p.c", "{top}/{row._0}"], "{top}/o_{row._0}", "linux", "", "", "", "", "main", "single", false, "", "", false, "", "", false, "", "", "c")
+        t |> success(find(res.error, "p.c:2:29: the attribute 'weakref', which acts outside the C-IR, is not typed yet") >= 0, res.error)
+    }
 }
 
 [test(description = "`__FILE__` of a file an include folder under the program root resolves, the main file in a subfolder: its path under the root, as the build from the root with relative `-I` prints it, the folders absolute as compare's sidecars give them or beside a sidecar named relative; a header included by its absolute name keeps that name, both dumpers alike: no other path of the build machine left", timeout = 900)]

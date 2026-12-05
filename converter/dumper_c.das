@@ -20,7 +20,8 @@ require ../frontend/c_defines.das
 //! (the predefined-macro and feature tables of `target`, the own headers' folder searched), then
 //! the parser and the builder, which leaves out the declarations of files outside the program root
 //! (the sidecar's `program_root`, else the file's folder) and of the own headers, as Dumper A does;
-//! `error` names the step that failed. `clang` is Dumper A's, which Dumper C does not run. A
+//! `error` names the step that failed; `inputs.whole_program` tells the builder that no other unit
+//! names the unit's external names. `clang` is Dumper A's, which Dumper C does not run. A
 //! sidecar's `defines`, `include_dirs` and `include_files` are refused: the builder takes none yet.
 [arch(at="ARCHITECTURE_DUMPER_C.md#dumper-c"), unused_argument(clang)]
 def dumper_c_tu(c_path : string; target : CirTarget; clang : string; inputs : DumpInputs; var tu : CirTu; var error : string&) {
@@ -46,6 +47,7 @@ def dumper_c_tu(c_path : string; target : CirTarget; clang : string; inputs : Du
     let parsed = !p.failed
     var r = new CIr
     c_ir_open(*r, target, headers + "/", program_dir)
+    r.whole_program = inputs.whole_program
     error = c_ir_unit_error(*r, *p, u)
     if (parsed) {
         swap(tu, r.tu)
