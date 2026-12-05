@@ -260,9 +260,6 @@ def test_startup_sections(t : T?) {
         // queue row 121: a pragma-placed table entry is refused at the pragma as a `section` one
         rejects(t, "section_{row._0}", "{row._1}{m42}", ".c:{row._2}: the pragma 'clang section {row._3}', which acts outside the C-IR, is not lowered (the C runtime calls through the section '{row._4}' at startup or exit")
     }
-    // probes: records fix-silent-122 item4 pm (native runs the entry; the JSON spells the pragma in clang's scratch space, the macro's use at the expansion)
-    // queue row 121: a `_Pragma` a macro body spells gives no section name the dumper reads, so it fails closed at the macro's use
-    rejects(t, "section_pragma_macro", "{k}#define SEC _Pragma(\"clang section data=\\\".init_array\\\"\")\nSEC\nvoid (*fp)(void) = k;{m42}", ".c:3:1: a `#pragma clang section` the dumper reads no `data` section name of is not lowered")
     // queue row 121: msvc's CRT runs the `.CRT$X*` tables (`XI`, `XC` at startup, `XP`, `XT` at exit, `XL`, `XD` for threads)
     for (row in [("crt_xcu", "__attribute__((used, section(\".CRT$XCU\")))", "2:22", ".CRT$XCU"), ("crt_xia", "__attribute__((used, section(\".CRT$XIA\")))", "2:22", ".CRT$XIA"),
                  ("crt_xpz", "__attribute__((used, section(\".CRT$XPZ\")))", "2:22", ".CRT$XPZ"), ("crt_xtz", "__attribute__((used, section(\".CRT$XTZ\")))", "2:22", ".CRT$XTZ"),
@@ -293,6 +290,31 @@ def test_startup_sections(t : T?) {
     // probes: records fix-silent-121 d_first (a later `section` moves the object out of the table, native 42), a pragma naming another section, an unemitted static, a pragma in `#if 0` or a comment, a `section` over the pragma
     let pragma_kept = "#include <stdio.h>\nstatic void k(void) \{ printf(\"k|\"); \}\nextern void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid (*fp)(void) __attribute__((section(\"mydata\"))) = k;\n#pragma clang section data=\"mydata\" text=\".text.boot\"\nvoid (*gp)(void) = k;\nstatic int boot(void) \{ return 7; \}\n#pragma clang section data=\".init_array\" text=\"\"\nstatic void (*quiet)(void) = k;\n__attribute__((section(\"mydata\"))) void (*hp)(void) = k;\n#pragma clang section data=\"\"\n#if 0\n#pragma clang section data=\".init_array\"\n#endif\n/* #pragma clang section data=\".init_array\" */\nvoid (*ip)(void) = k;\nint main(void) \{ fp(); gp(); hp(); ip(); printf(\"%d|42\\n\", boot()); return 0; \}\n"
     as_native(t, written_source("kept", "pragma_kept", pragma_kept, ""), path_join(work_root, "pragma_kept"))
+    rmdir_rec(work_root)
+}
+
+[test(description = "a `#pragma clang section` a macro's `_Pragma` spells - plain, nested, `_Pragma(#x)` of the argument, redefined between uses - is placed by the section its definition names: a startup table is refused at the macro's use, another section converts as native")]
+def test_startup_section_macros(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_startup_section_macros", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let k = "static void k(void) \{ \}\n"
+    let m42 = "\nint main(void) \{ return 42; \}\n"
+    // probes: records fix-silent-122 s2 pm, pn_nested, pf_arg, pr_redef (native runs the entry; the JSON puts the pragma at the macro's use, the name read from the definition libclang gives)
+    let sec = "#define SEC _Pragma(\"clang section data=\\\".init_array\\\"\")\n"
+    let mydata = "#define SEC _Pragma(\"clang section data=\\\"mydata\\\"\")\n"
+    for (row in [("macro", "{sec}SEC\n", "3:1"), ("macro_nested", "{sec}#define S2 SEC\nS2\n", "4:1"),
+                 ("macro_argument", "#define P(x) _Pragma(#x)\nP(clang section data=\".init_array\")\n", "3:1"),
+                 ("macro_redefined", "{mydata}SEC\nint a = 1;\n#undef SEC\n{sec}SEC\n", "7:1")]) {
+        // queue row 121: a table entry a macro's `_Pragma` places is refused at the macro's use as a `section` one
+        rejects(t, "section_pragma_{row._0}", "{k}{row._1}void (*fp)(void) = k;{m42}", ".c:{row._2}: the pragma 'clang section data', which acts outside the C-IR, is not lowered (the C runtime calls through the section '.init_array' at startup or exit")
+    }
+    // probes: records fix-silent-122 s2 pm_mydata, pn_nested_mydata, pf_arg_mydata (a macro's `_Pragma` naming another section, native k|k|k|42)
+    let macro_kept = "#include <stdio.h>\nstatic void k(void) \{ printf(\"k|\"); \}\n#define SEC _Pragma(\"clang section data=\\\"mydata\\\"\")\nSEC\nvoid (*fp)(void) = k;\n#define S2 SEC\nS2\nvoid (*gp)(void) = k;\n#define P(x) _Pragma(#x)\nP(clang section data=\"mydata\")\nvoid (*hp)(void) = k;\nint main(void) \{ fp(); gp(); hp(); printf(\"42\\n\"); return 0; \}\n"
+    as_native(t, written_source("kept", "macro_kept", macro_kept, ""), path_join(work_root, "macro_kept"))
     rmdir_rec(work_root)
 }
 

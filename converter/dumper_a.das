@@ -322,6 +322,11 @@ struct Dumper {
     // the section name each declaration with a `section` attribute names, by its key, as clang
     // printed it (`register_section`)
     section_by_decl : table<string; string>
+    // the pragma text (`_Pragma` operands destringized, one per line) of each macro expansion a
+    // `_Pragma` comes from, by the file and offset of its name (`register_pragma_macro`), and the
+    // text of the latest definition of each macro that spells a `_Pragma`, by its name
+    pragma_by_use : table<string; string>
+    pragma_defs : table<string; string>
     // the key of the last file-scope declaration of each name that writes a `section` attribute:
     // clang places the object in that declaration's section, a later one without one inheriting it
     section_decl_of : table<string; string>
@@ -2312,8 +2317,10 @@ def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; pa
         }
     } elif (kind == CXCursorKind.MacroExpansion) {
         register_macro_expansion(d, kid)
+        register_pragma_macro(d, kid)
     } elif (kind == CXCursorKind.MacroDefinition) {
         register_macro_definition(d, kid)
+        register_pragma_definition(d, kid)
     } elif (kind == CXCursorKind.TypedefDecl) {
         register_typedef(d, kid)
     } else {
@@ -5532,10 +5539,13 @@ def private pragma_section_name(var d : Dumper; attr : JsonValue?; keyword : str
     let text = d.source_texts?[file] ?? ""
     let stop = find(text, "\n", offset)
     var line = slice(text, offset, stop < 0 ? length(text) : stop)
-    if (starts_with(line, "_Pragma")) {
+    let expanded = d.pragma_by_use?["{file}:{offset}"] ?? ""
+    if (!empty(expanded)) {
+        line = expanded
+    } elif (starts_with(line, "_Pragma")) {
         let words <- pragma_words(line)
         return false if (length(words) < 3 || words[1] != "(" || !starts_with(words[2], "\""))
-        line = replace(replace(slice(words[2], 1), "\\\"", "\""), "\\\\", "\\")
+        line = destringized(words[2])
     }
     let words <- pragma_words(line)
     var found = false
@@ -5550,6 +5560,149 @@ def private pragma_section_name(var d : Dumper; attr : JsonValue?; keyword : str
     }
     return found
 }
+
+// the text cursor `c`'s extent spans in its file, and the file's name; "" outside a file
+def private extent_text(var d : Dumper; var c : CXCursor; var name : string&) : string {
+    var file : CXFile
+    var line, column, begin, end : uint
+    var extent = clang_getCursorExtent(c)
+    clang_getSpellingLocation(clang_getRangeStart(extent), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(begin))
+    name = file_name(d.clang_names, file)
+    clang_getSpellingLocation(clang_getRangeEnd(extent), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(end))
+    return "" if (empty(name) || end < begin)
+    if (!key_exists(d.source_texts, name)) {
+        d.source_texts[name] = stat(name).is_reg ? fread(name) : ""
+    }
+    let text = d.source_texts?[name] ?? ""
+    return int(end) <= length(text) ? slice(text, int(begin), int(end)) : ""
+}
+
+// a macro definition whose text spells `_Pragma`, kept by its name as the latest one: a macro
+// another macro's body names is the one defined where that body expands
+[arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
+def private register_pragma_definition(var d : Dumper; var c : CXCursor) {
+    var file : string
+    let text = extent_text(d, c, file)
+    let name = string(clang_getCursorSpelling(c))
+    if (find(text, PRAGMA_OPERATOR) >= 0) {
+        d.pragma_defs[name] = text
+    } elif (key_exists(d.pragma_defs, name)) {
+        d.pragma_defs |> erase(name)
+    }
+}
+
+let PRAGMA_OPERATOR = "_Pragma"
+
+// a macro expansion whose definition spells a `_Pragma`, itself or through the macros its body
+// names: the pragma text it expands to, by where its name stands, which is where clang puts a
+// pragma's implicit attribute (`pragma_section_name`)
+[arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
+def private register_pragma_macro(var d : Dumper; var c : CXCursor) {
+    return if (empty(d.pragma_defs))
+    var target = clang_getCursorReferenced(c)
+    return if (clang_Cursor_isNull(target) != 0)
+    var def_file, use_file : string
+    let def_text = extent_text(d, target, def_file)
+    let use_text = extent_text(d, c, use_file)
+    var file : CXFile
+    var line, column, offset : uint
+    clang_getSpellingLocation(clang_getCursorLocation(c), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
+    var text = ""
+    if (expand_pragmas(d, def_text, use_text, clang_Cursor_isMacroFunctionLike(target) != 0u, 0, text)) {
+        d.pragma_by_use["{file_name(d.clang_names, file)}:{int(offset)}"] = text
+    }
+}
+
+// the deepest chain of macros a pragma text is followed through
+let PRAGMA_MACRO_DEPTH = 16
+
+// the pragma texts, one per line, macro definition `def_text` (its name first) expands to at a use
+// spelled `use_text`: each `_Pragma` operand destringized, a `#` parameter of a function-like
+// macro stringized from the use's argument, and each name of a macro `pragma_defs` holds followed;
+// false where the body spells a `_Pragma` some other way or holds none
+def private expand_pragmas(d : Dumper; def_text, use_text : string; fn_like : bool; depth : int; var text : string&) : bool {
+    return false if (depth > PRAGMA_MACRO_DEPTH)
+    let words <- pragma_words(def_text)
+    var body = 1
+    var params : table<string; string>
+    if (fn_like) {
+        let args <- macro_arguments(use_text)
+        var pidx = 0
+        body = 2
+        while (body < length(words) && words[body] != ")") {
+            if (words[body] != ",") {
+                params[words[body]] = pidx < length(args) ? args[pidx] : ""
+                pidx++
+            }
+            body++
+        }
+        body++
+    }
+    var found = false
+    var at = body
+    while (at < length(words)) {
+        let word = words[at]
+        if (word == PRAGMA_OPERATOR) {
+            return false if (at + 3 >= length(words) || words[at + 1] != "(")
+            var operand = ""
+            if (words[at + 2] == "#" && key_exists(params, words[at + 3]) && at + 4 < length(words) && words[at + 4] == ")") {
+                operand = params?[words[at + 3]] ?? ""
+                at += 5
+            } elif (starts_with(words[at + 2], "\"") && words[at + 3] == ")") {
+                operand = destringized(words[at + 2])
+                at += 4
+            } else {
+                return false
+            }
+            text = empty(text) ? operand : "{text}\n{operand}"
+            found = true
+        } elif (key_exists(d.pragma_defs, word) && !key_exists(params, word)) {
+            var inner = ""
+            return false if (!expand_pragmas(d, d.pragma_defs?[word] ?? "", "", false, depth + 1, inner))
+            text = empty(text) ? inner : "{text}\n{inner}"
+            found = true
+            at++
+        } else {
+            at++
+        }
+    }
+    return found
+}
+
+// the arguments of a function-like macro's use `use_text` (its name first), each the text between
+// its commas at the outer parentheses, blanks around it dropped and runs of blanks one space, as `#`
+// stringizes it but for the quoting: the pragma reads the argument's words
+def private macro_arguments(use_text : string) : array<string> {
+    var args : array<string>
+    let open = find(use_text, "(")
+    return <- args if (open < 0)
+    var depth = 0
+    var start = open + 1
+    var quoted = false
+    peek_data(use_text) $(view) {
+        for (at in range(open + 1, length(view))) {
+            let ch = int(view[at])
+            if (quoted) {
+                quoted = ch != '"' || int(view[at - 1]) == '\\'
+            } elif (ch == '"') {
+                quoted = true
+            } elif (ch == '(') {
+                depth++
+            } elif ((ch == ',' || ch == ')') && depth == 0) {
+                args |> push(join([for (w in split(slice(use_text, start, at), " ")); w; where !empty(w)], " "))
+                start = at + 1
+                break if (ch == ')')
+            } elif (ch == ')') {
+                depth--
+            }
+        }
+    }
+    return <- args
+}
+
+// the text a `_Pragma` operand spells, string literal `word` as `pragma_words` gives it: its
+// `\"` and `\\` escapes undone
+def private destringized(word : string) : string => replace(replace(slice(word, 1), "\\\"", "\""), "\\\\", "\\")
 
 // the tokens of a pragma's text: a word, a punctuator, a string literal as `"` and its spelling
 // between the quotes; an unterminated literal ends the list
