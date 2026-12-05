@@ -254,7 +254,7 @@ def test_clang_failure(t : T?) {
 [test(description = "the list of units the reference cannot preprocess: every line read with its reason, a unit matched by the end of its path")]
 def test_reference_failures(t : T?) {
     let listed <- reference_failures(fread(REFERENCE_FAILURES))
-    t |> equal(length(listed), 17)
+    t |> equal(length(listed), 7)
     for (f in listed) {
         let corpus = starts_with(f.suffix, "gcc.c-torture/execute/") || starts_with(f.suffix, "chibicc/fetch/chibicc/")
         t |> success(corpus && ends_with(f.suffix, ".c"), f.suffix)

@@ -6522,8 +6522,14 @@ def private input_flags(inputs : DumpInputs; c_path, root, program_dir : string;
 }
 
 // `path` made absolute against the working folder, its spelling kept: no link resolved, no `.` or
-// `..` component dropped
-def private spelled_absolute(path : string) : string => is_absolute(path) ? path : empty(path) ? getcwd() : "{getcwd()}/{path}"
+// `..` component dropped; a run of `/` is one separator (`<root>//main.c` is `main.c` from the root)
+def private spelled_absolute(path : string) : string {
+    var spelled = is_absolute(path) ? path : empty(path) ? getcwd() : "{getcwd()}/{path}"
+    while (find(spelled, "//") >= 0) {
+        spelled = replace(spelled, "//", "/")
+    }
+    return spelled
+}
 
 // `path` as the build from the program root spells it: its text past the root spelled `root`
 // (no `/` or `/.` at its end), then past the canonical root `program_dir`; "." for the root itself, "" for

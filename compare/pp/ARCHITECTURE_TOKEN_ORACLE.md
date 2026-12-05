@@ -68,9 +68,7 @@ gcc runs only on a unit that is not clean, and a `gcc-14` whose `-dumpfullversio
 set as its `pp-oracle` gate and the `--full` set as its `pp-oracle-full` lane, `--check-lists`
 first, each corpus `--print-corpora` names in a process of its own.
 
-Open points - corpora that compare nothing yet. chibicc's ten units all stop at `<glob.h>` and
-`<libgen.h>`, which the own header set lacks, so `reference_failures.txt` lists every one and the
-strict corpus compares no token. sqlite's amalgamation stops at `<pthread.h>` and its shell at
+Open points - corpora that compare nothing yet. sqlite's amalgamation stops at `<pthread.h>` and its shell at
 `<pwd.h>`, and p99's unit at `<iso646.h>`; clang and gcc stop there too, so each is refused by
 both. `<iso646.h>` is a standard header (C95) the own set is to add; the others are POSIX headers
 outside it by decision.

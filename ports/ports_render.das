@@ -849,3 +849,154 @@ def render_variants(columns : array<VariantColumn>; execute_row : bool) : string
         }
     }
 }
+
+//! The folders a path of the build machine starts under: a text the publish writes into the clone
+//! names none (`ARCHITECTURE_RUN.md` section 3). `/tmp/claude-` is the agents' scratch; other
+//! `/tmp/` names stay, upstream sources holding `mkstemp` templates (`/tmp/chibicc-XXXXXX`).
+let LOCAL_ROOTS <- ["/root/", "/mnt/", "/home/", "~root/", "/tmp/claude-"]
+
+// whether byte `c` can be part of a path name
+def private path_byte(c : int) : bool => is_alpha(c) || is_number(c) || c == '_' || c == '-' || c == '.' || c == '/' || c == '+' || c == '~'
+
+// whether the bytes of `text` before `start` end in a `<placeholder>` (`<root>/root/a` names a
+// folder `root` under the placeholder, no path of the build machine)
+def private after_placeholder(text : string; start : int) : bool {
+    var placeholder = false
+    peek_data(text) $(d) {
+        if (start < 2 || int(d[start - 1]) != '>') {
+            return
+        }
+        var i = start - 2
+        while (i >= 0 && int(d[i]) != '<' && int(d[i]) != '>' && !is_white_space(int(d[i]))) {
+            i--
+        }
+        placeholder = i >= 0 && int(d[i]) == '<' && i < start - 2
+    }
+    return placeholder
+}
+
+// the path of the build machine at byte `at` of `text`, where `root` starts, as its start and
+// length: the root after no path byte, after an option (`-I`, the `-` of `${D:-...}`) or after
+// `file://` (the start then at `file:`), and a name after it (`/home/` a user's folder and a name
+// in it); length 0 when it is none, as `/root/` alone in prose, a folder `root` inside another
+// path (`/usr/root/x`, `src/root/a.c`) or under a `<placeholder>`
+def private local_path_at(text, root : string; at : int) : tuple<at : int; size : int> {
+    var start = at
+    var n = length(root)
+    let size = length(text)
+    peek_data(text) $(d) {
+        while (start > 0 && path_byte(int(d[start - 1]))) {
+            start--
+        }
+        while (at + n < size && path_byte(int(d[at + n]))) {
+            n++
+        }
+    }
+    let before = slice(text, start, at)
+    let url = before == "//" && slice(text, start - 5, start) == "file:"
+    let starts = empty(before) ? !after_placeholder(text, start) : url || (starts_with(before, "-") && find(before, "/") < 0)
+    let name = slice(text, at + length(root), at + n)
+    let named = root == "/home/" ? find(trim_suffix(name, "/"), "/") > 0 : !empty(name) && name != "/"
+    if (!starts || !named) {
+        return (at = at, size = 0)
+    }
+    return url ? (at = start - 5, size = n + 7) : (at = at, size = n)
+}
+
+// the start and length of the first path of the build machine in `text` at or past byte `from`,
+// `(-1, 0)` when there is none
+def private next_local_path(text : string; from : int) : tuple<at : int; size : int> {
+    var first = (at = -1, size = 0)
+    for (root in LOCAL_ROOTS) {
+        var at = find(text, root, from)
+        while (at >= 0 && (first.at < 0 || at < first.at)) {
+            let p = local_path_at(text, root, at)
+            if (p.size > 0) {
+                first = p
+                break
+            }
+            at = find(text, root, at + 1)
+        }
+    }
+    return first
+}
+
+// whether the path at `p` of `text` starts a quoted or backticked span and a space then a word
+// holding a `/` follows it before the span closes: the path may hold that space (`/root/a b/c`),
+// so no base name is sound
+def private spaced_path(text : string; p : tuple<at : int; size : int>) : bool {
+    if (p.at == 0) {
+        return false
+    }
+    let quote = slice(text, p.at - 1, p.at)
+    if (quote != "`" && quote != "\"" && quote != "'") {
+        return false
+    }
+    let rest = slice(text, p.at + p.size)
+    let close = find(rest, quote)
+    if (close < 1 || !starts_with(rest, " ")) {
+        return false
+    }
+    let span = slice(rest, 1, close)
+    let word = slice(span, 0, find(span, " ") < 0 ? length(span) : find(span, " "))
+    return find(word, "/") >= 0 && !starts_with(word, "-") && find(slice(rest, 0, close), "\n") < 0
+}
+
+// `text` past byte `from` with every path of the build machine written as its base name, a
+// spaced one (`spaced_path`) kept for the gate to refuse
+def private base_named(text : string; from : int) : string {
+    let p = next_local_path(text, from)
+    if (p.at < 0) {
+        return slice(text, from)
+    }
+    if (spaced_path(text, p)) {
+        return slice(text, from, p.at + p.size) + base_named(text, p.at + p.size)
+    }
+    var inscope parts <- split(trim_suffix(slice(text, p.at, p.at + p.size), "/"), "/")
+    return slice(text, from, p.at) + parts[length(parts) - 1] + base_named(text, p.at + p.size)
+}
+
+// `text` with a JSON-escaped `\/` read as `/` when that unescaped text names a path of the build
+// machine (a hand-written variant file may escape its slashes; JSON reads both the same)
+def private unescaped_paths(text : string) : string {
+    if (find(text, "\\/") < 0) {
+        return text
+    }
+    let plain = replace(text, "\\/", "/")
+    return next_local_path(plain, 0).at >= 0 ? plain : text
+}
+
+//! `text` with every path of the build machine written as its base name (`/root/libclang/bin/clang`
+//! as `clang`, a capture script as its file name), the rule every README and copied variant file
+//! is staged under (`stage_rendered` of `publish.das`).
+[arch(at="ARCHITECTURE_RUN.md#no-local-paths")]
+def published_paths(text : string) : string => base_named(unescaped_paths(text), 0)
+
+//! Every line of the file `path` whose `text` names a path of the build machine, a JSON-escaped one
+//! included, `path:line: text` each (the line clipped), none for a verbatim record
+//! (`verbatim_record`): the publish writes no file into the clone that `local_path_lines` names a
+//! line of.
+[arch(at="ARCHITECTURE_RUN.md#no-local-paths")]
+def local_path_lines(path, text : string; raw : array<string>) : array<string> {
+    var lines : array<string>
+    if (verbatim_record(path, raw) || next_local_path(unescaped_paths(text), 0).at < 0) {
+        return <- lines
+    }
+    var inscope all <- split(text, "\n")
+    for (line, idx in all, count()) {
+        if (next_local_path(unescaped_paths(line), 0).at >= 0) {
+            lines |> push("{path}:{idx + 1}: {length(line) > 160 ? slice(line, 0, 157) + "..." : line}")
+        }
+    }
+    return <- lines
+}
+
+//! Whether the file `path` of the clone is a verbatim record, copied as measured with the paths
+//! of the machine that ran it: one of the raw captures `raw` (the clone's top-level records, each
+//! as the path the stage writes) or a program's `perf/capture_*.json`.
+def verbatim_record(path : string; raw : array<string>) : bool {
+    let parts <- split(path, "/")
+    let n = length(parts)
+    let in_perf = n >= 2 && parts[n - 2] == "perf" && starts_with(parts[n - 1], "capture_") && ends_with(parts[n - 1], ".json")
+    return in_perf || has_value(raw, path)
+}

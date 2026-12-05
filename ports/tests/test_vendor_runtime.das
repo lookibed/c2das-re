@@ -250,6 +250,19 @@ def test_vendor_runtime(t : T?) {
         }
         t |> equal(fread(path_join(into, RUNTIME_STAMP)), "abc v1\n")
     }
+    t |> run("a runtime file naming a path of the build machine refuses the copy before it writes anything, naming file and line") @(t : T?) {
+        let root = scratch_root("local_path")
+        fwrite(path_join(root, "dasCRuntime/CMakeLists.txt"), "project(crt)\ninclude_directories(/root/daScript/include)\n")
+        let into = scratch_dir("into")
+        var error : string
+        t |> success(!vendor_runtime(root, into, "abc v1", error))
+        t |> success(error |> contains("dasCRuntime/CMakeLists.txt:2: include_directories(/root/daScript/include)"), error)
+        t |> success(holds_no_file(into), "the refused copy wrote into {into}")
+        fwrite(path_join(root, "dasCRuntime/CMakeLists.txt"), "project(crt)\ninclude_directories(DASLANG_ROOT/include)\n")
+        var clean_error : string
+        t |> success(vendor_runtime(root, into, "abc v1", clean_error), clean_error)
+        t |> equal(fread(path_join(into, "dasCRuntime/CMakeLists.txt")), "project(crt)\ninclude_directories(DASLANG_ROOT/include)\n")
+    }
     t |> run("a runtime file that cannot be written fails the copy, naming it") @(t : T?) {
         let into = scratch_dir("into")
         fwrite(path_join(into, "c_runtime"), "a file where the copy needs a folder\n")

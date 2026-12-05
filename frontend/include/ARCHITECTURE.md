@@ -74,7 +74,8 @@ own byte swaps). `<wchar.h>` holds `wchar_t` alone, through `<stddef.h>`: no wid
 bound, and c-testsuite's `00220` includes it for the type of a wide string literal, which the
 dumper refuses by name. `<sys/types.h>` holds `mode_t` for `mkdir` of
 `<sys/stat.h>`. `<string.h>` includes `<strings.h>`, as glibc's does by default, so
-`strcasecmp` is visible through either.
+`strcasecmp` is visible through either. `<stdnoreturn.h>`, the one C11 header, holds C11's
+`noreturn` macro for `_Noreturn` (chibicc's `chibicc.h` includes it and uses it).
 
 ## 3. Line forms
 
