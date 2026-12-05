@@ -29,6 +29,9 @@ Read `ARCHITECTURE.md` (this folder) first. This companion holds how the publish
 - `puredoom-readable/check.sh` - the ports repository's `puredoom-readable/check.sh` (section 3),
   copied as it is into the assembled folder before each import; it names no path of the build
   machine, finding daslang by `DASLANG`, `DASLANG_ROOT` or `PATH`.
+- `puredoom-readable/ugly/compile.patch`, `puredoom-readable/ugly/file-names.patch` - the two
+  patches to the converter of the commit `ugly/c2das-re.commit` names, by which `ugly/doom/` is
+  produced (section 3.2). Neither is copied into the assembled folder.
 
 ## 2. The publish
 
@@ -73,8 +76,9 @@ machine. Two tools of this repository write parts of it, each into a folder of i
 
 - `processed/doom/` and `ugly/doom/`: the converter through `doom/run.das --convert --layout
   source` under the folder's `doom.c2das` (the same text as `doom/doom.c2das`), into
-  `doom/work/source/`, at the commit each folder's `c2das-re.commit` names. A `__FILE__` there is
-  the unit's path under the program root (`converter/ARCHITECTURE_DUMPER_MACROS.md`), so the
+  `doom/work/source/`, at the commit each folder's `c2das-re.commit` names, `ugly/doom/` with the
+  two patches of section 3.2. A `__FILE__` there is the unit's path under the program root
+  (`converter/ARCHITECTURE_DUMPER_MACROS.md`; for `ugly/doom/`, `file-names.patch`), so the
   converted text names no path of the build machine.
 - `runtime/`: `vendor_runtime.das` (`daslang ports/vendor_runtime.das --
   <folder>/runtime`), the files section 1 names and `c2das-re.commit`.
@@ -93,3 +97,31 @@ names a path of the build machine: `local_path_lines` of `ports_render.das`, the
 publisher's stage applies (`ARCHITECTURE_RUN.md` section 3), each line in the error as
 `<file>:<line>: <text>`. The runtime's files are sources and build files, none of them a verbatim
 record, so none is exempt.
+
+### 3.2 How ugly/doom/ is produced
+
+`ugly/doom/` is the converter of the commit `ugly/c2das-re.commit` names, c25fca7, with the two
+patches of `puredoom-readable/ugly/` applied (`git apply`, at the tree's root):
+
+- `compile.patch` makes that converter compile on the daScript of `VERSIONS.md`, and changes no
+  output: `reserved_das_names` (`converter/emit.das`) pushes `clone_string(info.name)` for each
+  function and global of the `crt` module, whose names that daScript hands the block as temporary
+  strings.
+- `file-names.patch` adds one argument to Dumper A's JSON dump (`converter/dumper_a.das`,
+  `dump_tu`): `-fmacro-prefix-map=<program dir>/=`, so a `__FILE__` is the unit's name under the
+  program root (`w_wad.c`), the name today's converter gives it
+  (`converter/ARCHITECTURE_DUMPER_MACROS.md`).
+
+The run: PureDOOM at the `puredoom:` pin with that commit's four `doom/patches/` applied, as
+`doom/fetch/PureDOOM/src/DOOM` of the tree; in the tree, `daslang -load_module <dasCRuntime>
+-load_module c_runtime doom/run.das -- --convert --layout source` (it exits 1, the units converted
+alone being link-bound; the program's line reports its files). `ugly/doom/` is
+`doom/work/source/` without the `*.cir.json` files and `program.modules.txt`. Two checks hold the
+patches to their claims:
+
+- with `compile.patch` alone, the text equals the folder that commit wrote, byte for byte, once
+  the work folder's path in its 40 `__FILE__` lines is replaced by the old one, the tree's root
+  being a path of the old one's length: a string literal's length is part of its array type, and an
+  anonymous type is named by its index in the type table (`anon_<n>`);
+- with both, the text differs from that folder only in those 40 lines (8 files), each the line
+  with the path's prefix gone, and `local_path_lines` finds no line in it.
