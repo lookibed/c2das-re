@@ -81,13 +81,12 @@ struct CTypes {
     aliased_names : table<string>           //!< the names a file-scope declaration carrying `weakref` declares
     alias_targets : table<string; string>   //!< per name a file-scope declaration carrying `alias` declares, the target its string names
     references : table<string; int>         //!< per name an `alias` or `weakref` converts on, the attribute's token, refused where the program uses the name
-    aligned_refs : table<uint64; int2>      //!< per reference node built (by its address) to an automatic object `CId.aligned_at` marks, that token and whether the object is an array
+    aligned_refs : table<uint64; int>       //!< per reference node built (by its address) to an automatic object `CId.aligned_at` marks, that token
     aligned_names : table<int; string>      //!< per token `CId.aligned_at` holds, the object's name as the source spells it
-    aligned_objects : table<string; int2>   //!< per C-IR name of an object of static storage any declaration before its definition places past its type's alignment, the token it is refused at and whether it is an array
+    aligned_objects : table<string; int>    //!< per C-IR name of an object of static storage any declaration before its definition places past its type's alignment, the token it is refused at
     startup_sections : table<string; int>   //!< per file-scope name the C runtime calls through at startup or exit by its section, the token it is refused at: the `section`'s, or the name a `#pragma clang section` placed
     used_names : table<string>              //!< the file-scope names a declaration marks `used`
     explicit_sections : table<string>       //!< the file-scope names a declaration gives a `section` attribute
-    defined_with : table<string>            //!< per file-scope name defined so far, `<name>\n<word>` for each attribute its definition carries
     pragma_placed : table<int; string>      //!< per name token `startup_sections` holds for a `#pragma clang section`, the section it names
     pragma_kinds : table<string; tuple<at : int; section : string>> //!< per `<name>\n<kind>` of a file-scope object, the first tentative or real definition's `#pragma clang section` of that kind: its name token and the section
     pragma_defined : table<string>          //!< the file-scope objects a real definition the pragma sections were read at defined
@@ -199,7 +198,6 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.startup_sections |> clear()
     b.used_names |> clear()
     b.explicit_sections |> clear()
-    b.defined_with |> clear()
     b.pragma_placed |> clear()
     b.pragma_kinds |> clear()
     b.pragma_defined |> clear()
@@ -1205,11 +1203,11 @@ let private DEFINES_DEFINITION = 2 //!< an initializer or a function body
 let private DEFINES_ALIAS = 3 //!< an `alias` or a `weakref`
 
 //! Whether clang drops attribute `word` from a declaration of file-scope name `name` made now: a
-//! definition of the name (a body or an initializer) came before, carrying no attribute of that
-//! kind; clang warns that the attribute must precede the definition.
+//! definition of the name (a body or an initializer) came before; clang warns that the attribute
+//! must precede the definition, or that a section does not match, and the definition's own stand.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def c_attribute_after_definition(b : CTypes; name, word : string) : bool =>
-    (b.definitions?[name] ?? 0) == DEFINES_DEFINITION && word != "alias" && word != "weakref" && word != "ifunc" && !key_exists(b.defined_with, "{name}\n{word}")
+    (b.definitions?[name] ?? 0) == DEFINES_DEFINITION && word != "alias" && word != "weakref" && word != "ifunc"
 
 // clang's redefinition error of file-scope declaration `decl` whose attributes hold an `alias` or
 // `weakref` (`aliasing`), or which defines a name one of those defined, at its name; noted as made
@@ -1279,7 +1277,7 @@ def c_judged_attributes(var b : CTypes; var p : CParser; specs, id : int; decl :
     var refused = -1
     var aliasing = false
     let file_scope = !decl.local && (decl.site == CAttrSite.FUNCTION || decl.site == CAttrSite.STATIC_OBJECT)
-    var used = file_scope && key_exists(b.used_names, decl.name)
+    var used = false
     c_each_declaration_attribute(p, specs, id) $(t) {
         used ||= attribute_word(c_spelling(p.unit, t)) == "used" && !(file_scope && c_attribute_after_definition(b, decl.name, "used"))
     }
@@ -1309,11 +1307,6 @@ def c_judged_attributes(var b : CTypes; var p : CParser; specs, id : int; decl :
             b.references[decl.name] = t
         } elif (refused < 0 && (refuses || (runs && !file_scope))) {
             refused = t
-        }
-    }
-    if (file_scope && (decl.initialized || decl.body)) {
-        c_each_declaration_attribute(p, specs, id) $(t) {
-            b.defined_with |> insert("{decl.name}\n{attribute_word(c_spelling(p.unit, t))}")
         }
     }
     if (error.at < 0) {

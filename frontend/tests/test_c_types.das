@@ -757,7 +757,7 @@ def test_attribute_pragma_sections(t : T?) {
     }
 }
 
-[test(description = "an attribute on any declaration of a file-scope name before its definition is the name's: `used` on another declaration makes a static in a startup section emitted, the latest declaration's `section` is the one clang emits it in, `constructor` and `aligned` on an earlier declaration act; one after the definition clang drops, warning that it must precede it, so it converts - `destructor`, `unavailable`, `weak`, `used`, `constructor`, `section`, `aligned` alike; `main` as an `alias` of an `alias` is refused at the chain's first")]
+[test(description = "an attribute on any declaration of a file-scope name before its definition is the name's: `used` on another declaration makes a static in a startup section emitted, the latest declaration's `section` is the one clang emits it in, `constructor` and `aligned` on an earlier declaration act; one after the definition clang drops, warning that it must precede it or that its section does not match, so it converts, a kind the definition has as well - `destructor`, `unavailable`, `weak`, `used`, `constructor`, `section`, `aligned` alike; `main` as an `alias` of an `alias` is refused at the chain's first")]
 def test_attribute_redeclarations_merged(t : T?) {
     let tail = ", which acts outside the C-IR, is not typed yet"
     let k = "static void k(void) \{ \}\n"
@@ -787,7 +787,11 @@ def test_attribute_redeclarations_merged(t : T?) {
                  "{k}__attribute__((section(\".init_array\"))) static void (*fp)(void) = k;\nstatic void (*fp)(void) __attribute__((used));{m42}",
                  "{k}__attribute__((used)) static void (*fp)(void) = k;\nstatic void (*fp)(void) __attribute__((section(\".init_array\")));{m42}",
                  "{k}void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid (*fp)(void) __attribute__((section(\".data.x\"))) = k;{m42}",
-                 "int real_main(void) \{ return 0; \}\nint mid(void) __attribute__((alias(\"real_main\")));{m42}"]) {
+                 "int real_main(void) \{ return 0; \}\nint mid(void) __attribute__((alias(\"real_main\")));{m42}",
+                 // probes: j2j_d_aligned_natural_def_then_more (clang -S keeps 4), j2j_d_section_def_then_startup, j2j_d_used_def_then_section (native 42): a kind the definition has too
+                 "int big __attribute__((aligned(4))) = 5;\nint big __attribute__((aligned(4096)));\nint *p = &big;{m42}",
+                 "{k}__attribute__((section(\".data.x\"))) void (*fp)(void) = k;\nextern void (*fp)(void) __attribute__((section(\".init_array\")));{m42}",
+                 "{k}__attribute__((used, section(\".data.x\"))) static void (*fp)(void) = k;\nstatic void (*fp)(void) __attribute__((section(\".init_array\")));{m42}"]) {
         let got = types_of(row)
         t |> equal(find(got, "error"), -1, "{row}: {got}")
     }

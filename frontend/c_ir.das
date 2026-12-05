@@ -689,7 +689,7 @@ def private object_declaration(var r : CIr; var p : CParser; specs, id, base, t,
     c_ir_bind(r, sym, CId(t = t, old_style = -1, name = linked, automatic = automatic, thread_local = has_storage(p, specs, CTok.THREAD_LOCAL), aligned_at = aligned_at))
     if (aligned_at >= 0 && !automatic && !key_exists(r.aligned_objects, linked)) {
         // an `aligned` on any declaration before the definition is the object's, read by the references to its C-IR name
-        r.aligned_objects[linked] = int2(aligned_at, r.pool[r.unqualified[t]].k == "array" ? 1 : 0)
+        r.aligned_objects[linked] = aligned_at
     }
     let init = p.ast.nodes[id].b
     var value : CirExpr? = null
@@ -1504,17 +1504,17 @@ def private earliest(a, b : int) : int => a < 0 || (b >= 0 && b < a) ? b : a
 
 // the first token under expression `x` a reference node refuses: the `alias` or `weakref` token of
 // `linked` (per C-IR name an `alias` or `weakref` converts on) the node names, a parameter's or a
-// block's automatic object's aside, and an object `CId.aligned_at` marks where the node is an array
-// or `address` holds (its address taken: under `&`, an array's decay, and the base of a `.` member or
-// an index whose address is taken); `at` when it comes first
+// block's automatic object's aside, and an object `CId.aligned_at` marks where `address` holds (its
+// address taken: under `&`, an array's decay, and the base of a `.` member or an index whose address
+// is taken); `at` when it comes first
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def private first_reference(r : CIr; linked : table<string; int>; x : CirExpr?; at : int; address : bool = false) : int {
     return at if (x == null)
     var first = at
     if (x.e == "ref") {
-        let aligned = (r.automatic_refs?[intptr(x)] ?? false) ? r.aligned_refs?[intptr(x)] ?? int2(-1, 0) : r.aligned_objects?[x.name] ?? int2(-1, 0)
+        let aligned = (r.automatic_refs?[intptr(x)] ?? false) ? r.aligned_refs?[intptr(x)] ?? -1 : r.aligned_objects?[x.name] ?? -1
         first = earliest(first, (r.automatic_refs?[intptr(x)] ?? false) ? -1 : linked?[x.name] ?? -1)
-        first = address || aligned.y != 0 ? earliest(first, aligned.x) : first
+        first = address ? earliest(first, aligned) : first
     }
     let taken = (x.e == "un" && x.op == "addr") || (x.e == "cast" && x.cast_kind == "ArrayToPointerDecay")
     let through = address && ((x.e == "member" && !x.arrow) || x.e == "index")
