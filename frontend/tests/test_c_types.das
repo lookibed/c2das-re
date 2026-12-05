@@ -353,7 +353,7 @@ def test_negative_array_sizes(t : T?) {
     }
 }
 
-[test(description = "an array size no integer constant expression gives where no variable-length array may stand is clang's error at the declarator's name: at file scope, in a block's `extern` or `static` declaration, in a member, in a function's result, and in a static object's initializer at the initializer (clang 22.1.8: probes r126 fourth/f*, b*)")]
+[test(description = "an array size no integer constant expression gives where no variable-length array may stand is clang's error at the declarator's name: at file scope, in a block's `extern` or `static` declaration, in a member, in a function's result, and in a static object's initializer at the initializer; a size of floating type, a negative folded size, a `sizeof` of a variable-length type name, as clang words each (clang 22.1.8: probes r126 fourth/f*, b*, review/s*)")]
 def test_file_scope_variable_sizes(t : T?) {
     // clang refuses each row: its first error, in clang's words at clang's place
     let rows <- [
@@ -380,13 +380,36 @@ def test_file_scope_variable_sizes(t : T?) {
         ("void f(int n) \{ struct S \{ int m[n]; }; }", "error: t.c:1:32: fields must have a constant size: 'variable length array in structure' extension will never be supported"),
         ("void f(int n) \{ static int y = sizeof(int[n]); }", "error: t.c:1:32: initializer element is not a compile-time constant"),
         ("int n; int a[n];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+        ("const int n = 3; int (*f(void))[n] \{ return 0; }", "error: t.c:1:24: function declaration cannot have variably modified type"),
+        ("const int n = 3; int (*f(void))[n];", "error: t.c:1:24: function declaration cannot have variably modified type"),
+        ("const int n = 3; void g(void) \{ extern int (*f(void))[n]; }", "error: t.c:1:46: function declaration cannot have variably modified type"),
+        ("const int n = 3; int (*(*fp)(void))[n];", "error: t.c:1:26: variably modified type declaration not allowed at file scope"),
+        ("const int n = 3; struct S \{ int (*(*fp)(void))[n]; } s;", "error: t.c:1:37: fields must have a constant size: 'variable length array in structure' extension will never be supported"),
+        ("const int n = 3; typedef int (*F(void))[n];", "error: t.c:1:32: variably modified type declaration not allowed at file scope"),
+        ("const int n = 3; int (*a[2])[n];", "error: t.c:1:24: variably modified type declaration not allowed at file scope"),
+        ("const int n = 3; void g(void) \{ extern int (*(*fp)(void))[n]; }", "error: t.c:1:48: variably modified type declaration cannot have 'extern' linkage"),
+        ("const int n = 3; int b[sizeof(int[n])];", "error: t.c:1:22: variable length array declaration not allowed at file scope"),
+        ("const int n = 3; struct S \{ int b[sizeof(int[n])]; } s;", "error: t.c:1:33: fields must have a constant size: 'variable length array in structure' extension will never be supported"),
+        ("const int n = 3; void g(void) \{ static int b[sizeof(int[n])]; }", "error: t.c:1:44: variable length array declaration cannot have 'static' storage duration"),
+        ("int a[sizeof(int[(1, 3)])];", "error: t.c:1:5: variable length array declaration not allowed at file scope"),
+        ("const int n = 3; int b[sizeof(typeof(int[n]))];", "error: t.c:1:22: variable length array declaration not allowed at file scope"),
+        ("const int n = -1; int a[n];", "error: t.c:1:23: variable length array declaration not allowed at file scope"),
+        ("const int n = -1; struct S \{ int a[n]; } s;", "error: t.c:1:34: array size is negative"),
+        ("const int n = -1; typedef int T[n];", "error: t.c:1:31: array size is negative"),
+        ("const int n = -1; int (*p)[n];", "error: t.c:1:25: variably modified type declaration not allowed at file scope"),
+        ("const float n = 3.5; int a[n];", "error: t.c:1:28: size of array has non-integer type 'float'"),
+        ("const float n = 3.5; struct S \{ int a[n]; } s;", "error: t.c:1:39: size of array has non-integer type 'float'"),
+        ("int a[3.5];", "error: t.c:1:7: size of array has non-integer type 'double'"),
+        ("void f(void) \{ float x = 1; int a[x]; }", "error: t.c:1:35: size of array has non-integer type 'float'"),
+        ("int g; int a[(g, 2)];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+        ("int g; int a[(g = 1, 2)];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
     ]
     for (row in rows) {
         t |> equal(types_of(row._0), row._1)
     }
 }
 
-[test(description = "an array size GNU folds where no variable-length array may stand - a `const` integer object, a comma - is the folded constant; a prototype's parameter sizes stay its parameters' (clang 22.1.8 accepts each: probes r126 fourth/f11, f17-f19, f22-f24, b05, b07, f14)")]
+[test(description = "an array size GNU folds where no variable-length array may stand - a `const` integer object, a comma whose left operand clang evaluates and discards (a constant, a string literal, a static object's address) - is the folded constant, through pointers and arrays of variable length; a prototype's parameter sizes stay its parameters' (clang 22.1.8 accepts each: probes r126 fourth/f11, f17-f19, f22-f24, b05, b07, f14, review/ rows)")]
 def test_folded_variable_sizes(t : T?) {
     let rows <- [
         ("const int n = 3; int a[n];", "int:32:true:int array:0:3"),
@@ -397,6 +420,13 @@ def test_folded_variable_sizes(t : T?) {
         ("int t(int); int g(int n, int a[t(n)]);", "int:32:true:int func:0:0:false ptr:0 func:0:0,2:false"),
         ("const int n = 3; typedef int B[n]; B b;", "int:32:true:int array:0:3 typedef:B:1"),
         ("const int n = 3; extern int a[n];", "int:32:true:int array:0:3"),
+        ("const int n = 3; int a[2][n];", "int:32:true:int array:0:3 array:1:2"),
+        ("const int n = 3; int (*(*a)[n])[n];", "int:32:true:int array:0:3 ptr:1 array:2:3 ptr:3"),
+        ("const int n = 3; int b[_Alignof(int[n])];", "int:32:true:int array:0:4"),
+        ("int a[(\"x\", 2)];", "int:32:true:int array:0:2"),
+        ("int g = 4; int a[(&g, 2)];", "int:32:true:int array:0:2"),
+        ("const int n = 3; int a[(n, 2.5, 4)];", "int:32:true:int array:0:4"),
+        ("int a[(1.5, 2)];", "int:32:true:int array:0:2"),
     ]
     for (row in rows) {
         t |> equal(types_of(row._0), row._1)

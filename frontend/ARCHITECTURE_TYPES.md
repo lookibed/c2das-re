@@ -87,18 +87,19 @@ A parameter's type is adjusted (C11 6.7.6.3p7-8) as clang's parameter types are:
 of unknown size and a function at the end of its declarator, or a typedef of an array or function
 type used with no declarator of its own, are pointers to the element and to the function.
 
-An array's size is an integer constant expression (C11 6.6) from 0 to 2^31 - 1, folded by the unit's
-one evaluator `CTypes.fold` (`c_exprs.das`'s `c_fold_node`, `ARCHITECTURE_EXPRS.md` section 41). A
-constant below 0 is clang's error, a parameter's array's too: "'<name>' declared as an array with a
-negative size" at the size, "array size is negative" for an abstract one (`size_not_negative`); one
-past 2^31 - 1 is refused. A variable size (out of the spec's scope) and `[*]` under a declarator are
-refused, but where no variable-length array may stand clang folds the size as GNU's extension (`const`
-integer objects, commas: `folds_consts`) or raises its error at the site `CTypes.size_site` names - a
-file-scope, block `extern` or `static` declaration, a member, a static initializer - worded for the
-site and what the declarator ends in (`size_site_error`); a parameter list clears the site. A
-loop-hint count (`CTypes.variable_sizes`) takes one as `C_VARIABLE_COUNT`, for clang's count check
-(`ARCHITECTURE_CONSTS.md` section 109). An array with no size is count -1 unless its initializer
-sizes it (section 27) or it is a tentative definition the unit's end completes.
+An array's size is an integer constant expression (C11 6.6) from 0 to 2^31 - 1, folded by the one
+evaluator `CTypes.fold` (`c_fold_node`, section 41). A constant below 0 is clang's error, a parameter's
+array's too: "'<name>' declared as an array with a negative size" at the size, "array size is negative"
+for an abstract one (`size_not_negative`); one past 2^31 - 1 is refused. A variable size (out of scope)
+and `[*]` under a declarator are refused, but where no variable-length array may stand clang folds the
+size as GNU does (`const` integer objects, commas: `folds_consts`) through pointers and variable-length
+arrays only, never a function or a constant-size array (`size_holder`), or gives its error, a negative
+fold's too, at the site `CTypes.size_site` names (file scope, typedef, block `extern`/`static`, member,
+static initializer), worded for the site and the declarator's end (`size_site_error`); a parameter list
+clears the site; a floating size has its own error (`size_not_integer`). A type name in the size
+(`in_array_size`) and a loop-hint count (`variable_sizes`) take one as `C_VARIABLE_COUNT` (section 109).
+An array with no size is count -1 unless its initializer sizes it (section 27) or it is a tentative
+definition the unit's end completes.
 
 ## 27. Initializers and expression types {#c-types-arrays}
 

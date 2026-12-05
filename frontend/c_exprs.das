@@ -298,9 +298,27 @@ def private fold_operation(r : CIr; x : CirExpr?; var v : int64&) : bool {
         var f : CFloatValue
         return const_read(r, x, f) && c_float_truncated(f, !r.pool[unq(r, x.t)].is_signed, v)
     }
+    return x.e == "comma" && discarded_folds(r, x.a) && c_fold(r, x.b, v)
+}
+
+// whether comma left operand `x` is one clang's evaluator evaluates and discards without a side
+// effect: a value `c_fold` or `c_fold_float` folds, a string literal, the address of an object of
+// static storage, or a comma of such
+def private discarded_folds(r : CIr; x : CirExpr?) : bool {
     var left = 0l
     var f : CFloatValue
-    return x.e == "comma" && (c_fold(r, x.a, left) || c_fold_float(r, x.a, f)) && c_fold(r, x.b, v)
+    if (x == null) {
+        return false
+    } elif (x.e == "comma") {
+        return discarded_folds(r, x.a) && discarded_folds(r, x.b)
+    } elif (x.e == "str_lit") {
+        return true
+    } elif (x.e == "cast" && !x.explicit_cast && !is_int(r, x.t) && !is_float(r, x.t)) {
+        return discarded_folds(r, x.a)
+    } elif (x.e == "un" && x.op == "addr") {
+        return x.a != null && x.a.e == "ref" && !(r.no_address_refs?[intptr(x.a)] ?? true)
+    }
+    return c_fold(r, x, left) || c_fold_float(r, x, f)
 }
 
 // the value of binary operator node `x` into `v`, folded as clang's evaluator folds it

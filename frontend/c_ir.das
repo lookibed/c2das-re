@@ -1073,7 +1073,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let init_node = p.ast.nodes[id].b
         // a block's automatic object or typedef takes a variable-length array where its size is no integer constant expression
         r.vla_sizes = !empty(fn) && !is_static && !is_extern
-        let site = c_size_site(r, !local ? CSizeSite.FILE_SCOPE : is_extern ? CSizeSite.EXTERN_BLOCK : is_static ? CSizeSite.STATIC_BLOCK : CSizeSite.TAKES_VLA, name_tok(p, d, p.ast.nodes[id].tok))
+        let site = c_size_site(r, !local ? typedef_decl ? CSizeSite.FILE_TYPEDEF : CSizeSite.FILE_SCOPE : is_extern ? CSizeSite.EXTERN_BLOCK : is_static ? CSizeSite.STATIC_BLOCK : CSizeSite.TAKES_VLA, name_tok(p, d, p.ast.nodes[id].tok))
         let declared = c_declarator_type(r, p, base, d, false, init_node)
         c_size_site_leave(r, site)
         r.vla_sizes = false

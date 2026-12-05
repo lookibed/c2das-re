@@ -20,6 +20,7 @@ require c_floats public
 enum CSizeSite {
     TAKES_VLA
     FILE_SCOPE
+    FILE_TYPEDEF
     EXTERN_BLOCK
     STATIC_BLOCK
     FIELD
@@ -139,6 +140,7 @@ struct CTypes {
     size_site : CSizeSite                   //!< where the declarator being typed stands (`c_size_site`)
     size_site_tok : int                     //!< that site's token: the declarator's name, or a static initializer's first token
     folds_consts : bool                     //!< an array size is folded as GNU's extension folds it: a `const` integer object and a comma read as constants
+    in_array_size : int                     //!< array sizes being typed: a type name inside one at a size site taking no variable-length array is a variable-length type
     tag_defs : table<int; int>              //!< a tag's symbol to its one file-scope definition, built at the tag's first use
     tag_built : table<int; int>             //!< a record or enum specifier with a body to the pool type it defines
     tag_pending : array<int2>               //!< (definition, pool record) a use reached before the definition, not built yet
@@ -1499,17 +1501,31 @@ def c_size_site_leave(var b : CTypes; was : tuple<site : CSizeSite; tok : int>) 
     b.size_site_tok = was.tok
 }
 
-// what the type declarator `d` ends in holds: 0 for an array, 1 for a pointer, 2 for a function
-def private size_holder(p : CParser; d : int) : int {
+// what the type declarator `d` ends in holds - 0 for an array, 1 for a pointer, 2 for a function a
+// declaration names - and whether GNU's fold reaches the array `d` is the element of: only through
+// pointers and arrays of variable length, never through a function or an array of constant size
+def private size_holder(var b : CTypes; var p : CParser; d : int) : tuple<holder : int; folds : bool> {
     var holder = 0
+    var folds = true
+    var variable = true
     var at = d
     while (at >= 0 && p.ast.nodes[at].kind != CNode.D_NAME) {
         let kind = p.ast.nodes[at].kind
-        return 2 if (kind == CNode.D_FUNCTION)
-        holder = kind == CNode.D_POINTER ? 1 : holder
-        at = p.ast.nodes[at].a
+        let next = p.ast.nodes[at].a
+        if (kind == CNode.D_FUNCTION) {
+            folds = false
+            holder = next < 0 || is_end(p, next) ? 2 : 1
+        } elif (kind == CNode.D_POINTER) {
+            holder = 1
+            variable = false
+        } elif (kind == CNode.D_ARRAY) {
+            var v = 0l
+            variable = variable || (p.ast.nodes[at].b >= 0 && !invoke(b.fold, b, p, p.ast.nodes[at].b, v))
+            folds = folds && variable
+        }
+        at = next
     }
-    return holder
+    return (holder = holder, folds = folds)
 }
 
 // clang's error at size site `site` for a variable array size of a declarator ending in `holder`
@@ -1519,31 +1535,47 @@ def private size_site_error(site : CSizeSite; holder : int) : string {
         return "fields must have a constant size: 'variable length array in structure' extension will never be supported"
     } elif (site == CSizeSite.STATIC_INIT) {
         return "initializer element is not a compile-time constant"
-    } elif (holder == 2) {
+    } elif (holder == 2 && site != CSizeSite.FILE_TYPEDEF) {
         return "function declaration cannot have variably modified type"
     }
     let what = holder == 0 ? "variable length array declaration" : "variably modified type declaration"
-    return (site == CSizeSite.FILE_SCOPE ? "{what} not allowed at file scope"
+    return (site == CSizeSite.FILE_SCOPE || site == CSizeSite.FILE_TYPEDEF ? "{what} not allowed at file scope"
         : site == CSizeSite.EXTERN_BLOCK ? "{what} cannot have 'extern' linkage" : "{what} cannot have 'static' storage duration")
 }
 
 // the value into `v` of array size node `n` of array declarator `d` no integer constant expression
 // gives, folded as GNU's extension folds it where the size site takes no variable-length array; false
-// with clang's error at the site set where it does not fold, and where the site takes one (a block's
-// `static` pointer to such an array)
+// with clang's error at the site set where it does not fold or folds below 0, and where the site
+// takes one (a block's `static` pointer to such an array)
 [arch(at="ARCHITECTURE_TYPES.md#c-types-declarators")]
 def private folded_at_site(var b : CTypes; var p : CParser; n, d : int; var v : int64&) : bool {
     let site = b.size_site
-    let holder = size_holder(p, p.ast.nodes[d].a)
-    return false if (site == CSizeSite.TAKES_VLA || b.variable_sizes || !empty(b.err) || (site == CSizeSite.STATIC_BLOCK && holder != 0))
-    if (site != CSizeSite.STATIC_INIT) {
+    return false if (site == CSizeSite.TAKES_VLA || b.variable_sizes || !empty(b.err))
+    let shape = size_holder(b, p, p.ast.nodes[d].a)
+    return false if (site == CSizeSite.STATIC_BLOCK && shape.holder != 0)
+    var text = size_site_error(site, shape.holder)
+    if (site != CSizeSite.STATIC_INIT && shape.folds) {
         b.folds_consts = true
         let folded = invoke(b.fold, b, p, n, v)
         b.folds_consts = false
-        return folded if (folded || !empty(b.err))
+        return false if (!empty(b.err))
+        return true if (folded && v >= 0l)
+        if (folded && (site == CSizeSite.FIELD || site == CSizeSite.FILE_TYPEDEF)) {
+            text = "array size is negative"
+        }
     }
-    c_clang_error(b, c_where(p.unit, b.size_site_tok), size_site_error(site, holder))
+    c_clang_error(b, c_where(p.unit, b.size_site_tok), text)
     return false
+}
+
+// whether array size node `n` has a floating type, with clang's error at the size (`BuildArrayType`)
+def private size_not_integer(var b : CTypes; var p : CParser; n : int) : bool {
+    var v = 0l
+    var t = -1
+    invoke(b.fold_type, b, p, n, v, t)
+    return false if (t < 0 || b.pool[t].k != "float")
+    c_clang_error(b, c_where(p.unit, p.ast.nodes[n].tok), "size of array has non-integer type '{b.pool[t].spell}'")
+    return true
 }
 
 // the value of integer constant expression node `n` (C11 6.6) as an array size or index (`what`),
@@ -1554,7 +1586,10 @@ def private folded_at_site(var b : CTypes; var p : CParser; n, d : int; var v : 
 [arch(at="ARCHITECTURE_TYPES.md#c-types-declarators")]
 def private constant_value(var b : CTypes; var p : CParser; n : int; what : string; d : int = -1) : int {
     var v = 0l
-    let folded = invoke(b.fold, b, p, n, v) || (d >= 0 && folded_at_site(b, p, n, d, v))
+    b.in_array_size++
+    let folded = invoke(b.fold, b, p, n, v) || (d >= 0 && !size_not_integer(b, p, n) && folded_at_site(b, p, n, d, v))
+    b.in_array_size--
+    return -2 if (!folded && !empty(b.err))
     if (!folded && b.variable_sizes) {
         return C_VARIABLE_COUNT
     } elif (!folded) {
@@ -1709,7 +1744,10 @@ def c_initializer_count(var b : CTypes; var p : CParser; init, elem : int) : int
 def private size_not_negative(var b : CTypes; var p : CParser; d : int) : bool {
     let n = p.ast.nodes[d]
     var v = 0l
-    return true if (n.b < 0 || n.op == 2 || key_exists(p.open_nodes, d) || !invoke(b.fold, b, p, n.b, v) || v >= 0l)
+    b.in_array_size++
+    let negative = !(n.b < 0 || n.op == 2 || key_exists(p.open_nodes, d) || !invoke(b.fold, b, p, n.b, v) || v >= 0l)
+    b.in_array_size--
+    return true if (!negative)
     let sym = c_declarator_name(p.ast, d)
     let what = sym >= 0 ? "'{c_symbol_text(p.unit, sym)}' declared as an array with a negative size" : "array size is negative"
     c_clang_error(b, c_where(p.unit, p.ast.nodes[n.b].tok), what)
@@ -1875,8 +1913,14 @@ def c_param_type(var b : CTypes; var p : CParser; param : int) : int {
 //! The pool type of type-name node `t` (C11 6.7.7).
 def c_type_name_type(var b : CTypes; var p : CParser; t : int) : int {
     b.in_type_name++
+    let nested = b.in_array_size > 0 && b.size_site != CSizeSite.TAKES_VLA && !b.variable_sizes
+    let folds_consts = b.folds_consts
+    b.variable_sizes = b.variable_sizes || nested
+    b.folds_consts = b.folds_consts && !nested
     let base = c_specifier_type(b, p, p.ast.nodes[t].a)
     let typed = c_declarator_type(b, p, base, p.ast.nodes[t].b, false)
+    b.variable_sizes = b.variable_sizes && !nested
+    b.folds_consts = folds_consts
     b.in_type_name--
     return typed
 }
