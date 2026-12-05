@@ -855,43 +855,91 @@ def render_variants(columns : array<VariantColumn>; execute_row : bool) : string
 //! `/tmp/` names stay, upstream sources holding `mkstemp` templates (`/tmp/chibicc-XXXXXX`).
 let LOCAL_ROOTS <- ["/root/", "/mnt/", "/home/", "~root/", "/tmp/claude-"]
 
-// whether byte `c` can be part of a path name
-def private path_byte(c : int) : bool => is_alpha(c) || is_number(c) || c == '_' || c == '-' || c == '.' || c == '/' || c == '+' || c == '~'
+//! The HTML elements: a `<td>` or `<code>` right before a root is markup, no `<placeholder>`
+//! (`after_placeholder`); the element set is closed, the placeholders the texts write are not.
+let HTML_ELEMENTS <- [
+    "a", "abbr", "acronym", "address", "area", "article", "aside", "audio", "b", "base", "bdi", "bdo", "big",
+    "blockquote", "body", "br", "button", "canvas", "caption", "center", "cite", "code", "col", "colgroup",
+    "data", "datalist", "dd", "del", "details", "dfn", "dialog", "dir", "div", "dl", "dt", "em", "embed",
+    "fieldset", "figcaption", "figure", "font", "footer", "form", "frame", "frameset", "h1", "h2", "h3", "h4",
+    "h5", "h6", "head", "header", "hgroup", "hr", "html", "i", "iframe", "img", "input", "ins", "kbd", "label",
+    "legend", "li", "link", "main", "map", "mark", "menu", "meta", "meter", "nav", "nobr", "noscript", "object",
+    "ol", "optgroup", "option", "output", "p", "param", "picture", "pre", "progress", "q", "rp", "rt", "ruby", "s",
+    "samp", "script", "search", "section", "select", "slot", "small", "source", "span", "strike", "strong",
+    "style", "sub", "summary", "sup", "table", "tbody", "td", "template", "textarea", "tfoot", "th", "thead",
+    "time", "title", "tr", "track", "tt", "u", "ul", "var", "video", "wbr"]
+
+// whether byte `c` before a root continues a path or word the root is a folder of (`/usr/root/x`)
+def private path_byte(c : int) : bool => c >= 0x80 || is_alpha(c) || is_number(c) || c == '_' || c == '-' || c == '.' || c == '/' || c == '+' || c == '~'
+
+// whether byte `c` continues a path past its root: every byte a file name holds but a space or
+// control byte and the bytes that end a path in the texts the publish writes - a quote or backtick,
+// `<`, `>`, `|`, `[`, `]`, `\`, the `:` of a `PATH` list or a `file:line` and the `;` of a shell
+// line; a `)` the path opened no `(` for ends it too (`name_end`)
+def private name_byte(c : int) : bool {
+    return c > ' ' && c != 0x7f && c != '"' && c != '\'' && c != '`' && c != '<' && c != '>' && c != '|' && c != '[' && c != ']' && c != '\\' && c != ':' && c != ';'
+}
+
+// the end of the path whose name bytes start at byte `at` of `text`: past every `name_byte` and
+// a `)` closing a `(` of the path (`/root/(1)/a.c`), not the `)`
+// of a parenthesis or markdown link around it (`(see /root/x/a.c)`)
+def private name_end(text : string; at : int) : int {
+    var end = at
+    peek_data(text) $(d) {
+        var open = 0
+        while (end < length(d)) {
+            let c = int(d[end])
+            if (c == ')') {
+                if (open == 0) {
+                    break
+                }
+                open--
+            } elif (c == '(') {
+                open++
+            } elif (!name_byte(c)) {
+                break
+            }
+            end++
+        }
+    }
+    return end
+}
 
 // whether the bytes of `text` before `start` end in a `<placeholder>` (`<root>/root/a` names a
-// folder `root` under the placeholder, no path of the build machine)
+// folder `root` under the placeholder, no path of the build machine): a word of letters, digits,
+// `-` and `_` in `<>` that names no HTML element (`<td>/root/a` is a path in a table cell)
 def private after_placeholder(text : string; start : int) : bool {
-    var placeholder = false
-    peek_data(text) $(d) {
-        if (start < 2 || int(d[start - 1]) != '>') {
-            return
-        }
-        var i = start - 2
-        while (i >= 0 && int(d[i]) != '<' && int(d[i]) != '>' && !is_white_space(int(d[i]))) {
-            i--
-        }
-        placeholder = i >= 0 && int(d[i]) == '<' && i < start - 2
+    if (start < 3 || slice(text, start - 1, start) != ">") {
+        return false
     }
-    return placeholder
+    let open = rfind(slice(text, 0, start - 1), "<")
+    if (open < 0) {
+        return false
+    }
+    let word = slice(text, open + 1, start - 1)
+    var named = !empty(word)
+    peek_data(word) $(d) {
+        for (c in d) {
+            named = named && (is_alpha(int(c)) || is_number(int(c)) || int(c) == '-' || int(c) == '_')
+        }
+    }
+    return named && !has_value(HTML_ELEMENTS, to_lower(word))
 }
 
 // the path of the build machine at byte `at` of `text`, where `root` starts, as its start and
 // length: the root after no path byte, after an option (`-I`, the `-` of `${D:-...}`) or after
 // `file://` (the start then at `file:`), and a name after it (`/home/` a user's folder and a name
-// in it); length 0 when it is none, as `/root/` alone in prose, a folder `root` inside another
-// path (`/usr/root/x`, `src/root/a.c`) or under a `<placeholder>`
+// in it); length 0 when it is none, as `/root/` alone in
+// prose, a folder `root` inside another path (`/usr/root/x`, `src/root/a.c`) or under a
+// `<placeholder>`
 def private local_path_at(text, root : string; at : int) : tuple<at : int; size : int> {
     var start = at
-    var n = length(root)
-    let size = length(text)
     peek_data(text) $(d) {
         while (start > 0 && path_byte(int(d[start - 1]))) {
             start--
         }
-        while (at + n < size && path_byte(int(d[at + n]))) {
-            n++
-        }
     }
+    let n = name_end(text, at + length(root)) - at
     let before = slice(text, start, at)
     let url = before == "//" && slice(text, start - 5, start) == "file:"
     let starts = empty(before) ? !after_placeholder(text, start) : url || (starts_with(before, "-") && find(before, "/") < 0)

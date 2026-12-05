@@ -723,6 +723,19 @@ def test_published_paths(t : T?) {
         t |> equal(published_paths("`/root/a b/c` and \"/root/x/cap.sh -o y\""), "`/root/a b/c` and \"cap.sh -o y\"")
         t |> equal(published_paths("\"/root/x/cap.sh -I/opt/y\""), "\"cap.sh -I/opt/y\"")
     }
+    t |> run("a name holding a byte past ASCII, `@`, `(`, `)`, `,`, `=` or `!` is read whole: the base name is the last name whole (P05, P06, P11, P12, P24)") @(t : T?) {
+        t |> equal(published_paths("/root/données/lapi.c"), "lapi.c")
+        t |> equal(published_paths("/root/été/côté.das"), "côté.das")
+        t |> equal(published_paths("/home/bob@corp/src/a.c /home/andré/src/b.c"), "a.c b.c")
+        t |> equal(published_paths("/root/(1)/a.c /root/x/a,b=c!.c"), "a.c a,b=c!.c")
+    }
+    t |> run("a path ends at a space, a quote, `<`, `>`, `|`, `]`, `:`, `;` and a `)` it opened no `(` for: a parenthesis and a markdown link around it stay") @(t : T?) {
+        t |> equal(published_paths("(see /root/x/y.c)"), "(see y.c)")
+        t |> equal(published_paths("[/root/x/a.c](/root/x/a.c)"), "[a.c](a.c)")
+        t |> equal(published_paths("<td>/root/c2das-re/x.c</td> <code>/root/a/y.c</code> <TD>/root/a/z.c</TD>"), "<td>x.c</td> <code>y.c</code> <TD>z.c</TD>")
+        t |> equal(published_paths("PATH=/root/bin:/usr/bin; cd /root/a/b;make | /root/c/d.c:3: e"), "PATH=bin:/usr/bin; cd b;make | d.c:3: e")
+        t |> equal(published_paths("\"/root/x/a.c\" '/root/x/b.c'"), "\"a.c\" 'b.c'")
+    }
 }
 
 // the raw captures the gate tests pass as the clone's top-level records
@@ -750,6 +763,12 @@ def test_local_path_lines(t : T?) {
         t |> equal(local_path_lines("f", "/root/.cache/x.das /home/build_user/a.c", RAW), ["f:1: /root/.cache/x.das /home/build_user/a.c"])
         for (line in ["/root/+x/a", "/home/~u/a", "file:///root/x", "\"\\/root\\/x\"", "~root/x", "/tmp/claude-0/x", "`/root/a b/c`"]) {
             t |> equal(length(local_path_lines("f", line, RAW)), 1, line)
+        }
+        for (line in ["/root/été/a.c", "/home/bob@corp/src/a.c", "/home/andré/src/a.c", "/root/(1)/a.c", "<td>/root/c2das-re/x.c</td>", "<code>/root/c2das-re/x.c</code>", "(see /root/x/y.c)", "[/root/x](/root/x)", "\"/root/a b/c\""]) {
+            t |> equal(length(local_path_lines("f", line, RAW)), 1, line)
+        }
+        for (line in ["<root>/root/a"]) {
+            t |> equal(length(local_path_lines("f", line, RAW)), 0, line)
         }
         let long = "/root/" + repeat("x", 194)
         t |> equal(local_path_lines("f", long, RAW), ["f:1: {slice(long, 0, 157)}..."])
