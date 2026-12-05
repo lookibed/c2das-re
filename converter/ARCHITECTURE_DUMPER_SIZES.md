@@ -1,0 +1,50 @@
+# converter Architecture - Dumper A's parameter size expressions
+
+Companion to `ARCHITECTURE.md` in this folder, continuing section 3 of `ARCHITECTURE_DUMPER.md`.
+
+### The sizes a definition evaluates on entry {#entry-sizes}
+
+C99 6.9.1p10 evaluates the size expression of every variably modified parameter of a function
+definition on each entry, in parameter order, before the body: `int f(int a[t(1)])` calls `t` on
+every call although `a` is a pointer in the body. clang's AST keeps the size only inside the
+parameter's type, which its JSON dump prints as text, so the dump alone does not give the
+expressions. Dumper A gets them from clang itself, typed in the scope C gives them:
+
+- The libclang pass (`register_entry_sizes`) finds, per definition, each parameter whose type is
+  an array with a non-constant outer bound and no variably modified element. Per such parameter it
+  forms one helper, `static void __c2das_size_<offset>(<earlier parameters>, int
+  (*__c2das_bound)[<size>]) { <size>; }`, to append right after the definition's `}`. The earlier
+  parameters are those declared before it, by their text (K&R: `__typeof__` of their type and
+  their name), so the size sees them and not the later ones, the body's names or the function.
+- The size's text is the token stream libclang gives for the parameter's extent
+  (`bound_text`): the tokens between the first `[` or `<:` past the name at the declarator's
+  nesting and the matching `]` or `:>`, past `static` and the qualifiers C allows there, comment
+  tokens left out, joined by blanks. A bracket inside a literal, a comment and a line splice are
+  then not separate cases.
+- The unit is dumped again by a fresh Dumper (`redump_with_entries`) through a `-ivfsoverlay`
+  whose copy of each file holds its helpers. A helper sits after the `}` with no line break, so
+  no line or column of the source moves. A helper's name is its parameter's offset in the copy:
+  the source offset plus the length of the helpers inserted at earlier `}`s, since the re-dump
+  reports offsets in the copy. A unit with no variably modified parameter writes no copy and is
+  dumped once.
+- The re-dump drops the helpers from the C-IR and takes each one's statement as the entry
+  expression (`entry_expressions`), in the parameters' declaration order, the helper's
+  parameters standing for the definition's. An expression that may have an effect - anything
+  but a literal, an enumerator, a non-volatile object, a folded `sizeof` or `_Alignof`, a cast,
+  `?:` and the unary and binary operators other than `++`, `--` and the assignments over such
+  operands (`entry_has_effect`) - opens the body as an expression statement located at the
+  body's `{`. A pure size adds nothing, so its C-IR equals the one-pass dump's.
+- A parameter that would shadow a file-scope name a size before it reads takes a free name
+  (`free_fn_name`), so the body's statement still reads the file-scope object. Dumper C names it
+  the same way (`frontend/c_ir.das`, `entry_safe_name`); the entry statements of both dumpers
+  are one C-IR.
+- In the re-dump the libclang pass also compares (`check_entry_bound`) the bound clang prints for
+  each variably modified parameter with the one it prints for the helper's `__c2das_bound`. The
+  helper's text is expanded after the definition's `}`; a macro defined again before it expands
+  another size there. Such a mismatch is refused at the size (queue row 129).
+- A size whose brackets a macro spells, or whose definition a macro expands or spreads over
+  files, has no text of the file to open the definition with: one whose size may have an effect
+  (`cursor_has_effect`, the syntax alone) is refused at the size (queue row 129).
+- An inner bound or a pointer to a variable-length array keeps a variably modified type, which
+  the dumper refuses by its type (`docs/very-detailed-plan.md`, C99 minus VLAs), as Dumper C
+  does; so is a size naming a variable-length array type (`sizeof(int[n])`).

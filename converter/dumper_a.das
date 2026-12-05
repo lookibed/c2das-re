@@ -341,6 +341,28 @@ struct Dumper {
     enums_at_use : table<int>
     // where each record `anchor_unwalked` anchors is defined, for the tag scope its block opens
     unwalked_at : array<UnwalkedAt>
+    // the helpers each file's copy appends after a definition's `}` (`register_entry_sizes`), by
+    // the file's path; in the re-dump, each helper's node by its name, and the pass flag
+    entry_sizes : table<string; array<EntrySize>>
+    @do_not_delete entry_helpers : table<string; JsonValue?>
+    entry_pass : bool
+    // in the re-dump, the outer bound each helper must print, by the helper's name
+    entry_bounds : table<string; EntryBound>
+}
+
+// a variably modified parameter's outer bound as clang prints it, and its size's place
+struct EntryBound {
+    bound : string
+    at : CirLoc
+}
+
+// a helper the overlay's copy appends: the offset just past the definition's `}`, the offset of
+// its parameter's name in the source, its text after its name and the name clang gives the file
+struct EntrySize {
+    at : int
+    param_at : int
+    text : string
+    name : string
 }
 
 // the expansion site of a record defined outside a declaration statement, by index into `records`
@@ -2265,6 +2287,11 @@ def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; pa
         register_section(d, kid)
         if (clang_isCursorDefinition(kid) != 0u) {
             register_case_values(d, kid)
+            if (!d.entry_pass) {
+                register_entry_sizes(d, kid)
+            } else {
+                check_entry_bound(d, kid)
+            }
         }
     }
     register_typeof_site(d, kid, kind)
@@ -2428,6 +2455,345 @@ def private register_macro_definition(var d : Dumper; var c : CXCursor) {
 
 // libclang's `CXTranslationUnit_DetailedPreprocessingRecord`, which dasClangBind exports only as a type
 let private DETAILED_PREPROCESSING_RECORD = 1u
+
+// the parameter sizes of function definition `fn` that clang evaluates on every entry (C99
+// 6.9.1p10), which its dump does not keep: one helper per outer size of a variably modified
+// parameter, `static void __c2das_size_<offset>(<earlier parameters>) { <size>; }`, appended in
+// the file's copy right after the definition's `}`, so the re-dump types the size in the scope C
+// gives it and no location of the source moves. A definition a macro expands, or whose size, `}`
+// or parameter lies in another file, has no text to append to: one whose size may have an effect
+// is refused
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private register_entry_sizes(var d : Dumper; var fn : CXCursor) {
+    var params : array<CXCursor>
+    var close_file : CXFile
+    var close_at = -1
+    clang_visitChildren(fn) $(var kid, _parent) {
+        let kind = clang_getCursorKind(kid)
+        if (kind == CXCursorKind.ParmDecl) {
+            params |> push(kid)
+        } elif (kind == CXCursorKind.CompoundStmt) {
+            close_at = spelled_offset(clang_getRangeEnd(clang_getCursorExtent(kid)), close_file) - 1
+        }
+        return CXChildVisitResult.Continue
+    }
+    let knr = clang_getCursorType(fn).kind == CXTypeKind.FunctionNoProto
+    for (p in params) {
+        var size = size_cursor(p)
+        if (clang_Cursor_isNull(size) != 0) {
+            continue
+        }
+        var name_file, end_file : CXFile
+        let name_at = spelled_offset(clang_getCursorLocation(p), name_file)
+        expanded_offset(clang_getRangeEnd(clang_getCursorExtent(p)), end_file)
+        let path = file_path(d, close_file)
+        let bound = close_at < 0 || name_at < 0 || path != file_path(d, name_file) || path != file_path(d, end_file) ? "" : bound_text(p, name_at)
+        if (empty(bound)) {
+            if (cursor_has_effect(size)) {
+                // queue row 129: the sizes are not read from the cursor tree
+                fail(d, "a parameter size whose brackets or definition a macro expands, or spread over files, is not lowered: no text of the file opens the definition with it", cursor_loc(d, size))
+            }
+            continue
+        }
+        var earlier : array<string>
+        for (q in params) {
+            var q_file : CXFile
+            let q_at = spelled_offset(clang_getCursorLocation(q), q_file)
+            if (q_at >= 0 && q_at < name_at) {
+                earlier |> push(knr ? "__typeof__({string(clang_getTypeSpelling(clang_getCursorType(q)))}) {string(clang_getCursorSpelling(q))}" : extent_text(path, q))
+            }
+        }
+        earlier |> push("int (*{ENTRY_BOUND})[{bound}]")
+        if (!key_exists(d.entry_sizes, path)) {
+            d.entry_sizes[path] <- array<EntrySize>()
+        }
+        d.entry_sizes[path] |> push(EntrySize(at = close_at + 1, param_at = name_at, text = "({join(earlier, ", ")}) \{ {bound}; \}", name = file_name(d.clang_names, close_file)))
+    }
+}
+
+// the prefix of an entry helper's name and the name of its bound parameter, which no C program
+// spells
+let private ENTRY_HELPER = "__c2das_size_"
+let private ENTRY_BOUND = "__c2das_bound"
+
+// the outer size expression of parameter `p` when its type is variably modified only there (a
+// null cursor otherwise: an inner bound keeps the type a VLA, refused by its type)
+def private size_cursor(var p : CXCursor) : CXCursor {
+    var none = clang_getNullCursor()
+    var t = clang_getCursorType(p)
+    if (t.kind != CXTypeKind.VariableArray || clang_getArrayElementType(t).kind == CXTypeKind.VariableArray) {
+        return none
+    }
+    var name_file : CXFile
+    let name_at = spelled_offset(clang_getCursorLocation(p), name_file)
+    var found = none
+    var seen = false
+    clang_visitChildren(p) $(var kid, _parent) {
+        if (seen || clang_isExpression(clang_getCursorKind(kid)) == 0u) {
+            return CXChildVisitResult.Continue
+        }
+        var kfile : CXFile
+        if (expanded_offset(clang_getRangeStart(clang_getCursorExtent(kid)), kfile) <= name_at) {
+            return CXChildVisitResult.Continue
+        }
+        seen = true
+        found = kid
+        return CXChildVisitResult.Continue
+    }
+    return found
+}
+
+// the file offset of location `at` in `file`, -1 when a macro expansion places it (its spelling
+// is not where it expands)
+def private spelled_offset(var at : CXSourceLocation; var file : CXFile&) : int {
+    var line, column, offset, s_line, s_column, s_offset : uint
+    var s_file, e_file : CXFile
+    clang_getExpansionLocation(at, safe_addr(e_file), safe_addr(line), safe_addr(column), safe_addr(offset))
+    clang_getSpellingLocation(at, safe_addr(s_file), safe_addr(s_line), safe_addr(s_column), safe_addr(s_offset))
+    file = e_file
+    return s_file == e_file && s_offset == offset ? int(offset) : -1
+}
+
+// the file offset where location `at` expands: a macro's whole expansion is at its name
+def private expanded_offset(var at : CXSourceLocation; var file : CXFile&) : int {
+    var line, column, offset : uint
+    var e_file : CXFile
+    clang_getExpansionLocation(at, safe_addr(e_file), safe_addr(line), safe_addr(column), safe_addr(offset))
+    file = e_file
+    return e_file == null ? -1 : int(offset)
+}
+
+// the source text of cursor `c`'s extent in file `path`
+def private extent_text(path : string; var c : CXCursor) : string {
+    var file : CXFile
+    var end_file : CXFile
+    var extent = clang_getCursorExtent(c)
+    let from = spelled_offset(clang_getRangeStart(extent), file)
+    let to = spelled_offset(clang_getRangeEnd(extent), end_file)
+    let text = stat(path).is_reg ? fread(path) : ""
+    return from < 0 || to < from ? "" : slice(text, from, to)
+}
+
+// whether expression cursor `c` may have an effect, by its syntax alone: a call, a statement
+// expression, an assignment or compound assignment, `++` or `--`, or a volatile-qualified operand
+// anywhere in it
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private cursor_has_effect(var c : CXCursor) : bool {
+    let kind = clang_getCursorKind(c)
+    if (kind == CXCursorKind.CallExpr || kind == CXCursorKind.StmtExpr || kind == CXCursorKind.CompoundAssignOperator) {
+        return true
+    }
+    if (kind == CXCursorKind.BinaryOperator) {
+        let op = int(clang_getCursorBinaryOperatorKind(c))
+        if (op >= int(CXBinaryOperatorKind.CXBinaryOperator_Assign) && op != int(CXBinaryOperatorKind.CXBinaryOperator_Comma)) {
+            return true
+        }
+    }
+    if (kind == CXCursorKind.UnaryOperator) {
+        let op = clang_getCursorUnaryOperatorKind(c)
+        if (op == CXUnaryOperatorKind.CXUnaryOperator_PostInc || op == CXUnaryOperatorKind.CXUnaryOperator_PostDec || op == CXUnaryOperatorKind.CXUnaryOperator_PreInc || op == CXUnaryOperatorKind.CXUnaryOperator_PreDec) {
+            return true
+        }
+    }
+    if (clang_isExpression(kind) != 0u && clang_isVolatileQualifiedType(clang_getCursorType(c)) != 0u) {
+        return true
+    }
+    var effect = false
+    clang_visitChildren(c) $(var kid, _parent) {
+        effect = effect || cursor_has_effect(kid)
+        return effect ? CXChildVisitResult.Break : CXChildVisitResult.Continue
+    }
+    return effect
+}
+
+// the path clang opened `file` by, absolute: a relative one is under the folder clang runs in
+def private file_path(d : Dumper; var file : CXFile) : string {
+    let name = file == null ? "" : string(clang_getFileName(file))
+    return empty(name) || is_absolute(name) ? name : "{spelled_absolute(d.clang_names.root)}/{name}"
+}
+
+// the tokens of parameter `p`'s outer bound, from libclang's token stream of its extent: those
+// between the first `[` (or `<:`) past its name, `name_at`, at the declarator's nesting and the
+// `]` (or `:>`) matching it, past `static` and the qualifiers C allows there, joined by blanks;
+// "" when the file spells no such bracket (a macro does). A literal's `]` and a line splice are
+// then no tokens of their own, and a comment token is left out
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private bound_text(var p : CXCursor; name_at : int) : string {
+    var tu = clang_Cursor_getTranslationUnit(p)
+    var tokens : CXToken?
+    var count : uint
+    clang_tokenize(tu, clang_getCursorExtent(p), safe_addr(tokens), safe_addr(count))
+    var spelled : array<string>
+    var offsets : array<int>
+    for (i in range(int(count))) {
+        var tok = unsafe(tokens[i])
+        if (clang_getTokenKind(tok) == CXTokenKind.Comment) {
+            continue
+        }
+        var file : CXFile
+        var line, column, offset : uint
+        clang_getExpansionLocation(clang_getTokenLocation(tu, tok), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
+        spelled |> push(string(clang_getTokenSpelling(tu, tok)))
+        offsets |> push(int(offset))
+    }
+    if (tokens != null) {
+        clang_disposeTokens(tu, tokens, count)
+    }
+    var i = 0
+    while (i < length(offsets) && offsets[i] != name_at) {
+        i++
+    }
+    var nesting = 0
+    i++
+    while (i < length(spelled) && !(nesting <= 0 && (spelled[i] == "[" || spelled[i] == "<:"))) {
+        nesting += spelled[i] == "(" ? 1 : spelled[i] == ")" ? -1 : 0
+        i++
+    }
+    i++
+    while (i < length(spelled) && BOUND_QUALIFIERS |> key_exists(spelled[i])) {
+        i++
+    }
+    var depth = 0
+    var size : array<string>
+    while (i < length(spelled)) {
+        let s = spelled[i]
+        if (s == "[" || s == "<:") {
+            depth++
+        } elif (s == "]" || s == ":>") {
+            if (depth == 0) {
+                return join(size, " ")
+            }
+            depth--
+        }
+        size |> push(s)
+        i++
+    }
+    return ""
+}
+
+// the words C99 6.7.5.3 and clang's GNU spellings allow between a parameter's `[` and its size
+let private BOUND_QUALIFIERS <- {"static", "const", "volatile", "restrict", "__restrict", "__restrict__", "__const", "__const__", "__volatile", "__volatile__"}
+
+// the text inside the first bracket of type spelling `t`, clang's printing of an array type's
+// outer bound (`int[t(1)]`, `int (*)[t(1)]`), past `static` and the qualifiers clang prints there;
+// a literal's bracket is skipped
+def private printed_bound(t : string) : string {
+    var from = -1
+    var depth = 0
+    var quote = 0
+    var stop = -1
+    peek_data(t) $(b) {
+        var i = 0
+        while (i < length(b)) {
+            let c = int(b[i])
+            if (quote != 0) {
+                if (c == '\\') {
+                    i++
+                } elif (c == quote) {
+                    quote = 0
+                }
+            } elif (c == '"' || c == '\'') {
+                quote = c
+            } elif (c == '[') {
+                if (from < 0) {
+                    from = i + 1
+                } else {
+                    depth++
+                }
+            } elif (c == ']' && from >= 0) {
+                if (depth == 0) {
+                    stop = i
+                    break
+                }
+                depth--
+            }
+            i++
+        }
+    }
+    if (stop < 0) {
+        return t
+    }
+    var words <- split(slice(t, from, stop), " ")
+    var first = 0
+    while (first < length(words) && BOUND_QUALIFIERS |> key_exists(words[first])) {
+        first++
+    }
+    return join([for (w in words |> subarray(first..length(words))); w], " ")
+}
+
+// in the re-dump: a definition records the outer bound of each variably modified parameter, as
+// clang prints it, by the name its helper takes; the helper's last parameter, `int
+// (*__c2das_bound)[<size>]`, prints the bound its text expands to after the definition. A macro
+// defined again in between expands another size there, which the entry statement would run:
+// refused at the size
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private check_entry_bound(var d : Dumper; var fn : CXCursor) {
+    var params : array<CXCursor>
+    clang_visitChildren(fn) $(var kid, _parent) {
+        if (clang_getCursorKind(kid) == CXCursorKind.ParmDecl) {
+            params |> push(kid)
+        }
+        return CXChildVisitResult.Continue
+    }
+    let name = string(clang_getCursorSpelling(fn))
+    if (starts_with(name, ENTRY_HELPER)) {
+        if (!empty(params) && key_exists(d.entry_bounds, name)) {
+            let want = d.entry_bounds?[name] ?? EntryBound()
+            if (printed_bound(string(clang_getTypeSpelling(clang_getCursorType(params[length(params) - 1])))) != want.bound) {
+                // queue row 129: the sizes are not read from the cursor tree
+                fail(d, "a parameter size spelled through a macro defined again before the definition's end is not lowered: its entry statement would expand the other definition", want.at)
+            }
+        }
+        return
+    }
+    for (p in params) {
+        var size = size_cursor(p)
+        if (clang_Cursor_isNull(size) == 0) {
+            var file : CXFile
+            let at = spelled_offset(clang_getCursorLocation(p), file)
+            d.entry_bounds["{ENTRY_HELPER}{at}"] = EntryBound(bound = printed_bound(string(clang_getTypeSpelling(clang_getCursorType(p)))), at = cursor_loc(d, size))
+        }
+    }
+}
+
+// the overlay the re-dump reads: each file of `d.entry_sizes` copied into folder `dir` with its
+// helpers inserted, the YAML mapping each path to its copy (`use-external-names` off, so clang
+// names the file as before); each copy's text goes to `texts` by the file's name. A helper is
+// named by its parameter's offset in the copy, where the helpers of the definitions before it
+// have moved the parameter on
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private write_entry_overlay(var d : Dumper; dir : string; var texts : table<string; string>) : string {
+    var roots : array<string>
+    for (path, sizes in keys(d.entry_sizes), values(d.entry_sizes)) {
+        let text = stat(path).is_reg ? fread(path) : ""
+        var sorted <- clone_to_move(sizes)
+        sort(sorted) <| $(a, b) => a.at < b.at
+        var parts : array<string>
+        var from = 0
+        var grown = 0
+        var shift = 0
+        for (size in sorted) {
+            if (size.at != from) {
+                shift = grown
+            }
+            parts |> push(slice(text, from, size.at))
+            from = size.at
+            let helper = "static void {ENTRY_HELPER}{size.param_at + shift}{size.text}"
+            parts |> push(helper)
+            grown += length(helper)
+        }
+        parts |> push(slice(text, from))
+        let copy = join(parts, "")
+        let copy_path = path_join(dir, "{length(roots)}_{base_name(path)}")
+        if (!fwrite(copy_path, copy)) {
+            return ""
+        }
+        texts[sorted[0].name] = copy
+        roots |> push("\{ 'type': 'file', 'name': '{path}', 'external-contents': '{copy_path}' \}")
+    }
+    let yaml = path_join(dir, "entry.yaml")
+    return fwrite(yaml, "\{ 'version': 0, 'use-external-names': false, 'roots': [ {join(roots, ", ")} ] \}\n") ? yaml : ""
+}
 
 def private collect_records(var d : Dumper; clang : string; frontend : array<string>; inputs : array<string>) {
     var args : array<string>
@@ -6178,6 +6544,11 @@ def private initializer_of(var d : Dumper; js : JsonValue?; at : CirLoc; var ok 
 // locals of the function being dumped
 def private dump_fn_children(var d : Dumper; js : JsonValue?; var fn : CirDecl?; defines : bool) : bool {
     let kids = js?["inner"]
+    var entry : array<CirExpr?>
+    var names : table<string; string>
+    if (defines && !empty(d.entry_helpers) && !entry_expressions(d, js, entry, names)) {
+        return false
+    }
     for (idx in range(child_count(js))) {
         let child = (kids as _array)[idx]
         let ck = node_kind(child)
@@ -6187,7 +6558,7 @@ def private dump_fn_children(var d : Dumper; js : JsonValue?; var fn : CirDecl?;
             if (pt < 0) {
                 return false
             }
-            let pname = defines ? local_name(d, child?["name"] ?? "") : child?["name"] ?? ""
+            let pname = !defines ? child?["name"] ?? "" : key_exists(names, child?["id"] ?? "") ? names?[child?["id"] ?? ""] ?? "" : local_name(d, child?["name"] ?? "")
             fn.params |> push(CirParam(name = pname, t = pt))
             d.decl_names[child?["id"] ?? ""] = pname
         } elif (ck == "CompoundStmt") {
@@ -6201,6 +6572,7 @@ def private dump_fn_children(var d : Dumper; js : JsonValue?; var fn : CirDecl?;
             if (fn.body == null) {
                 return false
             }
+            open_with_entry(fn.body, entry)
         } elif (ck |> ends_with("Attr") || ck == "FullComment") {
             continue // attributes: `check_attributes`; a doc comment changes nothing
         } else {
@@ -6209,6 +6581,121 @@ def private dump_fn_children(var d : Dumper; js : JsonValue?; var fn : CirDecl?;
         }
     }
     return true
+}
+
+// the entry expressions of definition `js`'s parameter sizes into `entry` (one per parameter, null
+// for none or a size with no effect) and each parameter's local name into `names` by its id. The
+// parameters go in declaration order (a K&R declaration list's), each size typed by its helper
+// whose parameters stand for the parameters declared before it; a parameter takes a free name when
+// a size typed so far reads a file-scope name it spells, which it would shadow in the body
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private entry_expressions(var d : Dumper; js : JsonValue?; var entry : array<CirExpr?>; var names : table<string; string>) : bool {
+    var params : array<int>
+    for (idx in range(child_count(js))) {
+        if (node_kind((js?["inner"] as _array)[idx]) == "ParmVarDecl") {
+            params |> push(idx)
+        }
+    }
+    entry |> resize(length(params))
+    var order <- [for (i in range(length(params))); i]
+    sort(order) <| $(a, b) => param_offset(js, params[a]) < param_offset(js, params[b])
+    var done : array<int>
+    for (i in order) {
+        let param = (js?["inner"] as _array)[params[i]]
+        let helper = d.entry_helpers?["{ENTRY_HELPER}{param_offset(js, params[i])}"] ?? null
+        if (helper != null) {
+            var m = 0
+            var size = -1
+            for (idx in range(child_count(helper))) {
+                let hk = (helper?["inner"] as _array)[idx]
+                if (node_kind(hk) == "ParmVarDecl" && m < length(done)) {
+                    d.decl_names[hk?["id"] ?? ""] = names?[(js?["inner"] as _array)[params[done[m]]]?["id"] ?? ""] ?? ""
+                    m++
+                } elif (node_kind(hk) == "CompoundStmt" && child_count(hk) > 0) {
+                    size = idx
+                }
+            }
+            var e = size < 0 ? null : dump_expr(d, ((helper?["inner"] as _array)[size]?["inner"] as _array)[0])
+            if (e == null) {
+                return false
+            }
+            if (entry_has_effect(d, e)) {
+                entry[i] = e
+            } else {
+                delete_expr(e)
+            }
+        }
+        done |> push(i)
+        var local = local_name(d, param?["name"] ?? "")
+        for (j in done) {
+            if (!empty(local) && refers_to(entry[j], local)) {
+                local = free_fn_name(d, local)
+                d.fn_all_locals |> insert(local)
+            }
+        }
+        names[param?["id"] ?? ""] = local
+    }
+    return true
+}
+
+// the file offset of the name of parameter `idx` of function node `js`
+def private param_offset(js : JsonValue?; idx : int) : int {
+    return int((js?["inner"] as _array)[idx]?["loc"]?["offset"] ?? -1l)
+}
+
+// whether size expression `x` has an effect: anything but a literal, a reference to a non-volatile
+// object or an enumerator, a unary operator other than ++ and --, a binary one other than an
+// assignment, ?:, a cast and a folded sizeof or _Alignof, over operands of the same
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private entry_has_effect(d : Dumper; x : CirExpr?) : bool {
+    if (x == null) {
+        return false
+    } elif (x.e == "int_lit" || x.e == "float_lit" || x.e == "enum_ref" || x.e == "sizeof_v" || x.e == "alignof_v") {
+        return false
+    } elif (x.e == "ref") {
+        return x.vol || d.tu.types[x.t].k == "func"
+    } elif (x.e == "un") {
+        return x.vol || x.op == "preinc" || x.op == "predec" || x.op == "postinc" || x.op == "postdec" || entry_has_effect(d, x.a)
+    } elif (x.e == "bin" || x.e == "comma") {
+        return entry_has_effect(d, x.a) || entry_has_effect(d, x.b)
+    } elif (x.e == "cond") {
+        return entry_has_effect(d, x.c) || entry_has_effect(d, x.a) || entry_has_effect(d, x.b)
+    } elif (x.e == "cast") {
+        return entry_has_effect(d, x.a)
+    }
+    return true
+}
+
+// whether expression `x` holds a reference spelling `name`
+def private refers_to(x : CirExpr?; name : string) : bool {
+    if (x == null) {
+        return false
+    }
+    if (x.e == "ref" && x.name == name || refers_to(x.a, name) || refers_to(x.b, name) || refers_to(x.c, name) || refers_to(x.fn, name)) {
+        return true
+    }
+    for (arg in x.args) {
+        if (refers_to(arg, name)) {
+            return true
+        }
+    }
+    return false
+}
+
+// body `body` opened with an expression statement per entry expression of `entry`, in parameter
+// order, each at the body's `{`; `entry` is taken
+def private open_with_entry(var body : CirStmt?; var entry : array<CirExpr?>) {
+    var opened : array<CirStmt?>
+    for (x in entry) {
+        if (x != null) {
+            opened |> push(new CirStmt(s = "expr", e = x, loc = body.loc))
+        }
+    }
+    entry |> clear()
+    if (!empty(opened)) {
+        opened |> push_from(body.body)
+        body.body <- opened
+    }
 }
 
 def dump_decl(var d : Dumper; js : JsonValue?) : CirDecl? {
@@ -6942,8 +7429,14 @@ def private dump_top_level(var d : Dumper; js : JsonValue?) {
     }
     for (idx in range(child_count(js))) {
         let decl = (top as _array)[idx]
+        if (d.entry_pass && node_kind(decl) == "FunctionDecl" && starts_with(decl?["name"] ?? "", ENTRY_HELPER)) {
+            d.entry_helpers[decl?["name"] ?? ""] = unsafe(reinterpret<JsonValue?>(decl))
+        }
+    }
+    for (idx in range(child_count(js))) {
+        let decl = (top as _array)[idx]
         let at = loc_of(d, decl)
-        if (decl?["isImplicit"] ?? false) {
+        if ((decl?["isImplicit"] ?? false) || key_exists(d.entry_helpers, decl?["name"] ?? "")) {
             continue
         }
         if (!in_program(d, at.file)) {
@@ -7077,6 +7570,45 @@ struct DumpInputs {
     include_files : array<string>
     include_found_in : array<string>
     program_root : string
+    // the overlay YAML the re-dump reads its entry statements' text through ("" for none)
+    entry_overlay : string
+}
+
+// unit `c_path` dumped again from a fresh dumper, through an overlay whose copies open each
+// definition with its parameters' size expressions (`register_entry_sizes`); the fresh dumper's
+// work then replaces `d`'s
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private redump_with_entries(var d : Dumper; c_path : string; target : CirTarget; clang : string; inputs : DumpInputs) {
+    var dir_error : string
+    let dir = create_temp_directory("c2das_entry", dir_error)
+    if (!empty(dir_error)) {
+        d.error = "the folder of the entry statements' overlay: {dir_error}"
+        return
+    }
+    var fresh = new Dumper
+    let yaml = write_entry_overlay(d, dir, fresh.source_texts)
+    if (empty(yaml)) {
+        d.error = "cannot write the entry statements' overlay in {dir}"
+        rmdir_rec(dir)
+        unsafe {
+            delete fresh
+        }
+        return
+    }
+    for (name, text in keys(fresh.source_texts), values(fresh.source_texts)) {
+        fresh.macro_texts[name] = text
+        fresh.trait_texts[name] = text
+        fresh.va_arg_texts[name] = text
+    }
+    fresh.entry_pass = true
+    var again := inputs
+    again.entry_overlay = yaml
+    dump_tu(*fresh, c_path, target, clang, again)
+    rmdir_rec(dir)
+    d <- *fresh
+    unsafe {
+        delete fresh
+    }
 }
 
 //! Runs clang on `c_path` under the dialect `target` and `inputs`, and normalizes the dump into
@@ -7117,8 +7649,16 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     var flags <- input_flags(inputs, c_path, spelled_root, d.program_dir, d.clang_names)
     flags |> push("-working-directory")
     flags |> push(spelled_absolute(spelled_root))
+    if (!empty(inputs.entry_overlay)) {
+        flags |> push("-ivfsoverlay")
+        flags |> push(inputs.entry_overlay)
+    }
     collect_records(d, clang, frontend, flags)
     if (!empty(d.error)) {
+        return
+    }
+    if (!empty(d.entry_sizes)) {
+        redump_with_entries(d, c_path, target, clang, inputs)
         return
     }
     check_layouts(d, frontend, flags)

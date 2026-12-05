@@ -319,6 +319,60 @@ def test_startup_section_macros(t : T?) {
 }
 
 [test]
+def test_entry_size_expressions(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_entry_sizes", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    // queue row 122: a definition's parameter size expressions run on every entry, in parameter
+    // order (C99 6.9.1p10); probes: records fix-silent-122 s1 m01-m18 and s3
+    let head = "#include <stdio.h>\nstatic int r = 42;\nstatic int t(int k) \{ r = r * 10 + k; return 1; \}\nstatic int h(void) \{ r += 101; return 1; \}\n"
+    for (row in [
+        ("call", "static int f(int a[h()]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("incdec", "static int f(int n, int a[n++]) \{ return n + a[0]; \}\nstatic int g(int n, int a[n = 7]) \{ return n + a[0]; \}\nstatic int k(int n, int a[n += 2]) \{ return n + a[0]; \}\nint main(void) \{ int b[9] = \{0\}; printf(\"%d %d %d\\n\", f(3, b), g(1, b), k(1, b)); return 0; \}\n"),
+        ("comma_ternary", "static int x = 1;\nstatic int f(int a[(t(1), 2)]) \{ return a[0]; \}\nstatic int g(int a[x ? t(2) : t(3)]) \{ return a[0]; \}\nint main(void) \{ int b[3] = \{0\}; f(b); g(b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("earlier_param", "static int g(int n) \{ r += n; return 1; \}\nstatic int f(int n, int a[g(n)]) \{ return a[0]; \}\nint main(void) \{ int b[3] = \{0\}; f(5, b); f(7, b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("static_qualifiers", "static int f(int a[static t(1)]) \{ return a[0]; \}\nstatic int g(int a[const t(2)]) \{ return a[0]; \}\nstatic int k(int a[volatile restrict t(3)]) \{ return a[0]; \}\nint main(void) \{ int b[3] = \{0\}; f(b); g(b); k(b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("star_prototype", "static int f(int a[*]);\nstatic int f(int a[h()]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("sizeof", "static int f(int a[t(1)]) \{ return (int)sizeof(a) + (int)sizeof(*a); \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b)); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("order", "static int f(int a[t(1)], int b[t(2)], int c[t(3)]) \{ return a[0] + b[0] + c[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b, b, b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("twice_pointer", "static int f(int a[t(1)]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; int (*fp)(int *) = f; f(b); fp(b); f(b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("definition_only", "int f(int a[t(1)]);\nint g(int a[]);\nint main(void) \{ int b[1] = \{0\}; f(b); g(b); printf(\"%d\\n\", r); return 0; \}\nint f(int a[]) \{ return a[0]; \}\nint g(int a[t(2)]) \{ return a[0]; \}\n"),
+        ("knr", "static int f(a) int a[t(1)]; \{ return a[0]; \}\nstatic int g(a, b) int b[t(3)]; int a[t(2)]; \{ return a[0] + b[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); g(b, b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("returns_function_pointer", "static int f(int n, int a[t(n)]) \{ typedef int T; T z = a[0]; return z; \}\nstatic void (*ret_vm(int a[t(7)]))(void) \{ return 0; \}\nint main(void) \{ int b[1] = \{0\}; f(4, b); ret_vm(b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("prototype_scope", "static int cb(int *a) \{ return a[0]; \}\nstatic int f(int (*c)(int a[t(1)]), int *b) \{ return c(b); \}\nint main(void) \{ int b[1] = \{0\}; f(cb, b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("same_line_body", "#define TWICE(x) ((x) + (x))\nstatic int f(int a[h()]) \{ static int s = 3 * 4; int z = TWICE(a[0]) + s; return z; \}\nint main(void) \{ int b[1] = \{1\}; printf(\"%d \", f(b)); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("shadow_global", "static int g = 2;\nstatic int f(int a[t(g)], int g) \{ return a[0] + g; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("shadow_global_knr", "int g = 2;\nstatic int f(a, g) int a[t(g)]; int g; \{ return g + a[0]; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("knr_scope", "static int f(a, n) int n; int a[t(n)]; \{ return a[0] + n; \}\nstatic int g(a, b) int a[t(1)], b[t(2)]; \{ return a[0] + b[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b, 3); g(b, b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("macro_after", "#define H() t(1)\nstatic int f(int a[H()]) \{ return a[0]; \}\n#undef H\n#define H() t(9)\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r + H() * 0); return 0; \}\n"),
+        ("several_definitions", "static int f(int a[t(1)], int b[t(2)]) \{ return a[0] + b[0]; \}\nstatic int g(int n, int a[t(n)], int b[t(4)]) \{ return a[0] + b[0]; \}\nstatic int k(int a[t(5)]) \{ return a[0]; \} static int m(int a[t(6)], int b[t(7)]) \{ return a[0] + b[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b, b); g(3, b, b); k(b); m(b, b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("bound_tokens", "static int u(const char *s) \{ r += s[0]; return 1; \}\nstatic int f(int a[ /* ] */ t(1)]) \{ return a[0]; \}\nstatic int g(int a[u(\"]\") + u(\"[\")]) \{ return a[0]; \}\nstatic int k(int a<: t(2) :>) \{ return a[0]; \}\nstatic int m(int a[t\\\n(3)], int c[static /* [ */ const t(4)]) \{ return a[0] + c[0]; \}\nstatic int p(int (a)[t(5)]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); g(b); k(b); m(b, b); p(b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("pure", "#define N 4\ntypedef double D;\nstatic int f(int n, int a[n]) \{ return a[0] + n; \}\nstatic int g(int a[N + 1]) \{ return a[1]; \}\nstatic int k(int n, int a[n * 2 + r]) \{ return a[0]; \}\nstatic int m(int a[sizeof(D)], int n, int c[n > 0 ? n : 1]) \{ return a[0] + c[0]; \}\nstatic int p(int a[], int c[static 4]) \{ return a[0] + c[1]; \}\nint main(void) \{ int b[5] = \{1, 2, 0, 0, 0\}; printf(\"%d %d %d %d %d %d\\n\", f(2, b), g(b), k(1, b), m(b, 2, b), p(b, b), r); return 0; \}\n")]) {
+        as_native(t, written_source("entry", row._0, "{head}{row._1}", ""), path_join(work_root, "entry_{row._0}"))
+    }
+    // a column past the inserted statements on the body's line is the source's (`{` at 26, `__asm__` at 28)
+    rejects(t, "entry_column", "{head}static int f(int a[h()]) \{ __asm__(\"nop\"); return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; return f(b); \}\n", ".c:5:28: ")
+    // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs): an inner bound or a pointer to a VLA stays a variably modified type
+    rejects(t, "entry_inner_bound", "{head}static int f(int a[h()][t(2)]) \{ return a[1][0]; \}\nint main(void) \{ int b[4] = \{0\}; return f((void *)b); \}\n", "a variable-length array is not lowered (out of scope in v1)")
+    // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs)
+    rejects(t, "entry_inner_only", "{head}static int f(int a[][t(2) + 1]) \{ return a[1][0]; \}\nint main(void) \{ int b[6] = \{0\}; return f((void *)b); \}\n", "a variable-length array is not lowered (out of scope in v1)")
+    // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs)
+    rejects(t, "entry_pointer_to_vla", "{head}static int f(int (*p)[t(3) + 1]) \{ return p[1][0]; \}\nint main(void) \{ int b[4] = \{0\}; return f((void *)b); \}\n", "a variable-length array is not lowered (out of scope in v1)")
+    // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs): the size names a VLA type
+    rejects(t, "entry_sizeof_vla", "{head}static int f(int n, int a[sizeof(int[t(n)])]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; return f(3, b); \}\n", "a variable-length array is not lowered (out of scope in v1)")
+    // queue row 129: a macro defined again inside the body expands another size after the `}` (native 421)
+    rejects(t, "entry_macro_redefined", "{head}#define H() t(1)\nstatic int f(int a[H()]) \{\n#undef H\n#define H() t(9)\n  return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", ".c:6:20: a parameter size spelled through a macro defined again")
+    // queue row 129: a definition a macro expands has no `}` of the file to append to
+    rejects(t, "entry_macro_definition", "{head}#define DEF(name) static int name(int a[h()]) \{ return a[0]; \}\nDEF(f)\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", "a parameter size whose brackets or definition a macro expands")
+    // queue row 129: brackets a macro spells are no tokens of the file
+    rejects(t, "entry_macro_brackets", "{head}#define SIZE(x) [x]\nstatic int f(int a SIZE(h())) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", "a parameter size whose brackets or definition a macro expands")
+    rmdir_rec(work_root)
+}
+
+[test]
 def test_inline_helpers(t : T?) {
     var dir_error : string
     work_root = create_temp_directory("c2das_inline_helpers", dir_error)
