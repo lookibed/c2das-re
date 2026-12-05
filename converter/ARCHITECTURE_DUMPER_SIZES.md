@@ -23,10 +23,15 @@ expressions. Dumper A gets them from clang itself, typed in the scope C gives th
   then not separate cases.
 - The unit is dumped again by a fresh Dumper (`redump_with_entries`) through a `-ivfsoverlay`
   whose copy of each file holds its helpers. A helper sits after the `}` with no line break, so
-  no line or column of the source moves. A helper's name is its parameter's offset in the copy:
-  the source offset plus the length of the helpers inserted at earlier `}`s, since the re-dump
-  reports offsets in the copy. A unit with no variably modified parameter writes no copy and is
-  dumped once.
+  no line or column of the source moves. A helper's name is its file's index in the overlay and
+  its parameter's offset in the copy, `__c2das_size_<index>_<offset>`: the source offset plus the
+  length of the helpers inserted at earlier `}`s, since the re-dump reports offsets in the copy,
+  and the index since a header and the main file, or two headers, can hold a parameter at one
+  offset. A unit with no variably modified parameter writes no copy and is dumped once.
+- No place inside a helper's text reaches a message: the overlay records, per helper, its columns
+  on its line and the column of each token of its two copies of the size, and a place there - a
+  refusal's (`fail`) or a clang diagnostic's (`diagnostic_text`) - reads back as the source's
+  place of the token it lies in (`source_place`).
 - The re-dump drops the helpers from the C-IR and takes each one's statement as the entry
   expression (`entry_expressions`), in the parameters' declaration order, the helper's
   parameters standing for the definition's. An expression that may have an effect - anything
@@ -47,4 +52,5 @@ expressions. Dumper A gets them from clang itself, typed in the scope C gives th
   (`cursor_has_effect`, the syntax alone) is refused at the size (queue row 129).
 - An inner bound or a pointer to a variable-length array keeps a variably modified type, which
   the dumper refuses by its type (`docs/very-detailed-plan.md`, C99 minus VLAs), as Dumper C
-  does; so is a size naming a variable-length array type (`sizeof(int[n])`).
+  does; so is a size naming a variable-length array type (`sizeof(int[n])`), at that type's size,
+  as in a body.
