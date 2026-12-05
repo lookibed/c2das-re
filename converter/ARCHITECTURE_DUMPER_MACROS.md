@@ -178,7 +178,9 @@ with read through `clang_name`.
 
 Dumper C's preprocessor gives `__FILE__` and `__BASE_FILE__` the same names
 (`frontend/ARCHITECTURE_EXPAND.md` section 36) by `file_macro_map`: the main file's name and its
-folder's prefix, each mapped to its spelling from the root, a folder `./` for the root itself.
+folder's prefix, each mapped to its spelling from the root, a folder `./` for the root itself; a
+bare main file's folder is the working folder (`main.c` from `a` is `a/main.c`, its header `a/h.h`;
+`./main.c` from `a` is `a/./main.c`, its header `a/./h.h`).
 Only a file's own path takes the map; a name a `#line` or line marker writes is kept as written,
 as clang keeps it. It keeps each `.` component of the main file's path, of an include name and of
 the includer's folder as clang does (`./src/m.c`, `src/./m.c`, `././inc/../inc/dots.h`,

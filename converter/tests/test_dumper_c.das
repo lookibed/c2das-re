@@ -1228,6 +1228,8 @@ def test_file_macro_includer_dots(t : T?) {
     t |> equal(native.output, "m src/m.c\nh2 src/sub/./h2.h h3 src/sub/./h3.h\nh4 src/./inc/../sub/h4.h h5 src/./inc/../sub/./h5.h\nonce 1 src/inc/once.h guarded 1 src/sub/guarded.h\n")
     for (dumper in ["a", "c"]) {
         runs_as_native(t, path_join(root, "src/m.c"), "", dumper, path_join(dir, dumper), native.output)
+        // the main file by its bare name from its own folder
+        t |> equal(converted_in(t, "{top}/src", "m.c", "m.c2das", "{get_full_file_name(dir)}/bare{dumper}", "m", dumper), native.output, dumper)
     }
     t |> equal(both_dumpers(path_join(root, "src/m.c"), DumpInputs(program_root = root)), "")
 }
@@ -1601,11 +1603,11 @@ def test_file_macro_unnamed_through_folder(t : T?) {
     }
 }
 
-// the output on interp of `c_path` converted by main.das run in the folder `cwd` with the sidecar
-// `sidecar`, both as spelled there, into `work`, its module `<stem>.das`
-def private converted_in(t : T?; cwd, c_path, sidecar, work, stem : string) : string {
+// the output on interp of `c_path` converted by main.das's `dumper` run in the folder `cwd` with the
+// sidecar `sidecar`, both as spelled there, into `work`, its module `<stem>.das`
+def private converted_in(t : T?; cwd, c_path, sidecar, work, stem : string; dumper : string = "a") : string {
     var argv <- ["bash", "-c", "cd \"$1\" && shift && exec \"$@\"", "conv", cwd]
-    argv |> push_from(daslang_cmd([for (dir in CONVERTED_MODULES); get_full_file_name(dir)]), [get_full_file_name("converter/main.das"), "--", c_path, "--sidecar", sidecar, "--out", work, "--target", "linux"])
+    argv |> push_from(daslang_cmd([for (dir in CONVERTED_MODULES); get_full_file_name(dir)]), [get_full_file_name("converter/main.das"), "--", c_path, "--sidecar", sidecar, "--out", work, "--target", "linux", "--dumper", dumper])
     var text : string
     let built = run_and_capture(argv, text, 600.0)
     t |> equal(built, 0, text)
@@ -1638,6 +1640,35 @@ def test_file_macro_sidecar_spelling(t : T?) {
         t |> equal(converted_in(t, run._0, "{top}/src/m.c", run._1, work, "m"), native.output, run._1)
         modules |> push(fread("{work}/m.das"))
         t |> equal(modules[tag], modules[0], run._1)
+    }
+}
+
+[test(description = "a main file given by its bare name or as `./main.c` from its own folder below the root, or by its bare name in the root itself, is named as the native build from the root names it given `a/main.c`, `a/./main.c` or `main.c`, its headers `a/h.h`, `a/./h.h`, `./h.h`: both dumpers alike", timeout = 900)]
+def test_file_macro_bare_main_below_root(t : T?) {
+    let top = get_full_file_name(test_temp_dir()) + "/bare_main"
+    let main = "#include <stdio.h>\n#include \"h.h\"\n#include \"./d.h\"\nint main(void) \{ printf(\"%s %s %d\\n\", __FILE__, __BASE_FILE__, (int)sizeof(__FILE__)); h(); d(); return 0; \}\n"
+    let h = "static void h(void) \{ printf(\"h %s %d\\n\", __FILE__, (int)sizeof(__FILE__)); \}\n"
+    let d = "static void d(void) \{ printf(\"d %s %d\\n\", __FILE__, (int)sizeof(__FILE__)); \}\n"
+    for (folder in ["{top}/a", "{top}/r"]) {
+        mkdir_rec(folder)
+        fwrite("{folder}/main.c", main)
+        fwrite("{folder}/h.h", h)
+        fwrite("{folder}/d.h", d)
+    }
+    fwrite("{top}/p.c2das", "\{\"program_root\": \".\"\}\n")
+    fwrite("{top}/r/p.c2das", "\{\"program_root\": \".\"\}\n")
+    // the root, the name the native build from it is given, the converter's folder, main file and sidecar
+    let rows = [
+        (top, "a/main.c", "{top}/a", "main.c", "../p.c2das", "a/main.c a/main.c 9\nh a/h.h 6\nd a/./d.h 8\n"),
+        (top, "a/./main.c", "{top}/a", "./main.c", "../p.c2das", "a/./main.c a/./main.c 11\nh a/./h.h 8\nd a/././d.h 10\n"),
+        ("{top}/r", "main.c", "{top}/r", "main.c", "p.c2das", "main.c main.c 7\nh ./h.h 6\nd ././d.h 8\n")
+    ]
+    for (row, tag in rows, count()) {
+        let native = native_run(default_clang(), ["-w", "-working-directory", row._0], row._1, "{top}/native{tag}", 60.0)
+        t |> equal(native.output, row._5, row._1)
+        for (dumper in ["a", "c"]) {
+            t |> equal(converted_in(t, row._2, row._3, row._4, "{top}/w{tag}{dumper}", "main", dumper), native.output, "{row._3} {dumper}")
+        }
     }
 }
 

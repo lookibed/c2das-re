@@ -6571,7 +6571,8 @@ def file_macro_map(c_path, root, program_dir : string) : array<tuple<from : stri
     if (!empty(main)) {
         map |> push((from = c_path, to = main))
     }
-    let folder = main_spelling(dir_name(c_path), root, program_dir)
+    // a bare name's folder `.` is the frontend's alone: the native build names its headers from the folder itself
+    let folder = main_spelling(find(c_path, "/") < 0 ? "" : dir_name(c_path), root, program_dir)
     if (!empty(dir_name(c_path)) && !empty(folder)) {
         map |> push((from = "{trim_suffix(dir_name(c_path), "/")}/", to = "{trim_suffix(folder, "/")}/"))
     }
