@@ -1198,11 +1198,13 @@ def private written_text(out : string) : string {
 def test_file_macro_moved(t : T?) {
     let dir = get_full_file_name(test_temp_dir())
     var texts : array<string>
+    texts |> reserve(2)
     for (top in [path_join(dir, "m"), path_join(dir, "moved_into_a_much_longer_folder_name")]) {
         copy_moved(top)
         let sidecar = path_join(top, "out.c2das")
         fwrite(sidecar, "\{\"include_dirs\": [\"{top}/inc\"], \"include_files\": [\"{top}/inc/force.h\"], \"program_root\": \"{top}\"\}\n")
-        var text = ""
+        var inscope parts : array<string>
+        parts |> reserve(8)
         for (layout in ["source", "source-cut", "single"]) {
             for (sep in ["/", "//"]) {
                 let out = path_join(dir, "w{length(top)}{layout}{length(sep)}")
@@ -1210,15 +1212,15 @@ def test_file_macro_moved(t : T?) {
                 t |> equal(res.ok, true, "{layout} {sep}: {res.error}")
                 let written = written_text(out)
                 t |> equal(find(written, "anon_") >= 0, true, written)
-                text = "{text}{layout}\n{written}"
+                parts |> push("{layout}\n{written}")
             }
         }
         for (sep in ["/", "//"]) {
             let one <- convert("{top}{sep}one.c", path_join(dir, "c{length(top)}{length(sep)}"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", "c")
             t |> equal(one.ok, true, "{sep}: {one.error}")
-            text = "{text}c\n{one.das_text}"
+            parts |> push("c\n{one.das_text}")
         }
-        texts |> push(text)
+        texts |> push(join(parts, ""))
         t |> equal(find(texts[length(texts) - 1], dir), -1, "the test's folder in the modules")
     }
     t |> equal(texts[0], texts[1])
