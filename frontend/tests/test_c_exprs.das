@@ -260,6 +260,8 @@ def test_parameter_size_effects(t : T?) {
                "t() ; f(a,b,c,d) ; expr call<int>(FunctionToPointerDecay<func*>(t); 1<int>) ; expr add<int>(call<int>(FunctionToPointerDecay<func*>(t); 2<int>), 1<int>) ; expr comma<int>(call<int>(FunctionToPointerDecay<func*>(t); 3<int>), 2<int>) ; return 0<int>")
     t |> equal(ir_of("volatile int v; int t(int); int x; int f(int n, int a[n++], int b[n = 7], int c[n += 2], int d[v], int e[x ? t(2) : 3], int g[(long)-t(4)]) \{ return n; \}", false, "t.c", true),
                "v ; t() ; x ; f(n,a,b,c,d,e,g) ; expr postinc<int>(n) ; expr assign<int>(n, 7<int>) ; expr assignadd<int>(n, 2<int>) ; expr LValueToRValue<int>(v~) ; expr cond<int>(LValueToRValue<int>(x), call<int>(FunctionToPointerDecay<func*>(t); 2<int>), 3<int>) ; expr IntegralCast!<long>(neg<int>(call<int>(FunctionToPointerDecay<func*>(t); 4<int>))) ; return LValueToRValue<int>(n)")
+    t |> equal(ir_of("volatile int *q; int f(int a[*q]) \{ return 0; \}", false, "t.c", true),
+               "q ; f(a) ; expr LValueToRValue<int>(deref<int>(LValueToRValue<int*>(q))) ; return 0<int>")
     t |> equal(ir_of("enum \{ E = 2 \}; int r; int t(int); int f(int n, int a[n], int b[n * 2 + r], int c[sizeof(t(1))], int d[(n ? E : -n, ~n)], int e[(char)n]) \{ return n; \}", false, "t.c", true),
                "r ; t() ; f(n,a,b,c,d,e) ; return LValueToRValue<int>(n)")
     t |> equal(ir_of("int t(int); int f(int a[t(5)]); int f(int a[t(1)]) \{ return 0; \} int k(int (*c)(int a[t(1)]), int n) \{ return n; \} int m(int a[t(9)]);", false, "t.c", true),
