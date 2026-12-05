@@ -50,12 +50,7 @@ static int wr_dead;
 static int wr_redecl(void) __attribute__((weakref("wr_fn_missing")));
 static int wr_redecl(void);
 static int wr_shadow __attribute__((weakref("wr_missing")));
-static int wr_unreached(void) { return wr_dead; }
-static int wr_external __attribute__((weakref("wr_missing")));
-inline int wr_inline_declared(void) { return &wr_external != 0; }
-int wr_inline_declared(void);
-int wr_external_unreached(void) { return wr_external + wr_inline_declared(); }
-static int (*wr_unread_hook)(void) __attribute__((section("hk"))) = wr_external_unreached;
+int g_hooked __attribute__((section("hk"))) = 20;
 static int fall(int r) {
     switch (r) {
     case 0: r = 1; __attribute__((fallthrough));
@@ -90,10 +85,9 @@ int main(void) {
     lg_two("q\n");
     printf("%d %d %d %d %d\n", fall(0), fall(5), s_section, s_nosan, s_tls + w);
     printf("%d %d %d\n", (int)sizeof(wr_sized), (int)sizeof(wr_fn()), al_target());
-    if (0) printf("%d\n", wr_dead);
     {
         int wr_shadow = 18;
-        printf("%d %d %d\n", wr_shadow, 0 && wr_dead, 1 ? 19 : wr_dead);
+        printf("%d %d\n", wr_shadow, g_hooked);
     }
     return 0;
 }

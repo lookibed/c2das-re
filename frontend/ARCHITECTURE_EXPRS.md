@@ -35,8 +35,11 @@ pointer to its prototype, `long (long, long)` and `void (void)`.
 An identifier no variable, function or enumerator in scope names is clang's error at it, `use of
 undeclared identifier`, or as a call's callee `call to undeclared function` (C99 has no implicit
 declaration), unless the unit declares the name at file scope (a library declaration the builder
-left untyped, or one after the use) or the name begins with `__` (a builtin clang may know): those
-are refused there. Refused, at the construct's place: a builtin other than as a callee, GNU's `?:` with
+left untyped, or one after the use), the name begins with `__` (a builtin clang may know), or an own
+header was read before it (`library_read`: the libc header of that name may declare it, and clang
+then accepts the program): those are refused there, the last as `the identifier '<name>', which no
+own header declares`. A reference to an object named `__start_<section>` or `__stop_<section>` the
+unit does not define, a bound the linker defines, is refused at the reference. Refused, at the construct's place: a builtin other than as a callee, GNU's `?:` with
 no middle operand, `va_arg`, `__func__`, a statement expression other than a statement block
 (section 44), a dereference,
 subscript or call of a value of the wrong type, a cast or a conditional of types clang refuses.

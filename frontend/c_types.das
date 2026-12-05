@@ -62,6 +62,8 @@ struct CTypes {
     switch_t : int = -1             //!< the promoted pool type of the innermost switch's controlling expression
     fp : CFpOptions                 //!< the floating-point options in force where the builder reads (`c_fp_at`)
     no_address_refs : table<uint64; bool>   //!< per reference node built (by its address), whether it names an automatic or thread-local object
+    library_read : bool                     //!< a declaration of an own header has been read: a libc header of its name may declare more than it
+    automatic_refs : table<uint64; bool>    //!< per reference node built (by its address), whether it names a parameter or a block's automatic object
     float_spellings : table<uint64; tuple<v : string; digits : string; mode : int; tok : int>> //!< per floating literal node built (by its address), its value text, its digits, the rounding direction it was read in and its token
     const_folds : array<CFloatValue>        //!< the folded values of `const` arithmetic objects (`CId.fold_at`)
     ref_folds : table<uint64; tuple<at : int; name : string>> //!< per reference node built (by its address), the folded value of the `const` object it names and that object's C-IR name
@@ -79,10 +81,8 @@ struct CTypes {
     aliased_names : table<string>           //!< the names a file-scope declaration carrying `weakref` declares
     alias_targets : table<string; string>   //!< per name a file-scope declaration carrying `alias` declares, the target its string names
     references : table<string; int>         //!< per name an `alias` or `weakref` converts on, the attribute's token, refused where the program uses the name
+    startup_statics : table<string; int>    //!< per file-scope static no `used` marks, in a section the C runtime calls through, the `section`'s token, refused where the unit names it
     definitions : table<string; int>        //!< per file-scope name, what its declarations so far made (`DEFINES_*`)
-    inline_only : table<string; bool>       //!< per function name declared at file scope, whether every such declaration is `inline` and none `extern` (C11 6.7.4p7)
-    whole_program : bool                    //!< whether the unit is the whole program the conversion links: no other unit names its external functions and objects
-    sectioned : table<string>               //!< the names a declaration carrying a `section` whose name is no C identifier declares
     hoisted_names : table<string>           //!< the names of the statics hoisted so far
     fn_all_locals : table<string>           //!< the parameter and variable names of the function being read, renames included
     fn_extern_names : table<string>         //!< the names its block-scope `extern` declarations and prototypes declare
@@ -109,8 +109,8 @@ struct CTypes {
     tag_names_of : table<int; string>       //!< a record or enum specifier with a body to the name it takes (`c_tag_names`)
     typedef_defs : table<int; int2>         //!< a typedef name's one file-scope declaration (declaration, declarator), which a record built at an earlier use reads
     attribute_argument : bool               //!< an attribute's argument is typed: a name no declaration binds is clang's undeclared identifier
-    unavailable : table<int; string>        //!< per name a declaration other than a block's automatic object marks `unavailable`, its message (`: ` and the text, or "")
-    unavailable_locals : table<int; string> //!< the same for the automatic objects of the function being built
+    unavailable : table<int; string>        //!< per name a declaration other than a block's automatic or `static` object marks `unavailable`, its message (`: ` and the text, or "")
+    unavailable_locals : table<int; string> //!< the same for the automatic and `static` objects of the function being built
     in_unavailable : bool                   //!< the function being built is itself `unavailable`: its uses of such names are no error
     variable_sizes : bool                   //!< a loop-hint count is typed: an array size no integer constant expression gives an array of `C_VARIABLE_COUNT` elements
     tag_defs : table<int; int>              //!< a tag's symbol to its one file-scope definition, built at the tag's first use
@@ -144,6 +144,8 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.unqualified |> clear()
     b.typedefs |> clear()
     b.no_address_refs |> clear()
+    b.automatic_refs |> clear()
+    b.library_read = false
     b.float_spellings |> clear()
     b.const_folds |> clear()
     b.ref_folds |> clear()
@@ -185,9 +187,8 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.aliased_names |> clear()
     b.alias_targets |> clear()
     b.references |> clear()
+    b.startup_statics |> clear()
     b.definitions |> clear()
-    b.inline_only |> clear()
-    b.sectioned |> clear()
     b.err = ""
     b.rejected = false
 }
@@ -1203,12 +1204,26 @@ def private redefinition_error(var b : CTypes; decl : CAttrDecl; aliasing : bool
     return (at = -1, what = "")
 }
 
-// whether `section` attribute `t` names its section by one string literal spelling a C identifier
-def private identifier_section(p : CParser; t : int) : bool {
+// whether `section` attribute `t` names a section the C runtime calls through at startup or exit:
+// `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, each alone
+// or with a `.` suffix, or msvc's `.CRT$` ones; a name spelled with an escape is taken as one
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private startup_section(p : CParser; t : int) : bool {
     let args <- attribute_arguments(p, t)
-    return false if (length(args) != 1 || p.unit.toks[args[0]].kind != int(CTok.STRING_LITERAL))
-    let quoted = c_spelling(p.unit, args[0])
-    return is_identifier(slice(quoted, 1, length(quoted) - 1))
+    return false if (length(args) != 1)
+    var name = ""
+    var k = args[0]
+    while (k < length(p.unit.toks) && p.unit.toks[k].kind == int(CTok.STRING_LITERAL)) {
+        let quoted = c_spelling(p.unit, k)
+        return true if (!starts_with(quoted, "\"") || find(quoted, "\\") >= 0)
+        name += slice(quoted, 1, length(quoted) - 1)
+        k++
+    }
+    return true if (starts_with(name, ".CRT$"))
+    for (run in [".init_array", ".fini_array", ".preinit_array", ".ctors", ".dtors", ".init", ".fini"]) {
+        return true if (name == run || starts_with(name, "{run}."))
+    }
+    return false
 }
 
 //! False with the error set when the attributes of specifiers `specs` and of init-declarator `id`
@@ -1229,19 +1244,24 @@ def c_judged_attributes(var b : CTypes; var p : CParser; specs, id : int; decl :
     }
     var refused = -1
     var aliasing = false
+    var used = false
+    c_each_declaration_attribute(p, specs, id) $(t) {
+        used ||= attribute_word(c_spelling(p.unit, t)) == "used"
+    }
     c_each_declaration_attribute(p, specs, id) $(t) {
         if (error.at < 0) {
             error = c_attribute_error(b, p, t, id, decl)
         }
         let word = attribute_word(c_spelling(p.unit, t))
         aliasing ||= word == "alias" || word == "weakref"
-        if (word == "section" && !identifier_section(p, t)) {
-            b.sectioned |> insert(decl.name)
-        }
+        let runs = refused < 0 && word == "section" && (decl.site == CAttrSite.FUNCTION || decl.site == CAttrSite.STATIC_OBJECT) && startup_section(p, t)
         let refuses = refused < 0 && c_attribute_verdict(c_spelling(p.unit, t), decl.site, decl.defined) == CAttrVerdict.REFUSE
         if (refuses && reference_converts(b, p, t, decl)) {
             b.references[decl.name] = t
-        } elif (refuses) {
+        } elif (runs && decl.internal && !decl.local && !used) {
+            // clang emits no file-scope static that nothing names and no `used` marks
+            b.startup_statics[decl.name] = t
+        } elif (refuses || runs) {
             refused = t
         }
     }

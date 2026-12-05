@@ -186,38 +186,39 @@ literal, a `weakref`'s name of internal linkage, an `alias` on a `static` or `ex
 function prototype whose target, followed through the `alias` names (`alias_targets`), ends at a
 name the unit defines that no `alias` or `weakref` declares; every other form is one clang or its
 code generation rejects. Such a name is refused, at its first `alias` or `weakref`, once the unit is
-built, when a reference a run can reach names it (`references_unread`): reached are a defined `main`
-in a whole program (`whole_program`: one C file alone), else the functions with external linkage
-other than an inline definition (C11 6.7.4p7, `inline_only`) and the objects with an initializer and
-external linkage; a function or object in a `section` named by no C identifier, as each the loader
-reads (`sectioned`; one so named is read only through the linker's `__start_`/`__stop_` symbols,
-which no unit defines); and the functions and objects a reached reference names; in a reached body,
-an arm or operand a constant condition or a deciding left operand of `&&` or `||` skips, a `case` a
-constant switch skips, and the statements after a `return`, `break`, `continue` or `goto` up to a
-label a `goto` names or a reached `case` are not. The walk is over the C-IR, whose references are
-resolved by scope, so a block's own declaration of the name shadows it, a member, a label or a tag
-is no reference, and a `sizeof`, `_Alignof` or `typeof` operand is folded away. clang emits a
-reference in a constant `while (0)` or `for` body and under a label no `goto` names, which no run
-reaches, so those convert too. A file-scope redeclaration clang accepts (a tentative object or
-`extern` one after it, a prototype before or after) converts with it; one clang rejects
-(`redefinition_error`) is clang's error at the later name: the attribute on a name an initializer, a
-body, an `alias` or a `weakref` defined, `redefinition of '<name>'`, after a tentative definition
-`alias definition of '<name>' after tentative definition`, and an initializer or a body after an
-`alias` or `weakref`, `redefinition of '<name>'`. The refusal stands at the attribute's name and
-names it as the source spells it, `the attribute '<name>', which acts outside the C-IR, is not typed
-yet`. At any other site clang warns and attaches nothing, so the attribute is dropped and the
-declaration converts, as Dumper A converts it.
+built, when any reference of the unit's C-IR names it (`references_unread`), whether a run reaches
+the reference or not: no condition is folded and no code is taken for dead, so a reference in an
+uncalled function, an unread initializer or an arm a constant skips refuses it too. An `alias`
+declaring `main` with external linkage is refused the same way, the C runtime calling the name. The
+C-IR's references are resolved by scope: a block's own declaration of the name (a parameter, an
+automatic object, a block `static`, an enumerator) shadows it, a member, a label or a tag is no
+reference, a redeclaration is none, and an `alias` naming another `alias` is no reference of it. A
+`sizeof`, `_Alignof` or `typeof` operand of no variably modified type is folded away and names
+nothing; a variably modified one is refused by the builder first. A file-scope redeclaration clang
+accepts (a tentative object or `extern` one after it, a prototype before or after) converts with it;
+one clang rejects (`redefinition_error`) is clang's error at the later name: the attribute on a name
+an initializer, a body, an `alias` or a `weakref` defined, `redefinition of '<name>'`, after a
+tentative definition `alias definition of '<name>' after tentative definition`, and an initializer
+or a body after an `alias` or `weakref`, `redefinition of '<name>'`. The refusal stands at the
+attribute's name and names it as the source spells it, `the attribute '<name>', which acts outside
+the C-IR, is not typed yet`. At any other site clang warns and attaches nothing, so the attribute is
+dropped and the declaration converts, as Dumper A converts it.
 
-`packed`, `aligned`, `ms_struct`, and the type-changing `mode`, `vector_size` and
-`ext_vector_type` are read: the layout readers of `ARCHITECTURE_RECORDS.md` section 64 and the
-type refusal of section 25 act on them. Every other attribute is dropped: Dumper A's drop list
-(`ARCHITECTURE_DUMPER.md` in `converter/`), and the attributes that change nothing for a run at
--O0, which Dumper A refuses though the program's output is the native build's: `annotate`,
+`packed`, `aligned`, `ms_struct`, and the type-changing `mode`, `vector_size` and `ext_vector_type`
+are read: the layout readers of `ARCHITECTURE_RECORDS.md` section 64 and the type refusal of section
+25 act on them. A `section` the C runtime calls through at startup or exit (`startup_section`:
+`.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, alone or
+`.`-suffixed, and msvc's `.CRT$` ones) on a function or a variable of static storage is refused at
+its name, its call lost in the converted program; Dumper A drops it. A file-scope static no `used`
+marks clang emits only when the unit names it, so its refusal waits for a reference
+(`startup_statics`). Every other attribute is dropped: Dumper A's drop list
+(`ARCHITECTURE_DUMPER.md` in `converter/`), and the attributes that change nothing for a run at -O0,
+which Dumper A refuses though the program's output is the native build's: `annotate`,
 `enum_extensibility`, `flag_enum` and `format_arg` are diagnostics or metadata, `gcc_struct` is the
 Linux layout already, `no_sanitize`, `noescape` and `returns_twice` are code-generation hints,
 `tls_model` picks an access sequence of one thread's variable, `overloadable` only mangles a lone
-definition's symbol, and `unavailable` on a function the unit never calls is a diagnostic. A
-library declaration is not judged: Dumper A leaves it out.
+definition's symbol, and `unavailable` on a function the unit never calls is a diagnostic. A library
+declaration is not judged: Dumper A leaves it out.
 
 Four refusals are judged outside the table but stand where Dumper A's stand. `overloadable` on a
 name declared again with another type is refused at the first `overloadable` of that name
@@ -255,45 +256,45 @@ name, before the refusal. On a function's own declaration a `mode` is clang's su
 attribute, `'mode' attribute only applies to variables, enums, typedefs, and non-static data
 members`; on a tag that error comes first too, and the refusal stands.
 
-A unit clang rejects for an attribute has no C-IR, so the judge first asks `c_attribute_error`
-for clang's error on each attribute of the declaration, in source order; the first one stands
+A unit clang rejects for an attribute has no C-IR, so the judge first asks `c_attribute_error` for
+clang's error on each attribute of the declaration, in source order; the first one stands
 (`c_clang_error`) before any refusal of section 119. The checks run in clang's order. clang's parser
-reads every attribute of the declaration before its semantic checks run, so an argument the
-parser wants a string literal (`ATTR_STRING_ARGS`, clang's generated table;
-`c_attribute_parse_error`) is the first error, at that argument, wherever its attribute stands.
-Then per attribute in source order (`c_attribute_error`) the declaration kind, at the name: `fallthrough` on any declaration, `weak` on
+reads every attribute of the declaration before its semantic checks run, so an argument the parser
+wants a string literal (`ATTR_STRING_ARGS`, clang's generated table; `c_attribute_parse_error`) is
+the first error, at that argument, wherever its attribute stands. Then per attribute in source order
+(`c_attribute_error`) the declaration kind, at the name: `fallthrough` on any declaration, `weak` on
 an automatic variable or a name of internal linkage (its own `static`, or a `static` before it),
-`weakref` in a block, `no_sanitize` on an automatic variable or a typedef, `section` on an
-automatic variable, `tls_model` on anything but a `_Thread_local` variable. Then the argument
-count, at the name: `aligned` takes at most one, `annotate` at least one, `section` and
-`tls_model` exactly one. Then a `cleanup` on a block's automatic object (`cleanup_error`): an argument other than one name
-is no function, at the argument; so is a name of no function; a function of other than one
-parameter (one with no prototype has none), or one whose parameter a pointer to the object does
-not assign to (the same type, qualifiers aside, or `void`), is clang's error there, the two types
-printed as clang prints them; a name no declaration binds is clang's parser's error at any
-declaration (`cleanup_unbound`). Then a value: `aligned`'s argument is the expression clang's parser reads
-there (`attribute_values`, kept by the parser), folded by the builder's integer constant evaluator.
-A name no declaration binds yet, the declared name itself among them, is clang's undeclared
-identifier at that name; an argument that folds to no integer (a string, a variable, a floating
-value, a comma, a pointer) is clang's `requires integer constant` at the argument; a value whose
-bits make no power of two, or past 2^32 compared in its own signedness, is clang's error at the
-name. Then a `tls_model` other than clang's
-four models (at the argument), and on a prototyped function, or a variable of static storage
-pointing to one, a `nonnull` index of 0 or past the
-parameters of a non-variadic function, a `format` string index of 0 or past the parameters, or a
-non-zero first-argument index of a variadic function other than one past them (at the name).
-A member's and a parameter's lists are judged the same way, as
-the member and the parameter are built. A null statement's `fallthrough` outside every switch is
-clang's error at its name; one after a label is the label's attribute, clang's declaration error
-at its name. Once a function body is built, a `fallthrough` statement whose next statement in
-clang's flow graph is no `case` or `default` label is clang's error at the statement
-(`fallthrough_precedes_label`): the next statement of its block, passing the ones the graph keeps
-nothing of (a null statement, a typedef, a tag or prototype declaration, a static assertion, an
-empty block, a block entered at a label), and past a block's, a branch's, a label's or a switch's
-end the statement after it; the end of a loop's body, of a statement expression or of the function
-is no label. The graph's reachability plays no part in the verdict: an unreachable annotation is
-judged the same way. A use of a function or an object a declaration before it marks `unavailable`
-(`note_unavailable`) is clang's error at the use, `'<name>' is unavailable`, the attribute's
-string after `: `, except inside a function marked so; a block's automatic object shadows a
-file-scope name, its own mark lasts for its function. Each kind and argument shape is clang's, probed against a neighbour
-clang accepts; the indexes of `nonnull` and `format` are read as single literals.
+`weakref` in a block, `no_sanitize` on an automatic variable or a typedef, `section` on an automatic
+variable, `tls_model` on anything but a `_Thread_local` variable. Then the argument count, at the
+name: `aligned` takes at most one, `annotate` at least one, `section` and `tls_model` exactly one.
+Then a `cleanup` on a block's automatic object (`cleanup_error`): an argument other than one name is
+no function, at the argument; so is a name of no function; a function of other than one parameter
+(one with no prototype has none), or one whose parameter a pointer to the object does not assign to
+(the same type, qualifiers aside, or `void`), is clang's error there, the two types printed as clang
+prints them; a name no declaration binds is clang's parser's error at any declaration
+(`cleanup_unbound`). Then a value: `aligned`'s argument is the expression clang's parser reads there
+(`attribute_values`, kept by the parser), folded by the builder's integer constant evaluator. A name
+no declaration binds yet, the declared name itself among them, is clang's undeclared identifier at
+that name; an argument that folds to no integer (a string, a variable, a floating value, a comma, a
+pointer) is clang's `requires integer constant` at the argument; a value whose bits make no power of
+two, or past 2^32 compared in its own signedness, is clang's error at the name. Then a `tls_model`
+other than clang's four models (at the argument), and on a prototyped function, or a variable of
+static storage pointing to one, a `nonnull` index of 0 or past the parameters of a non-variadic
+function, a `format` string index of 0 or past the parameters, or a non-zero first-argument index of
+a variadic function other than one past them (at the name). A member's and a parameter's lists are
+judged the same way, as the member and the parameter are built. A null statement's `fallthrough`
+outside every switch is clang's error at its name; one after a label is the label's attribute,
+clang's declaration error at its name. Once a function body is built, a `fallthrough` statement
+whose next statement in clang's flow graph is no `case` or `default` label is clang's error at the
+statement (`fallthrough_precedes_label`): the next statement of its block, passing the ones the
+graph keeps nothing of (a null statement, a typedef, a tag or prototype declaration, a static
+assertion, an empty block, a block entered at a label), and past a block's, a branch's, a label's or
+a switch's end the statement after it; the end of a loop's body, of a statement expression or of the
+function is no label. The graph's reachability plays no part in the verdict: an unreachable
+annotation is judged the same way. A use of a function or an object a declaration before it marks
+`unavailable` (`note_unavailable`) is clang's error at the use, `'<name>' is unavailable`, the
+attribute's string after `: `, except inside a function marked so; the use's declaration decides, so
+a block's automatic or `static` object, a parameter or an enumerator shadows a file-scope name, a
+block object's own mark lasting for its function. Each kind and argument shape is clang's, probed
+against a neighbour clang accepts; the indexes of `nonnull` and `format` are read as single
+literals.

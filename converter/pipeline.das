@@ -218,17 +218,17 @@ def private conversion_setup(out_dir, sidecar, param_writes, loops : string; var
 }
 
 //! The dumper's inputs a sidecar carries: its defines, include folders and files, and the
-//! program root; `whole_program` when the unit is the whole program the conversion links.
-def dump_inputs(side : Sidecar; whole_program : bool = false) : DumpInputs => DumpInputs(defines := side.defines, include_dirs := side.include_dirs, include_files := side.include_files, include_found_in := side.include_found_in, program_root = side.program_root, whole_program = whole_program)
+//! program root.
+def dump_inputs(side : Sidecar) : DumpInputs => DumpInputs(defines := side.defines, include_dirs := side.include_dirs, include_files := side.include_files, include_found_in := side.include_found_in, program_root = side.program_root)
 
 // one unit dumped under the sidecar's `defines`, `include_dirs` and `program_root`, its C-IR
 // written to `<out_dir>/<stem>.cir.json`, read back and rewritten (the bytes must match); the
 // dumper's tree, which the caller deletes, and `res` carrying the C-IR, the dump's bytes and
-// seconds, or the error; `whole_program` when the unit is the whole program the conversion links
-def private dump_unit(c_path, out_dir : string; target : CirTarget; clang : string; side : Sidecar; var res : ConvertResult; dumper : string; whole_program : bool) : CirTu {
+// seconds, or the error
+def private dump_unit(c_path, out_dir : string; target : CirTarget; clang : string; side : Sidecar; var res : ConvertResult; dumper : string) : CirTu {
     // on the heap: a `Dumper` in this frame would take a fifth of das's default stack from the walk under it
     var d = new Dumper
-    var tu <- dump_checked(*d, c_path, out_dir, target, clang, side, res, dumper, whole_program)
+    var tu <- dump_checked(*d, c_path, out_dir, target, clang, side, res, dumper)
     unsafe {
         delete d
     }
@@ -260,7 +260,7 @@ def private dumper_c_child(c_path, out_dir : string; target : CirTarget; clang :
         argv |> push_from(["-load_module", path_join(root, folder)])
     }
     let cir_path = path_join(out_dir, "{file_stem(c_path)}.dumper_c.cir.json")
-    argv |> push_from([path_join(root, "converter/dumper_c_main.das"), "--", c_path, is_msvc(target) ? "msvc" : "linux", clang, cir_path, inputs.program_root, inputs.whole_program ? "whole" : "part"])
+    argv |> push_from([path_join(root, "converter/dumper_c_main.das"), "--", c_path, is_msvc(target) ? "msvc" : "linux", clang, cir_path, inputs.program_root])
     var out : string
     if (run_and_capture(argv, out, 300.0) != 0) {
         error = strip(out)
@@ -273,12 +273,12 @@ def private dumper_c_child(c_path, out_dir : string; target : CirTarget; clang :
 
 // `dump_unit`'s work over the dumper `d`, whose tree it hands out; `dumper` "c" builds it with
 // Dumper C (`converter/dumper_c.das`) instead of Dumper A
-def private dump_checked(var d : Dumper; c_path, out_dir : string; target : CirTarget; clang : string; side : Sidecar; var res : ConvertResult; dumper : string; whole_program : bool) : CirTu {
+def private dump_checked(var d : Dumper; c_path, out_dir : string; target : CirTarget; clang : string; side : Sidecar; var res : ConvertResult; dumper : string) : CirTu {
     let dump_started = ref_time_ticks()
     let clang_path = empty(clang) ? default_clang() : clang
     d.error = pinned_clang_refusal(clang_path)
     if (empty(d.error) && dumper == "c") {
-        dumper_c_child(c_path, out_dir, target, clang_path, dump_inputs(side, whole_program), d.tu, d.error)
+        dumper_c_child(c_path, out_dir, target, clang_path, dump_inputs(side), d.tu, d.error)
     } elif (empty(d.error)) {
         dump_tu(d, c_path, target, clang_path, dump_inputs(side))
     }
@@ -401,7 +401,7 @@ def convert(c_path : string; out_dir : string; target_name : string; clang : str
     if (!empty(res.error)) {
         return <- res
     }
-    var tu <- dump_unit(c_path, out_dir, target_by_name(target_name), clang, side, res, dumper, true)
+    var tu <- dump_unit(c_path, out_dir, target_by_name(target_name), clang, side, res, dumper)
     if (!empty(res.error)) {
         delete_tu(tu)
         return <- res
@@ -564,7 +564,7 @@ def private dump_units(c_paths : array<string>; out_dir : string; target : CirTa
     units |> reserve(length(c_paths))
     cir_names |> reserve(length(c_paths))
     for (c_path in c_paths) {
-        var tu <- dump_unit(c_path, out_dir, target, clang, side, res, dumper, false)
+        var tu <- dump_unit(c_path, out_dir, target, clang, side, res, dumper)
         units |> emplace(tu)
         cir_names |> push(base_name(res.cir_path))
         break if (!empty(res.error))

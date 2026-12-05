@@ -6735,15 +6735,13 @@ def private library_value(var d : Dumper; name : string; t : int; at : CirLoc) :
 //! each), its `include_dirs` (`-I<dir>` each, both passes), its `include_files` (`-include <file>`
 //! each) with the entry of `include_dirs` each was found in ("" for none, the sidecar's
 //! `include_found_in`) and its `program_root` ("" for the main
-//! file's folder), and whether the unit is the whole program the conversion links (`whole_program`,
-//! one C file converted alone).
+//! file's folder).
 struct DumpInputs {
     defines : array<string>
     include_dirs : array<string>
     include_files : array<string>
     include_found_in : array<string>
     program_root : string
-    whole_program : bool
 }
 
 //! Runs clang on `c_path` under the dialect `target` and `inputs`, and normalizes the dump into

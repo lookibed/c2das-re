@@ -29,11 +29,7 @@ unit with Dumper C in place of `dump_tu`, and every step after the dump (the C-I
 and rewritten, emitted, compile-checked) is the same. The frontend's modules require dasFlex,
 which the converter does not load, so the pipeline runs Dumper C in a child daslang that loads it
 (`dumper_c_child`): `dumper_c_main.das` writes the unit's C-IR text to
-`<out_dir>/<stem>.dumper_c.cir.json`, which the pipeline reads back, or prints why it failed. A
-unit `convert` dumps, one C file converted alone, is the whole program (`DumpInputs.whole_program`,
-the child's last argument `whole`), which the builder's use test of `alias` and `weakref` reads
-(`frontend/ARCHITECTURE_TYPES.md` section 119); a unit `convert_program` dumps itself (several files,
-or an entry other than `main`) is not. No
+`<out_dir>/<stem>.dumper_c.cir.json`, which the pipeline reads back, or prints why it failed. No
 module the converter requires requires `frontend/`. `main.das`'s `--dumper a|c` sets it, any other
 value a usage error (exit 2), and the suites' runner passes its own `--dumper` on
 (`suites/ARCHITECTURE.md`).

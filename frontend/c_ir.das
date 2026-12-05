@@ -543,21 +543,15 @@ def private collect_alignof_operands(var r : CIr; p : CParser) {
     }
 }
 
-// the names the unit's file-scope declarations carrying `weakref` declare (`r.aliased_names`), per
-// name one carrying `alias` declares the target its string names (`r.alias_targets`), and per
-// function name whether each of its declarations is `inline` and none `extern` (`r.inline_only`)
+// the names the unit's file-scope declarations carrying `weakref` declare (`r.aliased_names`), and
+// per name one carrying `alias` declares the target its string names (`r.alias_targets`)
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def private collect_aliases(var r : CIr; var p : CParser; u : int) {
     var at = p.ast.nodes[u].a
     while (at >= 0) {
         let node = p.ast.nodes[at]
         var id = node.kind == CNode.DECL || node.kind == CNode.FUNC_DEF ? node.b : -1
-        let inline_only = has_storage(p, node.a, CTok.INLINE) && !has_storage(p, node.a, CTok.EXTERN)
         while (id >= 0) {
-            if (node.kind == CNode.FUNC_DEF || c_name_function(p.ast, p.ast.nodes[id].a) >= 0) {
-                let fn = name_of(p, p.ast.nodes[id].a)
-                r.inline_only[fn] = (r.inline_only?[fn] ?? true) && inline_only
-            }
             c_each_declaration_attribute(p, node.a, id) $(t) {
                 let word = c_spelling(p.unit, t)
                 let quoted = p.unit.toks[t + 1].kind == int(CTok.LPAREN) && p.unit.toks[t + 2].kind == int(CTok.STRING_LITERAL) ? c_spelling(p.unit, t + 2) : "\"\""
@@ -737,15 +731,16 @@ def private judged(var r : CIr; var p : CParser; specs, id : int; site : CAttrSi
                          external = has_storage(p, specs, CTok.EXTERN))
     return false if (!c_judged_attributes(r, p, specs, id, decl))
     if (site != CAttrSite.TYPEDEF) {
-        note_unavailable(r, p, specs, id, site == CAttrSite.AUTOMATIC)
+        note_unavailable(r, p, specs, id, site == CAttrSite.AUTOMATIC || (local && has_storage(p, specs, CTok.STATIC)))
     }
     return true
 }
 
 // the `unavailable` of a declaration of specifiers `specs` and init-declarator `id` noted for its
-// name, with clang's message: `: ` and its string's text, or "" for none
+// name, with clang's message: `: ` and its string's text, or "" for none; `in_block` for a block's
+// automatic or `static` object, whose mark lasts for its function
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
-def private note_unavailable(var r : CIr; var p : CParser; specs, id : int; automatic : bool) {
+def private note_unavailable(var r : CIr; var p : CParser; specs, id : int; in_block : bool) {
     var at = -1
     c_each_declaration_attribute(p, specs, id) $(t) {
         let word = c_spelling(p.unit, t)
@@ -766,7 +761,7 @@ def private note_unavailable(var r : CIr; var p : CParser; specs, id : int; auto
     }
     let message = last > at + 1 ? ": {text}" : ""
     let sym = c_declarator_name(p.ast, p.ast.nodes[id].a)
-    if (automatic) {
+    if (in_block) {
         r.unavailable_locals[sym] = message
     } else {
         r.unavailable[sym] = message
@@ -1332,174 +1327,59 @@ def c_ir_unit_error(var r : CIr; var p : CParser; u : int) : string {
     return prefix >= 0 && !c_ir_unit(r, p, prefix) && r.rejected ? "builder: {r.err}" : "parser: {p.err}"
 }
 
-// the walk of the code a run can reach, for the names an `alias` or `weakref` converts on
-struct ReferenceWalk {
-    linked : table<string; int>   //!< per C-IR name an `alias` or `weakref` converts on, the attribute's token
-    reached : table<string>       //!< the functions and objects a reached reference names
-    queue : array<string>         //!< those not walked yet
-    at : int = -1                 //!< the first attribute of a name a reached reference names, -1 for none
-    targets : table<string>       //!< the labels a `goto` of the function walked names
-    switch_live : bool            //!< whether the innermost switch is reached
-    switch_const : bool           //!< whether its value is a constant
-    switch_v : int64              //!< that constant
-    switch_matched : bool         //!< whether a `case` of the switch holds it
-}
-
-// the labels `goto` statements under `s` name
-def private goto_targets(s : CirStmt?; var into : table<string>) {
-    return if (s == null)
-    if (s.s == "goto") {
-        into |> insert(s.label_name)
+// the first `alias` or `weakref` token of `linked` (per C-IR name an `alias` or `weakref` converts
+// on) a reference node under expression `x` names, a parameter's or a block's automatic object's
+// aside, or `at` when it comes first
+def private first_reference(r : CIr; linked : table<string; int>; x : CirExpr?; at : int) : int {
+    return at if (x == null)
+    var first = at
+    if (x.e == "ref" && !(r.automatic_refs?[intptr(x)] ?? false)) {
+        let t = linked?[x.name] ?? -1
+        first = t >= 0 && (first < 0 || t < first) ? t : first
     }
-    for (child in s.body) {
-        goto_targets(child, into)
-    }
-    goto_targets(s.then_s, into)
-    goto_targets(s.else_s, into)
-    goto_targets(s.body_s, into)
-    goto_targets(s.init_s, into)
-}
-
-// whether a `case` of the switch whose body is `s` (switches inside it aside) holds `v`
-def private case_holds(s : CirStmt?; v : int64) : bool {
-    return false if (s == null || s.s == "switch")
-    return true if (s.s == "case" && (s.is_range ? v >= s.v && v <= s.hi : v == s.v))
-    for (child in s.body) {
-        return true if (case_holds(child, v))
-    }
-    return case_holds(s.then_s, v) || case_holds(s.else_s, v) || case_holds(s.body_s, v) || case_holds(s.init_s, v)
-}
-
-// the references of expression `x` a run evaluates: an operand a constant condition or a deciding
-// left operand of `&&` and `||` skips is not
-[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def private reach_expr(r : CIr; var w : ReferenceWalk; x : CirExpr?) {
-    return if (x == null)
-    if (x.e == "ref" && !(r.no_address_refs?[intptr(x)] ?? false)) {
-        let t = w.linked?[x.name] ?? -1
-        w.at = t >= 0 && (w.at < 0 || t < w.at) ? t : w.at
-        if (!key_exists(w.reached, x.name)) {
-            w.reached |> insert(x.name)
-            w.queue |> push(x.name)
-        }
-        return
-    }
-    var v = 0l
-    if (x.e == "cond" && x.a != null && c_fold(r, x.c, v)) {
-        reach_expr(r, w, x.c)
-        reach_expr(r, w, v != 0l ? x.a : x.b)
-        return
-    } elif (x.e == "bin" && (x.op == "land" || x.op == "lor") && c_fold(r, x.a, v)) {
-        reach_expr(r, w, x.a)
-        if ((v != 0l) == (x.op == "land")) {
-            reach_expr(r, w, x.b)
-        }
-        return
-    }
-    reach_expr(r, w, x.a)
-    reach_expr(r, w, x.b)
-    reach_expr(r, w, x.c)
-    reach_expr(r, w, x.fn)
-    reach_expr(r, w, x.base)
-    reach_expr(r, w, x.i)
-    reach_expr(r, w, x.list)
-    reach_expr(r, w, x.init)
+    first = first_reference(r, linked, x.a, first_reference(r, linked, x.b, first_reference(r, linked, x.c, first_reference(r, linked, x.fn, first))))
+    first = first_reference(r, linked, x.base, first_reference(r, linked, x.i, first_reference(r, linked, x.list, first_reference(r, linked, x.init, first))))
     for (arg in x.args) {
-        reach_expr(r, w, arg)
+        first = first_reference(r, linked, arg, first)
     }
     for (item in x.init_items) {
-        reach_expr(r, w, item.v)
+        first = first_reference(r, linked, item.v, first)
     }
+    return first
 }
 
-// the references of statement `s`, which the run reaches when `live`, walked; whether the run
-// reaches the statement after it. A label reached by no `goto` and a `case` other than a constant
-// switch's value are not reached by a jump
-[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def private reach_stmt(r : CIr; var w : ReferenceWalk; s : CirStmt?; live : bool) : bool {
-    return live if (s == null)
-    var v = 0l
-    let folded = s.cond != null && c_fold(r, s.cond, v)
-    if (live) {
-        reach_expr(r, w, s.init)
-        reach_expr(r, w, s.e)
-        reach_expr(r, w, s.cond)
-    }
-    if (s.s == "return" || s.s == "break" || s.s == "continue" || s.s == "goto") {
-        return false
-    } elif (s.s == "label") {
-        return live || key_exists(w.targets, s.label_name)
-    } elif (s.s == "case") {
-        return live || w.switch_live && (!w.switch_const || (s.is_range ? w.switch_v >= s.v && w.switch_v <= s.hi : w.switch_v == s.v))
-    } elif (s.s == "default") {
-        return live || w.switch_live && !(w.switch_const && w.switch_matched)
-    } elif (s.s == "if") {
-        let then_out = reach_stmt(r, w, s.then_s, live && (!folded || v != 0l))
-        let else_out = reach_stmt(r, w, s.else_s, live && (!folded || v == 0l))
-        return then_out || else_out
-    } elif (s.s == "switch") {
-        let outer = (w.switch_live, w.switch_const, w.switch_v, w.switch_matched)
-        w.switch_live = live
-        w.switch_const = folded
-        w.switch_v = v
-        w.switch_matched = folded && case_holds(s.body_s, v)
-        reach_stmt(r, w, s.body_s, false)
-        w.switch_live = outer._0
-        w.switch_const = outer._1
-        w.switch_v = outer._2
-        w.switch_matched = outer._3
-        return live
-    }
-    var at = reach_stmt(r, w, s.init_s, live)
+// `first_reference` over every expression of statement `s` and the statements under it
+def private first_reference_in(r : CIr; linked : table<string; int>; s : CirStmt?; at : int) : int {
+    return at if (s == null)
+    var first = at
+    first = first_reference(r, linked, s.init, first_reference(r, linked, s.e, first_reference(r, linked, s.cond, first_reference(r, linked, s.inc, first))))
     for (child in s.body) {
-        at = reach_stmt(r, w, child, at)
+        first = first_reference_in(r, linked, child, first)
     }
-    let body_live = live && !(folded && v == 0l && s.s != "do")
-    reach_stmt(r, w, s.body_s, body_live)
-    if (body_live) {
-        reach_expr(r, w, s.inc)
-    }
-    return s.s == "compound" ? at : live
+    return first_reference_in(r, linked, s.then_s, first_reference_in(r, linked, s.else_s, first_reference_in(r, linked, s.body_s, first_reference_in(r, linked, s.init_s, first))))
 }
 
 // false with the refusal set at the first `alias` or `weakref` the unit converts on whose name a
-// reference the run can reach names: in a function or an object's initializer carrying a `section`
-// whose name is no C identifier, in `main` when the unit is the whole program and defines it, else in a function with external
-// linkage other than an inline definition or an object's initializer with external linkage, or in
-// a function or an object such a reference names
+// reference anywhere in the unit names, run or not, or that declares `main` with external linkage,
+// the name the C runtime calls; or at the `section` of a static in a section the C runtime calls
+// through that a reference names
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def private references_unread(var r : CIr; p : CParser) : bool {
-    return true if (empty(r.references))
-    var w = ReferenceWalk()
+    return true if (empty(r.references) && empty(r.startup_statics))
+    var linked : table<string; int>
     for (c_name, t in keys(r.references), values(r.references)) {
-        w.linked[r.linkage_names?[c_name] ?? c_name] = t
+        linked[r.linkage_names?[c_name] ?? c_name] = t
     }
-    let main_at = find_index_if(r.tu.decls) $(d) => d.k == "func" && d.c_name == "main" && d.body != null && !d.is_static
-    let closed = r.whole_program && main_at >= 0
-    var by_name : table<string; int>
-    for (d, k in r.tu.decls, count()) {
-        if ((d.k == "func" && d.body != null) || (d.k == "global" && d.init != null)) {
-            by_name[d.name] = k
-        }
-        let external_root = !d.is_static && (closed ? d.c_name == "main" : (d.k == "func" && !(r.inline_only?[d.c_name] ?? false)) || d.k == "global")
-        if ((external_root || key_exists(r.sectioned, d.c_name)) && ((d.k == "func" && d.body != null) || (d.k == "global" && d.init != null))) {
-            w.reached |> insert(d.name)
-            w.queue |> push(d.name)
-        }
+    for (c_name, t in keys(r.startup_statics), values(r.startup_statics)) {
+        linked[r.linkage_names?[c_name] ?? c_name] = t
     }
-    while (!empty(w.queue)) {
-        let name = w.queue[length(w.queue) - 1]
-        w.queue |> pop()
-        let k = by_name?[name] ?? -1
-        continue if (k < 0)
-        let d = r.tu.decls[k]
-        reach_expr(r, w, d.init)
-        w.targets |> clear()
-        goto_targets(d.body, w.targets)
-        reach_stmt(r, w, d.body, true)
+    var at = key_exists(r.linkage_names, "main") ? -1 : r.references?["main"] ?? -1
+    for (d in r.tu.decls) {
+        at = first_reference(r, linked, d.init, at)
+        at = first_reference_in(r, linked, d.body, at)
     }
-    return true if (w.at < 0)
-    c_refuse(r, p, w.at, "the attribute '{c_spelling(p.unit, w.at)}', which acts outside the C-IR,")
+    return true if (at < 0)
+    c_refuse(r, p, at, "the attribute '{c_spelling(p.unit, at)}', which acts outside the C-IR,")
     return false
 }
 
@@ -1529,6 +1409,7 @@ def c_ir_unit(var r : CIr; var p : CParser; u : int) : bool {
         r.fp = c_fp_at(p, p.ast.nodes[at].tok)
         if (in_library(r, p, at)) {
             break if (outside_c_file(r, p, at))
+            r.library_read = true
             library_declaration(r, p, at)
         } elif (p.ast.nodes[at].kind == CNode.FUNC_DEF) {
             definition(r, p, at)

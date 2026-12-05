@@ -8,10 +8,9 @@ require dumper_c
 
 //! The child `pipeline.das` runs for `--dumper c` (`ARCHITECTURE_DUMPER_C.md`):
 //! `daslang -load_module dasCRuntime -load_module c_runtime -load_module fetch/dasFlex
-//! converter/dumper_c_main.das -- <file.c> <linux|msvc> <clang> <out.cir.json> [<program root> [whole]]`
+//! converter/dumper_c_main.das -- <file.c> <linux|msvc> <clang> <out.cir.json> [<program root>]`
 //! writes the unit's C-IR text to `<out.cir.json>` and exits 0, or prints why it failed and exits 1;
-//! the program root is the sidecar's `program_root` ("" or none: the file's folder). A last `whole`
-//! says the unit is the whole program the conversion links.
+//! the program root is the sidecar's `program_root` ("" or none: the file's folder).
 
 [export]
 def main : int {
@@ -21,14 +20,13 @@ def main : int {
         at++
     }
     if (at + 4 >= length(args)) {
-        print("usage: dumper_c_main.das -- <file.c> <linux|msvc> <clang> <out.cir.json> [<program root> [whole]]\n")
+        print("usage: dumper_c_main.das -- <file.c> <linux|msvc> <clang> <out.cir.json> [<program root>]\n")
         return 1
     }
     var tu : CirTu
     var error : string
     let root = at + 5 < length(args) ? args[at + 5] : ""
-    let whole = at + 6 < length(args) && args[at + 6] == "whole"
-    dumper_c_tu(args[at + 1], target_by_name(args[at + 2]), args[at + 3], DumpInputs(program_root = root, whole_program = whole), tu, error)
+    dumper_c_tu(args[at + 1], target_by_name(args[at + 2]), args[at + 3], DumpInputs(program_root = root), tu, error)
     if (!empty(error)) {
         print("dumper C: {error}\n")
         delete_tu(tu)
