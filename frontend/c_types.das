@@ -224,6 +224,28 @@ def c_clang_error(var b : CTypes; place, what : string) {
     }
 }
 
+//! Open a scope of identifiers: what `c_ir_bind` binds in it `c_ir_close` undoes.
+def c_ir_open(var b : CTypes) {
+    b.id_marks |> push(length(b.id_undo))
+}
+
+//! Close the innermost scope of identifiers: its bindings are undone.
+def c_ir_close(var b : CTypes) {
+    let mark = b.id_marks[length(b.id_marks) - 1]
+    b.id_marks |> pop()
+    var at = length(b.id_undo) - 1
+    while (at >= mark) {
+        let entry = b.id_undo[at]
+        if (entry.had) {
+            b.ids[entry.sym] = entry.was
+        } else {
+            b.ids |> erase(entry.sym)
+        }
+        at--
+    }
+    b.id_undo |> resize(mark)
+}
+
 //! Bind identifier `sym` to `id` in the innermost scope.
 def c_ir_bind(var b : CTypes; sym : int; id : CId) {
     let had = key_exists(b.ids, sym)
@@ -1646,17 +1668,39 @@ def c_declarator_type(var b : CTypes; var p : CParser; base, d : int; adjust : b
         params := b.old_style
     }
     var param = n.op == 2 || c_is_void_list(b, p, n.b) ? -1 : n.b
+    c_ir_open(b)
     while (param >= 0) {
         let pt = c_param_type(b, p, param)
-        return -1 if (pt < 0)
+        if (pt < 0) {
+            c_ir_close(b)
+            return -1
+        }
         params |> push(pt)
+        let sym = c_declarator_name(p.ast, p.ast.nodes[param].b)
+        if (sym >= 0) {
+            c_ir_bind(b, sym, CId(t = pt, old_style = -1, name = c_symbol_text(p.unit, sym), automatic = true))
+        }
         param = p.ast.nodes[param].next
     }
+    c_ir_close(b)
     let f = function_of(b, base, params, n.op == 1)
     if (is_end(p, n.a) && adjust) {
         return pointer(b, f)
     }
     return c_declarator_type(b, p, f, n.a, adjust, init)
+}
+
+//! The size expression node of the array declarator a parameter's declarator `d` adjusts to a
+//! pointer, its outermost bound; -1 for none.
+[arch(at="ARCHITECTURE_STATEMENTS.md#c-parameter-sizes")]
+def c_parameter_size(p : CParser; d : int) : int {
+    var at = d
+    while (at >= 0 && p.ast.nodes[at].kind != CNode.D_NAME) {
+        let n = p.ast.nodes[at]
+        return n.b if (n.kind == CNode.D_ARRAY && is_end(p, n.a))
+        at = n.a
+    }
+    return -1
 }
 
 //! Whether parameter list `param` is `(void)`: one parameter, no declarator, `void` alone - the

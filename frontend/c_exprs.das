@@ -30,28 +30,6 @@ typedef CIr = CTypes
 //! never evaluated.
 let CONSTANT_P = "__builtin_constant_p"
 
-//! Open a scope of identifiers.
-def c_ir_open(var r : CIr) {
-    r.id_marks |> push(length(r.id_undo))
-}
-
-//! Close the innermost scope of identifiers: its bindings are undone.
-def c_ir_close(var r : CIr) {
-    let mark = r.id_marks[length(r.id_marks) - 1]
-    r.id_marks |> pop()
-    var at = length(r.id_undo) - 1
-    while (at >= mark) {
-        let entry = r.id_undo[at]
-        if (entry.had) {
-            r.ids[entry.sym] = entry.was
-        } else {
-            r.ids |> erase(entry.sym)
-        }
-        at--
-    }
-    r.id_undo |> resize(mark)
-}
-
 // the kind of pool type `t`
 def private kind_of(r : CIr; t : int) : string => r.pool[t].k
 
