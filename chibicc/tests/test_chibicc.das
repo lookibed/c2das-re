@@ -8,8 +8,8 @@ require ../../perf/perf_lanes.das
 require ../../frontend/c_defines.das
 
 //! The converted chibicc against the native one over the fetched sources: `-S` and `-E` of one C
-//! file give the same bytes. The test skips without the fetch (`chibicc/fetch.sh`), with a
-//! checkout at another commit than `VERSIONS.md` pins, and while `chibicc.h` includes a header
+//! file give the same bytes. The test skips without the fetch (`chibicc/fetch.sh`) and with a
+//! checkout at another commit than `VERSIONS.md` pins; it fails while `chibicc.h` includes a header
 //! outside the own libc header set (`ARCHITECTURE.md` section 5).
 
 let SAMPLE = "#include <stdarg.h>\n#define TWICE(x) ((x) + (x))\nstruct P \{ int x; char tag[3]; double d; \};\nstatic int total(int n, ...) \{\n    va_list ap;\n    va_start(ap, n);\n    int sum = 0;\n    for (int i = 0; i < n; i++) sum += va_arg(ap, int);\n    va_end(ap);\n    return sum;\n\}\nint main(void) \{\n    struct P p = \{TWICE(2), \"ab\", 1.5\};\n    switch (p.x) \{\n    case 4: return total(2, p.tag[0], (int)p.d) - 'a' - 1;\n    default: return 1;\n    \}\n\}\n"
@@ -55,14 +55,6 @@ def outside_own_headers(text : string) : array<string> {
     return <- outside
 }
 
-// why the program cannot be converted, "" when it can: every unit includes `chibicc.h`, and a header
-// it includes outside the own set stops Dumper A in each
-def private header_refusal : string {
-    let outside <- outside_own_headers(fread(path_join(SOURCES, "chibicc.h")))
-    return "" if (empty(outside))
-    return "chibicc.h includes {join(outside, ", ")}, outside the own libc header set Dumper A reads (frontend/include/); the set stays the C library the suites and projects use, so no unit converts (phase never: ARCHITECTURE.md section 5)"
-}
-
 // the conversion in `root` and both compilers over the sample, mode by mode
 def private compare_in(t : T?; root : string) {
     let manifest = path_join(root, "chibicc.program.json")
@@ -96,12 +88,16 @@ def private compare_in(t : T?; root : string) {
 
 [test]
 def test_converted_equals_native(t : T?) {
-    var refusal = fetch_refusal()
-    if (empty(refusal)) {
-        refusal = header_refusal()
-    }
+    let refusal = fetch_refusal()
     if (!empty(refusal)) {
         t |> skip(refusal)
+        return
+    }
+    // every unit includes `chibicc.h`, and a header it includes outside the own set stops Dumper A
+    // in each (ARCHITECTURE.md section 5)
+    let outside <- outside_own_headers(fread(path_join(SOURCES, "chibicc.h")))
+    t |> equal(join(outside, " "), "", "chibicc.h includes a header outside the own libc header set Dumper A reads (frontend/include/)")
+    if (!empty(outside)) {
         return
     }
     var error : string
