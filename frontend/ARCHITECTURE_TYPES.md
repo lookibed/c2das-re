@@ -119,7 +119,6 @@ one does (with a size, an initializer, or tentatively); a later `extern` declara
 changes nothing, and one with a size is refused (the completion it makes waits for the Aggregates
 phase).
 
-
 ## 28. The own libc headers {#c-types-library}
 
 Dumper A dumps no declaration outside the program (its file policy), so the own headers' types
@@ -157,7 +156,6 @@ library's type (`unsigned long (char *)`) before the declaration's own (its
 `note_library_redeclaration`). The builder holds no table of clang's library builtins, so it
 interns the declaration's type alone, and `compare/types` reports such a unit as differing.
 
-
 ## 119. Attributes {#c-types-attributes}
 
 The parser keeps each `__attribute__((...))` whole (`ARCHITECTURE_PARSER.md` section 17), so the
@@ -175,65 +173,67 @@ attaches them; a record's own list is its tag's, judged when the record is built
 `c_attribute_verdict` is the one table. An attribute whose effect the converted program would not
 have is refused at the sites clang attaches it at, which are the places Dumper A refuses it:
 `constructor`, `destructor`, `ifunc` and `naked` on a function, `alias` and `weakref` on a function
-or a variable of static storage, `weakref` on a parameter (clang makes the parameter a weak
-reference; Dumper A refuses it as an alias), `cleanup` on an automatic variable, `transparent_union`
-on a union, and `weak` on a function or a variable of static storage the unit never defines - a name
-with no function body and no object definition at file scope, `defined_names`, which the walk of the
-file-scope names collects before the first declaration is built: its value there is null, the
-converted program's a missing symbol. `alias` and `weakref` act only through the name, so a
-declaration converts (`reference_converts`) when it is no definition, its argument one plain string
-literal, a `weakref`'s name of internal linkage, an `alias` on a `static` or `extern` object or a
-function prototype whose target, followed through the `alias` names (`alias_targets`), ends at a
-name the unit defines that no `alias` or `weakref` declares; every other form is one clang or its
-code generation rejects. Such a name is refused, at its first `alias` or `weakref`, once the unit is
-built, when any reference of the unit's C-IR names it (`references_unread`), whether a run reaches
-the reference or not: no condition is folded and no code is taken for dead, so a reference in an
-uncalled function, an unread initializer or an arm a constant skips refuses it too. An `alias`
-declaring `main` with external linkage is refused the same way, the C runtime calling the name. The
-C-IR's references are resolved by scope: a block's own declaration of the name (a parameter, an
-automatic object, a block `static`, an enumerator) shadows it, a member, a label or a tag is no
-reference, a redeclaration is none, and an `alias` naming another `alias` is no reference of it. A
+or a variable of static storage, `weakref` on a parameter (a weak reference to clang, an alias to
+Dumper A), `cleanup` on an automatic variable, `transparent_union` on a union, and `weak` on a
+function or a variable of static storage the unit never defines (no function body and no object
+definition at file scope, `defined_names`, collected before the first declaration is built): its
+value there is null, the converted program's a missing symbol. `alias` and `weakref` act only
+through the name, so a declaration converts (`reference_converts`) when it is no definition, its
+argument one plain string literal, a `weakref`'s name of internal linkage, an `alias` on a `static`
+or `extern` object or a function prototype whose target, followed through the `alias` names
+(`alias_targets`), ends at a name the unit defines that no `alias` or `weakref` declares; every
+other form is one clang or its code generation rejects. Such a name is refused, at its first `alias`
+or `weakref`, once the unit is built, when any reference of the unit's C-IR names it
+(`references_unread`), run or not: no condition is folded and no code taken for dead, so a reference
+in an uncalled function, an unread initializer or an arm a constant skips refuses it too. An `alias`
+declaring `main` with external linkage is refused the same way, at the earliest `alias` of its
+chain, the C runtime calling the name. References are resolved by scope: a block's own declaration
+of the name (a parameter, an automatic object, a block `static`, an enumerator) shadows it; a
+member, a label, a tag, a redeclaration, and an `alias` naming another `alias` are no reference. A
 `sizeof`, `_Alignof` or `typeof` operand of no variably modified type is folded away and names
 nothing; a variably modified one is refused by the builder first. A file-scope redeclaration clang
 accepts (a tentative object or `extern` one after it, a prototype before or after) converts with it;
-one clang rejects (`redefinition_error`) is clang's error at the later name: the attribute on a name
-an initializer, a body, an `alias` or a `weakref` defined, `redefinition of '<name>'`, after a
-tentative definition `alias definition of '<name>' after tentative definition`, and an initializer
-or a body after an `alias` or `weakref`, `redefinition of '<name>'`. The refusal stands at the
-attribute's name and names it as the source spells it, `the attribute '<name>', which acts outside
-the C-IR, is not typed yet`. At any other site clang warns and attaches nothing, so the attribute is
-dropped and the declaration converts, as Dumper A converts it.
+one clang rejects (`redefinition_error`) is clang's error at the later name: on a name an
+initializer, a body, an `alias` or a `weakref` defined, or an initializer or a body after an `alias`
+or `weakref`, `redefinition of '<name>'`; an `alias` after a tentative definition, `alias definition
+of '<name>' after tentative definition`. The refusal stands at the attribute's name, `the attribute
+'<name>', which acts outside the C-IR, is not typed yet`, as the source spells it. At any other site
+clang warns and attaches nothing: dropped, as Dumper A drops it.
 
-`packed`, `aligned`, `ms_struct`, and the type-changing `mode`, `vector_size` and `ext_vector_type`
-are read: the layout readers of `ARCHITECTURE_RECORDS.md` section 64 and the type refusal of section
-25 act on them. A `section` the C runtime calls through at startup or exit (`startup_section`:
-`.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, alone or
-`.`-suffixed, and msvc's `.CRT$` ones) on a function or a variable of static storage is refused at
-its name, its call lost in the converted program; Dumper A drops it. A file-scope static no `used`
-marks clang emits only when the unit names it, so its refusal waits for a reference
-(`startup_statics`). Every other attribute is dropped: Dumper A's drop list
-(`ARCHITECTURE_DUMPER.md` in `converter/`), and the attributes that change nothing for a run at -O0,
-which Dumper A refuses though the program's output is the native build's: `annotate`,
-`enum_extensibility`, `flag_enum` and `format_arg` are diagnostics or metadata, `gcc_struct` is the
-Linux layout already, `no_sanitize`, `noescape` and `returns_twice` are code-generation hints,
-`tls_model` picks an access sequence of one thread's variable, `overloadable` only mangles a lone
-definition's symbol, and `unavailable` on a function the unit never calls is a diagnostic. A library
+`packed`, `aligned`, `ms_struct`, `mode`, `vector_size` and `ext_vector_type` are read by the layout
+readers (`ARCHITECTURE_RECORDS.md` section 64) and the type refusal (section 25). The C-IR holds no
+object's alignment: an object an `aligned` (its own largest, or its typedef's) places past its
+type's is refused once a reference takes its address (`raised_alignment`, `first_reference`) - under
+`&`, as the base of a member or element whose address is taken, an array's decay - at its name, a
+parameter's (old-style too) at the attribute. A `section` the C runtime calls at startup or exit
+(`c_startup_section_name`: `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`,
+`.init`, `.fini`, alone or `.`-suffixed, under msvc `.CRT$` ones) on a function or a static-storage
+variable is refused at its name, its call lost; Dumper A drops it. A `#pragma clang section` places
+as clang does: a function definition takes the `text` in force at its name; an object, per kind, the
+one in force at the first tentative or real definition naming one up to the real definition (never
+an `extern` declaration's or a later tentative's), its kind the definition's: `bss` zero, `data`
+other, `rodata` or `relro` for a `const` one by its relocation; an explicit `section` or a thread's
+own object keeps its own; refused at the name the section came with. A file-scope static no `used`
+marks, emitted only once named, waits for a reference (`references_unread`). A file-scope name's
+declarations merge: `used`, `aligned`, `constructor`, `destructor` on any before the definition are
+the name's, the latest `section` the emitted one; clang drops with a warning one a declaration after
+the definition adds (`c_attribute_after_definition`), the builder too, but for `alias`, `weakref`
+and `ifunc` errors. Every other attribute is dropped: Dumper A's drop list (`ARCHITECTURE_DUMPER.md`
+in `converter/`), and those changing nothing for a run at -O0 that Dumper A refuses: `annotate`,
+`enum_extensibility`, `flag_enum`, `format_arg` (metadata), `gcc_struct` (the Linux layout),
+`no_sanitize`, `noescape`, `returns_twice` (hints), `tls_model` (an access sequence), `overloadable`
+on a lone definition (mangling), `unavailable` on a function never called (a diagnostic). A library
 declaration is not judged: Dumper A leaves it out.
 
-Four refusals are judged outside the table but stand where Dumper A's stand. `overloadable` on a
-name declared again with another type is refused at the first `overloadable` of that name
-(`overloadable_at`, collected with the file-scope names) instead of at the redeclaration, since
-clang takes the two as overloads. `aligned` on a variable is refused at the variable's name when an
-`__alignof__` or `_Alignof` of the unit reads the name or an expression other than a name
-(`alignof_read`, `alignof_expression`), since only those observe the alignment. A type-changing
-attribute (`c_type_attribute`) is refused where Dumper A refuses the type's spelling: in the
-specifiers, after a declarator or around a parenthesised one at the declaration's name, in a
-parameter's declaration at its function's name, in a member's at the record's tag (the keyword of a
-record with none). One on a pointer, or after a pointer, array or function declarator, makes a
-vector or a mode of a pointer, an array or a function, which clang rejects at the attribute, so it is
-refused there. A packed or aligned enum is refused at its tag's name, the keyword for an enum
-with none, where Dumper A refuses its width.
-
+Four refusals are judged outside the table, at Dumper A's places. `overloadable` on a name declared
+again with another type: at its first `overloadable` (`overloadable_at`), clang taking the two as
+overloads. `aligned` on a variable an `__alignof__` or `_Alignof` reads by name or through another
+expression (`alignof_read`, `alignof_expression`): at its name. A type-changing attribute
+(`c_type_attribute`): where Dumper A refuses the type's spelling - in the specifiers, after or
+around a declarator at the declaration's name, in a parameter's at its function's name, in a
+member's at the record's tag (its keyword for none); on or after a pointer, or after an array or
+function declarator, clang's rejection at the attribute. A packed or aligned enum: at its tag's name
+(its keyword for none), where Dumper A refuses its width.
 
 ## 120. Attribute errors {#c-types-attribute-errors}
 
