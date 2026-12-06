@@ -2544,7 +2544,7 @@ let private DETAILED_PREPROCESSING_RECORD = 1u
 // 6.9.1p10), which its dump does not keep: one helper per outer size of a variably modified
 // parameter, `static void __c2das_size_<offset>(<earlier parameters>) { <size>; }`, appended in
 // the file's copy right after the definition's `}`, so the re-dump types the size in the scope C
-// gives it and no location of the source moves. A definition a macro expands, or whose size, `}`
+// gives it and no line of the source moves. A definition a macro expands, or whose size, `}`
 // or parameter lies in another file, has no text to append to: one whose size may have an effect
 // is refused
 [arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]

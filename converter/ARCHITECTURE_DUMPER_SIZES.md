@@ -24,7 +24,8 @@ expressions. Dumper A gets them from clang itself, typed in the scope C gives th
   then not separate cases.
 - The unit is dumped again by a fresh Dumper (`redump_with_entries`) through a `-ivfsoverlay`
   whose copy of each file holds its helpers. A helper sits after the `}` with no line break, so
-  no line or column of the source moves; a helper holding one is an internal error of the writer
+  no line of the copy moves; on the `}`'s line the columns past a helper move in the copy by its
+  length, and the re-dump reads them back (below); a helper holding one is an internal error of the writer
   (`write_entry_overlay`), naming the definition. A helper's name is its file's index in the overlay and
   its parameter's offset in the copy, `__c2das_size_<index>_<offset>`: the source offset plus the
   length of the helpers inserted at earlier `}`s, since the re-dump reports offsets in the copy,
@@ -32,13 +33,16 @@ expressions. Dumper A gets them from clang itself, typed in the scope C gives th
   offset. A unit with no variably modified parameter writes no copy and is dumped once
   (`libclang_passes`, `entry_overlays` count both); one whose sizes have no effect is dumped
   twice, its C-IR the same.
-- No place inside a helper's text reaches a message: the overlay records, per helper, its columns
-  on its line and the column of each token of its two copies of the size, and a place there - a
-  refusal's (`fail`) or a clang diagnostic's (`diagnostic_text`) - reads back as the source's
-  place of the token it lies in (`source_place`).
+- No column of the copy reaches the C-IR or a message: the overlay records, per helper, its columns
+  on its line and the column of each token of its two copies of the size; a place inside a helper
+  reads back as the source's place of the token it lies in, a place past helpers on their line
+  with their lengths taken off (`source_place`). The re-dump's places enter there: a node's
+  (`loc_of`), a cursor's (`cursor_loc`) and a clang diagnostic's (`diagnostic_text`); offsets and
+  the keys built from them stay the copy's, which the copy's text is read by.
 - The re-dump drops the helpers from the C-IR and takes each one's statement as the entry
-  expression (`entry_expressions`), in the parameters' declaration order, the helper's
-  parameters standing for the definition's. An expression that may have an effect - anything
+  expression (`entry_expressions`), in the parameters' declaration order, each of the helper's
+  parameters standing for the definition's parameter of its name (a K&R helper lists them in the
+  identifier list's order, which the declaration list may change). An expression that may have an effect - anything
   but a literal, an enumerator, a non-volatile object, a folded `sizeof` or `_Alignof`, a cast,
   `?:` and the unary and binary operators other than `++`, `--` and the assignments over such
   operands (`entry_has_effect`) - opens the body as an expression statement located at the
