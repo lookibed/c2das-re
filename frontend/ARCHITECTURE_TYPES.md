@@ -97,9 +97,9 @@ arrays only, never a function or a constant-size array (`size_holder`), or gives
 fold's too, at the site `CTypes.size_site` names (file scope, typedef, block `extern`/`static`, member,
 static initializer), worded for the site and the declarator's end (`size_site_error`); a parameter list
 clears the site; a floating size has its own error (`size_not_integer`). A type name in the size
-(`in_array_size`) and a loop-hint count (`variable_sizes`) take one as `C_VARIABLE_COUNT` (section 109).
-An array with no size is count -1 unless its initializer sizes it (section 27) or it is a tentative
-definition the unit's end completes.
+(`in_array_size`), a loop-hint count and a specifier's `typeof` type name (`variable_sizes`) take one as
+`C_VARIABLE_COUNT` (section 109), the last the site's error at the first declarator's name. An array
+with no size is count -1 unless its initializer (section 27) or, a tentative definition, the unit's end sizes it.
 
 ## 27. Initializers and expression types {#c-types-arrays}
 

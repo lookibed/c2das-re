@@ -357,7 +357,7 @@ def test_negative_array_sizes(t : T?) {
     }
 }
 
-[test(description = "an array size no integer constant expression gives where no variable-length array may stand is clang's error at the declarator's name: at file scope, in a block's `extern` or `static` declaration, in a member, in a function's result, and in a static object's initializer at the initializer; a size of floating type, a negative folded size, a `sizeof` of a variable-length type name, as clang words each (clang 22.1.8: probes r126 fourth/f*, b*, review/s*)")]
+[test(description = "an array size no integer constant expression gives where no variable-length array may stand is clang's error at the declarator's name: at file scope, in a block's `extern` or `static` declaration, in a member, in a function's result, and in a static object's initializer at the initializer; a size of floating type, a negative folded size, a `sizeof` or `typeof` of a variable-length type name, as clang words each (clang 22.1.8: probes r126 fourth/f*, b*, review/s*)")]
 def test_file_scope_variable_sizes(t : T?) {
     // clang refuses each row: its first error, in clang's words at clang's place
     let rows <- [
@@ -418,6 +418,15 @@ def test_file_scope_variable_sizes(t : T?) {
         ("const int n = 3; long s = sizeof(int[n]);", "error: t.c:1:27: initializer element is not a compile-time constant"),
         ("const int n = 3; int a[2] = \{ sizeof(int[n]), 1 };", "error: t.c:1:31: initializer element is not a compile-time constant"),
         ("const int n = 3; struct \{ int a; long b; } s = \{ 1, sizeof(int[n]) };", "error: t.c:1:53: initializer element is not a compile-time constant"),
+        ("const int n = 3; typeof(int[n]) x;", "error: t.c:1:33: variable length array declaration not allowed at file scope"),
+        ("const int n = 3; typeof(int[n]) x, y;", "error: t.c:1:33: variable length array declaration not allowed at file scope"),
+        ("const int n = 3; typeof(int[n]) *x;", "error: t.c:1:34: variably modified type declaration not allowed at file scope"),
+        ("const int n = 3; typedef typeof(int[n]) T;", "error: t.c:1:41: variable length array declaration not allowed at file scope"),
+        ("const int n = 3; struct S \{ typeof(int[n]) m; } s;", "error: t.c:1:44: fields must have a constant size: 'variable length array in structure' extension will never be supported"),
+        ("const int n = 3; struct S \{ typeof(int[n]) *m; } s;", "error: t.c:1:45: fields must have a constant size: 'variable length array in structure' extension will never be supported"),
+        ("const int n = 3; void f(void) \{ static typeof(int[n]) x; }", "error: t.c:1:55: variable length array declaration cannot have 'static' storage duration"),
+        ("const int n = 3; void f(void) \{ extern typeof(int[n]) x; }", "error: t.c:1:55: variable length array declaration cannot have 'extern' linkage"),
+        ("const int n = 3; void f(void) \{ extern typeof(int[n]) *x; }", "error: t.c:1:56: variably modified type declaration cannot have 'extern' linkage"),
     ]
     for (row in rows) {
         t |> equal(types_of(row._0), row._1)
@@ -459,10 +468,11 @@ def test_folded_variable_sizes(t : T?) {
     for (row in rows) {
         t |> equal(types_of(row._0), row._1)
     }
-    // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs): clang takes a block's `static` pointer to a variable-length array, a block's typedef of one and a prototype's parameter of one; refused at the size
+    // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs): clang takes a block's `static` pointer to a variable-length array (also one a `typeof` names), a block's typedef of one and a prototype's parameter of one; refused at the size
     t |> equal(types_of("void f(int n) \{ static int (*p)[n]; }"), "error: t.c:1:33: an array size other than an integer constant expression is not typed yet")
     t |> equal(types_of("void f(int n) \{ typedef int T[n]; }"), "error: t.c:1:31: an array size other than an integer constant expression is not typed yet")
     t |> equal(types_of("int g(int n, int (*a)[n]);"), "error: t.c:1:23: an array size other than an integer constant expression is not typed yet")
+    t |> equal(types_of("const int n = 3; void f(void) \{ static typeof(int[n]) *x; }"), "error: t.c:1:51: an array size other than an integer constant expression is not typed yet")
     // spec: docs/very-detailed-plan.md:33: clang takes a cast to a pointer to a variable-length array in a static initializer unfolded (Dumper A refuses it too)
     t |> equal(types_of("const int n = 3; int (*p)[3] = (int(*)[n])0;"), "error: t.c:1:40: an array size other than an integer constant expression is not typed yet")
     t |> equal(types_of("int g; int (*p)[3] = (int(*)[g])0;"), "error: t.c:1:30: an array size other than an integer constant expression is not typed yet")

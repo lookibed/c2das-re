@@ -1064,9 +1064,11 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         return c_specifier_type(r, p, n.a) >= 0
     }
     // the specifiers name one type for every declarator, resolved before any of them binds a name
-    let base = c_specifier_type(r, p, n.a)
-    return false if (base < 0)
     let local = !empty(fn)
+    let site_kind = !local ? typedef_decl ? CSizeSite.FILE_TYPEDEF : CSizeSite.FILE_SCOPE : is_extern ? CSizeSite.EXTERN_BLOCK : is_static ? CSizeSite.STATIC_BLOCK : CSizeSite.TAKES_VLA
+    let first = p.ast.nodes[n.b].a
+    let base = c_declared_specifier_type(r, p, n.a, first, site_kind, name_tok(p, first, p.ast.nodes[n.b].tok))
+    return false if (base < 0)
     var next = n.b
     while (next >= 0) {
         let id = next
@@ -1080,7 +1082,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let init_node = p.ast.nodes[id].b
         // a block's automatic object or typedef takes a variable-length array where its size is no integer constant expression
         r.vla_sizes = !empty(fn) && !is_static && !is_extern
-        let site = c_size_site(r, !local ? typedef_decl ? CSizeSite.FILE_TYPEDEF : CSizeSite.FILE_SCOPE : is_extern ? CSizeSite.EXTERN_BLOCK : is_static ? CSizeSite.STATIC_BLOCK : CSizeSite.TAKES_VLA, name_tok(p, d, p.ast.nodes[id].tok))
+        let site = c_size_site(r, site_kind, name_tok(p, d, p.ast.nodes[id].tok))
         let declared = c_declarator_type(r, p, base, d, false, init_node)
         c_size_site_leave(r, site)
         r.vla_sizes = false

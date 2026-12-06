@@ -1473,6 +1473,44 @@ def c_specifier_type(var b : CTypes; var p : CParser; specs : int) : int {
     return c_qualified(b, named >= 0 ? named : builtin_type(b, set), qualifiers_of(p, specs))
 }
 
+//! The pool type of declaration specifiers `specs` whose first declarator `d` stands at size site
+//! `site`, named by token `tok` (`c_size_site`): a `typeof` type name's variable-length array is that
+//! site's error at `tok`, as an array size of the declarator's own is; where the site takes the array
+//! (a block's `static` pointer to it) or a function returns it, refused per the plan
+//! (spec: docs/very-detailed-plan.md:33) at its size.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-declarators")]
+def c_declared_specifier_type(var b : CTypes; var p : CParser; specs, d : int; site : CSizeSite; tok : int) : int {
+    return c_specifier_type(b, p, specs) if (site == CSizeSite.TAKES_VLA || b.variable_sizes || !has_typeof_type(p, specs))
+    b.variable_sizes = true
+    let t = c_specifier_type(b, p, specs)
+    b.variable_sizes = false
+    return t if (t < 0 || !variably_modified(b, t))
+    let holder = d >= 0 ? size_holder(b, p, d).holder : 0
+    return c_specifier_type(b, p, specs) if (holder == 2 || (site == CSizeSite.STATIC_BLOCK && holder != 0))
+    c_clang_error(b, c_where(p.unit, tok), size_site_error(site, holder))
+    return -1
+}
+
+// whether list `specs` holds a `typeof` of a type name
+def private has_typeof_type(p : CParser; specs : int) : bool {
+    var at = specs
+    while (at >= 0) {
+        return true if (p.ast.nodes[at].kind == CNode.SPEC_TYPEOF_TYPE)
+        at = p.ast.nodes[at].next
+    }
+    return false
+}
+
+// whether pool type `t` is an array of variable length, or a pointer or array reaching one
+def private variably_modified(b : CTypes; t : int) : bool {
+    var u = b.unqualified[t]
+    while (b.pool[u].k == "array" || b.pool[u].k == "ptr") {
+        return true if (b.pool[u].k == "array" && b.pool[u].count == C_VARIABLE_COUNT)
+        u = b.unqualified[b.pool[u].k == "ptr" ? b.pool[u].to : b.pool[u].elem]
+    }
+    return false
+}
+
 // false with the error set when list `at` holds `_Atomic`
 def private no_atomic(var b : CTypes; p : CParser; at : int) : bool {
     var n = at
