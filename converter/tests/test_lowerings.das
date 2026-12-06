@@ -2063,9 +2063,15 @@ def p5_lua_fixtures(t : T?) {
         rejects(t, "aligned_global", "_Alignas(16) static int g;\nint main(void) \{ return g; \}\n", "`g`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet")
         rejects(t, "aligned_local", "int main(void) \{ int x __attribute__((aligned(32))) = 1; return x - 1; \}\n", "`x`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet")
         rejects(t, "aligned_static_local", "int main(void) \{ static _Alignas(8) int s = 2; return s - 2; \}\n", "`s`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet")
-        rejects(t, "offsetof_path", "#include <stddef.h>\nstruct P \{ int a; struct \{ int q; \} in; \};\nint main(void) \{ return (int) offsetof(struct P, in.q) - 4; \}\n", "offsetof(struct P, ...): a member path (`a.b`, `a[i]`) is not lowered yet")
         rejects(t, "jmp_buf_member", "#include <setjmp.h>\nstruct __attribute__((packed)) lj \{ char c; jmp_buf b; int status; \};\nint main(void) \{ struct lj l; l.status = 0; return l.status; \}\n", "record `lj` holds a `jmp_buf` (`b`), which das spells as `CJmpBuf`, not at the C library's size; not lowered yet")
-        rejects(t, "offsetof_index", "#include <stddef.h>\nstruct P \{ int a; int b[3]; \};\nint main(void) \{ return (int) offsetof(struct P, b[1]) - 8; \}\n", "offsetof(struct P, ...): a member path (`a.b`, `a[i]`) is not lowered yet")
+    }
+    t |> run("an `offsetof` member path (`in.q`, `b[1]`) is clang's offset (queue row 105)") @(t : T?) {
+        for (name, source in fixed_array("offsetof_path", "offsetof_index"), fixed_array("#include <stddef.h>\nstruct P \{ int a; struct \{ int q; \} in; \};\nint main(void) \{ return (int) offsetof(struct P, in.q) - 4; \}\n", "#include <stddef.h>\nstruct P \{ int a; int b[3]; \};\nint main(void) \{ return (int) offsetof(struct P, b[1]) - 8; \}\n")) {
+            let text = converts(t, name, source)
+            has_text(t, text, "return int(0x")
+            var out : string
+            t |> equal(run_tier(converted_path(name), "interp", work_root, out, CONVERTED_MODULES), 0, "{name}: {out}")
+        }
     }
 }
 

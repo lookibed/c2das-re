@@ -84,12 +84,14 @@ struct InstanceSet {
 // an `offsetof(T, f)` as libclang sees it: the type as the source spells it and the member; `path`
 // when the designator is more than one member (`a.b`, `arr[2]`); `in_designated` when it sits in an
 // initializer list holding a designation, which orders libclang's walk by the source and the dump's
-// by the object
+// by the object; `value` clang's fold of a path, where `valued`
 struct ClangOffsetof {
     type_text : string
     member : string
     path : bool
     in_designated : bool
+    valued : bool
+    value : int64
 }
 
 struct Dumper {
@@ -1210,6 +1212,7 @@ def private register_offsetof(var d : Dumper; var c : CXCursor) {
         return
     }
     off.path = members > 1 || others > 0
+    off.valued = off.path && evaluated_int(c, off.value)
     off.in_designated = d.init_lists > 0 && d.designated_list
     let key = cursor_key(d, c)
     if (!key_exists(d.offsetofs_by_loc, key)) {
@@ -5453,7 +5456,7 @@ def private any_in_designated(offs : array<ClangOffsetof>) : bool {
 // them with the dump's nodes gives each node its value
 def private offsetofs_alike(offs : array<ClangOffsetof>) : bool {
     for (off in offs) {
-        if (off.type_text != offs[0].type_text || off.member != offs[0].member || off.path != offs[0].path) {
+        if (off.type_text != offs[0].type_text || off.member != offs[0].member || off.path != offs[0].path || off.value != offs[0].value) {
             return false
         }
     }
@@ -5499,8 +5502,12 @@ def private dump_offsetof(var d : Dumper; js : JsonValue?; t : int; at : CirLoc)
         fail(d, "offsetof: libclang reports no `offsetof` at this location", at)
         return null
     }
+    // a member path (`a.b`, `a[i]`) is clang's offset (queue row 105)
+    if (off.valued) {
+        return new CirExpr(e = "int_lit", t = t, v = "{uint64(off.value)}")
+    }
     if (off.path) {
-        fail(d, "offsetof({off.type_text}, ...): a member path (`a.b`, `a[i]`) is not lowered yet", at)
+        fail(d, "offsetof({off.type_text}, ...): a member path whose index clang's evaluator does not fold is not lowered", at)
         return null
     }
     let of_t = type_from_qual(d, off.type_text, at)
