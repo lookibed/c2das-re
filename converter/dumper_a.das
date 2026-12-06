@@ -3039,8 +3039,16 @@ def private check_entry_bound(var d : Dumper; var fn : CXCursor) {
                 return
             }
             if (printed_bound(string(clang_getTypeSpelling(clang_getCursorType(params[length(params) - 1])))) != want.bound) {
-                // queue row 129: the sizes are not read from the cursor tree
-                fail(d, "a parameter size spelled through a macro defined again before the definition's end is not lowered: its entry statement would expand the other definition", want.at)
+                var spelled : table<string>
+                add_words(spelled, token_text(params[length(params) - 1]))
+                let builtin = key_exists(spelled, "__LINE__") ? "__LINE__" : key_exists(spelled, "__COUNTER__") ? "__COUNTER__" : ""
+                if (!empty(builtin)) {
+                    // queue row 129: the sizes are not read from the cursor tree
+                    fail(d, "a parameter size that holds `{builtin}` is not lowered: the conversion does not read its value at the size's place", want.at)
+                } else {
+                    // queue row 129: the sizes are not read from the cursor tree
+                    fail(d, "a parameter size spelled through a macro defined again before the definition's end is not lowered: its entry statement would expand the other definition", want.at)
+                }
             }
         }
         return

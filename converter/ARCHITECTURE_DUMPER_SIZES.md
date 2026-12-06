@@ -54,7 +54,9 @@ expressions. Dumper A gets them from clang itself, typed in the scope C gives th
 - In the re-dump the libclang pass also compares (`check_entry_bound`) the bound clang prints for
   each variably modified parameter with the one it prints for the helper's `__c2das_bound`. The
   helper's text is expanded after the definition's `}`; a macro defined again before it expands
-  another size there. Such a mismatch is refused at the size (queue row 129).
+  another size there. Such a mismatch is refused at the size (queue row 129); a size that holds
+  `__LINE__` or `__COUNTER__`, whose value at the size's place the conversion does not read, is
+  refused naming it.
 - A size that may have an effect and holds a `PredefinedExpr` (`__func__`, `__FUNCTION__`,
   `__PRETTY_FUNCTION__`, a macro's expansion included) is refused at the size
   (`entry_expressions`, queue row 129): typed in the helper it reads the helper's name, where clang
