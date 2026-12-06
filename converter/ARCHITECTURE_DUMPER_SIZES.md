@@ -29,7 +29,9 @@ expressions. Dumper A gets them from clang itself, typed in the scope C gives th
   its parameter's offset in the copy, `__c2das_size_<index>_<offset>`: the source offset plus the
   length of the helpers inserted at earlier `}`s, since the re-dump reports offsets in the copy,
   and the index since a header and the main file, or two headers, can hold a parameter at one
-  offset. A unit with no variably modified parameter writes no copy and is dumped once.
+  offset. A unit with no variably modified parameter writes no copy and is dumped once
+  (`libclang_passes`, `entry_overlays` count both); one whose sizes have no effect is dumped
+  twice, its C-IR the same.
 - No place inside a helper's text reaches a message: the overlay records, per helper, its columns
   on its line and the column of each token of its two copies of the size, and a place there - a
   refusal's (`fail`) or a clang diagnostic's (`diagnostic_text`) - reads back as the source's

@@ -2051,3 +2051,29 @@ def test_startup_sections_both_dumpers(t : T?) {
     }
     t |> success(find(a_verdict("startup_a_escape_text.c", "{k}__attribute__((section(\".init\\x5f\" \"array\"))) void (*fp)(void) = k;{m42}"), "error: invalid escape sequence '\\x5f' in an unevaluated string literal") >= 0, "clang's escape error")
 }
+
+[test(description = "Dumper A makes one libclang pass and writes no overlay for a unit with no variably modified parameter - three ordinary fixtures - and two passes through one overlay copy for a unit with one, its sizes with or without an effect; sizes without one add no entry statement to the C-IR", timeout = 600)]
+def test_dumper_a_entry_overlay_passes(t : T?) {
+    let dir = test_temp_dir()
+    let pure = "{dir}/entry_pure.c"
+    fwrite(pure, "#define N 4\ntypedef double D;\nstatic int r = 1;\nstatic int f(int n, int a[n]) \{ return a[0] + n; \}\nstatic int g(int a[N + 1]) \{ return a[1]; \}\nstatic int k(int n, int a[n * 2 + r]) \{ return a[0]; \}\nstatic int m(int a[sizeof(D)], int n, int c[n > 0 ? n : 1]) \{ return a[0] + c[0]; \}\nstatic int p(int a[], int c[static 4]) \{ return a[0] + c[1]; \}\nstatic int q(int n, int a[const n]) \{ return a[0]; \}\nint main(void) \{ int b[5] = \{1, 2, 0, 0, 0\}; return f(2, b) + g(b) + k(1, b) + m(b, 2, b) + p(b, b) + q(1, b); \}\n")
+    let effect = "{dir}/entry_effect.c"
+    fwrite(effect, "static int r = 42;\nstatic int t(int k) \{ r = r * 10 + k; return 1; \}\nstatic int f(int a[t(1)]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; return f(b); \}\n")
+    for (row in [("converter/tests/fixtures/p1_functions.c", 1), ("converter/tests/fixtures/p2_arrays.c", 1), ("converter/tests/fixtures/p1_loops.c", 1), (pure, 2), (effect, 2)]) {
+        let path = row._0
+        let passes = row._1
+        var d = new Dumper
+        dump_tu(*d, path, target_lp64_linux(), default_clang(), DumpInputs())
+        t |> equal(d.error, "", path)
+        t |> equal(d.libclang_passes, passes, "{path}: libclang passes")
+        t |> equal(d.entry_overlays, passes - 1, "{path}: overlay copies")
+        if (path == pure || path == effect) {
+            // the pure unit's bodies hold returns and a declaration only, the effect one an entry statement
+            t |> equal(find(write_cir(d.tu), "\"expr\"") >= 0, path == effect, "{path}: an expression statement")
+        }
+        delete_tu(d.tu)
+        unsafe {
+            delete d
+        }
+    }
+}

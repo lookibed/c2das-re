@@ -315,6 +315,11 @@ struct Dumper {
     convention_macros : table<string>
     // the bytes of clang's JSON dump
     json_bytes : int64
+    // the libclang passes over the unit and the file copies of the entry statements' overlay: one
+    // pass and none for a unit whose definitions have no variably modified parameter
+    // (`redump_with_entries`)
+    libclang_passes : int
+    entry_overlays : int
     // libclang's macro definitions and expansions, and the function-like expansions found in the
     // dump (`macro_sites.das`)
     fn_macros : MacroIndex
@@ -2911,11 +2916,13 @@ def private write_entry_overlay(var d : Dumper; dir : string; var fresh : Dumper
         fresh.entry_files[sorted[0].name] = index
         roots |> push("\{ 'type': 'file', 'name': '{path}', 'external-contents': '{copy_path}' \}")
     }
+    fresh.entry_overlays = length(roots)
     let yaml = path_join(dir, "entry.yaml")
     return fwrite(yaml, "\{ 'version': 0, 'use-external-names': false, 'roots': [ {join(roots, ", ")} ] \}\n") ? yaml : ""
 }
 
 def private collect_records(var d : Dumper; clang : string; frontend : array<string>; inputs : array<string>) {
+    d.libclang_passes++
     var args : array<string>
     args |> push_from(frontend, inputs)
     var idx = clang_createIndex(0, 0)
@@ -7944,6 +7951,7 @@ def private redump_with_entries(var d : Dumper; c_path : string; target : CirTar
     again.entry_overlay = yaml
     dump_tu(*fresh, c_path, target, clang, again)
     rmdir_rec(dir)
+    fresh.libclang_passes += d.libclang_passes
     d <- *fresh // nolint:PERF030 - the first pass's tables live as long as the one conversion
     unsafe {
         delete fresh
