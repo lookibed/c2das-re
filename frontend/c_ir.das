@@ -150,20 +150,126 @@ def private has_storage(p : CParser; specs : int; k : CTok) : bool {
 }
 
 // the parameters of function declarator `f` as C-IR parameters, each its adjusted type interned
-// again, as Dumper A reads each parameter's declaration after the function's type; a definition's
-// (`defines`) named as its locals are
-def private parameters(var r : CIr; var p : CParser; f : int; var into : array<CirParam>; defines : bool = false) : bool {
+// again, as Dumper A reads each parameter's declaration after the function's type, and each in scope
+// for the ones after it (C11 6.2.1p4); a definition's (`defines`) named as its locals are and bound in
+// the open scope, its entry statements typed into `entry`
+def private parameters(var r : CIr; var p : CParser; f : int; var into : array<CirParam>; var entry : array<CirExpr?>; defines : bool = false) : bool {
     return true if (p.ast.nodes[f].op == 2 || c_is_void_list(r, p, p.ast.nodes[f].b))
+    c_ir_open(r) if (!defines)
+    var ok = true
     var param = p.ast.nodes[f].b
-    while (param >= 0) {
-        let pt = c_param_type(r, p, param)
-        return false if (pt < 0)
-        let t = c_types_use(r, pt)
-        let pname = name_of(p, p.ast.nodes[param].b)
-        into |> push(CirParam(name = defines ? local_name(r, pname) : pname, t = t))
+    let marked <- c_pend(r, p, -1, param)
+    while (ok && param >= 0) {
+        ok = parameter(r, p, param, into, entry, defines)
         param = p.ast.nodes[param].next
     }
+    c_unpend(r, marked)
+    c_ir_close(r) if (!defines)
+    return ok
+}
+
+// parameter `param` of `parameters` typed, pushed and bound; a definition's size expression typed
+// before its own name binds
+def private parameter(var r : CIr; var p : CParser; param : int; var into : array<CirParam>; var entry : array<CirExpr?>; defines : bool) : bool {
+    let pn = p.ast.nodes[param]
+    let pt = c_param_type(r, p, param)
+    return false if (pt < 0)
+    let pname = name_of(p, pn.b)
+    var local = pname
+    if (defines) {
+        return false if (!entry_size(r, p, pn.b, entry))
+        local = entry_safe_name(r, entry, local_name(r, pname))
+    }
+    into |> push(CirParam(name = local, t = c_types_use(r, pt)))
+    let psym = c_declarator_name(p.ast, pn.b)
+    return true if (psym < 0)
+    var aligned_at = -1
+    if (defines) {
+        let base = c_specifier_type(r, p, pn.a)
+        aligned_at = raised_alignment(r, p, pn.a, pn.c, pn.b, base, pt, name_tok(p, pn.b, pn.tok), true)
+        return false if (aligned_at == -2)
+    }
+    c_ir_bind(r, psym, CId(t = pt, old_style = -1, name = local, automatic = true, aligned_at = aligned_at))
     return true
+}
+
+// the size expression of parameter declarator `d` that clang evaluates at the definition's entry,
+// typed into `entry` when it has an effect; false with the error set for one the builder does not type
+[arch(at="ARCHITECTURE_STATEMENTS.md#c-parameter-sizes")]
+def private entry_size(var r : CIr; var p : CParser; d : int; var entry : array<CirExpr?>) : bool {
+    let size = c_parameter_size(p, d)
+    return true if (size < 0)
+    var x = value_of(r, p, size)
+    return false if (x == null)
+    if (has_effect(r, x)) {
+        entry |> push(x)
+    } else {
+        delete_expr(x)
+    }
+    return true
+}
+
+// whether size expression `x` has an effect: anything but a literal, a reference to a non-volatile
+// object or an enumerator, a unary operator other than ++ and --, a binary one other than an
+// assignment, ?:, a cast and a folded sizeof or _Alignof, over operands of the same
+[arch(at="ARCHITECTURE_STATEMENTS.md#c-parameter-sizes")]
+def private has_effect(r : CIr; x : CirExpr?) : bool {
+    return false if (x == null)
+    if (x.e == "int_lit" || x.e == "float_lit" || x.e == "enum_ref" || x.e == "sizeof_v" || x.e == "alignof_v") {
+        return false
+    } elif (x.e == "ref") {
+        return x.vol || r.pool[x.t].k == "func"
+    } elif (x.e == "un") {
+        return x.vol || x.op == "preinc" || x.op == "predec" || x.op == "postinc" || x.op == "postdec" || has_effect(r, x.a)
+    } elif (x.e == "bin" || x.e == "comma") {
+        return has_effect(r, x.a) || has_effect(r, x.b)
+    } elif (x.e == "cond") {
+        return has_effect(r, x.c) || has_effect(r, x.a) || has_effect(r, x.b)
+    } elif (x.e == "cast") {
+        return has_effect(r, x.a)
+    }
+    return true
+}
+
+// the entry expressions `entry` interned as expression statements at the body's brace `brace` into
+// `opened`, while `ok`; each expression is taken
+def private entry_statements(var r : CIr; var p : CParser; ok : bool; var entry : array<CirExpr?>; brace : CirLoc; var opened : array<CirStmt?>) : bool {
+    var fine = ok
+    for (x in entry) {
+        var e = fine ? used(r, p, x) : x
+        fine = fine && e != null
+        if (fine) {
+            opened |> push(new CirStmt(s = "expr", loc = brace, e = e))
+        } else {
+            delete_expr(e)
+        }
+    }
+    entry |> clear()
+    return fine
+}
+
+// whether expression `x` holds a reference spelling `name`
+def private refers_to(x : CirExpr?; name : string) : bool {
+    return false if (x == null)
+    return true if (x.e == "ref" && x.name == name || refers_to(x.a, name) || refers_to(x.b, name) || refers_to(x.c, name) || refers_to(x.fn, name))
+    for (arg in x.args) {
+        return true if (refers_to(arg, name))
+    }
+    return false
+}
+
+// parameter local name `local`, or a free one when an entry statement before it refers to a
+// file-scope name it spells, which the parameter would shadow in the body the statement opens
+[arch(at="ARCHITECTURE_STATEMENTS.md#c-parameter-sizes")]
+def private entry_safe_name(var r : CIr; entry : array<CirExpr?>; local : string) : string {
+    for (x in entry) {
+        if (!empty(local) && refers_to(x, local)) {
+            let name = free_fn_name(r, local)
+            r.fn_all_locals |> insert(name)
+            return name
+        }
+    }
+    return local
 }
 
 // the identifier entry of function `sym` declared with pool type `t` by function declarator `f`
@@ -375,7 +481,8 @@ def private function_declaration(var r : CIr; var p : CParser; sym, spelled, f :
     return true if (local && key_exists(r.declared, sym))
     var cd = new CirDecl(k = "func", name = linked, c_name = name, t = c_types_use(r, t), is_static = key_exists(r.linkage_names, name), loc = at)
     r.declared[sym] = true
-    if (f >= 0 && !parameters(r, p, f, cd.params)) {
+    var unused : array<CirExpr?>
+    if (f >= 0 && !parameters(r, p, f, cd.params, unused)) {
         delete_decl(cd)
         return false
     }
@@ -511,7 +618,9 @@ def private object_name(var r : CIr; p : CParser; name : string; global, is_stat
 def private object_initializer(var r : CIr; var p : CParser; init, t, sym : int; global, statics : bool; var value : CirExpr?&) : bool {
     return true if (init < 0)
     r.init_static = statics
+    let site = c_size_site(r, statics ? CSizeSite.STATIC_INIT : CSizeSite.TAKES_VLA, p.ast.nodes[init].tok)
     var built = c_initializer(r, p, init, t)
+    c_size_site_leave(r, site)
     r.init_static = false
     if (built != null && statics && !c_static_initializer(r, p, built, p.ast.nodes[init].tok, global)) {
         delete_expr(built)
@@ -692,6 +801,13 @@ def private object_declaration(var r : CIr; var p : CParser; specs, id, base, t,
         r.aligned_objects[linked] = aligned_at
     }
     let init = p.ast.nodes[id].b
+    if (init < 0 && !automatic && c_const_object(r, t)) {
+        // a redeclaration reads the value its definition's initializer gave
+        get(r.linked_folds, linked) $(defined) {
+            r.ids[sym].fold_at = defined.x
+            r.ids[sym].init_at = defined.y
+        }
+    }
     var value : CirExpr? = null
     return false if (!object_initializer(r, p, init, t, sym, global, global || is_static, value))
     if (!static_object_sections(r, p, specs, name, name_tok(p, d, p.ast.nodes[id].tok), t, local, is_static, is_extern, init < 0, value)) {
@@ -948,9 +1064,11 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         return c_specifier_type(r, p, n.a) >= 0
     }
     // the specifiers name one type for every declarator, resolved before any of them binds a name
-    let base = c_specifier_type(r, p, n.a)
-    return false if (base < 0)
     let local = !empty(fn)
+    let site_kind = !local ? typedef_decl ? CSizeSite.FILE_TYPEDEF : CSizeSite.FILE_SCOPE : is_extern ? CSizeSite.EXTERN_BLOCK : is_static ? CSizeSite.STATIC_BLOCK : CSizeSite.TAKES_VLA
+    let first = p.ast.nodes[n.b].a
+    let base = c_declared_specifier_type(r, p, n.a, first, site_kind, name_tok(p, first, p.ast.nodes[n.b].tok))
+    return false if (base < 0)
     var next = n.b
     while (next >= 0) {
         let id = next
@@ -964,7 +1082,9 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let init_node = p.ast.nodes[id].b
         // a block's automatic object or typedef takes a variable-length array where its size is no integer constant expression
         r.vla_sizes = !empty(fn) && !is_static && !is_extern
+        let site = c_size_site(r, site_kind, name_tok(p, d, p.ast.nodes[id].tok))
         let declared = c_declarator_type(r, p, base, d, false, init_node)
+        c_size_site_leave(r, site)
         r.vla_sizes = false
         var t = c_sized_by_initializer(r, p, declared, d, init_node)
         let after_definition = !local && c_attribute_after_definition(r, name, "aligned")
@@ -1294,38 +1414,123 @@ def private function_names(var r : CIr; var p : CParser; name : string; f, body 
 // address (`raised_alignment`, -1 for none) into `aligned`, and the promoted types its calls convert
 // by into `r.old_style`; false with the error set for one the builder does not type
 def private old_style_types(var r : CIr; var p : CParser; n : CNodeRec; f : int; var typed : array<int>; var names : array<string>; var aligned : array<int>) : bool {
+    var count = 0
     var param = p.ast.nodes[f].b
     while (param >= 0) {
-        let typing = p.ast.nodes[param].b
-        let old = declaration_of(p, n.c, typing)
-        var typed_by = p.ast.nodes[old].b
-        while (typed_by >= 0 && p.ast.nodes[typed_by].a != typing) {
-            typed_by = p.ast.nodes[typed_by].next
-        }
-        return false if (!c_plain_attributes(r, p, p.ast.nodes[typed_by].d, true))
-        let pt = c_parameter_type(r, p, p.ast.nodes[old].a, typing)
-        return false if (pt < 0)
-        let specs = p.ast.nodes[old].a
-        let base = c_specifier_type(r, p, specs)
-        let aligned_at = raised_alignment(r, p, specs, p.ast.nodes[typed_by].d, typing, base, pt, name_tok(p, typing, p.ast.nodes[typed_by].tok), true)
-        return false if (aligned_at == -2)
-        aligned |> push(aligned_at)
-        typed |> push(pt)
         names |> push(c_symbol_text(p.unit, p.ast.nodes[param].a))
-        r.old_style |> push(c_promoted(r, pt))
+        count++
         param = p.ast.nodes[param].next
+    }
+    typed |> resize(count)
+    aligned |> resize(count)
+    var ok = true
+    in_old_style_order(r, p, n, f, p.ast.nodes[n.b].a) $(i, listed) {
+        ok = ok && old_style_type(r, p, n, listed, typed[i], aligned[i])
+    }
+    return false if (!ok)
+    r.old_style |> reserve(length(typed))
+    for (pt in typed) {
+        r.old_style |> push(c_promoted(r, pt))
     }
     return true
 }
 
-// the parameters `old_style_types` typed, named and placed into `params`, each bound in the open scope
-def private old_style_parameters(var r : CIr; var p : CParser; var params : array<CirParam>; typed : array<int>; names : array<string>; aligned : array<int>) {
+// identifier-list parameter `param` of old-style definition `n` typed by its declaration into `pt`,
+// the token it is refused at once the unit takes its address into `aligned_at`, and bound for the
+// declarations after it
+def private old_style_type(var r : CIr; var p : CParser; n : CNodeRec; param : int; var pt : int&; var aligned_at : int&) : bool {
+    let typing = p.ast.nodes[param].b
+    let old = declaration_of(p, n.c, typing)
+    var typed_by = p.ast.nodes[old].b
+    while (typed_by >= 0 && p.ast.nodes[typed_by].a != typing) {
+        typed_by = p.ast.nodes[typed_by].next
+    }
+    return false if (!c_plain_attributes(r, p, p.ast.nodes[typed_by].d, true))
+    pt = c_parameter_type(r, p, p.ast.nodes[old].a, typing)
+    return false if (pt < 0)
+    let specs = p.ast.nodes[old].a
+    let base = c_specifier_type(r, p, specs)
+    aligned_at = raised_alignment(r, p, specs, p.ast.nodes[typed_by].d, typing, base, pt, name_tok(p, typing, p.ast.nodes[typed_by].tok), true)
+    return false if (aligned_at == -2)
+    c_ir_bind(r, p.ast.nodes[param].a, CId(t = pt, old_style = -1, name = c_symbol_text(p.unit, p.ast.nodes[param].a), automatic = true))
+    return true
+}
+
+// the parameters `old_style_types` typed, named and placed into `params`, each bound in the open
+// scope; their entry statements typed into `entry` in the identifier list's order, each size in the
+// scope of the declarations before its own, as clang reads the declaration list
+[arch(at="ARCHITECTURE_STATEMENTS.md#c-parameter-sizes")]
+def private old_style_parameters(var r : CIr; var p : CParser; n : CNodeRec; f : int; var params : array<CirParam>; typed : array<int>; names : array<string>; aligned : array<int>; var entry : array<CirExpr?>) : bool {
+    var locals <- [for (pname in names); local_name(r, pname)]
+    var at_entry : array<array<CirExpr?>>
+    at_entry |> resize(length(names))
+    var ok = true
+    var done : array<int>
+    done |> reserve(length(names))
+    in_old_style_order(r, p, n, f, -1) $(i, param) {
+        ok = ok && entry_size(r, p, p.ast.nodes[param].b, at_entry[i])
+        done |> push(i)
+        for (j in done) {
+            locals[i] = entry_safe_name(r, at_entry[j], locals[i])
+        }
+        c_ir_bind(r, p.ast.nodes[param].a, CId(t = typed[i], old_style = -1, name = locals[i], automatic = true))
+    }
+    for (i in range(length(names))) {
+        entry |> push_from(at_entry[i])
+        at_entry[i] |> clear()
+    }
     params |> reserve(length(typed))
-    for (pt, pname, aligned_at in typed, names, aligned) {
-        let local = local_name(r, pname)
+    for (pt, pname, local, aligned_at in typed, names, locals, aligned) {
         params |> push(CirParam(name = local, t = c_types_use(r, pt)))
         c_ir_bind(r, c_symbol(p.unit, pname), CId(t = pt, old_style = -1, name = local, automatic = true, aligned_at = aligned_at))
     }
+    return ok
+}
+
+// `visit` each identifier-list position and parameter of old-style definition `n`'s function
+// declarator `f` in the order its declaration list declares them, in a scope of its own with the
+// parameter names, and the name declarator `pending` declares (-1 none), marked pending (`c_pend`)
+def private in_old_style_order(var r : CIr; p : CParser; n : CNodeRec; f, pending : int; visit : block<(i, param : int) : void>) {
+    let marked <- c_pend(r, p, pending, p.ast.nodes[f].b)
+    c_ir_open(r)
+    for (i in old_style_order(p, n, f)) {
+        invoke(visit, i, old_style_param(p, f, i))
+    }
+    c_ir_close(r)
+    c_unpend(r, marked)
+}
+
+// the identifier-list positions of old-style definition `n`'s function declarator `f` in the order
+// its declaration list declares them
+def private old_style_order(p : CParser; n : CNodeRec; f : int) : array<int> {
+    var order : array<int>
+    var at = n.c
+    while (at >= 0) {
+        var id = p.ast.nodes[at].b
+        while (id >= 0) {
+            var i = 0
+            var param = p.ast.nodes[f].b
+            while (param >= 0 && p.ast.nodes[param].b != p.ast.nodes[id].a) {
+                param = p.ast.nodes[param].next
+                i++
+            }
+            if (param >= 0) {
+                order |> push(i)
+            }
+            id = p.ast.nodes[id].next
+        }
+        at = p.ast.nodes[at].next
+    }
+    return <- order
+}
+
+// the `i`th parameter node of function declarator `f`
+def private old_style_param(p : CParser; f, i : int) : int {
+    var param = p.ast.nodes[f].b
+    for (_ in range(i)) {
+        param = p.ast.nodes[param].next
+    }
+    return param
 }
 
 [arch(at="ARCHITECTURE_TYPES.md#c-types-order")]
@@ -1343,7 +1548,9 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     return false if (old_style && !old_style_types(r, p, n, f, typed, names, aligned))
     r.anchor_at = loc_of(p, name_tok(p, d, n.tok))
     return false if (!c_tag_definitions(r, p, n.a, false))
+    let site = c_size_site(r, CSizeSite.FILE_SCOPE, name_tok(p, d, n.tok))
     let spelled = c_declarator_type(r, p, c_specifier_type(r, p, n.a), d, false)
+    c_size_site_leave(r, site)
     r.old_style |> clear()
     return false if (!c_tag_complete(r, p))
     let t = spelled < 0 ? spelled : c_linked(r, p, spelled, sym, f, p.ast.nodes[n.b].tok)
@@ -1370,31 +1577,28 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     c_ir_open(r)
     c_types_scope_open(r)
     var ok = true
+    var entry : array<CirExpr?>
     if (old_style) {
-        old_style_parameters(r, p, cd.params, typed, names, aligned)
+        ok = old_style_parameters(r, p, n, f, cd.params, typed, names, aligned, entry)
     } else {
-        ok = parameters(r, p, f, cd.params, true)
-        var param = p.ast.nodes[f].b
-        var at = 0
-        while (ok && param >= 0) {
-            let pn = p.ast.nodes[param]
-            let psym = c_declarator_name(p.ast, pn.b)
-            if (psym >= 0) {
-                let pt = c_param_type(r, p, param)
-                let base = c_specifier_type(r, p, pn.a)
-                let aligned_at = raised_alignment(r, p, pn.a, pn.c, pn.b, base, pt, name_tok(p, pn.b, pn.tok), true)
-                ok = aligned_at != -2
-                c_ir_bind(r, psym, CId(t = pt, old_style = -1, name = cd.params[at].name, automatic = true, aligned_at = aligned_at))
-            }
-            at++
-            param = p.ast.nodes[param].next
-        }
+        ok = parameters(r, p, f, cd.params, entry, true)
     }
     r.ret = r.pool[t].ret
     r.unavailable_locals |> clear()
     r.in_unavailable = key_exists(r.unavailable, sym)
+    var opened : array<CirStmt?>
+    ok = entry_statements(r, p, ok, entry, loc_of(p, p.ast.nodes[n.d].tok), opened)
     var body : array<CirStmt?>
+    r.in_body = true
     ok = ok && statement(r, p, n.d, name, body) && fallthrough_precedes_label(r, p, n.d)
+    r.in_body = false
+    if (ok && !empty(opened)) {
+        opened |> push_from(body[0].body)
+        body[0].body <- opened
+    }
+    for (st in opened) {
+        delete_stmt(st)
+    }
     r.in_unavailable = false
     c_types_scope_close(r)
     c_ir_close(r)

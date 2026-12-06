@@ -295,6 +295,12 @@ def private member_type_attribute(p : CParser; m : int) : int3 {
     return int3(found.x, found.y, d)
 }
 
+// the pool type of member declaration `md`'s specifiers, typed at the member's size site
+def private member_base(var b : CTypes; var p : CParser; md : CNodeRec) : int {
+    let first = md.b >= 0 ? p.ast.nodes[md.b].a : -1
+    return c_declared_specifier_type(b, p, md.a, first, CSizeSite.FIELD, first >= 0 ? c_declarator_name_tok(p.ast, first) : md.tok)
+}
+
 [arch(at="ARCHITECTURE_RECORDS.md#c-records-members")]
 def private member_declaration(var b : CTypes; var p : CParser; m, tag : int; var fields : array<CirField>; var rec : CLayoutRecord) : bool {
     let md = p.ast.nodes[m]
@@ -308,7 +314,7 @@ def private member_declaration(var b : CTypes; var p : CParser; m, tag : int; va
         c_refuse(b, p, tag, "the attribute '{c_spelling(p.unit, typed.x)}', which changes a type,")
         return false
     }
-    let base = c_specifier_type(b, p, md.a)
+    let base = member_base(b, p, md)
     return false if (base < 0)
     var packed = false
     var aligned = 0
@@ -331,7 +337,9 @@ def private member_declaration(var b : CTypes; var p : CParser; m, tag : int; va
     var x = md.b
     while (x >= 0) {
         let node = p.ast.nodes[x]
+        let site = c_size_site(b, CSizeSite.FIELD, c_declarator_name_tok(p.ast, node.a))
         let t = node.a >= 0 ? c_declarator_type(b, p, base, node.a, false) : base
+        c_size_site_leave(b, site)
         return false if (t < 0)
         var own_packed = packed
         var own_aligned = aligned

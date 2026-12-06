@@ -252,6 +252,48 @@ def test_statements(t : T?) {
                "g_s=1<int> ; null - - ; null - - ; if LValueToRValue<int>(x) - ; expr assign<int>(x, 2<int>) ; return 0<int> ; while LValueToRValue<int>(x) - ; expr postdec<int>(x) ; do 0<int> - ; expr postinc<int>(x) ; for lt<int>(LValueToRValue<int>(i), 2<int>) postinc<int>(i) ; i:int=0<int> ; null - - ; switch LValueToRValue<int>(x) - ; case 97c ; case 2 ; break - - ; default - - ; null - - ; label l ; goto l ; expr LValueToRValue<int>(x) ; return LValueToRValue<int>(x)")
 }
 
+[test(description = "a definition's parameter array size with an effect - a call, ++, an assignment, a compound one, a volatile read, through comma, ?:, casts and operators - opens the body as an expression statement each, in parameter order, the outer bound only, at the body's brace; a size with none adds nothing; a prototype's size and one in a function pointer parameter's own list never; an earlier parameter is in scope for a later size, a later one not, and a parameter a size's file-scope name would shadow takes a free name (clang 22.1.8 native: r126 probes m01-m18, p03, p12, p13, p24)")]
+def test_parameter_size_effects(t : T?) {
+    t |> equal(ir_of("int h(void); int f(int a[h()]) \{ return a[0]; \}", false, "t.c", true),
+               "h() ; f(a) ; expr call<int>(FunctionToPointerDecay<func*>(h); ) ; return LValueToRValue<int>(index<int>(LValueToRValue<int*>(a), 0<int>))")
+    t |> equal(ir_of("int t(int); int f(int a[t(1)], int b[3], int c[t(2) + 1], int d[(t(3), 2)]) \{ return 0; \}", false, "t.c", true),
+               "t() ; f(a,b,c,d) ; expr call<int>(FunctionToPointerDecay<func*>(t); 1<int>) ; expr add<int>(call<int>(FunctionToPointerDecay<func*>(t); 2<int>), 1<int>) ; expr comma<int>(call<int>(FunctionToPointerDecay<func*>(t); 3<int>), 2<int>) ; return 0<int>")
+    t |> equal(ir_of("volatile int v; int t(int); int x; int f(int n, int a[n++], int b[n = 7], int c[n += 2], int d[v], int e[x ? t(2) : 3], int g[(long)-t(4)]) \{ return n; \}", false, "t.c", true),
+               "v ; t() ; x ; f(n,a,b,c,d,e,g) ; expr postinc<int>(n) ; expr assign<int>(n, 7<int>) ; expr assignadd<int>(n, 2<int>) ; expr LValueToRValue<int>(v~) ; expr cond<int>(LValueToRValue<int>(x), call<int>(FunctionToPointerDecay<func*>(t); 2<int>), 3<int>) ; expr IntegralCast!<long>(neg<int>(call<int>(FunctionToPointerDecay<func*>(t); 4<int>))) ; return LValueToRValue<int>(n)")
+    t |> equal(ir_of("volatile int *q; int f(int a[*q]) \{ return 0; \}", false, "t.c", true),
+               "q ; f(a) ; expr LValueToRValue<int>(deref<int>(LValueToRValue<int*>(q))) ; return 0<int>")
+    t |> equal(ir_of("enum \{ E = 2 \}; int r; int t(int); int f(int n, int a[n], int b[n * 2 + r], int c[sizeof(t(1))], int d[(n ? E : -n, ~n)], int e[(char)n]) \{ return n; \}", false, "t.c", true),
+               "r ; t() ; f(n,a,b,c,d,e) ; return LValueToRValue<int>(n)")
+    t |> equal(ir_of("int t(int); int f(int a[t(5)]); int f(int a[t(1)]) \{ return 0; \} int k(int (*c)(int a[t(1)]), int n) \{ return n; \} int m(int a[t(9)]);", false, "t.c", true),
+               "t() ; f(a) ; f(a) ; expr call<int>(FunctionToPointerDecay<func*>(t); 1<int>) ; return 0<int> ; k(c,n) ; return LValueToRValue<int>(n) ; m(a)")
+    t |> equal(ir_of("int g; int t(int); int f(int a[t(g)], int g) \{ return g; \}", false, "t.c", true),
+               "g ; t() ; f(a,g1) ; expr call<int>(FunctionToPointerDecay<func*>(t); LValueToRValue<int>(g)) ; return LValueToRValue<int>(g1)")
+    t |> equal(ir_of("int g; int g1; int t(int); int f(int a[t(g)], int g) \{ int g2 = g1; return g + g2; \}", false, "t.c", true),
+               "g ; g1 ; t() ; f(a,g3) ; expr call<int>(FunctionToPointerDecay<func*>(t); LValueToRValue<int>(g)) ; g2:int=LValueToRValue<int>(g1) ; return add<int>(LValueToRValue<int>(g3), LValueToRValue<int>(g2))")
+    t |> equal(ir_of("int g; int t(int); int f(int a[t(g)], int g); int k(void) \{ int m(int a[t(g)], int g); return 0; \}", false, "t.c", true),
+               "g ; t() ; f(a,g) ; m(a,g) ; k() ; return 0<int>")
+    t |> equal(ir_of("int g; int t(int); int f(a, g) int a[t(g)]; int g; \{ return g; \}", false, "t.c", true),
+               "g ; t() ; f(a,g1) ; expr call<int>(FunctionToPointerDecay<func*>(t); LValueToRValue<int>(g)) ; return LValueToRValue<int>(g1)")
+    t |> equal(ir_of("int t(int); int f(int n, int a[t(n)]) \{ return n; \} int k(int n, int a[n * 2]);", false, "t.c", true),
+               "t() ; f(n,a) ; expr call<int>(FunctionToPointerDecay<func*>(t); LValueToRValue<int>(n)) ; return LValueToRValue<int>(n) ; k(n,a)")
+    t |> equal(ir_of("int t(int); int f(a, b) int b[t(2)]; int a[t(1)]; \{ return 0; \} int k(n, a) int n; int a[t(n)]; \{ return n; \}", false, "t.c", true),
+               "t() ; f(a,b) ; expr call<int>(FunctionToPointerDecay<func*>(t); 1<int>) ; expr call<int>(FunctionToPointerDecay<func*>(t); 2<int>) ; return 0<int> ; k(n,a) ; expr call<int>(FunctionToPointerDecay<func*>(t); LValueToRValue<int>(n)) ; return LValueToRValue<int>(n)")
+    // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs), docs/c-feature-matrix.md:29: a VLA type in a size is refused at its bound (probe: r126 p16, native 423)
+    t |> equal(ir_of("int t(int); int f(int n, int a[sizeof(int[t(n)])]) \{ return 0; \}"), "error: t.c:1:43: an array size other than an integer constant expression is not typed yet")
+    t |> equal(ir_of("int f(int a[n], int n) \{ return n; \}"), "error: t.c:1:13: use of undeclared identifier 'n'")
+    t |> equal(ir_of("int f(a, n) int a[n]; int n; \{ return n; \}"), "error: t.c:1:19: use of undeclared identifier 'n'")
+    t |> equal(places_of("int h(void);\nint f(int a[h()])\n  \{ return a[0]; \}\n"), "h@t.c:1:5 f@t.c:2:5 expr@3:3 return@3:5")
+    // clang refuses, probe: r126 p02, p23, p04, p08, s1 (clang 22.1.8): after an own header a later parameter or the function's own name is still undeclared
+    let lib = "# 1 \"/lib/h.h\" 1\nint puts(const char *);\n# 2 \"t.c\" 2\n"
+    t |> equal(ir_of("{lib}int f(int a[n], int n) \{ return n; \}", false, "t.c", false, false, "/lib/"), "error: t.c:2:13: use of undeclared identifier 'n'")
+    t |> equal(ir_of("{lib}int f(int a[n], int n);", false, "t.c", false, false, "/lib/"), "error: t.c:2:13: use of undeclared identifier 'n'")
+    t |> equal(ir_of("{lib}int t(int); int f(a, n) int a[t(n)]; int n; \{ return n; \}", false, "t.c", false, false, "/lib/"), "error: t.c:2:33: use of undeclared identifier 'n'")
+    t |> equal(ir_of("{lib}int f(int k, int a[f(k, 0)]) \{ return k; \}", false, "t.c", false, false, "/lib/"), "error: t.c:2:20: call to undeclared function 'f'; ISO C99 and later do not support implicit function declarations")
+    t |> equal(ir_of("int f(int a[(\{ 1; \})]) \{ return 0; \}"), "error: t.c:1:13: statement expression not allowed at file scope")
+    t |> equal(ir_of("int f(int a[(\{ 1; \})]);"), "error: t.c:1:13: statement expression not allowed at file scope")
+    t |> equal(ir_of("int x = (\{ 1; \});"), "error: t.c:1:9: statement expression not allowed at file scope")
+}
+
 // the places the builder gives unit `text`: each declaration's `name@file:line:col`, then its body's
 // statements' `kind@line:col`, the top level of each block in order, a `switch`'s block's after it
 def private places_of(text : string; source : bool = false) : string {
