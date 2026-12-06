@@ -3135,7 +3135,7 @@ def private write_entry_overlay(var d : Dumper; dir : string; var fresh : Dumper
         }
         fresh.source_texts[sorted[0].name] = copy
         fresh.entry_files[sorted[0].name] = index
-        roots |> push("\{ 'type': 'file', 'name': '{path}', 'external-contents': '{copy_path}' \}")
+        roots |> push("\{ 'type': 'file', 'name': {yaml_quoted(path)}, 'external-contents': {yaml_quoted(copy_path)} \}")
     }
     fresh.entry_overlays = length(roots)
     let yaml = path_join(dir, "entry.yaml")
@@ -3158,6 +3158,25 @@ def private entry_error_size(d : Dumper; var diag : void?) : CirLoc {
         }
     }
     return CirLoc(file = d.entry_spans[pick].file, line = d.entry_spans[pick].tokens[0].line, col = d.entry_spans[pick].tokens[0].col)
+}
+
+// path `text` as a YAML double-quoted scalar: `"` and `\\` escaped, a control byte as `\\xNN`, any
+// other byte (a quote, a blank, `#`, `:`, `{`, UTF-8) as it is
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private yaml_quoted(text : string) : string {
+    var parts : array<string>
+    peek_data(text) $(bytes) {
+        var start = 0
+        for (i in range(length(bytes))) {
+            let ch = int(bytes[i])
+            continue if (ch != '"' && ch != '\\' && ch >= 0x20 && ch != 0x7f)
+            parts |> push(slice(text, start, i))
+            parts |> push(ch == '"' ? "\\\"" : ch == '\\' ? "\\\\" : "\\x{fmt(":02x", ch)}")
+            start = i + 1
+        }
+        parts |> push(slice(text, start))
+    }
+    return "\"{join(parts, "")}\""
 }
 
 def private collect_records(var d : Dumper; clang : string; frontend : array<string>; inputs : array<string>) {

@@ -671,6 +671,22 @@ def test_entry_size_redefined(t : T?) {
     rmdir_rec(work_root)
 }
 
+[test(description = "the overlay of the entry statements names any file path: a main file whose name holds a quote, a double quote, a backslash, a blank, a tab, UTF-8, `#`, `:` or `\{` converts as native")]
+def test_entry_overlay_paths(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_entry_paths", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    // probe: records fix-silent-121-122-567c574e-review n33 (`it's.c`, native `143`, refused as an invalid overlay file)
+    let source = "{ENTRY_HEAD}static int f(int a[h()]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n"
+    for (name in ["it's", "dq\"uote", "back\\slash", "sp ace", "tab\tbed", "ünï", "#hash", "co:lon", "\{brace"]) {
+        as_native(t, written_source("paths", name, source, ""), path_join(work_root, "out_{length(name)}_{name |> replace("\"", "q") |> replace("\\", "b") |> replace("\t", "t")}"))
+    }
+    rmdir_rec(work_root)
+}
+
 [test(description = "an entry helper is written on one line: an earlier parameter or a size spread over lines moves no later line, and `__LINE__` or `__COUNTER__` inside a size, which the helper's copy would read anew, is refused by the bound comparison; `__func__`, `__FUNCTION__` or `__PRETTY_FUNCTION__` in a size with an effect, which would read the helper's name, is refused at the size, a pure one and the body's convert as native")]
 def test_entry_size_lines(t : T?) {
     var dir_error : string
