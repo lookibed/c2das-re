@@ -2055,7 +2055,7 @@ def private function_name(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
 // spell what the pool does not keep (a typedef name, `typeof`, a record body) or a part is a
 // function type, whose prototype the pool does not keep either
 [arch(at="ARCHITECTURE_SUBSET.md#c-subset-func-name")]
-def private pretty_signature(var r : CIr; var p : CParser) : string {
+def private pretty_signature(var r : CIr; p : CParser) : string {
     let n = p.ast.nodes[r.fn_def]
     for (t in range(n.tok, p.ast.nodes[n.d].tok)) {
         let tok = p.unit.toks[t]
@@ -2088,12 +2088,8 @@ def private declared_as(var r : CIr; q, i : int) : int {
 def private clang_type_text(r : CIr; t : int; inner : string) : string {
     let u = r.unqualified[t]
     let q = r.quals[t]
-    var quals = ""
-    for (w in [(C_CONST, "const"), (C_VOLATILE, "volatile"), (C_RESTRICT, "restrict")]) {
-        if ((q & w._0) != 0) {
-            quals += empty(quals) ? w._1 : " {w._1}"
-        }
-    }
+    let words <- [for (w in [(C_CONST, "const"), (C_VOLATILE, "volatile"), (C_RESTRICT, "restrict")]); w._1; where(q & w._0) != 0]
+    let quals = join(words, " ")
     assume ty = r.pool[u]
     if (ty.k == "ptr") {
         let gap = !empty(quals) && !empty(inner) ? " " : ""

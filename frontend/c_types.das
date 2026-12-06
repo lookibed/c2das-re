@@ -1130,6 +1130,15 @@ def private mode_word(p : CParser; at, found : int) : int {
     return last
 }
 
+// false with clang's error set at a `mode` of a pointer's own attribute list `at`; a type name's,
+// which clang ignores, passes
+def private no_pointer_mode(var b : CTypes; p : CParser; at : int) : bool {
+    let mode = b.in_type_name > 0 ? -1 : mode_word(p, at, -1)
+    return true if (mode < 0)
+    c_clang_error(b, c_where(p.unit, mode), "mode attribute only supported for integer and floating-point types")
+    return false
+}
+
 //! Pool type `t` that declarator `d` (-1 for none) declares with the `mode` attribute applied, as
 //! clang types the declaration: the last one of specifiers `specs`, the declarator's parentheses
 //! and list `after` past the declarator, in that order. An integer, an enum or `_Bool` becomes the
@@ -1179,7 +1188,8 @@ def c_moded(var b : CTypes; var p : CParser; specs, after, d, t : int) : int {
         let pair = width == 64 ? wide : INT_MODE_SPELLINGS?[width] ?? ("", "")
         spelled = signed ? pair._0 : pair._1
     }
-    return c_qualified(b, c_builtin(b, spelled), b.quals[t])
+    let moded = c_builtin(b, spelled)
+    return c_qualified(b, moded, b.quals[t])
 }
 
 // whether an identifier stands among an attribute's tokens from `k` to the list's closing parenthesis
@@ -2071,7 +2081,7 @@ def c_declarator_type(var b : CTypes; var p : CParser; base, d : int; adjust : b
         return -1 if (!c_plain_attributes(b, p, n.b, false, b.mode_applied))
         return c_declarator_type(b, p, base, n.a, adjust, init)
     } elif (n.kind == CNode.D_POINTER) {
-        return -1 if (!c_plain_attributes(b, p, n.b) || !no_atomic(b, p, n.b))
+        return -1 if (!no_pointer_mode(b, p, n.b) || !c_plain_attributes(b, p, n.b) || !no_atomic(b, p, n.b))
         return c_declarator_type(b, p, c_qualified(b, pointer(b, base), qualifiers_of(p, n.b)), n.a, adjust, init)
     } elif (n.kind == CNode.D_ARRAY) {
         let last = is_end(p, n.a)

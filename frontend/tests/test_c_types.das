@@ -194,7 +194,7 @@ def test_refusals(t : T?) {
     // probe: j2b_vector_size_spec_ptr, Dumper A refuses its type spelling at the declaration's name
     t |> equal(types_of("int __attribute__((vector_size(8))) *p;"), "error: t.c:1:38: the attribute 'vector_size', which changes a type, is not typed yet")
     // clang refuses, probe: j2b_vector_size_ptr (a vector of a pointer, clang's error at the attribute)
-    t |> equal(types_of("int * __attribute__((mode(DI))) p;"), "error: t.c:1:22: the attribute 'mode', which changes a type, is not typed yet")
+    t |> equal(types_of("int * __attribute__((mode(DI))) p;"), "error: t.c:1:22: mode attribute only supported for integer and floating-point types")
     // Dumper A types a mode in a declarator's parentheses and a parameter's (probes m33_paren, m13_param)
     t |> equal(types_of("int (__attribute__((mode(DI))) p);"), "int:64:true:long")
     t |> equal(types_of("void f(int x __attribute__((mode(DI))));"), "void int:64:true:long func:0:1:false")

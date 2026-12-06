@@ -1086,13 +1086,14 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let name = c_symbol_text(p.unit, sym)
         let f = c_name_function(p.ast, d)
         let at = loc_of(p, name_tok(p, d, p.ast.nodes[id].tok))
-        return false if (!c_plain_attributes(r, p, p.ast.nodes[id].d, f < 0, true))
+        return false if (!c_plain_attributes(r, p, p.ast.nodes[id].d, f < 0, true) || !no_asm_label(r, p, id))
         let init_node = p.ast.nodes[id].b
         // a block's automatic object or typedef takes a variable-length array where its size is no integer constant expression
         r.vla_sizes = !empty(fn) && !is_static && !is_extern
         let site = c_size_site(r, site_kind, name_tok(p, d, p.ast.nodes[id].tok))
         r.mode_applied = true
-        let declared = c_moded(r, p, n.a, p.ast.nodes[id].d, d, c_declarator_type(r, p, base, d, false, init_node))
+        let spelled = c_declarator_type(r, p, base, d, false, init_node)
+        let declared = c_moded(r, p, n.a, p.ast.nodes[id].d, d, spelled)
         r.mode_applied = false
         c_size_site_leave(r, site)
         r.vla_sizes = false
@@ -1228,6 +1229,28 @@ def private asm_barrier(p : CParser; n : CNodeRec) : bool {
     return true
 }
 
+// the `;` that ends the attributed null statement whose attribute lists start at `at`
+def private attributed_end(p : CParser; at : int) : int {
+    var last = at
+    while (p.ast.nodes[last].next >= 0) {
+        last = p.ast.nodes[last].next
+    }
+    var t = p.ast.nodes[last].b
+    while (t < length(p.unit.toks) && p.unit.toks[t].kind != int(CTok.SEMI)) {
+        t++
+    }
+    return t
+}
+
+// false with the refusal set at the asm label of init-declarator `id`, which renames the symbol
+// and which Dumper A refuses (`ARCHITECTURE_SUBSET.md` section 130)
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-attributes")]
+def private no_asm_label(var r : CIr; p : CParser; id : int) : bool {
+    return true if (p.ast.nodes[id].c < 0)
+    c_refuse(r, p, p.ast.nodes[p.ast.nodes[id].c].tok, "an asm label", ", which renames the symbol")
+    return false
+}
+
 // a statement with no statement under it, or a block, into `st`: its kind and expressions; an asm
 // compiler barrier the empty statement, as Dumper A writes it
 def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var st : CirStmt?) : bool {
@@ -1253,6 +1276,10 @@ def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
     } elif (n.kind == CNode.NULL_STMT || (n.kind == CNode.ASM && asm_barrier(p, n))) {
         st.s = "null"
         ok = n.kind != CNode.NULL_STMT || fallthrough_placed(r, p, n.d)
+        if (n.kind == CNode.NULL_STMT && n.d >= 0) {
+            // an attributed null statement (`__attribute__((fallthrough));`) stands at its `;`, as clang puts it
+            st.loc = loc_of(p, attributed_end(p, n.d))
+        }
     } elif (n.kind == CNode.GOTO) {
         st.s = "goto"
         st.label_name = c_symbol_text(p.unit, n.a)
@@ -1457,7 +1484,8 @@ def private old_style_type(var r : CIr; var p : CParser; n : CNodeRec; param : i
     }
     return false if (!c_plain_attributes(r, p, p.ast.nodes[typed_by].d, true, true))
     r.mode_applied = true
-    pt = c_moded(r, p, p.ast.nodes[old].a, p.ast.nodes[typed_by].d, typing, c_parameter_type(r, p, p.ast.nodes[old].a, typing))
+    let spelled = c_parameter_type(r, p, p.ast.nodes[old].a, typing)
+    pt = c_moded(r, p, p.ast.nodes[old].a, p.ast.nodes[typed_by].d, typing, spelled)
     return false if (pt < 0)
     let specs = p.ast.nodes[old].a
     let base = c_specifier_type(r, p, specs)

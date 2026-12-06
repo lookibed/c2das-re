@@ -89,5 +89,17 @@ a declarator other than a name or a type other than an integer, an enum or a flo
 (`mode attribute only supported for integer and floating-point types`), a mode of the other kind
 (`type of machine mode does not match type of base type`), msvc's `XF` and `TF` (`unsupported
 machine mode`). A mode whose type Dumper A refuses to spell (`TI`'s `__int128`, `TF`'s
-`__float128`, `HF`'s `__fp16`, a complex or a vector mode) is refused at the attribute; one on a
-pointer's own list or on a tag keeps the refusal of `ARCHITECTURE_TYPES.md` section 119.
+`__float128`, `HF`'s `__fp16`, a complex or a vector mode) is refused at the attribute. One on a
+pointer's own list is clang's first error above there; one on a tag keeps the refusal of
+`ARCHITECTURE_TYPES.md` section 119.
+
+## 130. Asm labels and attributed null statements {#c-subset-attributes}
+
+An asm label (`__asm__("name")` after a declarator) renames the declaration's symbol, which the
+C-IR does not carry, so a declaration with one is refused at the label (`no_asm_label`), as Dumper
+A refuses it; clang rejects one on a definition first. The attributes are judged as
+`ARCHITECTURE_TYPES.md` section 119 says: the calling conventions x86-64 ignores (`stdcall`,
+`cdecl`, `fastcall`, `thiscall`, `vectorcall`, `ms_abi`, `sysv_abi`, `regparm`), `sentinel` and
+any attribute clang does not know convert dropped, where Dumper A refuses `regparm` (its type
+spelling) and `sentinel`. An attributed null statement (`__attribute__((fallthrough));`) stands at
+its `;` (`attributed_end`), as clang puts it.

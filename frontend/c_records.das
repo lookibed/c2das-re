@@ -350,7 +350,8 @@ def private member_declaration(var b : CTypes; var p : CParser; m, tag : int; va
         let site = c_size_site(b, CSizeSite.FIELD, c_declarator_name_tok(p.ast, node.a))
         let applied = b.mode_applied
         b.mode_applied = true
-        let t = c_moded(b, p, md.a, node.c, node.a, node.a >= 0 ? c_declarator_type(b, p, base, node.a, false) : base)
+        let spelled = node.a >= 0 ? c_declarator_type(b, p, base, node.a, false) : base
+        let t = c_moded(b, p, md.a, node.c, node.a, spelled)
         b.mode_applied = applied
         c_size_site_leave(b, site)
         return false if (t < 0)

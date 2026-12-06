@@ -272,6 +272,7 @@ def test_function_name(t : T?) {
     t |> equal(literal_texts("struct S \{ int x; \}; const char *m(struct S *p, char c[3], const volatile int q, char *const w) \{ return __PRETTY_FUNCTION__; \}"),
                "const char *m(struct S *, char *, const volatile int, char *const)")
     t |> equal(literal_texts("const char *v(int (*fp)[2], long double *q, unsigned char z) \{ return __PRETTY_FUNCTION__; \}"), "const char *v(int (*)[2], long double *, unsigned char)")
+    // spec: docs/c-ir-spec.md:19 - the pool keeps no typedef name or prototype of a function type the text would spell (Dumper A converts these: probe f15_typedef)
     t |> equal(subset_of("const char *v(int (*fp)(void)) \{ return __PRETTY_FUNCTION__; \}"),
                "error: t.c:1:41: '__PRETTY_FUNCTION__' of a function whose signature spells a typedef name, `typeof`, a function type or a record body is not typed yet, the pool keeping no such spelling")
     t |> equal(subset_of("typedef int T; const char *f(T a) \{ return __PRETTY_FUNCTION__; \}"),
@@ -359,7 +360,29 @@ def test_mode_places(t : T?) {
     t |> equal(subset_of("double a __attribute__((mode(DI)));"), "error: t.c:1:25: type of machine mode does not match type of base type")
     t |> equal(subset_of("double a __attribute__((mode(XF)));", true), "error: t.c:1:25: unsupported machine mode 'XF'")
     t |> equal(subset_of("unsigned long n = sizeof(int __attribute__((mode(QI))));"), "n:unsigned long=sizeof<unsigned long>=4")
-    // Dumper A refuses the spellings `__int128`, `__float128` and `__fp16` these modes give (probes m05_ti, m11_tf, m31_hf)
+    // spec: docs/c-ir-spec.md:19 - Dumper A fails closed on the spellings `__int128`, `__float128` and `__fp16` these modes give (probes m05_ti, m11_tf, m31_hf)
     t |> equal(subset_of("int x __attribute__((mode(TI)));"), "error: t.c:1:22: the attribute 'mode(TI)', whose type Dumper A does not spell, is not typed yet")
     t |> equal(subset_of("float a __attribute__((mode(HF)));"), "error: t.c:1:24: the attribute 'mode(HF)', whose type Dumper A does not spell, is not typed yet")
+}
+
+[test(description = "the attributes Dumper A drops, those clang ignores on x86-64 (the calling conventions) and the hints the builder drops where Dumper A refuses them convert; the ones acting outside the C-IR refused at their name, weak on a name the unit never defines too")]
+def test_attributes(t : T?) {
+    t |> equal(subset_of("__attribute__((weak)) int w(void); int w(void) \{ return 0; \} __attribute__((noinline, noclone, format(printf, 1, 2))) int lg(const char *f, ...);"),
+               "w:fn()() ; w:fn()() ; return 0 ; lg:fn(char*,...)(f:char*)")
+    t |> equal(subset_of("extern void g(void) __attribute__((stdcall)); void __attribute__((__cdecl__)) g(void) \{\} int __attribute__((ms_abi)) k(int a) \{ return a; \}"),
+               "g:fn()() ; g:fn()() ; k:fn(int)(a:int) ; return LValueToRValue<int>(a)")
+    // Dumper A refuses `regparm` (its type spelling) and `sentinel` (probes a01c_regparm, a09c_sentinel): clang ignores both for a run
+    t |> equal(subset_of("int __attribute__((regparm(2))) m(int a); __attribute__((sentinel)) void se(int, ...); __attribute__((frobnicate)) int u; int x __attribute__((noreturn));"),
+               "m:fn(int)(a:int) ; se:fn(int,...)(:int) ; u:int ; x:int")
+    t |> equal(subset_of("__attribute__((constructor)) static void c(void) \{\}"), "error: t.c:1:16: the attribute 'constructor', which acts outside the C-IR, is not typed yet")
+    t |> equal(subset_of("extern int v __attribute__((weak)); int f(void) \{ return v; \}"), "error: t.c:1:29: the attribute 'weak', which acts outside the C-IR, is not typed yet")
+}
+
+[test(description = "an asm label refused at the label, which renames the symbol, as Dumper A refuses it; an attributed null statement stands at its ;")]
+def test_declaration_attributes(t : T?) {
+    // spec: docs/c-ir-spec.md:19 - the C-IR carries no symbol name apart from the C name, and Dumper A fails closed on the label (probes a17_asmlabel, a17b_asmlabel_block)
+    t |> equal(subset_of("extern int foo(void) __asm__(\"bar\");"), "error: t.c:1:22: an asm label is not typed yet, which renames the symbol")
+    t |> equal(subset_of("void f(void) \{ int x __asm__(\"y\"); \}"), "error: t.c:1:22: an asm label is not typed yet, which renames the symbol")
+    t |> equal(null_col_of("void f(int x) \{ switch (x) \{ case 1: __attribute__((fallthrough)); case 2: ; \} \}"), "66")
+    t |> equal(null_col_of("void f(int x) \{ switch (x) \{ case 1: __attribute__((fallthrough)) __attribute__((fallthrough)) ; case 2: ; \} \}"), "96")
 }
