@@ -11,7 +11,8 @@ require ../c_dump.das
 //! the trees dumped by `c_tree_dump` byte for byte, the cursor after each, the typedef-name table
 //! after the last, and each error's text and place.
 
-// the inputs of `test_c_parse_decl.das`'s declaration rows, a generated copy: that file exports no row table
+// the inputs of `test_c_parse_decl.das`'s declaration rows, a generated copy: that file exports no row
+// table; the last two read a typedef name and an ordinary one in parentheses in a parameter list
 let private ROWS = fixed_array(
     "static const int x;",
     "extern volatile unsigned long y;",
@@ -134,7 +135,9 @@ let private ROWS = fixed_array(
     "int f(a, T);",
     "int (f)(void) \{\}",
     "int x \{\}",
-    "int x, f(void) \{\}")
+    "int x, f(void) \{\}",
+    "void f(int (T));",
+    "void f(int (*)(T), int (x));")
 
 // the rows whose forms the grammar does not read yet - an attribute, `_Alignas` - and the built
 // `typeof` row: each asserted to differ, so a row the grammar comes to read leaves this list
