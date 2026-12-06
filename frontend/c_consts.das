@@ -558,8 +558,8 @@ def c_static_initializer(var r : CIr; p : CParser; x : CirExpr?; tok : int; file
 }
 
 // the part of failing initializer `x` clang names: its walk looks through a list to the first
-// failing item, a file-scope compound literal (under `&` too) to its initializer, an implicit
-// conversion and an explicit one that changes no type (probe: `(int)g` named at `g`, `(void *)q` at `(`)
+// failing item, a file-scope compound literal (under `&` too) to its initializer, a conversion that
+// keeps the value's type (probe: `(int)g` named at `g`, `(void *)q` at `(`, `long x = g + 1` at `g`)
 def private culprit(r : CIr; x : CirExpr?; statics : int) : CirExpr const? {
     if (x.e == "init_list") {
         for (item in x.init_items) {
@@ -569,19 +569,23 @@ def private culprit(r : CIr; x : CirExpr?; statics : int) : CirExpr const? {
         return culprit(r, x.init, statics)
     } elif (statics == FILE_STATIC && x.e == "un" && x.op == "addr" && x.a.e == "compound_lit") {
         return culprit(r, x.a.init, statics)
-    } elif (x.e == "cast" && (!key_exists(r.expr_toks, intptr(x)) || x.cast_kind == "NoOp")) {
+    } elif (x.e == "cast" && (x.cast_kind == "NoOp" || x.cast_kind == "LValueToRValue" || x.cast_kind == "NullToPointer")) {
         return culprit(r, x.a, statics)
     }
     return x
 }
 
-// the token clang places a diagnostic about `x` at, `tok` for a node the source spells nowhere
+// the token clang places a diagnostic about `x` at, `tok` for a node the source spells nowhere:
+// an implicit conversion's place is the first token of the expression it converts
 def private place_tok(r : CIr; x : CirExpr const?; tok : int) : int {
     var at = x
+    var converted = false
     while (at != null && !key_exists(r.expr_toks, intptr(at))) {
+        converted = converted || at.e == "cast"
         at = at.e == "cast" ? at.a : null
     }
-    return at != null ? r.expr_toks?[intptr(at)] ?? tok : tok
+    return tok if (at == null)
+    return converted ? r.expr_starts?[intptr(at)] ?? tok : r.expr_toks?[intptr(at)] ?? tok
 }
 
 def private initializer_state(r : CIr; x : CirExpr?; statics : int) : Fold {

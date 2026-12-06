@@ -1737,6 +1737,9 @@ def c_cut_short(var r : CIr; var p : CParser; n : int) : CirExpr? {
 def c_expr(var r : CIr; var p : CParser; n : int) : CirExpr? {
     var x = expr_node(r, p, n)
     let node = p.ast.nodes[n]
+    if (x != null) {
+        r.expr_starts[intptr(x)] = node.tok
+    }
     if (x != null && node.kind != CNode.PAREN && node.kind != CNode.EXTENSION) {
         let named = node.kind == CNode.BINARY || node.kind == CNode.ASSIGN || node.kind == CNode.POSTFIX || node.kind == CNode.MEMBER
         r.expr_toks[intptr(x)] = named && node.c >= 0 ? node.c : node.tok
