@@ -847,40 +847,70 @@ def private surviving_place(place : string; list_items : table<int; array<Placed
             kept = place
             return
         }
-        // the ranges spanning the item, outer first: its own and those of the braced lists it
-        // lies in; their places go in the object's order, the outer range's position first
+        // the ranges whose one node holds the item, outer first: its own and those of the braced
+        // lists it lies in; their places go in the object's order, the outer range's position first
         var inscope spans : array<PlacedItem>
-        for (k in range(item + 1)) {
-            if (items[k].range_level >= 0 && (k == item || items[k].braced) && covers(items[k], own.path)) {
+        var k = item
+        while (k >= 0) {
+            if (items[k].range_level >= 0) {
                 spans |> push(items[k])
             }
+            k = items[k].parent
         }
         sort(spans) $(a, b) => a.range_level < b.range_level
         var inscope parts <- place_parts(own.path)
-        while (true) {
-            let path = join([for (part in parts); "{padded(part)}."], "")
-            var hit = false
-            for (k in range(item + 1, length(items))) {
-                hit = hit || covers(items[k], path)
-            }
-            if (!hit) {
-                kept = "{slice(place, 0, list_end + 1)}{path}{slice(place, item_at)}"
-                break
-            }
-            // the next place the ranges span: the innermost range's next position, one past its
-            // last starting it again and moving the range around it on
-            var at = length(spans) - 1
-            while (at >= 0 && parts[spans[at].range_level] == spans[at].range_last) {
-                parts[spans[at].range_level] = place_parts(spans[at].path)[spans[at].range_level]
-                at--
-            }
-            if (at < 0) {
-                break
-            }
-            parts[spans[at].range_level]++
+        if (first_free(parts, spans, 0, items, item + 1)) {
+            kept = "{slice(place, 0, list_end + 1)}{joined_place(parts)}{slice(place, item_at)}"
         }
     }
     return kept
+}
+
+// the place positions `parts` spell (`padded`)
+def private joined_place(parts : array<int64>) : string {
+    var path = ""
+    for (part in parts) {
+        path += "{padded(part)}."
+    }
+    return path
+}
+
+// the first place in the object's order, from `parts` on, that ranges `spans[at:]` span (each
+// over its own level) and no item of `items` from `later` on covers, into `parts`; false where
+// every one is covered. A range's positions are tried only at its first and one past the end of
+// what a later item covers at its level, where whether a later item covers the place can
+// change, so the cost follows the items as written, never the range's length
+def private first_free(var parts : array<int64>; spans : array<PlacedItem>; at : int; items : array<PlacedItem>; later : int) : bool {
+    if (at == length(spans)) {
+        let path = joined_place(parts)
+        for (k in range(later, length(items))) {
+            if (covers(items[k], path)) {
+                return false
+            }
+        }
+        return true
+    }
+    let level = spans[at].range_level
+    let first = place_parts(spans[at].path)[level]
+    var inscope tries : array<int64>
+    tries |> push(first)
+    for (k in range(later, length(items))) {
+        var inscope over <- place_parts(items[k].path)
+        if (find(items[k].path, "?") < 0 && level < length(over)) {
+            let next = (items[k].range_level == level ? items[k].range_last : over[level]) + 1l
+            if (next > first && next <= spans[at].range_last) {
+                tries |> push(next)
+            }
+        }
+    }
+    sort(tries)
+    for (v in tries) {
+        parts[level] = v
+        if (first_free(parts, spans, at + 1, items, later)) {
+            return true
+        }
+    }
+    return false
 }
 
 // the instance ordinal of each node of the dump's tree under `js` in `typedef_instances`,
@@ -3384,11 +3414,14 @@ def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; pa
 }
 
 // an item of an initializer list holding a designation: its place (`walk_designated_list`),
-// whether it is a braced list, whose own items a later item can override one by one, and for a
+// whether it is a braced list, whose own items a later item can override one by one, the item it
+// lies in, and for a
 // GNU range the level the range is at (-1 for none) and its last position there
 struct PlacedItem {
     path : string
     braced : bool
+    // the braced item whose list holds this one (-1 in the outermost list)
+    parent : int
     range_level : int
     range_last : int64
 }
@@ -3445,6 +3478,7 @@ struct ObjectLevel {
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#designated-places")]
 def private walk_designated_list(var d : Dumper; var list : CXCursor) {
     let prefix = d.object_path
+    let parent = empty(prefix) ? -1 : d.object_item
     var levels : array<ObjectLevel>
     var ty = clang_getCanonicalType(clang_getCursorType(list))
     levels |> push(ObjectLevel(ty = ty, index = -1l, place = -1l, size = object_size(ty)))
@@ -3464,7 +3498,9 @@ def private walk_designated_list(var d : Dumper; var list : CXCursor) {
             d.object_path += "{padded(level.place)}."
         }
         let braced = clang_getCursorKind(value) == CXCursorKind.InitListExpr
-        var current = PlacedItem(path = d.object_path, braced = braced, range_level = range_level, range_last = range_level >= 0 ? levels[range_level].index : -1l)
+        // a range's level counts the levels of the lists enclosing this one too
+        let outer_levels = length(place_parts(prefix))
+        var current = PlacedItem(path = d.object_path, braced = braced, range_level = range_level >= 0 ? outer_levels + range_level : -1, range_last = range_level >= 0 ? levels[range_level].index : -1l, parent = parent)
         var items & = unsafe(d.list_items[d.object_list])
         for (earlier in items) {
             // an item inside an earlier expression of aggregate type overrides a part of one node
