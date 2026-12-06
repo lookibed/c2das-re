@@ -6957,11 +6957,18 @@ def private entry_expressions(var d : Dumper; js : JsonValue?; var entry : array
                     size = idx
                 }
             }
-            var e = size < 0 ? null : dump_expr(d, ((helper?["inner"] as _array)[size]?["inner"] as _array)[0])
+            let size_js = size < 0 ? null : ((helper?["inner"] as _array)[size]?["inner"] as _array)[0]
+            var e = size_js == null ? null : dump_expr(d, size_js)
             if (e == null) {
                 return false
             }
             if (entry_has_effect(d, e)) {
+                if (holds_kind(size_js, "PredefinedExpr")) {
+                    delete_expr(e)
+                    // queue row 129: the sizes are not read from the cursor tree
+                    fail(d, "a parameter size that may have an effect and spells `__func__`, `__FUNCTION__` or `__PRETTY_FUNCTION__` is not lowered: its entry statement would read the name of its helper, where clang gives the name outside any function", loc_of(d, size_js))
+                    return false
+                }
                 entry[i] = e
             } else {
                 delete_expr(e)
@@ -6978,6 +6985,19 @@ def private entry_expressions(var d : Dumper; js : JsonValue?; var entry : array
         names[param?["id"] ?? ""] = local
     }
     return true
+}
+
+// whether node `js` or a node under it is of kind `kind`
+def private holds_kind(js : JsonValue?; kind : string) : bool {
+    if (node_kind(js) == kind) {
+        return true
+    }
+    for (idx in range(child_count(js))) {
+        if (holds_kind((js?["inner"] as _array)[idx], kind)) {
+            return true
+        }
+    }
+    return false
 }
 
 // the file offset of the name of parameter `idx` of function node `js`

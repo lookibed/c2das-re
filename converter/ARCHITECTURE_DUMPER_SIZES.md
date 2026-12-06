@@ -51,6 +51,10 @@ expressions. Dumper A gets them from clang itself, typed in the scope C gives th
   each variably modified parameter with the one it prints for the helper's `__c2das_bound`. The
   helper's text is expanded after the definition's `}`; a macro defined again before it expands
   another size there. Such a mismatch is refused at the size (queue row 129).
+- A size that may have an effect and holds a `PredefinedExpr` (`__func__`, `__FUNCTION__`,
+  `__PRETTY_FUNCTION__`, a macro's expansion included) is refused at the size
+  (`entry_expressions`, queue row 129): typed in the helper it reads the helper's name, where clang
+  gives the name outside any function. A pure size adds no statement, so it converts.
 - A size whose brackets a macro spells, or whose definition a macro expands or spreads over
   files, has no text of the file to open the definition with: one whose size may have an effect
   (`cursor_has_effect`, the syntax alone) is refused at the size (queue row 129).

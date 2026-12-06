@@ -442,7 +442,7 @@ def test_entry_size_expressions(t : T?) {
     rmdir_rec(work_root)
 }
 
-[test(description = "an entry helper is written on one line: an earlier parameter or a size spread over lines moves no later line, and `__LINE__` or `__COUNTER__` inside a size, which the helper's copy would read anew, is refused by the bound comparison")]
+[test(description = "an entry helper is written on one line: an earlier parameter or a size spread over lines moves no later line, and `__LINE__` or `__COUNTER__` inside a size, which the helper's copy would read anew, is refused by the bound comparison; `__func__`, `__FUNCTION__` or `__PRETTY_FUNCTION__` in a size with an effect, which would read the helper's name, is refused at the size, a pure one and the body's convert as native")]
 def test_entry_size_lines(t : T?) {
     var dir_error : string
     work_root = create_temp_directory("c2das_entry_lines", dir_error)
@@ -457,6 +457,14 @@ def test_entry_size_lines(t : T?) {
     rejects(t, "entry_line_in_size", "{head}static int f(int n, int a[t(__LINE__)]) \{\n  return a[0];\n\}\nint main(void) \{ int b[1] = \{0\}; f(3, b); printf(\"%d %d\\n\", r, __LINE__); return 0; \}\n", ".c:5:27: a parameter size spelled through a macro defined again")
     // queue row 129
     rejects(t, "entry_counter_in_size", "{head}static int f(int n, int a[t(__COUNTER__)]) \{ return a[0] + __COUNTER__; \}\nint main(void) \{ int b[1] = \{0\}; int v = f(3, b); printf(\"%d %d %d\\n\", r, v, __COUNTER__); return 0; \}\n", ".c:5:27: a parameter size spelled through a macro defined again")
+    // queue row 129: a function's name in a size reads the helper's name, where clang gives the name outside any function (probes: records fix-silent-12x s9 d1_func_in_size native 421, i1_function 421, i1_pretty 430, i1_macro 421)
+    let main_f = "int main(void) \{ int b[1] = \{0\}; f(3, b); printf(\"%d\\n\", r); return 0; \}\n"
+    for (row in [("func", "sizeof(__func__)"), ("function", "sizeof(__FUNCTION__)"), ("pretty_function", "sizeof(__PRETTY_FUNCTION__)"), ("macro", "sizeof(FN)")]) {
+        // queue row 129
+        rejects(t, "entry_{row._0}_in_size", "{head}#define FN __func__\nstatic int f(int n, int a[t({row._1})]) \{ return a[0]; \}\n{main_f}", ".c:6:27: a parameter size that may have an effect and spells `__func__`")
+    }
+    // a pure size adds no statement, and the body's `__func__` is its function's (probes: records fix-silent-12x s9 i1_pure native `2 42`, i1_body native `f 2|423`)
+    as_native(t, written_source("entry", "func_kept", "{head}static int f(int n, int a[sizeof(__func__)]) \{ return a[0] + (int)sizeof(__func__); \}\nstatic int g(int n, int a[t(n)]) \{ printf(\"%s %d|\", __func__, (int)sizeof(__func__)); return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(3, b)); g(3, b); printf(\"%d\\n\", r); return 0; \}\n", ""), path_join(work_root, "entry_func_kept"))
     rmdir_rec(work_root)
 }
 
