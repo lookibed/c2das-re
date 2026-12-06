@@ -275,6 +275,20 @@ def has_wide_program(t : T?; text : string) {
 // the planning of labels, which runs once per function under `unshadow_locals` too
 let STACK_SOURCE = "int printf(const char *, ...);\nstatic volatile int n = 1000;\nstatic int sum;\nstatic void kernel_run(void) \{ sum = 0; for (int i = 0; i < n; i++) sum += i & 3; sum = sum / 375; \}\nstatic int pick(int k) \{\n    int r = 0;\n    if (k > 2) goto inner;\n    switch (k) \{ case 0: r = 5; break; case 1: r = 7; break; default: r = 9; \}\n    \{\n        r += 1;\n    inner:\n        r += k;\n    \}\n    return r;\n\}\nint main(void) \{\n    for (;;) \{\n        kernel_run();\n        if (sum >= 0 || n >= 1000000000) break;\n    \}\n    printf(\"%d %d\\n\", sum, pick(3));\n    return 0;\n\}\n"
 
+// `STACK_SOURCE` with a definition whose parameter's size has an effect, so Dumper A dumps the unit
+// again through the entry statements' overlay (`redump_with_entries`), and `main` calling it
+let ENTRY_STACK_SOURCE = replace(replace(STACK_SOURCE, "int main(void) \{", "static int hits;\nstatic int h(void) \{ hits += 1; return 1; \}\nstatic int f(int a[h()]) \{ return a[0]; \}\nint main(void) \{\n    int b[1] = \{ 0 \};"), "    return 0;\n\}", "    printf(\"%d %d\\n\", f(b), hits);\n    return 0;\n\}")
+
+// the head of the two-file `ENTRY_STACK_SOURCE`'s main unit: a sized parameter with an effect of its own
+let ENTRY_MAIN_HEAD = "extern int hits;\nstatic int g(void) \{ hits += 2; return 1; \}\nint k(int a[g()]) \{ return a[0]; \}\n"
+
+// `STACK_SOURCE` with an object in a plain `section` and one a `#pragma clang section` places, so
+// Dumper A reads their sections (`register_section`, `check_section`)
+let SECTION_STACK_SOURCE = replace(STACK_SOURCE, "int main(void) \{", "__attribute__((section(\"mydata\"))) int tagged = 3;\n#pragma clang section data=\"mydata2\"\nint placed = 4;\n#pragma clang section data=\"\"\nint main(void) \{\n    printf(\"%d %d\\n\", tagged, placed);")
+
+// the head of the two-file `SECTION_STACK_SOURCE`'s main unit: sections of its own
+let SECTION_MAIN_HEAD = "extern int tagged;\nextern int placed;\n__attribute__((section(\"mydata3\"))) int tagged_main = 5;\n#pragma clang section data=\"mydata4\"\nint placed_main = 6;\n#pragma clang section data=\"\"\n"
+
 // the bytes of das's default 16 KiB context stack a conversion leaves free: a test that runs the
 // converter in its own process without `options stack` (`compare/tests/test_perf_compare.das`)
 // overflows once the converter's deepest frames reach within this many bytes of the stack's end
@@ -288,16 +302,17 @@ def private convert_with_spare(c_path, out_dir : string) : string {
     return converted.ok ? "" : converted.error
 }
 
-// the two-file `STACK_SOURCE` under `dir`, its kernel and switch in a unit of their own, converted
-// in the source layout (`emit_program`) with `STACK_SPARE` bytes of the stack taken by this frame
-def private convert_program_with_spare(dir : string) : string {
+// `source` (`STACK_SOURCE` or a variant) in two files under `dir`, its kernel and switch in a unit
+// of their own and `main_head` before `main` in the other, converted in the source layout
+// (`emit_program`) with `STACK_SPARE` bytes of the stack taken by this frame
+def private convert_program_with_spare(dir, source, main_head : string) : string {
     var spare : uint8[STACK_SPARE]
     spare[0] = 1u8
-    var inscope parts <- split(STACK_SOURCE, "int main(void) \{")
+    var inscope parts <- split(source, "int main(void) \{")
     let lib_path = path_join(dir, "stack_lib.c")
     let main_path = path_join(dir, "stack_main.c")
     fwrite(lib_path, replace(parts[0], "static ", ""))
-    fwrite(main_path, "int printf(const char *, ...);\nextern volatile int n;\nextern int sum;\nvoid kernel_run(void);\nint pick(int k);\nint main(void) \{" + parts[1])
+    fwrite(main_path, "int printf(const char *, ...);\nextern volatile int n;\nextern int sum;\nvoid kernel_run(void);\nint pick(int k);\n" + main_head + "int main(void) \{" + parts[1])
     let converted <- convert_program([lib_path, main_path], path_join(dir, "program"), "linux", "", "", "", "", "main", "source")
     return converted.ok ? "" : converted.error
 }
@@ -311,7 +326,25 @@ def test_default_stack(t : T?) {
         t |> equal(convert_with_spare(c_path, path_join(dir, "out")), "")
     }
     t |> run("the same program in two files converts in the source layout with STACK_SPARE bytes to spare") @(t : T?) {
-        t |> equal(convert_program_with_spare(test_temp_dir()), "")
+        t |> equal(convert_program_with_spare(test_temp_dir(), STACK_SOURCE, ""), "")
+    }
+    t |> run("the program with a sized parameter whose size has an effect, dumped again through the entry statements, converts with STACK_SPARE bytes to spare") @(t : T?) {
+        let dir = test_temp_dir()
+        let c_path = path_join(dir, "stack_entry.c")
+        fwrite(c_path, ENTRY_STACK_SOURCE)
+        t |> equal(convert_with_spare(c_path, path_join(dir, "out")), "")
+    }
+    t |> run("the same in two files, each with such a parameter, converts in the source layout with STACK_SPARE bytes to spare") @(t : T?) {
+        t |> equal(convert_program_with_spare(test_temp_dir(), ENTRY_STACK_SOURCE, ENTRY_MAIN_HEAD + "int f(int a[1]);\n"), "")
+    }
+    t |> run("the program with objects in a plain section and a #pragma clang section converts with STACK_SPARE bytes to spare") @(t : T?) {
+        let dir = test_temp_dir()
+        let c_path = path_join(dir, "stack_section.c")
+        fwrite(c_path, SECTION_STACK_SOURCE)
+        t |> equal(convert_with_spare(c_path, path_join(dir, "out")), "")
+    }
+    t |> run("the same in two files, each with such objects, converts in the source layout with STACK_SPARE bytes to spare") @(t : T?) {
+        t |> equal(convert_program_with_spare(test_temp_dir(), SECTION_STACK_SOURCE, SECTION_MAIN_HEAD), "")
     }
 }
 
