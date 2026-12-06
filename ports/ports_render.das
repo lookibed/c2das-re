@@ -849,3 +849,256 @@ def render_variants(columns : array<VariantColumn>; execute_row : bool) : string
         }
     }
 }
+
+//! The folders a path of the build machine starts under: a text the publish writes into the clone
+//! names none (`ARCHITECTURE_RUN.md` section 3). A `/tmp/` name is one but for a `mkstemp`
+//! template (`mkstemp_template`), which upstream sources hold (`/tmp/chibicc-XXXXXX`).
+let LOCAL_ROOTS <- ["/root/", "/mnt/", "/home/", "~root/", "/tmp/"]
+
+//! The HTML elements: a `<td>` or `<code>` right before a root is markup, no `<placeholder>`
+//! (`after_placeholder`); the element set is closed, the placeholders the texts write are not.
+let HTML_ELEMENTS <- [
+    "a", "abbr", "acronym", "address", "area", "article", "aside", "audio", "b", "base", "bdi", "bdo", "big",
+    "blockquote", "body", "br", "button", "canvas", "caption", "center", "cite", "code", "col", "colgroup",
+    "data", "datalist", "dd", "del", "details", "dfn", "dialog", "dir", "div", "dl", "dt", "em", "embed",
+    "fieldset", "figcaption", "figure", "font", "footer", "form", "frame", "frameset", "h1", "h2", "h3", "h4",
+    "h5", "h6", "head", "header", "hgroup", "hr", "html", "i", "iframe", "img", "input", "ins", "kbd", "label",
+    "legend", "li", "link", "main", "map", "mark", "menu", "meta", "meter", "nav", "nobr", "noscript", "object",
+    "ol", "optgroup", "option", "output", "p", "param", "picture", "pre", "progress", "q", "rp", "rt", "ruby", "s",
+    "samp", "script", "search", "section", "select", "slot", "small", "source", "span", "strike", "strong",
+    "style", "sub", "summary", "sup", "table", "tbody", "td", "template", "textarea", "tfoot", "th", "thead",
+    "time", "title", "tr", "track", "tt", "u", "ul", "var", "video", "wbr"]
+
+// whether byte `c` before a root continues a path or word the root is a folder of (`/usr/root/x`)
+def private path_byte(c : int) : bool => c >= 0x80 || is_alpha(c) || is_number(c) || c == '_' || c == '-' || c == '.' || c == '/' || c == '+' || c == '~'
+
+// whether byte `c` continues a path past its root: every byte a file name holds but a space or
+// control byte and the bytes that end a path in the texts the publish writes - a quote or backtick,
+// `<`, `>`, `|`, `[`, `]`, `\`, the `:` of a `PATH` list or a `file:line` and the `;` of a shell
+// line; a `)` the path opened no `(` for ends it too (`name_end`)
+def private name_byte(c : int) : bool => c > ' ' && c != 0x7f && c != '"' && c != '\'' && c != '`' && c != '<' && c != '>' && c != '|' && c != '[' && c != ']' && c != '\\' && c != ':' && c != ';'
+
+// the end of the path whose name bytes start at byte `at` of `text`: past every `name_byte`, a
+// `\` too in a Windows path, and a `)` closing a `(` of the path (`/root/(1)/a.c`), not the `)`
+// of a parenthesis or markdown link around it (`(see /root/x/a.c)`)
+def private name_end(text : string; at : int; windows : bool) : int {
+    var end = at
+    peek_data(text) $(d) {
+        var open = 0
+        while (end < length(d)) {
+            let c = int(d[end])
+            if (c == ')') {
+                if (open == 0) {
+                    break
+                }
+                open--
+            } elif (c == '(') {
+                open++
+            } elif (!name_byte(c) && !(windows && c == '\\')) {
+                break
+            }
+            end++
+        }
+    }
+    return end
+}
+
+// whether `name`, the name after `/tmp/`, is a `mkstemp` template: one file name ending in six `X`
+// (`chibicc-XXXXXX`, `.tccrunXXXXXX`), no temporary file of the build machine
+def private mkstemp_template(name : string) : bool => find(name, "/") < 0 && ends_with(name, "XXXXXX")
+
+// whether the bytes of `text` before `start` end in a `<placeholder>` (`<root>/root/a` names a
+// folder `root` under the placeholder, no path of the build machine): a word of letters, digits,
+// `-` and `_` in `<>` that names no HTML element (`<td>/root/a` is a path in a table cell)
+def private after_placeholder(text : string; start : int) : bool {
+    if (start < 3 || slice(text, start - 1, start) != ">") {
+        return false
+    }
+    let open = rfind(slice(text, 0, start - 1), "<")
+    if (open < 0) {
+        return false
+    }
+    let word = slice(text, open + 1, start - 1)
+    var named = !empty(word)
+    peek_data(word) $(d) {
+        for (c in d) {
+            named = named && (is_alpha(int(c)) || is_number(int(c)) || int(c) == '-' || int(c) == '_')
+        }
+    }
+    return named && !has_value(HTML_ELEMENTS, to_lower(word))
+}
+
+// the path of the build machine at byte `at` of `text`, where `root` starts, as its start and
+// length: the root after no path byte, after an option (`-I`, the `-` of `${D:-...}`) or after
+// `file://` (the start then at `file:`), and a name after it (`/home/` a user's folder and a name
+// in it, `/tmp/` a name no `mkstemp` template); length 0 when it is none, as `/root/` alone in
+// prose, a folder `root` inside another path (`/usr/root/x`, `src/root/a.c`) or under a
+// `<placeholder>`
+def private local_path_at(text, root : string; at : int) : tuple<at : int; size : int> {
+    var start = at
+    peek_data(text) $(d) {
+        while (start > 0 && path_byte(int(d[start - 1]))) {
+            start--
+        }
+    }
+    let n = name_end(text, at + length(root), false) - at
+    let before = slice(text, start, at)
+    let url = before == "//" && slice(text, start - 5, start) == "file:"
+    let starts = empty(before) ? !after_placeholder(text, start) : url || (starts_with(before, "-") && find(before, "/") < 0)
+    let name = slice(text, at + length(root), at + n)
+    var named = !empty(name) && name != "/"
+    if (root == "/home/") {
+        named = find(trim_suffix(name, "/"), "/") > 0
+    } elif (root == "/tmp/") {
+        named = named && !mkstemp_template(name)
+    }
+    if (!starts || !named) {
+        return (at = at, size = 0)
+    }
+    return url ? (at = start - 5, size = n + 7) : (at = at, size = n)
+}
+
+// the folders of the Windows path in `span`, its separators `\`, `\\` (as JSON escapes it) and `/`
+def private windows_folders(span : string) : array<string> => <- [for (part in split(replace(span, "\\", "/"), "/")); part; where !empty(part)]
+
+// the Windows path of the build machine at byte `at` of `text`, as its start and length, length 0
+// when it is none: a drive's `Users` folder, a user's folder in it and a name in that (`C:\Users\
+// <user>\a.c`, any drive letter, any case, `/` or a JSON-escaped `\\` as the separator, after
+// `file:///` too), or a WSL share's distribution and a name in it (`\\wsl$\<distro>\...`,
+// `\\wsl.localhost\...`); `at` is the drive letter or the first `\` of the share
+def private windows_path_at(text : string; at : int) : tuple<at : int; size : int> {
+    let drive = slice(text, at + 1, at + 2) == ":"
+    let from = drive ? at + 2 : at
+    let end = name_end(text, from, true)
+    var inscope folders <- windows_folders(slice(text, from, end))
+    let top = empty(folders) ? "" : to_lower(folders[0])
+    let path = length(folders) >= 3 && (drive ? top == "users" : top == "wsl$" || top == "wsl.localhost")
+    if (!path) {
+        return (at = at, size = 0)
+    }
+    let start = drive && slice(text, at - 8, at) == "file:///" ? at - 8 : at
+    return (at = start, size = end - start)
+}
+
+// the start and length of the first Windows path of the build machine (`windows_path_at`) in
+// `text` at or past byte `from`, `(-1, 0)` when there is none: a drive letter after no letter,
+// digit or `_` (the `p` of `http://` is no drive) with `:` and a separator after it, or a run of
+// `\` starting a share
+def private next_windows_path(text : string; from : int) : tuple<at : int; size : int> {
+    var found = (at = -1, size = 0)
+    peek_data(text) $(d) {
+        let size = length(d)
+        for (i in range(from, size)) {
+            let c = int(d[i])
+            let word = i > 0 && (is_alpha(int(d[i - 1])) || is_number(int(d[i - 1])) || int(d[i - 1]) == '_')
+            let drive = is_alpha(c) && !word && i + 2 < size && int(d[i + 1]) == ':' && (int(d[i + 2]) == '\\' || int(d[i + 2]) == '/')
+            let share = c == '\\' && (i == 0 || int(d[i - 1]) != '\\') && i + 1 < size && int(d[i + 1]) == '\\'
+            if (drive || share) {
+                let p = windows_path_at(text, i)
+                if (p.size > 0) {
+                    found = p
+                    break
+                }
+            }
+        }
+    }
+    return found
+}
+
+// the start and length of the first path of the build machine in `text` at or past byte `from`, a
+// Windows one (`next_windows_path`) included, `(-1, 0)` when there is none
+def private next_local_path(text : string; from : int) : tuple<at : int; size : int> {
+    var first = next_windows_path(text, from)
+    for (root in LOCAL_ROOTS) {
+        var at = find(text, root, from)
+        while (at >= 0 && (first.at < 0 || at < first.at)) {
+            let p = local_path_at(text, root, at)
+            if (p.size > 0) {
+                first = p
+                break
+            }
+            at = find(text, root, at + 1)
+        }
+    }
+    return first
+}
+
+// whether the path at `p` of `text` starts a quoted or backticked span and a space then a word
+// holding a `/` follows it before the span closes: the path may hold that space (`/root/a b/c`),
+// so no base name is sound
+def private spaced_path(text : string; p : tuple<at : int; size : int>) : bool {
+    if (p.at == 0) {
+        return false
+    }
+    let quote = slice(text, p.at - 1, p.at)
+    if (quote != "`" && quote != "\"" && quote != "'") {
+        return false
+    }
+    let rest = slice(text, p.at + p.size)
+    let close = find(rest, quote)
+    if (close < 1 || !starts_with(rest, " ")) {
+        return false
+    }
+    let span = slice(rest, 1, close)
+    let word = slice(span, 0, find(span, " ") < 0 ? length(span) : find(span, " "))
+    return find(word, "/") >= 0 && !starts_with(word, "-") && find(slice(rest, 0, close), "\n") < 0
+}
+
+// `text` past byte `from` with every path of the build machine written as its base name, a
+// spaced one (`spaced_path`) kept for the gate to refuse
+def private base_named(text : string; from : int) : string {
+    let p = next_local_path(text, from)
+    if (p.at < 0) {
+        return slice(text, from)
+    }
+    if (spaced_path(text, p)) {
+        return slice(text, from, p.at + p.size) + base_named(text, p.at + p.size)
+    }
+    var inscope parts <- windows_folders(slice(text, p.at, p.at + p.size))
+    return slice(text, from, p.at) + parts[length(parts) - 1] + base_named(text, p.at + p.size)
+}
+
+// `text` with a JSON-escaped `\/` read as `/` when that unescaped text names a path of the build
+// machine (a hand-written variant file may escape its slashes; JSON reads both the same)
+def private unescaped_paths(text : string) : string {
+    if (find(text, "\\/") < 0) {
+        return text
+    }
+    let plain = replace(text, "\\/", "/")
+    return next_local_path(plain, 0).at >= 0 ? plain : text
+}
+
+//! `text` with every path of the build machine written as its base name (`/root/libclang/bin/clang`
+//! as `clang`, a capture script as its file name), the rule every README and copied variant file
+//! is staged under (`stage_rendered` of `publish.das`).
+[arch(at="ARCHITECTURE_RUN.md#no-local-paths")]
+def published_paths(text : string) : string => base_named(unescaped_paths(text), 0)
+
+//! Every line of the file `path` whose `text` names a path of the build machine, a JSON-escaped one
+//! included, `path:line: text` each (the line clipped), none for a verbatim record
+//! (`verbatim_record`): the publish writes no file into the clone that `local_path_lines` names a
+//! line of.
+[arch(at="ARCHITECTURE_RUN.md#no-local-paths")]
+def local_path_lines(path, text : string; raw : array<string>) : array<string> {
+    var lines : array<string>
+    if (verbatim_record(path, raw) || next_local_path(unescaped_paths(text), 0).at < 0) {
+        return <- lines
+    }
+    var inscope all <- split(text, "\n")
+    for (line, idx in all, count()) {
+        if (next_local_path(unescaped_paths(line), 0).at >= 0) {
+            lines |> push("{path}:{idx + 1}: {length(line) > 160 ? slice(line, 0, 157) + "..." : line}")
+        }
+    }
+    return <- lines
+}
+
+//! Whether the file `path` of the clone is a verbatim record, copied as measured with the paths
+//! of the machine that ran it: one of the raw captures `raw` (the clone's top-level records, each
+//! as the path the stage writes) or a program's `perf/capture_*.json`.
+def verbatim_record(path : string; raw : array<string>) : bool {
+    let parts <- split(path, "/")
+    let n = length(parts)
+    let in_perf = n >= 2 && parts[n - 2] == "perf" && starts_with(parts[n - 1], "capture_") && ends_with(parts[n - 1], ".json")
+    return in_perf || has_value(raw, path)
+}

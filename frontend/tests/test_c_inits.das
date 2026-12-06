@@ -251,7 +251,7 @@ def test_string_forms(t : T?) {
                "s:char[4]=str<char[4]> ; u:char[4]=str<char[4]> ; g:struct =\{0:str<char[4]>, 1:1\}")
     t |> equal(paren_string("char s[4] = (\"ab\");"), "true")
     t |> equal(paren_string("char s[4] = \"ab\";"), "false")
-    t |> equal(inits_of("char u[4] = \{\"ab\", zz\};"), "error: t.c:1:20: the identifier 'zz', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(inits_of("char u[4] = \{\"ab\", zz\};"), "error: t.c:1:20: use of undeclared identifier 'zz'")
     t |> equal(inits_of("char u[4] = \{\"ab\", [3] = 'c'\};"), "error: t.c:1:20: a designator after a character array's string is not typed yet")
 }
 
@@ -289,4 +289,51 @@ def test_empty_aggregates(t : T?) {
     t |> equal(inits_of("struct T \{ int z[0]; int d; \} t = \{5\};"), "error: t.c:1:36: a value in an aggregate with no elements, whose braces clang requires, is invalid C, which clang rejects")
     t |> equal(inits_of("union E \{\}; struct T \{ union E e; int d; \} t = \{\{\}, 6\};"), "t:struct T=\{0:\{\}, 1:6\}")
     t |> equal(inits_of("union E \{\}; union E e = \{5\};"), "e:union E=\{\}")
+}
+
+// `inits_of` for a unit `t.c` read with its `#embed` files: `hi.bin` holds "hi!", `one.bin` "h"
+def private embed_inits_of(text : string) : string {
+    var mem = new PpMemoryProvider()
+    mem->add("t.c", text)
+    mem->add("hi.bin", "hi!")
+    mem->add("one.bin", "h")
+    var p : CParser
+    c_parser_open_source(p, mem, "t.c", array<string>(), array<string>())
+    let u = c_unit(p)
+    return "parse error: {p.err}" if (p.failed)
+    var r = new CIr
+    c_ir_open(*r, target_lp64_linux(), "")
+    var out : array<string>
+    if (c_ir_unit(*r, p, u)) {
+        for (d in r.tu.decls) {
+            if (d.k == "global") {
+                out |> push("{d.name}:{spelled(r.tu.types, d.t)}={shown(r.tu.types, d.init)}")
+            }
+        }
+    } else {
+        out |> push("error: {r.err}")
+    }
+    let listed = join(out, " ; ")
+    delete_tu(r.tu)
+    unsafe {
+        delete r
+    }
+    return listed
+}
+
+[test(description = "an #embed that starts an initializer list's item is clang's EmbedExpr: a character array's whole list of more than one byte is its string typed as the array, a one-byte one an unsigned char literal, any other one refused at its `#`, clang's place of the EmbedExpr, as Dumper A refuses it (probes fixup_b/E2); a token after it other than `,` or `}` is clang's `expected '}'` (Dumper A over clang 22)")]
+def test_embed_items(t : T?) {
+    t |> equal(embed_inits_of("unsigned char a[] = \{\n#embed \"hi.bin\"\n\};\n"), "a:unsigned char[3]=str<unsigned char[3]>")
+    t |> equal(embed_inits_of("char e[4] = \{\n#embed \"hi.bin\"\n,\};\n"), "e:char[4]=str<char[4]>")
+    t |> equal(embed_inits_of("unsigned char d[] = \{\n#embed \"one.bin\"\n\};\n"), "d:unsigned char[1]=\{0:104\}")
+    t |> equal(embed_inits_of("signed char k[] = \{\n#embed \"hi.bin\" limit(1)\n\};\n"), "k:signed char[1]=\{0:IntegralCast<signed char>(104)\}")
+    t |> equal(embed_inits_of("int h = \{\n#embed \"one.bin\"\n\};\n"), "h:int=IntegralCast<int>(104)")
+    t |> equal(embed_inits_of("int f[] = \{\n#embed \"hi.bin\"\n\};\n"), "error: t.c:2:1: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
+    t |> equal(embed_inits_of("unsigned char c[] = \{\n#embed \"hi.bin\"\n, 7\};\n"), "error: t.c:2:1: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
+    t |> equal(embed_inits_of("int s[] = \{\n#embed \"hi.bin\" limit(1) suffix(+1)\n\};\n"), "parse error: t.c:2:33: expected '\}'")
+    t |> equal(embed_inits_of("unsigned char s[] = \{\n#embed \"hi.bin\" suffix(+1)\n\};\n"), "parse error: t.c:2:24: expected '\}'")
+    t |> equal(embed_inits_of("unsigned char g[] = \{\n#embed \"hi.bin\" prefix(1,)\n\};\n"), "error: t.c:2:1: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
+    t |> equal(embed_inits_of("int f[] = \{\n  #  embed \"hi.bin\"\n\};\n"), "error: t.c:2:3: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
+    t |> equal(embed_inits_of("int f[] = \{\n#\\\nembed \"hi.bin\"\n\};\n"), "error: t.c:2:1: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
+    t |> equal(embed_inits_of("int f[] = \{\n# \\\n  embed \"hi.bin\"\n\};\n"), "error: t.c:2:1: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
 }

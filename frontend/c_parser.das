@@ -4,6 +4,7 @@ options indenting = 4
 module c_parser public
 
 require math
+require strings
 require c_ast public
 
 //! What a name means in the ordinary name space where the parser stands: nothing, an ordinary
@@ -34,10 +35,57 @@ struct CParser {
     operators : array<int>  //!< the binary operators waiting for their right operand, of every `binary` running
     operands : array<int>   //!< the operands waiting for their operator, of every `binary` running
     failed : bool
+    failed_at : int     //!< the token the parser's first error stands at; -1 for an error the reader met
+    held_at : int       //!< the token the read's error (`unit.err`) belongs to (`unit.err_at`, else the EOF), -1 after a clean read
+    decl_start : int    //!< the first token of the external declaration being read
+    body_at : int       //!< the `{` of the function body being read, -1 outside one
+    items : array<int>  //!< per compound statement open in that body, outermost first: the first token of its item being read
+    prefix : bool       //!< reading the constructs complete before the first error again (`c_parse_prefix`)
+    open_nodes : table<int; bool>   //!< in a prefix (`c_parse_prefix`), each call, subscript, parenthesized expression, initializer list and array declarator its end closes: a construct clang's Sema has not read
+    cut : int2          //!< at the first error, the tokens before `cut.x` the constructs complete then, before `cut.y` the tokens the parser took
     err : string
+    refusal : string    //!< the first refusal of a construct read whole, raised at the unit's end unless an error comes first
     int128_names : int2 //!< `__int128_t` and `__uint128_t`, typedef names of a refused type
     prototype_bindings : array<int2>    //!< each prototype scope's bindings at its close, (symbol, binding), a run per function declarator
+    attribute_values : table<int; int>  //!< per argument of an `aligned` or `vector_size` attribute, its first token: the expression clang's parser reads there
+    hint_values : table<int; int>       //!< per loop option whose count clang's parser reads as an expression (`PpLoopOption.expr_first`), the expression's node
+    hint_conflicts : table<int; tuple<annot : int; col : int; text : string>> //!< per loop whose hints' options disagree, its `for`, `while` or `do` token: their check's error, raised once the loop is read
+    hinted_loops : table<int; int2>     //!< per loop whose hints hold such a count, its `for`, `while` or `do` token: the hints' annotation tokens, first and past the last, checked once the builder has the counts' values
+    fp : CFpOptions                     //!< the floating-point options in force at the cursor
+    fp_pushed : array<CFpOptions>       //!< `#pragma float_control`'s stack of options, pushed and popped at file scope
+    fp_eval_set : bool                  //!< a `#pragma clang fp eval_method` acted on in a scope still open (clang's last eval-method pragma place is valid)
+    fp_states : array<CFpOptions>       //!< the options of each place `fp_at` names; the first, the default
+    fp_at : table<int; int>             //!< per compound statement's `{` and external declaration's first token read under options other than the default, its `fp_states` entry
+    fp_state : int                      //!< the `fp_states` entry `fp` is, -1 once a pragma changed it
 }
+
+//! clang's floating-point options in force at a place of the unit (its `FPOptions`), as the
+//! floating-point pragmas set them (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-fp-state`).
+struct CFpOptions {
+    contract : PpFpContract     //!< `unset`: C's default, on
+    reassociate : bool
+    reciprocal : bool
+    no_signed_zeros : bool  //!< with `no_nans`, `no_infs` and `approx_func`, what `float_control(precise, off)` sets and `(precise, on)` clears
+    no_nans : bool
+    no_infs : bool
+    approx_func : bool
+    exceptions : PpFpExceptions //!< the exception mode a pragma gave; `unset`: strict under `fenv_access`, else ignore (`c_fp_exceptions`)
+    eval_method : PpFpEval      //!< `unset`: the target's, source
+    fenv_access : bool
+    cx_limited_range : bool
+    round : PpFpRound           //!< `#pragma STDC FENV_ROUND`'s mode; `unset`: clang's default, dynamic, which it reads as to-nearest unless `fenv_access`
+}
+
+//! The exception mode options `o` give (clang's `FPOptions::getExceptionMode`): the one a pragma set,
+//! else strict under `FENV_ACCESS ON` and ignore without it.
+def c_fp_exceptions(o : CFpOptions) : PpFpExceptions {
+    return o.exceptions if (o.exceptions != PpFpExceptions.unset)
+    return o.fenv_access ? PpFpExceptions.strict : PpFpExceptions.ignore
+}
+
+//! The floating-point options the builder reads at token `tok`, a compound statement's `{` or an
+//! external declaration's first token (`CParser.fp_at`).
+def c_fp_at(p : CParser; tok : int) : CFpOptions => p.fp_states[p.fp_at?[tok] ?? 0]
 
 //! The deepest nesting the parser takes, in levels (`ARCHITECTURE_PARSER.md` section 19 lists what
 //! opens one); past it the input is refused. 256 levels of the costliest form fit a 256 KiB stack
@@ -79,16 +127,17 @@ def c_is_typedef(p : CParser; sym : int) : bool => sym >= 0 && sym < length(p.sc
 //! Open the parser over the tokens of `text`, named `name`, with an empty tree and the typedef
 //! names clang declares before every unit of the dialect (`msvc` for the Windows triple, else
 //! Linux): `__builtin_va_list`, `__builtin_ms_va_list`, `__int128_t`, `__uint128_t`,
-//! `__NSConstantString`, and under msvc `size_t`; false when the tokens hold an error, which `err`
-//! then holds.
+//! `__NSConstantString`, and under msvc `size_t`, its numbers read with the Microsoft suffixes;
+//! false when the read stopped at an error, which the parse raises where clang's compile meets it.
 def c_parser_open_text(var p : CParser; text, name : string; msvc : bool = false) : bool =>
-    parser_reset(p, c_tokens_of_text(p.unit, text, name), msvc)
+    parser_reset(p, c_tokens_of_text(p.unit, text, name, msvc), msvc)
 
 //! Open the parser as `c_parser_open_text` does, over the C source `main` read through `provider`
-//! and preprocessed with macro expansion (`c_tokens_expand`).
+//! and preprocessed with macro expansion (`c_tokens_expand`); the folders of `search` from
+//! `system_from` on are system ones (`-isystem`), none for -1.
 def c_parser_open_source(var p : CParser; var provider : PpFileProvider?; main : string; predefines, search : array<string>;
-                         msvc : bool = false; epoch : int64 = -1l; features_path : string = "") : bool =>
-    parser_reset(p, c_tokens_expand(p.unit, provider, main, predefines, search, epoch, features_path), msvc)
+                         msvc : bool = false; epoch : int64 = -1l; features_path : string = ""; system_from : int = -1) : bool =>
+    parser_reset(p, c_tokens_expand(p.unit, provider, main, predefines, search, epoch, features_path, system_from), msvc)
 
 //! the parser reset over the tokens just read, `clean` when they hold no error
 def private parser_reset(var p : CParser; clean, msvc : bool) : bool {
@@ -103,8 +152,26 @@ def private parser_reset(var p : CParser; clean, msvc : bool) : bool {
     p.operators |> clear()
     p.operands |> clear()
     p.prototype_bindings |> clear()
-    p.failed = !clean
-    p.err = p.unit.err
+    p.attribute_values |> clear()
+    p.hint_values |> clear()
+    p.hinted_loops |> clear()
+    p.fp = CFpOptions()
+    p.fp_pushed |> clear()
+    p.fp_eval_set = false
+    p.fp_states |> clear()
+    p.fp_states |> push(CFpOptions())
+    p.fp_at |> clear()
+    p.fp_state = 0
+    p.hint_conflicts |> clear()
+    p.failed = false
+    p.failed_at = -1
+    p.err = ""
+    p.held_at = clean ? -1 : p.unit.err_at >= 0 ? p.unit.err_at : p.last
+    p.decl_start = 0
+    p.body_at = -1
+    p.items |> clear()
+    p.open_nodes |> clear()
+    p.cut = int2(0, 0)
     for (builtin in fixed_array("__builtin_va_list", "__builtin_ms_va_list", "__NSConstantString")) {
         c_declare(p, c_symbol(p.unit, builtin), CBinding.TYPEDEF)
     }
@@ -123,24 +190,114 @@ def private kind_at(p : CParser; ahead : int) : int => p.unit.toks[min(p.pos + a
 
 def private sym(p : CParser) : int => p.unit.toks[p.pos].sym
 
+//! the first error, `text`, raised at token `at` with the cursor where it stands: the read's error
+//! instead once the cursor reached the token the read stopped at, as clang's lexer meets that error
+//! before its parser takes the token; the complete constructs kept in `cut`
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
+def private failure(var p : CParser; at : int; text : string) {
+    let held = p.held_at >= 0 && p.pos >= p.held_at
+    p.failed = true
+    p.failed_at = held ? -1 : at
+    p.err = held ? p.unit.err : text
+    p.cut = int2(empty(p.items) ? p.decl_start : p.items[length(p.items) - 1], p.pos)
+}
+
 //! the first error, at the cursor's token; the cursor moves to the end so every loop stops
 def private stop(var p : CParser; what : string) {
     if (!p.failed) {
-        p.failed = true
-        p.err = "{c_where(p.unit, p.pos)}: {what}"
+        failure(p, p.pos, "{c_where(p.unit, p.pos)}: {what}")
     }
     p.pos = p.last
 }
 
-//! malformed input: what the parser expected and the token it met
-def private fail(var p : CParser; expected : string) {
+//! malformed input: what the parser expected and the token it met; a bad byte (`CTok.UNKNOWN`)
+//! is clang's parser's error, `clang` its text where it is not `expected <what>`
+def private fail(var p : CParser; expected : string; clang : string = "") {
+    if (kind(p) == int(CTok.UNKNOWN)) {
+        stop(p, empty(clang) ? "expected {expected}" : clang)
+        return
+    }
     let got = kind(p) == int(CTok.EOF) ? "end of input" : "'{c_spelling(p.unit, p.pos)}'"
     stop(p, "expected {expected}, got {got}")
 }
 
+//! the `;` that ends a construct at the cursor taken
+def private take_semi(var p : CParser; after : string) {
+    take_ending(p, CTok.SEMI, after)
+}
+
+//! the punctuator `k` that ends a construct at the cursor taken; at a bad byte clang's error
+//! `expected '<k>' <after>` where clang places a missing token: at the end of the token before it,
+//! the end of the expansion that token ends (`c_expansion_end`), or the bad byte's own
+//! place when that expansion made the bad byte too
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
+def private take_ending(var p : CParser; k : CTok; after : string) {
+    if (kind(p) == int(CTok.UNKNOWN) && p.pos > 0) {
+        missing(p, "expected '{c_kind_name(int(k))}' {after}")
+        return
+    }
+    take(p, k)
+}
+
+//! the first error, `what`, where clang places a token missing before the cursor: at the end of the
+//! token before it, the end of the expansion that token ends (`c_expansion_end`), or the cursor's
+//! own place when the outermost expansion that made the token before made the cursor's token too
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
+def private missing(var p : CParser; what : string) {
+    if (!p.failed) {
+        let last = p.unit.toks[p.pos - 1]
+        let at = (last.call < 0 ? "{c_file_name(p.unit, last.file)}:{last.line}:{last.col + last.len}"
+            : p.unit.toks[p.pos].call == last.call ? c_where(p.unit, p.pos) : c_expansion_end(p.unit, last.made_by))
+        failure(p, p.pos, "{at}: {what}")
+    }
+    p.pos = p.last
+}
+
 //! a construct the parser does not take
 def private refuse(var p : CParser; construct : string) {
+    if (!p.failed && !empty(p.refusal)) {
+        failure(p, p.pos, p.refusal)
+        p.pos = p.last
+        return
+    }
     stop(p, "{construct} is not parsed")
+}
+
+//! the construct at token `at`, read whole, refused once the unit is read, as Dumper A refuses it:
+//! an error clang's parser raises later in the unit comes first, and so does an earlier refusal
+def private refuse_later(var p : CParser; at : int; construct : string) {
+    if (empty(p.refusal)) {
+        p.refusal = "{c_where(p.unit, at)}: {construct} is not parsed"
+    }
+}
+
+// at the unit's end the read's error, then the refusal `refuse_later` held
+def private raise_refusal(var p : CParser) {
+    if (!p.failed && p.held_at >= 0) {
+        failure(p, p.pos, p.unit.err)
+    } elif (!p.failed && !empty(p.refusal)) {
+        failure(p, p.pos, p.refusal)
+    }
+}
+
+//! a prefix's end met where the punctuator `k` closes a construct (`c_parse_prefix`): the construct
+//! closed there, as the tokens the parser took stop inside it
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
+def private closes_at_end(p : CParser; k : CTok) : bool {
+    return (p.prefix && kind(p) == int(CTok.EOF)
+        && (k == CTok.SEMI || k == CTok.RPAREN || k == CTok.RBRACKET || k == CTok.RBRACE))
+}
+
+//! the punctuator `k` that closes construct `n`, made from the tokens before the cursor, taken;
+//! `n` is marked open when a prefix's end closes it, `n` returned
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
+def private closing(var p : CParser; k : CTok; n : int) : int {
+    if (closes_at_end(p, k)) {
+        p.open_nodes[n] = true
+    } else {
+        take(p, k)
+    }
+    return n
 }
 
 def private accept(var p : CParser; k : CTok) : bool {
@@ -149,9 +306,12 @@ def private accept(var p : CParser; k : CTok) : bool {
     return true
 }
 
-def private take(var p : CParser; k : CTok) {
+//! the punctuator `k` at the cursor taken; `clang` is clang's text at a bad byte where it is not
+//! `expected '<k>'`
+def private take(var p : CParser; k : CTok; clang : string = "") {
+    return if (closes_at_end(p, k))
     if (!accept(p, k)) {
-        fail(p, "'{c_kind_name(int(k))}'")
+        fail(p, "'{c_kind_name(int(k))}'", clang)
     }
 }
 
@@ -217,12 +377,198 @@ def private type_starts_at(p : CParser; t : int) : bool {
 def private attribute(var p : CParser) : int {
     let at = p.pos
     p.pos++
-    if (kind(p) != int(CTok.LPAREN) || kind_at(p, 1) != int(CTok.LPAREN)) {
+    if (kind(p) == int(CTok.UNKNOWN)) {
+        missing(p, "expected '(' after 'attribute'")
+        return -1
+    } elif (kind(p) == int(CTok.LPAREN) && kind_at(p, 1) == int(CTok.UNKNOWN)) {
+        p.pos++
+        missing(p, "expected '(' after '('")
+        return -1
+    } elif (kind(p) != int(CTok.LPAREN) || kind_at(p, 1) != int(CTok.LPAREN)) {
         fail(p, "'((' after __attribute__")
         return -1
     }
-    let last = balanced(p, CTok.LPAREN, CTok.RPAREN, "')' closing __attribute__")
-    return last < 0 ? -1 : node(p, CNode.ATTRIBUTE, at, 0, at, last)
+    let first = p.pos
+    let last = closes_before_end(p, first) ? balanced(p, CTok.LPAREN, CTok.RPAREN, "')' closing __attribute__") : -1
+    if (last < 0 && !p.failed) {
+        p.pos = first + 2
+        attribute_list(p)
+        return -1
+    }
+    return -1 if (last < 0)
+    for (t in range(first, last)) {
+        if (p.unit.toks[t].kind == int(CTok.UNKNOWN)) {
+            p.pos = first + 2
+            attribute_list(p)
+            return -1
+        }
+    }
+    return -1 if (!attribute_values_read(p, first + 2, last - 1))
+    return node(p, CNode.ATTRIBUTE, at, 0, at, last)
+}
+
+//! whether token `t` is spelled `word`, read in place
+def private spells(unit : CUnit; t : int; word : string) : bool {
+    let span = c_span(unit, t)
+    return false if (span.len != length(word))
+    var same = true
+    peek_data(word) $(chars) {
+        for (i in range(span.len)) {
+            same = same && unsafe(span.data[i]) == chars[i]
+        }
+    }
+    return same
+}
+
+//! the argument of each `aligned` and `vector_size` in the attribute list of tokens `first` to `last`, read as an
+//! assignment expression into `p.attribute_values`, as clang's parser reads it; false with the error set
+def private attribute_values_read(var p : CParser; first, last : int) : bool {
+    let resume = p.pos
+    var depth = 0
+    for (t in range(first, last)) {
+        let k = p.unit.toks[t].kind
+        if (depth == 0 && (spells(p.unit, t, "aligned") || spells(p.unit, t, "__aligned__") || spells(p.unit, t, "vector_size") || spells(p.unit, t, "__vector_size__")) && t + 2 < last && p.unit.toks[t + 1].kind == int(CTok.LPAREN) && p.unit.toks[t + 2].kind != int(CTok.RPAREN)) {
+            p.pos = t + 2
+            let n = c_assignment(p)
+            return false if (p.failed)
+            p.attribute_values[t + 2] = n
+        }
+        depth += k == int(CTok.LPAREN) ? 1 : k == int(CTok.RPAREN) ? -1 : 0
+    }
+    p.pos = resume
+    return true
+}
+
+//! clang's GNU attribute arguments that must be string literals, a bit per argument: clang 22's
+//! generated `CLANG_ATTR_STRING_LITERAL_ARG_LIST` for the GNU spelling
+let ATTR_STRING_ARGS <- {
+    "__arm_agnostic" => 4294967295u, "__arm_in" => 4294967295u, "__arm_inout" => 4294967295u, "__arm_new" => 4294967295u,
+    "__arm_out" => 4294967295u, "__arm_preserves" => 4294967295u, "abi_tag" => 4294967295u, "acquire_handle" => 1u,
+    "alias" => 1u, "allocate" => 1u, "annotate" => 1u, "annotate_type" => 1u, "blocks" => 1u, "btf_decl_tag" => 1u,
+    "btf_type_tag" => 1u, "callable_when" => 4294967295u, "capability" => 1u, "cfi_salt" => 1u, "code_seg" => 1u,
+    "deprecated" => 3u, "diagnose_if" => 14u, "enable_if" => 2u, "enforce_tcb" => 1u, "enforce_tcb_leaf" => 1u,
+    "error" => 1u, "export_name" => 1u, "external_source_symbol" => 11u, "function_return" => 1u, "ifunc" => 1u,
+    "import_module" => 1u, "import_name" => 1u, "init_seg" => 1u, "interrupt_save_fp" => 1u, "model" => 1u,
+    "modular_format" => 4294967294u, "no_builtin" => 4294967295u, "no_sanitize" => 4294967295u,
+    "no_specializations" => 1u, "nodiscard" => 1u, "objc_runtime_name" => 1u, "patchable_function_entry" => 4u,
+    "pcs" => 1u, "ptrauth_vtable_pointer" => 7u, "register" => 3u, "release_handle" => 1u, "resource_class" => 1u,
+    "section" => 1u, "shader" => 1u, "shared_capability" => 1u, "suppress" => 4294967295u, "swift_async_name" => 1u,
+    "swift_attr" => 1u, "swift_bridge" => 1u, "swift_name" => 1u, "target" => 1u, "target_clones" => 4294967295u,
+    "target_version" => 1u, "tls_model" => 1u, "type_visibility" => 1u, "unavailable" => 1u, "use_handle" => 1u,
+    "uuid" => 1u, "visibility" => 1u, "warn_unused_result" => 1u, "warning" => 1u, "weakref" => 1u,
+    "zero_call_used_regs" => 1u
+}
+
+//! clang 22's generated `CLANG_ATTR_TYPE_ARG_LIST`: the attributes whose argument is a type name
+let private ATTR_TYPE_ARGS <- {
+    "Owner", "Pointer", "contained_type", "iboutletcollection", "preferred_name", "preferred_type",
+    "sycl_kernel_entry_point", "vec_type_hint"
+}
+
+//! the attribute list of an `__attribute__((...))` that holds a bad byte or is not closed before
+//! the end of input, the cursor past its `((`, read as clang's parser reads it, to clang's first
+//! error: names (identifiers or keywords) with optional arguments, separated by commas, then `))`
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-attribute-bad-byte")]
+def private attribute_list(var p : CParser) {
+    while (!p.failed) {
+        if (accept(p, CTok.COMMA)) {
+            continue
+        }
+        break if (p.unit.toks[p.pos].sym < 0)
+        var name = c_spelling(p.unit, p.pos)
+        if (length(name) > 4 && starts_with(name, "__") && ends_with(name, "__")) {
+            name = slice(name, 2, length(name) - 2)
+        }
+        let written = c_spelling(p.unit, p.pos)
+        p.pos++
+        if (accept(p, CTok.LPAREN)) {
+            attribute_arguments(p, name, written)
+        }
+        break if (kind(p) != int(CTok.COMMA))
+    }
+    for (_ in range(2)) {
+        if (!p.failed && !accept(p, CTok.RPAREN)) {
+            missing(p, "expected ')'")
+        }
+    }
+    if (!p.failed) {
+        stop(p, "expected ')'")
+    }
+}
+
+//! the arguments of attribute `name` (`written` as spelled), the cursor past their `(`: a string
+//! literal where clang's table wants one, a type name for a type-argument attribute, `availability`'s
+//! own clauses, an assignment expression elsewhere
+def private attribute_arguments(var p : CParser; name, written : string) {
+    if (key_exists(ATTR_TYPE_ARGS, name)) {
+        c_type_name(p)
+        if (!p.failed && kind(p) == int(CTok.UNKNOWN)) {
+            stop(p, "expected ')'")
+        }
+    } else {
+        let strings = ATTR_STRING_ARGS?[name] ?? 0u
+        var arg = 0u
+        while (!p.failed && !(arg == 0u && kind(p) == int(CTok.RPAREN))) {
+            let as_string = arg < 32u && (strings & (1u << arg)) != 0u
+            if (name == "availability") {
+                availability_argument(p, arg)
+            } elif (as_string && kind(p) == int(CTok.STRING_LITERAL)) {
+                string_literal(p)
+            } elif (as_string) {
+                stop(p, "expected string literal as argument of '{written}' attribute")
+            } else {
+                c_assignment(p)
+            }
+            break if (p.failed || !accept(p, CTok.COMMA))
+            arg++
+        }
+    }
+    if (!p.failed && !accept(p, CTok.RPAREN)) {
+        missing(p, "expected ')'")
+    }
+}
+
+//! one clause of `availability(platform, introduced=V, ...)`: the platform name first, then a
+//! clause's keyword and its version or message, with clang's texts at a bad byte: after the
+//! platform a missing `,` at the end of the token before, after any other clause `expected ')'`
+def private availability_argument(var p : CParser; arg : uint) {
+    if (arg == 0u && kind(p) != int(CTok.IDENTIFIER)) {
+        stop(p, "expected a platform name, e.g., 'macos'")
+        return
+    } elif (arg == 0u) {
+        p.pos++
+    } elif (kind(p) != int(CTok.IDENTIFIER)) {
+        stop(p, "expected 'introduced', 'deprecated', or 'obsoleted'")
+        return
+    } else {
+        let keyword = c_spelling(p.unit, p.pos)
+        p.pos++
+        let message = keyword == "message" || keyword == "replacement"
+        if (accept(p, CTok.ASSIGN) && kind(p) == int(CTok.UNKNOWN)) {
+            stop(p, message ? "expected string literal for optional message in 'availability' attribute"
+                : "expected a version of the form 'major[.minor[.subminor]]'")
+            return
+        } elif (p.unit.toks[p.pos - 1].kind == int(CTok.ASSIGN)) {
+            c_assignment(p)
+        }
+    }
+    if (!p.failed && kind(p) == int(CTok.UNKNOWN) && arg == 0u) {
+        missing(p, "expected ','")
+    } elif (!p.failed && kind(p) == int(CTok.UNKNOWN)) {
+        stop(p, "expected ')'")
+    }
+}
+
+//! whether the `(` at token `first` is balanced before the end of input
+def private closes_before_end(p : CParser; first : int) : bool {
+    var depth = 0
+    for (t in range(first, length(p.unit.toks))) {
+        let k = p.unit.toks[t].kind
+        return false if (k == int(CTok.EOF))
+        depth += k == int(CTok.LPAREN) ? 1 : k == int(CTok.RPAREN) ? -1 : 0
+        return true if (depth == 0)
+    }
+    return false
 }
 
 //! the token that closes the `open` at the cursor, counting `open` and `close`, the cursor past
@@ -257,7 +603,7 @@ def private enumerators(var p : CParser) : int {
     var list = CList()
     while (!p.failed) {
         if (kind(p) != int(CTok.IDENTIFIER)) {
-            fail(p, "an enumerator")
+            fail(p, "an enumerator", "expected identifier")
             break
         }
         let at = p.pos
@@ -265,6 +611,10 @@ def private enumerators(var p : CParser) : int {
         p.pos++
         let attrs = attributes(p)
         let value = accept(p, CTok.ASSIGN) ? c_constant_expression(p) : -1
+        if (!p.failed && kind(p) == int(CTok.UNKNOWN)) {
+            stop(p, value < 0 ? "expected '= constant-expression' or end of enumerator definition" : "expected '\}' or ','")
+            break
+        }
         c_declare(p, name, CBinding.ORDINARY)
         c_append(p.ast, list, node(p, CNode.ENUMERATOR, at, 0, name, value, attrs))
         break if (!accept(p, CTok.COMMA) || kind(p) == int(CTok.RBRACE))
@@ -279,8 +629,13 @@ def private enumerators(var p : CParser) : int {
 [arch(at="ARCHITECTURE_PARSER.md#c-records")]
 def private member_declarations(var p : CParser) : int {
     var list = CList()
-    while (!p.failed && kind(p) != int(CTok.RBRACE)) {
-        if (accept(p, CTok.SEMI)) {
+    while (!p.failed && kind(p) != int(CTok.RBRACE) && !closes_at_end(p, CTok.RBRACE)) {
+        if (pass_pragmas(p, CFpPlace.none, true, false)) {
+            continue
+        } elif (annot(p) == CAnnot.fp || annot(p) == CAnnot.ms_struct || annot(p) == CAnnot.loop) {
+            stop(p, "this pragma cannot appear in struct declaration")
+            break
+        } elif (accept(p, CTok.SEMI)) {
             continue
         } elif (kind(p) == int(CTok.STATIC_ASSERT)) {
             c_append(p.ast, list, static_assert_decl(p))
@@ -295,19 +650,23 @@ def private member_declarations(var p : CParser) : int {
         var typed = false
         let specs = specifiers(p, CSpecifiers.TYPE_NAME, typed)
         if (specs < 0) {
-            fail(p, "a member declaration")
+            fail(p, "a member declaration", "type name requires a specifier or qualifier")
             break
         } elif (!typed && !(kind(p) == int(CTok.SEMI) && attributes_only(p.ast, specs))) {
-            untyped(p, specs_at)
+            untyped(p, specs_at, "expected member name or ';' after declaration specifiers")
             break
         }
         var members = CList()
         var first = true
-        var more = kind(p) != int(CTok.SEMI)
+        var more = kind(p) != int(CTok.SEMI) && !closes_at_end(p, CTok.SEMI)
         while (!p.failed && more) {
             var attrs = CList()
             c_append(p.ast, attrs, first ? -1 : attributes(p))
             let member_at = p.pos
+            if (kind(p) == int(CTok.UNKNOWN)) {
+                stop(p, "expected member name or ';' after declaration specifiers")
+                break
+            }
             let d = kind(p) == int(CTok.COLON) ? -1 : declarator(p, CDeclarator.NAMED)
             array_context(p, d, false)
             break if (identifier_list_refused(p, d))
@@ -315,9 +674,9 @@ def private member_declarations(var p : CParser) : int {
             c_append(p.ast, attrs, attributes(p))
             c_append(p.ast, members, node(p, CNode.MEMBER_DECLARATOR, member_at, 0, d, width, attrs.head))
             first = false
-            more = accept(p, CTok.COMMA)
+            more = accept(p, CTok.COMMA) && !closes_at_end(p, CTok.SEMI)
         }
-        take(p, CTok.SEMI)
+        take_semi(p, "at end of declaration list")
         c_append(p.ast, list, node(p, CNode.MEMBER_DECL, at, extension, specs, members.head))
     }
     return list.head
@@ -347,8 +706,16 @@ def private tag_specifier(var p : CParser) : int {
         leave(p)
         has_body = 1
         c_append(p.ast, attrs, attributes(p))
+        if (kind(p) == int(CTok.UNKNOWN)) {
+            missing(p, "expected ';' after {c_kind_name(k)}")
+            return -1
+        }
+    } elif (tag < 0 && kind(p) == int(CTok.UNKNOWN) && k != int(CTok.ENUM)) {
+        p.pos = at
+        stop(p, "declaration of anonymous {c_kind_name(k)} must be a definition")
+        return -1
     } elif (tag < 0) {
-        fail(p, "a tag name or '\{' after '{c_kind_name(k)}'")
+        fail(p, "a tag name or '\{' after '{c_kind_name(k)}'", "expected identifier or '\{'")
         return -1
     }
     let is_enum = k == int(CTok.ENUM)
@@ -365,7 +732,7 @@ def private typeof_or_alignas(var p : CParser) : int {
     take(p, CTok.LPAREN)
     var n = -1
     if (type_starts_at(p, p.pos)) {
-        let t = c_type_name(p)
+        let t = c_type_name(p, true)
         n = node(p, is_typeof ? CNode.SPEC_TYPEOF_TYPE : CNode.SPEC_ALIGNAS_TYPE, at, 0, t)
     } else {
         let e = is_typeof ? c_expression(p) : c_constant_expression(p)
@@ -455,6 +822,7 @@ def private specifiers(var p : CParser; place : CSpecifiers; var typed : bool&) 
     var set = 0
     var storage = 0
     while (!p.failed) {
+        continue if (pass_pragmas(p, CFpPlace.none, false, false))
         let k = kind(p)
         let is_storage = k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)
         if (is_storage && place == CSpecifiers.PARAMETER && k != int(CTok.REGISTER)) {
@@ -512,7 +880,13 @@ def private specifiers(var p : CParser; place : CSpecifiers; var typed : bool&) 
 
 //! the refusal of a specifier list starting at token `at` that holds no type specifier: C99 has no
 //! implicit `int`
-def private untyped(var p : CParser; at : int) {
+//! a specifier list with no type specifier, refused at its first token `at`; a bad byte where the
+//! type specifier would stand is clang's error first, `bad` its text at the bad byte
+def private untyped(var p : CParser; at : int; bad : string) {
+    if (kind(p) == int(CTok.UNKNOWN)) {
+        stop(p, bad)
+        return
+    }
     p.pos = at
     refuse(p, "a specifier list with no type specifier")
 }
@@ -542,7 +916,8 @@ enum CDeclarator {
 }
 
 //! the `(` at the cursor opens a nested declarator, not a parameter list: decided by the first
-//! token past any attributes after it
+//! token past any attributes after it; a bad byte there opens a nested one, as clang reads a `(` no
+//! parameter starts
 [arch(at="ARCHITECTURE_PARSER.md#c-type-names")]
 def private nested_paren(p : CParser; mode : CDeclarator) : bool {
     return true if (mode == CDeclarator.NAMED)
@@ -559,7 +934,7 @@ def private nested_paren(p : CParser; mode : CDeclarator) : bool {
     }
     let tok = p.unit.toks[min(at, p.last)]
     let k = tok.kind
-    return (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET)
+    return (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.UNKNOWN)
         || (mode == CDeclarator.EITHER && k == int(CTok.IDENTIFIER) && !c_is_typedef(p, tok.sym)))
 }
 
@@ -579,12 +954,18 @@ def c_declarator_name(ast : CAst; d : int) : int {
     return name < 0 ? -1 : ast.nodes[name].a
 }
 
+//! The token of the name a declarator declares, -1 for an abstract one.
+def c_declarator_name_tok(ast : CAst; d : int) : int {
+    let name = name_node(ast, d)
+    return name < 0 ? -1 : ast.nodes[name].tok
+}
+
 //! an old-style identifier list (C11 6.7.6.3p3) at the cursor into node `f`, its names ordinary
 def private identifier_list(var p : CParser; f : int) {
     var list = CList()
     while (!p.failed) {
         if (kind(p) != int(CTok.IDENTIFIER) || c_is_typedef(p, sym(p))) {
-            fail(p, "a parameter name")
+            fail(p, "a parameter name", "expected identifier")
             break
         }
         c_append(p.ast, list, node(p, CNode.IDENT_PARAM, p.pos, 0, sym(p)))
@@ -634,10 +1015,10 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
             var typed = false
             let specs = specifiers(p, CSpecifiers.PARAMETER, typed)
             if (specs < 0) {
-                fail(p, "a parameter declaration")
+                fail(p, "a parameter declaration", "expected parameter declarator")
                 break
             } elif (!typed) {
-                untyped(p, at)
+                untyped(p, at, "type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
                 break
             }
             let d = declarator(p, CDeclarator.EITHER)
@@ -645,7 +1026,7 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
             c_declare(p, c_declarator_name(p.ast, d), CBinding.ORDINARY)
             let attrs = attributes(p)
             c_append(p.ast, list, node(p, CNode.PARAM, at, 0, specs, d, attrs))
-            break if (!accept(p, CTok.COMMA))
+            break if (!accept(p, CTok.COMMA) || closes_at_end(p, CTok.RPAREN))
         }
         keep_prototype_scope(p, f)
         c_scope_close(p)
@@ -707,8 +1088,7 @@ def private declarator_suffixes(var p : CParser; first : int; mode : CDeclarator
             } elif (kind(p) != int(CTok.RBRACKET)) {
                 size = c_assignment(p)
             }
-            take(p, CTok.RBRACKET)
-            inner = node(p, CNode.D_ARRAY, at, flags, inner, size, quals)
+            inner = closing(p, CTok.RBRACKET, node(p, CNode.D_ARRAY, at, flags, inner, size, quals))
             p.ast.nodes[inner].d = bracket
         } elif (accept(p, CTok.LPAREN)) {
             let n = node(p, CNode.D_FUNCTION, at, 0, inner)
@@ -746,23 +1126,25 @@ def private declarator(var p : CParser; mode : CDeclarator) : int {
         take(p, CTok.RPAREN)
         leave(p)
     } elif (mode == CDeclarator.NAMED) {
-        fail(p, "a declarator")
+        fail(p, "a declarator", "expected identifier or '('")
         return -1
     }
     return declarator_suffixes(p, inner, mode)
 }
 
-//! A type name at the cursor (C11 6.7.7): specifiers and qualifiers, then an abstract declarator.
-def c_type_name(var p : CParser) : int {
+//! A type name at the cursor (C11 6.7.7): specifiers and qualifiers, then an abstract declarator;
+//! `in_parens` when a `)` closes it (a cast, `sizeof`, `typeof`), whose missing type at a bad byte is
+//! clang's `expected ')'`, not `expected a type`
+def c_type_name(var p : CParser; in_parens : bool = false) : int {
     let at = p.pos
     return -1 if (!enter(p))
     var typed = false
     let specs = specifiers(p, CSpecifiers.TYPE_NAME, typed)
     var n = -1
     if (specs < 0) {
-        fail(p, "a type name")
+        fail(p, "a type name", "expected a type")
     } elif (!typed) {
-        untyped(p, at)
+        untyped(p, at, in_parens ? "expected ')'" : "expected a type")
     } else {
         let d = declarator(p, CDeclarator.ABSTRACT)
         array_context(p, d, false)
@@ -772,10 +1154,33 @@ def c_type_name(var p : CParser) : int {
     return n
 }
 
-//! one string literal expression: adjacent literals, left for a later pass to join
+//! the encoding string literal token `t` names by its prefix: 0 an ordinary one (a raw one too),
+//! 1 `u8`, 2 `u`, 3 `U`, 4 `L`
+def private literal_prefix(p : CParser; t : int) : int {
+    let first = c_byte(p.unit, t, 0)
+    if (first == 'L') {
+        return 4
+    } elif (first == 'U') {
+        return 3
+    } elif (first == 'u') {
+        return c_byte(p.unit, t, 1) == '8' ? 1 : 2
+    }
+    return 0
+}
+
+//! one string literal expression: adjacent literals, left for a later pass to join; their encoding is
+//! the one their prefixed literals name, and a prefix that differs from an earlier one is clang's
+//! concatenation error at its literal
 def private string_literal(var p : CParser) : int {
     let at = p.pos
+    var prefix = 0
     while (kind(p) == int(CTok.STRING_LITERAL)) {
+        let own = literal_prefix(p, p.pos)
+        if (own != 0 && prefix != 0 && own != prefix) {
+            stop(p, "unsupported non-standard concatenation of string literals")
+            return -1
+        }
+        prefix = own != 0 ? own : prefix
         p.pos++
     }
     return node(p, CNode.STRING, at, 0, at, p.pos - at)
@@ -788,7 +1193,7 @@ def private designators(var p : CParser; gnu_range : bool) : int {
         let at = p.pos
         if (accept(p, CTok.PERIOD)) {
             if (kind(p) != int(CTok.IDENTIFIER)) {
-                fail(p, "a member name")
+                fail(p, "a member name", gnu_range ? "expected a field designator, such as '.field = 4'" : "expected identifier")
                 break
             }
             c_append(p.ast, list, node(p, CNode.DESIG_FIELD, at, 0, sym(p)))
@@ -815,19 +1220,73 @@ def private init_list(var p : CParser) : int {
         let item_at = p.pos
         var desigs = designators(p, true)
         if (desigs >= 0) {
-            take(p, CTok.ASSIGN)
+            take(p, CTok.ASSIGN, "expected '=' or another designator")
         } elif (kind(p) == int(CTok.IDENTIFIER) && kind_at(p, 1) == int(CTok.COLON)) {
             // the old GNU `member:`, the designator `.member =`
             desigs = node(p, CNode.DESIG_FIELD, p.pos, 0, sym(p))
             p.pos += 2
         }
-        let value = kind(p) == int(CTok.LBRACE) ? init_list(p) : c_assignment(p)
-        c_append(p.ast, items, node(p, CNode.INIT_ITEM, item_at, 0, desigs, value))
+        let run = desigs < 0 ? embed_item(p) : 0
+        if (run > 0) {
+            embed_items(p, items, run)
+        } else {
+            let value = kind(p) == int(CTok.LBRACE) ? init_list(p) : c_assignment(p)
+            c_append(p.ast, items, node(p, CNode.INIT_ITEM, item_at, 0, desigs, value))
+        }
         break if (!accept(p, CTok.COMMA))
     }
-    take(p, CTok.RBRACE)
     leave(p)
-    return node(p, CNode.INIT_LIST, at, 0, items.head)
+    return closing(p, CTok.RBRACE, node(p, CNode.INIT_LIST, at, 0, items.head))
+}
+
+//! the count of numbers of the `#embed` byte list the cursor starts: clang's `EmbedExpr`, an
+//! initializer item of its own; 0 for any other token
+[arch(at="ARCHITECTURE_INITS.md#c-inits-embed")]
+def private embed_item(p : CParser) : int {
+    let first = p.unit.toks[p.pos]
+    return 0 if (first.kind != int(CTok.INT_CONSTANT) || first.spelled != PpSpelled.source)
+    for (run in p.unit.pp.embed_runs) {
+        if (run.buffer == first.buffer && run.first == first.at) {
+            var t = p.pos
+            var count = 1
+            while (t < p.last && p.unit.toks[t].buffer == run.buffer && p.unit.toks[t].at + p.unit.toks[t].len < run.stop) {
+                t++
+                count += p.unit.toks[t].kind == int(CTok.INT_CONSTANT) ? 1 : 0
+            }
+            return count
+        }
+    }
+    return 0
+}
+
+//! `file:line:col` of the `#` of the `#embed` whose byte list token `t` starts - clang's place of the
+//! `EmbedExpr` it makes; `t`'s own place for any other token
+[arch(at="ARCHITECTURE_INITS.md#c-inits-embed")]
+def c_embed_where(p : CParser; t : int) : string {
+    let first = p.unit.toks[t]
+    for (run in p.unit.pp.embed_runs) {
+        if (first.spelled == PpSpelled.source && run.buffer == first.buffer && run.first == first.at) {
+            return "{c_file_name(p.unit, first.file)}:{first.line + run.hash_lines}:{run.hash_col}"
+        }
+    }
+    return c_where(p.unit, t)
+}
+
+//! the `count` numbers of the `#embed` byte list at the cursor as items of `items`, the first
+//! marked with the count (a one-byte list's number marked an `unsigned char` literal); the item
+//! ends there, so a token after it other than `,` or `}` is clang's `expected '}'`
+def private embed_items(var p : CParser; var items : CList; count : int) {
+    for (k in range(count)) {
+        if (k > 0) {
+            p.pos++
+        }
+        let value = node(p, CNode.INT, p.pos, count == 1 ? 1 : 0, p.pos)
+        c_append(p.ast, items, node(p, CNode.INIT_ITEM, p.pos, k == 0 ? count : 0, -1, value))
+        p.pos++
+    }
+    if (kind(p) != int(CTok.COMMA) && kind(p) != int(CTok.RBRACE)) {
+        stop(p, "expected '\}'")
+    }
 }
 
 def private postfix(var p : CParser; first : int) : int {
@@ -837,8 +1296,7 @@ def private postfix(var p : CParser; first : int) : int {
         let k = kind(p)
         if (accept(p, CTok.LBRACKET)) {
             let index = c_expression(p)
-            take(p, CTok.RBRACKET)
-            lhs = node(p, CNode.INDEX, at, 0, lhs, index)
+            lhs = closing(p, CTok.RBRACKET, node(p, CNode.INDEX, at, 0, lhs, index))
         } elif (accept(p, CTok.LPAREN)) {
             var args = CList()
             if (kind(p) != int(CTok.RPAREN)) {
@@ -847,12 +1305,11 @@ def private postfix(var p : CParser; first : int) : int {
                     c_append(p.ast, args, c_assignment(p))
                 }
             }
-            take(p, CTok.RPAREN)
-            lhs = node(p, CNode.CALL, at, 0, lhs, args.head)
+            lhs = closing(p, CTok.RPAREN, node(p, CNode.CALL, at, 0, lhs, args.head))
         } elif (k == int(CTok.PERIOD) || k == int(CTok.ARROW)) {
             p.pos++
             if (kind(p) != int(CTok.IDENTIFIER)) {
-                fail(p, "a member name")
+                fail(p, "a member name", "expected identifier")
                 break
             }
             lhs = node(p, CNode.MEMBER, at, k, lhs, sym(p))
@@ -877,10 +1334,14 @@ def private compound_literal(var p : CParser; at, t : int) : int {
 def private offsetof_expr(var p : CParser; at : int) : int {
     take(p, CTok.LPAREN)
     let t = c_type_name(p)
+    if (!p.failed && kind(p) == int(CTok.UNKNOWN)) {
+        missing(p, "expected ','")
+        return -1
+    }
     take(p, CTok.COMMA)
     var path = CList()
     if (kind(p) != int(CTok.IDENTIFIER)) {
-        fail(p, "a member name")
+        fail(p, "a member name", "expected identifier")
         return -1
     }
     c_append(p.ast, path, node(p, CNode.DESIG_FIELD, p.pos, 0, sym(p)))
@@ -911,8 +1372,7 @@ def private primary(var p : CParser) : int {
         }
         p.pos++
         let e = c_expression(p)
-        take(p, CTok.RPAREN)
-        return node(p, CNode.PAREN, at, 0, e)
+        return closing(p, CTok.RPAREN, node(p, CNode.PAREN, at, 0, e))
     } elif (k == int(CTok.VA_ARG)) {
         p.pos++
         take(p, CTok.LPAREN)
@@ -928,7 +1388,7 @@ def private primary(var p : CParser) : int {
         p.pos++
         take(p, CTok.LPAREN)
         let first = c_type_name(p)
-        take(p, CTok.COMMA)
+        take(p, CTok.COMMA, "expected ')'")
         let second = c_type_name(p)
         take(p, CTok.RPAREN)
         return node(p, CNode.TYPES_COMPATIBLE, at, 0, first, second)
@@ -937,7 +1397,7 @@ def private primary(var p : CParser) : int {
     if (!empty(what)) {
         refuse(p, what)
     } else {
-        fail(p, "an expression")
+        fail(p, "an expression", "expected expression")
     }
     return -1
 }
@@ -951,7 +1411,7 @@ def private size_or_align(var p : CParser; at, k : int) : int {
     if (kind(p) == int(CTok.LPAREN) && type_starts_at(p, p.pos + 1)) {
         let lp = p.pos
         p.pos++
-        let t = c_type_name(p)
+        let t = c_type_name(p, true)
         take(p, CTok.RPAREN)
         if (kind(p) != int(CTok.LBRACE)) {
             return node(p, is_size ? CNode.SIZEOF_TYPE : CNode.ALIGNOF_TYPE, at, op, t)
@@ -970,7 +1430,7 @@ def private paren_compound_literal(var p : CParser) : int {
     let at = p.pos
     return -1 if (!enter(p))
     p.pos++
-    let t = c_type_name(p)
+    let t = c_type_name(p, true)
     take(p, CTok.RPAREN)
     var n = -1
     if (kind(p) == int(CTok.LBRACE)) {
@@ -1026,7 +1486,7 @@ def private cast_expr(var p : CParser) : int {
     let at = p.pos
     return -1 if (!enter(p))
     p.pos++
-    let t = c_type_name(p)
+    let t = c_type_name(p, true)
     take(p, CTok.RPAREN)
     var n = -1
     if (kind(p) == int(CTok.LBRACE)) {
@@ -1074,12 +1534,32 @@ def private reduce(var p : CParser) {
     p.operands[top - 1] = n
 }
 
+//! the cursor at a prefix's end (`c_parse_prefix`)
+def private at_prefix_end(p : CParser) : bool => p.prefix && kind(p) == int(CTok.EOF)
+
+//! the operands `waiting` a prefix's end leaves before an operator's right operand, each read whole,
+//! as one open node (`CParser.open_nodes`) of kind `CALL`, its first operand the callee and the rest
+//! the arguments: the builder builds each and no operator over them, as clang's Sema built each and
+//! none of the operators waiting on them
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
+def private cut_operands(var p : CParser; waiting : array<int>) : int {
+    var rest = CList()
+    for (i in range(1, length(waiting))) {
+        c_append(p.ast, rest, waiting[i])
+    }
+    let n = node(p, CNode.CALL, p.pos, 0, empty(waiting) ? -1 : waiting[0], rest.head)
+    p.open_nodes[n] = true
+    return n
+}
+
 //! the left-associative binary operators by operator precedence over explicit stacks, so a binary
 //! expression of any shape costs no recursion: an operator waits on `p.operators` until one that
 //! binds no tighter follows it
 [arch(at="ARCHITECTURE_PARSER.md#c-expressions")]
 def private binary(var p : CParser) : int {
     let base = length(p.operators)
+    let base_operands = length(p.operands)
+    return cut_operands(p, array<int>()) if (at_prefix_end(p))
     let first = cast_expr(p)
     p.operands |> push(first)
     while (!p.failed) {
@@ -1091,6 +1571,12 @@ def private binary(var p : CParser) : int {
         }
         p.operators |> push(k)
         p.pos++
+        if (at_prefix_end(p)) {
+            var inscope waiting <- [for (i in range(base_operands, length(p.operands))); p.operands[i]]
+            p.operands |> resize(base_operands)
+            p.operators |> resize(base)
+            return cut_operands(p, waiting)
+        }
         let operand = cast_expr(p)
         p.operands |> push(operand)
     }
@@ -1105,6 +1591,7 @@ def private binary(var p : CParser) : int {
 def private conditional(var p : CParser) : int {
     let c = binary(p)
     return c if (p.failed || !accept(p, CTok.QUESTION))
+    return cut_operands(p, [c]) if (at_prefix_end(p))
     let then_value = kind(p) != int(CTok.COLON) ? c_expression(p) : -1
     take(p, CTok.COLON)
     return -1 if (!enter(p))
@@ -1149,11 +1636,49 @@ def c_expression(var p : CParser) : int {
     return lhs
 }
 
-//! The end of the unit at the cursor, or an error naming the token there.
+//! The constructs complete when the first error was raised (`cut`) read again as a unit: the tokens
+//! the parser took before it, else the tokens before the item it was reading, each construct left open
+//! closed where the prefix ends (`closes_at_end`); the unit node, -1 when nothing comes before the error
+//! or neither prefix parses. The tokens and the tree are the prefix's; the error and its place stay the
+//! unit's.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
+def c_parse_prefix(var p : CParser; msvc : bool) : int {
+    return -1 if (!p.failed)
+    let failed_at = p.failed_at
+    let err = p.err
+    let cut = p.cut
+    let refusal = p.refusal
+    var inscope whole <- p.unit.toks
+    var u = -1
+    for (n in fixed_array(cut.y, cut.x)) {
+        continue if (n <= 0 || u >= 0)
+        p.unit.toks |> clear()
+        p.unit.toks |> reserve(n + 1)
+        for (t in range(n)) {
+            p.unit.toks |> push(whole[t])
+        }
+        p.unit.toks |> push(whole[length(whole) - 1])
+        p.refusal = ""
+        parser_reset(p, true, msvc)
+        p.prefix = true
+        let at = c_unit(p)
+        p.prefix = false
+        u = p.failed ? -1 : at
+    }
+    p.failed = true
+    p.failed_at = failed_at
+    p.err = err
+    p.cut = cut
+    p.refusal = refusal
+    return u
+}
+
+//! The end of the unit at the cursor, or an error naming the token there, then a held refusal.
 def c_expect_end(var p : CParser) {
     if (!p.failed && kind(p) != int(CTok.EOF)) {
         fail(p, "end of input")
     }
+    raise_refusal(p)
 }
 
 //! The function declarator a declarator applies to its name through parentheses only: the one a
@@ -1205,36 +1730,41 @@ def private static_assert_decl(var p : CParser) : int {
     take(p, CTok.LPAREN)
     let condition = c_constant_expression(p)
     var message = -1
-    if (accept(p, CTok.COMMA)) {
+    if (!p.failed && kind(p) == int(CTok.UNKNOWN)) {
+        missing(p, "expected ','")
+        return -1
+    } elif (accept(p, CTok.COMMA)) {
         if (kind(p) != int(CTok.STRING_LITERAL)) {
-            fail(p, "a string literal")
+            fail(p, "a string literal", "expected string literal for diagnostic message in static_assert")
             return -1
         }
         message = string_literal(p)
     }
     take(p, CTok.RPAREN)
-    take(p, CTok.SEMI)
+    take_semi(p, "after '_Static_assert'")
     return node(p, CNode.STATIC_ASSERT, at, 0, condition, message)
 }
 
-//! adjacent string literals at the cursor, none of them prefixed, as one string node: the text an
-//! asm label, template, constraint or clobber takes (clang takes no wide or Unicode one there); -1
-//! and an error otherwise, the refusal naming `place`
-def private unprefixed_literal(var p : CParser; place : string) : int {
+//! adjacent string literals at the cursor as one string node, ordinary or raw: the text an asm
+//! label, template, constraint or clobber takes; -1 and clang's error at the token after them for
+//! a wide or a Unicode one
+def private asm_literal(var p : CParser) : int {
     if (kind(p) != int(CTok.STRING_LITERAL)) {
-        fail(p, "a string literal")
+        fail(p, "a string literal", "expected string literal in 'asm'")
         return -1
     }
     let at = p.pos
-    while (kind(p) == int(CTok.STRING_LITERAL) && c_byte(p.unit, p.pos, 0) == '"') {
-        p.pos++
+    let n = string_literal(p)
+    return -1 if (p.failed)
+    var prefix = 0
+    for (t in range(at, p.pos)) {
+        prefix = max(prefix, literal_prefix(p, t))
     }
-    if (kind(p) == int(CTok.STRING_LITERAL)) {
-        refuse(p, "a prefixed string literal in {place}")
+    if (prefix != 0) {
+        stop(p, "cannot use {prefix == 4 ? "wide" : "unicode"} string literal in 'asm'")
         return -1
     }
-    p.pos = at
-    return string_literal(p)
+    return n
 }
 
 //! a declarator's tail after it: a GNU asm label `__asm__("name")`, then attributes; `before` holds
@@ -1245,7 +1775,7 @@ def private init_declarator(var p : CParser; d, before : int) : int {
         let at = p.pos
         p.pos++
         take(p, CTok.LPAREN)
-        let name = unprefixed_literal(p, "an asm label")
+        let name = asm_literal(p)
         return -1 if (name < 0)
         take(p, CTok.RPAREN)
         asm_name = node(p, CNode.ASM_LABEL, at, 0, name)
@@ -1265,7 +1795,13 @@ enum CPlace {
     FILE
     BLOCK
     OLD_STYLE
+    FOR_INIT    //!< a block's declaration as the first clause of a `for`
 }
+
+//! clang's error at a bad byte where a `for`'s clause wants its `;`
+let private FOR_SEMI = "expected ';' in 'for' statement specifier"
+
+let private FN_BODY = "expected function body after function declarator"
 
 //! the specifier list `specs` holds attributes only
 def private attributes_only(ast : CAst; specs : int) : bool {
@@ -1280,11 +1816,14 @@ def private attributes_only(ast : CAst; specs : int) : bool {
 //! the first declarator `d` and its init-declarator `id` at file scope start a function definition:
 //! `d` declares a function whose own declarator holds the only identifier list, `id` has no asm
 //! label, the specifiers no `typedef`, and a body follows, or a declaration list after an
-//! identifier list
+//! identifier list; or `d` declares a function with no asm label and a bad byte follows, where clang
+//! wants a body
 [arch(at="ARCHITECTURE_PARSER.md#c-definitions")]
 def private starts_definition(p : CParser; d, id : int; binding : CBinding) : bool {
     let f = c_name_function(p.ast, d)
-    return false if (p.failed || f < 0 || binding != CBinding.ORDINARY || p.ast.nodes[id].c >= 0)
+    return false if (p.failed || f < 0 || p.ast.nodes[id].c >= 0)
+    return true if (kind(p) == int(CTok.UNKNOWN))
+    return false if (binding != CBinding.ORDINARY)
     let ids = identifier_list_in(p.ast, d)
     return false if (ids >= 0 && ids != f)
     let k = kind(p)
@@ -1349,6 +1888,10 @@ def c_parameters_declare(var p : CParser; f : int) {
 //! old-style declaration list types, every name of the identifier list once; then the body
 [arch(at="ARCHITECTURE_PARSER.md#c-definitions")]
 def private definition(var p : CParser; at, extension, specs, id, f : int) : int {
+    if (kind(p) == int(CTok.UNKNOWN)) {
+        stop(p, FN_BODY)
+        return -1
+    }
     var param = p.ast.nodes[f].op == 2 ? -1 : p.ast.nodes[f].b
     while (param >= 0) {
         array_context(p, p.ast.nodes[param].b, true, false)
@@ -1358,23 +1901,63 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
     c_scope_open(p)
     var old = CList()
     if (p.ast.nodes[f].op == 2) {
-        while (!p.failed && kind(p) != int(CTok.LBRACE)) {
+        while (!p.failed && kind(p) != int(CTok.LBRACE) && kind(p) != int(CTok.UNKNOWN)) {
             c_append(p.ast, old, declaration(p, CPlace.OLD_STYLE, f))
         }
         var listed = p.ast.nodes[f].b
         while (!p.failed && listed >= 0) {
-            if (p.ast.nodes[listed].b < 0) {
+            if (p.ast.nodes[listed].b < 0 && kind(p) == int(CTok.UNKNOWN)) {
+                let name = c_symbol_text(p.unit, p.ast.nodes[listed].a)
+                p.pos = p.ast.nodes[listed].tok
+                stop(p, "parameter '{name}' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int")
+            } elif (p.ast.nodes[listed].b < 0) {
                 fail(p, "a declaration of parameter '{c_symbol_text(p.unit, p.ast.nodes[listed].a)}'")
             }
             listed = p.ast.nodes[listed].next
         }
+        if (!p.failed && kind(p) == int(CTok.UNKNOWN)) {
+            stop(p, FN_BODY)
+        }
     }
     c_parameters_declare(p, f)
+    p.body_at = p.pos
     let text = p.failed ? -1 : compound(p)
     c_scope_close(p)
     let n = node(p, CNode.FUNC_DEF, at, extension, specs, id, old.head)
     p.ast.nodes[n].d = text
     return n
+}
+
+//! the `;` ending a declaration where `place` says, clang's text for a missing one by the place
+def private declaration_end(var p : CParser; place : CPlace) {
+    if (place == CPlace.FOR_INIT) {
+        take(p, CTok.SEMI, FOR_SEMI)
+        return
+    }
+    take_semi(p, place == CPlace.FILE ? "after top level declarator" : "at end of declaration")
+}
+
+//! a file-scope asm at the cursor refused, as Dumper A fails it closed, once it is read to its `;`
+//! as clang reads it, so clang's errors in it come first: a qualifier, a bad byte, a wide or Unicode
+//! literal
+def private file_scope_asm(var p : CParser) {
+    let at = p.pos
+    p.pos++
+    let k = kind(p)
+    if (k == int(CTok.VOLATILE) || k == int(CTok.INLINE) || k == int(CTok.GOTO)) {
+        stop(p, "meaningless '{c_spelling(p.unit, p.pos)}' on asm outside function")
+        return
+    }
+    take(p, CTok.LPAREN, "expected '(' after 'asm'")
+    if (!p.failed) {
+        asm_literal(p)
+    }
+    take(p, CTok.RPAREN)
+    take_semi(p, "after top-level asm block")
+    if (!p.failed) {
+        p.pos = at
+        refuse(p, "a file-scope asm")
+    }
 }
 
 //! a declaration at the cursor where `place` says, and its `;`, or a function definition at file
@@ -1390,7 +1973,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
     if (k == int(CTok.STATIC_ASSERT) && place != CPlace.OLD_STYLE) {
         return static_assert_decl(p)
     } elif (k == int(CTok.ASM) && place == CPlace.FILE) {
-        refuse(p, "a file-scope asm")
+        file_scope_asm(p)
         return -1
     } elif (k == int(CTok.SEMI) && place == CPlace.FILE) {
         p.pos++
@@ -1400,10 +1983,10 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
     var typed = false
     let specs = specifiers(p, place == CPlace.OLD_STYLE ? CSpecifiers.PARAMETER : CSpecifiers.DECLARATION, typed)
     if (specs < 0) {
-        fail(p, "a declaration")
+        fail(p, "a declaration", "expected identifier or '('")
         return -1
     } elif (!typed && !((place == CPlace.FILE || extension == 1) && kind(p) == int(CTok.SEMI) && attributes_only(p.ast, specs))) {
-        untyped(p, specs_at)
+        untyped(p, specs_at, "expected identifier or '('")
         return -1
     }
     if (place == CPlace.OLD_STYLE && kind(p) == int(CTok.SEMI)) {
@@ -1414,11 +1997,11 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
     let binding = declares_typedef(p.ast, specs) ? CBinding.TYPEDEF : CBinding.ORDINARY
     var list = CList()
     var first = true
-    var more = kind(p) != int(CTok.SEMI)
+    var more = kind(p) != int(CTok.SEMI) && !closes_at_end(p, CTok.SEMI)
     while (!p.failed && more) {
         let before = first ? -1 : attributes(p)
         let d = declarator(p, CDeclarator.NAMED)
-        array_context(p, d, place != CPlace.BLOCK && place != CPlace.FILE, false)
+        array_context(p, d, place == CPlace.OLD_STYLE, false)
         let id = init_declarator(p, d, before)
         if (first && starts_definition(p, d, id, binding)) {
             if (place == CPlace.FILE) {
@@ -1442,9 +2025,9 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
             }
         }
         c_append(p.ast, list, id)
-        more = accept(p, CTok.COMMA)
+        more = accept(p, CTok.COMMA) && !closes_at_end(p, CTok.SEMI)
     }
-    take(p, CTok.SEMI)
+    declaration_end(p, place)
     return node(p, CNode.DECL, at, extension, specs, list.head)
 }
 
@@ -1455,6 +2038,307 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
 //! identifier list outside one is refused.
 def c_declaration(var p : CParser) : int => declaration(p, CPlace.BLOCK, -1)
 
+//! the annotation of a pragma at the cursor (`CAnnot`), `none` for any other token
+def private annot(p : CParser) : CAnnot => kind(p) == int(CTok.UNKNOWN) ? p.unit.toks[p.pos].annot : CAnnot.none
+
+//! Where clang's parser takes a floating-point pragma's annotation: nowhere, at file scope, at a
+//! compound statement's start.
+enum private CFpPlace {
+    none
+    file
+    compound
+}
+
+//! the pragma annotations at the cursor clang's parser takes here passed by: a pack's, a floating-point
+//! one's at `fp` (file scope and a compound statement's start), acted on (`fp_act`), an `align=` one's when `align` (any
+//! place but declaration specifiers), a `ms_struct` one's when `ms` (file scope, a compound
+//! statement's start, a statement's place); true when one was
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-annotations")]
+def private pass_pragmas(var p : CParser; fp : CFpPlace; align, ms : bool) : bool {
+    let at = p.pos
+    while (annot(p) == CAnnot.pack || (fp != CFpPlace.none && annot(p) == CAnnot.fp) || (align && annot(p) == CAnnot.align) || (ms && annot(p) == CAnnot.ms_struct)) {
+        if (annot(p) == CAnnot.fp) {
+            fp_act(p, fp == CFpPlace.file)
+            break if (p.failed)
+        }
+        p.pos++
+    }
+    return p.pos != at
+}
+
+//! the floating-point pragma whose annotation is at the cursor acted on as clang's Sema acts on it, at
+//! file scope when `file`: the options it sets into `p.fp`, `float_control`'s stack pushed or popped, or
+//! clang's error where the options in force or the place forbid it
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-fp-state")]
+def private fp_act(var p : CParser; file : bool) {
+    let entry = p.unit.toks[p.pos].annot_pragma
+    let fp = p.unit.pp.pragmas[entry].fp
+    p.fp_state = -1
+    if (fp.control != PpFloatControl.none) {
+        float_control_act(p, fp, file)
+    } elif (p.unit.pp.pragmas[entry].head == "STDC") {
+        stdc_act(p, fp)
+    } else {
+        clang_fp_act(p, fp)
+    }
+}
+
+// whether options `o` are precise (clang's `isPreciseFPEnabled`): none of the value-changing ones `float_control(precise, off)` sets
+def private fp_precise(o : CFpOptions) : bool => !o.reassociate && !o.no_signed_zeros && !o.reciprocal && !o.approx_func
+
+// `float_control(precise, on|off)` into `o`, contraction on or fast with it
+def private set_fp_precise(var o : CFpOptions; on : bool) {
+    o.reassociate = !on
+    o.reciprocal = !on
+    o.no_signed_zeros = !on
+    o.no_nans = !on
+    o.no_infs = !on
+    o.approx_func = !on
+    o.contract = on ? PpFpContract.on : PpFpContract.fast
+}
+
+// `#pragma float_control` acted on, at file scope when `file`
+def private float_control_act(var p : CParser; fp : PpFpPragma; file : bool) {
+    let push = fp.control == PpFloatControl.push || fp.control_push
+    if ((push || fp.control == PpFloatControl.pop) && !file) {
+        stop(p, "'#pragma float_control push/pop' can only appear at file or namespace scope or within a language linkage specification")
+        return
+    } elif (fp.control == PpFloatControl.precise && !fp.control_on && c_fp_exceptions(p.fp) == PpFpExceptions.strict) {
+        stop(p, "'#pragma float_control(precise, off)' is illegal when except is enabled")
+        return
+    } elif (fp.control == PpFloatControl.precise && !fp.control_on && p.fp.fenv_access) {
+        stop(p, "'#pragma float_control(precise, off)' is illegal when fenv_access is enabled")
+        return
+    } elif (fp.control == PpFloatControl.except && fp.control_on && !fp_precise(p.fp)) {
+        stop(p, "'#pragma float_control(except, on)' is illegal when precise is disabled")
+        return
+    }
+    if (push) {
+        p.fp_pushed |> push(p.fp)
+    }
+    if (fp.control == PpFloatControl.precise) {
+        set_fp_precise(p.fp, fp.control_on)
+    } elif (fp.control == PpFloatControl.except) {
+        p.fp.exceptions = fp.control_on ? PpFpExceptions.strict : PpFpExceptions.ignore
+    } elif (fp.control == PpFloatControl.pop && !empty(p.fp_pushed)) {
+        p.fp = p.fp_pushed[length(p.fp_pushed) - 1]
+        p.fp_pushed |> pop()
+    }
+}
+
+// a `#pragma STDC` switch or `FENV_ROUND` acted on
+def private stdc_act(var p : CParser; fp : PpFpPragma) {
+    if (fp.fenv_access == PpFpSwitch.on && !fp_precise(p.fp)) {
+        stop(p, "'#pragma STDC FENV_ACCESS ON' is illegal when precise is disabled")
+        return
+    }
+    if (fp.contract != PpFpContract.unset) {
+        p.fp.contract = fp.contract
+    }
+    if (fp.fenv_access != PpFpSwitch.unset) {
+        p.fp.fenv_access = fp.fenv_access == PpFpSwitch.on
+    }
+    if (fp.cx_limited_range != PpFpSwitch.unset) {
+        p.fp.cx_limited_range = fp.cx_limited_range == PpFpSwitch.on
+    }
+    if (fp.round != PpFpRound.unset) {
+        p.fp.round = fp.round
+    }
+}
+
+// a `#pragma clang fp` acted on, its options in the order clang's parser hands them to Sema: reassociate,
+// reciprocal, contract, exceptions, eval_method
+def private clang_fp_act(var p : CParser; fp : PpFpPragma) {
+    if (p.fp_eval_set && (fp.reassociate == PpFpSwitch.on || fp.reciprocal == PpFpSwitch.on)) {
+        let option = fp.reassociate == PpFpSwitch.on ? "reassociate" : "reciprocal"
+        stop(p, "'#pragma clang fp eval_method' cannot be used with '#pragma clang fp {option}'")
+        return
+    }
+    if (fp.reassociate != PpFpSwitch.unset) {
+        p.fp.reassociate = fp.reassociate == PpFpSwitch.on
+    }
+    if (fp.reciprocal != PpFpSwitch.unset) {
+        p.fp.reciprocal = fp.reciprocal == PpFpSwitch.on
+    }
+    if (fp.contract != PpFpContract.unset) {
+        p.fp.contract = fp.contract
+    }
+    if (fp.exceptions != PpFpExceptions.unset) {
+        p.fp.exceptions = fp.exceptions
+    }
+    if (fp.eval_method != PpFpEval.unset) {
+        p.fp.eval_method = fp.eval_method
+        p.fp_eval_set = true
+    }
+}
+
+//! the options in force at token `tok`, a compound statement's `{` (past its leading pragmas) or an
+//! external declaration's first token, kept for the builder (`c_fp_at`)
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-fp-state")]
+def private fp_mark(var p : CParser; tok : int) {
+    if (p.fp_state < 0) {
+        p.fp_states |> push(p.fp)
+        p.fp_state = length(p.fp_states) - 1
+    }
+    if (p.fp_state != 0) {
+        p.fp_at[tok] = p.fp_state
+    }
+}
+
+//! a floating-point pragma's annotation at the cursor, which clang's parser takes only at file scope or a
+//! compound statement's start, refused with clang's text
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-annotations")]
+def private misplaced_pragma(var p : CParser) {
+    let entry = p.unit.toks[p.pos].annot_pragma
+    let text = p.unit.pp.pragmas[entry].text
+    let rest = slice(text, find(text, " ") + 1)
+    let word = find(rest, " ") < 0 ? rest : slice(rest, 0, find(rest, " "))
+    let head = p.unit.pp.pragmas[entry].head
+    let name = head == "float_control" ? head : head != "STDC" ? "clang fp" : word == "FP_CONTRACT" ? "fp_contract" : "STDC {word}"
+    stop(p, "'#pragma {name}' can only appear at file scope or at the start of a compound statement")
+}
+
+//! the pragma annotations at a statement's place passed by as clang's parser takes them there: a
+//! pack's, a loop hint's before a loop (`loop_hints`), a floating-point one's refused (`misplaced_pragma`); true
+//! when one was passed
+def private statement_pragmas(var p : CParser) : bool {
+    let passed = pass_pragmas(p, CFpPlace.none, true, true)
+    if (annot(p) == CAnnot.fp) {
+        misplaced_pragma(p)
+    } elif (annot(p) == CAnnot.loop) {
+        loop_hints(p)
+        return true
+    }
+    return passed
+}
+
+// clang's error `what` at column `col` of the line of annotation token `t`
+def private stop_at_hint(var p : CParser; t, col : int; what : string) {
+    if (!p.failed) {
+        failure(p, t, "{c_hint_place(p, t, col)}: {what}")
+    }
+    p.pos = p.last
+}
+
+//! the loop hints at the cursor, at a statement's place, passed by as clang's parser takes them: each
+//! one's operand error first, each count it hands on read as a constant expression to its end (a token
+//! the expression leaves before it clang's warning, passed by), then `expected statement` before a `}`,
+//! clang's error for a statement that is no `for`, `while` or `do`, and their options' check
+//! (`c_loop_hint_conflict`) - by the builder once it has the counts' values when a count is an expression
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-loop-hints")]
+def private loop_hints(var p : CParser) {
+    let first = p.pos
+    var counted = false
+    while (annot(p) == CAnnot.loop) {
+        let pr & = unsafe(p.unit.pp.pragmas[p.unit.toks[p.pos].annot_pragma])
+        if (!empty(pr.hint_error)) {
+            stop_at_hint(p, p.pos, pr.hint_error_col, pr.hint_error)
+            return
+        }
+        p.pos++
+        for (j in range(pr.hint_first, pr.hint_first + pr.hint_count)) {
+            continue if (p.unit.pp.loop_options[j].expr_first < 0)
+            let n = c_constant_expression(p)
+            return if (p.failed)
+            while (annot(p) != CAnnot.hint_end && kind(p) != int(CTok.EOF)) {
+                p.pos++
+            }
+            if (kind(p) == int(CTok.EOF)) {
+                fail(p, "the end of a loop hint's count")
+                return
+            }
+            p.pos++
+            p.hint_values[j] = n
+            counted = true
+        }
+    }
+    let last = p.pos
+    if (kind(p) == int(CTok.RBRACE)) {
+        stop(p, "expected statement")
+        return
+    } elif (kind(p) != int(CTok.FOR) && kind(p) != int(CTok.WHILE) && kind(p) != int(CTok.DO)) {
+        let name = p.unit.pp.pragmas[p.unit.toks[first].annot_pragma].hint
+        stop(p, "expected a for, while, or do-while loop to follow '#pragma {name}'")
+        return
+    } elif (counted) {
+        p.hinted_loops[p.pos] = int2(first, last)
+        return
+    }
+    var opts : array<CLoopHintOption>
+    opts |> reserve(last - first)
+    for (t in range(first, last)) {
+        continue if (annot_at(p, t) != CAnnot.loop)
+        let pr = p.unit.pp.pragmas[p.unit.toks[t].annot_pragma]
+        for (j in range(pr.hint_first, pr.hint_first + pr.hint_count)) {
+            opts |> push(CLoopHintOption(annot = t, option = p.unit.pp.loop_options[j]))
+        }
+    }
+    let conflict = c_loop_hint_conflict(opts)
+    if (!empty(conflict.text)) {
+        p.hint_conflicts[p.pos] = conflict
+    }
+}
+
+//! the statement at the cursor with no label; a loop whose hints' options disagree then raises their
+//! check's error, as clang's Sema checks the hints once the loop is read
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-loop-hints")]
+def private loop_checked(var p : CParser) : int {
+    let at = p.pos
+    let n = unlabeled(p)
+    if (!p.failed && !p.prefix && key_exists(p.hint_conflicts, at)) {
+        let conflict = p.hint_conflicts?[at] ?? (annot = 0, col = 0, text = "")
+        let top = length(p.items) - 1
+        if (top >= 0 && p.items[top] == at) {
+            p.items[top] = p.pos
+        }
+        stop_at_hint(p, conflict.annot, conflict.col, conflict.text)
+    }
+    return n
+}
+
+// the annotation token `t` is, `none` for any other token
+def private annot_at(p : CParser; t : int) : CAnnot => p.unit.toks[t].kind == int(CTok.UNKNOWN) ? p.unit.toks[t].annot : CAnnot.none
+
+//! One option of the loop hints before a loop, as their check reads it: its hint's annotation token
+//! and the option, a count's state taken from its value.
+struct CLoopHintOption {
+    annot : int
+    option : PpLoopOption = PpLoopOption()
+}
+
+//! clang's check of the options of the hints before one loop, in order: a second state or count of
+//! one category a duplicate, a count with a `disable` (or any unroll state) incompatible - the error
+//! text, at column `col` of annotation token `annot`; "" when they agree
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-loop-hints")]
+def c_loop_hint_conflict(opts : array<CLoopHintOption>) : tuple<annot : int; col : int; text : string> {
+    var states, counts : table<string; PpLoopOption>
+    for (h in opts) {
+        let o = h.option
+        let prev = o.numeric ? counts?[o.category] ?? PpLoopOption() : states?[o.category] ?? PpLoopOption()
+        if (o.numeric) {
+            counts[o.category] = o
+        } else {
+            states[o.category] = o
+        }
+        if (!empty(prev.shown)) {
+            return (annot = h.annot, col = o.col, text = "duplicate directives '{prev.shown}' and '{o.shown}'")
+        }
+        let state = states?[o.category] ?? PpLoopOption()
+        let count = counts?[o.category] ?? PpLoopOption()
+        if (!empty(state.shown) && !empty(count.shown) && (o.category == "unroll" || o.category == "unroll_and_jam" || state.disable)) {
+            return (annot = h.annot, col = o.col, text = "incompatible directives '{state.shown}' and '{count.shown}'")
+        }
+    }
+    return (annot = -1, col = 0, text = "")
+}
+
+//! `file:line:col` of column `col` of the line of annotation token `t`, where clang's parser places a
+//! loop hint's errors.
+def c_hint_place(p : CParser; t, col : int) : string {
+    let tok = p.unit.toks[t]
+    return "{c_file_name(p.unit, tok.file)}:{tok.line}:{col}"
+}
+
 //! The unit at the cursor to its end (C11 6.9): its external declarations, function definitions
 //! among them, as the list of a `unit` node. A `;` alone declares nothing and makes no node; a
 //! file-scope asm is refused.
@@ -1463,8 +2347,12 @@ def c_unit(var p : CParser) : int {
     let at = p.pos
     var list = CList()
     while (!p.failed && kind(p) != int(CTok.EOF)) {
+        p.decl_start = p.pos
+        continue if (pass_pragmas(p, CFpPlace.file, true, true))
+        fp_mark(p, p.pos)
         c_append(p.ast, list, declaration(p, CPlace.FILE, -1))
     }
+    raise_refusal(p)
     return node(p, CNode.UNIT, at, 0, list.head)
 }
 
@@ -1503,12 +2391,38 @@ def private compound(var p : CParser) : int {
     let at = p.pos
     return -1 if (!enter(p))
     p.pos++
+    let outer_fp = p.fp
+    let outer_state = p.fp_state
+    let outer_eval = p.fp_eval_set
+    pass_pragmas(p, CFpPlace.compound, true, true)
+    fp_mark(p, at)
     c_scope_open(p)
     var items = CList()
+    let body = p.body_at >= 0
+    let top = length(p.items)
+    if (body) {
+        p.items |> push(p.pos)
+    }
     while (!p.failed && kind(p) != int(CTok.RBRACE) && kind(p) != int(CTok.EOF)) {
+        if (body) {
+            p.items[top] = p.pos
+        }
+        continue if (statement_pragmas(p) || p.failed)
         c_append(p.ast, items, declaration_starts(p) ? declaration(p, CPlace.BLOCK, -1) : statement(p, true))
     }
+    if (body) {
+        p.items[top] = p.pos
+    }
     take(p, CTok.RBRACE)
+    if (body) {
+        p.items |> resize(top)
+    }
+    if (at == p.body_at) {
+        p.body_at = -1
+    }
+    p.fp = outer_fp
+    p.fp_state = outer_state
+    p.fp_eval_set = outer_eval
     c_scope_close(p)
     leave(p)
     return node(p, CNode.COMPOUND, at, 0, items.head)
@@ -1539,11 +2453,11 @@ def private label_at(var p : CParser) : int {
         p.pos++
         let value = c_constant_expression(p)
         let last = accept(p, CTok.ELLIPSIS) ? c_constant_expression(p) : -1
-        take(p, CTok.COLON)
+        take_ending(p, CTok.COLON, "after 'case'")
         return node(p, CNode.CASE, at, 0, value, last)
     } elif (k == int(CTok.DEFAULT)) {
         p.pos++
-        take(p, CTok.COLON)
+        take_ending(p, CTok.COLON, "after 'default'")
         return node(p, CNode.DEFAULT, at)
     }
     return -1
@@ -1571,9 +2485,11 @@ def c_statement(var p : CParser) : int => statement(p, false)
 def private statement(var p : CParser; in_block : bool) : int {
     var first = -1
     var last = -1
+    var passed = statement_pragmas(p)
     while (!p.failed) {
         let n = label_at(p)
         break if (n < 0)
+        passed = statement_pragmas(p)
         if (last >= 0) {
             label_statement(p, last, n)
         } else {
@@ -1582,11 +2498,13 @@ def private statement(var p : CParser; in_block : bool) : int {
         last = n
     }
     return -1 if (p.failed)
-    return unlabeled(p) if (last < 0)
+    return loop_checked(p) if (last < 0)
     if (!in_block) {
-        label_statement(p, last, unlabeled(p))
+        label_statement(p, last, loop_checked(p))
+    } elif (passed && kind(p) == int(CTok.RBRACE)) {
+        stop(p, "expected statement")
     } elif (kind(p) != int(CTok.RBRACE)) {
-        label_statement(p, last, declaration_starts(p) ? declaration(p, CPlace.BLOCK, -1) : unlabeled(p))
+        label_statement(p, last, declaration_starts(p) ? declaration(p, CPlace.BLOCK, -1) : loop_checked(p))
     }
     return first
 }
@@ -1645,11 +2563,17 @@ def private do_statement(var p : CParser) : int {
     p.pos++
     c_scope_open(p)
     let body = secondary(p)
+    if (p.prefix && kind(p) == int(CTok.EOF)) {
+        c_scope_close(p)
+        let n = node(p, CNode.FOR, at)
+        p.ast.nodes[n].d = body
+        return n
+    }
     take(p, CTok.WHILE)
     take(p, CTok.LPAREN)
     let e = c_expression(p)
     take(p, CTok.RPAREN)
-    take(p, CTok.SEMI)
+    take_semi(p, "after do/while statement")
     c_scope_close(p)
     return node(p, CNode.DO, at, 0, body, e)
 }
@@ -1681,15 +2605,15 @@ def private for_statement(var p : CParser) : int {
     take(p, CTok.LPAREN)
     var init = -1
     if (!p.failed && declaration_starts(p)) {
-        init = declaration(p, CPlace.BLOCK, -1)
+        init = declaration(p, CPlace.FOR_INIT, -1)
         for_storage(p, init)
     } elif (!accept(p, CTok.SEMI)) {
         init = c_expression(p)
-        take(p, CTok.SEMI)
+        take(p, CTok.SEMI, FOR_SEMI)
     }
-    let condition = kind(p) == int(CTok.SEMI) ? -1 : c_expression(p)
-    take(p, CTok.SEMI)
-    let step = kind(p) == int(CTok.RPAREN) ? -1 : c_expression(p)
+    let condition = kind(p) == int(CTok.SEMI) || closes_at_end(p, CTok.SEMI) ? -1 : c_expression(p)
+    take(p, CTok.SEMI, FOR_SEMI)
+    let step = kind(p) == int(CTok.RPAREN) || closes_at_end(p, CTok.RPAREN) ? -1 : c_expression(p)
     take(p, CTok.RPAREN)
     let n = node(p, CNode.FOR, at, 0, init, condition, step)
     p.ast.nodes[n].d = secondary(p)
@@ -1708,21 +2632,23 @@ def private asm_operands(var p : CParser; clobbers : bool) : int {
     }
     while (!p.failed) {
         let at = p.pos
-        if (clobbers) {
-            c_append(p.ast, list, unprefixed_literal(p, "an asm statement"))
+        if (clobbers && list.head < 0 && kind(p) == int(CTok.UNKNOWN)) {
+            stop(p, "expected ')'")
+        } elif (clobbers) {
+            c_append(p.ast, list, asm_literal(p))
         } else {
             var name = -1
             if (accept(p, CTok.LBRACKET)) {
                 if (kind(p) != int(CTok.IDENTIFIER)) {
-                    fail(p, "an asm operand name")
+                    fail(p, "an asm operand name", "expected identifier")
                     break
                 }
                 name = sym(p)
                 p.pos++
                 take(p, CTok.RBRACKET)
             }
-            let constraint = p.failed ? -1 : unprefixed_literal(p, "an asm statement")
-            take(p, CTok.LPAREN)
+            let constraint = p.failed ? -1 : asm_literal(p)
+            take(p, CTok.LPAREN, "expected '(' after 'asm operand'")
             let e = p.failed ? -1 : c_expression(p)
             take(p, CTok.RPAREN)
             c_append(p.ast, list, node(p, CNode.ASM_OPERAND, at, 0, name, constraint, e))
@@ -1732,20 +2658,20 @@ def private asm_operands(var p : CParser; clobbers : bool) : int {
     return list.head
 }
 
-//! an asm statement: `volatile` and `inline` once each, the template, then up to three sections of
-//! operands, outputs, inputs and clobbers; `asm goto` is refused
+//! an asm statement: `volatile`, `inline` and `goto` once each, the template, then up to three
+//! sections of operands, outputs, inputs and clobbers, and `asm goto`'s labels after a fourth `:`;
+//! `asm goto` is read whole, then refused (`refuse_later`)
 [arch(at="ARCHITECTURE_STATEMENTS.md#c-statements")]
 def private asm_statement(var p : CParser) : int {
     let at = p.pos
     p.pos++
     var flags = 0
+    var goto_at = -1
     while (!p.failed) {
         let k = kind(p)
-        let bit = k == int(CTok.VOLATILE) ? 1 : k == int(CTok.INLINE) ? 2 : 0
-        if (k == int(CTok.GOTO)) {
-            refuse(p, "asm goto")
-            break
-        } elif (bit == 0) {
+        let bit = k == int(CTok.VOLATILE) ? 1 : k == int(CTok.INLINE) ? 2 : k == int(CTok.GOTO) ? 4 : 0
+        goto_at = bit == 4 && goto_at < 0 ? p.pos : goto_at
+        if (bit == 0) {
             break
         } elif ((flags & bit) != 0) {
             fail(p, "'('")
@@ -1754,20 +2680,47 @@ def private asm_statement(var p : CParser) : int {
         flags |= bit
         p.pos++
     }
-    take(p, CTok.LPAREN)
-    let n = node(p, CNode.ASM, at, flags, p.failed ? -1 : unprefixed_literal(p, "an asm statement"))
+    take(p, CTok.LPAREN, "expected 'volatile', 'inline', 'goto', or '('")
+    let n = node(p, CNode.ASM, at, flags & 3, p.failed ? -1 : asm_literal(p))
+    var sections = 0
     if (accept(p, CTok.COLON)) {
+        sections = 1
         p.ast.nodes[n].b = asm_operands(p, false)
         if (accept(p, CTok.COLON)) {
+            sections = 2
             p.ast.nodes[n].c = asm_operands(p, false)
             if (accept(p, CTok.COLON)) {
+                sections = 3
                 p.ast.nodes[n].d = asm_operands(p, true)
             }
         }
     }
+    if (goto_at >= 0 && sections > 0 && !p.failed) {
+        asm_labels(p, sections)
+    }
     take(p, CTok.RPAREN)
-    take(p, CTok.SEMI)
+    take_semi(p, "after asm statement")
+    if (goto_at >= 0) {
+        refuse_later(p, goto_at, "asm goto")
+    }
     return n
+}
+
+// `asm goto`'s labels: after the clobbers, `:` and identifiers separated by `,`; a section ended
+// before it is clang's `expected ':'`
+def private asm_labels(var p : CParser; sections : int) {
+    if (sections < 3 || !accept(p, CTok.COLON)) {
+        fail(p, "':'")
+        return
+    }
+    while (!p.failed) {
+        if (kind(p) != int(CTok.IDENTIFIER)) {
+            fail(p, "identifier")
+            return
+        }
+        p.pos++
+        break if (!accept(p, CTok.COMMA))
+    }
 }
 
 //! a statement with no label at the cursor
@@ -1787,13 +2740,22 @@ def private unlabeled(var p : CParser) : int {
     } elif (k == int(CTok.ASM)) {
         return asm_statement(p)
     }
+    return node(p, CNode.NULL_STMT, at) if (p.prefix && k == int(CTok.EOF))
     var n = -1
     if (k == int(CTok.GOTO)) {
         p.pos++
         if (kind(p) == int(CTok.STAR)) {
-            refuse(p, "a computed goto (goto *)")
+            let star = p.pos
+            p.pos++
+            c_expression(p)
+            take_semi(p, "after goto statement")
+            if (!p.failed) {
+                p.pos = star
+                refuse(p, "a computed goto (goto *)")
+            }
+            return -1
         } elif (kind(p) != int(CTok.IDENTIFIER)) {
-            fail(p, "a label name")
+            fail(p, "a label name", "expected identifier")
         } else {
             n = node(p, CNode.GOTO, at, 0, sym(p))
             p.pos++
@@ -1810,6 +2772,12 @@ def private unlabeled(var p : CParser) : int {
     } else {
         n = node(p, CNode.EXPR_STMT, at, 0, c_expression(p))
     }
-    take(p, CTok.SEMI)
+    let statements = fixed_array((CTok.GOTO, "after goto statement"), (CTok.CONTINUE, "after continue statement"),
+                                 (CTok.BREAK, "after break statement"), (CTok.RETURN, "after return statement"))
+    var after = "after expression"
+    for (named in statements) {
+        after = int(named._0) == k ? named._1 : after
+    }
+    take_semi(p, after)
     return n
 }

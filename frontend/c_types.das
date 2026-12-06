@@ -9,6 +9,7 @@ require c_parser public
 require c_layout public
 require ../converter/cir.das public
 require ../converter/bit_units.das
+require c_floats public
 
 //! What an identifier names where the walk stands: a variable or a function, its declared pool
 //! type, the parameter types an old-style definition's calls convert to, and whether its
@@ -24,6 +25,8 @@ struct CId {
     enum_v : int64      //!< an enumerator's value
     automatic : bool    //!< a parameter or a block-scope object of automatic storage, whose address is no constant
     thread_local : bool //!< a `_Thread_local` object, whose address is no constant either
+    fold_at : int = -1  //!< a `const` arithmetic object's value clang's evaluator folds: its index in `CTypes.const_folds`; -1 for none
+    aligned_at : int = -1   //!< a parameter or a block's automatic object an alignment past its type's places: the token it is refused at once the unit takes its address; -1 for none
 }
 
 //! The C-IR type table of one unit as Dumper A builds it (`ARCHITECTURE_TYPES.md`): every type a
@@ -55,14 +58,39 @@ struct CTypes {
     id_marks : array<int>
     ret : int                       //!< the pool result type of the function being read
     cases : table<int64; bool>      //!< the case values of the innermost switch read so far, converted to its type
+    case_ranges : array<tuple<lo : int64; hi : int64; tok : int>>  //!< the GNU case ranges of the innermost switch read so far, each end converted to its type, and the token its first value starts at
     switch_t : int = -1             //!< the promoted pool type of the innermost switch's controlling expression
+    fp : CFpOptions                 //!< the floating-point options in force where the builder reads (`c_fp_at`)
     no_address_refs : table<uint64; bool>   //!< per reference node built (by its address), whether it names an automatic or thread-local object
+    library_read : bool                     //!< a declaration of an own header has been read: a libc header of its name may declare more than it
+    automatic_refs : table<uint64; bool>    //!< per reference node built (by its address), whether it names a parameter or a block's automatic object
+    float_spellings : table<uint64; tuple<v : string; digits : string; mode : int; tok : int>> //!< per floating literal node built (by its address), its value text, its digits, the rounding direction it was read in and its token
+    const_folds : array<CFloatValue>        //!< the folded values of `const` arithmetic objects (`CId.fold_at`)
+    ref_folds : table<uint64; tuple<at : int; name : string>> //!< per reference node built (by its address), the folded value of the `const` object it names and that object's C-IR name
+    vla_sizes : bool                        //!< a block's automatic object or typedef is declared: an array size no integer constant expression gives is a variable-length array, never folded
     tu_prefix : string              //!< the unit's file stem as an identifier, a file static's prefix
     linkage_names : table<string; string>   //!< a name with internal linkage to its C-IR name
     external_names : table<string>          //!< a name declared with external linkage
     program_dir : string                    //!< the program root, `/` last; "" for none: every file but the own headers'
     in_program_of : table<int; bool>        //!< per file name of the unit, whether its declarations are the program's
     file_scope_names : table<string>        //!< every name declared at file scope or by a block-scope `extern` or prototype
+    defined_names : table<string>           //!< every name the unit defines at file scope: a function with a body, an object not `extern` or initialized
+    overloadable_at : table<int; int>       //!< per file-scope name declared `overloadable`, the token of the first such attribute
+    alignof_read : table<int>               //!< the names an `__alignof__` or `_Alignof` of the unit takes as its operand
+    alignof_expression : bool               //!< whether an `__alignof__` or `_Alignof` of the unit takes an expression other than a name
+    aliased_names : table<string>           //!< the names a file-scope declaration carrying `weakref` declares
+    alias_targets : table<string; string>   //!< per name a file-scope declaration carrying `alias` declares, the target its string names
+    references : table<string; int>         //!< per name an `alias` or `weakref` converts on, the attribute's token, refused where the program uses the name
+    aligned_refs : table<uint64; int>       //!< per reference node built (by its address) to an automatic object `CId.aligned_at` marks, that token
+    aligned_names : table<int; string>      //!< per token `CId.aligned_at` holds, the object's name as the source spells it
+    aligned_objects : table<string; int>    //!< per C-IR name of an object of static storage any declaration before its definition places past its type's alignment, the token it is refused at
+    startup_sections : table<string; int>   //!< per file-scope name the C runtime calls through at startup or exit by its section, the token it is refused at: the `section`'s, or the name a `#pragma clang section` placed
+    used_names : table<string>              //!< the file-scope names a declaration marks `used`
+    explicit_sections : table<string>       //!< the file-scope names a declaration gives a `section` attribute
+    pragma_placed : table<int; string>      //!< per name token `startup_sections` holds for a `#pragma clang section`, the section it names
+    pragma_kinds : table<string; tuple<at : int; section : string>> //!< per `<name>\n<kind>` of a file-scope object, the first tentative or real definition's `#pragma clang section` of that kind: its name token and the section
+    pragma_defined : table<string>          //!< the file-scope objects a real definition the pragma sections were read at defined
+    definitions : table<string; int>        //!< per file-scope name, what its declarations so far made (`DEFINES_*`)
     hoisted_names : table<string>           //!< the names of the statics hoisted so far
     fn_all_locals : table<string>           //!< the parameter and variable names of the function being read, renames included
     fn_extern_names : table<string>         //!< the names its block-scope `extern` declarations and prototypes declare
@@ -79,6 +107,7 @@ struct CTypes {
     compound_literal : function<(var b : CTypes; var p : CParser; n : int) : CirExpr?> //!< a compound literal's C-IR (`c_inits.das`); null for none
     expr_type : function<(var b : CTypes; var p : CParser; n : int) : int> //!< the pool type of an expression, which no conversion reaches (`typeof`); -1 with the error set
     constant_expr : function<(var b : CTypes; var p : CParser; n : int) : CirExpr?> //!< an `offsetof`, an alignment, a type trait or a `__builtin_constant_p` call's C-IR (`c_consts.das`); null for none
+    statement_value : function<(var b : CTypes; var p : CParser; n : int) : bool> //!< a statement expression's compound statement built for the errors clang raises in it (`c_ir.das`), as the expression's value is not typed yet; null for none
     aligned_spelled : int                   //!< 1 when the unit spells an `aligned` attribute or `_Alignas`, 0 when not, -1 before the unit is scanned
     tags : table<int; int>                  //!< a tag's symbol to its pool record or enum type
     tag_undo : array<tuple<sym : int; was : int>>   //!< the tag bindings a block's end restores
@@ -87,6 +116,11 @@ struct CTypes {
     defined_tags : table<string; bool>      //!< every `<kind> <tag>` a definition has named so far, in any scope
     tag_names_of : table<int; string>       //!< a record or enum specifier with a body to the name it takes (`c_tag_names`)
     typedef_defs : table<int; int2>         //!< a typedef name's one file-scope declaration (declaration, declarator), which a record built at an earlier use reads
+    attribute_argument : bool               //!< an attribute's argument is typed: a name no declaration binds is clang's undeclared identifier
+    unavailable : table<int; string>        //!< per name a declaration other than a block's automatic or `static` object marks `unavailable`, its message (`: ` and the text, or "")
+    unavailable_locals : table<int; string> //!< the same for the automatic and `static` objects of the function being built
+    in_unavailable : bool                   //!< the function being built is itself `unavailable`: its uses of such names are no error
+    variable_sizes : bool                   //!< a loop-hint count is typed: an array size no integer constant expression gives an array of `C_VARIABLE_COUNT` elements
     tag_defs : table<int; int>              //!< a tag's symbol to its one file-scope definition, built at the tag's first use
     tag_built : table<int; int>             //!< a record or enum specifier with a body to the pool type it defines
     tag_pending : array<int2>               //!< (definition, pool record) a use reached before the definition, not built yet
@@ -100,6 +134,7 @@ struct CTypes {
     in_type_name : int                      //!< above 0 while a type name is read, where no specifier defines a tag
     next_tag : int                          //!< the identity the next record or enum takes
     err : string
+    rejected : bool                         //!< `err` is an error clang raises (`c_reject`, `c_clang_error`), no refusal of ours
 }
 
 //! Open the builder over the dialect `target`, with an empty table; a declaration in a file whose
@@ -117,9 +152,17 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.unqualified |> clear()
     b.typedefs |> clear()
     b.no_address_refs |> clear()
+    b.automatic_refs |> clear()
+    b.library_read = false
+    b.float_spellings |> clear()
+    b.const_folds |> clear()
+    b.ref_folds |> clear()
     b.switch_t = -1
     b.typedef_aligns |> clear()
     b.untyped |> clear()
+    b.unavailable |> clear()
+    b.unavailable_locals |> clear()
+    b.in_unavailable = false
     b.undo |> clear()
     b.marks |> clear()
     b.declared |> clear()
@@ -147,13 +190,38 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.library_functions |> clear()
     b.unit_items = -1
     b.aligned_spelled = -1
+    b.alignof_read |> clear()
+    b.alignof_expression = false
+    b.aliased_names |> clear()
+    b.alias_targets |> clear()
+    b.references |> clear()
+    b.startup_sections |> clear()
+    b.used_names |> clear()
+    b.explicit_sections |> clear()
+    b.pragma_placed |> clear()
+    b.pragma_kinds |> clear()
+    b.pragma_defined |> clear()
+    b.aligned_refs |> clear()
+    b.aligned_names |> clear()
+    b.aligned_objects |> clear()
+    b.definitions |> clear()
     b.err = ""
+    b.rejected = false
 }
 
 //! The error, at token `tok`: a construct clang rejects (`what` is invalid C there), so the unit
 //! has no C-IR, as Dumper A's clang gives it none; no rejection follows another error.
 def c_reject(var b : CTypes; p : CParser; tok : int; what : string) {
     b.err = "{c_where(p.unit, tok)}: {what} is invalid C, which clang rejects"
+    b.rejected = true
+}
+
+//! The first error, at `place` (`file:line:col`): clang's error `what`, in clang's words.
+def c_clang_error(var b : CTypes; place, what : string) {
+    if (empty(b.err)) {
+        b.err = "{place}: {what}"
+        b.rejected = true
+    }
 }
 
 //! Bind identifier `sym` to `id` in the innermost scope.
@@ -170,8 +238,17 @@ def c_refuse(var b : CTypes; p : CParser; tok : int; what : string; why : string
 
 // the first error, at token `tok`: a construct the builder does not type yet, and `why` after it
 def private refuse(var b : CTypes; p : CParser; tok : int; what : string; why : string = "") {
+    refuse_where(b, c_where(p.unit, tok), what, why)
+}
+
+//! The first error, at `place` (`file:line:col`): a construct the builder does not type yet.
+def c_refuse_where(var b : CTypes; place, what : string) {
+    refuse_where(b, place, what, "")
+}
+
+def private refuse_where(var b : CTypes; place, what, why : string) {
     if (empty(b.err)) {
-        b.err = "{c_where(p.unit, tok)}: {what} is not typed yet{why}"
+        b.err = "{place}: {what} is not typed yet{why}"
     }
 }
 
@@ -225,6 +302,10 @@ def c_builtin_fn_type(var b : CTypes) : int {
 }
 
 //! The qualifier bits of a pool type.
+//! The count of an array of variable length, built only while a loop-hint count is typed, whose
+//! `sizeof` clang's integer-constant-expression check rejects.
+let C_VARIABLE_COUNT = -3
+
 let C_CONST = 1
 let C_VOLATILE = 2
 let C_RESTRICT = 4
@@ -356,6 +437,22 @@ def private array_of(var b : CTypes; elem, count : int) : int {
     return pooled(b, t)
 }
 
+//! Whether pool type `t` is linux's x87 `long double` or an array of them: clang's `long double` is
+//! 16 bytes aligned to 16 where the C-IR's 64-bit type and `sizeof` have 8.
+def c_is_x87(b : CTypes; t : int) : bool {
+    var u = b.unqualified[t]
+    while (b.pool[u].k == "array") {
+        u = b.unqualified[b.pool[u].elem]
+    }
+    return !is_msvc(b.tu.target) && b.pool[u].k == "float" && b.pool[u].spell == "long double"
+}
+
+//! The bytes clang gives a value of pool type `t`: `c_type_size`, an x87 `long double`'s 16.
+def c_clang_size(b : CTypes; t : int) : int64 {
+    let size = c_type_size(b, t)
+    return c_is_x87(b, t) && size > 0l ? size * 2l : size
+}
+
 //! The size in bytes pool type `t` has as clang lays it out: a scalar's width, a pointer's and a
 //! function's the pointer width, an enum's 4, an array its count of elements, a complete record its
 //! layout's; -1 for a type without one.
@@ -482,12 +579,19 @@ def private builtin_type(var b : CTypes; set : int) : int {
 // the attribute words that change the type they stand on
 let private TYPE_ATTRIBUTES <- ["mode", "__mode__", "vector_size", "__vector_size__", "ext_vector_type", "__ext_vector_type__"]
 
-//! False with the error set when list `at` holds an attribute naming one of `TYPE_ATTRIBUTES`.
-def c_plain_attributes(var b : CTypes; var p : CParser; at : int) : bool {
+//! False with the error set at the attribute when list `at` holds one naming one of `TYPE_ATTRIBUTES`:
+//! on a list of a variable, a typedef or a parameter (`subject`), clang's for a `mode` whose argument
+//! clang rejects (`mode_error`), else the refusal.
+def c_plain_attributes(var b : CTypes; var p : CParser; at : int; subject : bool = false) : bool {
     var n = at
     while (n >= 0) {
         if (p.ast.nodes[n].kind == CNode.ATTRIBUTE) {
             for (t in range(p.ast.nodes[n].a, p.ast.nodes[n].b + 1)) {
+                let mode = subject ? mode_error(p, t) : ""
+                if (!empty(mode)) {
+                    c_clang_error(b, c_where(p.unit, t), mode)
+                    return false
+                }
                 if (has_value(TYPE_ATTRIBUTES, c_spelling(p.unit, t))) {
                     refuse(b, p, t, "the attribute '{c_spelling(p.unit, t)}', which changes a type,")
                     return false
@@ -498,6 +602,747 @@ def c_plain_attributes(var b : CTypes; var p : CParser; at : int) : bool {
     }
     return true
 }
+
+//! The kind of declaration an attribute is written on, which decides what the attribute does.
+enum CAttrSite {
+    FUNCTION
+    STATIC_OBJECT
+    AUTOMATIC
+    TYPEDEF
+    UNION
+    MEMBER
+    PARAMETER
+    OTHER
+}
+
+//! What the builder does with an attribute at a site.
+enum CAttrVerdict {
+    DROP
+    READ
+    REFUSE
+}
+
+// the attributes the converted program would not act on, each with the sites clang attaches it at
+let private REFUSED_ATTRIBUTES <- {
+    "constructor" => [CAttrSite.FUNCTION],
+    "destructor" => [CAttrSite.FUNCTION],
+    "ifunc" => [CAttrSite.FUNCTION],
+    "naked" => [CAttrSite.FUNCTION],
+    "alias" => [CAttrSite.FUNCTION, CAttrSite.STATIC_OBJECT],
+    "weakref" => [CAttrSite.FUNCTION, CAttrSite.STATIC_OBJECT, CAttrSite.PARAMETER],
+    "cleanup" => [CAttrSite.AUTOMATIC],
+    "transparent_union" => [CAttrSite.UNION]
+}
+
+// the attributes the builder's readers act on
+let private READ_ATTRIBUTES <- ["packed", "aligned", "ms_struct", "mode", "vector_size", "ext_vector_type"]
+
+//! The verdict on attribute `name`, in either spelling, written at `site`.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_attribute_verdict(name : string; site : CAttrSite; defined : bool = true) : CAttrVerdict {
+    let word = attribute_word(name)
+    var refused = false
+    get(REFUSED_ATTRIBUTES, word) $(sites) {
+        refused = has_value(sites, site)
+    }
+    refused ||= word == "weak" && !defined && (site == CAttrSite.FUNCTION || site == CAttrSite.STATIC_OBJECT)
+    return refused ? CAttrVerdict.REFUSE : has_value(READ_ATTRIBUTES, word) ? CAttrVerdict.READ : CAttrVerdict.DROP
+}
+
+//! Calls `blk` with the name token of each attribute of list `at`.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_each_attribute(p : CParser; at : int; blk : block<(name : int) : void>) {
+    var n = at
+    while (n >= 0) {
+        let node = p.ast.nodes[n]
+        if (node.kind == CNode.ATTRIBUTE) {
+            var depth = 0
+            var named = false
+            for (t in range(node.a + 1, node.b + 1)) {
+                let k = p.unit.toks[t].kind
+                if (k == int(CTok.LPAREN) || k == int(CTok.RPAREN)) {
+                    depth += k == int(CTok.LPAREN) ? 1 : -1
+                    named = k == int(CTok.LPAREN) && depth == 2
+                } elif (depth == 2 && k == int(CTok.COMMA)) {
+                    named = true
+                } elif (named) {
+                    invoke(blk, t)
+                    named = false
+                }
+            }
+        }
+        n = node.next
+    }
+}
+
+//! Calls `blk` with the name token of each attribute of a declaration: of specifiers `specs`, of
+//! init-declarator `id` (-1 for none) after its declarator, on the declarator's pointers and
+//! around its parentheses.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_each_declaration_attribute(p : CParser; specs, id : int; blk : block<(name : int) : void>) {
+    c_each_attribute_of(p, specs, id < 0 ? -1 : p.ast.nodes[id].d, id < 0 ? -1 : p.ast.nodes[id].a, blk)
+}
+
+//! Calls `blk` with the name token of each attribute of specifiers `specs`, of list `after` past a
+//! declarator, on the pointers of declarator `d` and around its parentheses.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_each_attribute_of(p : CParser; specs, after, d : int; blk : block<(name : int) : void>) {
+    c_each_attribute(p, specs, blk)
+    c_each_attribute(p, after, blk)
+    var n = d
+    while (n >= 0) {
+        let node = p.ast.nodes[n]
+        if (node.kind == CNode.D_POINTER || node.kind == CNode.D_PAREN) {
+            c_each_attribute(p, node.b, blk)
+        } elif (node.kind != CNode.D_ARRAY && node.kind != CNode.D_FUNCTION) {
+            break
+        }
+        n = node.a
+    }
+}
+
+// the name token of the first type-changing attribute (`TYPE_ATTRIBUTES`) of list `at`, -1 for none
+def private type_word(p : CParser; at : int) : int {
+    var found = -1
+    c_each_attribute(p, at) $(t) {
+        if (found < 0 && has_value(TYPE_ATTRIBUTES, c_spelling(p.unit, t))) {
+            found = t
+        }
+    }
+    return found
+}
+
+//! The name token of the first type-changing attribute (`TYPE_ATTRIBUTES`) Dumper A refuses at the
+//! declared name, of a declaration of specifiers `specs`, attribute list `after` past its declarator
+//! and declarator `d`: of the specifiers, of `after` unless the declared type is a pointer or a
+//! function, around the declarator's parentheses, and in its parameters' declarations; -1 for none.
+//! One on a pointer, or after a pointer or function declarator, makes a vector of a pointer or a
+//! function, clang's error at the attribute, where the declarator's reader refuses it.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_type_attribute(p : CParser; specs, after, d : int) : int => c_type_attribute_at(p, specs, after, d).x
+
+//! `c_type_attribute`'s token (x) with the declaration it stands on (y): -1 for the declaration's
+//! own specifiers or `after`, a parameter node for one in a parameter's declaration, -2 for one
+//! around the declarator's parentheses.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_type_attribute_at(p : CParser; specs, after, d : int) : int2 {
+    var found = int2(-1, -1)
+    var top = CNode.D_NAME
+    var n = d
+    while (n >= 0 && found.x < 0) {
+        let node = p.ast.nodes[n]
+        break if (node.kind != CNode.D_POINTER && node.kind != CNode.D_PAREN && node.kind != CNode.D_ARRAY && node.kind != CNode.D_FUNCTION)
+        if (node.kind == CNode.D_PAREN) {
+            found = int2(type_word(p, node.b), -2)
+        } else {
+            top = node.kind
+        }
+        var param = node.kind == CNode.D_FUNCTION && node.op != 2 ? node.b : -1
+        while (param >= 0 && found.x < 0) {
+            found = c_type_attribute_at(p, p.ast.nodes[param].a, p.ast.nodes[param].c, p.ast.nodes[param].b)
+            found.y = found.y == -1 ? param : found.y
+            param = p.ast.nodes[param].next
+        }
+        n = node.a
+    }
+    let in_specs = type_word(p, specs)
+    let past = top == CNode.D_POINTER || top == CNode.D_FUNCTION || top == CNode.D_ARRAY ? -1 : type_word(p, after)
+    return in_specs >= 0 ? int2(in_specs, -1) : past >= 0 ? int2(past, -1) : found
+}
+
+// the type a `vector_size` on a declaration of specifiers `specs` and declarator `d` makes a vector
+// of, when the declarator declares the specifiers' type itself: x the pool type, -1 for one clang
+// takes no vector of, spelled as clang prints it; x -2 for one the builder does not judge
+def private vector_element(var b : CTypes; var p : CParser; specs, d : int) : tuple<t : int; spelled : string> {
+    let unjudged = (t = -2, spelled = "")
+    var n = d
+    while (n >= 0 && p.ast.nodes[n].kind == CNode.D_PAREN) {
+        n = p.ast.nodes[n].a
+    }
+    return unjudged if (n >= 0 && p.ast.nodes[n].kind != CNode.D_NAME)
+    var at = specs
+    while (at >= 0) {
+        let s = p.ast.nodes[at]
+        if (s.kind == CNode.SPEC_RECORD || s.kind == CNode.SPEC_ENUM) {
+            return unjudged if (s.a < 0)
+            let kind = s.kind == CNode.SPEC_ENUM ? "enum" : s.op == int(CTok.UNION) ? "union" : "struct"
+            return (t = -1, spelled = "{kind} {c_symbol_text(p.unit, s.a)}")
+        } elif (s.kind == CNode.SPEC_TYPEDEF_NAME) {
+            let named = b.typedefs?[s.a] ?? -1
+            return unjudged if (named < 0)
+            let u = b.unqualified[named]
+            let scalar = b.pool[u].k == "float" || b.pool[u].k == "int" && b.pool[u].spell != "_Bool"
+            return (t = scalar ? named : -1, spelled = c_symbol_text(p.unit, s.a))
+        } elif (s.kind == CNode.SPEC_TYPEOF_EXPR || s.kind == CNode.SPEC_TYPEOF_TYPE || s.kind == CNode.SPEC_KEYWORD && (s.op == int(CTok.COMPLEX) || s.op == int(CTok.ATOMIC))) {
+            return unjudged
+        }
+        at = s.next
+    }
+    var set = 0
+    at = specs
+    while (at >= 0) {
+        let k = p.ast.nodes[at].op
+        if (p.ast.nodes[at].kind == CNode.SPEC_KEYWORD && k >= int(CTok.VOID) && k <= int(CTok.BOOL)) {
+            set |= k == int(CTok.LONG) && (set & bit(CTok.LONG)) != 0 ? LONG_LONG : 1 << (k - int(CTok.VOID))
+        }
+        at = p.ast.nodes[at].next
+    }
+    let t = builtin_type(b, set)
+    return unjudged if (t < 0)
+    let void_t = b.pool[t].k == "void"
+    return (t = b.pool[t].spell == "_Bool" || void_t ? -1 : t, spelled = void_t ? "void" : b.pool[t].spell)
+}
+
+// the token clang reports a `vector_size` argument at whose expression `n` starts at token `a`: a
+// binary operator's own token, the last of its kind at the argument's top level, else `a`
+def private vector_argument_place(p : CParser; n, a : int) : int {
+    return a if (p.ast.nodes[n].kind != CNode.BINARY)
+    var place = a
+    var depth = 0
+    var k = a
+    while (k < length(p.unit.toks) && (depth > 0 || p.unit.toks[k].kind != int(CTok.RPAREN) && p.unit.toks[k].kind != int(CTok.COMMA))) {
+        let kind = p.unit.toks[k].kind
+        place = depth == 0 && kind == p.ast.nodes[n].op ? k : place
+        depth += kind == int(CTok.LPAREN) ? 1 : kind == int(CTok.RPAREN) ? -1 : 0
+        k++
+    }
+    return place
+}
+
+//! clang's error on the type-changing attribute `found` (`c_type_attribute_at`) of a declaration of
+//! specifiers `specs` and declarator `d`, with the token it stands at; at -1 for none or one the
+//! builder does not judge, and the error already set for a name in the argument no declaration binds.
+//! A `vector_size` is judged in clang's order: its argument count, the argument's names, the
+//! element type, the argument's value (an integer constant, not negative, under 2^60 bytes, not
+//! zero, a multiple of the element's size, no more than 2^32 - 1 elements).
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def c_type_attribute_error(var b : CTypes; var p : CParser; found : int2; specs, d : int; declares_function : bool = false) : tuple<at : int; what : string> {
+    let none = (at = -1, what = "")
+    let on_function = declares_function && found.y < 0
+    let mode = on_function ? "" : mode_error(p, found.x)
+    return (at = found.x, what = mode) if (!empty(mode))
+    if (on_function && attribute_word(c_spelling(p.unit, found.x)) == "mode") {
+        return (at = found.x, what = "'mode' attribute only applies to variables, enums, typedefs, and non-static data members")
+    }
+    return none if (found.y == -2)
+    let own = found.y < 0
+    return vector_size_error(b, p, found.x, own ? specs : p.ast.nodes[found.y].a, own ? d : p.ast.nodes[found.y].b)
+}
+
+// whether decimal digits `s` spell a power of two, of any length
+def private decimal_power_of_two(s : string) : bool {
+    var digits <- [for (c in s); c - '0']
+    while (length(digits) > 1 && digits[0] == 0) {
+        digits |> erase(0)
+    }
+    while (length(digits) > 1 || digits[0] > 1) {
+        return false if ((digits[length(digits) - 1] & 1) != 0)
+        var carry = 0
+        for (digit in digits) {
+            let v = carry * 10 + digit
+            digit = v / 2
+            carry = v % 2
+        }
+        if (digits[0] == 0) {
+            digits |> erase(0)
+        }
+    }
+    return digits[0] == 1
+}
+
+// the width clang's `mode` gives machine mode `s` (no vector prefix), 0 for one it does not know
+def private mode_width(s : string) : int {
+    var w = s == "word" || s == "pointer" || s == "unwind_word" ? 64 : s == "byte" ? 8 : 0
+    if (length(s) == 2) {
+        peek_data(s) $(c) {
+            let c0 = int(c[0])
+            let c1 = int(c[1])
+            w = c0 == 'Q' ? 8 : c0 == 'H' ? 16 : c0 == 'S' ? 32 : c0 == 'D' ? 64 : c0 == 'X' ? 96 : c0 == 'T' ? 128 : 0
+            w = (c0 == 'K' || c0 == 'I') && c1 != 'I' ? 128 : w
+            w = c1 == 'F' || c1 == 'C' || c1 == 'I' ? w : 0
+        }
+    }
+    return w
+}
+
+// whether clang's `mode` knows machine mode `name`: `__x__` read as `x`, a `V<n>` prefix with `n` a
+// power of two before a known mode
+def private known_mode(name : string) : bool {
+    let s = length(name) >= 4 && starts_with(name, "__") && ends_with(name, "__") ? slice(name, 2, length(name) - 2) : name
+    var n = 1
+    peek_data(s) $(c) {
+        while (length(s) >= 4 && c[0] == uint8('V') && n + 1 < length(s) && is_number(int(c[n]))) {
+            n++
+        }
+    }
+    return mode_width(slice(s, n)) != 0 if (n > 1 && decimal_power_of_two(slice(s, 1, n)))
+    return mode_width(s) != 0
+}
+
+// whether an identifier stands among an attribute's tokens from `k` to the list's closing parenthesis
+def private names_past(p : CParser; k : int) : bool {
+    var depth = 0
+    var at = k
+    while (at < length(p.unit.toks) && (depth > 0 || p.unit.toks[at].kind != int(CTok.RPAREN))) {
+        let kind = p.unit.toks[at].kind
+        return true if (kind == int(CTok.IDENTIFIER))
+        depth += kind == int(CTok.LPAREN) ? 1 : kind == int(CTok.RPAREN) ? -1 : 0
+        at++
+    }
+    return false
+}
+
+// clang's error, at its name, on a `mode` named at token `t` whose arguments clang rejects: none, more
+// than one with no name past the first, a literal, or a machine mode it does not know; "" for any
+// other token
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def private mode_error(p : CParser; t : int) : string {
+    return "" if (t < 0 || attribute_word(c_spelling(p.unit, t)) != "mode")
+    let args <- attribute_arguments(p, t)
+    return "'mode' attribute takes one argument" if (empty(args) || length(args) > 1 && !names_past(p, args[1]))
+    return "" if (length(args) != 1 || p.unit.toks[args[0] + 1].kind != int(CTok.RPAREN))
+    let k = p.unit.toks[args[0]].kind
+    if (k == int(CTok.INT_CONSTANT) || k == int(CTok.FLOAT_CONSTANT) || k == int(CTok.CHAR_CONSTANT) || k == int(CTok.STRING_LITERAL)) {
+        return "'mode' attribute requires an identifier"
+    }
+    let name = c_spelling(p.unit, args[0])
+    return k != int(CTok.IDENTIFIER) || known_mode(name) ? "" : "unknown machine mode '{name}'"
+}
+
+// clang's error on `vector_size` named at `t` of a declaration of specifiers `specs` and declarator
+// `d` (`c_type_attribute_error`)
+def private vector_size_error(var b : CTypes; var p : CParser; t, specs, d : int) : tuple<at : int; what : string> {
+    let none = (at = -1, what = "")
+    let word = attribute_word(c_spelling(p.unit, t))
+    return none if (word != "vector_size")
+    let args <- attribute_arguments(p, t)
+    return (at = t, what = "'vector_size' attribute takes one argument") if (length(args) != 1)
+    let n = p.attribute_values?[args[0]] ?? -1
+    var v = 0l
+    var ty = -1
+    b.attribute_argument = true
+    let folded = n >= 0 && invoke(b.fold_type, b, p, n, v, ty)
+    b.attribute_argument = false
+    return (at = args[0], what = "") if (!empty(b.err))
+    let elem = vector_element(b, p, specs, d)
+    return none if (elem.t == -2)
+    return (at = t, what = "invalid vector element type '{elem.spelled}'") if (elem.t < 0)
+    return (at = t, what = "vector_size attribute requires an integer constant") if (!folded)
+    let signed = b.pool[ty].is_signed
+    return (at = vector_argument_place(p, n, args[0]), what = "vector must have non-negative size") if (signed && v < 0l)
+    let too_large = signed ? v >= 1152921504606846976l : uint64(v) >= 2305843009213693952ul
+    return (at = t, what = "vector size too large") if (too_large)
+    return (at = t, what = "zero vector size") if (v == 0l)
+    let size = c_clang_size(b, elem.t)
+    return (at = t, what = "vector size not an integral multiple of component size") if (size <= 0l || uint64(v) % uint64(size) != 0ul)
+    return (at = t, what = "vector size too large") if (uint64(v) / uint64(size) > 4294967295ul)
+    return none
+}
+
+//! What the builder knows of the declaration an attribute is judged on.
+struct CAttrDecl {
+    site : CAttrSite
+    defined : bool = true //!< the unit defines the declared name
+    internal : bool //!< the name has internal linkage, or none as a block's `static`
+    local : bool //!< declared in a block
+    thread_local : bool
+    name : string
+    t : int = -1 //!< the declared pool type, -1 when not known
+    initialized : bool //!< an object declaration with an initializer
+    body : bool //!< a function definition
+    at : int = -1 //!< the declared name's token, -1 when not known
+    external : bool //!< declared `extern`
+}
+
+// the first token of each argument of the attribute named at token `t`
+def private attribute_arguments(p : CParser; t : int) : array<int> {
+    var args : array<int>
+    return <- args if (t + 1 >= length(p.unit.toks) || p.unit.toks[t + 1].kind != int(CTok.LPAREN))
+    var depth = 0
+    var first = true
+    for (k in range(t + 2, length(p.unit.toks))) {
+        let kind = p.unit.toks[k].kind
+        break if (depth == 0 && kind == int(CTok.RPAREN))
+        if (depth == 0 && kind == int(CTok.COMMA)) {
+            first = true
+            continue
+        }
+        if (first) {
+            args |> push(k)
+            first = false
+        }
+        depth += kind == int(CTok.LPAREN) ? 1 : kind == int(CTok.RPAREN) ? -1 : 0
+    }
+    return <- args
+}
+
+// the parameter count of the function init-declarator `id` declares or points to and whether it is
+// variadic; x -1 for one with no prototype, an array, or no function
+def private declared_parameters(b : CTypes; p : CParser; id : int) : int2 {
+    var f = -1
+    var at = id < 0 ? -1 : p.ast.nodes[id].a
+    while (at >= 0 && p.ast.nodes[at].kind != CNode.D_NAME) {
+        let k = p.ast.nodes[at].kind
+        f = k == CNode.D_FUNCTION ? at : k == CNode.D_ARRAY ? -1 : f
+        at = p.ast.nodes[at].a
+    }
+    return int2(-1, 0) if (!c_has_prototype(p, f))
+    var count = 0
+    var param = c_is_void_list(b, p, p.ast.nodes[f].b) ? -1 : p.ast.nodes[f].b
+    while (param >= 0) {
+        count++
+        param = p.ast.nodes[param].next
+    }
+    return int2(count, p.ast.nodes[f].op == 1 ? 1 : 0)
+}
+
+// clang's error on the declaration attribute `word` is written on, at its name
+def private site_error(word : string; decl : CAttrDecl) : string {
+    let s = decl.site
+    let unnamed = s == CAttrSite.AUTOMATIC || s == CAttrSite.TYPEDEF || s == CAttrSite.PARAMETER
+    if (word == "fallthrough") {
+        return "'fallthrough' attribute cannot be applied to a declaration"
+    } elif (word == "weak" && (s == CAttrSite.AUTOMATIC || decl.internal && (s == CAttrSite.FUNCTION || s == CAttrSite.STATIC_OBJECT))) {
+        return "weak declaration cannot have internal linkage"
+    } elif (word == "weakref" && decl.local && (s == CAttrSite.AUTOMATIC || s == CAttrSite.STATIC_OBJECT)) {
+        return "weakref declaration of '{decl.name}' must be in a global context"
+    } elif (word == "no_sanitize" && unnamed) {
+        return "'no_sanitize' attribute only applies to functions, Objective-C methods, and global variables"
+    } elif (word == "section" && (unnamed || s == CAttrSite.MEMBER)) {
+        return "'section' attribute only applies to functions, global variables, Objective-C methods, and Objective-C properties"
+    } elif (word == "tls_model" && (unnamed || s == CAttrSite.FUNCTION || s == CAttrSite.STATIC_OBJECT && !decl.thread_local)) {
+        return "'tls_model' attribute only applies to thread-local variables"
+    }
+    return ""
+}
+
+// clang's error on the argument count of attribute `word` with `n` arguments, at its name
+def private count_error(word : string; n : int) : string {
+    if (word == "aligned" && n > 1) {
+        return "'aligned' attribute takes no more than 1 argument"
+    } elif (word == "annotate" && n == 0) {
+        return "'annotate' attribute takes at least 1 argument"
+    } elif ((word == "section" || word == "tls_model") && n != 1) {
+        return "'{word}' attribute takes one argument"
+    }
+    return ""
+}
+
+// clang's error on a parameter index argument of `nonnull` or `format` on a function of
+// `params` (x the count, y 1 when variadic), at the attribute's name
+def private index_error(p : CParser; word : string; args : array<int>; params : int2) : string {
+    return "" if (params.x < 0)
+    if (word == "nonnull") {
+        for (i, a in count(), args) {
+            let v = c_integer_literal(c_spelling(p.unit, a))
+            return "'nonnull' attribute parameter {i + 1} is out of bounds" if (v == 0 || v > params.x && params.y == 0)
+        }
+    } elif (word == "format" && length(args) == 3) {
+        let index = c_integer_literal(c_spelling(p.unit, args[1]))
+        let first = c_integer_literal(c_spelling(p.unit, args[2]))
+        return "'format' attribute parameter 2 is out of bounds" if (index == 0 || index > params.x)
+        return "'format' attribute parameter 3 is out of bounds" if (first > 0 && params.y == 1 && first != params.x + 1)
+    }
+    return ""
+}
+
+// clang's error on the value of `aligned` or `tls_model` argument token `a`, with the token it stands at
+def private value_error(var b : CTypes; var p : CParser; word : string; t, a : int) : tuple<at : int; what : string> {
+    let single = p.unit.toks[a + 1].kind == int(CTok.RPAREN)
+    if (word == "aligned") {
+        return aligned_value_error(b, p, t, a)
+    } elif (word == "tls_model" && single) {
+        let model = c_spelling(p.unit, a)
+        let known = model == "\"global-dynamic\"" || model == "\"local-dynamic\"" || model == "\"initial-exec\"" || model == "\"local-exec\""
+        return (at = a, what = "tls_model must be \"global-dynamic\", \"local-dynamic\", \"initial-exec\" or \"local-exec\"") if (!known)
+    }
+    return (at = -1, what = "")
+}
+
+// clang's error on the value of `aligned` argument token `a` of the attribute named at `t`: the
+// argument's expression folded as an integer constant expression, whose bits make a power of two
+// no greater than 2^32, compared in the argument's own signedness
+def private aligned_value_error(var b : CTypes; var p : CParser; t, a : int) : tuple<at : int; what : string> {
+    let n = p.attribute_values?[a] ?? -1
+    return (at = -1, what = "") if (n < 0)
+    var v = 0l
+    var ty = -1
+    b.attribute_argument = true
+    let folded = invoke(b.fold_type, b, p, n, v, ty)
+    b.attribute_argument = false
+    return (at = a, what = "'aligned' attribute requires integer constant") if (!folded)
+    return (at = t, what = "requested alignment is not a power of 2") if (v == 0l || (v & (v - 1l)) != 0l)
+    let too_large = b.pool[ty].is_signed ? v > 4294967296l : uint64(v) > 4294967296ul
+    return (at = t, what = "requested alignment must be 4294967296 bytes or smaller") if (too_large)
+    return (at = -1, what = "")
+}
+
+// the plain name of attribute spelling `name`, `__x__` as `x`
+def private attribute_word(name : string) : string => length(name) > 4 && starts_with(name, "__") && ends_with(name, "__") ? slice(name, 2, length(name) - 2) : name
+
+// the first argument of `cleanup` named at token `t` that is a name no declaration binds, which
+// clang's parser reports at every declaration kind; -1 for none
+def private cleanup_unbound(b : CTypes; p : CParser; t : int) : int {
+    return -1 if (attribute_word(c_spelling(p.unit, t)) != "cleanup")
+    let args <- attribute_arguments(p, t)
+    for (a in args) {
+        let k = p.unit.toks[a + 1].kind
+        let single = k == int(CTok.RPAREN) || k == int(CTok.COMMA)
+        return a if (single && p.unit.toks[a].kind == int(CTok.IDENTIFIER) && !key_exists(b.ids, p.unit.toks[a].sym))
+    }
+    return -1
+}
+
+// pool type `t` as clang prints it, for a type of builtins, named records and pointers with no
+// qualifier; "" for any other
+def private clang_spelling(b : CTypes; t : int) : string {
+    return "" if (b.quals[t] != 0)
+    let k = b.pool[t].k
+    if (k == "ptr") {
+        let inner = clang_spelling(b, b.pool[t].to)
+        return empty(inner) ? "" : ends_with(inner, "*") ? "{inner}*" : "{inner} *"
+    } elif (k == "int" || k == "float") {
+        return b.pool[t].spell
+    } elif (k == "void") {
+        return "void"
+    } elif ((k == "struct" || k == "union") && !empty(b.pool[t].name)) {
+        return "{k} {b.pool[t].name}"
+    }
+    return ""
+}
+
+// clang's error on `cleanup` named at `t` with arguments `args` on a block's automatic object of
+// pool type `object`: the argument no function, a function of other than one parameter, or one whose
+// parameter a pointer to the object does not assign to without a diagnostic (the same type its
+// qualifiers aside, or `void`); at -1 for none or a type `clang_spelling` does not spell
+def private cleanup_error(b : CTypes; var p : CParser; t : int; args : array<int>; object : int) : tuple<at : int; what : string> {
+    let none = (at = -1, what = "")
+    return (at = t, what = "'cleanup' attribute takes one argument") if (length(args) != 1)
+    let a = args[0]
+    let named = p.unit.toks[a].kind == int(CTok.IDENTIFIER) && p.unit.toks[a + 1].kind == int(CTok.RPAREN)
+    return (at = a, what = "'cleanup' argument is not a function") if (!named)
+    let sym = p.unit.toks[a].sym
+    let name = c_symbol_text(p.unit, sym)
+    let id = b.ids?[sym] ?? CId(t = -1, old_style = -1)
+    return (at = a, what = "'cleanup' argument '{name}' is not a function") if (!id.is_function || id.t < 0)
+    let f = b.unqualified[id.t]
+    return (at = a, what = "'cleanup' function '{name}' must take 1 parameter") if (length(b.pool[f].params) != 1)
+    return none if (object < 0)
+    let param = b.unqualified[b.pool[f].params[0]]
+    let k = b.pool[param].k
+    let to = k == "ptr" ? b.unqualified[b.pool[param].to] : -1
+    return none if (to >= 0 && (to == b.unqualified[object] || b.pool[to].k == "void"))
+    let param_text = clang_spelling(b, param)
+    let object_text = clang_spelling(b, b.unqualified[object])
+    return none if (empty(param_text) || empty(object_text))
+    let pointer_text = ends_with(object_text, "*") ? "{object_text}*" : "{object_text} *"
+    return (at = a, what = "'cleanup' function '{name}' parameter has type '{param_text}' which is incompatible with type '{pointer_text}'")
+}
+
+//! clang's parser's error on the attribute named at token `t`: an argument where clang's generated
+//! table wants a string literal, at that argument; -1 for none.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def c_attribute_parse_error(p : CParser; t : int) : int {
+    let strings = ATTR_STRING_ARGS?[attribute_word(c_spelling(p.unit, t))] ?? 0u
+    let args <- attribute_arguments(p, t)
+    for (i, a in count(), args) {
+        return a if (i < 32 && (strings & (1u << uint(i))) != 0u && p.unit.toks[a].kind != int(CTok.STRING_LITERAL))
+    }
+    return -1
+}
+
+//! clang's error on the attribute named at token `t` of declaration `decl` once parsed, in clang's
+//! order: the declaration kind, the argument count, an argument's value; `what` "" for none, else
+//! the token it stands at.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def c_attribute_error(var b : CTypes; var p : CParser; t, id : int; decl : CAttrDecl) : tuple<at : int; what : string> {
+    let word = attribute_word(c_spelling(p.unit, t))
+    let args <- attribute_arguments(p, t)
+    let site = site_error(word, decl)
+    return (at = t, what = site) if (!empty(site))
+    let wrong_count = count_error(word, length(args))
+    return (at = t, what = wrong_count) if (!empty(wrong_count))
+    if (word == "cleanup" && decl.site == CAttrSite.AUTOMATIC) {
+        let cleanup = cleanup_error(b, p, t, args, decl.t)
+        return cleanup if (cleanup.at >= 0)
+    }
+    if (length(args) == 1) {
+        let value = value_error(b, p, word, t, args[0])
+        return value if (value.at >= 0)
+    }
+    let callable = decl.site == CAttrSite.FUNCTION || decl.site == CAttrSite.STATIC_OBJECT
+    let index = callable ? index_error(p, word, args, declared_parameters(b, p, id)) : ""
+    return (at = t, what = index) if (!empty(index))
+    return (at = -1, what = "")
+}
+
+// whether `alias` or `weakref` named at token `t` on declaration `decl` converts, refused later
+// where the program uses the name: a function's declaration or a static object's, no definition,
+// the argument one plain string literal; `weakref`'s name of internal linkage, `alias`'s target a
+// chain of `alias` names ending at one the unit defines with no `alias` or `weakref` of its own
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private reference_converts(b : CTypes; p : CParser; t : int; decl : CAttrDecl) : bool {
+    let word = attribute_word(c_spelling(p.unit, t))
+    let site = decl.site == CAttrSite.STATIC_OBJECT || decl.site == CAttrSite.FUNCTION && !decl.body
+    return false if (decl.initialized || !site || (word != "alias" && word != "weakref"))
+    let args <- attribute_arguments(p, t)
+    return false if (length(args) != 1 || p.unit.toks[args[0]].kind != int(CTok.STRING_LITERAL) || p.unit.toks[args[0] + 1].kind != int(CTok.RPAREN))
+    return decl.internal if (word == "weakref")
+    let quoted = c_spelling(p.unit, args[0])
+    var target = slice(quoted, 1, length(quoted) - 1)
+    for (_ in range(length(b.alias_targets))) {
+        break if (!key_exists(b.alias_targets, target))
+        target = b.alias_targets?[target] ?? ""
+    }
+    let declares = decl.site == CAttrSite.FUNCTION || decl.internal || decl.external
+    return declares && !key_exists(b.alias_targets, target) && key_exists(b.defined_names, target) && !key_exists(b.aliased_names, target)
+}
+
+let private DEFINES_TENTATIVE = 1 //!< a static object's declaration with no initializer
+let private DEFINES_DEFINITION = 2 //!< an initializer or a function body
+let private DEFINES_ALIAS = 3 //!< an `alias` or a `weakref`
+
+//! Whether clang drops attribute `word` from a declaration of file-scope name `name` made now: a
+//! definition of the name (a body or an initializer) came before; clang warns that the attribute
+//! must precede the definition, or that a section does not match, and the definition's own stand.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_attribute_after_definition(b : CTypes; name, word : string) : bool =>
+    (b.definitions?[name] ?? 0) == DEFINES_DEFINITION && word != "alias" && word != "weakref" && word != "ifunc"
+
+// clang's redefinition error of file-scope declaration `decl` whose attributes hold an `alias` or
+// `weakref` (`aliasing`), or which defines a name one of those defined, at its name; noted as made
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private redefinition_error(var b : CTypes; decl : CAttrDecl; aliasing : bool) : tuple<at : int; what : string> {
+    return (at = -1, what = "") if (decl.local || decl.at < 0 || (decl.site != CAttrSite.FUNCTION && decl.site != CAttrSite.STATIC_OBJECT))
+    let tentative = decl.site == CAttrSite.STATIC_OBJECT && !decl.external ? DEFINES_TENTATIVE : 0
+    let made = aliasing ? DEFINES_ALIAS : decl.initialized || decl.body ? DEFINES_DEFINITION : tentative
+    let before = b.definitions?[decl.name] ?? 0
+    if (made > before) {
+        b.definitions[decl.name] = made
+    }
+    if ((aliasing && before >= DEFINES_DEFINITION) || (made == DEFINES_DEFINITION && before == DEFINES_ALIAS)) {
+        return (at = decl.at, what = "redefinition of '{decl.name}'")
+    }
+    return (at = decl.at, what = "alias definition of '{decl.name}' after tentative definition") if (aliasing && before == DEFINES_TENTATIVE)
+    return (at = -1, what = "")
+}
+
+// whether `section` attribute `t` names a section the C runtime of target `msvc` calls through at
+// startup or exit (`c_startup_section_name`); a name spelled with an escape is taken as one
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private startup_section(p : CParser; t : int; msvc : bool) : bool {
+    let args <- attribute_arguments(p, t)
+    return false if (length(args) != 1)
+    var plain = true
+    let name = build_string() $(var writer) {
+        var k = args[0]
+        while (k < length(p.unit.toks) && p.unit.toks[k].kind == int(CTok.STRING_LITERAL)) {
+            let quoted = c_spelling(p.unit, k)
+            plain &&= starts_with(quoted, "\"") && find(quoted, "\\") < 0
+            writer |> write(slice(quoted, 1, length(quoted) - 1))
+            k++
+        }
+    }
+    return !plain || c_startup_section_name(name, msvc)
+}
+
+//! Whether section `name` is one the C runtime of the target calls through at startup or exit: on
+//! linux `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, each
+//! alone or with a `.` suffix; on the `msvc` target the `.CRT$X` ones only.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_startup_section_name(name : string; msvc : bool) : bool {
+    return starts_with(name, ".CRT$X") if (msvc)
+    for (run in [".init_array", ".fini_array", ".preinit_array", ".ctors", ".dtors", ".init", ".fini"]) {
+        return true if (name == run || starts_with(name, "{run}."))
+    }
+    return false
+}
+
+//! False with the error set when the attributes of specifiers `specs` and of init-declarator `id`
+//! (-1 for none, as for a tag's own list), written on declaration `decl`, hold one clang rejects -
+//! clang's parser's first error, else the first once parsed, at clang's place - or else one the
+//! builder refuses there, the first reported at its name.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_judged_attributes(var b : CTypes; var p : CParser; specs, id : int; decl : CAttrDecl) : bool {
+    var error = (at = -1, what = "")
+    c_each_declaration_attribute(p, specs, id) $(t) {
+        let unparsed = error.at < 0 ? c_attribute_parse_error(p, t) : -1
+        let unbound = error.at < 0 ? cleanup_unbound(b, p, t) : -1
+        if (unparsed >= 0) {
+            error = (at = unparsed, what = "expected string literal as argument of '{attribute_word(c_spelling(p.unit, t))}' attribute")
+        } elif (unbound >= 0) {
+            error = (at = unbound, what = "use of undeclared identifier '{c_spelling(p.unit, unbound)}'")
+        }
+    }
+    var refused = -1
+    var aliasing = false
+    let file_scope = !decl.local && (decl.site == CAttrSite.FUNCTION || decl.site == CAttrSite.STATIC_OBJECT)
+    var used = false
+    c_each_declaration_attribute(p, specs, id) $(t) {
+        used ||= attribute_word(c_spelling(p.unit, t)) == "used" && !(file_scope && c_attribute_after_definition(b, decl.name, "used"))
+    }
+    if (used && file_scope) {
+        b.used_names |> insert(decl.name)
+    }
+    c_each_declaration_attribute(p, specs, id) $(t) {
+        if (error.at < 0) {
+            error = c_attribute_error(b, p, t, id, decl)
+        }
+        let word = attribute_word(c_spelling(p.unit, t))
+        aliasing ||= word == "alias" || word == "weakref"
+        let ignored = file_scope && c_attribute_after_definition(b, decl.name, word)
+        let sectioned = !ignored && word == "section" && (decl.site == CAttrSite.FUNCTION || decl.site == CAttrSite.STATIC_OBJECT)
+        let runs = sectioned && startup_section(p, t, is_msvc(b.tu.target))
+        let refuses = !ignored && refused < 0 && c_attribute_verdict(c_spelling(p.unit, t), decl.site, decl.defined) == CAttrVerdict.REFUSE
+        if (sectioned && file_scope) {
+            // the latest declaration's section is the one clang emits the name in
+            b.explicit_sections |> insert(decl.name)
+            if (runs) {
+                b.startup_sections[decl.name] = t
+            } else {
+                b.startup_sections |> erase(decl.name)
+            }
+        }
+        if (refuses && reference_converts(b, p, t, decl)) {
+            b.references[decl.name] = t
+        } elif (refused < 0 && (refuses || (runs && !file_scope))) {
+            refused = t
+        }
+    }
+    if (error.at < 0) {
+        error = redefinition_error(b, decl, aliasing)
+    }
+    if (error.at >= 0) {
+        c_clang_error(b, c_where(p.unit, error.at), error.what)
+        return false
+    }
+    return true if (refused < 0)
+    refuse(b, p, refused, "the attribute '{c_spelling(p.unit, refused)}', which acts outside the C-IR,")
+    return false
+}
+
+//! The value of integer literal spelling `s` (decimal, octal or hexadecimal, a suffix aside); -1 for
+//! any other spelling.
+def c_integer_literal(s : string) : int {
+    let lower = to_lower(s)
+    var end = length(lower)
+    peek_data(lower) $(text) {
+        while (end > 0 && (text[end - 1] == uint8('u') || text[end - 1] == uint8('l'))) {
+            end--
+        }
+    }
+    let digits = slice(lower, 0, end)
+    let hex = starts_with(digits, "0x")
+    let base = hex ? 16 : starts_with(digits, "0") && length(digits) > 1 ? 8 : 10
+    var v = 0
+    for (ch in hex ? slice(digits, 2) : digits) {
+        let d = is_number(ch) ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : 99
+        return -1 if (d >= base || v > 0x7FFFFFF)
+        v = v * base + d
+    }
+    return empty(digits) ? -1 : v
+}
+
 
 // the pool type specifier `at` names, a typedef name's, a `typeof` type name's, a struct's, union's
 // or enum's; -1 with the error set for one the builder does not type
@@ -604,7 +1449,9 @@ def private is_end(p : CParser; d : int) : bool {
 def private constant_value(var b : CTypes; var p : CParser; n : int; what : string) : int {
     var v = 0l
     let folded = invoke(b.fold, b, p, n, v)
-    if (!folded) {
+    if (!folded && b.variable_sizes) {
+        return C_VARIABLE_COUNT
+    } elif (!folded) {
         refuse(b, p, p.ast.nodes[n].tok, "an {what} other than an integer constant expression")
         return -2
     } elif (v < 0l || v > 2147483647l) {
@@ -614,60 +1461,122 @@ def private constant_value(var b : CTypes; var p : CParser; n : int; what : stri
     return int(v)
 }
 
-// the bytes of a UTF-8 encoding of code point `c`
-def private utf8_length(c : int) : int => c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4
+// the bytes of code point `c` in UTF-8 appended to `out`
+def private put_utf8(var out : array<uint8>; c : int) {
+    if (c < 0x80) {
+        out |> push(uint8(c))
+    } elif (c < 0x800) {
+        out |> push(uint8(0xC0 | (c >> 6)))
+        out |> push(uint8(0x80 | (c & 0x3F)))
+    } elif (c < 0x10000) {
+        out |> push(uint8(0xE0 | (c >> 12)))
+        out |> push(uint8(0x80 | ((c >> 6) & 0x3F)))
+        out |> push(uint8(0x80 | (c & 0x3F)))
+    } else {
+        out |> push(uint8(0xF0 | (c >> 18)))
+        out |> push(uint8(0x80 | ((c >> 12) & 0x3F)))
+        out |> push(uint8(0x80 | ((c >> 6) & 0x3F)))
+        out |> push(uint8(0x80 | (c & 0x3F)))
+    }
+}
 
-// the bytes a run of `count` adjacent string literals from token `first` makes, its NUL included:
-// each escape one byte, a universal character name its UTF-8 bytes; -2 with the error set for a
-// prefixed literal
-[arch(at="ARCHITECTURE_TYPES.md#c-types-arrays")]
-def private string_bytes(var b : CTypes; var p : CParser; first, count : int) : int {
-    var bytes = 1
-    for (t in range(first, first + count)) {
-        if (!starts_with(c_spelling(p.unit, t), "\"")) {
-            refuse(b, p, t, "a prefixed string literal")
-            return -2
-        }
-        peek_data(c_spelling(p.unit, t)) $(text) {
-            let stop = length(text) - 1
-            var i = 1
-            while (i < stop) {
-                var size = 1
-                if (text[i] == uint8('\\')) {
-                    i++
-                    let ch = int(text[i])
-                    if (ch == 'x') {
-                        while (i + 1 < stop && is_hex(int(text[i + 1]))) {
-                            i++
-                        }
-                    } elif (ch >= '0' && ch <= '7') {
-                        var k = 1
-                        while (k < 3 && i + 1 < stop && int(text[i + 1]) >= '0' && int(text[i + 1]) <= '7') {
-                            i++
-                            k++
-                        }
-                    } elif (ch == 'u' || ch == 'U') {
-                        let digits = ch == 'u' ? 4 : 8
-                        var code = 0
-                        for (k in range(digits)) {
-                            let h = int(text[i + 1 + k])
-                            code = code * 16 + (is_number(h) ? h - '0' : (h | 0x20) - 'a' + 10)
-                        }
-                        i += digits
-                        size = utf8_length(code)
-                    }
-                }
-                bytes += size
+// the bytes between the quotes of a character or string literal spelling, escapes decoded as
+// clang's literal parser decodes them (`pp_read_escape`), a universal character name as its UTF-8
+// bytes; the C token reader has refused a literal with an escape error
+def private literal_body(spelled : string; var out : array<uint8>) {
+    peek_data(spelled) $(text) {
+        let stop = length(text) - 1
+        var i = 1
+        while (i < stop) {
+            let b = int(text[i])
+            if (b != '\\') {
+                out |> push(uint8(b))
                 i++
+                continue
+            }
+            var inscope diags : array<PpEscapeDiag>
+            let esc = pp_read_escape(unsafe(addr<uint8 const?>(text[0])), i, stop, 0xFFul, false, diags)
+            if (esc.ucn) {
+                put_utf8(out, int(esc.value))
+            } else {
+                out |> push(uint8(esc.value))
+            }
+            i = esc.next
+        }
+    }
+}
+
+// the bytes between a raw string's `delimiter(` and `)delimiter`, its quote at `quote`, as written
+// but a `\r\n`, which is the newline `\n` as clang's literal parser reads it; a lone `\r` stays
+def private raw_body(spelled : string; quote : int; var out : array<uint8>) {
+    peek_data(spelled) $(text) {
+        var open = quote + 1
+        while (int(text[open]) != '(') {
+            open++
+        }
+        let close = length(text) - 1 - (open - quote)
+        out |> reserve(length(out) + close - open - 1)
+        for (i in range(open + 1, close)) {
+            if (text[i] != '\r'u8 || i + 1 >= close || text[i + 1] != '\n'u8) {
+                out |> push(text[i])
             }
         }
     }
-    return bytes
+}
+
+//! Whether `spelled` is a wide string literal's spelling: `L`, `u` or `U`, raw or not.
+def c_wide_string(spelled : string) : bool => starts_with(spelled, "L") || starts_with(spelled, "U") || (starts_with(spelled, "u") && !starts_with(spelled, "u8"))
+
+//! The bytes of the plain, `u8` or raw (`R`, `u8R`) string literal or plain character constant
+//! spelled `spelled`, appended to `out`: a raw one's as written between its delimiters, any other's
+//! escapes decoded as clang's literal parser decodes them, a universal character name as its UTF-8
+//! bytes; the C token reader has refused a literal with an escape error.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-literals")]
+def c_string_bytes(spelled : string; var out : array<uint8>) {
+    let dq = find(spelled, "\"")
+    let sq = find(spelled, "'")
+    let quote = sq < 0 || (dq >= 0 && dq < sq) ? dq : sq
+    if (quote > 0 && starts_with(slice(spelled, quote - 1), "R")) {
+        raw_body(spelled, quote, out)
+    } else {
+        literal_body(slice(spelled, quote), out)
+    }
+}
+
+// the bytes a run of `count` adjacent string literals from token `first` makes, its NUL included
+// (`c_string_bytes`); -2 with the error set for a wide literal
+[arch(at="ARCHITECTURE_TYPES.md#c-types-arrays")]
+def private string_bytes(var b : CTypes; var p : CParser; first, count : int) : int {
+    var bytes : array<uint8>
+    for (t in range(first, first + count)) {
+        let spelled = c_spelling(p.unit, t)
+        if (c_wide_string(spelled)) {
+            refuse(b, p, first, "a wide string literal")
+            return -2
+        }
+        c_string_bytes(spelled, bytes)
+    }
+    return length(bytes) + 1
+}
+
+//! Initializer list `init` is one `#embed` of more than one byte and nothing else, a trailing comma
+//! aside: a character array takes it as its string.
+[arch(at="ARCHITECTURE_INITS.md#c-inits-embed")]
+def c_embed_string(p : CParser; init : int) : bool {
+    let first = p.ast.nodes[init].a
+    return false if (first < 0 || p.ast.nodes[first].op < 2)
+    var count = 0
+    var at = first
+    while (at >= 0) {
+        count++
+        at = p.ast.nodes[at].next
+    }
+    return count == p.ast.nodes[first].op
 }
 
 //! The count an unsized array of pool type `elem` takes from initializer `init` (the node after a
 //! declarator's `=`, or a compound literal's list): a string literal's bytes, braced alone or not
-//! for a character array; a list's count by `init_count` (`c_inits.das`); -1 for no initializer;
+//! or a whole-list `#embed`'s bytes for a character array; a list's count by `init_count` (`c_inits.das`); -1 for no initializer;
 //! -2 with the error set for any other.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-arrays")]
 def c_initializer_count(var b : CTypes; var p : CParser; init, elem : int) : int {
@@ -682,8 +1591,23 @@ def c_initializer_count(var b : CTypes; var p : CParser; init, elem : int) : int
     let first = n.a
     if (first >= 0 && p.ast.nodes[first].next < 0 && p.ast.nodes[first].a < 0 && p.ast.nodes[p.ast.nodes[first].b].kind == CNode.STRING && b.pool[elem].k == "int" && b.pool[elem].w == 8) {
         return string_bytes(b, p, p.ast.nodes[p.ast.nodes[first].b].a, p.ast.nodes[p.ast.nodes[first].b].b)
+    } elif (c_embed_string(p, init) && b.pool[elem].k == "int" && b.pool[elem].w == 8) {
+        return p.ast.nodes[first].op
     }
     return invoke(b.init_count, b, p, init, elem)
+}
+
+// array declarator `d`'s size checked as clang's Sema checks it where it reads the declarator, a
+// parameter's too: a constant below 0 is clang's error at the size, naming the declarator's name; one
+// a prefix's end closes (`CParser.open_nodes`) clang has not read
+def private size_not_negative(var b : CTypes; var p : CParser; d : int) : bool {
+    let n = p.ast.nodes[d]
+    var v = 0l
+    return true if (n.b < 0 || n.op == 2 || key_exists(p.open_nodes, d) || !invoke(b.fold, b, p, n.b, v) || v >= 0l)
+    let sym = c_declarator_name(p.ast, d)
+    let what = sym >= 0 ? "'{c_symbol_text(p.unit, sym)}' declared as an array with a negative size" : "array size is negative"
+    c_clang_error(b, c_where(p.unit, p.ast.nodes[n.b].tok), what)
+    return false
 }
 
 //! The pool type declarator `d` gives `base`, C's inside-out reading; `adjust` makes an array or a
@@ -704,6 +1628,7 @@ def c_declarator_type(var b : CTypes; var p : CParser; base, d : int; adjust : b
         return c_declarator_type(b, p, c_qualified(b, pointer(b, base), qualifiers_of(p, n.b)), n.a, adjust, init)
     } elif (n.kind == CNode.D_ARRAY) {
         let last = is_end(p, n.a)
+        return -1 if (!size_not_negative(b, p, d))
         if (last && adjust) {
             return -1 if (!no_atomic(b, p, n.c))
             return c_qualified(b, pointer(b, base), qualifiers_of(p, n.c))
@@ -776,7 +1701,8 @@ def c_parameter_type(var b : CTypes; var p : CParser; specs, d : int) : int {
 //! The adjusted pool type of parameter node `param`: an array or a function is a pointer.
 def c_param_type(var b : CTypes; var p : CParser; param : int) : int {
     let n = p.ast.nodes[param]
-    return -1 if (!c_plain_attributes(b, p, n.c))
+    let decl = CAttrDecl(site = CAttrSite.PARAMETER)
+    return -1 if (!c_plain_attributes(b, p, n.c, true) || !c_judged_attributes(b, p, n.a, -1, decl) || !c_judged_attributes(b, p, n.c, -1, decl))
     return c_parameter_type(b, p, n.a, n.b)
 }
 
@@ -1059,7 +1985,12 @@ def c_linked(var b : CTypes; var p : CParser; t, sym, f, tok : int) : int {
         if ((functions && !proto && prev_proto) || (arrays && n.count < 0)) {
             result = prev
         } elif (!(functions && (proto || old_style) && !prev_proto) && !(arrays && a.count < 0)) {
-            refuse(b, p, tok, "a redeclaration of '{c_symbol_text(p.unit, sym)}' whose type differs from the earlier one's", " (its composite type waits for the Aggregates phase)")
+            let overload = b.overloadable_at?[sym] ?? -1
+            if (overload >= 0) {
+                refuse(b, p, overload, "the attribute '{c_spelling(p.unit, overload)}', which acts outside the C-IR,")
+            } else {
+                refuse(b, p, tok, "a redeclaration of '{c_symbol_text(p.unit, sym)}' whose type differs from the earlier one's", " (its composite type waits for the Aggregates phase)")
+            }
             return -1
         }
     }

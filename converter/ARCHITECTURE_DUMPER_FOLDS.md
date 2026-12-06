@@ -36,7 +36,9 @@ clang folds a static initializer alike with or without it; the unit's preprocess
 `#pragma STDC FENV_ACCESS ...` of its own, whatever spelled it (a directive across line
 continuations or tabs, a `_Pragma`, a macro stringizing one) and no other line so, is parsed again
 with each such line's `FENV_ACCESS` blanked and `long double` laid out as `double`
-(`refold_static_folds`). Its fold trees are taken into the unit's by the order the two walks meet
+(`refold_static_folds`); the `-E` run names the files as every clang pass of the unit does
+(`ARCHITECTURE_DUMPER_MACROS.md#file-macro`), and a line marker's name is read back as the
+converter reads clang's names (`clang_name`). Its fold trees are taken into the unit's by the order the two walks meet
 the program files' static-storage variables, where both meet as many and every node pair agrees in
 kind, operator and operand count: one token stream gives one tree (`join_refolds`); a disagreement
 leaves the unit's folds as they were.

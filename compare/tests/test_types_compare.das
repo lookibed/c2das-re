@@ -252,7 +252,7 @@ def test_fixtures(t : T?) {
             t |> equal(compared("constants.c", dialect), "true/true/true/true/true")
             let size = dialect == "linux" ? "unsigned long" : "unsigned long long"
             t |> equal(compared("differs.c", dialect), "false/false/false/false/false table entry 0: builder int/32s, Dumper A {size}/64u; C-IR decl 1 (main).body.t: builder int/32s, Dumper A {size}/64u; census anomaly\tIntegralCast implicit directly over a call's result builder 0, Dumper A 1 | chain\tIntegralCast builder 0, Dumper A 1 | clause\t6.3.1.3p3 integer to signed, implementation-defined builder 0, Dumper A 1; bytes line 16: ours \"w\": 32, | theirs \"w\": 64,")
-            t |> equal(compared("refused.c", dialect), "false/false/false/false/false builder: {FIXTURES}/refused.c:4:12: a prefixed string literal is not typed yet")
+            t |> equal(compared("refused.c", dialect), "false/false/false/false/false builder: {FIXTURES}/refused.c:4:12: a wide string literal is not typed yet")
         }
     }
 }
@@ -284,7 +284,7 @@ def test_builder_refusals(t : T?) {
     fwrite(evaluated, "#if 1 + 1\n#error boom\n#endif\nint x;\n")
     var stood_in : CirTu
     builder_tu(evaluated, target_lp64_linux(), stood_in, error)
-    t |> success(starts_with(error, "parser: ") && find(error, "#error boom") >= 0, error)
+    t |> equal(error, "parser: {evaluated}:2:2: boom")
     delete_tu(stood_in)
 }
 

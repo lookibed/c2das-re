@@ -147,6 +147,16 @@ def test_raw_strings(t : T?) {
     }
 }
 
+[test(description = "a raw string is read in the file's own bytes past its delimiter: a line splice in its body - before a newline, after blanks, before `\\r\\n`, right before its `)`, inside its `)delim\"` - and a lone `\\r` stay in its spelling, a splice inside `)delim\"` does not close it, and the lines after it count them (clang 22 -dump-tokens)")]
+def test_raw_string_splices(t : T?) {
+    let text = ("a R\"(x\\\ny)\" b\nR\"q(1)q\\\n\")q\" c\nu8R\"(\\  \nz)\" LR\"(w\\\r\nv)\" d\nR\"(\\\n)\" R\"(m\rn)\" e\n")
+    t |> equal(placed_tokens(text),
+               ("a@0+1:1:1 R\"(x\\\ny)\"@2+9:1:3 b@12+1:2:5 R\"q(1)q\\\n\")q\"@14+13:3:1 c@28+1:4:6 " +
+                "u8R\"(\\  \nz)\"@30+12:5:1 LR\"(w\\\r\nv)\"@43+11:6:5 d@55+1:7:5 R\"(\\\n)\"@57+7:8:1 R\"(m\rn)\"@65+8:9:4 e@74+1:10:5"))
+    t |> equal(placed_tokens("x\\\ny R\"(a\\\nb)\" z\\\nw"), "xy@0+4:1:1 R\"(a\\\nb)\"@5+9:2:3 zw@15+4:3:5")
+    t |> equal(lexed_with_diags("x R\"(a)\\\n\" y\n"), "I:x O:R\"(a)\\\n\" y\n | 1:3 raw string missing terminating delimiter )\"")
+}
+
 [test(description = "a UCN is part of an identifier and of a literal; an incomplete one is a backslash token and an identifier")]
 def test_ucn(t : T?) {
     t |> equal(lexed("\\u00e9x x\\u00e9 \\U0001F600 \\u12 \"\\u00e9\" '\\U0001F600'"), "I:\\u00e9x I:x\\u00e9 I:\\U0001F600 O:\\ I:u12 S:\"\\u00e9\" C:'\\U0001F600'")
@@ -168,11 +178,12 @@ def private names(text : string) : string {
     return join(parts, " ")
 }
 
-[test(description = "a UCN in an identifier is the code point it names (C11 6.4.3): `caf\\u00e9`, `caf\\U000000E9`, `caf\\u\{e9\}` and `café` are one name in UTF-8, as clang reads them; a name with a UCN 6.4.3p2 forbids keeps its bytes, and a literal its UCN; a UCN first that Annex D.1 does not admit is an OTHER token, as clang lexes it")]
+[test(description = "a UCN in an identifier is the code point it names (C11 6.4.3): `caf\\u00e9`, `caf\\U000000E9`, `caf\\u\{e9\}` and `café` are one name in UTF-8, as clang reads them; a name with a UCN 6.4.3p2 forbids keeps its bytes, one past U+10FFFF is the name without it, as clang's -E prints `a\\U00110000b` as `ab`, and a literal keeps its UCN; a UCN first that Annex D.1 does not admit is an OTHER token, as clang lexes it")]
 def test_ucn_names(t : T?) {
     t |> equal(names("caf\\u00e9 caf\\U000000E9 caf\\u\{e9\} caf\u00e9 x\\u0531\\u00aay \\U0001F600"),
                "caf\u00e9 =caf\u00e9 =caf\u00e9 =caf\u00e9 x\u0531\u00aay \U0001F600")
     t |> equal(names("\\u0069nt int a\\ud800 \\U00110000"), "nt int a")
+    t |> equal(names("a\\u\{110000\}b a\\U00110000b ab a\\UFFFFFFFF"), "ab =ab =ab a")
     t |> equal(lexed("\\u00AB a\\u00ABb \\u0300x x\\u0300 \\U0001F600"), "O:\\u00AB I:a\\u00ABb O:\\u0300 I:x I:x\\u0300 I:\\U0001F600")
     t |> equal(lexed("a\\u\{e9\}b \\u\{ \\u00e9\\u\{4e00\} \"\\u00e9\""), "I:a\\u\{e9\}b O:\\ I:u P:\{ I:\\u00e9\\u\{4e00\} S:\"\\u00e9\"")
 }
@@ -194,7 +205,7 @@ def test_raw_string_errors(t : T?) {
     t |> equal(lexed_with_diags("x\\\ny R\"a b\";\n"), "I:xy O:R\"a b\" P:; | 2:6 invalid character ' '{use}")
 }
 
-[test(description = "a raw string's delimiter is read past its prefix (u8R, LR) and as clang reads its bytes: a vertical tab, a form feed and a carriage return - of a CRLF or a lone one - printed raw, a line splice in it the character '\\' or, as its 17th, a delimiter too long, the token then ending at the next quote; the token keeps its own place (clang 22 -dump-tokens)")]
+[test(description = "a raw string's delimiter is read past its prefix (u8R, LR) and as clang reads its bytes: a vertical tab, a form feed and a carriage return - of a CRLF or a lone one - printed raw, a line splice in it the character '\\' or, as its 17th, a delimiter too long, the token then ending at the next quote, a quote no other closes on its line then clang's warning; the refused token spells the file's bytes, its line splices and a lone carriage return as written, and keeps its own place (clang 22 -dump-tokens)")]
 def test_raw_string_delimiter_bytes(t : T?) {
     let use = " in raw string delimiter; use PREFIX( )PREFIX to delimit raw string"
     t |> equal(lexed_with_diags("a = u8R\"aaaaaaaaaaaaaaaaa(x)\";\nb = LR\"q(x)\n"),
@@ -203,14 +214,18 @@ def test_raw_string_delimiter_bytes(t : T?) {
     t |> equal(lexed_with_diags("v = R\"\v(x)\v\";\nf = R\"\f(x)\f\";\n"),
                "I:v P:= O:R\"\v(x)\v\" P:; I:f P:= O:R\"\f(x)\f\" P:; | 1:7 invalid character '\v'{use} | 2:7 invalid character '\f'{use}")
     t |> equal(lexed_with_diags("x = R\"a\r\n"), "I:x P:= O:R\"a\r\n | 1:8 invalid character '\r'{use}")
-    t |> equal(lexed_with_diags("y = R\"a\rb\"\n"), "I:y P:= O:R\"a\nb\" | 1:8 invalid character '\r'{use}")
+    // clang 22 -dump-tokens: the unknown token spells the file's bytes, a lone \r and a line splice as written
+    t |> equal(lexed_with_diags("y = R\"a\rb\"\n"), "I:y P:= O:R\"a\rb\" | 1:8 invalid character '\r'{use}")
     t |> equal(lexed_with_diags(("a R\"a\\\nb(x)a\\\nb\" z\nc R\"\\\nq(x)q\" w\nd R\"a\\\n b(x)\" v\ne R\"0123456789abcde\\\nf(x)0123456789abcdef\" u\n" +
                                  "f R\"0123456789abcdef\\\n(x)0123456789abcdef\" s\ng R\"a\\\nb(\")ab\" t\n")),
-               ("I:a O:R\"ab(x)ab\" I:z I:c O:R\"q(x)q\" I:w I:d O:R\"a b(x)\" I:v I:e O:R\"0123456789abcdef(x)0123456789abcdef\" I:u " +
-                "I:f O:R\"0123456789abcdef(x)0123456789abcdef\" I:s I:g O:R\"ab(\" P:) I:ab O:\" t " +
+               ("I:a O:R\"a\\\nb(x)a\\\nb\" I:z I:c O:R\"\\\nq(x)q\" I:w I:d O:R\"a\\\n b(x)\" I:v I:e O:R\"0123456789abcde\\\nf(x)0123456789abcdef\" I:u " +
+                "I:f O:R\"0123456789abcdef\\\n(x)0123456789abcdef\" I:s I:g O:R\"a\\\nb(\" P:) I:ab O:\" t " +
                 "| 1:6 invalid character '\\'{use} | 4:5 invalid character '\\'{use} | 6:6 invalid character '\\'{use} | 8:20 invalid character '\\'{use} " +
-                "| 10:21 raw string delimiter longer than 16 characters; use PREFIX( )PREFIX to delimit raw string | 12:6 invalid character '\\'{use}"))
+                "| 10:21 raw string delimiter longer than 16 characters; use PREFIX( )PREFIX to delimit raw string | 12:6 invalid character '\\'{use} | " +
+                "13:7 missing terminating '\"' character"))
     t |> equal(placed_tokens("a = R\"a b\";\n"), "a@0+1:1:1 =@2+1:1:3 R\"a b\"@4+6:1:5 ;@10+1:1:11")
+    t |> equal(placed_tokens("a R\"a\\\nb(x)a\\\nb\" z\ny R\"a\rb\" w\n"),
+               "a@0+1:1:1 R\"a\\\nb(x)a\\\nb\"@2+14:1:3 z@17+1:3:4 y@19+1:4:1 R\"a\rb\"@21+6:4:3 w@28+1:5:4")
 }
 
 [test(description = "a raw UTF-8 character past an identifier's first one continues it unless it is Unicode whitespace, whether Annex D admits it or not, as clang's lexer carries on for recovery: a\u00abb, a\u2030b, a C1 control, a private-use character, U+FFFE and U+10FFFF are each one name; U+00A0, U+0085, U+2028 and U+3000 end it (clang 22 -E)")]
@@ -256,7 +271,7 @@ def private lexed_with_diags(text : string) : string {
     return join(parts, " ")
 }
 
-[test(description = "a UCN clang refuses - one naming a control or another basic character (`$`, `@` and a backquote among them), a surrogate, or delimited digits past 32 bits - ends the name before it and is an OTHER token of its own with clang's error, in every spelling; Unicode whitespace and a code point past U+10FFFF end it with none, as clang's -E lexes them")]
+[test(description = "a UCN clang refuses - one naming a control or another basic character (`$`, `@` and a backquote among them), a surrogate - ends the name before it and is an OTHER token of its own with clang's error, in every spelling; delimited digits past 32 bits leave the backslash alone an OTHER token with clang's error at the `u`, the lexer reading on there; Unicode whitespace ends the name with none; a code point past U+10FFFF continues it, as clang's -E lexes them (clang 22 -dump-tokens: unknown '\\', identifier u, l_brace; identifier 'a\\u\{110000\}b'); one past U+10FFFF or one Annex D does not admit past the start is clang's compile error at its backslash, marked as one -E does not raise")]
 def test_ucn_refused(t : T?) {
     t |> equal(lexed_with_diags("a\\u0024b a\\u\{24\}b a\\u0040b a\\u0060b \\u0024x"),
                ("I:a O:\\u0024 I:b I:a O:\\u\{24\} I:b I:a O:\\u0040 I:b I:a O:\\u0060 I:b O:\\u0024 I:x " +
@@ -268,10 +283,11 @@ def test_ucn_refused(t : T?) {
                 "| 1:2 invalid universal character | 1:13 invalid universal character | 1:21 character 'i' cannot be specified by a universal character name " +
                 "| 1:31 universal character name refers to a control character | 1:40 universal character name refers to a control character"))
     t |> equal(lexed_with_diags("caf\\u\{1000000e9\} caf\\u\{100000000\}x a\\u\{FFFFFFFF\}b caf\\u\{0000000000e9\}"),
-               ("I:caf O:\\u\{1000000e9\} I:caf O:\\u\{100000000\} I:x I:a O:\\u\{FFFFFFFF\} I:b I:caf\\u\{0000000000e9\} " +
-                "| 1:5 hex escape sequence out of range | 1:22 hex escape sequence out of range"))
+               ("I:caf O:\\ I:u P:\{ N:1000000e9 P:\} I:caf O:\\ I:u P:\{ N:100000000 P:\} I:x I:a\\u\{FFFFFFFF\}b I:caf\\u\{0000000000e9\} " +
+                "| 1:5 hex escape sequence out of range | 1:22 hex escape sequence out of range | 1:37 character <U+FFFFFFFF> not allowed in an identifier"))
     t |> equal(lexed_with_diags("x\\u00A0y x\\u2028y x\\u3000y x\\u\{A0\}y x\\u00A9y a\\u\{110000\}b a\\U00110000b"),
-               "I:x O:\\u00A0 I:y I:x O:\\u2028 I:y I:x O:\\u3000 I:y I:x O:\\u\{A0\} I:y I:x\\u00A9y I:a O:\\u\{110000\} I:b I:a O:\\U00110000 I:b")
+               "I:x O:\\u00A0 I:y I:x O:\\u2028 I:y I:x O:\\u3000 I:y I:x O:\\u\{A0\} I:y I:x\\u00A9y I:a\\u\{110000\}b I:a\\U00110000b" +
+               " | 1:38 character <U+00A9> not allowed in an identifier | 1:47 character <U+110000> not allowed in an identifier | 1:60 character <U+110000> not allowed in an identifier")
 }
 
 [test(description = "a UCN naming U+180E, clang's Unicode whitespace, ends the name before it as \\u1680 does, an OTHER token with no diagnostic, in every spelling (clang 22 -dump-tokens with a defined: numeric_constant 1, unknown, identifier b)")]
@@ -317,31 +333,36 @@ def test_ucn_named_refused(t : T?) {
                "I:x O:\\N\{NO-BREAK SPACE\} I:y O:\\N\{COMBINING ACUTE ACCENT\} I:x")
 }
 
-[test(description = "`\\N\{\}`, a `\\N\{` no `\}` closes on its line and a `\\N` with no `\{` are no UCN: the backslash is an OTHER token alone and no error, as clang 22 -E lexes them under -w; the name ends at its line's end")]
+[test(description = "`\\N\{\}`, a `\\N\{` no `\}` closes on its line and a `\\N` with no `\{` are no UCN: the backslash is an OTHER token alone with clang's -Wunicode warning at it, as clang 22 -E lexes them; the name ends at its line's end")]
 def test_ucn_named_incomplete(t : T?) {
-    t |> equal(lexed_with_diags("\\N\{\}"), "O:\\ I:N P:\{ P:\}")
-    t |> equal(lexed_with_diags("ab\\N\{\}"), "I:ab O:\\ I:N P:\{ P:\}")
-    t |> equal(lexed_with_diags("a\\N\{x\n\}"), "I:a O:\\ I:N P:\{ I:x P:\}")
+    t |> equal(lexed_with_diags("\\N\{\}"), "O:\\ I:N P:\{ P:\} | 1:1 empty delimited universal character name; treating as '\\' 'N' '\{' '\}'")
+    t |> equal(lexed_with_diags("ab\\N\{\}"), "I:ab O:\\ I:N P:\{ P:\} | 1:3 empty delimited universal character name; treating as '\\' 'N' '\{' '\}'")
+    t |> equal(lexed_with_diags("a\\N\{x\n\}"), "I:a O:\\ I:N P:\{ I:x P:\} | 1:2 incomplete delimited universal character name; treating as '\\' 'N' '\{' identifier")
     t |> equal(lexed_with_diags("a\\N\{\}) a\\N\{) a\\N) a\\NARG)"),
-               "I:a O:\\ I:N P:\{ P:\} P:) I:a O:\\ I:N P:\{ P:) I:a O:\\ I:N P:) I:a O:\\ I:NARG P:)")
+               ("I:a O:\\ I:N P:\{ P:\} P:) I:a O:\\ I:N P:\{ P:) I:a O:\\ I:N P:) I:a O:\\ I:NARG P:) | 1:2 empty delimited universal character name; treating as '\\' 'N' '\{' '\}' | " +
+                "1:9 incomplete delimited universal character name; treating as '\\' 'N' '\{' identifier | 1:15 incomplete universal character name; treating as '\\' followed by identifier | " +
+                "1:20 incomplete universal character name; treating as '\\' followed by identifier"))
 }
 
-[test(description = "a named UCN in a pp-number continues it when clang reads the name, its spelling kept; one it refuses ends the number before it, an OTHER token with clang's error, and so do one naming Unicode whitespace and `\\N\{\}`, which is no UCN, with none (clang 22 -dump-tokens)")]
+[test(description = "a named UCN in a pp-number continues it when clang reads the name, its spelling kept; one it refuses ends the number before it, an OTHER token with clang's error, and so do one naming Unicode whitespace, with none, and `\\N\{\}`, which is no UCN, with clang's -Wunicode warning (clang 22 -dump-tokens, -E)")]
 def test_ucn_named_in_pp_number(t : T?) {
     t |> equal(lexed_with_diags("1\\N\{GREEK SMALL LETTER ALPHA\} 0x1\\N\{GREEK SMALL LETTER ALPHA\}2 1\\N\{BOGUS\} 1\\N\{NULL\}"),
                "N:1\\N\{GREEK SMALL LETTER ALPHA\} N:0x1\\N\{GREEK SMALL LETTER ALPHA\}2 N:1 O:\\N\{BOGUS\} N:1 O:\\N\{NULL\} | 1:68 'BOGUS' is not a valid Unicode character name | 1:76 universal character name refers to a control character")
-    t |> equal(lexed_with_diags("1\\N\{NO-BREAK SPACE\}b 1\\N\{\}b"), "N:1 O:\\N\{NO-BREAK SPACE\} I:b N:1 O:\\ I:N P:\{ P:\} I:b")
+    t |> equal(lexed_with_diags("1\\N\{NO-BREAK SPACE\}b 1\\N\{\}b"), "N:1 O:\\N\{NO-BREAK SPACE\} I:b N:1 O:\\ I:N P:\{ P:\} I:b | 1:23 empty delimited universal character name; treating as '\\' 'N' '\{' '\}'")
 }
 
-[test(description = "a numeric UCN in a pp-number, delimited `\\u\{...\}` too, is read as a named one is: one clang refuses - a control or another basic character, a surrogate - ends the number before it, an OTHER token with clang's error at its backslash, and Unicode whitespace ends it with none; a code point past U+10FFFF and any other continue it, its spelling kept (clang 22 -dump-tokens)")]
+[test(description = "a numeric UCN in a pp-number, delimited `\\u\{...\}` too, is read as a named one is: one clang refuses - a control or another basic character, a surrogate - ends the number before it, an OTHER token with clang's error at its backslash, and Unicode whitespace ends it with none; a code point past U+10FFFF and any other continue it, its spelling kept, and delimited digits past 32 bits end it before the backslash, an OTHER token alone, the lexer reading on at the `u` (clang 22 -dump-tokens), one Annex D does not admit with clang's compile error at its backslash")]
 def test_ucn_in_pp_number(t : T?) {
     t |> equal(lexed_with_diags("1\\u3000b 1\\u0001b 1\\uD800b 1\\u0041b 1\\u0024b 1\\U00110000b 1\\u00C0b 0x1\\u0001p+1 1\\U0000180Eb"),
                ("N:1 O:\\u3000 I:b N:1 O:\\u0001 I:b N:1 O:\\uD800 I:b N:1 O:\\u0041 I:b N:1 O:\\u0024 I:b N:1\\U00110000b N:1\\u00C0b N:0x1 O:\\u0001 I:p P:+ N:1 N:1 O:\\U0000180E I:b" +
                 " | 1:11 universal character name refers to a control character | 1:20 invalid universal character | 1:29 character 'A' cannot be specified by a universal character name" +
-                " | 1:38 character '$' cannot be specified by a universal character name | 1:71 universal character name refers to a control character"))
-    t |> equal(lexed_with_diags("1\\u\{e9\}b 1\\u\{3000\}b 1\\u\{41\}b 1\\u\{110000\}b 1\\u\{D800\}b 0x1\\u\{e9\}p+1"),
+                " | 1:38 character '$' cannot be specified by a universal character name | 1:47 character <U+110000> not allowed in an identifier" +
+                " | 1:71 universal character name refers to a control character"))
+    t |> equal(lexed_with_diags("1\\u\{e9\}b 1\\u\{3000\}b 1\\u\{41\}b 1\\u\{110000\}b 1\\u\{D800\}b 0x1\\u\{e9\}p+1 1\\u\{100000000\}b"),
                ("N:1\\u\{e9\}b N:1 O:\\u\{3000\} I:b N:1 O:\\u\{41\} I:b N:1\\u\{110000\}b N:1 O:\\u\{D800\} I:b N:0x1\\u\{e9\}p+1" +
-                " | 1:22 character 'A' cannot be specified by a universal character name | 1:44 invalid universal character"))
+                " N:1 O:\\ I:u P:\{ N:100000000 P:\} I:b" +
+                " | 1:22 character 'A' cannot be specified by a universal character name | 1:31 character <U+110000> not allowed in an identifier" +
+                " | 1:44 invalid universal character | 1:69 hex escape sequence out of range"))
 }
 
 [test(description = "comments are skipped as one space: `has_space` follows them, `at_bol` only a newline outside them (C11 6.10p2)")]
@@ -502,7 +523,7 @@ def test_bom(t : T?) {
     t |> equal(lexed("\xef\xbc\xbfx \xef\xbb\xbex"), "I:\xef\xbc\xbfx I:\xef\xbb\xbex")
 }
 
-[test(description = "a byte that starts no UTF-8 character is an OTHER token and a diagnostic at its original offset")]
+[test(description = "a byte that starts no UTF-8 character is an OTHER token, as clang's -E passes it through, and clang's compile error at its original offset, marked as one -E does not raise")]
 def test_invalid_utf8(t : T?) {
     var lx : PpLexer
     pp_open_text(lx, "a\\\nb \xff c", 3)
@@ -513,7 +534,7 @@ def test_invalid_utf8(t : T?) {
     t |> equal(kinds, [int(PpTok.IDENTIFIER), int(PpTok.OTHER), int(PpTok.IDENTIFIER)])
     t |> equal(length(lx.diags), 1)
     let d = lx.diags[0]
-    t |> equal("{d.file} {d.offset} {d.line}:{d.col} {d.what}", "3 5 2:3 invalid UTF-8: byte 255")
+    t |> equal("{d.file} {d.offset} {d.line}:{d.col} {d.what} {d.compile}", "3 5 2:3 source file is not valid UTF-8 true")
     t |> equal(lexed("\xc3\xa9 \xc3 \xe2\x82"), "I:\xc3\xa9 O:\xc3 O:\xe2 O:\x82")
 }
 
@@ -528,23 +549,23 @@ def private diagnosed(text : string) : string {
     return join(parts, " ")
 }
 
-[test(description = "a surrogate, an overlong form and a code point past U+10FFFF, which the generator's `.` admits, are a byte each with a diagnostic, as clang splits them")]
+[test(description = "a surrogate, an overlong form and a code point past U+10FFFF, which the generator's `.` admits, are a byte each with clang's compile error, as clang splits them; a valid character no name starts is one OTHER token, clang's compile error unless it is Unicode whitespace")]
 def test_invalid_utf8_sequences(t : T?) {
     t |> run("a surrogate (ED A0..BF)") @(t : T?) {
         t |> equal(lexed("a \xed\xa0\x80 b"), "I:a O:\xed O:\xa0 O:\x80 I:b")
         t |> equal(placed_tokens("\xed\xa0\x80 b"), "\xed@0+1:1:1 \xa0@1+1:1:2 \x80@2+1:1:3 b@4+1:1:5")
-        t |> equal(diagnosed("a \xed\xa0\x80"), "2:invalid UTF-8: byte 237 3:invalid UTF-8: byte 160 4:invalid UTF-8: byte 128")
+        t |> equal(diagnosed("a \xed\xa0\x80"), "2:source file is not valid UTF-8 3:source file is not valid UTF-8 4:source file is not valid UTF-8")
     }
     t |> run("an overlong form (E0 80..9F, F0 80..8F)") @(t : T?) {
         t |> equal(lexed("\xe0\x9f\xbf \xf0\x8f\xbf\xbf"), "O:\xe0 O:\x9f O:\xbf O:\xf0 O:\x8f O:\xbf O:\xbf")
-        t |> equal(diagnosed("\xe0\x80\x80"), "0:invalid UTF-8: byte 224 1:invalid UTF-8: byte 128 2:invalid UTF-8: byte 128")
+        t |> equal(diagnosed("\xe0\x80\x80"), "0:source file is not valid UTF-8 1:source file is not valid UTF-8 2:source file is not valid UTF-8")
     }
     t |> run("past U+10FFFF (F4 90..BF)") @(t : T?) {
         t |> equal(lexed("\xf4\x90\x80\x80"), "O:\xf4 O:\x90 O:\x80 O:\x80")
     }
-    t |> run("the valid neighbours stay one OTHER token with no diagnostic") @(t : T?) {
+    t |> run("the valid neighbours stay one OTHER token: no diagnostic for the names and Unicode whitespace, clang's compile error for U+10FFFF") @(t : T?) {
         t |> equal(lexed("\xf4\x8f\xbf\xbf \xe3\x80\x80 \xc2\xa0"), "O:\xf4\x8f\xbf\xbf O:\xe3\x80\x80 O:\xc2\xa0")
-        t |> equal(diagnosed("\xf4\x8f\xbf\xbf \xe3\x80\x80 \xed\x9f\xbf \xe0\xa0\x80 \xf0\x90\x80\x80"), "")
+        t |> equal(diagnosed("\xf4\x8f\xbf\xbf \xe3\x80\x80 \xed\x9f\xbf \xe0\xa0\x80 \xf0\x90\x80\x80"), "0:unexpected character <U+10FFFF>")
     }
 }
 
@@ -705,4 +726,31 @@ def test_ucn_names_allocate_nothing_once_known(t : T?) {
 [test(description = "a UCN naming $, @ or a backquote in a name is refused by clang 22 (character cannot be specified by a universal character name): the UCN is a token of its own, so the name after it is not the plain name")]
 def test_basic_character_ucn_keeps_bytes(t : T?) {
     t |> equal(names("\\u0024y $y \\u0040b \\u0060c"), "y $y b c")
+}
+
+[test(description = "a backslash before a u, U or N that spells no UCN is clang's lexer diagnostic at the backslash, read as clang's tryReadUCN reads one: no digits, too few, a delimited one unclosed or empty, a \\U\{ - its error -, digits past 32 bits - the error at the letter, closed or not (clang 22 -E)")]
+def test_failed_ucn_diagnostics(t : T?) {
+    let text = "x \\u y\nx \\U0001F60 y\nx 1\\Ug y\nx \\u\{ y\nx \\U\{\} y\nx \\N\{abc y\nx \\u\{12g\} y\nx \\\\u12\nx \\u\{100000000 y\nx \\U\{1000000000\} y\n"
+    var lx : PpLexer
+    pp_open_text(lx, text, 1)
+    while (pp_next(lx)) {
+        pass
+    }
+    t |> equal(join([for (d in lx.diags); "{d.warning ? "W" : "E"} {d.line}:{d.col} {d.what}"], " | "),
+               ("W 1:3 \\u used with no following hex digits; treating as '\\' followed by identifier | " +
+                "W 2:3 incomplete universal character name; treating as '\\' followed by identifier | " +
+                "W 3:4 \\U used with no following hex digits; treating as '\\' followed by identifier | " +
+                "W 4:3 incomplete delimited universal character name; treating as '\\' 'u' '\{' identifier | " +
+                "W 5:3 empty delimited universal character name; treating as '\\' 'U' '\{' '\}' | " +
+                "W 6:3 incomplete delimited universal character name; treating as '\\' 'N' '\{' identifier | " +
+                "W 7:3 incomplete delimited universal character name; treating as '\\' 'u' '\{' identifier | " +
+                "W 8:4 incomplete universal character name; treating as '\\' followed by identifier | " +
+                "E 9:4 hex escape sequence out of range | E 10:4 hex escape sequence out of range"))
+}
+
+[test(description = "a literal no quote closes on its line is clang's warning at its first byte, its prefix's, and an empty character constant too (clang 22 -E: missing terminating '\"' character, missing terminating ' character, empty character constant)")]
+def test_open_literal_warnings(t : T?) {
+    t |> equal(lexed_with_diags("x \"abc\ny 'abc\nz L\"ab\nw u8\"\nv '' u''\n"),
+               ("I:x O:\"abc I:y O:'abc I:z O:L\"ab I:w O:u8\" I:v O:'' O:u'' | 1:3 missing terminating '\"' character | 2:3 missing terminating ' character | " +
+                "3:3 missing terminating '\"' character | 4:3 missing terminating '\"' character | 5:3 empty character constant | 5:6 empty character constant"))
 }

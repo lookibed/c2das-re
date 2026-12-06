@@ -52,6 +52,7 @@ struct UcnRange {
 struct UcnData {
     names : array<tuple<name : string; cp : uint>>
     ranges : array<UcnRange>
+    escaped : array<uint2>
 }
 
 // `s` in upper-case hex, four digits at least, as UnicodeData spells a code point
@@ -129,6 +130,31 @@ def private read_unicode_data(text : string; var data : UcnData; var error : str
         }
     }
     return true
+}
+
+// whether general category `g` is one clang's `isPrintable` or `isFormatting` takes: a letter, a
+// mark, a number, a punctuation, a symbol, a space separator or a format character
+def private printable_category(g : string) : bool => g == "Zs" || g == "Cf" || (length(g) == 2 && find("LMNPS", slice(g, 0, 1)) >= 0)
+
+// the code points from U+0080 on that UnicodeData.txt `text` gives no category clang prints as
+// itself - unassigned ones among them -, merged ranges in order; its rows already checked. A range's
+// `, First>` row is read as a code point of its own and its `, Last>` row continues it, no gap before.
+def private escaped_ranges(text : string) : array<uint2> {
+    var escaped : array<uint2>
+    var next = 0x80u
+    for (line in split(text, "\n")) {
+        var inscope fields <- split(line, ";")
+        var cp = 0u
+        continue if (length(fields) < 3 || !parse_cp(fields[0], cp) || !printable_category(fields[2]) || cp < 0x80u)
+        if (cp > next && !ends_with(fields[1], ", Last>")) {
+            escaped |> push(uint2(next, cp - 1u))
+        }
+        next = max(next, cp + 1u)
+    }
+    if (next <= 0x10FFFFu) {
+        escaped |> push(uint2(next, 0x10FFFFu))
+    }
+    return <- escaped
 }
 
 // the aliases clang's table holds from NameAliases.txt into `data`
@@ -214,6 +240,14 @@ def private module_text(data : UcnData; version : string) : string {
         for (r, i in data.ranges, count(0)) {
             w |> write("    uint2(0x{cp_hex(r.first)}u, 0x{cp_hex(r.last)}u){i + 1 < length(data.ranges) ? "," : ""}\n")
         }
+        w |> write(")\n\n")
+        w |> write("//! The code points from U+0080 on that clang's diagnostics print as `<U+XXXX>`: those of no letter,\n")
+        w |> write("//! mark, number, punctuation, symbol, space separator or format category, unassigned ones among them;\n")
+        w |> write("//! ordered first and last code points.\n")
+        w |> write("let UCN_ESCAPED_RANGES = fixed_array<uint2>(\n")
+        for (r, i in data.escaped, count(0)) {
+            w |> write("    uint2(0x{cp_hex(r.x)}u, 0x{cp_hex(r.y)}u){i + 1 < length(data.escaped) ? "," : ""}\n")
+        }
         w |> write(")\n")
     }
 }
@@ -232,6 +266,7 @@ def generate_ucn_names(unicode_data, name_aliases, version : string; var error :
         }
     }
     sort(data.ranges) <| cmp_by(_.first)
+    data.escaped <- escaped_ranges(unicode_data)
     return module_text(data, version)
 }
 
@@ -248,10 +283,11 @@ def ucn_unicode_pin(versions : string) : string {
 //! The folder `scripts/fetch_unicode.sh` puts the pinned files in, from the repository root.
 def ucn_fetch_folder(version : string) : string => "fetch/unicode/{version}"
 
-//! `frontend/pp_ucn_names.das` regenerated from the pinned, fetched files; 0 when it was written.
-def write_ucn_names : int {
-    let version = ucn_unicode_pin(fread("VERSIONS.md"))
-    let folder = ucn_fetch_folder(version)
+//! `frontend/pp_ucn_names.das` of the repository at `root` regenerated from the pinned, fetched
+//! files there; 0 when it was written.
+def write_ucn_names(root : string = ".") : int {
+    let version = ucn_unicode_pin(fread(path_join(root, "VERSIONS.md")))
+    let folder = path_join(root, ucn_fetch_folder(version))
     if (empty(version) || !fexist(path_join(folder, "UnicodeData.txt")) || !fexist(path_join(folder, "NameAliases.txt"))) {
         to_log(LOG_ERROR, "no Unicode data at {folder}: run scripts/fetch_unicode.sh\n")
         return 1
@@ -262,7 +298,7 @@ def write_ucn_names : int {
         to_log(LOG_ERROR, "{error}\n")
         return 1
     }
-    fwrite(UCN_NAMES_PATH, text)
+    fwrite(path_join(root, UCN_NAMES_PATH), text)
     to_log(LOG_INFO, "{UCN_NAMES_PATH}: written\n")
     return 0
 }

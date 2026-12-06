@@ -86,7 +86,8 @@ It starts clang and gcc, so it lives outside `frontend/`, whose code starts no p
   repository root; `fetch.sh` fetches the outside ones into `compare/pp/fetch/` (gitignored) at
   their `VERSIONS.md` pins. `fixtures/pp6/` - the inputs of those lists written here: the C11
   6.10.3.5 examples and macro tricks (`std/`), the hide-set tests (`hideset/`, `hideset2/`), the
-  macro libraries' units (`macrolibs/`), and the oracle's own units: `impl_line.c`, which clang and
+  pragmas whose operands come from a macro, clang's `-E` stream and its refusals
+  (`pragma_operands/`), the macro libraries' units (`macrolibs/`), and the oracle's own units: `impl_line.c`, which clang and
   gcc disagree on and the preprocessor reads as clang, and `impl_colons.c`, which it reads as gcc
   (both in `corpus/pp6.txt`), and `impl_ucn.c`, which it reads as clang (a test's unit).
 - The tests are `compare/tests/test_pp_oracle.das`.
@@ -110,7 +111,9 @@ never carries.
 
 A token is compared by its kind (clang's mapped to the lexer's `PpTok`: every keyword and
 `identifier` an IDENTIFIER, every literal class to CHAR_CONSTANT or STRING_LITERAL, `unknown` to
-OTHER), its spelling (clang's clean one, splices removed, as the lexer's `pp_spelling`), its line,
+OTHER), its spelling (clang's clean one, splices removed, as the lexer's `pp_spelling`; on both
+sides written by `oracle_text` - clang's dump is read as bytes, and since a das string ends at a NUL,
+a NUL is written as the bytes 0x01 `0` and a 0x01 as 0x01 `1`), its line,
 its column, `at_bol` against `[StartOfLine]`, and `has_space` against `[LeadingSpace]` or
 `[StartOfLine]` past the first line: clang sets `[LeadingSpace]` only for blanks or a comment on
 the token's own line, while the lexer's `has_space` counts the newline as skipped text too
@@ -150,12 +153,19 @@ own, so a token is compared by its kind, its spelling and `at_bol` only. Clang p
 it keeps, and each `#ident` or `#sccs`, as a `#pragma` or `#ident` line of its output, which its
 token dump takes as a directive, not tokens; PP.2 keeps them in its ledgers, not its stream. So
 the oracle counts those lines of the `-E` output (`pragma_lines`) against PP.2's pragma and pack
-entries, and places each: a line's place is the count of clang's tokens on the lines before it
+entries, an ignored pack's included and an `unprinted` one (a `_Pragma` the operands of a pack
+or a `STDC FENV_ROUND` expand to, which `-E` never expands) not, and places each. PP.2 runs in the
+print view (`Preprocessor.print_view`, `frontend/ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas`): those
+operands stay as written, so no such entry is made and the `unprinted` skip guards only a reader that
+is not the oracle's. Each place: a line's place is the count of clang's tokens on the lines before it
 (`pragma_places`), an entry's the tokens PP.2 handed out before it (`emitted`). Clang prints a
 `#pragma GCC warning` or `GCC error` too, which PP.2 raises as a diagnostic and keeps in no ledger
 (`frontend/ARCHITECTURE_PP.md#pp-poison`), so such a line is not counted: its kind is the whole
 word `warning` or `error`, ended by the line or a blank, as clang's `-E` prints the line with one
 blank between its tokens - `GCC warningfoo` is a pragma PP.2 keeps.
+A line a raw string of the output holds is no directive, whatever it reads: the count reads the
+output's `"` and `'` literals and raw strings, their prefix and delimiter, as clang prints them,
+and starts no line inside one (the output holds no comment and no splice).
 
 A macro clang expands shifts every later token, so the two streams are aligned, not compared
 position by position: `pp2_differences` takes Myers' shortest edit script by kind, spelling and
@@ -180,10 +190,10 @@ them, handed out before the line was read - or past its `#endif`, and an error r
 the preprocessor's own. A unit's class (`pp2_class`) is the latest its differences wait for,
 raised to needs PP.3 by a place left to PP.3 with no difference; it differs when one difference
 differs, when the preprocessor has an error of its own - one naming PP.3 is not; a lexer diagnostic
-met outside a skipped group is one, as clang's compile reports it, though its `-E` passes an
-invalid byte through; one in a skipped group is none, as clang reads nothing there, and nor is a
-bad byte on a directive's line, which clang does not diagnose, and one in a group an undecided
-conditional chose, skipped or read, needs PP.3, as an undecided error does
+met outside a skipped group is one; one in a skipped group is none, as clang reads nothing there,
+and nor is one clang raises only when it compiles (`compile`: a bad byte, a character no name
+takes, `frontend/ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags`), which its `-E` passes through, and
+one in a group an undecided conditional chose, skipped or read, needs PP.3, as an undecided error does
 (`frontend/ARCHITECTURE_PP.md#pp-diags`) -, when the pragma
 counts disagree with nothing left to PP.3 to explain them (clang has more: `_Pragma` in an
 expansion), or when the streams

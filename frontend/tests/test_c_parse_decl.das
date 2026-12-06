@@ -238,7 +238,14 @@ def test_malformed(t : T?) {
         ("int x, ;", "t.c:1:8: expected a declarator, got ';'"),
         ("char *s __asm__(x);", "t.c:1:17: expected a string literal, got 'x'"),
         ("char *s __asm__(\"n\";", "t.c:1:20: expected ')', got ';'"),
-        ("int x __attribute__((u);", "t.c:1:25: expected ')' closing __attribute__, got end of input"),
+        // clang refuses, probe: j2c_unclosed_decl
+        ("int x __attribute__((u);", "t.c:1:24: expected ')'"),
+        // clang refuses, probe: j2c_unclosed_section
+        ("__attribute__((section(\"x\") int g = 5;", "t.c:1:28: expected ')'"),
+        // clang refuses, probe: j2c_unclosed_list
+        ("int g __attribute__((cold, unused = 5;", "t.c:1:34: expected ')'"),
+        // clang refuses, probe: j2c_unclosed_argparen
+        ("int g __attribute__((aligned(4) = 5;", "t.c:1:32: expected ')'"),
         ("_Static_assert(1, 2);", "t.c:1:19: expected a string literal, got '2'"),
         ("_Static_assert(1", "t.c:1:17: expected ')', got end of input"),
         ("_Static_assert(1, \"m\")", "t.c:1:23: expected ';', got end of input"),
@@ -326,9 +333,11 @@ def test_declarator_contexts(t : T?) {
         ("int (*q)[*];", "t.c:1:9: '[*]' outside a function prototype's parameter is not parsed"),
         ("int n = sizeof(int[*]);", "t.c:1:19: '[*]' outside a function prototype's parameter is not parsed"),
         ("int f(...);", "t.c:1:7: a variadic parameter list with no parameter before '...' is not parsed"),
-        ("char *s __asm__(L\"w\");", "t.c:1:17: a prefixed string literal in an asm label is not parsed"),
-        ("char *s __asm__(u8\"x\");", "t.c:1:17: a prefixed string literal in an asm label is not parsed"),
-        ("char *s __asm__(\"a\" L\"b\");", "t.c:1:21: a prefixed string literal in an asm label is not parsed"))
+        ("int x asm(u8\"y\");", "t.c:1:16: cannot use unicode string literal in 'asm'"),
+        ("int q asm(L\"w\");", "t.c:1:15: cannot use wide string literal in 'asm'"),
+        ("int h asm(u8\"a\" \"b\");", "t.c:1:20: cannot use unicode string literal in 'asm'"),
+        ("char *s __asm__(\"a\" L\"b\");", "t.c:1:25: cannot use wide string literal in 'asm'"),
+        ("int g asm(u\"a\" U\"b\");", "t.c:1:16: unsupported non-standard concatenation of string literals"))
     for (c in cases) {
         t |> equal(decls(c._0), "error: {c._1}", c._0)
     }

@@ -27,8 +27,9 @@ def private spelled(types : array<CirType>; t : int) : string {
 }
 
 // expression `x` as one line: a constant node its value and operand type, a cast its kind, any
-// other node its kind and operands
-def private shown(types : array<CirType>; x : CirExpr?) : string {
+// other node its kind and operands - with `deep`, every operand a call, a member, an index, a
+// conditional and a compound literal hold too
+def private shown(types : array<CirType>; x : CirExpr?; deep : bool = false) : string {
     return "-" if (x == null)
     let t = spelled(types, x.t)
     if (x.e == "offsetof") {
@@ -38,18 +39,20 @@ def private shown(types : array<CirType>; x : CirExpr?) : string {
     } elif (x.e == "int_lit" || x.e == "float_lit") {
         return "{x.v}<{t}>"
     } elif (x.e == "cast") {
-        return "{x.cast_kind}<{t}>({shown(types, x.a)})"
+        return "{x.cast_kind}<{t}>({shown(types, x.a, deep)})"
     } elif (x.e == "ref") {
         return x.name
     } elif (x.e == "init_list") {
-        return "\{" + join([for (it in x.init_items); shown(types, it.v)], ", ") + "\}"
+        return "\{" + join([for (it in x.init_items); shown(types, it.v, deep)], ", ") + "\}"
     }
-    return "{x.e}{x.op}<{t}>({shown(types, x.a)}, {shown(types, x.b)})"
+    let more = !deep ? "" : ", {shown(types, x.c, deep)}, {shown(types, x.fn, deep)}, {shown(types, x.base, deep)}, {shown(types, x.i, deep)}, {shown(types, x.init, deep)}" + join([for (arg in x.args); ", {shown(types, arg, deep)}"], "")
+    return "{x.e}{x.op}<{t}>({shown(types, x.a, deep)}, {shown(types, x.b, deep)}{more})"
 }
 
 // the C-IR of unit `text` (named `t.c`) joined by ` ; `: each global's `name:type=value`, each
-// function's returns, expression statements and case values; `error: ` and the builder's error
-def private consts_of(text : string; msvc : bool = false) : string {
+// function's returns, expression statements, case values and, with `decls`, its locals'
+// `decl name=value`; `error: ` and the builder's error
+def private consts_of(text : string; msvc : bool = false; decls : bool = false; deep : bool = false) : string {
     var p : CParser
     c_parser_open_text(p, text, "t.c", msvc)
     let u = c_unit(p)
@@ -60,9 +63,9 @@ def private consts_of(text : string; msvc : bool = false) : string {
     if (c_ir_unit(*r, p, u)) {
         for (d in r.tu.decls) {
             if (d.k == "global") {
-                out |> push("{d.name}:{spelled(r.tu.types, d.t)}={shown(r.tu.types, d.init)}")
+                out |> push("{d.name}:{spelled(r.tu.types, d.t)}={shown(r.tu.types, d.init, deep)}")
             } elif (d.k == "func" && d.body != null) {
-                statements(r.tu.types, d.body, out)
+                statements(r.tu.types, d.body, decls, deep, out)
             }
         }
     } else {
@@ -76,18 +79,21 @@ def private consts_of(text : string; msvc : bool = false) : string {
     return listed
 }
 
-// the returns, expression statements and case values of `st` and under it into `out`
-def private statements(types : array<CirType>; st : CirStmt?; var out : array<string>) {
+// the returns, expression statements, case values and, with `decls`, locals of `st` and under it
+// into `out`
+def private statements(types : array<CirType>; st : CirStmt?; decls, deep : bool; var out : array<string>) {
     return if (st == null)
     if (st.s == "return" || st.s == "expr") {
-        out |> push("{st.s} {shown(types, st.e)}")
+        out |> push("{st.s} {shown(types, st.e, deep)}")
+    } elif (decls && st.s == "decl") {
+        out |> push("decl {st.name}={shown(types, st.init, deep)}")
     } elif (st.s == "case") {
-        out |> push("case {st.v}")
+        out |> push(st.is_range ? "case {st.v} ... {st.hi}" : "case {st.v}")
     }
     for (kid in st.body) {
-        statements(types, kid, out)
+        statements(types, kid, decls, deep, out)
     }
-    statements(types, st.body_s, out)
+    statements(types, st.body_s, decls, deep, out)
 }
 
 // `shown`'s left-leaning sum of `count` int literals `v`
@@ -111,7 +117,7 @@ def test_offsetof_refusals(t : T?) {
     t |> equal(consts_of("struct Z; unsigned long g = __builtin_offsetof(struct Z, x);"), "error: t.c:1:29: an offsetof of other than a complete struct or union is invalid C, which clang rejects")
     t |> equal(consts_of(RECORD + "unsigned long g = __builtin_offsetof(struct S, zz);"), "error: t.c:1:188: an offsetof of a member 'zz' its record does not have is invalid C, which clang rejects")
     t |> equal(consts_of(RECORD + "unsigned long g = __builtin_offsetof(struct S, bits);"), "error: t.c:1:188: an offsetof of a bit-field is invalid C, which clang rejects")
-    t |> equal(consts_of("struct S \{ int a; \}; unsigned long g = __builtin_offsetof(typeof(yy), a);"), "error: t.c:1:66: the identifier 'yy', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(consts_of("struct S \{ int a; \}; unsigned long g = __builtin_offsetof(typeof(yy), a);"), "error: t.c:1:66: use of undeclared identifier 'yy'")
 }
 
 [test(description = "offsetof of a record defined only after the use is invalid C, as clang rejects an incomplete type there: in an array size, a function body, and after a pointer declaration built the record early")]
@@ -155,8 +161,8 @@ def test_alignof_refusals(t : T?) {
                "error: t.c:1:42: an alignment of a member, or of an expression in a unit that spells `aligned` or `_Alignas` is not typed yet")
     t |> equal(consts_of("typedef int A __attribute__((aligned(16))); unsigned long g = _Alignof(A);"),
                "error: t.c:1:63: an alignment of a type a typedef or `typeof` names in a unit that spells `aligned` or `_Alignas` is not typed yet")
-    t |> equal(consts_of("int v __attribute__((aligned(16))); unsigned long g = _Alignof(v);"),
-               "error: t.c:1:55: an alignment of a member, or of an expression in a unit that spells `aligned` or `_Alignas` is not typed yet")
+    t |> equal(consts_of("int v __attribute__((aligned(16))); int w; unsigned long g = _Alignof(w);"),
+               "error: t.c:1:62: an alignment of a member, or of an expression in a unit that spells `aligned` or `_Alignas` is not typed yet")
     t |> equal(consts_of("void h(void); unsigned long g = __alignof__(h);"),
                "error: t.c:1:33: an alignment of a function other than GNU's of one an `aligned(N)` attribute aligns is not typed yet")
     t |> equal(consts_of("void h(void) __attribute__((aligned(16))); void (__attribute__((aligned(512))) h)(void); unsigned long g = __alignof__(h);"),
@@ -206,15 +212,15 @@ def test_constant_p_redeclared(t : T?) {
     t |> equal(consts_of("int g(void) \{ int __builtin_constant_p = 1; return __builtin_constant_p; \}"), "return LValueToRValue<int>(__builtin_constant_p)")
 }
 
-[test(description = "integer constant expressions: LLONG_MIN / -1 wraps and % -1 is 0 with no trap, as clang folds them, another dividend's / -1 its negation; a shift count past the width or below 0 has no value")]
+[test(description = "integer constant expressions: LLONG_MIN / -1 wraps and % -1 is 0 with no trap, as clang folds them, another dividend's / -1 its negation; a shift count past the width is the width less one and one below 0 shifts the other way, as clang's evaluator gives them (clang 22.1.8: probes d1d/ar1.c, ar2.c, sh2.c)")]
 def test_constant_edges(t : T?) {
     t |> equal(consts_of("_Static_assert((-9223372036854775807L - 1) / -1 < 0, \"w\"); _Static_assert((-9223372036854775807L - 1) % -1 == 0, \"r\"); int a[(-2147483647 - 1) / -1 < 0];"), "a:int[1]=-")
-    t |> equal(consts_of("int a[1 << 40];"), "error: t.c:1:7: an array size other than an integer constant expression is not typed yet")
-    t |> equal(consts_of("int a[4 >> -1];"), "error: t.c:1:7: an array size other than an integer constant expression is not typed yet")
+    t |> equal(consts_of("int a[1 << 40];"), "error: t.c:1:7: 'a' declared as an array with a negative size")
+    t |> equal(consts_of("int a[4 >> -1];"), "a:int[8]=-")
     t |> equal(consts_of("int a[10 / -1 + 12]; int b[10 % -1 + 3];"), "a:int[2]=- ; b:int[3]=-")
 }
 
-[test(description = "a case value is clang's, as Dumper A writes it: a narrowing cast, an int overflow GNU-folded, a literal past 63 bits, an unsigned 64-bit shift")]
+[test(description = "a case value is clang's, as Dumper A writes it: a narrowing cast, an int overflow GNU-folded, a literal past 63 bits, unsigned 64-bit arithmetic and an unsigned 64-bit shift")]
 def test_case_values(t : T?) {
     t |> equal(consts_of("void g(int x) \{ switch (x) \{ case (char)200: case 1 < 2: case sizeof(int): case 1 ? 5 : 6: ; \} \}"), "case 200 ; case 1 ; case 4 ; case 5")
     t |> equal(consts_of("void g(int x) \{ switch (x) \{ case (signed char)255: ; \} \}"), "case -1")
@@ -294,9 +300,9 @@ def test_typeof_bitfield(t : T?) {
 
 [test(description = "case values are compared in the switch's promoted type, as clang converts them, while the C-IR keeps the label's value; a nested switch's type ends with it; a case outside a switch is invalid C")]
 def test_case_conversion(t : T?) {
-    t |> equal(consts_of("int f(int c) \{ switch (c) \{ case 0: return 1; case 4294967296L: return 2; \} return 0; \}"), "error: t.c:1:47: a duplicate case value is invalid C, which clang rejects")
+    t |> equal(consts_of("int f(int c) \{ switch (c) \{ case 0: return 1; case 4294967296L: return 2; \} return 0; \}"), "error: t.c:1:52: a duplicate case value is invalid C, which clang rejects")
     t |> equal(consts_of("int f(long c) \{ switch (c) \{ case 0: return 1; case 4294967296L: return 2; \} return 0; \}"), "case 0 ; return 1<int> ; case 4294967296 ; return 2<int> ; return 0<int>")
-    t |> equal(consts_of("int f(int c) \{ switch (c) \{ case 0: switch ((long)c) \{ case 4294967296L: ; \} case 4294967296L: ; \} return 0; \}"), "error: t.c:1:78: a duplicate case value is invalid C, which clang rejects")
+    t |> equal(consts_of("int f(int c) \{ switch (c) \{ case 0: switch ((long)c) \{ case 4294967296L: ; \} case 4294967296L: ; \} return 0; \}"), "error: t.c:1:83: a duplicate case value is invalid C, which clang rejects")
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1: ; \} case 2: ; \}"), "error: t.c:1:42: a case label outside a switch is invalid C, which clang rejects")
 }
 
@@ -307,14 +313,14 @@ def test_types_compatible_unprototyped(t : T?) {
     t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(int (*[2])(), int); \}"), "error: t.c:1:22: a type trait over a function type with no parameter is not typed yet (whether it has a prototype is not in its type)")
     t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(int (*(*)(int))(), int); \}"), "error: t.c:1:22: a type trait over a function type with no parameter is not typed yet (whether it has a prototype is not in its type)")
     t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(void (*)(int (*)()), int); \}"), "error: t.c:1:22: a type trait over a function type with no parameter is not typed yet (whether it has a prototype is not in its type)")
-    t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(int, typeof(yy)); \}"), "error: t.c:1:63: the identifier 'yy', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(int, typeof(yy)); \}"), "error: t.c:1:63: use of undeclared identifier 'yy'")
 }
 
 [test(description = "alignments: an array of linux's long double (refused under _Alignof, 16 under __alignof__); the __aligned__ and _Alignas spellings and a typeof alias in a unit that spells them refused; a function type refused; a function's aligned(N) spelled __aligned__, two declarators of it refused, a definition holding the use refused whatever item follows; __alignof__ of a function folds in an array size; an operand naming no variable is the identifier's error")]
 def test_alignof_arms(t : T?) {
     t |> equal(consts_of("unsigned long g = _Alignof(long double[2]);"), "error: t.c:1:19: `_Alignof` of linux's `long double` is not typed yet: clang's 16 is not the 8 Dumper A gives from the C-IR's 64-bit type")
     t |> equal(consts_of("unsigned long g = __alignof__(long double[2]);"), "g:unsigned long=alignof_v<unsigned long>=16:long double[2]")
-    t |> equal(consts_of("int v __attribute__((__aligned__(16))); unsigned long g = _Alignof(v);"), "error: t.c:1:59: an alignment of a member, or of an expression in a unit that spells `aligned` or `_Alignas` is not typed yet")
+    t |> equal(consts_of("int v __attribute__((__aligned__(16))); int w; unsigned long g = _Alignof(w);"), "error: t.c:1:66: an alignment of a member, or of an expression in a unit that spells `aligned` or `_Alignas` is not typed yet")
     t |> equal(consts_of("typedef int A; unsigned long g = _Alignof(A); struct S \{ _Alignas(8) int x; \};"), "error: t.c:1:34: an alignment of a type a typedef or `typeof` names in a unit that spells `aligned` or `_Alignas` is not typed yet")
     t |> equal(consts_of("struct __attribute__((aligned(16))) A16 \{ char c; \}; int z; unsigned long g = _Alignof(typeof(z));"), "error: t.c:1:79: an alignment of a type a typedef or `typeof` names in a unit that spells `aligned` or `_Alignas` is not typed yet")
     t |> equal(consts_of("struct __attribute__((aligned(16))) A16 \{ char c; \}; unsigned long g = _Alignof(typeof(int));"), "error: t.c:1:72: an alignment of a type a typedef or `typeof` names in a unit that spells `aligned` or `_Alignas` is not typed yet")
@@ -324,8 +330,8 @@ def test_alignof_arms(t : T?) {
     t |> equal(consts_of("void h(void) __attribute__((aligned(16))), h(void); unsigned long g = __alignof__(h);"), "error: t.c:1:71: an alignment of a function other than GNU's of one an `aligned(N)` attribute aligns is not typed yet")
     t |> equal(consts_of("int fa(void) __attribute__((aligned(8))); int use(void) \{ int fa(void) __attribute__((aligned(32))); return __alignof__(fa); \} int z;"), "error: t.c:1:109: an alignment of a function other than GNU's of one an `aligned(N)` attribute aligns is not typed yet")
     t |> equal(consts_of("void h(void) __attribute__((__aligned__(32))); unsigned long g = __alignof__(h);"), "g:unsigned long=alignof_v<unsigned long>=32:func")
-    t |> equal(consts_of("unsigned long g = _Alignof(typeof(yy));"), "error: t.c:1:35: the identifier 'yy', which names no variable or function the builder knows, is not typed yet")
-    t |> equal(consts_of("unsigned long g = __alignof__(yy);"), "error: t.c:1:31: the identifier 'yy', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(consts_of("unsigned long g = _Alignof(typeof(yy));"), "error: t.c:1:35: use of undeclared identifier 'yy'")
+    t |> equal(consts_of("unsigned long g = __alignof__(yy);"), "error: t.c:1:31: use of undeclared identifier 'yy'")
     t |> equal(consts_of("void h(void) __attribute__((aligned(64))); int a[__alignof__(h)];"), "a:int[64]=-")
 }
 
@@ -344,7 +350,7 @@ def test_constant_p_argument_walk(t : T?) {
     t |> equal(consts_of("int f(void) \{ return __builtin_constant_p((int)\{1\}); \}"), "error: t.c:1:22: a `__builtin_constant_p` over a comma operator, another such call, a compound literal or a statement expression is not typed yet (the -O0 answer is the code generator's)")
     t |> equal(consts_of("int f(void) \{ return __builtin_constant_p((\{ 1; \})); \}"), "error: t.c:1:22: a `__builtin_constant_p` over a comma operator, another such call, a compound literal or a statement expression is not typed yet (the -O0 answer is the code generator's)")
     t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(0 && (int)\{1\}); \}"), "error: t.c:1:22: a `__builtin_constant_p` over a comma operator, another such call, a compound literal or a statement expression is not typed yet (the -O0 answer is the code generator's)")
-    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(yy); \}"), "error: t.c:1:43: the identifier 'yy', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(yy); \}"), "error: t.c:1:43: use of undeclared identifier 'yy'")
 }
 
 [test(description = "__builtin_constant_p's verdict in each arm of the walk: an enum value, a conditional's false arm, a failing operand under each cast kind, every increment and decrement, the unary operators, && and || after a non-deciding left operand, member, index and dereference reads over a failing base, a member chain, an element's address over a failing index; refused where the evaluator alone answers - a const array's element, a builtin's call, a float out of range, an address compared, a divisor or a shift count the builder cannot fold")]
@@ -352,7 +358,7 @@ def test_constant_p_verdicts(t : T?) {
     t |> equal(consts_of("const int ca[2] = \{1, 2\}; int f(void) \{ return __builtin_constant_p(ca[1]); \}"), "error: t.c:1:48: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
     t |> equal(consts_of("enum E \{ e0, e1 \}; int f(void) \{ return __builtin_constant_p((enum E)1); \}"), "return 1<int>")
     t |> equal(consts_of("int g; int f(void) \{ return __builtin_constant_p(0 ? g : 2); \}"), "g:int=- ; return 1<int>")
-    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(__builtin_expect(1, 1)); \}"), "error: t.c:1:22: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(__builtin_expect(1, 1)); \}"), "return 1<int>")
     t |> equal(consts_of("int g; int f(void) \{ return __builtin_constant_p((int *)g); \}"), "g:int=- ; return 0<int>")
     t |> equal(consts_of("int *ip; int f(void) \{ return __builtin_constant_p((long)ip); \}"), "ip:int*=- ; return 0<int>")
     t |> equal(consts_of("double d; int f(void) \{ return __builtin_constant_p((int)d); \}"), "d:double=- ; return 0<int>")
@@ -365,8 +371,12 @@ def test_constant_p_verdicts(t : T?) {
     t |> equal(consts_of("int g; int f(void) \{ return __builtin_constant_p(1 && g) + __builtin_constant_p(0 || g) + __builtin_constant_p(g && g); \}"), "g:int=- ; return binadd<int>(binadd<int>(0<int>, 0<int>), 0<int>)")
     t |> equal(consts_of("int g; int f(void) \{ return __builtin_constant_p(&g == 0); \}"), "error: t.c:1:29: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
     t |> equal(consts_of("int f(int x) \{ return __builtin_constant_p(&x == 0); \}"), "error: t.c:1:23: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
-    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(1 / (1 << 40)); \}"), "error: t.c:1:22: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
-    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(1 << -1); \}"), "error: t.c:1:22: a `__builtin_constant_p` whose answer clang's evaluator gives and the builder cannot is not typed yet")
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(1 / (1 << 40)); \}"), "return 1<int>")
+    // the native run's answers (probes ctl2/cp1.c, cp2.c)
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(1 << -1) + __builtin_constant_p(1u << -1) + __builtin_constant_p(-8 >> -1); \}"), "return binadd<int>(binadd<int>(1<int>, 1<int>), 1<int>)")
+    t |> equal(consts_of("int f(void) \{ return __builtin_constant_p(1 / 0) + __builtin_constant_p(2147483647 + 1) + __builtin_constant_p(1 << 40); \}"), "return binadd<int>(binadd<int>(0<int>, 1<int>), 1<int>)")
+    t |> equal(consts_of("int g; int f(int n) \{ return __builtin_constant_p(n) + __builtin_constant_p(\"ab\") + __builtin_constant_p(&g) + __builtin_constant_p(n << -1); \}"), "g:int=- ; return binadd<int>(binadd<int>(binadd<int>(0<int>, 1<int>), 0<int>), 0<int>)")
+    t |> equal(consts_of("int f(int n) \{ return __builtin_constant_p(__builtin_expect(1, n)) + __builtin_constant_p(__builtin_expect(n, 1)); \}"), "return binadd<int>(1<int>, 0<int>)")
     t |> equal(consts_of("struct P \{ int a; \} *pp; int f(void) \{ return __builtin_constant_p(pp->a); \}"), "pp:struct P*=- ; return 0<int>")
     t |> equal(consts_of("struct P \{ int a; \} ps; int f(void) \{ return __builtin_constant_p(ps.a); \}"), "ps:struct P=- ; return 0<int>")
     t |> equal(consts_of("int *ip; int f(void) \{ return __builtin_constant_p(ip[0]); \}"), "ip:int*=- ; return 0<int>")
@@ -399,7 +409,7 @@ def test_static_initializer_arms(t : T?) {
     t |> equal(consts_of("int e; void f(void) \{ extern int e; static int *p = &e; \}"), "e:int=- ; f_p:int*=unaddr<int*>(e, -)")
 }
 
-[test(description = "case values: clang's beside an enumerator, a comparison operand, a division by a narrowed zero, LLONG_MIN / -1 GNU-folded, a shift count narrowed by a cast; a case range refused; labels converted to the switch's promoted type, char and unsigned char")]
+[test(description = "case values are clang's: a narrowing cast beside an enumerator, a comparison operand, a division by a cast's zero, LLONG_MIN / -1 GNU-folded, a shift count a cast narrows, a multi-character constant; a GNU case range's ends, an empty range labelling nothing, a range meeting another label invalid; labels converted to the switch's promoted type, char and unsigned char")]
 def test_case_value_arms(t : T?) {
     t |> equal(consts_of("enum \{ E0 \}; void f(int c) \{ switch (c) \{ case (signed char)255 + E0: ; \} \}"), "case -1")
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case -(1 < 2): ; \} \}"), "case -1")
@@ -408,9 +418,135 @@ def test_case_value_arms(t : T?) {
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 % ((signed char)255 - 255): ; \} \}"), "case 1")
     t |> equal(consts_of("void f(long c) \{ switch (c) \{ case (-9223372036854775807L - 1) / -1: ; \} \}"), "case -9223372036854775808")
     t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 << (char)256: ; \} \}"), "case 1")
-    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 ... 3: ; \} \}"), "error: t.c:1:30: this case label is not typed yet")
-    // a label the builder cannot type is refused at its expression, its type never read
-    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 'ab': ; \} \}"), "error: t.c:1:35: the character constant 'ab' is not typed yet")
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 ... 3: case 9 ... 7: case 4 ... 4: ; \} \}"), "case 1 ... 3 ; case 4 ... 4")
+    // a multi-character constant is clang's value, 'a' * 256 + 'b'
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 'ab': ; \} \}"), "case 24930")
+    // clang refuses: 1:35 duplicate case value '3' (probe audit323b i4 dup1)
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 ... 5: case 3: ; \} \}"), "error: t.c:1:35: a duplicate case value is invalid C, which clang rejects")
+    // clang refuses: 1:43 duplicate case value '3' (probe audit323b i4 dup2)
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 3: case 1 ... 5: ; \} \}"), "error: t.c:1:43: a duplicate case value is invalid C, which clang rejects")
+    // clang refuses: 1:50 duplicate case value '18446744073709551610' (probe audit323b i4 dup6)
+    t |> equal(consts_of("void f(unsigned long long c) \{ switch (c) \{ case 18446744073709551600ull ... 18446744073709551615ull: case 5: case 18446744073709551610ull: ; \} \}"),
+               "error: t.c:1:50: a duplicate case value is invalid C, which clang rejects")
+    // clang refuses: 1:49 and 1:35 duplicate case value, at the higher-starting range (probes audit323b i4 dup3, dup7)
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 1 ... 5: case 4 ... 8: ; \} \}"), "error: t.c:1:49: a duplicate case value is invalid C, which clang rejects")
+    t |> equal(consts_of("void f(int c) \{ switch (c) \{ case 4 ... 8: case 1 ... 5: ; \} \}"), "error: t.c:1:35: a duplicate case value is invalid C, which clang rejects")
     t |> equal(consts_of("void f(char c) \{ switch (c) \{ case 0: case 256: ; \} \}"), "case 0 ; case 256")
     t |> equal(consts_of("void f(unsigned char c) \{ switch (c) \{ case -1: case 255: ; \} \}"), "case -1 ; case 255")
+}
+
+// the largest finite float, double and x87 long double, exact in any rounding direction
+let private FMAX = "0x1.fffffep127f"
+let private DMAX = "0x1.fffffffffffffp1023"
+let private LMAX = "0xf.fffffffffffffffp16380L"
+
+[test(description = "a shift clang's evaluator folds from a count past its left operand's width or below 0, in an initializer clang's code generation writes as a constant, is its folded value's literal of the shift's type, every other node kept: a static's, an automatic const's and array's (clang 22.1.8 -O0 native: probes d1d/sh2.c, c4fix p3/sh3.c)")]
+def test_wide_shifts_folded(t : T?) {
+    t |> equal(consts_of("static int s1 = 1 << 40, n1 = -8 >> -1; static unsigned s2 = 1u << 33; static long long s3 = 3ll << 70; static int k = 1 << 3;"),
+               "t__s1:int=-2147483648<int> ; t__n1:int=-16<int> ; t__s2:unsigned int=0x80000000<unsigned int> ; t__s3:long long=-9223372036854775808<long long> ; t__k:int=binshl<int>(1<int>, 3<int>)")
+    t |> equal(consts_of("static int q = 1 + (1 << 40), m = 2 + 40, c = (1 << 64 >> 63) ? 3 : 4;"),
+               "t__q:int=binadd<int>(1<int>, -2147483648<int>) ; t__m:int=binadd<int>(2<int>, 40<int>) ; t__c:int=cond<int>(3<int>, 4<int>)")
+    t |> equal(consts_of("static unsigned char c = (unsigned char)(1 << 40) + 1;"),
+               "t__c:unsigned char=IntegralCast<unsigned char>(binadd<int>(IntegralCast<int>(IntegralCast<unsigned char>(-2147483648<int>)), 1<int>))")
+    t |> equal(consts_of("int f(void) \{ const int k = 1 << 40; int arr[2] = \{ 1 << 40, 3 << -1 \}; int j = 1 << 3; return k; \}", decls = true),
+               "decl k=-2147483648<int> ; decl arr=\{-2147483648<int>, 1<int>\} ; decl j=binshl<int>(1<int>, 3<int>) ; return LValueToRValue<int>(k)")
+}
+
+// a double `0.0 / 0.0`, and node `x` negated
+let private NAN0 = "bindiv<double>(0x0p+0<double>, 0x0p+0<double>)"
+def private negated(x : string) : string => "unneg<double>({x}, -)"
+
+// the expression an infinity of type `t` is handed on as: `1.0 / 0.0` of that type
+def private infinity(t : string) : string => "bindiv<{t}>(0x1p+0<{t}>, 0x0p+0<{t}>)"
+
+[test(description = "an initializer clang folds to an infinity or a NaN: an invalid operation's NaN negated to clang's sign (test_nan_signs) where clang's code generation folds it, a directed fold's infinity handed on as `1.0 / 0.0` of its type; a static 0.0/0.0, 1.0/0.0, -(0.0/0.0), the largest double doubled under FE_UPWARD, an automatic 0.0/0.0, an overflowing literal's product; a finite neighbour folds to its literal (clang 22.1.8 -O0 native: probes g1b/nan.c, nan2.c, inffix/p2_up.c)")]
+def test_infinite_nan_constants(t : T?) {
+    t |> equal(consts_of("static double n = 0.0 / 0.0; static double i = 1.0 / 0.0; static double m = -(0.0 / 0.0);"),
+               "t__n:double={negated(NAN0)} ; t__i:double=bindiv<double>(0x1p+0<double>, 0x0p+0<double>) ; t__m:double={negated(negated(NAN0))}")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double u = {DMAX} * 2.0; static double g = 0.1 * 3.0;"),
+               "t__u:double={infinity("double")} ; t__g:double=0x1.3333333333334p-2<double>")
+    t |> equal(consts_of("double f(void) \{ double a = 0.0 / 0.0; const double b = 1.0 / 3.0; return a + b; \}", decls = true),
+               "decl a={negated(NAN0)} ; decl b=bindiv<double>(0x1p+0<double>, 0x1.8p+1<double>) ; return binadd<double>(LValueToRValue<double>(a), LValueToRValue<double>(b))")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double p = 1e308 * 10;"), "t__p:double={infinity("double")}")
+}
+
+[test(description = "a floating operation clang folds to a NaN from operands that are none - 0/0, inf - inf, 0 * inf - is clang's positive NaN and das's run-time one on x86-64 negative, so it is handed on negated: every such operation where clang's code generation folds (the default environment, FE_TONEAREST, FE_DYNAMIC), and under a directed rounding, FENV_ACCESS or trapping exceptions only in an initializer clang's evaluator folds (a static's, an automatic const's), the rest computed at run time natively too; a NaN operand's sign is carried as both carry it (clang 22.1.8 -O0 native: probes c4fix p2/ctx.c, p2/acc.c, close1/nan3.c, g1b/nan2.c)")]
+def test_nan_signs(t : T?) {
+    let n = negated(NAN0)
+    t |> equal(consts_of("double f(void) \{ double a = 0.0 / 0.0; const double c = 0.0 / 0.0; static double s = 0.0 / 0.0; return a; \}", decls = true),
+               "f_s:double={n} ; decl a={n} ; decl c={n} ; return LValueToRValue<double>(a)")
+    t |> equal(consts_of("double f(void) \{ const double z = 0.0; return z / z; \}", decls = true),
+               "decl z=0x0p+0<double> ; return {negated("bindiv<double>(LValueToRValue<double>(z), LValueToRValue<double>(z))")}")
+    t |> equal(consts_of("double f(void) \{ return 1e308 * 10.0 - 1e308 * 10.0; \}"),
+               "return {negated("binsub<double>(binmul<double>(0x1.1ccf385ebc8ap+1023<double>, 0x1.4p+3<double>), binmul<double>(0x1.1ccf385ebc8ap+1023<double>, 0x1.4p+3<double>))")}")
+    t |> equal(consts_of("double f(void) \{ return 0.0 * (1.0 / 0.0); \}"),
+               "return {negated("binmul<double>(0x0p+0<double>, bindiv<double>(0x1p+0<double>, 0x0p+0<double>))")}")
+    t |> equal(consts_of("double f(void) \{ return -(0.0 / 0.0) * 2.0 + (float)(0.0 / 0.0); \}"),
+               "return binadd<double>(binmul<double>(unneg<double>({n}, -), 0x1p+1<double>), FloatingCast<double>(FloatingCast<float>({n})))")
+    t |> equal(consts_of("static double n = 0.0 / 0.0, m = -(0.0 / 0.0); static float g = 0.0f / 0.0f;"),
+               "t__n:double={n} ; t__m:double=unneg<double>({n}, -) ; t__g:float=unneg<float>(bindiv<float>(0x0p+0<float>, 0x0p+0<float>), -)")
+    for (mode in ["STDC FENV_ROUND FE_TONEAREST", "STDC FENV_ROUND FE_DYNAMIC"]) {
+        t |> equal(consts_of("double f(void) \{\n#pragma {mode}\n double a = 0.0 / 0.0; return 0.0 / 0.0; \}", decls = true), "decl a={n} ; return {n}", mode)
+    }
+    t |> equal(consts_of("double f(void) \{ return 2.0 * -(0.0 / 0.0); \}"), "return binmul<double>(0x1p+1<double>, unneg<double>({n}, -))")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_DOWNWARD\nstatic double c = 1.0 + 0.0 / 0.0, d = 0.0 / 0.0 + 1.0;"),
+               "t__c:double={n} ; t__d:double={n}")
+    for (mode in ["STDC FENV_ROUND FE_UPWARD", "STDC FENV_ACCESS ON\n#pragma clang fp exceptions(ignore)", "STDC FENV_ACCESS ON", "clang fp exceptions(strict)", "clang fp exceptions(maytrap)", "float_control(except, on)"]) {
+        t |> equal(consts_of("double f(void) \{\n#pragma {mode}\n double a = 0.0 / 0.0; const double c = 0.0 / 0.0; static double s = 0.0 / 0.0; return 0.0 / 0.0; \}", decls = true),
+                   "f_s:double={n} ; decl a={NAN0} ; decl c={n} ; return {NAN0}", mode)
+    }
+}
+
+[test(description = "a floating literal whose value is an infinity - past the largest double to nearest or upward, the x87 largest value (long double is a double in the C-IR), a float past FLT_MAX - is handed on as `1.0 / 0.0` of its type wherever it stands, a negated one negated; an integer context folds it as clang does; a literal finite in its direction stays its finite literal (clang 22.1.8 -O0 -mlong-double-64 native: probes inffix/p1_plain.c, p3_down.c, nanfix/lit_up_over.c)")]
+def test_infinite_literals(t : T?) {
+    let d = infinity("double")
+    let rows = fixed_array(("static double q = 1e999;", "t__q:double={d}"), ("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double q = 1e999;", "t__q:double={d}"),
+                           ("double f(void) \{ return 1e999; \}", "return {d}"), ("double f(void) \{ return -1e999 + 1.0; \}", "return binadd<double>({negated(d)}, 0x1p+0<double>)"),
+                           ("static int k = 1e999 > 0;", "t__k:int=bingt<int>({d}, IntegralToFloating<double>(0<int>))"),
+                           ("static long double m = {LMAX};", "t__m:long double={infinity("long double")}"),
+                           ("static float s = 1e39f;", "t__s:float={infinity("float")}"),
+                           ("#pragma STDC FENV_ROUND FE_DOWNWARD\nstatic long double l = {LMAX} + {LMAX} * 1e-19L;", "t__l:long double=0x1.fffffffffffffp+1023<long double>"),
+                           ("double f(void) \{ return 1.0 + 1e999; \}", "return binadd<double>(0x1p+0<double>, {d})"),
+                           ("int f(void) \{ return 1e999 ? 1 : 2; \}", "return cond<int>(1<int>, 2<int>)"),
+                           ("double g(double); double f(void) \{ return g(1e999); \}", "return call<double>(-, -)"),
+                           ("double a[2] = \{ 1.0, 1e999 \};", "a:double[2]=\{0x1p+0<double>, {d}\}"),
+                           ("double *f(void) \{ return (double[])\{ 1e999 \}; \}", "return ArrayToPointerDecay<double*>(compound_lit<double[1]>(-, -))"),
+                           ("struct S \{ double x; \}; double f(void) \{ return ((struct S)\{ 1e999 \}).x; \}", "return LValueToRValue<double>(member<double>(-, -))"),
+                           ("int a[2]; int f(void) \{ return a[(int)1e999]; \}", "a:int[2]=- ; return LValueToRValue<int>(index<int>(-, -))"),
+                           ("double g(void); double f(void) \{ return (1e999, g)(); \}", "return call<double>(-, -)"),
+                           ("#pragma STDC FENV_ROUND FE_DOWNWARD\nstatic double k = 1e999;", "t__k:double=0x1.fffffffffffffp+1023<double>"))
+    for (row in rows) {
+        t |> equal(consts_of(row._0), row._1, row._0)
+    }
+    // every operand of a call, a compound literal, a member, an index, a conditional: no infinite literal left
+    let operands = fixed_array("double g(double); double f(void) \{ return g(1e999); \}", "double *f(void) \{ return (double[])\{ 1e999 \}; \}",
+                               "struct S \{ double x[2]; \}; double f(void) \{ return ((struct S)\{ \{ 1e999 \} \}).x[(int)(1e999 > 0)]; \}",
+                               "double f(int c) \{ return c ? 1e999 : -1e999; \}", "double f(double y) \{ return y < 1e999 ? 1.0 : 2.0; \}", "double (*h(double))(void); double f(void) \{ return h(1e999)(); \}")
+    for (text in operands) {
+        let deep = consts_of(text, deep = true)
+        t |> success(find(deep, "inf<") < 0 && find(deep, "nan<") < 0 && find(deep, "bindiv<double>(0x1p+0<double>, 0x0p+0<double>") >= 0, "{text}: {deep}")
+    }
+}
+
+[test(description = "an infinite or NaN fold in the rounding direction in force is handed on as the value clang folds - an infinity as `1.0 / 0.0` of its type, negated for a negative one - whatever das's arithmetic to nearest gives the source expression: a sum past the largest finite upward, by more or less than half its ulp, its negative mirror downward, for float, double and long double (a double); a directed fold that is finite where the fold to nearest overflows is its finite literal; a literal read as an infinity upward is that infinity, alone or folded (clang 22.1.8 -O0 -mlong-double-64 native: probes inffix/p2_up.c, p3_down.c, p4_zero.c, nanfix/*.c)")]
+def test_infinite_constants_by_direction(t : T?) {
+    let d = infinity("double")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double s = {DMAX} + {DMAX} * 1e-16;"), "t__s:double={d}")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_DOWNWARD\nstatic double s = -{DMAX} - {DMAX} * 1e-16;"), "t__s:double={negated(d)}")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double s = {DMAX} + {DMAX} * 1e-17;"), "t__s:double={d}")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_DOWNWARD\nstatic double s = -{DMAX} - {DMAX} * 1e-17;"), "t__s:double={negated(d)}")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic float s = {FMAX} + {FMAX} * 1e-8f;"), "t__s:float={infinity("float")}")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic long double s = {LMAX} + {LMAX} * 1e-20L;"), "t__s:long double={infinity("long double")}")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double n = -1e308 * 10;"), "t__n:double=unneg<double>(0x1.fffffffffffffp+1023<double>, -)")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_DOWNWARD\nstatic double s = {DMAX} + {DMAX} * 1e-16; static double l = 1e308 * 10; static double k = 1e999;"),
+               "t__s:double=0x1.fffffffffffffp+1023<double> ; t__l:double=0x1.fffffffffffffp+1023<double> ; t__k:double=0x1.fffffffffffffp+1023<double>")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_TOWARDZERO\nstatic double s = {DMAX} + {DMAX} * 1e-16;"), "t__s:double=0x1.fffffffffffffp+1023<double>")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\ndouble f(void) \{ return 1.7976931348623158e308; \}"), "return {d}")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic int k = 1.7976931348623158e308 > 0;"), "t__k:int=1<int>")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic float o = 3.40282347e+38f * 2.0f;"), "t__o:float={infinity("float")}")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double e = 1.7976931348623158e308 + 0.0;"), "t__e:double={d}")
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic float s = 3.40282347e+38f;"), "t__s:float={infinity("float")}")
+    // a directed NaN fold of a `const` object, its value read by another initializer (probe inffix/nan_const_read.c)
+    t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic const double c = 0.0 / 0.0; static double d = c + 1.0, e = -c;"),
+               "t__c:double={negated(NAN0)} ; t__d:double={negated(NAN0)} ; t__e:double={negated(negated(NAN0))}")
 }

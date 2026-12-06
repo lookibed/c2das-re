@@ -223,13 +223,13 @@ def test_literals(t : T?) {
         t |> equal(ir_of("void g(void) \{ 0xc000000080000000LL; 0xc000000080000000ULL; 0xc000000080000000; 0x7fffffffffffffffLL; \}", true),
                    "expr -4611686016279904256<long long> ; expr 13835058057429647360<unsigned long long> ; expr 13835058057429647360<unsigned long long> ; expr 9223372036854775807<long long>")
     }
-    t |> run("a prefixed constant's one octal or hexadecimal escape: a code unit, not a byte; one past its type's range refused") @(t : T?) {
+    t |> run("a prefixed constant's one octal or hexadecimal escape: a code unit, not a byte, held in its type; a second character clang's error at the constant") @(t : T?) {
         t |> equal(ir_of("void g(void) \{ L'\\400'; U'\\x41'; \}"), "expr '256'<int> ; expr '65'<unsigned int>")
         t |> equal(ir_of("void g(void) \{ L'\\400'; \}", true), "expr '256'<unsigned short>")
         t |> equal(ir_of("void g(void) \{ U'\\x80000000'; \}"), "expr '2147483648'<unsigned int>")
-        t |> equal(ir_of("void g(void) \{ L'\\x80000000'; \}"), "error: t.c:1:16: the character constant L'\\x80000000' is not typed yet")
-        t |> equal(ir_of("void g(void) \{ L'\\4000'; \}"), "error: t.c:1:16: the character constant L'\\4000' is not typed yet")
-        t |> equal(ir_of("void g(void) \{ L'\\4a'; \}"), "error: t.c:1:16: the character constant L'\\4a' is not typed yet")
+        t |> equal(ir_of("void g(void) \{ L'\\x80000000'; \}"), "expr '-2147483648'<int>")
+        t |> equal(ir_of("void g(void) \{ L'\\4000'; \}"), "parse error: t.c:1:16: wide character literals may not contain multiple characters")
+        t |> equal(ir_of("void g(void) \{ L'\\4a'; \}"), "parse error: t.c:1:16: wide character literals may not contain multiple characters")
     }
 }
 
@@ -340,7 +340,7 @@ def test_table_order(t : T?) {
 
 [test(description = "every construct not typed yet is refused at its place")]
 def test_refusals(t : T?) {
-    t |> equal(ir_of("void g(void) \{ y; \}"), "error: t.c:1:16: the identifier 'y', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(ir_of("void g(void) \{ y; \}"), "error: t.c:1:16: use of undeclared identifier 'y'")
     t |> equal(ir_of("void g(void) \{ __builtin_expect; \}"), "error: t.c:1:16: the builtin '__builtin_expect' other than as a callee is not typed yet")
     t |> equal(ir_of("long __builtin_expect(long, long); void g(void) \{ __builtin_expect; \}"), "error: t.c:1:51: the builtin '__builtin_expect' other than as a callee is not typed yet")
     t |> equal(ir_of("void g(int x) \{ x ?: 1; \}"), "error: t.c:1:17: GNU's ?: with no middle operand is not typed yet")
@@ -353,11 +353,10 @@ def test_refusals(t : T?) {
     t |> equal(ir_of("void g(int x) \{ x[1]; \}"), "error: t.c:1:17: a subscript of a value that is no pointer is not typed yet")
     t |> equal(ir_of("void g(int x, int *p) \{ x ? p : 1.0; \}"), "error: t.c:1:25: a conditional of these arms is not typed yet")
     t |> equal(ir_of("void g(double d) \{ (int *)d; \}"), "error: t.c:1:20: this cast is not typed yet")
-    t |> equal(ir_of("void g(void) \{ 'ab'; \}"), "error: t.c:1:16: the character constant 'ab' is not typed yet")
-    t |> equal(ir_of("void g(void) \{ 99999999999999999999; \}"), "error: t.c:1:16: the integer literal '99999999999999999999', which no type of its list holds, is not typed yet")
+    t |> equal(ir_of("void g(void) \{ 99999999999999999999; \}"), "parse error: t.c:1:16: integer literal is too large to be represented in any integer type")
     t |> equal(ir_of("void g(void) \{ sizeof(void); \}"), "error: t.c:1:16: sizeof of a type without a size is not typed yet")
     t |> equal(ir_of("void g(int x) \{ switch (x) \{ case x: ; \} \}"), "error: t.c:1:30: this case label is not typed yet")
-    t |> equal(ir_of("int a[2] = \{[0 + x] = 1\};"), "error: t.c:1:18: the identifier 'x', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(ir_of("int a[2] = \{[0 + x] = 1\};"), "error: t.c:1:18: use of undeclared identifier 'x'")
     t |> equal(ir_of("int n = \{1, 2\};"), "error: t.c:1:9: a braced scalar initializer of other than one value is not typed yet")
     t |> equal(ir_of("void g(void) \{ __func__; \}"), "error: t.c:1:16: this expression is not typed yet")
 }
@@ -383,10 +382,10 @@ def test_block_prototype(t : T?) {
                "expr call<int>(FunctionToPointerDecay<func*>(f); IntegralToFloating<double>(1<int>)) ; expr call<int>(FunctionToPointerDecay<func*>(f); 1<int>)")
 }
 
-[test(description = "a wide character constant's numeric escape keeps its whole value; one past its type's range is refused")]
+[test(description = "a wide character constant's numeric escape keeps its whole value; one past its type's range is clang's error at the escape")]
 def test_wide_escapes(t : T?) {
     t |> equal(ir_of("void g(void) \{ L'\\x100'; u'\\400'; U'\\x10000'; \}"), "expr '256'<int> ; expr '256'<unsigned short> ; expr '65536'<unsigned int>")
-    t |> equal(ir_of("void g(void) \{ u'\\x10000'; \}"), "error: t.c:1:16: the character constant u'\\x10000' is not typed yet")
+    t |> equal(ir_of("void g(void) \{ u'\\x10000'; \}"), "parse error: t.c:1:18: hex escape sequence out of range")
 }
 
 [test(description = "?: of pointers to compatible types has their composite type, the other arm cast to it; one to a function of no parameter is refused")]
@@ -420,7 +419,7 @@ def test_invalid_c(t : T?) {
     t |> equal(ir_of("void g(int x) \{ return x; \}"), "error: t.c:1:17: a value returned from a void function is invalid C, which clang rejects")
     t |> equal(ir_of("int f(void) \{ return; \}"), "error: t.c:1:15: a return with no value from a function that returns one is invalid C, which clang rejects")
     t |> equal(ir_of("void f(void); void g(void) \{ return f(); \}"), "return call<void>(FunctionToPointerDecay<func*>(f); )")
-    t |> equal(ir_of("void g(int x) \{ switch (x) \{ case 1: case 1: ; \} \}"), "error: t.c:1:38: a duplicate case value is invalid C, which clang rejects")
+    t |> equal(ir_of("void g(int x) \{ switch (x) \{ case 1: case 1: ; \} \}"), "error: t.c:1:43: a duplicate case value is invalid C, which clang rejects")
     t |> equal(ir_of("void g(int x) \{ switch (x) \{ case 1: switch (x) \{ case 1: ; \} \} \}"), "switch LValueToRValue<int>(x) - ; case 1 ; switch LValueToRValue<int>(x) - ; case 1 ; null - -")
     t |> equal(ir_of("void f(long *); void g(void) \{ unsigned long b; f(&b); \}"), "b:unsigned long=- ; expr call<void>(FunctionToPointerDecay<func*>(f); BitCast<long*>(addr<unsigned long*>(b)))")
     t |> equal(ir_of("unsigned **pp; int **q = pp;"), "error: t.c:1:26: a value of this type in a slot of that type is invalid C, which clang rejects")
@@ -468,9 +467,9 @@ def test_sizeof_function(t : T?) {
     t |> equal(ir_of("unsigned long s = sizeof(int(void));"), "s=sizeof<unsigned long>=1:func")
 }
 
-[test(description = "a long double literal: under linux through x87's 64-bit value and clang's 21-digit text, under msvc a double")]
+[test(description = "a long double literal is a double, as the C-IR's long double is, under linux as under msvc: its digits rounded straight to a double (clang 22.1.8 -O0 -mlong-double-64 native: probe inffix/ld_lit.c)")]
 def test_long_double_literal(t : T?) {
-    t |> equal(ir_of("long double x = 0x1.00000000000008001p0L;"), "x=0x1p+0<long double>")
+    t |> equal(ir_of("long double x = 0x1.00000000000008001p0L;"), "x=0x1.0000000000001p+0<long double>")
     t |> equal(ir_of("long double x = 0x1.00000000000008001p0L;", true), "x=0x1.0000000000001p+0<long double>")
 }
 
@@ -574,10 +573,49 @@ def test_literal_forms(t : T?) {
     t |> equal(ir_of("void g(void) \{ sizeof \"\\1234\"; '\\101'; sizeof \"é\"; sizeof \"\\u0800\"; sizeof \"\\U0001F600\"; '\\''; '\\\\'; sizeof(\"a\" \"b\"); \}"),
                "expr sizeof<unsigned long>=3:char[3] ; expr '65'<int> ; expr sizeof<unsigned long>=3:char[3] ; expr sizeof<unsigned long>=4:char[4] ; expr sizeof<unsigned long>=5:char[5] ; expr '39'<int> ; expr '92'<int> ; expr sizeof<unsigned long>=3:char[3]")
     t |> equal(ir_of("void g(void) \{ L'\\n'; L'\\u00e9'; L'\\''; L'é'; \}"), "expr '10'<int> ; expr '233'<int> ; expr '39'<int> ; expr '233'<int>")
-    t |> equal(ir_of("void g(void) \{ L\"x\"; \}"), "error: t.c:1:16: a prefixed string literal is not typed yet")
-    t |> equal(ir_of("void g(void) \{ L'\\1234'; \}"), "error: t.c:1:16: the character constant L'\\1234' is not typed yet")
-    t |> equal(ir_of("void g(void) \{ U'\\x10000000000000000'; \}"), "error: t.c:1:16: the character constant U'\\x10000000000000000' is not typed yet")
-    t |> equal(ir_of("void g(void) \{ L'\\x80000000'; \}"), "error: t.c:1:16: the character constant L'\\x80000000' is not typed yet")
+    t |> equal(ir_of("void g(void) \{ L\"x\"; \}"), "error: t.c:1:16: a wide string literal is not typed yet")
+    t |> equal(ir_of("void g(void) \{ L'\\1234'; \}"), "parse error: t.c:1:16: wide character literals may not contain multiple characters")
+    t |> equal(ir_of("void g(void) \{ U'\\x10000000000000000'; \}"), "parse error: t.c:1:18: hex escape sequence out of range")
+    t |> equal(ir_of("void g(void) \{ L'\\x80000000'; \}"), "expr '-2147483648'<int>")
+}
+
+[test(description = "character constants valued and refused as clang 22 -fsyntax-only does (gnu17, x86_64 linux): a multi-character plain constant is an int of its bytes, the last four kept; a prefixed one holds one character in its type, a second one is an error at the constant, as is a UTF-8 character past its type; a byte that starts no UTF-8 character is one character of a plain constant")]
+def test_char_constants_as_clang(t : T?) {
+    t |> equal(ir_of("void g(void) \{ 'ab'; 'abcd'; 'abcde'; '\\xff\\xff\\xff\\xff'; 'a\\0'; '\\xff\\x01'; \}"),
+               "expr '24930'<int> ; expr '1633837924'<int> ; expr '1650680933'<int> ; expr '-1'<int> ; expr '24832'<int> ; expr '65281'<int>")
+    t |> equal(ir_of("void g(void) \{ L'\\xFFFFFFFF'; u'\\777'; U'\\777'; L'\\777'; u'\\xffff'; U'\\xffffffff'; L'\\u00e9'; U'\\U0010FFFF'; \}"),
+               "expr '-1'<int> ; expr '511'<unsigned short> ; expr '511'<unsigned int> ; expr '511'<int> ; expr '65535'<unsigned short> ; expr '4294967295'<unsigned int> ; expr '233'<int> ; expr '1114111'<unsigned int>")
+    t |> equal(ir_of("void g(void) \{ (void)'\xc3\xa9'; \}"), "parse error: t.c:1:22: character too large for enclosing character literal type")
+    t |> equal(ir_of("void g(void) \{ (void)u'\xf0\x9f\x98\x80'; \}"), "parse error: t.c:1:22: character too large for enclosing character literal type")
+    t |> equal(ir_of("void g(void) \{ (void)L'a\\N\{BOGUS\}b'; \}"), "parse error: t.c:1:28: 'BOGUS' is not a valid Unicode character name")
+    t |> equal(ir_of("void g(void) \{ (void)u'\xc3\xa9\xc3\xa9'; \}"), "parse error: t.c:1:22: Unicode character literals may not contain multiple characters")
+    t |> equal(ir_of("void g(void) \{ (void)U'ab'; \}"), "parse error: t.c:1:22: Unicode character literals may not contain multiple characters")
+    t |> equal(ir_of("void g(void) \{ '\xff'; '\xff\xfe'; \}"), "expr '255'<int> ; expr '65534'<int>")
+    t |> equal(ir_of("void g(void) \{ '\"'; sizeof \"'\"; \}"), "expr '34'<int> ; expr sizeof<unsigned long>=2:char[2]")
+}
+
+[test(description = "named, delimited and delimited-octal escapes in C literals are decoded as clang's compile decodes them, and each escape error is clang's at its byte: an unknown name, a control character, an empty or unopened name, a code point past Unicode, a bad digit, a UCN too large for a plain constant at the constant (clang 22 -fsyntax-only)")]
+def test_named_and_delimited_escapes(t : T?) {
+    t |> equal(ir_of("void g(void) \{ sizeof \"a\\N\{GREEK SMALL LETTER ALPHA\}b\\u\{3b1\}\\x\{41\}\\o\{101\}\"; L'\\N\{GREEK SMALL LETTER ALPHA\}'; U'\\u\{1F600\}'; '\\N\{DOLLAR SIGN\}'; '\\x\{41\}'; '\\o\{101\}'; \}"),
+               "expr sizeof<unsigned long>=9:char[9] ; expr '945'<int> ; expr '128512'<unsigned int> ; expr '36'<int> ; expr '65'<int> ; expr '65'<int>")
+    t |> equal(ir_of("const char *p = \"\\N\{BOGUS\}\";"), "parse error: t.c:1:21: 'BOGUS' is not a valid Unicode character name")
+    t |> equal(ir_of("const char *p = \"a\\N\{NULL\}\";"), "parse error: t.c:1:19: universal character name refers to a control character")
+    t |> equal(ir_of("const char *p = \"\\N\{\}\";"), "parse error: t.c:1:18: delimited escape sequence cannot be empty")
+    t |> equal(ir_of("const char *p = \"\\N x\";"), "parse error: t.c:1:18: expected '\{' after '\\N' escape sequence")
+    t |> equal(ir_of("const char *p = '\\N\{GREEK SMALL LETTER ALPHA\}';"), "parse error: t.c:1:17: character too large for enclosing character literal type")
+    t |> equal(ir_of("const char *p = \"\\u\{110000\}\";"), "parse error: t.c:1:18: invalid universal character")
+    t |> equal(ir_of("const char *p = \"\\x\";"), "parse error: t.c:1:18: \\x used with no following hex digits")
+    t |> equal(ir_of("const char *p = \"\\x\{\}\";"), "parse error: t.c:1:18: delimited escape sequence cannot be empty")
+    t |> equal(ir_of("const char *p = \"\\o\{9\}\";"), "parse error: t.c:1:18: invalid digit '9' in escape sequence")
+    t |> equal(ir_of("const char *p = \"\\400\";"), "parse error: t.c:1:18: octal escape sequence out of range")
+    t |> equal(ir_of("void g(void) \{ sizeof R\"(\\N\{BOGUS\})\"; \}"), "expr sizeof<unsigned long>=10:char[10]")
+}
+
+[test(description = "a raw string literal and a u8 one are char arrays under gnu17 as clang 22 -fsyntax-only types them: a raw one's bytes as written between its delimiters, a line break and a backslash among them, a u8 one's escapes decoded, each joined with plain literals")]
+def test_raw_and_u8_strings(t : T?) {
+    t |> equal(ir_of("void g(void) \{ sizeof R\"(a\\n)\"; sizeof R\"x(a)\"b)x\"; sizeof u8\"\\u00e9\"; sizeof u8R\"(\\x)\"; sizeof(\"a\" R\"(\\)\" u8\"c\"); \}"),
+               "expr sizeof<unsigned long>=4:char[4] ; expr sizeof<unsigned long>=5:char[5] ; expr sizeof<unsigned long>=3:char[3] ; expr sizeof<unsigned long>=3:char[3] ; expr sizeof<unsigned long>=4:char[4]")
+    t |> equal(ir_of("void g(void) \{ sizeof R\"(a\nb)\"; \}"), "expr sizeof<unsigned long>=4:char[4]")
 }
 
 [test(description = "unary operators, a dereference read, i[a], __extension__, a function's sizeof, a call through a dereferenced function pointer with and without a prototype, ?: of void arms, a null constant on the left, one pointer type and a qualified void *; a scope's binding ends with it; casts clang refuses")]
@@ -591,7 +629,7 @@ def test_operator_forms(t : T?) {
                "expr cond<void>(LValueToRValue<int>(c), ToVoid!<void>(0<int>), ToVoid!<void>(0<int>)) ; expr cond<int*>(LValueToRValue<int>(c), NullToPointer<int*>(0<int>), LValueToRValue<int*>(p)) ; expr cond<int*>(LValueToRValue<int>(c), LValueToRValue<int*>(p), LValueToRValue<int*>(p)) ; expr cond<void*>(LValueToRValue<int>(c), LValueToRValue<void*>(cv), BitCast<void*>(LValueToRValue<int*>(p))) ; expr cond<void*>(LValueToRValue<int>(c), BitCast<void*>(LValueToRValue<int*>(p)), LValueToRValue<void*>(cv))")
     t |> equal(ir_of("int *p = (const void *)0; int (*q)[2]; const int (*cq)[2]; void h(void) \{ cq = q; \}"),
                "p=BitCast<int*>(NullToPointer!<void*>(0<int>)) ; expr assign<int[2]*>(cq, NoOp<int[2]*>(LValueToRValue<int[2]*>(q)))")
-    t |> equal(ir_of("void g(void) \{ \{ int y; \} y; \}"), "error: t.c:1:27: the identifier 'y', which names no variable or function the builder knows, is not typed yet")
+    t |> equal(ir_of("void g(void) \{ \{ int y; \} y; \}"), "error: t.c:1:27: use of undeclared identifier 'y'")
     t |> equal(ir_of("void g(int *p) \{ (double)p; \}"), "error: t.c:1:18: this cast is not typed yet")
     t |> equal(ir_of("void g(void) \{ (int)(void)0; \}"), "error: t.c:1:16: this cast is not typed yet")
 }
@@ -660,11 +698,26 @@ def test_linkage_clash(t : T?) {
 def test_binary_literals(t : T?) {
     t |> equal(ir_of("int x = 0b11; int y = 0B101; unsigned long z = 0b1ul; long long w = 0b11LL;"), "x=3<int> ; y=5<int> ; z=1<unsigned long> ; w=3<long long>")
     t |> equal(ir_of("void g(void) \{ 0b10000000000000000000000000000000; 0b0; \}"), "expr 2147483648<unsigned int> ; expr 0<int>")
-    // a digit its base lacks never reaches the literal's value: the token reader refuses the number,
-    // on the -E path and the raw-C path alike, as clang does
-    for (bad in ["09", "08u", "0b12", "0b2", "0x1g"]) {
-        t |> equal(ir_of("int x = {bad};"), "parse error: t.c:1:9: invalid numeric constant '{bad}'", bad)
+    // a digit its base lacks never reaches the literal's value: the token reader refuses the number
+    // with clang's error at clang's byte
+    for (bad in [("09", "1:10: invalid digit '9' in octal constant"), ("08u", "1:10: invalid digit '8' in octal constant"),
+                 ("0b12", "1:12: invalid digit '2' in binary constant"), ("0b2", "1:10: invalid digit 'b' in octal constant"),
+                 ("0x1g", "1:12: invalid suffix 'g' on integer constant")]) {
+        t |> equal(ir_of("int x = {bad._0};"), "parse error: t.c:{bad._1}", bad._0)
     }
+    t |> equal(ir_of("int x = 0o17; unsigned y = 0O7u;"), "x=15<int> ; y=7<unsigned int>")
+    // the forms clang takes that the C-IR has no type for
+    for (taken in [("1i", "imaginary"), ("1.5fj", "imaginary"), ("1wb", "_BitInt"), ("1.5q", "__float128"), ("1.0f16", "_Float16")]) {
+        t |> equal(ir_of("double x = {taken._0};"), "error: t.c:1:12: the {taken._1} constant '{taken._0}' is not typed yet", taken._0)
+    }
+    // clang's MSVC targets type the Microsoft suffixes by their width, the value cut to it
+    t |> equal(ir_of("void g(void) \{ 1i8; 1i16; 1i32; 1i64; 1ui64; 0xFFFFFFFFi32; 0x80ui8; \}", true),
+               "expr 1<char> ; expr 1<short> ; expr 1<int> ; expr 1<long long> ; expr 1<unsigned long long> ; expr -1<int> ; expr 128<unsigned char>")
+    t |> equal(ir_of("long long x = 1i128;", true), "error: t.c:1:15: the __int128 constant '1i128' is not typed yet")
+    // a macro's constant is refused where clang's tree places it, the expansion location
+    t |> equal(source_ir_of("#define C 1wb\n#define ID(a) a\ndouble x = C;\n"), "error: main.c:3:12: the _BitInt constant '1wb' is not typed yet")
+    t |> equal(source_ir_of("#define ID(a) a\ndouble y = ID(1.5q);\n"), "error: main.c:2:12: the __float128 constant '1.5q' is not typed yet")
+    t |> equal(ir_of("long long x = 1i64;"), "parse error: t.c:1:16: invalid suffix 'i64' on integer constant")
 }
 
 [test(description = "a parenthesized callee calls what its name binds, as clang reads `(f)(1)`: its prototype counts the arguments, an old-style definition converts them; a block-scope function declaration with static storage is invalid C")]
@@ -719,5 +772,41 @@ def test_macro_parens_more(t : T?) {
         t |> success(find(source_ir_of("#define M(a) ((a) {op} 1)\nint f(int a) \{ return M(a) + 1; \}", true), ")()") >= 0, op)
     }
     t |> equal(source_ir_of("#define M(a) ((a) |= 1)\nint f(int a) \{ return M(a) + 1; \}", true), "return add<int>(assignbor<int>(a, 1<int>), 1<int>) ; TABLE int:32:true:int func:0:0:false")
-    t |> equal(ir_of("void g(void) \{ 0x1c000000080000000LL; \}", true), "error: t.c:1:16: the integer literal '0x1c000000080000000LL', which no type of its list holds, is not typed yet")
+    t |> equal(ir_of("void g(void) \{ 0x1c000000080000000LL; \}", true), "parse error: t.c:1:16: integer literal is too large to be represented in any integer type")
+    // a decimal literal past `long long` is `unsigned long long`, its `l` suffix or not; msvc's `ll` one wraps
+    t |> equal(ir_of("void g(void) \{ 18446744073709551615; 9223372036854775808l; 9223372036854775808ll; \}"),
+               "expr 18446744073709551615<unsigned long long> ; expr 9223372036854775808<unsigned long long> ; expr 9223372036854775808<unsigned long long>")
+    t |> equal(ir_of("void g(void) \{ 9223372036854775808l; 9223372036854775808ll; \}", true),
+               "expr 9223372036854775808<unsigned long long> ; expr -9223372036854775808<long long>")
+}
+
+[test(description = "a wide string literal (L, u, U, their raw forms) is refused, the spec scoping it out, at the place clang's tree gives the literal: its first token's expansion location, a concatenation's first literal (clang 22 -ast-dump=json)")]
+def test_wide_string_refusal_places(t : T?) {
+    let refused = "a wide string literal is not typed yet"
+    let cases = fixed_array(("int a[] = L\"ab\";", 11), ("unsigned short b[] = u\"ab\";", 22), ("unsigned int c[] = U\"ab\";", 20),
+                            ("int d[] = LR\"(ab)\";", 11), ("int e[] = \"a\" L\"b\";", 11), ("void h(void) \{ (void)u\"x\"; \}", 22),
+                            ("unsigned short k[] = uR\"(x)\";", 22))
+    for (c in cases) {
+        t |> equal(ir_of(c._0), "error: t.c:1:{c._1}: {refused}", c._0)
+    }
+    t |> equal(source_ir_of("#define W L\"x\"\nint f[] = W;\n"), "error: main.c:2:11: {refused}")
+    t |> equal(source_ir_of("#define ID(a) a\nint g[] = ID(U\"x\");\n"), "error: main.c:2:11: {refused}")
+    t |> equal(source_ir_of("void h(void) \{ (void)(\"a\" u\"x\"); \}\n"), "error: main.c:1:23: {refused}")
+}
+
+[test(description = "a 16-bit character constant - u'' everywhere, L'' under msvc - holds no value past 0xFFFF: every escape or character past it is clang's error at clang's byte, so its value is never cut to 16 bits (clang 22 -fsyntax-only, linux and msvc targets: probes fixup_b/B19)")]
+def test_16_bit_char_constants_past_0xffff(t : T?) {
+    t |> equal(ir_of("int a = L'\\U0001F600';", true), "parse error: t.c:1:9: character too large for enclosing character literal type")
+    t |> equal(ir_of("int a = L'\\x10000';", true), "parse error: t.c:1:11: hex escape sequence out of range")
+    t |> equal(ir_of("int a = L'\\x\{10000\}';", true), "parse error: t.c:1:11: hex escape sequence out of range")
+    t |> equal(ir_of("int a = L'\\o\{200000\}';", true), "parse error: t.c:1:11: octal escape sequence out of range")
+    t |> equal(ir_of("int a = u'\\x\{10000\}';", true), "parse error: t.c:1:11: hex escape sequence out of range")
+    t |> equal(ir_of("int a = u'\\x\{10000\}';"), "parse error: t.c:1:11: hex escape sequence out of range")
+    t |> equal(ir_of("int a = u'\\U0001F600';", true), "parse error: t.c:1:9: character too large for enclosing character literal type")
+    t |> equal(ir_of("int a = u'\\U0001F600';"), "parse error: t.c:1:9: character too large for enclosing character literal type")
+    t |> equal(ir_of("int a = u'\\o\{200000\}';", true), "parse error: t.c:1:11: octal escape sequence out of range")
+    t |> equal(ir_of("int a = u'\\o\{200000\}';"), "parse error: t.c:1:11: octal escape sequence out of range")
+    t |> equal(ir_of("int a = L'\\N\{GRINNING FACE\}';", true), "parse error: t.c:1:9: character too large for enclosing character literal type")
+    t |> equal(ir_of("int a = u'\\N\{GRINNING FACE\}';", true), "parse error: t.c:1:9: character too large for enclosing character literal type")
+    t |> equal(ir_of("int a = u'\\N\{GRINNING FACE\}';"), "parse error: t.c:1:9: character too large for enclosing character literal type")
 }

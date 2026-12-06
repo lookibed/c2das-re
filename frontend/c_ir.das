@@ -20,6 +20,10 @@ require c_consts public
 //! The producer Dumper C names in the C-IR it writes (`docs/c-ir-spec.md` section 1).
 let C_IR_PRODUCER = "c2das-dumper-c 0.1"
 
+let private FLOW_LABEL = 0 //!< a statement clang's flow graph enters at a switch label
+let private FLOW_OTHER = 1 //!< a statement it enters at anything else
+let private FLOW_PASSED = 2 //!< a statement it keeps nothing of
+
 //! Open the builder over the dialect `target` with an empty unit; `library_dir` is the own libc
 //! headers' folder (`c_types_open`), `program_dir` the program root ("": every other file is the
 //! program's), each with `/` last.
@@ -39,10 +43,13 @@ def c_ir_open(var r : CIr; target : CirTarget; library_dir : string; program_dir
     r.init_count = @@c_init_count
     r.compound_literal = @@c_compound_literal
     r.constant_expr = @@c_constant_expr
+    r.statement_value = @@statement_value
     r.expr_type = @@c_expr_type
     r.tu_prefix = ""
     r.linkage_names |> clear()
     r.file_scope_names |> clear()
+    r.defined_names |> clear()
+    r.overloadable_at |> clear()
     r.hoisted_names |> clear()
     r.fn_all_locals |> clear()
     r.fn_extern_names |> clear()
@@ -57,12 +64,14 @@ def private loc_of(p : CParser; tok : int) : CirLoc {
     return CirLoc(file = c_file_name(p.unit, t.read_file), line = t.read_line, col = t.col)
 }
 
-// typed expression `x` interned and handed out; null stays null
+// typed expression `x` interned and handed out, its infinite and NaN literals as the expressions das
+// evaluates to them (`c_special_values_built`); null stays null
 def private used(var r : CIr; var p : CParser; var x : CirExpr?) : CirExpr? {
     if (x != null && !c_tag_complete(r, p)) {
         delete_expr(x)
         return null
     }
+    x = c_special_values_built(r, x)
     c_exprs_use(r, x)
     return x
 }
@@ -76,6 +85,49 @@ def private value_of(var r : CIr; var p : CParser; n : int) : CirExpr? {
 
 // whether expression node `n` is a character constant under parentheses, as Dumper A marks a
 // `case` label's value
+// whether the switch's controlling type is an unsigned one of 64 bits, whose case values compare unsigned
+def private unsigned_switch(r : CIr) : bool => !r.pool[r.switch_t].is_signed && r.pool[r.switch_t].w >= 64
+
+// whether `a` is below `b` as the switch's controlling type orders them
+def private case_below(r : CIr; a, b : int64) : bool => unsigned_switch(r) ? uint64(a) < uint64(b) : a < b
+
+// the token clang's duplicate case value error stands at when a value from `lo` to `hi`, converted
+// to the switch's type, of the label whose value starts at token `tok` (`is_range` a GNU range's) is one
+// an earlier label of the innermost switch took, -1 when none did: clang orders the labels by
+// value and reports at the later of two singles, at the range of a single and a range, and at the
+// higher-starting of two ranges
+def private case_taken(r : CIr; lo, hi : int64; tok : int; is_range : bool) : int {
+    for (k in keys(r.cases)) {
+        return tok if (!case_below(r, k, lo) && !case_below(r, hi, k))
+    }
+    for (e in r.case_ranges) {
+        if (!case_below(r, e.hi, lo) && !case_below(r, hi, e.lo)) {
+            return is_range && !case_below(r, lo, e.lo) ? tok : e.tok
+        }
+    }
+    return -1
+}
+
+// the GNU range label `n`, its first value `lo` folded, into `into` at `at`: both ends converted to
+// the switch's type, as Dumper A writes them; an empty range labels nothing, a range that meets an
+// earlier label is invalid C
+def private case_range(var r : CIr; var p : CParser; n : CNodeRec; lo : int64; at : CirLoc; var into : array<CirStmt?>) : bool {
+    var hi = 0l
+    return false if (!c_case_value(r, p, n.b, n.tok, hi))
+    let first = c_converted(r, r.switch_t, lo)
+    let last = c_converted(r, r.switch_t, hi)
+    return true if (case_below(r, last, first))
+    let taken = case_taken(r, first, last, n.tok + 1, true)
+    if (taken >= 0) {
+        c_reject(r, p, taken, "a duplicate case value")
+        return false
+    }
+    r.case_ranges |> push((lo = first, hi = last, tok = n.tok + 1))
+    let is_char = is_char_constant(p, n.a) && is_char_constant(p, n.b)
+    into |> push(new CirStmt(s = "case", v = first, is_char = is_char, is_range = true, hi = last, loc = at))
+    return true
+}
+
 def private is_char_constant(p : CParser; n : int) : bool {
     let k = p.ast.nodes[n].kind
     return k == CNode.CHAR || (k == CNode.PAREN && is_char_constant(p, p.ast.nodes[n].a))
@@ -255,6 +307,24 @@ def private collect_names(var p : CParser; s : int; var locals, externs : table<
     }
 }
 
+// the first `overloadable` attribute of specifiers `specs` and of init-declarator `id`, kept for
+// its name: the place a redeclaration of another type is refused, as clang takes it for an overload
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private note_overloadable(var r : CIr; p : CParser; specs, id : int) {
+    let sym = c_declarator_name(p.ast, p.ast.nodes[id].a)
+    return if (sym < 0 || key_exists(r.overloadable_at, sym))
+    var first = -1
+    c_each_declaration_attribute(p, specs, id) $(t) {
+        let word = c_spelling(p.unit, t)
+        if (first < 0 && (word == "overloadable" || word == "__overloadable__")) {
+            first = t
+        }
+    }
+    if (first >= 0) {
+        r.overloadable_at[sym] = first
+    }
+}
+
 // every name the unit declares at file scope, the own headers' included, and every name a
 // block-scope `extern` or prototype declares anywhere: the names a hoisted static must not take
 [arch(at="ARCHITECTURE_NAMES.md#c-names-locals")]
@@ -265,11 +335,18 @@ def private collect_file_scope_names(var r : CIr; var p : CParser; u : int) {
         let n = p.ast.nodes[at]
         if (n.kind == CNode.FUNC_DEF) {
             r.file_scope_names |> insert(name_of(p, p.ast.nodes[n.b].a))
+            r.defined_names |> insert(name_of(p, p.ast.nodes[n.b].a))
+            note_overloadable(r, p, n.a, n.b)
             collect_names(p, n.d, locals, r.file_scope_names)
         } elif (n.kind == CNode.DECL && !c_declares_typedef(p, n.a)) {
+            let is_extern = has_storage(p, n.a, CTok.EXTERN)
             var id = n.b
             while (id >= 0) {
                 r.file_scope_names |> insert(name_of(p, p.ast.nodes[id].a))
+                note_overloadable(r, p, n.a, id)
+                if (c_name_function(p.ast, p.ast.nodes[id].a) < 0 && (!is_extern || p.ast.nodes[id].b >= 0)) {
+                    r.defined_names |> insert(name_of(p, p.ast.nodes[id].a))
+                }
                 id = p.ast.nodes[id].next
             }
         }
@@ -427,10 +504,11 @@ def private object_name(var r : CIr; p : CParser; name : string; global, is_stat
     return hoisted
 }
 
-// initializer node `init` (-1 for none) of an object of pool type `t` into `value`, built with its
-// types used: a static object's (`statics`; `global` at file scope) a constant clang takes; false
-// with the error set
-def private object_initializer(var r : CIr; var p : CParser; init, t : int; global, statics : bool; var value : CirExpr?&) : bool {
+// initializer node `init` (-1 for none) of object `sym` of pool type `t` into `value`, built with its
+// types used: a static object's (`statics`; `global` at file scope) a constant clang takes, and
+// what clang's code generation writes as a constant folded (`c_fold_constants`); false with the
+// error set
+def private object_initializer(var r : CIr; var p : CParser; init, t, sym : int; global, statics : bool; var value : CirExpr?&) : bool {
     return true if (init < 0)
     r.init_static = statics
     var built = c_initializer(r, p, init, t)
@@ -439,8 +517,418 @@ def private object_initializer(var r : CIr; var p : CParser; init, t : int; glob
         delete_expr(built)
         return false
     }
+    if (built != null && (statics || c_constant_automatic(r, t, built))) {
+        c_fold_constants(r, built)
+    }
+    c_fold_const_object(r, sym, t, built)
     value = used(r, p, built)
     return value != null
+}
+
+// the operands of the unit's `__alignof__` and `_Alignof` expressions: the names, and whether any
+// is another expression
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private collect_alignof_operands(var r : CIr; p : CParser) {
+    for (node in p.ast.nodes) {
+        continue if (node.kind != CNode.ALIGNOF_EXPR)
+        var operand = node.a
+        while (p.ast.nodes[operand].kind == CNode.PAREN) {
+            operand = p.ast.nodes[operand].a
+        }
+        if (p.ast.nodes[operand].kind == CNode.IDENT) {
+            r.alignof_read |> insert(p.ast.nodes[operand].a)
+        } else {
+            r.alignof_expression = true
+        }
+    }
+}
+
+// the names the unit's file-scope declarations carrying `weakref` declare (`r.aliased_names`), and
+// per name one carrying `alias` declares the target its string names (`r.alias_targets`)
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private collect_aliases(var r : CIr; var p : CParser; u : int) {
+    var at = p.ast.nodes[u].a
+    while (at >= 0) {
+        let node = p.ast.nodes[at]
+        var id = node.kind == CNode.DECL || node.kind == CNode.FUNC_DEF ? node.b : -1
+        while (id >= 0) {
+            c_each_declaration_attribute(p, node.a, id) $(t) {
+                let word = c_spelling(p.unit, t)
+                let quoted = p.unit.toks[t + 1].kind == int(CTok.LPAREN) && p.unit.toks[t + 2].kind == int(CTok.STRING_LITERAL) ? c_spelling(p.unit, t + 2) : "\"\""
+                if (word == "alias" || word == "__alias__") {
+                    r.alias_targets[name_of(p, p.ast.nodes[id].a)] = slice(quoted, 1, length(quoted) - 1)
+                } elif (word == "weakref" || word == "__weakref__") {
+                    r.aliased_names |> insert(name_of(p, p.ast.nodes[id].a))
+                }
+            }
+            id = node.kind == CNode.DECL ? p.ast.nodes[id].next : -1
+        }
+        at = node.next
+    }
+}
+
+// false with the error set at the name of object init-declarator `id` when it carries an `aligned`
+// attribute an `__alignof__` of the unit reads: of the name, or of an expression other than a name
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private alignment_unread(var r : CIr; var p : CParser; specs, id : int) : bool {
+    var aligned = -1
+    c_each_declaration_attribute(p, specs, id) $(t) {
+        let word = c_spelling(p.unit, t)
+        if (aligned < 0 && (word == "aligned" || word == "__aligned__")) {
+            aligned = t
+        }
+    }
+    let sym = c_declarator_name(p.ast, p.ast.nodes[id].a)
+    return true if (aligned < 0 || !(r.alignof_expression || key_exists(r.alignof_read, sym)))
+    c_refuse(r, p, name_tok(p, p.ast.nodes[id].a, p.ast.nodes[id].tok), "`{c_symbol_text(p.unit, sym)}`: the attribute '{c_spelling(p.unit, aligned)}' on a variable an alignment operator reads")
+    return false
+}
+
+// the section a `#pragma clang section` of kind `kind` in force at token `tok` names, "" for none
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private pragma_section(p : CParser; kind : string; tok : int) : string {
+    var name = ""
+    for (e in p.unit.pp.clang_sections) {
+        break if (tok < 0 || c_token_index(p.unit, e.emitted) > tok)
+        if (e.kind == kind) {
+            name = e.name
+        }
+    }
+    return name
+}
+
+// whether static initializer `x` is all zero, as clang's code generation reads it: 1 for none or
+// zero, 0 for a value or an address, -1 where the builder cannot tell
+def private zero_initializer(x : CirExpr?) : int {
+    return 1 if (x == null)
+    if (x.e == "int_lit") {
+        return x.v == "0" ? 1 : 0
+    } elif (x.e == "un" && x.op == "addr") {
+        return 0
+    } elif (x.e == "cast") {
+        return x.cast_kind == "ArrayToPointerDecay" || x.cast_kind == "FunctionToPointerDecay" ? 0 : zero_initializer(x.a)
+    } elif (x.e == "init_list") {
+        var all = 1
+        for (item in x.init_items) {
+            let z = zero_initializer(item.v)
+            return 0 if (z == 0)
+            all = z < 0 ? -1 : all
+        }
+        return all
+    }
+    return -1
+}
+
+// whether static initializer `x` holds an address, which a `const` object's relocation reads
+def private holds_address(x : CirExpr?) : bool {
+    return false if (x == null)
+    return true if ((x.e == "un" && x.op == "addr") || (x.e == "cast" && (x.cast_kind == "ArrayToPointerDecay" || x.cast_kind == "FunctionToPointerDecay")))
+    for (item in x.init_items) {
+        return true if (holds_address(item.v))
+    }
+    return holds_address(x.a)
+}
+
+// false with the refusal set when a `#pragma clang section` places object `name` of static storage
+// and pool type `t`, initialized by `init`, declared at name token `tok`, in a section the C runtime
+// calls through: per kind the first tentative or real definition up to the real definition gives
+// the section in force at its name, an `extern` declaration's or a later tentative's not reaching
+// it, and an explicit `section` overrides them; the object's kind picks one by the latest
+// definition - `rodata` or `relro` for a `const` one, by its relocation, `bss` for a zero one,
+// `data` for another. A block's `static` is refused at once, a file-scope name noted for the
+// unit's end at the declaration that gave the section
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private object_pragma_section(var r : CIr; p : CParser; name : string; tok, t : int; in_block, declaration_only : bool; init : CirExpr?) : bool {
+    return true if (declaration_only || (!in_block && (key_exists(r.explicit_sections, name) || key_exists(r.pragma_defined, name))))
+    let zero = zero_initializer(init)
+    let constant = (r.quals[t] & C_CONST) != 0 || (r.pool[r.unqualified[t]].k == "array" && (r.quals[r.pool[r.unqualified[t]].elem] & C_CONST) != 0)
+    var startup = ""
+    var at = tok
+    for (kind in ["bss", "data", "rodata", "relro"]) {
+        let picked = constant ? kind == (holds_address(init) ? "relro" : "rodata") : kind == "bss" ? zero != 0 : kind == "data" && zero != 1
+        let key = "{name}\n{kind}"
+        let own = pragma_section(p, kind, tok)
+        if (!in_block && !empty(own) && !key_exists(r.pragma_kinds, key)) {
+            r.pragma_kinds[key] = (at = tok, section = own)
+        }
+        let given = in_block ? (at = tok, section = own) : r.pragma_kinds?[key] ?? (at = tok, section = "")
+        if (picked && empty(startup) && c_startup_section_name(given.section, is_msvc(r.tu.target))) {
+            startup = given.section
+            at = given.at
+        }
+    }
+    if (in_block && !empty(startup)) {
+        c_refuse(r, p, tok, "`{name}`: the section '{startup}' a `#pragma clang section` gives it, which acts outside the C-IR,")
+        return false
+    }
+    return true if (in_block)
+    if (init != null) {
+        r.pragma_defined |> insert(name)
+    }
+    r.startup_sections |> erase(name)
+    if (!empty(startup)) {
+        r.startup_sections[name] = at
+        r.pragma_placed[at] = startup
+    }
+    return true
+}
+
+// object init-declarator `id` of specifiers `specs` (pool type `base`) and pool type `t`, declaring
+// `sym` (`name`) in function `fn` ("" at file scope) at `at`, `after_definition` where a definition
+// of the name came before: bound, its C-IR declaration built into `into`; false with the error set
+def private object_declaration(var r : CIr; var p : CParser; specs, id, base, t, sym : int; name, fn : string; is_static, is_extern, after_definition : bool; at : CirLoc; var into : array<CirStmt?>) : bool {
+    let d = p.ast.nodes[id].a
+    let local = !empty(fn)
+    let automatic = local && !is_static && !is_extern
+    let aligned_at = (automatic || !after_definition) ? raised_alignment(r, p, specs, p.ast.nodes[id].d, d, base, t, name_tok(p, d, p.ast.nodes[id].tok), false) : -1
+    return false if (aligned_at == -2)
+    let ti = c_types_use(r, t)
+    let global = empty(fn)
+    let linked = object_name(r, p, name, global, is_static, is_extern, p.ast.nodes[id].tok)
+    return false if (empty(linked))
+    c_ir_bind(r, sym, CId(t = t, old_style = -1, name = linked, automatic = automatic, thread_local = has_storage(p, specs, CTok.THREAD_LOCAL), aligned_at = aligned_at))
+    if (aligned_at >= 0 && !automatic && !key_exists(r.aligned_objects, linked)) {
+        // an `aligned` on any declaration before the definition is the object's, read by the references to its C-IR name
+        r.aligned_objects[linked] = aligned_at
+    }
+    let init = p.ast.nodes[id].b
+    var value : CirExpr? = null
+    return false if (!object_initializer(r, p, init, t, sym, global, global || is_static, value))
+    if (!static_object_sections(r, p, specs, name, name_tok(p, d, p.ast.nodes[id].tok), t, local, is_static, is_extern, init < 0, value)) {
+        delete_expr(value)
+        return false
+    }
+    var dims <- table_dims(r, p, d, t)
+    var g = new CirDecl(k = "global", name = linked, c_name = name, t = ti, is_static = key_exists(r.linkage_names, name), init = value, loc = at)
+    g.dims <- dims
+    variable(r, g, sym, global, is_static, is_extern, init < 0, into)
+    if (empty(fn) || is_extern) {
+        r.declared[sym] = true
+    }
+    return true
+}
+
+// `object_pragma_section` for an object declared by specifiers `specs` of static storage - at file
+// scope, `static` or `extern` - and no thread's own; true for any other
+def private static_object_sections(var r : CIr; p : CParser; specs : int; name : string; tok, t : int; local, is_static, is_extern, no_initializer : bool; init : CirExpr?) : bool {
+    return true if ((local && !is_static && !is_extern) || has_storage(p, specs, CTok.THREAD_LOCAL))
+    return object_pragma_section(r, p, name, tok, t, local && is_static, is_extern && no_initializer, init)
+}
+
+// the token an object of pool type `t` is refused at once the unit takes its address, declared by
+// specifiers `specs` of pool type `base`, attribute list `after` and declarator `d` named at `name`,
+// when an alignment past its type's places it: its own largest `aligned` (at that attribute where
+// `at_attribute`, else at `name`) or an `aligned` typedef's (at `name`); -1 for none, -2 with the
+// error set
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private raised_alignment(var r : CIr; var p : CParser; specs, after, d, base, t, name : int; at_attribute : bool) : int {
+    var own = 0
+    var own_at = -1
+    var failed = false
+    c_each_attribute_of(p, specs, after, d) $(a) {
+        let word = c_spelling(p.unit, a)
+        if (!failed && (word == "aligned" || word == "__aligned__")) {
+            let v = c_aligned_value(r, p, a)
+            failed = v < 0
+            if (v > own) {
+                own = v
+                own_at = a
+            }
+        }
+    }
+    return -2 if (failed)
+    let natural = c_type_align(r, t)
+    let at = own > natural && at_attribute ? own_at : name
+    let raised = own > natural || c_typedef_alignment(r, p, specs, base, t, 0).x > natural
+    if (raised) {
+        r.aligned_names[at] = c_spelling(p.unit, name)
+    }
+    return raised ? at : -1
+}
+
+// the name of the first `fallthrough` among attributes `at`, -1 for none
+def private fallthrough_name(p : CParser; at : int) : int {
+    var found = -1
+    c_each_attribute(p, at) $(t) {
+        let word = c_spelling(p.unit, t)
+        if (found < 0 && (word == "fallthrough" || word == "__fallthrough__")) {
+            found = t
+        }
+    }
+    return found
+}
+
+// false with clang's error set when the attributes `at` of a null statement hold a `fallthrough`
+// outside every switch
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def private fallthrough_placed(var r : CIr; p : CParser; at : int) : bool {
+    let misplaced = r.switch_t < 0 ? fallthrough_name(p, at) : -1
+    return true if (misplaced < 0)
+    c_clang_error(r, c_where(p.unit, misplaced), "fallthrough annotation is outside switch statement")
+    return false
+}
+
+// how statement `s` meets the flow that enters it in clang's flow graph: FLOW_LABEL at a switch
+// label, FLOW_PASSED when the graph keeps nothing of it, FLOW_OTHER at anything else
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def private flow_entry(var p : CParser; s : int) : int {
+    let n = p.ast.nodes[s]
+    if (n.kind == CNode.CASE || n.kind == CNode.DEFAULT) {
+        return FLOW_LABEL
+    } elif (n.kind == CNode.COMPOUND) {
+        return flow_of_sequence(p, n.a, FLOW_PASSED)
+    } elif (n.kind == CNode.NULL_STMT) {
+        return fallthrough_name(p, n.d) < 0 ? FLOW_PASSED : FLOW_OTHER
+    } elif (n.kind == CNode.STATIC_ASSERT) {
+        return FLOW_PASSED
+    } elif (n.kind == CNode.DECL) {
+        return FLOW_PASSED if (c_declares_typedef(p, n.a))
+        var id = n.b
+        while (id >= 0) {
+            return FLOW_OTHER if (c_name_function(p.ast, p.ast.nodes[id].a) < 0)
+            id = p.ast.nodes[id].next
+        }
+        return FLOW_PASSED
+    }
+    return FLOW_OTHER
+}
+
+// how the statements from `item` on meet the flow, `after` when the graph keeps none of them
+def private flow_of_sequence(var p : CParser; item : int; after : int) : int {
+    var at = item
+    while (at >= 0) {
+        let entry = flow_entry(p, at)
+        return entry if (entry != FLOW_PASSED)
+        at = p.ast.nodes[at].next
+    }
+    return after
+}
+
+// the first `fallthrough` statement under statement `s` whose successor in clang's flow is no switch
+// label, -1 for none; `follow` is how the flow after `s` meets its next statement
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def private fallthrough_misplaced(var p : CParser; s : int; follow : int) : int {
+    return -1 if (s < 0)
+    let n = p.ast.nodes[s]
+    if (n.kind == CNode.NULL_STMT) {
+        return follow != FLOW_LABEL && fallthrough_name(p, n.d) >= 0 ? n.tok : -1
+    } elif (n.kind == CNode.COMPOUND) {
+        var item = n.a
+        while (item >= 0) {
+            let next = p.ast.nodes[item].next
+            let found = fallthrough_misplaced(p, item, flow_of_sequence(p, next, follow))
+            return found if (found >= 0)
+            item = next
+        }
+        return -1
+    } elif (n.kind == CNode.CASE) {
+        return fallthrough_misplaced(p, n.c, follow)
+    } elif (n.kind == CNode.DEFAULT || n.kind == CNode.DO) {
+        return fallthrough_misplaced(p, n.a, n.kind == CNode.DO ? FLOW_OTHER : follow)
+    } elif (n.kind == CNode.LABEL || n.kind == CNode.SWITCH) {
+        return fallthrough_misplaced(p, n.b, follow)
+    } elif (n.kind == CNode.WHILE) {
+        return fallthrough_misplaced(p, n.b, FLOW_OTHER)
+    } elif (n.kind == CNode.FOR) {
+        return fallthrough_misplaced(p, n.d, FLOW_OTHER)
+    } elif (n.kind == CNode.IF) {
+        let found = fallthrough_misplaced(p, n.b, follow)
+        return found >= 0 ? found : fallthrough_misplaced(p, n.c, follow)
+    } elif (n.kind == CNode.EXPR_STMT) {
+        return fallthrough_misplaced(p, statement_block(p, n.a), FLOW_OTHER)
+    }
+    return -1
+}
+
+// false with clang's error set at the first `fallthrough` statement of function body `body` that
+// precedes no switch label
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def private fallthrough_precedes_label(var r : CIr; var p : CParser; body : int) : bool {
+    let misplaced = fallthrough_misplaced(p, body, FLOW_OTHER)
+    return true if (misplaced < 0)
+    c_clang_error(r, c_where(p.unit, misplaced), "fallthrough annotation does not directly precede switch label")
+    return false
+}
+
+// false with the error set at the name of the first init-declarator from `id` on whose declaration,
+// with specifiers `specs` (the first one's only), holds a type-changing attribute: Dumper A refuses
+// the type's spelling at the declared name
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private type_attributes_named(var r : CIr; var p : CParser; specs, id : int) : bool {
+    var at = id
+    while (at >= 0) {
+        let node = p.ast.nodes[at]
+        let t = c_type_attribute_at(p, at == id ? specs : -1, node.d, node.a)
+        if (t.x >= 0) {
+            let error = c_type_attribute_error(r, p, t, specs, node.a, c_name_function(p.ast, node.a) >= 0)
+            if (error.at >= 0) {
+                c_clang_error(r, c_where(p.unit, error.at), error.what)
+                return false
+            }
+            c_refuse(r, p, name_tok(p, node.a, node.tok), "the attribute '{c_spelling(p.unit, t.x)}', which changes a type,")
+            return false
+        }
+        at = node.next
+    }
+    return true
+}
+
+// the kind of declaration an init-declarator of type `t` makes, which its attributes are judged at
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private declaration_site(r : CIr; t : int; typedef_decl, automatic : bool) : CAttrSite {
+    if (typedef_decl) {
+        return r.pool[t].k == "union" ? CAttrSite.UNION : CAttrSite.TYPEDEF
+    }
+    return r.pool[t].k == "func" ? CAttrSite.FUNCTION : automatic ? CAttrSite.AUTOMATIC : CAttrSite.STATIC_OBJECT
+}
+
+// whether the attributes of specifiers `specs` and of init-declarator `id`, after it and inside its
+// declarator, are taken at `site` (in a block when `local`); false with the error set at the first one clang rejects or refused
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private judged(var r : CIr; var p : CParser; specs, id : int; site : CAttrSite; local : bool; t : int = -1; body : bool = false) : bool {
+    let name = name_of(p, p.ast.nodes[id].a)
+    let internal = has_storage(p, specs, CTok.STATIC) || key_exists(r.linkage_names, name)
+    let decl = CAttrDecl(site = site, defined = key_exists(r.defined_names, name), internal = internal, local = local, thread_local = has_storage(p, specs, CTok.THREAD_LOCAL), name = name, t = t,
+                         initialized = site == CAttrSite.STATIC_OBJECT && p.ast.nodes[id].b >= 0, body = body, at = name_tok(p, p.ast.nodes[id].a, p.ast.nodes[id].tok),
+                         external = has_storage(p, specs, CTok.EXTERN))
+    let dropped = !local && (site == CAttrSite.FUNCTION || site == CAttrSite.STATIC_OBJECT) && c_attribute_after_definition(r, name, "unavailable")
+    return false if (!c_judged_attributes(r, p, specs, id, decl))
+    if (site != CAttrSite.TYPEDEF && !dropped) {
+        note_unavailable(r, p, specs, id, site == CAttrSite.AUTOMATIC || (local && has_storage(p, specs, CTok.STATIC)))
+    }
+    return true
+}
+
+// the `unavailable` of a declaration of specifiers `specs` and init-declarator `id` noted for its
+// name, with clang's message: `: ` and its string's text, or "" for none; `in_block` for a block's
+// automatic or `static` object, whose mark lasts for its function
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attribute-errors")]
+def private note_unavailable(var r : CIr; var p : CParser; specs, id : int; in_block : bool) {
+    var at = -1
+    c_each_declaration_attribute(p, specs, id) $(t) {
+        let word = c_spelling(p.unit, t)
+        if (at < 0 && (word == "unavailable" || word == "__unavailable__")) {
+            at = t
+        }
+    }
+    return if (at < 0)
+    var last = at + 1
+    while (p.unit.toks[at + 1].kind == int(CTok.LPAREN) && p.unit.toks[last + 1].kind == int(CTok.STRING_LITERAL)) {
+        last++
+    }
+    let text = build_string() $(var writer) {
+        for (t in range(at + 2, last + 1)) {
+            let lit = c_spelling(p.unit, t)
+            writer |> write(replace(replace(slice(lit, 1, length(lit) - 1), "\\\"", "\""), "\\\\", "\\"))
+        }
+    }
+    let message = last > at + 1 ? ": {text}" : ""
+    let sym = c_declarator_name(p.ast, p.ast.nodes[id].a)
+    if (in_block) {
+        r.unavailable_locals[sym] = message
+    } else {
+        r.unavailable[sym] = message
+    }
 }
 
 // declaration node `decl` in Dumper A's order, per init-declarator its type, then its
@@ -455,7 +943,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
     let typedef_decl = c_declares_typedef(p, n.a)
     let is_static = has_storage(p, n.a, CTok.STATIC)
     let is_extern = has_storage(p, n.a, CTok.EXTERN)
-    return false if (!declaration_tags(r, p, decl))
+    return false if (!declaration_tags(r, p, decl) || !type_attributes_named(r, p, n.a, n.b))
     if (n.b < 0) {
         return c_specifier_type(r, p, n.a) >= 0
     }
@@ -472,10 +960,15 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let name = c_symbol_text(p.unit, sym)
         let f = c_name_function(p.ast, d)
         let at = loc_of(p, name_tok(p, d, p.ast.nodes[id].tok))
-        return false if (!c_plain_attributes(r, p, p.ast.nodes[id].d))
+        return false if (!c_plain_attributes(r, p, p.ast.nodes[id].d, f < 0))
         let init_node = p.ast.nodes[id].b
-        var t = c_sized_by_initializer(r, p, c_declarator_type(r, p, base, d, false, init_node), d, init_node)
-        return false if (t < 0)
+        // a block's automatic object or typedef takes a variable-length array where its size is no integer constant expression
+        r.vla_sizes = !empty(fn) && !is_static && !is_extern
+        let declared = c_declarator_type(r, p, base, d, false, init_node)
+        r.vla_sizes = false
+        var t = c_sized_by_initializer(r, p, declared, d, init_node)
+        let after_definition = !local && c_attribute_after_definition(r, name, "aligned")
+        return false if (t < 0 || !judged(r, p, n.a, id, declaration_site(r, t, typedef_decl, local && !is_static && !is_extern), local, t))
         r.anchor_at = at
         if (typedef_decl) {
             // an `aligned` the builder refuses has set the unit's error, which ends it
@@ -491,22 +984,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
             continue
         }
         t = object_type(r, p, t, id, local, is_extern)
-        return false if (t < 0)
-        let ti = c_types_use(r, t)
-        let global = empty(fn)
-        let linked = object_name(r, p, name, global, is_static, is_extern, p.ast.nodes[id].tok)
-        return false if (empty(linked))
-        c_ir_bind(r, sym, CId(t = t, old_style = -1, name = linked, automatic = !global && !is_static && !is_extern, thread_local = has_storage(p, n.a, CTok.THREAD_LOCAL)))
-        let init = p.ast.nodes[id].b
-        var value : CirExpr? = null
-        return false if (!object_initializer(r, p, init, t, global, global || is_static, value))
-        var dims <- table_dims(r, p, d, t)
-        var g = new CirDecl(k = "global", name = linked, c_name = name, t = ti, is_static = key_exists(r.linkage_names, name), init = value, loc = at)
-        g.dims <- dims
-        variable(r, g, sym, global, is_static, is_extern, init < 0, into)
-        if (empty(fn) || is_extern) {
-            r.declared[sym] = true
-        }
+        return false if (t < 0 || !alignment_unread(r, p, n.a, id) || !object_declaration(r, p, n.a, id, base, t, sym, name, fn, is_static, is_extern, after_definition, at, into))
     }
     return true
 }
@@ -529,6 +1007,29 @@ def private label_colon(p : CParser; n : CNodeRec) : int {
     return t
 }
 
+// the marker of `case` node `n` into `into`, a range's markers for a GNU range; false with the
+// error set at a case outside a switch, a value no constant or one the switch has
+def private case_marker(var r : CIr; var p : CParser; n : CNodeRec; at : CirLoc; var into : array<CirStmt?>) : bool {
+    var v = 0l
+    if (r.switch_t < 0) {
+        c_reject(r, p, n.tok, "a case label outside a switch")
+        return false
+    }
+    return false if (!c_case_value(r, p, n.a, n.tok, v))
+    return case_range(r, p, n, v, at, into) if (n.b >= 0)
+    // clang converts each value to the controlling type before it compares them; the C-IR
+    // holds the value as Dumper A writes it (`c_case_value`)
+    let converted = c_converted(r, r.switch_t, v)
+    let taken = case_taken(r, converted, converted, n.tok + 1, false)
+    if (taken >= 0) {
+        c_reject(r, p, taken, "a duplicate case value")
+        return false
+    }
+    r.cases[converted] = true
+    into |> push(new CirStmt(s = "case", v = v, is_char = is_char_constant(p, n.a), loc = at))
+    return true
+}
+
 // statement node `s` as C-IR statements into `into`, in Dumper A's order: a block's declarations
 // as their statements, `case`, `default` and a label as a marker before the statement under them,
 // every expression with its conversions; false with the error set at a statement not built yet
@@ -543,29 +1044,16 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
         return static_assertion(r, p, n)
     } elif (n.kind == CNode.LABEL || n.kind == CNode.CASE || n.kind == CNode.DEFAULT) {
         if (n.kind == CNode.LABEL) {
+            let labelled = fallthrough_name(p, n.d)
+            if (labelled >= 0) {
+                c_clang_error(r, c_where(p.unit, labelled), "'fallthrough' attribute cannot be applied to a declaration")
+                return false
+            }
             into |> push(new CirStmt(s = "label", label_name = c_symbol_text(p.unit, n.a), loc = at))
         } elif (n.kind == CNode.DEFAULT) {
             into |> push(new CirStmt(s = "default", loc = at))
-        } else {
-            var v = 0l
-            if (n.b >= 0) {
-                c_refuse(r, p, n.tok, "this case label")
-                return false
-            }
-            if (r.switch_t < 0) {
-                c_reject(r, p, n.tok, "a case label outside a switch")
-                return false
-            }
-            return false if (!c_case_value(r, p, n.a, n.tok, v))
-            // clang converts each value to the controlling type before it compares them; the C-IR
-            // holds the value as Dumper A writes it (`c_case_value`)
-            let converted = c_converted(r, r.switch_t, v)
-            if (key_exists(r.cases, converted)) {
-                c_reject(r, p, n.tok, "a duplicate case value")
-                return false
-            }
-            r.cases[converted] = true
-            into |> push(new CirStmt(s = "case", v = v, is_char = is_char_constant(p, n.a), loc = at))
+        } elif (!case_marker(r, p, n, at, into)) {
+            return false
         }
         let sub = n.kind == CNode.LABEL ? n.b : n.kind == CNode.DEFAULT ? n.a : n.c
         if (sub < 0) {
@@ -583,7 +1071,13 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
         return built
     }
     var st = new CirStmt(loc = at)
-    let ok = n.kind == CNode.IF || n.kind == CNode.WHILE || n.kind == CNode.DO || n.kind == CNode.SWITCH || n.kind == CNode.FOR ? branch(r, p, n, fn, st) : simple(r, p, n, fn, st)
+    let hints = (n.kind == CNode.FOR || n.kind == CNode.WHILE || n.kind == CNode.DO) ? p.hinted_loops?[n.tok] ?? int2(-1, -1) : int2(-1, -1)
+    if (hints.x >= 0 && !c_loop_hint_values(r, p, hints, false)) {
+        delete_stmt(st)
+        return false
+    }
+    var ok = n.kind == CNode.IF || n.kind == CNode.WHILE || n.kind == CNode.DO || n.kind == CNode.SWITCH || n.kind == CNode.FOR ? branch(r, p, n, fn, st) : simple(r, p, n, fn, st)
+    ok = ok && (hints.x < 0 || c_loop_hint_values(r, p, hints, true))
     if (!ok) {
         delete_stmt(st)
         return false
@@ -612,11 +1106,14 @@ def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
         st.s = "compound"
         c_types_scope_open(r)
         c_ir_open(r)
+        let outer_fp = r.fp
+        r.fp = c_fp_at(p, n.tok)
         var item = n.a
         while (ok && item >= 0) {
             ok = statement(r, p, item, fn, st.body)
             item = p.ast.nodes[item].next
         }
+        r.fp = outer_fp
         c_ir_close(r)
         c_types_scope_close(r)
     } elif (n.kind == CNode.EXPR_STMT) {
@@ -625,6 +1122,7 @@ def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
         ok = st.e != null
     } elif (n.kind == CNode.NULL_STMT || (n.kind == CNode.ASM && asm_barrier(p, n))) {
         st.s = "null"
+        ok = n.kind != CNode.NULL_STMT || fallthrough_placed(r, p, n.d)
     } elif (n.kind == CNode.GOTO) {
         st.s = "goto"
         st.label_name = c_symbol_text(p.unit, n.a)
@@ -679,8 +1177,10 @@ def private branch(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
         r.switch_t = c == null ? -1 : c.t
         st.cond = c == null ? null : used(r, p, c)
         var outer <- r.cases
+        var outer_ranges <- r.case_ranges
         ok = st.cond != null && one(r, p, n.b, fn, st.body_s)
         r.cases <- outer
+        r.case_ranges <- outer_ranges
         r.switch_t = outer_t
     } else {
         st.s = "for"
@@ -717,6 +1217,13 @@ def private statement_block(var p : CParser; e : int) : int {
         return statement_block(p, n.b)
     }
     return -1
+}
+
+// the compound statement `body` of a statement expression whose value is taken, built for the
+// errors clang raises in it before the builder refuses the value
+def private statement_value(var r : CIr; var p : CParser; body : int) : bool {
+    var slot : CirStmt?
+    return one(r, p, body, r.fn_name, slot)
 }
 
 // whether type-name node `t` is `void`: the keyword alone (qualifiers aside), no declarator
@@ -783,9 +1290,10 @@ def private function_names(var r : CIr; var p : CParser; name : string; f, body 
 // function definition `def_node`: its type (an old-style one's parameters promoted, as clang types
 // it), each parameter, then its body; the function's declaration after the statics its body hoists
 // the parameters of old-style definition `n`'s function declarator `f`, each typed by its
-// declaration list, into `typed` and `names`, and the promoted types its calls convert by into
-// `r.old_style`; false with the error set for one the builder does not type
-def private old_style_types(var r : CIr; var p : CParser; n : CNodeRec; f : int; var typed : array<int>; var names : array<string>) : bool {
+// declaration list, into `typed` and `names`, the token each is refused at once the unit takes its
+// address (`raised_alignment`, -1 for none) into `aligned`, and the promoted types its calls convert
+// by into `r.old_style`; false with the error set for one the builder does not type
+def private old_style_types(var r : CIr; var p : CParser; n : CNodeRec; f : int; var typed : array<int>; var names : array<string>; var aligned : array<int>) : bool {
     var param = p.ast.nodes[f].b
     while (param >= 0) {
         let typing = p.ast.nodes[param].b
@@ -794,15 +1302,30 @@ def private old_style_types(var r : CIr; var p : CParser; n : CNodeRec; f : int;
         while (typed_by >= 0 && p.ast.nodes[typed_by].a != typing) {
             typed_by = p.ast.nodes[typed_by].next
         }
-        return false if (!c_plain_attributes(r, p, p.ast.nodes[typed_by].d))
+        return false if (!c_plain_attributes(r, p, p.ast.nodes[typed_by].d, true))
         let pt = c_parameter_type(r, p, p.ast.nodes[old].a, typing)
         return false if (pt < 0)
+        let specs = p.ast.nodes[old].a
+        let base = c_specifier_type(r, p, specs)
+        let aligned_at = raised_alignment(r, p, specs, p.ast.nodes[typed_by].d, typing, base, pt, name_tok(p, typing, p.ast.nodes[typed_by].tok), true)
+        return false if (aligned_at == -2)
+        aligned |> push(aligned_at)
         typed |> push(pt)
         names |> push(c_symbol_text(p.unit, p.ast.nodes[param].a))
         r.old_style |> push(c_promoted(r, pt))
         param = p.ast.nodes[param].next
     }
     return true
+}
+
+// the parameters `old_style_types` typed, named and placed into `params`, each bound in the open scope
+def private old_style_parameters(var r : CIr; var p : CParser; var params : array<CirParam>; typed : array<int>; names : array<string>; aligned : array<int>) {
+    params |> reserve(length(typed))
+    for (pt, pname, aligned_at in typed, names, aligned) {
+        let local = local_name(r, pname)
+        params |> push(CirParam(name = local, t = c_types_use(r, pt)))
+        c_ir_bind(r, c_symbol(p.unit, pname), CId(t = pt, old_style = -1, name = local, automatic = true, aligned_at = aligned_at))
+    }
 }
 
 [arch(at="ARCHITECTURE_TYPES.md#c-types-order")]
@@ -813,10 +1336,11 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     let sym = c_declarator_name(p.ast, d)
     let name = c_symbol_text(p.unit, sym)
     let old_style = p.ast.nodes[f].op == 2
-    return false if (redeclares_constant_p(r, p, name, name_tok(p, d, n.tok)))
+    return false if (!judged(r, p, n.a, n.b, CAttrSite.FUNCTION, false, -1, true) || !type_attributes_named(r, p, n.a, n.b) || redeclares_constant_p(r, p, name, name_tok(p, d, n.tok)))
     var typed : array<int>
     var names : array<string>
-    return false if (old_style && !old_style_types(r, p, n, f, typed, names))
+    var aligned : array<int>
+    return false if (old_style && !old_style_types(r, p, n, f, typed, names, aligned))
     r.anchor_at = loc_of(p, name_tok(p, d, n.tok))
     return false if (!c_tag_definitions(r, p, n.a, false))
     let spelled = c_declarator_type(r, p, c_specifier_type(r, p, n.a), d, false)
@@ -828,6 +1352,12 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     return false if (empty(linked))
     var cd = new CirDecl(k = "func", name = linked, c_name = name, t = ti, is_static = key_exists(r.linkage_names, name), loc = loc_of(p, name_tok(p, d, n.tok)))
     r.declared[sym] = true
+    let text = pragma_section(p, "text", name_tok(p, d, n.tok))
+    if (c_startup_section_name(text, is_msvc(r.tu.target)) && !key_exists(r.explicit_sections, name)) {
+        // a function definition takes the text section of the pragma in force at its name, an explicit `section` overriding it
+        r.startup_sections[name] = name_tok(p, d, n.tok)
+        r.pragma_placed[name_tok(p, d, n.tok)] = text
+    }
     if (old_style) {
         var none : array<int>
         c_ir_bind(r, sym, CId(t = c_function(r, r.pool[t].ret, none, false), is_function = true, old_style = t, name = linked))
@@ -841,28 +1371,31 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     c_types_scope_open(r)
     var ok = true
     if (old_style) {
-        cd.params |> reserve(length(typed))
-        for (pt, pname in typed, names) {
-            let local = local_name(r, pname)
-            cd.params |> push(CirParam(name = local, t = c_types_use(r, pt)))
-            c_ir_bind(r, c_symbol(p.unit, pname), CId(t = pt, old_style = -1, name = local, automatic = true))
-        }
+        old_style_parameters(r, p, cd.params, typed, names, aligned)
     } else {
         ok = parameters(r, p, f, cd.params, true)
         var param = p.ast.nodes[f].b
         var at = 0
         while (ok && param >= 0) {
-            let psym = c_declarator_name(p.ast, p.ast.nodes[param].b)
+            let pn = p.ast.nodes[param]
+            let psym = c_declarator_name(p.ast, pn.b)
             if (psym >= 0) {
-                c_ir_bind(r, psym, CId(t = c_param_type(r, p, param), old_style = -1, name = cd.params[at].name, automatic = true))
+                let pt = c_param_type(r, p, param)
+                let base = c_specifier_type(r, p, pn.a)
+                let aligned_at = raised_alignment(r, p, pn.a, pn.c, pn.b, base, pt, name_tok(p, pn.b, pn.tok), true)
+                ok = aligned_at != -2
+                c_ir_bind(r, psym, CId(t = pt, old_style = -1, name = cd.params[at].name, automatic = true, aligned_at = aligned_at))
             }
             at++
             param = p.ast.nodes[param].next
         }
     }
     r.ret = r.pool[t].ret
+    r.unavailable_locals |> clear()
+    r.in_unavailable = key_exists(r.unavailable, sym)
     var body : array<CirStmt?>
-    ok = ok && statement(r, p, n.d, name, body)
+    ok = ok && statement(r, p, n.d, name, body) && fallthrough_precedes_label(r, p, n.d)
+    r.in_unavailable = false
     c_types_scope_close(r)
     c_ir_close(r)
     if (ok) {
@@ -953,6 +1486,100 @@ def private library_declaration(var r : CIr; var p : CParser; decl : int) {
     }
 }
 
+//! The unit's C-IR built over the parsed unit `u`, "" then, or its first error as clang's compile
+//! raises it, `parser: ` or `builder: ` before it: after a parse error, or a read's error the parse
+//! met, the builder's error of a construct complete before it (`c_parse_prefix`) when clang raises
+//! that one, as clang's Sema checks each construct once it is read; else the parse's.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
+def c_ir_unit_error(var r : CIr; var p : CParser; u : int) : string {
+    if (!p.failed) {
+        return c_ir_unit(r, p, u) ? "" : "builder: {r.err}"
+    }
+    let prefix = c_parse_prefix(p, is_msvc(r.tu.target))
+    return prefix >= 0 && !c_ir_unit(r, p, prefix) && r.rejected ? "builder: {r.err}" : "parser: {p.err}"
+}
+
+// the earlier of tokens `a` and `b`, -1 for none
+def private earliest(a, b : int) : int => a < 0 || (b >= 0 && b < a) ? b : a
+
+// the first token under expression `x` a reference node refuses: the `alias` or `weakref` token of
+// `linked` (per C-IR name an `alias` or `weakref` converts on) the node names, a parameter's or a
+// block's automatic object's aside, and an object `CId.aligned_at` marks where `address` holds (its
+// address taken: under `&`, an array's decay, and the base of a `.` member or an index whose address
+// is taken); `at` when it comes first
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private first_reference(r : CIr; linked : table<string; int>; x : CirExpr?; at : int; address : bool = false) : int {
+    return at if (x == null)
+    var first = at
+    if (x.e == "ref") {
+        let aligned = (r.automatic_refs?[intptr(x)] ?? false) ? r.aligned_refs?[intptr(x)] ?? -1 : r.aligned_objects?[x.name] ?? -1
+        first = earliest(first, (r.automatic_refs?[intptr(x)] ?? false) ? -1 : linked?[x.name] ?? -1)
+        first = address ? earliest(first, aligned) : first
+    }
+    let taken = (x.e == "un" && x.op == "addr") || (x.e == "cast" && x.cast_kind == "ArrayToPointerDecay")
+    let through = address && ((x.e == "member" && !x.arrow) || x.e == "index")
+    first = first_reference(r, linked, x.a, first_reference(r, linked, x.b, first_reference(r, linked, x.c, first_reference(r, linked, x.fn, first))), taken)
+    first = first_reference(r, linked, x.base, first_reference(r, linked, x.i, first_reference(r, linked, x.list, first_reference(r, linked, x.init, first))), through)
+    for (arg in x.args) {
+        first = first_reference(r, linked, arg, first)
+    }
+    for (item in x.init_items) {
+        first = first_reference(r, linked, item.v, first)
+    }
+    return first
+}
+
+// `first_reference` over every expression of statement `s` and the statements under it
+def private first_reference_in(r : CIr; linked : table<string; int>; s : CirStmt?; at : int) : int {
+    return at if (s == null)
+    var first = at
+    first = first_reference(r, linked, s.init, first_reference(r, linked, s.e, first_reference(r, linked, s.cond, first_reference(r, linked, s.inc, first))))
+    for (child in s.body) {
+        first = first_reference_in(r, linked, child, first)
+    }
+    return first_reference_in(r, linked, s.then_s, first_reference_in(r, linked, s.else_s, first_reference_in(r, linked, s.body_s, first_reference_in(r, linked, s.init_s, first))))
+}
+
+// false with the refusal set at the first `alias` or `weakref` the unit converts on whose name a
+// reference anywhere in the unit names, run or not, or that declares `main` with external linkage,
+// the name the C runtime calls; at the `section`, or the name a `#pragma clang section` placed, of a
+// name in a section the C runtime calls through that clang emits - an external or `used` one, a
+// static a reference names; or at an object `CId.aligned_at` marks whose address a reference takes
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private references_unread(var r : CIr; p : CParser) : bool {
+    return true if (empty(r.references) && empty(r.startup_sections) && empty(r.aligned_names))
+    var linked <- {for (c_name, t in keys(r.references), values(r.references)); r.linkage_names?[c_name] ?? c_name => t}
+    var at = key_exists(r.linkage_names, "main") ? -1 : r.references?["main"] ?? -1
+    var callee = at >= 0 ? r.alias_targets?["main"] ?? "" : ""
+    for (_ in range(length(r.alias_targets))) {
+        // the C runtime calls every `alias` of the chain `main` names
+        break if (!key_exists(r.references, callee))
+        at = earliest(at, r.references?[callee] ?? -1)
+        callee = r.alias_targets?[callee] ?? ""
+    }
+    for (c_name, t in keys(r.startup_sections), values(r.startup_sections)) {
+        if (key_exists(r.linkage_names, c_name) && !key_exists(r.used_names, c_name)) {
+            // clang emits no file-scope static that nothing names and no `used` marks
+            linked[r.linkage_names?[c_name] ?? c_name] = t
+        } else {
+            at = earliest(at, t)
+        }
+    }
+    for (d in r.tu.decls) {
+        at = first_reference(r, linked, d.init, at)
+        at = first_reference_in(r, linked, d.body, at)
+    }
+    return true if (at < 0)
+    if (key_exists(r.aligned_names, at)) {
+        c_refuse(r, p, at, "`{r.aligned_names?[at] ?? ""}`: an alignment past its type's on an object whose address the unit takes")
+    } elif (key_exists(r.pragma_placed, at)) {
+        c_refuse(r, p, at, "`{c_spelling(p.unit, at)}`: the section '{r.pragma_placed?[at] ?? ""}' a `#pragma clang section` gives it, which acts outside the C-IR,")
+    } else {
+        c_refuse(r, p, at, "the attribute '{c_spelling(p.unit, at)}', which acts outside the C-IR,")
+    }
+    return false
+}
+
 //! The C-IR of unit node `u`, which `c_unit` built, into `r.tu`: its declarations, bodies and
 //! expressions, and the type table in the order Dumper A's walk interns it; false with the error
 //! set at the first construct not built yet. Under the msvc dialect `size_t`, which clang declares
@@ -968,14 +1595,18 @@ def c_ir_unit(var r : CIr; var p : CParser; u : int) : bool {
     r.tu.tu = slice(c_file_name(p.unit, 0), slash + 1)
     r.tu_prefix = ident_of(slice(r.tu.tu, 0, max(find(r.tu.tu, "."), 0)))
     collect_file_scope_names(r, p, u)
+    collect_alignof_operands(r, p)
+    collect_aliases(r, p, u)
     c_tag_lookahead(r, p, u)
     c_tag_names(r, p, u)
     var none : array<CirStmt?>
     var at = p.ast.nodes[u].a
     r.unit_items = at
     while (empty(r.err) && at >= 0) {
+        r.fp = c_fp_at(p, p.ast.nodes[at].tok)
         if (in_library(r, p, at)) {
             break if (outside_c_file(r, p, at))
+            r.library_read = true
             library_declaration(r, p, at)
         } elif (p.ast.nodes[at].kind == CNode.FUNC_DEF) {
             definition(r, p, at)
@@ -984,5 +1615,5 @@ def c_ir_unit(var r : CIr; var p : CParser; u : int) : bool {
         }
         at = p.ast.nodes[at].next
     }
-    return empty(r.err)
+    return empty(r.err) && references_unread(r, p)
 }

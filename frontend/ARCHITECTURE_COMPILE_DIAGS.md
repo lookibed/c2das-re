@@ -1,0 +1,133 @@
+# frontend Architecture - what clang's compile refuses and its -E passes
+
+Companion to `ARCHITECTURE.md` in this folder; section numbers are unique across the family. It
+describes the lexer diagnostics of section 4 that clang raises when it compiles a unit and not when
+it preprocesses one (`-E`): the pp lexer raises them, the token oracle passes over them, and the C
+token reader (`ARCHITECTURE_PARSER.md#c-tokens`) refuses a unit with them; and the order in which a
+refused unit's errors come, the first reported (section 110).
+
+## 58. Compile-only diagnostics {#pp-compile-diags}
+
+Clang's lexer checks some characters only outside preprocessed output: under `-E` it passes the
+byte or character through as an `unknown` token, or inside the token it belongs to, and says
+nothing. The pp lexer gives the same token and raises the diagnostic clang's compile raises, a
+`PpDiag` marked `compile`; the directive layer marks it as any lexer diagnostic
+(`ARCHITECTURE_PP.md#pp-diags`), so one in a skipped group or on a directive's line - a macro body,
+a pragma - is none, as clang's compile does not raise it there either. The token oracle's
+preprocessor stream answers `clang -E`, so `compare/pp` counts no `compile` diagnostic as the
+preprocessor's error; the C token reader answers `clang -fsyntax-only`, so it refuses with the first
+in reading order, as every lexer diagnostic. Each stands at its byte through the line splices; a
+byte right after a splice is on the line after it (a token there starts at the splice's backslash).
+
+- A byte that starts no UTF-8 character, outside a literal and a comment, is its OTHER token and
+  `source file is not valid UTF-8`: in text, in a name or a pp-number (each of which it ends), in a
+  call's argument - one the expansion drops too, since clang's lexer reads it - and in one stringified
+  or pasted. A comment takes the byte silently, and so does a literal but a prefixed one (below).
+- A character past ASCII that no name starts is its OTHER token and `unexpected character
+  <U+XXXX>`; one Annex D admits only past a name's first character, `character <U+XXXX> not allowed
+  at the start of an identifier`. Unicode whitespace (`pp_unicode_space`: clang's set and U+0085) is
+  no error: clang's compile reads it as whitespace, so the C token reader drops its OTHER token, in
+  UTF-8 or as a UCN (`pp_unicode_space_token`). The same OTHER tokens spelled as a UCN are no
+  lexer diagnostic: clang's parser refuses them.
+- A pp-token no C token is - a bad byte (`@`, a backquote, a backslash no UCN follows, a control
+  byte, DEL), a `#` or `##` (a digraph's too), a literal no quote closes, an empty character
+  constant, a UCN past U+10FFFF or one no name starts with - is no lexer error: clang's lexer hands
+  it on (an open quote with its warning, a warning being none) and its parser refuses it by
+  context. The C token reader hands it out as a `CTok.UNKNOWN`
+  token placed at clang's file location (`pp_diag_place`), and the parser refuses it with clang's
+  text for the site - inside an attribute as `#c-attribute-bad-byte` reads it, elsewhere through
+  `fail` - `expected expression`, `expected identifier or '('`,
+  `expected ')'`, a member's, an enumerator's, a parameter's, a `for` clause's `;` at the bad byte -
+  or a missing `;` or label `:` at the end of the token before (`take_ending`: `after expression`,
+  `after top level declarator`, `at end of declaration`, `at end of declaration list`, `after
+  'case'`, `after '_Static_assert'`, `after asm statement`, and `after struct`, `union` or `enum`
+  right after a tag's body and its attributes). A first declarator at file scope that declares a
+  function and has no asm label, followed by a bad byte - or an old-style declaration list ended by
+  one - is `expected function body after function declarator` at the bad byte, after clang's
+  error at an identifier-list parameter the list leaves undeclared. Every site where a name, a
+  literal or a type stands has clang's own text at the bad byte: `expected identifier` for a member,
+  label, identifier-list parameter or asm operand name, `expected a field designator, such as
+  '.field = 4'` after an initializer's `.`, `expected string literal in 'asm'`, `expected string
+  literal for diagnostic message in static_assert`, `expected a type` in a builtin's or an
+  attribute's type argument; a `(` an abstract declarator opens before a bad byte is grouping, so
+  `expected ')'`. A refused construct - a computed `goto *` - is read to its `;` first, so a bad
+  byte in it is clang's error before the refusal.
+  A token before that a macro expansion made ends that expansion or not, as clang's
+  `getLocForEndOfToken` asks: from the innermost call that made the token (`made_by`) up the calls
+  whose expansion it also ends, to the first whose end lies in the file - the missing `;` stands
+  past that call's `)`, or past an object-like macro's name that ends it (`c_expansion_end`) -, or
+  at the bad token's own place when the same outermost expansion made that token too. A call
+  opened in an object-like macro's body and closed in the file ends at its own `)`.
+- A character past ASCII, or a UCN, that Annex D does not admit, taken into a name or a pp-number
+  past its first character, is `character <U+XXXX> not allowed in an identifier` at its first byte or
+  backslash, the first of the token - a UCN past U+10FFFF among them.
+- A prefixed literal (`L`, `u`, `U`, `u8`, a raw string's too) holding a byte that starts no UTF-8
+  character is `illegal character encoding in string literal` at that byte, or `in character
+  literal` at a character constant's first byte, as clang places them; a plain literal's byte is a
+  warning in clang and no diagnostic here. Clang raises it when its parser reads the token, so the
+  `PpDiag` is marked `literal` too and the C token reader passes over it in its lexer loop: it
+  refuses a prefixed literal it hands out (`literal_encoding_error`), at the lexer's place when the
+  literal is spelled in the file read - the source's token or an argument's - and else where clang's
+  `getFileLoc` stands (`pp_diag_place`, `ARCHITECTURE_EXPAND.md#pp-places`): the use of the macro
+  whose body wrote it, which is where an argument spells that macro's name when one does (`ID(S)`
+  at `S`), the same rule for every error the reader gives at a token (`spelled_error`). A literal
+  an expansion drops is no error.
+- An escape error in a character constant or a string literal - an unknown character name, a UCN
+  clang refuses, a delimited escape empty or of a bad digit, a numeric escape past the literal's
+  character width, a UCN or a UTF-8 character past a plain or prefixed constant's type, a second
+  character in a prefixed constant - is clang's parser's error, which
+  `-E` never gives: `pp_literal_error` reads the literal's escapes with `pp_read_escape` and the C
+  token reader refuses with the first (`literal_escape_error`), at the escape's byte - the constant's
+  first byte for a character past its type or a second one - placed as the encoding error above. A raw string holds none.
+
+## 100. A bad byte inside an attribute {#c-attribute-bad-byte}
+
+The parser keeps an `__attribute__((...))` whole, its tokens to the `)` that balances the first
+`(`, and reads only `aligned`'s argument (`ARCHITECTURE_TYPES.md` section 120); clang reads them
+all, so a bad byte among them is clang's error there. An attribute that holds a `CTok.UNKNOWN`, or
+whose first `(` no `)` balances before the end of input, is read again as clang's GNU attribute
+parser reads it (`attribute_list`), to clang's first error: names - identifiers or keywords -
+separated by commas, each with optional arguments, then `))`. A token that is no name at the
+name's place, or neither `,` nor `)` after a name and its arguments, is `expected ')'` at the end
+of the token before, as a missing `)` after an argument is. An argument is a
+string literal where clang's generated string-literal argument table for the GNU spelling sets
+that argument's bit (`expected string literal as argument of '<name>' attribute` at the bad byte,
+the name as written), a type name for an attribute of clang's type-argument table (`expected a
+type`), `availability`'s platform and version clauses with their own texts, and an assignment
+expression elsewhere, whose bad bytes the expression parser places. The tables are clang 22's
+`AttrParserStringSwitches.inc`, an attribute's `__name__` spelling looked up as `name`.
+
+## 110. The unit's first error {#c-first-error}
+
+Clang's compile is one pass: its parser pulls each token from the preprocessor when it takes it, so
+the preprocessor's and the lexer's errors stand where the parser reaches the token they come before,
+its Sema checks a declaration, a statement or a loop hint's count once that construct is read, and
+it reports every error in that order. A unit it refuses reports the first of them; the parser and the
+builder each stop at their first error, and the unit's error is chosen from them in clang's order:
+
+- The read stops at its first error, the unit's tokens ending with an EOF there, and the parser reads
+  them all the same. The error belongs to that EOF, or to a loop-hint count's literal the read kept
+  as a token (`unit.err_at`, `held_at`): the parser's own error at a token before it comes first; once its
+  cursor reaches that token (`failure`) - or the unit's end, a held refusal's place - it raises the
+  read's error instead, whatever it would raise there.
+- At the first error the parser keeps two cuts (`cut`): the tokens it took before the error, and
+  the tokens before the construct it was reading - the external declaration, or inside a function
+  body the item of the innermost compound statement (`items`). A loop's options' check
+  (`loop_checked`) raised after the loop keeps the loop too.
+- `c_ir_unit_error` hands the unit's error out: after a parse error, or the read's, it reads the
+  first cut again as a unit (`c_parse_prefix`), the second when the first does not parse, and builds
+  it; an error of the builder there that clang raises (`rejected`: `c_reject`, `c_clang_error`) comes
+  first, as Sema raised it before the parser met its error. A refusal of ours there, or no cut that
+  parses, leaves the parse's error.
+- A cut ends inside constructs left open, and the parser closes each where the cut ends, as clang's
+  Sema reads every construct complete before the error and none still open: a `;`, `)`, `]` or `}`
+  the grammar wants there is taken as present (`closes_at_end`), a list - members, parameters,
+  declarators, arguments, initializers - ends after its last whole element, a statement wanted there
+  is an empty one and a `do` body ends its loop. What clang read whole before its terminator - a
+  declaration with its initializer, a member, a parameter, a return or expression statement -
+  stands; what it has not finished reading - a call, a subscript, a parenthesized expression, an
+  initializer list, an array declarator, an operator still waiting on its right operand - is an open
+  node (`open_nodes`, `cut_operands`), whose operands the builder builds for their errors and then
+  refuses (`c_cut_short`), so no check of the construct itself, or of one around it, fires. A
+  statement expression's value is refused, and its statements are built before (`statement_value`),
+  so an error clang raises in them stands.

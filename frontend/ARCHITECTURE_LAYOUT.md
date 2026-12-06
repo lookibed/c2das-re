@@ -16,7 +16,8 @@ record of the suites and the projects.
 or union, the record's `packed` and `aligned(N)` (the largest of its `aligned` attributes, 0 for
 none; a bare `aligned` is the target's largest alignment, 16, which the caller resolves), the
 `#pragma pack` value in force at the definition (0 for none; the pack ledger of
-`ARCHITECTURE_PP.md` section 13 holds it), `ms_struct`, and the members in declaration order. A
+`ARCHITECTURE_PP_PRAGMAS.md` section 13 holds it), `ms_struct` (the attribute, or `#pragma ms_struct
+on` in force at the definition), and the members in declaration order. A
 `CLayoutMember` is its name (`""` for an unnamed bitfield and for an anonymous member), the size
 and alignment of its type in bytes, whether it is a bitfield and its width, whether it is a
 flexible array member, its own `packed` and largest `aligned(N)` or `_Alignas`, the alignment its
@@ -40,8 +41,6 @@ The layout fails closed. `failed` and `err` (`file:line:col: what`, the member's
 one, else the record's) are set, and no number is, for:
 
 - a dialect with no table;
-- `ms_struct`, which switches a `linux` record to clang's own variant of the msvc rules, under
-  either dialect;
 - a member of a vector type or a 128-bit integer type, which the C-IR has no type for;
 - a description no C record has: an alignment, `aligned` or `#pragma pack` value that is no power
   of two, a member of incomplete type, a flexible array member that is not the last member or is
@@ -94,3 +93,19 @@ units, does not give these offsets and this size. The law reads nested records f
 table, so the caller lays a record out after every record it holds by value, and before anything
 measures it in the `LayoutMemo` it passes. A record of more bytes than an `int` counts bits is
 refused, since a C-IR bit offset is an `int`.
+
+## 106. `ms_struct` bitfields {#c-layout-ms-struct}
+
+A `linux` record under `ms_struct` keeps the member rules of section 80 and replaces the bitfield
+rules of section 81 with clang's variant of msvc's: a bitfield of nonzero width takes the unit of
+the bitfield run before it when its declared type has that unit's size and its width fits in the
+bits the unit has left; otherwise it opens a new unit of its type, at an offset aligned to the
+type's size (raised by its own `aligned(N)`, capped by `#pragma pack(n)`; `packed` does not lower
+it), and the record's data grows by the whole unit. A zero-width bitfield ends the run: right after
+a bitfield it moves to its type's alignment, and anywhere else it has an alignment of one bit and
+moves nothing. An unnamed bitfield's alignment counts for the record's, as a named one's does. In a
+union every bitfield has an alignment of 1 and takes its whole unit (a zero-width one a byte), so
+`union { int a : 7; }` is 4 bytes aligned to 1. The `msvc` dialect lays every record out by its own
+rules, so `ms_struct` changes nothing there. clang 22 agrees on every record of thousands of random
+ones (bitfields of every integer type and width, zero-width and unnamed ones, `aligned`, `packed`,
+`#pragma pack`, unions).

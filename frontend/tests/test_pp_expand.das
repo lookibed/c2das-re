@@ -71,7 +71,8 @@ def test_argument_count(t : T?) {
     t |> equal(expanded("#define z() Z\n#define one(a) [a]\n#define two(a,b) a+b\nz() z( ) one() two(,) one((,))\n").out, "Z Z [ ] + [ ( , ) ]")
     let bad = expanded("#define z() Z\n#define two(a,b) a+b\nz(1) two(1) two(1,2,3) after\n")
     t |> equal(bad.out, "z two two after")
-    t |> equal(bad.diags, "E 3:1 too many arguments provided to function-like macro invocation | E 3:6 too few arguments provided to function-like macro invocation | E 3:13 too many arguments provided to function-like macro invocation")
+    t |> equal(bad.diags, "E 3:3 too many arguments provided to function-like macro invocation | E 3:11 too few arguments provided to function-like macro invocation | E 3:21 too many arguments provided to function-like macro invocation")
+    t |> equal(expanded("#define F(a,b,c) a\nF(1, 2 )\n").diags, "E 2:8 too few arguments provided to function-like macro invocation")
     let open = expanded("#define f(x) x\na f(1, 2\n")
     t |> equal(open.out, "a")
     t |> equal(open.diags, "E 2:3 unterminated function-like macro invocation")
@@ -94,6 +95,12 @@ def test_argument_pre_expansion(t : T?) {
 def test_stringify(t : T?) {
     t |> equal(expanded("#define str(s) #s\nstr( a  +  \"b\\n\" 'c' '\"' L\"\\\\\" ) str() str(  )\n").out, "\"a + \\\"b\\\\n\\\" 'c' '\\\"' L\\\"\\\\\\\\\\\"\" \"\" \"\"")
     t |> equal(expanded("#define str(s) # s\n#define xstr(s) str(s)\n#define f(a) a+  a\nxstr(f(1)) xstr(  f( 1 ) )\n").out, "\"1+ 1\" \"1+ 1\"")
+}
+
+[test(description = "# writes a newline inside a raw string as the escape \\n, as clang's Lexer::Stringify does: a lone \\r, \\r\\n, \\n\\r, and a line splice's (clang 22 -E)")]
+def test_stringify_raw_string_newlines(t : T?) {
+    t |> equal(expanded("#define S(x) #x\nS(R\"(a\rb)\") S(R\"(c\r\nd)\") S(R\"(e\n\rf)\") S(R\"(g\\\r\nh)\")\n").out,
+               "\"R\\\"(a\\nb)\\\"\" \"R\\\"(c\\nd)\\\"\" \"R\\\"(e\\nf)\\\"\" \"R\\\"(g\\\\\\nh)\\\"\"")
 }
 
 [test(description = "## pastes the two spellings into one token by the lexer's rules: names, numbers, punctuators, digraphs and literal prefixes; placemarkers for empty arguments")]
@@ -119,7 +126,7 @@ def test_variadic(t : T?) {
     t |> equal(expanded("#define EMPTY\n#define G(a,...) g(a , ## __VA_ARGS__)\n#define X 9\nG(1) G(1,) G(1,X) G(1,EMPTY) G(1,2,3)\n").out, "g ( 1 ) g ( 1 , ) g ( 1 , 9 ) g ( 1 , ) g ( 1 , 2 , 3 )")
     t |> equal(expanded("#define EMPTY\n#define F2(...) f(0 , ## __VA_ARGS__)\nF2() F2(1) F2(EMPTY)\n").out, "f ( 0 ) f ( 0 , 1 ) f ( 0 , )")
     t |> equal(expanded("#define H(a,args...) h(a, ##args)\nH(1) H(1,2)\n").out, "h ( 1 ) h ( 1 , 2 )")
-    t |> equal(expanded("#define F(a, b, ...) f\nF(1)\n").diags, "E 2:1 too few arguments provided to function-like macro invocation")
+    t |> equal(expanded("#define F(a, b, ...) f\nF(1)\n").diags, "E 2:4 too few arguments provided to function-like macro invocation")
 }
 
 [test(description = "__VA_OPT__ takes its content when the variadic argument expands to a token, as clang 22 does under gnu17, with # and ## over it")]
@@ -189,7 +196,7 @@ def test_c11_examples(t : T?) {
     let ex4 = "#define str(s) # s\n#define xstr(s) str(s)\n#define debug(s, t) printf(\"x\" # s \"= %d, x\" # t \"= %s\", \\\n x ## s, x ## t)\n#define INCFILE(n) vers ## n\n#define glue(a, b) a ## b\n#define xglue(a, b) glue(a, b)\n#define HIGHLOW \"hello\"\n#define LOW LOW \", world\"\ndebug(1, 2);\nfputs(str(strncmp(\"abc\\0d\", \"abc\", '\\4') // this goes away\n == 0) str(: @\\n), s);\n#include xstr(INCFILE(2).h)\nglue(HIGH, LOW);\nxglue(HIGH, LOW)\n"
     t |> equal(expanded(ex4, [("vers2.h", "vers2_h\n")]).out, "printf ( \"x\" \"1\" \"= %d, x\" \"2\" \"= %s\" , x1 , x2 ) ; | fputs ( \"strncmp(\\\"abc\\\\0d\\\", \\\"abc\\\", '\\\\4') == 0\" \": @\\n\" , s ) ; | vers2_h | \"hello\" ; | \"hello\" \", world\"")
     let ex6 = "#define OBJ_LIKE (1-1)\n#define OBJ_LIKE /* white space */ (1-1) /* other */\n#define FUNC_LIKE(a) ( a )\n#define FUNC_LIKE( a )( /* note the white space */ \\\n a /* other stuff on this line\n */ )\n#define OBJ_LIKE (0)\n#define OBJ_LIKE (1 - 1)\n#define FUNC_LIKE(b) ( a )\n#define FUNC_LIKE(b) ( b )\n"
-    t |> equal(expanded(ex6).diags, "W 7:2 'OBJ_LIKE' macro redefined | W 8:2 'OBJ_LIKE' macro redefined | W 9:2 'FUNC_LIKE' macro redefined | W 10:2 'FUNC_LIKE' macro redefined")
+    t |> equal(expanded(ex6).diags, "W 7:9 'OBJ_LIKE' macro redefined | W 8:9 'OBJ_LIKE' macro redefined | W 9:9 'FUNC_LIKE' macro redefined | W 10:9 'FUNC_LIKE' macro redefined")
     let ex7 = "#define debug(...) fprintf(stderr, __VA_ARGS__)\n#define showlist(...) puts(#__VA_ARGS__)\n#define report(test, ...) ((test)?puts(#test):\\\n printf(__VA_ARGS__))\ndebug(\"Flag\");\ndebug(\"X = %d\\n\", x);\nshowlist(The first, second, and third items.);\nreport(x>y, \"x is %d but y is %d\", x, y);\n"
     t |> equal(expanded(ex7).out, "fprintf ( stderr , \"Flag\" ) ; | fprintf ( stderr , \"X = %d\\n\" , x ) ; | puts ( \"The first, second, and third items.\" ) ; | ( ( x > y ) ? puts ( \"x>y\" ) : printf ( \"x is %d but y is %d\" , x , y ) ) ;")
     t |> equal(expanded("#define f(a) a*g\n#define g(a) f(a)\nf(2)(9)\n").out, "2 * 9 * g")
@@ -202,10 +209,92 @@ def test_line_and_file(t : T?) {
     t |> equal(expanded("__FILE__ __FILE_NAME__\n#line 100 \"dir/x\\\\y.c\"\n__LINE__ __FILE__ __FILE_NAME__\n").out, "\"main.c\" \"main.c\" | 100 \"dir/x\\\\y.c\" \"x\\\\y.c\"")
 }
 
+[test(description = "a UCN past U+10FFFF in a name is no part of the name's symbol, as clang's identifier drops the code point it cannot spell: `a\\u\{110000\}b` is the macro `ab`, `#` keeps its bytes, a paste forms such a name and `#ifdef` reads it; delimited digits past 32 bits leave the backslash alone, so a paste with it forms `1\\` (clang 22 -E: `1 1 | \"a\\u\{110000\}b\" | a b | 1 | yes | 1 \\ u \{ 100000000 \}`, pasting formed '1\\' at 11:1)")]
+def test_ucn_past_the_code_points_in_names(t : T?) {
+    let r = expanded("#define ab 1\n#define S(x) #x\n#define C(x,y) x##y\na\\u\{110000\}b a\\U00110000b\nS(a\\u\{110000\}b)\nC(a,\\U00110000b)\nC(a\\U00110000,b)\n#ifdef a\\U00110000b\nyes\n#endif\nC(1,\\u\{100000000\})\n")
+    t |> equal(r.out, "1 1 | \"a\\u\{110000\}b\" | a b | 1 | yes | 1 \\ u \{ 100000000 \}")
+    t |> equal(r.diags, "E 11:1 pasting formed '1\\', an invalid preprocessing token")
+}
+
+[test(description = "a #line or line-marker file name is read as clang's string literal parser reads it - octal, hex, simple, numeric, delimited and named escapes, a UCN as its UTF-8, an unknown escape its character with clang's warning at it -, its errors at the escape: a refused UCN, a hex escape past a byte, an empty or malformed delimited one ignore the directive, an octal one past a byte, \\x with no digits and an unclosed \\x\{ keep the name, the value cut; a byte that starts no UTF-8 character clang's warning at the first of its run; __FILE__ spells the name with a newline or a carriage return as \\n (clang 22 -E)")]
+def test_line_name_read_as_clang(t : T?) {
+    var r = expanded("#line 10 \"a\\101\\x42\\u03b1\\U0001F600\\u\{3b1\}\\x\{43\}\\o\{104\}\\N\{GREEK SMALL LETTER BETA\}\\u0024\\t\\e\\qz\"\n__FILE__ __LINE__\n")
+    t |> equal(r.out, "\"aAB\xce\xb1\xf0\x9f\x98\x80\xce\xb1" + "CD\xce\xb2$\t\x1bqz\" 10")
+    t |> equal(r.diags, "W 1:93 unknown escape sequence '\\q'")
+    r = expanded(("#line 10 \"a\\u0001\\u0002\\N\{BOGUS\}\\x100b\"\n__FILE__ __LINE__\n# 20 \"\\uD800\" 3\n__FILE__ __LINE__\n#line 30 \"\\u\{110000\}\" x\n__FILE__ __LINE__\n" +
+                  "#line 40 \"\\x\{4g\}\\o\{\}\\N\{\}\\N\\u\{\}\\u03\"\n__FILE__ __LINE__\n"))
+    t |> equal(r.out, "\"main.c\" 2 | \"main.c\" 4 | \"main.c\" 6 | \"main.c\" 8")
+    t |> equal(r.diags, ("E 1:12 universal character name refers to a control character | E 1:18 universal character name refers to a control character | " +
+                         "E 1:27 'BOGUS' is not a valid Unicode character name | E 3:7 invalid universal character | E 5:11 invalid universal character | " +
+                         "E 7:11 invalid digit 'g' in escape sequence | E 7:17 delimited escape sequence cannot be empty | E 7:21 delimited escape sequence cannot be empty | " +
+                         "E 7:25 expected '\{' after '\\N' escape sequence | E 7:27 delimited escape sequence cannot be empty | E 7:31 incomplete universal character name"))
+    r = expanded("#line 10 \"a\\777\\xg\\x\{41\"\n__FILE__ __LINE__\n#line 20 \"b\\400\\x\{42\"\n__FILE__ __LINE__\n")
+    t |> equal(r.out, "\"a\xff\" 10 | \"b\" 20")
+    t |> equal(r.diags, ("E 1:12 octal escape sequence out of range | E 1:16 \\x used with no following hex digits | E 1:19 expected '\}' | " +
+                         "E 3:12 octal escape sequence out of range | E 3:16 expected '\}'"))
+    r = expanded("#line 10 \"a\x80\x80\\n\xc3(b\xe9\"\n__FILE__ __LINE__\n# 20 \"\xff\"\n__FILE__ __LINE__\n")
+    t |> equal(r.out, "\"a\x80\x80\\n\xc3(b\xe9\" 10 | \"\xff\" 20")
+    t |> equal(r.diags, "W 1:12 illegal character encoding in string literal | W 1:16 illegal character encoding in string literal | W 3:7 illegal character encoding in string literal")
+    r = expanded("#line 10 \"a\\r\\nb\\n\\rc\\r\\rd\"\n__FILE__ __LINE__\n#line 20 \"a\\\n\\u0001b\"\n__FILE__ __LINE__\n")
+    t |> equal(r.out, "\"a\\nb\\nc\\n\\nd\" 10 | \"a\\nb\\nc\\n\\nd\" 13")
+    t |> equal(r.diags, "E 4:1 universal character name refers to a control character")
+}
+
+[test(description = "everything after a #line or line-marker number is macro-expanded as clang expands it: the name and the flags, extra tokens warned only when the expansion leaves any, a name's escape errors at the macro body's literal placed at the use (clang 22 -E: extra tokens at 11:10, the control-character UCN at 16:10)")]
+def test_line_operands_expanded(t : T?) {
+    let r = expanded(("#define S \"f.c\"\n#define F 1\n#define E\n#define X \"g.c\" x\n# 5 S\n__FILE__ __LINE__\n# 10 \"h.c\" F\n__FILE__ __LINE__\n#line 15 S E\n__FILE__ __LINE__\n" +
+                      "#line 20 X\n__FILE__ __LINE__\n#line 25 E\n__FILE__ __LINE__\n#define B \"\\u0001\"\n#line 30 B\n__FILE__ __LINE__\n"))
+    t |> equal(r.out, "\"f.c\" 5 | \"h.c\" 10 | \"f.c\" 15 | \"g.c\" 20 | \"g.c\" 25 | \"g.c\" 28")
+    t |> equal(r.diags, "W 11:10 extra tokens at end of #line directive | E 16:10 universal character name refers to a control character")
+}
+
+[test(description = "an operand the line's end cuts off is clang's error at its eod token, the newline past blanks, comments and a splice's backslash: #line, #include, #import, #define, #undef, #ifdef, #ifndef, #elifdef (with its C23 extension warning), #if, #ident and a parameter list, after a name expected comma; clang 22 -E gives these diagnostics")]
+def test_empty_operands_at_line_end(t : T?) {
+    t |> equal(expanded("#line   \n#line /* c */\n#line \\\n  \n#include\n#include   \n#import /* c */\n#define\n#undef  \n#ifdef \\\n\n#endif\n#ifndef /* c */ \n#endif\n#if\n#endif\n#if 1 + /* */ \n#endif\n#ident  \n#define F(a\n#define G(a, /* */ \n#define H(a...  \n#if 0\n#elifdef\n#endif\n").diags,
+               "E 1:9 #line directive requires a positive integer argument | E 2:14 #line directive requires a positive integer argument | E 4:3 #line directive requires a positive integer argument | E 5:9 expected \"FILENAME\" or <FILENAME> | E 6:12 expected \"FILENAME\" or <FILENAME> | E 7:16 expected \"FILENAME\" or <FILENAME> | E 8:8 macro name missing | E 9:9 macro name missing | E 10:8 macro name missing | E 13:17 macro name missing | E 15:4 expected value in expression | E 17:15 expected value in expression | E 19:9 invalid #ident directive | E 20:12 expected comma in macro parameter list | E 21:20 missing ')' in macro parameter list | E 22:17 missing ')' in macro parameter list | W 24:2 use of a '#elifdef' directive is a C23 extension | E 24:9 macro name missing")
+}
+
+[test(description = "clang's wordings and places in a parameter list, at a # the line's end follows, for __has_warning's option, for an object-like expansion producing defined (a function-like one's is -pedantic only), for #ifdef and #define of no name, and for too many arguments - at the first extra one, or the ( or , before it when empty - and too few, at the ) (clang 22 -E)")]
+def test_wordings_and_places_as_clang(t : T?) {
+    t |> equal(expanded("#define F(1)\n#define G(a,a)\n#define H(a b)\n#define I(a,)\n#define J(x) # \n#define K(x) x # /**/ \n#if __has_warning(\"x\")\n#endif\n#define D defined(X)\n#if D\n#endif\n#define P() defined(X)\n#if P()\n#endif\n#define E D\n#if E || 1\n#endif\n#ifdef 1\n#endif\n#ifdef \\u0001\n#endif\n#ifdef \x80\n#endif\n#ifndef \x80\n#endif\n#define \x80\n#define z() Z\n#define two(a,b) a+b\nz(1) two(1) two(1,2,3) two(1,,) z(,)\n").diags,
+               "E 1:11 invalid token in macro parameter list | E 2:13 duplicate macro parameter name 'a' | E 3:13 expected comma in macro parameter list | E 4:13 expected identifier in macro parameter list | E 5:16 '#' is not followed by a macro parameter | E 6:23 '#' is not followed by a macro parameter | W 7:19 __has_warning expected option name (e.g. \"-Wundef\") | W 10:5 macro expansion producing 'defined' has undefined behavior | W 16:5 macro expansion producing 'defined' has undefined behavior | E 18:8 macro name must be an identifier | E 20:8 macro name must be an identifier | E 22:8 macro name must be an identifier | E 24:9 macro name must be an identifier | E 26:9 macro name must be an identifier | E 29:3 too many arguments provided to function-like macro invocation | E 29:11 too few arguments provided to function-like macro invocation | E 29:21 too many arguments provided to function-like macro invocation | E 29:30 too many arguments provided to function-like macro invocation | E 29:34 too many arguments provided to function-like macro invocation")
+}
+
+[test(description = "a predefined __STDC macro is a language builtin: #define and #undef of it warn redefining or undefining builtin macro in place of macro redefined, and once redefined it is an ordinary macro (clang 22 -E)")]
+def test_language_builtin_macros(t : T?) {
+    var pp <- started([("main.c", "#define __STDC_VERSION__ 1\n#define __GNUC__ 5\n#undef __GNUC_MINOR__\n#undef __STDC__\n#define __STDC_UTF_16__ 1\n#define __STDC_VERSION__ 2\n#undef __STDC_VERSION__\n")], ["__STDC_VERSION__=201710L", "__STDC__", "__STDC_UTF_16__", "__GNUC__=4", "__GNUC_MINOR__=2"])
+    stream(pp)
+    t |> equal(diagnostics(pp), "W 1:9 redefining builtin macro | W 2:9 '__GNUC__' macro redefined | W 4:8 undefining builtin macro | W 5:9 redefining builtin macro | W 6:9 '__STDC_VERSION__' macro redefined")
+}
+
+[test(description = "push_macro and pop_macro read their tokens expanded and refuse anything but (\"name\") with clang's error at the name, tokens after the ) ignored; system_header in the main file, #pragma once and a redefinition warn at clang's tokens")]
+def test_pragma_and_redefinition_places(t : T?) {
+    t |> equal(expanded("#pragma push_macro\n#pragma push_macro(\"A\"\n#pragma pop_macro(A)\n#pragma push_macro(\"A\") x\n#define S \"A\"\n#pragma push_macro(S)\n#pragma GCC system_header x\n#pragma clang system_header\n#pragma once x\n#define R 1\n#define R 2\n").diags,
+               "E 1:9 pragma push_macro requires a parenthesized string | E 2:9 pragma push_macro requires a parenthesized string | E 3:9 pragma pop_macro requires a parenthesized string | W 7:13 #pragma system_header ignored in main file | W 7:27 extra tokens at end of #pragma directive | W 8:15 #pragma system_header ignored in main file | W 9:14 extra tokens at end of #pragma once directive | W 9:9 #pragma once in main file | W 11:9 'R' macro redefined")
+}
+
+[test(description = "an #if query the line's end cuts off is clang's error there and then the missing operand's; __has_include's missing ( stands past its name, __has_feature's at the next token; __has_include_next in the main file warns at its name")]
+def test_query_ends_placed_as_clang(t : T?) {
+    t |> equal(expanded("#if __has_include\n#endif\n#if __has_include   x\n#endif\n#if __has_feature  /**/ \n#endif\n#if __has_feature   x\n#endif\n#if __has_include( /* */ \n#endif\n#if __has_feature(x\n#endif\n#if __has_include(<a.h\n#endif\n#if __has_include_next(<a.h>)\n#endif\n#if defined(x  \n#endif\n#if (1  \n#endif\n").diags,
+               "E 1:18 missing '(' after '__has_include' | E 1:18 expected value in expression | E 3:18 missing '(' after '__has_include' | E 5:25 missing '(' after '__has_feature' | E 5:25 expected value in expression | E 7:21 missing '(' after '__has_feature' | E 9:26 expected \"FILENAME\" or <FILENAME> | E 9:26 expected value in expression | E 11:20 unterminated function-like macro invocation | E 11:20 expected value in expression | E 13:23 expected '>' | E 13:23 expected value in expression | W 15:5 #include_next in primary source file; will search from start of include path | E 17:16 missing ')' after 'defined' | E 19:9 expected ')' in preprocessor expression")
+}
+
+[test(description = "an #include operand that is no header name is clang's error at its first token, or at the line's end when the expansion leaves none; an expanded name's extra tokens and its file's absence stand at the macro's use; #include_next in the main file warns before its operand is read")]
+def test_include_operands_placed_as_clang(t : T?) {
+    t |> equal(expanded("#include foo\n#define E\n#include E\n#include <a.h\n#include_next\n#define H <a.h> x\n#include H\n").diags,
+               "E 1:10 expected \"FILENAME\" or <FILENAME> | E 3:11 expected \"FILENAME\" or <FILENAME> | E 4:14 expected '>' | W 5:2 #include_next in primary source file; will search from start of include path | E 5:14 expected \"FILENAME\" or <FILENAME> | W 7:10 extra tokens at end of #include directive | F 7:10 'a.h' file not found")
+}
+
+[test(description = "a paste error quotes the pasted text as clang prints source text: an unassigned code point as <U+0378>, a byte that starts no UTF-8 character as <80> (clang 22 -E)")]
+def test_paste_error_printed_as_clang(t : T?) {
+    let r = expanded("#define C(a,b) a##b\nC(1,\\u0378)\nC(+,\xcd\xb8)\nC(-,\"\x80\")\n")
+    t |> equal(r.diags, "E 3:1 pasting formed '+<U+0378>', an invalid preprocessing token | E 4:1 pasting formed '-\"<80>\"', an invalid preprocessing token")
+}
+
 [test(description = "__COUNTER__ counts from 0, __INCLUDE_LEVEL__ the files open below the current, __BASE_FILE__ the main file, and __DATE__, __TIME__, __TIMESTAMP__ the start's time in UTC")]
 def test_builtins(t : T?) {
     let r = expanded("__COUNTER__ __COUNTER__ __INCLUDE_LEVEL__\n#include \"h.h\"\n__DATE__ __TIME__ __TIMESTAMP__\n", [("h.h", "__INCLUDE_LEVEL__ __BASE_FILE__ __FILE__ __COUNTER__\n")])
-    t |> equal(r.out, "0 1 0 | 1 \"main.c\" \"h.h\" 2 | \"Sep  9 2001\" \"01:46:40\" \"Sun Sep  9 01:46:40 2001\"")
+    t |> equal(r.out, "0 1 0 | 1 \"main.c\" \"./h.h\" 2 | \"Sep  9 2001\" \"01:46:40\" \"Sun Sep  9 01:46:40 2001\"")
     t |> equal(expanded("#define __LINE__ mine\n__LINE__\n").out, "mine")
     for (epoch, shown in [951782400l, 0l], ["\"Feb 29 2000\" \"00:00:00\" \"Tue Feb 29 00:00:00 2000\"", "\"Jan  1 1970\" \"00:00:00\" \"Thu Jan  1 00:00:00 1970\""]) {
         var mem = new PpMemoryProvider()
@@ -214,6 +303,16 @@ def test_builtins(t : T?) {
         pp_expand_start(pp, mem, "main.c", array<string>(), array<string>(), epoch)
         t |> equal(stream(pp), shown)
     }
+}
+
+[test(description = "a header the search list finds is named by the folder joined as spelled: `__FILE__` in `x.h` found in `./inc` is `./inc/x.h`, as clang -E -I./inc names it")]
+def test_search_folder_spelled(t : T?) {
+    var mem = new PpMemoryProvider()
+    mem->add("main.c", "#include <x.h>\n")
+    mem->add("inc/x.h", "__FILE__\n")
+    var pp : Preprocessor
+    pp_expand_start(pp, mem, "main.c", array<string>(), ["./inc"], 1000000000l)
+    t |> equal(stream(pp), "\"./inc/x.h\"")
 }
 
 [test(description = "_Pragma's destringized operand is done as a #pragma line (C11 6.10.9): into the ledgers, once marking the file, the next token starting a line")]
@@ -235,10 +334,10 @@ def test_include_and_line_operands(t : T?) {
     t |> equal(r.diags, "")
     let spaced = expanded("#define LT <\n#include LT a.h >\nnot_reached\n", files)
     t |> equal(spaced.out, "")
-    t |> equal(spaced.diags, "F 2:2 ' a.h ' file not found; searched: ")
+    t |> equal(spaced.diags, "F 2:10 ' a.h ' file not found")
     let none = expanded("#define NONE\n#include NONE\nx\n", files)
     t |> equal(none.out, "x")
-    t |> equal(none.diags, "E 2:2 expected \"FILENAME\" or <FILENAME>")
+    t |> equal(none.diags, "E 2:14 expected \"FILENAME\" or <FILENAME>")
     t |> equal(expanded("#define HUGE 4294967296\n#line HUGE\n").diags, "E 2:7 #line directive requires a positive integer argument")
     t |> equal(expanded("#define WRAPS 5000000000\n#line WRAPS\n__LINE__\n#line 9999999999\n__LINE__\n").out, "705032704 | 1410065407")
     let octal = expanded("#define OCT 010\n#line OCT\n__LINE__\n#line 010\n__LINE__\n")
@@ -409,13 +508,13 @@ def test_elif_line(t : T?) {
 [test(description = "a macro-built #include or #line refused or warned as clang does: a prefixed literal is no file name, a < with no > expects one, extra tokens warn, #import keeps its once-only reading; a #line number that is no number or no simple digit sequence, a file name that is no plain string and extra tokens, each at its token - one a macro gave at that macro's name - or past the line's last token when the line expands to nothing, as clang places them")]
 def test_include_and_line_operand_errors(t : T?) {
     let files <- [("a.h", "in_a\n")]
-    t |> equal(expanded("#define LH L\"a.h\"\n#include LH\nx\n", files).diags, "E 2:2 expected \"FILENAME\" or <FILENAME>")
+    t |> equal(expanded("#define LH L\"a.h\"\n#include LH\nx\n", files).diags, "E 2:10 expected \"FILENAME\" or <FILENAME>")
     let open = expanded("#define LT <\n#include LT a.h\nx\n", files)
     t |> equal(open.out, "x")
-    t |> equal(open.diags, "E 2:2 expected '>'")
+    t |> equal(open.diags, "E 2:16 expected '>'")
     let extra = expanded("#define H \"a.h\" extra\n#include H\n", files)
     t |> equal(extra.out, "in_a")
-    t |> equal(extra.diags, "W 2:2 extra tokens at end of #include directive")
+    t |> equal(extra.diags, "W 2:10 extra tokens at end of #include directive")
     t |> equal(expanded("#define HDR \"a.h\"\n#import HDR\n#import HDR\n", files).out, "in_a")
     t |> equal(expanded("#define X 0x10\n#line X\n").diags, "E 2:7 #line directive requires a simple digit sequence")
     t |> equal(expanded("#define X abc\n#line X\n").diags, "E 2:7 #line directive requires a positive integer argument")
@@ -555,9 +654,9 @@ def test_builtins_and_pastes_allocate_no_string(t : T?) {
 def test_has_include_operand(t : T?) {
     let defs = "#define linux 1\n#define HDR <stddef.h>\n"
     t |> equal(expanded("{defs}#if __has_include(<linux/version.h>) && linux\nyes\n#endif\n").diags, "")
-    t |> equal(expanded("{defs}#if __has_include_next( <linux/x.h> )\n#endif\n").diags, "")
+    t |> equal(expanded("{defs}#if __has_include_next( <linux/x.h> )\n#endif\n").diags, "W 3:5 #include_next in primary source file; will search from start of include path")
     t |> equal(expanded("{defs}#if __has_include(HDR) + __has_attribute(linux)\n#endif\n").diags, "E 3:42 builtin feature check macro requires a parenthesized identifier")
-    t |> equal(expanded("{defs}#if __has_include linux\n#endif\n").diags, "E 3:5 missing '(' after '__has_include'")
+    t |> equal(expanded("{defs}#if __has_include linux\n#endif\n").diags, "E 3:18 missing '(' after '__has_include'")
 }
 
 [test(description = "the < ... > of __has_include is a header name as written: a macro named like a path part is expanded next to it but not inside it, so the header is still found")]
@@ -576,7 +675,7 @@ def test_query_operand_unexpanded(t : T?) {
     let defs = "#define linux 1\n#define c_atomic nope\n#define W \"-Wunused\"\n"
     t |> equal(expanded("{defs}#if __is_target_os(linux)\nos\n#endif\n#if __has_feature(c_atomic)\nfeature\n#endif\n").diags, "")
     t |> equal(expanded("{defs}#if __has_warning(W)\n#endif\n").diags, "E 4:19 expected string literal in '__has_warning'")
-    t |> equal(expanded("#define B __builtin_expect\n#if __has_builtin(B) || __has_builtin B\n#endif\n").diags, "E 2:25 missing '(' after '__has_builtin'")
+    t |> equal(expanded("#define B __builtin_expect\n#if __has_builtin(B) || __has_builtin B\n#endif\n").diags, "E 2:39 missing '(' after '__has_builtin'")
 }
 
 [test(description = "an include guard is the #if !defined X a file writes: one a macro produces is no guard, so a second #include reads the file again as clang does")]
@@ -656,7 +755,7 @@ def test_unterminated_call_raised_at_end(t : T?) {
                                  "2:9 raised 0:24:3:1 #line directive requires a positive integer argument"))
     var at_once <- started([("main.c", "#define z() Z\nz(1) after\n")])
     stream(at_once)
-    t |> equal(raised(at_once), "2:1 raised 0:17:2:4 too many arguments provided to function-like macro invocation")
+    t |> equal(raised(at_once), "2:3 raised 0:17:2:4 too many arguments provided to function-like macro invocation")
 }
 
 [test(description = "a poisoned name pasted is clang's error, and an argument's poisoned name is too; a macro defined before the poison expands to the name with none, _Pragma poisons as #pragma does, and poisoning a builtin name warns")]
@@ -679,6 +778,43 @@ def test_call_end_column(t : T?) {
 def test_poison_in_pragma_operand(t : T?) {
     let r = expanded("#pragma GCC poison foo\n_Pragma(\"weird foo\")\nfoo\n")
     t |> equal(r.diags, "E 2:1 attempt to use a poisoned identifier | E 3:1 attempt to use a poisoned identifier")
+}
+
+[test(description = "__VA_ARGS__ outside a C99 variadic macro's replacement list (C99 6.10.3p5) is accepted as clang accepts it, with its -pedantic warning at every occurrence clang gives one: a macro's name and its use, a parameter name and its use, a non-variadic body, #undef, #ifdef, defined, #if, an #elifdef or #elif read, a named variadic body, arguments, a paste, #pragma and _Pragma; none in a C99 variadic body, a skipped group or a #warning message")]
+def test_va_args_outside_variadic(t : T?) {
+    let r = expanded("#define __VA_ARGS__ (x, y, z)\nint a = __VA_ARGS__;\n#define w(a, __VA_ARGS__) (a - __VA_ARGS__)\n" +
+                      "int b = w(1, 2);\n#define f(a) a + __VA_ARGS__\n#define o __VA_ARGS__ + 1\nint c = f(1) + o;\n" +
+                      "#undef __VA_ARGS__\n#ifdef __VA_ARGS__\n#endif\n#if defined(__VA_ARGS__) || defined __VA_ARGS__\n" +
+                      "#endif\n#if __VA_ARGS__ + 1\n#endif\n#if 0\n#define __VA_ARGS__ 1\nint __VA_ARGS__;\n" +
+                      "#elifdef __VA_ARGS__\n#endif\n#define v(...) __VA_ARGS__\n#define v2(a, ...) a + __VA_ARGS__\n" +
+                      "#define vn(args...) args __VA_ARGS__\n#define pv(__VA_ARGS__, ...) __VA_ARGS__\n#define id(x) x\n" +
+                      "#define s(x) #x\n#define cat(x, y) x ## y\n" +
+                      "int m = id(__VA_ARGS__) + v(__VA_ARGS__) + v2(1, 2) + pv(1, 2) + vn(3);\nchar *q = s(__VA_ARGS__);\n" +
+                      "int cat(__VA_, ARGS__) = 1;\n#pragma foo __VA_ARGS__\n_Pragma(\"foo __VA_ARGS__\")\n" +
+                      "#warning __VA_ARGS__\n#if 1\n#elif __VA_ARGS__\n#endif\n#define pv2(...) __VA_ ## ARGS__\n" +
+                      "int n = pv2(1);\n")
+    t |> equal(r.out, ("int a = ( x , y , z ) ; | int b = ( 1 - 2 ) ; | int c = 1 + ( x , y , z ) + ( x , y , z ) + 1 ; | " +
+                       "int m = __VA_ARGS__ + __VA_ARGS__ + 1 + 2 + 1 + 3 __VA_ARGS__ ; | char * q = \"__VA_ARGS__\" ; | " +
+                       "int __VA_ARGS__ = 1 ; | int n = __VA_ARGS__ ;"))
+    t |> equal(r.diags |> replace("__VA_ARGS__ can only appear in the expansion of a C99 variadic macro", "V"),
+               ("W 1:9 V | W 2:9 V | W 3:14 V | W 3:32 V | W 5:18 V | W 6:11 V | W 8:8 V | W 9:8 V | W 11:13 V | W 11:37 V | " +
+                "W 13:5 V | W 18:2 use of a '#elifdef' directive is a C23 extension | W 18:10 V | W 22:26 V | W 23:12 V | W 27:12 V | W 27:29 V | W 28:13 V | W 29:5 V | W 30:13 V | " +
+                "W 31:1 V | W 32:2 __VA_ARGS__ | W 34:7 V | W 37:9 V"))
+    t |> equal(expanded("#define F(..., x) x\n__VA_ARGS__\n").diags,
+               "E 1:14 missing ')' in macro parameter list | W 2:1 __VA_ARGS__ can only appear in the expansion of a C99 variadic macro")
+}
+
+[test(description = "__VA_OPT__ outside a C99 variadic macro's replacement list is clang's warning at every occurrence: text, every one in a non-variadic body before the body's own error, a named variadic body, where it still works, #ifdef, a paste, #pragma and _Pragma; none in a skipped group")]
+def test_va_opt_outside_variadic(t : T?) {
+    let text = expanded("int __VA_OPT__;\n#define vo(a) __VA_OPT__(a) __VA_OPT__\n")
+    t |> equal(text.out, "int __VA_OPT__ ;")
+    t |> equal(text.diags, ("W 1:5 __VA_OPT__ can only appear in the expansion of a variadic macro | " +
+                            "W 2:15 __VA_OPT__ can only appear in the expansion of a variadic macro | " +
+                            "W 2:29 __VA_OPT__ can only appear in the expansion of a variadic macro | E 2:39 missing '(' following __VA_OPT__"))
+    let r = expanded("#define nv(a...) __VA_OPT__(a)\nint x = nv(1);\n#if 0\nint __VA_OPT__;\n#endif\n#ifdef __VA_OPT__\n#endif\n#define c(x, y) x ## y\nint c(__VA_, OPT__);\n_Pragma(\"foo __VA_OPT__\")\n#pragma foo __VA_OPT__\n#define vo(...) __VA_OPT__(__VA_ARGS__) z\nint y = vo(1);\n")
+    t |> equal(r.out, "int x = 1 ; | int __VA_OPT__ ; | int y = 1 z ;")
+    t |> equal(r.diags |> replace("__VA_OPT__ can only appear in the expansion of a variadic macro", "V"),
+               "W 1:18 V | W 6:8 V | W 9:5 V | W 10:1 V | W 11:13 V")
 }
 
 [test(description = "a diagnostic placed at a held token is raised where the reader stood: past a #pragma GCC warning line at the next line's first token, and past the last byte at the end of the unit")]
@@ -1059,7 +1195,7 @@ def test_body_errors_at_the_use(t : T?) {
     stream(pp)
     t |> equal(body_places(pp), ("4:1<1:16 pasting formed 'a.', an invalid preprocessing token | 6:1<1:16 pasting formed 'b.', an invalid preprocessing token | " +
                                  "9:3<7:11 unterminated function-like macro invocation | 11:5<10:15 token is not a valid binary operator in a preprocessor subexpression | " +
-                                 "15:1<14:11 too many arguments provided to function-like macro invocation"))
+                                 "15:1<14:13 too many arguments provided to function-like macro invocation"))
 }
 
 [test(description = "an #if error at a token a # or a ## made stands at the use of the macro that made it, as clang places it, also when the token reached the line through another macro's argument; its own place is kept as the spelling")]
@@ -1164,14 +1300,14 @@ def test_include_query_missing_paren_gives_no_value(t : T?) {
     t |> equal(r.diags, "E 1:20 missing ')' after '__has_include' | E 4:24 missing ')' after '__has_include' | E 7:28 missing ')' after '__has_include' | E 7:30 expected end of line in preprocessor expression")
 }
 
-[test(description = "an include query's < that a macro body brings is no header name, so a >> there closes nothing: #define Q __has_include(<a>>) / #if Q is expected '>' with no 'missing )' and the group not taken (clang 22: E 2:6 expected '>' and E 2:6 expected value - the section 52 known difference, PP placing it at the < 2:5 once); #define L < / __has_include(L a.h>>0) the same at 2:19")]
+[test(description = "an include query's < that a macro body brings is no header name, so a >> there closes nothing: #define Q __has_include(<a>>) / #if Q is expected '>' with no 'missing )' and the group not taken (clang 22: E 2:6 expected '>' and E 2:6 expected value at the line's end); #define L < / __has_include(L a.h>>0) the same at 2:28")]
 def test_macro_body_shr_closes_no_header_name(t : T?) {
     let r = expanded("#define Q __has_include(<a>>)\n#if Q\nyes\n#endif\n")
     t |> equal(r.out, "")
-    t |> equal(r.diags, "E 2:5 expected '>'")
+    t |> equal(r.diags, "E 2:6 expected '>' | E 2:6 expected value in expression")
     let l = expanded("#define L <\n#if __has_include(L a.h>>0)\nyes\n#endif\n")
     t |> equal(l.out, "")
-    t |> equal(l.diags, "E 2:19 expected '>'")
+    t |> equal(l.diags, "E 2:28 expected '>' | E 2:28 expected value in expression")
 }
 
 [test(description = "an include query's missing ) for a name a macro body brings is placed past the macro's use (PP 2:6, clang 22 none: 'error: missing ')' after '__has_include'' with notes only), then clang's 'expected end of line' at the use 2:5; the group is taken")]
@@ -1298,4 +1434,219 @@ def test_dollar_ucn_is_not_dollar(t : T?) {
     t |> equal(stream(pp), "\\u0024 y")
     t |> equal(diagnostics(pp), "")
     t |> equal(join([for (d in pp.lx.diags); "{d.line}:{d.col} {d.what}"], " | "), "2:1 character '$' cannot be specified by a universal character name")
+}
+
+[test(description = "an #embed line is macro-expanded as clang lexes it: the resource name, a parameter name and the tokens of prefix and limit; the tokens it hands out expand no further, and a macro name in the directive layer alone is left to PP.3 (clang 22 -E -P: probes s2f/i2 macro_name.c, a.c, lay.c)")]
+def test_embed_macro_expanded(t : T?) {
+    let files <- [("small.bin", "abc")]
+    let named = expanded("#define NAME \"small.bin\"\n#define P 5\n#define L limit(1)\nint i[] = \{\n#embed NAME prefix(P,) L\n\};\n", files)
+    t |> equal(named.out, "int i [ ] = \{ 5 , 97 \} ;")
+    t |> equal(named.diags, "W 5:2 #embed is a C23 extension")
+    t |> equal(expanded("#define P 5\nint s[] = \{\n#embed \"small.bin\" prefix(P,) limit(P - 4)\n\};\n", files).out, "int s [ ] = \{ 5 , 97 \} ;")
+    t |> equal(expanded("#define F(x) x\n#embed \"small.bin\" limit(1) suffix(F)\n(2)\n", files).out, "97 F ( 2 )")
+}
+
+[test(description = "#include, #include_next, #import, #pragma and #embed inside a call's arguments are clang's error at their name and dropped, no file read and no pragma kept; #if and #warning there are done; a directive after a function-like name with no ( is done and the name is no call (clang 22 -E -P: probes s2f/i2/i3 inargs.c, inargs_other.c, lookahead.c)")]
+def test_directives_in_macro_arguments(t : T?) {
+    let files <- [("inc.h", "q\n"), ("small.bin", "abc")]
+    let got = expanded("#define F(x) [x]\nF(\n#pragma foo\n)\nF(\n#import \"inc.h\"\n)\nF(\n#include_next \"inc.h\"\n)\nF(\n#embed \"small.bin\"\n)\nF(1\n#if 1\n2\n#endif\n)\nF(\n#warning w\n)\nF(\n#include \"inc.h\"\n)\nend\n", files)
+    t |> equal(got.out, "[ ] | [ ] | [ ] | [ ] | [ 1 2 ] | [ ] | [ ] | end")
+    t |> equal(got.diags, "E 3:2 embedding a #pragma directive within macro arguments is not supported | E 6:2 embedding a #import directive within macro arguments is not supported | E 9:2 embedding a #include_next directive within macro arguments is not supported | E 12:2 embedding a #embed directive within macro arguments is not supported | W 20:2 w | E 23:2 embedding a #include directive within macro arguments is not supported")
+    let ahead = expanded("#define F(x) [x]\n#define G 1\nF\n#embed \"small.bin\"\nG\n", files)
+    t |> equal(ahead.out, "F 97 , 98 , 99 1")
+}
+
+[test(description = "a `defined` a macro expansion produces in a condition is clang's warning once its operand is read whole: from an object-like body or any macro argument, not from a function-like body; an error before or in its operand leaves it out (clang 22 -E: probes fixup_b/t12)")]
+def test_defined_from_expansion(t : T?) {
+    let cases <- [
+        ("#define D defined(X)\n#define P(x) x x\n#if P(D)\n#endif\n", "W 3:7 macro expansion producing 'defined' has undefined behavior | E 3:7 token is not a valid binary operator in a preprocessor subexpression"),
+        ("#define P(x) x\n#if P(defined X)\n#endif\n", "W 2:7 macro expansion producing 'defined' has undefined behavior"),
+        ("#define D defined(X)\n#define P(x) x\n#if P(D)\n#endif\n", "W 3:7 macro expansion producing 'defined' has undefined behavior"),
+        ("#define D defined(X)\n#define P(x) x || x\n#if P(D)\n#endif\n", "W 3:7 macro expansion producing 'defined' has undefined behavior | W 3:7 macro expansion producing 'defined' has undefined behavior"),
+        ("#define Q() defined X\n#if Q()\n#endif\n", ""),
+        ("#define D defined(X) || defined(Y)\n#if D\n#endif\n", "W 2:5 macro expansion producing 'defined' has undefined behavior | W 2:5 macro expansion producing 'defined' has undefined behavior"),
+        ("#define D defined(X)\n#define P(x) x\n#if P(D) || P(D)\n#endif\n", "W 3:7 macro expansion producing 'defined' has undefined behavior | W 3:15 macro expansion producing 'defined' has undefined behavior"),
+        ("#define P(x) x defined Y\n#if P(defined X ||)\n#endif\n", "W 2:7 macro expansion producing 'defined' has undefined behavior"),
+        ("#define D defined(X\n#if D\n#endif\n", "E 2:6 missing ')' after 'defined'"),
+        ("#define D defined\n#if D\n#endif\n", "E 2:6 macro name missing"),
+        ("#define D defined 1\n#if D\n#endif\n", "E 2:5 macro name must be an identifier"),
+        ("#define D defined(X)\n#if 0 && D\n#endif\n", "W 2:10 macro expansion producing 'defined' has undefined behavior"),
+        ("#define D defined(X)\n#if 1 ? 1 : D\n#endif\n", "W 2:13 macro expansion producing 'defined' has undefined behavior"),
+        ("#define Q() defined X\n#define P(x) x\n#if P(Q())\n#endif\n", "W 3:7 macro expansion producing 'defined' has undefined behavior"),
+        ("#define Q() defined X\n#define O Q()\n#if O\n#endif\n", ""),
+    ]
+    for (c in cases) {
+        t |> equal(expanded(c._0).diags, c._1)
+    }
+}
+
+[test(description = "what a pragma's end cuts off stands where clang puts it: a `_Pragma` operand's end at the operator (its use, for a macro's), a #pragma line's end past its last token, a splice after it included, a #pragma pack's operands macro-expanded first (clang 22 -fsyntax-only: probes fixup_b/t9)")]
+def test_pragma_end_places(t : T?) {
+    let cases <- [
+        ("_Pragma(\"GCC warning(\\\"x\\\"\")   int a;\n", "E 1:1 pragma warning requires parenthesized string"),
+        ("int x; _Pragma(\"GCC warning\")   int a;\n", "E 1:8 pragma warning requires parenthesized string"),
+        ("_Pragma(\"GCC error(\\\"x\\\" \\\"y\\\"\")\n", "E 1:1 pragma error requires parenthesized string"),
+        ("#define P _Pragma(\"GCC warning(\\\"x\\\"\")\n  P int a;\n", "E 2:3 pragma warning requires parenthesized string"),
+        ("  _Pragma(\"pack(push,\")\n", "W 1:3 expected integer or identifier in '#pragma pack' - ignored"),
+        ("#pragma pack(push,  \\\n\n", "W 1:21 expected integer or identifier in '#pragma pack' - ignored"),
+        ("#pragma pack(push \n", "W 1:19 missing ')' after '#pragma pack' - ignoring"),
+        ("#define Q(x) _Pragma(#x)\n Q(pack(push,))\n", "W 2:2 expected integer or identifier in '#pragma pack' - ignored"),
+        ("#define C ,\n#pragma pack(push C\n", "W 2:20 expected integer or identifier in '#pragma pack' - ignored"),
+    ]
+    for (c in cases) {
+        t |> equal(expanded(c._0).diags, c._1)
+    }
+}
+
+[test(description = "a #pragma pack its macro-expanded operands make malformed is still a pack entry, ignored, the alignment kept, as clang's -E prints its line and its compile ignores it; a _Pragma that a pack's operands expand to is an entry clang's -E prints no line of (clang 22 -E and -fsyntax-only: probes pragma6)")]
+def test_pack_ignored_entries(t : T?) {
+    let cases <- [
+        ("#define push bar\n#define foo _Pragma (\"pack(push)\")\nfoo\nint i;\n#pragma pack(pop)\n",
+         "3:1@0 ignored 0 -> 0 | 5:2@3 pop 0 -> 0", "W 3:1 unknown action for '#pragma pack' - ignored | W 5:9 #pragma pack(pop, ...) failed: stack empty"),
+        ("#define foo _Pragma (\"pack(push)\")\nfoo\nint i;\n#pragma pack(pop)\n", "2:1@0 push 0 -> 0 | 4:2@3 pop 0 -> 0", ""),
+        ("#pragma pack(4)\n_Pragma(\"pack(foo)\") int b; _Pragma(\"pack(push,)\") int c;\n",
+         "1:2@0 set 4 -> 4 | 2:1@0 ignored 0 -> 4 | 2:29@3 ignored 0 -> 4",
+         "W 2:1 unknown action for '#pragma pack' - ignored | W 2:29 expected integer or identifier in '#pragma pack' - ignored"),
+        ("#define push bar\n#define foo _Pragma (\"pack(push)\")\n#pragma pack(4)\n#pragma pack(foo)\n",
+         "3:2@0 set 4 -> 4 | 4:14@0 ignored 0 -> 4 unprinted | 4:2@0 reset 0 -> 0", "W 4:14 unknown action for '#pragma pack' - ignored"),
+    ]
+    for (c in cases) {
+        var pp <- started([("main.c", c._0)])
+        while (pp_next_token(pp)) {
+            pass
+        }
+        var inscope rows <- [for (p in pp.packs); "{p.line}:{p.col}@{p.emitted} {p.action} {p.value} -> {p.current}{p.unprinted ? " unprinted" : ""}"]
+        t |> equal(join(rows, " | "), c._1, c._0)
+        t |> equal(join([for (d in pp.diags); "{d.severity == PpSeverity.error ? "E" : "W"} {d.line}:{d.col} {d.what}"], " | "), c._2, c._0)
+    }
+}
+
+[test(description = "the compile view pulls a pragma's operands one expanded token at a time: a well-formed pack or STDC _Pragma among them is one annotation token, consumed and never applied, so it makes no entry; any other _Pragma runs, its entry unprinted, as clang's -E prints no line of it; the print view makes the entries clang's -E prints - none for FENV_ROUND's operands, which -E leaves as written, a printed one for push_macro's, pop_macro's and GCC warning's, which -E expands (clang 22 -E and -fsyntax-only: probes pragma6b d1, d2, d4, d5, b2, c2, f1)")]
+def test_pragma_operands_unprinted(t : T?) {
+    let cases <- [
+        ("#define foo _Pragma(\"pack(2)\")\n#pragma STDC FENV_ROUND foo\n", " || 2:2@0 STDC FENV_ROUND foo", " || 2:2@0 STDC FENV_ROUND foo"),
+        ("#define foo FE_UPWARD _Pragma(\"pack(2)\")\n#pragma STDC FENV_ROUND foo\n", " || 2:2@0 STDC FENV_ROUND foo", " || 2:2@0 STDC FENV_ROUND foo"),
+        ("#define foo _Pragma(\"whatever 1\")\n#pragma STDC FENV_ROUND foo\n", " || 2:25@0 whatever 1 unprinted | 2:2@0 STDC FENV_ROUND foo", " || 2:2@0 STDC FENV_ROUND foo"),
+        ("#define bar _Pragma(\"whatever 1\")\n#define foo _Pragma(\"STDC FENV_ROUND bar\")\n#pragma pack(foo)\n",
+         "3:2@0 reset 0 -> 0 || 3:14@0 whatever 1 unprinted | 3:14@0 STDC FENV_ROUND bar unprinted", "3:2@0 ignored 0 -> 0 || "),
+        ("#define X 1\n#define foo \"X\" _Pragma(\"pack(2)\")\n#pragma push_macro(foo)\n", " || ", "3:20@0 set 2 -> 2 || "),
+        ("#define X 1\n#define foo \"X\" _Pragma(\"pack(2)\")\n#pragma pop_macro(foo)\n", " || ", "3:19@0 set 2 -> 2 || "),
+        ("#define foo \"w\" _Pragma(\"pack(2)\")\n#pragma GCC warning foo\n", " || ", "2:21@0 set 2 -> 2 || "),
+        ("#define foo FE_UPWARD\n#pragma STDC FENV_ROUND foo\n", " || 2:2@0 STDC FENV_ROUND foo", " || 2:2@0 STDC FENV_ROUND foo"),
+    ]
+    for (c in cases) {
+        for (print_view in [false, true]) {
+            var pp <- started([("main.c", c._0)])
+            pp.print_view = print_view
+            stream(pp)
+            var inscope packs <- [for (p in pp.packs); "{p.line}:{p.col}@{p.emitted} {p.action} {p.value} -> {p.current}{p.unprinted ? " unprinted" : ""}"]
+            var inscope pragmas <- [for (p in pp.pragmas); "{p.line}:{p.col}@{p.emitted} {p.text}{p.unprinted ? " unprinted" : ""}"]
+            t |> equal("{join(packs, " | ")} || {join(pragmas, " | ")}", print_view ? c._2 : c._1, "{c._0} print_view={print_view}")
+        }
+    }
+}
+
+[test(description = "the print view reads clang's -E stream: a pack's and a STDC FENV_ROUND's operands stay as written, so a _Pragma, push_macro or poison among them does nothing and makes no entry, and no pack or FENV_ROUND warning is raised, as clang's -E raises none; a message's operands expand, its inner pragma's entry made before its own; a diagnostic pragma that does not act is no entry in either view, one that acts is the line clang's -E prints (clang 22 -E: probes pragma6b a7, a12, f3 k06, k10, k10c, k20, b5 v1-v3, w1, r1, s1, k10, k10d, k10f, k10g)")]
+def test_pragma_print_view(t : T?) {
+    let cases <- [
+        ("#define foo _Pragma(\"GCC poison x\")\n#pragma pack(foo)\nint x;\n", "int x ;", "2:2@0 ignored 0 -> 0 || ", ""),
+        ("#define X 1\n#define foo _Pragma(\"push_macro(\\\"X\\\")\")\n#pragma pack(foo)\n#undef X\n#pragma pop_macro(\"X\")\nint f = X;\n",
+         "int f = X ;", "3:2@0 ignored 0 -> 0 || ", "W 5:9 pragma pop_macro could not pop 'X', no matching push_macro"),
+        ("#define foo _Pragma(\"GCC poison x\") 4\n#pragma pack(foo)\nstruct S \{ char c; int x; \};\n", "struct S \{ char c ; int x ; \} ;", "2:2@0 ignored 0 -> 0 || ", ""),
+        ("#pragma pack(bar)\nint x;\n", "int x ;", "1:2@0 ignored 0 -> 0 || ", ""),
+        ("#pragma STDC FP_CONTRACT junk\n#pragma STDC FOO\n#pragma STDC FENV_ROUND FE_UPWARD\n#pragma STDC FENV_ROUND bad\n#pragma STDC FP_CONTRACT ON x\nint i;\n", "int i ;",
+         " || 1:2@0 STDC FP_CONTRACT junk | 2:2@0 STDC FOO | 3:2@0 STDC FENV_ROUND FE_UPWARD | 4:2@0 STDC FENV_ROUND bad | 5:2@0 STDC FP_CONTRACT ON x", ""),
+        ("#define foo _Pragma(\"pack(2)\")\n#pragma STDC FENV_ROUND foo\n", "", " || 2:2@0 STDC FENV_ROUND foo", ""),
+        ("#define foo \"m\" _Pragma(\"pack(2)\")\n#pragma message(foo)\nint i;\n", "int i ;", "2:17@0 set 2 -> 2 || 2:2@0 message(\"m\")", "W 2:9 m"),
+        ("#define foo ignored \"-Wunused-variable\"\n#pragma clang diagnostic foo\n#pragma GCC diagnostic pop\n#pragma GCC diagnostic push x\n#pragma GCC diagnostic pop\nint i;\n",
+         "int i ;", " || 4:2@0 GCC diagnostic push | 5:2@0 GCC diagnostic pop",
+         "W 2:29 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 3:27 pragma diagnostic pop could not pop, no matching push | W 4:29 unexpected token in pragma diagnostic"),
+        ("#pragma clang diagnostic push x y\n#pragma clang diagnostic pop  z\n#pragma clang   diagnostic   ignored   \"-Rpa\" \"ss\"\n_Pragma(\"GCC diagnostic push   x\")\nint i;\n",
+         "int i ;", " || 1:2@0 clang diagnostic push | 2:2@0 clang diagnostic pop | 3:2@0 clang diagnostic ignored \"-Rpass\" | 4:1@0 GCC diagnostic push",
+         "W 1:31 unexpected token in pragma diagnostic | W 2:31 unexpected token in pragma diagnostic | W 4:1 unexpected token in pragma diagnostic"),
+    ]
+    for (c in cases) {
+        var pp <- started([("main.c", c._0)])
+        pp.print_view = true
+        t |> equal(stream(pp), c._1, c._0)
+        var inscope packs <- [for (p in pp.packs); "{p.line}:{p.col}@{p.emitted} {p.action} {p.value} -> {p.current}{p.unprinted ? " unprinted" : ""}"]
+        var inscope pragmas <- [for (p in pp.pragmas); "{p.line}:{p.col}@{p.emitted} {p.text}{p.unprinted ? " unprinted" : ""}"]
+        t |> equal("{join(packs, " | ")} || {join(pragmas, " | ")}", c._2, c._0)
+        t |> equal(diagnostics(pp), c._3, c._0)
+    }
+}
+
+[test(description = "a system header switch placed before one already made on a later line - a _Pragma a call's expansion places at its name, after a line marker inside the call's arguments - replaces the later one, so the header is a system one from the _Pragma's line on and its warnings are hidden as clang hides them (clang 22 -E: probe fixup_b/B17)")]
+def test_system_switch_before_a_later_one(t : T?) {
+    let files <- [("h.h", "#define M(x) _Pragma(\"GCC system_header\") x\nM(\n# 20 \"h.h\" 3\n1)\n#define X 1\n#define X 2\n")]
+    t |> equal(expanded("#include \"h.h\"\nint main;\n", files).diags, "")
+}
+
+[test(description = "a place measured past a token's first byte or past a line's last token counts a line splice inside the token as clang does: an escape's byte, a #line name's bad byte, an exponent, a line's end after a spliced token (clang 22 -E and -fsyntax-only: probes fixup_b/D1)")]
+def test_places_across_splices(t : T?) {
+    let cases <- [
+        ("#pragma pack(push, ab\\\ncd\n", "W 2:3 missing ')' after '#pragma pack' - ignoring"),
+        ("#define F(x\\\ny\nF\n", "E 2:2 expected comma in macro parameter list"),
+        ("#if 'a\\\\\nq' \n#endif\n", "W 1:7 unknown escape sequence '\\q' | W 1:5 multi-character character constant"),
+        ("#if '\\\\\n400'\n#endif\n", "E 1:6 octal escape sequence out of range"),
+        ("#line 5 \"a\\\n\xff\"\nx\n", "W 2:1 illegal character encoding in string literal"),
+        ("#embed <ab\\\ncd\n", "W 1:2 #embed is a C23 extension | E 2:3 expected '>'"),
+        ("#if 1 +\\\n\n#endif\n", "E 1:8 expected value in expression"),
+        ("#if 0x1\\\np\n#endif\n", "E 2:1 exponent has no digits"),
+    ]
+    for (c in cases) {
+        t |> equal(expanded(c._0).diags, c._1)
+    }
+}
+
+[test(description = "a _Pragma(\"pack(push, ...)\") still open at the end of the translation unit is clang's compile warning at the operator, or at the use of the macro whose body holds it, the innermost first (clang 22 -fsyntax-only: probe fixup_c/i2/u6.c)")]
+def test_pragma_operator_pack_unterminated(t : T?) {
+    let what = "unterminated '#pragma pack (push, ...)' at end of file"
+    let r = expanded("_Pragma(\"pack(push, 2)\")\n#define M _Pragma(\"pack(push, 4)\")\nM\n")
+    t |> equal(r.diags, "W 3:1 {what} | W 1:1 {what}")
+}
+
+[test(description = "a _Pragma(\"clang diagnostic ...\") or GCC diagnostic one checks its operands as the #pragma line does, its warning at the operator, or at the use of the macro whose body holds it; the other operands of the line are not macro-expanded (clang 22: probe fixup_c/i1 d2.c)")]
+def test_pragma_operator_diagnostic(t : T?) {
+    let r = expanded("#define P push\n#define S \"-Wbogus\"\n#define IG ignored\n#pragma clang diagnostic P\n#pragma clang diagnostic ignored S\n#pragma clang diagnostic IG \"-Wbogus5\"\n#pragma GCC diagnostic foo\n#pragma GCC diagnostic ignored \"-Wbogus6\"\n#pragma GCC diagnostic push\n#pragma GCC diagnostic pop\n#pragma GCC diagnostic pop\n#pragma GCC diagnostic\n_Pragma(\"clang diagnostic ignored \\\"-Wbogus7\\\"\")\n#define M _Pragma(\"GCC diagnostic bar\")\nM\n#pragma clang diagnostic ignored \"-W\" \"bogus8\"\n#pragma clang diagnostic ignored u8\"-Wbogus9\"\n#pragma clang diagnostic warning \"-Wno-format\"\n#pragma clang diagnostic ignored \"-Wbogus10\\n\"\n#pragma clang diagnostic ignored \"-Wformat\n")
+    t |> equal(r.diags, "W 4:27 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | E 5:34 expected string literal in pragma diagnostic | W 6:29 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 7:27 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 8:32 unknown warning group '-Wbogus6', ignored | W 11:27 pragma diagnostic pop could not pop, no matching push | W 12:23 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 13:1 unknown warning group '-Wbogus7', ignored | W 15:1 pragma diagnostic expected 'error', 'warning', 'ignored', 'fatal', 'push', or 'pop' | W 16:34 unknown warning group '-Wbogus8', ignored | E 17:34 expected string literal in pragma diagnostic | W 18:34 unknown warning group '-Wno-format', ignored | W 19:34 unknown warning group '-Wbogus10\n', ignored | E 20:34 expected string literal in pragma diagnostic")
+}
+
+[test(description = "#pragma STDC checks its operands as clang's compile does, each its warning and none of -E: an unknown name or none (case matters); a switch (FP_CONTRACT, FENV_ACCESS, CX_LIMITED_RANGE) without ON, OFF or DEFAULT, unexpanded, or with a token after it; FENV_ROUND's mode, macro-expanded, not a name or not a mode, a token after it, and every mode read unsupported at the line's end; a _Pragma's at the operator (clang 22 -fsyntax-only: probes fixup_c/i4 st.c, fr.c; st.c's parser error after its line 5 is clang's parser's)")]
+def test_pragma_stdc_operands(t : T?) {
+    t |> equal(stdc_rows("#define ON_ ON\n#pragma STDC FOO bar\n#pragma STDC FP_CONTRACT junk\n#pragma STDC FP_CONTRACT\n#pragma STDC FP_CONTRACT ON x\n#pragma STDC FP_CONTRACT ON_\n#pragma STDC FP_CONTRACT 1\n#pragma STDC FENV_ACCESS OFF\n#pragma STDC FENV_ACCESS DEFAULT y\n#pragma STDC CX_LIMITED_RANGE DEFAULT\n#pragma STDC FENV_ROUND FE_UPWARD\n#pragma STDC FENV_ROUND FE_BOGUS\n#pragma STDC FENV_ROUND\n#pragma STDC FENV_ROUND FE_DYNAMIC z\n#pragma STDC\n#pragma STDC 1\n_Pragma(\"STDC FP_CONTRACT junk\")\n#pragma STDC fp_contract ON\n#pragma STDC FENV_ACCESS ON\n"), "W 2:14 unknown pragma in STDC namespace | W 3:26 expected 'ON' or 'OFF' or 'DEFAULT' in pragma | W 4:25 expected 'ON' or 'OFF' or 'DEFAULT' in pragma | W 5:29 expected end of directive in pragma | W 6:26 expected 'ON' or 'OFF' or 'DEFAULT' in pragma | W 7:26 expected 'ON' or 'OFF' or 'DEFAULT' in pragma | W 9:34 expected end of directive in pragma | W 11:34 pragma STDC FENV_ROUND is not supported | W 12:25 invalid or unsupported rounding mode in '#pragma STDC FENV_ROUND' - ignored | W 13:24 expected identifier in '#pragma FENV_ROUND' - ignored | W 14:36 extra tokens at end of '#pragma STDC FENV_ROUND' - ignored | W 15:13 unknown pragma in STDC namespace | W 16:14 unknown pragma in STDC namespace | W 17:1 expected 'ON' or 'OFF' or 'DEFAULT' in pragma | W 18:14 unknown pragma in STDC namespace")
+    t |> equal(stdc_rows("#define M FE_UPWARD\n#define E\n#pragma STDC FENV_ROUND M\n#pragma STDC FENV_ROUND FE_DYNAMIC E\n#pragma STDC FENV_ROUND FE_TOWARDZERO\n#pragma STDC FENV_ROUND FE_TONEAREST\n#pragma STDC FENV_ROUND FE_DOWNWARD\n#pragma STDC FENV_ROUND FE_TONEARESTFROMZERO\n#pragma STDC FENV_ROUND FE_DYNAMIC\n#pragma STDC FENV_ROUND 1\n#pragma STDC FP_CONTRACT ON E\n#pragma STDC CX_LIMITED_RANGE OFF\n#pragma STDC FENV_ACCESS on\n"), "W 3:26 pragma STDC FENV_ROUND is not supported | W 4:37 pragma STDC FENV_ROUND is not supported | W 5:38 pragma STDC FENV_ROUND is not supported | W 6:37 pragma STDC FENV_ROUND is not supported | W 7:36 pragma STDC FENV_ROUND is not supported | W 8:45 pragma STDC FENV_ROUND is not supported | W 9:35 pragma STDC FENV_ROUND is not supported | W 10:25 expected identifier in '#pragma FENV_ROUND' - ignored | W 11:29 expected end of directive in pragma | W 13:26 expected 'ON' or 'OFF' or 'DEFAULT' in pragma")
+    t |> equal(stdc_rows("#include \"ss.h\"\n", [("ss.h", "#pragma clang system_header\n#pragma STDC FOO\n#pragma STDC FP_CONTRACT junk\n")]), "")
+}
+
+// the diagnostics of `main.c` holding `text`, `<compile>` marking any that is not clang's compile's
+def private stdc_rows(text : string; files : array<tuple<string; string>> = array<tuple<string; string>>()) : string {
+    var inscope all <- [("main.c", text)]
+    all |> push_from(files)
+    var pp <- started(all)
+    stream(pp)
+    let parts <- [for (d in pp.diags); "{d.compile ? "W" : "<not compile>"} {d.line}:{d.col} {d.what}"]
+    return join(parts, " | ")
+}
+
+[test(description = "a #pragma STDC FENV_ROUND whose mode a macro spells keeps its ledger entry as written, the mode read expanded (clang 22 -fsyntax-only: probe fixup_c/i4 fr.c)")]
+def test_pragma_stdc_ledger_unexpanded(t : T?) {
+    var pp <- started([("main.c", "#define M FE_UPWARD\n#pragma STDC FENV_ROUND M\n")])
+    stream(pp)
+    t |> equal(join([for (p in pp.pragmas); p.text], " | "), "STDC FENV_ROUND M")
+    t |> equal(diagnostics(pp), "W 2:26 pragma STDC FENV_ROUND is not supported")
+}
+
+[test(description = "__FLT_EVAL_METHOD__ is clang's builtin: defined, 0 on the targets the reader takes; after a well-formed `#pragma clang fp eval_method` clang's Sema acted on, its expansion in the pragma's scope - a block up to the token after its `}`, the rest of the file from file scope, float_control pops aside, a #if too - is clang's compile error at it, while -E, which acts on no pragma, prints 0 (clang 22.1.8 -E and -fsyntax-only: probes fp1/e22.c, e23.c, e49.c, e65.c, e82.c)")]
+def test_flt_eval_method(t : T?) {
+    t |> equal(expanded("int x = __FLT_EVAL_METHOD__;\n#ifdef __FLT_EVAL_METHOD__\nint y;\n#endif\n#if __FLT_EVAL_METHOD__ == 0\nint z;\n#endif\n").out, "int x = 0 ; | int y ; | int z ;")
+    // clang refuses each: the error at the use
+    t |> equal(expanded("int f(void) \{\n    int x;\n    \{\n#pragma clang fp eval_method(double)\n    \} __FLT_EVAL_METHOD__;\n    x = 0;\n    return x;\n\}\n").diags, "E 5:7 '__FLT_EVAL_METHOD__' cannot be expanded inside a scope containing '#pragma clang fp eval_method'")
+    t |> equal(expanded("#pragma float_control(push)\n#pragma clang fp eval_method(double)\n#pragma float_control(pop)\nint main(void) \{ return __FLT_EVAL_METHOD__; \}\n").diags, "E 4:25 '__FLT_EVAL_METHOD__' cannot be expanded inside a scope containing '#pragma clang fp eval_method'")
+    t |> equal(expanded("#pragma clang fp eval_method(double)\n#if __FLT_EVAL_METHOD__\nint x;\n#endif\n").diags, "E 2:5 '__FLT_EVAL_METHOD__' cannot be expanded inside a scope containing '#pragma clang fp eval_method'")
+    t |> equal(expanded("int f(void) \{\n    \{\n#pragma clang fp eval_method(double)\n    \}\n    return __FLT_EVAL_METHOD__;\n\}\nint main(void) \{ return f(); \}\n").diags, "")
+    var pp <- started([("main.c", "int f(void) \{\n#pragma clang fp eval_method(double)\n    return __FLT_EVAL_METHOD__;\n\}\n")])
+    pp.print_view = true
+    t |> equal(stream(pp), "int f ( void ) \{ | return 0 ; | \}")
+    t |> equal(diagnostics(pp), "")
 }

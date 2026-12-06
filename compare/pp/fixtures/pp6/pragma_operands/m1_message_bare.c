@@ -1,0 +1,2 @@
+#pragma message
+int a;

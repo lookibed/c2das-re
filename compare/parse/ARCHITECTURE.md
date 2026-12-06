@@ -18,7 +18,7 @@ the meaning of the program is left to it (section 3).
 - `parser_side.das` - the parser's side: the unit through the parser's entry (`parse_unit`,
   section 4), a declaration's lines (`parser_lines`) with its bodies' and a definition's statements
   (`statement_lines`), an expression in the form (`parser_expression`), and the types spelled as
-  clang spells them (`base_spelling`, `spell_type`, `integer_value`). It reads the parser's public
+  clang spells them (`base_spelling`, `spell_type`, `integer_value`, which reads a number by `pp_number_read`). It reads the parser's public
   API and its public fields only.
 - `parse_oracle.das` - the comparison (`lines_match`, `compare_texts`, section 5), a unit through
   clang (`clang_dump`, `compare_unit`), the totals of a set (`ParseTotals`, `run_set`), the corpora
@@ -43,7 +43,7 @@ the meaning of the program is left to it (section 3).
   keeps that change no C-IR, which the preprocessor's ledger takes), all `same`; `semantic.c`
   (a clang semantic difference, `differs`); `builtin.c` (library builtins, `differs` by a named cause only);
   `causes.c` (a builtin and a merged redeclaration, `differs` by named causes only);
-  `refused.c` (`construct refused`); `imaginary.c` (a GNU imaginary constant, `parser refused`);
+  `refused.c` (`construct refused`); `imaginary.c` (a GNU imaginary constant, an `imaginary` leaf on both sides, `same`);
   `clang_refuses.c` (`clang refused`).
 - The tests are `compare/tests/test_parse_oracle.das`.
 

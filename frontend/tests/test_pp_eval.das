@@ -119,17 +119,18 @@ def test_integer_literals(t : T?) {
                ("1z - 2 < 0", "YES"), ("1zl", "NO"), ("0b2", "NO"), ("1b", "NO"), ("0a", "NO"), ("0x1p", "NO"), ("1e", "NO"),
                ("18446744073709551616 - 1 > 0", "YES"), ("18446744073709551616 == 0", "YES")])
     t |> equal(run_text("#if 1.0\n#endif\n#if 08\n#endif\n#if 0x\n#endif\n#if 1lul\n#endif\n#if 0b12\n#endif\n").diags,
-               "E 1:5 floating point literal in preprocessor expression | E 3:5 invalid digit '8' in octal constant | E 5:5 invalid suffix 'x' on integer constant | E 7:5 invalid suffix 'lul' on integer constant | E 9:5 invalid digit '2' in binary constant")
+               "E 1:5 floating point literal in preprocessor expression | E 3:6 invalid digit '8' in octal constant | E 5:6 invalid suffix 'x' on integer constant | E 7:6 invalid suffix 'lul' on integer constant | E 9:8 invalid digit '2' in binary constant")
+    t |> equal(run_text("#if 1Z\n#endif\n").diags, "E 1:5 'size_t' suffix for literals is a C++23 feature")
     t |> equal(run_text("#if 9223372036854775808\n#endif\n").diags, "W 1:5 integer literal is too large to be represented in a signed integer type, interpreting as unsigned")
     t |> equal(run_text("#if 1wb\n#endif\n#if 1z\n#endif\n#if 0b2\n#endif\n#if 0x1p\n#endif\n#if 1b\n#endif\n#if 18446744073709551616\n#endif\n").diags,
-               "W 1:5 '_BitInt' suffix for literals is a C23 extension | E 3:5 'size_t' suffix for literals is a C++23 feature | E 5:5 invalid digit 'b' in octal constant | E 7:5 exponent has no digits | E 9:5 invalid digit 'b' in decimal constant | E 11:5 integer literal is too large to be represented in any integer type")
+               "W 1:5 '_BitInt' suffix for literals is a C23 extension | E 3:5 'size_t' suffix for literals is a C++23 feature | E 5:6 invalid digit 'b' in octal constant | E 7:8 exponent has no digits | E 9:6 invalid digit 'b' in decimal constant | E 11:5 integer literal is too large to be represented in any integer type")
 }
 
-[test(description = "a raw UTF-8 character after a constant's digits on an #if line is in the pp-number and so in its suffix, as clang lexes it: #if 1\u00ab is an invalid suffix, not 1 and an OTHER token (clang 22 -E: invalid suffix '\u00ab' on integer constant, the #else group taken)")]
+[test(description = "a raw UTF-8 character after a constant's digits on an #if line is in the pp-number and so in its suffix, as clang lexes it: #if 1\u00ab is an invalid suffix, not 1 and an OTHER token (clang 22 -E: invalid suffix '\u00ab' on integer constant at 1:6, the #else group taken)")]
 def test_raw_utf8_suffix(t : T?) {
     let r = run_text("#if 1\u00ab\nYES\n#else\nNO\n#endif\n")
     t |> equal(r.out, "NO")
-    t |> equal(r.diags, "E 1:5 invalid suffix '\u00ab' on integer constant")
+    t |> equal(r.diags, "E 1:6 invalid suffix '\u00ab' on integer constant")
 }
 
 [test(description = "under the msvc dialect the Microsoft integer suffixes i8 to i128 end a constant, after a u alone; wchar_t is 16-bit unsigned and the target queries answer for the Windows triple")]
@@ -155,12 +156,12 @@ def test_char_literals(t : T?) {
                ("U'\\u\{D800\}' > 0", "NO"), ("U'\\U0010FFFF' > 0", "YES"), ("U'\\u0041'", "NO"), ("U'\\u0024' == 36", "YES"),
                ("U'\\u0010'", "NO"), ("U'\\u00A0' == 0xA0", "YES")])
     t |> equal(run_text("#if 'ab'\n#endif\n#if L'ab'\n#endif\n#if '\\777'\n#endif\n").diags,
-               "W 1:5 multi-character character constant | E 3:5 wide character literals may not contain multiple characters | E 5:5 octal escape sequence out of range")
+               "W 1:5 multi-character character constant | E 3:5 wide character literals may not contain multiple characters | E 5:6 octal escape sequence out of range")
     t |> equal(run_text("#if '\\x141'\n#endif\n#if U'\\U00110000'\n#endif\n#if U'\\u0041'\n#endif\n#if U'\\u0010'\n#endif\n").diags,
-               "E 1:5 hex escape sequence out of range | E 3:5 invalid universal character | E 5:5 character 'A' cannot be specified by a universal character name | E 7:5 universal character name refers to a control character")
+               "E 1:6 hex escape sequence out of range | E 3:7 invalid universal character | E 5:7 character 'A' cannot be specified by a universal character name | E 7:7 universal character name refers to a control character")
 }
 
-[test(description = "a named UCN in a character constant is the code point it names, as clang 22 reads it, its literal's checks as the numeric UCN's; a name clang does not know, an empty or unclosed one, and `\\N` with no `\{` are clang's errors")]
+[test(description = "a named UCN in a character constant is the code point it names, as clang 22 reads it, its literal's checks as the numeric UCN's; a name clang does not know, an empty or unclosed one, and `\\N` with no `\{` are clang's errors, at the escape's backslash and an unknown name's first byte")]
 def test_char_literals_named(t : T?) {
     pinned(t, [("U'\\N\{OX\}' == 0x1F402", "YES"),
                ("U'\\N\{HANGUL SYLLABLE GAGG\}' == 0xAC02", "YES"),
@@ -175,9 +176,10 @@ def test_char_literals_named(t : T?) {
                ("U'\\N\{BOGUS\}'", "NO"),
                ("U'\\N\{BOM\}'", "NO")])
     t |> equal(run_text("#if U'\\N\{BOGUS NAME\}'\n#endif\n#if U'\\N\{NULL\}'\n#endif\n#if U'\\N\{LATIN CAPITAL LETTER A\}'\n#endif\n#if '\\N\{LATIN SMALL LETTER E WITH ACUTE\}'\n#endif\n#if U'\\N\{\}'\n#endif\n#if U'\\N\{OX'\n#endif\n#if U'\\N'\n#endif\n#if U'x\\N\{BOGUS\}'\n#endif\n").diags,
-               ("E 1:5 'BOGUS NAME' is not a valid Unicode character name | E 3:5 universal character name refers to a control character | E 5:5 character 'A' cannot be specified by a universal character name | E 7:5 character too large for enclosing character literal type | " +
-                "E 9:5 delimited escape sequence cannot be empty | E 11:5 incomplete universal character name | E 13:5 expected '\{' after '\\N' escape sequence | E 15:5 'BOGUS' is not a valid Unicode character name"))
-    t |> equal(run_text("#if U'\\N\{AB\x01C\}'\n#endif\n").diags, "E 1:5 'AB<U+0001>C' is not a valid Unicode character name")
+               ("E 1:10 'BOGUS NAME' is not a valid Unicode character name | E 3:7 universal character name refers to a control character | E 5:7 character 'A' cannot be specified by a universal character name | E 7:5 character too large for enclosing character literal type | " +
+                "E 9:7 delimited escape sequence cannot be empty | E 11:7 incomplete universal character name | E 13:7 expected '\{' after '\\N' escape sequence | E 15:11 'BOGUS' is not a valid Unicode character name | " +
+                "E 15:5 Unicode character literals may not contain multiple characters"))
+    t |> equal(run_text("#if U'\\N\{AB\x01C\}'\n#endif\n").diags, "E 1:10 'AB<U+0001>C' is not a valid Unicode character name")
 }
 
 [test(description = "defined X and defined(X), of a macro and of a builtin name; an identifier that names no macro is 0, true and false among them; a function-like use of one is an error")]
@@ -189,7 +191,7 @@ def test_defined(t : T?) {
                ("defined(", "NO"), ("defined(X", "NO"), ("defined 1", "NO")])
     t |> equal(run_text("#ifdef __FILE__\na\n#endif\n#ifndef __has_include\nb\n#endif\n#undef __FILE__\n#ifdef __FILE__\nc\n#endif\n").out, "a")
     t |> equal(run_text("#if foo(1)\n#endif\n#if defined\n#endif\n#if defined(X\n#endif\n#if defined 1\n#endif\n").diags,
-               "E 1:5 function-like macro 'foo' is not defined | E 3:5 macro name missing | E 5:13 missing ')' after 'defined' | E 7:13 macro name must be an identifier")
+               "E 1:5 function-like macro 'foo' is not defined | E 3:12 macro name missing | E 5:14 missing ')' after 'defined' | E 7:13 macro name must be an identifier")
 }
 
 [test(description = "the errors: division by zero, unbalanced parentheses, a missing operand, an empty #if, a string, a comma at the top - the group is skipped, but tokens after a whole expression keep its value as clang does")]
@@ -200,7 +202,7 @@ def test_errors(t : T?) {
     t |> equal(run_text("#if 1%0\n#endif\n#if ()\n#endif\n#if (1 : 2)\n#endif\n").diags,
                "E 1:6 remainder by zero in preprocessor expression | E 3:6 expected value in expression | E 5:8 ':' without preceding '?'")
     t |> equal(run_text("#if 1/0\n#endif\n#if (1\n#endif\n#if 1 +\n#endif\n#if\n#endif\n#if \"s\"\n#endif\n#if 1, 2\n#endif\n").diags,
-               "E 1:6 division by zero in preprocessor expression | E 3:6 expected ')' in preprocessor expression | E 5:7 expected value in expression | E 7:2 expected value in expression | E 9:5 invalid token at start of a preprocessor expression | E 11:6 expected end of line in preprocessor expression")
+               "E 1:6 division by zero in preprocessor expression | E 3:7 expected ')' in preprocessor expression | E 5:8 expected value in expression | E 7:4 expected value in expression | E 9:5 invalid token at start of a preprocessor expression | E 11:6 expected end of line in preprocessor expression")
 }
 
 [test(description = "the feature queries answer as clang under the linux dialect: a known name, a known-false one, and an unknown one each")]
@@ -244,7 +246,7 @@ def test_has_include(t : T?) {
     t |> equal(verdict("__has_include(<nope.h>)", files), "NO")
     t |> equal(run_text("#define HDR <there.h>\n#define linux 1\n#if __has_include(HDR) && !__has_include(<linux/x.h>)\nyes\n#endif\n", files).out, "yes")
     t |> equal(run_text("#if __has_include\n#endif\n#if __has_include(there.h)\n#endif\n").diags,
-               "E 1:5 missing '(' after '__has_include' | E 3:19 expected \"FILENAME\" or <FILENAME> | E 3:24 token is not a valid binary operator in a preprocessor subexpression")
+               "E 1:18 missing '(' after '__has_include' | E 1:18 expected value in expression | E 3:19 expected \"FILENAME\" or <FILENAME> | E 3:24 token is not a valid binary operator in a preprocessor subexpression")
     let next <- [("inc/a.h", "#if __has_include_next(<a.h>)\nnext\n#else\nnone\n#endif\n"), ("inc2/a.h", "")]
     var mem = new PpMemoryProvider()
     mem->add("main.c", "#include <a.h>\n")
@@ -337,9 +339,9 @@ def test_simple_escapes(t : T?) {
     pinned(t, [("'\\t' == 9 && '\\r' == 13 && '\\a' == 7 && '\\b' == 8 && '\\f' == 12 && '\\v' == 11", "YES")])
 }
 
-[test(description = "a delimited \\x\{...\} past the character type is clang's error at the literal")]
+[test(description = "a delimited \\x\{...\} past the character type is clang's error at its escape's backslash")]
 def test_delimited_escape_range_error(t : T?) {
-    t |> equal(run_text("#if '\\x\{100\}'\n#endif\n").diags, "E 1:5 hex escape sequence out of range")
+    t |> equal(run_text("#if '\\x\{100\}'\n#endif\n").diags, "E 1:6 hex escape sequence out of range")
 }
 
 [test(description = "a hex escape past the character type fails the constant in clang, so its #if group is skipped; an octal one only truncates")]
@@ -417,4 +419,36 @@ def test_queries_in_text(t : T?) {
                       "c __has_attribute(nonesuch) __building_module(x) __is_target_os(linux) __has_feature(c_alignas x)\n"))
     t |> equal(r.out, "a 1 202003L 1 1 1 b 0 1 0 1 1 c 0 0 1 1")
     t |> equal(r.diags, "E 3:96 missing ')' after 'c_alignas'")
+}
+
+[test(description = "an #if character constant's escapes are read as clang's literal parser reads them, each error and warning at its escape's backslash, a splice counted: an empty, malformed or unclosed delimited escape, a named one clang does not know, a \\U\{ and a \\x with no digits; the multi-character warning for any count but four, the too-long one only for a kept literal, a Unicode one with two characters clang's error (clang 22 -E)")]
+def test_char_escapes_placed_as_clang(t : T?) {
+    t |> equal(run_text(("#if '\\x\{\}' || '\\o' || '\\u\{3b1g\}' || '\\x\{41' || '\\N\{BOGUS\}' || '\\U\{3b1\}'\n#endif\n#if '\\x'\nz\n#endif\n" +
+                         "#if 'abcd' || 'abcde' || 'a\\q' || u'ab' || U'ab' || L'ab'\n#endif\n#if '\\u0001\\x100'\n#endif\n")).diags,
+               ("E 1:6 delimited escape sequence cannot be empty | E 3:6 \\x used with no following hex digits | W 6:15 multi-character character constant | " +
+                "W 6:15 character constant too long for its type | W 6:28 unknown escape sequence '\\q' | W 6:26 multi-character character constant | " +
+                "E 6:35 Unicode character literals may not contain multiple characters | E 8:6 universal character name refers to a control character | " +
+                "W 8:5 multi-character character constant"))
+    t |> equal(run_text("#if 1 + \\\n'\\q\\\n\\x\{\}'\n#endif\n").diags,
+               "W 2:2 unknown escape sequence '\\q' | E 3:1 delimited escape sequence cannot be empty | W 1:9 multi-character character constant")
+    t |> equal(run_text("#if 'abcdef' == 0\n#endif\n#if 'a\\U\{3b1\}' == 0\n#endif\n#if '\\q\\x\{\}abcdef' == 0\n#endif\n#if 'abcd'\n#endif\n").diags,
+               ("W 1:5 multi-character character constant | W 1:5 character constant too long for its type | E 3:7 \\U used with no following hex digits | " +
+                "W 3:5 multi-character character constant | W 5:6 unknown escape sequence '\\q' | E 5:8 delimited escape sequence cannot be empty | " +
+                "W 5:5 multi-character character constant"))
+}
+
+[test(description = "an #if number's error stands at the byte clang places it - an invalid digit at the digit, a suffix at its first byte, an exponent with no digits at its letter, a hex floating constant's missing significand or exponent past its digits - with clang's words for a floating constant's suffix and a hex one's; a suffix's bytes printed as clang prints source text; only a floating constant with a suffix clang takes is the floating-literal error at the token (clang 22 -E)")]
+def test_number_errors_placed_as_clang(t : T?) {
+    let cases <- ["09", "0b12", "0b", "1a", "0x", "1ul2", "07a", "1_0", "1e+", "0x1.8", "0x1.g", "0x.", "0x1p", "1..2", "1e5x", "0b1.", "0b1e1", "1.5ff", "1.5f16i",
+                  "0x1p1x", "1.5fi", "1\xcd\xb8"]
+    let text = join([for (c in cases); "#if {c}\n#endif\n"], "")
+    t |> equal(run_text(text).diags,
+               ("E 1:6 invalid digit '9' in octal constant | E 3:8 invalid digit '2' in binary constant | E 5:6 invalid digit 'b' in octal constant | " +
+                "E 7:6 invalid digit 'a' in decimal constant | E 9:6 invalid suffix 'x' on integer constant | E 11:6 invalid suffix 'ul2' on integer constant | " +
+                "E 13:7 invalid digit 'a' in octal constant | E 15:6 invalid suffix '_0' on integer constant | E 17:6 exponent has no digits | " +
+                "E 19:10 hexadecimal floating constant requires an exponent | E 21:9 hexadecimal floating constant requires an exponent | " +
+                "E 23:8 hexadecimal floating constant requires a significand | E 25:8 exponent has no digits | E 27:7 invalid suffix '.2' on floating constant | " +
+                "E 29:8 invalid suffix 'x' on floating constant | E 31:8 invalid suffix '.' on integer constant | E 33:8 invalid digit 'e' in binary constant | " +
+                "E 35:8 invalid suffix 'ff' on floating constant | E 37:5 floating point literal in preprocessor expression | " +
+                "E 39:10 invalid suffix 'x' on floating constant | E 41:5 floating point literal in preprocessor expression | E 43:6 invalid suffix '<U+0378>' on integer constant"))
 }

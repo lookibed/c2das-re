@@ -39,6 +39,11 @@ def test_simple(t : T?) {
                "(compound [(goto out) (continue) (break) (return -) (return (binary + (ident a) (int 1)))])")
 }
 
+[test(description = "a bad byte after an expression statement's expression is clang's error just past the expression: expected ';' after expression (clang 22 -fsyntax-only: probe fixup_b/C2/s.c)")]
+def test_bad_byte_after_expression(t : T?) {
+    t |> equal(stmt("\{ x @; \}"), "error: t.c:1:4: expected ';' after expression")
+}
+
 [test(description = "labels: a name, `case` with a constant expression and a GNU range, `default`, a run of labels each the statement of the one before, a label named like a typedef, attributes after a label, and a label at a block's end or before a declaration as clang takes them")]
 def test_labels(t : T?) {
     t |> equal(stmt("l: x;"), "(label l (expr_stmt (ident x)))")
@@ -142,11 +147,25 @@ def test_refusals(t : T?) {
     t |> equal(stmt("p = &&l;"), "error: t.c:1:5: a label address (&&label) is not parsed")
     t |> equal(stmt("\{ int g(void) \{ return 0; \} \}"), "error: t.c:1:15: a nested function definition is not parsed")
     t |> equal(stmt("\{ __attribute__((x)) x++; \}"), "error: t.c:1:3: a specifier list with no type specifier is not parsed")
-    t |> equal(stmt("asm(L\"nop\");"), "error: t.c:1:5: a prefixed string literal in an asm statement is not parsed")
-    t |> equal(stmt("asm(\"\" L\"nop\");"), "error: t.c:1:8: a prefixed string literal in an asm statement is not parsed")
-    t |> equal(stmt("asm(u8\"nop\");"), "error: t.c:1:5: a prefixed string literal in an asm statement is not parsed")
-    t |> equal(stmt("asm(\"\" : L\"=r\"(x));"), "error: t.c:1:10: a prefixed string literal in an asm statement is not parsed")
-    t |> equal(stmt("asm(\"\" ::: u\"memory\");"), "error: t.c:1:12: a prefixed string literal in an asm statement is not parsed")
+}
+
+[test(description = "an asm statement's template, constraints and clobbers take an ordinary or a raw string literal; a wide or Unicode one is clang's error at the token after it, two prefixes that differ the concatenation's error at the second (clang 22 -fsyntax-only)")]
+def test_asm_string_literals(t : T?) {
+    let cases = fixed_array(
+        ("asm(L\"nop\");", "t.c:1:11: cannot use wide string literal in 'asm'"),
+        ("asm(\"\" L\"nop\");", "t.c:1:14: cannot use wide string literal in 'asm'"),
+        ("asm(u8\"nop\");", "t.c:1:12: cannot use unicode string literal in 'asm'"),
+        ("asm(\"\" : L\"=r\"(x));", "t.c:1:15: cannot use wide string literal in 'asm'"),
+        ("asm(\"\" ::: u\"memory\");", "t.c:1:21: cannot use unicode string literal in 'asm'"),
+        ("asm(\"\" : [o] U\"=r\"(x));", "t.c:1:19: cannot use unicode string literal in 'asm'"),
+        ("asm(\"\" : \"=r\"(x) : u8\"r\"(y));", "t.c:1:25: cannot use unicode string literal in 'asm'"),
+        ("asm(LR\"(a)\");", "t.c:1:12: cannot use wide string literal in 'asm'"),
+        ("asm(u8\"a\" L\"b\");", "t.c:1:11: unsupported non-standard concatenation of string literals"))
+    for (c in cases) {
+        t |> equal(stmt(c._0), "error: {c._1}", c._0)
+    }
+    t |> success(!starts_with(stmt("asm(R\"(nop)\");"), "error"), stmt("asm(R\"(nop)\");"))
+    t |> success(!starts_with(stmt("asm(\"\" : \"=r\"(x) : \"r\"(y) : R\"(memory)\");"), "error"), stmt("asm(\"\" : \"=r\"(x) : \"r\"(y) : R\"(memory)\");"))
 }
 
 [test(description = "a malformed statement ends with a located error at each position: a block's end, each parenthesis, `while` after `do`, each `;` of a `for`, a label, a `case`, an asm statement's parts, and a declaration where a statement must stand")]
@@ -275,7 +294,8 @@ def test_audit_arms(t : T?) {
     t |> equal(stmt("\{ __extension__ __extension__ int x; \}"), "(compound [(decl 1 [(spec int)] [(init_decl (d_name x) - -)])])")
     t |> equal(stmt("\{ __attribute__((unused)) __attribute__((unused)); \}"),
                "(compound [(null [(attribute __attribute__((unused))) (attribute __attribute__((unused)))])])")
-    t |> equal(stmt("\{ __attribute__((unused)"), "error: t.c:1:25: expected ')' closing __attribute__, got end of input")
+    // clang refuses, probe: j2c_unclosed_stmt
+    t |> equal(stmt("\{ __attribute__((unused)"), "error: t.c:1:25: expected ')'")
     t |> equal(stmt("asm(\"\" : \"=r\"(x));"), "(asm 0 (string \"\") [(asm_operand - (string \"=r\") (ident x))] [] [])")
     t |> equal(stmt("for (_Static_assert(1);;) ;"), "(for (static_assert (int 1) -) - - (null))")
     t |> success(stmt("{repeat("if (1) ", 256)};") |> starts_with("(if (int 1) (if (int 1)"))

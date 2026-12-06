@@ -1,7 +1,7 @@
 # frontend Architecture - the `#if` evaluator
 
 Companion to `ARCHITECTURE.md` in this folder; section numbers are unique across the family
-(`ARCHITECTURE.md` holds sections 1 to 4, `ARCHITECTURE_PP.md` 5 to 13, 53 and 54,
+(`ARCHITECTURE.md` holds sections 1 to 4, `ARCHITECTURE_PP.md` 5 to 12, 53 and 54, `ARCHITECTURE_PP_PRAGMAS.md` 13,
 `ARCHITECTURE_PARSER.md` 14 to 22, `ARCHITECTURE_STATEMENTS.md` 23, `ARCHITECTURE_TYPES.md` 24 to
 28, `ARCHITECTURE_EXPAND.md` 29 to 37, `ARCHITECTURE_EXPRS.md` 38 to 45).
 
@@ -70,18 +70,22 @@ cast does; 64 or more shifts by 63 and warns; a signed value shifts arithmetical
 
 ## 49. Constants {#pp-eval-literals}
 
-An integer constant is a pp-number read as clang's `NumericLiteralParser`: decimal, octal after
+An integer constant is a pp-number read as clang's `NumericLiteralParser` by `pp_number_read`, which
+the C token reader calls too: decimal, octal after
 `0` or `0o` (C2y's prefix, before an octal digit), hex after `0x`, and binary after `0b` before a
 0 or 1, which clang takes under gnu17. A `.` or an exponent (`e` in decimal or octal, `p` in hex)
-makes it a floating constant, the error "floating point literal in preprocessor expression", or
-"exponent has no digits" when no digit follows the exponent and its sign; so does an imaginary
-`i` or `j` suffix. The suffix is `u` with one of `l` or `ll` in either case (`lL` not), `z`
+makes it a floating constant, the error "floating point literal in preprocessor expression", so
+does an imaginary `i` or `j` suffix, one of either anywhere in an integer's suffix; clang's earlier error stands instead - "exponent has no
+digits" at the exponent's letter, a hex one's "requires a significand" or "requires an exponent"
+past its digits, "invalid suffix '...' on floating constant" for a suffix other than one of `f`,
+`l`, `q`, `f16` and one of `i`, `j`. The suffix is `u` with one of `l` or `ll` in either case (`lL` not), `z`
 (size_t), or `wb` or `WB` (`_BitInt`), the `u` before or after; under the Microsoft extensions
 clang turns on for its MSVC targets (`PpEvalTarget.ms_extensions`), `i8`, `i16`, `i32`, `i64` or
 `i128` may end it, after a `u` alone. Anything else is "invalid suffix '...' on integer
 constant"; an 8 or 9 in an octal constant, a 2 to 9 in a binary one, and a letter `a` to `f`
 other than an exponent after any constant but a hex one is "invalid digit '...' in <base>
-constant". `wb` is clang's warning "'_BitInt' suffix for literals is a C23 extension"; `z` is its
+constant". Each error sits at the byte clang places it: an invalid digit at the digit, an invalid
+suffix at its first byte, its bytes printed as `ARCHITECTURE_UCN.md#pp-ucn-printing` says. `wb` is clang's warning "'_BitInt' suffix for literals is a C23 extension"; `z` is its
 error "'size_t' suffix for literals is a C++23 feature" with the value standing. `u` makes the
 constant unsigned, and so does a value with bit 63 set, a decimal one with clang's warning when
 its value is live; a
@@ -92,16 +96,20 @@ unterminated character constant.
 A character constant is read as clang's `CharLiteralParser`: the simple escapes and GNU's `\e`,
 octal of up to three digits, hex of any length, `\u` and `\U`, the delimited `\x{...}`,
 `\o{...}` and `\u{...}` clang takes as an extension, an unknown escape being its character with a
-warning; a named `\N{...}` is not read and fails the condition (section 52). A hex or delimited
-octal escape past its type fails the condition ("hex escape sequence out of range", "octal ..."),
-a plain octal one keeps its low bits with that error. A UCN fails it for a surrogate or a value past 0x10FFFF
+warning, and a named `\N{...}` (`pp_read_escape`, shared with a `#line` name). Each escape's error
+and warning sits at its backslash, an unknown name's at the name; a hex or delimited octal escape
+past its type, a malformed or empty delimited one fail the condition ("hex escape sequence out of
+range", "octal ..."), a plain octal one keeps its low bits with that error, and so do `\x` with no
+digit and a delimited `\x{` no `}` closes. A UCN fails it for a surrogate or a value past 0x10FFFF
 ("invalid universal character"), a control character, or a basic character other than `$`, `@`
 and `` ` ``, as C11 6.4.3 and clang refuse them. A plain constant's character is one byte, and a
 UTF-8 code point past ASCII or a UCN past 0x7F in it fails the condition ("character too large
 for enclosing character literal type"); an `L`, `u` or `U` constant takes the code point, and one
 past its type fails too.
 More than one character in a plain constant is a multi-character constant: each character's low
-byte shifted in, 32 bits kept (`'ab'` is 0x6162), the type `int`; in a wide one it is an error.
+byte shifted in, 32 bits kept (`'ab'` is 0x6162), the type `int`, clang's warning for any count but
+four and, past four in a constant no escape error dropped, "character constant too long for its
+type"; in a wide or Unicode one it is an error.
 The value is then the type's: a plain character is 8 bits, extended by the sign of `char`
 (unsigned under the dialects' `-funsigned-char`, so `'\377'` is 255 and `'\0' - 1 > 0` is true),
 and its intmax_t is unsigned when `char` is; `L` is `wchar_t`, 32-bit signed under `linux` and
@@ -117,7 +125,11 @@ A name left after expansion is 0, `true` and `false` among them (C has no such k
 macro and for a builtin name the expansion answers (`__FILE__`, `__LINE__`, `__COUNTER__`, the
 `__has_*` family; `pp_is_defined`), which `#ifdef`, `#ifndef`, `#elifdef` and `#elifndef` ask too,
 so `#ifdef __has_include` takes its group as in clang; an `#undef` of a builtin removes it from
-both. `__has_cpp_attribute` is C++'s alone: clang under C has no such builtin, so it is a name and
+both. A `defined` an object-like macro's body or a macro argument brings into the line is clang's
+warning "macro expansion producing 'defined' has undefined behavior" at the macro's use, given as
+`defined_value` reads its operand whole (`expanded_defined`, set by `expand_held_line`), so a
+malformed operand or an earlier error leaves it out as clang does; a function-like macro's body's
+is `-pedantic` only. `__has_cpp_attribute` is C++'s alone: clang under C has no such builtin, so it is a name and
 `__has_cpp_attribute(x)` the function-like error.
 
 `__has_include` and `__has_include_next` take `( "name" )` or `( < ... > )`, the angled form left
@@ -125,12 +137,14 @@ unexpanded by PP.3 and joined as `#include` joins it, or a macro that expands to
 directive layer searches as for `#include` and `#include_next` (`ARCHITECTURE_PP.md` section 8)
 and answers 1 when a file is found. `__has_embed` takes the same operand and answers 0 for no
 file, 2 for an empty one and 1 for another, clang's `__STDC_EMBED_*` values; its parameters are
-not read and fail the condition. Its file is looked up as clang's `LookupEmbedFile` looks it up,
+read as `#embed`'s (`ARCHITECTURE_EVAL_EMBED.md`). Its file is looked up as clang's `LookupEmbedFile` looks it up,
 never through the include path: an absolute name as it stands, a `"..."` one also from the
 working directory and the includer's directory, and the `--embed-dir` folders, which the dumper
 does not pass, so an angled relative name answers 0. An empty name in any of the three is clang's
 error "empty filename", at the `)` of `__has_include` and at the name of `__has_embed`, answering
-0 with the condition standing.
+0 with the condition standing. A query the line's end cuts off is clang's error at that end, and
+`#if` then misses its operand there too ("expected value in expression"), a query in the text not
+(`fail_at_end`); `__has_include_next` in the main file warns at its name before its operand.
 
 Every other query - `__has_builtin`, `__has_constexpr_builtin`, `__has_feature`,
 `__has_extension`, `__has_attribute`, `__has_c_attribute`, `__has_declspec_attribute`,

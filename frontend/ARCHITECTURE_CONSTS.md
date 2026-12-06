@@ -69,8 +69,8 @@ follows `&&`, `||` and `?:` past a deciding left operand. It finds no value in a
 variable that is not const, a call, an assignment or an increment, an integer division by zero,
 or the address of an object or a function (the evaluator holds an address, not a constant
 value). A read of a const object (whose initializer clang may fold), a dereference, a builtin's
-call, a negative shift count and an address used as anything but a pointer or a pointer-wide
-integer have answers the builder cannot give: refused. `compare/types/fixtures/constants.c`
+call and an address used as anything but a pointer or a pointer-wide integer have answers the
+builder cannot give: refused. `compare/types/fixtures/constants.c`
 holds the pinned clang's answers.
 
 ## 76. Static initializers {#c-consts-statics}
@@ -89,11 +89,57 @@ what the builder cannot decide - a const object's value, an address narrowed - i
 
 ## 77. A `case` value {#c-consts-case}
 
-A `case` label's value is clang's (`c_fold`: a narrowing cast, a GNU-folded overflow), held as
-Dumper A writes it: in the switch's promoted controlling type, but under an unsigned one a signed
-label keeps its own value where that type's width holds the held value as that signed value
-(`case -1:` and `case -2L:` under `unsigned` are -1 and -2, `case -5000000000LL:` is 3589934592),
-so both dumpers give one C-IR of a label. Two labels
-are duplicates when their values converted to the switch's promoted controlling type are equal,
-as clang compares them (`case 0` and `case 4294967296L` under an `int`), which is invalid C. A
-`case` outside a switch is invalid C.
+A `case` label's value is clang's (`c_fold` - through every cast and in the label's own width, so a
+narrowing cast, an overflow of a narrower type and unsigned 64-bit arithmetic fold as clang folds
+them), held as Dumper A writes it: in the switch's promoted controlling type, but under an unsigned
+one a signed label keeps its own value where that type's width holds the held value as that signed
+value (`case -1:` and `case -2L:` under `unsigned` are -1 and -2, `case -5000000000LL:` is
+3589934592), so both dumpers give one C-IR of a label. Two labels are duplicates when their values
+converted to the switch's promoted controlling type are equal, as clang compares them (`case 0` and
+`case 4294967296L` under an `int`), which is invalid C. A GNU range `case lo ... hi` keeps
+both ends converted to that type (`case_range`), compared unsigned under a 64-bit unsigned switch;
+an empty range labels nothing. A value two labels share is invalid C, placed as clang places it
+(`case_taken`): at the later of two values, at the range of a value and a range, at the
+higher-starting of two ranges, each at the label's first value. A `case` outside a switch is
+invalid C.
+
+## 109. A loop hint's count {#c-consts-loop-hints}
+
+A loop hint's count the parser read as an expression is checked where the builder lowers the loop
+after it, in the scope the hint stands in (`c_loop_hint_values`), as `Sema::CheckLoopHintExpr` checks
+it: a count of no integer type, or of `_Bool` or a character type, is "invalid argument of type
+'<T>'; expected an integer type"; one `c_fold` gives no value is "expression is not an integer
+constant expression" where clang's `CheckICE` (`ice_kind`) finds none: a variable, a call other than a
+builtin's that folds, an assignment, a cast other than an integer one or a floating constant's that fits,
+or an operand clang evaluates that holds a comma, a division by zero or `INT_MIN / -1`; such an operand
+left unevaluated by `?:`, `&&` or `||` is taken, a variable there is not. A `sizeof` of an array of
+variable length is no integer constant expression either: while a count is typed, an array size no
+integer constant expression gives an array of `C_VARIABLE_COUNT` elements, whose `sizeof` has
+no value and whose alignment is its element's. The error stands where clang's evaluator stops
+(`evaluation_stop`): at the `getExprLoc` of a part it cannot evaluate in its order of evaluation - a
+variable other than a static const one or an array, a call, an assignment, a variable-length
+`sizeof`, `__builtin_expect`'s first argument, a cast of an address to an integer narrower than the
+address, the left operand of `&&` or `||` - else at the count's first token, where a part it rejects
+with a note of its own (a division by zero, a difference of pointers into two objects,
+`pointer_base`) also leaves it. A count `CheckICE` takes has `c_fold`'s value, which every such count has; a negative one, or
+0 where the hint takes no 0, is "invalid value '<v>'; must be positive", and one past 31 bits "value
+'<v>' is too large", an unsigned one printed unsigned. The type and value errors stand where clang's
+`getExprLoc` puts the count: a binary operator's operator, else its first token. A `#pragma unroll`
+or `unroll_and_jam` count of 0 or 1 is a `disable`, as a literal one is. The counts are checked before
+the loop is built and the hints' options, as the parser checks them (`c_loop_hint_conflict`), once it
+is built, as clang checks a count at its hint and the options after the loop. Each error is clang's
+text at clang's place (`c_clang_error`).
+
+## 118. Shifts past the width {#c-consts-wide-shifts}
+
+A shift whose count is below 0 or past its promoted left operand's width less one folds in clang's
+evaluator to a value (`ARCHITECTURE_EXPRS.md#c-exprs-constants`), and clang's code generation writes that value where it
+writes a constant: a static object's initializer, an automatic `const` scalar's, an automatic
+array's or record's whose items all fold (`c_fold_constants`; `__builtin_expect` folds to its first
+argument in an automatic one, as in an evaluated constant). das's run-time shift masks the count
+to the width instead, so `fold_item` hands each such shift on as its folded value's literal of the
+shift's type (`wide_shifts_folded`), under casts, operators and an address's index alike; the rest
+of the item stays as written. An enumerator, a case label and an array size take the folded value
+already. An automatic shift computed at run time stays as written: clang's code there has no
+defined value.
+

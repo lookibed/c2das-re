@@ -7,7 +7,7 @@ Companion to `ARCHITECTURE.md` in this folder, its section 8.
 `--pp6` is the expansion oracle of section 5 over every corpus, with `gcc -E` as a second
 reference. `--fast` names the fixtures, the own headers, c-testsuite and the committed lists of
 the oracle's own fixtures, which need no fetch (`corpus/pp6.txt`, `std.txt`, `hideset.txt`,
-`hideset2.txt`; `PP6_FAST`); `--full` adds gcc-torture, every project's units - Lua under its
+`hideset2.txt`, `pragma_operands.txt` - pragmas whose operands come from a macro; `PP6_FAST`); `--full` adds gcc-torture, every project's units - Lua under its
 sidecar's defines, PureDOOM's units and host and chibicc's units under theirs, the Rust checkout's
 projects (each translation unit and its bench twin under `clang_args` and both sides' defines) -
 and every other list of `corpus/`: mcpp's `n.*`, `e.*`, `i.*` and `u.*`, `gcc.dg/cpp` with
@@ -42,7 +42,7 @@ unit must be clean, and neither list excuses anything.
 
 clang's `-E` consumes `#pragma GCC system_header` and `#pragma GCC dependency` and prints no line
 for them, and the preprocessor's ledger keeps them as it keeps every pragma
-(`frontend/ARCHITECTURE_PP.md#pp-pragmas`), so the oracle counts them on neither side
+(`frontend/ARCHITECTURE_PP_PRAGMAS.md#pp-pragmas`), so the oracle counts them on neither side
 (`clang_consumes_pragma`).
 
 A unit's difference line is gcc's part - clang's and gcc's first difference, `clang refuses, gcc
@@ -50,7 +50,8 @@ accepts`, `gcc agrees with clang` or `gcc refuses` - then the preprocessor's (`p
 first difference from clang, that it accepts what clang refuses, where both first errors stand,
 its first error, or its pragma count (`pp6_difference`). `implementation_defined.txt` holds a path
 suffix, a tab and that line; `known_differences.txt` - the preprocessor's own differences on the
-corpus lists, its debt - a path suffix, the line and its cause, tab-separated. Both pin the line:
+corpus lists, its debt - a path suffix, the line and its cause, tab-separated (`--known-differences`
+reads another file in its place, the way a test pins the class with no debt committed). Both pin the line:
 an entry passes its unit only when the run gives that line (`count_pp6`), so a listed unit whose
 difference changed fails, printed with the line that lists it now (`list it:`, `known
 difference:`). Both fail closed: an implementation-defined unit or a difference neither names
@@ -67,17 +68,12 @@ gcc runs only on a unit that is not clean, and a `gcc-14` whose `-dumpfullversio
 set as its `pp-oracle` gate and the `--full` set as its `pp-oracle-full` lane, `--check-lists`
 first, each corpus `--print-corpora` names in a process of its own.
 
-Open points - corpora that compare nothing yet. chibicc's ten units all stop at `<glob.h>` and
-`<libgen.h>`, which the own header set lacks, so `reference_failures.txt` lists every one and the
-strict corpus compares no token. sqlite's amalgamation stops at `<pthread.h>` and its shell at
+Open points - corpora that compare nothing yet. sqlite's amalgamation stops at `<pthread.h>` and its shell at
 `<pwd.h>`, and p99's unit at `<iso646.h>`; clang and gcc stop there too, so each is refused by
 both. `<iso646.h>` is a standard header (C95) the own set is to add; the others are POSIX headers
 outside it by decision.
 
 A NUL byte inside a literal is a token clang's lexer and the preprocessor both keep whole (a
-`string_literal` of the byte's quotes), and `clang -E` prints it; but a das string ends at its first
-NUL, so the oracle's capture of clang's `-dump-tokens` text stops at the byte and each spelling of
-the preprocessor's ends there. A unit holding one compares no clang token past it: its difference
-is the oracle's reading, not the preprocessor's, and `known_differences.txt` names it as that
-(`warning-zero-in-literals-1.c`). The capture (`run_and_capture`) and the spellings (`pp_spelling`)
-are das strings; the copy `clang_output_tokens` dumps for a `#` line is written from the bytes.
+`string_literal` of the byte's quotes), and `clang -E` prints it; elsewhere both read it as
+whitespace. Each side reaches the comparison through the oracle's text (`ARCHITECTURE.md#flags`), so
+a unit holding one compares past it like any other byte.

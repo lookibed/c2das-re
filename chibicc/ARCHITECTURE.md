@@ -17,9 +17,9 @@ inside daslang, with no clang.
   over-indexed or padded record.
 - `tests/test_chibicc.das` - converts the fetched program and compares the converted compiler's
   `-S` and `-E` output of one C file with the native compiler's, byte for byte. It skips, with
-  the reason, when the fetch is absent, when the checkout is at another commit than the pin, and
-  while `chibicc.h` includes a header outside the own libc header set (section 5); it removes the
-  temp folder it converts in.
+  the reason, when the fetch is absent and when the checkout is at another commit than the pin;
+  it fails, naming them, on headers of `chibicc.h` outside the own libc header set (section 5); it
+  removes the temp folder it converts in.
 
 ## 2. The program
 
@@ -81,9 +81,9 @@ default one.
 
 Dumper A reads only the own libc headers (`frontend/include/`, under `-nostdinc`), the C library
 the suites and the projects use; the set holds no POSIX-only header, and chibicc is no
-acceptance project that would widen it. `chibicc.h`, which every unit includes, includes
-`<glob.h>`, `<libgen.h>`, `<stdnoreturn.h>` and `<sys/wait.h>`, none of them in the set, so
-Dumper A refuses each unit at that include and the conversion test skips with the headers named
-(phase never). The port's patch already removes every call those headers declare (`glob`,
-`dirname` and `basename` through `host.c`, the process calls); a patch that also drops the four
-includes is what would let the test run again.
+acceptance project that would widen it. Upstream's `chibicc.h`, which every unit includes,
+includes `<glob.h>`, `<libgen.h>` and `<sys/wait.h>`, none of them in the set. The port's patch
+removes every call they declare (`glob`, `dirname` and `basename` through `host.c`, the process
+calls) and the three includes with them. `<stdnoreturn.h>` is the C11 header of `noreturn`,
+which `chibicc.h` uses, and the own set holds it. So every unit converts, and the conversion
+test fails, rather than skips, on a header of `chibicc.h` outside the set.

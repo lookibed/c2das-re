@@ -1,0 +1,11 @@
+--- a/converter/dumper_a.das
++++ b/converter/dumper_a.das
+@@ -3589,7 +3589,7 @@
+         return <- d
+     }
+     var out : string
+-    var dump_args <- [clang, "-Xclang", "-ast-dump=json", "-fsyntax-only", "-w", "-funsigned-char", NO_CTYPE_MACROS, "-target", target.triple]
++    var dump_args <- [clang, "-Xclang", "-ast-dump=json", "-fsyntax-only", "-w", "-funsigned-char", NO_CTYPE_MACROS, "-target", target.triple, "-fmacro-prefix-map={d.program_dir}="]
+     dump_args |> push_from(flags, [c_path])
+     let rc = run_and_capture(dump_args, out, 120.0)
+     if (rc != 0) {

@@ -46,28 +46,6 @@ def private new_tag(var b : CTypes; kind, name : string) : int {
     return c_pool_type(b, t)
 }
 
-// the value of integer literal spelling `s` (decimal, octal or hexadecimal, a suffix aside); -1 for
-// any other spelling
-def private literal_value(s : string) : int {
-    let lower = to_lower(s)
-    var end = length(lower)
-    peek_data(lower) $(text) {
-        while (end > 0 && (text[end - 1] == uint8('u') || text[end - 1] == uint8('l'))) {
-            end--
-        }
-    }
-    let digits = slice(lower, 0, end)
-    let hex = starts_with(digits, "0x")
-    let base = hex ? 16 : starts_with(digits, "0") && length(digits) > 1 ? 8 : 10
-    var v = 0
-    for (ch in hex ? slice(digits, 2) : digits) {
-        let d = is_number(ch) ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : 99
-        return -1 if (d >= base || v > 0x7FFFFFF)
-        v = v * base + d
-    }
-    return empty(digits) ? -1 : v
-}
-
 // whether an attribute of list `at` holds the word `word`
 def private has_word(p : CParser; at : int; word : string) : bool {
     var n = at
@@ -83,9 +61,27 @@ def private has_word(p : CParser; at : int; word : string) : bool {
     return false
 }
 
+//! The alignment the `aligned` attribute named at token `t` asks for: its argument folded by the
+//! integer constant evaluator, 16 with none; 0 from 2^29 bytes on, as clang holds an alignment in
+//! bits in 32 bits, and for a negative one, clang's error before it; -1 with the error set for an argument of no integer constant.
+[arch(at="ARCHITECTURE_RECORDS.md#c-records-attributes")]
+def c_aligned_value(var b : CTypes; var p : CParser; t : int) : int {
+    var v = 16l
+    if (c_spelling(p.unit, t + 1) == "(" && c_spelling(p.unit, t + 2) != ")") {
+        var ty = -1
+        let value = p.attribute_values?[t + 2] ?? -1
+        if (value < 0 || !invoke(b.fold_type, b, p, value, v, ty)) {
+            c_refuse(b, p, t, "an `aligned` attribute of other than an integer constant")
+            return -1
+        }
+    }
+    return v >= 536870912l || v < 0l ? 0 : int(v)
+}
+
 //! What the attributes of list `at` say of a layout: `packed`, and the largest `aligned(N)`
-//! (`aligned` alone is 16, x86-64's largest alignment). False with the error set for an `aligned`
-//! of other than an integer literal and for an attribute that changes a type.
+//! (`aligned` alone is 16, x86-64's largest alignment, `aligned()` too); an argument is the
+//! expression the parser keeps, folded by the integer constant evaluator. False with the error set
+//! for an `aligned` of no integer constant and for an attribute that changes a type.
 [arch(at="ARCHITECTURE_RECORDS.md#c-records-attributes")]
 def c_layout_attributes(var b : CTypes; var p : CParser; at : int; var packed : bool&; var aligned : int&) : bool {
     return false if (!c_plain_attributes(b, p, at))
@@ -98,14 +94,8 @@ def c_layout_attributes(var b : CTypes; var p : CParser; at : int; var packed : 
                 if (word == "packed" || word == "__packed__") {
                     packed = true
                 } elif (word == "aligned" || word == "__aligned__") {
-                    var v = 16
-                    if (t + 1 <= node.b && c_spelling(p.unit, t + 1) == "(") {
-                        v = t + 3 <= node.b && c_spelling(p.unit, t + 3) == ")" ? literal_value(c_spelling(p.unit, t + 2)) : -1
-                        if (v < 0) {
-                            c_refuse(b, p, t, "an `aligned` attribute of other than an integer literal")
-                            return false
-                        }
-                    }
+                    let v = c_aligned_value(b, p, t)
+                    return false if (v < 0)
                     aligned = max(aligned, v)
                 }
             }
@@ -174,25 +164,23 @@ def private required_align(b : CTypes; t : int) : int {
     return req
 }
 
-// whether pool type `t` is linux's x87 `long double` or an array of them, whose `long double` is
-// 16 bytes aligned to 16 in a record, where the C-IR's type and `sizeof` have 8
-def private is_x87(b : CTypes; t : int) : bool {
-    var u = b.unqualified[t]
-    while (b.pool[u].k == "array") {
-        u = b.unqualified[b.pool[u].elem]
+// the alignment an `ms_struct` record gives a member that is no bit-field, before `packed`, its
+// `aligned` and `#pragma pack`: at least the size of its element type when that is an integer or
+// floating type of a power-of-two size, through typedefs and arrays, as clang's record layout rounds
+// it up there; 0 for any other type
+def private ms_builtin_align(b : CTypes; t : int) : int {
+    var elem = b.unqualified[t]
+    while (b.pool[elem].k == "array") {
+        elem = b.unqualified[b.pool[elem].elem]
     }
-    return !is_msvc(b.tu.target) && b.pool[u].k == "float" && b.pool[u].spell == "long double"
-}
-
-// the bytes clang lays a member of pool type `t` out in: an x87 `long double`'s 16
-def private member_size(b : CTypes; t : int) : int64 {
-    let size = c_type_size(b, t)
-    return is_x87(b, t) && size > 0l ? size * 2l : size
+    return 0 if (b.pool[elem].k != "int" && b.pool[elem].k != "float")
+    let size = c_type_size(b, elem)
+    return size > 0l && (size & (size - 1l)) == 0l ? int(size) : 0
 }
 
 // the alignment clang gives a member of pool type `t` below any `aligned` typedef: an x87 `long
 // double`'s 16
-def private member_align(b : CTypes; t : int) : int => is_x87(b, t) ? 16 : max(c_type_align(b, t), 1)
+def private member_align(b : CTypes; t : int) : int => c_is_x87(b, t) ? 16 : max(c_type_align(b, t), 1)
 
 //! The `aligned` value a typedef declaration's specifier list `specs` and its init-declarator's
 //! attribute list `attrs` give it, 0 for none; -1 with the error set for one the builder refuses.
@@ -248,6 +236,28 @@ def private typedef_name_alignment(var b : CTypes; var p : CParser; sym : int) :
 }
 
 // the field and the layout member of one member of type `t`, named `name` ("" for an unnamed
+// the width `v` of member declarator `node` of member declaration `md`, a bit-field of type `t`,
+// checked as clang's Sema checks it where it reads the member: its error at the member's name, or at
+// the declaration for an unnamed one
+def private width_checked(var b : CTypes; var p : CParser; md, node : CNodeRec; t : int; v : int64) : bool {
+    let sym = node.a >= 0 ? c_declarator_name(p.ast, node.a) : -1
+    let named = sym >= 0
+    let at = named ? c_where(p.unit, c_declarator_name_tok(p.ast, node.a)) : c_where(p.unit, md.tok)
+    let u = b.unqualified[t]
+    let bits = b.pool[u].k == "int" && b.pool[u].spell == "_Bool" ? 1l : c_type_size(b, t) * 8l
+    let name = named ? "bit-field '{c_symbol_text(p.unit, sym)}'" : "anonymous bit-field"
+    if (v < 0l) {
+        c_clang_error(b, at, "{name} has negative width ({v})")
+    } elif (v == 0l && named) {
+        c_clang_error(b, at, "named bit-field '{c_symbol_text(p.unit, sym)}' has zero width")
+    } elif (v > bits) {
+        let what = named ? "width of bit-field '{c_symbol_text(p.unit, sym)}' ({v} bits)" : "width of anonymous bit-field ({v} bits)"
+        let unit = bits == 1l ? "bit" : "bits"
+        c_clang_error(b, at, "{what} exceeds the width of its type ({bits} {unit})")
+    }
+    return empty(b.err)
+}
+
 // bitfield and an anonymous member), of bit width `width` (-1 for no bitfield), declared at
 // token `tok` with the attributes `packed` and `aligned`, what an `aligned` typedef makes of `t`
 // `aligns` (`c_typedef_alignment`): linux lays the member out by its alignment, msvc by the type's
@@ -257,8 +267,9 @@ def private add_member(var b : CTypes; var p : CParser; t : int; name : string; 
     c_tag_complete(b, p)
     let u = b.unqualified[t]
     let flexible = width < 0 && b.pool[u].k == "array" && b.pool[u].count < 0
-    let align = aligns.x <= 0 ? member_align(b, t) : is_msvc(b.tu.target) ? aligns.y : aligns.x
-    var m = CLayoutMember(name = name, size = member_size(b, t), align = align, is_bitfield = width >= 0, width = max(width, 0), is_flexible = flexible, packed = packed, aligned = aligned, required_align = max(required_align(b, t), aligns.x), at = c_where(p.unit, tok))
+    let typed = aligns.x <= 0 ? member_align(b, t) : is_msvc(b.tu.target) ? aligns.y : aligns.x
+    let align = rec.ms_struct && width < 0 ? max(typed, ms_builtin_align(b, t)) : typed
+    var m = CLayoutMember(name = name, size = c_clang_size(b, t), align = align, is_bitfield = width >= 0, width = max(width, 0), is_flexible = flexible, packed = packed, aligned = aligned, required_align = max(required_align(b, t), aligns.x), at = c_where(p.unit, tok))
     rec.members |> push(m)
     var f = CirField(name = name, t = t, is_bitfield = width >= 0, bit_w = max(width, 0))
     f.dims <- dims
@@ -268,14 +279,41 @@ def private add_member(var b : CTypes; var p : CParser; t : int; name : string; 
 // member declaration `m` of a record into `fields` and `rec`: its specifiers' type, then each
 // member declarator's type, name and bit width; one with no declarator is an anonymous member,
 // a record with no tag; false with the error set for any other member it does not type
+// the first type-changing attribute of member declaration `m`, its specifiers' or a declarator's,
+// x -1 for none (Dumper A refuses the type's spelling at the record's tag); y where it stands
+// (`c_type_attribute_at`), z the member declarator it is judged with
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private member_type_attribute(p : CParser; m : int) : int3 {
+    var found = c_type_attribute_at(p, p.ast.nodes[m].a, -1, -1)
+    var x = p.ast.nodes[m].b
+    var d = p.ast.nodes[m].b >= 0 ? p.ast.nodes[p.ast.nodes[m].b].a : -1
+    while (x >= 0 && found.x < 0) {
+        found = c_type_attribute_at(p, -1, p.ast.nodes[x].c, p.ast.nodes[x].a)
+        d = p.ast.nodes[x].a
+        x = p.ast.nodes[x].next
+    }
+    return int3(found.x, found.y, d)
+}
+
 [arch(at="ARCHITECTURE_RECORDS.md#c-records-members")]
-def private member_declaration(var b : CTypes; var p : CParser; m : int; var fields : array<CirField>; var rec : CLayoutRecord) : bool {
+def private member_declaration(var b : CTypes; var p : CParser; m, tag : int; var fields : array<CirField>; var rec : CLayoutRecord) : bool {
     let md = p.ast.nodes[m]
+    let typed = member_type_attribute(p, m)
+    if (typed.x >= 0) {
+        let error = c_type_attribute_error(b, p, typed.xy, md.a, typed.z)
+        if (error.at >= 0) {
+            c_clang_error(b, c_where(p.unit, error.at), error.what)
+            return false
+        }
+        c_refuse(b, p, tag, "the attribute '{c_spelling(p.unit, typed.x)}', which changes a type,")
+        return false
+    }
     let base = c_specifier_type(b, p, md.a)
     return false if (base < 0)
     var packed = false
     var aligned = 0
-    return false if (!c_layout_attributes(b, p, md.a, packed, aligned))
+    let member = CAttrDecl(site = CAttrSite.MEMBER)
+    return false if (!c_judged_attributes(b, p, md.a, -1, member) || !c_layout_attributes(b, p, md.a, packed, aligned))
     if (md.b < 0) {
         let u = b.unqualified[base]
         var spec = md.a
@@ -297,7 +335,7 @@ def private member_declaration(var b : CTypes; var p : CParser; m : int; var fie
         return false if (t < 0)
         var own_packed = packed
         var own_aligned = aligned
-        return false if (!c_layout_attributes(b, p, node.c, own_packed, own_aligned))
+        return false if (!c_judged_attributes(b, p, node.c, -1, member) || !c_layout_attributes(b, p, node.c, own_packed, own_aligned))
         var width = -1
         if (node.b >= 0) {
             let k = b.pool[b.unqualified[t]].k
@@ -305,10 +343,11 @@ def private member_declaration(var b : CTypes; var p : CParser; m : int; var fie
             if (k != "int" && k != "enum") {
                 c_refuse(b, p, node.tok, "a bit-field of other than an integer type")
                 return false
-            } elif (!invoke(b.fold, b, p, node.b, v) || v < 0l || v > 64l) {
-                c_refuse(b, p, p.ast.nodes[node.b].tok, "a bit-field width other than an integer constant from 0 to 64")
+            } elif (!invoke(b.fold, b, p, node.b, v)) {
+                c_refuse(b, p, p.ast.nodes[node.b].tok, "a bit-field width other than an integer constant")
                 return false
             }
+            return false if (!width_checked(b, p, md, node, t, v))
             width = int(v)
         }
         let sym = node.a >= 0 ? c_declarator_name(p.ast, node.a) : -1
@@ -320,10 +359,8 @@ def private member_declaration(var b : CTypes; var p : CParser; m : int; var fie
     return true
 }
 
-// the `#pragma pack` value in force at token `tok`: the alignment the last pack entry before it
-// leaves (the entries lie in token order), 0 - the target's default - before the first
-[arch(at="ARCHITECTURE_RECORDS.md#c-records-attributes")]
-def private pack_at(p : CParser; tok : int) : int {
+// the last pack ledger entry before token `tok` (the entries lie in token order), -1 before the first
+def private pack_entry_at(p : CParser; tok : int) : int {
     var lo = 0
     var hi = length(p.unit.pp.packs)
     while (lo < hi) {
@@ -334,7 +371,22 @@ def private pack_at(p : CParser; tok : int) : int {
             hi = mid
         }
     }
-    return lo == 0 ? 0 : p.unit.pp.packs[lo - 1].current
+    return lo - 1
+}
+
+// the `#pragma pack` value in force at token `tok`: the alignment the last pack entry before it
+// leaves, 0 - the target's default - before the first
+[arch(at="ARCHITECTURE_RECORDS.md#c-records-attributes")]
+def private pack_at(p : CParser; tok : int) : int {
+    let k = pack_entry_at(p, tok)
+    return k < 0 ? 0 : p.unit.pp.packs[k].current
+}
+
+// whether `#pragma ms_struct on` is in force at token `tok`
+[arch(at="ARCHITECTURE_RECORDS.md#c-records-attributes")]
+def private ms_struct_at(p : CParser; tok : int) : bool {
+    let k = pack_entry_at(p, tok)
+    return k >= 0 && p.unit.pp.packs[k].ms_on
 }
 
 // record specifier `n`'s body built into pool record `pt`: its fields in order, then its layout
@@ -348,19 +400,21 @@ def private build_record(var b : CTypes; var p : CParser; n, pt : int) : bool {
         c_refuse(b, p, node.tok, "glibc's `struct __jmp_buf_tag`, which the C-IR holds as the opaque `jmp_buf`,")
         return false
     }
-    if (in_library_file(b, p, node.tok)) {
+    let library = in_library_file(b, p, node.tok)
+    if (library) {
         b.library_tags[pt] = true
     }
     var rec = CLayoutRecord(dialect = is_msvc(b.tu.target) ? "msvc" : "linux", is_union = node.op == int(CTok.UNION), pack = pack_at(p, node.tok), at = c_where(p.unit, node.tok))
-    return false if (!c_layout_attributes(b, p, node.d, rec.packed, rec.aligned))
-    rec.ms_struct = has_word(p, node.d, "ms_struct") || has_word(p, node.d, "__ms_struct__")
+    let judged = library || c_judged_attributes(b, p, node.d, -1, CAttrDecl(site = rec.is_union ? CAttrSite.UNION : CAttrSite.OTHER))
+    return false if (!judged || !c_layout_attributes(b, p, node.d, rec.packed, rec.aligned))
+    rec.ms_struct = has_word(p, node.d, "ms_struct") || has_word(p, node.d, "__ms_struct__") || ms_struct_at(p, node.tok)
     var fields : array<CirField>
     // every caller has raised `defining`: a member's own definition is built where it stands
     var m = node.c
     var ok = true
     while (ok && m >= 0) {
         if (p.ast.nodes[m].kind == CNode.MEMBER_DECL) {
-            ok = member_declaration(b, p, m, fields, rec)
+            ok = member_declaration(b, p, m, tag_token(p, node), fields, rec)
         }
         m = p.ast.nodes[m].next
     }
@@ -388,6 +442,21 @@ def private as_int(v : int64) : int64 {
 // linux `unsigned int` with no negative value, else `int`. An enumerator is an `int`, or under
 // linux the enum's `unsigned int` when a value is past INT_MAX; false with the error set for a
 // value that is no integer constant expression or no type of 32 bits holds
+// the token of tag node `node`'s name, past the attributes written before it; its keyword's for
+// a tag with no name
+def private tag_token(p : CParser; node : CNodeRec) : int {
+    return node.tok if (node.a < 0)
+    var t = node.tok + 1
+    var n = node.d
+    while (n >= 0) {
+        if (p.ast.nodes[n].a == t) {
+            t = p.ast.nodes[n].b + 1
+        }
+        n = p.ast.nodes[n].next
+    }
+    return t
+}
+
 [arch(at="ARCHITECTURE_RECORDS.md#c-records-enums")]
 def private build_enum(var b : CTypes; var p : CParser; n, pt : int) : bool {
     b.tag_built[n] = pt
@@ -399,7 +468,7 @@ def private build_enum(var b : CTypes; var p : CParser; n, pt : int) : bool {
     var aligned = 0
     return false if (!c_layout_attributes(b, p, node.d, packed, aligned))
     if (packed || aligned != 0) {
-        c_refuse(b, p, node.tok, "a packed or aligned enum")
+        c_refuse(b, p, tag_token(p, node), "a packed or aligned enum")
         return false
     }
     let msvc = is_msvc(b.tu.target)

@@ -29,6 +29,8 @@ def private is_int(r : CIr; t : int) : bool => kind_of(r, t) == "int" || kind_of
 
 def private is_float(r : CIr; t : int) : bool => kind_of(r, t) == "float"
 
+def private is_bool(r : CIr; t : int) : bool => kind_of(r, t) == "int" && r.pool[r.unqualified[t]].spell == "_Bool"
+
 def private is_ptr(r : CIr; t : int) : bool => kind_of(r, t) == "ptr"
 
 // whether an object of pool type `t` is const-qualified: its own qualifiers, or an array's element's
@@ -38,13 +40,6 @@ def private is_const(r : CIr; t : int) : bool {
     return r.pool[u].k == "array" && is_const(r, r.pool[u].elem)
 }
 
-// whether pool type `t` is linux's `long double`, x87's type, whose alignment clang gives as 16
-// where the C-IR's 64-bit model gives 8; an array's element counts
-def private is_x87(r : CIr; t : int) : bool {
-    let u = r.unqualified[t]
-    return is_x87(r, r.pool[u].elem) if (r.pool[u].k == "array")
-    return !is_msvc(r.tu.target) && r.pool[u].k == "float" && r.pool[u].spell == "long double"
-}
 
 //! The C-IR of an `offsetof`, `_Alignof`, `__alignof__` or `__builtin_types_compatible_p` node, or
 //! of a `__builtin_constant_p` call, at parser node `n`; null with the error set.
@@ -206,16 +201,16 @@ def private alignof_node(var r : CIr; var p : CParser; node : CNodeRec) : CirExp
     }
     if (align < 0) {
         align = c_type_align(r, of_t)
-        if (align < 0 || kind_of(r, of_t) == "func" || (kind_of(r, of_t) == "array" && r.pool[unq(r, of_t)].count < 0)) {
+        if (align < 0 || kind_of(r, of_t) == "func" || (kind_of(r, of_t) == "array" && r.pool[unq(r, of_t)].count == -1)) {
             delete_expr(operand)
             c_refuse(r, p, node.tok, "an alignment of a type without one")
             return null
-        } elif (is_x87(r, of_t) && !gnu) {
+        } elif (c_is_x87(r, of_t) && !gnu) {
             delete_expr(operand)
             c_refuse(r, p, node.tok, "`_Alignof` of linux's `long double`", ": clang's 16 is not the 8 Dumper A gives from the C-IR's 64-bit type")
             return null
         }
-        align = is_x87(r, of_t) ? 16 : align
+        align = c_is_x87(r, of_t) ? 16 : align
     }
     return new CirExpr(e = "alignof_v", t = c_size_t(r), trait_v = uint64(align), of_t = of_t, a = operand)
 }
@@ -359,6 +354,7 @@ def private constant_p_node(var r : CIr; var p : CParser; node : CNodeRec) : Cir
 let private NO_STATIC = 0
 let private BLOCK_STATIC = 1
 let private FILE_STATIC = 2
+let private AUTOMATIC = 3   //!< an automatic object's initializer clang's code generation writes as a constant: a block static's rules, with `__builtin_expect` its first argument
 
 // the verdict of clang's evaluator on value `x`, evaluated for `statics`: in a static object's
 // initializer the address of an automatic object is no constant
@@ -377,8 +373,12 @@ def private fold_state(r : CIr; x : CirExpr?; statics : int) : Fold {
         let c = fold_state(r, x.c, statics)
         return c if (c == Fold.fails)
         var v = 0l
-        return Fold.unsure if (c != Fold.folds || !c_fold(r, x.c, v))
-        return fold_state(r, v != 0l ? x.a : x.b, statics)
+        var f : CFloatValue
+        let known = is_float(r, x.c.t) ? c_fold_float(r, x.c, f) : c_fold(r, x.c, v)
+        return Fold.unsure if (c != Fold.folds || !known)
+        return fold_state(r, (is_float(r, x.c.t) ? c_float_nonzero(f) : v != 0l) ? x.a : x.b, statics)
+    } elif (e == "call" && (statics == NO_STATIC || statics == AUTOMATIC) && c_is_expect(x)) {
+        return fold_state(r, x.args[0], statics)
     } elif (e == "call") {
         // a builtin can fold; a function never does
         return x.fn != null && x.fn.e == "cast" && x.fn.a != null && x.fn.a.e == "ref" && starts_with(x.fn.a.name, "__builtin_") ? Fold.unsure : Fold.fails
@@ -408,7 +408,8 @@ def private cast_state(r : CIr; x : CirExpr?; statics : int) : Fold {
         return a == Fold.fails ? a : a == Fold.address && wide ? Fold.address : Fold.unsure
     } elif (ck == "FloatingToIntegral") {
         var v = 0l
-        return a == Fold.fails ? a : c_fold(r, x, v) ? Fold.folds : Fold.unsure
+        // a static object's value the integer type does not hold clang writes clamped (`saturated`)
+        return a == Fold.fails ? a : c_fold(r, x, v) || (statics != NO_STATIC && saturated(r, x, v)) ? Fold.folds : Fold.unsure
     } elif (ck == "IntegralCast" || ck == "IntegralToBoolean" || ck == "IntegralToFloating" || ck == "FloatingCast" || ck == "FloatingToBoolean") {
         return a == Fold.folds || a == Fold.fails ? a : Fold.unsure
     }
@@ -454,7 +455,7 @@ def private binary_state(r : CIr; x : CirExpr?; statics : int) : Fold {
         return Fold.unsure if (!c_fold(r, x.b, d))
         return d == 0l ? Fold.fails : Fold.folds
     } elif (op == "shl" || op == "shr") {
-        return c_fold(r, x.b, d) && d >= 0l ? Fold.folds : Fold.unsure
+        return c_fold(r, x.b, d) ? Fold.folds : Fold.unsure
     }
     return Fold.folds
 }
@@ -463,6 +464,7 @@ def private binary_state(r : CIr; x : CirExpr?; statics : int) : Fold {
 def private read_state(r : CIr; x : CirExpr?; statics : int) : Fold {
     if (x.e == "ref") {
         // a const object's initializer clang may fold; any other object's value it does not know
+        return Fold.folds if (is_float(r, x.t) && c_reads_folded_const(r, x))
         return is_const(r, x.t) ? Fold.unsure : Fold.fails
     } elif (x.e == "member") {
         let base = x.arrow ? fold_state(r, x.base, statics) : Fold.unsure
@@ -560,6 +562,161 @@ def private initializer_state(r : CIr; x : CirExpr?; statics : int) : Fold {
     return s
 }
 
+// whether `x` holds a floating operation or conversion clang's code generation folds: any floating
+// node but a literal alone
+def private holds_floating_op(r : CIr; x : CirExpr?) : bool {
+    return false if (x == null || x.e == "float_lit")
+    return true if (is_float(r, x.t) || (x.a != null && x.e == "cast" && is_float(r, x.a.t)))
+    return holds_floating_op(r, x.a) || holds_floating_op(r, x.b) || holds_floating_op(r, x.c)
+}
+
+// the C-IR node of folded value `f` of pool type `t`: a literal, negated for a negative value
+def private float_node(r : CIr; f : CFloatValue; t : int) : CirExpr? {
+    let u = unq(r, t)
+    let text = c_float_text(f, c_float_kind(r, u))
+    var lit = new CirExpr(e = "float_lit", t = u, v = text.text)
+    return text.neg ? new CirExpr(e = "un", op = "neg", t = u, a = lit) : lit
+}
+
+// scalar item `x` replaced by its value folded in the rounding direction in force, where clang's
+// code generation writes that value and das's arithmetic, nearest, would not: under a directed
+// rounding - an infinite or NaN value too, its literal handed on as the expression das evaluates to
+// it (`c_special_values_built`)
+def private fold_item(var r : CIr; var x : CirExpr?&) {
+    return if (x == null)
+    x = wide_shifts_folded(r, x)
+    return if (!holds_floating_op(r, x))
+    // a `const` object's value read is written folded in any direction: a hoisted static cannot name a local
+    let directed = c_round_mode(r) != C_ROUND_NEAREST || c_reads_folded_const(r, x)
+    var folded : CirExpr?
+    if (is_float(r, x.t)) {
+        var f : CFloatValue
+        if (directed && c_fold_float(r, x, f)) {
+            folded = float_node(r, f, x.t)
+        }
+    } elif (is_int(r, x.t)) {
+        var v = 0l
+        let u = unq(r, x.t)
+        if ((directed && c_fold(r, x, v)) || saturated(r, x, v)) {
+            folded = new CirExpr(e = "int_lit", t = u, v = r.pool[u].is_signed ? "{v}" : "{uint64(v)}")
+        }
+    }
+    if (folded == null) {
+        x = c_fp_constrained(r) ? nan_signed_item(r, x) : x
+        return
+    }
+    delete_expr(x)
+    x = folded
+}
+
+// item `x` with each floating operation clang's evaluator folds to a NaN from operands that are none
+// negated (`c_nan_signed`), innermost first: under constrained floating point the builder leaves
+// them for the item, the one place clang folds them
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nan-signs")]
+def private nan_signed_item(var r : CIr; var x : CirExpr?) : CirExpr? {
+    return x if (x == null)
+    x.a = nan_signed_item(r, x.a)
+    x.b = nan_signed_item(r, x.b)
+    return c_nan_signed(r, x)
+}
+
+// item `x` with each shift clang's evaluator folds from a count past its left operand's width or below
+// 0 replaced by that value's literal of the shift's type, every other node kept: das's run-time shift
+// masks the count
+[arch(at="ARCHITECTURE_CONSTS.md#c-consts-wide-shifts")]
+def private wide_shifts_folded(var r : CIr; var x : CirExpr?) : CirExpr? {
+    return x if (x == null)
+    var v = 0l
+    if (x.e == "bin" && (x.op == "shl" || x.op == "shr") && is_int(r, x.t) && count_outside(r, x) && c_fold(r, x, v)) {
+        let u = unq(r, x.t)
+        delete_expr(x)
+        return new CirExpr(e = "int_lit", t = u, v = r.pool[u].is_signed ? "{v}" : "{uint64(v)}")
+    }
+    x.a = wide_shifts_folded(r, x.a)
+    x.b = wide_shifts_folded(r, x.b)
+    x.c = wide_shifts_folded(r, x.c)
+    x.i = wide_shifts_folded(r, x.i)
+    for (k in range(length(x.args))) {
+        x.args[k] = wide_shifts_folded(r, x.args[k])
+    }
+    return x
+}
+
+// whether shift `x`'s count folds to a value past its left operand's width less one or below 0
+def private count_outside(r : CIr; x : CirExpr?) : bool {
+    var d = 0l
+    return c_fold(r, x.b, d) && (d < 0l || d >= int64(r.pool[x.a.t].w))
+}
+
+// the value of conversion `x` of a floating constant to an integer type whose range, as clang has
+// it, does not hold it into `v`: clamped to that range, as clang's code generation writes a static
+// initializer's
+def private saturated(r : CIr; x : CirExpr?; var v : int64&) : bool {
+    return false if (x.e != "cast" || x.cast_kind != "FloatingToIntegral" || is_bool(r, x.t))
+    var f : CFloatValue
+    return false if (!c_fold_float(r, x.a, f) || f.nan)
+    let u = unq(r, x.t)
+    let w = r.pool[u].w
+    let signed = r.pool[u].is_signed
+    let top = c_float_of_int(signed ? int64((1ul << uint64(w - 1)) - 1ul) : w >= 64 ? -1l : int64((1ul << uint64(w)) - 1ul), !signed)
+    let bottom = c_float_of_int(signed ? int64(0ul - (1ul << uint64(w - 1))) : 0l, false)
+    if (c_float_compared(f, top) > 0) {
+        v = signed ? int64((1ul << uint64(w - 1)) - 1ul) : w >= 64 ? -1l : int64((1ul << uint64(w)) - 1ul)
+    } elif (c_float_compared(f, bottom) < 0) {
+        v = signed ? int64(0ul - (1ul << uint64(w - 1))) : 0l
+    } else {
+        return false
+    }
+    return true
+}
+
+//! Initializer `x` of an object whose value clang's code generation emits as a constant - a static
+//! object's, an automatic `const` scalar's, an automatic array's or record's whose items are all
+//! constants - with every scalar item clang folds holding its folded value
+//! (`ARCHITECTURE_EXPRS.md#c-exprs-fold-floats`).
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-fold-floats")]
+def c_fold_constants(var r : CIr; var x : CirExpr?&) {
+    return if (x == null)
+    if (x.e == "init_list") {
+        for (item in x.init_items) {
+            c_fold_constants(r, item.v)
+        }
+    } elif (x.e != "str_lit") {
+        fold_item(r, x)
+    }
+}
+
+//! The value of `const`, not `volatile`, arithmetic object `sym` of pool type `t` initialized by
+//! `x`, recorded where clang's evaluator folds it, for an initializer reading the object
+//! (`c_fold_float`).
+def c_fold_const_object(var r : CIr; sym : int; t : int; x : CirExpr?) {
+    let constant = (r.quals[t] & C_CONST) != 0 && (r.quals[t] & C_VOLATILE) == 0
+    return if (x == null || x.e == "init_list" || !constant || !key_exists(r.ids, sym))
+    var f : CFloatValue
+    var i = 0l
+    if (is_int(r, t) && c_fold(r, x, i)) {
+        r.const_folds |> emplace(c_float_of_int(i, !r.pool[unq(r, t)].is_signed))
+    } elif (is_float(r, t) && c_fold_float(r, x, f)) {
+        r.const_folds |> emplace(f)
+    } else {
+        return
+    }
+    r.ids[sym].fold_at = length(r.const_folds) - 1
+}
+
+//! Whether automatic object of pool type `t` initialized by `x` is one clang's code generation
+//! writes as a constant: a `const`, not `volatile`, scalar whose initializer folds, an array or a
+//! record whose initializer's items all fold.
+def c_constant_automatic(r : CIr; t : int; x : CirExpr?) : bool {
+    return false if (x == null)
+    let k = kind_of(r, t)
+    if (k == "array" || k == "struct" || k == "union") {
+        return initializer_state(r, x, AUTOMATIC) == Fold.folds
+    }
+    let constant = (r.quals[t] & C_CONST) != 0 && (r.quals[t] & C_VOLATILE) == 0
+    return constant && x.e != "init_list" && fold_state(r, x, AUTOMATIC) == Fold.folds
+}
+
 //! The value of `case` label node `n` into `v` as Dumper A writes it: clang's (`c_fold`) held in
 //! the switch's promoted type `r.switch_t`, but under an unsigned one a signed label's own value
 //! where that type's width holds the held value as that signed value (`case -1:` and `case -2L:`
@@ -584,4 +741,294 @@ def c_case_value(var r : CIr; var p : CParser; n : int; tok : int; var v : int64
         v = as_signed == own ? own : v
     }
     return true
+}
+
+//! The loop hints before one loop, annotation tokens `run.x` to `run.y`, checked as clang's parser and
+//! `Sema::CheckLoopHintExpr` check them once each count the parser read as an expression has its value:
+//! a count of no integer type, or of `_Bool` or a character type, no integer constant expression,
+//! negative, 0 where the hint takes no 0, or past 31 bits is clang's error at clang's place; then the
+//! options' check (`c_loop_hint_conflict`) when `check_options`, an `unroll` count of 0 or 1 a `disable`: the
+//! counts are checked at the hints, the options once the loop is built, as clang checks them. False with the error set.
+[arch(at="ARCHITECTURE_CONSTS.md#c-consts-loop-hints")]
+def c_loop_hint_values(var r : CIr; var p : CParser; run : int2; check_options : bool) : bool {
+    var opts : array<CLoopHintOption>
+    opts |> reserve(run.y - run.x)
+    for (t in range(run.x, run.y)) {
+        let tok = p.unit.toks[t]
+        continue if (tok.kind != int(CTok.UNKNOWN) || tok.annot != CAnnot.loop)
+        let pr = p.unit.pp.pragmas[tok.annot_pragma]
+        for (j in range(pr.hint_first, pr.hint_first + pr.hint_count)) {
+            var o = p.unit.pp.loop_options[j]
+            if (o.expr_first >= 0) {
+                var v = 0l
+                return false if (!hint_count_value(r, p, p.hint_values?[j] ?? -1, o.allow_zero, v))
+                if (o.by_value) {
+                    o.numeric = v > 1l
+                    o.disable = !o.numeric
+                }
+                o.shown = o.numeric ? "{o.shown}({o.expr_text})" : o.shown
+            }
+            opts |> push(CLoopHintOption(annot = t, option = o))
+        }
+    }
+    return true if (!check_options)
+    let conflict = c_loop_hint_conflict(opts)
+    if (!empty(conflict.text)) {
+        c_clang_error(r, c_hint_place(p, conflict.annot, conflict.col), conflict.text)
+    }
+    return empty(conflict.text)
+}
+
+// the value of loop-hint count node `n` into `v`, checked as `Sema::CheckLoopHintExpr` checks it; false
+// with clang's error set at clang's place
+def private hint_count_value(var r : CIr; var p : CParser; n : int; allow_zero : bool; var v : int64&) : bool {
+    r.variable_sizes = true
+    let checked = count_checked(r, p, n, allow_zero, v)
+    r.variable_sizes = false
+    return checked
+}
+
+// the check of loop-hint count node `n` (`hint_count_value`), its arrays of variable length typed
+def private count_checked(var r : CIr; var p : CParser; n : int; allow_zero : bool; var v : int64&) : bool {
+    var x = c_expr(r, p, n)
+    return false if (x == null)
+    let t = r.unqualified[x.t]
+    let spell = r.pool[t].spell
+    let char_type = r.pool[t].k == "int" && (spell == "char" || spell == "signed char" || spell == "unsigned char" || spell == "_Bool")
+    if (!is_int(r, t) || char_type) {
+        c_clang_error(r, c_where(p.unit, expr_place(p, n)), "invalid argument of type '{type_text(r, x.t)}'; expected an integer type")
+        delete_expr(x)
+        return false
+    }
+    let ice = ice_kind(r, x)
+    let folded = ice == ICE && c_fold(r, x, v)
+    delete_expr(x)
+    if (!folded) {
+        let stop = evaluation_stop(r, p, n)
+        c_clang_error(r, c_where(p.unit, stop.x == STOP_AT ? stop.y : p.ast.nodes[n].tok), "expression is not an integer constant expression")
+        return false
+    }
+    let unsigned_value = !r.pool[t].is_signed
+    let positive = unsigned_value ? (allow_zero || v != 0l) : (allow_zero ? v >= 0l : v > 0l)
+    let too_large = unsigned_value ? uint64(v) > 0x7FFFFFFFul : v > 2147483647l
+    let shown = unsigned_value && v < 0l ? "{int64(uint64(v) / 10ul)}{int64(uint64(v) % 10ul)}" : "{v}"
+    if (!positive) {
+        c_clang_error(r, c_where(p.unit, expr_place(p, n)), "invalid value '{shown}'; must be positive")
+        return false
+    } elif (too_large) {
+        c_clang_error(r, c_where(p.unit, expr_place(p, n)), "value '{shown}' is too large")
+        return false
+    }
+    return true
+}
+
+// the token clang's `getExprLoc` places expression node `n` at: a binary operator's or an
+// assignment's operator, the first token of any other
+def private expr_place(p : CParser; n : int) : int {
+    let node = p.ast.nodes[n]
+    return node.kind == CNode.BINARY || node.kind == CNode.ASSIGN ? p.ast.nodes[node.b].tok - 1 : node.tok
+}
+
+// clang's `CheckICE` verdicts, worst last
+let private ICE = 0
+let private ICE_IF_UNEVALUATED = 1
+let private NOT_ICE = 2
+
+// clang's `CheckICE` verdict on typed expression `x` (C99 rules): an integer constant expression, one
+// only where left unevaluated (a comma, a division by zero or `INT_MIN / -1`), or none
+[arch(at="ARCHITECTURE_CONSTS.md#c-consts-loop-hints")]
+def private ice_kind(r : CIr; x : CirExpr?) : int {
+    return NOT_ICE if (x == null)
+    let e = x.e
+    var v = 0l
+    if (e == "int_lit" || e == "enum_ref" || e == "sizeof_v" || e == "alignof_v" || e == "offsetof") {
+        return ICE
+    } elif (e == "cast" && x.explicit_cast && x.a != null && x.a.e == "float_lit") {
+        // a floating constant cast at once is one when its value fits
+        return c_fold(r, x, v) ? ICE : NOT_ICE
+    } elif (e == "cast") {
+        let ck = x.cast_kind
+        return ck == "LValueToRValue" || ck == "NoOp" || ck == "IntegralToBoolean" || ck == "IntegralCast" ? ice_kind(r, x.a) : NOT_ICE
+    } elif (e == "un") {
+        return x.op == "neg" || x.op == "plus" || x.op == "bnot" || x.op == "not" ? ice_kind(r, x.a) : NOT_ICE
+    } elif (e == "comma") {
+        let a = ice_kind(r, x.a)
+        let b = ice_kind(r, x.b)
+        return max(max(a, b), ICE_IF_UNEVALUATED)
+    } elif (e == "cond") {
+        let c = ice_kind(r, x.c)
+        let a = ice_kind(r, x.a)
+        let b = ice_kind(r, x.b)
+        return NOT_ICE if (c == NOT_ICE || a == NOT_ICE || b == NOT_ICE)
+        return c if (c == ICE_IF_UNEVALUATED)
+        return ICE if (a == ICE && b == ICE)
+        return c_fold(r, x.c, v) && v != 0l ? a : b
+    } elif (e == "call") {
+        // a builtin's call is one when clang's evaluator folds it
+        return c_fold(r, x, v) ? ICE : NOT_ICE
+    }
+    return e == "bin" ? binary_ice(r, x) : NOT_ICE
+}
+
+// clang's `CheckICE` verdict on binary operator node `x`
+def private binary_ice(r : CIr; x : CirExpr?) : int {
+    var v = 0l
+    let a = ice_kind(r, x.a)
+    let b = ice_kind(r, x.b)
+    if ((x.op == "land" || x.op == "lor") && a == ICE && b == ICE_IF_UNEVALUATED) {
+        let evaluated = c_fold(r, x.a, v) && (x.op == "land") == (v != 0l)
+        return evaluated ? b : ICE
+    } elif ((x.op == "div" || x.op == "rem") && a == ICE && b == ICE && c_fold(r, x.b, v)) {
+        var l = 0l
+        let w = r.pool[unq(r, x.a.t)].w
+        let least = r.pool[unq(r, x.a.t)].is_signed && c_fold(r, x.a, l) && l == -(1l << int64(w - 1))
+        return ICE_IF_UNEVALUATED if (v == 0l || (v == -1l && r.pool[unq(r, x.b.t)].is_signed && least))
+    }
+    return max(a, b)
+}
+
+// where clang's evaluator stops on expression node `n`: `(STOP_NONE, -1)` when it reaches a value,
+// `(STOP_AT, tok)` at a part it cannot evaluate (a variable, a call, an assignment, a variable's
+// size), whose `getExprLoc` is the token, `(STOP_OTHER, -1)` at an operation it rejects with its own
+// note (a division by zero, an overflow, pointer arithmetic)
+let private STOP_NONE = 0
+let private STOP_AT = 1
+let private STOP_OTHER = 2
+
+def private evaluation_stop(var r : CIr; var p : CParser; n : int) : int2 {
+    let node = p.ast.nodes[n]
+    let k = node.kind
+    var v = 0l
+    if (k == CNode.INT || k == CNode.FLOAT || k == CNode.CHAR || k == CNode.STRING || k == CNode.TYPES_COMPATIBLE || k == CNode.OFFSETOF) {
+        return int2(STOP_NONE, -1)
+    } elif (k == CNode.CALL && !c_fold_node(r, p, n, v) && expect_call(p, node)) {
+        let arg = evaluation_stop(r, p, node.b)
+        return arg.x != STOP_NONE ? arg : int2(STOP_AT, node.tok)
+    } elif (k == CNode.SIZEOF_TYPE || k == CNode.SIZEOF_EXPR || k == CNode.ALIGNOF_TYPE || k == CNode.ALIGNOF_EXPR || k == CNode.IDENT || k == CNode.CALL) {
+        let held = k == CNode.IDENT && (reads_static_const(r, p, n) || node_kind(r, p, n) == "array")
+        return c_fold_node(r, p, n, v) || held ? int2(STOP_NONE, -1) : int2(STOP_AT, node.tok)
+    } elif (k == CNode.PAREN || k == CNode.EXTENSION) {
+        return evaluation_stop(r, p, node.a)
+    } elif (k == CNode.CAST) {
+        let inner = evaluation_stop(r, p, node.b)
+        return inner if (inner.x != STOP_NONE)
+        // an address cast to an integer narrower than itself
+        let to = node_type(r, p, n)
+        let from = node_type(r, p, node.b)
+        return inner if (to < 0 || from < 0 || !is_int(r, to))
+        let address = r.pool[from].k == "ptr" ? pointer_base(r, p, node.b).x != BASE_NULL : holds_address(r, p, node.b)
+        return address && r.pool[to].w < r.pool[from].w ? int2(STOP_AT, node.tok) : inner
+    } elif (k == CNode.UNARY && node.op == '&') {
+        return int2(STOP_NONE, -1)
+    } elif (k == CNode.UNARY && (node.op == '+' || node.op == '-' || node.op == '~' || node.op == '!')) {
+        return evaluation_stop(r, p, node.a)
+    } elif (k == CNode.COND) {
+        let c = evaluation_stop(r, p, node.a)
+        return c if (c.x != STOP_NONE)
+        return c_fold_node(r, p, node.a, v) ? evaluation_stop(r, p, v != 0l ? node.b : node.c) : int2(STOP_OTHER, -1)
+    }
+    return k == CNode.BINARY ? binary_stop(r, p, n) : int2(STOP_AT, expr_place(p, n))
+}
+
+// where clang's evaluator stops on binary operator node `n`
+def private binary_stop(var r : CIr; var p : CParser; n : int) : int2 {
+    let node = p.ast.nodes[n]
+    var v = 0l
+    let a = evaluation_stop(r, p, node.a)
+    if (node.op == int(CTok.AND_AND) || node.op == int(CTok.OR_OR)) {
+        let lor = node.op == int(CTok.OR_OR)
+        if (a.x == STOP_NONE) {
+            return int2(STOP_NONE, -1) if (c_fold_node(r, p, node.a, v) && (v != 0l) == lor)
+            return evaluation_stop(r, p, node.b)
+        }
+        return a
+    }
+    return a if (a.x != STOP_NONE)
+    let b = evaluation_stop(r, p, node.b)
+    return b if (b.x != STOP_NONE || node.op == ',')
+    if (node.op == '/' || node.op == '%') {
+        var x = c_expr(r, p, n)
+        let traps = x != null && ice_kind(r, x) == ICE_IF_UNEVALUATED
+        delete_expr(x)
+        return int2(STOP_OTHER, -1) if (traps)
+    }
+    // a difference of pointers into two objects, which clang's evaluator rejects with a note of its own
+    let pointers = node.op == '-' && node_kind(r, p, node.a) == "ptr" && node_kind(r, p, node.b) == "ptr"
+    return pointers && pointer_base(r, p, node.a) != pointer_base(r, p, node.b) ? int2(STOP_OTHER, -1) : int2(STOP_NONE, -1)
+}
+
+// the base of pointer node `n` as clang's evaluator holds it: `(BASE_NULL, 0)` for an integer cast to
+// a pointer, `(BASE_OBJECT, sym)` for an address within the object named `sym`, `(BASE_UNKNOWN, n)` else
+let private BASE_NULL = 0
+let private BASE_OBJECT = 1
+let private BASE_UNKNOWN = 2
+
+def private pointer_base(var r : CIr; var p : CParser; n : int) : int2 {
+    let node = p.ast.nodes[n]
+    let k = node.kind
+    if (k == CNode.PAREN || k == CNode.EXTENSION) {
+        return pointer_base(r, p, node.a)
+    } elif (k == CNode.CAST) {
+        let from = node_type(r, p, node.b)
+        return from >= 0 && is_int(r, from) ? int2(BASE_NULL, 0) : pointer_base(r, p, node.b)
+    } elif (k == CNode.UNARY && node.op == '&') {
+        var o = node.a
+        while (p.ast.nodes[o].kind == CNode.PAREN || p.ast.nodes[o].kind == CNode.INDEX || p.ast.nodes[o].kind == CNode.MEMBER) {
+            o = p.ast.nodes[o].a
+        }
+        return p.ast.nodes[o].kind == CNode.IDENT ? int2(BASE_OBJECT, p.ast.nodes[o].a) : int2(BASE_UNKNOWN, n)
+    } elif (k == CNode.IDENT && node_kind(r, p, n) == "array") {
+        return int2(BASE_OBJECT, node.a)
+    } elif (k == CNode.BINARY && (node.op == '+' || node.op == '-')) {
+        return pointer_base(r, p, node_kind(r, p, node.a) == "ptr" || node_kind(r, p, node.a) == "array" ? node.a : node.b)
+    }
+    return int2(BASE_UNKNOWN, n)
+}
+
+// whether integer node `n` holds an address cast to an integer as wide as the pointer, which clang's
+// evaluator keeps as the address
+def private holds_address(var r : CIr; var p : CParser; n : int) : bool {
+    let node = p.ast.nodes[n]
+    if (node.kind == CNode.PAREN || node.kind == CNode.EXTENSION) {
+        return holds_address(r, p, node.a)
+    } elif (node.kind != CNode.CAST) {
+        return false
+    }
+    return node_kind(r, p, node.b) == "ptr" ? pointer_base(r, p, node.b).x != BASE_NULL : holds_address(r, p, node.b)
+}
+
+// the unqualified pool type of expression node `n`, -1 where it is not typed
+def private node_type(var r : CIr; var p : CParser; n : int) : int {
+    var x = c_expr(r, p, n)
+    let t = x != null ? r.unqualified[x.t] : -1
+    delete_expr(x)
+    return t
+}
+
+// the kind of expression node `n`'s pool type, empty where it is not typed
+def private node_kind(var r : CIr; var p : CParser; n : int) : string {
+    let t = node_type(r, p, n)
+    return t >= 0 ? r.pool[t].k : ""
+}
+
+// whether call node `node` calls `__builtin_expect` with two arguments
+def private expect_call(var p : CParser; node : CNodeRec) : bool {
+    let callee = p.ast.nodes[node.a]
+    return callee.kind == CNode.IDENT && c_symbol_text(p.unit, callee.a) == "__builtin_expect" && node.b >= 0 && p.ast.nodes[node.b].next >= 0
+}
+
+// whether identifier node `n` reads a const object of static storage, whose initializer clang's
+// evaluator reads though no integer constant expression may
+def private reads_static_const(var r : CIr; var p : CParser; n : int) : bool {
+    var x = c_expr(r, p, n)
+    let read = x != null && x.e == "ref" && is_const(r, x.t) && !(r.no_address_refs?[intptr(x)] ?? true)
+    delete_expr(x)
+    return read
+}
+
+// pool type `t` as clang's diagnostics print it: a pointer `T *`, any other type its spelling
+def private type_text(r : CIr; t : int) : string {
+    let u = r.unqualified[t]
+    return "{type_text(r, r.pool[u].to)} *" if (r.pool[u].k == "ptr")
+    return r.pool[u].spell
 }
