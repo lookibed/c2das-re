@@ -10,13 +10,18 @@ recursive-descent parser the grammar reproduces).
 - `c_lr.das` - the C layer under the LR grammar: its terminals (`CLrTok`), the token the driver
   holds, the lexer adapter over the RD parser's tokens and typedef-name table (`#c-lr-lexer`), the
   node constructors the actions call, and the wording of a refused token (`#c-lr-errors`).
-- `c_grammar.das` - the `[bison]` grammar of C expressions and type names (`#c-lr-grammar`,
-  `#c-lr-types`) and its entries, `c_lr_expression`, `c_lr_constant_expression`,
-  `c_lr_assignment` and `c_lr_type_name` (`#c-lr-stop`).
+- `c_grammar.das` - the `[bison]` grammar of C expressions, type names and declarations
+  (`#c-lr-grammar`, `#c-lr-types`, `#c-lr-decls`) and its entries, `c_lr_expression`,
+  `c_lr_constant_expression`, `c_lr_assignment`, `c_lr_type_name` and `c_lr_declaration`
+  (`#c-lr-stop`).
 - `tests/test_c_dump.das` - the dump's order independence and completeness.
 - `tests/test_c_lr_expr.das` - the LR grammar against the RD parser on every expression input of
   `tests/test_c_parse_expr.das`, the constant-expression and assignment entries, the nesting
   bound, and the known differences between the two.
+- `tests/test_c_lr_decl.das` - the declaration entry against `c_declaration` on every declaration
+  input of `tests/test_c_parse_decl.das` (a generated copy, as for expressions, that goes when that
+  file exports its rows), the scope rows, and the rows whose forms the grammar does not read yet,
+  each asserted to differ.
 
 ## The complete tree dump {#c-tree-dump}
 
@@ -160,11 +165,62 @@ array's `[` - and the array rules make `static`'s: `[static]` and `[static *]` w
 The grammar has no conflict: a function declarator's `(` never reaches it, and a typedef name is
 its own terminal.
 
+## Declarations in the grammar {#c-lr-decls}
+
+`c_lr_declaration` reads what `c_declaration` reads: `__extension__`s, then a `_Static_assert` or
+declaration specifiers and an init-declarator list, and the `;`. The entry pushes a declaration
+bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens itself, in parts:
+
+- specifiers (`spec_token`): storage-class and function-specifier keywords to `STORAGE_KW`, type
+  specifiers to `TYPE_KW`, qualifiers to `QUALIFIER`, an identifier the table binds as a typedef
+  name to `TYPEDEF_NAME` while no type specifier came before it (so in `T T` and `unsigned T` the
+  second word is the declarator), with the RD parser's checks at the token: `with_storage` (C11
+  6.7.1p2), `with_specifier`, a parameter's storage class other than `register`, `_Atomic(`, the
+  128-bit typedef names and the refused words; the first other token ends them - `expected a
+  declaration` with none, the untyped refusal at their first token with no type specifier;
+- a declarator (`declarator_token`): `*` with one nesting level, its qualifiers, the name - any
+  identifier, typedef name or not, as `declarator` takes it - a `(` that opens a nested declarator
+  (`CLrNest.DECL_PAREN`, one level) or a parameter list (`PARAMS_OPEN`), `[` as in a type name;
+  where a named declarator must start, any other token is `expected a declarator`;
+- after a declarator: `,`, `;`, an asm label (`CLrNest.ASM`), `=` (the initializer is the
+  expression path's, its first token one level as `c_assignment` or `init_list` counts it; under
+  `typedef` the `=` is `NO_INIT`, no rule takes it, so it is `expected ';'` as the RD parser's
+  `take_semi` words it).
+
+Which `(` opens what is decided at the token, as `nested_paren` decides it: in a named declarator a
+`(` at the declarator's start is nested; in a parameter's (`either`), only before `*`, `(`, `[`, a
+bad byte or an identifier the table does not bind as a typedef name - so in a parameter list `(T)`
+is a parameter list and `(x)` a nested declarator. After a direct declarator - its name, a `)` or a
+`]` - a `(` opens a parameter list: an old-style identifier list (`CLrNest.IDLIST`) when a named
+declarator's `(` is followed by an identifier no typedef binds, else a prototype scope, opened at
+the `(` with one nesting level at the token after it unless that is `)`. The grammar therefore needs
+no lookahead past a terminal to tell them apart and has no conflict.
+
+A name is bound where `declaration` binds it, right after its init-declarator: the `decl_head`
+action (`c_lr_init_declarator`) binds it as a typedef name under `typedef`, else as an ordinary
+identifier, and a parameter's action binds its name in the prototype scope. Each runs before the
+next identifier is scanned: the token held when they reduce is a `,`, `;`, `=`, `)` or `{`, never an
+identifier, so no held token needs the `reclassify` hook. The function declarator's action keeps
+the prototype scope's bindings in `prototype_bindings` and closes the scope as `parameters` does
+(`c_lr_close_params`, `D_FUNCTION`'s `c` and `d`); its state after `)` is consistent, so the
+default reduction closes the scope before the token after `)` is scanned. The `decl_head` action
+makes `declaration`'s checks: a function declarator followed by `{` as the first declarator is a
+nested function definition refused at the `{` (`decl_body: specs decl_head LBRACE` puts `{` in the
+reduction's lookahead), an identifier list is refused at its first name; `on_error` refuses the
+identifier list when a token after the declarator is refused before the reduction. The array
+checks are `array_context`'s: a declaration's at its declarator (`dtor`), a parameter's at its
+parameter (`c_lr_param_array_context`).
+
+Not read yet: attributes, `_Alignas`, `typeof`, `struct`/`union`/`enum` specifiers, `_Atomic(...)`
+past its refusal and the pragma annotations among specifiers; a declaration holding one differs
+from the RD parser's.
+
 ## Wording a refused token {#c-lr-errors}
 
 The hook words the RD parser's `expected <what>, got <token>` at the refused token from the
 expected set: an expression when it holds `IDENTIFIER` and `INT_CONSTANT`, a member name when it
 holds `IDENTIFIER` alone, a type name when it holds `TYPE_NAME`, `'{' after a parenthesised type
-name` when `LBRACE` is all it holds, else the first closer it holds of `:`, `]`, `}`, `)`, `=`
+name` when `LBRACE` is all it holds, `';'` when it holds `;`, a string literal when that is all it holds, `'('` when that is all it
+holds, else the first closer it holds of `:`, `]`, `}`, `)`, `=`
 (where no compound assignment operator is expected), `,`. At a bad byte the text is clang's,
 as the RD parser's `fail` words it. The place is the token's file, line and column.

@@ -85,6 +85,13 @@ enum CLrTok {
     QUALIFIER = 406
     STATIC_KW = 407
     TYPE_START = 408
+    SEMI = 59
+    STATIC_ASSERT = 374
+    STORAGE_KW = 409
+    PARAMS_OPEN = 410
+    DECL_START = 411
+    NO_INIT = 412
+    ASM = 376
 }
 
 //! A token the driver reads: its kind (a `CLrTok` value, or a kind the grammar does not know), its
@@ -116,6 +123,12 @@ enum CLrNest {
     TYPE
     TYPE_PAREN
     ARRAY
+    DECL
+    DECL_PAREN
+    PARAMS
+    IDLIST
+    ASSERT
+    ASM
 }
 
 //! What the next token starts, as the nesting count reads it (`#c-lr-depth`).
@@ -134,6 +147,7 @@ enum CLrItem {
     DESIGNATORS
     VALUE
     GNU_NAME
+    DECLARATOR
 }
 
 //! An open bracket and, for an initializer list, the part of its item at the scanned token.
@@ -142,6 +156,11 @@ struct CLrBracket {
     part : CLrItem
     set : int
     at : int
+    storage : int
+    count : int
+    specs : bool
+    direct : bool
+    either : bool
 }
 
 //! The lexer adapter: the RD parser's state - unit, tree, typedef-name table - the token held, the
@@ -162,6 +181,9 @@ struct CLrLexer {
     top_comma : bool
     type_entry : bool
     in_parens : bool
+    decl_typedef : bool
+    decl_index : int
+    idlist_at : int
 }
 
 //! The LR parser: the driver's status over the adapter.
@@ -526,6 +548,378 @@ def private refuse_depth(var lx : CLrLexer; t : int) {
     stop_at(lx, t, "nesting deeper than {C_MAX_DEPTH} levels is not parsed", true)
 }
 
+//! the RD parser's `fail` at token `t`: `expected <what>, got <token>`, clang's text `clang` at a bad byte
+def private fail_at(var lx : CLrLexer; t : int; what, clang : string) {
+    let k = kind_at(lx, t)
+    if (k == int(CTok.UNKNOWN)) {
+        stop_at(lx, t, empty(clang) ? "expected {what}" : clang, false)
+        return
+    }
+    let got = k == int(CTok.EOF) ? "end of input" : "'{c_spelling(lx.cp.unit, t)}'"
+    stop_at(lx, t, "expected {what}, got {got}", false)
+}
+
+//! the set `set` of storage classes with the one of kind `k` added, or -1 when C11 6.7.1p2 forbids
+//! the pair, as the RD parser's `with_storage` decides
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+def private with_storage(set, k : int) : int {
+    let bit = 1 << (k - int(CTok.TYPEDEF))
+    let thread = 1 << (int(CTok.THREAD_LOCAL) - int(CTok.TYPEDEF))
+    let joined = set | bit
+    let others = joined & ~thread
+    let static_or_extern = (1 << (int(CTok.STATIC) - int(CTok.TYPEDEF))) | (1 << (int(CTok.EXTERN) - int(CTok.TYPEDEF)))
+    let two_classes = (others & (others - 1)) != 0
+    let thread_misplaced = (joined & thread) != 0 && (others & ~static_or_extern) != 0
+    return two_classes || thread_misplaced ? -1 : joined
+}
+
+//! the construct a keyword names that the RD parser refuses wherever it stands, "" for any other kind
+def private refused_word(k : int) : string {
+    if (k == int(CTok.GENERIC)) {
+        return "a generic selection (_Generic)"
+    } elif (k == int(CTok.IMAGINARY)) {
+        return "the _Imaginary type"
+    } elif (k == int(CTok.INT128)) {
+        return "the __int128 type"
+    } elif (k == int(CTok.AUTO_TYPE)) {
+        return "__auto_type"
+    } elif (k == int(CTok.LOCAL_LABEL)) {
+        return "a local label declaration (__label__)"
+    } elif (k == int(CTok.REAL_PART)) {
+        return "__real__"
+    } elif (k == int(CTok.IMAG_PART)) {
+        return "__imag__"
+    }
+    return ""
+}
+
+//! the terminal of token `t` of kind `k` before any specifier: `__extension__` and
+//! `_Static_assert` in a declaration, `...` in a parameter list; -1 past an error, -2 for none
+def private lead_token(var lx : CLrLexer; t, k : int) : int {
+    let last = length(lx.nest) - 1
+    return -2 if (lx.nest[last].specs)
+    let decl = lx.nest[last].kind == CLrNest.DECL
+    if (decl && k == int(CTok.EXTENSION)) {
+        lx.nest[last].at = t + 1
+        return k
+    } elif (decl && k == int(CTok.STATIC_ASSERT)) {
+        lx.nest[last].part = CLrItem.DECLARATOR
+        lx.nest[last].direct = true
+        return k
+    } elif (!decl && k == int(CTok.ELLIPSIS)) {
+        if (lx.nest[last].count == 0) {
+            stop_at(lx, t, "a variadic parameter list with no parameter before '...' is not parsed", true)
+            return -1
+        }
+        lx.nest[last].part = CLrItem.DECLARATOR
+        lx.nest[last].direct = true
+        return k
+    }
+    return -2
+}
+
+//! the terminal of token `t` of kind `k` among a declaration's or a parameter's specifiers, with the
+//! RD parser's `specifiers` checks at it: -1 past an error, -3 when the specifiers end at `t`
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+def private spec_token(var lx : CLrLexer; t, k : int) : int {
+    let last = length(lx.nest) - 1
+    let decl = lx.nest[last].kind == CLrNest.DECL
+    let lead = lead_token(lx, t, k)
+    return lead if (lead != -2)
+    let is_storage = k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)
+    if (is_storage && !decl && k != int(CTok.REGISTER)) {
+        fail_at(lx, t, "'register' as a parameter's storage class", "")
+        return -1
+    } elif (is_storage && decl && k <= int(CTok.THREAD_LOCAL)) {
+        lx.nest[last].storage = with_storage(lx.nest[last].storage, k)
+        if (lx.nest[last].storage < 0) {
+            fail_at(lx, t, "a storage class that combines with those before it", "")
+            return -1
+        }
+        lx.decl_typedef = lx.decl_typedef || k == int(CTok.TYPEDEF)
+    }
+    let sym = lx.cp.unit.toks[t].sym
+    let typedef_name = k == int(CTok.IDENTIFIER) && lx.nest[last].set == 0 && c_is_typedef(lx.cp, sym)
+    if (typedef_name || is_type_keyword(k)) {
+        lx.nest[last].set = with_specifier(lx.nest[last].set, k)
+        if (lx.nest[last].set < 0) {
+            fail_at(lx, t, "a type specifier that combines with those before it", "")
+            return -1
+        }
+    }
+    if (is_type_keyword(k) || is_qualifier(k) || is_storage) {
+        if (k == int(CTok.ATOMIC) && kind_at(lx, t + 1) == int(CTok.LPAREN)) {
+            stop_at(lx, t, "the _Atomic(type) specifier is not parsed", true)
+            return -1
+        }
+        lx.nest[last].specs = true
+        return int(is_type_keyword(k) ? CLrTok.TYPE_KW : is_qualifier(k) ? CLrTok.QUALIFIER : CLrTok.STORAGE_KW)
+    } elif (typedef_name) {
+        if (sym == lx.cp.int128_names.x || sym == lx.cp.int128_names.y) {
+            stop_at(lx, t, "the __int128 type is not parsed", true)
+            return -1
+        }
+        lx.nest[last].specs = true
+        return int(CLrTok.TYPEDEF_NAME)
+    }
+    return specs_end(lx, t, k, decl)
+}
+
+//! the specifiers of the top bracket ended at token `t` of kind `k`: -3 with its declarator part
+//! begun, or -1 past the RD parser's error there
+def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
+    let last = length(lx.nest) - 1
+    let what = refused_word(k)
+    if (!empty(what)) {
+        stop_at(lx, t, "{what} is not parsed", true)
+        return -1
+    } elif (!lx.nest[last].specs) {
+        fail_at(lx, t, decl ? "a declaration" : "a parameter declaration", decl ? "expected identifier or '('" : "expected parameter declarator")
+        return -1
+    } elif (lx.nest[last].set == 0) {
+        if (k == int(CTok.UNKNOWN)) {
+            stop_at(lx, t, decl ? "expected identifier or '('" : "type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", false)
+        } else {
+            stop_at(lx, lx.nest[last].at, "a specifier list with no type specifier is not parsed", true)
+        }
+        return -1
+    }
+    lx.nest[last].part = CLrItem.DECLARATOR
+    lx.nest[last].direct = false
+    return -3
+}
+
+//! a parameter list opened at the `(` token `t`: an old-style identifier list in a named
+//! declarator, else a prototype scope and one nesting level at the token after it unless it is `)`
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+def private open_params(var lx : CLrLexer; t : int; either : bool) : int {
+    let next = lx.cp.unit.toks[min(t + 1, lx.cp.last)]
+    if (!either && next.kind == int(CTok.IDENTIFIER) && !c_is_typedef(lx.cp, next.sym)) {
+        if (lx.idlist_at < 0) {
+            lx.idlist_at = t + 1
+        }
+        lx.nest |> push(CLrBracket(kind = CLrNest.IDLIST))
+        return int(CLrTok.PARAMS_OPEN)
+    }
+    lx.nest |> push(CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = t + 1))
+    if (next.kind != int(CTok.RPAREN)) {
+        c_scope_open(lx.cp)
+        return -1 if (!enter_at(lx, t + 1))
+    }
+    return int(CLrTok.PARAMS_OPEN)
+}
+
+//! the `(` at a declarator's start opens a nested declarator, as the RD parser's `nested_paren` decides
+def private nested_paren(lx : CLrLexer; t : int; either : bool) : bool {
+    return true if (!either)
+    let tok = lx.cp.unit.toks[min(t + 1, lx.cp.last)]
+    let k = tok.kind
+    return (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.UNKNOWN)
+        || (k == int(CTok.IDENTIFIER) && !c_is_typedef(lx.cp, tok.sym)))
+}
+
+//! the bracket under the top one marked as after a direct declarator, when it reads one
+def private close_declarator(var lx : CLrLexer) {
+    lx.nest |> pop()
+    if (!empty(lx.nest)) {
+        lx.nest[length(lx.nest) - 1].direct = true
+    }
+}
+
+//! the terminal of token `t` of kind `k` where a declarator starts or after its `*`s: -1 past an
+//! error, -2 for an empty parameter declarator's following token
+def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : int {
+    let last = length(lx.nest) - 1
+    let top = lx.nest[last]
+    if (k == int(CTok.STAR)) {
+        return enter_at(lx, t) ? k : -1
+    } elif (is_qualifier(k) && (prev == int(CTok.STAR) || is_qualifier(prev))) {
+        return int(CLrTok.QUALIFIER)
+    } elif (k == int(CTok.IDENTIFIER)) {
+        lx.nest[last].direct = true
+        return k
+    } elif (k == int(CTok.LPAREN) && nested_paren(lx, t, either)) {
+        return -1 if (!enter_at(lx, t))
+        lx.nest |> push(CLrBracket(kind = CLrNest.DECL_PAREN, either = either))
+        return k
+    } elif (k == int(CTok.SEMI) && top.kind == CLrNest.DECL && lx.decl_index == 0 && prev == int(CTok.EOF)) {
+        lx.nest |> pop()
+        return k
+    } elif (!either) {
+        fail_at(lx, t, "a declarator", "expected identifier or '('")
+        return -1
+    }
+    return -2
+}
+
+//! the terminal of token `t` of kind `k` in a declarator, or after one in its declaration or
+//! parameter list, with the RD parser's levels and checks at it: -1 past an error
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
+    let last = length(lx.nest) - 1
+    let top = lx.nest[last]
+    let either = top.either || top.kind == CLrNest.PARAMS
+    if (top.kind == CLrNest.DECL && prev == int(CTok.STATIC_ASSERT) && k == int(CTok.LPAREN)) {
+        lx.nest |> push(CLrBracket(kind = CLrNest.ASSERT))
+        lx.slot = CLrSlot.CONSTANT
+        lx.operand = true
+        return k
+    }
+    if (top.kind == CLrNest.DECL && prev == int(CTok.ASM) && k == int(CTok.LPAREN)) {
+        lx.nest |> push(CLrBracket(kind = CLrNest.ASM))
+        return k
+    } elif (prev == int(CTok.RBRACKET)) {
+        lx.nest[last].direct = true
+    }
+    if (!lx.nest[last].direct) {
+        let start = start_token(lx, t, k, prev, either)
+        return start if (start != -2)
+    }
+    if (k == int(CTok.LBRACKET)) {
+        lx.nest |> push(CLrBracket(kind = CLrNest.ARRAY))
+        lx.operand = true
+        return k
+    } elif (k == int(CTok.LPAREN)) {
+        lx.nest[last].direct = false
+        return open_params(lx, t, either)
+    } elif (k == int(CTok.RPAREN) && (top.kind == CLrNest.DECL_PAREN || top.kind == CLrNest.PARAMS)) {
+        close_declarator(lx)
+        return k
+    } elif (k == int(CTok.COMMA) && top.kind == CLrNest.PARAMS) {
+        lx.nest[last] = CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = t + 1, count = top.count + 1)
+        return k
+    } elif (k == int(CTok.COMMA) && top.kind == CLrNest.DECL) {
+        lx.nest[last].direct = false
+        lx.decl_index++
+        lx.idlist_at = -1
+        return k
+    } elif (k == int(CTok.ASM) && top.kind == CLrNest.DECL) {
+        return k
+    } elif (k == int(CTok.ASSIGN) && top.kind == CLrNest.DECL) {
+        return int(CLrTok.NO_INIT) if (lx.decl_typedef)
+        lx.nest[last].part = CLrItem.VALUE
+        lx.slot = CLrSlot.ASSIGN
+        lx.operand = true
+        return k
+    } elif (k == int(CTok.SEMI) && top.kind == CLrNest.DECL) {
+        lx.nest |> pop()
+        return k
+    }
+    return k
+}
+
+//! the terminal of token `t` of kind `k` in an old-style identifier list: -1 past an error
+def private idlist_token(var lx : CLrLexer; t, k, prev : int) : int {
+    if (prev == int(CTok.LPAREN) || prev == int(CTok.COMMA)) {
+        if (k != int(CTok.IDENTIFIER) || c_is_typedef(lx.cp, lx.cp.unit.toks[t].sym)) {
+            fail_at(lx, t, "a parameter name", "expected identifier")
+            return -1
+        }
+    } elif (k == int(CTok.RPAREN)) {
+        close_declarator(lx)
+    }
+    return k
+}
+
+//! the next token of a declaration taken, as `type_scan` takes a type name's: true when `t` was one
+//! of its specifiers, declarators or the punctuators between them, or an error stopped the lexer
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
+    return false if (empty(lx.nest))
+    let top = lx.nest[length(lx.nest) - 1]
+    let k = kind_at(lx, t)
+    let prev = t > 0 ? kind_at(lx, t - 1) : int(CTok.EOF)
+    var kind = -2
+    if (top.kind == CLrNest.IDLIST) {
+        kind = idlist_token(lx, t, k, prev)
+    } elif (top.kind == CLrNest.ASM) {
+        if (k == int(CTok.RPAREN)) {
+            close_declarator(lx)
+        }
+        kind = k
+    } elif (top.kind == CLrNest.DECL && top.part == CLrItem.VALUE) {
+        if (k == int(CTok.COMMA) || k == int(CTok.SEMI)) {
+            lx.nest[length(lx.nest) - 1].part = CLrItem.DECLARATOR
+            kind = declarator_token(lx, t, k, prev)
+        }
+    } elif ((top.kind == CLrNest.DECL || top.kind == CLrNest.PARAMS) && top.part == CLrItem.START) {
+        if (top.kind == CLrNest.PARAMS && !top.specs && top.count == 0 && k == int(CTok.RPAREN)) {
+            close_declarator(lx)
+            kind = k
+        } else {
+            kind = spec_token(lx, t, k)
+            if (kind == -3) {
+                kind = declarator_token(lx, t, k, int(CTok.EOF))
+            }
+        }
+    } elif (top.kind == CLrNest.DECL || top.kind == CLrNest.PARAMS || top.kind == CLrNest.DECL_PAREN) {
+        kind = declarator_token(lx, t, k, prev)
+    }
+    return false if (kind == -2)
+    stopped = kind == -1
+    return true if (stopped)
+    return false if (k == int(CTok.EOF))
+    let tk = lx.cp.unit.toks[t]
+    lx.cp.pos++
+    lx.tok = CLrToken(kind = kind, line = tk.line, col = tk.col, index = t, node = -1)
+    return true
+}
+
+//! The binding a declaration's declarator makes: a typedef name under `typedef`, else ordinary.
+def c_lr_binding(lx : CLrLexer) : CBinding => lx.decl_typedef ? CBinding.TYPEDEF : CBinding.ORDINARY
+
+//! The bindings the prototype scope of function declarator `f` made, kept in `prototype_bindings`
+//! as the RD parser's `keep_prototype_scope` keeps them, then the scope closed.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+def c_lr_close_params(var cp : CParser; f : int) {
+    let mark = cp.scopes.marks[length(cp.scopes.marks) - 1]
+    cp.ast.nodes[f].c = length(cp.prototype_bindings)
+    for (at in range(mark, length(cp.scopes.undo))) {
+        let sym = cp.scopes.undo[at].sym
+        cp.prototype_bindings |> push(int2(sym, int(cp.scopes.binding[sym]))) // nolint:PERF006 - one array for every prototype's run, grown by doubling
+    }
+    cp.ast.nodes[f].d = length(cp.prototype_bindings) - cp.ast.nodes[f].c
+    c_scope_close(cp)
+}
+
+//! The node of the old-style identifier list in declarator `d`, -1 for none.
+def c_lr_identifier_list(cp : CParser; d : int) : int {
+    var at = d
+    while (at >= 0) {
+        let n = cp.ast.nodes[at]
+        return at if (n.kind == CNode.D_FUNCTION && n.op == 2)
+        return -1 if (n.kind == CNode.D_NAME)
+        at = n.a
+    }
+    return -1
+}
+
+// declarator `d` ends at its name or with nothing, through parentheses
+def private ends_here(cp : CParser; d : int) : bool {
+    var at = d
+    while (at >= 0 && cp.ast.nodes[at].kind == CNode.D_PAREN) {
+        at = cp.ast.nodes[at].a
+    }
+    return at < 0 || cp.ast.nodes[at].kind == CNode.D_NAME
+}
+
+//! false with the RD parser's `array_context` error set for parameter declarator `d`: a qualifier or
+//! `static` in an array declarator other than the outermost
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+def c_lr_param_array_context(var cp : CParser; d : int) : bool {
+    var at = d
+    while (at >= 0) {
+        let n = cp.ast.nodes[at]
+        if (n.kind == CNode.D_ARRAY && ((n.op & 1) != 0 || n.c >= 0) && !ends_here(cp, n.a)) {
+            cp.failed = true
+            cp.err = !empty(cp.refusal) ? cp.refusal : "{c_where(cp.unit, n.d)}: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"
+            return false
+        }
+        at = n.kind == CNode.D_NAME ? -1 : n.a
+    }
+    return true
+}
+
 //! The next token for the driver: the entry's lead terminal first; a typedef name by the table now,
 //! a type name read whole by `c_type_name` where the brackets ask for one, the compound statement
 //! after a statement expression's `(` read whole by `c_statement`; the levels the RD parser enters
@@ -544,6 +938,9 @@ def c_lr_scan(var lx : CLrLexer) : bool {
         return true
     }
     var stopped = false
+    if (decl_scan(lx, t, stopped)) {
+        return !stopped
+    }
     if (lx.type_entry) {
         lx.type_entry = false
         if (grammar_type(lx, t, true) && type_start(lx.cp, t)) {
@@ -665,6 +1062,16 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     } elif (key_exists(names, "TYPE_NAME")) {
         what = "a type name"
         clang = "expected a type"
+    } elif (p.lexer.idlist_at >= 0) {
+        let at = p.lexer.cp.unit.toks[p.lexer.idlist_at]
+        return BisonAnswer(text = "an identifier list outside a function definition is not parsed", line = at.line, col = at.col)
+    } elif (key_exists(names, "SEMI")) {
+        what = "';'"
+    } elif (length(names) == 1 && key_exists(names, "STRING_LITERAL")) {
+        what = "a string literal"
+        clang = "expected string literal for diagnostic message in static_assert"
+    } elif (length(names) == 1 && key_exists(names, "LPAREN")) {
+        what = "'('"
     } elif (length(names) == 1 && key_exists(names, "LBRACE")) {
         what = "'\{' after a parenthesised type name"
     } else {
@@ -712,4 +1119,48 @@ def c_lr_array(var cp : CParser; at, inner : int; a : int4) : int {
     let n = c_lr_node(cp, CNode.D_ARRAY, at, a.y & 3, inner, a.w, a.z)
     cp.ast.nodes[n].d = a.x
     return n
+}
+
+//! A function declarator over `inner` at token `at` with its parameter list `params`, `op` 1 when
+//! variadic; its prototype scope kept and closed and its nesting level left, as the RD parser's
+//! `parameters` does at the `)`.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+def c_lr_function(var cp : CParser; at, op, inner, params : int) : int {
+    let f = c_lr_node(cp, CNode.D_FUNCTION, at, op, inner, params)
+    c_lr_close_params(cp, f)
+    return c_lr_leave(cp, f)
+}
+
+//! the RD parser's refusal of a construct at token `t`, `text` its words; a refusal the RD parser
+//! holds comes first, as its `refuse` does
+def c_lr_refuse(var cp : CParser; t : int; text : string) {
+    cp.failed = true
+    cp.err = !empty(cp.refusal) ? cp.refusal : "{c_where(cp.unit, t)}: {text}"
+}
+
+//! The encoding prefix an asm label's `count` literals from token `first` carry, the widest: 0 none.
+def c_lr_asm_prefix(cp : CParser; first, count : int) : int {
+    var prefix = 0
+    for (t in range(first, first + count)) {
+        prefix = max(prefix, c_lr_literal_prefix(cp, t))
+    }
+    return prefix
+}
+
+//! The init-declarator of declarator `d` with asm label `asm_name`, its name bound as the RD
+//! parser's `declaration` binds it right after it; -1 with the RD parser's refusal set for a
+//! function definition in a block, its `{` held, or an old-style identifier list.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int) : int {
+    let ids = c_lr_identifier_list(lx.cp, d)
+    let f = c_name_function(lx.cp.ast, d)
+    if (lx.decl_index == 0 && f >= 0 && asm_name < 0 && lx.tok.kind == int(CTok.LBRACE) && (ids < 0 || ids == f) && !lx.decl_typedef) {
+        c_lr_refuse(lx.cp, lx.tok.index, "a nested function definition is not parsed")
+        return -1
+    } elif (ids >= 0) {
+        c_lr_refuse(lx.cp, lx.cp.ast.nodes[lx.cp.ast.nodes[ids].b].tok, "an identifier list outside a function definition is not parsed")
+        return -1
+    }
+    c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx))
+    return c_lr_node(lx.cp, CNode.INIT_DECL, c_lr_start(lx.cp, d), 0, d, -1, asm_name)
 }
