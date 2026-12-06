@@ -43,12 +43,12 @@ an invalid location (`{}`) takes the last valid one's.
 
 An `offsetof` joins its libclang cursor (the type and the member, which the dump does not carry)
 by that key too, and every `offsetof` of one macro expansion shares it: the expansion site, and
-stddef.h's `__builtin_offsetof` as the spelling. The dump gives no location of the member, so the
-n-th node of a key takes the n-th cursor, which holds while both walks meet them in source order
-(lua's `udatamemoffset`, two in one `?:`). Where they can disagree the conversion fails closed
-unless the key's `offsetof`s are alike: one in an initializer list, whose designators reorder the
-dump's, and a key the two walks count apart once the dump is walked, one in an array dimension or
-a designator's index, which the dump keeps only in a type or drops.
+stddef.h's `__builtin_offsetof` as the spelling. The dump gives no location of the member, so a
+key whose `offsetof`s differ pairs each node with the cursor of its instance (the n-th in tree
+order with the n-th in source order, `ARCHITECTURE_DUMPER_TAGS.md`, instances), one in an array
+dimension or a designator's index, which the dump keeps only in a type or drops, not counted; in
+an initializer list holding a designation both orders are the object's (`ARCHITECTURE_DUMPER_FOLDS.md`,
+designated places). A key whose `offsetof`s are alike pairs any node with any cursor.
 
 The dumper walks `TranslationUnitDecl.inner`, skipping `isImplicit` nodes (clang's builtin
 typedefs and `_GUID`), every declaration of an external file and a `_Static_assert` at file or
@@ -233,7 +233,7 @@ the declaration is dumped (`check_attributes`). The dropped list holds the attri
 nothing a das run observes: inlining and optimizer hints (`noinline`, `always_inline`, `hot`,
 `cold`, `const`, `pure`, `leaf`, `nothrow`, `malloc`, `alloc_size`), diagnostics (`unused`,
 `used`, `format`, `nonnull`, `returns_nonnull`, `warn_unused_result`, `deprecated`, `nodebug`,
-`no_instrument_function`, `fallthrough`), a symbol's `visibility` or `section`, `gnu_inline`
+`no_instrument_function`, `fallthrough`), a symbol's `visibility` or `section` (a startup or exit table's aside, below), `gnu_inline`
 (a definition the unit uses either way), `_Noreturn` and `[[noreturn]]`
 (GNU `noreturn` is part of the function type, not an attribute node), `mode` (clang has already
 given the declaration the type the mode names, `typedef int DI __attribute__((mode(DI)))` dumping
@@ -250,7 +250,7 @@ stack per call until it returns, where clang's build takes none (a chain deeper 
 `options stack` allows ends the run). Any other attribute (`cleanup`,
 `constructor`, `destructor`, `transparent_union`, `alias`, `weak` on a name the unit never
 defines) fails the conversion naming it; one clang wrote itself (`implicit`) or carried from an
-earlier declaration (`inherited`) was judged where it was written or belongs to the library.
+earlier declaration (`inherited`) was judged where it was written or belongs to the library. A `section` naming a table the target's C runtime calls through at startup or exit (on linux `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, alone or `.`-suffixed; on msvc every `.CRT$X` name, the `XI`, `XC`, `XP`, `XT` tables and the thread ones `XL`, `XD` alike) fails the conversion at the attribute (`check_section`), the call lost in the converted program, where clang places and emits the declaration; another target's table name is an ordinary section and converts. Clang places an object by the last declaration that writes a `section`, a later one without one inheriting it, so an earlier table `section` a later declaration overrides converts. A file-scope static that no declaration marks `used` and the unit never odr-uses is not emitted at -O0 or -O2, so it converts; a block-scope static, an external one and a function placed there are refused alike. A declaration places nothing unless the unit defines the object (a definition, a tentative one included, or a function's body): an `extern` one never defined in the unit, a prototype and a block's `extern` convert. A non-pointer object in a table is refused too, the listed exception: `int x = 0` there runs nothing natively (a zero entry is skipped), and is refused with the table, since a nonzero one would be called. A `#pragma clang section` (`bss`, `data`, `rodata`, `relro`, `text`) naming a table fails at the pragma for each emitted declaration clang gives its implicit attribute that has no `section` of its own; the attribute's location is the pragma's keyword or `_Pragma` operator, whose text the dumper reads for the name, each macro use libclang records on a `#pragma` line replaced by the words its definition expands to (`register_pragma_line_use`: parameters, `#` and `##`, nested macros), clang expanding a macro only where a keyword or `=` stands, never after `=`; clang's text dump alone prints the name (`Implicit ".mb"`), neither the JSON dump nor the declaration's printing; a pragma under `#if 0` or in a comment is none. A `_Pragma` a macro's body spells puts the attribute at the macro's use: the libclang pass keys each such use to the pragma text its definition expands to (`register_pragma_macro`), the exact definition libclang references (a redefinition between uses counted), a `_Pragma("...")` operand destringized, a function-like macro's `_Pragma(#x)` taking the use's argument, and a name in the body of a macro whose latest definition spells a `_Pragma` followed (nested macros, a header's included). Another spelling of the operand (a `_Pragma` built by token pasting, `#x` of an argument that is itself a macro) gives no text: clang's text dump gives the name (`ARCHITECTURE_DUMPER_SECTIONS.md`). The JSON dump's `SectionAttr` carries no name, so the libclang pass prints each declaration with attributes (`clang_getCursorPrettyPrinted`, terse) and keys the name it gives, macros expanded, literals joined and escapes decoded, by the declaration (`register_section`); a pragma's literal is decoded likewise (`literal_value`), so the table test reads the section's own name (`my\\data` is no table, `.init_array.\\x` is one).
 
 A statement that carries attributes (`AttributedStmt`: `__attribute__((fallthrough));`,
 `[[fallthrough]];`) is its statement, the attributes judged with the declaration around it.
@@ -276,10 +276,10 @@ an enum reference, a result its value. Where the evaluator gives none, the -O0 b
 is 0) except across a comma operator, whose right operand the generator emits on its own
 (`(x, 5)` answers 1), and over a nested call the evaluator cannot fold
 (`__builtin_constant_p(__builtin_constant_p(x))` answers 1): both fail closed
-(`probes/test_toolchain.das`), `(x, x)` with them. So does a key two calls share with different
-answers (one macro expansion spelling both from one token, a nested expansion placing two calls
-at one spelling and one expansion site included: a refusal, never a wrong value), and a call the
-pass never saw. A case label is folded in a constant context, where a call the evaluator cannot fold answers 0, or 1 when its argument folds there with a comma's left operand to a number, a null-based address or a string literal's first character, never another address into the string (`EvaluateBuiltinConstantP`): `context_value` computes the label in each node's type above such calls (an integer, a floating value, a null-based or string address, `__builtin_expect`). Where an `offsetof` or another builtin sits above such a call (a parenthesized callee `(__builtin_constant_p)(v)` included), Sema folds the label over the unit's preprocessed text (`refold_case_labels`: `clang -E -dD` under the unit's flags, read as preprocessed input, so its code expands no macro while a pragma's macro argument still reads its definition): there each call has a text of its own that no other expansion, label or declaration reads, so the calls of every such label are overwritten by their answers at once, blanks and line breaks kept, and the overwritten text is parsed again. A label there pairs with the unit's by its function and its index among the function's labels in walk order; a function whose two walks count its labels apart, or a parse with an error, refolds none.
+(`probes/test_toolchain.das`), `(x, x)` with them, as does a call the pass never saw. A key
+two calls share with different answers (one macro expansion spelling both from one token, or
+two calls at one spelling and one expansion site) answers each node by its instance, one
+in an initializer list holding a designation ordered by its place in the object. A case label is folded in a constant context, where a call the evaluator cannot fold answers 0, or 1 when its argument folds there with a comma's left operand to a number, a null-based address or a string literal's first character, never another address into the string (`EvaluateBuiltinConstantP`): `context_value` computes the label in each node's type above such calls (an integer, a floating value, a null-based or string address, `__builtin_expect`). Where an `offsetof` or another builtin sits above such a call (a parenthesized callee `(__builtin_constant_p)(v)` included), Sema folds the label over the unit's preprocessed text (`refold_case_labels`: `clang -E -dD` under the unit's flags, read as preprocessed input, so its code expands no macro while a pragma's macro argument still reads its definition): there each call has a text of its own that no other expansion, label or declaration reads, so the calls of every such label are overwritten by their answers at once, blanks and line breaks kept, and the overwritten text is parsed again. A label there pairs with the unit's by its function and its index among the function's labels in walk order; a function whose two walks count its labels apart, or a parse with an error, refolds none.
 
 ### Macro names {#macro-names}
 

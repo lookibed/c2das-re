@@ -152,7 +152,7 @@ explicit `reinterpret`. `[c_function]` lands only on a body with an unsafe opera
 emitter counts those bodies against all the unit defines: the port-progress metric `main.das`
 reports; `sizeof` and `offsetof` are `T(typeinfo sizeof(type<S>))` and `T(typeinfo
 offsetof<f>(type<S>))`, never clang's constants, with the cast to the C result type (a marshal-only
-record's `offsetof` is clang's offset, `T(5)`, its `sizeof` clang's size, a function type's or
+record's `offsetof` and a member path's (`offsetof(S, a.b[2])`) are clang's offset, `T(5)`, its `sizeof` clang's size, a function type's or
 `void`'s `sizeof` GNU's `T(1)`, which das never gives); the offset idiom, a member chain from a null
 pointer constant cast to a record pointer under `&` and a cast to an integer (`(int)(long long)&((T
 *)0)->f[i]`), is that offset as an integer, never a load through null: `int(int64(int64(typeinfo

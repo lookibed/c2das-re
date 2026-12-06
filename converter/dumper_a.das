@@ -73,23 +73,32 @@ def private is_constant(r : ClangEnumRef) : bool => !empty(r.item)
 // the instances of one table family at each key (`instance_key`, `node_instance_key`): the
 // cursors the libclang walk meets there, a repeat visit of one cursor dropped, kept for a later
 // lookup of a cursor's key, and the visit index of each key's i-th instance in translation-unit
-// order (`order_instances`); and the dump's nodes of the family, each node id numbered once in tree order at its key
+// order (`order_instances`); and the dump's nodes of the family, each node id numbered once in tree order at its key;
+// beside each cursor its place in an initializer list holding a designation (`object_place`), "" outside one
 struct InstanceSet {
     cursors : table<string; array<CXCursor>>
+    places : table<string; array<string>>
     order : table<string; array<int>>
     node_ordinals : table<string; int>
     node_counts : table<string; int>
 }
 
 // an `offsetof(T, f)` as libclang sees it: the type as the source spells it and the member; `path`
-// when the designator is more than one member (`a.b`, `arr[2]`); `in_init` when it sits in an
-// initializer list, whose designators order libclang's walk by the source and the dump's by the
-// object
+// when the designator is more than one member (`a.b`, `arr[2]`); `value` clang's fold of a path,
+// where `valued`
 struct ClangOffsetof {
     type_text : string
     member : string
     path : bool
-    in_init : bool
+    valued : bool
+    value : int64
+}
+
+// a macro use on a `#pragma` line: the offset past its name and arguments, and the pragma text it
+// expands to
+struct PragmaLineUse {
+    stop : int
+    text : string
 }
 
 struct Dumper {
@@ -215,15 +224,29 @@ struct Dumper {
     enum_ref_by_loc : table<string; ClangEnumRef>
     enum_ref_instances : InstanceSet
     enum_dims_by_loc : table<string; array<ClangEnumRef>>
-    // the `offsetof` expressions at each key, in tree order: one macro expansion can spell two
-    // (both keyed at the expansion site and at stddef.h's `__builtin_offsetof`), and the JSON walk
-    // takes them in the same order, counting each key's nodes
+    // the `offsetof` expressions the dump holds a node of, at each key and by instance key: one
+    // macro expansion can spell two (both keyed at the expansion site and at stddef.h's
+    // `__builtin_offsetof`)
     offsetofs_by_loc : table<string; array<ClangOffsetof>>
-    offsetof_taken : table<string; int>
-    // where the dump first met each key's `offsetof`, and how many initializer lists enclose the
-    // cursor libclang's walk is at
-    offsetof_at : table<string; CirLoc>
+    offsetof_by_instance : table<string; ClangOffsetof>
+    offsetof_instances : InstanceSet
+    // how many initializer lists enclose the cursor libclang's walk is at, and whether the
+    // outermost of them holds a designation
     init_lists : int
+    designated_list : bool
+    // the outermost list holding a designation the walk is in (0 outside one), its count, the
+    // place in it of the item being walked and the item's position in its list's items
+    // (`walk_designated_list`), each list's items in source order, and the lists with an item whose
+    // place the designators do not give
+    object_list : int
+    object_lists : int
+    object_path : string
+    object_item : int
+    list_items : table<int; array<PlacedItem>>
+    unplaced_lists : table<int>
+    // the walk is under a designation's index expressions (`designated_value`) or the expressions
+    // of a type a cursor spells (`in_type_operand`), which the dump holds no node of
+    unwritten_exprs : int
     // the text of each file a macro expansion names, read on first use, and one past the offset
     // of the object-like macro expansion whose node the dump is in (0 outside one)
     macro_texts : table<string; string>
@@ -233,8 +256,11 @@ struct Dumper {
     parent_begin : int64
     parent_end : int64
     // clang's answer to each `__builtin_constant_p` call by its key (`register_constant_p`): 1 or
-    // 0, or `CONSTANT_P_NESTED` or `CONSTANT_P_SPLIT` for a call the conversion refuses
+    // 0, or `CONSTANT_P_NESTED` or `CONSTANT_P_SPLIT` for a call the conversion refuses; at a split
+    // key each call's answer by its instance
     constant_p_by_loc : table<string; int>
+    constant_p_by_instance : table<string; int>
+    constant_p_instances : InstanceSet
     // libclang's canonical spelling of each `typeof (...)` a declaration or a cast of the program
     // spells, by clang's spelling of it; "" where two of one spelling name different types
     typeof_spellings : table<string; string>
@@ -260,6 +286,30 @@ struct Dumper {
     // clang's value of each `sizeof`-like expression it folds, by its key (`register_trait_value`):
     // GNU `__alignof` reads it; the keys where two instances differ, and each instance's value
     trait_by_loc : table<string; int64>
+    // the cursor tree of each static-storage initializer with clang's folds, by its variable's
+    // instance (`register_static_folds`); the variables each walk has met at each key; the instance
+    // of the variable whose initializer is being dumped, empty outside one; the fold each of its
+    // nodes is paired with, by address (`pair_folds`), and how many nodes the dump has met there
+    // that need a fold and have none, which the nearest paired node enclosing them takes
+    fold_trees : table<string; array<FoldNode>>
+    node_folds : table<uint64; PairedFold>
+    fold_pending : int
+    // the value each node the dump keeps or writes in the initializer being dumped holds, by its
+    // address (`static_fold`)
+    static_values : table<uint64; ContextValue>
+    static_vars_met : table<string; int>
+    // the instances of `fold_trees` in the order the unit's walk registered them
+    fold_order : array<string>
+    static_vars_dumped : table<string; int>
+    static_var : string
+    fenv_round : bool
+    // a fold the evaluator refused, as it does any under `#pragma STDC FENV_ACCESS ON`
+    static_fold_missed : bool
+    // a static initializer holds a `long double` node, whose folds the dialect takes as `double`'s,
+    // or a `sizeof` or `_Alignof`, whose value its layout may set
+    static_long_double : bool
+    // the folds are taken from a parse with `long double` laid out as `double` (`-mlong-double-64`)
+    long_double_64 : bool
     trait_splits : table<string>
     trait_by_instance : table<string; int64>
     trait_instances : InstanceSet
@@ -308,6 +358,17 @@ struct Dumper {
     convention_macros : table<string>
     // the bytes of clang's JSON dump
     json_bytes : int64
+    // the libclang passes over the unit and the file copies of the entry statements' overlay: one
+    // pass and none for a unit whose definitions have no variably modified parameter
+    // (`redump_with_entries`)
+    libclang_passes : int
+    entry_overlays : int
+    // clang's text dump of the unit, run at most once and only for a `#pragma clang section` whose
+    // operands give no name (`dumped_section_name`): its arguments, the runs and the implicit
+    // section names it gives, by the declaration's spelling place and the attribute's kind
+    text_dump_args : array<string>
+    text_dumps : int
+    text_sections : table<string; string>
     // libclang's macro definitions and expansions, and the function-like expansions found in the
     // dump (`macro_sites.das`)
     fn_macros : MacroIndex
@@ -316,6 +377,25 @@ struct Dumper {
     // the names the program defines (a function with a body, a variable with no `extern` or
     // with an initializer): a `weak` attribute is dropped only on one of these
     defined_names : table<string>
+    // the file-scope statics clang does not emit: no declaration marks them `used` and the unit
+    // odr-uses them nowhere
+    unemitted_names : table<string>
+    // the section name each declaration with a `section` attribute names, by its key, as clang
+    // printed it (`register_section`)
+    section_by_decl : table<string; string>
+    // the pragma text (`_Pragma` operands destringized, one per line) of each macro expansion a
+    // `_Pragma` comes from, by the file and offset of its name (`register_pragma_macro`), and the
+    // text of the latest definition of each macro that spells a `_Pragma`, by its name
+    pragma_by_use : table<string; string>
+    pragma_defs : table<string; string>
+    // the text of the latest definition of each macro, its name first, by its name, and the text
+    // each macro use on a `#pragma` line expands to, by the file and offset of its name
+    // (`register_pragma_line_use`)
+    macro_bodies : table<string; string>
+    pragma_line_uses : table<string; PragmaLineUse>
+    // the key of the last file-scope declaration of each name that writes a `section` attribute:
+    // clang places the object in that declaration's section, a later one without one inheriting it
+    section_decl_of : table<string; string>
     // the records whose definition the dump's walk never meets, by index into `records`: an
     // external file's the program reaches a member, a variable or the size of (`struct tm`,
     // `struct lconv`), since the walk skips its file, and one a `typeof`, a `sizeof`, a cast or a
@@ -327,6 +407,72 @@ struct Dumper {
     enums_at_use : table<int>
     // where each record `anchor_unwalked` anchors is defined, for the tag scope its block opens
     unwalked_at : array<UnwalkedAt>
+    // the helpers each file's copy appends after a definition's `}` (`register_entry_sizes`), by
+    // the file's path; in the re-dump, each helper's node by its name, and the pass flag
+    entry_sizes : table<string; array<EntrySize>>
+    @do_not_delete entry_helpers : table<string; JsonValue?>
+    entry_pass : bool
+    // in the re-dump, the overlay YAML it reads its entry statements' text through and the folder
+    // of the overlay's copies, removed when the dump ends
+    entry_overlay : string
+    entry_dir : string
+    // in the re-dump, the outer bound each helper must print, by the helper's name
+    entry_bounds : table<string; EntryBound>
+    // the places (`path|offset`) past a `}` that two definitions of sizes share: a file the unit
+    // includes more than once (`register_entry_sizes`)
+    entry_twice : table<string>
+    // the canonical type of each parameter of a sized definition, by its helper's name and the
+    // parameter's (`check_entry_bound`)
+    entry_param_types : table<string; string>
+    // in the re-dump, the index each copied file's helpers carry in their names, by the name clang
+    // gives the file, and the text each helper takes in its copy
+    entry_files : table<string; int>
+    entry_spans : array<EntrySpan>
+}
+
+// a token of a parameter's size: its offset in the helper's size text, its length and its place
+// in the source
+struct EntryToken {
+    at : int
+    len : int
+    line : int
+    col : int
+}
+
+// the columns `from` up to `to` a helper takes on line `line` of file `file`'s copy, and the
+// column there of each token of its two copies of the size, the source's token by its index
+struct EntrySpan {
+    file : string
+    line : int
+    from : int
+    to : int
+    cols : array<int>
+    tokens : array<EntryToken>
+}
+
+// a variably modified parameter's outer bound as clang prints it, and its size's place
+struct EntryBound {
+    bound : string
+    at : CirLoc
+    effect : bool
+}
+
+// a helper the overlay's copy appends: the offset just past the definition's `}`, the offset of
+// its parameter's name in the source, its text after its name, the name clang gives the file, the
+// size's tokens and the offsets in `text` of the size's two copies (the bound's, the body's)
+struct EntrySize {
+    at : int
+    param_at : int
+    text : string
+    name : string
+    tokens : array<EntryToken>
+    bound_at : int
+    body_at : int
+    // the definition's function, which names it in the overlay writer's internal error
+    fn_name : string
+    // whether the size may have an effect (`cursor_has_effect`), and its place
+    effect : bool
+    size_at : CirLoc
 }
 
 // the expansion site of a record defined outside a declaration statement, by index into `records`
@@ -334,6 +480,34 @@ struct UnwalkedAt {
     file : string
     offset : int64
     ridx : int
+}
+
+// location `at` of the re-dump as the source has it: a column inside a helper's text is the place
+// of the size's token it lies in, or follows (the size's first token before any); a column past
+// helpers on its line has their lengths taken off; every other location is the source's own. The
+// re-dump's locations enter the dumper here: a node's (`loc_of`), a cursor's (`cursor_loc`) and a
+// diagnostic's (`diagnostic_text`); offsets and the keys built from them stay the copy's
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private source_place(d : Dumper; at : CirLoc) : CirLoc {
+    var moved = 0
+    for (span in d.entry_spans) {
+        continue if (span.file != at.file || span.line != at.line || at.col < span.from)
+        if (at.col >= span.to) {
+            moved += span.to - span.from
+            continue
+        }
+        continue if (empty(span.cols))
+        var mark = 0
+        for (col, idx in span.cols, count()) {
+            if (col <= at.col) {
+                mark = idx
+            }
+        }
+        let tok = span.tokens[mark % length(span.tokens)]
+        let past = at.col - span.cols[mark]
+        return CirLoc(file = at.file, line = tok.line, col = tok.col + (past < tok.len ? past : 0))
+    }
+    return moved == 0 ? at : CirLoc(file = at.file, line = at.line, col = at.col - moved)
 }
 
 def private fail(var d : Dumper; what : string; at : CirLoc) {
@@ -360,14 +534,15 @@ def private loc_given(js : JsonValue?) : JsonValue const? {
 }
 
 // a node's location: `complete_locs` gave every valid location its file and line; an invalid
-// one (`{}`, a builtin's) takes the last valid one's
+// one (`{}`, a builtin's) takes the last valid one's; a re-dump's as the source has it (`source_place`)
 def private loc_of(var d : Dumper; js : JsonValue?) : CirLoc {
     let at = loc_given(js)
     if (is_present(at?["file"])) {
         d.cur_file = at?["file"] ?? ""
         d.cur_line = int(at?["line"] ?? 0l)
     }
-    return CirLoc(file = d.cur_file, line = d.cur_line, col = int(at?["col"] ?? 0l))
+    let place = CirLoc(file = d.cur_file, line = d.cur_line, col = int(at?["col"] ?? 0l))
+    return empty(d.entry_spans) ? place : source_place(d, place)
 }
 
 // the file and line clang last wrote, the state it omits a repeating `file` and `line` against
@@ -671,12 +846,14 @@ def private in_program(var d : Dumper; name : string) : bool {
 [arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
 def private file_name(names : ClangNames; var file : CXFile) : string => file == null ? "" : clang_name(names, string(clang_getFileName(file)))
 
-// a cursor's location as the dump reports it: the expansion file, line and column
+// a cursor's location as the dump reports it: the expansion file, line and column, a re-dump's as
+// the source has it (`source_place`)
 def private cursor_loc(d : Dumper; var c : CXCursor) : CirLoc {
     var file : CXFile
     var line, column, offset : uint
     clang_getExpansionLocation(clang_getCursorLocation(c), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
-    return CirLoc(file = file_name(d.clang_names, file), line = int(line), col = int(column))
+    let place = CirLoc(file = file_name(d.clang_names, file), line = int(line), col = int(column))
+    return empty(d.entry_spans) ? place : source_place(d, place)
 }
 
 // the key that joins a libclang cursor to the JSON dump's node for it: the canonical file and
@@ -737,24 +914,30 @@ def private instance_key(var d : Dumper; var s : InstanceSet; var c : CXCursor) 
     if (visit < 0) {
         visit = seen
         s.cursors[key] |> push(c)
+        s.places[key] |> push(d.object_list > 0 ? "{d.object_list}:{d.object_path}/{padded(int64(d.object_item))}" : "")
     }
     return "{key}#{visit}"
 }
 
 // each key's visit indices in translation-unit order, while the unit lives: two inclusions of one
 // file, and two cursors one macro expansion spells from one argument, are told apart by
-// `clang_isBeforeInTranslationUnit`; cursors it cannot order keep their visit order
+// `clang_isBeforeInTranslationUnit`; cursors it cannot order keep their visit order. Two cursors
+// of one initializer list holding a designation go in the order of their places in the object,
+// the dump's order (`walk_designated_list`); a cursor in an item a later item overrides, which the
+// dump does not hold, takes no instance
 [arch(at="ARCHITECTURE_DUMPER_TAGS.md#instance-keys")]
-def private order_instances(var s : InstanceSet) {
+def private order_instances(var s : InstanceSet; list_items : table<int; array<PlacedItem>>) {
     for (key, cursors in keys(s.cursors), values(s.cursors)) {
         var order : array<int>
         order |> reserve(length(cursors))
+        var inscope places <- [for (place in s.places[key]); surviving_place(place, list_items)]
         for (visit in range(length(cursors))) {
+            if (places[visit] == OVERRIDDEN) {
+                continue
+            }
             var at = length(order)
             while (at > 0) {
-                var later = clang_getCursorLocation(cursors[visit])
-                var earlier = clang_getCursorLocation(cursors[order[at - 1]])
-                if (clang_isBeforeInTranslationUnit(later, earlier) == 0u) {
+                if (!placed_before(places[visit], places[order[at - 1]], cursors[visit], cursors[order[at - 1]])) {
                     break
                 }
                 at--
@@ -765,8 +948,108 @@ def private order_instances(var s : InstanceSet) {
     }
 }
 
+// whether cursor `later`, at place `later_place`, goes before cursor `earlier`: by their places
+// where both lie in one list holding a designation, else by the translation unit
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#designated-places")]
+def private placed_before(later_place, earlier_place : string; var later, earlier : CXCursor) : bool {
+    let list_end = find(later_place, ":")
+    if (list_end > 0 && slice(later_place, 0, list_end + 1) == slice(earlier_place, 0, list_end + 1)) {
+        return later_place < earlier_place
+    }
+    return clang_isBeforeInTranslationUnit(clang_getCursorLocation(later), clang_getCursorLocation(earlier)) != 0u
+}
+
+// the place of a cursor no item holds where a later item of its list overrides it
+let OVERRIDDEN = "-"
+
+// the place a cursor at place `place` (`instance_key`) keeps in the dump: `OVERRIDDEN` where a
+// later item of its list initializes the item's subobject or one enclosing it (C99 6.7.8p19),
+// the dump holding the later one only; in ranges, or in ranges' braced lists, the first place they
+// span that no later item overrides, where the dump's tree meets the shared node first
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#designated-places")]
+def private surviving_place(place : string; list_items : table<int; array<PlacedItem>>) : string {
+    let list_end = find(place, ":")
+    let item_at = find(place, "/")
+    if (list_end <= 0 || item_at < 0) {
+        return place
+    }
+    let item = to_int(slice(place, item_at + 1))
+    var kept = OVERRIDDEN
+    get(list_items, to_int(slice(place, 0, list_end))) $(items) {
+        let own = items[item]
+        if (find(own.path, "?") >= 0) {
+            kept = place
+            return
+        }
+        // the ranges whose one node holds the item, outer first: its own and those of the braced
+        // lists it lies in; their places go in the object's order, the outer range's position first
+        var inscope spans : array<PlacedItem>
+        var k = item
+        while (k >= 0) {
+            if (items[k].range_level >= 0) {
+                spans |> push(items[k])
+            }
+            k = items[k].parent
+        }
+        sort(spans) <| cmp_by(_.range_level)
+        var inscope parts <- place_parts(own.path)
+        if (first_free(parts, spans, 0, items, item + 1)) {
+            kept = "{slice(place, 0, list_end + 1)}{joined_place(parts)}{slice(place, item_at)}"
+        }
+    }
+    return kept
+}
+
+// the place positions `parts` spell (`padded`)
+def private joined_place(parts : array<int64>) : string {
+    return build_string() $(var writer) {
+        for (part in parts) {
+            writer |> write(padded(part))
+            writer |> write(".")
+        }
+    }
+}
+
+// the first place in the object's order, from `parts` on, that ranges `spans[at:]` span (each
+// over its own level) and no item of `items` from `later` on covers, into `parts`; false where
+// every one is covered. A range's positions are tried only at its first and one past the end of
+// what a later item covers at its level, where whether a later item covers the place can
+// change, so the cost follows the items as written, never the range's length
+def private first_free(var parts : array<int64>; spans : array<PlacedItem>; at : int; items : array<PlacedItem>; later : int) : bool {
+    if (at == length(spans)) {
+        let path = joined_place(parts)
+        for (k in range(later, length(items))) {
+            if (covers(items[k], path)) {
+                return false
+            }
+        }
+        return true
+    }
+    let level = spans[at].range_level
+    let first = place_parts(spans[at].path)[level]
+    var inscope tries : array<int64>
+    tries |> push(first)
+    for (k in range(later, length(items))) {
+        var inscope over <- place_parts(items[k].path)
+        if (find(items[k].path, "?") < 0 && level < length(over)) {
+            let next = (items[k].range_level == level ? items[k].range_last : over[level]) + 1l
+            if (next > first && next <= spans[at].range_last) {
+                tries |> push(next)
+            }
+        }
+    }
+    sort(tries)
+    for (v in tries) {
+        parts[level] = v
+        if (first_free(parts, spans, at + 1, items, later)) {
+            return true
+        }
+    }
+    return false
+}
+
 // the instance ordinal of each node of the dump's tree under `js` in `typedef_instances`,
-// `enum_ref_instances` or `trait_instances`, by node id, in tree order at its key; each node is numbered once
+// `enum_ref_instances`, `trait_instances` or `offsetof_instances`, by node id, in tree order at its key; each node is numbered once
 [arch(at="ARCHITECTURE_DUMPER_TAGS.md#instance-keys")]
 def private number_instances(var d : Dumper; js : JsonValue?) {
     let kind = node_kind(js)
@@ -776,6 +1059,10 @@ def private number_instances(var d : Dumper; js : JsonValue?) {
         number_instance(d, d.enum_ref_instances, js)
     } elif (kind == "UnaryExprOrTypeTraitExpr" || kind == "TypeTraitExpr" || (kind == "CallExpr" && child_count(js) > 0 && callee_is_builtin((js?["inner"] as _array)[0], CLASSIFY_TYPE))) {
         number_instance(d, d.trait_instances, js)
+    } elif (kind == "OffsetOfExpr") {
+        number_instance(d, d.offsetof_instances, js)
+    } elif (kind == "CallExpr" && child_count(js) > 0 && callee_is_builtin((js?["inner"] as _array)[0], CONSTANT_P)) {
+        number_instance(d, d.constant_p_instances, js)
     } elif (kind == "EnumDecl" && child_count(js) > 0) {
         number_instance(d, d.enum_instances, js)
     } elif (kind == "RecordDecl" && (js?["completeDefinition"] ?? false)) {
@@ -814,6 +1101,15 @@ def private node_instance_key(var d : Dumper; var s : InstanceSet; what : string
     let seen = length(s.order[key])
     let counted = s.node_counts?[key] ?? 0
     let ordinal = s.node_ordinals?[js?["id"] ?? ""] ?? -1
+    var unplaced = false
+    for (place in s.places[key]) {
+        unplaced = unplaced || (!empty(place) && key_exists(d.unplaced_lists, to_int(slice(place, 0, find(place, ":")))))
+    }
+    if (unplaced && length(s.cursors[key]) > 1) {
+        // queue row 138: an item of the list has no place its designators give
+        fail(d, "{what}s one macro expansion spells in an initializer list holding a designation with an item whose place in the object is not computed (an excess item, an item inside an earlier expression of aggregate type, a range over rows its spelling does not decide) are not lowered", at)
+        return ""
+    }
     if (seen != counted || ordinal < 0 || ordinal >= seen) {
         fail(d, "libclang sees {seen} {what}s at this location and the dump {counted}, this one numbered {ordinal}: no instance pairs them", at)
         return ""
@@ -1168,16 +1464,18 @@ def private register_offsetof(var d : Dumper; var c : CXCursor) {
         }
         return CXChildVisitResult.Continue
     }
-    if (members == 0 || empty(off.type_text)) {
+    // a designation's index or a type operand's expression: the dump holds no node of it
+    if (members == 0 || empty(off.type_text) || d.unwritten_exprs > 0) {
         return
     }
     off.path = members > 1 || others > 0
-    off.in_init = d.init_lists > 0
+    off.valued = off.path && evaluated_int(c, off.value)
     let key = cursor_key(d, c)
     if (!key_exists(d.offsetofs_by_loc, key)) {
         d.offsetofs_by_loc[key] <- array<ClangOffsetof>()
     }
-    d.offsetofs_by_loc[key] |> emplace(off)
+    d.offsetofs_by_loc[key] |> push(off)
+    d.offsetof_by_instance[instance_key(d, d.offsetof_instances, c)] = off
 }
 
 // an asm statement, as clang parsed it (the template a macro argument gives included): a compiler
@@ -1199,13 +1497,48 @@ def private register_asm(var d : Dumper; var c : CXCursor) {
     d.asm_by_loc[key] = empty(earlier) ? reason : earlier
 }
 
+// the section a declaration's `section` attribute or msvc's `__declspec(allocate(...))` names, as
+// clang prints the declaration: the macros expanded and the string literals joined, which the
+// JSON dump's `SectionAttr` omits
+[arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
+def private register_section(var d : Dumper; var c : CXCursor) {
+    return if (clang_Cursor_hasAttrs(c) == 0u)
+    var policy = clang_getCursorPrintingPolicy(c)
+    clang_PrintingPolicy_setProperty(policy, CXPrintingPolicyProperty.TerseOutput, 1u)
+    let printed = string(clang_getCursorPrettyPrinted(c, policy))
+    clang_PrintingPolicy_dispose(policy)
+    var open = find(printed, "section(\"")
+    var past = open + 9
+    if (open < 0) {
+        open = find(printed, "allocate(\"")
+        past = open + 10
+    }
+    return if (open < 0)
+    let close = find(printed, "\")", open)
+    d.section_by_decl[cursor_key(d, c)] = slice(printed, past, close < 0 ? length(printed) : close)
+}
+
+//! Whether section `name` is one the C runtime of the target (`msvc` or linux) calls through at
+//! startup or exit: linux's `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`,
+//! `.init`, `.fini`, each alone or with a `.` suffix, msvc's `.CRT$X` ones. `name` is the section's
+//! own text, its literal's escapes decoded.
+[arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
+def startup_section_name(name : string; msvc : bool) : bool {
+    return starts_with(name, ".CRT$X") if (msvc)
+    for (run in [".init_array", ".fini_array", ".preinit_array", ".ctors", ".dtors", ".init", ".fini"]) {
+        return true if (name == run || starts_with(name, "{run}."))
+    }
+    return false
+}
+
 let CONSTANT_P = "__builtin_constant_p"
 
 // a `__builtin_constant_p` whose argument holds another one clang's evaluator cannot fold: the
 // -O0 build answers by what its code generator folds, which no evaluation reproduces
 let CONSTANT_P_NESTED = -1
 
-// two calls at one key (one macro expansion spelling both from one token) clang answers apart
+// two calls at one key (one macro expansion spelling both from one token) clang answers apart,
+// each then answered by its instance
 let CONSTANT_P_SPLIT = -2
 
 // a call the libclang pass never met
@@ -1238,6 +1571,10 @@ def private register_constant_p(var d : Dumper; var c : CXCursor) {
     let key = cursor_key(d, c)
     let earlier = d.constant_p_by_loc?[key] ?? v
     d.constant_p_by_loc[key] = earlier == v ? v : CONSTANT_P_SPLIT
+    // a designation's index or a type operand's expression: the dump holds no node of it
+    if (d.unwritten_exprs == 0) {
+        d.constant_p_by_instance[instance_key(d, d.constant_p_instances, c)] = v
+    }
 }
 
 // clang's spelling of a GNU `typeof`, `__typeof__` included
@@ -1368,6 +1705,10 @@ def private note_typeofs(var d : Dumper; var c : CXCursor) {
 // function) included, is clang's to give. Two at one key (one macro expansion spelling both from
 // one token, or two inclusions of one file) that clang values apart are each their instance's
 def private register_trait_value(var d : Dumper; var c : CXCursor) {
+    if (d.unwritten_exprs > 0) {
+        // a designation's index or a type operand's expression: the dump holds no node of it
+        return
+    }
     let instance = instance_key(d, d.trait_instances, c)
     var res = clang_Cursor_Evaluate(c)
     if (res == null) {
@@ -1459,6 +1800,32 @@ struct ContextValue {
     f : double
 }
 
+// one expression cursor of a static-storage initializer (`record_fold_node`): its kind's spelling,
+// a binary operator's spelling, its type's tag (`fold_tag`) and canonical spelling, its first
+// token's key, clang's fold where it has one, its expression operands' indices, how many other
+// children it has, and its shape (`cursor_shape`)
+struct FoldNode {
+    kind : string
+    op : string
+    tag : string
+    type_name : string
+    begin : string
+    folded : bool
+    value : ContextValue
+    kids : array<int>
+    others : int
+    shape : string
+    // a `__builtin_types_compatible_p` or a `__builtin_classify_type` call, whose value clang gives
+    // by the instance (`register_trait_value`)
+    valued_trait : bool
+}
+
+// the fold a dump node is paired with (`pair_folds`): the cursor's type tag and clang's value
+struct PairedFold {
+    tag : string
+    value : ContextValue
+}
+
 // the width and signedness of integer type `t` (an enum's, its underlying type's; `_Bool` one
 // bit, a pointer 64 unsigned bits), false for any other type
 def private int_shape(var t : CXType; var w : int&; var is_signed : bool&) : bool {
@@ -1469,8 +1836,12 @@ def private int_shape(var t : CXType; var w : int&; var is_signed : bool&) : boo
     let k = ct.kind
     is_signed = k == CXTypeKind.Char_S || k == CXTypeKind.SChar || k == CXTypeKind.Short || k == CXTypeKind.Int || k == CXTypeKind.Long || k == CXTypeKind.LongLong || k == CXTypeKind.Int128
     let is_unsigned = k == CXTypeKind.Bool || k == CXTypeKind.Char_U || k == CXTypeKind.UChar || k == CXTypeKind.UShort || k == CXTypeKind.UInt || k == CXTypeKind.ULong || k == CXTypeKind.ULongLong || k == CXTypeKind.UInt128 || k == CXTypeKind.Pointer
+    if (!is_signed && !is_unsigned) {
+        // libclang's size of a builtin function's type crashes
+        return false
+    }
     w = k == CXTypeKind.Bool ? 1 : int(clang_Type_getSizeOf(ct)) * 8
-    return (is_signed || is_unsigned) && w > 0
+    return w > 0
 }
 
 def private is_floating(var t : CXType) : bool {
@@ -1540,6 +1911,963 @@ def private evaluated_value(var c : CXCursor; var x : ContextValue&) : bool {
     }
     clang_EvalResult_dispose(res)
     return kind == CXEvalResultKind.Int || kind == CXEvalResultKind.Float || kind == CXEvalResultKind.StrLiteral
+}
+
+// the type tag of a static fold's key: `float`, `double`, or an integer's width and signedness
+// (`register_static_folds`); empty for any other type, `long double` included
+def private fold_tag(var d : Dumper; var t : CXType) : string {
+    let k = clang_getCanonicalType(t).kind
+    var w = 0
+    var is_signed = false
+    d.static_long_double = d.static_long_double || k == CXTypeKind.LongDouble
+    let double_wide = k == CXTypeKind.Double || (k == CXTypeKind.LongDouble && d.long_double_64)
+    return k == CXTypeKind.Float ? "f32" : double_wide ? "f64" : k != CXTypeKind.Pointer && k != CXTypeKind.LongDouble && int_shape(t, w, is_signed) ? "i{w}{is_signed ? "s" : "u"}" : ""
+}
+
+// clang's folds of the arithmetic expressions under static-storage variable `c`: those that
+// compute in floating point clang folds in the rounding mode a `#pragma STDC FENV_ROUND` sets
+// there, where the program's run-time arithmetic is the default mode's, and an integer one its
+// evaluator defines where C does not, a shift count past the width among them (`static_fold`):
+// the initializer's cursor tree, by the variable's instance, which the dump joins to its own tree
+// by position (`pair_folds`)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
+def private register_static_folds(var d : Dumper; var c : CXCursor) {
+    if (!is_static_initialized(c)) {
+        return
+    }
+    note_fenv_round(d, cursor_loc(d, c).file)
+    let var_key = cursor_key(d, c)
+    let instance = "{var_key}#{d.static_vars_met?[var_key] ?? 0}"
+    d.static_vars_met[var_key] = (d.static_vars_met?[var_key] ?? 0) + 1
+    var nodes : array<FoldNode>
+    if (!record_initializer(d, c, nodes)) {
+        return
+    }
+    d.fold_trees[instance] <- nodes
+    d.fold_order |> push(instance)
+}
+
+// the fold tree of variable `c`'s initializer into `nodes`, false where it has none: the initializer
+// as the walk meets it, the variable's last expression child (a cursor
+// `clang_Cursor_getVarDeclInitializer` makes lacks the walk's context)
+def private record_initializer(var d : Dumper; var c : CXCursor; var nodes : array<FoldNode>) : bool {
+    var init : array<CXCursor>
+    clang_visitChildren(c) $(var kid, _parent) {
+        if (clang_isExpression(clang_getCursorKind(kid)) != 0u) {
+            init |> push(kid)
+        }
+        return CXChildVisitResult.Continue
+    }
+    if (empty(init)) {
+        return false
+    }
+    record_fold_node(d, init.back(), nodes)
+    return true
+}
+
+// cursor `c` and the expressions under it appended to `nodes` in preorder, each with clang's fold
+// where its type has a tag (`fold_tag`); its index
+def private record_fold_node(var d : Dumper; var c : CXCursor; var nodes : array<FoldNode>) : int {
+    let at = length(nodes)
+    let kind = clang_getCursorKind(c)
+    let binary = kind == CXCursorKind.BinaryOperator || kind == CXCursorKind.CompoundAssignOperator
+    // a `sizeof` or `_Alignof` may read the layout of `long double`
+    d.static_long_double = d.static_long_double || kind == CXCursorKind.UnaryExpr
+    nodes |> emplace(FoldNode(kind = string(clang_getCursorKindSpelling(kind)), op = binary ? string(clang_getCursorSpelling(c)) : "", tag = fold_tag(d, clang_getCursorType(c)), type_name = string(clang_getTypeSpelling(clang_getCanonicalType(clang_getCursorType(c)))), begin = extent_key(d, c)))
+    var x : ContextValue
+    var folded = false
+    if (!empty(nodes[at].tag)) {
+        folded = evaluated_value(c, x) && x.k != CV_STRING
+        // a static initializer is a constant context, where a `__builtin_constant_p` the evaluator
+        // leaves unfolded has an answer (`context_value`)
+        if (!folded && (calls_constant_p(c) || holds_constant_p(c))) {
+            folded = context_value(c, x, false) && x.k != CV_STRING
+        }
+        var floating = is_floating(clang_getCursorType(c))
+        for (sub in expr_kids(c)) {
+            floating = floating || is_floating(clang_getCursorType(sub))
+        }
+        d.static_fold_missed = d.static_fold_missed || (floating && !folded)
+        nodes[at].folded = folded
+        nodes[at].value = x
+    }
+    nodes[at].valued_trait = (kind == CXCursorKind.UnexposedExpr && spells_types_compatible(d, c) && !wraps_own_location(c)) || (kind == CXCursorKind.CallExpr && string(clang_getCursorSpelling(c)) == CLASSIFY_TYPE)
+    var kids : array<int>
+    var others = 0
+    clang_visitChildren(c) $(var kid, _parent) {
+        if (clang_isExpression(clang_getCursorKind(kid)) != 0u) {
+            kids |> push(record_fold_node(d, kid, nodes))
+        } else {
+            others++
+        }
+        return CXChildVisitResult.Continue
+    }
+    if ((kind == CXCursorKind.CStyleCastExpr || kind == CXCursorKind.CompoundLiteralExpr) && length(kids) > 1) {
+        // the expressions of the type a cast or a compound literal names (`__typeof__(e)`'s `e`,
+        // an array bound) come before its operand: libclang exposes them, the dump does not
+        others += length(kids) - 1
+        kids |> erase(0, length(kids) - 1)
+    }
+    nodes[at].others = others
+    nodes[at].kids <- kids
+    nodes[at].shape = cursor_shape(nodes, at, folded && kind == CXCursorKind.IntegerLiteral ? "={x.i}" : "")
+    return at
+}
+
+// the shape of fold node `n`: its kind, operator, integer literal's value `value` and its operands'
+// shapes, a wrapper (`is_fold_wrapper`) its operand's (`node_shape` gives a dump node's)
+def private cursor_shape(nodes : array<FoldNode>; n : int; value : string) : string {
+    if (is_fold_wrapper(nodes[n])) {
+        return nodes[nodes[n].kids[0]].shape
+    }
+    // a `sizeof` or `_Alignof` is shaped without its operand (libclang exposes the expressions of a
+    // type operand, `sizeof(char[n])`'s `n`, the dump does not), a list without its items (the two
+    // forms differ; `cursor_places` takes its leaves)
+    let kids <- [for (k in nodes[n].kind == "UnaryExpr" || nodes[n].kind == "InitListExpr" ? array<int>() : nodes[n].kids); nodes[k].shape]
+    return "{nodes[n].kind}{nodes[n].op}{value}({join(kids, ",")})"
+}
+
+// whether fold node `n` is an implicit conversion, which libclang exposes as an `UnexposedExpr` of
+// one operand and nothing else
+def private is_fold_wrapper(n : FoldNode) : bool => n.kind == "UnexposedExpr" && length(n.kids) == 1 && n.others == 0
+
+let FENV_ROUND = "FENV_ROUND"
+
+// whether variable `c` has static storage and an initializer, as the dump's statics it folds
+def private is_static_initialized(var c : CXCursor) : bool => clang_Cursor_hasVarDeclGlobalStorage(c) == 1 && clang_Cursor_isNull(clang_Cursor_getVarDeclInitializer(c)) == 0
+
+// the program files the unit includes, read for `FENV_ROUND` (`note_fenv_round`)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
+def private note_included_pragmas(var d : Dumper; var root : CXCursor) {
+    clang_visitChildren(root) $(var kid, _parent) {
+        if (clang_getCursorKind(kid) == CXCursorKind.InclusionDirective) {
+            let included = file_name(d.clang_names, clang_getIncludedFile(kid))
+            if (in_program(d, included)) {
+                note_fenv_round(d, included)
+            }
+        }
+        return CXChildVisitResult.Continue
+    }
+}
+
+// whether program file `name` spells `FENV_ROUND`, read once, into `d.fenv_round`: the files of the
+// static-storage variables and every file the program includes
+def private note_fenv_round(var d : Dumper; name : string) {
+    if (!key_exists(d.source_texts, name)) {
+        d.source_texts[name] = stat(name).is_reg ? fread(name) : ""
+    }
+    d.fenv_round = d.fenv_round || find(d.source_texts[name], FENV_ROUND) >= 0
+}
+let FENV_ACCESS = "FENV_ACCESS"
+
+// the name the preprocessed text of the unit is parsed under for its static folds, beside the main
+// file (`refold_static_folds`)
+let STATIC_FOLDS_SUFFIX = ".static-folds.i"
+
+// the static folds the evaluator refused under `#pragma STDC FENV_ACCESS ON`, which leaves clang's
+// fold of a static initializer as it is (the -O0 build's globals are alike without it), and those
+// of a `long double` node, which the dialect computes as `double`: the unit's preprocessed text
+// (`clang -E -dD` under the unit's flags), where every such pragma, a `_Pragma` or a macro's
+// among them, is a line of its own, parsed again with each pragma's `FENV_ACCESS` blanked
+// (`access_pragmas_blanked`) and `long double` laid out as `double`; its trees are joined to the
+// unit's by the walk's order (`join_refolds`)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
+def private refold_static_folds(var d : Dumper; var idx : CXIndex; clang : string; frontend : array<string>; args : array<string>) {
+    var text : string
+    var cmd <- [clang, "-E", "-dD"]
+    cmd |> push_from(args, [d.clang_names.main])
+    var trees : array<array<FoldNode>>
+    let parsed = run_and_capture(cmd, text, 120.0) == 0 && refold_preprocessed(d, idx, access_pragmas_blanked(text), frontend, trees)
+    if (!parsed && d.static_long_double && empty(d.error)) {
+        // the 80-bit folds of a `long double` node are not the dialect's
+        d.error = "libclang: the parse with `long double` as `double` failed"
+    }
+    if (parsed) {
+        join_refolds(d, trees)
+    }
+}
+
+// the fold trees of the static-storage variables of the program's files in preprocessed text `text`
+// parsed with `long double` as `double`, in walk order, into `trees`; false where the parse fails
+def private refold_preprocessed(var d : Dumper; var idx : CXIndex; text : string; frontend : array<string>; var trees : array<array<FoldNode>>) : bool {
+    let name = "{spelled_absolute(d.c_path)}{STATIC_FOLDS_SUFFIX}"
+    var inscope unsaved <- [CXUnsavedFile(Filename = name, Contents = text, Length = uint64(long_length(text)))]
+    var wide_args := frontend
+    wide_args |> push("-mlong-double-64")
+    var unit = clang_parseTranslationUnit(idx, name, unsafe(addr(wide_args[0])), length(wide_args), unsafe(addr(unsaved[0])), 1u, 0u)
+    if (unit == null) {
+        return false
+    }
+    var failed = false
+    for (i in urange(clang_getNumDiagnostics(unit))) {
+        var diag = clang_getDiagnostic(unit, i)
+        let severity = clang_getDiagnosticSeverity(diag)
+        failed = failed || severity == CXDiagnosticSeverity.Error || severity == CXDiagnosticSeverity.Fatal
+        clang_disposeDiagnostic(diag)
+    }
+    d.long_double_64 = true
+    clang_visitChildren(clang_getTranslationUnitCursor(unit)) $(var kid, _parent) {
+        if (!failed && clang_getCursorKind(kid) == CXCursorKind.VarDecl && is_static_initialized(kid) && in_program(d, clang_name(d.clang_names, presumed_file(kid)))) {
+            var nodes : array<FoldNode>
+            if (record_initializer(d, kid, nodes)) {
+                trees |> emplace(nodes)
+            }
+        }
+        return CXChildVisitResult.Recurse
+    }
+    clang_disposeTranslationUnit(unit)
+    return !failed
+}
+
+// the file the line markers of preprocessed text name for cursor `c`'s place
+def private presumed_file(var c : CXCursor) : string {
+    var name : CXString
+    var line, column : uint
+    clang_getPresumedLocation(clang_getCursorLocation(c), safe_addr(name), safe_addr(line), safe_addr(column))
+    return string(name)
+}
+
+// the folds of trees `trees` taken into the unit's trees, the `i`-th into `d.fold_order[i]`'s, where
+// the two walks met as many variables and every node pair agrees in kind, operator and operands:
+// one token stream gives one tree, so a disagreement leaves every unit fold as it was
+def private join_refolds(var d : Dumper; var trees : array<array<FoldNode>>) {
+    if (length(trees) != length(d.fold_order)) {
+        return
+    }
+    var agree = true
+    for (instance, tree in d.fold_order, trees) {
+        get(d.fold_trees, instance) $(nodes) {
+            agree = agree && length(nodes) == length(tree)
+            for (i in range(agree ? length(nodes) : 0)) {
+                agree = agree && nodes[i].kind == tree[i].kind && nodes[i].op == tree[i].op && length(nodes[i].kids) == length(tree[i].kids) && nodes[i].others == tree[i].others
+            }
+        }
+    }
+    if (!agree) {
+        return
+    }
+    for (instance, tree in d.fold_order, trees) {
+        get(d.fold_trees, instance) $(var nodes) {
+            for (node, fold in nodes, tree) {
+                node.tag = fold.tag
+                node.folded = fold.folded
+                node.value = fold.value
+            }
+        }
+    }
+}
+
+// preprocessed text `text` with the `FENV_ACCESS` of each `#pragma STDC FENV_ACCESS` line blanked:
+// clang's preprocessor writes every pragma, a `_Pragma` operator's and a macro's included, as a line
+// of its own spelled so, and no other line so (`refold_static_folds`)
+def private access_pragmas_blanked(text : string) : string {
+    let pragma = "\n#pragma STDC {FENV_ACCESS}"
+    var blanked = false
+    var inscope out : array<uint8>
+    peek_data(text) $(b) {
+        out |> reserve(length(b))
+        for (ch in b) {
+            out |> push(ch)
+        }
+        var at = find(text, pragma)
+        while (at >= 0) {
+            let past = at + length(pragma)
+            if (past == length(b) || !is_word_char(int(b[past]))) {
+                for (i in range(past - length(FENV_ACCESS), past)) {
+                    out[i] = uint8(' ')
+                }
+                blanked = true
+            }
+            at = find(text, pragma, past)
+        }
+    }
+    return blanked ? string(out) : text
+}
+
+def private is_word_char(ch : int) : bool => is_alpha(ch) || is_number(ch) || ch == '_'
+
+def private bits_of(f : double) : uint64 => unsafe(reinterpret<uint64>(f))
+
+// expression `x` of a static-storage initializer evaluated as the program's run-time arithmetic
+// does, in the default rounding mode, into `v`; false where it holds anything but literals and
+// the arithmetic, conversions and comparisons of numbers, or computes where das and clang part:
+// a shift count past the width or negative, a division by zero or of a signed type's least value
+// by -1.
+// A node the dump already kept or wrote holds its recorded value (`static_fold`)
+def private default_value(var d : Dumper; x : CirExpr?; var v : ContextValue&) : bool {
+    let node = unsafe(reinterpret<uint64>(x))
+    if (key_exists(d.static_values, node)) {
+        v = d.static_values?[node] ?? ContextValue()
+        return true
+    }
+    let ty & = unsafe(d.tu.types[x.t])
+    let single = ty.k == "float" && ty.w == 32
+    if (x.e == "float_lit") {
+        var bits = 0ul
+        let f = signaling_nan_bits(x.v, bits) ? unsafe(reinterpret<double>(bits)) : unsafe(crt::strtod(unsafe(reinterpret<uint8?>(x.v)), null))
+        v = ContextValue(k = CV_FLOAT, f = single && !is_nan(f) ? double(float(f)) : f)
+        return true
+    } elif (x.e == "int_lit") {
+        // an unsigned literal past `int64` holds its bits
+        v = ContextValue(k = CV_INT, i = ty.k == "int" && !ty.is_signed ? int64(to_uint64(x.v)) : to_int64(x.v))
+        return true
+    } elif (x.e == "sizeof_v" || x.e == "alignof_v") {
+        v = ContextValue(k = CV_INT, i = int64(x.trait_v))
+        return true
+    }
+    var a : ContextValue
+    if (x.e == "un" && (x.op == "neg" || x.op == "plus") && default_value(d, x.a, a)) {
+        v = x.op == "plus" ? a : a.k == CV_FLOAT ? ContextValue(k = CV_FLOAT, f = -a.f) : ContextValue(k = CV_INT, i = held_in(ty, -a.i))
+        return true
+    } elif (x.e == "un" && x.op == "bnot" && default_value(d, x.a, a) && a.k == CV_INT) {
+        v = ContextValue(k = CV_INT, i = held_in(ty, ~a.i))
+        return true
+    } elif (x.e == "un" && x.op == "not" && default_value(d, x.a, a) && a.k != CV_STRING) {
+        v = ContextValue(k = CV_INT, i = is_true(a) ? 0l : 1l)
+        return true
+    } elif (x.e == "bin") {
+        return default_binary(d, x, single, v) || default_integer_binary(d, x, ty, v)
+    } elif (x.e == "cast" && default_value(d, x.a, a)) {
+        return default_conversion(ty, a, v)
+    } elif (x.e == "cond" && ty.k == "int" && default_value(d, x.c, a) && a.k != CV_STRING) {
+        return default_value(d, is_true(a) ? x.a : x.b, v)
+    }
+    return false
+}
+
+let private LEAST_INT64 = -9223372036854775807l - 1l
+
+def private is_true(a : ContextValue) : bool => a.k == CV_FLOAT ? a.f != 0.0lf : a.i != 0l
+
+// binary node `x` of integer operands, of result type `ty`, evaluated as das computes it into `v`
+// (`default_value`): false for a shift count past the left operand's width or negative, which
+// das shifts as the hardware does and clang's fold does not, and for a division by zero or of a
+// signed type's least value by -1 (`%` gives 0 in both)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#integer-folds")]
+def private default_integer_binary(var d : Dumper; x : CirExpr?; ty : CirType; var v : ContextValue&) : bool {
+    var a, b : ContextValue
+    if (!default_value(d, x.a, a) || !default_value(d, x.b, b)) {
+        return false
+    }
+    if (x.op == "land" || x.op == "lor") {
+        v = ContextValue(k = CV_INT, i = (x.op == "land" ? is_true(a) && is_true(b) : is_true(a) || is_true(b)) ? 1l : 0l)
+        return a.k != CV_STRING && b.k != CV_STRING
+    }
+    if (a.k != CV_INT || b.k != CV_INT) {
+        return false
+    }
+    let at & = unsafe(d.tu.types[x.a.t])
+    var r = 0l
+    if (x.op == "shl" || x.op == "shr") {
+        if (!integer_shift(at, x.op, a.i, b.i, r)) {
+            return false
+        }
+    } elif (x.op == "div" || x.op == "rem") {
+        if (!integer_division(at, x.op, a.i, b.i, r)) {
+            return false
+        }
+    } elif (!integer_arithmetic(at, x.op, a.i, b.i, r)) {
+        return false
+    }
+    v = ContextValue(k = CV_INT, i = held_in(ty, r))
+    return true
+}
+
+// whether operands of type `at` are unsigned and 64 bits wide, which das computes on `uint64`
+def private is_wide_unsigned(at : CirType) : bool => at.k == "int" && !at.is_signed && at.w >= 64
+
+// shift `op` of `a` of type `at` by `b` into `r` (`default_integer_binary`): false for a count past
+// the width or negative
+def private integer_shift(at : CirType; op : string; a, b : int64; var r : int64&) : bool {
+    if (at.k != "int" || b < 0l || b >= int64(at.w)) {
+        return false
+    }
+    r = op == "shl" ? a << b : is_wide_unsigned(at) ? int64(uint64(a) >> uint64(b)) : a >> b
+    return true
+}
+
+// division or remainder `op` of `a` of type `at` by `b` into `r` (`default_integer_binary`): false
+// for a division by zero or of the signed type's least value by -1
+def private integer_division(at : CirType; op : string; a, b : int64; var r : int64&) : bool {
+    // das refuses the least value of a signed type divided by -1, the hardware's overflow
+    if (b == 0l || (op == "div" && at.is_signed && b == -1l && a == (at.w >= 64 ? LEAST_INT64 : -(1l << int64(at.w - 1))))) {
+        return false
+    }
+    let ua = uint64(a)
+    let ub = uint64(b)
+    r = is_wide_unsigned(at) ? int64(op == "div" ? ua / ub : ua % ub) : op == "div" ? a / b : a % b
+    return true
+}
+
+// arithmetic, bitwise or comparison `op` of `a` and `b` of type `at` into `r`
+// (`default_integer_binary`): false for any other operator
+def private integer_arithmetic(at : CirType; op : string; a, b : int64; var r : int64&) : bool {
+    if (op == "add" || op == "sub" || op == "mul" || op == "band" || op == "bor" || op == "bxor") {
+        r = op == "add" ? a + b : op == "sub" ? a - b : op == "mul" ? a * b : op == "band" ? a & b : op == "bor" ? a | b : a ^ b
+        return true
+    } elif (op == "lt" || op == "gt" || op == "le" || op == "ge" || op == "eq" || op == "ne") {
+        let wide_unsigned = is_wide_unsigned(at)
+        let lt = wide_unsigned ? uint64(a) < uint64(b) : a < b
+        let gt = wide_unsigned ? uint64(a) > uint64(b) : a > b
+        let holds = op == "lt" ? lt : op == "gt" ? gt : op == "le" ? !gt : op == "ge" ? !lt : op == "eq" ? a == b : a != b
+        r = holds ? 1l : 0l
+        return true
+    }
+    return false
+}
+
+// binary node `x` of floating operands evaluated in the default mode into `v` (`default_value`)
+def private default_binary(var d : Dumper; x : CirExpr?; single : bool; var v : ContextValue&) : bool {
+    var a, b : ContextValue
+    if (default_value(d, x.a, a) && default_value(d, x.b, b) && a.k == CV_FLOAT && b.k == CV_FLOAT) {
+        // `float` operands computed in `double` round to the `float` result exactly once
+        let f = x.op == "add" ? a.f + b.f : x.op == "sub" ? a.f - b.f : x.op == "mul" ? a.f * b.f : x.op == "div" ? a.f / b.f : 0.0lf
+        let r = x.op == "lt" ? a.f < b.f : x.op == "gt" ? a.f > b.f : x.op == "le" ? a.f <= b.f : x.op == "ge" ? a.f >= b.f : x.op == "eq" ? a.f == b.f : a.f != b.f
+        if (x.op == "add" || x.op == "sub" || x.op == "mul" || x.op == "div") {
+            v = ContextValue(k = CV_FLOAT, f = single ? double(float(f)) : f)
+            return true
+        } elif (x.op == "lt" || x.op == "gt" || x.op == "le" || x.op == "ge" || x.op == "eq" || x.op == "ne") {
+            v = ContextValue(k = CV_INT, i = r ? 1l : 0l)
+            return true
+        }
+    }
+    return false
+}
+
+// value `a` converted to type `ty` as the default mode converts it into `v` (`default_value`)
+def private default_conversion(ty : CirType; a : ContextValue; var v : ContextValue&) : bool {
+    let single = ty.k == "float" && ty.w == 32
+    if (ty.k == "float") {
+        // an integer past 2^53 would round twice through `double`
+        if (a.k == CV_INT && (a.i > (1l << 53l) || a.i < -(1l << 53l))) {
+            return false
+        }
+        let f = a.k == CV_FLOAT ? a.f : double(a.i)
+        v = ContextValue(k = CV_FLOAT, f = single ? double(float(f)) : f)
+        return true
+    } elif (ty.k == "int" && a.k == CV_FLOAT && a.f > -9.2e18lf && a.f < 9.2e18lf) {
+        v = ContextValue(k = CV_INT, i = int64(a.f))
+        return true
+    } elif (ty.k == "int" && a.k == CV_INT) {
+        v = ContextValue(k = CV_INT, i = held_in(ty, a.i))
+        return true
+    }
+    return false
+}
+
+// node `x` the dump gives for `js` in a static-storage initializer, or clang's fold of it as a
+// literal where the program's default-mode evaluation of `x` gives another value or none: for an
+// integer arithmetic node and a conversion of a floating operand to an integer always, for a
+// floating one in a unit spelling `FENV_ROUND`. The fold is
+// the one `pair_folds` paired `js` with; a node that needs one and has none leaves it to the
+// nearest paired node enclosing it, which `pending` (the count of such nodes before `js`) tells
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
+def private static_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?; pending : int) : CirExpr? {
+    if (x.e == "float_lit" || x.e == "int_lit") {
+        return x
+    }
+    let ty & = unsafe(d.tu.types[x.t])
+    // an enum takes the fold of a conversion from a floating operand (`converts_apart`)
+    let tag = ty.k == "float" ? "f{ty.w}" : ty.k == "int" ? "i{ty.w}{ty.is_signed ? "s" : "u"}" : ty.k == "enum" && x.e == "cast" && is_floating_node(d, x.a) ? "i{d.tu.target.int_w}{ty.is_signed ? "s" : "u"}" : ""
+    let paired = d.node_folds?[unsafe(reinterpret<uint64>(js))] ?? PairedFold()
+    var own : ContextValue
+    let computed = default_value(d, x, own)
+    var folded = paired.value
+    if ((empty(tag) || paired.tag != tag) && (computed || !evaluated_alone(d, x, folded))) {
+        d.fold_pending += needs_fold(d, x, computed, own) ? 1 : 0
+        return x
+    }
+    // a floating builtin call clang folds (`__builtin_nan("5")`) is its fold: it has no run-time
+    // counterpart to keep
+    let builtin = x.e == "call" && ty.k == "float"
+    if (d.fold_pending == pending && !builtin) {
+        if (computed) {
+            // a NaN is written as its bits: das's own folding of the expression may part from the
+            // hardware's (`NaN * -1.0` read as a negation flips the sign clang's fold keeps)
+            if (own.k == folded.k && own.i == folded.i && (own.k == CV_INT || (bits_of(own.f) == bits_of(folded.f) && !is_nan(own.f))) && !converts_apart(d, x)) {
+                return held_value(d, x, folded)
+            }
+        } elif (computes_in_integers(d, x) ? !INTEGER_ARITHMETIC |> has_value(x.e) : !d.fenv_round && !converts_apart(d, x)) {
+            // an operand clang's fold reads as das does: an enumerator, `offsetof`, a reference
+            return held_value(d, x, folded)
+        }
+    }
+    // the nodes under this one that needed a fold take this one's
+    d.fold_pending = pending
+    let t = x.t
+    // an enum's fold is its `int` or `unsigned int` literal converted to the enum
+    let int_t = ty.k == "enum" ? int_type(d, d.tu.target.int_w, ty.is_signed, ty.is_signed ? "int" : "unsigned int") : t
+    var lit = folded.k == CV_FLOAT ? new CirExpr(e = "float_lit", t = t, v = hex_of(folded.f)) : new CirExpr(e = "int_lit", t = int_t, v = ty.is_signed ? "{folded.i}" : "{uint64(folded.i)}")
+    if (ty.k == "enum") {
+        lit = new CirExpr(e = "cast", t = t, cast_kind = "IntegralCast", explicit_cast = true, a = lit)
+    }
+    lit.macro = x.macro
+    return held_value(d, lit, folded)
+}
+
+// whether node `x` of a static initializer, which `pair_folds` paired with no fold, may compute
+// in das another value than clang's fold (`static_fold`): a floating node in a unit spelling
+// `FENV_ROUND` or of a NaN value, a conversion of a floating operand to an integer type of a value
+// not finite or outside the type, an integer arithmetic node whose operands das computes and which
+// itself it does not (a shift count out of range, a division by zero or of the least value by -1)
+def private needs_fold(var d : Dumper; x : CirExpr?; computed : bool; own : ContextValue) : bool {
+    if (!INTEGER_ARITHMETIC |> has_value(x.e) || (x.e == "un" && x.op != "neg" && x.op != "plus" && x.op != "not" && x.op != "bnot")) {
+        // an address or a load computes nothing
+        return false
+    } elif (!computes_in_integers(d, x)) {
+        let floating = is_floating_node(d, x) || is_floating_node(d, x.a) || is_floating_node(d, x.b) || is_floating_node(d, x.c)
+        return floating && (d.fenv_round || (computed && own.k == CV_FLOAT && is_nan(own.f)) || converts_apart(d, x))
+    }
+    var v : ContextValue
+    if (!computed && x.e == "bin" && SHIFT_OR_DIVISION |> has_value(x.op) && !default_value(d, x.a, v) && default_value(d, x.b, v) && v.k == CV_INT) {
+        // a left operand das does not compute (an `offsetof` or an enumerator paired with no fold)
+        // under a count or a divisor where das and clang part whatever it holds
+        var r = 0l
+        return x.op == "shl" || x.op == "shr" ? !integer_shift(d.tu.types[x.a.t], x.op, 0l, v.i, r) : v.i == 0l || v.i == -1l
+    }
+    return !computed && (x.a == null || default_value(d, x.a, v)) && (x.b == null || default_value(d, x.b, v)) && (x.c == null || default_value(d, x.c, v))
+}
+
+let private SHIFT_OR_DIVISION <- ["shl", "shr", "div", "rem"]
+
+// whether node `x` converts a floating operand to an integer or enum type where das may compute
+// another value than clang's fold (`needs_fold`, `static_fold`): das converts as the hardware does
+// (an enum through `int`) and clang's fold saturates, where the operand is not finite or lies
+// outside the type once truncated toward zero; a `_Bool` compares with zero in both
+def private converts_apart(var d : Dumper; x : CirExpr?) : bool {
+    let ty & = unsafe(d.tu.types[x.t])
+    if (x.e != "cast" || (ty.k != "int" && ty.k != "enum") || ty.spell == "_Bool" || !is_floating_node(d, x.a)) {
+        return false
+    }
+    var a : ContextValue
+    let w = ty.k == "enum" ? d.tu.target.int_w : ty.w
+    let is_signed = ty.k == "enum" || ty.is_signed
+    let span = pow(2.0lf, double(is_signed ? w - 1 : w))
+    return !default_value(d, x.a, a) || a.k != CV_FLOAT || !(a.f > (is_signed ? -span - 1.0lf : -1.0lf) && a.f < span)
+}
+
+// clang's evaluator's value of integer shift or division node `x`, whose operands the dump knows
+// and das parts from clang over, into `v`, where libclang's evaluator outside a constant context
+// gives the node no fold (an operand a `__builtin_constant_p` it answers in the static's constant
+// context): a count past the width shifts by the width less one, a negative count the other way by
+// its magnitude, and the least value divided by -1 is itself, its remainder 0 (`APSInt`'s ops)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#integer-folds")]
+def private evaluated_alone(var d : Dumper; x : CirExpr?; var v : ContextValue&) : bool {
+    var a, b : ContextValue
+    if (x.e != "bin" || !SHIFT_OR_DIVISION |> has_value(x.op) || !default_value(d, x.a, a) || !default_value(d, x.b, b) || a.k != CV_INT || b.k != CV_INT) {
+        return false
+    }
+    let at & = unsafe(d.tu.types[x.a.t])
+    let bt & = unsafe(d.tu.types[x.b.t])
+    if (at.k != "int" || d.tu.types[x.t].k != "int") {
+        return false
+    }
+    var r = 0l
+    if (x.op == "div" || x.op == "rem") {
+        if (b.i == 0l) {
+            return false
+        }
+        if (!integer_division(at, x.op, a.i, b.i, r)) {
+            r = x.op == "div" ? a.i : 0l
+        }
+    } else {
+        // an unsigned count past `int64` is past every width
+        let negative = b.i < 0l && bt.is_signed
+        var count = negative ? -b.i : b.i
+        count = count < 0l || count >= int64(at.w) ? int64(at.w - 1) : count
+        let op = negative ? (x.op == "shl" ? "shr" : "shl") : x.op
+        if (!integer_shift(at, op, a.i, count, r)) {
+            return false
+        }
+    }
+    v = ContextValue(k = CV_INT, i = held_in(d.tu.types[x.t], r))
+    return true
+}
+
+// the expression kinds libclang exposes as an `UnexposedExpr` (`pair_folds`)
+let private UNEXPOSED_KINDS <- ["OffsetOfExpr", "TypeTraitExpr", "ChooseExpr", "BinaryConditionalOperator", "DesignatedInitExpr", "ImplicitValueInitExpr", "OpaqueValueExpr", "VAArgExpr"]
+
+// the dump kinds of a trait over a type, whose operands, a type's nodes, libclang does not expose
+// as expressions (`node_shape`, `node_places`)
+let private TYPE_TRAIT_KINDS <- ["UnaryExprOrTypeTraitExpr", "OffsetOfExpr", "TypeTraitExpr"]
+
+// the libclang kind of an expression whose dump kind is `kind` (`pair_folds`)
+def private cursor_kind_of(kind : string) : string => kind == "MemberExpr" ? "MemberRefExpr" : kind == "UnaryExprOrTypeTraitExpr" ? "UnaryExpr" : UNEXPOSED_KINDS |> has_value(kind) ? "UnexposedExpr" : kind
+
+// whether dump node `js` is an implicit node over one operand that libclang may not expose
+def private is_dump_wrapper(js : JsonValue?) : bool {
+    let kind = node_kind(js)
+    return (kind == "ImplicitCastExpr" || kind == "ConstantExpr") && child_count(js) == 1
+}
+
+// the shape of dump node `js` as `cursor_shape` gives a cursor's
+def private node_shape(js : JsonValue?) : string {
+    if (is_dump_wrapper(js)) {
+        return node_shape((js?["inner"] as _array)[0])
+    }
+    let kind = node_kind(js)
+    let op = kind == "BinaryOperator" || kind == "CompoundAssignOperator" ? js?["opcode"] ?? "" : ""
+    let value = kind == "IntegerLiteral" ? "={js?["value"] ?? ""}" : ""
+    var inscope kids <- [for (kid in kind == "InitListExpr" || TYPE_TRAIT_KINDS |> has_value(kind) ? array<JsonValue?>() : inner_nodes(js)); node_shape(kid)]
+    return "{cursor_kind_of(kind)}{op}{value}({join(kids, ",")})"
+}
+
+// the folds of dump node `js` and the nodes under it, joined by tree position to fold node `n` of
+// `nodes` and the cursors under it: a node is paired with the cursor at its place where the two
+// have one kind, operator and operand count, the implicit conversions either tree holds alone
+// passed over; a node at a place where the trees part, and every node under it, is paired with
+// none. An initializer list is paired leaf by leaf (`pair_list_items`)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#fold-join")]
+def private pair_folds(var d : Dumper; js : JsonValue?; nodes : array<FoldNode>; n : int) {
+    let dump_wrapper = is_dump_wrapper(js)
+    let cursor_wrapper = is_fold_wrapper(nodes[n])
+    if (dump_wrapper && cursor_wrapper && node_kind(js) == "ImplicitCastExpr") {
+        give_fold(d, js, nodes[n])
+        pair_folds(d, (js?["inner"] as _array)[0], nodes, nodes[n].kids[0])
+        return
+    } elif (dump_wrapper) {
+        pair_folds(d, (js?["inner"] as _array)[0], nodes, n)
+        return
+    } elif (cursor_wrapper) {
+        pair_folds(d, js, nodes, nodes[n].kids[0])
+        return
+    }
+    let kind = node_kind(js)
+    let op = kind == "BinaryOperator" || kind == "CompoundAssignOperator" ? js?["opcode"] ?? "" : ""
+    let count = child_count(js)
+    if (nodes[n].kind != cursor_kind_of(kind) || nodes[n].op != op || (length(nodes[n].kids) != count && kind != "InitListExpr")) {
+        return
+    }
+    give_fold(d, js, nodes[n])
+    if (kind == "InitListExpr") {
+        pair_list_items(d, js, nodes, n)
+        return
+    }
+    for (i in range(count)) {
+        pair_folds(d, (js?["inner"] as _array)[i], nodes, nodes[n].kids[i])
+    }
+}
+
+// the leaves of initializer list `js`, the dump's semantic form, paired with those of fold node
+// `n`, libclang's syntactic form (`pair_folds`): the semantic form's leaves are the syntactic
+// form's expressions themselves, wherever C places them (a designation, a range, elided braces,
+// an anonymous member, a later item over an earlier one), so each is paired with the syntactic
+// leaf of its shape, type and token places (`leaf_key`); leaves alike in all three are one token
+// sequence of one type, so they hold the same folds, and any of them gives the item its folds
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#fold-join")]
+def private pair_list_items(var d : Dumper; js : JsonValue?; nodes : array<FoldNode>; n : int) {
+    var leaves : array<int>
+    syntactic_leaves(nodes, n, leaves)
+    // the leaves sorted by key, each key's leaves one run in their own order
+    var inscope keyed <- [for (leaf in leaves); (cursor_leaf_key(nodes, leaf), leaf)]
+    sort(keyed) <| cmp_by(_._0, _._1)
+    var runs : table<string; int2>
+    for (i, entry in count(), keyed) {
+        let run = runs?[entry._0] ?? int2(i, i)
+        runs[entry._0] = int2(run.x, i + 1)
+    }
+    var items : array<JsonValue?>
+    semantic_leaves(js, items)
+    for (item in items) {
+        let run = runs?[node_leaf_key(d, item)] ?? int2(0, 0)
+        var inscope alike <- run.y > run.x ? [for (i in range(run.x, run.y)); keyed[i]._1] : overriding_leaves(d, item, nodes, leaves)
+        if (empty(alike)) {
+            continue
+        }
+        let type_name = dump_type_name(item)
+        var inscope typed <- [for (leaf in alike); leaf; where nodes[leaf].type_name == type_name]
+        // a type spelled apart on the two sides leaves the leaves of its shape and places
+        if (empty(typed)) {
+            typed := alike
+        }
+        var inscope told <- told_apart(d, item, nodes, typed)
+        if (!empty(told) && all_same_folds(nodes, told)) {
+            pair_folds(d, item, nodes, told[0])
+        }
+    }
+}
+
+// the syntactic leaves of `leaves` that semantic leaf `item` takes where none has its key: a list
+// under the item (a compound literal's) that designates one of its subobjects twice holds the
+// tokens of the initializer the later one overrides, which the semantic form drops (C99 6.7.8p19),
+// so the item's places are a part of the leaf's; a leaf of the item's shape differs from it only
+// in its lists' items, which the shape leaves out
+def private overriding_leaves(var d : Dumper; item : JsonValue?; nodes : array<FoldNode>; leaves : array<int>) : array<int> {
+    var places : table<string>
+    node_places(d, item, places)
+    let shape = node_shape(item)
+    return <- [for (leaf in leaves); leaf; where nodes[leaf].shape == shape && holds_places(nodes, leaf, places)]
+}
+
+// whether syntactic leaf `n` holds every place of `places` (`overriding_leaves`)
+def private holds_places(nodes : array<FoldNode>; n : int; places : table<string>) : bool {
+    var held : table<string>
+    cursor_places(nodes, n, held)
+    for (place in keys(places)) {
+        if (!key_exists(held, place)) {
+            return false
+        }
+    }
+    return true
+}
+
+// the leaves of `typed` that semantic leaf `item` pairs with where their folds differ: tokens no
+// node begins at, a type name (a cast's, a `sizeof`'s operand), which the nodes' types and the
+// `sizeof` and `_Alignof` values tell (`pair_list_items`)
+def private told_apart(var d : Dumper; item : JsonValue?; nodes : array<FoldNode>; typed : array<int>) : array<int> {
+    if (all_same_folds(nodes, typed)) {
+        return <- [for (leaf in typed); leaf]
+    }
+    let traits = node_traits(d, item)
+    return <- [for (leaf in typed); leaf; where cursor_traits(nodes, leaf) == traits]
+}
+
+// the types of syntactic leaf `n` and the nodes under it in preorder, implicit conversions passed
+// over, and the value of each `sizeof` and `_Alignof` (`pair_list_items`)
+def private cursor_traits(nodes : array<FoldNode>; n : int) : string {
+    var traits : array<string>
+    add_cursor_traits(nodes, n, traits)
+    return join(traits, ";")
+}
+
+def private add_cursor_traits(nodes : array<FoldNode>; n : int; var traits : array<string>) {
+    if (is_fold_wrapper(nodes[n])) {
+        add_cursor_traits(nodes, nodes[n].kids[0], traits)
+        return
+    }
+    traits |> push(nodes[n].type_name)
+    if (nodes[n].kind == "UnaryExpr" || nodes[n].valued_trait) {
+        traits |> push(nodes[n].folded && nodes[n].value.k == CV_INT ? "={nodes[n].value.i}" : "=?")
+    }
+    if (nodes[n].kind == "UnaryExpr") {
+        return
+    }
+    for (k in nodes[n].kind == "InitListExpr" ? array<int>() : nodes[n].kids) {
+        add_cursor_traits(nodes, k, traits)
+    }
+}
+
+// the traits of semantic leaf `js` as `cursor_traits` gives a syntactic leaf's: a `sizeof` or
+// `_Alignof` valued as the dump will value it, its operand's type laid out as the dialect's
+def private node_traits(var d : Dumper; js : JsonValue?) : string {
+    var traits : array<string>
+    let error = d.error
+    add_node_traits(d, js, traits)
+    d.error = error
+    return join(traits, ";")
+}
+
+def private add_node_traits(var d : Dumper; js : JsonValue?; var traits : array<string>) {
+    if (is_dump_wrapper(js)) {
+        add_node_traits(d, (js?["inner"] as _array)[0], traits)
+        return
+    }
+    let kind = node_kind(js)
+    traits |> push(dump_type_name(js))
+    if (kind == "UnaryExprOrTypeTraitExpr") {
+        let trait = js?["name"] ?? ""
+        let arg_type = js?["argType"]
+        let at = loc_of(d, js)
+        let of_t = type_from_qual(d, type_spelling(d, is_present(arg_type) || child_count(js) == 0 ? arg_type : (js?["inner"] as _array)[0]?["type"]), at)
+        var value = of_t < 0 ? -1l : trait == "sizeof" ? type_size(d.tu, of_t) : trait == "alignof" ? int64(type_align(d.tu, of_t)) : -1l
+        // GNU `__alignof__` is the preferred alignment, clang's to give (`dump_clang_trait`)
+        if (trait == GNU_ALIGNOF && !clang_trait_value(d, js, at, "__alignof__", value)) {
+            value = -1l
+        }
+        traits |> push(value < 0l ? "=?" : "={value}")
+        return
+    } elif (kind == "TypeTraitExpr" || (kind == "CallExpr" && child_count(js) > 0 && callee_is_builtin((js?["inner"] as _array)[0], CLASSIFY_TYPE))) {
+        var v = 0l
+        let valued = clang_trait_value(d, js, loc_of(d, js), kind == "TypeTraitExpr" ? TYPES_COMPATIBLE : CLASSIFY_TYPE, v)
+        traits |> push(valued ? "={v}" : "=?")
+        if (kind == "TypeTraitExpr") {
+            // its operands are types, which the cursor holds no node of
+            return
+        }
+    } elif (kind == "OffsetOfExpr") {
+        // its member is no node's, and its cursor no trait's: no value tells two apart
+        return
+    }
+    for (kid in kind == "InitListExpr" ? array<JsonValue?>() : inner_nodes(js)) {
+        add_node_traits(d, kid, traits)
+    }
+}
+
+// the canonical spelling of dump node `js`'s type, as `FoldNode.type_name` holds a cursor's
+def private dump_type_name(js : JsonValue?) : string {
+    let given = js?["type"]
+    return is_present(given?["desugaredQualType"]) ? given?["desugaredQualType"] ?? "" : given?["qualType"] ?? ""
+}
+
+// the key of syntactic leaf `n` (`pair_list_items`): its shape and its tokens' places
+def private cursor_leaf_key(nodes : array<FoldNode>; n : int) : string {
+    var places : table<string>
+    cursor_places(nodes, n, places)
+    var inscope sorted <- [for (place in keys(places)); place]
+    sort(sorted)
+    return "{nodes[n].shape}|{join(sorted, ";")}"
+}
+
+// the key of semantic leaf `js` as `cursor_leaf_key` gives a syntactic leaf's
+def private node_leaf_key(var d : Dumper; js : JsonValue?) : string {
+    var places : table<string>
+    node_places(d, js, places)
+    var inscope sorted <- [for (place in keys(places)); place]
+    sort(sorted)
+    return "{node_shape(js)}|{join(sorted, ";")}"
+}
+
+// the first-token keys of fold node `n` and the nodes under it into `places`: a `sizeof`'s operand
+// left out (`cursor_shape`), a list's leaves taken (`syntactic_leaves`), its designations not
+def private cursor_places(nodes : array<FoldNode>; n : int; var places : table<string>) {
+    if (nodes[n].kind == "InitListExpr") {
+        var leaves : array<int>
+        syntactic_leaves(nodes, n, leaves)
+        for (leaf in leaves) {
+            if (!is_designation(nodes[leaf])) {
+                cursor_places(nodes, leaf, places)
+            }
+        }
+        return
+    }
+    places |> insert(nodes[n].begin)
+    if (nodes[n].kind != "UnaryExpr") {
+        for (k in nodes[n].kids) {
+            cursor_places(nodes, k, places)
+        }
+    }
+}
+
+// the first-token keys of dump node `js` and the nodes under it, as `cursor_places` gives a
+// cursor's: a list's leaves (`semantic_leaves`), an implicit value of no token left out
+def private node_places(var d : Dumper; js : JsonValue?; var places : table<string>) {
+    let kind = node_kind(js)
+    if (kind == "InitListExpr") {
+        var items : array<JsonValue?>
+        semantic_leaves(js, items)
+        for (item in items) {
+            if (!is_implicit_value(item)) {
+                node_places(d, item, places)
+            }
+        }
+        return
+    }
+    places |> insert(begin_key(d, js))
+    if (!TYPE_TRAIT_KINDS |> has_value(kind)) {
+        for (kid in inner_nodes(js)) {
+            node_places(d, kid, places)
+        }
+    }
+}
+
+// whether dump node `js` is an implicit value of no token, under the implicit nodes over it (a
+// compound literal's list in a static wraps its entries in a `ConstantExpr`)
+def private is_implicit_value(js : JsonValue?) : bool => is_dump_wrapper(js) ? is_implicit_value((js?["inner"] as _array)[0]) : node_kind(js) == "ImplicitValueInitExpr"
+
+// whether fold nodes `leaves` and the nodes under them hold the same folds
+def private all_same_folds(nodes : array<FoldNode>; leaves : array<int>) : bool {
+    for (leaf in leaves) {
+        if (!same_folds(nodes, leaves[0], leaf)) {
+            return false
+        }
+    }
+    return true
+}
+
+// whether fold nodes `a` and `b` and the nodes under them hold the same folds
+def private same_folds(nodes : array<FoldNode>; a, b : int) : bool {
+    let x & = unsafe(nodes[a])
+    let y & = unsafe(nodes[b])
+    if (x.folded != y.folded || x.tag != y.tag || length(x.kids) != length(y.kids) || (x.folded && (x.value.k != y.value.k || x.value.i != y.value.i || bits_of(x.value.f) != bits_of(y.value.f)))) {
+        return false
+    }
+    for (i, j in x.kids, y.kids) {
+        if (!same_folds(nodes, i, j)) {
+            return false
+        }
+    }
+    return true
+}
+
+// the children of dump node `js` (`node_shape`)
+def private inner_nodes(js : JsonValue?) : array<JsonValue?> {
+    if (child_count(js) == 0) {
+        return <- array<JsonValue?>()
+    }
+    return <- [for (kid in js?["inner"] as _array); unsafe(reinterpret<JsonValue?>(kid))]
+}
+
+// the entries of semantic initializer list `js`: its `inner`, or past the filler under its
+// `array_filler` (`dump_init_list`)
+def private list_entries(js : JsonValue?) : array<JsonValue?> {
+    let filled = is_present(js?["array_filler"])
+    let given = filled ? js?["array_filler"] : js?["inner"]
+    if (given == null || !(given is _array)) {
+        return <- array<JsonValue?>()
+    }
+    return <- [for (i in range(filled ? 1 : 0, length(given as _array))); unsafe(reinterpret<JsonValue?>((given as _array)[i]))]
+}
+
+// the items under syntactic initializer list `n` that are no list nor designation, into `leaves`
+def private syntactic_leaves(nodes : array<FoldNode>; n : int; var leaves : array<int>) {
+    for (k in nodes[n].kids) {
+        if (nodes[k].kind == "InitListExpr") {
+            syntactic_leaves(nodes, k, leaves)
+            continue
+        }
+        leaves |> push(k)
+        if (is_designation(nodes[k])) {
+            let item = nodes[k].kids.back()
+            if (nodes[item].kind == "InitListExpr") {
+                syntactic_leaves(nodes, item, leaves)
+            } else {
+                leaves |> push(item)
+            }
+        }
+    }
+}
+
+// whether fold node `n` may be a designation, an `UnexposedExpr` over its index expressions and its
+// value, the last (an expression libclang exposes so, such as `__builtin_choose_expr`, is taken for
+// one too: `syntactic_leaves` takes it and its last operand alike)
+def private is_designation(n : FoldNode) : bool => n.kind == "UnexposedExpr" && !is_fold_wrapper(n) && !empty(n.kids)
+
+// the items under semantic initializer list `js` that are no list, into `items`
+def private semantic_leaves(js : JsonValue?; var items : array<JsonValue?>) {
+    for (entry in list_entries(js)) {
+        if (node_kind(entry) == "InitListExpr") {
+            semantic_leaves(entry, items)
+        } else {
+            items |> push(entry)
+        }
+    }
+}
+
+// fold node `c`'s fold given to dump node `js`, where it has one
+def private give_fold(var d : Dumper; js : JsonValue?; c : FoldNode) {
+    if (c.folded && !empty(c.tag)) {
+        d.node_folds[unsafe(reinterpret<uint64>(js))] = PairedFold(tag = c.tag, value = c.value)
+    }
+}
+
+// the integer nodes whose value das computes and clang's fold may give another
+let private INTEGER_ARITHMETIC <- ["un", "bin", "cast", "cond"]
+
+// whether node `x` and its operands are integers, which no rounding mode reaches
+def private computes_in_integers(d : Dumper; x : CirExpr?) : bool => is_integer_node(d, x) && is_integer_node(d, x.a) && is_integer_node(d, x.b) && is_integer_node(d, x.c)
+
+// whether node `x` is present and of a floating type (`needs_fold`)
+def private is_floating_node(d : Dumper; x : CirExpr?) : bool => x != null && d.tu.types[x.t].k == "float"
+
+// whether node `x` is absent or of an integer type (`computes_in_integers`)
+def private is_integer_node(d : Dumper; x : CirExpr?) : bool => x == null || d.tu.types[x.t].k == "int"
+
+// node `x` of a static initializer, recorded as holding `v` for the nodes enclosing it
+// (`default_value`)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#integer-folds")]
+def private held_value(var d : Dumper; var x : CirExpr?; v : ContextValue) : CirExpr? {
+    d.static_values[unsafe(reinterpret<uint64>(x))] = v
+    return x
 }
 
 let VA_ARG = "__builtin_va_arg"
@@ -2202,13 +3530,17 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
     // a statement expression's declaration statements are no block's the dump is sure to write
     let stmt_expr = clang_getCursorKind(c) == CXCursorKind.StmtExpr
     d.stmt_exprs += stmt_expr ? 1 : 0
+    var value = designated_value(d, c)
     clang_visitChildren(c) $(var kid, _parent) {
         let kind = clang_getCursorKind(kid)
         // a file outside the program spells a part of a program's function, a block, too
         if (kind != CXCursorKind.TypedefDecl && kind != CXCursorKind.MacroDefinition && clang_getCursorKind(c) == CXCursorKind.TranslationUnit && !in_program(d, cursor_loc(d, kid).file)) {
             return CXChildVisitResult.Continue
         }
+        let unwritten = (clang_Cursor_isNull(value) == 0 && clang_equalCursors(kid, value) == 0u) || in_type_operand(d, c, kid)
+        d.unwritten_exprs += unwritten ? 1 : 0
         walk_kid(d, kid, kind, clang_getCursorKind(c))
+        d.unwritten_exprs -= unwritten ? 1 : 0
         return CXChildVisitResult.Continue
     }
     d.stmt_exprs -= stmt_expr ? 1 : 0
@@ -2219,8 +3551,14 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
 def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; parent : CXCursorKind) {
     if (kind == CXCursorKind.FunctionDecl) {
         d.unit_names |> insert(string(clang_getCursorSpelling(kid)))
+        register_section(d, kid)
         if (clang_isCursorDefinition(kid) != 0u) {
             register_case_values(d, kid)
+            if (!d.entry_pass) {
+                register_entry_sizes(d, kid)
+            } else {
+                check_entry_bound(d, kid)
+            }
         }
     }
     register_typeof_site(d, kid, kind)
@@ -2232,7 +3570,9 @@ def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; pa
         register_walked_enum(d, kid, parent)
     } elif (kind == CXCursorKind.VarDecl) {
         d.unit_names |> insert(string(clang_getCursorSpelling(kid)))
+        register_section(d, kid)
         register_dims(d, kid)
+        register_static_folds(d, kid)
         // a variable of an external record (`struct tm ts;`) needs its layout
         register_external_type(d, clang_getCursorType(kid))
         walk_records(d, kid)
@@ -2260,25 +3600,456 @@ def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; pa
         register_asm(d, kid)
         walk_records(d, kid)
     } elif (kind == CXCursorKind.InitListExpr) {
-        d.init_lists++
-        walk_records(d, kid)
-        d.init_lists--
+        walk_init_list(d, kid)
     } elif (kind == CXCursorKind.DeclRefExpr) {
         // a reference to an enum constant resolves by its location, since C scopes let
         // two enums of one file spell the same constant name
         let ref = enum_constant_of(d, kid)
-        if (is_constant(ref)) {
+        // a designation's index or a type operand's expression: the dump holds no node of it
+        if (is_constant(ref) && d.unwritten_exprs == 0) {
             d.enum_ref_by_loc[instance_key(d, d.enum_ref_instances, kid)] = ref
         }
     } elif (kind == CXCursorKind.MacroExpansion) {
         register_macro_expansion(d, kid)
+        register_pragma_macro(d, kid)
+        register_pragma_line_use(d, kid)
     } elif (kind == CXCursorKind.MacroDefinition) {
         register_macro_definition(d, kid)
+        register_pragma_definition(d, kid)
     } elif (kind == CXCursorKind.TypedefDecl) {
         register_typedef(d, kid)
     } else {
         walk_records(d, kid)
     }
+}
+
+// an item of an initializer list holding a designation: its place (`walk_designated_list`),
+// whether it is a braced list, whose own items a later item can override one by one, the item it
+// lies in, and for a
+// GNU range the level the range is at (-1 for none) and its last position there
+struct PlacedItem {
+    path : string
+    braced : bool
+    // the braced item whose list holds this one (-1 in the outermost list)
+    parent : int
+    range_level : int
+    range_last : int64
+}
+
+// the positions a place spells, one per level
+def private place_parts(path : string) : array<int64> => <- [for (part in split(path, ".")); to_int64(part); where !empty(part)]
+
+// whether item `outer` initializes the subobject at place `path`, or one enclosing it: its place
+// encloses `path`, or for a range one of the places the range spans does; never for an item
+// whose place the walk does not give
+def private covers(outer : PlacedItem; path : string) : bool {
+    if (find(path, "?") >= 0 || find(outer.path, "?") >= 0) {
+        return false
+    } elif (outer.range_level < 0) {
+        return path |> starts_with(outer.path)
+    }
+    let inner <- place_parts(path)
+    let spans <- place_parts(outer.path)
+    if (length(inner) < length(spans)) {
+        return false
+    }
+    for (j in range(length(spans))) {
+        let within = j == outer.range_level ? spans[j] <= inner[j] && inner[j] <= outer.range_last : spans[j] == inner[j]
+        if (!within) {
+            return false
+        }
+    }
+    return true
+}
+
+// `v` in 20 digits with leading zeros: places compare as text in the order of their positions
+def private padded(v : int64) : string {
+    let digits = "{v}"
+    return "{repeat("0", 20 - length(digits))}{digits}"
+}
+
+// one level of the object an initializer list of a designation places items in: its type, the
+// position of the current subobject in it (-1 before the first), the position its place spells
+// (a range's first), and how many subobjects it has (-1 unbounded)
+struct ObjectLevel {
+    ty : CXType
+    index : int64
+    place : int64
+    size : int64
+}
+
+// the items of initializer list `list` under a list holding a designation, each walked with its
+// place in the outermost list (`d.object_path`): the list's own place, then one position per
+// level down to the subobject the item initializes - as C99 6.7.8p17-20 place it: a designation
+// sets the levels its designators name, an item without one takes the subobject after the
+// previous one, and an expression of no aggregate type for an aggregate subobject goes into its
+// first scalar, braces elided. A list with an item whose place this does not give is noted
+// (`unplaced_lists`)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#designated-places")]
+def private walk_designated_list(var d : Dumper; var list : CXCursor) {
+    let prefix = d.object_path
+    let parent = empty(prefix) ? -1 : d.object_item
+    var levels : array<ObjectLevel>
+    var ty = clang_getCanonicalType(clang_getCursorType(list))
+    levels |> push(ObjectLevel(ty = ty, index = -1l, place = -1l, size = object_size(ty)))
+    clang_visitChildren(list) $(var item, _parent) {
+        var value = designation_value(d, item)
+        let designated = clang_Cursor_isNull(value) == 0
+        var range_level = -1
+        var placed = designated ? designate(d, item, levels, range_level) : advance(levels)
+        if (!designated) {
+            value = item
+        }
+        if (placed && clang_getCursorKind(value) != CXCursorKind.InitListExpr) {
+            placed = elide(levels, clang_getCanonicalType(clang_getCursorType(value)))
+        }
+        d.object_path = prefix
+        for (level in levels) {
+            d.object_path += "{padded(level.place)}."
+        }
+        let braced = clang_getCursorKind(value) == CXCursorKind.InitListExpr
+        // a range's level counts the levels of the lists enclosing this one too
+        let outer_levels = length(place_parts(prefix))
+        var current = PlacedItem(path = d.object_path, braced = braced, range_level = range_level >= 0 ? outer_levels + range_level : -1, range_last = range_level >= 0 ? levels[range_level].index : -1l, parent = parent)
+        var items & = unsafe(d.list_items[d.object_list])
+        for (earlier in items) {
+            // an item inside an earlier expression of aggregate type overrides a part of one node
+            // the dump holds
+            let deeper = length(place_parts(d.object_path)) > length(place_parts(earlier.path))
+            placed = placed && (!covers(earlier, d.object_path) || !deeper || earlier.braced)
+        }
+        if (!placed) {
+            d.unplaced_lists |> insert(d.object_list)
+            d.object_path = "{prefix}?"
+            current.path = d.object_path
+        }
+        d.object_item = length(items)
+        items |> push(current)
+        let unwritten = in_type_operand(d, list, item)
+        d.unwritten_exprs += unwritten ? 1 : 0
+        walk_kid(d, item, clang_getCursorKind(item), CXCursorKind.InitListExpr)
+        d.unwritten_exprs -= unwritten ? 1 : 0
+        return CXChildVisitResult.Continue
+    }
+}
+
+// the value of designation `c` - an `UnexposedExpr` of type `void` over its designators (member
+// references, index expressions) and the value, the last child - in the C99 form or GNU's old
+// `member: value` form, whose first child is a member reference; a null cursor where `c` is no
+// designation
+def private designation_value(var d : Dumper; var c : CXCursor) : CXCursor {
+    var value = clang_getNullCursor()
+    if (clang_getCursorKind(c) != CXCursorKind.UnexposedExpr || clang_getCursorType(c).kind != CXTypeKind.Void) {
+        return value
+    }
+    var kids = 0
+    var first_member = false
+    clang_visitChildren(c) $(var kid, _parent) {
+        first_member = first_member || (kids == 0 && clang_getCursorKind(kid) == CXCursorKind.MemberRef)
+        value = kid
+        kids++
+        return CXChildVisitResult.Continue
+    }
+    let spelled = first_member || clang_Cursor_isNull(designated_value(d, c)) == 0
+    return spelled && kids >= 2 && clang_isExpression(clang_getCursorKind(value)) != 0u ? value : clang_getNullCursor()
+}
+
+// whether member cursor `fc` of a record is a subobject an initializer list places an item in:
+// a named field (an unnamed bit-field takes none), or an anonymous member, whose record libclang
+// visits in place of its implicit field
+def private is_subobject(var fc : CXCursor) : bool {
+    let fk = clang_getCursorKind(fc)
+    if (fk == CXCursorKind.FieldDecl) {
+        return !empty(string(clang_getCursorSpelling(fc)))
+    }
+    return (fk == CXCursorKind.StructDecl || fk == CXCursorKind.UnionDecl) && clang_Cursor_isAnonymousRecordDecl(fc) != 0u
+}
+
+// the subobjects of an object of canonical type `ty` (`is_subobject`), for a record
+def private subobjects(var ty : CXType) : array<CXCursor> {
+    var members : array<CXCursor>
+    clang_visitChildren(clang_getTypeDeclaration(ty)) $(var fc, _parent) {
+        if (is_subobject(fc)) {
+            members |> push(fc)
+        }
+        return CXChildVisitResult.Continue
+    }
+    return <- members
+}
+
+// how many subobjects an object of canonical type `ty` has: an array's length (-1 unbounded),
+// a record's members (`is_subobject`), 0 for a scalar
+def private object_size(var ty : CXType) : int64 {
+    if (ty.kind == CXTypeKind.ConstantArray) {
+        return clang_getArraySize(ty)
+    } elif (ty.kind == CXTypeKind.IncompleteArray) {
+        return -1l
+    } elif (ty.kind != CXTypeKind.Record) {
+        return 0l
+    }
+    return long_length(subobjects(ty))
+}
+
+// the canonical type of subobject `index` of an object of canonical type `ty` (`object_size`)
+def private subobject_type(var ty : CXType; index : int64) : CXType {
+    if (ty.kind != CXTypeKind.Record) {
+        return clang_getCanonicalType(clang_getArrayElementType(ty))
+    }
+    var members <- subobjects(ty)
+    return index >= 0l && index < long_length(members) ? clang_getCanonicalType(clang_getCursorType(members[index])) : clang_getArrayElementType(ty)
+}
+
+// the positions the member member reference `ref` names takes in a record of canonical type `ty`,
+// one per level down through the anonymous members enclosing it; libclang spells an anonymous
+// member's implicit reference with no name, which names the anonymous member of its type; empty
+// where it names none
+def private member_path(var ty : CXType; var ref : CXCursor) : array<int64> {
+    var path : array<int64>
+    if (ty.kind != CXTypeKind.Record) {
+        return <- path
+    }
+    let name = string(clang_getCursorSpelling(ref))
+    var inscope members <- subobjects(ty)
+    for (at in range(length(members))) {
+        if (empty(name)) {
+            if (clang_getCursorKind(members[at]) != CXCursorKind.FieldDecl && clang_equalTypes(clang_getCanonicalType(clang_getCursorType(members[at])), clang_getCanonicalType(clang_getCursorType(ref))) != 0u) {
+                path |> push(int64(at))
+                return <- path
+            }
+        } elif (clang_getCursorKind(members[at]) == CXCursorKind.FieldDecl) {
+            if (string(clang_getCursorSpelling(members[at])) == name) {
+                path |> push(int64(at))
+                return <- path
+            }
+        } else {
+            var inscope inner <- member_path(clang_getCanonicalType(clang_getCursorType(members[at])), ref)
+            if (!empty(inner)) {
+                path |> push(int64(at))
+                path |> push(inner)
+                return <- path
+            }
+        }
+    }
+    return <- path
+}
+
+// the levels designation `c` names from the list's own level: a member reference names a
+// member's position, an index expression clang folds an element's, two index expressions a
+// GNU range `[a ... b]` (its place `a`, the next item after `b`, its level in `range_level`)
+// (`spells_range`); false where the designators name no place the walk gives
+def private designate(var d : Dumper; var c : CXCursor; var levels : array<ObjectLevel>; var range_level : int&) : bool {
+    levels |> resize(1)
+    var designators : array<CXCursor>
+    clang_visitChildren(c) $(var kid, _parent) {
+        designators |> push(kid)
+        return CXChildVisitResult.Continue
+    }
+    designators |> pop()
+    var placed = true
+    var i = 0
+    while (placed && i < length(designators)) {
+        if (i > 0) {
+            var up = levels[length(levels) - 1]
+            var ty = subobject_type(up.ty, up.index)
+            levels |> push(ObjectLevel(ty = ty, index = -1l, place = -1l, size = object_size(ty)))
+        }
+        if (clang_getCursorKind(designators[i]) == CXCursorKind.MemberRef) {
+            // a member of no record names no place: `member_path` finds none there
+            var ty = levels[length(levels) - 1].ty
+            var inscope path <- member_path(ty, designators[i])
+            placed = !empty(path)
+            for (at, position in iter_range(path), path) {
+                if (at > 0) {
+                    var anonymous = levels[length(levels) - 1]
+                    var inner = subobject_type(anonymous.ty, anonymous.index)
+                    levels |> push(ObjectLevel(ty = inner, index = -1l, place = -1l, size = object_size(inner)))
+                }
+                levels[length(levels) - 1].index = position
+                levels[length(levels) - 1].place = position
+            }
+        } else {
+            var level & = unsafe(levels[length(levels) - 1])
+            let indexed = level.ty.kind == CXTypeKind.ConstantArray || level.ty.kind == CXTypeKind.IncompleteArray
+            level.index = indexed ? folded_index(designators[i]) : -1l
+            level.place = level.index
+            if (i + 1 < length(designators) && clang_getCursorKind(designators[i + 1]) != CXCursorKind.MemberRef) {
+                // an element of no array type takes no second index: two index expressions are a range
+                let element = clang_getCanonicalType(clang_getArrayElementType(level.ty)).kind
+                var ranged = element != CXTypeKind.ConstantArray && element != CXTypeKind.IncompleteArray ? 1 : spells_range(d, designators[i], designators[i + 1])
+                if (ranged < 0 && i == 0) {
+                    ranged = first_bracket_ranges(d, c)
+                }
+                if (ranged == 1) {
+                    level.index = folded_index(designators[i + 1])
+                    range_level = length(levels) - 1
+                    i++
+                }
+                placed = ranged >= 0
+            }
+        }
+        placed = placed && levels[length(levels) - 1].index >= 0l && levels[length(levels) - 1].place >= 0l
+        i++
+    }
+    return placed
+}
+
+// clang's fold of index expression `c`, -1 where it gives none
+def private folded_index(var c : CXCursor) : int64 {
+    var res = clang_Cursor_Evaluate(c)
+    if (res == null) {
+        return -1l
+    }
+    let v = clang_EvalResult_getKind(res) == CXEvalResultKind.Int ? clang_EvalResult_getAsLongLong(res) : -1l
+    clang_EvalResult_dispose(res)
+    return v
+}
+
+// whether index expressions `a` and `b`, one after the other in a designation, spell a GNU range
+// `[a ... b]`: 1 where the text from `a` to `b` holds the `...`, 0 where it holds a `]`, -1 where
+// they are spelled in no one text (a macro spells one of them)
+def private spells_range(var d : Dumper; var a, b : CXCursor) : int {
+    var file_a, file_b : CXFile
+    var line, column, begin_a, begin_b : uint
+    clang_getSpellingLocation(clang_getRangeStart(clang_getCursorExtent(a)), safe_addr(file_a), safe_addr(line), safe_addr(column), safe_addr(begin_a))
+    clang_getSpellingLocation(clang_getRangeStart(clang_getCursorExtent(b)), safe_addr(file_b), safe_addr(line), safe_addr(column), safe_addr(begin_b))
+    let name = file_name(d.clang_names, file_a)
+    if (empty(name) || name != file_name(d.clang_names, file_b) || begin_a >= begin_b) {
+        return -1
+    }
+    if (!key_exists(d.source_texts, name)) {
+        d.source_texts[name] = stat(name).is_reg ? fread(name) : ""
+    }
+    let between = slice(d.source_texts[name], int(begin_a), int(begin_b))
+    return find(between, "...") >= 0 ? 1 : find(between, "]") >= 0 ? 0 : -1
+}
+
+// whether the first designator of designation `c`, whose index expressions are spelled apart, is
+// a GNU range by its own text, from the `[` the designation starts at to the first `]` on its
+// line (a macro whose body spells `[a ... b]` or `[a][b]`): 1 where it holds the `...`, 0 where
+// it holds none, -1 where no `]` closes it there
+def private first_bracket_ranges(var d : Dumper; var c : CXCursor) : int {
+    var file : CXFile
+    var line, column, begin : uint
+    clang_getSpellingLocation(clang_getRangeStart(clang_getCursorExtent(c)), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(begin))
+    let name = file_name(d.clang_names, file)
+    if (empty(name)) {
+        return -1
+    }
+    if (!key_exists(d.source_texts, name)) {
+        d.source_texts[name] = stat(name).is_reg ? fread(name) : ""
+    }
+    let rest = slice(d.source_texts[name], int(begin))
+    let line_end = find(rest, "\n")
+    let group = slice(rest, 0, line_end < 0 ? length(rest) : line_end)
+    let close = find(group, "]")
+    if (!(group |> starts_with("[")) || close <= 0) {
+        return -1
+    }
+    return find(slice(group, 0, close), "...") >= 0 ? 1 : 0
+}
+
+// the place after the current subobject (C99 6.7.8p17): the next position at the deepest level,
+// a level past its last left for the next of the level above; false past the list's own object
+def private advance(var levels : array<ObjectLevel>) : bool {
+    while (true) {
+        var level & = unsafe(levels[length(levels) - 1])
+        // the members of a union share one place: the next after any of them is past the union
+        let is_union = level.ty.kind == CXTypeKind.Record && clang_getCursorKind(clang_getTypeDeclaration(level.ty)) == CXCursorKind.UnionDecl
+        level.index = is_union && level.index >= 0l ? level.size : level.index + 1l
+        level.place = level.index
+        if (level.size == -2l) {
+            return false
+        } elif (level.size < 0l || level.index < level.size) {
+            return true
+        } elif (length(levels) == 1) {
+            return false
+        }
+        levels |> pop()
+    }
+    return false
+}
+
+// the levels an item of canonical type `ty` goes down to from its subobject: into the first
+// subobject while that is an aggregate the item is no value of (C99 6.7.8p13, p20), an array
+// no item of array type (a string literal); false at a record with an anonymous member
+def private elide(var levels : array<ObjectLevel>; var ty : CXType) : bool {
+    while (true) {
+        var level = levels[length(levels) - 1]
+        var sub = subobject_type(level.ty, level.index)
+        let aggregate = sub.kind == CXTypeKind.Record || sub.kind == CXTypeKind.ConstantArray || sub.kind == CXTypeKind.IncompleteArray
+        if (!aggregate || clang_equalTypes(sub, ty) != 0u || (sub.kind != CXTypeKind.Record && ty.kind == CXTypeKind.ConstantArray)) {
+            return true
+        }
+        let size = object_size(sub)
+        if (size == -2l) {
+            return false
+        }
+        levels |> push(ObjectLevel(ty = sub, index = 0l, place = 0l, size = size))
+    }
+    return false
+}
+
+// initializer list `list`, noting whether the outermost list enclosing it holds a designation,
+// whose items the walk places (`walk_designated_list`)
+def private walk_init_list(var d : Dumper; var list : CXCursor) {
+    let outer = d.designated_list
+    let outer_list = d.object_list
+    let outer_path = d.object_path
+    d.designated_list = d.init_lists > 0 ? outer : holds_designation(d, list)
+    if (d.designated_list && d.init_lists == 0) {
+        d.object_lists++
+        d.object_list = d.object_lists
+        d.object_path = ""
+    }
+    d.init_lists++
+    if (d.designated_list) {
+        walk_designated_list(d, list)
+    } else {
+        walk_records(d, list)
+    }
+    d.init_lists--
+    d.designated_list = outer
+    d.object_list = outer_list
+    d.object_path = outer_path
+}
+
+// whether a designation (`designation_value`) sits anywhere under cursor `c`
+def private holds_designation(var d : Dumper; var c : CXCursor) : bool {
+    var found = false
+    clang_visitChildren(c) $(var kid, _parent) {
+        found = clang_Cursor_isNull(designation_value(d, kid)) == 0 || holds_designation(d, kid)
+        return found ? CXChildVisitResult.Break : CXChildVisitResult.Continue
+    }
+    return found
+}
+
+// the value of designation `c` (`[i] = v`, `.m = v`, `[i ... j] = v`), its last expression
+// child, which the semantic form holds; a null cursor where `c` is no designation, an
+// `UnexposedExpr` whose first token, a `[` or a `.`, is no child's
+[arch(at="ARCHITECTURE_DUMPER_TAGS.md#instance-keys")]
+def private designated_value(var d : Dumper; var c : CXCursor) : CXCursor {
+    var value = clang_getNullCursor()
+    if (clang_getCursorKind(c) != CXCursorKind.UnexposedExpr) {
+        return value
+    }
+    clang_visitChildren(c) $(var kid, _parent) {
+        if (clang_isExpression(clang_getCursorKind(kid)) != 0u) {
+            value = kid
+        }
+        return CXChildVisitResult.Continue
+    }
+    var file : CXFile
+    var line, column, offset : uint
+    clang_getSpellingLocation(clang_getRangeStart(clang_getCursorExtent(c)), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
+    let name = file_name(d.clang_names, file)
+    if (!key_exists(d.source_texts, name)) {
+        d.source_texts[name] = stat(name).is_reg ? fread(name) : ""
+    }
+    var first = 0
+    peek_data(d.source_texts[name]) $(view) {
+        first = int(offset) < length(view) ? int(view[int(offset)]) : 0
+    }
+    return first == '[' || first == '.' ? value : clang_getNullCursor()
 }
 
 // record definition `c` the walk meets under a cursor of kind `parent`: registered, and anchored
@@ -2382,7 +4153,652 @@ def private register_macro_definition(var d : Dumper; var c : CXCursor) {
 // libclang's `CXTranslationUnit_DetailedPreprocessingRecord`, which dasClangBind exports only as a type
 let private DETAILED_PREPROCESSING_RECORD = 1u
 
+// the parameter sizes of function definition `fn` that clang evaluates on every entry (C99
+// 6.9.1p10), which its dump does not keep: one helper per outer size of a variably modified
+// parameter, `static void __c2das_size_<offset>(<earlier parameters>) { <size>; }`, appended in
+// the file's copy right after the definition's `}`, so the re-dump types the size in the scope C
+// gives it and no line of the source moves. A definition a macro expands, or whose size, `}`
+// or parameter lies in another file, has no text to append to: one whose size may have an effect
+// is refused
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private register_entry_sizes(var d : Dumper; var fn : CXCursor) {
+    var params : array<CXCursor>
+    var close_file : CXFile
+    var close_at = -1
+    clang_visitChildren(fn) $(var kid, _parent) {
+        let kind = clang_getCursorKind(kid)
+        if (kind == CXCursorKind.ParmDecl) {
+            params |> push(kid)
+        } elif (kind == CXCursorKind.CompoundStmt) {
+            close_at = spelled_offset(clang_getRangeEnd(clang_getCursorExtent(kid)), close_file) - 1
+        }
+        return CXChildVisitResult.Continue
+    }
+    let knr = clang_getCursorType(fn).kind == CXTypeKind.FunctionNoProto
+    var inscope pending : array<EntrySize>
+    var earlier_words, bound_words : table<string>
+    for (p in params) {
+        var size = size_cursor(p)
+        if (clang_Cursor_isNull(size) != 0) {
+            continue
+        }
+        var name_file, end_file : CXFile
+        let name_at = spelled_offset(clang_getCursorLocation(p), name_file)
+        expanded_offset(clang_getRangeEnd(clang_getCursorExtent(p)), end_file)
+        let path = file_path(d, close_file)
+        var places : array<EntryToken>
+        let bound = close_at < 0 || name_at < 0 || path != file_path(d, name_file) || path != file_path(d, end_file) ? "" : bound_text(p, name_at, places)
+        if (empty(bound)) {
+            if (cursor_has_effect(size)) {
+                // queue row 129: the sizes are not read from the cursor tree
+                fail(d, "a parameter size whose brackets or definition a macro expands, or spread over files, is not lowered: no text of the file opens the definition with it", cursor_loc(d, size))
+            }
+            continue
+        }
+        var inscope earlier : array<string>
+        for (q in params) {
+            var q_file : CXFile
+            let q_at = spelled_offset(clang_getCursorLocation(q), q_file)
+            if (q_at >= 0 && q_at < name_at) {
+                earlier |> push(knr ? "__typeof__({string(clang_getTypeSpelling(clang_getCursorType(q)))}) {string(clang_getCursorSpelling(q))}" : token_text(q))
+            }
+        }
+        for (e in earlier) {
+            add_words(earlier_words, e)
+        }
+        add_words(bound_words, bound)
+        earlier |> push("int (*{ENTRY_BOUND})[{bound}]")
+        let text = "({join(earlier, ", ")}) \{ {bound}; \}"
+        pending |> emplace(EntrySize(at = close_at + 1, param_at = name_at, text = text, name = file_name(d.clang_names, close_file),
+            tokens <- places, bound_at = length(text) - length(bound) * 2 - 8, body_at = length(text) - length(bound) - 3,
+            fn_name = string(clang_getCursorSpelling(fn)), effect = cursor_has_effect(size), size_at = cursor_loc(d, size)))
+    }
+    return if (empty(pending))
+    var fn_file : CXFile
+    let fn_at = expanded_offset(clang_getRangeStart(clang_getCursorExtent(fn)), fn_file)
+    place_entry_sizes(d, file_path(d, close_file), fn_at, pending, earlier_words, bound_words)
+}
+
+// a definition's helpers `pending` added to file `path`'s, unless the helper's text after the
+// `}` would not read the definition's parameters: a macro their text spells defined again or
+// undefined in the body, or a file the unit includes more than once, where one text after the `}`
+// serves every inclusion. Then a size that may have an effect is refused at its place and pure
+// sizes, which add no entry statement, take no helper
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-refusals")]
+def private place_entry_sizes(var d : Dumper; path : string; fn_at : int; var pending : array<EntrySize>; earlier_words, bound_words : table<string>) {
+    var effect = false
+    var effect_at : CirLoc
+    for (size in pending) {
+        if (!effect && size.effect) {
+            effect = true
+            effect_at = size.size_at
+        }
+    }
+    let text = stat(path).is_reg ? fread(path) : ""
+    if (macro_redefined_in_body(text, fn_at, pending[0].at, earlier_words, bound_words)) {
+        if (effect) {
+            // queue row 129: the sizes are not read from the cursor tree
+            fail(d, "a parameter size that may have an effect is not lowered where a macro the definition's parameters spell is defined again before the end of its body: its entry statement, typed after the body, would expand the other definition", effect_at)
+        }
+        return
+    }
+    let first = pending[0].at
+    let key = "{path}|{first}"
+    if (!key_exists(d.entry_sizes, path)) {
+        d.entry_sizes[path] <- array<EntrySize>()
+    }
+    var twice = key_exists(d.entry_twice, key)
+    for (size in d.entry_sizes[path]) {
+        if (size.at == first) {
+            twice = true
+            if (!effect && size.effect) {
+                effect = true
+                effect_at = size.size_at
+            }
+        }
+    }
+    if (twice) {
+        d.entry_twice |> insert(key)
+        if (effect) {
+            // queue row 129: the sizes are not read from the cursor tree
+            fail(d, "a parameter size that may have an effect is not lowered where the definition lies in a file the unit includes more than once: one text after its `}` serves every inclusion", effect_at)
+            return
+        }
+        var kept : array<EntrySize>
+        for (size in d.entry_sizes[path]) {
+            if (size.at != first) {
+                kept |> emplace(size)
+            }
+        }
+        if (empty(kept)) {
+            d.entry_sizes |> erase(path)
+        } else {
+            d.entry_sizes[path] <- kept
+        }
+        return
+    }
+    let room = length(d.entry_sizes[path]) + length(pending)
+    d.entry_sizes[path] |> reserve(room)
+    for (size in pending) {
+        d.entry_sizes[path] |> emplace(size)
+    }
+}
+
+// the identifiers (and numbers) of C text `text` added to `words`
+def private add_words(var words : table<string>; text : string) {
+    peek_data(text) $(view) {
+        var start = -1
+        for (i in range(length(view))) {
+            let word_char = is_word_byte(int(view[i]))
+            if (word_char && start < 0) {
+                start = i
+            } elif (!word_char && start >= 0) {
+                words |> insert(slice(view, start, i))
+                start = -1
+            }
+        }
+        if (start >= 0) {
+            words |> insert(slice(view, start, length(view)))
+        }
+    }
+}
+
+// whether byte `ch` can stand in a C identifier or number
+def private is_word_byte(ch : int) : bool => is_alnum(ch) || ch == '_'
+
+// the length of the identifier `text` starts with
+def private word_length(text : string) : int {
+    var end = 0
+    peek_data(text) $(view) {
+        while (end < length(view) && is_word_byte(int(view[end]))) {
+            end++
+        }
+    }
+    return end
+}
+
+// whether file text `text` holds, between offsets `from` and `to` (a definition's start and its
+// `}`), a `#define` or `#undef` of a name the earlier parameters' text `earlier` spells,
+// or a name the file's `#define` lines of such a name spell, or an `#undef` of a name the size
+// spells (`size`) that no later `#define` before `to` restores
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-refusals")]
+def private macro_redefined_in_body(text : string; from, to : int; earlier, size : table<string>) : bool {
+    var bodies : table<string; string>
+    var directives : array<tuple<at : int; verb : string; name : string>>
+    let lines <- split(text, "\n")
+    let offsets <- line_offsets(text)
+    for (line, at in lines, offsets) {
+        let lead = strip_left(line)
+        continue if (!starts_with(lead, "#"))
+        let rest = strip_left(slice(lead, 1))
+        let verb = starts_with(rest, "define") ? "define" : starts_with(rest, "undef") ? "undef" : ""
+        continue if (empty(verb))
+        let after = strip_left(slice(rest, length(verb)))
+        let end = word_length(after)
+        continue if (end == 0)
+        let name = slice(after, 0, end)
+        if (verb == "define") {
+            bodies[name] = "{bodies?[name] ?? ""} {slice(after, end)}"
+        }
+        directives |> push((at = at, verb = verb, name = name))
+    }
+    var closure : table<string>
+    var work : array<string>
+    for (w in keys(earlier)) {
+        closure |> insert(w)
+        work |> push(w)
+    }
+    while (!empty(work)) {
+        let w = work[length(work) - 1]
+        work |> pop()
+        var inscope spelled : table<string>
+        add_words(spelled, bodies?[w] ?? "")
+        for (b in keys(spelled)) {
+            if (!key_exists(closure, b)) {
+                closure |> insert(b)
+                work |> push(b)
+            }
+        }
+    }
+    var undone : table<string>
+    for (dir in directives) {
+        continue if (dir.at < from || dir.at >= to)
+        return true if (key_exists(closure, dir.name))
+        if (key_exists(size, dir.name)) {
+            if (dir.verb == "undef") {
+                undone |> insert(dir.name)
+            } else {
+                undone |> erase(dir.name)
+            }
+        }
+    }
+    return !empty(undone)
+}
+
+// the offset of each line of `text`, in `split(text, "\n")`'s order
+def private line_offsets(text : string) : array<int> {
+    var at <- [0]
+    var i = 0
+    for (ch in text) {
+        i++
+        if (ch == '\n') {
+            at |> push(i)
+        }
+    }
+    return <- at
+}
+
+// the prefix of an entry helper's name and the name of its bound parameter, which no C program
+// spells
+let private ENTRY_HELPER = "__c2das_size_"
+let private ENTRY_BOUND = "__c2das_bound"
+
+// the name of the helper of the parameter at offset `offset` of the copied file of index `file`:
+// a header and the main file, or two headers, can hold a parameter at one offset
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private entry_helper_name(file, offset : int) : string => "{ENTRY_HELPER}{file}_{offset}"
+
+// the outer size expression of parameter `p` when its type is variably modified only there (a
+// null cursor otherwise: an inner bound keeps the type a VLA, refused by its type)
+def private size_cursor(var p : CXCursor) : CXCursor {
+    let none = clang_getNullCursor()
+    var t = clang_getCursorType(p)
+    if (t.kind != CXTypeKind.VariableArray || clang_getArrayElementType(t).kind == CXTypeKind.VariableArray) {
+        return none
+    }
+    var name_file : CXFile
+    let name_at = spelled_offset(clang_getCursorLocation(p), name_file)
+    var found = none
+    var seen = false
+    clang_visitChildren(p) $(var kid, _parent) {
+        if (seen || clang_isExpression(clang_getCursorKind(kid)) == 0u) {
+            return CXChildVisitResult.Continue
+        }
+        var kfile : CXFile
+        if (expanded_offset(clang_getRangeStart(clang_getCursorExtent(kid)), kfile) <= name_at) {
+            return CXChildVisitResult.Continue
+        }
+        seen = true
+        found = kid
+        return CXChildVisitResult.Continue
+    }
+    return found
+}
+
+// the file offset of location `at` in `file`, -1 when a macro expansion places it (its spelling
+// is not where it expands)
+def private spelled_offset(var at : CXSourceLocation; var file : CXFile&) : int {
+    var line, column, offset, s_line, s_column, s_offset : uint
+    var s_file, e_file : CXFile
+    clang_getExpansionLocation(at, safe_addr(e_file), safe_addr(line), safe_addr(column), safe_addr(offset))
+    clang_getSpellingLocation(at, safe_addr(s_file), safe_addr(s_line), safe_addr(s_column), safe_addr(s_offset))
+    file = e_file
+    return s_file == e_file && s_offset == offset ? int(offset) : -1
+}
+
+// the file offset where location `at` expands: a macro's whole expansion is at its name
+def private expanded_offset(var at : CXSourceLocation; var file : CXFile&) : int {
+    var line, column, offset : uint
+    var e_file : CXFile
+    clang_getExpansionLocation(at, safe_addr(e_file), safe_addr(line), safe_addr(column), safe_addr(offset))
+    file = e_file
+    return e_file == null ? -1 : int(offset)
+}
+
+// the text of cursor `c`'s extent on one line, from libclang's token stream: its tokens joined by
+// blanks, so no two join into another, a comment left out and a line splice inside a token
+// dropped, a literal otherwise verbatim; a helper written on the line of the definition's `}`
+// then moves no later line of the copy
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private token_text(var c : CXCursor) : string {
+    var tu = clang_Cursor_getTranslationUnit(c)
+    var tokens : CXToken?
+    var count : uint
+    clang_tokenize(tu, clang_getCursorExtent(c), safe_addr(tokens), safe_addr(count))
+    var spelled : array<string>
+    for (i in range(int(count))) {
+        var tok = unsafe(tokens[i])
+        continue if (clang_getTokenKind(tok) == CXTokenKind.Comment)
+        spelled |> push(unspliced(string(clang_getTokenSpelling(tu, tok))))
+    }
+    if (tokens != null) {
+        clang_disposeTokens(tu, tokens, count)
+    }
+    return join(spelled, " ")
+}
+
+// token spelling `text` with its line splices (a backslash before a line break) removed, as
+// translation phase 2 removes them
+def private unspliced(text : string) : string => replace(replace(text, "\\\r\n", ""), "\\\n", "")
+
+// whether expression cursor `c` may have an effect, by its syntax alone: a call, a statement
+// expression, an assignment or compound assignment, `++` or `--`, or a volatile-qualified operand
+// anywhere in it
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private cursor_has_effect(var c : CXCursor) : bool {
+    let kind = clang_getCursorKind(c)
+    if (kind == CXCursorKind.CallExpr || kind == CXCursorKind.StmtExpr || kind == CXCursorKind.CompoundAssignOperator) {
+        return true
+    }
+    if (kind == CXCursorKind.BinaryOperator) {
+        let op = int(clang_getCursorBinaryOperatorKind(c))
+        if (op >= int(CXBinaryOperatorKind.CXBinaryOperator_Assign) && op != int(CXBinaryOperatorKind.CXBinaryOperator_Comma)) {
+            return true
+        }
+    }
+    if (kind == CXCursorKind.UnaryOperator) {
+        let op = clang_getCursorUnaryOperatorKind(c)
+        if (op == CXUnaryOperatorKind.CXUnaryOperator_PostInc || op == CXUnaryOperatorKind.CXUnaryOperator_PostDec || op == CXUnaryOperatorKind.CXUnaryOperator_PreInc || op == CXUnaryOperatorKind.CXUnaryOperator_PreDec) {
+            return true
+        }
+    }
+    if (clang_isExpression(kind) != 0u && clang_isVolatileQualifiedType(clang_getCursorType(c)) != 0u) {
+        return true
+    }
+    var effect = false
+    clang_visitChildren(c) $(var kid, _parent) {
+        effect = effect || cursor_has_effect(kid)
+        return effect ? CXChildVisitResult.Break : CXChildVisitResult.Continue
+    }
+    return effect
+}
+
+// the path clang opened `file` by, absolute: a relative one is under the folder clang runs in
+def private file_path(d : Dumper; var file : CXFile) : string {
+    let name = file == null ? "" : string(clang_getFileName(file))
+    return empty(name) || is_absolute(name) ? name : "{spelled_absolute(d.clang_names.root)}/{name}"
+}
+
+// the tokens of parameter `p`'s outer bound, from libclang's token stream of its extent: those
+// between the first `[` (or `<:`) past its name, `name_at`, at the declarator's nesting and the
+// `]` (or `:>`) matching it, past `static` and the qualifiers C allows there, joined by blanks;
+// "" when the file spells no such bracket (a macro does). A literal's `]` and a line splice are
+// then no tokens of their own, and a comment token is left out. Each token of the size goes to
+// `places` with its offset in the text and its place in the source
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private bound_text(var p : CXCursor; name_at : int; var places : array<EntryToken>) : string {
+    var tu = clang_Cursor_getTranslationUnit(p)
+    var tokens : CXToken?
+    var count : uint
+    clang_tokenize(tu, clang_getCursorExtent(p), safe_addr(tokens), safe_addr(count))
+    var spelled : array<string>
+    var offsets : array<int>
+    var at_source : array<int2>
+    for (i in range(int(count))) {
+        var tok = unsafe(tokens[i])
+        if (clang_getTokenKind(tok) == CXTokenKind.Comment) {
+            continue
+        }
+        var file : CXFile
+        var line, column, offset : uint
+        clang_getExpansionLocation(clang_getTokenLocation(tu, tok), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
+        spelled |> push(unspliced(string(clang_getTokenSpelling(tu, tok))))
+        offsets |> push(int(offset))
+        at_source |> push(int2(int(line), int(column)))
+    }
+    if (tokens != null) {
+        clang_disposeTokens(tu, tokens, count)
+    }
+    var i = 0
+    while (i < length(offsets) && offsets[i] != name_at) {
+        i++
+    }
+    var nesting = 0
+    i++
+    while (i < length(spelled) && !(nesting <= 0 && (spelled[i] == "[" || spelled[i] == "<:"))) {
+        nesting += spelled[i] == "(" ? 1 : spelled[i] == ")" ? -1 : 0
+        i++
+    }
+    i++
+    while (i < length(spelled) && BOUND_QUALIFIERS |> key_exists(spelled[i])) {
+        i++
+    }
+    var depth = 0
+    var size : array<string>
+    var text_at = 0
+    while (i < length(spelled)) {
+        let s = spelled[i]
+        if (s == "[" || s == "<:") {
+            depth++
+        } elif (s == "]" || s == ":>") {
+            if (depth == 0) {
+                return join(size, " ")
+            }
+            depth--
+        }
+        places |> push(EntryToken(at = text_at, len = length(s), line = at_source[i].x, col = at_source[i].y))
+        text_at += length(s) + 1
+        size |> push(s)
+        i++
+    }
+    places |> clear()
+    return ""
+}
+
+// the words C99 6.7.5.3 and clang's GNU spellings allow between a parameter's `[` and its size
+let private BOUND_QUALIFIERS <- {"static", "const", "volatile", "restrict", "__restrict", "__restrict__", "__const", "__const__", "__volatile", "__volatile__"}
+
+// the text inside the first bracket of type spelling `t`, clang's printing of an array type's
+// outer bound (`int[t(1)]`, `int (*)[t(1)]`), past `static` and the qualifiers clang prints there;
+// a literal's bracket is skipped
+def private printed_bound(t : string) : string {
+    var from = -1
+    var depth = 0
+    var quote = 0
+    var stop = -1
+    peek_data(t) $(b) {
+        var i = 0
+        while (i < length(b)) {
+            let c = int(b[i])
+            if (quote != 0) {
+                if (c == '\\') {
+                    i++
+                } elif (c == quote) {
+                    quote = 0
+                }
+            } elif (c == '"' || c == '\'') {
+                quote = c
+            } elif (c == '[') {
+                if (from < 0) {
+                    from = i + 1
+                } else {
+                    depth++
+                }
+            } elif (c == ']' && from >= 0) {
+                if (depth == 0) {
+                    stop = i
+                    break
+                }
+                depth--
+            }
+            i++
+        }
+    }
+    if (stop < 0) {
+        return t
+    }
+    var words <- split(slice(t, from, stop), " ")
+    var first = 0
+    while (first < length(words) && BOUND_QUALIFIERS |> key_exists(words[first])) {
+        first++
+    }
+    return join([for (w in words |> subarray(first..length(words))); w], " ")
+}
+
+// in the re-dump: a definition records the outer bound of each variably modified parameter, as
+// clang prints it, by the name its helper takes; the helper's last parameter, `int
+// (*__c2das_bound)[<size>]`, prints the bound its text expands to after the definition. A macro
+// defined again in between expands another size there, which the entry statement would run:
+// refused at the size
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private check_entry_bound(var d : Dumper; var fn : CXCursor) {
+    var params : array<CXCursor>
+    clang_visitChildren(fn) $(var kid, _parent) {
+        if (clang_getCursorKind(kid) == CXCursorKind.ParmDecl) {
+            params |> push(kid)
+        }
+        return CXChildVisitResult.Continue
+    }
+    let name = string(clang_getCursorSpelling(fn))
+    if (starts_with(name, ENTRY_HELPER)) {
+        if (!empty(params) && key_exists(d.entry_bounds, name)) {
+            let want = d.entry_bounds?[name] ?? EntryBound()
+            if (want.effect && !entry_types_agree(d, name, params)) {
+                // queue row 129: the sizes are not read from the cursor tree
+                fail(d, "a parameter size that may have an effect is not lowered where a macro the definition's parameters spell is defined again before the end of its body: its entry statement, typed after the body, would expand the other definition", want.at)
+                return
+            }
+            if (printed_bound(string(clang_getTypeSpelling(clang_getCursorType(params[length(params) - 1])))) != want.bound) {
+                var spelled : table<string>
+                add_words(spelled, token_text(params[length(params) - 1]))
+                let builtin = key_exists(spelled, "__LINE__") ? "__LINE__" : key_exists(spelled, "__COUNTER__") ? "__COUNTER__" : ""
+                if (!empty(builtin)) {
+                    // queue row 129: the sizes are not read from the cursor tree
+                    fail(d, "a parameter size that holds `{builtin}` is not lowered: the conversion does not read its value at the size's place", want.at)
+                } else {
+                    // queue row 129: the sizes are not read from the cursor tree
+                    fail(d, "a parameter size spelled through a macro defined again before the definition's end is not lowered: its entry statement would expand the other definition", want.at)
+                }
+            }
+        }
+        return
+    }
+    for (p in params) {
+        var size = size_cursor(p)
+        if (clang_Cursor_isNull(size) == 0) {
+            var file : CXFile
+            let at = spelled_offset(clang_getCursorLocation(p), file)
+            let helper = entry_helper_name(d.entry_files?[file_name(d.clang_names, file)] ?? -1, at)
+            d.entry_bounds[helper] = EntryBound(bound = printed_bound(string(clang_getTypeSpelling(clang_getCursorType(p)))), at = cursor_loc(d, size), effect = cursor_has_effect(size))
+            for (q in params) {
+                d.entry_param_types["{helper}|{string(clang_getCursorSpelling(q))}"] = string(clang_getTypeSpelling(clang_getCanonicalType(clang_getCursorType(q))))
+            }
+        }
+    }
+}
+
+// whether each parameter but the last of helper `helper`, `params`, names a parameter of its
+// definition and has its type: a macro the body defines again or undefines that the copied text
+// expands (from a header the body includes) renames or retypes it. An unnamed record's type,
+// spelled by its place, is not compared
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-refusals")]
+def private entry_types_agree(d : Dumper; helper : string; var params : array<CXCursor>) : bool {
+    for (i in range(length(params) - 1)) {
+        let key = "{helper}|{string(clang_getCursorSpelling(params[i]))}"
+        return false if (!key_exists(d.entry_param_types, key))
+        let want = d.entry_param_types?[key] ?? ""
+        let got = string(clang_getTypeSpelling(clang_getCanonicalType(clang_getCursorType(params[i]))))
+        continue if (find(want, "(unnamed") >= 0 || find(want, "(anonymous") >= 0)
+        return false if (got != want)
+    }
+    return true
+}
+
+// the overlay the re-dump reads: each file of `d.entry_sizes` copied into folder `dir` with its
+// helpers inserted, the YAML mapping each path to its copy (`use-external-names` off, so clang
+// names the file as before); each copy's text goes to `fresh`'s source texts and its index to its
+// `entry_files`, by the file's name. A helper is named by its file's index and its parameter's
+// offset in the copy, where the helpers of the definitions before it have moved the parameter on
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private write_entry_overlay(var d : Dumper; dir : string; var fresh : Dumper) : string {
+    var roots : array<string>
+    for (path, sizes in keys(d.entry_sizes), values(d.entry_sizes)) {
+        let index = length(roots)
+        let text = stat(path).is_reg ? fread(path) : ""
+        var inscope sorted <- clone_to_move(sizes)
+        sort(sorted) <| cmp_by(_.at)
+        var inscope parts : array<string>
+        parts |> reserve(2 * length(sorted) + 1)
+        peek_data(text) $(view) {
+            var from = 0
+            var grown = 0
+            var shift = 0
+            var line = 1
+            var line_start = 0
+            var line_grown = 0
+            for (size in sorted) {
+                if (size.at != from) {
+                    shift = grown
+                }
+                for (at in range(from, size.at)) {
+                    if (int(view[at]) == '\n') {
+                        line++
+                        line_start = at + 1
+                        line_grown = grown
+                    }
+                }
+                parts |> push(slice(view, from, size.at))
+                from = size.at
+                let head = "static void {entry_helper_name(index, size.param_at + shift)}"
+                let helper = "{head}{size.text}"
+                if (find(helper, "\n") >= 0 || find(helper, "\r") >= 0) {
+                    d.error = "internal: the entry helper of `{size.fn_name}` ({size.name}, line {line}) holds a line break, which would move every later line of the copy"
+                }
+                let col = size.at - line_start + 1 + grown - line_grown
+                var cols : array<int>
+                for (copy in fixed_array(size.bound_at, size.body_at)) {
+                    cols |> push_from([for (tok in size.tokens); col + length(head) + copy + tok.at])
+                }
+                fresh.entry_spans |> emplace(EntrySpan(file = size.name, line = line, from = col, to = col + length(helper), cols <- cols, tokens := size.tokens))
+                parts |> push(helper)
+                grown += length(helper)
+            }
+            parts |> push(slice(view, from))
+        }
+        return "" if (!empty(d.error))
+        let copy = join(parts, "")
+        let copy_path = path_join(dir, "{index}_{base_name(path)}")
+        if (!fwrite(copy_path, copy)) {
+            return ""
+        }
+        fresh.source_texts[sorted[0].name] = copy
+        fresh.entry_files[sorted[0].name] = index
+        roots |> push("\{ 'type': 'file', 'name': {yaml_quoted(path)}, 'external-contents': {yaml_quoted(copy_path)} \}")
+    }
+    fresh.entry_overlays = length(roots)
+    let yaml = path_join(dir, "entry.yaml")
+    return fwrite(yaml, "\{ 'version': 0, 'use-external-names': false, 'roots': [ {join(roots, ", ")} ] \}\n") ? yaml : ""
+}
+
+// the size whose helper an error of the re-dump at diagnostic `diag` lies in, or else after on
+// its line or an earlier one of its file, else the first: the place of the size in the source
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-refusals")]
+def private entry_error_size(d : Dumper; var diag : void?) : CirLoc {
+    var file : CXFile
+    var line, column, offset : uint
+    clang_getExpansionLocation(clang_getDiagnosticLocation(diag), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
+    let name = file_name(d.clang_names, file)
+    var pick = 0
+    for (i in range(length(d.entry_spans))) {
+        let span_line = d.entry_spans[i].line
+        if (d.entry_spans[i].file == name && (span_line < int(line) || (span_line == int(line) && d.entry_spans[i].from <= int(column)))) {
+            pick = i
+        }
+    }
+    return CirLoc(file = d.entry_spans[pick].file, line = d.entry_spans[pick].tokens[0].line, col = d.entry_spans[pick].tokens[0].col)
+}
+
+// path `text` as a YAML double-quoted scalar: `"` and `\\` escaped, a control byte as `\\xNN`, any
+// other byte (a quote, a blank, `#`, `:`, `{`, UTF-8) as it is
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private yaml_quoted(text : string) : string {
+    var parts : array<string>
+    peek_data(text) $(bytes) {
+        var start = 0
+        for (i in range(length(bytes))) {
+            let ch = int(bytes[i])
+            continue if (ch != '"' && ch != '\\' && ch >= 0x20 && ch != 0x7f)
+            parts |> push(slice(bytes, start, i))
+            parts |> push(ch == '"' ? "\\\"" : ch == '\\' ? "\\\\" : "\\x{fmt(":02x", ch)}")
+            start = i + 1
+        }
+        parts |> push(slice(bytes, start, length(bytes)))
+    }
+    return "\"{join(parts, "")}\""
+}
+
 def private collect_records(var d : Dumper; clang : string; frontend : array<string>; inputs : array<string>) {
+    d.libclang_passes++
     var args : array<string>
     args |> push_from(frontend, inputs)
     var idx = clang_createIndex(0, 0)
@@ -2395,17 +4811,28 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
             var diag = clang_getDiagnostic(unit, i)
             let severity = clang_getDiagnosticSeverity(diag)
             if (empty(d.error) && (severity == CXDiagnosticSeverity.Error || severity == CXDiagnosticSeverity.Fatal)) {
-                d.error = "libclang: {diagnostic_text(d.clang_names, diag)}"
+                if (d.entry_pass && !empty(d.entry_spans)) {
+                    // queue row 129: the sizes are not read from the cursor tree
+                    fail(d, "a parameter size is not lowered where clang cannot read it after the definition's `}`, where its entry statement is typed", entry_error_size(d, diag))
+                } else {
+                    d.error = "libclang: {diagnostic_text(d, diag)}"
+                }
             }
             clang_disposeDiagnostic(diag)
         }
         var root = clang_getTranslationUnitCursor(unit)
         walk_records(d, root)
-        order_instances(d.typedef_instances)
-        order_instances(d.enum_ref_instances)
-        order_instances(d.trait_instances)
-        order_instances(d.enum_instances)
-        order_instances(d.record_instances)
+        note_included_pragmas(d, root)
+        if ((d.static_fold_missed && d.fenv_round) || d.static_long_double) {
+            refold_static_folds(d, idx, clang, frontend, args)
+        }
+        order_instances(d.typedef_instances, d.list_items)
+        order_instances(d.enum_ref_instances, d.list_items)
+        order_instances(d.trait_instances, d.list_items)
+        order_instances(d.offsetof_instances, d.list_items)
+        order_instances(d.constant_p_instances, d.list_items)
+        order_instances(d.enum_instances, d.list_items)
+        order_instances(d.record_instances, d.list_items)
         share_enum_tags(d)
         if (!empty(d.case_refolds)) {
             refold_case_labels(d, idx, clang, frontend, args)
@@ -3818,7 +6245,17 @@ def private literal_bytes(spelled : string; var out : array<uint8>) : bool {
 // a hex-float, bit-exact and diff-stable
 def private hex_float(decimal : string) : string {
     let text = unsafe(reinterpret<uint8?>(decimal))
-    let v = unsafe(crt::strtod(text, null))
+    return hex_of(unsafe(crt::strtod(text, null)))
+}
+
+// `v` in C's hexadecimal floating spelling (`%a`), a NaN as `nan(<payload>)`
+def private hex_of(v : double) : string {
+    if (is_nan(v)) {
+        // strtod reads a quiet NaN's payload back from `nan(0xp)`, its sign from `-`; a signaling
+        // one, its quiet bit clear, is `nans(0xp)` (`signaling_nan_bits`)
+        let bits = bits_of(v)
+        return "{(bits >> 63ul) != 0ul ? "-" : ""}{(bits & 0x8000000000000ul) != 0ul ? "nan" : "nans"}({bits & 0x7fffffffffffful})"
+    }
     var buf : uint8[64]
     var out = unsafe(addr(buf[0]))
     let spec = unsafe(reinterpret<uint8?>("%a"))
@@ -4010,7 +6447,15 @@ def private callee_kind(js : JsonValue?) : string {
 // never dumped, let alone evaluated
 [arch(at="ARCHITECTURE_DUMPER.md#builtin-constant-p")]
 def private dump_constant_p(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : CirExpr? {
-    let v = d.constant_p_by_loc?[node_key(d, js)] ?? CONSTANT_P_UNSEEN
+    let key = node_key(d, js)
+    var v = d.constant_p_by_loc?[key] ?? CONSTANT_P_UNSEEN
+    if (v == CONSTANT_P_SPLIT) {
+        let instance = node_instance_key(d, d.constant_p_instances, "`{CONSTANT_P}` call", js, at)
+        if (!empty(d.error)) {
+            return null
+        }
+        v = d.constant_p_by_instance?[instance] ?? CONSTANT_P_UNSEEN
+    }
     if (v >= 0) {
         return new CirExpr(e = "int_lit", t = t, v = "{v}")
     }
@@ -4018,8 +6463,6 @@ def private dump_constant_p(var d : Dumper; js : JsonValue?; t : int; at : CirLo
         fail(d, "a `__builtin_constant_p` whose argument holds another one clang cannot fold is not lowered (the -O0 answer is the code generator's)", at)
     } elif (v == CONSTANT_P_COMMA) {
         fail(d, "a `__builtin_constant_p` over a comma operator clang cannot fold is not lowered (the -O0 answer is the code generator's, which emits a constant across a comma)", at)
-    } elif (v == CONSTANT_P_SPLIT) {
-        fail(d, "two `__builtin_constant_p` calls of one macro expansion that clang answers apart are not lowered", at)
     } else {
         fail(d, "`__builtin_constant_p`: libclang reports no call at this location", at)
     }
@@ -4098,7 +6541,9 @@ def private dump_sizeof(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) :
         // `b`'s declared type, `typeof (n)[3]`, and of a typedef name `TB` its declaration's
         let named = arg_type?["qualType"] ?? ""
         let sugared = find(named, TYPEOF) >= 0 || find(arg_type?["desugaredQualType"] ?? "", TYPEOF) >= 0
-        of_t = type_from_qual(d, sugared ? named : type_spelling(d, arg_type), at)
+        // a variable-length operand type is refused at its size expression, the node's first child
+        let type_at = child_count(js) > 0 && has_variable_dimension(named) ? loc_of(d, (js?["inner"] as _array)[0]) : at
+        of_t = type_from_qual(d, sugared ? named : type_spelling(d, arg_type), type_at)
         d.operand_site = ""
         d.operand_key = ""
         d.type_operand = false
@@ -4264,6 +6709,28 @@ def private dump_initializer(var d : Dumper; js : JsonValue?; object_t : int) : 
     return x
 }
 
+// the initializer of static-storage variable `decl`, its floating arithmetic clang's folds
+// (`static_fold`): the variable's instance counts the declarations at its key as the libclang
+// walk does, in the unit's order, so a file included twice gives each inclusion its own
+def private dump_static_initializer(var d : Dumper; decl : JsonValue?; init : int; object_t : int) : CirExpr? {
+    let var_key = node_key(d, decl)
+    d.static_var = "{var_key}#{d.static_vars_dumped?[var_key] ?? 0}"
+    d.static_vars_dumped[var_key] = (d.static_vars_dumped?[var_key] ?? 0) + 1
+    let root = (decl?["inner"] as _array)[init]
+    get(d.fold_trees, d.static_var) $(nodes) {
+        pair_folds(d, root, nodes, 0)
+    }
+    d.fold_pending = 0
+    var x = dump_initializer(d, root, object_t)
+    if (d.fold_pending > 0) {
+        fail(d, "a static initializer node clang folds where das computes another value, joined to no fold of clang's", loc_of(d, decl))
+    }
+    d.static_var = ""
+    d.static_values |> clear()
+    d.node_folds |> clear()
+    return x
+}
+
 // `(T){...}`: the `compound_lit` node over its initializer list; a scalar's list (`(int){5}`)
 // holds its one value at position 0, none for `(int){}`
 def private dump_compound_literal(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : CirExpr? {
@@ -4340,20 +6807,11 @@ def private initialized_field(rec : CirType; slot : int) : int {
     return slot
 }
 
-def private any_in_init(offs : array<ClangOffsetof>) : bool {
-    for (off in offs) {
-        if (off.in_init) {
-            return true
-        }
-    }
-    return false
-}
-
 // whether the `offsetof`s of one key spell one type and member alike, so that any pairing of
 // them with the dump's nodes gives each node its value
 def private offsetofs_alike(offs : array<ClangOffsetof>) : bool {
     for (off in offs) {
-        if (off.type_text != offs[0].type_text || off.member != offs[0].member || off.path != offs[0].path) {
+        if (off.type_text != offs[0].type_text || off.member != offs[0].member || off.path != offs[0].path || off.value != offs[0].value) {
             return false
         }
     }
@@ -4364,38 +6822,40 @@ def private offsetofs_alike(offs : array<ClangOffsetof>) : bool {
 // (docs/probe-findings.md F20): libclang's cursor of the expression gives `T` as the source
 // spells it and `f`, a direct field of a record only. Every `offsetof` of one macro expansion
 // shares a key (the expansion site, and stddef.h's `__builtin_offsetof` as the spelling), and the
-// dump has no location of its member: the n-th node of a key takes the n-th cursor there. That pairing holds while both walks meet the key's `offsetof`s in source
-// order; an initializer list's designators reorder the dump's, so a key whose `offsetof`s differ
-// and one sits in an initializer list fails closed, as does a key the two walks count apart
-// (`check_offsetof_counts`)
+// dump has no location of its member: where the key's `offsetof`s differ, a node takes the cursor
+// of its instance (`node_instance_key`, the n-th node in tree order the n-th cursor in object
+// order)
 [arch(at="ARCHITECTURE_DUMPER.md#file-policy")]
 def private dump_offsetof(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : CirExpr? {
     let key = node_key(d, js)
-    let slot = d.offsetof_taken?[key] ?? 0
-    d.offsetof_taken[key] = slot + 1
-    if (slot == 0) {
-        d.offsetof_at[key] = at
-    }
     var off : ClangOffsetof
     var found = false
-    var reordered = false
+    var alike = true
     get(d.offsetofs_by_loc, key) $(offs) {
-        if (slot < length(offs)) {
-            off = offs[slot]
+        alike = offsetofs_alike(offs)
+        if (alike && !empty(offs)) {
+            off = offs[0]
             found = true
         }
-        reordered = !offsetofs_alike(offs) && any_in_init(offs)
     }
-    if (reordered) {
-        fail(d, "offsetof: one macro expansion spells `offsetof`s of different members, one of them in an initializer list, whose designators clang's dump reorders; not lowered", at)
-        return null
+    if (!alike) {
+        let instance = node_instance_key(d, d.offsetof_instances, "`offsetof`", js, at)
+        if (!empty(d.error)) {
+            return null
+        }
+        found = key_exists(d.offsetof_by_instance, instance)
+        off = d.offsetof_by_instance?[instance] ?? off
     }
     if (!found) {
         fail(d, "offsetof: libclang reports no `offsetof` at this location", at)
         return null
     }
+    // a member path (`a.b`, `a[i]`) is clang's offset (queue row 105)
+    if (off.valued) {
+        return new CirExpr(e = "int_lit", t = t, v = "{uint64(off.value)}")
+    }
     if (off.path) {
-        fail(d, "offsetof({off.type_text}, ...): a member path (`a.b`, `a[i]`) is not lowered yet", at)
+        fail(d, "offsetof({off.type_text}, ...): a member path whose index clang's evaluator does not fold is not lowered", at)
         return null
     }
     let of_t = type_from_qual(d, off.type_text, at)
@@ -4713,7 +7173,11 @@ def dump_expr(var d : Dumper; js : JsonValue?) : CirExpr? {
     if (!empty(name)) {
         d.macro_in = offset + 1l
     }
+    let pending = d.fold_pending
     var x = dump_expr_node(d, js)
+    if (x != null && !empty(d.static_var)) {
+        x = static_fold(d, js, x, pending)
+    }
     d.macro_in = outer
     d.parent_begin = outer_begin
     d.parent_end = outer_end
@@ -5071,7 +7535,7 @@ def private hoist_static(var d : Dumper; js : JsonValue?; at : CirLoc; t : int) 
         return false
     }
     if (init >= 0) {
-        g.init = dump_initializer(d, (js?["inner"] as _array)[init], t)
+        g.init = dump_static_initializer(d, js, init, t)
         if (g.init == null) {
             delete_decl(g)
             return false
@@ -5410,6 +7874,9 @@ def attribute_spelling(kind : string) : string {
 [arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
 def private check_attributes(var d : Dumper; js : JsonValue?; owner : string = "") : bool {
     let kind = node_kind(js)
+    if (kind == "VarDecl" || kind == "FunctionDecl") {
+        return false if (!check_section(d, js, empty(owner)))
+    }
     if (kind |> ends_with("Attr") && !(js?["implicit"] ?? false) && !(js?["inherited"] ?? false)) {
         let dropped = key_exists(DROPPED_ATTRIBUTES, kind) && (kind != "WeakAttr" || key_exists(d.defined_names, owner))
         if (!dropped && !key_exists(READ_ATTRIBUTES, kind) && !key_exists(TAIL_CALL_ATTRIBUTES, kind)) {
@@ -5425,6 +7892,621 @@ def private check_attributes(var d : Dumper; js : JsonValue?; owner : string = "
         }
     }
     return true
+}
+
+// a `section` declaration `js` writes (`file_scope` at the unit's level) naming a section the
+// target's C runtime calls through at startup or exit fails the conversion at the attribute, the
+// call lost, where clang places and emits the declaration: a file-scope one only when no later
+// declaration writes another `section`, a file-scope static only when a declaration marks it `used`
+// or the unit odr-uses it (`unemitted_names`), at -O0 as at -O2; a `#pragma clang section` the
+// declaration falls under with no `section` of its own fails alike at the pragma
+[arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
+def private check_section(var d : Dumper; js : JsonValue?; file_scope : bool) : bool {
+    let msvc = is_msvc(d.tu.target)
+    let name_of = js?["name"] ?? ""
+    // a declaration that defines nothing places nothing: an `extern` one with no initializer, a
+    // function's with no body, unless (at file scope) another declaration in the unit defines it
+    let declares = (node_kind(js) == "VarDecl" && (js?["storageClass"] ?? "") == "extern" && !is_present(js?["init"])) || (node_kind(js) == "FunctionDecl" && !has_child_kind(js, "CompoundStmt"))
+    let emitted = file_scope ? key_exists(d.defined_names, name_of) && !key_exists(d.unemitted_names, name_of) : !declares
+    let placed = !file_scope || (d.section_decl_of?[name_of] ?? "") == node_key(d, js)
+    var sectioned = false
+    for (idx in range(child_count(js))) {
+        let attr = (js?["inner"] as _array)[idx]
+        sectioned ||= node_kind(attr) == "SectionAttr"
+        continue if (node_kind(attr) != "SectionAttr" || (attr?["inherited"] ?? false))
+        if (attr?["implicit"] ?? false) {
+            let unwritten = !file_scope || !key_exists(d.section_decl_of, name_of)
+            return false if (node_kind(js) == "VarDecl" && emitted && unwritten && !check_segment_pragma(d, js, attr))
+            continue
+        }
+        let key = node_key(d, js)
+        // a name no printed spelling gives converts as main does, which drops the attribute
+        continue if (!key_exists(d.section_by_decl, key))
+        let name = d.section_by_decl?[key] ?? ""
+        if (startup_section_name(name, msvc) && emitted && placed) {
+            fail(d, "the attribute 'section', which acts outside the C-IR, is not lowered (the C runtime calls through the section '{name}' at startup or exit, a call the converted program would lose)", loc_of(d, attr))
+            return false
+        }
+    }
+    return true if (sectioned || !emitted)
+    for (idx in range(child_count(js))) {
+        let attr = (js?["inner"] as _array)[idx]
+        let kind = node_kind(attr)
+        continue if (!starts_with(kind, "PragmaClang") || !ends_with(kind, "SectionAttr"))
+        let keyword = to_lower(slice(kind, 11, length(kind) - 11))
+        var name = ""
+        let read = pragma_section_name(d, attr, keyword, name) || dumped_section_name(d, js, kind, name)
+        return false if (!empty(d.error))
+        if (read && startup_section_name(name, msvc)) {
+            fail(d, "`{name_of}`: the section '{name}' a `#pragma clang section` gives it, which acts outside the C-IR, is not lowered (the C runtime calls through the section '{name}' at startup or exit, a call the converted program would lose)", loc_of(d, attr))
+            return false
+        }
+    }
+    return true
+}
+
+// an object an msvc `#pragma data_seg`, `bss_seg` or `const_seg` places, whose implicit `section`
+// attribute `attr` is the pragma's: a section the C runtime calls through at startup or exit fails
+// the conversion at the pragma, the name read from clang's text dump; a function's (`code_seg`)
+// places code, no pointer, and is not checked
+[arch(at="ARCHITECTURE_DUMPER_SECTIONS.md#msvc-segments")]
+def private check_segment_pragma(var d : Dumper; js : JsonValue?; attr : JsonValue?) : bool {
+    var name = ""
+    let read = dumped_section_name(d, js, "SectionAttr", name)
+    return false if (!empty(d.error))
+    if (read && startup_section_name(name, is_msvc(d.tu.target))) {
+        fail(d, "`{js?["name"] ?? ""}`: the section '{name}' a `#pragma data_seg`, `bss_seg` or `const_seg` gives it, which acts outside the C-IR, is not lowered (the C runtime calls through the section '{name}' at startup or exit, a call the converted program would lose)", loc_of(d, attr))
+        return false
+    }
+    return true
+}
+
+// the section `name` clang's text dump gives declaration `decl`'s implicit attribute of `kind`
+// (`PragmaClangDataSectionAttr`, ...), for a pragma whose operands give the dumper no name (a
+// `_Pragma(#x)` of a macro argument, a pasted operand or operator); clang runs once per unit, with
+// the JSON dump's flags, on the first such attribute; false where the dump gives no name there
+[arch(at="ARCHITECTURE_DUMPER_SECTIONS.md#dumped-section-names")]
+def private dumped_section_name(var d : Dumper; decl : JsonValue?; kind : string; var name : string&) : bool {
+    if (d.text_dumps == 0) {
+        d.text_dumps++
+        var out : string
+        let rc = run_and_capture(d.text_dump_args, out, 120.0)
+        if (rc != 0) {
+            d.error = "clang exited {rc}:\n{clang_text(d.clang_names, out)}"
+            return false
+        }
+        read_text_sections(d, out)
+        unsafe(delete_string(out))
+    }
+    let given = decl?["loc"]
+    let at = is_present(given?["spellingLoc"]) ? given?["spellingLoc"] : given
+    let key = "{at?["file"] ?? ""}:{at?["line"] ?? 0l}:{at?["col"] ?? 0l}|{kind}"
+    name = d.text_sections?[key] ?? ""
+    return key_exists(d.text_sections, key)
+}
+
+// a place clang's text dump prints in `line` from `at`, up to `stop` (", ", ">" or " "): `<invalid
+// sloc>`, `col:C`, `line:L:C` or `file:L:C`, the omitted file and line the last place's
+// (`place`, updated); the key `file:line:col` of the place, its file as `names` reads it, or "",
+// and the offset past it
+def private text_place(names : ClangNames; line : string; at : int; stop : string; var place : tuple<file : string; line : string>; var key : string&) : int {
+    key = ""
+    if (find(line, "<invalid sloc>", at) == at) {
+        return at + 14
+    }
+    let from = find(line, "<", at) == at ? find(line, ">", at) + 1 : at
+    var past = length(line)
+    for (s in stop |> split("|")) {
+        let p = find(line, s, from)
+        past = p >= 0 && p < past ? p : past
+    }
+    let token = slice(line, at, past)
+    let col_colon = rfind(token, ":")
+    return past if (col_colon < 0)
+    let col = slice(token, col_colon + 1)
+    let head = slice(token, 0, col_colon)
+    if (head != "col") {
+        let line_colon = rfind(head, ":")
+        return past if (line_colon < 0)
+        place.line = slice(head, line_colon + 1)
+        let file = slice(head, 0, line_colon)
+        if (file != "line") {
+            place.file = file
+        }
+    }
+    key = "{clang_name(names, place.file)}:{place.line}:{col}"
+    return past
+}
+
+// the implicit section names clang's text dump `out` gives into `d.text_sections`: each
+// `PragmaClang<Kind>SectionAttr ... Implicit "<name>"` line keyed by its declaration, the nearest
+// line above it at a lower depth naming a `...Decl`, by that declaration's place, the last
+// place printed before it supplying an omitted file and line as clang omits them
+[arch(at="ARCHITECTURE_DUMPER_SECTIONS.md#dumped-section-names")]
+def private read_text_sections(var d : Dumper; out : string) {
+    var place : tuple<file : string; line : string>
+    var decls : array<tuple<depth : int; key : string>>
+    peek_data(out) $(view) {
+        var from = 0
+        while (from < length(view)) {
+            let stop = find(view, "\n", from)
+            let line = slice(view, from, stop < 0 ? length(view) : stop)
+            from = stop < 0 ? length(view) : stop + 1
+            read_text_line(d, line, place, decls)
+        }
+    }
+}
+
+// one line of clang's text dump into `d.text_sections`, `place` and `decls` (`read_text_sections`)
+def private read_text_line(var d : Dumper; line : string; var place : tuple<file : string; line : string>; var decls : array<tuple<depth : int; key : string>>) {
+    var at = 0
+    while (find(line, "|", at) == at || find(line, "`", at) == at || find(line, "-", at) == at || find(line, " ", at) == at) {
+        at++
+    }
+    let depth = at
+    let kind_end = find(line, " ", at)
+    return if (kind_end <= at || find(line, "<", at) == at)
+    let kind = slice(line, at, kind_end)
+    at = kind_end + 1
+    while (find(line, "0x", at) == at || find(line, "prev 0x", at) == at || find(line, "parent 0x", at) == at) {
+        let blank = find(line, " ", find(line, "0x", at) == at ? at : find(line, " ", at) + 1)
+        at = blank < 0 ? length(line) : blank + 1
+    }
+    while (!empty(decls) && decls[length(decls) - 1].depth >= depth) {
+        decls |> pop()
+    }
+    var key : string
+    if (find(line, "<", at) == at) {
+        at = text_place(d.clang_names, line, at + 1, ", |>", place, key)
+        if (find(line, ", ", at) == at) {
+            at = text_place(d.clang_names, line, at + 2, ">", place, key)
+        }
+        at++
+        if (ends_with(kind, "Decl") && find(line, " ", at) == at) {
+            text_place(d.clang_names, line, at + 1, " ", place, key)
+            decls |> push((depth = depth, key = key))
+        }
+    }
+    let quoted = find(line, " Implicit \"")
+    if (starts_with(kind, "PragmaClang") && ends_with(kind, "SectionAttr") && quoted >= 0 && !empty(decls)) {
+        d.text_sections["{decls[length(decls) - 1].key}|{kind}"] = slice(line, quoted + 11, rfind(line, "\""))
+    }
+    // msvc's segment pragmas: `SectionAttr ... Implicit allocate "<name>"`
+    let segment = find(line, " Implicit allocate \"")
+    if (kind == "SectionAttr" && segment >= 0 && !empty(decls)) {
+        d.text_sections["{decls[length(decls) - 1].key}|{kind}"] = slice(line, segment + 20, rfind(line, "\""))
+    }
+}
+
+// the section name string literal text `raw` (between its quotes) spells: its value, or a startup
+// table's name for a universal character name, which is not decoded
+def private section_part(raw : string) : string {
+    var value : string
+    return literal_value(raw, value) ? value : ".init_array"
+}
+
+// the bytes string literal text `raw` (between its quotes) stands for into `value`: C99 6.4.4.4's
+// simple, octal and hexadecimal escapes decoded; false for a universal character name
+[arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
+def private literal_value(raw : string; var value : string&) : bool {
+    var bytes : array<uint8>
+    var ok = true
+    peek_data(raw) $(view) {
+        var at = 0
+        while (at < length(view)) {
+            var ch = int(view[at])
+            at++
+            if (ch == '\\' && at < length(view)) {
+                let e = int(view[at])
+                at++
+                let simple = find("abfnrtv", to_char(e))
+                if (simple >= 0) {
+                    ch = int(SIMPLE_ESCAPES[simple])
+                } elif (e >= '0' && e <= '7') {
+                    ch = e - '0'
+                    for (_ in range(2)) {
+                        break if (at >= length(view) || int(view[at]) < '0' || int(view[at]) > '7')
+                        ch = ch * 8 + int(view[at]) - '0'
+                        at++
+                    }
+                } elif (e == 'x') {
+                    ch = 0
+                    while (at < length(view) && is_hex(int(view[at]))) {
+                        let h = int(view[at])
+                        ch = ch * 16 + (h <= '9' ? h - '0' : (h | 32) - 'a' + 10)
+                        at++
+                    }
+                } elif (e == 'u' || e == 'U') {
+                    ok = false
+                } else {
+                    ch = e
+                }
+            }
+            bytes |> push(uint8(ch & 255))
+        }
+    }
+    value = string(bytes)
+    return ok
+}
+
+// the bytes `\a \b \f \n \r \t \v` stand for, in that order
+let private SIMPLE_ESCAPES = fixed_array<uint8>(7u8, 8u8, 12u8, 10u8, 13u8, 9u8, 11u8)
+
+// the section `name` a `#pragma clang section` sets for `keyword` (`data`, `text`, ...), its
+// string literals joined, read where clang puts the implicit attribute `attr` it gives a
+// declaration: the keyword of a `#pragma` line, or the `_Pragma` operator whose string spells
+// one; false where the text there holds no `keyword =` followed by a literal
+def private pragma_section_name(var d : Dumper; attr : JsonValue?; keyword : string; var name : string&) : bool {
+    let at = loc_given(attr)
+    let file = at?["file"] ?? ""
+    let offset = int(at?["offset"] ?? -1l)
+    return false if (empty(file) || offset < 0)
+    if (!key_exists(d.source_texts, file)) {
+        d.source_texts[file] = stat(file).is_reg ? fread(file) : ""
+    }
+    let text = d.source_texts?[file] ?? ""
+    let stop = find(text, "\n", offset)
+    var line = slice(text, offset, stop < 0 ? length(text) : stop)
+    let expanded = d.pragma_by_use?["{file}:{offset}"] ?? ""
+    if (!empty(expanded)) {
+        line = expanded
+    } elif (!starts_with(line, "_Pragma")) {
+        line = pragma_line_expanded(d, file, offset, line)
+    } else {
+        let words <- pragma_words(line)
+        return false if (length(words) < 3 || words[1] != "(" || !starts_with(words[2], "\""))
+        line = destringized(words[2])
+    }
+    let words <- pragma_words(line)
+    var found = false
+    for (idx in range(length(words) - 1)) {
+        continue if (words[idx] != keyword || words[idx + 1] != "=")
+        var lit = idx + 2
+        while (lit < length(words) && starts_with(words[lit], "\"")) {
+            lit++
+        }
+        found = lit > idx + 2
+        name = join([for (word in words[idx + 2..lit]); section_part(slice(word, 1))], "")
+    }
+    return found
+}
+
+// the text cursor `c`'s extent spans in its file, and the file's name; "" outside a file
+def private extent_text(var d : Dumper; var c : CXCursor; var name : string&) : string {
+    var file : CXFile
+    var line, column, begin, end : uint
+    var extent = clang_getCursorExtent(c)
+    clang_getSpellingLocation(clang_getRangeStart(extent), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(begin))
+    name = file_name(d.clang_names, file)
+    clang_getSpellingLocation(clang_getRangeEnd(extent), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(end))
+    return "" if (empty(name) || end < begin)
+    if (!key_exists(d.source_texts, name)) {
+        d.source_texts[name] = stat(name).is_reg ? fread(name) : ""
+    }
+    let text = d.source_texts?[name] ?? ""
+    return int(end) <= length(text) ? slice(text, int(begin), int(end)) : ""
+}
+
+// a macro definition whose text spells `_Pragma`, kept by its name as the latest one: a macro
+// another macro's body names is the one defined where that body expands
+[arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
+def private register_pragma_definition(var d : Dumper; var c : CXCursor) {
+    var file : string
+    let text = extent_text(d, c, file)
+    let name = string(clang_getCursorSpelling(c))
+    if (find(text, PRAGMA_OPERATOR) >= 0) {
+        d.pragma_defs[name] = text
+    } elif (key_exists(d.pragma_defs, name)) {
+        d.pragma_defs |> erase(name)
+    }
+    if (!empty(text)) {
+        d.macro_bodies[name] = text
+    } elif (key_exists(d.macro_bodies, name)) {
+        d.macro_bodies |> erase(name)
+    }
+}
+
+// a macro use `c` on a `#pragma` line, whose operands clang reads after expansion: the pragma text
+// it expands to, by where its name stands, which is where clang puts a pragma's implicit attribute
+// when the use spells the keyword (`pragma_section_name`)
+[arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
+def private register_pragma_line_use(var d : Dumper; var c : CXCursor) {
+    var use_file : string
+    let use_text = extent_text(d, c, use_file)
+    return if (empty(use_text))
+    var file : CXFile
+    var line, column, begin, end : uint
+    var extent = clang_getCursorExtent(c)
+    clang_getSpellingLocation(clang_getRangeStart(extent), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(begin))
+    clang_getSpellingLocation(clang_getRangeEnd(extent), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(end))
+    return if (!on_pragma_line(d.source_texts?[use_file] ?? "", int(begin)))
+    var target = clang_getCursorReferenced(c)
+    return if (clang_Cursor_isNull(target) != 0)
+    var def_file : string
+    let def_text = extent_text(d, target, def_file)
+    var hidden : table<string>
+    var words : array<string>
+    return if (!expanded_words(d, def_text, use_text, hidden, 0, words))
+    d.pragma_line_uses["{use_file}:{int(begin)}"] = PragmaLineUse(stop = int(end), text = join([for (w in words); starts_with(w, "\"") ? "{w}\"" : w], " "))
+}
+
+// whether offset `at` of `text` lies on a `#pragma` directive's line
+def private on_pragma_line(text : string; at : int) : bool {
+    return false if (at > length(text))
+    var start = at
+    peek_data(text) $(view) {
+        while (start > 0 && int(view[start - 1]) != '\n') {
+            start--
+        }
+    }
+    let words <- pragma_words(slice(text, start, at))
+    return length(words) >= 2 && words[0] == "#" && words[1] == "pragma"
+}
+
+// the words macro definition `def_text` (its name first) expands to at a use spelled `use_text`:
+// a function-like macro's parameters replaced by the use's arguments (`replaced_words`), and the
+// names of the macros `macro_bodies` holds expanded again (`rescanned_words`); false where a `#`
+// precedes no parameter or the chain is deeper than `PRAGMA_MACRO_DEPTH`
+def private expanded_words(d : Dumper; def_text, use_text : string; var hidden : table<string>; depth : int; var out : array<string>) : bool {
+    return false if (depth > PRAGMA_MACRO_DEPTH)
+    let words <- pragma_words(def_text)
+    return false if (empty(words))
+    let name = words[0]
+    var body = 1
+    var params : table<string; string>
+    if (is_function_like(def_text, name)) {
+        let args <- macro_arguments(use_text)
+        var pidx = 0
+        body = 2
+        while (body < length(words) && words[body] != ")") {
+            if (words[body] != ",") {
+                params[words[body]] = pidx < length(args) ? args[pidx] : ""
+                pidx++
+            }
+            body++
+        }
+        body++
+    }
+    var replaced : array<string>
+    return false if (!replaced_words(words, body, params, replaced))
+    hidden |> insert(name)
+    return rescanned_words(d, replaced, hidden, depth, out)
+}
+
+// whether macro definition text `def_text`, its name `name` first, is a function-like one: a `(`
+// right after the name
+def private is_function_like(def_text, name : string) : bool => length(def_text) > length(name) && slice(def_text, length(name), length(name) + 1) == "("
+
+// macro body `words` from index `body` into `replaced`, each parameter of `params` replaced by its
+// argument's words, `#` stringizing one and `##` pasting two words; false for a `#` before no
+// parameter
+def private replaced_words(words : array<string>; body : int; params : table<string; string>; var replaced : array<string>) : bool {
+    var paste = false
+    var idx = body
+    while (idx < length(words)) {
+        let word = words[idx]
+        let next = idx + 1 < length(words) ? words[idx + 1] : ""
+        if (word == "#" && next == "#") {
+            paste = true
+            idx += 2
+            continue
+        }
+        return false if (word == "#" && !key_exists(params, next))
+        var inscope piece <- (word == "#" ? ["\"{replace(replace(params?[next] ?? "", "\\", "\\\\"), "\"", "\\\"")}"]
+            : key_exists(params, word) ? pragma_words(params?[word] ?? "") : [word])
+        idx += word == "#" ? 2 : 1
+        var first = 0
+        if (paste && !empty(replaced) && !empty(piece)) {
+            replaced[length(replaced) - 1] = "{replaced[length(replaced) - 1]}{piece[0]}"
+            first = 1
+        }
+        replaced |> push_from(piece[first..length(piece)])
+        paste = false
+    }
+    return true
+}
+
+// words `replaced` into `out`, each name of a macro `macro_bodies` holds that `hidden` does not
+// (one being expanded) expanded again, a function-like one only before a `(`, with its arguments
+def private rescanned_words(d : Dumper; replaced : array<string>; hidden : table<string>; depth : int; var out : array<string>) : bool {
+    var at = 0
+    while (at < length(replaced)) {
+        let word = replaced[at]
+        let inner_def = d.macro_bodies?[word] ?? ""
+        var stop = at + 1
+        let inner_fn = !empty(inner_def) && is_function_like(inner_def, word)
+        if (empty(inner_def) || key_exists(hidden, word) || (inner_fn && (stop >= length(replaced) || replaced[stop] != "("))) {
+            out |> push(word)
+            at++
+            continue
+        }
+        if (inner_fn) {
+            var nesting = 0
+            while (stop < length(replaced)) {
+                nesting += replaced[stop] == "(" ? 1 : replaced[stop] == ")" ? -1 : 0
+                stop++
+                break if (nesting == 0)
+            }
+        }
+        let inner_use = join([for (w in replaced[at..stop]); starts_with(w, "\"") ? "{w}\"" : w], " ")
+        var inscope inner : array<string>
+        var inscope inner_hidden := hidden
+        return false if (!expanded_words(d, inner_def, inner_use, inner_hidden, depth + 1, inner))
+        out |> push_from(inner)
+        at = stop
+    }
+    return true
+}
+
+// the text of pragma line `line`, which starts at `offset` of `file`, each macro use on it
+// replaced by the text it expands to (`register_pragma_line_use`)
+def private pragma_line_expanded(d : Dumper; file : string; offset : int; line : string) : string {
+    var parts : array<string>
+    peek_data(line) $(view) {
+        var start = 0
+        var at = 0
+        while (at < length(view)) {
+            let key = "{file}:{offset + at}"
+            if (key_exists(d.pragma_line_uses, key)) {
+                parts |> push(slice(view, start, at))
+                var stop = at + 1
+                get(d.pragma_line_uses, key) $(use) {
+                    parts |> push(" {use.text} ")
+                    stop = max(use.stop - offset, stop)
+                }
+                at = stop
+                start = at
+            } else {
+                at++
+            }
+        }
+        parts |> push(slice(view, min(start, length(view))))
+    }
+    return join(parts, "")
+}
+
+let PRAGMA_OPERATOR = "_Pragma"
+
+// a macro expansion whose definition spells a `_Pragma`, itself or through the macros its body
+// names: the pragma text it expands to, by where its name stands, which is where clang puts a
+// pragma's implicit attribute (`pragma_section_name`)
+[arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
+def private register_pragma_macro(var d : Dumper; var c : CXCursor) {
+    return if (empty(d.pragma_defs))
+    var target = clang_getCursorReferenced(c)
+    return if (clang_Cursor_isNull(target) != 0)
+    var def_file, use_file : string
+    let def_text = extent_text(d, target, def_file)
+    let use_text = extent_text(d, c, use_file)
+    var file : CXFile
+    var line, column, offset : uint
+    clang_getSpellingLocation(clang_getCursorLocation(c), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
+    var text = ""
+    if (expand_pragmas(d, def_text, use_text, clang_Cursor_isMacroFunctionLike(target) != 0u, 0, text)) {
+        d.pragma_by_use["{file_name(d.clang_names, file)}:{int(offset)}"] = text
+    }
+}
+
+// the deepest chain of macros a pragma text is followed through
+let PRAGMA_MACRO_DEPTH = 16
+
+// the pragma texts, one per line, macro definition `def_text` (its name first) expands to at a use
+// spelled `use_text`: each `_Pragma` operand destringized, a `#` parameter of a function-like
+// macro stringized from the use's argument, and each name of a macro `pragma_defs` holds followed;
+// false where the body spells a `_Pragma` some other way or holds none
+def private expand_pragmas(d : Dumper; def_text, use_text : string; fn_like : bool; depth : int; var text : string&) : bool {
+    return false if (depth > PRAGMA_MACRO_DEPTH)
+    let words <- pragma_words(def_text)
+    var body = 1
+    var params : table<string; string>
+    if (fn_like) {
+        let args <- macro_arguments(use_text)
+        var pidx = 0
+        body = 2
+        while (body < length(words) && words[body] != ")") {
+            if (words[body] != ",") {
+                params[words[body]] = pidx < length(args) ? args[pidx] : ""
+                pidx++
+            }
+            body++
+        }
+        body++
+    }
+    var found = false
+    var at = body
+    while (at < length(words)) {
+        let word = words[at]
+        if (word == PRAGMA_OPERATOR) {
+            return false if (at + 3 >= length(words) || words[at + 1] != "(")
+            var operand = ""
+            if (words[at + 2] == "#" && key_exists(params, words[at + 3]) && at + 4 < length(words) && words[at + 4] == ")") {
+                operand = params?[words[at + 3]] ?? ""
+                at += 5
+            } elif (starts_with(words[at + 2], "\"") && words[at + 3] == ")") {
+                operand = destringized(words[at + 2])
+                at += 4
+            } else {
+                return false
+            }
+            text = empty(text) ? operand : "{text}\n{operand}"
+            found = true
+        } elif (key_exists(d.pragma_defs, word) && !key_exists(params, word)) {
+            var inner = ""
+            return false if (!expand_pragmas(d, d.pragma_defs?[word] ?? "", "", false, depth + 1, inner))
+            text = empty(text) ? inner : "{text}\n{inner}"
+            found = true
+            at++
+        } else {
+            at++
+        }
+    }
+    return found
+}
+
+// the arguments of a function-like macro's use `use_text` (its name first), each the text between
+// its commas at the outer parentheses, blanks around it dropped and runs of blanks one space, as `#`
+// stringizes it but for the quoting: the pragma reads the argument's words
+def private macro_arguments(use_text : string) : array<string> {
+    var args : array<string>
+    let open = find(use_text, "(")
+    return <- args if (open < 0)
+    var depth = 0
+    var start = open + 1
+    var quoted = false
+    peek_data(use_text) $(view) {
+        for (at in range(open + 1, length(view))) {
+            let ch = int(view[at])
+            if (quoted) {
+                quoted = ch != '"' || int(view[at - 1]) == '\\'
+            } elif (ch == '"') {
+                quoted = true
+            } elif (ch == '(') {
+                depth++
+            } elif ((ch == ',' || ch == ')') && depth == 0) {
+                args |> push(join([for (w in split(slice(use_text, start, at), " ")); w; where !empty(w)], " "))
+                start = at + 1
+                break if (ch == ')')
+            } elif (ch == ')') {
+                depth--
+            }
+        }
+    }
+    return <- args
+}
+
+// the text a `_Pragma` operand spells, string literal `word` as `pragma_words` gives it: its
+// `\"` and `\\` escapes undone
+def private destringized(word : string) : string => replace(replace(slice(word, 1), "\\\"", "\""), "\\\\", "\\")
+
+// the tokens of a pragma's text: a word, a punctuator, a string literal as `"` and its spelling
+// between the quotes; an unterminated literal ends the list
+def private pragma_words(text : string) : array<string> {
+    var words : array<string>
+    peek_data(text) $(view) {
+        var at = 0
+        let size = length(view)
+        while (at < size) {
+            let ch = int(view[at])
+            var stop = at + 1
+            if (ch == '"') {
+                while (stop < size && int(view[stop]) != '"') {
+                    stop += int(view[stop]) == '\\' ? 2 : 1
+                }
+                break if (stop >= size)
+                words |> push("\"{slice(view, at + 1, stop)}")
+                stop++
+            } elif (is_alnum(ch) || ch == '_') {
+                while (stop < size && (is_alnum(int(view[stop])) || int(view[stop]) == '_')) {
+                    stop++
+                }
+                words |> push(slice(view, at, stop))
+            } elif (!is_white_space(ch)) {
+                words |> push(slice(view, at, stop))
+            }
+            at = stop
+        }
+    }
+    return <- words
 }
 
 // the names every parameter and variable declared under `js` takes
@@ -5457,17 +8539,38 @@ def private collect_block_externs(js : JsonValue?; var names : table<string>) {
     }
 }
 
+// whether declaration `js` writes a `section` attribute itself
+def private has_written_section(js : JsonValue?) : bool {
+    for (idx in range(child_count(js))) {
+        let attr = (js?["inner"] as _array)[idx]
+        return true if (node_kind(attr) == "SectionAttr" && !(attr?["inherited"] ?? false) && !(attr?["implicit"] ?? false))
+    }
+    return false
+}
+
 // the names the program's top-level declarations define: a function with a body, a variable
 // that is not `extern` or carries an initializer
 def private collect_defined_names(var d : Dumper; js : JsonValue?) {
     // a block-scope `extern` names a unit-level entity a hoisted static must not take; the walk
     // covers the whole AST, so it meets the top-level declarations the loop below adds again
     collect_block_externs(js, d.file_scope_names)
+    var emitted : table<string>
     for (idx in range(child_count(js))) {
         let decl = (js?["inner"] as _array)[idx]
         let kind = node_kind(decl)
         if (kind == "FunctionDecl" || kind == "VarDecl") {
-            d.file_scope_names |> insert(decl?["name"] ?? "")
+            let name = decl?["name"] ?? ""
+            d.file_scope_names |> insert(name)
+            if ((decl?["storageClass"] ?? "") == "static" && !key_exists(emitted, name)) {
+                d.unemitted_names |> insert(name)
+            }
+            if (decl?["isUsed"] ?? false) {
+                emitted |> insert(name)
+                d.unemitted_names |> erase(name)
+            }
+            if (has_written_section(decl)) {
+                d.section_decl_of[name] = node_key(d, decl)
+            }
         }
         let extern_var = kind == "VarDecl" && (decl?["storageClass"] ?? "") == "extern" && !is_present(decl?["init"])
         let body = kind == "FunctionDecl" && has_child_kind(decl, "CompoundStmt")
@@ -5849,6 +8952,11 @@ def private initializer_of(var d : Dumper; js : JsonValue?; at : CirLoc; var ok 
 // locals of the function being dumped
 def private dump_fn_children(var d : Dumper; js : JsonValue?; var fn : CirDecl?; defines : bool) : bool {
     let kids = js?["inner"]
+    var entry : array<CirExpr?>
+    var names : table<string; string>
+    if (defines && !empty(d.entry_helpers) && !entry_expressions(d, js, entry, names)) {
+        return false
+    }
     for (idx in range(child_count(js))) {
         let child = (kids as _array)[idx]
         let ck = node_kind(child)
@@ -5858,7 +8966,7 @@ def private dump_fn_children(var d : Dumper; js : JsonValue?; var fn : CirDecl?;
             if (pt < 0) {
                 return false
             }
-            let pname = defines ? local_name(d, child?["name"] ?? "") : child?["name"] ?? ""
+            let pname = !defines ? child?["name"] ?? "" : key_exists(names, child?["id"] ?? "") ? names?[child?["id"] ?? ""] ?? "" : local_name(d, child?["name"] ?? "")
             fn.params |> push(CirParam(name = pname, t = pt))
             d.decl_names[child?["id"] ?? ""] = pname
         } elif (ck == "CompoundStmt") {
@@ -5872,6 +8980,7 @@ def private dump_fn_children(var d : Dumper; js : JsonValue?; var fn : CirDecl?;
             if (fn.body == null) {
                 return false
             }
+            open_with_entry(fn.body, entry)
         } elif (ck |> ends_with("Attr") || ck == "FullComment") {
             continue // attributes: `check_attributes`; a doc comment changes nothing
         } else {
@@ -5880,6 +8989,137 @@ def private dump_fn_children(var d : Dumper; js : JsonValue?; var fn : CirDecl?;
         }
     }
     return true
+}
+
+// the entry expressions of definition `js`'s parameter sizes into `entry` (one per parameter, null
+// for none or a size with no effect) and each parameter's local name into `names` by its id. The
+// parameters go in declaration order (a K&R declaration list's), each size typed by its helper
+// whose parameters stand, by name, for the parameters declared before it (a K&R helper lists them in
+// the identifier list's order, which the declaration list may change); a parameter takes a free name when
+// a size typed so far reads a file-scope name it spells, which it would shadow in the body
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private entry_expressions(var d : Dumper; js : JsonValue?; var entry : array<CirExpr?>; var names : table<string; string>) : bool {
+    let params <- [for (idx in range(child_count(js))); idx; where node_kind((js?["inner"] as _array)[idx]) == "ParmVarDecl"]
+    entry |> resize(length(params))
+    var order <- [for (i in range(length(params))); i]
+    sort(order) <| cmp_by(param_offset(js, params[_]))
+    var done : array<int>
+    done |> reserve(length(order))
+    for (i in order) {
+        let param = (js?["inner"] as _array)[params[i]]
+        let file = d.entry_files?[param?["loc"]?["file"] ?? ""] ?? -1
+        let helper = d.entry_helpers?[entry_helper_name(file, param_offset(js, params[i]))] ?? null
+        if (helper != null) {
+            var size = -1
+            for (idx in range(child_count(helper))) {
+                let hk = (helper?["inner"] as _array)[idx]
+                if (node_kind(hk) == "ParmVarDecl") {
+                    let spelled = hk?["name"] ?? ""
+                    for (j in done) {
+                        let earlier = (js?["inner"] as _array)[params[j]]
+                        if (!empty(spelled) && (earlier?["name"] ?? "") == spelled) {
+                            d.decl_names[hk?["id"] ?? ""] = names?[earlier?["id"] ?? ""] ?? ""
+                        }
+                    }
+                } elif (node_kind(hk) == "CompoundStmt" && child_count(hk) > 0) {
+                    size = idx
+                }
+            }
+            let size_js = size < 0 ? null : ((helper?["inner"] as _array)[size]?["inner"] as _array)[0]
+            var e = size_js == null ? null : dump_expr(d, size_js)
+            if (e == null) {
+                return false
+            }
+            if (entry_has_effect(d, e)) {
+                if (holds_kind(size_js, "PredefinedExpr")) {
+                    delete_expr(e)
+                    // queue row 129: the sizes are not read from the cursor tree
+                    fail(d, "a parameter size that may have an effect and spells `__func__`, `__FUNCTION__` or `__PRETTY_FUNCTION__` is not lowered: its entry statement would read the name of its helper, where clang gives the name outside any function", loc_of(d, size_js))
+                    return false
+                }
+                entry[i] = e
+            } else {
+                delete_expr(e)
+            }
+        }
+        done |> push(i)
+        var local = local_name(d, param?["name"] ?? "")
+        for (j in done) {
+            if (!empty(local) && refers_to(entry[j], local)) {
+                local = free_fn_name(d, local)
+                d.fn_all_locals |> insert(local)
+            }
+        }
+        names[param?["id"] ?? ""] = local
+    }
+    return true
+}
+
+// whether node `js` or a node under it is of kind `kind`
+def private holds_kind(js : JsonValue?; kind : string) : bool {
+    if (node_kind(js) == kind) {
+        return true
+    }
+    for (idx in range(child_count(js))) {
+        if (holds_kind((js?["inner"] as _array)[idx], kind)) {
+            return true
+        }
+    }
+    return false
+}
+
+// the file offset of the name of parameter `idx` of function node `js`
+def private param_offset(js : JsonValue?; idx : int) : int =>
+    int((js?["inner"] as _array)[idx]?["loc"]?["offset"] ?? -1l)
+
+// whether size expression `x` has an effect: anything but a literal, a reference to a non-volatile
+// object or an enumerator, a unary operator other than ++ and --, a binary one other than an
+// assignment, ?:, a cast and a folded sizeof or _Alignof, over operands of the same
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private entry_has_effect(d : Dumper; x : CirExpr?) : bool {
+    if (x == null) {
+        return false
+    } elif (x.e == "int_lit" || x.e == "float_lit" || x.e == "enum_ref" || x.e == "sizeof_v" || x.e == "alignof_v") {
+        return false
+    } elif (x.e == "ref") {
+        return x.vol || d.tu.types[x.t].k == "func"
+    } elif (x.e == "un") {
+        return x.vol || x.op == "preinc" || x.op == "predec" || x.op == "postinc" || x.op == "postdec" || entry_has_effect(d, x.a)
+    } elif (x.e == "bin" || x.e == "comma") {
+        return entry_has_effect(d, x.a) || entry_has_effect(d, x.b)
+    } elif (x.e == "cond") {
+        return entry_has_effect(d, x.c) || entry_has_effect(d, x.a) || entry_has_effect(d, x.b)
+    } elif (x.e == "cast") {
+        return entry_has_effect(d, x.a)
+    }
+    return true
+}
+
+// whether expression `x` holds a reference spelling `name`
+def private refers_to(x : CirExpr?; name : string) : bool {
+    if (x == null) {
+        return false
+    }
+    if (x.e == "ref" && x.name == name || refers_to(x.a, name) || refers_to(x.b, name) || refers_to(x.c, name) || refers_to(x.fn, name)) {
+        return true
+    }
+    for (arg in x.args) {
+        if (refers_to(arg, name)) {
+            return true
+        }
+    }
+    return false
+}
+
+// body `body` opened with an expression statement per entry expression of `entry`, in parameter
+// order, each at the body's `{`; `entry` is taken
+def private open_with_entry(var body : CirStmt?; var entry : array<CirExpr?>) {
+    var opened <- [for (x in entry); new CirStmt(s = "expr", e = x, loc = body.loc); where x != null]
+    entry |> clear()
+    if (!empty(opened)) {
+        opened |> push_from(body.body)
+        body.body <- opened
+    }
 }
 
 def dump_decl(var d : Dumper; js : JsonValue?) : CirDecl? {
@@ -5934,7 +9174,7 @@ def dump_decl(var d : Dumper; js : JsonValue?) : CirDecl? {
             return null
         }
         if (init >= 0) {
-            g.init = dump_initializer(d, (js?["inner"] as _array)[init], t)
+            g.init = dump_static_initializer(d, js, init, t)
             if (g.init == null) {
                 delete_decl(g)
                 return null
@@ -6196,7 +9436,7 @@ def private check_layouts(var d : Dumper; frontend : array<string>; inputs : arr
             var diag = clang_getDiagnostic(unit, i)
             let severity = clang_getDiagnosticSeverity(diag)
             if (empty(stopped) && (severity == CXDiagnosticSeverity.Error || severity == CXDiagnosticSeverity.Fatal)) {
-                stopped = diagnostic_text(d.clang_names, diag)
+                stopped = diagnostic_text(d, diag)
             }
             clang_disposeDiagnostic(diag)
         }
@@ -6421,9 +9661,10 @@ def private severity_word(severity : CXDiagnosticSeverity) : string {
 
 // libclang's diagnostic `diag` as clang words it with the default options: its place the presumed
 // one (a macro's expansion, a `#line` name and line, `<command line>` counted past the frontend's own
-// lines), a file's own name read as `names` reads it (`clang_name`): the path as the converter was given it
+// lines), a file's own name read as `d` reads it (`clang_name`): the path as the converter was given
+// it; a place inside an entry helper's text is the source's (`source_place`)
 [arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
-def private diagnostic_text(names : ClangNames; var diag : void?) : string {
+def private diagnostic_text(d : Dumper; var diag : void?) : string {
     var loc = clang_getDiagnosticLocation(diag)
     var presumed : CXString
     var file : CXFile
@@ -6433,9 +9674,15 @@ def private diagnostic_text(names : ClangNames; var diag : void?) : string {
     clang_getExpansionLocation(loc, safe_addr(file), safe_addr(file_line), safe_addr(unused), safe_addr(unused))
     // a `#line` name stays as written, even the file's own; the file's own place is read as given
     let own = file != null && line == file_line && name == string(clang_getFileName(file))
-    let shown = own ? clang_name(names, string(clang_getFileName(file)), true) : name
-    let row = name == "<command line>" ? int(line) - names.command_lines : int(line)
-    let at = empty(name) ? "" : "{shown}:{row}:{int(column)}: "
+    let shown = own ? clang_name(d.clang_names, string(clang_getFileName(file)), true) : name
+    var row = name == "<command line>" ? int(line) - d.clang_names.command_lines : int(line)
+    var col = int(column)
+    if (own) {
+        let place = source_place(d, CirLoc(file = clang_name(d.clang_names, string(clang_getFileName(file))), line = row, col = col))
+        row = place.line
+        col = place.col
+    }
+    let at = empty(name) ? "" : "{shown}:{row}:{col}: "
     let option = string(clang_getDiagnosticOption(diag, null))
     let flag = empty(option) ? "" : " [{option}]"
     return "{at}{severity_word(clang_getDiagnosticSeverity(diag))}: {string(clang_getDiagnosticSpelling(diag))}{flag}"
@@ -6490,8 +9737,9 @@ def private from_root(path, root, program_dir : string) : string {
 // spelled `root`, `-D<entry>`, `-I<dir>` and `-include <file>` each, every path as the build from the
 // root spells it; a forced include an include folder finds by its name past that folder, as the
 // native build's `-include cfg.h -Iinc`. `names` gets the prefix of each folder clang names a file
-// under: the main file's, each include folder's and each forced include's
-def private input_flags(inputs : DumpInputs; c_path, root, program_dir : string; var names : ClangNames) : array<string> {
+// under: the main file's, each include folder's and each forced include's. `overlay`, the YAML of
+// the re-dump's overlay (`redump_with_entries`), is `-ivfsoverlay <overlay>`
+def private input_flags(inputs : DumpInputs; overlay, c_path, root, program_dir : string; var names : ClangNames) : array<string> {
     var flags <- [for (entry in inputs.defines); "-D{entry}"]
     flags |> push_from([for (dir in inputs.include_dirs); "-I{from_root(dir, root, program_dir)}"])
     let main_folder = main_spelling(dir_name(c_path), root, program_dir)
@@ -6518,6 +9766,9 @@ def private input_flags(inputs : DumpInputs; c_path, root, program_dir : string;
         }
     }
     sort(names.prefixes) <| cmp_by(-length(_.clang))
+    if (!empty(overlay)) {
+        flags |> push_from(["-ivfsoverlay", overlay])
+    }
     return <- flags
 }
 
@@ -6590,9 +9841,9 @@ def file_macro_map(c_path, root, program_dir : string) : array<tuple<from : stri
     return <- map
 }
 
-// the top-level declarations of the dump `js` the program owns, dumped into `d.tu.decls`; a `.c`
-// file outside the program root fails the dump naming it
-def private dump_top_level(var d : Dumper; js : JsonValue?) {
+// the passes over the dump `js` before its declarations are dumped, in a frame of their own: their
+// locals stay off the stack of the recursive dump `dump_top_level` runs
+def private prepare_top_level(var d : Dumper; js : JsonValue?) {
     let top = js?["inner"]
     // clang declares a library function implicitly where the unit first names it, a block-scope
     // declaration's after the function holding it
@@ -6613,8 +9864,25 @@ def private dump_top_level(var d : Dumper; js : JsonValue?) {
     }
     for (idx in range(child_count(js))) {
         let decl = (top as _array)[idx]
+        if (d.entry_pass && node_kind(decl) == "FunctionDecl" && starts_with(decl?["name"] ?? "", ENTRY_HELPER)) {
+            d.entry_helpers[decl?["name"] ?? ""] = unsafe(reinterpret<JsonValue?>(decl))
+        }
+    }
+}
+
+// whether the top-level declaration `decl` is an entry helper of the re-dump's overlay
+def private is_entry_helper(d : Dumper; decl : JsonValue?) : bool =>
+    key_exists(d.entry_helpers, decl?["name"] ?? "")
+
+// the top-level declarations of the dump `js` the program owns, dumped into `d.tu.decls`; a `.c`
+// file outside the program root fails the dump naming it
+def private dump_top_level(var d : Dumper; js : JsonValue?) {
+    prepare_top_level(d, js)
+    let top = js?["inner"]
+    for (idx in range(child_count(js))) {
+        let decl = (top as _array)[idx]
         let at = loc_of(d, decl)
-        if (decl?["isImplicit"] ?? false) {
+        if ((decl?["isImplicit"] ?? false) || is_entry_helper(d, decl)) {
             continue
         }
         if (!in_program(d, at.file)) {
@@ -6750,11 +10018,68 @@ struct DumpInputs {
     program_root : string
 }
 
+// a fresh dumper in place of `d`, set to read the unit again through an overlay whose copies
+// open each definition with its parameters' size expressions (`register_entry_sizes`): its
+// `entry_overlay`, and the overlay's folder `entry_dir`, which lives until the dump ends; in a
+// frame of its own, popped before `dump_tu` reads and dumps the unit again at the level the first
+// read ran at; false on an error
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
+def private redump_with_entries(var d : Dumper) : bool {
+    var dir_error : string
+    let dir = create_temp_directory("c2das_entry", dir_error)
+    if (!empty(dir_error)) {
+        d.error = "the folder of the entry statements' overlay: {dir_error}"
+        return false
+    }
+    var fresh = new Dumper
+    let yaml = write_entry_overlay(d, dir, *fresh)
+    if (empty(yaml)) {
+        d.error = empty(d.error) ? "cannot write the entry statements' overlay in {dir}" : d.error
+        rmdir_rec(dir)
+        unsafe {
+            delete fresh
+        }
+        return false
+    }
+    for (name, text in keys(fresh.source_texts), values(fresh.source_texts)) {
+        fresh.macro_texts[name] = text
+        fresh.trait_texts[name] = text
+        fresh.va_arg_texts[name] = text
+    }
+    fresh.entry_pass = true
+    fresh.entry_dir = dir
+    fresh.entry_overlay = yaml
+    fresh.libclang_passes += d.libclang_passes
+    d <- *fresh // nolint:PERF030 - the first pass's tables live as long as the one conversion
+    unsafe {
+        delete fresh
+    }
+    return true
+}
+
 //! Runs clang on `c_path` under the dialect `target` and `inputs`, and normalizes the dump into
 //! `d`, a fresh `Dumper` the caller holds (about 3 KiB: on the heap where the caller runs under
 //! das's default stack); `d.error` names the first unsupported construct, and the dump is then
 //! partial.
 def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string; inputs : DumpInputs) {
+    var js = load_tu(d, c_path, target, clang, inputs)
+    if (js == null && empty(d.error) && !empty(d.entry_sizes) && redump_with_entries(d)) {
+        js = load_tu(d, c_path, target, clang, inputs)
+    }
+    if (js != null) {
+        dump_top_level(d, js)
+        d.tu.macros <- d.fn_macros.macros
+        delete_json(js)
+    }
+    if (!empty(d.entry_dir)) {
+        rmdir_rec(d.entry_dir)
+    }
+}
+
+// the dump of `c_path` read and its locations and names collected into `d`, in a frame of its own:
+// its locals stay off the stack of the recursive dump `dump_tu` runs next; null on an error and
+// when the unit has entry statements to read again through (`redump_with_entries`)
+def private load_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string; inputs : DumpInputs) : JsonValue? {
     d.tu.cir = CIR_VERSION
     d.tu.target = target
     d.tu.tu = base_name(c_path)
@@ -6765,7 +10090,7 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     let root = empty(inputs.program_root) ? dir_name(get_full_file_name(c_path)) : get_full_file_name(inputs.program_root)
     if (empty(root)) {
         d.error = "the program root `{inputs.program_root}` is no folder"
-        return
+        return null
     }
     d.program_dir = root |> ends_with("/") ? root : root + "/"
     d.va_names |> insert(VA_BUILTIN)
@@ -6773,36 +10098,38 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     d.tu.producer = "c2das-dumper-a 0.1 / clang {clang_version(clang)}"
     let frontend <- dumper_frontend_flags(target, d.error)
     if (!empty(d.error)) {
-        return
+        return null
     }
     d.own_headers_dir = get_full_file_name(own_include_dir()) + "/"
     if (!in_program(d, c_path)) {
         d.error = "the main file {get_full_file_name(c_path)} is no file of the program: it lies outside the program root {d.program_dir} or under the own libc headers' folder {d.own_headers_dir}"
-        return
+        return null
     }
     // clang runs as the program's own build from its root runs, every path spelled from the root,
     // so it names each file as that build's `__FILE__` does
     let spelled_root = empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root
     d.clang_names = ClangNames(main = main_spelling(c_path, spelled_root, d.program_dir), c_path = c_path, root = trim_suffix(spelled_root, "/"),
         command_lines = length([for (flag in frontend); flag; where starts_with(flag, "-D") || starts_with(flag, "-U")]))
-    var flags <- input_flags(inputs, c_path, spelled_root, d.program_dir, d.clang_names)
+    var flags <- input_flags(inputs, d.entry_overlay, c_path, spelled_root, d.program_dir, d.clang_names)
     flags |> push("-working-directory")
     flags |> push(spelled_absolute(spelled_root))
     collect_records(d, clang, frontend, flags)
-    if (!empty(d.error)) {
-        return
+    if (!empty(d.error) || !empty(d.entry_sizes)) {
+        return null
     }
     check_layouts(d, frontend, flags)
     if (!empty(d.error)) {
-        return
+        return null
     }
     var out : string
     var dump_args <- [clang, "-Xclang", "-ast-dump=json", "-fsyntax-only"]
     dump_args |> push_from(frontend, flags, [d.clang_names.main])
+    d.text_dump_args := dump_args
+    d.text_dump_args[2] = "-ast-dump"
     let rc = run_and_capture(dump_args, out, 120.0)
     if (rc != 0) {
         d.error = "clang exited {rc}:\n{clang_text(d.clang_names, out)}"
-        return
+        return null
     }
     d.json_bytes = long_length(out)
     var err : string
@@ -6812,7 +10139,7 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     unsafe(delete_string(out))
     if (js == null) {
         d.error = "clang dump is not JSON: {err}"
-        return
+        return null
     }
     var last : LocState
     complete_locs(js, last, d.clang_names)
@@ -6821,27 +10148,6 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     collect_convention_macros(d, js)
     collect_defined_names(d, js)
     find_macro_sites(d.fn_macros, d.canonical_files, js)
-    dump_top_level(d, js)
-    d.tu.macros <- d.fn_macros.macros
-    delete_json(js)
-    if (empty(d.error)) {
-        check_offsetof_counts(d)
-    }
-}
-
-// a key whose `offsetof`s the dump's walk met a different number of times than libclang's (one in
-// an array dimension or a designator's index, which the dump keeps only in a type or drops) paired
-// its nodes with the wrong cursors unless every `offsetof` there is alike
-def private check_offsetof_counts(var d : Dumper) {
-    for (key, taken in keys(d.offsetof_taken), values(d.offsetof_taken)) {
-        var mismatch = false
-        get(d.offsetofs_by_loc, key) $(offs) {
-            mismatch = length(offs) != taken && !offsetofs_alike(offs)
-        }
-        if (mismatch) {
-            fail(d, "offsetof: one macro expansion spells `offsetof`s of different members, one of them where clang's dump keeps no expression (an array dimension, a designator's index); not lowered", d.offsetof_at?[key] ?? CirLoc(file = d.c_path))
-            return
-        }
-    }
+    return js
 }
 
