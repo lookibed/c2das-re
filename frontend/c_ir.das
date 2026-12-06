@@ -1424,13 +1424,9 @@ def private old_style_types(var r : CIr; var p : CParser; n : CNodeRec; f : int;
     typed |> resize(count)
     aligned |> resize(count)
     var ok = true
-    let marked <- c_pend(r, p, p.ast.nodes[n.b].a, p.ast.nodes[f].b)
-    c_ir_open(r)
-    for (i in old_style_order(p, n, f)) {
-        ok = ok && old_style_type(r, p, n, old_style_param(p, f, i), typed[i], aligned[i])
+    in_old_style_order(r, p, n, f, p.ast.nodes[n.b].a) $(i, listed) {
+        ok = ok && old_style_type(r, p, n, listed, typed[i], aligned[i])
     }
-    c_ir_close(r)
-    c_unpend(r, marked)
     return false if (!ok)
     r.old_style |> reserve(length(typed))
     for (pt in typed) {
@@ -1469,12 +1465,9 @@ def private old_style_parameters(var r : CIr; var p : CParser; n : CNodeRec; f :
     var at_entry : array<array<CirExpr?>>
     at_entry |> resize(length(names))
     var ok = true
-    let marked <- c_pend(r, p, -1, p.ast.nodes[f].b)
-    c_ir_open(r)
     var done : array<int>
     done |> reserve(length(names))
-    for (i in old_style_order(p, n, f)) {
-        let param = old_style_param(p, f, i)
+    in_old_style_order(r, p, n, f, -1) $(i, param) {
         ok = ok && entry_size(r, p, p.ast.nodes[param].b, at_entry[i])
         done |> push(i)
         for (j in done) {
@@ -1482,8 +1475,6 @@ def private old_style_parameters(var r : CIr; var p : CParser; n : CNodeRec; f :
         }
         c_ir_bind(r, p.ast.nodes[param].a, CId(t = typed[i], old_style = -1, name = locals[i], automatic = true))
     }
-    c_ir_close(r)
-    c_unpend(r, marked)
     for (i in range(length(names))) {
         entry |> push_from(at_entry[i])
         at_entry[i] |> clear()
@@ -1494,6 +1485,19 @@ def private old_style_parameters(var r : CIr; var p : CParser; n : CNodeRec; f :
         c_ir_bind(r, c_symbol(p.unit, pname), CId(t = pt, old_style = -1, name = local, automatic = true, aligned_at = aligned_at))
     }
     return ok
+}
+
+// `visit` each identifier-list position and parameter of old-style definition `n`'s function
+// declarator `f` in the order its declaration list declares them, in a scope of its own with the
+// parameter names, and the name declarator `pending` declares (-1 none), marked pending (`c_pend`)
+def private in_old_style_order(var r : CIr; p : CParser; n : CNodeRec; f, pending : int; visit : block<(i, param : int) : void>) {
+    let marked <- c_pend(r, p, pending, p.ast.nodes[f].b)
+    c_ir_open(r)
+    for (i in old_style_order(p, n, f)) {
+        invoke(visit, i, old_style_param(p, f, i))
+    }
+    c_ir_close(r)
+    c_unpend(r, marked)
 }
 
 // the identifier-list positions of old-style definition `n`'s function declarator `f` in the order
