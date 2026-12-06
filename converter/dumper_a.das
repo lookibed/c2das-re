@@ -6053,10 +6053,10 @@ def private dumped_section_name(var d : Dumper; decl : JsonValue?; kind : string
 // and the offset past it
 def private text_place(names : ClangNames; line : string; at : int; stop : string; var place : tuple<file : string; line : string>; var key : string&) : int {
     key = ""
-    if (starts_with(slice(line, at), "<invalid sloc>")) {
+    if (find(line, "<invalid sloc>", at) == at) {
         return at + 14
     }
-    let from = slice(line, at, at + 1) == "<" ? find(line, ">", at) + 1 : at
+    let from = find(line, "<", at) == at ? find(line, ">", at) + 1 : at
     var past = length(line)
     for (s in stop |> split("|")) {
         let p = find(line, s, from)
@@ -6088,43 +6088,50 @@ def private text_place(names : ClangNames; line : string; at : int; stop : strin
 def private read_text_sections(var d : Dumper; out : string) {
     var place : tuple<file : string; line : string>
     var decls : array<tuple<depth : int; key : string>>
-    var from = 0
-    while (from < length(out)) {
-        let stop = find(out, "\n", from)
-        let line = slice(out, from, stop < 0 ? length(out) : stop)
-        from = stop < 0 ? length(out) : stop + 1
-        var at = 0
-        while (at < length(line) && find("|`- ", slice(line, at, at + 1)) >= 0) {
-            at++
+    peek_data(out) $(view) {
+        var from = 0
+        while (from < length(view)) {
+            let stop = find(view, "\n", from)
+            let line = slice(view, from, stop < 0 ? length(view) : stop)
+            from = stop < 0 ? length(view) : stop + 1
+            read_text_line(d, line, place, decls)
         }
-        let depth = at
-        let kind_end = find(line, " ", at)
-        continue if (kind_end <= at || slice(line, at, at + 1) == "<")
-        let kind = slice(line, at, kind_end)
-        at = kind_end + 1
-        while (starts_with(slice(line, at), "0x") || starts_with(slice(line, at), "prev 0x") || starts_with(slice(line, at), "parent 0x")) {
-            let blank = find(line, " ", starts_with(slice(line, at), "0x") ? at : find(line, " ", at) + 1)
-            at = blank < 0 ? length(line) : blank + 1
+    }
+}
+
+// one line of clang's text dump into `d.text_sections`, `place` and `decls` (`read_text_sections`)
+def private read_text_line(var d : Dumper; line : string; var place : tuple<file : string; line : string>; var decls : array<tuple<depth : int; key : string>>) {
+    var at = 0
+    while (find(line, "|", at) == at || find(line, "`", at) == at || find(line, "-", at) == at || find(line, " ", at) == at) {
+        at++
+    }
+    let depth = at
+    let kind_end = find(line, " ", at)
+    return if (kind_end <= at || find(line, "<", at) == at)
+    let kind = slice(line, at, kind_end)
+    at = kind_end + 1
+    while (find(line, "0x", at) == at || find(line, "prev 0x", at) == at || find(line, "parent 0x", at) == at) {
+        let blank = find(line, " ", find(line, "0x", at) == at ? at : find(line, " ", at) + 1)
+        at = blank < 0 ? length(line) : blank + 1
+    }
+    while (!empty(decls) && decls[length(decls) - 1].depth >= depth) {
+        decls |> pop()
+    }
+    var key : string
+    if (find(line, "<", at) == at) {
+        at = text_place(d.clang_names, line, at + 1, ", |>", place, key)
+        if (find(line, ", ", at) == at) {
+            at = text_place(d.clang_names, line, at + 2, ">", place, key)
         }
-        while (!empty(decls) && decls[length(decls) - 1].depth >= depth) {
-            decls |> pop()
+        at++
+        if (ends_with(kind, "Decl") && find(line, " ", at) == at) {
+            text_place(d.clang_names, line, at + 1, " ", place, key)
+            decls |> push((depth = depth, key = key))
         }
-        var key : string
-        if (slice(line, at, at + 1) == "<") {
-            at = text_place(d.clang_names, line, at + 1, ", |>", place, key)
-            if (starts_with(slice(line, at), ", ")) {
-                at = text_place(d.clang_names, line, at + 2, ">", place, key)
-            }
-            at++
-            if (ends_with(kind, "Decl") && slice(line, at, at + 1) == " ") {
-                text_place(d.clang_names, line, at + 1, " ", place, key)
-                decls |> push((depth = depth, key = key))
-            }
-        }
-        let quoted = find(line, " Implicit \"")
-        if (starts_with(kind, "PragmaClang") && ends_with(kind, "SectionAttr") && quoted >= 0 && !empty(decls)) {
-            d.text_sections["{decls[length(decls) - 1].key}|{kind}"] = slice(line, quoted + 11, rfind(line, "\""))
-        }
+    }
+    let quoted = find(line, " Implicit \"")
+    if (starts_with(kind, "PragmaClang") && ends_with(kind, "SectionAttr") && quoted >= 0 && !empty(decls)) {
+        d.text_sections["{decls[length(decls) - 1].key}|{kind}"] = slice(line, quoted + 11, rfind(line, "\""))
     }
 }
 

@@ -407,7 +407,8 @@ def test_startup_section_dumped(t : T?) {
     t |> equal(elf_res.ok, true, elf_res.error)
     if (elf_res.ok) {
         var elf_out : string
-        t |> equal(run_tier(elf_res.das_path, "interp", path_join(work_root, "msvc_dumped_elf"), elf_out, CONVERTED_MODULES, 600.0), 0, elf_out)
+        let elf_rc = run_tier(elf_res.das_path, "interp", path_join(work_root, "msvc_dumped_elf"), elf_out, CONVERTED_MODULES, 600.0)
+        t |> equal(elf_rc, 0, elf_out)
         t |> equal(elf_out, "42\n")
     }
     rmdir_rec(work_root)
