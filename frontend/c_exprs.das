@@ -19,7 +19,7 @@ require c_records public
 let private PAREN_KEPT_OPS <- {"shl", "shr", "band", "bor", "bxor"}
 
 //! The builtin functions the builder types, each with its prototype as the pinned clang declares
-//! it (`ARCHITECTURE_SUBSET.md` section 121): the result and parameter spellings `c_builtin` reads,
+//! it (`ARCHITECTURE_SUBSET.md` section 123): the result and parameter spellings `c_builtin` reads,
 //! besides `size_t`, `uint64` (the dialect's 64-bit `unsigned long` or `unsigned long long`), a
 //! leading `const` on the pointee, a trailing `*` and `restrict`; `custom` for one clang checks
 //! itself, whose arguments take no conversion but to a value.

@@ -28,7 +28,7 @@ with no prototype keeps the type and prototype of an earlier one of the name (cl
 type), and a block declaration of a function declared before binds its prototype for the calls in
 its block, though it adds no declaration (`int f(); ... { int f(double); f(1); }` converts the
 argument to `double`). The builtin functions typed are those of `BUILTIN_FUNCTIONS`
-(`ARCHITECTURE_SUBSET.md` section 121), only as callees: a reference has the type clang gives a
+(`ARCHITECTURE_SUBSET.md` section 123), only as callees: a reference has the type clang gives a
 builtin, `<builtin fn type>` (`c_builtin_fn_type`, in the table `void (...)`, keyed apart), and its
 decay is to a pointer to its prototype (`__builtin_expect`'s `long (long, long)`).
 

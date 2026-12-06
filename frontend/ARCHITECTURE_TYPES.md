@@ -76,7 +76,7 @@ construct, `file:line:col: <construct> is not typed yet`:
 parenthesised declarator, after a declarator, a parameter, an old-style parameter's declaration
 or an own header's typedef), `_Atomic` on a pointer or in an array parameter's brackets, and a
 typedef name it has no type for - one clang predeclares (`__builtin_ms_va_list`, `__NSConstantString`;
-`__builtin_va_list` is the opaque `va_list`, `ARCHITECTURE_SUBSET.md` section 122) or an own
+`__builtin_va_list` is the opaque `va_list`, `ARCHITECTURE_SUBSET.md` section 124) or an own
 header's typedef it does not type, whose own refusal follows the message.
 
 ## 26. Declarators {#c-types-declarators}
