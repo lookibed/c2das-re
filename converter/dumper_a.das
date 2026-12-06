@@ -82,14 +82,14 @@ struct InstanceSet {
 }
 
 // an `offsetof(T, f)` as libclang sees it: the type as the source spells it and the member; `path`
-// when the designator is more than one member (`a.b`, `arr[2]`); `in_init` when it sits in an
-// initializer list, whose designators order libclang's walk by the source and the dump's by the
-// object
+// when the designator is more than one member (`a.b`, `arr[2]`); `in_designated` when it sits in an
+// initializer list holding a designation, which orders libclang's walk by the source and the dump's
+// by the object
 struct ClangOffsetof {
     type_text : string
     member : string
     path : bool
-    in_init : bool
+    in_designated : bool
 }
 
 struct Dumper {
@@ -215,15 +215,16 @@ struct Dumper {
     enum_ref_by_loc : table<string; ClangEnumRef>
     enum_ref_instances : InstanceSet
     enum_dims_by_loc : table<string; array<ClangEnumRef>>
-    // the `offsetof` expressions at each key, in tree order: one macro expansion can spell two
-    // (both keyed at the expansion site and at stddef.h's `__builtin_offsetof`), and the JSON walk
-    // takes them in the same order, counting each key's nodes
+    // the `offsetof` expressions the dump holds a node of, at each key and by instance key: one
+    // macro expansion can spell two (both keyed at the expansion site and at stddef.h's
+    // `__builtin_offsetof`)
     offsetofs_by_loc : table<string; array<ClangOffsetof>>
-    offsetof_taken : table<string; int>
-    // where the dump first met each key's `offsetof`, and how many initializer lists enclose the
-    // cursor libclang's walk is at
-    offsetof_at : table<string; CirLoc>
+    offsetof_by_instance : table<string; ClangOffsetof>
+    offsetof_instances : InstanceSet
+    // how many initializer lists enclose the cursor libclang's walk is at, and whether the
+    // outermost of them holds a designation
     init_lists : int
+    designated_list : bool
     // the walk is under a designation's index expressions (`designated_value`) or the expressions
     // of a type a cursor spells (`in_type_operand`), which the dump holds no node of
     unwritten_exprs : int
@@ -793,7 +794,7 @@ def private order_instances(var s : InstanceSet) {
 }
 
 // the instance ordinal of each node of the dump's tree under `js` in `typedef_instances`,
-// `enum_ref_instances` or `trait_instances`, by node id, in tree order at its key; each node is numbered once
+// `enum_ref_instances`, `trait_instances` or `offsetof_instances`, by node id, in tree order at its key; each node is numbered once
 [arch(at="ARCHITECTURE_DUMPER_TAGS.md#instance-keys")]
 def private number_instances(var d : Dumper; js : JsonValue?) {
     let kind = node_kind(js)
@@ -803,6 +804,8 @@ def private number_instances(var d : Dumper; js : JsonValue?) {
         number_instance(d, d.enum_ref_instances, js)
     } elif (kind == "UnaryExprOrTypeTraitExpr" || kind == "TypeTraitExpr" || (kind == "CallExpr" && child_count(js) > 0 && callee_is_builtin((js?["inner"] as _array)[0], CLASSIFY_TYPE))) {
         number_instance(d, d.trait_instances, js)
+    } elif (kind == "OffsetOfExpr") {
+        number_instance(d, d.offsetof_instances, js)
     } elif (kind == "EnumDecl" && child_count(js) > 0) {
         number_instance(d, d.enum_instances, js)
     } elif (kind == "RecordDecl" && (js?["completeDefinition"] ?? false)) {
@@ -1195,16 +1198,18 @@ def private register_offsetof(var d : Dumper; var c : CXCursor) {
         }
         return CXChildVisitResult.Continue
     }
-    if (members == 0 || empty(off.type_text)) {
+    // a designation's index or a type operand's expression: the dump holds no node of it
+    if (members == 0 || empty(off.type_text) || d.unwritten_exprs > 0) {
         return
     }
     off.path = members > 1 || others > 0
-    off.in_init = d.init_lists > 0
+    off.in_designated = d.init_lists > 0 && d.designated_list
     let key = cursor_key(d, c)
     if (!key_exists(d.offsetofs_by_loc, key)) {
         d.offsetofs_by_loc[key] <- array<ClangOffsetof>()
     }
-    d.offsetofs_by_loc[key] |> emplace(off)
+    d.offsetofs_by_loc[key] |> push(off)
+    d.offsetof_by_instance[instance_key(d, d.offsetof_instances, c)] = off
 }
 
 // an asm statement, as clang parsed it (the template a macro argument gives included): a compiler
@@ -3209,9 +3214,12 @@ def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; pa
         register_asm(d, kid)
         walk_records(d, kid)
     } elif (kind == CXCursorKind.InitListExpr) {
+        let outer = d.designated_list
+        d.designated_list = d.init_lists > 0 ? outer : holds_designation(d, kid)
         d.init_lists++
         walk_records(d, kid)
         d.init_lists--
+        d.designated_list = outer
     } elif (kind == CXCursorKind.DeclRefExpr) {
         // a reference to an enum constant resolves by its location, since C scopes let
         // two enums of one file spell the same constant name
@@ -3229,6 +3237,16 @@ def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; pa
     } else {
         walk_records(d, kid)
     }
+}
+
+// whether a designation (`designated_value`) sits anywhere under cursor `c`
+def private holds_designation(var d : Dumper; var c : CXCursor) : bool {
+    var found = false
+    clang_visitChildren(c) $(var kid, _parent) {
+        found = clang_Cursor_isNull(designated_value(d, kid)) == 0 || holds_designation(d, kid)
+        return found ? CXChildVisitResult.Break : CXChildVisitResult.Continue
+    }
+    return found
 }
 
 // the value of designation `c` (`[i] = v`, `.m = v`, `[i ... j] = v`), its last expression
@@ -3387,6 +3405,7 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
         order_instances(d.typedef_instances)
         order_instances(d.enum_ref_instances)
         order_instances(d.trait_instances)
+        order_instances(d.offsetof_instances)
         order_instances(d.enum_instances)
         order_instances(d.record_instances)
         share_enum_tags(d)
@@ -5354,9 +5373,9 @@ def private initialized_field(rec : CirType; slot : int) : int {
     return slot
 }
 
-def private any_in_init(offs : array<ClangOffsetof>) : bool {
+def private any_in_designated(offs : array<ClangOffsetof>) : bool {
     for (off in offs) {
-        if (off.in_init) {
+        if (off.in_designated) {
             return true
         }
     }
@@ -5378,31 +5397,36 @@ def private offsetofs_alike(offs : array<ClangOffsetof>) : bool {
 // (docs/probe-findings.md F20): libclang's cursor of the expression gives `T` as the source
 // spells it and `f`, a direct field of a record only. Every `offsetof` of one macro expansion
 // shares a key (the expansion site, and stddef.h's `__builtin_offsetof` as the spelling), and the
-// dump has no location of its member: the n-th node of a key takes the n-th cursor there. That pairing holds while both walks meet the key's `offsetof`s in source
-// order; an initializer list's designators reorder the dump's, so a key whose `offsetof`s differ
-// and one sits in an initializer list fails closed, as does a key the two walks count apart
-// (`check_offsetof_counts`)
+// dump has no location of its member: where the key's `offsetof`s differ, a node takes the cursor
+// of its instance (`node_instance_key`, the n-th node in tree order the n-th cursor in source
+// order). The orders agree but in an initializer list holding a designation, whose dump orders
+// its items by the object: there a key whose `offsetof`s differ fails closed
 [arch(at="ARCHITECTURE_DUMPER.md#file-policy")]
 def private dump_offsetof(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : CirExpr? {
     let key = node_key(d, js)
-    let slot = d.offsetof_taken?[key] ?? 0
-    d.offsetof_taken[key] = slot + 1
-    if (slot == 0) {
-        d.offsetof_at[key] = at
-    }
     var off : ClangOffsetof
     var found = false
+    var alike = true
     var reordered = false
     get(d.offsetofs_by_loc, key) $(offs) {
-        if (slot < length(offs)) {
-            off = offs[slot]
+        alike = offsetofs_alike(offs)
+        reordered = !alike && any_in_designated(offs)
+        if (alike && !empty(offs)) {
+            off = offs[0]
             found = true
         }
-        reordered = !offsetofs_alike(offs) && any_in_init(offs)
     }
     if (reordered) {
-        fail(d, "offsetof: one macro expansion spells `offsetof`s of different members, one of them in an initializer list, whose designators clang's dump reorders; not lowered", at)
+        fail(d, "offsetof: one macro expansion spells `offsetof`s of different members, one of them in an initializer list holding a designation, which clang's dump orders by the object; not lowered", at)
         return null
+    }
+    if (!alike) {
+        let instance = node_instance_key(d, d.offsetof_instances, "`offsetof`", js, at)
+        if (!empty(d.error)) {
+            return null
+        }
+        found = key_exists(d.offsetof_by_instance, instance)
+        off = d.offsetof_by_instance?[instance] ?? off
     }
     if (!found) {
         fail(d, "offsetof: libclang reports no `offsetof` at this location", at)
@@ -7842,24 +7866,5 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     dump_top_level(d, js)
     d.tu.macros <- d.fn_macros.macros
     delete_json(js)
-    if (empty(d.error)) {
-        check_offsetof_counts(d)
-    }
-}
-
-// a key whose `offsetof`s the dump's walk met a different number of times than libclang's (one in
-// an array dimension or a designator's index, which the dump keeps only in a type or drops) paired
-// its nodes with the wrong cursors unless every `offsetof` there is alike
-def private check_offsetof_counts(var d : Dumper) {
-    for (key, taken in keys(d.offsetof_taken), values(d.offsetof_taken)) {
-        var mismatch = false
-        get(d.offsetofs_by_loc, key) $(offs) {
-            mismatch = length(offs) != taken && !offsetofs_alike(offs)
-        }
-        if (mismatch) {
-            fail(d, "offsetof: one macro expansion spells `offsetof`s of different members, one of them where clang's dump keeps no expression (an array dimension, a designator's index); not lowered", d.offsetof_at?[key] ?? CirLoc(file = d.c_path))
-            return
-        }
-    }
 }
 

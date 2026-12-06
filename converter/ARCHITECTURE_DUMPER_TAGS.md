@@ -173,7 +173,7 @@ an array bound), which the JSON leaves out as the case labels' walk does (`in_ty
 Families keyed so: typedef declarations (`TypedefDecl`), enum definitions (`EnumDecl` with
 enumerators), record definitions (`RecordDecl` with `completeDefinition`), and references to enum
 constants (`DeclRefExpr` whose declaration is an `EnumConstantDecl`), each naming its own enum's
-instance. Two unnamed enums or records at one location, which clang spells alike as
+instance, and `offsetof` expressions (`OffsetOfExpr`) at a key whose types or members differ. Two unnamed enums or records at one location, which clang spells alike as
 `(unnamed at f:l:c)`, are a tag defined again ([shared tags](#shared-tags)), each unnamed still,
 and a member names its own (the Members bullet there); at
 file scope one names the declarations that follow it, up to the next; the values of `sizeof`-like traits

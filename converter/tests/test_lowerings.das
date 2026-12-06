@@ -2414,9 +2414,12 @@ def p5_lua_review_refusals(t : T?) {
         labelled_group_runs(t, "labelled_block_group", "int f(int c, int n) \{ int r = 0; switch (c) \{ case 1: a: r += 1; if (n-- > 0) goto a; goto dflt; case 2: r += 50; break; default: dflt: r += 1000; break; \} return r; \}\nint main(void) \{ return f(1, 2) - 1003; \}\n")
         labelled_group_runs(t, "labelled_group_outward", "int f(int c) \{ int r = 0; init: r++; switch (c) \{ case 1: goto dflt; case 2: a: r += 10; if (r < 30) goto a; c = 3; goto init; default: dflt: r += 100; \} return r; \}\nint main(void) \{ return f(2) - 132; \}\n")
     }
-    t |> run("two offsetofs in one macro expansion that clang's dump can pair out of order fail closed") @(t : T?) {
+    t |> run("two offsetofs in one macro expansion in a designated list, which clang's dump orders by the object, fail closed; one in an array dimension, which the dump holds no node of, leaves the other paired") @(t : T?) {
         let head = "#include <stddef.h>\nstruct s \{ int a; char pad[20]; int b; int c; \};\n#define OFF(f) offsetof(struct s, f)\n"
-        rejects(t, "offsetof_dimension", head + "#define TWO char buf[OFF(b)]; int v = OFF(c);\nint main(void) \{ TWO return (int) sizeof(buf) + v - 52; \}\n", "one of them where clang's dump keeps no expression")
+        let dimension = converts(t, "offsetof_dimension", head + "#define TWO char buf[OFF(b)]; int v = OFF(c);\nint main(void) \{ TWO return (int) sizeof(buf) + v - 52; \}\n")
+        var dim_out : string
+        t |> equal(run_tier(converted_path("offsetof_dimension"), "interp", work_root, dim_out, CONVERTED_MODULES), 0, dim_out)
+        // queue row 97: clang accepts it; the dump's semantic list keeps no source order to pair by
         rejects(t, "offsetof_designators", head + "struct desc \{ int first; int second; \};\n#define DESC \{ .second = OFF(c), .first = OFF(a) \}\nint main(void) \{ struct desc d = DESC; return d.first + d.second - 28; \}\n", "one of them in an initializer list")
         // alike offsetofs pair either way
         let alike = converts(t, "offsetof_alike", head + "#define SAME \{ OFF(c), OFF(c) \}\nint main(void) \{ int v[2] = SAME; return v[0] + v[1] - 56; \}\n")
@@ -4375,6 +4378,10 @@ def test_fold_trait_leaves(t : T?) {
     t |> run("list leaves alike in shape and places are told apart by the values of `__alignof__`, `__builtin_types_compatible_p` and `__builtin_classify_type`; a compound literal's list overriding an item at two levels and one with an implicit member pair the kept initializers; an enumerator inside a type operand of a designated item (`[n] = sizeof(char[n]) + n`) is no reference the dump holds: each as natively") @(t : T?) {
         var text : string
         check_fixture(t, "p9_fold_trait_leaves", text)
+    }
+    t |> run("`offsetof`s of different records one macro expansion spells pair each node with its own cursor: two, three and one record twice in an initializer list, in an enum constant, an array bound, a case label, a block-scope expression, an automatic list and through a `.def` included twice, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_offsetof_twins", text)
     }
     rmdir_rec(work_root)
 }
