@@ -95,6 +95,9 @@ enum CLrTok {
     ASM = 376
     ATTRIBUTE = 375
     PTR_ATTRIBUTE = 413
+    ALIGNAS = 373
+    TYPEOF = 378
+    EMBED = 414
 }
 
 //! A token the driver reads: its kind (a `CLrTok` value, or a kind the grammar does not know), its
@@ -167,6 +170,8 @@ struct CLrBracket {
     attrs : bool
     ext : bool
     scoped : bool   //!< a parameter list that opened a prototype scope
+    assert : bool   //!< a declaration bracket reading a `_Static_assert`
+    passed : bool   //!< among a declaration's or parameter's specifiers, a pragma annotation passed by
     name : int = -1 //!< in a parameter list, the name token of the parameter being read, until its action binds it
 }
 
@@ -193,6 +198,8 @@ struct CLrLexer {
     idlist_at : int
     ptr_attr : bool
     at_end : bool   //!< the scan met the end of input: the driver's lookahead is the EOF token, not `tok`
+    entry_at : int      //!< the RD parser's cursor at the entry
+    spec_paren : int    //!< `typeof` or `_Alignas` just read among specifiers: its `(` opens its operand; 0 otherwise
     later : array<int>  //!< the attributes after the parameter declarator being read whose arguments wait for its name's binding
 }
 
@@ -314,7 +321,9 @@ def private after_token(var lx : CLrLexer; t, k, prev : int) {
         if (!empty(lx.nest)) {
             lx.nest |> pop()
         }
-        lx.after_type = top == CLrNest.CAST || top == CLrNest.SIZE_TYPE
+        let outer = top_nest(lx)
+        let in_specs = !empty(lx.nest) && (outer == CLrNest.DECL || outer == CLrNest.PARAMS) && lx.nest[length(lx.nest) - 1].part == CLrItem.START
+        lx.after_type = (top == CLrNest.CAST || top == CLrNest.SIZE_TYPE) && !in_specs
         lx.operand = k == int(CTok.RPAREN) && top == CLrNest.CAST
     } elif (k == int(CTok.LBRACKET)) {
         let desig = top == CLrNest.OFFSETOF || (top == CLrNest.INIT && part == CLrItem.DESIGNATORS)
@@ -584,10 +593,36 @@ def private cp_stop(var cp : CParser; text : string) {
 
 //! the RD parser's `missing`: `text` where clang places a token missing before the cursor
 def private cp_missing(var cp : CParser; text : string) {
-    let last = cp.unit.toks[cp.pos - 1]
-    let at = (last.call < 0 ? "{c_file_name(cp.unit, last.file)}:{last.line}:{last.col + last.len}"
-        : cp.unit.toks[cp.pos].call == last.call ? c_where(cp.unit, cp.pos) : c_expansion_end(cp.unit, last.made_by))
-    cp_failure(cp, at, text)
+    cp_failure(cp, missing_place(cp, cp.pos), text)
+}
+
+// `file:line:col` where clang places a token missing before token `t`, as the RD parser's `missing` does
+def private missing_place(cp : CParser; t : int) : string {
+    let last = cp.unit.toks[t - 1]
+    return (last.call < 0 ? "{c_file_name(cp.unit, last.file)}:{last.line}:{last.col + last.len}"
+        : cp.unit.toks[t].call == last.call ? c_where(cp.unit, t) : c_expansion_end(cp.unit, last.made_by))
+}
+
+//! The error `err` the driver words at token `t` with the declaration's `;` expected: at a bad byte,
+//! the RD parser's `take_semi` - `expected ';' at end of declaration`, after a `_Static_assert`
+//! `expected ';' after '_Static_assert'`, where clang places the missing token; else `err` itself.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
+def c_lr_semi_error(lx : CLrLexer; t : int; err : string) : string {
+    return err if (t <= 0 || lx.cp.unit.toks[t].kind != int(CTok.UNKNOWN) || !ends_with(err, ": expected ';'") || empty(lx.nest))
+    let top = lx.nest[length(lx.nest) - 1]
+    return err if (top.kind != CLrNest.DECL)
+    return "{missing_place(lx.cp, t)}: expected ';' {top.assert ? "after '_Static_assert'" : "at end of declaration"}"
+}
+
+//! The first token of a declaration or parameter whose first specifier is token `t`: the `pack`
+//! pragma annotations right before it, which the RD parser's `specifiers` passed by, are its own -
+//! none before `floor`.
+def c_lr_pack_start(cp : CParser; t, floor : int) : int {
+    var at = t
+    while (at > floor && cp.unit.toks[at - 1].kind == int(CTok.UNKNOWN) && cp.unit.toks[at - 1].annot == CAnnot.pack) {
+        at--
+    }
+    return at
 }
 
 //! the RD parser's `fail`: `expected <what>, got <token>`, `expected <what>` at a bad byte
@@ -896,13 +931,14 @@ def private refused_word(k : int) : string {
 //! `_Static_assert` in a declaration, `...` in a parameter list; -1 past an error, -2 for none
 def private lead_token(var lx : CLrLexer; t, k : int) : int {
     let last = length(lx.nest) - 1
-    return -2 if (lx.nest[last].specs || lx.nest[last].attrs)
+    return -2 if (lx.nest[last].specs || lx.nest[last].attrs || lx.nest[last].passed)
     let decl = lx.nest[last].kind == CLrNest.DECL
     if (decl && k == int(CTok.EXTENSION)) {
         lx.nest[last].at = t + 1
         lx.nest[last].ext = true
         return k
     } elif (decl && k == int(CTok.STATIC_ASSERT)) {
+        lx.nest[last].assert = true
         lx.nest[last].part = CLrItem.DECLARATOR
         lx.nest[last].direct = true
         return k
@@ -940,7 +976,7 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     }
     let sym = lx.cp.unit.toks[t].sym
     let typedef_name = k == int(CTok.IDENTIFIER) && lx.nest[last].set == 0 && c_is_typedef(lx.cp, sym)
-    if (typedef_name || is_type_keyword(k)) {
+    if (typedef_name || is_type_keyword(k) || k == int(CTok.TYPEOF)) {
         lx.nest[last].set = with_specifier(lx.nest[last].set, k)
         if (lx.nest[last].set < 0) {
             fail_at(lx, t, "a type specifier that combines with those before it", "")
@@ -961,8 +997,30 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
         }
         lx.nest[last].specs = true
         return int(CLrTok.TYPEDEF_NAME)
+    } elif (k == int(CTok.TYPEOF) || k == int(CTok.ALIGNAS)) {
+        lx.nest[last].specs = true
+        lx.spec_paren = k
+        return k
     }
     return specs_end(lx, t, k, decl)
+}
+
+//! the `(` after a specifier's `typeof` or `_Alignas` (`lx.spec_paren`): a type name's bracket when
+//! one starts after it, else an expression's - a full one for `typeof`, a constant one for
+//! `_Alignas` - as the RD parser's `typeof_or_alignas` reads it; false for any other token
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+def private spec_paren_token(var lx : CLrLexer; t, k : int) : bool {
+    let word = lx.spec_paren
+    lx.spec_paren = 0
+    return false if (k != int(CTok.LPAREN))
+    let typed = type_start(lx.cp, t + 1)
+    lx.nest |> push(CLrBracket(kind = typed ? CLrNest.SIZE_TYPE : CLrNest.PAREN))
+    lx.slot = typed ? CLrSlot.NONE : word == int(CTok.ALIGNAS) ? CLrSlot.CONSTANT : CLrSlot.ASSIGN
+    lx.operand = true
+    let tk = lx.cp.unit.toks[t]
+    lx.cp.pos++
+    lx.tok = CLrToken(kind = k, line = tk.line, col = tk.col, index = t, node = -1)
+    return true
 }
 
 //! the specifiers of the top bracket ended at token `t` of kind `k`: -3 with its declarator part
@@ -1148,6 +1206,9 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     let k = kind_at(lx, t)
     let prev = lx.ptr_attr ? int(CTok.STAR) : t > 0 ? kind_at(lx, t - 1) : int(CTok.EOF)
     lx.ptr_attr = false
+    if (lx.spec_paren != 0 && spec_paren_token(lx, t, k)) {
+        return true
+    }
     if (k == int(CTok.ATTRIBUTE) && (top.kind == CLrNest.PARAMS || top.kind == CLrNest.DECL_PAREN || (top.kind == CLrNest.DECL && top.part != CLrItem.VALUE))) {
         return attribute_token(lx, t, prev, stopped)
     }
@@ -1165,7 +1226,7 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
             kind = declarator_token(lx, t, k, prev)
         }
     } elif ((top.kind == CLrNest.DECL || top.kind == CLrNest.PARAMS) && top.part == CLrItem.START) {
-        if (top.kind == CLrNest.PARAMS && !top.specs && top.count == 0 && k == int(CTok.RPAREN)) {
+        if (top.kind == CLrNest.PARAMS && !top.specs && !top.passed && top.count == 0 && k == int(CTok.RPAREN)) {
             close_declarator(lx)
             kind = k
         } else {
@@ -1269,6 +1330,7 @@ def c_lr_param_array_context(var cp : CParser; d : int) : bool {
 //! read-whole construct failed, its error the RD parser's.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-lexer")]
 def c_lr_scan(var lx : CLrLexer) : bool {
+    pass_packs(lx)
     let t = lx.cp.pos
     let tk = lx.cp.unit.toks[t]
     lx.file = c_file_name(lx.cp.unit, tk.file)
@@ -1301,6 +1363,10 @@ def c_lr_scan(var lx : CLrLexer) : bool {
     if (tk.kind == int(CTok.EOF)) {
         lx.at_end = true
         return false
+    }
+    if (lx.slot == CLrSlot.ITEM && top_nest(lx) == CLrNest.INIT) {
+        let count = embed_count(lx.cp, t)
+        return embed_token(lx, t, count) if (count > 0)
     }
     let prev = t > 0 ? lx.cp.unit.toks[t - 1].kind : int(CTok.EOF)
     let levels = levels_at(lx, t, tk.kind, prev)
@@ -1386,6 +1452,71 @@ def c_lr_literal_prefix(cp : CParser; t : int) : int {
 
 //! the closers a refusal names when the expected set holds no expression, by priority
 let private CLOSERS = fixed_array(("COLON", "':'"), ("RBRACKET", "']'"), ("RBRACE", "'\}'"), ("RPAREN", "')'"), ("ASSIGN", "'='"), ("COMMA", "','"))
+
+//! the count of numbers of the `#embed` byte list token `t` starts, as the RD parser's `embed_item`
+//! counts it; 0 for any other token
+[arch(at="ARCHITECTURE_INITS.md#c-inits-embed")]
+def private embed_count(cp : CParser; t : int) : int {
+    let first = cp.unit.toks[t]
+    return 0 if (first.kind != int(CTok.INT_CONSTANT) || first.spelled != PpSpelled.source)
+    for (run in cp.unit.pp.embed_runs) {
+        if (run.buffer == first.buffer && run.first == first.at) {
+            var at = t
+            var count = 1
+            while (at < cp.last && cp.unit.toks[at].buffer == run.buffer && cp.unit.toks[at].at + cp.unit.toks[at].len < run.stop) {
+                at++
+                count += cp.unit.toks[at].kind == int(CTok.INT_CONSTANT) ? 1 : 0
+            }
+            return count
+        }
+    }
+    return 0
+}
+
+//! The `#embed` byte list of `count` numbers at token `t`, an initializer list's item, read whole into
+//! one `EMBED` terminal: the RD parser's `embed_items` - an item per number, the first marked with the
+//! count - in no nesting level; a token after it other than `,` or `}` is clang's `expected '}'`.
+[arch(at="ARCHITECTURE_INITS.md#c-inits-embed")]
+def private embed_token(var lx : CLrLexer; t, count : int) : bool {
+    lx.slot = CLrSlot.NONE
+    lx.nest[length(lx.nest) - 1].part = CLrItem.VALUE
+    lx.operand = false
+    var items = CList()
+    var at = t
+    for (k in range(count)) {
+        if (k > 0) {
+            at++
+        }
+        let value = c_lr_node(lx.cp, CNode.INT, at, count == 1 ? 1 : 0, at)
+        c_append(lx.cp.ast, items, c_lr_node(lx.cp, CNode.INIT_ITEM, at, k == 0 ? count : 0, -1, value))
+        at++
+    }
+    let k = kind_at(lx, at)
+    if (k != int(CTok.COMMA) && k != int(CTok.RBRACE)) {
+        lx.cp.pos = at
+        stop_at(lx, at, "expected '\}'", false)
+        return false
+    }
+    let tk = lx.cp.unit.toks[t]
+    lx.cp.pos = at
+    lx.tok = CLrToken(kind = int(CLrTok.EMBED), line = tk.line, col = tk.col, index = t, node = items.head)
+    return true
+}
+
+//! The `pack` pragma annotations at the cursor passed by where the top bracket reads specifiers, as
+//! the RD parser's `specifiers` passes them before each specifier (`pass_pragmas` with no other
+//! kind taken there); the bracket marks that it passed one.
+[arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-annotations")]
+def private pass_packs(var lx : CLrLexer) {
+    return if (empty(lx.nest) || lx.spec_paren != 0)
+    let last = length(lx.nest) - 1
+    let top = lx.nest[last]
+    return if ((top.kind != CLrNest.DECL && top.kind != CLrNest.PARAMS) || top.part != CLrItem.START)
+    while (lx.cp.pos < lx.cp.last && lx.cp.unit.toks[lx.cp.pos].kind == int(CTok.UNKNOWN) && lx.cp.unit.toks[lx.cp.pos].annot == CAnnot.pack) {
+        lx.cp.pos++
+        lx.nest[last].passed = true
+    }
+}
 
 //! The `on_error` hook: the end of input in place of a token that ends the expression, as the RD
 //! parser stops there; else the RD parser's `expected <what>, got <token>` at the token.

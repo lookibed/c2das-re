@@ -229,8 +229,20 @@ bindings as it unwinds; the lexer adapter holds that name on the parameter list'
 (`CLrBracket.name`, cleared by the parameter's action, `c_lr_param_bound`) and the entry closes the
 open scopes innermost first the same way (`c_lr_close_scopes`).
 
-Not read yet: `_Alignas`, `typeof`, `struct`/`union`/`enum` specifiers, `_Atomic(...)` past its
-refusal and the pragma annotations among specifiers; a declaration holding one differs from the RD
+`typeof` and `_Alignas` among the specifiers are their own terminals; the `(` after one
+(`spec_paren_token`) opens a type name's bracket (`CLrNest.SIZE_TYPE`, the type name read as in
+`sizeof`) when one starts after it, else an expression's - `expr` in an assignment slot for
+`typeof`, `cond` in a constant slot for `_Alignas`, as `typeof_or_alignas` reads `c_expression` and
+`c_constant_expression` - and its `)` closes it back into the specifiers. `_Atomic(` is refused at
+the token, as the RD parser refuses it. A `pack` pragma annotation where a specifier may stand is
+passed by (`pass_packs`, the RD parser's `pass_pragmas` in `specifiers`): the declaration or
+parameter then starts at it (`c_lr_pack_start`), and no `__extension__`, `_Static_assert` or empty
+parameter list follows it. Any other annotation is a bad byte. A bad byte where the `;` is expected
+is `take_semi`'s error at the missing token's place (`c_lr_semi_error`). An `#embed` byte list that
+starts an initializer item is one `EMBED` terminal holding its items, read as `embed_items` reads it
+(`embed_token`), in no nesting level.
+
+Not read yet: `struct`/`union`/`enum` specifiers; a declaration holding one differs from the RD
 parser's.
 
 ## Attributes in a declaration {#c-lr-attributes}

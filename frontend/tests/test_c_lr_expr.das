@@ -447,3 +447,33 @@ def test_lr_type_name(t : T?) {
     }
     to_log(LOG_INFO, "S2-COUNT type {equal_rows}/{length(texts)}\n")
 }
+
+// compound literals whose initializer lists hold `#embed` byte lists: `hi.bin` holds "hi!", `one.bin` "h"
+let private EMBED_ROWS = fixed_array(
+    "(unsigned char[])\{\n#embed \"hi.bin\"\n\}",
+    "(int[])\{\n#embed \"one.bin\"\n\}[0] + 1",
+    "(int[])\{ 1,\n#embed \"hi.bin\"\n, 2 \}",
+    "(int[])\{\n#embed \"hi.bin\" suffix(+1)\n\}",
+    "f((char[])\{\n#embed \"hi.bin\"\n,\})",
+    "(T)\{ .a =\n#embed \"one.bin\"\n\}")
+
+// the expression `text` read with the `#embed` files of `EMBED_ROWS` by the RD parser or the LR grammar,
+// in `rd_result`'s form
+def private embed_result(text : string; lr : bool) : string {
+    var mem = new PpMemoryProvider()
+    mem->add("t.c", text)
+    mem->add("hi.bin", "hi!")
+    mem->add("one.bin", "h")
+    var p : CLrParser
+    c_parser_open_source(p.lexer.cp, mem, "t.c", array<string>(), array<string>())
+    declare_types(p.lexer.cp)
+    let e = lr ? c_lr_expression(p) : c_expression(p.lexer.cp)
+    return result(p.lexer.cp, e, p.lexer.cp.pos)
+}
+
+[test(description = "#embed byte lists in a compound literal's initializer list, read through the preprocessor: the LR expression entry's result equals the RD parser's")]
+def test_lr_embed(t : T?) {
+    for (text in EMBED_ROWS) {
+        t |> equal(embed_result(text, true), embed_result(text, false), text)
+    }
+}

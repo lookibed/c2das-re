@@ -177,12 +177,50 @@ let private ROWS = fixed_array(
     "int f(int (*g)(int a",
     "int f(int (x",
     "int f(int x, int x",
-    "void f(int (*g)(int T __attribute__((aligned(sizeof(T))))), T z);")
+    "void f(int (*g)(int T __attribute__((aligned(sizeof(T))))), T z);",
+    "typeof(int) a; typeof(T) b; __typeof__(1 + 2) c; __typeof(a) *d;",
+    "typeof(int *) p, q;",
+    "typeof(a, b) x;",
+    "typeof(T [3]) arr;",
+    "typeof(int (*)(void)) fp;",
+    "int typeof(x) y;",
+    "typeof(x) typeof(y) z;",
+    "typeof x;",
+    "typeof(int x;",
+    "typeof() x;",
+    "typeof(1 +) x;",
+    "_Alignas(int) char c;",
+    "_Alignas(8) _Alignas(T) int a;",
+    "_Alignas(1 + 2 * 3) static int s;",
+    "_Alignas(a, b) int x;",
+    "_Alignas(a = 1) int x;",
+    "_Alignas int x;",
+    "_Alignas() int x;",
+    "_Alignas(int x;",
+    "int _Alignas(4) x;",
+    "void f(_Alignas(4) int a, typeof(a) b);",
+    "void f(typeof(int) a);",
+    "static typeof(int) const x = 1;",
+    "typeof(int) x = (typeof(int))1;",
+    "typeof((T)\{1\}) c;",
+    "typeof(sizeof(int)) n;",
+    "typeof(_Generic(1, int: 2)) g;",
+    "typeof(int[2]) a = \{1, 2\};",
+    "typeof(x ? y : z) w;",
+    "_Atomic(int) a;",
+    "_Atomic int a;",
+    "int _Atomic(x) a;",
+    "const _Atomic(T) b;",
+    "void f(_Atomic(int) a);",
+    "int x @;",
+    "_Static_assert(1, \"m\") @",
+    "int x = 1 @;",
+    "int x, y @;")
 
-// the rows whose forms the grammar does not read yet - `_Alignas` - and the built
-// `typeof` row: each asserted to differ, so a row the grammar comes to read leaves this list
+// the rows whose forms the grammar does not read yet, each asserted to differ, so a row the grammar
+// comes to read leaves this list; none now (`-` matches no row)
 let private PENDING = fixed_array(
-    "_Alignas(16) int al; _Alignas(T) char c;")
+    "-")
 
 // the inputs of `test_c_parse_decl.das`'s rows built by interpolation: the nesting bound
 def private built_rows() : array<string> {
@@ -238,7 +276,7 @@ def private compare(t : T?; texts : array<string>; tag : string; msvc : bool = f
     for (text in texts) {
         let rd = decls(text, false, msvc)
         let lr = decls(text, true, msvc)
-        if (key_exists(waiting, text) || starts_with(text, "typeof(")) {
+        if (key_exists(waiting, text)) {
             pending++
             to_log(LOG_INFO, "S3-PENDING {slice(text, 0, 60)}\n")
             t |> success(lr != rd, "a pending row is read equal now, take it off PENDING: {text}")
@@ -309,4 +347,83 @@ def test_lr_decl_scopes(t : T?) {
     for (c in cases) {
         t |> equal(steps(c._0, c._1, true), steps(c._0, c._1, false), c._0)
     }
+}
+
+// the inputs read through the preprocessor: the `#embed` declarations of test_c_inits.das and their
+// neighbours - `hi.bin` holds "hi!", `one.bin` "h" - and pragma annotations among the specifiers
+let private EMBED_ROWS = fixed_array(
+    "unsigned char a[] = \{\n#embed \"hi.bin\"\n\};\n",
+    "char e[4] = \{\n#embed \"hi.bin\"\n,\};\n",
+    "unsigned char d[] = \{\n#embed \"one.bin\"\n\};\n",
+    "signed char k[] = \{\n#embed \"hi.bin\" limit(1)\n\};\n",
+    "int h = \{\n#embed \"one.bin\"\n\};\n",
+    "unsigned char c[] = \{\n#embed \"hi.bin\"\n, 7\};\n",
+    "int s[] = \{\n#embed \"hi.bin\" limit(1) suffix(+1)\n\};\n",
+    "int s[] = \{\n#embed \"hi.bin\" suffix(+1)\n\};\n",
+    "int s[] = \{ 1,\n#embed \"hi.bin\"\n, 2 \};\n",
+    "int s[] = \{ [0] =\n#embed \"hi.bin\"\n\};\n",
+    "int s[] = \{ x:\n#embed \"one.bin\"\n\};\n",
+    "int s[] = \{\n#embed \"hi.bin\" prefix(0,)\n\};\n",
+    "char s[2][3] = \{ \{\n#embed \"hi.bin\"\n\}, \{\n#embed \"one.bin\"\n\} \};\n",
+    "int n = (int[])\{\n#embed \"hi.bin\"\n\}[1];\n",
+    "int s[] = \{\n#embed \"empty.bin\" if_empty(7)\n\};\n",
+    "int s[] =\n#embed \"one.bin\"\n;\n",
+    "int _Pragma(\"pack(1)\") x;",
+    "_Pragma(\"pack(push, 2)\") int x;",
+    "void f(int _Pragma(\"pack(1)\") a);",
+    "void f(_Pragma(\"pack(1)\"));",
+    "int x _Pragma(\"pack(1)\");",
+    "_Pragma(\"pack(1)\") __extension__ int x;",
+    "__extension__ _Pragma(\"pack(1)\") int x;",
+    "_Pragma(\"pack(1)\") _Static_assert(1, \"\");",
+    "int _Pragma(\"STDC FP_CONTRACT ON\") x;",
+    "_Pragma(\"pack(1)\");",
+    "const _Pragma(\"pack(pop)\") _Pragma(\"pack(4)\") int y, *z;",
+    "void f(int a, _Pragma(\"pack(2)\") char b);",
+    "int _Pragma(\"pack(1)\") (x);",
+    "int _Pragma(\"pack(1)\") __attribute__((unused)) x;",
+    "int f(void _Pragma(\"pack(1)\"));",
+    "int _Pragma(\"pack(1)\")",
+    "_Static_assert(1, \"m\") _Pragma(\"pack(1)\")",
+    "#define P _Pragma(\"pack(1)\")\nint x P;")
+
+// the declarations of `text` read with the `#embed` files of `EMBED_ROWS` by the RD parser or the LR grammar
+def private embed_decls(text : string; lr : bool) : string {
+    var mem = new PpMemoryProvider()
+    mem->add("t.c", text)
+    mem->add("hi.bin", "hi!")
+    mem->add("one.bin", "h")
+    mem->add("empty.bin", "")
+    var p : CLrParser
+    c_parser_open_source(p.lexer.cp, mem, "t.c", array<string>(), array<string>())
+    var parts : array<string>
+    while (!p.lexer.cp.failed && p.lexer.cp.unit.toks[p.lexer.cp.pos].kind != int(CTok.EOF)) {
+        let d = lr ? c_lr_declaration(p) : c_declaration(p.lexer.cp)
+        if (!p.lexer.cp.failed) {
+            parts |> push("pos={p.lexer.cp.pos} depth={p.lexer.cp.depth}\n{c_tree_dump(p.lexer.cp.ast, d)}")
+        }
+    }
+    let side = c_side_dump(p.lexer.cp)
+    return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "{join(parts, "\n")}\n{side}"
+}
+
+[test(description = "#embed byte lists as initializer list items and pragma annotations among specifiers, read through the preprocessor: the LR declaration entry's trees, cursors, side tables and errors equal the RD parser's")]
+def test_lr_decl_embed(t : T?) {
+    var accepted = 0
+    var refused = 0
+    for (text in EMBED_ROWS) {
+        let rd = embed_decls(text, false)
+        let lr = embed_decls(text, true)
+        if (rd == lr) {
+            if (starts_with(rd, "error:")) {
+                refused++
+            } else {
+                accepted++
+            }
+        } else {
+            to_log(LOG_INFO, "S3-DIFF {slice(text, 0, 60)}\n  rd: {slice(replace(rd, "\n", " | "), 0, 300)}\n  lr: {slice(replace(lr, "\n", " | "), 0, 300)}\n")
+        }
+        t |> equal(lr, rd, text)
+    }
+    to_log(LOG_INFO, "S3-COUNT embed {accepted + refused}/{length(EMBED_ROWS)} accepted={accepted} refused={refused}\n")
 }
