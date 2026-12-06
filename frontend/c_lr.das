@@ -4,6 +4,7 @@ options indenting = 4
 module c_lr public
 
 require math
+require strings
 require bison/bison_macro public
 require c_parser public
 
@@ -92,6 +93,8 @@ enum CLrTok {
     DECL_START = 411
     NO_INIT = 412
     ASM = 376
+    ATTRIBUTE = 375
+    PTR_ATTRIBUTE = 413
 }
 
 //! A token the driver reads: its kind (a `CLrTok` value, or a kind the grammar does not know), its
@@ -161,6 +164,8 @@ struct CLrBracket {
     specs : bool
     direct : bool
     either : bool
+    attrs : bool
+    ext : bool
 }
 
 //! The lexer adapter: the RD parser's state - unit, tree, typedef-name table - the token held, the
@@ -184,6 +189,7 @@ struct CLrLexer {
     decl_typedef : bool
     decl_index : int
     idlist_at : int
+    ptr_attr : bool
 }
 
 //! The LR parser: the driver's status over the adapter.
@@ -559,6 +565,259 @@ def private fail_at(var lx : CLrLexer; t : int; what, clang : string) {
     stop_at(lx, t, "expected {what}, got {got}", false)
 }
 
+//! the RD parser's first error `text` raised at the cursor's token, its `failure`: the read's held
+//! error instead once the cursor reached the token it belongs to; the cursor moves to the end
+def private cp_failure(var cp : CParser; at : string; text : string) {
+    if (!cp.failed) {
+        let held = cp.held_at >= 0 && cp.pos >= cp.held_at
+        cp.failed = true
+        cp.err = held ? cp.unit.err : "{at}: {text}"
+    }
+    cp.pos = cp.last
+}
+
+//! the RD parser's `stop`: `text` at the cursor's token
+def private cp_stop(var cp : CParser; text : string) {
+    cp_failure(cp, c_where(cp.unit, cp.pos), text)
+}
+
+//! the RD parser's `missing`: `text` where clang places a token missing before the cursor
+def private cp_missing(var cp : CParser; text : string) {
+    let last = cp.unit.toks[cp.pos - 1]
+    let at = (last.call < 0 ? "{c_file_name(cp.unit, last.file)}:{last.line}:{last.col + last.len}"
+        : cp.unit.toks[cp.pos].call == last.call ? c_where(cp.unit, cp.pos) : c_expansion_end(cp.unit, last.made_by))
+    cp_failure(cp, at, text)
+}
+
+//! the RD parser's `fail`: `expected <what>, got <token>`, `expected <what>` at a bad byte
+def private cp_fail(var cp : CParser; what : string) {
+    let k = cp.unit.toks[cp.pos].kind
+    if (k == int(CTok.UNKNOWN)) {
+        cp_stop(cp, "expected {what}")
+        return
+    }
+    let got = k == int(CTok.EOF) ? "end of input" : "'{c_spelling(cp.unit, cp.pos)}'"
+    cp_stop(cp, "expected {what}, got {got}")
+}
+
+def private cp_accept(var cp : CParser; k : CTok) : bool {
+    return false if (cp.unit.toks[cp.pos].kind != int(k))
+    cp.pos++
+    return true
+}
+
+def private cp_kind(cp : CParser; ahead : int = 0) : int => cp.unit.toks[min(cp.pos + ahead, cp.last)].kind
+
+//! clang 22's generated `CLANG_ATTR_TYPE_ARG_LIST`, as the RD parser holds it
+let private ATTR_TYPE_ARGS <- {
+    "Owner", "Pointer", "contained_type", "iboutletcollection", "preferred_name", "preferred_type",
+    "sycl_kernel_entry_point", "vec_type_hint"
+}
+
+//! whether token `t` is spelled `word`
+def private spells(unit : CUnit; t : int; word : string) : bool => c_spelling(unit, t) == word
+
+//! the `(` at token `first` is balanced before the end of input
+def private closes_before_end(cp : CParser; first : int) : bool {
+    var depth = 0
+    for (t in range(first, length(cp.unit.toks))) {
+        let k = cp.unit.toks[t].kind
+        return false if (k == int(CTok.EOF))
+        depth += k == int(CTok.LPAREN) ? 1 : k == int(CTok.RPAREN) ? -1 : 0
+        return true if (depth == 0)
+    }
+    return false
+}
+
+//! one clause of `availability(...)`, as the RD parser's `availability_argument` reads it
+def private availability_argument(var cp : CParser; arg : uint) {
+    if (arg == 0u && cp_kind(cp) != int(CTok.IDENTIFIER)) {
+        cp_stop(cp, "expected a platform name, e.g., 'macos'")
+        return
+    } elif (arg == 0u) {
+        cp.pos++
+    } elif (cp_kind(cp) != int(CTok.IDENTIFIER)) {
+        cp_stop(cp, "expected 'introduced', 'deprecated', or 'obsoleted'")
+        return
+    } else {
+        let keyword = c_spelling(cp.unit, cp.pos)
+        cp.pos++
+        let message = keyword == "message" || keyword == "replacement"
+        if (cp_accept(cp, CTok.ASSIGN) && cp_kind(cp) == int(CTok.UNKNOWN)) {
+            cp_stop(cp, message ? "expected string literal for optional message in 'availability' attribute"
+                : "expected a version of the form 'major[.minor[.subminor]]'")
+            return
+        } elif (cp.unit.toks[cp.pos - 1].kind == int(CTok.ASSIGN)) {
+            c_assignment(cp)
+        }
+    }
+    if (!cp.failed && cp_kind(cp) == int(CTok.UNKNOWN) && arg == 0u) {
+        cp_missing(cp, "expected ','")
+    } elif (!cp.failed && cp_kind(cp) == int(CTok.UNKNOWN)) {
+        cp_stop(cp, "expected ')'")
+    }
+}
+
+//! adjacent string literals at the cursor taken, with the RD parser's concatenation error
+def private skip_strings(var cp : CParser) {
+    var prefix = 0
+    while (cp_kind(cp) == int(CTok.STRING_LITERAL)) {
+        let own = c_lr_literal_prefix(cp, cp.pos)
+        if (own != 0 && prefix != 0 && own != prefix) {
+            cp_stop(cp, "unsupported non-standard concatenation of string literals")
+            return
+        }
+        prefix = own != 0 ? own : prefix
+        cp.pos++
+    }
+}
+
+//! the arguments of attribute `name` (`written` as spelled), as the RD parser's `attribute_arguments`
+def private attribute_arguments(var cp : CParser; name, written : string) {
+    if (key_exists(ATTR_TYPE_ARGS, name)) {
+        c_type_name(cp)
+        if (!cp.failed && cp_kind(cp) == int(CTok.UNKNOWN)) {
+            cp_stop(cp, "expected ')'")
+        }
+    } else {
+        let strings = ATTR_STRING_ARGS?[name] ?? 0u
+        var arg = 0u
+        while (!cp.failed && !(arg == 0u && cp_kind(cp) == int(CTok.RPAREN))) {
+            let as_string = arg < 32u && (strings & (1u << arg)) != 0u
+            if (name == "availability") {
+                availability_argument(cp, arg)
+            } elif (as_string && cp_kind(cp) == int(CTok.STRING_LITERAL)) {
+                skip_strings(cp)
+            } elif (as_string) {
+                cp_stop(cp, "expected string literal as argument of '{written}' attribute")
+            } else {
+                c_assignment(cp)
+            }
+            break if (cp.failed || !cp_accept(cp, CTok.COMMA))
+            arg++
+        }
+    }
+    if (!cp.failed && !cp_accept(cp, CTok.RPAREN)) {
+        cp_missing(cp, "expected ')'")
+    }
+}
+
+//! the attribute list of an attribute that holds a bad byte or is not closed before the end of
+//! input, the cursor past its `((`, to clang's first error, as the RD parser's `attribute_list`
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-attributes")]
+def private attribute_list(var cp : CParser) {
+    while (!cp.failed) {
+        if (cp_accept(cp, CTok.COMMA)) {
+            continue
+        }
+        break if (cp.unit.toks[cp.pos].sym < 0)
+        var name = c_spelling(cp.unit, cp.pos)
+        if (length(name) > 4 && starts_with(name, "__") && ends_with(name, "__")) {
+            name = slice(name, 2, length(name) - 2)
+        }
+        let written = c_spelling(cp.unit, cp.pos)
+        cp.pos++
+        if (cp_accept(cp, CTok.LPAREN)) {
+            attribute_arguments(cp, name, written)
+        }
+        break if (cp_kind(cp) != int(CTok.COMMA))
+    }
+    for (_ in range(2)) {
+        if (!cp.failed && !cp_accept(cp, CTok.RPAREN)) {
+            cp_missing(cp, "expected ')'")
+        }
+    }
+    if (!cp.failed) {
+        cp_stop(cp, "expected ')'")
+    }
+}
+
+//! the argument of each `aligned` and `vector_size` of the attribute list of tokens `first` to
+//! `last` read as an assignment expression into `attribute_values`, as the RD parser reads it
+def private attribute_values_read(var cp : CParser; first, last : int) : bool {
+    let resume = cp.pos
+    var depth = 0
+    for (t in range(first, last)) {
+        let k = cp.unit.toks[t].kind
+        if (depth == 0 && (spells(cp.unit, t, "aligned") || spells(cp.unit, t, "__aligned__") || spells(cp.unit, t, "vector_size") || spells(cp.unit, t, "__vector_size__")) && t + 2 < last && cp.unit.toks[t + 1].kind == int(CTok.LPAREN) && cp.unit.toks[t + 2].kind != int(CTok.RPAREN)) {
+            cp.pos = t + 2
+            let n = c_assignment(cp)
+            return false if (cp.failed)
+            cp.attribute_values[t + 2] = n
+        }
+        depth += k == int(CTok.LPAREN) ? 1 : k == int(CTok.RPAREN) ? -1 : 0
+    }
+    cp.pos = resume
+    return true
+}
+
+//! `__attribute__((...))` at the cursor read whole, as the RD parser's `attribute` reads it: its
+//! node spanning its tokens to the `)` that balances the first `(`, -1 with the RD parser's error
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-attributes")]
+def private read_attribute(var cp : CParser) : int {
+    let at = cp.pos
+    cp.pos++
+    if (cp_kind(cp) == int(CTok.UNKNOWN)) {
+        cp_missing(cp, "expected '(' after 'attribute'")
+        return -1
+    } elif (cp_kind(cp) == int(CTok.LPAREN) && cp_kind(cp, 1) == int(CTok.UNKNOWN)) {
+        cp.pos++
+        cp_missing(cp, "expected '(' after '('")
+        return -1
+    } elif (cp_kind(cp) != int(CTok.LPAREN) || cp_kind(cp, 1) != int(CTok.LPAREN)) {
+        cp_fail(cp, "'((' after __attribute__")
+        return -1
+    }
+    let first = cp.pos
+    var last = -1
+    var depth = 0
+    var bad = false
+    if (closes_before_end(cp, first)) {
+        for (t in range(first, length(cp.unit.toks))) {
+            let k = cp.unit.toks[t].kind
+            bad = bad || k == int(CTok.UNKNOWN)
+            depth += k == int(CTok.LPAREN) ? 1 : k == int(CTok.RPAREN) ? -1 : 0
+            if (depth == 0) {
+                last = t
+                break
+            }
+        }
+    }
+    if (last < 0 || bad) {
+        cp.pos = first + 2
+        attribute_list(cp)
+        return -1
+    }
+    cp.pos = last + 1
+    return -1 if (!attribute_values_read(cp, first + 2, last - 1))
+    return c_lr_node(cp, CNode.ATTRIBUTE, at, 0, at, last)
+}
+
+//! the terminal of the attribute at token `t` in a declaration, read whole into `lx.tok`: among the
+//! specifiers, after a pointer's `*` or qualifiers, or around a declarator; true, `stopped` past an error
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-attributes")]
+def private attribute_token(var lx : CLrLexer; t, prev : int; var stopped : bool&) : bool {
+    let last = length(lx.nest) - 1
+    let top = lx.nest[last]
+    var kind = int(CLrTok.ATTRIBUTE)
+    if (top.part == CLrItem.START && top.kind != CLrNest.DECL_PAREN) {
+        lx.nest[last].attrs = true
+    } elif (!top.direct && (prev == int(CTok.STAR) || is_qualifier(prev))) {
+        kind = int(CLrTok.PTR_ATTRIBUTE)
+        lx.ptr_attr = true
+    }
+    let tk = lx.cp.unit.toks[t]
+    let n = read_attribute(lx.cp)
+    if (lx.cp.failed) {
+        lx.failed = true
+        lx.err = lx.cp.err
+        stopped = true
+        return true
+    }
+    lx.tok = CLrToken(kind = kind, line = tk.line, col = tk.col, index = t, node = n)
+    return true
+}
+
 //! the set `set` of storage classes with the one of kind `k` added, or -1 when C11 6.7.1p2 forbids
 //! the pair, as the RD parser's `with_storage` decides
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
@@ -597,10 +856,11 @@ def private refused_word(k : int) : string {
 //! `_Static_assert` in a declaration, `...` in a parameter list; -1 past an error, -2 for none
 def private lead_token(var lx : CLrLexer; t, k : int) : int {
     let last = length(lx.nest) - 1
-    return -2 if (lx.nest[last].specs)
+    return -2 if (lx.nest[last].specs || lx.nest[last].attrs)
     let decl = lx.nest[last].kind == CLrNest.DECL
     if (decl && k == int(CTok.EXTENSION)) {
         lx.nest[last].at = t + 1
+        lx.nest[last].ext = true
         return k
     } elif (decl && k == int(CTok.STATIC_ASSERT)) {
         lx.nest[last].part = CLrItem.DECLARATOR
@@ -673,10 +933,10 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
     if (!empty(what)) {
         stop_at(lx, t, "{what} is not parsed", true)
         return -1
-    } elif (!lx.nest[last].specs) {
+    } elif (!lx.nest[last].specs && !lx.nest[last].attrs) {
         fail_at(lx, t, decl ? "a declaration" : "a parameter declaration", decl ? "expected identifier or '('" : "expected parameter declarator")
         return -1
-    } elif (lx.nest[last].set == 0) {
+    } elif (lx.nest[last].set == 0 && !(decl && k == int(CTok.SEMI) && lx.nest[last].ext && !lx.nest[last].specs)) {
         if (k == int(CTok.UNKNOWN)) {
             stop_at(lx, t, decl ? "expected identifier or '('" : "type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", false)
         } else {
@@ -712,7 +972,18 @@ def private open_params(var lx : CLrLexer; t : int; either : bool) : int {
 //! the `(` at a declarator's start opens a nested declarator, as the RD parser's `nested_paren` decides
 def private nested_paren(lx : CLrLexer; t : int; either : bool) : bool {
     return true if (!either)
-    let tok = lx.cp.unit.toks[min(t + 1, lx.cp.last)]
+    var at = t + 1
+    while (at < lx.cp.last && lx.cp.unit.toks[at].kind == int(CTok.ATTRIBUTE)) {
+        at++
+        var depth = 0
+        while (at < lx.cp.last) {
+            let k = lx.cp.unit.toks[at].kind
+            at++
+            depth += k == int(CTok.LPAREN) ? 1 : k == int(CTok.RPAREN) ? -1 : 0
+            break if (depth == 0)
+        }
+    }
+    let tok = lx.cp.unit.toks[min(at, lx.cp.last)]
     let k = tok.kind
     return (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.UNKNOWN)
         || (k == int(CTok.IDENTIFIER) && !c_is_typedef(lx.cp, tok.sym)))
@@ -828,7 +1099,11 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     return false if (empty(lx.nest))
     let top = lx.nest[length(lx.nest) - 1]
     let k = kind_at(lx, t)
-    let prev = t > 0 ? kind_at(lx, t - 1) : int(CTok.EOF)
+    let prev = lx.ptr_attr ? int(CTok.STAR) : t > 0 ? kind_at(lx, t - 1) : int(CTok.EOF)
+    lx.ptr_attr = false
+    if (k == int(CTok.ATTRIBUTE) && (top.kind == CLrNest.PARAMS || top.kind == CLrNest.DECL_PAREN || (top.kind == CLrNest.DECL && top.part != CLrItem.VALUE))) {
+        return attribute_token(lx, t, prev, stopped)
+    }
     var kind = -2
     if (top.kind == CLrNest.IDLIST) {
         kind = idlist_token(lx, t, k, prev)
@@ -1147,11 +1422,12 @@ def c_lr_asm_prefix(cp : CParser; first, count : int) : int {
     return prefix
 }
 
-//! The init-declarator of declarator `d` with asm label `asm_name`, its name bound as the RD
-//! parser's `declaration` binds it right after it; -1 with the RD parser's refusal set for a
-//! function definition in a block, its `{` held, or an old-style identifier list.
+//! The init-declarator of declarator `d` with asm label `asm_name` and the attributes after it,
+//! `attrs`, its name bound as the RD parser's `declaration` binds it right after it; -1 with the RD
+//! parser's refusal set for a function definition in a block, its `{` held, or an old-style
+//! identifier list.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
-def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int) : int {
+def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1) : int {
     let ids = c_lr_identifier_list(lx.cp, d)
     let f = c_name_function(lx.cp.ast, d)
     if (lx.decl_index == 0 && f >= 0 && asm_name < 0 && lx.tok.kind == int(CTok.LBRACE) && (ids < 0 || ids == f) && !lx.decl_typedef) {
@@ -1162,5 +1438,7 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int) : int {
         return -1
     }
     c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx))
-    return c_lr_node(lx.cp, CNode.INIT_DECL, c_lr_start(lx.cp, d), 0, d, -1, asm_name)
+    let n = c_lr_node(lx.cp, CNode.INIT_DECL, c_lr_start(lx.cp, d), 0, d, -1, asm_name)
+    lx.cp.ast.nodes[n].d = attrs
+    return n
 }

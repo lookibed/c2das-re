@@ -12,7 +12,8 @@ require ../c_dump.das
 //! after the last, and each error's text and place.
 
 // the inputs of `test_c_parse_decl.das`'s declaration rows, a generated copy: that file exports no row
-// table; the last two read a typedef name and an ordinary one in parentheses in a parameter list
+// table; then a typedef name and an ordinary one in parentheses in a parameter list, and an
+// attribute in each place a declaration holds one, its refusals and its `aligned` argument
 let private ROWS = fixed_array(
     "static const int x;",
     "extern volatile unsigned long y;",
@@ -137,22 +138,32 @@ let private ROWS = fixed_array(
     "int x \{\}",
     "int x, f(void) \{\}",
     "void f(int (T));",
-    "void f(int (*)(T), int (x));")
+    "void f(int (*)(T), int (x));",
+    "int * __attribute__((x)) const p;",
+    "int * __attribute__((x)) __attribute__((y)) * const __attribute__((z)) p;",
+    "int (__attribute__((x)) *p);",
+    "void f(int __attribute__((x)) a, __attribute__((y)) int b);",
+    "void f(int (__attribute__((x)) *)(int));",
+    "void f(int * __attribute__((x)));",
+    "__extension__ __attribute__((x));",
+    "__attribute__((x));",
+    "int x __attribute__((aligned(sizeof(T))));",
+    "int x __attribute__((aligned(+)));",
+    "int x __attribute__((vector_size(16), aligned));",
+    "int x __attribute__((availability(macos, introduced=10.4)));",
+    "int x __attribute__((section(1)));",
+    "int x __attribute__(x);",
+    "int x __attribute__((x)) = 1, y __attribute__((y)) = 2;",
+    "typedef int U __attribute__((aligned(8))); U u;",
+    "void f(int T __attribute__((aligned(sizeof(T)))));",
+    "int __attribute__((x)) T;",
+    "T __attribute__((x)) y;",
+    "int (x __attribute__((y)));")
 
-// the rows whose forms the grammar does not read yet - an attribute, `_Alignas` - and the built
+// the rows whose forms the grammar does not read yet - `_Alignas` - and the built
 // `typeof` row: each asserted to differ, so a row the grammar comes to read leaves this list
 let private PENDING = fixed_array(
-    "_Alignas(16) int al; _Alignas(T) char c;",
-    "__attribute__((unused)) static int u;",
-    "char *s __asm__(\"real\" \"_name\") __attribute__((unused));",
-    "int a, __attribute__((x)) b __attribute__((y));",
-    "void k(int x __attribute__((unused)));",
-    "void n(void) __attribute__((noreturn));",
-    "int x __attribute__((u);",
-    "__attribute__((section(\"x\") int g = 5;",
-    "int g __attribute__((cold, unused = 5;",
-    "int g __attribute__((aligned(4) = 5;",
-    "int a, __attribute__((x)) __attribute__((y)) b __attribute__((z));")
+    "_Alignas(16) int al; _Alignas(T) char c;")
 
 // the inputs of `test_c_parse_decl.das`'s rows built by interpolation: the nesting bound
 def private built_rows() : array<string> {

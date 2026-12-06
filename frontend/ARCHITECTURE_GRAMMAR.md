@@ -211,9 +211,27 @@ identifier list when a token after the declarator is refused before the reductio
 checks are `array_context`'s: a declaration's at its declarator (`dtor`), a parameter's at its
 parameter (`c_lr_param_array_context`).
 
-Not read yet: attributes, `_Alignas`, `typeof`, `struct`/`union`/`enum` specifiers, `_Atomic(...)`
-past its refusal and the pragma annotations among specifiers; a declaration holding one differs
-from the RD parser's.
+Not read yet: `_Alignas`, `typeof`, `struct`/`union`/`enum` specifiers, `_Atomic(...)` past its
+refusal and the pragma annotations among specifiers; a declaration holding one differs from the RD
+parser's.
+
+## Attributes in a declaration {#c-lr-attributes}
+
+An `__attribute__((...))` is one token to the grammar: the lexer adapter reads it whole where a
+declaration's bracket is on top (`attribute_token`), as the RD parser's `attribute` reads it - the
+tokens to the `)` that balances its first `(` in one `ATTRIBUTE` node, the argument of each
+`aligned` and `vector_size` read into `attribute_values` by `c_assignment`, and an attribute that
+holds a bad byte or is not closed read by `attribute_list` to clang's first error. Where it stands
+decides its terminal, so the grammar has no conflict for it: among the specifiers it is `ATTRIBUTE`
+and a `spec`; right after a declarator's `*` or a pointer qualifier, or after such an attribute,
+`PTR_ATTRIBUTE`, one of the pointer's qualifiers; elsewhere `ATTRIBUTE` in an `attrs` run - after a
+declarator and its asm label (`decl_head`, the init-declarator's `d`), before a declarator after
+the first (`init_decls`, ahead of those after it, as `init_declarator`'s `before`), after a
+nested declarator's `(` (`D_PAREN`'s `b`) and after a parameter's declarator (`PARAM`'s `c`).
+`nested_paren` decides a parameter's `(` by the first token past the attributes after it. A
+declaration of attributes alone ends at its `;` after `__extension__`, and is the untyped refusal
+without it. The arguments of an attribute are read by the RD parser's `c_assignment` and, for a
+type-argument attribute, `c_type_name` - the attribute's bridge.
 
 ## Wording a refused token {#c-lr-errors}
 
