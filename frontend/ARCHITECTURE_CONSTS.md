@@ -83,9 +83,20 @@ member of one, an element at a constant index, a pointer step from one, a string
 a file-scope compound literal whose items are constants (a block's is automatic), and an address
 as an integer of the pointer's width. A read of a variable, a call, an effect, an integer division
 by zero and the address of a parameter, an automatic object (`CId.automatic`) or a thread-local
-one (`CId.thread_local`) are invalid C, each told by the reference's own identifier
-(`CTypes.no_address_refs`), since a parameter can spell a file static's C-IR name;
-what the builder cannot decide - a const object's value, an address narrowed - is refused.
+one (`CId.thread_local`), a comma over one of those, and the difference of two objects' addresses
+are invalid C, each told by the reference's own identifier (`CTypes.no_address_refs`), since a
+parameter can spell a file static's C-IR name. Clang's error names the part its walk stops at: a
+list's first failing item, a file-scope compound literal's (under `&` too), through parentheses and
+a conversion that keeps the type (a read, a null pointer, a cast to the same type); a conversion
+that changes the type is the part named, placed at the first token of the expression it converts
+(`CTypes.expr_starts`, an enclosing parenthesis included); another part's place is the token
+`CTypes.expr_toks` holds for its node (an operator's, a member name's, else the expression's first).
+What the builder cannot decide - a const object's value, an address narrowed - is refused.
+Inside a static initializer a compound literal's array size folds as GNU folds it
+(`CSizeSite.COMPOUND_LITERAL`; clang's compound-literal error at its `(` where it does not fold), a
+cast's type name stands where a variable-length array may (clang takes a cast to a variably modified
+type unfolded, which the builder refuses: spec: docs/very-detailed-plan.md:33), and a `sizeof` of a
+variable-length type is clang's constant-initializer error at the item.
 
 ## 77. A `case` value {#c-consts-case}
 
@@ -143,3 +154,22 @@ of the item stays as written. An enumerator, a case label and an array size take
 already. An automatic shift computed at run time stays as written: clang's code there has no
 defined value.
 
+## 122. Pointer values in a folded size {#c-consts-pointer-values}
+
+Where an array size is folded as GNU's extension folds it (`CTypes.folds_consts`), clang's evaluator
+reads a pointer as a value: null, or a base object and a byte offset into it (`CPointerValue`). The
+bases are an object of static storage, a function and a string literal; an automatic or thread-local
+object's address is no value. A `const` pointer's initializer, and a pointer item of a `const`
+aggregate, are recorded as such values (`c_const_init`), so a read of one gives its value, and an
+item its initializer leaves out is null. A non-`const` or `volatile` pointer, or one with no
+initializer, is no value, and the size stays clang's error.
+
+A value is used where clang's evaluator uses it: as a truth value (`!`, `&&`, `||`, a `?:`
+condition, a conversion to `_Bool`) it is true when it is not null; converted to an integer only
+null folds, to 0, and an address is clang's error. Pointer arithmetic moves the offset by the
+pointee's size. `==` and `!=` compare two pointers into one object by offset, and two distinct
+objects as unequal unless one pointer is one past its object's end; `<`, `<=`, `>`, `>=` and `-`
+fold only within one object. A read through a value - `*p`, `p[i]`, `p->m` - walks the base
+object's type down to the scalar item the offset names and reads it as a `const` object's member or
+element is read: a string literal's byte, a `const` scalar, an item of a `const` aggregate, a
+union's initialized member only; any other read, or one out of the object's bounds, does not fold.

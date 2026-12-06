@@ -266,7 +266,7 @@ def private place(var r : CIr; var p : CParser; var stack : array<Frame>; n : in
     } else {
         if (is_record(r, st) && !is_string) {
             if (typed == null) {
-                typed = c_expr(r, p, n)
+                typed = item_expr(r, p, n)
                 return false if (typed == null)
             }
             if (unq(r, typed.t) == unq(r, st)) {
@@ -463,6 +463,15 @@ def private size_flexible(var r : CIr; var x : CirExpr?) {
     }
 }
 
+// initializer item expression node `n` typed; a static initializer's size error names the item
+// (probe: `int a[2] = { 1, sizeof(int[n]) };` at `sizeof`)
+def private item_expr(var r : CIr; var p : CParser; n : int) : CirExpr? {
+    let site = c_size_site(r, r.size_site, r.size_site == CSizeSite.STATIC_INIT ? p.ast.nodes[n].tok : r.size_site_tok)
+    var x = c_expr(r, p, n)
+    c_size_site_leave(r, site)
+    return x
+}
+
 //! The initializer node `init` of an object of pool type `t`, converted as C11 6.7.9 says and
 //! shaped as clang's semantic form: a character array's string literal, braced or not, typed as
 //! the array; an aggregate's list by `aggregate_list`; a scalar's value, braced or not, by
@@ -480,7 +489,7 @@ def c_initializer(var r : CIr; var p : CParser; init, t : int) : CirExpr? {
         }
         return s
     } elif (n.kind != CNode.INIT_LIST) {
-        var x = c_expr(r, p, init)
+        var x = item_expr(r, p, init)
         return x == null ? null : c_assigned(r, p, x, t, n.tok)
     }
     let first = n.a
@@ -561,7 +570,9 @@ def c_compound_literal(var r : CIr; var p : CParser; n : int) : CirExpr? {
 // `c_compound_literal`'s work, where no flexible array member takes a value
 def private compound_literal(var r : CIr; var p : CParser; n : int) : CirExpr? {
     let node = p.ast.nodes[n]
+    let site = c_size_site(r, CSizeSite.COMPOUND_LITERAL, node.tok)
     var t = c_type_name_type(r, p, node.a)
+    c_size_site_leave(r, site)
     return null if (t < 0)
     if (r.pool[unq(r, t)].k == "array" && r.pool[unq(r, t)].count < 0) {
         let count = c_initializer_count(r, p, node.b, r.pool[unq(r, t)].elem)

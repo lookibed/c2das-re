@@ -82,23 +82,24 @@ typedef it does not type, whose own refusal follows the message.
 ## 26. Declarators {#c-types-declarators}
 
 A declarator is read inside-out over its tree (`ARCHITECTURE_PARSER.md` section 17): a pointer
-points at what is built so far, an array holds it, a function returns it with its parameters'
-types. A parameter's type is adjusted (C11 6.7.6.3p7-8): an array, an array of unknown size and a
-function at the end of its declarator are pointers to the element and to the function, and a
-typedef of an array or function type used with no declarator of its own adjusts the same way. The
-array is then never used, as clang's parameter types are the adjusted ones.
+points at what is built so far, an array holds it, a function returns it with its parameters' types.
+A parameter's type is adjusted (C11 6.7.6.3p7-8) as clang's parameter types are: an array, an array
+of unknown size and a function at the end of its declarator, or a typedef of an array or function
+type used with no declarator of its own, are pointers to the element and to the function.
 
-An array's size is an integer constant expression (C11 6.6) from 0 to 2^31 - 1, evaluated by the
-unit's one evaluator: `CTypes.fold`, which the walk sets to `c_exprs.das`'s `c_fold_node`
-(`ARCHITECTURE_EXPRS.md` section 41), so array sizes, index designators and `case` labels fold
-alike. A constant below 0 is clang's error where its Sema reads the declarator, a parameter's
-array too though it becomes a pointer: "'<name>' declared as an array with a negative size" at the
-size, "array size is negative" for an abstract declarator (`size_not_negative`); one past 2^31 - 1
-is refused. Any other size - a variable one, which the spec leaves out of scope - is refused, and so is
-`[*]` under a declarator; only while a loop-hint count is typed (`CTypes.variable_sizes`) does a
-variable size give count `C_VARIABLE_COUNT`, for clang's check of the count to reject
-(`ARCHITECTURE_CONSTS.md` section 109). An array with no size is count -1 unless its initializer sizes it (section
-27) or it is a tentative definition the unit's end completes.
+An array's size is an integer constant expression (C11 6.6) from 0 to 2^31 - 1, folded by the one
+evaluator `CTypes.fold` (`c_fold_node`, section 41). A constant below 0 is clang's error, a parameter's
+array's too: "'<name>' declared as an array with a negative size" at the size, "array size is negative"
+for an abstract one (`size_not_negative`); one past 2^31 - 1 is refused. A variable size (out of scope)
+and `[*]` under a declarator are refused, but where no variable-length array may stand clang folds the
+size as GNU does (`const` integer objects, commas: `folds_consts`) through pointers and variable-length
+arrays only, never a function or a constant-size array (`size_holder`), or gives its error, a negative
+fold's too, at the site `CTypes.size_site` names (file scope, typedef, block `extern`/`static`, member,
+static initializer), worded for the site and the declarator's end (`size_site_error`); a parameter list
+clears the site; a floating size has its own error (`size_not_integer`). A type name in the size
+(`in_array_size`), a loop-hint count and a specifier's `typeof` type name (`variable_sizes`) take one as
+`C_VARIABLE_COUNT` (section 109), the last the site's error at the first declarator's name. An array
+with no size is count -1 unless its initializer (section 27) or, a tentative definition, the unit's end sizes it.
 
 ## 27. Initializers and expression types {#c-types-arrays}
 
@@ -114,10 +115,9 @@ concatenation's first literal as clang places it, and any other initializer of a
 A file-scope declaration with no initializer and no `extern` is a tentative definition (C11
 6.9.2): clang completes the last such definition of an array of unknown size to one element at the
 unit's end, and Dumper A reads that type at the declaration. So the builder gives the declaration
-`T[1]` when no later declaration of the name defines it, and keeps the size unknown when a later
-one does (with a size, an initializer, or tentatively); a later `extern` declaration with no size
-changes nothing, and one with a size is refused (the completion it makes waits for the Aggregates
-phase).
+`T[1]` when no later declaration of the name defines it, and keeps the size unknown when a later one
+does (with a size, an initializer, or tentatively); a later `extern` declaration with no size changes
+nothing, and one with a size is refused (the completion it makes waits for the Aggregates phase).
 
 ## 28. The own libc headers {#c-types-library}
 
