@@ -140,6 +140,9 @@ the value went through `int(e)` first. A 64-bit target of an enum whose underlyi
 unsigned (an enumerator past INT_MAX) takes `uint` first, `uint64(uint(m))`, since the direct
 conversion would extend the stored high bit as a sign; a floating target takes the promoted
 integer, `double(int(e))` and `double(uint(m))`, since das has no enum-to-float conversion.
+The other way, a floating value converted into an enum whose underlying type is unsigned goes
+through that type, `enum_from_int(type<U>, int(uint(d)))`: C converts 3e9 to 3000000000, where
+das's `int(d)` would saturate at INT_MAX + 1.
 
 ### Long lines {#long-lines}
 

@@ -1428,8 +1428,7 @@ def private assignment_text(var em : Emitter; tu : CirTu; x : CirExpr; loc : Cir
     }
     if (kind_of(tu, x.a.t) == "enum") {
         let sum = "{enum_to_integer(tu, x.a.t, lhs.text, wide)} {spelled} {wrap(rhs, prec + 1)}"
-        let as_int = wide == "int" ? sum : "int({sum})"
-        return "{lhs.text} = {int_to_enum(em, tu, x.a.t, as_int)}"
+        return "{lhs.text} = {int_to_enum(em, tu, x.a.t, enum_bits(tu, x.a.t, sum, wide))}"
     }
     if (is_c_bool(tu, x.a.t)) {
         // C computes `b op= v` in the promoted type and stores the truth of the result
@@ -2549,6 +2548,20 @@ def private wrap_operand(var em : Emitter; tu : CirTu; side : CirExpr const?; t 
     return side.a.t == t ? e : value("{das_type(em, tu, t, loc)}({e.text})", PREC_PRIMARY)
 }
 
+// the int bits `enum_from_int` takes for value `text` of das type `from` converted into enum `t`:
+// a floating value converts to the enum's underlying type first, `uint` for an unsigned one,
+// since C converts to that type and das's `int(d)` saturates past INT_MAX
+[arch(at="ARCHITECTURE_EMITTER_TEXT.md#enum-conversions")]
+def private enum_bits(tu : CirTu; t : int; text, from : string) : string {
+    if (from == "int") {
+        return text
+    }
+    if ((from == "float" || from == "double") && !tu.types[t].is_signed) {
+        return "int(uint({text}))"
+    }
+    return "int({text})"
+}
+
 // `enum_from_int(type<E>, i)` over an int-typed spelling, C's implicit int-to-enum conversion
 def private int_to_enum(var em : Emitter; tu : CirTu; t : int; i : string) : string {
     em.requires |> insert("c_runtime/enum_from_int")
@@ -2600,7 +2613,7 @@ def private emit_enum_cast(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirL
         }
     }
     let source = enum_as_int(to_int(em, emit_expr(em, tu, x.a, loc)), tu, x.a.t)
-    let i = das_type(em, tu, x.a.t, loc) == "int" || kind_of(tu, x.a.t) == "enum" ? source.text : "int({source.text})"
+    let i = kind_of(tu, x.a.t) == "enum" ? source.text : enum_bits(tu, x.t, source.text, das_type(em, tu, x.a.t, loc))
     return value(int_to_enum(em, tu, x.t, i), PREC_PRIMARY)
 }
 

@@ -555,6 +555,12 @@ def p2_enum_fixtures(t : T?) {
         has_text(t, text, "p[int(t)]")
         has_text(t, text, "fixed_array(neg.N_HIGH, enum_from_int(type<neg>, 0))")
     }
+    t |> run("a double or float converted into an enum with an unsigned underlying type goes through `uint`, as C converts to that type: 3e9 by a cast, an implicit conversion, a static, a return, an argument, a ternary, `+=` and `*=`; a signed enum, integer and `_Bool` sources and the enum read back as a double, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "enum_float_unsigned", text)
+        has_text(t, text, "enum_from_int(type<U>, int(uint(c_volatile_load(enum_float_unsigned__d))))")
+        has_text(t, text, "enum_from_int(type<S>, int(c_volatile_load(enum_float_unsigned__dn)))")
+    }
     t |> run("two functions' block enums of one tag are each block's own enum") @(t : T?) {
         converts(t, "same_tag", "static int f(void) \{ enum e \{ A = 1 \}; return A; \}\nstatic int g(void) \{ enum e \{ B = 2 \}; return B; \}\nint main(void) \{ return f() + g(); \}\n")
         var out : string

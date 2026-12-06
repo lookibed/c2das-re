@@ -275,6 +275,11 @@ def test_dumper_c_param_size_effects(t : T?) {
     matches_native(t, "param_size_effects")
 }
 
+[test(description = "a double or float converted into an enum with an unsigned underlying type through Dumper C keeps the value C's conversion to that type gives, at every conversion site", timeout = 600)]
+def test_dumper_c_enum_float_unsigned(t : T?) {
+    matches_native(t, "enum_float_unsigned")
+}
+
 // the error Dumper C gives unit `text`, written as `<name>` under the test folder, when Dumper A
 // refuses it too, else what each gives
 def private both_refuse(name, text : string) : string {
