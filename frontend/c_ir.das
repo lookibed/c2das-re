@@ -54,6 +54,8 @@ def c_ir_open(var r : CIr; target : CirTarget; library_dir : string; program_dir
     r.fn_all_locals |> clear()
     r.fn_extern_names |> clear()
     r.fn_name = ""
+    r.fn_def = -1
+    r.fn_type = -1
 }
 
 // the place of token `tok` in the C-IR: where clang's expansion location puts it in the file as
@@ -1533,6 +1535,17 @@ def private old_style_param(p : CParser; f, i : int) : int {
     return param
 }
 
+// the pool types the parameters of function declarator `f` are declared with, into `r.fn_params`
+def private declared_parameters(var r : CIr; p : CParser; f : int) {
+    r.fn_params |> clear()
+    var param = p.ast.nodes[f].b
+    while (param >= 0) {
+        let sym = c_declarator_name(p.ast, p.ast.nodes[param].b)
+        r.fn_params |> push(sym >= 0 ? (r.ids?[sym] ?? CId(t = -1, old_style = -1)).t : -1)
+        param = p.ast.nodes[param].next
+    }
+}
+
 [arch(at="ARCHITECTURE_TYPES.md#c-types-order")]
 def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     let n = p.ast.nodes[def_node]
@@ -1574,6 +1587,8 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
         c_ir_bind(r, sym, fid)
     }
     function_names(r, p, name, f, n.d, names)
+    r.fn_def = def_node
+    r.fn_type = t
     c_ir_open(r)
     c_types_scope_open(r)
     var ok = true
@@ -1582,6 +1597,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
         ok = old_style_parameters(r, p, n, f, cd.params, typed, names, aligned, entry)
     } else {
         ok = parameters(r, p, f, cd.params, entry, true)
+        declared_parameters(r, p, f)
     }
     r.ret = r.pool[t].ret
     r.fn_variadic = r.pool[r.unqualified[t]].variadic

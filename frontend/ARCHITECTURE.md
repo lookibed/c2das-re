@@ -16,7 +16,7 @@ type table built from the parser's tree (`ARCHITECTURE_TYPES.md`, sections 24 to
 expressions with their conversions and the unit's C-IR walk (`ARCHITECTURE_EXPRS.md`, sections 38 to
 45), names and places (`ARCHITECTURE_NAMES.md`, 86-88), records and enums (`ARCHITECTURE_RECORDS.md`,
 61-67), initializers (`ARCHITECTURE_INITS.md`, 68-72, 78), constants (`ARCHITECTURE_CONSTS.md`, 73-77),
-the rest of Dumper A's subset (`ARCHITECTURE_SUBSET.md`, 123-127), the C-IR byte diff (`ARCHITECTURE_DIFF.md`, 89), the layout (`ARCHITECTURE_LAYOUT*.md`, 79-85); no converter pass calls them yet.
+the rest of Dumper A's subset (`ARCHITECTURE_SUBSET.md`, 123-128), the C-IR byte diff (`ARCHITECTURE_DIFF.md`, 89), the layout (`ARCHITECTURE_LAYOUT*.md`, 79-85); no converter pass calls them yet.
 
 ## 1. File charters
 

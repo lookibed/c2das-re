@@ -224,3 +224,55 @@ def test_jmp_buf_shapes(t : T?) {
     t |> equal(subset_of(JMP + "jmp_buf e; int f(void) \{ return e->m; \}"), "error: t.c:1:139: a member of glibc's `jmp_buf` is not typed yet, which Dumper A holds as an opaque record")
     t |> equal(subset_of(JMP + "unsigned long n = __alignof__(jmp_buf);"), "error: t.c:1:125: an alignment of glibc's `jmp_buf` is not typed yet, which Dumper A holds as a 4-byte record")
 }
+
+// the bytes of every string literal the functions of unit `text` return or evaluate, in order, joined by ` ; `
+def private literal_texts(text : string; msvc : bool = false) : string {
+    var p : CParser
+    c_parser_open_text(p, text, "t.c", msvc)
+    let u = c_unit(p)
+    return "parse error: {p.err}" if (p.failed)
+    var r = new CIr
+    c_ir_open(*r, msvc ? target_llp64_msvc() : target_lp64_linux(), "")
+    var out : array<string>
+    if (c_ir_unit(*r, p, u)) {
+        for (d in r.tu.decls) {
+            if (d.k == "func") {
+                for (st in d.body.body) {
+                    var x = st.e
+                    while (x != null && x.e == "cast") {
+                        x = x.a
+                    }
+                    if (x != null && x.e == "str_lit") {
+                        out |> push(join([for (ch in x.bytes); ch == uint8(0) ? "" : to_char(int(ch))], ""))
+                    }
+                }
+            }
+        }
+    } else {
+        out |> push("error: {r.err}")
+    }
+    let listed = join(out, " ; ")
+    delete_tu(r.tu)
+    unsafe {
+        delete r
+    }
+    return listed
+}
+
+[test(description = "__func__ and __FUNCTION__ are the string literal of the function's C name typed const char[N], at file scope the empty one as clang has it; __PRETTY_FUNCTION__ the function's signature as clang prints it, refused where that text holds a spelling the pool loses")]
+def test_function_name(t : T?) {
+    t |> equal(subset_of("const char *f(void) \{ return __FUNCTION__; \}"), "f:fn()() ; return ArrayToPointerDecay<char*>(str<char[2]>)")
+    t |> equal(subset_of("const char *s = __func__;"), "s:char*=ArrayToPointerDecay<char*>(str<char[1]>)")
+    t |> equal(subset_of("unsigned long f(void) \{ return sizeof(__func__); \}"), "f:fn()() ; return sizeof<unsigned long>=2")
+    t |> equal(literal_texts("static const char *gg(void) \{ return __func__; \} const char *f(int a) \{ return __PRETTY_FUNCTION__; \} const char *h() \{ return __PRETTY_FUNCTION__; \}"),
+               "gg ; const char *f(int) ; const char *h()")
+    t |> equal(literal_texts("const char *g(void) \{ return __PRETTY_FUNCTION__; \} const char *k(int a, ...) \{ return __PRETTY_FUNCTION__; \} const char *o(a) int a; \{ return __PRETTY_FUNCTION__; \}"),
+               "const char *g(void) ; const char *k(int, ...) ; const char *o()")
+    t |> equal(literal_texts("struct S \{ int x; \}; const char *m(struct S *p, char c[3], const volatile int q, char *const w) \{ return __PRETTY_FUNCTION__; \}"),
+               "const char *m(struct S *, char *, const volatile int, char *const)")
+    t |> equal(literal_texts("const char *v(int (*fp)[2], long double *q, unsigned char z) \{ return __PRETTY_FUNCTION__; \}"), "const char *v(int (*)[2], long double *, unsigned char)")
+    t |> equal(subset_of("const char *v(int (*fp)(void)) \{ return __PRETTY_FUNCTION__; \}"),
+               "error: t.c:1:41: '__PRETTY_FUNCTION__' of a function whose signature spells a typedef name, `typeof`, a function type or a record body is not typed yet, the pool keeping no such spelling")
+    t |> equal(subset_of("typedef int T; const char *f(T a) \{ return __PRETTY_FUNCTION__; \}"),
+               "error: t.c:1:44: '__PRETTY_FUNCTION__' of a function whose signature spells a typedef name, `typeof`, a function type or a record body is not typed yet, the pool keeping no such spelling")
+}

@@ -152,6 +152,9 @@ struct CTypes {
     fn_all_locals : table<string>           //!< the parameter and variable names of the function being read, renames included
     fn_extern_names : table<string>         //!< the names its block-scope `extern` declarations and prototypes declare
     fn_name : string                        //!< the C name of the function being read
+    fn_def : int = -1                       //!< the node of the function definition being read
+    fn_type : int = -1                      //!< its pool function type
+    fn_params : array<int>                  //!< its parameters' pool types as declared, qualifiers kept; -1 for an unnamed one
     fold : function<(var b : CTypes; var p : CParser; n : int; var v : int64&) : bool> //!< an integer constant expression's value; null for none
     prior : table<int; int>         //!< an ordinary name declared at file scope, or `extern`, to its (composite) pool type
     prototyped : table<int; bool>   //!< such a name whose function type has a prototype

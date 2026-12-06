@@ -2025,6 +2025,92 @@ def private type_name_expr(var r : CIr; var p : CParser; node : CNodeRec; n : in
     return invoke(r.compound_literal, r, p, n)
 }
 
+// `__func__`, `__FUNCTION__` or `__PRETTY_FUNCTION__` at node `node`: clang's predefined array of
+// the enclosing function's C name or of its signature as clang prints it (`pretty_signature`),
+// typed `const char[N]`; outside a function the empty array, as clang has it
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-func-name")]
+def private function_name(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? {
+    var text = ""
+    if (!empty(r.id_marks) && r.fn_def >= 0) {
+        text = c_spelling(p.unit, node.a) == "__PRETTY_FUNCTION__" ? pretty_signature(r, p) : r.fn_name
+        if (empty(text)) {
+            c_refuse(r, p, node.tok, "'__PRETTY_FUNCTION__' of a function whose signature spells a typedef name, `typeof`, a function type or a record body",
+                     ", the pool keeping no such spelling")
+            return null
+        }
+    }
+    var x = new CirExpr(e = "str_lit")
+    peek_data(text) $(bytes) {
+        for (ch in bytes) {
+            x.bytes |> push(ch)
+        }
+    }
+    x.bytes |> push(uint8(0))
+    x.t = c_array(r, c_qualified(r, c_builtin(r, "char"), C_CONST), length(x.bytes))
+    return x
+}
+
+// the signature of the function being read as clang's `__PRETTY_FUNCTION__` prints it: its result
+// type around its C name and parameter types; "" where the definition's tokens before its body
+// spell what the pool does not keep (a typedef name, `typeof`, a record body) or a part is a
+// function type, whose prototype the pool does not keep either
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-func-name")]
+def private pretty_signature(var r : CIr; var p : CParser) : string {
+    let n = p.ast.nodes[r.fn_def]
+    for (t in range(n.tok, p.ast.nodes[n.d].tok)) {
+        let tok = p.unit.toks[t]
+        return "" if (tok.kind == int(CTok.TYPEOF) || tok.kind == int(CTok.LBRACE) || tok.sym >= 0 && key_exists(r.typedefs, tok.sym))
+    }
+    let f = c_name_function(p.ast, p.ast.nodes[n.b].a)
+    assume fn = r.pool[r.unqualified[r.fn_type]]
+    var params = ""
+    if (p.ast.nodes[f].op == 2 || p.ast.nodes[f].op == 0 && p.ast.nodes[f].b < 0) {
+        params = ""
+    } elif (empty(fn.params) && !fn.variadic) {
+        params = "void"
+    } else {
+        params = join([for (q, i in fn.params, count()); clang_type_text(r, declared_as(r, q, i), "")], ", ")
+        params += fn.variadic ? (empty(fn.params) ? "..." : ", ...") : ""
+    }
+    let text = clang_type_text(r, fn.ret, "{r.fn_name}({params})")
+    return find(text, "?") >= 0 ? "" : text
+}
+
+// parameter `i` of pool type `q` with the qualifiers its declaration gives it, which clang prints
+def private declared_as(var r : CIr; q, i : int) : int {
+    let declared = i < length(r.fn_params) ? r.fn_params[i] : -1
+    return declared < 0 ? q : c_qualified(r, q, r.quals[declared])
+}
+
+// pool type `t` declaring `inner` as clang's type printer writes it: qualifiers first, a pointer's
+// `*` and an array's `[N]` around `inner`, parenthesised where the next part binds tighter; `?` in
+// the text for a function type
+def private clang_type_text(r : CIr; t : int; inner : string) : string {
+    let u = r.unqualified[t]
+    let q = r.quals[t]
+    var quals = ""
+    for (w in [(C_CONST, "const"), (C_VOLATILE, "volatile"), (C_RESTRICT, "restrict")]) {
+        if ((q & w._0) != 0) {
+            quals += empty(quals) ? w._1 : " {w._1}"
+        }
+    }
+    assume ty = r.pool[u]
+    if (ty.k == "ptr") {
+        let gap = !empty(quals) && !empty(inner) ? " " : ""
+        let star = "*{quals}{gap}{inner}"
+        let to = r.pool[r.unqualified[ty.to]].k
+        return clang_type_text(r, ty.to, to == "array" || to == "func" ? "({star})" : star)
+    } elif (ty.k == "array") {
+        let count = ty.count > 0 ? "{ty.count}" : ""
+        return clang_type_text(r, ty.elem, "{inner}[{count}]")
+    } elif (ty.k == "func") {
+        return "?"
+    }
+    let spell = ty.k == "struct" || ty.k == "union" || ty.k == "enum" ? "{ty.k} {ty.name}" : ty.spell
+    let base = empty(quals) ? spell : "{quals} {spell}"
+    return empty(inner) ? base : "{base} {inner}"
+}
+
 let private CHOOSE_EXPR = "__builtin_choose_expr"
 
 // `__builtin_choose_expr(c, a, b)` of call node `node`: the operand the integer constant `c`
@@ -2191,6 +2277,8 @@ def private expr_node(var r : CIr; var p : CParser; n : int) : CirExpr? {
         return type_name_expr(r, p, node, n)
     } elif (kind == CNode.VA_ARG) {
         return va_arg(r, p, node)
+    } elif (kind == CNode.FUNC_NAME) {
+        return function_name(r, p, node)
     } elif (kind == CNode.OFFSETOF || kind == CNode.TYPES_COMPATIBLE || kind == CNode.ALIGNOF_TYPE || kind == CNode.ALIGNOF_EXPR) {
         return invoke(r.constant_expr, r, p, n)
     }
