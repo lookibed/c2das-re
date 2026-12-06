@@ -857,7 +857,7 @@ def private surviving_place(place : string; list_items : table<int; array<Placed
             }
             k = items[k].parent
         }
-        sort(spans) $(a, b) => a.range_level < b.range_level
+        sort(spans) <| cmp_by(_.range_level)
         var inscope parts <- place_parts(own.path)
         if (first_free(parts, spans, 0, items, item + 1)) {
             kept = "{slice(place, 0, list_end + 1)}{joined_place(parts)}{slice(place, item_at)}"
@@ -868,11 +868,12 @@ def private surviving_place(place : string; list_items : table<int; array<Placed
 
 // the place positions `parts` spell (`padded`)
 def private joined_place(parts : array<int64>) : string {
-    var path = ""
-    for (part in parts) {
-        path += "{padded(part)}."
+    return build_string() $(var writer) {
+        for (part in parts) {
+            writer |> write(padded(part))
+            writer |> write(".")
+        }
     }
-    return path
 }
 
 // the first place in the object's order, from `parts` on, that ranges `spans[at:]` span (each
