@@ -1620,6 +1620,7 @@ def private constant_value(var b : CTypes; var p : CParser; n : int; what : stri
         refuse(b, p, p.ast.nodes[n].tok, "an {what} other than an integer constant expression")
         return -2
     } elif (v < 0l || v > 2147483647l) {
+        // queue row 131: a size clang takes past 2^31 - 1, folded or constant, up to the address space
         refuse(b, p, p.ast.nodes[n].tok, "an {what} below 0 or past 2^31 - 1")
         return -2
     }
