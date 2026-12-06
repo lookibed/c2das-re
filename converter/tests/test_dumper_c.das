@@ -2057,6 +2057,68 @@ def test_startup_sections_both_dumpers(t : T?) {
     t |> success(find(a_verdict("startup_a_escape_text.c", "{k}__attribute__((section(\".init\\x5f\" \"array\"))) void (*fp)(void) = k;{m42}"), "error: invalid escape sequence '\\x5f' in an unevaluated string literal") >= 0, "clang's escape error")
 }
 
+[test(description = "a definition's parameter sizes with an effect - calls, ++, assignments, comma and ?:, `static` and qualifiers, a prototype elsewhere, K&R definitions, a function returning a function pointer, an earlier parameter, a global a later parameter or a K&R declaration shadows - give one C-IR through Dumper A and Dumper C: the entry statements at the body's `\{`, in parameter order, the renamed parameter, main's fixture whole; a size naming its own function or parameter refused by both where clang errs", timeout = 1200)]
+def test_param_size_effects_both_dumpers(t : T?) {
+    let prelude = "#include <stdio.h>\nstatic int r = 42;\nstatic int t(int k) \{ r = r * 10 + k; return 1; \}\n"
+    // probes: records fix-silent-122 s1 (m01-m18) and r126 (p03-p25, q1-q6, c_a-c_h), linux; queue rows 122 and 126
+    for (row in [("m01_call", "static int h(void) \{ r += 101; return 1; \}\nstatic int f(int a[h()]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("m02_incdec", "static int f(int n, int a[n++]) \{ return n + a[0]; \}\nstatic int g(int n, int a[n = 7]) \{ return n + a[0]; \}\nint main(void) \{ int b[9] = \{0\}; printf(\"%d %d\\n\", f(3, b), g(1, b)); return 0; \}"),
+                 ("m03_comma_ternary", "static int x = 1;\nstatic int f(int a[(t(1), 2)]) \{ return a[0]; \}\nstatic int g(int a[x ? t(2) : t(3)]) \{ return a[0]; \}\nint main(void) \{ int b[3] = \{0\}; f(b); g(b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("m04_earlier_param", "static int g(int n) \{ r += n; return 1; \}\nstatic int f(int n, int a[g(n)]) \{ return a[0]; \}\nint main(void) \{ int b[3] = \{0\}; f(5, b); f(7, b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("m05_static_const", "static int f(int a[static t(1)]) \{ return a[0]; \}\nstatic int g(int a[const t(2)]) \{ return a[0]; \}\nstatic int k(int a[volatile restrict t(3)]) \{ return a[0]; \}\nint main(void) \{ int b[3] = \{0\}; f(b); g(b); k(b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("m08_star_proto", "static int h(void) \{ r += 101; return 1; \}\nstatic int f(int a[*]);\nstatic int f(int a[h()]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("m10_sizeof", "static int f(int a[t(1)]) \{ return (int)sizeof(a) + (int)sizeof(*a); \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("m11_no_effect", "#define N 4\nstatic int f(int n, int a[n]) \{ return a[0] + n; \}\nstatic int g(int a[N + 1]) \{ return a[1]; \}\nstatic int k(int n, int a[n * 2 + r]) \{ return a[0]; \}\nint main(void) \{ int b[5] = \{1, 2, 0, 0, 0\}; printf(\"%d %d %d %d\\n\", f(2, b), g(b), k(1, b), r); return 0; \}"),
+                 ("m12_order", "static int f(int a[t(1)], int b[t(2)], int c[t(3)]) \{ return a[0] + b[0] + c[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b, b, b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("m13_twice_fnptr", "static int f(int a[t(1)]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; int (*fp)(int *) = f; f(b); fp(b); f(b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("m14_proto_elsewhere", "int f(int a[t(1)]);\nint g(int a[]);\nint main(void) \{ int b[1] = \{0\}; f(b); g(b); printf(\"%d\\n\", r); return 0; \}\nint f(int a[]) \{ return a[0]; \}\nint g(int a[t(2)]) \{ return a[0]; \}"),
+                 ("m15_knr", "static int f(a) int a[t(1)]; \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("m17_fnptr_param", "static int cb(int *a) \{ return a[0]; \}\nstatic int f(int (*c)(int a[t(1)]), int *b) \{ return c(b); \}\nint main(void) \{ int b[1] = \{0\}; f(cb, b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("m18_typedef_param", "static int f(int n, int a[t(n)]) \{ typedef int T; T z = a[0]; return z; \}\nstatic void (*ret_vm(int a[t(7)]))(void) \{ return 0; \}\nint main(void) \{ int b[1] = \{0\}; f(4, b); ret_vm(b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p03_shadow_global", "static int g = 2;\nstatic int f(int a[t(g)], int g) \{ return a[0] + g; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p04b_recursion_proto", "static int f(int k, int *b, int a[]);\nstatic int f(int k, int *b, int a[k ? f(k - 1, b, b) + t(k) : t(9)]) \{ return a[0] + k; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(2, b, b)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p05_ret_fnptr", "static int cb(int *a) \{ return a[0]; \}\nstatic int (*sel(int a[t(1)]))(int b[t(2)]) \{ return a[0] ? 0 : cb; \}\nint main(void) \{ int b[1] = \{0\}; int (*g)(int *) = sel(b); g(b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p06_proto_diff", "static int f(int a[t(5)]);\nstatic int f(int a[t(1) + t(2)]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p07_unnamed_proto", "static int f(int [t(5)], int);\nstatic int f(int a[t(1)], int n) \{ return a[0] + n; \}\nint main(void) \{ int b[1] = \{0\}; f(b, 0); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p04b_recursion_proto", "static int f(int k, int *b, int a[]);\nstatic int f(int k, int *b, int a[k ? f(k - 1, b, b) + t(k) : t(9)]) \{ return a[0] + k; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(2, b, b)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p10_never_called", "static int f(int a[t(1)]) \{ return a[0]; \}\nint main(void) \{ printf(\"%d\\n\", r); return 0; \}"),
+                 ("p11_macro_shared", "#define SZ t(1)\nstatic int f(int a[SZ]) \{ return a[0]; \}\nstatic int g(int a[SZ]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); g(b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p12_knr_order", "static int f(a, b) int b[t(2)]; int a[t(1)]; \{ return a[0] + b[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b, b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p13_knr_scope", "static int f(n, a) int n; int a[t(n)]; \{ return a[0] + n; \}\nint main(void) \{ int b[1] = \{0\}; f(3, b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p14_volatile", "static volatile int vv = 1;\nstatic int f(int a[vv]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p15_compound_assign", "static int f(int n, int a[n += 2]) \{ return n + a[0]; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(5, b)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p17_sizeof_pure", "static int f(int a[sizeof(t(1))]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p18_cast_paren", "static int f(int a[(int)(t(1))], int c[(t(2))]) \{ return a[0] + c[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b, b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p19_proto_earlier_param", "static int f(int n, int a[n * 2]);\nstatic int f(int n, int a[n * 2]) \{ return a[0] + n; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(3, b)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p20_block_proto", "int f(int a[t(1)]);\nint main(void) \{ int b[1] = \{0\}; \{ extern int f(int a[t(9)]); f(b); \} printf(\"%d\\n\", r); return 0; \}\nint f(int a[]) \{ return a[0]; \}"),
+                 ("p21_param_effect_body", "static int f(int n, int a[t(n)], int m) \{ r = r + m; return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(2, b, 1000); f(3, b, 0); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p22_star_proto_named", "static int f(int n, int a[*]);\nstatic int f(int n, int a[t(n)]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(4, b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p24_knr_decl_order", "static int f(a, n) int n; int a[t(n)]; \{ return a[0] + n; \}\nint main(void) \{ int b[1] = \{0\}; f(b, 3); printf(\"%d\\n\", r); return 0; \}"),
+                 ("p25_knr_two_one_decl", "static int f(a, b) int a[t(1)], b[t(2)]; \{ return a[0] + b[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b, b); printf(\"%d\\n\", r); return 0; \}"),
+                 ("q1_fn", "int h(void) \{ return t(7); \}\nstatic int f(int a[h()], int h) \{ return a[0] + h; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("q2_g1", "int g = 2; int g1 = 3;\nstatic int f(int a[t(g)], int g) \{ int g2 = g1; return g + g2; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("q3_uses", "int g = 2;\nstatic int f(int a[t(g)], int g) \{ int s = sizeof g; int *p = &g; \{ int g = 9; s += g; \} return g + s + *p; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("q5_knr", "int g = 2;\nstatic int f(a, g) int a[t(g)]; int g; \{ return g + a[0]; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("q6_static", "int g = 2;\nstatic int k(void) \{ static int g = 7; return g; \}\nstatic int f(int a[t(g)], int n) \{ return n + k(); \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("c_a_enum", "enum \{ E = 3 \};\nstatic int f(int a[t(E)], int E) \{ return E * 10 + a[0]; \}\nint main(void) \{ int b[1] = \{1\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("c_b_typedef", "typedef short T;\nstatic int f(int a[t(sizeof(T)) + (T)t(2)], int T) \{ return T; \}\nint main(void) \{ int b[1] = \{1\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("c_c_earlier", "int g = 2;\nstatic int f(int a[t(g)], int g, int b[t(g)], int g1) \{ return g * 10 + g1; \}\nint main(void) \{ int b[1] = \{1\}; printf(\"%d \", f(b, 5, b, 7)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("c_d_label", "int g = 2;\nstatic int f(int a[t(g)], int g) \{ int k = 0; g1: k++; if (k < 2) goto g1; return g * 10 + k; \}\nint main(void) \{ int b[1] = \{1\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("c_e2_later_global", "int g = 2;\nstatic int f(int a[t(g)], int g) \{ return g; \}\nint g1 = 7;\nint main(void) \{ int b[1] = \{1\}; printf(\"%d %d \", f(b, 5), g1); printf(\"%d\\n\", r); return 0; \}"),
+                 ("c_e_later_global", "int g = 2;\nstatic int f(int a[t(g)], int g);\nint g1 = 7;\nstatic int f(int a[t(g)], int g) \{ return g * 10 + g1; \}\nint main(void) \{ int b[1] = \{1\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("c_f_member", "int g = 2;\nstruct g1 \{ int g1; \};\nstatic int f(int a[t(g)], int g) \{ struct g1 s = \{ 4 \}; return g * 10 + s.g1; \}\nint main(void) \{ int b[1] = \{1\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("c_g_nested_macro", "#define S(x) #x\nint g = 2;\nstatic int f(int a[t(g)], int g) \{ int (*fp)(int g) = 0; printf(\"%s \", S(g)); return g + (fp == 0); \}\nint main(void) \{ int b[1] = \{1\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}"),
+                 ("c_h_two", "int g = 2, h = 3;\nstatic int f(int a[t(g) + t(h)], int g, int h) \{ return g * 10 + h; \}\nint main(void) \{ int b[1] = \{1\}; printf(\"%d \", f(b, 5, 6)); printf(\"%d\\n\", r); return 0; \}")]) {
+        t |> equal(same_verdict("size_{row._0}.c", "{prelude}{row._1}\n", false), "", row._0)
+    }
+    // a size naming the function or the parameter it bounds: clang refuses at the name, both dumpers there
+    for (row in [("p04_recursion", "static int f(int k, int *b, int a[k ? f(k - 1, b, b) + t(k) : t(9)]) \{ return a[0] + k; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(2, b, b)); printf(\"%d\\n\", r); return 0; \}", "refused at 4:39"),
+                 ("q4_own", "static int f(int a[sizeof a]) \{ return a[0]; \}\nint main(void) \{ int b[9] = \{0\}; printf(\"%d \", f(b)); printf(\"%d\\n\", r); return 0; \}", "refused at 4:27")]) {
+        t |> equal(same_verdict("size_{row._0}.c", "{prelude}{row._1}\n", false), row._2, row._0)
+    }
+    t |> equal(both_dumpers("converter/tests/fixtures/param_size_effects.c", DumpInputs()), "")
+}
+
 [test(description = "Dumper A makes one libclang pass and writes no overlay for a unit with no variably modified parameter - three ordinary fixtures - and two passes through one overlay copy for a unit with one, its sizes with or without an effect; sizes without one add no entry statement to the C-IR", timeout = 600)]
 def test_dumper_a_entry_overlay_passes(t : T?) {
     let dir = test_temp_dir()
