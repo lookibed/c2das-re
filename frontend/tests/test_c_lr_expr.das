@@ -270,40 +270,148 @@ def private declare_types(var p : CParser) {
     }
 }
 
-// the RD parser's result for `text`: the cursor after the expression, then the tree or the error
-def private rd_result(text : string) : string {
+// `text` repeated `count` times, then `inner`, then `closer` repeated `count` times
+def private nested(text : string; count : int; inner, closer : string) : string => "{repeat(text, count)}{inner}{repeat(closer, count)}"
+
+// the inputs of `test_c_parse_expr.das`'s rows built by interpolation: the GNU `_Complex` loop, the
+// nesting bound, the 5000-term sum; and the inputs of the known differences no row of it covers
+def private built_rows() : array<string> {
+    var rows <- [for (text in fixed_array("_Complex int", "int _Complex", "_Complex signed char", "unsigned _Complex char", "short int _Complex",
+            "_Complex unsigned short", "_Complex signed short", "long _Complex int", "signed long long _Complex", "_Complex long long",
+            "unsigned long long _Complex", "_Complex unsigned")); "({text})x"]
+    let ladder = "(a||a&&a|a^a&a==a<a<<a+a*"
+    rows |> push_from([nested("(", 255, "x", ")"), nested("(", 256, "x", ")"), nested(ladder, 255, "x", ")"), nested(ladder, 256, "x", ")"),
+        nested("a[{ladder}", 127, "x", ")]"), nested("f({ladder}", 127, "x", "))"),
+        nested("__builtin_offsetof(T, a[", 255, "0", "])"), nested("__builtin_offsetof(T, a[", 256, "0", "])"),
+        "- - {repeat("++(T)\{", 3000)}", "{repeat("-(T)", 3000)}x", "(int {repeat("(", 3000)}",
+        "{repeat("- ", 3000)}x", "(int {repeat("*", 3000)})x", "(T){repeat("\{", 3000)}",
+        "{repeat("a ? b : ", 3000)}c", "{repeat("a ? ", 3000)}c", "{repeat("a = ", 3000)}c", "{repeat("(T)", 3000)}x", "{repeat("f(", 3000)}",
+        "(int {repeat("(int ", 3000)})x", "{repeat("sizeof ", 3000)}x", "(typeof({repeat("typeof(", 3000)}", "{repeat("a[", 3000)}",
+        "{repeat("++(T)\{", 3000)}", "{repeat("sizeof(typeof(", 3000)}", "{repeat("__builtin_offsetof(T, a[", 3000)}",
+        "(int {repeat("(*", 3000)}", "{repeat("a ?: ", 3000)}c",
+        "a{repeat(" + a", 4999)}",
+        "__builtin_offsetof(T, T)", "__builtin_offsetof(struct S, T.a)", "f(\{ x; \})", "f(a, \{ x; \})", "(T)\{T: 1\}", "(T)\{T: 1, .a = 2, U: 3\}",
+        "f(int)", "f(a, int)", "(x)(T)", "a ? b : (T)\{c\}[d = e]", "(T)\{1\}[a, b]", "++(T)\{1\}[x]", "sizeof (T)\{1\}[x]", "a, int[", "f((T)\{1\})", "(T)\{(T)\{1\}\}"])
+    return <- rows
+}
+
+// the result of an entry: the cursor after the construct and the nesting count back where it was,
+// then the tree; or the error
+def private result(var p : CParser; e, pos : int) : string {
+    c_expect_end(p)
+    return p.failed ? "error: {p.err}" : "pos={pos} depth={p.depth}\n{c_tree_dump(p.ast, e)}"
+}
+
+// the RD parser's result for `text` read by `c_expression`, or by `c_constant_expression` when `constant`
+def private rd_result(text : string; constant : bool = false) : string {
     var p : CParser
     c_parser_open_text(p, text, "t.c")
     declare_types(p)
-    let e = c_expression(p)
-    let pos = p.pos
-    c_expect_end(p)
-    return p.failed ? "error: {p.err}" : "pos={pos}\n{c_tree_dump(p.ast, e)}"
+    let e = constant ? c_constant_expression(p) : c_expression(p)
+    return result(p, e, p.pos)
 }
 
 // the LR grammar's result for `text`, in `rd_result`'s form
-def private lr_result(text : string) : string {
+def private lr_result(text : string; constant : bool = false) : string {
     var p : CLrParser
     c_parser_open_text(p.lexer.cp, text, "t.c")
     declare_types(p.lexer.cp)
-    let e = c_lr_expression(p)
-    let pos = p.lexer.cp.pos
-    c_expect_end(p.lexer.cp)
-    return p.lexer.cp.failed ? "error: {p.lexer.cp.err}" : "pos={pos}\n{c_tree_dump(p.lexer.cp.ast, e)}"
+    let e = constant ? c_lr_constant_expression(p) : c_lr_expression(p)
+    return result(p.lexer.cp, e, p.lexer.cp.pos)
 }
 
-[test(description = "every expression input of test_c_parse_expr.das: the LR grammar's tree dump, cursor and error equal the RD parser's")]
-def test_lr_equals_rd(t : T?) {
-    var equal_rows = 0
-    for (text in ROWS) {
-        let rd = rd_result(text)
-        let lr = lr_result(text)
+// the rows of `texts` whose LR result differs from the RD result, logged; the equal accepted and refused counts
+def private compare(t : T?; texts : array<string>; tag : string; constant : bool = false) {
+    var accepted = 0
+    var refused = 0
+    for (text in texts) {
+        let rd = rd_result(text, constant)
+        let lr = lr_result(text, constant)
         if (rd == lr) {
-            equal_rows++
+            if (starts_with(rd, "error:")) {
+                refused++
+            } else {
+                accepted++
+            }
         } else {
-            to_log(LOG_INFO, "S1-DIFF {text}\n  rd: {replace(rd, "\n", " | ")}\n  lr: {replace(lr, "\n", " | ")}\n")
+            to_log(LOG_INFO, "S2-DIFF {slice(text, 0, 60)}\n  rd: {slice(replace(rd, "\n", " | "), 0, 400)}\n  lr: {slice(replace(lr, "\n", " | "), 0, 400)}\n")
         }
-        t |> equal(lr, rd, text)
+        t |> equal(lr, rd, slice(text, 0, 60))
     }
-    to_log(LOG_INFO, "S1-COUNT {equal_rows}/{length(ROWS)}\n")
+    to_log(LOG_INFO, "S2-COUNT {tag} {accepted + refused}/{length(texts)} accepted={accepted} refused={refused}\n")
+}
+
+[test(description = "every expression input of test_c_parse_expr.das: the LR grammar's tree dump, cursor, nesting count and error equal the RD parser's")]
+def test_lr_equals_rd(t : T?) {
+    var inscope texts <- [for (text in ROWS); text]
+    compare(t, texts, "rows")
+}
+
+[test(description = "the inputs test_c_parse_expr.das builds - the GNU `_Complex` combinations, every nesting-bound row, the 5000-term sum - and the known differences: the LR grammar's result equals the RD parser's")]
+def test_lr_built_rows(t : T?) {
+    var inscope texts <- built_rows()
+    compare(t, texts, "built")
+}
+
+[test(description = "the constant-expression entry stops before an assignment or a comma and counts one nesting level, as c_constant_expression does")]
+def test_lr_constant_expression(t : T?) {
+    var inscope texts <- ["a ? b : c = d", "a + 1, 2", "a = 1", "a ? b, c : d", "(a = b)", "(T)\{1\}", "f(a, b)", "",
+        nested("(", 254, "x", ")"), nested("(", 255, "x", ")"), "{repeat("a ? b : ", 3000)}c", "__builtin_offsetof(T, a[1])"]
+    compare(t, texts, "constant", true)
+}
+
+[test(description = "an assignment read in an inner scope that shadows the typedef name is a parenthesised operand, and a cast once the scope closes; the cursor stops at the comma")]
+def test_lr_scope_shadowing(t : T?) {
+    var rd : CParser
+    c_parser_open_text(rd, "(T)-x, (T)-x", "t.c")
+    declare_types(rd)
+    var lr : CLrParser
+    c_parser_open_text(lr.lexer.cp, "(T)-x, (T)-x", "t.c")
+    declare_types(lr.lexer.cp)
+    c_scope_open(rd)
+    c_scope_open(lr.lexer.cp)
+    c_declare(rd, c_symbol(rd.unit, "T"), CBinding.ORDINARY)
+    c_declare(lr.lexer.cp, c_symbol(lr.lexer.cp.unit, "T"), CBinding.ORDINARY)
+    let first_rd = c_tree_dump(rd.ast, c_assignment(rd))
+    t |> equal(c_tree_dump(lr.lexer.cp.ast, c_lr_assignment(lr)), first_rd)
+    t |> equal(lr.lexer.cp.pos, rd.pos)
+    c_scope_close(rd)
+    c_scope_close(lr.lexer.cp)
+    rd.pos++
+    lr.lexer.cp.pos++
+    let second_rd = c_assignment(rd)
+    let second_lr = c_lr_assignment(lr)
+    t |> equal(result(lr.lexer.cp, second_lr, lr.lexer.cp.pos), result(rd, second_rd, rd.pos))
+}
+
+[test(description = "the cursor stays at the end after an error, as the RD parser leaves it")]
+def test_lr_cursor_after_error(t : T?) {
+    var p : CLrParser
+    c_parser_open_text(p.lexer.cp, "(a b", "t.c")
+    declare_types(p.lexer.cp)
+    c_lr_expression(p)
+    t |> success(p.lexer.cp.failed && p.lexer.cp.pos == p.lexer.cp.last, "the cursor stays at the end after an error")
+}
+
+[test(description = "one LR parse of a 2000-term expression allocates no string and at most two heap blocks, the RD parser's bound in test_c_parse_expr.das")]
+def test_lr_allocations(t : T?) {
+    let text = build_string() $(var w) {
+        w |> write("x")
+        for (i in range(2000)) {
+            w |> write(" + a[{i}] * (T)b->c")
+        }
+    }
+    var p : CLrParser
+    c_parser_open_text(p.lexer.cp, text, "t.c")
+    declare_types(p.lexer.cp)
+    let heap = int(heap_allocation_count())
+    let strings = int(string_heap_allocation_count())
+    let e = c_lr_expression(p)
+    let heap_used = int(heap_allocation_count()) - heap
+    let strings_used = int(string_heap_allocation_count()) - strings
+    c_expect_end(p.lexer.cp)
+    t |> success(!p.lexer.cp.failed && e >= 0, p.lexer.cp.err)
+    to_log(LOG_INFO, "S2-ALLOC heap={heap_used} strings={strings_used} nodes={length(p.lexer.cp.ast.nodes)} tokens={length(p.lexer.cp.unit.toks)}\n")
+    t |> equal(strings_used, 0, "string allocations")
+    t |> success(heap_used <= 2, "heap allocations {heap_used} over {length(p.lexer.cp.ast.nodes)} nodes")
 }
