@@ -14,6 +14,43 @@ require c_floats public
 //! What an identifier names where the walk stands: a variable or a function, its declared pool
 //! type, the parameter types an old-style definition's calls convert to, and whether its
 //! declaration has a prototype.
+//! Where a declarator being typed stands, for the error clang raises there at an array size no
+//! integer constant expression gives (`CTypes.size_site`): none where a variable-length array may
+//! stand, which the builder refuses as the spec leaves it out (spec: docs/very-detailed-plan.md:33).
+enum CSizeSite {
+    TAKES_VLA
+    FILE_SCOPE
+    FILE_TYPEDEF
+    EXTERN_BLOCK
+    STATIC_BLOCK
+    FIELD
+    STATIC_INIT
+    COMPOUND_LITERAL
+}
+
+//! A pointer value as clang's evaluator folds it (`ARCHITECTURE_CONSTS.md#c-consts-pointer-values`).
+struct CPointerValue {
+    state : int = -1        //!< 1 null, 0 into the object `base` names, -1 a value the evaluator does not fold
+    base : string           //!< the object's identity: its C-IR name, or a string literal's node
+    offset : int64          //!< bytes past the object's start
+    t : int = -1            //!< the object's pool type
+    at : int2 = int2(-1, -1) //!< the object's `CId.fold_at` and `CId.init_at`
+    bytes : array<uint8>    //!< a string literal's bytes
+}
+
+//! What clang's evaluator reads of a `const` aggregate or pointer, by the path of positions from
+//! the object (`/1/0`, "" for the object): each scalar item's folded value, each pointer item's
+//! value, the items that do not fold, each union's initialized member; a pointer's value and whether
+//! it is discarded without a side effect. An item the initializer leaves out is 0, a null pointer.
+struct CConstInit {
+    leaves : table<string; CFloatValue>
+    pointers : table<string; CPointerValue>
+    opaque : table<string>
+    unions : table<string; int>
+    ptr : CPointerValue = CPointerValue()
+    discards : bool
+}
+
 struct CId {
     t : int
     is_function : bool
@@ -28,6 +65,7 @@ struct CId {
     custom : bool       //!< a builtin clang checks itself (`__builtin_signbit`, the overflow builtins): its arguments are only made values
     thread_local : bool //!< a `_Thread_local` object, whose address is no constant either
     fold_at : int = -1  //!< a `const` arithmetic object's value clang's evaluator folds: its index in `CTypes.const_folds`; -1 for none
+    init_at : int = -1  //!< a `const` aggregate's or pointer's initializer clang's evaluator reads: its index in `CTypes.const_inits`; -1 for none
     aligned_at : int = -1   //!< a parameter or a block's automatic object an alignment past its type's places: the token it is refused at once the unit takes its address; -1 for none
 }
 
@@ -75,10 +113,17 @@ struct CTypes {
     fp : CFpOptions                 //!< the floating-point options in force where the builder reads (`c_fp_at`)
     no_address_refs : table<uint64; bool>   //!< per reference node built (by its address), whether it names an automatic or thread-local object
     library_read : bool                     //!< a declaration of an own header has been read: a libc header of its name may declare more than it
+    in_body : bool                          //!< a function's body is typed; outside one the builder is at file scope, a definition's parameter sizes too
+    pending : table<int>                    //!< the names a declarator being typed declares after the point read: a function's own and its parameters', out of scope until their declarator ends
     automatic_refs : table<uint64; bool>    //!< per reference node built (by its address), whether it names a parameter or a block's automatic object
+    expr_toks : table<uint64; int>          //!< per expression node built from the source (by its address), the token clang places a diagnostic about it at
+    expr_starts : table<uint64; int>        //!< per expression node built from the source (by its address), its first token, an enclosing parenthesis's included
     float_spellings : table<uint64; tuple<v : string; digits : string; mode : int; tok : int>> //!< per floating literal node built (by its address), its value text, its digits, the rounding direction it was read in and its token
     const_folds : array<CFloatValue>        //!< the folded values of `const` arithmetic objects (`CId.fold_at`)
     ref_folds : table<uint64; tuple<at : int; name : string>> //!< per reference node built (by its address), the folded value of the `const` object it names and that object's C-IR name
+    const_inits : array<CConstInit>         //!< what clang's evaluator reads of `const` aggregates and pointers (`CId.init_at`)
+    ref_inits : table<uint64; tuple<at : int; name : string>> //!< per reference node built (by its address), the initializer of the `const` aggregate or pointer it names and that object's C-IR name
+    linked_folds : table<string; int2>      //!< per C-IR name of a `const` object of static storage, its `CId.fold_at` and `CId.init_at`, which a redeclaration takes
     vla_sizes : bool                        //!< a block's automatic object or typedef is declared: an array size no integer constant expression gives is a variable-length array, never folded
     tu_prefix : string              //!< the unit's file stem as an identifier, a file static's prefix
     linkage_names : table<string; string>   //!< a name with internal linkage to its C-IR name
@@ -136,6 +181,10 @@ struct CTypes {
     unavailable_locals : table<int; string> //!< the same for the automatic and `static` objects of the function being built
     in_unavailable : bool                   //!< the function being built is itself `unavailable`: its uses of such names are no error
     variable_sizes : bool                   //!< a loop-hint count is typed: an array size no integer constant expression gives an array of `C_VARIABLE_COUNT` elements
+    size_site : CSizeSite                   //!< where the declarator being typed stands (`c_size_site`)
+    size_site_tok : int                     //!< that site's token: the declarator's name, or a static initializer's first token
+    folds_consts : bool                     //!< an array size is folded as GNU's extension folds it: a `const` integer object and a comma read as constants
+    in_array_size : int                     //!< array sizes being typed: a type name inside one at a size site taking no variable-length array is a variable-length type
     tag_defs : table<int; int>              //!< a tag's symbol to its one file-scope definition, built at the tag's first use
     tag_built : table<int; int>             //!< a record or enum specifier with a body to the pool type it defines
     tag_pending : array<int2>               //!< (definition, pool record) a use reached before the definition, not built yet
@@ -168,10 +217,16 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.typedefs |> clear()
     b.no_address_refs |> clear()
     b.automatic_refs |> clear()
+    b.expr_toks |> clear()
+    b.expr_starts |> clear()
     b.library_read = false
+    b.pending |> clear()
     b.float_spellings |> clear()
     b.const_folds |> clear()
     b.ref_folds |> clear()
+    b.const_inits |> clear()
+    b.ref_inits |> clear()
+    b.linked_folds |> clear()
     b.switch_t = -1
     b.typedef_aligns |> clear()
     b.untyped |> clear()
@@ -240,6 +295,28 @@ def c_clang_error(var b : CTypes; place, what : string) {
         b.err = "{place}: {what}"
         b.rejected = true
     }
+}
+
+//! Open a scope of identifiers: what `c_ir_bind` binds in it `c_ir_close` undoes.
+def c_ir_open(var b : CTypes) {
+    b.id_marks |> push(length(b.id_undo))
+}
+
+//! Close the innermost scope of identifiers: its bindings are undone.
+def c_ir_close(var b : CTypes) {
+    let mark = b.id_marks[length(b.id_marks) - 1]
+    b.id_marks |> pop()
+    var at = length(b.id_undo) - 1
+    while (at >= mark) {
+        let entry = b.id_undo[at]
+        if (entry.had) {
+            b.ids[entry.sym] = entry.was
+        } else {
+            b.ids |> erase(entry.sym)
+        }
+        at--
+    }
+    b.id_undo |> resize(mark)
 }
 
 //! Bind identifier `sym` to `id` in the innermost scope.
@@ -1538,6 +1615,44 @@ def c_specifier_type(var b : CTypes; var p : CParser; specs : int) : int {
     return c_qualified(b, named >= 0 ? named : builtin_type(b, set), qualifiers_of(p, specs))
 }
 
+//! The pool type of declaration specifiers `specs` whose first declarator `d` stands at size site
+//! `site`, named by token `tok` (`c_size_site`): a `typeof` type name's variable-length array is that
+//! site's error at `tok`, as an array size of the declarator's own is; where the site takes the array
+//! (a block's `static` pointer to it) or a function returns it, refused per the plan
+//! (spec: docs/very-detailed-plan.md:33) at its size.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-declarators")]
+def c_declared_specifier_type(var b : CTypes; var p : CParser; specs, d : int; site : CSizeSite; tok : int) : int {
+    return c_specifier_type(b, p, specs) if (site == CSizeSite.TAKES_VLA || b.variable_sizes || !has_typeof_type(p, specs))
+    b.variable_sizes = true
+    let t = c_specifier_type(b, p, specs)
+    b.variable_sizes = false
+    return t if (t < 0 || !variably_modified(b, t))
+    let holder = d >= 0 ? size_holder(b, p, d).holder : 0
+    return c_specifier_type(b, p, specs) if (holder == 2 || (site == CSizeSite.STATIC_BLOCK && holder != 0))
+    c_clang_error(b, c_where(p.unit, tok), size_site_error(site, holder))
+    return -1
+}
+
+// whether list `specs` holds a `typeof` of a type name
+def private has_typeof_type(p : CParser; specs : int) : bool {
+    var at = specs
+    while (at >= 0) {
+        return true if (p.ast.nodes[at].kind == CNode.SPEC_TYPEOF_TYPE)
+        at = p.ast.nodes[at].next
+    }
+    return false
+}
+
+// whether pool type `t` is an array of variable length, or a pointer or array reaching one
+def private variably_modified(b : CTypes; t : int) : bool {
+    var u = b.unqualified[t]
+    while (b.pool[u].k == "array" || b.pool[u].k == "ptr") {
+        return true if (b.pool[u].k == "array" && b.pool[u].count == C_VARIABLE_COUNT)
+        u = b.unqualified[b.pool[u].k == "ptr" ? b.pool[u].to : b.pool[u].elem]
+    }
+    return false
+}
+
 // false with the error set when list `at` holds `_Atomic`
 def private no_atomic(var b : CTypes; p : CParser; at : int) : bool {
     var n = at
@@ -1573,19 +1688,119 @@ def private is_end(p : CParser; d : int) : bool {
     return at < 0 || p.ast.nodes[at].kind == CNode.D_NAME
 }
 
+//! Enter size site `site` at token `tok` for what is typed next; the site it leaves, which
+//! `c_size_site_leave` restores.
+def c_size_site(var b : CTypes; site : CSizeSite; tok : int) : tuple<site : CSizeSite; tok : int> {
+    let was = (site = b.size_site, tok = b.size_site_tok)
+    b.size_site = site
+    b.size_site_tok = tok
+    return was
+}
+
+//! Restore size site `was`, which `c_size_site` left.
+def c_size_site_leave(var b : CTypes; was : tuple<site : CSizeSite; tok : int>) {
+    b.size_site = was.site
+    b.size_site_tok = was.tok
+}
+
+// what the type declarator `d` ends in holds - 0 for an array, 1 for a pointer, 2 for a function a
+// declaration names - and whether GNU's fold reaches the array `d` is the element of: only through
+// pointers and arrays of variable length, never through a function or an array of constant size
+def private size_holder(var b : CTypes; var p : CParser; d : int) : tuple<holder : int; folds : bool> {
+    var holder = 0
+    var folds = true
+    var variable = true
+    var at = d
+    while (at >= 0 && p.ast.nodes[at].kind != CNode.D_NAME) {
+        let kind = p.ast.nodes[at].kind
+        let next = p.ast.nodes[at].a
+        if (kind == CNode.D_FUNCTION) {
+            folds = false
+            holder = next < 0 || is_end(p, next) ? 2 : 1
+        } elif (kind == CNode.D_POINTER) {
+            holder = 1
+            variable = false
+        } elif (kind == CNode.D_ARRAY) {
+            var v = 0l
+            variable = variable || (p.ast.nodes[at].b >= 0 && !invoke(b.fold, b, p, p.ast.nodes[at].b, v))
+            folds = folds && variable
+        }
+        at = next
+    }
+    return (holder = holder, folds = folds)
+}
+
+// clang's error at size site `site` for a variable array size of a declarator ending in `holder`
+// (`size_holder`)
+def private size_site_error(site : CSizeSite; holder : int) : string {
+    if (site == CSizeSite.FIELD) {
+        return "fields must have a constant size: 'variable length array in structure' extension will never be supported"
+    } elif (site == CSizeSite.STATIC_INIT) {
+        return "initializer element is not a compile-time constant"
+    } elif (site == CSizeSite.COMPOUND_LITERAL) {
+        return "compound literal cannot be of variable-length array type"
+    } elif (holder == 2 && site != CSizeSite.FILE_TYPEDEF) {
+        return "function declaration cannot have variably modified type"
+    }
+    let what = holder == 0 ? "variable length array declaration" : "variably modified type declaration"
+    return (site == CSizeSite.FILE_SCOPE || site == CSizeSite.FILE_TYPEDEF ? "{what} not allowed at file scope"
+        : site == CSizeSite.EXTERN_BLOCK ? "{what} cannot have 'extern' linkage" : "{what} cannot have 'static' storage duration")
+}
+
+// the value into `v` of array size node `n` of array declarator `d` no integer constant expression
+// gives, folded as GNU's extension folds it where the size site takes no variable-length array; false
+// with clang's error at the site set where it does not fold or folds below 0, and where the site
+// takes one (a block's `static` pointer to such an array)
+[arch(at="ARCHITECTURE_TYPES.md#c-types-declarators")]
+def private folded_at_site(var b : CTypes; var p : CParser; n, d : int; var v : int64&) : bool {
+    let site = b.size_site
+    return false if (site == CSizeSite.TAKES_VLA || b.variable_sizes || !empty(b.err))
+    let shape = size_holder(b, p, p.ast.nodes[d].a)
+    return false if ((site == CSizeSite.STATIC_BLOCK || site == CSizeSite.COMPOUND_LITERAL) && shape.holder != 0)
+    var text = size_site_error(site, shape.holder)
+    if (site != CSizeSite.STATIC_INIT && shape.folds) {
+        b.folds_consts = true
+        let folded = invoke(b.fold, b, p, n, v)
+        b.folds_consts = false
+        return false if (!empty(b.err))
+        return true if (folded && v >= 0l)
+        if (folded && (site == CSizeSite.FIELD || site == CSizeSite.FILE_TYPEDEF || site == CSizeSite.COMPOUND_LITERAL)) {
+            text = "array size is negative"
+        }
+    }
+    c_clang_error(b, c_where(p.unit, b.size_site_tok), text)
+    return false
+}
+
+// whether array size node `n` has a floating type, with clang's error at the size (`BuildArrayType`)
+def private size_not_integer(var b : CTypes; var p : CParser; n : int) : bool {
+    var v = 0l
+    var t = -1
+    invoke(b.fold_type, b, p, n, v, t)
+    return false if (t < 0 || b.pool[t].k != "float")
+    c_clang_error(b, c_where(p.unit, p.ast.nodes[n].tok), "size of array has non-integer type '{b.pool[t].spell}'")
+    return true
+}
+
 // the value of integer constant expression node `n` (C11 6.6) as an array size or index (`what`),
 // through the unit's one evaluator (`fold`, `c_exprs.das`'s); -2 with the error set for any other
-// expression (a variable-length array is out of scope) and for a value below 0 or past 2^31 - 1
+// expression (a variable-length array is out of scope, spec: docs/very-detailed-plan.md:33), which
+// array declarator `d`'s size site folds or rejects first (`folded_at_site`), and for a value below 0
+// or past 2^31 - 1
 [arch(at="ARCHITECTURE_TYPES.md#c-types-declarators")]
-def private constant_value(var b : CTypes; var p : CParser; n : int; what : string) : int {
+def private constant_value(var b : CTypes; var p : CParser; n : int; what : string; d : int = -1) : int {
     var v = 0l
-    let folded = invoke(b.fold, b, p, n, v)
+    b.in_array_size++
+    let folded = invoke(b.fold, b, p, n, v) || (d >= 0 && !size_not_integer(b, p, n) && folded_at_site(b, p, n, d, v))
+    b.in_array_size--
+    return -2 if (!folded && !empty(b.err))
     if (!folded && b.variable_sizes) {
         return C_VARIABLE_COUNT
     } elif (!folded) {
         refuse(b, p, p.ast.nodes[n].tok, "an {what} other than an integer constant expression")
         return -2
     } elif (v < 0l || v > 2147483647l) {
+        // queue row 131: a size clang takes past 2^31 - 1, folded or constant, up to the address space
         refuse(b, p, p.ast.nodes[n].tok, "an {what} below 0 or past 2^31 - 1")
         return -2
     }
@@ -1734,7 +1949,10 @@ def c_initializer_count(var b : CTypes; var p : CParser; init, elem : int) : int
 def private size_not_negative(var b : CTypes; var p : CParser; d : int) : bool {
     let n = p.ast.nodes[d]
     var v = 0l
-    return true if (n.b < 0 || n.op == 2 || key_exists(p.open_nodes, d) || !invoke(b.fold, b, p, n.b, v) || v >= 0l)
+    b.in_array_size++
+    let negative = !(n.b < 0 || n.op == 2 || key_exists(p.open_nodes, d) || !invoke(b.fold, b, p, n.b, v) || v >= 0l)
+    b.in_array_size--
+    return true if (!negative)
     let sym = c_declarator_name(p.ast, d)
     let what = sym >= 0 ? "'{c_symbol_text(p.unit, sym)}' declared as an array with a negative size" : "array size is negative"
     c_clang_error(b, c_where(p.unit, p.ast.nodes[n.b].tok), what)
@@ -1768,7 +1986,7 @@ def c_declarator_type(var b : CTypes; var p : CParser; base, d : int; adjust : b
             refuse(b, p, n.tok, "a variable-length array")
             return -1
         }
-        let count = n.b >= 0 ? constant_value(b, p, n.b, "array size") : last ? c_initializer_count(b, p, init, base) : -1
+        let count = n.b >= 0 ? constant_value(b, p, n.b, "array size", d) : last ? c_initializer_count(b, p, init, base) : -1
         return -1 if (count == -2)
         return c_declarator_type(b, p, array_of(b, base, count), n.a, adjust, init)
     }
@@ -1776,18 +1994,78 @@ def c_declarator_type(var b : CTypes; var p : CParser; base, d : int; adjust : b
     if (n.op == 2) {
         params := b.old_style
     }
-    var param = n.op == 2 || c_is_void_list(b, p, n.b) ? -1 : n.b
-    while (param >= 0) {
-        let pt = c_param_type(b, p, param)
-        return -1 if (pt < 0)
-        params |> push(pt)
-        param = p.ast.nodes[param].next
-    }
+    let param = n.op == 2 || c_is_void_list(b, p, n.b) ? -1 : n.b
+    let marked <- c_pend(b, p, n.a, param)
+    c_ir_open(b)
+    let site = c_size_site(b, CSizeSite.TAKES_VLA, -1)
+    let ok = prototype_params(b, p, param, params)
+    c_size_site_leave(b, site)
+    c_ir_close(b)
+    c_unpend(b, marked)
+    return -1 if (!ok)
     let f = function_of(b, base, params, n.op == 1)
     if (is_end(p, n.a) && adjust) {
         return pointer(b, f)
     }
     return c_declarator_type(b, p, f, n.a, adjust, init)
+}
+
+// the types of parameter list `param` pushed onto `params`, each bound in the open scope for the
+// ones after it; false with the error set for one the builder does not type
+def private prototype_params(var b : CTypes; var p : CParser; param : int; var params : array<int>) : bool {
+    var at = param
+    while (at >= 0) {
+        let pt = c_param_type(b, p, at)
+        return false if (pt < 0)
+        params |> push(pt)
+        let sym = c_declarator_name(p.ast, p.ast.nodes[at].b)
+        if (sym >= 0) {
+            c_ir_bind(b, sym, CId(t = pt, old_style = -1, name = c_symbol_text(p.unit, sym), automatic = true))
+        }
+        at = p.ast.nodes[at].next
+    }
+    return true
+}
+
+//! Mark pending (`CTypes.pending`) the name declarator `d` declares and those of parameter list
+//! `param`, an identifier list's too: none is in scope before its own declarator ends (C11 6.2.1p4,
+//! p7). The names not marked before are returned for `c_unpend`.
+[arch(at="ARCHITECTURE_STATEMENTS.md#c-parameter-sizes")]
+def c_pend(var b : CTypes; p : CParser; d, param : int) : array<int> {
+    var marked : array<int>
+    var at = param
+    var sym = d >= 0 ? c_declarator_name(p.ast, d) : -1
+    while (true) {
+        if (sym >= 0 && !key_exists(b.pending, sym)) {
+            b.pending |> insert(sym)
+            marked |> push(sym)
+        }
+        break if (at < 0)
+        let pn = p.ast.nodes[at]
+        sym = pn.kind == CNode.IDENT_PARAM ? pn.a : c_declarator_name(p.ast, pn.b)
+        at = pn.next
+    }
+    return <- marked
+}
+
+//! Unmark the names `c_pend` marked.
+def c_unpend(var b : CTypes; marked : array<int>) {
+    for (sym in marked) {
+        b.pending |> erase(sym)
+    }
+}
+
+//! The size expression node of the array declarator a parameter's declarator `d` adjusts to a
+//! pointer, its outermost bound; -1 for none.
+[arch(at="ARCHITECTURE_STATEMENTS.md#c-parameter-sizes")]
+def c_parameter_size(p : CParser; d : int) : int {
+    var at = d
+    while (at >= 0 && p.ast.nodes[at].kind != CNode.D_NAME) {
+        let n = p.ast.nodes[at]
+        return n.b if (n.kind == CNode.D_ARRAY && is_end(p, n.a))
+        at = n.a
+    }
+    return -1
 }
 
 //! Whether parameter list `param` is `(void)`: one parameter, no declarator, `void` alone - the
@@ -1840,8 +2118,14 @@ def c_param_type(var b : CTypes; var p : CParser; param : int) : int {
 //! The pool type of type-name node `t` (C11 6.7.7).
 def c_type_name_type(var b : CTypes; var p : CParser; t : int) : int {
     b.in_type_name++
+    let nested = b.in_array_size > 0 && b.size_site != CSizeSite.TAKES_VLA && !b.variable_sizes
+    let folds_consts = b.folds_consts
+    b.variable_sizes = b.variable_sizes || nested
+    b.folds_consts = b.folds_consts && !nested
     let base = c_specifier_type(b, p, p.ast.nodes[t].a)
     let typed = c_declarator_type(b, p, base, p.ast.nodes[t].b, false)
+    b.variable_sizes = b.variable_sizes && !nested
+    b.folds_consts = folds_consts
     b.in_type_name--
     return typed
 }

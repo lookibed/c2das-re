@@ -98,11 +98,11 @@ let NODE_FORMS <- fixed_array(
     ("string", "-ti--"),            // the first literal, the count of adjacent literals
     ("func_name", "-t---"),
     ("paren", "-n---"),
-    ("binary", "knn--"),            // the operator (`,` included), the operands
-    ("assign", "knn--"),
+    ("binary", "knn--"),            // the operator (`,` included), the operands; its token in `c`
+    ("assign", "knn--"),            // the operator, the operands; its token in `c`
     ("cond", "-nnn-"),              // the condition, the value if true (-1 for GNU `?:`), if false
     ("unary", "kn---"),
-    ("postfix", "kn---"),
+    ("postfix", "kn---"),           // the operator, the operand; its token in `c`
     ("cast", "-nn--"),              // the type name, the operand
     ("sizeof_expr", "-n---"),
     ("sizeof_type", "-n---"),
@@ -110,7 +110,7 @@ let NODE_FORMS <- fixed_array(
     ("alignof_type", "kn---"),
     ("call", "-nl--"),              // the callee, the arguments
     ("index", "-nn--"),
-    ("member", "kns--"),            // `.` or `->`, the record, the member
+    ("member", "kns--"),            // `.` or `->`, the record, the member; its token in `c`
     ("compound_literal", "-nn--"),  // the type name, the initializer list
     ("extension", "-n---"),
     ("va_arg", "-nn--"),            // the `va_list`, the type name
