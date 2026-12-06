@@ -1838,7 +1838,7 @@ def private record_fold_node(var d : Dumper; var c : CXCursor; var nodes : array
         // the expressions of the type a cast or a compound literal names (`__typeof__(e)`'s `e`,
         // an array bound) come before its operand: libclang exposes them, the dump does not
         others += length(kids) - 1
-        kids <- [kids.back()]
+        kids |> erase(0, length(kids) - 1)
     }
     nodes[at].others = others
     nodes[at].kids <- kids

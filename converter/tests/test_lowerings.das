@@ -4324,6 +4324,28 @@ def test_const_shift(t : T?) {
         has_text(t, text, "p9_fold_nan__f2 : float = unsafe(reinterpret<float>(0x7fc00000u))\n")
         has_text(t, text, "p9_fold_nan__lit : double = crt::HUGE_VAL\n")
     }
+    t |> run("a `long double` static folds as the `double` it is (docs/c-ir-spec.md:65) in every FENV_ROUND mode, as the `-mlong-double-64` native build gives: `1.0L / 3.0L` upward 0.33333333333333337, not the 80-bit fold's 0.33333333333333331") @(t : T?) {
+        let name = "p9_fold_long_double"
+        let want = native_run(default_clang(), ["-w", CLANG_DIALECT, "-mlong-double-64", "-lm"], "{FIXTURES}/{name}.c", path_join(work_root, "{name}_native"), 60.0, array<string>())
+        t |> equal(want.built, true, want.output)
+        var text : string
+        let have = converted(t, name, text)
+        t |> equal(have.out, want.output)
+        t |> equal(have.rc, want.rc)
+        has_text(t, text, "p9_fold_long_double__x : double = 0.33333333333333337lf\n")
+        has_text(t, text, "p9_fold_long_double__one : double = 1.0lf\n")
+    }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_static_conversions(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_static_conversions", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
     t |> run("a static conversion of a floating operand to an integer or enum type is clang's fold in a unit without FENV_ROUND: a value outside the type saturates, a NaN is 0, a `_Bool` compares with zero; at every boundary of every width, in lists, bit-fields, block statics and X-macro twins, as natively") @(t : T?) {
         var text : string
         check_fixture(t, "p9_fold_float_int", text)
@@ -4342,17 +4364,6 @@ def test_const_shift(t : T?) {
         var text : string
         check_fixture(t, "p9_fold_nans", text)
         has_text(t, text, "p9_fold_nans__a : double = unsafe(reinterpret<double>(0x7ff4000000000000ul))\n")
-    }
-    t |> run("a `long double` static folds as the `double` it is (docs/c-ir-spec.md:65) in every FENV_ROUND mode, as the `-mlong-double-64` native build gives: `1.0L / 3.0L` upward 0.33333333333333337, not the 80-bit fold's 0.33333333333333331") @(t : T?) {
-        let name = "p9_fold_long_double"
-        let want = native_run(default_clang(), ["-w", CLANG_DIALECT, "-mlong-double-64", "-lm"], "{FIXTURES}/{name}.c", path_join(work_root, "{name}_native"), 60.0, array<string>())
-        t |> equal(want.built, true, want.output)
-        var text : string
-        let have = converted(t, name, text)
-        t |> equal(have.out, want.output)
-        t |> equal(have.rc, want.rc)
-        has_text(t, text, "p9_fold_long_double__x : double = 0.33333333333333337lf\n")
-        has_text(t, text, "p9_fold_long_double__one : double = 1.0lf\n")
     }
     rmdir_rec(work_root)
 }
