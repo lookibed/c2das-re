@@ -4383,6 +4383,10 @@ def test_fold_trait_leaves(t : T?) {
         var text : string
         check_fixture(t, "p9_offsetof_twins", text)
     }
+    t |> run("`__builtin_constant_p` calls one macro expansion spells that clang answers apart take each its instance's answer, in a static list, an enum constant, a case label, a block-scope expression and condition, an automatic list, never evaluating the argument; a static's shift over a call the evaluator leaves unfolded is clang's fold: each as the -O0 native build") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_constant_p_instances", text)
+    }
     rmdir_rec(work_root)
 }
 

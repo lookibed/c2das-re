@@ -237,8 +237,13 @@ struct Dumper {
     parent_begin : int64
     parent_end : int64
     // clang's answer to each `__builtin_constant_p` call by its key (`register_constant_p`): 1 or
-    // 0, or `CONSTANT_P_NESTED` or `CONSTANT_P_SPLIT` for a call the conversion refuses
+    // 0, or `CONSTANT_P_NESTED` or `CONSTANT_P_SPLIT` for a call the conversion refuses; at a split
+    // key each call's answer by its instance, and the split keys with a call in an initializer list
+    // holding a designation
     constant_p_by_loc : table<string; int>
+    constant_p_by_instance : table<string; int>
+    constant_p_instances : InstanceSet
+    constant_p_designated : table<string>
     // libclang's canonical spelling of each `typeof (...)` a declaration or a cast of the program
     // spells, by clang's spelling of it; "" where two of one spelling name different types
     typeof_spellings : table<string; string>
@@ -806,6 +811,8 @@ def private number_instances(var d : Dumper; js : JsonValue?) {
         number_instance(d, d.trait_instances, js)
     } elif (kind == "OffsetOfExpr") {
         number_instance(d, d.offsetof_instances, js)
+    } elif (kind == "CallExpr" && child_count(js) > 0 && callee_is_builtin((js?["inner"] as _array)[0], CONSTANT_P)) {
+        number_instance(d, d.constant_p_instances, js)
     } elif (kind == "EnumDecl" && child_count(js) > 0) {
         number_instance(d, d.enum_instances, js)
     } elif (kind == "RecordDecl" && (js?["completeDefinition"] ?? false)) {
@@ -1237,7 +1244,8 @@ let CONSTANT_P = "__builtin_constant_p"
 // -O0 build answers by what its code generator folds, which no evaluation reproduces
 let CONSTANT_P_NESTED = -1
 
-// two calls at one key (one macro expansion spelling both from one token) clang answers apart
+// two calls at one key (one macro expansion spelling both from one token) clang answers apart,
+// each then answered by its instance
 let CONSTANT_P_SPLIT = -2
 
 // a call the libclang pass never met
@@ -1270,6 +1278,13 @@ def private register_constant_p(var d : Dumper; var c : CXCursor) {
     let key = cursor_key(d, c)
     let earlier = d.constant_p_by_loc?[key] ?? v
     d.constant_p_by_loc[key] = earlier == v ? v : CONSTANT_P_SPLIT
+    // a designation's index or a type operand's expression: the dump holds no node of it
+    if (d.unwritten_exprs == 0) {
+        d.constant_p_by_instance[instance_key(d, d.constant_p_instances, c)] = v
+        if (d.init_lists > 0 && d.designated_list) {
+            d.constant_p_designated |> insert(key)
+        }
+    }
 }
 
 // clang's spelling of a GNU `typeof`, `__typeof__` included
@@ -1673,6 +1688,11 @@ def private record_fold_node(var d : Dumper; var c : CXCursor; var nodes : array
     var folded = false
     if (!empty(nodes[at].tag)) {
         folded = evaluated_value(c, x) && x.k != CV_STRING
+        // a static initializer is a constant context, where a `__builtin_constant_p` the evaluator
+        // leaves unfolded has an answer (`context_value`)
+        if (!folded && (calls_constant_p(c) || holds_constant_p(c))) {
+            folded = context_value(c, x, false) && x.k != CV_STRING
+        }
         var floating = is_floating(clang_getCursorType(c))
         for (sub in expr_kids(c)) {
             floating = floating || is_floating(clang_getCursorType(sub))
@@ -2053,11 +2073,11 @@ def private static_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?; pendi
     let paired = d.node_folds?[unsafe(reinterpret<uint64>(js))] ?? PairedFold()
     var own : ContextValue
     let computed = default_value(d, x, own)
-    if (empty(tag) || paired.tag != tag) {
+    var folded = paired.value
+    if ((empty(tag) || paired.tag != tag) && (computed || !evaluated_alone(d, x, folded))) {
         d.fold_pending += needs_fold(d, x, computed, own) ? 1 : 0
         return x
     }
-    let folded = paired.value
     // a floating builtin call clang folds (`__builtin_nan("5")`) is its fold: it has no run-time
     // counterpart to keep
     let builtin = x.e == "call" && ty.k == "float"
@@ -2104,6 +2124,44 @@ def private needs_fold(var d : Dumper; x : CirExpr?; computed : bool; own : Cont
 }
 
 let private SHIFT_OR_DIVISION <- ["shl", "shr", "div", "rem"]
+
+// clang's evaluator's value of integer shift or division node `x`, whose operands the dump knows
+// and das parts from clang over, into `v`, where libclang's evaluator outside a constant context
+// gives the node no fold (an operand a `__builtin_constant_p` it answers in the static's constant
+// context): a count past the width shifts by the width less one, a negative count the other way by
+// its magnitude, and the least value divided by -1 is itself, its remainder 0 (`APSInt`'s ops)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#integer-folds")]
+def private evaluated_alone(var d : Dumper; x : CirExpr?; var v : ContextValue&) : bool {
+    var a, b : ContextValue
+    if (x.e != "bin" || !SHIFT_OR_DIVISION |> has_value(x.op) || !default_value(d, x.a, a) || !default_value(d, x.b, b) || a.k != CV_INT || b.k != CV_INT) {
+        return false
+    }
+    let at & = unsafe(d.tu.types[x.a.t])
+    let bt & = unsafe(d.tu.types[x.b.t])
+    if (at.k != "int" || d.tu.types[x.t].k != "int") {
+        return false
+    }
+    var r = 0l
+    if (x.op == "div" || x.op == "rem") {
+        if (b.i == 0l) {
+            return false
+        }
+        if (!integer_division(at, x.op, a.i, b.i, r)) {
+            r = x.op == "div" ? a.i : 0l
+        }
+    } else {
+        // an unsigned count past `int64` is past every width
+        let negative = b.i < 0l && bt.is_signed
+        var count = negative ? -b.i : b.i
+        count = count < 0l || count >= int64(at.w) ? int64(at.w - 1) : count
+        let op = negative ? (x.op == "shl" ? "shr" : "shl") : x.op
+        if (!integer_shift(at, op, a.i, count, r)) {
+            return false
+        }
+    }
+    v = ContextValue(k = CV_INT, i = held_in(d.tu.types[x.t], r))
+    return true
+}
 
 // the expression kinds libclang exposes as an `UnexposedExpr` (`pair_folds`)
 let private UNEXPOSED_KINDS <- ["OffsetOfExpr", "TypeTraitExpr", "ChooseExpr", "BinaryConditionalOperator", "DesignatedInitExpr", "ImplicitValueInitExpr", "OpaqueValueExpr", "VAArgExpr"]
@@ -3406,6 +3464,7 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
         order_instances(d.enum_ref_instances)
         order_instances(d.trait_instances)
         order_instances(d.offsetof_instances)
+        order_instances(d.constant_p_instances)
         order_instances(d.enum_instances)
         order_instances(d.record_instances)
         share_enum_tags(d)
@@ -5021,7 +5080,15 @@ def private callee_kind(js : JsonValue?) : string {
 // never dumped, let alone evaluated
 [arch(at="ARCHITECTURE_DUMPER.md#builtin-constant-p")]
 def private dump_constant_p(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : CirExpr? {
-    let v = d.constant_p_by_loc?[node_key(d, js)] ?? CONSTANT_P_UNSEEN
+    let key = node_key(d, js)
+    var v = d.constant_p_by_loc?[key] ?? CONSTANT_P_UNSEEN
+    if (v == CONSTANT_P_SPLIT && !key_exists(d.constant_p_designated, key)) {
+        let instance = node_instance_key(d, d.constant_p_instances, "`{CONSTANT_P}` call", js, at)
+        if (!empty(d.error)) {
+            return null
+        }
+        v = d.constant_p_by_instance?[instance] ?? CONSTANT_P_UNSEEN
+    }
     if (v >= 0) {
         return new CirExpr(e = "int_lit", t = t, v = "{v}")
     }
@@ -5030,7 +5097,7 @@ def private dump_constant_p(var d : Dumper; js : JsonValue?; t : int; at : CirLo
     } elif (v == CONSTANT_P_COMMA) {
         fail(d, "a `__builtin_constant_p` over a comma operator clang cannot fold is not lowered (the -O0 answer is the code generator's, which emits a constant across a comma)", at)
     } elif (v == CONSTANT_P_SPLIT) {
-        fail(d, "two `__builtin_constant_p` calls of one macro expansion that clang answers apart are not lowered", at)
+        fail(d, "two `__builtin_constant_p` calls of one macro expansion that clang answers apart, one in an initializer list holding a designation, which clang's dump orders by the object, are not lowered", at)
     } else {
         fail(d, "`__builtin_constant_p`: libclang reports no call at this location", at)
     }

@@ -66,7 +66,11 @@ will compute it (`default_integer_binary` and the integer arms of `default_value
 types). For a node whose operands are integers (`computes_in_integers`) the fold is written as a
 literal where the evaluation differs, and where it reads no value for an arithmetic node (`un`,
 `bin`, `cast`, `cond`: a shift count out of range, a division by zero or of a signed type's least
-value by -1); a node of any other kind (an enumerator, `offsetof`, a reference to a constant)
+value by -1). Where libclang gives such a node no fold, its evaluator answering a
+`__builtin_constant_p` below it only in the static's constant context, the dump computes the
+shift or division over its known operands as clang's evaluator does (`evaluated_alone`: a count
+past the width is the width less one, a negative count shifts the other way, the least value by
+-1 is itself); a node of any other kind (an enumerator, `offsetof`, a reference to a constant)
 holds the value clang gives it on both sides, so it keeps its spelling and lends that value to
 the nodes enclosing it (`held_value`). A node with a floating or pointer operand keeps the rule
 above. An initializer das computes as clang folds it keeps every expression as
