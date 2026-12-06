@@ -1248,7 +1248,7 @@ def private builtin_operands(var r : CIr; p : CParser; name : string; x : CirExp
         ok = n == 3 && is_int(r, x.args[0].t) && is_int(r, x.args[1].t) && is_ptr(r, x.args[2].t)
         if (ok) {
             let to = r.pool[x.args[2].t].to
-            ok = is_int(r, to) && !is_bool(r, unq(r, to)) && (r.quals[to] & C_CONST) == 0
+            ok = is_int(r, to) && (r.quals[to] & C_CONST) == 0
         }
     }
     if (!ok) {
