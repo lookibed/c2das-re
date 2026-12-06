@@ -10060,6 +10060,19 @@ def private redump_with_entries(var d : Dumper; c_path : string; target : CirTar
 //! das's default stack); `d.error` names the first unsupported construct, and the dump is then
 //! partial.
 def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string; inputs : DumpInputs) {
+    var js = load_tu(d, c_path, target, clang, inputs)
+    if (js == null) {
+        return
+    }
+    dump_top_level(d, js)
+    d.tu.macros <- d.fn_macros.macros
+    delete_json(js)
+}
+
+// the dump of `c_path` read and its locations and names collected into `d`, in a frame of its own:
+// its locals stay off the stack of the recursive dump `dump_tu` runs next; null on an error and
+// after a re-dump through the entry statements, which has filled `d` itself
+def private load_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string; inputs : DumpInputs) : JsonValue? {
     d.tu.cir = CIR_VERSION
     d.tu.target = target
     d.tu.tu = base_name(c_path)
@@ -10070,7 +10083,7 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     let root = empty(inputs.program_root) ? dir_name(get_full_file_name(c_path)) : get_full_file_name(inputs.program_root)
     if (empty(root)) {
         d.error = "the program root `{inputs.program_root}` is no folder"
-        return
+        return null
     }
     d.program_dir = root |> ends_with("/") ? root : root + "/"
     d.va_names |> insert(VA_BUILTIN)
@@ -10078,12 +10091,12 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     d.tu.producer = "c2das-dumper-a 0.1 / clang {clang_version(clang)}"
     let frontend <- dumper_frontend_flags(target, d.error)
     if (!empty(d.error)) {
-        return
+        return null
     }
     d.own_headers_dir = get_full_file_name(own_include_dir()) + "/"
     if (!in_program(d, c_path)) {
         d.error = "the main file {get_full_file_name(c_path)} is no file of the program: it lies outside the program root {d.program_dir} or under the own libc headers' folder {d.own_headers_dir}"
-        return
+        return null
     }
     // clang runs as the program's own build from its root runs, every path spelled from the root,
     // so it names each file as that build's `__FILE__` does
@@ -10095,15 +10108,15 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     flags |> push(spelled_absolute(spelled_root))
     collect_records(d, clang, frontend, flags)
     if (!empty(d.error)) {
-        return
+        return null
     }
     if (!empty(d.entry_sizes)) {
         redump_with_entries(d, c_path, target, clang, inputs)
-        return
+        return null
     }
     check_layouts(d, frontend, flags)
     if (!empty(d.error)) {
-        return
+        return null
     }
     var out : string
     var dump_args <- [clang, "-Xclang", "-ast-dump=json", "-fsyntax-only"]
@@ -10113,7 +10126,7 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     let rc = run_and_capture(dump_args, out, 120.0)
     if (rc != 0) {
         d.error = "clang exited {rc}:\n{clang_text(d.clang_names, out)}"
-        return
+        return null
     }
     d.json_bytes = long_length(out)
     var err : string
@@ -10123,7 +10136,7 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     unsafe(delete_string(out))
     if (js == null) {
         d.error = "clang dump is not JSON: {err}"
-        return
+        return null
     }
     var last : LocState
     complete_locs(js, last, d.clang_names)
@@ -10132,8 +10145,6 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     collect_convention_macros(d, js)
     collect_defined_names(d, js)
     find_macro_sites(d.fn_macros, d.canonical_files, js)
-    dump_top_level(d, js)
-    d.tu.macros <- d.fn_macros.macros
-    delete_json(js)
+    return js
 }
 
