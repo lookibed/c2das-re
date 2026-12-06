@@ -2085,3 +2085,25 @@ def test_dumper_a_entry_overlay_passes(t : T?) {
         }
     }
 }
+
+[test(description = "Dumper A runs clang's text dump only for a unit holding a `#pragma clang section` whose operands give it no name, once however many: none for ordinary pragmas, macro-spelled ones and a unit with none", timeout = 600)]
+def test_dumper_a_text_dumps(t : T?) {
+    let dir = test_temp_dir()
+    let pr = "#define PR(x) _Pragma(#x)\n#define SEC(x) PR(clang section x)\n#define MYD data=\"mydata\"\nstatic void k(void) \{ \}\n"
+    let one = "{dir}/dumped_one.c"
+    fwrite(one, "{pr}SEC(MYD)\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"\nint main(void) \{ return fp != 0; \}\n")
+    let two = "{dir}/dumped_two.c"
+    fwrite(two, "{pr}SEC(MYD)\nvoid (*fp)(void) = k;\n#define CAT(a, b) a##b\nCAT(_Pra, gma)(\"clang section bss=\\\".mb\\\"\")\nint z;\n#pragma clang section data=\"\" bss=\"\"\nint main(void) \{ return fp != 0 && z == 0; \}\n")
+    let spelled = "{dir}/dumped_none.c"
+    fwrite(spelled, "#define SP data=\"mydata\"\n#pragma clang section SP\nint x = 1;\n#define S _Pragma(\"clang section bss=\\\".mb\\\"\")\nS\nint z;\n#pragma clang section data=\"\" bss=\"\"\nint main(void) \{ return x + z; \}\n")
+    for (row in [("converter/tests/fixtures/pragma_clang_section.c", 0), ("converter/tests/fixtures/p1_functions.c", 0), (spelled, 0), (one, 1), (two, 1)]) {
+        var d = new Dumper
+        dump_tu(*d, row._0, target_lp64_linux(), default_clang(), DumpInputs())
+        t |> equal(d.error, "", row._0)
+        t |> equal(d.text_dumps, row._1, "{row._0}: text dumps")
+        delete_tu(d.tu)
+        unsafe {
+            delete d
+        }
+    }
+}

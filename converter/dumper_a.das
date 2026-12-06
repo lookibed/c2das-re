@@ -320,6 +320,12 @@ struct Dumper {
     // (`redump_with_entries`)
     libclang_passes : int
     entry_overlays : int
+    // clang's text dump of the unit, run at most once and only for a `#pragma clang section` whose
+    // operands give no name (`dumped_section_name`): its arguments, the runs and the implicit
+    // section names it gives, by the declaration's spelling place and the attribute's kind
+    text_dump_args : array<string>
+    text_dumps : int
+    text_sections : table<string; string>
     // libclang's macro definitions and expansions, and the function-like expansions found in the
     // dump (`macro_sites.das`)
     fn_macros : MacroIndex
@@ -6007,12 +6013,119 @@ def private check_section(var d : Dumper; js : JsonValue?; file_scope : bool) : 
         continue if (!starts_with(kind, "PragmaClang") || !ends_with(kind, "SectionAttr"))
         let keyword = to_lower(slice(kind, 11, length(kind) - 11))
         var name = ""
-        if (pragma_section_name(d, attr, keyword, name) && startup_section_name(name, msvc)) {
+        let read = pragma_section_name(d, attr, keyword, name) || dumped_section_name(d, js, kind, name)
+        return false if (!empty(d.error))
+        if (read && startup_section_name(name, msvc)) {
             fail(d, "`{name_of}`: the section '{name}' a `#pragma clang section` gives it, which acts outside the C-IR, is not lowered (the C runtime calls through the section '{name}' at startup or exit, a call the converted program would lose)", loc_of(d, attr))
             return false
         }
     }
     return true
+}
+
+// the section `name` clang's text dump gives declaration `decl`'s implicit attribute of `kind`
+// (`PragmaClangDataSectionAttr`, ...), for a pragma whose operands give the dumper no name (a
+// `_Pragma(#x)` of a macro argument, a pasted operand or operator); clang runs once per unit, with
+// the JSON dump's flags, on the first such attribute; false where the dump gives no name there
+[arch(at="ARCHITECTURE_DUMPER_SECTIONS.md#dumped-section-names")]
+def private dumped_section_name(var d : Dumper; decl : JsonValue?; kind : string; var name : string&) : bool {
+    if (d.text_dumps == 0) {
+        d.text_dumps++
+        var out : string
+        let rc = run_and_capture(d.text_dump_args, out, 120.0)
+        if (rc != 0) {
+            d.error = "clang exited {rc}:\n{clang_text(d.clang_names, out)}"
+            return false
+        }
+        read_text_sections(d, out)
+        unsafe(delete_string(out))
+    }
+    let given = decl?["loc"]
+    let at = is_present(given?["spellingLoc"]) ? given?["spellingLoc"] : given
+    let key = "{at?["file"] ?? ""}:{at?["line"] ?? 0l}:{at?["col"] ?? 0l}|{kind}"
+    name = d.text_sections?[key] ?? ""
+    return key_exists(d.text_sections, key)
+}
+
+// a place clang's text dump prints in `line` from `at`, up to `stop` (", ", ">" or " "): `<invalid
+// sloc>`, `col:C`, `line:L:C` or `file:L:C`, the omitted file and line the last place's
+// (`place`, updated); the key `file:line:col` of the place, its file as `names` reads it, or "",
+// and the offset past it
+def private text_place(names : ClangNames; line : string; at : int; stop : string; var place : tuple<file : string; line : string>; var key : string&) : int {
+    key = ""
+    if (starts_with(slice(line, at), "<invalid sloc>")) {
+        return at + 14
+    }
+    let from = slice(line, at, at + 1) == "<" ? find(line, ">", at) + 1 : at
+    var past = length(line)
+    for (s in stop |> split("|")) {
+        let p = find(line, s, from)
+        past = p >= 0 && p < past ? p : past
+    }
+    let token = slice(line, at, past)
+    let col_colon = rfind(token, ":")
+    return past if (col_colon < 0)
+    let col = slice(token, col_colon + 1)
+    let head = slice(token, 0, col_colon)
+    if (head != "col") {
+        let line_colon = rfind(head, ":")
+        return past if (line_colon < 0)
+        place.line = slice(head, line_colon + 1)
+        let file = slice(head, 0, line_colon)
+        if (file != "line") {
+            place.file = file
+        }
+    }
+    key = "{clang_name(names, place.file)}:{place.line}:{col}"
+    return past
+}
+
+// the implicit section names clang's text dump `out` gives into `d.text_sections`: each
+// `PragmaClang<Kind>SectionAttr ... Implicit "<name>"` line keyed by its declaration, the nearest
+// line above it at a lower depth naming a `...Decl`, by that declaration's place, the last
+// place printed before it supplying an omitted file and line as clang omits them
+[arch(at="ARCHITECTURE_DUMPER_SECTIONS.md#dumped-section-names")]
+def private read_text_sections(var d : Dumper; out : string) {
+    var place : tuple<file : string; line : string>
+    var decls : array<tuple<depth : int; key : string>>
+    var from = 0
+    while (from < length(out)) {
+        let stop = find(out, "\n", from)
+        let line = slice(out, from, stop < 0 ? length(out) : stop)
+        from = stop < 0 ? length(out) : stop + 1
+        var at = 0
+        while (at < length(line) && find("|`- ", slice(line, at, at + 1)) >= 0) {
+            at++
+        }
+        let depth = at
+        let kind_end = find(line, " ", at)
+        continue if (kind_end <= at || slice(line, at, at + 1) == "<")
+        let kind = slice(line, at, kind_end)
+        at = kind_end + 1
+        while (starts_with(slice(line, at), "0x") || starts_with(slice(line, at), "prev 0x") || starts_with(slice(line, at), "parent 0x")) {
+            let blank = find(line, " ", starts_with(slice(line, at), "0x") ? at : find(line, " ", at) + 1)
+            at = blank < 0 ? length(line) : blank + 1
+        }
+        while (!empty(decls) && decls[length(decls) - 1].depth >= depth) {
+            decls |> pop()
+        }
+        var key : string
+        if (slice(line, at, at + 1) == "<") {
+            at = text_place(d.clang_names, line, at + 1, ", |>", place, key)
+            if (starts_with(slice(line, at), ", ")) {
+                at = text_place(d.clang_names, line, at + 2, ">", place, key)
+            }
+            at++
+            if (ends_with(kind, "Decl") && slice(line, at, at + 1) == " ") {
+                text_place(d.clang_names, line, at + 1, " ", place, key)
+                decls |> push((depth = depth, key = key))
+            }
+        }
+        let quoted = find(line, " Implicit \"")
+        if (starts_with(kind, "PragmaClang") && ends_with(kind, "SectionAttr") && quoted >= 0 && !empty(decls)) {
+            d.text_sections["{decls[length(decls) - 1].key}|{kind}"] = slice(line, quoted + 11, rfind(line, "\""))
+        }
+    }
 }
 
 // the section name string literal text `raw` (between its quotes) spells: its value, or a startup
@@ -8032,6 +8145,8 @@ def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string;
     var out : string
     var dump_args <- [clang, "-Xclang", "-ast-dump=json", "-fsyntax-only"]
     dump_args |> push_from(frontend, flags, [d.clang_names.main])
+    d.text_dump_args := dump_args
+    d.text_dump_args[2] = "-ast-dump"
     let rc = run_and_capture(dump_args, out, 120.0)
     if (rc != 0) {
         d.error = "clang exited {rc}:\n{clang_text(d.clang_names, out)}"

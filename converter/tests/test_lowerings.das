@@ -358,6 +358,61 @@ def test_startup_section_macros(t : T?) {
     rmdir_rec(work_root)
 }
 
+[test(description = "a `#pragma clang section` whose operands give the dumper no text - `_Pragma(#x)` of a macro argument, a pasted operand, a pasted `_Pragma` - is placed by the name clang's text dump gives the declaration: a startup table is refused at the macro's use, on linux and msvc, in a header or the main file, another name converts as native")]
+def test_startup_section_dumped(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_startup_section_dumped", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let k = "#include <stdio.h>\nstatic void k(void) \{ printf(\"7|\"); \}\n"
+    let pr = "#define PR(x) _Pragma(#x)\n"
+    let m42 = "\n#pragma clang section data=\"\"\nint main(void) \{ printf(\"42\\n\"); return 0; \}\n"
+    // probes: records fix-silent-12x s9 i2_sec_tbl, i2_paste, i2_paste_op (native 7|42; main converts to 42)
+    for (row in [("argument", "{pr}#define TBL data=\".init_array\"\n#define SEC(x) PR(clang section x)\nSEC(TBL)", "6:1", ".init_array"),
+                 ("pasted_operand", "{pr}#define SEC(a, b) PR(clang section a##b=\".init_array\")\nSEC(da, ta)", "5:1", ".init_array"),
+                 ("pasted_operator", "#define CAT(a, b) a##b\n#define SEC CAT(_Pra, gma)(\"clang section data=\\\".fini_array\\\"\")\nSEC", "5:1", ".fini_array")]) {
+        // queue row 121: a table entry such a pragma places is refused at the macro's use as a `section` one
+        rejects(t, "section_dumped_{row._0}", "{k}{row._1}\nvoid (*fp)(void) = k;{m42}", ".c:{row._2}: `fp`: the section '{row._3}' a `#pragma clang section` gives it, which acts outside the C-IR, is not lowered (the C runtime calls through the section '{row._3}' at startup or exit")
+    }
+    // probes: records fix-silent-12x s9 i2_sec_mydata, i2_paste_mydata (native 7|42)
+    let kept = "{k}{pr}#define MYD data=\"mydata\"\n#define SEC(x) PR(clang section x)\nSEC(MYD)\nvoid (*fp)(void) = k;\n#define SEC2(a, b) PR(clang section a##b=\".md\")\nSEC2(da, ta)\nvoid (*gp)(void) = k;\n#define CAT(a, b) a##b\nCAT(_Pra, gma)(\"clang section bss=\\\".mb\\\"\")\nint z;\n#pragma clang section data=\"\" bss=\"\"\nint main(void) \{ fp(); gp(); printf(\"%d|42\\n\", z); return 0; \}\n"
+    as_native(t, written_source("kept", "dumped_kept", kept, ""), path_join(work_root, "dumped_kept"))
+    // two such pragmas, one in a header with two declarations (one a macro spells), one in the main file: each
+    // declaration takes its own pragma's name (probe fix-silent-12x s9 i2_two, native 7|7|7|7|42)
+    let header = "{pr}#define SEC(x) PR(clang section x)\n#define MYD data=\"mydata\"\n#define TBL data=\".init_array\"\nstatic void k(void);\nSEC(HSEC)\nvoid (*hp)(void) = k;\n#define DECL(n) void (*n)(void) = k;\nDECL(ip)\n#pragma clang section data=\"\"\n"
+    let two_main = "#include <stdio.h>\n#include \"two.h\"\nstatic void k(void) \{ printf(\"7|\"); \}\nSEC(MSEC)\nvoid (*fp)(void) = k; void (*gp)(void) = k;\n#pragma clang section data=\"\"\nint main(void) \{ hp(); ip(); fp(); gp(); printf(\"42\\n\"); return 0; \}\n"
+    mkdir(path_join(work_root, "rejected"))
+    fwrite(path_join(path_join(work_root, "rejected"), "two.h"), "#define HSEC MYD\n{header}")
+    // queue row 121: the main file's table, the header's other name read first
+    rejects(t, "section_dumped_main", two_main |> replace("SEC(MSEC)", "SEC(TBL)"), ".c:4:1: `fp`: the section '.init_array' a `#pragma clang section` gives it")
+    mkdir(path_join(work_root, "kept"))
+    fwrite(path_join(path_join(work_root, "kept"), "two.h"), "#define HSEC MYD\n{header}")
+    as_native(t, written_source("kept", "dumped_two", two_main |> replace("SEC(MSEC)", "SEC(MYD)"), ""), path_join(work_root, "dumped_two"))
+    let header_dir = path_join(work_root, "header")
+    mkdir(header_dir)
+    fwrite(path_join(header_dir, "two.h"), "#define HSEC TBL\n{header}")
+    let header_res <- convert(written_source("header", "dumped_header", two_main |> replace("SEC(MSEC)", "SEC(MYD)"), ""), path_join(work_root, "dumped_header"), "linux")
+    // queue row 121: the header's table, the declaration a macro spells after the one written out
+    t |> equal(header_res.ok, false, "dumped_header converted:\n{header_res.das_text}")
+    t |> equal(header_res.error |> find("two.h:7:1: `hp`: the section '.init_array' a `#pragma clang section` gives it") >= 0, true, header_res.error)
+    // msvc: its CRT table through such a macro is refused, an ELF table name is an ordinary section (probe fix-silent-12x s9 i2_msvc, main 42)
+    let crt = "{k}{pr}#define TBL data=\".CRT$XCU\"\n#define SEC(x) PR(clang section x)\nSEC(TBL)\nvoid (*fp)(void) = k;{m42}"
+    let crt_res <- convert(written_source("msvc", "dumped_crt", crt, ""), path_join(work_root, "msvc_dumped_crt"), "msvc")
+    // queue row 121: refused on the msvc target
+    t |> equal(crt_res.ok, false, "dumped_crt converted:\n{crt_res.das_text}")
+    t |> equal(crt_res.error |> find(".c:6:1: `fp`: the section '.CRT$XCU' a `#pragma clang section`") >= 0, true, crt_res.error)
+    let elf_res <- convert(written_source("msvc", "dumped_elf", crt |> replace(".CRT$XCU", ".init_array"), ""), path_join(work_root, "msvc_dumped_elf"), "msvc")
+    t |> equal(elf_res.ok, true, elf_res.error)
+    if (elf_res.ok) {
+        var elf_out : string
+        t |> equal(run_tier(elf_res.das_path, "interp", path_join(work_root, "msvc_dumped_elf"), elf_out, CONVERTED_MODULES, 600.0), 0, elf_out)
+        t |> equal(elf_out, "42\n")
+    }
+    rmdir_rec(work_root)
+}
+
 // the helpers the entry-size tests call: `t(k)` appends a digit to `r`, `h()` adds 101
 let private ENTRY_HEAD = "#include <stdio.h>\nstatic int r = 42;\nstatic int t(int k) \{ r = r * 10 + k; return 1; \}\nstatic int h(void) \{ r += 101; return 1; \}\n"
 
