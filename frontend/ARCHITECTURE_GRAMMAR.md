@@ -254,9 +254,13 @@ token ends the specifier and is read as the next specifier. An enum body (`CLrNe
 `enum_token`) takes any identifier as an enumerator's name, its attributes, `=` opening the value
 in a constant slot, `,` (a trailing one before `}`) and `}`; the enumerator's action binds the name
 after its value is read (`c_lr_enumerator`), before the token after `,` is scanned, so the name is
-ordinary from the next enumerator on and not inside its own value. A `struct` or `union` is read
-the same way without a body; its `{` is not read yet, so a declaration holding a record body
-differs from the RD parser's.
+ordinary from the next enumerator on and not inside its own value. A record body
+(`CLrNest.MEMBERS`, `members_token`) takes `}`, a `;` alone, passes `pack` and `align=`
+annotations, refuses the other pragmas at the token, and opens a declaration bracket marked
+`member` for each member declaration: specifiers as a type name's (no storage class), named
+declarators with no initializer or asm label, a `:` width in a constant slot (alone for an unnamed
+bit-field), attributes, and the RD parser's member wording at each error. Member declarators bind
+nothing; the body saves and restores the outer declaration's `decl_index` and `idlist_at`.
 
 ## Attributes in a declaration {#c-lr-attributes}
 

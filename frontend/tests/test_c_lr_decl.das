@@ -281,12 +281,61 @@ let private ROWS = fixed_array(
     "struct S (*f)(struct S);",
     "struct S T3, *T4;",
     "struct S",
-    "struct S \{ int a; \} s;")
+    "struct S \{ int a; \} s;",
+    "struct S \{ int a, *b, c[3]; char d; \} s2;",
+    "union U \{ int i; float f; \} u2;",
+    "struct \{ int a; \} anon;",
+    "struct S \{\} e;",
+    "struct S \{ ; int a;; \} s;",
+    "struct S \{ int a : 3, : 0, b : 5; unsigned : 2; \} bf;",
+    "struct S \{ int : 3; \} s;",
+    "struct S \{ int a : 1 + 2; \} s;",
+    "struct S \{ int a : ; \} s;",
+    "struct S \{ int a : 3 @ \} s;",
+    "struct S \{ int n; int data[]; \} *fam;",
+    "struct S \{ struct T \{ int x; \} t; struct \{ int y; \}; union \{ int z; float w; \}; \} s;",
+    "struct S \{ _Static_assert(1, \"ok\"); int a; \} s;",
+    "struct S \{ __extension__ int a; __extension__ struct \{ int b; \}; \} s;",
+    "struct S \{ int a __attribute__((aligned(8))), __attribute__((x)) b; \} s;",
+    "struct S \{ int a : 3 __attribute__((packed)); \} s;",
+    "struct __attribute__((packed)) S \{ int a; \} __attribute__((aligned(4))) s;",
+    "struct S \{ int a; \} __attribute__((x)) __attribute__((y)) s;",
+    "struct S \{ static int a; \} s;",
+    "struct S \{ typedef int a; \} s;",
+    "struct S \{ int a = 1; \} s;",
+    "struct S \{ int a \} s;",
+    "struct S \{ int a; s;",
+    "struct S \{ x; \} s;",
+    "struct S \{ T a; T *T; \} s;",
+    "struct S \{ int T; \} s; T after;",
+    "struct S \{ int (*fp)(int a, T b); \} s;",
+    "struct S \{ int f(a); \} s;",
+    "struct S \{ int a asm(\"x\"); \} s;",
+    "struct S \{ const; \} s;",
+    "struct S \{ __attribute__((x)); \} s;",
+    "struct S \{ @ \} s;",
+    "struct S \{ int @; \} s;",
+    "struct S \{ int a[*]; \} s;",
+    "struct S \{ int a[static 3]; \} s;",
+    "int n = sizeof(struct \{ int a; \});",
+    "int n = sizeof(struct S \{ int a; \} *);",
+    "void f(struct S \{ int a; \} *p);",
+    "typedef struct S \{ int a; struct S *next; \} Node; Node *head;",
+    "struct S \{ int a; \} const s, *ps;",
+    "struct \{ int a; \}",
+    "struct S \{ int a;",
+    "struct S \{ enum E \{ A, B \} e; int c[B]; \} s;",
+    "struct S \{ int a, ; \} s;",
+    "struct S \{ _Alignas(8) int a; typeof(int) b; \} s;",
+    "struct S \{ int a; \} s = \{ 1 \};",
+    "struct S \{ char c; \} __attribute__((packed));",
+    "struct S \{ int x : 2 * sizeof(int); unsigned long y : 1, z; \} s;",
+    "union \{ struct \{ int a, b; \} p; int q[2]; \} v;")
 
-// the rows whose forms the grammar does not read yet - a record's body - each asserted to differ, so
-// a row the grammar comes to read leaves this list
+// the rows whose forms the grammar does not read yet, each asserted to differ, so a row the grammar
+// comes to read leaves this list; none now (`-` matches no row)
 let private PENDING = fixed_array(
-    "struct S \{ int a; \} s;")
+    "-")
 
 // the inputs of `test_c_parse_decl.das`'s rows built by interpolation: the nesting bound
 def private built_rows() : array<string> {
@@ -451,7 +500,15 @@ let private EMBED_ROWS = fixed_array(
     "int f(void _Pragma(\"pack(1)\"));",
     "int _Pragma(\"pack(1)\")",
     "_Static_assert(1, \"m\") _Pragma(\"pack(1)\")",
-    "#define P _Pragma(\"pack(1)\")\nint x P;")
+    "#define P _Pragma(\"pack(1)\")\nint x P;",
+    "struct S \{ _Pragma(\"pack(1)\") int a; _Pragma(\"pack(pop)\") \} s;",
+    "struct S \{ int _Pragma(\"pack(1)\") a; \} s;",
+    "struct S \{ _Pragma(\"STDC FP_CONTRACT ON\") int a; \} s;",
+    "struct S \{\n#pragma options align=packed\nint a; \} s;",
+    "struct S \{\n#pragma ms_struct on\nint a; \} s;",
+    "struct S \{ int a; _Pragma(\"clang loop unroll(enable)\") \} s;",
+    "struct S \{ int a, b _Pragma(\"pack(1)\"); \} s;",
+    "struct S \{ int a\n#embed \"one.bin\"\n; \} s;")
 
 // the declarations of `text` read with the `#embed` files of `EMBED_ROWS` by the RD parser or the LR grammar
 def private embed_decls(text : string; lr : bool) : string {
@@ -504,7 +561,7 @@ def private lr_allocations(text : string) : tuple<heap : int; strings : int; rea
     return (heap = int(heap_allocation_count()) - heap, strings = int(string_heap_allocation_count()) - strings, read = !p.lexer.cp.failed && d >= 0)
 }
 
-[test(description = "the heap blocks and strings one LR parse of a 2000-declarator declaration and of a 2000-enumerator enum allocates, logged; both read")]
+[test(description = "the heap blocks and strings one LR parse of a 2000-declarator declaration, a 2000-enumerator enum and a 2000-member struct allocates, logged; each read")]
 def test_lr_decl_allocations(t : T?) {
     let declarators = build_string() $(var w) {
         w |> write("int x0")
@@ -520,7 +577,14 @@ def test_lr_decl_allocations(t : T?) {
         }
         w |> write(" \} e;")
     }
-    for (text in fixed_array(declarators, enumerators)) {
+    let members = build_string() $(var w) {
+        w |> write("struct S \{")
+        for (i in range(2000)) {
+            w |> write(" int m{i} : 3;")
+        }
+        w |> write(" \} s;")
+    }
+    for (text in fixed_array(declarators, enumerators, members)) {
         let a = lr_allocations(text)
         to_log(LOG_INFO, "S4B-ALLOC {slice(text, 0, 12)} heap={a.heap} strings={a.strings}\n")
         t |> success(a.read, slice(text, 0, 40))

@@ -141,6 +141,7 @@ enum CLrNest {
     ASSERT
     ASM
     ENUM_BODY
+    MEMBERS
 }
 
 //! What the next token starts, as the nesting count reads it (`#c-lr-depth`).
@@ -179,6 +180,9 @@ struct CLrBracket {
     assert : bool   //!< a declaration bracket reading a `_Static_assert`
     tag : int       //!< among specifiers, the tag specifier being read: 1 after its keyword, 2 after its tag, 3 after its body; 0 none
     tag_kw : int    //!< that specifier's keyword token
+    member : bool   //!< a declaration bracket reading a record's member declaration
+    outer_index : int   //!< in a record body, the declaration's `decl_index` and `idlist_at` outside it, restored at its `}`
+    outer_idlist : int
     passed : bool   //!< among a declaration's or parameter's specifiers, a pragma annotation passed by
     name : int = -1 //!< in a parameter list, the name token of the parameter being read, until its action binds it
 }
@@ -619,7 +623,8 @@ def c_lr_semi_error(lx : CLrLexer; t : int; err : string) : string {
     return err if (t <= 0 || lx.cp.unit.toks[t].kind != int(CTok.UNKNOWN) || !ends_with(err, ": expected ';'") || empty(lx.nest))
     let top = lx.nest[length(lx.nest) - 1]
     return err if (top.kind != CLrNest.DECL)
-    return "{missing_place(lx.cp, t)}: expected ';' {top.assert ? "after '_Static_assert'" : "at end of declaration"}"
+    let after = top.assert ? "after '_Static_assert'" : top.member ? "at end of declaration list" : "at end of declaration"
+    return "{missing_place(lx.cp, t)}: expected ';' {after}"
 }
 
 //! The first token of a declaration or parameter whose first specifier is token `t`: the `pack`
@@ -970,7 +975,7 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     let decl = lx.nest[last].kind == CLrNest.DECL
     let lead = lead_token(lx, t, k)
     return lead if (lead != -2)
-    let is_storage = k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)
+    let is_storage = k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN) && !lx.nest[last].member
     if (is_storage && !decl && k != int(CTok.REGISTER)) {
         fail_at(lx, t, "'register' as a parameter's storage class", "")
         return -1
@@ -1049,10 +1054,20 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
     if (!empty(what)) {
         stop_at(lx, t, "{what} is not parsed", true)
         return -1
+    } elif (!lx.nest[last].specs && !lx.nest[last].attrs && lx.nest[last].member) {
+        fail_at(lx, t, "a member declaration", "type name requires a specifier or qualifier")
+        return -1
     } elif (!lx.nest[last].specs && !lx.nest[last].attrs) {
         fail_at(lx, t, decl ? "a declaration" : "a parameter declaration", decl ? "expected identifier or '('" : "expected parameter declarator")
         return -1
-    } elif (lx.nest[last].set == 0 && !(decl && k == int(CTok.SEMI) && lx.nest[last].ext && !lx.nest[last].specs)) {
+    } elif (lx.nest[last].member && lx.nest[last].set == 0 && !(k == int(CTok.SEMI) && !lx.nest[last].specs)) {
+        if (k == int(CTok.UNKNOWN)) {
+            stop_at(lx, t, "expected member name or ';' after declaration specifiers", false)
+        } else {
+            stop_at(lx, lx.nest[last].at, "a specifier list with no type specifier is not parsed", true)
+        }
+        return -1
+    } elif (!lx.nest[last].member && lx.nest[last].set == 0 && !(decl && k == int(CTok.SEMI) && lx.nest[last].ext && !lx.nest[last].specs)) {
         if (k == int(CTok.UNKNOWN)) {
             stop_at(lx, t, decl ? "expected identifier or '('" : "type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", false)
         } else {
@@ -1139,6 +1154,9 @@ def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : in
     } elif (k == int(CTok.SEMI) && top.kind == CLrNest.DECL && lx.decl_index == 0 && prev == int(CTok.EOF)) {
         lx.nest |> pop()
         return k
+    } elif (!either && top.member && k == int(CTok.UNKNOWN)) {
+        stop_at(lx, t, "expected member name or ';' after declaration specifiers", false)
+        return -1
     } elif (!either) {
         fail_at(lx, t, "a declarator", "expected identifier or '('")
         return -1
@@ -1165,6 +1183,13 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
     } elif (prev == int(CTok.RBRACKET)) {
         lx.nest[last].direct = true
     }
+    if (top.member && k == int(CTok.COLON)) {
+        lx.nest[last].direct = true
+        lx.nest[last].part = CLrItem.VALUE
+        lx.slot = CLrSlot.CONSTANT
+        lx.operand = true
+        return k
+    }
     if (!lx.nest[last].direct) {
         let start = start_token(lx, t, k, prev, either)
         return start if (start != -2)
@@ -1189,7 +1214,7 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
         return k
     } elif (k == int(CTok.ASM) && top.kind == CLrNest.DECL) {
         return k
-    } elif (k == int(CTok.ASSIGN) && top.kind == CLrNest.DECL) {
+    } elif (k == int(CTok.ASSIGN) && top.kind == CLrNest.DECL && !top.member) {
         return int(CLrTok.NO_INIT) if (lx.decl_typedef)
         lx.nest[last].part = CLrItem.VALUE
         lx.slot = CLrSlot.ASSIGN
@@ -1225,7 +1250,7 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     let prev = lx.ptr_attr ? int(CTok.STAR) : t > 0 ? kind_at(lx, t - 1) : int(CTok.EOF)
     lx.ptr_attr = false
     return true if (opener_token(lx, t, k, prev, stopped))
-    if (k == int(CTok.ATTRIBUTE) && (top.kind == CLrNest.PARAMS || top.kind == CLrNest.DECL_PAREN || (top.kind == CLrNest.DECL && top.part != CLrItem.VALUE))) {
+    if (k == int(CTok.ATTRIBUTE) && (top.kind == CLrNest.PARAMS || top.kind == CLrNest.DECL_PAREN || (top.kind == CLrNest.DECL && (top.part != CLrItem.VALUE || top.member)))) {
         return attribute_token(lx, t, prev, stopped)
     }
     var kind = -2
@@ -1521,12 +1546,20 @@ def private embed_token(var lx : CLrLexer; t, count : int) : bool {
 
 //! The `pack` pragma annotations at the cursor passed by where the top bracket reads specifiers, as
 //! the RD parser's `specifiers` passes them before each specifier (`pass_pragmas` with no other
-//! kind taken there); the bracket marks that it passed one.
+//! kind taken there); the bracket marks that it passed one. Between a record's member
+//! declarations `pack` and `align=` ones are passed, as `member_declarations` passes them.
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-annotations")]
 def private pass_packs(var lx : CLrLexer) {
     return if (empty(lx.nest) || lx.spec_paren != 0)
     let last = length(lx.nest) - 1
     let top = lx.nest[last]
+    if (top.kind == CLrNest.MEMBERS) {
+        while (lx.cp.pos < lx.cp.last && lx.cp.unit.toks[lx.cp.pos].kind == int(CTok.UNKNOWN)
+                && (lx.cp.unit.toks[lx.cp.pos].annot == CAnnot.pack || lx.cp.unit.toks[lx.cp.pos].annot == CAnnot.align)) {
+            lx.cp.pos++
+        }
+        return
+    }
     return if ((top.kind != CLrNest.DECL && top.kind != CLrNest.PARAMS) || top.part != CLrItem.START)
     while (lx.cp.pos < lx.cp.last && lx.cp.unit.toks[lx.cp.pos].kind == int(CTok.UNKNOWN) && lx.cp.unit.toks[lx.cp.pos].annot == CAnnot.pack) {
         lx.cp.pos++
@@ -1555,8 +1588,36 @@ def private opener_token(var lx : CLrLexer; t, k, prev : int; var stopped : bool
         return tag_token(lx, t, k, stopped) || stopped
     } elif (top.kind == CLrNest.ENUM_BODY) {
         return enum_token(lx, t, k, prev, stopped) || stopped
+    } elif (top.kind == CLrNest.MEMBERS) {
+        return members_token(lx, t, k, stopped)
     }
     return false
+}
+
+//! The token `t` of kind `k` between a record body's member declarations, as the RD parser's
+//! `member_declarations` reads it: `}`, a `;` alone, a pragma that cannot stand there refused;
+//! any other token starts a member declaration, a declaration bracket of its own (`member`).
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-tags")]
+def private members_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool {
+    let last = length(lx.nest) - 1
+    if (k == int(CTok.RBRACE)) {
+        lx.decl_index = lx.nest[last].outer_index
+        lx.idlist_at = lx.nest[last].outer_idlist
+        lx.nest |> pop()
+        return emit(lx, t, k)
+    } elif (k == int(CTok.SEMI)) {
+        return emit(lx, t, k)
+    }
+    let annot = k == int(CTok.UNKNOWN) ? lx.cp.unit.toks[t].annot : CAnnot.none
+    if (annot == CAnnot.fp || annot == CAnnot.ms_struct || annot == CAnnot.loop) {
+        stop_at(lx, t, "this pragma cannot appear in struct declaration", false)
+        stopped = true
+        return true
+    }
+    lx.decl_index = 0
+    lx.idlist_at = -1
+    lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, member = true))
+    return decl_scan(lx, t, stopped)
 }
 
 //! The token `t` of kind `k` in the tag specifier the top bracket reads, as the RD parser's
@@ -1581,13 +1642,14 @@ def private tag_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool
     } elif (k == int(CTok.IDENTIFIER) && tag == 1) {
         lx.nest[last].tag = 2
         return emit(lx, t, int(CLrTok.TAG_NAME))
-    } elif (k == int(CTok.LBRACE) && tag != 3 && word == int(CTok.ENUM)) {
+    } elif (k == int(CTok.LBRACE) && tag != 3) {
         lx.nest[last].tag = 3
         if (!enter_at(lx, t)) {
             stopped = true
             return true
         }
-        lx.nest |> push(CLrBracket(kind = CLrNest.ENUM_BODY, part = CLrItem.START))
+        let body = word == int(CTok.ENUM) ? CLrNest.ENUM_BODY : CLrNest.MEMBERS
+        lx.nest |> push(CLrBracket(kind = body, part = CLrItem.START, outer_index = lx.decl_index, outer_idlist = lx.idlist_at))
         return emit(lx, t, k)
     } elif (tag == 1 && k == int(CTok.UNKNOWN) && word != int(CTok.ENUM)) {
         stop_at(lx, kw, "declaration of anonymous {c_kind_name(word)} must be a definition", false)
@@ -1669,6 +1731,17 @@ def c_lr_tag(var cp : CParser; kind : CNode; head : int4; body : int2; after : i
     let n = c_lr_node(cp, kind, head.x, kind == CNode.SPEC_ENUM ? 0 : k, head.w, body.x > 0 ? 1 : 0, body.x > 0 ? body.y : -1)
     cp.ast.nodes[n].d = attrs.head
     return n
+}
+
+//! A member declarator over declarator `d` (-1 for an unnamed bit-field) at token `at`, its width
+//! and attributes; -1 with the RD parser's refusal of an identifier list in `d`.
+def c_lr_member(var cp : CParser; at, d, width : int; attrs : int2) : int {
+    let ids = d >= 0 ? c_lr_identifier_list(cp, d) : -1
+    if (ids >= 0) {
+        c_lr_refuse(cp, cp.ast.nodes[cp.ast.nodes[ids].b].tok, "an identifier list outside a function definition is not parsed")
+        return -1
+    }
+    return c_lr_node(cp, CNode.MEMBER_DECLARATOR, at, 0, d, width, attrs.x)
 }
 
 //! An enumerator named by token `t` with its attributes and value, bound as an ordinary identifier

@@ -391,6 +391,62 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("spec", "record_named") <| $(h : int4) : int {
         return c_lr_tag(p.lexer.cp, CNode.SPEC_RECORD, h, int2(-1, -1), int2(-1, -1))
     }
+    rule("spec", "record_named record_body") <| $(h : int4; b : int2) : int {
+        return c_lr_tag(p.lexer.cp, CNode.SPEC_RECORD, h, b, int2(-1, -1))
+    }
+    rule("spec", "record_named record_body tag_attrs") <| $(h : int4; b : int2; a : int2) : int {
+        return c_lr_tag(p.lexer.cp, CNode.SPEC_RECORD, h, b, a)
+    }
+    rule("spec", "record_head record_body") <| $(h : int4; b : int2) : int {
+        return c_lr_tag(p.lexer.cp, CNode.SPEC_RECORD, h, b, int2(-1, -1))
+    }
+    rule("spec", "record_head record_body tag_attrs") <| $(h : int4; b : int2; a : int2) : int {
+        return c_lr_tag(p.lexer.cp, CNode.SPEC_RECORD, h, b, a)
+    }
+    rule("record_body", "LBRACE RBRACE") <| $(l : CLrToken; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, -1))
+    rule("record_body", "LBRACE members RBRACE") <| $(l : CLrToken; m : int2; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, m.x))
+    rule("members", "member_item") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
+    rule("members", "members member_item") <| $(l : int2; n : int) => c_lr_append(p.lexer.cp, l, n)
+    rule("member_item", "SEMI") <| $(t : CLrToken) => -1
+    rule("member_item", "static_assert") <| $(v : int) => v
+    rule("member_item", "extensions static_assert") <| $(e : CLrToken; v : int) => v
+    rule("member_item", "specs SEMI") <| $(s : int4; t : CLrToken) : int {
+        return c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, s.w, 0, s.x, -1)
+    }
+    rule("member_item", "specs mdecls SEMI") <| $(s : int4; l : int2; t : CLrToken) : int {
+        return c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, s.w, 0, s.x, l.x)
+    }
+    rule("member_item", "extensions specs SEMI") <| $(e : CLrToken; s : int4; t : CLrToken) : int {
+        return c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, e.index, 1, s.x, -1)
+    }
+    rule("member_item", "extensions specs mdecls SEMI") <| $(e : CLrToken; s : int4; l : int2; t : CLrToken) : int {
+        return c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, e.index, 1, s.x, l.x)
+    }
+    rule("mdecls", "mdecl") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
+    rule("mdecls", "mdecls COMMA mdecl") <| $(l : int2; c : CLrToken; n : int) => c_lr_append(p.lexer.cp, l, n)
+    rule("mdecls", "mdecls COMMA attrs mdecl") <| $(l : int2; c : CLrToken; a : int2; n : int) : int2 {
+        var attrs = CList(head = a.x, tail = a.y)
+        c_append(p.lexer.cp.ast, attrs, p.lexer.cp.ast.nodes[n].c)
+        p.lexer.cp.ast.nodes[n].c = attrs.head
+        return c_lr_append(p.lexer.cp, l, n)
+    }
+    rule("mdecl", "mhead") <| $(h : int3) : int {
+        let n = c_lr_member(p.lexer.cp, h.x, h.y, h.z, int2(-1, -1))
+        if (n < 0) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return n
+    }
+    rule("mdecl", "mhead attrs") <| $(h : int3; a : int2) : int {
+        let n = c_lr_member(p.lexer.cp, h.x, h.y, h.z, a)
+        if (n < 0) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return n
+    }
+    rule("mhead", "dtor") <| $(d : int) => int3(c_lr_start(p.lexer.cp, d), d, -1)
+    rule("mhead", "dtor COLON cond") <| $(d : int; c : CLrToken; w : int) => int3(c_lr_start(p.lexer.cp, d), d, c_lr_leave(p.lexer.cp, w))
+    rule("mhead", "COLON cond") <| $(c : CLrToken; w : int) => int3(c.index, -1, c_lr_leave(p.lexer.cp, w))
     rule("record_head", "STRUCT") <| $(t : CLrToken) => int4(t.index, -1, -1, -1)
     rule("record_head", "UNION") <| $(t : CLrToken) => int4(t.index, -1, -1, -1)
     rule("record_head", "STRUCT tag_attrs") <| $(t : CLrToken; a : int2) => int4(t.index, a.x, a.y, -1)
