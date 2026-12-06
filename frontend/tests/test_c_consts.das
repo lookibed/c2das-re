@@ -426,6 +426,9 @@ def test_constant_p_verdicts(t : T?) {
 [test(description = "a static object's initializer in each arm of the walk: a conditional's false arm, unary operators, conversions to _Bool and between floating types, a pointer step from either side, a file-scope compound literal's items, a string literal's address, a member through ->, a block extern's address taken; invalid C for a member read, a non-constant item anywhere in a list, a compound literal with a variable; refused for a builtin's call, a step or an index by an address, a block's compound literal")]
 def test_static_initializer_arms(t : T?) {
     t |> equal(consts_of("int g; int a = 0 ? g : 2;"), "g:int=- ; a:int=cond<int>(LValueToRValue<int>(g), 2<int>)")
+    // probe: clang 22 folds a compound literal's `const`-sized array (-Wgnu-folding-constant) at file and block scope
+    t |> equal(consts_of("const int n = 3; int *p = (int[n])\{1\};"), "n:int=3<int> ; p:int*=ArrayToPointerDecay<int*>(compound_lit<int[3]>(-, -))")
+    t |> equal(consts_of("int f(void) \{ const int n = 3; return sizeof((int[n])\{1\}); \}"), "return IntegralCast<int>(sizeof_v<unsigned long>=12:int[3])")
     t |> equal(consts_of("long x = __builtin_expect(1, 1);"), "error: t.c:1:10: a static object's initializer whose constancy clang's evaluator decides and the builder cannot is not typed yet")
     t |> equal(consts_of("_Bool b = 5; float fl = 1.0; double dd = 1.0f; _Bool bf = 0.5;"), "b:_Bool=IntegralToBoolean<_Bool>(5<int>) ; fl:float=FloatingCast<float>(0x1p+0<double>) ; dd:double=FloatingCast<double>(0x1p+0<float>) ; bf:_Bool=FloatingToBoolean<_Bool>(0x1p-1<double>)")
     t |> equal(consts_of("int u1 = +1; int u2 = ~1; int u3 = !1;"), "u1:int=unplus<int>(1<int>, -) ; u2:int=unbnot<int>(1<int>, -) ; u3:int=unnot<int>(1<int>, -)")

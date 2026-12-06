@@ -1650,7 +1650,10 @@ def private subscript(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? 
 
 // an explicit cast node `node` typed: its operand a value, the kind by the two types
 def private explicit_cast(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? {
+    // probe: clang takes a cast to a variably modified type in a static initializer unfolded
+    let site = c_size_site(r, r.size_site == CSizeSite.STATIC_INIT ? CSizeSite.TAKES_VLA : r.size_site, r.size_site_tok)
     let to = c_type_name_type(r, p, node.a)
+    c_size_site_leave(r, site)
     var a = to < 0 ? null : c_expr(r, p, node.b)
     return null if (a == null)
     a = c_rvalue(r, a)

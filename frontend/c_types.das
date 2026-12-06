@@ -25,6 +25,7 @@ enum CSizeSite {
     STATIC_BLOCK
     FIELD
     STATIC_INIT
+    COMPOUND_LITERAL
 }
 
 //! What clang's evaluator reads of a `const` aggregate or pointer, by the path of positions from
@@ -1556,6 +1557,8 @@ def private size_site_error(site : CSizeSite; holder : int) : string {
         return "fields must have a constant size: 'variable length array in structure' extension will never be supported"
     } elif (site == CSizeSite.STATIC_INIT) {
         return "initializer element is not a compile-time constant"
+    } elif (site == CSizeSite.COMPOUND_LITERAL) {
+        return "compound literal cannot be of variable-length array type"
     } elif (holder == 2 && site != CSizeSite.FILE_TYPEDEF) {
         return "function declaration cannot have variably modified type"
     }
@@ -1573,7 +1576,7 @@ def private folded_at_site(var b : CTypes; var p : CParser; n, d : int; var v : 
     let site = b.size_site
     return false if (site == CSizeSite.TAKES_VLA || b.variable_sizes || !empty(b.err))
     let shape = size_holder(b, p, p.ast.nodes[d].a)
-    return false if (site == CSizeSite.STATIC_BLOCK && shape.holder != 0)
+    return false if ((site == CSizeSite.STATIC_BLOCK || site == CSizeSite.COMPOUND_LITERAL) && shape.holder != 0)
     var text = size_site_error(site, shape.holder)
     if (site != CSizeSite.STATIC_INIT && shape.folds) {
         b.folds_consts = true
@@ -1581,7 +1584,7 @@ def private folded_at_site(var b : CTypes; var p : CParser; n, d : int; var v : 
         b.folds_consts = false
         return false if (!empty(b.err))
         return true if (folded && v >= 0l)
-        if (folded && (site == CSizeSite.FIELD || site == CSizeSite.FILE_TYPEDEF)) {
+        if (folded && (site == CSizeSite.FIELD || site == CSizeSite.FILE_TYPEDEF || site == CSizeSite.COMPOUND_LITERAL)) {
             text = "array size is negative"
         }
     }

@@ -92,6 +92,11 @@ that changes the type is the part named, placed at the first token of the expres
 (`CTypes.expr_starts`, an enclosing parenthesis included); another part's place is the token
 `CTypes.expr_toks` holds for its node (an operator's, a member name's, else the expression's first).
 What the builder cannot decide - a const object's value, an address narrowed - is refused.
+Inside a static initializer a compound literal's array size folds as GNU folds it
+(`CSizeSite.COMPOUND_LITERAL`; clang's compound-literal error at its `(` where it does not fold), a
+cast's type name stands where a variable-length array may (clang takes a cast to a variably modified
+type unfolded, which the builder refuses: spec: docs/very-detailed-plan.md:33), and a `sizeof` of a
+variable-length type is clang's constant-initializer error at the item.
 
 ## 77. A `case` value {#c-consts-case}
 
