@@ -75,9 +75,9 @@ construct, `file:line:col: <construct> is not typed yet`:
 `vector_size` or `ext_vector_type` in either spelling (in the specifiers, on a pointer, around a
 parenthesised declarator, after a declarator, a parameter, an old-style parameter's declaration
 or an own header's typedef), `_Atomic` on a pointer or in an array parameter's brackets, and a
-typedef name it has no type for - one clang
-predeclares (`__builtin_va_list`, `__builtin_ms_va_list`, `__NSConstantString`) or an own header's
-typedef it does not type, whose own refusal follows the message.
+typedef name it has no type for - one clang predeclares (`__builtin_ms_va_list`, `__NSConstantString`;
+`__builtin_va_list` is the opaque `va_list`, `ARCHITECTURE_SUBSET.md` section 122) or an own
+header's typedef it does not type, whose own refusal follows the message.
 
 ## 26. Declarators {#c-types-declarators}
 

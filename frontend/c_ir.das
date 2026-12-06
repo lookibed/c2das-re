@@ -1391,6 +1391,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
         }
     }
     r.ret = r.pool[t].ret
+    r.fn_variadic = r.pool[r.unqualified[t]].variadic
     r.unavailable_locals |> clear()
     r.in_unavailable = key_exists(r.unavailable, sym)
     var body : array<CirStmt?>

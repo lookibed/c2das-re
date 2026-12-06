@@ -24,10 +24,21 @@ struct CId {
     enum_t : int = -1   //!< an enumerator: the pool enum type it belongs to; -1 for any other identifier
     enum_v : int64      //!< an enumerator's value
     automatic : bool    //!< a parameter or a block-scope object of automatic storage, whose address is no constant
+    va_builtin : bool   //!< `__builtin_va_start`, `__builtin_va_end` or `__builtin_va_copy`: its lists passed whole under msvc, decayed under linux, `va_start`'s last argument as written
     custom : bool       //!< a builtin clang checks itself (`__builtin_signbit`, the overflow builtins): its arguments are only made values
     thread_local : bool //!< a `_Thread_local` object, whose address is no constant either
     fold_at : int = -1  //!< a `const` arithmetic object's value clang's evaluator folds: its index in `CTypes.const_folds`; -1 for none
     aligned_at : int = -1   //!< a parameter or a block's automatic object an alignment past its type's places: the token it is refused at once the unit takes its address; -1 for none
+}
+
+//! The table entry Dumper A writes for a record it holds opaque: its name, its one field and the
+//! field's pool type, its size and alignment in bytes.
+struct COpaque {
+    name : string
+    field : string
+    field_t : int
+    size : int
+    align : int
 }
 
 //! The C-IR type table of one unit as Dumper A builds it (`ARCHITECTURE_TYPES.md`): every type a
@@ -109,6 +120,9 @@ struct CTypes {
     expr_type : function<(var b : CTypes; var p : CParser; n : int) : int> //!< the pool type of an expression, which no conversion reaches (`typeof`); -1 with the error set
     constant_expr : function<(var b : CTypes; var p : CParser; n : int) : CirExpr?> //!< an `offsetof`, an alignment, a type trait or a `__builtin_constant_p` call's C-IR (`c_consts.das`); null for none
     statement_value : function<(var b : CTypes; var p : CParser; n : int) : bool> //!< a statement expression's compound statement built for the errors clang raises in it (`c_ir.das`), as the expression's value is not typed yet; null for none
+    opaque : table<int; COpaque>            //!< the records Dumper A writes as an opaque one (a `va_list`): what the table holds for each
+    va_record : int                         //!< the opaque `va_list` record, -1 until the unit names `__builtin_va_list`
+    fn_variadic : bool                      //!< the function being read takes `...`
     aligned_spelled : int                   //!< 1 when the unit spells an `aligned` attribute or `_Alignas`, 0 when not, -1 before the unit is scanned
     tags : table<int; int>                  //!< a tag's symbol to its pool record or enum type
     tag_undo : array<tuple<sym : int; was : int>>   //!< the tag bindings a block's end restores
@@ -191,6 +205,9 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.library_functions |> clear()
     b.unit_items = -1
     b.aligned_spelled = -1
+    b.opaque |> clear()
+    b.va_record = -1
+    b.fn_variadic = false
     b.alignof_read |> clear()
     b.alignof_expression = false
     b.aliased_names |> clear()
@@ -366,6 +383,12 @@ def private intern(var b : CTypes; key : string; var t : CirType) : int {
 def c_types_use(var b : CTypes; pt : int) : int {
     return -1 if (pt < 0)
     return b.used[pt] if (b.used[pt] >= 0)
+    let opaque = opaque_spelling(b, pt)
+    if (opaque >= 0) {
+        let idx = c_types_use(b, opaque)
+        b.used[pt] = idx
+        return idx
+    }
     if (c_is_tag_kind(b.pool[pt])) {
         let idx = tag_use(b, b.unqualified[pt])
         b.used[pt] = idx
@@ -388,6 +411,88 @@ def c_types_use(var b : CTypes; pt : int) : int {
     return idx
 }
 
+// the pool type Dumper A reads pool type `pt`'s spelling as, where the spelling carries an opaque
+// record; -1 for any other type, the record itself included, and -1 with the error set for a shape
+// whose spelling the builder does not read as Dumper A does
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-spellings")]
+def private opaque_spelling(var b : CTypes; pt : int) : int {
+    let u = b.unqualified[pt]
+    let va = b.va_record
+    if (va >= 0 && u != va) {
+        let k = b.pool[u].k
+        let to = k == "ptr" ? b.unqualified[b.pool[u].to] : k == "array" ? b.unqualified[b.pool[u].elem] : -1
+        let linux = b.tu.target.long_w == 64
+        // linux's `va_list` is the array of one record, msvc's the record
+        let is_va_list = to >= 0 && (linux ? b.pool[to].k == "array" && b.unqualified[b.pool[to].elem] == va && b.pool[to].count == 1 : to == va)
+        if (linux && k == "array" && to == va && b.pool[u].count == 1) {
+            return va
+        } elif (is_va_list || (k == "array" && to == va)) {
+            // Dumper A's own refusal of the same shapes ("a pointer to a `va_list` or an array of them")
+            opaque_refused(b, "a pointer to a `va_list` or an array of them")
+        }
+    }
+    return -1
+}
+
+// the error at the declaration being read, a shape of an opaque record the builder does not read
+def private opaque_refused(var b : CTypes; what : string) {
+    if (empty(b.err)) {
+        b.err = "{b.anchor_at.file}:{b.anchor_at.line}:{b.anchor_at.col}: {what} is not typed yet"
+    }
+}
+
+//! Pool record `pt` made the opaque record `name` Dumper A writes (`converter/ARCHITECTURE.md`
+//! section 2): one field `field` of pool type `field_t`, of size `size` and alignment `align`.
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-opaque")]
+def c_make_opaque(var b : CTypes; pt : int; name : string; size, align : int; field : string; field_t : int) {
+    b.opaque[pt] = COpaque(name = name, field = field, field_t = field_t, size = size, align = align)
+}
+
+//! The pool type clang's `__builtin_va_list` names (`va_builtin`).
+def c_va_builtin(var b : CTypes) : int => va_builtin(b)
+
+// the pool type clang's `__builtin_va_list` names: the opaque `va_list` record of `unsigned long
+// long words[3]` (24 bytes) under linux, where the type is `struct __va_list_tag[1]` and so an
+// array of one record, and of `words[1]` (8 bytes) under msvc, where it is a `char *` held whole
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-va")]
+def private va_builtin(var b : CTypes) : int {
+    let msvc = b.tu.target.long_w != 64
+    if (b.va_record < 0) {
+        var t = CirType(k = "struct", name = "va_list", count = b.next_tag, size = -1, align = -1, w = 32)
+        b.next_tag++
+        b.va_record = pooled(b, t)
+        let words = array_of(b, c_builtin(b, "unsigned long long"), msvc ? 1 : 3)
+        c_make_opaque(b, b.va_record, "va_list", msvc ? 8 : 24, 8, "words", words)
+        // clang's `va_list` is laid out as the opaque record is
+        b.pool[b.va_record].fields |> emplace(CirField(name = "words", t = words))
+        var layout = CRecordLayout(size = msvc ? 8l : 24l, align = 8, required_align = 8)
+        layout.offsets |> push(0l)
+        b.layouts[b.va_record] <- layout
+    }
+    return msvc ? b.va_record : array_of(b, b.va_record, 1)
+}
+
+// the table index of opaque record `pt` (`COpaque`): Dumper A builds it from its field's type,
+// which enters the table first, with its size and alignment; it is anchored nowhere
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-opaque")]
+def private opaque_use(var b : CTypes; pt : int) : int {
+    let view = b.opaque?[pt] ?? COpaque()
+    let field_t = c_types_use(b, view.field_t)
+    var slot := b.pool[pt]
+    slot.fields |> clear()
+    slot.name = view.name
+    let idx = intern(b, c_type_key(slot), slot)
+    b.used[pt] = idx
+    b.tu.types[idx].fields |> emplace(CirField(name = view.field, t = field_t))
+    var layout = CRecordLayout(size = int64(view.size), align = view.align, required_align = view.align)
+    layout.offsets |> push(0l)
+    var err : string
+    if (!c_layout_into_cir(b.tu, b.memo, idx, layout, err) && empty(b.err)) {
+        b.err = err
+    }
+    return idx
+}
+
 // the table index of unqualified pool record or enum `pt`: its own slot first, so a pointer to it
 // among its fields resolves, then each field's type in order and the field's `dims` enums, then
 // its layout with the `packed` verdict; a record no definition completes is size and alignment -1.
@@ -395,6 +500,9 @@ def c_types_use(var b : CTypes; pt : int) : int {
 [arch(at="ARCHITECTURE_RECORDS.md#c-records-order")]
 def private tag_use(var b : CTypes; pt : int) : int {
     return b.used[pt] if (b.used[pt] >= 0)
+    if (key_exists(b.opaque, pt)) {
+        return opaque_use(b, pt)
+    }
     var slot := b.pool[pt]
     slot.fields |> clear()
     let idx = intern(b, c_type_key(slot), slot)
@@ -1378,6 +1486,9 @@ def private named_type(var b : CTypes; var p : CParser; at : int) : int {
         return tagged
     }
     var named = b.typedefs?[n.a] ?? -1
+    if (named < 0 && c_symbol_text(p.unit, n.a) == "__builtin_va_list") {
+        return va_builtin(b)
+    }
     let ahead = b.typedef_defs?[n.a] ?? int2(-1, -1)
     if (named < 0 && ahead.x >= 0 && !key_exists(b.untyped, n.a)) {
         named = c_declarator_type(b, p, c_specifier_type(b, p, p.ast.nodes[ahead.x].a), ahead.y, false)

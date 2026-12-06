@@ -182,7 +182,7 @@ def private type_attribute_places(t : T?) {
 def test_refusals(t : T?) {
     t |> equal(types_of("_Complex double c;"), "error: t.c:1:1: a complex type is not typed yet")
     t |> equal(types_of("_Atomic int a;"), "error: t.c:1:1: an _Atomic type is not typed yet")
-    t |> equal(types_of("__builtin_va_list ap;"), "error: t.c:1:1: the typedef name '__builtin_va_list' is not typed yet")
+    t |> equal(types_of("__builtin_va_list ap;"), "int:64:false:unsigned long long array:0:3 tag:0")
     t |> equal(types_of("typeof(1) x;"), "int:32:true:int")
     t |> equal(types_of("typeof(y) x;"), "error: t.c:1:8: use of undeclared identifier 'y'")
     // clang refuses, probe: j2c_undeclared_after_aligned (an `aligned` argument's undeclared-identifier error ends with it)
