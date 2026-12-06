@@ -6181,19 +6181,17 @@ def private on_pragma_line(text : string; at : int) : bool {
 }
 
 // the words macro definition `def_text` (its name first) expands to at a use spelled `use_text`:
-// a function-like macro's parameters replaced by the use's arguments, `#` stringizing one and `##`
-// pasting two words, and the names of the macros `macro_bodies` holds expanded again, a name
-// `hidden` holds (one being expanded) kept; false where a `#` precedes no parameter or the chain
-// is deeper than `PRAGMA_MACRO_DEPTH`
+// a function-like macro's parameters replaced by the use's arguments (`replaced_words`), and the
+// names of the macros `macro_bodies` holds expanded again (`rescanned_words`); false where a `#`
+// precedes no parameter or the chain is deeper than `PRAGMA_MACRO_DEPTH`
 def private expanded_words(d : Dumper; def_text, use_text : string; var hidden : table<string>; depth : int; var out : array<string>) : bool {
     return false if (depth > PRAGMA_MACRO_DEPTH)
     let words <- pragma_words(def_text)
     return false if (empty(words))
     let name = words[0]
-    let fn_like = length(def_text) > length(name) && slice(def_text, length(name), length(name) + 1) == "("
     var body = 1
     var params : table<string; string>
-    if (fn_like) {
+    if (is_function_like(def_text, name)) {
         let args <- macro_arguments(use_text)
         var pidx = 0
         body = 2
@@ -6207,6 +6205,19 @@ def private expanded_words(d : Dumper; def_text, use_text : string; var hidden :
         body++
     }
     var replaced : array<string>
+    return false if (!replaced_words(words, body, params, replaced))
+    hidden |> insert(name)
+    return rescanned_words(d, replaced, hidden, depth, out)
+}
+
+// whether macro definition text `def_text`, its name `name` first, is a function-like one: a `(`
+// right after the name
+def private is_function_like(def_text, name : string) : bool => length(def_text) > length(name) && slice(def_text, length(name), length(name) + 1) == "("
+
+// macro body `words` from index `body` into `replaced`, each parameter of `params` replaced by its
+// argument's words, `#` stringizing one and `##` pasting two words; false for a `#` before no
+// parameter
+def private replaced_words(words : array<string>; body : int; params : table<string; string>; var replaced : array<string>) : bool {
     var paste = false
     var idx = body
     while (idx < length(words)) {
@@ -6217,46 +6228,36 @@ def private expanded_words(d : Dumper; def_text, use_text : string; var hidden :
             idx += 2
             continue
         }
-        var piece : array<string>
-        if (word == "#" && key_exists(params, next)) {
-            piece |> push("\"{replace(replace(params?[next] ?? "", "\\", "\\\\"), "\"", "\\\"")}")
-            idx++
-        } elif (word == "#") {
-            return false
-        } elif (key_exists(params, word)) {
-            piece <- pragma_words(params?[word] ?? "")
-        } else {
-            piece |> push(word)
-        }
-        idx++
+        return false if (word == "#" && !key_exists(params, next))
+        var inscope piece <- (word == "#" ? ["\"{replace(replace(params?[next] ?? "", "\\", "\\\\"), "\"", "\\\"")}"]
+            : key_exists(params, word) ? pragma_words(params?[word] ?? "") : [word])
+        idx += word == "#" ? 2 : 1
         var first = 0
         if (paste && !empty(replaced) && !empty(piece)) {
             replaced[length(replaced) - 1] = "{replaced[length(replaced) - 1]}{piece[0]}"
             first = 1
         }
-        for (part in piece[first..length(piece)]) {
-            replaced |> push(part)
-        }
+        replaced |> push_from(piece[first..length(piece)])
         paste = false
     }
-    hidden |> insert(name)
+    return true
+}
+
+// words `replaced` into `out`, each name of a macro `macro_bodies` holds that `hidden` does not
+// (one being expanded) expanded again, a function-like one only before a `(`, with its arguments
+def private rescanned_words(d : Dumper; replaced : array<string>; hidden : table<string>; depth : int; var out : array<string>) : bool {
     var at = 0
     while (at < length(replaced)) {
         let word = replaced[at]
         let inner_def = d.macro_bodies?[word] ?? ""
-        if (empty(inner_def) || key_exists(hidden, word)) {
+        var stop = at + 1
+        let inner_fn = !empty(inner_def) && is_function_like(inner_def, word)
+        if (empty(inner_def) || key_exists(hidden, word) || (inner_fn && (stop >= length(replaced) || replaced[stop] != "("))) {
             out |> push(word)
             at++
             continue
         }
-        var stop = at + 1
-        let inner_fn = length(inner_def) > length(word) && slice(inner_def, length(word), length(word) + 1) == "("
         if (inner_fn) {
-            if (stop >= length(replaced) || replaced[stop] != "(") {
-                out |> push(word)
-                at++
-                continue
-            }
             var nesting = 0
             while (stop < length(replaced)) {
                 nesting += replaced[stop] == "(" ? 1 : replaced[stop] == ")" ? -1 : 0
@@ -6265,12 +6266,10 @@ def private expanded_words(d : Dumper; def_text, use_text : string; var hidden :
             }
         }
         let inner_use = join([for (w in replaced[at..stop]); starts_with(w, "\"") ? "{w}\"" : w], " ")
-        var inner : array<string>
-        var inner_hidden := hidden
+        var inscope inner : array<string>
+        var inscope inner_hidden := hidden
         return false if (!expanded_words(d, inner_def, inner_use, inner_hidden, depth + 1, inner))
-        for (w in inner) {
-            out |> push(w)
-        }
+        out |> push_from(inner)
         at = stop
     }
     return true
@@ -6280,24 +6279,26 @@ def private expanded_words(d : Dumper; def_text, use_text : string; var hidden :
 // replaced by the text it expands to (`register_pragma_line_use`)
 def private pragma_line_expanded(d : Dumper; file : string; offset : int; line : string) : string {
     var parts : array<string>
-    var start = 0
-    var at = 0
-    while (at < length(line)) {
-        let key = "{file}:{offset + at}"
-        if (key_exists(d.pragma_line_uses, key)) {
-            parts |> push(slice(line, start, at))
-            var stop = at + 1
-            get(d.pragma_line_uses, key) $(use) {
-                parts |> push(" {use.text} ")
-                stop = max(use.stop - offset, stop)
+    peek_data(line) $(view) {
+        var start = 0
+        var at = 0
+        while (at < length(view)) {
+            let key = "{file}:{offset + at}"
+            if (key_exists(d.pragma_line_uses, key)) {
+                parts |> push(slice(view, start, at))
+                var stop = at + 1
+                get(d.pragma_line_uses, key) $(use) {
+                    parts |> push(" {use.text} ")
+                    stop = max(use.stop - offset, stop)
+                }
+                at = stop
+                start = at
+            } else {
+                at++
             }
-            at = stop
-            start = at
-        } else {
-            at++
         }
+        parts |> push(slice(view, min(start, length(view))))
     }
-    parts |> push(slice(line, min(start, length(line))))
     return join(parts, "")
 }
 

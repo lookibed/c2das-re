@@ -358,6 +358,9 @@ def test_startup_section_macros(t : T?) {
     rmdir_rec(work_root)
 }
 
+// the helpers the entry-size tests call: `t(k)` appends a digit to `r`, `h()` adds 101
+let private ENTRY_HEAD = "#include <stdio.h>\nstatic int r = 42;\nstatic int t(int k) \{ r = r * 10 + k; return 1; \}\nstatic int h(void) \{ r += 101; return 1; \}\n"
+
 [test]
 def test_entry_size_expressions(t : T?) {
     var dir_error : string
@@ -368,7 +371,7 @@ def test_entry_size_expressions(t : T?) {
     }
     // queue row 122: a definition's parameter size expressions run on every entry, in parameter
     // order (C99 6.9.1p10); probes: records fix-silent-122 s1 m01-m18 and s3
-    let head = "#include <stdio.h>\nstatic int r = 42;\nstatic int t(int k) \{ r = r * 10 + k; return 1; \}\nstatic int h(void) \{ r += 101; return 1; \}\n"
+    let head = ENTRY_HEAD
     for (row in [
         ("call", "static int f(int a[h()]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n"),
         ("incdec", "static int f(int n, int a[n++]) \{ return n + a[0]; \}\nstatic int g(int n, int a[n = 7]) \{ return n + a[0]; \}\nstatic int k(int n, int a[n += 2]) \{ return n + a[0]; \}\nint main(void) \{ int b[9] = \{0\}; printf(\"%d %d %d\\n\", f(3, b), g(1, b), k(1, b)); return 0; \}\n"),
@@ -390,8 +393,6 @@ def test_entry_size_expressions(t : T?) {
         ("macro_after", "#define H() t(1)\nstatic int f(int a[H()]) \{ return a[0]; \}\n#undef H\n#define H() t(9)\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r + H() * 0); return 0; \}\n"),
         ("several_definitions", "static int f(int a[t(1)], int b[t(2)]) \{ return a[0] + b[0]; \}\nstatic int g(int n, int a[t(n)], int b[t(4)]) \{ return a[0] + b[0]; \}\nstatic int k(int a[t(5)]) \{ return a[0]; \} static int m(int a[t(6)], int b[t(7)]) \{ return a[0] + b[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b, b); g(3, b, b); k(b); m(b, b); printf(\"%d\\n\", r); return 0; \}\n"),
         ("bound_tokens", "static int u(const char *s) \{ r += s[0]; return 1; \}\nstatic int f(int a[ /* ] */ t(1)]) \{ return a[0]; \}\nstatic int g(int a[u(\"]\") + u(\"[\")]) \{ return a[0]; \}\nstatic int k(int a<: t(2) :>) \{ return a[0]; \}\nstatic int m(int a[t\\\n(3)], int c[static /* [ */ const t(4)]) \{ return a[0] + c[0]; \}\nstatic int p(int (a)[t(5)]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); g(b); k(b); m(b, b); p(b); printf(\"%d\\n\", r); return 0; \}\n"),
-        // an earlier parameter or a size spread over lines, by a line break, a comment or a splice, is copied on one line: `__LINE__` after it reads the source's line (probes: records fix-silent-12x s8 d1_newline_param, d1_comment_param, d1_size_lines, d1_splice_param)
-        ("multi_line_params", "static int f(int\nn, int a[t(n)]) \{ return a[0]; \}\nstatic int g(int n /* a\n comment */, int a[t(\n n)]) \{ return a[0] + __LINE__; \}\nstatic int k(int\\\n n, int a[t(n)]) \{ return a[0] + __LINE__; \}\nint main(void) \{ int b[1] = \{0\}; f(3, b); int v = g(4, b); int w = k(5, b); printf(\"%d %d %d %d\\n\", r, v, w, __LINE__); return 0; \}\n"),
         ("pure", "#define N 4\ntypedef double D;\nstatic int f(int n, int a[n]) \{ return a[0] + n; \}\nstatic int g(int a[N + 1]) \{ return a[1]; \}\nstatic int k(int n, int a[n * 2 + r]) \{ return a[0]; \}\nstatic int m(int a[sizeof(D)], int n, int c[n > 0 ? n : 1]) \{ return a[0] + c[0]; \}\nstatic int p(int a[], int c[static 4]) \{ return a[0] + c[1]; \}\nint main(void) \{ int b[5] = \{1, 2, 0, 0, 0\}; printf(\"%d %d %d %d %d %d\\n\", f(2, b), g(b), k(1, b), m(b, 2, b), p(b, b), r); return 0; \}\n")]) {
         as_native(t, written_source("entry", row._0, "{head}{row._1}", ""), path_join(work_root, "entry_{row._0}"))
     }
@@ -434,14 +435,28 @@ def test_entry_size_expressions(t : T?) {
     as_native(t, written_source("entry", "pragma_error", "{head}#pragma clang diagnostic error \"-Wunused-value\"\nstatic int f(int a[(t(1), 2)]) \{ return a[0]; \}\nint main(void) \{ int b[2] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", ""), path_join(work_root, "entry_pragma_error"))
     // queue row 129: a macro defined again inside the body expands another size after the `}` (native 421)
     rejects(t, "entry_macro_redefined", "{head}#define H() t(1)\nstatic int f(int a[H()]) \{\n#undef H\n#define H() t(9)\n  return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", ".c:6:20: a parameter size spelled through a macro defined again")
-    // queue row 129: `__LINE__` or `__COUNTER__` in a size reads another value in the helper's copy, which the bound comparison sees (probes: records fix-silent-12x s8 d1_line_in_size native 424 7, d1_counter_in_size native 420 1 2)
-    rejects(t, "entry_line_in_size", "{head}static int f(int n, int a[t(__LINE__)]) \{\n  return a[0];\n\}\nint main(void) \{ int b[1] = \{0\}; f(3, b); printf(\"%d %d\\n\", r, __LINE__); return 0; \}\n", ".c:5:27: a parameter size spelled through a macro defined again")
-    // queue row 129
-    rejects(t, "entry_counter_in_size", "{head}static int f(int n, int a[t(__COUNTER__)]) \{ return a[0] + __COUNTER__; \}\nint main(void) \{ int b[1] = \{0\}; int v = f(3, b); printf(\"%d %d %d\\n\", r, v, __COUNTER__); return 0; \}\n", ".c:5:27: a parameter size spelled through a macro defined again")
     // queue row 129: a definition a macro expands has no `}` of the file to append to
     rejects(t, "entry_macro_definition", "{head}#define DEF(name) static int name(int a[h()]) \{ return a[0]; \}\nDEF(f)\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", "a parameter size whose brackets or definition a macro expands")
     // queue row 129: brackets a macro spells are no tokens of the file
     rejects(t, "entry_macro_brackets", "{head}#define SIZE(x) [x]\nstatic int f(int a SIZE(h())) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", "a parameter size whose brackets or definition a macro expands")
+    rmdir_rec(work_root)
+}
+
+[test(description = "an entry helper is written on one line: an earlier parameter or a size spread over lines moves no later line, and `__LINE__` or `__COUNTER__` inside a size, which the helper's copy would read anew, is refused by the bound comparison")]
+def test_entry_size_lines(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_entry_lines", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let head = ENTRY_HEAD
+    // an earlier parameter or a size spread over lines, by a line break, a comment or a splice, is copied on one line: `__LINE__` after it reads the source's line (probes: records fix-silent-12x s8 d1_newline_param, d1_comment_param, d1_size_lines, d1_splice_param)
+    as_native(t, written_source("entry", "multi_line_params", "{head}static int f(int\nn, int a[t(n)]) \{ return a[0]; \}\nstatic int g(int n /* a\n comment */, int a[t(\n n)]) \{ return a[0] + __LINE__; \}\nstatic int k(int\\\n n, int a[t(n)]) \{ return a[0] + __LINE__; \}\nint main(void) \{ int b[1] = \{0\}; f(3, b); int v = g(4, b); int w = k(5, b); printf(\"%d %d %d %d\\n\", r, v, w, __LINE__); return 0; \}\n", ""), path_join(work_root, "entry_multi_line_params"))
+    // queue row 129: `__LINE__` or `__COUNTER__` in a size reads another value in the helper's copy, which the bound comparison sees (probes: records fix-silent-12x s8 d1_line_in_size native 424 7, d1_counter_in_size native 420 1 2)
+    rejects(t, "entry_line_in_size", "{head}static int f(int n, int a[t(__LINE__)]) \{\n  return a[0];\n\}\nint main(void) \{ int b[1] = \{0\}; f(3, b); printf(\"%d %d\\n\", r, __LINE__); return 0; \}\n", ".c:5:27: a parameter size spelled through a macro defined again")
+    // queue row 129
+    rejects(t, "entry_counter_in_size", "{head}static int f(int n, int a[t(__COUNTER__)]) \{ return a[0] + __COUNTER__; \}\nint main(void) \{ int b[1] = \{0\}; int v = f(3, b); printf(\"%d %d %d\\n\", r, v, __COUNTER__); return 0; \}\n", ".c:5:27: a parameter size spelled through a macro defined again")
     rmdir_rec(work_root)
 }
 
