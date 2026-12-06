@@ -66,3 +66,21 @@ expressions. Dumper A gets them from clang itself, typed in the scope C gives th
   the dumper refuses by its type (`docs/very-detailed-plan.md`, C99 minus VLAs), as Dumper C
   does; so is a size naming a variable-length array type (`sizeof(int[n])`), at that type's size,
   as in a body.
+
+### Where the helper cannot read the definition {#entry-refusals}
+
+The helper's text after the `}` reads the macros as they stand there. `place_entry_sizes` keeps a
+definition's helpers off the overlay where that text would not read the definition's parameters,
+and refuses such a definition at its size when a size may have an effect (`cursor_has_effect`);
+with pure sizes, which add no entry statement, the definition takes no helper and converts:
+- the definition's file shows, between its start and its `}`, a `#define` or `#undef` of a name
+  the earlier parameters' text spells, or of a name the file's `#define` lines of such a name
+  spell, or an `#undef` of a name the size spells that no later `#define` before the `}`
+  restores (`macro_redefined_in_body`; a size's macro defined again is the bound comparison's);
+- two definitions put sizes at one offset past one `}`: the file is included more than once, and
+  one text after the `}` serves every inclusion.
+In the re-dump a helper parameter that names no parameter of its definition or has another
+canonical type (`entry_types_agree`; a macro a header included in the body defines again) is
+refused at the size of a size that may have an effect, and an error clang gives the re-dump is
+never shown: it is refused at the size of the helper it lies in, or the last one before it in
+its file (`entry_error_size`), with no helper name or column of the copy.

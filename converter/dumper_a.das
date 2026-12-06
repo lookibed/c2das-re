@@ -371,6 +371,12 @@ struct Dumper {
     entry_pass : bool
     // in the re-dump, the outer bound each helper must print, by the helper's name
     entry_bounds : table<string; EntryBound>
+    // the places (`path|offset`) past a `}` that two definitions of sizes share: a file the unit
+    // includes more than once (`register_entry_sizes`)
+    entry_twice : table<string>
+    // the canonical type of each parameter of a sized definition, by its helper's name and the
+    // parameter's (`check_entry_bound`)
+    entry_param_types : table<string; string>
     // in the re-dump, the index each copied file's helpers carry in their names, by the name clang
     // gives the file, and the text each helper takes in its copy
     entry_files : table<string; int>
@@ -401,6 +407,7 @@ struct EntrySpan {
 struct EntryBound {
     bound : string
     at : CirLoc
+    effect : bool
 }
 
 // a helper the overlay's copy appends: the offset just past the definition's `}`, the offset of
@@ -416,6 +423,9 @@ struct EntrySize {
     body_at : int
     // the definition's function, which names it in the overlay writer's internal error
     fn_name : string
+    // whether the size may have an effect (`cursor_has_effect`), and its place
+    effect : bool
+    size_at : CirLoc
 }
 
 // the expansion site of a record defined outside a declaration statement, by index into `records`
@@ -2568,6 +2578,8 @@ def private register_entry_sizes(var d : Dumper; var fn : CXCursor) {
         return CXChildVisitResult.Continue
     }
     let knr = clang_getCursorType(fn).kind == CXTypeKind.FunctionNoProto
+    var inscope pending : array<EntrySize>
+    var earlier_words, bound_words : table<string>
     for (p in params) {
         var size = size_cursor(p)
         if (clang_Cursor_isNull(size) != 0) {
@@ -2594,15 +2606,176 @@ def private register_entry_sizes(var d : Dumper; var fn : CXCursor) {
                 earlier |> push(knr ? "__typeof__({string(clang_getTypeSpelling(clang_getCursorType(q)))}) {string(clang_getCursorSpelling(q))}" : token_text(q))
             }
         }
-        earlier |> push("int (*{ENTRY_BOUND})[{bound}]")
-        if (!key_exists(d.entry_sizes, path)) {
-            d.entry_sizes[path] <- array<EntrySize>()
+        for (e in earlier) {
+            add_words(earlier_words, e)
         }
+        add_words(bound_words, bound)
+        earlier |> push("int (*{ENTRY_BOUND})[{bound}]")
         let text = "({join(earlier, ", ")}) \{ {bound}; \}"
-        d.entry_sizes[path] |> emplace(EntrySize(at = close_at + 1, param_at = name_at, text = text, name = file_name(d.clang_names, close_file),
+        pending |> emplace(EntrySize(at = close_at + 1, param_at = name_at, text = text, name = file_name(d.clang_names, close_file),
             tokens <- places, bound_at = length(text) - length(bound) * 2 - 8, body_at = length(text) - length(bound) - 3,
-            fn_name = string(clang_getCursorSpelling(fn))))
+            fn_name = string(clang_getCursorSpelling(fn)), effect = cursor_has_effect(size), size_at = cursor_loc(d, size)))
     }
+    return if (empty(pending))
+    var fn_file : CXFile
+    let fn_at = expanded_offset(clang_getRangeStart(clang_getCursorExtent(fn)), fn_file)
+    place_entry_sizes(d, file_path(d, close_file), fn_at, pending, earlier_words, bound_words)
+}
+
+// a definition's helpers `pending` added to file `path`'s, unless the helper's text after the
+// `}` would not read the definition's parameters: a macro their text spells defined again or
+// undefined in the body, or a file the unit includes more than once, where one text after the `}`
+// serves every inclusion. Then a size that may have an effect is refused at its place and pure
+// sizes, which add no entry statement, take no helper
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-refusals")]
+def private place_entry_sizes(var d : Dumper; path : string; fn_at : int; var pending : array<EntrySize>; earlier_words, bound_words : table<string>) {
+    var effect = false
+    var effect_at : CirLoc
+    for (size in pending) {
+        if (!effect && size.effect) {
+            effect = true
+            effect_at = size.size_at
+        }
+    }
+    let text = stat(path).is_reg ? fread(path) : ""
+    if (macro_redefined_in_body(text, fn_at, pending[0].at, earlier_words, bound_words)) {
+        if (effect) {
+            // queue row 129: the sizes are not read from the cursor tree
+            fail(d, "a parameter size that may have an effect is not lowered where a macro the definition's parameters spell is defined again before the end of its body: its entry statement, typed after the body, would expand the other definition", effect_at)
+        }
+        return
+    }
+    let first = pending[0].at
+    let key = "{path}|{first}"
+    if (!key_exists(d.entry_sizes, path)) {
+        d.entry_sizes[path] <- array<EntrySize>()
+    }
+    var twice = key_exists(d.entry_twice, key)
+    for (size in d.entry_sizes[path]) {
+        if (size.at == first) {
+            twice = true
+            if (!effect && size.effect) {
+                effect = true
+                effect_at = size.size_at
+            }
+        }
+    }
+    if (twice) {
+        d.entry_twice |> insert(key)
+        if (effect) {
+            // queue row 129: the sizes are not read from the cursor tree
+            fail(d, "a parameter size that may have an effect is not lowered where the definition lies in a file the unit includes more than once: one text after its `}` serves every inclusion", effect_at)
+            return
+        }
+        var kept : array<EntrySize>
+        for (size in d.entry_sizes[path]) {
+            if (size.at != first) {
+                kept |> emplace(size)
+            }
+        }
+        if (empty(kept)) {
+            d.entry_sizes |> erase(path)
+        } else {
+            d.entry_sizes[path] <- kept
+        }
+        return
+    }
+    for (size in pending) {
+        d.entry_sizes[path] |> emplace(size)
+    }
+}
+
+// the identifiers (and numbers) of C text `text` added to `words`
+def private add_words(var words : table<string>; text : string) {
+    var start = -1
+    var i = 0
+    for (ch in text) {
+        let word_char = is_alnum(ch) || ch == '_'
+        if (word_char && start < 0) {
+            start = i
+        } elif (!word_char && start >= 0) {
+            words |> insert(slice(text, start, i))
+            start = -1
+        }
+        i++
+    }
+    if (start >= 0) {
+        words |> insert(slice(text, start))
+    }
+}
+
+// whether file text `text` holds, between offsets `from` and `to` (a definition's start and its
+// `}`), a `#define` or `#undef` of a name the earlier parameters' text `earlier` spells,
+// or a name the file's `#define` lines of such a name spell, or an `#undef` of a name the size
+// spells (`size`) that no later `#define` before `to` restores
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-refusals")]
+def private macro_redefined_in_body(text : string; from, to : int; earlier, size : table<string>) : bool {
+    var bodies : table<string; string>
+    var directives : array<tuple<at : int; verb : string; name : string>>
+    let lines <- split(text, "\n")
+    let offsets <- line_offsets(text)
+    for (line, at in lines, offsets) {
+        let lead = strip_left(line)
+        continue if (!starts_with(lead, "#"))
+        let rest = strip_left(slice(lead, 1))
+        let verb = starts_with(rest, "define") ? "define" : starts_with(rest, "undef") ? "undef" : ""
+        continue if (empty(verb))
+        let after = strip_left(slice(rest, length(verb)))
+        var end = 0
+        while (end < length(after) && (is_alnum(character_at(after, end)) || character_at(after, end) == '_')) {
+            end++
+        }
+        continue if (end == 0)
+        let name = slice(after, 0, end)
+        if (verb == "define") {
+            bodies[name] = "{bodies?[name] ?? ""} {slice(after, end)}"
+        }
+        directives |> push((at = at, verb = verb, name = name))
+    }
+    var closure : table<string>
+    var work : array<string>
+    for (w in keys(earlier)) {
+        closure |> insert(w)
+        work |> push(w)
+    }
+    while (!empty(work)) {
+        let w = work[length(work) - 1]
+        work |> pop()
+        var spelled : table<string>
+        add_words(spelled, bodies?[w] ?? "")
+        for (b in keys(spelled)) {
+            if (!key_exists(closure, b)) {
+                closure |> insert(b)
+                work |> push(b)
+            }
+        }
+    }
+    var undone : table<string>
+    for (dir in directives) {
+        continue if (dir.at < from || dir.at >= to)
+        return true if (key_exists(closure, dir.name))
+        if (key_exists(size, dir.name)) {
+            if (dir.verb == "undef") {
+                undone |> insert(dir.name)
+            } else {
+                undone |> erase(dir.name)
+            }
+        }
+    }
+    return !empty(undone)
+}
+
+// the offset of each line of `text`, in `split(text, "\n")`'s order
+def private line_offsets(text : string) : array<int> {
+    var at <- [0]
+    var i = 0
+    for (ch in text) {
+        i++
+        if (ch == '\n') {
+            at |> push(i)
+        }
+    }
+    return <- at
 }
 
 // the prefix of an entry helper's name and the name of its bound parameter, which no C program
@@ -2860,6 +3033,11 @@ def private check_entry_bound(var d : Dumper; var fn : CXCursor) {
     if (starts_with(name, ENTRY_HELPER)) {
         if (!empty(params) && key_exists(d.entry_bounds, name)) {
             let want = d.entry_bounds?[name] ?? EntryBound()
+            if (want.effect && !entry_types_agree(d, name, params)) {
+                // queue row 129: the sizes are not read from the cursor tree
+                fail(d, "a parameter size that may have an effect is not lowered where a macro the definition's parameters spell is defined again before the end of its body: its entry statement, typed after the body, would expand the other definition", want.at)
+                return
+            }
             if (printed_bound(string(clang_getTypeSpelling(clang_getCursorType(params[length(params) - 1])))) != want.bound) {
                 // queue row 129: the sizes are not read from the cursor tree
                 fail(d, "a parameter size spelled through a macro defined again before the definition's end is not lowered: its entry statement would expand the other definition", want.at)
@@ -2872,9 +3050,30 @@ def private check_entry_bound(var d : Dumper; var fn : CXCursor) {
         if (clang_Cursor_isNull(size) == 0) {
             var file : CXFile
             let at = spelled_offset(clang_getCursorLocation(p), file)
-            d.entry_bounds[entry_helper_name(d.entry_files?[file_name(d.clang_names, file)] ?? -1, at)] = EntryBound(bound = printed_bound(string(clang_getTypeSpelling(clang_getCursorType(p)))), at = cursor_loc(d, size))
+            let helper = entry_helper_name(d.entry_files?[file_name(d.clang_names, file)] ?? -1, at)
+            d.entry_bounds[helper] = EntryBound(bound = printed_bound(string(clang_getTypeSpelling(clang_getCursorType(p)))), at = cursor_loc(d, size), effect = cursor_has_effect(size))
+            for (q in params) {
+                d.entry_param_types["{helper}|{string(clang_getCursorSpelling(q))}"] = string(clang_getTypeSpelling(clang_getCanonicalType(clang_getCursorType(q))))
+            }
         }
     }
+}
+
+// whether each parameter but the last of helper `helper`, `params`, names a parameter of its
+// definition and has its type: a macro the body defines again or undefines that the copied text
+// expands (from a header the body includes) renames or retypes it. An unnamed record's type,
+// spelled by its place, is not compared
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-refusals")]
+def private entry_types_agree(d : Dumper; helper : string; var params : array<CXCursor>) : bool {
+    for (i in range(length(params) - 1)) {
+        let key = "{helper}|{string(clang_getCursorSpelling(params[i]))}"
+        return false if (!key_exists(d.entry_param_types, key))
+        let want = d.entry_param_types?[key] ?? ""
+        let got = string(clang_getTypeSpelling(clang_getCanonicalType(clang_getCursorType(params[i]))))
+        continue if (find(want, "(unnamed") >= 0 || find(want, "(anonymous") >= 0)
+        return false if (got != want)
+    }
+    return true
 }
 
 // the overlay the re-dump reads: each file of `d.entry_sizes` copied into folder `dir` with its
@@ -2943,6 +3142,24 @@ def private write_entry_overlay(var d : Dumper; dir : string; var fresh : Dumper
     return fwrite(yaml, "\{ 'version': 0, 'use-external-names': false, 'roots': [ {join(roots, ", ")} ] \}\n") ? yaml : ""
 }
 
+// the size whose helper an error of the re-dump at diagnostic `diag` lies in, or else after on
+// its line or an earlier one of its file, else the first: the place of the size in the source
+[arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-refusals")]
+def private entry_error_size(d : Dumper; var diag : void?) : CirLoc {
+    var file : CXFile
+    var line, column, offset : uint
+    clang_getExpansionLocation(clang_getDiagnosticLocation(diag), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
+    let name = file_name(d.clang_names, file)
+    var pick = 0
+    for (i in range(length(d.entry_spans))) {
+        let span_line = d.entry_spans[i].line
+        if (d.entry_spans[i].file == name && (span_line < int(line) || (span_line == int(line) && d.entry_spans[i].from <= int(column)))) {
+            pick = i
+        }
+    }
+    return CirLoc(file = d.entry_spans[pick].file, line = d.entry_spans[pick].tokens[0].line, col = d.entry_spans[pick].tokens[0].col)
+}
+
 def private collect_records(var d : Dumper; clang : string; frontend : array<string>; inputs : array<string>) {
     d.libclang_passes++
     var args : array<string>
@@ -2957,7 +3174,12 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
             var diag = clang_getDiagnostic(unit, i)
             let severity = clang_getDiagnosticSeverity(diag)
             if (empty(d.error) && (severity == CXDiagnosticSeverity.Error || severity == CXDiagnosticSeverity.Fatal)) {
-                d.error = "libclang: {diagnostic_text(d, diag)}"
+                if (d.entry_pass && !empty(d.entry_spans)) {
+                    // queue row 129: the sizes are not read from the cursor tree
+                    fail(d, "a parameter size is not lowered where clang cannot read it after the definition's `}`, where its entry statement is typed", entry_error_size(d, diag))
+                } else {
+                    d.error = "libclang: {diagnostic_text(d, diag)}"
+                }
             }
             clang_disposeDiagnostic(diag)
         }

@@ -619,6 +619,58 @@ def test_entry_size_order_and_line(t : T?) {
     rmdir_rec(work_root)
 }
 
+[test(description = "a sized definition whose body defines again or undefines a macro its parameters spell outside the size, or that lies in a file the unit includes more than once, is refused at the size when the size may have an effect, never with clang's error of the helper; with pure sizes it converts as native")]
+def test_entry_size_redefined(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_entry_redefined", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let head = ENTRY_HEAD
+    let tail = "a parameter size that may have an effect is not lowered where a macro the definition's parameters spell is defined again before the end of its body"
+    let main_n = "int main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(3, b)); printf(\"%d\\n\", r); return 0; \}\n"
+    let main_b = "int main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b)); printf(\"%d\\n\", r); return 0; \}\n"
+    // probes: records fix-silent-121-122-567c574e-review n05, n06, n07 (native `4 424`, `5 423`, `0 422`); a macro a parameter's macro expands (fix-silent-12x s12)
+    for (row in [("n05_type", "#define T int\nstatic int f(T n, int a[t(sizeof n)]) \{\n#undef T\n#define T char\n  T c = 1; return n + c; \}\n{main_n}", "6:25"),
+                 ("n06_name", "static int f(int n, int a[t(n)]) \{\n#define n 5\n  return n; \}\n#undef n\n{main_n}", "5:27"),
+                 ("n07_undef", "#define SZ t(2)\nstatic int f(int a[SZ]) \{\n#undef SZ\n  return a[0]; \}\n{main_b}", "6:20"),
+                 ("nested_type", "#define U int\n#define T U\nstatic int f(T n, int a[t(sizeof n)]) \{\n#undef U\n#define U char\n  return n; \}\n{main_n}", "7:25")]) {
+        // queue row 129: the sizes are not read from the cursor tree
+        rejects(t, "entry_redefined_{row._0}", "{head}{row._1}", ".c:{row._2}: {tail}")
+    }
+    // pure sizes add no entry statement: no helper, converted as native
+    for (row in [("n05_pure", "#define T int\nstatic int f(T n, int a[sizeof n]) \{\n#undef T\n#define T char\n  T c = 1; return n + c; \}\n{main_n}"),
+                 // the body reads no `n`: a macro `n` read where a parameter `n` is in scope is another divergence (probe fix-silent-12x s12 d1)
+                 ("n06_pure", "static int f(int n, int a[n]) \{\n#define n 5\n  return a[0] + 1; \}\n#undef n\n{main_n}"),
+                 ("n07_pure", "#define SZ 2\nstatic int f(int a[SZ]) \{\n#undef SZ\n  return a[0]; \}\n{main_b}")]) {
+        as_native(t, written_source("entry", row._0, "{head}{row._1}", ""), path_join(work_root, "entry_{row._0}"))
+    }
+    // probe n31: a sized definition in a file included twice (native `4212`); its pure form converts as native
+    let twice = "{head}#define NAME f1\n#define K 1\n#include \"n31.def\"\n#undef NAME\n#undef K\n#define NAME f2\n#define K 2\n#include \"n31.def\"\nint main(void) \{ int b[1] = \{0\}; f1(b); f2(b); printf(\"%d\\n\", r); return 0; \}\n"
+    mkdir(path_join(work_root, "twice"))
+    fwrite(path_join(work_root, "twice/n31.def"), "static int NAME(int a[t(K)]) \{ return a[0]; \}\n")
+    fwrite(path_join(work_root, "twice/n31_pure.def"), "static int NAME(int a[K]) \{ return a[0] + K; \}\n")
+    let res <- convert(written_source("twice", "n31_twice", twice, ""), path_join(work_root, "n31_twice"), "linux")
+    // queue row 129: the sizes are not read from the cursor tree
+    t |> equal(res.ok, false, "n31_twice converted:\n{res.das_text}")
+    t |> equal(res.error |> find("n31.def:1:23: a parameter size that may have an effect is not lowered where the definition lies in a file the unit includes more than once") >= 0 && res.error |> find("__c2das") < 0, true, res.error)
+    as_native(t, written_source("twice", "n31_pure", twice |> replace("n31.def", "n31_pure.def") |> replace("f1(b); f2(b); printf(\"%d\\n\", r)", "printf(\"%d %d\\n\", f1(b), f2(b))"), ""), path_join(work_root, "n31_pure"))
+    // a macro a header included in the body defines again, which no text of the definition's file shows: a parameter it retypes is
+    // refused by the helper's parameter types; clang's error of the helper becomes the refusal at the size, no helper name or column of
+    // the copy in it
+    mkdir(path_join(work_root, "rejected"))
+    fwrite(path_join(work_root, "rejected/redef_n.h"), "#define n 5\n")
+    fwrite(path_join(work_root, "rejected/redef_t.h"), "#undef T\n#define T long\n")
+    // queue row 129: the sizes are not read from the cursor tree
+    rejects(t, "entry_redefined_header_type", "{head}#define T int\nstatic int f(const T n, int a[t(sizeof n)]) \{\n#include \"redef_t.h\"\n  return n; \}\n{main_n}", ".c:6:31: {tail}")
+    // the same parameter with no header converts as native (`3 424`)
+    as_native(t, written_source("entry", "const_type_kept", "{head}#define T int\nstatic int f(const T n, int a[t(sizeof n)]) \{\n  return n; \}\n{main_n}", ""), path_join(work_root, "entry_const_type_kept"))
+    // queue row 129: the sizes are not read from the cursor tree
+    rejects(t, "entry_redefined_header", "{head}static int f(int n, int a[t(n)]) \{\n#include \"redef_n.h\"\n  return n; \}\n#undef n\n{main_n}", ".c:5:27: a parameter size is not lowered where clang cannot read it after the definition's `}`")
+    rmdir_rec(work_root)
+}
+
 [test(description = "an entry helper is written on one line: an earlier parameter or a size spread over lines moves no later line, and `__LINE__` or `__COUNTER__` inside a size, which the helper's copy would read anew, is refused by the bound comparison; `__func__`, `__FUNCTION__` or `__PRETTY_FUNCTION__` in a size with an effect, which would read the helper's name, is refused at the size, a pure one and the body's convert as native")]
 def test_entry_size_lines(t : T?) {
     var dir_error : string
