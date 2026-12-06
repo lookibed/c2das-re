@@ -373,6 +373,40 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("spec", "ALIGNAS LPAREN cond RPAREN") <| $(t : CLrToken; l : CLrToken; e : int; r : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.SPEC_ALIGNAS_EXPR, t.index, 0, c_lr_leave(p.lexer.cp, e))
     }
+    rule("spec", "enum_named") <| $(h : int4) : int {
+        return c_lr_tag(p.lexer.cp, CNode.SPEC_ENUM, h, int2(-1, -1), int2(-1, -1))
+    }
+    rule("spec", "enum_named enum_body") <| $(h : int4; b : int2) : int {
+        return c_lr_tag(p.lexer.cp, CNode.SPEC_ENUM, h, b, int2(-1, -1))
+    }
+    rule("spec", "enum_named enum_body tag_attrs") <| $(h : int4; b : int2; a : int2) : int {
+        return c_lr_tag(p.lexer.cp, CNode.SPEC_ENUM, h, b, a)
+    }
+    rule("spec", "enum_head enum_body") <| $(h : int4; b : int2) : int {
+        return c_lr_tag(p.lexer.cp, CNode.SPEC_ENUM, h, b, int2(-1, -1))
+    }
+    rule("spec", "enum_head enum_body tag_attrs") <| $(h : int4; b : int2; a : int2) : int {
+        return c_lr_tag(p.lexer.cp, CNode.SPEC_ENUM, h, b, a)
+    }
+    rule("enum_head", "ENUM") <| $(t : CLrToken) => int4(t.index, -1, -1, -1)
+    rule("enum_head", "ENUM tag_attrs") <| $(t : CLrToken; a : int2) => int4(t.index, a.x, a.y, -1)
+    rule("enum_named", "enum_head TAG_NAME") <| $(h : int4; n : CLrToken) : int4 {
+        return int4(h.x, h.y, h.z, p.lexer.cp.unit.toks[n.index].sym)
+    }
+    rule("tag_attrs", "TAG_ATTRIBUTE") <| $(t : CLrToken) => c_lr_append(p.lexer.cp, int2(-1, -1), t.node)
+    rule("tag_attrs", "tag_attrs TAG_ATTRIBUTE") <| $(l : int2; t : CLrToken) => c_lr_append(p.lexer.cp, l, t.node)
+    rule("enum_body", "LBRACE enumerators RBRACE") <| $(l : CLrToken; e : int2; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, e.x))
+    rule("enum_body", "LBRACE enumerators COMMA RBRACE") <| $(l : CLrToken; e : int2; c : CLrToken; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, e.x))
+    rule("enumerators", "enumerator") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
+    rule("enumerators", "enumerators COMMA enumerator") <| $(l : int2; c : CLrToken; n : int) => c_lr_append(p.lexer.cp, l, n)
+    rule("enumerator", "IDENTIFIER") <| $(t : CLrToken) => c_lr_enumerator(p.lexer.cp, t.index, int2(-1, -1), -1)
+    rule("enumerator", "IDENTIFIER attrs") <| $(t : CLrToken; a : int2) => c_lr_enumerator(p.lexer.cp, t.index, a, -1)
+    rule("enumerator", "IDENTIFIER ASSIGN cond") <| $(t : CLrToken; e : CLrToken; v : int) : int {
+        return c_lr_enumerator(p.lexer.cp, t.index, int2(-1, -1), c_lr_leave(p.lexer.cp, v))
+    }
+    rule("enumerator", "IDENTIFIER attrs ASSIGN cond") <| $(t : CLrToken; a : int2; e : CLrToken; v : int) : int {
+        return c_lr_enumerator(p.lexer.cp, t.index, a, c_lr_leave(p.lexer.cp, v))
+    }
     rule("spec", "TYPEDEF_NAME") <| $(t : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.SPEC_TYPEDEF_NAME, t.index, 0, p.lexer.cp.unit.toks[t.index].sym)
     }

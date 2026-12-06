@@ -242,8 +242,20 @@ is `take_semi`'s error at the missing token's place (`c_lr_semi_error`). An `#em
 starts an initializer item is one `EMBED` terminal holding its items, read as `embed_items` reads it
 (`embed_token`), in no nesting level.
 
-Not read yet: `struct`/`union`/`enum` specifiers; a declaration holding one differs from the RD
-parser's.
+## Tag specifiers {#c-lr-tags}
+
+A tag specifier's keyword among the specifiers marks the bracket (`CLrBracket.tag`); its next
+tokens are read by `tag_token` as `tag_specifier` reads them: attributes right after the keyword and
+after the body are `TAG_ATTRIBUTE` (their own terminal, so the grammar never weighs them against a
+specifier's `ATTRIBUTE`), any identifier after the keyword is the tag (`TAG_NAME`, typedef name or
+not), a `{` opens the body with one level, and its errors - neither tag nor body, an anonymous
+record before a bad byte, a bad byte after the body - stand at the RD parser's places. Any other
+token ends the specifier and is read as the next specifier. An enum body (`CLrNest.ENUM_BODY`,
+`enum_token`) takes any identifier as an enumerator's name, its attributes, `=` opening the value
+in a constant slot, `,` (a trailing one before `}`) and `}`; the enumerator's action binds the name
+after its value is read (`c_lr_enumerator`), before the token after `,` is scanned, so the name is
+ordinary from the next enumerator on and not inside its own value. Not read yet: `struct` and
+`union` specifiers; a declaration holding one differs from the RD parser's.
 
 ## Attributes in a declaration {#c-lr-attributes}
 

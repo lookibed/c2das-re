@@ -98,6 +98,11 @@ enum CLrTok {
     ALIGNAS = 373
     TYPEOF = 378
     EMBED = 414
+    TAG_NAME = 415
+    TAG_ATTRIBUTE = 416
+    STRUCT = 340
+    UNION = 341
+    ENUM = 342
 }
 
 //! A token the driver reads: its kind (a `CLrTok` value, or a kind the grammar does not know), its
@@ -135,6 +140,7 @@ enum CLrNest {
     IDLIST
     ASSERT
     ASM
+    ENUM_BODY
 }
 
 //! What the next token starts, as the nesting count reads it (`#c-lr-depth`).
@@ -171,6 +177,8 @@ struct CLrBracket {
     ext : bool
     scoped : bool   //!< a parameter list that opened a prototype scope
     assert : bool   //!< a declaration bracket reading a `_Static_assert`
+    tag : int       //!< among specifiers, the tag specifier being read: 1 after its keyword, 2 after its tag, 3 after its body; 0 none
+    tag_kw : int    //!< that specifier's keyword token
     passed : bool   //!< among a declaration's or parameter's specifiers, a pragma annotation passed by
     name : int = -1 //!< in a parameter list, the name token of the parameter being read, until its action binds it
 }
@@ -1001,6 +1009,16 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
         lx.nest[last].specs = true
         lx.spec_paren = k
         return k
+    } elif (k == int(CTok.ENUM)) {
+        lx.nest[last].set = with_specifier(lx.nest[last].set, k)
+        if (lx.nest[last].set < 0) {
+            fail_at(lx, t, "a type specifier that combines with those before it", "")
+            return -1
+        }
+        lx.nest[last].specs = true
+        lx.nest[last].tag = 1
+        lx.nest[last].tag_kw = t
+        return k
     }
     return specs_end(lx, t, k, decl)
 }
@@ -1206,9 +1224,7 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     let k = kind_at(lx, t)
     let prev = lx.ptr_attr ? int(CTok.STAR) : t > 0 ? kind_at(lx, t - 1) : int(CTok.EOF)
     lx.ptr_attr = false
-    if (lx.spec_paren != 0 && spec_paren_token(lx, t, k)) {
-        return true
-    }
+    return true if (opener_token(lx, t, k, prev, stopped))
     if (k == int(CTok.ATTRIBUTE) && (top.kind == CLrNest.PARAMS || top.kind == CLrNest.DECL_PAREN || (top.kind == CLrNest.DECL && top.part != CLrItem.VALUE))) {
         return attribute_token(lx, t, prev, stopped)
     }
@@ -1516,6 +1532,151 @@ def private pass_packs(var lx : CLrLexer) {
         lx.cp.pos++
         lx.nest[last].passed = true
     }
+}
+
+// the token `t` of kind `k` read as a terminal into `lx.tok`, the cursor past it - past the
+// construct read whole for a node
+def private emit(var lx : CLrLexer; t, kind : int; node : int = -1) : bool {
+    let tk = lx.cp.unit.toks[t]
+    if (node < 0) {
+        lx.cp.pos = t + 1
+    }
+    lx.tok = CLrToken(kind = kind, line = tk.line, col = tk.col, index = t, node = node)
+    return true
+}
+
+// token `t` of kind `k` read where a specifier's own parts stand: the `(` after `typeof` or
+// `_Alignas`, a tag specifier's parts, an enum body's; true when read, or with `stopped` at an error
+def private opener_token(var lx : CLrLexer; t, k, prev : int; var stopped : bool&) : bool {
+    let top = lx.nest[length(lx.nest) - 1]
+    if (lx.spec_paren != 0) {
+        return spec_paren_token(lx, t, k)
+    } elif ((top.kind == CLrNest.DECL || top.kind == CLrNest.PARAMS) && top.tag != 0) {
+        return tag_token(lx, t, k, stopped) || stopped
+    } elif (top.kind == CLrNest.ENUM_BODY) {
+        return enum_token(lx, t, k, prev, stopped) || stopped
+    }
+    return false
+}
+
+//! The token `t` of kind `k` in the tag specifier the top bracket reads, as the RD parser's
+//! `tag_specifier` reads it: attributes after the keyword (`TAG_ATTRIBUTE`), any identifier as the
+//! tag (`TAG_NAME`), a body's `{` with one level, the attributes after the body; false when the
+//! specifier ends before `t`, true with `stopped` at the RD parser's error.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-tags")]
+def private tag_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool {
+    let last = length(lx.nest) - 1
+    let tag = lx.nest[last].tag
+    let kw = lx.nest[last].tag_kw
+    let word = kind_at(lx, kw)
+    if (k == int(CTok.ATTRIBUTE) && (tag == 1 || tag == 3)) {
+        let n = read_attribute(lx.cp, false)
+        if (lx.cp.failed) {
+            lx.failed = true
+            lx.err = lx.cp.err
+            stopped = true
+            return true
+        }
+        return emit(lx, t, int(CLrTok.TAG_ATTRIBUTE), n)
+    } elif (k == int(CTok.IDENTIFIER) && tag == 1) {
+        lx.nest[last].tag = 2
+        return emit(lx, t, int(CLrTok.TAG_NAME))
+    } elif (k == int(CTok.LBRACE) && tag != 3) {
+        lx.nest[last].tag = 3
+        if (!enter_at(lx, t)) {
+            stopped = true
+            return true
+        }
+        lx.nest |> push(CLrBracket(kind = CLrNest.ENUM_BODY, part = CLrItem.START))
+        return emit(lx, t, k)
+    } elif (tag == 1 && k == int(CTok.UNKNOWN) && word != int(CTok.ENUM)) {
+        stop_at(lx, kw, "declaration of anonymous {c_kind_name(word)} must be a definition", false)
+        stopped = true
+        return true
+    } elif (tag == 1) {
+        fail_at(lx, t, "a tag name or '\{' after '{c_kind_name(word)}'", "expected identifier or '\{'")
+        stopped = true
+        return true
+    } elif (tag == 3 && k == int(CTok.UNKNOWN)) {
+        lx.cp.pos = t
+        cp_missing(lx.cp, "expected ';' after {c_kind_name(word)}")
+        lx.failed = true
+        lx.err = lx.cp.err
+        stopped = true
+        return true
+    }
+    lx.nest[last].tag = 0
+    return false
+}
+
+//! The token `t` of kind `k` in an enum's body, as the RD parser's `enumerators` reads it: any
+//! identifier as an enumerator's name, its attributes, `=` opening its value in a constant slot, `,`
+//! and `}`; the value's own tokens are the expression path's (false). True with `stopped` at the
+//! RD parser's error.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-tags")]
+def private enum_token(var lx : CLrLexer; t, k, prev : int; var stopped : bool&) : bool {
+    let last = length(lx.nest) - 1
+    let top = lx.nest[last]
+    if (top.part == CLrItem.START) {
+        if (k == int(CTok.RBRACE) && top.count > 0) {
+            lx.nest |> pop()
+            return emit(lx, t, k)
+        } elif (k != int(CTok.IDENTIFIER)) {
+            fail_at(lx, t, "an enumerator", "expected identifier")
+            stopped = true
+            return true
+        }
+        lx.nest[last].part = CLrItem.DECLARATOR
+        return emit(lx, t, int(CLrTok.IDENTIFIER))
+    } elif (top.part == CLrItem.DECLARATOR && k == int(CTok.ATTRIBUTE)) {
+        let n = read_attribute(lx.cp, false)
+        if (lx.cp.failed) {
+            lx.failed = true
+            lx.err = lx.cp.err
+            stopped = true
+            return true
+        }
+        return emit(lx, t, int(CLrTok.ATTRIBUTE), n)
+    } elif (top.part == CLrItem.DECLARATOR && k == int(CTok.ASSIGN)) {
+        lx.nest[last].part = CLrItem.VALUE
+        lx.slot = CLrSlot.CONSTANT
+        lx.operand = true
+        return emit(lx, t, k)
+    } elif (k == int(CTok.UNKNOWN) && (top.part == CLrItem.DECLARATOR || prev != int(CTok.ASSIGN))) {
+        stop_at(lx, t, top.part == CLrItem.DECLARATOR ? "expected '= constant-expression' or end of enumerator definition" : "expected '\}' or ','", false)
+        stopped = true
+        return true
+    } elif (k == int(CTok.COMMA)) {
+        lx.nest[last].part = CLrItem.START
+        lx.nest[last].count++
+        return emit(lx, t, k)
+    } elif (k == int(CTok.RBRACE)) {
+        lx.nest |> pop()
+        return emit(lx, t, k)
+    } elif (top.part == CLrItem.DECLARATOR) {
+        return emit(lx, t, k)
+    }
+    return false
+}
+
+//! A tag specifier's node, as the RD parser's `tag_specifier` makes it: `head` its keyword token, the
+//! attributes after the keyword (`y`, `z`) and the tag (`w`, -1 none), `body` 1 and the members or
+//! enumerators when it has one, `after` the attributes after the body, all one attribute list.
+def c_lr_tag(var cp : CParser; kind : CNode; head : int4; body : int2; after : int2) : int {
+    let k = cp.unit.toks[head.x].kind
+    var attrs = CList(head = head.y, tail = head.z)
+    c_append(cp.ast, attrs, after.x)
+    let n = c_lr_node(cp, kind, head.x, kind == CNode.SPEC_ENUM ? 0 : k, head.w, body.x > 0 ? 1 : 0, body.x > 0 ? body.y : -1)
+    cp.ast.nodes[n].d = attrs.head
+    return n
+}
+
+//! An enumerator named by token `t` with its attributes and value, bound as an ordinary identifier
+//! once its value is read, as the RD parser's `enumerators` binds it.
+def c_lr_enumerator(var cp : CParser; t : int; attrs : int2; value : int) : int {
+    let name = cp.unit.toks[t].sym
+    c_declare(cp, name, CBinding.ORDINARY)
+    return c_lr_node(cp, CNode.ENUMERATOR, t, 0, name, value, attrs.x)
 }
 
 //! The `on_error` hook: the end of input in place of a token that ends the expression, as the RD
