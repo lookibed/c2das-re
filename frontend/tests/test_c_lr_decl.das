@@ -493,3 +493,36 @@ def test_lr_decl_embed(t : T?) {
     }
     to_log(LOG_INFO, "S3-COUNT embed {accepted + refused}/{length(EMBED_ROWS)} accepted={accepted} refused={refused}\n")
 }
+
+// the heap blocks and strings one LR parse of `text` allocates, and whether it read the declaration
+def private lr_allocations(text : string) : tuple<heap : int; strings : int; read : bool> {
+    var p : CLrParser
+    opened(p.lexer.cp, text, false)
+    let heap = int(heap_allocation_count())
+    let strings = int(string_heap_allocation_count())
+    let d = c_lr_declaration(p)
+    return (heap = int(heap_allocation_count()) - heap, strings = int(string_heap_allocation_count()) - strings, read = !p.lexer.cp.failed && d >= 0)
+}
+
+[test(description = "the heap blocks and strings one LR parse of a 2000-declarator declaration and of a 2000-enumerator enum allocates, logged; both read")]
+def test_lr_decl_allocations(t : T?) {
+    let declarators = build_string() $(var w) {
+        w |> write("int x0")
+        for (i in range(1, 2000)) {
+            w |> write(", *x{i}[{i}]")
+        }
+        w |> write(";")
+    }
+    let enumerators = build_string() $(var w) {
+        w |> write("enum E \{ A0")
+        for (i in range(1, 2000)) {
+            w |> write(", A{i} = A{i - 1} + 1")
+        }
+        w |> write(" \} e;")
+    }
+    for (text in fixed_array(declarators, enumerators)) {
+        let a = lr_allocations(text)
+        to_log(LOG_INFO, "S4B-ALLOC {slice(text, 0, 12)} heap={a.heap} strings={a.strings}\n")
+        t |> success(a.read, slice(text, 0, 40))
+    }
+}
