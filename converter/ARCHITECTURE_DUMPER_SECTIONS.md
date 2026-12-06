@@ -19,3 +19,11 @@ dump omits a place's file and line where they repeat the last place it printed (
 `line:L:C`), over every range and declaration place in print order, and the reader carries them
 the same way. A table name is then refused at the pragma as a read one; another name converts.
 A declaration the dump gives no name for converts as without the pragma.
+
+### msvc's allocate and segment pragmas
+
+On msvc `__declspec(allocate("<name>"))` writes the same `SectionAttr` as `section`; the
+declaration's printing spells it `__declspec(allocate("<name>"))`, and `register_section` reads
+the name from either spelling, so a `.CRT$X*` table is refused at the attribute as a `section`
+one and any other name converts. A written section whose name no printed spelling gives converts
+as main does, the attribute dropped; none is known.

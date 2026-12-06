@@ -1319,8 +1319,9 @@ def private register_asm(var d : Dumper; var c : CXCursor) {
     d.asm_by_loc[key] = empty(earlier) ? reason : earlier
 }
 
-// the section a declaration's `section` attribute names, as clang prints the declaration: the
-// macros expanded and the string literals joined, which the JSON dump's `SectionAttr` omits
+// the section a declaration's `section` attribute or msvc's `__declspec(allocate(...))` names, as
+// clang prints the declaration: the macros expanded and the string literals joined, which the
+// JSON dump's `SectionAttr` omits
 [arch(at="ARCHITECTURE_DUMPER.md#attributes-and-asm")]
 def private register_section(var d : Dumper; var c : CXCursor) {
     return if (clang_Cursor_hasAttrs(c) == 0u)
@@ -1328,10 +1329,15 @@ def private register_section(var d : Dumper; var c : CXCursor) {
     clang_PrintingPolicy_setProperty(policy, CXPrintingPolicyProperty.TerseOutput, 1u)
     let printed = string(clang_getCursorPrettyPrinted(c, policy))
     clang_PrintingPolicy_dispose(policy)
-    let open = find(printed, "section(\"")
+    var open = find(printed, "section(\"")
+    var past = open + 9
+    if (open < 0) {
+        open = find(printed, "allocate(\"")
+        past = open + 10
+    }
     return if (open < 0)
     let close = find(printed, "\")", open)
-    d.section_by_decl[cursor_key(d, c)] = slice(printed, open + 9, close < 0 ? length(printed) : close)
+    d.section_by_decl[cursor_key(d, c)] = slice(printed, past, close < 0 ? length(printed) : close)
 }
 
 //! Whether section `name` is one the C runtime of the target (`msvc` or linux) calls through at
@@ -6009,10 +6015,8 @@ def private check_section(var d : Dumper; js : JsonValue?; file_scope : bool) : 
         sectioned ||= node_kind(attr) == "SectionAttr"
         continue if (node_kind(attr) != "SectionAttr" || (attr?["inherited"] ?? false) || (attr?["implicit"] ?? false))
         let key = node_key(d, js)
-        if (!key_exists(d.section_by_decl, key)) {
-            fail(d, "a `section` attribute libclang prints no section name of is not lowered", loc_of(d, attr))
-            return false
-        }
+        // a name no printed spelling gives converts as main does, which drops the attribute
+        continue if (!key_exists(d.section_by_decl, key))
         let name = d.section_by_decl?[key] ?? ""
         if (startup_section_name(name, msvc) && emitted && placed) {
             fail(d, "the attribute 'section', which acts outside the C-IR, is not lowered (the C runtime calls through the section '{name}' at startup or exit, a call the converted program would lose)", loc_of(d, attr))

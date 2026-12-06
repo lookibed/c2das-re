@@ -325,6 +325,38 @@ def test_startup_section_declarations(t : T?) {
     rmdir_rec(work_root)
 }
 
+// C source `source` converted on msvc as `name` prints `want` in the interpreter (msvc builds no native here)
+def msvc_prints(t : T?; name, source, want : string) {
+    let res <- convert(written_source("msvc", name, source, ""), path_join(work_root, "msvc_{name}"), "msvc")
+    t |> equal(res.ok, true, "{name}: {res.error}")
+    return if (!res.ok)
+    var out : string
+    t |> equal(run_tier(res.das_path, "interp", path_join(work_root, "msvc_{name}"), out, CONVERTED_MODULES, 600.0), 0, out)
+    t |> equal(out, want, name)
+}
+
+[test(description = "msvc's `__declspec(allocate(...))` names its section as `section` does: an ordinary section converts (the object's value as written), a `.CRT$X*` table is refused at the attribute; on linux clang refuses `__declspec` itself")]
+def test_startup_section_allocate(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_section_allocate", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    // probes: records fix-silent-121-122-567c574e-review s17 (main converts it), fix-silent-12x s12 s20_struct_alloc
+    msvc_prints(t, "allocate_plain", "#include <stdio.h>\nstatic int r = 42;\n#pragma section(\".mydata\", read, write)\n__declspec(allocate(\".mydata\")) int x = 5;\nint main(void) \{ printf(\"%d|%d\\n\", x, r); return 0; \}\n", "5|42\n")
+    msvc_prints(t, "allocate_struct", "#include <stdio.h>\nstruct P \{ int a, b; \};\n#pragma section(\".mydata\", read)\n__declspec(allocate(\".mydata\")) const struct P pt = \{ 3, 4 \};\nint main(void) \{ printf(\"%d|%d\\n\", pt.a, pt.b); return 0; \}\n", "3|4\n")
+    // probe: records fix-silent-121-122-567c574e-review s02 (clang places the pointer in the CRT's XCU table)
+    let crt = "static void k(void) \{ \}\n#pragma section(\".CRT$XCU\", read)\n__declspec(allocate(\".CRT$XCU\")) void (*fp)(void) = k;\nint main(void) \{ return 42; \}\n"
+    let res <- convert(written_source("msvc", "allocate_crt", crt, ""), path_join(work_root, "msvc_allocate_crt"), "msvc")
+    // queue row 121: refused on the msvc target, at the attribute
+    t |> equal(res.ok, false, "allocate_crt converted:\n{res.das_text}")
+    t |> equal(res.error |> find(".c:3:12: the attribute 'section', which acts outside the C-IR, is not lowered (the C runtime calls through the section '.CRT$XCU' at startup or exit") >= 0, true, res.error)
+    // clang refuses: `__declspec` is not enabled on linux (probe fix-silent-12x s12 s17.linux)
+    rejects(t, "allocate_linux", "#pragma section(\".mydata\", read)\n__declspec(allocate(\".mydata\")) int x = 5;\nint main(void) \{ return x; \}\n", ".c:2:1: error: '__declspec' attributes are not enabled")
+    rmdir_rec(work_root)
+}
+
 [test(description = "a `section` name's escapes are decoded before the table test: one that decodes to no table converts as native; a numeric escape, which clang refuses in the attribute, fails with clang's error at clang's place", timeout = 1200)]
 def test_startup_section_escapes(t : T?) {
     var dir_error : string
