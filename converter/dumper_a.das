@@ -412,6 +412,10 @@ struct Dumper {
     entry_sizes : table<string; array<EntrySize>>
     @do_not_delete entry_helpers : table<string; JsonValue?>
     entry_pass : bool
+    // in the re-dump, the overlay YAML it reads its entry statements' text through and the folder
+    // of the overlay's copies, removed when the dump ends
+    entry_overlay : string
+    entry_dir : string
     // in the re-dump, the outer bound each helper must print, by the helper's name
     entry_bounds : table<string; EntryBound>
     // the places (`path|offset`) past a `}` that two definitions of sizes share: a file the unit
@@ -9733,9 +9737,9 @@ def private from_root(path, root, program_dir : string) : string {
 // spelled `root`, `-D<entry>`, `-I<dir>` and `-include <file>` each, every path as the build from the
 // root spells it; a forced include an include folder finds by its name past that folder, as the
 // native build's `-include cfg.h -Iinc`. `names` gets the prefix of each folder clang names a file
-// under: the main file's, each include folder's and each forced include's. The re-dump's overlay
-// (`redump_with_entries`) is `-ivfsoverlay <yaml>`
-def private input_flags(inputs : DumpInputs; c_path, root, program_dir : string; var names : ClangNames) : array<string> {
+// under: the main file's, each include folder's and each forced include's. `overlay`, the YAML of
+// the re-dump's overlay (`redump_with_entries`), is `-ivfsoverlay <overlay>`
+def private input_flags(inputs : DumpInputs; overlay, c_path, root, program_dir : string; var names : ClangNames) : array<string> {
     var flags <- [for (entry in inputs.defines); "-D{entry}"]
     flags |> push_from([for (dir in inputs.include_dirs); "-I{from_root(dir, root, program_dir)}"])
     let main_folder = main_spelling(dir_name(c_path), root, program_dir)
@@ -9762,8 +9766,8 @@ def private input_flags(inputs : DumpInputs; c_path, root, program_dir : string;
         }
     }
     sort(names.prefixes) <| cmp_by(-length(_.clang))
-    if (!empty(inputs.entry_overlay)) {
-        flags |> push_from(["-ivfsoverlay", inputs.entry_overlay])
+    if (!empty(overlay)) {
+        flags |> push_from(["-ivfsoverlay", overlay])
     }
     return <- flags
 }
@@ -10012,20 +10016,20 @@ struct DumpInputs {
     include_files : array<string>
     include_found_in : array<string>
     program_root : string
-    // the overlay YAML the re-dump reads its entry statements' text through ("" for none)
-    entry_overlay : string
 }
 
-// unit `c_path` dumped again from a fresh dumper, through an overlay whose copies open each
-// definition with its parameters' size expressions (`register_entry_sizes`); the fresh dumper's
-// work then replaces `d`'s
+// a fresh dumper in place of `d`, set to read the unit again through an overlay whose copies
+// open each definition with its parameters' size expressions (`register_entry_sizes`): its
+// `entry_overlay`, and the overlay's folder `entry_dir`, which lives until the dump ends; in a
+// frame of its own, popped before `dump_tu` reads and dumps the unit again at the level the first
+// read ran at; false on an error
 [arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
-def private redump_with_entries(var d : Dumper; c_path : string; target : CirTarget; clang : string; inputs : DumpInputs) {
+def private redump_with_entries(var d : Dumper) : bool {
     var dir_error : string
     let dir = create_temp_directory("c2das_entry", dir_error)
     if (!empty(dir_error)) {
         d.error = "the folder of the entry statements' overlay: {dir_error}"
-        return
+        return false
     }
     var fresh = new Dumper
     let yaml = write_entry_overlay(d, dir, *fresh)
@@ -10035,7 +10039,7 @@ def private redump_with_entries(var d : Dumper; c_path : string; target : CirTar
         unsafe {
             delete fresh
         }
-        return
+        return false
     }
     for (name, text in keys(fresh.source_texts), values(fresh.source_texts)) {
         fresh.macro_texts[name] = text
@@ -10043,15 +10047,14 @@ def private redump_with_entries(var d : Dumper; c_path : string; target : CirTar
         fresh.va_arg_texts[name] = text
     }
     fresh.entry_pass = true
-    var again := inputs
-    again.entry_overlay = yaml
-    dump_tu(*fresh, c_path, target, clang, again)
-    rmdir_rec(dir)
+    fresh.entry_dir = dir
+    fresh.entry_overlay = yaml
     fresh.libclang_passes += d.libclang_passes
     d <- *fresh // nolint:PERF030 - the first pass's tables live as long as the one conversion
     unsafe {
         delete fresh
     }
+    return true
 }
 
 //! Runs clang on `c_path` under the dialect `target` and `inputs`, and normalizes the dump into
@@ -10060,17 +10063,22 @@ def private redump_with_entries(var d : Dumper; c_path : string; target : CirTar
 //! partial.
 def dump_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string; inputs : DumpInputs) {
     var js = load_tu(d, c_path, target, clang, inputs)
-    if (js == null) {
-        return
+    if (js == null && empty(d.error) && !empty(d.entry_sizes) && redump_with_entries(d)) {
+        js = load_tu(d, c_path, target, clang, inputs)
     }
-    dump_top_level(d, js)
-    d.tu.macros <- d.fn_macros.macros
-    delete_json(js)
+    if (js != null) {
+        dump_top_level(d, js)
+        d.tu.macros <- d.fn_macros.macros
+        delete_json(js)
+    }
+    if (!empty(d.entry_dir)) {
+        rmdir_rec(d.entry_dir)
+    }
 }
 
 // the dump of `c_path` read and its locations and names collected into `d`, in a frame of its own:
 // its locals stay off the stack of the recursive dump `dump_tu` runs next; null on an error and
-// after a re-dump through the entry statements, which has filled `d` itself
+// when the unit has entry statements to read again through (`redump_with_entries`)
 def private load_tu(var d : Dumper; c_path : string; target : CirTarget; clang : string; inputs : DumpInputs) : JsonValue? {
     d.tu.cir = CIR_VERSION
     d.tu.target = target
@@ -10102,15 +10110,11 @@ def private load_tu(var d : Dumper; c_path : string; target : CirTarget; clang :
     let spelled_root = empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root
     d.clang_names = ClangNames(main = main_spelling(c_path, spelled_root, d.program_dir), c_path = c_path, root = trim_suffix(spelled_root, "/"),
         command_lines = length([for (flag in frontend); flag; where starts_with(flag, "-D") || starts_with(flag, "-U")]))
-    var flags <- input_flags(inputs, c_path, spelled_root, d.program_dir, d.clang_names)
+    var flags <- input_flags(inputs, d.entry_overlay, c_path, spelled_root, d.program_dir, d.clang_names)
     flags |> push("-working-directory")
     flags |> push(spelled_absolute(spelled_root))
     collect_records(d, clang, frontend, flags)
-    if (!empty(d.error)) {
-        return null
-    }
-    if (!empty(d.entry_sizes)) {
-        redump_with_entries(d, c_path, target, clang, inputs)
+    if (!empty(d.error) || !empty(d.entry_sizes)) {
         return null
     }
     check_layouts(d, frontend, flags)
