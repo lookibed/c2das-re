@@ -1,0 +1,1 @@
+#pragma STDC FENV_ROUND FE_UPWARD

@@ -1487,3 +1487,16 @@ def read_cir(text : string; var error : string&) : CirTu {
     delete_json(js)
     return <- tu
 }
+
+// the bits of `float_lit` text `text` that spells a signaling NaN, `nans(0xp)` of hexadecimal
+// payload `p`, `-` before it for the sign, into `bits`, false for any other text: strtod reads
+// every NaN quiet
+def signaling_nan_bits(text : string; var bits : uint64&) : bool {
+    let negative = starts_with(text, "-")
+    let body = negative ? slice(text, 1) : text
+    if (!starts_with(body, "nans(0x") || !ends_with(body, ")")) {
+        return false
+    }
+    bits = (negative ? 0x8000000000000000ul : 0ul) | 0x7ff0000000000000ul | to_uint64(slice(body, 7, length(body) - 1), true)
+    return true
+}
