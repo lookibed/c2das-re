@@ -28,15 +28,26 @@ enum CSizeSite {
     COMPOUND_LITERAL
 }
 
+//! A pointer value as clang's evaluator folds it (`ARCHITECTURE_CONSTS.md#c-consts-pointer-values`).
+struct CPointerValue {
+    state : int = -1        //!< 1 null, 0 into the object `base` names, -1 a value the evaluator does not fold
+    base : string           //!< the object's identity: its C-IR name, or a string literal's node
+    offset : int64          //!< bytes past the object's start
+    t : int = -1            //!< the object's pool type
+    at : int2 = int2(-1, -1) //!< the object's `CId.fold_at` and `CId.init_at`
+    bytes : array<uint8>    //!< a string literal's bytes
+}
+
 //! What clang's evaluator reads of a `const` aggregate or pointer, by the path of positions from
-//! the object (`/1/0`, "" for the object): each scalar item's folded value, the items that do not
-//! fold, each union's initialized member; a pointer's nullness (-1 unknown, 0 not null, 1 null) and
-//! whether its value is discarded without a side effect. An item the initializer leaves out is 0.
+//! the object (`/1/0`, "" for the object): each scalar item's folded value, each pointer item's
+//! value, the items that do not fold, each union's initialized member; a pointer's value and whether
+//! it is discarded without a side effect. An item the initializer leaves out is 0, a null pointer.
 struct CConstInit {
     leaves : table<string; CFloatValue>
+    pointers : table<string; CPointerValue>
     opaque : table<string>
     unions : table<string; int>
-    null_ptr : int = -1
+    ptr : CPointerValue = CPointerValue()
     discards : bool
 }
 

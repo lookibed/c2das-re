@@ -485,6 +485,76 @@ def test_folded_variable_sizes(t : T?) {
     t |> equal(types_of("void f(void) \{ const int m = 3; int a[m]; }"), "error: t.c:1:39: an array size other than an integer constant expression is not typed yet")
 }
 
+[test(description = "a `const` pointer's value in an array size GNU folds where no variable-length array may stand: null or an object of static storage, a function, a string literal, as a truth value (`!`, `&&`, `||`, `?:`, `_Bool`), converted to an integer (null only), compared, subtracted and read through, a `const` aggregate's pointer item too, in a member's and a block `static`'s size (clang 22.1.8 accepts each: probes r126 audit/aud_*, audit/n*)")]
+def test_folded_pointer_sizes(t : T?) {
+    let rows <- [
+
+        ("const int *const cp = 0; int a[cp ? 1 : 2];", "int:32:true:int ptr:0 array:0:2"),
+        ("const int *const cp = 0; int a[!cp + 1];", "int:32:true:int ptr:0 array:0:2"),
+        ("const int *const cp = 0; int a[(cp && 1) + 3];", "int:32:true:int ptr:0 array:0:3"),
+        ("const int *const cp = 0; int a[(cp || 0) + 1];", "int:32:true:int ptr:0 array:0:1"),
+        ("const int *const cp = 0; int a[(long)cp + 2];", "int:32:true:int ptr:0 array:0:2"),
+        ("const int *const cp = 0; int a[(int)cp + 1]; int b[(char)cp + 1]; int c[(unsigned long)cp + 3];", "int:32:true:int ptr:0 array:0:1 array:0:3"),
+        ("const int *const cp = 0; int a[(_Bool)cp + 1];", "int:32:true:int ptr:0 array:0:1"),
+        ("int g; int *const cp = &g; int a[cp ? 1 : 2];", "int:32:true:int ptr:0 array:0:1"),
+        ("int g; int *const cp = &g; int a[!!cp + 1]; int b[(_Bool)cp + 1]; int c[(0 || cp) + 1];", "int:32:true:int ptr:0 array:0:2"),
+        ("int g, h; int *const cp = &g; int *const cq = &h; int a[(cp == cq) + 1]; int b[(cp != cq) + 1]; int c[(cp && cq) + 1];", "int:32:true:int ptr:0 array:0:1 array:0:2"),
+        ("int g; int *const cp = &g; int *const cq = &g; int a[(cp == cq) + 1];", "int:32:true:int ptr:0 array:0:2"),
+        ("int g; int *const cp = &g; int a[(cp + 1 == cp) + 1]; int b[cp - cp + 1];", "int:32:true:int ptr:0 array:0:1"),
+        ("const int n = 3; const int *const cp = &n; int a[*cp];", "int:32:true:int ptr:0 array:0:3"),
+        ("const char *const sp = \"ab\"; int a[sp ? 1 : 2]; int b[sp[0]];", "int:8:false:char ptr:0 array:0:3 int:32:true:int array:3:1 array:3:97"),
+        ("int f(void) \{ return 0; } int (*const fp)(void) = f; int a[fp ? 1 : 2];", "int:32:true:int func:0::false ptr:1 array:0:1"),
+        ("int g; const struct S \{ int *p; } s = \{ &g }; int a[s.p ? 1 : 2]; const struct S z = \{ 0 }; int b[z.p ? 1 : 2];", "int:32:true:int tag:0 ptr:0 array:0:1 array:0:2"),
+        ("int g; int *const ps[2] = \{ 0, &g }; int a[ps[1] ? 1 : 2]; int b[ps[0] ? 1 : 2];", "int:32:true:int ptr:0 array:1:2 array:0:1 array:0:2"),
+        ("int *const cp = (void *)0; int *const cq = (int *)0; int a[cp ? 1 : 2]; int b[cq ? 1 : 2];", "int:32:true:int ptr:0 void ptr:2 array:0:2"),
+        ("int *const cp = 0; struct T \{ int m[cp ? 1 : 2]; } t;", "int:32:true:int ptr:0 tag:0 array:0:2"),
+        ("int *const cp = 0; int f(void) \{ static int a[cp ? 1 : 2]; return sizeof a; }", "int:32:true:int ptr:0 func:0::false array:0:2 int:64:false:unsigned long"),
+        ("int g; int a[&g ? 1 : 2]; int b[!&g + 1]; int c[(int *)0 ? 1 : 2];", "int:32:true:int array:0:1 array:0:2"),
+        ("const int n = 3, m = 5; const int *const cp = 0; int a[cp ? n : m];", "int:32:true:int ptr:0 array:0:5"),
+        ("int g[2]; int *const cp = g; int a[(cp + 1 == &g[1]) + 1]; int b[(cp < cp + 1) + 1]; int c[&g[1] - cp];", "int:32:true:int array:0:2 ptr:0 array:0:1"),
+        ("const int k[3] = \{ 4, 5, 6 }; const int *const cp = k; int a[cp[2]]; int b[*(cp + 1)];", "int:32:true:int array:0:3 ptr:0 array:0:6 array:0:5"),
+        ("int a[((int *)0 < (int *)0) + 1];", "int:32:true:int array:0:1"),
+        ("int *const cp = 0; int *const cq = 0; int a[cq - cp + 1];", "int:32:true:int ptr:0 array:0:1"),
+        ("int *const cp = 0; int a[(cp == (void *)0) + 1];", "int:32:true:int ptr:0 array:0:2"),
+        ("struct S \{ int x, y; }; static struct S s; int a[(&s.y - &s.x) + 1];", "tag:0 int:32:true:int array:1:2"),
+        ("struct S \{ int x, y; }; const struct S s = \{ 1, 7 }; const struct S *const sp = &s; int a[sp->y];", "tag:0 int:32:true:int ptr:0 array:1:7"),
+        ("int g[2]; int h; int a[(&g[1] == &h) + 1];", "int:32:true:int array:0:2 array:0:1"),
+        ("int g; int a[(&g + 1 == &g + 1) + 1];", "int:32:true:int array:0:2"),
+        ("const char *const sp = \"ab\"; int a[sp[2] + 1];", "int:8:false:char ptr:0 array:0:3 int:32:true:int array:3:1"),
+        ("int f(void); int a[(f == f) + 1];", "int:32:true:int func:0::false array:0:2"),
+        ("const union U \{ int a; int b; } u = \{ 3 }; const union U *const up = &u; int a[up->a];", "tag:0 int:32:true:int ptr:0 array:1:3"),
+        ("struct P \{ int x, y; }; const struct P ps[2] = \{ \{ 1, 2 }, \{ 3, 4 } }; const struct P *const pp = ps; int a[pp[1].y]; int b[(pp + 1)->x];", "tag:0 int:32:true:int array:0:2 ptr:0 array:1:4 array:1:3"),
+    ]
+    for (row in rows) {
+        t |> equal(types_of(row._0), row._1)
+    }
+
+    // queue row 128: a static initializer reading another `const` object (clang folds it, probe: r126 audit/n23_from_const_ptr.c sizeof 4)
+    t |> equal(types_of("int g; int *const cp = &g; int *const cq = cp; int a[cq ? 1 : 2];"), "error: t.c:1:44: a static object's initializer whose constancy clang's evaluator decides and the builder cannot is not typed yet")
+}
+
+[test(description = "a pointer value GNU's fold does not read in an array size where no variable-length array may stand is clang's error at the declarator's name: an address converted to an integer, an order of two objects, a pointer past its object, a read out of its object or of a union's other member, a pointer not `const`, `volatile`, uninitialized, or holding an automatic object's address (clang 22.1.8 refuses each: probes r126 audit/n*)")]
+def test_unfolded_pointer_sizes(t : T?) {
+    // clang refuses each row: its first error, in clang's words at clang's place
+    let rows <- [
+
+        ("int g; int *const cp = &g; int a[(int)cp + 1];", "error: t.c:1:32: variable length array declaration not allowed at file scope"),
+        ("int g; int *const cp = &g; int a[(long)cp + 2];", "error: t.c:1:32: variable length array declaration not allowed at file scope"),
+        ("int g, h; int *const cp = &g; int *const cq = &h; int a[(cp < cq) + 1];", "error: t.c:1:55: variable length array declaration not allowed at file scope"),
+        ("int *cp = 0; int a[cp ? 1 : 2];", "error: t.c:1:18: variable length array declaration not allowed at file scope"),
+        ("int *const cp; int a[cp ? 1 : 2];", "error: t.c:1:20: variable length array declaration not allowed at file scope"),
+        ("int *const volatile cp = 0; int a[cp ? 1 : 2];", "error: t.c:1:33: variable length array declaration not allowed at file scope"),
+        ("int f(void) \{ int l; int *const cp = &l; static int a[cp ? 1 : 2]; return sizeof a; }", "error: t.c:1:53: variable length array declaration cannot have 'static' storage duration"),
+        ("int g, h; int a[(&g + 1 == &h) + 1];", "error: t.c:1:15: variable length array declaration not allowed at file scope"),
+        ("const int n = 3; const int *const cp = &n; int a[cp[1]];", "error: t.c:1:48: variable length array declaration not allowed at file scope"),
+        ("const char *const sp = \"ab\"; int a[sp[3] + 1];", "error: t.c:1:34: variable length array declaration not allowed at file scope"),
+        ("const union U \{ int a; int b; } u = \{ 3 }; const union U *const up = &u; int a[up->b];", "error: t.c:1:78: variable length array declaration not allowed at file scope"),
+    ]
+    for (row in rows) {
+        t |> equal(types_of(row._0), row._1)
+    }
+}
+
 [test(description = "the attribute table: each attribute's verdict at each kind of declaration, the refused ones only where clang attaches them, either spelling; `weak` refused only on a function or static object the unit never defines")]
 def test_attribute_verdicts(t : T?) {
     let F = CAttrSite.FUNCTION

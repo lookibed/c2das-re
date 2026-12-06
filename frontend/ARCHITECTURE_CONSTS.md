@@ -154,3 +154,22 @@ of the item stays as written. An enumerator, a case label and an array size take
 already. An automatic shift computed at run time stays as written: clang's code there has no
 defined value.
 
+## 122. Pointer values in a folded size {#c-consts-pointer-values}
+
+Where an array size is folded as GNU's extension folds it (`CTypes.folds_consts`), clang's evaluator
+reads a pointer as a value: null, or a base object and a byte offset into it (`CPointerValue`). The
+bases are an object of static storage, a function and a string literal; an automatic or thread-local
+object's address is no value. A `const` pointer's initializer, and a pointer item of a `const`
+aggregate, are recorded as such values (`c_const_init`), so a read of one gives its value, and an
+item its initializer leaves out is null. A non-`const` or `volatile` pointer, or one with no
+initializer, is no value, and the size stays clang's error.
+
+A value is used where clang's evaluator uses it: as a truth value (`!`, `&&`, `||`, a `?:`
+condition, a conversion to `_Bool`) it is true when it is not null; converted to an integer only
+null folds, to 0, and an address is clang's error. Pointer arithmetic moves the offset by the
+pointee's size. `==` and `!=` compare two pointers into one object by offset, and two distinct
+objects as unequal unless one pointer is one past its object's end; `<`, `<=`, `>`, `>=` and `-`
+fold only within one object. A read through a value - `*p`, `p[i]`, `p->m` - walks the base
+object's type down to the scalar item the offset names and reads it as a `const` object's member or
+element is read: a string literal's byte, a `const` scalar, an item of a `const` aggregate, a
+union's initialized member only; any other read, or one out of the object's bounds, does not fold.
