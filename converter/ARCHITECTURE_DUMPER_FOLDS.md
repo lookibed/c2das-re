@@ -117,3 +117,29 @@ does not: a shift count out of range, a division by zero or of the least value b
 operation in a unit spelling `FENV_ROUND`, or of a NaN value), the nearest paired node enclosing
 it is written as clang's fold of that whole node (`static_fold`'s pending count); with none, the
 initializer fails closed at its variable.
+
+### Twins in a designated list pair by their places in the object {#designated-places}
+
+Clang's dump writes an initializer list's semantic form, its items in the object's order; libclang
+walks the syntactic form, in the source's. Where a list holds a designation the two differ, so the
+instances one macro expansion spells there (`ARCHITECTURE_DUMPER_TAGS.md`, instances) are ordered
+by place, never by source: the pass gives each item of the outermost list holding a designation,
+nested lists and compound literals in it included, its place - one position per level of the
+object down to the subobject the item initializes - as C99 6.7.8p17-20 place it
+(`walk_designated_list`). A designation sets the levels its designators name: a member reference
+its position among the record's members (a named field or an anonymous member, whose implicit
+reference libclang spells with no name; an unnamed bit-field takes none), an index expression
+clang's fold of it, two index expressions a GNU range (its first position the place, its last the
+one the next item follows) where the element is no array or the text between them spells the
+`...`. An item without one takes the subobject after the previous one, a level past its last
+handing on to the level above, the members of a union sharing one place; an expression of no
+aggregate type for an aggregate subobject goes down to its first scalar, braces elided, as a
+string literal for a character array does not. The GNU `member: value` form is a designation too.
+Places compare as text, each position in 20 digits. A cursor of an item a later item overrides
+(its place or one enclosing it, a range's places each) takes no instance, as the dump holds the
+later item only; a range keeps its first place no later item overrides (`surviving_place`).
+A list with an item whose place this does not give - a range over an array of arrays whose
+bounds macros spell apart, an item inside an earlier range of a braced list or inside an earlier
+expression of aggregate type, an excess item - fails closed at a key it holds two cursors of,
+before the counts are compared, which fail closed too where the walks count a key apart.
+

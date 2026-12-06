@@ -161,7 +161,8 @@ two outer `T`s, an enum constant a `.def` names under two enums) is keyed by the
 instance: the pass collects every cursor of the family at a key, a repeat visit of one cursor
 dropped (`clang_equalCursors`), and orders them by `clang_isBeforeInTranslationUnit`, which
 orders two inclusions as the preprocessor read them and two expansions of one argument as the
-expansion spells them (equal locations keep the visit order); the dump numbers the family's nodes
+expansion spells them (equal locations keep the visit order), two in one initializer list holding a
+designation by their places in the object (`ARCHITECTURE_DUMPER_FOLDS.md`, designated places); the dump numbers the family's nodes
 at each key in tree order, each node id once, before the walk. A node's instance is its ordinal
 at its key. Where the pass meets the key and the two counts differ, or the ordinal has no cursor,
 the node fails closed at its location; a key the pass never meets pairs nothing, as before.

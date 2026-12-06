@@ -73,23 +73,23 @@ def private is_constant(r : ClangEnumRef) : bool => !empty(r.item)
 // the instances of one table family at each key (`instance_key`, `node_instance_key`): the
 // cursors the libclang walk meets there, a repeat visit of one cursor dropped, kept for a later
 // lookup of a cursor's key, and the visit index of each key's i-th instance in translation-unit
-// order (`order_instances`); and the dump's nodes of the family, each node id numbered once in tree order at its key
+// order (`order_instances`); and the dump's nodes of the family, each node id numbered once in tree order at its key;
+// beside each cursor its place in an initializer list holding a designation (`object_place`), "" outside one
 struct InstanceSet {
     cursors : table<string; array<CXCursor>>
+    places : table<string; array<string>>
     order : table<string; array<int>>
     node_ordinals : table<string; int>
     node_counts : table<string; int>
 }
 
 // an `offsetof(T, f)` as libclang sees it: the type as the source spells it and the member; `path`
-// when the designator is more than one member (`a.b`, `arr[2]`); `in_designated` when it sits in an
-// initializer list holding a designation, which orders libclang's walk by the source and the dump's
-// by the object; `value` clang's fold of a path, where `valued`
+// when the designator is more than one member (`a.b`, `arr[2]`); `value` clang's fold of a path,
+// where `valued`
 struct ClangOffsetof {
     type_text : string
     member : string
     path : bool
-    in_designated : bool
     valued : bool
     value : int64
 }
@@ -227,6 +227,16 @@ struct Dumper {
     // outermost of them holds a designation
     init_lists : int
     designated_list : bool
+    // the outermost list holding a designation the walk is in (0 outside one), its count, the
+    // place in it of the item being walked and the item's position in its list's items
+    // (`walk_designated_list`), each list's items in source order, and the lists with an item whose
+    // place the designators do not give
+    object_list : int
+    object_lists : int
+    object_path : string
+    object_item : int
+    list_items : table<int; array<PlacedItem>>
+    unplaced_lists : table<int>
     // the walk is under a designation's index expressions (`designated_value`) or the expressions
     // of a type a cursor spells (`in_type_operand`), which the dump holds no node of
     unwritten_exprs : int
@@ -240,12 +250,10 @@ struct Dumper {
     parent_end : int64
     // clang's answer to each `__builtin_constant_p` call by its key (`register_constant_p`): 1 or
     // 0, or `CONSTANT_P_NESTED` or `CONSTANT_P_SPLIT` for a call the conversion refuses; at a split
-    // key each call's answer by its instance, and the split keys with a call in an initializer list
-    // holding a designation
+    // key each call's answer by its instance
     constant_p_by_loc : table<string; int>
     constant_p_by_instance : table<string; int>
     constant_p_instances : InstanceSet
-    constant_p_designated : table<string>
     // libclang's canonical spelling of each `typeof (...)` a declaration or a cast of the program
     // spells, by clang's spelling of it; "" where two of one spelling name different types
     typeof_spellings : table<string; string>
@@ -772,24 +780,30 @@ def private instance_key(var d : Dumper; var s : InstanceSet; var c : CXCursor) 
     if (visit < 0) {
         visit = seen
         s.cursors[key] |> push(c)
+        s.places[key] |> push(d.object_list > 0 ? "{d.object_list}:{d.object_path}/{padded(int64(d.object_item))}" : "")
     }
     return "{key}#{visit}"
 }
 
 // each key's visit indices in translation-unit order, while the unit lives: two inclusions of one
 // file, and two cursors one macro expansion spells from one argument, are told apart by
-// `clang_isBeforeInTranslationUnit`; cursors it cannot order keep their visit order
+// `clang_isBeforeInTranslationUnit`; cursors it cannot order keep their visit order. Two cursors
+// of one initializer list holding a designation go in the order of their places in the object,
+// the dump's order (`walk_designated_list`); a cursor in an item a later item overrides, which the
+// dump does not hold, takes no instance
 [arch(at="ARCHITECTURE_DUMPER_TAGS.md#instance-keys")]
-def private order_instances(var s : InstanceSet) {
+def private order_instances(var s : InstanceSet; list_items : table<int; array<PlacedItem>>) {
     for (key, cursors in keys(s.cursors), values(s.cursors)) {
         var order : array<int>
         order |> reserve(length(cursors))
+        let places <- [for (place in s.places[key]); surviving_place(place, list_items)]
         for (visit in range(length(cursors))) {
+            if (places[visit] == OVERRIDDEN) {
+                continue
+            }
             var at = length(order)
             while (at > 0) {
-                var later = clang_getCursorLocation(cursors[visit])
-                var earlier = clang_getCursorLocation(cursors[order[at - 1]])
-                if (clang_isBeforeInTranslationUnit(later, earlier) == 0u) {
+                if (!placed_before(places[visit], places[order[at - 1]], cursors[visit], cursors[order[at - 1]])) {
                     break
                 }
                 at--
@@ -798,6 +812,55 @@ def private order_instances(var s : InstanceSet) {
         }
         s.order[key] <- order
     }
+}
+
+// whether cursor `later`, at place `later_place`, goes before cursor `earlier`: by their places
+// where both lie in one list holding a designation, else by the translation unit
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#designated-places")]
+def private placed_before(later_place, earlier_place : string; var later, earlier : CXCursor) : bool {
+    let list_end = find(later_place, ":")
+    if (list_end > 0 && slice(later_place, 0, list_end + 1) == slice(earlier_place, 0, list_end + 1)) {
+        return later_place < earlier_place
+    }
+    return clang_isBeforeInTranslationUnit(clang_getCursorLocation(later), clang_getCursorLocation(earlier)) != 0u
+}
+
+// the place of a cursor no item holds where a later item of its list overrides it
+let OVERRIDDEN = "-"
+
+// the place a cursor at place `place` (`instance_key`) keeps in the dump: `OVERRIDDEN` where a
+// later item of its list initializes the item's subobject or one enclosing it (C99 6.7.8p19),
+// the dump holding the later one only; a range's first position no later item overrides
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#designated-places")]
+def private surviving_place(place : string; list_items : table<int; array<PlacedItem>>) : string {
+    let list_end = find(place, ":")
+    let item_at = find(place, "/")
+    if (list_end <= 0 || item_at < 0) {
+        return place
+    }
+    let item = to_int(slice(place, item_at + 1))
+    var kept = OVERRIDDEN
+    get(list_items, to_int(slice(place, 0, list_end))) $(items) {
+        let own = items[item]
+        var parts <- place_parts(own.path)
+        let first = own.range_level >= 0 ? parts[own.range_level] : 0l
+        let last = own.range_level >= 0 ? own.range_last : 0l
+        for (slot in range64(first, last + 1l)) {
+            if (own.range_level >= 0) {
+                parts[own.range_level] = slot
+            }
+            let path = join([for (part in parts); "{padded(part)}."], "")
+            var hit = false
+            for (k in range(item + 1, length(items))) {
+                hit = hit || covers(items[k], path)
+            }
+            if (!hit) {
+                kept = "{slice(place, 0, list_end + 1)}{path}{slice(place, item_at)}"
+                break
+            }
+        }
+    }
+    return kept
 }
 
 // the instance ordinal of each node of the dump's tree under `js` in `typedef_instances`,
@@ -853,6 +916,15 @@ def private node_instance_key(var d : Dumper; var s : InstanceSet; what : string
     let seen = length(s.order[key])
     let counted = s.node_counts?[key] ?? 0
     let ordinal = s.node_ordinals?[js?["id"] ?? ""] ?? -1
+    var unplaced = false
+    for (place in s.places[key]) {
+        unplaced = unplaced || (!empty(place) && key_exists(d.unplaced_lists, to_int(slice(place, 0, find(place, ":")))))
+    }
+    if (unplaced && length(s.cursors[key]) > 1) {
+        // queue row 138: an item of the list has no place its designators give
+        fail(d, "{what}s one macro expansion spells in an initializer list holding a designation with an item whose place in the object is not computed (a range over an array of arrays spelled apart by macros, an item overriding a part of an earlier range of a braced list or of an earlier expression, an excess item) are not lowered", at)
+        return ""
+    }
     if (seen != counted || ordinal < 0 || ordinal >= seen) {
         fail(d, "libclang sees {seen} {what}s at this location and the dump {counted}, this one numbered {ordinal}: no instance pairs them", at)
         return ""
@@ -1213,7 +1285,6 @@ def private register_offsetof(var d : Dumper; var c : CXCursor) {
     }
     off.path = members > 1 || others > 0
     off.valued = off.path && evaluated_int(c, off.value)
-    off.in_designated = d.init_lists > 0 && d.designated_list
     let key = cursor_key(d, c)
     if (!key_exists(d.offsetofs_by_loc, key)) {
         d.offsetofs_by_loc[key] <- array<ClangOffsetof>()
@@ -1284,9 +1355,6 @@ def private register_constant_p(var d : Dumper; var c : CXCursor) {
     // a designation's index or a type operand's expression: the dump holds no node of it
     if (d.unwritten_exprs == 0) {
         d.constant_p_by_instance[instance_key(d, d.constant_p_instances, c)] = v
-        if (d.init_lists > 0 && d.designated_list) {
-            d.constant_p_designated |> insert(key)
-        }
     }
 }
 
@@ -3276,11 +3344,24 @@ def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; pa
         walk_records(d, kid)
     } elif (kind == CXCursorKind.InitListExpr) {
         let outer = d.designated_list
+        let outer_list = d.object_list
+        let outer_path = d.object_path
         d.designated_list = d.init_lists > 0 ? outer : holds_designation(d, kid)
+        if (d.designated_list && d.init_lists == 0) {
+            d.object_lists++
+            d.object_list = d.object_lists
+            d.object_path = ""
+        }
         d.init_lists++
-        walk_records(d, kid)
+        if (d.designated_list) {
+            walk_designated_list(d, kid)
+        } else {
+            walk_records(d, kid)
+        }
         d.init_lists--
         d.designated_list = outer
+        d.object_list = outer_list
+        d.object_path = outer_path
     } elif (kind == CXCursorKind.DeclRefExpr) {
         // a reference to an enum constant resolves by its location, since C scopes let
         // two enums of one file spell the same constant name
@@ -3300,11 +3381,350 @@ def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; pa
     }
 }
 
-// whether a designation (`designated_value`) sits anywhere under cursor `c`
+// an item of an initializer list holding a designation: its place (`walk_designated_list`),
+// whether it is a braced list, whose own items a later item can override one by one, and for a
+// GNU range the level the range is at (-1 for none) and its last position there
+struct PlacedItem {
+    path : string
+    braced : bool
+    range_level : int
+    range_last : int64
+}
+
+// the positions a place spells, one per level
+def private place_parts(path : string) : array<int64> {
+    var parts : array<int64>
+    for (part in split(path, ".")) {
+        if (!empty(part)) {
+            parts |> push(to_int64(part))
+        }
+    }
+    return <- parts
+}
+
+// whether item `outer` initializes the subobject at place `path`, or one enclosing it: its place
+// encloses `path`, or for a range one of the places the range spans does; never for an item
+// whose place the walk does not give
+def private covers(outer : PlacedItem; path : string) : bool {
+    if (find(path, "?") >= 0 || find(outer.path, "?") >= 0) {
+        return false
+    } elif (outer.range_level < 0) {
+        return path |> starts_with(outer.path)
+    }
+    let inner <- place_parts(path)
+    let spans <- place_parts(outer.path)
+    if (length(inner) < length(spans)) {
+        return false
+    }
+    for (j in range(length(spans))) {
+        let within = j == outer.range_level ? spans[j] <= inner[j] && inner[j] <= outer.range_last : spans[j] == inner[j]
+        if (!within) {
+            return false
+        }
+    }
+    return true
+}
+
+// `v` in 20 digits with leading zeros: places compare as text in the order of their positions
+def private padded(v : int64) : string {
+    let digits = "{v}"
+    return "{repeat("0", 20 - length(digits))}{digits}"
+}
+
+// one level of the object an initializer list of a designation places items in: its type, the
+// position of the current subobject in it (-1 before the first), the position its place spells
+// (a range's first), and how many subobjects it has (-1 unbounded)
+struct ObjectLevel {
+    ty : CXType
+    index : int64
+    place : int64
+    size : int64
+}
+
+// the items of initializer list `list` under a list holding a designation, each walked with its
+// place in the outermost list (`d.object_path`): the list's own place, then one position per
+// level down to the subobject the item initializes - as C99 6.7.8p17-20 place it: a designation
+// sets the levels its designators name, an item without one takes the subobject after the
+// previous one, and an expression of no aggregate type for an aggregate subobject goes into its
+// first scalar, braces elided. A list with an item whose place this does not give is noted
+// (`unplaced_lists`)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#designated-places")]
+def private walk_designated_list(var d : Dumper; var list : CXCursor) {
+    let prefix = d.object_path
+    var levels : array<ObjectLevel>
+    var ty = clang_getCanonicalType(clang_getCursorType(list))
+    levels |> push(ObjectLevel(ty = ty, index = -1l, place = -1l, size = object_size(d, ty)))
+    clang_visitChildren(list) $(var item, _parent) {
+        var value = designation_value(d, item)
+        let designated = clang_Cursor_isNull(value) == 0
+        var range_level = -1
+        var placed = designated ? designate(d, item, levels, range_level) : advance(d, levels)
+        if (!designated) {
+            value = item
+        }
+        if (placed && clang_getCursorKind(value) != CXCursorKind.InitListExpr) {
+            placed = elide(d, levels, clang_getCanonicalType(clang_getCursorType(value)))
+        }
+        d.object_path = prefix
+        for (level in levels) {
+            d.object_path += "{padded(level.place)}."
+        }
+        let braced = clang_getCursorKind(value) == CXCursorKind.InitListExpr
+        var current = PlacedItem(path = d.object_path, braced = braced, range_level = range_level, range_last = range_level >= 0 ? levels[range_level].index : -1l)
+        var items & = unsafe(d.list_items[d.object_list])
+        for (earlier in items) {
+            // an item inside an earlier expression of aggregate type, or over a place of an earlier
+            // range of a braced list, overrides a part of one node the dump holds
+            let deeper = length(place_parts(d.object_path)) > length(place_parts(earlier.path))
+            let ranged_list = earlier.braced && earlier.range_level >= 0
+            placed = placed && (!covers(earlier, d.object_path) || (!deeper && !ranged_list) || (deeper && earlier.braced && !ranged_list))
+        }
+        if (!placed) {
+            d.unplaced_lists |> insert(d.object_list)
+            d.object_path = "{prefix}?"
+            current.path = d.object_path
+        }
+        d.object_item = length(items)
+        items |> push(current)
+        let unwritten = in_type_operand(d, list, item)
+        d.unwritten_exprs += unwritten ? 1 : 0
+        walk_kid(d, item, clang_getCursorKind(item), CXCursorKind.InitListExpr)
+        d.unwritten_exprs -= unwritten ? 1 : 0
+        return CXChildVisitResult.Continue
+    }
+}
+
+// the value of designation `c` - an `UnexposedExpr` of type `void` over its designators (member
+// references, index expressions) and the value, the last child - in the C99 form or GNU's old
+// `member: value` form, whose first child is a member reference; a null cursor where `c` is no
+// designation
+def private designation_value(var d : Dumper; var c : CXCursor) : CXCursor {
+    var value = clang_getNullCursor()
+    if (clang_getCursorKind(c) != CXCursorKind.UnexposedExpr || clang_getCursorType(c).kind != CXTypeKind.Void) {
+        return value
+    }
+    var kids = 0
+    var first_member = false
+    clang_visitChildren(c) $(var kid, _parent) {
+        first_member = first_member || (kids == 0 && clang_getCursorKind(kid) == CXCursorKind.MemberRef)
+        value = kid
+        kids++
+        return CXChildVisitResult.Continue
+    }
+    let spelled = first_member || clang_Cursor_isNull(designated_value(d, c)) == 0
+    return spelled && kids >= 2 && clang_isExpression(clang_getCursorKind(value)) != 0u ? value : clang_getNullCursor()
+}
+
+// whether member cursor `fc` of a record is a subobject an initializer list places an item in:
+// a named field (an unnamed bit-field takes none), or an anonymous member, whose record libclang
+// visits in place of its implicit field
+def private is_subobject(var fc : CXCursor) : bool {
+    let fk = clang_getCursorKind(fc)
+    if (fk == CXCursorKind.FieldDecl) {
+        return !empty(string(clang_getCursorSpelling(fc)))
+    }
+    return (fk == CXCursorKind.StructDecl || fk == CXCursorKind.UnionDecl) && clang_Cursor_isAnonymousRecordDecl(fc) != 0u
+}
+
+// the subobjects of an object of canonical type `ty` (`is_subobject`), for a record
+def private subobjects(var ty : CXType) : array<CXCursor> {
+    var members : array<CXCursor>
+    clang_visitChildren(clang_getTypeDeclaration(ty)) $(var fc, _parent) {
+        if (is_subobject(fc)) {
+            members |> push(fc)
+        }
+        return CXChildVisitResult.Continue
+    }
+    return <- members
+}
+
+// how many subobjects an object of canonical type `ty` has: an array's length (-1 unbounded),
+// a record's members (`is_subobject`), 0 for a scalar
+def private object_size(var d : Dumper; var ty : CXType) : int64 {
+    if (ty.kind == CXTypeKind.ConstantArray) {
+        return clang_getArraySize(ty)
+    } elif (ty.kind == CXTypeKind.IncompleteArray) {
+        return -1l
+    } elif (ty.kind != CXTypeKind.Record) {
+        return 0l
+    }
+    return int64(length(subobjects(ty)))
+}
+
+// the canonical type of subobject `index` of an object of canonical type `ty` (`object_size`)
+def private subobject_type(var ty : CXType; index : int64) : CXType {
+    if (ty.kind != CXTypeKind.Record) {
+        return clang_getCanonicalType(clang_getArrayElementType(ty))
+    }
+    var members <- subobjects(ty)
+    return index >= 0l && index < int64(length(members)) ? clang_getCanonicalType(clang_getCursorType(members[index])) : clang_getArrayElementType(ty)
+}
+
+// the positions the member member reference `ref` names takes in a record of canonical type `ty`,
+// one per level down through the anonymous members enclosing it; libclang spells an anonymous
+// member's implicit reference with no name, which names the anonymous member of its type; empty
+// where it names none
+def private member_path(var ty : CXType; var ref : CXCursor) : array<int64> {
+    var path : array<int64>
+    let name = string(clang_getCursorSpelling(ref))
+    var members <- subobjects(ty)
+    for (at in range(length(members))) {
+        if (empty(name)) {
+            if (clang_getCursorKind(members[at]) != CXCursorKind.FieldDecl && clang_equalTypes(clang_getCanonicalType(clang_getCursorType(members[at])), clang_getCanonicalType(clang_getCursorType(ref))) != 0u) {
+                path |> push(int64(at))
+                return <- path
+            }
+        } elif (clang_getCursorKind(members[at]) == CXCursorKind.FieldDecl) {
+            if (string(clang_getCursorSpelling(members[at])) == name) {
+                path |> push(int64(at))
+                return <- path
+            }
+        } else {
+            var inner <- member_path(clang_getCanonicalType(clang_getCursorType(members[at])), ref)
+            if (!empty(inner)) {
+                path |> push(int64(at))
+                path |> push(inner)
+                return <- path
+            }
+        }
+    }
+    return <- path
+}
+
+// the levels designation `c` names from the list's own level: a member reference names a
+// member's position, an index expression clang folds an element's, two index expressions a
+// GNU range `[a ... b]` (its place `a`, the next item after `b`, its level in `range_level`)
+// (`spells_range`); false where the designators name no place the walk gives
+def private designate(var d : Dumper; var c : CXCursor; var levels : array<ObjectLevel>; var range_level : int&) : bool {
+    levels |> resize(1)
+    var designators : array<CXCursor>
+    clang_visitChildren(c) $(var kid, _parent) {
+        designators |> push(kid)
+        return CXChildVisitResult.Continue
+    }
+    designators |> pop()
+    var placed = true
+    var i = 0
+    while (placed && i < length(designators)) {
+        if (i > 0) {
+            var up = levels[length(levels) - 1]
+            var ty = subobject_type(up.ty, up.index)
+            levels |> push(ObjectLevel(ty = ty, index = -1l, place = -1l, size = object_size(d, ty)))
+        }
+        if (clang_getCursorKind(designators[i]) == CXCursorKind.MemberRef) {
+            var path : array<int64>
+            var ty = levels[length(levels) - 1].ty
+            if (ty.kind == CXTypeKind.Record) {
+                path <- member_path(ty, designators[i])
+            }
+            placed = !empty(path)
+            for (at, position in iter_range(path), path) {
+                if (at > 0) {
+                    var anonymous = levels[length(levels) - 1]
+                    var inner = subobject_type(anonymous.ty, anonymous.index)
+                    levels |> push(ObjectLevel(ty = inner, index = -1l, place = -1l, size = object_size(d, inner)))
+                }
+                levels[length(levels) - 1].index = position
+                levels[length(levels) - 1].place = position
+            }
+        } else {
+            var level & = unsafe(levels[length(levels) - 1])
+            level.index = level.ty.kind == CXTypeKind.Record ? -1l : folded_index(designators[i])
+            level.place = level.index
+            if (i + 1 < length(designators) && clang_getCursorKind(designators[i + 1]) != CXCursorKind.MemberRef) {
+                // an element of no array type takes no second index: two index expressions are a range
+                let element = clang_getCanonicalType(clang_getArrayElementType(level.ty)).kind
+                let ranged = element != CXTypeKind.ConstantArray && element != CXTypeKind.IncompleteArray ? 1 : spells_range(d, designators[i], designators[i + 1])
+                if (ranged == 1) {
+                    level.index = folded_index(designators[i + 1])
+                    range_level = length(levels) - 1
+                    i++
+                }
+                placed = ranged >= 0
+            }
+        }
+        placed = placed && levels[length(levels) - 1].index >= 0l && levels[length(levels) - 1].place >= 0l
+        i++
+    }
+    return placed
+}
+
+// clang's fold of index expression `c`, -1 where it gives none
+def private folded_index(var c : CXCursor) : int64 {
+    var res = clang_Cursor_Evaluate(c)
+    if (res == null) {
+        return -1l
+    }
+    let v = clang_EvalResult_getKind(res) == CXEvalResultKind.Int ? clang_EvalResult_getAsLongLong(res) : -1l
+    clang_EvalResult_dispose(res)
+    return v
+}
+
+// whether index expressions `a` and `b`, one after the other in a designation, spell a GNU range
+// `[a ... b]`: 1 where the text from `a` to `b` holds the `...`, 0 where it holds a `]`, -1 where
+// they are spelled in no one text (a macro spells one of them)
+def private spells_range(var d : Dumper; var a, b : CXCursor) : int {
+    var file_a, file_b : CXFile
+    var line, column, begin_a, begin_b : uint
+    clang_getSpellingLocation(clang_getRangeStart(clang_getCursorExtent(a)), safe_addr(file_a), safe_addr(line), safe_addr(column), safe_addr(begin_a))
+    clang_getSpellingLocation(clang_getRangeStart(clang_getCursorExtent(b)), safe_addr(file_b), safe_addr(line), safe_addr(column), safe_addr(begin_b))
+    let name = file_name(d.clang_names, file_a)
+    if (empty(name) || name != file_name(d.clang_names, file_b) || begin_a >= begin_b) {
+        return -1
+    }
+    if (!key_exists(d.source_texts, name)) {
+        d.source_texts[name] = stat(name).is_reg ? fread(name) : ""
+    }
+    let between = slice(d.source_texts[name], int(begin_a), int(begin_b))
+    return find(between, "...") >= 0 ? 1 : find(between, "]") >= 0 ? 0 : -1
+}
+
+// the place after the current subobject (C99 6.7.8p17): the next position at the deepest level,
+// a level past its last left for the next of the level above; false past the list's own object
+def private advance(var d : Dumper; var levels : array<ObjectLevel>) : bool {
+    while (true) {
+        var level & = unsafe(levels[length(levels) - 1])
+        // the members of a union share one place: the next after any of them is past the union
+        let is_union = level.ty.kind == CXTypeKind.Record && clang_getCursorKind(clang_getTypeDeclaration(level.ty)) == CXCursorKind.UnionDecl
+        level.index = is_union && level.index >= 0l ? level.size : level.index + 1l
+        level.place = level.index
+        if (level.size == -2l) {
+            return false
+        } elif (level.size < 0l || level.index < level.size) {
+            return true
+        } elif (length(levels) == 1) {
+            return false
+        }
+        levels |> pop()
+    }
+    return false
+}
+
+// the levels an item of canonical type `ty` goes down to from its subobject: into the first
+// subobject while that is an aggregate the item is no value of (C99 6.7.8p13, p20), an array
+// no item of array type (a string literal); false at a record with an anonymous member
+def private elide(var d : Dumper; var levels : array<ObjectLevel>; var ty : CXType) : bool {
+    while (true) {
+        var level = levels[length(levels) - 1]
+        var sub = subobject_type(level.ty, level.index)
+        let aggregate = sub.kind == CXTypeKind.Record || sub.kind == CXTypeKind.ConstantArray || sub.kind == CXTypeKind.IncompleteArray
+        if (!aggregate || clang_equalTypes(sub, ty) != 0u || (sub.kind != CXTypeKind.Record && ty.kind == CXTypeKind.ConstantArray)) {
+            return true
+        }
+        let size = object_size(d, sub)
+        if (size == -2l) {
+            return false
+        }
+        levels |> push(ObjectLevel(ty = sub, index = 0l, place = 0l, size = size))
+    }
+    return false
+}
+
+// whether a designation (`designation_value`) sits anywhere under cursor `c`
 def private holds_designation(var d : Dumper; var c : CXCursor) : bool {
     var found = false
     clang_visitChildren(c) $(var kid, _parent) {
-        found = clang_Cursor_isNull(designated_value(d, kid)) == 0 || holds_designation(d, kid)
+        found = clang_Cursor_isNull(designation_value(d, kid)) == 0 || holds_designation(d, kid)
         return found ? CXChildVisitResult.Break : CXChildVisitResult.Continue
     }
     return found
@@ -3463,13 +3883,13 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
         if ((d.static_fold_missed && d.fenv_round) || d.static_long_double) {
             refold_static_folds(d, idx, clang, frontend, args)
         }
-        order_instances(d.typedef_instances)
-        order_instances(d.enum_ref_instances)
-        order_instances(d.trait_instances)
-        order_instances(d.offsetof_instances)
-        order_instances(d.constant_p_instances)
-        order_instances(d.enum_instances)
-        order_instances(d.record_instances)
+        order_instances(d.typedef_instances, d.list_items)
+        order_instances(d.enum_ref_instances, d.list_items)
+        order_instances(d.trait_instances, d.list_items)
+        order_instances(d.offsetof_instances, d.list_items)
+        order_instances(d.constant_p_instances, d.list_items)
+        order_instances(d.enum_instances, d.list_items)
+        order_instances(d.record_instances, d.list_items)
         share_enum_tags(d)
         if (!empty(d.case_refolds)) {
             refold_case_labels(d, idx, clang, frontend, args)
@@ -5085,7 +5505,7 @@ def private callee_kind(js : JsonValue?) : string {
 def private dump_constant_p(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : CirExpr? {
     let key = node_key(d, js)
     var v = d.constant_p_by_loc?[key] ?? CONSTANT_P_UNSEEN
-    if (v == CONSTANT_P_SPLIT && !key_exists(d.constant_p_designated, key)) {
+    if (v == CONSTANT_P_SPLIT) {
         let instance = node_instance_key(d, d.constant_p_instances, "`{CONSTANT_P}` call", js, at)
         if (!empty(d.error)) {
             return null
@@ -5099,8 +5519,6 @@ def private dump_constant_p(var d : Dumper; js : JsonValue?; t : int; at : CirLo
         fail(d, "a `__builtin_constant_p` whose argument holds another one clang cannot fold is not lowered (the -O0 answer is the code generator's)", at)
     } elif (v == CONSTANT_P_COMMA) {
         fail(d, "a `__builtin_constant_p` over a comma operator clang cannot fold is not lowered (the -O0 answer is the code generator's, which emits a constant across a comma)", at)
-    } elif (v == CONSTANT_P_SPLIT) {
-        fail(d, "two `__builtin_constant_p` calls of one macro expansion that clang answers apart, one in an initializer list holding a designation, which clang's dump orders by the object, are not lowered", at)
     } else {
         fail(d, "`__builtin_constant_p`: libclang reports no call at this location", at)
     }
@@ -5443,15 +5861,6 @@ def private initialized_field(rec : CirType; slot : int) : int {
     return slot
 }
 
-def private any_in_designated(offs : array<ClangOffsetof>) : bool {
-    for (off in offs) {
-        if (off.in_designated) {
-            return true
-        }
-    }
-    return false
-}
-
 // whether the `offsetof`s of one key spell one type and member alike, so that any pairing of
 // them with the dump's nodes gives each node its value
 def private offsetofs_alike(offs : array<ClangOffsetof>) : bool {
@@ -5468,27 +5877,20 @@ def private offsetofs_alike(offs : array<ClangOffsetof>) : bool {
 // spells it and `f`, a direct field of a record only. Every `offsetof` of one macro expansion
 // shares a key (the expansion site, and stddef.h's `__builtin_offsetof` as the spelling), and the
 // dump has no location of its member: where the key's `offsetof`s differ, a node takes the cursor
-// of its instance (`node_instance_key`, the n-th node in tree order the n-th cursor in source
-// order). The orders agree but in an initializer list holding a designation, whose dump orders
-// its items by the object: there a key whose `offsetof`s differ fails closed
+// of its instance (`node_instance_key`, the n-th node in tree order the n-th cursor in object
+// order)
 [arch(at="ARCHITECTURE_DUMPER.md#file-policy")]
 def private dump_offsetof(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : CirExpr? {
     let key = node_key(d, js)
     var off : ClangOffsetof
     var found = false
     var alike = true
-    var reordered = false
     get(d.offsetofs_by_loc, key) $(offs) {
         alike = offsetofs_alike(offs)
-        reordered = !alike && any_in_designated(offs)
         if (alike && !empty(offs)) {
             off = offs[0]
             found = true
         }
-    }
-    if (reordered) {
-        fail(d, "offsetof: one macro expansion spells `offsetof`s of different members, one of them in an initializer list holding a designation, which clang's dump orders by the object; not lowered", at)
-        return null
     }
     if (!alike) {
         let instance = node_instance_key(d, d.offsetof_instances, "`offsetof`", js, at)

@@ -4393,11 +4393,22 @@ def test_fold_trait_leaves(t : T?) {
         var text : string
         check_fixture(t, "p9_constant_p_instances", text)
     }
-    t |> run("`offsetof`s and `__builtin_constant_p` calls one macro expansion spells apart in an initializer list holding a designation, which clang's dump orders by the object, fail closed") @(t : T?) {
-        // queue row 97 (and queue row 104 below): clang accepts both; the dump's semantic list keeps no
-        // source order to pair by
-        rejects(t, "offsetof_designated_twins", "#include <stddef.h>\nstruct S \{ char a; int c; \};\nstruct T \{ char a; long b; short c; \};\n#define L [1] = offsetof(struct S, c), [0] = offsetof(struct T, c),\nstatic int f[] = \{ L \};\nint main(void) \{ return f[0] - 16 + f[1] - 4; \}\n", "one of them in an initializer list holding a designation")
-        rejects(t, "constant_p_designated_twins", "static int a[] = \{ 5, 6 \};\n#define D(i, x) [i] = __builtin_constant_p(x),\n#define L D(1, a[0]) D(0, 3)\nstatic int f[] = \{ L \};\nint main(void) \{ return f[0] - 1 + f[1]; \}\n", "one in an initializer list holding a designation")
+    t |> run("`offsetof`s, `__builtin_constant_p` calls and type traits one macro expansion spells apart in an initializer list holding a designation pair by their places in the object, the dump's order, static and automatic, as natively") @(t : T?) {
+        as_native(t, written_source("converted", "offsetof_designated_twins", "#include <stdio.h>\n#include <stddef.h>\nstruct S \{ char a; int c; \};\nstruct T \{ char a; long b; short c; \};\n#define L [1] = offsetof(struct S, c), [0] = offsetof(struct T, c),\nstatic int f[] = \{ L \};\nint main(void) \{ int g[] = \{ L \}; printf(\"%d %d %d %d\\n\", f[0], f[1], g[0], g[1]); return 0; \}\n", ""), path_join(work_root, "offsetof_designated_twins"))
+        as_native(t, written_source("converted", "constant_p_designated_twins", "#include <stdio.h>\nstatic int a[] = \{ 5, 6 \};\n#define D(i, x) [i] = __builtin_constant_p(x),\n#define L D(1, a[0]) D(0, 3)\nstatic int f[] = \{ L \};\nint main(void) \{ int g[] = \{ L \}; printf(\"%d %d %d %d\\n\", f[0], f[1], g[0], g[1]); return 0; \}\n", ""), path_join(work_root, "constant_p_designated_twins"))
+        as_native(t, written_source("converted", "trait_designated_twins", "#include <stdio.h>\n#define D(i, T) [i] = __builtin_types_compatible_p(T, int) + 2 * i,\n#define LIST D(2, char) D(0, int) D(1, short)\nstatic int f[] = \{ LIST \};\nint main(void) \{ int g[] = \{ LIST \}; printf(\"%d %d %d %d %d %d\\n\", f[0], f[1], f[2], g[0], g[1], g[2]); return 0; \}\n", ""), path_join(work_root, "trait_designated_twins"))
+    }
+    t |> run("twins in designated lists of every form pair by their places: array designators by enum constants, macros and expressions, member, nested and old GNU member designators, items after a designation, elided and nested braces, unions, an anonymous member, overriding items, GNU ranges (one overridden in part), string items, a compound literal, a `.def` included twice; static and automatic, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_designated_twins", text)
+    }
+    t |> run("twins in a designated list with an item whose place is not computed fail closed: a range over an array of arrays whose bounds macros spell apart, an item overriding a part of an earlier range of a braced list, an excess item") @(t : T?) {
+        // queue row 138: clang accepts each; their places are not computed yet
+        rejects(t, "range_rows_macro_twins", "#define TT(T) __builtin_types_compatible_p(T, int)\n#define RANGE(a, b) [a ... b]\n#define L RANGE(0, 1)[1] = TT(int) + 1, [2][0] = TT(char) + 2\nstatic int s[3][2] = \{ L \};\nint main(void) \{ return s[0][1] - 2; \}\n", "whose place in the object is not computed")
+        // queue row 138
+        rejects(t, "range_list_override_twins", "#define TT(T) __builtin_types_compatible_p(T, int)\nstruct P \{ int x, y; \};\n#define L [0 ... 2] = \{ TT(int) + 1, TT(char) + 2 \}, [1].y = TT(int) + 3\nstatic struct P s[3] = \{ L \};\nint main(void) \{ return s[1].y - 4; \}\n", "whose place in the object is not computed")
+        // queue row 138
+        rejects(t, "excess_item_twins", "#define TT(T) __builtin_types_compatible_p(T, int)\n#define L [1] = TT(int) + 1, TT(char) + 2, [0] = TT(int) + 3\nstatic int s[2] = \{ L \};\nint main(void) \{ return s[1] - 2; \}\n", "whose place in the object is not computed")
     }
     rmdir_rec(work_root)
 }
