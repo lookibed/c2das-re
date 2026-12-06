@@ -6,7 +6,8 @@ recursive-descent parser the grammar reproduces).
 
 ## File charters {#c-grammar-charters}
 
-- `c_dump.das` - the complete tree dump (`#c-tree-dump`). No parsing; requires `c_ast.das` only.
+- `c_dump.das` - the complete tree dump and the dump of the parser's side tables
+  (`#c-tree-dump`). No parsing; requires `c_ast.das` and `c_parser.das` for the parser's fields.
 - `c_lr.das` - the C layer under the LR grammar: its terminals (`CLrTok`), the token the driver
   holds, the lexer adapter over the RD parser's tokens and typedef-name table (`#c-lr-lexer`), the
   node constructors the actions call, and the wording of a refused token (`#c-lr-errors`).
@@ -14,7 +15,7 @@ recursive-descent parser the grammar reproduces).
   (`#c-lr-grammar`, `#c-lr-types`, `#c-lr-decls`) and its entries, `c_lr_expression`,
   `c_lr_constant_expression`, `c_lr_assignment`, `c_lr_type_name` and `c_lr_declaration`
   (`#c-lr-stop`).
-- `tests/test_c_dump.das` - the dump's order independence and completeness.
+- `tests/test_c_dump.das` - the dump's order independence and completeness, the side dump's too.
 - `tests/test_c_lr_expr.das` - the LR grammar against the RD parser on every expression input of
   `tests/test_c_parse_expr.das`, the constant-expression and assignment entries, the nesting
   bound, and the known differences between the two.
@@ -41,6 +42,14 @@ numbers do reach it - both parsers read one token array and one symbol table. Th
 count, the operator tokens in `c`, and `d_function`'s prototype run, so it cannot prove two trees
 equal. The dump costs one string build per call, a step array and a mark per node; it is a test
 and tool path, never called by a parse.
+
+`c_side_dump(p)` writes what the parser fills beside the tree, index-free in the same way: each
+`attribute_values` and `hint_values` entry as its token and the tree of its node, `hint_conflicts`
+and `hinted_loops` by token, `open_nodes` as sorted `kind@tok`, `prototype_bindings` in order,
+the floating-point state (`fp_at`'s options per token, `fp_pushed`, `fp`, `fp_eval_set`,
+`fp_state`), then `refusal`, `int128_names`, the first error's `cut`, `failed_at` and `held_at`,
+`decl_start`, `body_at`, `items` and `prefix`. The comparing tests append it to every result,
+accepted or refused. `depth` after an error is left out: no reader sees it, the next open resets it.
 
 ## The lexer adapter {#c-lr-lexer}
 
@@ -211,6 +220,15 @@ identifier list when a token after the declarator is refused before the reductio
 checks are `array_context`'s: a declaration's at its declarator (`dtor`), a parameter's at its
 parameter (`c_lr_param_array_context`).
 
+Every error is raised through `c_lr_failure`, the RD parser's `failure`: `failed_at` is the token
+the RD cursor stands at - the refused lookahead, the end of input when the scan met it
+(`CLrLexer.at_end`), an identifier list's first name for its refusal (`c_lr_error_token`) - and
+`cut` the constructs complete before it, which `c_parse_prefix` reads. On an error the RD parser
+still binds the name of the parameter it was reading and keeps each open prototype scope's
+bindings as it unwinds; the lexer adapter holds that name on the parameter list's bracket
+(`CLrBracket.name`, cleared by the parameter's action, `c_lr_param_bound`) and the entry closes the
+open scopes innermost first the same way (`c_lr_close_scopes`).
+
 Not read yet: `_Alignas`, `typeof`, `struct`/`union`/`enum` specifiers, `_Atomic(...)` past its
 refusal and the pragma annotations among specifiers; a declaration holding one differs from the RD
 parser's.
@@ -228,6 +246,10 @@ and a `spec`; right after a declarator's `*` or a pointer qualifier, or after su
 declarator and its asm label (`decl_head`, the init-declarator's `d`), before a declarator after
 the first (`init_decls`, ahead of those after it, as `init_declarator`'s `before`), after a
 nested declarator's `(` (`D_PAREN`'s `b`) and after a parameter's declarator (`PARAM`'s `c`).
+The RD parser binds a parameter's name before it reads the attributes after its declarator, so
+those attributes' `aligned`/`vector_size` arguments wait in `CLrLexer.later` and the parameter's
+action reads them after it binds the name (`c_lr_param_attribute_values`); when a later attribute
+of the run fails first, the waiting arguments are read before its error stands.
 `nested_paren` decides a parameter's `(` by the first token past the attributes after it. A
 declaration of attributes alone ends at its `;` after `__extension__`, and is the untyped refusal
 without it. The arguments of an attribute are read by the RD parser's `c_assignment` and, for a

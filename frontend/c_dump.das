@@ -6,6 +6,7 @@ module c_dump public
 require strings
 require daslib/strings_boost
 require c_ast public
+require c_parser
 
 //! one step of the tree dump: a node to write under `slot` at `depth`
 struct private TreeStep {
@@ -128,5 +129,52 @@ def c_tree_dump(ast : CAst; root : int) : string {
                 }
             }
         }
+    }
+}
+
+//! the keys of `tab`, ascending
+def private sorted_keys(tab : table<int; auto(V)>) : array<int> {
+    var out <- [for (k in keys(tab)); k]
+    sort(out)
+    return <- out
+}
+
+//! The dump of every table and field the parser fills beside the tree, index-free as the tree's: an
+//! `aligned`/`vector_size` argument's or a loop count's node dumped as a tree under its token, an open
+//! node as `kind@tok`, sorted, the floating-point options a place names written out, and the
+//! prototype bindings, the hints' tokens, the refusal and the error places as they are.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-tree-dump")]
+def c_side_dump(p : CParser) : string {
+    return build_string() $(var w) {
+        for (t in sorted_keys(p.attribute_values)) {
+            w |> write("attribute_value tok={t}\n{c_tree_dump(p.ast, p.attribute_values?[t] ?? -1)}")
+        }
+        for (t in sorted_keys(p.hint_values)) {
+            w |> write("hint_value tok={t}\n{c_tree_dump(p.ast, p.hint_values?[t] ?? -1)}")
+        }
+        for (t in sorted_keys(p.hint_conflicts)) {
+            let c = p.hint_conflicts?[t] ?? (annot = 0, col = 0, text = "")
+            w |> write("hint_conflict tok={t} annot={c.annot} col={c.col} {c.text}\n")
+        }
+        for (t in sorted_keys(p.hinted_loops)) {
+            w |> write("hinted_loop tok={t} {p.hinted_loops?[t] ?? int2(-1, -1)}\n")
+        }
+        var open <- [for (n in keys(p.open_nodes)); n >= 0 && n < length(p.ast.nodes) ? "{p.ast.nodes[n].kind}@{p.ast.nodes[n].tok}" : "!{n}"]
+        sort(open)
+        for (o in open) {
+            w |> write("open {o}\n")
+        }
+        for (b in p.prototype_bindings) {
+            w |> write("prototype_binding {b}\n")
+        }
+        for (t in sorted_keys(p.fp_at)) {
+            w |> write("fp_at tok={t} {c_fp_at(p, t)}\n")
+        }
+        for (o in p.fp_pushed) {
+            w |> write("fp_pushed {o}\n")
+        }
+        w |> write("fp {p.fp} eval_set={p.fp_eval_set} state={p.fp_state}\n")
+        w |> write("refusal={p.refusal} int128={p.int128_names} cut={p.cut} failed_at={p.failed_at} held_at={p.held_at}\n")
+        w |> write("decl_start={p.decl_start} body_at={p.body_at} items={p.items} prefix={p.prefix}\n")
     }
 }

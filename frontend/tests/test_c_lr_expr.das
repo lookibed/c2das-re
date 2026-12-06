@@ -303,7 +303,7 @@ def private built_rows() : array<string> {
 // then the tree; or the error
 def private result(var p : CParser; e, pos : int) : string {
     c_expect_end(p)
-    return p.failed ? "error: {p.err}" : "pos={pos} depth={p.depth}\n{c_tree_dump(p.ast, e)}"
+    return p.failed ? "error: {p.err}\n{c_side_dump(p)}" : "pos={pos} depth={p.depth}\n{c_tree_dump(p.ast, e)}\n{c_side_dump(p)}"
 }
 
 // the RD parser's result for `text` read by `c_expression`, or by `c_constant_expression` when `constant`

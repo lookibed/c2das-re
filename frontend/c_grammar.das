@@ -548,6 +548,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
             bison_refuse(p, p.lexer.cp.err)
         }
         c_declare(p.lexer.cp, c_declarator_name(p.lexer.cp.ast, d), CBinding.ORDINARY)
+        c_lr_param_bound(p.lexer, d)
         return c_lr_node(p.lexer.cp, CNode.PARAM, s.w, 0, s.x, d, -1)
     }
     rule("param", "specs pdecl attrs") <| $(s : int4; d : int; a : int2) : int {
@@ -555,6 +556,10 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
             bison_refuse(p, p.lexer.cp.err)
         }
         c_declare(p.lexer.cp, c_declarator_name(p.lexer.cp.ast, d), CBinding.ORDINARY)
+        c_lr_param_bound(p.lexer, d)
+        if (!c_lr_param_attribute_values(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         return c_lr_node(p.lexer.cp, CNode.PARAM, s.w, 0, s.x, d, a.x)
     }
     rule("pdecl", "pdirect") <| $(d : int) => d
@@ -627,6 +632,9 @@ def private lr_entry(var p : CLrParser; lead : int) : int {
     p.lexer.decl_index = 0
     p.lexer.idlist_at = -1
     p.lexer.ptr_attr = false
+    p.lexer.at_end = false
+    p.lexer.later |> clear()
+    let marks = length(p.lexer.cp.scopes.marks)
     if (lead == int(CLrTok.DECL_START)) {
         p.lexer.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = p.lexer.cp.pos))
         p.lexer.slot = CLrSlot.NONE
@@ -636,9 +644,9 @@ def private lr_entry(var p : CLrParser; lead : int) : int {
     let e = c_lr_parse(p)
     if (p.failed) {
         if (!p.lexer.cp.failed) {
-            p.lexer.cp.failed = true
-            p.lexer.cp.err = p.err
+            c_lr_failure(p.lexer.cp, c_lr_error_token(p.lexer, p.err), p.err)
         }
+        c_lr_close_scopes(p.lexer, marks)
         p.lexer.cp.pos = p.lexer.cp.last
         p.lexer.cp.depth = depth
         return -1

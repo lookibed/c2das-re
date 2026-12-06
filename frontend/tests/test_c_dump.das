@@ -131,3 +131,98 @@ def test_every_field(t : T?) {
     to_log(LOG_INFO, "c_tree_dump: {flips} field changes over {length(kinds)} node kinds\n")
     t |> success(length(kinds) >= 40, "{length(kinds)} node kinds")
 }
+
+// `p` over a declaration whose `aligned` argument fills `attribute_values` and whose prototype
+// fills `prototype_bindings`, read by the RD parser; the side dump after it
+def private side_parsed(var p : CParser) : string {
+    c_parser_open_text(p, "int x __attribute__((aligned(sizeof(T)))), f(int a);", "t.c")
+    c_declare(p, c_symbol(p.unit, "T"), CBinding.TYPEDEF)
+    c_declaration(p)
+    return c_side_dump(p)
+}
+
+// `p`'s side tables with change `k` made: one entry added, removed or changed in one table or field
+def private side_changed(var p : CParser; k : int) {
+    if (k < 11) {
+        table_changed(p, k)
+    } else {
+        field_changed(p, k)
+    }
+}
+
+// change `k` below 11: an entry of one table added, removed or changed
+def private table_changed(var p : CParser; k : int) {
+    let leaf = c_node(p.ast, CNode.IDENT, 0)
+    let first = !empty(p.attribute_values) ? [for (t in keys(p.attribute_values)); t][0] : 0
+    if (k == 0) {
+        p.attribute_values |> erase(first)
+    } elif (k == 1) {
+        let v = p.attribute_values?[first] ?? -1
+        p.attribute_values |> erase(first)
+        p.attribute_values[first + 1] = v
+    } elif (k == 2) {
+        p.attribute_values[first] = leaf
+    } elif (k == 3) {
+        p.hint_values[1] = leaf
+    } elif (k == 4) {
+        p.hint_conflicts[1] = (annot = 1, col = 2, text = "x")
+    } elif (k == 5) {
+        p.hinted_loops[1] = int2(1, 2)
+    } elif (k == 6) {
+        p.open_nodes[leaf] = true
+    } elif (k == 7) {
+        p.prototype_bindings[0].y++
+    } elif (k == 8) {
+        p.prototype_bindings |> pop()
+    } elif (k == 9) {
+        var o = CFpOptions()
+        o.reassociate = true
+        p.fp_states |> push(o)
+        p.fp_at[1] = length(p.fp_states) - 1
+    } else {
+        p.fp_pushed |> push(CFpOptions())
+    }
+}
+
+// change `k` from 11: one field of the parser's state, or the tree of an attribute argument
+def private field_changed(var p : CParser; k : int) {
+    let first = !empty(p.attribute_values) ? [for (t in keys(p.attribute_values)); t][0] : 0
+    if (k == 11) {
+        p.fp.reciprocal = true
+    } elif (k == 12) {
+        p.fp_eval_set = true
+    } elif (k == 13) {
+        p.fp_state = -1
+    } elif (k == 14) {
+        p.refusal = "r"
+    } elif (k == 15) {
+        p.int128_names.x++
+    } elif (k == 16) {
+        p.cut.y++
+    } elif (k == 17) {
+        p.failed_at++
+    } elif (k == 18) {
+        p.held_at++
+    } elif (k == 19) {
+        p.decl_start++
+    } elif (k == 20) {
+        p.body_at++
+    } elif (k == 21) {
+        p.items |> push(1)
+    } elif (k == 22) {
+        p.prefix = true
+    } else {
+        p.ast.nodes[p.attribute_values?[first] ?? 0].tok++
+    }
+}
+
+[test(description = "a change to any entry of any side table the parser fills, or to a node an attribute argument holds, changes the side dump")]
+def test_every_side_entry(t : T?) {
+    for (k in range(24)) {
+        var p : CParser
+        let dump = side_parsed(p)
+        t |> success(length(p.attribute_values) == 1 && !empty(p.prototype_bindings), "the sample fills the tables: {dump}")
+        side_changed(p, k)
+        t |> success(c_side_dump(p) != dump, "change {k}")
+    }
+}

@@ -166,6 +166,8 @@ struct CLrBracket {
     either : bool
     attrs : bool
     ext : bool
+    scoped : bool   //!< a parameter list that opened a prototype scope
+    name : int = -1 //!< in a parameter list, the name token of the parameter being read, until its action binds it
 }
 
 //! The lexer adapter: the RD parser's state - unit, tree, typedef-name table - the token held, the
@@ -190,6 +192,8 @@ struct CLrLexer {
     decl_index : int
     idlist_at : int
     ptr_attr : bool
+    at_end : bool   //!< the scan met the end of input: the driver's lookahead is the EOF token, not `tok`
+    later : array<int>  //!< the attributes after the parameter declarator being read whose arguments wait for its name's binding
 }
 
 //! The LR parser: the driver's status over the adapter.
@@ -457,8 +461,7 @@ def private grammar_type(lx : CLrLexer; t : int; any_end : bool = false) : bool 
 //! the RD parser's first error `text` at token `t`; a refusal (`refused`) gives way to the one the
 //! RD parser holds, as its `refuse` does
 def private stop_at(var lx : CLrLexer; t : int; text : string; refused : bool) {
-    lx.cp.failed = true
-    lx.cp.err = refused && !empty(lx.cp.refusal) ? lx.cp.refusal : "{c_where(lx.cp.unit, t)}: {text}"
+    c_lr_failure(lx.cp, t, refused && !empty(lx.cp.refusal) ? lx.cp.refusal : "{c_where(lx.cp.unit, t)}: {text}")
     lx.cp.pos = lx.cp.last
     lx.failed = true
     lx.err = lx.cp.err
@@ -569,9 +572,7 @@ def private fail_at(var lx : CLrLexer; t : int; what, clang : string) {
 //! error instead once the cursor reached the token it belongs to; the cursor moves to the end
 def private cp_failure(var cp : CParser; at : string; text : string) {
     if (!cp.failed) {
-        let held = cp.held_at >= 0 && cp.pos >= cp.held_at
-        cp.failed = true
-        cp.err = held ? cp.unit.err : "{at}: {text}"
+        c_lr_failure(cp, cp.pos, "{at}: {text}")
     }
     cp.pos = cp.last
 }
@@ -754,7 +755,7 @@ def private attribute_values_read(var cp : CParser; first, last : int) : bool {
 //! `__attribute__((...))` at the cursor read whole, as the RD parser's `attribute` reads it: its
 //! node spanning its tokens to the `)` that balances the first `(`, -1 with the RD parser's error
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-attributes")]
-def private read_attribute(var cp : CParser) : int {
+def private read_attribute(var cp : CParser; later : bool) : int {
     let at = cp.pos
     cp.pos++
     if (cp_kind(cp) == int(CTok.UNKNOWN)) {
@@ -789,8 +790,40 @@ def private read_attribute(var cp : CParser) : int {
         return -1
     }
     cp.pos = last + 1
-    return -1 if (!attribute_values_read(cp, first + 2, last - 1))
+    return -1 if (!later && !attribute_values_read(cp, first + 2, last - 1))
     return c_lr_node(cp, CNode.ATTRIBUTE, at, 0, at, last)
+}
+
+//! The `aligned`/`vector_size` arguments of the attributes after a parameter's declarator
+//! (`lx.later`) read into `attribute_values` once the parameter's name is bound, as the RD parser
+//! reads them after `c_declare`; false with its error set.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-attributes")]
+def c_lr_param_attribute_values(var lx : CLrLexer) : bool {
+    var read = true
+    for (at in lx.later) {
+        let n = lx.cp.ast.nodes[at]
+        read = attribute_values_read(lx.cp, n.a + 3, n.b - 1)
+        break if (!read)
+    }
+    lx.later |> clear()
+    return read
+}
+
+// a later attribute of the run failed while the arguments of the ones before it wait: those read
+// first, as the RD parser reads each attribute whole before the next - their error, else the later one's
+def private later_first(var lx : CLrLexer) {
+    let err = lx.cp.err
+    let failed_at = lx.cp.failed_at
+    let cut = lx.cp.cut
+    let pos = lx.cp.pos
+    lx.cp.failed = false
+    if (c_lr_param_attribute_values(lx)) {
+        lx.cp.failed = true
+        lx.cp.err = err
+        lx.cp.failed_at = failed_at
+        lx.cp.cut = cut
+    }
+    lx.cp.pos = pos
 }
 
 //! the terminal of the attribute at token `t` in a declaration, read whole into `lx.tok`: among the
@@ -807,7 +840,14 @@ def private attribute_token(var lx : CLrLexer; t, prev : int; var stopped : bool
         lx.ptr_attr = true
     }
     let tk = lx.cp.unit.toks[t]
-    let n = read_attribute(lx.cp)
+    let later = kind == int(CLrTok.ATTRIBUTE) && top.kind == CLrNest.PARAMS && top.part != CLrItem.START
+    let n = read_attribute(lx.cp, later)
+    if (lx.cp.failed && later && !empty(lx.later)) {
+        later_first(lx)
+    }
+    if (later && n >= 0) {
+        lx.later |> push(n)
+    }
     if (lx.cp.failed) {
         lx.failed = true
         lx.err = lx.cp.err
@@ -961,7 +1001,7 @@ def private open_params(var lx : CLrLexer; t : int; either : bool) : int {
         lx.nest |> push(CLrBracket(kind = CLrNest.IDLIST))
         return int(CLrTok.PARAMS_OPEN)
     }
-    lx.nest |> push(CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = t + 1))
+    lx.nest |> push(CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = t + 1, scoped = next.kind != int(CTok.RPAREN)))
     if (next.kind != int(CTok.RPAREN)) {
         c_scope_open(lx.cp)
         return -1 if (!enter_at(lx, t + 1))
@@ -1008,6 +1048,13 @@ def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : in
         return int(CLrTok.QUALIFIER)
     } elif (k == int(CTok.IDENTIFIER)) {
         lx.nest[last].direct = true
+        var at = last
+        while (at > 0 && lx.nest[at].kind == CLrNest.DECL_PAREN) {
+            at--
+        }
+        if (lx.nest[at].kind == CLrNest.PARAMS) {
+            lx.nest[at].name = t
+        }
         return k
     } elif (k == int(CTok.LPAREN) && nested_paren(lx, t, either)) {
         return -1 if (!enter_at(lx, t))
@@ -1057,7 +1104,7 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
         close_declarator(lx)
         return k
     } elif (k == int(CTok.COMMA) && top.kind == CLrNest.PARAMS) {
-        lx.nest[last] = CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = t + 1, count = top.count + 1)
+        lx.nest[last] = CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = t + 1, count = top.count + 1, scoped = true)
         return k
     } elif (k == int(CTok.COMMA) && top.kind == CLrNest.DECL) {
         lx.nest[last].direct = false
@@ -1147,14 +1194,35 @@ def c_lr_binding(lx : CLrLexer) : CBinding => lx.decl_typedef ? CBinding.TYPEDEF
 //! as the RD parser's `keep_prototype_scope` keeps them, then the scope closed.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
 def c_lr_close_params(var cp : CParser; f : int) {
-    let mark = cp.scopes.marks[length(cp.scopes.marks) - 1]
     cp.ast.nodes[f].c = length(cp.prototype_bindings)
+    keep_scope_bindings(cp)
+    cp.ast.nodes[f].d = length(cp.prototype_bindings) - cp.ast.nodes[f].c
+    c_scope_close(cp)
+}
+
+// the bindings the innermost scope made appended to `prototype_bindings`, as `keep_prototype_scope` appends them
+def private keep_scope_bindings(var cp : CParser) {
+    let mark = cp.scopes.marks[length(cp.scopes.marks) - 1]
     for (at in range(mark, length(cp.scopes.undo))) {
         let sym = cp.scopes.undo[at].sym
         cp.prototype_bindings |> push(int2(sym, int(cp.scopes.binding[sym]))) // nolint:PERF006 - one array for every prototype's run, grown by doubling
     }
-    cp.ast.nodes[f].d = length(cp.prototype_bindings) - cp.ast.nodes[f].c
-    c_scope_close(cp)
+}
+
+//! The parameter whose declarator is `d` bound by its action: the parameter list reading it holds no
+//! name left to bind on an error.
+def c_lr_param_bound(var lx : CLrLexer; d : int) {
+    var at = d
+    while (at >= 0 && lx.cp.ast.nodes[at].kind != CNode.D_NAME) {
+        at = lx.cp.ast.nodes[at].a
+    }
+    return if (at < 0)
+    let tok = lx.cp.ast.nodes[at].tok
+    for (b in lx.nest) {
+        if (b.kind == CLrNest.PARAMS && b.name == tok) {
+            b.name = -1
+        }
+    }
 }
 
 //! The node of the old-style identifier list in declarator `d`, -1 for none.
@@ -1186,8 +1254,7 @@ def c_lr_param_array_context(var cp : CParser; d : int) : bool {
     while (at >= 0) {
         let n = cp.ast.nodes[at]
         if (n.kind == CNode.D_ARRAY && ((n.op & 1) != 0 || n.c >= 0) && !ends_here(cp, n.a)) {
-            cp.failed = true
-            cp.err = !empty(cp.refusal) ? cp.refusal : "{c_where(cp.unit, n.d)}: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"
+            c_lr_failure(cp, n.d, !empty(cp.refusal) ? cp.refusal : "{c_where(cp.unit, n.d)}: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed")
             return false
         }
         at = n.kind == CNode.D_NAME ? -1 : n.a
@@ -1231,7 +1298,10 @@ def c_lr_scan(var lx : CLrLexer) : bool {
     if (type_scan(lx, t, stopped)) {
         return !stopped
     }
-    return false if (tk.kind == int(CTok.EOF))
+    if (tk.kind == int(CTok.EOF)) {
+        lx.at_end = true
+        return false
+    }
     let prev = t > 0 ? lx.cp.unit.toks[t - 1].kind : int(CTok.EOF)
     let levels = levels_at(lx, t, tk.kind, prev)
     lx.cp.depth += levels
@@ -1370,12 +1440,10 @@ def c_lr_array_context(var cp : CParser; d : int) : bool {
     while (at >= 0) {
         let n = cp.ast.nodes[at]
         if (n.kind == CNode.D_ARRAY && ((n.op & 1) != 0 || n.c >= 0)) {
-            cp.failed = true
-            cp.err = !empty(cp.refusal) ? cp.refusal : "{c_where(cp.unit, n.d)}: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"
+            c_lr_failure(cp, n.d, !empty(cp.refusal) ? cp.refusal : "{c_where(cp.unit, n.d)}: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed")
             return false
         } elif (n.kind == CNode.D_ARRAY && (n.op & 2) != 0) {
-            cp.failed = true
-            cp.err = "{c_where(cp.unit, n.d)}: star modifier used outside of function prototype"
+            c_lr_failure(cp, n.d, "{c_where(cp.unit, n.d)}: star modifier used outside of function prototype")
             return false
         }
         at = n.kind == CNode.D_NAME ? -1 : n.a
@@ -1383,10 +1451,49 @@ def c_lr_array_context(var cp : CParser; d : int) : bool {
     return true
 }
 
+//! The RD parser's `failure`: the first error `text`, raised with the RD parser's cursor at token
+//! `t` - the read's held error instead once `t` reached the token it belongs to - its place
+//! `failed_at` and the complete constructs before it in `cut`, which `c_parse_prefix` reads.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
+def c_lr_failure(var cp : CParser; t : int; text : string) {
+    let held = cp.held_at >= 0 && t >= cp.held_at
+    cp.failed = true
+    cp.failed_at = held ? -1 : t
+    cp.err = held ? cp.unit.err : text
+    cp.cut = int2(empty(cp.items) ? cp.decl_start : cp.items[length(cp.items) - 1], t)
+}
+
+//! The token the RD parser's cursor stands at when the driver refuses the lookahead: the end of input
+//! when the scan met it, the identifier list's first name for its refusal, else the lookahead.
+def c_lr_error_token(lx : CLrLexer; err : string) : int {
+    return lx.cp.last if (lx.at_end)
+    return lx.idlist_at if (lx.idlist_at >= 0 && ends_with(err, "an identifier list outside a function definition is not parsed"))
+    return min(lx.tok.index, lx.cp.last)
+}
+
+//! The prototype scopes a failed declaration left open above `marks` closed innermost first, each
+//! scope's bindings kept in `prototype_bindings` as the RD parser's `parameters` keeps and closes them
+//! on its way out of an error.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
+    for (back in range(length(lx.nest))) {
+        let b = lx.nest[length(lx.nest) - 1 - back]
+        continue if (b.kind != CLrNest.PARAMS || !b.scoped || length(lx.cp.scopes.marks) <= marks)
+        if (b.name >= 0) {
+            c_declare(lx.cp, lx.cp.unit.toks[b.name].sym, CBinding.ORDINARY)
+        }
+        keep_scope_bindings(lx.cp)
+        c_scope_close(lx.cp)
+    }
+    while (length(lx.cp.scopes.marks) > marks) {
+        keep_scope_bindings(lx.cp)
+        c_scope_close(lx.cp)
+    }
+}
+
 //! the RD parser's error `text` at token `t`, the parse's own error then set by the action
 def c_lr_fail(var cp : CParser; t : int; text : string) {
-    cp.failed = true
-    cp.err = "{c_where(cp.unit, t)}: {text}"
+    c_lr_failure(cp, t, "{c_where(cp.unit, t)}: {text}")
 }
 
 //! the array declarator `a` (`[` token, flags, qualifiers, size) over `inner`, at token `at`
@@ -1409,8 +1516,7 @@ def c_lr_function(var cp : CParser; at, op, inner, params : int) : int {
 //! the RD parser's refusal of a construct at token `t`, `text` its words; a refusal the RD parser
 //! holds comes first, as its `refuse` does
 def c_lr_refuse(var cp : CParser; t : int; text : string) {
-    cp.failed = true
-    cp.err = !empty(cp.refusal) ? cp.refusal : "{c_where(cp.unit, t)}: {text}"
+    c_lr_failure(cp, t, !empty(cp.refusal) ? cp.refusal : "{c_where(cp.unit, t)}: {text}")
 }
 
 //! The encoding prefix an asm label's `count` literals from token `first` carry, the widest: 0 none.

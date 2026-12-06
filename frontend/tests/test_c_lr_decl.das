@@ -13,7 +13,8 @@ require ../c_dump.das
 
 // the inputs of `test_c_parse_decl.das`'s declaration rows, a generated copy: that file exports no row
 // table; then a typedef name and an ordinary one in parentheses in a parameter list, and an
-// attribute in each place a declaration holds one, its refusals and its `aligned` argument
+// attribute in each place a declaration holds one, its refusals and its `aligned` argument; a name
+// inside its own declarator's attribute argument, and the prototype bindings an error leaves
 let private ROWS = fixed_array(
     "static const int x;",
     "extern volatile unsigned long y;",
@@ -158,7 +159,25 @@ let private ROWS = fixed_array(
     "void f(int T __attribute__((aligned(sizeof(T)))));",
     "int __attribute__((x)) T;",
     "T __attribute__((x)) y;",
-    "int (x __attribute__((y)));")
+    "int (x __attribute__((y)));",
+    "int x __attribute__((vector_size(sizeof(x))));",
+    "void f(int x __attribute__((vector_size(sizeof(x)))));",
+    "void f(T __attribute__((aligned(sizeof(T)))));",
+    "void f(T T __attribute__((aligned(sizeof(T)))));",
+    "void f(int T __attribute__((aligned(sizeof(T)))), T y);",
+    "void f(int (T) __attribute__((aligned(sizeof(T)))));",
+    "void f(int *T __attribute__((aligned(sizeof(T)))));",
+    "void f(int T, int a __attribute__((aligned(sizeof(T)))));",
+    "void f(int T __attribute__((x)) __attribute__((aligned(sizeof(T)))));",
+    "void f(int x __attribute__((aligned(+))) __attribute__((y);",
+    "void f(int x __attribute__((aligned(+))));",
+    "void f(int x[sizeof(x)]);",
+    "typedef int A __attribute__((aligned(sizeof(A))));",
+    "int f(int x, int y",
+    "int f(int (*g)(int a",
+    "int f(int (x",
+    "int f(int x, int x",
+    "void f(int (*g)(int T __attribute__((aligned(sizeof(T))))), T z);")
 
 // the rows whose forms the grammar does not read yet - `_Alignas` - and the built
 // `typeof` row: each asserted to differ, so a row the grammar comes to read leaves this list
@@ -206,7 +225,8 @@ def private decls(text : string; lr : bool; msvc : bool = false) : string {
             parts |> push("pos={p.lexer.cp.pos} depth={p.lexer.cp.depth}\n{c_tree_dump(p.lexer.cp.ast, d)}")
         }
     }
-    return p.lexer.cp.failed ? "error: {p.lexer.cp.err}" : "{join(parts, "\n")}\ntable={table_of(p.lexer.cp)}"
+    let side = c_side_dump(p.lexer.cp)
+    return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "{join(parts, "\n")}\ntable={table_of(p.lexer.cp)}\n{side}"
 }
 
 // the rows of `texts` whose LR result differs from the RD result, logged; the equal accepted and refused counts
@@ -273,6 +293,7 @@ def private steps(text, script : string; lr : bool) : string {
             parts |> push(p.lexer.cp.failed ? "error: {p.lexer.cp.err}" : c_tree_dump(p.lexer.cp.ast, e))
         }
     }
+    parts |> push(c_side_dump(p.lexer.cp))
     return join(parts, "\n")
 }
 
