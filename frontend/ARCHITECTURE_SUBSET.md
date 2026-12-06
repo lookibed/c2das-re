@@ -1,7 +1,7 @@
 # frontend Architecture - the rest of Dumper A's subset
 
 Companion to `ARCHITECTURE.md` in this folder: the forms of Dumper A's subset beside expressions,
-records, initializers and constants, sections 123-126. Each is written as Dumper A writes it
+records, initializers and constants, sections 123-127. Each is written as Dumper A writes it
 (`converter/ARCHITECTURE_DUMPER.md`); what Dumper A refuses, or where the builder cannot give
 clang's answer, is refused at its place.
 
@@ -46,6 +46,18 @@ as Dumper A builds the record from it, and the record is anchored nowhere (`opaq
 
 ## 126. Opaque spellings in the table {#c-subset-spellings}
 
-`c_types_use` asks `opaque_spelling` before it interns a pool type: linux's `va_list` array of one
-record is interned as the record. Every other type is interned by its own parts. The pool keeps the
+`c_types_use` asks `opaque_spelling` before it interns a pool type: glibc's `jmp_buf` (section 127)
+and linux's `va_list`, each an array of one record, are interned as the record. Every other type is interned by its own parts. The pool keeps the
 C types, so conversions and calls follow C; only the table reads as Dumper A spells.
+
+## 127. glibc's `jmp_buf` {#c-subset-jmp-buf}
+
+The own `<setjmp.h>`'s `struct __jmp_buf_tag` is laid out from its members as clang lays it out,
+so a record holding a `jmp_buf` has clang's size and offsets, and the table writes it as the opaque
+record `jmp_buf` of one `int`, 4 bytes (section 125): Dumper A reads the spellings
+`struct __jmp_buf_tag` and `struct __jmp_buf_tag[1]` as that record. So `jmp_buf`, an array of one
+record, and `sigjmp_buf` are the record in the table and decay as arrays do; every other type
+holding it (a pointer, an array of other than one, a function, a typedef) is built from its parts
+down to the record, as Dumper A reads such a spelling. Its definition in the unit adds no anchor.
+`sizeof` and an alignment of the record or an array of it, and a member of the record, are refused:
+Dumper A writes 4 for both where clang has the real record's, and fails the member.

@@ -165,8 +165,9 @@ struct CTypes {
     expr_type : function<(var b : CTypes; var p : CParser; n : int) : int> //!< the pool type of an expression, which no conversion reaches (`typeof`); -1 with the error set
     constant_expr : function<(var b : CTypes; var p : CParser; n : int) : CirExpr?> //!< an `offsetof`, an alignment, a type trait or a `__builtin_constant_p` call's C-IR (`c_consts.das`); null for none
     statement_value : function<(var b : CTypes; var p : CParser; n : int) : bool> //!< a statement expression's compound statement built for the errors clang raises in it (`c_ir.das`), as the expression's value is not typed yet; null for none
-    opaque : table<int; COpaque>            //!< the records Dumper A writes as an opaque one (a `va_list`): what the table holds for each
+    opaque : table<int; COpaque>            //!< the records Dumper A writes as an opaque one (a `va_list`, glibc's `jmp_buf`): what the table holds for each
     va_record : int                         //!< the opaque `va_list` record, -1 until the unit names `__builtin_va_list`
+    jmp_record : int                        //!< the opaque `jmp_buf` record glibc's `struct __jmp_buf_tag` is, -1 until it is built
     fn_variadic : bool                      //!< the function being read takes `...`
     aligned_spelled : int                   //!< 1 when the unit spells an `aligned` attribute or `_Alignas`, 0 when not, -1 before the unit is scanned
     tags : table<int; int>                  //!< a tag's symbol to its pool record or enum type
@@ -262,6 +263,7 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.aligned_spelled = -1
     b.opaque |> clear()
     b.va_record = -1
+    b.jmp_record = -1
     b.fn_variadic = false
     b.alignof_read |> clear()
     b.alignof_expression = false
@@ -494,6 +496,10 @@ def c_types_use(var b : CTypes; pt : int) : int {
 [arch(at="ARCHITECTURE_SUBSET.md#c-subset-spellings")]
 def private opaque_spelling(var b : CTypes; pt : int) : int {
     let u = b.unqualified[pt]
+    if (is_jmp_buf(b, u)) {
+        // glibc's `jmp_buf`, `struct __jmp_buf_tag[1]`, is the record as Dumper A spells it
+        return b.jmp_record
+    }
     let va = b.va_record
     if (va >= 0 && u != va) {
         let k = b.pool[u].k
@@ -509,6 +515,21 @@ def private opaque_spelling(var b : CTypes; pt : int) : int {
         }
     }
     return -1
+}
+
+// whether unqualified pool type `u` is glibc's `jmp_buf`, an array of one `struct __jmp_buf_tag`
+def private is_jmp_buf(b : CTypes; u : int) : bool => b.jmp_record >= 0 && b.pool[u].k == "array" && b.pool[u].count == 1 && b.unqualified[b.pool[u].elem] == b.jmp_record
+
+//! Whether pool type `t` is glibc's `jmp_buf` record or, through arrays, holds it: a type whose
+//! size and alignment Dumper A takes from its 4-byte opaque record, not clang's.
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-jmp-buf")]
+def c_holds_jmp(b : CTypes; t : int) : bool {
+    return false if (b.jmp_record < 0 || t < 0)
+    var u = b.unqualified[t]
+    while (b.pool[u].k == "array") {
+        u = b.unqualified[b.pool[u].elem]
+    }
+    return u == b.jmp_record
 }
 
 // the error at the declaration being read, a shape of an opaque record the builder does not read

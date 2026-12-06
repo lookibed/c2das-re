@@ -404,12 +404,13 @@ def private ms_struct_at(p : CParser; tok : int) : bool {
 def private build_record(var b : CTypes; var p : CParser; n, pt : int) : bool {
     b.tag_built[n] = pt
     let node = p.ast.nodes[n]
-    if (node.a >= 0 && c_symbol_text(p.unit, node.a) == "__jmp_buf_tag") {
-        c_refuse(b, p, node.tok, "glibc's `struct __jmp_buf_tag`, which the C-IR holds as the opaque `jmp_buf`,")
-        return false
-    }
     let library = in_library_file(b, p, node.tok)
-    if (library) {
+    if (node.a >= 0 && c_symbol_text(p.unit, node.a) == "__jmp_buf_tag") {
+        // glibc's buffer is laid out as clang lays it out, and written as the opaque `jmp_buf`
+        // record of one `int`, as Dumper A writes it
+        c_make_opaque(b, pt, "jmp_buf", 4, 4, "val", c_builtin(b, "int"))
+        b.jmp_record = pt
+    } elif (library) {
         b.library_tags[pt] = true
     }
     var rec = CLayoutRecord(dialect = is_msvc(b.tu.target) ? "msvc" : "linux", is_union = node.op == int(CTok.UNION), pack = pack_at(p, node.tok), at = c_where(p.unit, node.tok))
@@ -857,13 +858,17 @@ def c_tag_definitions(var b : CTypes; var p : CParser; specs : int; library : bo
                         m = p.ast.nodes[m].next
                     }
                 }
-                let idx = c_types_use(b, pt)
+                // glibc's `struct __jmp_buf_tag` defined here is the opaque `jmp_buf`, which Dumper A
+                // adds where a type names it and anchors nowhere
+                let idx = key_exists(b.opaque, pt) ? -1 : c_types_use(b, pt)
                 return false if (!empty(b.err))
-                b.anchored[pt] = true
-                let tok = tag_tok(p, at)
-                let place = p.unit.toks[tok]
-                let name = b.pool[pt].name
-                b.tu.decls |> push(new CirDecl(k = n.kind == CNode.SPEC_ENUM ? "enumdef" : "record", name = name, c_name = name, t = idx, loc = CirLoc(file = c_file_name(p.unit, place.read_file), line = place.read_line, col = place.col)))
+                if (idx >= 0) {
+                    b.anchored[pt] = true
+                    let tok = tag_tok(p, at)
+                    let place = p.unit.toks[tok]
+                    let name = b.pool[pt].name
+                    b.tu.decls |> push(new CirDecl(k = n.kind == CNode.SPEC_ENUM ? "enumdef" : "record", name = name, c_name = name, t = idx, loc = CirLoc(file = c_file_name(p.unit, place.read_file), line = place.read_line, col = place.col)))
+                }
             }
         }
         at = n.next

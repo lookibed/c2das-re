@@ -1526,6 +1526,9 @@ def private sizeof_node(var r : CIr; var p : CParser; of_t : int; var operand : 
     } elif (c_defined_later(r, of_t, tok)) {
         c_reject(r, p, tok, "sizeof of a struct or union defined only after it")
         return null
+    } elif (c_holds_jmp(r, of_t)) {
+        c_refuse(r, p, tok, "sizeof of glibc's `jmp_buf`", ", which Dumper A holds as a 4-byte record")
+        return null
     }
     // a function type's size is GNU's 1, as clang and Dumper A give it
     let size = kind_of(r, unq(r, of_t)) == "func" ? 1l : c_size_of(r, of_t)
@@ -1940,6 +1943,11 @@ def private member_access(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
         rec_t = is_ptr(r, base.t) ? r.pool[base.t].to : -1
     }
     let rec = rec_t < 0 ? -1 : unq(r, rec_t)
+    if (rec >= 0 && rec == r.jmp_record) {
+        delete_expr(base)
+        c_refuse(r, p, node.tok, "a member of glibc's `jmp_buf`", ", which Dumper A holds as an opaque record")
+        return null
+    }
     if (rec < 0 || (r.pool[rec].k != "struct" && r.pool[rec].k != "union") || !key_exists(r.layouts, rec)) {
         delete_expr(base)
         c_refuse(r, p, node.tok, "a member access of other than a complete struct or union")

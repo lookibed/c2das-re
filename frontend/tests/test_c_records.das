@@ -284,7 +284,7 @@ def test_refusals(t : T?) {
     t |> equal(cir_of("struct S \{ struct T t; \};"), "error: t.c:1:21: member `t` has an incomplete type")
     t |> equal(cir_of("struct S \{ int a; \} __attribute__((ms_struct));"), "struct S 4/4 \{a:1@0\}; int:32:true:int | record 0 1:8") // clang 22.1.8: probe d1/ms_attr.c, 4 bytes aligned to 4
     t |> equal(cir_of("int f(void) \{ enum E \{ A \} a; return 0; \} enum E \{ B \};"), "error: t.c:1:43: an enum tag defined again in another scope is not typed yet")
-    t |> equal(cir_of("struct __jmp_buf_tag \{ int a; \};"), "error: t.c:1:1: glibc's `struct __jmp_buf_tag`, which the C-IR holds as the opaque `jmp_buf`, is not typed yet")
+    t |> equal(cir_of("struct __jmp_buf_tag \{ int a; \};"), "") // the opaque jmp_buf, anchored nowhere (test_c_subset.das)
 }
 
 [test(description = "a record built at an earlier use in a block reads its members in its definition's file scope: the file's typedef, tag and enumerator, not the block's")]

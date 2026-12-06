@@ -6,7 +6,8 @@ require daslib/strings_boost
 require ../c_ir.das
 
 //! The rest of Dumper A's subset in `frontend/` (`ARCHITECTURE_SUBSET.md`): the `__builtin_*`
-//! functions with clang's prototypes, `va_list` and `va_arg`, and every refusal with its place.
+//! functions with clang's prototypes, `va_list` and `va_arg`, glibc's `jmp_buf`, and every refusal
+//! with its place.
 
 // a table entry as C spells it, short: a record its kind and name, a function `fn`
 def private spelled(types : array<CirType>; t : int) : string {
@@ -159,10 +160,11 @@ def private records_of(text : string; msvc : bool = false) : string {
     return listed
 }
 
-[test(description = "the opaque records enter the table after their field's type, as Dumper A builds them: va_list's unsigned long long[3] under linux and [1] under msvc")]
+[test(description = "the opaque records enter the table after their field's type, as Dumper A builds them: va_list's unsigned long long[3] under linux and [1] under msvc, jmp_buf's int")]
 def test_opaque_records(t : T?) {
     t |> equal(records_of(VA + "va_list a;"), "2 va_list 24/8 \{words:1:unsigned long long[3]\}")
     t |> equal(records_of(VA + "va_list a;", true), "2 va_list 8/8 \{words:1:unsigned long long[1]\}")
+    t |> equal(records_of("struct __jmp_buf_tag \{ long a; \}; typedef struct __jmp_buf_tag jmp_buf[1]; jmp_buf e;"), "1 jmp_buf 4/4 \{val:0:int\}")
 }
 
 [test(description = "va_list under linux: the opaque record of words[3], a variable of it decayed where it is used, a parameter a pointer to it, va_arg the spec's node, the va builtins taking the decayed list and va_start's parameter as written")]
@@ -189,4 +191,36 @@ def test_va_checks(t : T?) {
     t |> equal(subset_of(VA + "int f(va_list *pap) \{ return __builtin_va_arg(*pap, int) + __builtin_va_arg(pap, int); \}", true), "error: t.c:1:40: a pointer to a `va_list` or an array of them is not typed yet")
     t |> equal(subset_of(VA + "va_list *pap;"), "error: t.c:1:45: a pointer to a `va_list` or an array of them is not typed yet")
     t |> equal(subset_of(VA + "va_list a[2];", true), "error: t.c:1:44: a pointer to a `va_list` or an array of them is not typed yet")
+}
+
+let JMP = "struct __jmp_buf_tag \{ long a[8]; int m; unsigned long s[16]; \}; typedef struct __jmp_buf_tag jmp_buf[1]; "
+
+[test(description = "glibc's jmp_buf: struct __jmp_buf_tag is the opaque record of one int (4 bytes) and an array of one of it is the record, as Dumper A spells both; every other type holding it is built from its parts; its definition here adds no anchor")]
+def test_jmp_buf(t : T?) {
+    let unit = JMP + "int _setjmp(jmp_buf); "
+    t |> equal(subset_of(unit + "int h(int (*)(jmp_buf)); jmp_buf e;"), "typedefdecl jmp_buf ; _setjmp:fn(struct jmp_buf*)(:struct jmp_buf*) ; h:fn(fn(struct jmp_buf*)*)(:fn(struct jmp_buf*)*) ; e:struct jmp_buf")
+    t |> equal(subset_of(unit + "jmp_buf e; int (*fp)(jmp_buf) = _setjmp; int f(void) \{ return _setjmp(e); \}"),
+               "typedefdecl jmp_buf ; _setjmp:fn(struct jmp_buf*)(:struct jmp_buf*) ; e:struct jmp_buf ; fp:fn(struct jmp_buf*)*=FunctionToPointerDecay<fn(struct jmp_buf*)*>(_setjmp) ; f:fn()() ; return call<int>(FunctionToPointerDecay<fn(struct jmp_buf*)*>(_setjmp); ArrayToPointerDecay<struct jmp_buf*>(e))")
+    t |> equal(subset_of(unit + "jmp_buf e;", true), "typedefdecl jmp_buf ; _setjmp:fn(struct jmp_buf*)(:struct jmp_buf*) ; e:struct jmp_buf")
+}
+
+[test(description = "a type holding glibc's jmp_buf as Dumper A writes it: a record holding it laid out from the real record; pointers, arrays, functions and typedefs over it built from their parts (fix queue row 6: a pointer to jmp_buf as a part, a typedef of an array of records); sizeof, an alignment and a member of jmp_buf refused")]
+def test_jmp_buf_shapes(t : T?) {
+    t |> equal(records_of(JMP + "struct H \{ jmp_buf b; int x; \} h;"), "1 jmp_buf 4/4 \{val:0:int\} ; 3 H 208/8 \{b:1:struct jmp_buf,x:0:int\}")
+    t |> equal(subset_of(JMP + "jmp_buf *x[4]; jmp_buf **pp; int (*const g)(jmp_buf) = 0;"), "typedefdecl jmp_buf ; x:struct jmp_buf*[4] ; pp:struct jmp_buf** ; g:fn(struct jmp_buf*)*=NullToPointer<fn(struct jmp_buf*)*>(0)")
+    t |> equal(subset_of(JMP + "int k(jmp_buf *p);"), "typedefdecl jmp_buf ; k:fn(struct jmp_buf*)(p:struct jmp_buf*)")
+    t |> equal(subset_of(JMP + "int g(struct __jmp_buf_tag (*p)[1]);"), "typedefdecl jmp_buf ; g:fn(struct jmp_buf*)(p:struct jmp_buf*)")
+    t |> equal(subset_of(JMP + "int k(jmp_buf b, jmp_buf *p); int (*fp)(jmp_buf *p);"), "typedefdecl jmp_buf ; k:fn(struct jmp_buf*,struct jmp_buf*)(b:struct jmp_buf*,p:struct jmp_buf*) ; fp:fn(struct jmp_buf*)*")
+    t |> equal(subset_of(JMP + "jmp_buf *p; int k(struct __jmp_buf_tag *q); jmp_buf *r(void);"), "typedefdecl jmp_buf ; p:struct jmp_buf* ; k:fn(struct jmp_buf*)(q:struct jmp_buf*) ; r:fn()()")
+    t |> equal(subset_of(JMP + "typedef struct __jmp_buf_tag T; typedef struct __jmp_buf_tag *JP; typedef int F(jmp_buf); T *a; JP b;"), "typedefdecl jmp_buf ; typedefdecl T ; typedefdecl JP ; typedefdecl F ; a:struct jmp_buf* ; b:struct jmp_buf*")
+    t |> equal(subset_of(JMP + "typedef struct __jmp_buf_tag TWO[2]; typedef jmp_buf BUFS[3]; typedef jmp_buf *JPP; TWO two; BUFS bs; JPP q;"), "typedefdecl jmp_buf ; typedefdecl TWO ; typedefdecl BUFS ; typedefdecl JPP ; two:struct jmp_buf[2] ; bs:struct jmp_buf[3] ; q:struct jmp_buf*")
+    t |> equal(subset_of(JMP + "typedef int *IP; IP v;"), "typedefdecl jmp_buf ; typedefdecl IP ; v:int*")
+    t |> equal(subset_of(JMP + "typedef struct __jmp_buf_tag sigjmp_buf[1]; sigjmp_buf s; int k(sigjmp_buf b);"), "typedefdecl jmp_buf ; typedefdecl sigjmp_buf ; s:struct jmp_buf ; k:fn(struct jmp_buf*)(b:struct jmp_buf*)")
+    t |> equal(subset_of(JMP + "unsigned long n = sizeof(jmp_buf *);"), "typedefdecl jmp_buf ; n:unsigned long=sizeof<unsigned long>=8")
+    // Dumper A writes sizeof(jmp_buf) and its alignment as 4 where clang has 200 and 8 (probe j12_sizeof.c), and
+    // refuses the member ("member `__mask_was_saved` is not a direct field", probe j15_member.c)
+    t |> equal(subset_of(JMP + "unsigned long n = sizeof(jmp_buf);"), "error: t.c:1:125: sizeof of glibc's `jmp_buf` is not typed yet, which Dumper A holds as a 4-byte record")
+    t |> equal(subset_of(JMP + "unsigned long n = sizeof(struct __jmp_buf_tag[3]);"), "error: t.c:1:125: sizeof of glibc's `jmp_buf` is not typed yet, which Dumper A holds as a 4-byte record")
+    t |> equal(subset_of(JMP + "jmp_buf e; int f(void) \{ return e->m; \}"), "error: t.c:1:139: a member of glibc's `jmp_buf` is not typed yet, which Dumper A holds as an opaque record")
+    t |> equal(subset_of(JMP + "unsigned long n = __alignof__(jmp_buf);"), "error: t.c:1:125: an alignment of glibc's `jmp_buf` is not typed yet, which Dumper A holds as a 4-byte record")
 }
