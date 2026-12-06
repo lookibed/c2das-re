@@ -9867,9 +9867,8 @@ def private prepare_top_level(var d : Dumper; js : JsonValue?) {
 }
 
 // whether the top-level declaration `decl` is an entry helper of the re-dump's overlay
-def private is_entry_helper(d : Dumper; decl : JsonValue?) : bool {
-    return key_exists(d.entry_helpers, decl?["name"] ?? "")
-}
+def private is_entry_helper(d : Dumper; decl : JsonValue?) : bool =>
+    key_exists(d.entry_helpers, decl?["name"] ?? "")
 
 // the top-level declarations of the dump `js` the program owns, dumped into `d.tu.decls`; a `.c`
 // file outside the program root fails the dump naming it
