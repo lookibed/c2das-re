@@ -24,11 +24,15 @@ with `-mlong-double-64` gives).
 The dump of a static initializer evaluates each node's C-IR as the program will, in the default
 mode (`default_value`: literals, `sizeof`, negation, the four operations and comparisons of
 floating operands, conversions to and from floating types, an integer past 2^53 or a value past
-`int64` not read), and writes clang's fold as a literal only where the two differ, or, where the
-evaluation reads no value, in a unit that spells `FENV_ROUND` (in a file of a static variable or
-any program file included). A unit without the pragma folds in the default mode, so its
-initializers keep their expressions, a NaN aside, and a floating builtin call clang folds
-(`-__builtin_nan("5") * 1.0`), which has no run-time counterpart, is its fold in any unit.
+`int64` not read, a `uint64` read up to 2^64), and writes clang's fold as a literal only where the
+two differ, or, where the evaluation reads no value, in a unit that spells `FENV_ROUND` (in a file
+of a static variable or any program file included). A unit without the pragma folds in the default
+mode, so its initializers keep their expressions, with three exceptions in any unit: a NaN; a
+floating builtin call clang folds (`-__builtin_nan("5") * 1.0`), which has no run-time counterpart;
+and a conversion of a floating operand to an integer or enum type whose operand is not finite or,
+truncated toward zero, lies outside the type, where clang's fold saturates (`(int)1e19` is
+2147483647, `(unsigned)-1.0` 0, `(int)(0.0 / 0.0)` 0) and das converts as the hardware does (an
+enum through `int`). A conversion to `_Bool` compares with zero in both.
 
 Under `#pragma STDC FENV_ACCESS ON` libclang's evaluator folds no floating expression, though
 clang folds a static initializer alike with or without it; the unit's preprocessed text (`clang
@@ -114,7 +118,8 @@ everything under it, is paired with none.
 A node paired with no fold keeps its spelling where it needs none: das computes it as clang folds
 it. Where it may need one (an integer operation whose operands das computes and which itself it
 does not: a shift count out of range, a division by zero or of the least value by -1; a floating
-operation in a unit spelling `FENV_ROUND`, or of a NaN value), the nearest paired node enclosing
+operation in a unit spelling `FENV_ROUND`, or of a NaN value; a conversion of a floating operand
+outside its integer type), the nearest paired node enclosing
 it is written as clang's fold of that whole node (`static_fold`'s pending count); with none, the
 initializer fails closed at its variable.
 

@@ -2173,6 +2173,10 @@ def private default_conversion(ty : CirType; a : ContextValue; var v : ContextVa
     } elif (ty.k == "int" && a.k == CV_FLOAT && a.f > -9.2e18lf && a.f < 9.2e18lf) {
         v = ContextValue(k = CV_INT, i = int64(a.f))
         return true
+    } elif (ty.k == "int" && a.k == CV_FLOAT && !ty.is_signed && ty.w >= 64 && a.f >= 9.2e18lf && a.f < 18446744073709551616.0lf) {
+        // a `uint64` past `int64` holds its bits
+        v = ContextValue(k = CV_INT, i = int64(uint64(a.f)))
+        return true
     } elif (ty.k == "int" && a.k == CV_INT) {
         v = ContextValue(k = CV_INT, i = held_in(ty, a.i))
         return true
@@ -2182,7 +2186,8 @@ def private default_conversion(ty : CirType; a : ContextValue; var v : ContextVa
 
 // node `x` the dump gives for `js` in a static-storage initializer, or clang's fold of it as a
 // literal where the program's default-mode evaluation of `x` gives another value or none: for an
-// integer arithmetic node always, for a floating one in a unit spelling `FENV_ROUND`. The fold is
+// integer arithmetic node and a conversion of a floating operand to an integer always, for a
+// floating one in a unit spelling `FENV_ROUND`. The fold is
 // the one `pair_folds` paired `js` with; a node that needs one and has none leaves it to the
 // nearest paired node enclosing it, which `pending` (the count of such nodes before `js`) tells
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
@@ -2191,7 +2196,8 @@ def private static_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?; pendi
         return x
     }
     let ty & = unsafe(d.tu.types[x.t])
-    let tag = ty.k == "float" ? "f{ty.w}" : ty.k == "int" ? "i{ty.w}{ty.is_signed ? "s" : "u"}" : ""
+    // an enum takes the fold of a conversion from a floating operand (`converts_apart`)
+    let tag = ty.k == "float" ? "f{ty.w}" : ty.k == "int" ? "i{ty.w}{ty.is_signed ? "s" : "u"}" : ty.k == "enum" && x.e == "cast" && is_floating_node(d, x.a) ? "i{d.tu.target.int_w}{ty.is_signed ? "s" : "u"}" : ""
     let paired = d.node_folds?[unsafe(reinterpret<uint64>(js))] ?? PairedFold()
     var own : ContextValue
     let computed = default_value(d, x, own)
@@ -2207,10 +2213,10 @@ def private static_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?; pendi
         if (computed) {
             // a NaN is written as its bits: das's own folding of the expression may part from the
             // hardware's (`NaN * -1.0` read as a negation flips the sign clang's fold keeps)
-            if (own.k == folded.k && own.i == folded.i && (own.k == CV_INT || (bits_of(own.f) == bits_of(folded.f) && !is_nan(own.f)))) {
+            if (own.k == folded.k && own.i == folded.i && (own.k == CV_INT || (bits_of(own.f) == bits_of(folded.f) && !is_nan(own.f))) && !converts_apart(d, x)) {
                 return held_value(d, x, folded)
             }
-        } elif (computes_in_integers(d, x) ? !INTEGER_ARITHMETIC |> has_value(x.e) : !d.fenv_round) {
+        } elif (computes_in_integers(d, x) ? !INTEGER_ARITHMETIC |> has_value(x.e) : !d.fenv_round && !converts_apart(d, x)) {
             // an operand clang's fold reads as das does: an enumerator, `offsetof`, a reference
             return held_value(d, x, folded)
         }
@@ -2218,14 +2224,20 @@ def private static_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?; pendi
     // the nodes under this one that needed a fold take this one's
     d.fold_pending = pending
     let t = x.t
-    var lit = folded.k == CV_FLOAT ? new CirExpr(e = "float_lit", t = t, v = hex_of(folded.f)) : new CirExpr(e = "int_lit", t = t, v = ty.is_signed ? "{folded.i}" : "{uint64(folded.i)}")
+    // an enum's fold is its `int` or `unsigned int` literal converted to the enum
+    let int_t = ty.k == "enum" ? int_type(d, d.tu.target.int_w, ty.is_signed, ty.is_signed ? "int" : "unsigned int") : t
+    var lit = folded.k == CV_FLOAT ? new CirExpr(e = "float_lit", t = t, v = hex_of(folded.f)) : new CirExpr(e = "int_lit", t = int_t, v = ty.is_signed ? "{folded.i}" : "{uint64(folded.i)}")
+    if (ty.k == "enum") {
+        lit = new CirExpr(e = "cast", t = t, cast_kind = "IntegralCast", explicit_cast = true, a = lit)
+    }
     lit.macro = x.macro
     return held_value(d, lit, folded)
 }
 
 // whether node `x` of a static initializer, which `pair_folds` paired with no fold, may compute
 // in das another value than clang's fold (`static_fold`): a floating node in a unit spelling
-// `FENV_ROUND` or of a NaN value, an integer arithmetic node whose operands das computes and which
+// `FENV_ROUND` or of a NaN value, a conversion of a floating operand to an integer type of a value
+// not finite or outside the type, an integer arithmetic node whose operands das computes and which
 // itself it does not (a shift count out of range, a division by zero or of the least value by -1)
 def private needs_fold(var d : Dumper; x : CirExpr?; computed : bool; own : ContextValue) : bool {
     if (!INTEGER_ARITHMETIC |> has_value(x.e) || (x.e == "un" && x.op != "neg" && x.op != "plus" && x.op != "not" && x.op != "bnot")) {
@@ -2233,7 +2245,7 @@ def private needs_fold(var d : Dumper; x : CirExpr?; computed : bool; own : Cont
         return false
     } elif (!computes_in_integers(d, x)) {
         let floating = is_floating_node(d, x) || is_floating_node(d, x.a) || is_floating_node(d, x.b) || is_floating_node(d, x.c)
-        return floating && (d.fenv_round || (computed && own.k == CV_FLOAT && is_nan(own.f)))
+        return floating && (d.fenv_round || (computed && own.k == CV_FLOAT && is_nan(own.f)) || converts_apart(d, x))
     }
     var v : ContextValue
     if (!computed && x.e == "bin" && SHIFT_OR_DIVISION |> has_value(x.op) && !default_value(d, x.a, v) && default_value(d, x.b, v) && v.k == CV_INT) {
@@ -2246,6 +2258,22 @@ def private needs_fold(var d : Dumper; x : CirExpr?; computed : bool; own : Cont
 }
 
 let private SHIFT_OR_DIVISION <- ["shl", "shr", "div", "rem"]
+
+// whether node `x` converts a floating operand to an integer or enum type where das may compute
+// another value than clang's fold (`needs_fold`, `static_fold`): das converts as the hardware does
+// (an enum through `int`) and clang's fold saturates, where the operand is not finite or lies
+// outside the type once truncated toward zero; a `_Bool` compares with zero in both
+def private converts_apart(var d : Dumper; x : CirExpr?) : bool {
+    let ty & = unsafe(d.tu.types[x.t])
+    if (x.e != "cast" || (ty.k != "int" && ty.k != "enum") || ty.spell == "_Bool" || !is_floating_node(d, x.a)) {
+        return false
+    }
+    var a : ContextValue
+    let w = ty.k == "enum" ? d.tu.target.int_w : ty.w
+    let is_signed = ty.k == "enum" || ty.is_signed
+    let span = pow(2.0lf, double(is_signed ? w - 1 : w))
+    return !default_value(d, x.a, a) || a.k != CV_FLOAT || !(a.f > (is_signed ? -span - 1.0lf : -1.0lf) && a.f < span)
+}
 
 // clang's evaluator's value of integer shift or division node `x`, whose operands the dump knows
 // and das parts from clang over, into `v`, where libclang's evaluator outside a constant context
