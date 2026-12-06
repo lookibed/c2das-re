@@ -81,10 +81,11 @@ def c_aligned_value(var b : CTypes; var p : CParser; t : int) : int {
 //! What the attributes of list `at` say of a layout: `packed`, and the largest `aligned(N)`
 //! (`aligned` alone is 16, x86-64's largest alignment, `aligned()` too); an argument is the
 //! expression the parser keeps, folded by the integer constant evaluator. False with the error set
-//! for an `aligned` of no integer constant and for an attribute that changes a type.
+//! for an `aligned` of no integer constant and for an attribute that changes a type, but a `mode`
+//! a member's reader applies (`moded`).
 [arch(at="ARCHITECTURE_RECORDS.md#c-records-attributes")]
-def c_layout_attributes(var b : CTypes; var p : CParser; at : int; var packed : bool&; var aligned : int&) : bool {
-    return false if (!c_plain_attributes(b, p, at))
+def c_layout_attributes(var b : CTypes; var p : CParser; at : int; var packed : bool&; var aligned : int&; moded : bool = false) : bool {
+    return false if (!c_plain_attributes(b, p, at, false, moded))
     var n = at
     while (n >= 0) {
         let node = p.ast.nodes[n]
@@ -183,12 +184,13 @@ def private ms_builtin_align(b : CTypes; t : int) : int {
 def private member_align(b : CTypes; t : int) : int => c_is_x87(b, t) ? 16 : max(c_type_align(b, t), 1)
 
 //! The `aligned` value a typedef declaration's specifier list `specs` and its init-declarator's
-//! attribute list `attrs` give it, 0 for none; -1 with the error set for one the builder refuses.
+//! attribute list `attrs` give it, 0 for none; -1 with the error set for one the builder refuses (a
+//! `mode` the declaration's reader has applied passes).
 [arch(at="ARCHITECTURE_RECORDS.md#c-records-members")]
 def c_typedef_aligned(var b : CTypes; var p : CParser; specs, attrs : int) : int {
     var packed = false
     var aligned = 0
-    return -1 if (!c_layout_attributes(b, p, specs, packed, aligned) || !c_layout_attributes(b, p, attrs, packed, aligned))
+    return -1 if (!c_layout_attributes(b, p, specs, packed, aligned, true) || !c_layout_attributes(b, p, attrs, packed, aligned, true))
     return aligned
 }
 
@@ -283,12 +285,12 @@ def private add_member(var b : CTypes; var p : CParser; t : int; name : string; 
 // x -1 for none (Dumper A refuses the type's spelling at the record's tag); y where it stands
 // (`c_type_attribute_at`), z the member declarator it is judged with
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def private member_type_attribute(p : CParser; m : int) : int3 {
-    var found = c_type_attribute_at(p, p.ast.nodes[m].a, -1, -1)
+def private member_type_attribute(p : CParser; m : int; modes : bool = true) : int3 {
+    var found = c_type_attribute_at(p, p.ast.nodes[m].a, -1, -1, modes)
     var x = p.ast.nodes[m].b
     var d = p.ast.nodes[m].b >= 0 ? p.ast.nodes[p.ast.nodes[m].b].a : -1
     while (x >= 0 && found.x < 0) {
-        found = c_type_attribute_at(p, -1, p.ast.nodes[x].c, p.ast.nodes[x].a)
+        found = c_type_attribute_at(p, -1, p.ast.nodes[x].c, p.ast.nodes[x].a, modes)
         d = p.ast.nodes[x].a
         x = p.ast.nodes[x].next
     }
@@ -298,7 +300,11 @@ def private member_type_attribute(p : CParser; m : int) : int3 {
 // the pool type of member declaration `md`'s specifiers, typed at the member's size site
 def private member_base(var b : CTypes; var p : CParser; md : CNodeRec) : int {
     let first = md.b >= 0 ? p.ast.nodes[md.b].a : -1
-    return c_declared_specifier_type(b, p, md.a, first, CSizeSite.FIELD, first >= 0 ? c_declarator_name_tok(p.ast, first) : md.tok)
+    let applied = b.mode_applied
+    b.mode_applied = true
+    let t = c_declared_specifier_type(b, p, md.a, first, CSizeSite.FIELD, first >= 0 ? c_declarator_name_tok(p.ast, first) : md.tok)
+    b.mode_applied = applied
+    return t
 }
 
 [arch(at="ARCHITECTURE_RECORDS.md#c-records-members")]
@@ -311,15 +317,19 @@ def private member_declaration(var b : CTypes; var p : CParser; m, tag : int; va
             c_clang_error(b, c_where(p.unit, error.at), error.what)
             return false
         }
-        c_refuse(b, p, tag, "the attribute '{c_spelling(p.unit, typed.x)}', which changes a type,")
-        return false
+        // a `mode` is applied where the member is typed (`c_moded`)
+        let other = member_type_attribute(p, m, false)
+        if (other.x >= 0) {
+            c_refuse(b, p, tag, "the attribute '{c_spelling(p.unit, other.x)}', which changes a type,")
+            return false
+        }
     }
     let base = member_base(b, p, md)
     return false if (base < 0)
     var packed = false
     var aligned = 0
     let member = CAttrDecl(site = CAttrSite.MEMBER)
-    return false if (!c_judged_attributes(b, p, md.a, -1, member) || !c_layout_attributes(b, p, md.a, packed, aligned))
+    return false if (!c_judged_attributes(b, p, md.a, -1, member) || !c_layout_attributes(b, p, md.a, packed, aligned, true))
     if (md.b < 0) {
         let u = b.unqualified[base]
         var spec = md.a
@@ -338,12 +348,15 @@ def private member_declaration(var b : CTypes; var p : CParser; m, tag : int; va
     while (x >= 0) {
         let node = p.ast.nodes[x]
         let site = c_size_site(b, CSizeSite.FIELD, c_declarator_name_tok(p.ast, node.a))
-        let t = node.a >= 0 ? c_declarator_type(b, p, base, node.a, false) : base
+        let applied = b.mode_applied
+        b.mode_applied = true
+        let t = c_moded(b, p, md.a, node.c, node.a, node.a >= 0 ? c_declarator_type(b, p, base, node.a, false) : base)
+        b.mode_applied = applied
         c_size_site_leave(b, site)
         return false if (t < 0)
         var own_packed = packed
         var own_aligned = aligned
-        return false if (!c_judged_attributes(b, p, node.c, -1, member) || !c_layout_attributes(b, p, node.c, own_packed, own_aligned))
+        return false if (!c_judged_attributes(b, p, node.c, -1, member) || !c_layout_attributes(b, p, node.c, own_packed, own_aligned, true))
         var width = -1
         if (node.b >= 0) {
             let k = b.pool[b.unqualified[t]].k

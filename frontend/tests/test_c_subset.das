@@ -333,3 +333,33 @@ def private null_col_of(text : string) : string {
     }
     return col
 }
+
+[test(description = "the mode attribute as clang types the declaration: an integer, an enum or _Bool becomes the integer of the mode's width, unsigned for an unsigned one or plain char; a floating type SF's, DF's or linux's XF's; the last mode of the specifiers, the declarator's parentheses and the list past it; variables, typedefs, members, parameters, old-style parameters")]
+def test_mode(t : T?) {
+    t |> equal(subset_of("typedef unsigned u8 __attribute__((mode(QI))); u8 a; int __attribute__((__mode__(__HI__))) b; int c __attribute__((mode(byte))); unsigned d __attribute__((mode(SI))); int e __attribute__((mode(word)));"),
+               "typedefdecl u8 ; a:unsigned char ; b:short ; c:signed char ; d:unsigned int ; e:long")
+    t |> equal(subset_of("int e __attribute__((mode(DI))); typedef enum \{ X \} E; E __attribute__((mode(byte))) f;", true), "e:long long ; enumdef E ; typedefdecl E ; f:signed char")
+    t |> equal(subset_of("typedef enum \{ X \} E; E __attribute__((mode(byte))) f; long p __attribute__((mode(pointer)));"), "enumdef E ; typedefdecl E ; f:unsigned char ; p:long")
+    t |> equal(subset_of("char a __attribute__((mode(HI))); _Bool b __attribute__((mode(QI))); const unsigned c __attribute__((mode(HI)));"), "a:unsigned short ; b:unsigned char ; c:unsigned short")
+    t |> equal(subset_of("float a __attribute__((mode(DF))); double b __attribute__((mode(SF))); double c __attribute__((mode(XF)));"), "a:double ; b:float ; c:long double")
+    t |> equal(subset_of("__attribute__((mode(SI))) long a, b __attribute__((mode(QI))); int (__attribute__((mode(QI))) x);"), "a:int ; b:signed char ; x:signed char")
+    t |> equal(subset_of("struct S \{ int a __attribute__((mode(QI))); unsigned b __attribute__((mode(HI))); \}; unsigned long n = sizeof(struct S);"), "record S ; n:unsigned long=sizeof<unsigned long>=4")
+    t |> equal(subset_of("int f(int a __attribute__((mode(QI)))) \{ return a; \} int g(a) int a __attribute__((mode(HI))); \{ return a; \}"),
+               "f:fn(signed char)(a:signed char) ; return IntegralCast<int>(LValueToRValue<signed char>(a)) ; g:fn(int)(a:short) ; return IntegralCast<int>(LValueToRValue<short>(a))")
+}
+
+[test(description = "a mode clang rejects is clang's error at the attribute: on a declarator other than a name or a type other than an integer, an enum or a floating type, a mode of the other kind, msvc's XF; clang ignores a mode in a type name; a mode whose type Dumper A does not spell refused")]
+def test_mode_places(t : T?) {
+    t |> equal(subset_of("int __attribute__((mode(DI))) *p;"), "error: t.c:1:20: mode attribute only supported for integer and floating-point types")
+    t |> equal(subset_of("int *p __attribute__((mode(DI)));"), "error: t.c:1:23: mode attribute only supported for integer and floating-point types")
+    t |> equal(subset_of("unsigned __attribute__((mode(QI))) a[3];"), "error: t.c:1:25: mode attribute only supported for integer and floating-point types")
+    t |> equal(subset_of("typedef int *P; P p __attribute__((mode(DI)));"), "error: t.c:1:36: mode attribute only supported for integer and floating-point types")
+    t |> equal(subset_of("struct S \{ int __attribute__((mode(QI))) *p; \};"), "error: t.c:1:31: mode attribute only supported for integer and floating-point types")
+    t |> equal(subset_of("int a __attribute__((mode(SF)));"), "error: t.c:1:22: type of machine mode does not match type of base type")
+    t |> equal(subset_of("double a __attribute__((mode(DI)));"), "error: t.c:1:25: type of machine mode does not match type of base type")
+    t |> equal(subset_of("double a __attribute__((mode(XF)));", true), "error: t.c:1:25: unsupported machine mode 'XF'")
+    t |> equal(subset_of("unsigned long n = sizeof(int __attribute__((mode(QI))));"), "n:unsigned long=sizeof<unsigned long>=4")
+    // Dumper A refuses the spellings `__int128`, `__float128` and `__fp16` these modes give (probes m05_ti, m11_tf, m31_hf)
+    t |> equal(subset_of("int x __attribute__((mode(TI)));"), "error: t.c:1:22: the attribute 'mode(TI)', whose type Dumper A does not spell, is not typed yet")
+    t |> equal(subset_of("float a __attribute__((mode(HF)));"), "error: t.c:1:24: the attribute 'mode(HF)', whose type Dumper A does not spell, is not typed yet")
+}

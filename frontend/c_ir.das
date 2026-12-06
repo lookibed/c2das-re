@@ -983,8 +983,12 @@ def private type_attributes_named(var r : CIr; var p : CParser; specs, id : int)
                 c_clang_error(r, c_where(p.unit, error.at), error.what)
                 return false
             }
-            c_refuse(r, p, name_tok(p, node.a, node.tok), "the attribute '{c_spelling(p.unit, t.x)}', which changes a type,")
-            return false
+            // a `mode` is applied where the declaration is typed (`c_moded`)
+            let other = c_type_attribute_at(p, at == id ? specs : -1, node.d, node.a, false)
+            if (other.x >= 0) {
+                c_refuse(r, p, name_tok(p, node.a, node.tok), "the attribute '{c_spelling(p.unit, other.x)}', which changes a type,")
+                return false
+            }
         }
         at = node.next
     }
@@ -1069,7 +1073,9 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
     let local = !empty(fn)
     let site_kind = !local ? typedef_decl ? CSizeSite.FILE_TYPEDEF : CSizeSite.FILE_SCOPE : is_extern ? CSizeSite.EXTERN_BLOCK : is_static ? CSizeSite.STATIC_BLOCK : CSizeSite.TAKES_VLA
     let first = p.ast.nodes[n.b].a
+    r.mode_applied = true
     let base = c_declared_specifier_type(r, p, n.a, first, site_kind, name_tok(p, first, p.ast.nodes[n.b].tok))
+    r.mode_applied = false
     return false if (base < 0)
     var next = n.b
     while (next >= 0) {
@@ -1080,12 +1086,14 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let name = c_symbol_text(p.unit, sym)
         let f = c_name_function(p.ast, d)
         let at = loc_of(p, name_tok(p, d, p.ast.nodes[id].tok))
-        return false if (!c_plain_attributes(r, p, p.ast.nodes[id].d, f < 0))
+        return false if (!c_plain_attributes(r, p, p.ast.nodes[id].d, f < 0, true))
         let init_node = p.ast.nodes[id].b
         // a block's automatic object or typedef takes a variable-length array where its size is no integer constant expression
         r.vla_sizes = !empty(fn) && !is_static && !is_extern
         let site = c_size_site(r, site_kind, name_tok(p, d, p.ast.nodes[id].tok))
-        let declared = c_declarator_type(r, p, base, d, false, init_node)
+        r.mode_applied = true
+        let declared = c_moded(r, p, n.a, p.ast.nodes[id].d, d, c_declarator_type(r, p, base, d, false, init_node))
+        r.mode_applied = false
         c_size_site_leave(r, site)
         r.vla_sizes = false
         var t = c_sized_by_initializer(r, p, declared, d, init_node)
@@ -1447,11 +1455,13 @@ def private old_style_type(var r : CIr; var p : CParser; n : CNodeRec; param : i
     while (typed_by >= 0 && p.ast.nodes[typed_by].a != typing) {
         typed_by = p.ast.nodes[typed_by].next
     }
-    return false if (!c_plain_attributes(r, p, p.ast.nodes[typed_by].d, true))
-    pt = c_parameter_type(r, p, p.ast.nodes[old].a, typing)
+    return false if (!c_plain_attributes(r, p, p.ast.nodes[typed_by].d, true, true))
+    r.mode_applied = true
+    pt = c_moded(r, p, p.ast.nodes[old].a, p.ast.nodes[typed_by].d, typing, c_parameter_type(r, p, p.ast.nodes[old].a, typing))
     return false if (pt < 0)
     let specs = p.ast.nodes[old].a
     let base = c_specifier_type(r, p, specs)
+    r.mode_applied = false
     aligned_at = raised_alignment(r, p, specs, p.ast.nodes[typed_by].d, typing, base, pt, name_tok(p, typing, p.ast.nodes[typed_by].tok), true)
     return false if (aligned_at == -2)
     c_ir_bind(r, p.ast.nodes[param].a, CId(t = pt, old_style = -1, name = c_symbol_text(p.unit, p.ast.nodes[param].a), automatic = true))

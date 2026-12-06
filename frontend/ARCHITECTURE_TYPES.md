@@ -71,8 +71,8 @@ which clang declares there before the unit, is `unsigned long long`.
 A struct, union or enum specifier gives the type `c_records.das` builds for its tag
 (`ARCHITECTURE_RECORDS.md`), keyed by its identity. The builder refuses, with the place of the
 construct, `file:line:col: <construct> is not typed yet`:
-`_Complex`, `_Atomic`, `_Alignas`, an attribute naming `mode`,
-`vector_size` or `ext_vector_type` in either spelling (in the specifiers, on a pointer, around a
+`_Complex`, `_Atomic`, `_Alignas`, an attribute naming `mode` on a pointer (others as section 129 of
+`ARCHITECTURE_SUBSET.md` types them), `vector_size` or `ext_vector_type` in either spelling (in the specifiers, on a pointer, around a
 parenthesised declarator, after a declarator, a parameter, an old-style parameter's declaration
 or an own header's typedef), `_Atomic` on a pointer or in an array parameter's brackets, and a
 typedef name it has no type for - one clang predeclares (`__builtin_ms_va_list`, `__NSConstantString`;
@@ -228,8 +228,8 @@ declaration is not judged: Dumper A leaves it out.
 Four refusals are judged outside the table, at Dumper A's places. `overloadable` on a name declared
 again with another type: at its first `overloadable` (`overloadable_at`), clang taking the two as
 overloads. `aligned` on a variable an `__alignof__` or `_Alignof` reads by name or through another
-expression (`alignof_read`, `alignof_expression`): at its name. A type-changing attribute
-(`c_type_attribute`): where Dumper A refuses the type's spelling - in the specifiers, after or
+expression (`alignof_read`, `alignof_expression`): at its name. A type-changing attribute but `mode`
+(`c_type_attribute`, `ARCHITECTURE_SUBSET.md` section 129): where Dumper A refuses the type's spelling - in the specifiers, after or
 around a declarator at the declaration's name, in a parameter's at its function's name, in a
 member's at the record's tag (its keyword for none); on or after a pointer, or after an array or
 function declarator, clang's rejection at the attribute. A packed or aligned enum: at its tag's name

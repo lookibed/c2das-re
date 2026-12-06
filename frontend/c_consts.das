@@ -259,7 +259,7 @@ def private function_alignment(var r : CIr; var p : CParser; n : int) : int {
             var packed = false
             for (list in lists) {
                 var largest = -1
-                return -1 if (!c_layout_attributes(r, p, list, packed, largest))
+                return -1 if (!c_layout_attributes(r, p, list, packed, largest, true))
                 found += aligned_words(p, list)
                 align = max(align, largest)
             }

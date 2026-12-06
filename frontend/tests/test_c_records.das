@@ -366,8 +366,8 @@ def test_audit_arms_1(t : T?) {
     t |> equal(cir_of("struct P \{ char c; int i; \} __attribute__((__packed__)); struct P gp;"), "struct P 5/1 packed \{c:1@0 i:2@1\}; int:8:false:char; int:32:true:int | record 0 1:8 | gp:0", "PK1")
     t |> equal(cir_of("struct P \{ char c; \} __attribute__((__aligned__(8))); struct P gp;"), "struct P 8/8 packed \{c:1@0\}; int:8:false:char | record 0 1:8 | gp:0", "AL1")
     t |> equal(cir_of("struct P \{ char c; \} __attribute__((aligned(16), aligned(4))); struct P gp;"), "struct P 16/16 packed \{c:1@0\}; int:8:false:char | record 0 1:8 | gp:0", "AM1")
-    // probe: j2b_vector_size_member, Dumper A refuses a member's type spelling at the record's tag
-    t |> equal(cir_of("struct S \{ int x __attribute__((mode(DI))); \}; struct S gs;"), "error: t.c:1:8: the attribute 'mode', which changes a type, is not typed yet", "PL1")
+    // Dumper A types a member's mode (probe m12_field)
+    t |> equal(cir_of("struct S \{ int x __attribute__((mode(DI))); \}; struct S gs;"), "struct S 8/8 \{x:1@0\}; int:64:true:long | record 0 1:8 | gs:0", "PL1")
 }
 
 [test(description = "msvc layouts: a member's record and array requirement under `packed`, the bit-field dialect; dims stop at a pointer level")]

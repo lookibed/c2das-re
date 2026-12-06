@@ -73,3 +73,21 @@ variadic one. The pool keeps no typedef name, `typeof` or record body, nor a fun
 prototype, so a definition whose tokens before its body spell one of them, or whose signature holds
 a function type, has its `__PRETTY_FUNCTION__` refused. Outside a function each is the empty
 array, as clang has it.
+
+## 129. The `mode` attribute {#c-subset-mode}
+
+clang gives a declaration the type its `mode` names, and Dumper A writes it, so `c_moded` applies
+it where a variable, a typedef, a member, a parameter or an old-style parameter is typed: the last
+`mode` of the specifiers, the declarator's parentheses and the list past the declarator. An
+integer, an enum or `_Bool` becomes the integer of the mode's width - `QI` and `byte` a `char`,
+`HI` a `short`, `SI` an `int`, `DI`, `word`, `pointer` and `unwind_word` the dialect's 64-bit
+`long` or `long long` - signed for a signed one but plain `char`, as clang chooses; a floating
+type becomes `SF`'s `float`, `DF`'s `double` or linux's `XF` `long double`; qualifiers stay. The
+reader's lists let the `mode` pass (`c_plain_attributes` with `moded`, `mode_applied` for the
+specifiers); a type name's is ignored, as clang ignores it. clang's errors stand at the attribute:
+a declarator other than a name or a type other than an integer, an enum or a floating type
+(`mode attribute only supported for integer and floating-point types`), a mode of the other kind
+(`type of machine mode does not match type of base type`), msvc's `XF` and `TF` (`unsupported
+machine mode`). A mode whose type Dumper A refuses to spell (`TI`'s `__int128`, `TF`'s
+`__float128`, `HF`'s `__fp16`, a complex or a vector mode) is refused at the attribute; one on a
+pointer's own list or on a tag keeps the refusal of `ARCHITECTURE_TYPES.md` section 119.

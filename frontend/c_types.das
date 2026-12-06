@@ -200,6 +200,7 @@ struct CTypes {
     anchor_at : CirLoc                      //!< the place of the declaration being read: a library record's anchor
     defining : int                          //!< above 0 while a definition is walked or built: where a specifier may define a tag
     in_type_name : int                      //!< above 0 while a type name is read, where no specifier defines a tag
+    mode_applied : bool                     //!< the specifiers being typed belong to a declaration whose reader applies their `mode` (`c_moded`)
     next_tag : int                          //!< the identity the next record or enum takes
     err : string
     rejected : bool                         //!< `err` is an error clang raises (`c_reject`, `c_clang_error`), no refusal of ours
@@ -258,6 +259,7 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.anchor_at = CirLoc()
     b.defining = 0
     b.in_type_name = 0
+    b.mode_applied = false
     b.next_tag = 0
     b.prior |> clear()
     b.prototyped |> clear()
@@ -810,8 +812,9 @@ let private TYPE_ATTRIBUTES <- ["mode", "__mode__", "vector_size", "__vector_siz
 
 //! False with the error set at the attribute when list `at` holds one naming one of `TYPE_ATTRIBUTES`:
 //! on a list of a variable, a typedef or a parameter (`subject`), clang's for a `mode` whose argument
-//! clang rejects (`mode_error`), else the refusal.
-def c_plain_attributes(var b : CTypes; var p : CParser; at : int; subject : bool = false) : bool {
+//! clang rejects (`mode_error`), else the refusal; a `mode` the caller applies (`moded`, `c_moded`) or
+//! one in a type name, which clang ignores, passes.
+def c_plain_attributes(var b : CTypes; var p : CParser; at : int; subject : bool = false; moded : bool = false) : bool {
     var n = at
     while (n >= 0) {
         if (p.ast.nodes[n].kind == CNode.ATTRIBUTE) {
@@ -821,7 +824,8 @@ def c_plain_attributes(var b : CTypes; var p : CParser; at : int; subject : bool
                     c_clang_error(b, c_where(p.unit, t), mode)
                     return false
                 }
-                if (has_value(TYPE_ATTRIBUTES, c_spelling(p.unit, t))) {
+                let passes = (moded || b.in_type_name > 0) && attribute_word(c_spelling(p.unit, t)) == "mode"
+                if (has_value(TYPE_ATTRIBUTES, c_spelling(p.unit, t)) && !passes) {
                     refuse(b, p, t, "the attribute '{c_spelling(p.unit, t)}', which changes a type,")
                     return false
                 }
@@ -930,11 +934,12 @@ def c_each_attribute_of(p : CParser; specs, after, d : int; blk : block<(name : 
     }
 }
 
-// the name token of the first type-changing attribute (`TYPE_ATTRIBUTES`) of list `at`, -1 for none
-def private type_word(p : CParser; at : int) : int {
+// the name token of the first type-changing attribute (`TYPE_ATTRIBUTES`) of list `at`, a `mode`
+// only with `modes`; -1 for none
+def private type_word(p : CParser; at : int; modes : bool = true) : int {
     var found = -1
     c_each_attribute(p, at) $(t) {
-        if (found < 0 && has_value(TYPE_ATTRIBUTES, c_spelling(p.unit, t))) {
+        if (found < 0 && has_value(TYPE_ATTRIBUTES, c_spelling(p.unit, t)) && (modes || attribute_word(c_spelling(p.unit, t)) != "mode")) {
             found = t
         }
     }
@@ -954,7 +959,7 @@ def c_type_attribute(p : CParser; specs, after, d : int) : int => c_type_attribu
 //! own specifiers or `after`, a parameter node for one in a parameter's declaration, -2 for one
 //! around the declarator's parentheses.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def c_type_attribute_at(p : CParser; specs, after, d : int) : int2 {
+def c_type_attribute_at(p : CParser; specs, after, d : int; modes : bool = true) : int2 {
     var found = int2(-1, -1)
     var top = CNode.D_NAME
     var n = d
@@ -962,20 +967,20 @@ def c_type_attribute_at(p : CParser; specs, after, d : int) : int2 {
         let node = p.ast.nodes[n]
         break if (node.kind != CNode.D_POINTER && node.kind != CNode.D_PAREN && node.kind != CNode.D_ARRAY && node.kind != CNode.D_FUNCTION)
         if (node.kind == CNode.D_PAREN) {
-            found = int2(type_word(p, node.b), -2)
+            found = int2(type_word(p, node.b, modes), -2)
         } else {
             top = node.kind
         }
         var param = node.kind == CNode.D_FUNCTION && node.op != 2 ? node.b : -1
         while (param >= 0 && found.x < 0) {
-            found = c_type_attribute_at(p, p.ast.nodes[param].a, p.ast.nodes[param].c, p.ast.nodes[param].b)
+            found = c_type_attribute_at(p, p.ast.nodes[param].a, p.ast.nodes[param].c, p.ast.nodes[param].b, modes)
             found.y = found.y == -1 ? param : found.y
             param = p.ast.nodes[param].next
         }
         n = node.a
     }
-    let in_specs = type_word(p, specs)
-    let past = top == CNode.D_POINTER || top == CNode.D_FUNCTION || top == CNode.D_ARRAY ? -1 : type_word(p, after)
+    let in_specs = type_word(p, specs, modes)
+    let past = top == CNode.D_POINTER || top == CNode.D_FUNCTION || top == CNode.D_ARRAY ? -1 : type_word(p, after, modes)
     return in_specs >= 0 ? int2(in_specs, -1) : past >= 0 ? int2(past, -1) : found
 }
 
@@ -1106,6 +1111,75 @@ def private known_mode(name : string) : bool {
     }
     return mode_width(slice(s, n)) != 0 if (n > 1 && decimal_power_of_two(slice(s, 1, n)))
     return mode_width(s) != 0
+}
+
+// the integer modes Dumper A types and their widths (`word`, `pointer` and `unwind_word` x86-64's 64 bits)
+let private INT_MODES <- {"QI" => 8, "byte" => 8, "HI" => 16, "SI" => 32, "DI" => 64, "word" => 64, "pointer" => 64, "unwind_word" => 64}
+
+// the integer spellings clang gives a mode's width below 64 bits, signed and unsigned
+let private INT_MODE_SPELLINGS <- {8 => ("signed char", "unsigned char"), 16 => ("short", "unsigned short"), 32 => ("int", "unsigned int")}
+
+// the name token of the last `mode` attribute of list `at`, else `found`
+def private mode_word(p : CParser; at, found : int) : int {
+    var last = found
+    c_each_attribute(p, at) $(t) {
+        if (attribute_word(c_spelling(p.unit, t)) == "mode") {
+            last = t
+        }
+    }
+    return last
+}
+
+//! Pool type `t` that declarator `d` (-1 for none) declares with the `mode` attribute applied, as
+//! clang types the declaration: the last one of specifiers `specs`, the declarator's parentheses
+//! and list `after` past the declarator, in that order. An integer, an enum or `_Bool` becomes the
+//! integer of the mode's width, unsigned for an unsigned one or plain `char`; a floating type the
+//! floating type of `SF`, `DF` or linux's `XF`; qualifiers kept. `t` when there is none; -1 with
+//! clang's error set for a declarator other than a name, another type, a mode of the other kind or
+//! msvc's `XF` and `TF`, and the refusal for the modes whose type Dumper A refuses (`TI`, `TF`,
+//! `HF`, a complex or a vector mode).
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-mode")]
+def c_moded(var b : CTypes; var p : CParser; specs, after, d, t : int) : int {
+    var k = mode_word(p, specs, -1)
+    var at = d
+    while (at >= 0 && p.ast.nodes[at].kind == CNode.D_PAREN) {
+        k = mode_word(p, p.ast.nodes[at].b, k)
+        at = p.ast.nodes[at].a
+    }
+    k = mode_word(p, after, k)
+    return t if (t < 0 || k < 0)
+    let u = b.unqualified[t]
+    let kind = b.pool[u].k
+    if (at >= 0 && p.ast.nodes[at].kind != CNode.D_NAME || kind != "int" && kind != "enum" && kind != "float") {
+        c_clang_error(b, c_where(p.unit, k), "mode attribute only supported for integer and floating-point types")
+        return -1
+    }
+    let args <- attribute_arguments(p, k)
+    let name = attribute_word(c_spelling(p.unit, args[0]))
+    let msvc = b.tu.target.long_w != 64
+    if (msvc && (name == "XF" || name == "TF")) {
+        c_clang_error(b, c_where(p.unit, k), "unsupported machine mode '{name}'")
+        return -1
+    }
+    let float_mode = length(name) == 2 && ends_with(name, "F")
+    let width = INT_MODES?[name] ?? 0
+    if ((float_mode || width > 0) && float_mode != (kind == "float")) {
+        c_clang_error(b, c_where(p.unit, k), "type of machine mode does not match type of base type")
+        return -1
+    }
+    let floating = name == "SF" || name == "DF" || name == "XF"
+    if (!floating && width == 0) {
+        refuse(b, p, k, "the attribute 'mode({name})', whose type Dumper A does not spell,")
+        return -1
+    }
+    var spelled = name == "SF" ? "float" : name == "DF" ? "double" : "long double"
+    if (!floating) {
+        let signed = b.pool[u].is_signed && b.pool[u].spell != "char"
+        let wide = msvc ? ("long long", "unsigned long long") : ("long", "unsigned long")
+        let pair = width == 64 ? wide : INT_MODE_SPELLINGS?[width] ?? ("", "")
+        spelled = signed ? pair._0 : pair._1
+    }
+    return c_qualified(b, c_builtin(b, spelled), b.quals[t])
 }
 
 // whether an identifier stands among an attribute's tokens from `k` to the list's closing parenthesis
@@ -1635,7 +1709,7 @@ def c_specifier_type(var b : CTypes; var p : CParser; specs : int) : int {
         }
         at = n.next
     }
-    return -1 if (!c_plain_attributes(b, p, specs))
+    return -1 if (!c_plain_attributes(b, p, specs, false, b.mode_applied))
     return c_qualified(b, named >= 0 ? named : builtin_type(b, set), qualifiers_of(p, specs))
 }
 
@@ -1994,7 +2068,7 @@ def c_declarator_type(var b : CTypes; var p : CParser; base, d : int; adjust : b
     if (n.kind == CNode.D_NAME) {
         return base
     } elif (n.kind == CNode.D_PAREN) {
-        return -1 if (!c_plain_attributes(b, p, n.b))
+        return -1 if (!c_plain_attributes(b, p, n.b, false, b.mode_applied))
         return c_declarator_type(b, p, base, n.a, adjust, init)
     } elif (n.kind == CNode.D_POINTER) {
         return -1 if (!c_plain_attributes(b, p, n.b) || !no_atomic(b, p, n.b))
@@ -2135,8 +2209,12 @@ def c_parameter_type(var b : CTypes; var p : CParser; specs, d : int) : int {
 def c_param_type(var b : CTypes; var p : CParser; param : int) : int {
     let n = p.ast.nodes[param]
     let decl = CAttrDecl(site = CAttrSite.PARAMETER)
-    return -1 if (!c_plain_attributes(b, p, n.c, true) || !c_judged_attributes(b, p, n.a, -1, decl) || !c_judged_attributes(b, p, n.c, -1, decl))
-    return c_parameter_type(b, p, n.a, n.b)
+    return -1 if (!c_plain_attributes(b, p, n.c, true, true) || !c_judged_attributes(b, p, n.a, -1, decl) || !c_judged_attributes(b, p, n.c, -1, decl))
+    let applied = b.mode_applied
+    b.mode_applied = true
+    let t = c_parameter_type(b, p, n.a, n.b)
+    b.mode_applied = applied
+    return c_moded(b, p, n.a, n.c, n.b, t)
 }
 
 //! The pool type of type-name node `t` (C11 6.7.7).

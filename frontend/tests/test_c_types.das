@@ -101,8 +101,8 @@ def test_definition(t : T?) {
                    "int:32:true:int float:64:double ptr:0 func:0:1,0,2:false int:8:false:char")
         t |> equal(types_of("int k(a, b, c) float a; unsigned short b; _Bool c; \{ return 0; \}"),
                    "int:32:true:int float:64:double func:0:1,0,0:false float:32 int:16:false:unsigned short int:8:false:_Bool")
-        t |> equal(types_of("int f(x) int x __attribute__((mode(DI))); \{ return 0; \}"),
-                   "error: t.c:1:31: the attribute 'mode', which changes a type, is not typed yet")
+        // Dumper A types the parameter by its mode (probe m29_knr)
+        t |> equal(types_of("int f(x) int x __attribute__((mode(DI))); \{ return 0; \}"), "int:32:true:int int:64:true:long func:0:1:false")
     }
     t |> run("a block declaration of a function no declaration named yet adds its type and parameters") @(t : T?) {
         t |> equal(types_of("void f(void) \{ int g(char *); \}"), "void func:0::false int:32:true:int int:8:false:char ptr:3 func:2:4:false")
@@ -152,8 +152,6 @@ def private type_attribute_places(t : T?) {
         ("static int f(int x __attribute__((vector_size(16)))) \{ return 0; \}", "1:12: the attribute 'vector_size'"),
         // clang refuses, probe: j2b_vector_size_fn_after (a vector of a function, at the attribute)
         ("int f(void) __attribute__((vector_size(16)));", "1:28: the attribute 'vector_size'"),
-        // clang refuses, probe: j2b_mode_ptr_after (a mode of a pointer, at the attribute)
-        ("int *p __attribute__((mode(DI)));", "1:23: the attribute 'mode'"),
         // clang refuses, probe: j2d_vs_arr (a vector of an array, at the attribute)
         ("typedef int va[2] __attribute__((vector_size(6)));", "1:34: the attribute 'vector_size'"),
         // clang refuses, probe: j2e_vs_arr_var
@@ -169,13 +167,14 @@ def private type_attribute_places(t : T?) {
         // clang refuses, probe: j2e_vs_arr_2d
         ("typedef int X[2][3] __attribute__((vector_size(8)));", "1:36: the attribute 'vector_size'"),
         // clang refuses, probe: j2e_ext_vector_arr
-        ("typedef int X[2] __attribute__((ext_vector_type(2)));", "1:33: the attribute 'ext_vector_type'"),
-        // clang refuses, probe: j2e_mode_arr (a mode of an array, at the attribute)
-        ("typedef int X[2] __attribute__((mode(QI)));", "1:33: the attribute 'mode'")
+        ("typedef int X[2] __attribute__((ext_vector_type(2)));", "1:33: the attribute 'ext_vector_type'")
     ]
     for (row in rows) {
         t |> equal(types_of(row._0), "error: t.c:{row._1}, which changes a type, is not typed yet", row._0)
     }
+    // clang refuses, probes: j2b_mode_ptr_after, j2e_mode_arr, m17_ptrafter, m26_array (a mode of a pointer or an array, clang's error at the attribute)
+    t |> equal(types_of("int *p __attribute__((mode(DI)));"), "error: t.c:1:23: mode attribute only supported for integer and floating-point types")
+    t |> equal(types_of("typedef int X[2] __attribute__((mode(QI)));"), "error: t.c:1:33: mode attribute only supported for integer and floating-point types")
 }
 
 [test(description = "every construct the builder does not type yet is refused at its place")]
@@ -188,17 +187,17 @@ def test_refusals(t : T?) {
     // clang refuses, probe: j2c_undeclared_after_aligned (an `aligned` argument's undeclared-identifier error ends with it)
     t |> equal(types_of("int g __attribute__((aligned(4)));\ntypeof(__y) x;"), "error: t.c:2:8: the identifier '__y', which names no variable or function the builder knows, is not typed yet")
     t |> equal(types_of("_Alignas(8) int x;"), "error: t.c:1:1: an _Alignas alignment is not typed yet")
-    t |> equal(types_of("int x __attribute__((mode(DI)));"), "error: t.c:1:5: the attribute 'mode', which changes a type, is not typed yet")
+    // Dumper A types a mode (probe m04_di)
+    t |> equal(types_of("int x __attribute__((mode(DI)));"), "int:64:true:long")
     // probe: vector_size_typedef, Dumper A refuses its type spelling at the declaration's name
     t |> equal(types_of("typedef int v4 __attribute__((__vector_size__(16)));"), "error: t.c:1:13: the attribute '__vector_size__', which changes a type, is not typed yet")
     // probe: j2b_vector_size_spec_ptr, Dumper A refuses its type spelling at the declaration's name
     t |> equal(types_of("int __attribute__((vector_size(8))) *p;"), "error: t.c:1:38: the attribute 'vector_size', which changes a type, is not typed yet")
     // clang refuses, probe: j2b_vector_size_ptr (a vector of a pointer, clang's error at the attribute)
     t |> equal(types_of("int * __attribute__((mode(DI))) p;"), "error: t.c:1:22: the attribute 'mode', which changes a type, is not typed yet")
-    // probe: j2b_mode_paren, j2b_vector_size_paren (Dumper A refuses at 3:39, the name)
-    t |> equal(types_of("int (__attribute__((mode(DI))) p);"), "error: t.c:1:32: the attribute 'mode', which changes a type, is not typed yet")
-    // probe: j2b_mode_param, j2b_vector_size_param (Dumper A refuses at 3:12, the function's name)
-    t |> equal(types_of("void f(int x __attribute__((mode(DI))));"), "error: t.c:1:6: the attribute 'mode', which changes a type, is not typed yet")
+    // Dumper A types a mode in a declarator's parentheses and a parameter's (probes m33_paren, m13_param)
+    t |> equal(types_of("int (__attribute__((mode(DI))) p);"), "int:64:true:long")
+    t |> equal(types_of("void f(int x __attribute__((mode(DI))));"), "void int:64:true:long func:0:1:false")
     type_attribute_places(t)
     t |> equal(types_of("void f(int n) \{ int a[n]; \}"), "error: t.c:1:23: an array size other than an integer constant expression is not typed yet")
     t |> equal(types_of("int a[4294967296];"), "error: t.c:1:7: an array size below 0 or past 2^31 - 1 is not typed yet")
@@ -273,7 +272,7 @@ def test_refusals_everywhere(t : T?) {
 
 [test(description = "the branches each unit reaches: the other spellings of a type-changing attribute, a parameter's parenthesised or abstract declarator, hex sizes, octal and UCN escapes by length, a designator of another kind, a size a later designator does not shrink, an unsized array inside a declarator, the boundaries of old-style promotion and of a void typedef list, a function typedef parameter")]
 def test_branch_inputs(t : T?) {
-    t |> equal(types_of("int x __attribute__((__mode__(DI)));"), "error: t.c:1:5: the attribute '__mode__', which changes a type, is not typed yet")
+    t |> equal(types_of("int x __attribute__((__mode__(DI)));"), "int:64:true:long")
     // probe: ext_vector_typedef, Dumper A refuses its type spelling at the declaration's name
     t |> equal(types_of("typedef int V __attribute__((ext_vector_type(4))); V a;"), "error: t.c:1:13: the attribute 'ext_vector_type', which changes a type, is not typed yet")
     t |> equal(types_of("void f(int (a)[3]);"), "void int:32:true:int ptr:1 func:0:2:false")
