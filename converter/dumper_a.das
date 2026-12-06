@@ -972,7 +972,7 @@ def private node_instance_key(var d : Dumper; var s : InstanceSet; what : string
     }
     if (unplaced && length(s.cursors[key]) > 1) {
         // queue row 138: an item of the list has no place its designators give
-        fail(d, "{what}s one macro expansion spells in an initializer list holding a designation with an item whose place in the object is not computed (a range over an array of arrays spelled apart by macros, an item overriding a part of an earlier range of a braced list or of an earlier expression, an excess item) are not lowered", at)
+        fail(d, "{what}s one macro expansion spells in an initializer list holding a designation with an item whose place in the object is not computed (an excess item, an item inside an earlier expression of aggregate type, a range over rows its spelling does not decide) are not lowered", at)
         return ""
     }
     if (seen != counted || ordinal < 0 || ordinal >= seen) {

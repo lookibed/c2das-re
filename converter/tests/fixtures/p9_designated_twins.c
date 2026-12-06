@@ -1,8 +1,8 @@
 /* twins one macro expansion spells (type traits, sizeof, _Alignof, offsetof, __builtin_constant_p) in
    initializer lists holding designations pair by their places in the object: array, member, nested,
    GNU range and old GNU member designators, items after a designation, elided and nested braces,
-   unions, anonymous members, overriding items, string items, a compound literal, a .def included
-   twice; static and automatic */
+   unions, anonymous members, overriding items, nested ranges and ranges over rows, string items, a
+   compound literal, a .def included twice; static and automatic */
 #include <stdio.h>
 #include <stddef.h>
 struct R { char a; int b; short c; double d; };
@@ -113,9 +113,35 @@ static void def(void) {
 }
 #undef ITEM
 #undef LC
+#define TT(T) __builtin_types_compatible_p(T, int)
+#define RANGE(a, b) [a ... b]
+#define AT(a, b, c) [a][b ... c]
+/* ranges over rows: bounds a macro spells apart, the range in the second designator; nested ranges
+   of braced lists overridden in part; a range of a braced list overridden in part */
+#define M1 RANGE(0, 1)[1] = TT(int) + 1, [2][0] = TT(char) + 2
+#define M2 AT(2, 0, 1) = TT(int) + 1, [0][1] = TT(char) + 2
+#define M3 [0 ... 2] = { [1 ... 2] = TT(char) + 1, [0] = TT(int) + 4 }, [0][1] = TT(int) + 2, [0][2] = TT(short) + 5, [1][1] = TT(int) + 6, [2] = { TT(long) + 7 }
+struct Q { int x, y; };
+#define M4 [0 ... 2] = { TT(int) + 1, TT(char) + 2 }, [1].y = TT(int) + 3
+static int m1[3][2] = { M1 }; static int m2[3][2] = { M2 }; static int m3[3][3] = { M3 }; static struct Q m4[3] = { M4 };
+static void rows(void) {
+    int b1[3][2] = { M1 }; int b2[3][2] = { M2 }; int b3[3][3] = { M3 }; struct Q b4[3] = { M4 };
+    for (int i = 0; i < 6; i++) printf("%d/%d %d/%d ", m1[i / 2][i % 2], b1[i / 2][i % 2], m2[i / 2][i % 2], b2[i / 2][i % 2]);
+    for (int i = 0; i < 9; i++) printf("%d/%d ", m3[i / 3][i % 3], b3[i / 3][i % 3]);
+    for (int i = 0; i < 3; i++) printf("%d %d/%d %d ", m4[i].x, m4[i].y, b4[i].x, b4[i].y);
+    printf("\n");
+}
+#undef TT
+#undef RANGE
+#undef AT
+#undef M1
+#undef M2
+#undef M3
+#undef M4
 int main(void) {
     forms();
     ranges();
     def();
+    rows();
     return 0;
 }

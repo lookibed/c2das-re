@@ -130,16 +130,20 @@ object down to the subobject the item initializes - as C99 6.7.8p17-20 place it
 its position among the record's members (a named field or an anonymous member, whose implicit
 reference libclang spells with no name; an unnamed bit-field takes none), an index expression
 clang's fold of it, two index expressions a GNU range (its first position the place, its last the
-one the next item follows) where the element is no array or the text between them spells the
-`...`. An item without one takes the subobject after the previous one, a level past its last
-handing on to the level above, the members of a union sharing one place; an expression of no
-aggregate type for an aggregate subobject goes down to its first scalar, braces elided, as a
+one the next item follows) where the element is no array, or the text from the first to the
+second spells the `...`, or, the two spelled apart, the first designator's own text does (a macro
+body `[a ... b]`). An item without one takes the subobject after the previous one, a level past
+its last handing on to the level above, the members of a union sharing one place; an expression
+of no aggregate type for an aggregate subobject goes down to its first scalar, braces elided, as a
 string literal for a character array does not. The GNU `member: value` form is a designation too.
 Places compare as text, each position in 20 digits. A cursor of an item a later item overrides
 (its place or one enclosing it, a range's places each) takes no instance, as the dump holds the
-later item only; a range keeps its first place no later item overrides (`surviving_place`).
-A list with an item whose place this does not give - a range over an array of arrays whose
-bounds macros spell apart, an item inside an earlier range of a braced list or inside an earlier
-expression of aggregate type, an excess item - fails closed at a key it holds two cursors of,
-before the counts are compared, which fail closed too where the walks count a key apart.
-
+later item only. A range's node, and the nodes of a range's braced list, are one node at every
+place the range spans, which the dump's tree meets first at the first such place no later item
+overrides: the cursor takes that place (`surviving_place`), found over the ranges whose node holds
+it, its own and its enclosing braced items', trying each range's first position and the positions
+one past what a later item covers, so the cost follows the items as written, never a range's
+length. A list with an item whose place this does not give - an excess item, after which clang
+drops the items, an item inside an earlier expression of aggregate type, a range over rows whose
+spelling decides nothing - fails closed at a key it holds two cursors of, before the counts are
+compared, which fail closed too where the walks count a key apart.
