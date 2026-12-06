@@ -260,6 +260,9 @@ struct EmitProgram {
     // the globals the program defines (no `extern` declaration), and every global name it declares
     defined_globals : table<string>
     global_names : table<string>
+    // every identifier the unit declares: its file-scope names, enumerators, and each function's
+    // parameters and block-scope declarations, none of which a `#define` constant's name may take
+    declared_names : table<string>
     marshal : table<int>
     layout : LayoutMemo
     // by type index, the alignment das gives each struct the C-IR calls packed whose fields all sit
@@ -3960,11 +3963,11 @@ let private CONSTANT_OPS <- {"add", "sub", "mul", "div", "rem", "shl", "shr", "b
 
 // the `#define` constant `macro` in place of its value `e`: the module's `let` of that name holds
 // the value spelled at the first use; a use spelling another value (the macro redefined, or its
-// type another) keeps the value
+// type another), or of a name the unit also declares, keeps the value
 [arch(at="ARCHITECTURE_EMITTER_TEXT.md#constant-names")]
 def private named_constant(var em : Emitter; macro : string; e : Em) : Em {
     let name = reserved_rename(macro)
-    if (builtin_global(em, name)) {
+    if (builtin_global(em, name) || key_exists(em.prog.declared_names, macro)) {
         return e
     }
     let have = em.constants?[name] ?? ""
@@ -10042,6 +10045,33 @@ def private take_options(var em : Emitter; tu : CirTu; side : Sidecar) {
     }
     em.prog.global_names <- {for (d in tu.decls); d.name; where d.k == "global"}
     em.prog.defined_globals <- {for (d in tu.decls); d.name; where d.k == "global" && !d.is_extern}
+    em.prog.declared_names <- declared_names(tu)
+}
+
+// every identifier unit `tu` declares, at file scope and in every function (`declared_names`)
+[arch(at="ARCHITECTURE_EMITTER_TEXT.md#constant-names")]
+def private declared_names(tu : CirTu) : table<string> {
+    var names : table<string>
+    for (d in tu.decls) {
+        names |> insert(d.name)
+        names |> insert(d.c_name)
+        for (p in d.params) {
+            names |> insert(p.name)
+        }
+        if (d.body != null) {
+            each_stmt(d.body) $(st) {
+                if (st.s == "decl") {
+                    names |> insert(st.name)
+                }
+            }
+        }
+    }
+    for (ty in tu.types) {
+        for (it in ty.items) {
+            names |> insert(it.name)
+        }
+    }
+    return <- names
 }
 
 // a reference C makes before the definition that gives its array a length (`extern int a[];`,

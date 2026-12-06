@@ -275,6 +275,11 @@ def test_dumper_c_param_size_effects(t : T?) {
     matches_native(t, "param_size_effects")
 }
 
+[test(description = "an object-like macro defined inside a function body under the name of a parameter, a local, a global, an enumerator or a function, and the name used again after an `#undef`, through Dumper C prints what the native build prints", timeout = 600)]
+def test_dumper_c_macro_name_clash(t : T?) {
+    matches_native(t, "macro_name_clash")
+}
+
 [test(description = "a double or float converted into an enum with an unsigned underlying type through Dumper C keeps the value C's conversion to that type gives, at every conversion site", timeout = 600)]
 def test_dumper_c_enum_float_unsigned(t : T?) {
     matches_native(t, "enum_float_unsigned")
