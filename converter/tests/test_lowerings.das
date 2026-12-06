@@ -4394,7 +4394,8 @@ def test_fold_trait_leaves(t : T?) {
         check_fixture(t, "p9_constant_p_instances", text)
     }
     t |> run("`offsetof`s and `__builtin_constant_p` calls one macro expansion spells apart in an initializer list holding a designation, which clang's dump orders by the object, fail closed") @(t : T?) {
-        // queue rows 97 and 104: clang accepts both; the dump's semantic list keeps no source order to pair by
+        // queue row 97 (and queue row 104 below): clang accepts both; the dump's semantic list keeps no
+        // source order to pair by
         rejects(t, "offsetof_designated_twins", "#include <stddef.h>\nstruct S \{ char a; int c; \};\nstruct T \{ char a; long b; short c; \};\n#define L [1] = offsetof(struct S, c), [0] = offsetof(struct T, c),\nstatic int f[] = \{ L \};\nint main(void) \{ return f[0] - 16 + f[1] - 4; \}\n", "one of them in an initializer list holding a designation")
         rejects(t, "constant_p_designated_twins", "static int a[] = \{ 5, 6 \};\n#define D(i, x) [i] = __builtin_constant_p(x),\n#define L D(1, a[0]) D(0, 3)\nstatic int f[] = \{ L \};\nint main(void) \{ return f[0] - 1 + f[1]; \}\n", "one in an initializer list holding a designation")
     }
