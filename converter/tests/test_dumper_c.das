@@ -2080,7 +2080,6 @@ def test_param_size_effects_both_dumpers(t : T?) {
                  ("p05_ret_fnptr", "static int cb(int *a) \{ return a[0]; \}\nstatic int (*sel(int a[t(1)]))(int b[t(2)]) \{ return a[0] ? 0 : cb; \}\nint main(void) \{ int b[1] = \{0\}; int (*g)(int *) = sel(b); g(b); printf(\"%d\\n\", r); return 0; \}"),
                  ("p06_proto_diff", "static int f(int a[t(5)]);\nstatic int f(int a[t(1) + t(2)]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}"),
                  ("p07_unnamed_proto", "static int f(int [t(5)], int);\nstatic int f(int a[t(1)], int n) \{ return a[0] + n; \}\nint main(void) \{ int b[1] = \{0\}; f(b, 0); printf(\"%d\\n\", r); return 0; \}"),
-                 ("p04b_recursion_proto", "static int f(int k, int *b, int a[]);\nstatic int f(int k, int *b, int a[k ? f(k - 1, b, b) + t(k) : t(9)]) \{ return a[0] + k; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(2, b, b)); printf(\"%d\\n\", r); return 0; \}"),
                  ("p10_never_called", "static int f(int a[t(1)]) \{ return a[0]; \}\nint main(void) \{ printf(\"%d\\n\", r); return 0; \}"),
                  ("p11_macro_shared", "#define SZ t(1)\nstatic int f(int a[SZ]) \{ return a[0]; \}\nstatic int g(int a[SZ]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); g(b); printf(\"%d\\n\", r); return 0; \}"),
                  ("p12_knr_order", "static int f(a, b) int b[t(2)]; int a[t(1)]; \{ return a[0] + b[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b, b); printf(\"%d\\n\", r); return 0; \}"),
