@@ -1009,7 +1009,7 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
         lx.nest[last].specs = true
         lx.spec_paren = k
         return k
-    } elif (k == int(CTok.ENUM)) {
+    } elif (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)) {
         lx.nest[last].set = with_specifier(lx.nest[last].set, k)
         if (lx.nest[last].set < 0) {
             fail_at(lx, t, "a type specifier that combines with those before it", "")
@@ -1581,7 +1581,7 @@ def private tag_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool
     } elif (k == int(CTok.IDENTIFIER) && tag == 1) {
         lx.nest[last].tag = 2
         return emit(lx, t, int(CLrTok.TAG_NAME))
-    } elif (k == int(CTok.LBRACE) && tag != 3) {
+    } elif (k == int(CTok.LBRACE) && tag != 3 && word == int(CTok.ENUM)) {
         lx.nest[last].tag = 3
         if (!enter_at(lx, t)) {
             stopped = true

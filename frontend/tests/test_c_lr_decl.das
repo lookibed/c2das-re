@@ -254,12 +254,39 @@ let private ROWS = fixed_array(
     "enum E \{ A = 1 \} __attribute__((x)) __attribute__((y)) e;",
     "enum E \{ A = _Alignof(int), B = __alignof__(A) \} e;",
     "enum @ x;",
-    "enum E \{ A, B, \} __attribute__(x) e;")
+    "enum E \{ A, B, \} __attribute__(x) e;",
+    "struct S s;",
+    "union U u, *pu;",
+    "struct S;",
+    "union U;",
+    "struct T t;",
+    "struct S const *p, **q;",
+    "const struct S s;",
+    "struct __attribute__((packed)) S s;",
+    "struct __attribute__((x)) __attribute__((y)) S s;",
+    "struct;",
+    "union;",
+    "struct @ x;",
+    "union @;",
+    "struct 1 x;",
+    "struct S struct T x;",
+    "int struct S x;",
+    "struct S int x;",
+    "typedef struct S T2; T2 *t;",
+    "void f(struct S *a, union U b);",
+    "int n = sizeof(struct S *);",
+    "struct S __attribute__((x)) s;",
+    "struct S s = \{1, 2\};",
+    "extern struct S s[];",
+    "struct S (*f)(struct S);",
+    "struct S T3, *T4;",
+    "struct S",
+    "struct S \{ int a; \} s;")
 
-// the rows whose forms the grammar does not read yet, each asserted to differ, so a row the grammar
-// comes to read leaves this list; none now (`-` matches no row)
+// the rows whose forms the grammar does not read yet - a record's body - each asserted to differ, so
+// a row the grammar comes to read leaves this list
 let private PENDING = fixed_array(
-    "-")
+    "struct S \{ int a; \} s;")
 
 // the inputs of `test_c_parse_decl.das`'s rows built by interpolation: the nesting bound
 def private built_rows() : array<string> {

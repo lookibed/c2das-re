@@ -254,8 +254,9 @@ token ends the specifier and is read as the next specifier. An enum body (`CLrNe
 `enum_token`) takes any identifier as an enumerator's name, its attributes, `=` opening the value
 in a constant slot, `,` (a trailing one before `}`) and `}`; the enumerator's action binds the name
 after its value is read (`c_lr_enumerator`), before the token after `,` is scanned, so the name is
-ordinary from the next enumerator on and not inside its own value. Not read yet: `struct` and
-`union` specifiers; a declaration holding one differs from the RD parser's.
+ordinary from the next enumerator on and not inside its own value. A `struct` or `union` is read
+the same way without a body; its `{` is not read yet, so a declaration holding a record body
+differs from the RD parser's.
 
 ## Attributes in a declaration {#c-lr-attributes}
 
