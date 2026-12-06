@@ -386,3 +386,57 @@ def test_declaration_attributes(t : T?) {
     t |> equal(null_col_of("void f(int x) \{ switch (x) \{ case 1: __attribute__((fallthrough)); case 2: ; \} \}"), "66")
     t |> equal(null_col_of("void f(int x) \{ switch (x) \{ case 1: __attribute__((fallthrough)) __attribute__((fallthrough)) ; case 2: ; \} \}"), "96")
 }
+
+// every entry of the table of unit `text` spelled, in table order
+def private table_of(text : string; msvc : bool = false) : string {
+    var p : CParser
+    c_parser_open_text(p, text, "t.c", msvc)
+    let u = c_unit(p)
+    return "parse error: {p.err}" if (p.failed)
+    var r = new CIr
+    c_ir_open(*r, msvc ? target_llp64_msvc() : target_lp64_linux(), "")
+    let listed = c_ir_unit(*r, p, u) ? join([for (idx in range(length(r.tu.types))); spelled(r.tu.types, idx)], " ; ") : "error: {r.err}"
+    delete_tu(r.tu)
+    unsafe {
+        delete r
+    }
+    return listed
+}
+
+[test(description = "a declaration with no prototype lists the composite type's parameters, unnamed: a library function clang knows takes the library's prototype, a redeclaration an earlier prototype's")]
+def test_library_composite(t : T?) {
+    t |> equal(subset_of("extern void exit(); void f(int i) \{ exit(i); \}"),
+               "exit:fn(int)(:int) ; f:fn(int)(i:int) ; expr call<void>(FunctionToPointerDecay<fn(int)*>(exit); LValueToRValue<int>(i))")
+    t |> equal(subset_of("int g(int, char *); int g();"), "g:fn(int,char*)(:int,:char*) ; g:fn(int,char*)(:int,:char*)")
+    t |> equal(subset_of("static int strcmp() \{ return -1; \}"), "t__strcmp:fn()() ; return neg<int>(1)")
+}
+
+[test(description = "a C library function clang knows: a declaration with no prototype compatible with the library's takes its prototype; an incompatible one keeps its own type, the library's interned first; a prototype with another integer result converts the library's result on a call; other parameters refused as Dumper A refuses them; a static declaration is no library function")]
+def test_library_redeclarations(t : T?) {
+    t |> equal(subset_of("extern double sqrt(); double f(void) \{ return sqrt(4); \}"),
+               "sqrt:fn(double)(:double) ; f:fn()() ; return call<double>(FunctionToPointerDecay<fn(double)*>(sqrt); IntegralToFloating<double>(4))")
+    t |> equal(subset_of("extern float sqrtf(); float f(void) \{ return sqrtf(4); \}"), "sqrtf:fn()() ; f:fn()() ; return call<float>(FunctionToPointerDecay<fn()*>(sqrtf); 4)")
+    t |> equal(table_of("int strlen(char *);"), "unsigned long ; char ; char* ; fn(char*) ; int ; fn(char*)")
+    t |> equal(table_of("int printf(); int f(void) \{ return printf(\"\"); \}"), "int ; char ; char* ; fn(char*,...) ; fn() ; fn()* ; char[1]")
+    t |> equal(subset_of("int strlen(char *); int f(char *s) \{ return strlen(s); \}"),
+               "strlen:fn(char*)(:char*) ; f:fn(char*)(s:char*) ; return IntegralCast<int>(call<unsigned long>(FunctionToPointerDecay<fn(char*)*>(strlen); LValueToRValue<char*>(s)))")
+    // spec: docs/c-ir-spec.md:19 - Dumper A fails closed on these redeclarations (probes l05_abs_long, l18_printf_nonvar, l21_free_fnptr,
+    // l22_abs_two, l23_abs_double); the value of `strlen` below Dumper A lowers through a wrapper today (probe l19_strlen_fnptr), owed
+    t |> equal(subset_of("int strlen(char *); int (*p)(char *) = strlen;"), "error: t.c:1:40: the C library function 'strlen' redeclared with another result, other than as a callee is not typed yet")
+    t |> equal(subset_of("int abs(long);"), "error: t.c:1:5: 'abs' declared with other parameters than the C library's is not typed yet (C99 6.2.7; Dumper A does not lower it)")
+    t |> equal(subset_of("static int strcmp(); int f(void) \{ return strcmp(); \}"), "t__strcmp:fn()() ; f:fn()() ; return call<int>(FunctionToPointerDecay<fn()*>(t__strcmp); )")
+}
+
+[test(description = "a C library function as clang and Dumper A take it: a declaration with no prototype and another integer result converts the library's result on a call, another result refused as Dumper A refuses it; the dialect's size_t in the merged prototype; a block declaration of the library's type binds it with no declaration of its own, another type refused as Dumper A refuses it; the name of a file-scope object clang's error, a member's or a local's no library function")]
+def test_library_forms(t : T?) {
+    t |> equal(subset_of("int strlen(); int f(char *s) \{ return strlen(s); \}"), "strlen:fn()() ; f:fn(char*)(s:char*) ; return IntegralCast<int>(call<unsigned long>(FunctionToPointerDecay<fn()*>(strlen); LValueToRValue<char*>(s)))")
+    // spec: docs/c-ir-spec.md:19 - Dumper A fails closed on another result and on a block redeclaration of another type (probes l23_abs_double, l31_block_other)
+    t |> equal(subset_of("double abs(int);"), "error: t.c:1:8: 'abs' declared with another result than the C library's, other than one integer for another, is not typed yet (C99 6.2.7; Dumper A does not lower it)")
+    t |> equal(subset_of("void *malloc(); void *f(void) \{ return malloc(10); \}", true), "malloc:fn(unsigned long long)(:unsigned long long) ; f:fn()() ; return call<void*>(FunctionToPointerDecay<fn(unsigned long long)*>(malloc); IntegralCast<unsigned long long>(10))")
+    t |> equal(subset_of("int f(char *s) \{ unsigned long strlen(const char *); return (int)strlen(s); \}"), "f:fn(char*)(s:char*) ; return IntegralCast<int>(call<unsigned long>(FunctionToPointerDecay<fn(char*)*>(strlen); NoOp<char*>(LValueToRValue<char*>(s))))")
+    t |> equal(subset_of("void *memcpy(void *, const void *, unsigned long);", true), "error: t.c:1:7: 'memcpy' declared with other parameters than the C library's is not typed yet (C99 6.2.7; Dumper A does not lower it)")
+    t |> equal(subset_of("int f(void) \{ int abs(long); return 0; \}"), "error: t.c:1:19: 'abs' redeclared in a block with another type than the C library's is not typed yet (C99 6.2.7; Dumper A does not lower it)")
+    t |> equal(subset_of("int abs = 3;"), "error: t.c:1:5: redefinition of 'abs' as different kind of symbol")
+    t |> equal(subset_of("struct S \{ int strlen; \} s; int f(void) \{ int abs = 1; return abs + s.strlen; \}"), "record S ; s:struct S ; f:fn()() ; abs:int=1 ; return binadd<int>(LValueToRValue<int>(abs), LValueToRValue<int>(member<int>(-, -)))")
+    t |> equal(subset_of("extern double sqrt(); double (*p)(double) = sqrt;"), "sqrt:fn(double)(:double) ; p:fn(double)*=FunctionToPointerDecay<fn(double)*>(sqrt)")
+}

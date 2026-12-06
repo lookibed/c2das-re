@@ -1,7 +1,7 @@
 # frontend Architecture - the rest of Dumper A's subset
 
 Companion to `ARCHITECTURE.md` in this folder: the forms of Dumper A's subset beside expressions,
-records, initializers and constants, sections 123-127. Each is written as Dumper A writes it
+records, initializers and constants, sections 123-131. Each is written as Dumper A writes it
 (`converter/ARCHITECTURE_DUMPER.md`); what Dumper A refuses, or where the builder cannot give
 clang's answer, is refused at its place.
 
@@ -103,3 +103,23 @@ A refuses it; clang rejects one on a definition first. The attributes are judged
 any attribute clang does not know convert dropped, where Dumper A refuses `regparm` (its type
 spelling) and `sentinel`. An attributed null statement (`__attribute__((fallthrough));`) stands at
 its `;` (`attributed_end`), as clang puts it.
+
+## 131. C library functions {#c-subset-library}
+
+`LIBRARY_BUILTINS` holds the C library functions clang declares itself: the pinned clang's library
+builtins of C and GNU C (`LIBBUILTIN` with a header) whose prototypes need no header's type
+(`FILE`, `jmp_buf`, `va_list`, `wchar_t` and `_Complex` ones are not in it), spelled for
+`c_builtin_spelled`, `size_t` the dialect's. The unit's first declaration of one, not `static` and
+not a definition, meets the library's type as clang merges it (`c_library_redeclared`), as Dumper
+A lowers it: the library's type itself, or one with no prototype compatible with it (the same
+result, no `...`, every parameter its own promoted type), takes the library's prototype as its
+composite (`extern void exit();` is `void (int)`), its declaration listing those parameters
+unnamed; any other type has the library's interned first, as Dumper A reads it before the
+declaration, and keeps its own, and another integer result (`int strlen(char *)`, `_Bool` aside)
+types each call by the library's result converted to the declared one (`IntegralCast`). A
+prototype with other parameters (a data pointer for a data pointer aside) or another result than
+one integer for another is refused, as Dumper A refuses it; so is the value of a function
+redeclared with another result other than as a callee. A block declaration of one binds the
+library's function with no declaration of its own, as Dumper A binds clang's implicit one, and
+is refused with another type (`c_library_kept`); a file-scope object of a library function's name
+is clang's error, as clang declares the function first.

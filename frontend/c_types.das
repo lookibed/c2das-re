@@ -159,6 +159,7 @@ struct CTypes {
     prior : table<int; int>         //!< an ordinary name declared at file scope, or `extern`, to its (composite) pool type
     prototyped : table<int; bool>   //!< such a name whose function type has a prototype
     library_functions : table<int; int2>    //!< a function the own headers declare: its declaration and init-declarator
+    library_results : table<int; int>       //!< a C library function the unit redeclares with another integer result, to the library's result type
     unit_items : int                //!< the unit's first external declaration
     fold_type : function<(var b : CTypes; var p : CParser; n : int; var v : int64&; var t : int&) : bool> //!< the same with the expression's pool type, unqualified; null for none
     tag_type : function<(var b : CTypes; var p : CParser; n : int) : int> //!< a struct, union or enum specifier's pool type (`c_records.das`); null for none
@@ -264,6 +265,7 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.prior |> clear()
     b.prototyped |> clear()
     b.library_functions |> clear()
+    b.library_results |> clear()
     b.unit_items = -1
     b.aligned_spelled = -1
     b.opaque |> clear()
@@ -746,6 +748,366 @@ def c_builtin_spelled(var b : CTypes; s : string) : int {
         return c_builtin(b, b.tu.target.long_w == 64 ? "unsigned long" : "unsigned long long")
     }
     return c_builtin(b, rest)
+}
+
+// the C library functions clang declares itself, with the prototypes the pinned clang gives them:
+// its library builtins of C and GNU C (`LIBBUILTIN`, a header named) whose types the dialect spells
+// without a header's type (`FILE`, `jmp_buf`, `va_list`, `wchar_t`, `_Complex` aside), in
+// `c_builtin_spelled`'s spellings, and whether each is variadic
+let private LIBRARY_BUILTINS <- {
+    "_Block_object_assign" => ("void", ["void*", "const void*", "const int"], false),
+    "_Block_object_dispose" => ("void", ["const void*", "const int"], false),
+    "_Exit" => ("void", ["int"], false),
+    "__cospi" => ("double", ["double"], false),
+    "__cospif" => ("float", ["float"], false),
+    "__exp10" => ("double", ["double"], false),
+    "__exp10f" => ("float", ["float"], false),
+    "__finite" => ("int", ["double"], false),
+    "__finitef" => ("int", ["float"], false),
+    "__finitel" => ("int", ["long double"], false),
+    "__sinpi" => ("double", ["double"], false),
+    "__sinpif" => ("float", ["float"], false),
+    "__tanpi" => ("double", ["double"], false),
+    "__tanpif" => ("float", ["float"], false),
+    "_exit" => ("void", ["int"], false),
+    "abort" => ("void", array<string>(), false),
+    "abs" => ("int", ["int"], false),
+    "acos" => ("double", ["double"], false),
+    "acosf" => ("float", ["float"], false),
+    "acosh" => ("double", ["double"], false),
+    "acoshf" => ("float", ["float"], false),
+    "acoshl" => ("long double", ["long double"], false),
+    "acosl" => ("long double", ["long double"], false),
+    "aligned_alloc" => ("void*", ["size_t", "size_t"], false),
+    "alloca" => ("void*", ["size_t"], false),
+    "asin" => ("double", ["double"], false),
+    "asinf" => ("float", ["float"], false),
+    "asinh" => ("double", ["double"], false),
+    "asinhf" => ("float", ["float"], false),
+    "asinhl" => ("long double", ["long double"], false),
+    "asinl" => ("long double", ["long double"], false),
+    "atan" => ("double", ["double"], false),
+    "atan2" => ("double", ["double", "double"], false),
+    "atan2f" => ("float", ["float", "float"], false),
+    "atan2l" => ("long double", ["long double", "long double"], false),
+    "atanf" => ("float", ["float"], false),
+    "atanh" => ("double", ["double"], false),
+    "atanhf" => ("float", ["float"], false),
+    "atanhl" => ("long double", ["long double"], false),
+    "atanl" => ("long double", ["long double"], false),
+    "bcmp" => ("int", ["const void*", "const void*", "size_t"], false),
+    "bcopy" => ("void", ["const void*", "void*", "size_t"], false),
+    "bzero" => ("void", ["void*", "size_t"], false),
+    "calloc" => ("void*", ["size_t", "size_t"], false),
+    "cbrt" => ("double", ["double"], false),
+    "cbrtf" => ("float", ["float"], false),
+    "cbrtl" => ("long double", ["long double"], false),
+    "ceil" => ("double", ["double"], false),
+    "ceilf" => ("float", ["float"], false),
+    "ceill" => ("long double", ["long double"], false),
+    "copysign" => ("double", ["double", "double"], false),
+    "copysignf" => ("float", ["float", "float"], false),
+    "copysignl" => ("long double", ["long double", "long double"], false),
+    "cos" => ("double", ["double"], false),
+    "cosf" => ("float", ["float"], false),
+    "cosh" => ("double", ["double"], false),
+    "coshf" => ("float", ["float"], false),
+    "coshl" => ("long double", ["long double"], false),
+    "cosl" => ("long double", ["long double"], false),
+    "erf" => ("double", ["double"], false),
+    "erfc" => ("double", ["double"], false),
+    "erfcf" => ("float", ["float"], false),
+    "erfcl" => ("long double", ["long double"], false),
+    "erff" => ("float", ["float"], false),
+    "erfl" => ("long double", ["long double"], false),
+    "exit" => ("void", ["int"], false),
+    "exp" => ("double", ["double"], false),
+    "exp2" => ("double", ["double"], false),
+    "exp2f" => ("float", ["float"], false),
+    "exp2l" => ("long double", ["long double"], false),
+    "expf" => ("float", ["float"], false),
+    "expl" => ("long double", ["long double"], false),
+    "expm1" => ("double", ["double"], false),
+    "expm1f" => ("float", ["float"], false),
+    "expm1l" => ("long double", ["long double"], false),
+    "fabs" => ("double", ["double"], false),
+    "fabsf" => ("float", ["float"], false),
+    "fabsl" => ("long double", ["long double"], false),
+    "fdim" => ("double", ["double", "double"], false),
+    "fdimf" => ("float", ["float", "float"], false),
+    "fdiml" => ("long double", ["long double", "long double"], false),
+    "finite" => ("int", ["double"], false),
+    "finitef" => ("int", ["float"], false),
+    "finitel" => ("int", ["long double"], false),
+    "floor" => ("double", ["double"], false),
+    "floorf" => ("float", ["float"], false),
+    "floorl" => ("long double", ["long double"], false),
+    "fma" => ("double", ["double", "double", "double"], false),
+    "fmaf" => ("float", ["float", "float", "float"], false),
+    "fmal" => ("long double", ["long double", "long double", "long double"], false),
+    "fmax" => ("double", ["double", "double"], false),
+    "fmaxf" => ("float", ["float", "float"], false),
+    "fmaximum_num" => ("double", ["double", "double"], false),
+    "fmaximum_numf" => ("float", ["float", "float"], false),
+    "fmaximum_numl" => ("long double", ["long double", "long double"], false),
+    "fmaxl" => ("long double", ["long double", "long double"], false),
+    "fmin" => ("double", ["double", "double"], false),
+    "fminf" => ("float", ["float", "float"], false),
+    "fminimum_num" => ("double", ["double", "double"], false),
+    "fminimum_numf" => ("float", ["float", "float"], false),
+    "fminimum_numl" => ("long double", ["long double", "long double"], false),
+    "fminl" => ("long double", ["long double", "long double"], false),
+    "fmod" => ("double", ["double", "double"], false),
+    "fmodf" => ("float", ["float", "float"], false),
+    "fmodl" => ("long double", ["long double", "long double"], false),
+    "free" => ("void", ["void*"], false),
+    "frexp" => ("double", ["double", "int*"], false),
+    "frexpf" => ("float", ["float", "int*"], false),
+    "frexpl" => ("long double", ["long double", "int*"], false),
+    "hypot" => ("double", ["double", "double"], false),
+    "hypotf" => ("float", ["float", "float"], false),
+    "hypotl" => ("long double", ["long double", "long double"], false),
+    "ilogb" => ("int", ["double"], false),
+    "ilogbf" => ("int", ["float"], false),
+    "ilogbl" => ("int", ["long double"], false),
+    "index" => ("char*", ["const char*", "int"], false),
+    "isalnum" => ("int", ["int"], false),
+    "isalpha" => ("int", ["int"], false),
+    "isblank" => ("int", ["int"], false),
+    "iscntrl" => ("int", ["int"], false),
+    "isdigit" => ("int", ["int"], false),
+    "isgraph" => ("int", ["int"], false),
+    "islower" => ("int", ["int"], false),
+    "isprint" => ("int", ["int"], false),
+    "ispunct" => ("int", ["int"], false),
+    "isspace" => ("int", ["int"], false),
+    "isupper" => ("int", ["int"], false),
+    "isxdigit" => ("int", ["int"], false),
+    "labs" => ("long", ["long"], false),
+    "ldexp" => ("double", ["double", "int"], false),
+    "ldexpf" => ("float", ["float", "int"], false),
+    "ldexpl" => ("long double", ["long double", "int"], false),
+    "lgamma" => ("double", ["double"], false),
+    "lgammaf" => ("float", ["float"], false),
+    "lgammal" => ("long double", ["long double"], false),
+    "llabs" => ("long long", ["long long"], false),
+    "llrint" => ("long long", ["double"], false),
+    "llrintf" => ("long long", ["float"], false),
+    "llrintl" => ("long long", ["long double"], false),
+    "llround" => ("long long", ["double"], false),
+    "llroundf" => ("long long", ["float"], false),
+    "llroundl" => ("long long", ["long double"], false),
+    "log" => ("double", ["double"], false),
+    "log10" => ("double", ["double"], false),
+    "log10f" => ("float", ["float"], false),
+    "log10l" => ("long double", ["long double"], false),
+    "log1p" => ("double", ["double"], false),
+    "log1pf" => ("float", ["float"], false),
+    "log1pl" => ("long double", ["long double"], false),
+    "log2" => ("double", ["double"], false),
+    "log2f" => ("float", ["float"], false),
+    "log2l" => ("long double", ["long double"], false),
+    "logb" => ("double", ["double"], false),
+    "logbf" => ("float", ["float"], false),
+    "logbl" => ("long double", ["long double"], false),
+    "logf" => ("float", ["float"], false),
+    "logl" => ("long double", ["long double"], false),
+    "lrint" => ("long", ["double"], false),
+    "lrintf" => ("long", ["float"], false),
+    "lrintl" => ("long", ["long double"], false),
+    "lround" => ("long", ["double"], false),
+    "lroundf" => ("long", ["float"], false),
+    "lroundl" => ("long", ["long double"], false),
+    "malloc" => ("void*", ["size_t"], false),
+    "memalign" => ("void*", ["size_t", "size_t"], false),
+    "memccpy" => ("void*", ["void*", "const void*", "int", "size_t"], false),
+    "memchr" => ("void*", ["const void*", "int", "size_t"], false),
+    "memcmp" => ("int", ["const void*", "const void*", "size_t"], false),
+    "memcpy" => ("void*", ["void*", "const void*", "size_t"], false),
+    "memmove" => ("void*", ["void*", "const void*", "size_t"], false),
+    "mempcpy" => ("void*", ["void*", "const void*", "size_t"], false),
+    "memset" => ("void*", ["void*", "int", "size_t"], false),
+    "modf" => ("double", ["double", "double*"], false),
+    "modff" => ("float", ["float", "float*"], false),
+    "modfl" => ("long double", ["long double", "long double*"], false),
+    "nan" => ("double", ["const char*"], false),
+    "nanf" => ("float", ["const char*"], false),
+    "nanl" => ("long double", ["const char*"], false),
+    "nearbyint" => ("double", ["double"], false),
+    "nearbyintf" => ("float", ["float"], false),
+    "nearbyintl" => ("long double", ["long double"], false),
+    "nextafter" => ("double", ["double", "double"], false),
+    "nextafterf" => ("float", ["float", "float"], false),
+    "nextafterl" => ("long double", ["long double", "long double"], false),
+    "nexttoward" => ("double", ["double", "long double"], false),
+    "nexttowardf" => ("float", ["float", "long double"], false),
+    "nexttowardl" => ("long double", ["long double", "long double"], false),
+    "pow" => ("double", ["double", "double"], false),
+    "powf" => ("float", ["float", "float"], false),
+    "powl" => ("long double", ["long double", "long double"], false),
+    "printf" => ("int", ["const char*"], true),
+    "realloc" => ("void*", ["void*", "size_t"], false),
+    "remainder" => ("double", ["double", "double"], false),
+    "remainderf" => ("float", ["float", "float"], false),
+    "remainderl" => ("long double", ["long double", "long double"], false),
+    "remquo" => ("double", ["double", "double", "int*"], false),
+    "remquof" => ("float", ["float", "float", "int*"], false),
+    "remquol" => ("long double", ["long double", "long double", "int*"], false),
+    "rindex" => ("char*", ["const char*", "int"], false),
+    "rint" => ("double", ["double"], false),
+    "rintf" => ("float", ["float"], false),
+    "rintl" => ("long double", ["long double"], false),
+    "round" => ("double", ["double"], false),
+    "roundeven" => ("double", ["double"], false),
+    "roundevenf" => ("float", ["float"], false),
+    "roundevenl" => ("long double", ["long double"], false),
+    "roundf" => ("float", ["float"], false),
+    "roundl" => ("long double", ["long double"], false),
+    "scalbln" => ("double", ["double", "long"], false),
+    "scalblnf" => ("float", ["float", "long"], false),
+    "scalblnl" => ("long double", ["long double", "long"], false),
+    "scalbn" => ("double", ["double", "int"], false),
+    "scalbnf" => ("float", ["float", "int"], false),
+    "scalbnl" => ("long double", ["long double", "int"], false),
+    "scanf" => ("int", ["const char* restrict"], true),
+    "sin" => ("double", ["double"], false),
+    "sincos" => ("void", ["double", "double*", "double*"], false),
+    "sincosf" => ("void", ["float", "float*", "float*"], false),
+    "sincosl" => ("void", ["long double", "long double*", "long double*"], false),
+    "sinf" => ("float", ["float"], false),
+    "sinh" => ("double", ["double"], false),
+    "sinhf" => ("float", ["float"], false),
+    "sinhl" => ("long double", ["long double"], false),
+    "sinl" => ("long double", ["long double"], false),
+    "snprintf" => ("int", ["char* restrict", "size_t", "const char* restrict"], true),
+    "sprintf" => ("int", ["char* restrict", "const char* restrict"], true),
+    "sqrt" => ("double", ["double"], false),
+    "sqrtf" => ("float", ["float"], false),
+    "sqrtl" => ("long double", ["long double"], false),
+    "sscanf" => ("int", ["const char* restrict", "const char* restrict"], true),
+    "stpcpy" => ("char*", ["char*", "const char*"], false),
+    "stpncpy" => ("char*", ["char*", "const char*", "size_t"], false),
+    "strcasecmp" => ("int", ["const char*", "const char*"], false),
+    "strcat" => ("char*", ["char*", "const char*"], false),
+    "strchr" => ("char*", ["const char*", "int"], false),
+    "strcmp" => ("int", ["const char*", "const char*"], false),
+    "strcpy" => ("char*", ["char*", "const char*"], false),
+    "strcspn" => ("size_t", ["const char*", "const char*"], false),
+    "strdup" => ("char*", ["const char*"], false),
+    "strerror" => ("char*", ["int"], false),
+    "strlcat" => ("size_t", ["char*", "const char*", "size_t"], false),
+    "strlcpy" => ("size_t", ["char*", "const char*", "size_t"], false),
+    "strlen" => ("size_t", ["const char*"], false),
+    "strncasecmp" => ("int", ["const char*", "const char*", "size_t"], false),
+    "strncat" => ("char*", ["char*", "const char*", "size_t"], false),
+    "strncmp" => ("int", ["const char*", "const char*", "size_t"], false),
+    "strncpy" => ("char*", ["char*", "const char*", "size_t"], false),
+    "strndup" => ("char*", ["const char*", "size_t"], false),
+    "strpbrk" => ("char*", ["const char*", "const char*"], false),
+    "strrchr" => ("char*", ["const char*", "int"], false),
+    "strspn" => ("size_t", ["const char*", "const char*"], false),
+    "strstr" => ("char*", ["const char*", "const char*"], false),
+    "strtod" => ("double", ["const char*", "char**"], false),
+    "strtof" => ("float", ["const char*", "char**"], false),
+    "strtok" => ("char*", ["char*", "const char*"], false),
+    "strtol" => ("long", ["const char*", "char**", "int"], false),
+    "strtold" => ("long double", ["const char*", "char**"], false),
+    "strtoll" => ("long long", ["const char*", "char**", "int"], false),
+    "strtoul" => ("unsigned long", ["const char*", "char**", "int"], false),
+    "strtoull" => ("unsigned long long", ["const char*", "char**", "int"], false),
+    "strxfrm" => ("size_t", ["char*", "const char*", "size_t"], false),
+    "tan" => ("double", ["double"], false),
+    "tanf" => ("float", ["float"], false),
+    "tanh" => ("double", ["double"], false),
+    "tanhf" => ("float", ["float"], false),
+    "tanhl" => ("long double", ["long double"], false),
+    "tanl" => ("long double", ["long double"], false),
+    "tgamma" => ("double", ["double"], false),
+    "tgammaf" => ("float", ["float"], false),
+    "tgammal" => ("long double", ["long double"], false),
+    "tolower" => ("int", ["int"], false),
+    "toupper" => ("int", ["int"], false),
+    "trunc" => ("double", ["double"], false),
+    "truncf" => ("float", ["float"], false),
+    "truncl" => ("long double", ["long double"], false)
+}
+
+//! The pool function type clang's implicit declaration gives C library function `sym` when a
+//! declaration of it, not `static`, is the first the unit makes (no own header declares it
+//! either); -1 otherwise.
+def c_library_function(var b : CTypes; var p : CParser; sym : int) : int {
+    return -1 if (key_exists(b.prior, sym) || key_exists(b.library_functions, sym))
+    var t = -1
+    get(LIBRARY_BUILTINS, c_symbol_text(p.unit, sym)) $(proto) {
+        var params <- [for (q in proto._1); c_builtin_spelled(b, q)]
+        t = function_of(b, c_builtin_spelled(b, proto._0), params, proto._2)
+    }
+    return t
+}
+
+//! Whether a declaration of pool type `own`, `proto` when it has a prototype, leaves C library
+//! function type `lib` (`c_library_function`) the library's as clang merges it: the library's type
+//! itself, or no prototype compatible with it (the same result, no `...`, every parameter its own
+//! promoted type), whose composite is the library's prototype (`extern void exit();` is `void (int)`).
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-library")]
+def c_library_kept(var b : CTypes; own, lib : int; proto : bool) : bool {
+    return true if (b.unqualified[own] == lib)
+    return false if (proto)
+    assume lt = b.pool[lib]
+    var compatible = !lt.variadic && b.unqualified[b.pool[b.unqualified[own]].ret] == b.unqualified[lt.ret]
+    for (q in lt.params) {
+        let u = b.unqualified[q]
+        compatible = compatible && c_promoted(b, u) == u
+    }
+    return compatible
+}
+
+//! A file-scope declaration of C library function `sym` of pool type `own`, `proto` when it has a
+//! prototype, against the library's type `lib` (`c_library_function`), as clang merges it and
+//! Dumper A lowers it: one `c_library_kept` keeps takes the library's type as its composite; any
+//! other has the library's type interned first, as Dumper A reads it before the declaration, and
+//! keeps its own, and another integer result than the library's (`_Bool` aside) records the
+//! library's for its calls (`library_results`). False with the error set where Dumper A fails: a
+//! prototype with other parameters (a data pointer for a data pointer aside) or `...`, or another
+//! result than one integer for another.
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-library")]
+def c_library_redeclared(var b : CTypes; var p : CParser; sym, own, lib : int; proto : bool; tok : int) : bool {
+    if (c_library_kept(b, own, lib, proto)) {
+        if (b.unqualified[own] != lib) {
+            b.prior[sym] = lib
+            b.prototyped[sym] = true
+        }
+        return true
+    }
+    assume lt = b.pool[lib]
+    assume ot = b.pool[b.unqualified[own]]
+    let name = c_symbol_text(p.unit, sym)
+    var same_params = ot.variadic == lt.variadic && length(ot.params) == length(lt.params)
+    for (q, l in ot.params, lt.params) {
+        same_params = same_params && (b.unqualified[q] == b.unqualified[l] || (data_pointer(b, q) && data_pointer(b, l)))
+    }
+    if (proto && !same_params) {
+        refuse(b, p, tok, "'{name}' declared with other parameters than the C library's", " (C99 6.2.7; Dumper A does not lower it)")
+        return false
+    }
+    let ret_o = b.unqualified[ot.ret]
+    let ret_l = b.unqualified[lt.ret]
+    let integers = b.pool[ret_o].k == "int" && b.pool[ret_l].k == "int" && b.pool[ret_o].spell != "_Bool"
+    if (ret_o != ret_l && !integers) {
+        refuse(b, p, tok, "'{name}' declared with another result than the C library's, other than one integer for another,", " (C99 6.2.7; Dumper A does not lower it)")
+        return false
+    }
+    c_types_use(b, lib)
+    if (ret_o != ret_l) {
+        b.library_results[sym] = ret_l
+    }
+    return true
+}
+
+// whether pool type `t` is a pointer to an object type
+def private data_pointer(b : CTypes; t : int) : bool {
+    let u = b.unqualified[t]
+    return b.pool[u].k == "ptr" && b.pool[b.unqualified[b.pool[u].to]].k != "func"
 }
 
 def private function_of(var b : CTypes; ret : int; var params : array<int>; variadic : bool) : int {

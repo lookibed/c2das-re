@@ -1542,7 +1542,9 @@ def private sizeof_node(var r : CIr; var p : CParser; of_t : int; var operand : 
 // a call of `fn`, by name the identifier `sym` (-1 for another callee), with the argument nodes
 // `n_args` (a list) at token `tok`: the callee read, each
 // argument converted to its parameter's type, or, past the parameters or with no prototype, by the
-// default argument promotions; an old-style definition's call to its promoted parameter types
+// default argument promotions; an old-style definition's call to its promoted parameter types; a
+// C library function redeclared with another integer result typed by the library's, converted to
+// the declared one
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-slots")]
 def private call(var r : CIr; var p : CParser; var fn : CirExpr?; n_args, tok, sym : int) : CirExpr? {
     var old_style = -1
@@ -1606,9 +1608,23 @@ def private call(var r : CIr; var p : CParser; var fn : CirExpr?; n_args, tok, s
         x.args |> push(a)
         arg = p.ast.nodes[arg].next
     }
-    if ((custom || va_lists) && !builtin_operands(r, p, c_symbol_text(p.unit, sym), x, tok)) {
+    return finished_call(r, p, x, sym, custom || va_lists, tok)
+}
+
+// call `x` of the identifier `sym` (-1 for another callee) at token `tok` checked and finished: a
+// builtin clang checks itself (`checked`) its operands' checks, a C library function redeclared with
+// another result the library's result converted to the declared one; null with the error set
+def private finished_call(var r : CIr; var p : CParser; var x : CirExpr?; sym : int; checked : bool; tok : int) : CirExpr? {
+    if (checked && !builtin_operands(r, p, c_symbol_text(p.unit, sym), x, tok)) {
         delete_expr(x)
         return null
+    }
+    let library_ret = sym >= 0 ? r.library_results?[sym] ?? -1 : -1
+    if (library_ret >= 0) {
+        // clang calls the library's function: its result, converted to the declared type
+        let declared = x.t
+        x.t = library_ret
+        return cast_node(x, declared, "IntegralCast")
     }
     return x
 }
@@ -1844,6 +1860,9 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     }
     if (id.builtin && !callee) {
         c_refuse(r, p, tok, "the builtin '{name}' other than as a callee")
+        return null
+    } elif (!callee && key_exists(r.library_results, sym)) {
+        c_refuse(r, p, tok, "the C library function '{name}' redeclared with another result, other than as a callee")
         return null
     } elif (!id.is_function && (starts_with(name, "__start_") || starts_with(name, "__stop_")) && !key_exists(r.defined_names, name)) {
         c_refuse(r, p, tok, "the section bound '{name}', which the linker defines,")

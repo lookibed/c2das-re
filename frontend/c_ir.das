@@ -466,13 +466,23 @@ def private collect_file_scope_names(var r : CIr; var p : CParser; u : int) {
 // typedef) at token `tok`, `local` in a block: its composite with the declarations of the name
 // before it (`c_linked`) bound in its scope, so a block prototype converts the calls there; its
 // type, then its parameters, and its declaration, unless a block declaration of a name declared
-// before, which adds nothing
+// before, which adds nothing; a C library function's, not `static`, merged with the library's as
+// clang merges it (`c_library_redeclared`), one in a block binding the library's unless it is
+// refused as Dumper A refuses it
 def private function_declaration(var r : CIr; var p : CParser; sym, spelled, f : int; local, is_static : bool; at : CirLoc; tok : int) : bool {
     if (local && is_static) {
         c_reject(r, p, tok, "a function declared in a block with static storage")
         return false
     }
-    let t = c_linked(r, p, spelled, sym, f, tok)
+    let lib = is_static ? -1 : c_library_function(r, p, sym)
+    // clang and Dumper A place a library redeclaration at its name
+    let lib_tok = name_tok(p, f, tok)
+    if (lib >= 0 && local && !c_library_kept(r, spelled, lib, c_has_prototype(p, f))) {
+        c_refuse(r, p, lib_tok, "'{c_symbol_text(p.unit, sym)}' redeclared in a block with another type than the C library's", " (C99 6.2.7; Dumper A does not lower it)")
+        return false
+    }
+    return false if (lib >= 0 && !local && !c_library_redeclared(r, p, sym, spelled, lib, c_has_prototype(p, f), lib_tok))
+    let t = c_linked(r, p, lib >= 0 && local ? lib : spelled, sym, f, tok)
     return false if (t < 0)
     let name = c_symbol_text(p.unit, sym)
     let linked = linkage_name(r, p, name, is_static, false, tok)
@@ -480,7 +490,8 @@ def private function_declaration(var r : CIr; var p : CParser; sym, spelled, f :
     var fid = function_id(r, p, sym, t, f)
     fid.name = linked
     c_ir_bind(r, sym, fid)
-    return true if (local && key_exists(r.declared, sym))
+    // a block declaration of a C library function binds clang's implicit one, which writes no declaration
+    return true if (local && (lib >= 0 || key_exists(r.declared, sym)))
     var cd = new CirDecl(k = "func", name = linked, c_name = name, t = c_types_use(r, t), is_static = key_exists(r.linkage_names, name), loc = at)
     r.declared[sym] = true
     var unused : array<CirExpr?>
@@ -488,16 +499,29 @@ def private function_declaration(var r : CIr; var p : CParser; sym, spelled, f :
         delete_decl(cd)
         return false
     }
+    if (empty(cd.params) && !c_has_prototype(p, f)) {
+        // a declaration with no prototype lists the composite type's parameters, unnamed, as
+        // Dumper A reads them off clang's type
+        cd.params |> reserve(length(r.pool[r.unqualified[t]].params))
+        for (q in r.pool[r.unqualified[t]].params) {
+            cd.params |> push(CirParam(name = "", t = c_types_use(r, q)))
+        }
+    }
     r.tu.decls |> push(cd)
     return true
 }
 
 // the pool type of object declarator `id` of pool type `t`: at file scope or `extern`, the
-// composite with the declarations of its name before it; a tentative definition's array of unknown
-// size completed
+// composite with the declarations of its name before it, clang's error for a C library function's
+// name it declares first; a tentative definition's array of unknown size completed
 def private object_type(var r : CIr; var p : CParser; t, id : int; local, is_extern : bool) : int {
     let sym = c_declarator_name(p.ast, p.ast.nodes[id].a)
     var typed = t
+    if ((!local || is_extern) && c_library_function(r, p, sym) >= 0) {
+        // clang declares the library function itself before the unit's first declaration of it
+        c_clang_error(r, c_where(p.unit, p.ast.nodes[id].tok), "redefinition of '{c_symbol_text(p.unit, sym)}' as different kind of symbol")
+        return -1
+    }
     if (!local || is_extern) {
         typed = c_linked(r, p, typed, sym, -1, p.ast.nodes[id].tok)
         return -1 if (typed < 0)
