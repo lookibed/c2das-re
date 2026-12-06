@@ -590,3 +590,35 @@ def test_lr_decl_allocations(t : T?) {
         t |> success(a.read, slice(text, 0, 40))
     }
 }
+
+// inputs cut where a prefix ends (`c_parse_prefix`): the constructs the end closes
+let private PREFIX_ROWS = fixed_array(
+    "int x", "int x, y", "int a[3", "int a[3][", "int f(int a", "int f(int a,", "int x = (1", "int x = f(1",
+    "int x = f(1,", "int x = a[1", "int x = \{1", "int x = \{1,", "int x = \{ \{1", "struct S \{ int a", "struct S \{ int a;",
+    "enum E \{ A", "enum E \{ A,", "int x = sizeof(int", "int (*fp)(int", "int x;")
+
+// `text` read as a prefix by the RD parser or the LR grammar, in `decls`' form
+def private prefix_decls(text : string; lr : bool) : string {
+    var p : CLrParser
+    opened(p.lexer.cp, text, false)
+    p.lexer.cp.prefix = true
+    let d = lr ? c_lr_declaration(p) : c_declaration(p.lexer.cp)
+    let side = c_side_dump(p.lexer.cp)
+    return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "pos={p.lexer.cp.pos}\n{c_tree_dump(p.lexer.cp.ast, d)}\n{side}"
+}
+
+[test(description = "declarations read as a prefix the end closes: the LR entry against the RD parser, logged")]
+def test_lr_decl_prefix(t : T?) {
+    var equal_rows = 0
+    for (text in PREFIX_ROWS) {
+        let rd = prefix_decls(text, false)
+        let lr = prefix_decls(text, true)
+        if (rd == lr) {
+            equal_rows++
+        } else {
+            to_log(LOG_INFO, "S4B-PREFIX-DIFF {text}\n  rd: {slice(replace(rd, "\n", " | "), 0, 260)}\n  lr: {slice(replace(lr, "\n", " | "), 0, 260)}\n")
+        }
+    }
+    to_log(LOG_INFO, "S4B-PREFIX {equal_rows}/{length(PREFIX_ROWS)}\n")
+    t |> success(true, "logged")
+}
