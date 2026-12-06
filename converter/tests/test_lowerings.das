@@ -4338,6 +4338,11 @@ def test_const_shift(t : T?) {
         check_fixture(t, "p9_fold_typeof_nan", text)
         has_text(t, text, "p9_fold_typeof_nan__n : double = unsafe(reinterpret<double>(0x7ff8000000000000ul))\n")
     }
+    t |> run("a static signaling NaN `double` keeps its quiet bit clear (`__builtin_nans`, a payload, a negation, a list item), an operation on it is quiet, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_nans", text)
+        has_text(t, text, "p9_fold_nans__a : double = unsafe(reinterpret<double>(0x7ff4000000000000ul))\n")
+    }
     t |> run("a `long double` static folds as the `double` it is (docs/c-ir-spec.md:65) in every FENV_ROUND mode, as the `-mlong-double-64` native build gives: `1.0L / 3.0L` upward 0.33333333333333337, not the 80-bit fold's 0.33333333333333331") @(t : T?) {
         let name = "p9_fold_long_double"
         let want = native_run(default_clang(), ["-w", CLANG_DIALECT, "-mlong-double-64", "-lm"], "{FIXTURES}/{name}.c", path_join(work_root, "{name}_native"), 60.0, array<string>())

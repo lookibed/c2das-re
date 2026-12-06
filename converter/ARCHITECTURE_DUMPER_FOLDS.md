@@ -51,7 +51,11 @@ A NaN or infinite fold is written as das compiles it, with clang's bits: an infi
 module's `HUGE_VAL`, a NaN `reinterpret` of its bits (the emitter's `non_finite`); `0.0 / 0.0`
 folds to the positive quiet NaN where the hardware's division gives the negative one. A node whose
 value is a NaN is written as clang's fold even where das's own evaluation gives the same bits: das
-compiles `NaN * -1.0` as a negation, which flips the sign clang's fold keeps.
+compiles `NaN * -1.0` as a negation, which flips the sign clang's fold keeps. The C-IR literal of a
+NaN is `nan(0xp)` of its payload, read back by strtod, and of a signaling one, its quiet bit clear,
+`nans(0xp)` (`signaling_nan_bits`: strtod reads every NaN quiet); a `float` NaN is narrowed to its
+bits by hand, as the hardware's narrowing would quiet it. Clang's evaluator hands libclang a `float`
+fold widened to `double`, quieted, so a signaling `float` NaN reaches the dump quiet.
 
 ### An integer static initializer is clang's fold where das computes another value {#integer-folds}
 

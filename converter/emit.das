@@ -1057,7 +1057,8 @@ def private literal(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : E
     let spelled = das_type(em, tu, x.t, loc)
     if (x.e == "float_lit") {
         let text = unsafe(reinterpret<uint8?>(x.v))
-        let v = unsafe(crt::strtod(text, null))
+        var bits = 0ul
+        let v = signaling_nan_bits(x.v, bits) ? unsafe(reinterpret<double>(bits)) : unsafe(crt::strtod(text, null))
         if (!is_finite(v)) {
             return non_finite(em, v, spelled == "float")
         }
@@ -1097,7 +1098,9 @@ def private non_finite(var em : Emitter; v : double; single : bool) : Em {
         let inf = single ? "float(crt::HUGE_VAL)" : "crt::HUGE_VAL"
         return v < 0.0lf ? value("-{inf}", PREC_UNARY) : value(inf, PREC_PRIMARY)
     }
-    let bits = single ? "{unsafe(reinterpret<uint>(float(v)))}u" : "{unsafe(reinterpret<uint64>(v))}ul"
+    // a `float` NaN's bits narrowed by hand: the hardware's narrowing sets a signaling NaN's quiet bit
+    let wide = unsafe(reinterpret<uint64>(v))
+    let bits = single ? "{uint(((wide >> 32ul) & 0x80000000ul) | 0x7f800000ul | ((wide >> 29ul) & 0x7ffffful))}u" : "{wide}ul"
     return value("unsafe(reinterpret<{single ? "float" : "double"}>({bits}))", PREC_PRIMARY)
 }
 

@@ -2035,8 +2035,9 @@ def private default_value(var d : Dumper; x : CirExpr?; var v : ContextValue&) :
     let ty & = unsafe(d.tu.types[x.t])
     let single = ty.k == "float" && ty.w == 32
     if (x.e == "float_lit") {
-        let f = unsafe(crt::strtod(unsafe(reinterpret<uint8?>(x.v)), null))
-        v = ContextValue(k = CV_FLOAT, f = single ? double(float(f)) : f)
+        var bits = 0ul
+        let f = signaling_nan_bits(x.v, bits) ? unsafe(reinterpret<double>(bits)) : unsafe(crt::strtod(unsafe(reinterpret<uint8?>(x.v)), null))
+        v = ContextValue(k = CV_FLOAT, f = single && !is_nan(f) ? double(float(f)) : f)
         return true
     } elif (x.e == "int_lit") {
         // an unsigned literal past `int64` holds its bits
@@ -5426,9 +5427,10 @@ def private hex_float(decimal : string) : string {
 // `v` in C's hexadecimal floating spelling (`%a`), a NaN as `nan(<payload>)`
 def private hex_of(v : double) : string {
     if (is_nan(v)) {
-        // strtod reads a NaN's payload back from `nan(0x...)`, its sign from `-`
+        // strtod reads a quiet NaN's payload back from `nan(0xp)`, its sign from `-`; a signaling
+        // one, its quiet bit clear, is `nans(0xp)` (`signaling_nan_bits`)
         let bits = bits_of(v)
-        return "{(bits >> 63ul) != 0ul ? "-" : ""}nan({bits & 0x7fffffffffffful})"
+        return "{(bits >> 63ul) != 0ul ? "-" : ""}{(bits & 0x8000000000000ul) != 0ul ? "nan" : "nans"}({bits & 0x7fffffffffffful})"
     }
     var buf : uint8[64]
     var out = unsafe(addr(buf[0]))
