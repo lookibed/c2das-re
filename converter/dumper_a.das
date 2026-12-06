@@ -2180,10 +2180,6 @@ def private default_conversion(ty : CirType; a : ContextValue; var v : ContextVa
     } elif (ty.k == "int" && a.k == CV_FLOAT && a.f > -9.2e18lf && a.f < 9.2e18lf) {
         v = ContextValue(k = CV_INT, i = int64(a.f))
         return true
-    } elif (ty.k == "int" && a.k == CV_FLOAT && !ty.is_signed && ty.w >= 64 && a.f >= 9.2e18lf && a.f < 18446744073709551616.0lf) {
-        // a `uint64` past `int64` holds its bits
-        v = ContextValue(k = CV_INT, i = int64(uint64(a.f)))
-        return true
     } elif (ty.k == "int" && a.k == CV_INT) {
         v = ContextValue(k = CV_INT, i = held_in(ty, a.i))
         return true

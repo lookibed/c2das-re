@@ -24,7 +24,7 @@ with `-mlong-double-64` gives).
 The dump of a static initializer evaluates each node's C-IR as the program will, in the default
 mode (`default_value`: literals, `sizeof`, negation, the four operations and comparisons of
 floating operands, conversions to and from floating types, an integer past 2^53 or a value past
-`int64` not read, a `uint64` read up to 2^64), and writes clang's fold as a literal only where the
+`int64` not read), and writes clang's fold as a literal only where the
 two differ, or, where the evaluation reads no value, in a unit that spells `FENV_ROUND` (in a file
 of a static variable or any program file included). A unit without the pragma folds in the default
 mode, so its initializers keep their expressions, with three exceptions in any unit: a NaN; a
