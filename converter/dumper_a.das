@@ -2680,6 +2680,8 @@ def private place_entry_sizes(var d : Dumper; path : string; fn_at : int; var pe
         }
         return
     }
+    let room = length(d.entry_sizes[path]) + length(pending)
+    d.entry_sizes[path] |> reserve(room)
     for (size in pending) {
         d.entry_sizes[path] |> emplace(size)
     }
@@ -2687,21 +2689,35 @@ def private place_entry_sizes(var d : Dumper; path : string; fn_at : int; var pe
 
 // the identifiers (and numbers) of C text `text` added to `words`
 def private add_words(var words : table<string>; text : string) {
-    var start = -1
-    var i = 0
-    for (ch in text) {
-        let word_char = is_alnum(ch) || ch == '_'
-        if (word_char && start < 0) {
-            start = i
-        } elif (!word_char && start >= 0) {
-            words |> insert(slice(text, start, i))
-            start = -1
+    peek_data(text) $(view) {
+        var start = -1
+        for (i in range(length(view))) {
+            let word_char = is_word_byte(int(view[i]))
+            if (word_char && start < 0) {
+                start = i
+            } elif (!word_char && start >= 0) {
+                words |> insert(slice(view, start, i))
+                start = -1
+            }
         }
-        i++
+        if (start >= 0) {
+            words |> insert(slice(view, start, length(view)))
+        }
     }
-    if (start >= 0) {
-        words |> insert(slice(text, start))
+}
+
+// whether byte `ch` can stand in a C identifier or number
+def private is_word_byte(ch : int) : bool => is_alnum(ch) || ch == '_'
+
+// the length of the identifier `text` starts with
+def private word_length(text : string) : int {
+    var end = 0
+    peek_data(text) $(view) {
+        while (end < length(view) && is_word_byte(int(view[end]))) {
+            end++
+        }
     }
+    return end
 }
 
 // whether file text `text` holds, between offsets `from` and `to` (a definition's start and its
@@ -2721,10 +2737,7 @@ def private macro_redefined_in_body(text : string; from, to : int; earlier, size
         let verb = starts_with(rest, "define") ? "define" : starts_with(rest, "undef") ? "undef" : ""
         continue if (empty(verb))
         let after = strip_left(slice(rest, length(verb)))
-        var end = 0
-        while (end < length(after) && (is_alnum(character_at(after, end)) || character_at(after, end) == '_')) {
-            end++
-        }
+        let end = word_length(after)
         continue if (end == 0)
         let name = slice(after, 0, end)
         if (verb == "define") {
@@ -2741,7 +2754,7 @@ def private macro_redefined_in_body(text : string; from, to : int; earlier, size
     while (!empty(work)) {
         let w = work[length(work) - 1]
         work |> pop()
-        var spelled : table<string>
+        var inscope spelled : table<string>
         add_words(spelled, bodies?[w] ?? "")
         for (b in keys(spelled)) {
             if (!key_exists(closure, b)) {
@@ -3178,11 +3191,11 @@ def private yaml_quoted(text : string) : string {
         for (i in range(length(bytes))) {
             let ch = int(bytes[i])
             continue if (ch != '"' && ch != '\\' && ch >= 0x20 && ch != 0x7f)
-            parts |> push(slice(text, start, i))
+            parts |> push(slice(bytes, start, i))
             parts |> push(ch == '"' ? "\\\"" : ch == '\\' ? "\\\\" : "\\x{fmt(":02x", ch)}")
             start = i + 1
         }
-        parts |> push(slice(text, start))
+        parts |> push(slice(bytes, start, length(bytes)))
     }
     return "\"{join(parts, "")}\""
 }

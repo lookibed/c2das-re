@@ -331,7 +331,8 @@ def msvc_prints(t : T?; name, source, want : string) {
     t |> equal(res.ok, true, "{name}: {res.error}")
     return if (!res.ok)
     var out : string
-    t |> equal(run_tier(res.das_path, "interp", path_join(work_root, "msvc_{name}"), out, CONVERTED_MODULES, 600.0), 0, out)
+    let rc = run_tier(res.das_path, "interp", path_join(work_root, "msvc_{name}"), out, CONVERTED_MODULES, 600.0)
+    t |> equal(rc, 0, out)
     t |> equal(out, want, name)
 }
 
@@ -379,10 +380,7 @@ def test_startup_section_segments(t : T?) {
     }
     // converting: the C-IR equals the unit's with the pragma lines blank (msvc builds no native here)
     let kept = "{k}#pragma data_seg(\".mine\")\nvoid (*a)(void) = k;\n#pragma data_seg()\n#pragma data_seg(\".CRT$XCU\")\n#pragma data_seg()\nvoid (*b)(void) = k;\n#pragma data_seg(push, \".CRT$XCU\")\n#pragma data_seg(pop)\nvoid (*c)(void) = k;\n#pragma bss_seg(\".CRT$XCU\")\nvoid (*e)(void);\n#pragma bss_seg()\n#pragma code_seg(\".CRT$XCU\")\nvoid h(void) \{ \}\n#pragma code_seg()\n#pragma init_seg(\".CRT$XCU\")\nint main(void) \{ a(); h(); return 42; \}\n"
-    var blank = ""
-    for (line in split(kept, "\n")) {
-        blank += starts_with(line, "#pragma") ? "\n" : "{line}\n"
-    }
+    let blank = join([for (line in split(kept, "\n")); starts_with(line, "#pragma") ? "" : line], "\n")
     let with_res <- convert(written_source("seg_with", "kept", kept, ""), path_join(work_root, "seg_with"), "msvc")
     let without_res <- convert(written_source("seg_without", "kept", blank, ""), path_join(work_root, "seg_without"), "msvc")
     t |> equal(with_res.ok && without_res.ok, true, "{with_res.error}{without_res.error}")
