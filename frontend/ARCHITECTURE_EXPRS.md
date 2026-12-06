@@ -27,10 +27,10 @@ does, while its calls convert by the definition's promoted parameters (section 4
 with no prototype keeps the type and prototype of an earlier one of the name (clang's composite
 type), and a block declaration of a function declared before binds its prototype for the calls in
 its block, though it adds no declaration (`int f(); ... { int f(double); f(1); }` converts the
-argument to `double`). The builtin functions typed are `__builtin_expect` and `__builtin_abort`
-(`BUILTIN_FUNCTIONS`), only as callees: a reference has the type clang gives a builtin, `<builtin
-fn type>` (`c_builtin_fn_type`, in the table `void (...)`, keyed apart), and its decay is to a
-pointer to its prototype, `long (long, long)` and `void (void)`.
+argument to `double`). The builtin functions typed are those of `BUILTIN_FUNCTIONS`
+(`ARCHITECTURE_SUBSET.md` section 121), only as callees: a reference has the type clang gives a
+builtin, `<builtin fn type>` (`c_builtin_fn_type`, in the table `void (...)`, keyed apart), and its
+decay is to a pointer to its prototype (`__builtin_expect`'s `long (long, long)`).
 
 An identifier no variable, function or enumerator in scope names is clang's error at it, `use of
 undeclared identifier`, or as a call's callee `call to undeclared function` (C99 has no implicit

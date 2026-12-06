@@ -18,9 +18,59 @@ require c_records public
 //! keeps them: a shift or a bitwise operator, whose precedence a reader misreads.
 let private PAREN_KEPT_OPS <- {"shl", "shr", "band", "bor", "bxor"}
 
-//! The builtin functions the builder types, each with its prototype's result and parameter
-//! spellings as clang declares it.
-let BUILTIN_FUNCTIONS <- [(name = "__builtin_expect", ret = "long", params = ["long", "long"]), (name = "__builtin_abort", ret = "void", params = array<string>())]
+//! The builtin functions the builder types, each with its prototype as the pinned clang declares
+//! it (`ARCHITECTURE_SUBSET.md` section 121): the result and parameter spellings `c_builtin` reads,
+//! besides `size_t`, `uint64` (the dialect's 64-bit `unsigned long` or `unsigned long long`), a
+//! leading `const` on the pointee, a trailing `*` and `restrict`; `custom` for one clang checks
+//! itself, whose arguments take no conversion but to a value.
+let BUILTIN_FUNCTIONS <- [
+    (name = "__builtin_expect", ret = "long", params = ["long", "long"], variadic = false, custom = false),
+    (name = "__builtin_abort", ret = "void", params = array<string>(), variadic = false, custom = false),
+    (name = "__builtin_trap", ret = "void", params = array<string>(), variadic = false, custom = false),
+    (name = "__builtin_unreachable", ret = "void", params = array<string>(), variadic = false, custom = false),
+    (name = "__builtin_memset", ret = "void*", params = ["void*", "int", "size_t"], variadic = false, custom = false),
+    (name = "__builtin_memcpy", ret = "void*", params = ["void*", "const void*", "size_t"], variadic = false, custom = false),
+    (name = "__builtin_memcmp", ret = "int", params = ["const void*", "const void*", "size_t"], variadic = false, custom = false),
+    (name = "__builtin_strcmp", ret = "int", params = ["const char*", "const char*"], variadic = false, custom = false),
+    (name = "__builtin_strlen", ret = "size_t", params = ["const char*"], variadic = false, custom = false),
+    (name = "__builtin_strcpy", ret = "char*", params = ["char*", "const char*"], variadic = false, custom = false),
+    (name = "__builtin_strncpy", ret = "char*", params = ["char*", "const char*", "size_t"], variadic = false, custom = false),
+    (name = "__builtin_strchr", ret = "char*", params = ["const char*", "int"], variadic = false, custom = false),
+    (name = "__builtin_printf", ret = "int", params = ["const char* restrict"], variadic = true, custom = false),
+    (name = "__builtin_sprintf", ret = "int", params = ["char* restrict", "const char* restrict"], variadic = true, custom = false),
+    (name = "__builtin_snprintf", ret = "int", params = ["char* restrict", "size_t", "const char* restrict"], variadic = true, custom = false),
+    (name = "__builtin_malloc", ret = "void*", params = ["size_t"], variadic = false, custom = false),
+    (name = "__builtin_alloca", ret = "void*", params = ["size_t"], variadic = false, custom = false),
+    (name = "__builtin_free", ret = "void", params = ["void*"], variadic = false, custom = false),
+    (name = "__builtin_prefetch", ret = "void", params = ["const void*"], variadic = true, custom = false),
+    (name = "__builtin_abs", ret = "int", params = ["int"], variadic = false, custom = false),
+    (name = "__builtin_copysign", ret = "double", params = ["double", "double"], variadic = false, custom = false),
+    (name = "__builtin_bswap16", ret = "unsigned short", params = ["unsigned short"], variadic = false, custom = false),
+    (name = "__builtin_bswap32", ret = "unsigned int", params = ["unsigned int"], variadic = false, custom = false),
+    (name = "__builtin_bswap64", ret = "uint64", params = ["uint64"], variadic = false, custom = false),
+    (name = "__builtin_ffs", ret = "int", params = ["int"], variadic = false, custom = false),
+    (name = "__builtin_clrsb", ret = "int", params = ["int"], variadic = false, custom = false),
+    (name = "__builtin_ctz", ret = "int", params = ["unsigned int"], variadic = false, custom = false),
+    (name = "__builtin_clz", ret = "int", params = ["unsigned int"], variadic = false, custom = false),
+    (name = "__builtin_popcount", ret = "int", params = ["unsigned int"], variadic = false, custom = false),
+    (name = "__builtin_parity", ret = "int", params = ["unsigned int"], variadic = false, custom = false),
+    (name = "__builtin_ffsl", ret = "int", params = ["long"], variadic = false, custom = false),
+    (name = "__builtin_clrsbl", ret = "int", params = ["long"], variadic = false, custom = false),
+    (name = "__builtin_ctzl", ret = "int", params = ["unsigned long"], variadic = false, custom = false),
+    (name = "__builtin_clzl", ret = "int", params = ["unsigned long"], variadic = false, custom = false),
+    (name = "__builtin_popcountl", ret = "int", params = ["unsigned long"], variadic = false, custom = false),
+    (name = "__builtin_parityl", ret = "int", params = ["unsigned long"], variadic = false, custom = false),
+    (name = "__builtin_ffsll", ret = "int", params = ["long long"], variadic = false, custom = false),
+    (name = "__builtin_clrsbll", ret = "int", params = ["long long"], variadic = false, custom = false),
+    (name = "__builtin_ctzll", ret = "int", params = ["unsigned long long"], variadic = false, custom = false),
+    (name = "__builtin_clzll", ret = "int", params = ["unsigned long long"], variadic = false, custom = false),
+    (name = "__builtin_popcountll", ret = "int", params = ["unsigned long long"], variadic = false, custom = false),
+    (name = "__builtin_parityll", ret = "int", params = ["unsigned long long"], variadic = false, custom = false),
+    (name = "__builtin_signbit", ret = "int", params = array<string>(), variadic = false, custom = true),
+    (name = "__builtin_add_overflow", ret = "_Bool", params = array<string>(), variadic = false, custom = true),
+    (name = "__builtin_sub_overflow", ret = "_Bool", params = array<string>(), variadic = false, custom = true),
+    (name = "__builtin_mul_overflow", ret = "_Bool", params = array<string>(), variadic = false, custom = true)
+]
 
 //! The state of a unit's expressions is the type builder's (`CTypes`): its types, the identifiers
 //! in scope and the return type of the function being read.
@@ -1126,10 +1176,12 @@ def private call(var r : CIr; var p : CParser; var fn : CirExpr?; n_args, tok, s
     var proto = true
     var builtin = -1
     var named_function = false
+    var custom = false
     if (sym >= 0) {
         let id = r.ids?[sym] ?? CId(t = -1, old_style = -1)
         old_style = id.old_style
         proto = id.proto
+        custom = id.custom
         builtin = id.builtin ? id.t : -1
         named_function = id.is_function || id.builtin
     }
@@ -1161,7 +1213,10 @@ def private call(var r : CIr; var p : CParser; var fn : CirExpr?; n_args, tok, s
         var a = c_expr(r, p, arg)
         return null if (a == null)
         let idx = length(x.args)
-        if (idx < length(params)) {
+        if (custom) {
+            // clang checks the operands itself and converts none but to a value
+            a = c_rvalue(r, a)
+        } elif (idx < length(params)) {
             a = c_assigned(r, p, a, params[idx], p.ast.nodes[arg].tok)
             return null if (a == null)
         } else {
@@ -1173,7 +1228,33 @@ def private call(var r : CIr; var p : CParser; var fn : CirExpr?; n_args, tok, s
         x.args |> push(a)
         arg = p.ast.nodes[arg].next
     }
+    if (custom && !builtin_operands(r, p, c_symbol_text(p.unit, sym), x, tok)) {
+        delete_expr(x)
+        return null
+    }
     return x
+}
+
+// false with the error set when call `x` of builtin `name` breaks a check clang makes of its
+// operands itself: `__builtin_signbit` takes one floating value; the overflow builtins two integers
+// and a pointer to a non-const integer
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-builtins")]
+def private builtin_operands(var r : CIr; p : CParser; name : string; x : CirExpr?; tok : int) : bool {
+    let n = length(x.args)
+    var ok = true
+    if (name == "__builtin_signbit") {
+        ok = n == 1 && is_float(r, x.args[0].t)
+    } elif (ends_with(name, "_overflow")) {
+        ok = n == 3 && is_int(r, x.args[0].t) && is_int(r, x.args[1].t) && is_ptr(r, x.args[2].t)
+        if (ok) {
+            let to = r.pool[x.args[2].t].to
+            ok = is_int(r, to) && !is_bool(r, unq(r, to)) && (r.quals[to] & C_CONST) == 0
+        }
+    }
+    if (!ok) {
+        c_reject(r, p, tok, "a call of '{name}' with operands clang rejects")
+    }
+    return ok
 }
 
 // unqualified pool type `t`, an enum's the integer type it is compatible with
@@ -1315,9 +1396,9 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     for (fn in BUILTIN_FUNCTIONS) {
         // a declaration of the name leaves it clang's builtin
         if (fn.name == name && !(r.ids?[sym] ?? CId(t = -1, old_style = -1)).builtin) {
-            var inscope params <- [for (x in fn.params); c_builtin(r, x)]
-            let proto = c_function(r, c_builtin(r, fn.ret), params, false)
-            r.ids[sym] = CId(t = proto, is_function = true, proto = true, old_style = -1, builtin = true)
+            var inscope params <- [for (x in fn.params); c_builtin_spelled(r, x)]
+            let proto = c_function(r, c_builtin_spelled(r, fn.ret), params, fn.variadic)
+            r.ids[sym] = CId(t = proto, is_function = true, proto = !fn.custom, old_style = -1, builtin = true, custom = fn.custom)
         }
     }
     // an unbound name the unit declares is one a library declaration left untyped, a `__` one may be
@@ -1515,12 +1596,40 @@ def private type_name_expr(var r : CIr; var p : CParser; node : CNodeRec; n : in
     return invoke(r.compound_literal, r, p, n)
 }
 
-// call node `node` (at `n`): `__builtin_constant_p` its constant form, else its callee, a name read
-// as a callee, then the call
+let private CHOOSE_EXPR = "__builtin_choose_expr"
+
+// `__builtin_choose_expr(c, a, b)` of call node `node`: the operand the integer constant `c`
+// chooses, as Dumper A writes clang's choice; the other operand typed, as clang checks it, and
+// dropped
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-builtins")]
+def private choose_expr(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? {
+    let c = node.b
+    let a = c >= 0 ? p.ast.nodes[c].next : -1
+    let b = a >= 0 ? p.ast.nodes[a].next : -1
+    if (b < 0 || p.ast.nodes[b].next >= 0) {
+        c_reject(r, p, node.tok, "a `__builtin_choose_expr` of other than three operands")
+        return null
+    }
+    var v = 0l
+    if (!c_fold_node(r, p, c, v)) {
+        c_refuse(r, p, node.tok, "a `__builtin_choose_expr` whose condition the builder cannot fold")
+        return null
+    }
+    var other = c_expr(r, p, v != 0l ? b : a)
+    return null if (other == null)
+    delete_expr(other)
+    return c_expr(r, p, v != 0l ? a : b)
+}
+
+// call node `node` (at `n`): `__builtin_constant_p` its constant form, `__builtin_choose_expr` its
+// chosen operand, else its callee, a name read as a callee, then the call
 def private call_expr(var r : CIr; var p : CParser; node : CNodeRec; n : int) : CirExpr? {
     let callee = p.ast.nodes[node.a]
-    if (callee.kind == CNode.IDENT && c_symbol_text(p.unit, callee.a) == CONSTANT_P && !key_exists(r.ids, callee.a)) {
+    let spelled = callee.kind == CNode.IDENT ? c_symbol_text(p.unit, callee.a) : ""
+    if (spelled == CONSTANT_P && !key_exists(r.ids, callee.a)) {
         return invoke(r.constant_expr, r, p, n)
+    } elif (spelled == CHOOSE_EXPR && !key_exists(r.ids, callee.a)) {
+        return choose_expr(r, p, node)
     }
     var fn = callee.kind == CNode.IDENT ? reference(r, p, callee.a, callee.tok, true) : c_expr(r, p, node.a)
     // a parenthesized name calls what the name binds, as clang reads `(f)(1)`

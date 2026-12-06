@@ -24,6 +24,7 @@ struct CId {
     enum_t : int = -1   //!< an enumerator: the pool enum type it belongs to; -1 for any other identifier
     enum_v : int64      //!< an enumerator's value
     automatic : bool    //!< a parameter or a block-scope object of automatic storage, whose address is no constant
+    custom : bool       //!< a builtin clang checks itself (`__builtin_signbit`, the overflow builtins): its arguments are only made values
     thread_local : bool //!< a `_Thread_local` object, whose address is no constant either
     fold_at : int = -1  //!< a `const` arithmetic object's value clang's evaluator folds: its index in `CTypes.const_folds`; -1 for none
     aligned_at : int = -1   //!< a parameter or a block's automatic object an alignment past its type's places: the token it is refused at once the unit takes its address; -1 for none
@@ -515,6 +516,25 @@ def c_builtin(var b : CTypes; spell : string) : int {
         }
     }
     return -1
+}
+
+//! The pool type of a builtin prototype's spelling `s`: a spelling `c_builtin` reads, `size_t`,
+//! `uint64` (the dialect's 64-bit `unsigned long` or `unsigned long long`), a leading `const` on
+//! the pointee, a trailing `*` and `restrict` (dropped).
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-builtins")]
+def c_builtin_spelled(var b : CTypes; s : string) : int {
+    // a pointer's own `restrict` reaches no node: a slot converts to its type unqualified
+    let rest = ends_with(s, " restrict") ? slice(s, 0, length(s) - length(" restrict")) : s
+    if (ends_with(rest, "*")) {
+        return c_pointer(b, c_builtin_spelled(b, slice(rest, 0, length(rest) - 1)))
+    }
+    if (starts_with(rest, "const ")) {
+        return c_qualified(b, c_builtin_spelled(b, slice(rest, length("const "))), C_CONST)
+    }
+    if (rest == "size_t" || rest == "uint64") {
+        return c_builtin(b, b.tu.target.long_w == 64 ? "unsigned long" : "unsigned long long")
+    }
+    return c_builtin(b, rest)
 }
 
 def private function_of(var b : CTypes; ret : int; var params : array<int>; variadic : bool) : int {
