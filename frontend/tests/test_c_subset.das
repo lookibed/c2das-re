@@ -60,7 +60,8 @@ def private statements(types : array<CirType>; st : CirStmt?; var out : array<st
     } elif (st.s == "expr" || st.s == "return") {
         out |> push("{st.s} {shown(types, st.e)}")
     } elif (st.s == "case") {
-        out |> push("case {st.v}")
+        let marker = st.is_char ? "c" : ""
+        out |> push(st.is_range ? "case {st.v} ... {st.hi}{marker}" : "case {st.v}")
     } elif (st.s == "null" || st.s == "default") {
         out |> push(st.s)
     }
@@ -275,4 +276,60 @@ def test_function_name(t : T?) {
                "error: t.c:1:41: '__PRETTY_FUNCTION__' of a function whose signature spells a typedef name, `typeof`, a function type or a record body is not typed yet, the pool keeping no such spelling")
     t |> equal(subset_of("typedef int T; const char *f(T a) \{ return __PRETTY_FUNCTION__; \}"),
                "error: t.c:1:44: '__PRETTY_FUNCTION__' of a function whose signature spells a typedef name, `typeof`, a function type or a record body is not typed yet, the pool keeping no such spelling")
+}
+
+[test(description = "a GNU case range: both ends folded and held in the promoted controlling type, a character range marked, an empty range no marker; a range with no statement before the block's `}` has its null statement at its `:` (fix queue row 7)")]
+def test_case_range(t : T?) {
+    t |> equal(subset_of("int f(int x) \{ switch (x) \{ case 1 ... 3: return 1; case 'a' ... 'c': case 9 ... 2: return 2; \} return 0; \}"),
+               "f:fn(int)(x:int) ; case 1 ... 3 ; return 1 ; case 97 ... 99c ; return 2 ; return 0")
+    t |> equal(subset_of("int f(unsigned long long x) \{ switch (x) \{ case 1 ... 9999999999999999999ULL: return 1; \} return 0; \}"),
+               "f:fn(unsigned long long)(x:unsigned long long) ; case 1 ... -8446744073709551617 ; return 1 ; return 0")
+    t |> equal(subset_of("int f(unsigned x) \{ switch (x) \{ case -1 ... 2: return 1; \} return 0; \}"), "f:fn(unsigned int)(x:unsigned int) ; return 1 ; return 0")
+    t |> equal(subset_of("enum E \{ A, B, C \}; int f(enum E e) \{ switch (e) \{ case A ... B: return 1; default: return 0; case C ... C: return 2; \} \}"),
+               "enumdef E ; f:fn(enum)(e:enum) ; case 0 ... 1 ; return 1 ; default ; return 0 ; case 2 ... 2 ; return 2")
+    t |> equal(null_col_of("void f(int x) \{ switch (x) \{ case 1 ... 2: \} \}"), "42")
+}
+
+[test(description = "GNU case ranges meet no other case value: a range over a single value, a single value in a range, two ranges overlapping, all clang's duplicate case value at clang's place")]
+def test_case_overlaps(t : T?) {
+    t |> equal(subset_of("void f(int x) \{ switch (x) \{ case 1 ... 5: case 3: ; \} \}"), "error: t.c:1:35: a duplicate case value is invalid C, which clang rejects")
+    t |> equal(subset_of("void f(int x) \{ switch (x) \{ case 3: case 1 ... 5: ; \} \}"), "error: t.c:1:43: a duplicate case value is invalid C, which clang rejects")
+    t |> equal(subset_of("void f(int x) \{ switch (x) \{ case 1 ... 5: case 4 ... 8: ; \} \}"), "error: t.c:1:49: a duplicate case value is invalid C, which clang rejects")
+    t |> equal(subset_of("void f(int x) \{ switch (x) \{ case 1 ... 5: case 6 ... 8: ; \} \}"), "f:fn(int)(x:int) ; case 1 ... 5 ; case 6 ... 8 ; null")
+}
+
+// the column of the first null statement of `st` and under it, "none" for none
+def private first_null_col(st : CirStmt?) : string {
+    return "none" if (st == null)
+    return "{st.loc.col}" if (st.s == "null")
+    for (kid in st.body) {
+        let col = first_null_col(kid)
+        return col if (col != "none")
+    }
+    return first_null_col(st.body_s)
+}
+
+// the column of the first null statement of unit `text`
+def private null_col_of(text : string) : string {
+    var p : CParser
+    c_parser_open_text(p, text, "t.c", false)
+    let u = c_unit(p)
+    return "parse error: {p.err}" if (p.failed)
+    var r = new CIr
+    c_ir_open(*r, target_lp64_linux(), "")
+    var col = "none"
+    if (c_ir_unit(*r, p, u)) {
+        for (d in r.tu.decls) {
+            if (d.k == "func" && col == "none") {
+                col = first_null_col(d.body)
+            }
+        }
+    } else {
+        col = "error: {r.err}"
+    }
+    delete_tu(r.tu)
+    unsafe {
+        delete r
+    }
+    return col
 }
