@@ -219,6 +219,498 @@ def test_null_pointer_operands(t : T?) {
     rmdir_rec(work_root)
 }
 
+[test(description = "a `section` the target's C runtime calls through at startup or exit - linux's `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, alone or `.`-suffixed, msvc's `.CRT$X*` - on a function or a variable clang emits is refused at the attribute's name, the name read with macros expanded and literals joined; the latest declaration's section decides; one clang does not emit, a declaration that defines nothing, another target's table and another section name convert as native")]
+def test_startup_sections(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_startup_sections", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let tail = ": the attribute 'section', which acts outside the C-IR, is not lowered (the C runtime calls through the section '"
+    let k = "static void k(void) \{ \}\n"
+    let m42 = "\nint main(void) \{ return 42; \}\n"
+    // probes: records fix-silent-121 init1, fini1, preinit1, ctors1, dtors1, init_prio, init_ctor, emit, d_second, d_none_later (native runs the entry; main converts without it)
+    // queue row 121: the converter has no startup or exit call, as for `constructor`
+    for (row in [("init_used", "{k}__attribute__((used, section(\".init_array\"))) static void (*fp)(void) = k;", "2:22", ".init_array"),
+                 ("fini_used", "{k}__attribute__((used, section(\".fini_array\"))) static void (*fp)(void) = k;", "2:22", ".fini_array"),
+                 ("preinit_extern", "{k}__attribute__((section(\".preinit_array\"))) void (*fp)(void) = k;", "2:16", ".preinit_array"),
+                 ("ctors_after", "{k}static void (*fp)(void) __attribute__((used, section(\".ctors\"))) = k;", "2:46", ".ctors"),
+                 ("dtors_first", "{k}__attribute__((section(\".dtors\"), used)) static void (*fp)(void) = k;", "2:16", ".dtors"),
+                 ("init_priority", "{k}__attribute__((used, section(\".init_array.00101\"))) static void (*fp)(void) = k;", "2:22", ".init_array.00101"),
+                 ("init_joined", "{k}__attribute__((used, section(\".ini\" \"t_array\"))) static void (*fp)(void) = k;", "2:22", ".init_array"),
+                 ("init_macro", "#define SEC \".fini\" \"_array.5\"\n{k}__attribute__((used, section(SEC))) static void (*fp)(void) = k;", "3:22", ".fini_array.5"),
+                 ("init_function", "__attribute__((section(\".init\"))) void h(void) \{ \}", "1:16", ".init"),
+                 ("fini_prototype", "void h(void) __attribute__((section(\".fini\")));\nvoid h(void) \{ \}", "1:29", ".fini"),
+                 ("init_block", "{k}int f(void) \{ __attribute__((section(\".init_array\"))) static void (*fp)(void) = k; return fp != 0; \}", "2:30", ".init_array"),
+                 ("init_referenced", "{k}__attribute__((section(\".init_array\"))) static void (*fp)(void) = k;\nint g(void) \{ return fp != 0; \}", "2:16", ".init_array"),
+                 ("init_used_earlier", "{k}static void (*fp)(void) __attribute__((used));\n__attribute__((section(\".init_array\"))) static void (*fp)(void) = k;", "3:16", ".init_array"),
+                 ("init_later", "{k}extern void (*fp)(void) __attribute__((section(\"mydata\")));\nvoid (*fp)(void) __attribute__((section(\".init_array\"))) = k;", "3:33", ".init_array"),
+                 // a tentative definition is one: clang emits a null entry (probe fix-silent-12x s11 f6/p3_tentative, native crashes)
+                 ("init_tentative", "{k}void (*fp)(void) __attribute__((section(\".init_array\")));", "2:33", ".init_array"),
+                 ("init_earlier_inherited", "{k}extern void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid (*fp)(void) = k;", "2:40", ".init_array"),
+                 // queue row 121: the listed exception - a non-pointer `int x = 0` there, native 42 and main 42 (step 1's var_in_init), is refused with the table
+                 ("init_int", "__attribute__((section(\".init_array\"))) int x = 0;", "1:16", ".init_array"),
+                 // queue row 121: a simple escape after a table's `.` decodes to a table name the linker's `.init_array.*` takes (native 7|42)
+                 ("init_dot_backslash", "{k}__attribute__((used, section(\".init_array.\\\\x\"))) static void (*fp)(void) = k;", "2:22", ".init_array.\\x"),
+                 ("init_dot_tab", "{k}__attribute__((used, section(\".init_array.\\t\"))) static void (*fp)(void) = k;", "2:22", ".init_array.\t")]) {
+        // queue row 121: refused until a startup and exit call is lowered
+        rejects(t, "section_{row._0}", "{row._1}{m42}", ".c:{row._2}{tail}{row._3}' at startup or exit")
+    }
+    // probes: records fix-silent-121 p24, r02, r03, pr_op (native runs the entry or crashes; main converts without it)
+    for (row in [("pragma_data", "{k}#pragma clang section data=\".init_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"", "2:23", "fp", ".init_array"),
+                 ("pragma_fini", "{k}#pragma clang section bss=\"b\" data=\".fini_array\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"", "2:31", "fp", ".fini_array"),
+                 ("pragma_text", "#pragma clang section text=\".init\"\nvoid hook(void) \{ \}\n#pragma clang section text=\"\"", "1:23", "hook", ".init"),
+                 ("pragma_operator", "{k}_Pragma(\"clang section data=\\\".init\\\" \\\"_array\\\"\")\nvoid (*fp)(void) = k;", "2:1", "fp", ".init_array"),
+                 // a pragma's literal is decoded, a hexadecimal escape too (probe fix-silent-12x s7 d_pragma_hex, native 7|42)
+                 ("pragma_hex", "{k}#pragma clang section data=\".init_arr\\x61y\"\nvoid (*fp)(void) = k;\n#pragma clang section data=\"\"", "2:23", "fp", ".init_array")]) {
+        // queue row 121: a pragma-placed table entry is refused at the pragma as a `section` one
+        rejects(t, "section_{row._0}", "{row._1}{m42}", ".c:{row._2}: `{row._3}`: the section '{row._4}' a `#pragma clang section` gives it, which acts outside the C-IR, is not lowered (the C runtime calls through the section '{row._4}' at startup or exit")
+    }
+    // queue row 121: msvc's CRT runs the `.CRT$X*` tables (`XI`, `XC` at startup, `XP`, `XT` at exit, `XL`, `XD` for threads)
+    for (row in [("crt_xcu", "__attribute__((used, section(\".CRT$XCU\")))", "2:22", ".CRT$XCU"), ("crt_xia", "__attribute__((used, section(\".CRT$XIA\")))", "2:22", ".CRT$XIA"),
+                 ("crt_xpz", "__attribute__((used, section(\".CRT$XPZ\")))", "2:22", ".CRT$XPZ"), ("crt_xtz", "__attribute__((used, section(\".CRT$XTZ\")))", "2:22", ".CRT$XTZ"),
+                 ("crt_xlb", "__attribute__((used, section(\".CRT$XLB\")))", "2:22", ".CRT$XLB"), ("crt_xdu", "__attribute__((used, section(\".CRT$XDU\")))", "2:22", ".CRT$XDU"),
+                 ("crt_pragma", "#pragma clang section data=\".CRT$XCU\"\n", "2:23", ".CRT$XCU")]) {
+        let c_path = written_source("msvc", row._0, "{k}{row._1} void (*fp)(void) = k;{m42}", "")
+        let res <- convert(c_path, path_join(work_root, "msvc_{row._0}"), "msvc")
+        // queue row 121: refused on the msvc target
+        t |> equal(res.ok, false, "{row._0} converted:\n{res.das_text}")
+        t |> equal(res.error |> find(".c:{row._2}: ") >= 0 && res.error |> find("the section '{row._3}' at startup or exit") >= 0, true, "{row._0}: {res.error}")
+    }
+    // probes: records fix-silent-121 init1 --target msvc: COFF has no `.init_array` table, main converts it and the run prints main's line alone
+    let elf_on_msvc = "#include <stdio.h>\nstatic void k(void) \{ printf(\"7|\"); \}\n__attribute__((used, section(\".init_array\"))) static void (*fp)(void) = k;\n#pragma clang section data=\".fini_array\"\nvoid (*gp)(void) = k;\n#pragma clang section data=\"\"\nint main(void) \{ printf(\"42\\n\"); return 0; \}\n"
+    let msvc_res <- convert(written_source("msvc", "elf_on_msvc", elf_on_msvc, ""), path_join(work_root, "msvc_elf"), "msvc")
+    t |> equal(msvc_res.ok, true, msvc_res.error)
+    if (msvc_res.ok) {
+        var msvc_out : string
+        let msvc_rc = run_tier(msvc_res.das_path, "interp", path_join(work_root, "msvc_elf"), msvc_out, CONVERTED_MODULES, 600.0)
+        t |> equal(msvc_rc, 0, msvc_out)
+        t |> equal(msvc_out, "42\n")
+    }
+    // probes: records fix-silent-121 init_noused, emit (clang emits no unused static at -O0 or -O2), other_sec, fn_sec: converted output = native
+    let source = "#include <stdio.h>\nstatic void k(void) \{ printf(\"k|\"); \}\n__attribute__((section(\".init_array\"))) static void (*a)(void) = k;\n__attribute__((section(\".init\"))) static void quiet(void) \{ \}\n__attribute__((used, section(\".init_arrayx\"))) static void (*b)(void) = k;\n__attribute__((used, section(\".ctorsfoo\"))) static void (*c)(void) = k;\n__attribute__((used, section(\".initx\"))) static void (*e)(void) = k;\n__attribute__((section(\"mydata\"))) void (*fp)(void) = k;\n__attribute__((section(\".data.x\"))) int g = 35;\n__attribute__((section(\".text.boot\"))) static int boot(void) \{ return 7; \}\nint main(void) \{ fp(); printf(\"%d|42\\n\", boot() + g); return 0; \}\n"
+    as_native(t, written_source("kept", "sections_kept", source, ""), path_join(work_root, "sections_kept"))
+    // probes: records fix-silent-121 crt_xcu (linux: an ordinary section, native 42, main 42)
+    let crt_linux = "#include <stdio.h>\nstatic void k(void) \{ printf(\"7|\"); \}\n__attribute__((used, section(\".CRT$XCU\"))) static void (*fp)(void) = k;\n#pragma clang section data=\".CRT$XIA\"\nvoid (*gp)(void) = k;\n#pragma clang section data=\"\"\nint main(void) \{ printf(\"42\\n\"); return 0; \}\n"
+    as_native(t, written_source("kept", "crt_linux", crt_linux, ""), path_join(work_root, "crt_linux"))
+    // probes: records fix-silent-121 d_first (a later `section` moves the object out of the table, native 42), a pragma naming another section, an unemitted static, a pragma in `#if 0` or a comment, a `section` over the pragma
+    let pragma_kept = "#include <stdio.h>\nstatic void k(void) \{ printf(\"k|\"); \}\nextern void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid (*fp)(void) __attribute__((section(\"mydata\"))) = k;\n#pragma clang section data=\"mydata\" text=\".text.boot\"\nvoid (*gp)(void) = k;\nstatic int boot(void) \{ return 7; \}\n#pragma clang section data=\".init_array\" text=\"\"\nstatic void (*quiet)(void) = k;\n__attribute__((section(\"mydata\"))) void (*hp)(void) = k;\n#pragma clang section data=\"\"\n#if 0\n#pragma clang section data=\".init_array\"\n#endif\n/* #pragma clang section data=\".init_array\" */\nvoid (*ip)(void) = k;\nint main(void) \{ fp(); gp(); hp(); ip(); printf(\"%d|42\\n\", boot()); return 0; \}\n"
+    as_native(t, written_source("kept", "pragma_kept", pragma_kept, ""), path_join(work_root, "pragma_kept"))
+    rmdir_rec(work_root)
+}
+
+[test(description = "a `section` naming a startup table on a declaration that defines nothing places nothing: an `extern` one the unit never defines, a function's prototype, a block's `extern`, and one another unit defines without a section convert as native")]
+def test_startup_section_declarations(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_section_declarations", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    // a declaration that defines nothing places nothing: an `extern` one never defined, a function's, a block's `extern`
+    // (probes: records fix-silent-121-122-567c574e-review s06 native 42; fix-silent-12x s11 f6/p4_fn_decl, p5_block_extern native 42)
+    let declared = "#include <stdio.h>\nstatic void boot(void) \{ printf(\"7|\"); \}\nextern void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid hook(void) __attribute__((section(\".init_array\")));\nint main(void) \{ extern void (*gp)(void) __attribute__((section(\".fini_array\"))); printf(\"42\\n\"); return 0; \}\n"
+    as_native(t, written_source("kept", "declared_only", declared, ""), path_join(work_root, "declared_only"))
+    // the unit that defines the object without a section places it in no table (probe s06b, native 1)
+    let units <- [written_source("kept", "extern_unit", "#include <stdio.h>\nextern void (*fp)(void) __attribute__((section(\".init_array\")));\nint main(void) \{ printf(\"%d\\n\", fp != 0); return 0; \}\n", ""),
+        written_source("kept", "defining_unit", "#include <stdio.h>\nstatic void boot(void) \{ printf(\"7|\"); \}\nvoid (*fp)(void) = boot;\n", "")]
+    let want = native_run(default_clang(), ["-w", CLANG_DIALECT], units, path_join(work_root, "extern_units_native"), 60.0, array<string>())
+    t |> equal(want.built, true, want.output)
+    let res <- convert_program(units, path_join(work_root, "extern_units"), "linux")
+    t |> equal(res.ok, true, res.error)
+    var units_out : string
+    t |> equal(run_tier(res.das_path, "interp", path_join(work_root, "extern_units"), units_out, CONVERTED_MODULES, 600.0), want.rc)
+    t |> equal(units_out, want.output)
+    rmdir_rec(work_root)
+}
+
+// C source `source` converted on msvc as `name` prints `want` in the interpreter (msvc builds no native here)
+def msvc_prints(t : T?; name, source, want : string) {
+    let res <- convert(written_source("msvc", name, source, ""), path_join(work_root, "msvc_{name}"), "msvc")
+    t |> equal(res.ok, true, "{name}: {res.error}")
+    return if (!res.ok)
+    var out : string
+    let rc = run_tier(res.das_path, "interp", path_join(work_root, "msvc_{name}"), out, CONVERTED_MODULES, 600.0)
+    t |> equal(rc, 0, out)
+    t |> equal(out, want, name)
+}
+
+[test(description = "msvc's `__declspec(allocate(...))` names its section as `section` does: an ordinary section converts (the object's value as written), a `.CRT$X*` table is refused at the attribute; on linux clang refuses `__declspec` itself")]
+def test_startup_section_allocate(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_section_allocate", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    // probes: records fix-silent-121-122-567c574e-review s17 (main converts it), fix-silent-12x s12 s20_struct_alloc
+    msvc_prints(t, "allocate_plain", "#include <stdio.h>\nstatic int r = 42;\n#pragma section(\".mydata\", read, write)\n__declspec(allocate(\".mydata\")) int x = 5;\nint main(void) \{ printf(\"%d|%d\\n\", x, r); return 0; \}\n", "5|42\n")
+    msvc_prints(t, "allocate_struct", "#include <stdio.h>\nstruct P \{ int a, b; \};\n#pragma section(\".mydata\", read)\n__declspec(allocate(\".mydata\")) const struct P pt = \{ 3, 4 \};\nint main(void) \{ printf(\"%d|%d\\n\", pt.a, pt.b); return 0; \}\n", "3|4\n")
+    // probe: records fix-silent-121-122-567c574e-review s02 (clang places the pointer in the CRT's XCU table)
+    let crt = "static void k(void) \{ \}\n#pragma section(\".CRT$XCU\", read)\n__declspec(allocate(\".CRT$XCU\")) void (*fp)(void) = k;\nint main(void) \{ return 42; \}\n"
+    let res <- convert(written_source("msvc", "allocate_crt", crt, ""), path_join(work_root, "msvc_allocate_crt"), "msvc")
+    // queue row 121: refused on the msvc target, at the attribute
+    t |> equal(res.ok, false, "allocate_crt converted:\n{res.das_text}")
+    t |> equal(res.error |> find(".c:3:12: the attribute 'section', which acts outside the C-IR, is not lowered (the C runtime calls through the section '.CRT$XCU' at startup or exit") >= 0, true, res.error)
+    // clang refuses: `__declspec` is not enabled on linux (probe fix-silent-12x s12 s17.linux)
+    rejects(t, "allocate_linux", "#pragma section(\".mydata\", read)\n__declspec(allocate(\".mydata\")) int x = 5;\nint main(void) \{ return x; \}\n", ".c:2:1: error: '__declspec' attributes are not enabled")
+    rmdir_rec(work_root)
+}
+
+[test(description = "msvc's `#pragma data_seg`, `const_seg`, `bss_seg` naming a `.CRT$X*` table, for an object clang gives the pragma's implicit attribute, are refused at the pragma; an ordinary segment, a reset, a popped segment, `code_seg` on a function, `init_seg` and an object clang leaves out convert to the C-IR the unit gives without the pragma lines")]
+def test_startup_section_segments(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_section_segments", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let k = "static void k(void) \{ \}\n"
+    let m42 = "\nint main(void) \{ return 42; \}\n"
+    // probes: records fix-silent-121-122-567c574e-review s03, fix-silent-12x s12 s21_segs (clang's msvc AST: `SectionAttr ... Implicit allocate ".CRT$XCU"` on the object)
+    for (row in [("data_seg", "#pragma data_seg(\".CRT$XCU\")\nvoid (*fp)(void) = k;\n#pragma data_seg()", "fp"),
+                 ("const_seg", "#pragma const_seg(\".CRT$XIA\")\nvoid (* const fp)(void) = k;", "fp"),
+                 ("push", "#pragma data_seg(push, \".CRT$XCU\")\nvoid (*fp)(void) = k;\n#pragma data_seg(pop)", "fp"),
+                 ("block_static", "#pragma data_seg(\".CRT$XCU\")\nint g(void) \{ static void (*fp)(void) = k; return fp != 0; \}", "fp")]) {
+        let res <- convert(written_source("msvc", "seg_{row._0}", "{k}{row._1}{m42}", ""), path_join(work_root, "msvc_seg_{row._0}"), "msvc")
+        // queue row 121: a pragma-placed CRT table entry is refused at the pragma, the startup call lost otherwise
+        t |> equal(res.ok, false, "{row._0} converted:\n{res.das_text}")
+        t |> equal(res.error |> find(".c:2:9: `{row._2}`: the section '") >= 0 && res.error |> find("a `#pragma data_seg`, `bss_seg` or `const_seg` gives it") >= 0, true, "{row._0}: {res.error}")
+    }
+    // converting: the C-IR equals the unit's with the pragma lines blank (msvc builds no native here)
+    let kept = "{k}#pragma data_seg(\".mine\")\nvoid (*a)(void) = k;\n#pragma data_seg()\n#pragma data_seg(\".CRT$XCU\")\n#pragma data_seg()\nvoid (*b)(void) = k;\n#pragma data_seg(push, \".CRT$XCU\")\n#pragma data_seg(pop)\nvoid (*c)(void) = k;\n#pragma bss_seg(\".CRT$XCU\")\nvoid (*e)(void);\n#pragma bss_seg()\n#pragma code_seg(\".CRT$XCU\")\nvoid h(void) \{ \}\n#pragma code_seg()\n#pragma init_seg(\".CRT$XCU\")\nint main(void) \{ a(); h(); return 42; \}\n"
+    let blank = join([for (line in split(kept, "\n")); starts_with(line, "#pragma") ? "" : line], "\n")
+    let with_res <- convert(written_source("seg_with", "kept", kept, ""), path_join(work_root, "seg_with"), "msvc")
+    let without_res <- convert(written_source("seg_without", "kept", blank, ""), path_join(work_root, "seg_without"), "msvc")
+    t |> equal(with_res.ok && without_res.ok, true, "{with_res.error}{without_res.error}")
+    t |> equal(with_res.cir_text |> replace("/seg_with/", "/seg_without/"), without_res.cir_text)
+    rmdir_rec(work_root)
+}
+
+[test(description = "a `section` name's escapes are decoded before the table test: one that decodes to no table converts as native; a numeric escape, which clang refuses in the attribute, fails with clang's error at clang's place", timeout = 1200)]
+def test_startup_section_escapes(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_startup_section_escapes", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let k = "static void k(void) \{ \}\n"
+    let m42 = "\nint main(void) \{ return 42; \}\n"
+    // probes: records fix-silent-121 esc_bs, fix-silent-12x s7 d_init_bs, d_pragma_bs: a name whose escapes decode to no table is an ordinary section (native 7|42)
+    let escaped_kept = "#include <stdio.h>\nstatic void k(void) \{ printf(\"7|\"); \}\n__attribute__((used, section(\"my\\\\data\"))) static void (*a)(void) = k;\n__attribute__((used, section(\".init\\\\_array\"))) static void (*b)(void) = k;\n#pragma clang section data=\"my\\\\data\"\nvoid (*c)(void) = k;\n#pragma clang section data=\"\"\nint main(void) \{ a(); printf(\"%d\\n\", 42); return 0; \}\n"
+    as_native(t, written_source("kept", "escaped_kept", escaped_kept, ""), path_join(work_root, "escaped_kept"))
+    // clang refuses: a numeric escape in a `section` name (`invalid escape sequence '\x5f' in an unevaluated string literal`), at clang's place
+    rejects(t, "section_hex_escape", "{k}__attribute__((used, section(\".init\\x5f\" \"array\"))) static void (*fp)(void) = k;{m42}", ".c:2:36: error: invalid escape sequence '\\x5f' in an unevaluated string literal")
+    rmdir_rec(work_root)
+}
+
+[test(description = "a `#pragma clang section` a macro's `_Pragma` spells - plain, nested, `_Pragma(#x)` of the argument, redefined between uses - or whose operands macros spell on the `#pragma` line - a pair, a keyword, `=`, function-like, nested, pasted, stringized - is placed by the section the expansion names: a startup table is refused at the macro's use, another section converts as native; a macro after `=` is clang's error")]
+def test_startup_section_macros(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_startup_section_macros", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let k = "static void k(void) \{ \}\n"
+    let m42 = "\nint main(void) \{ return 42; \}\n"
+    // probes: records fix-silent-122 s2 pm, pn_nested, pf_arg, pr_redef (native runs the entry; the JSON puts the pragma at the macro's use, the name read from the definition libclang gives)
+    let sec = "#define SEC _Pragma(\"clang section data=\\\".init_array\\\"\")\n"
+    let mydata = "#define SEC _Pragma(\"clang section data=\\\"mydata\\\"\")\n"
+    for (row in [("macro", "{sec}SEC\n", "3:1"), ("macro_nested", "{sec}#define S2 SEC\nS2\n", "4:1"),
+                 ("macro_argument", "#define P(x) _Pragma(#x)\nP(clang section data=\".init_array\")\n", "3:1"),
+                 ("macro_redefined", "{mydata}SEC\nint a = 1;\n#undef SEC\n{sec}SEC\n", "7:1")]) {
+        // queue row 121: a table entry a macro's `_Pragma` places is refused at the macro's use as a `section` one
+        rejects(t, "section_pragma_{row._0}", "{k}{row._1}void (*fp)(void) = k;{m42}", ".c:{row._2}: `fp`: the section '.init_array' a `#pragma clang section` gives it, which acts outside the C-IR, is not lowered (the C runtime calls through the section '.init_array' at startup or exit")
+    }
+    // probes: records fix-silent-122 s2 pm_mydata, pn_nested_mydata, pf_arg_mydata (a macro's `_Pragma` naming another section, native k|k|k|42)
+    let macro_kept = "#include <stdio.h>\nstatic void k(void) \{ printf(\"k|\"); \}\n#define SEC _Pragma(\"clang section data=\\\"mydata\\\"\")\nSEC\nvoid (*fp)(void) = k;\n#define S2 SEC\nS2\nvoid (*gp)(void) = k;\n#define P(x) _Pragma(#x)\nP(clang section data=\"mydata\")\nvoid (*hp)(void) = k;\nint main(void) \{ fp(); gp(); hp(); printf(\"42\\n\"); return 0; \}\n"
+    as_native(t, written_source("kept", "macro_kept", macro_kept, ""), path_join(work_root, "macro_kept"))
+    // probes: records fix-silent-12x s8 d2_table_macro, d2_head, d2_eq, d2_fn, d2_nested, d2_nested_fn, d2_residual_paste, d2_stringize (a `#pragma clang section` whose operands a macro spells, read after expansion; native 7|42, d2_nested_fn native 42 then 7| at exit)
+    for (row in [("pair", "#define SP data=\".init_array\"\n#pragma clang section SP", "3:23", ".init_array"),
+                 ("head", "#define H data=\n#pragma clang section H \".init_array\"", "3:23", ".init_array"),
+                 ("equals", "#define EQ =\n#pragma clang section data EQ \".init_array\"", "3:23", ".init_array"),
+                 ("function_like", "#define ID(x) x\n#pragma clang section ID(data)=\".init_array\"", "3:23", ".init_array"),
+                 ("nested", "#define SP data=\".init_array\"\n#define SP2 SP\n#pragma clang section SP2", "4:23", ".init_array"),
+                 ("nested_function_like", "#define ID(x) x\n#define KW ID(data)\n#pragma clang section KW = \".fini_array\"", "4:23", ".fini_array"),
+                 ("pasted", "#define CAT(a, b) a##b\n#pragma clang section CAT(da, ta)=\".init_array\"", "3:23", ".init_array"),
+                 ("stringized", "#define P(k, v) k = #v\n#pragma clang section P(data, .init_array)", "3:23", ".init_array")]) {
+        // queue row 121: a table entry a pragma's macro-spelled operands place is refused at the pragma as a `section` one
+        rejects(t, "section_pragma_operands_{row._0}", "{k}{row._1}\nvoid (*fp)(void) = k;{m42}", ".c:{row._2}: `fp`: the section '{row._3}' a `#pragma clang section` gives it, which acts outside the C-IR, is not lowered (the C runtime calls through the section '{row._3}' at startup or exit")
+    }
+    // clang refuses: a macro after `=` is not expanded (probe fix-silent-12x s8 d2_name_macro)
+    rejects(t, "section_pragma_name_macro", "{k}#define NAME \".init_array\"\n#pragma clang section data=NAME\nvoid (*fp)(void) = k;{m42}", ".c:3:28: error: expected string literal in pragma clang section")
+    // probes: records fix-silent-12x s8 d2_macro_pair, d2_redef, d2_operands_kept: macro-spelled operands naming another section convert as native
+    let operands_kept = "#include <stdio.h>\nstatic void k(void) \{ printf(\"k|\"); \}\n#define SP data=\"mydata\"\n#define ID(x) x\n#define CAT(a, b) a##b\n#pragma clang section SP\nvoid (*fp)(void) = k;\n#pragma clang section ID(data)=\".md\"\nvoid (*gp)(void) = k;\n#pragma clang section CAT(b, ss)=\".mb\"\nint z;\n#pragma clang section data=\"\" bss=\"\"\nint main(void) \{ fp(); gp(); printf(\"%d|42\\n\", z); return 0; \}\n"
+    as_native(t, written_source("kept", "operands_kept", operands_kept, ""), path_join(work_root, "operands_kept"))
+    rmdir_rec(work_root)
+}
+
+[test(description = "a `#pragma clang section` whose operands give the dumper no text - `_Pragma(#x)` of a macro argument, a pasted operand, a pasted `_Pragma` - is placed by the name clang's text dump gives the declaration: a startup table is refused at the macro's use, on linux and msvc, in a header or the main file, another name converts as native")]
+def test_startup_section_dumped(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_startup_section_dumped", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let k = "#include <stdio.h>\nstatic void k(void) \{ printf(\"7|\"); \}\n"
+    let pr = "#define PR(x) _Pragma(#x)\n"
+    let m42 = "\n#pragma clang section data=\"\"\nint main(void) \{ printf(\"42\\n\"); return 0; \}\n"
+    // probes: records fix-silent-12x s9 i2_sec_tbl, i2_paste, i2_paste_op (native 7|42; main converts to 42)
+    for (row in [("argument", "{pr}#define TBL data=\".init_array\"\n#define SEC(x) PR(clang section x)\nSEC(TBL)", "6:1", ".init_array"),
+                 ("pasted_operand", "{pr}#define SEC(a, b) PR(clang section a##b=\".init_array\")\nSEC(da, ta)", "5:1", ".init_array"),
+                 ("pasted_operator", "#define CAT(a, b) a##b\n#define SEC CAT(_Pra, gma)(\"clang section data=\\\".fini_array\\\"\")\nSEC", "5:1", ".fini_array")]) {
+        // queue row 121: a table entry such a pragma places is refused at the macro's use as a `section` one
+        rejects(t, "section_dumped_{row._0}", "{k}{row._1}\nvoid (*fp)(void) = k;{m42}", ".c:{row._2}: `fp`: the section '{row._3}' a `#pragma clang section` gives it, which acts outside the C-IR, is not lowered (the C runtime calls through the section '{row._3}' at startup or exit")
+    }
+    // probes: records fix-silent-12x s9 i2_sec_mydata, i2_paste_mydata (native 7|42)
+    let kept = "{k}{pr}#define MYD data=\"mydata\"\n#define SEC(x) PR(clang section x)\nSEC(MYD)\nvoid (*fp)(void) = k;\n#define SEC2(a, b) PR(clang section a##b=\".md\")\nSEC2(da, ta)\nvoid (*gp)(void) = k;\n#define CAT(a, b) a##b\nCAT(_Pra, gma)(\"clang section bss=\\\".mb\\\"\")\nint z;\n#pragma clang section data=\"\" bss=\"\"\nint main(void) \{ fp(); gp(); printf(\"%d|42\\n\", z); return 0; \}\n"
+    as_native(t, written_source("kept", "dumped_kept", kept, ""), path_join(work_root, "dumped_kept"))
+    // two such pragmas, one in a header with two declarations (one a macro spells), one in the main file: each
+    // declaration takes its own pragma's name (probe fix-silent-12x s9 i2_two, native 7|7|7|7|42)
+    let header = "{pr}#define SEC(x) PR(clang section x)\n#define MYD data=\"mydata\"\n#define TBL data=\".init_array\"\nstatic void k(void);\nSEC(HSEC)\nvoid (*hp)(void) = k;\n#define DECL(n) void (*n)(void) = k;\nDECL(ip)\n#pragma clang section data=\"\"\n"
+    let two_main = "#include <stdio.h>\n#include \"two.h\"\nstatic void k(void) \{ printf(\"7|\"); \}\nSEC(MSEC)\nvoid (*fp)(void) = k; void (*gp)(void) = k;\n#pragma clang section data=\"\"\nint main(void) \{ hp(); ip(); fp(); gp(); printf(\"42\\n\"); return 0; \}\n"
+    mkdir(path_join(work_root, "rejected"))
+    fwrite(path_join(path_join(work_root, "rejected"), "two.h"), "#define HSEC MYD\n{header}")
+    // queue row 121: the main file's table, the header's other name read first
+    rejects(t, "section_dumped_main", two_main |> replace("SEC(MSEC)", "SEC(TBL)"), ".c:4:1: `fp`: the section '.init_array' a `#pragma clang section` gives it")
+    mkdir(path_join(work_root, "kept"))
+    fwrite(path_join(path_join(work_root, "kept"), "two.h"), "#define HSEC MYD\n{header}")
+    as_native(t, written_source("kept", "dumped_two", two_main |> replace("SEC(MSEC)", "SEC(MYD)"), ""), path_join(work_root, "dumped_two"))
+    let header_dir = path_join(work_root, "header")
+    mkdir(header_dir)
+    fwrite(path_join(header_dir, "two.h"), "#define HSEC TBL\n{header}")
+    let header_res <- convert(written_source("header", "dumped_header", two_main |> replace("SEC(MSEC)", "SEC(MYD)"), ""), path_join(work_root, "dumped_header"), "linux")
+    // queue row 121: the header's table, the declaration a macro spells after the one written out
+    t |> equal(header_res.ok, false, "dumped_header converted:\n{header_res.das_text}")
+    t |> equal(header_res.error |> find("two.h:7:1: `hp`: the section '.init_array' a `#pragma clang section` gives it") >= 0, true, header_res.error)
+    // msvc: its CRT table through such a macro is refused, an ELF table name is an ordinary section (probe fix-silent-12x s9 i2_msvc, main 42)
+    let crt = "{k}{pr}#define TBL data=\".CRT$XCU\"\n#define SEC(x) PR(clang section x)\nSEC(TBL)\nvoid (*fp)(void) = k;{m42}"
+    let crt_res <- convert(written_source("msvc", "dumped_crt", crt, ""), path_join(work_root, "msvc_dumped_crt"), "msvc")
+    // queue row 121: refused on the msvc target
+    t |> equal(crt_res.ok, false, "dumped_crt converted:\n{crt_res.das_text}")
+    t |> equal(crt_res.error |> find(".c:6:1: `fp`: the section '.CRT$XCU' a `#pragma clang section`") >= 0, true, crt_res.error)
+    let elf_res <- convert(written_source("msvc", "dumped_elf", crt |> replace(".CRT$XCU", ".init_array"), ""), path_join(work_root, "msvc_dumped_elf"), "msvc")
+    t |> equal(elf_res.ok, true, elf_res.error)
+    if (elf_res.ok) {
+        var elf_out : string
+        let elf_rc = run_tier(elf_res.das_path, "interp", path_join(work_root, "msvc_dumped_elf"), elf_out, CONVERTED_MODULES, 600.0)
+        t |> equal(elf_rc, 0, elf_out)
+        t |> equal(elf_out, "42\n")
+    }
+    rmdir_rec(work_root)
+}
+
+// the helpers the entry-size tests call: `t(k)` appends a digit to `r`, `h()` adds 101
+let private ENTRY_HEAD = "#include <stdio.h>\nstatic int r = 42;\nstatic int t(int k) \{ r = r * 10 + k; return 1; \}\nstatic int h(void) \{ r += 101; return 1; \}\n"
+
+[test]
+def test_entry_size_expressions(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_entry_sizes", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    // queue row 122: a definition's parameter size expressions run on every entry, in parameter
+    // order (C99 6.9.1p10); probes: records fix-silent-122 s1 m01-m18 and s3
+    let head = ENTRY_HEAD
+    for (row in [
+        ("call", "static int f(int a[h()]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("incdec", "static int f(int n, int a[n++]) \{ return n + a[0]; \}\nstatic int g(int n, int a[n = 7]) \{ return n + a[0]; \}\nstatic int k(int n, int a[n += 2]) \{ return n + a[0]; \}\nint main(void) \{ int b[9] = \{0\}; printf(\"%d %d %d\\n\", f(3, b), g(1, b), k(1, b)); return 0; \}\n"),
+        ("comma_ternary", "static int x = 1;\nstatic int f(int a[(t(1), 2)]) \{ return a[0]; \}\nstatic int g(int a[x ? t(2) : t(3)]) \{ return a[0]; \}\nint main(void) \{ int b[3] = \{0\}; f(b); g(b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("earlier_param", "static int g(int n) \{ r += n; return 1; \}\nstatic int f(int n, int a[g(n)]) \{ return a[0]; \}\nint main(void) \{ int b[3] = \{0\}; f(5, b); f(7, b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("static_qualifiers", "static int f(int a[static t(1)]) \{ return a[0]; \}\nstatic int g(int a[const t(2)]) \{ return a[0]; \}\nstatic int k(int a[volatile restrict t(3)]) \{ return a[0]; \}\nint main(void) \{ int b[3] = \{0\}; f(b); g(b); k(b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("star_prototype", "static int f(int a[*]);\nstatic int f(int a[h()]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("sizeof", "static int f(int a[t(1)]) \{ return (int)sizeof(a) + (int)sizeof(*a); \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b)); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("order", "static int f(int a[t(1)], int b[t(2)], int c[t(3)]) \{ return a[0] + b[0] + c[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b, b, b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("twice_pointer", "static int f(int a[t(1)]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; int (*fp)(int *) = f; f(b); fp(b); f(b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("definition_only", "int f(int a[t(1)]);\nint g(int a[]);\nint main(void) \{ int b[1] = \{0\}; f(b); g(b); printf(\"%d\\n\", r); return 0; \}\nint f(int a[]) \{ return a[0]; \}\nint g(int a[t(2)]) \{ return a[0]; \}\n"),
+        ("knr", "static int f(a) int a[t(1)]; \{ return a[0]; \}\nstatic int g(a, b) int b[t(3)]; int a[t(2)]; \{ return a[0] + b[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); g(b, b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("returns_function_pointer", "static int f(int n, int a[t(n)]) \{ typedef int T; T z = a[0]; return z; \}\nstatic void (*ret_vm(int a[t(7)]))(void) \{ return 0; \}\nint main(void) \{ int b[1] = \{0\}; f(4, b); ret_vm(b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("prototype_scope", "static int cb(int *a) \{ return a[0]; \}\nstatic int f(int (*c)(int a[t(1)]), int *b) \{ return c(b); \}\nint main(void) \{ int b[1] = \{0\}; f(cb, b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("same_line_body", "#define TWICE(x) ((x) + (x))\nstatic int f(int a[h()]) \{ static int s = 3 * 4; int z = TWICE(a[0]) + s; return z; \}\nint main(void) \{ int b[1] = \{1\}; printf(\"%d \", f(b)); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("shadow_global", "static int g = 2;\nstatic int f(int a[t(g)], int g) \{ return a[0] + g; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("shadow_global_knr", "int g = 2;\nstatic int f(a, g) int a[t(g)]; int g; \{ return g + a[0]; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("knr_scope", "static int f(a, n) int n; int a[t(n)]; \{ return a[0] + n; \}\nstatic int g(a, b) int a[t(1)], b[t(2)]; \{ return a[0] + b[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b, 3); g(b, b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("macro_after", "#define H() t(1)\nstatic int f(int a[H()]) \{ return a[0]; \}\n#undef H\n#define H() t(9)\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r + H() * 0); return 0; \}\n"),
+        ("several_definitions", "static int f(int a[t(1)], int b[t(2)]) \{ return a[0] + b[0]; \}\nstatic int g(int n, int a[t(n)], int b[t(4)]) \{ return a[0] + b[0]; \}\nstatic int k(int a[t(5)]) \{ return a[0]; \} static int m(int a[t(6)], int b[t(7)]) \{ return a[0] + b[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b, b); g(3, b, b); k(b); m(b, b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("bound_tokens", "static int u(const char *s) \{ r += s[0]; return 1; \}\nstatic int f(int a[ /* ] */ t(1)]) \{ return a[0]; \}\nstatic int g(int a[u(\"]\") + u(\"[\")]) \{ return a[0]; \}\nstatic int k(int a<: t(2) :>) \{ return a[0]; \}\nstatic int m(int a[t\\\n(3)], int c[static /* [ */ const t(4)]) \{ return a[0] + c[0]; \}\nstatic int p(int (a)[t(5)]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); g(b); k(b); m(b, b); p(b); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("pure", "#define N 4\ntypedef double D;\nstatic int f(int n, int a[n]) \{ return a[0] + n; \}\nstatic int g(int a[N + 1]) \{ return a[1]; \}\nstatic int k(int n, int a[n * 2 + r]) \{ return a[0]; \}\nstatic int m(int a[sizeof(D)], int n, int c[n > 0 ? n : 1]) \{ return a[0] + c[0]; \}\nstatic int p(int a[], int c[static 4]) \{ return a[0] + c[1]; \}\nint main(void) \{ int b[5] = \{1, 2, 0, 0, 0\}; printf(\"%d %d %d %d %d %d\\n\", f(2, b), g(b), k(1, b), m(b, 2, b), p(b, b), r); return 0; \}\n")]) {
+        as_native(t, written_source("entry", row._0, "{head}{row._1}", ""), path_join(work_root, "entry_{row._0}"))
+    }
+    // a header's definition and the main file's, or two headers', with a parameter at one offset (39),
+    // and one header two units include (native 4212, 4213, `422 422`)
+    let entry_dir = path_join(work_root, "entry")
+    fwrite(path_join(entry_dir, "t_entry.h"), "#ifndef T_ENTRY_H\n#define T_ENTRY_H\n{head}#endif\n")
+    for (h, at in ["h1_entry.h", "h2_entry.h", "h3_entry.h"], range(1, 4)) {
+        fwrite(path_join(entry_dir, h), "#include \"t_entry.h\"\nstatic int f{at}(int a[t({at})]) \{ return a[0]; \}\n")
+    }
+    as_native(t, written_source("entry", "header_and_main", "#include \"t_entry.h\"\nstatic int g9(int a[t(2)]) \{ return a[0]; \}\n#include \"h1_entry.h\"\nint main(void) \{ int b[1] = \{0\}; f1(b); g9(b); printf(\"%d\\n\", r); return 0; \}\n", ""), path_join(work_root, "entry_header_and_main"))
+    as_native(t, written_source("entry", "two_headers", "#include \"h3_entry.h\"\n#include \"h1_entry.h\"\nint main(void) \{ int b[1] = \{0\}; f1(b); f3(b); printf(\"%d\\n\", r); return 0; \}\n", ""), path_join(work_root, "entry_two_headers"))
+    let units <- [written_source("entry", "unit_a", "#include \"h2_entry.h\"\nint other(void);\nint main(void) \{ int b[1] = \{0\}; f2(b); other(); printf(\"%d\\n\", r); return 0; \}\n", ""),
+        written_source("entry", "unit_b", "#include \"h2_entry.h\"\nint other(void) \{ int b[1] = \{0\}; f2(b); return printf(\"%d \", r); \}\n", "")]
+    let want = native_run(default_clang(), ["-w", CLANG_DIALECT], units, path_join(work_root, "entry_units_native"), 60.0, array<string>())
+    t |> equal(want.built, true, want.output)
+    let res <- convert_program(units, path_join(work_root, "entry_units"), "linux")
+    t |> equal(res.ok, true, res.error)
+    var units_out : string
+    t |> equal(run_tier(res.das_path, "interp", path_join(work_root, "entry_units"), units_out, CONVERTED_MODULES, 600.0), want.rc)
+    t |> equal(units_out, want.output)
+    // a column past the inserted statements on the body's line is the source's (`{` at 26, `__asm__` at 28);
+    // spec: docs/c-ir-spec.md:184 (inline asm out of scope)
+    rejects(t, "entry_column", "{head}static int f(int a[h()]) \{ __asm__(\"nop\"); return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; return f(b); \}\n", ".c:5:28: ")
+    // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs): an inner bound or a pointer to a VLA stays a variably modified type
+    rejects(t, "entry_inner_bound", "{head}static int f(int a[h()][t(2)]) \{ return a[1][0]; \}\nint main(void) \{ int b[4] = \{0\}; return f((void *)b); \}\n", "a variable-length array is not lowered (out of scope in v1)")
+    // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs)
+    rejects(t, "entry_inner_only", "{head}static int f(int a[][t(2) + 1]) \{ return a[1][0]; \}\nint main(void) \{ int b[6] = \{0\}; return f((void *)b); \}\n", "a variable-length array is not lowered (out of scope in v1)")
+    // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs)
+    rejects(t, "entry_pointer_to_vla", "{head}static int f(int (*p)[t(3) + 1]) \{ return p[1][0]; \}\nint main(void) \{ int b[4] = \{0\}; return f((void *)b); \}\n", "a variable-length array is not lowered (out of scope in v1)")
+    // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs): the size names a VLA type
+    rejects(t, "entry_sizeof_vla", "{head}static int f(int n, int a[sizeof(int[t(n)])]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; return f(3, b); \}\n", ".c:5:38: `int[t(n)]`: a variable-length array is not lowered (out of scope in v1)")
+    // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs): in a body too the place is the VLA's size
+    rejects(t, "sizeof_vla_body", "{head}static int f(int n) \{ return (int)sizeof(int[t(n)]); \}\nint main(void) \{ return f(3); \}\n", ".c:5:46: `int[t(n)]`: a variable-length array is not lowered (out of scope in v1)")
+    // clang refuses: a size clang rejects fails at clang's place in the source, never in a helper's text
+    rejects(t, "entry_undeclared", "{head}static int f(int a[u(1)]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; return f(b); \}\n", ".c:5:20: error: call to undeclared function 'u'")
+    // clang refuses
+    rejects(t, "entry_incomplete", "{head}struct S;\nstatic int f(int a[sizeof(struct S) + t(1)]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; return f(b); \}\n", ".c:6:20: error: invalid application of 'sizeof' to an incomplete type 'struct S'")
+    // a diagnostic a pragma makes an error is no error in a helper either (native 421)
+    as_native(t, written_source("entry", "pragma_error", "{head}#pragma clang diagnostic error \"-Wunused-value\"\nstatic int f(int a[(t(1), 2)]) \{ return a[0]; \}\nint main(void) \{ int b[2] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", ""), path_join(work_root, "entry_pragma_error"))
+    // queue row 129: a macro defined again inside the body expands another size after the `}` (native 421)
+    rejects(t, "entry_macro_redefined", "{head}#define H() t(1)\nstatic int f(int a[H()]) \{\n#undef H\n#define H() t(9)\n  return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", ".c:6:20: a parameter size spelled through a macro defined again")
+    // queue row 129: a definition a macro expands has no `}` of the file to append to
+    rejects(t, "entry_macro_definition", "{head}#define DEF(name) static int name(int a[h()]) \{ return a[0]; \}\nDEF(f)\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", "a parameter size whose brackets or definition a macro expands")
+    // queue row 129: brackets a macro spells are no tokens of the file
+    rejects(t, "entry_macro_brackets", "{head}#define SIZE(x) [x]\nstatic int f(int a SIZE(h())) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", "a parameter size whose brackets or definition a macro expands")
+    rmdir_rec(work_root)
+}
+
+[test(description = "a K&R definition whose declaration list orders its parameters unlike its identifier list, and code after a sized definition's `}` on its line - another definition, a macro use, a tab, `};` with no line break at the end, CRLF lines - convert as native; a table entry there is refused at clang's place")]
+def test_entry_size_order_and_line(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_entry_order", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let head = ENTRY_HEAD
+    // queue row 122: probes records fix-silent-121-122-567c574e-review n01, n02, n36 (native `35 423`, `35 4235`, `35 425`), n35
+    for (row in [
+        ("knr_decl_order", "static int f(a, n, m) int m; int n; int a[t(n)]; \{ return n * 10 + m; \}\nstatic int g(a, n, m) int m; int n; int a[t(n) + t(m)]; \{ return n * 10 + m; \}\nstatic int k(a, n, m) int m; int n; int a[t(m)]; \{ return n * 10 + m; \}\nint main(void) \{ int b[1] = \{0\}; int v = f(b, 3, 5); printf(\"%d %d|\", v, r); r = 42; v = g(b, 3, 5); printf(\"%d %d|\", v, r); r = 42; v = k(b, 3, 5); printf(\"%d %d\\n\", v, r); return 0; \}\n"),
+        ("knr_permutations", "static int f0(a, n, m) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f1(a, n, m) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f2(a, m, n) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f3(a, m, n) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f4(n, a, m) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f5(n, a, m) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f6(n, m, a) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f7(n, m, a) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f8(m, a, n) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f9(m, a, n) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f10(m, n, a) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f11(m, n, a) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nint main(void) \{ int b[1] = \{0\}; int v; v = f0(b, 3, 5); printf(\"%d %d|\", v, r); r = 42; v = f1(b, 3, 5); printf(\"%d %d|\", v, r); r = 42; v = f2(b, 5, 3); printf(\"%d %d|\", v, r); r = 42; v = f3(b, 5, 3); printf(\"%d %d|\", v, r); r = 42; v = f4(3, b, 5); printf(\"%d %d|\", v, r); r = 42; v = f5(3, b, 5); printf(\"%d %d|\", v, r); r = 42; v = f6(3, 5, b); printf(\"%d %d|\", v, r); r = 42; v = f7(3, 5, b); printf(\"%d %d|\", v, r); r = 42; v = f8(5, b, 3); printf(\"%d %d|\", v, r); r = 42; v = f9(5, b, 3); printf(\"%d %d|\", v, r); r = 42; v = f10(5, 3, b); printf(\"%d %d|\", v, r); r = 42; v = f11(5, 3, b); printf(\"%d %d|\", v, r); r = 42; printf(\"\\n\"); return 0; \}\n"),
+        ("n35_after_close", "static int f(int a[t(1)]) \{ return a[0]; \} static int g(int n) \{ return n + 1; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g(1)); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("two_on_line", "static int f(int a[t(1)]) \{ return a[0]; \} static int g(int a[t(2)]) \{ return a[0]; \} static int k(int n) \{ return n * 2; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g(b) + k(3)); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("three_on_line", "static int f(int a[t(1)]) \{ return a[0]; \} static int g(int a[t(2)]) \{ return a[0]; \} static int k(int a[t(3)], int n) \{ return a[0] + n; \} static int z = 9;\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g(b) + k(b, z)); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("macro_after_close", "#define TWO (1 + 1)\nstatic int f(int a[t(1)]) \{ return a[0]; \} static int g(void) \{ return TWO; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g()); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("tab_after_close", "static int f(int a[t(1)]) \{ return a[0]; \}\tstatic int g(int n) \{ return n + 1; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g(1)); printf(\"%d\\n\", r); return 0; \}\n")]) {
+        as_native(t, written_source("entry", row._0, "{head}{row._1}", ""), path_join(work_root, "entry_{row._0}"))
+    }
+    // a column past a helper on its line is the source's, a place there clang's; `};` and no line break at the end, CRLF lines
+    // (probes: records fix-silent-121-122-567c574e-review n28 native `5 421`, n29 `2 4225`, n10)
+    as_native(t, written_source("entry", "n28_noeol", "{head}int main(void);\nstatic int f(int a[t(1)]) \{ return a[0]; \}; static int g = 5;\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g); printf(\"%d\\n\", r); return 0; \}\nstatic int k(int a[t(3)]) \{ return a[0]; \}", ""), path_join(work_root, "entry_n28_noeol"))
+    as_native(t, written_source("entry", "n29_crlf", "#include <stdio.h>\r\nstatic int r = 42;\r\nstatic int t(int k) \{ r = r * 10 + k; return 1; \}\r\nstatic int f(int n,\r\n    int a[t(n)]) \{ return n; \} static int g(int a[t(5)]) \{ return a[0]; \}\r\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(2, b) + g(b)); printf(\"%d\\n\", r); return 0; \}\r\n", ""), path_join(work_root, "entry_n29_crlf"))
+    // queue row 121: a startup table entry after a sized definition on its line, refused at clang's place of the attribute
+    rejects(t, "entry_after_close_place", "{head}static void boot(void) \{ r = 7; \}\nstatic int f(int a[t(1)]) \{ return a[0]; \} static void (*fp)(void) __attribute__((used, section(\".init_array\"))) = boot;\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", ".c:6:89: the attribute 'section'")
+    rmdir_rec(work_root)
+}
+
+[test(description = "a sized definition whose body defines again or undefines a macro its parameters spell outside the size, or that lies in a file the unit includes more than once, is refused at the size when the size may have an effect, never with clang's error of the helper; with pure sizes it converts as native")]
+def test_entry_size_redefined(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_entry_redefined", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let head = ENTRY_HEAD
+    let tail = "a parameter size that may have an effect is not lowered where a macro the definition's parameters spell is defined again before the end of its body"
+    let main_n = "int main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(3, b)); printf(\"%d\\n\", r); return 0; \}\n"
+    let main_b = "int main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b)); printf(\"%d\\n\", r); return 0; \}\n"
+    // probes: records fix-silent-121-122-567c574e-review n05, n06, n07 (native `4 424`, `5 423`, `0 422`); a macro a parameter's macro expands (fix-silent-12x s12)
+    for (row in [("n05_type", "#define T int\nstatic int f(T n, int a[t(sizeof n)]) \{\n#undef T\n#define T char\n  T c = 1; return n + c; \}\n{main_n}", "6:25"),
+                 ("n06_name", "static int f(int n, int a[t(n)]) \{\n#define n 5\n  return n; \}\n#undef n\n{main_n}", "5:27"),
+                 ("n07_undef", "#define SZ t(2)\nstatic int f(int a[SZ]) \{\n#undef SZ\n  return a[0]; \}\n{main_b}", "6:20"),
+                 ("nested_type", "#define U int\n#define T U\nstatic int f(T n, int a[t(sizeof n)]) \{\n#undef U\n#define U char\n  return n; \}\n{main_n}", "7:25")]) {
+        // queue row 129: the sizes are not read from the cursor tree
+        rejects(t, "entry_redefined_{row._0}", "{head}{row._1}", ".c:{row._2}: {tail}")
+    }
+    // pure sizes add no entry statement: no helper, converted as native
+    for (row in [("n05_pure", "#define T int\nstatic int f(T n, int a[sizeof n]) \{\n#undef T\n#define T char\n  T c = 1; return n + c; \}\n{main_n}"),
+                 // the body reads no `n`: a macro `n` read where a parameter `n` is in scope is another divergence (probe fix-silent-12x s12 d1)
+                 ("n06_pure", "static int f(int n, int a[n]) \{\n#define n 5\n  return a[0] + 1; \}\n#undef n\n{main_n}"),
+                 ("n07_pure", "#define SZ 2\nstatic int f(int a[SZ]) \{\n#undef SZ\n  return a[0]; \}\n{main_b}")]) {
+        as_native(t, written_source("entry", row._0, "{head}{row._1}", ""), path_join(work_root, "entry_{row._0}"))
+    }
+    // probe n31: a sized definition in a file included twice (native `4212`); its pure form converts as native
+    let twice = "{head}#define NAME f1\n#define K 1\n#include \"n31.def\"\n#undef NAME\n#undef K\n#define NAME f2\n#define K 2\n#include \"n31.def\"\nint main(void) \{ int b[1] = \{0\}; f1(b); f2(b); printf(\"%d\\n\", r); return 0; \}\n"
+    mkdir(path_join(work_root, "twice"))
+    fwrite(path_join(work_root, "twice/n31.def"), "static int NAME(int a[t(K)]) \{ return a[0]; \}\n")
+    fwrite(path_join(work_root, "twice/n31_pure.def"), "static int NAME(int a[K]) \{ return a[0] + K; \}\n")
+    let res <- convert(written_source("twice", "n31_twice", twice, ""), path_join(work_root, "n31_twice"), "linux")
+    // queue row 129: the sizes are not read from the cursor tree
+    t |> equal(res.ok, false, "n31_twice converted:\n{res.das_text}")
+    t |> equal(res.error |> find("n31.def:1:23: a parameter size that may have an effect is not lowered where the definition lies in a file the unit includes more than once") >= 0 && res.error |> find("__c2das") < 0, true, res.error)
+    as_native(t, written_source("twice", "n31_pure", twice |> replace("n31.def", "n31_pure.def") |> replace("f1(b); f2(b); printf(\"%d\\n\", r)", "printf(\"%d %d\\n\", f1(b), f2(b))"), ""), path_join(work_root, "n31_pure"))
+    // a macro a header included in the body defines again, which no text of the definition's file shows: a parameter it retypes is
+    // refused by the helper's parameter types; clang's error of the helper becomes the refusal at the size, no helper name or column of
+    // the copy in it
+    mkdir(path_join(work_root, "rejected"))
+    fwrite(path_join(work_root, "rejected/redef_n.h"), "#define n 5\n")
+    fwrite(path_join(work_root, "rejected/redef_t.h"), "#undef T\n#define T long\n")
+    // queue row 129: the sizes are not read from the cursor tree
+    rejects(t, "entry_redefined_header_type", "{head}#define T int\nstatic int f(const T n, int a[t(sizeof n)]) \{\n#include \"redef_t.h\"\n  return n; \}\n{main_n}", ".c:6:31: {tail}")
+    // the same parameter with no header converts as native (`3 424`)
+    as_native(t, written_source("entry", "const_type_kept", "{head}#define T int\nstatic int f(const T n, int a[t(sizeof n)]) \{\n  return n; \}\n{main_n}", ""), path_join(work_root, "entry_const_type_kept"))
+    // queue row 129: the sizes are not read from the cursor tree
+    rejects(t, "entry_redefined_header", "{head}static int f(int n, int a[t(n)]) \{\n#include \"redef_n.h\"\n  return n; \}\n#undef n\n{main_n}", ".c:5:27: a parameter size is not lowered where clang cannot read it after the definition's `}`")
+    rmdir_rec(work_root)
+}
+
+[test(description = "the overlay of the entry statements names any file path: a main file whose name holds a quote, a double quote, a backslash, a blank, a tab, UTF-8, `#`, `:` or `\{` converts as native")]
+def test_entry_overlay_paths(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_entry_paths", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    // probe: records fix-silent-121-122-567c574e-review n33 (`it's.c`, native `143`, refused as an invalid overlay file)
+    let source = "{ENTRY_HEAD}static int f(int a[h()]) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n"
+    for (name in ["it's", "dq\"uote", "back\\slash", "sp ace", "tab\tbed", "ünï", "#hash", "co:lon", "\{brace"]) {
+        as_native(t, written_source("paths", name, source, ""), path_join(work_root, "out_{length(name)}_{name |> replace("\"", "q") |> replace("\\", "b") |> replace("\t", "t")}"))
+    }
+    rmdir_rec(work_root)
+}
+
+[test(description = "an entry helper is written on one line: an earlier parameter or a size spread over lines moves no later line, and `__LINE__` or `__COUNTER__` inside a size, which the helper's copy would read anew, is refused by the bound comparison; `__func__`, `__FUNCTION__` or `__PRETTY_FUNCTION__` in a size with an effect, which would read the helper's name, is refused at the size, a pure one and the body's convert as native")]
+def test_entry_size_lines(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_entry_lines", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let head = ENTRY_HEAD
+    // an earlier parameter or a size spread over lines, by a line break, a comment or a splice, is copied on one line: `__LINE__` after it reads the source's line (probes: records fix-silent-12x s8 d1_newline_param, d1_comment_param, d1_size_lines, d1_splice_param)
+    as_native(t, written_source("entry", "multi_line_params", "{head}static int f(int\nn, int a[t(n)]) \{ return a[0]; \}\nstatic int g(int n /* a\n comment */, int a[t(\n n)]) \{ return a[0] + __LINE__; \}\nstatic int k(int\\\n n, int a[t(n)]) \{ return a[0] + __LINE__; \}\nint main(void) \{ int b[1] = \{0\}; f(3, b); int v = g(4, b); int w = k(5, b); printf(\"%d %d %d %d\\n\", r, v, w, __LINE__); return 0; \}\n", ""), path_join(work_root, "entry_multi_line_params"))
+    // queue row 129: `__LINE__` or `__COUNTER__` in a size reads another value in the helper's copy, which the bound comparison sees (probes: records fix-silent-12x s8 d1_line_in_size native 424 7, d1_counter_in_size native 420 1 2)
+    rejects(t, "entry_line_in_size", "{head}static int f(int n, int a[t(__LINE__)]) \{\n  return a[0];\n\}\nint main(void) \{ int b[1] = \{0\}; f(3, b); printf(\"%d %d\\n\", r, __LINE__); return 0; \}\n", ".c:5:27: a parameter size that holds `__LINE__` is not lowered: the conversion does not read its value at the size's place")
+    // queue row 129
+    rejects(t, "entry_counter_in_size", "{head}static int f(int n, int a[t(__COUNTER__)]) \{ return a[0] + __COUNTER__; \}\nint main(void) \{ int b[1] = \{0\}; int v = f(3, b); printf(\"%d %d %d\\n\", r, v, __COUNTER__); return 0; \}\n", ".c:5:27: a parameter size that holds `__COUNTER__` is not lowered: the conversion does not read its value at the size's place")
+    // queue row 129: a function's name in a size reads the helper's name, where clang gives the name outside any function (probes: records fix-silent-12x s9 d1_func_in_size native 421, i1_function 421, i1_pretty 430, i1_macro 421)
+    let main_f = "int main(void) \{ int b[1] = \{0\}; f(3, b); printf(\"%d\\n\", r); return 0; \}\n"
+    for (row in [("func", "sizeof(__func__)"), ("function", "sizeof(__FUNCTION__)"), ("pretty_function", "sizeof(__PRETTY_FUNCTION__)"), ("macro", "sizeof(FN)")]) {
+        // queue row 129
+        rejects(t, "entry_{row._0}_in_size", "{head}#define FN __func__\nstatic int f(int n, int a[t({row._1})]) \{ return a[0]; \}\n{main_f}", ".c:6:27: a parameter size that may have an effect and spells `__func__`")
+    }
+    // a pure size adds no statement, and the body's `__func__` is its function's (probes: records fix-silent-12x s9 i1_pure native `2 42`, i1_body native `f 2|423`)
+    as_native(t, written_source("entry", "func_kept", "{head}static int f(int n, int a[sizeof(__func__)]) \{ return a[0] + (int)sizeof(__func__); \}\nstatic int g(int n, int a[t(n)]) \{ printf(\"%s %d|\", __func__, (int)sizeof(__func__)); return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(3, b)); g(3, b); printf(\"%d\\n\", r); return 0; \}\n", ""), path_join(work_root, "entry_func_kept"))
+    rmdir_rec(work_root)
+}
+
 [test]
 def test_inline_helpers(t : T?) {
     var dir_error : string
