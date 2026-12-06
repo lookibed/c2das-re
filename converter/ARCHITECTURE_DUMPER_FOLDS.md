@@ -56,6 +56,18 @@ NaN is `nan(0xp)` of its payload, read back by strtod, and of a signaling one, i
 `nans(0xp)` (`signaling_nan_bits`: strtod reads every NaN quiet); a `float` NaN is narrowed to its
 bits by hand, as the hardware's narrowing would quiet it.
 
+### A function body's invalid floating constant operation is clang's positive NaN {#body-nans}
+
+Clang's -O0 code generation folds a constant floating operation in a function body, an invalid one
+(`0.0 / 0.0`, `inf - inf`, `0 * inf`) to the positive quiet NaN; the x86-64 run time, das's
+arithmetic and its constant folding included, makes it negative. So the dump negates each floating
+operation of a body whose value is a NaN and whose operands' are not (`body_nans_signed`, over
+`default_value`), innermost first, as Dumper C's `c_nan_signed` does: `(0.0 / 0.0) * -1.0` is
+`-(0.0 / 0.0) * -1.0`. Where floating point is constrained (a `FENV_ROUND` direction, `FENV_ACCESS
+ON`, an exception mode) clang computes the operation at run time, the negative NaN; Dumper A tracks
+no pragma's scope, so a unit whose program files spell such a pragma (`note_fp_pragmas`) keeps every
+body operation as spelled.
+
 ### An integer static initializer is clang's fold where das computes another value {#integer-folds}
 
 Clang folds an integer expression of a static initializer with its own evaluator, which defines
