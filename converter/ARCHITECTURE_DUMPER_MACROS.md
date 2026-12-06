@@ -137,7 +137,7 @@ and `"cir": "0.2"` names the version that has them.
 `__FILE__`, `__BASE_FILE__` and the file argument of the own `assert` name a file as the program's
 own build from its root names it (`cd <root> && clang -I. -Iinc -include f.h src/main.c`), never
 by the converter's work path. Dumper A runs every clang pass of a unit (the JSON dump, the
-libclang parses, the `-E` run of the case-label refold) that way: `-working-directory` the root
+libclang parses, the `-E` runs of the case-label and static-fold refolds) that way: `-working-directory` the root
 as the sidecar spells it, the main file, each include folder and each forced include spelled from
 the root (`root_spelling`): a path the sidecar gives absolute under the root is read as its
 spelling from the root, one that reaches the root by another spelling

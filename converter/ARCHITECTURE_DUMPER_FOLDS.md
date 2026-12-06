@@ -1,0 +1,159 @@
+# converter Architecture - Dumper A's static folds
+
+Companion to `ARCHITECTURE.md` in this folder, continuing section 3 of `ARCHITECTURE_DUMPER.md`.
+
+### A static initializer is clang's fold where the default mode gives another value {#static-folds}
+
+Clang folds the initializer of a static-storage variable at translation time, in the rounding
+mode a `#pragma STDC FENV_ROUND` sets there (to the end of the unit at file scope, to the end of
+the block in a block); the pinned clang's -O0 build computes every other expression at run time
+in the hardware's default mode, its constrained intrinsics' `round.upward` notwithstanding, and
+reads a literal in the pragma's mode. The converted program computes in das, in the default mode.
+
+So the libclang pass records clang's own fold (`clang_Cursor_Evaluate`) of each expression under
+a static-storage variable with an initializer, in the initializer's cursor tree
+(`register_static_folds`), by the variable's instance (its location and how many variables there
+the walk met before, so a file included twice gives each inclusion its own), and the dump joins
+that tree to its own by position ([the join](#fold-join)). `long double` is `double`
+(`docs/c-ir-spec.md:65`), so its folds are `double`'s: a unit whose static initializers hold a
+`long double` node, or a `sizeof` or `_Alignof` (whose value the layout of `long double`
+sets: `sizeof(long double) << 40 >> 40` is 8), takes its folds from the parse with `-mlong-double-64`
+(`refold_static_folds`), never the 80-bit evaluation (`1.0L / 3.0L` upward is 0.33333333333333337, as the native build
+with `-mlong-double-64` gives).
+
+The dump of a static initializer evaluates each node's C-IR as the program will, in the default
+mode (`default_value`: literals, `sizeof`, negation, the four operations and comparisons of
+floating operands, conversions to and from floating types, an integer past 2^53 or a value past
+`int64` not read), and writes clang's fold as a literal only where the
+two differ, or, where the evaluation reads no value, in a unit that spells `FENV_ROUND` (in a file
+of a static variable or any program file included). A unit without the pragma folds in the default
+mode, so its initializers keep their expressions, with three exceptions in any unit: a NaN; a
+floating builtin call clang folds (`-__builtin_nan("5") * 1.0`), which has no run-time counterpart;
+and a conversion of a floating operand to an integer or enum type whose operand is not finite or,
+truncated toward zero, lies outside the type, where clang's fold saturates (`(int)1e19` is
+2147483647, `(unsigned)-1.0` 0, `(int)(0.0 / 0.0)` 0) and das converts as the hardware does (an
+enum through `int`). A conversion to `_Bool` compares with zero in both.
+
+Under `#pragma STDC FENV_ACCESS ON` libclang's evaluator folds no floating expression, though
+clang folds a static initializer alike with or without it; the unit's preprocessed text (`clang
+-E -dD` under the unit's flags), where clang's preprocessor writes every pragma as a line
+`#pragma STDC FENV_ACCESS ...` of its own, whatever spelled it (a directive across line
+continuations or tabs, a `_Pragma`, a macro stringizing one) and no other line so, is parsed again
+with each such line's `FENV_ACCESS` blanked and `long double` laid out as `double`
+(`refold_static_folds`); the `-E` run names the files as every clang pass of the unit does
+(`ARCHITECTURE_DUMPER_MACROS.md#file-macro`), and a line marker's name is read back as the
+converter reads clang's names (`clang_name`). Its fold trees are taken into the unit's by the order the two walks meet
+the program files' static-storage variables, where both meet as many and every node pair agrees in
+kind, operator and operand count: one token stream gives one tree (`join_refolds`); a disagreement
+leaves the unit's folds as they were.
+
+A NaN or infinite fold is written as das compiles it, with clang's bits: an infinity is the crt
+module's `HUGE_VAL`, a NaN `reinterpret` of its bits (the emitter's `non_finite`); `0.0 / 0.0`
+folds to the positive quiet NaN where the hardware's division gives the negative one. A node whose
+value is a NaN is written as clang's fold even where das's own evaluation gives the same bits: das
+compiles `NaN * -1.0` as a negation, which flips the sign clang's fold keeps. The C-IR literal of a
+NaN is `nan(0xp)` of its payload, read back by strtod, and of a signaling one, its quiet bit clear,
+`nans(0xp)` (`signaling_nan_bits`: strtod reads every NaN quiet); a `float` NaN is narrowed to its
+bits by hand, as the hardware's narrowing would quiet it.
+
+### An integer static initializer is clang's fold where das computes another value {#integer-folds}
+
+Clang folds an integer expression of a static initializer with its own evaluator, which defines
+what C leaves undefined: a shift count past the width shifts by the width less one (`1 << 40` is
+`INT_MIN`, `1u << 32` is 2147483648, `1 >> 40` is 0), a negative count shifts the other way by its
+magnitude (`1 << -1` is 0), and `INT_MIN / -1` is `INT_MIN`. das shifts as the hardware does, the
+count masked to the width (`1 << 40` is 256), and refuses the division; every other integer
+operation (wrapping `+ - *`, `/` and `%` toward zero, conversions modulo the width) is computed
+alike on both sides (`docs/lowering-examples.md`, "Semantics that match with NO shim").
+
+So the libclang pass records clang's fold of every integer expression of a static-storage
+initializer too, joined as the floating ones are, and the dump evaluates each integer node as das
+will compute it (`default_integer_binary` and the integer arms of `default_value`: literals,
+`sizeof`, `- + ~ !`, the binary operators, `&& ||`, an integer `?:`, conversions between integer
+types). For a node whose operands are integers (`computes_in_integers`) the fold is written as a
+literal where the evaluation differs, and where it reads no value for an arithmetic node (`un`,
+`bin`, `cast`, `cond`: a shift count out of range, a division by zero or of a signed type's least
+value by -1). Where libclang gives such a node no fold, its evaluator answering a
+`__builtin_constant_p` below it only in the static's constant context, the dump computes the
+shift or division over its known operands as clang's evaluator does (`evaluated_alone`: a count
+past the width is the width less one, a negative count shifts the other way, the least value by
+-1 is itself); a node of any other kind (an enumerator, `offsetof`, a reference to a constant)
+holds the value clang gives it on both sides, so it keeps its spelling and lends that value to
+the nodes enclosing it (`held_value`). A node with a floating or pointer operand keeps the rule
+above. An initializer das computes as clang folds it keeps every expression as
+spelled (`sizeof(int) * 2`, `E3 | 4`, `1 << 31`, `INT_MAX + 1`). Run-time shifts are not folds:
+the -O0 build shifts as the hardware does, as das does; an automatic `int x = 1 << 40` is
+`poison` in clang's IR and has no value to match.
+
+### The fold table joins by tree position {#fold-join}
+
+A fold is joined to the dump's node by instance and tree position, never by location text alone:
+one macro expansion gives many nodes one location (each `X(n)` of an X-macro list, the body `4 * n`
+and its operand `4`), so a location key hands a node another node's fold. Every table that joins
+libclang to the dump starts from such an instance key.
+
+The variable's instance pairs the initializer's root with the dump's. From there `pair_folds` walks
+the two trees in lockstep: a node is paired with the cursor at its place where both have one kind
+(the kinds libclang exposes as `UnexposedExpr`, `__builtin_choose_expr` among them, counted as
+that), one operator and one count of expression operands (a `sizeof` or `_Alignof` shaped without its
+operand: libclang exposes a type operand's expressions, `sizeof(char[n])`'s `n`, the dump does not;
+a cast or a compound literal counts its last expression alone, the type's own, `__typeof__(e)`'s `e`
+or an array bound, coming before it); an implicit conversion or `ConstantExpr`
+only one tree holds is passed over.
+
+An initializer list is paired leaf by leaf. Clang's semantic form of a list (the dump's) holds one
+entry per subobject, with elided braces restored, designators resolved, a range's value at each of
+its elements and a later item over an earlier one, and its leaves are the very expressions of the
+syntactic form (libclang's), converted to the subobject's type; designations, ranges and elided
+braces exist only in the syntactic form, where libclang spells `[i ... j]` and `[i][j]` alike. So a
+semantic leaf is paired with the syntactic leaf of its shape, its type and the places of its nodes'
+first tokens (`pair_list_items`: each `X(n)` of an X-macro list has one first token, but its
+argument's tokens are spelled apart). Leaves alike in all three are one token sequence up to the
+tokens no node begins at, type names: where their folds differ, the nodes' types and the values of
+their traits tell them apart (`sizeof(char[n])`; `_Alignof`; GNU `__alignof__`,
+`__builtin_types_compatible_p` and `__builtin_classify_type` by clang's value of their instance); a
+trait over a type is shaped and placed without its operand on both sides. Leaves alike in those too
+hold the same folds, and any of them gives the item its folds. A list under a leaf (a compound
+literal's) that designates one subobject twice keeps the later initializer (C99 6.7.8p19) and its
+semantic form drops the earlier, whose tokens only the syntactic leaf holds: a semantic leaf no
+syntactic leaf has the key of takes the leaves of its shape that hold all its places, and the list's
+own items pair by their keys, the overridden one with none. A node where the trees part, and
+everything under it, is paired with none.
+
+A node paired with no fold keeps its spelling where it needs none: das computes it as clang folds
+it. Where it may need one (an integer operation whose operands das computes and which itself it
+does not: a shift count out of range, a division by zero or of the least value by -1; a floating
+operation in a unit spelling `FENV_ROUND`, or of a NaN value; a conversion of a floating operand
+outside its integer type), the nearest paired node enclosing
+it is written as clang's fold of that whole node (`static_fold`'s pending count); with none, the
+initializer fails closed at its variable.
+
+### Twins in a designated list pair by their places in the object {#designated-places}
+
+Clang's dump writes an initializer list's semantic form, its items in the object's order; libclang
+walks the syntactic form, in the source's. Where a list holds a designation the two differ, so the
+instances one macro expansion spells there (`ARCHITECTURE_DUMPER_TAGS.md`, instances) are ordered
+by place, never by source: the pass gives each item of the outermost list holding a designation,
+nested lists and compound literals in it included, its place - one position per level of the
+object down to the subobject the item initializes - as C99 6.7.8p17-20 place it
+(`walk_designated_list`). A designation sets the levels its designators name: a member reference
+its position among the record's members (a named field or an anonymous member, whose implicit
+reference libclang spells with no name; an unnamed bit-field takes none), an index expression
+clang's fold of it, two index expressions a GNU range (its first position the place, its last the
+one the next item follows) where the element is no array, or the text from the first to the
+second spells the `...`, or, the two spelled apart, the first designator's own text does (a macro
+body `[a ... b]`). An item without one takes the subobject after the previous one, a level past
+its last handing on to the level above, the members of a union sharing one place; an expression
+of no aggregate type for an aggregate subobject goes down to its first scalar, braces elided, as a
+string literal for a character array does not. The GNU `member: value` form is a designation too.
+Places compare as text, each position in 20 digits. A cursor of an item a later item overrides
+(its place or one enclosing it, a range's places each) takes no instance, as the dump holds the
+later item only. A range's node, and the nodes of a range's braced list, are one node at every
+place the range spans, which the dump's tree meets first at the first such place no later item
+overrides: the cursor takes that place (`surviving_place`), found over the ranges whose node holds
+it, its own and its enclosing braced items', trying each range's first position and the positions
+one past what a later item covers, so the cost follows the items as written, never a range's
+length. A list with an item whose place this does not give - an excess item, after which clang
+drops the items, an item inside an earlier expression of aggregate type, a range over rows whose
+spelling decides nothing - fails closed at a key it holds two cursors of, before the counts are
+compared, which fail closed too where the walks count a key apart.

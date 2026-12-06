@@ -43,12 +43,12 @@ an invalid location (`{}`) takes the last valid one's.
 
 An `offsetof` joins its libclang cursor (the type and the member, which the dump does not carry)
 by that key too, and every `offsetof` of one macro expansion shares it: the expansion site, and
-stddef.h's `__builtin_offsetof` as the spelling. The dump gives no location of the member, so the
-n-th node of a key takes the n-th cursor, which holds while both walks meet them in source order
-(lua's `udatamemoffset`, two in one `?:`). Where they can disagree the conversion fails closed
-unless the key's `offsetof`s are alike: one in an initializer list, whose designators reorder the
-dump's, and a key the two walks count apart once the dump is walked, one in an array dimension or
-a designator's index, which the dump keeps only in a type or drops.
+stddef.h's `__builtin_offsetof` as the spelling. The dump gives no location of the member, so a
+key whose `offsetof`s differ pairs each node with the cursor of its instance (the n-th in tree
+order with the n-th in source order, `ARCHITECTURE_DUMPER_TAGS.md`, instances), one in an array
+dimension or a designator's index, which the dump keeps only in a type or drops, not counted; in
+an initializer list holding a designation both orders are the object's (`ARCHITECTURE_DUMPER_FOLDS.md`,
+designated places). A key whose `offsetof`s are alike pairs any node with any cursor.
 
 The dumper walks `TranslationUnitDecl.inner`, skipping `isImplicit` nodes (clang's builtin
 typedefs and `_GUID`), every declaration of an external file and a `_Static_assert` at file or
@@ -276,10 +276,10 @@ an enum reference, a result its value. Where the evaluator gives none, the -O0 b
 is 0) except across a comma operator, whose right operand the generator emits on its own
 (`(x, 5)` answers 1), and over a nested call the evaluator cannot fold
 (`__builtin_constant_p(__builtin_constant_p(x))` answers 1): both fail closed
-(`probes/test_toolchain.das`), `(x, x)` with them. So does a key two calls share with different
-answers (one macro expansion spelling both from one token, a nested expansion placing two calls
-at one spelling and one expansion site included: a refusal, never a wrong value), and a call the
-pass never saw. A case label is folded in a constant context, where a call the evaluator cannot fold answers 0, or 1 when its argument folds there with a comma's left operand to a number, a null-based address or a string literal's first character, never another address into the string (`EvaluateBuiltinConstantP`): `context_value` computes the label in each node's type above such calls (an integer, a floating value, a null-based or string address, `__builtin_expect`). Where an `offsetof` or another builtin sits above such a call (a parenthesized callee `(__builtin_constant_p)(v)` included), Sema folds the label over the unit's preprocessed text (`refold_case_labels`: `clang -E -dD` under the unit's flags, read as preprocessed input, so its code expands no macro while a pragma's macro argument still reads its definition): there each call has a text of its own that no other expansion, label or declaration reads, so the calls of every such label are overwritten by their answers at once, blanks and line breaks kept, and the overwritten text is parsed again. A label there pairs with the unit's by its function and its index among the function's labels in walk order; a function whose two walks count its labels apart, or a parse with an error, refolds none.
+(`probes/test_toolchain.das`), `(x, x)` with them, as does a call the pass never saw. A key
+two calls share with different answers (one macro expansion spelling both from one token, or
+two calls at one spelling and one expansion site) answers each node by its instance, one
+in an initializer list holding a designation ordered by its place in the object. A case label is folded in a constant context, where a call the evaluator cannot fold answers 0, or 1 when its argument folds there with a comma's left operand to a number, a null-based address or a string literal's first character, never another address into the string (`EvaluateBuiltinConstantP`): `context_value` computes the label in each node's type above such calls (an integer, a floating value, a null-based or string address, `__builtin_expect`). Where an `offsetof` or another builtin sits above such a call (a parenthesized callee `(__builtin_constant_p)(v)` included), Sema folds the label over the unit's preprocessed text (`refold_case_labels`: `clang -E -dD` under the unit's flags, read as preprocessed input, so its code expands no macro while a pragma's macro argument still reads its definition): there each call has a text of its own that no other expansion, label or declaration reads, so the calls of every such label are overwritten by their answers at once, blanks and line breaks kept, and the overwritten text is parsed again. A label there pairs with the unit's by its function and its index among the function's labels in walk order; a function whose two walks count its labels apart, or a parse with an error, refolds none.
 
 ### Macro names {#macro-names}
 
