@@ -830,7 +830,8 @@ let OVERRIDDEN = "-"
 
 // the place a cursor at place `place` (`instance_key`) keeps in the dump: `OVERRIDDEN` where a
 // later item of its list initializes the item's subobject or one enclosing it (C99 6.7.8p19),
-// the dump holding the later one only; a range's first position no later item overrides
+// the dump holding the later one only; in ranges, or in ranges' braced lists, the first place they
+// span that no later item overrides, where the dump's tree meets the shared node first
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#designated-places")]
 def private surviving_place(place : string; list_items : table<int; array<PlacedItem>>) : string {
     let list_end = find(place, ":")
@@ -842,13 +843,21 @@ def private surviving_place(place : string; list_items : table<int; array<Placed
     var kept = OVERRIDDEN
     get(list_items, to_int(slice(place, 0, list_end))) $(items) {
         let own = items[item]
-        var parts <- place_parts(own.path)
-        let first = own.range_level >= 0 ? parts[own.range_level] : 0l
-        let last = own.range_level >= 0 ? own.range_last : 0l
-        for (slot in range64(first, last + 1l)) {
-            if (own.range_level >= 0) {
-                parts[own.range_level] = slot
+        if (find(own.path, "?") >= 0) {
+            kept = place
+            return
+        }
+        // the ranges spanning the item, outer first: its own and those of the braced lists it
+        // lies in; their places go in the object's order, the outer range's position first
+        var inscope spans : array<PlacedItem>
+        for (k in range(item + 1)) {
+            if (items[k].range_level >= 0 && (k == item || items[k].braced) && covers(items[k], own.path)) {
+                spans |> push(items[k])
             }
+        }
+        sort(spans) $(a, b) => a.range_level < b.range_level
+        var inscope parts <- place_parts(own.path)
+        while (true) {
             let path = join([for (part in parts); "{padded(part)}."], "")
             var hit = false
             for (k in range(item + 1, length(items))) {
@@ -858,6 +867,17 @@ def private surviving_place(place : string; list_items : table<int; array<Placed
                 kept = "{slice(place, 0, list_end + 1)}{path}{slice(place, item_at)}"
                 break
             }
+            // the next place the ranges span: the innermost range's next position, one past its
+            // last starting it again and moving the range around it on
+            var at = length(spans) - 1
+            while (at >= 0 && parts[spans[at].range_level] == spans[at].range_last) {
+                parts[spans[at].range_level] = place_parts(spans[at].path)[spans[at].range_level]
+                at--
+            }
+            if (at < 0) {
+                break
+            }
+            parts[spans[at].range_level]++
         }
     }
     return kept
@@ -3447,11 +3467,10 @@ def private walk_designated_list(var d : Dumper; var list : CXCursor) {
         var current = PlacedItem(path = d.object_path, braced = braced, range_level = range_level, range_last = range_level >= 0 ? levels[range_level].index : -1l)
         var items & = unsafe(d.list_items[d.object_list])
         for (earlier in items) {
-            // an item inside an earlier expression of aggregate type, or over a place of an earlier
-            // range of a braced list, overrides a part of one node the dump holds
+            // an item inside an earlier expression of aggregate type overrides a part of one node
+            // the dump holds
             let deeper = length(place_parts(d.object_path)) > length(place_parts(earlier.path))
-            let ranged_list = earlier.braced && earlier.range_level >= 0
-            placed = placed && (!covers(earlier, d.object_path) || (!deeper && !ranged_list) || (deeper && earlier.braced && !ranged_list))
+            placed = placed && (!covers(earlier, d.object_path) || !deeper || earlier.braced)
         }
         if (!placed) {
             d.unplaced_lists |> insert(d.object_list)
@@ -3604,12 +3623,16 @@ def private designate(var d : Dumper; var c : CXCursor; var levels : array<Objec
             }
         } else {
             var level & = unsafe(levels[length(levels) - 1])
-            level.index = level.ty.kind == CXTypeKind.Record ? -1l : folded_index(designators[i])
+            let indexed = level.ty.kind == CXTypeKind.ConstantArray || level.ty.kind == CXTypeKind.IncompleteArray
+            level.index = indexed ? folded_index(designators[i]) : -1l
             level.place = level.index
             if (i + 1 < length(designators) && clang_getCursorKind(designators[i + 1]) != CXCursorKind.MemberRef) {
                 // an element of no array type takes no second index: two index expressions are a range
                 let element = clang_getCanonicalType(clang_getArrayElementType(level.ty)).kind
-                let ranged = element != CXTypeKind.ConstantArray && element != CXTypeKind.IncompleteArray ? 1 : spells_range(d, designators[i], designators[i + 1])
+                var ranged = element != CXTypeKind.ConstantArray && element != CXTypeKind.IncompleteArray ? 1 : spells_range(d, designators[i], designators[i + 1])
+                if (ranged < 0 && i == 0) {
+                    ranged = first_bracket_ranges(d, c)
+                }
                 if (ranged == 1) {
                     level.index = folded_index(designators[i + 1])
                     range_level = length(levels) - 1
@@ -3652,6 +3675,31 @@ def private spells_range(var d : Dumper; var a, b : CXCursor) : int {
     }
     let between = slice(d.source_texts[name], int(begin_a), int(begin_b))
     return find(between, "...") >= 0 ? 1 : find(between, "]") >= 0 ? 0 : -1
+}
+
+// whether the first designator of designation `c`, whose index expressions are spelled apart, is
+// a GNU range by its own text, from the `[` the designation starts at to the first `]` on its
+// line (a macro whose body spells `[a ... b]` or `[a][b]`): 1 where it holds the `...`, 0 where
+// it holds none, -1 where no `]` closes it there
+def private first_bracket_ranges(var d : Dumper; var c : CXCursor) : int {
+    var file : CXFile
+    var line, column, begin : uint
+    clang_getSpellingLocation(clang_getRangeStart(clang_getCursorExtent(c)), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(begin))
+    let name = file_name(d.clang_names, file)
+    if (empty(name)) {
+        return -1
+    }
+    if (!key_exists(d.source_texts, name)) {
+        d.source_texts[name] = stat(name).is_reg ? fread(name) : ""
+    }
+    let rest = slice(d.source_texts[name], int(begin))
+    let line_end = find(rest, "\n")
+    let group = slice(rest, 0, line_end < 0 ? length(rest) : line_end)
+    let close = find(group, "]")
+    if (!(group |> starts_with("[")) || close <= 0) {
+        return -1
+    }
+    return find(slice(group, 0, close), "...") >= 0 ? 1 : 0
 }
 
 // the place after the current subobject (C99 6.7.8p17): the next position at the deepest level,
