@@ -297,6 +297,17 @@ def test_startup_sections(t : T?) {
     // probes: records fix-silent-121 d_first (a later `section` moves the object out of the table, native 42), a pragma naming another section, an unemitted static, a pragma in `#if 0` or a comment, a `section` over the pragma
     let pragma_kept = "#include <stdio.h>\nstatic void k(void) \{ printf(\"k|\"); \}\nextern void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid (*fp)(void) __attribute__((section(\"mydata\"))) = k;\n#pragma clang section data=\"mydata\" text=\".text.boot\"\nvoid (*gp)(void) = k;\nstatic int boot(void) \{ return 7; \}\n#pragma clang section data=\".init_array\" text=\"\"\nstatic void (*quiet)(void) = k;\n__attribute__((section(\"mydata\"))) void (*hp)(void) = k;\n#pragma clang section data=\"\"\n#if 0\n#pragma clang section data=\".init_array\"\n#endif\n/* #pragma clang section data=\".init_array\" */\nvoid (*ip)(void) = k;\nint main(void) \{ fp(); gp(); hp(); ip(); printf(\"%d|42\\n\", boot()); return 0; \}\n"
     as_native(t, written_source("kept", "pragma_kept", pragma_kept, ""), path_join(work_root, "pragma_kept"))
+    rmdir_rec(work_root)
+}
+
+[test(description = "a `section` naming a startup table on a declaration that defines nothing places nothing: an `extern` one the unit never defines, a function's prototype, a block's `extern`, and one another unit defines without a section convert as native")]
+def test_startup_section_declarations(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_section_declarations", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
     // a declaration that defines nothing places nothing: an `extern` one never defined, a function's, a block's `extern`
     // (probes: records fix-silent-121-122-567c574e-review s06 native 42; fix-silent-12x s11 f6/p4_fn_decl, p5_block_extern native 42)
     let declared = "#include <stdio.h>\nstatic void boot(void) \{ printf(\"7|\"); \}\nextern void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid hook(void) __attribute__((section(\".init_array\")));\nint main(void) \{ extern void (*gp)(void) __attribute__((section(\".fini_array\"))); printf(\"42\\n\"); return 0; \}\n"
@@ -461,13 +472,6 @@ def test_entry_size_expressions(t : T?) {
         ("same_line_body", "#define TWICE(x) ((x) + (x))\nstatic int f(int a[h()]) \{ static int s = 3 * 4; int z = TWICE(a[0]) + s; return z; \}\nint main(void) \{ int b[1] = \{1\}; printf(\"%d \", f(b)); printf(\"%d\\n\", r); return 0; \}\n"),
         ("shadow_global", "static int g = 2;\nstatic int f(int a[t(g)], int g) \{ return a[0] + g; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}\n"),
         ("shadow_global_knr", "int g = 2;\nstatic int f(a, g) int a[t(g)]; int g; \{ return g + a[0]; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b, 5)); printf(\"%d\\n\", r); return 0; \}\n"),
-        ("knr_decl_order", "static int f(a, n, m) int m; int n; int a[t(n)]; \{ return n * 10 + m; \}\nstatic int g(a, n, m) int m; int n; int a[t(n) + t(m)]; \{ return n * 10 + m; \}\nstatic int k(a, n, m) int m; int n; int a[t(m)]; \{ return n * 10 + m; \}\nint main(void) \{ int b[1] = \{0\}; int v = f(b, 3, 5); printf(\"%d %d|\", v, r); r = 42; v = g(b, 3, 5); printf(\"%d %d|\", v, r); r = 42; v = k(b, 3, 5); printf(\"%d %d\\n\", v, r); return 0; \}\n"),
-        ("knr_permutations", "static int f0(a, n, m) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f1(a, n, m) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f2(a, m, n) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f3(a, m, n) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f4(n, a, m) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f5(n, a, m) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f6(n, m, a) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f7(n, m, a) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f8(m, a, n) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f9(m, a, n) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f10(m, n, a) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f11(m, n, a) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nint main(void) \{ int b[1] = \{0\}; int v; v = f0(b, 3, 5); printf(\"%d %d|\", v, r); r = 42; v = f1(b, 3, 5); printf(\"%d %d|\", v, r); r = 42; v = f2(b, 5, 3); printf(\"%d %d|\", v, r); r = 42; v = f3(b, 5, 3); printf(\"%d %d|\", v, r); r = 42; v = f4(3, b, 5); printf(\"%d %d|\", v, r); r = 42; v = f5(3, b, 5); printf(\"%d %d|\", v, r); r = 42; v = f6(3, 5, b); printf(\"%d %d|\", v, r); r = 42; v = f7(3, 5, b); printf(\"%d %d|\", v, r); r = 42; v = f8(5, b, 3); printf(\"%d %d|\", v, r); r = 42; v = f9(5, b, 3); printf(\"%d %d|\", v, r); r = 42; v = f10(5, 3, b); printf(\"%d %d|\", v, r); r = 42; v = f11(5, 3, b); printf(\"%d %d|\", v, r); r = 42; printf(\"\\n\"); return 0; \}\n"),
-        ("n35_after_close", "static int f(int a[t(1)]) \{ return a[0]; \} static int g(int n) \{ return n + 1; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g(1)); printf(\"%d\\n\", r); return 0; \}\n"),
-        ("two_on_line", "static int f(int a[t(1)]) \{ return a[0]; \} static int g(int a[t(2)]) \{ return a[0]; \} static int k(int n) \{ return n * 2; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g(b) + k(3)); printf(\"%d\\n\", r); return 0; \}\n"),
-        ("three_on_line", "static int f(int a[t(1)]) \{ return a[0]; \} static int g(int a[t(2)]) \{ return a[0]; \} static int k(int a[t(3)], int n) \{ return a[0] + n; \} static int z = 9;\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g(b) + k(b, z)); printf(\"%d\\n\", r); return 0; \}\n"),
-        ("macro_after_close", "#define TWO (1 + 1)\nstatic int f(int a[t(1)]) \{ return a[0]; \} static int g(void) \{ return TWO; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g()); printf(\"%d\\n\", r); return 0; \}\n"),
-        ("tab_after_close", "static int f(int a[t(1)]) \{ return a[0]; \}\tstatic int g(int n) \{ return n + 1; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g(1)); printf(\"%d\\n\", r); return 0; \}\n"),
         ("knr_scope", "static int f(a, n) int n; int a[t(n)]; \{ return a[0] + n; \}\nstatic int g(a, b) int a[t(1)], b[t(2)]; \{ return a[0] + b[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b, 3); g(b, b); printf(\"%d\\n\", r); return 0; \}\n"),
         ("macro_after", "#define H() t(1)\nstatic int f(int a[H()]) \{ return a[0]; \}\n#undef H\n#define H() t(9)\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r + H() * 0); return 0; \}\n"),
         ("several_definitions", "static int f(int a[t(1)], int b[t(2)]) \{ return a[0] + b[0]; \}\nstatic int g(int n, int a[t(n)], int b[t(4)]) \{ return a[0] + b[0]; \}\nstatic int k(int a[t(5)]) \{ return a[0]; \} static int m(int a[t(6)], int b[t(7)]) \{ return a[0] + b[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b, b); g(3, b, b); k(b); m(b, b); printf(\"%d\\n\", r); return 0; \}\n"),
@@ -475,12 +479,6 @@ def test_entry_size_expressions(t : T?) {
         ("pure", "#define N 4\ntypedef double D;\nstatic int f(int n, int a[n]) \{ return a[0] + n; \}\nstatic int g(int a[N + 1]) \{ return a[1]; \}\nstatic int k(int n, int a[n * 2 + r]) \{ return a[0]; \}\nstatic int m(int a[sizeof(D)], int n, int c[n > 0 ? n : 1]) \{ return a[0] + c[0]; \}\nstatic int p(int a[], int c[static 4]) \{ return a[0] + c[1]; \}\nint main(void) \{ int b[5] = \{1, 2, 0, 0, 0\}; printf(\"%d %d %d %d %d %d\\n\", f(2, b), g(b), k(1, b), m(b, 2, b), p(b, b), r); return 0; \}\n")]) {
         as_native(t, written_source("entry", row._0, "{head}{row._1}", ""), path_join(work_root, "entry_{row._0}"))
     }
-    // a column past a helper on its line is the source's, a place there clang's; `};` and no line break at the end, CRLF lines
-    // (probes: records fix-silent-121-122-567c574e-review n28 native `5 421`, n29 `2 4225`, n10)
-    as_native(t, written_source("entry", "n28_noeol", "{head}int main(void);\nstatic int f(int a[t(1)]) \{ return a[0]; \}; static int g = 5;\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g); printf(\"%d\\n\", r); return 0; \}\nstatic int k(int a[t(3)]) \{ return a[0]; \}", ""), path_join(work_root, "entry_n28_noeol"))
-    as_native(t, written_source("entry", "n29_crlf", "#include <stdio.h>\r\nstatic int r = 42;\r\nstatic int t(int k) \{ r = r * 10 + k; return 1; \}\r\nstatic int f(int n,\r\n    int a[t(n)]) \{ return n; \} static int g(int a[t(5)]) \{ return a[0]; \}\r\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(2, b) + g(b)); printf(\"%d\\n\", r); return 0; \}\r\n", ""), path_join(work_root, "entry_n29_crlf"))
-    // queue row 121: a startup table entry after a sized definition on its line, refused at clang's place of the attribute
-    rejects(t, "entry_after_close_place", "{head}static void boot(void) \{ r = 7; \}\nstatic int f(int a[t(1)]) \{ return a[0]; \} static void (*fp)(void) __attribute__((used, section(\".init_array\"))) = boot;\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", ".c:6:89: the attribute 'section'")
     // a header's definition and the main file's, or two headers', with a parameter at one offset (39),
     // and one header two units include (native 4212, 4213, `422 422`)
     let entry_dir = path_join(work_root, "entry")
@@ -524,6 +522,35 @@ def test_entry_size_expressions(t : T?) {
     rejects(t, "entry_macro_definition", "{head}#define DEF(name) static int name(int a[h()]) \{ return a[0]; \}\nDEF(f)\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", "a parameter size whose brackets or definition a macro expands")
     // queue row 129: brackets a macro spells are no tokens of the file
     rejects(t, "entry_macro_brackets", "{head}#define SIZE(x) [x]\nstatic int f(int a SIZE(h())) \{ return a[0]; \}\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", "a parameter size whose brackets or definition a macro expands")
+    rmdir_rec(work_root)
+}
+
+[test(description = "a K&R definition whose declaration list orders its parameters unlike its identifier list, and code after a sized definition's `}` on its line - another definition, a macro use, a tab, `};` with no line break at the end, CRLF lines - convert as native; a table entry there is refused at clang's place")]
+def test_entry_size_order_and_line(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_entry_order", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let head = ENTRY_HEAD
+    // queue row 122: probes records fix-silent-121-122-567c574e-review n01, n02, n36 (native `35 423`, `35 4235`, `35 425`), n35
+    for (row in [
+        ("knr_decl_order", "static int f(a, n, m) int m; int n; int a[t(n)]; \{ return n * 10 + m; \}\nstatic int g(a, n, m) int m; int n; int a[t(n) + t(m)]; \{ return n * 10 + m; \}\nstatic int k(a, n, m) int m; int n; int a[t(m)]; \{ return n * 10 + m; \}\nint main(void) \{ int b[1] = \{0\}; int v = f(b, 3, 5); printf(\"%d %d|\", v, r); r = 42; v = g(b, 3, 5); printf(\"%d %d|\", v, r); r = 42; v = k(b, 3, 5); printf(\"%d %d\\n\", v, r); return 0; \}\n"),
+        ("knr_permutations", "static int f0(a, n, m) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f1(a, n, m) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f2(a, m, n) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f3(a, m, n) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f4(n, a, m) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f5(n, a, m) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f6(n, m, a) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f7(n, m, a) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f8(m, a, n) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f9(m, a, n) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f10(m, n, a) int m; int n; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nstatic int f11(m, n, a) int n; int m; int a[(t(n), t(m))]; \{ return n * 10 + m; \}\nint main(void) \{ int b[1] = \{0\}; int v; v = f0(b, 3, 5); printf(\"%d %d|\", v, r); r = 42; v = f1(b, 3, 5); printf(\"%d %d|\", v, r); r = 42; v = f2(b, 5, 3); printf(\"%d %d|\", v, r); r = 42; v = f3(b, 5, 3); printf(\"%d %d|\", v, r); r = 42; v = f4(3, b, 5); printf(\"%d %d|\", v, r); r = 42; v = f5(3, b, 5); printf(\"%d %d|\", v, r); r = 42; v = f6(3, 5, b); printf(\"%d %d|\", v, r); r = 42; v = f7(3, 5, b); printf(\"%d %d|\", v, r); r = 42; v = f8(5, b, 3); printf(\"%d %d|\", v, r); r = 42; v = f9(5, b, 3); printf(\"%d %d|\", v, r); r = 42; v = f10(5, 3, b); printf(\"%d %d|\", v, r); r = 42; v = f11(5, 3, b); printf(\"%d %d|\", v, r); r = 42; printf(\"\\n\"); return 0; \}\n"),
+        ("n35_after_close", "static int f(int a[t(1)]) \{ return a[0]; \} static int g(int n) \{ return n + 1; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g(1)); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("two_on_line", "static int f(int a[t(1)]) \{ return a[0]; \} static int g(int a[t(2)]) \{ return a[0]; \} static int k(int n) \{ return n * 2; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g(b) + k(3)); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("three_on_line", "static int f(int a[t(1)]) \{ return a[0]; \} static int g(int a[t(2)]) \{ return a[0]; \} static int k(int a[t(3)], int n) \{ return a[0] + n; \} static int z = 9;\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g(b) + k(b, z)); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("macro_after_close", "#define TWO (1 + 1)\nstatic int f(int a[t(1)]) \{ return a[0]; \} static int g(void) \{ return TWO; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g()); printf(\"%d\\n\", r); return 0; \}\n"),
+        ("tab_after_close", "static int f(int a[t(1)]) \{ return a[0]; \}\tstatic int g(int n) \{ return n + 1; \}\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g(1)); printf(\"%d\\n\", r); return 0; \}\n")]) {
+        as_native(t, written_source("entry", row._0, "{head}{row._1}", ""), path_join(work_root, "entry_{row._0}"))
+    }
+    // a column past a helper on its line is the source's, a place there clang's; `};` and no line break at the end, CRLF lines
+    // (probes: records fix-silent-121-122-567c574e-review n28 native `5 421`, n29 `2 4225`, n10)
+    as_native(t, written_source("entry", "n28_noeol", "{head}int main(void);\nstatic int f(int a[t(1)]) \{ return a[0]; \}; static int g = 5;\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(b) + g); printf(\"%d\\n\", r); return 0; \}\nstatic int k(int a[t(3)]) \{ return a[0]; \}", ""), path_join(work_root, "entry_n28_noeol"))
+    as_native(t, written_source("entry", "n29_crlf", "#include <stdio.h>\r\nstatic int r = 42;\r\nstatic int t(int k) \{ r = r * 10 + k; return 1; \}\r\nstatic int f(int n,\r\n    int a[t(n)]) \{ return n; \} static int g(int a[t(5)]) \{ return a[0]; \}\r\nint main(void) \{ int b[1] = \{0\}; printf(\"%d \", f(2, b) + g(b)); printf(\"%d\\n\", r); return 0; \}\r\n", ""), path_join(work_root, "entry_n29_crlf"))
+    // queue row 121: a startup table entry after a sized definition on its line, refused at clang's place of the attribute
+    rejects(t, "entry_after_close_place", "{head}static void boot(void) \{ r = 7; \}\nstatic int f(int a[t(1)]) \{ return a[0]; \} static void (*fp)(void) __attribute__((used, section(\".init_array\"))) = boot;\nint main(void) \{ int b[1] = \{0\}; f(b); printf(\"%d\\n\", r); return 0; \}\n", ".c:6:89: the attribute 'section'")
     rmdir_rec(work_root)
 }
 
