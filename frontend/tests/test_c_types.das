@@ -506,6 +506,8 @@ def test_folded_pointer_sizes(t : T?) {
         ("int f(void) \{ return 0; } int (*const fp)(void) = f; int a[fp ? 1 : 2];", "int:32:true:int func:0::false ptr:1 array:0:1"),
         ("int g; const struct S \{ int *p; } s = \{ &g }; int a[s.p ? 1 : 2]; const struct S z = \{ 0 }; int b[z.p ? 1 : 2];", "int:32:true:int tag:0 ptr:0 array:0:1 array:0:2"),
         ("int g; int *const ps[2] = \{ 0, &g }; int a[ps[1] ? 1 : 2]; int b[ps[0] ? 1 : 2];", "int:32:true:int ptr:0 array:1:2 array:0:1 array:0:2"),
+        ("int g; int *const ps[2] = \{ &g }; int a[ps[1] ? 1 : 2];", "int:32:true:int ptr:0 array:1:2 array:0:2"),
+        ("const struct S \{ int x; int *p; } s = \{ 1 }; int a[s.p ? 1 : 2];", "tag:0 int:32:true:int ptr:1 array:1:2"),
         ("int *const cp = (void *)0; int *const cq = (int *)0; int a[cp ? 1 : 2]; int b[cq ? 1 : 2];", "int:32:true:int ptr:0 void ptr:2 array:0:2"),
         ("int *const cp = 0; struct T \{ int m[cp ? 1 : 2]; } t;", "int:32:true:int ptr:0 tag:0 array:0:2"),
         ("int *const cp = 0; int f(void) \{ static int a[cp ? 1 : 2]; return sizeof a; }", "int:32:true:int ptr:0 func:0::false array:0:2 int:64:false:unsigned long"),
