@@ -161,14 +161,21 @@ two outer `T`s, an enum constant a `.def` names under two enums) is keyed by the
 instance: the pass collects every cursor of the family at a key, a repeat visit of one cursor
 dropped (`clang_equalCursors`), and orders them by `clang_isBeforeInTranslationUnit`, which
 orders two inclusions as the preprocessor read them and two expansions of one argument as the
-expansion spells them (equal locations keep the visit order); the dump numbers the family's nodes
+expansion spells them (equal locations keep the visit order), two in one initializer list holding a
+designation by their places in the object (`ARCHITECTURE_DUMPER_FOLDS.md`, designated places); the dump numbers the family's nodes
 at each key in tree order, each node id once, before the walk. A node's instance is its ordinal
 at its key. Where the pass meets the key and the two counts differ, or the ordinal has no cursor,
 the node fails closed at its location; a key the pass never meets pairs nothing, as before.
+A designation's index expressions (`[n - 1] = ...`) are the syntactic form's alone, which libclang
+walks; the dump writes an initializer list's semantic form, which holds none of them, so the pass
+counts no enum constant reference nor trait under them (`designated_value`), nor under the
+expressions of a type a cursor spells (`sizeof(char[n])`, a cast's or a compound literal's type,
+an array bound), which the JSON leaves out as the case labels' walk does (`in_type_operand`).
 Families keyed so: typedef declarations (`TypedefDecl`), enum definitions (`EnumDecl` with
 enumerators), record definitions (`RecordDecl` with `completeDefinition`), and references to enum
 constants (`DeclRefExpr` whose declaration is an `EnumConstantDecl`), each naming its own enum's
-instance. Two unnamed enums or records at one location, which clang spells alike as
+instance, `offsetof` expressions (`OffsetOfExpr`) at a key whose types or members differ, and
+`__builtin_constant_p` calls at a key whose answers differ. Two unnamed enums or records at one location, which clang spells alike as
 `(unnamed at f:l:c)`, are a tag defined again ([shared tags](#shared-tags)), each unnamed still,
 and a member names its own (the Members bullet there); at
 file scope one names the declarations that follow it, up to the next; the values of `sizeof`-like traits

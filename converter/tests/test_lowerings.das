@@ -2555,9 +2555,15 @@ def p5_lua_fixtures(t : T?) {
         rejects(t, "aligned_global", "_Alignas(16) static int g;\nint main(void) \{ return g; \}\n", "`g`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet")
         rejects(t, "aligned_local", "int main(void) \{ int x __attribute__((aligned(32))) = 1; return x - 1; \}\n", "`x`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet")
         rejects(t, "aligned_static_local", "int main(void) \{ static _Alignas(8) int s = 2; return s - 2; \}\n", "`s`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet")
-        rejects(t, "offsetof_path", "#include <stddef.h>\nstruct P \{ int a; struct \{ int q; \} in; \};\nint main(void) \{ return (int) offsetof(struct P, in.q) - 4; \}\n", "offsetof(struct P, ...): a member path (`a.b`, `a[i]`) is not lowered yet")
         rejects(t, "jmp_buf_member", "#include <setjmp.h>\nstruct __attribute__((packed)) lj \{ char c; jmp_buf b; int status; \};\nint main(void) \{ struct lj l; l.status = 0; return l.status; \}\n", "record `lj` holds a `jmp_buf` (`b`), which das spells as `CJmpBuf`, not at the C library's size; not lowered yet")
-        rejects(t, "offsetof_index", "#include <stddef.h>\nstruct P \{ int a; int b[3]; \};\nint main(void) \{ return (int) offsetof(struct P, b[1]) - 8; \}\n", "offsetof(struct P, ...): a member path (`a.b`, `a[i]`) is not lowered yet")
+    }
+    t |> run("an `offsetof` member path (`in.q`, `b[1]`) is clang's offset (queue row 105)") @(t : T?) {
+        for (name, source in fixed_array("offsetof_path", "offsetof_index"), fixed_array("#include <stddef.h>\nstruct P \{ int a; struct \{ int q; \} in; \};\nint main(void) \{ return (int) offsetof(struct P, in.q) - 4; \}\n", "#include <stddef.h>\nstruct P \{ int a; int b[3]; \};\nint main(void) \{ return (int) offsetof(struct P, b[1]) - 8; \}\n")) {
+            let text = converts(t, name, source)
+            has_text(t, text, "return int(0x")
+            var out : string
+            t |> equal(run_tier(converted_path(name), "interp", work_root, out, CONVERTED_MODULES), 0, "{name}: {out}")
+        }
     }
 }
 
@@ -2906,10 +2912,14 @@ def p5_lua_review_refusals(t : T?) {
         labelled_group_runs(t, "labelled_block_group", "int f(int c, int n) \{ int r = 0; switch (c) \{ case 1: a: r += 1; if (n-- > 0) goto a; goto dflt; case 2: r += 50; break; default: dflt: r += 1000; break; \} return r; \}\nint main(void) \{ return f(1, 2) - 1003; \}\n")
         labelled_group_runs(t, "labelled_group_outward", "int f(int c) \{ int r = 0; init: r++; switch (c) \{ case 1: goto dflt; case 2: a: r += 10; if (r < 30) goto a; c = 3; goto init; default: dflt: r += 100; \} return r; \}\nint main(void) \{ return f(2) - 132; \}\n")
     }
-    t |> run("two offsetofs in one macro expansion that clang's dump can pair out of order fail closed") @(t : T?) {
+    t |> run("two offsetofs in one macro expansion in a designated list pair by their places in the object, the dump's order; one in an array dimension, which the dump holds no node of, leaves the other paired") @(t : T?) {
         let head = "#include <stddef.h>\nstruct s \{ int a; char pad[20]; int b; int c; \};\n#define OFF(f) offsetof(struct s, f)\n"
-        rejects(t, "offsetof_dimension", head + "#define TWO char buf[OFF(b)]; int v = OFF(c);\nint main(void) \{ TWO return (int) sizeof(buf) + v - 52; \}\n", "one of them where clang's dump keeps no expression")
-        rejects(t, "offsetof_designators", head + "struct desc \{ int first; int second; \};\n#define DESC \{ .second = OFF(c), .first = OFF(a) \}\nint main(void) \{ struct desc d = DESC; return d.first + d.second - 28; \}\n", "one of them in an initializer list")
+        let dimension = converts(t, "offsetof_dimension", head + "#define TWO char buf[OFF(b)]; int v = OFF(c);\nint main(void) \{ TWO return (int) sizeof(buf) + v - 52; \}\n")
+        var dim_out : string
+        t |> equal(run_tier(converted_path("offsetof_dimension"), "interp", work_root, dim_out, CONVERTED_MODULES), 0, dim_out)
+        let designators = converts(t, "offsetof_designators", head + "struct desc \{ int first; int second; \};\n#define DESC \{ .second = OFF(c), .first = OFF(a) \}\nint main(void) \{ struct desc d = DESC; return d.first * 100 + d.second - 28; \}\n")
+        var designators_out : string
+        t |> equal(run_tier(converted_path("offsetof_designators"), "interp", work_root, designators_out, CONVERTED_MODULES), 0, designators_out)
         // alike offsetofs pair either way
         let alike = converts(t, "offsetof_alike", head + "#define SAME \{ OFF(c), OFF(c) \}\nint main(void) \{ int v[2] = SAME; return v[0] + v[1] - 56; \}\n")
         var out : string
@@ -4617,6 +4627,307 @@ def test_block_typedefs(t : T?) {
         let c_path = path_join(prog, "outside_block.c")
         fwrite(c_path, "#include <stdio.h>\ntypedef int T;\nint main(void) \{\n    T v = 5;\n    \{ typedef T *T; T z = &v; printf(\"%d\\n\", *z); \}\n#include \"../shared/blk.inc\"\n    return 0;\n\}\n")
         as_native(t, c_path, path_join(prog, "das"))
+    }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_fenv_round(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_fenv_round", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    t |> run("a static initializer under `#pragma STDC FENV_ROUND` holds clang's fold in the pragma's mode, at file scope and in a block, through macros, lists, compound literals and integer conversions; everything else computes in the default mode, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fenv_round", text)
+        // before the pragma, and in a mode giving the default mode's value, the expression stays
+        has_text(t, text, "p9_fenv_round__before : double = 1.0lf / 3.0lf\n")
+        has_text(t, text, "p9_fenv_round__ne : double = 2.0lf / 3.0lf\n")
+        has_text(t, text, "p9_fenv_round__up : double = 0.33333333333333337lf\n")
+        has_text(t, text, "P(p = unsafe(addr(g0)), v = 0.33333333333333337lf, f = 2f / 3f)")
+        has_text(t, text, "p9_fenv_round__one : double = 1.0000000000000002lf\n")
+        // a floating `?:` reads no value: clang's fold of it under the pragma
+        has_text(t, text, "p9_fenv_round__sel : double = 0.33333333333333337lf\n")
+        has_text(t, text, "p9_fenv_round__lt : int = int_of(1.0lf / 2.0lf < 0.75lf)\n")
+        has_text(t, text, "p9_fenv_round__half : double = -(1.0lf / 2.0lf)\n")
+        has_text(t, text, "p9_fenv_round__sz : double = double(uint64(typeinfo sizeof(type<int>))) * 0.5lf\n")
+        has_text(t, text, "p9_fenv_round__fc : float = float(0.5lf)\n")
+        has_text(t, text, "p9_fenv_round__ic : int = int(0.5lf * 4.0lf)\n")
+        // an unsigned fold past `int64` is spelled unsigned
+        has_text(t, text, "p9_fenv_round__ubig : uint64 = 0x8ac7230489e80800ul\n")
+    }
+    t |> run("under `#pragma STDC FENV_ACCESS ON`, whose expressions libclang's evaluator does not fold, and `FP_CONTRACT` on and off, a static initializer is clang's fold in the pragma's mode, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fenv_round_access", text)
+    }
+    t |> run("a `FENV_ROUND` a header sets holds in the file including it, a `sizeof` operand included; a `.def` included as two initializers, or as a block's static in two functions and two blocks, folds in each inclusion's mode") @(t : T?) {
+        as_native(t, "{FIXTURES}/p9_fenv_round_header/main.c", path_join(work_root, "fenv_round_header"))
+        as_native(t, "{FIXTURES}/p9_fenv_round_header/header_only.c", path_join(work_root, "fenv_round_header_only"))
+    }
+    t |> run("under `FENV_ROUND` a static initializer built by macros holds clang's fold of each of its own nodes in the pragma's mode; an infinite fold is `HUGE_VAL`; a name spelling `FENV_ACCESS` is no pragma, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_macros_round", text)
+        has_text(t, text, "p9_fold_macros_round__big : double = crt::HUGE_VAL\n")
+        has_text(t, text, "p9_fold_macros_round__bigf : float = float(crt::HUGE_VAL)\n")
+        has_text(t, text, "p9_fold_macros_round__v : double = 7.1000000000000005lf\n")
+        // a NaN's payload is clang's, written as its fold (`ARCHITECTURE_DUMPER_FOLDS.md`: a NaN node is its bits)
+        has_text(t, text, "p9_fold_macros_round__nanp : double = unsafe(reinterpret<double>(0x7ff8000000000005ul))\n")
+    }
+    t |> run("only the `FENV_ACCESS` of a `#pragma STDC` directive, across a line continuation, or of a `_Pragma` a macro gives is the pragma: an enumerator, a macro or a string spelling it keeps its text, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_access_names", text)
+        has_text(t, text, "p9_fold_access_names__v : double = 7.1000000000000005lf\n")
+        has_text(t, text, "p9_fold_access_names__v2 : double = 0.33333333333333337lf\n")
+        has_text(t, text, "p9_fold_access_names__nan2 : double = unsafe(reinterpret<double>(0x7ff8000000000000ul))\n")
+    }
+    t |> run("a unit without the pragma keeps every static initializer's expression") @(t : T?) {
+        let text = converts(t, "fenv_round_none", "static double a = 1.0 / 3.0;\nstatic float b = 2.0f / 3.0f;\nstatic double c = sizeof(int) / 3.0;\nstatic int k = (int)((1.0 - 1e-17) * 10);\nstatic float fb = 9007199791611905LL;\nenum \{ N3 = 3 \};\nstatic double en = N3 / 2.0;\nstatic unsigned long long u = (unsigned long long)1e19;\nint main(void) \{ return (int)(a * 3 + b * 3 + c) + k - 14 + (fb > 9007199254740992.0f) - 1 + (en == 1.5) - 1; \}\n")
+        has_text(t, text, "fenv_round_none__a : double = 1.0lf / 3.0lf\n")
+        has_text(t, text, "fenv_round_none__b : float = 2f / 3f\n")
+        has_text(t, text, "fenv_round_none__c : double = double(uint64(typeinfo sizeof(type<int>))) / 3.0lf\n")
+        has_text(t, text, "fenv_round_none__k : int = int((1.0lf - 1e-17lf) * 10.0lf)\n")
+        // an integer past 2^53 the evaluation would round twice through `double`
+        has_text(t, text, "fenv_round_none__fb : float = float(9007199791611905l)\n")
+        has_text(t, text, "fenv_round_none__en : double = double(uint(anon_5.N3)) / 2.0lf\n")
+        // a `double` past `int64` the evaluation does not convert
+        has_text(t, text, "fenv_round_none__u : uint64 = uint64(1e+19lf)\n")
+        var out : string
+        let rc = run_tier(converted_path("fenv_round_none"), "interp", work_root, out, CONVERTED_MODULES)
+        t |> equal(rc, 0, out)
+    }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_fenv_access(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_fenv_access", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    t |> run("a `FENV_ROUND` and a `FENV_ACCESS ON` a header holds fold the main file's static in the header's mode, as natively (0.33333333333333337)") @(t : T?) {
+        as_native(t, "{FIXTURES}/p9_fenv_round_header/access_header.c", path_join(work_root, "fenv_round_access_header"))
+    }
+    t |> run("a string spelling `FENV_ACCESS` after `#pragma`, as a macro `X_Pragma`'s argument, at its start or behind other text is no pragma: its character folds in the pragma's mode, as natively (23.333333333333336)") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_access_strings", text)
+    }
+    t |> run("a `#pragma STDC FENV_ACCESS ON` split by a CRLF line continuation, or with tabs between its words, is the pragma, as natively") @(t : T?) {
+        let dir = path_join(work_root, "access_blanks")
+        mkdir(dir)
+        let main = "static double third = 1.0 / 3.0;\nint main(void) \{ printf(\"%.17g\\n\", third); return 0; \}\n"
+        let crlf = path_join(dir, "crlf.c")
+        fwrite(crlf, replace("#include <stdio.h>\n#pragma STDC FENV_ROUND FE_UPWARD\n#pragma STDC \\\n  FENV_ACCESS ON\n{main}", "\n", "\r\n"))
+        as_native(t, crlf, path_join(dir, "crlf"))
+        let tabs = path_join(dir, "tabs.c")
+        fwrite(tabs, "#include <stdio.h>\n#pragma STDC FENV_ROUND FE_UPWARD\n#pragma\tSTDC\tFENV_ACCESS ON\n{main}")
+        as_native(t, tabs, path_join(dir, "tabs"))
+    }
+    t |> run("a `#pragma STDC FENV_ACCESS ON` a macro gives through `_Pragma(#x)`, in a block and at file scope, is the pragma: the statics after it fold in FE_UPWARD, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_access_macro", text)
+        has_text(t, text, "p9_fold_access_macro__third : double = 0.6666666666666667lf\n")
+    }
+    t |> run("under `FENV_ACCESS ON` a static-storage variable of a header outside the program, which the unit's walk does not register, leaves the program's statics joined to their own folds, as natively") @(t : T?) {
+        let outside = path_join(work_root, "access_shared")
+        mkdir(outside)
+        fwrite(path_join(outside, "k.h"), "static int k_outside = 3;\n")
+        let prog = path_join(work_root, "access_prog")
+        mkdir(prog)
+        let c_path = path_join(prog, "main.c")
+        fwrite(c_path, "#include <stdio.h>\n#include \"../access_shared/k.h\"\n#pragma STDC FENV_ROUND FE_UPWARD\n#pragma STDC FENV_ACCESS ON\nstatic double third = 1.0 / 3.0;\nint main(void) \{ printf(\"%.17g\\n\", third); return 0; \}\n")
+        as_native(t, c_path, path_join(prog, "das"))
+    }
+    t |> run("a static fold to negative infinity (FE_DOWNWARD `-3.4028235e38` as `float`) and a negative NaN fold keep their sign, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_neg_inf", text)
+        check_fixture(t, "p9_fold_neg_nan", text)
+    }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_const_shift(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_const_shift", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    t |> run("an integer static initializer holds clang's fold where das computes another value: a shift count past the width or negative, `INT_MIN / -1`, at file scope, in a block, in a `const` global, struct, array and compound-literal items, through enumerators and `?:`; an initializer das computes as clang folds keeps its spelling; run-time shifts mask the count as the hardware does, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_const_shift", text)
+        has_text(t, text, "p9_const_shift__s1 : int = -2147483647 - 1\n")
+        has_text(t, text, "p9_const_shift__u1 : uint = 0x80000000u\n")
+        has_text(t, text, "p9_const_shift__m3 : int = -2147483647 - 1\n")
+        has_text(t, text, "p9_const_shift__o5 : int = -2147483647 - 1\n")
+        // a value das computes as clang folds it keeps the expression
+        has_text(t, text, "p9_const_shift__s3 : int = 1 << 31\n")
+        has_text(t, text, "p9_const_shift__r3 : int = int(1u8) << 9\n")
+        has_text(t, text, "p9_const_shift__o6 : int = (-2147483647 - 1) % -1\n")
+        has_text(t, text, "p9_const_shift__d1 : int = -7 / 2\n")
+        has_text(t, text, "p9_const_shift__m1 : int = (-2147483647 - 1) | 1\n")
+        has_text(t, text, "p9_const_shift__m5 : int = int(anon_0.E3) | 4\n")
+        has_text(t, text, "p9_const_shift__m6 : uint64 = uint64(typeinfo sizeof(type<int>)) * 2ul\n")
+        has_text(t, text, "p9_const_shift__w1 : uint64 = (18446744073709551615ul / 3ul) >> 62ul\n")
+        has_text(t, text, "p9_const_shift__w2 : uint64 = 18446744073709551615ul % 10ul\n")
+        has_text(t, text, "p9_const_shift__w3 : int = int_of(18446744073709551615ul > 1ul) + int_of(1ul < 18446744073709551615ul) + int_of(18446744073709551615ul <=")
+        has_text(t, text, "1ul) + int_of(5 == 0) + (~3 & 15) + int_of(1 != 0 &&")
+        has_text(t, text, "p9_const_shift__w4 : int = int(int8(300)) + int(uint8(-1 % 7)) + (-5 >> 1) + (int(anon_0.E3) ^ 1)\n")
+        has_text(t, text, "p9_const_shift__w5 : uint64 = uint64(1e+19lf)\n")
+        has_text(t, text, "p9_const_shift__w6 : uint64 = 18446744073709551615ul >> 60ul\n")
+        has_text(t, text, "p9_const_shift__m4 : int = 1 != 0 ? -2147483647 - 1 : 2\n")
+        has_text(t, text, "p9_const_shift__o1 : int = 2147483647 + 1\n")
+        has_text(t, text, "p9_const_shift__o4 : int = -(-2147483647 - 1)\n")
+    }
+    t |> run("a static initializer built by macros holds clang's fold of each of its own nodes, joined by tree position under its variable: X-macro tables, a macro body over an argument, shifts through macro arguments three deep, token pasting, designators out of order, elided braces, `?:`, `.def` inclusions and block statics expanded twice, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_macros", text)
+        // each X-macro item keeps its own expression; a macro body keeps its operator
+        has_text(t, text, "p9_fold_macros__t : int[3] = fixed_array(10 * 1 + 1, 10 * 2 + 1, 10 * 3 + 1)\n")
+        has_text(t, text, "p9_fold_macros__u : double[3] = fixed_array(1.5lf * 1.0lf, 1.5lf * 2.0lf, 1.5lf * 3.0lf)\n")
+        has_text(t, text, "p9_fold_macros__w : int = 4 * 2\n")
+        has_text(t, text, "p9_fold_macros__mk : int = 1 + 3\n")
+        // a shift through a macro argument is clang's fold
+        has_text(t, text, "p9_fold_macros__a1 : int = -2147483647 - 1\n")
+        has_text(t, text, "p9_fold_macros__a2 : int = -2147483647 - 1\n")
+        has_text(t, text, "p9_fold_macros__a3 : int = -2147483647 - 1\n")
+        has_text(t, text, "p9_fold_macros__arr : int[3] = fixed_array(1 << 3, 0, 4)\n")
+        has_text(t, text, "p9_fold_macros__o : Out = Out(h = -2147483647 - 1, _c_in = fixed_array(In(), In(p = 5, q = -2147483647 - 1)), z = -2147483647 - 1)\n")
+        has_text(t, text, "p9_fold_macros__cond2 : int = -2147483647 - 1\n")
+    }
+    t |> run("a list item whose node libclang exposes otherwise (`__builtin_choose_expr`, `__builtin_expect`) is paired by tree position, or takes the fold of the node enclosing it; a designated X-macro table whose items share every token's place is clang's fold") @(t : T?) {
+        let text = converts(t, "fold_join_unexposed", "#define LIST X(0) X(1) X(2)\n#define X(n) [2 - n] = 1 << 40,\nstatic int t[] = \{ LIST \};\nstatic int c0 = __builtin_choose_expr(1, 1 << 40, 0);\nstatic int c2[] = \{ 2, __builtin_choose_expr(0, 0, 3 << 33) \};\nstatic int e1 = __builtin_expect(1 << 40, 0) + 1;\nint main(void) \{ return (t[0] == t[2]) + (c0 < 0) + (c2[1] < 0) + (e1 < 0) - 4; \}\n")
+        has_text(t, text, "fold_join_unexposed__t : int[3] = fixed_array(-2147483647 - 1, -2147483647 - 1, -2147483647 - 1)\n")
+        has_text(t, text, "fold_join_unexposed__c0 : int = -2147483647 - 1\n")
+        has_text(t, text, "fold_join_unexposed__c2 : int[2] = fixed_array(2, -2147483647 - 1)\n")
+        has_text(t, text, "fold_join_unexposed__e1 : int = int(int64(-2147483647 - 1) + 1l)\n")
+        var out : string
+        let rc = run_tier(converted_path("fold_join_unexposed"), "interp", work_root, out, CONVERTED_MODULES)
+        t |> equal(rc, 0, out)
+    }
+    t |> run("a static NaN or infinite fold is spelled as das compiles it with native's bits: `0.0 / 0.0` the positive quiet NaN, `NaN * -1.0` (das's own folding flips its sign) the NaN operand's sign, an overflow `HUGE_VAL`, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_nan", text)
+        has_text(t, text, "p9_fold_nan__d2 : double = unsafe(reinterpret<double>(0x7ff8000000000000ul))\n")
+        has_text(t, text, "p9_fold_nan__f2 : float = unsafe(reinterpret<float>(0x7fc00000u))\n")
+        has_text(t, text, "p9_fold_nan__lit : double = crt::HUGE_VAL\n")
+    }
+    t |> run("a `long double` static folds as the `double` it is (docs/c-ir-spec.md:65) in every FENV_ROUND mode, as the `-mlong-double-64` native build gives: `1.0L / 3.0L` upward 0.33333333333333337, not the 80-bit fold's 0.33333333333333331") @(t : T?) {
+        let name = "p9_fold_long_double"
+        let want = native_run(default_clang(), ["-w", CLANG_DIALECT, "-mlong-double-64", "-lm"], "{FIXTURES}/{name}.c", path_join(work_root, "{name}_native"), 60.0, array<string>())
+        t |> equal(want.built, true, want.output)
+        var text : string
+        let have = converted(t, name, text)
+        t |> equal(have.out, want.output)
+        t |> equal(have.rc, want.rc)
+        has_text(t, text, "p9_fold_long_double__x : double = 0.33333333333333337lf\n")
+        has_text(t, text, "p9_fold_long_double__one : double = 1.0lf\n")
+    }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_static_conversions(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_static_conversions", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    t |> run("a static conversion of a floating operand to an integer or enum type is clang's fold in a unit without FENV_ROUND: a value outside the type saturates, a NaN is 0, a `_Bool` compares with zero; at every boundary of every width, in lists, bit-fields, block statics and X-macro twins, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_float_int", text)
+        has_text(t, text, "p9_fold_float_int__l3 : int64 = 9223372036854775807l\n")
+        has_text(t, text, "p9_fold_float_int__c5 : uint8 = uint8(0xff)\n")
+        has_text(t, text, "p9_fold_float_int__e1 : U = enum_from_int(type<U>, int(0xffffffffu))\n")
+    }
+    t |> run("a static cast or compound literal of a type named by `__typeof__` or `typeof` takes clang's fold under FE_UPWARD and of a NaN in any unit: the type's own expressions (of nested typeof, an array bound, X-macro twins) are no operand, and an unevaluated `__typeof__(1 << 40)` gives no fold, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_typeof", text)
+        has_text(t, text, "p9_fold_typeof__g1 : double = 0.33333333333333337lf\n")
+        check_fixture(t, "p9_fold_typeof_nan", text)
+        has_text(t, text, "p9_fold_typeof_nan__n : double = unsafe(reinterpret<double>(0x7ff8000000000000ul))\n")
+    }
+    t |> run("a static signaling NaN `double` keeps its quiet bit clear (`__builtin_nans`, a payload, a negation, a list item), an operation on it is quiet, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_nans", text)
+        has_text(t, text, "p9_fold_nans__a : double = unsafe(reinterpret<double>(0x7ff4000000000000ul))\n")
+    }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_fold_places(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_fold_places", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    t |> run("two designated items ending at one token whose first tokens differ (`[1] = A TAIL, [0] = B TAIL`) each hold their own fold, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_same_end", text)
+    }
+    t |> run("list items alike in shape, first token and end whose folds differ are placed as C places them: by a designation's index or member, a union's one member, a later designation over an earlier one, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_designated", text)
+    }
+    t |> run("list items whose folds differ are paired leaf by leaf, by shape, type and token places, wherever C places them: a range, two designators, a member path, an anonymous member, elided braces, overlapping ranges, an enumerator spelled twice in an item, once in its designation (a10), a cast's type, an `offsetof`'s member, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_leaves", text)
+    }
+    t |> run("a floating builtin call in a static initializer (`-__builtin_nan(\"5\") * 1.0`) is clang's fold of it, sign and payload kept, without FENV_ROUND too, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_builtin_calls", text)
+    }
+    t |> run("a static initializer reading the layout of `long double` (`sizeof`, `_Alignof`) folds with `long double` as `double`, as the `-mlong-double-64` native build gives: `sizeof(long double) << 40 >> 40` is 8") @(t : T?) {
+        let name = "p9_fold_layout"
+        let want = native_run(default_clang(), ["-w", CLANG_DIALECT, "-mlong-double-64", "-lm"], "{FIXTURES}/{name}.c", path_join(work_root, "{name}_native"), 60.0, array<string>())
+        t |> equal(want.built, true, want.output)
+        var text : string
+        let have = converted(t, name, text)
+        t |> equal(have.out, want.output)
+        t |> equal(have.rc, want.rc)
+    }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_fold_trait_leaves(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_fold_trait_leaves", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    t |> run("list leaves alike in shape and places are told apart by the values of `__alignof__`, `__builtin_types_compatible_p` and `__builtin_classify_type`; a compound literal's list overriding an item at two levels and one with an implicit member pair the kept initializers; an enumerator inside a type operand of a designated item (`[n] = sizeof(char[n]) + n`) is no reference the dump holds: each as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_trait_leaves", text)
+    }
+    t |> run("`offsetof`s of different records one macro expansion spells pair each node with its own cursor: two, three and one record twice in an initializer list, in an enum constant, an array bound, a case label, a block-scope expression, an automatic list and through a `.def` included twice, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_offsetof_twins", text)
+    }
+    t |> run("`__builtin_constant_p` calls one macro expansion spells that clang answers apart take each its instance's answer, in a static list, an enum constant, a case label, a block-scope expression and condition, an automatic list, never evaluating the argument; a static's shift over a call the evaluator leaves unfolded is clang's fold: each as the -O0 native build") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_constant_p_instances", text)
+    }
+    t |> run("`offsetof`s, `__builtin_constant_p` calls and type traits one macro expansion spells apart in an initializer list holding a designation pair by their places in the object, the dump's order, static and automatic, as natively") @(t : T?) {
+        as_native(t, written_source("converted", "offsetof_designated_twins", "#include <stdio.h>\n#include <stddef.h>\nstruct S \{ char a; int c; \};\nstruct T \{ char a; long b; short c; \};\n#define L [1] = offsetof(struct S, c), [0] = offsetof(struct T, c),\nstatic int f[] = \{ L \};\nint main(void) \{ int g[] = \{ L \}; printf(\"%d %d %d %d\\n\", f[0], f[1], g[0], g[1]); return 0; \}\n", ""), path_join(work_root, "offsetof_designated_twins"))
+        as_native(t, written_source("converted", "constant_p_designated_twins", "#include <stdio.h>\nstatic int a[] = \{ 5, 6 \};\n#define D(i, x) [i] = __builtin_constant_p(x),\n#define L D(1, a[0]) D(0, 3)\nstatic int f[] = \{ L \};\nint main(void) \{ int g[] = \{ L \}; printf(\"%d %d %d %d\\n\", f[0], f[1], g[0], g[1]); return 0; \}\n", ""), path_join(work_root, "constant_p_designated_twins"))
+        as_native(t, written_source("converted", "trait_designated_twins", "#include <stdio.h>\n#define D(i, T) [i] = __builtin_types_compatible_p(T, int) + 2 * i,\n#define LIST D(2, char) D(0, int) D(1, short)\nstatic int f[] = \{ LIST \};\nint main(void) \{ int g[] = \{ LIST \}; printf(\"%d %d %d %d %d %d\\n\", f[0], f[1], f[2], g[0], g[1], g[2]); return 0; \}\n", ""), path_join(work_root, "trait_designated_twins"))
+    }
+    t |> run("twins in designated lists of every form pair by their places: array designators by enum constants, macros and expressions, member, nested and old GNU member designators, items after a designation, elided and nested braces, unions, an anonymous member, overriding items, GNU ranges (one overridden in part, over rows by macros, nested, of braced lists overridden in part), string items, a compound literal, a `.def` included twice; static and automatic, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_designated_twins", text)
+    }
+    t |> run("twins in a designated list with an excess item, which clang drops with the items after it, fail closed") @(t : T?) {
+        // queue row 138: clang accepts it; the places of the items after an excess one are not computed yet
+        rejects(t, "excess_item_twins", "#define TT(T) __builtin_types_compatible_p(T, int)\n#define L [1] = TT(int) + 1, TT(char) + 2, [0] = TT(int) + 3\nstatic int s[2] = \{ L \};\nint main(void) \{ return s[1] - 2; \}\n", "whose place in the object is not computed")
     }
     rmdir_rec(work_root)
 }
