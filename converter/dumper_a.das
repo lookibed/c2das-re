@@ -426,12 +426,20 @@ struct UnwalkedAt {
 }
 
 // location `at` of the re-dump as the source has it: a column inside a helper's text is the place
-// of the size's token it lies in, or follows (the size's first token before any); every other
-// location is the source's own
+// of the size's token it lies in, or follows (the size's first token before any); a column past
+// helpers on its line has their lengths taken off; every other location is the source's own. The
+// re-dump's locations enter the dumper here: a node's (`loc_of`), a cursor's (`cursor_loc`) and a
+// diagnostic's (`diagnostic_text`); offsets and the keys built from them stay the copy's
 [arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
 def private source_place(d : Dumper; at : CirLoc) : CirLoc {
+    var moved = 0
     for (span in d.entry_spans) {
-        continue if (span.file != at.file || span.line != at.line || at.col < span.from || at.col >= span.to || empty(span.cols))
+        continue if (span.file != at.file || span.line != at.line || at.col < span.from)
+        if (at.col >= span.to) {
+            moved += span.to - span.from
+            continue
+        }
+        continue if (empty(span.cols))
         var mark = 0
         for (col, idx in span.cols, count()) {
             if (col <= at.col) {
@@ -442,13 +450,12 @@ def private source_place(d : Dumper; at : CirLoc) : CirLoc {
         let past = at.col - span.cols[mark]
         return CirLoc(file = at.file, line = tok.line, col = tok.col + (past < tok.len ? past : 0))
     }
-    return at
+    return moved == 0 ? at : CirLoc(file = at.file, line = at.line, col = at.col - moved)
 }
 
 def private fail(var d : Dumper; what : string; at : CirLoc) {
     if (empty(d.error)) {
-        let place = source_place(d, at)
-        d.error = "{place.file}:{place.line}:{place.col}: {what}"
+        d.error = "{at.file}:{at.line}:{at.col}: {what}"
     }
 }
 
@@ -470,14 +477,15 @@ def private loc_given(js : JsonValue?) : JsonValue const? {
 }
 
 // a node's location: `complete_locs` gave every valid location its file and line; an invalid
-// one (`{}`, a builtin's) takes the last valid one's
+// one (`{}`, a builtin's) takes the last valid one's; a re-dump's as the source has it (`source_place`)
 def private loc_of(var d : Dumper; js : JsonValue?) : CirLoc {
     let at = loc_given(js)
     if (is_present(at?["file"])) {
         d.cur_file = at?["file"] ?? ""
         d.cur_line = int(at?["line"] ?? 0l)
     }
-    return CirLoc(file = d.cur_file, line = d.cur_line, col = int(at?["col"] ?? 0l))
+    let place = CirLoc(file = d.cur_file, line = d.cur_line, col = int(at?["col"] ?? 0l))
+    return empty(d.entry_spans) ? place : source_place(d, place)
 }
 
 // the file and line clang last wrote, the state it omits a repeating `file` and `line` against
@@ -781,12 +789,14 @@ def private in_program(var d : Dumper; name : string) : bool {
 [arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
 def private file_name(names : ClangNames; var file : CXFile) : string => file == null ? "" : clang_name(names, string(clang_getFileName(file)))
 
-// a cursor's location as the dump reports it: the expansion file, line and column
+// a cursor's location as the dump reports it: the expansion file, line and column, a re-dump's as
+// the source has it (`source_place`)
 def private cursor_loc(d : Dumper; var c : CXCursor) : CirLoc {
     var file : CXFile
     var line, column, offset : uint
     clang_getExpansionLocation(clang_getCursorLocation(c), safe_addr(file), safe_addr(line), safe_addr(column), safe_addr(offset))
-    return CirLoc(file = file_name(d.clang_names, file), line = int(line), col = int(column))
+    let place = CirLoc(file = file_name(d.clang_names, file), line = int(line), col = int(column))
+    return empty(d.entry_spans) ? place : source_place(d, place)
 }
 
 // the key that joins a libclang cursor to the JSON dump's node for it: the canonical file and
