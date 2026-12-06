@@ -6013,7 +6013,12 @@ def private check_section(var d : Dumper; js : JsonValue?; file_scope : bool) : 
     for (idx in range(child_count(js))) {
         let attr = (js?["inner"] as _array)[idx]
         sectioned ||= node_kind(attr) == "SectionAttr"
-        continue if (node_kind(attr) != "SectionAttr" || (attr?["inherited"] ?? false) || (attr?["implicit"] ?? false))
+        continue if (node_kind(attr) != "SectionAttr" || (attr?["inherited"] ?? false))
+        if (attr?["implicit"] ?? false) {
+            let unwritten = !file_scope || !key_exists(d.section_decl_of, name_of)
+            return false if (node_kind(js) == "VarDecl" && emitted && unwritten && !check_segment_pragma(d, js, attr))
+            continue
+        }
         let key = node_key(d, js)
         // a name no printed spelling gives converts as main does, which drops the attribute
         continue if (!key_exists(d.section_by_decl, key))
@@ -6036,6 +6041,22 @@ def private check_section(var d : Dumper; js : JsonValue?; file_scope : bool) : 
             fail(d, "`{name_of}`: the section '{name}' a `#pragma clang section` gives it, which acts outside the C-IR, is not lowered (the C runtime calls through the section '{name}' at startup or exit, a call the converted program would lose)", loc_of(d, attr))
             return false
         }
+    }
+    return true
+}
+
+// an object an msvc `#pragma data_seg`, `bss_seg` or `const_seg` places, whose implicit `section`
+// attribute `attr` is the pragma's: a section the C runtime calls through at startup or exit fails
+// the conversion at the pragma, the name read from clang's text dump; a function's (`code_seg`)
+// places code, no pointer, and is not checked
+[arch(at="ARCHITECTURE_DUMPER_SECTIONS.md#msvc-segments")]
+def private check_segment_pragma(var d : Dumper; js : JsonValue?; attr : JsonValue?) : bool {
+    var name = ""
+    let read = dumped_section_name(d, js, "SectionAttr", name)
+    return false if (!empty(d.error))
+    if (read && startup_section_name(name, is_msvc(d.tu.target))) {
+        fail(d, "`{js?["name"] ?? ""}`: the section '{name}' a `#pragma data_seg`, `bss_seg` or `const_seg` gives it, which acts outside the C-IR, is not lowered (the C runtime calls through the section '{name}' at startup or exit, a call the converted program would lose)", loc_of(d, attr))
+        return false
     }
     return true
 }
@@ -6149,6 +6170,11 @@ def private read_text_line(var d : Dumper; line : string; var place : tuple<file
     let quoted = find(line, " Implicit \"")
     if (starts_with(kind, "PragmaClang") && ends_with(kind, "SectionAttr") && quoted >= 0 && !empty(decls)) {
         d.text_sections["{decls[length(decls) - 1].key}|{kind}"] = slice(line, quoted + 11, rfind(line, "\""))
+    }
+    // msvc's segment pragmas: `SectionAttr ... Implicit allocate "<name>"`
+    let segment = find(line, " Implicit allocate \"")
+    if (kind == "SectionAttr" && segment >= 0 && !empty(decls)) {
+        d.text_sections["{decls[length(decls) - 1].key}|{kind}"] = slice(line, segment + 20, rfind(line, "\""))
     }
 }
 

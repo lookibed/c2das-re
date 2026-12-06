@@ -27,3 +27,14 @@ declaration's printing spells it `__declspec(allocate("<name>"))`, and `register
 the name from either spelling, so a `.CRT$X*` table is refused at the attribute as a `section`
 one and any other name converts. A written section whose name no printed spelling gives converts
 as main does, the attribute dropped; none is known.
+
+### msvc's segment pragmas {#msvc-segments}
+
+`#pragma data_seg`, `bss_seg` and `const_seg` place an object by an implicit `SectionAttr` clang
+gives the declaration, located at the pragma's keyword; clang alone decides which object takes
+it (an uninitialized pointer under `bss_seg` takes none, a `data_seg()` reset or a `pop` ends
+it). Its name is printed only by clang's text dump (`SectionAttr ... Implicit allocate
+"<name>"`), read as the pragma-section names are (`dumped_section_name`).
+`check_segment_pragma` refuses an emitted variable's `.CRT$X*` table at the pragma; another
+name converts. A function's (`code_seg`) places code, no pointer, and is not checked;
+`init_seg` gives a C unit no attribute.

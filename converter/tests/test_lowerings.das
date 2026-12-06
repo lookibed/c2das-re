@@ -357,6 +357,39 @@ def test_startup_section_allocate(t : T?) {
     rmdir_rec(work_root)
 }
 
+[test(description = "msvc's `#pragma data_seg`, `const_seg`, `bss_seg` naming a `.CRT$X*` table, for an object clang gives the pragma's implicit attribute, are refused at the pragma; an ordinary segment, a reset, a popped segment, `code_seg` on a function, `init_seg` and an object clang leaves out convert to the C-IR the unit gives without the pragma lines")]
+def test_startup_section_segments(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_section_segments", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let k = "static void k(void) \{ \}\n"
+    let m42 = "\nint main(void) \{ return 42; \}\n"
+    // probes: records fix-silent-121-122-567c574e-review s03, fix-silent-12x s12 s21_segs (clang's msvc AST: `SectionAttr ... Implicit allocate ".CRT$XCU"` on the object)
+    for (row in [("data_seg", "#pragma data_seg(\".CRT$XCU\")\nvoid (*fp)(void) = k;\n#pragma data_seg()", "fp"),
+                 ("const_seg", "#pragma const_seg(\".CRT$XIA\")\nvoid (* const fp)(void) = k;", "fp"),
+                 ("push", "#pragma data_seg(push, \".CRT$XCU\")\nvoid (*fp)(void) = k;\n#pragma data_seg(pop)", "fp"),
+                 ("block_static", "#pragma data_seg(\".CRT$XCU\")\nint g(void) \{ static void (*fp)(void) = k; return fp != 0; \}", "fp")]) {
+        let res <- convert(written_source("msvc", "seg_{row._0}", "{k}{row._1}{m42}", ""), path_join(work_root, "msvc_seg_{row._0}"), "msvc")
+        // queue row 121: a pragma-placed CRT table entry is refused at the pragma, the startup call lost otherwise
+        t |> equal(res.ok, false, "{row._0} converted:\n{res.das_text}")
+        t |> equal(res.error |> find(".c:2:9: `{row._2}`: the section '") >= 0 && res.error |> find("a `#pragma data_seg`, `bss_seg` or `const_seg` gives it") >= 0, true, "{row._0}: {res.error}")
+    }
+    // converting: the C-IR equals the unit's with the pragma lines blank (msvc builds no native here)
+    let kept = "{k}#pragma data_seg(\".mine\")\nvoid (*a)(void) = k;\n#pragma data_seg()\n#pragma data_seg(\".CRT$XCU\")\n#pragma data_seg()\nvoid (*b)(void) = k;\n#pragma data_seg(push, \".CRT$XCU\")\n#pragma data_seg(pop)\nvoid (*c)(void) = k;\n#pragma bss_seg(\".CRT$XCU\")\nvoid (*e)(void);\n#pragma bss_seg()\n#pragma code_seg(\".CRT$XCU\")\nvoid h(void) \{ \}\n#pragma code_seg()\n#pragma init_seg(\".CRT$XCU\")\nint main(void) \{ a(); h(); return 42; \}\n"
+    var blank = ""
+    for (line in split(kept, "\n")) {
+        blank += starts_with(line, "#pragma") ? "\n" : "{line}\n"
+    }
+    let with_res <- convert(written_source("seg_with", "kept", kept, ""), path_join(work_root, "seg_with"), "msvc")
+    let without_res <- convert(written_source("seg_without", "kept", blank, ""), path_join(work_root, "seg_without"), "msvc")
+    t |> equal(with_res.ok && without_res.ok, true, "{with_res.error}{without_res.error}")
+    t |> equal(with_res.cir_text |> replace("/seg_with/", "/seg_without/"), without_res.cir_text)
+    rmdir_rec(work_root)
+}
+
 [test(description = "a `section` name's escapes are decoded before the table test: one that decodes to no table converts as native; a numeric escape, which clang refuses in the attribute, fails with clang's error at clang's place", timeout = 1200)]
 def test_startup_section_escapes(t : T?) {
     var dir_error : string
