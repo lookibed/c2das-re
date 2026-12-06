@@ -61,6 +61,9 @@ struct Emitter {
     // the declarations of a block that nothing after them in the block assigns, steps or takes
     // the address of (`plan_let_locals`)
     unwritten_decls : table<uint64>
+    // the value of each `let` local whose initializer is a numeric constant, which das's constant
+    // folding reads in its place (`plan_let_values`)
+    let_values : table<string; double>
     renames : table<string; string>
     unsafe_used : bool
     empty_literal : bool
@@ -1473,7 +1476,7 @@ def private volatile_assignment(var em : Emitter; tu : CirTu; x : CirExpr; loc :
     if (empty(x.op)) {
         return "{VOLATILE_STORE}({target}, {rhs.text})"
     }
-    let spelled = BIN_SPELLING?[x.op] ?? ""
+    let spelled = compound_spelling(em, tu, x)
     let prec = BIN_PREC?[x.op] ?? 0
     let current = "{VOLATILE_LOAD}({target})"
     if (kind_of(tu, x.a.t) == "ptr") {
@@ -2999,6 +3002,9 @@ def private emit_binary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc)
     if (pointer_lhs || pointer_rhs) {
         return pointer_arithmetic(em, tu, x, lhs, rhs, loc)
     }
+    if (x.op == "mul" && kind_of(tu, x.t) == "float" && (is_minus_one(em, tu, x.a) || is_minus_one(em, tu, x.b))) {
+        return minus_one_product(em, tu, x, lhs, rhs, prec)
+    }
     return value("{wrap(lhs, prec)} {spelled}{OPERATOR_MARK} {wrap(rhs, prec + 1)}", prec)
 }
 
@@ -3958,6 +3964,109 @@ def private is_constant_tree(tu : CirTu; x : CirExpr const?) : bool {
     return x.e == "bin" && key_exists(CONSTANT_OPS, x.op) && is_constant_tree(tu, x.a) && is_constant_tree(tu, x.b)
 }
 
+// floating product `x` of `lhs` and `rhs`, one of them a constant -1, as the quotient of the other
+// by it: das folds `x * -1` into `-x`, which flips a NaN's sign the product keeps; `x / -1` is the
+// product's every bit and das keeps it
+def private minus_one_product(em : Emitter; tu : CirTu; x : CirExpr; lhs, rhs : Em; prec : int) : Em {
+    if (is_minus_one(em, tu, x.b)) {
+        return value("{wrap(lhs, prec)} /{OPERATOR_MARK} {wrap(rhs, prec + 1)}", prec)
+    }
+    return value("{wrap(rhs, prec)} /{OPERATOR_MARK} {wrap(lhs, prec + 1)}", prec)
+}
+
+// whether floating operand `x` is a constant whose value is -1: a literal, an enumerator or a
+// cast, a negation or one of the four operations of such constants (`-1`, `(double)-1`,
+// `0.0 - 1.0`), or a `let` local das holds such a constant in (`let_values`)
+[arch(at="ARCHITECTURE_EMITTER_TEXT.md#minus-one-products")]
+def private is_minus_one(em : Emitter; tu : CirTu; x : CirExpr const?) : bool {
+    var v = 0.0lf
+    return kind_of(tu, x.t) == "float" && constant_number(em, tu, x, v) && v == -1.0lf
+}
+
+// the value `v` of numeric constant `x` computed in its C type, a `float` node rounded to `float`,
+// a `let` local of a constant value its value; false for any other node, a value past 2^53 or a
+// non-finite one
+def private constant_number(em : Emitter; tu : CirTu; x : CirExpr const?; var v : double&) : bool {
+    if (x == null || (kind_of(tu, x.t) != "int" && kind_of(tu, x.t) != "float") || is_c_bool(tu, x.t)) {
+        return false
+    }
+    var a = 0.0lf
+    var b = 0.0lf
+    if (x.e == "cast") {
+        let load = x.cast_kind == "LValueToRValue" && x.a.e == "ref"
+        if (!(key_exists(CONSTANT_CASTS, x.cast_kind) || load) || !constant_number(em, tu, x.a, a) || !converted_number(tu, x.t, a, v)) {
+            return false
+        }
+    } elif (x.e == "un" && (x.op == "neg" || x.op == "plus")) {
+        if (!constant_number(em, tu, x.a, a)) {
+            return false
+        }
+        v = x.op == "neg" ? -a : a
+    } elif (x.e == "bin" && (x.op == "add" || x.op == "sub" || x.op == "mul" || x.op == "div") && kind_of(tu, x.t) == "float") {
+        if (!constant_number(em, tu, x.a, a) || !constant_number(em, tu, x.b, b)) {
+            return false
+        }
+        v = x.op == "add" ? a + b : x.op == "sub" ? a - b : x.op == "mul" ? a * b : a / b
+    } elif (!leaf_number(em, tu, x, v)) {
+        return false
+    }
+    if (kind_of(tu, x.t) == "float" && tu.types[x.t].w == 32) {
+        v = double(float(v))
+    }
+    return is_finite(v)
+}
+
+// the value `v` of literal, enumerator or `let` local `x` (`constant_number`)
+def private leaf_number(em : Emitter; tu : CirTu; x : CirExpr const?; var v : double&) : bool {
+    if (x.e == "int_lit") {
+        let n = try_to_int64(x.v) ?? (1l << 60l)
+        v = double(n)
+        return n > -(1l << 53l) && n < (1l << 53l)
+    } elif (x.e == "float_lit") {
+        var bits = 0ul
+        v = signaling_nan_bits(x.v, bits) ? unsafe(reinterpret<double>(bits)) : unsafe(crt::strtod(unsafe(reinterpret<uint8?>(x.v)), null))
+        return true
+    } elif (x.e == "ref" && key_exists(em.let_values, x.name)) {
+        v = em.let_values?[x.name] ?? 0.0lf
+        return true
+    } elif (x.e == "enum_ref") {
+        for (item in tu.types[x.enum_t].items) {
+            if (item.name == x.item) {
+                v = double(item.v)
+                return true
+            }
+        }
+    }
+    return false
+}
+
+// value `a` converted to numeric type `t` as C converts it into `v`: toward zero into an integer
+// type, then modulo its width; false for a value past 2^53
+def private converted_number(tu : CirTu; t : int; a : double; var v : double&) : bool {
+    if (kind_of(tu, t) != "int") {
+        v = a
+        return true
+    }
+    if (!(a > -9007199254740992.0lf && a < 9007199254740992.0lf)) {
+        return false
+    }
+    var n = int64(a)
+    let w = tu.types[t].w
+    if (w < 64) {
+        n &= (1l << int64(w)) - 1l
+        if (tu.types[t].is_signed && n >= (1l << int64(w - 1))) {
+            n -= 1l << int64(w)
+        }
+    }
+    v = double(n)
+    return v > -9007199254740992.0lf && v < 9007199254740992.0lf
+}
+
+// the spelling of compound operator `x.op` (`*=`) where das computes it as a binary expression
+// (a volatile or marshalled store): a floating product by a constant -1 is a quotient by it
+// (`is_minus_one`)
+def private compound_spelling(em : Emitter; tu : CirTu; x : CirExpr) : string => x.op == "mul" && kind_of(tu, x.b.t) == "float" && is_minus_one(em, tu, x.b) ? "/" : BIN_SPELLING?[x.op] ?? ""
+
 let private CONSTANT_CASTS <- {"IntegralCast", "NoOp", "IntegralToFloating", "FloatingCast", "FloatingToIntegral"}
 let private CONSTANT_OPS <- {"add", "sub", "mul", "div", "rem", "shl", "shr", "band", "bor", "bxor"}
 
@@ -4494,7 +4603,7 @@ def private marshal_store(var em : Emitter; tu : CirTu; x : CirExpr; rec, field 
     }
     var v = rhs
     if (!empty(x.op)) {
-        let spelled = BIN_SPELLING?[x.op] ?? ""
+        let spelled = compound_spelling(em, tu, x)
         let prec = BIN_PREC?[x.op] ?? 0
         let narrow = das_type(em, tu, x.a.t, loc)
         let wide = das_type(em, tu, x.b.t, loc)
@@ -7565,6 +7674,38 @@ def private plan_let_locals(var em : Emitter; body : CirStmt const?) {
     }
 }
 
+// the `let` locals of `body` whose initializers are numeric constants, by value, into
+// `em.let_values`: a name two declarations share, or a parameter or a global shares, is none
+[arch(at="ARCHITECTURE_EMITTER_TEXT.md#minus-one-products")]
+def private plan_let_values(var em : Emitter; tu : CirTu; f : CirDecl) {
+    em.let_values |> clear()
+    var declared, twice : table<string>
+    for (p in f.params) {
+        declared |> insert(p.name)
+    }
+    each_stmt(f.body) $(st) {
+        if (st.s == "decl") {
+            if (key_exists(declared, st.name)) {
+                twice |> insert(st.name)
+            }
+            declared |> insert(st.name)
+        }
+    }
+    each_stmt(f.body) $(st) {
+        var v = 0.0lf
+        if (st.s == "decl" && st.init != null && !key_exists(twice, st.name) && let_local(tu, *st, key_exists(em.unwritten_decls, intptr(st))) && constant_number(em, tu, st.init, v)) {
+            em.let_values[st.name] = v
+        }
+    }
+    if (!empty(em.let_values)) {
+        for (g in tu.decls) {
+            if (g.k == "global") {
+                em.let_values |> erase(g.name)
+            }
+        }
+    }
+}
+
 def private emit_decl(var em : Emitter; tu : CirTu; st : CirStmt; unwritten : bool) {
     let spelled = das_type_dims(em, tu, st.t, st.loc, st.dims)
     let name = das_name(em, st.name)
@@ -8711,6 +8852,7 @@ def private reset_function_state(var em : Emitter; tu : CirTu; d : CirDecl) {
     em.fn_name = function_name(em, d.name)
     plan_labels(em, tu, d.body)
     plan_let_locals(em, d.body)
+    plan_let_values(em, tu, d)
     em.unsafe_used = false
     em.addressed |> clear()
     em.pointed |> clear()

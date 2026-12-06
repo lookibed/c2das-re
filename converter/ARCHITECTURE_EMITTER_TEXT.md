@@ -148,6 +148,18 @@ The other way, a floating value converted into an enum whose underlying type is 
 through that type, `enum_from_int(type<U>, int(uint(d)))`: C converts 3e9 to 3000000000, where
 das's `int(d)` would saturate at INT_MAX + 1.
 
+### Floating products by -1 {#minus-one-products}
+
+das's constant folding rewrites `x * -1` and `-1 * x` into `-x` for a floating `x`, which flips a
+NaN's sign where C's product keeps it (`NaN * -1.0` is the same NaN). So a floating product whose
+operand is a constant of value -1 (`is_minus_one`: a literal, an enumerator, a cast, a negation or
+one of the four operations of such constants, or a `let` local holding one, which das folds in its
+place: `plan_let_values`; any other variable, `const` or not, is none) is written as a
+quotient by it, `x / -1.0lf`, the constant on the right: the quotient gives every bit the product
+does (a NaN quieted with its sign and payload, a signed zero, an infinity, a denormal) and das keeps
+it. A compound product das computes as an expression (a volatile or marshalled store) is spelled
+alike (`compound_spelling`); a plain `x *= -1.0` stays, das folds no compound assignment.
+
 ### Long lines {#long-lines}
 
 A line past `LINE_WIDTH` (160 bytes, the readability criterion's own bound) breaks where the

@@ -285,6 +285,12 @@ def test_dumper_c_enum_float_unsigned(t : T?) {
     matches_native(t, "enum_float_unsigned")
 }
 
+[test(description = "a floating product by a constant -1 through Dumper C keeps a NaN operand's sign as the product does; a function body's constant invalid operation is clang's positive NaN, a constrained one's the run time's negative NaN", timeout = 600)]
+def test_dumper_c_nan_multiply(t : T?) {
+    matches_native(t, "nan_multiply")
+    matches_native(t, "nan_constrained")
+}
+
 // the error Dumper C gives unit `text`, written as `<name>` under the test folder, when Dumper A
 // refuses it too, else what each gives
 def private both_refuse(name, text : string) : string {
