@@ -796,7 +796,7 @@ def private order_instances(var s : InstanceSet; list_items : table<int; array<P
     for (key, cursors in keys(s.cursors), values(s.cursors)) {
         var order : array<int>
         order |> reserve(length(cursors))
-        let places <- [for (place in s.places[key]); surviving_place(place, list_items)]
+        var inscope places <- [for (place in s.places[key]); surviving_place(place, list_items)]
         for (visit in range(length(cursors))) {
             if (places[visit] == OVERRIDDEN) {
                 continue
@@ -3343,25 +3343,7 @@ def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; pa
         register_asm(d, kid)
         walk_records(d, kid)
     } elif (kind == CXCursorKind.InitListExpr) {
-        let outer = d.designated_list
-        let outer_list = d.object_list
-        let outer_path = d.object_path
-        d.designated_list = d.init_lists > 0 ? outer : holds_designation(d, kid)
-        if (d.designated_list && d.init_lists == 0) {
-            d.object_lists++
-            d.object_list = d.object_lists
-            d.object_path = ""
-        }
-        d.init_lists++
-        if (d.designated_list) {
-            walk_designated_list(d, kid)
-        } else {
-            walk_records(d, kid)
-        }
-        d.init_lists--
-        d.designated_list = outer
-        d.object_list = outer_list
-        d.object_path = outer_path
+        walk_init_list(d, kid)
     } elif (kind == CXCursorKind.DeclRefExpr) {
         // a reference to an enum constant resolves by its location, since C scopes let
         // two enums of one file spell the same constant name
@@ -3392,15 +3374,7 @@ struct PlacedItem {
 }
 
 // the positions a place spells, one per level
-def private place_parts(path : string) : array<int64> {
-    var parts : array<int64>
-    for (part in split(path, ".")) {
-        if (!empty(part)) {
-            parts |> push(to_int64(part))
-        }
-    }
-    return <- parts
-}
+def private place_parts(path : string) : array<int64> => <- [for (part in split(path, ".")); to_int64(part); where !empty(part)]
 
 // whether item `outer` initializes the subobject at place `path`, or one enclosing it: its place
 // encloses `path`, or for a range one of the places the range spans does; never for an item
@@ -3453,17 +3427,17 @@ def private walk_designated_list(var d : Dumper; var list : CXCursor) {
     let prefix = d.object_path
     var levels : array<ObjectLevel>
     var ty = clang_getCanonicalType(clang_getCursorType(list))
-    levels |> push(ObjectLevel(ty = ty, index = -1l, place = -1l, size = object_size(d, ty)))
+    levels |> push(ObjectLevel(ty = ty, index = -1l, place = -1l, size = object_size(ty)))
     clang_visitChildren(list) $(var item, _parent) {
         var value = designation_value(d, item)
         let designated = clang_Cursor_isNull(value) == 0
         var range_level = -1
-        var placed = designated ? designate(d, item, levels, range_level) : advance(d, levels)
+        var placed = designated ? designate(d, item, levels, range_level) : advance(levels)
         if (!designated) {
             value = item
         }
         if (placed && clang_getCursorKind(value) != CXCursorKind.InitListExpr) {
-            placed = elide(d, levels, clang_getCanonicalType(clang_getCursorType(value)))
+            placed = elide(levels, clang_getCanonicalType(clang_getCursorType(value)))
         }
         d.object_path = prefix
         for (level in levels) {
@@ -3540,7 +3514,7 @@ def private subobjects(var ty : CXType) : array<CXCursor> {
 
 // how many subobjects an object of canonical type `ty` has: an array's length (-1 unbounded),
 // a record's members (`is_subobject`), 0 for a scalar
-def private object_size(var d : Dumper; var ty : CXType) : int64 {
+def private object_size(var ty : CXType) : int64 {
     if (ty.kind == CXTypeKind.ConstantArray) {
         return clang_getArraySize(ty)
     } elif (ty.kind == CXTypeKind.IncompleteArray) {
@@ -3548,7 +3522,7 @@ def private object_size(var d : Dumper; var ty : CXType) : int64 {
     } elif (ty.kind != CXTypeKind.Record) {
         return 0l
     }
-    return int64(length(subobjects(ty)))
+    return long_length(subobjects(ty))
 }
 
 // the canonical type of subobject `index` of an object of canonical type `ty` (`object_size`)
@@ -3557,7 +3531,7 @@ def private subobject_type(var ty : CXType; index : int64) : CXType {
         return clang_getCanonicalType(clang_getArrayElementType(ty))
     }
     var members <- subobjects(ty)
-    return index >= 0l && index < int64(length(members)) ? clang_getCanonicalType(clang_getCursorType(members[index])) : clang_getArrayElementType(ty)
+    return index >= 0l && index < long_length(members) ? clang_getCanonicalType(clang_getCursorType(members[index])) : clang_getArrayElementType(ty)
 }
 
 // the positions the member member reference `ref` names takes in a record of canonical type `ty`,
@@ -3566,8 +3540,11 @@ def private subobject_type(var ty : CXType; index : int64) : CXType {
 // where it names none
 def private member_path(var ty : CXType; var ref : CXCursor) : array<int64> {
     var path : array<int64>
+    if (ty.kind != CXTypeKind.Record) {
+        return <- path
+    }
     let name = string(clang_getCursorSpelling(ref))
-    var members <- subobjects(ty)
+    var inscope members <- subobjects(ty)
     for (at in range(length(members))) {
         if (empty(name)) {
             if (clang_getCursorKind(members[at]) != CXCursorKind.FieldDecl && clang_equalTypes(clang_getCanonicalType(clang_getCursorType(members[at])), clang_getCanonicalType(clang_getCursorType(ref))) != 0u) {
@@ -3580,7 +3557,7 @@ def private member_path(var ty : CXType; var ref : CXCursor) : array<int64> {
                 return <- path
             }
         } else {
-            var inner <- member_path(clang_getCanonicalType(clang_getCursorType(members[at])), ref)
+            var inscope inner <- member_path(clang_getCanonicalType(clang_getCursorType(members[at])), ref)
             if (!empty(inner)) {
                 path |> push(int64(at))
                 path |> push(inner)
@@ -3609,20 +3586,18 @@ def private designate(var d : Dumper; var c : CXCursor; var levels : array<Objec
         if (i > 0) {
             var up = levels[length(levels) - 1]
             var ty = subobject_type(up.ty, up.index)
-            levels |> push(ObjectLevel(ty = ty, index = -1l, place = -1l, size = object_size(d, ty)))
+            levels |> push(ObjectLevel(ty = ty, index = -1l, place = -1l, size = object_size(ty)))
         }
         if (clang_getCursorKind(designators[i]) == CXCursorKind.MemberRef) {
-            var path : array<int64>
+            // a member of no record names no place: `member_path` finds none there
             var ty = levels[length(levels) - 1].ty
-            if (ty.kind == CXTypeKind.Record) {
-                path <- member_path(ty, designators[i])
-            }
+            var inscope path <- member_path(ty, designators[i])
             placed = !empty(path)
             for (at, position in iter_range(path), path) {
                 if (at > 0) {
                     var anonymous = levels[length(levels) - 1]
                     var inner = subobject_type(anonymous.ty, anonymous.index)
-                    levels |> push(ObjectLevel(ty = inner, index = -1l, place = -1l, size = object_size(d, inner)))
+                    levels |> push(ObjectLevel(ty = inner, index = -1l, place = -1l, size = object_size(inner)))
                 }
                 levels[length(levels) - 1].index = position
                 levels[length(levels) - 1].place = position
@@ -3681,7 +3656,7 @@ def private spells_range(var d : Dumper; var a, b : CXCursor) : int {
 
 // the place after the current subobject (C99 6.7.8p17): the next position at the deepest level,
 // a level past its last left for the next of the level above; false past the list's own object
-def private advance(var d : Dumper; var levels : array<ObjectLevel>) : bool {
+def private advance(var levels : array<ObjectLevel>) : bool {
     while (true) {
         var level & = unsafe(levels[length(levels) - 1])
         // the members of a union share one place: the next after any of them is past the union
@@ -3703,7 +3678,7 @@ def private advance(var d : Dumper; var levels : array<ObjectLevel>) : bool {
 // the levels an item of canonical type `ty` goes down to from its subobject: into the first
 // subobject while that is an aggregate the item is no value of (C99 6.7.8p13, p20), an array
 // no item of array type (a string literal); false at a record with an anonymous member
-def private elide(var d : Dumper; var levels : array<ObjectLevel>; var ty : CXType) : bool {
+def private elide(var levels : array<ObjectLevel>; var ty : CXType) : bool {
     while (true) {
         var level = levels[length(levels) - 1]
         var sub = subobject_type(level.ty, level.index)
@@ -3711,13 +3686,37 @@ def private elide(var d : Dumper; var levels : array<ObjectLevel>; var ty : CXTy
         if (!aggregate || clang_equalTypes(sub, ty) != 0u || (sub.kind != CXTypeKind.Record && ty.kind == CXTypeKind.ConstantArray)) {
             return true
         }
-        let size = object_size(d, sub)
+        let size = object_size(sub)
         if (size == -2l) {
             return false
         }
         levels |> push(ObjectLevel(ty = sub, index = 0l, place = 0l, size = size))
     }
     return false
+}
+
+// initializer list `list`, noting whether the outermost list enclosing it holds a designation,
+// whose items the walk places (`walk_designated_list`)
+def private walk_init_list(var d : Dumper; var list : CXCursor) {
+    let outer = d.designated_list
+    let outer_list = d.object_list
+    let outer_path = d.object_path
+    d.designated_list = d.init_lists > 0 ? outer : holds_designation(d, list)
+    if (d.designated_list && d.init_lists == 0) {
+        d.object_lists++
+        d.object_list = d.object_lists
+        d.object_path = ""
+    }
+    d.init_lists++
+    if (d.designated_list) {
+        walk_designated_list(d, list)
+    } else {
+        walk_records(d, list)
+    }
+    d.init_lists--
+    d.designated_list = outer
+    d.object_list = outer_list
+    d.object_path = outer_path
 }
 
 // whether a designation (`designation_value`) sits anywhere under cursor `c`
