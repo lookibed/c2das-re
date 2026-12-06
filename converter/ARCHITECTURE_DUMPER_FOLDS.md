@@ -93,7 +93,9 @@ The variable's instance pairs the initializer's root with the dump's. From there
 the two trees in lockstep: a node is paired with the cursor at its place where both have one kind
 (the kinds libclang exposes as `UnexposedExpr`, `__builtin_choose_expr` among them, counted as
 that), one operator and one count of expression operands (a `sizeof` or `_Alignof` shaped without its
-operand: libclang exposes a type operand's expressions, `sizeof(char[n])`'s `n`, the dump does not); an implicit conversion or `ConstantExpr`
+operand: libclang exposes a type operand's expressions, `sizeof(char[n])`'s `n`, the dump does not;
+a cast or a compound literal counts its last expression alone, the type's own, `__typeof__(e)`'s `e`
+or an array bound, coming before it); an implicit conversion or `ConstantExpr`
 only one tree holds is passed over.
 
 An initializer list is paired leaf by leaf. Clang's semantic form of a list (the dump's) holds one

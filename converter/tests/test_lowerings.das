@@ -4331,6 +4331,13 @@ def test_const_shift(t : T?) {
         has_text(t, text, "p9_fold_float_int__c5 : uint8 = uint8(0xff)\n")
         has_text(t, text, "p9_fold_float_int__e1 : U = enum_from_int(type<U>, int(0xffffffffu))\n")
     }
+    t |> run("a static cast or compound literal of a type named by `__typeof__` or `typeof` takes clang's fold under FE_UPWARD and of a NaN in any unit: the type's own expressions (of nested typeof, an array bound, X-macro twins) are no operand, and an unevaluated `__typeof__(1 << 40)` gives no fold, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fold_typeof", text)
+        has_text(t, text, "p9_fold_typeof__g1 : double = 0.33333333333333337lf\n")
+        check_fixture(t, "p9_fold_typeof_nan", text)
+        has_text(t, text, "p9_fold_typeof_nan__n : double = unsafe(reinterpret<double>(0x7ff8000000000000ul))\n")
+    }
     t |> run("a `long double` static folds as the `double` it is (docs/c-ir-spec.md:65) in every FENV_ROUND mode, as the `-mlong-double-64` native build gives: `1.0L / 3.0L` upward 0.33333333333333337, not the 80-bit fold's 0.33333333333333331") @(t : T?) {
         let name = "p9_fold_long_double"
         let want = native_run(default_clang(), ["-w", CLANG_DIALECT, "-mlong-double-64", "-lm"], "{FIXTURES}/{name}.c", path_join(work_root, "{name}_native"), 60.0, array<string>())

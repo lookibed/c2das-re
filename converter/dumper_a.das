@@ -1834,6 +1834,12 @@ def private record_fold_node(var d : Dumper; var c : CXCursor; var nodes : array
         }
         return CXChildVisitResult.Continue
     }
+    if ((kind == CXCursorKind.CStyleCastExpr || kind == CXCursorKind.CompoundLiteralExpr) && length(kids) > 1) {
+        // the expressions of the type a cast or a compound literal names (`__typeof__(e)`'s `e`,
+        // an array bound) come before its operand: libclang exposes them, the dump does not
+        others += length(kids) - 1
+        kids <- [kids.back()]
+    }
     nodes[at].others = others
     nodes[at].kids <- kids
     nodes[at].shape = cursor_shape(nodes, at, folded && kind == CXCursorKind.IntegerLiteral ? "={x.i}" : "")
