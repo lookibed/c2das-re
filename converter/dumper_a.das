@@ -7051,7 +7051,8 @@ def private dump_fn_children(var d : Dumper; js : JsonValue?; var fn : CirDecl?;
 // the entry expressions of definition `js`'s parameter sizes into `entry` (one per parameter, null
 // for none or a size with no effect) and each parameter's local name into `names` by its id. The
 // parameters go in declaration order (a K&R declaration list's), each size typed by its helper
-// whose parameters stand for the parameters declared before it; a parameter takes a free name when
+// whose parameters stand, by name, for the parameters declared before it (a K&R helper lists them in
+// the identifier list's order, which the declaration list may change); a parameter takes a free name when
 // a size typed so far reads a file-scope name it spells, which it would shadow in the body
 [arch(at="ARCHITECTURE_DUMPER_SIZES.md#entry-sizes")]
 def private entry_expressions(var d : Dumper; js : JsonValue?; var entry : array<CirExpr?>; var names : table<string; string>) : bool {
@@ -7066,13 +7067,17 @@ def private entry_expressions(var d : Dumper; js : JsonValue?; var entry : array
         let file = d.entry_files?[param?["loc"]?["file"] ?? ""] ?? -1
         let helper = d.entry_helpers?[entry_helper_name(file, param_offset(js, params[i]))] ?? null
         if (helper != null) {
-            var m = 0
             var size = -1
             for (idx in range(child_count(helper))) {
                 let hk = (helper?["inner"] as _array)[idx]
-                if (node_kind(hk) == "ParmVarDecl" && m < length(done)) {
-                    d.decl_names[hk?["id"] ?? ""] = names?[(js?["inner"] as _array)[params[done[m]]]?["id"] ?? ""] ?? ""
-                    m++
+                if (node_kind(hk) == "ParmVarDecl") {
+                    let spelled = hk?["name"] ?? ""
+                    for (j in done) {
+                        let earlier = (js?["inner"] as _array)[params[j]]
+                        if (!empty(spelled) && (earlier?["name"] ?? "") == spelled) {
+                            d.decl_names[hk?["id"] ?? ""] = names?[earlier?["id"] ?? ""] ?? ""
+                        }
+                    }
                 } elif (node_kind(hk) == "CompoundStmt" && child_count(hk) > 0) {
                     size = idx
                 }
