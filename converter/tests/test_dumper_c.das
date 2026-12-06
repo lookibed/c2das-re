@@ -2071,6 +2071,14 @@ def test_dumper_a_entry_overlay_passes(t : T?) {
             // the pure unit's bodies hold returns and a declaration only, the effect one an entry statement
             t |> equal(find(write_cir(d.tu), "\"expr\"") >= 0, path == effect, "{path}: an expression statement")
         }
+        if (path == effect) {
+            for (decl in d.tu.decls) {
+                if (decl.c_name == "f" && decl.body != null && !empty(decl.body.body)) {
+                    // the entry statement stands at the body's `{`
+                    t |> equal("{decl.body.body[0].s} {decl.body.body[0].loc.line}:{decl.body.body[0].loc.col}", "expr 3:27")
+                }
+            }
+        }
         delete_tu(d.tu)
         unsafe {
             delete d
