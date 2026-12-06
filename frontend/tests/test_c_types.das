@@ -202,6 +202,10 @@ def test_refusals(t : T?) {
     type_attribute_places(t)
     t |> equal(types_of("void f(int n) \{ int a[n]; \}"), "error: t.c:1:23: an array size other than an integer constant expression is not typed yet")
     t |> equal(types_of("int a[4294967296];"), "error: t.c:1:7: an array size below 0 or past 2^31 - 1 is not typed yet")
+    // queue row 131: clang folds a `const` size past 2^31 - 1 (probe: 4000000000 elements, native sizeof 16000000000)
+    t |> equal(types_of("const unsigned n = 4000000000u; int a[n];"), "error: t.c:1:39: an array size below 0 or past 2^31 - 1 is not typed yet")
+    // queue row 131: past the address space clang does not fold (probe: clang 22 1:47 variable length array declaration not allowed at file scope)
+    t |> equal(types_of("const long long n = 0x4000000000000000LL; int a[n];"), "error: t.c:1:49: an array size below 0 or past 2^31 - 1 is not typed yet")
     t |> equal(types_of("int a[1 - 2];"), "error: t.c:1:7: 'a' declared as an array with a negative size")
     t |> equal(types_of("void f(int n, int (*a)[*]);"), "error: t.c:1:19: a variable-length array is not typed yet")
     t |> equal(types_of("void f(int n) \{ int a[] = \{[n] = 1\}; \}"), "error: t.c:1:28: an array index other than an integer constant expression is not typed yet")
@@ -347,6 +351,206 @@ def test_negative_array_sizes(t : T?) {
         ("int h[2][-8];", "error: t.c:1:10: 'h' declared as an array with a negative size"),
         ("int k = sizeof(int[-9]);", "error: t.c:1:20: array size is negative"),
         ("int b[(1) - 4];", "error: t.c:1:7: 'b' declared as an array with a negative size"),
+    ]
+    for (row in rows) {
+        t |> equal(types_of(row._0), row._1)
+    }
+}
+
+[test(description = "an array size no integer constant expression gives where no variable-length array may stand is clang's error at the declarator's name: at file scope, in a block's `extern` or `static` declaration, in a member, in a function's result, and in a static object's initializer at the initializer; a size of floating type, a negative folded size, a `sizeof` or `typeof` of a variable-length type name, as clang words each (clang 22.1.8: probes r126 fourth/f*, b*, review/s*)")]
+def test_file_scope_variable_sizes(t : T?) {
+    // clang refuses each row: its first error, in clang's words at clang's place
+    let rows <- [
+        ("int t(int); int x[t(1)];", "error: t.c:1:17: variable length array declaration not allowed at file scope"),
+        ("int t(int); int x[t(1)], y[t(2)];", "error: t.c:1:17: variable length array declaration not allowed at file scope"),
+        ("int t(int); int x[2], y[t(2)];", "error: t.c:1:23: variable length array declaration not allowed at file scope"),
+        ("int t(int); extern int x[t(1)];", "error: t.c:1:24: variable length array declaration not allowed at file scope"),
+        ("int t(int); typedef int A[2][t(1)];", "error: t.c:1:25: variable length array declaration not allowed at file scope"),
+        ("int t(int); static int x[t(1)];", "error: t.c:1:24: variable length array declaration not allowed at file scope"),
+        ("int t(int); int (*p)[t(1)];", "error: t.c:1:19: variably modified type declaration not allowed at file scope"),
+        ("int t(int); int a[t(1)][2];", "error: t.c:1:17: variable length array declaration not allowed at file scope"),
+        ("int t(int); typedef int (*P)[t(1)];", "error: t.c:1:27: variably modified type declaration not allowed at file scope"),
+        ("int t(int); struct S \{ int n; int m[t(1)]; };", "error: t.c:1:35: fields must have a constant size: 'variable length array in structure' extension will never be supported"),
+        ("int t(int); struct S \{ int (*q)[t(1)]; };", "error: t.c:1:30: fields must have a constant size: 'variable length array in structure' extension will never be supported"),
+        ("int t(int); int y = sizeof(int[t(1)]);", "error: t.c:1:21: initializer element is not a compile-time constant"),
+        ("int t(int); int y = 1 + sizeof(int[t(1)]);", "error: t.c:1:21: initializer element is not a compile-time constant"),
+        ("const int n = 3; int y = sizeof(int[n]);", "error: t.c:1:26: initializer element is not a compile-time constant"),
+        ("int t(int); int (*g(void))[t(1)];", "error: t.c:1:19: function declaration cannot have variably modified type"),
+        ("int t(int); int (*g(void))[t(1)] \{ return 0; }", "error: t.c:1:19: function declaration cannot have variably modified type"),
+        ("void f(int n) \{ extern int a[n]; }", "error: t.c:1:28: variable length array declaration cannot have 'extern' linkage"),
+        ("void f(int n) \{ static int a[n]; }", "error: t.c:1:28: variable length array declaration cannot have 'static' storage duration"),
+        ("void f(int n) \{ extern int (*p)[n]; }", "error: t.c:1:30: variably modified type declaration cannot have 'extern' linkage"),
+        ("void f(int n) \{ extern int (*g(void))[n]; }", "error: t.c:1:30: function declaration cannot have variably modified type"),
+        ("void f(int n) \{ struct S \{ int m[n]; }; }", "error: t.c:1:32: fields must have a constant size: 'variable length array in structure' extension will never be supported"),
+        ("void f(int n) \{ static int y = sizeof(int[n]); }", "error: t.c:1:32: initializer element is not a compile-time constant"),
+        ("int n; int a[n];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+        ("const int n = 3; int (*f(void))[n] \{ return 0; }", "error: t.c:1:24: function declaration cannot have variably modified type"),
+        ("const int n = 3; int (*f(void))[n];", "error: t.c:1:24: function declaration cannot have variably modified type"),
+        ("const int n = 3; void g(void) \{ extern int (*f(void))[n]; }", "error: t.c:1:46: function declaration cannot have variably modified type"),
+        ("const int n = 3; int (*(*fp)(void))[n];", "error: t.c:1:26: variably modified type declaration not allowed at file scope"),
+        ("const int n = 3; struct S \{ int (*(*fp)(void))[n]; } s;", "error: t.c:1:37: fields must have a constant size: 'variable length array in structure' extension will never be supported"),
+        ("const int n = 3; typedef int (*F(void))[n];", "error: t.c:1:32: variably modified type declaration not allowed at file scope"),
+        ("const int n = 3; int (*a[2])[n];", "error: t.c:1:24: variably modified type declaration not allowed at file scope"),
+        ("const int n = 3; void g(void) \{ extern int (*(*fp)(void))[n]; }", "error: t.c:1:48: variably modified type declaration cannot have 'extern' linkage"),
+        ("const int n = 3; int b[sizeof(int[n])];", "error: t.c:1:22: variable length array declaration not allowed at file scope"),
+        ("const int n = 3; struct S \{ int b[sizeof(int[n])]; } s;", "error: t.c:1:33: fields must have a constant size: 'variable length array in structure' extension will never be supported"),
+        ("const int n = 3; void g(void) \{ static int b[sizeof(int[n])]; }", "error: t.c:1:44: variable length array declaration cannot have 'static' storage duration"),
+        ("int a[sizeof(int[(1, 3)])];", "error: t.c:1:5: variable length array declaration not allowed at file scope"),
+        ("const int n = 3; int b[sizeof(typeof(int[n]))];", "error: t.c:1:22: variable length array declaration not allowed at file scope"),
+        ("const int n = -1; int a[n];", "error: t.c:1:23: variable length array declaration not allowed at file scope"),
+        ("const int n = -1; struct S \{ int a[n]; } s;", "error: t.c:1:34: array size is negative"),
+        ("const int n = -1; typedef int T[n];", "error: t.c:1:31: array size is negative"),
+        ("const int n = -1; int (*p)[n];", "error: t.c:1:25: variably modified type declaration not allowed at file scope"),
+        ("const float n = 3.5; int a[n];", "error: t.c:1:28: size of array has non-integer type 'float'"),
+        ("const float n = 3.5; struct S \{ int a[n]; } s;", "error: t.c:1:39: size of array has non-integer type 'float'"),
+        ("int a[3.5];", "error: t.c:1:7: size of array has non-integer type 'double'"),
+        ("void f(void) \{ float x = 1; int a[x]; }", "error: t.c:1:35: size of array has non-integer type 'float'"),
+        ("int g; int a[(g, 2)];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+        ("int g; int a[(g = 1, 2)];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+        ("const union \{ int a; int b; } u = \{ 3 }; int a[u.b];", "error: t.c:1:46: variable length array declaration not allowed at file scope"),
+        ("const int k[] = \{ 3, 4 }; int a[k[2]];", "error: t.c:1:31: variable length array declaration not allowed at file scope"),
+        ("const int k[] = \{ 3, 4 }; int a[k[-1]];", "error: t.c:1:31: variable length array declaration not allowed at file scope"),
+        ("int f(void) \{ extern const int n; static int a[n]; return sizeof a; } const int n = 3;", "error: t.c:1:46: variable length array declaration cannot have 'static' storage duration"),
+        ("int g; int *p = (int[g])\{1};", "error: t.c:1:17: compound literal cannot be of variable-length array type"),
+        ("void f(void) \{ int g = 3; int *p = (int[g])\{1}; }", "error: t.c:1:36: compound literal cannot be of variable-length array type"),
+        ("const int n = -1; int *p = (int[n])\{1};", "error: t.c:1:28: array size is negative"),
+        ("const float n = 3.5; int *p = (int[n])\{1};", "error: t.c:1:36: size of array has non-integer type 'float'"),
+        ("const int n = 3; long s = sizeof(int[n]);", "error: t.c:1:27: initializer element is not a compile-time constant"),
+        ("const int n = 3; int a[2] = \{ sizeof(int[n]), 1 };", "error: t.c:1:31: initializer element is not a compile-time constant"),
+        ("const int n = 3; struct \{ int a; long b; } s = \{ 1, sizeof(int[n]) };", "error: t.c:1:53: initializer element is not a compile-time constant"),
+        ("const int n = 3; int a[2] = \{ 1, sizeof(int[n]) };", "error: t.c:1:34: initializer element is not a compile-time constant"),
+        ("const int n = 3; int a[] = \{ 1, sizeof(int[n]) };", "error: t.c:1:33: initializer element is not a compile-time constant"),
+        ("const int n = 3; int a[2][2] = \{ \{ 1, sizeof(int[n]) } };", "error: t.c:1:39: initializer element is not a compile-time constant"),
+        ("const int n = 3; int a[2] = \{ [1] = sizeof(int[n]) };", "error: t.c:1:37: initializer element is not a compile-time constant"),
+        ("const int n = 3; void f(void) \{ static int a[2] = \{ 1, sizeof(int[n]) }; }", "error: t.c:1:56: initializer element is not a compile-time constant"),
+        ("const int n = 3; typeof(int[n]) x;", "error: t.c:1:33: variable length array declaration not allowed at file scope"),
+        ("const int n = 3; typeof(int[n]) x, y;", "error: t.c:1:33: variable length array declaration not allowed at file scope"),
+        ("const int n = 3; typeof(int[n]) *x;", "error: t.c:1:34: variably modified type declaration not allowed at file scope"),
+        ("const int n = 3; typedef typeof(int[n]) T;", "error: t.c:1:41: variable length array declaration not allowed at file scope"),
+        ("const int n = 3; struct S \{ typeof(int[n]) m; } s;", "error: t.c:1:44: fields must have a constant size: 'variable length array in structure' extension will never be supported"),
+        ("const int n = 3; struct S \{ typeof(int[n]) *m; } s;", "error: t.c:1:45: fields must have a constant size: 'variable length array in structure' extension will never be supported"),
+        ("const int n = 3; void f(void) \{ static typeof(int[n]) x; }", "error: t.c:1:55: variable length array declaration cannot have 'static' storage duration"),
+        ("const int n = 3; void f(void) \{ extern typeof(int[n]) x; }", "error: t.c:1:55: variable length array declaration cannot have 'extern' linkage"),
+        ("const int n = 3; void f(void) \{ extern typeof(int[n]) *x; }", "error: t.c:1:56: variably modified type declaration cannot have 'extern' linkage"),
+    ]
+    for (row in rows) {
+        t |> equal(types_of(row._0), row._1)
+    }
+}
+
+[test(description = "an array size GNU folds where no variable-length array may stand - a `const` integer object, a comma whose left operand clang evaluates and discards (a constant, a string literal, a static object's address) - is the folded constant, through pointers and arrays of variable length; a prototype's parameter sizes stay its parameters' (clang 22.1.8 accepts each: probes r126 fourth/f11, f17-f19, f22-f24, b05, b07, f14, review/ rows)")]
+def test_folded_variable_sizes(t : T?) {
+    let rows <- [
+        ("const int n = 3; int a[n];", "int:32:true:int array:0:3"),
+        ("int a[(1, 2)];", "int:32:true:int array:0:2"),
+        ("const int n = 3; struct S \{ int m[n]; } s;", "int:32:true:int tag:0 array:0:3"),
+        ("const int n = 3; int (*p)[n];", "int:32:true:int array:0:3 ptr:1"),
+        ("void f(void) \{ const int m = 3; static int a[m]; }", "void func:0::false int:32:true:int array:2:3"),
+        ("int t(int); int g(int n, int a[t(n)]);", "int:32:true:int func:0:0:false ptr:0 func:0:0,2:false"),
+        ("const int n = 3; typedef int B[n]; B b;", "int:32:true:int array:0:3 typedef:B:1"),
+        ("const int n = 3; extern int a[n];", "int:32:true:int array:0:3"),
+        ("const int n = 3; int a[2][n];", "int:32:true:int array:0:3 array:1:2"),
+        ("const int n = 3; int (*(*a)[n])[n];", "int:32:true:int array:0:3 ptr:1 array:2:3 ptr:3"),
+        ("const int n = 3; int b[_Alignof(int[n])];", "int:32:true:int array:0:4"),
+        ("int a[(\"x\", 2)];", "int:32:true:int array:0:2"),
+        ("int g = 4; int a[(&g, 2)];", "int:32:true:int array:0:2"),
+        ("const int n = 3; int a[(n, 2.5, 4)];", "int:32:true:int array:0:4"),
+        ("int a[(1.5, 2)];", "int:32:true:int array:0:2"),
+        ("struct S \{ int a, b, c; }; const struct S s = \{ .c = 5 }; int a[s.c]; int b[s.b + 1];", "tag:0 int:32:true:int array:1:5 array:1:1"),
+        ("const union \{ int a; float f; } u = \{ 3 }; int a[u.a];", "tag:0 int:32:true:int float:32 array:1:3"),
+        ("struct P \{ int x, y; }; const struct \{ struct P p; int z; } s = \{ \{ 1, 2 }, 3 }; int a[s.p.y];", "tag:0 int:32:true:int tag:1 array:1:2"),
+        ("struct P \{ int x, y; }; const struct P ps[] = \{ \{ 1, 2 }, \{ 3, 4 } }; int a[ps[1].y];", "tag:0 int:32:true:int array:0:2 array:1:4"),
+        ("const char str[] = \"abc\"; int a[str[1]]; int b[str[3] + 1];", "int:8:false:char array:0:4 int:32:true:int array:2:98 array:2:1"),
+        ("const int i = 1; const int k[] = \{ 3, 4 }; int a[k[i]];", "int:32:true:int array:0:2 array:0:4"),
+        ("const int k[4] = \{ 3, 4 }; int a[k[3] + 1];", "int:32:true:int array:0:4 array:0:1"),
+        ("const int k[] = \{ [3] = 7 }; int a[k[3]];", "int:32:true:int array:0:4 array:0:7"),
+        ("const int *const cp = 0; int a[cp == 0 ? 2 : 3];", "int:32:true:int ptr:0 array:0:2"),
+        ("int g; const int *const cp = &g; int a[cp == 0 ? 2 : 3];", "int:32:true:int ptr:0 array:0:3"),
+        ("int g; const int *const cp = &g; const int n = 2; int a[(cp, n)];", "int:32:true:int ptr:0 array:0:2"),
+        ("const int n = 3; int f(void) \{ extern const int n; static int a[n]; return sizeof a; }", "int:32:true:int func:0::false array:0:3 int:64:false:unsigned long"),
+        ("struct S \{ int a, b; }; const struct S s = \{ 1, 2 }; struct T \{ int m[s.b]; } t;", "tag:0 int:32:true:int tag:1 array:1:2"),
+    ]
+    for (row in rows) {
+        t |> equal(types_of(row._0), row._1)
+    }
+    // spec: docs/very-detailed-plan.md:33 (C99 minus VLAs): clang takes a block's `static` pointer to a variable-length array (also one a `typeof` names), a block's typedef of one and a prototype's parameter of one; refused at the size
+    t |> equal(types_of("void f(int n) \{ static int (*p)[n]; }"), "error: t.c:1:33: an array size other than an integer constant expression is not typed yet")
+    t |> equal(types_of("void f(int n) \{ typedef int T[n]; }"), "error: t.c:1:31: an array size other than an integer constant expression is not typed yet")
+    t |> equal(types_of("int g(int n, int (*a)[n]);"), "error: t.c:1:23: an array size other than an integer constant expression is not typed yet")
+    t |> equal(types_of("const int n = 3; void f(void) \{ static typeof(int[n]) *x; }"), "error: t.c:1:51: an array size other than an integer constant expression is not typed yet")
+    // spec: docs/very-detailed-plan.md:33: clang takes a cast to a pointer to a variable-length array in a static initializer unfolded (Dumper A refuses it too)
+    t |> equal(types_of("const int n = 3; int (*p)[3] = (int(*)[n])0;"), "error: t.c:1:40: an array size other than an integer constant expression is not typed yet")
+    t |> equal(types_of("int g; int (*p)[3] = (int(*)[g])0;"), "error: t.c:1:30: an array size other than an integer constant expression is not typed yet")
+    // spec: docs/very-detailed-plan.md:33: a block's automatic array sized by a `const` object is a variable-length array to clang (probe: clang 22 -Wvla warns `variable length array used`), never GNU-folded
+    t |> equal(types_of("void f(void) \{ const int m = 3; int a[m]; }"), "error: t.c:1:39: an array size other than an integer constant expression is not typed yet")
+}
+
+[test(description = "a `const` pointer's value in an array size GNU folds where no variable-length array may stand: null or an object of static storage, a function, a string literal, as a truth value (`!`, `&&`, `||`, `?:`, `_Bool`), converted to an integer (null only), compared, subtracted and read through, a `const` aggregate's pointer item too, in a member's and a block `static`'s size (clang 22.1.8 accepts each: probes r126 audit/aud_*, audit/n*)")]
+def test_folded_pointer_sizes(t : T?) {
+    let rows <- [
+
+        ("const int *const cp = 0; int a[cp ? 1 : 2];", "int:32:true:int ptr:0 array:0:2"),
+        ("const int *const cp = 0; int a[!cp + 1];", "int:32:true:int ptr:0 array:0:2"),
+        ("const int *const cp = 0; int a[(cp && 1) + 3];", "int:32:true:int ptr:0 array:0:3"),
+        ("const int *const cp = 0; int a[(cp || 0) + 1];", "int:32:true:int ptr:0 array:0:1"),
+        ("const int *const cp = 0; int a[(long)cp + 2];", "int:32:true:int ptr:0 array:0:2"),
+        ("const int *const cp = 0; int a[(int)cp + 1]; int b[(char)cp + 1]; int c[(unsigned long)cp + 3];", "int:32:true:int ptr:0 array:0:1 array:0:3"),
+        ("const int *const cp = 0; int a[(_Bool)cp + 1];", "int:32:true:int ptr:0 array:0:1"),
+        ("int g; int *const cp = &g; int a[cp ? 1 : 2];", "int:32:true:int ptr:0 array:0:1"),
+        ("int g; int *const cp = &g; int a[!!cp + 1]; int b[(_Bool)cp + 1]; int c[(0 || cp) + 1];", "int:32:true:int ptr:0 array:0:2"),
+        ("int g, h; int *const cp = &g; int *const cq = &h; int a[(cp == cq) + 1]; int b[(cp != cq) + 1]; int c[(cp && cq) + 1];", "int:32:true:int ptr:0 array:0:1 array:0:2"),
+        ("int g; int *const cp = &g; int *const cq = &g; int a[(cp == cq) + 1];", "int:32:true:int ptr:0 array:0:2"),
+        ("int g; int *const cp = &g; int a[(cp + 1 == cp) + 1]; int b[cp - cp + 1];", "int:32:true:int ptr:0 array:0:1"),
+        ("const int n = 3; const int *const cp = &n; int a[*cp];", "int:32:true:int ptr:0 array:0:3"),
+        ("const char *const sp = \"ab\"; int a[sp ? 1 : 2]; int b[sp[0]];", "int:8:false:char ptr:0 array:0:3 int:32:true:int array:3:1 array:3:97"),
+        ("int f(void) \{ return 0; } int (*const fp)(void) = f; int a[fp ? 1 : 2];", "int:32:true:int func:0::false ptr:1 array:0:1"),
+        ("int g; const struct S \{ int *p; } s = \{ &g }; int a[s.p ? 1 : 2]; const struct S z = \{ 0 }; int b[z.p ? 1 : 2];", "int:32:true:int tag:0 ptr:0 array:0:1 array:0:2"),
+        ("int g; int *const ps[2] = \{ 0, &g }; int a[ps[1] ? 1 : 2]; int b[ps[0] ? 1 : 2];", "int:32:true:int ptr:0 array:1:2 array:0:1 array:0:2"),
+        ("int g; int *const ps[2] = \{ &g }; int a[ps[1] ? 1 : 2];", "int:32:true:int ptr:0 array:1:2 array:0:2"),
+        ("const struct S \{ int x; int *p; } s = \{ 1 }; int a[s.p ? 1 : 2];", "tag:0 int:32:true:int ptr:1 array:1:2"),
+        ("int *const cp = (void *)0; int *const cq = (int *)0; int a[cp ? 1 : 2]; int b[cq ? 1 : 2];", "int:32:true:int ptr:0 void ptr:2 array:0:2"),
+        ("int *const cp = 0; struct T \{ int m[cp ? 1 : 2]; } t;", "int:32:true:int ptr:0 tag:0 array:0:2"),
+        ("int *const cp = 0; int f(void) \{ static int a[cp ? 1 : 2]; return sizeof a; }", "int:32:true:int ptr:0 func:0::false array:0:2 int:64:false:unsigned long"),
+        ("int g; int a[&g ? 1 : 2]; int b[!&g + 1]; int c[(int *)0 ? 1 : 2];", "int:32:true:int array:0:1 array:0:2"),
+        ("const int n = 3, m = 5; const int *const cp = 0; int a[cp ? n : m];", "int:32:true:int ptr:0 array:0:5"),
+        ("int g[2]; int *const cp = g; int a[(cp + 1 == &g[1]) + 1]; int b[(cp < cp + 1) + 1]; int c[&g[1] - cp];", "int:32:true:int array:0:2 ptr:0 array:0:1"),
+        ("const int k[3] = \{ 4, 5, 6 }; const int *const cp = k; int a[cp[2]]; int b[*(cp + 1)];", "int:32:true:int array:0:3 ptr:0 array:0:6 array:0:5"),
+        ("int a[((int *)0 < (int *)0) + 1];", "int:32:true:int array:0:1"),
+        ("int *const cp = 0; int *const cq = 0; int a[cq - cp + 1];", "int:32:true:int ptr:0 array:0:1"),
+        ("int *const cp = 0; int a[(cp == (void *)0) + 1];", "int:32:true:int ptr:0 array:0:2"),
+        ("struct S \{ int x, y; }; static struct S s; int a[(&s.y - &s.x) + 1];", "tag:0 int:32:true:int array:1:2"),
+        ("struct S \{ int x, y; }; const struct S s = \{ 1, 7 }; const struct S *const sp = &s; int a[sp->y];", "tag:0 int:32:true:int ptr:0 array:1:7"),
+        ("int g[2]; int h; int a[(&g[1] == &h) + 1];", "int:32:true:int array:0:2 array:0:1"),
+        ("int g; int a[(&g + 1 == &g + 1) + 1];", "int:32:true:int array:0:2"),
+        ("const char *const sp = \"ab\"; int a[sp[2] + 1];", "int:8:false:char ptr:0 array:0:3 int:32:true:int array:3:1"),
+        ("int f(void); int a[(f == f) + 1];", "int:32:true:int func:0::false array:0:2"),
+        ("const union U \{ int a; int b; } u = \{ 3 }; const union U *const up = &u; int a[up->a];", "tag:0 int:32:true:int ptr:0 array:1:3"),
+        ("struct P \{ int x, y; }; const struct P ps[2] = \{ \{ 1, 2 }, \{ 3, 4 } }; const struct P *const pp = ps; int a[pp[1].y]; int b[(pp + 1)->x];", "tag:0 int:32:true:int array:0:2 ptr:0 array:1:4 array:1:3"),
+    ]
+    for (row in rows) {
+        t |> equal(types_of(row._0), row._1)
+    }
+
+    // queue row 128: a static initializer reading another `const` object (clang folds it, probe: r126 audit/n23_from_const_ptr.c sizeof 4)
+    t |> equal(types_of("int g; int *const cp = &g; int *const cq = cp; int a[cq ? 1 : 2];"), "error: t.c:1:44: a static object's initializer whose constancy clang's evaluator decides and the builder cannot is not typed yet")
+}
+
+[test(description = "a pointer value GNU's fold does not read in an array size where no variable-length array may stand is clang's error at the declarator's name: an address converted to an integer, an order of two objects, a pointer past its object, a read out of its object or of a union's other member, a pointer not `const`, `volatile`, uninitialized, or holding an automatic object's address (clang 22.1.8 refuses each: probes r126 audit/n*)")]
+def test_unfolded_pointer_sizes(t : T?) {
+    // clang refuses each row: its first error, in clang's words at clang's place
+    let rows <- [
+
+        ("int g; int *const cp = &g; int a[(int)cp + 1];", "error: t.c:1:32: variable length array declaration not allowed at file scope"),
+        ("int g; int *const cp = &g; int a[(long)cp + 2];", "error: t.c:1:32: variable length array declaration not allowed at file scope"),
+        ("int g, h; int *const cp = &g; int *const cq = &h; int a[(cp < cq) + 1];", "error: t.c:1:55: variable length array declaration not allowed at file scope"),
+        ("int *cp = 0; int a[cp ? 1 : 2];", "error: t.c:1:18: variable length array declaration not allowed at file scope"),
+        ("int *const cp; int a[cp ? 1 : 2];", "error: t.c:1:20: variable length array declaration not allowed at file scope"),
+        ("int *const volatile cp = 0; int a[cp ? 1 : 2];", "error: t.c:1:33: variable length array declaration not allowed at file scope"),
+        ("int f(void) \{ int l; int *const cp = &l; static int a[cp ? 1 : 2]; return sizeof a; }", "error: t.c:1:53: variable length array declaration cannot have 'static' storage duration"),
+        ("int g, h; int a[(&g + 1 == &h) + 1];", "error: t.c:1:15: variable length array declaration not allowed at file scope"),
+        ("const int n = 3; const int *const cp = &n; int a[cp[1]];", "error: t.c:1:48: variable length array declaration not allowed at file scope"),
+        ("const char *const sp = \"ab\"; int a[sp[3] + 1];", "error: t.c:1:34: variable length array declaration not allowed at file scope"),
+        ("const union U \{ int a; int b; } u = \{ 3 }; const union U *const up = &u; int a[up->b];", "error: t.c:1:78: variable length array declaration not allowed at file scope"),
     ]
     for (row in rows) {
         t |> equal(types_of(row._0), row._1)

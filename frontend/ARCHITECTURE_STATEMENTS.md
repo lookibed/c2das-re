@@ -2,7 +2,8 @@
 
 Companion to `ARCHITECTURE.md` and `ARCHITECTURE_PARSER.md` in this folder; section numbers are
 unique across the family. It describes how Dumper C's parser reads a statement: the function
-bodies of `ARCHITECTURE_PARSER.md` section 22 and the statement expressions of its section 18.
+bodies of `ARCHITECTURE_PARSER.md` section 22 and the statement expressions of its section 18,
+and how the builder opens a definition's body with its parameters' sizes (section 121).
 
 ## 23. Statements {#c-statements}
 
@@ -43,3 +44,31 @@ output and no input, clobbers aside - as the empty statement, as Dumper A does, 
 other asm, which Dumper A fails. `asm goto` takes its labels after a fourth `:`, identifiers
 separated by `,` (a section ended before it is clang's `expected ':'`). `::` is two `:` tokens
 (section 14), as C17 has no `::`.
+
+## 121. A definition's parameter sizes {#c-parameter-sizes}
+
+clang evaluates the size expression of every array parameter of a function definition at its
+entry, once per call, left to right across the parameters; a prototype's sizes, a function pointer
+parameter's own parameter list (prototype scope) and the bound of a type a typedef names are never
+evaluated there, and `static` or qualifiers in the brackets change nothing. The parameter becomes a
+pointer, so only the outermost bound reaches the entry (`c_parameter_size`); an inner bound is a
+variably modified type, refused as a variable-length array. The builder writes each size with an
+effect as an expression statement of the size itself at the head of the body, placed at its `{`,
+in parameter order; a K&R definition's in its identifier list's order, each size typed in the
+scope of the declarations before its own, as clang reads the declaration list. A size has an
+effect unless it is built only of literals, references to non-volatile objects, parameters and
+enumerators, unary operators other than `++` and `--`, binary operators other than assignment,
+`?:`, casts and a `sizeof` or `_Alignof` that folds; the rule is syntactic, Dumper A's, so a size
+with no effect adds no statement and the C-IR of such a definition is unchanged.
+
+Each parameter is in scope from the end of its declarator (C11 6.2.1p4): a later parameter's size
+reads it, an earlier one's reads what the name meant before, a later parameter being clang's
+`use of undeclared identifier`. The function's own name and its parameters' are pending
+(`c_pend`) while the declarator is typed: an unbound use of one is clang's undeclared identifier
+or undeclared function even after an own header, as no libc header's name stands in for it. A
+size outside any body is at file scope, where a statement expression is clang's error; a `[*]`
+in a definition's parameter is clang's `variable length array must be bound in function
+definition` at the parameter's name, and outside a prototype `star modifier used outside of
+function prototype`. A parameter whose name a statement before it reads as a
+file-scope name takes a free name (`ARCHITECTURE_NAMES.md#c-names-locals`), as the statement
+stands in the body the parameter's name would otherwise shadow.

@@ -359,9 +359,13 @@ def test_array_contexts(t : T?) {
                "(func_def 0 [(spec void)] (init_decl (d_function 0 (d_name f) [(param [(spec int)] (d_function 0 (d_paren (d_pointer (d_name p) []) []) [(param [(spec int)] (d_array 2 (d_name q) - []))]))]) - -) [] (compound []))")
     let cases = fixed_array(
         ("struct S \{ int a[const 3]; \};", "t.c:1:17: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"),
-        ("struct S \{ int a[*]; \};", "t.c:1:17: '[*]' outside a function prototype's parameter is not parsed"),
-        ("int f(a) int a[*]; \{\}", "t.c:1:15: '[*]' outside a function prototype's parameter is not parsed"),
-        ("void f(int a[3][*]) \{\}", "t.c:1:16: '[*]' outside a function prototype's parameter is not parsed"))
+        // clang refuses, probe: r126 d5, c1, c2 (clang 22.1.8 -fsyntax-only)
+        ("struct S \{ int a[*]; \};", "t.c:1:17: star modifier used outside of function prototype"),
+        ("int f(a) int a[*]; \{\}", "t.c:1:15: star modifier used outside of function prototype"),
+        ("void f(int a[3][*]) \{\}", "t.c:1:12: variable length array must be bound in function definition"),
+        ("void f(int a[*]) \{\}", "t.c:1:12: variable length array must be bound in function definition"),
+        ("void f(int (*a)[*]) \{\}", "t.c:1:14: variable length array must be bound in function definition"),
+        ("void f(int [3][*]) \{\}", "t.c:1:12: variable length array must be bound in function definition"))
     for (c in cases) {
         t |> equal(unit(c._0), "error: {c._1}", c._0)
     }
