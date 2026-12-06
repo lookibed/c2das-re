@@ -219,7 +219,7 @@ def test_null_pointer_operands(t : T?) {
     rmdir_rec(work_root)
 }
 
-[test(description = "a `section` the target's C runtime calls through at startup or exit - linux's `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, alone or `.`-suffixed, msvc's `.CRT$X*` - on a function or a variable clang emits is refused at the attribute's name, the name read with macros expanded and literals joined; the latest declaration's section decides; one clang does not emit, another target's table and another section name convert as native")]
+[test(description = "a `section` the target's C runtime calls through at startup or exit - linux's `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`, `.init`, `.fini`, alone or `.`-suffixed, msvc's `.CRT$X*` - on a function or a variable clang emits is refused at the attribute's name, the name read with macros expanded and literals joined; the latest declaration's section decides; one clang does not emit, a declaration that defines nothing, another target's table and another section name convert as native")]
 def test_startup_sections(t : T?) {
     var dir_error : string
     work_root = create_temp_directory("c2das_startup_sections", dir_error)
@@ -246,6 +246,8 @@ def test_startup_sections(t : T?) {
                  ("init_referenced", "{k}__attribute__((section(\".init_array\"))) static void (*fp)(void) = k;\nint g(void) \{ return fp != 0; \}", "2:16", ".init_array"),
                  ("init_used_earlier", "{k}static void (*fp)(void) __attribute__((used));\n__attribute__((section(\".init_array\"))) static void (*fp)(void) = k;", "3:16", ".init_array"),
                  ("init_later", "{k}extern void (*fp)(void) __attribute__((section(\"mydata\")));\nvoid (*fp)(void) __attribute__((section(\".init_array\"))) = k;", "3:33", ".init_array"),
+                 // a tentative definition is one: clang emits a null entry (probe fix-silent-12x s11 f6/p3_tentative, native crashes)
+                 ("init_tentative", "{k}void (*fp)(void) __attribute__((section(\".init_array\")));", "2:33", ".init_array"),
                  ("init_earlier_inherited", "{k}extern void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid (*fp)(void) = k;", "2:40", ".init_array"),
                  // queue row 121: the listed exception - a non-pointer `int x = 0` there, native 42 and main 42 (step 1's var_in_init), is refused with the table
                  ("init_int", "__attribute__((section(\".init_array\"))) int x = 0;", "1:16", ".init_array"),
@@ -295,6 +297,20 @@ def test_startup_sections(t : T?) {
     // probes: records fix-silent-121 d_first (a later `section` moves the object out of the table, native 42), a pragma naming another section, an unemitted static, a pragma in `#if 0` or a comment, a `section` over the pragma
     let pragma_kept = "#include <stdio.h>\nstatic void k(void) \{ printf(\"k|\"); \}\nextern void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid (*fp)(void) __attribute__((section(\"mydata\"))) = k;\n#pragma clang section data=\"mydata\" text=\".text.boot\"\nvoid (*gp)(void) = k;\nstatic int boot(void) \{ return 7; \}\n#pragma clang section data=\".init_array\" text=\"\"\nstatic void (*quiet)(void) = k;\n__attribute__((section(\"mydata\"))) void (*hp)(void) = k;\n#pragma clang section data=\"\"\n#if 0\n#pragma clang section data=\".init_array\"\n#endif\n/* #pragma clang section data=\".init_array\" */\nvoid (*ip)(void) = k;\nint main(void) \{ fp(); gp(); hp(); ip(); printf(\"%d|42\\n\", boot()); return 0; \}\n"
     as_native(t, written_source("kept", "pragma_kept", pragma_kept, ""), path_join(work_root, "pragma_kept"))
+    // a declaration that defines nothing places nothing: an `extern` one never defined, a function's, a block's `extern`
+    // (probes: records fix-silent-121-122-567c574e-review s06 native 42; fix-silent-12x s11 f6/p4_fn_decl, p5_block_extern native 42)
+    let declared = "#include <stdio.h>\nstatic void boot(void) \{ printf(\"7|\"); \}\nextern void (*fp)(void) __attribute__((section(\".init_array\")));\nvoid hook(void) __attribute__((section(\".init_array\")));\nint main(void) \{ extern void (*gp)(void) __attribute__((section(\".fini_array\"))); printf(\"42\\n\"); return 0; \}\n"
+    as_native(t, written_source("kept", "declared_only", declared, ""), path_join(work_root, "declared_only"))
+    // the unit that defines the object without a section places it in no table (probe s06b, native 1)
+    let units <- [written_source("kept", "extern_unit", "#include <stdio.h>\nextern void (*fp)(void) __attribute__((section(\".init_array\")));\nint main(void) \{ printf(\"%d\\n\", fp != 0); return 0; \}\n", ""),
+        written_source("kept", "defining_unit", "#include <stdio.h>\nstatic void boot(void) \{ printf(\"7|\"); \}\nvoid (*fp)(void) = boot;\n", "")]
+    let want = native_run(default_clang(), ["-w", CLANG_DIALECT], units, path_join(work_root, "extern_units_native"), 60.0, array<string>())
+    t |> equal(want.built, true, want.output)
+    let res <- convert_program(units, path_join(work_root, "extern_units"), "linux")
+    t |> equal(res.ok, true, res.error)
+    var units_out : string
+    t |> equal(run_tier(res.das_path, "interp", path_join(work_root, "extern_units"), units_out, CONVERTED_MODULES, 600.0), want.rc)
+    t |> equal(units_out, want.output)
     rmdir_rec(work_root)
 }
 

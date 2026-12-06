@@ -5998,7 +5998,10 @@ def private check_attributes(var d : Dumper; js : JsonValue?; owner : string = "
 def private check_section(var d : Dumper; js : JsonValue?; file_scope : bool) : bool {
     let msvc = is_msvc(d.tu.target)
     let name_of = js?["name"] ?? ""
-    let emitted = !(file_scope && key_exists(d.unemitted_names, name_of))
+    // a declaration that defines nothing places nothing: an `extern` one with no initializer, a
+    // function's with no body, unless (at file scope) another declaration in the unit defines it
+    let declares = (node_kind(js) == "VarDecl" && (js?["storageClass"] ?? "") == "extern" && !is_present(js?["init"])) || (node_kind(js) == "FunctionDecl" && !has_child_kind(js, "CompoundStmt"))
+    let emitted = file_scope ? key_exists(d.defined_names, name_of) && !key_exists(d.unemitted_names, name_of) : !declares
     let placed = !file_scope || (d.section_decl_of?[name_of] ?? "") == node_key(d, js)
     var sectioned = false
     for (idx in range(child_count(js))) {
