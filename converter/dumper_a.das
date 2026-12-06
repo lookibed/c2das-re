@@ -9837,9 +9837,9 @@ def file_macro_map(c_path, root, program_dir : string) : array<tuple<from : stri
     return <- map
 }
 
-// the top-level declarations of the dump `js` the program owns, dumped into `d.tu.decls`; a `.c`
-// file outside the program root fails the dump naming it
-def private dump_top_level(var d : Dumper; js : JsonValue?) {
+// the passes over the dump `js` before its declarations are dumped, in a frame of their own: their
+// locals stay off the stack of the recursive dump `dump_top_level` runs
+def private prepare_top_level(var d : Dumper; js : JsonValue?) {
     let top = js?["inner"]
     // clang declares a library function implicitly where the unit first names it, a block-scope
     // declaration's after the function holding it
@@ -9864,10 +9864,22 @@ def private dump_top_level(var d : Dumper; js : JsonValue?) {
             d.entry_helpers[decl?["name"] ?? ""] = unsafe(reinterpret<JsonValue?>(decl))
         }
     }
+}
+
+// whether the top-level declaration `decl` is an entry helper of the re-dump's overlay
+def private is_entry_helper(d : Dumper; decl : JsonValue?) : bool {
+    return key_exists(d.entry_helpers, decl?["name"] ?? "")
+}
+
+// the top-level declarations of the dump `js` the program owns, dumped into `d.tu.decls`; a `.c`
+// file outside the program root fails the dump naming it
+def private dump_top_level(var d : Dumper; js : JsonValue?) {
+    prepare_top_level(d, js)
+    let top = js?["inner"]
     for (idx in range(child_count(js))) {
         let decl = (top as _array)[idx]
         let at = loc_of(d, decl)
-        if ((decl?["isImplicit"] ?? false) || key_exists(d.entry_helpers, decl?["name"] ?? "")) {
+        if ((decl?["isImplicit"] ?? false) || is_entry_helper(d, decl)) {
             continue
         }
         if (!in_program(d, at.file)) {
