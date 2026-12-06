@@ -291,7 +291,11 @@ def private built_rows() : array<string> {
         "(int {repeat("(*", 3000)}", "{repeat("a ?: ", 3000)}c",
         "a{repeat(" + a", 4999)}",
         "__builtin_offsetof(T, T)", "__builtin_offsetof(struct S, T.a)", "f(\{ x; \})", "f(a, \{ x; \})", "(T)\{T: 1\}", "(T)\{T: 1, .a = 2, U: 3\}",
-        "f(int)", "f(a, int)", "(x)(T)", "a ? b : (T)\{c\}[d = e]", "(T)\{1\}[a, b]", "++(T)\{1\}[x]", "sizeof (T)\{1\}[x]", "a, int[", "f((T)\{1\})", "(T)\{(T)\{1\}\}"])
+        "f(int)", "f(a, int)", "(x)(T)", "a ? b : (T)\{c\}[d = e]", "(T)\{1\}[a, b]", "++(T)\{1\}[x]", "sizeof (T)\{1\}[x]", "a, int[", "f((T)\{1\})", "(T)\{(T)\{1\}\}",
+        "(int [static 3])x", "(int [const])x", "(int [static])x", "(int [static *])x", "(int [*])x", "(int *const volatile *)p", "sizeof(int [2][3])",
+        "(int [static static 3])x", "(int [const static const 3])x", "(T [3])\{1, 2\}", "__builtin_va_arg(ap, int *)", "__builtin_types_compatible_p(T *, int [])",
+        "__builtin_offsetof(T *, a)", "(int ((*))[2])p", "(int (*)[sizeof(int *)])p", "(long long long)x", "(int (*[3]))p", "(int [a ? b : c])x",
+        "(const const int)x", "(int *[1 + (T)2])p", "(unsigned)-1", "(T *)0 + (U)1"])
     return <- rows
 }
 
@@ -414,4 +418,32 @@ def test_lr_allocations(t : T?) {
     to_log(LOG_INFO, "S2-ALLOC heap={heap_used} strings={strings_used} nodes={length(p.lexer.cp.ast.nodes)} tokens={length(p.lexer.cp.unit.toks)}\n")
     t |> equal(strings_used, 0, "string allocations")
     t |> success(heap_used <= 2, "heap allocations {heap_used} over {length(p.lexer.cp.ast.nodes)} nodes")
+}
+
+// the RD parser's `c_type_name` result for `text`, or the LR grammar's when `lr`, in `result`'s form
+def private type_result(text : string; lr : bool) : string {
+    var p : CLrParser
+    c_parser_open_text(p.lexer.cp, text, "t.c")
+    declare_types(p.lexer.cp)
+    let n = lr ? c_lr_type_name(p) : c_type_name(p.lexer.cp)
+    return result(p.lexer.cp, n, p.lexer.cp.pos)
+}
+
+[test(description = "the type-name entry reads what c_type_name reads: the grammar's specifiers, qualifiers, typedef names, pointers, nested and array declarators, and the forms still read whole")]
+def test_lr_type_name(t : T?) {
+    var equal_rows = 0
+    let texts = fixed_array("int (*)(void)", "int", "const T *", "unsigned long long", "int *const *", "int [3]", "int (*)[3]", "int [static 3]",
+        "int [*]", "T", "const", "int int", "long T", "char *[]", "int *x", "", "struct S", "T const * volatile *restrict", "int ((*))[2][3]",
+        "int [const 3]", "int [static]", "int [static *]", "long long long", "_Complex double", "int *[sizeof(T)]", "int [a = 1]", "double _Complex *")
+    for (text in texts) {
+        let rd = type_result(text, false)
+        let lr = type_result(text, true)
+        if (rd == lr) {
+            equal_rows++
+        } else {
+            to_log(LOG_INFO, "S2-DIFF type {text}\n  rd: {replace(rd, "\n", " | ")}\n  lr: {replace(lr, "\n", " | ")}\n")
+        }
+        t |> equal(lr, rd, text)
+    }
+    to_log(LOG_INFO, "S2-COUNT type {equal_rows}/{length(texts)}\n")
 }

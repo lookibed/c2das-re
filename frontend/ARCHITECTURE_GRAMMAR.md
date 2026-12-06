@@ -10,8 +10,9 @@ recursive-descent parser the grammar reproduces).
 - `c_lr.das` - the C layer under the LR grammar: its terminals (`CLrTok`), the token the driver
   holds, the lexer adapter over the RD parser's tokens and typedef-name table (`#c-lr-lexer`), the
   node constructors the actions call, and the wording of a refused token (`#c-lr-errors`).
-- `c_grammar.das` - the `[bison]` grammar of C expressions (`#c-lr-grammar`) and its entries,
-  `c_lr_expression`, `c_lr_constant_expression` and `c_lr_assignment` (`#c-lr-stop`).
+- `c_grammar.das` - the `[bison]` grammar of C expressions and type names (`#c-lr-grammar`,
+  `#c-lr-types`) and its entries, `c_lr_expression`, `c_lr_constant_expression`,
+  `c_lr_assignment` and `c_lr_type_name` (`#c-lr-stop`).
 - `tests/test_c_dump.das` - the dump's order independence and completeness.
 - `tests/test_c_lr_expr.das` - the LR grammar against the RD parser on every expression input of
   `tests/test_c_parse_expr.das`, the constant-expression and assignment entries, the nesting
@@ -48,7 +49,8 @@ not know, refused by `#c-lr-errors`.
 Two constructs are read whole by the RD parser's public functions and handed to the driver as one
 token carrying their node - bridges, replaced when the grammar takes declarators and statements:
 
-- a type name: a token that starts one (the RD parser's `type_starts_at` set) right after the `(`
+- a type name the grammar does not read (`#c-lr-types`): a token that starts one (the RD parser's
+  `type_starts_at` set) right after the `(`
   of a cast, a compound literal, `sizeof`, `_Alignof`, `__builtin_offsetof` or
   `__builtin_types_compatible_p`, or after the `,` of `__builtin_va_arg` or
   `__builtin_types_compatible_p`, is read by `c_type_name` (`in_parens` after a cast's or
@@ -80,10 +82,11 @@ other action, so a refusing action runs before the next token is scanned. `stack
 
 ## Stopping after the expression {#c-lr-stop}
 
-Three entries share one grammar, whose root `start` is `expr`, `CONST_START cond` or
-`ASSIGN_START assign`: `c_lr_expression`, `c_lr_constant_expression` and `c_lr_assignment` read
-what `c_expression`, `c_constant_expression` and `c_assignment` read from the RD parser's cursor
-and leave the cursor where they leave it. A constant expression is a conditional expression, so an
+Four entries share one grammar, whose root `start` is `expr`, `CONST_START cond`, `ASSIGN_START
+assign` or `TYPE_START type_name`: `c_lr_expression`, `c_lr_constant_expression`,
+`c_lr_assignment` and `c_lr_type_name` read what `c_expression`, `c_constant_expression`,
+`c_assignment` and `c_type_name` read from the RD parser's cursor and leave the cursor where they
+leave it. A constant expression is a conditional expression, so an
 assignment operator or a comma after it ends it. When a token is refused in a state that would
 accept the end of input, the `on_error` hook answers the end of input in its place: the parse
 accepts, the driver keeps the token (`pending`), and the entry sets the cursor to its index and
@@ -126,6 +129,36 @@ parser's `cast_expr` holds it: `postfix` carries the level in its value's second
 the `(` token's `casts`, and `unary: postfix` takes it off. The entry sets `depth` back to its
 start value after the parse; after a failure the RD parser's own `depth` is whatever its unwinding
 left, which no caller reads, and the entry sets the start value there too.
+
+## Type names in the grammar {#c-lr-types}
+
+A type name whose tokens the grammar reads (`grammar_type`, decided at its first token by a scan to
+its end) is specifier and qualifier keywords with at most one typedef name before any type
+specifier keyword, then an abstract declarator of `*`s with their qualifiers, nested parentheses (a
+`(` followed by `*`, `(` or `[`) and array declarators, ended by `)` or `,` (by any token outside a
+declarator at the `c_lr_type_name` entry). Every other type name - one with a tag, `typeof`,
+`_Alignas`, an attribute, `_Atomic(...)`, a refused type word, a function declarator, a typedef name
+after a type specifier, or a shape the scan cannot close - is read whole by `c_type_name` and is the
+terminal `TYPE_NAME`: `c_parser.das` has no public function for a parameter list, a record or enum
+body, an attribute or a `typeof`, so a type name holding one is bridged whole. The rule `type_name`
+takes either.
+
+Inside a grammar-read type name the lexer adapter maps type specifier keywords to `TYPE_KW`,
+qualifiers to `QUALIFIER` and `static` in an array's brackets to `STATIC_KW`, and makes the RD
+parser's checks at the token it makes them: a type specifier that does not combine with those
+before it (`with_specifier` over `SPEC_SETS`, C11 6.7.2p2 and GNU `_Complex`) is `expected a type
+specifier that combines with those before it, got '<token>'` there, and a specifier list with no
+type specifier is refused at its first token when the first token after it is scanned. It counts the
+RD parser's levels (`#c-lr-depth`): one at the type name's first token (`c_type_name`), one at each
+`*` and each nested `(`, one at an array size's first token (`c_assignment`); the type name, pointer
+and nested-parenthesis reductions take them off. The actions build `TYPE_NAME`, `SPEC_KEYWORD`,
+`SPEC_TYPEDEF_NAME`, `D_POINTER`, `D_PAREN` and `D_ARRAY` as `c_type_name` builds them; the
+`type_name` action makes `array_context`'s check for a type name - a qualifier or `static` in an
+array declarator refused, `[*]` clang's `star modifier used outside of function prototype`, at the
+array's `[` - and the array rules make `static`'s: `[static]` and `[static *]` want a size,
+`static` after `static`, or a qualifier after a `static` that followed qualifiers, is no expression.
+The grammar has no conflict: a function declarator's `(` never reaches it, and a typedef name is
+its own terminal.
 
 ## Wording a refused token {#c-lr-errors}
 
