@@ -419,10 +419,9 @@ def private build_record(var b : CTypes; var p : CParser; n, pt : int) : bool {
     b.tag_built[n] = pt
     let node = p.ast.nodes[n]
     let library = in_library_file(b, p, node.tok)
-    if (library && node.a >= 0 && c_symbol_text(p.unit, node.a) == "__jmp_buf_tag") {
-        // the setjmp header's buffer is laid out as clang lays it out, and written as the opaque
-        // `jmp_buf` record of one `int`, as Dumper A writes it; a program's own tag of that name is
-        // an ordinary record
+    if (node.a >= 0 && c_symbol_text(p.unit, node.a) == "__jmp_buf_tag") {
+        // glibc's buffer is laid out as clang lays it out, and written as the opaque `jmp_buf`
+        // record of one `int`, as Dumper A writes it
         c_make_opaque(b, pt, "jmp_buf", 4, 4, "val", c_builtin(b, "int"))
         b.jmp_record = pt
     } elif (library) {

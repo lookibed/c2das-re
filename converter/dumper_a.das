@@ -348,9 +348,6 @@ struct Dumper {
     // the JSON ids of the typedef declarations that reach the builtin, which a node's type
     // names as `typeAliasDeclId`
     va_ids : table<string>
-    // whether the own setjmp header declares `struct __jmp_buf_tag` (`find_jmp_tag`): only then is
-    // the tag the opaque `jmp_buf` record
-    jmp_tag_header : bool
     // the JSON ids of the typedef declarations whose type carries `__attribute__((aligned(N)))`,
     // their own or one down their chain, to clang's alignment (N; 0 for an attribute the dumper
     // does not read: no value, or an array's element), and their names
@@ -5359,7 +5356,7 @@ def private applied_declarator(var d : Dumper; base : int; decl : string; at : C
 
 // an opaque record of this repository's (`ARCHITECTURE.md` section 2): one field of type
 // `field_t`, at clang's size and alignment, interned under its name, marked when it is the
-// target's builtin `va_list` or the setjmp header's `jmp_buf`
+// target's builtin `va_list` or glibc's `jmp_buf`
 def private opaque_record(var d : Dumper; name : string; va_list : bool; size, align : int; field_name : string; field_t : int) : int {
     var rec = CirType(k = "struct", name = name, builtin_va_list = va_list, builtin_jmp_buf = !va_list && name == JMP_BUF, size = size, align = align)
     var field = CirField(name = field_name, t = field_t)
@@ -5473,17 +5470,6 @@ def private collect_va_ids(var d : Dumper; js : JsonValue?) {
     }
     for (idx in range(child_count(js))) {
         collect_va_ids(d, (js?["inner"] as _array)[idx])
-    }
-}
-
-// whether a declaration of `struct __jmp_buf_tag` at the top of dump `js` lies outside the program,
-// in the own setjmp header: a program's own tag of that name is an ordinary record
-def private find_jmp_tag(var d : Dumper; js : JsonValue?) {
-    for (idx in range(child_count(js))) {
-        let kid = (js?["inner"] as _array)[idx]
-        if (node_kind(kid) == "RecordDecl" && (kid?["name"] ?? "") == "__jmp_buf_tag" && !in_program(d, kid?["loc"]?["file"] ?? "")) {
-            d.jmp_tag_header = true
-        }
     }
 }
 
@@ -5622,7 +5608,7 @@ def private special_type(var d : Dumper; qual : string; at : CirLoc) : int {
         }
     }
     let bare = unqualified(qual)
-    if (d.jmp_tag_header && (bare == "struct __jmp_buf_tag" || bare == "struct __jmp_buf_tag[1]")) {
+    if (bare == "struct __jmp_buf_tag" || bare == "struct __jmp_buf_tag[1]") {
         return jmp_buf_type(d)
     }
     if (qual == "<builtin fn type>") {
@@ -8833,7 +8819,7 @@ def private dump_record_decl(var d : Dumper; js : JsonValue?) : bool {
             return false
         }
     }
-    if (!complete || (d.jmp_tag_header && (js?["name"] ?? "") == "__jmp_buf_tag")) {
+    if (!complete || (js?["name"] ?? "") == "__jmp_buf_tag") {
         return true
     }
     for (idx in range(child_count(js))) {
@@ -10159,7 +10145,6 @@ def private load_tu(var d : Dumper; c_path : string; target : CirTarget; clang :
     var last : LocState
     complete_locs(js, last, d.clang_names)
     collect_va_ids(d, js)
-    find_jmp_tag(d, js)
     collect_aligned_typedefs(d, js)
     collect_convention_macros(d, js)
     collect_defined_names(d, js)

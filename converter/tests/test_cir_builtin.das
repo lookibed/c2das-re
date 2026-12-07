@@ -86,23 +86,17 @@ def test_jmp_buf_mark(t : T?) {
     }
 }
 
-let OWN_JMP_RECORDS = fixed_array(
-    ("own_jmp_buf", "struct jmp_buf \{ int a; int b; \};\nint main(void) \{ struct jmp_buf t = \{ 7, 8 \}; return t.a + t.b; \}\n", 15),
-    ("own_jmp_tag", "struct __jmp_buf_tag \{ int x; \};\nint main(void) \{ struct __jmp_buf_tag t = \{ 7 \}; return t.x; \}\n", 7))
-
-[test(description = "a program's own `struct jmp_buf` and `struct __jmp_buf_tag`, no setjmp header included, are ordinary records: both dumpers' das returns what the C program returns", timeout = 900)]
-def test_own_jmp_records(t : T?) {
-    for (src in OWN_JMP_RECORDS) {
-        let path = path_join(test_temp_dir(), "{src._0}.c")
-        fwrite(path, src._1)
-        for (target in fixed_array("linux", "msvc")) {
-            for (dumper in fixed_array("a", "c")) {
-                var inscope argv <- daslang_cmd(CONVERTED_MODULES)
-                argv |> push_from(["converter/main.das", "--", path, "--out", path_join(test_temp_dir(), "{src._0}-{target}-{dumper}"), "--target", target, "--dumper", dumper, "--run", "interp"])
-                var out : string
-                let rc = run_and_capture(argv, out, 600.0)
-                t |> equal(rc, src._2, "{src._0} {target} {dumper}: {out}")
-            }
+[test(description = "a program's own `struct jmp_buf`, no setjmp header included, is an ordinary record: both dumpers' das returns what the C program returns", timeout = 900)]
+def test_own_jmp_buf_record(t : T?) {
+    let path = path_join(test_temp_dir(), "own_jmp_buf.c")
+    fwrite(path, "struct jmp_buf \{ int a; int b; \};\nint main(void) \{ struct jmp_buf t = \{ 7, 8 \}; return t.a + t.b; \}\n")
+    for (target in fixed_array("linux", "msvc")) {
+        for (dumper in fixed_array("a", "c")) {
+            var inscope argv <- daslang_cmd(CONVERTED_MODULES)
+            argv |> push_from(["converter/main.das", "--", path, "--out", path_join(test_temp_dir(), "own-{target}-{dumper}"), "--target", target, "--dumper", dumper, "--run", "interp"])
+            var out : string
+            let rc = run_and_capture(argv, out, 600.0)
+            t |> equal(rc, 15, "{target} {dumper}: {out}")
         }
     }
 }

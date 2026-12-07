@@ -336,11 +336,11 @@ def each_subexpr(x : CirExpr const?; blk : block<(var x : CirExpr const?) : void
     walk_subexprs(root, blk)
 }
 
-//! The name and the `builtin` mark of the opaque record the setjmp header's `jmp_buf` is: no C
+//! The name and the `builtin` mark of the opaque record glibc's `struct __jmp_buf_tag` is: no C
 //! record carries the mark, whatever its tag.
 let JMP_BUF = "jmp_buf"
 
-//! Whether type `t` of `tu` is the record the C-IR marks as the setjmp header's `jmp_buf`.
+//! Whether type `t` of `tu` is the record the C-IR marks as glibc's `jmp_buf`.
 [arch(at="ARCHITECTURE.md#cir-builtin-records")]
 def is_jmp_buf(tu : CirTu; t : int) : bool => t >= 0 && t < length(tu.types) && tu.types[t].k == "struct" && tu.types[t].builtin_jmp_buf
 
