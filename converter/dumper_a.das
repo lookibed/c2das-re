@@ -5355,9 +5355,10 @@ def private applied_declarator(var d : Dumper; base : int; decl : string; at : C
 }
 
 // an opaque record of this repository's (`ARCHITECTURE.md` section 2): one field of type
-// `field_t`, at clang's size and alignment, interned under its name
-def private opaque_record(var d : Dumper; name : string; size, align : int; field_name : string; field_t : int) : int {
-    var rec = CirType(k = "struct", name = name, spell = name, size = size, align = align)
+// `field_t`, at clang's size and alignment, interned under its name, marked when it is the
+// target's builtin `va_list` or glibc's `jmp_buf`
+def private opaque_record(var d : Dumper; name : string; va_list : bool; size, align : int; field_name : string; field_t : int) : int {
+    var rec = CirType(k = "struct", name = name, builtin_va_list = va_list, builtin_jmp_buf = !va_list && name == JMP_BUF, size = size, align = align)
     var field = CirField(name = field_name, t = field_t)
     rec.fields |> emplace(field)
     return intern(d, "record:{name}", rec)
@@ -5372,7 +5373,7 @@ def private pointer_to(var d : Dumper; to : int) : int {
 // `jmp_buf` record, which the lowering fills with its own protocol (docs/lowering-examples.md
 // "setjmp / longjmp"); a spelling built over them (a pointer, an array, a function) is read as
 // any other, down to them
-def private jmp_buf_type(var d : Dumper) : int => opaque_record(d, "jmp_buf", 4, 4, "val", int_type(d, 32, true, "int"))
+def private jmp_buf_type(var d : Dumper) : int => opaque_record(d, "jmp_buf", false, 4, 4, "val", int_type(d, 32, true, "int"))
 
 // the name of clang's own `va_list` declaration, implicit in every unit; the headers' `va_list`
 // and `__gnuc_va_list` are typedefs over it
@@ -5572,7 +5573,7 @@ def private va_list_type(var d : Dumper; qual : string; at : CirLoc) : int {
     let words = is_msvc(d.tu.target) ? 1 : 3
     var words_array = CirType(k = "array", elem = int_type(d, 64, false, "unsigned long long"), count = words)
     let words_t = intern(d, "array:{words_array.elem}:{words}", words_array)
-    let r = opaque_record(d, "va_list", 8 * words, 8, "words", words_t)
+    let r = opaque_record(d, "va_list", true, 8 * words, 8, "words", words_t)
     if (key_exists(d.va_names, bare) || bare == VA_BUILTIN || bare == "struct __va_list_tag[1]") {
         return r
     }

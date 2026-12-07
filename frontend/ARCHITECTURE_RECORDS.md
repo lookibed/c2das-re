@@ -39,7 +39,7 @@ declaration, a member or the walk stands; one in a parameter list or a type name
 size among them, is refused, and
 so are a tag defined again in its own scope, a tag of another kind, and a tag declared in a block
 before its definition there (Dumper A refuses a block's lone `struct T;` of a tag the file defines). glibc's `struct
-__jmp_buf_tag`, which Dumper A holds as the opaque `jmp_buf`, is refused, and with it `jmp_buf`.
+__jmp_buf_tag` is laid out and written as the opaque `jmp_buf` (`ARCHITECTURE_SUBSET.md` section 127).
 A record's initializer is `ARCHITECTURE_INITS.md`'s. A record or enum with no tag that a typedef declares is named, as clang names it for linkage,
 by the typedef's first declarator that is the name alone, in parentheses or not (`typedef struct {
 ... } Q;`, `(Q)`), when the specifiers carry no qualifier (`typedef const struct { ... } CQ;` names

@@ -235,6 +235,10 @@ def private dump_unit(c_path, out_dir : string; target : CirTarget; clang : stri
     return <- tu
 }
 
+//! The `dumper` of `convert` that emits from Dumper A's C-IR as written and read back, not from
+//! the dumper's own tree: the tests hold the two alike.
+let DUMPER_A_REREAD = "a-reread"
+
 //! Why Dumper C cannot run from the repository at `root`, "" when it can: the frontend requires
 //! dasFlex, which `scripts/fetch_dasflex.sh` fetches into `fetch/dasFlex`.
 def dasflex_missing(root : string) : string {
@@ -301,6 +305,9 @@ def private dump_checked(var d : Dumper; c_path, out_dir : string; target : CirT
         return <- d.tu
     }
     let rewritten = write_cir(reread)
+    if (dumper == DUMPER_A_REREAD) {
+        swap(d.tu, reread)
+    }
     delete_tu(reread)
     if (rewritten != res.cir_text) {
         res.error = "reader and writer disagree on {res.cir_path}"

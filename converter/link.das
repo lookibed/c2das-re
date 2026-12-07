@@ -121,12 +121,15 @@ def private remap_dims(var dims : array<CirDim>; m : array<int>) {
 }
 
 // a record of unit `ti` by its spelling, which is location-based for an anonymous one and so the
-// same in every unit that includes its header: the first complete definition fills the merged
-// entry, a later one must lay it out alike
+// same in every unit that includes its header, and by its builtin mark, so the target's `va_list`
+// or `jmp_buf` record is never a program's own record of that name: the first complete definition
+// fills the merged entry, a later one must lay it out alike
+[arch(at="ARCHITECTURE_LINK.md#link")]
 def private merge_record(var lk : Linker; tu : CirTu; ti, idx : int) : int {
     let spelled = empty(tu.types[idx].spell) ? tu.types[idx].name : tu.types[idx].spell
-    var shell = CirType(k = tu.types[idx].k, name = tu.types[idx].name, spell = tu.types[idx].spell, size = -1, align = -1)
-    let at = interned(lk, "{tu.types[idx].k}:{spelled}", shell)
+    var shell = CirType(k = tu.types[idx].k, name = tu.types[idx].name, spell = tu.types[idx].spell, builtin_va_list = tu.types[idx].builtin_va_list, builtin_jmp_buf = tu.types[idx].builtin_jmp_buf, size = -1, align = -1)
+    let mark = shell.builtin_va_list ? " builtin va_list" : shell.builtin_jmp_buf ? " builtin jmp_buf" : ""
+    let at = interned(lk, "{tu.types[idx].k}:{spelled}{mark}", shell)
     lk.maps[ti][idx] = at
     if (tu.types[idx].size < 0) {
         return at

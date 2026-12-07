@@ -260,6 +260,9 @@ struct EmitProgram {
     // the globals the program defines (no `extern` declaration), and every global name it declares
     defined_globals : table<string>
     global_names : table<string>
+    // every identifier the unit declares: its file-scope names, enumerators, and each function's
+    // parameters and block-scope declarations, none of which a `#define` constant's name may take
+    declared_names : table<string>
     marshal : table<int>
     layout : LayoutMemo
     // by type index, the alignment das gives each struct the C-IR calls packed whose fields all sit
@@ -577,7 +580,6 @@ let MODULE_STACK = 8388608
 def private libc_name(name : string) : string =>
     name |> starts_with("__builtin_") && !empty(libc_call(slice(name, length("__builtin_")))) ? slice(name, length("__builtin_")) : name
 
-let VA_LIST = "va_list"
 
 // the name `[variadic]` gives the trailing tuple parameter (c_runtime/variadic.das)
 let VA_TUPLE = "_va_tuple"
@@ -749,13 +751,9 @@ def private is_function_pointer(tu : CirTu; t : int) : bool => kind_of(tu, t) ==
 def private is_narrow_long(tu : CirTu; t : int) : bool =>
     tu.target.long_w == 32 && kind_of(tu, t) == "int" && (tu.types[t].spell == "long" || tu.types[t].spell == "unsigned long")
 
-// a C `va_list`: the dumper's opaque record, or linux's decay of it, `struct __va_list_tag *`
+// a C `va_list`: the record the C-IR marks as the target's builtin one, or linux's decay of it, `struct __va_list_tag *`
 // (a parameter, an argument), which the lowering spells alike as the runtime's cursor
-def private is_va_list(tu : CirTu; t : int) : bool {
-    let rec = kind_of(tu, t) == "ptr" ? tu.types[t].to : t
-    // a C record tagged `va_list` is spelled `struct va_list`; the opaque record is `va_list`
-    return kind_of(tu, rec) == "struct" && tu.types[rec].spell == VA_LIST
-}
+def private is_va_list(tu : CirTu; t : int) : bool => is_builtin_va_list(tu, kind_of(tu, t) == "ptr" ? tu.types[t].to : t)
 
 // a pointer to an object, which das spells `T?`; a function pointer is a function value
 def private is_data_pointer(tu : CirTu; t : int) : bool => kind_of(tu, t) == "ptr" && !is_function_pointer(tu, t)
@@ -1428,8 +1426,7 @@ def private assignment_text(var em : Emitter; tu : CirTu; x : CirExpr; loc : Cir
     }
     if (kind_of(tu, x.a.t) == "enum") {
         let sum = "{enum_to_integer(tu, x.a.t, lhs.text, wide)} {spelled} {wrap(rhs, prec + 1)}"
-        let as_int = wide == "int" ? sum : "int({sum})"
-        return "{lhs.text} = {int_to_enum(em, tu, x.a.t, as_int)}"
+        return "{lhs.text} = {int_to_enum(em, tu, x.a.t, enum_bits(tu, x.a.t, sum, wide))}"
     }
     if (is_c_bool(tu, x.a.t)) {
         // C computes `b op= v` in the promoted type and stores the truth of the result
@@ -1952,6 +1949,13 @@ def private emit_call(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) :
 // spelled by `call_argument`: a `long` the crt binds at 64 bits narrowed to the dialect's, a record
 // pointer the library returns as `void?` reinterpreted to its type
 def private library_call(var em : Emitter; tu : CirTu; name, libc : string; ret : int; args : array<string>; loc : CirLoc) : Em {
+    let own = library_result_cast(em, tu, libc, ret, loc)
+    if (own == "?") {
+        fail(em, "`{libc}` declared with another result than the C library's `{LIBRARY_RESULTS?[libc] ?? ""}`, other than one integer for another, is not lowered (C99 6.2.7)", loc)
+        return value("", PREC_PRIMARY)
+    } elif (!empty(own)) {
+        return value("{own}({name}({join(args, LIST_SEPARATOR)}))", PREC_PRIMARY)
+    }
     if (name |> starts_with("crt::") && is_narrow_long(tu, ret)) {
         // a parse or a position C ranges at the dialect's 32 bits clamps or fails there, never wraps
         let ranged = LONG32_CALLS?[libc] ?? ""
@@ -1965,6 +1969,30 @@ def private library_call(var em : Emitter; tu : CirTu; name, libc : string; ret 
         return unsafe_value(em, "reinterpret<{das_type(em, tu, ret, loc)}>({name}({join(args, LIST_SEPARATOR)}))", PREC_PRIMARY)
     }
     return value("{name}({join(args, LIST_SEPARATOR)})", PREC_PRIMARY)
+}
+
+// the integer results of the mapped C library functions clang declares no builtin of, so a
+// program's own declaration of one types its calls (`short atoi();` gives a `short` call that clang
+// reads from the library's `int`): `int`, `long`, `size_t`, or `time_t` at 64 bits
+let private LIBRARY_RESULTS <- {"atoi" => "int", "rand" => "int", "strcoll" => "int", "fclose" => "int", "fflush" => "int", "fseek" => "int",
+                                "fgetc" => "int", "fputc" => "int", "getc" => "int", "ungetc" => "int", "feof" => "int", "ferror" => "int", "remove" => "int",
+                                "rename" => "int", "mkdir" => "int", "system" => "int", "setvbuf" => "int", "fputs" => "int", "atol" => "long", "ftell" => "long",
+                                "clock" => "long", "fread" => "size_t", "fwrite" => "size_t", "strftime" => "size_t", "time" => "time_t", "mktime" => "time_t"}
+
+// the das conversion of a call of library function `libc` to the C call type `ret` the program's
+// declaration gives it, where that is another integer than the library's (C99 6.2.7 leaves the
+// call undefined; clang calls the library and converts its result as one integer to another, as
+// it does for a library function it declares itself, `note_library_redeclaration` in
+// `dumper_a.das`): "" for the library's own result, `void` or a function not in `LIBRARY_RESULTS`,
+// "?" for a result no integer conversion gives (a `_Bool`, an enum, a pointer, a floating type)
+[arch(at="ARCHITECTURE_EMITTER_TEXT.md#emitter-library-results")]
+def private library_result_cast(var em : Emitter; tu : CirTu; libc : string; ret : int; loc : CirLoc) : string {
+    let lib = LIBRARY_RESULTS?[libc] ?? ""
+    return "" if (empty(lib) || ret < 0 || kind_of(tu, ret) == "void")
+    return "?" if (kind_of(tu, ret) != "int" || tu.types[ret].spell == "_Bool" || tu.types[ret].spell == "bool")
+    let w = lib == "int" ? tu.target.int_w : lib == "long" ? tu.target.long_w : 64
+    let same = tu.types[ret].w == w && tu.types[ret].is_signed == (lib != "size_t")
+    return same ? "" : das_type(em, tu, ret, loc)
 }
 
 // the body of a pure helper (`inline_helper`): `return <result>`, or the clamp shape, an `if`
@@ -2549,6 +2577,20 @@ def private wrap_operand(var em : Emitter; tu : CirTu; side : CirExpr const?; t 
     return side.a.t == t ? e : value("{das_type(em, tu, t, loc)}({e.text})", PREC_PRIMARY)
 }
 
+// the int bits `enum_from_int` takes for value `text` of das type `from` converted into enum `t`:
+// a floating value converts to the enum's underlying type first, `uint` for an unsigned one,
+// since C converts to that type and das's `int(d)` saturates past INT_MAX
+[arch(at="ARCHITECTURE_EMITTER_TEXT.md#enum-conversions")]
+def private enum_bits(tu : CirTu; t : int; text, from : string) : string {
+    if (from == "int") {
+        return text
+    }
+    if ((from == "float" || from == "double") && !tu.types[t].is_signed) {
+        return "int(uint({text}))"
+    }
+    return "int({text})"
+}
+
 // `enum_from_int(type<E>, i)` over an int-typed spelling, C's implicit int-to-enum conversion
 def private int_to_enum(var em : Emitter; tu : CirTu; t : int; i : string) : string {
     em.requires |> insert("c_runtime/enum_from_int")
@@ -2600,7 +2642,7 @@ def private emit_enum_cast(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirL
         }
     }
     let source = enum_as_int(to_int(em, emit_expr(em, tu, x.a, loc)), tu, x.a.t)
-    let i = das_type(em, tu, x.a.t, loc) == "int" || kind_of(tu, x.a.t) == "enum" ? source.text : "int({source.text})"
+    let i = kind_of(tu, x.a.t) == "enum" ? source.text : enum_bits(tu, x.t, source.text, das_type(em, tu, x.a.t, loc))
     return value(int_to_enum(em, tu, x.t, i), PREC_PRIMARY)
 }
 
@@ -3947,11 +3989,11 @@ let private CONSTANT_OPS <- {"add", "sub", "mul", "div", "rem", "shl", "shr", "b
 
 // the `#define` constant `macro` in place of its value `e`: the module's `let` of that name holds
 // the value spelled at the first use; a use spelling another value (the macro redefined, or its
-// type another) keeps the value
+// type another), or of a name the unit also declares, keeps the value
 [arch(at="ARCHITECTURE_EMITTER_TEXT.md#constant-names")]
 def private named_constant(var em : Emitter; macro : string; e : Em) : Em {
     let name = reserved_rename(macro)
-    if (builtin_global(em, name)) {
+    if (builtin_global(em, name) || key_exists(em.prog.declared_names, macro)) {
         return e
     }
     let have = em.constants?[name] ?? ""
@@ -10029,6 +10071,33 @@ def private take_options(var em : Emitter; tu : CirTu; side : Sidecar) {
     }
     em.prog.global_names <- {for (d in tu.decls); d.name; where d.k == "global"}
     em.prog.defined_globals <- {for (d in tu.decls); d.name; where d.k == "global" && !d.is_extern}
+    em.prog.declared_names <- declared_names(tu)
+}
+
+// every identifier unit `tu` declares, at file scope and in every function (`declared_names`)
+[arch(at="ARCHITECTURE_EMITTER_TEXT.md#constant-names")]
+def private declared_names(tu : CirTu) : table<string> {
+    var names : table<string>
+    for (d in tu.decls) {
+        names |> insert(d.name)
+        names |> insert(d.c_name)
+        for (p in d.params) {
+            names |> insert(p.name)
+        }
+        if (d.body != null) {
+            each_stmt(d.body) $(st) {
+                if (st.s == "decl") {
+                    names |> insert(st.name)
+                }
+            }
+        }
+    }
+    for (ty in tu.types) {
+        for (it in ty.items) {
+            names |> insert(it.name)
+        }
+    }
+    return <- names
 }
 
 // a reference C makes before the definition that gives its array a length (`extern int a[];`,

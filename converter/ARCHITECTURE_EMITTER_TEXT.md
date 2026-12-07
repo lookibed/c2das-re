@@ -42,7 +42,11 @@ A node of a function body that carries a `macro` (`ARCHITECTURE_DUMPER.md`, "Mac
 is a numeric constant (literals, enumerators, `sizeof` and `alignof` under arithmetic, bitwise
 and numeric conversions) is spelled by the macro's name, through the `_c_` rule for a das
 keyword (`match` is `_c_match`); a name a builtin module holds a global of (`math`'s `PI`,
-found through `program_for_each_registered_module`) keeps its value. The module holds `let private NAME = <value>` for each name
+found through `program_for_each_registered_module`) keeps its value, and so does a name the unit
+also declares anywhere (`declared_names`: a file-scope name, an enumerator, any function's parameter
+or block-scope declaration): C macros have no scope, so `#define n 5` inside a function whose
+parameter is `n` names a value the parameter would shadow in das, and a module `let` of a
+global's name collides with it. The module holds `let private NAME = <value>` for each name
 in first-use order, after its globals (in a cluster's own module, before its `include`s): the
 value is the das text of the first use, and a use whose text differs (the macro redefined, or
 expanded at another type) keeps its value. A constant whose body names other constants is
@@ -140,6 +144,9 @@ the value went through `int(e)` first. A 64-bit target of an enum whose underlyi
 unsigned (an enumerator past INT_MAX) takes `uint` first, `uint64(uint(m))`, since the direct
 conversion would extend the stored high bit as a sign; a floating target takes the promoted
 integer, `double(int(e))` and `double(uint(m))`, since das has no enum-to-float conversion.
+The other way, a floating value converted into an enum whose underlying type is unsigned goes
+through that type, `enum_from_int(type<U>, int(uint(d)))`: C converts 3e9 to 3000000000, where
+das's `int(d)` would saturate at INT_MAX + 1.
 
 ### Long lines {#long-lines}
 
@@ -198,3 +205,15 @@ converter's `--forms-off` (comma-separated), for a program's `fast` variant
 - `c_switch`: a switch is its spelled tier, the if-chain or the matched-flag loop
   (`ARCHITECTURE_EMITTER_CONTROL.md`), never the `c_switch` shape macro. switch_local's macro costs
   the interpreter 5%.
+
+### Library results a declaration retypes {#emitter-library-results}
+
+A C library function the emitter binds by name and clang declares no builtin of (`atoi`, `rand`,
+`fclose`, `ftell`, `fread`, `time`, ...: `LIBRARY_RESULTS`) keeps the program's own declaration in the
+C-IR, so `short atoi();` gives a call typed `short` and no conversion (clang's AST: `CallExpr 'short'`
+under the `IntegralCast` to `int`), while the crt function returns the library's `int`. Clang calls
+the library and reads the declared result from it, so the call converts the library's result to the
+declared integer type: `int16(crt::atoi(cstr("70000")))` is 4464 as the native build prints, a wider
+`long atoi()` is `int64(crt::atoi(...))`. The library's own result, or `void`, adds nothing; a
+`_Bool`, an enum, a pointer or a floating result is refused as Dumper A refuses it for a function
+clang declares itself (C99 6.2.7), whose calls the dumpers type at the library's result already.
