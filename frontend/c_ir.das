@@ -54,6 +54,8 @@ def c_ir_open(var r : CIr; target : CirTarget; library_dir : string; program_dir
     r.fn_all_locals |> clear()
     r.fn_extern_names |> clear()
     r.fn_name = ""
+    r.fn_def = -1
+    r.fn_type = -1
 }
 
 // the place of token `tok` in the C-IR: where clang's expansion location puts it in the file as
@@ -464,13 +466,23 @@ def private collect_file_scope_names(var r : CIr; var p : CParser; u : int) {
 // typedef) at token `tok`, `local` in a block: its composite with the declarations of the name
 // before it (`c_linked`) bound in its scope, so a block prototype converts the calls there; its
 // type, then its parameters, and its declaration, unless a block declaration of a name declared
-// before, which adds nothing
+// before, which adds nothing; a C library function's, not `static`, merged with the library's as
+// clang merges it (`c_library_redeclared`), one in a block binding the library's unless it is
+// refused as Dumper A refuses it
 def private function_declaration(var r : CIr; var p : CParser; sym, spelled, f : int; local, is_static : bool; at : CirLoc; tok : int) : bool {
     if (local && is_static) {
         c_reject(r, p, tok, "a function declared in a block with static storage")
         return false
     }
-    let t = c_linked(r, p, spelled, sym, f, tok)
+    let lib = is_static ? -1 : c_library_function(r, p, sym)
+    // clang and Dumper A place a library redeclaration at its name
+    let lib_tok = name_tok(p, f, tok)
+    if (lib >= 0 && local && !c_library_kept(r, spelled, lib, c_has_prototype(p, f))) {
+        c_refuse(r, p, lib_tok, "'{c_symbol_text(p.unit, sym)}' redeclared in a block with another type than the C library's", " (C99 6.2.7; Dumper A does not lower it)")
+        return false
+    }
+    return false if (lib >= 0 && !local && !c_library_redeclared(r, p, sym, spelled, lib, c_has_prototype(p, f), lib_tok))
+    let t = c_linked(r, p, lib >= 0 && local ? lib : spelled, sym, f, tok)
     return false if (t < 0)
     let name = c_symbol_text(p.unit, sym)
     let linked = linkage_name(r, p, name, is_static, false, tok)
@@ -478,7 +490,8 @@ def private function_declaration(var r : CIr; var p : CParser; sym, spelled, f :
     var fid = function_id(r, p, sym, t, f)
     fid.name = linked
     c_ir_bind(r, sym, fid)
-    return true if (local && key_exists(r.declared, sym))
+    // a block declaration of a C library function binds clang's implicit one, which writes no declaration
+    return true if (local && (lib >= 0 || key_exists(r.declared, sym)))
     var cd = new CirDecl(k = "func", name = linked, c_name = name, t = c_types_use(r, t), is_static = key_exists(r.linkage_names, name), loc = at)
     r.declared[sym] = true
     var unused : array<CirExpr?>
@@ -486,16 +499,30 @@ def private function_declaration(var r : CIr; var p : CParser; sym, spelled, f :
         delete_decl(cd)
         return false
     }
+    if (empty(cd.params) && !c_has_prototype(p, f)) {
+        // a declaration with no prototype lists the composite type's parameters, unnamed, as
+        // Dumper A reads them off clang's type
+        cd.params |> reserve(length(r.pool[r.unqualified[t]].params))
+        for (q in r.pool[r.unqualified[t]].params) {
+            cd.params |> push(CirParam(name = "", t = c_types_use(r, q)))
+        }
+    }
     r.tu.decls |> push(cd)
     return true
 }
 
 // the pool type of object declarator `id` of pool type `t`: at file scope or `extern`, the
-// composite with the declarations of its name before it; a tentative definition's array of unknown
-// size completed
-def private object_type(var r : CIr; var p : CParser; t, id : int; local, is_extern : bool) : int {
+// composite with the declarations of its name before it, clang's error for a C library function's
+// name it declares first unless `is_static` at file scope; a tentative definition's array of
+// unknown size completed
+def private object_type(var r : CIr; var p : CParser; t, id : int; local, is_static, is_extern : bool) : int {
     let sym = c_declarator_name(p.ast, p.ast.nodes[id].a)
     var typed = t
+    if ((!local || is_extern) && !is_static && c_library_function(r, p, sym) >= 0) {
+        // clang declares the library function itself before the unit's first declaration of it with linkage, a file-scope `static` one aside
+        c_clang_error(r, c_where(p.unit, p.ast.nodes[id].tok), "redefinition of '{c_symbol_text(p.unit, sym)}' as different kind of symbol")
+        return -1
+    }
     if (!local || is_extern) {
         typed = c_linked(r, p, typed, sym, -1, p.ast.nodes[id].tok)
         return -1 if (typed < 0)
@@ -981,8 +1008,12 @@ def private type_attributes_named(var r : CIr; var p : CParser; specs, id : int)
                 c_clang_error(r, c_where(p.unit, error.at), error.what)
                 return false
             }
-            c_refuse(r, p, name_tok(p, node.a, node.tok), "the attribute '{c_spelling(p.unit, t.x)}', which changes a type,")
-            return false
+            // a `mode` is applied where the declaration is typed (`c_moded`)
+            let other = c_type_attribute_at(p, at == id ? specs : -1, node.d, node.a, false)
+            if (other.x >= 0) {
+                c_refuse(r, p, name_tok(p, node.a, node.tok), "the attribute '{c_spelling(p.unit, other.x)}', which changes a type,")
+                return false
+            }
         }
         at = node.next
     }
@@ -1067,7 +1098,9 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
     let local = !empty(fn)
     let site_kind = !local ? typedef_decl ? CSizeSite.FILE_TYPEDEF : CSizeSite.FILE_SCOPE : is_extern ? CSizeSite.EXTERN_BLOCK : is_static ? CSizeSite.STATIC_BLOCK : CSizeSite.TAKES_VLA
     let first = p.ast.nodes[n.b].a
+    r.mode_applied = true
     let base = c_declared_specifier_type(r, p, n.a, first, site_kind, name_tok(p, first, p.ast.nodes[n.b].tok))
+    r.mode_applied = false
     return false if (base < 0)
     var next = n.b
     while (next >= 0) {
@@ -1078,12 +1111,15 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         let name = c_symbol_text(p.unit, sym)
         let f = c_name_function(p.ast, d)
         let at = loc_of(p, name_tok(p, d, p.ast.nodes[id].tok))
-        return false if (!c_plain_attributes(r, p, p.ast.nodes[id].d, f < 0))
+        return false if (!c_plain_attributes(r, p, p.ast.nodes[id].d, f < 0, true) || !no_asm_label(r, p, id))
         let init_node = p.ast.nodes[id].b
         // a block's automatic object or typedef takes a variable-length array where its size is no integer constant expression
         r.vla_sizes = !empty(fn) && !is_static && !is_extern
         let site = c_size_site(r, site_kind, name_tok(p, d, p.ast.nodes[id].tok))
-        let declared = c_declarator_type(r, p, base, d, false, init_node)
+        r.mode_applied = true
+        let spelled = c_declarator_type(r, p, base, d, false, init_node)
+        let declared = c_moded(r, p, n.a, p.ast.nodes[id].d, d, spelled)
+        r.mode_applied = false
         c_size_site_leave(r, site)
         r.vla_sizes = false
         var t = c_sized_by_initializer(r, p, declared, d, init_node)
@@ -1103,7 +1139,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
             return false if (!function_declaration(r, p, sym, t, f, local, is_static, at, p.ast.nodes[id].tok))
             continue
         }
-        t = object_type(r, p, t, id, local, is_extern)
+        t = object_type(r, p, t, id, local, is_static, is_extern)
         return false if (t < 0 || !alignment_unread(r, p, n.a, id) || !object_declaration(r, p, n.a, id, base, t, sym, name, fn, is_static, is_extern, after_definition, at, into))
     }
     return true
@@ -1218,6 +1254,28 @@ def private asm_barrier(p : CParser; n : CNodeRec) : bool {
     return true
 }
 
+// the `;` that ends the attributed null statement whose attribute lists start at `at`
+def private attributed_end(p : CParser; at : int) : int {
+    var last = at
+    while (p.ast.nodes[last].next >= 0) {
+        last = p.ast.nodes[last].next
+    }
+    var t = p.ast.nodes[last].b
+    while (t < length(p.unit.toks) && p.unit.toks[t].kind != int(CTok.SEMI)) {
+        t++
+    }
+    return t
+}
+
+// false with the refusal set at the asm label of init-declarator `id`, which renames the symbol
+// and which Dumper A refuses (`ARCHITECTURE_SUBSET.md` section 130)
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-attributes")]
+def private no_asm_label(var r : CIr; p : CParser; id : int) : bool {
+    return true if (p.ast.nodes[id].c < 0)
+    c_refuse(r, p, p.ast.nodes[p.ast.nodes[id].c].tok, "an asm label", ", which renames the symbol")
+    return false
+}
+
 // a statement with no statement under it, or a block, into `st`: its kind and expressions; an asm
 // compiler barrier the empty statement, as Dumper A writes it
 def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var st : CirStmt?) : bool {
@@ -1243,6 +1301,10 @@ def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
     } elif (n.kind == CNode.NULL_STMT || (n.kind == CNode.ASM && asm_barrier(p, n))) {
         st.s = "null"
         ok = n.kind != CNode.NULL_STMT || fallthrough_placed(r, p, n.d)
+        if (n.kind == CNode.NULL_STMT && n.d >= 0) {
+            // an attributed null statement (`__attribute__((fallthrough));`) stands at its `;`, as clang puts it
+            st.loc = loc_of(p, attributed_end(p, n.d))
+        }
     } elif (n.kind == CNode.GOTO) {
         st.s = "goto"
         st.label_name = c_symbol_text(p.unit, n.a)
@@ -1445,11 +1507,14 @@ def private old_style_type(var r : CIr; var p : CParser; n : CNodeRec; param : i
     while (typed_by >= 0 && p.ast.nodes[typed_by].a != typing) {
         typed_by = p.ast.nodes[typed_by].next
     }
-    return false if (!c_plain_attributes(r, p, p.ast.nodes[typed_by].d, true))
-    pt = c_parameter_type(r, p, p.ast.nodes[old].a, typing)
+    return false if (!c_plain_attributes(r, p, p.ast.nodes[typed_by].d, true, true))
+    r.mode_applied = true
+    let spelled = c_parameter_type(r, p, p.ast.nodes[old].a, typing)
+    pt = c_moded(r, p, p.ast.nodes[old].a, p.ast.nodes[typed_by].d, typing, spelled)
     return false if (pt < 0)
     let specs = p.ast.nodes[old].a
     let base = c_specifier_type(r, p, specs)
+    r.mode_applied = false
     aligned_at = raised_alignment(r, p, specs, p.ast.nodes[typed_by].d, typing, base, pt, name_tok(p, typing, p.ast.nodes[typed_by].tok), true)
     return false if (aligned_at == -2)
     c_ir_bind(r, p.ast.nodes[param].a, CId(t = pt, old_style = -1, name = c_symbol_text(p.unit, p.ast.nodes[param].a), automatic = true))
@@ -1533,6 +1598,29 @@ def private old_style_param(p : CParser; f, i : int) : int {
     return param
 }
 
+// the pool types the parameters of function declarator `f` are declared with, into `r.fn_params`
+def private declared_parameters(var r : CIr; p : CParser; f : int) {
+    r.fn_params |> clear()
+    var param = p.ast.nodes[f].b
+    while (param >= 0) {
+        let sym = c_declarator_name(p.ast, p.ast.nodes[param].b)
+        r.fn_params |> push(sym >= 0 ? (r.ids?[sym] ?? CId(t = -1, old_style = -1)).t : -1)
+        param = p.ast.nodes[param].next
+    }
+}
+
+// the entry statements `opened` put before the statements of `body`'s block where the body was
+// built (`ok`), deleted where it was not
+def private entry_spliced(ok : bool; var opened : array<CirStmt?>; var body : array<CirStmt?>) {
+    if (ok && !empty(opened)) {
+        opened |> push_from(body[0].body)
+        body[0].body <- opened
+    }
+    for (st in opened) {
+        delete_stmt(st)
+    }
+}
+
 [arch(at="ARCHITECTURE_TYPES.md#c-types-order")]
 def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     let n = p.ast.nodes[def_node]
@@ -1554,6 +1642,8 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     r.old_style |> clear()
     return false if (!c_tag_complete(r, p))
     let t = spelled < 0 ? spelled : c_linked(r, p, spelled, sym, f, p.ast.nodes[n.b].tok)
+    // a definition makes a library function's name the program's function: its calls from here on, its own body's included, take its result
+    r.library_results |> erase(sym)
     let ti = c_types_use(r, t)
     let linked = ti < 0 ? "" : linkage_name(r, p, name, has_storage(p, n.a, CTok.STATIC), false, name_tok(p, d, n.tok))
     return false if (empty(linked))
@@ -1574,6 +1664,8 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
         c_ir_bind(r, sym, fid)
     }
     function_names(r, p, name, f, n.d, names)
+    r.fn_def = def_node
+    r.fn_type = t
     c_ir_open(r)
     c_types_scope_open(r)
     var ok = true
@@ -1582,8 +1674,10 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
         ok = old_style_parameters(r, p, n, f, cd.params, typed, names, aligned, entry)
     } else {
         ok = parameters(r, p, f, cd.params, entry, true)
+        declared_parameters(r, p, f)
     }
     r.ret = r.pool[t].ret
+    r.fn_variadic = r.pool[r.unqualified[t]].variadic
     r.unavailable_locals |> clear()
     r.in_unavailable = key_exists(r.unavailable, sym)
     var opened : array<CirStmt?>
@@ -1592,13 +1686,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     r.in_body = true
     ok = ok && statement(r, p, n.d, name, body) && fallthrough_precedes_label(r, p, n.d)
     r.in_body = false
-    if (ok && !empty(opened)) {
-        opened |> push_from(body[0].body)
-        body[0].body <- opened
-    }
-    for (st in opened) {
-        delete_stmt(st)
-    }
+    entry_spliced(ok, opened, body)
     r.in_unavailable = false
     c_types_scope_close(r)
     c_ir_close(r)

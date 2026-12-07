@@ -18,9 +18,59 @@ require c_records public
 //! keeps them: a shift or a bitwise operator, whose precedence a reader misreads.
 let private PAREN_KEPT_OPS <- {"shl", "shr", "band", "bor", "bxor"}
 
-//! The builtin functions the builder types, each with its prototype's result and parameter
-//! spellings as clang declares it.
-let BUILTIN_FUNCTIONS <- [(name = "__builtin_expect", ret = "long", params = ["long", "long"]), (name = "__builtin_abort", ret = "void", params = array<string>())]
+//! The builtin functions the builder types, each with its prototype as the pinned clang declares
+//! it (`ARCHITECTURE_SUBSET.md` section 123): the result and parameter spellings `c_builtin` reads,
+//! besides `size_t`, `uint64` (the dialect's 64-bit `unsigned long` or `unsigned long long`), a
+//! leading `const` on the pointee, a trailing `*` and `restrict`; `custom` for one clang checks
+//! itself, whose arguments take no conversion but to a value.
+let BUILTIN_FUNCTIONS <- [
+    (name = "__builtin_expect", ret = "long", params = ["long", "long"], variadic = false, custom = false),
+    (name = "__builtin_abort", ret = "void", params = array<string>(), variadic = false, custom = false),
+    (name = "__builtin_trap", ret = "void", params = array<string>(), variadic = false, custom = false),
+    (name = "__builtin_unreachable", ret = "void", params = array<string>(), variadic = false, custom = false),
+    (name = "__builtin_memset", ret = "void*", params = ["void*", "int", "size_t"], variadic = false, custom = false),
+    (name = "__builtin_memcpy", ret = "void*", params = ["void*", "const void*", "size_t"], variadic = false, custom = false),
+    (name = "__builtin_memcmp", ret = "int", params = ["const void*", "const void*", "size_t"], variadic = false, custom = false),
+    (name = "__builtin_strcmp", ret = "int", params = ["const char*", "const char*"], variadic = false, custom = false),
+    (name = "__builtin_strlen", ret = "size_t", params = ["const char*"], variadic = false, custom = false),
+    (name = "__builtin_strcpy", ret = "char*", params = ["char*", "const char*"], variadic = false, custom = false),
+    (name = "__builtin_strncpy", ret = "char*", params = ["char*", "const char*", "size_t"], variadic = false, custom = false),
+    (name = "__builtin_strchr", ret = "char*", params = ["const char*", "int"], variadic = false, custom = false),
+    (name = "__builtin_printf", ret = "int", params = ["const char* restrict"], variadic = true, custom = false),
+    (name = "__builtin_sprintf", ret = "int", params = ["char* restrict", "const char* restrict"], variadic = true, custom = false),
+    (name = "__builtin_snprintf", ret = "int", params = ["char* restrict", "size_t", "const char* restrict"], variadic = true, custom = false),
+    (name = "__builtin_malloc", ret = "void*", params = ["size_t"], variadic = false, custom = false),
+    (name = "__builtin_alloca", ret = "void*", params = ["size_t"], variadic = false, custom = false),
+    (name = "__builtin_free", ret = "void", params = ["void*"], variadic = false, custom = false),
+    (name = "__builtin_prefetch", ret = "void", params = ["const void*"], variadic = true, custom = false),
+    (name = "__builtin_abs", ret = "int", params = ["int"], variadic = false, custom = false),
+    (name = "__builtin_copysign", ret = "double", params = ["double", "double"], variadic = false, custom = false),
+    (name = "__builtin_bswap16", ret = "unsigned short", params = ["unsigned short"], variadic = false, custom = false),
+    (name = "__builtin_bswap32", ret = "unsigned int", params = ["unsigned int"], variadic = false, custom = false),
+    (name = "__builtin_bswap64", ret = "uint64", params = ["uint64"], variadic = false, custom = false),
+    (name = "__builtin_ffs", ret = "int", params = ["int"], variadic = false, custom = false),
+    (name = "__builtin_clrsb", ret = "int", params = ["int"], variadic = false, custom = false),
+    (name = "__builtin_ctz", ret = "int", params = ["unsigned int"], variadic = false, custom = false),
+    (name = "__builtin_clz", ret = "int", params = ["unsigned int"], variadic = false, custom = false),
+    (name = "__builtin_popcount", ret = "int", params = ["unsigned int"], variadic = false, custom = false),
+    (name = "__builtin_parity", ret = "int", params = ["unsigned int"], variadic = false, custom = false),
+    (name = "__builtin_ffsl", ret = "int", params = ["long"], variadic = false, custom = false),
+    (name = "__builtin_clrsbl", ret = "int", params = ["long"], variadic = false, custom = false),
+    (name = "__builtin_ctzl", ret = "int", params = ["unsigned long"], variadic = false, custom = false),
+    (name = "__builtin_clzl", ret = "int", params = ["unsigned long"], variadic = false, custom = false),
+    (name = "__builtin_popcountl", ret = "int", params = ["unsigned long"], variadic = false, custom = false),
+    (name = "__builtin_parityl", ret = "int", params = ["unsigned long"], variadic = false, custom = false),
+    (name = "__builtin_ffsll", ret = "int", params = ["long long"], variadic = false, custom = false),
+    (name = "__builtin_clrsbll", ret = "int", params = ["long long"], variadic = false, custom = false),
+    (name = "__builtin_ctzll", ret = "int", params = ["unsigned long long"], variadic = false, custom = false),
+    (name = "__builtin_clzll", ret = "int", params = ["unsigned long long"], variadic = false, custom = false),
+    (name = "__builtin_popcountll", ret = "int", params = ["unsigned long long"], variadic = false, custom = false),
+    (name = "__builtin_parityll", ret = "int", params = ["unsigned long long"], variadic = false, custom = false),
+    (name = "__builtin_signbit", ret = "int", params = array<string>(), variadic = false, custom = true),
+    (name = "__builtin_add_overflow", ret = "_Bool", params = array<string>(), variadic = false, custom = true),
+    (name = "__builtin_sub_overflow", ret = "_Bool", params = array<string>(), variadic = false, custom = true),
+    (name = "__builtin_mul_overflow", ret = "_Bool", params = array<string>(), variadic = false, custom = true)
+]
 
 //! The state of a unit's expressions is the type builder's (`CTypes`): its types, the identifiers
 //! in scope and the return type of the function being read.
@@ -44,6 +94,18 @@ def private is_ptr(r : CIr; t : int) : bool => r.pool[t].k == "ptr"
 def private is_bool(r : CIr; t : int) : bool => r.pool[t].k == "int" && r.pool[t].spell == "_Bool"
 
 def private unq(r : CIr; t : int) : int => r.unqualified[t]
+
+// pool type `t` without its qualifiers, as clang's `getUnqualifiedType` keeps msvc's `va_list` named,
+// in a type that holds it too (`ARCHITECTURE_TYPES_SUGAR.md` section 134); any other type its
+// canonical type
+def private unq_value(r : CIr; t : int) : int {
+    return unq(r, t) if (!c_va_named(r, t) && !c_va_held(r, t))
+    var w = t
+    while (r.quals[w] != 0) {
+        w = r.written[w]
+    }
+    return w
+}
 
 // whether an object of pool type `t` is volatile-qualified, as clang's type says: its own
 // qualifiers, or an array's element's
@@ -89,13 +151,26 @@ def private unqualified_object(var r : CIr; t : int) : int {
 def private cast_node(var x : CirExpr?; t : int; kind : string; is_explicit : bool = false) : CirExpr? =>
     new CirExpr(e = "cast", t = t, cast_kind = kind, explicit_cast = is_explicit, a = x)
 
+// whether cast `x` converts a C library function's result to the result its redeclaration
+// declares (`finished_call`): its call is typed by the library's result, not its callee's, and
+// clang never sees the cast, so no implicit conversion after it merges into it
+def private library_conversion(r : CIr; x : CirExpr?) : bool {
+    let call = x.a
+    return false if (call == null || call.e != "call" || call.fn == null)
+    let callee = unq(r, call.fn.t)
+    return false if (r.pool[callee].k != "ptr" || r.pool[unq(r, r.pool[callee].to)].k != "func")
+    let declared = unq(r, r.pool[unq(r, r.pool[callee].to)].ret)
+    return r.pool[declared].k == "int" && declared != unq(r, call.t)
+}
+
 //! `x` converted to pool type `t` by an implicit cast of `kind`, as clang's `ImpCastExprToType`:
 //! none when `x` has that type already, the cast `x` is retyped when it is an implicit one of the
-//! same kind (a promotion and the conversion after it are one cast).
+//! same kind (a promotion and the conversion after it are one cast), the conversion of a C library
+//! function's result aside.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-casts")]
-def c_implicit(var x : CirExpr?; t : int; kind : string) : CirExpr? {
-    return x if (x.t == t)
-    if (x.e == "cast" && !x.explicit_cast && x.cast_kind == kind) {
+def c_implicit(r : CIr; var x : CirExpr?; t : int; kind : string) : CirExpr? {
+    return x if (c_same_type(r, x.t, t))
+    if (x.e == "cast" && !x.explicit_cast && x.cast_kind == kind && !library_conversion(r, x)) {
         x.t = t
         return x
     }
@@ -117,7 +192,7 @@ def c_rvalue(var r : CIr; var x : CirExpr?) : CirExpr? {
     } elif (k == "array") {
         return cast_node(x, c_pointer(r, r.pool[x.t].elem), "ArrayToPointerDecay")
     } elif (is_lvalue(x)) {
-        return cast_node(x, unq(r, x.t), "LValueToRValue")
+        return cast_node(x, unq_value(r, x.t), "LValueToRValue")
     }
     return x
 }
@@ -155,10 +230,10 @@ def c_promote(var r : CIr; var x : CirExpr?) : CirExpr? {
     if (is_float(r, t) && (r.fp.eval_method == PpFpEval.as_double || r.fp.eval_method == PpFpEval.extended)) {
         let wide = r.fp.eval_method == PpFpEval.extended ? "long double" : "double"
         let narrower = r.pool[t].spell != "long double" && (wide == "long double" || r.pool[t].w < 64)
-        return narrower ? c_implicit(v, c_builtin(r, wide), "FloatingCast") : v
+        return narrower ? c_implicit(r, v, c_builtin(r, wide), "FloatingCast") : v
     }
     let to = promoted(r, v, t)
-    return to == v.t ? v : c_implicit(v, to, "IntegralCast")
+    return c_same_type(r, to, v.t) ? v : c_implicit(r, v, to, "IntegralCast")
 }
 
 // the type value or lvalue `x` of unqualified pool type `t` takes under the integer promotions: a
@@ -227,8 +302,8 @@ def c_arith(var r : CIr; var a, b : CirExpr?&) : int {
     a = c_promote(r, a)
     b = c_promote(r, b)
     let common = common_type(r, a.t, b.t)
-    a = c_implicit(a, common, arith_kind(r, a.t, common))
-    b = c_implicit(b, common, arith_kind(r, b.t, common))
+    a = c_implicit(r, a, common, arith_kind(r, a.t, common))
+    b = c_implicit(r, b, common, arith_kind(r, b.t, common))
     return common
 }
 
@@ -1058,15 +1133,15 @@ def c_assigned(var r : CIr; p : CParser; var x : CirExpr?; target, tok : int) : 
     let to = unq(r, target)
     let is_null = c_is_null(r, x)
     var v = c_rvalue(r, x)
-    return v if (v.t == to)
+    return v if (c_same_type(r, v.t, to))
     if (is_arith(r, to) && is_arith(r, v.t)) {
-        return c_implicit(v, to, arith_kind(r, v.t, to))
+        return c_implicit(r, v, to, arith_kind(r, v.t, to))
     } elif (is_ptr(r, to) && is_null) {
-        return c_implicit(v, to, "NullToPointer")
+        return c_implicit(r, v, to, "NullToPointer")
     } elif (is_ptr(r, to) && is_ptr(r, v.t) && pointers_assign(r, v.t, to)) {
-        return c_implicit(v, to, c_bare(r, v.t) == c_bare(r, to) ? "NoOp" : "BitCast")
+        return c_implicit(r, v, to, c_bare(r, v.t) == c_bare(r, to) ? "NoOp" : "BitCast")
     } elif (is_bool(r, to) && is_ptr(r, v.t)) {
-        return c_implicit(v, to, "PointerToBoolean")
+        return c_implicit(r, v, to, "PointerToBoolean")
     }
     c_reject(r, p, tok, "a value of this type in a slot of that type")
     return null
@@ -1144,14 +1219,14 @@ def private binary(var r : CIr; p : CParser; op : string; var a, b : CirExpr?; t
         a = c_rvalue(r, a)
         b = c_rvalue(r, b)
         if (is_int(r, b.t)) {
-            b = c_implicit(b, a.t, b_null ? "NullToPointer" : "IntegralToPointer")
+            b = c_implicit(r, b, a.t, b_null ? "NullToPointer" : "IntegralToPointer")
         } elif (is_int(r, a.t)) {
-            a = c_implicit(a, b.t, a_null ? "NullToPointer" : "IntegralToPointer")
-        } elif (a.t != b.t) {
+            a = c_implicit(r, a, b.t, a_null ? "NullToPointer" : "IntegralToPointer")
+        } elif (!c_same_type(r, a.t, b.t)) {
             if (a_null && !b_null) {
-                a = c_implicit(a, b.t, "BitCast")
+                a = c_implicit(r, a, b.t, "BitCast")
             } else {
-                b = c_implicit(b, a.t, "BitCast")
+                b = c_implicit(r, b, a.t, "BitCast")
             }
         }
         return new CirExpr(e = "bin", t = int_t(r), op = op, a = a, b = b)
@@ -1476,6 +1551,9 @@ def private sizeof_node(var r : CIr; var p : CParser; of_t : int; var operand : 
     } elif (c_defined_later(r, of_t, tok)) {
         c_reject(r, p, tok, "sizeof of a struct or union defined only after it")
         return null
+    } elif (c_holds_jmp(r, of_t)) {
+        c_refuse(r, p, tok, "sizeof of glibc's `jmp_buf`", ", which Dumper A holds as a 4-byte record")
+        return null
     }
     // a function type's size is GNU's 1, as clang and Dumper A give it
     let size = kind_of(r, unq(r, of_t)) == "func" ? 1l : c_size_of(r, of_t)
@@ -1489,17 +1567,23 @@ def private sizeof_node(var r : CIr; var p : CParser; of_t : int; var operand : 
 // a call of `fn`, by name the identifier `sym` (-1 for another callee), with the argument nodes
 // `n_args` (a list) at token `tok`: the callee read, each
 // argument converted to its parameter's type, or, past the parameters or with no prototype, by the
-// default argument promotions; an old-style definition's call to its promoted parameter types
+// default argument promotions; an old-style definition's call to its promoted parameter types; a
+// C library function redeclared with another integer result typed by the library's, converted to
+// the declared one
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-slots")]
 def private call(var r : CIr; var p : CParser; var fn : CirExpr?; n_args, tok, sym : int) : CirExpr? {
     var old_style = -1
     var proto = true
     var builtin = -1
     var named_function = false
+    var custom = false
+    var va_lists = false
     if (sym >= 0) {
         let id = r.ids?[sym] ?? CId(t = -1, old_style = -1)
         old_style = id.old_style
         proto = id.proto
+        custom = id.custom
+        va_lists = id.va_builtin
         builtin = id.builtin ? id.t : -1
         named_function = id.is_function || id.builtin
     }
@@ -1531,19 +1615,88 @@ def private call(var r : CIr; var p : CParser; var fn : CirExpr?; n_args, tok, s
         var a = c_expr(r, p, arg)
         return null if (a == null)
         let idx = length(x.args)
-        if (idx < length(params)) {
+        if (custom) {
+            // clang checks the operands itself and converts none but to a value
+            a = c_rvalue(r, a)
+        } elif (va_lists) {
+            a = va_list_argument(r, p, a, idx < length(params) ? params[idx] : -1, p.ast.nodes[arg].tok)
+            return null if (a == null)
+        } elif (idx < length(params)) {
             a = c_assigned(r, p, a, params[idx], p.ast.nodes[arg].tok)
             return null if (a == null)
         } else {
             a = c_promote(r, a)
             if (is_float(r, a.t) && r.pool[a.t].w == 32) {
-                a = c_implicit(a, c_builtin(r, "double"), "FloatingCast")
+                a = c_implicit(r, a, c_builtin(r, "double"), "FloatingCast")
             }
         }
         x.args |> push(a)
         arg = p.ast.nodes[arg].next
     }
+    return finished_call(r, p, x, sym, custom || va_lists, tok)
+}
+
+// call `x` of the identifier `sym` (-1 for another callee) at token `tok` checked and finished: a
+// builtin clang checks itself (`checked`) its operands' checks, a C library function redeclared with
+// another result the library's result converted to the declared one; null with the error set
+def private finished_call(var r : CIr; var p : CParser; var x : CirExpr?; sym : int; checked : bool; tok : int) : CirExpr? {
+    if (checked && !builtin_operands(r, p, c_symbol_text(p.unit, sym), x, tok)) {
+        delete_expr(x)
+        return null
+    }
+    let library_ret = sym >= 0 ? r.library_results?[sym] ?? -1 : -1
+    if (library_ret >= 0) {
+        // clang calls the library's function: its result, converted to the declared type
+        let declared = x.t
+        x.t = library_ret
+        return cast_node(x, declared, "IntegralCast")
+    }
     return x
+}
+
+// false with the error set when call `x` of builtin `name` breaks a check clang makes of its
+// operands itself: `__builtin_signbit` takes one floating value; the overflow builtins two integers
+// and a pointer to a non-const integer; `__builtin_va_start` two operands in a function taking `...`
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-builtins")]
+def private builtin_operands(var r : CIr; p : CParser; name : string; x : CirExpr?; tok : int) : bool {
+    let n = length(x.args)
+    var ok = true
+    if (name == "__builtin_signbit") {
+        ok = n == 1 && is_float(r, x.args[0].t)
+    } elif (name == "__builtin_va_start") {
+        ok = n == 2 && r.fn_variadic
+    } elif (ends_with(name, "_overflow")) {
+        ok = n == 3 && is_int(r, x.args[0].t) && is_int(r, x.args[1].t) && is_ptr(r, x.args[2].t)
+        if (ok) {
+            let to = r.pool[x.args[2].t].to
+            ok = is_int(r, to) && (r.quals[to] & C_CONST) == 0
+        }
+    }
+    if (!ok) {
+        c_reject(r, p, tok, "a call of '{name}' with operands clang rejects")
+    }
+    return ok
+}
+
+// argument `a` of a `va_list` builtin in a slot of pool type `slot` (-1 past the lists, where
+// `va_start`'s last named parameter stands as written): linux's list decays to the slot's pointer;
+// msvc's builtins take the list by reference, so it stands as written, and clang rejects a const
+// one, one of another type and a value no object holds; null with the error set for those
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-va")]
+def private va_list_argument(var r : CIr; p : CParser; var a : CirExpr?; slot, tok : int) : CirExpr? {
+    return a if (slot < 0)
+    if (!is_msvc(r.tu.target)) {
+        return c_assigned(r, p, a, slot, tok)
+    } elif (unq(r, a.t) != unq(r, slot) || !is_lvalue(a)) {
+        delete_expr(a)
+        c_reject(r, p, tok, "a `va_list` builtin's argument of other than a `va_list` object")
+        return null
+    } elif ((r.quals[a.t] & C_CONST) != 0) {
+        delete_expr(a)
+        c_reject(r, p, tok, "a `va_list` builtin's argument of a const `va_list`")
+        return null
+    }
+    return a
 }
 
 // unqualified pool type `t`, an enum's the integer type it is compatible with
@@ -1576,16 +1729,16 @@ def private conditional(var r : CIr; p : CParser; var c, a, b : CirExpr?; tok : 
             t = a.t
         } elif (kind_of(r, a.t) == "void" || kind_of(r, b.t) == "void") {
             t = c_builtin(r, "void")
-            a = c_implicit(c_promote(r, a), t, "ToVoid")
-            b = c_implicit(c_promote(r, b), t, "ToVoid")
+            a = c_implicit(r, c_promote(r, a), t, "ToVoid")
+            b = c_implicit(r, c_promote(r, b), t, "ToVoid")
         } elif (is_ptr(r, a.t) && b_null) {
             t = a.t
-            b = c_implicit(b, t, "NullToPointer")
+            b = c_implicit(r, b, t, "NullToPointer")
         } elif (is_ptr(r, b.t) && a_null) {
             t = b.t
-            a = c_implicit(a, t, "NullToPointer")
+            a = c_implicit(r, a, t, "NullToPointer")
         } elif (is_ptr(r, a.t) && is_ptr(r, b.t)) {
-            t = a.t == b.t ? a.t : pointer_arms(r, p, a, b, tok)
+            t = c_same_type(r, a.t, b.t) ? a.t : pointer_arms(r, p, a, b, tok)
             return null if (t == -2)
         }
     }
@@ -1609,8 +1762,8 @@ def private pointer_arms(var r : CIr; p : CParser; var a, b : CirExpr?&; tok : i
     var t = -1
     if (kind_of(r, ta) == "void" || kind_of(r, tb) == "void") {
         t = c_pointer(r, c_qualified(r, c_builtin(r, "void"), quals))
-        a = c_implicit(a, t, kind_of(r, ta) == "void" ? "NoOp" : "BitCast")
-        b = c_implicit(b, t, kind_of(r, tb) == "void" ? "NoOp" : "BitCast")
+        a = c_implicit(r, a, t, kind_of(r, ta) == "void" ? "NoOp" : "BitCast")
+        b = c_implicit(r, b, t, kind_of(r, tb) == "void" ? "NoOp" : "BitCast")
         return t
     }
     for (pointee in fixed_array(ta, tb)) {
@@ -1621,8 +1774,8 @@ def private pointer_arms(var r : CIr; p : CParser; var a, b : CirExpr?&; tok : i
     }
     let composite = c_composite(r, ta, tb)
     t = composite < 0 ? c_pointer(r, c_builtin(r, "void")) : c_pointer(r, c_qualified(r, composite, quals))
-    a = c_implicit(a, t, "BitCast")
-    b = c_implicit(b, t, "BitCast")
+    a = c_implicit(r, a, t, "BitCast")
+    b = c_implicit(r, b, t, "BitCast")
     return t
 }
 
@@ -1663,7 +1816,7 @@ def private unary(var r : CIr; p : CParser; k : int; var a : CirExpr?; post : bo
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-slots")]
 def private assignment(var r : CIr; p : CParser; k : int; var a, b : CirExpr?; tok : int) : CirExpr? {
     let op = assign_op(k)
-    let t = unq(r, a.t)
+    let t = unq_value(r, a.t)
     if (empty(op)) {
         b = c_assigned(r, p, b, t, tok)
         return null if (b == null)
@@ -1673,21 +1826,84 @@ def private assignment(var r : CIr; p : CParser; k : int; var a, b : CirExpr?; t
         b = c_promote(r, b)
         let lhs = is_int(r, t) ? promoted(r, a, t) : t
         let common = common_type(r, lhs, b.t)
-        b = c_implicit(b, common, arith_kind(r, b.t, common))
+        b = c_implicit(r, b, common, arith_kind(r, b.t, common))
     }
     return new CirExpr(e = "assign", t = t, op = op, a = a, b = b)
 }
 
+// the `va_list` builtins and their count of list parameters (`__builtin_va_start` takes the last
+// named parameter after its list)
+let private VA_BUILTINS <- {"__builtin_va_start" => 1, "__builtin_va_end" => 1, "__builtin_va_copy" => 2}
+
+// identifier `sym` spelled `name` bound to its `VA_BUILTINS` builtin when it names one and no
+// declaration binds it: the list's type is the dialect's `va_list`, a pointer to linux's array of
+// one record
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-va")]
+def private va_builtin_bound(var r : CIr; sym : int; name : string) {
+    let va_count = VA_BUILTINS?[name] ?? -1
+    return if (va_count < 0 || (r.ids?[sym] ?? CId(t = -1, old_style = -1)).builtin)
+    let va = c_va_builtin(r)
+    let list = r.pool[unq(r, va)].k == "array" ? c_pointer(r, r.pool[unq(r, va)].elem) : va
+    var inscope params <- [for (_ in range(va_count)); list]
+    let proto = c_function(r, c_builtin(r, "void"), params, name == "__builtin_va_start")
+    r.ids[sym] = CId(t = proto, is_function = true, proto = true, old_style = -1, builtin = true, va_builtin = true)
+}
+
+// the value of C library function `sym` (`id`) the unit redeclares with another integer result,
+// taken at token `tok`: a static wrapper of the declared type, `<name>__fn` free among the file-scope
+// names, made once at the first value and appended to the unit's declarations there, whose body
+// returns the library's result converted as a call converts it, as Dumper A writes it; false with
+// the error set for a redeclaration without a prototype, which Dumper A refuses
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-library")]
+def private library_wrapped(var r : CIr; var p : CParser; sym : int; id : CId; tok : int) : bool {
+    let name = c_symbol_text(p.unit, sym)
+    if (key_exists(r.library_unprototyped, sym)) {
+        c_refuse(r, p, tok, "the value of '{name}', declared without a prototype and with another result than the C library's,")
+        return false
+    }
+    return true if (key_exists(r.library_wrappers, sym))
+    let place = p.unit.toks[tok]
+    let at = CirLoc(file = c_file_name(p.unit, place.read_file), line = place.read_line, col = place.col)
+    let c_name = free_name(r.file_scope_names, "{name}__fn")
+    let wrapper = "{r.tu_prefix}__{c_name}"
+    r.library_wrappers[sym] = wrapper
+    let ret = r.pool[unq(r, id.t)].ret
+    var inscope params := r.pool[unq(r, id.t)].params
+    var fn = new CirDecl(k = "func", name = wrapper, c_name = c_name, t = c_types_use(r, id.t), is_static = true, loc = at)
+    var call = new CirExpr(e = "call", t = r.library_results[sym], fn = new CirExpr(e = "ref", t = id.t, name = empty(id.name) ? name : id.name))
+    fn.params |> reserve(length(params))
+    call.args |> reserve(length(params))
+    for (idx, q in count(), params) {
+        fn.params |> push(CirParam(name = "a{idx}", t = c_types_use(r, q)))
+        call.args |> push(new CirExpr(e = "ref", t = q, name = "a{idx}"))
+    }
+    var result = new CirExpr(e = "cast", t = ret, cast_kind = "IntegralCast", a = call)
+    c_exprs_use(r, result)
+    var body = new CirStmt(s = "compound", loc = at)
+    body.body |> push(new CirStmt(s = "return", loc = at, e = result))
+    fn.body = body
+    r.tu.decls |> push(fn)
+    return true
+}
+
+// the C-IR name a reference to `sym` (`id`, spelled `name`) writes: a library function's wrapper
+// for its value (`library_wrapped`), else the name it is bound to
+def private referenced_name(r : CIr; sym : int; id : CId; name : string; callee : bool) : string {
+    let own = empty(id.name) ? name : id.name
+    return !callee && key_exists(r.library_results, sym) ? r.library_wrappers?[sym] ?? own : own
+}
+
 // a reference to identifier `sym` at token `tok`: the variable or function it names, its declared
-// type; a builtin of `BUILTIN_FUNCTIONS`, typed `<builtin fn type>`, only as a `callee`
+// type; a builtin of `BUILTIN_FUNCTIONS` or `VA_BUILTINS`, typed `<builtin fn type>`, only as a `callee`
 def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : bool = false) : CirExpr? {
     let name = c_symbol_text(p.unit, sym)
+    va_builtin_bound(r, sym, name)
     for (fn in BUILTIN_FUNCTIONS) {
         // a declaration of the name leaves it clang's builtin
         if (fn.name == name && !(r.ids?[sym] ?? CId(t = -1, old_style = -1)).builtin) {
-            var inscope params <- [for (x in fn.params); c_builtin(r, x)]
-            let proto = c_function(r, c_builtin(r, fn.ret), params, false)
-            r.ids[sym] = CId(t = proto, is_function = true, proto = true, old_style = -1, builtin = true)
+            var inscope params <- [for (x in fn.params); c_builtin_spelled(r, x)]
+            let proto = c_function(r, c_builtin_spelled(r, fn.ret), params, fn.variadic)
+            r.ids[sym] = CId(t = proto, is_function = true, proto = !fn.custom, old_style = -1, builtin = true, custom = fn.custom)
         }
     }
     // an unbound name the unit declares is one a library declaration left untyped, a `__` one may be
@@ -1718,13 +1934,15 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     if (id.builtin && !callee) {
         c_refuse(r, p, tok, "the builtin '{name}' other than as a callee")
         return null
+    } elif (!callee && key_exists(r.library_results, sym) && !library_wrapped(r, p, sym, id, tok)) {
+        return null
     } elif (!id.is_function && (starts_with(name, "__start_") || starts_with(name, "__stop_")) && !key_exists(r.defined_names, name)) {
         c_refuse(r, p, tok, "the section bound '{name}', which the linker defines,")
         return null
     } elif (id.enum_t >= 0) {
         return new CirExpr(e = "enum_ref", t = id.t, enum_t = id.enum_t, item = name, trait_v = uint64(id.enum_v))
     }
-    var x = new CirExpr(e = "ref", t = id.builtin ? c_builtin_fn_type(r) : id.t, name = empty(id.name) ? name : id.name)
+    var x = new CirExpr(e = "ref", t = id.builtin ? c_builtin_fn_type(r) : id.t, name = referenced_name(r, sym, id, name, callee))
     x.vol = is_volatile(r, id.t)
     // what the object is, by the node (two objects in scope can share a C-IR name), set for every
     // node, so one at a freed node's address never reads that node's
@@ -1816,6 +2034,11 @@ def private member_access(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
         rec_t = is_ptr(r, base.t) ? r.pool[base.t].to : -1
     }
     let rec = rec_t < 0 ? -1 : unq(r, rec_t)
+    if (rec >= 0 && rec == r.jmp_record) {
+        delete_expr(base)
+        c_refuse(r, p, node.tok, "a member of glibc's `jmp_buf`", ", which Dumper A holds as an opaque record")
+        return null
+    }
     if (rec < 0 || (r.pool[rec].k != "struct" && r.pool[rec].k != "union") || !key_exists(r.layouts, rec)) {
         delete_expr(base)
         c_refuse(r, p, node.tok, "a member access of other than a complete struct or union")
@@ -1856,6 +2079,12 @@ def private subscript(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? 
     if (!is_ptr(r, ptr)) {
         c_refuse(r, p, node.tok, "a subscript of a value that is no pointer")
         return null
+    } elif (c_va_named(r, ptr)) {
+        // Dumper A takes the left operand for the base only where the table holds a pointer for
+        // it, and msvc's `va_list` is the record there
+        var left = base
+        base = i
+        i = left
     }
     var x = new CirExpr(e = "index", t = r.pool[ptr].to, base = base, i = i)
     x.vol = is_volatile(r, x.t)
@@ -1893,12 +2122,161 @@ def private type_name_expr(var r : CIr; var p : CParser; node : CNodeRec; n : in
     return invoke(r.compound_literal, r, p, n)
 }
 
-// call node `node` (at `n`): `__builtin_constant_p` its constant form, else its callee, a name read
-// as a callee, then the call
+// `__func__`, `__FUNCTION__` or `__PRETTY_FUNCTION__` at node `node`: clang's predefined array of
+// the enclosing function's C name or of its signature as clang prints it (`pretty_signature`),
+// typed `const char[N]`; outside a function the empty array, as clang has it
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-func-name")]
+def private function_name(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? {
+    var text = ""
+    if (!empty(r.id_marks) && r.fn_def >= 0) {
+        text = c_spelling(p.unit, node.a) == "__PRETTY_FUNCTION__" ? pretty_signature(r, p) : r.fn_name
+        if (empty(text)) {
+            c_refuse(r, p, node.tok, "'__PRETTY_FUNCTION__' of a function whose signature spells `typeof`, a function type or a record body",
+                     ", the pool keeping no `typeof` text, no prototype flag and no record body's place")
+            return null
+        }
+    }
+    var x = new CirExpr(e = "str_lit")
+    peek_data(text) $(bytes) {
+        for (ch in bytes) {
+            x.bytes |> push(ch)
+        }
+    }
+    x.bytes |> push(uint8(0))
+    x.t = c_array(r, c_qualified(r, c_builtin(r, "char"), C_CONST), length(x.bytes))
+    return x
+}
+
+// the signature of the function being read as clang's `__PRETTY_FUNCTION__` prints it: its result
+// type around its C name and parameter types, typedef names as written; "" where the definition's
+// tokens before its body spell what the pool does not print as clang does (`typed_unprinted`) or a
+// part is a function type, whose prototype the pool does not keep
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-func-name")]
+def private pretty_signature(var r : CIr; var p : CParser) : string {
+    let n = p.ast.nodes[r.fn_def]
+    for (t in range(n.tok, p.ast.nodes[n.d].tok)) {
+        return "" if (typed_unprinted(p.unit.toks[t]))
+    }
+    let f = c_name_function(p.ast, p.ast.nodes[n.b].a)
+    assume fn = r.pool[r.fn_type]
+    var params = ""
+    if (p.ast.nodes[f].op == 2 || p.ast.nodes[f].op == 0 && p.ast.nodes[f].b < 0) {
+        params = ""
+    } elif (empty(fn.params) && !fn.variadic) {
+        params = "void"
+    } else {
+        params = join([for (q, i in fn.params, count()); c_type_print(r, p, declared_as(r, q, i), "")], ", ")
+        params += fn.variadic ? (empty(fn.params) ? "..." : ", ...") : ""
+    }
+    let text = c_type_print(r, p, fn.ret, "{r.fn_name}({params})")
+    return find(text, "?") >= 0 ? "" : text
+}
+
+// whether token `tok` of a signature spells what the printer does not print as clang does: `typeof`,
+// whose text the pool does not keep, or a record body, which clang prints by its place
+def private typed_unprinted(tok : CToken) : bool => tok.kind == int(CTok.TYPEOF) || tok.kind == int(CTok.LBRACE)
+
+// parameter `i` of pool type `q` as declared: the declared type itself where it is no array or
+// function (its typedef names and qualifiers as written), else `q` with the declaration's
+// qualifiers, which clang prints
+def private declared_as(var r : CIr; q, i : int) : int {
+    let declared = i < length(r.fn_params) ? r.fn_params[i] : -1
+    return q if (declared < 0)
+    let k = r.pool[declared].k
+    return k == "array" || k == "func" ? c_qualified(r, q, r.quals[declared]) : declared
+}
+
+// the typedef name pool type `t` is printed by: its own, or the one a qualified entry is written
+// over; -1 for none
+def private printed_name(r : CIr; t : int) : int {
+    return r.sugar_of[r.spelled_over[t]] if (r.spelled_over[t] >= 0)
+    let base = printed_base(r, t)
+    return r.sugar_of[base] >= 0 ? r.sugar_of[base] : -1
+}
+
+// the entry pool type `t` is written over: a qualified entry's base, else `t`
+def private printed_base(r : CIr; t : int) : int => r.sugar_of[t] == -1 && r.written[t] >= 0 ? r.written[t] : t
+
+// the qualifiers written over pool type `t`'s spelling, its base `base`: `spelled_quals` where it has
+// them, a qualified entry's own less its base's, none for a typedef entry, whose target's they are
+def private written_quals(r : CIr; t, base : int) : int {
+    if (r.spelled_over[t] >= 0) {
+        return r.spelled_quals[t]
+    } elif (base != t) {
+        return r.quals[t] & ~r.quals[base]
+    }
+    return r.sugar_of[t] == -1 ? r.quals[t] : 0
+}
+
+//! Pool type `t` declaring `inner` as clang's type printer writes it: a typedef name by its name
+//! after the qualifiers written over it, msvc's `va_list` entry as `__builtin_va_list` and linux's
+//! record as `struct __va_list_tag`, `void` by its keyword (the pool's entry spells none), qualifiers
+//! first, a pointer's `*` and an array's `[N]` around `inner`, parenthesised where the next part binds
+//! tighter; `?` in the text for a function type
+[arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-print")]
+def c_type_print(r : CIr; var p : CParser; t : int; inner : string) : string {
+    let over = r.spelled_over[t]
+    let base = over >= 0 ? over : printed_base(r, t)
+    let q = written_quals(r, t, base)
+    let words <- [for (w in [(C_CONST, "const"), (C_VOLATILE, "volatile"), (C_RESTRICT, "restrict")]); w._1; where(q & w._0) != 0]
+    let quals = join(words, " ")
+    let name = over >= 0 ? r.sugar_of[over] : printed_name(r, t)
+    let va = r.sugar_of[base] == C_SUGAR_VA_LIST
+    assume ty = r.pool[t]
+    let plain = name < 0 && !va
+    if (plain && ty.k == "ptr") {
+        let gap = !empty(quals) && !empty(inner) ? " " : ""
+        let star = "*{quals}{gap}{inner}"
+        let to = r.pool[r.unqualified[ty.to]].k
+        let bound = printed_name(r, ty.to) < 0 && (to == "array" || to == "func")
+        return c_type_print(r, p, ty.to, bound ? "({star})" : star)
+    } elif (plain && ty.k == "array") {
+        let count = ty.count > 0 ? "{ty.count}" : ""
+        return c_type_print(r, p, ty.elem, "{inner}[{count}]")
+    } elif (plain && ty.k == "func") {
+        return "?"
+    }
+    let tagged = ty.k == "struct" || ty.k == "union" || ty.k == "enum"
+    let va_tag = tagged && r.unqualified[t] == r.va_record
+    let spell = name >= 0 ? c_symbol_text(p.unit, name) : va ? "__builtin_va_list" : va_tag ? "struct __va_list_tag" : tagged ? "{ty.k} {ty.name}" : ty.k == "void" ? "void" : ty.spell
+    let spelled = empty(quals) ? spell : "{quals} {spell}"
+    return empty(inner) ? spelled : "{spelled} {inner}"
+}
+
+let private CHOOSE_EXPR = "__builtin_choose_expr"
+
+// `__builtin_choose_expr(c, a, b)` of call node `node`: the operand the integer constant `c`
+// chooses, as Dumper A writes clang's choice; the other operand typed, as clang checks it, and
+// dropped
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-builtins")]
+def private choose_expr(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? {
+    let c = node.b
+    let a = c >= 0 ? p.ast.nodes[c].next : -1
+    let b = a >= 0 ? p.ast.nodes[a].next : -1
+    if (b < 0 || p.ast.nodes[b].next >= 0) {
+        c_reject(r, p, node.tok, "a `__builtin_choose_expr` of other than three operands")
+        return null
+    }
+    var v = 0l
+    if (!c_fold_node(r, p, c, v)) {
+        c_refuse(r, p, node.tok, "a `__builtin_choose_expr` whose condition the builder cannot fold")
+        return null
+    }
+    var other = c_expr(r, p, v != 0l ? b : a)
+    return null if (other == null)
+    delete_expr(other)
+    return c_expr(r, p, v != 0l ? a : b)
+}
+
+// call node `node` (at `n`): `__builtin_constant_p` its constant form, `__builtin_choose_expr` its
+// chosen operand, else its callee, a name read as a callee, then the call
 def private call_expr(var r : CIr; var p : CParser; node : CNodeRec; n : int) : CirExpr? {
     let callee = p.ast.nodes[node.a]
-    if (callee.kind == CNode.IDENT && c_symbol_text(p.unit, callee.a) == CONSTANT_P && !key_exists(r.ids, callee.a)) {
+    let spelled = callee.kind == CNode.IDENT ? c_symbol_text(p.unit, callee.a) : ""
+    if (spelled == CONSTANT_P && !key_exists(r.ids, callee.a)) {
         return invoke(r.constant_expr, r, p, n)
+    } elif (spelled == CHOOSE_EXPR && !key_exists(r.ids, callee.a)) {
+        return choose_expr(r, p, node)
     }
     var fn = callee.kind == CNode.IDENT ? reference(r, p, callee.a, callee.tok, true) : c_expr(r, p, node.a)
     // a parenthesized name calls what the name binds, as clang reads `(f)(1)`
@@ -1946,6 +2324,45 @@ def c_cut_short(var r : CIr; var p : CParser; n : int) : CirExpr? {
     }
     c_refuse(r, p, node.tok, "an expression the unit's first error cuts short")
     return null
+}
+
+// `va_arg(list, T)` of node `node`, Dumper A's `va_arg`: typed `T`, `arg_t` `T`, the list decayed
+// (or read, a pointer parameter's) under linux, as written under msvc; null with the error set for
+// a list of another type
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-va")]
+def private va_arg(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? {
+    var list = c_expr(r, p, node.a)
+    let t = list == null ? -1 : c_type_name_type(r, p, node.b)
+    if (t < 0) {
+        delete_expr(list)
+        return null
+    }
+    let va = r.va_record
+    if (!is_msvc(r.tu.target)) {
+        list = c_rvalue(r, list)
+    }
+    let listed = unq(r, list.t)
+    // msvc's list is a `char *` object; linux's decays, or a parameter holds the pointer
+    let fits = va >= 0 && (is_msvc(r.tu.target) ? listed == unq(r, r.va_sugar) : is_ptr(r, listed) && unq(r, r.pool[listed].to) == va)
+    // msvc's `va_arg` assigns its list, any `char *` object: clang rejects one it cannot assign at
+    // the `va_arg`, another type at the list
+    let msvc_error = va < 0 || !is_msvc(r.tu.target) ? "" : !is_lvalue(list) ? "a `va_arg` of a list that is not assignable" : (r.quals[list.t] & C_CONST) != 0 ? "a `va_arg` of a const `va_list`" : !fits ? "a `va_arg` of other than a `va_list`" : ""
+    if (!empty(msvc_error)) {
+        let at = fits || !is_lvalue(list) ? node.tok : p.ast.nodes[node.a].tok
+        delete_expr(list)
+        c_reject(r, p, at, msvc_error)
+        return null
+    } elif (!fits) {
+        delete_expr(list)
+        c_refuse(r, p, node.tok, "a `va_arg` of other than a `va_list`")
+        return null
+    }
+    if (kind_of(r, t) == "void") {
+        delete_expr(list)
+        c_reject(r, p, node.tok, "a `va_arg` of `void`")
+        return null
+    }
+    return new CirExpr(e = "va_arg", t = unq(r, t), list = list, arg_t = unq(r, t))
 }
 
 //! The C-IR expression of parser expression node `n`, typed by pool types, with no conversion at
@@ -1998,6 +2415,10 @@ def private expr_node(var r : CIr; var p : CParser; n : int) : CirExpr? {
         return member_access(r, p, node)
     } elif (kind == CNode.CAST || kind == CNode.SIZEOF_TYPE || kind == CNode.SIZEOF_EXPR || kind == CNode.COMPOUND_LITERAL) {
         return type_name_expr(r, p, node, n)
+    } elif (kind == CNode.VA_ARG) {
+        return va_arg(r, p, node)
+    } elif (kind == CNode.FUNC_NAME) {
+        return function_name(r, p, node)
     } elif (kind == CNode.OFFSETOF || kind == CNode.TYPES_COMPATIBLE || kind == CNode.ALIGNOF_TYPE || kind == CNode.ALIGNOF_EXPR) {
         return invoke(r.constant_expr, r, p, n)
     }
@@ -2033,6 +2454,11 @@ def c_exprs_use(var r : CIr; var x : CirExpr?) {
         } else {
             x.of_t = c_types_use(r, x.of_t)
         }
+        return
+    }
+    if (x.e == "va_arg") {
+        c_exprs_use(r, x.list)
+        x.arg_t = x.t
         return
     }
     if (x.e == "call") {

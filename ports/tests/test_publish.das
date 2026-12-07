@@ -1440,3 +1440,163 @@ def test_import(t : T?) {
         untouched(t, clone, head, out)
     }
 }
+
+
+// a stand-in tool: a das program that writes each of `files` under the folder the das expression
+// `base` names (over `args`, its command line), prints `say` and exits `rc`
+def private tool_script(base : string; files : array<tuple<path : string; text : string>>; say : string; rc : int) : string {
+    let writes <- [for (f in files); "    mkdir_rec(dir_name(path_join(base, \"{f.path}\")))\n    fwrite(path_join(base, \"{f.path}\"), \"{f.text}\\n\")\n"]
+    return "options gen2\nrequire daslib/fio\n[export]\ndef main : int \{\n    let args <- get_command_line_arguments()\n    let base = {base}\n{join(writes, "")}    print(\"{say}\\n\")\n    return {rc}\n\}\n"
+}
+
+// the repository sources and stand-in tools of both import folders in `root`, committed: the
+// fetches write the licenses, `doom/run.das` and `converter/main.das` a conversion with its C-IR,
+// `ports/vendor_runtime.das` a runtime file and its stamp; the ugly/ input in `<root>/plain/ugly`
+// with its sha256 list: the input's path
+def private stand_in_import(root : string) : string {
+    let own = path_join(root, "ports/puredoom-readable")
+    mkdir_rec(path_join(own, "ugly"))
+    for (name in ["README.md.src", "TASKS.md.src", "gitignore"]) {
+        fwrite(path_join(own, name), "{name}\n")
+    }
+    for (name in ["fetch_wad.sh", "check.sh"]) {
+        fwrite(path_join(own, name), "echo {name}\n")
+    }
+    fwrite(path_join(own, "ugly/c2das-re.commit"), "{OTHER_SHA} v0.0.1\n")
+    let ugly = path_join(root, "plain/ugly")
+    mkdir_rec(ugly)
+    fwrite(path_join(ugly, "a.das.inc"), "// a\n")
+    fwrite(path_join(ugly, "program.layout.txt"), "a\n")
+    var out : string
+    run_and_capture(["sha256sum", "a.das.inc", "program.layout.txt"], ugly, array<string>(), out, 60.0)
+    fwrite(path_join(own, "ugly/doom.sha256"), out)
+    mkdir_rec(path_join(root, "doom/patches"))
+    mkdir_rec(path_join(root, "doom/ref"))
+    fwrite(path_join(root, "doom/doom.c2das"), "\{\"defines\": [\"DOOM\"]\}\n")
+    fwrite(path_join(root, "doom/patches/0001-a.patch"), "first patch.\n")
+    fwrite(path_join(root, "doom/ref/freedoom2_demo1.log"), "tic=0 cs=0 fb=0\n")
+    fwrite(path_join(root, "doom/fetch.sh"), "mkdir -p doom/fetch/PureDOOM && echo GPL-2 > doom/fetch/PureDOOM/LICENSE\n")
+    let source <- [(path = "doom_main.das", text = "// main"), (path = "g_game.das.inc", text = "// g_game"), (path = "doom_main.cir.json", text = "c-ir"), (path = "program.modules.txt", text = "doom_main.das\\ng_game.das.inc"), (path = "program.layout.txt", text = "doom_main")]
+    fwrite(path_join(root, "doom/run.das"), tool_script("\"doom/work/source\"", source, "doom: program (source): 2 files, 1 partition lines", 1))
+    fwrite(path_join(root, "ports/vendor_runtime.das"), tool_script("args[length(args) - 1]", [(path = "c_runtime/c_runtime.das", text = "// runtime"), (path = "c2das-re.commit", text = "{OTHER_SHA} v0.0.2")], "vendored", 0))
+    mkdir_rec(path_join(root, "ports/chibicc"))
+    mkdir_rec(path_join(root, "chibicc/patches"))
+    mkdir_rec(path_join(root, "converter"))
+    fwrite(path_join(root, "ports/chibicc/README.md.src"), "# chibicc\n")
+    fwrite(path_join(root, "chibicc/chibicc.c2das"), "\{\}\n")
+    fwrite(path_join(root, "chibicc/patches/0001-c2das-host.patch"), "host patch\n")
+    fwrite(path_join(root, "chibicc/fetch.sh"), "mkdir -p chibicc/fetch/chibicc && echo MIT > chibicc/fetch/chibicc/LICENSE\n")
+    let readable <- [(path = "main.das", text = "// main"), (path = "main.das.inc", text = "// fragment"), (path = "main.cir.json", text = "c-ir"), (path = "program.modules.txt", text = "main.das\\nmain.das.inc")]
+    fwrite(path_join(root, "converter/main.das"), tool_script("args[find_index(args, \"--out\") + 1]", readable, "converted", 0))
+    for (script in ["ports/puredoom-readable/fetch_wad.sh", "ports/puredoom-readable/check.sh"]) {
+        run_and_capture(["chmod", "+x", path_join(root, script)], out, 30.0)
+    }
+    fwrite(path_join(root, ".gitignore"), fread(path_join(root, ".gitignore")) + "/doom/work/\n/doom/fetch/\n/chibicc/work/\n/chibicc/fetch/\n/out/\n")
+    git(root, ["add", "-A"])
+    git(root, ["commit", "-q", "-m", "import sources"])
+    return ugly
+}
+
+// `ports/build_import.das` run in `root` with `args`
+def private build_import(root : string; args : array<string>; var out : string&) : int {
+    var argv <- [get_das_root() + "/bin/daslang", "-load_module", get_full_file_name("dasCRuntime"), "-load_module", get_full_file_name("c_runtime"), get_full_file_name("ports/build_import.das"), "--"]
+    argv |> push_from(args)
+    return run_in(root, argv, out)
+}
+
+// the files under `dir`, relative to it, sorted
+def private files_in(dir : string) : array<string> {
+    var files : array<string>
+    dir_rec(dir) $(rel, is_dir) {
+        if (!is_dir) {
+            files |> push(rel)
+        }
+    }
+    sort(files)
+    return <- files
+}
+
+let PUREDOOM_IMPORT <- [".gitignore", "LICENSE", "README.md", "TASKS.md", "check.sh", "doom.c2das", "fetch_wad.sh", "patches/0001-a.patch", "processed/c2das-re.commit", "processed/doom/doom_main.das", "processed/doom/g_game.das.inc", "processed/doom/program.layout.txt", "ref/freedoom2_demo1.log", "runtime/c2das-re.commit", "runtime/c_runtime/c_runtime.das", "ugly/c2das-re.commit", "ugly/doom/a.das.inc", "ugly/doom/program.layout.txt"]
+let CHIBICC_IMPORT <- ["LICENSE", "README.md", "port/0001-c2das-host.patch", "port/fetch.sh", "readable/c2das-re.commit", "readable/chibicc.c2das", "readable/main.das", "readable/main.das.inc"]
+
+// the folder `built` holds exactly `want`, each file non-empty and naming no path of the build
+// machine, the conversion's stamp naming the stand-in's HEAD; `--import` of it as `name` commits
+// exactly those files
+def private built_and_imported(t : T?; root, clone, name, built, stamp : string; want : array<string>) {
+    let files <- files_in(built)
+    t |> equal(join(files, "\n"), join(want, "\n"), "the folder holds every file and no other")
+    for (rel in files) {
+        let text = fread(path_join(built, rel))
+        t |> success(!empty(text), "{rel} is empty")
+        var inscope hits <- local_path_lines(rel, text, array<string>())
+        t |> success(empty(hits), join(hits, "\n"))
+    }
+    t |> success(fread(path_join(built, stamp)) |> starts_with(git(root, ["rev-parse", "HEAD"]) + " "), fread(path_join(built, stamp)))
+    var out : string
+    let imported = publish(root, ["--repo", clone, "--import", name, "--from", built, "--commit"], out)
+    t |> equal(imported, 0, out)
+    t |> equal(git(clone, ["show", "--name-status", "--format=", "HEAD"]), join([for (rel in want); "A\t{name}/{rel}"], "\n"), out)
+    t |> equal(git(clone, ["status", "--porcelain"]), "", out)
+}
+
+[test]
+def test_build_import(t : T?) {
+    t |> run_stand_in("build_import.das builds puredoom-readable/ and chibicc/ whole from the repository's sources and the tools' output (a gate on c2das-re's own inputs), and --import commits exactly those files", "c2das_ports_build_import") @(t : T?; root, clone : string) {
+        let ugly = stand_in_import(root)
+        let built = path_join(root, "out/puredoom-readable")
+        var out : string
+        t |> equal(build_import(root, ["--folder", "puredoom-readable", "--to", built, "--ugly", ugly], out), 0, out)
+        built_and_imported(t, root, clone, "puredoom-readable", built, "processed/c2das-re.commit", PUREDOOM_IMPORT)
+        t |> equal(fread(path_join(built, "ugly/c2das-re.commit")), "{OTHER_SHA} v0.0.1\n", "the ugly stamp is the recipe's commit")
+        t |> equal(fread(path_join(built, "LICENSE")), "GPL-2\n", "the license is the fetch's")
+        t |> equal(fread(path_join(built, ".gitignore")), "gitignore\n")
+        for (script in ["check.sh", "fetch_wad.sh"]) {
+            t |> success(git(clone, ["ls-files", "-s", "puredoom-readable/{script}"]) |> starts_with("100755 "), "{script} stays executable")
+        }
+        let chibicc = path_join(root, "out/chibicc")
+        t |> equal(build_import(root, ["--folder", "chibicc", "--to", chibicc], out), 0, out)
+        built_and_imported(t, root, clone, "chibicc", chibicc, "readable/c2das-re.commit", CHIBICC_IMPORT)
+        t |> equal(fread(path_join(chibicc, "LICENSE")), "MIT\n", "the license is the fetch's")
+    }
+    t |> run_stand_in("refusals before the first tool runs: a repository source missing, an ugly/ input off its sha256 list, a folder that holds files, a bad command line", "c2das_ports_build_import_refused") @(t : T?; root, clone : string) {
+        let ugly = stand_in_import(root)
+        let built = path_join(root, "out/puredoom-readable")
+        let args <- ["--folder", "puredoom-readable", "--to", built, "--ugly", ugly]
+        var out : string
+        t |> equal(build_import(root, ["--verify-ugly", ugly], out), 0, out)
+        run_and_capture(["mv", path_join(root, "ports/puredoom-readable/TASKS.md.src"), path_join(root, "TASKS.md.away")], out, 30.0)
+        t |> equal(build_import(root, args, out), 1, out)
+        t |> success(out |> contains("build_import: ports/puredoom-readable/TASKS.md.src: a source of puredoom-readable/ the repository does not hold"), out)
+        t |> success(!fexist(path_join(root, "doom/work/source")), "no tool ran")
+        run_and_capture(["mv", path_join(root, "TASKS.md.away"), path_join(root, "ports/puredoom-readable/TASKS.md.src")], out, 30.0)
+        run_and_capture(["mv", path_join(root, "chibicc/patches/0001-c2das-host.patch"), path_join(root, "patch.away")], out, 30.0)
+        t |> equal(build_import(root, ["--folder", "chibicc", "--to", path_join(root, "out/chibicc")], out), 1, out)
+        t |> success(out |> contains("build_import: chibicc/patches/*.patch: a source of chibicc/ the repository does not hold"), out)
+        fwrite(path_join(ugly, "a.das.inc"), "// a, edited\n")
+        fwrite(path_join(ugly, "extra.das"), "// extra\n")
+        remove(path_join(ugly, "program.layout.txt"))
+        for (verify in [false, true]) {
+            t |> equal(verify ? build_import(root, ["--verify-ugly", ugly], out) : build_import(root, args, out), 1, out)
+            t |> success(out |> contains("{ugly}/a.das.inc: sha256 ") && out |> contains(", ports/puredoom-readable/ugly/doom.sha256 holds "), out)
+            t |> success(out |> contains("{ugly}/extra.das: not in ports/puredoom-readable/ugly/doom.sha256"), out)
+            t |> success(out |> contains("{ugly}/program.layout.txt: missing; ports/puredoom-readable/ugly/doom.sha256 lists it"), out)
+        }
+        t |> success(!fexist(path_join(root, "doom/work/source")) && !fexist(built), "no tool ran, no folder made")
+        mkdir_rec(built)
+        fwrite(path_join(built, "stale.txt"), "stale\n")
+        t |> equal(build_import(root, args, out), 1, out)
+        t |> success(out |> contains("build_import: {built} holds files; the folder is built into an empty or new one"), out)
+        t |> equal(build_import(root, ["--folder", "chibicc", "--to", built, "--ugly", ugly], out), 1, out)
+        t |> success(out |> contains("--ugly <dir> is given for puredoom-readable and only for it"), out)
+        t |> equal(build_import(root, ["--folder", "lua", "--to", built], out), 1, out)
+        t |> equal(build_import(root, ["--folder"], out), 2, out)
+        t |> equal(build_import(root, array<string>(), out), 2, out)
+    }
+    t |> run("regen.sh takes two new or empty folders and refuses any other command line before it writes") @(t : T?) {
+        var out : string
+        let script = get_full_file_name("ports/puredoom-readable/ugly/regen.sh")
+        t |> equal(run_and_capture(["bash", script], out, 60.0), 2, out)
+        t |> equal(run_and_capture(["bash", script, script, "x"], out, 60.0), 2, out)
+        t |> success(out |> contains("regen: {script} is not a new or empty folder"), out)
+    }
+}
