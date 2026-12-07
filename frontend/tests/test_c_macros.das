@@ -182,6 +182,9 @@ def test_called_parameter(t : T?) {
     let lib <- [("lib/l.h", "#define LC(c) c\n")]
     t |> equal(marks_of("#include <l.h>\n" + defs + "#define W(a) ADD1(LC(a))\nint h(int i) \{ return W(i); \}", lib), "binadd W(i)#0 | i @0.0 | T W(a) main.c:6 [1] #define W(a) ADD1(LC(a))")
     t |> equal(marks_of("#include <l.h>\n" + defs + "#define OUT(e) (e)\nint h(void) \{ return OUT(ADD1(LC(2))); \}", lib), "binadd OUT(ADD1(LC(2)))#0 @0.0 | T OUT(e) main.c:6 [1] #define OUT(e) (e)")
+    // an argument in the source that ends with the `)` of such a call, or starts with its name: no copy
+    t |> equal(marks_of("#include <l.h>\n" + defs + "#define W(a) ADD1(a)\nint h(void) \{ return W(1 + LC(3)) + W(LC(3) + 1); \}", lib),
+               "binadd W(1 + LC(3))#0 | binadd W(LC(3) + 1)#1 | T W(a) main.c:6 [1] #define W(a) ADD1(a)")
 }
 
 [test(description = "a call whose body starts with a parameter called takes no mark, nor does the call its argument names, as Dumper A finds no spelling of the body's first token; a body that starts with `(` keeps its marks")]

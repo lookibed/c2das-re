@@ -105,7 +105,10 @@ In `#define APPLY3(f, x) (ADD1(f(x)) + ADD1(f(0)))` neither `ADD1` is marked; `A
 starts with `(` and ends with the `)` of `(x)` after `)`, so it keeps its marks. An argument read
 from the pooled text counts as spelled. The same holds for the ends of a call's own body, outermost or
 nested (`body_ends_known`): `CALL(g, 2)` of `#define CALL(f, x) f(x)`, a body starting with `va_arg`
-of the system's `<stdarg.h>`, takes no mark; `(f(x))` keeps them.
+of the system's `<stdarg.h>`, takes no mark; `(f(x))` keeps them. A copy is marked only of an argument whose
+ends are both spelled (`copies_of`), and an argument written in the source whose last token is the `)`
+of a call of a macro defined outside the program's files has no spelled end: `WRAP(1 + INT32_C(3))`
+keeps its own mark but no copy, and `ADD1(x)` in its body takes none.
 
 ## 143. A number in a type {#c-macros-numbers}
 

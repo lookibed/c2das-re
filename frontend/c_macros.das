@@ -4,6 +4,7 @@ options indenting = 4
 module c_macros public
 
 require strings
+require math
 require daslib/strings_boost
 require c_types public
 require pp_record public
@@ -47,6 +48,32 @@ def private calls_system(var r : CTypes; unit : CUnit; h, next : PpHeld) : bool 
     return m >= 0 && pp.macros[m].function_like && (pp.macros[m].file < 0 || !c_in_program(r, unit, pp.files[pp.macros[m].file].name))
 }
 
+// whether the group the first `(` at or after byte `start` of `text` opens closes at the text's last
+// byte other than a blank
+def private closes_text(text : array<uint8>; start : int) : bool {
+    var end = length(text) - 1
+    while (end >= 0 && (text[end] == ' 'u8 || text[end] == '\t'u8 || text[end] == '\n'u8 || text[end] == '\r'u8)) {
+        end--
+    }
+    var nest = 0
+    var opened = false
+    var at = max(start, 0)
+    while (at <= end) {
+        let c = int(text[at])
+        if (c == '(') {
+            nest++
+            opened = true
+        } elif (c == ')' && opened) {
+            nest--
+            if (nest == 0) {
+                return at == end
+            }
+        }
+        at++
+    }
+    return false
+}
+
 // whether the first (`last` false) or the last token of argument `k` of call `call` is spelled once
 // every parameter in the way is followed, as Dumper A's `spelled_end` tells: not for an empty
 // argument, one that starts with a parameter called or a call of a macro defined outside the
@@ -58,10 +85,15 @@ def private arg_end_known(var r : CTypes; unit : CUnit; call, k : int; last : bo
     let arg & = unsafe(pp.expansion.call_args[c.first_arg + k])
     return false if (arg.text == PpArgText.empty || arg.len == 0 || depth > 16)
     if (arg.text == PpArgText.source) {
-        // a call of a macro defined outside the program's files at the argument's first token
+        // a call of a macro defined outside the program's files at the argument's first token, or
+        // whose `)` is its last
+        var inscope text : array<uint8>
+        if (last) {
+            pp_call_arg_text(pp, call, k, text)
+        }
         for (c2 in pp.expansion.calls) {
             let outside = c2.parent < 0 && c2.arg_of == call && c2.arg_k == k && pp.macros[c2.macro].function_like && pp.macros[c2.macro].file >= 0 && !c_in_program(r, unit, pp.files[pp.macros[c2.macro].file].name)
-            return false if (outside && !last && c2.name.offset == arg.from)
+            return false if (outside && (last ? closes_text(text, c2.name.offset - arg.from) : c2.name.offset == arg.from))
         }
         return true
     }
@@ -566,7 +598,9 @@ def private copies_of(var r : CTypes; var p : CParser; n : int) : array<int3> {
     let parent = empty(mk.spans) ? int2(-1, -1) : mk.spans[length(mk.spans) - 1]
     pp_each_copy(p.unit.pp, first) $(call, k) {
         let not_topmost = parent.x >= 0 && all_copies(p, parent.x, parent.y, call, k)
-        return if (call < 0 || kind_of(r, p.unit, call) != C_MARK_FN || !all_copies(p, node.tok, node.last, call, k) || not_topmost)
+        // Dumper A marks a copy only of an argument whose ends are spelled
+        let unspelled = call >= 0 && (!arg_end_known(r, p.unit, call, k, false, 0) || !arg_end_known(r, p.unit, call, k, true, 0))
+        return if (call < 0 || kind_of(r, p.unit, call) != C_MARK_FN || !all_copies(p, node.tok, node.last, call, k) || not_topmost || unspelled)
         // the copy spans the whole argument, as Dumper A matches a copy from the argument's first token to its last
         let wider = (node.tok > 0 && all_copies(p, node.tok - 1, node.tok - 1, call, k)) || (node.last + 1 < length(p.unit.toks) && all_copies(p, node.last + 1, node.last + 1, call, k))
         return if (wider)
