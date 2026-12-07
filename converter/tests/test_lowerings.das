@@ -1047,6 +1047,18 @@ def p2_enum_fixtures(t : T?) {
         has_text(t, text, "p[int(t)]")
         has_text(t, text, "fixed_array(neg.N_HIGH, enum_from_int(type<neg>, 0))")
     }
+    t |> run("an object-like macro named like a parameter, a local, a global, an enumerator or a function of the unit is spelled by its value, never by a name das resolves to that declaration: inside the body that defines it, after an `#undef`, and in a later function whose parameter has the name, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "macro_name_clash", text)
+        has_text(t, text, "def private macro_name_clash__f_param(n : int) : int \{\n    return 5\n")
+        t |> equal(text |> find("let private g = ") < 0, true, text)
+    }
+    t |> run("a double or float converted into an enum with an unsigned underlying type goes through `uint`, as C converts to that type: 3e9 by a cast, an implicit conversion, a static, a return, an argument, a ternary, `+=` and `*=`; a signed enum, integer and `_Bool` sources and the enum read back as a double, as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "enum_float_unsigned", text)
+        has_text(t, text, "enum_from_int(type<U>, int(uint(c_volatile_load(enum_float_unsigned__d))))")
+        has_text(t, text, "enum_from_int(type<S>, int(c_volatile_load(enum_float_unsigned__dn)))")
+    }
     t |> run("two functions' block enums of one tag are each block's own enum") @(t : T?) {
         converts(t, "same_tag", "static int f(void) \{ enum e \{ A = 1 \}; return A; \}\nstatic int g(void) \{ enum e \{ B = 2 \}; return B; \}\nint main(void) \{ return f() + g(); \}\n")
         var out : string
