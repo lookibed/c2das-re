@@ -236,6 +236,15 @@ def test_body_names_redefined(t : T?) {
                "binadd HM(3)#0 | 3 @0.0 | 7 =HK | 7 =HK | T HM(x) ./q.h:1 [1] #define HM(x) ((x) + HK)")
 }
 
+[test(description = "a function-like call of a name the unit's end leaves undefined takes no mark, nor does the outermost call where one is written outside every body, as Dumper A finds no definition of it; a name defined again keeps its marks")]
+def test_name_undefined_at_end(t : T?) {
+    t |> equal(marks_of("#define F(x) ((x) + 1)\nint a(void) \{ return F(10); \}\n#undef F\n"), "")
+    t |> equal(marks_of("#define F(x) ((x) + 1)\nint a(void) \{ return F(10); \}\n#undef F\n#define F(x) ((x) + 2)\n"), "binadd F(10)#0 | 10 @0.0 | T F(x) main.c:1 [1] #define F(x) ((x) + 1)")
+    // the call is written in another call's argument: neither takes a mark; written in a body: the outer one keeps its marks
+    t |> equal(marks_of("#define F(x) ((x) + 1)\n#define G(x) ((x) * 2)\nint a(void) \{ return G(F(1)); \}\n#undef F\n"), "")
+    t |> equal(marks_of("#define F(x) ((x) + 1)\n#define G(x) (F(x) * 2)\nint a(void) \{ return G(1); \}\n#undef F\n"), "binmul G(1)#0 | 1 @0.0 | T G(x) main.c:2 [1] #define G(x) (F(x) * 2)")
+}
+
 [test(description = "a parameter whose count meets a call of a function-like macro defined outside the program's files is not counted, as Dumper A gives up there: in the body, or through a macro the body calls with it")]
 def test_uses_meet_system_call(t : T?) {
     let lib = [("lib/l.h", "#define LMAX(a, b) ((a) > (b) ? (a) : (b))\n")]

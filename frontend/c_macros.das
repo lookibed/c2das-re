@@ -26,7 +26,9 @@ def private enclosing(pp : Preprocessor; call : int) : int {
 
 // what the C-IR names of call `call`: a function-like macro it marks, an object-like macro, or
 // nothing - a call of a directive's line, of a macro defined outside the program's files or
-// written outside them, a function-like call below an outermost object-like one
+// written outside them, a function-like call below an outermost object-like one, one of a name
+// the unit's end leaves undefined or in an outermost call where such a call is written outside
+// every body (Dumper A finds no definition of it)
 [arch(at="ARCHITECTURE_MACROS.md#c-macros-runs")]
 def private call_kind(var r : CTypes; unit : CUnit; call : int) : int {
     let pp & = unsafe(unit.pp)
@@ -36,7 +38,7 @@ def private call_kind(var r : CTypes; unit : CUnit; call : int) : int {
     let top & = unsafe(pp.expansion.calls[c.outer].name)
     return 0 if (mac.file < 0 || top.file < 0 || !c_in_program(r, unit, pp.files[mac.file].name) || !c_in_program(r, unit, pp.files[top.file].name))
     return C_MARK_OBJECT if (!mac.function_like)
-    return 0 if (!pp.macros[pp.expansion.calls[c.outer].macro].function_like)
+    return 0 if (!pp.macros[pp.expansion.calls[c.outer].macro].function_like || !pp_defined(pp, mac.name) || key_exists(r.macro_marks.undefined_outer, c.outer))
     return pp_macro_markable(pp, c.macro) ? C_MARK_FN : 0
 }
 
@@ -249,10 +251,16 @@ def c_macros_open(var r : CTypes; var p : CParser) {
     mk.named_in |> clear()
     mk.site_call |> clear()
     mk.unknown |> clear()
+    mk.undefined_outer |> clear()
     mk.sites = 0
     return if (p.unit.pp.expansion == null)
     var pp & = unsafe(p.unit.pp)
     mk.on = true
+    for (c in pp.expansion.calls) {
+        if (c.parent < 0 && pp.macros[c.macro].function_like && !pp_defined(pp, pp.macros[c.macro].name)) {
+            mk.undefined_outer |> insert(c.outer)
+        }
+    }
     mk.kinds |> resize(length(pp.expansion.calls))
     for (i in range(length(mk.kinds))) {
         mk.kinds[i] = -1

@@ -26,7 +26,11 @@ writes the call (`SQ(SQ(x))`). A call the C-IR may mark is a function-like macro
 program and written in one (the outermost call's
 name; `c_in_program`: under the program root, not under the own headers' folder), outside a
 directive's line; a function-like call whose outermost call is an object-like macro's is none, as
-Dumper A follows no expansion below an outermost object-like one (`#define NINE SQ(3)`). The runs are kept by their stretch and per call. The calls of one stretch are
+Dumper A follows no expansion below an outermost object-like one (`#define NINE SQ(3)`). A
+function-like call of a name the unit's end leaves undefined (`#undef F` after `F(10)`, no
+`#define F` after it) is none, nor is any call of an outermost call where such a call is written
+outside every body (`G(F(1))`), as libclang refers such an expansion to no definition and Dumper A
+finds none; a call of it a body writes leaves the call around it marked. The runs are kept by their stretch and per call. The calls of one stretch are
 listed outermost first, as Dumper A lists them: a call before the calls nested in it (through
 `parent` or `arg_of`), and of two calls nested in one call, a call its body writes before a call
 its argument writes, else the one read first. A unit read with no macro expansion (a preprocessed
