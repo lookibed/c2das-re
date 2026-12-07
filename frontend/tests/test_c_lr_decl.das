@@ -416,6 +416,8 @@ def test_lr_decl_equals_rd(t : T?) {
     compare(t, texts, "rows")
     var inscope msvc <- ["size_t n;"]
     compare(t, msvc, "msvc", true)
+    var inscope type_args <- [for (text in TYPE_ARG_ROWS); text]
+    compare(t, type_args, "type-arg")
 }
 
 [test(description = "the nesting-bound inputs test_c_parse_decl.das builds: the LR declaration entry's result equals the RD parser's")]
@@ -463,6 +465,14 @@ def test_lr_decl_scopes(t : T?) {
         t |> equal(steps(c._0, c._1, true), steps(c._0, c._1, false), c._0)
     }
 }
+
+// a type-argument attribute holding a bad byte or not closed, whose argument the attribute's error
+// path reads as a type name: well formed, malformed, with a typedef name, and with a tag
+let private TYPE_ARG_ROWS = fixed_array(
+    "int x __attribute__((vec_type_hint(int), @));", "int x __attribute__((vec_type_hint(int @)));",
+    "int x __attribute__((vec_type_hint(T *), @));", "int x __attribute__((preferred_type(struct S), @));",
+    "int x __attribute__((vec_type_hint(@)));", "int x __attribute__((vec_type_hint(int)", "int x __attribute__((vec_type_hint(",
+    "int x __attribute__((vec_type_hint(int (*)(int)), @));", "int x __attribute__((vec_type_hint(T T), @));")
 
 // the inputs read through the preprocessor: the `#embed` declarations of test_c_inits.das and their
 // neighbours - `hi.bin` holds "hi!", `one.bin` "h" - and pragma annotations among the specifiers

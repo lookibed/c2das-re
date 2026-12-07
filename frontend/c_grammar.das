@@ -843,7 +843,18 @@ def private lr_assignment_at(var cp : CParser) : int {
     return n
 }
 
+//! the type name at the RD parser's cursor in `cp`, read by the LR grammar's own parser over it, as
+//! `c_lr_type_name` reads it
+def private lr_type_name_at(var cp : CParser) : int {
+    var inner : CLrParser
+    inner.lexer.cp <- cp
+    let n = c_lr_type_name(inner)
+    cp <- inner.lexer.cp  // nolint:PERF030 - cp was moved into inner above and holds nothing
+    return n
+}
+
 [init]
 def private c_lr_entries_init() {
     c_lr_assignment_at = @@lr_assignment_at
+    c_lr_type_name_at = @@lr_type_name_at
 }

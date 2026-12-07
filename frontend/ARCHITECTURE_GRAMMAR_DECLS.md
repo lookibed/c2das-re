@@ -117,4 +117,6 @@ without it. An attribute's assignment-expression arguments are read by the LR gr
 through `c_lr_assignment_at`: `c_grammar.das` sets it at module init to a second LR parser that
 takes the RD parser's state over by move for the argument and hands it back, so the argument sees
 the bindings the declaration made so far, as `c_assignment` does. A type-argument attribute's
-argument is still read by the RD parser's `c_type_name` - the attribute's one bridge left.
+argument goes the same way through `c_lr_type_name_at` to `c_lr_type_name`, which reads the type
+names its grammar does not yet read through the RD parser's `c_type_name`
+(`ARCHITECTURE_GRAMMAR.md#c-lr-types`).

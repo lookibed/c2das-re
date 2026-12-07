@@ -689,6 +689,10 @@ def private cp_kind(cp : CParser; ahead : int = 0) : int => cp.unit.toks[min(cp.
 //! an attribute's arguments are read through it (`ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-attributes`).
 var c_lr_assignment_at : function<(var cp : CParser) : int>
 
+//! The LR grammar's type-name entry at the RD parser's cursor, set by `c_grammar.das`: a
+//! type-argument attribute's argument is read through it (`ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-attributes`).
+var c_lr_type_name_at : function<(var cp : CParser) : int>
+
 //! clang 22's generated `CLANG_ATTR_TYPE_ARG_LIST`, as the RD parser holds it
 let private ATTR_TYPE_ARGS <- {
     "Owner", "Pointer", "contained_type", "iboutletcollection", "preferred_name", "preferred_type",
@@ -756,7 +760,7 @@ def private skip_strings(var cp : CParser) {
 //! the arguments of attribute `name` (`written` as spelled), as the RD parser's `attribute_arguments`
 def private attribute_arguments(var cp : CParser; name, written : string) {
     if (key_exists(ATTR_TYPE_ARGS, name)) {
-        c_type_name(cp)
+        invoke(c_lr_type_name_at, cp)
         if (!cp.failed && cp_kind(cp) == int(CTok.UNKNOWN)) {
             cp_stop(cp, "expected ')'")
         }
