@@ -254,6 +254,12 @@ def private matches_native(t : T?; name : string; flags : array<string>) {
     t |> equal(join([for (ln in split(have, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n"), want)
 }
 
+[test(description = "the value of a C library function redeclared with another integer result through Dumper C - an initializer, an assignment, an argument, `&`, a comparison, two values of one function and of two, beside a direct call - is Dumper A's static wrapper: the C-IR Dumper A's byte for byte, the das as the native build", timeout = 600)]
+def test_dumper_c_library_values(t : T?) {
+    t |> equal(both_dumpers("converter/tests/fixtures/library_values.c", DumpInputs()), "")
+    matches_native(t, "library_values")
+}
+
 [test(description = "every integer type's minimum through Dumper C - a wide character constant, `-2147483647 - 1`, a cast of `0x80000000`, LLONG_MIN, an enumerator, a static initializer, a case label, a wide character case label - converts to das that compiles and prints what the native build prints", timeout = 600)]
 def test_dumper_c_int_minimums(t : T?) {
     matches_native(t, "int_minimums")

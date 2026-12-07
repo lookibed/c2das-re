@@ -126,8 +126,12 @@ declaration, and keeps its own, and another integer result (`int strlen(char *)`
 types each call by the library's result converted to the declared one (`IntegralCast`) until a
 definition of the name, which makes it the program's function, as Dumper A erases it there. A
 prototype with other parameters (a data pointer for a data pointer aside) or another result than
-one integer for another is refused, as Dumper A refuses it; so is the value of a function
-redeclared with another result other than as a callee. A block declaration of one binds the
+one integer for another is refused, as Dumper A refuses it. The value of a function redeclared
+with another integer result, other than as a callee, is Dumper A's static wrapper of the declared
+type (`library_wrapped`): `<tu>__<name>__fn`, its C name `<name>__fn` free among the file-scope
+names, made at the first value and appended to the declarations there, parameters `a0..`, its body
+returning the library's call converted; a redeclaration without a prototype refuses the value, as
+Dumper A refuses it. A block declaration of one binds the
 library's function with no declaration of its own, as Dumper A binds clang's implicit one, and
 is refused with another type (`c_library_kept`); a file-scope object of a library function's name,
 not `static`, is clang's error, as clang declares the function first; a `static` one declares no

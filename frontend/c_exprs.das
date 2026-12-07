@@ -1836,6 +1836,43 @@ def private va_builtin_bound(var r : CIr; sym : int; name : string) {
     r.ids[sym] = CId(t = proto, is_function = true, proto = true, old_style = -1, builtin = true, va_builtin = true)
 }
 
+// the value of C library function `sym` (`id`) the unit redeclares with another integer result,
+// taken at token `tok`: a static wrapper of the declared type, `<name>__fn` free among the file-scope
+// names, made once at the first value and appended to the unit's declarations there, whose body
+// returns the library's result converted as a call converts it, as Dumper A writes it; false with
+// the error set for a redeclaration without a prototype, which Dumper A refuses
+[arch(at="ARCHITECTURE_SUBSET.md#c-subset-library")]
+def private library_wrapped(var r : CIr; var p : CParser; sym : int; id : CId; tok : int) : bool {
+    let name = c_symbol_text(p.unit, sym)
+    if (key_exists(r.library_unprototyped, sym)) {
+        c_refuse(r, p, tok, "the value of '{name}', declared without a prototype and with another result than the C library's,")
+        return false
+    }
+    return true if (key_exists(r.library_wrappers, sym))
+    let place = p.unit.toks[tok]
+    let at = CirLoc(file = c_file_name(p.unit, place.read_file), line = place.read_line, col = place.col)
+    let c_name = free_name(r.file_scope_names, "{name}__fn")
+    let wrapper = "{r.tu_prefix}__{c_name}"
+    r.library_wrappers[sym] = wrapper
+    let ret = r.pool[unq(r, id.t)].ret
+    var inscope params := r.pool[unq(r, id.t)].params
+    var fn = new CirDecl(k = "func", name = wrapper, c_name = c_name, t = c_types_use(r, id.t), is_static = true, loc = at)
+    var call = new CirExpr(e = "call", t = r.library_results[sym], fn = new CirExpr(e = "ref", t = id.t, name = empty(id.name) ? name : id.name))
+    fn.params |> reserve(length(params))
+    call.args |> reserve(length(params))
+    for (idx, q in count(), params) {
+        fn.params |> push(CirParam(name = "a{idx}", t = c_types_use(r, q)))
+        call.args |> push(new CirExpr(e = "ref", t = q, name = "a{idx}"))
+    }
+    var result = new CirExpr(e = "cast", t = ret, cast_kind = "IntegralCast", a = call)
+    c_exprs_use(r, result)
+    var body = new CirStmt(s = "compound", loc = at)
+    body.body |> push(new CirStmt(s = "return", loc = at, e = result))
+    fn.body = body
+    r.tu.decls |> push(fn)
+    return true
+}
+
 // a reference to identifier `sym` at token `tok`: the variable or function it names, its declared
 // type; a builtin of `BUILTIN_FUNCTIONS` or `VA_BUILTINS`, typed `<builtin fn type>`, only as a `callee`
 def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : bool = false) : CirExpr? {
@@ -1877,8 +1914,7 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     if (id.builtin && !callee) {
         c_refuse(r, p, tok, "the builtin '{name}' other than as a callee")
         return null
-    } elif (!callee && key_exists(r.library_results, sym)) {
-        c_refuse(r, p, tok, "the C library function '{name}' redeclared with another result, other than as a callee")
+    } elif (!callee && key_exists(r.library_results, sym) && !library_wrapped(r, p, sym, id, tok)) {
         return null
     } elif (!id.is_function && (starts_with(name, "__start_") || starts_with(name, "__stop_")) && !key_exists(r.defined_names, name)) {
         c_refuse(r, p, tok, "the section bound '{name}', which the linker defines,")
@@ -1886,7 +1922,9 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     } elif (id.enum_t >= 0) {
         return new CirExpr(e = "enum_ref", t = id.t, enum_t = id.enum_t, item = name, trait_v = uint64(id.enum_v))
     }
-    var x = new CirExpr(e = "ref", t = id.builtin ? c_builtin_fn_type(r) : id.t, name = empty(id.name) ? name : id.name)
+    let own = empty(id.name) ? name : id.name
+    let wrapper = !callee && key_exists(r.library_results, sym) ? r.library_wrappers?[sym] ?? own : own
+    var x = new CirExpr(e = "ref", t = id.builtin ? c_builtin_fn_type(r) : id.t, name = wrapper)
     x.vol = is_volatile(r, id.t)
     // what the object is, by the node (two objects in scope can share a C-IR name), set for every
     // node, so one at a freed node's address never reads that node's

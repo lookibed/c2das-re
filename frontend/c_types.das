@@ -163,6 +163,8 @@ struct CTypes {
     prototyped : table<int; bool>   //!< such a name whose function type has a prototype
     library_functions : table<int; int2>    //!< a function the own headers declare: its declaration and init-declarator
     library_results : table<int; int>       //!< a C library function the unit redeclares with another integer result, to the library's result type
+    library_unprototyped : table<int>       //!< such a function whose redeclaration has no prototype
+    library_wrappers : table<int; string>   //!< such a function whose value the unit takes, to the C-IR name of its wrapper (`library_wrapped`)
     unit_items : int                //!< the unit's first external declaration
     fold_type : function<(var b : CTypes; var p : CParser; n : int; var v : int64&; var t : int&) : bool> //!< the same with the expression's pool type, unqualified; null for none
     tag_type : function<(var b : CTypes; var p : CParser; n : int) : int> //!< a struct, union or enum specifier's pool type (`c_records.das`); null for none
@@ -277,6 +279,8 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.prototyped |> clear()
     b.library_functions |> clear()
     b.library_results |> clear()
+    b.library_unprototyped |> clear()
+    b.library_wrappers |> clear()
     b.unit_items = -1
     b.aligned_spelled = -1
     b.opaque |> clear()
@@ -1290,6 +1294,9 @@ def c_library_redeclared(var b : CTypes; var p : CParser; sym, own, lib : int; p
     c_types_use(b, lib)
     if (ret_o != ret_l) {
         b.library_results[sym] = ret_l
+        if (!proto) {
+            b.library_unprototyped |> insert(sym)
+        }
     }
     return true
 }

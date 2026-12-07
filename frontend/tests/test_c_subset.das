@@ -510,8 +510,12 @@ def test_library_redeclarations(t : T?) {
     t |> equal(subset_of("int strlen(char *); int f(char *s) \{ return strlen(s); \}"),
                "strlen:fn(char*)(:char*) ; f:fn(char*)(s:char*) ; return IntegralCast<int>(call<unsigned long>(FunctionToPointerDecay<fn(char*)*>(strlen); LValueToRValue<char*>(s)))")
     // spec: docs/c-ir-spec.md:19 - Dumper A fails closed on these redeclarations (probes l05_abs_long, l18_printf_nonvar, l21_free_fnptr,
-    // l22_abs_two, l23_abs_double); the value of `strlen` below Dumper A lowers through a wrapper today (probe l19_strlen_fnptr), owed
-    t |> equal(subset_of("int strlen(char *); int (*p)(char *) = strlen;"), "error: t.c:1:40: the C library function 'strlen' redeclared with another result, other than as a callee is not typed yet")
+    // l22_abs_two, l23_abs_double)
+    t |> equal(subset_of("int strlen(char *); int (*p)(char *) = strlen;"), "strlen:fn(char*)(:char*) ; t__strlen__fn:fn(char*)(a0:char*) ; return IntegralCast<int>(call<unsigned long>(strlen; a0)) ; p:fn(char*)*=FunctionToPointerDecay<fn(char*)*>(t__strlen__fn)")
+    t |> equal(subset_of("int strlen__fn; int strlen(char *); int (*p)(char *) = strlen; int (*q)(char *) = strlen; int f(void) \{ return strlen(\"x\"); \}"),
+               "strlen__fn:int ; strlen:fn(char*)(:char*) ; t__strlen__fn1:fn(char*)(a0:char*) ; return IntegralCast<int>(call<unsigned long>(strlen; a0)) ; p:fn(char*)*=FunctionToPointerDecay<fn(char*)*>(t__strlen__fn1) ; q:fn(char*)*=FunctionToPointerDecay<fn(char*)*>(t__strlen__fn1) ; f:fn()() ; return IntegralCast<int>(call<unsigned long>(FunctionToPointerDecay<fn(char*)*>(strlen); ArrayToPointerDecay<char*>(str<char[2]>)))")
+    // spec: docs/c-ir-spec.md:19 - Dumper A fails closed on the value of a library function redeclared without a prototype (probe l32_kr_other_value)
+    t |> equal(subset_of("int strlen(); int (*p)() = strlen;"), "error: t.c:1:28: the value of 'strlen', declared without a prototype and with another result than the C library's, is not typed yet")
     t |> equal(subset_of("int abs(long);"), "error: t.c:1:5: 'abs' declared with other parameters than the C library's is not typed yet (C99 6.2.7; Dumper A does not lower it)")
     t |> equal(subset_of("static int strcmp(); int f(void) \{ return strcmp(); \}"), "t__strcmp:fn()() ; f:fn()() ; return call<int>(FunctionToPointerDecay<fn()*>(t__strcmp); )")
 }
