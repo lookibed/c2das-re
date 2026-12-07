@@ -174,6 +174,7 @@ struct CTypes {
     statement_value : function<(var b : CTypes; var p : CParser; n : int) : bool> //!< a statement expression's compound statement built for the errors clang raises in it (`c_ir.das`), as the expression's value is not typed yet; null for none
     opaque : table<int; COpaque>            //!< the records Dumper A writes as an opaque one (a `va_list`, glibc's `jmp_buf`): what the table holds for each
     va_record : int                         //!< the opaque `va_list` record, -1 until the unit names `__builtin_va_list`
+    va_sugar : int                          //!< msvc's `__builtin_va_list` entry over `char *` (`C_SUGAR_VA_LIST`), -1 under linux or until the unit names it
     jmp_record : int                        //!< the opaque `jmp_buf` record glibc's `struct __jmp_buf_tag` is, -1 until it is built
     fn_variadic : bool                      //!< the function being read takes `...`
     aligned_spelled : int                   //!< 1 when the unit spells an `aligned` attribute or `_Alignas`, 0 when not, -1 before the unit is scanned
@@ -280,6 +281,7 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.aligned_spelled = -1
     b.opaque |> clear()
     b.va_record = -1
+    b.va_sugar = -1
     b.jmp_record = -1
     b.fn_variadic = false
     b.alignof_read |> clear()
@@ -439,6 +441,9 @@ def private canonical_parts(var b : CTypes; t : CirType) : int {
 //! The `sugar_of` of a `typeof` entry.
 let C_SUGAR_TYPEOF = -2
 
+//! The `sugar_of` of msvc's `__builtin_va_list` entry.
+let C_SUGAR_VA_LIST = -4
+
 //! The pool entry naming pool type `to` by the typedef name of symbol `sugar`, or by a `typeof` for
 //! `C_SUGAR_TYPEOF`: a copy of `to`'s type with `to`'s qualifiers, its `unqualified` `to`'s, so
 //! every identity test through `unqualified` takes it for `to`; one entry per name and type.
@@ -547,8 +552,8 @@ def c_types_use(var b : CTypes; pt : int) : int {
     let canonical = c_canonical(b, pt)
     if (canonical != pt) {
         // a typedef or `typeof` entry, or a type over one, is written as its canonical type, but
-        // where its spelling names glibc's record in an array of one
-        let idx = jmp_named(b, pt, true) ? spelled_use(b, pt, true) : c_types_use(b, canonical)
+        // where its spelling names msvc's `va_list` or glibc's record in an array of one
+        let idx = c_va_named(b, pt) ? c_types_use(b, b.va_record) : va_held(b, pt) ? va_parts_use(b, pt) : jmp_named(b, pt, true) ? spelled_use(b, pt, true) : c_types_use(b, canonical)
         b.used[pt] = idx
         return idx
     }
@@ -633,6 +638,49 @@ def private spelled_use(var b : CTypes; x : int; top : bool) : int {
     return parts_use(b, w, !named_array)
 }
 
+//! Whether pool type `x` is msvc's `va_list` as Dumper A spells it: qualifiers and typedef names
+//! at its top lead to the `__builtin_va_list` entry, no `typeof` among them.
+[arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-va-list")]
+def c_va_named(b : CTypes; x : int) : bool {
+    return false if (b.va_sugar < 0)
+    var w = x
+    while (w >= 0 && w != b.va_sugar && b.sugar_of[w] != C_SUGAR_TYPEOF) {
+        w = b.written[w]
+    }
+    return w >= 0 && w == b.va_sugar
+}
+
+// whether pool type `x` is a pointer, an array or a function one part of which is msvc's `va_list`
+// or holds it
+[arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-va-list")]
+def private va_held(b : CTypes; x : int) : bool {
+    return false if (b.va_sugar < 0)
+    assume t = b.pool[x]
+    if (t.k == "ptr") {
+        return c_va_named(b, t.to) || va_held(b, t.to)
+    } elif (t.k == "array") {
+        return c_va_named(b, t.elem) || va_held(b, t.elem)
+    } elif (t.k == "func") {
+        for (q in t.params) {
+            return true if (c_va_named(b, q) || va_held(b, q))
+        }
+        return c_va_named(b, t.ret) || va_held(b, t.ret)
+    }
+    return false
+}
+
+// the table index of pool type `x` that `va_held`: a pointer to msvc's `va_list` or an array of
+// them is Dumper A's own refusal; any other is built from its parts' uses, a `va_list` one the record
+[arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-va-list")]
+def private va_parts_use(var b : CTypes; x : int) : int {
+    assume t = b.pool[x]
+    if ((t.k == "ptr" && c_va_named(b, t.to)) || (t.k == "array" && c_va_named(b, t.elem))) {
+        opaque_refused(b, "a pointer to a `va_list` or an array of them")
+        return c_types_use(b, c_canonical(b, x))
+    }
+    return parts_use(b, x, false)
+}
+
 // the pool type Dumper A reads pool type `pt`'s spelling as, where the spelling carries an opaque
 // record; -1 for any other type, the record itself included, and -1 with the error set for a shape
 // whose spelling the builder does not read as Dumper A does
@@ -692,9 +740,10 @@ def c_make_opaque(var b : CTypes; pt : int; name : string; size, align : int; fi
 //! The pool type clang's `__builtin_va_list` names (`va_builtin`).
 def c_va_builtin(var b : CTypes) : int => va_builtin(b)
 
-// the pool type clang's `__builtin_va_list` names: the opaque `va_list` record of `unsigned long
-// long words[3]` (24 bytes) under linux, where the type is `struct __va_list_tag[1]` and so an
-// array of one record, and of `words[1]` (8 bytes) under msvc, where it is a `char *` held whole
+// the pool type clang's `__builtin_va_list` names: under linux the array of one opaque `va_list`
+// record of `unsigned long long words[3]` (24 bytes), clang's `struct __va_list_tag[1]`; under
+// msvc an entry over clang's `char *` (`C_SUGAR_VA_LIST`), which the table writes as the opaque
+// record of `words[1]` (8 bytes)
 [arch(at="ARCHITECTURE_SUBSET.md#c-subset-va")]
 def private va_builtin(var b : CTypes) : int {
     let msvc = b.tu.target.long_w != 64
@@ -710,7 +759,10 @@ def private va_builtin(var b : CTypes) : int {
         layout.offsets |> push(0l)
         b.layouts[b.va_record] <- layout
     }
-    return msvc ? b.va_record : array_of(b, b.va_record, 1)
+    if (msvc && b.va_sugar < 0) {
+        b.va_sugar = c_sugared(b, C_SUGAR_VA_LIST, pointer(b, c_builtin(b, "char")))
+    }
+    return msvc ? b.va_sugar : array_of(b, b.va_record, 1)
 }
 
 // the table index of opaque record `pt` (`COpaque`): Dumper A builds it from its field's type,

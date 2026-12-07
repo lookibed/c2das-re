@@ -95,6 +95,17 @@ def private is_bool(r : CIr; t : int) : bool => r.pool[t].k == "int" && r.pool[t
 
 def private unq(r : CIr; t : int) : int => r.unqualified[t]
 
+// pool type `t` without its qualifiers, as clang's `getUnqualifiedType` keeps msvc's `va_list` named
+// (`ARCHITECTURE_TYPES_SUGAR.md` section 134); any other type its canonical type
+def private unq_value(r : CIr; t : int) : int {
+    return unq(r, t) if (!c_va_named(r, t))
+    var w = t
+    while (r.quals[w] != 0) {
+        w = r.written[w]
+    }
+    return w
+}
+
 // whether an object of pool type `t` is volatile-qualified, as clang's type says: its own
 // qualifiers, or an array's element's
 def private is_volatile(r : CIr; t : int) : bool {
@@ -167,7 +178,7 @@ def c_rvalue(var r : CIr; var x : CirExpr?) : CirExpr? {
     } elif (k == "array") {
         return cast_node(x, c_pointer(r, r.pool[x.t].elem), "ArrayToPointerDecay")
     } elif (is_lvalue(x)) {
-        return cast_node(x, unq(r, x.t), "LValueToRValue")
+        return cast_node(x, unq_value(r, x.t), "LValueToRValue")
     }
     return x
 }
@@ -1655,16 +1666,20 @@ def private builtin_operands(var r : CIr; p : CParser; name : string; x : CirExp
 
 // argument `a` of a `va_list` builtin in a slot of pool type `slot` (-1 past the lists, where
 // `va_start`'s last named parameter stands as written): linux's list decays to the slot's pointer;
-// msvc's builtins take the list by reference, so it stands as written; null with the error set for
-// a list of another type
+// msvc's builtins take the list by reference, so it stands as written, and clang rejects a const
+// one; null with the error set for a list of another type
 [arch(at="ARCHITECTURE_SUBSET.md#c-subset-va")]
 def private va_list_argument(var r : CIr; p : CParser; var a : CirExpr?; slot, tok : int) : CirExpr? {
     return a if (slot < 0)
-    if (is_ptr(r, slot)) {
+    if (!is_msvc(r.tu.target)) {
         return c_assigned(r, p, a, slot, tok)
     } elif (unq(r, a.t) != unq(r, slot) || !is_lvalue(a)) {
         delete_expr(a)
         c_refuse(r, p, tok, "a `va_list` builtin's argument of other than a `va_list` object")
+        return null
+    } elif ((r.quals[a.t] & C_CONST) != 0) {
+        delete_expr(a)
+        c_reject(r, p, tok, "a `va_list` builtin's argument of a const `va_list`")
         return null
     }
     return a
@@ -1787,7 +1802,7 @@ def private unary(var r : CIr; p : CParser; k : int; var a : CirExpr?; post : bo
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-slots")]
 def private assignment(var r : CIr; p : CParser; k : int; var a, b : CirExpr?; tok : int) : CirExpr? {
     let op = assign_op(k)
-    let t = unq(r, a.t)
+    let t = unq_value(r, a.t)
     if (empty(op)) {
         b = c_assigned(r, p, b, t, tok)
         return null if (b == null)
@@ -2007,6 +2022,12 @@ def private subscript(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? 
     if (!is_ptr(r, ptr)) {
         c_refuse(r, p, node.tok, "a subscript of a value that is no pointer")
         return null
+    } elif (c_va_named(r, ptr)) {
+        // Dumper A takes the left operand for the base only where the table holds a pointer for
+        // it, and msvc's `va_list` is the record there
+        var left = base
+        base = i
+        i = left
     }
     var x = new CirExpr(e = "index", t = r.pool[ptr].to, base = base, i = i)
     x.vol = is_volatile(r, x.t)
@@ -2225,11 +2246,16 @@ def private va_arg(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? {
         list = c_rvalue(r, list)
     }
     let listed = unq(r, list.t)
-    // msvc's list is the record itself; linux's decays, or a parameter holds the pointer
-    let fits = va >= 0 && (listed == va ? is_msvc(r.tu.target) : !is_msvc(r.tu.target) && is_ptr(r, listed) && unq(r, r.pool[listed].to) == va)
+    // msvc's list is a `char *` object; linux's decays, or a parameter holds the pointer
+    let fits = va >= 0 && (is_msvc(r.tu.target) ? listed == unq(r, r.va_sugar) : is_ptr(r, listed) && unq(r, r.pool[listed].to) == va)
     if (!fits) {
         delete_expr(list)
         c_refuse(r, p, node.tok, "a `va_arg` of other than a `va_list`")
+        return null
+    } elif (is_msvc(r.tu.target) && (r.quals[list.t] & C_CONST) != 0) {
+        // msvc's `va_arg` assigns the list
+        delete_expr(list)
+        c_reject(r, p, node.tok, "a `va_arg` of a const `va_list`")
         return null
     }
     if (kind_of(r, t) == "void") {

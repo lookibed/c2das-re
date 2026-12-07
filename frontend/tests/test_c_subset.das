@@ -192,6 +192,31 @@ def test_va_list_msvc(t : T?) {
                "error: t.c:1:85: a `va_list` builtin's argument of other than a `va_list` object is not typed yet")
 }
 
+// probes v01-v10 of the msvc va_list record: Dumper A's C-IR of each, byte for byte (compare/types)
+[test(description = "va_list under msvc is clang's char *: deref, arithmetic, subscript, sizeof, assignment both ways, comparison, typeof of an element and of the list; a node typed va_list is the record in the table, one typed char * or by typeof its canonical type; a subscript's base is the operand the table holds a pointer for")]
+def test_va_list_msvc_char_ptr(t : T?) {
+    t |> equal(subset_of(VA + "int f(int n, ...) \{ va_list ap; typeof(ap[0]) x[2]; x[0] = 1; return x[0]; \}", true),
+               "typedefdecl va_list ; f:fn(int,...)(n:int) ; ap:struct va_list=- ; x:char[2]=- ; expr assign<char>(index<char>(-, -), IntegralCast<char>(1)) ; return IntegralCast<int>(LValueToRValue<char>(index<char>(-, -)))")
+    t |> equal(subset_of(VA + "int f(int n, ...) \{ va_list ap; __builtin_va_start(ap, n); char c = *ap; __builtin_va_end(ap); return c; \}", true),
+               "typedefdecl va_list ; f:fn(int,...)(n:int) ; ap:struct va_list=- ; expr call<void>(FunctionToPointerDecay<fn(struct va_list,...)*>(__builtin_va_start); ap, n) ; c:char=LValueToRValue<char>(deref<char>(LValueToRValue<struct va_list>(ap))) ; expr call<void>(FunctionToPointerDecay<fn(struct va_list)*>(__builtin_va_end); ap) ; return IntegralCast<int>(LValueToRValue<char>(c))")
+    t |> equal(subset_of(VA + "int f(int n, ...) \{ va_list ap; __builtin_va_start(ap, n); char *q = ap + 1; __builtin_va_end(ap); return q != 0; \}", true),
+               "typedefdecl va_list ; f:fn(int,...)(n:int) ; ap:struct va_list=- ; expr call<void>(FunctionToPointerDecay<fn(struct va_list,...)*>(__builtin_va_start); ap, n) ; q:char*=binadd<struct va_list>(LValueToRValue<struct va_list>(ap), 1) ; expr call<void>(FunctionToPointerDecay<fn(struct va_list)*>(__builtin_va_end); ap) ; return binne<int>(LValueToRValue<char*>(q), NullToPointer<char*>(0))")
+    t |> equal(subset_of(VA + "int f(int n, ...) \{ va_list ap; __builtin_va_start(ap, n); char c = ap[0]; __builtin_va_end(ap); return c; \}", true),
+               "typedefdecl va_list ; f:fn(int,...)(n:int) ; ap:struct va_list=- ; expr call<void>(FunctionToPointerDecay<fn(struct va_list,...)*>(__builtin_va_start); ap, n) ; c:char=LValueToRValue<char>(index<char>(-, -)) ; expr call<void>(FunctionToPointerDecay<fn(struct va_list)*>(__builtin_va_end); ap) ; return IntegralCast<int>(LValueToRValue<char>(c))")
+    t |> equal(subset_of(VA + "unsigned long long n = sizeof(va_list); int f(int k, ...) \{ va_list ap; return (int)sizeof(ap); \}", true),
+               "typedefdecl va_list ; n:unsigned long long=sizeof<unsigned long long>=8 ; f:fn(int,...)(k:int) ; ap:struct va_list=- ; return IntegralCast<int>(sizeof<unsigned long long>=8)")
+    t |> equal(subset_of(VA + "int f(int n, ...) \{ va_list ap; __builtin_va_start(ap, n); char *q = ap; q = ap; __builtin_va_end(ap); return q != 0; \}", true),
+               "typedefdecl va_list ; f:fn(int,...)(n:int) ; ap:struct va_list=- ; expr call<void>(FunctionToPointerDecay<fn(struct va_list,...)*>(__builtin_va_start); ap, n) ; q:char*=LValueToRValue<struct va_list>(ap) ; expr assign<char*>(q, LValueToRValue<struct va_list>(ap)) ; expr call<void>(FunctionToPointerDecay<fn(struct va_list)*>(__builtin_va_end); ap) ; return binne<int>(LValueToRValue<char*>(q), NullToPointer<char*>(0))")
+    t |> equal(subset_of(VA + "int f(int n, ...) \{ va_list ap; char *q = 0; __builtin_va_start(ap, n); int r = ap == q; __builtin_va_end(ap); return r; \}", true),
+               "typedefdecl va_list ; f:fn(int,...)(n:int) ; ap:struct va_list=- ; q:char*=NullToPointer<char*>(0) ; expr call<void>(FunctionToPointerDecay<fn(struct va_list,...)*>(__builtin_va_start); ap, n) ; r:int=bineq<int>(LValueToRValue<struct va_list>(ap), LValueToRValue<char*>(q)) ; expr call<void>(FunctionToPointerDecay<fn(struct va_list)*>(__builtin_va_end); ap) ; return LValueToRValue<int>(r)")
+    t |> equal(subset_of(VA + "int f(int n, ...) \{ va_list ap; typeof(*ap) c = 3; return c; \}", true),
+               "typedefdecl va_list ; f:fn(int,...)(n:int) ; ap:struct va_list=- ; c:char=IntegralCast<char>(3) ; return IntegralCast<int>(LValueToRValue<char>(c))")
+    t |> equal(subset_of(VA + "int f(int n, ...) \{ va_list ap; char *q = 0; ap = q; return ap != 0; \}", true),
+               "typedefdecl va_list ; f:fn(int,...)(n:int) ; ap:struct va_list=- ; q:char*=NullToPointer<char*>(0) ; expr assign<struct va_list>(ap, LValueToRValue<char*>(q)) ; return binne<int>(LValueToRValue<struct va_list>(ap), NullToPointer<struct va_list>(0))")
+    t |> equal(subset_of(VA + "int f(int n, ...) \{ va_list ap; __builtin_va_start(ap, n); typeof(ap) q; __builtin_va_copy(q, ap); int r = __builtin_va_arg(q, int); __builtin_va_end(q); __builtin_va_end(ap); return r; \}", true),
+               "typedefdecl va_list ; f:fn(int,...)(n:int) ; ap:struct va_list=- ; expr call<void>(FunctionToPointerDecay<fn(struct va_list,...)*>(__builtin_va_start); ap, n) ; q:char*=- ; expr call<void>(FunctionToPointerDecay<fn(struct va_list,struct va_list)*>(__builtin_va_copy); q, ap) ; r:int=va_arg<int:int>(q) ; expr call<void>(FunctionToPointerDecay<fn(struct va_list)*>(__builtin_va_end); q) ; expr call<void>(FunctionToPointerDecay<fn(struct va_list)*>(__builtin_va_end); ap) ; return LValueToRValue<int>(r)")
+}
+
 [test(description = "the va_list checks clang makes: va_start in a function taking ... with two operands, no va_arg of void, msvc's va_arg of the record only; a pointer to a va_list or an array of them refused")]
 def test_va_checks(t : T?) {
     t |> equal(subset_of(VA + "void f(int n) \{ va_list ap; __builtin_va_start(ap, n); \}"), "error: t.c:1:64: a call of '__builtin_va_start' with operands clang rejects is invalid C, which clang rejects")
@@ -201,6 +226,16 @@ def test_va_checks(t : T?) {
     t |> equal(subset_of(VA + "int f(va_list *pap) \{ return __builtin_va_arg(*pap, int) + __builtin_va_arg(pap, int); \}", true), "error: t.c:1:40: a pointer to a `va_list` or an array of them is not typed yet")
     t |> equal(subset_of(VA + "va_list *pap;"), "error: t.c:1:45: a pointer to a `va_list` or an array of them is not typed yet")
     t |> equal(subset_of(VA + "va_list a[2];", true), "error: t.c:1:44: a pointer to a `va_list` or an array of them is not typed yet")
+    // clang refuses a const msvc list at the argument of each builtin and at `va_arg` ("binding reference of type
+    // '__builtin_va_list' to value of type 'const va_list' drops 'const' qualifier", "cannot assign to variable")
+    t |> equal(subset_of(VA + "int f(int n, ...) \{ const va_list ap; __builtin_va_start(ap, n); return 0; \}", true),
+               "error: t.c:1:93: a `va_list` builtin's argument of a const `va_list` is invalid C, which clang rejects")
+    t |> equal(subset_of(VA + "int f(int n, ...) \{ va_list ap; const va_list q; __builtin_va_copy(q, ap); __builtin_va_end(q); return 0; \}", true),
+               "error: t.c:1:103: a `va_list` builtin's argument of a const `va_list` is invalid C, which clang rejects")
+    t |> equal(subset_of(VA + "int f(int n, ...) \{ const va_list ap; __builtin_va_end(ap); return 0; \}", true),
+               "error: t.c:1:91: a `va_list` builtin's argument of a const `va_list` is invalid C, which clang rejects")
+    t |> equal(subset_of(VA + "int f(int n, ...) \{ const va_list ap; return __builtin_va_arg(ap, int); \}", true),
+               "error: t.c:1:81: a `va_arg` of a const `va_list` is invalid C, which clang rejects")
 }
 
 let JMP = "struct __jmp_buf_tag \{ long a[8]; int m; unsigned long s[16]; \}; typedef struct __jmp_buf_tag jmp_buf[1]; "

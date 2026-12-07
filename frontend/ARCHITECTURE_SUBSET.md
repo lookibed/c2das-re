@@ -26,17 +26,19 @@ clang's `__builtin_va_list` is one opaque record named `va_list` (section 125), 
 of `unsigned long long[N]`: under linux `N` is 3 (24 bytes) and the type is clang's
 `struct __va_list_tag[1]`, an array of one record, so a variable of it decays where it is used and
 a parameter is a pointer to the record; the table holds the array as the record itself (section
-126). Under msvc `N` is 1 (8 bytes) and the type is the record, held whole: a call reads it
-(`LValueToRValue`).
+126). Under msvc `N` is 1 (8 bytes) and the type is clang's `char *`, named `__builtin_va_list` in
+the pool: every expression on a `char *` takes it, and the table writes it as the record where its
+spelling names it (`ARCHITECTURE_TYPES_SUGAR.md` section 134).
 
 `__builtin_va_start`, `__builtin_va_end` and `__builtin_va_copy` take their lists as linux's
-decayed pointer and msvc's record as written (clang's builtins take it by reference there);
+decayed pointer and msvc's list as written (clang's builtins take it by reference there, so a
+const one is invalid C);
 `va_start`'s last argument stands as written, no conversion on it. `va_arg(list, T)` is the
 spec's `va_arg`: typed `T`, `arg_t` `T`, `list` decayed or read under linux, as written under
-msvc. A `va_arg` of another type is refused, so is a builtin's list that is no `va_list` object;
+msvc, where a const list is invalid C. A `va_arg` of another type is refused, so is a builtin's list that is no `va_list` object;
 `va_start` outside a function taking `...` or with other than two operands, and a `va_arg` of
 `void`, are invalid C. A pointer to a `va_list` and an array of them (linux's array of the array of
-one record, msvc's of the record) are refused, as Dumper A refuses their spellings.
+one record, msvc's of the named `char *`) are refused, as Dumper A refuses their spellings.
 
 ## 125. Opaque records {#c-subset-opaque}
 
