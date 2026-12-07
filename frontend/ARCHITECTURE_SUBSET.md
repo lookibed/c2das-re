@@ -46,7 +46,8 @@ one record, msvc's of the named `char *`) are refused, as Dumper A refuses their
 
 A record Dumper A holds opaque is written as its `COpaque` entry (`c_make_opaque`): a name, one
 field and its type, a size and an alignment. The field's type enters the table before the record,
-as Dumper A builds the record from it, and the record is anchored nowhere (`opaque_use`).
+as Dumper A builds the record from it, and the record is anchored nowhere (`opaque_use`). The
+`va_list` record carries the `builtin` mark `va_list` (`converter/ARCHITECTURE.md` section 2).
 
 ## 126. Opaque spellings in the table {#c-subset-spellings}
 

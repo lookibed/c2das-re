@@ -125,7 +125,7 @@ def private remap_dims(var dims : array<CirDim>; m : array<int>) {
 // entry, a later one must lay it out alike
 def private merge_record(var lk : Linker; tu : CirTu; ti, idx : int) : int {
     let spelled = empty(tu.types[idx].spell) ? tu.types[idx].name : tu.types[idx].spell
-    var shell = CirType(k = tu.types[idx].k, name = tu.types[idx].name, spell = tu.types[idx].spell, size = -1, align = -1)
+    var shell = CirType(k = tu.types[idx].k, name = tu.types[idx].name, spell = tu.types[idx].spell, builtin = tu.types[idx].builtin, size = -1, align = -1)
     let at = interned(lk, "{tu.types[idx].k}:{spelled}", shell)
     lk.maps[ti][idx] = at
     if (tu.types[idx].size < 0) {

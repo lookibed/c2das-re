@@ -580,7 +580,6 @@ let MODULE_STACK = 8388608
 def private libc_name(name : string) : string =>
     name |> starts_with("__builtin_") && !empty(libc_call(slice(name, length("__builtin_")))) ? slice(name, length("__builtin_")) : name
 
-let VA_LIST = "va_list"
 
 // the name `[variadic]` gives the trailing tuple parameter (c_runtime/variadic.das)
 let VA_TUPLE = "_va_tuple"
@@ -752,13 +751,9 @@ def private is_function_pointer(tu : CirTu; t : int) : bool => kind_of(tu, t) ==
 def private is_narrow_long(tu : CirTu; t : int) : bool =>
     tu.target.long_w == 32 && kind_of(tu, t) == "int" && (tu.types[t].spell == "long" || tu.types[t].spell == "unsigned long")
 
-// a C `va_list`: the dumper's opaque record, or linux's decay of it, `struct __va_list_tag *`
+// a C `va_list`: the record the C-IR marks as the target's builtin one, or linux's decay of it, `struct __va_list_tag *`
 // (a parameter, an argument), which the lowering spells alike as the runtime's cursor
-def private is_va_list(tu : CirTu; t : int) : bool {
-    let rec = kind_of(tu, t) == "ptr" ? tu.types[t].to : t
-    // a C record tagged `va_list` is spelled `struct va_list`; the opaque record is `va_list`
-    return kind_of(tu, rec) == "struct" && tu.types[rec].spell == VA_LIST
-}
+def private is_va_list(tu : CirTu; t : int) : bool => is_builtin_va_list(tu, kind_of(tu, t) == "ptr" ? tu.types[t].to : t)
 
 // a pointer to an object, which das spells `T?`; a function pointer is a function value
 def private is_data_pointer(tu : CirTu; t : int) : bool => kind_of(tu, t) == "ptr" && !is_function_pointer(tu, t)

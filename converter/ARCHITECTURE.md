@@ -10,7 +10,7 @@ normative design is `docs/very-detailed-plan.md` (sections 4 and 5) and the expe
 - `cir.das` - the C-IR of `docs/c-ir-spec.md` as das values (`CirTu`, `CirType`, `CirDecl`, `CirStmt`, `CirExpr`, one struct per spec table), the canonical writer `write_cir`, the
   reader `read_cir`, `write_program` (the manifest of `docs/c-ir-spec.md` section 7), `write_cir_decl` (one
   declaration's bytes), `ident_of` (a file stem as an identifier), the pinned `CAST_KINDS`, the two
-  dialects, `is_jmp_buf` (the dumper's opaque `jmp_buf` record, `JMP_BUF`), and the walks every pass shares (`each_stmt`, `each_expr`, `each_subexpr`, `below_casts`, `storage_root`). Nothing here knows clang or daslang syntax. A tree is owned through plain pointers and freed by one `delete` of its
+  dialects, `is_jmp_buf` (the dumper's opaque `jmp_buf` record, `JMP_BUF`), `is_builtin_va_list` (the record marked as the target's `va_list`, section 2), and the walks every pass shares (`each_stmt`, `each_expr`, `each_subexpr`, `below_casts`, `storage_root`). Nothing here knows clang or daslang syntax. A tree is owned through plain pointers and freed by one `delete` of its
   root: the generated finalizer recurses through pointer fields and arrays of pointers
   (`probes/test_delete.das`), so no hand-written walk frees a child.
 - `dumper_a.das` - Dumper A: runs `clang -Xclang -ast-dump=json -fsyntax-only -target <triple>`,
@@ -260,12 +260,10 @@ never an item, and a union's list holds at most one item, `pos` the member it in
 `{}`). A record spelling carries no owner scope: `union S::(anonymous at f:l:c)` interns as `union
 (anonymous at f:l:c)`, the spelling libclang and the dump share.
 
-A C `va_list` is one opaque record named `va_list`, this repository's choice as `jmp_buf` is
-(the spec has no type for it, `docs/probe-findings.md` F39), and Dumper B writes the same bytes:
-one field `words`, an `unsigned long long[N]`, at clang's size and alignment, `N` 3 under
-`linux` (`struct __va_list_tag[1]`, 24 and 8) and 1 under `msvc` (a `char *`, 8 and 8),
-`packed` false, `spell` `va_list` (a C record tagged `va_list` spells `struct va_list`, which is
-how the two are told apart). A `va_list` parameter is clang's type for it: the record under
+### The builtin `va_list` record {#cir-builtin-records}
+
+A C `va_list` is one opaque record named `va_list`, this repository's choice as `jmp_buf` is (the spec has no type for it, `docs/probe-findings.md` F39): one field `words`, an `unsigned long long[N]`, at clang's size and alignment, `N` 3 under `linux` (`struct __va_list_tag[1]`, 24 and 8) and 1 under `msvc` (a `char *`, 8 and 8), `packed` false, and the member `"builtin": "va_list"` after `name`, which C-IR `0.3` adds to a record entry and no C record carries. Both dumpers write it, `read_cir` reads it, and the emitter (`is_builtin_va_list`) and the layout tell the record from a C `struct va_list` by it alone (the link keeps it on the merged entry), so a unit emits alike from the dumper's tree and from its JSON. Dumper B writes the same bytes without the mark.
+A `va_list` parameter is clang's type for it: the record under
 `msvc`, a pointer to the record under `linux`, whose `struct __va_list_tag *` is the decayed
 array. The lowering never lays the record out (`sizeof(va_list)` is clang's size). The
 `va_arg` node is the spec's: `list` the list's expression (the decay under `linux`, the

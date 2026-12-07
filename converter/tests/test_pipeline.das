@@ -45,7 +45,7 @@ def test_pipeline_ret42(t : T?) {
         t |> equal(res.function_count, 1)
     }
     t |> run("the C-IR carries the target, the interned types and the return") @(t : T?) {
-        t |> equal(res.cir_text |> find("\"cir\": \"0.2\"") >= 0, true)
+        t |> equal(res.cir_text |> find("\"cir\": \"0.3\"") >= 0, true)
         t |> equal(res.cir_text |> find("\"triple\": \"x86_64-pc-windows-msvc\"") >= 0, true)
         t |> equal(res.cir_text |> find("\"k\": \"func\"") >= 0, true)
         t |> equal(res.cir_text |> find("\"e\": \"int_lit\"") >= 0, true)
