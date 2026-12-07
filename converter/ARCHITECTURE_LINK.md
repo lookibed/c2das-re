@@ -23,7 +23,9 @@ folder; its `defines` reach every unit.
 
 - Types: every unit's table merges into one by a structural key, a record and an enum by their
   spelling (location-based for an anonymous one, so a header's record is one record in every unit
-  that includes it), every other type by its kind and its merged parts; every type index of every
+  that includes it) and a record by its builtin mark too, so the target's `va_list` or `jmp_buf`
+  record and a program's own record of that name are two types, as under Dumper A, whose spellings
+  differ; every other type by its kind and its merged parts; every type index of every
   declaration, statement and expression is remapped. A record incomplete in one unit takes the
   definition another gives; two definitions of one spelling with different layouts, or one enum
   spelling with different enumerators, are refused naming both locations.

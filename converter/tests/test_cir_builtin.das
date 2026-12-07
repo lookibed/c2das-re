@@ -100,3 +100,30 @@ def test_own_jmp_buf_record(t : T?) {
         }
     }
 }
+
+let VA_MAIN = "#include <stdarg.h>\nint other(void);\nstatic int sum(int n, ...) \{ va_list ap; int s = 0; va_start(ap, n); while (n-- > 0) s += va_arg(ap, int); va_end(ap); return s; \}\nint main(void) \{ return sum(3, 1, 2, 3) + other(); \}\n"
+let JMP_MAIN = "#include <setjmp.h>\nint other(void);\nstatic jmp_buf env;\nstatic void jump(int v) \{ longjmp(env, v); \}\nint main(void) \{ int r = setjmp(env); if (r == 0) jump(7); return r + other(); \}\n"
+let OWN_STRUCT = "struct NAME \{ int a; int b; \};\nint other(void) \{ struct NAME v = \{ 20, 22 \}; return v.a + v.b + (int)sizeof(struct NAME); \}\n"
+let OWN_TYPEDEF = "typedef struct \{ int q[3]; \} NAME;\nint other(void) \{ NAME v = \{ \{ 1, 2, 3 \} \}; return v.q[0] + v.q[2] + (int)sizeof(NAME); \}\n"
+
+[test(description = "a program whose one file includes stdarg.h or setjmp.h and whose other file defines its own `struct va_list`, `typedef struct ... va_list`, `struct jmp_buf` or `typedef struct ... jmp_buf` links the builtin record and the program's own as two types through both dumpers: the das returns what the C program returns (clang 22.1.8 native: s13 probes link3-link6)", timeout = 1800)]
+def test_builtin_record_beside_own_in_link(t : T?) {
+    for (row in fixed_array(("va_struct", VA_MAIN, OWN_STRUCT, "va_list", 56), ("va_typedef", VA_MAIN, OWN_TYPEDEF, "va_list", 22),
+                            ("jmp_struct", JMP_MAIN, OWN_STRUCT, "jmp_buf", 57), ("jmp_typedef", JMP_MAIN, OWN_TYPEDEF, "jmp_buf", 23))) {
+        let dir = path_join(test_temp_dir(), "link-{row._0}")
+        mkdir_rec(dir)
+        let a = path_join(dir, "a.c")
+        let b = path_join(dir, "b.c")
+        fwrite(a, row._1)
+        fwrite(b, replace(row._2, "NAME", row._3))
+        for (target in fixed_array("linux", "msvc")) {
+            for (dumper in fixed_array("a", "c")) {
+                var inscope argv <- daslang_cmd(CONVERTED_MODULES)
+                argv |> push_from(["converter/main.das", "--", a, b, "--out", path_join(dir, "{target}-{dumper}"), "--target", target, "--dumper", dumper, "--run", "interp"])
+                var out : string
+                let rc = run_and_capture(argv, out, 600.0)
+                t |> equal(rc, row._4, "{row._0} {target} {dumper}: {out}")
+            }
+        }
+    }
+}
