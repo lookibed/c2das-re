@@ -1886,6 +1886,19 @@ def private type_open(var lx : CLrLexer; t : int; parens : bool) : bool {
     return enter_at(lx, t) && decl_scan(lx, t, stopped) && !stopped
 }
 
+//! the pragma annotations at token `t` passed where a compound statement or a statement starts
+//! (`#c-lr-statement-pragmas`): 1 when the cursor moved past some, 0 for none, -1 when the lexer stopped
+def private scan_pragmas(var lx : CLrLexer; t : int) : int {
+    if (lx.fp_due >= 0) {
+        let brace = lx.fp_due
+        lx.fp_due = -1
+        return -1 if (compound_pragmas(lx, t, brace))
+        return 1 if (lx.cp.pos != t)
+    }
+    return -1 if (statement_pragmas(lx, t, prev_kind(lx, t)))
+    return lx.cp.pos != t ? 1 : 0
+}
+
 //! The next token for the driver: the entry's lead terminal first; a typedef name by the table now,
 //! a type name's bracket opened where the brackets ask for one, the compound statement a statement
 //! expression's block read by the statement grammar; the levels the RD parser enters at the token
@@ -1901,17 +1914,8 @@ def c_lr_scan(var lx : CLrLexer) : bool {
     lx.col = tk.col
     var more = false
     return more if (lead_or_end(lx, t, more))
-    if (lx.fp_due >= 0) {
-        let brace = lx.fp_due
-        lx.fp_due = -1
-        return false if (compound_pragmas(lx, t, brace))
-        return c_lr_scan(lx) if (lx.cp.pos != t)
-    }
-    if (statement_pragmas(lx, t, prev_kind(lx, t))) {
-        return false
-    } elif (lx.cp.pos != t) {
-        return c_lr_scan(lx)
-    }
+    let passed = scan_pragmas(lx, t)
+    return passed > 0 && c_lr_scan(lx) if (passed != 0)
     if (statement_start(lx, t, tk.kind, prev_kind(lx, t))) {
         return !lx.failed
     }
