@@ -116,7 +116,8 @@ result, no `...`, every parameter its own promoted type), takes the library's pr
 composite (`extern void exit();` is `void (int)`), its declaration listing those parameters
 unnamed; any other type has the library's interned first, as Dumper A reads it before the
 declaration, and keeps its own, and another integer result (`int strlen(char *)`, `_Bool` aside)
-types each call by the library's result converted to the declared one (`IntegralCast`). A
+types each call by the library's result converted to the declared one (`IntegralCast`) until a
+definition of the name, which makes it the program's function, as Dumper A erases it there. A
 prototype with other parameters (a data pointer for a data pointer aside) or another result than
 one integer for another is refused, as Dumper A refuses it; so is the value of a function
 redeclared with another result other than as a callee. A block declaration of one binds the

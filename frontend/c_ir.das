@@ -1630,6 +1630,8 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     r.old_style |> clear()
     return false if (!c_tag_complete(r, p))
     let t = spelled < 0 ? spelled : c_linked(r, p, spelled, sym, f, p.ast.nodes[n.b].tok)
+    // a definition makes a library function's name the program's function: its calls from here on, its own body's included, take its result
+    r.library_results |> erase(sym)
     let ti = c_types_use(r, t)
     let linked = ti < 0 ? "" : linkage_name(r, p, name, has_storage(p, n.a, CTok.STATIC), false, name_tok(p, d, n.tok))
     return false if (empty(linked))

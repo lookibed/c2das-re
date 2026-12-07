@@ -441,4 +441,6 @@ def test_library_forms(t : T?) {
     t |> equal(subset_of("extern double sqrt(); double (*p)(double) = sqrt;"), "sqrt:fn(double)(:double) ; p:fn(double)*=FunctionToPointerDecay<fn(double)*>(sqrt)")
     // a `static` object declares no library function, as clang's `static int abs;` does not (probe l35_static_var)
     t |> equal(subset_of("static int abs; int f(void) \{ return abs; \}"), "t__abs:int ; f:fn()() ; return LValueToRValue<int>(t__abs)")
+    // a definition makes the name the program's function: a call after it converts no library result (probe l37_kr_then_def)
+    t |> equal(subset_of("int strlen(); int strlen(char *s) \{ return *s; \} int g(char *s) \{ return strlen(s); \}"), "strlen:fn()() ; strlen:fn(char*)(s:char*) ; return IntegralCast<int>(LValueToRValue<char>(deref<char>(LValueToRValue<char*>(s)))) ; g:fn(char*)(s:char*) ; return call<int>(FunctionToPointerDecay<fn(char*)*>(strlen); LValueToRValue<char*>(s))")
 }
