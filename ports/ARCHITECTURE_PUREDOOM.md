@@ -26,12 +26,18 @@ Read `ARCHITECTURE.md` (this folder) first. This companion holds how the publish
   `c_runtime/c_runtime/` or `dasCRuntime/src/`, and a runtime source under `<into>` the copy
   would not write, whose removal is left to the folder's owner. `tests/test_vendor_runtime.das`
   covers it.
-- `puredoom-readable/check.sh` - the ports repository's `puredoom-readable/check.sh` (section 3),
-  copied as it is into the assembled folder before each import; it names no path of the build
-  machine, finding daslang by `DASLANG`, `DASLANG_ROOT` or `PATH`.
+- `puredoom-readable/` - the sources of the ports repository's `puredoom-readable/` that no tool
+  writes, each copied by `build_import.das` (`ARCHITECTURE_IMPORT.md`) into the folder it builds:
+  `README.md.src` and `TASKS.md.src` (the "add a feature" tasks with their expected checks), copied
+  without the `.src`, since a folder of code holds no `.md` but its rule documents; `fetch_wad.sh`
+  (downloads the pinned freedoom release and checks its sha256), `gitignore` (copied as
+  `.gitignore`, so this repository's git reads no rule of it), `check.sh` (the demo-sync check; it
+  names no path of the build machine, finding daslang by `DASLANG`, `DASLANG_ROOT` or `PATH`) and
+  `ugly/c2das-re.commit`, the commit `ugly/doom/` was converted at.
 - `puredoom-readable/ugly/compile.patch`, `puredoom-readable/ugly/file-names.patch` - the two
   patches to the converter of the commit `ugly/c2das-re.commit` names, by which `ugly/doom/` is
-  produced (section 3.2). Neither is copied into the assembled folder.
+  produced (section 3.2); `ugly/regen.sh`, that production; `ugly/doom.sha256`, the sha256 of every
+  file it produces. None of the four is copied into the built folder.
 
 ## 2. The publish
 
@@ -69,28 +75,28 @@ the tier's (`slowdown`).
 
 ## 3. puredoom-readable
 
-No program publish writes the ports repository's `puredoom-readable/`. The folder is assembled
-outside the clone and put there by the publisher's `--import puredoom-readable --from <folder>`
-(`ARCHITECTURE_RUN.md` section 3.1), which checks every file of it for a path of the build
-machine. Two tools of this repository write parts of it, each into a folder of its own run:
+No program publish writes the ports repository's `puredoom-readable/`. The folder is the output
+of one command, `build_import.das --folder puredoom-readable --to <dir> --ugly <dir>`
+(`ARCHITECTURE_IMPORT.md` lists each file and its source), put into the clone by the publisher's
+`--import puredoom-readable --from <dir>` (`ARCHITECTURE_RUN.md` section 3.1), which checks every
+file of it for a path of the build machine. Its parts:
 
-- `processed/doom/` and `ugly/doom/`: the converter through `doom/run.das --convert --layout
-  source` under the folder's `doom.c2das` (the same text as `doom/doom.c2das`), into
-  `doom/work/source/`, at the commit each folder's `c2das-re.commit` names, `ugly/doom/` with the
-  two patches of section 3.2. A `__FILE__` there is the unit's path under the program root
-  (`converter/ARCHITECTURE_DUMPER_MACROS.md`; for `ugly/doom/`, `file-names.patch`), so the
-  converted text names no path of the build machine.
-- `runtime/`: `vendor_runtime.das` (`daslang ports/vendor_runtime.das --
-  <folder>/runtime`), the files section 1 names and `c2das-re.commit`.
-
-`check.sh`, the demo-sync check, which builds `crt` from `runtime/dasCRuntime/` on first use, is
-this folder's `puredoom-readable/check.sh`, copied into the assembled folder before each import.
-`ref/` holds the native reference logs `doom/run.das --native --demo` writes into
-`doom/work/ref/`, copied in. Everything else there is written by hand and kept in the ports
-repository, copied into the assembled folder before each import: `fetch_wad.sh` (the pinned
-`freedoom2.wad`), `README.md`, `LICENSE`, `TASKS.md`, `tasks/`, `patches/`, `.gitignore`,
-`doom.c2das` and the `c2das-re.commit` of `processed/` and of `ugly/`, each naming the commit its
-conversion ran at.
+- `processed/doom/`: the converter of the command's commit through `doom/run.das --convert
+  --layout source` under `doom/doom.c2das`, into `doom/work/source/`, the files its
+  `program.modules.txt` lists and `program.layout.txt`; `processed/c2das-re.commit` names that
+  commit. A `__FILE__` there is the unit's path under the program root
+  (`converter/ARCHITECTURE_DUMPER_MACROS.md`), so the converted text names no path of the build
+  machine.
+- `runtime/`: `vendor_runtime.das` into `<dir>/runtime`, the files section 1 names and
+  `c2das-re.commit`.
+- `ugly/doom/`: the files of the `--ugly` folder, which must be exactly the files
+  `puredoom-readable/ugly/doom.sha256` lists, each with its listed sha256; the command refuses any
+  other folder before its first tool runs. The files are the old converter's output (section 3.2):
+  the command converts nothing with it.
+- `ref/`, the native reference logs `doom/ref/`; `patches/`, every `doom/patches/*.patch` (the
+  patches `processed/doom/` was converted with; `ugly/doom/` was converted with the first four as
+  its commit held them); `LICENSE`, the fetched PureDOOM's (GPL-2); `doom.c2das`, `doom/doom.c2das`;
+  the files of `puredoom-readable/` section 1 names.
 
 ### 3.1 The runtime names no path of the build machine {#vendor-no-local-paths}
 
@@ -102,7 +108,12 @@ record, so none is exempt.
 
 ### 3.2 How ugly/doom/ is produced
 
-`ugly/doom/` is the converter of the commit `ugly/c2das-re.commit` names, c25fca7, with the two
+`puredoom-readable/ugly/regen.sh <work> <out>` produces the files of `ugly/doom/` into `<out>` and
+holds them to `ugly/doom.sha256` (`build_import.das --verify-ugly`). It is rerun only when the
+recipe or a pin of it changes - the commit, a patch, the PureDOOM pin - and the list is then
+replaced by what it produced; a build of the import folder takes the files from its `--ugly`
+folder and checks them against the list, never running the old converter. The recipe: the
+converter of the commit `ugly/c2das-re.commit` names, c25fca7, with the two
 patches of `puredoom-readable/ugly/` applied (`git apply`, at the tree's root):
 
 - `compile.patch` makes that converter compile on the daScript of `VERSIONS.md`, and changes no
@@ -114,8 +125,10 @@ patches of `puredoom-readable/ugly/` applied (`git apply`, at the tree's root):
   program root (`w_wad.c`), the name today's converter gives it
   (`converter/ARCHITECTURE_DUMPER_MACROS.md`).
 
-The run: PureDOOM at the `puredoom:` pin with that commit's four `doom/patches/` applied, as
-`doom/fetch/PureDOOM/src/DOOM` of the tree; in the tree, `daslang -load_module <dasCRuntime>
+The run: the commit's tree (`git archive`) in `<work>/tree`, the patches applied; PureDOOM at
+that commit's `puredoom:` pin with its four `doom/patches/` applied, read from the git objects of
+`doom/fetch/PureDOOM` (the fetch is never written) into the tree's `doom/work/src/`, linked as
+`doom/fetch/PureDOOM/src/DOOM`; in the tree, `daslang -load_module <dasCRuntime>
 -load_module c_runtime doom/run.das -- --convert --layout source` (it exits 1, the units converted
 alone being link-bound; the program's line reports its files). `ugly/doom/` is
 `doom/work/source/` without the `*.cir.json` files and `program.modules.txt`. Two checks hold the
@@ -127,3 +140,7 @@ patches to their claims:
   anonymous type is named by its index in the type table (`anon_<n>`);
 - with both, the text differs from that folder only in those 40 lines (8 files), each the line
   with the path's prefix gone, and `local_path_lines` finds no line in it.
+
+With both patches no text holds the work folder's path, so the output does not depend on it, nor
+on its length: `regen.sh` from a `<work>` of another length writes every file `ugly/doom.sha256`
+lists, byte for byte.
