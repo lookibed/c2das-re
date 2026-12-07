@@ -205,6 +205,9 @@ struct CLrBracket {
     passed : bool   //!< among a declaration's or parameter's specifiers, a pragma annotation passed by
     name : int = -1 //!< in a parameter list, the name token of the parameter being read, until its action binds it
     for_init : bool //!< a declaration bracket reading a `for` statement's first clause
+    fp : CFpOptions //!< a block bracket's floating-point options outside it, `fp_state` and `fp_eval` with them, restored at its `}`
+    fp_state : int
+    fp_eval : bool
     unnamed : bool //!< a type name's bracket, or a nested declarator in one: its declarator is abstract
     parens : bool   //!< a type name a `)` closes - a cast's, `sizeof`'s, `typeof`'s
 }
@@ -274,6 +277,7 @@ struct CLrLexer {
     pass_end : int      //!< the token after the pragma annotations passed at a statement's place last
     pass_prev : int     //!< the token before those annotations
     pass_label : bool   //!< those annotations followed a label
+    fp_due : int        //!< a block's `{` whose first item is not scanned yet, -1 otherwise
 }
 
 //! The LR parser: the driver's status over the adapter.
@@ -1370,12 +1374,16 @@ def private block_brace(var lx : CLrLexer; t, k, prev : int) : bool {
     if (k == int(CTok.LBRACE) && (body || statement_due(lx, t, prev))) {
         return true if (!enter_at(lx, t))
         lx.nest |> push(CLrBracket(kind = CLrNest.BLOCK, ext = body, outer_index = lx.decl_index, outer_idlist = lx.idlist_at,
-            at = lx.decl_floor, specs = lx.decl_typedef))
+            at = lx.decl_floor, specs = lx.decl_typedef, fp = lx.cp.fp, fp_state = lx.cp.fp_state, fp_eval = lx.cp.fp_eval_set))
+        lx.fp_due = t
         c_scope_open(lx.cp)
         lx.block_at = t
     } elif (k == int(CTok.RBRACE) && !empty(lx.nest) && top_nest(lx) == CLrNest.BLOCK) {
         let closed = lx.nest[length(lx.nest) - 1]
         lx.nest |> pop()
+        lx.cp.fp = closed.fp
+        lx.cp.fp_state = closed.fp_state
+        lx.cp.fp_eval_set = closed.fp_eval
         c_scope_close(lx.cp)
         lx.cp.depth--
         lx.block_at = t
@@ -1649,6 +1657,123 @@ def private misplaced_pragma(cp : CParser; t : int) : string {
     return "'#pragma {name}' can only appear at file scope or at the start of a compound statement"
 }
 
+// whether options `o` are precise (clang's `isPreciseFPEnabled`), as the RD parser's `fp_precise`
+def private fp_precise(o : CFpOptions) : bool => !o.reassociate && !o.no_signed_zeros && !o.reciprocal && !o.approx_func
+
+// `float_control(precise, on|off)` into `o`, as the RD parser's `set_fp_precise`
+def private set_fp_precise(var o : CFpOptions; on : bool) {
+    o.reassociate = !on
+    o.reciprocal = !on
+    o.no_signed_zeros = !on
+    o.no_nans = !on
+    o.no_infs = !on
+    o.approx_func = !on
+    o.contract = on ? PpFpContract.on : PpFpContract.fast
+}
+
+// `#pragma float_control` at a compound statement's start acted on, as the RD parser's
+// `float_control_act` acts away from file scope: clang's error text, "" when it is taken
+def private float_control_act(var cp : CParser; fp : PpFpPragma) : string {
+    let push = fp.control == PpFloatControl.push || fp.control_push
+    if (push || fp.control == PpFloatControl.pop) {
+        return "'#pragma float_control push/pop' can only appear at file or namespace scope or within a language linkage specification"
+    } elif (fp.control == PpFloatControl.precise && !fp.control_on && c_fp_exceptions(cp.fp) == PpFpExceptions.strict) {
+        return "'#pragma float_control(precise, off)' is illegal when except is enabled"
+    } elif (fp.control == PpFloatControl.precise && !fp.control_on && cp.fp.fenv_access) {
+        return "'#pragma float_control(precise, off)' is illegal when fenv_access is enabled"
+    } elif (fp.control == PpFloatControl.except && fp.control_on && !fp_precise(cp.fp)) {
+        return "'#pragma float_control(except, on)' is illegal when precise is disabled"
+    }
+    if (fp.control == PpFloatControl.precise) {
+        set_fp_precise(cp.fp, fp.control_on)
+    } elif (fp.control == PpFloatControl.except) {
+        cp.fp.exceptions = fp.control_on ? PpFpExceptions.strict : PpFpExceptions.ignore
+    }
+    return ""
+}
+
+// a `#pragma STDC` switch or `FENV_ROUND` acted on, as the RD parser's `stdc_act`: clang's error
+// text, "" when it is taken
+def private stdc_act(var cp : CParser; fp : PpFpPragma) : string {
+    return "'#pragma STDC FENV_ACCESS ON' is illegal when precise is disabled" if (fp.fenv_access == PpFpSwitch.on && !fp_precise(cp.fp))
+    if (fp.contract != PpFpContract.unset) {
+        cp.fp.contract = fp.contract
+    }
+    if (fp.fenv_access != PpFpSwitch.unset) {
+        cp.fp.fenv_access = fp.fenv_access == PpFpSwitch.on
+    }
+    if (fp.cx_limited_range != PpFpSwitch.unset) {
+        cp.fp.cx_limited_range = fp.cx_limited_range == PpFpSwitch.on
+    }
+    if (fp.round != PpFpRound.unset) {
+        cp.fp.round = fp.round
+    }
+    return ""
+}
+
+// a `#pragma clang fp` acted on, as the RD parser's `clang_fp_act`: clang's error text, "" when it
+// is taken
+def private clang_fp_act(var cp : CParser; fp : PpFpPragma) : string {
+    if (cp.fp_eval_set && (fp.reassociate == PpFpSwitch.on || fp.reciprocal == PpFpSwitch.on)) {
+        return "'#pragma clang fp eval_method' cannot be used with '#pragma clang fp {fp.reassociate == PpFpSwitch.on ? "reassociate" : "reciprocal"}'"
+    }
+    if (fp.reassociate != PpFpSwitch.unset) {
+        cp.fp.reassociate = fp.reassociate == PpFpSwitch.on
+    }
+    if (fp.reciprocal != PpFpSwitch.unset) {
+        cp.fp.reciprocal = fp.reciprocal == PpFpSwitch.on
+    }
+    if (fp.contract != PpFpContract.unset) {
+        cp.fp.contract = fp.contract
+    }
+    if (fp.exceptions != PpFpExceptions.unset) {
+        cp.fp.exceptions = fp.exceptions
+    }
+    if (fp.eval_method != PpFpEval.unset) {
+        cp.fp.eval_method = fp.eval_method
+        cp.fp_eval_set = true
+    }
+    return ""
+}
+
+//! The run of pragma annotations at a compound statement's start `t` passed and its floating-point
+//! ones acted on, as the RD parser's `compound` passes them (`pass_pragmas` and `fp_act`), then the
+//! options in force kept for the block's `{` `brace` (`fp_mark`); true when the lexer stopped at
+//! clang's error.
+[arch(at="ARCHITECTURE_GRAMMAR_STMTS.md#c-lr-statement-pragmas")]
+def private compound_pragmas(var lx : CLrLexer; t, brace : int) : bool {
+    var at = t
+    var err = ""
+    while (annot_at(lx, at) == CAnnot.pack || annot_at(lx, at) == CAnnot.fp || annot_at(lx, at) == CAnnot.align || annot_at(lx, at) == CAnnot.ms_struct) {
+        if (annot_at(lx, at) == CAnnot.fp) {
+            let entry = lx.cp.unit.toks[at].annot_pragma
+            let fp = lx.cp.unit.pp.pragmas[entry].fp
+            lx.cp.fp_state = -1
+            err = (fp.control != PpFloatControl.none ? float_control_act(lx.cp, fp)
+                : lx.cp.unit.pp.pragmas[entry].head == "STDC" ? stdc_act(lx.cp, fp) : clang_fp_act(lx.cp, fp))
+            break if (!empty(err))
+        }
+        at++
+    }
+    if (lx.cp.fp_state < 0) {
+        lx.cp.fp_states |> push(lx.cp.fp)
+        lx.cp.fp_state = length(lx.cp.fp_states) - 1
+    }
+    if (lx.cp.fp_state != 0) {
+        lx.cp.fp_at[brace] = lx.cp.fp_state
+    }
+    if (!empty(err)) {
+        stop_at(lx, at, err, false)
+        return true
+    } elif (at != t) {
+        lx.pass_label = false
+        lx.pass_prev = t - 1
+        lx.pass_end = at
+        lx.cp.pos = at
+    }
+    return false
+}
+
 //! The pragma annotations at token `t`, a statement's place, passed as the RD parser's
 //! `statement_pragmas` passes them (`#c-lr-statement-pragmas`): a pack's, an `align=` one's and an
 //! `ms_struct` one's passed, the cursor after them; a floating-point one past a compound statement's
@@ -1776,6 +1901,12 @@ def c_lr_scan(var lx : CLrLexer) : bool {
     lx.col = tk.col
     var more = false
     return more if (lead_or_end(lx, t, more))
+    if (lx.fp_due >= 0) {
+        let brace = lx.fp_due
+        lx.fp_due = -1
+        return false if (compound_pragmas(lx, t, brace))
+        return c_lr_scan(lx) if (lx.cp.pos != t)
+    }
     if (statement_pragmas(lx, t, prev_kind(lx, t))) {
         return false
     } elif (lx.cp.pos != t) {
@@ -2336,6 +2467,14 @@ def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
     }
     while (length(lx.cp.scopes.marks) > marks) {
         c_scope_close(lx.cp)
+    }
+    for (b in lx.nest) {
+        if (b.kind == CLrNest.BLOCK) {
+            lx.cp.fp = b.fp
+            lx.cp.fp_state = b.fp_state
+            lx.cp.fp_eval_set = b.fp_eval
+            break
+        }
     }
 }
 

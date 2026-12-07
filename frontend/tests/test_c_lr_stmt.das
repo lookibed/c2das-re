@@ -113,7 +113,10 @@ let private PRAGMA_ROWS = fixed_array(
     "switch (x) \{ case 1: _Pragma(\"pack(1)\") break; \}", "\{ __attribute__((unused)) _Pragma(\"pack(1)\") ; \}",
     "for (_Pragma(\"pack(1)\") int i = 0;;) ;", "\{ l: __attribute__((unused)) _Pragma(\"pack(1)\") x; \}",
     "\{ int x = (_Pragma(\"pack(1)\") 1); \}", "\{ _Pragma(\"pack(1)\") \{ _Pragma(\"pack(pop)\") \} \}",
-    "while (1) _Pragma(\"pack(1)\") \{ x; \}")
+    "while (1) _Pragma(\"pack(1)\") \{ x; \}",
+    "\{ _Pragma(\"STDC FP_CONTRACT ON\") \{ x; \} \}", "\{ _Pragma(\"float_control(push)\") x; \}", "\{ _Pragma(\"clang fp eval_method(double)\") _Pragma(\"clang fp reassociate(on)\") x; \}",
+    "\{ _Pragma(\"float_control(precise, off)\") _Pragma(\"STDC FENV_ACCESS ON\") x; \}", "\{ \{ _Pragma(\"clang fp contract(fast)\") \} x; \}", "y = (\{ _Pragma(\"STDC FP_CONTRACT OFF\") 1; \});",
+    "\{ _Pragma(\"STDC FP_CONTRACT ON\") x @ \}", "\{ \{ _Pragma(\"clang fp contract(fast)\") \{ x; \} \} y @ \}")
 
 // `p` over `text` with `T` a typedef name, as `test_c_parse_stmt.das` opens it
 def private opened(var p : CParser; text : string) {
@@ -169,12 +172,9 @@ def test_lr_stmt_equals_rd(t : T?) {
     to_log(LOG_INFO, "S6-COUNT stmt {accepted + refused}/{length(texts)} accepted={accepted} refused={refused}\n")
 }
 
-// the pragma rows the LR grammar does not read yet, each asserted to differ: a floating-point pragma
-// acted on at a compound statement's start (`fp_act`, `fp_mark` and the state restored at `}`) and
-// loop hints (`loop_hints`, `hint_values`, `hinted_loops`, `hint_conflicts`)
+// the pragma rows the LR grammar does not read yet, each asserted to differ: loop hints (`loop_hints`,
+// `hint_values`, `hinted_loops`, `hint_conflicts`)
 let private PRAGMA_PENDING = fixed_array(
-    "\{ _Pragma(\"pack(1)\") _Pragma(\"STDC FP_CONTRACT ON\") x; \}",
-    "\{ _Pragma(\"STDC FP_CONTRACT ON\") x; \}",
     "\{ x; _Pragma(\"unroll 4\") for (;;) break; \}",
     "\{ _Pragma(\"clang loop unroll(enable)\") while (1) ; \}",
     "\{ x; _Pragma(\"unroll\") y; \}")

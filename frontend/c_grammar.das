@@ -931,6 +931,7 @@ def private lr_entry(var p : CLrParser; lead : int) : int {
     p.lexer.pass_end = -1
     p.lexer.pass_prev = -1
     p.lexer.pass_label = false
+    p.lexer.fp_due = -1
     p.lexer.spec_paren = 0
     p.lexer.later |> clear()
     let marks = length(p.lexer.cp.scopes.marks)

@@ -82,10 +82,16 @@ words). A passed run right before a block's `}` after a label is clang's `expect
 `}`. An annotation anywhere else reaches the grammar as a kind no state takes, so an expression's
 place gives clang's `expected expression`.
 
-A floating-point annotation at a compound statement's start, which the RD parser acts on (`fp_act`,
-`fp_mark`, the options restored at the `}`), and loop hints before a loop (`loop_hints`, with their
-count expressions and the `hint_values`, `hinted_loops` and `hint_conflicts` side tables) are not
-read: `test_c_lr_stmt.das` holds them in `PRAGMA_PENDING`.
+At a compound statement's start - the first scan after its `{` (`fp_due`) - `compound_pragmas`
+passes the run of pack, floating-point, `align=` and `ms_struct` annotations, acting on each
+floating-point one as the RD parser's `fp_act` does (`float_control_act`, `stdc_act`,
+`clang_fp_act`, clang's error at the first it refuses), then keeps the options in force for the `{`
+(`fp_at`, a new `fp_states` entry once a pragma changed them), as `fp_mark` does. The block bracket
+holds the options outside it and its `}` restores them; on a failure the outermost open block's
+are restored (`c_lr_close_scopes`), as each `compound` the RD parser unwinds restores its own.
+Loop hints before a loop (`loop_hints`, with their count expressions and the `hint_values`,
+`hinted_loops` and `hint_conflicts` side tables) are not read: `test_c_lr_stmt.das` holds them in
+`PRAGMA_PENDING`.
 
 ## Conflicts {#c-lr-statement-conflicts}
 
