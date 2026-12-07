@@ -37,12 +37,10 @@ let private ROWS = fixed_array(
     "\{ __attribute__((unused)) __attribute__((unused)); \}", "\{ __attribute__((unused)", "asm(\"\" : \"=r\"(x));",
     "for (_Static_assert(1);;) ;")
 
-// the rows whose forms the statement grammar does not read yet - declarations in blocks, `switch`,
-// `case`, `default`, a declaration in `for`, asm statements, attributes and pragmas at statements -
-// each asserted to differ
+// the rows whose forms the statement grammar does not read yet - declarations in blocks, a
+// declaration in `for`, asm statements, attributes and pragmas at statements - each asserted to differ
 let private PENDING = fixed_array(
     "\{ int a = 1; a++; \{ ; \} T b; \}", "\{ static int s; _Static_assert(1, \"m\"); \}",
-    "switch (x) \{ case 1 ... 3: case (T)4 + sizeof(T): break; default: ; \}", "a: b: default: x;",
     "l: __attribute__((unused)) ;", "\{ l: \}", "\{ l: int y; \}",
     "for (int i = 0, j; ; ) continue;", "for (T x; x; ) ;", "for (auto int i = 0; ; ) ;", "for (register int i = 0; ; ) ;",
     "\{ __extension__ int y; __extension__ y++; \}", "\{ __attribute__((fallthrough)); __attribute__((unused)) int z; \}",

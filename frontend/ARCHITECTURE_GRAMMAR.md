@@ -212,18 +212,19 @@ outside a prefix the grammar reads what it read before.
 `c_lr_statement` reads, as `c_statement` reads them, an expression statement (a full expression, the
 comma operator included), a null statement, `goto` to a name (a typedef name too), `continue`,
 `break`, `return` with or without a value, `if` with and without `else`, `while`, `do`, `for` with
-expressions (each part optional), a compound statement of statements and a named label before a
-statement - each substatement any of these. The keywords are their own terminals; an identifier
-before `:` where a statement starts - the entry's first token, or after `;`, `:`, `else`, `do` or a
-`)` that leaves no bracket open - is `LABEL_NAME`, a typedef name too, as the RD parser's `label_at`
-takes it (`label_due`). The dangling `else` is the grammar's one shift/reduce conflict, `expected =
-1`: an `else` after `if (e) s` is shifted, so it belongs to the nearest `if`, as the RD parser's
+expressions (each part optional), a compound statement of statements, `switch`, and before a
+statement a named label, `case` with a constant expression or a GNU range, or `default` - each
+substatement any of these. The keywords are their own terminals; an identifier before `:` where a
+statement starts - the entry's first token, or after `;`, `:`, `else`, `do` or a `)` that leaves no
+bracket open - is `LABEL_NAME`, a typedef name too, as the RD parser's `label_at` takes it
+(`label_due`). The dangling `else` is the grammar's one shift/reduce conflict, `expected = 1`: an
+`else` after `if (e) s` is shifted, so it belongs to the nearest `if`, as the RD parser's
 `if_statement` takes it. A missing `;` at a bad byte is `take_semi`'s error at the missing token's
 place, its words by the statement's first keyword (`c_lr_semi_error`). A `{` where a statement
 starts opens a `CLrNest.BLOCK` bracket and a scope, its `}` closes both (`block_brace`), as
 `compound` does; inside a block a statement starts after `;`, `{`, `}`, `:`, `else`, `do` or `)`
 (`statement_due`); the end of input where a block's `}` is expected is `expected '}'`, as
 `compound`'s `take` words it. Declarations in blocks, the scopes of selection and iteration
-statements, `switch` and its labels, a declaration in `for`, attributes after a label, asm
-statements, attributes and pragma annotations at statements are not read yet; statement-expression
-bodies are read whole by `c_statement` (`#c-lr-lexer`).
+statements, a declaration in `for`, attributes after a label, asm statements, attributes and pragma
+annotations at statements are not read yet; statement-expression bodies are read whole by
+`c_statement` (`#c-lr-lexer`).

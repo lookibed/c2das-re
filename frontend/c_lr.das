@@ -106,6 +106,9 @@ enum CLrTok {
     STMT_START = 420
     LABEL_NAME = 421
     FOR = 356
+    CASE = 351
+    DEFAULT = 353
+    SWITCH = 360
     GOTO = 357
     CONTINUE = 352
     BREAK = 350
@@ -371,7 +374,8 @@ def private after_token(var lx : CLrLexer; t, k, prev : int) {
         lx.operand = was_operand
     } else {
         lx.operand = (is_prefix(k) || (k >= int(CTok.SHL) && k <= int(CTok.OR_OR)) || k == int(CTok.SLASH) || k == int(CTok.PERCENT)
-            || k == int(CTok.LESS) || k == int(CTok.GREATER) || k == int(CTok.CARET) || k == int(CTok.PIPE))
+            || k == int(CTok.LESS) || k == int(CTok.GREATER) || k == int(CTok.CARET) || k == int(CTok.PIPE)
+            || k == int(CTok.CASE) || k == int(CTok.RETURN))
     }
 }
 
