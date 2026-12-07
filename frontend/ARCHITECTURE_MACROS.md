@@ -127,6 +127,12 @@ object-like expansion whole is spelled in that macro's `#define`, so when the bo
 macro again its node is spelled as the argument too, the copies outnumber the body's uses and no node
 fits: `ADDK(K)` and `KADD(K)` of `#define ADDK(x) ((x) + K)` and `#define KADD(x) (K + (x))` take no
 mark, whatever Dumper A has read before. `whole_of` gives such a call no use
-(`argument_expanded_again`): a token of the call's run outside the argument's copies spelled where
-the argument's first token is. `ADD1(K)` keeps its marks; whether Dumper A marks it depends on
+(`argument_expanded_again`): a token of the call's run outside every argument's copies spelled
+where the argument's first token is; a copy of another argument is that argument's node, which
+Dumper A does not look into (`ADD(K, ID(K))` keeps its marks). `ADD1(K)` keeps its marks; whether Dumper A marks it depends on
 whether it has read `K`'s `#define` before, which is not followed.
+Dumper A also takes no site for a call two of whose arguments are spelled from one place to one
+place (`converter/macro_sites.das`, `take_site`): `ADD(ADD(i, 1), ADD(1, ADD(i, i)))`, both
+arguments spelled by `ADD`'s body, and `ADD(K, K)`; `whole_of` gives it no use
+(`arguments_spelled_alike`, on the first copy of each argument), and no call in it is kept
+(section 141).

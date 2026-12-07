@@ -204,7 +204,17 @@ def test_object_argument_expanded_again(t : T?) {
     // the improvement of both dumpers is queue row 177
     let defs = "#define K 5\n#define ADDK(x) ((x) + K)\n#define KADD(x) (K + (x))\n#define ADD1(x) ((x) + 1)\n"
     t |> equal(marks_of(defs + "int f(void) \{ return ADDK(K) + KADD(K); \}"), "5 =K | 5 =K | 5 =K | 5 =K")
+    // the macro expanded again in another argument's copy: that copy is a node of its own
+    t |> equal(marks_of(defs + "#define ID(x) (x)\n#define ADD(a, b) ((a) + (b))\nint f(void) \{ return ADD(K, ID(K)); \}"),
+               "binadd ADD(K|ID(K))#0 | 5 =K @0.0 | 5 =K ID(K)#1 @1.0 @0.1 | T ADD(a,b) main.c:6 [1,1] #define ADD(a, b) ((a) + (b)) | T ID(x) main.c:5 [1] #define ID(x) (x)")
     t |> equal(marks_of(defs + "int f(void) \{ int y = K; return y + ADD1(K); \}"), "5 =K | binadd ADD1(K)#0 | 5 =K @0.0 | T ADD1(x) main.c:4 [1] #define ADD1(x) ((x) + 1)")
+}
+
+[test(description = "a call two of whose arguments are spelled from one place to one place takes no mark, nor do the calls in it, as Dumper A takes no site for it: both arguments calls of one macro, or one object-like name twice")]
+def test_arguments_spelled_alike(t : T?) {
+    let defs = "#define K 5\n#define ADD(a, b) ((a) + (b))\n"
+    t |> equal(marks_of(defs + "int f(int i) \{ return ADD(ADD(i, 1), ADD(1, ADD(i, i))); \}"), "")
+    t |> equal(marks_of(defs + "int f(void) \{ return ADD(K, K); \}"), "5 =K | 5 =K")
 }
 
 [test(description = "the own headers' macros and expansions written in them take no mark; a node the builder drops keeps none, so the table leaves its macro out and a copy of it is dropped; a unit read with no macro expansion has no marks")]

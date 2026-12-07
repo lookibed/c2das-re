@@ -441,7 +441,7 @@ def private copied_from(pp : Preprocessor; copy, call, k : int) : int {
 }
 
 // whether an argument of call `call` is one object-like expansion whole whose macro the call's
-// tokens `lo` to `hi` expand again outside the argument's copies, as Dumper A counts every node
+// tokens `lo` to `hi` expand again outside every argument's copies, as Dumper A counts every node
 // spelled as the argument one of its copies and finds more than the body uses (`ADDK(K)` of
 // `#define ADDK(x) ((x) + K)`)
 [arch(at="ARCHITECTURE_MACROS.md#c-macros-object-argument")]
@@ -455,7 +455,33 @@ def private argument_expanded_again(p : CParser; call, lo, hi : int) : bool {
         continue if (by < 0 || copied_from(pp, p.unit.toks[copy.y].copy, call, k) != by || head.spelled != PpSpelled.body || pp.macros[pp.expansion.calls[by].macro].function_like)
         for (t in range(lo, hi + 1)) {
             let tok & = unsafe(p.unit.toks[t])
-            return true if (tok.spelled == PpSpelled.body && tok.at == head.at && !pp_is_copy_of(pp, tok.copy, call, k))
+            continue if (tok.spelled != PpSpelled.body || tok.at != head.at)
+            // a copy of an argument is that argument's node, which Dumper A does not look into
+            var copied = false
+            for (j in range(pp.expansion.calls[call].arg_count)) {
+                copied ||= pp_is_copy_of(pp, tok.copy, call, j)
+            }
+            return true if (!copied)
+        }
+    }
+    return false
+}
+
+// whether tokens `a` and `b` are spelled at one place
+def private spelled_alike(a, b : CToken) : bool => a.spelled == b.spelled && a.buffer == b.buffer && a.at == b.at
+
+// whether two arguments of call `call` have first copies among tokens `lo` to `hi` spelled from one
+// place to one place, as Dumper A takes no site for a call two of whose arguments are spelled alike
+// (`ADD(ADD(i, 1), ADD(1, i))`: both are spelled by `ADD`'s body)
+[arch(at="ARCHITECTURE_MACROS.md#c-macros-object-argument")]
+def private arguments_spelled_alike(p : CParser; call, lo, hi : int) : bool {
+    let n = p.unit.pp.expansion.calls[call].arg_count
+    for (k in range(n)) {
+        let a = first_copy(p, call, k, lo, hi)
+        continue if (a.x < 0)
+        for (j in range(k)) {
+            let b = first_copy(p, call, j, lo, hi)
+            return true if (b.x >= 0 && spelled_alike(p.unit.toks[a.x], p.unit.toks[b.x]) && spelled_alike(p.unit.toks[a.y], p.unit.toks[b.y]))
         }
     }
     return false
@@ -479,7 +505,7 @@ def private whole_of(var r : CTypes; var p : CParser; n : int; var uses : array<
                 if (hidden < 0) {
                     hidden = number_hidden(p, n, false) ? 1 : 0
                 }
-                if ((hidden == 0 || leaves_unknown(r, p.unit, call)) && !argument_expanded_again(p, call, mk.runs[at].lo, mk.runs[at].hi)) {
+                if ((hidden == 0 || leaves_unknown(r, p.unit, call)) && !argument_expanded_again(p, call, mk.runs[at].lo, mk.runs[at].hi) && !arguments_spelled_alike(p, call, mk.runs[at].lo, mk.runs[at].hi)) {
                     uses |> emplace(macro_use(mk, pp, at))
                 }
             } elif (empty(name) && spells_body(p, node.tok, node.last, pp.expansion.calls[call].macro)) {
