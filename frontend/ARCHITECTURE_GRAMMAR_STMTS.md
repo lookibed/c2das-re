@@ -5,3 +5,7 @@ Companion of `ARCHITECTURE_GRAMMAR.md` for the statement entry's scope-sensitive
 ## Statement scopes {#c-lr-statement-scopes}
 
 Stub.
+
+## Statement attributes {#c-lr-statement-attributes}
+
+Stub.

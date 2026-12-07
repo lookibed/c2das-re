@@ -106,6 +106,8 @@ enum CLrTok {
     STMT_START = 420
     LABEL_NAME = 421
     ITEM_END = 422
+    ASM_QUAL = 423
+    LABEL_ATTRIBUTE = 424
     FOR = 356
     CASE = 351
     DEFAULT = 353
@@ -260,6 +262,9 @@ struct CLrLexer {
     case_level : int   //!< a `case` label's bracket count until its `:`, -1 outside one
     chain_item : bool   //!< the statement starting, past its labels, is an item of a block
     item_end : int //!< the `}` an `ITEM_END` was handed before
+    label_attr_at : int //!< the token after a named label's `:` and the attributes read after it
+    stmt_attr_at : int  //!< the token after a statement's attributes read so far
+    asm_qual_at : int   //!< the token after an asm statement's `asm` and the qualifiers read after it
     decl_floor : int    //!< the first token of the declaration being read
 }
 
@@ -668,7 +673,7 @@ def private missing_place(cp : CParser; t : int) : string {
 //! the words after `expected ';'` of a jump statement's missing `;`, as the RD parser's `statement` passes them to `take_semi`
 let private STATEMENT_SEMIS = fixed_array((CTok.GOTO, "after goto statement"), (CTok.CONTINUE, "after continue statement"),
                                           (CTok.BREAK, "after break statement"), (CTok.RETURN, "after return statement"),
-                                          (CTok.DO, "after do/while statement"))
+                                          (CTok.DO, "after do/while statement"), (CTok.ASM, "after asm statement"))
 
 //! The error `err` the driver words at token `t` with the declaration's `;` expected: at a bad byte,
 //! the RD parser's `take_semi` - `expected ';' at end of declaration`, after a `_Static_assert`
@@ -1536,6 +1541,81 @@ def private frame_body(var lx : CLrLexer; t, k, prev : int) {
     lx.frames[last].state = head ? CLrFrameState.BODY : CLrFrameState.ELSE_BODY
 }
 
+//! the attribute at token `t` of kind `k` read whole into `lx.tok` where a statement starts or after a
+//! named label's `:`, as the RD parser's `label_at` and `unlabeled` read them: true when it was one
+[arch(at="ARCHITECTURE_GRAMMAR_STMTS.md#c-lr-statement-attributes")]
+def private statement_attribute(var lx : CLrLexer; t, k, prev : int) : bool {
+    return false if (k != int(CTok.ATTRIBUTE) || !lx.statement)
+    let after_label = t == lx.label_attr_at
+    return false if (!after_label && t != lx.stmt_attr_at && !statement_due(lx, t, prev))
+    let n = read_attribute(lx.cp, false)
+    if (lx.cp.failed) {
+        lx.failed = true
+        lx.err = lx.cp.err
+        return true
+    }
+    if (after_label) {
+        lx.label_attr_at = lx.cp.pos
+    } else {
+        lx.stmt_attr_at = lx.cp.pos
+    }
+    lx.operand = true
+    let tk = lx.cp.unit.toks[t]
+    lx.tok = CLrToken(kind = int(after_label ? CLrTok.LABEL_ATTRIBUTE : CLrTok.ATTRIBUTE), line = tk.line, col = tk.col, index = t, node = n)
+    return true
+}
+
+//! The asm statement's or asm operand's string literals `s` (first token, count, prefix): their
+//! STRING node, or -1 with the RD parser's `asm_literal` error set at the token after them.
+def c_lr_asm_literal(var cp : CParser; s : int3) : int {
+    let prefix = c_lr_asm_prefix(cp, s.x, s.y)
+    if (prefix != 0) {
+        c_lr_fail(cp, s.x + s.y, "cannot use {prefix == 4 ? "wide" : "unicode"} string literal in 'asm'")
+        return -1
+    }
+    return c_lr_node(cp, CNode.STRING, s.x, 0, s.x, s.y)
+}
+
+//! The asm statement head `h` (`asm` token, qualifier flags, first `goto` token) with the qualifier
+//! at token `t` added; flags -1 with the RD parser's error set at a qualifier written twice. The
+//! first `goto` holds the refusal of `asm goto` for the unit's end, as the RD parser's `refuse_later`.
+def c_lr_asm_qualifier(var cp : CParser; h : int3; t : int) : int3 {
+    let k = cp.unit.toks[t].kind
+    let bit = k == int(CTok.VOLATILE) ? 1 : k == int(CTok.INLINE) ? 2 : 4
+    if (bit == 4 && h.z < 0 && empty(cp.refusal)) {
+        cp.refusal = "{c_where(cp.unit, t)}: asm goto is not parsed"
+    }
+    if ((h.y & bit) != 0) {
+        cp.pos = t
+        cp_fail(cp, "'('")
+        return int3(h.x, -1, h.z)
+    }
+    return int3(h.x, h.y | bit, bit == 4 && h.z < 0 ? t : h.z)
+}
+
+//! The asm statement `n` with `goto` token `goto_at` (-1 none) given its sections `tail` (outputs,
+//! inputs, clobbers, the section count - for a fourth section minus its `:` token, minus one); false
+//! with the RD parser's error set where `asm goto`'s labels or the `)` are missing.
+def c_lr_asm_sections(var cp : CParser; n, goto_at : int; tail : int4; close : int) : bool {
+    cp.ast.nodes[n].b = tail.x
+    cp.ast.nodes[n].c = tail.y
+    cp.ast.nodes[n].d = tail.z
+    if (goto_at >= 0 && tail.w > 0 && tail.w < 3) {
+        cp.pos = close
+        cp_fail(cp, "':'")
+        return false
+    } elif (goto_at >= 0 && tail.w == 3) {
+        cp.pos = close
+        cp_fail(cp, "':'")
+        return false
+    } elif (goto_at < 0 && tail.w < 0) {
+        cp.pos = -tail.w - 1
+        cp_fail(cp, "')'")
+        return false
+    }
+    return true
+}
+
 //! the declaration bracket of a block item or a `for`'s first clause pushed at token `t`, and the
 //! `DECL_START` handed before it
 def private declaration_item(var lx : CLrLexer; t : int; for_init : bool) : bool {
@@ -1564,7 +1644,8 @@ def private statement_start(var lx : CLrLexer; t, k, prev : int) : bool {
         }
     }
     return false if (!statement_due(lx, t, prev))
-    let after_label = prev == int(CTok.COLON) && t - 1 == lx.label_end
+    let after_label = (prev == int(CTok.COLON) && t - 1 == lx.label_end) || t == lx.label_attr_at
+    return false if (t == lx.label_attr_at && k == int(CTok.ATTRIBUTE))
     if (!after_label) {
         lx.chain_item = !empty(lx.nest) && (prev == int(CTok.LBRACE) || prev == int(CTok.SEMI) || prev == int(CTok.RBRACE))
     }
@@ -1579,6 +1660,9 @@ def private statement_start(var lx : CLrLexer; t, k, prev : int) : bool {
         lx.label_end = t + 1
     } elif (k == int(CTok.IDENTIFIER) && kind_at(lx, t + 1) == int(CTok.COLON)) {
         lx.label_end = t + 1
+        lx.label_attr_at = t + 2
+    } elif (k == int(CTok.ASM)) {
+        lx.asm_qual_at = t + 1
     }
     if (lx.chain_item && after_label && k == int(CTok.RBRACE) && lx.item_end != t) {
         lx.item_end = t
@@ -1688,7 +1772,13 @@ def c_lr_scan(var lx : CLrLexer) : bool {
         lx.operand = false
     } elif (block_brace(lx, t, tk.kind, prev)) {
         lx.cp.pos++
+    } elif (statement_attribute(lx, t, tk.kind, prev)) {
+        return !lx.failed
     } else {
+        if (t == lx.asm_qual_at && (tk.kind == int(CTok.VOLATILE) || tk.kind == int(CTok.INLINE) || tk.kind == int(CTok.GOTO))) {
+            kind = int(CLrTok.ASM_QUAL)
+            lx.asm_qual_at = t + 1
+        }
         if (tk.kind == int(CTok.COLON) && lx.case_level == length(lx.nest)) {
             lx.label_end = t
             lx.case_level = -1
@@ -2098,8 +2188,15 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         what = "an expression"
         clang = "expected expression"
     } elif (key_exists(names, "IDENTIFIER")) {
-        what = idx > 0 && p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.GOTO) ? "a label name" : "a member name"
+        let before = idx > 0 ? p.lexer.cp.unit.toks[idx - 1].kind : int(CTok.EOF)
+        what = before == int(CTok.GOTO) ? "a label name" : before == int(CTok.LBRACKET) ? "an asm operand name" : "a member name"
         clang = "expected identifier"
+    } elif (key_exists(names, "ASM_QUAL")) {
+        what = "'('"
+        clang = "expected 'volatile', 'inline', 'goto', or '('"
+    } elif (length(names) == 2 && key_exists(names, "LPAREN") && key_exists(names, "STRING_LITERAL")) {
+        what = "'('"
+        clang = "expected '(' after 'asm operand'"
     } elif (key_exists(names, "TYPE_NAME")) {
         what = "a type name"
         clang = "expected a type"

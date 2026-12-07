@@ -37,16 +37,6 @@ let private ROWS = fixed_array(
     "\{ __attribute__((unused)) __attribute__((unused)); \}", "\{ __attribute__((unused)", "asm(\"\" : \"=r\"(x));",
     "for (_Static_assert(1);;) ;")
 
-// the rows whose forms the statement grammar does not read yet - asm statements, attributes at
-// statements and after labels, a computed goto - each asserted to differ
-let private PENDING = fixed_array(
-    "l: __attribute__((unused)) ;", "\{ __attribute__((fallthrough)); __attribute__((unused)) int z; \}",
-    "asm(\"nop\");", "__asm__ __volatile__ (\"\" ::: \"memory\");",
-    "asm volatile inline (\"mov %1, %0\" : \"=r\"(x) : [in] \"r\"(y + 1), \"m\"(a[(1)]) : \"cc\", \"memory\");",
-    "asm(\"\" : : : );", "asm(\"\" :: \"r\"(x));", "\{ asm(\"\" :: \"r\"(sizeof(enum \{ T \}))); sizeof(T); \}", "goto *p;",
-    "asm goto (\"\" :::: l);", "asm(R\"(nop)\");", "asm(\"\" : \"=r\"(x) : \"r\"(y) : R\"(memory)\");",
-    "\{ __attribute__((unused)) __attribute__((unused)); \}", "asm(\"\" : \"=r\"(x));")
-
 // the jump statements alone, their values, the missing `;` after each statement form at a bad byte,
 // and labels - a typedef name as one, a run of them, one in each substatement place
 let private JUMP_ROWS = fixed_array(
@@ -59,6 +49,15 @@ let private JUMP_ROWS = fixed_array(
 // the scope-sensitive rows: a typedef name declared in a block, a `for`'s first clause, an `if`'s or
 // a loop's substatement, used in the next statement and after the scope ends; a label named like a
 // typedef name before a declaration; labels before `}`
+let private ASM_ROWS = fixed_array(
+    "asm volatile volatile (\"\");", "asm goto goto (\"\");", "asm goto (\"\" : : : );", "asm goto (\"\" : );",
+    "asm (\"\" : : : : l);", "asm (L\"x\");", "asm (\"\" : u8\"r\"(x));", "asm(\"\" : [T] \"r\"(x));",
+    "asm(\"\" : \"=r\"(x)) @", "asm @", "asm volatile goto (\"\" :::: a, b);", "asm(\"\" : [1] \"r\"(x));",
+    "asm(\"\" ::: L\"cc\");", "asm(\"a\" \"b\");", "asm(x);", "asm(\"\" : \"r\" x);", "goto *p @", "goto *;",
+    "l: __attribute__((unused)) __attribute__((cold)) x;", "\{ l: __attribute__((unused)) int y; \}",
+    "\{ l: __attribute__((unused)) \}", "if (a) __attribute__((fallthrough)); else ;", "__attribute__((x)) x;",
+    "\{ case 1: __attribute__((fallthrough)); \}", "T: __attribute__((unused)) T: ;", "l: __attribute__((x(1 +))) ;")
+
 let private SCOPE_ROWS = fixed_array(
     "\{ typedef int U; U y; \}", "\{ \{ typedef int U; \} U y; \}", "\{ if (x) \{ typedef int U; \} U y; \}",
     "\{ if (x) \{ typedef int U; U z; \} else \{ U w; \} \}", "\{ for (T i = 0; i; ) \{ T j; \} T k; \}",
@@ -99,28 +98,24 @@ def private statement_of(text : string; lr : bool) : string {
     return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "pos={pos}\n{c_tree_dump(p.lexer.cp.ast, s)}\ntable={table_of(p.lexer.cp)}\n{side}"
 }
 
-[test(description = "every literal statement input of test_c_parse_stmt.das and the jump statements' rows: the LR statement entry's tree, cursor, typedef-name table and error equal the RD parser's, but for the PENDING rows, each asserted to differ and logged with both results")]
+[test(description = "every literal statement input of test_c_parse_stmt.das, the jump, scope and asm rows: the LR statement entry's tree, cursor, typedef-name table and error equal the RD parser's")]
 def test_lr_stmt_equals_rd(t : T?) {
     var accepted = 0
     var refused = 0
-    var inscope waiting <- {for (text in PENDING); text}
     var inscope texts <- [for (text in ROWS); text]
     texts |> push_from(JUMP_ROWS)
     texts |> push_from(SCOPE_ROWS)
+    texts |> push_from(ASM_ROWS)
     for (text in texts) {
         let rd = statement_of(text, false)
         let lr = statement_of(text, true)
-        if (key_exists(waiting, text)) {
-            t |> success(lr != rd, "a pending row is read equal now, take it off PENDING: {text}")
-        } else {
-            t |> equal(lr, rd, text)
-        }
+        t |> equal(lr, rd, text)
         if (rd == lr) {
             accepted += starts_with(rd, "error: ") ? 0 : 1
             refused += starts_with(rd, "error: ") ? 1 : 0
         } else {
-            to_log(LOG_INFO, "S5-STMT-DIFF {text}\n  rd: {slice(replace(rd, "\n", " | "), 0, 300)}\n  lr: {slice(replace(lr, "\n", " | "), 0, 300)}\n")
+            to_log(LOG_INFO, "S6-STMT-DIFF {text}\n  rd: {slice(replace(rd, "\n", " | "), 0, 300)}\n  lr: {slice(replace(lr, "\n", " | "), 0, 300)}\n")
         }
     }
-    to_log(LOG_INFO, "S5-COUNT stmt {accepted + refused}/{length(texts)} accepted={accepted} refused={refused} pending={length(PENDING)}\n")
+    to_log(LOG_INFO, "S6-COUNT stmt {accepted + refused}/{length(texts)} accepted={accepted} refused={refused}\n")
 }

@@ -47,6 +47,86 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     }
     rule("statement", "DECL_START declaration") <| $(t : CLrToken; d : int) => d
     rule("statement", "ITEM_END") <| $(t : CLrToken) => -1
+    rule("statement", "attrs SEMI") <| $(a : int2; t : CLrToken) : int {
+        let n = c_lr_node(p.lexer.cp, CNode.NULL_STMT, c_lr_start(p.lexer.cp, a.x))
+        p.lexer.cp.ast.nodes[n].d = a.x
+        return n
+    }
+    rule("statement", "LABEL_NAME COLON label_attrs statement") <| $(n : CLrToken; c : CLrToken; a : int2; s : int) : int {
+        let named = c_lr_node(p.lexer.cp, CNode.LABEL, n.index, 0, p.lexer.cp.unit.toks[n.index].sym, s)
+        p.lexer.cp.ast.nodes[named].d = a.x
+        return named
+    }
+    rule("label_attrs", "LABEL_ATTRIBUTE") <| $(t : CLrToken) => c_lr_append(p.lexer.cp, int2(-1, -1), t.node)
+    rule("label_attrs", "label_attrs LABEL_ATTRIBUTE") <| $(l : int2; t : CLrToken) => c_lr_append(p.lexer.cp, l, t.node)
+    rule("statement", "GOTO STAR expr SEMI") <| $(k : CLrToken; star : CLrToken; e : int; t : CLrToken) : int {
+        c_lr_refuse(p.lexer.cp, star.index, "a computed goto (goto *) is not parsed")
+        bison_refuse(p, p.lexer.cp.err)
+        return -1
+    }
+    rule("statement", "asm_body RPAREN SEMI") <| $(n : int; r : CLrToken; t : CLrToken) => n
+    rule("asm_head", "ASM") <| $(k : CLrToken) => int3(k.index, 0, -1)
+    rule("asm_head", "asm_head ASM_QUAL") <| $(h : int3; q : CLrToken) : int3 {
+        let r = c_lr_asm_qualifier(p.lexer.cp, h, q.index)
+        if (r.y < 0) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return r
+    }
+    rule("asm_start", "asm_head LPAREN strings") <| $(h : int3; l : CLrToken; s : int3) : int2 {
+        let text = c_lr_asm_literal(p.lexer.cp, s)
+        if (text < 0) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return int2(c_lr_node(p.lexer.cp, CNode.ASM, h.x, h.y & 3, text), h.z)
+    }
+    rule("asm_body", "asm_start asm_tail") <| $(h : int2; tail : int4) : int {
+        if (!c_lr_asm_sections(p.lexer.cp, h.x, h.y, tail, p.lexer.tok.index)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return h.x
+    }
+    rule("asm_tail", "") <| $() => int4(-1, -1, -1, 0)
+    rule("asm_tail", "COLON asm_ops") <| $(c : CLrToken; o : int2) => int4(o.x, -1, -1, 1)
+    rule("asm_tail", "COLON asm_ops COLON asm_ops") <| $(c : CLrToken; o : int2; d : CLrToken; i : int2) => int4(o.x, i.x, -1, 2)
+    rule("asm_tail", "COLON asm_ops COLON asm_ops COLON clobbers") <| $(c : CLrToken; o : int2; d : CLrToken; i : int2; e : CLrToken; k : int2) => int4(o.x, i.x, k.x, 3)
+    rule("asm_tail", "COLON asm_ops COLON asm_ops COLON clobbers COLON asm_labels") <| $(c : CLrToken; o : int2; d : CLrToken; i : int2; e : CLrToken; k : int2; f : CLrToken; names : int) => int4(o.x, i.x, k.x, -f.index - 1)
+    rule("asm_ops", "") <| $() => int2(-1, -1)
+    rule("asm_ops", "asm_op_list") <| $(l : int2) => l
+    rule("asm_op_list", "asm_op") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
+    rule("asm_op_list", "asm_op_list COMMA asm_op") <| $(l : int2; c : CLrToken; n : int) => c_lr_append(p.lexer.cp, l, n)
+    rule("asm_op", "strings LPAREN expr RPAREN") <| $(s : int3; l : CLrToken; e : int; r : CLrToken) : int {
+        let constraint = c_lr_asm_literal(p.lexer.cp, s)
+        if (constraint < 0) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return c_lr_node(p.lexer.cp, CNode.ASM_OPERAND, s.x, 0, -1, constraint, e)
+    }
+    rule("asm_op", "LBRACKET member_name RBRACKET strings LPAREN expr RPAREN") <| $(b : CLrToken; m : CLrToken; q : CLrToken; s : int3; l : CLrToken; e : int; r : CLrToken) : int {
+        let constraint = c_lr_asm_literal(p.lexer.cp, s)
+        if (constraint < 0) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return c_lr_node(p.lexer.cp, CNode.ASM_OPERAND, b.index, 0, p.lexer.cp.unit.toks[m.index].sym, constraint, e)
+    }
+    rule("clobbers", "") <| $() => int2(-1, -1)
+    rule("clobbers", "clobber_list") <| $(l : int2) => l
+    rule("clobber_list", "strings") <| $(s : int3) : int2 {
+        let n = c_lr_asm_literal(p.lexer.cp, s)
+        if (n < 0) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return c_lr_append(p.lexer.cp, int2(-1, -1), n)
+    }
+    rule("clobber_list", "clobber_list COMMA strings") <| $(l : int2; c : CLrToken; s : int3) : int2 {
+        let n = c_lr_asm_literal(p.lexer.cp, s)
+        if (n < 0) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return c_lr_append(p.lexer.cp, l, n)
+    }
+    rule("asm_labels", "member_name") <| $(m : CLrToken) => m.index
+    rule("asm_labels", "asm_labels COMMA member_name") <| $(names : int; c : CLrToken; m : CLrToken) => names
     rule("for_part", "SEMI") <| $(t : CLrToken) => -1
     rule("for_part", "expr SEMI") <| $(e : int; t : CLrToken) => e
     rule("for_step", "RPAREN") <| $(t : CLrToken) => -1
@@ -813,6 +893,9 @@ def private lr_entry(var p : CLrParser; lead : int) : int {
     p.lexer.case_level = -1
     p.lexer.chain_item = false
     p.lexer.item_end = -1
+    p.lexer.label_attr_at = -1
+    p.lexer.stmt_attr_at = -1
+    p.lexer.asm_qual_at = -1
     p.lexer.spec_paren = 0
     p.lexer.later |> clear()
     let marks = length(p.lexer.cp.scopes.marks)
