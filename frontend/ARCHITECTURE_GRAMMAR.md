@@ -207,7 +207,11 @@ operators gather in one open call as in the RD parser, and `END_CUT` makes the c
 condition. The rules of a call, a subscript, a parenthesised expression, an initializer list and an
 array declarator mark their node in `open_nodes` when their closer is the end (`c_lr_closing`,
 `c_lr_at_prefix_end`), as `closing` does. The new terminals are reachable only from the hook, so
-outside a prefix the grammar reads what it read before.
+outside a prefix the grammar reads what it read before. Where the end stands after an initializer
+item's designators, the RD parser's `init_list` fails at its `=` and reads on - the item's value
+cut at the end into an open call, then each enclosing list closed by the end and marked open; the
+entry's failure path does the same after the error (`c_lr_designators_cut`), so the open-node
+table matches.
 
 ## Statements in the grammar {#c-lr-statements}
 

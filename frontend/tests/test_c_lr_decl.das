@@ -611,11 +611,8 @@ let private PREFIX_ROWS = fixed_array(
     "int x = f(a, b", "int x = a[1] +", "int x = (a +", "int x = a ? b : c +", "int x = a || b &&", "int x = (int",
     "struct S \{ int a : 3", "int x = \{ .a =", "int x = a.", "int x = a->", "_Static_assert(1",
     "int x = sizeof(", "int x = ++", "int x = a++", "int x = !a +", "int x = a = b +", "int x = (int)a +", "int (*fp)(int,",
-    "int a[2][3", "int x = \{ \{1, 2\},", "typedef int T; T x = (T)", "int x = (int *", "int x = (int (*)(int)")
-
-// cut-off rows the LR entry does not read as the RD parser yet, each asserted to differ: after its
-// `expected '='` the RD parser goes on to read the item's value and close the list, marking both open
-let private PREFIX_PENDING = fixed_array("int x = \{ [1")
+    "int a[2][3", "int x = \{ \{1, 2\},", "typedef int T; T x = (T)", "int x = (int *", "int x = (int (*)(int)",
+    "int x = \{ [1", "int x = \{ \{ [1", "int x = \{ .a", "int x = \{ [1][2", "int x = \{ [1 ... 2")
 
 // `text` read as a prefix by the RD parser or the LR grammar, in `decls`' form
 def private prefix_decls(text : string; lr : bool) : string {
@@ -643,7 +640,4 @@ def test_lr_decl_prefix(t : T?) {
         t |> success(rd == lr, text)
     }
     to_log(LOG_INFO, "S5-COUNT prefix {equal_rows}/{length(PREFIX_ROWS)} accepted={length(PREFIX_ROWS) - refused} refused={refused}\n")
-    for (text in PREFIX_PENDING) {
-        t |> success(prefix_decls(text, false) != prefix_decls(text, true), "pending {text}")
-    }
 }

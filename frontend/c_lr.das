@@ -401,7 +401,7 @@ def private after_token(var lx : CLrLexer; t, k, prev : int) {
         lx.nest |> push(CLrBracket(kind = desig ? CLrNest.DESIGNATOR : CLrNest.INDEX))
         lx.slot = desig ? CLrSlot.CONSTANT : CLrSlot.ASSIGN
     } elif (k == int(CTok.LBRACE)) {
-        lx.nest |> push(CLrBracket(kind = CLrNest.INIT))
+        lx.nest |> push(CLrBracket(kind = CLrNest.INIT, at = t))
         lx.slot = CLrSlot.ITEM
     } elif (k == int(CTok.QUESTION)) {
         lx.nest |> push(CLrBracket(kind = CLrNest.COND))
@@ -2468,4 +2468,22 @@ def c_lr_for_storage(var cp : CParser; d : int) : bool {
         at = n.next
     }
     return true
+}
+
+//! A prefix's end where an initializer item's `=` is due after its designators: the RD parser's
+//! `init_list` reads on past its `expected '='` - the item's value, cut at the end into an open
+//! call - and closes each list the end closes, marking it open (`#c-lr-prefix`).
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]
+def c_lr_designators_cut(var lx : CLrLexer) {
+    return if (!lx.cp.prefix || !lx.cp.failed || !ends_with(lx.cp.err, "expected '=', got end of input"))
+    var at = length(lx.nest) - 1
+    while (at >= 0 && lx.nest[at].kind == CLrNest.DESIGNATOR) {
+        at--
+    }
+    return if (at < 0 || lx.nest[at].kind != CLrNest.INIT || lx.nest[at].part != CLrItem.DESIGNATORS)
+    lx.cp.open_nodes[c_lr_node(lx.cp, CNode.CALL, lx.cp.last)] = true
+    while (at >= 0 && lx.nest[at].kind == CLrNest.INIT) {
+        lx.cp.open_nodes[c_lr_node(lx.cp, CNode.INIT_LIST, lx.nest[at].at)] = true
+        at--
+    }
 }
