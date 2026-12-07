@@ -27,8 +27,9 @@ macro the program expands. A sidecar's `defines`, `include_dirs` and
 `pipeline.das`'s `convert` and `convert_program` take `dumper` (`"a"` by default): `"c"` builds each
 unit with Dumper C in place of `dump_tu`, and every step after the dump (the C-IR written, read back
 and rewritten, emitted, compile-checked) is the same. The frontend's modules require dasFlex,
-which the converter does not load, so the pipeline runs Dumper C in a child daslang that loads it
-(`dumper_c_child`): `dumper_c_main.das` writes the unit's C-IR text to
+which the converter does not load, so the pipeline runs Dumper C in a child daslang that loads it,
+and dasBison too when `fetch/dasBison` exists, so a tree that never fetched it runs the child as
+before (`dumper_c_child`, `dumper_c_module_args`): `dumper_c_main.das` writes the unit's C-IR text to
 `<out_dir>/<stem>.dumper_c.cir.json`, which the pipeline reads back, or prints why it failed. No
 module the converter requires requires `frontend/`. `main.das`'s `--dumper a|c` sets it, any other
 value a usage error (exit 2), and the suites' runner passes its own `--dumper` on
