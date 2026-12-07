@@ -116,7 +116,9 @@ let private PRAGMA_ROWS = fixed_array(
     "while (1) _Pragma(\"pack(1)\") \{ x; \}",
     "\{ _Pragma(\"STDC FP_CONTRACT ON\") \{ x; \} \}", "\{ _Pragma(\"float_control(push)\") x; \}", "\{ _Pragma(\"clang fp eval_method(double)\") _Pragma(\"clang fp reassociate(on)\") x; \}",
     "\{ _Pragma(\"float_control(precise, off)\") _Pragma(\"STDC FENV_ACCESS ON\") x; \}", "\{ \{ _Pragma(\"clang fp contract(fast)\") \} x; \}", "y = (\{ _Pragma(\"STDC FP_CONTRACT OFF\") 1; \});",
-    "\{ _Pragma(\"STDC FP_CONTRACT ON\") x @ \}", "\{ \{ _Pragma(\"clang fp contract(fast)\") \{ x; \} \} y @ \}")
+    "\{ _Pragma(\"STDC FP_CONTRACT ON\") x @ \}", "\{ \{ _Pragma(\"clang fp contract(fast)\") \{ x; \} \} y @ \}",
+    "\{ _Pragma(\"unroll 1\") _Pragma(\"unroll 4\") for (;;) break; \}", "\{ _Pragma(\"clang loop unroll(enable) unroll(full)\") while (1) ; \}", "\{ _Pragma(\"unroll 0\") do ; while (0); \}", "\{ _Pragma(\"unroll(4\") for (;;) ; \}",
+    "\{ _Pragma(\"unroll 4\") \}", "\{ l: _Pragma(\"unroll 2\") for (;;) ; \}", "\{ _Pragma(\"unroll -1\") for (;;) ; \}", "\{ _Pragma(\"clang loop vectorize(bogus)\") for (;;) ; \}")
 
 // `p` over `text` with `T` a typedef name, as `test_c_parse_stmt.das` opens it
 def private opened(var p : CParser; text : string) {
@@ -172,13 +174,6 @@ def test_lr_stmt_equals_rd(t : T?) {
     to_log(LOG_INFO, "S6-COUNT stmt {accepted + refused}/{length(texts)} accepted={accepted} refused={refused}\n")
 }
 
-// the pragma rows the LR grammar does not read yet, each asserted to differ: loop hints (`loop_hints`,
-// `hint_values`, `hinted_loops`, `hint_conflicts`)
-let private PRAGMA_PENDING = fixed_array(
-    "\{ x; _Pragma(\"unroll 4\") for (;;) break; \}",
-    "\{ _Pragma(\"clang loop unroll(enable)\") while (1) ; \}",
-    "\{ x; _Pragma(\"unroll\") y; \}")
-
 // the statement `text` read through the preprocessor, which makes its pragmas annotation tokens, in
 // `statement_of`'s form
 def private pragma_statement_of(text : string; lr : bool) : string {
@@ -198,15 +193,9 @@ def private pragma_statement_of(text : string; lr : bool) : string {
 def test_lr_stmt_pragmas(t : T?) {
     var accepted = 0
     var refused = 0
-    var pending = 0
     for (text in PRAGMA_ROWS) {
         let rd = pragma_statement_of(text, false)
         let lr = pragma_statement_of(text, true)
-        if (has_value(PRAGMA_PENDING, text)) {
-            t |> success(rd != lr, "pending row now equal - move it off PRAGMA_PENDING: {text}")
-            pending++
-            continue
-        }
         if (rd == lr) {
             accepted += starts_with(rd, "error: ") ? 0 : 1
             refused += starts_with(rd, "error: ") ? 1 : 0
@@ -215,5 +204,5 @@ def test_lr_stmt_pragmas(t : T?) {
         }
         t |> equal(lr, rd, text)
     }
-    to_log(LOG_INFO, "S7-COUNT pragma {accepted + refused}/{length(PRAGMA_ROWS)} accepted={accepted} refused={refused} pending={pending}\n")
+    to_log(LOG_INFO, "S7-COUNT pragma {accepted + refused}/{length(PRAGMA_ROWS)} accepted={accepted} refused={refused}\n")
 }

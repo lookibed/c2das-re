@@ -89,9 +89,13 @@ floating-point one as the RD parser's `fp_act` does (`float_control_act`, `stdc_
 (`fp_at`, a new `fp_states` entry once a pragma changed them), as `fp_mark` does. The block bracket
 holds the options outside it and its `}` restores them; on a failure the outermost open block's
 are restored (`c_lr_close_scopes`), as each `compound` the RD parser unwinds restores its own.
-Loop hints before a loop (`loop_hints`, with their count expressions and the `hint_values`,
-`hinted_loops` and `hint_conflicts` side tables) are not read: `test_c_lr_stmt.das` holds them in
-`PRAGMA_PENDING`.
+Loop hints at a statement's place are read by `loop_hints` as the RD parser reads them: a hint's
+operand error at its column, each count an expression read by the LR constant-expression entry
+through `c_lr_constant_at` (an inner parser over the RD parser's state, as attribute arguments are
+read) to the hint's end, its node in `hint_values`; then `expected statement` before a `}`, clang's
+error when no `for`, `while` or `do` follows, and the loop keyed in `hinted_loops` (counts the
+builder checks) or, when the options disagree, `hint_conflicts`, whose error the loop's own
+reduction raises once the loop is read (`c_lr_loop_checked`), with the cursor after the loop.
 
 ## Conflicts {#c-lr-statement-conflicts}
 

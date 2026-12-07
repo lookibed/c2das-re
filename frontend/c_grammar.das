@@ -26,15 +26,31 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("statement", "RETURN SEMI") <| $(k : CLrToken; t : CLrToken) => c_lr_node(p.lexer.cp, CNode.RETURN, k.index, 0, -1)
     rule("statement", "IF LPAREN expr RPAREN statement") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int) => c_lr_node(p.lexer.cp, CNode.IF, k.index, 0, e, s)
     rule("statement", "IF LPAREN expr RPAREN statement ELSE statement") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int; x : CLrToken; o : int) => c_lr_node(p.lexer.cp, CNode.IF, k.index, 0, e, s, o)
-    rule("statement", "WHILE LPAREN expr RPAREN statement") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int) => c_lr_node(p.lexer.cp, CNode.WHILE, k.index, 0, e, s)
-    rule("statement", "DO statement WHILE LPAREN expr RPAREN SEMI") <| $(k : CLrToken; s : int; w : CLrToken; l : CLrToken; e : int; r : CLrToken; t : CLrToken) => c_lr_node(p.lexer.cp, CNode.DO, k.index, 0, s, e)
+    rule("statement", "WHILE LPAREN expr RPAREN statement") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int) : int {
+        if (!c_lr_loop_checked(p.lexer, k.index)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return c_lr_node(p.lexer.cp, CNode.WHILE, k.index, 0, e, s)
+    }
+    rule("statement", "DO statement WHILE LPAREN expr RPAREN SEMI") <| $(k : CLrToken; s : int; w : CLrToken; l : CLrToken; e : int; r : CLrToken; t : CLrToken) : int {
+        if (!c_lr_loop_checked(p.lexer, k.index)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return c_lr_node(p.lexer.cp, CNode.DO, k.index, 0, s, e)
+    }
     rule("statement", "LABEL_NAME COLON statement") <| $(n : CLrToken; c : CLrToken; s : int) => c_lr_node(p.lexer.cp, CNode.LABEL, n.index, 0, p.lexer.cp.unit.toks[n.index].sym, s)
     rule("statement", "FOR LPAREN for_part for_part for_step statement") <| $(k : CLrToken; l : CLrToken; i : int; c : int; e : int; s : int) : int {
+        if (!c_lr_loop_checked(p.lexer, k.index)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         let n = c_lr_node(p.lexer.cp, CNode.FOR, k.index, 0, i, c, e)
         p.lexer.cp.ast.nodes[n].d = s
         return n
     }
     rule("statement", "FOR LPAREN for_decl for_part for_step statement") <| $(k : CLrToken; l : CLrToken; i : int; c : int; e : int; s : int) : int {
+        if (!c_lr_loop_checked(p.lexer, k.index)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         let n = c_lr_node(p.lexer.cp, CNode.FOR, k.index, 0, i, c, e)
         p.lexer.cp.ast.nodes[n].d = s
         return n
@@ -1000,6 +1016,16 @@ def private lr_assignment_at(var cp : CParser) : int {
     return n
 }
 
+//! the constant expression at the RD parser's cursor in `cp`, read by the LR grammar's own parser
+//! over it, as `c_lr_constant_expression` reads it
+def private lr_constant_at(var cp : CParser) : int {
+    var inner : CLrParser
+    inner.lexer.cp <- cp
+    let n = c_lr_constant_expression(inner)
+    cp <- inner.lexer.cp  // nolint:PERF030 - cp was moved into inner above and holds nothing
+    return n
+}
+
 //! the type name at the RD parser's cursor in `cp`, read by the LR grammar's own parser over it, as
 //! `c_lr_type_name` reads it
 def private lr_type_name_at(var cp : CParser) : int {
@@ -1014,4 +1040,5 @@ def private lr_type_name_at(var cp : CParser) : int {
 def private c_lr_entries_init() {
     c_lr_assignment_at = @@lr_assignment_at
     c_lr_type_name_at = @@lr_type_name_at
+    c_lr_constant_at = @@lr_constant_at
 }

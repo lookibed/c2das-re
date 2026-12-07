@@ -624,6 +624,10 @@ def private cp_kind(cp : CParser; ahead : int = 0) : int => cp.unit.toks[min(cp.
 //! an attribute's arguments are read through it (`ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-attributes`).
 var c_lr_assignment_at : function<(var cp : CParser) : int>
 
+//! The LR grammar's constant-expression entry at the RD parser's cursor, set by `c_grammar.das`: a
+//! loop hint's count is read through it (`ARCHITECTURE_GRAMMAR_STMTS.md#c-lr-statement-pragmas`).
+var c_lr_constant_at : function<(var cp : CParser) : int>
+
 //! The LR grammar's type-name entry at the RD parser's cursor, set by `c_grammar.das`: a
 //! type-argument attribute's argument is read through it (`ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-attributes`).
 var c_lr_type_name_at : function<(var cp : CParser) : int>
@@ -1774,6 +1778,94 @@ def private compound_pragmas(var lx : CLrLexer; t, brace : int) : bool {
     return false
 }
 
+// clang's error `what` at column `col` of the line of annotation token `t`, as the RD parser's
+// `stop_at_hint` raises it
+def private hint_stop(var lx : CLrLexer; t, col : int; what : string) {
+    if (!lx.cp.failed) {
+        c_lr_failure(lx.cp, t, "{c_hint_place(lx.cp, t, col)}: {what}")
+    }
+    lx.cp.pos = lx.cp.last
+    lx.failed = true
+    lx.err = lx.cp.err
+}
+
+//! The loop hints at token `first`, a statement's place, read as the RD parser's `loop_hints` reads
+//! them: each hint's operand error, each count read by the LR constant-expression entry to the
+//! hint's end (`hint_values`), `expected statement` before a `}`, the loop that must follow, and the
+//! options' check kept for the loop (`hinted_loops`, `hint_conflicts`); false when the lexer stopped.
+[arch(at="ARCHITECTURE_GRAMMAR_STMTS.md#c-lr-statement-pragmas")]
+def private loop_hints(var lx : CLrLexer; first : int) : bool {
+    lx.cp.pos = first
+    var counted = false
+    while (annot_at(lx, lx.cp.pos) == CAnnot.loop) {
+        let entry = lx.cp.unit.toks[lx.cp.pos].annot_pragma
+        if (!empty(lx.cp.unit.pp.pragmas[entry].hint_error)) {
+            hint_stop(lx, lx.cp.pos, lx.cp.unit.pp.pragmas[entry].hint_error_col, lx.cp.unit.pp.pragmas[entry].hint_error)
+            return false
+        }
+        lx.cp.pos++
+        let from = lx.cp.unit.pp.pragmas[entry].hint_first
+        for (j in range(from, from + lx.cp.unit.pp.pragmas[entry].hint_count)) {
+            continue if (lx.cp.unit.pp.loop_options[j].expr_first < 0)
+            let n = invoke(c_lr_constant_at, lx.cp)
+            if (lx.cp.failed) {
+                lx.failed = true
+                lx.err = lx.cp.err
+                return false
+            }
+            while (annot_at(lx, lx.cp.pos) != CAnnot.hint_end && kind_at(lx, lx.cp.pos) != int(CTok.EOF)) {
+                lx.cp.pos++
+            }
+            if (kind_at(lx, lx.cp.pos) == int(CTok.EOF)) {
+                fail_at(lx, lx.cp.pos, "the end of a loop hint's count", "")
+                return false
+            }
+            lx.cp.pos++
+            lx.cp.hint_values[j] = n
+            counted = true
+        }
+    }
+    let last = lx.cp.pos
+    let k = kind_at(lx, last)
+    if (k == int(CTok.RBRACE)) {
+        stop_at(lx, last, "expected statement", false)
+        return false
+    } elif (k != int(CTok.FOR) && k != int(CTok.WHILE) && k != int(CTok.DO)) {
+        stop_at(lx, last, "expected a for, while, or do-while loop to follow '#pragma {lx.cp.unit.pp.pragmas[lx.cp.unit.toks[first].annot_pragma].hint}'", false)
+        return false
+    } elif (counted) {
+        lx.cp.hinted_loops[last] = int2(first, last)
+        return true
+    }
+    var opts : array<CLoopHintOption>
+    opts |> reserve(last - first)
+    for (t in range(first, last)) {
+        continue if (annot_at(lx, t) != CAnnot.loop)
+        let entry = lx.cp.unit.toks[t].annot_pragma
+        let from = lx.cp.unit.pp.pragmas[entry].hint_first
+        for (j in range(from, from + lx.cp.unit.pp.pragmas[entry].hint_count)) {
+            opts |> push(CLoopHintOption(annot = t, option = lx.cp.unit.pp.loop_options[j]))
+        }
+    }
+    let conflict = c_loop_hint_conflict(opts)
+    if (!empty(conflict.text)) {
+        lx.cp.hint_conflicts[last] = conflict
+    }
+    return true
+}
+
+//! Loop `n` read from its keyword `k`: false at the error its hints' options make, raised once the
+//! loop is read as the RD parser's `loop_checked` raises it, the cursor after the loop.
+[arch(at="ARCHITECTURE_GRAMMAR_STMTS.md#c-lr-statement-pragmas")]
+def c_lr_loop_checked(var lx : CLrLexer; k : int) : bool {
+    return true if (lx.cp.failed || lx.cp.prefix || !key_exists(lx.cp.hint_conflicts, k))
+    let conflict = lx.cp.hint_conflicts?[k] ?? (annot = 0, col = 0, text = "")
+    let pos = lx.cp.pos
+    c_lr_failure(lx.cp, conflict.annot, "{c_hint_place(lx.cp, conflict.annot, conflict.col)}: {conflict.text}")
+    lx.cp.cut = int2(lx.cp.cut.x, pos)
+    return false
+}
+
 //! The pragma annotations at token `t`, a statement's place, passed as the RD parser's
 //! `statement_pragmas` passes them (`#c-lr-statement-pragmas`): a pack's, an `align=` one's and an
 //! `ms_struct` one's passed, the cursor after them; a floating-point one past a compound statement's
@@ -1785,7 +1877,10 @@ def private statement_pragmas(var lx : CLrLexer; t, prev : int) : bool {
     while (annot_at(lx, at) == CAnnot.pack || annot_at(lx, at) == CAnnot.align || annot_at(lx, at) == CAnnot.ms_struct) {
         at++
     }
-    if (annot_at(lx, at) == CAnnot.fp && !(prev == int(CTok.LBRACE) && prev_index(lx, t) == lx.block_at)) {
+    if (annot_at(lx, at) == CAnnot.loop) {
+        return true if (!loop_hints(lx, at))
+        at = lx.cp.pos
+    } elif (annot_at(lx, at) == CAnnot.fp && !(prev == int(CTok.LBRACE) && prev_index(lx, t) == lx.block_at)) {
         stop_at(lx, at, misplaced_pragma(lx.cp, at), false)
         return true
     }
