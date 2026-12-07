@@ -102,8 +102,8 @@ kept as measured; the READMEs render from them through `published_paths`.
 ### 3.1 A folder imported {#import}
 
 `--import <name> --from <folder>` puts into the clone a folder that c2das-re's tools make and no
-program publish writes (`puredoom-readable/`, `chibicc/`, assembled from the tools' output and the
-hand-written files the clone keeps for them), through the same `Stage` and `write_stage`: every
+program publish writes (`puredoom-readable/`, `chibicc/`, each built whole by `build_import.das`
+from the tools' output and this repository's sources, `ARCHITECTURE_IMPORT.md`), through the same `Stage` and `write_stage`: every
 file of `<folder>` is staged at its path under `<name>`, every file the clone tracks in `<name>/`
 that `<folder>` no longer holds is staged for removal (an ignored file there, such as a build
 folder, stays), and the check above runs over every staged text
