@@ -2,8 +2,8 @@
 
 Read `ARCHITECTURE_COMMON.md` (repo root) first - its contract binds this document. Companion of
 `ARCHITECTURE_GRAMMAR.md` (the tree dump, the lexer adapter, the grammar's expressions and type
-names, and the wording of a refused token, `ARCHITECTURE_GRAMMAR.md#c-lr-errors`): this one holds the
-declaration side - specifiers, declarators, tags and attributes.
+names, and the wording of a refused token, `ARCHITECTURE_GRAMMAR.md#c-lr-errors`): this one holds
+the declaration side - specifiers, declarators, tags and attributes.
 
 ## Declarations in the grammar {#c-lr-decls}
 
@@ -113,8 +113,8 @@ action reads them after it binds the name (`c_lr_param_attribute_values`); when 
 of the run fails first, the waiting arguments are read before its error stands.
 `nested_paren` decides a parameter's `(` by the first token past the attributes after it. A
 declaration of attributes alone ends at its `;` after `__extension__`, and is the untyped refusal
-without it. An attribute's assignment-expression arguments are read by the LR grammar itself, through
-`c_lr_assignment_at`: `c_grammar.das` sets it at module init to a second LR parser that takes the
-RD parser's state over by move for the argument and hands it back, so the argument sees the
-bindings the declaration made so far, as `c_assignment` does. A type-argument attribute's argument
+without it. An attribute's assignment-expression arguments are read by the LR grammar itself,
+through `c_lr_assignment_at`: `c_grammar.das` sets it at module init to a second LR parser that
+takes the RD parser's state over by move for the argument and hands it back, so the argument sees
+the bindings the declaration made so far, as `c_assignment` does. A type-argument attribute's argument
 is still read by the RD parser's `c_type_name` - the attribute's one bridge left.
