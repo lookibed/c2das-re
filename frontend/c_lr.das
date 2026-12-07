@@ -271,6 +271,9 @@ struct CLrLexer {
     block_at : int      //!< the last block brace, `{` or `}`, read
     body_at : int       //!< the first token of the substatement begun last
     decl_floor : int    //!< the first token of the declaration being read
+    pass_end : int      //!< the token after the pragma annotations passed at a statement's place last
+    pass_prev : int     //!< the token before those annotations
+    pass_label : bool   //!< those annotations followed a label
 }
 
 //! The LR parser: the driver's status over the adapter.
@@ -1621,6 +1624,57 @@ def private declaration_item(var lx : CLrLexer; t : int; for_init : bool) : bool
     return true
 }
 
+//! the token before token `t` as the statement grammar reads it: the one before the pragma
+//! annotations passed there
+def private prev_index(lx : CLrLexer; t : int) : int => t == lx.pass_end ? lx.pass_prev : t - 1
+
+//! the kind of `prev_index`'s token, `EOF` before the first
+def private prev_kind(lx : CLrLexer; t : int) : int {
+    let at = prev_index(lx, t)
+    return at >= 0 ? kind_at(lx, at) : int(CTok.EOF)
+}
+
+//! the annotation token `t` is, `none` for any other token
+def private annot_at(lx : CLrLexer; t : int) : CAnnot => kind_at(lx, t) == int(CTok.UNKNOWN) ? lx.cp.unit.toks[min(t, lx.cp.last)].annot : CAnnot.none
+
+//! clang's error at the floating-point pragma's annotation token `t` at a place it cannot stand, as
+//! the RD parser's `misplaced_pragma` words it
+def private misplaced_pragma(cp : CParser; t : int) : string {
+    let entry = cp.unit.toks[t].annot_pragma
+    let text = cp.unit.pp.pragmas[entry].text
+    let rest = slice(text, find(text, " ") + 1)
+    let word = find(rest, " ") < 0 ? rest : slice(rest, 0, find(rest, " "))
+    let head = cp.unit.pp.pragmas[entry].head
+    let name = head == "float_control" ? head : head != "STDC" ? "clang fp" : word == "FP_CONTRACT" ? "fp_contract" : "STDC {word}"
+    return "'#pragma {name}' can only appear at file scope or at the start of a compound statement"
+}
+
+//! The pragma annotations at token `t`, a statement's place, passed as the RD parser's
+//! `statement_pragmas` passes them (`#c-lr-statement-pragmas`): a pack's, an `align=` one's and an
+//! `ms_struct` one's passed, the cursor after them; a floating-point one past a compound statement's
+//! first item refused with clang's text. True when the lexer stopped.
+[arch(at="ARCHITECTURE_GRAMMAR_STMTS.md#c-lr-statement-pragmas")]
+def private statement_pragmas(var lx : CLrLexer; t, prev : int) : bool {
+    return false if (kind_at(lx, t) != int(CTok.UNKNOWN) || !statement_due(lx, t, prev))
+    var at = t
+    while (annot_at(lx, at) == CAnnot.pack || annot_at(lx, at) == CAnnot.align || annot_at(lx, at) == CAnnot.ms_struct) {
+        at++
+    }
+    if (annot_at(lx, at) == CAnnot.fp && !(prev == int(CTok.LBRACE) && prev_index(lx, t) == lx.block_at)) {
+        stop_at(lx, at, misplaced_pragma(lx.cp, at), false)
+        return true
+    }
+    return false if (at == t)
+    lx.pass_label = (prev == int(CTok.COLON) && prev_index(lx, t) == lx.label_end) || t == lx.label_attr_at || (t == lx.pass_end && lx.pass_label)
+    lx.pass_prev = prev_index(lx, t)
+    lx.pass_end = at
+    if (t == lx.entry_at) {
+        lx.entry_at = at
+    }
+    lx.cp.pos = at
+    return false
+}
+
 //! At token `t` of kind `k` where a statement starts: the label run's block-item state, the
 //! substatement's scope, a selection or iteration statement's scope and frame opened; a block item's
 //! declaration, or the end of a label run before `}`, handed as a virtual token (true)
@@ -1634,7 +1688,7 @@ def private statement_start(var lx : CLrLexer; t, k, prev : int) : bool {
         }
     }
     return false if (!statement_due(lx, t, prev))
-    let after_label = (prev == int(CTok.COLON) && t - 1 == lx.label_end) || t == lx.label_attr_at
+    let after_label = (prev == int(CTok.COLON) && prev_index(lx, t) == lx.label_end) || t == lx.label_attr_at || (t == lx.pass_end && lx.pass_label)
     return false if (t == lx.label_attr_at && k == int(CTok.ATTRIBUTE))
     if (!after_label) {
         lx.chain_item = !empty(lx.nest) && (prev == int(CTok.LBRACE) || prev == int(CTok.SEMI) || prev == int(CTok.RBRACE))
@@ -1658,7 +1712,10 @@ def private statement_start(var lx : CLrLexer; t, k, prev : int) : bool {
         lx.asm_colons = 0
         lx.asm_goto = false
     }
-    if (lx.chain_item && after_label && k == int(CTok.RBRACE) && lx.item_end != t) {
+    if (lx.chain_item && after_label && k == int(CTok.RBRACE) && t == lx.pass_end) {
+        stop_at(lx, t, "expected statement", false)
+        return true
+    } elif (lx.chain_item && after_label && k == int(CTok.RBRACE) && lx.item_end != t) {
         lx.item_end = t
         let tk = lx.cp.unit.toks[t]
         lx.tok = CLrToken(kind = int(CLrTok.ITEM_END), line = tk.line, col = tk.col, index = t, node = -1)
@@ -1719,7 +1776,12 @@ def c_lr_scan(var lx : CLrLexer) : bool {
     lx.col = tk.col
     var more = false
     return more if (lead_or_end(lx, t, more))
-    if (statement_start(lx, t, tk.kind, t > 0 ? kind_at(lx, t - 1) : int(CTok.EOF))) {
+    if (statement_pragmas(lx, t, prev_kind(lx, t))) {
+        return false
+    } elif (lx.cp.pos != t) {
+        return c_lr_scan(lx)
+    }
+    if (statement_start(lx, t, tk.kind, prev_kind(lx, t))) {
         return !lx.failed
     }
     var stopped = false
@@ -1741,7 +1803,7 @@ def c_lr_scan(var lx : CLrLexer) : bool {
         let count = embed_count(lx.cp, t)
         return embed_token(lx, t, count) if (count > 0)
     }
-    let prev = t > 0 ? lx.cp.unit.toks[t - 1].kind : int(CTok.EOF)
+    let prev = prev_kind(lx, t)
     statement_slot(lx, t, tk.kind, prev)
     let levels = levels_at(lx, t, tk.kind, prev)
     lx.cp.depth += levels

@@ -95,6 +95,26 @@ let private CASE_ROWS = fixed_array(
     "asm(\"\" : [o \"r\"(x));", "asm(\"\" : \"=r\" x);", "asm(\"\" : \"=r\"(x);", "if (1) l: int x;", "switch (1) case 1: int x;",
     "while (1) l: int x;", "asm(\"\" : \"r\"(x) : : : );", "asm(\"\" : \"r\"(x", "asm(\"nop\")")
 
+// pragma annotations at each place a statement reads them - a compound statement's start, between
+// items, after a label, before a block's declaration, a substatement, the entry's first token, inside
+// an expression: pack, `align=` and `ms_struct` passed, floating-point ones and loop hints
+let private PRAGMA_ROWS = fixed_array(
+    "\{ _Pragma(\"pack(1)\") x; \}", "\{ x; _Pragma(\"pack(push, 2)\") y; \}", "\{ l: _Pragma(\"pack(1)\") x; \}",
+    "\{ _Pragma(\"pack(1)\") int y; \}", "\{ l: _Pragma(\"pack(1)\") int y; \}", "\{ l: _Pragma(\"pack(1)\") \}",
+    "\{ x; _Pragma(\"pack(1)\") \}", "_Pragma(\"pack(1)\") x;", "if (a) _Pragma(\"pack(1)\") x;", "l: _Pragma(\"pack(1)\") x;",
+    "x = _Pragma(\"pack(1)\") 1;", "\{\n#pragma options align=packed\nx; \}", "\{ x;\n#pragma options align=reset\ny; \}",
+    "\{\n#pragma ms_struct on\nx; \}", "\{ x;\n#pragma ms_struct off\ny; \}", "\{ x; _Pragma(\"STDC FP_CONTRACT ON\") y; \}",
+    "\{ x; _Pragma(\"float_control(precise, on)\") y; \}", "\{ x; _Pragma(\"clang fp contract(fast)\") y; \}",
+    "\{ x; _Pragma(\"STDC FENV_ACCESS ON\") y; \}", "if (a) _Pragma(\"STDC FP_CONTRACT ON\") x;",
+    "\{ l: _Pragma(\"STDC FP_CONTRACT OFF\") x; \}", "_Pragma(\"STDC FP_CONTRACT ON\") x;",
+    "\{ _Pragma(\"pack(1)\") _Pragma(\"STDC FP_CONTRACT ON\") x; \}", "\{ _Pragma(\"STDC FP_CONTRACT ON\") x; \}",
+    "\{ x; _Pragma(\"unroll 4\") for (;;) break; \}", "\{ _Pragma(\"clang loop unroll(enable)\") while (1) ; \}",
+    "\{ x; _Pragma(\"unroll\") y; \}", "do _Pragma(\"pack(1)\") x; while (0);", "\{ a: b: _Pragma(\"pack(1)\") c: x; \}",
+    "switch (x) \{ case 1: _Pragma(\"pack(1)\") break; \}", "\{ __attribute__((unused)) _Pragma(\"pack(1)\") ; \}",
+    "for (_Pragma(\"pack(1)\") int i = 0;;) ;", "\{ l: __attribute__((unused)) _Pragma(\"pack(1)\") x; \}",
+    "\{ int x = (_Pragma(\"pack(1)\") 1); \}", "\{ _Pragma(\"pack(1)\") \{ _Pragma(\"pack(pop)\") \} \}",
+    "while (1) _Pragma(\"pack(1)\") \{ x; \}")
+
 // `p` over `text` with `T` a typedef name, as `test_c_parse_stmt.das` opens it
 def private opened(var p : CParser; text : string) {
     c_parser_open_text(p, text, "t.c")
@@ -147,4 +167,53 @@ def test_lr_stmt_equals_rd(t : T?) {
         }
     }
     to_log(LOG_INFO, "S6-COUNT stmt {accepted + refused}/{length(texts)} accepted={accepted} refused={refused}\n")
+}
+
+// the pragma rows the LR grammar does not read yet, each asserted to differ: a floating-point pragma
+// acted on at a compound statement's start (`fp_act`, `fp_mark` and the state restored at `}`) and
+// loop hints (`loop_hints`, `hint_values`, `hinted_loops`, `hint_conflicts`)
+let private PRAGMA_PENDING = fixed_array(
+    "\{ _Pragma(\"pack(1)\") _Pragma(\"STDC FP_CONTRACT ON\") x; \}",
+    "\{ _Pragma(\"STDC FP_CONTRACT ON\") x; \}",
+    "\{ x; _Pragma(\"unroll 4\") for (;;) break; \}",
+    "\{ _Pragma(\"clang loop unroll(enable)\") while (1) ; \}",
+    "\{ x; _Pragma(\"unroll\") y; \}")
+
+// the statement `text` read through the preprocessor, which makes its pragmas annotation tokens, in
+// `statement_of`'s form
+def private pragma_statement_of(text : string; lr : bool) : string {
+    var mem = new PpMemoryProvider()
+    mem->add("t.c", text)
+    var p : CLrParser
+    c_parser_open_source(p.lexer.cp, mem, "t.c", array<string>(), array<string>())
+    c_declare(p.lexer.cp, c_symbol(p.lexer.cp.unit, "T"), CBinding.TYPEDEF)
+    let s = lr ? c_lr_statement(p) : c_statement(p.lexer.cp)
+    let pos = p.lexer.cp.pos
+    c_expect_end(p.lexer.cp)
+    let side = c_side_dump(p.lexer.cp)
+    return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "pos={pos}\n{c_tree_dump(p.lexer.cp.ast, s)}\ntable={table_of(p.lexer.cp)}\n{side}"
+}
+
+[test(description = "pragma annotations at every statement place the RD parser's statement_pragmas and compound read them: the LR statement entry's tree, cursor, typedef-name table, side tables and error equal the RD parser's")]
+def test_lr_stmt_pragmas(t : T?) {
+    var accepted = 0
+    var refused = 0
+    var pending = 0
+    for (text in PRAGMA_ROWS) {
+        let rd = pragma_statement_of(text, false)
+        let lr = pragma_statement_of(text, true)
+        if (has_value(PRAGMA_PENDING, text)) {
+            t |> success(rd != lr, "pending row now equal - move it off PRAGMA_PENDING: {text}")
+            pending++
+            continue
+        }
+        if (rd == lr) {
+            accepted += starts_with(rd, "error: ") ? 0 : 1
+            refused += starts_with(rd, "error: ") ? 1 : 0
+        } else {
+            to_log(LOG_INFO, "S7-PRAGMA-DIFF {text}\n  rd: {slice(replace(rd, "\n", " | "), 0, 300)}\n  lr: {slice(replace(lr, "\n", " | "), 0, 300)}\n")
+        }
+        t |> equal(lr, rd, text)
+    }
+    to_log(LOG_INFO, "S7-COUNT pragma {accepted + refused}/{length(PRAGMA_ROWS)} accepted={accepted} refused={refused} pending={pending}\n")
 }

@@ -65,6 +65,28 @@ declared in an `if` condition seen in its `else` branch and not after the statem
   `refuse_later` does, set at the first `goto`.
 - `goto *expr;` is read whole, then refused at the `*`.
 
+## Pragma annotations at a statement's place {#c-lr-statement-pragmas}
+
+The preprocessor leaves a pragma clang's parser takes as an annotation token (`CTok.UNKNOWN` with
+its `annot`). Where a statement starts (`statement_due`: the entry's first token, a compound
+statement's first item and each item after it, a substatement, after a label), `statement_pragmas`
+passes the run of `pack`, `align=` and `ms_struct` annotations before the scan reads the statement,
+as the RD parser's `statement_pragmas` and `compound`'s `pass_pragmas` do, and records where the run
+ends (`pass_end`) and the token before it (`pass_prev`, `pass_label` when a label came first):
+`prev_kind` reads that token as the one before the statement, so the passed run is invisible to
+every check that looks one token back - a label's end, a declaration's start, a block's brace, the
+nesting slot. The entry's first token moves past a run at the entry. A floating-point annotation at a
+statement's place past a compound statement's start is clang's `'#pragma <name>' can only appear at
+file scope or at the start of a compound statement` at it (`misplaced_pragma`, the RD parser's
+words). A passed run right before a block's `}` after a label is clang's `expected statement` at the
+`}`. An annotation anywhere else reaches the grammar as a kind no state takes, so an expression's
+place gives clang's `expected expression`.
+
+A floating-point annotation at a compound statement's start, which the RD parser acts on (`fp_act`,
+`fp_mark`, the options restored at the `}`), and loop hints before a loop (`loop_hints`, with their
+count expressions and the `hint_values`, `hinted_loops` and `hint_conflicts` side tables) are not
+read: `test_c_lr_stmt.das` holds them in `PRAGMA_PENDING`.
+
 ## Conflicts {#c-lr-statement-conflicts}
 
 The statement rules add no conflict: `expected = 1` (the dangling `else`, shifted - `ARCHITECTURE_GRAMMAR.md#c-lr-statements`),
