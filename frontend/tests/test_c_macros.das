@@ -184,6 +184,13 @@ def test_called_parameter(t : T?) {
     t |> equal(marks_of("#include <l.h>\n" + defs + "#define OUT(e) (e)\nint h(void) \{ return OUT(ADD1(LC(2))); \}", lib), "binadd OUT(ADD1(LC(2)))#0 @0.0 | T OUT(e) main.c:6 [1] #define OUT(e) (e)")
 }
 
+[test(description = "a call whose body starts with a parameter called takes no mark, nor does the call its argument names, as Dumper A finds no spelling of the body's first token; a body that starts with `(` keeps its marks")]
+def test_body_starts_with_called_parameter(t : T?) {
+    let defs = "#define SQ(x) ((x) * (x))\n#define CALL(f, x) f(x)\n#define CALLP(f, x) (f(x))\nint g(int);\n"
+    t |> equal(marks_of(defs + "int h(void) \{ return CALL(g, 2) + CALL(SQ, 3); \}"), "")
+    t |> equal(marks_of(defs + "int h(void) \{ return CALLP(g, 2); \}"), "call CALLP(g|2)#0 | 2 @0.1 | g @0.0 | T CALLP(f,x) main.c:3 [-1,-1] #define CALLP(f, x) (f(x))")
+}
+
 [test(description = "a call takes no node when a number of its expansion is written in a type - a type name, a `typeof`, an array's size - where clang writes no literal node, as Dumper A finds each number of the expansion under the node; a call whose leaves are not known - a body calling a parameter, a macro defined outside the program - is exempt")]
 def test_number_in_type(t : T?) {
     t |> equal(marks_of("#define SZ(e) ((int) sizeof(typeof(e)[2]))\nint arr[3];\nint f(void) \{ return SZ(arr[0]); \}"), "")

@@ -66,32 +66,50 @@ def private arg_end_known(var r : CTypes; unit : CUnit; call, k : int; last : bo
         return true
     }
     return true if (arg.text != PpArgText.body || c.parent < 0)
-    let wrote = pp.expansion.calls[c.parent].macro
-    let params & = unsafe(pp.macros[wrote].params)
-    let end = arg.at + arg.len - 1
-    var at = last ? end : arg.at
-    if (last && pp.macro_body[end].kind == int(PpTok.RPAREN)) {
+    return body_end_known(r, unit, c.parent, arg.at, arg.at + arg.len - 1, last, depth)
+}
+
+// whether the first (`last` false) or the last of tokens `lo` to `hi` of the bodies, whose
+// parameters are those of call `owner`'s macro, is spelled once every parameter in the way is
+// followed: not when it is a parameter called or a call of a macro defined outside the program's
+// files, or the `)` of a group such a name opens
+[arch(at="ARCHITECTURE_MACROS.md#c-macros-called-parameter")]
+def private body_end_known(var r : CTypes; unit : CUnit; owner, lo, hi : int; last : bool; depth : int) : bool {
+    let pp & = unsafe(unit.pp)
+    let params & = unsafe(pp.macros[pp.expansion.calls[owner].macro].params)
+    var at = last ? hi : lo
+    if (last && pp.macro_body[hi].kind == int(PpTok.RPAREN)) {
         // the token before the group the last `)` closes
         var nest = 0
         at = -1
-        for (j in range(arg.len)) {
-            let kind = pp.macro_body[end - j].kind
+        for (j in range(hi - lo + 1)) {
+            let kind = pp.macro_body[hi - j].kind
             nest += kind == int(PpTok.RPAREN) ? 1 : kind == int(PpTok.LPAREN) ? -1 : 0
             if (nest == 0) {
-                at = end - j - 1
+                at = hi - j - 1
                 break
             }
         }
-        return true if (at < arg.at)
+        return true if (at < lo)
         let h & = unsafe(pp.macro_body[at])
         return !(h.kind == int(PpTok.IDENTIFIER) && (find_index(params, h.sym) >= 0 || calls_system(r, unit, h, pp.macro_body[at + 1])))
     }
     let h & = unsafe(pp.macro_body[at])
     return true if (h.kind != int(PpTok.IDENTIFIER))
     let p = find_index(params, h.sym)
-    let called = at < end && pp.macro_body[at + 1].kind == int(PpTok.LPAREN)
+    let called = at < hi && pp.macro_body[at + 1].kind == int(PpTok.LPAREN)
     return false if (!last && called && (p >= 0 || calls_system(r, unit, h, pp.macro_body[at + 1])))
-    return p >= 0 ? arg_end_known(r, unit, c.parent, p, last, depth + 1) : true
+    return p >= 0 ? arg_end_known(r, unit, owner, p, last, depth + 1) : true
+}
+
+// whether both ends of the body of call `call`'s macro are spelled (`body_end_known`), as Dumper A
+// finds a call's node by them (`CALL(sq, 2)` of `#define CALL(f, x) f(x)` has none)
+[arch(at="ARCHITECTURE_MACROS.md#c-macros-called-parameter")]
+def private body_ends_known(var r : CTypes; unit : CUnit; call : int) : bool {
+    let mac & = unsafe(unit.pp.macros[unit.pp.expansion.calls[call].macro])
+    return false if (mac.count == 0)
+    let hi = mac.first + mac.count - 1
+    return body_end_known(r, unit, call, mac.first, hi, false, 0) && body_end_known(r, unit, call, mac.first, hi, true, 0)
 }
 
 // whether nested call `call` uses an argument and none it uses has both ends spelled, as Dumper A
@@ -505,7 +523,7 @@ def private whole_of(var r : CTypes; var p : CParser; n : int; var uses : array<
                 if (hidden < 0) {
                     hidden = number_hidden(p, n, false) ? 1 : 0
                 }
-                if ((hidden == 0 || leaves_unknown(r, p.unit, call)) && !argument_expanded_again(p, call, mk.runs[at].lo, mk.runs[at].hi) && !arguments_spelled_alike(p, call, mk.runs[at].lo, mk.runs[at].hi)) {
+                if ((hidden == 0 || leaves_unknown(r, p.unit, call)) && !argument_expanded_again(p, call, mk.runs[at].lo, mk.runs[at].hi) && !arguments_spelled_alike(p, call, mk.runs[at].lo, mk.runs[at].hi) && body_ends_known(r, p.unit, call)) {
                     uses |> emplace(macro_use(mk, pp, at))
                 }
             } elif (empty(name) && spells_body(p, node.tok, node.last, pp.expansion.calls[call].macro)) {

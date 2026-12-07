@@ -103,7 +103,9 @@ by `(` or a call of a macro defined outside the program's files, or when its las
 of a group such a name opens; a parameter alone is followed into the enclosing call's argument.
 In `#define APPLY3(f, x) (ADD1(f(x)) + ADD1(f(0)))` neither `ADD1` is marked; `ADD1((f)(x))`
 starts with `(` and ends with the `)` of `(x)` after `)`, so it keeps its marks. An argument read
-from the pooled text counts as spelled.
+from the pooled text counts as spelled. The same holds for the ends of a call's own body, outermost or
+nested (`body_ends_known`): `CALL(g, 2)` of `#define CALL(f, x) f(x)`, a body starting with `va_arg`
+of the system's `<stdarg.h>`, takes no mark; `(f(x))` keeps them.
 
 ## 143. A number in a type {#c-macros-numbers}
 
