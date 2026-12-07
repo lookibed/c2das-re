@@ -227,10 +227,13 @@ def test_arguments_spelled_alike(t : T?) {
     t |> equal(marks_of(defs + "int f(void) \{ return ADD(K, K); \}"), "5 =K | 5 =K")
 }
 
-[test(description = "a call whose body names a macro the unit defines more than once takes no mark, as Dumper A reads a name in a body only when the unit has one `#define` of it; one defined once keeps its marks")]
+[test(description = "a call whose body names a macro the unit defines at more than one place takes no mark, as Dumper A reads a name in a body only when the unit has one `#define` of it; one defined once, or read twice at one place, keeps its marks")]
 def test_body_names_redefined(t : T?) {
     t |> equal(marks_of("#define J 1\n#define F(x) ((x) + J)\nint a(void) \{ return F(10); \}\n#undef J\n#define J 2\n"), "1 =J")
     t |> equal(marks_of("#define J 1\n#define F(x) ((x) + J)\nint a(void) \{ return F(10); \}\n#undef J\n"), "binadd F(10)#0 | 10 @0.0 | 1 =J | T F(x) main.c:2 [1] #define F(x) ((x) + J)")
+    // a header with no guard included twice: each `#define` in it is read twice at one place
+    t |> equal(marks_of("#include \"q.h\"\n#include \"q.h\"\nint a(void) \{ return HM(3) + HK; \}\n", [("q.h", "#define HM(x) ((x) + HK)\n#define HK 7\n")]),
+               "binadd HM(3)#0 | 3 @0.0 | 7 =HK | 7 =HK | T HM(x) ./q.h:1 [1] #define HM(x) ((x) + HK)")
 }
 
 [test(description = "the own headers' macros and expansions written in them take no mark; a node the builder drops keeps none, so the table leaves its macro out and a copy of it is dropped; a unit read with no macro expansion has no marks")]

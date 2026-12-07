@@ -537,8 +537,9 @@ def private arguments_spelled_alike(p : CParser; call, lo, hi : int) : bool {
     return false
 }
 
-// whether a body in the expansion of call `call` names a macro the unit defines more than once, as
-// Dumper A reads a name in a body only when the unit has one `#define` of it
+// whether a body in the expansion of call `call` names a macro the unit defines at more than one
+// place, as Dumper A reads a name in a body only when the unit has one `#define` of it, a
+// `#define` read twice at one place (a header included twice) one
 [arch(at="ARCHITECTURE_MACROS.md#c-macros-object-argument")]
 def private names_redefined(unit : CUnit; call : int) : bool {
     let pp & = unsafe(unit.pp)
@@ -549,12 +550,10 @@ def private names_redefined(unit : CUnit; call : int) : bool {
             up = enclosing(pp, up)
         }
         continue if (up != call)
-        let name = pp.macros[pp.expansion.calls[i].macro].name
-        var defs = 0
+        let mac & = unsafe(pp.macros[pp.expansion.calls[i].macro])
         for (m in pp.macros) {
-            defs += m.name == name ? 1 : 0
+            return true if (m.name == mac.name && (m.file != mac.file || m.line != mac.line || m.col != mac.col))
         }
-        return true if (defs > 1)
     }
     return false
 }
