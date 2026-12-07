@@ -39,7 +39,8 @@ outside `frontend/`, whose code starts no process (`frontend/ARCHITECTURE.md` se
   four agree); `constants.c`, the constant forms of `frontend/ARCHITECTURE_CONSTS.md` with the
   pinned clang's `__builtin_constant_p` answers (all four agree); `aligned_record.c`, an aligned record byte for byte; `refused.c`, a scalar-only unit the builder refuses (a wide string literal); `macros.c`,
   object-like names and function-like expansions with their argument copies, and a statement macro
-  Dumper A's matching does not mark (section 4).
+  whose object-like argument's `#define` Dumper A has not read when it matches, which Dumper C alone
+  marks (section 4).
 - The tests are `compare/tests/test_types_compare.das`.
 
 ## 2. What is compared {#compared}
@@ -104,4 +105,8 @@ file and line with the same parameters, text and uses. A mark Dumper C alone wri
 listed with `--show-extra`, never a failure, and so is a use Dumper A gives as -1 and Dumper C
 counts; the entries one node lists in another order are counted too. Each mark of Dumper A that
 Dumper C lacks is printed and fails the run (exit 1); a unit that is not byte-identical is not
-paired, and the line per dialect counts the units paired.
+paired, and the line per dialect counts the units paired. Dumper A reads an object-like macro's
+`#define` only when its matching first walks a text that names it, so a function-like call whose
+argument names an object-like macro not read yet takes no node there and an identical call later
+does (`SET(q, B)` unmarked, then marked after `SET(q, 1)`); Dumper C marks every such call, and
+those marks are its own.

@@ -369,6 +369,32 @@ def test_run_types(t : T?) {
     t |> success(find(out, "total: 1 units, 0 Dumper A failed, 0 refused, 1 whole table, 1 C-IR, 1 census, 1 bytes agree, 0 differ; byte-identical: aggregates 0/0, scalar-only 1/1, core (no array) 0/0") >= 0, out)
 }
 
+[test(description = "run_types with --macros: the fixture's macro fields agree with Dumper A's, under both dialects; run.das prints the counts and, with --show-extra, each mark of Dumper C alone - here only the statement macro whose object-like argument Dumper A has not read when it matches", timeout = 600)]
+def test_run_types_macros(t : T?) {
+    t |> equal(run_types(TypesArgs(dialect <- ["linux"], units <- ["{FIXTURES}/macros.c"], macros = true)), 0)
+    let argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "compare/types/run.das", "--",
+                 "--macros", "--show-extra", "{FIXTURES}/macros.c"]
+    var out : string
+    t |> equal(run_and_capture(argv, out, 600.0), 0)
+    t |> success(find(out, "total macro fields over 2 units: Dumper A's marks matched/missing, Dumper C's extra - macro 6/0, 0; fn_macro 12/0, 2 (0 nodes in another order); macro_args 20/0, 4; macros 6/0, 2 (0 uses only Dumper C knows)") >= 0, out)
+    // queue row 176: Dumper A marks SET(&a, POS_B) only once it has read POS_B's #define, which no earlier line makes
+    // it read; Dumper C marks it, so these four marks per dialect are Dumper C's alone, and no other
+    let alone <- [for (line in split(out, "\n")); line; where find(line, "Dumper C alone") >= 0]
+    t |> equal(length(alone), 8, out)
+    for (dialect in ["linux", "msvc"]) {
+        let head = "{FIXTURES}/macros.c [{dialect}]: macro fields, Dumper C alone: "
+        t |> success(has_value(alone, head + "decl 0 (main).body.3: fn_macro SET@{FIXTURES}/macros.c:9(&a, POS_B)"), out)
+        t |> success(has_value(alone, head + "decl 0 (main).body.3.body_s.0.e.a.a: macro_args SET@{FIXTURES}/macros.c:9(&a, POS_B) #0"), out)
+        t |> success(has_value(alone, head + "decl 0 (main).body.3.body_s.0.e.b: macro_args SET@{FIXTURES}/macros.c:9(&a, POS_B) #1"), out)
+        t |> success(has_value(alone, head + "macro SET at {FIXTURES}/macros.c:9"), out)
+    }
+    let quiet <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "compare/types/run.das", "--",
+                  "--macros", "--dialect", "linux", "{FIXTURES}/macros.c"]
+    var plain : string
+    t |> equal(run_and_capture(quiet, plain, 600.0), 0)
+    t |> success(find(plain, "linux macro fields over 1 units") >= 0 && find(plain, "Dumper C alone") < 0, plain)
+}
+
 // what run.das prints for fixture `unit` under linux, run as a child
 def private run_das_output(unit : string) : string {
     let argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "compare/types/run.das", "--",

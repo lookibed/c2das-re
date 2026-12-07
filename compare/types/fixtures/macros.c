@@ -1,5 +1,5 @@
 /* macro fields: object-like names, function-like expansions with their copies, and a statement
-   macro Dumper A's matching does not mark */
+   macro whose object-like argument Dumper A has not read when it matches, marked by Dumper C alone */
 #define N 5
 #define POS_A 3
 #define POS_B (POS_A + 1)
