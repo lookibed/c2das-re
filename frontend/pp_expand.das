@@ -1165,18 +1165,21 @@ def private substitute(var ex : PpExpander; var pp : Preprocessor; m, d, call, l
 }
 
 //! the tokens of `out` from `from` on, an argument's tokens substituted for parameter `k` of
-//! `call`, marked as copies of it: each run of tokens that were in one copy before gets one entry
-//! of `copies` whose `outer` is that copy; a placemarker is no copy
+//! `call`, marked as copies of it: each run of tokens that were in one copy before and handed out
+//! under one call gets one entry of `copies` whose `outer` is that copy and `from_call` that call;
+//! a placemarker is no copy
 [arch(at="ARCHITECTURE_EXPAND.md#pp-copies")]
 def private mark_copies(var ex : PpExpander; var out : array<PpOutToken>; from, call, k : int) {
     var before = -1
+    var before_call = -2
     var entry = 0
     for (i in range(from, length(out))) {
         continue if (out[i].tok.kind == PLACEMARKER)
-        if (out[i].copy != before) {
+        if (out[i].copy != before || out[i].call != before_call) {
             before = out[i].copy
+            before_call = out[i].call
             entry = length(ex.copies)
-            ex.copies |> push(PpArgCopy(call = call, k = k, outer = before))
+            ex.copies |> push(PpArgCopy(call = call, k = k, outer = before, from_call = before_call))
         }
         out[i].copy = entry
     }
@@ -1875,7 +1878,7 @@ def pp_expand_start(var pp : Preprocessor; var provider : PpFileProvider?; main 
     ex.epoch = epoch >= 0l ? epoch : int64(get_clock())
     ex.inv |> resize(16)
     ex.arg_call = -1
-    ex.copies |> push(PpArgCopy(call = -1, k = -1, outer = 0))
+    ex.copies |> push(PpArgCopy(call = -1, k = -1, outer = 0, from_call = -1))
     let names <- [("__FILE__", PpBuiltin.file), ("__LINE__", PpBuiltin.line), ("__COUNTER__", PpBuiltin.counter),
                   ("__DATE__", PpBuiltin.date), ("__TIME__", PpBuiltin.time), ("__TIMESTAMP__", PpBuiltin.timestamp),
                   ("__INCLUDE_LEVEL__", PpBuiltin.include_level), ("__BASE_FILE__", PpBuiltin.base_file),

@@ -18,7 +18,7 @@ then each name a file, `#line` or a line marker gives), a line and a column. A t
 stands at its own place; a token an expansion makes, a macro body's or an argument's, stands at the
 outermost macro name of its call, line and column, as clang's expansion location does, and is
 marked `expanded`; `read_file` and `read_line` place it in the file as read, `#line` aside (over
-`-E` text, its presumed place). The end after an expansion stands after the call's `)`.
+`-E` text, its presumed place). The end after an expansion stands after the call's `)`. `made_by` and `copy` are the token's innermost call (-1: the source) and argument copy (0: none) in the expansion record (`ARCHITECTURE_EXPAND.md#pp-record`).
 
 The spelling is kept where the preprocessor keeps it (`PpSpelled`): a file's working buffer, the
 macro body pool or a symbol, all valid for the unit's life, read through `pp_span_of`. A pasted or
@@ -79,7 +79,7 @@ A node refers to its children by index and holds no heap object. Its fields `op`
 and `d` have the roles `NODE_FORMS` gives its kind: a child node, a list, a symbol, a token, a
 token kind, an integer, or a token range. A list is its first node, the rest chained through
 `next`. `tok`, the index of the node's first token, places every node: the token holds the file,
-line and column.
+line and column. `last` is the token an expression or a statement ends at as clang's range ends it: a statement's `;` outside it, the `;` of an empty statement inside, an `else if` chain at its last branch's end.
 
 `c_dump` writes a tree as one line, `(<name> <fields>)`: a missing node is `-`, a list is `[...]`,
 a symbol and a token are their spelling, and an attribute is its bytes as written. The roles drive
