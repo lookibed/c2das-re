@@ -1489,6 +1489,7 @@ def private block_brace(var lx : CLrLexer; t, k, prev : int) : bool {
         return false
     }
     lx.operand = true
+    lx.cp.pos++
     return true
 }
 
@@ -1563,6 +1564,33 @@ def private frame_body(var lx : CLrLexer; t, k, prev : int) {
         c_scope_open(lx.cp)
         enter_at(lx, t)
     }
+}
+
+//! the terminal of token `t` of kind `k` the statement grammar reads beside the expression grammar -
+//! an asm statement's qualifier, its fourth `:` under `goto` - and the brackets and slot after it;
+//! a `case` label's `:` and a statement's `;` noted (`#c-lr-statement-attributes`)
+def private statement_token(var lx : CLrLexer; t, k, prev : int) : int {
+    var kind = k
+    if (t == lx.asm_qual_at && (k == int(CTok.VOLATILE) || k == int(CTok.INLINE) || k == int(CTok.GOTO))) {
+        kind = int(CLrTok.ASM_QUAL)
+        lx.asm_qual_at = t + 1
+        lx.asm_goto = lx.asm_goto || k == int(CTok.GOTO)
+    } elif (t == lx.asm_qual_at && k == int(CTok.LPAREN)) {
+        lx.asm_level = length(lx.nest) + 1
+        lx.asm_qual_at = -1
+    } elif (k == int(CTok.COLON) && length(lx.nest) == lx.asm_level) {
+        lx.asm_colons++
+        kind = lx.asm_colons == 4 && lx.asm_goto ? int(CLrTok.LABELS_COLON) : kind
+    }
+    if (k == int(CTok.COLON) && lx.case_level == length(lx.nest)) {
+        lx.label_end = t
+        lx.case_level = -1
+    }
+    after_token(lx, t, k, prev)
+    if (k == int(CTok.SEMI) && among_statements(lx)) {
+        statement_done(lx, t)
+    }
+    return kind
 }
 
 //! a statement starts at token `t`, `prev` the kind before it, as the RD parser's `statement` is
@@ -1681,6 +1709,7 @@ def c_lr_asm_sections(var cp : CParser; n, goto_at : int; tail : int4; close : i
 
 //! the declaration bracket of a block item or a `for`'s first clause pushed at token `t`, and the
 //! `DECL_START` handed before it
+[arch(at="ARCHITECTURE_GRAMMAR_STMTS.md#c-lr-statement-conflicts")]
 def private declaration_item(var lx : CLrLexer; t : int; for_init : bool) : bool {
     lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, for_init = for_init))
     lx.slot = CLrSlot.NONE
@@ -1768,6 +1797,23 @@ def private lead_or_end(var lx : CLrLexer; t : int; var more : bool&) : bool {
     return true
 }
 
+//! the type-name entry's first token at `t`: a type the grammar reads, its bracket opened, else the
+//! type name read whole by `c_type_name`; false past an error
+def private type_entry_token(var lx : CLrLexer; t : int) : bool {
+    lx.type_entry = false
+    var stopped = false
+    if (grammar_type(lx, t, true) && type_start(lx.cp, t)) {
+        lx.nest |> push(CLrBracket(kind = CLrNest.TYPE, at = t))
+        return enter_at(lx, t) && type_scan(lx, t, stopped) && !stopped
+    }
+    let tk = lx.cp.unit.toks[t]
+    let n = c_type_name(lx.cp, lx.in_parens)
+    lx.failed = lx.cp.failed
+    lx.err = lx.cp.err
+    lx.tok = CLrToken(kind = int(CLrTok.TYPE_NAME), line = tk.line, col = tk.col, index = t, node = n)
+    return !lx.failed
+}
+
 //! The next token for the driver: the entry's lead terminal first; a typedef name by the table now,
 //! a type name read whole by `c_type_name` where the brackets ask for one, the compound statement
 //! a statement expression's block read by the statement grammar; the levels the RD parser enters
@@ -1783,7 +1829,7 @@ def c_lr_scan(var lx : CLrLexer) : bool {
     lx.col = tk.col
     var more = false
     return more if (lead_or_end(lx, t, more))
-    if (statement_start(lx, t, int(tk.kind), t > 0 ? kind_at(lx, t - 1) : int(CTok.EOF))) {
+    if (statement_start(lx, t, tk.kind, t > 0 ? kind_at(lx, t - 1) : int(CTok.EOF))) {
         return !lx.failed
     }
     var stopped = false
@@ -1791,16 +1837,7 @@ def c_lr_scan(var lx : CLrLexer) : bool {
         return !stopped
     }
     if (lx.type_entry) {
-        lx.type_entry = false
-        if (grammar_type(lx, t, true) && type_start(lx.cp, t)) {
-            lx.nest |> push(CLrBracket(kind = CLrNest.TYPE, at = t))
-            return enter_at(lx, t) && type_scan(lx, t, stopped) && !stopped
-        }
-        let n = c_type_name(lx.cp, lx.in_parens)
-        lx.failed = lx.cp.failed
-        lx.err = lx.cp.err
-        lx.tok = CLrToken(kind = int(CLrTok.TYPE_NAME), line = tk.line, col = tk.col, index = t, node = n)
-        return !lx.failed
+        return type_entry_token(lx, t)
     }
     if (type_scan(lx, t, stopped)) {
         return !stopped
@@ -1835,30 +1872,11 @@ def c_lr_scan(var lx : CLrLexer) : bool {
         kind = int(CLrTok.TYPE_NAME)
         lx.operand = false
     } elif (block_brace(lx, t, tk.kind, prev)) {
-        return false if (lx.failed)
-        lx.cp.pos++
+        pass
     } elif (statement_attribute(lx, t, tk.kind, prev)) {
         return !lx.failed
     } else {
-        if (t == lx.asm_qual_at && (tk.kind == int(CTok.VOLATILE) || tk.kind == int(CTok.INLINE) || tk.kind == int(CTok.GOTO))) {
-            kind = int(CLrTok.ASM_QUAL)
-            lx.asm_qual_at = t + 1
-            lx.asm_goto = lx.asm_goto || tk.kind == int(CTok.GOTO)
-        } elif (t == lx.asm_qual_at && tk.kind == int(CTok.LPAREN)) {
-            lx.asm_level = length(lx.nest) + 1
-            lx.asm_qual_at = -1
-        } elif (tk.kind == int(CTok.COLON) && length(lx.nest) == lx.asm_level) {
-            lx.asm_colons++
-            kind = lx.asm_colons == 4 && lx.asm_goto ? int(CLrTok.LABELS_COLON) : kind
-        }
-        if (tk.kind == int(CTok.COLON) && lx.case_level == length(lx.nest)) {
-            lx.label_end = t
-            lx.case_level = -1
-        }
-        after_token(lx, t, tk.kind, prev)
-        if (tk.kind == int(CTok.SEMI) && among_statements(lx)) {
-            statement_done(lx, t)
-        }
+        kind = statement_token(lx, t, tk.kind, prev)
         if (label_due(lx, t, prev)) {
             kind = int(CLrTok.LABEL_NAME)
         } elif (tk.kind == int(CTok.IDENTIFIER) && c_is_typedef(lx.cp, tk.sym)) {

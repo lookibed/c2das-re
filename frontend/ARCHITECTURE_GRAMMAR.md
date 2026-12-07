@@ -24,8 +24,9 @@ recursive-descent parser the grammar reproduces).
   file exports its rows), the scope rows, the cut-off rows read as a prefix (`#c-lr-prefix`), and
   the rows whose forms the grammar does not read yet, each asserted to differ.
 - `tests/test_c_lr_stmt.das` - the statement entry against `c_statement` on every literal statement
-  input of `tests/test_c_parse_stmt.das` (a generated copy, as for declarations), the forms not
-  read yet in `PENDING`, each asserted to differ.
+  input and case row of `tests/test_c_parse_stmt.das` (a generated copy, as for declarations), the
+  rows it builds by interpolation built the same way, and the jump, scope and asm rows; every row
+  equal.
 
 ## The complete tree dump {#c-tree-dump}
 
@@ -73,10 +74,11 @@ token carrying their node - bridges, replaced when the grammar takes declarators
   `__builtin_types_compatible_p`, is read by `c_type_name` (`in_parens` after a cast's or
   `sizeof`'s `(`) and is the terminal `TYPE_NAME`; which bracket a `(` or `,` belongs to is the
   nesting count's bracket stack (`#c-lr-depth`), so a typedef name as `__builtin_offsetof`'s member
-  and a type word as a call's argument reach the grammar as tokens, as the RD parser reads them;
-- a statement expression's body: a `{` right after a `(` that opens a statement expression (a
-  `(` where an operand starts), never a call's, is read by `c_statement` and is the terminal
-  `STMT_BODY`.
+  and a type word as a call's argument reach the grammar as tokens, as the RD parser reads them.
+
+A statement expression's `{` - right after a `(` that opens a statement expression (a `(` where an
+operand starts), never a call's - opens a block bracket as a statement's `{` does, and the
+statement grammar reads its items (`ARCHITECTURE_GRAMMAR_STMTS.md#c-lr-statement-scopes`).
 
 A bridged read that fails stops the lexer with the RD parser's error, text and place unchanged.
 An entry's lead terminal (`CONST_START`, `ASSIGN_START`) is returned before the first token.
@@ -118,7 +120,7 @@ no row table; the copy goes when that file exports its rows.
 The RD parser bounds its recursion: `enter` adds a level and, past `C_MAX_DEPTH` (256), refuses at
 the token the level opens with `nesting deeper than 256 levels is not parsed`; `leave` takes the
 level off. The LR grammar keeps the same count in the RD parser's own `depth`, so a bridged
-`c_type_name` or `c_statement` counts on from it. The lexer adapter adds, at each token it scans
+`c_type_name` counts on from it. The lexer adapter adds, at each token it scans
 and before any bridged read there, the levels the RD parser enters at that token, and refuses past
 the bound at it; the actions take them off as the constructs reduce. A token opens:
 
@@ -220,11 +222,12 @@ bracket open - is `LABEL_NAME`, a typedef name too, as the RD parser's `label_at
 (`label_due`). The dangling `else` is the grammar's one shift/reduce conflict, `expected = 1`: an
 `else` after `if (e) s` is shifted, so it belongs to the nearest `if`, as the RD parser's
 `if_statement` takes it. A missing `;` at a bad byte is `take_semi`'s error at the missing token's
-place, its words by the statement's first keyword (`c_lr_semi_error`). A `{` where a statement
-starts opens a `CLrNest.BLOCK` bracket and a scope, its `}` closes both (`block_brace`), as
-`compound` does; inside a block a statement starts after `;`, `{`, `}`, `:`, `else`, `do` or `)`
-(`statement_due`); the end of input where a block's `}` is expected is `expected '}'`, as
-`compound`'s `take` words it. Declarations in blocks, the scopes of selection and iteration
-statements, a declaration in `for`, attributes after a label, asm statements, attributes and pragma
-annotations at statements are not read yet; statement-expression bodies are read whole by
-`c_statement` (`#c-lr-lexer`).
+place, its words by the entry's first keyword (`c_lr_semi_error`). A `{` where a statement
+starts opens a `CLrNest.BLOCK` bracket, a scope and a level, its `}` closes all three
+(`block_brace`), as `compound` does; inside a block a statement starts after `;`, `{`, `}`, `:`,
+`else`, `do` or `)` (`statement_due`); the end of input where a block's `}` is expected is
+`expected '}'`, as `compound`'s `take` words it. Declarations in blocks and in `for`, the scopes of
+selection and iteration statements, statement expressions, labels before `}` and before a
+declaration, asm statements and attributes at statements: `ARCHITECTURE_GRAMMAR_STMTS.md`. Pragma
+annotations at statement places (`statement_pragmas`: pack/align passes, a misplaced fp pragma,
+loop hints) are not read by the statement grammar.
