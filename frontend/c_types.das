@@ -5,6 +5,7 @@ module c_types public
 
 require strings
 require daslib/strings_boost
+require daslib/fio
 require c_parser public
 require c_layout public
 require ../converter/cir.das public
@@ -213,6 +214,43 @@ struct CTypes {
     next_tag : int                          //!< the identity the next record or enum takes
     err : string
     rejected : bool                         //!< `err` is an error clang raises (`c_reject`, `c_clang_error`), no refusal of ours
+    macro_marks : CMacroMarks               //!< the macro facts the C-IR's macro fields take (`c_macros.das`)
+}
+
+//! One stretch of a unit's tokens the expansion of call `call` holds, `lo` to `hi`, and the site id
+//! its node takes, -1 before one does.
+struct CMacroRun {
+    call : int
+    lo : int
+    hi : int
+    site : int = -1
+}
+
+//! What `c_macros.das` knows of a unit's expansions (`ARCHITECTURE_MACROS.md`): each run of the
+//! calls the C-IR may mark, by call and by its stretch of tokens, outermost first; per call whether
+//! the C-IR marks it; the site ids handed out; the stretches of the expressions being built.
+struct CMacroMarks {
+    on : bool
+    runs : array<CMacroRun>
+    by_span : table<int64; array<int>>      //!< a stretch's `lo` and `hi` to its runs, the outermost call's first
+    of_call : table<int; array<int>>        //!< a call to its runs, in token order
+    kinds : array<int>                      //!< per call: `C_MARK_FN`, or 0, the C-IR marks none; -1 not asked yet
+    sites : int
+    spans : array<int2>                     //!< the stretch of each expression being built, its first and last token, the innermost last
+}
+
+//! The C-IR's function-like macro of a call (`docs/c-ir-spec.md` section 6.3).
+let C_MARK_FN = 1
+
+//! Whether file name `file` of the unit (an index of the preprocessor's `names`) is a file of the
+//! program: under the program root, when there is one, and not under the own headers' folder.
+def c_in_program(var r : CTypes; unit : CUnit; file : int) : bool {
+    if (!key_exists(r.in_program_of, file)) {
+        let name = c_file_name(unit, file)
+        let full = empty(r.program_dir) ? name : get_full_file_name(name)
+        r.in_program_of[file] = (empty(r.library_dir) || !starts_with(name, r.library_dir)) && (empty(r.program_dir) || starts_with(full, r.program_dir))
+    }
+    return r.in_program_of?[file] ?? false
 }
 
 // the pool and its parallel arrays emptied

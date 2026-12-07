@@ -1,0 +1,146 @@
+options gen2
+options stack = 262144
+require dastest/testing_boost public
+require strings
+require daslib/strings_boost
+require ../c_ir.das
+
+//! `frontend/c_macros.das`: the C-IR's macro fields Dumper C writes from the expansion record - the
+//! function-like expansions a node is whole, outermost first, the topmost copies of their arguments,
+//! the `macros` table with its uses, and what the table leaves out.
+
+// expression `x` as a short name: its kind and its operator, name or value
+def private node_name(x : CirExpr const?) : string {
+    if (x.e == "ref") {
+        return x.name
+    } elif (x.e == "int_lit") {
+        return x.v
+    } elif (x.e == "bin" || x.e == "un" || x.e == "assign") {
+        return "{x.e}{x.op}"
+    }
+    return x.e
+}
+
+// marks `macro`, `fn_macro` and `macro_args` of a node as text, "" for none
+def private marks_text(tu : CirTu; name : string; macro : string; uses : array<CirMacroUse>; args : array<CirMacroArg>) : string {
+    return "" if (empty(macro) && empty(uses) && empty(args))
+    var parts : array<string>
+    parts |> reserve(3 + length(uses) + length(args))
+    parts |> push(name)
+    if (!empty(macro)) {
+        parts |> push("={macro}")
+    }
+    for (u in uses) {
+        parts |> push("{tu.macros[u.m].name}({join(u.args, "|")})#{u.site}")
+    }
+    for (a in args) {
+        parts |> push("@{a.site}.{a.k}")
+    }
+    return join(parts, " ")
+}
+
+// every marked node of unit `tu` in the order of its text, then the `macros` table: `T name(params)
+// line uses text`; `|`-joined
+def private marks_of_tu(tu : CirTu) : string {
+    var out : array<string>
+    for (d in tu.decls) {
+        each_subexpr(d.init) $(x) {
+            let line = marks_text(tu, node_name(x), x.macro, x.fn_macro, x.macro_args)
+            if (!empty(line)) {
+                out |> push(line)
+            }
+        }
+        each_stmt(d.body) $(st) {
+            let line = marks_text(tu, st.s, "", st.fn_macro, array<CirMacroArg>())
+            if (!empty(line)) {
+                out |> push(line)
+            }
+            for (e in fixed_array<CirExpr const?>(st.init, st.e, st.cond, st.inc)) {
+                each_subexpr(e) $(x) {
+                    let shown = marks_text(tu, node_name(x), x.macro, x.fn_macro, x.macro_args)
+                    if (!empty(shown)) {
+                        out |> push(shown)
+                    }
+                }
+            }
+        }
+    }
+    out |> reserve(length(out) + length(tu.macros))
+    for (m in tu.macros) {
+        let params = join(m.params, ",")
+        let uses = join([for (n in m.uses); string(n)], ",")
+        out |> push("T {m.name}({params}) {m.file}:{m.line} [{uses}] {m.text}")
+    }
+    return join(out, " | ")
+}
+
+// the marks of C source `text` named `main.c` read with macro expansion beside `files`, the own
+// headers' folder `lib/`; `error: ` and the failure
+def private marks_of(text : string; files : array<tuple<string; string>> = array<tuple<string; string>>()) : string {
+    var mem = new PpMemoryProvider()
+    mem->add("main.c", text)
+    for (f in files) {
+        mem->add(f._0, f._1)
+    }
+    var p : CParser
+    c_parser_open_source(p, mem, "main.c", array<string>(), ["lib"])
+    let u = c_unit(p)
+    return "error: {p.err}" if (p.failed)
+    var r = new CIr
+    c_ir_open(*r, target_lp64_linux(), "lib/")
+    let built = c_ir_unit(*r, p, u)
+    let listed = built ? marks_of_tu(r.tu) : "error: {r.err}"
+    delete_tu(r.tu)
+    unsafe {
+        delete r
+    }
+    return listed
+}
+
+[test(description = "a node a function-like expansion is whole carries it with the arguments' text, each topmost copy of an argument its parameter, and the table the macro with its text and uses")]
+def test_whole_and_copies(t : T?) {
+    t |> equal(marks_of("#define SQ(x) ((x) * (x))\nint f(int a) \{ return SQ(a + 1); \}"),
+               "binmul SQ(a + 1)#0 | binadd @0.0 | binadd @0.0 | T SQ(x) main.c:1 [2] #define SQ(x) ((x) * (x))")
+    // the identity's node is its argument's copy too; the operands under that copy are none
+    t |> equal(marks_of("#define ID(x) x\nint f(int a, int b) \{ return ID(a + b); \}"),
+               "binadd ID(a + b)#0 @0.0 | T ID(x) main.c:1 [1] #define ID(x) x")
+}
+
+[test(description = "one node whole for several expansions lists them outermost first: a call the body writes before one an argument writes, a node's own before those of the node under its parentheses; one node is a copy of each argument it went through, the outer call's first")]
+def test_order(t : T?) {
+    t |> equal(marks_of("#define F(x) H(x)\n#define H(y) y\n#define G(z) z + 1\nint f(int b) \{ return F(G(b)); \}"),
+               "binadd F(G(b))#0 H(x)#1 G(b)#2 @0.0 @1.0 | b @2.0 | T F(x) main.c:1 [1] #define F(x) H(x) | T H(y) main.c:2 [1] #define H(y) y | T G(z) main.c:3 [1] #define G(z) z + 1")
+    t |> equal(marks_of("#define ADD1(x) ((x) + 1)\n#define OUTP(x) (ADD1(x))\nint f(int b) \{ return OUTP(b); \}"),
+               "binadd OUTP(b)#0 ADD1(x)#1 | b @0.0 @1.0 | T OUTP(x) main.c:2 [1] #define OUTP(x) (ADD1(x)) | T ADD1(x) main.c:1 [1] #define ADD1(x) ((x) + 1)")
+}
+
+[test(description = "a call written once in an argument the body uses twice marks each node it expanded to as an expansion of its own, each with its own copies")]
+def test_twice_expanded_argument(t : T?) {
+    t |> equal(marks_of("#define SQ(x) ((x) * (x))\nint f(int a) \{ return SQ(SQ(a)); \}"),
+               "binmul SQ(SQ(a))#0 | binmul SQ(a)#1 @0.0 | a @1.0 | a @1.0 | binmul SQ(a)#2 @0.0 | a @2.0 | a @2.0 | T SQ(x) main.c:1 [2] #define SQ(x) ((x) * (x))")
+}
+
+[test(description = "a statement a function-like expansion is whole carries it; an expression statement's marks are its expression's")]
+def test_statement_marks(t : T?) {
+    t |> equal(marks_of("#define SET(p, v) do \{ *(p) = (v); \} while (0)\n#define INC(a) ++(a)\nvoid f(int *q, int n) \{ SET(q, 1); INC(n); \}"),
+               "do SET(q|1)#0 | q @0.0 | 1 @0.1 | unpreinc INC(n)#1 | n @1.0 | T SET(p,v) main.c:1 [1,1] #define SET(p, v) do \{ *(p) = (v); \} while (0) | T INC(a) main.c:2 [1] #define INC(a) ++(a)")
+}
+
+[test(description = "the own headers' macros and expansions written in them take no mark; a node the builder drops keeps none, so the table leaves its macro out and a copy of it is dropped; a unit read with no macro expansion has no marks")]
+def test_left_out(t : T?) {
+    t |> equal(marks_of("#include <l.h>\nint f(int a) \{ return LSQ(a) + LN; \}", [("lib/l.h", "#define LSQ(x) ((x) * (x))\n#define LN 7\n")]), "")
+    t |> equal(marks_of("#define SQ(x) ((x) * (x))\nunsigned long f(int a) \{ int v[SQ(2)]; return sizeof(SQ(a)) + sizeof(v); \}"), "")
+    // a statement expression read for its effect is its block: the expansion has no node, its copy no site
+    t |> equal(marks_of("#define M(x) (\{ g(x); \})\nvoid g(int);\nvoid f(int a) \{ M(a); \}"), "")
+    var p : CParser
+    c_parser_open_text(p, "int f(int a) \{ return a; \}", "t.c")
+    let u = c_unit(p)
+    var r = new CIr
+    c_ir_open(*r, target_lp64_linux(), "")
+    t |> success(c_ir_unit(*r, p, u))
+    t |> success(!r.macro_marks.on && empty(r.tu.macros))
+    delete_tu(r.tu)
+    unsafe {
+        delete r
+    }
+}

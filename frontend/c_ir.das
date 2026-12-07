@@ -6,7 +6,6 @@ module c_ir public
 require strings
 require daslib/strings_boost
 require daslib/cmp
-require daslib/fio
 require math
 require c_exprs public
 require c_records public
@@ -1238,6 +1237,7 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
         delete_stmt(st)
         return false
     }
+    c_macros_stmt(r, p, s, st)
     into |> push(st)
     return true
 }
@@ -1703,15 +1703,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
 // declarations are a library's: under the own libc headers' folder, or outside the program root,
 // as Dumper A leaves them out
 [arch(at="ARCHITECTURE_TYPES.md#c-types-library")]
-def private in_library(var r : CIr; p : CParser; decl : int) : bool {
-    let file = p.unit.toks[p.ast.nodes[decl].tok].read_file
-    if (!key_exists(r.in_program_of, file)) {
-        let name = c_file_name(p.unit, file)
-        let full = empty(r.program_dir) ? name : get_full_file_name(name)
-        r.in_program_of[file] = (empty(r.library_dir) || !starts_with(name, r.library_dir)) && (empty(r.program_dir) || starts_with(full, r.program_dir))
-    }
-    return !(r.in_program_of?[file] ?? true)
-}
+def private in_library(var r : CIr; p : CParser; decl : int) : bool => !c_in_program(r, p.unit, p.unit.toks[p.ast.nodes[decl].tok].read_file)
 
 // the error, at external declaration `decl`, of a C file outside the program root, whose
 // definitions would stay external, as Dumper A gives it; false when there is none
@@ -1887,6 +1879,7 @@ def c_ir_unit(var r : CIr; var p : CParser; u : int) : bool {
     r.tu.tu = slice(c_file_name(p.unit, 0), slash + 1)
     r.tu_prefix = ident_of(slice(r.tu.tu, 0, max(find(r.tu.tu, "."), 0)))
     collect_file_scope_names(r, p, u)
+    c_macros_open(r, p)
     collect_alignof_operands(r, p)
     collect_aliases(r, p, u)
     c_tag_lookahead(r, p, u)
@@ -1907,5 +1900,6 @@ def c_ir_unit(var r : CIr; var p : CParser; u : int) : bool {
         }
         at = p.ast.nodes[at].next
     }
+    c_macros_close(r, p)
     return empty(r.err) && references_unread(r, p)
 }
