@@ -69,7 +69,8 @@ let private SCOPE_ROWS = fixed_array(
     "\{ if (a) if (b) \{ typedef int U; \} else \{ U u; \} \}", "\{ if (a) ; else if (sizeof(enum \{ T \})) ; T y; \}",
     "\{ y = (\{ typedef int U; U z; z; \}); U w; \}", "x = (\{ int T; T = 1; T; \}) + (T)1;",
     "\{ int a = (\{ typedef int U; U u = 1; u; \}), b; U c; \}", "\{ typedef int V = (\{ 1; \}); \}", "x = (\{ l: \});",
-    "x = (\{ if (a) \{ typedef int U; \} U y; \});", "x = (\{ for (int T = 0; ; ) ; T; \});")
+    "x = (\{ if (a) \{ typedef int U; \} U y; \});", "x = (\{ for (int T = 0; ; ) ; T; \});",
+    "\{ if (a) ; else sizeof(enum \{ T \}); T y; \}", "\{ if (sizeof(enum \{ T \})) ; else (T)1; \}")
 
 // the rows `test_c_parse_stmt.das` builds by interpolation - the long label and `else if` runs, the
 // nesting bound at blocks and `if` bodies, each recursive form's long chain - built the same way
