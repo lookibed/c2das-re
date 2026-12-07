@@ -63,10 +63,11 @@ def test_va_list_beside_c_record(t : T?) {
     fwrite(path, "#include <stdarg.h>\nstruct va_list \{ int a; int b; \};\nint sum(int n, ...) \{ va_list ap; int s = 0; va_start(ap, n); while (n-- > 0) s += va_arg(ap, int); va_end(ap); return s; \}\nint main(void) \{ struct va_list r = \{ 3, 4 \}; return sum(2, r.a, r.b) + r.b; \}\n")
     for (target in fixed_array("linux", "msvc")) {
         for (dumper in fixed_array("a", "c")) {
-            var argv <- daslang_cmd(CONVERTED_MODULES)
+            var inscope argv <- daslang_cmd(CONVERTED_MODULES)
             argv |> push_from(["converter/main.das", "--", path, "--out", path_join(test_temp_dir(), "beside-{target}-{dumper}"), "--target", target, "--dumper", dumper, "--run", "interp"])
             var out : string
-            t |> equal(run_and_capture(argv, out, 600.0), 11, "{target} {dumper}: {out}")
+            let rc = run_and_capture(argv, out, 600.0)
+            t |> equal(rc, 11, "{target} {dumper}: {out}")
         }
     }
 }

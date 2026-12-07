@@ -59,10 +59,10 @@ struct CirType {
     params : array<int>
     variadic : bool
     name : string
-    builtin : string
     size : int
     align : int
     packed : bool
+    builtin_va_list : bool
     fields : array<CirField>
     items : array<CirEnumItem>
 }
@@ -343,7 +343,7 @@ def is_jmp_buf(tu : CirTu; t : int) : bool => t >= 0 && t < length(tu.types) && 
 
 //! Whether type `t` of `tu` is the record the C-IR marks as the target's builtin `va_list`.
 [arch(at="ARCHITECTURE.md#cir-builtin-records")]
-def is_builtin_va_list(tu : CirTu; t : int) : bool => t >= 0 && t < length(tu.types) && tu.types[t].k == "struct" && tu.types[t].builtin == BUILTIN_VA_LIST
+def is_builtin_va_list(tu : CirTu; t : int) : bool => t >= 0 && t < length(tu.types) && tu.types[t].k == "struct" && tu.types[t].builtin_va_list
 
 //! Whether `target` is the `msvc` dialect's.
 def is_msvc(target : CirTarget) : bool => find(target.triple, "windows") >= 0
@@ -497,9 +497,9 @@ def private write_type(var w : Writer; t : CirType) {
     } elif (t.k == "struct" || t.k == "union") {
         member(w, "name", false)
         w.out |> push(json_str(t.name))
-        if (!empty(t.builtin)) {
+        if (t.builtin_va_list) {
             member(w, "builtin", false)
-            w.out |> push(json_str(t.builtin))
+            w.out |> push(json_str(BUILTIN_VA_LIST))
         }
         member(w, "size", false)
         w.out |> push("{t.size}")
@@ -1263,7 +1263,7 @@ def private read_type(js : JsonValue?) : CirType {
         t.variadic = js_bool(js, "variadic")
     } elif (t.k == "struct" || t.k == "union") {
         t.name = js_str(js, "name")
-        t.builtin = js_str(js, "builtin")
+        t.builtin_va_list = js_str(js, "builtin") == BUILTIN_VA_LIST
         t.size = js_int(js, "size")
         t.align = js_int(js, "align")
         t.packed = js_bool(js, "packed")
