@@ -28,6 +28,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("statement", "IF LPAREN expr RPAREN statement ELSE statement") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int; x : CLrToken; o : int) => c_lr_node(p.lexer.cp, CNode.IF, k.index, 0, e, s, o)
     rule("statement", "WHILE LPAREN expr RPAREN statement") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int) => c_lr_node(p.lexer.cp, CNode.WHILE, k.index, 0, e, s)
     rule("statement", "DO statement WHILE LPAREN expr RPAREN SEMI") <| $(k : CLrToken; s : int; w : CLrToken; l : CLrToken; e : int; r : CLrToken; t : CLrToken) => c_lr_node(p.lexer.cp, CNode.DO, k.index, 0, s, e)
+    rule("statement", "LABEL_NAME COLON statement") <| $(n : CLrToken; c : CLrToken; s : int) => c_lr_node(p.lexer.cp, CNode.LABEL, n.index, 0, p.lexer.cp.unit.toks[n.index].sym, s)
     rule("statement", "RETURN expr SEMI") <| $(k : CLrToken; e : int; t : CLrToken) => c_lr_node(p.lexer.cp, CNode.RETURN, k.index, 0, e)
     rule("expr", "assign")
     rule("expr", "expr COMMA assign") <| $(a : int; t : CLrToken; b : int) : int {

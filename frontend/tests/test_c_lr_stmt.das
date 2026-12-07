@@ -42,7 +42,7 @@ let private ROWS = fixed_array(
 // asserted to differ
 let private PENDING = fixed_array(
     "\{ int a = 1; a++; \{ ; \} T b; \}", "\{\}", "\{ static int s; _Static_assert(1, \"m\"); \}",
-    "\{ goto out; continue; break; return; return a + 1; \}", "\{ x @; \}", "l: x;", "T: x;", "\{ T: x; \}",
+    "\{ goto out; continue; break; return; return a + 1; \}", "\{ x @; \}", "\{ T: x; \}",
     "switch (x) \{ case 1 ... 3: case (T)4 + sizeof(T): break; default: ; \}", "a: b: default: x;",
     "l: __attribute__((unused)) ;", "\{ l: \}", "\{ l: int y; \}", "for (;;) ;", "for (i = 0; i < n; i++) break;",
     "for (int i = 0, j; ; ) continue;", "for (T x; x; ) ;", "for (auto int i = 0; ; ) ;", "for (register int i = 0; ; ) ;",
@@ -62,11 +62,13 @@ let private PENDING = fixed_array(
     "\{ __attribute__((unused)) __attribute__((unused)); \}", "\{ __attribute__((unused)", "asm(\"\" : \"=r\"(x));",
     "for (_Static_assert(1);;) ;")
 
-// the jump statements alone, their values, and the missing `;` after each statement form at a bad byte
+// the jump statements alone, their values, the missing `;` after each statement form at a bad byte,
+// and labels - a typedef name as one, a run of them, one in each substatement place
 let private JUMP_ROWS = fixed_array(
     "return a + 1;", "return;", "return f(x), y;", "goto out;", "goto T;", "continue;", "break;", "return x @",
     "goto l @", "continue @", "break @", "return @", "do x; while (y) @", "x @", "if (a) return b; else goto c;",
-    "while (a) do return; while (b);", "goto 1;", "return a b;")
+    "while (a) do return; while (b);", "goto 1;", "return a b;", "l: goto l;", "if (a) l: x; else T: y;",
+    "l: m: return;", "do l: x; while (y);", "l: @", "x ? l : m;")
 
 // `p` over `text` with `T` a typedef name, as `test_c_parse_stmt.das` opens it
 def private opened(var p : CParser; text : string) {

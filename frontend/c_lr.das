@@ -104,6 +104,7 @@ enum CLrTok {
     END_OPERAND = 418
     END_CUT = 419
     STMT_START = 420
+    LABEL_NAME = 421
     GOTO = 357
     CONTINUE = 352
     BREAK = 350
@@ -1400,6 +1401,14 @@ def c_lr_param_array_context(var cp : CParser; d : int) : bool {
     return true
 }
 
+//! token `t` after a token of kind `prev` names a label, as the RD parser's `label_at` takes it: an
+//! identifier, typedef name or not, before `:` where a statement starts (`#c-lr-statements`)
+def private label_due(lx : CLrLexer; t, prev : int) : bool {
+    return false if (!lx.statement || !empty(lx.nest) || kind_at(lx, t) != int(CTok.IDENTIFIER) || kind_at(lx, t + 1) != int(CTok.COLON))
+    return (t == lx.entry_at || prev == int(CTok.COLON) || prev == int(CTok.ELSE) || prev == int(CTok.DO)
+        || prev == int(CTok.RPAREN) || prev == int(CTok.SEMI))
+}
+
 //! an enumerator or a parameter declaration is due at token `t`, the first of its list, where the RD
 //! parser's loop wants one and a prefix's end closes nothing (`#c-lr-prefix`)
 def private item_due(lx : CLrLexer; t : int) : bool {
@@ -1495,7 +1504,9 @@ def c_lr_scan(var lx : CLrLexer) : bool {
     } else {
         lx.unary_end = (lx.operand && is_prefix(tk.kind)) || (tk.kind == int(CTok.RPAREN) && top == CLrNest.CAST)
         after_token(lx, t, tk.kind, prev)
-        if (tk.kind == int(CTok.IDENTIFIER) && c_is_typedef(lx.cp, tk.sym)) {
+        if (label_due(lx, t, prev)) {
+            kind = int(CLrTok.LABEL_NAME)
+        } elif (tk.kind == int(CTok.IDENTIFIER) && c_is_typedef(lx.cp, tk.sym)) {
             kind = int(CLrTok.TYPEDEF_NAME)
         }
         lx.cp.pos++
