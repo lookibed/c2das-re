@@ -62,6 +62,12 @@ let private PENDING = fixed_array(
     "\{ __attribute__((unused)) __attribute__((unused)); \}", "\{ __attribute__((unused)", "asm(\"\" : \"=r\"(x));",
     "for (_Static_assert(1);;) ;")
 
+// the jump statements alone, their values, and the missing `;` after each statement form at a bad byte
+let private JUMP_ROWS = fixed_array(
+    "return a + 1;", "return;", "return f(x), y;", "goto out;", "goto T;", "continue;", "break;", "return x @",
+    "goto l @", "continue @", "break @", "return @", "do x; while (y) @", "x @", "if (a) return b; else goto c;",
+    "while (a) do return; while (b);", "goto 1;", "return a b;")
+
 // `p` over `text` with `T` a typedef name, as `test_c_parse_stmt.das` opens it
 def private opened(var p : CParser; text : string) {
     c_parser_open_text(p, text, "t.c")
@@ -91,12 +97,14 @@ def private statement_of(text : string; lr : bool) : string {
     return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "pos={pos}\n{c_tree_dump(p.lexer.cp.ast, s)}\ntable={table_of(p.lexer.cp)}\n{side}"
 }
 
-[test(description = "every literal statement input of test_c_parse_stmt.das: the LR statement entry's tree, cursor, typedef-name table and error equal the RD parser's, but for the PENDING rows, each asserted to differ and logged with both results")]
+[test(description = "every literal statement input of test_c_parse_stmt.das and the jump statements' rows: the LR statement entry's tree, cursor, typedef-name table and error equal the RD parser's, but for the PENDING rows, each asserted to differ and logged with both results")]
 def test_lr_stmt_equals_rd(t : T?) {
     var accepted = 0
     var refused = 0
     var inscope waiting <- {for (text in PENDING); text}
-    for (text in ROWS) {
+    var inscope texts <- [for (text in ROWS); text]
+    texts |> push_from(JUMP_ROWS)
+    for (text in texts) {
         let rd = statement_of(text, false)
         let lr = statement_of(text, true)
         if (key_exists(waiting, text)) {
@@ -111,5 +119,5 @@ def test_lr_stmt_equals_rd(t : T?) {
             to_log(LOG_INFO, "S5-STMT-DIFF {text}\n  rd: {slice(replace(rd, "\n", " | "), 0, 300)}\n  lr: {slice(replace(lr, "\n", " | "), 0, 300)}\n")
         }
     }
-    to_log(LOG_INFO, "S5-COUNT stmt {accepted + refused}/{length(ROWS)} accepted={accepted} refused={refused} pending={length(PENDING)}\n")
+    to_log(LOG_INFO, "S5-COUNT stmt {accepted + refused}/{length(texts)} accepted={accepted} refused={refused} pending={length(PENDING)}\n")
 }

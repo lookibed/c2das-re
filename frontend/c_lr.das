@@ -1888,7 +1888,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         what = "an expression"
         clang = "expected expression"
     } elif (key_exists(names, "IDENTIFIER")) {
-        what = "a member name"
+        what = idx > 0 && p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.GOTO) ? "a label name" : "a member name"
         clang = "expected identifier"
     } elif (key_exists(names, "TYPE_NAME")) {
         what = "a type name"

@@ -180,12 +180,12 @@ its own terminal.
 ## Wording a refused token {#c-lr-errors}
 
 The hook words the RD parser's `expected <what>, got <token>` at the refused token from the
-expected set: an expression when it holds `IDENTIFIER` and `INT_CONSTANT`, a member name when it
-holds `IDENTIFIER` alone, a type name when it holds `TYPE_NAME`, `'{' after a parenthesised type
-name` when `LBRACE` is all it holds, `';'` when it holds `;`, a string literal when that is all it holds, `'('` when that is all it
-holds, else the first closer it holds of `:`, `]`, `}`, `)`, `=`
-(where no compound assignment operator is expected), `,`. At a bad byte the text is clang's,
-as the RD parser's `fail` words it. The place is the token's file, line and column.
+expected set: an expression when it holds `IDENTIFIER` and `INT_CONSTANT`, a label name after
+`goto` and a member name elsewhere when it holds `IDENTIFIER` alone, a type name when it holds
+`TYPE_NAME`, `'{' after a parenthesised type name` when `LBRACE` is all it holds, `';'` when it
+holds `;`, a string literal when that is all it holds, `'('` when that is all it holds, else the
+first closer it holds of `:`, `]`, `}`, `)`, `=` (where no compound assignment operator is
+expected), `,`. At a bad byte the text is clang's, as the RD parser's `fail` words it. The place is the token's file, line and column.
 
 ## A prefix's end {#c-lr-prefix}
 
