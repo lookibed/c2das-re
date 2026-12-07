@@ -74,7 +74,8 @@ written over it (a qualified entry's qualifiers less its base's: `const T`, `res
 no parentheses around a pointer to it (`F *` for a typedef of a function type); msvc's
 `__builtin_va_list` entry is that name and linux's `va_list` record `struct __va_list_tag`; a
 pointer, an array and a parenthesised declarator are printed from the entry's parts as written
-(`T (*)[2]`, `T *const`); any other type by its keyword or tag. A function type is `?`, the pool
+(`T (*)[2]`, `T *const`); any other type by its keyword or tag, `void` too, whose pool entry
+carries no spelling. A function type is `?`, the pool
 keeping no prototype flag. `__PRETTY_FUNCTION__` (`ARCHITECTURE_SUBSET.md` section 128) prints the
 result type as written and each parameter by its declaration's type, an array or function
 parameter by its adjusted type with the declaration's qualifiers. Two typedef names the pool does

@@ -2200,8 +2200,9 @@ def private printed_name(r : CIr; t : int) : int {
 
 //! Pool type `t` declaring `inner` as clang's type printer writes it: a typedef name by its name
 //! after the qualifiers written over it, msvc's `va_list` entry as `__builtin_va_list` and linux's
-//! record as `struct __va_list_tag`, qualifiers first, a pointer's `*` and an array's `[N]` around
-//! `inner`, parenthesised where the next part binds tighter; `?` in the text for a function type
+//! record as `struct __va_list_tag`, `void` by its keyword (the pool's entry spells none), qualifiers
+//! first, a pointer's `*` and an array's `[N]` around `inner`, parenthesised where the next part binds
+//! tighter; `?` in the text for a function type
 [arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-print")]
 def c_type_print(r : CIr; var p : CParser; t : int; inner : string) : string {
     let base = r.sugar_of[t] == -1 && r.written[t] >= 0 ? r.written[t] : t
@@ -2226,7 +2227,7 @@ def c_type_print(r : CIr; var p : CParser; t : int; inner : string) : string {
     }
     let tagged = ty.k == "struct" || ty.k == "union" || ty.k == "enum"
     let va_tag = tagged && r.unqualified[t] == r.va_record
-    let spell = name >= 0 ? c_symbol_text(p.unit, name) : va ? "__builtin_va_list" : va_tag ? "struct __va_list_tag" : tagged ? "{ty.k} {ty.name}" : ty.spell
+    let spell = name >= 0 ? c_symbol_text(p.unit, name) : va ? "__builtin_va_list" : va_tag ? "struct __va_list_tag" : tagged ? "{ty.k} {ty.name}" : ty.k == "void" ? "void" : ty.spell
     let spelled = empty(quals) ? spell : "{quals} {spell}"
     return empty(inner) ? spelled : "{spelled} {inner}"
 }

@@ -337,6 +337,9 @@ def test_function_name(t : T?) {
     t |> equal(literal_texts("struct S \{ int x; \}; const char *m(struct S *p, char c[3], const volatile int q, char *const w) \{ return __PRETTY_FUNCTION__; \}"),
                "const char *m(struct S *, char *, const volatile int, char *const)")
     t |> equal(literal_texts("const char *v(int (*fp)[2], long double *q, unsigned char z) \{ return __PRETTY_FUNCTION__; \}"), "const char *v(int (*)[2], long double *, unsigned char)")
+    // clang 22.1.8 prints `void` by its keyword wherever it stands (fixture pretty_function_types.c, native)
+    t |> equal(literal_texts("void f(void) \{ __PRETTY_FUNCTION__; \} void *g(void *a, const void *b, void **c, volatile void *d) \{ __PRETTY_FUNCTION__; return 0; \} const void *h(_Bool a, signed char b, long long c) \{ __PRETTY_FUNCTION__; return 0; \}"),
+               "void f(void) ; void *g(void *, const void *, void **, volatile void *) ; const void *h(_Bool, signed char, long long)")
     // spec: docs/c-ir-spec.md:19 - the pool keeps no prototype of a function type the text would spell (Dumper A converts it: s10 probe q07)
     t |> equal(subset_of("const char *v(int (*fp)(void)) \{ return __PRETTY_FUNCTION__; \}"),
                "error: t.c:1:41: '__PRETTY_FUNCTION__' of a function whose signature spells a typedef name, `typeof`, a function type or a record body is not typed yet, the pool keeping no such spelling")

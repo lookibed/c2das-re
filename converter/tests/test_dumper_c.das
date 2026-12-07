@@ -261,6 +261,12 @@ def test_dumper_c_library_values(t : T?) {
     matches_native(t, "library_values")
 }
 
+[test(description = "`__PRETTY_FUNCTION__` through Dumper C prints every basic type as clang does - a `void` result, `void *`, `const void *`, `void **` and `volatile void *` results and parameters, `long double`, `_Bool`, the three chars, `long long`, unsigned ones, `float`, enum and struct results - and its `sizeof` is clang's: the C-IR Dumper A's byte for byte, the output the native build's", timeout = 600)]
+def test_dumper_c_pretty_function_types(t : T?) {
+    t |> equal(both_dumpers("converter/tests/fixtures/pretty_function_types.c", DumpInputs()), "")
+    matches_native(t, "pretty_function_types")
+}
+
 [test(description = "every integer type's minimum through Dumper C - a wide character constant, `-2147483647 - 1`, a cast of `0x80000000`, LLONG_MIN, an enumerator, a static initializer, a case label, a wide character case label - converts to das that compiles and prints what the native build prints", timeout = 600)]
 def test_dumper_c_int_minimums(t : T?) {
     matches_native(t, "int_minimums")
