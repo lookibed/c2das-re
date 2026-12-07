@@ -188,8 +188,9 @@ def test_va_list_msvc(t : T?) {
     t |> equal(subset_of(VA + "int g(va_list q); int f(int n, ...) \{ va_list ap; __builtin_va_start(ap, n); __builtin_va_copy(ap, ap); return g(ap) + __builtin_va_arg(ap, int); \}", true),
                "typedefdecl va_list ; g:fn(struct va_list)(q:struct va_list) ; f:fn(int,...)(n:int) ; ap:struct va_list=- ; expr call<void>(FunctionToPointerDecay<fn(struct va_list,...)*>(__builtin_va_start); ap, n) ; expr call<void>(FunctionToPointerDecay<fn(struct va_list,struct va_list)*>(__builtin_va_copy); ap, ap) ; return binadd<int>(call<int>(FunctionToPointerDecay<fn(struct va_list)*>(g); LValueToRValue<struct va_list>(ap)), va_arg<int:int>(ap))")
     t |> equal(subset_of(VA + "int f(int n) \{ return __builtin_va_arg(n, int); \}"), "error: t.c:1:58: a `va_arg` of other than a `va_list` is not typed yet")
+    // clang refuses it: "non-const lvalue reference to type '__builtin_va_list' cannot bind to a temporary"
     t |> equal(subset_of(VA + "va_list b(void); void f(void) \{ __builtin_va_end(b()); \}", true),
-               "error: t.c:1:85: a `va_list` builtin's argument of other than a `va_list` object is not typed yet")
+               "error: t.c:1:85: a `va_list` builtin's argument of other than a `va_list` object is invalid C, which clang rejects")
 }
 
 // probes v01-v10 of the msvc va_list record: Dumper A's C-IR of each, byte for byte (compare/types)
@@ -223,7 +224,11 @@ def test_va_checks(t : T?) {
     t |> equal(subset_of(VA + "void f(int n, ...) \{ va_list ap; __builtin_va_start(ap); \}"), "error: t.c:1:69: a call of '__builtin_va_start' with operands clang rejects is invalid C, which clang rejects")
     t |> equal(subset_of(VA + "void f(int n, ...) \{ va_list ap; __builtin_va_arg(ap, void); \}"), "error: t.c:1:69: a `va_arg` of `void` is invalid C, which clang rejects")
     // Dumper A fails these shapes the same way (`... is not lowered yet`; probes va_ptr_list.c, va_ptr_global.c, va_array_list.c)
-    t |> equal(subset_of(VA + "int f(va_list *pap) \{ return __builtin_va_arg(*pap, int) + __builtin_va_arg(pap, int); \}", true), "error: t.c:1:40: a pointer to a `va_list` or an array of them is not typed yet")
+    // clang refuses the second `va_arg` under msvc at its list, 1:112 ("first argument to 'va_arg' is of type
+    // 'va_list *' (aka 'char **') and not 'va_list'"), which outranks the refusal of the parameter
+    t |> equal(subset_of(VA + "int f(va_list *pap) \{ return __builtin_va_arg(*pap, int) + __builtin_va_arg(pap, int); \}", true),
+               "error: t.c:1:112: a `va_arg` of other than a `va_list` is invalid C, which clang rejects")
+    t |> equal(subset_of(VA + "int f(va_list *pap) \{ return __builtin_va_arg(*pap, int); \}", true), "error: t.c:1:40: a pointer to a `va_list` or an array of them is not typed yet")
     t |> equal(subset_of(VA + "va_list *pap;"), "error: t.c:1:45: a pointer to a `va_list` or an array of them is not typed yet")
     t |> equal(subset_of(VA + "va_list a[2];", true), "error: t.c:1:44: a pointer to a `va_list` or an array of them is not typed yet")
     // clang refuses a const msvc list at the argument of each builtin and at `va_arg` ("binding reference of type
@@ -236,6 +241,12 @@ def test_va_checks(t : T?) {
                "error: t.c:1:91: a `va_list` builtin's argument of a const `va_list` is invalid C, which clang rejects")
     t |> equal(subset_of(VA + "int f(int n, ...) \{ const va_list ap; return __builtin_va_arg(ap, int); \}", true),
                "error: t.c:1:81: a `va_arg` of a const `va_list` is invalid C, which clang rejects")
+    // clang refuses, at the list, a msvc list of another type ("first argument to 'va_arg' is of type 'char' and not
+    // 'va_list'"), and at the `va_arg` one it cannot assign ("expression is not assignable")
+    t |> equal(subset_of(VA + "int f(int n, ...) \{ va_list ap; return __builtin_va_arg(*ap, int); \}", true),
+               "error: t.c:1:92: a `va_arg` of other than a `va_list` is invalid C, which clang rejects")
+    t |> equal(subset_of(VA + "int f(int n, ...) \{ va_list ap; return __builtin_va_arg(&ap, int); \}", true),
+               "error: t.c:1:75: a `va_arg` of a list that is not assignable is invalid C, which clang rejects")
 }
 
 let JMP = "struct __jmp_buf_tag \{ long a[8]; int m; unsigned long s[16]; \}; typedef struct __jmp_buf_tag jmp_buf[1]; "

@@ -35,7 +35,9 @@ decayed pointer and msvc's list as written (clang's builtins take it by referenc
 const one is invalid C);
 `va_start`'s last argument stands as written, no conversion on it. `va_arg(list, T)` is the
 spec's `va_arg`: typed `T`, `arg_t` `T`, `list` decayed or read under linux, as written under
-msvc, where a const list is invalid C. A `va_arg` of another type is refused, so is a builtin's list that is no `va_list` object;
+msvc. Under linux a `va_arg` of another type is refused, so is a builtin's list that is no `va_list`
+object; under msvc both are invalid C, as are a const list and a `va_arg` list no assignment can
+take, each at clang's place (the list, or the `va_arg` for one it cannot assign);
 `va_start` outside a function taking `...` or with other than two operands, and a `va_arg` of
 `void`, are invalid C. A pointer to a `va_list` and an array of them (linux's array of the array of
 one record, msvc's of the named `char *`) are refused, as Dumper A refuses their spellings.

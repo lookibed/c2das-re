@@ -58,9 +58,10 @@ canonical type everywhere else. The rule that reproduces its table: a type whose
 typedef names at the top lead to the entry, no `typeof` among them (`c_va_named`), is the record; a
 `typeof` of the list, a `char *` declared so and the type of `*ap` or `ap[0]` are the canonical
 `char *` or `char`; a function type with a `va_list` part is built from its parts, so the part is the
-record; a pointer to a `va_list` or an array of them is Dumper A's own refusal (`va_held`,
+record; a pointer to a `va_list` or an array of them is Dumper A's own refusal (`c_va_held`,
 `va_parts_use`). The expressions keep the name where clang does: a read of the list
-(`LValueToRValue`) and an assignment to it are typed by the list's type without its qualifiers
-(`unq_value` in `c_exprs.das`), pointer arithmetic by its pointer operand's type, a null pointer
+(`LValueToRValue`) and an assignment to it are typed by the list's type without its qualifiers, a
+read of a type that holds it (a pointer to a function taking one) likewise (`unq_value` in
+`c_exprs.das`), pointer arithmetic by its pointer operand's type, a null pointer
 constant compared with it is converted to that type. A subscript's base is the operand Dumper A's
 table holds a pointer for, so `ap[0]` is written with `0` as the base and `ap` as the index.

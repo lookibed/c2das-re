@@ -553,7 +553,7 @@ def c_types_use(var b : CTypes; pt : int) : int {
     if (canonical != pt) {
         // a typedef or `typeof` entry, or a type over one, is written as its canonical type, but
         // where its spelling names msvc's `va_list` or glibc's record in an array of one
-        let idx = c_va_named(b, pt) ? c_types_use(b, b.va_record) : va_held(b, pt) ? va_parts_use(b, pt) : jmp_named(b, pt, true) ? spelled_use(b, pt, true) : c_types_use(b, canonical)
+        let idx = c_va_named(b, pt) ? c_types_use(b, b.va_record) : c_va_held(b, pt) ? va_parts_use(b, pt) : jmp_named(b, pt, true) ? spelled_use(b, pt, true) : c_types_use(b, canonical)
         b.used[pt] = idx
         return idx
     }
@@ -650,26 +650,26 @@ def c_va_named(b : CTypes; x : int) : bool {
     return w >= 0 && w == b.va_sugar
 }
 
-// whether pool type `x` is a pointer, an array or a function one part of which is msvc's `va_list`
-// or holds it
+//! Whether pool type `x` is a pointer, an array or a function one part of which is msvc's
+//! `va_list` or holds it.
 [arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-va-list")]
-def private va_held(b : CTypes; x : int) : bool {
+def c_va_held(b : CTypes; x : int) : bool {
     return false if (b.va_sugar < 0)
     assume t = b.pool[x]
     if (t.k == "ptr") {
-        return c_va_named(b, t.to) || va_held(b, t.to)
+        return c_va_named(b, t.to) || c_va_held(b, t.to)
     } elif (t.k == "array") {
-        return c_va_named(b, t.elem) || va_held(b, t.elem)
+        return c_va_named(b, t.elem) || c_va_held(b, t.elem)
     } elif (t.k == "func") {
         for (q in t.params) {
-            return true if (c_va_named(b, q) || va_held(b, q))
+            return true if (c_va_named(b, q) || c_va_held(b, q))
         }
-        return c_va_named(b, t.ret) || va_held(b, t.ret)
+        return c_va_named(b, t.ret) || c_va_held(b, t.ret)
     }
     return false
 }
 
-// the table index of pool type `x` that `va_held`: a pointer to msvc's `va_list` or an array of
+// the table index of pool type `x` that `c_va_held`: a pointer to msvc's `va_list` or an array of
 // them is Dumper A's own refusal; any other is built from its parts' uses, a `va_list` one the record
 [arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-va-list")]
 def private va_parts_use(var b : CTypes; x : int) : int {

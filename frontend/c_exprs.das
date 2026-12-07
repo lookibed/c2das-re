@@ -95,10 +95,11 @@ def private is_bool(r : CIr; t : int) : bool => r.pool[t].k == "int" && r.pool[t
 
 def private unq(r : CIr; t : int) : int => r.unqualified[t]
 
-// pool type `t` without its qualifiers, as clang's `getUnqualifiedType` keeps msvc's `va_list` named
-// (`ARCHITECTURE_TYPES_SUGAR.md` section 134); any other type its canonical type
+// pool type `t` without its qualifiers, as clang's `getUnqualifiedType` keeps msvc's `va_list` named,
+// in a type that holds it too (`ARCHITECTURE_TYPES_SUGAR.md` section 134); any other type its
+// canonical type
 def private unq_value(r : CIr; t : int) : int {
-    return unq(r, t) if (!c_va_named(r, t))
+    return unq(r, t) if (!c_va_named(r, t) && !c_va_held(r, t))
     var w = t
     while (r.quals[w] != 0) {
         w = r.written[w]
@@ -1667,7 +1668,7 @@ def private builtin_operands(var r : CIr; p : CParser; name : string; x : CirExp
 // argument `a` of a `va_list` builtin in a slot of pool type `slot` (-1 past the lists, where
 // `va_start`'s last named parameter stands as written): linux's list decays to the slot's pointer;
 // msvc's builtins take the list by reference, so it stands as written, and clang rejects a const
-// one; null with the error set for a list of another type
+// one, one of another type and a value no object holds; null with the error set for those
 [arch(at="ARCHITECTURE_SUBSET.md#c-subset-va")]
 def private va_list_argument(var r : CIr; p : CParser; var a : CirExpr?; slot, tok : int) : CirExpr? {
     return a if (slot < 0)
@@ -1675,7 +1676,7 @@ def private va_list_argument(var r : CIr; p : CParser; var a : CirExpr?; slot, t
         return c_assigned(r, p, a, slot, tok)
     } elif (unq(r, a.t) != unq(r, slot) || !is_lvalue(a)) {
         delete_expr(a)
-        c_refuse(r, p, tok, "a `va_list` builtin's argument of other than a `va_list` object")
+        c_reject(r, p, tok, "a `va_list` builtin's argument of other than a `va_list` object")
         return null
     } elif ((r.quals[a.t] & C_CONST) != 0) {
         delete_expr(a)
@@ -2248,14 +2249,17 @@ def private va_arg(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? {
     let listed = unq(r, list.t)
     // msvc's list is a `char *` object; linux's decays, or a parameter holds the pointer
     let fits = va >= 0 && (is_msvc(r.tu.target) ? listed == unq(r, r.va_sugar) : is_ptr(r, listed) && unq(r, r.pool[listed].to) == va)
-    if (!fits) {
+    // msvc's `va_arg` assigns its list, any `char *` object: clang rejects one it cannot assign at
+    // the `va_arg`, another type at the list
+    let msvc_error = va < 0 || !is_msvc(r.tu.target) ? "" : !is_lvalue(list) ? "a `va_arg` of a list that is not assignable" : (r.quals[list.t] & C_CONST) != 0 ? "a `va_arg` of a const `va_list`" : !fits ? "a `va_arg` of other than a `va_list`" : ""
+    if (!empty(msvc_error)) {
+        let at = fits || !is_lvalue(list) ? node.tok : p.ast.nodes[node.a].tok
+        delete_expr(list)
+        c_reject(r, p, at, msvc_error)
+        return null
+    } elif (!fits) {
         delete_expr(list)
         c_refuse(r, p, node.tok, "a `va_arg` of other than a `va_list`")
-        return null
-    } elif (is_msvc(r.tu.target) && (r.quals[list.t] & C_CONST) != 0) {
-        // msvc's `va_arg` assigns the list
-        delete_expr(list)
-        c_reject(r, p, node.tok, "a `va_arg` of a const `va_list`")
         return null
     }
     if (kind_of(r, t) == "void") {
