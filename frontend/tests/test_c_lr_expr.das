@@ -299,6 +299,27 @@ def private built_rows() : array<string> {
     return <- rows
 }
 
+// type names in every place the expression grammar reads one - casts, `sizeof`, compound literals,
+// `_Alignof`, `__builtin_va_arg`, `__builtin_offsetof`, `__builtin_types_compatible_p` - in every
+// form the declaration specifiers and an abstract declarator take, refused ones too
+let private TYPE_FORM_ROWS = fixed_array(
+    "(struct S *)p", "sizeof(union U)", "(enum E)1", "sizeof(struct \{ int a; int b : 3; \})", "(enum \{ A, B = 2 \})0",
+    "sizeof(struct S \{ int a; \} __attribute__((packed)))", "sizeof(struct)", "(struct)x", "sizeof(struct \{)",
+    "sizeof(typeof(int) *)", "(typeof(x + 1))y", "(__typeof__(T))1", "sizeof(_Alignas(8) int)", "(_Alignas(T) int)x",
+    "(int __attribute__((aligned(4))))x", "sizeof(__attribute__((unused)) int)", "(int * __attribute__((noderef)))p",
+    "(int (__attribute__((unused)) *)(void))f", "(_Atomic(int))x", "sizeof(_Atomic int)", "(int (*)(int a, T))f",
+    "(void (*)(int, ...))f", "sizeof(int (void))", "(int (*)(int (*)(char)))g", "(T (*)(T T))f", "(int (*)(x))f",
+    "(int (*)(register int))f", "(int (*)(static int))f", "(int (*)(int,))f", "(const T)x", "(T T)x", "(__int128)x",
+    "sizeof(_Imaginary float)", "(__auto_type)x", "(int __int128)x", "(static int)x", "(int static)x", "sizeof(typedef int)",
+    "(struct S)\{1, 2\}", "(int [])\{1, 2\}", "(struct \{ int a; \})\{ .a = 1 \}", "_Alignof(struct S)",
+    "__alignof__(int (*)(void))", "__builtin_va_arg(ap, struct S)", "__builtin_va_arg(ap, int (*)(void))",
+    "__builtin_offsetof(struct S, a)", "__builtin_offsetof(struct \{ int a; \}, a)",
+    "__builtin_types_compatible_p(struct S, int (*)(void))", "sizeof(enum \{ Q \}) + Q", "(int (*)(int T))f + (T)1",
+    "(int (__attribute__((unused)) *))p", "(int @)x", "sizeof(int [)", "(int (*)[2)x", "sizeof(int *const restrict)",
+    "(int (*)(void) const)f", "(int[2][3])x", "(int (*)(int x, int x))f", "(struct S \{ int a; \} *)p",
+    "sizeof(enum E \{ X = sizeof(struct \{ char c; \}) \})", "(int (*(*)(int))[4])f", "(int (*)(int a[static 3]))f",
+    "(int (*)(int [*]))f", "(int [*])x", "(T (*)(void (*)(T)))f", "sizeof(struct S __attribute__((x)) *)")
+
 // the result of an entry: the cursor after the construct and the nesting count back where it was,
 // then the tree; or the error
 def private result(var p : CParser; e, pos : int) : string {
@@ -355,6 +376,12 @@ def test_lr_equals_rd(t : T?) {
 def test_lr_built_rows(t : T?) {
     var inscope texts <- built_rows()
     compare(t, texts, "built")
+}
+
+[test(description = "type names of every form - records, enums and their bodies, typeof, _Alignas, attributes, _Atomic, function declarators with parameter lists, a typedef name after a type specifier, refused words - at each place the expression grammar reads one: the LR result equals the RD parser's")]
+def test_lr_type_forms(t : T?) {
+    var inscope texts <- [for (text in TYPE_FORM_ROWS); text]
+    compare(t, texts, "type-forms")
 }
 
 [test(description = "the constant-expression entry stops before an assignment or a comma and counts one nesting level, as c_constant_expression does")]
@@ -429,12 +456,14 @@ def private type_result(text : string; lr : bool) : string {
     return result(p.lexer.cp, n, p.lexer.cp.pos)
 }
 
-[test(description = "the type-name entry reads what c_type_name reads: the grammar's specifiers, qualifiers, typedef names, pointers, nested and array declarators, and the forms still read whole")]
+[test(description = "the type-name entry reads what c_type_name reads: every declaration specifier, typedef names, pointers, nested, array and function declarators")]
 def test_lr_type_name(t : T?) {
     var equal_rows = 0
     let texts = fixed_array("int (*)(void)", "int", "const T *", "unsigned long long", "int *const *", "int [3]", "int (*)[3]", "int [static 3]",
         "int [*]", "T", "const", "int int", "long T", "char *[]", "int *x", "", "struct S", "T const * volatile *restrict", "int ((*))[2][3]",
-        "int [const 3]", "int [static]", "int [static *]", "long long long", "_Complex double", "int *[sizeof(T)]", "int [a = 1]", "double _Complex *")
+        "int [const 3]", "int [static]", "int [static *]", "long long long", "_Complex double", "int *[sizeof(T)]", "int [a = 1]", "double _Complex *",
+        "struct S \{ int a; \}", "enum \{ A \}", "typeof(int)", "_Alignas(4) int", "__attribute__((unused)) int", "_Atomic(int)",
+        "int (*)(int, char *)", "int (int)", "static int", "T T", "__int128", "int (*)(x)", "struct", "union U *", "int (*)(int T, T)")
     for (text in texts) {
         let rd = type_result(text, false)
         let lr = type_result(text, true)

@@ -78,7 +78,6 @@ enum CLrTok {
     REAL_PART = 395
     IMAG_PART = 396
     TYPEDEF_NAME = 400
-    TYPE_NAME = 401
     CONST_START = 403
     ASSIGN_START = 404
     TYPE_KW = 405
@@ -126,7 +125,7 @@ enum CLrTok {
 }
 
 //! A token the driver reads: its kind (a `CLrTok` value, or a kind the grammar does not know), its
-//! place, its index in the unit's tokens, for `TYPE_NAME` the node read whole, and
+//! place, its index in the unit's tokens, for an attribute the node read whole, and
 //! for a `(` the cast level it opened.
 struct CLrToken {
     kind : int
@@ -152,7 +151,6 @@ enum CLrNest {
     COND
     INIT
     TYPE
-    TYPE_PAREN
     ARRAY
     DECL
     DECL_PAREN
@@ -207,6 +205,8 @@ struct CLrBracket {
     passed : bool   //!< among a declaration's or parameter's specifiers, a pragma annotation passed by
     name : int = -1 //!< in a parameter list, the name token of the parameter being read, until its action binds it
     for_init : bool //!< a declaration bracket reading a `for` statement's first clause
+    unnamed : bool //!< a type name's bracket, or a nested declarator in one: its declarator is abstract
+    parens : bool   //!< a type name a `)` closes - a cast's, `sizeof`'s, `typeof`'s
 }
 
 //! A selection or iteration statement open at the scanned token, as the RD parser's scopes read it
@@ -393,7 +393,7 @@ def private after_token(var lx : CLrLexer; t, k, prev : int) {
             lx.nest |> pop()
         }
         let outer = top_nest(lx)
-        let in_specs = !empty(lx.nest) && (outer == CLrNest.DECL || outer == CLrNest.PARAMS) && lx.nest[length(lx.nest) - 1].part == CLrItem.START
+        let in_specs = !empty(lx.nest) && (outer == CLrNest.DECL || outer == CLrNest.PARAMS || outer == CLrNest.TYPE) && lx.nest[length(lx.nest) - 1].part == CLrItem.START
         lx.after_type = (top == CLrNest.CAST || top == CLrNest.SIZE_TYPE) && !in_specs
         lx.operand = k == int(CTok.RPAREN) && top == CLrNest.CAST
     } elif (k == int(CTok.LBRACKET)) {
@@ -465,80 +465,6 @@ def private with_specifier(set, k : int) : int {
     return -1
 }
 
-//! the token after the bracket token `t` opens, `close` its closer, or -1 when another closer or
-//! the end comes first
-def private bracket_end(lx : CLrLexer; t : int) : int {
-    var open = 0
-    var at = t
-    while (at < lx.cp.last) {
-        let k = kind_at(lx, at)
-        if (k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.LBRACE)) {
-            open++
-        } elif (k == int(CTok.RPAREN) || k == int(CTok.RBRACKET) || k == int(CTok.RBRACE)) {
-            open--
-            return -1 if (open < 0)
-            return at + 1 if (open == 0 && k == int(CTok.RBRACKET) && kind_at(lx, t) == int(CTok.LBRACKET))
-            return -1 if (open == 0)
-        }
-        at++
-    }
-    return -1
-}
-
-//! the type name at token `t` is one the grammar reads: specifier and qualifier keywords and a
-//! typedef name, then an abstract declarator of pointers, their qualifiers, nested parentheses and
-//! arrays, ended by `)` or `,`; any other is read whole by `c_type_name` (`#c-lr-types`)
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-types")]
-def private grammar_type(lx : CLrLexer; t : int; any_end : bool = false) : bool {
-    var at = t
-    var typed = false
-    while (at < lx.cp.last) {
-        let tok = lx.cp.unit.toks[at]
-        let k = tok.kind
-        if (k == int(CTok.ATOMIC) && kind_at(lx, at + 1) == int(CTok.LPAREN)) {
-            return false
-        } elif (is_type_keyword(k)) {
-            typed = true
-        } elif (k == int(CTok.IDENTIFIER) && c_is_typedef(lx.cp, tok.sym)) {
-            return false if (typed || tok.sym == lx.cp.int128_names.x || tok.sym == lx.cp.int128_names.y)
-            typed = true
-        } elif (!is_qualifier(k)) {
-            break
-        }
-        at++
-    }
-    return false if (type_start(lx.cp, at))
-    var open = 0
-    var prev = int(CTok.EOF)
-    while (at < lx.cp.last) {
-        let k = kind_at(lx, at)
-        let pointer_side = prev == int(CTok.EOF) || prev == int(CTok.STAR) || prev == int(CTok.LPAREN) || prev == int(CTok.CONST)
-        if (k == int(CTok.STAR) && pointer_side) {
-            prev = k
-        } elif (is_qualifier(k) && (prev == int(CTok.STAR) || prev == int(CTok.CONST))) {
-            prev = int(CTok.CONST)
-        } elif (k == int(CTok.LPAREN) && pointer_side) {
-            let next = kind_at(lx, at + 1)
-            return false if (next != int(CTok.STAR) && next != int(CTok.LPAREN) && next != int(CTok.LBRACKET))
-            open++
-            prev = k
-        } elif (k == int(CTok.LBRACKET)) {
-            let after = bracket_end(lx, at)
-            return false if (after < 0)
-            at = after - 1
-            prev = int(CTok.RBRACKET)
-        } elif (k == int(CTok.RPAREN) && open > 0 && prev != int(CTok.LPAREN)) {
-            open--
-            prev = k
-        } else {
-            let ends = k == int(CTok.RPAREN) || k == int(CTok.COMMA) || (any_end && k != int(CTok.LPAREN) && k != int(CTok.STAR) && !is_qualifier(k))
-            return open == 0 && ends
-        }
-        at++
-    }
-    return any_end && open == 0
-}
-
 //! the RD parser's first error `text` at token `t`; a refusal (`refused`) gives way to the one the
 //! RD parser holds, as its `refuse` does
 def private stop_at(var lx : CLrLexer; t : int; text : string; refused : bool) {
@@ -554,49 +480,6 @@ def private enter_at(var lx : CLrLexer; t : int) : bool {
     return true if (lx.cp.depth <= C_MAX_DEPTH)
     stop_at(lx, t, "nesting deeper than {C_MAX_DEPTH} levels is not parsed", true)
     return false
-}
-
-//! the terminal of token `t` of kind `k` inside a type name the grammar reads, with the RD parser's
-//! levels and checks at it: -1 past an error, -2 for the `)` or `,` after the type name
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-types")]
-def private type_token(var lx : CLrLexer; t, k : int) : int {
-    let last = length(lx.nest) - 1
-    let top = lx.nest[last]
-    if (top.kind == CLrNest.TYPE && top.part == CLrItem.START) {
-        let typedef_name = k == int(CTok.IDENTIFIER) && top.set == 0 && c_is_typedef(lx.cp, lx.cp.unit.toks[t].sym)
-        if (is_type_keyword(k) || typedef_name) {
-            lx.nest[last].set = with_specifier(top.set, k)
-            if (lx.nest[last].set < 0) {
-                stop_at(lx, t, "expected a type specifier that combines with those before it, got '{c_spelling(lx.cp.unit, t)}'", false)
-                return -1
-            }
-            return int(typedef_name ? CLrTok.TYPEDEF_NAME : CLrTok.TYPE_KW)
-        } elif (is_qualifier(k)) {
-            return int(CLrTok.QUALIFIER)
-        } elif (top.set == 0) {
-            stop_at(lx, top.at, "a specifier list with no type specifier is not parsed", true)
-            return -1
-        }
-        lx.nest[last].part = CLrItem.VALUE
-    }
-    if (k == int(CTok.STAR) || k == int(CTok.LPAREN)) {
-        return -1 if (!enter_at(lx, t))
-        if (k == int(CTok.LPAREN)) {
-            lx.nest |> push(CLrBracket(kind = CLrNest.TYPE_PAREN))
-        }
-        return k
-    } elif (is_qualifier(k)) {
-        return int(CLrTok.QUALIFIER)
-    } elif (k == int(CTok.LBRACKET)) {
-        lx.nest |> push(CLrBracket(kind = CLrNest.ARRAY))
-        lx.operand = true
-        return k
-    } elif (k == int(CTok.RPAREN) && top.kind == CLrNest.TYPE_PAREN) {
-        lx.nest |> pop()
-        return k
-    }
-    lx.nest |> pop()
-    return -2
 }
 
 //! the terminal of token `t` of kind `k` in an array declarator's brackets before its size: a
@@ -620,11 +503,9 @@ def private array_head_token(var lx : CLrLexer; t, k : int) : int {
 //! the next token of a type name the grammar reads or of an array declarator's head, taken: true
 //! when `t` was one, its terminal in `lx.tok`, or an error stopped the lexer
 def private type_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
-    let top = top_nest(lx)
-    let in_array_head = !empty(lx.nest) && top == CLrNest.ARRAY && lx.nest[length(lx.nest) - 1].part == CLrItem.START
-    return false if (empty(lx.nest) || (top != CLrNest.TYPE && top != CLrNest.TYPE_PAREN && !in_array_head))
+    return false if (empty(lx.nest) || top_nest(lx) != CLrNest.ARRAY || lx.nest[length(lx.nest) - 1].part != CLrItem.START)
     let tk = lx.cp.unit.toks[t]
-    let kind = in_array_head ? array_head_token(lx, t, tk.kind) : type_token(lx, t, tk.kind)
+    let kind = array_head_token(lx, t, tk.kind)
     stopped = kind == -1
     return stopped if (kind < 0)
     lx.cp.pos++
@@ -1038,7 +919,7 @@ def private lead_token(var lx : CLrLexer; t, k : int) : int {
         lx.nest[last].part = CLrItem.DECLARATOR
         lx.nest[last].direct = true
         return k
-    } elif (!decl && k == int(CTok.ELLIPSIS)) {
+    } elif (lx.nest[last].kind == CLrNest.PARAMS && k == int(CTok.ELLIPSIS)) {
         if (lx.nest[last].count == 0) {
             stop_at(lx, t, "a variadic parameter list with no parameter before '...' is not parsed", true)
             return -1
@@ -1059,7 +940,9 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     let lead = lead_token(lx, t, k)
     return lead if (lead != -2)
     let is_storage = k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN) && !lx.nest[last].member
-    if (is_storage && !decl && k != int(CTok.REGISTER)) {
+    if (is_storage && lx.nest[last].kind == CLrNest.TYPE) {
+        return specs_end(lx, t, k, decl)
+    } elif (is_storage && !decl && k != int(CTok.REGISTER)) {
         fail_at(lx, t, "'register' as a parameter's storage class", "")
         return -1
     } elif (is_storage && decl && k <= int(CTok.THREAD_LOCAL)) {
@@ -1129,6 +1012,14 @@ def private spec_paren_token(var lx : CLrLexer; t, k : int) : bool {
     return true
 }
 
+//! clang's error at a bad byte where a specifier list with no type specifier wants one, by the
+//! bracket `top` reading it
+def private untyped_text(top : CLrBracket; decl : bool) : string {
+    return "expected identifier or '('" if (decl)
+    return (top.parens ? "expected ')'" : "expected a type") if (top.kind == CLrNest.TYPE)
+    return "type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"
+}
+
 //! the specifiers of the top bracket ended at token `t` of kind `k`: -3 with its declarator part
 //! begun, or -1 past the RD parser's error there
 def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
@@ -1139,6 +1030,9 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
         return -1
     } elif (!lx.nest[last].specs && !lx.nest[last].attrs && lx.nest[last].member) {
         fail_at(lx, t, "a member declaration", "type name requires a specifier or qualifier")
+        return -1
+    } elif (!lx.nest[last].specs && !lx.nest[last].attrs && lx.nest[last].kind == CLrNest.TYPE) {
+        fail_at(lx, t, "a type name", "expected a type")
         return -1
     } elif (!lx.nest[last].specs && !lx.nest[last].attrs) {
         fail_at(lx, t, decl ? "a declaration" : "a parameter declaration", decl ? "expected identifier or '('" : "expected parameter declarator")
@@ -1152,7 +1046,7 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
         return -1
     } elif (!lx.nest[last].member && lx.nest[last].set == 0 && !(decl && k == int(CTok.SEMI) && lx.nest[last].ext && !lx.nest[last].specs)) {
         if (k == int(CTok.UNKNOWN)) {
-            stop_at(lx, t, decl ? "expected identifier or '('" : "type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", false)
+            stop_at(lx, t, untyped_text(lx.nest[last], decl), false)
         } else {
             stop_at(lx, lx.nest[last].at, "a specifier list with no type specifier is not parsed", true)
         }
@@ -1184,7 +1078,7 @@ def private open_params(var lx : CLrLexer; t : int; either : bool) : int {
 }
 
 //! the `(` at a declarator's start opens a nested declarator, as the RD parser's `nested_paren` decides
-def private nested_paren(lx : CLrLexer; t : int; either : bool) : bool {
+def private nested_paren(lx : CLrLexer; t : int; either, unnamed : bool) : bool {
     return true if (!either)
     var at = t + 1
     while (at < lx.cp.last && lx.cp.unit.toks[at].kind == int(CTok.ATTRIBUTE)) {
@@ -1200,7 +1094,7 @@ def private nested_paren(lx : CLrLexer; t : int; either : bool) : bool {
     let tok = lx.cp.unit.toks[min(at, lx.cp.last)]
     let k = tok.kind
     return (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.UNKNOWN)
-        || (k == int(CTok.IDENTIFIER) && !c_is_typedef(lx.cp, tok.sym)))
+        || (!unnamed && k == int(CTok.IDENTIFIER) && !c_is_typedef(lx.cp, tok.sym)))
 }
 
 //! the bracket under the top one marked as after a direct declarator, when it reads one
@@ -1220,7 +1114,7 @@ def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : in
         return enter_at(lx, t) ? k : -1
     } elif (is_qualifier(k) && (prev == int(CTok.STAR) || is_qualifier(prev))) {
         return int(CLrTok.QUALIFIER)
-    } elif (k == int(CTok.IDENTIFIER)) {
+    } elif (k == int(CTok.IDENTIFIER) && !top.unnamed) {
         lx.nest[last].direct = true
         var at = last
         while (at > 0 && lx.nest[at].kind == CLrNest.DECL_PAREN) {
@@ -1230,9 +1124,9 @@ def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : in
             lx.nest[at].name = t
         }
         return k
-    } elif (k == int(CTok.LPAREN) && nested_paren(lx, t, either)) {
+    } elif (k == int(CTok.LPAREN) && nested_paren(lx, t, either, top.unnamed)) {
         return -1 if (!enter_at(lx, t))
-        lx.nest |> push(CLrBracket(kind = CLrNest.DECL_PAREN, either = either))
+        lx.nest |> push(CLrBracket(kind = CLrNest.DECL_PAREN, either = either, unnamed = top.unnamed))
         return k
     } elif (k == int(CTok.SEMI) && top.kind == CLrNest.DECL && lx.decl_index == 0 && prev == int(CTok.EOF)) {
         lx.nest |> pop()
@@ -1253,7 +1147,7 @@ def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : in
 def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
     let last = length(lx.nest) - 1
     let top = lx.nest[last]
-    let either = top.either || top.kind == CLrNest.PARAMS
+    let either = top.either || top.kind == CLrNest.PARAMS || top.kind == CLrNest.TYPE
     if (top.kind == CLrNest.DECL && prev == int(CTok.STATIC_ASSERT) && k == int(CTok.LPAREN)) {
         lx.nest |> push(CLrBracket(kind = CLrNest.ASSERT))
         lx.slot = CLrSlot.CONSTANT
@@ -1306,6 +1200,9 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
     } elif (k == int(CTok.SEMI) && top.kind == CLrNest.DECL) {
         lx.nest |> pop()
         return k
+    } elif (top.kind == CLrNest.TYPE) {
+        lx.nest |> pop()
+        return k == int(CTok.IDENTIFIER) ? k : -2
     }
     return k
 }
@@ -1323,7 +1220,7 @@ def private idlist_token(var lx : CLrLexer; t, k, prev : int) : int {
     return k
 }
 
-//! the next token of a declaration taken, as `type_scan` takes a type name's: true when `t` was one
+//! the next token of a declaration or a type name taken: true when `t` was one
 //! of its specifiers, declarators or the punctuators between them, or an error stopped the lexer
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
@@ -1333,7 +1230,8 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     let prev = lx.ptr_attr ? int(CTok.STAR) : t > 0 ? kind_at(lx, t - 1) : int(CTok.EOF)
     lx.ptr_attr = false
     return true if (opener_token(lx, t, k, prev, stopped))
-    if (k == int(CTok.ATTRIBUTE) && (top.kind == CLrNest.PARAMS || top.kind == CLrNest.DECL_PAREN || (top.kind == CLrNest.DECL && (top.part != CLrItem.VALUE || top.member)))) {
+    let type_attr = top.kind == CLrNest.TYPE && (top.part == CLrItem.START || (!top.direct && (prev == int(CTok.STAR) || is_qualifier(prev))))
+    if (k == int(CTok.ATTRIBUTE) && (type_attr || top.kind == CLrNest.PARAMS || top.kind == CLrNest.DECL_PAREN || (top.kind == CLrNest.DECL && (top.part != CLrItem.VALUE || top.member)))) {
         return attribute_token(lx, t, prev, stopped)
     }
     var kind = -2
@@ -1349,7 +1247,7 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
             lx.nest[length(lx.nest) - 1].part = CLrItem.DECLARATOR
             kind = declarator_token(lx, t, k, prev)
         }
-    } elif ((top.kind == CLrNest.DECL || top.kind == CLrNest.PARAMS) && top.part == CLrItem.START) {
+    } elif ((top.kind == CLrNest.DECL || top.kind == CLrNest.PARAMS || top.kind == CLrNest.TYPE) && top.part == CLrItem.START) {
         if (top.kind == CLrNest.PARAMS && !top.specs && !top.passed && top.count == 0 && k == int(CTok.RPAREN)) {
             close_declarator(lx)
             kind = k
@@ -1359,7 +1257,7 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
                 kind = declarator_token(lx, t, k, int(CTok.EOF))
             }
         }
-    } elif (top.kind == CLrNest.DECL || top.kind == CLrNest.PARAMS || top.kind == CLrNest.DECL_PAREN) {
+    } elif (top.kind == CLrNest.DECL || top.kind == CLrNest.PARAMS || top.kind == CLrNest.DECL_PAREN || top.kind == CLrNest.TYPE) {
         kind = declarator_token(lx, t, k, prev)
     }
     return false if (kind == -2)
@@ -1797,28 +1695,20 @@ def private lead_or_end(var lx : CLrLexer; t : int; var more : bool&) : bool {
     return true
 }
 
-//! the type-name entry's first token at `t`: a type the grammar reads, its bracket opened, else the
-//! type name read whole by `c_type_name`; false past an error
-def private type_entry_token(var lx : CLrLexer; t : int) : bool {
-    lx.type_entry = false
+//! a type name's bracket opened at its first token `t` and that token taken, `parens` when a `)`
+//! closes it; false past an error
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-types")]
+def private type_open(var lx : CLrLexer; t : int; parens : bool) : bool {
+    lx.nest |> push(CLrBracket(kind = CLrNest.TYPE, part = CLrItem.START, at = t, unnamed = true, parens = parens))
     var stopped = false
-    if (grammar_type(lx, t, true) && type_start(lx.cp, t)) {
-        lx.nest |> push(CLrBracket(kind = CLrNest.TYPE, at = t))
-        return enter_at(lx, t) && type_scan(lx, t, stopped) && !stopped
-    }
-    let tk = lx.cp.unit.toks[t]
-    let n = c_type_name(lx.cp, lx.in_parens)
-    lx.failed = lx.cp.failed
-    lx.err = lx.cp.err
-    lx.tok = CLrToken(kind = int(CLrTok.TYPE_NAME), line = tk.line, col = tk.col, index = t, node = n)
-    return !lx.failed
+    return enter_at(lx, t) && decl_scan(lx, t, stopped) && !stopped
 }
 
 //! The next token for the driver: the entry's lead terminal first; a typedef name by the table now,
-//! a type name read whole by `c_type_name` where the brackets ask for one, the compound statement
-//! a statement expression's block read by the statement grammar; the levels the RD parser enters
-//! at the token counted first; false at the end of input, past the nesting bound, or when a
-//! read-whole construct failed, its error the RD parser's.
+//! a type name's bracket opened where the brackets ask for one, the compound statement a statement
+//! expression's block read by the statement grammar; the levels the RD parser enters at the token
+//! counted first; false at the end of input, past the nesting bound, or when a read-whole construct
+//! (an attribute) failed, its error the RD parser's.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-lexer")]
 def c_lr_scan(var lx : CLrLexer) : bool {
     pass_packs(lx)
@@ -1837,7 +1727,8 @@ def c_lr_scan(var lx : CLrLexer) : bool {
         return !stopped
     }
     if (lx.type_entry) {
-        return type_entry_token(lx, t)
+        lx.type_entry = false
+        return type_open(lx, t, lx.in_parens)
     }
     if (type_scan(lx, t, stopped)) {
         return !stopped
@@ -1861,16 +1752,9 @@ def c_lr_scan(var lx : CLrLexer) : bool {
     let top = top_nest(lx)
     let opened = !empty(lx.nest)
     var kind = tk.kind
-    var n = -1
     if (opened && ((prev == int(CTok.LPAREN) && (top == CLrNest.CAST || top == CLrNest.SIZE_TYPE || top == CLrNest.OFFSETOF || top == CLrNest.TYPES))
             || (prev == int(CTok.COMMA) && (top == CLrNest.VA_ARG || top == CLrNest.TYPES))) && type_start(lx.cp, t)) {
-        if (grammar_type(lx, t)) {
-            lx.nest |> push(CLrBracket(kind = CLrNest.TYPE, at = t))
-            return enter_at(lx, t) && type_scan(lx, t, stopped) && !stopped
-        }
-        n = c_type_name(lx.cp, top == CLrNest.CAST || top == CLrNest.SIZE_TYPE)
-        kind = int(CLrTok.TYPE_NAME)
-        lx.operand = false
+        return type_open(lx, t, top == CLrNest.CAST || top == CLrNest.SIZE_TYPE)
     } elif (block_brace(lx, t, tk.kind, prev)) {
         pass
     } elif (statement_attribute(lx, t, tk.kind, prev)) {
@@ -1890,7 +1774,7 @@ def c_lr_scan(var lx : CLrLexer) : bool {
         return false
     }
     let casts = kind == int(CTok.LPAREN) && top_nest(lx) == CLrNest.CAST ? 1 : 0
-    lx.tok = CLrToken(kind = kind, line = tk.line, col = tk.col, index = t, node = n, casts = casts)
+    lx.tok = CLrToken(kind = kind, line = tk.line, col = tk.col, index = t, node = -1, casts = casts)
     return true
 }
 
@@ -2004,7 +1888,7 @@ def private pass_packs(var lx : CLrLexer) {
         }
         return
     }
-    return if ((top.kind != CLrNest.DECL && top.kind != CLrNest.PARAMS) || top.part != CLrItem.START)
+    return if ((top.kind != CLrNest.DECL && top.kind != CLrNest.PARAMS && top.kind != CLrNest.TYPE) || top.part != CLrItem.START)
     while (lx.cp.pos < lx.cp.last && lx.cp.unit.toks[lx.cp.pos].kind == int(CTok.UNKNOWN) && lx.cp.unit.toks[lx.cp.pos].annot == CAnnot.pack) {
         lx.cp.pos++
         lx.nest[last].passed = true
@@ -2028,7 +1912,7 @@ def private opener_token(var lx : CLrLexer; t, k, prev : int; var stopped : bool
     let top = lx.nest[length(lx.nest) - 1]
     if (lx.spec_paren != 0) {
         return spec_paren_token(lx, t, k)
-    } elif ((top.kind == CLrNest.DECL || top.kind == CLrNest.PARAMS) && top.tag != 0) {
+    } elif ((top.kind == CLrNest.DECL || top.kind == CLrNest.PARAMS || top.kind == CLrNest.TYPE) && top.tag != 0) {
         return tag_token(lx, t, k, stopped) || stopped
     } elif (top.kind == CLrNest.ENUM_BODY) {
         return enum_token(lx, t, k, prev, stopped) || stopped
@@ -2199,7 +2083,7 @@ def c_lr_enumerator(var cp : CParser; t : int; attrs : int2; value : int) : int 
 //! the scan stands in a cast's type name, its `)` still to come: the cast's operand follows it
 def private in_cast(lx : CLrLexer) : bool {
     var at = length(lx.nest) - 1
-    while (at >= 0 && (lx.nest[at].kind == CLrNest.TYPE || lx.nest[at].kind == CLrNest.TYPE_PAREN)) {
+    while (at >= 0 && (lx.nest[at].kind == CLrNest.TYPE || lx.nest[at].kind == CLrNest.DECL_PAREN)) {
         at--
     }
     return at >= 0 && lx.nest[at].kind == CLrNest.CAST
@@ -2277,6 +2161,8 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     } elif (key_exists(names, "IDENTIFIER") && key_exists(names, "INT_CONSTANT")) {
         what = "an expression"
         clang = "expected expression"
+    } elif (key_exists(names, "IDENTIFIER") && key_exists(names, "RPAREN")) {
+        what = "')'"
     } elif (key_exists(names, "IDENTIFIER")) {
         let before = idx > 0 ? p.lexer.cp.unit.toks[idx - 1].kind : int(CTok.EOF)
         what = before == int(CTok.GOTO) ? "a label name" : before == int(CTok.LBRACKET) ? "an asm operand name" : "a member name"
@@ -2294,7 +2180,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     } elif (length(names) == 2 && key_exists(names, "LPAREN") && key_exists(names, "STRING_LITERAL")) {
         what = "'('"
         clang = "expected '(' after 'asm operand'"
-    } elif (key_exists(names, "TYPE_NAME")) {
+    } elif (key_exists(names, "TYPE_KW") && !key_exists(names, "RPAREN") && !key_exists(names, "COMMA") && !key_exists(names, "SEMI")) {
         what = "a type name"
         clang = "expected a type"
     } elif (p.lexer.idlist_at >= 0) {
