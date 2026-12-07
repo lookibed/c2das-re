@@ -143,8 +143,8 @@ def private cast_node(var x : CirExpr?; t : int; kind : string; is_explicit : bo
 //! none when `x` has that type already, the cast `x` is retyped when it is an implicit one of the
 //! same kind (a promotion and the conversion after it are one cast).
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-casts")]
-def c_implicit(var x : CirExpr?; t : int; kind : string) : CirExpr? {
-    return x if (x.t == t)
+def c_implicit(r : CIr; var x : CirExpr?; t : int; kind : string) : CirExpr? {
+    return x if (c_same_type(r, x.t, t))
     if (x.e == "cast" && !x.explicit_cast && x.cast_kind == kind) {
         x.t = t
         return x
@@ -205,10 +205,10 @@ def c_promote(var r : CIr; var x : CirExpr?) : CirExpr? {
     if (is_float(r, t) && (r.fp.eval_method == PpFpEval.as_double || r.fp.eval_method == PpFpEval.extended)) {
         let wide = r.fp.eval_method == PpFpEval.extended ? "long double" : "double"
         let narrower = r.pool[t].spell != "long double" && (wide == "long double" || r.pool[t].w < 64)
-        return narrower ? c_implicit(v, c_builtin(r, wide), "FloatingCast") : v
+        return narrower ? c_implicit(r, v, c_builtin(r, wide), "FloatingCast") : v
     }
     let to = promoted(r, v, t)
-    return to == v.t ? v : c_implicit(v, to, "IntegralCast")
+    return c_same_type(r, to, v.t) ? v : c_implicit(r, v, to, "IntegralCast")
 }
 
 // the type value or lvalue `x` of unqualified pool type `t` takes under the integer promotions: a
@@ -277,8 +277,8 @@ def c_arith(var r : CIr; var a, b : CirExpr?&) : int {
     a = c_promote(r, a)
     b = c_promote(r, b)
     let common = common_type(r, a.t, b.t)
-    a = c_implicit(a, common, arith_kind(r, a.t, common))
-    b = c_implicit(b, common, arith_kind(r, b.t, common))
+    a = c_implicit(r, a, common, arith_kind(r, a.t, common))
+    b = c_implicit(r, b, common, arith_kind(r, b.t, common))
     return common
 }
 
@@ -1108,15 +1108,15 @@ def c_assigned(var r : CIr; p : CParser; var x : CirExpr?; target, tok : int) : 
     let to = unq(r, target)
     let is_null = c_is_null(r, x)
     var v = c_rvalue(r, x)
-    return v if (v.t == to)
+    return v if (c_same_type(r, v.t, to))
     if (is_arith(r, to) && is_arith(r, v.t)) {
-        return c_implicit(v, to, arith_kind(r, v.t, to))
+        return c_implicit(r, v, to, arith_kind(r, v.t, to))
     } elif (is_ptr(r, to) && is_null) {
-        return c_implicit(v, to, "NullToPointer")
+        return c_implicit(r, v, to, "NullToPointer")
     } elif (is_ptr(r, to) && is_ptr(r, v.t) && pointers_assign(r, v.t, to)) {
-        return c_implicit(v, to, c_bare(r, v.t) == c_bare(r, to) ? "NoOp" : "BitCast")
+        return c_implicit(r, v, to, c_bare(r, v.t) == c_bare(r, to) ? "NoOp" : "BitCast")
     } elif (is_bool(r, to) && is_ptr(r, v.t)) {
-        return c_implicit(v, to, "PointerToBoolean")
+        return c_implicit(r, v, to, "PointerToBoolean")
     }
     c_reject(r, p, tok, "a value of this type in a slot of that type")
     return null
@@ -1194,14 +1194,14 @@ def private binary(var r : CIr; p : CParser; op : string; var a, b : CirExpr?; t
         a = c_rvalue(r, a)
         b = c_rvalue(r, b)
         if (is_int(r, b.t)) {
-            b = c_implicit(b, a.t, b_null ? "NullToPointer" : "IntegralToPointer")
+            b = c_implicit(r, b, a.t, b_null ? "NullToPointer" : "IntegralToPointer")
         } elif (is_int(r, a.t)) {
-            a = c_implicit(a, b.t, a_null ? "NullToPointer" : "IntegralToPointer")
-        } elif (a.t != b.t) {
+            a = c_implicit(r, a, b.t, a_null ? "NullToPointer" : "IntegralToPointer")
+        } elif (!c_same_type(r, a.t, b.t)) {
             if (a_null && !b_null) {
-                a = c_implicit(a, b.t, "BitCast")
+                a = c_implicit(r, a, b.t, "BitCast")
             } else {
-                b = c_implicit(b, a.t, "BitCast")
+                b = c_implicit(r, b, a.t, "BitCast")
             }
         }
         return new CirExpr(e = "bin", t = int_t(r), op = op, a = a, b = b)
@@ -1602,7 +1602,7 @@ def private call(var r : CIr; var p : CParser; var fn : CirExpr?; n_args, tok, s
         } else {
             a = c_promote(r, a)
             if (is_float(r, a.t) && r.pool[a.t].w == 32) {
-                a = c_implicit(a, c_builtin(r, "double"), "FloatingCast")
+                a = c_implicit(r, a, c_builtin(r, "double"), "FloatingCast")
             }
         }
         x.args |> push(a)
@@ -1700,16 +1700,16 @@ def private conditional(var r : CIr; p : CParser; var c, a, b : CirExpr?; tok : 
             t = a.t
         } elif (kind_of(r, a.t) == "void" || kind_of(r, b.t) == "void") {
             t = c_builtin(r, "void")
-            a = c_implicit(c_promote(r, a), t, "ToVoid")
-            b = c_implicit(c_promote(r, b), t, "ToVoid")
+            a = c_implicit(r, c_promote(r, a), t, "ToVoid")
+            b = c_implicit(r, c_promote(r, b), t, "ToVoid")
         } elif (is_ptr(r, a.t) && b_null) {
             t = a.t
-            b = c_implicit(b, t, "NullToPointer")
+            b = c_implicit(r, b, t, "NullToPointer")
         } elif (is_ptr(r, b.t) && a_null) {
             t = b.t
-            a = c_implicit(a, t, "NullToPointer")
+            a = c_implicit(r, a, t, "NullToPointer")
         } elif (is_ptr(r, a.t) && is_ptr(r, b.t)) {
-            t = a.t == b.t ? a.t : pointer_arms(r, p, a, b, tok)
+            t = c_same_type(r, a.t, b.t) ? a.t : pointer_arms(r, p, a, b, tok)
             return null if (t == -2)
         }
     }
@@ -1733,8 +1733,8 @@ def private pointer_arms(var r : CIr; p : CParser; var a, b : CirExpr?&; tok : i
     var t = -1
     if (kind_of(r, ta) == "void" || kind_of(r, tb) == "void") {
         t = c_pointer(r, c_qualified(r, c_builtin(r, "void"), quals))
-        a = c_implicit(a, t, kind_of(r, ta) == "void" ? "NoOp" : "BitCast")
-        b = c_implicit(b, t, kind_of(r, tb) == "void" ? "NoOp" : "BitCast")
+        a = c_implicit(r, a, t, kind_of(r, ta) == "void" ? "NoOp" : "BitCast")
+        b = c_implicit(r, b, t, kind_of(r, tb) == "void" ? "NoOp" : "BitCast")
         return t
     }
     for (pointee in fixed_array(ta, tb)) {
@@ -1745,8 +1745,8 @@ def private pointer_arms(var r : CIr; p : CParser; var a, b : CirExpr?&; tok : i
     }
     let composite = c_composite(r, ta, tb)
     t = composite < 0 ? c_pointer(r, c_builtin(r, "void")) : c_pointer(r, c_qualified(r, composite, quals))
-    a = c_implicit(a, t, "BitCast")
-    b = c_implicit(b, t, "BitCast")
+    a = c_implicit(r, a, t, "BitCast")
+    b = c_implicit(r, b, t, "BitCast")
     return t
 }
 
@@ -1797,7 +1797,7 @@ def private assignment(var r : CIr; p : CParser; k : int; var a, b : CirExpr?; t
         b = c_promote(r, b)
         let lhs = is_int(r, t) ? promoted(r, a, t) : t
         let common = common_type(r, lhs, b.t)
-        b = c_implicit(b, common, arith_kind(r, b.t, common))
+        b = c_implicit(r, b, common, arith_kind(r, b.t, common))
     }
     return new CirExpr(e = "assign", t = t, op = op, a = a, b = b)
 }

@@ -81,9 +81,10 @@ struct COpaque {
 
 //! The C-IR type table of one unit as Dumper A builds it (`ARCHITECTURE_TYPES.md`): every type a
 //! declaration reaches, once, in the order Dumper A's walk first uses it, each `spell` as clang
-//! spells it under the dialect. `pool` holds the types the builder has met, typedefs resolved, by
-//! the same structural key, a qualified type apart from its unqualified one; `c_types_use` interns
-//! a pool type into the table, qualifiers dropped, its parts first.
+//! spells it under the dialect. `pool` holds the types the builder has met by
+//! the same structural key, a qualified type apart from its unqualified one, a typedef name's or a
+//! `typeof`'s entry apart from its canonical type (`c_sugared`); `c_types_use` interns a pool
+//! type's canonical type into the table, qualifiers dropped, its parts first.
 //! Beside it, what the walk over the unit keeps: the identifiers in scope, the return type of the
 //! function being read, and the evaluator of an integer constant expression an array size spells
 //! (`c_exprs.das`'s).
@@ -209,6 +210,17 @@ struct CTypes {
     rejected : bool                         //!< `err` is an error clang raises (`c_reject`, `c_clang_error`), no refusal of ours
 }
 
+// the pool and its parallel arrays emptied
+def private clear_pool(var b : CTypes) {
+    b.pool |> clear()
+    b.pool_index |> clear()
+    b.used |> clear()
+    b.quals |> clear()
+    b.unqualified |> clear()
+    b.sugar_of |> clear()
+    b.written |> clear()
+}
+
 //! Open the builder over the dialect `target`, with an empty table; a declaration in a file whose
 //! line-marker name starts with `library_dir`, the own libc headers' folder, adds no type, as
 //! Dumper A dumps none of them ("" for none).
@@ -217,13 +229,7 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.library_dir = library_dir
     b.tu.types |> clear()
     b.index |> clear()
-    b.pool |> clear()
-    b.pool_index |> clear()
-    b.used |> clear()
-    b.quals |> clear()
-    b.unqualified |> clear()
-    b.sugar_of |> clear()
-    b.written |> clear()
+    clear_pool(b)
     b.typedefs |> clear()
     b.no_address_refs |> clear()
     b.automatic_refs |> clear()
@@ -449,6 +455,10 @@ def c_sugared(var b : CTypes; sugar, to : int) : int {
     push_entry(b, b.quals[to], b.unqualified[to], sugar, to)
     return idx
 }
+
+//! Whether pool types `a` and `t` are one type, clang's `hasSameType`: one canonical type.
+[arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-sugar")]
+def c_same_type(b : CTypes; a, t : int) : bool => a == t || (a >= 0 && t >= 0 && b.unqualified[a] == b.unqualified[t] && b.quals[a] == b.quals[t])
 
 //! The canonical type of pool type `t`, clang's `getCanonicalType`: its canonical unqualified type
 //! with its qualifiers; `t` itself when no typedef or `typeof` entry is in it. -1 for -1.
@@ -2096,7 +2106,7 @@ def c_integer_literal(s : string) : int {
 def private named_type(var b : CTypes; var p : CParser; at : int) : int {
     let n = p.ast.nodes[at]
     if (n.kind == CNode.SPEC_TYPEOF_TYPE) {
-        return c_type_name_type(b, p, n.a)
+        return c_sugared(b, C_SUGAR_TYPEOF, c_type_name_type(b, p, n.a))
     } elif (n.kind == CNode.SPEC_RECORD || n.kind == CNode.SPEC_ENUM) {
         let tagged = invoke(b.tag_type, b, p, at)
         if (tagged < 0) {
@@ -2111,14 +2121,14 @@ def private named_type(var b : CTypes; var p : CParser; at : int) : int {
     let ahead = b.typedef_defs?[n.a] ?? int2(-1, -1)
     if (named < 0 && ahead.x >= 0 && !key_exists(b.untyped, n.a)) {
         named = c_declarator_type(b, p, c_specifier_type(b, p, p.ast.nodes[ahead.x].a), ahead.y, false)
-        return named if (named >= 0 || !empty(b.err))
+        return c_sugared(b, n.a, named) if (named >= 0 || !empty(b.err))
     }
     if (named < 0) {
         let why = b.untyped?[n.a] ?? ""
         let name = c_symbol_text(p.unit, n.a)
         refuse(b, p, n.tok, "the typedef name '{name}'", empty(why) ? "" : ": {why}")
     }
-    return named
+    return c_sugared(b, n.a, named)
 }
 
 //! The pool type a list of declaration specifiers names; -1 with the error set for one the builder
@@ -2145,7 +2155,7 @@ def c_specifier_type(var b : CTypes; var p : CParser; specs : int) : int {
             named = named_type(b, p, at)
             return -1 if (named < 0)
         } elif (n.kind == CNode.SPEC_TYPEOF_EXPR) {
-            named = invoke(b.expr_type, b, p, n.a)
+            named = c_sugared(b, C_SUGAR_TYPEOF, invoke(b.expr_type, b, p, n.a))
             return -1 if (named < 0)
         } elif (n.kind == CNode.SPEC_ALIGNAS_EXPR || n.kind == CNode.SPEC_ALIGNAS_TYPE) {
             refuse(b, p, n.tok, "an _Alignas alignment")
