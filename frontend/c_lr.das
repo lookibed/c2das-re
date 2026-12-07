@@ -105,6 +105,7 @@ enum CLrTok {
     END_CUT = 419
     STMT_START = 420
     LABEL_NAME = 421
+    FOR = 356
     GOTO = 357
     CONTINUE = 352
     BREAK = 350

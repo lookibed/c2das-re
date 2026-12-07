@@ -209,17 +209,17 @@ outside a prefix the grammar reads what it read before.
 
 ## Statements in the grammar {#c-lr-statements}
 
-`c_lr_statement` reads, as `c_statement` reads them, an expression statement (a full expression,
-the comma operator included), a null statement, `goto` to a name (a typedef name too), `continue`,
-`break`, `return` with or without a value, `if` with and without `else`, `while`, `do` and a
-named label before a statement - each substatement any of these. The keywords are their own
-terminals; an identifier before `:` where a statement starts - the entry's first token, or after
-`;`, `:`, `else`, `do` or a `)` that leaves no bracket open - is `LABEL_NAME`, a typedef name too,
-as the RD parser's `label_at` takes it (`label_due`). The dangling `else` is the
-grammar's one shift/reduce conflict, `expected = 1`: an `else` after `if (e) s` is shifted, so it
-belongs to the nearest `if`, as the RD parser's `if_statement` takes it. A missing `;` at a bad byte
-is `take_semi`'s error at the missing token's place, its words by the statement's first keyword
-(`c_lr_semi_error`). Compound statements and their block scopes, the scopes of selection and
-iteration statements, `switch` and its labels, `for`, attributes after a label, asm statements,
-attributes and pragma annotations at statements are not read yet; statement-expression bodies are
-read whole by `c_statement` (`#c-lr-lexer`).
+`c_lr_statement` reads, as `c_statement` reads them, an expression statement (a full expression, the
+comma operator included), a null statement, `goto` to a name (a typedef name too), `continue`,
+`break`, `return` with or without a value, `if` with and without `else`, `while`, `do`, `for` with
+expressions (each part optional) and a named label before a statement - each substatement any of
+these. The keywords are their own terminals; an identifier before `:` where a statement starts - the
+entry's first token, or after `;`, `:`, `else`, `do` or a `)` that leaves no bracket open - is
+`LABEL_NAME`, a typedef name too, as the RD parser's `label_at` takes it (`label_due`). The dangling
+`else` is the grammar's one shift/reduce conflict, `expected = 1`: an `else` after `if (e) s` is
+shifted, so it belongs to the nearest `if`, as the RD parser's `if_statement` takes it. A missing
+`;` at a bad byte is `take_semi`'s error at the missing token's place, its words by the statement's
+first keyword (`c_lr_semi_error`). Compound statements and their block scopes, the scopes of
+selection and iteration statements, `switch` and its labels, a declaration in `for`, attributes
+after a label, asm statements, attributes and pragma annotations at statements are not read yet;
+statement-expression bodies are read whole by `c_statement` (`#c-lr-lexer`).
