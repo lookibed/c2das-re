@@ -158,6 +158,15 @@ def test_folded_node_keeps_marks(t : T?) {
     t |> equal(marks_of("#define SH(x) ((x) << 40)\nstatic int v = SH(0);"), "0 SH(0)#0 | T SH(x) main.c:1 [1] #define SH(x) ((x) << 40)")
 }
 
+[test(description = "a call written in a body is marked only when the call whose body wrote it is, and a call written in the arguments only when the outermost call is, as Dumper A reaches a nested call from its encloser's node")]
+def test_nested_needs_encloser(t : T?) {
+    let defs = "#define ADD1(x) ((x) + 1)\n#define S3(x) ADD1(x) + ADD1(0)\n#define S4(x) (ADD1(x) + ADD1(0))\n"
+    t |> equal(marks_of(defs + "int f(int i) \{ return S3(i) * 3; \}"), "")
+    t |> equal(marks_of(defs + "int g(int i) \{ return S4(i) * 3; \}"),
+               "binadd S4(i)#0 | binadd ADD1(x)#1 | i @0.0 @1.0 | binadd ADD1(0)#2 | 0 @2.0 | T S4(x) main.c:3 [1] #define S4(x) (ADD1(x) + ADD1(0)) | T ADD1(x) main.c:1 [1] #define ADD1(x) ((x) + 1)")
+    t |> equal(marks_of("#define TW(op) \{ x = (op); \} \{ x = (op); \}\n#define Q(e) ((e) + 1)\nint x;\nvoid h(void) \{ TW(Q(2)) \}"), "")
+}
+
 [test(description = "the own headers' macros and expansions written in them take no mark; a node the builder drops keeps none, so the table leaves its macro out and a copy of it is dropped; a unit read with no macro expansion has no marks")]
 def test_left_out(t : T?) {
     t |> equal(marks_of("#include <l.h>\nint f(int a) \{ return LSQ(a) + LN; \}", [("lib/l.h", "#define LSQ(x) ((x) * (x))\n#define LN 7\n")]), "")

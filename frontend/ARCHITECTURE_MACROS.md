@@ -79,3 +79,15 @@ A static's initializer item clang's code generation writes folded (`c_fold_const
 by its literal after the marks are written; the literal takes the replaced node's `macro`,
 `fn_macro` and `macro_args`, as Dumper A marks the node it folds (`static_fold` before the node's
 marks), so `static int v = L;` with `#define L (1 << 40)` keeps `macro L` on the folded `0`.
+
+## 141. A nested call needs its encloser's node {#c-macros-encloser}
+
+Dumper A reaches a nested call only from the node of the call enclosing it: a call a body writes
+is matched once the call whose body wrote it took a node, a call written in the arguments, at any
+depth, once the outermost call did (`converter/macro_sites.das`, `take_site` and `outermost_site`).
+Dumper C decides a node's marks below before above, so `c_macros_close` prunes: walking the nodes
+outer first, it keeps a use only when its encloser - the record's `parent`, else `outer` for a call
+with `arg_of` - is a call a node kept, an encloser on the same node listed first. In
+`#define S3(x) ADD1(x) + ADD1(0)`, `S3(i) * 3` splits the body, `S3` has no node and its two
+`ADD1` calls take none; a call written in the argument of a statement macro with no node
+(`TW(Q(2))`, two blocks) takes none either.

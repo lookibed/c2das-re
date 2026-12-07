@@ -128,6 +128,7 @@ def c_macros_open(var r : CTypes; var p : CParser) {
     mk.spans |> clear()
     mk.named |> clear()
     mk.named_in |> clear()
+    mk.site_call |> clear()
     mk.sites = 0
     return if (p.unit.pp.expansion == null)
     var pp & = unsafe(p.unit.pp)
@@ -249,6 +250,7 @@ def c_macros_leaf(var r : CTypes; var p : CParser; n : int; var x : CirExpr?) {
 def private site_of(var mk : CMacroMarks; at : int) : int {
     if (mk.runs[at].site < 0) {
         mk.runs[at].site = mk.sites
+        mk.site_call |> push(mk.runs[at].call)
         mk.sites++
     }
     return mk.runs[at].site
@@ -429,6 +431,32 @@ def private table_entry(unit : CUnit; var pp : Preprocessor; m : int) : CirMacro
 struct private Numbering {
     macro_of : table<int; int>  //!< the record's macro to its index in the table
     site_of : table<int; int>   //!< a site id handed out to its number in the unit
+    placed : table<int>         //!< the calls a node kept
+}
+
+// the call a node must have kept before call `call`'s use is kept, as Dumper A reaches a nested
+// call only from the node of the call enclosing it: the call whose body wrote it, else for a call
+// written in the arguments the outermost call; -1 for an outermost call
+def private encloser(pp : Preprocessor; call : int) : int {
+    let c & = unsafe(pp.expansion.calls[call])
+    return c.parent >= 0 ? c.parent : c.arg_of >= 0 ? c.outer : -1
+}
+
+// the uses of `uses` whose encloser a node kept, an encloser on the same node listed first; each
+// kept call noted
+[arch(at="ARCHITECTURE_MACROS.md#c-macros-encloser")]
+def private placed_uses(mk : CMacroMarks; pp : Preprocessor; var nb : Numbering; var uses : array<CirMacroUse>) {
+    var kept : array<CirMacroUse>
+    for (u in uses) {
+        let call = mk.site_call[u.site]
+        let up = encloser(pp, call)
+        if (up < 0 || key_exists(nb.placed, up)) {
+            nb.placed |> insert(call)
+            kept |> emplace(u)
+        }
+    }
+    delete uses
+    uses <- kept
 }
 
 // use `u`'s `m`, the record's macro, as its index in the unit's table, the entry added at its
@@ -447,15 +475,17 @@ def private number_use(var tu : CirTu; var pp : Preprocessor; unit : CUnit; var 
 
 //! The unit's `macros` table, from the expansions its nodes kept (a node the builder dropped, a
 //! constant folded or a `sizeof` operand, keeps none): one entry per macro, in the order of the
-//! unit's text, each use's `m` its index and its site numbered in that order; a copy whose
-//! expansion no node kept is dropped.
+//! unit's text, each use's `m` its index and its site numbered in that order; a use whose encloser
+//! no node kept is dropped, and a copy whose expansion no node kept.
 [arch(at="ARCHITECTURE_MACROS.md#c-macros-table")]
 def c_macros_close(var r : CTypes; var p : CParser) {
     return if (!r.macro_marks.on)
     var nb : Numbering
     r.tu.macros |> clear()
-    // a copy lies inside its expansion's node, which the walk numbers first
+    // a copy lies inside its expansion's node, and a nested call's node inside its encloser's: the
+    // walk reaches the outer node first
     each_node_of(r.tu, $(var x : CirExpr?) {
+        placed_uses(r.macro_marks, p.unit.pp, nb, x.fn_macro)
         for (u in x.fn_macro) {
             number_use(r.tu, p.unit.pp, p.unit, nb, u)
         }
@@ -465,6 +495,7 @@ def c_macros_close(var r : CTypes; var p : CParser) {
             x.macro_args <- kept
         }
     }, $(var st : CirStmt?) {
+        placed_uses(r.macro_marks, p.unit.pp, nb, st.fn_macro)
         for (u in st.fn_macro) {
             number_use(r.tu, p.unit.pp, p.unit, nb, u)
         }
