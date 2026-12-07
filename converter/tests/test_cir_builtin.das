@@ -2,6 +2,7 @@ options gen2
 options stack = 1048576
 require dastest/testing_boost public
 require daslib/fio
+require strings
 require ../pipeline.das
 require ../tiers.das
 require ../cir.das
@@ -43,10 +44,10 @@ def test_dumper_c_va_list_runs(t : T?) {
     }
 }
 
-[test(description = "Dumper A's C-IR saved and read back emits the das text its own tree emits: a `va_list` unit and ordinary ones, both targets", timeout = 1800)]
+[test(description = "Dumper A's C-IR saved and read back emits the das text its own tree emits: a `va_list` unit, a `setjmp` unit and ordinary ones, both targets", timeout = 1800)]
 def test_dumper_a_cir_round_trip(t : T?) {
     for (target in fixed_array("linux", "msvc")) {
-        for (name in fixed_array("p4_varargs", "p2_structs", "p4_unions", "p7_typeof_anon_tag", "p4_bitfields")) {
+        for (name in fixed_array("p4_varargs", "p3_setjmp", "p2_structs", "p4_unions", "p7_typeof_anon_tag", "p4_bitfields")) {
             let path = "converter/tests/fixtures/{name}.c"
             let dir = path_join(test_temp_dir(), "round-{target}-{name}")
             let own <- convert(path, path_join(dir, "a"), target)
@@ -68,6 +69,40 @@ def test_va_list_beside_c_record(t : T?) {
             var out : string
             let rc = run_and_capture(argv, out, 600.0)
             t |> equal(rc, 11, "{target} {dumper}: {out}")
+        }
+    }
+}
+
+[test(description = "the setjmp header's `jmp_buf` record carries the `jmp_buf` mark in both dumpers' C-IR, once", timeout = 900)]
+def test_jmp_buf_mark(t : T?) {
+    for (target in fixed_array("linux", "msvc")) {
+        for (dumper in fixed_array("a", "c")) {
+            let res <- convert("converter/tests/fixtures/p3_setjmp.c", path_join(test_temp_dir(), "mark-{target}-{dumper}"), target, "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+            t |> success(res.ok, "{target} {dumper}: {res.error}")
+            let mark = "\"builtin\": \"jmp_buf\""
+            let at = find(res.cir_text, mark)
+            t |> success(at >= 0 && find(res.cir_text, mark, at + 1) < 0, "{target} {dumper}")
+        }
+    }
+}
+
+let OWN_JMP_RECORDS = fixed_array(
+    ("own_jmp_buf", "struct jmp_buf \{ int a; int b; \};\nint main(void) \{ struct jmp_buf t = \{ 7, 8 \}; return t.a + t.b; \}\n", 15),
+    ("own_jmp_tag", "struct __jmp_buf_tag \{ int x; \};\nint main(void) \{ struct __jmp_buf_tag t = \{ 7 \}; return t.x; \}\n", 7))
+
+[test(description = "a program's own `struct jmp_buf` and `struct __jmp_buf_tag`, no setjmp header included, are ordinary records: both dumpers' das returns what the C program returns", timeout = 900)]
+def test_own_jmp_records(t : T?) {
+    for (src in OWN_JMP_RECORDS) {
+        let path = path_join(test_temp_dir(), "{src._0}.c")
+        fwrite(path, src._1)
+        for (target in fixed_array("linux", "msvc")) {
+            for (dumper in fixed_array("a", "c")) {
+                var inscope argv <- daslang_cmd(CONVERTED_MODULES)
+                argv |> push_from(["converter/main.das", "--", path, "--out", path_join(test_temp_dir(), "{src._0}-{target}-{dumper}"), "--target", target, "--dumper", dumper, "--run", "interp"])
+                var out : string
+                let rc = run_and_capture(argv, out, 600.0)
+                t |> equal(rc, src._2, "{src._0} {target} {dumper}: {out}")
+            }
         }
     }
 }

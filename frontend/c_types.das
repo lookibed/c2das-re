@@ -775,6 +775,7 @@ def private opaque_use(var b : CTypes; pt : int) : int {
     slot.fields |> clear()
     slot.name = view.name
     slot.builtin_va_list = pt == b.va_record
+    slot.builtin_jmp_buf = pt == b.jmp_record
     let idx = intern(b, c_type_key(slot), slot)
     b.used[pt] = idx
     b.tu.types[idx].fields |> emplace(CirField(name = view.field, t = field_t))

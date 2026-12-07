@@ -63,6 +63,7 @@ struct CirType {
     align : int
     packed : bool
     builtin_va_list : bool
+    builtin_jmp_buf : bool
     fields : array<CirField>
     items : array<CirEnumItem>
 }
@@ -335,11 +336,13 @@ def each_subexpr(x : CirExpr const?; blk : block<(var x : CirExpr const?) : void
     walk_subexprs(root, blk)
 }
 
-//! The name of the opaque record the dumper gives every spelling of C's `jmp_buf`.
+//! The name and the `builtin` mark of the opaque record the setjmp header's `jmp_buf` is: no C
+//! record carries the mark, whatever its tag.
 let JMP_BUF = "jmp_buf"
 
-//! Whether type `t` of `tu` is the opaque `jmp_buf` record.
-def is_jmp_buf(tu : CirTu; t : int) : bool => t >= 0 && t < length(tu.types) && tu.types[t].k == "struct" && tu.types[t].name == JMP_BUF
+//! Whether type `t` of `tu` is the record the C-IR marks as the setjmp header's `jmp_buf`.
+[arch(at="ARCHITECTURE.md#cir-builtin-records")]
+def is_jmp_buf(tu : CirTu; t : int) : bool => t >= 0 && t < length(tu.types) && tu.types[t].k == "struct" && tu.types[t].builtin_jmp_buf
 
 //! Whether type `t` of `tu` is the record the C-IR marks as the target's builtin `va_list`.
 [arch(at="ARCHITECTURE.md#cir-builtin-records")]
@@ -500,6 +503,9 @@ def private write_type(var w : Writer; t : CirType) {
         if (t.builtin_va_list) {
             member(w, "builtin", false)
             w.out |> push(json_str(BUILTIN_VA_LIST))
+        } elif (t.builtin_jmp_buf) {
+            member(w, "builtin", false)
+            w.out |> push(json_str(JMP_BUF))
         }
         member(w, "size", false)
         w.out |> push("{t.size}")
@@ -1264,6 +1270,7 @@ def private read_type(js : JsonValue?) : CirType {
     } elif (t.k == "struct" || t.k == "union") {
         t.name = js_str(js, "name")
         t.builtin_va_list = js_str(js, "builtin") == BUILTIN_VA_LIST
+        t.builtin_jmp_buf = js_str(js, "builtin") == JMP_BUF
         t.size = js_int(js, "size")
         t.align = js_int(js, "align")
         t.packed = js_bool(js, "packed")
