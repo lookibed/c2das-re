@@ -48,7 +48,7 @@ let private JUMP_ROWS = fixed_array(
 
 // the scope-sensitive rows: a typedef name declared in a block, a `for`'s first clause, an `if`'s or
 // a loop's substatement, used in the next statement and after the scope ends; a label named like a
-// typedef name before a declaration; labels before `}`
+// typedef name before a declaration; labels before `}`; statement expressions' blocks
 let private ASM_ROWS = fixed_array(
     "asm volatile volatile (\"\");", "asm goto goto (\"\");", "asm goto (\"\" : : : );", "asm goto (\"\" : );",
     "asm (\"\" : : : : l);", "asm (L\"x\");", "asm (\"\" : u8\"r\"(x));", "asm(\"\" : [T] \"r\"(x));",
@@ -67,7 +67,9 @@ let private SCOPE_ROWS = fixed_array(
     "\{ switch (x) \{ case 1: typedef int U; U u; \} U v; \}", "\{ int T = 1; T; \}", "\{ if (a) l: int y; \}",
     "\{ for (static int i = 0; ; ) ; \}", "\{ for (int i = 0 ; ; \}", "\{ for (int i = 0 @ ; ) ; \}",
     "\{ if (a) if (b) \{ typedef int U; \} else \{ U u; \} \}", "\{ if (a) ; else if (sizeof(enum \{ T \})) ; T y; \}",
-    "\{ y = (\{ typedef int U; U z; z; \}); U w; \}")
+    "\{ y = (\{ typedef int U; U z; z; \}); U w; \}", "x = (\{ int T; T = 1; T; \}) + (T)1;",
+    "\{ int a = (\{ typedef int U; U u = 1; u; \}), b; U c; \}", "\{ typedef int V = (\{ 1; \}); \}", "x = (\{ l: \});",
+    "x = (\{ if (a) \{ typedef int U; \} U y; \});", "x = (\{ for (int T = 0; ; ) ; T; \});")
 
 // the rows `test_c_parse_stmt.das` builds by interpolation - the long label and `else if` runs, the
 // nesting bound at blocks and `if` bodies, each recursive form's long chain - built the same way

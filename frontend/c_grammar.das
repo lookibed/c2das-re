@@ -131,8 +131,9 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("for_part", "expr SEMI") <| $(e : int; t : CLrToken) => e
     rule("for_step", "RPAREN") <| $(t : CLrToken) => -1
     rule("for_step", "expr RPAREN") <| $(e : int; t : CLrToken) => e
-    rule("statement", "LBRACE RBRACE") <| $(l : CLrToken; r : CLrToken) => c_lr_node(p.lexer.cp, CNode.COMPOUND, l.index, 0, -1)
-    rule("statement", "LBRACE block_items RBRACE") <| $(l : CLrToken; items : int2; r : CLrToken) => c_lr_node(p.lexer.cp, CNode.COMPOUND, l.index, 0, items.x)
+    rule("statement", "compound")
+    rule("compound", "LBRACE RBRACE") <| $(l : CLrToken; r : CLrToken) => c_lr_node(p.lexer.cp, CNode.COMPOUND, l.index, 0, -1)
+    rule("compound", "LBRACE block_items RBRACE") <| $(l : CLrToken; items : int2; r : CLrToken) => c_lr_node(p.lexer.cp, CNode.COMPOUND, l.index, 0, items.x)
     rule("block_items", "statement") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
     rule("block_items", "block_items statement") <| $(l : int2; n : int) => c_lr_append(p.lexer.cp, l, n)
     rule("statement", "SWITCH LPAREN expr RPAREN statement") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int) => c_lr_node(p.lexer.cp, CNode.SWITCH, k.index, 0, e, s)
@@ -373,8 +374,8 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("primary", "END_OPERAND") <| $(t : CLrToken) : int {
         return c_lr_closing(p.lexer.cp, t, c_lr_node(p.lexer.cp, CNode.CALL, t.index))
     }
-    rule("primary", "LPAREN STMT_BODY RPAREN") <| $(l : CLrToken; s : CLrToken; r : CLrToken) : int {
-        return c_lr_node(p.lexer.cp, CNode.STMT_EXPR, l.index, 0, s.node)
+    rule("primary", "LPAREN compound RPAREN") <| $(l : CLrToken; s : int; r : CLrToken) : int {
+        return c_lr_node(p.lexer.cp, CNode.STMT_EXPR, l.index, 0, s)
     }
     rule("primary", "VA_ARG LPAREN assign COMMA type_name RPAREN") <| $(k : CLrToken; l : CLrToken; e : int; c : CLrToken; t : int; r : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.VA_ARG, k.index, 0, e, t)
