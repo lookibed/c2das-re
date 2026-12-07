@@ -239,6 +239,7 @@ struct CMacroMarks {
     site_call : array<int>                  //!< per site id handed out, the call whose run took it
     unknown : table<int; bool>              //!< per call asked, whether Dumper A knows no leaves of its expansion
     undefined_outer : table<int>            //!< the outermost calls a function-like call written outside every body names a macro the unit's end leaves undefined in
+    repeated : table<int>                   //!< the calls a node took no mark of, its marks naming their macro already: their copies are none
     spans : array<int2>                     //!< the stretch of each expression being built, its first and last token, the innermost last
     named : array<int>                      //!< per expression being built, the outermost object-like call it takes the name of, -1 for none
     named_in : array<int>                   //!< per expression being built, that call or the one an expression around it took

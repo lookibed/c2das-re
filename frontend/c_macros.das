@@ -252,6 +252,7 @@ def c_macros_open(var r : CTypes; var p : CParser) {
     mk.site_call |> clear()
     mk.unknown |> clear()
     mk.undefined_outer |> clear()
+    mk.repeated |> clear()
     mk.sites = 0
     return if (p.unit.pp.expansion == null)
     var pp & = unsafe(p.unit.pp)
@@ -585,7 +586,12 @@ def private whole_of(var r : CTypes; var p : CParser; n : int; var uses : array<
                     hidden = number_hidden(p, n, false) ? 1 : 0
                 }
                 let unknown = leaves_unknown(r, p.unit, call)
-                if ((hidden == 0 || unknown) && (unknown || !names_redefined(p.unit, call)) && !argument_expanded_again(p, call, mk.runs[at].lo, mk.runs[at].hi) && !arguments_spelled_alike(p, call, mk.runs[at].lo, mk.runs[at].hi) && body_ends_known(r, p.unit, call)) {
+                // a node takes one expansion of a macro, the outermost: Dumper A offers a node it took for
+                // a macro to no other call of that macro (`ID(ID(v))`)
+                let repeated = has_value([for (u in uses); u.m], pp.expansion.calls[call].macro)
+                if (repeated) {
+                    mk.repeated |> insert(call)
+                } elif ((hidden == 0 || unknown) && (unknown || !names_redefined(p.unit, call)) && !argument_expanded_again(p, call, mk.runs[at].lo, mk.runs[at].hi) && !arguments_spelled_alike(p, call, mk.runs[at].lo, mk.runs[at].hi) && body_ends_known(r, p.unit, call)) {
                     uses |> emplace(macro_use(mk, pp, at))
                 }
             } elif (empty(name) && spells_body(p, node.tok, node.last, pp.expansion.calls[call].macro)) {
@@ -630,7 +636,7 @@ def private copies_of(var r : CTypes; var p : CParser; n : int) : array<int3> {
         let not_topmost = parent.x >= 0 && all_copies(p, parent.x, parent.y, call, k)
         // Dumper A marks a copy only of an argument whose ends are spelled
         let unspelled = call >= 0 && (!arg_end_known(r, p.unit, call, k, false, 0) || !arg_end_known(r, p.unit, call, k, true, 0))
-        return if (call < 0 || kind_of(r, p.unit, call) != C_MARK_FN || !all_copies(p, node.tok, node.last, call, k) || not_topmost || unspelled)
+        return if (call < 0 || kind_of(r, p.unit, call) != C_MARK_FN || !all_copies(p, node.tok, node.last, call, k) || not_topmost || unspelled || key_exists(mk.repeated, call))
         // the copy spans the whole argument, as Dumper A matches a copy from the argument's first token to its last
         let wider = (node.tok > 0 && all_copies(p, node.tok - 1, node.tok - 1, call, k)) || (node.last + 1 < length(p.unit.toks) && all_copies(p, node.last + 1, node.last + 1, call, k))
         return if (wider)

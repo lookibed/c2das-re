@@ -245,6 +245,14 @@ def test_name_undefined_at_end(t : T?) {
     t |> equal(marks_of("#define F(x) ((x) + 1)\n#define G(x) (F(x) * 2)\nint a(void) \{ return G(1); \}\n#undef F\n"), "binmul G(1)#0 | 1 @0.0 | T G(x) main.c:2 [1] #define G(x) (F(x) * 2)")
 }
 
+[test(description = "a node takes one expansion of a macro, the outermost, and no copy of the calls of that macro inside it, as Dumper A offers a node it took for a macro to no other call of that macro; calls of two macros on one node keep their marks")]
+def test_one_expansion_per_macro(t : T?) {
+    let defs = "#define ID(x) x\n#define ID2(x) x\nint v;\n"
+    t |> equal(marks_of(defs + "int f(void) \{ return ID(ID(v)); \}"), "v ID(ID(v))#0 @0.0 | T ID(x) main.c:1 [1] #define ID(x) x")
+    t |> equal(marks_of(defs + "int f(void) \{ return ID(ID(ID(ID(7)))); \}"), "7 ID(ID(ID(ID(7))))#0 @0.0 | T ID(x) main.c:1 [1] #define ID(x) x")
+    t |> equal(marks_of(defs + "int f(void) \{ return ID(ID2(v)); \}"), "v ID(ID2(v))#0 ID2(v)#1 @0.0 @1.0 | T ID(x) main.c:1 [1] #define ID(x) x | T ID2(x) main.c:2 [1] #define ID2(x) x")
+}
+
 [test(description = "a parameter whose count meets a call of a function-like macro defined outside the program's files is not counted, as Dumper A gives up there: in the body, or through a macro the body calls with it")]
 def test_uses_meet_system_call(t : T?) {
     let lib = [("lib/l.h", "#define LMAX(a, b) ((a) > (b) ? (a) : (b))\n")]

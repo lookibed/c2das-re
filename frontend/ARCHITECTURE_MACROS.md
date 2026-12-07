@@ -48,7 +48,10 @@ argument it is a topmost copy of: every token of it a copy of that argument (`pp
 the expression around it not, the tokens either side of it no copy of that argument (Dumper A
 matches a copy from the argument's first token to its last, so `g(c)` of the argument `g(c);` is
 none), and a run of that call holding it, whose site the copy names; the
-copies of one node are listed by their calls, outermost first. A statement takes the function-like
+copies of one node are listed by their calls, outermost first. A node takes one expansion of a
+macro, the outermost, and no copy of another call of that macro, as Dumper A offers a node it took
+for a macro to no other call of it (`converter/macro_sites.das`, `nested_site`): `ID(ID(v))` marks
+the outer `ID` alone, `ID(ID2(v))` both. A statement takes the function-like
 calls its stretch is whole for - a `do`, an `if`, a block - and an expression statement's marks are
 its expression's.
 
