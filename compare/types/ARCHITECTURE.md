@@ -100,7 +100,9 @@ The byte comparison sets the macro fields aside, so `--macros` holds them apart
 walked in pairs, and every mark of Dumper A must be Dumper C's with equal content - `macro` the same
 name; each `fn_macro` entry one of the node's entries in Dumper C by its macro's name, file and
 line and its arguments' text; each `macro_args` entry one of the node's by its expansion's entry
-and its parameter (a site id is each dumper's own); each `macros` entry the entry of the same name,
+and its parameter (a site id is each dumper's own; a site no `fn_macro` of the unit holds, which
+Dumper A writes for a call whose node the C-IR does not keep, is told by its order among such sites,
+by its first copy in the unit's text); each `macros` entry the entry of the same name,
 file and line with the same parameters, text and uses. A mark Dumper C alone writes is counted, and
 listed with `--show-extra`, never a failure, and so is a use Dumper A gives as -1 and Dumper C
 counts; the entries one node lists in another order are counted too. Each mark of Dumper A that

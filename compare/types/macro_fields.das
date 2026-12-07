@@ -73,7 +73,9 @@ def private use_key(tu : CirTu; u : CirMacroUse) : string {
     return "{m.name}@{m.file}:{m.line}({join(u.args, ", ")})"
 }
 
-// each site of unit `tu` to the key of its expansion
+// each site of unit `tu` to the key of its expansion; a site no `fn_macro` holds, which only a copy
+// names, to `? site n`, `n` its order among such sites by its first copy in the unit's text
+[arch(at="ARCHITECTURE.md#macro-fields")]
 def private site_keys(tu : CirTu) : table<int; string> {
     var keys : table<int; string>
     for (d in tu.decls) {
@@ -94,7 +96,27 @@ def private site_keys(tu : CirTu) : table<int; string> {
             }
         }
     }
+    var stray = 0
+    for (d in tu.decls) {
+        continue if (d == null)
+        each_subexpr(d.init) $(x) {
+            key_stray_sites(keys, stray, x)
+        }
+        each_expr(d.body) $(x) {
+            key_stray_sites(keys, stray, x)
+        }
+    }
     return <- keys
+}
+
+// each site a copy at `x` names that `keys` lacks, keyed `? site n`, `n` counted in `stray`
+def private key_stray_sites(var keys : table<int; string>; var stray : int&; x : CirExpr const?) {
+    for (a in x.macro_args) {
+        if (!key_exists(keys, a.site)) {
+            keys[a.site] = "? site {stray}"
+            stray++
+        }
+    }
 }
 
 // Dumper A's keys `theirs` matched against Dumper C's `ours` as multisets: how many matched, the

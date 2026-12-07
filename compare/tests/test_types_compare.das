@@ -354,6 +354,21 @@ def test_macro_fields(t : T?) {
     delete_tu(th)
 }
 
+// `a * a` with no expansion on it: the left `a` a copy of argument 0 of site `left`, the right one
+// of site `right`, sites no `fn_macro` holds
+def private stray_copies(left, right : int) : CirExpr? {
+    var x = new CirExpr(e = "bin", op = "mul", t = 0, a = new CirExpr(e = "ref", t = 0, name = "a"), b = new CirExpr(e = "ref", t = 0, name = "a"))
+    x.a.macro_args |> push(CirMacroArg(site = left, k = 0))
+    x.b.macro_args |> push(CirMacroArg(site = right, k = 0))
+    return x
+}
+
+[test(description = "a copy whose site no fn_macro holds is told by the order of its site among such sites, so copies of two such sites never match copies of one")]
+def test_macro_fields_stray_sites(t : T?) {
+    t |> equal(macro_counts(stray_copies(5, 6), stray_copies(1, 2)), "0/0/0 0/0/0 2/0/0 1/0/0 order 0 known 0 | ")
+    t |> equal(macro_counts(stray_copies(5, 5), stray_copies(1, 2)), "0/0/0 0/0/0 1/1/1 1/0/0 order 0 known 0 | decl 0 (main).body.0.e.b: macro_args ? site 1 #0")
+}
+
 [test(description = "run_types: a unit that agrees passes, a refused one fails, no unit fails; the c-testsuite folder missing is an error; run.das as a child prints the totals", timeout = 600)]
 def test_run_types(t : T?) {
     t |> equal(run_types(TypesArgs(dialect <- ["linux"], units <- ["{FIXTURES}/conversions.c"])), 0)
