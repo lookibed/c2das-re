@@ -661,6 +661,10 @@ def private cp_accept(var cp : CParser; k : CTok) : bool {
 
 def private cp_kind(cp : CParser; ahead : int = 0) : int => cp.unit.toks[min(cp.pos + ahead, cp.last)].kind
 
+//! The LR grammar's assignment-expression entry at the RD parser's cursor, set by `c_grammar.das`:
+//! an attribute's arguments are read through it (`ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-attributes`).
+var c_lr_assignment_at : function<(var cp : CParser) : int>
+
 //! clang 22's generated `CLANG_ATTR_TYPE_ARG_LIST`, as the RD parser holds it
 let private ATTR_TYPE_ARGS <- {
     "Owner", "Pointer", "contained_type", "iboutletcollection", "preferred_name", "preferred_type",
@@ -701,7 +705,7 @@ def private availability_argument(var cp : CParser; arg : uint) {
                 : "expected a version of the form 'major[.minor[.subminor]]'")
             return
         } elif (cp.unit.toks[cp.pos - 1].kind == int(CTok.ASSIGN)) {
-            c_assignment(cp)
+            invoke(c_lr_assignment_at, cp)
         }
     }
     if (!cp.failed && cp_kind(cp) == int(CTok.UNKNOWN) && arg == 0u) {
@@ -744,7 +748,7 @@ def private attribute_arguments(var cp : CParser; name, written : string) {
             } elif (as_string) {
                 cp_stop(cp, "expected string literal as argument of '{written}' attribute")
             } else {
-                c_assignment(cp)
+                invoke(c_lr_assignment_at, cp)
             }
             break if (cp.failed || !cp_accept(cp, CTok.COMMA))
             arg++
@@ -794,7 +798,7 @@ def private attribute_values_read(var cp : CParser; first, last : int) : bool {
         let k = cp.unit.toks[t].kind
         if (depth == 0 && (spells(cp.unit, t, "aligned") || spells(cp.unit, t, "__aligned__") || spells(cp.unit, t, "vector_size") || spells(cp.unit, t, "__vector_size__")) && t + 2 < last && cp.unit.toks[t + 1].kind == int(CTok.LPAREN) && cp.unit.toks[t + 2].kind != int(CTok.RPAREN)) {
             cp.pos = t + 2
-            let n = c_assignment(cp)
+            let n = invoke(c_lr_assignment_at, cp)
             return false if (cp.failed)
             cp.attribute_values[t + 2] = n
         }

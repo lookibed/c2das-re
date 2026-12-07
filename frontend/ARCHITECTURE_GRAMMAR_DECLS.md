@@ -98,8 +98,9 @@ nothing; the body saves and restores the outer declaration's `decl_index` and `i
 An `__attribute__((...))` is one token to the grammar: the lexer adapter reads it whole where a
 declaration's bracket is on top (`attribute_token`), as the RD parser's `attribute` reads it - the
 tokens to the `)` that balances its first `(` in one `ATTRIBUTE` node, the argument of each
-`aligned` and `vector_size` read into `attribute_values` by `c_assignment`, and an attribute that
-holds a bad byte or is not closed read by `attribute_list` to clang's first error. Where it stands
+`aligned` and `vector_size` read into `attribute_values` as `c_assignment` reads them, and an
+attribute that holds a bad byte or is not closed read by `attribute_list` to clang's first error.
+Where it stands
 decides its terminal, so the grammar has no conflict for it: among the specifiers it is `ATTRIBUTE`
 and a `spec`; right after a declarator's `*` or a pointer qualifier, or after such an attribute,
 `PTR_ATTRIBUTE`, one of the pointer's qualifiers; elsewhere `ATTRIBUTE` in an `attrs` run - after a
@@ -112,5 +113,8 @@ action reads them after it binds the name (`c_lr_param_attribute_values`); when 
 of the run fails first, the waiting arguments are read before its error stands.
 `nested_paren` decides a parameter's `(` by the first token past the attributes after it. A
 declaration of attributes alone ends at its `;` after `__extension__`, and is the untyped refusal
-without it. The arguments of an attribute are read by the RD parser's `c_assignment` and, for a
-type-argument attribute, `c_type_name` - the attribute's bridge.
+without it. An attribute's assignment-expression arguments are read by the LR grammar itself, through
+`c_lr_assignment_at`: `c_grammar.das` sets it at module init to a second LR parser that takes the
+RD parser's state over by move for the argument and hands it back, so the argument sees the
+bindings the declaration made so far, as `c_assignment` does. A type-argument attribute's argument
+is still read by the RD parser's `c_type_name` - the attribute's one bridge left.
