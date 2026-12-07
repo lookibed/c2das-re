@@ -28,6 +28,21 @@ one, and `CTypes.quals` holds every qualifier the type carries, through its type
 A canonical type is its own canonical type, and building a canonical type adds no sugared entry,
 so a pool without typedef or `typeof` entries is the pool of canonical types alone.
 
-The table holds canonical types only, as Dumper A desugars every node's type
-(`ARCHITECTURE_TYPES.md` section 24): `c_types_use` of a type that is not its own canonical type
-is the use of its canonical type.
+The table holds canonical types, as Dumper A desugars every node's type (`ARCHITECTURE_TYPES.md`
+section 24): `c_types_use` of a type that is not its own canonical type is the use of its
+canonical type, but where its spelling names an opaque record (section 133).
+
+## 133. Spellings that name an opaque record {#c-types-spelled}
+
+Dumper A reads a type from clang's desugared spelling, which strips the typedef names at the top
+of a type only, and reads a typedef name or a `typeof` inside it by its canonical type. A spelling
+names glibc's `jmp_buf` record differently from the canonical type in one shape: an array of one
+`struct __jmp_buf_tag` whose element a typedef name spells (`typedef T B[1]`, `T` the record) is
+`T[1]`, an array of the record, where the canonical `struct __jmp_buf_tag[1]` is the record
+itself (`ARCHITECTURE_SUBSET.md` section 127). `spelled_base` reads a type as Dumper A reads its
+spelling (qualifiers stripped, at the top its typedef names too, a typedef name in a part or a
+`typeof` anywhere its canonical type), `jmp_named` finds that shape at the top or in a part, and
+`spelled_use` writes such a type from its spelled parts: the array of the record, a pointer, an
+array or a function holding it built around it; every other part is its canonical type's use. So
+`B`, `const B`, `B v` and `T a[1][1]` hold the array of the record, `B *` and a `B` parameter,
+which spell `B` in a part or adjust it to `T *`, the record.

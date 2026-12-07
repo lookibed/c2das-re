@@ -546,8 +546,9 @@ def c_types_use(var b : CTypes; pt : int) : int {
     return b.used[pt] if (b.used[pt] >= 0)
     let canonical = c_canonical(b, pt)
     if (canonical != pt) {
-        // a typedef or `typeof` entry, or a type over one, is written as its canonical type
-        let idx = c_types_use(b, canonical)
+        // a typedef or `typeof` entry, or a type over one, is written as its canonical type, but
+        // where its spelling names glibc's record in an array of one
+        let idx = jmp_named(b, pt, true) ? spelled_use(b, pt, true) : c_types_use(b, canonical)
         b.used[pt] = idx
         return idx
     }
@@ -562,21 +563,74 @@ def c_types_use(var b : CTypes; pt : int) : int {
         b.used[pt] = idx
         return idx
     }
+    return parts_use(b, pt, false)
+}
+
+// the table index of composite pool type `pt` built from its parts' table indices: each part's use,
+// or with `spelled` its use as its spelling reads (`spelled_use`)
+def private parts_use(var b : CTypes; pt : int; spelled : bool) : int {
     var t := b.pool[pt]
     if (t.k == "ptr") {
-        t.to = c_types_use(b, t.to)
+        t.to = spelled ? spelled_use(b, t.to, false) : c_types_use(b, t.to)
     } elif (t.k == "array") {
-        t.elem = c_types_use(b, t.elem)
+        t.elem = spelled ? spelled_use(b, t.elem, false) : c_types_use(b, t.elem)
     } elif (t.k == "func") {
-        t.ret = c_types_use(b, t.ret)
+        t.ret = spelled ? spelled_use(b, t.ret, false) : c_types_use(b, t.ret)
         for (i in range(length(t.params))) {
-            t.params[i] = c_types_use(b, t.params[i])
+            t.params[i] = spelled ? spelled_use(b, t.params[i], false) : c_types_use(b, t.params[i])
         }
     }
     let key = c_type_key(t)
     t.name = ""
-    let idx = intern(b, key, t)
-    return idx
+    return intern(b, key, t)
+}
+
+// pool type `x` as Dumper A reads its type spelling (clang's desugared type): its qualifiers
+// stripped, at the `top` its typedef names too; -1 where a typedef name in a part or a `typeof`
+// stands, which Dumper A reads by its canonical type
+[arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-spelled")]
+def private spelled_base(b : CTypes; x : int; top : bool) : int {
+    var w = x
+    while (b.written[w] >= 0) {
+        let sugar = b.sugar_of[w]
+        return -1 if (sugar == C_SUGAR_TYPEOF || (sugar != -1 && !top))
+        w = b.written[w]
+    }
+    return w
+}
+
+// whether pool type `x`'s spelling holds an array of one glibc's record whose element is spelled
+// by a typedef name (`T[1]`), which Dumper A reads as an array of the record, not as the record
+// `struct __jmp_buf_tag[1]` is
+[arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-spelled")]
+def private jmp_named(b : CTypes; x : int; top : bool) : bool {
+    let w = b.jmp_record >= 0 ? spelled_base(b, x, top) : -1
+    return false if (w < 0 || b.unqualified[w] == w)
+    assume t = b.pool[w]
+    if (t.k == "array" && t.count == 1 && b.unqualified[t.elem] == b.jmp_record) {
+        return spelled_base(b, t.elem, false) != b.jmp_record
+    } elif (t.k == "ptr") {
+        return jmp_named(b, t.to, false)
+    } elif (t.k == "array") {
+        return jmp_named(b, t.elem, false)
+    } elif (t.k == "func") {
+        for (q in t.params) {
+            return true if (jmp_named(b, q, false))
+        }
+        return jmp_named(b, t.ret, false)
+    }
+    return false
+}
+
+// the table index of pool type `x` as its spelling reads (`spelled_base`, `jmp_named`): an array of
+// one record named by a typedef the array of the record, a composite holding one built from its
+// parts so read; any other type its canonical type's
+[arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-spelled")]
+def private spelled_use(var b : CTypes; x : int; top : bool) : int {
+    let w = spelled_base(b, x, top)
+    return c_types_use(b, x) if (w < 0 || !jmp_named(b, w, false))
+    let named_array = b.pool[w].k == "array" && b.pool[w].count == 1 && b.unqualified[b.pool[w].elem] == b.jmp_record
+    return parts_use(b, w, !named_array)
 }
 
 // the pool type Dumper A reads pool type `pt`'s spelling as, where the spelling carries an opaque

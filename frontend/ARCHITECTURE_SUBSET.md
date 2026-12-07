@@ -58,7 +58,9 @@ record `jmp_buf` of one `int`, 4 bytes (section 125): Dumper A reads the spellin
 `struct __jmp_buf_tag` and `struct __jmp_buf_tag[1]` as that record. So `jmp_buf`, an array of one
 record, and `sigjmp_buf` are the record in the table and decay as arrays do; every other type
 holding it (a pointer, an array of other than one, a function, a typedef) is built from its parts
-down to the record, as Dumper A reads such a spelling. Its definition in the unit adds no anchor.
+down to the record, as Dumper A reads such a spelling; an array of one record whose element a
+typedef name spells is an array of the record (`ARCHITECTURE_TYPES_SUGAR.md` section 133). Its
+definition in the unit adds no anchor.
 `sizeof` and an alignment of the record or an array of it, and a member of the record, are refused:
 Dumper A writes 4 for both where clang has the real record's, and fails the member.
 

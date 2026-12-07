@@ -134,8 +134,9 @@ def test_builtin_operands(t : T?) {
 
 let VA = "typedef __builtin_va_list va_list; "
 
-// every record of the table of unit `text` in table order: its index, name, size and fields
-def private records_of(text : string; msvc : bool = false) : string {
+// every entry of kind `kind` (a record or a typedef) of the table of unit `text` in table order: a
+// record its index, name, size and fields, a typedef its name and the type it names
+def private entries_of(text, kind : string; msvc : bool) : string {
     var p : CParser
     c_parser_open_text(p, text, "t.c", msvc)
     let u = c_unit(p)
@@ -145,7 +146,9 @@ def private records_of(text : string; msvc : bool = false) : string {
     var out : array<string>
     if (c_ir_unit(*r, p, u)) {
         for (ty, idx in r.tu.types, count()) {
-            if (ty.k == "struct") {
+            if (ty.k == kind && kind == "typedef") {
+                out |> push("{ty.name}={spelled(r.tu.types, ty.to)}")
+            } elif (ty.k == kind) {
                 let fields = join([for (fl in ty.fields); "{fl.name}:{fl.t}:{spelled(r.tu.types, fl.t)}"], ",")
                 out |> push("{idx} {ty.name} {ty.size}/{ty.align} \{{fields}\}")
             }
@@ -160,6 +163,12 @@ def private records_of(text : string; msvc : bool = false) : string {
     }
     return listed
 }
+
+// every record of the table of unit `text` in table order: its index, name, size and fields
+def private records_of(text : string; msvc : bool = false) : string => entries_of(text, "struct", msvc)
+
+// every typedef of the table of unit `text` in table order: its name and the type it names
+def private typedefs_of(text : string; msvc : bool = false) : string => entries_of(text, "typedef", msvc)
 
 [test(description = "the opaque records enter the table after their field's type, as Dumper A builds them: va_list's unsigned long long[3] under linux and [1] under msvc, jmp_buf's int")]
 def test_opaque_records(t : T?) {
@@ -224,6 +233,16 @@ def test_jmp_buf_shapes(t : T?) {
     t |> equal(subset_of(JMP + "unsigned long n = sizeof(struct __jmp_buf_tag[3]);"), "error: t.c:1:125: sizeof of glibc's `jmp_buf` is not typed yet, which Dumper A holds as a 4-byte record")
     t |> equal(subset_of(JMP + "jmp_buf e; int f(void) \{ return e->m; \}"), "error: t.c:1:139: a member of glibc's `jmp_buf` is not typed yet, which Dumper A holds as an opaque record")
     t |> equal(subset_of(JMP + "unsigned long n = __alignof__(jmp_buf);"), "error: t.c:1:125: an alignment of glibc's `jmp_buf` is not typed yet, which Dumper A holds as a 4-byte record")
+}
+
+[test(description = "an array of one glibc's record whose element a typedef names (`typedef T B[1]`) is an array of the record, as Dumper A reads the spelling `T[1]`, at the top of a type under its typedef names and as a part; `jmp_buf` itself and a name in a part (`B *`) stay the record (probes r6_c02, r6_c12, k01_jmp_chains)")]
+def test_jmp_buf_typedef_names(t : T?) {
+    let unit = JMP + "typedef struct __jmp_buf_tag T; typedef T B[1]; typedef B C; typedef const T CT; "
+    t |> equal(typedefs_of(unit + "int k(B b);"), "jmp_buf=struct jmp_buf ; T=struct jmp_buf ; B=struct jmp_buf[1] ; C=struct jmp_buf[1] ; CT=struct jmp_buf")
+    t |> equal(subset_of(unit + "B v; C w; const B cb; CT ct[1]; T a2[1][1];", true),
+               "typedefdecl jmp_buf ; typedefdecl T ; typedefdecl B ; typedefdecl C ; typedefdecl CT ; v:struct jmp_buf[1] ; w:struct jmp_buf[1] ; cb:struct jmp_buf[1] ; ct:struct jmp_buf[1] ; a2:struct jmp_buf[1][1]")
+    t |> equal(subset_of(unit + "B *p; T (*q)[1]; jmp_buf *r; int k(B b, C *c);"),
+               "typedefdecl jmp_buf ; typedefdecl T ; typedefdecl B ; typedefdecl C ; typedefdecl CT ; p:struct jmp_buf* ; q:struct jmp_buf[1]* ; r:struct jmp_buf* ; k:fn(struct jmp_buf*,struct jmp_buf*)(b:struct jmp_buf*,c:struct jmp_buf*)")
 }
 
 // the bytes of every string literal the functions of unit `text` return or evaluate, in order, joined by ` ; `
