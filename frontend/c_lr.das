@@ -108,6 +108,7 @@ enum CLrTok {
     ITEM_END = 422
     ASM_QUAL = 423
     LABEL_ATTRIBUTE = 424
+    LABELS_COLON = 425
     FOR = 356
     CASE = 351
     DEFAULT = 353
@@ -265,6 +266,11 @@ struct CLrLexer {
     label_attr_at : int //!< the token after a named label's `:` and the attributes read after it
     stmt_attr_at : int  //!< the token after a statement's attributes read so far
     asm_qual_at : int   //!< the token after an asm statement's `asm` and the qualifiers read after it
+    asm_level : int     //!< the bracket count inside an asm statement's `(`, -1 outside one
+    asm_colons : int    //!< the asm statement's `:`s read so far
+    asm_goto : bool     //!< the asm statement carries `goto`
+    block_at : int      //!< the last block brace, `{` or `}`, read
+    body_at : int       //!< the first token of the substatement begun last
     decl_floor : int    //!< the first token of the declaration being read
 }
 
@@ -1458,11 +1464,15 @@ def private statement_due(lx : CLrLexer; t, prev : int) : bool {
 //! block and its scope, a `}` closes the block on top and its scope, as the RD parser's `compound`
 def private block_brace(var lx : CLrLexer; t, k, prev : int) : bool {
     if (k == int(CTok.LBRACE) && statement_due(lx, t, prev)) {
+        return true if (!enter_at(lx, t))
         lx.nest |> push(CLrBracket(kind = CLrNest.BLOCK))
         c_scope_open(lx.cp)
+        lx.block_at = t
     } elif (k == int(CTok.RBRACE) && !empty(lx.nest) && top_nest(lx) == CLrNest.BLOCK) {
         lx.nest |> pop()
         c_scope_close(lx.cp)
+        lx.cp.depth--
+        lx.block_at = t
         statement_done(lx, t)
     } else {
         return false
@@ -1509,6 +1519,7 @@ def private statement_done(var lx : CLrLexer; t : int) {
         if (f.state == CLrFrameState.BODY || f.state == CLrFrameState.ELSE_BODY) {
             if (f.secondary) {
                 c_scope_close(lx.cp)
+                lx.cp.depth--
             }
             if (f.kind == int(CTok.DO)) {
                 lx.frames[last].state = CLrFrameState.TAIL
@@ -1535,10 +1546,55 @@ def private frame_body(var lx : CLrLexer; t, k, prev : int) {
     let head = f.state == CLrFrameState.HEAD && (f.kind == int(CTok.DO) ? prev == int(CTok.DO) : prev == int(CTok.RPAREN))
     return if (!head && !(f.state == CLrFrameState.ELSE_HEAD && prev == int(CTok.ELSE)))
     lx.frames[last].secondary = head || k != int(CTok.IF)
+    lx.frames[last].state = head ? CLrFrameState.BODY : CLrFrameState.ELSE_BODY
+    lx.body_at = t
     if (lx.frames[last].secondary) {
         c_scope_open(lx.cp)
+        enter_at(lx, t)
     }
-    lx.frames[last].state = head ? CLrFrameState.BODY : CLrFrameState.ELSE_BODY
+}
+
+//! a statement starts at token `t`, `prev` the kind before it, as the RD parser's `statement` is
+//! entered there: the entry's first token, after a statement's `;`, a block brace, `else`, `do`, a
+//! label's `:` or attributes, or the `)` of a selection or iteration statement's head
+def private statement_begins(lx : CLrLexer; t, prev : int) : bool {
+    return true if (t == lx.entry_at || t == lx.body_at)
+    return false if (!statement_due(lx, t, prev))
+    if (prev == int(CTok.RPAREN) && !empty(lx.frames)) {
+        let f = lx.frames[length(lx.frames) - 1]
+        return true if (f.level == length(lx.nest) && f.state == CLrFrameState.HEAD && f.kind != int(CTok.DO))
+    }
+    return (prev == int(CTok.SEMI) || prev == int(CTok.ELSE) || prev == int(CTok.DO) || t == lx.label_attr_at
+        || ((prev == int(CTok.LBRACE) || prev == int(CTok.RBRACE)) && t - 1 == lx.block_at)
+        || (prev == int(CTok.COLON) && t - 1 == lx.label_end))
+}
+
+//! the slot of token `t` of kind `k` where the RD parser's statement reads an expression next - a
+//! statement's start, a `return`'s value, a `for` clause - as its `c_assignment` enters one level
+//! there (`#c-lr-depth`)
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-depth")]
+def private statement_slot(var lx : CLrLexer; t, k, prev : int) {
+    return if (!lx.statement)
+    let ends = k == int(CTok.SEMI) || k == int(CTok.RPAREN)
+    if (!empty(lx.frames)) {
+        let f = lx.frames[length(lx.frames) - 1]
+        if (f.kind == int(CTok.FOR) && f.state == CLrFrameState.HEAD && length(lx.nest) == f.level + 1 && t >= 2
+                && (top_nest(lx) == CLrNest.CALL || top_nest(lx) == CLrNest.PAREN)
+                && (prev == int(CTok.SEMI) || (prev == int(CTok.LPAREN) && kind_at(lx, t - 2) == int(CTok.FOR)))) {
+            lx.slot = ends ? CLrSlot.NONE : CLrSlot.ASSIGN
+            return
+        }
+    }
+    if (prev == int(CTok.RETURN) && t - 1 >= lx.entry_at) {
+        lx.slot = ends ? CLrSlot.NONE : CLrSlot.ASSIGN
+    } elif (statement_begins(lx, t, prev)) {
+        let keyword = (k == int(CTok.LBRACE) || k == int(CTok.RBRACE) || k == int(CTok.IF) || k == int(CTok.SWITCH) || k == int(CTok.WHILE)
+            || k == int(CTok.FOR) || k == int(CTok.DO) || k == int(CTok.ASM) || k == int(CTok.GOTO) || k == int(CTok.CONTINUE)
+            || k == int(CTok.BREAK) || k == int(CTok.RETURN) || k == int(CTok.CASE) || k == int(CTok.DEFAULT) || k == int(CTok.SEMI)
+            || k == int(CTok.ATTRIBUTE) || k == int(CTok.ELSE) || k == int(CTok.EOF))
+        let named_label = k == int(CTok.IDENTIFIER) && kind_at(lx, t + 1) == int(CTok.COLON)
+        lx.slot = keyword || named_label ? CLrSlot.NONE : CLrSlot.ASSIGN
+    }
 }
 
 //! the attribute at token `t` of kind `k` read whole into `lx.tok` where a statement starts or after a
@@ -1594,8 +1650,8 @@ def c_lr_asm_qualifier(var cp : CParser; h : int3; t : int) : int3 {
 }
 
 //! The asm statement `n` with `goto` token `goto_at` (-1 none) given its sections `tail` (outputs,
-//! inputs, clobbers, the section count - for a fourth section minus its `:` token, minus one); false
-//! with the RD parser's error set where `asm goto`'s labels or the `)` are missing.
+//! inputs, clobbers, the section count, 4 with `asm goto`'s labels); false with the RD parser's error
+//! set at `close` where `asm goto`'s labels are missing.
 def c_lr_asm_sections(var cp : CParser; n, goto_at : int; tail : int4; close : int) : bool {
     cp.ast.nodes[n].b = tail.x
     cp.ast.nodes[n].c = tail.y
@@ -1607,10 +1663,6 @@ def c_lr_asm_sections(var cp : CParser; n, goto_at : int; tail : int4; close : i
     } elif (goto_at >= 0 && tail.w == 3) {
         cp.pos = close
         cp_fail(cp, "':'")
-        return false
-    } elif (goto_at < 0 && tail.w < 0) {
-        cp.pos = -tail.w - 1
-        cp_fail(cp, "')'")
         return false
     }
     return true
@@ -1638,7 +1690,7 @@ def private declaration_item(var lx : CLrLexer; t : int; for_init : bool) : bool
 def private statement_start(var lx : CLrLexer; t, k, prev : int) : bool {
     if (!empty(lx.frames)) {
         let f = lx.frames[length(lx.frames) - 1]
-        if (f.kind == int(CTok.FOR) && f.state == CLrFrameState.HEAD && prev == int(CTok.LPAREN) && kind_at(lx, t - 2) == int(CTok.FOR)
+        if (f.kind == int(CTok.FOR) && f.state == CLrFrameState.HEAD && prev == int(CTok.LPAREN) && t >= 2 && kind_at(lx, t - 2) == int(CTok.FOR)
                 && length(lx.nest) == f.level + 1 && declaration_due(lx, t)) {
             return declaration_item(lx, t, true)
         }
@@ -1650,6 +1702,7 @@ def private statement_start(var lx : CLrLexer; t, k, prev : int) : bool {
         lx.chain_item = !empty(lx.nest) && (prev == int(CTok.LBRACE) || prev == int(CTok.SEMI) || prev == int(CTok.RBRACE))
     }
     frame_body(lx, t, k, prev)
+    return true if (lx.failed)
     let tail = !empty(lx.frames) && lx.frames[length(lx.frames) - 1].state == CLrFrameState.TAIL && lx.frames[length(lx.frames) - 1].level == length(lx.nest)
     if (k == int(CTok.IF) || k == int(CTok.SWITCH) || (k == int(CTok.WHILE) && !tail) || k == int(CTok.FOR) || k == int(CTok.DO)) {
         c_scope_open(lx.cp)
@@ -1663,6 +1716,9 @@ def private statement_start(var lx : CLrLexer; t, k, prev : int) : bool {
         lx.label_attr_at = t + 2
     } elif (k == int(CTok.ASM)) {
         lx.asm_qual_at = t + 1
+        lx.asm_level = -1
+        lx.asm_colons = 0
+        lx.asm_goto = false
     }
     if (lx.chain_item && after_label && k == int(CTok.RBRACE) && lx.item_end != t) {
         lx.item_end = t
@@ -1717,7 +1773,7 @@ def c_lr_scan(var lx : CLrLexer) : bool {
     var more = false
     return more if (lead_or_end(lx, t, more))
     if (statement_start(lx, t, int(tk.kind), t > 0 ? kind_at(lx, t - 1) : int(CTok.EOF))) {
-        return true
+        return !lx.failed
     }
     var stopped = false
     if (decl_scan(lx, t, stopped)) {
@@ -1747,6 +1803,7 @@ def c_lr_scan(var lx : CLrLexer) : bool {
         return embed_token(lx, t, count) if (count > 0)
     }
     let prev = t > 0 ? lx.cp.unit.toks[t - 1].kind : int(CTok.EOF)
+    statement_slot(lx, t, tk.kind, prev)
     let levels = levels_at(lx, t, tk.kind, prev)
     lx.cp.depth += levels
     if (levels > 0 && lx.cp.depth > C_MAX_DEPTH) {
@@ -1771,6 +1828,7 @@ def c_lr_scan(var lx : CLrLexer) : bool {
         kind = int(CLrTok.TYPE_NAME)
         lx.operand = false
     } elif (block_brace(lx, t, tk.kind, prev)) {
+        return false if (lx.failed)
         lx.cp.pos++
     } elif (statement_attribute(lx, t, tk.kind, prev)) {
         return !lx.failed
@@ -1778,6 +1836,13 @@ def c_lr_scan(var lx : CLrLexer) : bool {
         if (t == lx.asm_qual_at && (tk.kind == int(CTok.VOLATILE) || tk.kind == int(CTok.INLINE) || tk.kind == int(CTok.GOTO))) {
             kind = int(CLrTok.ASM_QUAL)
             lx.asm_qual_at = t + 1
+            lx.asm_goto = lx.asm_goto || tk.kind == int(CTok.GOTO)
+        } elif (t == lx.asm_qual_at && tk.kind == int(CTok.LPAREN)) {
+            lx.asm_level = length(lx.nest) + 1
+            lx.asm_qual_at = -1
+        } elif (tk.kind == int(CTok.COLON) && length(lx.nest) == lx.asm_level) {
+            lx.asm_colons++
+            kind = lx.asm_colons == 4 && lx.asm_goto ? int(CLrTok.LABELS_COLON) : kind
         }
         if (tk.kind == int(CTok.COLON) && lx.case_level == length(lx.nest)) {
             lx.label_end = t
@@ -2191,6 +2256,13 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         let before = idx > 0 ? p.lexer.cp.unit.toks[idx - 1].kind : int(CTok.EOF)
         what = before == int(CTok.GOTO) ? "a label name" : before == int(CTok.LBRACKET) ? "an asm operand name" : "a member name"
         clang = "expected identifier"
+    } elif (length(names) == 1 && key_exists(names, "WHILE")) {
+        what = "'while'"
+    } elif (key_exists(names, "STRING_LITERAL") && key_exists(names, "LBRACKET")) {
+        what = "a string literal"
+        clang = "expected string literal in 'asm'"
+    } elif (key_exists(names, "RPAREN") && key_exists(names, "COLON") && !key_exists(names, "QUESTION")) {
+        what = "')'"
     } elif (key_exists(names, "ASM_QUAL")) {
         what = "'('"
         clang = "expected 'volatile', 'inline', 'goto', or '('"

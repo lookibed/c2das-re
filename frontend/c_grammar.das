@@ -90,7 +90,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("asm_tail", "COLON asm_ops") <| $(c : CLrToken; o : int2) => int4(o.x, -1, -1, 1)
     rule("asm_tail", "COLON asm_ops COLON asm_ops") <| $(c : CLrToken; o : int2; d : CLrToken; i : int2) => int4(o.x, i.x, -1, 2)
     rule("asm_tail", "COLON asm_ops COLON asm_ops COLON clobbers") <| $(c : CLrToken; o : int2; d : CLrToken; i : int2; e : CLrToken; k : int2) => int4(o.x, i.x, k.x, 3)
-    rule("asm_tail", "COLON asm_ops COLON asm_ops COLON clobbers COLON asm_labels") <| $(c : CLrToken; o : int2; d : CLrToken; i : int2; e : CLrToken; k : int2; f : CLrToken; names : int) => int4(o.x, i.x, k.x, -f.index - 1)
+    rule("asm_tail", "COLON asm_ops COLON asm_ops COLON clobbers LABELS_COLON asm_labels") <| $(c : CLrToken; o : int2; d : CLrToken; i : int2; e : CLrToken; k : int2; f : CLrToken; names : int) => int4(o.x, i.x, k.x, 4)
     rule("asm_ops", "") <| $() => int2(-1, -1)
     rule("asm_ops", "asm_op_list") <| $(l : int2) => l
     rule("asm_op_list", "asm_op") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
@@ -896,6 +896,11 @@ def private lr_entry(var p : CLrParser; lead : int) : int {
     p.lexer.label_attr_at = -1
     p.lexer.stmt_attr_at = -1
     p.lexer.asm_qual_at = -1
+    p.lexer.asm_level = -1
+    p.lexer.asm_colons = 0
+    p.lexer.asm_goto = false
+    p.lexer.block_at = -1
+    p.lexer.body_at = -1
     p.lexer.spec_paren = 0
     p.lexer.later |> clear()
     let marks = length(p.lexer.cp.scopes.marks)

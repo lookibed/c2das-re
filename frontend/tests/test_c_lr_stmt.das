@@ -69,6 +69,29 @@ let private SCOPE_ROWS = fixed_array(
     "\{ if (a) if (b) \{ typedef int U; \} else \{ U u; \} \}", "\{ if (a) ; else if (sizeof(enum \{ T \})) ; T y; \}",
     "\{ y = (\{ typedef int U; U z; z; \}); U w; \}")
 
+// the rows `test_c_parse_stmt.das` builds by interpolation - the long label and `else if` runs, the
+// nesting bound at blocks and `if` bodies, each recursive form's long chain - built the same way
+def private built_rows() : array<string> {
+    return <- [
+        "{repeat("l: ", 3000)};", "if (a) x;{repeat(" else if (a) x;", 3000)} else y;", "{repeat("\{", 256)}{repeat("\}", 256)}",
+        "{repeat("\{", 257)}{repeat("\}", 257)}", "{repeat("if (a) ", 255)}x;", "{repeat("if (a) ", 256)}x;",
+        "{repeat("\{", 3000)}", "{repeat("if (a) ", 3000)}", "{repeat("while (a) ", 3000)}", "{repeat("for (;;) ", 3000)}",
+        "{repeat("do ", 3000)}", "{repeat("switch (a) ", 3000)}", "{repeat("(\{", 3000)}", "{repeat("x = (\{ ", 3000)}",
+        "{repeat("l: \{ ", 3000)}", "{repeat("if (1) ", 256)};", "{repeat("if (1) ", 257)};",
+        "{repeat("do ", 255)};{repeat(" while (a);", 255)}", "{repeat("do ", 256)};{repeat(" while (a);", 256)}",
+        "{repeat("if (a) ; else ", 256)};", "{repeat("for (;;) ", 255)}\{ int T; \}", "\{{repeat("if (a) ", 254)}\{ x; \} \}"]
+}
+
+// the malformed statements and asm string literal cases of `test_c_parse_stmt.das`, a generated copy
+let private CASE_ROWS = fixed_array(
+    "asm(L\"nop\");", "asm(\"\" L\"nop\");", "asm(u8\"nop\");", "asm(\"\" : L\"=r\"(x));", "asm(\"\" ::: u\"memory\");",
+    "asm(\"\" : [o] U\"=r\"(x));", "asm(\"\" : \"=r\"(x) : u8\"r\"(y));", "asm(LR\"(a)\");", "asm(u8\"a\" L\"b\");",
+    "\{ x; ", "if x) ;", "if (x ;", "if (x) int y;", "while (x) ", "switch x;", "do x; (x);", "do x; while (x)", "for (;;",
+    "for (int i = 0 i;;) ;", "for (i; i ) ;", "for (i i;;) ;", "goto 1;", "return 1", "case 1 x;", "case 1 ... ;", "default x;", "x",
+    "else x;", "asm(x);", "asm \"\";", "asm volatile volatile (\"\");", "asm(\"\" : , );", "asm(\"\" : [1] \"r\"(x));",
+    "asm(\"\" : [o \"r\"(x));", "asm(\"\" : \"=r\" x);", "asm(\"\" : \"=r\"(x);", "if (1) l: int x;", "switch (1) case 1: int x;",
+    "while (1) l: int x;", "asm(\"\" : \"r\"(x) : : : );", "asm(\"\" : \"r\"(x", "asm(\"nop\")")
+
 // `p` over `text` with `T` a typedef name, as `test_c_parse_stmt.das` opens it
 def private opened(var p : CParser; text : string) {
     c_parser_open_text(p, text, "t.c")
@@ -98,7 +121,7 @@ def private statement_of(text : string; lr : bool) : string {
     return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "pos={pos}\n{c_tree_dump(p.lexer.cp.ast, s)}\ntable={table_of(p.lexer.cp)}\n{side}"
 }
 
-[test(description = "every literal statement input of test_c_parse_stmt.das, the jump, scope and asm rows: the LR statement entry's tree, cursor, typedef-name table and error equal the RD parser's")]
+[test(description = "every literal statement input of test_c_parse_stmt.das, the jump, scope, asm and case rows, the rows it builds by interpolation: the LR statement entry's tree, cursor, typedef-name table and error equal the RD parser's")]
 def test_lr_stmt_equals_rd(t : T?) {
     var accepted = 0
     var refused = 0
@@ -106,6 +129,9 @@ def test_lr_stmt_equals_rd(t : T?) {
     texts |> push_from(JUMP_ROWS)
     texts |> push_from(SCOPE_ROWS)
     texts |> push_from(ASM_ROWS)
+    texts |> push_from(CASE_ROWS)
+    var inscope built <- built_rows()
+    texts |> push_from(built)
     for (text in texts) {
         let rd = statement_of(text, false)
         let lr = statement_of(text, true)
