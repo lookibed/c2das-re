@@ -753,7 +753,7 @@ def private attribute_arguments(var cp : CParser; name, written : string) {
 
 //! the attribute list of an attribute that holds a bad byte or is not closed before the end of
 //! input, the cursor past its `((`, to clang's first error, as the RD parser's `attribute_list`
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-attributes")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-attributes")]
 def private attribute_list(var cp : CParser) {
     while (!cp.failed) {
         if (cp_accept(cp, CTok.COMMA)) {
@@ -802,7 +802,7 @@ def private attribute_values_read(var cp : CParser; first, last : int) : bool {
 
 //! `__attribute__((...))` at the cursor read whole, as the RD parser's `attribute` reads it: its
 //! node spanning its tokens to the `)` that balances the first `(`, -1 with the RD parser's error
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-attributes")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-attributes")]
 def private read_attribute(var cp : CParser; later : bool) : int {
     let at = cp.pos
     cp.pos++
@@ -845,7 +845,7 @@ def private read_attribute(var cp : CParser; later : bool) : int {
 //! The `aligned`/`vector_size` arguments of the attributes after a parameter's declarator
 //! (`lx.later`) read into `attribute_values` once the parameter's name is bound, as the RD parser
 //! reads them after `c_declare`; false with its error set.
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-attributes")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-attributes")]
 def c_lr_param_attribute_values(var lx : CLrLexer) : bool {
     var read = true
     for (at in lx.later) {
@@ -876,7 +876,7 @@ def private later_first(var lx : CLrLexer) {
 
 //! the terminal of the attribute at token `t` in a declaration, read whole into `lx.tok`: among the
 //! specifiers, after a pointer's `*` or qualifiers, or around a declarator; true, `stopped` past an error
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-attributes")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-attributes")]
 def private attribute_token(var lx : CLrLexer; t, prev : int; var stopped : bool&) : bool {
     let last = length(lx.nest) - 1
     let top = lx.nest[last]
@@ -908,7 +908,7 @@ def private attribute_token(var lx : CLrLexer; t, prev : int; var stopped : bool
 
 //! the set `set` of storage classes with the one of kind `k` added, or -1 when C11 6.7.1p2 forbids
 //! the pair, as the RD parser's `with_storage` decides
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def private with_storage(set, k : int) : int {
     let bit = 1 << (k - int(CTok.TYPEDEF))
     let thread = 1 << (int(CTok.THREAD_LOCAL) - int(CTok.TYPEDEF))
@@ -969,7 +969,7 @@ def private lead_token(var lx : CLrLexer; t, k : int) : int {
 
 //! the terminal of token `t` of kind `k` among a declaration's or a parameter's specifiers, with the
 //! RD parser's `specifiers` checks at it: -1 past an error, -3 when the specifiers end at `t`
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def private spec_token(var lx : CLrLexer; t, k : int) : int {
     let last = length(lx.nest) - 1
     let decl = lx.nest[last].kind == CLrNest.DECL
@@ -1031,7 +1031,7 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
 //! the `(` after a specifier's `typeof` or `_Alignas` (`lx.spec_paren`): a type name's bracket when
 //! one starts after it, else an expression's - a full one for `typeof`, a constant one for
 //! `_Alignas` - as the RD parser's `typeof_or_alignas` reads it; false for any other token
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def private spec_paren_token(var lx : CLrLexer; t, k : int) : bool {
     let word = lx.spec_paren
     lx.spec_paren = 0
@@ -1082,7 +1082,7 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
 
 //! a parameter list opened at the `(` token `t`: an old-style identifier list in a named
 //! declarator, else a prototype scope and one nesting level at the token after it unless it is `)`
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def private open_params(var lx : CLrLexer; t : int; either : bool) : int {
     let next = lx.cp.unit.toks[min(t + 1, lx.cp.last)]
     if (!either && next.kind == int(CTok.IDENTIFIER) && !c_is_typedef(lx.cp, next.sym)) {
@@ -1166,7 +1166,7 @@ def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : in
 
 //! the terminal of token `t` of kind `k` in a declarator, or after one in its declaration or
 //! parameter list, with the RD parser's levels and checks at it: -1 past an error
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
     let last = length(lx.nest) - 1
     let top = lx.nest[last]
@@ -1242,7 +1242,7 @@ def private idlist_token(var lx : CLrLexer; t, k, prev : int) : int {
 
 //! the next token of a declaration taken, as `type_scan` takes a type name's: true when `t` was one
 //! of its specifiers, declarators or the punctuators between them, or an error stopped the lexer
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     return false if (empty(lx.nest))
     let top = lx.nest[length(lx.nest) - 1]
@@ -1294,7 +1294,7 @@ def c_lr_binding(lx : CLrLexer) : CBinding => lx.decl_typedef ? CBinding.TYPEDEF
 
 //! The bindings the prototype scope of function declarator `f` made, kept in `prototype_bindings`
 //! as the RD parser's `keep_prototype_scope` keeps them, then the scope closed.
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def c_lr_close_params(var cp : CParser; f : int) {
     cp.ast.nodes[f].c = length(cp.prototype_bindings)
     keep_scope_bindings(cp)
@@ -1350,7 +1350,7 @@ def private ends_here(cp : CParser; d : int) : bool {
 
 //! false with the RD parser's `array_context` error set for parameter declarator `d`: a qualifier or
 //! `static` in an array declarator other than the outermost
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def c_lr_param_array_context(var cp : CParser; d : int) : bool {
     var at = d
     while (at >= 0) {
@@ -1597,7 +1597,7 @@ def private opener_token(var lx : CLrLexer; t, k, prev : int; var stopped : bool
 //! The token `t` of kind `k` between a record body's member declarations, as the RD parser's
 //! `member_declarations` reads it: `}`, a `;` alone, a pragma that cannot stand there refused;
 //! any other token starts a member declaration, a declaration bracket of its own (`member`).
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-tags")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-tags")]
 def private members_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool {
     let last = length(lx.nest) - 1
     if (k == int(CTok.RBRACE)) {
@@ -1624,7 +1624,7 @@ def private members_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : 
 //! `tag_specifier` reads it: attributes after the keyword (`TAG_ATTRIBUTE`), any identifier as the
 //! tag (`TAG_NAME`), a body's `{` with one level, the attributes after the body; false when the
 //! specifier ends before `t`, true with `stopped` at the RD parser's error.
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-tags")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-tags")]
 def private tag_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool {
     let last = length(lx.nest) - 1
     let tag = lx.nest[last].tag
@@ -1675,7 +1675,7 @@ def private tag_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool
 //! identifier as an enumerator's name, its attributes, `=` opening its value in a constant slot, `,`
 //! and `}`; the value's own tokens are the expression path's (false). True with `stopped` at the
 //! RD parser's error.
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-tags")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-tags")]
 def private enum_token(var lx : CLrLexer; t, k, prev : int; var stopped : bool&) : bool {
     let last = length(lx.nest) - 1
     let top = lx.nest[last]
@@ -1839,7 +1839,7 @@ def c_lr_error_token(lx : CLrLexer; err : string) : int {
 //! The prototype scopes a failed declaration left open above `marks` closed innermost first, each
 //! scope's bindings kept in `prototype_bindings` as the RD parser's `parameters` keeps and closes them
 //! on its way out of an error.
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
     for (back in range(length(lx.nest))) {
         let b = lx.nest[length(lx.nest) - 1 - back]
@@ -1871,7 +1871,7 @@ def c_lr_array(var cp : CParser; at, inner : int; a : int4) : int {
 //! A function declarator over `inner` at token `at` with its parameter list `params`, `op` 1 when
 //! variadic; its prototype scope kept and closed and its nesting level left, as the RD parser's
 //! `parameters` does at the `)`.
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def c_lr_function(var cp : CParser; at, op, inner, params : int) : int {
     let f = c_lr_node(cp, CNode.D_FUNCTION, at, op, inner, params)
     c_lr_close_params(cp, f)
@@ -1897,7 +1897,7 @@ def c_lr_asm_prefix(cp : CParser; first, count : int) : int {
 //! `attrs`, its name bound as the RD parser's `declaration` binds it right after it; -1 with the RD
 //! parser's refusal set for a function definition in a block, its `{` held, or an old-style
 //! identifier list.
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-decls")]
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1) : int {
     let ids = c_lr_identifier_list(lx.cp, d)
     let f = c_name_function(lx.cp.ast, d)

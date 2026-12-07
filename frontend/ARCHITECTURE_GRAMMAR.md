@@ -12,9 +12,9 @@ recursive-descent parser the grammar reproduces).
   holds, the lexer adapter over the RD parser's tokens and typedef-name table (`#c-lr-lexer`), the
   node constructors the actions call, and the wording of a refused token (`#c-lr-errors`).
 - `c_grammar.das` - the `[bison]` grammar of C expressions, type names and declarations
-  (`#c-lr-grammar`, `#c-lr-types`, `#c-lr-decls`) and its entries, `c_lr_expression`,
-  `c_lr_constant_expression`, `c_lr_assignment`, `c_lr_type_name` and `c_lr_declaration`
-  (`#c-lr-stop`).
+  (`#c-lr-grammar`, `#c-lr-types`, `ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls`) and its entries,
+  `c_lr_expression`, `c_lr_constant_expression`, `c_lr_assignment`, `c_lr_type_name` and
+  `c_lr_declaration` (`#c-lr-stop`).
 - `tests/test_c_dump.das` - the dump's order independence and completeness, the side dump's too.
 - `tests/test_c_lr_expr.das` - the LR grammar against the RD parser on every expression input of
   `tests/test_c_parse_expr.das`, the constant-expression and assignment entries, the nesting
@@ -173,116 +173,6 @@ array's `[` - and the array rules make `static`'s: `[static]` and `[static *]` w
 `static` after `static`, or a qualifier after a `static` that followed qualifiers, is no expression.
 The grammar has no conflict: a function declarator's `(` never reaches it, and a typedef name is
 its own terminal.
-
-## Declarations in the grammar {#c-lr-decls}
-
-`c_lr_declaration` reads what `c_declaration` reads: `__extension__`s, then a `_Static_assert` or
-declaration specifiers and an init-declarator list, and the `;`. The entry pushes a declaration
-bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens itself, in parts:
-
-- specifiers (`spec_token`): storage-class and function-specifier keywords to `STORAGE_KW`, type
-  specifiers to `TYPE_KW`, qualifiers to `QUALIFIER`, an identifier the table binds as a typedef
-  name to `TYPEDEF_NAME` while no type specifier came before it (so in `T T` and `unsigned T` the
-  second word is the declarator), with the RD parser's checks at the token: `with_storage` (C11
-  6.7.1p2), `with_specifier`, a parameter's storage class other than `register`, `_Atomic(`, the
-  128-bit typedef names and the refused words; the first other token ends them - `expected a
-  declaration` with none, the untyped refusal at their first token with no type specifier;
-- a declarator (`declarator_token`): `*` with one nesting level, its qualifiers, the name - any
-  identifier, typedef name or not, as `declarator` takes it - a `(` that opens a nested declarator
-  (`CLrNest.DECL_PAREN`, one level) or a parameter list (`PARAMS_OPEN`), `[` as in a type name;
-  where a named declarator must start, any other token is `expected a declarator`;
-- after a declarator: `,`, `;`, an asm label (`CLrNest.ASM`), `=` (the initializer is the
-  expression path's, its first token one level as `c_assignment` or `init_list` counts it; under
-  `typedef` the `=` is `NO_INIT`, no rule takes it, so it is `expected ';'` as the RD parser's
-  `take_semi` words it).
-
-Which `(` opens what is decided at the token, as `nested_paren` decides it: in a named declarator a
-`(` at the declarator's start is nested; in a parameter's (`either`), only before `*`, `(`, `[`, a
-bad byte or an identifier the table does not bind as a typedef name - so in a parameter list `(T)`
-is a parameter list and `(x)` a nested declarator. After a direct declarator - its name, a `)` or a
-`]` - a `(` opens a parameter list: an old-style identifier list (`CLrNest.IDLIST`) when a named
-declarator's `(` is followed by an identifier no typedef binds, else a prototype scope, opened at
-the `(` with one nesting level at the token after it unless that is `)`. The grammar therefore needs
-no lookahead past a terminal to tell them apart and has no conflict.
-
-A name is bound where `declaration` binds it, right after its init-declarator: the `decl_head`
-action (`c_lr_init_declarator`) binds it as a typedef name under `typedef`, else as an ordinary
-identifier, and a parameter's action binds its name in the prototype scope. Each runs before the
-next identifier is scanned: the token held when they reduce is a `,`, `;`, `=`, `)` or `{`, never an
-identifier, so no held token needs the `reclassify` hook. The function declarator's action keeps
-the prototype scope's bindings in `prototype_bindings` and closes the scope as `parameters` does
-(`c_lr_close_params`, `D_FUNCTION`'s `c` and `d`); its state after `)` is consistent, so the
-default reduction closes the scope before the token after `)` is scanned. The `decl_head` action
-makes `declaration`'s checks: a function declarator followed by `{` as the first declarator is a
-nested function definition refused at the `{` (`decl_body: specs decl_head LBRACE` puts `{` in the
-reduction's lookahead), an identifier list is refused at its first name; `on_error` refuses the
-identifier list when a token after the declarator is refused before the reduction. The array
-checks are `array_context`'s: a declaration's at its declarator (`dtor`), a parameter's at its
-parameter (`c_lr_param_array_context`).
-
-Every error is raised through `c_lr_failure`, the RD parser's `failure`: `failed_at` is the token
-the RD cursor stands at - the refused lookahead, the end of input when the scan met it
-(`CLrLexer.at_end`), an identifier list's first name for its refusal (`c_lr_error_token`) - and
-`cut` the constructs complete before it, which `c_parse_prefix` reads. On an error the RD parser
-still binds the name of the parameter it was reading and keeps each open prototype scope's
-bindings as it unwinds; the lexer adapter holds that name on the parameter list's bracket
-(`CLrBracket.name`, cleared by the parameter's action, `c_lr_param_bound`) and the entry closes the
-open scopes innermost first the same way (`c_lr_close_scopes`).
-
-`typeof` and `_Alignas` among the specifiers are their own terminals; the `(` after one
-(`spec_paren_token`) opens a type name's bracket (`CLrNest.SIZE_TYPE`, the type name read as in
-`sizeof`) when one starts after it, else an expression's - `expr` in an assignment slot for
-`typeof`, `cond` in a constant slot for `_Alignas`, as `typeof_or_alignas` reads `c_expression` and
-`c_constant_expression` - and its `)` closes it back into the specifiers. `_Atomic(` is refused at
-the token, as the RD parser refuses it. A `pack` pragma annotation where a specifier may stand is
-passed by (`pass_packs`, the RD parser's `pass_pragmas` in `specifiers`): the declaration or
-parameter then starts at it (`c_lr_pack_start`), and no `__extension__`, `_Static_assert` or empty
-parameter list follows it. Any other annotation is a bad byte. A bad byte where the `;` is expected
-is `take_semi`'s error at the missing token's place (`c_lr_semi_error`). An `#embed` byte list that
-starts an initializer item is one `EMBED` terminal holding its items, read as `embed_items` reads it
-(`embed_token`), in no nesting level.
-
-## Tag specifiers {#c-lr-tags}
-
-A tag specifier's keyword among the specifiers marks the bracket (`CLrBracket.tag`); its next
-tokens are read by `tag_token` as `tag_specifier` reads them: attributes right after the keyword and
-after the body are `TAG_ATTRIBUTE` (their own terminal, so the grammar never weighs them against a
-specifier's `ATTRIBUTE`), any identifier after the keyword is the tag (`TAG_NAME`, typedef name or
-not), a `{` opens the body with one level, and its errors - neither tag nor body, an anonymous
-record before a bad byte, a bad byte after the body - stand at the RD parser's places. Any other
-token ends the specifier and is read as the next specifier. An enum body (`CLrNest.ENUM_BODY`,
-`enum_token`) takes any identifier as an enumerator's name, its attributes, `=` opening the value
-in a constant slot, `,` (a trailing one before `}`) and `}`; the enumerator's action binds the name
-after its value is read (`c_lr_enumerator`), before the token after `,` is scanned, so the name is
-ordinary from the next enumerator on and not inside its own value. A record body
-(`CLrNest.MEMBERS`, `members_token`) takes `}`, a `;` alone, passes `pack` and `align=`
-annotations, refuses the other pragmas at the token, and opens a declaration bracket marked
-`member` for each member declaration: specifiers as a type name's (no storage class), named
-declarators with no initializer or asm label, a `:` width in a constant slot (alone for an unnamed
-bit-field), attributes, and the RD parser's member wording at each error. Member declarators bind
-nothing; the body saves and restores the outer declaration's `decl_index` and `idlist_at`.
-
-## Attributes in a declaration {#c-lr-attributes}
-
-An `__attribute__((...))` is one token to the grammar: the lexer adapter reads it whole where a
-declaration's bracket is on top (`attribute_token`), as the RD parser's `attribute` reads it - the
-tokens to the `)` that balances its first `(` in one `ATTRIBUTE` node, the argument of each
-`aligned` and `vector_size` read into `attribute_values` by `c_assignment`, and an attribute that
-holds a bad byte or is not closed read by `attribute_list` to clang's first error. Where it stands
-decides its terminal, so the grammar has no conflict for it: among the specifiers it is `ATTRIBUTE`
-and a `spec`; right after a declarator's `*` or a pointer qualifier, or after such an attribute,
-`PTR_ATTRIBUTE`, one of the pointer's qualifiers; elsewhere `ATTRIBUTE` in an `attrs` run - after a
-declarator and its asm label (`decl_head`, the init-declarator's `d`), before a declarator after
-the first (`init_decls`, ahead of those after it, as `init_declarator`'s `before`), after a
-nested declarator's `(` (`D_PAREN`'s `b`) and after a parameter's declarator (`PARAM`'s `c`).
-The RD parser binds a parameter's name before it reads the attributes after its declarator, so
-those attributes' `aligned`/`vector_size` arguments wait in `CLrLexer.later` and the parameter's
-action reads them after it binds the name (`c_lr_param_attribute_values`); when a later attribute
-of the run fails first, the waiting arguments are read before its error stands.
-`nested_paren` decides a parameter's `(` by the first token past the attributes after it. A
-declaration of attributes alone ends at its `;` after `__extension__`, and is the untyped refusal
-without it. The arguments of an attribute are read by the RD parser's `c_assignment` and, for a
-type-argument attribute, `c_type_name` - the attribute's bridge.
 
 ## Wording a refused token {#c-lr-errors}
 
