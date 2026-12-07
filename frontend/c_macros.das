@@ -50,6 +50,26 @@ def private calls_system(var r : CTypes; unit : CUnit; h, next : PpHeld) : bool 
     return m >= 0 && pp.macros[m].function_like && (pp.macros[m].file < 0 || !c_in_program(r, unit, pp.files[pp.macros[m].file].name))
 }
 
+// whether Dumper A cannot read the `#define` of macro `m`: a variadic one, or a body holding `#` or
+// `##` (`parse_def`), whose name it reads as a plain word
+def private define_unread(pp : Preprocessor; m : int) : bool {
+    let mac & = unsafe(pp.macros[m])
+    return true if (mac.variadic)
+    for (j in range(mac.first, mac.first + mac.count)) {
+        let kind = pp.macro_body[j].kind
+        return true if (kind == int(PpTok.HASH) || kind == int(PpTok.HASHHASH))
+    }
+    return false
+}
+
+// whether token `h` of a `#define`, followed by `next`, names a macro expanded there whose `#define`
+// Dumper A cannot read (`define_unread`): no node is spelled at that name
+def private names_unread(unit : CUnit; h, next : PpHeld) : bool {
+    let pp & = unsafe(unit.pp)
+    let m = h.kind == int(PpTok.IDENTIFIER) ? (pp.macro_of?[h.sym] ?? -1) : -1
+    return m >= 0 && (!pp.macros[m].function_like || next.kind == int(PpTok.LPAREN)) && define_unread(pp, m)
+}
+
 // whether the group the first `(` at or after byte `start` of `text` opens closes at the text's last
 // byte other than a blank
 def private closes_text(text : array<uint8>; start : int) : bool {
@@ -93,9 +113,13 @@ def private arg_end_known(var r : CTypes; unit : CUnit; call, k : int; last : bo
         if (last) {
             pp_call_arg_text(pp, call, k, text)
         }
-        for (c2 in pp.expansion.calls) {
-            let outside = c2.parent < 0 && c2.arg_of == call && c2.arg_k == k && pp.macros[c2.macro].function_like && pp.macros[c2.macro].file >= 0 && !c_in_program(r, unit, pp.files[pp.macros[c2.macro].file].name)
-            return false if (outside && (last ? closes_text(text, c2.name.offset - arg.from) : c2.name.offset == arg.from))
+        for (i in range(length(pp.expansion.calls))) {
+            let c2 & = unsafe(pp.expansion.calls[i])
+            let mac & = unsafe(pp.macros[c2.macro])
+            continue if (c2.parent >= 0 || c2.arg_of != call || c2.arg_k != k || !mac.function_like || !(last ? closes_text(text, c2.name.offset - arg.from) : c2.name.offset == arg.from))
+            return false if (mac.file >= 0 && !c_in_program(r, unit, pp.files[mac.file].name))
+            // a call of a program's macro is followed into its body, as `spelled_end` follows it
+            return mac.count > 0 && !define_unread(pp, c2.macro) && body_end_known(r, unit, i, mac.first, mac.first + mac.count - 1, last, depth + 1)
         }
         return true
     }
@@ -126,14 +150,15 @@ def private body_end_known(var r : CTypes; unit : CUnit; owner, lo, hi : int; la
         }
         return true if (at < lo)
         let h & = unsafe(pp.macro_body[at])
-        return !(h.kind == int(PpTok.IDENTIFIER) && (find_index(params, h.sym) >= 0 || calls_system(r, unit, h, pp.macro_body[at + 1])))
+        return !(h.kind == int(PpTok.IDENTIFIER) && (find_index(params, h.sym) >= 0 || calls_system(r, unit, h, pp.macro_body[at + 1]) || names_unread(unit, h, pp.macro_body[at + 1])))
     }
     let h & = unsafe(pp.macro_body[at])
     return true if (h.kind != int(PpTok.IDENTIFIER))
     let p = find_index(params, h.sym)
-    let called = at < hi && pp.macro_body[at + 1].kind == int(PpTok.LPAREN)
-    return false if (!last && called && (p >= 0 || calls_system(r, unit, h, pp.macro_body[at + 1])))
-    return p >= 0 ? arg_end_known(r, unit, owner, p, last, depth + 1) : true
+    let next & = unsafe(pp.macro_body[at < hi ? at + 1 : at])
+    let called = at < hi && next.kind == int(PpTok.LPAREN)
+    return false if (!last && called && (p >= 0 || calls_system(r, unit, h, next)))
+    return p >= 0 ? arg_end_known(r, unit, owner, p, last, depth + 1) : !names_unread(unit, h, next)
 }
 
 // whether both ends of the body of call `call`'s macro are spelled (`body_end_known`), as Dumper A
@@ -438,6 +463,47 @@ def private number_hidden(p : CParser; n : int; hidden : bool) : bool {
     return false
 }
 
+// whether node `n` or one under it is a name or a literal `#` or `##` made: clang spells it in its
+// scratch space, where Dumper A's leaves of an expansion hold none (`holds_leaves`)
+[arch(at="ARCHITECTURE_MACROS.md#c-macros-numbers")]
+def private made_leaf(p : CParser; n : int) : bool {
+    return false if (n < 0)
+    let node & = unsafe(p.ast.nodes[n])
+    let kind = node.kind
+    if (kind == CNode.IDENT || kind == CNode.INT || kind == CNode.FLOAT || kind == CNode.CHAR || kind == CNode.STRING) {
+        let tok & = unsafe(p.unit.toks[node.tok])
+        return tok.expanded && tok.spelled == PpSpelled.scratch
+    }
+    let roles = NODE_FORMS[int(kind)]._1
+    for (f, child in range(1, 5), fixed_array(node.a, node.b, node.c, node.d)) {
+        let role = character_at(roles, f)  // nolint:PERF002 - a five-character roles string
+        continue if (role != 'n' && role != 'l')
+        var at = child
+        while (at >= 0) {
+            return true if (made_leaf(p, at))
+            at = role == 'l' ? p.ast.nodes[at].next : -1
+        }
+    }
+    return false
+}
+
+// whether a call of a function-like macro whose `#define` Dumper A cannot read (`define_unread`), with
+// arguments, is written in the source text inside call `call`: Dumper A reads no parameters of it, so
+// the leaves of `call` are unknown
+def private unread_written_in(unit : CUnit; call : int) : bool {
+    let pp & = unsafe(unit.pp)
+    for (i in range(length(pp.expansion.calls))) {
+        let c & = unsafe(pp.expansion.calls[i])
+        continue if (i == call || c.parent >= 0 || c.arg_count == 0 || !pp.macros[c.macro].function_like || !define_unread(pp, c.macro))
+        var up = enclosing(pp, i)
+        while (up >= 0 && up != call) {
+            up = enclosing(pp, up)
+        }
+        return true if (up == call)
+    }
+    return false
+}
+
 // whether the body of function-like macro `m` calls a parameter (a parameter followed by `(`)
 def private calls_parameter(pp : Preprocessor; m : int) : bool {
     let mac & = unsafe(pp.macros[m])
@@ -583,9 +649,9 @@ def private whole_of(var r : CTypes; var p : CParser; n : int; var uses : array<
             let call = mk.runs[at].call
             if (mk.kinds[call] == C_MARK_FN) {
                 if (hidden < 0) {
-                    hidden = number_hidden(p, n, false) ? 1 : 0
+                    hidden = number_hidden(p, n, false) || made_leaf(p, n) ? 1 : 0
                 }
-                let unknown = leaves_unknown(r, p.unit, call)
+                let unknown = leaves_unknown(r, p.unit, call) || unread_written_in(p.unit, call)
                 // a node takes one expansion of a macro, the outermost: Dumper A offers a node it took for
                 // a macro to no other call of that macro (`ID(ID(v))`)
                 let repeated = has_value([for (u in uses); u.m], pp.expansion.calls[call].macro)

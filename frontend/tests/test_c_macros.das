@@ -245,6 +245,20 @@ def test_name_undefined_at_end(t : T?) {
     t |> equal(marks_of("#define F(x) ((x) + 1)\n#define G(x) (F(x) * 2)\nint a(void) \{ return G(1); \}\n#undef F\n"), "binmul G(1)#0 | 1 @0.0 | T G(x) main.c:2 [1] #define G(x) (F(x) * 2)")
 }
 
+[test(description = "a call whose body or argument starts or ends with a call of a macro whose `#define` Dumper A cannot read - variadic, or a body holding `#` or `##` - takes no mark, as Dumper A reads that name as a plain word no node is spelled at; or whose expansion holds a name or a literal `#` or `##` made, as no node holds the leaves Dumper A reads; a body that starts and ends with its own parentheses keeps its mark, but the argument no copy, where the call is written in its argument")]
+def test_define_unread(t : T?) {
+    let defs = "#define STR(x) #x\n#define XSTR(x) STR(x)\n#define CAT(a, b) a##b\n#define XCAT(a, b) CAT(a, b)\n#define ID(x) x\n#define P(x) (x)\nint foo3, ab;\n"
+    t |> equal(marks_of(defs + "const char *s(void) \{ return XSTR(3); \}"), "")
+    t |> equal(marks_of(defs + "int f(void) \{ return XCAT(foo, 3) + XCAT(foo, 3); \}"), "")
+    t |> equal(marks_of(defs + "const char *s(void) \{ return ID(STR(abc)); \}"), "")
+    t |> equal(marks_of(defs + "int f(void) \{ return ID(CAT(a, b)); \}"), "")
+    t |> equal(marks_of(defs + "int f(void) \{ return ID(XCAT(foo, 3)); \}"), "")
+    t |> equal(marks_of(defs + "const char *s(void) \{ return P(STR(abc)); \}"), "str_lit P(STR(abc))#0 | T P(x) main.c:6 [1] #define P(x) (x)")
+    // a name or a literal `#` or `##` made inside the body: no node holds the leaves Dumper A reads
+    t |> equal(marks_of(defs + "#define MID(a, b) (1 + CAT(a, b))\nint f(void) \{ return MID(a, b); \}"), "")
+    t |> equal(marks_of(defs + "#define MS(x) (1 + sizeof(STR(x)))\nint f(void) \{ return MS(3); \}"), "")
+}
+
 [test(description = "a node takes one expansion of a macro, the outermost, and no copy of the calls of that macro inside it, as Dumper A offers a node it took for a macro to no other call of that macro; calls of two macros on one node keep their marks")]
 def test_one_expansion_per_macro(t : T?) {
     let defs = "#define ID(x) x\n#define ID2(x) x\nint v;\n"

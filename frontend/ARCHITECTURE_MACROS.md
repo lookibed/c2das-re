@@ -119,6 +119,14 @@ of the system's `<stdarg.h>`, takes no mark; `(f(x))` keeps them. A copy is mark
 ends are both spelled (`copies_of`), and an argument written in the source whose last token is the `)`
 of a call of a macro defined outside the program's files has no spelled end: `WRAP(1 + INT32_C(3))`
 keeps its own mark but no copy, and `ADD1(x)` in its body takes none.
+Dumper A cannot read the `#define` of a variadic macro or of one whose body holds `#` or `##`
+(`converter/macro_sites.das`, `parse_def`): it reads that name as a plain word, at which no node is
+spelled. An end at such a name (`define_unread`, `names_unread`), or at the `)` of its call, is not
+spelled: `XSTR(3)` of `#define XSTR(x) STR(x)`, `XCAT(foo, 3)` of `#define XCAT(a, b) CAT(a, b)`
+and `ID(STR(abc))` take no mark. An argument written in the source that starts or ends with a call of
+another program macro has the ends that call's body has, as `spelled_end` follows it
+(`ID(XCAT(foo, 3))` takes none); `P(STR(abc))` of `#define P(x) (x)` keeps its mark but no copy,
+as such a call written in the source makes the leaves unknown (section 143).
 
 ## 143. A number in a type {#c-macros-numbers}
 
@@ -131,8 +139,12 @@ with a number under one of these (`number_hidden`): `sizeof(typeof(e)[2])`, `(in
 call nested in it then has no encloser (section 141). Dumper A passes every candidate when it knows
 no leaves of the expansion, and so does `whole_of` (`leaves_unknown`): the call or one nested in it
 is of a body that calls a parameter or of a function-like macro defined outside the program's
-files. Dumper A's third such case, a call written in the arguments whose `#define` it has not read
-yet, depends on the order it reads definitions in and is not followed.
+files, or a call written in the source inside it of a function-like macro whose `#define` Dumper A
+cannot read (section 142, `unread_written_in`). Dumper A's further such case, a call written in the
+arguments whose `#define` it has not read yet, depends on the order it reads definitions in and is
+not followed (section 144). A name or a literal `#` or `##` made is spelled in clang's scratch
+space, which the expansion's leaves never hold, so a node with one under it takes no use
+(`made_leaf`): `MID(a, b)` of `#define MID(a, b) (1 + CAT(a, b))`.
 
 ## 144. Calls whose arguments or body Dumper A cannot read {#c-macros-object-argument}
 
@@ -145,7 +157,11 @@ mark, whatever Dumper A has read before. `whole_of` gives such a call no use
 (`argument_expanded_again`): a token of the call's run outside every argument's copies spelled
 where the argument's first token is; a copy of another argument is that argument's node, which
 Dumper A does not look into (`ADD(K, ID(K))` keeps its marks). `ADD1(K)` keeps its marks; whether Dumper A marks it depends on
-whether it has read `K`'s `#define` before, which is not followed.
+the order it reads `#define`s in, which is not followed: it reads one when a walk first needs it, and
+the leaves of a call (`span_leaves`) take nothing from an object-like macro its text names that is not
+read yet, so no node fits, while a function-like one not read yet makes the leaves unknown, so any
+node fits (`PICK(x > 300, U8(NEG), I16(NEG))` is unmarked after `U8` and `I16` were read and `NEG`
+was not, and marked otherwise).
 Dumper A also takes no site for a call two of whose arguments are spelled from one place to one
 place (`converter/macro_sites.das`, `take_site`): `ADD(ADD(i, 1), ADD(1, ADD(i, i)))`, both
 arguments spelled by `ADD`'s body, and `ADD(K, K)`; `whole_of` gives it no use
