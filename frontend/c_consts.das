@@ -199,7 +199,11 @@ def private alignof_node(var r : CIr; var p : CParser; node : CNodeRec) : CirExp
             return null
         }
     }
-    if (align < 0) {
+    if (align < 0 && c_holds_jmp(r, of_t)) {
+        delete_expr(operand)
+        c_refuse(r, p, node.tok, "an alignment of glibc's `jmp_buf`", ", which Dumper A holds as a 4-byte record")
+        return null
+    } elif (align < 0) {
         align = c_type_align(r, of_t)
         if (align < 0 || kind_of(r, of_t) == "func" || (kind_of(r, of_t) == "array" && r.pool[unq(r, of_t)].count == -1)) {
             delete_expr(operand)
@@ -255,7 +259,7 @@ def private function_alignment(var r : CIr; var p : CParser; n : int) : int {
             var packed = false
             for (list in lists) {
                 var largest = -1
-                return -1 if (!c_layout_attributes(r, p, list, packed, largest))
+                return -1 if (!c_layout_attributes(r, p, list, packed, largest, true))
                 found += aligned_words(p, list)
                 align = max(align, largest)
             }

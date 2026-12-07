@@ -254,6 +254,46 @@ def private matches_native(t : T?; name : string; flags : array<string>) {
     t |> equal(join([for (ln in split(have, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n"), want)
 }
 
+[test(description = "the value of a C library function redeclared with another integer result through Dumper C - an initializer, an assignment, an argument, `&`, a comparison, two values of one function and of two, beside a direct call - is Dumper A's static wrapper, and a `short` result's conversion is its own cast under the promotion after it: the C-IR Dumper A's byte for byte, the das as the native build", timeout = 600)]
+def test_dumper_c_library_values(t : T?) {
+    t |> equal(both_dumpers("converter/tests/fixtures/library_values.c", DumpInputs()), "")
+    t |> equal(both_dumpers("converter/tests/fixtures/p7_libc_redeclared.c", DumpInputs()), "")
+    matches_native(t, "library_values")
+}
+
+[test(description = "`__PRETTY_FUNCTION__` through Dumper C prints every basic type as clang does - a `void` result, `void *`, `const void *`, `void **` and `volatile void *` results and parameters, `long double`, `_Bool`, the three chars, `long long`, unsigned ones, `float`, enum and struct results - and its `sizeof` is clang's: the C-IR Dumper A's byte for byte, the output the native build's", timeout = 600)]
+def test_dumper_c_pretty_function_types(t : T?) {
+    t |> equal(both_dumpers("converter/tests/fixtures/pretty_function_types.c", DumpInputs()), "")
+    matches_native(t, "pretty_function_types")
+}
+
+[test(description = "`__PRETTY_FUNCTION__` through Dumper C prints typedef names as clang does - a typedef of a qualified type, a qualifier written again over it, a typedef of an array as an adjusted parameter, under a pointer and a qualifier, of two dimensions and through a second typedef, a typedef of a function type adjusted, `restrict` over a typedef - the C-IR Dumper A's byte for byte, the output the native build's (clang 22.1.8: s14 fixture, probes y2, y7)", timeout = 600)]
+def test_dumper_c_pretty_function_typedefs(t : T?) {
+    t |> equal(both_dumpers("converter/tests/fixtures/pretty_function_typedefs.c", DumpInputs()), "")
+    matches_native(t, "pretty_function_typedefs")
+}
+
+[test(description = "a C library function clang declares no builtin of (`atoi`) redeclared without a prototype with another integer result - `short`, `char`, `unsigned char`, `unsigned short`, `long long` - beside `strlen` and `abs`, which clang does declare, given the same narrower and wider results: the call's value converted from the library's result as the native build reads it, in an initializer, an assignment, an argument, a return, an expression, a comparison and an ignored call; the C-IR Dumper A's byte for byte, the output the native build's (clang 22.1.8 native: s13 probes l09, n1-n4, n6)", timeout = 1800)]
+def test_dumper_c_library_results(t : T?) {
+    for (name in fixed_array("library_results_short", "library_results_char", "library_results_uchar", "library_results_ushort", "library_results_wide")) {
+        t |> equal(both_dumpers("converter/tests/fixtures/{name}.c", DumpInputs()), "", name)
+        matches_native(t, name)
+    }
+}
+
+[test(description = "a `_Bool` or a pointer result given to `atoi`, whose library result is `int`, is refused by the emitter after either dumper, as Dumper A refuses it for a library function clang declares itself (C99 6.2.7)", timeout = 600)]
+def test_library_result_refused(t : T?) {
+    for (row in fixed_array(("bool", "_Bool"), ("ptr", "char *"))) {
+        let path = path_join(test_temp_dir(), "atoi_{row._0}.c")
+        fwrite(path, "{row._1} atoi();\nint main(void) \{ return atoi(\"3\") != 0; \}\n")
+        for (dumper in fixed_array("a", "c")) {
+            // spec: docs/implementation_order.md:4116 - another redeclared difference of a libc function fails closed, as Dumper A's for strlen (probe n5)
+            let res <- convert(path, path_join(test_temp_dir(), "atoi-{row._0}-{dumper}"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+            t |> success(!res.ok && find(res.error, "`atoi` declared with another result than the C library's `int`, other than one integer for another, is not lowered (C99 6.2.7)") >= 0, "{row._0} {dumper}: {res.error}")
+        }
+    }
+}
+
 [test(description = "every integer type's minimum through Dumper C - a wide character constant, `-2147483647 - 1`, a cast of `0x80000000`, LLONG_MIN, an enumerator, a static initializer, a case label, a wide character case label - converts to das that compiles and prints what the native build prints", timeout = 600)]
 def test_dumper_c_int_minimums(t : T?) {
     matches_native(t, "int_minimums")

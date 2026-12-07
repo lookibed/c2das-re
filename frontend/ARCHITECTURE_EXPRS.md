@@ -27,10 +27,10 @@ does, while its calls convert by the definition's promoted parameters (section 4
 with no prototype keeps the type and prototype of an earlier one of the name (clang's composite
 type), and a block declaration of a function declared before binds its prototype for the calls in
 its block, though it adds no declaration (`int f(); ... { int f(double); f(1); }` converts the
-argument to `double`). The builtin functions typed are `__builtin_expect` and `__builtin_abort`
-(`BUILTIN_FUNCTIONS`), only as callees: a reference has the type clang gives a builtin, `<builtin
-fn type>` (`c_builtin_fn_type`, in the table `void (...)`, keyed apart), and its decay is to a
-pointer to its prototype, `long (long, long)` and `void (void)`.
+argument to `double`). The builtin functions typed are those of `BUILTIN_FUNCTIONS`
+(`ARCHITECTURE_SUBSET.md` section 123), only as callees: a reference has the type clang gives a
+builtin, `<builtin fn type>` (`c_builtin_fn_type`, in the table `void (...)`, keyed apart), and its
+decay is to a pointer to its prototype (`__builtin_expect`'s `long (long, long)`).
 
 An identifier no variable, function or enumerator in scope names is clang's error at it, `use of
 undeclared identifier`, or as a call's callee `call to undeclared function` (C99 has no implicit
@@ -40,7 +40,7 @@ header was read before it (`library_read`: the libc header of that name may decl
 then accepts the program): those are refused there, the last as `the identifier '<name>', which no
 own header declares`. A reference to an object named `__start_<section>` or `__stop_<section>` the
 unit does not define, a bound the linker defines, is refused at the reference. Refused, at the construct's place: a builtin other than as a callee, GNU's `?:` with
-no middle operand, `va_arg`, `__func__`, a statement expression other than a statement block
+no middle operand, `__PRETTY_FUNCTION__` where section 128 refuses it, a statement expression other than a statement block
 (section 44), a dereference,
 subscript or call of a value of the wrong type, a cast or a conditional of types clang refuses.
 
@@ -61,7 +61,10 @@ A conversion is a `cast` node over its operand, typed by the result. `c_implicit
 one as clang's `ImpCastExprToType` does: none when the operand has the result type already (the
 same pool type, qualifiers included), and when the operand is itself an implicit cast of the same
 kind, that cast is retyped instead of wrapped, so a promotion and the integer conversion after it
-are one `IntegralCast`, while a promotion before an `IntegralToFloating` stays its own cast.
+are one `IntegralCast`, while a promotion before an `IntegralToFloating` stays its own cast. The
+conversion of a C library function's result to its redeclaration's (`ARCHITECTURE_SUBSET.md`
+section 131) is never retyped: clang's tree holds no such cast, Dumper A adds it, and a conversion
+after it is its own cast, as Dumper A writes it.
 
 `c_rvalue` makes a node a value (C11 6.3.2.1), the conversion every context below starts with: a
 function decays (`FunctionToPointerDecay`), an array lvalue decays to a pointer to its element,
