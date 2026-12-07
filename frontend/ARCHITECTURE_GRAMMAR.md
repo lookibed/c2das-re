@@ -21,8 +21,8 @@ recursive-descent parser the grammar reproduces).
   bound, and the known differences between the two.
 - `tests/test_c_lr_decl.das` - the declaration entry against `c_declaration` on every declaration
   input of `tests/test_c_parse_decl.das` (a generated copy, as for expressions, that goes when that
-  file exports its rows), the scope rows, and the rows whose forms the grammar does not read yet,
-  each asserted to differ.
+  file exports its rows), the scope rows, the cut-off rows read as a prefix (`#c-lr-prefix`), and
+  the rows whose forms the grammar does not read yet, each asserted to differ.
 
 ## The complete tree dump {#c-tree-dump}
 
