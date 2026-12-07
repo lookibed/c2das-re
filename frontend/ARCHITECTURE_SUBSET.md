@@ -121,5 +121,6 @@ prototype with other parameters (a data pointer for a data pointer aside) or ano
 one integer for another is refused, as Dumper A refuses it; so is the value of a function
 redeclared with another result other than as a callee. A block declaration of one binds the
 library's function with no declaration of its own, as Dumper A binds clang's implicit one, and
-is refused with another type (`c_library_kept`); a file-scope object of a library function's name
-is clang's error, as clang declares the function first.
+is refused with another type (`c_library_kept`); a file-scope object of a library function's name,
+not `static`, is clang's error, as clang declares the function first; a `static` one declares no
+library function in clang and is the unit's own object.

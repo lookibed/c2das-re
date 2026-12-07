@@ -439,4 +439,6 @@ def test_library_forms(t : T?) {
     t |> equal(subset_of("int abs = 3;"), "error: t.c:1:5: redefinition of 'abs' as different kind of symbol")
     t |> equal(subset_of("struct S \{ int strlen; \} s; int f(void) \{ int abs = 1; return abs + s.strlen; \}"), "record S ; s:struct S ; f:fn()() ; abs:int=1 ; return binadd<int>(LValueToRValue<int>(abs), LValueToRValue<int>(member<int>(-, -)))")
     t |> equal(subset_of("extern double sqrt(); double (*p)(double) = sqrt;"), "sqrt:fn(double)(:double) ; p:fn(double)*=FunctionToPointerDecay<fn(double)*>(sqrt)")
+    // a `static` object declares no library function, as clang's `static int abs;` does not (probe l35_static_var)
+    t |> equal(subset_of("static int abs; int f(void) \{ return abs; \}"), "t__abs:int ; f:fn()() ; return LValueToRValue<int>(t__abs)")
 }

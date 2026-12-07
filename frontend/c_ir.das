@@ -513,12 +513,13 @@ def private function_declaration(var r : CIr; var p : CParser; sym, spelled, f :
 
 // the pool type of object declarator `id` of pool type `t`: at file scope or `extern`, the
 // composite with the declarations of its name before it, clang's error for a C library function's
-// name it declares first; a tentative definition's array of unknown size completed
-def private object_type(var r : CIr; var p : CParser; t, id : int; local, is_extern : bool) : int {
+// name it declares first unless `is_static` at file scope; a tentative definition's array of
+// unknown size completed
+def private object_type(var r : CIr; var p : CParser; t, id : int; local, is_static, is_extern : bool) : int {
     let sym = c_declarator_name(p.ast, p.ast.nodes[id].a)
     var typed = t
-    if ((!local || is_extern) && c_library_function(r, p, sym) >= 0) {
-        // clang declares the library function itself before the unit's first declaration of it
+    if ((!local || is_extern) && !is_static && c_library_function(r, p, sym) >= 0) {
+        // clang declares the library function itself before the unit's first declaration of it with linkage, a file-scope `static` one aside
         c_clang_error(r, c_where(p.unit, p.ast.nodes[id].tok), "redefinition of '{c_symbol_text(p.unit, sym)}' as different kind of symbol")
         return -1
     }
@@ -1138,7 +1139,7 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
             return false if (!function_declaration(r, p, sym, t, f, local, is_static, at, p.ast.nodes[id].tok))
             continue
         }
-        t = object_type(r, p, t, id, local, is_extern)
+        t = object_type(r, p, t, id, local, is_static, is_extern)
         return false if (t < 0 || !alignment_unread(r, p, n.a, id) || !object_declaration(r, p, n.a, id, base, t, sym, name, fn, is_static, is_extern, after_definition, at, into))
     }
     return true
