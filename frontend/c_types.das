@@ -94,7 +94,9 @@ struct CTypes {
     pool_index : table<string; int> //!< a pool type's key to its index
     used : array<int>               //!< per pool type, its table index; -1 while no use reached it
     quals : array<int>              //!< per pool type, its own qualifiers (`C_CONST`, `C_VOLATILE`, `C_RESTRICT`)
-    unqualified : array<int>        //!< per pool type, the pool type without its own qualifiers
+    unqualified : array<int>        //!< per pool type, its canonical type without qualifiers: every part canonical, no typedef or `typeof` entry
+    sugar_of : array<int>           //!< per pool type, the typedef name's symbol of a typedef entry, `C_SUGAR_TYPEOF` for a `typeof` entry, -1 for any other
+    written : array<int>            //!< per pool type, the type a typedef or `typeof` entry names or a qualified type qualifies, as written; -1 for any other
     typedefs : table<int; int>      //!< a typedef name's symbol to the pool type it names
     untyped : table<int; string>    //!< a library typedef name the builder does not type, and why
     typedef_aligns : table<int; int2>   //!< a typedef name whose type an `aligned` typedef names to `c_typedef_alignment`'s answer for it
@@ -220,6 +222,8 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.used |> clear()
     b.quals |> clear()
     b.unqualified |> clear()
+    b.sugar_of |> clear()
+    b.written |> clear()
     b.typedefs |> clear()
     b.no_address_refs |> clear()
     b.automatic_refs |> clear()
@@ -381,18 +385,77 @@ def c_type_key(t : CirType) : string {
     return t.k
 }
 
-// pool type `t`: the index it has, or the next one
+// pool type `t`: the index it has, or the next one; a pointer, an array or a function a part of
+// which is no canonical type is its own entry, its `unqualified` the one of the canonical parts
+[arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-sugar")]
 def private pooled(var b : CTypes; var t : CirType) : int {
     let key = c_type_key(t)
     let known = b.pool_index?[key] ?? -1
     return known if (known >= 0)
+    let canonical = canonical_parts(b, t)
     let idx = length(b.pool)
     b.pool |> emplace(t)
     b.pool_index[key] = idx
-    b.quals |> push(0)
-    b.used |> push(-1)
-    b.unqualified |> push(idx)
+    push_entry(b, 0, canonical >= 0 ? canonical : idx, -1, -1)
     return idx
+}
+
+// the parallel arrays' slots of the pool type just added
+def private push_entry(var b : CTypes; quals, unqualified, sugar_of, written : int) {
+    b.quals |> push(quals)
+    b.used |> push(-1)
+    b.unqualified |> push(unqualified)
+    b.sugar_of |> push(sugar_of)
+    b.written |> push(written)
+}
+
+// the pool type of composite `t` with each part canonical; -1 when every part already is
+def private canonical_parts(var b : CTypes; t : CirType) : int {
+    var c := t
+    var changed = false
+    if (t.k == "ptr") {
+        c.to = c_canonical(b, t.to)
+        changed = c.to != t.to
+    } elif (t.k == "array") {
+        c.elem = c_canonical(b, t.elem)
+        changed = c.elem != t.elem
+    } elif (t.k == "func") {
+        c.ret = c_canonical(b, t.ret)
+        changed = c.ret != t.ret
+        for (i in range(length(t.params))) {
+            c.params[i] = c_canonical(b, t.params[i])
+            changed = changed || c.params[i] != t.params[i]
+        }
+    }
+    return changed ? pooled(b, c) : -1
+}
+
+//! The `sugar_of` of a `typeof` entry.
+let C_SUGAR_TYPEOF = -2
+
+//! The pool entry naming pool type `to` by the typedef name of symbol `sugar`, or by a `typeof` for
+//! `C_SUGAR_TYPEOF`: a copy of `to`'s type with `to`'s qualifiers, its `unqualified` `to`'s, so
+//! every identity test through `unqualified` takes it for `to`; one entry per name and type.
+[arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-sugar")]
+def c_sugared(var b : CTypes; sugar, to : int) : int {
+    return to if (to < 0)
+    let key = sugar == C_SUGAR_TYPEOF ? "typeof:{to}" : "td:{sugar}:{to}"
+    let known = b.pool_index?[key] ?? -1
+    return known if (known >= 0)
+    let idx = length(b.pool)
+    var copy := b.pool[to]
+    b.pool |> emplace(copy)
+    b.pool_index[key] = idx
+    push_entry(b, b.quals[to], b.unqualified[to], sugar, to)
+    return idx
+}
+
+//! The canonical type of pool type `t`, clang's `getCanonicalType`: its canonical unqualified type
+//! with its qualifiers; `t` itself when no typedef or `typeof` entry is in it. -1 for -1.
+[arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-sugar")]
+def c_canonical(var b : CTypes; t : int) : int {
+    return t if (t < 0)
+    return c_qualified(b, b.unqualified[t], b.quals[t])
 }
 
 //! Pool type `t`: the index it has by its key, or the next one.
@@ -416,6 +479,9 @@ let C_RESTRICT = 4
 
 //! Pool type `t` with qualifiers `q` added: an array's element takes them (C11 6.7.3p9), a function
 //! type none.
+//! A qualified type's own entry is keyed by its base as written, a typedef entry kept, which
+//! `written` holds.
+[arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-sugar")]
 def c_qualified(var b : CTypes; t, q : int) : int {
     return t if (t < 0 || q == 0 || b.pool[t].k == "func")
     if (b.pool[t].k == "array") {
@@ -423,8 +489,9 @@ def c_qualified(var b : CTypes; t, q : int) : int {
         let elem = c_qualified(b, b.pool[t].elem, q)
         return array_of(b, elem, count)
     }
-    let base = b.unqualified[t]
     let all = b.quals[t] | q
+    return t if (all == b.quals[t] && b.sugar_of[t] != -1)
+    let base = b.sugar_of[t] == -1 && b.written[t] >= 0 ? b.written[t] : t
     let key = "q{all}:{base}"
     let known = b.pool_index?[key] ?? -1
     return known if (known >= 0)
@@ -432,9 +499,7 @@ def c_qualified(var b : CTypes; t, q : int) : int {
     var copy := b.pool[base]
     b.pool |> emplace(copy)
     b.pool_index[key] = idx
-    b.quals |> push(all)
-    b.used |> push(-1)
-    b.unqualified |> push(base)
+    push_entry(b, all, b.unqualified[base], -1, base)
     return idx
 }
 
@@ -469,6 +534,13 @@ def private intern(var b : CTypes; key : string; var t : CirType) : int {
 def c_types_use(var b : CTypes; pt : int) : int {
     return -1 if (pt < 0)
     return b.used[pt] if (b.used[pt] >= 0)
+    let canonical = c_canonical(b, pt)
+    if (canonical != pt) {
+        // a typedef or `typeof` entry, or a type over one, is written as its canonical type
+        let idx = c_types_use(b, canonical)
+        b.used[pt] = idx
+        return idx
+    }
     let opaque = opaque_spelling(b, pt)
     if (opaque >= 0) {
         let idx = c_types_use(b, opaque)
@@ -1112,7 +1184,7 @@ def private data_pointer(b : CTypes; t : int) : bool {
 
 def private function_of(var b : CTypes; ret : int; var params : array<int>; variadic : bool) : int {
     var t = CirType(k = "func", ret = ret, variadic = variadic)
-    t.params <- [for (x in params); b.unqualified[x]]
+    t.params <- [for (x in params); b.quals[x] == 0 ? x : b.unqualified[x]]
     return pooled(b, t)
 }
 
