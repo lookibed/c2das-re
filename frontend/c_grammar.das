@@ -9,13 +9,26 @@ require c_lr public
 //! The C expression grammar (C11 6.5) over the lexer adapter, one rule level per binding level; each
 //! action builds the node the RD parser builds, with its fields and token.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-grammar"),
- bison(tokens = CLrTok, lexer = c_lr_scan, on_error = c_lr_on_error, default_reduction = "consistent", expected = 0, expected_rr = 0, stack_reserve = 256)]
+ bison(tokens = CLrTok, lexer = c_lr_scan, on_error = c_lr_on_error, default_reduction = "consistent", expected = 1, expected_rr = 0, stack_reserve = 256)]
 def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one rule list by construction
     rule("start", "expr") <| $(v : int) => v
     rule("start", "CONST_START cond") <| $(t : CLrToken; v : int) => c_lr_leave(p.lexer.cp, v)
     rule("start", "ASSIGN_START assign") <| $(t : CLrToken; v : int) => v
     rule("start", "TYPE_START type_name") <| $(t : CLrToken; v : int) => v
     rule("start", "DECL_START declaration") <| $(t : CLrToken; v : int) => v
+    rule("start", "STMT_START statement") <| $(t : CLrToken; v : int) => v
+    rule("statement", "SEMI") <| $(t : CLrToken) => c_lr_node(p.lexer.cp, CNode.NULL_STMT, t.index)
+    rule("statement", "expr SEMI") <| $(e : int; t : CLrToken) => c_lr_node(p.lexer.cp, CNode.EXPR_STMT, c_lr_start(p.lexer.cp, e), 0, e)
+    rule("statement", "GOTO IDENTIFIER SEMI") <| $(k : CLrToken; n : CLrToken; t : CLrToken) => c_lr_node(p.lexer.cp, CNode.GOTO, k.index, 0, p.lexer.cp.unit.toks[n.index].sym)
+    rule("statement", "GOTO TYPEDEF_NAME SEMI") <| $(k : CLrToken; n : CLrToken; t : CLrToken) => c_lr_node(p.lexer.cp, CNode.GOTO, k.index, 0, p.lexer.cp.unit.toks[n.index].sym)
+    rule("statement", "CONTINUE SEMI") <| $(k : CLrToken; t : CLrToken) => c_lr_node(p.lexer.cp, CNode.CONTINUE, k.index)
+    rule("statement", "BREAK SEMI") <| $(k : CLrToken; t : CLrToken) => c_lr_node(p.lexer.cp, CNode.BREAK, k.index)
+    rule("statement", "RETURN SEMI") <| $(k : CLrToken; t : CLrToken) => c_lr_node(p.lexer.cp, CNode.RETURN, k.index, 0, -1)
+    rule("statement", "IF LPAREN expr RPAREN statement") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int) => c_lr_node(p.lexer.cp, CNode.IF, k.index, 0, e, s)
+    rule("statement", "IF LPAREN expr RPAREN statement ELSE statement") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int; x : CLrToken; o : int) => c_lr_node(p.lexer.cp, CNode.IF, k.index, 0, e, s, o)
+    rule("statement", "WHILE LPAREN expr RPAREN statement") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int) => c_lr_node(p.lexer.cp, CNode.WHILE, k.index, 0, e, s)
+    rule("statement", "DO statement WHILE LPAREN expr RPAREN SEMI") <| $(k : CLrToken; s : int; w : CLrToken; l : CLrToken; e : int; r : CLrToken; t : CLrToken) => c_lr_node(p.lexer.cp, CNode.DO, k.index, 0, s, e)
+    rule("statement", "RETURN expr SEMI") <| $(k : CLrToken; e : int; t : CLrToken) => c_lr_node(p.lexer.cp, CNode.RETURN, k.index, 0, e)
     rule("expr", "assign")
     rule("expr", "expr COMMA assign") <| $(a : int; t : CLrToken; b : int) : int {
         return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), int(CTok.COMMA), a, b, t.index)
@@ -754,7 +767,8 @@ def private lr_entry(var p : CLrParser; lead : int) : int {
     p.lexer.slot = lead == int(CLrTok.CONST_START) ? CLrSlot.CONSTANT : CLrSlot.ASSIGN
     p.lexer.operand = true
     p.lexer.after_type = false
-    p.lexer.top_comma = lead == 0
+    p.lexer.top_comma = lead == 0 || lead == int(CLrTok.STMT_START)
+    p.lexer.statement = lead == int(CLrTok.STMT_START)
     p.lexer.type_entry = lead == int(CLrTok.TYPE_START)
     p.lexer.decl_typedef = false
     p.lexer.decl_index = 0
@@ -806,6 +820,11 @@ def c_lr_assignment(var p : CLrParser) : int => lr_entry(p, int(CLrTok.ASSIGN_ST
 //! declared name bound in the RD parser's scope table where `c_declaration` binds it; otherwise as
 //! `c_lr_expression`.
 def c_lr_declaration(var p : CLrParser) : int => lr_entry(p, int(CLrTok.DECL_START))
+
+//! The statement at the RD parser's cursor, read as `c_statement` reads it - an expression statement,
+//! a null statement, `goto`, `continue`, `break` and `return` so far; otherwise as `c_lr_expression`.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-statements")]
+def c_lr_statement(var p : CLrParser) : int => lr_entry(p, int(CLrTok.STMT_START))
 
 //! The type name at the RD parser's cursor, read as `c_type_name` reads it - `in_parens` when a `)`
 //! closes it; otherwise as `c_lr_expression`.

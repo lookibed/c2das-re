@@ -13,8 +13,8 @@ recursive-descent parser the grammar reproduces).
   node constructors the actions call, and the wording of a refused token (`#c-lr-errors`).
 - `c_grammar.das` - the `[bison]` grammar of C expressions, type names and declarations
   (`#c-lr-grammar`, `#c-lr-types`, `ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls`) and its entries,
-  `c_lr_expression`, `c_lr_constant_expression`, `c_lr_assignment`, `c_lr_type_name` and
-  `c_lr_declaration` (`#c-lr-stop`).
+  `c_lr_expression`, `c_lr_constant_expression`, `c_lr_assignment`, `c_lr_type_name`,
+  `c_lr_declaration` and `c_lr_statement` (`#c-lr-stop`, `#c-lr-statements`).
 - `tests/test_c_dump.das` - the dump's order independence and completeness, the side dump's too.
 - `tests/test_c_lr_expr.das` - the LR grammar against the RD parser on every expression input of
   `tests/test_c_parse_expr.das`, the constant-expression and assignment entries, the nesting
@@ -23,6 +23,9 @@ recursive-descent parser the grammar reproduces).
   input of `tests/test_c_parse_decl.das` (a generated copy, as for expressions, that goes when that
   file exports its rows), the scope rows, the cut-off rows read as a prefix (`#c-lr-prefix`), and
   the rows whose forms the grammar does not read yet, each asserted to differ.
+- `tests/test_c_lr_stmt.das` - the statement entry against `c_statement` on every literal statement
+  input of `tests/test_c_parse_stmt.das` (a generated copy, as for declarations), the forms not
+  read yet in `PENDING`, each asserted to differ.
 
 ## The complete tree dump {#c-tree-dump}
 
@@ -203,3 +206,17 @@ condition. The rules of a call, a subscript, a parenthesised expression, an init
 array declarator mark their node in `open_nodes` when their closer is the end (`c_lr_closing`,
 `c_lr_at_prefix_end`), as `closing` does. The new terminals are reachable only from the hook, so
 outside a prefix the grammar reads what it read before.
+
+## Statements in the grammar {#c-lr-statements}
+
+`c_lr_statement` reads, as `c_statement` reads them, an expression statement (a full expression,
+the comma operator included), a null statement, `goto` to a name (a typedef name too), `continue`,
+`break`, `return` with or without a value, `if` with and without `else`, `while` and `do` - each
+substatement any of these. The keywords are their own terminals. The dangling `else` is the
+grammar's one shift/reduce conflict, `expected = 1`: an `else` after `if (e) s` is shifted, so it
+belongs to the nearest `if`, as the RD parser's `if_statement` takes it. A missing `;` at a bad byte
+is `take_semi`'s error at the missing token's place, its words by the statement's first keyword
+(`c_lr_semi_error`). Compound statements and their block scopes, the scopes of selection and
+iteration statements, labels, `switch` and its labels, `for`, asm statements, attributes and
+pragma annotations at statements are not read yet; statement-expression bodies are read whole by
+`c_statement` (`#c-lr-lexer`).

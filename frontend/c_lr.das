@@ -103,6 +103,15 @@ enum CLrTok {
     END_RPAREN = 417
     END_OPERAND = 418
     END_CUT = 419
+    STMT_START = 420
+    GOTO = 357
+    CONTINUE = 352
+    BREAK = 350
+    RETURN = 359
+    IF = 358
+    ELSE = 355
+    WHILE = 361
+    DO = 354
     STRUCT = 340
     UNION = 341
     ENUM = 342
@@ -215,6 +224,7 @@ struct CLrLexer {
     at_end : bool   //!< the scan met the end of input: the driver's lookahead is the EOF token, not `tok`
     unary_end : bool    //!< the scanned token is a unary operator or a cast's `)`: an operand is due, which a prefix's end does not cut (`#c-lr-prefix`)
     entry_at : int      //!< the RD parser's cursor at the entry
+    statement : bool    //!< the entry reads a statement (`c_lr_statement`)
     spec_paren : int    //!< `typeof` or `_Alignas` just read among specifiers: its `(` opens its operand; 0 otherwise
     later : array<int>  //!< the attributes after the parameter declarator being read whose arguments wait for its name's binding
 }
@@ -619,12 +629,26 @@ def private missing_place(cp : CParser; t : int) : string {
         : cp.unit.toks[t].call == last.call ? c_where(cp.unit, t) : c_expansion_end(cp.unit, last.made_by))
 }
 
+//! the words after `expected ';'` of a jump statement's missing `;`, as the RD parser's `statement` passes them to `take_semi`
+let private STATEMENT_SEMIS = fixed_array((CTok.GOTO, "after goto statement"), (CTok.CONTINUE, "after continue statement"),
+                                          (CTok.BREAK, "after break statement"), (CTok.RETURN, "after return statement"),
+                                          (CTok.DO, "after do/while statement"))
+
 //! The error `err` the driver words at token `t` with the declaration's `;` expected: at a bad byte,
 //! the RD parser's `take_semi` - `expected ';' at end of declaration`, after a `_Static_assert`
 //! `expected ';' after '_Static_assert'`, where clang places the missing token; else `err` itself.
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
 def c_lr_semi_error(lx : CLrLexer; t : int; err : string) : string {
-    return err if (t <= 0 || lx.cp.unit.toks[t].kind != int(CTok.UNKNOWN) || !ends_with(err, ": expected ';'") || empty(lx.nest))
+    return err if (t <= 0 || lx.cp.unit.toks[t].kind != int(CTok.UNKNOWN) || !ends_with(err, ": expected ';'"))
+    if (empty(lx.nest)) {
+        return err if (!lx.statement)
+        let first = lx.cp.unit.toks[lx.entry_at].kind
+        var after = "after expression"
+        for (named in STATEMENT_SEMIS) {
+            after = int(named._0) == first ? named._1 : after
+        }
+        return "{missing_place(lx.cp, t)}: expected ';' {after}"
+    }
     let top = lx.nest[length(lx.nest) - 1]
     return err if (top.kind != CLrNest.DECL)
     let after = top.assert ? "after '_Static_assert'" : top.member ? "at end of declaration list" : "at end of declaration"
