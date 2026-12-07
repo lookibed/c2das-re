@@ -7,7 +7,8 @@ require ../c_ir.das
 
 //! `frontend/c_macros.das`: the C-IR's macro fields Dumper C writes from the expansion record - the
 //! function-like expansions a node is whole, outermost first, the topmost copies of their arguments,
-//! the `macros` table with its uses, and what the table leaves out.
+//! the object-like names Dumper A's rules give, the `macros` table with its uses, and what the
+//! table leaves out.
 
 // expression `x` as a short name: its kind and its operator, name or value
 def private node_name(x : CirExpr const?) : string {
@@ -124,6 +125,19 @@ def test_twice_expanded_argument(t : T?) {
 def test_statement_marks(t : T?) {
     t |> equal(marks_of("#define SET(p, v) do \{ *(p) = (v); \} while (0)\n#define INC(a) ++(a)\nvoid f(int *q, int n) \{ SET(q, 1); INC(n); \}"),
                "do SET(q|1)#0 | q @0.0 | 1 @0.1 | unpreinc INC(n)#1 | n @1.0 | T SET(p,v) main.c:1 [1,1] #define SET(p, v) do \{ *(p) = (v); \} while (0) | T INC(a) main.c:2 [1] #define INC(a) ++(a)")
+}
+
+[test(description = "an object-like macro names the node it expands to whole, its operand rather than a conversion; inside a named expansion a nested macro names the node its body is; no name where the expression around a part of the expansion starts or ends in it and the body is no single operand")]
+def test_object_names(t : T?) {
+    t |> equal(marks_of("#define N 5\n#define POS_A 3\n#define POS_B (POS_A + 1)\nlong f(void) \{ return N + POS_B; \}"),
+               "5 =N | binadd =POS_B | 3 =POS_A")
+    t |> equal(marks_of("#define SUM 1 + 2\nint f(void) \{ return SUM * 3; \}"), "")
+    t |> equal(marks_of("#define SUM 1 + 2\nint f(void) \{ int x = SUM; return x; \}"), "binadd =SUM")
+}
+
+[test(description = "the expansion's outermost object-like macro names each part of it whose enclosing expression starts and ends outside it, as Dumper A names the items of a list it writes")]
+def test_object_names_of_parts(t : T?) {
+    t |> equal(marks_of("#define LIST 1, 2\nint g(int a, int b);\nint f(void) \{ return g(LIST); \}"), "1 =LIST | 2 =LIST")
 }
 
 [test(description = "the own headers' macros and expansions written in them take no mark; a node the builder drops keeps none, so the table leaves its macro out and a copy of it is dropped; a unit read with no macro expansion has no marks")]

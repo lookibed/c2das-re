@@ -227,20 +227,24 @@ struct CMacroRun {
 }
 
 //! What `c_macros.das` knows of a unit's expansions (`ARCHITECTURE_MACROS.md`): each run of the
-//! calls the C-IR may mark, by call and by its stretch of tokens, outermost first; per call whether
-//! the C-IR marks it; the site ids handed out; the stretches of the expressions being built.
+//! calls the C-IR may name, by call and by its stretch of tokens, outermost first; per call whether
+//! the C-IR names it; the site ids handed out; the stretches of the expressions being built.
 struct CMacroMarks {
     on : bool
     runs : array<CMacroRun>
     by_span : table<int64; array<int>>      //!< a stretch's `lo` and `hi` to its runs, the outermost call's first
     of_call : table<int; array<int>>        //!< a call to its runs, in token order
-    kinds : array<int>                      //!< per call: `C_MARK_FN`, or 0, the C-IR marks none; -1 not asked yet
+    kinds : array<int>                      //!< per call: `C_MARK_FN`, `C_MARK_OBJECT` or 0, the C-IR names none; -1 not asked yet
     sites : int
     spans : array<int2>                     //!< the stretch of each expression being built, its first and last token, the innermost last
+    named : array<int>                      //!< per expression being built, the outermost object-like call it takes the name of, -1 for none
+    named_in : array<int>                   //!< per expression being built, that call or the one an expression around it took
 }
 
-//! The C-IR's function-like macro of a call (`docs/c-ir-spec.md` section 6.3).
+//! The C-IR's function-like macro of a call (`docs/c-ir-spec.md` section 6.3) and its object-like
+//! macro (section 6.2).
 let C_MARK_FN = 1
+let C_MARK_OBJECT = 2
 
 //! Whether file name `file` of the unit (an index of the preprocessor's `names`) is a file of the
 //! program: under the program root, when there is one, and not under the own headers' folder.

@@ -8,10 +8,10 @@ require daslib/strings_boost
 require c_types public
 require pp_record public
 
-//! The C-IR's macro fields from the expansion record (`ARCHITECTURE_MACROS.md`): `fn_macro` on an
-//! expression or a statement a function-like macro of the program expands to whole, `macro_args` on
-//! each topmost copy of an argument of such an expansion, and the unit's `macros` table
-//! (`docs/c-ir-spec.md` section 6.3).
+//! The C-IR's macro fields from the expansion record (`ARCHITECTURE_MACROS.md`): `macro` on an
+//! expression an object-like macro of the program expands to whole, `fn_macro` on an expression or
+//! a statement a function-like one does, `macro_args` on each topmost copy of an argument of such
+//! an expansion, and the unit's `macros` table (`docs/c-ir-spec.md` sections 6.2 and 6.3).
 
 // a stretch of tokens `lo` to `hi` as one key
 def private span_key(lo, hi : int) : int64 => (int64(lo) << 32l) | int64(uint(hi))
@@ -23,17 +23,19 @@ def private enclosing(pp : Preprocessor; call : int) : int {
     return c.parent >= 0 ? c.parent : c.arg_of
 }
 
-// whether the C-IR marks call `call` as a function-like expansion: not a call of a directive's
-// line, its macro one the C-IR marks, defined in a program file, and its outermost call written in one
+// what the C-IR names of call `call`: a function-like macro it marks, an object-like macro, or
+// nothing - a call of a directive's line, of a macro defined outside the program's files or
+// written outside them
 [arch(at="ARCHITECTURE_MACROS.md#c-macros-runs")]
 def private call_kind(var r : CTypes; unit : CUnit; call : int) : int {
     let pp & = unsafe(unit.pp)
     let c & = unsafe(pp.expansion.calls[call])
-    return 0 if (c.in_line || !pp_macro_markable(pp, c.macro))
+    return 0 if (c.in_line)
     let mac & = unsafe(pp.macros[c.macro])
     let top & = unsafe(pp.expansion.calls[c.outer].name)
     return 0 if (mac.file < 0 || top.file < 0 || !c_in_program(r, unit, pp.files[mac.file].name) || !c_in_program(r, unit, pp.files[top.file].name))
-    return C_MARK_FN
+    return C_MARK_OBJECT if (!mac.function_like)
+    return pp_macro_markable(pp, c.macro) ? C_MARK_FN : 0
 }
 
 // what the C-IR names of call `call` (`call_kind`), asked once
@@ -123,6 +125,8 @@ def c_macros_open(var r : CTypes; var p : CParser) {
     mk.of_call |> clear()
     mk.kinds |> clear()
     mk.spans |> clear()
+    mk.named |> clear()
+    mk.named_in |> clear()
     mk.sites = 0
     return if (p.unit.pp.expansion == null)
     var pp & = unsafe(p.unit.pp)
@@ -153,17 +157,82 @@ def c_macros_open(var r : CTypes; var p : CParser) {
     }
 }
 
-//! Expression node `n` is being built: its stretch is the expressions' under it to look at.
-def c_macros_enter(var r : CTypes; p : CParser; n : int) {
-    if (r.macro_marks.on) {
-        r.macro_marks.spans |> push(int2(p.ast.nodes[n].tok, p.ast.nodes[n].last))
+// the outermost call whose expansion token `t` stands in, -1 for a token of the source
+def private outermost(p : CParser; t : int) : int {
+    let call = p.unit.toks[t].made_by
+    return call >= 0 ? p.unit.pp.expansion.calls[call].outer : -1
+}
+
+// whether the body of macro `m` is one operand as Dumper A reads its `#define` line: one token of
+// name, number and character bytes, a parenthesized group, or such a name and a group after it
+// with no blank between
+def private atomic_body(pp : Preprocessor; m : int) : bool {
+    let first = pp.macros[m].first
+    let count = pp.macros[m].count
+    return false if (count == 0)
+    var plain = true
+    let h & = unsafe(pp.macro_body[first])
+    for (b in range(h.at, h.at + h.len)) {
+        let c = int(pp.macro_text[b])
+        plain &&= is_alnum(c) || c == '_' || c == '.' || c == '\''
     }
+    return plain if (count == 1)
+    var open = first
+    if (plain && h.kind == int(PpTok.IDENTIFIER) && pp.macro_body[first + 1].kind == int(PpTok.LPAREN) && !pp.macro_body[first + 1].has_space) {
+        open = first + 1
+    }
+    return false if (pp.macro_body[open].kind != int(PpTok.LPAREN))
+    var nest = 0
+    for (i in range(open, first + count)) {
+        let kind = pp.macro_body[i].kind
+        nest += kind == int(PpTok.LPAREN) ? 1 : kind == int(PpTok.RPAREN) ? -1 : 0
+        return i == first + count - 1 if (nest == 0)
+    }
+    return false
+}
+
+// the object-like call node tokens `lo` to `hi` take the name of as Dumper A names a node by the
+// expansion it stands in (`converter/ARCHITECTURE_DUMPER.md#macro-names`): both ends in the
+// expansion of one outermost call of an object-like macro of the program, the first no copy of an
+// argument nor made by `#` or `##` and spelled in a program file, no expression around it named by
+// that call, and the enclosing expression starting and ending outside that expansion unless its
+// body is one operand; -1 for none
+[arch(at="ARCHITECTURE_MACROS.md#c-macros-names")]
+def private outer_name(var r : CTypes; p : CParser; lo, hi, named_in : int) : int {
+    let mk & = unsafe(r.macro_marks)
+    // a token `#` or `##` made stands where clang reads an argument's expansion
+    let head & = unsafe(p.unit.toks[lo])
+    return -1 if (hi < lo || head.copy != 0 || (head.expanded && head.spelled == PpSpelled.scratch))
+    let top = outermost(p, lo)
+    return -1 if (top < 0 || outermost(p, hi) != top || top == named_in || kind_of(r, p.unit, top) != C_MARK_OBJECT)
+    let pp & = unsafe(p.unit.pp)
+    let spelled_in = pp.macros[pp.expansion.calls[head.made_by].macro].file
+    return -1 if (spelled_in < 0 || !c_in_program(r, p.unit, pp.files[spelled_in].name))
+    if (!empty(mk.spans)) {
+        let parent = mk.spans[length(mk.spans) - 1]
+        let shares = outermost(p, parent.x) == top || outermost(p, parent.y) == top
+        return -1 if (shares && !atomic_body(pp, pp.expansion.calls[top].macro))
+    }
+    return top
+}
+
+//! Expression node `n` is being built: the name it takes by the expansion it stands in is decided
+//! before the expressions under it, and its stretch is theirs to look at.
+def c_macros_enter(var r : CTypes; p : CParser; n : int) {
+    return if (!r.macro_marks.on)
+    var mk & = unsafe(r.macro_marks)
+    let inherited = empty(mk.named_in) ? -1 : mk.named_in[length(mk.named_in) - 1]
+    let named = outer_name(r, p, p.ast.nodes[n].tok, p.ast.nodes[n].last, inherited)
+    mk.spans |> push(int2(p.ast.nodes[n].tok, p.ast.nodes[n].last))
+    mk.named |> push(named)
+    mk.named_in |> push(named >= 0 ? named : inherited)
 }
 
 //! The expressions under the node being built are built.
 def c_macros_leave(var r : CTypes) {
     if (r.macro_marks.on) {
         r.macro_marks.spans |> pop()
+        r.macro_marks.named_in |> pop()
     }
 }
 
@@ -197,18 +266,33 @@ def private macro_use(var mk : CMacroMarks; pp : Preprocessor; at : int) : CirMa
     return <- use
 }
 
+// whether tokens `lo` to `hi` are spelled by the first and the last token of macro `m`'s body, as
+// Dumper A finds a nested macro's node by the `#define` its ends are spelled in
+def private spells_body(p : CParser; lo, hi, m : int) : bool {
+    let mac & = unsafe(p.unit.pp.macros[m])
+    return false if (mac.count == 0)
+    let first & = unsafe(p.unit.toks[lo])
+    let last & = unsafe(p.unit.toks[hi])
+    return (first.spelled == PpSpelled.body && first.at == p.unit.pp.macro_body[mac.first].at
+        && last.spelled == PpSpelled.body && last.at == p.unit.pp.macro_body[mac.first + mac.count - 1].at)
+}
+
 //! The function-like expansions node `n` (a statement, or an expression whose own marks go before
-//! its inner node's) is whole, outermost first, into `uses`.
+//! its inner node's) is whole, outermost first, into `uses`; and the object-like macro an expression
+//! is the whole expansion of, its ends spelled by the body's, the outermost such one, into `name`.
 [arch(at="ARCHITECTURE_MACROS.md#c-macros-nodes")]
-def private whole_of(var r : CTypes; var p : CParser; n : int; var uses : array<CirMacroUse>) {
+def private whole_of(var r : CTypes; var p : CParser; n : int; var uses : array<CirMacroUse>; var name : string&) {
     var mk & = unsafe(r.macro_marks)
     let node = p.ast.nodes[n]
     return if (!mk.on || node.last < node.tok)
     var pp & = unsafe(p.unit.pp)
     get(mk.by_span, span_key(node.tok, node.last)) $(list) {
         for (at in list) {
-            if (mk.kinds[mk.runs[at].call] == C_MARK_FN) {
+            let call = mk.runs[at].call
+            if (mk.kinds[call] == C_MARK_FN) {
                 uses |> emplace(macro_use(mk, pp, at))
+            } elif (empty(name) && spells_body(p, node.tok, node.last, pp.expansion.calls[call].macro)) {
+                name = pp_name(pp, pp.macros[pp.expansion.calls[call].macro].name)
             }
         }
     }
@@ -263,18 +347,25 @@ def private copies_of(var r : CTypes; var p : CParser; n : int) : array<int3> {
 }
 
 //! The marks expression node `n`, built as `x`, takes: the expansions it is whole before those its
-//! inner node took through parentheses, and the arguments it is a topmost copy of - each a copy of
-//! every token, its enclosing expression not one - after the inner node's. A use's `m` is the
-//! record's macro until `c_macros_close`.
+//! inner node took through parentheses, an object-like macro's name, and the arguments it is a
+//! topmost copy of - each a copy of every token, its enclosing expression not one - after the inner
+//! node's. A use's `m` is the record's macro until `c_macros_close`.
 [arch(at="ARCHITECTURE_MACROS.md#c-macros-nodes")]
 def c_macros_expr(var r : CTypes; var p : CParser; n : int; var x : CirExpr?) {
-    return if (!r.macro_marks.on || x == null)
+    return if (!r.macro_marks.on)
+    let named = r.macro_marks.named[length(r.macro_marks.named) - 1]
+    r.macro_marks.named |> pop()
+    return if (x == null)
     var own : array<CirMacroUse>
-    whole_of(r, p, n, own)
+    var name = named >= 0 ? pp_name(p.unit.pp, p.unit.pp.macros[p.unit.pp.expansion.calls[named].macro].name) : ""
+    whole_of(r, p, n, own, name)
     if (!empty(own)) {
         own |> push_clone_from(x.fn_macro)
         delete x.fn_macro
         x.fn_macro <- own
+    }
+    if (!empty(name)) {
+        x.macro = name
     }
     let found <- copies_of(r, p, n)
     for (f in found) {
@@ -290,7 +381,8 @@ def c_macros_expr(var r : CTypes; var p : CParser; n : int; var x : CirExpr?) {
 [arch(at="ARCHITECTURE_MACROS.md#c-macros-nodes")]
 def c_macros_stmt(var r : CTypes; var p : CParser; s : int; var st : CirStmt?) {
     return if (!r.macro_marks.on || st == null || st.s == "expr")
-    whole_of(r, p, s, st.fn_macro)
+    var name = ""
+    whole_of(r, p, s, st.fn_macro, name)
 }
 
 // each expression and statement of the unit in the order of its text: a declaration's initializer,

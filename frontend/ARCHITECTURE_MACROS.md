@@ -1,7 +1,7 @@
 # frontend Architecture - the macro fields
 
-Companion to `ARCHITECTURE.md` in this folder: the C-IR's function-like macro fields
-(`docs/c-ir-spec.md` section 6.3), sections 136 to 138. `c_macros.das` writes them from the
+Companion to `ARCHITECTURE.md` in this folder: the C-IR's macro fields (`docs/c-ir-spec.md`
+sections 6.2 and 6.3), sections 136 to 139. `c_macros.das` writes them from the
 expansion record (`ARCHITECTURE_EXPAND.md` sections 34, 55 to 57), which knows every expansion
 exactly; Dumper A finds them by matching spellings (`converter/ARCHITECTURE_DUMPER_MACROS.md#fn-macros`).
 Which expansion folds stays the emitter's reading of the marks
@@ -22,7 +22,8 @@ carry no meaningful one.
 whose expansion holds it (`pp_each_holder`), and for each such call the C-IR may mark, the runs of
 consecutive tokens it holds - one run per expansion, two when an argument the body uses twice
 writes the call (`SQ(SQ(x))`). A call the C-IR may mark is a function-like macro the C-IR marks
-(`pp_macro_markable`), defined in a file of the program and written in one (the outermost call's
+(`pp_macro_markable`) or an object-like macro (`macro`, section 139), defined in a file of the
+program and written in one (the outermost call's
 name; `c_in_program`: under the program root, not under the own headers' folder), outside a
 directive's line. The runs are kept by their stretch and per call. The calls of one stretch are
 listed outermost first, as Dumper A lists them: a call before the calls nested in it (through
@@ -53,3 +54,18 @@ one-line text `pp_macro_text` gives and the uses `pp_macro_uses` counts once the
 site takes the next number at its first use, and a copy whose site no node kept is dropped. A node
 the builder built and dropped (a folded constant, a `sizeof` operand, an array's size) leaves no
 mark, so its macro enters no table.
+
+## 139. Object-like names {#c-macros-names}
+
+`macro` names a node by Dumper A's two rules (`converter/ARCHITECTURE_DUMPER.md#macro-names`), so
+the field is Dumper A's wherever Dumper A writes it. By the expansion it stands in, decided before
+the expressions under it: both ends of the node in the expansion of one outermost call of an
+object-like macro of the program, the first token no argument's copy, not made by `#` or `##`
+(clang reads such a token as an argument's expansion) and spelled in a program file, no
+expression around it named by that call, and the expression around it starting and ending outside
+that expansion - or the macro's body one operand, a token of name, number and character bytes, a
+parenthesized group, or a name and a group after it. So each item of `{ LIST }` with
+`#define LIST 1, 2` is named `LIST`, and `SUM * 3` with `#define SUM 1 + 2` names nothing.
+Otherwise by its spelling: a node one of whose runs is an object-like call's whose first and last
+token are the first and last token of that macro's body, outermost first (`POS_A` inside
+`#define POS_B (POS_A + 1)`).
