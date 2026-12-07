@@ -37,27 +37,15 @@ let private ROWS = fixed_array(
     "\{ __attribute__((unused)) __attribute__((unused)); \}", "\{ __attribute__((unused)", "asm(\"\" : \"=r\"(x));",
     "for (_Static_assert(1);;) ;")
 
-// the rows whose forms the statement grammar does not read yet - declarations in blocks, a
-// declaration in `for`, asm statements, attributes and pragmas at statements - each asserted to differ
+// the rows whose forms the statement grammar does not read yet - asm statements, attributes at
+// statements and after labels, a computed goto - each asserted to differ
 let private PENDING = fixed_array(
-    "\{ int a = 1; a++; \{ ; \} T b; \}", "\{ static int s; _Static_assert(1, \"m\"); \}",
-    "l: __attribute__((unused)) ;", "\{ l: \}", "\{ l: int y; \}",
-    "for (int i = 0, j; ; ) continue;", "for (T x; x; ) ;", "for (auto int i = 0; ; ) ;", "for (register int i = 0; ; ) ;",
-    "\{ __extension__ int y; __extension__ y++; \}", "\{ __attribute__((fallthrough)); __attribute__((unused)) int z; \}",
+    "l: __attribute__((unused)) ;", "\{ __attribute__((fallthrough)); __attribute__((unused)) int z; \}",
     "asm(\"nop\");", "__asm__ __volatile__ (\"\" ::: \"memory\");",
     "asm volatile inline (\"mov %1, %0\" : \"=r\"(x) : [in] \"r\"(y + 1), \"m\"(a[(1)]) : \"cc\", \"memory\");",
-    "asm(\"\" : : : );", "asm(\"\" :: \"r\"(x));", "\{ asm(\"\" :: \"r\"(sizeof(enum \{ T \}))); sizeof(T); \}",
-    "\{ __extension__ __attribute__((unused)); \}", "\{ for (int T = 0; T < 1; T++) ; T y; \}",
-    "\{ for (int T = 0; T < 1; T++) \{ T = 2; \} T z; \}", "\{ \{ int T; T = 1; \} T c; \}",
-    "\{ \{ typedef char U; U c; \} U d; \}", "\{ if (1) \{ int T; \} T a; while (1) \{ int T; \} T b; \}",
-    "\{ if (sizeof(enum \{ T \})) ; T x; \}", "if (1) sizeof(enum \{ T \}); else (T)1;",
-    "\{ while (sizeof(enum \{ T \})) ; T x; \}", "\{ for (; sizeof(enum \{ T \}); ) ; T x; \}",
-    "\{ do ; while (sizeof(enum \{ T \})); T x; \}", "\{ switch (sizeof(enum \{ T \})) ; T x; \}", "goto *p;",
-    "asm goto (\"\" :::: l);", "\{ int g(void) \{ return 0; \} \}", "\{ __attribute__((x)) x++; \}",
-    "asm(R\"(nop)\");", "asm(\"\" : \"=r\"(x) : \"r\"(y) : R\"(memory)\");",
-    "\{ if (sizeof(enum \{ T \})) ; else if (1) ; T x; \}", "\{ __extension__ __extension__ int x; \}",
-    "\{ __attribute__((unused)) __attribute__((unused)); \}", "\{ __attribute__((unused)", "asm(\"\" : \"=r\"(x));",
-    "for (_Static_assert(1);;) ;")
+    "asm(\"\" : : : );", "asm(\"\" :: \"r\"(x));", "\{ asm(\"\" :: \"r\"(sizeof(enum \{ T \}))); sizeof(T); \}", "goto *p;",
+    "asm goto (\"\" :::: l);", "asm(R\"(nop)\");", "asm(\"\" : \"=r\"(x) : \"r\"(y) : R\"(memory)\");",
+    "\{ __attribute__((unused)) __attribute__((unused)); \}", "asm(\"\" : \"=r\"(x));")
 
 // the jump statements alone, their values, the missing `;` after each statement form at a bad byte,
 // and labels - a typedef name as one, a run of them, one in each substatement place
@@ -67,6 +55,20 @@ let private JUMP_ROWS = fixed_array(
     "while (a) do return; while (b);", "goto 1;", "return a b;", "l: goto l;", "if (a) l: x; else T: y;",
     "l: m: return;", "do l: x; while (y);", "l: @", "x ? l : m;", "for (;; i++) l: x;", "for (i = 0;;) for (;;) ;",
     "for (a, b; c; d, e) ;", "\{ \{ \} if (a) \{ x; \} else \{ l: \{ y; \} \} \}", "while (a) \{ break; \}", "\{ x; @ \}", "\{ x;")
+
+// the scope-sensitive rows: a typedef name declared in a block, a `for`'s first clause, an `if`'s or
+// a loop's substatement, used in the next statement and after the scope ends; a label named like a
+// typedef name before a declaration; labels before `}`
+let private SCOPE_ROWS = fixed_array(
+    "\{ typedef int U; U y; \}", "\{ \{ typedef int U; \} U y; \}", "\{ if (x) \{ typedef int U; \} U y; \}",
+    "\{ if (x) \{ typedef int U; U z; \} else \{ U w; \} \}", "\{ for (T i = 0; i; ) \{ T j; \} T k; \}",
+    "\{ for (typedef int U; ; ) \{ U j; \} U k; \}", "\{ T: T x; \}", "\{ T: \}", "\{ a: b: int y; \}", "\{ a: b: \}",
+    "\{ case 1: int y; \}", "\{ default: \}", "\{ x ? a : b; T y; \}", "\{ typedef int U, V; V v; \{ U U; U = 1; \} U w; \}",
+    "\{ do \{ typedef int U; \} while (0); U y; \}", "\{ while (sizeof(enum \{ T \})) \{ T = 1; \} T y; \}",
+    "\{ switch (x) \{ case 1: typedef int U; U u; \} U v; \}", "\{ int T = 1; T; \}", "\{ if (a) l: int y; \}",
+    "\{ for (static int i = 0; ; ) ; \}", "\{ for (int i = 0 ; ; \}", "\{ for (int i = 0 @ ; ) ; \}",
+    "\{ if (a) if (b) \{ typedef int U; \} else \{ U u; \} \}", "\{ if (a) ; else if (sizeof(enum \{ T \})) ; T y; \}",
+    "\{ y = (\{ typedef int U; U z; z; \}); U w; \}")
 
 // `p` over `text` with `T` a typedef name, as `test_c_parse_stmt.das` opens it
 def private opened(var p : CParser; text : string) {
@@ -104,6 +106,7 @@ def test_lr_stmt_equals_rd(t : T?) {
     var inscope waiting <- {for (text in PENDING); text}
     var inscope texts <- [for (text in ROWS); text]
     texts |> push_from(JUMP_ROWS)
+    texts |> push_from(SCOPE_ROWS)
     for (text in texts) {
         let rd = statement_of(text, false)
         let lr = statement_of(text, true)

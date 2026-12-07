@@ -105,6 +105,7 @@ enum CLrTok {
     END_CUT = 419
     STMT_START = 420
     LABEL_NAME = 421
+    ITEM_END = 422
     FOR = 356
     CASE = 351
     DEFAULT = 353
@@ -203,6 +204,27 @@ struct CLrBracket {
     outer_idlist : int
     passed : bool   //!< among a declaration's or parameter's specifiers, a pragma annotation passed by
     name : int = -1 //!< in a parameter list, the name token of the parameter being read, until its action binds it
+    for_init : bool //!< a declaration bracket reading a `for` statement's first clause
+}
+
+//! A selection or iteration statement open at the scanned token, as the RD parser's scopes read it
+//! (`#c-lr-statement-scopes`): its keyword, its state, the bracket count it stands at, and whether
+//! its substatement opened a scope of its own.
+struct CLrFrame {
+    kind : int
+    state : CLrFrameState
+    level : int
+    secondary : bool
+}
+
+//! Where a `CLrFrame` stands: before its substatement, in it, after `else`, in the `else` branch, or
+//! a `do`'s `while (...);` after its body.
+enum CLrFrameState {
+    HEAD
+    BODY
+    ELSE_HEAD
+    ELSE_BODY
+    TAIL
 }
 
 //! The lexer adapter: the RD parser's state - unit, tree, typedef-name table - the token held, the
@@ -233,6 +255,12 @@ struct CLrLexer {
     statement : bool    //!< the entry reads a statement (`c_lr_statement`)
     spec_paren : int    //!< `typeof` or `_Alignas` just read among specifiers: its `(` opens its operand; 0 otherwise
     later : array<int>  //!< the attributes after the parameter declarator being read whose arguments wait for its name's binding
+    frames : array<CLrFrame>    //!< the selection and iteration statements open (`#c-lr-statement-scopes`)
+    label_end : int    //!< the `:` that ends the label read last
+    case_level : int   //!< a `case` label's bracket count until its `:`, -1 outside one
+    chain_item : bool   //!< the statement starting, past its labels, is an item of a block
+    item_end : int //!< the `}` an `ITEM_END` was handed before
+    decl_floor : int    //!< the first token of the declaration being read
 }
 
 //! The LR parser: the driver's status over the adapter.
@@ -659,6 +687,7 @@ def c_lr_semi_error(lx : CLrLexer; t : int; err : string) : string {
     }
     let top = lx.nest[length(lx.nest) - 1]
     return err if (top.kind != CLrNest.DECL)
+    return "{c_where(lx.cp.unit, t)}: expected ';' in 'for' statement specifier" if (top.for_init)
     let after = top.assert ? "after '_Static_assert'" : top.member ? "at end of declaration list" : "at end of declaration"
     return "{missing_place(lx.cp, t)}: expected ';' {after}"
 }
@@ -1429,11 +1458,135 @@ def private block_brace(var lx : CLrLexer; t, k, prev : int) : bool {
     } elif (k == int(CTok.RBRACE) && !empty(lx.nest) && top_nest(lx) == CLrNest.BLOCK) {
         lx.nest |> pop()
         c_scope_close(lx.cp)
+        statement_done(lx, t)
     } else {
         return false
     }
     lx.operand = true
     return true
+}
+
+//! the token `t` and those after it start a declaration in a block, as the RD parser's
+//! `declaration_starts` decides it
+def private declaration_due(lx : CLrLexer; t : int) : bool {
+    var at = t
+    while (kind_at(lx, at) == int(CTok.EXTENSION)) {
+        at++
+    }
+    let k = kind_at(lx, at)
+    if (k == int(CTok.ATTRIBUTE)) {
+        while (at < lx.cp.last && kind_at(lx, at) == int(CTok.ATTRIBUTE)) {
+            at++
+            var depth = 0
+            while (at < lx.cp.last) {
+                let a = kind_at(lx, at)
+                at++
+                depth += a == int(CTok.LPAREN) ? 1 : a == int(CTok.RPAREN) ? -1 : 0
+                break if (depth == 0)
+            }
+        }
+        return kind_at(lx, at) != int(CTok.SEMI) || kind_at(lx, t) == int(CTok.EXTENSION)
+    }
+    return ((k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)) || k == int(CTok.STATIC_ASSERT)
+        || (type_start(lx.cp, at) && !(k == int(CTok.IDENTIFIER) && kind_at(lx, at + 1) == int(CTok.COLON))))
+}
+
+//! a statement ended at token `t`: each open selection or iteration statement it ends closes its
+//! substatement's scope and its own, an `if` before `else` waits for it, a `do` for its
+//! `while (...);` (`#c-lr-statement-scopes`)
+[arch(at="ARCHITECTURE_GRAMMAR_STMTS.md#c-lr-statement-scopes")]
+def private statement_done(var lx : CLrLexer; t : int) {
+    let level = length(lx.nest)
+    while (!empty(lx.frames)) {
+        let last = length(lx.frames) - 1
+        let f = lx.frames[last]
+        break if (f.level != level)
+        if (f.state == CLrFrameState.BODY || f.state == CLrFrameState.ELSE_BODY) {
+            if (f.secondary) {
+                c_scope_close(lx.cp)
+            }
+            if (f.kind == int(CTok.DO)) {
+                lx.frames[last].state = CLrFrameState.TAIL
+                break
+            } elif (f.kind == int(CTok.IF) && f.state == CLrFrameState.BODY && kind_at(lx, t + 1) == int(CTok.ELSE)) {
+                lx.frames[last].state = CLrFrameState.ELSE_HEAD
+                break
+            }
+        } elif (f.state != CLrFrameState.TAIL) {
+            break
+        }
+        c_scope_close(lx.cp)
+        lx.frames |> pop()
+    }
+}
+
+//! the substatement of the open statement on top starting at token `t` of kind `k`, `prev` the kind
+//! before it: its scope opened, as the RD parser's `secondary` opens it - none for an `if` after `else`
+def private frame_body(var lx : CLrLexer; t, k, prev : int) {
+    return if (empty(lx.frames))
+    let last = length(lx.frames) - 1
+    let f = lx.frames[last]
+    return if (f.level != length(lx.nest))
+    let head = f.state == CLrFrameState.HEAD && (f.kind == int(CTok.DO) ? prev == int(CTok.DO) : prev == int(CTok.RPAREN))
+    return if (!head && !(f.state == CLrFrameState.ELSE_HEAD && prev == int(CTok.ELSE)))
+    lx.frames[last].secondary = head || k != int(CTok.IF)
+    if (lx.frames[last].secondary) {
+        c_scope_open(lx.cp)
+    }
+    lx.frames[last].state = head ? CLrFrameState.BODY : CLrFrameState.ELSE_BODY
+}
+
+//! the declaration bracket of a block item or a `for`'s first clause pushed at token `t`, and the
+//! `DECL_START` handed before it
+def private declaration_item(var lx : CLrLexer; t : int; for_init : bool) : bool {
+    lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, for_init = for_init))
+    lx.slot = CLrSlot.NONE
+    lx.operand = false
+    lx.decl_typedef = false
+    lx.decl_index = 0
+    lx.idlist_at = -1
+    lx.decl_floor = t
+    let tk = lx.cp.unit.toks[t]
+    lx.tok = CLrToken(kind = int(CLrTok.DECL_START), line = tk.line, col = tk.col, index = t, node = -1)
+    return true
+}
+
+//! At token `t` of kind `k` where a statement starts: the label run's block-item state, the
+//! substatement's scope, a selection or iteration statement's scope and frame opened; a block item's
+//! declaration, or the end of a label run before `}`, handed as a virtual token (true)
+[arch(at="ARCHITECTURE_GRAMMAR_STMTS.md#c-lr-statement-scopes")]
+def private statement_start(var lx : CLrLexer; t, k, prev : int) : bool {
+    if (!empty(lx.frames)) {
+        let f = lx.frames[length(lx.frames) - 1]
+        if (f.kind == int(CTok.FOR) && f.state == CLrFrameState.HEAD && prev == int(CTok.LPAREN) && kind_at(lx, t - 2) == int(CTok.FOR)
+                && length(lx.nest) == f.level + 1 && declaration_due(lx, t)) {
+            return declaration_item(lx, t, true)
+        }
+    }
+    return false if (!statement_due(lx, t, prev))
+    let after_label = prev == int(CTok.COLON) && t - 1 == lx.label_end
+    if (!after_label) {
+        lx.chain_item = !empty(lx.nest) && (prev == int(CTok.LBRACE) || prev == int(CTok.SEMI) || prev == int(CTok.RBRACE))
+    }
+    frame_body(lx, t, k, prev)
+    let tail = !empty(lx.frames) && lx.frames[length(lx.frames) - 1].state == CLrFrameState.TAIL && lx.frames[length(lx.frames) - 1].level == length(lx.nest)
+    if (k == int(CTok.IF) || k == int(CTok.SWITCH) || (k == int(CTok.WHILE) && !tail) || k == int(CTok.FOR) || k == int(CTok.DO)) {
+        c_scope_open(lx.cp)
+        lx.frames |> push(CLrFrame(kind = k, state = CLrFrameState.HEAD, level = length(lx.nest)))
+    } elif (k == int(CTok.CASE)) {
+        lx.case_level = length(lx.nest)
+    } elif (k == int(CTok.DEFAULT) && kind_at(lx, t + 1) == int(CTok.COLON)) {
+        lx.label_end = t + 1
+    } elif (k == int(CTok.IDENTIFIER) && kind_at(lx, t + 1) == int(CTok.COLON)) {
+        lx.label_end = t + 1
+    }
+    if (lx.chain_item && after_label && k == int(CTok.RBRACE) && lx.item_end != t) {
+        lx.item_end = t
+        let tk = lx.cp.unit.toks[t]
+        lx.tok = CLrToken(kind = int(CLrTok.ITEM_END), line = tk.line, col = tk.col, index = t, node = -1)
+        return true
+    }
+    return lx.chain_item && k != int(CTok.RBRACE) && declaration_due(lx, t) && declaration_item(lx, t, false)
 }
 
 //! an enumerator or a parameter declaration is due at token `t`, the first of its list, where the RD
@@ -1479,6 +1632,9 @@ def c_lr_scan(var lx : CLrLexer) : bool {
     lx.col = tk.col
     var more = false
     return more if (lead_or_end(lx, t, more))
+    if (statement_start(lx, t, int(tk.kind), t > 0 ? kind_at(lx, t - 1) : int(CTok.EOF))) {
+        return true
+    }
     var stopped = false
     if (decl_scan(lx, t, stopped)) {
         return !stopped
@@ -1533,7 +1689,14 @@ def c_lr_scan(var lx : CLrLexer) : bool {
     } elif (block_brace(lx, t, tk.kind, prev)) {
         lx.cp.pos++
     } else {
+        if (tk.kind == int(CTok.COLON) && lx.case_level == length(lx.nest)) {
+            lx.label_end = t
+            lx.case_level = -1
+        }
         after_token(lx, t, tk.kind, prev)
+        if (tk.kind == int(CTok.SEMI) && lx.statement && (empty(lx.nest) || top_nest(lx) == CLrNest.BLOCK)) {
+            statement_done(lx, t)
+        }
         if (label_due(lx, t, prev)) {
             kind = int(CLrTok.LABEL_NAME)
         } elif (tk.kind == int(CTok.IDENTIFIER) && c_is_typedef(lx.cp, tk.sym)) {
@@ -2018,8 +2181,18 @@ def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
         keep_scope_bindings(lx.cp)
         c_scope_close(lx.cp)
     }
-    while (length(lx.cp.scopes.marks) > marks) {
+    var statement_scopes = 0
+    for (b in lx.nest) {
+        statement_scopes += b.kind == CLrNest.BLOCK ? 1 : 0
+    }
+    for (f in lx.frames) {
+        statement_scopes += f.secondary && (f.state == CLrFrameState.BODY || f.state == CLrFrameState.ELSE_BODY) ? 2 : 1
+    }
+    while (length(lx.cp.scopes.marks) > marks + statement_scopes) {
         keep_scope_bindings(lx.cp)
+        c_scope_close(lx.cp)
+    }
+    while (length(lx.cp.scopes.marks) > marks) {
         c_scope_close(lx.cp)
     }
 }
@@ -2083,4 +2256,22 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
     let n = c_lr_node(lx.cp, CNode.INIT_DECL, c_lr_start(lx.cp, d), 0, d, -1, asm_name)
     lx.cp.ast.nodes[n].d = attrs
     return n
+}
+
+//! The RD parser's check of `for` declaration `d`'s storage classes: false, its error set at the
+//! first one but `auto` and `register` (C11 6.8.5p3), as clang rejects it.
+def c_lr_for_storage(var cp : CParser; d : int) : bool {
+    return true if (d < 0 || cp.ast.nodes[d].kind != CNode.DECL)
+    var at = cp.ast.nodes[d].a
+    while (at >= 0) {
+        let n = cp.ast.nodes[at]
+        let k = n.op
+        if (n.kind == CNode.SPEC_KEYWORD && k >= int(CTok.TYPEDEF) && k <= int(CTok.THREAD_LOCAL) && k != int(CTok.AUTO) && k != int(CTok.REGISTER)) {
+            cp.pos = n.tok
+            cp_fail(cp, "'auto' or 'register' as a for declaration's storage class")
+            return false
+        }
+        at = n.next
+    }
+    return true
 }

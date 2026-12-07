@@ -34,6 +34,19 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         p.lexer.cp.ast.nodes[n].d = s
         return n
     }
+    rule("statement", "FOR LPAREN for_decl for_part for_step statement") <| $(k : CLrToken; l : CLrToken; i : int; c : int; e : int; s : int) : int {
+        let n = c_lr_node(p.lexer.cp, CNode.FOR, k.index, 0, i, c, e)
+        p.lexer.cp.ast.nodes[n].d = s
+        return n
+    }
+    rule("for_decl", "DECL_START declaration") <| $(t : CLrToken; d : int) : int {
+        if (!c_lr_for_storage(p.lexer.cp, d)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return d
+    }
+    rule("statement", "DECL_START declaration") <| $(t : CLrToken; d : int) => d
+    rule("statement", "ITEM_END") <| $(t : CLrToken) => -1
     rule("for_part", "SEMI") <| $(t : CLrToken) => -1
     rule("for_part", "expr SEMI") <| $(e : int; t : CLrToken) => e
     rule("for_step", "RPAREN") <| $(t : CLrToken) => -1
@@ -576,7 +589,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return c_lr_node(p.lexer.cp, CNode.SPEC_KEYWORD, t.index, p.lexer.cp.unit.toks[t.index].kind)
     }
     rule("declaration", "decl_body") <| $(b : int3) : int {
-        return c_lr_node(p.lexer.cp, CNode.DECL, c_lr_pack_start(p.lexer.cp, b.z, p.lexer.entry_at), 0, b.x, b.y)
+        return c_lr_node(p.lexer.cp, CNode.DECL, c_lr_pack_start(p.lexer.cp, b.z, p.lexer.decl_floor), 0, b.x, b.y)
     }
     rule("declaration", "extensions decl_body") <| $(e : CLrToken; b : int3) : int {
         return c_lr_node(p.lexer.cp, CNode.DECL, e.index, 1, b.x, b.y)
@@ -794,6 +807,12 @@ def private lr_entry(var p : CLrParser; lead : int) : int {
     p.lexer.ptr_attr = false
     p.lexer.at_end = false
     p.lexer.entry_at = p.lexer.cp.pos
+    p.lexer.decl_floor = p.lexer.cp.pos
+    p.lexer.frames |> clear()
+    p.lexer.label_end = -1
+    p.lexer.case_level = -1
+    p.lexer.chain_item = false
+    p.lexer.item_end = -1
     p.lexer.spec_paren = 0
     p.lexer.later |> clear()
     let marks = length(p.lexer.cp.scopes.marks)
