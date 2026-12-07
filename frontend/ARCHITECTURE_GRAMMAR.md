@@ -183,3 +183,23 @@ name` when `LBRACE` is all it holds, `';'` when it holds `;`, a string literal w
 holds, else the first closer it holds of `:`, `]`, `}`, `)`, `=`
 (where no compound assignment operator is expected), `,`. At a bad byte the text is clang's,
 as the RD parser's `fail` words it. The place is the token's file, line and column.
+
+## A prefix's end {#c-lr-prefix}
+
+Under `CParser.prefix` (`c_parse_prefix`) the end of the tokens closes what is open, as the RD
+parser's `closes_at_end`, `closing` and `cut_operands` close it. The lexer adapter hands the end to
+the driver as is - past the declaration's own token reads, except where the RD parser's loop wants
+an enumerator (after an enum body's `{` or `,`) or a parameter declaration (after a parameter
+list's `(`) and so words its own error there - and holds it in `tok` at the end's index. Where the
+end is refused, `on_error` answers a terminal the end is read as (`prefix_closer`), one per refusal,
+so a run of closers closes a nest from the inside out: `END_RPAREN` after a parameter list's `,`,
+`END_CUT` after a conditional's `?`, else `END_OPERAND` where an operand is expected - unless a
+unary operator or a cast's type name waits for it (`CLrLexer.unary_end`, `in_cast`), where the RD
+parser reads a cast expression and refuses the end - else the first of `)`, `]`, `}`, `;` expected.
+`END_OPERAND` is the empty open call `cut_operands` makes; a binary operator over one makes no
+node but puts its left operand first in the call (`c_lr_binary`), so the operands waiting on their
+operators gather in one open call as in the RD parser, and `END_CUT` makes the call over the
+condition. The rules of a call, a subscript, a parenthesised expression, an initializer list and an
+array declarator mark their node in `open_nodes` when their closer is the end (`c_lr_closing`,
+`c_lr_at_prefix_end`), as `closing` does. The new terminals are reachable only from the hook, so
+outside a prefix the grammar reads what it read before.

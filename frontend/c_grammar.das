@@ -58,72 +58,75 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("cond", "lor QUESTION expr COLON cond") <| $(c : int; q : CLrToken; a : int; k : CLrToken; b : int) : int {
         return c_lr_leave(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.COND, c_lr_start(p.lexer.cp, c), 0, c, a, b))
     }
+    rule("cond", "lor QUESTION END_CUT") <| $(c : int; q : CLrToken; e : CLrToken) : int {
+        return c_lr_leave(p.lexer.cp, c_lr_closing(p.lexer.cp, e, c_lr_node(p.lexer.cp, CNode.CALL, e.index, 0, c)))
+    }
     rule("cond", "lor QUESTION COLON cond") <| $(c : int; q : CLrToken; k : CLrToken; b : int) : int {
         return c_lr_leave(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.COND, c_lr_start(p.lexer.cp, c), 0, c, -1, b))
     }
     rule("lor", "land")
     rule("lor", "lor OR_OR land") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("land", "bor")
     rule("land", "land AND_AND bor") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("bor", "bxor")
     rule("bor", "bor PIPE bxor") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("bxor", "band")
     rule("bxor", "bxor CARET band") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("band", "eq")
     rule("band", "band AMP eq") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("eq", "rel")
     rule("eq", "eq EQ rel") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("eq", "eq NE rel") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("rel", "shift")
     rule("rel", "rel LESS shift") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("rel", "rel GREATER shift") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("rel", "rel LE shift") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("rel", "rel GE shift") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("shift", "add")
     rule("shift", "shift SHL add") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("shift", "shift SHR add") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("add", "mul")
     rule("add", "add PLUS mul") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("add", "add MINUS mul") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("mul", "cast")
     rule("mul", "mul STAR cast") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("mul", "mul SLASH cast") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("mul", "mul PERCENT cast") <| $(a : int; t : CLrToken; b : int) : int {
-        return c_lr_node(p.lexer.cp, CNode.BINARY, c_lr_start(p.lexer.cp, a), t.kind, a, b, t.index)
+        return c_lr_binary(p.lexer.cp, a, t, b)
     }
     rule("cast", "unary")
     rule("cast", "LPAREN type_name RPAREN cast") <| $(l : CLrToken; t : int; r : CLrToken; e : int) : int {
@@ -184,13 +187,13 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return int2(c_lr_node(p.lexer.cp, CNode.COMPOUND_LITERAL, l.index, 0, t, list), l.casts)
     }
     rule("postfix", "postfix LBRACKET expr RBRACKET") <| $(a : int2; l : CLrToken; i : int; r : CLrToken) : int2 {
-        return int2(c_lr_node(p.lexer.cp, CNode.INDEX, c_lr_start(p.lexer.cp, a.x), 0, a.x, i), a.y)
+        return int2(c_lr_closing(p.lexer.cp, r, c_lr_node(p.lexer.cp, CNode.INDEX, c_lr_start(p.lexer.cp, a.x), 0, a.x, i)), a.y)
     }
     rule("postfix", "postfix LPAREN RPAREN") <| $(a : int2; l : CLrToken; r : CLrToken) : int2 {
-        return int2(c_lr_node(p.lexer.cp, CNode.CALL, c_lr_start(p.lexer.cp, a.x), 0, a.x, -1), a.y)
+        return int2(c_lr_closing(p.lexer.cp, r, c_lr_node(p.lexer.cp, CNode.CALL, c_lr_start(p.lexer.cp, a.x), 0, a.x, -1)), a.y)
     }
     rule("postfix", "postfix LPAREN args RPAREN") <| $(a : int2; l : CLrToken; args : int2; r : CLrToken) : int2 {
-        return int2(c_lr_node(p.lexer.cp, CNode.CALL, c_lr_start(p.lexer.cp, a.x), 0, a.x, args.x), a.y)
+        return int2(c_lr_closing(p.lexer.cp, r, c_lr_node(p.lexer.cp, CNode.CALL, c_lr_start(p.lexer.cp, a.x), 0, a.x, args.x)), a.y)
     }
     rule("postfix", "postfix PERIOD member_name") <| $(a : int2; t : CLrToken; m : CLrToken) : int2 {
         return int2(c_lr_node(p.lexer.cp, CNode.MEMBER, c_lr_start(p.lexer.cp, a.x), t.kind, a.x, p.lexer.cp.unit.toks[m.index].sym, m.index), a.y)
@@ -241,7 +244,10 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return int3(s.x, s.y + 1, own != 0 ? own : s.z)
     }
     rule("primary", "LPAREN expr RPAREN") <| $(l : CLrToken; e : int; r : CLrToken) : int {
-        return c_lr_node(p.lexer.cp, CNode.PAREN, l.index, 0, e)
+        return c_lr_closing(p.lexer.cp, r, c_lr_node(p.lexer.cp, CNode.PAREN, l.index, 0, e))
+    }
+    rule("primary", "END_OPERAND") <| $(t : CLrToken) : int {
+        return c_lr_closing(p.lexer.cp, t, c_lr_node(p.lexer.cp, CNode.CALL, t.index))
     }
     rule("primary", "LPAREN STMT_BODY RPAREN") <| $(l : CLrToken; s : CLrToken; r : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.STMT_EXPR, l.index, 0, s.node)
@@ -306,13 +312,13 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return c_lr_append(p.lexer.cp, l, d)
     }
     rule("init_list", "LBRACE RBRACE") <| $(l : CLrToken; r : CLrToken) : int {
-        return c_lr_leave(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.INIT_LIST, l.index, 0, -1))
+        return c_lr_leave(p.lexer.cp, c_lr_closing(p.lexer.cp, r, c_lr_node(p.lexer.cp, CNode.INIT_LIST, l.index, 0, -1)))
     }
     rule("init_list", "LBRACE items RBRACE") <| $(l : CLrToken; items : int2; r : CLrToken) : int {
-        return c_lr_leave(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.INIT_LIST, l.index, 0, items.x))
+        return c_lr_leave(p.lexer.cp, c_lr_closing(p.lexer.cp, r, c_lr_node(p.lexer.cp, CNode.INIT_LIST, l.index, 0, items.x)))
     }
     rule("init_list", "LBRACE items COMMA RBRACE") <| $(l : CLrToken; items : int2; c : CLrToken; r : CLrToken) : int {
-        return c_lr_leave(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.INIT_LIST, l.index, 0, items.x))
+        return c_lr_leave(p.lexer.cp, c_lr_closing(p.lexer.cp, r, c_lr_node(p.lexer.cp, CNode.INIT_LIST, l.index, 0, items.x)))
     }
     rule("items", "item") <| $(i : int) : int2 {
         return c_lr_append(p.lexer.cp, int2(-1, -1), i)
@@ -502,16 +508,16 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
             c_lr_fail(p.lexer.cp, r.index, "expected an array size after 'static', got ']'")
             bison_refuse(p, p.lexer.cp.err)
         }
-        return int4(h.x, h.y, h.z, -1)
+        return int4(h.x, h.y | (c_lr_at_prefix_end(p.lexer.cp, r) ? 8 : 0), h.z, -1)
     }
     rule("array", "array_head STAR RBRACKET") <| $(h : int4; s : CLrToken; r : CLrToken) : int4 {
         if ((h.y & 1) != 0) {
             c_lr_fail(p.lexer.cp, s.index, "expected an array size after 'static', got '*'")
             bison_refuse(p, p.lexer.cp.err)
         }
-        return int4(h.x, 2, h.z, -1)
+        return int4(h.x, 2 | (c_lr_at_prefix_end(p.lexer.cp, r) ? 8 : 0), h.z, -1)
     }
-    rule("array", "array_head assign RBRACKET") <| $(h : int4; e : int; r : CLrToken) => int4(h.x, h.y, h.z, e)
+    rule("array", "array_head assign RBRACKET") <| $(h : int4; e : int; r : CLrToken) => int4(h.x, h.y | (c_lr_at_prefix_end(p.lexer.cp, r) ? 8 : 0), h.z, e)
     rule("array_head", "LBRACKET") <| $(t : CLrToken) => int4(t.index, 0, -1, -1)
     rule("array_head", "array_head QUALIFIER") <| $(h : int4; q : CLrToken) : int4 {
         if (h.y == 5) {
@@ -635,6 +641,9 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("ndirect", "ndirect PARAMS_OPEN params RPAREN") <| $(d : int; l : CLrToken; ps : int2; r : CLrToken) : int {
         return c_lr_function(p.lexer.cp, c_lr_start(p.lexer.cp, d), 0, d, ps.x)
     }
+    rule("ndirect", "ndirect PARAMS_OPEN params COMMA END_RPAREN") <| $(d : int; l : CLrToken; ps : int2; c : CLrToken; r : CLrToken) : int {
+        return c_lr_function(p.lexer.cp, c_lr_start(p.lexer.cp, d), 0, d, ps.x)
+    }
     rule("ndirect", "ndirect PARAMS_OPEN params COMMA ELLIPSIS RPAREN") <| $(d : int; l : CLrToken; ps : int2; c : CLrToken; e : CLrToken; r : CLrToken) : int {
         return c_lr_function(p.lexer.cp, c_lr_start(p.lexer.cp, d), 1, d, ps.x)
     }
@@ -703,6 +712,9 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("pdirect", "PARAMS_OPEN params RPAREN") <| $(l : CLrToken; ps : int2; r : CLrToken) : int {
         return c_lr_function(p.lexer.cp, l.index, 0, -1, ps.x)
     }
+    rule("pdirect", "PARAMS_OPEN params COMMA END_RPAREN") <| $(l : CLrToken; ps : int2; c : CLrToken; r : CLrToken) : int {
+        return c_lr_function(p.lexer.cp, l.index, 0, -1, ps.x)
+    }
     rule("pdirect", "PARAMS_OPEN params COMMA ELLIPSIS RPAREN") <| $(l : CLrToken; ps : int2; c : CLrToken; e : CLrToken; r : CLrToken) : int {
         return c_lr_function(p.lexer.cp, l.index, 1, -1, ps.x)
     }
@@ -710,6 +722,9 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return c_lr_node(p.lexer.cp, CNode.D_FUNCTION, c_lr_start(p.lexer.cp, d), 0, d)
     }
     rule("pdirect", "pdirect PARAMS_OPEN params RPAREN") <| $(d : int; l : CLrToken; ps : int2; r : CLrToken) : int {
+        return c_lr_function(p.lexer.cp, c_lr_start(p.lexer.cp, d), 0, d, ps.x)
+    }
+    rule("pdirect", "pdirect PARAMS_OPEN params COMMA END_RPAREN") <| $(d : int; l : CLrToken; ps : int2; c : CLrToken; r : CLrToken) : int {
         return c_lr_function(p.lexer.cp, c_lr_start(p.lexer.cp, d), 0, d, ps.x)
     }
     rule("pdirect", "pdirect PARAMS_OPEN params COMMA ELLIPSIS RPAREN") <| $(d : int; l : CLrToken; ps : int2; c : CLrToken; e : CLrToken; r : CLrToken) : int {

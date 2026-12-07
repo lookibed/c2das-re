@@ -100,6 +100,9 @@ enum CLrTok {
     EMBED = 414
     TAG_NAME = 415
     TAG_ATTRIBUTE = 416
+    END_RPAREN = 417
+    END_OPERAND = 418
+    END_CUT = 419
     STRUCT = 340
     UNION = 341
     ENUM = 342
@@ -210,6 +213,7 @@ struct CLrLexer {
     idlist_at : int
     ptr_attr : bool
     at_end : bool   //!< the scan met the end of input: the driver's lookahead is the EOF token, not `tok`
+    unary_end : bool    //!< the scanned token is a unary operator or a cast's `)`: an operand is due, which a prefix's end does not cut (`#c-lr-prefix`)
     entry_at : int      //!< the RD parser's cursor at the entry
     spec_paren : int    //!< `typeof` or `_Alignas` just read among specifiers: its `(` opens its operand; 0 otherwise
     later : array<int>  //!< the attributes after the parameter declarator being read whose arguments wait for its name's binding
@@ -1364,6 +1368,31 @@ def c_lr_param_array_context(var cp : CParser; d : int) : bool {
     return true
 }
 
+//! an enumerator or a parameter declaration is due at token `t`, the first of its list, where the RD
+//! parser's loop wants one and a prefix's end closes nothing (`#c-lr-prefix`)
+def private item_due(lx : CLrLexer; t : int) : bool {
+    let prev = t > 0 ? lx.cp.unit.toks[t - 1].kind : int(CTok.EOF)
+    let top = top_nest(lx)
+    return (top == CLrNest.ENUM_BODY && (prev == int(CTok.COMMA) || prev == int(CTok.LBRACE))) || (top == CLrNest.PARAMS && prev == int(CTok.LPAREN))
+}
+
+//! the entry's lead terminal at token `t`, or under a prefix its end held in `tok`
+//! (`#c-lr-prefix`): true when `t` was one, `more` whether it is a token the driver reads
+def private lead_or_end(var lx : CLrLexer; t : int; var more : bool&) : bool {
+    let tk = lx.cp.unit.toks[t]
+    if (lx.lead != 0) {
+        lx.tok = CLrToken(kind = lx.lead, line = tk.line, col = tk.col, index = t, node = -1)
+        lx.lead = 0
+        more = true
+        return true
+    }
+    return false if (tk.kind != int(CTok.EOF) || !lx.cp.prefix || item_due(lx, t))
+    lx.tok = CLrToken(kind = tk.kind, line = tk.line, col = tk.col, index = t, node = -1)
+    lx.at_end = true
+    more = false
+    return true
+}
+
 //! The next token for the driver: the entry's lead terminal first; a typedef name by the table now,
 //! a type name read whole by `c_type_name` where the brackets ask for one, the compound statement
 //! after a statement expression's `(` read whole by `c_statement`; the levels the RD parser enters
@@ -1377,11 +1406,9 @@ def c_lr_scan(var lx : CLrLexer) : bool {
     lx.file = c_file_name(lx.cp.unit, tk.file)
     lx.line = tk.line
     lx.col = tk.col
-    if (lx.lead != 0) {
-        lx.tok = CLrToken(kind = lx.lead, line = tk.line, col = tk.col, index = t, node = -1)
-        lx.lead = 0
-        return true
-    }
+    var more = false
+    return more if (lead_or_end(lx, t, more))
+    lx.unary_end = false
     var stopped = false
     if (decl_scan(lx, t, stopped)) {
         return !stopped
@@ -1434,6 +1461,7 @@ def c_lr_scan(var lx : CLrLexer) : bool {
         kind = int(CLrTok.TYPE_NAME)
         lx.operand = false
     } else {
+        lx.unary_end = (lx.operand && is_prefix(tk.kind)) || (tk.kind == int(CTok.RPAREN) && top == CLrNest.CAST)
         after_token(lx, t, tk.kind, prev)
         if (tk.kind == int(CTok.IDENTIFIER) && c_is_typedef(lx.cp, tk.sym)) {
             kind = int(CLrTok.TYPEDEF_NAME)
@@ -1752,13 +1780,78 @@ def c_lr_enumerator(var cp : CParser; t : int; attrs : int2; value : int) : int 
     return c_lr_node(cp, CNode.ENUMERATOR, t, 0, name, value, attrs.x)
 }
 
+//! the scan stands in a cast's type name, its `)` still to come: the cast's operand follows it
+def private in_cast(lx : CLrLexer) : bool {
+    var at = length(lx.nest) - 1
+    while (at >= 0 && (lx.nest[at].kind == CLrNest.TYPE || lx.nest[at].kind == CLrNest.TYPE_PAREN)) {
+        at--
+    }
+    return at >= 0 && lx.nest[at].kind == CLrNest.CAST
+}
+
+//! the closers a prefix's end stands for, in the order the expected set is searched
+let private PREFIX_CLOSERS = fixed_array(("RPAREN", int(CTok.RPAREN)), ("RBRACKET", int(CTok.RBRACKET)), ("RBRACE", int(CTok.RBRACE)), ("SEMI", int(CTok.SEMI)))
+
+//! the kind the end of a prefix is read as where the expected set `names` refuses it, as the RD
+//! parser closes the construct there: a parameter list after its `,` (`END_RPAREN`), a conditional
+//! after its `?` (`END_CUT`), else an operand where one is expected and no unary operator wants it -
+//! the empty open call `cut_operands` makes - else the first closer expected (`closes_at_end`); -1
+//! when none is expected
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]
+def private prefix_closer(lx : CLrLexer; names : table<string; bool>) : int {
+    return int(CLrTok.END_RPAREN) if (key_exists(names, "END_RPAREN"))
+    return int(CLrTok.END_CUT) if (key_exists(names, "END_CUT"))
+    if (key_exists(names, "IDENTIFIER") && key_exists(names, "INT_CONSTANT")) {
+        return lx.unary_end || in_cast(lx) ? -1 : int(CLrTok.END_OPERAND)
+    }
+    for (c in PREFIX_CLOSERS) {
+        return c._1 if (key_exists(names, c._0))
+    }
+    return -1
+}
+
+//! Node `n` returned, marked open (`CParser.open_nodes`) when its closer `r` is a prefix's end, as
+//! the RD parser's `closing` marks it.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]
+def c_lr_closing(var cp : CParser; r : CLrToken; n : int) : int {
+    if (c_lr_at_prefix_end(cp, r)) {
+        cp.open_nodes[n] = true
+    }
+    return n
+}
+
+//! The binary operation `a` `t` `b`; where `b` is the open operand list a prefix's end cut
+//! (`END_OPERAND`), `a` joins it first instead, as the RD parser's `cut_operands` gathers the
+//! operands waiting on their operators into one open call.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]
+def c_lr_binary(var cp : CParser; a : int; t : CLrToken; b : int) : int {
+    if (b >= 0 && cp.ast.nodes[b].kind == CNode.CALL && key_exists(cp.open_nodes, b) && cp.unit.toks[cp.ast.nodes[b].tok].kind == int(CTok.EOF)) {
+        let first = cp.ast.nodes[b].a
+        if (first >= 0) {
+            cp.ast.nodes[first].next = cp.ast.nodes[b].b
+            cp.ast.nodes[b].b = first
+        }
+        cp.ast.nodes[b].a = a
+        return b
+    }
+    return c_lr_node(cp, CNode.BINARY, c_lr_start(cp, a), t.kind, a, b, t.index)
+}
+
+//! Token `r` is a prefix's end the grammar reads as a closer.
+def c_lr_at_prefix_end(cp : CParser; r : CLrToken) : bool => cp.prefix && cp.unit.toks[r.index].kind == int(CTok.EOF)
+
 //! The `on_error` hook: the end of input in place of a token that ends the expression, as the RD
-//! parser stops there; else the RD parser's `expected <what>, got <token>` at the token.
+//! parser stops there; in a prefix, the closer its end stands for (`#c-lr-prefix`); else the RD
+//! parser's `expected <what>, got <token>` at the token.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-errors")]
 def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<int>>) : BisonAnswer {
     var inscope want <- invoke(expected)
     var inscope names <- {for (x in want); r.names[x] => true}
     return BisonAnswer(end_input = true) if (key_exists(names, r.names[r.eof]))
+    if (r.term == r.eof && p.lexer.cp.prefix) {
+        let closer = prefix_closer(p.lexer, names)
+        return BisonAnswer(kind = closer) if (closer >= 0)
+    }
     let idx = r.term == r.eof ? p.lexer.cp.last : p.lexer.tok.index
     let tk = p.lexer.cp.unit.toks[idx]
     var what = ""
@@ -1865,6 +1958,9 @@ def c_lr_fail(var cp : CParser; t : int; text : string) {
 def c_lr_array(var cp : CParser; at, inner : int; a : int4) : int {
     let n = c_lr_node(cp, CNode.D_ARRAY, at, a.y & 3, inner, a.w, a.z)
     cp.ast.nodes[n].d = a.x
+    if ((a.y & 8) != 0) {
+        cp.open_nodes[n] = true
+    }
     return n
 }
 

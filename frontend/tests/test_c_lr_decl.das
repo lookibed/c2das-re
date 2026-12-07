@@ -595,7 +595,17 @@ def test_lr_decl_allocations(t : T?) {
 let private PREFIX_ROWS = fixed_array(
     "int x", "int x, y", "int a[3", "int a[3][", "int f(int a", "int f(int a,", "int x = (1", "int x = f(1",
     "int x = f(1,", "int x = a[1", "int x = \{1", "int x = \{1,", "int x = \{ \{1", "struct S \{ int a", "struct S \{ int a;",
-    "enum E \{ A", "enum E \{ A,", "int x = sizeof(int", "int (*fp)(int", "int x;")
+    "enum E \{ A", "enum E \{ A,", "int x = sizeof(int", "int (*fp)(int", "int x;", "int x =", "int x = (", "int x = f(",
+    "int a[", "int x = \{", "enum E \{", "int x = a[", "struct S \{", "int f(", "int x = a +", "int x = a * b + c *",
+    "int x = a ?", "int x = a ? b :", "int x = (int)", "int x = sizeof", "int x = -", "int x = a, y = b", "int x = a + -",
+    "int x = f(a, b", "int x = a[1] +", "int x = (a +", "int x = a ? b : c +", "int x = a || b &&", "int x = (int",
+    "struct S \{ int a : 3", "int x = \{ .a =", "int x = a.", "int x = a->", "_Static_assert(1",
+    "int x = sizeof(", "int x = ++", "int x = a++", "int x = !a +", "int x = a = b +", "int x = (int)a +", "int (*fp)(int,",
+    "int a[2][3", "int x = \{ \{1, 2\},", "typedef int T; T x = (T)", "int x = (int *", "int x = (int (*)(int)")
+
+// cut-off rows the LR entry does not read as the RD parser yet, each asserted to differ: after its
+// `expected '='` the RD parser goes on to read the item's value and close the list, marking both open
+let private PREFIX_PENDING = fixed_array("int x = \{ [1")
 
 // `text` read as a prefix by the RD parser or the LR grammar, in `decls`' form
 def private prefix_decls(text : string; lr : bool) : string {
@@ -607,18 +617,23 @@ def private prefix_decls(text : string; lr : bool) : string {
     return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "pos={p.lexer.cp.pos}\n{c_tree_dump(p.lexer.cp.ast, d)}\n{side}"
 }
 
-[test(description = "declarations read as a prefix the end closes: the LR entry against the RD parser, logged")]
+[test(description = "declarations read as a prefix the end closes: the LR entry equals the RD parser - the tree, the open nodes, the cursor and the side tables")]
 def test_lr_decl_prefix(t : T?) {
     var equal_rows = 0
+    var refused = 0
     for (text in PREFIX_ROWS) {
         let rd = prefix_decls(text, false)
         let lr = prefix_decls(text, true)
+        refused += starts_with(rd, "error: ") ? 1 : 0
         if (rd == lr) {
             equal_rows++
         } else {
-            to_log(LOG_INFO, "S4B-PREFIX-DIFF {text}\n  rd: {slice(replace(rd, "\n", " | "), 0, 260)}\n  lr: {slice(replace(lr, "\n", " | "), 0, 260)}\n")
+            to_log(LOG_INFO, "S5-PREFIX-DIFF {text}\n  rd: {replace(rd, "\n", " | ")}\n  lr: {replace(lr, "\n", " | ")}\n")
         }
+        t |> success(rd == lr, text)
     }
-    to_log(LOG_INFO, "S4B-PREFIX {equal_rows}/{length(PREFIX_ROWS)}\n")
-    t |> success(true, "logged")
+    to_log(LOG_INFO, "S5-COUNT prefix {equal_rows}/{length(PREFIX_ROWS)} accepted={length(PREFIX_ROWS) - refused} refused={refused}\n")
+    for (text in PREFIX_PENDING) {
+        t |> success(prefix_decls(text, false) != prefix_decls(text, true), "pending {text}")
+    }
 }
