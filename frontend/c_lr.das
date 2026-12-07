@@ -156,6 +156,7 @@ enum CLrNest {
     ASM
     ENUM_BODY
     MEMBERS
+    BLOCK
 }
 
 //! What the next token starts, as the nesting count reads it (`#c-lr-depth`).
@@ -336,6 +337,7 @@ def private after_separator(var lx : CLrLexer; k : int; top : CLrNest; part : CL
 def private after_token(var lx : CLrLexer; t, k, prev : int) {
     let was_operand = lx.operand
     let top = top_nest(lx)
+    lx.unary_end = (was_operand && is_prefix(k)) || (k == int(CTok.RPAREN) && top == CLrNest.CAST)
     let part = empty(lx.nest) ? CLrItem.VALUE : lx.nest[length(lx.nest) - 1].part
     lx.operand = true
     lx.after_type = false
@@ -642,7 +644,7 @@ let private STATEMENT_SEMIS = fixed_array((CTok.GOTO, "after goto statement"), (
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
 def c_lr_semi_error(lx : CLrLexer; t : int; err : string) : string {
     return err if (t <= 0 || lx.cp.unit.toks[t].kind != int(CTok.UNKNOWN) || !ends_with(err, ": expected ';'"))
-    if (empty(lx.nest)) {
+    if (empty(lx.nest) || lx.nest[length(lx.nest) - 1].kind == CLrNest.BLOCK) {
         return err if (!lx.statement)
         let first = lx.cp.unit.toks[lx.entry_at].kind
         var after = "after expression"
@@ -1404,10 +1406,30 @@ def c_lr_param_array_context(var cp : CParser; d : int) : bool {
 
 //! token `t` after a token of kind `prev` names a label, as the RD parser's `label_at` takes it: an
 //! identifier, typedef name or not, before `:` where a statement starts (`#c-lr-statements`)
-def private label_due(lx : CLrLexer; t, prev : int) : bool {
-    return false if (!lx.statement || !empty(lx.nest) || kind_at(lx, t) != int(CTok.IDENTIFIER) || kind_at(lx, t + 1) != int(CTok.COLON))
+def private label_due(lx : CLrLexer; t, prev : int) : bool => statement_due(lx, t, prev) && kind_at(lx, t) == int(CTok.IDENTIFIER) && kind_at(lx, t + 1) == int(CTok.COLON)
+
+//! a statement starts at token `t` after a token of kind `prev`: no bracket open but a block's, and
+//! `t` the entry's first token or after `;`, `{`, `}`, `:`, `else`, `do` or a `)` (`#c-lr-statements`)
+def private statement_due(lx : CLrLexer; t, prev : int) : bool {
+    return false if (!lx.statement || !(empty(lx.nest) || top_nest(lx) == CLrNest.BLOCK))
     return (t == lx.entry_at || prev == int(CTok.COLON) || prev == int(CTok.ELSE) || prev == int(CTok.DO)
-        || prev == int(CTok.RPAREN) || prev == int(CTok.SEMI))
+        || prev == int(CTok.RPAREN) || prev == int(CTok.SEMI) || prev == int(CTok.LBRACE) || prev == int(CTok.RBRACE))
+}
+
+//! token `t` of kind `k` is a compound statement's brace: a `{` where a statement starts opens a
+//! block and its scope, a `}` closes the block on top and its scope, as the RD parser's `compound`
+def private block_brace(var lx : CLrLexer; t, k, prev : int) : bool {
+    if (k == int(CTok.LBRACE) && statement_due(lx, t, prev)) {
+        lx.nest |> push(CLrBracket(kind = CLrNest.BLOCK))
+        c_scope_open(lx.cp)
+    } elif (k == int(CTok.RBRACE) && !empty(lx.nest) && top_nest(lx) == CLrNest.BLOCK) {
+        lx.nest |> pop()
+        c_scope_close(lx.cp)
+    } else {
+        return false
+    }
+    lx.operand = true
+    return true
 }
 
 //! an enumerator or a parameter declaration is due at token `t`, the first of its list, where the RD
@@ -1428,7 +1450,10 @@ def private lead_or_end(var lx : CLrLexer; t : int; var more : bool&) : bool {
         more = true
         return true
     }
-    return false if (tk.kind != int(CTok.EOF) || !lx.cp.prefix || item_due(lx, t))
+    if (tk.kind != int(CTok.EOF) || !lx.cp.prefix || item_due(lx, t)) {
+        lx.unary_end = false
+        return false
+    }
     lx.tok = CLrToken(kind = tk.kind, line = tk.line, col = tk.col, index = t, node = -1)
     lx.at_end = true
     more = false
@@ -1450,7 +1475,6 @@ def c_lr_scan(var lx : CLrLexer) : bool {
     lx.col = tk.col
     var more = false
     return more if (lead_or_end(lx, t, more))
-    lx.unary_end = false
     var stopped = false
     if (decl_scan(lx, t, stopped)) {
         return !stopped
@@ -1502,8 +1526,9 @@ def c_lr_scan(var lx : CLrLexer) : bool {
         n = c_type_name(lx.cp, top == CLrNest.CAST || top == CLrNest.SIZE_TYPE)
         kind = int(CLrTok.TYPE_NAME)
         lx.operand = false
+    } elif (block_brace(lx, t, tk.kind, prev)) {
+        lx.cp.pos++
     } else {
-        lx.unary_end = (lx.operand && is_prefix(tk.kind)) || (tk.kind == int(CTok.RPAREN) && top == CLrNest.CAST)
         after_token(lx, t, tk.kind, prev)
         if (label_due(lx, t, prev)) {
             kind = int(CLrTok.LABEL_NAME)
@@ -1888,7 +1913,7 @@ def c_lr_at_prefix_end(cp : CParser; r : CLrToken) : bool => cp.prefix && cp.uni
 //! parser stops there; in a prefix, the closer its end stands for (`#c-lr-prefix`); else the RD
 //! parser's `expected <what>, got <token>` at the token.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-errors")]
-def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<int>>) : BisonAnswer {
+def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<int>>) : BisonAnswer {  // nolint:STYLE037 - one flat dispatch from the expected set to the RD parser's words
     var inscope want <- invoke(expected)
     var inscope names <- {for (x in want); r.names[x] => true}
     return BisonAnswer(end_input = true) if (key_exists(names, r.names[r.eof]))
@@ -1900,7 +1925,9 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     let tk = p.lexer.cp.unit.toks[idx]
     var what = ""
     var clang = ""
-    if (key_exists(names, "IDENTIFIER") && key_exists(names, "INT_CONSTANT")) {
+    if (r.term == r.eof && key_exists(names, "RBRACE") && top_nest(p.lexer) == CLrNest.BLOCK) {
+        what = "'\}'"
+    } elif (key_exists(names, "IDENTIFIER") && key_exists(names, "INT_CONSTANT")) {
         what = "an expression"
         clang = "expected expression"
     } elif (key_exists(names, "IDENTIFIER")) {

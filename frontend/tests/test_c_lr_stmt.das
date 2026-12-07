@@ -37,12 +37,11 @@ let private ROWS = fixed_array(
     "\{ __attribute__((unused)) __attribute__((unused)); \}", "\{ __attribute__((unused)", "asm(\"\" : \"=r\"(x));",
     "for (_Static_assert(1);;) ;")
 
-// the rows whose forms the statement grammar does not read yet - compound statements, labels,
-// `switch`/`case`/`default`, `for`, asm statements, attributes and pragmas at statements - each
-// asserted to differ
+// the rows whose forms the statement grammar does not read yet - declarations in blocks, `switch`,
+// `case`, `default`, a declaration in `for`, asm statements, attributes and pragmas at statements -
+// each asserted to differ
 let private PENDING = fixed_array(
-    "\{ int a = 1; a++; \{ ; \} T b; \}", "\{\}", "\{ static int s; _Static_assert(1, \"m\"); \}",
-    "\{ goto out; continue; break; return; return a + 1; \}", "\{ x @; \}", "\{ T: x; \}",
+    "\{ int a = 1; a++; \{ ; \} T b; \}", "\{ static int s; _Static_assert(1, \"m\"); \}",
     "switch (x) \{ case 1 ... 3: case (T)4 + sizeof(T): break; default: ; \}", "a: b: default: x;",
     "l: __attribute__((unused)) ;", "\{ l: \}", "\{ l: int y; \}",
     "for (int i = 0, j; ; ) continue;", "for (T x; x; ) ;", "for (auto int i = 0; ; ) ;", "for (register int i = 0; ; ) ;",
@@ -56,7 +55,7 @@ let private PENDING = fixed_array(
     "\{ if (sizeof(enum \{ T \})) ; T x; \}", "if (1) sizeof(enum \{ T \}); else (T)1;",
     "\{ while (sizeof(enum \{ T \})) ; T x; \}", "\{ for (; sizeof(enum \{ T \}); ) ; T x; \}",
     "\{ do ; while (sizeof(enum \{ T \})); T x; \}", "\{ switch (sizeof(enum \{ T \})) ; T x; \}", "goto *p;",
-    "asm goto (\"\" :::: l);", "\{ __label__ a; \}", "\{ int g(void) \{ return 0; \} \}", "\{ __attribute__((x)) x++; \}",
+    "asm goto (\"\" :::: l);", "\{ int g(void) \{ return 0; \} \}", "\{ __attribute__((x)) x++; \}",
     "asm(R\"(nop)\");", "asm(\"\" : \"=r\"(x) : \"r\"(y) : R\"(memory)\");",
     "\{ if (sizeof(enum \{ T \})) ; else if (1) ; T x; \}", "\{ __extension__ __extension__ int x; \}",
     "\{ __attribute__((unused)) __attribute__((unused)); \}", "\{ __attribute__((unused)", "asm(\"\" : \"=r\"(x));",
@@ -69,7 +68,7 @@ let private JUMP_ROWS = fixed_array(
     "goto l @", "continue @", "break @", "return @", "do x; while (y) @", "x @", "if (a) return b; else goto c;",
     "while (a) do return; while (b);", "goto 1;", "return a b;", "l: goto l;", "if (a) l: x; else T: y;",
     "l: m: return;", "do l: x; while (y);", "l: @", "x ? l : m;", "for (;; i++) l: x;", "for (i = 0;;) for (;;) ;",
-    "for (a, b; c; d, e) ;")
+    "for (a, b; c; d, e) ;", "\{ \{ \} if (a) \{ x; \} else \{ l: \{ y; \} \} \}", "while (a) \{ break; \}", "\{ x; @ \}", "\{ x;")
 
 // `p` over `text` with `T` a typedef name, as `test_c_parse_stmt.das` opens it
 def private opened(var p : CParser; text : string) {
