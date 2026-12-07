@@ -124,7 +124,7 @@ is of a body that calls a parameter or of a function-like macro defined outside 
 files. Dumper A's third such case, a call written in the arguments whose `#define` it has not read
 yet, depends on the order it reads definitions in and is not followed.
 
-## 144. An argument its body expands again {#c-macros-object-argument}
+## 144. Calls whose arguments or body Dumper A cannot read {#c-macros-object-argument}
 
 Dumper A counts every node of a candidate spelled from an argument's first token to its last a copy
 of that argument (`converter/macro_sites.das`, `copy_order` in `fits_call`). An argument that is one
