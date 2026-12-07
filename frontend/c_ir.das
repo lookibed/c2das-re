@@ -1609,6 +1609,18 @@ def private declared_parameters(var r : CIr; p : CParser; f : int) {
     }
 }
 
+// the entry statements `opened` put before the statements of `body`'s block where the body was
+// built (`ok`), deleted where it was not
+def private entry_spliced(ok : bool; var opened : array<CirStmt?>; var body : array<CirStmt?>) {
+    if (ok && !empty(opened)) {
+        opened |> push_from(body[0].body)
+        body[0].body <- opened
+    }
+    for (st in opened) {
+        delete_stmt(st)
+    }
+}
+
 [arch(at="ARCHITECTURE_TYPES.md#c-types-order")]
 def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     let n = p.ast.nodes[def_node]
@@ -1674,13 +1686,7 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     r.in_body = true
     ok = ok && statement(r, p, n.d, name, body) && fallthrough_precedes_label(r, p, n.d)
     r.in_body = false
-    if (ok && !empty(opened)) {
-        opened |> push_from(body[0].body)
-        body[0].body <- opened
-    }
-    for (st in opened) {
-        delete_stmt(st)
-    }
+    entry_spliced(ok, opened, body)
     r.in_unavailable = false
     c_types_scope_close(r)
     c_ir_close(r)
