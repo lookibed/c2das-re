@@ -151,13 +151,26 @@ def private unqualified_object(var r : CIr; t : int) : int {
 def private cast_node(var x : CirExpr?; t : int; kind : string; is_explicit : bool = false) : CirExpr? =>
     new CirExpr(e = "cast", t = t, cast_kind = kind, explicit_cast = is_explicit, a = x)
 
+// whether cast `x` converts a C library function's result to the result its redeclaration
+// declares (`finished_call`): its call is typed by the library's result, not its callee's, and
+// clang never sees the cast, so no implicit conversion after it merges into it
+def private library_conversion(r : CIr; x : CirExpr?) : bool {
+    let call = x.a
+    return false if (call == null || call.e != "call" || call.fn == null)
+    let callee = unq(r, call.fn.t)
+    return false if (r.pool[callee].k != "ptr" || r.pool[unq(r, r.pool[callee].to)].k != "func")
+    let declared = unq(r, r.pool[unq(r, r.pool[callee].to)].ret)
+    return r.pool[declared].k == "int" && declared != unq(r, call.t)
+}
+
 //! `x` converted to pool type `t` by an implicit cast of `kind`, as clang's `ImpCastExprToType`:
 //! none when `x` has that type already, the cast `x` is retyped when it is an implicit one of the
-//! same kind (a promotion and the conversion after it are one cast).
+//! same kind (a promotion and the conversion after it are one cast), the conversion of a C library
+//! function's result aside.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-casts")]
 def c_implicit(r : CIr; var x : CirExpr?; t : int; kind : string) : CirExpr? {
     return x if (c_same_type(r, x.t, t))
-    if (x.e == "cast" && !x.explicit_cast && x.cast_kind == kind) {
+    if (x.e == "cast" && !x.explicit_cast && x.cast_kind == kind && !library_conversion(r, x)) {
         x.t = t
         return x
     }
@@ -1873,6 +1886,13 @@ def private library_wrapped(var r : CIr; var p : CParser; sym : int; id : CId; t
     return true
 }
 
+// the C-IR name a reference to `sym` (`id`, spelled `name`) writes: a library function's wrapper
+// for its value (`library_wrapped`), else the name it is bound to
+def private referenced_name(r : CIr; sym : int; id : CId; name : string; callee : bool) : string {
+    let own = empty(id.name) ? name : id.name
+    return !callee && key_exists(r.library_results, sym) ? r.library_wrappers?[sym] ?? own : own
+}
+
 // a reference to identifier `sym` at token `tok`: the variable or function it names, its declared
 // type; a builtin of `BUILTIN_FUNCTIONS` or `VA_BUILTINS`, typed `<builtin fn type>`, only as a `callee`
 def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : bool = false) : CirExpr? {
@@ -1922,9 +1942,7 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     } elif (id.enum_t >= 0) {
         return new CirExpr(e = "enum_ref", t = id.t, enum_t = id.enum_t, item = name, trait_v = uint64(id.enum_v))
     }
-    let own = empty(id.name) ? name : id.name
-    let wrapper = !callee && key_exists(r.library_results, sym) ? r.library_wrappers?[sym] ?? own : own
-    var x = new CirExpr(e = "ref", t = id.builtin ? c_builtin_fn_type(r) : id.t, name = wrapper)
+    var x = new CirExpr(e = "ref", t = id.builtin ? c_builtin_fn_type(r) : id.t, name = referenced_name(r, sym, id, name, callee))
     x.vol = is_volatile(r, id.t)
     // what the object is, by the node (two objects in scope can share a C-IR name), set for every
     // node, so one at a freed node's address never reads that node's

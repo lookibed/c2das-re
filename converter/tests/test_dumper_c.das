@@ -254,9 +254,10 @@ def private matches_native(t : T?; name : string; flags : array<string>) {
     t |> equal(join([for (ln in split(have, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n"), want)
 }
 
-[test(description = "the value of a C library function redeclared with another integer result through Dumper C - an initializer, an assignment, an argument, `&`, a comparison, two values of one function and of two, beside a direct call - is Dumper A's static wrapper: the C-IR Dumper A's byte for byte, the das as the native build", timeout = 600)]
+[test(description = "the value of a C library function redeclared with another integer result through Dumper C - an initializer, an assignment, an argument, `&`, a comparison, two values of one function and of two, beside a direct call - is Dumper A's static wrapper, and a `short` result's conversion is its own cast under the promotion after it: the C-IR Dumper A's byte for byte, the das as the native build", timeout = 600)]
 def test_dumper_c_library_values(t : T?) {
     t |> equal(both_dumpers("converter/tests/fixtures/library_values.c", DumpInputs()), "")
+    t |> equal(both_dumpers("converter/tests/fixtures/p7_libc_redeclared.c", DumpInputs()), "")
     matches_native(t, "library_values")
 }
 

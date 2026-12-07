@@ -61,7 +61,10 @@ A conversion is a `cast` node over its operand, typed by the result. `c_implicit
 one as clang's `ImpCastExprToType` does: none when the operand has the result type already (the
 same pool type, qualifiers included), and when the operand is itself an implicit cast of the same
 kind, that cast is retyped instead of wrapped, so a promotion and the integer conversion after it
-are one `IntegralCast`, while a promotion before an `IntegralToFloating` stays its own cast.
+are one `IntegralCast`, while a promotion before an `IntegralToFloating` stays its own cast. The
+conversion of a C library function's result to its redeclaration's (`ARCHITECTURE_SUBSET.md`
+section 131) is never retyped: clang's tree holds no such cast, Dumper A adds it, and a conversion
+after it is its own cast, as Dumper A writes it.
 
 `c_rvalue` makes a node a value (C11 6.3.2.1), the conversion every context below starts with: a
 function decays (`FunctionToPointerDecay`), an array lvalue decays to a pointer to its element,
