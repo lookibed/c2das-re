@@ -180,7 +180,7 @@ def test_called_parameter(t : T?) {
     t |> equal(marks_of(defs + "#define W2(f, a) ADD1(1 + f(a))\nint h(int i) \{ return W2(g, i); \}"), "binadd W2(g|i)#0 | i @0.1 | g @0.0 | T W2(f,a) main.c:5 [-1,-1] #define W2(f, a) ADD1(1 + f(a))")
     // an argument that starts with a call of a macro defined outside the program, in a body and in the source
     let lib <- [("lib/l.h", "#define LC(c) c\n")]
-    t |> equal(marks_of("#include <l.h>\n" + defs + "#define W(a) ADD1(LC(a))\nint h(int i) \{ return W(i); \}", lib), "binadd W(i)#0 | i @0.0 | T W(a) main.c:6 [1] #define W(a) ADD1(LC(a))")
+    t |> equal(marks_of("#include <l.h>\n" + defs + "#define W(a) ADD1(LC(a))\nint h(int i) \{ return W(i); \}", lib), "binadd W(i)#0 | i @0.0 | T W(a) main.c:6 [-1] #define W(a) ADD1(LC(a))")
     t |> equal(marks_of("#include <l.h>\n" + defs + "#define OUT(e) (e)\nint h(void) \{ return OUT(ADD1(LC(2))); \}", lib), "binadd OUT(ADD1(LC(2)))#0 @0.0 | T OUT(e) main.c:6 [1] #define OUT(e) (e)")
     // an argument in the source that ends with the `)` of such a call, or starts with its name: no copy
     t |> equal(marks_of("#include <l.h>\n" + defs + "#define W(a) ADD1(a)\nint h(void) \{ return W(1 + LC(3)) + W(LC(3) + 1); \}", lib),
@@ -206,7 +206,7 @@ def test_number_in_type(t : T?) {
     t |> equal(marks_of("#define SN(e) ((int) sizeof(e) + 2)\nint arr[3];\nint f(void) \{ return SN(arr); \}"), "binadd SN(arr)#0 | T SN(e) main.c:1 [1] #define SN(e) ((int) sizeof(e) + 2)")
     t |> equal(marks_of("#define P(x) __builtin_constant_p(x)\nstatic int v = P(3) << 4;"), "1 P(3)#0 | T P(x) main.c:1 [1] #define P(x) __builtin_constant_p(x)")
     t |> equal(marks_of("#define AP(f, e) (f(e) + (int) sizeof(int[2]))\nint g(int);\nint h(void) \{ return AP(g, 1); \}"), "binadd AP(g|1)#0 | 1 @0.1 | g @0.0 | T AP(f,e) main.c:1 [-1,-1] #define AP(f, e) (f(e) + (int) sizeof(int[2]))")
-    t |> equal(marks_of("#include <l.h>\n#define SL(e) (LC(e) + (int) sizeof(int[2]))\nint h(int i) \{ return SL(i); \}", [("lib/l.h", "#define LC(c) c\n")]), "binadd SL(i)#0 | i @0.0 | T SL(e) main.c:2 [1] #define SL(e) (LC(e) + (int) sizeof(int[2]))")
+    t |> equal(marks_of("#include <l.h>\n#define SL(e) (LC(e) + (int) sizeof(int[2]))\nint h(int i) \{ return SL(i); \}", [("lib/l.h", "#define LC(c) c\n")]), "binadd SL(i)#0 | i @0.0 | T SL(e) main.c:2 [-1] #define SL(e) (LC(e) + (int) sizeof(int[2]))")
 }
 
 [test(description = "a call whose argument is one object-like expansion its body expands again takes no mark, as Dumper A counts the body's node of that macro a copy of the argument; an argument the body does not name again keeps its marks")]
@@ -234,6 +234,12 @@ def test_body_names_redefined(t : T?) {
     // a header with no guard included twice: each `#define` in it is read twice at one place
     t |> equal(marks_of("#include \"q.h\"\n#include \"q.h\"\nint a(void) \{ return HM(3) + HK; \}\n", [("q.h", "#define HM(x) ((x) + HK)\n#define HK 7\n")]),
                "binadd HM(3)#0 | 3 @0.0 | 7 =HK | 7 =HK | T HM(x) ./q.h:1 [1] #define HM(x) ((x) + HK)")
+}
+
+[test(description = "a parameter whose count meets a call of a function-like macro defined outside the program's files is not counted, as Dumper A gives up there: in the body, or through a macro the body calls with it")]
+def test_uses_meet_system_call(t : T?) {
+    let lib = [("lib/l.h", "#define LMAX(a, b) ((a) > (b) ? (a) : (b))\n")]
+    t |> equal(marks_of("#include <l.h>\n#define BIG(a, b) (LMAX(a, b) + 0)\n#define BIG2(a, b) (BIG(a, 1) + (b))\nint f(int i, int j) \{ return BIG2(i, j) + BIG(j, i); \}", lib), "binadd BIG2(i|j)#0 | binadd BIG(a|1)#1 | i @0.0 @1.0 | 1 @1.1 | i @0.0 @1.0 | 1 @1.1 | j @0.1 | binadd BIG(j|i)#2 | j @2.0 | i @2.1 | j @2.0 | i @2.1 | T BIG2(a,b) main.c:3 [-1,1] #define BIG2(a, b) (BIG(a, 1) + (b)) | T BIG(a,b) main.c:2 [-1,-1] #define BIG(a, b) (LMAX(a, b) + 0)")
 }
 
 [test(description = "the own headers' macros and expansions written in them take no mark; a node the builder drops keeps none, so the table leaves its macro out and a copy of it is dropped; a unit read with no macro expansion has no marks")]

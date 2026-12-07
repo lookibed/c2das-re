@@ -701,8 +701,58 @@ def private each_node_of(var tu : CirTu; on_expr : block<(var x : CirExpr?) : vo
     }
 }
 
+// whether the count of parameter `k` of macro `m` meets a call of a function-like macro defined
+// outside the program's files, as Dumper A's `occurrences` gives up there: one in the body outside
+// a called parameter's group, or one met by an argument naming the parameter of a macro the body calls
+[arch(at="ARCHITECTURE_MACROS.md#c-macros-table")]
+def private meets_system_call(var r : CTypes; unit : CUnit; m, k, depth : int) : bool {
+    let pp & = unsafe(unit.pp)
+    let mac & = unsafe(pp.macros[m])
+    return false if (depth > 16 || k >= length(mac.params))
+    let hi = mac.first + mac.count
+    var j = mac.first
+    while (j < hi) {
+        let h & = unsafe(pp.macro_body[j])
+        let called = h.kind == int(PpTok.IDENTIFIER) && j + 1 < hi && pp.macro_body[j + 1].kind == int(PpTok.LPAREN)
+        if (!called) {
+            j++
+            continue
+        }
+        return true if (calls_system(r, unit, h, pp.macro_body[j + 1]))
+        let param = find_index(mac.params, h.sym) >= 0
+        let callee = param ? -1 : (pp.macro_of?[h.sym] ?? -1)
+        let follows = callee >= 0 && callee != m && pp.macros[callee].function_like
+        if (!param && !follows) {
+            j++
+            continue
+        }
+        // the group the call opens: its `)` and, per argument, whether it names parameter `k`
+        var close = j + 1
+        var nest = 0
+        var arg = 0
+        var named = false
+        while (close < hi) {
+            let kind = pp.macro_body[close].kind
+            nest += kind == int(PpTok.LPAREN) ? 1 : kind == int(PpTok.RPAREN) ? -1 : 0
+            let ends = nest == 0 || (nest == 1 && kind == int(PpTok.COMMA))
+            named ||= kind == int(PpTok.IDENTIFIER) && pp.macro_body[close].sym == mac.params[k]
+            if (ends) {
+                return true if (follows && named && meets_system_call(r, unit, callee, arg, depth + 1))
+                arg++
+                named = false
+            }
+            break if (nest == 0)
+            close++
+        }
+        // a called parameter's group is not looked into; a called macro's arguments are
+        j = param ? close + 1 : j + 1
+    }
+    return false
+}
+
 // the `macros` entry of the record's macro `m`
-def private table_entry(unit : CUnit; var pp : Preprocessor; m : int) : CirMacro {
+[arch(at="ARCHITECTURE_MACROS.md#c-macros-table")]
+def private table_entry(var r : CTypes; unit : CUnit; var pp : Preprocessor; m : int) : CirMacro {
     var inscope text : array<uint8>
     pp_macro_text(pp, m, text)
     var entry = CirMacro(name = pp_name(pp, pp.macros[m].name), file = c_file_name(unit, pp.files[pp.macros[m].file].name), line = pp.macros[m].line,
@@ -710,7 +760,7 @@ def private table_entry(unit : CUnit; var pp : Preprocessor; m : int) : CirMacro
     let params := pp.macros[m].params
     for (k, sym in count(), params) {
         entry.params |> push(pp_name(pp, sym))
-        entry.uses |> push(pp_macro_uses(pp, m, k))
+        entry.uses |> push(meets_system_call(r, unit, m, k, 0) ? -1 : pp_macro_uses(pp, m, k))
     }
     return <- entry
 }
@@ -749,10 +799,10 @@ def private placed_uses(mk : CMacroMarks; pp : Preprocessor; var nb : Numbering;
 
 // use `u`'s `m`, the record's macro, as its index in the unit's table, the entry added at its
 // first use, and its site as the next number at its first use
-def private number_use(var tu : CirTu; var pp : Preprocessor; unit : CUnit; var nb : Numbering; var u : CirMacroUse) {
+def private number_use(var r : CTypes; var pp : Preprocessor; unit : CUnit; var nb : Numbering; var u : CirMacroUse) {
     if (!key_exists(nb.macro_of, u.m)) {
-        nb.macro_of[u.m] = length(tu.macros)
-        tu.macros |> emplace(table_entry(unit, pp, u.m))
+        nb.macro_of[u.m] = length(r.tu.macros)
+        r.tu.macros |> emplace(table_entry(r, unit, pp, u.m))
     }
     u.m = nb.macro_of?[u.m] ?? -1
     if (!key_exists(nb.site_of, u.site)) {
@@ -775,7 +825,7 @@ def c_macros_close(var r : CTypes; var p : CParser) {
     each_node_of(r.tu, $(var x : CirExpr?) {
         placed_uses(r.macro_marks, p.unit.pp, nb, x.fn_macro)
         for (u in x.fn_macro) {
-            number_use(r.tu, p.unit.pp, p.unit, nb, u)
+            number_use(r, p.unit.pp, p.unit, nb, u)
         }
         if (!empty(x.macro_args)) {
             var kept <- [for (a in x.macro_args); CirMacroArg(site = nb.site_of?[a.site] ?? -1, k = a.k); where key_exists(nb.site_of, a.site)]
@@ -785,7 +835,7 @@ def c_macros_close(var r : CTypes; var p : CParser) {
     }, $(var st : CirStmt?) {
         placed_uses(r.macro_marks, p.unit.pp, nb, st.fn_macro)
         for (u in st.fn_macro) {
-            number_use(r.tu, p.unit.pp, p.unit, nb, u)
+            number_use(r, p.unit.pp, p.unit, nb, u)
         }
     })
 }

@@ -53,7 +53,10 @@ its expression's.
 `c_macros_close` walks the finished unit in the order of its text - a declaration's initializer,
 then its body, a statement before its expressions - and numbers what the nodes kept: each macro an
 expansion uses enters `macros` at its first use, with its name, parameters, file and line, the
-one-line text `pp_macro_text` gives and the uses `pp_macro_uses` counts once the unit is read; each
+one-line text `pp_macro_text` gives and the uses `pp_macro_uses` counts once the unit is read, -1
+where the count meets a call of a function-like macro defined outside the program's files, as
+Dumper A's `occurrences` gives up there: in the body outside a called parameter's group, or
+through a macro the body calls with the parameter in that argument (`meets_system_call`); each
 site takes the next number at its first use, and a copy whose site no node kept is dropped. A node
 the builder built and dropped (a folded constant, a `sizeof` operand, an array's size) leaves no
 mark, so its macro enters no table.
