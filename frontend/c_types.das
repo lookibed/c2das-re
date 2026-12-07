@@ -237,6 +237,7 @@ struct CMacroMarks {
     kinds : array<int>                      //!< per call: `C_MARK_FN`, `C_MARK_OBJECT` or 0, the C-IR names none; -1 not asked yet
     sites : int
     site_call : array<int>                  //!< per site id handed out, the call whose run took it
+    unknown : table<int; bool>              //!< per call asked, whether Dumper A knows no leaves of its expansion
     spans : array<int2>                     //!< the stretch of each expression being built, its first and last token, the innermost last
     named : array<int>                      //!< per expression being built, the outermost object-like call it takes the name of, -1 for none
     named_in : array<int>                   //!< per expression being built, that call or the one an expression around it took

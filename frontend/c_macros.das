@@ -198,6 +198,7 @@ def c_macros_open(var r : CTypes; var p : CParser) {
     mk.named |> clear()
     mk.named_in |> clear()
     mk.site_call |> clear()
+    mk.unknown |> clear()
     mk.sites = 0
     return if (p.unit.pp.expansion == null)
     var pp & = unsafe(p.unit.pp)
@@ -356,6 +357,63 @@ def private spells_body(p : CParser; lo, hi, m : int) : bool {
         && last.spelled == PpSpelled.body && last.at == p.unit.pp.macro_body[mac.first + mac.count - 1].at)
 }
 
+// whether node `n` of the parse, or one under it, is a number written where clang's tree has no
+// expression node: under a type name, a `typeof` or an array declarator's size
+def private number_hidden(p : CParser; n : int; hidden : bool) : bool {
+    return false if (n < 0)
+    let node & = unsafe(p.ast.nodes[n])
+    let kind = node.kind
+    let in_type = hidden || kind == CNode.TYPE_NAME || kind == CNode.SPEC_TYPEOF_EXPR || kind == CNode.SPEC_TYPEOF_TYPE
+    return true if (in_type && (kind == CNode.INT || kind == CNode.FLOAT))
+    let roles = NODE_FORMS[int(kind)]._1
+    for (f, child in range(1, 5), fixed_array(node.a, node.b, node.c, node.d)) {
+        let role = character_at(roles, f)  // nolint:PERF002 - a five-character roles string
+        continue if (role != 'n' && role != 'l')
+        let below = in_type || (kind == CNode.D_ARRAY && f == 2)
+        var at = child
+        while (at >= 0) {
+            return true if (number_hidden(p, at, below))
+            at = role == 'l' ? p.ast.nodes[at].next : -1
+        }
+    }
+    return false
+}
+
+// whether the body of function-like macro `m` calls a parameter (a parameter followed by `(`)
+def private calls_parameter(pp : Preprocessor; m : int) : bool {
+    let mac & = unsafe(pp.macros[m])
+    for (i in range(mac.first, mac.first + mac.count - 1)) {
+        let h & = unsafe(pp.macro_body[i])
+        return true if (h.kind == int(PpTok.IDENTIFIER) && find_index(mac.params, h.sym) >= 0 && pp.macro_body[i + 1].kind == int(PpTok.LPAREN))
+    }
+    return false
+}
+
+// whether Dumper A knows no leaves of call `call`'s expansion, which passes every candidate: the
+// call or one nested in it is of a body that calls a parameter or of a function-like macro defined
+// outside the program's files
+[arch(at="ARCHITECTURE_MACROS.md#c-macros-numbers")]
+def private leaves_unknown(var r : CTypes; unit : CUnit; call : int) : bool {
+    if (!key_exists(r.macro_marks.unknown, call)) {
+        let pp & = unsafe(unit.pp)
+        var found = false
+        for (i in range(length(pp.expansion.calls))) {
+            var up = i
+            while (up >= 0 && up != call) {
+                up = enclosing(pp, up)
+            }
+            let mac & = unsafe(pp.macros[pp.expansion.calls[i].macro])
+            continue if (up != call || !mac.function_like)
+            if (mac.file < 0 || !c_in_program(r, unit, pp.files[mac.file].name) || calls_parameter(pp, pp.expansion.calls[i].macro)) {
+                found = true
+                break
+            }
+        }
+        r.macro_marks.unknown[call] = found
+    }
+    return r.macro_marks.unknown?[call] ?? false
+}
+
 //! The function-like expansions node `n` (a statement, or an expression whose own marks go before
 //! its inner node's) is whole, outermost first, into `uses`; and the object-like macro an expression
 //! is the whole expansion of, its ends spelled by the body's, the outermost such one, into `name`.
@@ -365,11 +423,18 @@ def private whole_of(var r : CTypes; var p : CParser; n : int; var uses : array<
     let node = p.ast.nodes[n]
     return if (!mk.on || node.last < node.tok)
     var pp & = unsafe(p.unit.pp)
+    // -1 not asked yet
+    var hidden = -1
     get(mk.by_span, span_key(node.tok, node.last)) $(list) {
         for (at in list) {
             let call = mk.runs[at].call
             if (mk.kinds[call] == C_MARK_FN) {
-                uses |> emplace(macro_use(mk, pp, at))
+                if (hidden < 0) {
+                    hidden = number_hidden(p, n, false) ? 1 : 0
+                }
+                if (hidden == 0 || leaves_unknown(r, p.unit, call)) {
+                    uses |> emplace(macro_use(mk, pp, at))
+                }
             } elif (empty(name) && spells_body(p, node.tok, node.last, pp.expansion.calls[call].macro)) {
                 name = pp_name(pp, pp.macros[pp.expansion.calls[call].macro].name)
             }

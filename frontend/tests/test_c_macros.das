@@ -184,6 +184,21 @@ def test_called_parameter(t : T?) {
     t |> equal(marks_of("#include <l.h>\n" + defs + "#define OUT(e) (e)\nint h(void) \{ return OUT(ADD1(LC(2))); \}", lib), "binadd OUT(ADD1(LC(2)))#0 @0.0 | T OUT(e) main.c:6 [1] #define OUT(e) (e)")
 }
 
+[test(description = "a call takes no node when a number of its expansion is written in a type - a type name, a `typeof`, an array's size - where clang writes no literal node, as Dumper A finds each number of the expansion under the node; a call whose leaves are not known - a body calling a parameter, a macro defined outside the program - is exempt")]
+def test_number_in_type(t : T?) {
+    t |> equal(marks_of("#define SZ(e) ((int) sizeof(typeof(e)[2]))\nint arr[3];\nint f(void) \{ return SZ(arr[0]); \}"), "")
+    t |> equal(marks_of("#define S(T) \{ typedef T U; x = x * 10 + (long) sizeof(typeof((U) -1)); \}\nlong x;\nvoid f(void) \{ S(short) \}"), "")
+    t |> equal(marks_of("#define AL(e) ((e) + (int) _Alignof(char[4]))\nint f(int i) \{ return AL(i); \}"), "")
+    t |> equal(marks_of("#define CL(e) ((e) + ((int[2]) \{ 7, 8 \})[1])\nint f(int i) \{ return CL(i); \}"), "")
+    t |> equal(marks_of("#define DA(e) \{ int v[2]; v[0] = (e); x = v[0]; \}\nint x;\nvoid f(int i) \{ DA(i) \}"), "")
+    // the call nested in a call that takes no node takes none either
+    t |> equal(marks_of("#define SQ(x) ((x) * (x))\n#define NS(e) (SQ(e) + (int) sizeof(int[2]))\nint f(int i) \{ return NS(i); \}"), "")
+    t |> equal(marks_of("#define SN(e) ((int) sizeof(e) + 2)\nint arr[3];\nint f(void) \{ return SN(arr); \}"), "binadd SN(arr)#0 | T SN(e) main.c:1 [1] #define SN(e) ((int) sizeof(e) + 2)")
+    t |> equal(marks_of("#define P(x) __builtin_constant_p(x)\nstatic int v = P(3) << 4;"), "1 P(3)#0 | T P(x) main.c:1 [1] #define P(x) __builtin_constant_p(x)")
+    t |> equal(marks_of("#define AP(f, e) (f(e) + (int) sizeof(int[2]))\nint g(int);\nint h(void) \{ return AP(g, 1); \}"), "binadd AP(g|1)#0 | 1 @0.1 | g @0.0 | T AP(f,e) main.c:1 [-1,-1] #define AP(f, e) (f(e) + (int) sizeof(int[2]))")
+    t |> equal(marks_of("#include <l.h>\n#define SL(e) (LC(e) + (int) sizeof(int[2]))\nint h(int i) \{ return SL(i); \}", [("lib/l.h", "#define LC(c) c\n")]), "binadd SL(i)#0 | i @0.0 | T SL(e) main.c:2 [1] #define SL(e) (LC(e) + (int) sizeof(int[2]))")
+}
+
 [test(description = "the own headers' macros and expansions written in them take no mark; a node the builder drops keeps none, so the table leaves its macro out and a copy of it is dropped; a unit read with no macro expansion has no marks")]
 def test_left_out(t : T?) {
     t |> equal(marks_of("#include <l.h>\nint f(int a) \{ return LSQ(a) + LN; \}", [("lib/l.h", "#define LSQ(x) ((x) * (x))\n#define LN 7\n")]), "")

@@ -104,3 +104,17 @@ of a group such a name opens; a parameter alone is followed into the enclosing c
 In `#define APPLY3(f, x) (ADD1(f(x)) + ADD1(f(0)))` neither `ADD1` is marked; `ADD1((f)(x))`
 starts with `(` and ends with the `)` of `(x)` after `)`, so it keeps its marks. An argument read
 from the pooled text counts as spelled.
+
+## 143. A number in a type {#c-macros-numbers}
+
+Dumper A takes a node for a function-like expansion only when each number token of the expansion
+is a literal node under it in clang's tree (`converter/macro_sites.das`, `holds_leaves`), and clang
+writes no expression node for a number in a type: a type name (a cast's, `sizeof`'s, `_Alignof`'s,
+a compound literal's), a `typeof` and an array declarator's size. `whole_of` reads the parse tree
+`p.ast`, which keeps every operand before folding as clang's tree does, and gives no use to a node
+with a number under one of these (`number_hidden`): `sizeof(typeof(e)[2])`, `(int[2]) { 7, 8 }`. A
+call nested in it then has no encloser (section 141). Dumper A passes every candidate when it knows
+no leaves of the expansion, and so does `whole_of` (`leaves_unknown`): the call or one nested in it
+is of a body that calls a parameter or of a function-like macro defined outside the program's
+files. Dumper A's third such case, a call written in the arguments whose `#define` it has not read
+yet, depends on the order it reads definitions in and is not followed.
