@@ -267,6 +267,12 @@ def test_dumper_c_pretty_function_types(t : T?) {
     matches_native(t, "pretty_function_types")
 }
 
+[test(description = "`__PRETTY_FUNCTION__` through Dumper C prints typedef names as clang does - a typedef of a qualified type, a qualifier written again over it, a typedef of an array as an adjusted parameter, under a pointer and a qualifier, of two dimensions and through a second typedef, a typedef of a function type adjusted, `restrict` over a typedef - the C-IR Dumper A's byte for byte, the output the native build's (clang 22.1.8: s14 fixture, probes y2, y7)", timeout = 600)]
+def test_dumper_c_pretty_function_typedefs(t : T?) {
+    t |> equal(both_dumpers("converter/tests/fixtures/pretty_function_typedefs.c", DumpInputs()), "")
+    matches_native(t, "pretty_function_typedefs")
+}
+
 [test(description = "a C library function clang declares no builtin of (`atoi`) redeclared without a prototype with another integer result - `short`, `char`, `unsigned char`, `unsigned short`, `long long` - beside `strlen` and `abs`, which clang does declare, given the same narrower and wider results: the call's value converted from the library's result as the native build reads it, in an initializer, an assignment, an argument, a return, an expression, a comparison and an ignored call; the C-IR Dumper A's byte for byte, the output the native build's (clang 22.1.8 native: s13 probes l09, n1-n4, n6)", timeout = 1800)]
 def test_dumper_c_library_results(t : T?) {
     for (name in fixed_array("library_results_short", "library_results_char", "library_results_uchar", "library_results_ushort", "library_results_wide")) {

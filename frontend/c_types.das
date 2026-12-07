@@ -98,6 +98,8 @@ struct CTypes {
     unqualified : array<int>        //!< per pool type, its canonical type without qualifiers: every part canonical, no typedef or `typeof` entry
     sugar_of : array<int>           //!< per pool type, the typedef name's symbol of a typedef entry, `C_SUGAR_TYPEOF` for a `typeof` entry, -1 for any other
     written : array<int>            //!< per pool type, the type a typedef or `typeof` entry names or a qualified type qualifies, as written; -1 for any other
+    spelled_over : array<int>       //!< per pool type, the typedef entry a qualifier is written over where `written` does not keep it (`c_spelled_qualified`); -1 for any other
+    spelled_quals : array<int>      //!< per pool type with a `spelled_over`, the qualifiers written over that typedef name
     typedefs : table<int; int>      //!< a typedef name's symbol to the pool type it names
     untyped : table<int; string>    //!< a library typedef name the builder does not type, and why
     typedef_aligns : table<int; int2>   //!< a typedef name whose type an `aligned` typedef names to `c_typedef_alignment`'s answer for it
@@ -222,6 +224,8 @@ def private clear_pool(var b : CTypes) {
     b.unqualified |> clear()
     b.sugar_of |> clear()
     b.written |> clear()
+    b.spelled_over |> clear()
+    b.spelled_quals |> clear()
 }
 
 //! Open the builder over the dialect `target`, with an empty table; a declaration in a file whose
@@ -419,6 +423,8 @@ def private push_entry(var b : CTypes; quals, unqualified, sugar_of, written : i
     b.unqualified |> push(unqualified)
     b.sugar_of |> push(sugar_of)
     b.written |> push(written)
+    b.spelled_over |> push(-1)
+    b.spelled_quals |> push(0)
 }
 
 // the pool type of composite `t` with each part canonical; -1 when every part already is
@@ -519,6 +525,28 @@ def c_qualified(var b : CTypes; t, q : int) : int {
     b.pool |> emplace(copy)
     b.pool_index[key] = idx
     push_entry(b, all, b.unqualified[base], -1, base)
+    return idx
+}
+
+//! Pool type `t`, a typedef entry, with qualifiers `q` written over its name: `c_qualified`'s type,
+//! but its own entry where that type keeps no such spelling, `spelled_over` and `spelled_quals`
+//! holding the name and the written qualifiers: a qualifier over a typedef of an array type, which
+//! goes into the element, and one the typedef's type already carries (`const CI`, `CI` itself).
+[arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-sugar")]
+def c_spelled_qualified(var b : CTypes; t, q : int) : int {
+    let qualified = c_qualified(b, t, q)
+    let lost = b.pool[t].k == "array" || (b.quals[t] & q) != 0
+    return qualified if (q == 0 || b.sugar_of[t] < 0 || !lost)
+    let key = "qs{q}:{t}"
+    let known = b.pool_index?[key] ?? -1
+    return known if (known >= 0)
+    let idx = length(b.pool)
+    var copy := b.pool[qualified]
+    b.pool |> emplace(copy)
+    b.pool_index[key] = idx
+    push_entry(b, b.quals[qualified], b.unqualified[qualified], -1, qualified == t ? t : b.written[qualified])
+    b.spelled_over[idx] = t
+    b.spelled_quals[idx] = q
     return idx
 }
 
@@ -2279,7 +2307,7 @@ def c_specifier_type(var b : CTypes; var p : CParser; specs : int) : int {
         at = n.next
     }
     return -1 if (!c_plain_attributes(b, p, specs, false, b.mode_applied))
-    return c_qualified(b, named >= 0 ? named : builtin_type(b, set), qualifiers_of(p, specs))
+    return named >= 0 ? c_spelled_qualified(b, named, qualifiers_of(p, specs)) : c_qualified(b, builtin_type(b, set), qualifiers_of(p, specs))
 }
 
 //! The pool type of declaration specifiers `specs` whose first declarator `d` stands at size site

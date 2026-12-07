@@ -2131,8 +2131,8 @@ def private function_name(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
     if (!empty(r.id_marks) && r.fn_def >= 0) {
         text = c_spelling(p.unit, node.a) == "__PRETTY_FUNCTION__" ? pretty_signature(r, p) : r.fn_name
         if (empty(text)) {
-            c_refuse(r, p, node.tok, "'__PRETTY_FUNCTION__' of a function whose signature spells a typedef name, `typeof`, a function type or a record body",
-                     ", the pool keeping no such spelling")
+            c_refuse(r, p, node.tok, "'__PRETTY_FUNCTION__' of a function whose signature spells `typeof`, a function type or a record body",
+                     ", the pool keeping no `typeof` text, no prototype flag and no record body's place")
             return null
         }
     }
@@ -2155,7 +2155,7 @@ def private function_name(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
 def private pretty_signature(var r : CIr; var p : CParser) : string {
     let n = p.ast.nodes[r.fn_def]
     for (t in range(n.tok, p.ast.nodes[n.d].tok)) {
-        return "" if (typed_unprinted(r, p.unit.toks[t]))
+        return "" if (typed_unprinted(p.unit.toks[t]))
     }
     let f = c_name_function(p.ast, p.ast.nodes[n.b].a)
     assume fn = r.pool[r.fn_type]
@@ -2173,13 +2173,8 @@ def private pretty_signature(var r : CIr; var p : CParser) : string {
 }
 
 // whether token `tok` of a signature spells what the printer does not print as clang does: `typeof`,
-// a record body, or a typedef name of an array type, of a qualified type (`const` over it may be
-// dropped in the pool) or of msvc's `va_list`
-def private typed_unprinted(r : CIr; tok : CToken) : bool {
-    return true if (tok.kind == int(CTok.TYPEOF) || tok.kind == int(CTok.LBRACE))
-    let named = tok.sym >= 0 ? r.typedefs?[tok.sym] ?? -1 : -1
-    return named >= 0 && (r.pool[named].k == "array" || r.quals[named] != 0)
-}
+// whose text the pool does not keep, or a record body, which clang prints by its place
+def private typed_unprinted(tok : CToken) : bool => tok.kind == int(CTok.TYPEOF) || tok.kind == int(CTok.LBRACE)
 
 // parameter `i` of pool type `q` as declared: the declared type itself where it is no array or
 // function (its typedef names and qualifiers as written), else `q` with the declaration's
@@ -2194,8 +2189,23 @@ def private declared_as(var r : CIr; q, i : int) : int {
 // the typedef name pool type `t` is printed by: its own, or the one a qualified entry is written
 // over; -1 for none
 def private printed_name(r : CIr; t : int) : int {
-    let base = r.sugar_of[t] == -1 && r.written[t] >= 0 ? r.written[t] : t
+    return r.sugar_of[r.spelled_over[t]] if (r.spelled_over[t] >= 0)
+    let base = printed_base(r, t)
     return r.sugar_of[base] >= 0 ? r.sugar_of[base] : -1
+}
+
+// the entry pool type `t` is written over: a qualified entry's base, else `t`
+def private printed_base(r : CIr; t : int) : int => r.sugar_of[t] == -1 && r.written[t] >= 0 ? r.written[t] : t
+
+// the qualifiers written over pool type `t`'s spelling, its base `base`: `spelled_quals` where it has
+// them, a qualified entry's own less its base's, none for a typedef entry, whose target's they are
+def private written_quals(r : CIr; t, base : int) : int {
+    if (r.spelled_over[t] >= 0) {
+        return r.spelled_quals[t]
+    } elif (base != t) {
+        return r.quals[t] & ~r.quals[base]
+    }
+    return r.sugar_of[t] == -1 ? r.quals[t] : 0
 }
 
 //! Pool type `t` declaring `inner` as clang's type printer writes it: a typedef name by its name
@@ -2205,11 +2215,12 @@ def private printed_name(r : CIr; t : int) : int {
 //! tighter; `?` in the text for a function type
 [arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-print")]
 def c_type_print(r : CIr; var p : CParser; t : int; inner : string) : string {
-    let base = r.sugar_of[t] == -1 && r.written[t] >= 0 ? r.written[t] : t
-    let q = r.quals[t] & ~(base != t ? r.quals[base] : 0)
+    let over = r.spelled_over[t]
+    let base = over >= 0 ? over : printed_base(r, t)
+    let q = written_quals(r, t, base)
     let words <- [for (w in [(C_CONST, "const"), (C_VOLATILE, "volatile"), (C_RESTRICT, "restrict")]); w._1; where(q & w._0) != 0]
     let quals = join(words, " ")
-    let name = printed_name(r, t)
+    let name = over >= 0 ? r.sugar_of[over] : printed_name(r, t)
     let va = r.sugar_of[base] == C_SUGAR_VA_LIST
     assume ty = r.pool[t]
     let plain = name < 0 && !va

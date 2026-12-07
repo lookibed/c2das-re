@@ -18,7 +18,11 @@ written, `CTypes.sugar_of` what names it (-1 for any other entry). A pointer, an
 function whose parts are not all canonical is an entry of its own, keyed by its parts as written. A
 qualified type's entry is keyed by its base as written, which `written` holds, so `const T` keeps
 `T`; an array's qualifiers still go to its element, and a function type's parameters drop their
-qualifiers, a parameter with none kept as written.
+qualifiers, a parameter with none kept as written. Where specifiers write a qualifier over a typedef
+name that this loses - one over a typedef of an array, or one the typedef's type already carries
+(`const CI`, else `CI` itself) - `c_spelled_qualified` makes an entry of its own, a copy of the
+qualified type with its `written`, its `CTypes.spelled_over` the typedef entry and its
+`CTypes.spelled_quals` the qualifiers written, which only the printer reads.
 
 `CTypes.unqualified` of every entry is its canonical type without qualifiers, every part
 canonical, so a test of type identity through `unqualified` takes a sugared type for its canonical
@@ -69,8 +73,9 @@ table holds a pointer for, so `ap[0]` is written with `0` as the base and `ap` a
 ## 135. Printing a type as clang does {#c-types-print}
 
 `c_type_print` (`c_exprs.das`) writes a pool type around a declarator text as clang's type
-printer does, reading the entries as written: a typedef entry is its name, after the qualifiers
-written over it (a qualified entry's qualifiers less its base's: `const T`, `restrict IP`), with
+printer does, reading the entries as written: a typedef entry is its name without its target's
+qualifiers, after the qualifiers written over it (a qualified entry's qualifiers less its base's:
+`const T`, `restrict IP`; an entry's `spelled_quals` over its `spelled_over`: `const CI`, `const A`), with
 no parentheses around a pointer to it (`F *` for a typedef of a function type); msvc's
 `__builtin_va_list` entry is that name and linux's `va_list` record `struct __va_list_tag`; a
 pointer, an array and a parenthesised declarator are printed from the entry's parts as written
@@ -78,7 +83,6 @@ pointer, an array and a parenthesised declarator are printed from the entry's pa
 carries no spelling. A function type is `?`, the pool
 keeping no prototype flag. `__PRETTY_FUNCTION__` (`ARCHITECTURE_SUBSET.md` section 128) prints the
 result type as written and each parameter by its declaration's type, an array or function
-parameter by its adjusted type with the declaration's qualifiers. Two typedef names the pool does
-not keep as written are refused before printing, besides `typeof` and a record body: one of an
-array type (a qualifier over it goes into the canonical element, dropping the name) and one of a
-qualified type (a qualifier written over it gives the entry itself).
+parameter by its adjusted type with the declaration's qualifiers (`buf8 b` is `byte *`). A
+signature spelling `typeof` (the pool keeps no text of it) or a record body (clang prints its place)
+is refused before printing.
