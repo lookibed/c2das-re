@@ -65,3 +65,19 @@ read of a type that holds it (a pointer to a function taking one) likewise (`unq
 `c_exprs.das`), pointer arithmetic by its pointer operand's type, a null pointer
 constant compared with it is converted to that type. A subscript's base is the operand Dumper A's
 table holds a pointer for, so `ap[0]` is written with `0` as the base and `ap` as the index.
+
+## 135. Printing a type as clang does {#c-types-print}
+
+`c_type_print` (`c_exprs.das`) writes a pool type around a declarator text as clang's type
+printer does, reading the entries as written: a typedef entry is its name, after the qualifiers
+written over it (a qualified entry's qualifiers less its base's: `const T`, `restrict IP`), with
+no parentheses around a pointer to it (`F *` for a typedef of a function type); msvc's
+`__builtin_va_list` entry is that name and linux's `va_list` record `struct __va_list_tag`; a
+pointer, an array and a parenthesised declarator are printed from the entry's parts as written
+(`T (*)[2]`, `T *const`); any other type by its keyword or tag. A function type is `?`, the pool
+keeping no prototype flag. `__PRETTY_FUNCTION__` (`ARCHITECTURE_SUBSET.md` section 128) prints the
+result type as written and each parameter by its declaration's type, an array or function
+parameter by its adjusted type with the declaration's qualifiers. Two typedef names the pool does
+not keep as written are refused before printing, besides `typeof` and a record body: one of an
+array type (a qualifier over it goes into the canonical element, dropping the name) and one of a
+qualified type (a qualifier written over it gives the entry itself).

@@ -72,12 +72,12 @@ Dumper A writes 4 for both where clang has the real record's, and fails the memb
 
 `__func__`, `__FUNCTION__` and `__PRETTY_FUNCTION__` are clang's predefined arrays, a string
 literal typed `const char[N]`: the first two hold the enclosing function's C name, the third its
-signature as clang prints it (`pretty_signature`) - the result type around the name and the
-parameter types, each as its declaration qualifies it, an array parameter adjusted to a pointer,
-`(void)` for a prototype with none, `()` for no prototype or an old-style definition, `, ...` for a
-variadic one. The pool keeps no typedef name, `typeof` or record body, nor a function type's
-prototype, so a definition whose tokens before its body spell one of them, or whose signature holds
-a function type, has its `__PRETTY_FUNCTION__` refused. Outside a function each is the empty
+signature as clang prints it (`pretty_signature`, `ARCHITECTURE_TYPES_SUGAR.md` section 135) - the
+result type around the name and the parameter types, each as declared, typedef names as written,
+an array parameter adjusted to a pointer, `(void)` for a prototype with none, `()` for no
+prototype or an old-style definition, `, ...` for a variadic one. A definition whose tokens before
+its body spell `typeof`, a record body or a typedef name section 135 does not print, or whose
+signature holds a function type, has its `__PRETTY_FUNCTION__` refused. Outside a function each is the empty
 array, as clang has it.
 
 ## 129. The `mode` attribute {#c-subset-mode}

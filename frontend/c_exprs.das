@@ -2092,60 +2092,87 @@ def private function_name(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
 }
 
 // the signature of the function being read as clang's `__PRETTY_FUNCTION__` prints it: its result
-// type around its C name and parameter types; "" where the definition's tokens before its body
-// spell what the pool does not keep (a typedef name, `typeof`, a record body) or a part is a
-// function type, whose prototype the pool does not keep either
+// type around its C name and parameter types, typedef names as written; "" where the definition's
+// tokens before its body spell what the pool does not print as clang does (`typed_unprinted`) or a
+// part is a function type, whose prototype the pool does not keep
 [arch(at="ARCHITECTURE_SUBSET.md#c-subset-func-name")]
-def private pretty_signature(var r : CIr; p : CParser) : string {
+def private pretty_signature(var r : CIr; var p : CParser) : string {
     let n = p.ast.nodes[r.fn_def]
     for (t in range(n.tok, p.ast.nodes[n.d].tok)) {
-        let tok = p.unit.toks[t]
-        return "" if (tok.kind == int(CTok.TYPEOF) || tok.kind == int(CTok.LBRACE) || tok.sym >= 0 && key_exists(r.typedefs, tok.sym))
+        return "" if (typed_unprinted(r, p.unit.toks[t]))
     }
     let f = c_name_function(p.ast, p.ast.nodes[n.b].a)
-    assume fn = r.pool[r.unqualified[r.fn_type]]
+    assume fn = r.pool[r.fn_type]
     var params = ""
     if (p.ast.nodes[f].op == 2 || p.ast.nodes[f].op == 0 && p.ast.nodes[f].b < 0) {
         params = ""
     } elif (empty(fn.params) && !fn.variadic) {
         params = "void"
     } else {
-        params = join([for (q, i in fn.params, count()); clang_type_text(r, declared_as(r, q, i), "")], ", ")
+        params = join([for (q, i in fn.params, count()); c_type_print(r, p, declared_as(r, q, i), "")], ", ")
         params += fn.variadic ? (empty(fn.params) ? "..." : ", ...") : ""
     }
-    let text = clang_type_text(r, fn.ret, "{r.fn_name}({params})")
+    let text = c_type_print(r, p, fn.ret, "{r.fn_name}({params})")
     return find(text, "?") >= 0 ? "" : text
 }
 
-// parameter `i` of pool type `q` with the qualifiers its declaration gives it, which clang prints
-def private declared_as(var r : CIr; q, i : int) : int {
-    let declared = i < length(r.fn_params) ? r.fn_params[i] : -1
-    return declared < 0 ? q : c_qualified(r, q, r.quals[declared])
+// whether token `tok` of a signature spells what the printer does not print as clang does: `typeof`,
+// a record body, or a typedef name of an array type, of a qualified type (`const` over it may be
+// dropped in the pool) or of msvc's `va_list`
+def private typed_unprinted(r : CIr; tok : CToken) : bool {
+    return true if (tok.kind == int(CTok.TYPEOF) || tok.kind == int(CTok.LBRACE))
+    let named = tok.sym >= 0 ? r.typedefs?[tok.sym] ?? -1 : -1
+    return named >= 0 && (r.pool[named].k == "array" || r.quals[named] != 0)
 }
 
-// pool type `t` declaring `inner` as clang's type printer writes it: qualifiers first, a pointer's
-// `*` and an array's `[N]` around `inner`, parenthesised where the next part binds tighter; `?` in
-// the text for a function type
-def private clang_type_text(r : CIr; t : int; inner : string) : string {
-    let u = r.unqualified[t]
-    let q = r.quals[t]
+// parameter `i` of pool type `q` as declared: the declared type itself where it is no array or
+// function (its typedef names and qualifiers as written), else `q` with the declaration's
+// qualifiers, which clang prints
+def private declared_as(var r : CIr; q, i : int) : int {
+    let declared = i < length(r.fn_params) ? r.fn_params[i] : -1
+    return q if (declared < 0)
+    let k = r.pool[declared].k
+    return k == "array" || k == "func" ? c_qualified(r, q, r.quals[declared]) : declared
+}
+
+// the typedef name pool type `t` is printed by: its own, or the one a qualified entry is written
+// over; -1 for none
+def private printed_name(r : CIr; t : int) : int {
+    let base = r.sugar_of[t] == -1 && r.written[t] >= 0 ? r.written[t] : t
+    return r.sugar_of[base] >= 0 ? r.sugar_of[base] : -1
+}
+
+//! Pool type `t` declaring `inner` as clang's type printer writes it: a typedef name by its name
+//! after the qualifiers written over it, msvc's `va_list` entry as `__builtin_va_list` and linux's
+//! record as `struct __va_list_tag`, qualifiers first, a pointer's `*` and an array's `[N]` around
+//! `inner`, parenthesised where the next part binds tighter; `?` in the text for a function type
+[arch(at="ARCHITECTURE_TYPES_SUGAR.md#c-types-print")]
+def c_type_print(r : CIr; var p : CParser; t : int; inner : string) : string {
+    let base = r.sugar_of[t] == -1 && r.written[t] >= 0 ? r.written[t] : t
+    let q = r.quals[t] & ~(base != t ? r.quals[base] : 0)
     let words <- [for (w in [(C_CONST, "const"), (C_VOLATILE, "volatile"), (C_RESTRICT, "restrict")]); w._1; where(q & w._0) != 0]
     let quals = join(words, " ")
-    assume ty = r.pool[u]
-    if (ty.k == "ptr") {
+    let name = printed_name(r, t)
+    let va = r.sugar_of[base] == C_SUGAR_VA_LIST
+    assume ty = r.pool[t]
+    let plain = name < 0 && !va
+    if (plain && ty.k == "ptr") {
         let gap = !empty(quals) && !empty(inner) ? " " : ""
         let star = "*{quals}{gap}{inner}"
         let to = r.pool[r.unqualified[ty.to]].k
-        return clang_type_text(r, ty.to, to == "array" || to == "func" ? "({star})" : star)
-    } elif (ty.k == "array") {
+        let bound = printed_name(r, ty.to) < 0 && (to == "array" || to == "func")
+        return c_type_print(r, p, ty.to, bound ? "({star})" : star)
+    } elif (plain && ty.k == "array") {
         let count = ty.count > 0 ? "{ty.count}" : ""
-        return clang_type_text(r, ty.elem, "{inner}[{count}]")
-    } elif (ty.k == "func") {
+        return c_type_print(r, p, ty.elem, "{inner}[{count}]")
+    } elif (plain && ty.k == "func") {
         return "?"
     }
-    let spell = ty.k == "struct" || ty.k == "union" || ty.k == "enum" ? "{ty.k} {ty.name}" : ty.spell
-    let base = empty(quals) ? spell : "{quals} {spell}"
-    return empty(inner) ? base : "{base} {inner}"
+    let tagged = ty.k == "struct" || ty.k == "union" || ty.k == "enum"
+    let va_tag = tagged && r.unqualified[t] == r.va_record
+    let spell = name >= 0 ? c_symbol_text(p.unit, name) : va ? "__builtin_va_list" : va_tag ? "struct __va_list_tag" : tagged ? "{ty.k} {ty.name}" : ty.spell
+    let spelled = empty(quals) ? spell : "{quals} {spell}"
+    return empty(inner) ? spelled : "{spelled} {inner}"
 }
 
 let private CHOOSE_EXPR = "__builtin_choose_expr"

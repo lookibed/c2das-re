@@ -337,11 +337,35 @@ def test_function_name(t : T?) {
     t |> equal(literal_texts("struct S \{ int x; \}; const char *m(struct S *p, char c[3], const volatile int q, char *const w) \{ return __PRETTY_FUNCTION__; \}"),
                "const char *m(struct S *, char *, const volatile int, char *const)")
     t |> equal(literal_texts("const char *v(int (*fp)[2], long double *q, unsigned char z) \{ return __PRETTY_FUNCTION__; \}"), "const char *v(int (*)[2], long double *, unsigned char)")
-    // spec: docs/c-ir-spec.md:19 - the pool keeps no typedef name or prototype of a function type the text would spell (Dumper A converts these: probe f15_typedef)
+    // spec: docs/c-ir-spec.md:19 - the pool keeps no prototype of a function type the text would spell (Dumper A converts it: s10 probe q07)
     t |> equal(subset_of("const char *v(int (*fp)(void)) \{ return __PRETTY_FUNCTION__; \}"),
                "error: t.c:1:41: '__PRETTY_FUNCTION__' of a function whose signature spells a typedef name, `typeof`, a function type or a record body is not typed yet, the pool keeping no such spelling")
-    t |> equal(subset_of("typedef int T; const char *f(T a) \{ return __PRETTY_FUNCTION__; \}"),
-               "error: t.c:1:44: '__PRETTY_FUNCTION__' of a function whose signature spells a typedef name, `typeof`, a function type or a record body is not typed yet, the pool keeping no such spelling")
+}
+
+[test(description = "__PRETTY_FUNCTION__ prints a typedef name as written, as clang does: after the qualifiers written over it, under a pointer, an array parameter's adjusted pointer and a parenthesised declarator, unnamed, in an old-style or a variadic definition, msvc's `__builtin_va_list` and linux's `struct __va_list_tag` by their names, both dialects (clang 22.1.8: s10 probes q01-q21); `typeof`, a function type, a typedef of an array or of a qualified type stay refused")]
+def test_pretty_function_typedef_names(t : T?) {
+    let names = "typedef int T; typedef char *P; typedef P Q; typedef int *IP; struct S \{ int x; \}; typedef struct S S_t; typedef enum E \{ E0 \} E_t; typedef int F(int); typedef int (*FP)(int); typedef const char *CS; "
+    for (msvc in [false, true]) {
+        t |> equal(literal_texts(names + "const char *f(T a) \{ return __PRETTY_FUNCTION__; \} CS g(void) \{ return __PRETTY_FUNCTION__; \}", msvc),
+                   "const char *f(T) ; CS g(void)")
+        t |> equal(literal_texts(names + "const char *f(const T a, volatile T b, T *const c) \{ return __PRETTY_FUNCTION__; \} const char *g(P a, const P b, Q c, P *d) \{ return __PRETTY_FUNCTION__; \}", msvc),
+                   "const char *f(const T, volatile T, T *const) ; const char *g(P, const P, Q, P *)")
+        t |> equal(literal_texts(names + "const char *f(S_t *a, const S_t *b, E_t c, enum E d) \{ return __PRETTY_FUNCTION__; \} const char *g(F *a, FP b, const FP c, F d) \{ return __PRETTY_FUNCTION__; \}", msvc),
+                   "const char *f(S_t *, const S_t *, E_t, enum E) ; const char *g(F *, FP, const FP, F *)")
+        t |> equal(literal_texts(names + "const char *f(T, int, const T *) \{ return __PRETTY_FUNCTION__; \} const char *g(a, b) T a; T *b; \{ return __PRETTY_FUNCTION__; \} const char *h(T a, ...) \{ return __PRETTY_FUNCTION__; \}", msvc),
+                   "const char *f(T, int, const T *) ; const char *g() ; const char *h(T, ...)")
+        t |> equal(literal_texts(names + "const char *f(T (*a)[2], T b[4], const T c[5], T *(*d)[3]) \{ return __PRETTY_FUNCTION__; \} const char *g(IP restrict a, int *restrict b, const volatile IP c) \{ return __PRETTY_FUNCTION__; \}", msvc),
+                   "const char *f(T (*)[2], T *, const T *, T *(*)[3]) ; const char *g(restrict IP, int *restrict, const volatile IP)")
+    }
+    t |> equal(literal_texts("typedef __builtin_va_list VL; const char *f(__builtin_va_list a, VL b) \{ return __PRETTY_FUNCTION__; \}", true),
+               "const char *f(__builtin_va_list, VL)")
+    t |> equal(literal_texts("const char *f(__builtin_va_list a) \{ return __PRETTY_FUNCTION__; \}"), "const char *f(struct __va_list_tag *)")
+    // spec: docs/c-ir-spec.md:19 - the pool drops the name of a qualified typedef of an array and a qualifier written over a typedef of a qualified type, and keeps no `typeof` text or function prototype (Dumper A converts these: s10 probes q05, q19, q10, q11, q07)
+    for (src in ["typedef int A[3]; const char *f(const A *b) \{ return __PRETTY_FUNCTION__; \}",
+                 "typedef const int CI; const char *f(const CI b) \{ return __PRETTY_FUNCTION__; \}",
+                 "int gx; const char *f(typeof(gx) a) \{ return __PRETTY_FUNCTION__; \}"]) {
+        t |> success(find(subset_of(src), "'__PRETTY_FUNCTION__' of a function whose signature spells a typedef name, `typeof`, a function type or a record body is not typed yet") >= 0, src)
+    }
 }
 
 [test(description = "a GNU case range: both ends folded and held in the promoted controlling type, a character range marked, an empty range no marker; a range with no statement before the block's `}` has its null statement at its `:` (fix queue row 7)")]
