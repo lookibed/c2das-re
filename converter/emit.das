@@ -1949,6 +1949,13 @@ def private emit_call(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) :
 // spelled by `call_argument`: a `long` the crt binds at 64 bits narrowed to the dialect's, a record
 // pointer the library returns as `void?` reinterpreted to its type
 def private library_call(var em : Emitter; tu : CirTu; name, libc : string; ret : int; args : array<string>; loc : CirLoc) : Em {
+    let own = library_result_cast(em, tu, libc, ret, loc)
+    if (own == "?") {
+        fail(em, "`{libc}` declared with another result than the C library's `{LIBRARY_RESULTS?[libc] ?? ""}`, other than one integer for another, is not lowered (C99 6.2.7)", loc)
+        return value("", PREC_PRIMARY)
+    } elif (!empty(own)) {
+        return value("{own}({name}({join(args, LIST_SEPARATOR)}))", PREC_PRIMARY)
+    }
     if (name |> starts_with("crt::") && is_narrow_long(tu, ret)) {
         // a parse or a position C ranges at the dialect's 32 bits clamps or fails there, never wraps
         let ranged = LONG32_CALLS?[libc] ?? ""
@@ -1962,6 +1969,30 @@ def private library_call(var em : Emitter; tu : CirTu; name, libc : string; ret 
         return unsafe_value(em, "reinterpret<{das_type(em, tu, ret, loc)}>({name}({join(args, LIST_SEPARATOR)}))", PREC_PRIMARY)
     }
     return value("{name}({join(args, LIST_SEPARATOR)})", PREC_PRIMARY)
+}
+
+// the integer results of the mapped C library functions clang declares no builtin of, so a
+// program's own declaration of one types its calls (`short atoi();` gives a `short` call that clang
+// reads from the library's `int`): `int`, `long`, `size_t`, or `time_t` at 64 bits
+let private LIBRARY_RESULTS <- {"atoi" => "int", "rand" => "int", "strcoll" => "int", "fclose" => "int", "fflush" => "int", "fseek" => "int",
+                                "fgetc" => "int", "fputc" => "int", "getc" => "int", "ungetc" => "int", "feof" => "int", "ferror" => "int", "remove" => "int",
+                                "rename" => "int", "mkdir" => "int", "system" => "int", "setvbuf" => "int", "fputs" => "int", "atol" => "long", "ftell" => "long",
+                                "clock" => "long", "fread" => "size_t", "fwrite" => "size_t", "strftime" => "size_t", "time" => "time_t", "mktime" => "time_t"}
+
+// the das conversion of a call of library function `libc` to the C call type `ret` the program's
+// declaration gives it, where that is another integer than the library's (C99 6.2.7 leaves the
+// call undefined; clang calls the library and converts its result as one integer to another, as
+// it does for a library function it declares itself, `note_library_redeclaration` in
+// `dumper_a.das`): "" for the library's own result, `void` or a function not in `LIBRARY_RESULTS`,
+// "?" for a result no integer conversion gives (a `_Bool`, an enum, a pointer, a floating type)
+[arch(at="ARCHITECTURE_EMITTER_TEXT.md#emitter-library-results")]
+def private library_result_cast(var em : Emitter; tu : CirTu; libc : string; ret : int; loc : CirLoc) : string {
+    let lib = LIBRARY_RESULTS?[libc] ?? ""
+    return "" if (empty(lib) || ret < 0 || kind_of(tu, ret) == "void")
+    return "?" if (kind_of(tu, ret) != "int" || tu.types[ret].spell == "_Bool" || tu.types[ret].spell == "bool")
+    let w = lib == "int" ? tu.target.int_w : lib == "long" ? tu.target.long_w : 64
+    let same = tu.types[ret].w == w && tu.types[ret].is_signed == (lib != "size_t")
+    return same ? "" : das_type(em, tu, ret, loc)
 }
 
 // the body of a pure helper (`inline_helper`): `return <result>`, or the clamp shape, an `if`

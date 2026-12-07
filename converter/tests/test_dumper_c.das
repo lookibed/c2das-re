@@ -267,6 +267,26 @@ def test_dumper_c_pretty_function_types(t : T?) {
     matches_native(t, "pretty_function_types")
 }
 
+[test(description = "a C library function clang declares no builtin of (`atoi`) redeclared without a prototype with another integer result - `short`, `char`, `unsigned char`, `unsigned short`, `long long` - beside `strlen` and `abs`, which clang does declare, given the same narrower and wider results: the call's value converted from the library's result as the native build reads it, in an initializer, an assignment, an argument, a return, an expression, a comparison and an ignored call; the C-IR Dumper A's byte for byte, the output the native build's (clang 22.1.8 native: s13 probes l09, n1-n4, n6)", timeout = 1800)]
+def test_dumper_c_library_results(t : T?) {
+    for (name in fixed_array("library_results_short", "library_results_char", "library_results_uchar", "library_results_ushort", "library_results_wide")) {
+        t |> equal(both_dumpers("converter/tests/fixtures/{name}.c", DumpInputs()), "", name)
+        matches_native(t, name)
+    }
+}
+
+[test(description = "a `_Bool` or a pointer result given to `atoi`, whose library result is `int`, is refused by the emitter after either dumper, as Dumper A refuses it for a library function clang declares itself (C99 6.2.7)", timeout = 600)]
+def test_library_result_refused(t : T?) {
+    for (row in fixed_array(("bool", "_Bool"), ("ptr", "char *"))) {
+        let path = path_join(test_temp_dir(), "atoi_{row._0}.c")
+        fwrite(path, "{row._1} atoi();\nint main(void) \{ return atoi(\"3\") != 0; \}\n")
+        for (dumper in fixed_array("a", "c")) {
+            let res <- convert(path, path_join(test_temp_dir(), "atoi-{row._0}-{dumper}"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+            t |> success(!res.ok && find(res.error, "`atoi` declared with another result than the C library's `int`, other than one integer for another, is not lowered (C99 6.2.7)") >= 0, "{row._0} {dumper}: {res.error}")
+        }
+    }
+}
+
 [test(description = "every integer type's minimum through Dumper C - a wide character constant, `-2147483647 - 1`, a cast of `0x80000000`, LLONG_MIN, an enumerator, a static initializer, a case label, a wide character case label - converts to das that compiles and prints what the native build prints", timeout = 600)]
 def test_dumper_c_int_minimums(t : T?) {
     matches_native(t, "int_minimums")

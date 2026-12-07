@@ -205,3 +205,15 @@ converter's `--forms-off` (comma-separated), for a program's `fast` variant
 - `c_switch`: a switch is its spelled tier, the if-chain or the matched-flag loop
   (`ARCHITECTURE_EMITTER_CONTROL.md`), never the `c_switch` shape macro. switch_local's macro costs
   the interpreter 5%.
+
+### Library results a declaration retypes {#emitter-library-results}
+
+A C library function the emitter binds by name and clang declares no builtin of (`atoi`, `rand`,
+`fclose`, `ftell`, `fread`, `time`, ...: `LIBRARY_RESULTS`) keeps the program's own declaration in the
+C-IR, so `short atoi();` gives a call typed `short` and no conversion (clang's AST: `CallExpr 'short'`
+under the `IntegralCast` to `int`), while the crt function returns the library's `int`. Clang calls
+the library and reads the declared result from it, so the call converts the library's result to the
+declared integer type: `int16(crt::atoi(cstr("70000")))` is 4464 as the native build prints, a wider
+`long atoi()` is `int64(crt::atoi(...))`. The library's own result, or `void`, adds nothing; a
+`_Bool`, an enum, a pointer or a floating result is refused as Dumper A refuses it for a function
+clang declares itself (C99 6.2.7), whose calls the dumpers type at the library's result already.
