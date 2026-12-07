@@ -140,6 +140,24 @@ def test_object_names_of_parts(t : T?) {
     t |> equal(marks_of("#define LIST 1, 2\nint g(int a, int b);\nint f(void) \{ return g(LIST); \}"), "1 =LIST | 2 =LIST")
 }
 
+[test(description = "a function-like call an outermost object-like macro's expansion writes is not marked, as Dumper A marks none below an outermost object-like call: the object-like name stays on the node")]
+def test_function_call_in_object_body(t : T?) {
+    t |> equal(marks_of("#define SQ(x) ((x) * (x))\n#define NINE SQ(3)\nint f(void) \{ return NINE; \}"), "binmul =NINE")
+    t |> equal(marks_of("#define ZERO() 0\n#define AFTER_ZERO (ZERO() + 5)\nint f(void) \{ return AFTER_ZERO; \}"), "binadd =AFTER_ZERO")
+}
+
+[test(description = "a node is a copy of an argument only when it spans the whole argument, as Dumper A marks a copy spelled from the argument's first token to its last: a statement argument's expression without its `;` is none")]
+def test_copy_spans_argument(t : T?) {
+    t |> equal(marks_of("#define TRY(c, a) if (c) \{ a \}\nvoid g(int);\nvoid f(int c) \{ TRY(c, g(c);) \}"),
+               "if TRY(c|g(c);)#0 | c @0.0 | T TRY(c,a) main.c:1 [1,1] #define TRY(c, a) if (c) \{ a \}")
+}
+
+[test(description = "a static's initializer item written folded keeps the folded node's marks on its literal, as Dumper A marks the node it folds")]
+def test_folded_node_keeps_marks(t : T?) {
+    t |> equal(marks_of("#define L ((1 - 1) << 40)\nstatic int v = L;"), "0 =L")
+    t |> equal(marks_of("#define SH(x) ((x) << 40)\nstatic int v = SH(0);"), "0 SH(0)#0 | T SH(x) main.c:1 [1] #define SH(x) ((x) << 40)")
+}
+
 [test(description = "the own headers' macros and expansions written in them take no mark; a node the builder drops keeps none, so the table leaves its macro out and a copy of it is dropped; a unit read with no macro expansion has no marks")]
 def test_left_out(t : T?) {
     t |> equal(marks_of("#include <l.h>\nint f(int a) \{ return LSQ(a) + LN; \}", [("lib/l.h", "#define LSQ(x) ((x) * (x))\n#define LN 7\n")]), "")

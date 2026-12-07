@@ -64,7 +64,7 @@ the rest of Dumper A's subset (`ARCHITECTURE_SUBSET.md`, 123-131), the C-IR byte
   and initializer-sized arrays, the typedef and tag scopes, a record's and an enum's entry. It writes
   `converter/cir.das`'s structures; its one other converter module is `bit_units.das` (`c_layout`).
 - `c_records.das` - records and enums as types, tags bound, anchors, `dims` (`ARCHITECTURE_RECORDS.md`).
-- `c_inits.das` - initializers and compound literals (`ARCHITECTURE_INITS.md`), through hooks. `c_macros.das` - the C-IR's macro fields and `macros` table from the expansion record (`ARCHITECTURE_MACROS.md`, 136-139).
+- `c_inits.das` - initializers and compound literals (`ARCHITECTURE_INITS.md`), through hooks. `c_macros.das` - the C-IR's macro fields and `macros` table from the expansion record (`ARCHITECTURE_MACROS.md`, 136-140).
 - `c_exprs.das` - expressions as C-IR nodes with every conversion clang makes, the integer
   constant folder, the identifier scopes (`ARCHITECTURE_EXPRS.md` sections 38 to 44).
   `c_floats.das` - floating constants as Dumper A writes them, in das alone (section 45 there).

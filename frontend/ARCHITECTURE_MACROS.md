@@ -1,7 +1,7 @@
 # frontend Architecture - the macro fields
 
 Companion to `ARCHITECTURE.md` in this folder: the C-IR's macro fields (`docs/c-ir-spec.md`
-sections 6.2 and 6.3), sections 136 to 139. `c_macros.das` writes them from the
+sections 6.2 and 6.3), sections 136 to 140. `c_macros.das` writes them from the
 expansion record (`ARCHITECTURE_EXPAND.md` sections 34, 55 to 57), which knows every expansion
 exactly; Dumper A finds them by matching spellings (`converter/ARCHITECTURE_DUMPER_MACROS.md#fn-macros`).
 Which expansion folds stays the emitter's reading of the marks
@@ -25,7 +25,8 @@ writes the call (`SQ(SQ(x))`). A call the C-IR may mark is a function-like macro
 (`pp_macro_markable`) or an object-like macro (`macro`, section 139), defined in a file of the
 program and written in one (the outermost call's
 name; `c_in_program`: under the program root, not under the own headers' folder), outside a
-directive's line. The runs are kept by their stretch and per call. The calls of one stretch are
+directive's line; a function-like call whose outermost call is an object-like macro's is none, as
+Dumper A follows no expansion below an outermost object-like one (`#define NINE SQ(3)`). The runs are kept by their stretch and per call. The calls of one stretch are
 listed outermost first, as Dumper A lists them: a call before the calls nested in it (through
 `parent` or `arg_of`), and of two calls nested in one call, a call its body writes before a call
 its argument writes, else the one read first. A unit read with no macro expansion (a preprocessed
@@ -40,7 +41,9 @@ stretch exactly, outermost first, each with a site id of its own run and the tex
 argument as the call writes it (`pp_call_arg_text`); a node the builder collapses through its
 parentheses lists the parentheses' first, as Dumper A does. In `macro_args` it takes each
 argument it is a topmost copy of: every token of it a copy of that argument (`pp_is_copy_of`),
-the expression around it not, and a run of that call holding it, whose site the copy names; the
+the expression around it not, the tokens either side of it no copy of that argument (Dumper A
+matches a copy from the argument's first token to its last, so `g(c)` of the argument `g(c);` is
+none), and a run of that call holding it, whose site the copy names; the
 copies of one node are listed by their calls, outermost first. A statement takes the function-like
 calls its stretch is whole for - a `do`, an `if`, a block - and an expression statement's marks are
 its expression's.
@@ -69,3 +72,10 @@ parenthesized group, or a name and a group after it. So each item of `{ LIST }` 
 Otherwise by its spelling: a node one of whose runs is an object-like call's whose first and last
 token are the first and last token of that macro's body, outermost first (`POS_A` inside
 `#define POS_B (POS_A + 1)`).
+
+## 140. Folded nodes {#c-macros-folds}
+
+A static's initializer item clang's code generation writes folded (`c_fold_constants`) is replaced
+by its literal after the marks are written; the literal takes the replaced node's `macro`,
+`fn_macro` and `macro_args`, as Dumper A marks the node it folds (`static_fold` before the node's
+marks), so `static int v = L;` with `#define L (1 << 40)` keeps `macro L` on the folded `0`.

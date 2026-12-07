@@ -25,7 +25,7 @@ def private enclosing(pp : Preprocessor; call : int) : int {
 
 // what the C-IR names of call `call`: a function-like macro it marks, an object-like macro, or
 // nothing - a call of a directive's line, of a macro defined outside the program's files or
-// written outside them
+// written outside them, a function-like call below an outermost object-like one
 [arch(at="ARCHITECTURE_MACROS.md#c-macros-runs")]
 def private call_kind(var r : CTypes; unit : CUnit; call : int) : int {
     let pp & = unsafe(unit.pp)
@@ -35,6 +35,7 @@ def private call_kind(var r : CTypes; unit : CUnit; call : int) : int {
     let top & = unsafe(pp.expansion.calls[c.outer].name)
     return 0 if (mac.file < 0 || top.file < 0 || !c_in_program(r, unit, pp.files[mac.file].name) || !c_in_program(r, unit, pp.files[top.file].name))
     return C_MARK_OBJECT if (!mac.function_like)
+    return 0 if (!pp.macros[pp.expansion.calls[c.outer].macro].function_like)
     return pp_macro_markable(pp, c.macro) ? C_MARK_FN : 0
 }
 
@@ -332,6 +333,9 @@ def private copies_of(var r : CTypes; var p : CParser; n : int) : array<int3> {
     pp_each_copy(p.unit.pp, first) $(call, k) {
         let not_topmost = parent.x >= 0 && all_copies(p, parent.x, parent.y, call, k)
         return if (call < 0 || kind_of(r, p.unit, call) != C_MARK_FN || !all_copies(p, node.tok, node.last, call, k) || not_topmost)
+        // the copy spans the whole argument, as Dumper A matches a copy from the argument's first token to its last
+        let wider = (node.tok > 0 && all_copies(p, node.tok - 1, node.tok - 1, call, k)) || (node.last + 1 < length(p.unit.toks) && all_copies(p, node.last + 1, node.last + 1, call, k))
+        return if (wider)
         let at = run_holding(mk, call, node.tok, node.last)
         return if (at < 0)
         // the copies of the calls around first, as a node's expansions are listed
