@@ -22,7 +22,7 @@ while [ $# -gt 0 ]; do
             jobs="$2"; shift ;;
         --list-gates)
             cat <<'TABLE'
-env          fast   DASLANG_ROOT is a built daScript with dastest, lint, das-fmt, the review-md walker, the watchdog and dasClangBind, at or past the VERSIONS.md pin; PATH_TO_LIBCLANG's clang is the pinned version; dasFlex a checkout of its own at its pin; under the tests lane, Lua and the Unicode data fetched at their pins
+env          fast   DASLANG_ROOT is a built daScript with dastest, lint, das-fmt, the review-md walker, the watchdog and dasClangBind, at or past the VERSIONS.md pin; PATH_TO_LIBCLANG's clang is the pinned version; dasFlex and dasBison each a checkout of its own at its pin; under the tests lane, Lua and the Unicode data fetched at their pins
 native       fast   scripts/build_crt.sh builds dasCRuntime (the crt module) against DASLANG_ROOT
 untracked    fast   `git ls-files --others --exclude-standard` prints nothing
 format       fast   das-fmt --verify over every .das folder (mirrors daScript's CI format gate)
@@ -61,6 +61,8 @@ gate_env() {
     [ -n "$want" ] && [ "$got" = "$want" ] || { fail env "PATH_TO_LIBCLANG=${PATH_TO_LIBCLANG:-} gives clang '${got:-none}', VERSIONS.md pins $want: every clang oracle reads its dump"; return 1; }
     [ -L fetch/dasFlex ] && { fail env "fetch/dasFlex is a symlink; scripts/fetch_dasflex.sh needs a checkout of its own at the pin"; return 1; }
     scripts/fetch_dasflex.sh >/dev/null || { fail env "scripts/fetch_dasflex.sh cannot put dasFlex at the VERSIONS.md pin"; return 1; }
+    [ -L fetch/dasBison ] && { fail env "fetch/dasBison is a symlink; scripts/fetch_dasbison.sh needs a checkout of its own at the pin"; return 1; }
+    scripts/fetch_dasbison.sh >/dev/null || { fail env "scripts/fetch_dasbison.sh cannot put dasBison at the VERSIONS.md pin"; return 1; }
     if { [ $full = 1 ] || [ ${#only[@]} -gt 0 ]; } && wants tests; then
         lua/fetch.sh >/dev/null || { fail env "lua/fetch.sh cannot put Lua at the VERSIONS.md pin, which lua/tests and compare/tests read"; return 1; }
         scripts/fetch_unicode.sh >/dev/null || { fail env "scripts/fetch_unicode.sh cannot put the Unicode data at the VERSIONS.md pin, which compare/tests reads"; return 1; }

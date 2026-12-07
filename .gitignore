@@ -54,6 +54,6 @@ Thumbs.db
 # user-supplied game data: never committed
 /doom/wads/*.wad
 
-# fetched externals the frontend loads as module folders (scripts/fetch_dasflex.sh)
+# fetched externals the frontend loads as module folders (scripts/fetch_dasflex.sh, scripts/fetch_dasbison.sh)
 /fetch/
 /compare/pp/fetch/

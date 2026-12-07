@@ -43,7 +43,8 @@ the continuous integration section 7.
 - `skills/` - agent instructions: vendored daScript skills (never edited here) and this
   repository's own under `skills/internal/`.
 - `scripts/` - `env.sh` (the toolchain variables and `das`, daslang with both module folders
-  loaded, and `fetch/dasFlex` once fetched), `verify_daslang.sh`, `fetch_dasflex.sh`,
+  loaded, and `fetch/dasFlex` and `fetch/dasBison` once fetched), `verify_daslang.sh`, `fetch_dasflex.sh`,
+  `fetch_dasbison.sh`,
   `fetch_unicode.sh`, `preflight.sh` with `shortcut_check.sh` (its `shortcut` gate's check; its line walk
   is perl, which every Debian and Ubuntu base system carries),
   `sync_daslang_skills.sh` and the runners
@@ -54,6 +55,12 @@ the continuous integration section 7.
   `VERSIONS.md` pin by `scripts/fetch_dasflex.sh` (which the preflight `env` gate runs) and loaded
   as a module folder by `das`; never copied into the tree. `tests/test_fetch_dasflex.das` holds the
   pin against the checkout, the script's branches over a local origin, and `das`'s module flag.
+  `fetch/dasBison/` - the LALR(1) parser generator, cloned at its `VERSIONS.md` pin by
+  `scripts/fetch_dasbison.sh` (the `env` gate runs it too), which reaches a pinned commit off the
+  default branch by fetching every origin branch, then the sha itself; `das` loads it beside
+  `fetch/dasFlex`, and its parser runtime's `require flex/flex` resolves to that folder, so one
+  dasFlex serves both. `tests/test_fetch_dasbison.das` holds the same three checks and a
+  `[bison]` grammar compiled and run over a hand-made token array.
   `fetch/unicode/<version>/` - the two Unicode Character Database files the named-UCN table
   `frontend/pp_ucn_names.das` is generated from, downloaded at the `VERSIONS.md` `unicode:` pin by
   `scripts/fetch_unicode.sh` (the preflight `env` gate runs it under the tests lane), which keeps a
