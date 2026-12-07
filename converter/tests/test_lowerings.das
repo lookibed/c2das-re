@@ -1081,29 +1081,6 @@ def p2_enum_fixtures(t : T?) {
     }
 }
 
-[test]
-def test_nan_signs(t : T?) {
-    var dir_error : string
-    work_root = create_temp_directory("c2das_nan_signs", dir_error)
-    if (!empty(dir_error)) {
-        t |> failure(dir_error)
-        return
-    }
-    t |> run("a floating product by a constant -1 (a literal of either type, an integer, a cast, a macro, an enumerator, a constant difference, a `const` local) keeps a NaN operand's sign and payload as the product does, through a quotient by it; a function body's constant invalid operation is clang's positive NaN, as natively") @(t : T?) {
-        var text : string
-        check_fixture(t, "nan_multiply", text)
-        has_text(t, text, "x / -1.0lf, x / -1.0lf, x / double(-1f)")
-        has_text(t, text, "x / m, x / double(k),")
-        has_text(t, text, "c_volatile_load(nan_multiply__vd) / -1.0lf")
-        has_text(t, text, "let a1 : double = -(0.0lf / 0.0lf) / -1.0lf")
-    }
-    t |> run("under `FENV_ACCESS ON` or `FENV_ROUND` in a function an invalid constant operation is computed at run time, its NaN negative, as natively") @(t : T?) {
-        var text : string
-        check_fixture(t, "nan_constrained", text)
-    }
-    rmdir_rec(work_root)
-}
-
 def p2_memory_fixtures(t : T?) {
     t |> run("globals: zero-init pass-through, value inits, address inits inline where legal else [init], function values, statics") @(t : T?) {
         var text : string

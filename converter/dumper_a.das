@@ -303,9 +303,6 @@ struct Dumper {
     static_vars_dumped : table<string; int>
     static_var : string
     fenv_round : bool
-    // a program file spells a pragma that may constrain floating point in some scope
-    // (`body_nan_signed`)
-    fp_pragma : bool
     // a fold the evaluator refused, as it does any under `#pragma STDC FENV_ACCESS ON`
     static_fold_missed : bool
     // a static initializer holds a `long double` node, whose folds the dialect takes as `double`'s,
@@ -2042,13 +2039,11 @@ def private is_static_initialized(var c : CXCursor) : bool => clang_Cursor_hasVa
 // the program files the unit includes, read for `FENV_ROUND` (`note_fenv_round`)
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
 def private note_included_pragmas(var d : Dumper; var root : CXCursor) {
-    note_fp_pragmas(d, d.c_path)
     clang_visitChildren(root) $(var kid, _parent) {
         if (clang_getCursorKind(kid) == CXCursorKind.InclusionDirective) {
             let included = file_name(d.clang_names, clang_getIncludedFile(kid))
             if (in_program(d, included)) {
                 note_fenv_round(d, included)
-                note_fp_pragmas(d, included)
             }
         }
         return CXChildVisitResult.Continue
@@ -2064,72 +2059,6 @@ def private note_fenv_round(var d : Dumper; name : string) {
     d.fenv_round = d.fenv_round || find(d.source_texts[name], FENV_ROUND) >= 0
 }
 let FENV_ACCESS = "FENV_ACCESS"
-
-// the spellings of the pragmas that constrain floating point in a scope: a directed rounding,
-// `FENV_ACCESS ON`, an exception mode (`float_control(except, on)`, `clang fp exceptions`)
-let private FP_PRAGMAS = fixed_array<string>(FENV_ROUND, FENV_ACCESS, "fenv_access", "float_control", "clang fp")
-
-// whether program file `name` spells any of `FP_PRAGMAS`, into `d.fp_pragma`
-[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#body-nans")]
-def private note_fp_pragmas(var d : Dumper; name : string) {
-    if (!key_exists(d.source_texts, name)) {
-        d.source_texts[name] = stat(name).is_reg ? fread(name) : ""
-    }
-    for (pragma in FP_PRAGMAS) {
-        d.fp_pragma = d.fp_pragma || find(d.source_texts[name], pragma) >= 0
-    }
-}
-
-// every floating operation of function body `body` that clang folds to a NaN from operands that are
-// none (`0.0 / 0.0`, `inf - inf`, `0 * inf`) negated: clang's fold is the positive NaN, das's
-// run-time one on x86-64 the negative; none in a unit spelling a pragma that may constrain floating
-// point, where clang computes such an operation at run time
-[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#body-nans")]
-def private body_nans_signed(var d : Dumper; var body : CirStmt?) {
-    if (d.fp_pragma) {
-        return
-    }
-    walk_stmts(body) $(var st) {
-        st.init = body_nan_signed(d, st.init)
-        st.e = body_nan_signed(d, st.e)
-        st.cond = body_nan_signed(d, st.cond)
-        st.inc = body_nan_signed(d, st.inc)
-    }
-}
-
-// expression `x` with each operation `body_nans_signed` names in it negated, innermost first
-def private body_nan_signed(var d : Dumper; var x : CirExpr?) : CirExpr? {
-    if (x == null) {
-        return x
-    }
-    x.a = body_nan_signed(d, x.a)
-    x.b = body_nan_signed(d, x.b)
-    x.c = body_nan_signed(d, x.c)
-    x.fn = body_nan_signed(d, x.fn)
-    x.base = body_nan_signed(d, x.base)
-    x.i = body_nan_signed(d, x.i)
-    x.init = body_nan_signed(d, x.init)
-    x.list = body_nan_signed(d, x.list)
-    for (k in range(length(x.args))) {
-        x.args[k] = body_nan_signed(d, x.args[k])
-    }
-    for (item in x.init_items) {
-        item.v = body_nan_signed(d, item.v)
-    }
-    return nan_signed(d, x)
-}
-
-// floating operation `x` under a unary minus where its value is a NaN and its operands' are not
-def private nan_signed(var d : Dumper; var x : CirExpr?) : CirExpr? {
-    if (x == null || x.e != "bin" || d.tu.types[x.t].k != "float") {
-        return x
-    }
-    var v, a, b : ContextValue
-    if (!default_value(d, x, v) || v.k != CV_FLOAT || !is_nan(v.f) || !default_value(d, x.a, a) || !default_value(d, x.b, b) || (a.k == CV_FLOAT && is_nan(a.f)) || (b.k == CV_FLOAT && is_nan(b.f))) {
-        return x
-    }
-    return new CirExpr(e = "un", op = "neg", t = x.t, a = x)
-}
 
 // the name the preprocessed text of the unit is parsed under for its static folds, beside the main
 // file (`refold_static_folds`)
@@ -9051,7 +8980,6 @@ def private dump_fn_children(var d : Dumper; js : JsonValue?; var fn : CirDecl?;
             if (fn.body == null) {
                 return false
             }
-            body_nans_signed(d, fn.body)
             open_with_entry(fn.body, entry)
         } elif (ck |> ends_with("Attr") || ck == "FullComment") {
             continue // attributes: `check_attributes`; a doc comment changes nothing
