@@ -220,6 +220,6 @@ grammar's one shift/reduce conflict, `expected = 1`: an `else` after `if (e) s` 
 belongs to the nearest `if`, as the RD parser's `if_statement` takes it. A missing `;` at a bad byte
 is `take_semi`'s error at the missing token's place, its words by the statement's first keyword
 (`c_lr_semi_error`). Compound statements and their block scopes, the scopes of selection and
-iteration statements, `switch` and its labels, `for`, attributes after a label, asm statements, attributes and
-pragma annotations at statements are not read yet; statement-expression bodies are read whole by
-`c_statement` (`#c-lr-lexer`).
+iteration statements, `switch` and its labels, `for`, attributes after a label, asm statements,
+attributes and pragma annotations at statements are not read yet; statement-expression bodies are
+read whole by `c_statement` (`#c-lr-lexer`).
