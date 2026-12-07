@@ -281,6 +281,7 @@ def test_library_result_refused(t : T?) {
         let path = path_join(test_temp_dir(), "atoi_{row._0}.c")
         fwrite(path, "{row._1} atoi();\nint main(void) \{ return atoi(\"3\") != 0; \}\n")
         for (dumper in fixed_array("a", "c")) {
+            // spec: docs/implementation_order.md:4116 - another redeclared difference of a libc function fails closed, as Dumper A's for strlen (probe n5)
             let res <- convert(path, path_join(test_temp_dir(), "atoi-{row._0}-{dumper}"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
             t |> success(!res.ok && find(res.error, "`atoi` declared with another result than the C library's `int`, other than one integer for another, is not lowered (C99 6.2.7)") >= 0, "{row._0} {dumper}: {res.error}")
         }
