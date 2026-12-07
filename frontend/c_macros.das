@@ -414,6 +414,53 @@ def private leaves_unknown(var r : CTypes; unit : CUnit; call : int) : bool {
     return r.macro_marks.unknown?[call] ?? false
 }
 
+// the first token of the first copy of argument `k` of call `call` among tokens `lo` to `hi`, and
+// the last token of that copy; `int2(-1, -1)` for none
+def private first_copy(p : CParser; call, k, lo, hi : int) : int2 {
+    var found = int2(-1, -1)
+    for (t in range(lo, hi + 1)) {
+        if (pp_is_copy_of(p.unit.pp, p.unit.toks[t].copy, call, k)) {
+            found = int2(found.x < 0 ? t : found.x, t)
+        } elif (found.x >= 0) {
+            break
+        }
+    }
+    return found
+}
+
+// the call a token in copy `copy` of argument `k` of call `call` was handed out under before that
+// substitution; -1 for one of the source
+def private copied_from(pp : Preprocessor; copy, call, k : int) : int {
+    var at = copy
+    while (at > 0) {
+        let c & = unsafe(pp.expansion.copies[at])
+        return c.from_call if (c.call == call && c.k == k)
+        at = c.outer
+    }
+    return -1
+}
+
+// whether an argument of call `call` is one object-like expansion whole whose macro the call's
+// tokens `lo` to `hi` expand again outside the argument's copies, as Dumper A counts every node
+// spelled as the argument one of its copies and finds more than the body uses (`ADDK(K)` of
+// `#define ADDK(x) ((x) + K)`)
+[arch(at="ARCHITECTURE_MACROS.md#c-macros-object-argument")]
+def private argument_expanded_again(p : CParser; call, lo, hi : int) : bool {
+    let pp & = unsafe(p.unit.pp)
+    for (k in range(pp.expansion.calls[call].arg_count)) {
+        let copy = first_copy(p, call, k, lo, hi)
+        continue if (copy.x < 0)
+        let head & = unsafe(p.unit.toks[copy.x])
+        let by = copied_from(pp, head.copy, call, k)
+        continue if (by < 0 || copied_from(pp, p.unit.toks[copy.y].copy, call, k) != by || head.spelled != PpSpelled.body || pp.macros[pp.expansion.calls[by].macro].function_like)
+        for (t in range(lo, hi + 1)) {
+            let tok & = unsafe(p.unit.toks[t])
+            return true if (tok.spelled == PpSpelled.body && tok.at == head.at && !pp_is_copy_of(pp, tok.copy, call, k))
+        }
+    }
+    return false
+}
+
 //! The function-like expansions node `n` (a statement, or an expression whose own marks go before
 //! its inner node's) is whole, outermost first, into `uses`; and the object-like macro an expression
 //! is the whole expansion of, its ends spelled by the body's, the outermost such one, into `name`.
@@ -432,7 +479,7 @@ def private whole_of(var r : CTypes; var p : CParser; n : int; var uses : array<
                 if (hidden < 0) {
                     hidden = number_hidden(p, n, false) ? 1 : 0
                 }
-                if (hidden == 0 || leaves_unknown(r, p.unit, call)) {
+                if ((hidden == 0 || leaves_unknown(r, p.unit, call)) && !argument_expanded_again(p, call, mk.runs[at].lo, mk.runs[at].hi)) {
                     uses |> emplace(macro_use(mk, pp, at))
                 }
             } elif (empty(name) && spells_body(p, node.tok, node.last, pp.expansion.calls[call].macro)) {

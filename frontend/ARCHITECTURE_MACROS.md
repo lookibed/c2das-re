@@ -118,3 +118,15 @@ no leaves of the expansion, and so does `whole_of` (`leaves_unknown`): the call 
 is of a body that calls a parameter or of a function-like macro defined outside the program's
 files. Dumper A's third such case, a call written in the arguments whose `#define` it has not read
 yet, depends on the order it reads definitions in and is not followed.
+
+## 144. An argument its body expands again {#c-macros-object-argument}
+
+Dumper A counts every node of a candidate spelled from an argument's first token to its last a copy
+of that argument (`converter/macro_sites.das`, `copy_order` in `fits_call`). An argument that is one
+object-like expansion whole is spelled in that macro's `#define`, so when the body expands the same
+macro again its node is spelled as the argument too, the copies outnumber the body's uses and no node
+fits: `ADDK(K)` and `KADD(K)` of `#define ADDK(x) ((x) + K)` and `#define KADD(x) (K + (x))` take no
+mark, whatever Dumper A has read before. `whole_of` gives such a call no use
+(`argument_expanded_again`): a token of the call's run outside the argument's copies spelled where
+the argument's first token is. `ADD1(K)` keeps its marks; whether Dumper A marks it depends on
+whether it has read `K`'s `#define` before, which is not followed.

@@ -199,6 +199,14 @@ def test_number_in_type(t : T?) {
     t |> equal(marks_of("#include <l.h>\n#define SL(e) (LC(e) + (int) sizeof(int[2]))\nint h(int i) \{ return SL(i); \}", [("lib/l.h", "#define LC(c) c\n")]), "binadd SL(i)#0 | i @0.0 | T SL(e) main.c:2 [1] #define SL(e) (LC(e) + (int) sizeof(int[2]))")
 }
 
+[test(description = "a call whose argument is one object-like expansion its body expands again takes no mark, as Dumper A counts the body's node of that macro a copy of the argument; an argument the body does not name again keeps its marks")]
+def test_object_argument_expanded_again(t : T?) {
+    // the improvement of both dumpers is queue row 177
+    let defs = "#define K 5\n#define ADDK(x) ((x) + K)\n#define KADD(x) (K + (x))\n#define ADD1(x) ((x) + 1)\n"
+    t |> equal(marks_of(defs + "int f(void) \{ return ADDK(K) + KADD(K); \}"), "5 =K | 5 =K | 5 =K | 5 =K")
+    t |> equal(marks_of(defs + "int f(void) \{ int y = K; return y + ADD1(K); \}"), "5 =K | binadd ADD1(K)#0 | 5 =K @0.0 | T ADD1(x) main.c:4 [1] #define ADD1(x) ((x) + 1)")
+}
+
 [test(description = "the own headers' macros and expansions written in them take no mark; a node the builder drops keeps none, so the table leaves its macro out and a copy of it is dropped; a unit read with no macro expansion has no marks")]
 def test_left_out(t : T?) {
     t |> equal(marks_of("#include <l.h>\nint f(int a) \{ return LSQ(a) + LN; \}", [("lib/l.h", "#define LSQ(x) ((x) * (x))\n#define LN 7\n")]), "")
