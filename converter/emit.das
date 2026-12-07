@@ -260,6 +260,9 @@ struct EmitProgram {
     // the globals the program defines (no `extern` declaration), and every global name it declares
     defined_globals : table<string>
     global_names : table<string>
+    // every identifier the unit declares: its file-scope names, enumerators, and each function's
+    // parameters and block-scope declarations, none of which a `#define` constant's name may take
+    declared_names : table<string>
     marshal : table<int>
     layout : LayoutMemo
     // by type index, the alignment das gives each struct the C-IR calls packed whose fields all sit
@@ -1428,8 +1431,7 @@ def private assignment_text(var em : Emitter; tu : CirTu; x : CirExpr; loc : Cir
     }
     if (kind_of(tu, x.a.t) == "enum") {
         let sum = "{enum_to_integer(tu, x.a.t, lhs.text, wide)} {spelled} {wrap(rhs, prec + 1)}"
-        let as_int = wide == "int" ? sum : "int({sum})"
-        return "{lhs.text} = {int_to_enum(em, tu, x.a.t, as_int)}"
+        return "{lhs.text} = {int_to_enum(em, tu, x.a.t, enum_bits(tu, x.a.t, sum, wide))}"
     }
     if (is_c_bool(tu, x.a.t)) {
         // C computes `b op= v` in the promoted type and stores the truth of the result
@@ -2549,6 +2551,20 @@ def private wrap_operand(var em : Emitter; tu : CirTu; side : CirExpr const?; t 
     return side.a.t == t ? e : value("{das_type(em, tu, t, loc)}({e.text})", PREC_PRIMARY)
 }
 
+// the int bits `enum_from_int` takes for value `text` of das type `from` converted into enum `t`:
+// a floating value converts to the enum's underlying type first, `uint` for an unsigned one,
+// since C converts to that type and das's `int(d)` saturates past INT_MAX
+[arch(at="ARCHITECTURE_EMITTER_TEXT.md#enum-conversions")]
+def private enum_bits(tu : CirTu; t : int; text, from : string) : string {
+    if (from == "int") {
+        return text
+    }
+    if ((from == "float" || from == "double") && !tu.types[t].is_signed) {
+        return "int(uint({text}))"
+    }
+    return "int({text})"
+}
+
 // `enum_from_int(type<E>, i)` over an int-typed spelling, C's implicit int-to-enum conversion
 def private int_to_enum(var em : Emitter; tu : CirTu; t : int; i : string) : string {
     em.requires |> insert("c_runtime/enum_from_int")
@@ -2600,7 +2616,7 @@ def private emit_enum_cast(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirL
         }
     }
     let source = enum_as_int(to_int(em, emit_expr(em, tu, x.a, loc)), tu, x.a.t)
-    let i = das_type(em, tu, x.a.t, loc) == "int" || kind_of(tu, x.a.t) == "enum" ? source.text : "int({source.text})"
+    let i = kind_of(tu, x.a.t) == "enum" ? source.text : enum_bits(tu, x.t, source.text, das_type(em, tu, x.a.t, loc))
     return value(int_to_enum(em, tu, x.t, i), PREC_PRIMARY)
 }
 
@@ -3947,11 +3963,11 @@ let private CONSTANT_OPS <- {"add", "sub", "mul", "div", "rem", "shl", "shr", "b
 
 // the `#define` constant `macro` in place of its value `e`: the module's `let` of that name holds
 // the value spelled at the first use; a use spelling another value (the macro redefined, or its
-// type another) keeps the value
+// type another), or of a name the unit also declares, keeps the value
 [arch(at="ARCHITECTURE_EMITTER_TEXT.md#constant-names")]
 def private named_constant(var em : Emitter; macro : string; e : Em) : Em {
     let name = reserved_rename(macro)
-    if (builtin_global(em, name)) {
+    if (builtin_global(em, name) || key_exists(em.prog.declared_names, macro)) {
         return e
     }
     let have = em.constants?[name] ?? ""
@@ -10029,6 +10045,33 @@ def private take_options(var em : Emitter; tu : CirTu; side : Sidecar) {
     }
     em.prog.global_names <- {for (d in tu.decls); d.name; where d.k == "global"}
     em.prog.defined_globals <- {for (d in tu.decls); d.name; where d.k == "global" && !d.is_extern}
+    em.prog.declared_names <- declared_names(tu)
+}
+
+// every identifier unit `tu` declares, at file scope and in every function (`declared_names`)
+[arch(at="ARCHITECTURE_EMITTER_TEXT.md#constant-names")]
+def private declared_names(tu : CirTu) : table<string> {
+    var names : table<string>
+    for (d in tu.decls) {
+        names |> insert(d.name)
+        names |> insert(d.c_name)
+        for (p in d.params) {
+            names |> insert(p.name)
+        }
+        if (d.body != null) {
+            each_stmt(d.body) $(st) {
+                if (st.s == "decl") {
+                    names |> insert(st.name)
+                }
+            }
+        }
+    }
+    for (ty in tu.types) {
+        for (it in ty.items) {
+            names |> insert(it.name)
+        }
+    }
+    return <- names
 }
 
 // a reference C makes before the definition that gives its array a length (`extern int a[];`,

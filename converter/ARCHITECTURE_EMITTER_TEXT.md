@@ -42,7 +42,11 @@ A node of a function body that carries a `macro` (`ARCHITECTURE_DUMPER.md`, "Mac
 is a numeric constant (literals, enumerators, `sizeof` and `alignof` under arithmetic, bitwise
 and numeric conversions) is spelled by the macro's name, through the `_c_` rule for a das
 keyword (`match` is `_c_match`); a name a builtin module holds a global of (`math`'s `PI`,
-found through `program_for_each_registered_module`) keeps its value. The module holds `let private NAME = <value>` for each name
+found through `program_for_each_registered_module`) keeps its value, and so does a name the unit
+also declares anywhere (`declared_names`: a file-scope name, an enumerator, any function's parameter
+or block-scope declaration): C macros have no scope, so `#define n 5` inside a function whose
+parameter is `n` names a value the parameter would shadow in das, and a module `let` of a
+global's name collides with it. The module holds `let private NAME = <value>` for each name
 in first-use order, after its globals (in a cluster's own module, before its `include`s): the
 value is the das text of the first use, and a use whose text differs (the macro redefined, or
 expanded at another type) keeps its value. A constant whose body names other constants is
@@ -140,6 +144,9 @@ the value went through `int(e)` first. A 64-bit target of an enum whose underlyi
 unsigned (an enumerator past INT_MAX) takes `uint` first, `uint64(uint(m))`, since the direct
 conversion would extend the stored high bit as a sign; a floating target takes the promoted
 integer, `double(int(e))` and `double(uint(m))`, since das has no enum-to-float conversion.
+The other way, a floating value converted into an enum whose underlying type is unsigned goes
+through that type, `enum_from_int(type<U>, int(uint(d)))`: C converts 3e9 to 3000000000, where
+das's `int(d)` would saturate at INT_MAX + 1.
 
 ### Long lines {#long-lines}
 
