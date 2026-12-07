@@ -537,6 +537,28 @@ def private arguments_spelled_alike(p : CParser; call, lo, hi : int) : bool {
     return false
 }
 
+// whether a body in the expansion of call `call` names a macro the unit defines more than once, as
+// Dumper A reads a name in a body only when the unit has one `#define` of it
+[arch(at="ARCHITECTURE_MACROS.md#c-macros-object-argument")]
+def private names_redefined(unit : CUnit; call : int) : bool {
+    let pp & = unsafe(unit.pp)
+    for (i in range(length(pp.expansion.calls))) {
+        continue if (pp.expansion.calls[i].parent < 0)
+        var up = i
+        while (up >= 0 && up != call) {
+            up = enclosing(pp, up)
+        }
+        continue if (up != call)
+        let name = pp.macros[pp.expansion.calls[i].macro].name
+        var defs = 0
+        for (m in pp.macros) {
+            defs += m.name == name ? 1 : 0
+        }
+        return true if (defs > 1)
+    }
+    return false
+}
+
 //! The function-like expansions node `n` (a statement, or an expression whose own marks go before
 //! its inner node's) is whole, outermost first, into `uses`; and the object-like macro an expression
 //! is the whole expansion of, its ends spelled by the body's, the outermost such one, into `name`.
@@ -555,7 +577,8 @@ def private whole_of(var r : CTypes; var p : CParser; n : int; var uses : array<
                 if (hidden < 0) {
                     hidden = number_hidden(p, n, false) ? 1 : 0
                 }
-                if ((hidden == 0 || leaves_unknown(r, p.unit, call)) && !argument_expanded_again(p, call, mk.runs[at].lo, mk.runs[at].hi) && !arguments_spelled_alike(p, call, mk.runs[at].lo, mk.runs[at].hi) && body_ends_known(r, p.unit, call)) {
+                let unknown = leaves_unknown(r, p.unit, call)
+                if ((hidden == 0 || unknown) && (unknown || !names_redefined(p.unit, call)) && !argument_expanded_again(p, call, mk.runs[at].lo, mk.runs[at].hi) && !arguments_spelled_alike(p, call, mk.runs[at].lo, mk.runs[at].hi) && body_ends_known(r, p.unit, call)) {
                     uses |> emplace(macro_use(mk, pp, at))
                 }
             } elif (empty(name) && spells_body(p, node.tok, node.last, pp.expansion.calls[call].macro)) {

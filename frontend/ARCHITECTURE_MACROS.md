@@ -141,3 +141,7 @@ place (`converter/macro_sites.das`, `take_site`): `ADD(ADD(i, 1), ADD(1, ADD(i, 
 arguments spelled by `ADD`'s body, and `ADD(K, K)`; `whole_of` gives it no use
 (`arguments_spelled_alike`, on the first copy of each argument), and no call in it is kept
 (section 141).
+Dumper A reads a macro named in a body only when the unit has one `#define` of that name
+(`converter/macro_sites.das`, `macro_of`), so a call whose body, or a body it calls, names a macro
+defined twice in the unit takes no node; `whole_of` gives it no use (`names_redefined`) unless its
+leaves are unknown (section 143).
