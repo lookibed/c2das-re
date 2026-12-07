@@ -246,8 +246,23 @@ def dasflex_missing(root : string) : string {
     return stat(flex).is_dir ? "" : "--dumper c needs dasFlex at {flex}: scripts/fetch_dasflex.sh fetches it"
 }
 
+//! The `-load_module` arguments of Dumper C's child under the repository at `root`: dasCRuntime,
+//! c_runtime and dasFlex always, and dasBison when `scripts/fetch_dasbison.sh` fetched it.
+def dumper_c_module_args(root : string) : array<string> {
+    var folders <- ["dasCRuntime", "c_runtime", "fetch/dasFlex"]
+    if (stat(path_join(root, "fetch/dasBison")).is_dir) {
+        folders |> push("fetch/dasBison")
+    }
+    var args : array<string>
+    for (folder in folders) {
+        args |> push_from(["-load_module", path_join(root, folder)])
+    }
+    return <- args
+}
+
 // Dumper C's C-IR of `c_path` under `target` into `tu`, built in a child daslang that loads dasFlex,
-// which `frontend/` requires and the converter does not (`converter/dumper_c_main.das`), and read
+// which `frontend/` requires and the converter does not, and dasBison once fetched
+// (`dumper_c_module_args`, `converter/dumper_c_main.das`), and read
 // back from the text it writes to `<out_dir>/<stem>.dumper_c.cir.json`; `error` its failure. A
 // sidecar's inputs are refused, as Dumper C takes none
 [arch(at="ARCHITECTURE_DUMPER_C.md#dumper-c")]
@@ -260,9 +275,7 @@ def private dumper_c_child(c_path, out_dir : string; target : CirTarget; clang :
     error = dasflex_missing(root)
     return if (!empty(error))
     var argv <- [get_das_root() + "/bin/daslang"]
-    for (folder in ["dasCRuntime", "c_runtime", "fetch/dasFlex"]) {
-        argv |> push_from(["-load_module", path_join(root, folder)])
-    }
+    argv |> push_from(dumper_c_module_args(root))
     let cir_path = path_join(out_dir, "{file_stem(c_path)}.dumper_c.cir.json")
     argv |> push_from([path_join(root, "converter/dumper_c_main.das"), "--", c_path, is_msvc(target) ? "msvc" : "linux", clang, cir_path, inputs.program_root])
     var out : string

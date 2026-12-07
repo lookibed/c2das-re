@@ -56,6 +56,16 @@ def test_dasflex_missing(t : T?) {
     t |> equal(dasflex_missing(getcwd()), "")
 }
 
+[test(description = "Dumper C's child loads dasCRuntime, c_runtime and dasFlex, and dasBison only when fetch/dasBison exists: a tree without it gets the three folders alone")]
+def test_dumper_c_module_args(t : T?) {
+    let root = path_join(test_temp_dir(), "modules")
+    mkdir_rec(path_join(root, "fetch/dasFlex"))
+    let three = "-load_module {root}/dasCRuntime -load_module {root}/c_runtime -load_module {root}/fetch/dasFlex"
+    t |> equal(join(dumper_c_module_args(root), " "), three)
+    mkdir_rec(path_join(root, "fetch/dasBison"))
+    t |> equal(join(dumper_c_module_args(root), " "), "{three} -load_module {root}/fetch/dasBison")
+}
+
 // Dumper C's C-IR of unit `text` written as `<name>` under the test folder: its first function's
 // first statement's place and the C-IR text past the producer, or `error: ` and the error
 def private dumped_c(name, text : string; msvc : bool = false) : string {
