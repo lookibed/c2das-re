@@ -91,3 +91,16 @@ with `arg_of` - is a call a node kept, an encloser on the same node listed first
 `#define S3(x) ADD1(x) + ADD1(0)`, `S3(i) * 3` splits the body, `S3` has no node and its two
 `ADD1` calls take none; a call written in the argument of a statement macro with no node
 (`TW(Q(2))`, two blocks) takes none either.
+
+## 142. A nested call with no argument spelled {#c-macros-called-parameter}
+
+Dumper A takes no site for a nested call that uses an argument when none of the arguments it uses
+has both ends spelled (`converter/macro_sites.das`, `nested_site`): such a call tells no candidate
+node apart. `c_macros_open` gives such a call no kind before the runs are read, so it has no run,
+no mark and no copy, and no call below it is kept (section 141). An argument's end is not spelled
+when the argument is empty, when its first token is a parameter of the body that wrote it followed
+by `(` or a call of a macro defined outside the program's files, or when its last token is the `)`
+of a group such a name opens; a parameter alone is followed into the enclosing call's argument.
+In `#define APPLY3(f, x) (ADD1(f(x)) + ADD1(f(0)))` neither `ADD1` is marked; `ADD1((f)(x))`
+starts with `(` and ends with the `)` of `(x)` after `)`, so it keeps its marks. An argument read
+from the pooled text counts as spelled.

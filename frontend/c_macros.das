@@ -39,6 +39,75 @@ def private call_kind(var r : CTypes; unit : CUnit; call : int) : int {
     return pp_macro_markable(pp, c.macro) ? C_MARK_FN : 0
 }
 
+// whether token `h` of a `#define`, followed by `next`, names a function-like macro defined outside
+// the program's files called there
+def private calls_system(var r : CTypes; unit : CUnit; h, next : PpHeld) : bool {
+    let pp & = unsafe(unit.pp)
+    let m = h.kind == int(PpTok.IDENTIFIER) && next.kind == int(PpTok.LPAREN) ? (pp.macro_of?[h.sym] ?? -1) : -1
+    return m >= 0 && pp.macros[m].function_like && (pp.macros[m].file < 0 || !c_in_program(r, unit, pp.files[pp.macros[m].file].name))
+}
+
+// whether the first (`last` false) or the last token of argument `k` of call `call` is spelled once
+// every parameter in the way is followed, as Dumper A's `spelled_end` tells: not for an empty
+// argument, one that starts with a parameter called or a call of a macro defined outside the
+// program's files, or that ends with the `)` of such a call
+[arch(at="ARCHITECTURE_MACROS.md#c-macros-called-parameter")]
+def private arg_end_known(var r : CTypes; unit : CUnit; call, k : int; last : bool; depth : int) : bool {
+    let pp & = unsafe(unit.pp)
+    let c & = unsafe(pp.expansion.calls[call])
+    let arg & = unsafe(pp.expansion.call_args[c.first_arg + k])
+    return false if (arg.text == PpArgText.empty || arg.len == 0 || depth > 16)
+    if (arg.text == PpArgText.source) {
+        // a call of a macro defined outside the program's files at the argument's first token
+        for (c2 in pp.expansion.calls) {
+            let outside = c2.parent < 0 && c2.arg_of == call && c2.arg_k == k && pp.macros[c2.macro].function_like && pp.macros[c2.macro].file >= 0 && !c_in_program(r, unit, pp.files[pp.macros[c2.macro].file].name)
+            return false if (outside && !last && c2.name.offset == arg.from)
+        }
+        return true
+    }
+    return true if (arg.text != PpArgText.body || c.parent < 0)
+    let wrote = pp.expansion.calls[c.parent].macro
+    let params & = unsafe(pp.macros[wrote].params)
+    let end = arg.at + arg.len - 1
+    var at = last ? end : arg.at
+    if (last && pp.macro_body[end].kind == int(PpTok.RPAREN)) {
+        // the token before the group the last `)` closes
+        var nest = 0
+        at = -1
+        for (j in range(arg.len)) {
+            let kind = pp.macro_body[end - j].kind
+            nest += kind == int(PpTok.RPAREN) ? 1 : kind == int(PpTok.LPAREN) ? -1 : 0
+            if (nest == 0) {
+                at = end - j - 1
+                break
+            }
+        }
+        return true if (at < arg.at)
+        let h & = unsafe(pp.macro_body[at])
+        return !(h.kind == int(PpTok.IDENTIFIER) && (find_index(params, h.sym) >= 0 || calls_system(r, unit, h, pp.macro_body[at + 1])))
+    }
+    let h & = unsafe(pp.macro_body[at])
+    return true if (h.kind != int(PpTok.IDENTIFIER))
+    let p = find_index(params, h.sym)
+    let called = at < end && pp.macro_body[at + 1].kind == int(PpTok.LPAREN)
+    return false if (!last && called && (p >= 0 || calls_system(r, unit, h, pp.macro_body[at + 1])))
+    return p >= 0 ? arg_end_known(r, unit, c.parent, p, last, depth + 1) : true
+}
+
+// whether nested call `call` uses an argument and none it uses has both ends spelled, as Dumper A
+// takes no site for such a call (`ADD1(f(x))` in `APPLY3(f, x)`'s body)
+[arch(at="ARCHITECTURE_MACROS.md#c-macros-called-parameter")]
+def private no_known_argument(var r : CTypes; var unit : CUnit; call : int) : bool {
+    let c = unit.pp.expansion.calls[call]
+    var held = 0
+    for (k in range(c.arg_count)) {
+        continue if (pp_macro_uses(unit.pp, c.macro, k) == 0)
+        held++
+        return false if (arg_end_known(r, unit, call, k, false, 0) && arg_end_known(r, unit, call, k, true, 0))
+    }
+    return held > 0
+}
+
 // what the C-IR names of call `call` (`call_kind`), asked once
 def private kind_of(var r : CTypes; unit : CUnit; call : int) : int {
     if (r.macro_marks.kinds[call] < 0) {
@@ -136,6 +205,13 @@ def c_macros_open(var r : CTypes; var p : CParser) {
     mk.kinds |> resize(length(pp.expansion.calls))
     for (i in range(length(mk.kinds))) {
         mk.kinds[i] = -1
+    }
+    // a nested call none of whose used arguments has known ends is marked by no node
+    for (i in range(length(mk.kinds))) {
+        let nested = pp.expansion.calls[i].parent >= 0 || pp.expansion.calls[i].arg_of >= 0
+        if (nested && kind_of(r, p.unit, i) == C_MARK_FN && no_known_argument(r, p.unit, i)) {
+            mk.kinds[i] = 0
+        }
     }
     collect_runs(r, p)
     for (i in range(length(mk.runs))) {

@@ -167,6 +167,23 @@ def test_nested_needs_encloser(t : T?) {
     t |> equal(marks_of("#define TW(op) \{ x = (op); \} \{ x = (op); \}\n#define Q(e) ((e) + 1)\nint x;\nvoid h(void) \{ TW(Q(2)) \}"), "")
 }
 
+[test(description = "a nested call none of whose used arguments has both ends spelled takes no mark, as Dumper A tells no candidate of it apart: an argument that calls a parameter (`ADD1(f(x))`); one whose ends are spelled keeps its marks (`ADD1((f)(x))`)")]
+def test_called_parameter(t : T?) {
+    let defs = "#define ADD1(x) ((x) + 1)\nint g(int);\n#define APPLY3(f, x) (ADD1(f(x)) + ADD1(f(0)))\n#define APP(f, x) ADD1((f)(x))\n"
+    t |> equal(marks_of(defs + "int h(int i) \{ return APPLY3(g, i); \}"),
+               "binadd APPLY3(g|i)#0 | i @0.1 | g @0.0 | g @0.0 | T APPLY3(f,x) main.c:3 [-1,-1] #define APPLY3(f, x) (ADD1(f(x)) + ADD1(f(0)))")
+    t |> equal(marks_of(defs + "int h(int i) \{ return APP(g, i); \}"),
+               "binadd APP(g|i)#0 ADD1((f)(x))#1 | call @1.0 | i @0.1 | g @0.0 | T APP(f,x) main.c:4 [1,1] #define APP(f, x) ADD1((f)(x)) | T ADD1(x) main.c:1 [1] #define ADD1(x) ((x) + 1)")
+    // a parameter alone is followed into the enclosing call's argument
+    t |> equal(marks_of(defs + "#define W3(a) ADD1(a)\nint h(int i) \{ return W3(g(i)); \}"), "binadd W3(g(i))#0 ADD1(a)#1 | call @0.0 @1.0 | T W3(a) main.c:5 [1] #define W3(a) ADD1(a) | T ADD1(x) main.c:1 [1] #define ADD1(x) ((x) + 1)")
+    // an argument that ends with the `)` of a parameter called
+    t |> equal(marks_of(defs + "#define W2(f, a) ADD1(1 + f(a))\nint h(int i) \{ return W2(g, i); \}"), "binadd W2(g|i)#0 | i @0.1 | g @0.0 | T W2(f,a) main.c:5 [-1,-1] #define W2(f, a) ADD1(1 + f(a))")
+    // an argument that starts with a call of a macro defined outside the program, in a body and in the source
+    let lib <- [("lib/l.h", "#define LC(c) c\n")]
+    t |> equal(marks_of("#include <l.h>\n" + defs + "#define W(a) ADD1(LC(a))\nint h(int i) \{ return W(i); \}", lib), "binadd W(i)#0 | i @0.0 | T W(a) main.c:6 [1] #define W(a) ADD1(LC(a))")
+    t |> equal(marks_of("#include <l.h>\n" + defs + "#define OUT(e) (e)\nint h(void) \{ return OUT(ADD1(LC(2))); \}", lib), "binadd OUT(ADD1(LC(2)))#0 @0.0 | T OUT(e) main.c:6 [1] #define OUT(e) (e)")
+}
+
 [test(description = "the own headers' macros and expansions written in them take no mark; a node the builder drops keeps none, so the table leaves its macro out and a copy of it is dropped; a unit read with no macro expansion has no marks")]
 def test_left_out(t : T?) {
     t |> equal(marks_of("#include <l.h>\nint f(int a) \{ return LSQ(a) + LN; \}", [("lib/l.h", "#define LSQ(x) ((x) * (x))\n#define LN 7\n")]), "")
