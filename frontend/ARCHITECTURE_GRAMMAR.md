@@ -31,7 +31,8 @@ recursive-descent parser the grammar reproduces).
 - `tests/test_c_lr_unit.das` - the unit entry against `c_unit` on every literal unit input of
   `tests/test_c_parse_unit.das` (a TEMPORARY generated copy, as for statements, that goes when that
   file exports its rows), the rows it builds by interpolation, the definition-scope and file-scope
-  rows, and the largest C fixtures of the repo read whole; a pending list asserted to differ.
+  rows, the file's whole units (its program over the preprocessed own headers, a unit with its
+  header), and the largest C fixtures of the repo read whole; a pending list asserted to differ.
 
 ## The complete tree dump {#c-tree-dump}
 

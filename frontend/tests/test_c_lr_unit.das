@@ -7,6 +7,7 @@ require ../c_grammar.das
 require ../c_dump.das
 require ../c_defines.das
 require ../pp_eval.das
+require _preprocessed_headers
 
 //! `frontend/c_grammar.das`'s unit entry `c_lr_unit` against `frontend/c_parser.das`'s `c_unit`:
 //! every literal unit input of `test_c_parse_unit.das`, read as text with `T` a typedef name or
@@ -388,4 +389,69 @@ def test_lr_unit_fixtures(t : T?) {
         t |> equal(lr, rd, path)
     }
     to_log(LOG_INFO, "S8-COUNT fixtures {equal_count}/{length(FIXTURES)}\n")
+}
+
+// TEMPORARY: a generated copy of `test_c_parse_unit.das`'s whole-unit program
+let private PROGRAM <- fixed_array(
+    "# 1 \"prog.c\"",
+    "typedef struct node node_t;",
+    "struct node \{",
+    "    int key;",
+    "    unsigned color : 1, : 0;",
+    "    node_t *left, *right;",
+    "    union \{ long l; double d; \} value;",
+    "    struct \{ char tag[4]; int used; \} __attribute__((aligned(8)));",
+    "\};",
+    "enum color \{ RED, BLACK = 1, \};",
+    "typedef enum \{ OP_ADD, OP_SUB = OP_ADD + 2, OP_LAST \} op_t;",
+    "struct table \{ size_t count; node_t *items[]; \} __attribute__((packed));",
+    "static const char *names[] = \{ \"red\", \"black\" \};",
+    "_Static_assert(sizeof(op_t) == sizeof(int), \"op\");",
+    "static int compare(const void *a, const void *b) \{",
+    "    const node_t *x = a, *y = b;",
+    "    return (x->key > y->key) - (x->key < y->key);",
+    "\}",
+    "static node_t *insert(node_t *root, node_t *n) \{",
+    "    if (!root) \{ return n; \}",
+    "    if (n->key < root->key) \{ root->left = insert(root->left, n); \} else \{ root->right = insert(root->right, n); \}",
+    "    return root;",
+    "\}",
+    "int old_sum(count, values) int count; const int *values; \{",
+    "    int s = 0; for (int i = 0; i < count; i++) \{ s += values[i]; \} return s;",
+    "\}",
+    "__extension__ typedef long long wide_t;",
+    "wide_t total(op_t op, wide_t a, wide_t b) __attribute__((const));",
+    "int main(int argc, char **argv) \{",
+    "    node_t nodes[3] = \{ \{ 1 \}, \{ 2 \}, \{ 3 \} \};",
+    "    node_t *root = 0;",
+    "    for (int i = 0; i < 3; i++) \{ root = insert(root, &nodes[i]); \}",
+    "    qsort(nodes, 3, sizeof(node_t), compare);",
+    "    printf(\"%s %d\\n\", names[RED], old_sum(argc, (const int *)argv));",
+    "    return 0;",
+    "\}")
+
+[test(description = "the whole units of test_c_parse_unit.das: the preprocessed own headers and its program read as one text, a unit and its header through the preprocessor, a macro expanding to a refused construct; the LR unit entry's tree, table, side tables and error equal the RD parser's")]
+def test_lr_whole_units(t : T?) {
+    let text = "{join(PREPROCESSED_HEADERS, "\n")}\n{join(PROGRAM, "\n")}"
+    var rd_unit : CLrParser
+    c_parser_open_text(rd_unit.lexer.cp, text, "x.c")
+    var lr_unit : CLrParser
+    c_parser_open_text(lr_unit.lexer.cp, text, "x.c")
+    let rd = unit_dump(rd_unit, false)
+    t |> success(!starts_with(rd, "error: "), slice(rd, 0, 300))
+    t |> equal(unit_dump(lr_unit, true), rd, "headers and program")
+    for (files in fixed_array(("list.h", "#define FIELD(type, name) type name;\n#define ALIGNED(n) __attribute__((aligned(n)))\ntypedef struct node \{ FIELD(int, key) FIELD(struct node *, next) \} node;\n",
+                               "#include \"list.h\"\n#define SQ(x) ((x) * (x))\n#define CAT(a, b) a ## b\nint CAT(sq, r)(node *n) ALIGNED(8);\nint sqr(node *n) \{ return SQ(n->key + 1); \}\n"),
+                              ("gen.h", "", "#define GEN(x) _Generic(x, int: 1)\nint v = GEN(2);\n"))) {
+        var inscope dumps : array<string>
+        for (lr in fixed_array(false, true)) {
+            var mem = new PpMemoryProvider()
+            mem->add(files._0, files._1)
+            mem->add("main.c", files._2)
+            var p : CLrParser
+            c_parser_open_source(p.lexer.cp, mem, "main.c", array<string>(), array<string>())
+            dumps |> push(unit_dump(p, lr))
+        }
+        t |> equal(dumps[1], dumps[0], files._2)
+    }
 }
