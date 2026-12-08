@@ -14,5 +14,5 @@
         "strict_aliasing": {"value": false, "reason": "default, search pending", "numbers": ""},
         "switch_dispatch": {"value": "chain", "reason": "default, search pending", "numbers": ""}
     },
-    "results": {"speed": {"x_native": {"interp": 28.627, "jit": 0.96, "exe": 1.013, "aot": 1.014}, "over": "the bench's decode time over the native bench's (-O2), median of 5 runs (interp 3)", "commit": "08f8d6f", "date": "2026-11-18", "box": "PC", "command": "heavy --exclusive --label TIMING-add38-b2 --max 8G -- /root/notes/parallel/add38/cap2.sh (ab2.sh b2 5, the interpreter 3 samples)", "quiet": true}}
+    "results": {"speed": {"x_native": {"interp": 28.895537076219064, "jit": 0.97013236234807854, "exe": 1.0126211681346258, "aot": 1.0166806081779265}, "over": "the work time each run measured inside its process over the native build's (arm `plmpeg-stream-native`), median of 5 runs (interp 3), on the workload plmpeg-stream", "commit": "37e29c9a666ba5396a7b19faebadfb211c5860a6", "date": "2026-12-08", "box": "PC", "command": "HEAVY_EXCL_REASON=deliverable:bench-ab heavy --exclusive --label ab-ports-2026-12 -- bench-ab run --heavy-label ab-ports-2026-12 ports-2026-12-95f40c5e/plan.json", "quiet": true, "record": "ports-2026-12-95f40c5e", "noise": 1.0045514933818827}}
 }
