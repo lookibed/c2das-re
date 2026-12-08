@@ -1791,7 +1791,7 @@ def c_parser_named() : tuple<parser : CParserKind; error : string> {
 }
 
 //! The producer a C-IR built over a unit `parser` read names: `C_IR_PRODUCER`, with ` / lr` after it
-//! for the LR grammar.
+//! for the LR grammar; `c_ir_unit_error` passes the parser that ran (`CParser.read_by_lr`).
 [arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch")]
 def c_ir_producer(parser : CParserKind) : string => parser == CParserKind.LR ? "{C_IR_PRODUCER} / lr" : C_IR_PRODUCER
 
@@ -1808,7 +1808,7 @@ def c_unit_by(var p : CParser; parser : CParserKind) : int => parser == CParserK
 def c_ir_unit_error(var r : CIr; var p : CParser; u : int; parser : CParserKind) : string {
     if (!p.failed) {
         let built = c_ir_unit(r, p, u)
-        r.tu.producer = c_ir_producer(parser)
+        r.tu.producer = c_ir_producer(p.read_by_lr ? CParserKind.LR : CParserKind.RD)
         return built ? "" : "builder: {r.err}"
     }
     let prefix = c_parse_prefix(p, is_msvc(r.tu.target)) $(var q) => c_unit_by(q, parser)

@@ -1070,6 +1070,7 @@ def c_lr_unit_of(var p : CParser) : int {
     swap(lr.lexer.cp, p)
     let u = c_lr_unit(lr)
     swap(p, lr.lexer.cp)
+    p.read_by_lr = true
     unsafe {
         delete lr
     }

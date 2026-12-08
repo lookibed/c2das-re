@@ -41,6 +41,7 @@ struct CParser {
     body_at : int       //!< the `{` of the function body being read, -1 outside one
     items : array<int>  //!< per compound statement open in that body, outermost first: the first token of its item being read
     prefix : bool       //!< reading the constructs complete before the first error again (`c_parse_prefix`)
+    read_by_lr : bool   //!< the last unit read was the LR grammar's (`c_lr_unit_of`), not `c_unit`
     open_nodes : table<int; bool>   //!< in a prefix (`c_parse_prefix`), each call, subscript, parenthesized expression, initializer list and array declarator its end closes: a construct clang's Sema has not read
     cut : int2          //!< at the first error, the tokens before `cut.x` the constructs complete then, before `cut.y` the tokens the parser took
     err : string
@@ -2415,6 +2416,7 @@ def c_hint_place(p : CParser; t, col : int) : string {
 //! file-scope asm is refused.
 [arch(at="ARCHITECTURE_PARSER.md#c-definitions")]
 def c_unit(var p : CParser) : int {
+    p.read_by_lr = false
     let at = p.pos
     var list = CList()
     while (!p.failed && kind(p) != int(CTok.EOF)) {

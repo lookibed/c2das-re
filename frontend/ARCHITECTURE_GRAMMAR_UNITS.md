@@ -89,7 +89,8 @@ once per unit and hands the parser it names to both reads - the unit (`c_unit_by
 parse error, the prefix `c_ir_unit_error` reads again (`c_parse_prefix`, each prefix read by the
 same parser) - so the two reads cannot disagree. The C-IR says which parser read its unit: its
 producer (`c_ir_producer`) is `C_IR_PRODUCER` for the RD parser and `C_IR_PRODUCER / lr` for the LR
-grammar, a field `cir_diff` leaves out, so a test asserts the parser that ran without reading a log. `c_lr_unit_of` runs the LR grammar over an RD
+grammar, taken from the read that ran (`CParser.read_by_lr`, set by `c_unit` and `c_lr_unit_of`),
+not from the variable - a field `cir_diff` leaves out, so a test asserts the parser that ran. `c_lr_unit_of` runs the LR grammar over an RD
 parser already opened: the `CParser` moves into an LR parser's lexer for the read and back after
 it, so the caller's tree, side tables, cursor and error are where `c_unit` leaves them. Under a
 prefix (`CParser.prefix`) the unit entry reads what `c_unit` reads there (`ARCHITECTURE_GRAMMAR.md#c-lr-prefix`).
