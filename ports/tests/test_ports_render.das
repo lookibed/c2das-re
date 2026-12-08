@@ -357,7 +357,7 @@ def private with_aot(aot_error : string) : Capture {
     var c <- fixture()
     c.lanes |> resize(4)
     c.lanes |> push(Lane(name = "aot", command = "run aot", error = aot_error))
-    c.cells <- [for (cl in c.cells); cl; where cl.lane != "jit-goto"]
+    c.cells <- [for (cl in c.cells); <- cl; where cl.lane != "jit-goto"]
     if (empty(aot_error)) {
         c.cells |> emplace(timed_cell("fib", "aot", 3.0lf, 2.0lf)) // nolint:STYLE012 - appends to the fixture's cells
     } else {
