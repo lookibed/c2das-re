@@ -1,0 +1,80 @@
+# The LR unit grammar: external declarations and function definitions
+
+Companion of `ARCHITECTURE_GRAMMAR.md` (`ARCHITECTURE_GRAMMAR.md#c-lr-statements`): how `c_lr_unit`
+reads a translation unit as the RD parser's `c_unit` reads it, and how a definition's parameters
+reach its body's scope before the body's first token is classified.
+
+## The unit {#c-lr-unit}
+
+`c_lr_unit` loops over the external declarations to the end of input, as `c_unit` does: each turn
+records the declaration's first token (`decl_start`), passes the pragma annotations clang's parser
+takes at file scope (`c_lr_file_pragmas`: pack, `align=`, `ms_struct`, and floating-point ones acted
+on at file scope - `float_control`'s push and pop taken, clang's error at the first it refuses),
+keeps the options in force for the declaration's first token (`c_lr_fp_mark`, the RD parser's
+`fp_mark`), then past any `__extension__`s takes a `;` alone (no node), reads a file-scope asm whole
+and refuses it (`c_lr_file_scope_asm`: clang's errors in it first, as `file_scope_asm` reads it), or
+hands the declaration to the declaration entry at file scope (`lr_entry`'s `file_place`, which
+marks the declaration's bracket `file`). The first error ends the loop; `c_expect_end` then raises
+the refusal a read-whole construct held. The result is a `unit` node over the list.
+
+A declaration at file scope differs from a block's only where the RD parser's `CPlace.FILE` makes it
+differ: a declaration of attributes alone with no `__extension__` (`specs_end`), the words of a
+missing `;` at a bad byte (`after top level declarator`, `c_lr_semi_error`), and a function body or
+an old-style declaration list after the first declarator (`#c-lr-definitions`). A bad byte right
+after an external declaration's first declarator that ends in `)` is the terminal `BAD_BODY`, whose
+only place is after `decl_head`, so the declarator reduces and its action words the error: clang's
+`expected function body after function declarator` when the declarator is the RD parser's
+definition shape (`starts_definition`: a function declarator at the name, no asm label), else the
+missing `;`.
+
+## Function definitions {#c-lr-definitions}
+
+`declaration: specs decl_head compound` is a definition; `specs decl_head old_decls compound` one
+with an old-style declaration list. The `decl_head` action (`c_lr_init_declarator`) decides, as
+`starts_definition` does, on the token after the declarator - its reduction's lookahead:
+
+- `{` after the first declarator of an external declaration, a function declarator at the name
+  whose only identifier list is its own, no asm label, no `typedef`: the name is bound in the
+  scope around it, then, still inside the action and so before the token after `{` is scanned,
+  `definition_open` makes the RD parser's `definition` and `compound` moves - `[*]` in a parameter
+  refused (`unbound_stars`), the parameter scope opened, every name the declarator's own prototype
+  scope bound bound again in it (`c_parameters_declare` over `prototype_bindings`, the run of the
+  function declarator `c_name_function` names - for `int (*f(int T))(int U)` the list with `T`),
+  `body_at` set, the declaration's bracket replaced by the body's `BLOCK` bracket (`fn`), its scope
+  and level, the body's first item kept in `items`. The body's first token is classified in that
+  scope: a parameter shadowing a typedef name is an ordinary identifier there. The body's `}`
+  (`block_brace`) closes the block's scope, then the parameter scope, and clears `body_at`.
+- The same `{` anywhere but an external declaration is the nested-definition refusal; any other
+  declarator before `{` is `expected ';'` at it.
+- An old-style list: the scan decides first, because the list's first token is scanned before the
+  declarator reduces. `old_style_due` takes the token after an external declaration's first
+  declarator whose identifier list closed right before it - any token but `;`, `,`, `=`, `{`, an asm
+  label, an attribute, a suffix or a bad byte - as the start of an old-style declaration
+  (`kr_at`): the declaration's bracket is replaced by one marked `old_style`, which reads its
+  specifiers as a parameter's (`register` the only storage class, no `_Static_assert`, a `;` after
+  the specifiers `expected a declaration of a parameter`, no initializer). The `decl_head` action
+  then opens the parameter scope (`old_style_open`, `kr_f`), or refuses the identifier list when the
+  declarator is no definition. Each list declarator types its name in the identifier list once
+  (`old_style_declarator`) and binds it in the parameter scope; its array checks are a parameter's
+  (`c_lr_dtor_context`). With the list's last `;` scanned, `old_style_next` reads the next token:
+  `{` checks that every name of the identifier list is typed and opens the body (`definition_open`
+  at the scan), a bad byte is clang's implicit-int error or `expected function body after
+  function declarator`, any other token starts the next old-style declaration.
+
+On an error the scopes left open close (`c_lr_close_scopes`): a body's block and parameter scope
+are statement scopes, an open old-style list's parameter scope too; `body_at` and `items` take the
+values the RD parser leaves - `body_at` the end of input when the error stood in an old-style list
+or before the body, -1 inside the body. Inside a body `items` holds, per open compound statement,
+its current item's first token (`body_item`: a statement start after `{`, `;` or `}` at the
+block's own level with no selection or iteration statement open there), so `cut` is the RD parser's;
+a loop's hint-conflict error moves the item to the loop's end (`c_lr_loop_checked`), as
+`loop_checked` does.
+
+## Conflicts {#c-lr-unit-conflicts}
+
+The unit adds four shift/reduce conflicts, all on `ATTRIBUTE` after a declarator - `dtor`,
+`dtor asm_label`, `dtor attrs`, `dtor asm_label attrs` - between reading it as the declarator's
+attribute (shift) and reducing `decl_head` so an old-style declaration starts with it. The shift
+is the RD parser's reading: `init_declarator` takes every attribute after a declarator before
+`starts_definition` looks at the next token, so an old-style list never starts with an attribute
+the declarator could take. With the dangling `else`, `expected = 5`, `expected_rr = 0`.

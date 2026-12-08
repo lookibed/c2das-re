@@ -99,8 +99,8 @@ reduction raises once the loop is read (`c_lr_loop_checked`), with the cursor af
 
 ## Conflicts {#c-lr-statement-conflicts}
 
-The statement rules add no conflict: `expected = 1` (the dangling `else`, shifted - `ARCHITECTURE_GRAMMAR.md#c-lr-statements`),
-`expected_rr = 0`. The virtual tokens make each choice a one-token decision: `DECL_START` before a
+The statement rules add no conflict but the dangling `else` (shifted - `ARCHITECTURE_GRAMMAR.md#c-lr-statements`);
+with the unit's four (`ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-unit-conflicts`) `expected = 5`, `expected_rr = 0`. The virtual tokens make each choice a one-token decision: `DECL_START` before a
 declaration item (a type word, a storage class or an attribute run never starts an expression
 statement there), `ITEM_END` before a `}` that ends a label run, `LABEL_ATTRIBUTE` against a null
 statement's `ATTRIBUTE`, `LABELS_COLON` against a section's `:`; an empty operand or clobber list

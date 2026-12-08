@@ -45,8 +45,9 @@ the prototype scope's bindings in `prototype_bindings` and closes the scope as `
 (`c_lr_close_params`, `D_FUNCTION`'s `c` and `d`); its state after `)` is consistent, so the
 default reduction closes the scope before the token after `)` is scanned. The `decl_head` action
 makes `declaration`'s checks: a function declarator followed by `{` as the first declarator is a
-nested function definition refused at the `{` (`decl_body: specs decl_head LBRACE` puts `{` in the
-reduction's lookahead), an identifier list is refused at its first name; `on_error` refuses the
+nested function definition refused at the `{` (the `{` is the reduction's lookahead) outside an
+external declaration, a definition's body inside one (`ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions`),
+any other declarator before `{` `expected ';'`; an identifier list is refused at its first name; `on_error` refuses the
 identifier list when a token after the declarator is refused before the reduction. The array
 checks are `array_context`'s: a declaration's at its declarator (`dtor`), a parameter's at its
 parameter (`c_lr_param_array_context`).

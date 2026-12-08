@@ -14,7 +14,8 @@ recursive-descent parser the grammar reproduces).
 - `c_grammar.das` - the `[bison]` grammar of C expressions, type names and declarations
   (`#c-lr-grammar`, `#c-lr-types`, `ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls`) and its entries,
   `c_lr_expression`, `c_lr_constant_expression`, `c_lr_assignment`, `c_lr_type_name`,
-  `c_lr_declaration` and `c_lr_statement` (`#c-lr-stop`, `#c-lr-statements`).
+  `c_lr_declaration`, `c_lr_statement` and `c_lr_unit` (`#c-lr-stop`, `#c-lr-statements`,
+  `ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-unit`).
 - `tests/test_c_dump.das` - the dump's order independence and completeness, the side dump's too.
 - `tests/test_c_lr_expr.das` - the LR grammar against the RD parser on every expression input of
   `tests/test_c_parse_expr.das`, the constant-expression and assignment entries, the nesting
@@ -27,6 +28,10 @@ recursive-descent parser the grammar reproduces).
   input and case row of `tests/test_c_parse_stmt.das` (a generated copy, as for declarations), the
   rows it builds by interpolation built the same way, and the jump, scope and asm rows; every row
   equal.
+- `tests/test_c_lr_unit.das` - the unit entry against `c_unit` on every literal unit input of
+  `tests/test_c_parse_unit.das` (a TEMPORARY generated copy, as for statements, that goes when that
+  file exports its rows), the rows it builds by interpolation, the definition-scope and file-scope
+  rows, and the largest C fixtures of the repo read whole; a pending list asserted to differ.
 
 ## The complete tree dump {#c-tree-dump}
 
@@ -218,7 +223,7 @@ statement a named label, `case` with a constant expression or a GNU range, or `d
 substatement any of these. The keywords are their own terminals; an identifier before `:` where a
 statement starts - the entry's first token, or after `;`, `:`, `else`, `do` or a `)` that leaves no
 bracket open - is `LABEL_NAME`, a typedef name too, as the RD parser's `label_at` takes it
-(`label_due`). The dangling `else` is the grammar's one shift/reduce conflict, `expected = 1`: an
+(`label_due`). The dangling `else` is the statement grammar's one shift/reduce conflict: an
 `else` after `if (e) s` is shifted, so it belongs to the nearest `if`, as the RD parser's
 `if_statement` takes it. A missing `;` at a bad byte is `take_semi`'s error at the missing token's
 place, its words by the entry's first keyword (`c_lr_semi_error`). A `{` where a statement
