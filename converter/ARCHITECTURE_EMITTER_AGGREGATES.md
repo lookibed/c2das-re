@@ -182,8 +182,8 @@ and right after it, which is the storage the index -1 and the length reach; an u
 keeps `pl.top[i]` and its range check. An array of arrays whose inner index the program runs past
 a row into the next (Quake's `in->vecs[0][j]`, `j < 8` over `float vecs[2][4]`, C11 6.5.6's
 undefined behaviour) is listed under `flat_indexed`: its inner index goes through the row's decay,
-`addr(in.vecs[0][0])[j]`, unchecked, the row index still checked. `checks: off` is no substitute,
-since the AOT host keeps its range checks.
+`addr(in.vecs[0][0])[j]`, unchecked, the row index still checked. `checks: off` is no substitute: it
+drops every check of every converted function.
 
 ### Function pointers
 

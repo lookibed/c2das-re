@@ -18,7 +18,7 @@ require ../dumper_a.das
 
 let FIXTURE = "converter/tests/fixtures/p7_unchecked.c"
 let SAFE_SHA = "d98e44fcb895fccf92fb58c66973380d49aee16e27630961e47f24160b5e04ce"
-let OFF_SHA = "3e0fc58bbae92e4aef49357eceaf1b08591f52e8a1da44e07985bac49c36294c"
+let OFF_SHA = "4ade977a791e4e75a9fca8bfc9b82833ac8223244e8a29e93493a009571183f6"
 
 var work_root : string
 var safe : ConvertResult
@@ -53,7 +53,7 @@ def test_checks(t : T?) {
         t |> equal(off.error, "")
         t |> success(!(safe.das_text |> contains("unsafe_deref")) && !(safe.das_text |> contains("--checks off")), safe.das_text)
         t |> success(safe.das_text |> starts_with("{GENERATED_BANNER}\noptions gen2\n"), safe.das_text)
-        t |> success(off.das_text |> starts_with("{GENERATED_BANNER}\n// converted with --checks off: no null or range checks (the AOT host keeps its range checks), a wrong C program reads garbage or dies by SIGSEGV instead of panicking\noptions gen2\n"), off.das_text)
+        t |> success(off.das_text |> starts_with("{GENERATED_BANNER}\n// converted with --checks off: no null or range checks under any tier, a wrong C program reads garbage or dies by SIGSEGV instead of panicking\noptions gen2\n"), off.das_text)
         t |> success(off.das_text |> contains("\n[unsafe_deref, hint(unsafe_range_check)]\ndef private p7_unchecked__at(var s : S?; i : int) : int \{\n"), off.das_text)
         t |> success(off.das_text |> contains("\n[unsafe_deref, hint(unsafe_range_check)]\ndef private p7_unchecked__sum(n : int) : int \{\n"), off.das_text)
         t |> success(off.das_text |> contains("\n[c_function, unsafe_deref, hint(unsafe_range_check)]\ndef c_main("), off.das_text)
@@ -66,7 +66,7 @@ def test_checks(t : T?) {
         t |> equal(sha256_hex(off.das_text), OFF_SHA, off.das_text)
     }
     let native = native_run(default_clang(), ["-w", "-funsigned-char"], FIXTURE, path_join(work_root, "native"), 60.0)
-    for (tier in ["interp", "jit"]) {
+    for (tier in ["interp", "jit", "exe", "aot"]) {
         t |> run("under {tier} both modes print what the native build prints; one past the array panics checked and reads the next field unchecked") @(t : T?) {
             t |> success(native.built, native.output)
             var rc : int

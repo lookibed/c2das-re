@@ -367,7 +367,7 @@ let LAYOUT_FILE_SUFFIX = ".layout.das.inc"
 let UNCHECKED_ANNOTATIONS <- ["unsafe_deref", "hint(unsafe_range_check)"]
 
 // the line under the banner of a module converted with `--checks off`
-let UNCHECKED_BANNER = "// converted with --checks off: no null or range checks (the AOT host keeps its range checks), a wrong C program reads garbage or dies by SIGSEGV instead of panicking"
+let UNCHECKED_BANNER = "// converted with --checks off: no null or range checks under any tier, a wrong C program reads garbage or dies by SIGSEGV instead of panicking"
 
 // the names the emitter spells bare in a module: the c_runtime helpers it calls or sets, the
 // `main` wrapper's calls and its own generated functions and objects
@@ -1321,7 +1321,7 @@ def private interior_nul(x : CirExpr; limit : int) : bool {
         if (idx >= limit) {
             break
         }
-        if (x.bytes[idx] == uint8(0)) {
+        if (x.bytes[idx] == 0u8) {
             return true
         }
     }
