@@ -43,7 +43,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         p.lexer.cp.ast.nodes[n].d = s
         return c_lr_closed(p.lexer.cp, n, e)
     }
-    rule("statement", "LABEL_NAME COLON statement") <| $(n : CLrToken; c : CLrToken; s : int) => c_lr_closed(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.LABEL, n.index, 0, p.lexer.cp.unit.toks[n.index].sym, s), c)
+    rule("statement", "LABEL_NAME COLON statement") <| $(n : CLrToken; c : CLrToken; s : int) => c_lr_labelled(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.LABEL, n.index, 0, p.lexer.cp.unit.toks[n.index].sym, s), c, s)
     rule("statement", "FOR LPAREN for_part for_part for_step statement") <| $(k : CLrToken; l : CLrToken; i : int; c : int; e : int; s : int) : int {
         if (!c_lr_loop_checked(p.lexer, k.index)) {
             bison_refuse(p, p.lexer.cp.err)
@@ -74,7 +74,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return n
     }
     rule("statement", "LABEL_NAME COLON label_attrs statement") <| $(n : CLrToken; c : CLrToken; a : int2; s : int) : int {
-        let named = c_lr_closed(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.LABEL, n.index, 0, p.lexer.cp.unit.toks[n.index].sym, s), c)
+        let named = c_lr_labelled(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.LABEL, n.index, 0, p.lexer.cp.unit.toks[n.index].sym, s), c, s)
         p.lexer.cp.ast.nodes[named].d = a.x
         return named
     }
@@ -85,7 +85,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         bison_refuse(p, p.lexer.cp.err)
         return -1
     }
-    rule("statement", "asm_body RPAREN SEMI") <| $(n : int; r : CLrToken; t : CLrToken) => n
+    rule("statement", "asm_body RPAREN SEMI") <| $(n : int; r : CLrToken; t : CLrToken) => c_lr_ends(p.lexer.cp, n, r.index)
     rule("asm_head", "ASM") <| $(k : CLrToken) => int3(k.index, 0, -1)
     rule("asm_head", "asm_head ASM_QUAL") <| $(h : int3; q : CLrToken) : int3 {
         let r = c_lr_asm_qualifier(p.lexer.cp, h, q.index)
@@ -158,9 +158,9 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("block_items", "statement") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
     rule("block_items", "block_items statement") <| $(l : int2; n : int) => c_lr_append(p.lexer.cp, l, n)
     rule("statement", "SWITCH LPAREN expr RPAREN statement") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int) => c_lr_node(p.lexer.cp, CNode.SWITCH, k.index, 0, e, s)
-    rule("statement", "CASE cond COLON statement") <| $(k : CLrToken; v : int; c : CLrToken; s : int) => c_lr_closed(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.CASE, k.index, 0, v, -1, s), c)
-    rule("statement", "CASE cond ELLIPSIS cond COLON statement") <| $(k : CLrToken; v : int; e : CLrToken; w : int; c : CLrToken; s : int) => c_lr_closed(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.CASE, k.index, 0, v, w, s), c)
-    rule("statement", "DEFAULT COLON statement") <| $(k : CLrToken; c : CLrToken; s : int) => c_lr_closed(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.DEFAULT, k.index, 0, s), c)
+    rule("statement", "CASE cond COLON statement") <| $(k : CLrToken; v : int; c : CLrToken; s : int) => c_lr_labelled(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.CASE, k.index, 0, v, -1, s), c, s)
+    rule("statement", "CASE cond ELLIPSIS cond COLON statement") <| $(k : CLrToken; v : int; e : CLrToken; w : int; c : CLrToken; s : int) => c_lr_labelled(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.CASE, k.index, 0, v, w, s), c, s)
+    rule("statement", "DEFAULT COLON statement") <| $(k : CLrToken; c : CLrToken; s : int) => c_lr_labelled(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.DEFAULT, k.index, 0, s), c, s)
     rule("statement", "RETURN expr SEMI") <| $(k : CLrToken; e : int; t : CLrToken) => c_lr_node(p.lexer.cp, CNode.RETURN, k.index, 0, e)
     rule("expr", "assign")
     rule("expr", "expr COMMA assign") <| $(a : int; t : CLrToken; b : int) : int {

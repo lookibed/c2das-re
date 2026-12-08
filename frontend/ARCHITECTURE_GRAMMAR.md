@@ -69,9 +69,11 @@ accepted or refused. `depth` after an error is left out: no reader sees it, the 
 fields hold; a node a token ends - a closer (`c_lr_closing`, and the `)` of `sizeof`'s and
 `_Alignof`'s type name, of a statement expression and of each builtin), a member's name, a postfix
 operator, the last of adjacent string literals, `goto`'s label, `do`'s `)`, a compound statement's
-`}`, the `:` of a label, `case` or `default` (whose statement does not extend it, as the RD
-parser makes the label before its statement), the `;` of an attributed null statement - gets that
-token (`c_lr_ends`, `c_lr_closed` for a closer). A `for` ends with its statement. A closer that
+`}`, an asm statement's `)`, the `;` of an attributed null statement - gets that token
+(`c_lr_ends`, `c_lr_closed` for a closer). A `for` ends with its statement. A label, `case` or
+`default` ends where clang's range ends it, with its statement (`c_lr_labelled` over
+`c_statement_end`: the statement's `last`, a declaration's `;`), or at its `:` when it has none
+before a block's `}` - the RD parser's `c_labels_end` over the same run. A closer that
 is a prefix's end is not read: the node ends at the token before it, as `closing` and `take` leave
 the cursor. These are the RD parser's values.
 

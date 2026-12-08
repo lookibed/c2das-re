@@ -83,6 +83,16 @@ let private GNU_NAME_ROWS = fixed_array(
     "x = 1, y = (T)\{a:1\};", "if (c) y = (T)\{a:1\};", "while (c) y = (T)\{a:1\};", "y += ((T)\{a:1\}).a;",
     "y = c ? (T)\{a:1\} : (T)\{b:2\};", "return (T)\{a:1\};", "y = (T)\{T:1\};")
 
+// labels, `case` and `default` ended with their statement and asm statements at their `)`: nested
+// labels, a compound statement, a declaration, a null statement, a label before `}`, a GNU range,
+// asm with operands and clobbers
+let private END_ROWS = fixed_array(
+    "switch (c) \{ case 1: case 2: x++; \}", "\{ case 3 ... 5: y; default: l1: x; \}", "\{ case 6: \{ x; \} case 8: ; \}",
+    "\{ l3: int z = 1; \}", "l2: \{ y; \}", "l4: l5: ;", "\{ l6: \}", "\{ x; l7: \}", "\{ a: b: \}", "\{ l: T y, z[2]; \}",
+    "\{ l: struct \{ int a; \} s; \}", "\{ default: l: __attribute__((unused)) x; \}",
+    "__asm__ volatile (\"mov %1, %0\" : \"=r\"(x) : \"r\"(y) : \"cc\", \"memory\");", "asm(\"nop\");",
+    "l: asm(\"\" ::: \"memory\");", "if (a) l: asm(\"\" : \"=r\"(x)); else ;")
+
 // the rows `test_c_parse_stmt.das` builds by interpolation - the long label and `else if` runs, the
 // nesting bound at blocks and `if` bodies, each recursive form's long chain - built the same way
 def private built_rows() : array<string> {
@@ -170,6 +180,7 @@ def test_lr_stmt_equals_rd(t : T?) {
     texts |> push_from(ASM_ROWS)
     texts |> push_from(CASE_ROWS)
     texts |> push_from(GNU_NAME_ROWS)
+    texts |> push_from(END_ROWS)
     var inscope built <- built_rows()
     texts |> push_from(built)
     for (text in texts) {

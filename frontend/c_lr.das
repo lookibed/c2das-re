@@ -2529,6 +2529,13 @@ def c_lr_closed(var cp : CParser; n : int; r : CLrToken) : int {
     return n
 }
 
+//! Label `n` returned, ended where clang ends it: with its statement `s`'s end
+//! (`c_statement_end`), or at its `:` `c` when it has none, as the RD parser's `c_labels_end`.
+def c_lr_labelled(var cp : CParser; n : int; c : CLrToken; s : int) : int {
+    let end = c_statement_end(cp, s)
+    return end >= 0 ? c_lr_ends(cp, n, end) : c_lr_closed(cp, n, c)
+}
+
 //! Node `n` returned, marked open (`CParser.open_nodes`) when its closer `r` is a prefix's end, as
 //! the RD parser's `closing` marks it.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]

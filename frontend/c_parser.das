@@ -341,6 +341,43 @@ def private node(var p : CParser; kind : CNode; tok : int; op : int = 0; a : int
 //! the token node `n` ends at, or the one before the cursor for no node
 def private end_of(p : CParser; n : int) : int => n >= 0 ? p.ast.nodes[n].last : p.pos - 1
 
+//! The last token of statement `s` as clang's statement range ends it: its `last`, or for a
+//! declaration, which carries none, the `;` that ends it; -1 for no statement.
+def c_statement_end(p : CParser; s : int) : int {
+    return -1 if (s < 0)
+    return p.ast.nodes[s].last if (p.ast.nodes[s].last >= 0)
+    var depth = 0
+    var at = p.ast.nodes[s].tok
+    while (at < length(p.unit.toks)) {
+        let k = p.unit.toks[at].kind
+        if (k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.LBRACE)) {
+            depth++
+        } elif (k == int(CTok.RPAREN) || k == int(CTok.RBRACKET) || k == int(CTok.RBRACE)) {
+            depth--
+        } elif (k == int(CTok.SEMI) && depth == 0) {
+            return at
+        } elif (k == int(CTok.EOF)) {
+            break
+        }
+        at++
+    }
+    return -1
+}
+
+//! Labels `first` to `last`, each the statement of the one before, ended where clang ends them:
+//! with `last`'s statement `s`, or, when `last` has none, at `last`'s `:`.
+def c_labels_end(var p : CParser; first, last, s : int) {
+    let end = s >= 0 ? c_statement_end(p, s) : p.ast.nodes[last].last
+    return if (end < 0)
+    var n = first
+    while (n >= 0) {
+        p.ast.nodes[n].last = end
+        break if (n == last)
+        let kind = p.ast.nodes[n].kind
+        n = kind == CNode.LABEL ? p.ast.nodes[n].b : kind == CNode.CASE ? p.ast.nodes[n].c : p.ast.nodes[n].a
+    }
+}
+
 //! the token node `n` starts at, or the cursor's for no node
 def private start_of(p : CParser; n : int) : int => n >= 0 ? p.ast.nodes[n].tok : p.pos
 
@@ -2533,12 +2570,19 @@ def private statement(var p : CParser; in_block : bool) : int {
     }
     return -1 if (p.failed)
     return loop_checked(p) if (last < 0)
+    var s = -1
     if (!in_block) {
-        label_statement(p, last, loop_checked(p))
+        s = loop_checked(p)
     } elif (passed && kind(p) == int(CTok.RBRACE)) {
         stop(p, "expected statement")
     } elif (kind(p) != int(CTok.RBRACE)) {
-        label_statement(p, last, declaration_starts(p) ? declaration(p, CPlace.BLOCK, -1) : loop_checked(p))
+        s = declaration_starts(p) ? declaration(p, CPlace.BLOCK, -1) : loop_checked(p)
+    }
+    if (s >= 0) {
+        label_statement(p, last, s)
+    }
+    if (!p.failed) {
+        c_labels_end(p, first, last, s)
     }
     return first
 }
@@ -2747,6 +2791,7 @@ def private asm_statement(var p : CParser) : int {
         asm_labels(p, sections)
     }
     take(p, CTok.RPAREN)
+    p.ast.nodes[n].last = p.failed ? p.ast.nodes[n].last : p.pos - 1
     take_semi(p, "after asm statement")
     if (goto_at >= 0) {
         refuse_later(p, goto_at, "asm goto")

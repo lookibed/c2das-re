@@ -22,7 +22,9 @@ range's `... last`, and `default`, is read in a loop, each label the statement o
 so a long run costs no recursion. As clang takes it, a label among a block's items may stand at the
 block's end, its statement missing, or before a declaration; a label that is the body of `if`,
 `while`, `for`, `do`, `switch` or a `case` takes a statement only (`if (1) l: int x;` is `expected
-an expression`).
+an expression`). Every label of a run ends where clang's range ends it (`c_labels_end`): with the
+run's statement - its last token, a declaration's `;` (`c_statement_end`) - or, with none, at the
+last label's `:`. An asm statement ends at its `)`.
 
 `if`, `switch`, `while`, `do` and `for` are each a scope, and each body is a scope and a nesting
 level of its own (C11 6.8.4p3, 6.8.5p5), so a declaration in a `for`'s first clause or anywhere

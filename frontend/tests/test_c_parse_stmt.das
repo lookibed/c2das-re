@@ -53,7 +53,7 @@ def private ends(text : string) : string {
     var out : array<string>
     for (n in p.ast.nodes) {
         let name = NODE_FORMS[int(n.kind)]._0
-        if (has_value(fixed_array("if", "while", "do", "for", "switch", "goto", "null", "expr_stmt", "return", "break", "compound", "ident"), name)) {
+        if (has_value(fixed_array("if", "while", "do", "for", "switch", "goto", "null", "expr_stmt", "return", "break", "compound", "ident", "label", "case", "default", "asm"), name)) {
             out |> push("{name}={c_range_text(p.unit, n.tok, n.last)}")
         }
     }
@@ -68,6 +68,21 @@ def test_statement_ends(t : T?) {
     t |> equal(ends("for (;;) goto l;"), "for=for (;;) goto l goto=goto l")
     t |> equal(ends("switch (a) ;"), "ident=a null=; switch=switch (a) ;")
     t |> equal(ends("\{ break; \}"), "break=break compound=\{ break; \}")
+}
+
+[test(description = "a label, `case` and `default` end where clang's range ends them, with their statement: a run of labels each with the last statement, a compound statement, a declaration at its `;`, a null statement, a GNU case range; a label before a block's `}` at its `:`; an asm statement at its `)` (clang 22 -ast-dump gnu17: LabelStmt, CaseStmt, DefaultStmt end with the substatement, GCCAsmStmt at the `)`)")]
+def test_label_and_asm_ends(t : T?) {
+    t |> equal(ends("switch (c) \{ case 1: case 2: x++; \}"), "ident=c case=case 1: case 2: x++ case=case 2: x++ ident=x expr_stmt=x++ compound=\{ case 1: case 2: x++; \} switch=switch (c) \{ case 1: case 2: x++; \}")
+    t |> equal(ends("\{ case 3 ... 5: y; default: l1: x; \}"), "case=case 3 ... 5: y ident=y expr_stmt=y default=default: l1: x label=l1: x ident=x expr_stmt=x compound=\{ case 3 ... 5: y; default: l1: x; \}")
+    t |> equal(ends("\{ case 6: \{ x; \} case 8: ; \}"), "case=case 6: \{ x; \} ident=x expr_stmt=x compound=\{ x; \} case=case 8: ; null=; compound=\{ case 6: \{ x; \} case 8: ; \}")
+    t |> equal(ends("\{ l3: int z = 1; \}"), "label=l3: int z = 1; compound=\{ l3: int z = 1; \}")
+    t |> equal(ends("l2: \{ y; \}"), "label=l2: \{ y; \} ident=y expr_stmt=y compound=\{ y; \}")
+    t |> equal(ends("l4: l5: ;"), "label=l4: l5: ; label=l5: ; null=;")
+    t |> equal(ends("\{ l6: \}"), "label=l6: compound=\{ l6: \}")
+    t |> equal(ends("\{ a: b: \}"), "label=a: b: label=b: compound=\{ a: b: \}")
+    t |> equal(ends("\{ x; l7: \}"), "ident=x expr_stmt=x label=l7: compound=\{ x; l7: \}")
+    t |> equal(ends("__asm__ volatile (\"mov %1, %0\" : \"=r\"(x) : \"r\"(y) : \"cc\", \"memory\");"), "asm=__asm__ volatile (\"mov %1, %0\" : \"=r\"(x) : \"r\"(y) : \"cc\", \"memory\") ident=x ident=y")
+    t |> equal(ends("asm(\"nop\");"), "asm=asm(\"nop\")")
 }
 
 [test(description = "labels: a name, `case` with a constant expression and a GNU range, `default`, a run of labels each the statement of the one before, a label named like a typedef, attributes after a label, and a label at a block's end or before a declaration as clang takes them")]
