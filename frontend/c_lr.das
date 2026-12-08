@@ -320,6 +320,17 @@ def private kind_at(lx : CLrLexer; t : int) : int => lx.cp.unit.toks[min(t, lx.c
 
 //! the levels the RD parser enters at token `t` of kind `k`, `prev` the kind before it
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-depth")]
+// token `t` is an asm statement's template, the first token after its `(`: a string the RD parser
+// reads as no expression, so it opens no level
+def private asm_template_at(lx : CLrLexer; t : int) : bool {
+    return false if (t < 2 || lx.cp.unit.toks[t - 1].kind != int(CTok.LPAREN))
+    var at = t - 2
+    while (at > 0 && (lx.cp.unit.toks[at].kind == int(CTok.VOLATILE) || lx.cp.unit.toks[at].kind == int(CTok.INLINE) || lx.cp.unit.toks[at].kind == int(CTok.GOTO))) {
+        at--
+    }
+    return lx.cp.unit.toks[at].kind == int(CTok.ASM)
+}
+
 def private levels_at(var lx : CLrLexer; t, k, prev : int) : int {
     var n = 0
     let slot = lx.slot
@@ -334,7 +345,7 @@ def private levels_at(var lx : CLrLexer; t, k, prev : int) : int {
             n++
         }
         lx.nest[length(lx.nest) - 1].part = part
-    } elif ((slot == CLrSlot.ASSIGN && !(k == int(CTok.RPAREN) && prev == int(CTok.LPAREN))) || slot == CLrSlot.ELSE || slot == CLrSlot.CONSTANT) {
+    } elif ((slot == CLrSlot.ASSIGN && !(k == int(CTok.RPAREN) && prev == int(CTok.LPAREN)) && !asm_template_at(lx, t)) || slot == CLrSlot.ELSE || slot == CLrSlot.CONSTANT) {
         n++
     } elif (slot == CLrSlot.VALUE && k != int(CTok.LBRACE)) {
         n++

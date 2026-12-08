@@ -270,7 +270,8 @@ def private built_rows() : array<string> {
         "{repeat("struct\{int(*f)(", 127)}int{repeat(");\}", 127)}s;", "{repeat("struct\{int(*f)(", 128)}int{repeat(");\}", 128)}s;",
         "{repeat("struct\{int f(", 128)}int{repeat(");\}", 128)}s;", "{repeat("struct\{", 3000)}",
         "{repeat("union\{struct\{int(*f)(", 3000)}", "{repeat("enum\{A=sizeof(struct\{", 3000)}",
-        "void g(void); void f(void) \{{repeat("g();", 300)}\}", "void g(void); void f(int x) \{{repeat("if (x) g();", 300)}\}"]
+        "void g(void); void f(void) \{{repeat("g();", 300)}\}", "void g(void); void f(int x) \{{repeat("if (x) g();", 300)}\}",
+        "void f(void) \{ int f; {repeat("asm volatile (\"\" : \"=r\" (f) : \"0\" (0));", 300)}\}", "void f(void) \{{repeat("asm (\"nop\");", 300)}\}"]
 }
 
 // the rows whose LR reading still differs from the RD parser's: the test asserts each still differs

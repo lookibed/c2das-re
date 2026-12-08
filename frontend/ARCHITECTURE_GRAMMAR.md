@@ -139,7 +139,8 @@ adds, at each token it scans, the levels the RD parser enters at that token, and
 the bound at it; the actions take them off as the constructs reduce. A token opens:
 
 - an assignment expression (`c_assignment`): the entry's first token, the token after a
-  parenthesised expression's, a call's (not an empty call's) or `__builtin_va_arg`'s `(`, after a
+  parenthesised expression's, a call's (not an empty call's `)`, nor an asm statement's template,
+  which the lexer reads as a call's) or `__builtin_va_arg`'s `(`, after a
   subscript's `[`, after a `,` inside a parenthesised expression, a call, a subscript or a
   conditional's middle operand or at the top of `c_lr_expression`, after a `?` with a middle
   operand, after an assignment operator, and an initializer item's value that is not a `{`;
