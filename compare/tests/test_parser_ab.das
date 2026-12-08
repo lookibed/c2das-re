@@ -34,12 +34,12 @@ def test_ab_units(t : T?) {
     rmdir_rec(dir)
 }
 
-[test(description = "a unit opened under the msvc dialect, as Dumper C opens it for an msvc target: its predefines name _WIN32, which the linux ones do not, and its declarations read alike")]
+[test(description = "a unit opened under the msvc dialect, as Dumper C opens it for an msvc target: its predefines (_WIN32), its feature answers (__has_attribute(dllexport)) and its builtin typedef size_t, none of which the linux dialect has, and its declarations read alike")]
 def test_ab_dialect(t : T?) {
     let dir = "compare/work/parser_ab_dialect"
     mkdir_rec(dir)
     let path = path_join(dir, "dialect.c")
-    fwrite(path, "#ifdef _WIN32\nint x;\n#else\nint y = ;\n#endif\n")
+    fwrite(path, "#if defined(_WIN32) && __has_attribute(dllexport)\nsize_t x;\n#else\nint y = ;\n#endif\n")
     var error = ""
     let headers = get_full_file_name(own_include_dir())
     let msvc_predefines <- read_predefined(predefined_path("msvc"), error)

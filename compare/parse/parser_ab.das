@@ -74,12 +74,12 @@ def private reading_text(p : CParser; u : int) : string {
 }
 
 //! The unit at `p`'s cursor read by `lr` or the RD parser, and after a failure the prefix Dumper C
-//! re-reads (`c_parse_prefix`) by the same parser, its tree appended.
-def ab_read(var p : CParser; lr : bool) : AbReading {
+//! re-reads (`c_parse_prefix`, under the dialect `msvc` names) by the same parser, its tree appended.
+def ab_read(var p : CParser; lr : bool; msvc : bool = false) : AbReading {
     let u = lr ? c_lr_unit_of(p) : c_unit(p)
     var r = AbReading(failed = p.failed, text = reading_text(p, u))
     if (p.failed) {
-        let prefix = c_parse_prefix(p, false) $(var q) => lr ? c_lr_unit_of(q) : c_unit(q)
+        let prefix = c_parse_prefix(p, msvc) $(var q) => lr ? c_lr_unit_of(q) : c_unit(q)
         let tree = prefix >= 0 ? c_tree_dump(p.ast, prefix) : "none\n"
         r.text = "{r.text}prefix:\n{tree}"
     }
@@ -154,8 +154,8 @@ def ab_unit(path, headers : string; predefines : array<string>; msvc : bool = fa
         r = ab_compare(path, AbReading(text = rs), AbReading(text = ls))
         r.verdict = AbClass.DIFF
     } else {
-        let rd = ab_read(*rp, false)
-        let lr = ab_read(*lp, true)
+        let rd = ab_read(*rp, false, msvc)
+        let lr = ab_read(*lp, true, msvc)
         r = ab_compare(path, rd, lr)
         if (!clean) {
             r.verdict = AbClass.PP_FAILS
