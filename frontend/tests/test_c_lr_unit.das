@@ -444,6 +444,7 @@ def test_lr_whole_units(t : T?) {
                                "#include \"list.h\"\n#define SQ(x) ((x) * (x))\n#define CAT(a, b) a ## b\nint CAT(sq, r)(node *n) ALIGNED(8);\nint sqr(node *n) \{ return SQ(n->key + 1); \}\n"),
                               ("gen.h", "", "#define GEN(x) _Generic(x, int: 1)\nint v = GEN(2);\n"))) {
         var inscope dumps : array<string>
+        dumps |> reserve(2)
         for (lr in fixed_array(false, true)) {
             var mem = new PpMemoryProvider()
             mem->add(files._0, files._1)
