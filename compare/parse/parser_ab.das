@@ -86,14 +86,15 @@ def ab_read(var p : CParser; lr : bool) : AbReading {
     return <- r
 }
 
-// the parser opened over the C file `path` as Dumper C opens it (`dumper_c_tu`): the linux
-// predefines, the own headers searched as system ones, the file's folder its program root
-def private open_unit(var p : CParser; path, headers : string; predefines : array<string>) : bool {
+// the parser opened over the C file `path` as Dumper C opens it (`dumper_c_tu`) under the dialect
+// `msvc` names: its predefines and features, the own headers searched as system ones, the file's
+// folder its program root
+def private open_unit(var p : CParser; path, headers : string; predefines : array<string>; msvc : bool) : bool {
     let main = get_full_file_name(path)
     let root = dir_name(main)
     p.unit.pp.file_macro_map <- file_macro_map(path, dir_name(path), ends_with(root, "/") ? root : root + "/")
     var provider = new PpFioProvider()
-    return c_parser_open_source(p, provider, path, predefines, [headers], false, -1l, features_path("linux"), 0)
+    return c_parser_open_source(p, provider, path, predefines, [headers], msvc, -1l, features_path(msvc ? "msvc" : "linux"), 0)
 }
 
 // the first line where `a` and `b` differ, both lines cut to `width`
@@ -141,11 +142,11 @@ def ab_compare(unit : string; rd, lr : AbReading) : AbResult {
 //! difference. A unit whose preprocessing reports an error is `PP_FAILS`, its readings still
 //! compared.
 [arch(at="ARCHITECTURE.md#parser-ab")]
-def ab_unit(path, headers : string; predefines : array<string>) : AbResult {
+def ab_unit(path, headers : string; predefines : array<string>; msvc : bool = false) : AbResult {
     var rp = new CParser
     var lp = new CParser
-    let clean = open_unit(*rp, path, headers, predefines)
-    open_unit(*lp, path, headers, predefines)
+    let clean = open_unit(*rp, path, headers, predefines, msvc)
+    open_unit(*lp, path, headers, predefines, msvc)
     let rs = token_stream(*rp)
     let ls = token_stream(*lp)
     var r : AbResult
@@ -238,6 +239,8 @@ struct AbArgs {
     from : int
     @clarg_doc = "the units of each corpus compared from --from on, 0 for every one"
     count : int
+    @clarg_doc = "the dialect the units are opened under, as Dumper C opens them: linux (the default) or msvc"
+    dialect : string = "linux"
     @clarg_name = "print-count"
     @clarg_doc = "print each named corpus's unit count and compare nothing"
     print_count : bool
@@ -247,11 +250,11 @@ struct AbArgs {
 }
 
 // one set's units compared and printed, then its summary; the totals returned
-def private ab_set(name : string; units : array<string>; headers : string; predefines : array<string>; quiet : bool) : AbTotals {
+def private ab_set(name : string; units : array<string>; headers : string; predefines : array<string>; msvc, quiet : bool) : AbTotals {
     var t = AbTotals(listed = length(units))
     t.counts |> resize(int(AbClass.PP_FAILS) + 1)
     for (u in units) {
-        let r = ab_unit(u, headers, predefines)
+        let r = ab_unit(u, headers, predefines, msvc)
         t.counts[int(r.verdict)]++
         t.differing += r.differs ? 1 : 0
         if (!quiet || r.differs) {
@@ -266,8 +269,9 @@ def private ab_set(name : string; units : array<string>; headers : string; prede
 //! classed other than EQUAL, BOTH-REFUSE-SAME or PP-FAILS; 1 otherwise or when a corpus is unknown
 //! or missing.
 def run_parser_ab(args : AbArgs) : int {
-    var error = ""
-    let predefines <- read_predefined(predefined_path("linux"), error)
+    var error = args.dialect == "linux" || args.dialect == "msvc" ? "" : "unknown dialect '{args.dialect}': linux or msvc"
+    let msvc = args.dialect == "msvc"
+    let predefines <- empty(error) ? read_predefined(predefined_path(args.dialect), error) : array<string>()
     if (!empty(error)) {
         print("parser-ab: {error}\n")
         return 1
@@ -288,11 +292,12 @@ def run_parser_ab(args : AbArgs) : int {
         let first = min(args.from, length(units))
         let last = args.count > 0 ? min(first + args.count, length(units)) : length(units)
         var inscope slice_units <- [for (i in range(first, last)); units[i]]
-        let t = ab_set(args.from > 0 || args.count > 0 ? "{corpus}[{first}:{last}]" : corpus, slice_units, headers, predefines, args.quiet)
+        let shown = msvc ? "{corpus} (msvc)" : corpus
+        let t = ab_set(args.from > 0 || args.count > 0 ? "{shown}[{first}:{last}]" : shown, slice_units, headers, predefines, msvc, args.quiet)
         bad += ab_bad(t)
     }
     if (!empty(args.units)) {
-        let t = ab_set("units", args.units, headers, predefines, args.quiet)
+        let t = ab_set(msvc ? "units (msvc)" : "units", args.units, headers, predefines, msvc, args.quiet)
         bad += ab_bad(t)
     }
     return bad > 0 ? 1 : 0

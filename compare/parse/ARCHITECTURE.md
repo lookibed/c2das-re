@@ -259,7 +259,7 @@ PP-FAILS and every class's count, so no unit passes by not being read. A corpus 
 a process: one process over a whole corpus keeps every unit's heap to its end.
 
 The corpora are every C source a lane gives Dumper C's parser: `compare/types/fixtures`,
-`c-testsuite` and `gcc-torture` (`compare/types`; the lane reads them under the linux dialect
-alone, `compare/types` under msvc too), `converter/tests/fixtures`
+`c-testsuite` and `gcc-torture` (`compare/types`, under the linux and the msvc dialect, so the lane
+reads these three under both - `--dialect`, the predefines and features `dumper_c_tu` takes), `converter/tests/fixtures`
 (the converter tests' `--dumper c` units among them), and the oracle's own `fixtures`. csmith,
 the ports and their variants, chibicc, Lua and PureDOOM are converted by Dumper A alone.

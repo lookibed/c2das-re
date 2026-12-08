@@ -34,6 +34,24 @@ def test_ab_units(t : T?) {
     rmdir_rec(dir)
 }
 
+[test(description = "a unit opened under the msvc dialect, as Dumper C opens it for an msvc target: its predefines name _WIN32, which the linux ones do not, and its declarations read alike")]
+def test_ab_dialect(t : T?) {
+    let dir = "compare/work/parser_ab_dialect"
+    mkdir_rec(dir)
+    let path = path_join(dir, "dialect.c")
+    fwrite(path, "#ifdef _WIN32\nint x;\n#else\nint y = ;\n#endif\n")
+    var error = ""
+    let headers = get_full_file_name(own_include_dir())
+    let msvc_predefines <- read_predefined(predefined_path("msvc"), error)
+    t |> equal(error, "")
+    let msvc = ab_unit(path, headers, msvc_predefines, true)
+    t |> equal(msvc.verdict, AbClass.EQUAL, ab_line(msvc))
+    let linux_predefines <- read_predefined(predefined_path("linux"), error)
+    let linux = ab_unit(path, headers, linux_predefines)
+    t |> equal(linux.verdict, AbClass.BOTH_REFUSE_SAME, ab_line(linux))
+    rmdir_rec(dir)
+}
+
 [test(description = "the class of two readings by which side failed and whether the texts differ; a forced difference names its first differing line, both sides")]
 def test_ab_classes(t : T?) {
     let ok = AbReading(text = "a\nb\n")
