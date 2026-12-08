@@ -92,7 +92,10 @@ annotations, refuses the other pragmas at the token, and opens a declaration bra
 `member` for each member declaration: specifiers as a type name's (no storage class), named
 declarators with no initializer or asm label, a `:` width in a constant slot (alone for an unnamed
 bit-field), attributes, and the RD parser's member wording at each error. Member declarators bind
-nothing; the body saves and restores the outer declaration's `decl_index` and `idlist_at`.
+nothing; the body saves and restores the outer declaration's `decl_index` and `idlist_at`. A `}`
+right after a member's declarators ends the member and the body (`declaration_ended`), and the
+grammar's `last_member` reads that member, as clang takes the last member's missing `;` with a
+warning; the forms add no conflict.
 
 ## Attributes in a declaration {#c-lr-attributes}
 

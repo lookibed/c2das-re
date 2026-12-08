@@ -246,7 +246,7 @@ storage class, then member declarators, each a declarator, a bit-field width or 
 attributes written before a later one and after each. A member declaration with no declarator is
 an anonymous member, `struct { int a; };` or the `int;` clang warns on alike; a member declaration
 of attributes alone, `__attribute__((packed));`, is one too, as clang takes it. A member declarator
-holds no old-style identifier list. A `;` alone and
+holds no old-style identifier list; the last one's `;` may be missing before `}`. A `;` alone and
 `_Static_assert` stand among the members. A flexible array member is an array declarator with no
 size, and a member's array takes no qualifier, `static` or `[*]` (section 17); the parser checks no rule on members beyond the grammar (C11 6.7.2.1: a flexible array
 last, a width's value, a bit-field's type), which the checker owns.

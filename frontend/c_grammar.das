@@ -556,6 +556,11 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     }
     rule("record_body", "LBRACE RBRACE") <| $(l : CLrToken; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, -1))
     rule("record_body", "LBRACE members RBRACE") <| $(l : CLrToken; m : int2; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, m.x))
+    rule("record_body", "LBRACE last_member RBRACE") <| $(l : CLrToken; n : int; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, n))
+    rule("record_body", "LBRACE members last_member RBRACE") <| $(l : CLrToken; m : int2; n : int; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, c_lr_append(p.lexer.cp, m, n).x))
+    // the last member's `;` missing before the `}`, which clang takes with a warning
+    rule("last_member", "specs mdecls") <| $(s : int4; l : int2) => c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, s.w, 0, s.x, l.x)
+    rule("last_member", "extensions specs mdecls") <| $(e : CLrToken; s : int4; l : int2) => c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, e.index, 1, s.x, l.x)
     rule("members", "member_item") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
     rule("members", "members member_item") <| $(l : int2; n : int) => c_lr_append(p.lexer.cp, l, n)
     rule("member_item", "SEMI") <| $(t : CLrToken) => -1

@@ -722,7 +722,10 @@ def private member_declarations(var p : CParser) : int {
             first = false
             more = accept(p, CTok.COMMA) && !closes_at_end(p, CTok.SEMI)
         }
-        take_semi(p, "at end of declaration list")
+        // the last member's `;` missing before the `}`, which clang takes with a warning
+        if (members.head < 0 || kind(p) != int(CTok.RBRACE)) {
+            take_semi(p, "at end of declaration list")
+        }
         c_append(p.ast, list, node(p, CNode.MEMBER_DECL, at, extension, specs, members.head))
     }
     return list.head

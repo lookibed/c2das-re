@@ -1253,8 +1253,7 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
         lx.slot = CLrSlot.ASSIGN
         lx.operand = true
         return k
-    } elif (k == int(CTok.SEMI) && top.kind == CLrNest.DECL) {
-        lx.nest |> pop()
+    } elif (top.kind == CLrNest.DECL && declaration_ended(lx, k)) {
         return k
     } elif (top.kind == CLrNest.TYPE) {
         lx.nest |> pop()
@@ -2319,6 +2318,22 @@ def private pass_packs(var lx : CLrLexer) {
         lx.cp.pos++
         lx.nest[last].passed = true
     }
+}
+
+// whether token kind `k` ends the declaration bracket on top, which is then popped: its `;`, or
+// the `}` of the record body a member's bracket stands in, the last member's `;` missing as clang
+// takes it with a warning - the body's bracket popped too
+def private declaration_ended(var lx : CLrLexer; k : int) : bool {
+    return false if (k != int(CTok.SEMI) && k != int(CTok.RBRACE))
+    let last = length(lx.nest) - 1
+    if (k == int(CTok.RBRACE)) {
+        return false if (!lx.nest[last].member || last == 0 || lx.nest[last - 1].kind != CLrNest.MEMBERS)
+        lx.decl_index = lx.nest[last - 1].outer_index
+        lx.idlist_at = lx.nest[last - 1].outer_idlist
+        lx.nest |> pop()
+    }
+    lx.nest |> pop()
+    return true
 }
 
 // the token `t` of kind `k` read as a terminal into `lx.tok`, the cursor past it - past the

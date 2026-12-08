@@ -19,6 +19,7 @@ require _preprocessed_headers
 let private TEXT_ROWS = fixed_array(
     "struct S \{ int a; char *b, c[3]; \} s; union U \{ int i; float f; \};",
     "struct B \{ unsigned a : 3, : 0; int : 2; signed b : 1; \};",
+    "struct S \{ int a \}; struct T \{ int a; __extension__ int b, c \} t;", "struct U \{ int a; int \};", "struct W \{ int a: \};",
     "struct O \{ struct I \{ int x; \} i; union \{ int u; \}; __extension__ struct \{ int y; \}; \};",
     "struct S \{ int *p; unsigned :0; \};", "struct F; struct F *p; union U;", "struct V \{ int n; int a[]; \};",
     "struct C \{ int (*cb)(T, int); \};", "struct E \{\};", "struct P \{ __attribute__((packed)); int x; \};",

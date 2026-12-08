@@ -49,6 +49,9 @@ def test_records(t : T?) {
                    "(decl 0 [(record struct S 1 [(member_decl 0 [(spec int)] [(member (d_name a) -)]) (member_decl 0 [(spec char)] [(member (d_pointer (d_name b) []) -) (member (d_array 0 (d_name c) (int 3) []) -)])])] [(init_decl (d_name s) - -)]) (decl 0 [(record union U 1 [(member_decl 0 [(spec int)] [(member (d_name i) -)]) (member_decl 0 [(spec float)] [(member (d_name f) -)])])] [])")
     }
     t |> run("bit-fields: named, unnamed, zero-width") @(t : T?) {
+        // the last member's `;` missing before the `}`: clang warns and takes the member
+        t |> equal(unit("struct S \{ int a \}; struct T \{ int a; __extension__ int b, c \} t;"),
+                   "(decl 0 [(record struct S 1 [(member_decl 0 [(spec int)] [(member (d_name a) -)])])] []) (decl 0 [(record struct T 1 [(member_decl 0 [(spec int)] [(member (d_name a) -)]) (member_decl 1 [(spec int)] [(member (d_name b) -) (member (d_name c) -)])])] [(init_decl (d_name t) - -)])")
         t |> equal(unit("struct B \{ unsigned a : 3, : 0; int : 2; signed b : 1; \};"),
                    "(decl 0 [(record struct B 1 [(member_decl 0 [(spec unsigned)] [(member (d_name a) (int 3)) (member - (int 0))]) (member_decl 0 [(spec int)] [(member - (int 2))]) (member_decl 0 [(spec signed)] [(member (d_name b) (int 1))])])] [])")
     }
@@ -145,7 +148,6 @@ def test_malformed_records(t : T?) {
     let cases = fixed_array(
         ("struct;", "t.c:1:7: expected a tag name or '\{' after 'struct', got ';'"),
         ("enum = 1;", "t.c:1:6: expected a tag name or '\{' after 'enum', got '='"),
-        ("struct S \{ int a \};", "t.c:1:18: expected ';', got '\}'"),
         ("struct S \{ int a;", "t.c:1:18: expected a member declaration, got end of input"),
         ("struct S \{ static int a; \};", "t.c:1:12: expected a member declaration, got 'static'"),
         ("struct S \{ x; \};", "t.c:1:12: expected a member declaration, got 'x'"),
