@@ -33,12 +33,12 @@ def private parsed(text : string; places : bool = false) : string {
 }
 
 // each node of expression `text` as `<name>=<its tokens>`, in the order the parser made them: the
-// stretch from the token it starts at to the one it ends at
+// stretch from the token it starts at to the one it ends at, `-` for a node with no end (a type name's)
 def private ends(text : string) : string {
     var p : CParser
     opened(p, text)
     c_expression(p)
-    return join([for (n in p.ast.nodes); "{NODE_FORMS[int(n.kind)]._0}={c_range_text(p.unit, n.tok, n.last)}"], " ")
+    return join([for (n in p.ast.nodes); "{NODE_FORMS[int(n.kind)]._0}={c_node_has_last(n.kind) ? c_range_text(p.unit, n.tok, n.last) : "-"}"], " ")
 }
 
 [test(description = "an expression ends at its last token: a binary operator's right operand's, a member's name, a call's and a subscript's closing token, a postfix operator, a parenthesized group's `)`, a cast's operand's, a conditional's last arm's")]
@@ -46,7 +46,7 @@ def test_expression_ends(t : T?) {
     t |> equal(ends("a * b + c"), "ident=a ident=b binary=a * b ident=c binary=a * b + c")
     t |> equal(ends("s.m->n"), "ident=s member=s.m member=s.m->n")
     t |> equal(ends("f(x)[1]++"), "ident=f ident=x call=f(x) int=1 index=f(x)[1] postfix=f(x)[1]++")
-    t |> equal(ends("x = (T)(a) ? b : c"), "ident=x typedef_name= type_name=T ident=a paren=(a) cast=(T)(a) ident=b ident=c cond=(T)(a) ? b : c assign=x = (T)(a) ? b : c")
+    t |> equal(ends("x = (T)(a) ? b : c"), "ident=x typedef_name=- type_name=- ident=a paren=(a) cast=(T)(a) ident=b ident=c cond=(T)(a) ? b : c assign=x = (T)(a) ? b : c")
 }
 
 [test(description = "every primary expression: an identifier, each constant, adjacent string literals as one node, `__func__` and its GNU spellings, a parenthesised expression")]
