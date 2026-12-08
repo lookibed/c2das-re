@@ -56,8 +56,10 @@ def test_arrays(t : T?) {
 // the das facts the csmith differential found (docs/probe-findings.md F40 to F46)
 [test]
 def test_csmith_arrays(t : T?) {
-    t |> run("an all-null fixed_array is a void? array no pointer array takes; fixed_array<T?> names its element") @(t : T?) {
-        child_rejects(t, "null_array", daslang_child("null_array", "options gen2\nvar g : int? [2] = fixed_array(null, null)\n[export]\ndef main \{\n    assert(g[0] == null)\n\}\n", true), "int?[2] -const = void?[2]")
+    t |> run("an all-null fixed_array takes the pointer array type it initializes; fixed_array<T?> names its element") @(t : T?) {
+        let bare = daslang_child("null_array", "options gen2\nvar g : int? [2] = fixed_array(null, null)\n[export]\ndef main \{\n    print(\"\{g[0] == null && g[1] == null\}\\n\")\n\}\n", false)
+        t |> equal(bare.rc, 0, bare.out)
+        t |> equal(program_output(bare.out), "true\n", bare.out)
         var x = 7
         var ptrs : int? [2] = fixed_array<int?>(null, null)
         var nested : int? [2][2] = fixed_array(fixed_array<int?>(null, null), fixed_array<int?>(null, null))
@@ -71,7 +73,7 @@ def test_csmith_arrays(t : T?) {
     t |> run("das indexes by int, int64, uint or uint64 alone: a small integer widens to int") @(t : T?) {
         child_rejects(t, "index_int8", daslang_child("index_int8", "options gen2\n[export]\ndef main \{\n    let a = fixed_array(1, 2, 3)\n    let i = int8(1)\n    assert(a[i] == 2)\n\}\n", true), "index type must be 'int', 'int64', 'uint', or 'uint64', not 'int8")
         let a = fixed_array(1, 2, 3)
-        let i = uint8(2)
+        let i = 2u8
         t |> equal(a[int(i)], 3)
     }
     t |> run("addr(a[N]) one past the end trips the range check; the decayed array plus N is the address") @(t : T?) {
@@ -120,9 +122,9 @@ def test_csmith_arrays(t : T?) {
             t |> equal(addr(big[0]) + int64(g_idx) - p0, 3l)
             t |> equal(addr(big[0]) + uint64(g_idx) - p0, 3l)
         }
-        t |> equal(uint64(-1) > uint64(3), true)
-        t |> equal(uint64(-1l) > uint64(3), true)
-        t |> equal(uint64(3u) > uint64(3), false)
+        t |> equal(uint64(-1) > 3ul, true)
+        t |> equal(uint64(-1l) > 3ul, true)
+        t |> equal(uint64(3u) > 3ul, false)
     }
     t |> run("in a global initializer an address under `+` takes its own unsafe") @(t : T?) {
         child_rejects(t, "global_past_end", daslang_child("global_past_end", "options gen2\nvar a : int[3] = fixed_array(1, 2, 3)\nvar e : int? = unsafe(addr(a[0]) + 3)\n[export]\ndef main \{\n    assert(e != null)\n\}\n", true), "31000")

@@ -23,7 +23,7 @@ def test_scalars(t : T?) {
         var b : int8 = int8(127)
         b = int8(int(b) + 1)
         t |> equal(int(b), -128)
-        var ub : uint8 = uint8(255)
+        var ub : uint8 = 255u8
         ub = uint8(uint(ub) + 1u)
         t |> equal(uint(ub), 0u)
         var s : int16 = int16(32767)
@@ -147,9 +147,13 @@ def test_scalar_basics(t : T?) {
 // the das facts the csmith differential found (docs/probe-findings.md F40 to F46)
 [test]
 def test_csmith_scalars(t : T?) {
-    t |> run("a shift takes a count of its value's own type alone; the count converted shifts") @(t : T?) {
-        child_rejects(t, "shift_int_uint", daslang_child("shift_int_uint", "options gen2\n[export]\ndef main \{\n    let a = 5\n    let n = 1u\n    assert(a << n == 10)\n\}\n", true), "int << uint is not defined")
-        child_rejects(t, "shift_int64_int", daslang_child("shift_int64_int", "options gen2\n[export]\ndef main \{\n    let a = 5l\n    let n = 1\n    assert(a >> n == 2l)\n\}\n", true), "int64 >> int is not defined")
+    t |> run("a shift takes a count of another integer type, and so the count converted") @(t : T?) {
+        let int_uint = daslang_child("shift_int_uint", "options gen2\n[export]\ndef main \{\n    let a = 5\n    let n = 1u\n    var b = a << n\n    print(\"\{b\} \{typeinfo typename(b)\}\\n\")\n\}\n", false)
+        t |> equal(int_uint.rc, 0, int_uint.out)
+        t |> equal(program_output(int_uint.out), "10 int\n", int_uint.out)
+        let int64_int = daslang_child("shift_int64_int", "options gen2\n[export]\ndef main \{\n    let a = 5l\n    let n = 1\n    var b = a >> n\n    print(\"\{b\} \{typeinfo typename(b)\}\\n\")\n\}\n", false)
+        t |> equal(int64_int.rc, 0, int64_int.out)
+        t |> equal(program_output(int64_int.out), "2 int64\n", int64_int.out)
         let a = 5
         let n = 1u
         t |> equal(a << int(n), 10)
