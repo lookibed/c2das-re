@@ -143,7 +143,9 @@ def private sorted_keys(tab : table<int; auto(V)>) : array<int> {
 //! The dump of every table and field the parser fills beside the tree, index-free as the tree's: an
 //! `aligned`/`vector_size` argument's or a loop count's node dumped as a tree under its token, an open
 //! node as `kind@tok`, sorted, the floating-point options a place names written out, and the
-//! prototype bindings, the hints' tokens, the refusal and the error places as they are.
+//! prototype bindings, the hints' tokens, the refusal and the error places as they are; then the
+//! binding of every symbol bound to more than `NONE` - of a reading that completed - and the count of
+//! scopes open.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-tree-dump")]
 def c_side_dump(p : CParser) : string {
     return build_string() $(var w) {
@@ -177,5 +179,41 @@ def c_side_dump(p : CParser) : string {
         w |> write("fp {p.fp} eval_set={p.fp_eval_set} state={p.fp_state}\n")
         w |> write("refusal={p.refusal} int128={p.int128_names} cut={p.cut} failed_at={p.failed_at} held_at={p.held_at}\n")
         w |> write("decl_start={p.decl_start} body_at={p.body_at} items={p.items} prefix={p.prefix}\n")
+        for (sym in range(p.failed ? 0 : length(p.scopes.binding))) {
+            if (p.scopes.binding[sym] != CBinding.NONE) {
+                w |> write("binding {sym}={p.scopes.binding[sym]}\n")
+            }
+        }
+        w |> write("scopes={length(p.scopes.marks)}\n")
     }
+}
+
+//! The typedef-name table over every identifier of the unit: `1` where it binds a typedef name.
+def c_typedef_table(p : CParser) : string {
+    return build_string() $(var w) {
+        for (tok in p.unit.toks) {
+            if (tok.kind == int(CTok.IDENTIFIER)) {
+                w |> write(c_is_typedef(p, tok.sym) ? "1" : "0")
+            }
+        }
+    }
+}
+
+//! The whole text of a reading by `read` that left `p` failed or with the unit `u`: the tree or the
+//! error, the end cursor, the typedef-name table and the side tables, and after an error the prefix
+//! Dumper C re-reads (`c_parse_prefix` under the dialect `msvc` names) by `read`, its tree and its
+//! side tables.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-tree-dump")]
+def c_reading_dump(var p : CParser; u : int; msvc : bool; read : block<(var q : CParser) : int>) : string {
+    let head = p.failed ? "error: {p.err}" : c_tree_dump(p.ast, u)
+    let text = "{head}\nend={p.pos}\ntable={c_typedef_table(p)}\n{c_side_dump(p)}"
+    return text if (!p.failed)
+    var side = ""
+    let prefix = c_parse_prefix(p, msvc) $(var q) {
+        let at = invoke(read, q)
+        side = c_side_dump(q)
+        return at
+    }
+    let tree = prefix >= 0 ? c_tree_dump(p.ast, prefix) : "none\n"
+    return "{text}prefix:\n{tree}{side}"
 }

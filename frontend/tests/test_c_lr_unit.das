@@ -274,26 +274,12 @@ def private built_rows() : array<string> {
         "void f(void) \{ int f; {repeat("asm volatile (\"\" : \"=r\" (f) : \"0\" (0));", 300)}\}", "void f(void) \{{repeat("asm (\"nop\");", 300)}\}"]
 }
 
-// the rows whose LR reading still differs from the RD parser's: the test asserts each still differs
-let private PENDING : array<string>
-
-// the typedef-name table over every identifier of the unit: `1` where it binds a typedef name
-def private table_of(p : CParser) : string {
-    return build_string() $(var w) {
-        for (tok in p.unit.toks) {
-            if (tok.kind == int(CTok.IDENTIFIER)) {
-                w |> write(c_is_typedef(p, tok.sym) ? "1" : "0")
-            }
-        }
-    }
-}
-
 // the unit read by the RD parser (`lr` false) or the LR grammar: its tree, the table and the side
 // tables, or the first error and the side tables
 def private unit_dump(var p : CLrParser; lr : bool) : string {
     let u = lr ? c_lr_unit(p) : c_unit(p.lexer.cp)
     let side = c_side_dump(p.lexer.cp)
-    return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "{c_tree_dump(p.lexer.cp.ast, u)}\ntable={table_of(p.lexer.cp)}\n{side}"
+    return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "{c_tree_dump(p.lexer.cp.ast, u)}\ntable={c_typedef_table(p.lexer.cp)}\n{side}"
 }
 
 // the unit `text` read as text named `t.c` with `T` a typedef name
@@ -313,21 +299,19 @@ def private source_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-// one row compared: counted, logged when it differs, asserted equal unless pending
+// one row compared: counted, logged when it differs, asserted equal
 def private compare_row(t : T?; text, rd, lr : string; var counts : int3&) {
-    let pending = PENDING |> has_value(text)
     if (rd == lr) {
         counts.x += starts_with(rd, "error: ") ? 0 : 1
         counts.y += starts_with(rd, "error: ") ? 1 : 0
-        t |> success(!pending, "pending row now equal: {text}")
         return
     }
     counts.z++
-    to_log(LOG_INFO, "S8-UNIT-DIFF {slice(text, 0, 200)}\n  rd: {slice(replace(rd, "\n", " | "), 0, 400)}\n  lr: {slice(replace(lr, "\n", " | "), 0, 400)}\n")
-    t |> success(pending, "{text}\n  rd: {rd}\n  lr: {lr}")
+    to_log(LOG_INFO, "S8-UNIT-DIFF {slice(text, 0, 200)}\n  rd: {replace(rd, "\n", " | ")}\n  lr: {replace(lr, "\n", " | ")}\n")
+    t |> success(false, "{text}\n  rd: {rd}\n  lr: {lr}")
 }
 
-[test(description = "every literal unit input of test_c_parse_unit.das, the rows it builds by interpolation, the definition-scope and file-scope rows: the LR unit entry's tree, typedef-name table, side tables and error equal the RD parser's, but the rows listed pending, which still differ")]
+[test(description = "every literal unit input of test_c_parse_unit.das, the rows it builds by interpolation, the definition-scope and file-scope rows: the LR unit entry's tree, typedef-name table, side tables and error equal the RD parser's")]
 def test_lr_unit_equals_rd(t : T?) {
     var counts = int3(0)
     var inscope built <- built_rows()
@@ -457,4 +441,84 @@ def test_lr_whole_units(t : T?) {
         }
         t |> equal(dumps[1], dumps[0], files._2)
     }
+}
+
+// units whose error stands at a block's, a statement expression's, a record body's or an
+// initializer list's `}`
+let private BRACE_ERROR_ROWS = fixed_array(
+    "void f(int x) \{ x = 1 \}", "void f(void) \{ do ; while (1) \}", "int f(void) \{ switch \}",
+    "void f(void) \{ if (1) \{ \} else \}", "int g(void) \{\n  int a[-1];\n  switch\n\}\n",
+    "int g(void) \{\n  int a[-1];\n  int x;\n  x = 1\n\}\n", "int g(int c) \{\n  int a[-1];\n  if (c) \{ \} else\n\}\n",
+    "void f(int x) \{ \{ \{ x = 1 \} \} \}", "void f(int x) \{ if (x) \{ x = 2 \} \}", "void f(int x) \{ while (x) \{ switch \} \}",
+    "void f(int x) \{ for (;;) \{ int y = x \} \}", "void f(int x) \{ \{ x++; \} x = 1 \} int after;",
+    "int f(int x) \{ return (\{ x = 1 \}); \}", "int f(int x) \{ return (\{ int y = x; y \}); \}",
+    "int f(int x) \{ return (\{ if (x) \{ x \} 1; \}); \}", "struct S \{ int a; int b \}; int x;",
+    "void f(void) \{ struct S \{ int a \} s; \}", "enum E \{ A B \};", "enum E \{ A = \};", "void f(void) \{ enum \{ A = \} e; \}",
+    "int a[] = \{ 1, 2 + \};", "int a[] = \{ 1 2 \};", "void f(void) \{ int a[] = \{ 1, \}; int b[] = \{ 3 + \}; \}",
+    "struct P \{ int x, y; \} p = \{ .x = 1 + \};", "int a[2][2] = \{ \{ 1, 2 \}, \{ 3 + \} \};",
+    "void f(void) \{ typedef int T; \{ T x = 1 \} T y; \}")
+
+// the operands a prefix's end cuts after their operator, each spelled after `int x, y;`
+let private CUT_OPERANDS = fixed_array(
+    "3 +", "(int)3 +", "g(1) +", "-3 +", "3 + 4 +", "3 ||", "3 *", "sizeof x +", "x++ +", "(int)\{1\} +", "\"a\"[0] +",
+    "x ? 1 +", "x = y +", "x, y +", "&x[1] +", "!x &&")
+
+// the places a cut operand stands in: `@` the operand
+let private CUT_PLACES = fixed_array(
+    "int v[] = \{ @", "int v[] = \{ 1, \{ @", "int v[] = \{ [0] = @", "struct P \{ int x; \} p = \{ .x = @",
+    "void f(void) \{ int v[] = \{ 1, @", "int f(void) \{ return (\{ @", "int f(void) \{ return (\{ if (x) @",
+    "int f(void) \{ return (\{ L: @", "int f(void) \{ return (\{ for (;;) @", "int f(void) \{ return (\{ switch (x) \{ case 1: @",
+    "int f(void) \{ return (\{ switch (x) @", "void f(void) \{ x = @", "void f(void) \{ if (x) @", "void f(void) \{ L: @",
+    "void f(void) \{ while (x) \{ @", "int z = @")
+
+// an asm statement cut at each point of its operand and clobber lists
+let private ASM_CUTS = fixed_array(
+    "void f(void) \{ asm(", "void f(void) \{ asm(\"\"", "void f(void) \{ asm(\"\" :", "void f(void) \{ asm(\"\" : \"=r\"",
+    "void f(void) \{ asm(\"\" : \"=r\"(", "void f(void) \{ asm(\"\" : \"=r\"(x", "void f(void) \{ asm(\"\" : \"=r\"(x)",
+    "void f(void) \{ asm(\"\" : \"=r\"(x),", "void f(void) \{ asm(\"\" : \"=r\"(x) :", "void f(void) \{ asm(\"\" : \"=r\"(x) : \"r\"(y)",
+    "void f(void) \{ asm(\"\" : \"=r\"(x) : \"r\"(y) :", "void f(void) \{ asm(\"\" : : : \"memory\"",
+    "void f(void) \{ asm(\"\" : : : \"memory\",", "void f(void) \{ asm(\"\" : : : \"memory\")",
+    "void f(void) \{ asm volatile(\"\" : [o] \"=r\"(x)", "void f(void) \{ asm goto(\"\" : : : : L",
+    "int f(void) \{ return (\{ __asm__(\"\" : \"=r\"(x)", "void f(void) \{ if (x) asm(\"\" : : \"r\"(x + 1)")
+
+// the unit `text` read as text named `t.c` by the RD parser or the LR grammar as the parser A/B
+// lane reads it: the unit, then after an error the prefix re-read by the same parser, each with the
+// typedef-name table and the side tables
+def private reading_of(text : string; lr : bool) : string {
+    var p : CParser
+    c_parser_open_text(p, text, "t.c")
+    let u = lr ? c_lr_unit_of(p) : c_unit(p)
+    return c_reading_dump(p, u, false) $(var q) => lr ? c_lr_unit_of(q) : c_unit(q)
+}
+
+// the brace-error rows, every cut operand in every place, and the asm cuts
+def private prefix_rows() : array<string> {
+    var rows : array<string>
+    rows |> reserve(length(BRACE_ERROR_ROWS) + length(CUT_PLACES) * length(CUT_OPERANDS) + length(ASM_CUTS))
+    rows |> push_from(BRACE_ERROR_ROWS)
+    for (place in CUT_PLACES) {
+        for (operand in CUT_OPERANDS) {
+            rows |> push("int a[-1];\nint x, y;\nint g(int);\n{replace(place, "@", operand)}")
+        }
+    }
+    for (text in ASM_CUTS) {
+        rows |> push("int x, y;\n{text}")
+    }
+    return <- rows
+}
+
+[test(description = "units with an error at a block's, statement expression's, record body's or initializer list's closing brace, units a prefix's end cuts after a binary operand in initializer lists, statement expressions and statements, and asm statements cut inside their operand and clobber lists: the LR reading, its prefix re-read and the side tables after each equal the RD parser's")]
+def test_lr_unit_prefix_equals_rd(t : T?) {
+    var inscope rows <- prefix_rows()
+    var differ = 0
+    for (text in rows) {
+        let rd = reading_of(text, false)
+        let lr = reading_of(text, true)
+        if (rd != lr) {
+            differ++
+            to_log(LOG_INFO, "PREFIX-DIFF {replace(text, "\n", "\\n")}\n  rd: {replace(rd, "\n", " | ")}\n  lr: {replace(lr, "\n", " | ")}\n")
+        }
+        t |> success(rd == lr, "{text}\n  rd: {rd}\n  lr: {lr}")
+    }
+    to_log(LOG_INFO, "PREFIX-COUNT {length(rows) - differ}/{length(rows)} equal\n")
 }

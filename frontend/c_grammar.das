@@ -85,7 +85,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         bison_refuse(p, p.lexer.cp.err)
         return -1
     }
-    rule("statement", "asm_body RPAREN SEMI") <| $(n : int; r : CLrToken; t : CLrToken) => c_lr_ends(p.lexer.cp, n, r.index)
+    rule("statement", "asm_body RPAREN SEMI") <| $(n : int; r : CLrToken; t : CLrToken) => c_lr_closed(p.lexer.cp, n, r)
     rule("asm_head", "ASM") <| $(k : CLrToken) => int3(k.index, 0, -1)
     rule("asm_head", "asm_head ASM_QUAL") <| $(h : int3; q : CLrToken) : int3 {
         let r = c_lr_asm_qualifier(p.lexer.cp, h, q.index)
@@ -971,6 +971,7 @@ def private lr_entry(var p : CLrParser; lead : int; file_place : bool = false) :
     p.lexer.asm_colons = 0
     p.lexer.asm_goto = false
     p.lexer.block_at = -1
+    p.lexer.item_due = false
     p.lexer.body_at = -1
     p.lexer.pass_end = -1
     p.lexer.pass_prev = -1
@@ -1003,6 +1004,7 @@ def private lr_entry(var p : CLrParser; lead : int; file_place : bool = false) :
         p.lexer.cp.pos = p.lexer.tok.index
         p.pending = false
     }
+    c_lr_prefix_closed(p.lexer, marks)
     p.lexer.cp.depth = depth
     return e
 }
@@ -1074,8 +1076,8 @@ def c_lr_unit_of(var p : CParser) : int {
     return u
 }
 
-//! The statement at the RD parser's cursor, read as `c_statement` reads it - an expression statement,
-//! a null statement, `goto`, `continue`, `break` and `return` so far; otherwise as `c_lr_expression`.
+//! The statement at the RD parser's cursor, read as `c_statement` reads it, its labels, declarations
+//! and substatements included; otherwise as `c_lr_expression`.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-statements")]
 def c_lr_statement(var p : CLrParser) : int => lr_entry(p, int(CLrTok.STMT_START))
 

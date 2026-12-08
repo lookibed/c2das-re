@@ -147,17 +147,6 @@ def private opened(var p : CParser; text : string) {
     c_declare(p, c_symbol(p.unit, "T"), CBinding.TYPEDEF)
 }
 
-// the typedef-name table over every identifier of the unit: `1` where it binds a typedef name
-def private table_of(p : CParser) : string {
-    return build_string() $(var w) {
-        for (tok in p.unit.toks) {
-            if (tok.kind == int(CTok.IDENTIFIER)) {
-                w |> write(c_is_typedef(p, tok.sym) ? "1" : "0")
-            }
-        }
-    }
-}
-
 // the statement `text` read to its end by the RD parser (`lr` false) or the LR grammar: its tree
 // with the cursor after it and the table, or the first error; the side tables after either
 def private statement_of(text : string; lr : bool) : string {
@@ -167,7 +156,7 @@ def private statement_of(text : string; lr : bool) : string {
     let pos = p.lexer.cp.pos
     c_expect_end(p.lexer.cp)
     let side = c_side_dump(p.lexer.cp)
-    return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "pos={pos}\n{c_tree_dump(p.lexer.cp.ast, s)}\ntable={table_of(p.lexer.cp)}\n{side}"
+    return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "pos={pos}\n{c_tree_dump(p.lexer.cp.ast, s)}\ntable={c_typedef_table(p.lexer.cp)}\n{side}"
 }
 
 [test(description = "every literal statement input of test_c_parse_stmt.das, the jump, scope, asm and case rows, the rows it builds by interpolation: the LR statement entry's tree, cursor, typedef-name table and error equal the RD parser's")]
@@ -209,7 +198,7 @@ def private pragma_statement_of(text : string; lr : bool) : string {
     let pos = p.lexer.cp.pos
     c_expect_end(p.lexer.cp)
     let side = c_side_dump(p.lexer.cp)
-    return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "pos={pos}\n{c_tree_dump(p.lexer.cp.ast, s)}\ntable={table_of(p.lexer.cp)}\n{side}"
+    return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "pos={pos}\n{c_tree_dump(p.lexer.cp.ast, s)}\ntable={c_typedef_table(p.lexer.cp)}\n{side}"
 }
 
 [test(description = "pragma annotations at every statement place the RD parser's statement_pragmas and compound read them: the LR statement entry's tree, cursor, typedef-name table, side tables and error equal the RD parser's")]

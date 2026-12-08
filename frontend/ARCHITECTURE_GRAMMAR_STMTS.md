@@ -19,6 +19,14 @@ is classified, never in a reduction (a reduction runs only after the driver hold
   bracket and is restored at its `}`. A `{` after a `)` that closes a parenthesized type name no
   `if`, `while`, `for` or `switch` opened is a compound literal's (`literal_brace`): it opens an
   initializer bracket, never a block, so a GNU `name:` designator inside it is no label.
+- The block's item start in a function body (`CParser.items`, the cut's start at an error) is the
+  one block-close effect that waits: the scan of `}` only marks it due (`item_due`), and the next
+  scan drops it (`item_closed`) - the driver has shifted the `}` by then. The scope, the nesting,
+  `body_at` and the floating-point state close at the `}`'s scan, because the token after it is
+  classified in the outer scope; the item start is read by nothing a scan classifies, only by an
+  error's cut, and an error raised while `}` is the lookahead - the grammar refusing it, or a
+  reduction it triggers (`c_lr_loop_checked`) - stands inside the block, where the RD parser's
+  `compound` still holds that item. An error clears it with the rest (`c_lr_close_scopes`).
 - Selection and iteration statements: `statement_start` pushes a `CLrFrame` and opens the
   statement's scope at the keyword's scan (not at the `while` of a `do`'s tail); `frame_body` opens
   the substatement's scope and one level at the substatement's first token - after the head's `)`,

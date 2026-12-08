@@ -332,11 +332,6 @@ let private ROWS = fixed_array(
     "struct S \{ int x : 2 * sizeof(int); unsigned long y : 1, z; \} s;",
     "union \{ struct \{ int a, b; \} p; int q[2]; \} v;")
 
-// the rows whose forms the grammar does not read yet, each asserted to differ, so a row the grammar
-// comes to read leaves this list; none now (`-` matches no row)
-let private PENDING = fixed_array(
-    "-")
-
 // the inputs of `test_c_parse_decl.das`'s rows built by interpolation: the nesting bound
 def private built_rows() : array<string> {
     return <- [
@@ -355,17 +350,6 @@ def private opened(var p : CParser; text : string; msvc : bool) {
     }
 }
 
-// the typedef-name table over every identifier of the unit: `1` where it binds a typedef name
-def private table_of(p : CParser) : string {
-    return build_string() $(var w) {
-        for (tok in p.unit.toks) {
-            if (tok.kind == int(CTok.IDENTIFIER)) {
-                w |> write(c_is_typedef(p, tok.sym) ? "1" : "0")
-            }
-        }
-    }
-}
-
 // the declarations of `text` to its end read by the RD parser (`lr` false) or the LR grammar: each
 // tree with the cursor after it, then the table; or the first error
 def private decls(text : string; lr : bool; msvc : bool = false) : string {
@@ -379,24 +363,17 @@ def private decls(text : string; lr : bool; msvc : bool = false) : string {
         }
     }
     let side = c_side_dump(p.lexer.cp)
-    return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "{join(parts, "\n")}\ntable={table_of(p.lexer.cp)}\n{side}"
+    return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "{join(parts, "\n")}\ntable={c_typedef_table(p.lexer.cp)}\n{side}"
 }
 
 // the rows of `texts` whose LR result differs from the RD result, logged; the equal accepted and refused counts
 def private compare(t : T?; texts : array<string>; tag : string; msvc : bool = false) {
     var accepted = 0
     var refused = 0
-    var pending = 0
-    var inscope waiting <- {for (text in PENDING); text}
     for (text in texts) {
         let rd = decls(text, false, msvc)
         let lr = decls(text, true, msvc)
-        if (key_exists(waiting, text)) {
-            pending++
-            to_log(LOG_INFO, "S3-PENDING {slice(text, 0, 60)}\n")
-            t |> success(lr != rd, "a pending row is read equal now, take it off PENDING: {text}")
-            continue
-        } elif (rd == lr) {
+        if (rd == lr) {
             if (starts_with(rd, "error:")) {
                 refused++
             } else {
@@ -407,7 +384,7 @@ def private compare(t : T?; texts : array<string>; tag : string; msvc : bool = f
         }
         t |> equal(lr, rd, slice(text, 0, 60))
     }
-    to_log(LOG_INFO, "S3-COUNT {tag} {accepted + refused}/{length(texts)} accepted={accepted} refused={refused} pending={pending}\n")
+    to_log(LOG_INFO, "S3-COUNT {tag} {accepted + refused}/{length(texts)} accepted={accepted} refused={refused}\n")
 }
 
 [test(description = "every declaration input of test_c_parse_decl.das: the LR declaration entry's trees, cursors, typedef-name table and error equal the RD parser's")]

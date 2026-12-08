@@ -244,6 +244,9 @@ def test_malformed(t : T?) {
         ("while (1) l: int x;", "t.c:1:14: expected an expression, got 'int'"),
         ("asm(\"\" : \"r\"(x) : : : );", "t.c:1:21: expected ')', got ':'"),
         ("asm(\"\" : \"r\"(x", "t.c:1:15: expected ')', got end of input"),
+        ("asm(\"\" : \"=r\"(x) : \"r\"(x) :", "t.c:1:28: expected ')', got end of input"),
+        ("asm(\"\" : : :", "t.c:1:13: expected ')', got end of input"),
+        ("asm(\"\" :", "t.c:1:9: expected a string literal, got end of input"),
         ("asm(\"nop\")", "t.c:1:11: expected ';', got end of input"))
     for (c in cases) {
         t |> equal(stmt(c._0), "error: {c._1}", c._0)

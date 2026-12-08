@@ -2724,8 +2724,9 @@ def private asm_operands(var p : CParser; clobbers : bool) : int {
     }
     while (!p.failed) {
         let at = p.pos
-        if (clobbers && list.head < 0 && kind(p) == int(CTok.UNKNOWN)) {
-            stop(p, "expected ')'")
+        if (clobbers && list.head < 0 && (kind(p) == int(CTok.UNKNOWN) || kind(p) == int(CTok.EOF))) {
+            break if (closes_at_end(p, CTok.RPAREN))
+            fail(p, "')'")
         } elif (clobbers) {
             c_append(p.ast, list, asm_literal(p))
         } else {

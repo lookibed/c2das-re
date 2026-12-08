@@ -276,6 +276,7 @@ struct CLrLexer {
     asm_colons : int    //!< the asm statement's `:`s read so far
     asm_goto : bool     //!< the asm statement carries `goto`
     block_at : int      //!< the last block brace, `{` or `}`, read
+    item_due : bool     //!< a function body's block closed at its `}`, its item start still in `items` until the next scan
     body_at : int       //!< the first token of the substatement begun last
     decl_floor : int    //!< the first token of the declaration being read
     pass_end : int      //!< the token after the pragma annotations passed at a statement's place last
@@ -1408,11 +1409,13 @@ def private label_due(lx : CLrLexer; t, prev : int) : bool => statement_due(lx, 
 def private among_statements(lx : CLrLexer) : bool => empty(lx.nest) ? lx.statement : top_nest(lx) == CLrNest.BLOCK
 
 //! a statement starts at token `t` after a token of kind `prev`: no bracket open but a block's, and
-//! `t` the entry's first token or after `;`, `{`, `}`, `:`, `else`, `do` or a `)` (`#c-lr-statements`)
+//! `t` the entry's first token or after `;`, `{`, a block's `}`, `:`, `else`, `do` or a `)`
+//! (`#c-lr-statements`) - a compound literal's or a record body's `}` ends no statement
 def private statement_due(lx : CLrLexer; t, prev : int) : bool {
     return false if (!among_statements(lx))
+    let block_end = prev == int(CTok.RBRACE) && lx.block_at == prev_index(lx, t)
     return (t == lx.entry_at || prev == int(CTok.COLON) || prev == int(CTok.ELSE) || prev == int(CTok.DO)
-        || prev == int(CTok.RPAREN) || prev == int(CTok.SEMI) || prev == int(CTok.LBRACE) || prev == int(CTok.RBRACE))
+        || prev == int(CTok.RPAREN) || prev == int(CTok.SEMI) || prev == int(CTok.LBRACE) || block_end)
 }
 
 // a `{` at token `t` after a token of kind `prev` opens a compound literal: the `)` before it closes
@@ -1456,9 +1459,7 @@ def private block_brace(var lx : CLrLexer; t, k, prev : int) : bool {
         lx.cp.fp_state = closed.fp_state
         lx.cp.fp_eval_set = closed.fp_eval
         c_scope_close(lx.cp)
-        if (lx.cp.body_at >= 0 && !empty(lx.cp.items)) {
-            lx.cp.items |> pop()
-        }
+        lx.item_due = lx.cp.body_at >= 0 && !empty(lx.cp.items)
         if (closed.fn) {
             c_scope_close(lx.cp)
             lx.cp.body_at = -1
@@ -2083,6 +2084,15 @@ def private scan_pragmas(var lx : CLrLexer; t : int) : int {
     return lx.cp.pos != t ? 1 : 0
 }
 
+// the item start of the block whose `}` the scan before took dropped from `items`: the grammar
+// shifted that `}`, so an error from here on is past the block (`#c-lr-statement-scopes`)
+def private item_closed(var lx : CLrLexer) {
+    if (lx.item_due && !empty(lx.cp.items)) {
+        lx.cp.items |> pop()
+    }
+    lx.item_due = false
+}
+
 //! The next token for the driver: the entry's lead terminal first; a typedef name by the table now,
 //! a type name's bracket opened where the brackets ask for one, the compound statement a statement
 //! expression's block read by the statement grammar; the levels the RD parser enters at the token
@@ -2090,6 +2100,7 @@ def private scan_pragmas(var lx : CLrLexer; t : int) : int {
 //! (an attribute) failed, its error the RD parser's.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-lexer")]
 def c_lr_scan(var lx : CLrLexer) : bool {
+    item_closed(lx)
     pass_packs(lx)
     let t = lx.cp.pos
     let tk = lx.cp.unit.toks[t]
@@ -2205,8 +2216,14 @@ def c_lr_ends(var cp : CParser; n, last : int) : int {
     return n
 }
 
-//! The token node `n` starts at.
-def c_lr_start(cp : CParser; n : int) : int => cp.ast.nodes[n].tok
+//! The token node `n` starts at: for the open operand list a prefix's end cut (`END_OPERAND`), its
+//! first operand's, as the RD parser's constructs over it record their own first token.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]
+def c_lr_start(cp : CParser; n : int) : int {
+    let rec = cp.ast.nodes[n]
+    let cut = rec.kind == CNode.CALL && rec.a >= 0 && cp.unit.toks[rec.tok].kind == int(CTok.EOF) && key_exists(cp.open_nodes, n)
+    return cut ? c_lr_start(cp, rec.a) : rec.tok
+}
 
 //! `list` (first, last node) with node `n` appended.
 def c_lr_append(var cp : CParser; list : int2; n : int) : int2 {
@@ -2505,9 +2522,12 @@ let private PREFIX_CLOSERS = fixed_array(("RPAREN", int(CTok.RPAREN)), ("RBRACKE
 //! parser closes the construct there: a parameter list after its `,` (`END_RPAREN`), a conditional
 //! after its `?` (`END_CUT`), else an operand where one is expected and no unary operator wants it -
 //! the empty open call `cut_operands` makes - else the first closer expected (`closes_at_end`); -1
-//! when none is expected
+//! when none is expected, and right after an asm statement's output or input `:`, where the RD
+//! parser's `asm_operands` wants an operand and closes nothing
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]
 def private prefix_closer(lx : CLrLexer; names : table<string; bool>) : int {
+    let operands_due = lx.asm_level >= 0 && length(lx.nest) == lx.asm_level && lx.asm_colons < 3 && prev_kind(lx, lx.tok.index) == int(CTok.COLON)
+    return -1 if (operands_due)
     return int(CLrTok.END_RPAREN) if (key_exists(names, "END_RPAREN"))
     return int(CLrTok.END_CUT) if (key_exists(names, "END_CUT"))
     return int(CTok.RBRACE) if (key_exists(names, "RBRACE") && key_exists(names, "RETURN"))
@@ -2676,6 +2696,31 @@ def c_lr_failure(var cp : CParser; t : int; text : string) {
     cp.cut = int2(empty(cp.items) ? cp.decl_start : cp.items[length(cp.items) - 1], t)
 }
 
+//! The blocks and scopes a prefix's end left open closed as the closers its end stood for close
+//! them (`#c-lr-prefix`): a closer the end stands for is never scanned, so the block-close effects
+//! of `block_brace` and the scopes above `marks` run here once the read is complete, innermost
+//! first, as the RD parser's `compound` and statements close theirs on the way out.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]
+def c_lr_prefix_closed(var lx : CLrLexer; marks : int) {
+    return if (!lx.cp.prefix)
+    item_closed(lx)
+    while (!empty(lx.nest)) {
+        let b = lx.nest[length(lx.nest) - 1]
+        lx.nest |> pop()
+        continue if (b.kind != CLrNest.BLOCK)
+        lx.cp.fp = b.fp
+        lx.cp.fp_state = b.fp_state
+        lx.cp.fp_eval_set = b.fp_eval
+        if (lx.cp.body_at >= 0 && !empty(lx.cp.items)) {
+            lx.cp.items |> pop()
+        }
+        lx.cp.body_at = b.fn ? -1 : lx.cp.body_at
+    }
+    while (length(lx.cp.scopes.marks) > marks) {
+        c_scope_close(lx.cp)
+    }
+}
+
 //! The token the RD parser's cursor stands at when the driver refuses the lookahead: the end of input
 //! when the scan met it, the identifier list's first name for its refusal, else the lookahead.
 def c_lr_error_token(lx : CLrLexer; err : string) : int {
@@ -2719,6 +2764,7 @@ def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
         lx.cp.body_at = b.fn ? -1 : lx.cp.body_at
     }
     lx.cp.items |> clear()
+    lx.item_due = false
     for (b in lx.nest) {
         if (b.kind == CLrNest.BLOCK) {
             lx.cp.fp = b.fp

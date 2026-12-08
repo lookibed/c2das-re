@@ -222,14 +222,18 @@ def private field_changed(var p : CParser; k : int) {
         p.items |> push(1)
     } elif (k == 22) {
         p.prefix = true
+    } elif (k == 23) {
+        c_declare(p, c_symbol(p.unit, "x"), CBinding.NONE)
+    } elif (k == 24) {
+        c_scope_open(p)
     } else {
         p.ast.nodes[p.attribute_values?[first] ?? 0].tok++
     }
 }
 
-[test(description = "a change to any entry of any side table the parser fills, or to a node an attribute argument holds, changes the side dump")]
+[test(description = "a change to any entry of any side table the parser fills, to a binding or to the open scopes, or to a node an attribute argument holds, changes the side dump")]
 def test_every_side_entry(t : T?) {
-    for (k in range(24)) {
+    for (k in range(26)) {
         var p : CParser
         let dump = side_parsed(p)
         t |> success(length(p.attribute_values) == 1 && !empty(p.prototype_bindings), "the sample fills the tables: {dump}")

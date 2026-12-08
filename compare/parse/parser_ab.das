@@ -47,17 +47,6 @@ struct AbReading {
     text : string
 }
 
-// the typedef-name table over every identifier of the unit: `1` where it binds a typedef name
-def private typedef_table(p : CParser) : string {
-    return build_string() $(var w) {
-        for (tok in p.unit.toks) {
-            if (tok.kind == int(CTok.IDENTIFIER)) {
-                w |> write(c_is_typedef(p, tok.sym) ? "1" : "0")
-            }
-        }
-    }
-}
-
 // the token stream's fingerprint: what each token is and where it stands, one line per token
 def private token_stream(p : CParser) : string {
     return build_string() $(var w) {
@@ -67,23 +56,13 @@ def private token_stream(p : CParser) : string {
     }
 }
 
-// the reading's text: the tree, the end cursor, the table and side tables, or the error with them
-def private reading_text(p : CParser; u : int) : string {
-    let head = p.failed ? "error: {p.err}" : c_tree_dump(p.ast, u)
-    return "{head}\nend={p.pos}\ntable={typedef_table(p)}\nscopes={length(p.scopes.binding)}\n{c_side_dump(p)}"
-}
-
 //! The unit at `p`'s cursor read by `lr` or the RD parser, and after a failure the prefix Dumper C
-//! re-reads (`c_parse_prefix`, under the dialect `msvc` names) by the same parser, its tree appended.
+//! re-reads (`c_parse_prefix`, under the dialect `msvc` names) by the same parser (`c_reading_dump`).
 def ab_read(var p : CParser; lr : bool; msvc : bool = false) : AbReading {
     let u = lr ? c_lr_unit_of(p) : c_unit(p)
-    var r = AbReading(failed = p.failed, text = reading_text(p, u))
-    if (p.failed) {
-        let prefix = c_parse_prefix(p, msvc) $(var q) => lr ? c_lr_unit_of(q) : c_unit(q)
-        let tree = prefix >= 0 ? c_tree_dump(p.ast, prefix) : "none\n"
-        r.text = "{r.text}prefix:\n{tree}"
-    }
-    return <- r
+    let failed = p.failed
+    let text = c_reading_dump(p, u, msvc) $(var q) => lr ? c_lr_unit_of(q) : c_unit(q)
+    return AbReading(failed = failed, text = text)
 }
 
 // the parser opened over the C file `path` as Dumper C opens it (`dumper_c_tu`) under the dialect

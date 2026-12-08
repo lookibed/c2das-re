@@ -60,8 +60,19 @@ and tool path, never called by a parse.
 and `hinted_loops` by token, `open_nodes` as sorted `kind@tok`, `prototype_bindings` in order,
 the floating-point state (`fp_at`'s options per token, `fp_pushed`, `fp`, `fp_eval_set`,
 `fp_state`), then `refusal`, `int128_names`, the first error's `cut`, `failed_at` and `held_at`,
-`decl_start`, `body_at`, `items` and `prefix`. The comparing tests append it to every result,
-accepted or refused. `depth` after an error is left out: no reader sees it, the next open resets it.
+`decl_start`, `body_at`, `items` and `prefix`, then the binding table - every symbol bound to more
+than `NONE`, by symbol number - and the count of open scopes. The comparing tests append it to every
+result, accepted or refused. `depth` after an error is left out: no reader sees it, the next open
+resets it. So is the binding table of a reading that stopped at an error: what it holds is the names
+bound before the stop, which no reader sees either - the prefix re-read (`c_parse_prefix`) starts
+from a reset table - and the two parsers stop at different points of a declarator's binding (the RD
+parser binds a name right after its declarator, the LR grammar at the init-declarator's reduction,
+which an error token never triggers). The open-scope count is written after an error too.
+
+`c_reading_dump(p, u, msvc, read)` is one reading's whole text, the parser A/B lane's and the LR
+unit test's alike: the tree or the error, the end cursor, `c_typedef_table`, the side dump, and
+after an error the prefix `c_parse_prefix` re-reads by the same `read`, its tree and the side dump
+of the re-read (taken before `c_parse_prefix` restores the error).
 
 ## Where a node ends {#c-lr-ends}
 
@@ -104,8 +115,10 @@ error, text and place unchanged. An entry's lead terminal (`CONST_START`, `ASSIG
 ## The grammar {#c-lr-grammar}
 
 One rule level per C11 6.5 binding level - `expr`, `assign`, `cond`, `lor` down to `mul`, `cast`,
-`unary`, `postfix`, `primary` - so the grammar has no shift/reduce and no reduce/reduce conflict
-(`expected = 0`, `expected_rr = 0`). `assign` takes a conditional expression on its left, as
+`unary`, `postfix`, `primary` - so the expression rules add no shift/reduce and no reduce/reduce
+conflict. The grammar's five shift/reduce conflicts, `expected = 5` with `expected_rr = 0`, are the
+statements' dangling `else` (`ARCHITECTURE_GRAMMAR_STMTS.md#c-lr-statement-conflicts`) and the
+unit's four on `ATTRIBUTE` after a declarator (`ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-unit-conflicts`). `assign` takes a conditional expression on its left, as
 `c_assignment` does. An initializer item's old GNU `name:` designator takes an identifier or a
 typedef name, as the RD parser reads any identifier token there. The cast, a compound literal and `sizeof (type)` differ by the
 `type_name` after `(`, and a compound literal from a cast by the `{` after `)`. Each action builds the
