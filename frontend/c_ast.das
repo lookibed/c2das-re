@@ -170,7 +170,8 @@ let NODE_FORMS <- fixed_array(
 
 //! One node: its kind, its fields by `NODE_FORMS`, the next node of the list it is in, `tok`, the
 //! token it starts at, which places it, and `last`, the token an expression or a statement ends at
-//! as clang's range ends it (a statement's `;` outside it, but the `;` of an empty statement).
+//! as clang's range ends it (a statement's `;` outside it, but the `;` of an empty statement), -1 on
+//! every other node (`c_node_has_last`).
 struct CNodeRec {
     kind : CNode
     op : int
@@ -181,6 +182,12 @@ struct CNodeRec {
     next : int
     tok : int
     last : int = -1
+}
+
+//! A node of `kind` is an expression or a statement: the nodes `CNodeRec.last` is defined for.
+def c_node_has_last(kind : CNode) : bool {
+    return (int(kind) <= int(CNode.TYPES_COMPATIBLE) || kind == CNode.INIT_LIST
+        || (int(kind) >= int(CNode.COMPOUND) && int(kind) <= int(CNode.ASM)))
 }
 
 //! A tree: its nodes in one array, each referring to others by index.

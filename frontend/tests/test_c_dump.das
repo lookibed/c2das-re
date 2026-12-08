@@ -112,11 +112,12 @@ def private flipped(ast : CAst; n, f : int) : CAst {
     return <- out
 }
 
-[test(description = "a change to any field - kind, op, a, b, c, d, next, tok, and an expression's or a statement's last - of any node the dump reaches changes the dump")]
+[test(description = "a change to any field - kind, op, a, b, c, d, next, tok and last - of any node the dump reaches changes the dump; last is -1 on every node but an expression or a statement")]
 def test_every_field(t : T?) {
     var kinds : table<CNode; bool>
     var flips = 0
     var lasts = 0
+    var decl_lasts = 0
     for (text in SAMPLES) {
         var p : CParser
         let e = parsed(p, text)
@@ -124,8 +125,11 @@ def test_every_field(t : T?) {
         var inscope nodes <- reached(p.ast, e)
         for (n in nodes) {
             kinds[p.ast.nodes[n].kind] = true
+            if (!c_node_has_last(p.ast.nodes[n].kind)) {
+                t |> equal(p.ast.nodes[n].last, -1, "{text}: node {p.ast.nodes[n].kind} has no end")
+                decl_lasts++
+            }
             for (f in range(9)) {
-                continue if (f == 8 && !c_dump_has_last(p.ast.nodes[n].kind))
                 var inscope changed <- flipped(p.ast, n, f)
                 t |> success(c_tree_dump(changed, e) != dump, "{text}: node {p.ast.nodes[n].kind} field {f}")
                 flips++
@@ -135,7 +139,8 @@ def test_every_field(t : T?) {
     }
     to_log(LOG_INFO, "c_tree_dump: {flips} field changes over {length(kinds)} node kinds\n")
     t |> success(length(kinds) >= 40, "{length(kinds)} node kinds")
-    t |> success(lasts >= 40, "{lasts} expression ends")
+    t |> success(lasts >= 40, "{lasts} ends")
+    t |> success(decl_lasts >= 20, "{decl_lasts} declaration-side nodes")
 }
 
 // `p` over a declaration whose `aligned` argument fills `attribute_values` and whose prototype

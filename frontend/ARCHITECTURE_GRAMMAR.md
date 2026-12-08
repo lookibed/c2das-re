@@ -39,8 +39,8 @@ recursive-descent parser the grammar reproduces).
 
 `c_tree_dump(ast, root)` writes one node per line, indented two spaces per level: its slot (`root`,
 the field it hangs from, `a[2]` for the third member of the list in `a`), its kind, `tok=` its
-token index, for an expression or a statement `last=` the token it ends at (`c_dump_has_last`: the
-nodes `CNodeRec.last` is defined for), and `op=`, `a=` to `d=` - every field, whatever `NODE_FORMS` says its role is. A field
+token index, `last=` the token it ends at - on every node: an expression or a statement ends at a
+token (`c_node_has_last`), every other node holds -1, which both parsers write there - and `op=`, `a=` to `d=` - every field, whatever `NODE_FORMS` says its role is. A field
 that holds a node index by `NODE_FORMS` (`n`, `l`, `a` roles; `c_dump_is_node_field`) is written `*`
 with the node or the list's members on the lines after it, in field order, or `-` for none; every
 other field is written as its integer. `ident_param`'s `b`, a declarator elsewhere in the tree, is

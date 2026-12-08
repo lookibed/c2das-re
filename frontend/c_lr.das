@@ -2147,7 +2147,9 @@ def c_lr_node(var cp : CParser; kind : CNode; tok : int; op : int = 0; a : int =
     cp.ast.nodes[n].a = a
     cp.ast.nodes[n].b = b
     cp.ast.nodes[n].c = c
-    cp.ast.nodes[n].last = max(tok, max(node_end(cp, kind, 1, a), max(node_end(cp, kind, 2, b), node_end(cp, kind, 3, c))))
+    if (c_node_has_last(kind)) {
+        cp.ast.nodes[n].last = max(tok, max(node_end(cp, kind, 1, a), max(node_end(cp, kind, 2, b), node_end(cp, kind, 3, c))))
+    }
     return n
 }
 
@@ -2164,7 +2166,7 @@ def private node_end(cp : CParser; kind : CNode; i, v : int) : int {
 //! none of the nodes under it.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-ends")]
 def c_lr_ends(var cp : CParser; n, last : int) : int {
-    cp.ast.nodes[n].last = last
+    cp.ast.nodes[n].last = c_node_has_last(cp.ast.nodes[n].kind) ? last : -1
     return n
 }
 
@@ -2488,7 +2490,7 @@ def private prefix_closer(lx : CLrLexer; names : table<string; bool>) : int {
 //! (`#c-lr-ends`), as the RD parser's `take` leaves the cursor there.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-ends")]
 def c_lr_closed(var cp : CParser; n : int; r : CLrToken) : int {
-    cp.ast.nodes[n].last = c_lr_at_prefix_end(cp, r) ? r.index - 1 : r.index
+    cp.ast.nodes[n].last = !c_node_has_last(cp.ast.nodes[n].kind) ? -1 : c_lr_at_prefix_end(cp, r) ? r.index - 1 : r.index
     return n
 }
 
