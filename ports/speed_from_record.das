@@ -1,7 +1,5 @@
 options gen2
 
-module speed_from_record public
-
 require strings
 require daslib/strings_boost
 require daslib/fio
