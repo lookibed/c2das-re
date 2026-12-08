@@ -15,9 +15,10 @@ bitfield of the unit as `name = width`, preceded by a padding argument `_<K> = g
 across the record) when clang leaves bits before it. Under the `msvc` dialect the documents'
 `[c_bitfields(a = 3, b = 5)]` comes out as written; under `linux` the same struct packs into a
 byte, which takes the opener (F25). A member reads and writes as a field, `s.a` and `p.a` alike,
-through the generated property pair; das has no `++` on a property, so a bitfield step is
-`s.a += 1u`, and a compound store is `s.a += v`, through any base, `deref(p + k)` included
-(`docs/probe-findings.md` F52, `probes/test_bitfields.das`); one computing in a wider type than the
+through the generated property pair; a bitfield step is the compound store `s.a += 1u`, the
+lowering written before daslang took `++` and `--` on a property, which it now steps through the
+pair (`probes/test_bitfields.das`; spelling the step `s.a++` is queue row 185), and a compound
+store is `s.a += v`, through any base, `deref(p + k)` included (`docs/probe-findings.md` F52); one computing in a wider type than the
 member's spells the getter and the setter apart. A record
 initializer folds each unit's initialized bitfields into one `_bits<N>` item, `U((W(v1) & m1) |
 ((W(v2) & m2) << o2))` with `W` the unit's arithmetic type (`uint`, `uint64` for a unit past 4

@@ -120,8 +120,10 @@ enum exceeds INT_MAX) is spelled `uint(E.X)`. A conversion into an enum from any
 (`t = enum_from_int(type<E>, int(t) + 1)`); a compound assignment computes in the type clang
 gave its right side, except a shift, which computes in the promoted left side, `uint` for an
 unsigned-underlying enum (and for `unsigned w >>= n`) and `int` for a `_Bool`. A shift's count, compound or not, takes
-the spelling of the left side (`int(right)`, a literal its suffix), since das shifts a value
-only by a count of its own type while C promotes the count apart (F40). An enum's truth
+the spelling of the left side (`int(right)`, a literal its suffix): C promotes the count apart
+from the left side and computes in the promoted left type, which das's shift by a count of the
+left side's own type gives with no conversion to read (das also shifts by a count of another
+integer type, in the left type: `probes/test_scalars.das`). An enum's truth
 is `int(e) != 0`; its zero is the enumerator of value zero when it has one, else
 `enum_from_int(type<E>, 0)`, since das rejects `default<E>` for an enum without a zero
 enumerator (`probes/test_process.das`; aggregates and globals of such an enum still zero,
@@ -131,8 +133,9 @@ enumerator (`probes/test_process.das`; aggregates and globals of such an enum st
 record initializer is `S(f = v, ...)` naming the filled slots. An array is `T[2][3]` with the
 dimensions in C's order and `T? [N]` for an array of pointers, since `?[` lexes as the
 safe-index operator; its initializer is one `fixed_array` holding every element, the unwritten
-ones as zero literals (`fixed_array<T?>` for an array of pointers, since an all-null literal is
-a `void?` array no pointer array takes, F41), except an array past 32 elements the source fills sparsely, which is the
+ones as zero literals (`fixed_array<T?>` for an array of pointers, which names the element type
+an all-null literal leaves to its target; das also takes the untyped all-null literal for a
+pointer array: `probes/test_arrays.das`), except an array past 32 elements the source fills sparsely, which is the
 bare declaration followed by one store per written element (at module init for a global). A subscript of an array is the das
 index, range-checked (the documents' safety oracle); a subscript of a pointer, and `*(p + i)` alike, is das's pointer index `p[i]`, one node that
 reaches the element the sum does for every index type and sign, unchecked (F100: a null `p` is no panic under the interpreter); an index of a small integer type widens to `int`, since das indexes by `int`, `int64`,
@@ -144,7 +147,7 @@ position, a function's name decays to `@@name`, and a call through a pointer, `f
 `(*fp)(...)`, is `invoke(fp, ...)` (`ARCHITECTURE_EMITTER_AGGREGATES.md`, Function pointers). A pointer difference is `int64(p - q)`, in elements as C
 counts them, the subtrahend parenthesized as the right operand of `-` (`top - 1 - (base + a)`); a pointer less a count whose pointer is no load of an object (a decay, a sum, a cast, a call) is the sum with the negated count, `addr(b[0]) + 10 + -(n)` (`-int64(n)` for an unsigned one), since das subtracts from a pointer variable only (F59); a sum with the count on the left, `n + p`, is commuted, `p + n`, since das adds a count to a pointer only; a null pointer constant of a data pointer type as an operand of a sum, a difference or an index is that type's `default<T?>` (`default<int?> + 1`, `addr(default<int16?>[5])`), since das's `null` is a `void?` none of them takes; a pointer relation compares the two addresses as `uint64`,
 `reinterpret<uint64>(p) < reinterpret<uint64>(q)`, since das has no relation between pointers and
-daslib's generic `intptr` stays a call in the interpreter (F114), each operand without its casts between data pointer types, which keep the address and which the interpreter refuses under a nested `reinterpret` of a pointer sum (F115); `==` or `!=` between two data
+daslib's generic `intptr` stays a call in the interpreter (F114), each operand without its casts between data pointer types, which keep the address, so the operand is one `reinterpret` of the pointer (the interpreter also takes a nested `reinterpret` of a pointer sum: `probes/test_pointer_compare.das`); `==` or `!=` between two data
 pointers is das's own, since the emitter writes no const pointee and declares every pointer `var`,
 so both sides have one constness (F44), while a null constant on either side compares with `null`; `malloc`, `calloc`, `realloc`, `free`
 and the `mem*` family are the CRT's through `crt`, with C's implicit `void *` conversions as

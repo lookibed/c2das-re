@@ -1572,8 +1572,8 @@ def private same_lvalue(a, b : CirExpr const?) : bool {
     return a.e == "int_lit" && a.v == b.v
 }
 
-// C promotes a shift's count apart from its left side, and das shifts a value only by a count
-// of its own type (`docs/probe-findings.md` F40): the count takes the left side's spelling
+// C promotes a shift's count apart from its left side and computes in the promoted left type: the
+// count takes the left side's spelling, so the shift reads in one type
 def private shift_count(var em : Emitter; tu : CirTu; count : CirExpr; rhs : Em; left_type : string; loc : CirLoc) : Em {
     if (das_type(em, tu, count.t, loc) == left_type) {
         return rhs
@@ -1658,7 +1658,7 @@ def private step_text(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) :
         return ""
     }
     if (is_bitfield_member(tu, x.a)) {
-        // das has no `++` on a property: a compound store steps it
+        // a compound store steps it; das's `++` on a property steps it too, queue row 185 spells it so
         let spelled = das_type(em, tu, x.a.t, loc)
         let one = int_literal(spelled, "1")
         if (empty(one)) {
@@ -3030,8 +3030,7 @@ def private emit_binary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc)
 
 // data pointer `x`, an operand of a pointer relation, without the casts to another data pointer type
 // around it, whose address it keeps (a function pointer's cast stays, for `function_bit_cast`'s
-// refusals): the interpreter refuses `reinterpret<uint64>` over a `reinterpret<T?>` of a pointer sum
-// (lookibed/daScript#64: typed eval on wrong extern return kind, i_das_ptr_add)
+// refusals), so the relation is one `reinterpret<uint64>` of the pointer
 def private relation_operand(tu : CirTu; x : CirExpr const?) : CirExpr const? {
     var at = x
     while (at.e == "cast" && (at.cast_kind == "BitCast" || at.cast_kind == "NoOp") && is_data_pointer(tu, at.t) && is_data_pointer(tu, at.a.t)) {
@@ -4533,8 +4532,7 @@ def private marshal_store(var em : Emitter; tu : CirTu; x : CirExpr; rec, field 
 let SPARSE_ARRAY_LIMIT = 32
 
 // the literal of array type `t` holding `elems`; an array of pointers names its element type,
-// since `fixed_array(null, null)` is a `void?` array no other pointer array takes
-// (`docs/probe-findings.md` F41)
+// which an all-null `fixed_array(null, null)` leaves to its target
 def private array_literal(var em : Emitter; tu : CirTu; t : int; elems : array<string>; loc : CirLoc) : string {
     let elem = das_type(em, tu, tu.types[t].elem, loc)
     let elem_arg = elem |> ends_with("?") ? "<{elem}>" : ""
