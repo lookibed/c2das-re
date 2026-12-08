@@ -765,6 +765,29 @@ def private number_cell(searched : bool; value, fallback : double; from, format 
     return fallback > 0.0lf ? marked(fmt(format, fallback), from, labels) : NOT_YET
 }
 
+//! The line under the variants table naming where the speed of variant `name` comes from: the
+//! search, or the bench-ab record (`ARCHITECTURE_VARIANTS.md` section 6) with the native build
+//! against itself in the same run and, per tier, the relinks of the same code with only its
+//! placement changed.
+def speed_source(name : string; s : SpeedResult) : string {
+    let at = "{s.over}, at c2das-re `{slice(s.commit, 0, 12)}` ({s.date}) on {box_label(s.box, "")}, `{s.command}`, an exclusive run on a quiet machine."
+    if (empty(s.record)) {
+        return "- `{name}/` speed: its search, {at}"
+    }
+    return build_string() $(var w) {
+        w |> write("- `{name}/` speed: bench-ab record `{s.record}`, {at}")
+        if (s.noise > 0.0lf) {
+            w |> write(" In the same run the native build against itself measured {s.noise:.3f} x native.")
+        }
+        for (tier in SPEED_TIERS) {
+            get(s.placement, tier) $(placed) {
+                let ratios = and_list([for (x in placed); fmt(":.2f", x)])
+                w |> write(" {lane_title(tier)}: the same compiled code, relinked with only the placement of its code changed, ran at {ratios} x native in the same run.")
+            }
+        }
+    }
+}
+
 //! The variants section of a program's README: what each variant's directory is for, the table of
 //! the variants side by side (each knob, the criteria total, the das time over native per tier, the
 //! das lines of the published tree and with `execute_row` Lua's `luaV_execute`), then where every
@@ -832,7 +855,7 @@ def render_variants(columns : array<VariantColumn>; execute_row : bool) : string
                 sources |> push("- `{c.file.name}/` criteria: its search{row}, at c2das-re `{slice(r.criteria.commit, 0, 12)}` ({r.criteria.date})" + (empty(r.criteria.command) ? "." : ", `{r.criteria.command}`."))
             }
             if (r.has_speed) {
-                sources |> push("- `{c.file.name}/` speed: its search, {r.speed.over}, at c2das-re `{slice(r.speed.commit, 0, 12)}` ({r.speed.date}) on {box_label(r.speed.box, "")}, `{r.speed.command}`, an exclusive run on a quiet machine.")
+                sources |> push(speed_source(c.file.name, r.speed))
             }
             if (!empty(r.notes)) {
                 sources |> push("- `{c.file.name}/`: {r.notes}")
