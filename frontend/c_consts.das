@@ -654,8 +654,18 @@ def private fold_item(var r : CIr; var x : CirExpr?&) {
         x = c_fp_constrained(r) ? nan_signed_item(r, x) : x
         return
     }
+    take_marks(folded, x)
     delete_expr(x)
     x = folded
+}
+
+// literal `lit` that replaces node `x` takes `x`'s macro fields, as Dumper A marks a static's folded
+// node (`ARCHITECTURE_MACROS.md#c-macros-folds`)
+[arch(at="ARCHITECTURE_MACROS.md#c-macros-folds")]
+def private take_marks(var lit : CirExpr?; var x : CirExpr?) {
+    lit.macro = x.macro
+    lit.fn_macro <- x.fn_macro
+    lit.macro_args <- x.macro_args
 }
 
 // item `x` with each floating operation clang's evaluator folds to a NaN from operands that are none
@@ -678,8 +688,10 @@ def private wide_shifts_folded(var r : CIr; var x : CirExpr?) : CirExpr? {
     var v = 0l
     if (x.e == "bin" && (x.op == "shl" || x.op == "shr") && is_int(r, x.t) && count_outside(r, x) && c_fold(r, x, v)) {
         let u = unq(r, x.t)
+        var lit = new CirExpr(e = "int_lit", t = u, v = r.pool[u].is_signed ? "{v}" : "{uint64(v)}")
+        take_marks(lit, x)
         delete_expr(x)
-        return new CirExpr(e = "int_lit", t = u, v = r.pool[u].is_signed ? "{v}" : "{uint64(v)}")
+        return lit
     }
     x.a = wide_shifts_folded(r, x.a)
     x.b = wide_shifts_folded(r, x.b)

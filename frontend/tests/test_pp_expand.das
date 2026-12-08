@@ -920,6 +920,31 @@ def test_argument_copies(t : T?) {
     t |> equal(join(copied, " "), "falsefalse truetrue truetrue falsefalse truefalse")
 }
 
+// each token handed out, `spelling` then `:name` for each call whose expansion holds it, once each
+def private holder_chains(text : string) : string {
+    var pp <- started([("main.c", text)])
+    var toks : array<string>
+    while (pp_next_token(pp)) {
+        var chain = pp_token_spelling(pp)
+        var inscope seen : array<int>
+        pp_each_holder(pp, pp.tok.call, pp.tok.copy) $(h) {
+            if (!has_value(seen, h)) {
+                seen |> push(h)
+                chain += ":{pp_name(pp, pp.macros[pp.expansion.calls[h].macro].name)}"
+            }
+        }
+        toks |> push(chain)
+    }
+    return join(toks, " ")
+}
+
+[test(description = "a token knows every call whose expansion holds it: the call it is handed out under and those it came from, and through each argument copy the call it was handed out under before - a call an argument writes, F(G(b))'s G, holds its tokens once F's replacement takes them; a source token beside it in the argument is F's alone")]
+def test_expansion_holders(t : T?) {
+    t |> equal(holder_chains("#define F(x) [x]\n#define G(y) y+1\nF(G(b) c)\n"), "[:F b:F:G +:F:G 1:F:G c:F ]:F")
+    t |> equal(holder_chains("#define A(x) B(x)\n#define B(y) <y>\nA(t) u\n"), "<:B:A t:B:A >:B:A u")
+    t |> equal(holder_chains("#define F(x) x\n#define G(y) y\n#define H(z) z\nF(G(H(1)))\n"), "1:F:G:H")
+}
+
 [test(description = "a token of the source carries no argument copy, whatever token was handed out before it: after W(a), b and c are in no copy, and E's arguments read after W(1) are copies of E alone")]
 def test_source_token_after_a_copy(t : T?) {
     t |> equal(copy_chains("#define W(x) x\nW(a) b c\n"), "a:0.0 b c")

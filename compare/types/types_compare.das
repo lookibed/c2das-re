@@ -13,6 +13,7 @@ require ../../converter/cir.das
 require ../../converter/dumper_a.das
 require ../../converter/dumper_c.das
 require ../../metrics/conversion_census_count.das
+require macro_fields public
 
 //! The type-table comparison of Dumper C's builder, `frontend/c_types.das`, with Dumper A
 //! (`compare/types/ARCHITECTURE.md`): one unit dumped by Dumper A and preprocessed by clang for the
@@ -76,6 +77,7 @@ struct TypesResult {
     bytes : bool                //!< the builder's C-IR text is Dumper A's byte for byte, macro fields and producer aside
     core : bool                 //!< Dumper A's table holds no array either: a unit of the Core phase's acceptance
     difference : string         //!< the first difference of each kind that differs, `; `-joined
+    macros : MacroCounts        //!< with `macros`, the macro fields of a byte-identical unit held against Dumper A's
 }
 
 //! The first difference of two name lists, "" for equal ones: the place and each side's name there.
@@ -198,9 +200,9 @@ def builder_tu(unit : string; target : CirTarget; var tu : CirTu; var error : st
 
 //! `unit` compared under `target`: Dumper A's dump and the builder's C-IR, the type tables by the
 //! names of their entries, the declarations with their statements and expressions, and the
-//! conversion census.
+//! conversion census; with `macros`, a byte-identical unit's macro fields too.
 [arch(at="ARCHITECTURE.md#compared")]
-def compare_types(unit : string; target : CirTarget) : TypesResult {
+def compare_types(unit : string; target : CirTarget; macros : bool = false) : TypesResult {
     var r = TypesResult(unit = unit, dialect = is_msvc(target) ? "msvc" : "linux")
     var d = new Dumper
     dump_tu(*d, unit, target, default_clang(), DumpInputs())
@@ -222,6 +224,9 @@ def compare_types(unit : string; target : CirTarget) : TypesResult {
             r.cir = empty(cir)
             r.census = empty(census)
             r.bytes = empty(bytes)
+            if (macros && r.bytes) {
+                r.macros <- compare_macro_fields(tu, d.tu)
+            }
             var diffs : array<string>
             if (!r.whole) {
                 diffs |> push("table {whole}")
@@ -318,6 +323,11 @@ struct TypesArgs {
     update_ratchet : bool
     @clarg_doc = "the folder the suites' fetched units lie under (the repository root when none is named)"
     root : string
+    @clarg_doc = "hold the macro fields of each byte-identical unit against Dumper A's: every mark of Dumper A Dumper C lacks is printed and fails the run (exit 1); Dumper C's extra marks are counted"
+    macros : bool
+    @clarg_name = "show-extra"
+    @clarg_doc = "with --macros, print each mark Dumper C writes and Dumper A does not"
+    show_extra : bool
     @clarg_positional
     @clarg_doc = "units compared besides the corpus"
     units : array<string>
@@ -415,6 +425,22 @@ def private ratchet_finish(args : TypesArgs; listed, seen : table<string; bool>;
     }
 }
 
+//! Whether a run with `--macros` fails on its macro counts `total`: some mark of Dumper A that Dumper
+//! C lacks.
+def macros_failed(args : TypesArgs; total : MacroCounts) : bool => args.macros && macro_missing(total) > 0
+
+// each mark of Dumper A that Dumper C lacks in `r`, and with `extra` each one Dumper C alone writes
+def private print_macro_lines(r : TypesResult; extra : bool) {
+    for (miss in r.macros.missing) {
+        print("{r.unit} [{r.dialect}]: macro fields: {miss}\n")
+    }
+    for (more in r.macros.extra) {
+        if (extra) {
+            print("{r.unit} [{r.dialect}]: macro fields, Dumper C alone: {more}\n")
+        }
+    }
+}
+
 // `t`'s counts added to `total`
 def private add_totals(var total : TypesTotals; t : TypesTotals) {
     total.units += t.units
@@ -463,14 +489,18 @@ def run_types(args : TypesArgs) : int {
     var regressed = 0
     var dialects := empty(args.dialect) ? ["linux", "msvc"] : args.dialect
     var total : TypesTotals
+    var macro_total : MacroCounts
     for (dialect in dialects) {
         var t : TypesTotals
+        var mt : MacroCounts
         for (unit, k in units, count()) {
-            let r = compare_types(unit, target_by_name(dialect))
+            var r <- compare_types(unit, target_by_name(dialect), args.macros)
             let line = count_types(t, r)
             if (!empty(line)) {
                 print("{line}\n")
             }
+            print_macro_lines(r, args.show_extra)
+            mt += r.macros
             continue if (k >= suite_units)
             let key = ratchet_key(dialect, unit)
             seen[key] = true
@@ -478,9 +508,17 @@ def run_types(args : TypesArgs) : int {
         }
         print("{describe_types_totals(dialect, t)}\n")
         add_totals(total, t)
+        if (args.macros) {
+            print("{describe_macro_counts(dialect, mt)}\n")
+            macro_total += mt
+        }
     }
     print("{describe_types_totals("total", total)}\n")
+    if (args.macros) {
+        print("{describe_macro_counts("total", macro_total)}\n")
+    }
     ratchet_finish(args, listed, seen, identical, dialects, regressed)
+    return 1 if (macros_failed(args, macro_total))
     if (!empty(args.ratchet)) {
         return regressed == 0 ? 0 : 1
     }

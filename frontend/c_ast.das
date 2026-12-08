@@ -168,8 +168,9 @@ let NODE_FORMS <- fixed_array(
     ("asm", "inlll"),               // 1 `volatile`, 2 `inline`; the template, outputs, inputs, clobbers (strings)
     ("asm_operand", "-snn-"))       // the `[name]` (- for none), the constraint, the expression
 
-//! One node: its kind, its fields by `NODE_FORMS`, the next node of the list it is in, and `tok`,
-//! the token it starts at, which places it.
+//! One node: its kind, its fields by `NODE_FORMS`, the next node of the list it is in, `tok`, the
+//! token it starts at, which places it, and `last`, the token an expression or a statement ends at
+//! as clang's range ends it (a statement's `;` outside it, but the `;` of an empty statement).
 struct CNodeRec {
     kind : CNode
     op : int
@@ -179,6 +180,7 @@ struct CNodeRec {
     d : int
     next : int
     tok : int
+    last : int = -1
 }
 
 //! A tree: its nodes in one array, each referring to others by index.

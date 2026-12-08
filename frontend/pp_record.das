@@ -52,6 +52,29 @@ def pp_is_copy_of(pp : Preprocessor; copy, call, k : int) : bool {
     return false
 }
 
+//! Each call whose expansion holds the token handed out under call `call` (-1: the source) with
+//! copy `copy`, the same call possibly more than once: `call` and every call it came from through
+//! `parent`, then the same from each call the token was handed out under before a substitution
+//! (`PpArgCopy.from_call`), so `F(G(b))` gives `G`'s tokens under `F` and `G` both.
+[arch(at="ARCHITECTURE_EXPAND.md#pp-copies")]
+def pp_each_holder(pp : Preprocessor; call, copy : int; blk : block<(holder : int) : void>) {
+    var at = call
+    while (at >= 0) {
+        invoke(blk, at)
+        at = pp.expansion.calls[at].parent
+    }
+    var c = copy
+    while (c > 0) {
+        let entry & = unsafe(pp.expansion.copies[c])
+        at = entry.from_call
+        while (at >= 0) {
+            invoke(blk, at)
+            at = pp.expansion.calls[at].parent
+        }
+        c = entry.outer
+    }
+}
+
 //! The bytes of argument `k` of call `call` as written, when they are one stretch of a file, valid
 //! for the whole unit; null data for any other argument, whose text `pp_call_arg_text` appends,
 //! and length 0 for an empty one.
