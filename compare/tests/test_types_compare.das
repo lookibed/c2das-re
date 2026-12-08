@@ -19,7 +19,7 @@ def private sample_types() : array<CirType> {
     var f = CirType(k = "func", ret = 0, variadic = true)
     f.params |> push(3)
     return <- [CirType(k = "int", w = 32, is_signed = true, spell = "int"), CirType(k = "int", w = 16, is_signed = true, spell = "short"),
-               CirType(k = "int", w = 8, is_signed = false, spell = "char"), CirType(k = "ptr", to = 2), f, CirType(k = "func", ret = 1),
+               CirType(k = "int", w = 8, is_signed = false, spell = "char"), CirType(k = "ptr", to = 2), <- f, CirType(k = "func", ret = 1),
                CirType(k = "typedef", name = "T", to = 1), CirType(k = "array", elem = 2, count = -1)]
 }
 
