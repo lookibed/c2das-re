@@ -73,6 +73,16 @@ let private SCOPE_ROWS = fixed_array(
     "x = (\{ if (a) \{ typedef int U; \} U y; \});", "x = (\{ for (int T = 0; ; ) ; T; \});",
     "\{ if (a) ; else sizeof(enum \{ T \}); T y; \}", "\{ if (sizeof(enum \{ T \})) ; else (T)1; \}")
 
+// GNU `name:` designators in compound literals and initializers: a compound literal right of `=`, a
+// nested brace, a plain initializer, a call argument, after a cast and a parenthesis, mixed with
+// `.name =` and `[i] =`, in a substatement after `)`
+let private GNU_NAME_ROWS = fixed_array(
+    "y = (struct S)\{a:1\};", "y = (struct S)\{a:1, b:2\};", "y = (T)\{ a: \{ b: 1 \}, c: \{ 2 \} \};",
+    "\{ struct S s = \{a:1\}; s = (struct S)\{b:2\}; \}", "f((struct S)\{a:1\});", "f(x, (T)\{a:1\}, y);",
+    "y = (int)(T)\{a:1\}.a;", "y = ((T)\{a:1\});", "y = (T)\{a:1, .b = 2, [0] = 3, c: 4\};",
+    "x = 1, y = (T)\{a:1\};", "if (c) y = (T)\{a:1\};", "while (c) y = (T)\{a:1\};", "y += ((T)\{a:1\}).a;",
+    "y = c ? (T)\{a:1\} : (T)\{b:2\};", "return (T)\{a:1\};", "y = (T)\{T:1\};")
+
 // the rows `test_c_parse_stmt.das` builds by interpolation - the long label and `else if` runs, the
 // nesting bound at blocks and `if` bodies, each recursive form's long chain - built the same way
 def private built_rows() : array<string> {
@@ -159,6 +169,7 @@ def test_lr_stmt_equals_rd(t : T?) {
     texts |> push_from(SCOPE_ROWS)
     texts |> push_from(ASM_ROWS)
     texts |> push_from(CASE_ROWS)
+    texts |> push_from(GNU_NAME_ROWS)
     var inscope built <- built_rows()
     texts |> push_from(built)
     for (text in texts) {

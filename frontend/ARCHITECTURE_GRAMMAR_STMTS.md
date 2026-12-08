@@ -16,7 +16,9 @@ is classified, never in a reduction (a reduction runs only after the driver hold
 - `{` and `}` of a block: `block_brace` at the brace's scan. A statement expression's `{` (right
   after a `(` the lexer reads as `CLrNest.STMT`) opens a block the same way; the declaration state
   outside it (`decl_index`, `idlist_at`, `decl_floor`, `decl_typedef`) rides in the block's
-  bracket and is restored at its `}`.
+  bracket and is restored at its `}`. A `{` after a `)` that closes a parenthesized type name no
+  `if`, `while`, `for` or `switch` opened is a compound literal's (`literal_brace`): it opens an
+  initializer bracket, never a block, so a GNU `name:` designator inside it is no label.
 - Selection and iteration statements: `statement_start` pushes a `CLrFrame` and opens the
   statement's scope at the keyword's scan (not at the `while` of a `do`'s tail); `frame_body` opens
   the substatement's scope and one level at the substatement's first token - after the head's `)`,

@@ -1415,11 +1415,31 @@ def private statement_due(lx : CLrLexer; t, prev : int) : bool {
         || prev == int(CTok.RPAREN) || prev == int(CTok.SEMI) || prev == int(CTok.LBRACE) || prev == int(CTok.RBRACE))
 }
 
-//! token `t` of kind `k` is a compound statement's brace: a `{` where a statement starts opens a
-//! block and its scope, a `}` closes the block on top and its scope, as the RD parser's `compound`
+// a `{` at token `t` after a token of kind `prev` opens a compound literal: the `)` before it closes
+// a type name in parentheses that no `if`, `while`, `for` or `switch` opened
+def private literal_brace(lx : CLrLexer; t, prev : int) : bool {
+    return false if (prev != int(CTok.RPAREN) || !lx.after_type)
+    var depth = 0
+    var at = t - 1
+    while (at > 0) {
+        let k = kind_at(lx, at)
+        if (k == int(CTok.RPAREN)) {
+            depth++
+        } elif (k == int(CTok.LPAREN)) {
+            depth--
+            break if (depth == 0)
+        }
+        at--
+    }
+    let head = kind_at(lx, at - 1)
+    return !(head == int(CTok.IF) || head == int(CTok.WHILE) || head == int(CTok.FOR) || head == int(CTok.SWITCH))
+}
+
+//! token `t` of kind `k` is a compound statement's brace: a `{` where a statement starts, not a
+//! compound literal's after a type name's `)`, opens a block and its scope, a `}` closes the block on top and its scope, as the RD parser's `compound`
 def private block_brace(var lx : CLrLexer; t, k, prev : int) : bool {
     let body = k == int(CTok.LBRACE) && prev == int(CTok.LPAREN) && !empty(lx.nest) && top_nest(lx) == CLrNest.STMT
-    if (k == int(CTok.LBRACE) && (body || statement_due(lx, t, prev))) {
+    if (k == int(CTok.LBRACE) && (body || (statement_due(lx, t, prev) && !literal_brace(lx, t, prev)))) {
         return true if (!enter_at(lx, t))
         lx.nest |> push(CLrBracket(kind = CLrNest.BLOCK, ext = body, outer_index = lx.decl_index, outer_idlist = lx.idlist_at,
             at = lx.decl_floor, specs = lx.decl_typedef, fp = lx.cp.fp, fp_state = lx.cp.fp_state, fp_eval = lx.cp.fp_eval_set))
