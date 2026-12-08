@@ -2606,9 +2606,9 @@ def c_lr_at_prefix_end(cp : CParser; r : CLrToken) : bool => cp.prefix && cp.uni
 //! parser's `expected <what>, got <token>` at the token.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-errors")]
 def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<int>>) : BisonAnswer {  // nolint:STYLE037 - one flat dispatch from the expected set to the RD parser's words
+    return BisonAnswer(end_input = true) if (r.takes_end)
     var inscope want <- invoke(expected)
     var inscope names <- {for (x in want); r.names[x] => true}
-    return BisonAnswer(end_input = true) if (key_exists(names, r.names[r.eof]))
     if (r.term == r.eof && p.lexer.cp.prefix) {
         let closer = prefix_closer(p.lexer, names)
         return BisonAnswer(kind = closer) if (closer >= 0)
