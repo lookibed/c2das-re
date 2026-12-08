@@ -211,7 +211,7 @@ def c_reading_dump(var p : CParser; u : int; msvc : bool; read : block<(var q : 
     var side = ""
     let prefix = c_parse_prefix(p, msvc) $(var q) {
         let at = invoke(read, q)
-        side = c_side_dump(q)
+        side = q.failed ? "error: {q.err}\n{c_side_dump(q)}" : c_side_dump(q)
         return at
     }
     let tree = prefix >= 0 ? c_tree_dump(p.ast, prefix) : "none\n"

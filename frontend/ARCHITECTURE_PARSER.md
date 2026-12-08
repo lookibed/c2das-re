@@ -270,12 +270,12 @@ attributes alone (`__attribute__((unused));`) is a declaration with no declarato
 it; a file-scope asm, read to its `;` as clang reads it, is refused as Dumper A fails it closed.
 
 The first declarator of a file-scope declaration starts a function definition when it declares a
-function through its own function declarator, that declarator holds the only identifier list,
-there is no asm label and no `typedef`, and a `{` follows, or, after an identifier list, anything
-but `;`, `,` or `=`. Otherwise its `{` is `expected ';'`, as for `int a, f(void) {}`, a pointer
-to a function, or an asm label, which clang rejects on a definition. Attributes after the
-declarator stay, as clang takes them. A definition's own parameters take no `[*]` at any level, as
-clang requires a bound there; a prototype inside one may.
+function through its own function declarator, that declarator holds the only identifier list, there
+is no asm label and no `typedef`, and a `{` follows, or, after an identifier list, anything but `;`,
+`,` or `=` (a prefix's end there stands for `;`). Otherwise its `{` is `expected ';'`, as for `int
+a, f(void) {}`, a pointer to a function, or an asm label, which clang rejects on a definition.
+Attributes after the declarator stay, as clang takes them. A definition's own parameters take no
+`[*]` at any level, as clang requires a bound there; a prototype inside one may.
 
 The function's name is bound as an ordinary identifier around the definition. Then a scope opens
 for the parameters. After an identifier list, the old-style declaration list follows: each

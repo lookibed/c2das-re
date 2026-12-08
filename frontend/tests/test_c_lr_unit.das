@@ -458,6 +458,12 @@ let private BRACE_ERROR_ROWS = fixed_array(
     "struct P \{ int x, y; \} p = \{ .x = 1 + \};", "int a[2][2] = \{ \{ 1, 2 \}, \{ 3 + \} \};",
     "void f(void) \{ typedef int T; \{ T x = 1 \} T y; \}")
 
+// old-style definitions whose identifier list no declaration list types, read whole and through the
+// prefix re-read
+let private KR_ROWS = fixed_array(
+    "int\nf (b)\n\{\n  return (b >> 1) > 0;\n\}\n", "unsigned\nf1 (x)\n\{\n  return ((unsigned) (x != 0) - 3) / 2;\n\}\n",
+    "int\nf (foo, bar, com)\n\{\n  unsigned align;\n  return 0;\n\}\n", "int f(a) \{ return a; \}", "int f(a, b) \{ \}")
+
 // the operands a prefix's end cuts after their operator, each spelled after `int x, y;`
 let private CUT_OPERANDS = fixed_array(
     "3 +", "(int)3 +", "g(1) +", "-3 +", "3 + 4 +", "3 ||", "3 *", "sizeof x +", "x++ +", "(int)\{1\} +", "\"a\"[0] +",
@@ -494,8 +500,9 @@ def private reading_of(text : string; lr : bool) : string {
 // the brace-error rows, every cut operand in every place, and the asm cuts
 def private prefix_rows() : array<string> {
     var rows : array<string>
-    rows |> reserve(length(BRACE_ERROR_ROWS) + length(CUT_PLACES) * length(CUT_OPERANDS) + length(ASM_CUTS))
+    rows |> reserve(length(BRACE_ERROR_ROWS) + length(KR_ROWS) + length(CUT_PLACES) * length(CUT_OPERANDS) + length(ASM_CUTS))
     rows |> push_from(BRACE_ERROR_ROWS)
+    rows |> push_from(KR_ROWS)
     for (place in CUT_PLACES) {
         for (operand in CUT_OPERANDS) {
             rows |> push("int a[-1];\nint x, y;\nint g(int);\n{replace(place, "@", operand)}")
@@ -507,7 +514,7 @@ def private prefix_rows() : array<string> {
     return <- rows
 }
 
-[test(description = "units with an error at a block's, statement expression's, record body's or initializer list's closing brace, units a prefix's end cuts after a binary operand in initializer lists, statement expressions and statements, and asm statements cut inside their operand and clobber lists: the LR reading, its prefix re-read and the side tables after each equal the RD parser's")]
+[test(description = "units with an error at a block's, statement expression's, record body's or initializer list's closing brace, old-style definitions with no declaration list, units a prefix's end cuts after a binary operand in initializer lists, statement expressions and statements, and asm statements cut inside their operand and clobber lists: the LR reading, its prefix re-read and the side tables after each equal the RD parser's")]
 def test_lr_unit_prefix_equals_rd(t : T?) {
     var inscope rows <- prefix_rows()
     var differ = 0

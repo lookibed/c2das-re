@@ -1887,7 +1887,7 @@ def private attributes_only(ast : CAst; specs : int) : bool {
 //! the first declarator `d` and its init-declarator `id` at file scope start a function definition:
 //! `d` declares a function whose own declarator holds the only identifier list, `id` has no asm
 //! label, the specifiers no `typedef`, and a body follows, or a declaration list after an
-//! identifier list; or `d` declares a function with no asm label and a bad byte follows, where clang
+//! identifier list - never a prefix's end, which stands for the `;`; or `d` declares a function with no asm label and a bad byte follows, where clang
 //! wants a body
 [arch(at="ARCHITECTURE_PARSER.md#c-definitions")]
 def private starts_definition(p : CParser; d, id : int; binding : CBinding) : bool {
@@ -1898,7 +1898,7 @@ def private starts_definition(p : CParser; d, id : int; binding : CBinding) : bo
     let ids = identifier_list_in(p.ast, d)
     return false if (ids >= 0 && ids != f)
     let k = kind(p)
-    return k == int(CTok.LBRACE) || (ids == f && k != int(CTok.SEMI) && k != int(CTok.COMMA) && k != int(CTok.ASSIGN))
+    return k == int(CTok.LBRACE) || (ids == f && k != int(CTok.SEMI) && k != int(CTok.COMMA) && k != int(CTok.ASSIGN) && !closes_at_end(p, CTok.SEMI))
 }
 
 //! the refusal of an old-style identifier list in declarator `d`, anywhere but a definition's own
