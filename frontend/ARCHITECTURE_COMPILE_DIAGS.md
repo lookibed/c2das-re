@@ -115,7 +115,7 @@ builder each stop at their first error, and the unit's error is chosen from them
   body the item of the innermost compound statement (`items`). A loop's options' check
   (`loop_checked`) raised after the loop keeps the loop too.
 - `c_ir_unit_error` hands the unit's error out: after a parse error, or the read's, it reads the
-  first cut again as a unit (`c_parse_prefix`), the second when the first does not parse, and builds
+  first cut again as a unit (`c_parse_prefix`, by the parser that read the unit), the second when the first does not parse, and builds
   it; an error of the builder there that clang raises (`rejected`: `c_reject`, `c_clang_error`) comes
   first, as Sema raised it before the parser met its error. A refusal of ours there, or no cut that
   parses, leaves the parse's error.

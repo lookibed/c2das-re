@@ -1054,6 +1054,21 @@ def c_lr_unit(var p : CLrParser) : int {
     return c_lr_node(p.lexer.cp, CNode.UNIT, at, 0, list.x)
 }
 
+//! The unit at RD parser `p`'s cursor read by `c_lr_unit`: `p` moved into an LR parser for the read
+//! and back after it, so the tree, the tables, the cursor and the error are `p`'s, as `c_unit`
+//! leaves them.
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch")]
+def c_lr_unit_of(var p : CParser) : int {
+    var lr : CLrParser
+    swap(lr.lexer.cp, p)
+    let u = c_lr_unit(lr)
+    swap(p, lr.lexer.cp)
+    unsafe {
+        delete lr
+    }
+    return u
+}
+
 //! The statement at the RD parser's cursor, read as `c_statement` reads it - an expression statement,
 //! a null statement, `goto`, `continue`, `break` and `return` so far; otherwise as `c_lr_expression`.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-statements")]

@@ -22,6 +22,7 @@ require ../frontend/c_defines.das
 //! (the sidecar's `program_root`, else the file's folder) and of the own headers, as Dumper A does;
 //! `error` names the step that failed. `clang` is Dumper A's, which Dumper C does not run. A
 //! sidecar's `defines`, `include_dirs` and `include_files` are refused: the builder takes none yet.
+//! `C2DAS_PARSER` names the parser that reads the unit and its prefix (`c_parser_named`).
 [arch(at="ARCHITECTURE_DUMPER_C.md#dumper-c"), unused_argument(clang)]
 def dumper_c_tu(c_path : string; target : CirTarget; clang : string; inputs : DumpInputs; var tu : CirTu; var error : string&) {
     if (!empty(inputs.defines) || !empty(inputs.include_dirs) || !empty(inputs.include_files)) {
@@ -38,15 +39,20 @@ def dumper_c_tu(c_path : string; target : CirTarget; clang : string; inputs : Du
         error = "the main file {main} is no file of the program: it lies outside the program root {program_dir} or under the own libc headers' folder {headers}/"
         return
     }
+    let named = c_parser_named()
+    if (!empty(named.error)) {
+        error = named.error
+        return
+    }
     var p = new CParser
     p.unit.pp.file_macro_map <- file_macro_map(c_path, empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root, program_dir)
     var provider = new PpFioProvider()
     c_parser_open_source(*p, provider, c_path, predefines, [headers], is_msvc(target), -1l, features_path(is_msvc(target) ? "msvc" : "linux"), 0)
-    let u = c_unit(*p)
+    let u = c_unit_by(*p, named.parser)
     let parsed = !p.failed
     var r = new CIr
     c_ir_open(*r, target, headers + "/", program_dir)
-    error = c_ir_unit_error(*r, *p, u)
+    error = c_ir_unit_error(*r, *p, u, named.parser)
     if (parsed) {
         swap(tu, r.tu)
     }

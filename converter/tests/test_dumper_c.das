@@ -48,22 +48,52 @@ def test_inputs_refused(t : T?) {
     t |> equal(error, "Dumper C takes no sidecar defines, include folders or include files yet")
 }
 
-[test(description = "Dumper C's child needs dasFlex: a repository without fetch/dasFlex refused by name, this one's taken")]
-def test_dasflex_missing(t : T?) {
+[test(description = "Dumper C's child needs dasFlex and dasBison: a repository without fetch/dasFlex, or with it and without fetch/dasBison, refused by name, this one's taken")]
+def test_frontend_modules_missing(t : T?) {
     let bare = path_join(test_temp_dir(), "bare")
     mkdir_rec(bare)
-    t |> equal(dasflex_missing(bare), "--dumper c needs dasFlex at {bare}/fetch/dasFlex: scripts/fetch_dasflex.sh fetches it")
-    t |> equal(dasflex_missing(getcwd()), "")
+    t |> equal(frontend_modules_missing(bare), "--dumper c needs dasFlex at {bare}/fetch/dasFlex: scripts/fetch_dasflex.sh fetches it")
+    mkdir_rec(path_join(bare, "fetch/dasFlex"))
+    t |> equal(frontend_modules_missing(bare), "--dumper c needs dasBison at {bare}/fetch/dasBison: scripts/fetch_dasbison.sh fetches it")
+    t |> equal(frontend_modules_missing(getcwd()), "")
 }
 
-[test(description = "Dumper C's child loads dasCRuntime, c_runtime and dasFlex, and dasBison only when fetch/dasBison exists: a tree without it gets the three folders alone")]
+[test(description = "Dumper C's child loads dasCRuntime, c_runtime, dasFlex and dasBison")]
 def test_dumper_c_module_args(t : T?) {
     let root = path_join(test_temp_dir(), "modules")
-    mkdir_rec(path_join(root, "fetch/dasFlex"))
-    let three = "-load_module {root}/dasCRuntime -load_module {root}/c_runtime -load_module {root}/fetch/dasFlex"
-    t |> equal(join(dumper_c_module_args(root), " "), three)
-    mkdir_rec(path_join(root, "fetch/dasBison"))
-    t |> equal(join(dumper_c_module_args(root), " "), "{three} -load_module {root}/fetch/dasBison")
+    t |> equal(join(dumper_c_module_args(root), " "), "-load_module {root}/dasCRuntime -load_module {root}/c_runtime -load_module {root}/fetch/dasFlex -load_module {root}/fetch/dasBison")
+}
+
+// the C-IR text Dumper C gives unit `text` written as `<name>` under the test folder with
+// `C2DAS_PARSER` set to `parser`, or `error: ` and the error; the variable restored after
+def private dumped_c_by(name, text, parser : string) : string {
+    let path = path_join(test_temp_dir(), name)
+    fwrite(path, text)
+    let saved = get_env_variable("C2DAS_PARSER")
+    set_env_variable("C2DAS_PARSER", parser)
+    var tu : CirTu
+    var error : string
+    dumper_c_tu(path, target_lp64_linux(), default_clang(), DumpInputs(), tu, error)
+    set_env_variable("C2DAS_PARSER", saved)
+    let listed = empty(error) ? write_cir(tu) : "error: {error}"
+    delete_tu(tu)
+    return listed
+}
+
+[test(description = "C2DAS_PARSER picks Dumper C's parser: unset, `rd` and `lr` give one C-IR for a unit, and one error for a unit whose builder error in the prefix before a parse error is clang's; any other value is refused by name", timeout = 600)]
+def test_parser_switch(t : T?) {
+    let units = fixed_array(
+        ("switch_plain.c", "#include <stddef.h>\ntypedef int T;\nstruct S \{ int a : 3; T b; \};\nstatic int g(int x) \{ return x * 2 + 1; \}\nint main(void) \{\n  struct S s = \{ 1, 2 \};\n  for (int i = 0; i < 3; i++) \{ if (i) s.b += g(i); else continue; \}\n  return s.a + s.b - (int)sizeof(size_t);\n\}\n"),
+        ("switch_prefix.c", "int a[-1];\nint b = ;\n"))
+    for (unit in units) {
+        let rd = dumped_c_by(unit._0, unit._1, "")
+        t |> equal(dumped_c_by(unit._0, unit._1, "rd"), rd, unit._0)
+        t |> equal(dumped_c_by(unit._0, unit._1, "lr"), rd, unit._0)
+    }
+    t |> success(starts_with(dumped_c_by("switch_plain.c", units[0]._1, "lr"), "\{"), "a C-IR")
+    let prefix = dumped_c_by("switch_prefix.c", units[1]._1, "lr")
+    t |> success(starts_with(prefix, "error: builder: ") && find(prefix, "negative size") >= 0, prefix)
+    t |> equal(dumped_c_by("switch_plain.c", units[0]._1, "LR"), "error: C2DAS_PARSER is 'LR': it names a parser, 'rd' (the default) or 'lr'")
 }
 
 // Dumper C's C-IR of unit `text` written as `<name>` under the test folder: its first function's
@@ -185,7 +215,7 @@ def test_dumper_c_inputs(t : T?) {
 
 // the exit code and output of `converter/dumper_c_main.das` run as the pipeline runs it, on `args`
 def private dumper_c_main(args : array<string>) : tuple<rc : int; out : string> {
-    var argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "converter/dumper_c_main.das", "--"]
+    var argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "-load_module", "fetch/dasBison", "converter/dumper_c_main.das", "--"]
     argv |> push_from(args)
     var out : string
     let rc = run_and_capture(argv, out, 300.0)

@@ -240,19 +240,20 @@ def private dump_unit(c_path, out_dir : string; target : CirTarget; clang : stri
 let DUMPER_A_REREAD = "a-reread"
 
 //! Why Dumper C cannot run from the repository at `root`, "" when it can: the frontend requires
-//! dasFlex, which `scripts/fetch_dasflex.sh` fetches into `fetch/dasFlex`.
-def dasflex_missing(root : string) : string {
-    let flex = path_join(root, "fetch/dasFlex")
-    return stat(flex).is_dir ? "" : "--dumper c needs dasFlex at {flex}: scripts/fetch_dasflex.sh fetches it"
+//! dasFlex, which `scripts/fetch_dasflex.sh` fetches into `fetch/dasFlex`, and dasBison, which
+//! `scripts/fetch_dasbison.sh` fetches into `fetch/dasBison` (the LR grammar, `C2DAS_PARSER=lr`).
+def frontend_modules_missing(root : string) : string {
+    for (name in fixed_array("dasFlex", "dasBison")) {
+        let folder = path_join(root, "fetch/{name}")
+        return "--dumper c needs {name} at {folder}: scripts/fetch_{to_lower(name)}.sh fetches it" if (!stat(folder).is_dir)
+    }
+    return ""
 }
 
 //! The `-load_module` arguments of Dumper C's child under the repository at `root`: dasCRuntime,
-//! c_runtime and dasFlex always, and dasBison when `scripts/fetch_dasbison.sh` fetched it.
+//! c_runtime, dasFlex and dasBison.
 def dumper_c_module_args(root : string) : array<string> {
-    var folders <- ["dasCRuntime", "c_runtime", "fetch/dasFlex"]
-    if (stat(path_join(root, "fetch/dasBison")).is_dir) {
-        folders |> push("fetch/dasBison")
-    }
+    let folders = fixed_array("dasCRuntime", "c_runtime", "fetch/dasFlex", "fetch/dasBison")
     var args : array<string>
     for (folder in folders) {
         args |> push_from(["-load_module", path_join(root, folder)])
@@ -260,8 +261,8 @@ def dumper_c_module_args(root : string) : array<string> {
     return <- args
 }
 
-// Dumper C's C-IR of `c_path` under `target` into `tu`, built in a child daslang that loads dasFlex,
-// which `frontend/` requires and the converter does not, and dasBison once fetched
+// Dumper C's C-IR of `c_path` under `target` into `tu`, built in a child daslang that loads dasFlex
+// and dasBison, which `frontend/` requires and the converter does not
 // (`dumper_c_module_args`, `converter/dumper_c_main.das`), and read
 // back from the text it writes to `<out_dir>/<stem>.dumper_c.cir.json`; `error` its failure. A
 // sidecar's inputs are refused, as Dumper C takes none
@@ -272,7 +273,7 @@ def private dumper_c_child(c_path, out_dir : string; target : CirTarget; clang :
         return
     }
     let root = dir_name(dir_name(get_full_file_name(string(get_line_info().fileInfo.name))))
-    error = dasflex_missing(root)
+    error = frontend_modules_missing(root)
     return if (!empty(error))
     var argv <- [get_das_root() + "/bin/daslang"]
     argv |> push_from(dumper_c_module_args(root))

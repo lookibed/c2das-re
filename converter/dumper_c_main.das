@@ -7,8 +7,8 @@ require dumper_a
 require dumper_c
 
 //! The child `pipeline.das` runs for `--dumper c` (`ARCHITECTURE_DUMPER_C.md`):
-//! `daslang -load_module dasCRuntime -load_module c_runtime -load_module fetch/dasFlex
-//! converter/dumper_c_main.das -- <file.c> <linux|msvc> <clang> <out.cir.json> [<program root>]`
+//! `daslang -load_module dasCRuntime -load_module c_runtime -load_module fetch/dasFlex -load_module
+//! fetch/dasBison converter/dumper_c_main.das -- <file.c> <linux|msvc> <clang> <out.cir.json> [<program root>]`
 //! writes the unit's C-IR text to `<out.cir.json>` and exits 0, or prints why it failed and exits 1;
 //! the program root is the sidecar's `program_root` ("" or none: the file's folder).
 

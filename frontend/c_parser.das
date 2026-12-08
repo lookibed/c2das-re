@@ -1671,9 +1671,10 @@ def c_expression(var p : CParser) : int {
 //! the parser took before it, else the tokens before the item it was reading, each construct left open
 //! closed where the prefix ends (`closes_at_end`); the unit node, -1 when nothing comes before the error
 //! or neither prefix parses. The tokens and the tree are the prefix's; the error and its place stay the
-//! unit's.
+//! unit's. `read` reads each prefix as a unit: `c_unit`, or the LR grammar's unit entry
+//! (`ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch`).
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
-def c_parse_prefix(var p : CParser; msvc : bool) : int {
+def c_parse_prefix(var p : CParser; msvc : bool; read : block<(var q : CParser) : int>) : int {
     return -1 if (!p.failed)
     let failed_at = p.failed_at
     let err = p.err
@@ -1692,7 +1693,7 @@ def c_parse_prefix(var p : CParser; msvc : bool) : int {
         p.refusal = ""
         parser_reset(p, true, msvc)
         p.prefix = true
-        let at = c_unit(p)
+        let at = invoke(read, p)
         p.prefix = false
         u = p.failed ? -1 : at
     }

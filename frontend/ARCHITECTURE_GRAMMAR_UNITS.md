@@ -78,3 +78,16 @@ attribute (shift) and reducing `decl_head` so an old-style declaration starts wi
 is the RD parser's reading: `init_declarator` takes every attribute after a declarator before
 `starts_definition` looks at the next token, so an old-style list never starts with an attribute
 the declarator could take. With the dangling `else`, `expected = 5`, `expected_rr = 0`.
+
+## The parser switch {#c-parser-switch}
+
+`C2DAS_PARSER` names the parser Dumper C reads a unit with: unset, empty or `rd` the
+recursive-descent parser (`c_unit`), `lr` the LR grammar (`c_lr_unit`); any other value is an error
+naming the value and the two it takes, Dumper C's error before anything is read - never a silent
+fallback. `c_parser_named` (`c_ir.das`) is the one reader of the variable: `dumper_c_tu` calls it
+once per unit and hands the parser it names to both reads - the unit (`c_unit_by`) and, after a
+parse error, the prefix `c_ir_unit_error` reads again (`c_parse_prefix`, each prefix read by the
+same parser) - so the two reads cannot disagree. `c_lr_unit_of` runs the LR grammar over an RD
+parser already opened: the `CParser` moves into an LR parser's lexer for the read and back after
+it, so the caller's tree, side tables, cursor and error are where `c_unit` leaves them. Under a
+prefix (`CParser.prefix`) the unit entry reads what `c_unit` reads there (`ARCHITECTURE_GRAMMAR.md#c-lr-prefix`).

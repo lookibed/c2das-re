@@ -6,11 +6,13 @@ module c_ir public
 require strings
 require daslib/strings_boost
 require daslib/cmp
+require daslib/fio
 require math
 require c_exprs public
 require c_records public
 require c_inits public
 require c_consts public
+require c_grammar
 
 //! A unit's C-IR from the parser's tree as Dumper A writes it (`ARCHITECTURE_TYPES.md`,
 //! `ARCHITECTURE_EXPRS.md`): its declarations, the statements of its function bodies, their
@@ -1770,16 +1772,39 @@ def private library_declaration(var r : CIr; var p : CParser; decl : int) {
     }
 }
 
+//! The parser that reads a unit (`ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch`).
+enum CParserKind {
+    RD  //!< the recursive-descent parser, `c_unit`
+    LR  //!< the LR grammar, `c_lr_unit`
+}
+
+//! The parser `C2DAS_PARSER` names - unset, empty or `rd` the recursive-descent parser, `lr` the LR
+//! grammar - with "", or the RD parser with the error a value naming neither is.
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch")]
+def c_parser_named() : tuple<parser : CParserKind; error : string> {
+    let value = get_env_variable("C2DAS_PARSER")
+    if (value == "lr") {
+        return (parser = CParserKind.LR, error = "")
+    }
+    let named = empty(value) || value == "rd"
+    return (parser = CParserKind.RD, error = named ? "" : "C2DAS_PARSER is '{value}': it names a parser, 'rd' (the default) or 'lr'")
+}
+
+//! The unit at `p`'s cursor read by `parser`: `c_unit` or `c_lr_unit` (`c_lr_unit_of`).
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch")]
+def c_unit_by(var p : CParser; parser : CParserKind) : int => parser == CParserKind.LR ? c_lr_unit_of(p) : c_unit(p)
+
 //! The unit's C-IR built over the parsed unit `u`, "" then, or its first error as clang's compile
 //! raises it, `parser: ` or `builder: ` before it: after a parse error, or a read's error the parse
 //! met, the builder's error of a construct complete before it (`c_parse_prefix`) when clang raises
-//! that one, as clang's Sema checks each construct once it is read; else the parse's.
+//! that one, as clang's Sema checks each construct once it is read; else the parse's. `parser` read
+//! the unit and reads the prefix.
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
-def c_ir_unit_error(var r : CIr; var p : CParser; u : int) : string {
+def c_ir_unit_error(var r : CIr; var p : CParser; u : int; parser : CParserKind) : string {
     if (!p.failed) {
         return c_ir_unit(r, p, u) ? "" : "builder: {r.err}"
     }
-    let prefix = c_parse_prefix(p, is_msvc(r.tu.target))
+    let prefix = c_parse_prefix(p, is_msvc(r.tu.target)) $(var q) => c_unit_by(q, parser)
     return prefix >= 0 && !c_ir_unit(r, p, prefix) && r.rejected ? "builder: {r.err}" : "parser: {p.err}"
 }
 

@@ -377,7 +377,7 @@ def test_run_types(t : T?) {
     var error : string
     let units <- c_testsuite_units(test_temp_dir(), error)
     t |> success(ends_with(error, "is missing (fetch it with suites/c_testsuite/fetch.sh)") && empty(units), error)
-    let argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "compare/types/run.das", "--",
+    let argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "-load_module", "fetch/dasBison", "compare/types/run.das", "--",
                  "--dialect", "linux", "{FIXTURES}/conversions.c"]
     var out : string
     t |> equal(run_and_capture(argv, out, 600.0), 0)
@@ -387,7 +387,7 @@ def test_run_types(t : T?) {
 [test(description = "run_types with --macros: the fixture's macro fields agree with Dumper A's, under both dialects; run.das prints the counts and, with --show-extra, each mark of Dumper C alone - here only the statement macro whose object-like argument Dumper A has not read when it matches", timeout = 600)]
 def test_run_types_macros(t : T?) {
     t |> equal(run_types(TypesArgs(dialect <- ["linux"], units <- ["{FIXTURES}/macros.c"], macros = true)), 0)
-    let argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "compare/types/run.das", "--",
+    let argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "-load_module", "fetch/dasBison", "compare/types/run.das", "--",
                  "--macros", "--show-extra", "{FIXTURES}/macros.c"]
     var out : string
     t |> equal(run_and_capture(argv, out, 600.0), 0)
@@ -403,7 +403,7 @@ def test_run_types_macros(t : T?) {
         t |> success(has_value(alone, head + "decl 0 (main).body.3.body_s.0.e.b: macro_args SET@{FIXTURES}/macros.c:9(&a, POS_B) #1"), out)
         t |> success(has_value(alone, head + "macro SET at {FIXTURES}/macros.c:9"), out)
     }
-    let quiet <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "compare/types/run.das", "--",
+    let quiet <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "-load_module", "fetch/dasBison", "compare/types/run.das", "--",
                   "--macros", "--dialect", "linux", "{FIXTURES}/macros.c"]
     var plain : string
     t |> equal(run_and_capture(quiet, plain, 600.0), 0)
@@ -412,7 +412,7 @@ def test_run_types_macros(t : T?) {
 
 // what run.das prints for fixture `unit` under linux, run as a child
 def private run_das_output(unit : string) : string {
-    let argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "compare/types/run.das", "--",
+    let argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "-load_module", "fetch/dasBison", "compare/types/run.das", "--",
                  "--dialect", "linux", "{FIXTURES}/{unit}"]
     var out : string
     run_and_capture(argv, out, 600.0)

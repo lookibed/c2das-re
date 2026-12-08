@@ -15,7 +15,8 @@ recursive-descent parser the grammar reproduces).
   (`#c-lr-grammar`, `#c-lr-types`, `ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls`) and its entries,
   `c_lr_expression`, `c_lr_constant_expression`, `c_lr_assignment`, `c_lr_type_name`,
   `c_lr_declaration`, `c_lr_statement` and `c_lr_unit` (`#c-lr-stop`, `#c-lr-statements`,
-  `ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-unit`).
+  `ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-unit`), and `c_lr_unit_of`, the unit entry over an opened RD
+  parser (`ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch`).
 - `tests/test_c_dump.das` - the dump's order independence and completeness, the side dump's too.
 - `tests/test_c_lr_expr.das` - the LR grammar against the RD parser on every expression input of
   `tests/test_c_parse_expr.das`, the constant-expression and assignment entries, the nesting
