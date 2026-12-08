@@ -12,6 +12,7 @@ require ../dumper_a.das
 require ../../frontend/diff.das
 require ../../frontend/c_defines.das
 require ../../frontend/pp_expand.das
+require ../../frontend/c_ir.das
 
 //! `converter/dumper_c.das` and `--dumper` (`converter/ARCHITECTURE_DUMPER_C.md`): a scalar unit
 //! converted with Dumper C gives the C-IR Dumper A gives, byte for byte past the macro fields and
@@ -80,20 +81,42 @@ def private dumped_c_by(name, text, parser : string) : string {
     return listed
 }
 
-[test(description = "C2DAS_PARSER picks Dumper C's parser: unset, `rd` and `lr` give one C-IR for a unit, and one error for a unit whose builder error in the prefix before a parse error is clang's; any other value is refused by name", timeout = 600)]
+[test(description = "C2DAS_PARSER picks Dumper C's parser: unset, `rd` and `lr` give one C-IR for a unit past the producer, which names the LR grammar under `lr`, and one error for a unit whose builder error in the prefix before a parse error is clang's - the parse error at a declaration's end or at a block's `}`; any other value is refused by name", timeout = 600)]
 def test_parser_switch(t : T?) {
     let units = fixed_array(
         ("switch_plain.c", "#include <stddef.h>\ntypedef int T;\nstruct S \{ int a : 3; T b; \};\nstatic int g(int x) \{ return x * 2 + 1; \}\nint main(void) \{\n  struct S s = \{ 1, 2 \};\n  for (int i = 0; i < 3; i++) \{ if (i) s.b += g(i); else continue; \}\n  return s.a + s.b - (int)sizeof(size_t);\n\}\n"),
-        ("switch_prefix.c", "int a[-1];\nint b = ;\n"))
+        ("switch_prefix.c", "int a[-1];\nint b = ;\n"), ("switch_brace.c", "int g(void) \{\n  int a[-1];\n  switch\n\}\n"),
+        ("switch_brace_stmt.c", "int g(void) \{\n  int a[-1];\n  int x;\n  x = 1\n\}\n"))
     for (unit in units) {
         let rd = dumped_c_by(unit._0, unit._1, "")
+        let lr = dumped_c_by(unit._0, unit._1, "lr")
         t |> equal(dumped_c_by(unit._0, unit._1, "rd"), rd, unit._0)
-        t |> equal(dumped_c_by(unit._0, unit._1, "lr"), rd, unit._0)
+        if (starts_with(rd, "error: ")) {
+            t |> equal(lr, rd, unit._0)
+            let place = unit._0 == "switch_prefix.c" ? "1:7" : "2:9"
+            t |> success(starts_with(lr, "error: builder: ") && find(lr, "{unit._0}:{place}: 'a' declared as an array with a negative size") >= 0, lr)
+        } else {
+            t |> equal(cir_diff(lr, rd), "", unit._0)
+            t |> success(find(rd, "\"producer\": \"c2das-dumper-c 0.1\"") >= 0, "the RD parser's producer")
+            t |> success(find(lr, "\"producer\": \"c2das-dumper-c 0.1 / lr\"") >= 0, "the LR grammar's producer")
+        }
     }
-    t |> success(starts_with(dumped_c_by("switch_plain.c", units[0]._1, "lr"), "\{"), "a C-IR")
-    let prefix = dumped_c_by("switch_prefix.c", units[1]._1, "lr")
-    t |> success(starts_with(prefix, "error: builder: ") && find(prefix, "negative size") >= 0, prefix)
     t |> equal(dumped_c_by("switch_plain.c", units[0]._1, "LR"), "error: C2DAS_PARSER is 'LR': it names a parser, 'rd' (the default) or 'lr'")
+}
+
+[test(description = "c_parser_named reads C2DAS_PARSER: unset or empty and `rd` name the RD parser, `lr` the LR grammar, any other value the RD parser with an error naming the value")]
+def test_parser_named(t : T?) {
+    let saved = get_env_variable("C2DAS_PARSER")
+    let rows = fixed_array(("", CParserKind.RD, ""), ("rd", CParserKind.RD, ""), ("lr", CParserKind.LR, ""),
+        ("LR", CParserKind.RD, "C2DAS_PARSER is 'LR': it names a parser, 'rd' (the default) or 'lr'"),
+        ("ll", CParserKind.RD, "C2DAS_PARSER is 'll': it names a parser, 'rd' (the default) or 'lr'"))
+    for (row in rows) {
+        set_env_variable("C2DAS_PARSER", row._0)
+        let named = c_parser_named()
+        t |> equal(named.parser, row._1, row._0)
+        t |> equal(named.error, row._2, row._0)
+    }
+    set_env_variable("C2DAS_PARSER", saved)
 }
 
 // Dumper C's C-IR of unit `text` written as `<name>` under the test folder: its first function's

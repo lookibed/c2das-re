@@ -22,7 +22,8 @@ macro expansion into a call of its `[c_macro] def`; the das differs from `--dump
 places alone, and a sidecar's `no_fold` naming a macro fails under `--dumper c`, as it names no
 macro the program expands. A sidecar's `defines`, `include_dirs` and
 `include_files` are refused, since the builder takes none yet; the C-IR's producer is
-`c2das-dumper-c 0.1`.
+`c2das-dumper-c 0.1`, `c2das-dumper-c 0.1 / lr` when `C2DAS_PARSER=lr` read the unit
+(`frontend/ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch`).
 
 `pipeline.das`'s `convert` and `convert_program` take `dumper` (`"a"` by default): `"c"` builds each
 unit with Dumper C in place of `dump_tu`, and every step after the dump (the C-IR written, read back
