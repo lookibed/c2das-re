@@ -226,6 +226,41 @@ let private SOURCE_ROWS = fixed_array(
     "__asm__(\"nop\" @);\n", "__asm__(\"nop\") @\n", "__asm__(L\"nop\" @);\n", "__asm__ inline(\"\");\n", "__asm__ goto(\"\");\n",
     "__asm__(\"nop\");\n", "")
 
+// definitions whose body's scope reads the parameters: a parameter shadowing the typedef `T` used
+// as a name and as a type, a declarator returning a function pointer whose own parameter list is
+// the definition's, a parameter named as the function, a nested prototype's names, old-style lists
+// typing with a typedef name, attributes and asm labels around a definition, a nested definition
+let private DEFINITION_ROWS = fixed_array(
+    "void f(int T) \{ T = 4; \}", "void f(int T) \{ T x; \}", "void f(int T) \{ T = 4; \} T y;",
+    "int (*f(int T))(int U) \{ T = 1; return 0; \} T y;", "int (*f(int T))(int U) \{ U u; return 0; \}",
+    "int (*f(int T))(int U) \{ T = 1; \} U v;", "int f(int f) \{ return f; \}", "void f(int x) \{ int x; x = 1; \}",
+    "void f(void) \{ int g(void) \{ return 0; \} \}", "static inline int f(int a) __attribute__((noinline)) \{ return a; \}",
+    "int f(int a) __asm__(\"g\") \{ return a; \}", "__extension__ int f(void) \{ return 0; \}",
+    "int f(void) \{ return 0; \} int g(void) \{ return f(); \}", "T f(T x) \{ return x; \} T y;",
+    "void f(enum \{ T \} e) \{ T; \} T z;", "int f(a, b) int a; T b; \{ return a + b; \}", "int f(a) register T a; \{ return a; \}",
+    "int f(T) int T; \{ return T; \}", "int f(a) int a; \{ int a; return a; \}", "void f(int n, int a[n]) \{ \}",
+    "void f(int a[static 3]) \{\}", "int f(int (*g)(int T)) \{ T x; return 0; \}", "void f(void) \{ struct T \{ int a; \} s; T t; \}",
+    "int f(void) \{ return 0; \}\}", "int f(a, b) int b, a; \{ return a; \}", "int f(a) __extension__ int a; \{ return a; \}",
+    "int f(a) int a; int f(b);", "void f(void) \{ \{ T x; \} \} T y;", "void f(int a) \{ if (a) \{ typedef int U; U u; \} \}",
+    "int f(void) \{ return (\{ int T = 1; T; \}); \} T y;", "void f(void) \{ l: ; goto l; \}", "int f(void) __attribute__((a)) __attribute__((b)) \{ return 0; \}",
+    "void f(int T, T x) \{ \}", "void f(int a, ...) \{ \}", "void (*f(void))(void) \{ return 0; \}", "int x, f(void) \{ \}")
+
+// external declarations at file scope through the preprocessor: floating-point, pack, align and
+// ms_struct pragmas before declarations and definitions, their refusals, file-scope asm, empty
+// declarations and `_Static_assert`
+let private FILE_ROWS = fixed_array(
+    "#pragma STDC FP_CONTRACT ON\nint x;\nvoid f(void) \{ \}\n",
+    "#pragma float_control(push)\n#pragma float_control(precise, off)\nvoid f(void) \{ \}\n#pragma float_control(pop)\nint y;\n",
+    "#pragma float_control(pop)\nint x;\n", "#pragma pack(1)\nstruct S \{ char c; int i; \};\n#pragma pack()\n",
+    "#pragma clang fp eval_method(double)\n#pragma clang fp reassociate(on)\nint x;\n",
+    "#pragma STDC FENV_ACCESS ON\n#pragma float_control(precise, off)\nint x;\n", "#pragma ms_struct on\nstruct S \{ int a; \};\n",
+    "#pragma options align=packed\nstruct S \{ int a; \};\n#pragma options align=reset\n", "int x;\n#pragma unroll 4\n",
+    "#pragma STDC FP_CONTRACT OFF\nvoid f(void) \{\n#pragma STDC FP_CONTRACT ON\n\}\n", "_Pragma(\"pack(1)\") int a; _Pragma(\"STDC FP_CONTRACT ON\")\n",
+    "asm(\"nop\")\n", "__asm__ (\"a\" @);\n", "asm @;\n", "asm(\"x\") @\n", "_Static_assert(1);\n", "_Static_assert(0, \"m\") @\n",
+    "; ; __extension__ ;\n", "__extension__ __extension__ int x;\n", "#pragma float_control(except, on)\nint x;\n",
+    "#pragma clang fp contract(fast)\nint f(void) \{ return 0; \}\n#pragma STDC FP_CONTRACT DEFAULT\nint g(void) \{ return 1; \}\n",
+    "int f(void) \{ return 0; \} @\n", "int f(a) int a @\n", "int f(a) int a; @\n", "int f(void) \{ return 0; \n")
+
 // the rows `test_c_parse_unit.das` builds by interpolation - the record nesting bound and long
 // chains - built the same way
 def private built_rows() : array<string> {
@@ -289,7 +324,7 @@ def private compare_row(t : T?; text, rd, lr : string; var counts : int3&) {
     t |> success(pending, "{text}\n  rd: {rd}\n  lr: {lr}")
 }
 
-[test(description = "every literal unit input of test_c_parse_unit.das and the rows it builds by interpolation: the LR unit entry's tree, typedef-name table, side tables and error equal the RD parser's, but the rows listed pending, which still differ")]
+[test(description = "every literal unit input of test_c_parse_unit.das, the rows it builds by interpolation, the definition-scope and file-scope rows: the LR unit entry's tree, typedef-name table, side tables and error equal the RD parser's, but the rows listed pending, which still differ")]
 def test_lr_unit_equals_rd(t : T?) {
     var counts = int3(0)
     var inscope built <- built_rows()
@@ -302,7 +337,13 @@ def test_lr_unit_equals_rd(t : T?) {
     for (text in SOURCE_ROWS) {
         compare_row(t, text, source_unit(text, false), source_unit(text, true), counts)
     }
-    let total = length(TEXT_ROWS) + length(built) + length(SOURCE_ROWS)
+    for (text in DEFINITION_ROWS) {
+        compare_row(t, text, text_unit(text, false), text_unit(text, true), counts)
+    }
+    for (text in FILE_ROWS) {
+        compare_row(t, text, source_unit(text, false), source_unit(text, true), counts)
+    }
+    let total = length(TEXT_ROWS) + length(built) + length(SOURCE_ROWS) + length(DEFINITION_ROWS) + length(FILE_ROWS)
     to_log(LOG_INFO, "S8-COUNT unit {counts.x + counts.y}/{total} accepted={counts.x} refused={counts.y} differ={counts.z}\n")
 }
 
