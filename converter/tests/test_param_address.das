@@ -26,7 +26,7 @@ def test_param_address(t : T?) {
     let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/param_address_int.c", path_join(work_root, "native"), 60.0)
     t |> equal(native.built, true, native.output)
     t |> equal(native.output, "52\n")
-    var res <- convert("{FIXTURES}/param_address_int.c", path_join(work_root, "out"), "linux", "", "")
+    let res <- convert("{FIXTURES}/param_address_int.c", path_join(work_root, "out"), "linux", "", "")
     t |> equal(res.error, "")
     let text = res.das_text
     let das_path = res.das_path
