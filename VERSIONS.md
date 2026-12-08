@@ -3,7 +3,7 @@
 Every external the pipeline depends on, at an exact version. `scripts/verify_daslang.sh`
 checks the daScript pin; the rest are checked by the tool that needs them.
 
-daScript commit: b7d8f6f52fc82975bb6eeeb5652981935c428528 (GaijinEntertainment/daScript master of 2026-11-17, the merge of PR #4655; includes #4652 = `960cae138a`, AOT `-ctx` globals at fixed offsets under `solid_context`; ruling 38 repin 4: the owner's local build, which carries one local change in `modules/dasClangBind/CMakeLists.txt`; any later master commit satisfies the pin), built at DASLANG_ROOT with `-DDAS_CLANG_BIND_DISABLED=OFF -DDAS_STDDLG_DISABLED=OFF -DDAS_HV_DISABLED=OFF -DDAS_LLVM_DISABLED=OFF -DPATH_TO_LIBCLANG=/root/libclang`
+daScript commit: d1a56bff29ca57cfa496471101bee57a02879810 (GaijinEntertainment/daScript master of 2026-12-07, "jit: a bound function is called with its own signature", daslang 0.6.6, ABI version 9; a non-copyable named element of a literal or comprehension takes `<-` since #4851; the owner's local build, which carries one local change in `modules/dasClangBind/CMakeLists.txt`; any later master commit satisfies the pin), built at DASLANG_ROOT with `-DDAS_CLANG_BIND_DISABLED=OFF -DDAS_STDDLG_DISABLED=OFF -DDAS_HV_DISABLED=OFF -DDAS_LLVM_DISABLED=OFF -DPATH_TO_LIBCLANG=/root/libclang`
 libclang: LLVM 22.1.8 Linux x86_64 release archive, extracted at PATH_TO_LIBCLANG (`lib/cmake/clang/ClangConfig.cmake` present); `DAS_CLANG_INCLUDE` names its `include/`
 ast-grep: 0.44.1 (`sg` on PATH; sgconfig.yml maps `.das` to daScript's tree-sitter grammar and `.c/.h/.hpp` to C++)
 clang-format: 22.1.8 (the libclang archive's `bin/clang-format`)
