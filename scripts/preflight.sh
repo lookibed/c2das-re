@@ -35,7 +35,7 @@ review-md    fast   the REVIEW.das gates of every folder the diff touches
 pp-oracle    fast   the token oracle's fast set, `compare/pp/run.das -- --pp6 --fast` (the fixtures, the own headers, c-testsuite, fetched by its fetch.sh, and the oracle's fixture lists): no unit differs from clang -E, every clang/gcc disagreement where the preprocessor gives gcc's answer is listed in compare/pp/implementation_defined.txt with its difference
 criteria     fast   a report: the readability criteria of metrics/criteria_linux.json, the delta against the base's and the sample's freshness; red only when the capture is missing or unreadable
 pp-oracle-full lane the token oracle's full set, `--pp6 --full` (the fast set, gcc-torture, Lua, PureDOOM, chibicc, the Rust checkout's projects, every list of compare/pp/corpus/), each corpus fetched by its fetch.sh first, every list line naming a unit of the set (--check-lists); budget 1800 s
-parser-ab    lane   the RD parser and the LR grammar over one preprocessing per unit, `compare/parse/ab.das -- --quiet --corpus <c>` for fixtures, c-testsuite and gcc-torture, each fetched first and run 200 units to a das process: every unit's tree, end cursor, typedef table, side tables, error and prefix alike; budget 3600 s
+parser-ab    lane   the RD parser and the LR grammar over one preprocessing per unit, `compare/parse/ab.das -- --quiet --corpus <c>` for fixtures, types-fixtures, converter-fixtures, c-testsuite and gcc-torture, each fetched first and run 200 units to a das process: every unit's tree, end cursor, typedef table, side tables, error and prefix alike; budget 3600 s
 tests        lane   every dastest suite, --jobs N at once (default 4): probes/, dasCRuntime/tests, c_runtime/tests, frontend/tests, frontend/include/tests, converter/tests, lua/tests, chibicc/tests, perf/tests, ports/tests, metrics/tests, compare/tests, doom/tests, tests/
 TABLE
             exit 0 ;;
@@ -149,7 +149,7 @@ gate_parser_ab() {
     for f in suites/c_testsuite/fetch.sh suites/gcc_torture/fetch.sh; do
         "$f" >/dev/null || { fail parser-ab "$f cannot fetch its corpus at the VERSIONS.md pin"; return 1; }
     done
-    for c in fixtures c-testsuite gcc-torture; do
+    for c in fixtures types-fixtures converter-fixtures c-testsuite gcc-torture; do
         [ $SECONDS -lt $deadline ] || { fail parser-ab "the run passed its 3600 s budget before corpus $c"; return 1; }
         n=$(DAS_LOG_LEVEL=warning das compare/parse/ab.das -- --corpus "$c" --print-count 2>/dev/null | tail -1)
         case "$n" in ""|*[!0-9]*) fail parser-ab "compare/parse/ab.das cannot count corpus $c"; return 1 ;; esac

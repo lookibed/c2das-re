@@ -59,12 +59,18 @@ def test_ab_classes(t : T?) {
     t |> success(starts_with(ab_summary("x", totals), "corpus x: listed 3 compared 2 pp-fails 1 differing 1\n"))
 }
 
-[test(description = "the corpora: fixtures lists the oracle's .c units; an unknown corpus is an error, never an empty set")]
+[test(description = "the corpora: fixtures lists the oracle's .c units, types-fixtures compare/types' units, converter-fixtures the converter tests' fixtures; an unknown corpus is an error, never an empty set")]
 def test_ab_corpora(t : T?) {
     var error = ""
     let fixtures <- ab_corpus_units(get_full_file_name("."), "fixtures", error)
     t |> equal(error, "")
     t |> equal(length(fixtures), 17)
+    let types <- ab_corpus_units(get_full_file_name("."), "types-fixtures", error)
+    t |> equal(error, "")
+    t |> equal(length(types), 13)
+    let converter <- ab_corpus_units(get_full_file_name("."), "converter-fixtures", error)
+    t |> equal(error, "")
+    t |> success(length(converter) > 200, "{length(converter)}")
     let none <- ab_corpus_units(get_full_file_name("."), "nope", error)
     t |> equal(length(none), 0)
     t |> success(starts_with(error, "unknown corpus 'nope'"), error)

@@ -193,17 +193,21 @@ def ab_summary(name : string; t : AbTotals) : string {
 }
 
 //! The corpora the lane compares, each one's units sorted: `fixtures` (`compare/parse/fixtures`),
-//! `c-testsuite` (single-exec, as `suites/c_testsuite/fetch.sh` fetches it) and `gcc-torture`
-//! (every execute unit, as `suites/gcc_torture/fetch.sh` fetches it). `error` names an unknown
-//! corpus or a missing folder: no corpus is empty by absence.
+//! `c-testsuite` (single-exec, as `suites/c_testsuite/fetch.sh` fetches it), `gcc-torture`
+//! (every execute unit, as `suites/gcc_torture/fetch.sh` fetches it), `types-fixtures` (the units
+//! `compare/types` gives Dumper C) and `converter-fixtures` (`converter/tests/fixtures`, the units
+//! the converter tests give Dumper C among them). `error` names an unknown corpus or a missing
+//! folder: no corpus is empty by absence.
 def ab_corpus_units(root, corpus : string; var error : string&) : array<string> {
     let folders = {"fixtures" => "compare/parse/fixtures",
                    "c-testsuite" => "suites/c_testsuite/fetch/c-testsuite/tests/single-exec",
-                   "gcc-torture" => "suites/gcc_torture/fetch/gcc/gcc/testsuite/gcc.c-torture/execute"}
+                   "gcc-torture" => "suites/gcc_torture/fetch/gcc/gcc/testsuite/gcc.c-torture/execute",
+                   "types-fixtures" => "compare/types/fixtures",
+                   "converter-fixtures" => "converter/tests/fixtures"}
     var units : array<string>
     let relative = folders?[corpus] ?? ""
     if (empty(relative)) {
-        error = "unknown corpus '{corpus}': fixtures, c-testsuite or gcc-torture"
+        error = "unknown corpus '{corpus}': fixtures, c-testsuite, gcc-torture, types-fixtures or converter-fixtures"
         return <- units
     }
     let folder = path_join(root, relative)
@@ -226,7 +230,7 @@ def ab_corpus_units(root, corpus : string; var error : string&) : array<string> 
 //! The command line of `ab.das`.
 [CommandLineArgs]
 struct AbArgs {
-    @clarg_doc = "a corpus to compare: fixtures, c-testsuite or gcc-torture (repeatable)"
+    @clarg_doc = "a corpus to compare: fixtures, c-testsuite, gcc-torture, types-fixtures or converter-fixtures (repeatable)"
     corpus : array<string>
     @clarg_doc = "print only the units whose readings differ"
     quiet : bool
