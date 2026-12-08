@@ -713,7 +713,7 @@ def render_programs(programs : array<string>; failures : array<string>) : string
 let VARIANT_USES <- {"readable" => "for reading and changing the code: Boris, and the weak-model add-a-feature check", "fast" => "for running"}
 
 //! what a variant converted with `checks: off` gives up, the line its README carries
-let CHECKS_OFF_WARNING = "no null or bounds checks, so C bugs are not caught (a null access is a SIGSEGV; an out-of-bounds index reads neighbour memory; AOT keeps its range checks); use `readable/` to debug."
+let CHECKS_OFF_WARNING = "no null or bounds checks on any tier, AOT included, so C bugs are not caught (a null access is a SIGSEGV; an out-of-bounds index reads neighbour memory); use `readable/` to debug."
 
 //! One variant's column of a program's variants table: the variant file read (its knobs and the
 //! search's `results`), the das lines of the tree published for it and of Lua's `luaV_execute` there
