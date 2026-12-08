@@ -377,8 +377,8 @@ def test_lr_unit_fixtures(t : T?) {
         if (rd == lr) {
             equal_count++
         } else {
-            let a <- split(rd, "\n")
-            let b <- split(lr, "\n")
+            var inscope a <- split(rd, "\n")
+            var inscope b <- split(lr, "\n")
             var i = 0
             while (i < length(a) && i < length(b) && a[i] == b[i]) {
                 i++

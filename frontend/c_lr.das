@@ -583,8 +583,8 @@ def c_lr_semi_error(lx : CLrLexer; t : int; err : string) : string {
     return err if (t <= 0 || lx.cp.unit.toks[t].kind != int(CTok.UNKNOWN))
     return label_colon_error(lx, t, err) if (ends_with(err, ": expected ':'"))
     let asserting = !empty(lx.nest) && lx.nest[length(lx.nest) - 1].kind == CLrNest.ASSERT && kind_at(lx, t + 1) != int(CTok.RPAREN)
-    return "{missing_place(lx.cp, t)}: expected ','" if (asserting && ends_with(err, ": expected ')'"))
-    return "{missing_place(lx.cp, t)}: expected ','" if (ends_with(err, ": expected ','") && !empty(lx.nest) && top_nest(lx) == CLrNest.OFFSETOF)
+    let comma = (asserting && ends_with(err, ": expected ')'")) || (ends_with(err, ": expected ','") && !empty(lx.nest) && top_nest(lx) == CLrNest.OFFSETOF)
+    return "{missing_place(lx.cp, t)}: expected ','" if (comma)
     return err if (!ends_with(err, ": expected ';'"))
     let heading = !empty(lx.frames) && lx.frames[length(lx.frames) - 1].kind == int(CTok.FOR) && lx.frames[length(lx.frames) - 1].state == CLrFrameState.HEAD
     return "{c_where(lx.cp.unit, t)}: expected ';' in 'for' statement specifier" if (heading && !empty(lx.nest) && top_nest(lx) != CLrNest.DECL)
@@ -3035,9 +3035,9 @@ def c_lr_definition(var cp : CParser; at, extension, specs, id, body : int) : in
 def private body_item(var lx : CLrLexer; t : int) {
     return if (lx.cp.body_at < 0 || empty(lx.cp.items) || empty(lx.nest) || top_nest(lx) != CLrNest.BLOCK)
     let prev = prev_kind(lx, t)
-    return if (!statement_due(lx, t, prev) || (prev != int(CTok.LBRACE) && prev != int(CTok.SEMI) && prev != int(CTok.RBRACE)))
-    return if (t == lx.pass_end && lx.pass_label)
-    return if (!empty(lx.frames) && lx.frames[length(lx.frames) - 1].level == length(lx.nest))
+    let after_item = prev == int(CTok.LBRACE) || prev == int(CTok.SEMI) || prev == int(CTok.RBRACE)
+    let in_frame = !empty(lx.frames) && lx.frames[length(lx.frames) - 1].level == length(lx.nest)
+    return if (!statement_due(lx, t, prev) || !after_item || (t == lx.pass_end && lx.pass_label) || in_frame)
     lx.cp.items[length(lx.cp.items) - 1] = t
 }
 
