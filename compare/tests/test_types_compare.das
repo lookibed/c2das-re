@@ -287,6 +287,88 @@ def test_builder_refusals(t : T?) {
     delete_tu(stood_in)
 }
 
+// `a * a` as `SQ(a)` expands it: the product the whole expansion of site `site` with argument
+// text `arg`, each `a` a copy of its argument, the left one named `name` when it is not empty
+def private square(site : int; arg : string = "a"; name : string = "") : CirExpr? {
+    var x = new CirExpr(e = "bin", op = "mul", t = 0, a = new CirExpr(e = "ref", t = 0, name = "a", macro = name), b = new CirExpr(e = "ref", t = 0, name = "a"))
+    x.fn_macro |> emplace(CirMacroUse(m = 0, site = site, args <- [arg]))
+    x.a.macro_args |> push(CirMacroArg(site = site, k = 0))
+    x.b.macro_args |> push(CirMacroArg(site = site, k = 0))
+    return x
+}
+
+// a unit returning `e` whose `macros` table holds `SQ(x)` with `uses`
+def private squared_unit(var e : CirExpr?; uses : int) : CirTu {
+    var tu <- unit_returning(e)
+    tu.macros |> emplace(CirMacro(name = "SQ", params <- ["x"], file = "m.c", line = 1, text = "#define SQ(x) ((x) * (x))", uses <- [uses]))
+    return <- tu
+}
+
+// the counts of Dumper C's unit returning `ours` (its uses `ours_uses`) held against Dumper A's
+// returning `theirs`, as `matched/missing/extra` per field, then each missing line
+def private macro_counts(var ours, theirs : CirExpr?; ours_uses : int = 2; theirs_uses : int = 2) : string {
+    var o <- squared_unit(ours, ours_uses)
+    var th <- squared_unit(theirs, theirs_uses)
+    let c <- compare_macro_fields(o, th)
+    delete_tu(o)
+    delete_tu(th)
+    let counts = "{c.names_matched}/{c.names - c.names_matched}/{c.names_extra} {c.uses_matched}/{c.uses - c.uses_matched}/{c.uses_extra} {c.copies_matched}/{c.copies - c.copies_matched}/{c.copies_extra} {c.macros_matched}/{c.macros - c.macros_matched}/{c.macros_extra} order {c.uses_order} known {c.uses_known}"
+    return join([counts, join(c.missing, "; ")], " | ")
+}
+
+[test(description = "the macro fields of two units node by node: equal marks under other site ids match; a name, an expansion, a copy or a table entry of Dumper A that Dumper C lacks or holds otherwise is missing, one of Dumper C alone is extra; a use only Dumper C counts is no difference; one node's expansions in another order are counted")]
+def test_macro_fields(t : T?) {
+    t |> equal(macro_counts(square(7, "a", "N"), square(3, "a", "N")), "1/0/0 1/0/0 2/0/0 1/0/0 order 0 known 0 | ")
+    t |> equal(macro_counts(square(0), square(0, "a", "N")), "0/1/0 1/0/0 2/0/0 1/0/0 order 0 known 0 | decl 0 (main).body.0.e.a: macro N, Dumper C ''")
+    t |> equal(macro_counts(square(0, "a", "N"), square(0)), "0/0/1 1/0/0 2/0/0 1/0/0 order 0 known 0 | ")
+    t |> equal(macro_counts(square(0, "b"), square(0)),
+               "0/0/0 0/1/1 0/2/2 1/0/0 order 0 known 0 | decl 0 (main).body.0.e: fn_macro SQ@m.c:1(a); decl 0 (main).body.0.e.a: macro_args SQ@m.c:1(a) #0; decl 0 (main).body.0.e.b: macro_args SQ@m.c:1(a) #0")
+    t |> equal(macro_counts(square(0), square(0), 2, -1), "0/0/0 1/0/0 2/0/0 1/0/0 order 0 known 1 | ")
+    t |> equal(macro_counts(square(0), square(0), 1, 2), "0/0/0 1/0/0 2/0/0 0/1/0 order 0 known 0 | macro SQ: uses[0] 1 / 2 (Dumper C / Dumper A)")
+    var ours = square(0)
+    var theirs = square(0)
+    ours.fn_macro |> emplace(CirMacroUse(m = 0, site = 1, args <- ["c"]))
+    var first <- [CirMacroUse(m = 0, site = 1, args <- ["c"])]
+    first |> push_clone(theirs.fn_macro[0])
+    delete theirs.fn_macro
+    theirs.fn_macro <- first
+    t |> equal(macro_counts(ours, theirs), "0/0/0 2/0/0 2/0/0 1/0/0 order 1 known 0 | ")
+    var o <- squared_unit(square(0), 2)
+    var th <- squared_unit(square(0), 2)
+    o.macros |> emplace(CirMacro(name = "ID", params <- ["x"], file = "m.c", line = 2, text = "#define ID(x) x", uses <- [1]))
+    th.macros[0].line = 9
+    let c <- compare_macro_fields(o, th)
+    t |> equal(c.macros_extra, 2)
+    // a use's macro is its name, file and line: the expansion and its copies differ with the entry
+    t |> equal(join(c.missing, "; "), "decl 0 (main).body.0.e: fn_macro SQ@m.c:9(a); decl 0 (main).body.0.e.a: macro_args SQ@m.c:9(a) #0; decl 0 (main).body.0.e.b: macro_args SQ@m.c:9(a) #0; macro SQ at m.c:9: no entry of Dumper C")
+    t |> equal(join(c.extra, "; "), "decl 0 (main).body.0.e: fn_macro SQ@m.c:1(a); decl 0 (main).body.0.e.a: macro_args SQ@m.c:1(a) #0; decl 0 (main).body.0.e.b: macro_args SQ@m.c:1(a) #0; macro SQ at m.c:1; macro ID at m.c:2")
+    var sum : MacroCounts
+    sum += c
+    sum += c
+    t |> equal(macro_missing(sum), 8)
+    t |> success(macros_failed(TypesArgs(macros = true), sum))
+    t |> success(!macros_failed(TypesArgs(), sum))
+    t |> success(!macros_failed(TypesArgs(macros = true), MacroCounts()))
+    t |> equal(describe_macro_counts("x", sum), "x macro fields over 2 units: Dumper A's marks matched/missing, Dumper C's extra - macro 0/0, 0; fn_macro 0/2, 2 (0 nodes in another order); macro_args 0/4, 4; macros 0/2, 4 (0 uses only Dumper C knows)")
+    delete_tu(o)
+    delete_tu(th)
+}
+
+// `a * a` with no expansion on it: the left `a` a copy of argument 0 of site `left`, the right one
+// of site `right`, sites no `fn_macro` holds
+def private stray_copies(left, right : int) : CirExpr? {
+    var x = new CirExpr(e = "bin", op = "mul", t = 0, a = new CirExpr(e = "ref", t = 0, name = "a"), b = new CirExpr(e = "ref", t = 0, name = "a"))
+    x.a.macro_args |> push(CirMacroArg(site = left, k = 0))
+    x.b.macro_args |> push(CirMacroArg(site = right, k = 0))
+    return x
+}
+
+[test(description = "a copy whose site no fn_macro holds is told by the order of its site among such sites, so copies of two such sites never match copies of one")]
+def test_macro_fields_stray_sites(t : T?) {
+    t |> equal(macro_counts(stray_copies(5, 6), stray_copies(1, 2)), "0/0/0 0/0/0 2/0/0 1/0/0 order 0 known 0 | ")
+    t |> equal(macro_counts(stray_copies(5, 5), stray_copies(1, 2)), "0/0/0 0/0/0 1/1/1 1/0/0 order 0 known 0 | decl 0 (main).body.0.e.b: macro_args ? site 1 #0")
+}
+
 [test(description = "run_types: a unit that agrees passes, a refused one fails, no unit fails; the c-testsuite folder missing is an error; run.das as a child prints the totals", timeout = 600)]
 def test_run_types(t : T?) {
     t |> equal(run_types(TypesArgs(dialect <- ["linux"], units <- ["{FIXTURES}/conversions.c"])), 0)
@@ -300,6 +382,32 @@ def test_run_types(t : T?) {
     var out : string
     t |> equal(run_and_capture(argv, out, 600.0), 0)
     t |> success(find(out, "total: 1 units, 0 Dumper A failed, 0 refused, 1 whole table, 1 C-IR, 1 census, 1 bytes agree, 0 differ; byte-identical: aggregates 0/0, scalar-only 1/1, core (no array) 0/0") >= 0, out)
+}
+
+[test(description = "run_types with --macros: the fixture's macro fields agree with Dumper A's, under both dialects; run.das prints the counts and, with --show-extra, each mark of Dumper C alone - here only the statement macro whose object-like argument Dumper A has not read when it matches", timeout = 600)]
+def test_run_types_macros(t : T?) {
+    t |> equal(run_types(TypesArgs(dialect <- ["linux"], units <- ["{FIXTURES}/macros.c"], macros = true)), 0)
+    let argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "compare/types/run.das", "--",
+                 "--macros", "--show-extra", "{FIXTURES}/macros.c"]
+    var out : string
+    t |> equal(run_and_capture(argv, out, 600.0), 0)
+    t |> success(find(out, "total macro fields over 2 units: Dumper A's marks matched/missing, Dumper C's extra - macro 6/0, 0; fn_macro 12/0, 2 (0 nodes in another order); macro_args 20/0, 4; macros 6/0, 2 (0 uses only Dumper C knows)") >= 0, out)
+    // queue row 176: Dumper A marks SET(&a, POS_B) only once it has read POS_B's #define, which no earlier line makes
+    // it read; Dumper C marks it, so these four marks per dialect are Dumper C's alone, and no other
+    let alone <- [for (line in split(out, "\n")); line; where find(line, "Dumper C alone") >= 0]
+    t |> equal(length(alone), 8, out)
+    for (dialect in ["linux", "msvc"]) {
+        let head = "{FIXTURES}/macros.c [{dialect}]: macro fields, Dumper C alone: "
+        t |> success(has_value(alone, head + "decl 0 (main).body.3: fn_macro SET@{FIXTURES}/macros.c:9(&a, POS_B)"), out)
+        t |> success(has_value(alone, head + "decl 0 (main).body.3.body_s.0.e.a.a: macro_args SET@{FIXTURES}/macros.c:9(&a, POS_B) #0"), out)
+        t |> success(has_value(alone, head + "decl 0 (main).body.3.body_s.0.e.b: macro_args SET@{FIXTURES}/macros.c:9(&a, POS_B) #1"), out)
+        t |> success(has_value(alone, head + "macro SET at {FIXTURES}/macros.c:9"), out)
+    }
+    let quiet <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "compare/types/run.das", "--",
+                  "--macros", "--dialect", "linux", "{FIXTURES}/macros.c"]
+    var plain : string
+    t |> equal(run_and_capture(quiet, plain, 600.0), 0)
+    t |> success(find(plain, "linux macro fields over 1 units") >= 0 && find(plain, "Dumper C alone") < 0, plain)
 }
 
 // what run.das prints for fixture `unit` under linux, run as a child

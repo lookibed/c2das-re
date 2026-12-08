@@ -44,6 +44,32 @@ def test_bad_byte_after_expression(t : T?) {
     t |> equal(stmt("\{ x @; \}"), "error: t.c:1:4: expected ';' after expression")
 }
 
+// each statement and expression node of statement `text` as `<name>=<its tokens>`, in the order
+// the parser made them: the stretch from the token it starts at to the one it ends at
+def private ends(text : string) : string {
+    var p : CParser
+    opened(p, text)
+    c_statement(p)
+    var out : array<string>
+    for (n in p.ast.nodes) {
+        let name = NODE_FORMS[int(n.kind)]._0
+        if (has_value(fixed_array("if", "while", "do", "for", "switch", "goto", "null", "expr_stmt", "return", "break", "compound", "ident"), name)) {
+            out |> push("{name}={c_range_text(p.unit, n.tok, n.last)}")
+        }
+    }
+    return join(out, " ")
+}
+
+[test(description = "a statement ends where clang's range ends it: an expression statement, a `return` and a `goto` before their `;`, a null statement at it, `do` at its `)`, `if`, `while`, `switch` and `for` with the statement under them, an `else if` chain with its last branch")]
+def test_statement_ends(t : T?) {
+    t |> equal(ends("do x; while (a);"), "ident=x expr_stmt=x ident=a do=do x; while (a)")
+    t |> equal(ends("if (a) x; else if (b) y; else z;"), "ident=a ident=x expr_stmt=x if=if (a) x; else if (b) y; else z ident=b ident=y expr_stmt=y if=if (b) y; else z ident=z expr_stmt=z")
+    t |> equal(ends("while (a) return b;"), "ident=a ident=b return=return b while=while (a) return b")
+    t |> equal(ends("for (;;) goto l;"), "for=for (;;) goto l goto=goto l")
+    t |> equal(ends("switch (a) ;"), "ident=a null=; switch=switch (a) ;")
+    t |> equal(ends("\{ break; \}"), "break=break compound=\{ break; \}")
+}
+
 [test(description = "labels: a name, `case` with a constant expression and a GNU range, `default`, a run of labels each the statement of the one before, a label named like a typedef, attributes after a label, and a label at a block's end or before a declaration as clang takes them")]
 def test_labels(t : T?) {
     t |> equal(stmt("l: x;"), "(label l (expr_stmt (ident x)))")

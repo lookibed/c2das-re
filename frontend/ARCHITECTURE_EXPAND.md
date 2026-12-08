@@ -256,18 +256,19 @@ that macro in the line.
 ## 56. Argument copies {#pp-copies}
 
 Substitution (section 32) marks each token it puts in for a parameter as a copy of that argument:
-`copy` is an index of the expansion's `copies`, a `PpArgCopy` of the call, the parameter and the
-copy the token was in before (`outer`), entry 0 standing for none. So a token keeps the chain of
-every argument it went through, the latest substitution first: with `#define B(y) [y y]` and
-`#define A(x) B(x) x`, each `t` of `A(t)` inside the brackets is in `B`'s argument 0 and then `A`'s,
-the last one in `A`'s alone, and the brackets in none; `A(B(t))` substitutes `t` into `B` during
-`A`'s prescan and the copy into `A` after, so its chain is `A`'s argument, then `B`'s. A token of
-the source carries no copy, whatever token was handed out before it. One entry covers a run of
-tokens that were in one copy before, and each use of a parameter makes its own run, so the entries
-grow with the substitutions, not the tokens, and geometrically. An operand of `##` kept whole is a
-copy too; a pasted token, a stringified one and a body token are none. `pp_each_copy` walks a chain
-and `pp_is_copy_of` asks for one call and parameter; which node is the topmost copy is Dumper C's to
-tell from its tree.
+`copy` is an index of the expansion's `copies`, a `PpArgCopy` of the call, the parameter, the copy
+the token was in before (`outer`) and the call it was handed out under before (`from_call`, -1: the
+source), entry 0 standing for none. So a token keeps the chain of every argument it went through, the
+latest substitution first: with `#define B(y) [y y]` and `#define A(x) B(x) x`, each `t` of `A(t)`
+inside the brackets is in `B`'s argument 0 and then `A`'s, the last one in `A`'s alone, and the
+brackets in none; `A(B(t))` substitutes `t` into `B` during `A`'s prescan and the copy into `A` after,
+so its chain is `A`'s argument, then `B`'s. A token of the source carries no copy, whatever token was
+handed out before it. One entry covers a run of tokens that were in one copy before and handed out
+under one call, and each use of a parameter makes its own run, so the entries grow with the
+substitutions, not the tokens, and geometrically. An operand of `##` kept whole is a copy too; a
+pasted token, a stringified one and a body token are none. `pp_each_copy` walks a chain and
+`pp_is_copy_of` asks for one call and parameter; which node is the topmost copy is Dumper C's to tell
+from its tree. `F(G(b))` hands `G`'s tokens out under `F`'s call, their copy entry's `from_call` naming `G`: `pp_each_holder` gives every call whose expansion holds a token (the call it came under and those through `parent`, then the same from each `from_call` of its chain, a call maybe twice).
 
 ## 57. Macro facts {#pp-macro-facts}
 
