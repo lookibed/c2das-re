@@ -8775,6 +8775,7 @@ def private reset_function_state(var em : Emitter; tu : CirTu; d : CirDecl) {
 }
 
 // the parameters of function `d` as das declares them, and the callee copies that open its body
+[arch(at="ARCHITECTURE_EMITTER_ADDRESSES.md#parameter-address")]
 def private function_params(var em : Emitter; tu : CirTu; d : CirDecl; var taken : table<string>; var params : array<string>; var copies : array<string>) {
     for (idx, p in range(length(d.params)), d.params) {
         let spelled = das_type(em, tu, p.t, d.loc)
@@ -8794,9 +8795,10 @@ def private function_params(var em : Emitter; tu : CirTu; d : CirDecl; var taken
         let mode = is_var_parameter(tu, p.t) ? "var " : ""
         // das passes a record by reference: the copy is C's by-value one; in the copy mode a
         // written scalar or pointer is copied too, since the interpreter writes a local faster
-        // than an argument slot. The parameter keeps its mode under a name no parameter or
-        // local of the body takes
-        if (is_record(tu, p.t) || (em.prog.param_copy && key_exists(em.written, p.name))) {
+        // than an argument slot; a parameter whose address the body takes is copied in every
+        // mode. The parameter keeps its mode under a name no parameter or local of the body takes
+        // TEMPORARY workaround for lookibed/daScript#99: the interpreter reads `int64(intptr(addr(<argument>)))` as the argument's value; remove when fixed
+        if (is_record(tu, p.t) || (em.prog.param_copy && key_exists(em.written, p.name)) || key_exists(em.addressed, p.name)) {
             let copy = free_name(taken, "{name}_in")
             params |> push("{mode}{copy} : {spelled}")
             copies |> push("var {name} = {copy}")

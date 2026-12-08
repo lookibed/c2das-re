@@ -54,8 +54,8 @@ makes to the caller's object through another pointer during the call does not re
 (`converter/tests/fixtures/p4_pointer_policy.c`, `alias_plain` and `alias_ptr`, F50); the
 copy's parameter takes `s_in`, else `s_in1` and up, whichever no parameter, local or name the
 body reads already spells. das passes a scalar, a pointer and a function value by value, so a
-parameter of those the body assigns, steps or takes the address of is `var` and written in
-place (`probes/test_param_constness.das`). A K&R definition's parameter arrives at the
+parameter of those the body assigns or steps is `var` and written in place, one whose address it
+takes copied on entry (`ARCHITECTURE_EMITTER_ADDRESSES.md`; `probes/test_param_constness.das`). A K&R definition's parameter arrives at the
 promoted type clang's function type gives it (`int (int, int)` for `int a; char b;`), so it is
 `b_in : int` and the body opens with C's conversion on entry, `let b = uint8(b_in)` (`var` when
 the body writes it, `b_in != 0` for `_Bool`, `enum_from_int` for an enum), in both parameter
