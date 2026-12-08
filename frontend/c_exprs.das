@@ -1365,7 +1365,7 @@ def c_string_literal(var r : CIr; var p : CParser; first, count : int) : CirExpr
         }
         c_string_bytes(spelled, x.bytes)
     }
-    x.bytes |> push(uint8(0))
+    x.bytes |> push(0u8)
     x.t = c_array(r, c_builtin(r, "char"), length(x.bytes))
     return x
 }
@@ -2143,7 +2143,7 @@ def private function_name(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
             x.bytes |> push(ch)
         }
     }
-    x.bytes |> push(uint8(0))
+    x.bytes |> push(0u8)
     x.t = c_array(r, c_qualified(r, c_builtin(r, "char"), C_CONST), length(x.bytes))
     return x
 }

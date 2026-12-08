@@ -6238,7 +6238,7 @@ def private literal_bytes(spelled : string; var out : array<uint8>) : bool {
             }
         }
     }
-    out |> push(uint8(0))
+    out |> push(0u8)
     return ok
 }
 

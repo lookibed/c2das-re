@@ -105,7 +105,7 @@ def test_cir_fields(t : T?) {
     t |> equal(changed() $(var _a, b) { b.decls[0].name = "x"; }, "decl 0 (main).name: builder , Dumper A x")
     let e = "decl 0 (main).body.0.e"
     t |> equal(changed() $(var _a, b) { b.decls[0].body.body[0].e.v = "7"; }, "{e}.v: builder , Dumper A 7")
-    t |> equal(changed() $(var _a, b) { b.decls[0].body.body[0].e.bytes |> push(uint8(65)); }, "{e}.bytes: builder [], Dumper A [ 0x41]")
+    t |> equal(changed() $(var _a, b) { b.decls[0].body.body[0].e.bytes |> push(65u8); }, "{e}.bytes: builder [], Dumper A [ 0x41]")
     t |> equal(changed() $(var _a, b) { b.decls[0].body.body[0].e.op = "neg"; }, "{e}.op: builder , Dumper A neg")
     t |> equal(changed() $(var _a, b) { b.decls[0].body.body[0].e.is_char = true; }, "{e}.char: builder false, Dumper A true")
     t |> equal(changed() $(var _a, b) { b.decls[0].body.body[0].e.vol = true; }, "{e}.vol: builder false, Dumper A true")

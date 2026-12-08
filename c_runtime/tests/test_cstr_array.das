@@ -36,7 +36,7 @@ def test_cstr_array(t : T?) {
     }
     t |> run("a row of a char matrix and a record's char field take the literal as a one-dimensional array does") @(t : T?) {
         t |> equal(join([for (row in rows); join([for (b in row); "{int(b)}"], " ")], " | "), "49 50 51 52 | 53 54 55 56")
-        let part : uint8[3][4] = fixed_array(cstr_array("ab", 4), fixed_array(uint8(0), uint8(0), uint8(0), uint8(0)), fixed_array(uint8(0), uint8(0), uint8(0), uint8(0)))
+        let part : uint8[3][4] = fixed_array(cstr_array("ab", 4), fixed_array(0u8, 0u8, 0u8, 0u8), fixed_array(0u8, 0u8, 0u8, 0u8))
         t |> equal(int(part[0][1]) + int(part[0][2]) + int(part[2][3]), 98)
         t |> equal(int(nm.name[2]) + int(nm.name[3]) + nm.id, 102)
     }

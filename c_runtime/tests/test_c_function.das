@@ -44,7 +44,7 @@ def blit_without_annotation_source : string =>
 [test]
 def test_c_function(t : T?) {
     t |> run("a pointer-walking body runs with no unsafe wrap of its own") @(t : T?) {
-        var a : uint8[4] = fixed_array(uint8(1), uint8(2), uint8(3), uint8(4))
+        var a : uint8[4] = fixed_array(1u8, 2u8, 3u8, 4u8)
         var b : uint8[4]
         unsafe {
             blit(addr(a[0]), addr(b[0]), 4)

@@ -24,7 +24,7 @@ def test_strings(t : T?) {
         unsafe {
             let msg = reinterpret<uint8?>("hello")
             var n = 0
-            while (deref(msg + n) != uint8(0)) {
+            while (deref(msg + n) != 0u8) {
                 n++
             }
             t |> equal(n, 5)
