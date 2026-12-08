@@ -9,7 +9,7 @@ require c_lr public
 //! The C expression grammar (C11 6.5) over the lexer adapter, one rule level per binding level; each
 //! action builds the node the RD parser builds, with its fields and token.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-grammar"),
- bison(tokens = CLrTok, lexer = c_lr_scan, on_error = c_lr_on_error, default_reduction = "consistent", expected = 1, expected_rr = 0, stack_reserve = 256)]
+ bison(tokens = CLrTok, lexer = c_lr_scan, on_error = c_lr_on_error, default_reduction = "consistent", expected = 5, expected_rr = 0, stack_reserve = 256)]
 def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one rule list by construction
     rule("start", "expr") <| $(v : int) => v
     rule("start", "CONST_START cond") <| $(t : CLrToken; v : int) => c_lr_leave(p.lexer.cp, v)
@@ -739,13 +739,28 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         p.lexer.cp.ast.nodes[n].b = v
         return n
     }
-    rule("decl_body", "specs decl_head LBRACE") <| $(s : int4; n : int; t : CLrToken) : int3 {
-        c_lr_fail(p.lexer.cp, t.index, "expected ';', got '\{'")
-        bison_refuse(p, p.lexer.cp.err)
-        return int3(-1, -1, -1)
+    rule("declaration", "specs decl_head compound") <| $(s : int4; n : int; body : int) : int {
+        return c_lr_definition(p.lexer.cp, c_lr_pack_start(p.lexer.cp, s.w, p.lexer.decl_floor), 0, s.x, n, body)
+    }
+    rule("declaration", "specs decl_head old_decls compound") <| $(s : int4; n : int; l : int2; body : int) : int {
+        let d = c_lr_definition(p.lexer.cp, c_lr_pack_start(p.lexer.cp, s.w, p.lexer.decl_floor), 0, s.x, n, body)
+        p.lexer.cp.ast.nodes[d].c = l.x
+        return d
+    }
+    rule("declaration", "extensions specs decl_head old_decls compound") <| $(e : CLrToken; s : int4; n : int; l : int2; body : int) : int {
+        let d = c_lr_definition(p.lexer.cp, e.index, 1, s.x, n, body)
+        p.lexer.cp.ast.nodes[d].c = l.x
+        return d
+    }
+    rule("old_decls", "old_decl") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
+    rule("old_decls", "old_decls old_decl") <| $(l : int2; n : int) => c_lr_append(p.lexer.cp, l, n)
+    rule("old_decl", "decl_body") <| $(b : int3) => c_lr_node(p.lexer.cp, CNode.DECL, c_lr_pack_start(p.lexer.cp, b.z, 0), 0, b.x, b.y)
+    rule("old_decl", "extensions decl_body") <| $(e : CLrToken; b : int3) => c_lr_node(p.lexer.cp, CNode.DECL, e.index, 1, b.x, b.y)
+    rule("declaration", "extensions specs decl_head compound") <| $(e : CLrToken; s : int4; n : int; body : int) : int {
+        return c_lr_definition(p.lexer.cp, e.index, 1, s.x, n, body)
     }
     rule("dtor", "ndecl") <| $(d : int) : int {
-        if (!c_lr_array_context(p.lexer.cp, d)) {
+        if (!c_lr_dtor_context(p.lexer, d)) {
             bison_refuse(p, p.lexer.cp.err)
         }
         return d
@@ -910,7 +925,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
 // the construct the entry's `lead` terminal names (none: an expression) at the RD parser's cursor,
 // read as the RD parser's matching entry reads it
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-stop")]
-def private lr_entry(var p : CLrParser; lead : int) : int {
+def private lr_entry(var p : CLrParser; lead : int; file_place : bool = false) : int {
     p.failed = false
     p.err = ""
     p.pending = false
@@ -949,10 +964,13 @@ def private lr_entry(var p : CLrParser; lead : int) : int {
     p.lexer.pass_label = false
     p.lexer.fp_due = -1
     p.lexer.spec_paren = 0
+    p.lexer.kr_f = -1
+    p.lexer.kr_at = -1
+    p.lexer.stmt_kind = -1
     p.lexer.later |> clear()
     let marks = length(p.lexer.cp.scopes.marks)
     if (lead == int(CLrTok.DECL_START)) {
-        p.lexer.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = p.lexer.cp.pos))
+        p.lexer.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = p.lexer.cp.pos, file = file_place))
         p.lexer.slot = CLrSlot.NONE
         p.lexer.operand = false
     }
@@ -993,6 +1011,40 @@ def c_lr_assignment(var p : CLrParser) : int => lr_entry(p, int(CLrTok.ASSIGN_ST
 //! declared name bound in the RD parser's scope table where `c_declaration` binds it; otherwise as
 //! `c_lr_expression`.
 def c_lr_declaration(var p : CLrParser) : int => lr_entry(p, int(CLrTok.DECL_START))
+
+//! The unit at the RD parser's cursor to its end, read as `c_unit` reads it: each external declaration
+//! - a function definition among them - by the declaration entry at file scope, the pragma
+//! annotations before one passed (`c_lr_file_pragmas`), the options in force kept for its first token,
+//! a `;` alone and a file-scope asm read by the adapter; the first error ends the unit; then the held
+//! refusal. A `unit` node over the list.
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-unit")]
+def c_lr_unit(var p : CLrParser) : int {
+    let at = p.lexer.cp.pos
+    var list = int2(-1, -1)
+    while (!p.lexer.cp.failed && p.lexer.cp.unit.toks[p.lexer.cp.pos].kind != int(CTok.EOF)) {
+        p.lexer.cp.decl_start = p.lexer.cp.pos
+        continue if (c_lr_file_pragmas(p.lexer.cp))
+        c_lr_fp_mark(p.lexer.cp, p.lexer.cp.pos)
+        var t = p.lexer.cp.pos
+        while (p.lexer.cp.unit.toks[t].kind == int(CTok.EXTENSION)) {
+            t++
+        }
+        let k = p.lexer.cp.unit.toks[t].kind
+        if (k == int(CTok.SEMI)) {
+            p.lexer.cp.pos = t + 1
+        } elif (k == int(CTok.ASM)) {
+            p.lexer.cp.pos = t
+            c_lr_file_scope_asm(p.lexer.cp)
+        } else {
+            let n = lr_entry(p, int(CLrTok.DECL_START), true)
+            if (n >= 0) {
+                list = c_lr_append(p.lexer.cp, list, n)
+            }
+        }
+    }
+    c_expect_end(p.lexer.cp)
+    return c_lr_node(p.lexer.cp, CNode.UNIT, at, 0, list.x)
+}
 
 //! The statement at the RD parser's cursor, read as `c_statement` reads it - an expression statement,
 //! a null statement, `goto`, `continue`, `break` and `return` so far; otherwise as `c_lr_expression`.

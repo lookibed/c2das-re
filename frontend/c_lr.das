@@ -210,6 +210,9 @@ struct CLrBracket {
     fp_eval : bool
     unnamed : bool //!< a type name's bracket, or a nested declarator in one: its declarator is abstract
     parens : bool   //!< a type name a `)` closes - a cast's, `sizeof`'s, `typeof`'s
+    fn : bool       //!< a block bracket that is a function definition's body: its `}` closes the parameter scope too
+    file : bool     //!< a declaration bracket reading an external declaration (`c_lr_unit`)
+    old_style : bool    //!< a declaration bracket reading an old-style definition's declaration list
 }
 
 //! A selection or iteration statement open at the scanned token, as the RD parser's scopes read it
@@ -278,6 +281,9 @@ struct CLrLexer {
     pass_prev : int     //!< the token before those annotations
     pass_label : bool   //!< those annotations followed a label
     fp_due : int        //!< a block's `{` whose first item is not scanned yet, -1 otherwise
+    kr_f : int          //!< the function declarator of the old-style definition whose declaration list is being read, -1 otherwise
+    stmt_kind : int     //!< in a function body, the kind of the statement begun last - `do` for a `do`'s tail - whose `;` a bad byte may miss
+    kr_at : int         //!< the first token of an old-style definition's declaration list, scanned before its declarator's reduction; -1 otherwise
 }
 
 //! The LR parser: the driver's status over the adapter.
@@ -573,10 +579,16 @@ let private STATEMENT_SEMIS = fixed_array((CTok.GOTO, "after goto statement"), (
 //! `expected ';' after '_Static_assert'`, where clang places the missing token; else `err` itself.
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
 def c_lr_semi_error(lx : CLrLexer; t : int; err : string) : string {
-    return err if (t <= 0 || lx.cp.unit.toks[t].kind != int(CTok.UNKNOWN) || !ends_with(err, ": expected ';'"))
+    return err if (t <= 0 || lx.cp.unit.toks[t].kind != int(CTok.UNKNOWN))
+    return label_colon_error(lx, t, err) if (ends_with(err, ": expected ':'"))
+    let asserting = !empty(lx.nest) && lx.nest[length(lx.nest) - 1].kind == CLrNest.ASSERT && kind_at(lx, t + 1) != int(CTok.RPAREN)
+    return "{missing_place(lx.cp, t)}: expected ','" if (asserting && ends_with(err, ": expected ')'"))
+    return err if (!ends_with(err, ": expected ';'"))
+    let heading = !empty(lx.frames) && lx.frames[length(lx.frames) - 1].kind == int(CTok.FOR) && lx.frames[length(lx.frames) - 1].state == CLrFrameState.HEAD
+    return "{c_where(lx.cp.unit, t)}: expected ';' in 'for' statement specifier" if (heading && !empty(lx.nest) && top_nest(lx) != CLrNest.DECL)
     if (empty(lx.nest) || lx.nest[length(lx.nest) - 1].kind == CLrNest.BLOCK) {
-        return err if (!lx.statement)
-        let first = lx.cp.unit.toks[lx.entry_at].kind
+        return err if (!lx.statement && lx.cp.body_at < 0)
+        let first = lx.cp.body_at >= 0 ? lx.stmt_kind : lx.cp.unit.toks[lx.entry_at].kind
         var after = "after expression"
         for (named in STATEMENT_SEMIS) {
             after = int(named._0) == first ? named._1 : after
@@ -586,8 +598,16 @@ def c_lr_semi_error(lx : CLrLexer; t : int; err : string) : string {
     let top = lx.nest[length(lx.nest) - 1]
     return err if (top.kind != CLrNest.DECL)
     return "{c_where(lx.cp.unit, t)}: expected ';' in 'for' statement specifier" if (top.for_init)
-    let after = top.assert ? "after '_Static_assert'" : top.member ? "at end of declaration list" : "at end of declaration"
+    let after = top.assert ? "after '_Static_assert'" : top.member ? "at end of declaration list" : top.file ? "after top level declarator" : "at end of declaration"
     return "{missing_place(lx.cp, t)}: expected ';' {after}"
+}
+
+// the RD parser's `take_ending` of a label's `:` at bad byte `t`: after `case` or `default`, where
+// clang places the missing token; else `err` itself
+def private label_colon_error(lx : CLrLexer; t : int; err : string) : string {
+    return "{missing_place(lx.cp, t)}: expected ':' after 'default'" if (kind_at(lx, t - 1) == int(CTok.DEFAULT))
+    return "{missing_place(lx.cp, t)}: expected ':' after 'case'" if (lx.case_level >= 0)
+    return err
 }
 
 //! The first token of a declaration or parameter whose first specifier is token `t`: the `pack`
@@ -925,7 +945,7 @@ def private lead_token(var lx : CLrLexer; t, k : int) : int {
         lx.nest[last].at = t + 1
         lx.nest[last].ext = true
         return k
-    } elif (decl && k == int(CTok.STATIC_ASSERT)) {
+    } elif (decl && k == int(CTok.STATIC_ASSERT) && !lx.nest[last].old_style) {
         lx.nest[last].assert = true
         lx.nest[last].part = CLrItem.DECLARATOR
         lx.nest[last].direct = true
@@ -953,7 +973,7 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     let is_storage = k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN) && !lx.nest[last].member
     if (is_storage && lx.nest[last].kind == CLrNest.TYPE) {
         return specs_end(lx, t, k, decl)
-    } elif (is_storage && !decl && k != int(CTok.REGISTER)) {
+    } elif (is_storage && (!decl || lx.nest[last].old_style) && k != int(CTok.REGISTER)) {
         fail_at(lx, t, "'register' as a parameter's storage class", "")
         return -1
     } elif (is_storage && decl && k <= int(CTok.THREAD_LOCAL)) {
@@ -1055,12 +1075,16 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
             stop_at(lx, lx.nest[last].at, "a specifier list with no type specifier is not parsed", true)
         }
         return -1
-    } elif (!lx.nest[last].member && lx.nest[last].set == 0 && !(decl && k == int(CTok.SEMI) && lx.nest[last].ext && !lx.nest[last].specs)) {
+    } elif (!lx.nest[last].member && lx.nest[last].set == 0 && !(decl && k == int(CTok.SEMI) && (lx.nest[last].ext || lx.nest[last].file) && !lx.nest[last].specs)) {
         if (k == int(CTok.UNKNOWN)) {
             stop_at(lx, t, untyped_text(lx.nest[last], decl), false)
         } else {
             stop_at(lx, lx.nest[last].at, "a specifier list with no type specifier is not parsed", true)
         }
+        return -1
+    }
+    if (lx.nest[last].old_style && k == int(CTok.SEMI)) {
+        fail_at(lx, lx.nest[last].at, "a declaration of a parameter", "")
         return -1
     }
     lx.nest[last].part = CLrItem.DECLARATOR
@@ -1202,6 +1226,9 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
         return k
     } elif (k == int(CTok.ASM) && top.kind == CLrNest.DECL) {
         return k
+    } elif (k == int(CTok.ASSIGN) && top.old_style) {
+        fail_at(lx, t, "';'", "")
+        return -1
     } elif (k == int(CTok.ASSIGN) && top.kind == CLrNest.DECL && !top.member) {
         return int(CLrTok.NO_INIT) if (lx.decl_typedef)
         lx.nest[last].part = CLrItem.VALUE
@@ -1382,6 +1409,9 @@ def private block_brace(var lx : CLrLexer; t, k, prev : int) : bool {
         lx.fp_due = t
         c_scope_open(lx.cp)
         lx.block_at = t
+        if (lx.cp.body_at >= 0) {
+            lx.cp.items |> push(t + 1)
+        }
     } elif (k == int(CTok.RBRACE) && !empty(lx.nest) && top_nest(lx) == CLrNest.BLOCK) {
         let closed = lx.nest[length(lx.nest) - 1]
         lx.nest |> pop()
@@ -1389,6 +1419,13 @@ def private block_brace(var lx : CLrLexer; t, k, prev : int) : bool {
         lx.cp.fp_state = closed.fp_state
         lx.cp.fp_eval_set = closed.fp_eval
         c_scope_close(lx.cp)
+        if (lx.cp.body_at >= 0 && !empty(lx.cp.items)) {
+            lx.cp.items |> pop()
+        }
+        if (closed.fn) {
+            c_scope_close(lx.cp)
+            lx.cp.body_at = -1
+        }
         lx.cp.depth--
         lx.block_at = t
         if (closed.ext) {
@@ -1677,9 +1714,9 @@ def private set_fp_precise(var o : CFpOptions; on : bool) {
 
 // `#pragma float_control` at a compound statement's start acted on, as the RD parser's
 // `float_control_act` acts away from file scope: clang's error text, "" when it is taken
-def private float_control_act(var cp : CParser; fp : PpFpPragma) : string {
+def private float_control_act(var cp : CParser; fp : PpFpPragma; file : bool = false) : string {
     let push = fp.control == PpFloatControl.push || fp.control_push
-    if (push || fp.control == PpFloatControl.pop) {
+    if ((push || fp.control == PpFloatControl.pop) && !file) {
         return "'#pragma float_control push/pop' can only appear at file or namespace scope or within a language linkage specification"
     } elif (fp.control == PpFloatControl.precise && !fp.control_on && c_fp_exceptions(cp.fp) == PpFpExceptions.strict) {
         return "'#pragma float_control(precise, off)' is illegal when except is enabled"
@@ -1688,10 +1725,16 @@ def private float_control_act(var cp : CParser; fp : PpFpPragma) : string {
     } elif (fp.control == PpFloatControl.except && fp.control_on && !fp_precise(cp.fp)) {
         return "'#pragma float_control(except, on)' is illegal when precise is disabled"
     }
+    if (push) {
+        cp.fp_pushed |> push(cp.fp)
+    }
     if (fp.control == PpFloatControl.precise) {
         set_fp_precise(cp.fp, fp.control_on)
     } elif (fp.control == PpFloatControl.except) {
         cp.fp.exceptions = fp.control_on ? PpFpExceptions.strict : PpFpExceptions.ignore
+    } elif (fp.control == PpFloatControl.pop && !empty(cp.fp_pushed)) {
+        cp.fp = cp.fp_pushed[length(cp.fp_pushed) - 1]
+        cp.fp_pushed |> pop()
     }
     return ""
 }
@@ -1861,6 +1904,10 @@ def c_lr_loop_checked(var lx : CLrLexer; k : int) : bool {
     return true if (lx.cp.failed || lx.cp.prefix || !key_exists(lx.cp.hint_conflicts, k))
     let conflict = lx.cp.hint_conflicts?[k] ?? (annot = 0, col = 0, text = "")
     let pos = lx.cp.pos
+    let top = length(lx.cp.items) - 1
+    if (top >= 0 && lx.cp.items[top] == k) {
+        lx.cp.items[top] = pos
+    }
     c_lr_failure(lx.cp, conflict.annot, "{c_hint_place(lx.cp, conflict.annot, conflict.col)}: {conflict.text}")
     lx.cp.cut = int2(lx.cp.cut.x, pos)
     return false
@@ -1916,6 +1963,7 @@ def private statement_start(var lx : CLrLexer; t, k, prev : int) : bool {
     frame_body(lx, t, k, prev)
     return true if (lx.failed)
     let tail = !empty(lx.frames) && lx.frames[length(lx.frames) - 1].state == CLrFrameState.TAIL && lx.frames[length(lx.frames) - 1].level == length(lx.nest)
+    lx.stmt_kind = tail ? int(CTok.DO) : k == int(CTok.UNKNOWN) ? lx.stmt_kind : k
     if (k == int(CTok.IF) || k == int(CTok.SWITCH) || (k == int(CTok.WHILE) && !tail) || k == int(CTok.FOR) || k == int(CTok.DO)) {
         c_scope_open(lx.cp)
         lx.frames |> push(CLrFrame(kind = k, state = CLrFrameState.HEAD, level = length(lx.nest)))
@@ -2009,12 +2057,20 @@ def c_lr_scan(var lx : CLrLexer) : bool {
     lx.col = tk.col
     var more = false
     return more if (lead_or_end(lx, t, more))
+    body_item(lx, t)
     let passed = scan_pragmas(lx, t)
     return passed > 0 && c_lr_scan(lx) if (passed != 0)
     if (statement_start(lx, t, tk.kind, prev_kind(lx, t))) {
         return !lx.failed
     }
     var stopped = false
+    if (lx.kr_f >= 0 && empty(lx.nest) && old_style_next(lx, t)) {
+        return !lx.failed
+    } elif (old_style_due(lx, t)) {
+        lx.nest |> pop()
+        lx.kr_at = t
+        old_style_next(lx, t)
+    }
     if (decl_scan(lx, t, stopped)) {
         return !stopped
     }
@@ -2553,9 +2609,12 @@ def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
         keep_scope_bindings(lx.cp)
         c_scope_close(lx.cp)
     }
-    var statement_scopes = 0
+    if (lx.kr_f >= 0 || lx.kr_at >= 0) {
+        lx.cp.body_at = lx.cp.last
+    }
+    var statement_scopes = lx.kr_f >= 0 ? 1 : 0
     for (b in lx.nest) {
-        statement_scopes += b.kind == CLrNest.BLOCK ? 1 : 0
+        statement_scopes += b.kind != CLrNest.BLOCK ? 0 : b.fn ? 2 : 1
     }
     for (f in lx.frames) {
         statement_scopes += f.secondary && (f.state == CLrFrameState.BODY || f.state == CLrFrameState.ELSE_BODY) ? 2 : 1
@@ -2567,6 +2626,10 @@ def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
     while (length(lx.cp.scopes.marks) > marks) {
         c_scope_close(lx.cp)
     }
+    for (b in lx.nest) {
+        lx.cp.body_at = b.fn ? -1 : lx.cp.body_at
+    }
+    lx.cp.items |> clear()
     for (b in lx.nest) {
         if (b.kind == CLrNest.BLOCK) {
             lx.cp.fp = b.fp
@@ -2623,19 +2686,178 @@ def c_lr_asm_prefix(cp : CParser; first, count : int) : int {
 //! identifier list.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1) : int {
+    let kr = lx.kr_at >= 0 && lx.kr_at == lx.tok.index && lx.kr_f < 0
+    let top = kr || empty(lx.nest) ? CLrBracket(kind = CLrNest.DECL, file = kr, old_style = !kr && lx.kr_f >= 0) : lx.nest[length(lx.nest) - 1]
+    return old_style_declarator(lx, d, asm_name, attrs) if (top.old_style && lx.kr_f >= 0)
     let ids = c_lr_identifier_list(lx.cp, d)
     let f = c_name_function(lx.cp.ast, d)
-    if (lx.decl_index == 0 && f >= 0 && asm_name < 0 && lx.tok.kind == int(CTok.LBRACE) && (ids < 0 || ids == f) && !lx.decl_typedef) {
+    let k = lx.at_end ? int(CTok.EOF) : lx.cp.unit.toks[lx.tok.index].kind
+    let first = lx.decl_index == 0 && f >= 0 && asm_name < 0
+    let shape = first && (ids < 0 || ids == f) && !lx.decl_typedef
+    let body = k == int(CTok.LBRACE)
+    let old_style = kr && shape && ids >= 0
+    if (top.file && first && k == int(CTok.UNKNOWN)) {
+        c_lr_fail(lx.cp, lx.tok.index, FN_BODY)
+        return -1
+    } elif (shape && body && !top.file) {
         c_lr_refuse(lx.cp, lx.tok.index, "a nested function definition is not parsed")
         return -1
-    } elif (ids >= 0) {
+    } elif (ids >= 0 && !(shape && top.file && (body || old_style))) {
         c_lr_refuse(lx.cp, lx.cp.ast.nodes[lx.cp.ast.nodes[ids].b].tok, "an identifier list outside a function definition is not parsed")
+        return -1
+    } elif (body && !(shape && top.file)) {
+        c_lr_fail(lx.cp, lx.tok.index, "expected ';', got '\{'")
         return -1
     }
     c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx))
     let n = c_lr_node(lx.cp, CNode.INIT_DECL, c_lr_start(lx.cp, d), 0, d, -1, asm_name)
     lx.cp.ast.nodes[n].d = attrs
+    if (body) {
+        c_scope_open(lx.cp)
+        lx.nest |> pop()
+        return definition_open(lx, f) ? n : -1
+    }
+    return old_style_open(lx, f) ? n : -1 if (old_style)
     return n
+}
+
+let private FN_BODY = "expected function body after function declarator"
+
+//! The declaration list of the old-style definition whose function declarator is `f` begun at the
+//! held token, its declarator's lookahead, which the scan read as an old-style declaration's first
+//! token (`old_style_due`): the parameter scope opened (`#c-lr-definitions`).
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions")]
+def private old_style_open(var lx : CLrLexer; f : int) : bool {
+    c_scope_open(lx.cp)
+    lx.kr_f = f
+    return true
+}
+
+//! token `t` after an external declaration's first declarator whose identifier list closed right
+//! before it starts an old-style definition's declaration list, as the RD parser's
+//! `starts_definition` takes the token after such a declarator: any token but `;`, `,`, `=`, `{`,
+//! an asm label, an attribute, a declarator suffix or a bad byte
+def private old_style_due(lx : CLrLexer; t : int) : bool {
+    return false if (empty(lx.nest) || lx.kr_f >= 0 || lx.idlist_at < 0 || lx.decl_index != 0 || lx.decl_typedef)
+    let top = lx.nest[length(lx.nest) - 1]
+    return false if (top.kind != CLrNest.DECL || !top.file || top.part != CLrItem.DECLARATOR || kind_at(lx, t - 1) != int(CTok.RPAREN))
+    let k = kind_at(lx, t)
+    return (k != int(CTok.SEMI) && k != int(CTok.COMMA) && k != int(CTok.ASSIGN) && k != int(CTok.LBRACE) && k != int(CTok.ASM)
+        && k != int(CTok.ATTRIBUTE) && k != int(CTok.LPAREN) && k != int(CTok.LBRACKET) && k != int(CTok.UNKNOWN) && k != int(CTok.RPAREN))
+}
+
+//! token `t` where an old-style definition's declaration list wants its next declaration: a `{`
+//! opens the body once every name of the identifier list is typed, a bad byte is clang's error, any
+//! other token starts an old-style declaration's bracket; true when `t` was taken here.
+def private old_style_next(var lx : CLrLexer; t : int) : bool {
+    let k = kind_at(lx, t)
+    if (k != int(CTok.LBRACE) && k != int(CTok.UNKNOWN)) {
+        lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, old_style = true))
+        lx.decl_typedef = false
+        lx.decl_index = 0
+        lx.idlist_at = -1
+        lx.decl_floor = t
+        return false
+    }
+    var listed = lx.cp.ast.nodes[lx.kr_f].b
+    while (listed >= 0 && lx.cp.ast.nodes[listed].b >= 0) {
+        listed = lx.cp.ast.nodes[listed].next
+    }
+    lx.cp.body_at = lx.cp.last
+    if (listed >= 0) {
+        let name = c_symbol_text(lx.cp.unit, lx.cp.ast.nodes[listed].a)
+        if (k == int(CTok.UNKNOWN)) {
+            stop_at(lx, lx.cp.ast.nodes[listed].tok, "parameter '{name}' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int", false)
+        } else {
+            fail_at(lx, t, "a declaration of parameter '{name}'", "")
+        }
+        return true
+    } elif (k == int(CTok.UNKNOWN)) {
+        stop_at(lx, t, FN_BODY, false)
+        return true
+    }
+    let f = lx.kr_f
+    lx.kr_f = -1
+    lx.tok = CLrToken(kind = k, line = lx.cp.unit.toks[t].line, col = lx.cp.unit.toks[t].col, index = t, node = -1)
+    lx.cp.pos = t + 1
+    if (!definition_open(lx, f)) {
+        lx.failed = true
+        lx.err = lx.cp.err
+    }
+    return true
+}
+
+//! The init-declarator of declarator `d` in an old-style definition's declaration list, as the RD
+//! parser's `old_style_declarator` takes it: no asm label, the name typed in the identifier list once,
+//! then bound; -1 with its error.
+def private old_style_declarator(var lx : CLrLexer; d, asm_name, attrs : int) : int {
+    let ids = c_lr_identifier_list(lx.cp, d)
+    if (ids >= 0) {
+        c_lr_refuse(lx.cp, lx.cp.ast.nodes[lx.cp.ast.nodes[ids].b].tok, "an identifier list outside a function definition is not parsed")
+        return -1
+    } elif (asm_name >= 0) {
+        c_lr_fail(lx.cp, lx.cp.ast.nodes[asm_name].tok, "expected ';', got '{c_spelling(lx.cp.unit, lx.cp.ast.nodes[asm_name].tok)}'")
+        return -1
+    }
+    let name = c_declarator_name(lx.cp.ast, d)
+    let at = c_lr_name_token(lx.cp, d)
+    var param = lx.cp.ast.nodes[lx.kr_f].b
+    while (param >= 0 && lx.cp.ast.nodes[param].a != name) {
+        param = lx.cp.ast.nodes[param].next
+    }
+    if (param < 0 || lx.cp.ast.nodes[param].b >= 0) {
+        let what = param < 0 ? "a name of the identifier list" : "a parameter declared once"
+        c_lr_fail(lx.cp, at, "expected {what}, got '{c_spelling(lx.cp.unit, at)}'")
+        return -1
+    }
+    lx.cp.ast.nodes[param].b = d
+    c_declare(lx.cp, name, c_lr_binding(lx))
+    let n = c_lr_node(lx.cp, CNode.INIT_DECL, c_lr_start(lx.cp, d), 0, d, -1, -1)
+    lx.cp.ast.nodes[n].d = attrs
+    return n
+}
+
+//! the token of the name declarator `d` declares
+def c_lr_name_token(cp : CParser; d : int) : int {
+    var at = d
+    while (at >= 0 && cp.ast.nodes[at].kind != CNode.D_NAME) {
+        at = cp.ast.nodes[at].a
+    }
+    return at >= 0 ? cp.ast.nodes[at].tok : -1
+}
+
+
+//! The body of the function definition whose function declarator is `f` opened at its `{`, the
+//! lookahead of its declarator's reduction - before the body's first token is scanned: the
+//! parameter scope, every name the prototype scope bound bound again in it (`c_parameters_declare`),
+//! the declaration's bracket replaced by the body's block bracket and the block's own scope, as the
+//! RD parser's `definition` and `compound` open them; false with the RD parser's error for an
+//! identifier list's name no declaration typed (`#c-lr-definitions`).
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions")]
+def private definition_open(var lx : CLrLexer; f : int) : bool {
+    let brace = lx.tok.index
+    if (lx.cp.ast.nodes[f].op == 2) {
+        var listed = lx.cp.ast.nodes[f].b
+        while (listed >= 0 && lx.cp.ast.nodes[listed].b >= 0) {
+            listed = lx.cp.ast.nodes[listed].next
+        }
+        if (listed >= 0) {
+            lx.cp.body_at = lx.cp.last
+            c_lr_fail(lx.cp, brace, "expected a declaration of parameter '{c_symbol_text(lx.cp.unit, lx.cp.ast.nodes[listed].a)}', got '\{'")
+            return false
+        }
+    }
+    return false if (!unbound_stars(lx.cp, f))
+    c_parameters_declare(lx.cp, f)
+    lx.cp.body_at = brace
+    return false if (!enter_at(lx, brace))
+    lx.nest |> push(CLrBracket(kind = CLrNest.BLOCK, fn = true, fp = lx.cp.fp, fp_state = lx.cp.fp_state, fp_eval = lx.cp.fp_eval_set))
+    lx.fp_due = brace
+    c_scope_open(lx.cp)
+    lx.block_at = brace
+    lx.operand = true
+    lx.cp.items |> push(brace + 1)
+    return true
 }
 
 //! The RD parser's check of `for` declaration `d`'s storage classes: false, its error set at the
@@ -2672,4 +2894,169 @@ def c_lr_designators_cut(var lx : CLrLexer) {
         lx.cp.open_nodes[c_lr_node(lx.cp, CNode.INIT_LIST, lx.nest[at].at)] = true
         at--
     }
+}
+
+//! The pragma annotations at the cursor before an external declaration passed by, as the RD parser's
+//! `pass_pragmas` passes them at file scope: pack, `align=` and `ms_struct` ones, floating-point ones
+//! acted on at file scope (`float_control`'s push and pop taken), clang's error at the first it
+//! refuses; true when one was passed or refused.
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-unit")]
+def c_lr_file_pragmas(var cp : CParser) : bool {
+    let at = cp.pos
+    while (true) {
+        let a = cp_kind(cp) == int(CTok.UNKNOWN) ? cp.unit.toks[cp.pos].annot : CAnnot.none
+        break if (a != CAnnot.pack && a != CAnnot.fp && a != CAnnot.align && a != CAnnot.ms_struct)
+        if (a == CAnnot.fp) {
+            let entry = cp.unit.toks[cp.pos].annot_pragma
+            let fp = cp.unit.pp.pragmas[entry].fp
+            cp.fp_state = -1
+            let err = (fp.control != PpFloatControl.none ? float_control_act(cp, fp, true)
+                : cp.unit.pp.pragmas[entry].head == "STDC" ? stdc_act(cp, fp) : clang_fp_act(cp, fp))
+            if (!empty(err)) {
+                cp_stop(cp, err)
+                return true
+            }
+        }
+        cp.pos++
+    }
+    return cp.pos != at
+}
+
+//! The options in force kept for an external declaration's first token `t`, as the RD parser's
+//! `fp_mark` keeps them.
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-unit")]
+def c_lr_fp_mark(var cp : CParser; t : int) {
+    if (cp.fp_state < 0) {
+        cp.fp_states |> push(cp.fp)
+        cp.fp_state = length(cp.fp_states) - 1
+    }
+    if (cp.fp_state != 0) {
+        cp.fp_at[t] = cp.fp_state
+    }
+}
+
+//! The file-scope asm at the cursor read whole to its `;` and refused, as the RD parser's
+//! `file_scope_asm` reads it: clang's errors in it first - a qualifier, a missing `(`, a literal
+//! that is no string, a wide or Unicode one, a missing `)` or `;`.
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-unit")]
+def c_lr_file_scope_asm(var cp : CParser) {
+    let at = cp.pos
+    cp.pos++
+    let k = cp_kind(cp)
+    if (k == int(CTok.VOLATILE) || k == int(CTok.INLINE) || k == int(CTok.GOTO)) {
+        cp_stop(cp, "meaningless '{c_spelling(cp.unit, cp.pos)}' on asm outside function")
+        return
+    }
+    file_asm_take(cp, CTok.LPAREN, "expected '(' after 'asm'")
+    if (!cp.failed) {
+        file_asm_literal(cp)
+    }
+    file_asm_take(cp, CTok.RPAREN, "")
+    if (!cp.failed && cp_kind(cp) == int(CTok.UNKNOWN)) {
+        cp_missing(cp, "expected ';' after top-level asm block")
+    }
+    file_asm_take(cp, CTok.SEMI, "")
+    if (!cp.failed) {
+        cp.pos = at
+        cp_failure(cp, c_where(cp.unit, at), "a file-scope asm is not parsed")
+        if (!empty(cp.refusal)) {
+            cp.err = cp.refusal
+        }
+    }
+}
+
+// the RD parser's `take` of punctuator `k` in a file-scope asm, `clang` its text at a bad byte
+def private file_asm_take(var cp : CParser; k : CTok; clang : string) {
+    return if (cp.failed || cp_accept(cp, k))
+    if (cp_kind(cp) == int(CTok.UNKNOWN) && !empty(clang)) {
+        cp_stop(cp, clang)
+        return
+    }
+    cp_fail(cp, "'{c_kind_name(int(k))}'")
+}
+
+// the adjacent string literals of a file-scope asm, as the RD parser's `asm_literal` reads them
+def private file_asm_literal(var cp : CParser) {
+    if (cp_kind(cp) != int(CTok.STRING_LITERAL)) {
+        if (cp_kind(cp) == int(CTok.UNKNOWN)) {
+            cp_stop(cp, "expected string literal in 'asm'")
+        } else {
+            cp_fail(cp, "a string literal")
+        }
+        return
+    }
+    var prefix = 0
+    var widest = 0
+    while (cp_kind(cp) == int(CTok.STRING_LITERAL)) {
+        let own = c_lr_literal_prefix(cp, cp.pos)
+        if (own != 0 && prefix != 0 && own != prefix) {
+            cp_stop(cp, "unsupported non-standard concatenation of string literals")
+            return
+        }
+        prefix = own != 0 ? own : prefix
+        widest = max(widest, own)
+        cp.pos++
+    }
+    if (widest != 0) {
+        cp_stop(cp, "cannot use {widest == 4 ? "wide" : "unicode"} string literal in 'asm'")
+    }
+}
+
+//! The function definition node of the declaration that starts at token `at` (`extension` 1 after
+//! `__extension__`), its specifiers `specs`, init-declarator `id` and body `body`, as the RD parser's
+//! `definition` builds it.
+def c_lr_definition(var cp : CParser; at, extension, specs, id, body : int) : int {
+    let n = c_lr_node(cp, CNode.FUNC_DEF, at, extension, specs, id, -1)
+    cp.ast.nodes[n].d = body
+    return n
+}
+
+// a block item of a function body starts at token `t`: the innermost compound statement's item
+// start kept in `items`, as the RD parser's `compound` keeps it for the cut at an error
+def private body_item(var lx : CLrLexer; t : int) {
+    return if (lx.cp.body_at < 0 || empty(lx.cp.items) || empty(lx.nest) || top_nest(lx) != CLrNest.BLOCK)
+    let prev = prev_kind(lx, t)
+    return if (!statement_due(lx, t, prev) || (prev != int(CTok.LBRACE) && prev != int(CTok.SEMI) && prev != int(CTok.RBRACE)))
+    return if (t == lx.pass_end && lx.pass_label)
+    return if (!empty(lx.frames) && lx.frames[length(lx.frames) - 1].level == length(lx.nest))
+    lx.cp.items[length(lx.cp.items) - 1] = t
+}
+
+//! false with clang's error at the first `[*]` in a parameter of definition function declarator
+//! `f`, as the RD parser's `unbound_star` places it: at the parameter's name, at the first bracket
+//! of an abstract declarator, or at the `[*]` itself
+def private unbound_stars(var cp : CParser; f : int) : bool {
+    return true if (cp.ast.nodes[f].op == 2)
+    var param = cp.ast.nodes[f].b
+    while (param >= 0) {
+        let d = cp.ast.nodes[param].b
+        var star = -1
+        var at = d
+        while (at >= 0) {
+            let n = cp.ast.nodes[at]
+            star = star < 0 && n.kind == CNode.D_ARRAY && (n.op & 2) != 0 ? n.d : star
+            at = n.kind == CNode.D_NAME ? -1 : n.a
+        }
+        if (star >= 0) {
+            var t = c_declarator_name_tok(cp.ast, d)
+            at = d
+            while (t < 0 && at >= 0) {
+                let n = cp.ast.nodes[at]
+                t = n.kind == CNode.D_ARRAY && n.a < 0 ? n.d : -1
+                at = n.a
+            }
+            c_lr_fail(cp, t < 0 ? star : t, "variable length array must be bound in function definition")
+            cp.body_at = cp.last
+            return false
+        }
+        param = cp.ast.nodes[param].next
+    }
+    return true
+}
+
+//! The RD parser's `array_context` check of declarator `d` where a declaration's declarator is read:
+//! a parameter's outermost-array rule in an old-style declaration list, else a declaration's.
+def c_lr_dtor_context(var lx : CLrLexer; d : int) : bool {
+    let old_style = lx.kr_f >= 0 && (empty(lx.nest) || lx.nest[length(lx.nest) - 1].old_style)
+    return old_style ? c_lr_param_array_context(lx.cp, d) : c_lr_array_context(lx.cp, d)
 }

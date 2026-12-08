@@ -1,0 +1,312 @@
+options gen2
+options stack = 262144
+require dastest/testing_boost public
+require strings
+require daslib/strings_boost
+require ../c_grammar.das
+require ../c_dump.das
+
+//! `frontend/c_grammar.das`'s unit entry `c_lr_unit` against `frontend/c_parser.das`'s `c_unit`:
+//! every literal unit input of `test_c_parse_unit.das`, read as text with `T` a typedef name or
+//! through the preprocessor as that file reads it, the trees dumped by `c_tree_dump` byte for byte,
+//! the typedef-name table at the end, the side tables and each error's text and place.
+
+// TEMPORARY: a generated copy of the literal inputs of `test_c_parse_unit.das` (that file exports no
+// row table), the rows it reads as text with `T` a typedef name
+let private TEXT_ROWS = fixed_array(
+    "struct S \{ int a; char *b, c[3]; \} s; union U \{ int i; float f; \};",
+    "struct B \{ unsigned a : 3, : 0; int : 2; signed b : 1; \};",
+    "struct O \{ struct I \{ int x; \} i; union \{ int u; \}; __extension__ struct \{ int y; \}; \};",
+    "struct S \{ int *p; unsigned :0; \};", "struct F; struct F *p; union U;", "struct V \{ int n; int a[]; \};",
+    "struct C \{ int (*cb)(T, int); \};", "struct E \{\};", "struct P \{ __attribute__((packed)); int x; \};",
+    "struct A \{ ; int a; _Static_assert(1, \"x\"); \};",
+    "struct __attribute__((packed)) P \{ int a __attribute__((aligned(8))), __attribute__((x)) b; \} __attribute__((aligned(16)));",
+    "struct Q \{ int a : 3 __attribute__((packed)); \} __attribute__((packed)) __attribute__((aligned(4))) q;",
+    "struct __attribute__((a)) __attribute__((b)) R \{ int x, __attribute__((c)) __attribute__((d)) y __attribute__((e)); \} __attribute__((f));",
+    "enum E \{ A, B = 2, C = B + 1, \} e;", "enum \{ X \};", "enum E; enum E e;",
+    "enum __attribute__((packed)) E \{ A __attribute__((deprecated)) = 1, B \} __attribute__((aligned(4)));",
+    "enum \{ T = sizeof(T), U = T \}; int x = T;", "struct s1 \{ T T; int z; \}; T after;", "enum \{ T = 5 \}; int q = T; T r;",
+    "struct T \{ int a; \} s; T t;", "struct S \{ enum \{ T \} e; \} s; int x = T;", "void f(struct S \{ int a; \} x);",
+    "void g(enum \{ T \} e, int a[T]); T y;", "struct S \{ const; \};", "struct S \{ int (*fp)(a); \};",
+    "struct S \{ __attribute__((packed)) x; \};", "struct S \{ __attribute__((unused)) const; \};", "struct;", "enum = 1;",
+    "struct S \{ int a \};", "struct S \{ int a;", "struct S \{ static int a; \};", "struct S \{ x; \};", "struct S \{ int a : ; \};",
+    "struct S \{ int a, ; \};", "struct S \{ int a __asm__(\"x\"); \};", "struct S __attribute__((packed)) \{ int a; \};", "enum E \{ \};",
+    "enum E \{ A B \};", "enum E \{ A = \};", "enum E \{ 1 \};", "enum E \{ A,, \};", "enum E \{ A", "int main(void) \{ return 0; \}",
+    "static inline void f(int a) __attribute__((noinline)) \{ \{ a; \} \{\} \} int x;",
+    "__extension__ int (*h(int a))(int) \{ return 0; \}", "int (f)(void) \{\}", "int f(void) \{\} int g(void) \{\}",
+    "int f16(a, b) T a; int b; \{ return a + b; \}", "int f(a, b, c) register int a, b; int (c); \{\}",
+    "int f(a) __attribute__((unused)) struct S \{ int x; \} a; \{\}", "int (*f(a))(int) int a; \{\}", "void f6(T T) \{ T = 2; \} T after;",
+    "void f9(int T) \{ T = 4; \}", "int g(enum \{ T = 1 \} x, int y) \{ return sizeof(T) + y; \} T later;",
+    "void f(int T) \{\} void g(int x) \{ sizeof(T); \}", "int T(void) \{ return 0; \} int y = T;",
+    "int f(a) int a; __attribute__((x)) \{\}", "int (*f(int a))(b) \{\}", "int f(a) int g(b); \{\}", "int f(void) __asm__(\"g\") \{\}",
+    "typedef int F(void) \{\}", "int a, f(void) \{\}", "int (*fp)(void) \{\}", "int f(void) int x; \{\}", "int f(void) \{ \{ return 0; \}",
+    "int f(a) int a = 1; \{\}", "int f(a) static int a; \{\}", "int f(a) typedef int a; \{\}", "int f(a, b) int a; \{\}", "int f(a) \{\}",
+    "int f(a) int c; \{\}", "int f(a) int a, a; \{\}", "int f(a) _Static_assert(1, \"\"); int a; \{\}", "int f(a) int a;",
+    "int f(a) x; \{\}", "int f(a) int a __asm__(\"x\"); \{\}", "int f(a) int; int a; \{\}", "int f(a) struct S \{ int z; \}; int a; \{\}",
+    "int f(a) enum \{ Q \}; int a; \{\}", ";; int x;; __extension__ ;", "__extension__ typedef long long ll; ll v;",
+    "_Static_assert(1, \"m\");", "__attribute__((unused)); __attribute__((a)) __attribute__((b));", "", "int x; asm(\"nop\");",
+    "__extension__ __asm__ volatile(\"\");", "asm(R\"(nop)\");", "asm(u8\"nop\");", "asm(L\"nop\");", "asm(\"a\" u8\"b\");",
+    "const void *a = u8\"a\" L\"b\";", "const void *b = \"a\" u\"b\" U\"c\";", "const void *e = u\"a\" u8\"b\";",
+    "const void *c = L\"a\" \"b\" L\"c\";", "const void *d = u8\"a\" \"b\" u8\"c\";", "const;", "__attribute__((x)) x;",
+    "__attribute__((unused)) const;", "int x; \}", "__attribute__((unused));", "int f(a);", "int f(a), g;", "int f(a) = 0;", ", 3000)}",
+    "# 1 \"prog.c\"", "int f(a) int a[static 3]; \{\}", "void f(int (*p)(int q[*])) \{\}", "struct S \{ int a[const 3]; \};",
+    "struct S \{ int a[*]; \};", "int f(a) int a[*]; \{\}", "void f(int a[3][*]) \{\}", "void f(int a[*]) \{\}",
+    "void f(int (*a)[*]) \{\}", "void f(int [3][*]) \{\}")
+
+// TEMPORARY: the rows it reads through the preprocessor as `main.c`, a generated copy
+let private SOURCE_ROWS = fixed_array(
+    "#include \"list.h\"\n#define SQ(x) ((x) * (x))\n#define CAT(a, b) a ## b\nint CAT(sq, r)(node *n) ALIGNED(8);\nint sqr(node *n) \{ return SQ(n->key + 1); \}\n",
+    "#define GEN(x) _Generic(x, int: 1)\nint v = GEN(2);\n", "list.h",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop unroll(enable) unroll(full)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma unroll 4\n#pragma unroll 8\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop unroll_count(0)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma unroll -1\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma unroll 0\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma unroll 1\n#pragma unroll 4\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma GCC unroll 4\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma GCC unroll\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma unroll(4)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma unroll(4\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma unroll 4 x\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma nounroll 4\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma nounroll_and_jam x\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma unroll_and_jam 4\n#pragma nounroll_and_jam\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop vectorize(bogus)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop interleave(full)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop distribute(full)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop pipeline(enable)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop vectorize_predicate(assume_safety)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop unroll\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop unroll(enable\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop 1\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop bogus(enable)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop vectorize_width(scalable) vectorize_width(4)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop unroll(disable) unroll_count(4)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop unroll(full) unroll_count(4)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop vectorize(disable) vectorize_width(4)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop vectorize(enable) vectorize_width(4) interleave(enable) interleave_count(2)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma unroll 4\n#pragma clang loop unroll_count(4)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma nounroll\n#pragma unroll 4\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop unroll_count(4) unroll(enable)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop unroll_count(2147483648)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma unroll 2147483648\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop vectorize(enable) unroll(enable),\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop pipeline(disable) pipeline_initiation_interval(2)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop distribute(enable) distribute(disable)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n#pragma clang loop vectorize(assume_safety) interleave(assume_safety) vectorize_predicate(enable) distribute(enable) pipeline_initiation_interval(4)\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n    _Pragma(\"unroll 4\") _Pragma(\"unroll 8\")\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{\n    int s = 0;\n    _Pragma(\"clang loop unroll_count(0)\")\n    for (;;) break;\n    return s;\n\}\n",
+    "int f(void) \{ int s = 0;\nl:\n#pragma unroll\n for (;;) break;\n if (s)\n#pragma unroll\n for (;;) break;\n#pragma nounroll\n#pragma clang loop vectorize(enable)\n while (s) s--;\n#pragma unroll 2\n do s++; while (s < 3);\n return s; \}\n",
+    "#pragma clang loop unroll(enable)\nint x;\n", "int f(void) \{ int s = 0;\n#pragma clang loop unroll(enable)\n s++; return s; \}\n",
+    "int f(void) \{ int s = 0;\n#pragma nounroll\n#pragma clang loop unroll(enable)\n s++; return s; \}\n",
+    "int f(void) \{ int s = 0;\n _Pragma(\"unroll\") s++; return s; \}\n", "int f(void) \{\n#pragma unroll\n\}\n",
+    "struct S \{ int a;\n#pragma unroll\n\};\n", "int f(int s) \{ return s +\n   #pragma unroll\n 1; \}\n", "a5_pack_after_rparen.c",
+    "e1_leftover_declares.c", "x1_pack_then_pragma_operand.c", "k04_pushmacro_paren_from_macro.c", "l1_fpcontract_on_junk.c",
+    "l2_fpcontract_on_junk_macro.c", "k16_fenvround_mode_junk_macro.c", "d1_fenv_pragma.c", "d2_fenv_mode_pragma.c",
+    "b2_pushmacro_pragma_str.c", "f1_popmacro_pragma_str.c", "c2_gccwarn_str_pragma.c", "f2_gccerror_str_pragma.c",
+    "k06_message_str_pack.c", "m1_message_bare.c", "a6_pack_once.c", "a8_pack_message.c", "a10_pack_gccwarn.c", "a12_pack_pushmacro.c",
+    "a15_pack_macro_ends_pragma_line.c", "k05_pushmacro_ppinner.c", "k08_message_ppinner.c", "k19_pack_macro_well_formed.c",
+    "m2_nested_pack_stops_in_macro.c", "m3_Pragma_pack_stops_in_macro.c", "m4_nested_written_stops_in_macro.c", "a1_pack_push.c",
+    "a2_pack_4_then_pragma.c", "a3_pack_pragma_then_4.c", "a4_pack_push_comma.c", "a11_pack_stdc.c", "a13_pack_in_func.c",
+    "a14_pack_macro_junk_no_pragma.c", "a16_pack_push_eof.c", "e2_leftover_in_func_nopragma.c", "k17_Pragma_outer_pack_inner.c",
+    "n16_annotation_leftover_in_struct.c", "#define foo bar\n#pragma pack(foo)\nint x;\n", "#define foo\n#pragma pack(foo)\nint x;\n",
+    "#define push bar\n_Pragma(\"pack(push)\") _Pragma(\"pack(4)\") _Pragma(\"pack(pop)\") int e;\n",
+    "#define foo bar\n_Pragma(\"pack(foo)\") int x;\n", "#define foo bar\n#pragma pack(foo) junk\nint x;\n",
+    "#define foo bar\n#pragma pack(foo, 4)\nint x;\n", "#define foo bar\n#pragma pack(push, 4 foo)\nint x;\n",
+    "#define foo +\n#pragma pack(foo)\nint x;\n", "#define G() bar\n#pragma pack(G())\nint x;\n",
+    "#define G(a) bar\n#pragma pack(G(1))\nint x;\n", "#define bar bar\n#pragma pack(bar)\nint x;\n",
+    "#define foo \"s\"\n#pragma pack(foo)\nint x;\n", "#define P(x) _Pragma(#x)\n#define foo bar\nP(pack(foo)) int x;\n",
+    "#define foo bar\nstruct S \{ int a;\n#pragma pack(foo)\n int b; \};\n", "#define foo bar\nvoid f(void) \{\n#pragma pack(foo)\n\}\n",
+    "#define foo bar\n#define baz foo\n#pragma pack(baz)\nint x;\n", "#define F(a) a\n#pragma pack(F(bar))\nint x;\n",
+    "#define foo 4 bar\n#pragma pack(foo)\nint x;\n", "#define foo push bar\n#pragma pack(foo)\nint x;\n",
+    "#define foo bar )\n#pragma pack(foo\nint x;\n", "#define bar(x) x\n#define foo bar\n#pragma pack(foo)\nint x;\n",
+    "#define foo __FILE__\n#pragma pack(foo)\nint x;\n",
+    "void f(void) \{ if (1)\n#pragma pack(2)\n;\}\nstruct S \{ char c;\n#pragma pack(2)\n\};\nvoid g(void) \{ l: \}\n",
+    "#pragma align=natural\nstruct T \{ char a;\n#pragma align=natural\nint b; \};\nvoid f(int y) \{\n#pragma align=natural\nint z = 1;\n#pragma align=natural\n z++;\n if (y)\n#pragma align=natural\n ;\n\}\n",
+    "static\n#pragma align=natural\nint x;\n", "int g(int a,\n#pragma align=natural\n int b);\n",
+    "int h(void) \{ return 1 +\n#pragma align=natural\n 2; \}\n", "struct S \{ int a;\n#pragma STDC FENV_ROUND FE_UPWARD\n int b; \};\n",
+    "struct S \{ int a;\n#pragma STDC FP_CONTRACT ON\n int b; \};\n",
+    "void f(void) \{\n#pragma STDC FP_CONTRACT ON\n#pragma STDC FENV_ROUND FE_UPWARD\n\}\n",
+    "void f(void) \{ int x = 0;\n#pragma STDC FENV_ACCESS ON\n\}\n", "void f(void) \{ int x = 0;\n#pragma STDC FP_CONTRACT ON\n\}\n",
+    "int x = 1 +\n#pragma pack(foo)\n2;\n", "int x = 1 +\n#pragma STDC FP_CONTRACT ON\n#pragma pack(1)\n2;\n",
+    "int x = 1 +\n#pragma pack(1)\n#pragma STDC FP_CONTRACT ON\n2;\n", "int a = 1 ? 2\n#pragma pack(1)\n:: 3;\n",
+    "int a = 1 +\n#pragma pack(1)\n",
+    "#pragma ms_struct on\nvoid f(int y) \{\n#pragma ms_struct off\nint z = 1;\n#pragma ms_struct on\n z++;\n if (y)\n#pragma ms_struct off\n ;\nl:\n#pragma ms_struct on\n z++;\n\}\n",
+    "struct S \{ char a : 4;\n#pragma ms_struct on\n int b : 4; \};\n", "int f(int a) \{ return a +\n#pragma ms_struct on\n 1; \}\n",
+    "int f(\n#pragma ms_struct on\n int a);\n", "static\n#pragma ms_struct on\n int x;\n",
+    "void f(void) \{\nl:\n#pragma ms_struct on\n\}\n",
+    "struct S \{ int a;\n#pragma options align=natural\n int b; \};\nvoid g(void) \{\n#pragma options align=reset\n\}\n",
+    "n03_pack_between_specifiers.c", "n04_pack_in_struct_body.c", "n05_pack_in_param_list.c", "n06_pack_after_lbrace.c",
+    "n07_pack_before_rbrace.c", "n08_pack_after_label.c", "n09_two_annotations_macro.c", "n13_pack_in_struct_via_Pragma.c",
+    "n15_pack_in_func_stmt_position.c", "p01_pack_Pragma_between_specifiers.c", "p02_pack_Pragma_in_param_list.c",
+    "p03_pack_specs_applies.c", "p06_pack_member_specifiers.c", "p08_pack_after_type_in_param.c", "p09_pack_in_cast.c",
+    "l3_pack_in_expr.c", "l4_pack_in_init.c", "n01_pack_Pragma_in_expr.c", "n02_pack_Pragma_in_init.c", "n08b_pack_after_label_rbrace.c",
+    "n09b_two_annotations_in_expr.c", "n10_annotation_in_macro_arg.c", "n11_stdc_Pragma_in_expr.c", "n12_stdc_in_param_list.c",
+    "n14_pack_stmt_middle.c", "p04_pack_in_declarator.c", "p05_pack_before_eq.c", "p07_stdc_between_specifiers.c",
+    "p10_fenvround_in_expr.c", "p11_pack_after_struct_kw.c", "int a = 1 @ 2;\n", "#define AT @\nint b = AT;\n",
+    "#define ID(x) x\nint c = ID(@);\n", "#define AT @\n#define ID(x) x\nint d = ID(AT);\n", "int e = 1 ` 2;\n", "int f = 1 \\ 2;\n",
+    "void s1(void) \{ @; \}\n", "void s2(void) \{ int x; x = 1 @ 2; \}\n", "int f(int);\nvoid s3(void) \{ f(@); \}\n",
+    "int f(int);\nvoid s4(void) \{ f(1 @); \}\n", "int @ d1;\n", "#define AT @\nint *AT d2;\n", "int i1 = \{ @ \};\n",
+    "int i2 = \{ 1 @ \};\n", "int s5(void) \{ return @; \}\n", "void s7(void) \{ if (@) ; \}\n", "void s10(void) \{ int z @; \}\n",
+    "int a2[@];\n", "@\n", "int s1(int x) \{ return x @; \}\n", "void s2(void) \{ for (;;) \{ break @; \} \}\n",
+    "void s3(void) \{ for (;;) \{ continue @; \} \}\n", "void s4(void) \{ l: goto l @; \}\n", "void s5(void) \{ do ; while (0) @ \}\n",
+    "int g(int @);\n", "int f(int, int);\nvoid s8(void) \{ f(1, `); \}\n", "int a = 1 \x01 2;\n", "int a = 1 \x7F 2;\n",
+    "#define C \x01\nint a = C;\n", "#define ID(x) x\nint a = ID(\x01);\n", "int a = \x01;\n", "\x01\n", "int a \x1B = 1;\n",
+    "int a = 1 # 2;\n", "int a = # ;\n", "#define H #\nint a = H;\n", "#define ID(x) x\nint a = ID(#);\n", "int a = 1 ## 2;\n",
+    "#define ID(x) x\nint a = ID(##);\n", "#define HH # ## #\nint a = HH;\n", "int x; # \n", "void f(void) \{ # ; \}\n", "int x %: 1;\n",
+    "int x %:%: 1;\n", "int a = 'x;\n", "int a = \"x;\n", "#define Q 'x\nint a = Q;\n", "#define Q \"x\nint a = Q;\n", "int a = 1 'x;\n",
+    "char *s = \"abc\n;\n", "void f(void) \{ 'a ; \}\n", "int a = '';\n", "int \\U00110000 = 1;\n", "int a = \\U00110000;\n",
+    "int \\U0010FFFF = 1;\n", "int a = \\U0010FFFF;\n", "int a = \\\\U00110000;\n", "#define X 1\nint a = X @;\n",
+    "#define XX 12345\nint a = XX @;\n", "#define TWO 1 + 2\nint a = TWO @;\n", "#define F(x) x\nint a = F(1) @;\n",
+    "#define FOO(x) x\nint a = FOO(1) @;\n", "#define F(x) x\nint a = F( 12345 ) @;\n", "#define G(x) (x)\nint a = G(1) @;\n",
+    "#define F(x) x\nint a = F(\n  1\n  ) @;\n", "#define X 1\nint f(void) \{ return X @; \}\n",
+    "#define X 1\nvoid f(void) \{ int x; x = X @ 2; \}\n", "#define X 1\nint a = X\n@;\n", "#define AT @\nint a = 1 AT;\n",
+    "#define X 1\n#define AT @\nint a = X AT;\n", "#define END 1 @\nint a = END;\n", "#define F(x) x\nint a = F(1 @);\n",
+    "#define F(x) x\n#define X 1\nint a = F(X) @;\n", "#define V int z\nvoid f(void) \{ V @; \}\n",
+    "#define F(x, y) x y\nint a = F(1, @);\n", "struct S \{ int a; @ \};\n", "struct S \{ int a @; \};\n", "enum E \{ A, @ \};\n",
+    "enum E \{ A @ \};\n", "int a[1 @];\n", "int b = (int @)1;\n", "void f(int x) \{ if (x @) ; \}\n",
+    "void f(int x) \{ switch (x) \{ case 1 @: ; \} \}\n", "int c = sizeof(@);\n", "void f(void) \{ while (@) ; \}\n",
+    "int d = 1 ? @ : 2;\n", "typedef int T @;\n", "void f(void) \{ int x = 1 @ \}\n", "int f(int a, @);\n",
+    "void f(void) \{ for (int i = 0 @; ;) ; \}\n", "struct S \{ int a : 1 @; \};\n", "int e = (1 @);\n", "void f(void) \{ @ \}\n",
+    "void f(void) \{ x: @ \}\n", "enum E \{ A = 1 @ \};\n", "void f(int x) \{ switch (x) \{ default @: ; \} \}\n",
+    "void f(int i) \{ for (i = 0 @; ;) ; \}\n", "void f(void) \{ for (;1 @;) ; \}\n", "void f(void) \{ for (;;1 @) ; \}\n",
+    "void f(int x) \{ switch (x) \{ case 1 ... 2 @: ; \} \}\n", "struct S \{ int a, @; \};\n",
+    "void f(void) \{ for (int i = 0, j @; ;) ; \}\n", "enum E \{ A, B @ \};\n",
+    "#define X 1\nvoid f(int x) \{ switch (x) \{ case X @: ; \} \}\n", "struct S \{ int @; \};\n", "__attribute__((@)) int x;\n",
+    "__attribute__((aligned(@))) int x;\n", "int x __attribute__((unused, @));\n", "__attribute__((deprecated(\"a\" @))) int x;\n",
+    "struct __attribute__((@)) S \{ int a; \};\n", "__attribute__((\x01)) int x;\n", "__attribute__((#)) int x;\n",
+    "#define Q \"\n__attribute__((Q)) int x;\n", "__attribute__((aligned((1 @)))) int x;\n", "__attribute__((aligned(1 + @))) int x;\n",
+    "__attribute__((unused @)) int x;\n", "__attribute__((aligned(1),@)) int x;\n", "__attribute__(( (@) )) int x;\n",
+    "__attribute__((deprecated(@))) int x;\n", "__attribute__((__section__(@))) void f(void);\n",
+    "__attribute__((deprecated(\"a\", @))) int x;\n", "__attribute__((enable_if(1, @))) void f(void);\n",
+    "__attribute__((section(\"a\", @))) int x;\n", "__attribute__((format(printf @))) void f(const char*, ...);\n",
+    "__attribute__((vec_type_hint(@))) void f(void);\n", "__attribute__((availability(@))) void f(void);\n",
+    "__attribute__((availability(macos, @))) void f(void);\n", "__attribute__((availability(macos, introduced=@))) void f(void);\n",
+    "__attribute__((availability(macos, message=@))) void f(void);\n",
+    "__attribute__((availability(macos, replacement=@))) void f(void);\n",
+    "__attribute__((availability(macos, introduced=10.4 @))) void f(void);\n",
+    "__attribute__((availability(macos, strict @))) void f(void);\n", "__attribute__((availability(macos @))) void f(void);\n",
+    "__attribute__((aligned)) int x @;\n", "const @ int x;\n", "void f(void) \{ const @ \}\n", "__attribute__((aligned)) @ int x;\n",
+    "struct S \{ const @; \};\n", "int a = sizeof(const @);\n", "int b = (const @)1;\n", "typeof(const @) x;\n", "void f(const @);\n",
+    "struct T \{ int a; \}; int a = __builtin_offsetof(const @, a);\n", "int a = __builtin_types_compatible_p(int, const @);\n",
+    "int f(a) const @ int a; \{ return a; \}\n", "#define F(a) a\n#define O F(\nint x = O 1) @\n",
+    "#define F(a) a\n#define O F(\n#define P O\nint x = P 1) @\n", "#define F(a) a\n#define O(b) F(b\nint x = O(1)) @\n",
+    "#define F(a) a\n#define O F(\nvoid f(void) \{ int x = O 1) @ \}\n", "#define F(a) a\n#define OBJ F(1)\nint x = OBJ @\n",
+    "#define F(a) a\n#define G(a) F(a)\nint x = G(1) @\n", "struct S \{ int a; \} @\n", "union U \{ int a; \} @\n", "enum E \{ A \} @\n",
+    "void f(void) \{ struct S \{ int a; \} @ \}\n", "struct T \{ struct S \{ int a; \} @ \};\n",
+    "struct S \{ int a; \} __attribute__((packed)) @\n", "typedef struct \{ int a; \} @\n", "int a = sizeof(struct \{ int a; \} @);\n",
+    "void f(struct S \{ int a; \} @);\n", "int b = (enum \{ A \} @)1;\n", "_Static_assert(1, \"x\") @\n",
+    "void f(void) \{ _Static_assert(1, \"x\") @ \}\n", "struct T \{ _Static_assert(1, \"x\") @ \};\n", "_Static_assert(1 @, \"x\");\n",
+    "void f(void) \{ __asm__(\"nop\") @ \}\n", "void f(void) \{ __asm__ volatile (\"nop\" : : ) @ \}\n", "int f(void) @\n",
+    "void g(void) \{ \} int f(int a) @\n", "typedef int f(void) @\n", "extern int f(int) @\n", "int f(void) __attribute__((noinline)) @\n",
+    "int (*f(void))(void) @\n", "int f(a) @ int a; \{ return a; \}\n", "int f(a) int a; @ \{ return a; \}\n",
+    "int f(a, b) int a; @ int b; \{ return a; \}\n", "int f(void) asm(\"g\") @\n", "int x, f(void) @\n",
+    "void g(void) \{ int f(void) @ \}\n", "struct S \{ int a; \} const @\n", "void f(void) \{ asm goto (\"nop\" : : : : l); l: ; @ \}\n",
+    "void f(void) \{ asm goto (\"nop\" : : : : l @); l: ; \}\n", "void f(void) \{ asm goto (\"nop\" : : : : @); l: ; \}\n",
+    "void f(void) \{ asm goto (\"nop\" : : : : l) @ l: ; \}\n", "void f(void) \{ asm goto (\"nop\" : : : : l, m); l: m: ; \}\n",
+    "void f(void) \{ asm volatile goto inline (\"nop\" : : : : l); l: ; \}\n", "void f(void) \{ asm goto (\"nop\"); \}\n",
+    "void f(void) \{ asm goto (\"nop\" : : : : l); l: ; \}\nvoid g(void) \{ _Atomic(int) x; \}\n",
+    "struct S \{ int a; \} s; int b = s.@;\n", "struct S \{ int a; \} *p; int b = p->@;\n",
+    "struct S \{ int a; \}; int c = __builtin_offsetof(struct S, @);\n",
+    "struct S \{ int a; \}; int c = __builtin_offsetof(struct S, a.@);\n",
+    "struct S \{ int a; \}; int c = __builtin_offsetof(struct S @, a);\n", "void f(void) \{ goto @; \}\n",
+    "void f(void *q) \{ goto *@; \}\n", "void f(void *q) \{ goto *q @ \}\n", "struct S \{ int a; \} s = \{ .@ = 1 \};\n",
+    "struct S \{ int a; \} s = \{ .a @ 1 \};\n", "int f(a, @) int a; \{ return a; \}\n",
+    "void g(void) \{ int x; __asm__(\"nop\" : [@] \"=r\" (x)); \}\n", "void g(void) \{ int x; __asm__(\"nop\" : \"=r\" @ (x)); \}\n",
+    "void g(void) \{ int x; __asm__(\"nop\" : [o] @ \"=r\" (x)); \}\n", "void g(void) \{ __asm__(\"nop\" : : : @); \}\n",
+    "void g(void) \{ __asm__(\"nop\" ::: \"memory\", @); \}\n", "void g(void) \{ __asm__ @ (\"nop\"); \}\n",
+    "void g(void) \{ __asm__ volatile (@); \}\n", "_Static_assert(1, @);\n", "int x asm(@);\n",
+    "struct S \{ int a; \}; int c = __builtin_offsetof(@, a);\n", "int x = __builtin_types_compatible_p(int, @);\n",
+    "int x = __builtin_types_compatible_p(int @, int);\n", "__attribute__ @ int x;\n", "__attribute__(@) int x;\n",
+    "__attribute__((vec_type_hint(int @))) void f(void);\n", "struct @ x;\n", "union @ \{ int a; \} u;\n", "enum @ \{ A \} e;\n",
+    "void f(int (@));\n", "int a = sizeof(int (@));\n", "void f(int (*)(@));\n", "__asm__(@);\n", "__asm__ @ (\"nop\");\n",
+    "__asm__(\"nop\" @);\n", "__asm__(\"nop\") @\n", "__asm__(L\"nop\" @);\n", "__asm__ inline(\"\");\n", "__asm__ goto(\"\");\n",
+    "__asm__(\"nop\");\n", "")
+
+// the rows `test_c_parse_unit.das` builds by interpolation - the record nesting bound and long
+// chains - built the same way
+def private built_rows() : array<string> {
+    return <- [
+        "{repeat("struct\{", 256)}int x;{repeat("\}a;", 256)}", "{repeat("struct\{", 257)}int x;{repeat("\}a;", 257)}",
+        "{repeat("struct\{int(*f)(", 127)}int{repeat(");\}", 127)}s;", "{repeat("struct\{int(*f)(", 128)}int{repeat(");\}", 128)}s;",
+        "{repeat("struct\{int f(", 128)}int{repeat(");\}", 128)}s;", "{repeat("struct\{", 3000)}",
+        "{repeat("union\{struct\{int(*f)(", 3000)}", "{repeat("enum\{A=sizeof(struct\{", 3000)}"]
+}
+
+// the rows whose LR reading still differs from the RD parser's: the test asserts each still differs
+let private PENDING = fixed_array(
+    "int f(a) int a[*]; \{\}", "int f(void) @\n", "void g(void) \{ \} int f(int a) @\n", "typedef int f(void) @\n",
+    "extern int f(int) @\n", "int f(void) __attribute__((noinline)) @\n", "int (*f(void))(void) @\n",
+    "int f(a) @ int a; \{ return a; \}\n", "struct S \{ int a; \}; int c = __builtin_offsetof(struct S @, a);\n",
+    "struct S \{ int a; \} s = \{ .@ = 1 \};\n", "struct S \{ int a; \} s = \{ .a @ 1 \};\n",
+    "void g(void) \{ int x; __asm__(\"nop\" : [o] @ \"=r\" (x)); \}\n",
+    "void g(void) \{ __asm__(\"nop\" ::: \"memory\", @); \}\n", "void g(void) \{ __asm__ volatile (@); \}\n", "int x asm(@);\n",
+    "int x = __builtin_types_compatible_p(int @, int);\n", "void f(int (@));\n", "int a = sizeof(int (@));\n")
+
+// the typedef-name table over every identifier of the unit: `1` where it binds a typedef name
+def private table_of(p : CParser) : string {
+    return build_string() $(var w) {
+        for (tok in p.unit.toks) {
+            if (tok.kind == int(CTok.IDENTIFIER)) {
+                w |> write(c_is_typedef(p, tok.sym) ? "1" : "0")
+            }
+        }
+    }
+}
+
+// the unit read by the RD parser (`lr` false) or the LR grammar: its tree, the table and the side
+// tables, or the first error and the side tables
+def private unit_dump(var p : CLrParser; lr : bool) : string {
+    let u = lr ? c_lr_unit(p) : c_unit(p.lexer.cp)
+    let side = c_side_dump(p.lexer.cp)
+    return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "{c_tree_dump(p.lexer.cp.ast, u)}\ntable={table_of(p.lexer.cp)}\n{side}"
+}
+
+// the unit `text` read as text named `t.c` with `T` a typedef name
+def private text_unit(text : string; lr : bool) : string {
+    var p : CLrParser
+    c_parser_open_text(p.lexer.cp, text, "t.c")
+    c_declare(p.lexer.cp, c_symbol(p.lexer.cp.unit, "T"), CBinding.TYPEDEF)
+    return unit_dump(p, lr)
+}
+
+// the unit `text` read through the preprocessor as `main.c`
+def private source_unit(text : string; lr : bool) : string {
+    var mem = new PpMemoryProvider()
+    mem->add("main.c", text)
+    var p : CLrParser
+    c_parser_open_source(p.lexer.cp, mem, "main.c", array<string>(), array<string>())
+    return unit_dump(p, lr)
+}
+
+// one row compared: counted, logged when it differs, asserted equal unless pending
+def private compare_row(t : T?; text, rd, lr : string; var counts : int3&) {
+    let pending = PENDING |> has_value(text)
+    if (rd == lr) {
+        counts.x += starts_with(rd, "error: ") ? 0 : 1
+        counts.y += starts_with(rd, "error: ") ? 1 : 0
+        t |> success(!pending, "pending row now equal: {text}")
+        return
+    }
+    counts.z++
+    to_log(LOG_INFO, "S8-UNIT-DIFF {slice(text, 0, 200)}\n  rd: {slice(replace(rd, "\n", " | "), 0, 400)}\n  lr: {slice(replace(lr, "\n", " | "), 0, 400)}\n")
+    t |> success(pending, "{text}\n  rd: {rd}\n  lr: {lr}")
+}
+
+[test(description = "every literal unit input of test_c_parse_unit.das and the rows it builds by interpolation: the LR unit entry's tree, typedef-name table, side tables and error equal the RD parser's, but the rows listed pending, which still differ")]
+def test_lr_unit_equals_rd(t : T?) {
+    var counts = int3(0)
+    var inscope built <- built_rows()
+    for (text in TEXT_ROWS) {
+        compare_row(t, text, text_unit(text, false), text_unit(text, true), counts)
+    }
+    for (text in built) {
+        compare_row(t, text, text_unit(text, false), text_unit(text, true), counts)
+    }
+    for (text in SOURCE_ROWS) {
+        compare_row(t, text, source_unit(text, false), source_unit(text, true), counts)
+    }
+    let total = length(TEXT_ROWS) + length(built) + length(SOURCE_ROWS)
+    to_log(LOG_INFO, "S8-COUNT unit {counts.x + counts.y}/{total} accepted={counts.x} refused={counts.y} differ={counts.z}\n")
+}
