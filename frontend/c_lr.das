@@ -2031,6 +2031,10 @@ def private lead_or_end(var lx : CLrLexer; t : int; var more : bool&) : bool {
         lx.unary_end = false
         return false
     }
+    let top = length(lx.nest) - 1
+    if (top >= 0 && lx.nest[top].kind == CLrNest.DECL && lx.nest[top].part == CLrItem.START && lx.nest[top].specs) {
+        specs_end(lx, t, tk.kind, true)
+    }
     lx.tok = CLrToken(kind = tk.kind, line = tk.line, col = tk.col, index = t, node = -1)
     lx.at_end = true
     more = false

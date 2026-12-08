@@ -617,7 +617,7 @@ let private PREFIX_ROWS = fixed_array(
     "int f(void) \{ if (1)", "int f(void) \{ \{", "int f(void) \{ while (1)", "int f(void) \{ x:", "int f(void) \{ do",
     "int f(void) \{ for (;;)", "int f(void) \{ switch (1) case 1:", "int f(void) \{ if (1) ; else", "int f(void) \{ return",
     "int f(void) \{ x =", "int f(void) \{ do x; while (1",
-    "int f(void) \{ int g", "int f(void) \{ int i = 0; int g(int *p)", "int f(void) \{ int a[] = \{", "int f(void) \{ struct S \{ int a")
+    "int f(void) \{ int g", "int f(void) \{ int i = 0; int g(int *p)", "int f(void) \{ int a[] = \{", "int f(void) \{ struct S \{ int a", "typedef", "static", "const", "typedef int", "int f(void) \{ typedef")
 
 // `text` read as a prefix by the RD parser or the LR grammar, in `decls`' form
 def private prefix_decls(text : string; lr : bool) : string {
