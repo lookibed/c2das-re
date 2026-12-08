@@ -35,6 +35,7 @@ review-md    fast   the REVIEW.das gates of every folder the diff touches
 pp-oracle    fast   the token oracle's fast set, `compare/pp/run.das -- --pp6 --fast` (the fixtures, the own headers, c-testsuite, fetched by its fetch.sh, and the oracle's fixture lists): no unit differs from clang -E, every clang/gcc disagreement where the preprocessor gives gcc's answer is listed in compare/pp/implementation_defined.txt with its difference
 criteria     fast   a report: the readability criteria of metrics/criteria_linux.json, the delta against the base's and the sample's freshness; red only when the capture is missing or unreadable
 pp-oracle-full lane the token oracle's full set, `--pp6 --full` (the fast set, gcc-torture, Lua, PureDOOM, chibicc, the Rust checkout's projects, every list of compare/pp/corpus/), each corpus fetched by its fetch.sh first, every list line naming a unit of the set (--check-lists); budget 1800 s
+parser-ab    lane   the RD parser and the LR grammar over one preprocessing per unit, `compare/parse/ab.das -- --quiet --corpus <c>` for fixtures, c-testsuite and gcc-torture, each fetched first and run 200 units to a das process: every unit's tree, end cursor, typedef table, side tables, error and prefix alike; budget 3600 s
 tests        lane   every dastest suite, --jobs N at once (default 4): probes/, dasCRuntime/tests, c_runtime/tests, frontend/tests, frontend/include/tests, converter/tests, lua/tests, chibicc/tests, perf/tests, ports/tests, metrics/tests, compare/tests, doom/tests, tests/
 TABLE
             exit 0 ;;
@@ -140,6 +141,27 @@ gate_pp_oracle_full() {
         "$f" >/dev/null || { fail pp-oracle-full "$f cannot fetch its corpus at the VERSIONS.md pin"; return 1; }
     done
     pp_oracle_run pp-oracle-full 1800 --full
+}
+# the parser A/B lane: each corpus in a das process of its own under one budget, every unit that is
+# not EQUAL and each corpus's summary printed
+gate_parser_ab() {
+    local c f n from out rc=0 crc deadline=$((SECONDS + 3600))
+    for f in suites/c_testsuite/fetch.sh suites/gcc_torture/fetch.sh; do
+        "$f" >/dev/null || { fail parser-ab "$f cannot fetch its corpus at the VERSIONS.md pin"; return 1; }
+    done
+    for c in fixtures c-testsuite gcc-torture; do
+        [ $SECONDS -lt $deadline ] || { fail parser-ab "the run passed its 3600 s budget before corpus $c"; return 1; }
+        n=$(DAS_LOG_LEVEL=warning das compare/parse/ab.das -- --corpus "$c" --print-count 2>/dev/null | tail -1)
+        case "$n" in ""|*[!0-9]*) fail parser-ab "compare/parse/ab.das cannot count corpus $c"; return 1 ;; esac
+        # a process per slice of 200 units: one over a whole corpus holds every unit's heap past 3 GB
+        for ((from = 0; from < n; from += 200)); do
+            [ $SECONDS -lt $deadline ] || { fail parser-ab "the run passed its 3600 s budget in corpus $c"; return 1; }
+            out=$(timeout $((deadline - SECONDS)) bash -c '. scripts/env.sh; das compare/parse/ab.das -- --quiet --corpus "$1" --from "$2" --count 200' _ "$c" "$from" 2>&1); crc=$?
+            echo "$out" | grep -v '^\[I\]'
+            [ $crc = 0 ] || rc=1
+        done
+    done
+    [ $rc = 0 ] && pass parser-ab || fail parser-ab "a unit reads differently under the RD parser and the LR grammar, a corpus is missing or empty, or the run passed its 3600 s budget"
 }
 # the token oracle over a set under a time budget in seconds, each corpus in a das process of its
 # own (one process over every corpus holds each unit's heap to the end and passes 4 GB): each
@@ -283,5 +305,6 @@ done
 if [ $red = 0 ] && { [ $full = 1 ] || [ ${#only[@]} -gt 0 ]; }; then
     wants tests && { gate_tests || red=1; }
     wants pp-oracle-full && { gate_pp_oracle_full || red=1; }
+    wants parser-ab && { gate_parser_ab || red=1; }
 fi
 [ $red = 0 ] && echo "preflight: green" || { echo "preflight: red"; exit 1; }

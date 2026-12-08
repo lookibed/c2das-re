@@ -216,6 +216,11 @@ so a run of closers closes a nest from the inside out: `END_RPAREN` after a para
 `END_CUT` after a conditional's `?`, else `END_OPERAND` where an operand is expected - unless a
 unary operator or a cast's type name waits for it (`CLrLexer.unary_end`, `in_cast`), where the RD
 parser reads a cast expression and refuses the end - else the first of `)`, `]`, `}`, `;` expected.
+Where a block item is due (`}` and a statement keyword both expected) the end is the block's `}`, as
+the RD parser's `compound` stops at the end; where a statement alone is due (a substatement, a
+label's) it is a `;`, the null statement the RD parser's `statement` makes there, ending before the
+end; after `do`'s statement it is `END_CUT`, the open `do` the RD parser returns as a `FOR` node
+holding that statement. Each answer is a token the driver reads past, so no refusal repeats.
 `END_OPERAND` is the empty open call `cut_operands` makes; a binary operator over one makes no
 node but puts its left operand first in the call (`c_lr_binary`), so the operands waiting on their
 operators gather in one open call as in the RD parser, and `END_CUT` makes the call over the

@@ -33,6 +33,15 @@ the meaning of the program is left to it (section 3).
   exit 1, never an empty set. Exit 0 when the parser refused no unit and every difference has a
   named cause. It states the context stack the parser needs (`options
   stack`, `frontend/ARCHITECTURE_PARSER.md` section 19) and room for the reductions' recursion.
+- `parser_ab.das` - the parser A/B comparison (section 8): a unit read by the RD parser and by the
+  LR grammar (`ab_unit`), the two readings' class (`ab_class`, `ab_compare`), a corpus's totals and
+  summary (`AbTotals`, `ab_summary`, `ab_bad`), the corpora (`ab_corpus_units`) and the command
+  line's run (`AbArgs`, `run_parser_ab`). It starts no process.
+- `ab.das` - its command line, from the repository root with `das`: `--corpus fixtures|c-testsuite|gcc-torture`
+  (repeatable), units named after the flags, `--quiet` (only the units whose readings differ),
+  `--from N --count M` (a slice of each corpus's sorted units), `--print-count` (each corpus's unit
+  count, nothing compared). Exit 1 on any difference, an unknown corpus or a missing folder. The
+  preflight lane `parser-ab` runs it a slice of 200 units to a process.
 - `fixtures/` - a unit per construct family, each with the verdict the tests expect:
   `expressions.c` (every expression form, as file-scope initializers), `types.c` (type names,
   declarators, storage classes), `typedefs.c` (the typedef table's effect), `static_assert.c`,
@@ -45,7 +54,7 @@ the meaning of the program is left to it (section 3).
   `causes.c` (a builtin and a merged redeclaration, `differs` by named causes only);
   `refused.c` (`construct refused`); `imaginary.c` (a GNU imaginary constant, an `imaginary` leaf on both sides, `same`);
   `clang_refuses.c` (`clang refused`).
-- The tests are `compare/tests/test_parse_oracle.das`.
+- The tests are `compare/tests/test_parse_oracle.das` and `compare/tests/test_parser_ab.das`.
 
 ## 2. Places {#places}
 
@@ -231,3 +240,20 @@ Any other difference on such a line has no cause and counts as unnamed. A differ
 cause is the only kind that lets the walk go on past its line, and its line names the same entity
 on both sides, so a named cause never stops the comparison of the lines after it.
 
+
+## 8. The parser A/B comparison {#parser-ab}
+
+Dumper C reads a unit with the parser `C2DAS_PARSER` names (`frontend/ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch`),
+and the LR grammar replaces the RD parser only when both read every unit alike. `ab_unit` opens the
+unit as `dumper_c_tu` opens it - the linux predefines, the own headers searched as system ones, the
+features table, the file's folder its program root and `file_macro_map` over it - once per parser,
+and compares the two token streams first: a difference there is the unit's difference, since each
+parser must read the same tokens. Each reading is the tree's `c_tree_dump` (or the error, whose text
+holds its `file:line:col`), the end cursor, the typedef-name table over every identifier, the scope
+binding count and `c_side_dump`; after an error, the prefix `c_parse_prefix` re-reads by the same
+parser, as `c_ir_unit_error` re-reads it, its tree appended. A unit is `EQUAL`, `DIFF` (both read
+it, the texts differ), `RD-REFUSES-ONLY`, `LR-REFUSES-ONLY`, `BOTH-REFUSE-SAME`,
+`BOTH-REFUSE-DIFFERENT`, or `PP-FAILS` when the preprocessing reports an error - its readings still
+compared, and a difference there still fails the run. The summary prints listed = compared +
+PP-FAILS and every class's count, so no unit passes by not being read. A corpus is read a slice to
+a process: one process over a whole corpus keeps every unit's heap to its end.

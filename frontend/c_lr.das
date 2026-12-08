@@ -334,7 +334,7 @@ def private levels_at(var lx : CLrLexer; t, k, prev : int) : int {
             n++
         }
         lx.nest[length(lx.nest) - 1].part = part
-    } elif (slot == CLrSlot.ASSIGN || slot == CLrSlot.ELSE || slot == CLrSlot.CONSTANT) {
+    } elif ((slot == CLrSlot.ASSIGN && !(k == int(CTok.RPAREN) && prev == int(CTok.LPAREN))) || slot == CLrSlot.ELSE || slot == CLrSlot.CONSTANT) {
         n++
     } elif (slot == CLrSlot.VALUE && k != int(CTok.LBRACE)) {
         n++
@@ -2473,6 +2473,8 @@ let private PREFIX_CLOSERS = fixed_array(("RPAREN", int(CTok.RPAREN)), ("RBRACKE
 def private prefix_closer(lx : CLrLexer; names : table<string; bool>) : int {
     return int(CLrTok.END_RPAREN) if (key_exists(names, "END_RPAREN"))
     return int(CLrTok.END_CUT) if (key_exists(names, "END_CUT"))
+    return int(CTok.RBRACE) if (key_exists(names, "RBRACE") && key_exists(names, "RETURN"))
+    return int(CTok.SEMI) if (key_exists(names, "RETURN"))
     if (key_exists(names, "IDENTIFIER") && key_exists(names, "INT_CONSTANT")) {
         return lx.unary_end || in_cast(lx) ? -1 : int(CLrTok.END_OPERAND)
     }
@@ -2532,6 +2534,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         let closer = prefix_closer(p.lexer, names)
         return BisonAnswer(kind = closer) if (closer >= 0)
     }
+    names |> erase("END_CUT")
     let idx = r.term == r.eof ? p.lexer.cp.last : p.lexer.tok.index
     let tk = p.lexer.cp.unit.toks[idx]
     var what = ""

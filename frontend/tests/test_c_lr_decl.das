@@ -612,7 +612,12 @@ let private PREFIX_ROWS = fixed_array(
     "struct S \{ int a : 3", "int x = \{ .a =", "int x = a.", "int x = a->", "_Static_assert(1",
     "int x = sizeof(", "int x = ++", "int x = a++", "int x = !a +", "int x = a = b +", "int x = (int)a +", "int (*fp)(int,",
     "int a[2][3", "int x = \{ \{1, 2\},", "typedef int T; T x = (T)", "int x = (int *", "int x = (int (*)(int)",
-    "int x = \{ [1", "int x = \{ \{ [1", "int x = \{ .a", "int x = \{ [1][2", "int x = \{ [1 ... 2")
+    "int x = \{ [1", "int x = \{ \{ [1", "int x = \{ .a", "int x = \{ [1][2", "int x = \{ [1 ... 2",
+    "int f(void) \{", "int f(void) \{ int i;", "int f(void) \{ i;", "int f(void) \{ int i; i = 1;", "int f(void) \{ if (1) \{\}",
+    "int f(void) \{ if (1)", "int f(void) \{ \{", "int f(void) \{ while (1)", "int f(void) \{ x:", "int f(void) \{ do",
+    "int f(void) \{ for (;;)", "int f(void) \{ switch (1) case 1:", "int f(void) \{ if (1) ; else", "int f(void) \{ return",
+    "int f(void) \{ x =", "int f(void) \{ do x; while (1",
+    "int f(void) \{ int g", "int f(void) \{ int i = 0; int g(int *p)", "int f(void) \{ int a[] = \{", "int f(void) \{ struct S \{ int a")
 
 // `text` read as a prefix by the RD parser or the LR grammar, in `decls`' form
 def private prefix_decls(text : string; lr : bool) : string {

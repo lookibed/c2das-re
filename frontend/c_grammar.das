@@ -17,7 +17,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("start", "TYPE_START type_name") <| $(t : CLrToken; v : int) => v
     rule("start", "DECL_START declaration") <| $(t : CLrToken; v : int) => v
     rule("start", "STMT_START statement") <| $(t : CLrToken; v : int) => v
-    rule("statement", "SEMI") <| $(t : CLrToken) => c_lr_node(p.lexer.cp, CNode.NULL_STMT, t.index)
+    rule("statement", "SEMI") <| $(t : CLrToken) => c_lr_closed(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.NULL_STMT, t.index), t)
     rule("statement", "expr SEMI") <| $(e : int; t : CLrToken) => c_lr_node(p.lexer.cp, CNode.EXPR_STMT, c_lr_start(p.lexer.cp, e), 0, e)
     rule("statement", "GOTO IDENTIFIER SEMI") <| $(k : CLrToken; n : CLrToken; t : CLrToken) => c_lr_ends(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.GOTO, k.index, 0, p.lexer.cp.unit.toks[n.index].sym), n.index)
     rule("statement", "GOTO TYPEDEF_NAME SEMI") <| $(k : CLrToken; n : CLrToken; t : CLrToken) => c_lr_ends(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.GOTO, k.index, 0, p.lexer.cp.unit.toks[n.index].sym), n.index)
@@ -37,6 +37,11 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
             bison_refuse(p, p.lexer.cp.err)
         }
         return c_lr_closed(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.DO, k.index, 0, s, e), r)
+    }
+    rule("statement", "DO statement END_CUT") <| $(k : CLrToken; s : int; e : CLrToken) : int {
+        let n = c_lr_node(p.lexer.cp, CNode.FOR, k.index)
+        p.lexer.cp.ast.nodes[n].d = s
+        return c_lr_closed(p.lexer.cp, n, e)
     }
     rule("statement", "LABEL_NAME COLON statement") <| $(n : CLrToken; c : CLrToken; s : int) => c_lr_closed(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.LABEL, n.index, 0, p.lexer.cp.unit.toks[n.index].sym, s), c)
     rule("statement", "FOR LPAREN for_part for_part for_step statement") <| $(k : CLrToken; l : CLrToken; i : int; c : int; e : int; s : int) : int {
