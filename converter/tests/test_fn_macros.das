@@ -289,3 +289,40 @@ def test_identity_over_cast(t : T?) {
         }
     }
 }
+
+// the times `what` occurs in `text`
+def private count_of(text, what : string) : int {
+    var n = 0
+    var at = find(text, what)
+    while (at >= 0) {
+        n++
+        at = find(text, what, at + length(what))
+    }
+    return n
+}
+
+[test(description = "statement macros whose body is a case, a default or a label (`case n: return v`, `l: s`): Dumper C numbers each one's site and lists its macro as Dumper A does, the marker statement carrying no use, and the argument copies under the statement keep their marks - the macro table and every declaration of both dumpers' C-IR alike", timeout = 1200)]
+def test_label_statement_macros(t : T?) {
+    var dir_error : string
+    let out = create_temp_directory("c2das_label_macros", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    let c_path = path_join(out, "label_macros.c")
+    fwrite(c_path, "#define BARRIER() __asm__ volatile(\"\")\n#define CASE_RET(n, v) case n: return v\n#define LABEL_STMT(l, s) l: s\n#define CASE_INC(n) case n: x++\n#define DEF_ZERO() default: x = 0\n#define CASE2(a, b) case a: case b: x += 2\nint x;\nint f(int c) \{\n    BARRIER();\n    switch (c) \{\n    CASE_RET(1, 10);\n    CASE_INC(2);\n    CASE2(5, 6);\n    DEF_ZERO();\n    \}\n    LABEL_STMT(out, x--);\n    if (c > 100) goto out;\n    return x;\n\}\nint main(void) \{ return f(3) == -1 ? 0 : 1; \}\n")
+    var texts : array<string>
+    texts |> reserve(2)
+    for (dumper in ["a", "c"]) {
+        let conv <- convert(c_path, path_join(out, dumper), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+        t |> equal(conv.ok, true, conv.error)
+        var json_error : string
+        var js = read_json(conv.cir_text, json_error)
+        t |> equal(json_error, "", dumper)
+        texts |> push("{write_json(js?["macros"])}\n{write_json(js?["decls"])}")
+        delete_json(js)
+    }
+    t |> equal(texts[1], texts[0])
+    t |> equal(count_of(texts[1], "\"macro_args\""), 2, texts[1])
+    t |> success(find(texts[1], "\"name\" : \"CASE_RET\"") >= 0 && find(texts[1], "\"name\" : \"LABEL_STMT\"") >= 0, texts[1])
+}

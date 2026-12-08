@@ -1200,6 +1200,7 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
     } elif (n.kind == CNode.STATIC_ASSERT) {
         return static_assertion(r, p, n)
     } elif (n.kind == CNode.LABEL || n.kind == CNode.CASE || n.kind == CNode.DEFAULT) {
+        let markers = length(into)
         if (n.kind == CNode.LABEL) {
             let labelled = fallthrough_name(p, n.d)
             if (labelled >= 0) {
@@ -1211,6 +1212,9 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
             into |> push(new CirStmt(s = "default", loc = at))
         } elif (!case_marker(r, p, n, at, into)) {
             return false
+        }
+        if (length(into) > markers) {
+            c_macros_stmt(r, p, s, into[length(into) - 1])
         }
         let sub = n.kind == CNode.LABEL ? n.b : n.kind == CNode.DEFAULT ? n.a : n.c
         if (sub < 0) {
