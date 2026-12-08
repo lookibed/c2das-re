@@ -67,7 +67,7 @@ def test_checks(t : T?) {
     }
     let native = native_run(default_clang(), ["-w", "-funsigned-char"], FIXTURE, path_join(work_root, "native"), 60.0)
     for (tier in ["interp", "jit", "exe", "aot"]) {
-        t |> run("under {tier} both modes print what the native build prints; one past the array panics checked and reads the next field unchecked") @(t : T?) {
+        t |> run("under {tier} both modes print what the native build prints; one past the array panics checked, exiting 254, and reads the next field unchecked") @(t : T?) {
             t |> success(native.built, native.output)
             var rc : int
             for (name in ["safe", "off"]) {
@@ -75,8 +75,11 @@ def test_checks(t : T?) {
                 t |> equal(ran(das_path, tier, name, array<string>(), rc), native.output, name)
                 t |> equal(rc, native.rc, name)
             }
+            // the panic exits 254 (`DAS_PANIC_EXIT_CODE`) on every tier: the AOT host destroys the
+            // context, so the runtime's atexit audit finds the `crt` module registry shut down
             let checked = ran(safe.das_path, tier, "safe_past", array<string>("4"), rc)
-            t |> success(rc != 0 && checked |> contains("index out of range"), "rc {rc}: {checked}")
+            t |> equal(rc, 254, checked)
+            t |> success(checked |> contains("index out of range") && !(checked |> contains("g_envTotal")), checked)
             let unchecked = ran(off.das_path, tier, "off_past", array<string>("4"), rc)
             t |> equal(rc, 0, unchecked)
             t |> success(unchecked |> starts_with("at 4 = 77\nsum 84\n"), unchecked)

@@ -96,9 +96,12 @@ def aot_binary(das_path, work_dir : string) : string => path_join(path_join(work
 //! The AOT host's C++ source for the context of `das_path`: it hands its command line to the
 //! runtime (`das::setCommandLineArguments`, as `daslang` and an `-exe` binary do), so the program
 //! reads its arguments after `--` (`get_user_args`), then creates the context, runs `main` inside
-//! the context's `runWithCatch` and returns its code; an unhandled exception prints `EXCEPTION:
-//! <text>` on stderr and exits -2 (254), daslang's `DAS_PANIC_EXIT_CODE`, as `daslang` and an `-exe`
-//! binary do, where it would otherwise trap.
+//! the context's `runWithCatch`, destroys the context and returns `main`'s code; an unhandled
+//! exception prints `EXCEPTION: <text>` on stderr, destroys the context and exits -2 (254),
+//! daslang's `DAS_PANIC_EXIT_CODE`, as `daslang` and an `-exe` binary do, where it would otherwise
+//! trap. A context that links C++ modules (`crt`) initializes the module registry and its
+//! destruction shuts it down; left alive at exit, the runtime's atexit audit reads the registry as
+//! unbalanced and ends the process with 1 in place of 254.
 def aot_host_source(das_path : string) : string {
     let prefix = bare_ident_of(file_stem(das_path))
     return build_string() $(var w) {
@@ -106,11 +109,12 @@ def aot_host_source(das_path : string) : string {
         w |> write("namespace das \{ void setCommandLineArguments(int argc, char * argv[]); \}\n")
         w |> write("int main(int argc, char * argv[]) \{\n    das::setCommandLineArguments(argc, argv);\n")
         w |> write("    {prefix}_ctx * ctx = {prefix}_create();\n    if (!ctx) return 125;\n")
-        // the generated context class derives from das::Context alone, so the handle is one
+        // the generated context class derives from das::Context, after the empty `StandaloneModuleScope` when it
+        // links C++ modules, so the handle is one
         w |> write("    das::Context * context = (das::Context *) ctx;\n    int rc = 0;\n")
         w |> write("    if (!context->runWithCatch([&]() \{ rc = {prefix}_main(ctx); \})) \{\n")
         w |> write("        const char * text = context->getException();\n")
-        w |> write("        fprintf(stderr, \"EXCEPTION: %s\\n\", text ? text : \"unknown\");\n        return -2;\n    \}\n")
+        w |> write("        fprintf(stderr, \"EXCEPTION: %s\\n\", text ? text : \"unknown\");\n        {prefix}_destroy(ctx);\n        return -2;\n    \}\n")
         w |> write("    {prefix}_destroy(ctx);\n    return rc;\n\}\n")
     }
 }

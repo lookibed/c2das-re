@@ -30,10 +30,13 @@ it writes land there; the build steps run in the caller's folder, and the module
 folders and the binary are made absolute for that run, the module folders in the build too (an
 `exe` binary loads a module from the folder its build named). An unhandled exception exits -2 (254, daslang's `DAS_PANIC_EXIT_CODE`) with `EXCEPTION:
 <text>` on every compiled tier, as under `daslang`: the `-exe` binary's entry runs `main` inside the context's
-`runWithCatch`, and the AOT host does the same around `<stem>_main` and prints the text on
-stderr, since a context called with no catch frame reports the exception and raises SIGTRAP,
-which a bare spawn reads as exit code 5 (the generated context class derives from `das::Context` alone, so the host
-reads the handle as one).
+`runWithCatch`, and the AOT host does the same around `<stem>_main`, prints the text on
+stderr and destroys the context before it exits, since the destruction of a context that links
+C++ modules (`crt`) shuts down the module registry its construction initialized, and a registry
+alive at exit makes the runtime's atexit audit end the process with 1 (`[daslang atexit] FATAL:
+g_envTotal=1`) in place of 254; and a context called with no catch frame reports the exception and raises SIGTRAP,
+which a bare spawn reads as exit code 5 (the generated context class derives from `das::Context`, after the empty `StandaloneModuleScope` when it
+links C++ modules, so the host reads the handle as one).
 
 ### The build and its reuse {#build-reuse}
 
