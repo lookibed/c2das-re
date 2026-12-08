@@ -235,14 +235,7 @@ def private built_rows() : array<string> {
 }
 
 // the rows whose LR reading still differs from the RD parser's: the test asserts each still differs
-let private PENDING = fixed_array(
-    "int f(a) int a[*]; \{\}", "int f(void) @\n", "void g(void) \{ \} int f(int a) @\n", "typedef int f(void) @\n",
-    "extern int f(int) @\n", "int f(void) __attribute__((noinline)) @\n", "int (*f(void))(void) @\n",
-    "int f(a) @ int a; \{ return a; \}\n", "struct S \{ int a; \}; int c = __builtin_offsetof(struct S @, a);\n",
-    "struct S \{ int a; \} s = \{ .@ = 1 \};\n", "struct S \{ int a; \} s = \{ .a @ 1 \};\n",
-    "void g(void) \{ int x; __asm__(\"nop\" : [o] @ \"=r\" (x)); \}\n",
-    "void g(void) \{ __asm__(\"nop\" ::: \"memory\", @); \}\n", "void g(void) \{ __asm__ volatile (@); \}\n", "int x asm(@);\n",
-    "int x = __builtin_types_compatible_p(int @, int);\n", "void f(int (@));\n", "int a = sizeof(int (@));\n")
+let private PENDING : array<string>
 
 // the typedef-name table over every identifier of the unit: `1` where it binds a typedef name
 def private table_of(p : CParser) : string {

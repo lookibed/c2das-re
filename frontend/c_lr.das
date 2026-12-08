@@ -107,6 +107,7 @@ enum CLrTok {
     ASM_QUAL = 423
     LABEL_ATTRIBUTE = 424
     LABELS_COLON = 425
+    BAD_BODY = 426  //!< a bad byte right after an external declaration's first declarator, where a function body may be due
     FOR = 356
     CASE = 351
     DEFAULT = 353
@@ -583,6 +584,7 @@ def c_lr_semi_error(lx : CLrLexer; t : int; err : string) : string {
     return label_colon_error(lx, t, err) if (ends_with(err, ": expected ':'"))
     let asserting = !empty(lx.nest) && lx.nest[length(lx.nest) - 1].kind == CLrNest.ASSERT && kind_at(lx, t + 1) != int(CTok.RPAREN)
     return "{missing_place(lx.cp, t)}: expected ','" if (asserting && ends_with(err, ": expected ')'"))
+    return "{missing_place(lx.cp, t)}: expected ','" if (ends_with(err, ": expected ','") && !empty(lx.nest) && top_nest(lx) == CLrNest.OFFSETOF)
     return err if (!ends_with(err, ": expected ';'"))
     let heading = !empty(lx.frames) && lx.frames[length(lx.frames) - 1].kind == int(CTok.FOR) && lx.frames[length(lx.frames) - 1].state == CLrFrameState.HEAD
     return "{c_where(lx.cp.unit, t)}: expected ';' in 'for' statement specifier" if (heading && !empty(lx.nest) && top_nest(lx) != CLrNest.DECL)
@@ -1182,6 +1184,10 @@ def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : in
 def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
     let last = length(lx.nest) - 1
     let top = lx.nest[last]
+    if (k == int(CTok.UNKNOWN) && top.kind == CLrNest.DECL && top.file && top.part == CLrItem.DECLARATOR && lx.decl_index == 0
+            && prev == int(CTok.RPAREN) && lx.cp.unit.toks[t].annot == CAnnot.none) {
+        return int(CLrTok.BAD_BODY)
+    }
     let either = top.either || top.kind == CLrNest.PARAMS || top.kind == CLrNest.TYPE
     if (top.kind == CLrNest.DECL && prev == int(CTok.STATIC_ASSERT) && k == int(CTok.LPAREN)) {
         lx.nest |> push(CLrBracket(kind = CLrNest.ASSERT))
@@ -2514,7 +2520,8 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     } elif (key_exists(names, "IDENTIFIER")) {
         let before = idx > 0 ? p.lexer.cp.unit.toks[idx - 1].kind : int(CTok.EOF)
         what = before == int(CTok.GOTO) ? "a label name" : before == int(CTok.LBRACKET) ? "an asm operand name" : "a member name"
-        clang = "expected identifier"
+        clang = (before == int(CTok.PERIOD) && top_nest(p.lexer) == CLrNest.INIT ? "expected a field designator, such as '.field = 4'"
+            : before == int(CTok.LPAREN) ? "expected ')'" : "expected identifier")
     } elif (length(names) == 1 && key_exists(names, "WHILE")) {
         what = "'while'"
     } elif (key_exists(names, "STRING_LITERAL") && key_exists(names, "LBRACKET")) {
@@ -2538,7 +2545,8 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         what = "';'"
     } elif (length(names) == 1 && key_exists(names, "STRING_LITERAL")) {
         what = "a string literal"
-        clang = "expected string literal for diagnostic message in static_assert"
+        let in_asm = p.lexer.asm_level >= 0 || top_nest(p.lexer) == CLrNest.ASM
+        clang = in_asm ? "expected string literal in 'asm'" : "expected string literal for diagnostic message in static_assert"
     } elif (length(names) == 1 && key_exists(names, "LPAREN")) {
         what = "'('"
     } elif (length(names) == 1 && key_exists(names, "LBRACE")) {
@@ -2550,6 +2558,14 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
                 break
             }
         }
+    }
+    let designated = idx > 1 && (p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.RBRACKET) || p.lexer.cp.unit.toks[idx - 2].kind == int(CTok.PERIOD))
+    if (designated && key_exists(names, "ASSIGN") && key_exists(names, "PERIOD") && key_exists(names, "LBRACKET") && top_nest(p.lexer) == CLrNest.INIT) {
+        clang = "expected '=' or another designator"
+    } elif (key_exists(names, "COMMA") && top_nest(p.lexer) == CLrNest.TYPES) {
+        clang = "expected ')'"
+    } elif (empty(what) && idx > 0 && p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.LPAREN)) {
+        clang = "expected ')'"
     }
     let got = tk.kind == int(CTok.EOF) ? "end of input" : "'{c_spelling(p.lexer.cp.unit, idx)}'"
     let text = tk.kind == int(CTok.UNKNOWN) ? (empty(clang) ? "expected {what}" : clang) : "expected {what}, got {got}"
@@ -2698,6 +2714,9 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
     let old_style = kr && shape && ids >= 0
     if (top.file && first && k == int(CTok.UNKNOWN)) {
         c_lr_fail(lx.cp, lx.tok.index, FN_BODY)
+        return -1
+    } elif (lx.tok.kind == int(CLrTok.BAD_BODY)) {
+        c_lr_failure(lx.cp, lx.tok.index, c_lr_semi_error(lx, lx.tok.index, "{c_where(lx.cp.unit, lx.tok.index)}: expected ';'"))
         return -1
     } elif (shape && body && !top.file) {
         c_lr_refuse(lx.cp, lx.tok.index, "a nested function definition is not parsed")
@@ -3058,5 +3077,16 @@ def private unbound_stars(var cp : CParser; f : int) : bool {
 //! a parameter's outermost-array rule in an old-style declaration list, else a declaration's.
 def c_lr_dtor_context(var lx : CLrLexer; d : int) : bool {
     let old_style = lx.kr_f >= 0 && (empty(lx.nest) || lx.nest[length(lx.nest) - 1].old_style)
-    return old_style ? c_lr_param_array_context(lx.cp, d) : c_lr_array_context(lx.cp, d)
+    return c_lr_array_context(lx.cp, d) if (!old_style)
+    return false if (!c_lr_param_array_context(lx.cp, d))
+    var at = d
+    while (at >= 0) {
+        let n = lx.cp.ast.nodes[at]
+        if (n.kind == CNode.D_ARRAY && (n.op & 2) != 0) {
+            c_lr_failure(lx.cp, n.d, "{c_where(lx.cp.unit, n.d)}: star modifier used outside of function prototype")
+            return false
+        }
+        at = n.kind == CNode.D_NAME ? -1 : n.a
+    }
+    return true
 }

@@ -752,6 +752,14 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         p.lexer.cp.ast.nodes[d].c = l.x
         return d
     }
+    rule("declaration", "specs decl_head BAD_BODY") <| $(s : int4; n : int; t : CLrToken) : int {
+        bison_refuse(p, p.lexer.cp.err)
+        return -1
+    }
+    rule("declaration", "extensions specs decl_head BAD_BODY") <| $(e : CLrToken; s : int4; n : int; t : CLrToken) : int {
+        bison_refuse(p, p.lexer.cp.err)
+        return -1
+    }
     rule("old_decls", "old_decl") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
     rule("old_decls", "old_decls old_decl") <| $(l : int2; n : int) => c_lr_append(p.lexer.cp, l, n)
     rule("old_decl", "decl_body") <| $(b : int3) => c_lr_node(p.lexer.cp, CNode.DECL, c_lr_pack_start(p.lexer.cp, b.z, 0), 0, b.x, b.y)
