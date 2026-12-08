@@ -615,7 +615,7 @@ def test_guard_negatives(t : T?) {
     t |> equal(inclusions(pp), "\"v.h\":./v.h:none \"v.h\":./v.h:none \"w.h\":./w.h:none \"w.h\":./w.h:none \"x.h\":./x.h:none \"x.h\":./x.h:none \"y.h\":./y.h:none \"y.h\":./y.h:none \"z.h\":./z.h:none \"z.h\":./z.h:none \"d.h\":./d.h:none \"d.h\":./d.h:none \"f.h\":./f.h:none \"f.h\":./f.h:none")
     let v_h = pp.file_of?["v.h"] ?? -1
     t |> equal(pp.files[v_h].entered, 2)
-    t |> equal(length([for (f in pp.files); f; where f.path == "./v.h"]), 1)
+    t |> equal(length([for (f in pp.files); <- f; where f.path == "./v.h"]), 1)
 }
 
 [test(description = "a null directive before the #ifndef keeps the include guard, as clang's include-guard detection ignores it")]
