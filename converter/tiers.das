@@ -83,8 +83,9 @@ def private native_module_sources(module_dirs : array<string>) : array<string> {
 //! `das_path`, the module folders' native sources, the static runtime, out to `bin`.
 def aot_link_command(ctx_dir, das_path, host, bin : string; module_dirs : array<string>) : array<string> {
     let root = get_das_root()
-    // clang++ -O3 like the native perf lane, so the two lanes differ only in the program (perf/ARCHITECTURE.md section 2)
-    var link <- [default_clang() + "++", "-std=gnu++17", "-O3", "-fno-rtti", "-fwrapv", "-fno-strict-aliasing", "-Wno-invalid-offsetof", "-DDAS_FUSION=2", "-DSIZE_OF_VOID_P=8", "-DDAS_NO_ASSERTIONS", "-DNDEBUG", "-I", "{ctx_dir}", "-I", root + "/include", "-I", root + "/3rdparty/fmt/include", "-I", root + "/build/include", "{host}", path_join(ctx_dir, base_name(das_path) + ".cpp")]
+    // clang++ -O3 like the native perf lane, so the two lanes differ only in the program (perf/ARCHITECTURE.md section 2);
+    // -fno-finite-loops keeps a loop with no side effect that never ends, which C++ lets the optimizer delete
+    var link <- [default_clang() + "++", "-std=gnu++17", "-O3", "-fno-finite-loops", "-fno-rtti", "-fwrapv", "-fno-strict-aliasing", "-Wno-invalid-offsetof", "-DDAS_FUSION=2", "-DSIZE_OF_VOID_P=8", "-DDAS_NO_ASSERTIONS", "-DNDEBUG", "-I", "{ctx_dir}", "-I", root + "/include", "-I", root + "/3rdparty/fmt/include", "-I", root + "/build/include", "{host}", path_join(ctx_dir, base_name(das_path) + ".cpp")]
     link |> push_from(native_module_sources(module_dirs), [root + "/lib/liblibDaScript.a", root + "/lib/liblibDaScript_runtime.a", root + "/lib/liblibUriParser.a", "-lpthread", "-ldl", "-o", "{bin}"])
     return <- link
 }
