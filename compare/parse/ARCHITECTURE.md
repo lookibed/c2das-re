@@ -37,11 +37,13 @@ the meaning of the program is left to it (section 3).
   LR grammar (`ab_unit`), the two readings' class (`ab_class`, `ab_compare`), a corpus's totals and
   summary (`AbTotals`, `ab_summary`, `ab_bad`), the corpora (`ab_corpus_units`) and the command
   line's run (`AbArgs`, `run_parser_ab`). It starts no process.
-- `ab.das` - its command line, from the repository root with `das`: `--corpus fixtures|c-testsuite|gcc-torture`
-  (repeatable), units named after the flags, `--quiet` (only the units whose readings differ),
-  `--from N --count M` (a slice of each corpus's sorted units), `--print-count` (each corpus's unit
-  count, nothing compared). Exit 1 on any difference, an unknown corpus or a missing folder. The
-  preflight lane `parser-ab` runs it a slice of 200 units to a process.
+- `ab.das` - its command line, from the repository root with `das`: `--corpus <name>` (repeatable,
+  section 8 names them), units named after the flags, `--quiet` (only the units that are not
+  `EQUAL`), `--from N --count M` (a slice of each corpus's sorted units), `--work <folder>` (the
+  csmith programs and forced-include wrappers, default `compare/work/parser-ab`), `--print-count`
+  (each corpus's unit count, nothing compared). Exit 1 on any difference, an unknown corpus or a
+  missing folder or fetch. The preflight lane `parser-ab` runs it a slice of 200 units to a
+  process, 50 for `csmith`, whose generated programs are larger.
 - `fixtures/` - a unit per construct family, each with the verdict the tests expect:
   `expressions.c` (every expression form, as file-scope initializers), `types.c` (type names,
   declarators, storage classes), `typedefs.c` (the typedef table's effect), `static_assert.c`,
@@ -258,8 +260,22 @@ compared, and a difference there still fails the run. The summary prints listed 
 PP-FAILS and every class's count, so no unit passes by not being read. A corpus is read a slice to
 a process: one process over a whole corpus keeps every unit's heap to its end.
 
-The corpora are every C source a lane gives Dumper C's parser: `compare/types/fixtures`,
-`c-testsuite` and `gcc-torture` (`compare/types`, under the linux and the msvc dialect, so the lane
-reads these three under both - `--dialect`, the predefines and features `dumper_c_tu` takes), `converter/tests/fixtures`
-(the converter tests' `--dumper c` units among them), and the oracle's own `fixtures`. csmith,
-the ports and their variants, chibicc, Lua and PureDOOM are converted by Dumper A alone.
+The lane compares parses, not conversions, so its corpora are every C corpus of the project, each
+unit opened with the flags its own lane converts it under: `-D` entries after the predefines, `-I`
+folders before the own headers (searched as user folders, the own headers as system ones), a forced
+`-include` read first through the wrapper `forced_include_unit` writes, as the token oracle reads it;
+`-std=` and `-x` stay clang's, since the converter's sidecar carries no standard. The corpora:
+`compare/types/fixtures`, `c-testsuite` and `gcc-torture` (`compare/types`, under the linux and the
+msvc dialect, so the lane reads these three under both - `--dialect`, the predefines and features
+`dumper_c_tu` takes), `converter/tests/fixtures` (the converter tests' `--dumper c` units among
+them), the oracle's own `fixtures`, and the program corpora with the token oracle's units and flags
+(`pp6_corpus`, `ARCHITECTURE_TOKEN_ORACLE.md`'s full set): `lua`, `doom` (PureDOOM's 62 units and
+the headless host under `doom/doom.c2das`), `chibicc` (the compiler under `chibicc/chibicc.c2das`)
+and `projects` (each translation unit and bench unit of the Rust checkout's projects, with their
+include folders, both sides' defines and forced includes). `chibicc-tests` is chibicc's `test/*.c`
+under its Makefile's `-Iinclude -Itest`, and `csmith` the programs of the csmith run's ratchet
+seeds, generated per slice into `--work` as the csmith run generates them. The ports variants add
+no unit: a variant overlays knobs that change no preprocessing over its program's sidecar, so Lua's
+and PureDOOM's are the `lua` and `doom` units and every other variant's are its project's
+`projects` units, one (source, flags) pair read once. A refused unit's line names the
+preprocessor's message (`PP-FAILS`) or the parser's error, so every refusal is listed by name.
