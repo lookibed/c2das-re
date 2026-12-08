@@ -84,7 +84,7 @@ def private reached(ast : CAst; root : int) : array<int> {
     return <- out
 }
 
-// `ast` with field `f` of node `n` changed: 0 the kind, 1 to 5 `op` .. `d`, 6 `next`, 7 `tok`; a node
+// `ast` with field `f` of node `n` changed: 0 the kind, 1 to 5 `op` .. `d`, 6 `next`, 7 `tok`, 8 `last`; a node
 // index set to -1, or from -1 to a new leaf
 def private flipped(ast : CAst; n, f : int) : CAst {
     var out := ast
@@ -94,6 +94,8 @@ def private flipped(ast : CAst; n, f : int) : CAst {
         node.kind = node.kind == CNode.IDENT ? CNode.INT : CNode.IDENT
     } elif (f == 7) {
         node.tok++
+    } elif (f == 8) {
+        node.last++
     } else {
         var fields = fixed_array(node.op, node.a, node.b, node.c, node.d, node.next)
         let is_node = f == 6 || c_dump_is_node_field(node.kind, f - 1)
@@ -110,10 +112,11 @@ def private flipped(ast : CAst; n, f : int) : CAst {
     return <- out
 }
 
-[test(description = "a change to any field - kind, op, a, b, c, d, next, tok - of any node the dump reaches changes the dump")]
+[test(description = "a change to any field - kind, op, a, b, c, d, next, tok, and an expression's or a statement's last - of any node the dump reaches changes the dump")]
 def test_every_field(t : T?) {
     var kinds : table<CNode; bool>
     var flips = 0
+    var lasts = 0
     for (text in SAMPLES) {
         var p : CParser
         let e = parsed(p, text)
@@ -121,15 +124,18 @@ def test_every_field(t : T?) {
         var inscope nodes <- reached(p.ast, e)
         for (n in nodes) {
             kinds[p.ast.nodes[n].kind] = true
-            for (f in range(8)) {
+            for (f in range(9)) {
+                continue if (f == 8 && !c_dump_has_last(p.ast.nodes[n].kind))
                 var inscope changed <- flipped(p.ast, n, f)
                 t |> success(c_tree_dump(changed, e) != dump, "{text}: node {p.ast.nodes[n].kind} field {f}")
                 flips++
+                lasts += f == 8 ? 1 : 0
             }
         }
     }
     to_log(LOG_INFO, "c_tree_dump: {flips} field changes over {length(kinds)} node kinds\n")
     t |> success(length(kinds) >= 40, "{length(kinds)} node kinds")
+    t |> success(lasts >= 40, "{lasts} expression ends")
 }
 
 // `p` over a declaration whose `aligned` argument fills `attribute_values` and whose prototype

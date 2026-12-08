@@ -1307,6 +1307,7 @@ def private embed_items(var p : CParser; var items : CList; count : int) {
             p.pos++
         }
         let value = node(p, CNode.INT, p.pos, count == 1 ? 1 : 0, p.pos)
+        p.ast.nodes[value].last = p.pos
         c_append(p.ast, items, node(p, CNode.INIT_ITEM, p.pos, k == 0 ? count : 0, -1, value))
         p.pos++
     }

@@ -35,7 +35,8 @@ let private ROWS = fixed_array(
     "while (1 ;", "do ; while 1);", "do ; while (1;", "for ;;) ;", "for (;;i ;",
     "\{ if (sizeof(enum \{ T \})) ; else if (1) ; T x; \}", "\{ __extension__ __extension__ int x; \}",
     "\{ __attribute__((unused)) __attribute__((unused)); \}", "\{ __attribute__((unused)", "asm(\"\" : \"=r\"(x));",
-    "for (_Static_assert(1);;) ;")
+    "for (_Static_assert(1);;) ;", "do x; while (a);", "while (a) return b;", "for (;;) goto l;", "switch (a) ;",
+    "\{ break; \}")
 
 // the jump statements alone, their values, the missing `;` after each statement form at a bad byte,
 // and labels - a typedef name as one, a run of them, one in each substatement place

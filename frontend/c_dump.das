@@ -28,6 +28,13 @@ def c_dump_is_node_field(kind : CNode; field : int) : bool {
     return role == 'n' || role == 'l' || role == 'a'
 }
 
+//! A node of `kind` is an expression or a statement: the nodes `CNodeRec.last` is defined for.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-tree-dump")]
+def c_dump_has_last(kind : CNode) : bool {
+    return (int(kind) <= int(CNode.TYPES_COMPATIBLE) || kind == CNode.INIT_LIST
+        || (int(kind) >= int(CNode.COMPOUND) && int(kind) <= int(CNode.ASM)))
+}
+
 //! the role `NODE_FORMS` gives field `field` of a node of `kind`
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-grammar-charters")]
 def private role_of(kind : CNode; field : int) : int {
@@ -87,6 +94,9 @@ def c_tree_dump(ast : CAst; root : int) : string {
             seen[step.node] = true
             let node = ast.nodes[step.node]
             w |> write(" {node.kind} tok={node.tok}")
+            if (c_dump_has_last(node.kind)) {
+                w |> write(" last={node.last}")
+            }
             let in_list = step.slot |> ends_with("]")
             if (!in_list && node.next >= 0) {
                 w |> write(" next=!")

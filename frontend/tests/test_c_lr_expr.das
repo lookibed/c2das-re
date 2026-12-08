@@ -261,7 +261,10 @@ let private ROWS = fixed_array(
     "a == b != c",
     "a != b == c",
     "a & b & c",
-    "a || b || c")
+    "a || b || c",
+    "s.m->n",
+    "f(x)[1]++",
+    "x = (T)(a) ? b : c")
 
 // `T`, `U` and `size_t` declared as typedef names in `p`
 def private declare_types(var p : CParser) {

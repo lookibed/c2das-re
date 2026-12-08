@@ -1624,7 +1624,7 @@ def c_lr_asm_literal(var cp : CParser; s : int3) : int {
         c_lr_fail(cp, s.x + s.y, "cannot use {prefix == 4 ? "wide" : "unicode"} string literal in 'asm'")
         return -1
     }
-    return c_lr_node(cp, CNode.STRING, s.x, 0, s.x, s.y)
+    return c_lr_ends(cp, c_lr_node(cp, CNode.STRING, s.x, 0, s.x, s.y), s.x + s.y - 1)
 }
 
 //! The asm statement head `h` (`asm` token, qualifier flags, first `goto` token) with the qualifier
@@ -2147,6 +2147,24 @@ def c_lr_node(var cp : CParser; kind : CNode; tok : int; op : int = 0; a : int =
     cp.ast.nodes[n].a = a
     cp.ast.nodes[n].b = b
     cp.ast.nodes[n].c = c
+    cp.ast.nodes[n].last = max(tok, max(node_end(cp, kind, 1, a), max(node_end(cp, kind, 2, b), node_end(cp, kind, 3, c))))
+    return n
+}
+
+// the token field `i` of value `v` ends at when `NODE_FORMS` makes it a node of a `kind` node, else -1
+def private node_end(cp : CParser; kind : CNode; i, v : int) : int {
+    var role = 0
+    peek_data(NODE_FORMS[int(kind)]._1) $(bytes) {
+        role = int(bytes[i])
+    }
+    return v >= 0 && role == 'n' ? cp.ast.nodes[v].last : -1
+}
+
+//! Node `n` returned ending at token `last` (`CNodeRec.last`), where the token that ends it is
+//! none of the nodes under it.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-ends")]
+def c_lr_ends(var cp : CParser; n, last : int) : int {
+    cp.ast.nodes[n].last = last
     return n
 }
 
@@ -2464,6 +2482,14 @@ def private prefix_closer(lx : CLrLexer; names : table<string; bool>) : int {
     return -1
 }
 
+//! Node `n` returned ending at its closer `r`, or at the token before `r` when `r` is a prefix's end
+//! (`#c-lr-ends`), as the RD parser's `take` leaves the cursor there.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-ends")]
+def c_lr_closed(var cp : CParser; n : int; r : CLrToken) : int {
+    cp.ast.nodes[n].last = c_lr_at_prefix_end(cp, r) ? r.index - 1 : r.index
+    return n
+}
+
 //! Node `n` returned, marked open (`CParser.open_nodes`) when its closer `r` is a prefix's end, as
 //! the RD parser's `closing` marks it.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]
@@ -2471,7 +2497,7 @@ def c_lr_closing(var cp : CParser; r : CLrToken; n : int) : int {
     if (c_lr_at_prefix_end(cp, r)) {
         cp.open_nodes[n] = true
     }
-    return n
+    return c_lr_closed(cp, n, r)
 }
 
 //! The binary operation `a` `t` `b`; where `b` is the open operand list a prefix's end cut

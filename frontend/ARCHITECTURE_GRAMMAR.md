@@ -38,7 +38,8 @@ recursive-descent parser the grammar reproduces).
 
 `c_tree_dump(ast, root)` writes one node per line, indented two spaces per level: its slot (`root`,
 the field it hangs from, `a[2]` for the third member of the list in `a`), its kind, `tok=` its
-token index, and `op=`, `a=` to `d=` - every field, whatever `NODE_FORMS` says its role is. A field
+token index, for an expression or a statement `last=` the token it ends at (`c_dump_has_last`: the
+nodes `CNodeRec.last` is defined for), and `op=`, `a=` to `d=` - every field, whatever `NODE_FORMS` says its role is. A field
 that holds a node index by `NODE_FORMS` (`n`, `l`, `a` roles; `c_dump_is_node_field`) is written `*`
 with the node or the list's members on the lines after it, in field order, or `-` for none; every
 other field is written as its integer. `ident_param`'s `b`, a declarator elsewhere in the tree, is
@@ -60,6 +61,18 @@ the floating-point state (`fp_at`'s options per token, `fp_pushed`, `fp`, `fp_ev
 `fp_state`), then `refusal`, `int128_names`, the first error's `cut`, `failed_at` and `held_at`,
 `decl_start`, `body_at`, `items` and `prefix`. The comparing tests append it to every result,
 accepted or refused. `depth` after an error is left out: no reader sees it, the next open resets it.
+
+## Where a node ends {#c-lr-ends}
+
+`c_lr_node` sets a node's `last` to the latest of its own token and the ends of the nodes its
+fields hold; a node a token ends - a closer (`c_lr_closing`, and the `)` of `sizeof`'s and
+`_Alignof`'s type name, of a statement expression and of each builtin), a member's name, a postfix
+operator, the last of adjacent string literals, `goto`'s label, `do`'s `)`, a compound statement's
+`}`, the `:` of a label, `case` or `default` (whose statement does not extend it, as the RD
+parser makes the label before its statement), the `;` of an attributed null statement - gets that
+token (`c_lr_ends`, `c_lr_closed` for a closer). A `for` ends with its statement. A closer that
+is a prefix's end is not read: the node ends at the token before it, as `closing` and `take` leave
+the cursor. These are the RD parser's values.
 
 ## The lexer adapter {#c-lr-lexer}
 
