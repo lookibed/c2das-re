@@ -5,6 +5,8 @@ require strings
 require daslib/strings_boost
 require ../c_grammar.das
 require ../c_dump.das
+require ../c_defines.das
+require ../pp_eval.das
 
 //! `frontend/c_grammar.das`'s unit entry `c_lr_unit` against `frontend/c_parser.das`'s `c_unit`:
 //! every literal unit input of `test_c_parse_unit.das`, read as text with `T` a typedef name or
@@ -302,4 +304,47 @@ def test_lr_unit_equals_rd(t : T?) {
     }
     let total = length(TEXT_ROWS) + length(built) + length(SOURCE_ROWS)
     to_log(LOG_INFO, "S8-COUNT unit {counts.x + counts.y}/{total} accepted={counts.x} refused={counts.y} differ={counts.z}\n")
+}
+
+// the largest C fixtures of the repo's own tests, read whole as Dumper C reads a unit
+let private FIXTURES = fixed_array(
+    "converter/tests/fixtures/p9_switch_table.c", "converter/tests/fixtures/p4_layout_leftovers.c",
+    "converter/tests/fixtures/p7_goto_into.c", "converter/tests/fixtures/p5_lua_review.c", "converter/tests/fixtures/p4_fnptr.c",
+    "converter/tests/fixtures/p4_varargs.c", "converter/tests/fixtures/p7_fused_loops.c", "converter/tests/fixtures/p9_summaries.c",
+    "converter/tests/fixtures/p8_literal_nul.c", "converter/tests/fixtures/p5_lua_exprs.c", "compare/parse/fixtures/edges.c",
+    "compare/parse/fixtures/types.c")
+
+// the unit of file `path` read through the preprocessor with the own libc headers and the linux
+// predefines, as Dumper C opens one
+def private file_unit(path : string; lr : bool) : string {
+    var error = ""
+    let predefines <- read_predefined(predefined_path("linux"), error)
+    return "predefines: {error}" if (!empty(error))
+    var provider = new PpFioProvider()
+    var p : CLrParser
+    c_parser_open_source(p.lexer.cp, provider, path, predefines, [own_include_dir()], false, -1l, features_path("linux"), 0)
+    return unit_dump(p, lr)
+}
+
+[test(description = "the largest C fixtures of the converter and parse comparisons read whole through the preprocessor and the own headers: the LR unit entry's tree, table, side tables and error equal the RD parser's")]
+def test_lr_unit_fixtures(t : T?) {
+    var equal_count = 0
+    for (path in FIXTURES) {
+        let rd = file_unit(path, false)
+        let lr = file_unit(path, true)
+        t |> success(!starts_with(rd, "error: ") && !starts_with(rd, "predefines: "), "{path}: the RD parser reads it whole: {slice(rd, 0, 300)}")
+        if (rd == lr) {
+            equal_count++
+        } else {
+            let a <- split(rd, "\n")
+            let b <- split(lr, "\n")
+            var i = 0
+            while (i < length(a) && i < length(b) && a[i] == b[i]) {
+                i++
+            }
+            to_log(LOG_INFO, "S8-FIXTURE-DIFF {path} line {i}\n  rd: {i < length(a) ? a[i] : "<end>"}\n  lr: {i < length(b) ? b[i] : "<end>"}\n")
+        }
+        t |> equal(lr, rd, path)
+    }
+    to_log(LOG_INFO, "S8-COUNT fixtures {equal_count}/{length(FIXTURES)}\n")
 }
