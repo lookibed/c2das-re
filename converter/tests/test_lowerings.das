@@ -215,7 +215,8 @@ def test_null_pointer_operands(t : T?) {
     var text : string
     check_fixture(t, "p9_null_pointer_operands", text)
     has_text(t, text, "int64(intptr(default<int?> + 1))")
-    has_text(t, text, "int64(intptr(addr(default<int16?>[5])))")
+    has_text(t, text, "int64(intptr(default<int16?> + 5))")
+    has_text(t, text, "int64(intptr(default<int?> + 2))")
     rmdir_rec(work_root)
 }
 
