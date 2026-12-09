@@ -18,8 +18,11 @@ header, `<stem>` spelled as a C++ identifier, which also names the binary `aot_b
 the native perf lane's compiler and level (`perf/ARCHITECTURE.md` section 2), with
 `-fno-finite-loops`: C++ lets the optimizer assume every loop with no side effect ends and delete
 one that cannot, where C keeps a loop whose condition is a constant (C11 6.8.5p6), so without the
-flag the host of a converted `for (;;) i = (i + 1) % 7;` returns at once where the program runs
-forever on the other tiers and natively; `default_clang()`
+flag the host of a converted `for (;;) i = (i + 1) % 7;` crashes (SIGSEGV) after its first output
+and a das-level `while (i >= 0) { i = (i + 1) % 7 }` returns at once, where the converted program
+runs forever natively, under the interpreter and, with the flag, under AOT
+(`tests/test_endless_loop.das`); the exe and the JIT crash on such a loop (lookibed/daScript#100,
+queue row 189); `default_clang()`
 answers `clang` on PATH when `PATH_TO_LIBCLANG` is unset, so the host is then `clang++` on
 PATH, the same requirement the conversion already has. Every tier takes the module folders
 from the caller (`suites/c_testsuite/run.das` passes both): the interpreter and the JIT load
