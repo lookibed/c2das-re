@@ -295,4 +295,6 @@ daslang keeps its module cache (late requires included, the JIT's `llvm_macro`, 
 the JIT's libraries under `.cache/daslang` in the folder it runs in, a root no option moves; a unit
 runs in `work/<id>/`, so each would keep a copy (a JIT torture run left 18 GB). `convert_and_run`
 passes `-no-module-cache` before a suite's flags and removes `work/<id>/.cache`, the JIT's
-libraries with it, once the run ends: a unit compiles once, so no cache had a second run to serve.
+libraries with it, once the run ends: a unit compiles once, so no cache had a second run to serve. A
+csmith worker killed, or dead before its verdict, never reaches that removal: the driver removes
+the seed's `das/.cache` when it reads such a worker's outcome (`csmith/verdict.das` `unit_outcome`).

@@ -52,3 +52,14 @@ def worker_outcome(id : string; killed : bool; rc : int; limit : float; v : Verd
     }
     return Outcome(id = id, status = v.status, reason = v.reason)
 }
+
+//! `worker_outcome` of the worker that judged the program at `c_path`, verdict `v`. A worker that
+//! left no verdict, killed or exited on its own, stopped before `convert_and_run` removed the unit's
+//! daslang cache, so its `das/.cache` is removed here; a seed never judged again would keep it.
+[arch(at="../ARCHITECTURE.md#unit-cache")]
+def unit_outcome(c_path : string; killed : bool; rc : int; limit : float; v : Verdict) : Outcome {
+    if (killed || empty(v.status)) {
+        rmdir_rec(path_join(path_join(dir_name(c_path), "das"), ".cache"))
+    }
+    return worker_outcome(file_stem(c_path), killed, rc, limit, v)
+}
