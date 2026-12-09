@@ -129,7 +129,8 @@ old-style definition's bracket pop and the declaration scan (`decl_scan`, the ar
 with the value computed before it: the label's token is an identifier, for which `after_token`
 changes no bracket and `statement_done` does not run. The top bracket's group (`NEST_GROUP`:
 declaration, array, expression) picks the steps: the declaration scan runs under a declaration bracket
-or a `typeof`'s `(` due, the statement steps where a statement can start or right after a `for`'s `(`.
+or a `typeof`'s `(` due, the statement steps where a statement can start or right after any `(` while a
+statement frame is open (`statement_start` takes that `(` only as a `for` header's).
 
 ## The grammar {#c-lr-grammar}
 
