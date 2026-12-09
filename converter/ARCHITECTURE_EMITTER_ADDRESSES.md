@@ -1,8 +1,8 @@
 # converter Architecture - the emitter's member addresses and one past an array's end
 
 Companion to `ARCHITECTURE.md` in this folder, continuing section 4 of `ARCHITECTURE_EMITTER.md`
-beside `ARCHITECTURE_EMITTER_AGGREGATES.md`: how the address of a parameter, of a member at offset 0
-and one past an array's end are spelled.
+beside `ARCHITECTURE_EMITTER_AGGREGATES.md`: how the address of a parameter, of a member at offset 0,
+of a pointer's element and one past an array's end are spelled.
 
 ### The address of a parameter {#parameter-address}
 
@@ -38,6 +38,22 @@ member at another offset, for a chain that ends at a record held by value (`&s.a
 for a member of a marshal-only record and for one of a marshal-only type; C takes no bitfield's
 address. The readability criteria count each such `reinterpret` as noise, which is why it is
 opt-in (`converter/tests/fixtures/p7_first_member.c`).
+
+### The address of a pointer's element {#pointer-element-address}
+
+`&p[i]` of a data pointer is the sum `p + i` (`pointer_index_address`), not `addr(p[i])`. C
+evaluates neither the `*` that `p[i]` implies nor the `&` (C11 6.5.3.2p3): the address reads no
+element, so `&p[0]` of a null `p` is null, as clang's build computes it. das's pointer index under
+`addr` is an access the JIT and `-exe` null-check (`docs/probe-findings.md` F100), where the
+interpreter and AOT do not, so `addr(p[i])` of a null `p` panics on two tiers where the C program
+runs (gcc-torture pr15296); `&*(p + i)` is the sum itself, as C's `&*E` is `E`. The base is any pointer rvalue: a pointer to a scalar, a record, a
+pointer or a function value, a row of a pointer table (`pp[1] + 2` for `&pp[1][2]`) and an `int a[]`
+parameter, which C makes a pointer; the index any integer, negative included, spelled as
+`index_value` spells a subscript. An array's element (the base an `ArrayToPointerDecay`, a string
+literal's included) keeps `addr(a[i])`, whose range check stands for C's undefined behaviour past
+the end, and one past it takes the next section's forms; an element of a marshal-only record's byte
+pointer is its scaled bytes (`marshal_element_address`), which run first
+(`converter/tests/test_pointer_index_address.das`).
 
 ### One past an array's end
 

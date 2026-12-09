@@ -3161,6 +3161,10 @@ def private emit_unary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) 
     if (!empty(indexed.text)) {
         return indexed
     }
+    let element = pointer_index_address(em, tu, x, loc)
+    if (!empty(element.text)) {
+        return element
+    }
     // the arithmetic operators read a number; `&` and `*` take the operand as it is; the address
     // of a compound literal is its object's
     let operand = x.op == "addr" ? address_operand(em, tu, x, loc) : emit_expr(em, tu, x.a, loc)
@@ -4490,6 +4494,23 @@ def private pointer_sum_index(var em : Emitter; tu : CirTu; x : CirExpr; loc : C
     let base = pointer_operand(em, tu, pointer_lhs ? sum.a : sum.b, loc)
     let i = index_value(em, tu, pointer_lhs ? sum.b : sum.a, loc)
     return unsafe_value(em, "{wrap(base, PREC_PRIMARY)}[{i.text}]", PREC_PRIMARY)
+}
+
+// `&p[i]` of a data pointer, C's `p + i`, and `&*(p + i)` the sum itself, not `addr(p[i])`, which
+// the JIT and `-exe` null-check; an empty text for any other address, an array's element (its
+// decay, range-checked by `addr(a[i])`) and a marshal-only record's pointee included
+[arch(at="ARCHITECTURE_EMITTER_ADDRESSES.md#pointer-element-address")]
+def private pointer_index_address(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
+    let at = x.a
+    if (x.op == "addr" && at.e == "un" && at.op == "deref" && at.a.e == "bin" && at.a.op == "add" && kind_of(tu, at.a.t) == "ptr" && marshal_pointee(em, tu, at.a.t) < 0) {
+        return emit_expr(em, tu, at.a, loc)
+    }
+    if (x.op != "addr" || at.e != "index" || kind_of(tu, at.base.t) != "ptr" || (at.base.e == "cast" && at.base.cast_kind == "ArrayToPointerDecay") || marshal_pointee(em, tu, at.base.t) >= 0) {
+        return Em()
+    }
+    let base = pointer_operand(em, tu, at.base, loc)
+    let i = index_value(em, tu, at.i, loc)
+    return unsafe_value(em, "{wrap(base, PREC_ADD)} + {wrap(i, PREC_ADD + 1)}", PREC_ADD)
 }
 
 // `a.f`, and `p.f` for `p->f` and `(*p).f` alike: das reads a field through a pointer
