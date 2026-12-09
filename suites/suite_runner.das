@@ -44,17 +44,9 @@ struct Args {
 //! The tiers a suite runs under (`--tier`).
 let SUITE_TIERS <- ["interp", "jit", "exe"]
 
-//! The tiers with a ratchet of their own, which `--update` under the tier records.
-let RATCHET_TIERS <- ["interp", "jit"]
-
-//! Why a run under `tier` is refused, "" when it is not: a tier outside `SUITE_TIERS`, or
-//! `update` under a tier outside `RATCHET_TIERS`.
-def tier_refusal(tier : string; update : bool) : string {
-    if (!has_value(SUITE_TIERS, tier)) {
-        return "unknown tier `{tier}`: one of {join(SUITE_TIERS, ", ")}"
-    }
-    return update && !has_value(RATCHET_TIERS, tier) ? "--update records the ratchet of {join(RATCHET_TIERS, " or ")}; the {tier} tier has none" : ""
-}
+//! Why a run under `tier` is refused, "" when it is not: a tier outside `SUITE_TIERS`. Every
+//! tier keeps a ratchet of its own, which `--update` under the tier records.
+def tier_refusal(tier : string) : string => has_value(SUITE_TIERS, tier) ? "" : "unknown tier `{tier}`: one of {join(SUITE_TIERS, ", ")}"
 
 //! The ratchet file of `tier` beside the interpreter's `expected_pass` (a `.txt`): the
 //! interpreter's is `expected_pass` itself, another tier's `<stem>_<tier>.txt`.
@@ -132,14 +124,13 @@ def record(var tally : Tally; ratchet : Ratchet; out : Outcome; verbose : bool) 
 //! The end of a run under `tier`: the summary and the newly passing ids are logged,
 //! `ratchet_ids` (which arrive sorted) become the tier's ratchet beside `expected_pass`
 //! (`tier_ratchet`) under `update` unless the run was `filtered`, and the exit code is 1 when a
-//! listed id stopped passing. A newly passing id under a tier outside `RATCHET_TIERS` is recorded
-//! by the interpreter's run.
+//! listed id stopped passing.
 def finish_run(name, expected_pass : string; tally : Tally; update, filtered : bool; ratchet_ids : array<string>; tier : string) : int {
     let summary = join([for (k, v in keys(tally.counts), values(tally.counts)); "{k} {v}"], ", ")
     to_log(LOG_INFO, "{name}: {summary}\n")
     let write = update && !filtered
     if (!empty(tally.gained)) {
-        let how = !has_value(RATCHET_TIERS, tier) ? "a {tier} run does not record: run --tier interp --update" : write ? "recorded" : update ? "a --filter run does not record" : "run with --update to record"
+        let how = write ? "recorded" : update ? "a --filter run does not record" : "run with --update to record"
         to_log(LOG_INFO, "newly passing: {join(tally.gained, " ")} ({how})\n")
     }
     if (write) {
@@ -380,7 +371,7 @@ def run_suite_main(spec : SuiteSpec; verdict : function<(id : string; c_path : s
 
 //! `run_suite_main` over the command line `args` already read: the exit code.
 def run_suite_with(spec : SuiteSpec; args : Args; verdict : function<(id : string; c_path : string; rc : int; output : string) : Outcome>) : int {
-    let refusal = empty(tier_refusal(args.tier, args.update)) ? dumper_refusal(args.dumper, args.update || args.audit_skips) : tier_refusal(args.tier, args.update)
+    let refusal = empty(tier_refusal(args.tier)) ? dumper_refusal(args.dumper, args.update || args.audit_skips) : tier_refusal(args.tier)
     if (!empty(refusal)) {
         to_log(LOG_ERROR, "{refusal}\n")
         return 2

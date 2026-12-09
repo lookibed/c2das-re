@@ -407,7 +407,7 @@ def main : int {
     if (parsed >= 0) {
         return parsed
     }
-    let refusal = tier_refusal(args.tier, args.update)
+    let refusal = tier_refusal(args.tier)
     if (!empty(refusal)) {
         to_log(LOG_ERROR, "{refusal}\n")
         return 2

@@ -16,10 +16,10 @@ output (`<suite>/work/`) are gitignored; only the runner and its two state files
   `work/<id>/` (a file the C program writes, c-testsuite 00187's `fred.txt`, lands there, never in
   the tree; daslang's caches leave none, see section 5), and hands the exit code and merged output to
   the suite's verdict. `expected_pass.txt` is the interpreter's ratchet, `expected_pass_jit.txt` the
-  JIT's (`tier_ratchet`), each recorded by `--update` under its tier, since a tier judged by a list
-  no run of it records hides its own regressions; a run is judged by its tier's list
-  (`judged_ratchet`), an `exe` run by the interpreter's, and `tier_refusal` refuses an unknown tier
-  and `--update` under `exe` (exit 2). The run's children log at `warning` whatever `DAS_LOG_LEVEL`
+  JIT's and `expected_pass_exe.txt` the exe's (`tier_ratchet`), each recorded by `--update` under
+  its tier, since a tier judged by a list no run of it records hides its own regressions; a run is
+  judged by its tier's list once the file exists, by the interpreter's before (`judged_ratchet`),
+  and `tier_refusal` refuses an unknown tier (exit 2). The run's children log at `warning` whatever `DAS_LOG_LEVEL`
   the runner has: the JIT and the exe build report themselves at `info`, and their lines would join
   the output a verdict judges. Every tier writes the same `work/<id>/` folders and `work/skip_audit.tsv` (csmith: `work/<seed>/` and its verdict), so two
   runs of one suite under different tiers never run at the same time. Each test ends in one status: `pass`, `convert` (the dumper, the emitter or the

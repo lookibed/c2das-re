@@ -9,7 +9,7 @@ require ../../suites/suite_runner.das
 //! each outcome lands in `work/skip_audit.tsv` with its feature, and the ratchet is untouched but
 //! under `--update`, which only adds the ids that passed. The runner's `--tier`: each tier runs
 //! the suite, judged by the tier's own ratchet once recorded (`--update` under the JIT writes
-//! `expected_pass_jit.txt`), an unknown tier and `--update` under `exe` are refused. A module
+//! `expected_pass_jit.txt`, under exe `expected_pass_exe.txt`), an unknown tier is refused. A module
 //! runs in its work folder: what the C program writes lands there, never in the tree.
 
 def torture_verdict(id : string; _c_path : string; rc : int; output : string) : Outcome =>
@@ -103,6 +103,16 @@ def test_audit_suite(t : T?) {
         t |> equal(fread(jit), "# standin tests that pass under the jit tier; the ratchet, kept sorted\nalpha\nzeta\n")
         remove(jit)
     }
+    t |> run("--audit-skips --update under exe joins into the exe's list, the interpreter's untouched") @(t : T?) {
+        let spec = make_suite(dir, 60.0)
+        let exe = path_join(dir, "expected_pass_exe.txt")
+        remove(exe)
+        let rows <- [AuditRow(id = "alpha", status = "pass"), AuditRow(id = "bad", status = "exit")]
+        t |> equal(join_audit_passes("standin", spec.expected_pass, rows, "exe"), 1)
+        t |> equal(fread(exe), "# standin tests that pass under the exe tier; the ratchet, kept sorted\nalpha\nplain\n")
+        t |> equal(fread(spec.expected_pass), RATCHET_TEXT)
+        remove(exe)
+    }
     t |> run("a run past the suite's timeout is `timeout`, not `exit`") @(t : T?) {
         let spec = make_suite(dir, 3.0)
         fwrite(path_join(spec.tests_dir, "spin.c"), "int main(void) \{ volatile int x = 1; while (x) \{ \} return 0; \}\n")
@@ -176,21 +186,19 @@ def test_audit_cli(t : T?) {
 
 [test]
 def test_tier_refusal(t : T?) {
-    t |> run("every tier of SUITE_TIERS runs, --update under a tier with a ratchet; any other tier is refused by name") @(t : T?) {
+    t |> run("every tier of SUITE_TIERS runs, and its --update records its own ratchet; any other tier is refused by name") @(t : T?) {
         for (tier in SUITE_TIERS) {
-            t |> equal(tier_refusal(tier, false), "", tier)
+            t |> equal(tier_refusal(tier), "", tier)
         }
-        t |> equal(tier_refusal("interp", true), "")
-        t |> equal(tier_refusal("jit", true), "")
-        // queue row 192: the exe tier keeps no ratchet of its own, so its run records none
-        t |> equal(tier_refusal("exe", true), "--update records the ratchet of interp or jit; the exe tier has none")
-        t |> equal(tier_refusal("aot", false), "unknown tier `aot`: one of interp, jit, exe")
+        t |> equal(tier_refusal("aot"), "unknown tier `aot`: one of interp, jit, exe")
     }
     t |> run("a tier's ratchet sits beside the interpreter's, and a tier whose file is missing is judged by the interpreter's") @(t : T?) {
         t |> equal(tier_ratchet("s/expected_pass.txt", "interp"), "s/expected_pass.txt")
         t |> equal(tier_ratchet("s/expected_pass.txt", "jit"), "s/expected_pass_jit.txt")
+        t |> equal(tier_ratchet("s/expected_pass.txt", "exe"), "s/expected_pass_exe.txt")
         t |> equal(judged_ratchet("no_such_suite/expected_pass.txt", "jit"), "no_such_suite/expected_pass.txt")
-        t |> equal(tier_refusal("", false), "unknown tier ``: one of interp, jit, exe")
+        t |> equal(judged_ratchet("no_such_suite/expected_pass.txt", "exe"), "no_such_suite/expected_pass.txt")
+        t |> equal(tier_refusal(""), "unknown tier ``: one of interp, jit, exe")
     }
 }
 
@@ -330,13 +338,13 @@ def test_tier_cli(t : T?) {
         t |> equal(run_torture(root, "--tier exe --filter plain", out), 0, out)
         t |> success(fexist(exe), out)
     }
-    t |> run("a newly passing id under the JIT is recorded by the JIT's own --update, under exe by the interpreter's") @(t : T?) {
+    t |> run("a newly passing id under the JIT or exe is recorded by the tier's own --update") @(t : T?) {
         fwrite(path_join(root, "suites/gcc_torture/fetch/gcc/gcc/testsuite/gcc.c-torture/execute/fresh.c"), "int main(void) \{ return 0; \}\n")
         var out : string
         t |> equal(run_torture(root, "--tier jit --filter fresh", out), 0, out)
         t |> success(out |> contains("newly passing: fresh (run with --update to record)"), out)
         t |> equal(run_torture(root, "--tier exe --filter fresh", out), 0, out)
-        t |> success(out |> contains("newly passing: fresh (a exe run does not record: run --tier interp --update)"), out)
+        t |> success(out |> contains("newly passing: fresh (run with --update to record)"), out)
         t |> equal(run_torture(root, "--filter fresh", out), 0, out)
         t |> success(out |> contains("newly passing: fresh (run with --update to record)"), out)
     }
@@ -360,17 +368,21 @@ def test_tier_cli(t : T?) {
         t |> equal(run_torture(root, "--tier jit --filter plain", out), 1, out)
         t |> success(out |> contains("ratchet broken, these passed before: plain"), out)
     }
-    t |> run("an unknown tier exits 2 naming the tiers, --update under exe exits 2; neither runs a test") @(t : T?) {
+    t |> run("an unknown tier exits 2 naming the tiers and runs no test") @(t : T?) {
         rmdir_rec(path_join(root, "suites/gcc_torture/work"))
         var out : string
         t |> equal(run_torture(root, "--tier aot", out), 2, out)
         t |> success(out |> contains("unknown tier `aot`: one of interp, jit, exe"), out)
-        // queue row 192: the exe tier keeps no ratchet of its own
-        t |> equal(run_torture(root, "--tier exe --update", out), 2, out)
-        t |> success(out |> contains("--update records the ratchet of interp or jit; the exe tier has none"), out)
         t |> equal(fexist(path_join(root, "suites/gcc_torture/work")), false, out)
+    }
+    t |> run("--tier exe --update writes the exe's ratchet from the run, the interpreter's and the JIT's alone; judged by the interpreter's list until its own exists, it breaks on plain (exits 5 by now)") @(t : T?) {
+        let jit_text = fread(jit_ratchet)
+        var out : string
+        t |> equal(run_torture(root, "--tier exe --update", out), 1, out)
+        t |> success(out |> contains("ratchet broken, these passed before: plain"), out)
+        t |> equal(fread(path_join(root, "suites/gcc_torture/expected_pass_exe.txt")), "# gcc_torture tests that pass under the exe tier; the ratchet, kept sorted\nfresh\n", out)
         t |> equal(fread(ratchet), RATCHET_TEXT)
-        t |> equal(fread(jit_ratchet) |> contains("\njitonly\n"), true)
+        t |> equal(fread(jit_ratchet), jit_text)
     }
     rmdir_rec(root)
 }

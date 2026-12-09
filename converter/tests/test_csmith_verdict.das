@@ -105,12 +105,10 @@ def test_csmith_tier(t : T?) {
         t |> equal(rc, 2, out)
         t |> success(out |> contains("c2das_no_such_cc is ``, VERSIONS.md pins gcc `"), out)
     }
-    t |> run("an unknown tier exits 2 naming the tiers, --update under the exe exits 2, before any seed") @(t : T?) {
-        for (flags in fixed_array("--tier aot", "--tier exe --update --seeds 0")) {
-            var out : string
-            let rc = run_and_capture(["bash", "-c", "\"$1\" -load_module dasCRuntime -load_module c_runtime suites/csmith/run.das -- $2", "csmith", get_das_root() + "/bin/daslang", flags], out, 120.0)
-            t |> equal(rc, 2, out)
-            t |> success(out |> contains(flags == "--tier aot" ? "unknown tier `aot`: one of interp, jit, exe" : "--update records the ratchet of interp or jit; the exe tier has none"), out)
-        }
+    t |> run("an unknown tier exits 2 naming the tiers, before any seed") @(t : T?) {
+        var out : string
+        let rc = run_and_capture(["bash", "-c", "\"$1\" -load_module dasCRuntime -load_module c_runtime suites/csmith/run.das -- --tier aot", "csmith", get_das_root() + "/bin/daslang"], out, 120.0)
+        t |> equal(rc, 2, out)
+        t |> success(out |> contains("unknown tier `aot`: one of interp, jit, exe"), out)
     }
 }
