@@ -77,7 +77,8 @@ of the re-read (taken before `c_parse_prefix` restores the error).
 ## Where a node ends {#c-lr-ends}
 
 `c_lr_node` sets a node's `last` to the latest of its own token and the ends of the nodes its
-fields hold; a node a token ends - a closer (`c_lr_closing`, and the `)` of `sizeof`'s and
+fields hold, which fields those are and whether the kind carries `last` read from one constant
+table by kind, `NODE_ENDS`, built from `NODE_FORMS` and `c_node_has_last`; a node a token ends - a closer (`c_lr_closing`, and the `)` of `sizeof`'s and
 `_Alignof`'s type name, of a statement expression and of each builtin), a member's name, a postfix
 operator, the last of adjacent string literals, `goto`'s label, `do`'s `)`, a compound statement's
 `}`, an asm statement's `)`, the `;` of an attributed null statement - gets that token

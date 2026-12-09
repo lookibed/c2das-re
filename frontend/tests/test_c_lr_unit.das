@@ -625,3 +625,17 @@ def test_lr_scan_class_table(t : T?) {
         t |> success(((c & SCAN_OPERAND_AFTER) != 0) == ref_operand_after(k), "operand after {k}")
     }
 }
+
+[test(description = "the node-end table holds, for every node kind, whether its nodes carry `last` and which of its fields a, b and c NODE_FORMS makes nodes")]
+def test_lr_node_ends_table(t : T?) {
+    t |> equal(length(NODE_ENDS), length(NODE_FORMS))
+    for (i in range(length(NODE_FORMS))) {
+        let m = NODE_ENDS[i]
+        t |> success(((m & NODE_HAS_LAST) != 0) == c_node_has_last(unsafe(reinterpret<CNode>(i))), "last {NODE_FORMS[i]._0}")
+        let roles = NODE_FORMS[i]._1
+        t |> success(((m & (1 << 1)) != 0) == (slice(roles, 1, 2) == "n"), "a {NODE_FORMS[i]._0}")
+        t |> success(((m & (1 << 2)) != 0) == (slice(roles, 2, 3) == "n"), "b {NODE_FORMS[i]._0}")
+        t |> success(((m & (1 << 3)) != 0) == (slice(roles, 3, 4) == "n"), "c {NODE_FORMS[i]._0}")
+        t |> equal(m & ~(NODE_HAS_LAST | (1 << 1) | (1 << 2) | (1 << 3)), 0)
+    }
+}

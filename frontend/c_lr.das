@@ -2233,27 +2233,47 @@ def c_lr_leave(var cp : CParser; n : int; levels : int = 1) : int {
     return n
 }
 
-//! A new node of `kind` at token `tok` with its fields.
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-grammar-charters")]
-def c_lr_node(var cp : CParser; kind : CNode; tok : int; op : int = 0; a : int = -1; b : int = -1; c : int = -1) : int {
-    let n = c_node(cp.ast, kind, tok)
-    cp.ast.nodes[n].op = op
-    cp.ast.nodes[n].a = a
-    cp.ast.nodes[n].b = b
-    cp.ast.nodes[n].c = c
-    if (c_node_has_last(kind)) {
-        cp.ast.nodes[n].last = max(tok, max(node_end(cp, kind, 1, a), max(node_end(cp, kind, 2, b), node_end(cp, kind, 3, c))))
+def private node_ends() : array<int> {
+    var ends : array<int>
+    for (i in range(length(NODE_FORMS))) {
+        var bits = c_node_has_last(unsafe(reinterpret<CNode>(i))) ? NODE_HAS_LAST : 0
+        peek_data(NODE_FORMS[i]._1) $(roles) {
+            for (f in range(1, 4)) {
+                bits |= int(roles[f]) == 'n' ? 1 << f : 0
+            }
+        }
+        ends |> push(bits)
     }
-    return n
+    return <- ends
 }
 
-// the token field `i` of value `v` ends at when `NODE_FORMS` makes it a node of a `kind` node, else -1
-def private node_end(cp : CParser; kind : CNode; i, v : int) : int {
-    var role = 0
-    peek_data(NODE_FORMS[int(kind)]._1) $(bytes) {
-        role = int(bytes[i])
+//! The bit of `NODE_ENDS` a kind whose nodes carry `last` (`c_node_has_last`) sets.
+let NODE_HAS_LAST = 1
+
+//! Per node kind, `NODE_HAS_LAST` and the bits `1 << 1`, `1 << 2`, `1 << 3` of its fields `a`, `b`,
+//! `c` that `NODE_FORMS` makes nodes.
+let NODE_ENDS <- node_ends()
+
+//! A new node of `kind` at token `tok` with its fields, ending where the later of `tok` and its
+//! node fields' ends.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-grammar-charters")]
+def c_lr_node(var cp : CParser; kind : CNode; tok : int; op : int = 0; a : int = -1; b : int = -1; c : int = -1) : int {
+    let m = NODE_ENDS[int(kind)]
+    var last = -1
+    if ((m & NODE_HAS_LAST) != 0) {
+        last = tok
+        if ((m & (1 << 1)) != 0 && a >= 0) {
+            last = max(last, cp.ast.nodes[a].last)
+        }
+        if ((m & (1 << 2)) != 0 && b >= 0) {
+            last = max(last, cp.ast.nodes[b].last)
+        }
+        if ((m & (1 << 3)) != 0 && c >= 0) {
+            last = max(last, cp.ast.nodes[c].last)
+        }
     }
-    return v >= 0 && role == 'n' ? cp.ast.nodes[v].last : -1
+    cp.ast.nodes |> push(CNodeRec(kind = kind, op = op, a = a, b = b, c = c, d = -1, next = -1, tok = tok, last = last))
+    return length(cp.ast.nodes) - 1
 }
 
 //! Node `n` returned ending at token `last` (`CNodeRec.last`), where the token that ends it is
