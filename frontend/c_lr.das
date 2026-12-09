@@ -291,6 +291,7 @@ struct CLrLexer {
 //! The LR parser: the driver's status over the adapter.
 struct CLrParser : ParserStatus {
     lexer : CLrLexer
+    counted : bool                  //!< each construct is read by `c_lr_parse_counted`, which counts the driver's operations
 }
 
 //! token `t` starts a type name, as the RD parser decides it
