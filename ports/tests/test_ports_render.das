@@ -357,7 +357,7 @@ def private with_aot(aot_error : string) : Capture {
     var c <- fixture()
     c.lanes |> resize(4)
     c.lanes |> push(Lane(name = "aot", command = "run aot", error = aot_error))
-    c.cells <- [for (cl in c.cells); cl; where cl.lane != "jit-goto"]
+    c.cells <- [for (cl in c.cells); <- cl; where cl.lane != "jit-goto"]
     if (empty(aot_error)) {
         c.cells |> emplace(timed_cell("fib", "aot", 3.0lf, 2.0lf)) // nolint:STYLE012 - appends to the fixture's cells
     } else {
@@ -646,7 +646,7 @@ def test_variants(t : T?) {
         t |> success(text |> contains("- (1) not from a search of the variant: the row `lua@fn-macros-expand` of metrics/criteria_linux.json\n- (2) not from a search of the variant: the latest capture, of another conversion\n"), text)
         t |> success(!(text |> contains("unused")), text)
         // the fast column converts with checks off: its README says what that gives up, once
-        t |> success(text |> contains("\n`fast/` is converted with `checks: off`: no null or bounds checks, so C bugs are not caught (a null access is a SIGSEGV; an out-of-bounds index reads neighbour memory; AOT keeps its range checks); use `readable/` to debug.\n"), text)
+        t |> success(text |> contains("\n`fast/` is converted with `checks: off`: no null or bounds checks on any tier, AOT included, so C bugs are not caught (a null access is a SIGSEGV; an out-of-bounds index reads neighbour memory); use `readable/` to debug.\n"), text)
         t |> success(!(text |> contains("`readable/` is converted with `checks: off`")), text)
         let no_execute = render_variants(columns, false)
         t |> equal(length(row_of(no_execute, "`luaV_execute` lines")), 0)

@@ -1774,12 +1774,13 @@ def p4_param_writes_fixtures(t : T?) {
         check_fixture(t, "p4_param_writes", copied, "in-place")
         t |> equal(copied, text)
         check_fixture(t, "p4_param_writes", copied, "copy")
-        // in place: the written scalar or pointer parameter is `var`, no copy opens the body
+        // in place: the written scalar or pointer parameter is `var`, no copy opens the body; one
+        // whose address the body takes is copied in both modes (lookibed/daScript#99)
         has_text(t, text, "def private p4_param_writes__count_down(var n : int) : int \{\n    var steps : int = 0\n")
         has_text(t, text, "def private p4_param_writes__reassigned(var q : int?; k : int) : int \{\n    q = q + k\n")
-        has_text(t, text, "def private p4_param_writes__through_address(var x : int) : int \{\n    p4_param_writes__set_to(addr(x), x * 3)\n")
-        has_text(t, text, "def private p4_param_writes__shadowed(v_in : int; var v : int) : int \{\n    var pv : int? = addr(v)\n")
-        t |> equal(count(text, "_in1"), 0)
+        has_text(t, text, "def private p4_param_writes__through_address(x_in : int) : int \{\n    var x = x_in\n    p4_param_writes__set_to(addr(x), x * 3)\n")
+        has_text(t, text, "def private p4_param_writes__shadowed(v_in : int; v_in1 : int) : int \{\n    var v = v_in1\n")
+        t |> equal(count(text, "_in1"), 2)
         // copy: the parameter keeps its own mode under a free name, a scalar `let`, a pointer
         // `var` (F3), and the body opens with its `var` copy
         has_text(t, copied, "def private p4_param_writes__count_down(n_in : int) : int \{\n    var n = n_in\n    var steps : int = 0\n")
@@ -1985,7 +1986,7 @@ def p4_csmith_fixtures(t : T?) {
         has_text(t, text, "def private p4_csmith_pointers__pick(k : int; var p : int?; var q : int?) : int?")
         has_text(t, text, "def private p4_csmith_pointers__keep(var pp : int ??; var out : int ??)")
         has_text(t, text, "def private p4_csmith_pointers__write_either(var b : uint8?; var e : uint8?; k : int) : int")
-        has_text(t, text, "def private p4_csmith_pointers__via_alias(var p : int?) : int")
+        has_text(t, text, "def private p4_csmith_pointers__via_alias(var p_in : int?) : int \{\n    var p = p_in\n")
         has_text(t, text, "def private p4_csmith_pointers__chained(var p : int?) : int")
         // pointers compare with das's own `==`, a null constant as `null` on either side (F44)
         has_text(t, text, "return int_of(p == reinterpret<int?>(q))")

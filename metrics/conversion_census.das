@@ -257,7 +257,7 @@ def main : int {
         run_worker(args.one)
         return 0
     }
-    let rows <- [for (r in all_rows()); r; where empty(args.filter) || find(r.name, args.filter) >= 0]
+    let rows <- [for (r in all_rows()); <- r; where empty(args.filter) || find(r.name, args.filter) >= 0]
     var failed : array<string>
     if (!args.reuse) {
         run_batch(keys_of(rows, false), 1, failed)

@@ -33,9 +33,9 @@ def test_c_signal(t : T?) {
         prev = c_signal(15, @@on_interrupt)
         t |> equal(prev == @@on_terminate, true)
         // SIG_IGN, the integer sentinel, is kept and returned like a handler
-        prev = c_signal(15, unsafe(reinterpret<function<(a0 : int) : void>>(uint64(1))))
+        prev = c_signal(15, unsafe(reinterpret<function<(a0 : int) : void>>(1ul)))
         prev = c_signal(15, default<function<(a0 : int) : void>>)
-        t |> equal(prev == unsafe(reinterpret<function<(a0 : int) : void>>(uint64(1))), true)
+        t |> equal(prev == unsafe(reinterpret<function<(a0 : int) : void>>(1ul)), true)
         t |> equal(hits, 0)
     }
     t |> run("a number the dialect's C library refuses returns SIG_ERR with errno EINVAL and keeps nothing") @(t : T?) {

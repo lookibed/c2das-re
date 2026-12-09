@@ -4,7 +4,8 @@ Read `ARCHITECTURE.md` (this folder) first. This companion holds the two variant
 program has and the files that set them: `variants/`, the variant files; `variants.das`, which reads
 them and makes the sidecar a variant converts under; `ports_render.das`'s `render_variants`, the
 table of both; `tests/test_variants.das`, the committed files
-read and the refusals and sidecars over scratch files.
+read and the refusals and sidecars over scratch files; `speed_from_record.das`, the speed cells
+read from a bench-ab record, and `tests/test_speed_from_record.das` over a fixture record.
 
 ## 1. The variant files {#variant-files}
 
@@ -54,6 +55,10 @@ since the criteria run as a normal job and the timing as an exclusive one, at co
   workloads and their mean); `commit`, `date`, `box` (`perf/boxes.das`) and `command`; `quiet`.
   Every member but `x_native`'s tiers is required, and `quiet` is true: a number is quoted only from
   a run under `heavy --exclusive` whose stderr said the machine was quiet.
+  A section read from a bench-ab record (section 6) also has `record`, the record's folder name;
+  `noise`, the native build's x native against itself in that run (the record's `native-twin` arm);
+  and `placement`, per tier a list of the x native of relinks of the same compiled code with only
+  the placement of its code changed (Lua's `fast-aot-placed` arms), the build's own variance.
 - `lines`: `das`, the das lines of the converted tree, `luaV_execute`, the lines of Lua's
   interpreter loop (Lua only), and `commit`, the commit converted; `das` and `commit` are required.
   It is the search's record: the tables count the lines of the tree they publish.
@@ -75,10 +80,12 @@ when the search recorded its section, a tier the section leaves out `not yet`; w
 is missing it falls back to a capture the publisher hands with its label (`VariantColumn`), the
 number marked `(N)` and the label listed under the table as not from a search of the variant;
 without either it is `not yet`. Under the table each recorded section names its commit, date and
-command, the speed its box and that the run was exclusive on a quiet machine, and the notes.
+command, the speed its box and that the run was exclusive on a quiet machine, and the notes; a speed
+section from a record names the record, the native build against itself and, per tier with
+`placement`, the x native of the relinks (`speed_source`).
 A variant whose `checks` is `off` carries, under the lines of what each variant is for, what it
-gives up (`CHECKS_OFF_WARNING`): no null or bounds checks, so a C bug is not caught (a null access
-is a SIGSEGV, an out-of-bounds index reads neighbour memory; AOT keeps its range checks), and
+gives up (`CHECKS_OFF_WARNING`): no null or bounds checks on any tier, AOT included, so a C bug is
+not caught (a null access is a SIGSEGV, an out-of-bounds index reads neighbour memory), and
 `readable/` is the variant to debug in.
 
 In Lua's README the das lines are those of the `lua` program's tree and `luaV_execute`'s are its
@@ -118,3 +125,33 @@ Each harness converts under a variant file it is handed, its own program's only:
 - `compare/run.das --project <name> --variant <file> --out <capture>`: our side of the project
   (`compare/ARCHITECTURE_PROJECTS.md`); `convert_project`, which the publisher and the criteria
   call, takes the variant as the project's `ours_variant`.
+
+## 6. The speed cells from a bench-ab record {#speed-from-record}
+
+`speed_from_record.das` writes the `results.speed` sections from a sealed record of the box's A/B
+timing tool, never by hand: `daslang ports/speed_from_record.das -- --speed-from <record>
+[--variants <dir>]`. It is a command of its own, not a flag of `publish.das`: it writes only the
+variant files of this repository and nothing of the clone.
+
+The record is a folder `<plan id>-<sha8>` holding `plan.json`, `env.json`, `summary.json` and
+`MANIFEST.sha256`, the sha256 of every other file. `read_record` refuses a record without the
+manifest (not sealed), with a file the manifest does not list or whose sha256 differs (recomputed
+here, so the repository needs no copy of the tool), whose folder, `plan.json` and the summary's
+`plan_sha256` name different plans, a ROUGH run, a run whose summary `quiet` line is not `quiet:` or
+that has no heavy exclusive log line, and a cell it would publish with an invalid run, unfit at prep
+or without a number (so every tier written is the geometric mean over all of the arm's workloads).
+
+An arm `<p>-native` of lane `native` names a program `p` (`RECORD_PROGRAMS` maps the record's
+`doom` to `puredoom`); its arms `<p>-<variant>-<tier>` give `x_native[tier]`, the summary's
+`geomean_x_ref`; `<p>-<variant>-<tier>-placed<N>` give `placement[tier]`; `<p>-native-twin` gives
+`noise`. `over` is said from the plan (the metric, the reference arm, the samples per lane, the
+workloads); `commit` is the prep's tree commit, `date` the run's start date, `box` the box of the
+prep's CPU (`perf/boxes.das`), `command` the exclusive heavy job with the plan named by the record's
+folder only, `record` the folder name.
+
+`speed_from_record` rewrites, in place, only the value of `results.speed` of each variant file the
+record has cells for (put first in `results` where the file has none), every other byte kept, so a
+second run over the same record changes nothing. It refuses, writing no file, a variant file with a
+number for a tier the record has no cell for, and a speed section of a program the record has no
+arms for; a variant without a speed section and without arms (quakegeneric) is left as it is. It
+prints per file `tier: old -> new`.

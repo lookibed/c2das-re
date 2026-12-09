@@ -25,7 +25,7 @@ class CstrArrayMacro : AstCallMacro {
             items |> push(new ExprConstUInt8(at = expr.at, value = uint8(ch)))
         }
         for (_pad in range(dim - length(text))) {
-            items |> push(new ExprConstUInt8(at = expr.at, value = uint8(0)))
+            items |> push(new ExprConstUInt8(at = expr.at, value = 0u8))
         }
         return qmacro(fixed_array($a(items)))
     }

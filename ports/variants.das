@@ -48,7 +48,7 @@ let SPEED_TIERS <- ["interp", "jit", "exe", "aot"]
 //! the keys of `results` and of each of its sections
 let RESULTS_KEYS <- ["criteria", "speed", "lines", "notes"]
 let CRITERIA_RESULT_KEYS <- ["total", "row", "commit", "date", "command"]
-let SPEED_RESULT_KEYS <- ["x_native", "over", "commit", "date", "box", "command", "quiet"]
+let SPEED_RESULT_KEYS <- ["x_native", "over", "commit", "date", "box", "command", "quiet", "record", "noise", "placement"]
 let LINES_RESULT_KEYS <- ["das", "luaV_execute", "commit"]
 
 //! The criteria total a variant's search measured: the total in percent, the criteria row it is
@@ -64,7 +64,10 @@ struct CriteriaResult {
 
 //! The speed a variant's search measured: per tier of `SPEED_TIERS` the das time over the native
 //! build's (a tier the search did not measure or that does not run is absent), what the ratio is
-//! over, the commit, date and box, the command, and that the exclusive run found the machine quiet.
+//! over, the commit, date and box, the command, and that the exclusive run found the machine quiet;
+//! from a bench-ab record also the record's folder name, the native build's x native against itself
+//! in that run (`noise`, 0 for none) and per tier the x native of relinks of the same code with only
+//! its placement changed (`placement`).
 struct SpeedResult {
     x_native : table<string; double>
     over : string
@@ -73,6 +76,9 @@ struct SpeedResult {
     box : string
     command : string
     quiet : bool
+    record : string
+    noise : double
+    placement : table<string; array<double>>
 }
 
 //! The line counts a variant's search recorded: the das lines of the converted tree, Lua's
@@ -102,6 +108,12 @@ struct Variant {
     name : string
     knobs : array<VariantKnob>
     results : VariantResults
+}
+
+//! `items` joined as a sentence: "a", "a and b", "a, b and c"
+def and_list(items : array<string>) : string {
+    let n = length(items)
+    return n <= 1 ? join(items, "") : "{join([for (i in range(n - 1)); items[i]], ", ")} and {items[n - 1]}"
 }
 
 //! The path of `program`'s variant `name`.
@@ -164,11 +176,73 @@ def private has_section(results : JsonValue?; path, key : string; known : array<
     return true
 }
 
+// the `results.speed` object `speed` of the variant file `path` into `into`, as `read_results` states
+def private read_speed(speed : JsonValue?; path : string; var into : SpeedResult; var error : string&) {
+    required_members(speed, path, "results.speed", ["x_native", "over", "commit", "date", "box", "command", "quiet"], error)
+    let tiers = empty(error) ? speed?["x_native"] : null
+    if (empty(error) && !(tiers is _object)) {
+        error = "{path}: `results.speed.x_native` is an object of tiers, not {write_json(tiers)}"
+    }
+    if (empty(error)) {
+        unknown_key(tiers, path, "results.speed.x_native.", SPEED_TIERS, error)
+    }
+    for (tier in SPEED_TIERS) {
+        var ratio = 0.0lf
+        number_member(tiers, path, "results.speed.x_native", tier, true, ratio, error)
+        if (ratio > 0.0lf) {
+            into.x_native[tier] = ratio
+        }
+    }
+    string_member(speed, path, "results.speed", "over", into.over, error)
+    string_member(speed, path, "results.speed", "commit", into.commit, error)
+    string_member(speed, path, "results.speed", "date", into.date, error)
+    string_member(speed, path, "results.speed", "box", into.box, error)
+    string_member(speed, path, "results.speed", "command", into.command, error)
+    string_member(speed, path, "results.speed", "record", into.record, error)
+    number_member(speed, path, "results.speed", "noise", false, into.noise, error)
+    let quiet = empty(error) ? speed?["quiet"] : null
+    if (empty(error) && !(quiet is _bool && (quiet ?? false))) {
+        error = "{path}: `results.speed.quiet` is true, an exclusive run that found the machine quiet, not {write_json(quiet)}"
+    }
+    into.quiet = empty(error)
+    if (!empty(error) || !key_exists(speed, "placement")) {
+        return
+    }
+    let placement = speed?["placement"]
+    if (!(placement is _object)) {
+        error = "{path}: `results.speed.placement` is an object of tiers, not {write_json(placement)}"
+        return
+    }
+    unknown_key(placement, path, "results.speed.placement.", SPEED_TIERS, error)
+    for (tier in SPEED_TIERS) {
+        if (!empty(error) || !key_exists(placement, tier)) {
+            continue
+        }
+        let ratios = placement?[tier]
+        if (!(ratios is _array) || empty(ratios as _array)) {
+            error = "{path}: `results.speed.placement.{tier}` is a list of numbers above 0, not {write_json(ratios)}"
+            return
+        }
+        var list : array<double>
+        list |> reserve(length(ratios as _array))
+        for (r in ratios as _array) {
+            let number = r is _longint ? double(r.value as _longint) : r is _number ? r.value as _number : 0.0lf
+            if (!(number > 0.0lf)) {
+                error = "{path}: `results.speed.placement.{tier}` is a list of numbers above 0, not {write_json(ratios)}"
+                return
+            }
+            list |> push(number)
+        }
+        into.placement[tier] <- list
+    }
+}
+
 //! Reads the `results` object `js` of the variant file `path` into `into`: `criteria` (`total`,
 //! `commit` and `date` required), `speed` (`x_native` over `SPEED_TIERS`, `over`, `commit`, `date`,
 //! `box`, `command` required, `quiet` true, since only an exclusive run that found the machine quiet
-//! is quoted), `lines` (`das` and `commit` required, `luaV_execute` for Lua) and `notes`, each
-//! optional; `error` names a key outside them or a member of the wrong shape.
+//! is quoted; `record`, `noise` and `placement` from a bench-ab record), `lines` (`das` and
+//! `commit` required, `luaV_execute` for Lua) and `notes`, each optional; `error` names a key
+//! outside them or a member of the wrong shape.
 [arch(at="ARCHITECTURE_VARIANTS.md#variant-results")]
 def read_results(js : JsonValue?; path : string; var into : VariantResults; var error : string&) {
     if (!(js is _object)) {
@@ -188,33 +262,8 @@ def read_results(js : JsonValue?; path : string; var into : VariantResults; var 
         string_member(criteria, path, "results.criteria", "command", into.criteria.command, error)
     }
     if (has_section(js, path, "speed", SPEED_RESULT_KEYS, error)) {
-        let speed = js?["speed"]
         into.has_speed = true
-        required_members(speed, path, "results.speed", ["x_native", "over", "commit", "date", "box", "command", "quiet"], error)
-        let tiers = empty(error) ? speed?["x_native"] : null
-        if (empty(error) && !(tiers is _object)) {
-            error = "{path}: `results.speed.x_native` is an object of tiers, not {write_json(tiers)}"
-        }
-        if (empty(error)) {
-            unknown_key(tiers, path, "results.speed.x_native.", SPEED_TIERS, error)
-        }
-        for (tier in SPEED_TIERS) {
-            var ratio = 0.0lf
-            number_member(tiers, path, "results.speed.x_native", tier, true, ratio, error)
-            if (ratio > 0.0lf) {
-                into.speed.x_native[tier] = ratio
-            }
-        }
-        string_member(speed, path, "results.speed", "over", into.speed.over, error)
-        string_member(speed, path, "results.speed", "commit", into.speed.commit, error)
-        string_member(speed, path, "results.speed", "date", into.speed.date, error)
-        string_member(speed, path, "results.speed", "box", into.speed.box, error)
-        string_member(speed, path, "results.speed", "command", into.speed.command, error)
-        let quiet = empty(error) ? speed?["quiet"] : null
-        if (empty(error) && !(quiet is _bool && (quiet ?? false))) {
-            error = "{path}: `results.speed.quiet` is true, an exclusive run that found the machine quiet, not {write_json(quiet)}"
-        }
-        into.speed.quiet = empty(error)
+        read_speed(js?["speed"], path, into.speed, error)
     }
     if (has_section(js, path, "lines", LINES_RESULT_KEYS, error)) {
         let lines = js?["lines"]

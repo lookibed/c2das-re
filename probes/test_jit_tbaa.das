@@ -24,10 +24,12 @@ let private TWO_VIEWS = "options gen2\n\n[hint(noinline)]\ndef via_void(p, q : v
 def private loop_source(option_lines, hint : string) : string =>
     TYPED_LOOP |> replace("\{OPTIONS\}", option_lines) |> replace("\{HINT\}", hint)
 
-// the JIT run of `source` and the IR of its function `scale`, spelled `fn` in the dump (`--jit-dump=<file>`)
+// the JIT run of `source` and the IR of its function `scale`, spelled `fn` in the dump (`--jit-dump=<file>`);
+// `--jit-wrappers=wrapper` keeps `scale`'s own body in the dump, which only main's call otherwise
+// reaches: there `scale` is a panic wrapper and its body is folded into main
 def private scale_ir(t : T?; name, source : string; fn : string = "scale") : string {
     let ir = "{test_temp_dir()}/c2das_probe_{name}.ll"
-    let jit = daslang_run(name, source, jit_flags(), [for (m in RUNTIME_MODULES); m], "c2das_probe", ["--", "--jit-dump={ir}"])
+    let jit = daslang_run(name, source, jit_flags(), [for (m in RUNTIME_MODULES); m], "c2das_probe", ["--", "--jit-wrappers=wrapper", "--jit-dump={ir}"])
     t |> equal(jit.out |> ends_with("52\n"), true, jit.out)
     let dump = fread(ir)
     remove(ir)

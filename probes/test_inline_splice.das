@@ -6,8 +6,8 @@ require _daslang_child
 
 //! What the splice of an `[inline] def` leaves in the caller (docs/probe-findings.md F107 to F109):
 //! an expression body is substituted as written at every nesting level, whether its parameter is
-//! `var` or not, so an `&&` of two spliced calls stays an `&&`; a body under `unsafe` binds one
-//! local for its `var` parameter and nothing else; a call under `addr(...)` is spliced as any
+//! `var` or not, so an `&&` of two spliced calls stays an `&&`; a body under `unsafe` is its
+//! expression over the argument as written, binding nothing; a call under `addr(...)` is spliced as any
 //! other; and a generic def with a `var` parameter given a `let` pointer is the mismatch error a
 //! typed def reports.
 
@@ -39,7 +39,7 @@ def private function_text(log, name : string) : string {
 
 def private count_of(text, needle : string) : int => length(split(text, needle)) - 1
 
-[test(description = "the splice of an [inline] def with an expression body is the expression as written; a body under unsafe binds its var parameter once", timeout = 1200)]
+[test(description = "the splice of an [inline] def with an expression body is the expression as written; a body under unsafe too", timeout = 1200)]
 def test_inline_splice_shapes(tt : T?) {
     let r = daslang_child_flags("inline_splice", SPLICE_SOURCE, ["-no-module-cache"])
     tt |> run("the program runs and every def is spliced (F107)") @(t : T?) {
@@ -64,11 +64,11 @@ def test_inline_splice_shapes(tt : T?) {
         t |> equal(count_of(f, "_low"), 0, f)
         t |> equal(count_of(f, "(int(p.tt_) == 19) && (int(q.tt_) == 19)"), 1, f)
     }
-    tt |> run("a body under unsafe is its expression over one local copy of the var parameter, with no result local (F107)") @(t : T?) {
+    tt |> run("a body under unsafe is its expression over the argument as written, with no local and no result local (F107)") @(t : T?) {
         let f = function_text(r.out, "unsafe_body")
+        t |> equal(count_of(f, "_inl"), 0, f)
         t |> equal(count_of(f, "_res"), 0, f)
-        t |> equal(count_of(f, "_arg_o:StackValue? = b;"), 1, f)
-        t |> equal(count_of(f, "_arg_o.val);"), 1, f)
+        t |> equal(count_of(f, "= addr(b.val);"), 1, f)
     }
 }
 

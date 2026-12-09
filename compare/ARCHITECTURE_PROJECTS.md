@@ -106,7 +106,10 @@ translations; `rust_db/` the compilation database of a project of units), and ea
 builds. Every program of the run (the native builds, each lane
 and each bench sample of both sides, and the run each `exe` build ends with) runs with the working
 folder `cwd/` there (`enter_working_folder`, every path passed on absolute), so a program writing
-into its working folder writes into the run's scratch, never into the checkout. Every measured
+into its working folder writes into the run's scratch, never into the checkout. daslang keeps
+its module cache and the JIT's libraries under `.cache/daslang` in the folder it runs in, so the
+lanes and samples of the run share one cache there, and `leave_working_folder` removes
+`cwd/.cache` with the return to the runner's folder. Every measured
 run (the native runs, each lane and each bench sample of both sides) starts `guarded`
 (`perf/ARCHITECTURE_SAMPLES.md`): no core dump, and `--as <GiB>` (6 by default, 0 for none) of
 address space, so a run that dies under the cap is that lane's `exit` verdict with `signal 11

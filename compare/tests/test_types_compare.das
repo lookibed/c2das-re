@@ -19,7 +19,7 @@ def private sample_types() : array<CirType> {
     var f = CirType(k = "func", ret = 0, variadic = true)
     f.params |> push(3)
     return <- [CirType(k = "int", w = 32, is_signed = true, spell = "int"), CirType(k = "int", w = 16, is_signed = true, spell = "short"),
-               CirType(k = "int", w = 8, is_signed = false, spell = "char"), CirType(k = "ptr", to = 2), f, CirType(k = "func", ret = 1),
+               CirType(k = "int", w = 8, is_signed = false, spell = "char"), CirType(k = "ptr", to = 2), <- f, CirType(k = "func", ret = 1),
                CirType(k = "typedef", name = "T", to = 1), CirType(k = "array", elem = 2, count = -1)]
 }
 
@@ -105,7 +105,7 @@ def test_cir_fields(t : T?) {
     t |> equal(changed() $(var _a, b) { b.decls[0].name = "x"; }, "decl 0 (main).name: builder , Dumper A x")
     let e = "decl 0 (main).body.0.e"
     t |> equal(changed() $(var _a, b) { b.decls[0].body.body[0].e.v = "7"; }, "{e}.v: builder , Dumper A 7")
-    t |> equal(changed() $(var _a, b) { b.decls[0].body.body[0].e.bytes |> push(uint8(65)); }, "{e}.bytes: builder [], Dumper A [ 0x41]")
+    t |> equal(changed() $(var _a, b) { b.decls[0].body.body[0].e.bytes |> push(65u8); }, "{e}.bytes: builder [], Dumper A [ 0x41]")
     t |> equal(changed() $(var _a, b) { b.decls[0].body.body[0].e.op = "neg"; }, "{e}.op: builder , Dumper A neg")
     t |> equal(changed() $(var _a, b) { b.decls[0].body.body[0].e.is_char = true; }, "{e}.char: builder false, Dumper A true")
     t |> equal(changed() $(var _a, b) { b.decls[0].body.body[0].e.vol = true; }, "{e}.vol: builder false, Dumper A true")

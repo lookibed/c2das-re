@@ -35,7 +35,7 @@ def param_copy_types(src_in : uint8?; var dst_in : uint8?) : string {
 [test]
 def test_macros(t : T?) {
     t |> run("a function annotation wraps the whole body in unsafe") @(t : T?) {
-        var a : uint8[4] = fixed_array(uint8(1), uint8(2), uint8(3), uint8(4))
+        var a : uint8[4] = fixed_array(1u8, 2u8, 3u8, 4u8)
         var b : uint8[4]
         unsafe {
             blit(addr(a[0]), addr(b[0]), 4)

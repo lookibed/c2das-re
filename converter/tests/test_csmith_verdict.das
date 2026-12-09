@@ -32,6 +32,27 @@ def test_csmith_verdict(t : T?) {
             rmdir_rec(dir)
         }
     }
+    t |> run("a worker that left no verdict leaves no daslang cache in its seed's folder; one with a verdict is read as it is") @(t : T?) {
+        var dir_error : string
+        let dir = create_temp_directory("c2das_csmith_unit_cache", dir_error)
+        t |> equal(dir_error, "")
+        let c_path = path_join(dir, "7.c")
+        let cache = path_join(dir, "das/.cache")
+        for (killed in [true, false]) {
+            mkdir_rec(path_join(cache, "daslang"))
+            fwrite(path_join(cache, "daslang/m.dascache"), "planted\n")
+            let o = unit_outcome(c_path, killed, killed ? -1 : 137, 900.0, Verdict())
+            t |> equal(o.status, killed ? "timeout" : "crash")
+            t |> equal(o.id, "7")
+            t |> equal(stat(cache).is_dir, false, o.status)
+        }
+        write_verdict(c_path, Verdict(status = "pass", signature = "pass", reason = ""))
+        let judged = unit_outcome(c_path, false, 0, 900.0, read_verdict(c_path))
+        t |> equal(judged.status, "pass")
+        if (!empty(dir)) {
+            rmdir_rec(dir)
+        }
+    }
     t |> run("the skip audit reads a worker's verdict by its stage: a convert verdict is the stage its reason names") @(t : T?) {
         var dir_error : string
         let dir = create_temp_directory("c2das_csmith_audit", dir_error)

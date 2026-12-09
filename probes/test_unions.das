@@ -177,12 +177,12 @@ def test_unions(t : T?) {
     t |> run("++ and -- apply to a ref-returning operator, unlike a property pair") @(t : T?) {
         var m : Mix
         m.i = 5
-        m.i++
-        ++m.i
-        m.i--
+        m.i++   // nolint:PERF013 - the step of a union member's property is the subject; das lowers it to the compound store the rule reads
+        ++m.i   // nolint:PERF013 - the step of a union member's property is the subject; das lowers it to the compound store the rule reads
+        m.i--   // nolint:PERF013 - the step of a union member's property is the subject; das lowers it to the compound store the rule reads
         t |> equal(m.i, 6)
         var p = unsafe(addr(m))
-        p.i++
+        p.i++   // nolint:PERF013 - the step of a union member's property is the subject; das lowers it to the compound store the rule reads
         t |> equal(m.i, 7)
     }
     t |> run("apply sees a struct declared earlier resolved and sized, a later one as an alias, a pointer to it sized yet isAutoOrAlias, a constant dimension unfolded") @(t : T?) {

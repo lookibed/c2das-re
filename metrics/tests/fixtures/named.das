@@ -6,7 +6,7 @@ enum Mode {
 }
 
 var private cn__LIMIT : int = 42
-var BIG : int64 = int64(77)
+var BIG : int64 = 77l
 var private cn__TWELVE : int = 12
 var private cn__MINUS_EIGHT : int = -8
 let ZERO_NAMED = 0
@@ -23,7 +23,7 @@ def private c2das_dialect {
 def uses(x : int) : int64 {
     written_global = x
     let a = 42 + x + 99
-    let b = int64(77) + int64(x)
+    let b = 77l + int64(x)
     let c = 5 + 7 + x
     let d = -int(Mode.EIGHT) + x
     let e = (1 << 3) + x

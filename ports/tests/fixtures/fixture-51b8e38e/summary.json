@@ -1,0 +1,359 @@
+{
+ "cells": {
+  "doom-demo1": {
+   "doom-fast-jit": {
+    "band": [
+     0.75,
+     0.75
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 0.75,
+    "median": 0.75,
+    "min": 0.75,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 0.75
+   },
+   "doom-native": {
+    "band": [
+     1.0,
+     1.0
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 1.0,
+    "median": 1.0,
+    "min": 1.0,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 1.0
+   },
+   "doom-readable-jit": {
+    "band": [
+     1.25,
+     1.25
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 1.25,
+    "median": 1.25,
+    "min": 1.25,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 1.25
+   }
+  },
+  "lua-fib": {
+   "lua-fast-aot": {
+    "band": [
+     1.1,
+     1.1
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 1.1,
+    "median": 1.1,
+    "min": 1.1,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 1.1
+   },
+   "lua-fast-aot-placed1": {
+    "band": [
+     1.0,
+     1.0
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 1.0,
+    "median": 1.0,
+    "min": 1.0,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 1.0
+   },
+   "lua-fast-aot-placed2": {
+    "band": [
+     1.2,
+     1.2
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 1.2,
+    "median": 1.2,
+    "min": 1.2,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 1.2
+   },
+   "lua-fast-jit": {
+    "band": [
+     1.2,
+     1.2
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 1.2,
+    "median": 1.2,
+    "min": 1.2,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 1.2
+   },
+   "lua-native": {
+    "band": [
+     1.0,
+     1.0
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 1.0,
+    "median": 1.0,
+    "min": 1.0,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 1.0
+   },
+   "lua-native-twin": {
+    "band": [
+     1.01,
+     1.01
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 1.01,
+    "median": 1.01,
+    "min": 1.01,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 1.01
+   },
+   "lua-readable-interp": {
+    "band": [
+     160.0,
+     160.0
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 160.0,
+    "median": 160.0,
+    "min": 160.0,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 160.0
+   },
+   "lua-readable-jit": {
+    "band": [
+     1.5,
+     1.5
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 1.5,
+    "median": 1.5,
+    "min": 1.5,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 1.5
+   }
+  },
+  "lua-nbody": {
+   "lua-fast-aot": {
+    "band": [
+     1.2,
+     1.2
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 1.2,
+    "median": 1.2,
+    "min": 1.2,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 1.2
+   },
+   "lua-fast-aot-placed1": {
+    "band": [
+     1.1,
+     1.1
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 1.1,
+    "median": 1.1,
+    "min": 1.1,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 1.1
+   },
+   "lua-fast-aot-placed2": {
+    "band": [
+     1.3,
+     1.3
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 1.3,
+    "median": 1.3,
+    "min": 1.3,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 1.3
+   },
+   "lua-fast-jit": {
+    "band": [
+     1.25,
+     1.25
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 1.25,
+    "median": 1.25,
+    "min": 1.25,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 1.25
+   },
+   "lua-native": {
+    "band": [
+     1.0,
+     1.0
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 1.0,
+    "median": 1.0,
+    "min": 1.0,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 1.0
+   },
+   "lua-native-twin": {
+    "band": [
+     0.99,
+     0.99
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 0.99,
+    "median": 0.99,
+    "min": 0.99,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 0.99
+   },
+   "lua-readable-interp": {
+    "band": [
+     150.0,
+     150.0
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 150.0,
+    "median": 150.0,
+    "min": 150.0,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 150.0
+   },
+   "lua-readable-jit": {
+    "band": [
+     1.6,
+     1.6
+    ],
+    "fit": true,
+    "invalid": 0,
+    "max": 1.6,
+    "median": 1.6,
+    "min": 1.6,
+    "problem": null,
+    "spread": 0.0,
+    "valid": 5,
+    "x_ref": 1.6
+   }
+  }
+ },
+ "geomean": {
+  "doom-fast-jit": {
+   "geomean_x_ref": 0.75,
+   "k": 1,
+   "n": 1
+  },
+  "doom-native": {
+   "geomean_x_ref": 1.0,
+   "k": 1,
+   "n": 1
+  },
+  "doom-readable-jit": {
+   "geomean_x_ref": 1.25,
+   "k": 1,
+   "n": 1
+  },
+  "lua-fast-aot": {
+   "geomean_x_ref": 1.1489125293076057,
+   "k": 2,
+   "n": 2
+  },
+  "lua-fast-aot-placed1": {
+   "geomean_x_ref": 1.0488088481701516,
+   "k": 2,
+   "n": 2
+  },
+  "lua-fast-aot-placed2": {
+   "geomean_x_ref": 1.2489995996796797,
+   "k": 2,
+   "n": 2
+  },
+  "lua-fast-jit": {
+   "geomean_x_ref": 1.224744871391589,
+   "k": 2,
+   "n": 2
+  },
+  "lua-native": {
+   "geomean_x_ref": 1.0,
+   "k": 2,
+   "n": 2
+  },
+  "lua-native-twin": {
+   "geomean_x_ref": 0.9999499987499375,
+   "k": 2,
+   "n": 2
+  },
+  "lua-readable-interp": {
+   "geomean_x_ref": 154.91933384829667,
+   "k": 2,
+   "n": 2
+  },
+  "lua-readable-jit": {
+   "geomean_x_ref": 1.5491933384829668,
+   "k": 2,
+   "n": 2
+  }
+ },
+ "plan_sha256": "51b8e38ef3483c497159e542e8a05c52b5742982e3ab0010e0ecf80e8ce256b0",
+ "quiet": "quiet: heavy exclusive log: 12-08 10:00:00 exclusive ab-fixture busy=1% waited=5s",
+ "runs": {
+  "invalid": 0,
+  "total": 50,
+  "valid": 50
+ }
+}

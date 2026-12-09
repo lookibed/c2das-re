@@ -6238,7 +6238,7 @@ def private literal_bytes(spelled : string; var out : array<uint8>) : bool {
             }
         }
     }
-    out |> push(uint8(0))
+    out |> push(0u8)
     return ok
 }
 
@@ -9424,12 +9424,27 @@ def second_parse_refusal(has_unit : bool; definitions : int; c_path : string) : 
 // and with clang's own predefined macros back (`frontend` less `-undef`, then `inputs`). A
 // definition whose signature differs, or that the second parse lacks, fails the dump: a layout
 // attribute behind a test of a name the table does not hold would otherwise be lost with no error.
+//
+// The comparison runs in `compare_layouts`, after the second parse's recursive walk has returned:
+// its frame never sits under that walk's, which das's default context stack holds with room to
+// spare only when every frame below the walk is small.
 [arch(at="ARCHITECTURE_DUMPER_MACROS.md#layout-guard")]
 def private check_layouts(var d : Dumper; frontend : array<string>; inputs : array<string>) {
-    var args <- [for (flag in frontend); flag; where flag != "-undef"]
-    args |> push_from(inputs)
     var inscope theirs : LayoutSet
     var stopped : string
+    let has_unit = second_parse_layouts(d, frontend, inputs, theirs, stopped)
+    d.error = second_parse_refusal(has_unit, length(d.records) + length(d.enums), d.c_path)
+    if (empty(d.error)) {
+        compare_layouts(d, theirs, stopped)
+    }
+}
+
+// the layouts of the main file parsed with `frontend` less `-undef`, then `inputs`, into
+// `theirs`, and the first error that parse met into `stopped`; false when clang gave no
+// translation unit
+def private second_parse_layouts(var d : Dumper; frontend : array<string>; inputs : array<string>; var theirs : LayoutSet; var stopped : string&) : bool {
+    var args <- [for (flag in frontend); flag; where flag != "-undef"]
+    args |> push_from(inputs)
     var idx = clang_createIndex(0, 0)
     var unit = clang_parseTranslationUnit(idx, d.clang_names.main, unsafe(addr(args[0])), length(args), null, 0u, 0u)
     if (unit != null) {
@@ -9446,10 +9461,14 @@ def private check_layouts(var d : Dumper; frontend : array<string>; inputs : arr
         clang_disposeTranslationUnit(unit)
     }
     clang_disposeIndex(idx)
-    d.error = second_parse_refusal(unit != null, length(d.records) + length(d.enums), d.c_path)
-    if (!empty(d.error)) {
-        return
-    }
+    return unit != null
+}
+
+// every record and enum the first pass laid out against its twin in `theirs`, the second parse's
+// layouts; `stopped` is the first error that parse met. Never inlined: inlined, its locals would
+// widen `check_layouts`'s frame, which stands under the second parse's recursive walk
+[arch(at="ARCHITECTURE_DUMPER_MACROS.md#layout-guard"), never_inline]
+def private compare_layouts(var d : Dumper; theirs : LayoutSet; stopped : string) {
     let hint = "a sidecar `defines` entry selects the arm for both"
     // records, then enums, each in the order the first pass met them: the first refusal is the same every run
     var inscope laid_out : array<LaidOut>
