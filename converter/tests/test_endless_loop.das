@@ -7,7 +7,6 @@ require daslib/fio
 require daslib/strings_boost
 require ../pipeline.das
 require ../tiers.das
-require ../dumper_a.das
 
 //! C keeps a loop whose controlling expression is a constant (C11 6.8.5p6): a converted
 //! `for (;;) i = (i + 1) % 7;` runs until it is stopped, under the interpreter and under AOT, whose

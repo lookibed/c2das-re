@@ -73,16 +73,6 @@ def test_suite_check(t : T?) {
         t |> success(suite |> starts_with("pm.lua fail ") && suite |> contains(" stdout line 1: native ``, interp `streamed`\n"), suite)
         rmdir_rec(root)
     }
-    t |> run("--suite-check leaves no daslang cache in the suite's folder, where the converted runs start") @(t : T?) {
-        let root = suite_root("c2das_lua_suite_cache", [("pm.lua", "hello")])
-        let cache = path_join(root, "lua/fetch/lua-5.4.8-tests/.cache")
-        mkdir_rec(path_join(cache, "daslang/module_cache"))
-        fwrite(path_join(cache, "daslang/module_cache/m-0.dascache"), "planted\n")
-        var out : string
-        t |> equal(run_in(root, daslang_argv("lua/run.das", ["--suite-check", "--suite-filter", "pm.lua", "--filter", "lua", "--layout", "single"]), out), 0, out)
-        t |> equal(stat(cache).is_dir, false, out)
-        rmdir_rec(root)
-    }
     t |> run("--suite-check strips all.lua's time warning with its newline, the progress dots around it joined, and reads a line of dots alone as one dot") @(t : T?) {
         let root = suite_root("c2das_lua_suite_dots", [("pm.lua", "dotwarn"), ("db.lua", "dotrun"), ("math.lua", "dotmid"), ("sort.lua", "dotdiff"), ("gc.lua", "dottext")])
         var out : string
@@ -161,6 +151,20 @@ def private with_path(dir : string; argv : array<string>) : array<string> {
     var shell <- ["sh", "-c", "PATH=\"$0:$PATH\"; export PATH; exec \"$@\"", dir]
     shell |> push_from(argv)
     return <- shell
+}
+
+[test]
+def test_suite_check_cache(t : T?) {
+    t |> run("--suite-check leaves no daslang cache in the suite's folder, where the converted runs start") @(t : T?) {
+        let root = suite_root("c2das_lua_suite_cache", [("pm.lua", "hello")])
+        let cache = path_join(root, "lua/fetch/lua-5.4.8-tests/.cache")
+        mkdir_rec(path_join(cache, "daslang/module_cache"))
+        fwrite(path_join(cache, "daslang/module_cache/m-0.dascache"), "planted\n")
+        var out : string
+        t |> equal(run_in(root, daslang_argv("lua/run.das", ["--suite-check", "--suite-filter", "pm.lua", "--filter", "lua", "--layout", "single"]), out), 0, out)
+        t |> equal(stat(cache).is_dir, false, out)
+        rmdir_rec(root)
+    }
 }
 
 [test]
