@@ -1327,31 +1327,39 @@ def private idlist_token(var lx : CLrLexer; t, k, prev : int) : int {
 //! of its specifiers, declarators or the punctuators between them, or an error stopped the lexer
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
-    return false if (empty(lx.nest))
-    let top = lx.nest[length(lx.nest) - 1]
-    let k = kind_at(lx, t)
-    let prev = lx.ptr_attr ? int(CTok.STAR) : t > 0 ? kind_at(lx, t - 1) : int(CTok.EOF)
+    let last = length(lx.nest) - 1
+    return false if (last < 0)
+    let k = lx.cp.unit.toks[t].kind
+    let prev = lx.ptr_attr ? int(CTok.STAR) : t > 0 ? lx.cp.unit.toks[t - 1].kind : int(CTok.EOF)
     lx.ptr_attr = false
-    return true if (opener_token(lx, t, k, prev, stopped))
-    let type_attr = top.kind == CLrNest.TYPE && (top.part == CLrItem.START || (!top.direct && (prev == int(CTok.STAR) || is_qualifier(prev))))
-    if (k == int(CTok.ATTRIBUTE) && (type_attr || top.kind == CLrNest.PARAMS || top.kind == CLrNest.DECL_PAREN || (top.kind == CLrNest.DECL && (top.part != CLrItem.VALUE || top.member)))) {
+    let top = lx.nest[last].kind
+    let part = lx.nest[last].part
+    let direct = lx.nest[last].direct
+    let member = lx.nest[last].member
+    let bare = !lx.nest[last].specs && !lx.nest[last].passed && lx.nest[last].count == 0
+    let specifiers = top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE
+    if (lx.spec_paren != 0 || (specifiers && lx.nest[last].tag != 0) || top == CLrNest.ENUM_BODY || top == CLrNest.MEMBERS) {
+        return true if (opener_token(lx, t, k, prev, stopped))
+    }
+    let type_attr = top == CLrNest.TYPE && (part == CLrItem.START || (!direct && (prev == int(CTok.STAR) || is_qualifier(prev))))
+    if (k == int(CTok.ATTRIBUTE) && (type_attr || top == CLrNest.PARAMS || top == CLrNest.DECL_PAREN || (top == CLrNest.DECL && (part != CLrItem.VALUE || member)))) {
         return attribute_token(lx, t, prev, stopped)
     }
     var kind = -2
-    if (top.kind == CLrNest.IDLIST) {
+    if (top == CLrNest.IDLIST) {
         kind = idlist_token(lx, t, k, prev)
-    } elif (top.kind == CLrNest.ASM) {
+    } elif (top == CLrNest.ASM) {
         if (k == int(CTok.RPAREN)) {
             close_declarator(lx)
         }
         kind = k
-    } elif (top.kind == CLrNest.DECL && top.part == CLrItem.VALUE) {
+    } elif (top == CLrNest.DECL && part == CLrItem.VALUE) {
         if (k == int(CTok.COMMA) || k == int(CTok.SEMI)) {
             lx.nest[length(lx.nest) - 1].part = CLrItem.DECLARATOR
             kind = declarator_token(lx, t, k, prev)
         }
-    } elif ((top.kind == CLrNest.DECL || top.kind == CLrNest.PARAMS || top.kind == CLrNest.TYPE) && top.part == CLrItem.START) {
-        if (top.kind == CLrNest.PARAMS && !top.specs && !top.passed && top.count == 0 && k == int(CTok.RPAREN)) {
+    } elif (specifiers && part == CLrItem.START) {
+        if (top == CLrNest.PARAMS && bare && k == int(CTok.RPAREN)) {
             close_declarator(lx)
             kind = k
         } else {
@@ -1360,7 +1368,7 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
                 kind = declarator_token(lx, t, k, int(CTok.EOF))
             }
         }
-    } elif (top.kind == CLrNest.DECL || top.kind == CLrNest.PARAMS || top.kind == CLrNest.DECL_PAREN || top.kind == CLrNest.TYPE) {
+    } elif (specifiers || top == CLrNest.DECL_PAREN) {
         kind = declarator_token(lx, t, k, prev)
     }
     return false if (kind == -2)
@@ -2442,14 +2450,15 @@ def private emit(var lx : CLrLexer; t, kind : int; node : int = -1) : bool {
 // token `t` of kind `k` read where a specifier's own parts stand: the `(` after `typeof` or
 // `_Alignas`, a tag specifier's parts, an enum body's; true when read, or with `stopped` at an error
 def private opener_token(var lx : CLrLexer; t, k, prev : int; var stopped : bool&) : bool {
-    let top = lx.nest[length(lx.nest) - 1]
+    let last = length(lx.nest) - 1
+    let top = lx.nest[last].kind
     if (lx.spec_paren != 0) {
         return spec_paren_token(lx, t, k)
-    } elif ((top.kind == CLrNest.DECL || top.kind == CLrNest.PARAMS || top.kind == CLrNest.TYPE) && top.tag != 0) {
+    } elif ((top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE) && lx.nest[last].tag != 0) {
         return tag_token(lx, t, k, stopped) || stopped
-    } elif (top.kind == CLrNest.ENUM_BODY) {
+    } elif (top == CLrNest.ENUM_BODY) {
         return enum_token(lx, t, k, prev, stopped) || stopped
-    } elif (top.kind == CLrNest.MEMBERS) {
+    } elif (top == CLrNest.MEMBERS) {
         return members_token(lx, t, k, stopped)
     }
     return false
