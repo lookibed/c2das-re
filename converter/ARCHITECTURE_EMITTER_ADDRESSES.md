@@ -70,6 +70,14 @@ function's address, or a local or parameter whose address the function never tak
 does not assign, C's left operand is held in a temporary ahead (`left_first`). `&p[step()]`,
 `base() + k`, `k + base()` and `&base()[idx()]` run left first on every tier, as clang runs them,
 and `lp + step()` of such a local `lp` keeps its spelling (`converter/tests/fixtures/pointer_operand_order.c`).
+A held operand, like any statement a later operand of a call or of a binary operator hoists (a
+step, an assignment, a call the emitter spells as a statement), runs ahead of the whole statement,
+so each earlier operand whose order against it shows by the same test is held too, in a temporary
+placed where that operand finished, in C's order (`held_before`): `show2(step(), &p[step()])` is
+`let _t1 = step()`, `var _t0 = p`, `show2(_t1, _t0 + step())`, and `sum2(g(), k++)` of a global `k`
+runs `g()` before the step. A string literal, `offsetof`, an object's address and a record value
+stay in place, and nothing is held where no later operand hoists
+(`converter/tests/fixtures/pointer_operand_contexts.c`).
 A reversed subscript `i[p]` reaches the emitter as `p[i]`: the C-IR index node does not say which
 operand C wrote first, so its operands are held in `p[i]`'s order. A `return` of a pointer sum (`p + n`, `&p[i]`, the decay of
 `p[j]` of a pointer to an array) returns a variable holding it: a TEMPORARY workaround for
