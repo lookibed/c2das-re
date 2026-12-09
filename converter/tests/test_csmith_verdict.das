@@ -110,7 +110,7 @@ def test_csmith_tier(t : T?) {
             var out : string
             let rc = run_and_capture(["bash", "-c", "\"$1\" -load_module dasCRuntime -load_module c_runtime suites/csmith/run.das -- $2", "csmith", get_das_root() + "/bin/daslang", flags], out, 120.0)
             t |> equal(rc, 2, out)
-            t |> success(out |> contains(flags == "--tier aot" ? "unknown tier `aot`: one of interp, jit, exe" : "--update records the interpreter's ratchet"), out)
+            t |> success(out |> contains(flags == "--tier aot" ? "unknown tier `aot`: one of interp, jit, exe" : "--update records the ratchet of interp or jit; the exe tier has none"), out)
         }
     }
 }

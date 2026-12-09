@@ -14,14 +14,14 @@ output (`<suite>/work/`) are gitignored; only the runner and its two state files
   native build on this host), runs the module under `--tier` (`SUITE_TIERS`: `interp`, the
   default, `jit` or `exe`) with both module folders loaded and a per-suite timeout in
   `work/<id>/` (a file the C program writes, c-testsuite 00187's `fred.txt`, lands there, never in
-  the tree; daslang's caches leave none, see section 5), and hands
-  the exit code and merged output to the suite's verdict. The ratchet is the interpreter's: a
-  `jit` or `exe` run judges the same list, so its regressions are the ids that pass under the
-  interpreter and fail under that tier, and `tier_refusal` refuses an unknown tier and
-  `--update` under any tier but `interp` (exit 2). The run's children log at `warning`
-  whatever `DAS_LOG_LEVEL` the runner has: the JIT and the exe build report themselves at
-  `info`, and their lines would join the output a verdict judges. Every tier writes the same
-  `work/<id>/` folders and `work/skip_audit.tsv` (csmith: `work/<seed>/` and its verdict), so two
+  the tree; daslang's caches leave none, see section 5), and hands the exit code and merged output to
+  the suite's verdict. `expected_pass.txt` is the interpreter's ratchet, `expected_pass_jit.txt` the
+  JIT's (`tier_ratchet`), each recorded by `--update` under its tier, since a tier judged by a list
+  no run of it records hides its own regressions; a run is judged by its tier's list
+  (`judged_ratchet`), an `exe` run by the interpreter's, and `tier_refusal` refuses an unknown tier
+  and `--update` under `exe` (exit 2). The run's children log at `warning` whatever `DAS_LOG_LEVEL`
+  the runner has: the JIT and the exe build report themselves at `info`, and their lines would join
+  the output a verdict judges. Every tier writes the same `work/<id>/` folders and `work/skip_audit.tsv` (csmith: `work/<seed>/` and its verdict), so two
   runs of one suite under different tiers never run at the same time. Each test ends in one status: `pass`, `convert` (the dumper, the emitter or the
   compile check refused it), `timeout` (the module ran past the suite's limit), `exit`,
   `output`, or `skip`. The ratchet and the ledger live
@@ -39,9 +39,9 @@ output (`<suite>/work/`) are gitignored; only the runner and its two state files
   (`join_audit_passes`): the ids that passed join, sorted, and nothing leaves; their skip lines
   stay until the ledger is rewritten, by `gcc_torture/filter.das` for the torture suite and by
   hand for csmith's. Its pieces serve the csmith driver too: `record` and `count_status` (one outcome into the `Tally`),
-  `finish_run` (the summary, `--update`'s write of the ids it is handed unless the run was
+  `finish_run` (the summary, `--update`'s write of the ids it is handed into the tier's ratchet unless the run was
   filtered, the exit code), `convert_and_run` (one C file converted and run under a
-  tier, with extra interpreter or JIT flags when a suite needs them), `tier_refusal`, `compare_output` (an
+  tier, with extra interpreter or JIT flags when a suite needs them), `tier_refusal`, `judged_ratchet`, `compare_output` (an
   exit code and output judged against the expected output), and `run_workers` with
   `spawn_one` (indices through worker processes of a script's `--one` and the worker's own
   arguments, csmith's `--tier`, a number at a time, each

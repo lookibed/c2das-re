@@ -63,7 +63,7 @@ struct CsmithArgs {
     filter : string = ""
     @clarg_doc = "seeds converted at once, one worker process each"
     jobs : int = 4
-    @clarg_doc = "tier the converted programs run under: interp (default), jit or exe; the ratchet is the interpreter's, so --update needs interp"
+    @clarg_doc = "tier the converted programs run under: interp (default), jit or exe; interp and jit each have a ratchet, exe is judged by the interpreter's and does not record"
     tier : string = "interp"
     @clarg_doc = "judge only the seeds skip.txt lists, writing work/skip_audit.tsv; the ratchet is not judged, and only --update writes it, adding the audited seeds that pass"
     audit_skips : bool
@@ -281,7 +281,7 @@ def private audit_seeds(filter : string; jobs : int; tier : string; update : boo
     let rows <- [for (o in outcomes); audit_row(feature_of?[o.id] ?? "", o)]
     finish_audit("csmith", WORK_DIR, rows)
     if (update) {
-        join_audit_passes("csmith", EXPECTED_PASS, rows)
+        join_audit_passes("csmith", EXPECTED_PASS, rows, tier)
     }
 }
 
@@ -442,7 +442,7 @@ def main : int {
         audit_seeds(args.filter, args.jobs, args.tier, args.update)
         return 0
     }
-    let ratchet <- read_ratchet(EXPECTED_PASS, SKIP_LEDGER)
+    let ratchet <- read_ratchet(judged_ratchet(EXPECTED_PASS, args.tier), SKIP_LEDGER)
     let seeds <- run_seeds(args, ratchet)
     let named = !empty(args.seed) || !empty(args.from)
     // a named seed is judged whatever the ledger says; the ratchet's run skips the ledgered ones
@@ -455,7 +455,7 @@ def main : int {
     var failed : table<string>
     let diverged = tally_outcomes(outcomes, ratchet, args.verbose, tally, failed)
     let ratchet_ids <- ratchet_after(ratchet, failed, tally)
-    let rc = finish_run("csmith", EXPECTED_PASS, tally, args.update, !empty(args.filter), ratchet_ids, args.tier == "interp" ? "" : args.tier)
+    let rc = finish_run("csmith", EXPECTED_PASS, tally, args.update, !empty(args.filter), ratchet_ids, args.tier)
     if (diverged) {
         to_log(LOG_ERROR, "a converted program diverged from its native build: a converter bug by construction\n")
         return 1
