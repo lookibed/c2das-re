@@ -2602,12 +2602,11 @@ def c_lr_binary(var cp : CParser; a : int; t : CLrToken; b : int) : int {
 //! Token `r` is a prefix's end the grammar reads as a closer.
 def c_lr_at_prefix_end(cp : CParser; r : CLrToken) : bool => cp.prefix && cp.unit.toks[r.index].kind == int(CTok.EOF)
 
-//! The `on_error` hook: the end of input in place of a token that ends the expression, as the RD
-//! parser stops there; in a prefix, the closer its end stands for (`#c-lr-prefix`); else the RD
-//! parser's `expected <what>, got <token>` at the token.
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-errors")]
+//! The `on_error` hook: in a prefix, the closer its end stands for (`#c-lr-prefix`); else the RD
+//! parser's `expected <what>, got <token>` at the token. A token that ends the construct, which the
+//! RD parser stops before, never reaches it: `end_before = true` ends the parse there (`#c-lr-stop`).
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-errors"), cold_path]
 def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<int>>) : BisonAnswer {  // nolint:STYLE037 - one flat dispatch from the expected set to the RD parser's words
-    return BisonAnswer(end_input = true) if (r.takes_end)
     var inscope want <- invoke(expected)
     var inscope names <- {for (x in want); r.names[x] => true}
     if (r.term == r.eof && p.lexer.cp.prefix) {

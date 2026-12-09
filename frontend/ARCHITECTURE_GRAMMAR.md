@@ -137,10 +137,11 @@ assign` or `TYPE_START type_name`: `c_lr_expression`, `c_lr_constant_expression`
 `c_lr_assignment` and `c_lr_type_name` read what `c_expression`, `c_constant_expression`,
 `c_assignment` and `c_type_name` read from the RD parser's cursor and leave the cursor where they
 leave it. A constant expression is a conditional expression, so an
-assignment operator or a comma after it ends it. When a token is refused in a state that would
-accept the end of input, the `on_error` hook answers the end of input in its place: the parse
-accepts, the driver keeps the token (`pending`), and the entry sets the cursor to its index and
-clears `pending`. On an error the entry sets the RD parser's `failed` and `err` and the cursor to the
+assignment operator or a comma after it ends it. When the token after the construct cannot be taken
+where the end of input can, the driver ends the parse before it (`end_before = true`, decided from
+the tables, no refusal and no hook call): the parse accepts, the driver keeps the token (`pending`),
+and the entry sets the cursor to its index and clears `pending`. The `on_error` hook therefore
+sees only real errors and a prefix's end, never a token whose expected set holds the end of input. On an error the entry sets the RD parser's `failed` and `err` and the cursor to the
 end, as the RD parser's `stop` does. `tests/test_c_lr_expr.das` holds a generated copy of
 `test_c_parse_expr.das`'s literal inputs and builds its interpolated ones, since that file exports
 no row table; the copy goes when that file exports its rows.
@@ -218,7 +219,9 @@ expected set: an expression when it holds `IDENTIFIER` and `INT_CONSTANT`, a lab
 holds `IDENTIFIER`, a type name when it holds `TYPE_KW` and none of `)`, `,`, `;`, `'{' after a parenthesised type name` when `LBRACE` is all it holds, `';'` when it
 holds `;`, a string literal when that is all it holds, `'('` when that is all it holds, else the
 first closer it holds of `:`, `]`, `}`, `)`, `=` (where no compound assignment operator is
-expected), `,`. At a bad byte the text is clang's, as the RD parser's `fail` words it. The place is the token's file, line and column.
+expected), `,`. At a bad byte the text is clang's, as the RD parser's `fail` words it. The place is the token's file, line and column,
+read from the token itself, so the hook reads no position of the stack and the grammar says so
+(`positions = false`): the driver keeps no read-time positions for it.
 
 ## A prefix's end {#c-lr-prefix}
 

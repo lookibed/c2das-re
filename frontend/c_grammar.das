@@ -9,7 +9,7 @@ require c_lr public
 //! The C expression grammar (C11 6.5) over the lexer adapter, one rule level per binding level; each
 //! action builds the node the RD parser builds, with its fields and token.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-grammar"),
- bison(tokens = CLrTok, lexer = c_lr_scan, on_error = c_lr_on_error, default_reduction = "consistent", expected = 5, expected_rr = 0, stack_reserve = 256, counted = "c_lr_parse_counted")]
+ bison(tokens = CLrTok, lexer = c_lr_scan, on_error = c_lr_on_error, end_before = true, positions = false, default_reduction = "consistent", expected = 5, expected_rr = 0, stack_reserve = 256, counted = "c_lr_parse_counted")]
 def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one rule list by construction
     rule("start", "expr") <| $(v : int) => v
     rule("start", "CONST_START cond") <| $(t : CLrToken; v : int) => c_lr_leave(p.lexer.cp, v)

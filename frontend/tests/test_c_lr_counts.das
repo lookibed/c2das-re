@@ -45,7 +45,7 @@ def private read_unit(path : string; counted : bool) : UnitRead {
     return <- out
 }
 
-[test(description = "the LR driver's operation counts over one fixture unit (converter/tests/fixtures/p5_lua_exprs.c through the preprocessor), read by the counted twin on a warm context, are pinned exactly - no production test and no stack growth among them - and the twin's tree equals the plain parse's")]
+[test(description = "the LR driver's operation counts over one fixture unit (converter/tests/fixtures/p5_lua_exprs.c through the preprocessor), read by the counted twin on a warm context, are pinned exactly - no production test, no stack growth and no refusal among them, every declaration ending before the token after it (ends_before) - and the twin's tree equals the plain parse's")]
 def test_c_lr_counts(t : T?) {
     let plain <- read_unit(FIXTURE, false)
     t |> success(!starts_with(plain.tree, "error: "), slice(plain.tree, 0, 300))
@@ -57,7 +57,8 @@ def test_c_lr_counts(t : T?) {
         "action_reads" => 9451l, "shifts" => 2446l, "reductions" => 9638l, "free_units" => 4728l,
         "action_calls" => 4910l, "goto_reads" => 9638l, "dispatch_tests" => 0l, "state_writes" => 12084l,
         "token_writes" => 2446l, "token_reads" => 2446l, "value_reads" => 4828l, "value_writes" => 4910l,
-        "saved_writes" => 2752l, "stack_grows" => 0l, "refusals" => 81l, "accepts" => 82l
+        "saved_writes" => 2752l, "stack_grows" => 0l, "refusals" => 0l, "accepts" => 82l,
+        "ends_before" => 81l
     }
     t |> equal(length(got.counts), length(want))
     for (k, v in keys(want), values(want)) {
