@@ -468,10 +468,22 @@ let private BRACE_ERROR_ROWS = fixed_array(
     "void f(void) \{ typedef int T; \{ T x = 1 \} T y; \}")
 
 // old-style definitions whose identifier list no declaration list types, read whole and through the
-// prefix re-read
+// prefix re-read; malformed old-style definitions cut at the end of input or with an error in the
+// declaration list - an unterminated declaration, a missing `;` between declarations, a name the
+// identifier list lacks or declares twice, a pointer or qualifier before the end, a body cut at its
+// first tokens
 let private KR_ROWS = fixed_array(
     "int\nf (b)\n\{\n  return (b >> 1) > 0;\n\}\n", "unsigned\nf1 (x)\n\{\n  return ((unsigned) (x != 0) - 3) / 2;\n\}\n",
-    "int\nf (foo, bar, com)\n\{\n  unsigned align;\n  return 0;\n\}\n", "int f(a) \{ return a; \}", "int f(a, b) \{ \}")
+    "int\nf (foo, bar, com)\n\{\n  unsigned align;\n  return 0;\n\}\n", "int f(a) \{ return a; \}", "int f(a, b) \{ \}",
+    "int f(a) int a \{ return a; \}", "int f(a) int a, b \{ \}", "int f(a, b) int a int b; \{ \}",
+    "int f(a) int a = 1 \{ \}", "int f(a) int a", "int f(a) int a, b", "int f(a) int a, b;", "int f(a) int",
+    "int f(a) int a; int", "int f(a, b) int a, int b; \{ \}", "int f(a, b) int a; int b \{ \}",
+    "int f(a, T) int a; \{ \}", "int f(a) int a; \{", "int f(a) int a; \{ return", "int f(a) int a; \{ return a",
+    "int f(a) register", "int f(a) int a[", "int f(a) int (a", "int f(a, b) int a; b; \{ \}", "int f(a) int a, a",
+    "int f(a) int *b", "int f(a, b) int a, b", "int f(a) int b", "int f(a) int a; int a", "int f(a) int a = b",
+    "int f(a) T b", "int f(a) int a, *c", "int f(a) struct S b", "int f(a) int **b", "int f(a) int * const b",
+    "int f(a) int a, b, c", "int f(a) const int b", "int f(a) int a; int *", "int f(a) long long b",
+    "int f(a) int a, *c;", "int f(a) int * volatile", "int f(a) int a, * const")
 
 // the operands a prefix's end cuts after their operator, each spelled after `int x, y;`
 let private CUT_OPERANDS = fixed_array(
@@ -523,7 +535,7 @@ def private prefix_rows() : array<string> {
     return <- rows
 }
 
-[test(description = "units with an error at a block's, statement expression's, record body's or initializer list's closing brace, old-style definitions with no declaration list, units a prefix's end cuts after a binary operand in initializer lists, statement expressions and statements, and asm statements cut inside their operand and clobber lists: the LR reading, its prefix re-read and the side tables after each equal the RD parser's")]
+[test(description = "units with an error at a block's, statement expression's, record body's or initializer list's closing brace, old-style definitions with no declaration list and malformed ones cut in their declaration list, units a prefix's end cuts after a binary operand in initializer lists, statement expressions and statements, and asm statements cut inside their operand and clobber lists: the LR reading, its prefix re-read and the side tables after each equal the RD parser's")]
 def test_lr_unit_prefix_equals_rd(t : T?) {
     var inscope rows <- prefix_rows()
     var differ = 0

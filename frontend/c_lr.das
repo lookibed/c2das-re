@@ -2039,13 +2039,18 @@ def private item_due(lx : CLrLexer; t : int) : bool {
 }
 
 //! the entry's lead terminal at token `t`, or under a prefix its end held in `tok`
-//! (`#c-lr-prefix`): true when `t` was one, `more` whether it is a token the driver reads
+//! (`#c-lr-prefix`), or the end of input after an old-style name the RD parser refuses first: true
+//! when `t` was one, `more` whether it is a token the driver reads
 def private lead_or_end(var lx : CLrLexer; t : int; var more : bool&) : bool {
     let tk = lx.cp.unit.toks[t]
     if (lx.lead != 0) {
         lx.tok = CLrToken(kind = lx.lead, line = tk.line, col = tk.col, index = t, node = -1)
         lx.lead = 0
         more = true
+        return true
+    }
+    if (tk.kind == int(CTok.EOF) && !lx.cp.prefix && old_style_name_at_end(lx, t)) {
+        more = false
         return true
     }
     if (tk.kind != int(CTok.EOF) || !lx.cp.prefix || item_due(lx, t)) {
@@ -2618,7 +2623,12 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     let tk = p.lexer.cp.unit.toks[idx]
     var what = ""
     var clang = ""
-    if (r.term == r.eof && key_exists(names, "RBRACE") && top_nest(p.lexer) == CLrNest.BLOCK) {
+    if (r.term == r.eof && p.lexer.cp.prefix && p.lexer.kr_f >= 0) {
+        let before = idx > 0 ? p.lexer.cp.unit.toks[idx - 1].kind : int(CTok.EOF)
+        let pointer = (before == int(CTok.STAR) || before == int(CTok.CONST) || before == int(CTok.VOLATILE)
+            || before == int(CTok.RESTRICT))
+        what = pointer ? "a declarator" : "a declaration"
+    } elif (r.term == r.eof && key_exists(names, "RBRACE") && top_nest(p.lexer) == CLrNest.BLOCK) {
         what = "'\}'"
     } elif (key_exists(names, "IDENTIFIER") && key_exists(names, "INT_CONSTANT")) {
         what = "an expression"
@@ -2938,6 +2948,27 @@ def private old_style_next(var lx : CLrLexer; t : int) : bool {
         lx.failed = true
         lx.err = lx.cp.err
     }
+    return true
+}
+
+//! true with the RD parser's error when the end of input `t` follows a name an old-style
+//! declaration list declares that its identifier list lacks, or declares a second time: the RD
+//! parser checks the name once its declarator ends, before it looks for the `;` the grammar refuses
+//! the end of input for, so the name's error comes first
+def private old_style_name_at_end(var lx : CLrLexer; t : int) : bool {
+    return false if (lx.kr_f < 0 || t < 2 || empty(lx.nest) || kind_at(lx, t - 1) != int(CTok.IDENTIFIER))
+    let top = lx.nest[length(lx.nest) - 1]
+    let before = kind_at(lx, t - 2)
+    return false if (top.kind != CLrNest.DECL || !top.old_style || before == int(CTok.ASSIGN)
+        || before == int(CTok.LPAREN) || before == int(CTok.LBRACKET) || before == int(CTok.PERIOD) || before == int(CTok.ARROW))
+    let name = lx.cp.unit.toks[t - 1].sym
+    var param = lx.cp.ast.nodes[lx.kr_f].b
+    while (param >= 0 && lx.cp.ast.nodes[param].a != name) {
+        param = lx.cp.ast.nodes[param].next
+    }
+    return false if (param >= 0 && lx.cp.ast.nodes[param].b < 0)
+    let what = param < 0 ? "a name of the identifier list" : "a parameter declared once"
+    stop_at(lx, t - 1, "expected {what}, got '{c_spelling(lx.cp.unit, t - 1)}'", false)
     return true
 }
 
