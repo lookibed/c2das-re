@@ -115,6 +115,10 @@ error, text and place unchanged. An entry's lead terminal (`CONST_START`, `ASSIG
 `CLrLexer.file` is the name of the scanned token's file, which the driver's error text carries; the
 scan looks the name up only when the token's file differs from the last one's (`file_seen`).
 
+What the adapter asks of a token kind alone - a prefix operator or keyword, an assignment operator,
+a size word, a word that starts no expression where a statement starts, an operand after it - is one
+read of the constant table `SCAN_CLASS`, whose bits `tests/test_c_lr_unit.das` checks kind by kind.
+
 ## The grammar {#c-lr-grammar}
 
 One rule level per C11 6.5 binding level - `expr`, `assign`, `cond`, `lor` down to `mul`, `cast`,

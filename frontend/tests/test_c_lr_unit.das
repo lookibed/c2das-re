@@ -589,3 +589,39 @@ def test_lr_unit_prefix_equals_rd(t : T?) {
     }
     to_log(LOG_INFO, "PREFIX-COUNT {length(rows) - differ}/{length(rows)} equal\n")
 }
+
+def private ref_prefix(k : int) : bool {
+    return (k == int(CTok.INC) || k == int(CTok.DEC) || k == int(CTok.AMP) || k == int(CTok.STAR) || k == int(CTok.PLUS)
+        || k == int(CTok.MINUS) || k == int(CTok.TILDE) || k == int(CTok.EXCLAIM) || k == int(CTok.SIZEOF)
+        || k == int(CTok.ALIGNOF) || k == int(CTok.GNU_ALIGNOF) || k == int(CTok.EXTENSION))
+}
+
+def private ref_size_word(k : int) : bool => k == int(CTok.SIZEOF) || k == int(CTok.ALIGNOF) || k == int(CTok.GNU_ALIGNOF)
+
+def private ref_assign_op(k : int) : bool => k == int(CTok.ASSIGN) || (k >= int(CTok.MUL_ASSIGN) && k <= int(CTok.OR_ASSIGN))
+
+def private ref_statement_word(k : int) : bool {
+    return (k == int(CTok.LBRACE) || k == int(CTok.RBRACE) || k == int(CTok.IF) || k == int(CTok.SWITCH) || k == int(CTok.WHILE)
+        || k == int(CTok.FOR) || k == int(CTok.DO) || k == int(CTok.ASM) || k == int(CTok.GOTO) || k == int(CTok.CONTINUE)
+        || k == int(CTok.BREAK) || k == int(CTok.RETURN) || k == int(CTok.CASE) || k == int(CTok.DEFAULT) || k == int(CTok.SEMI)
+        || k == int(CTok.ATTRIBUTE) || k == int(CTok.ELSE) || k == int(CTok.EOF))
+}
+
+def private ref_operand_after(k : int) : bool {
+    return (ref_prefix(k) || (k >= int(CTok.SHL) && k <= int(CTok.OR_OR)) || k == int(CTok.SLASH) || k == int(CTok.PERCENT)
+        || k == int(CTok.LESS) || k == int(CTok.GREATER) || k == int(CTok.CARET) || k == int(CTok.PIPE)
+        || k == int(CTok.CASE) || k == int(CTok.RETURN))
+}
+
+[test(description = "the adapter's class table by token kind holds, for every kind up to the last CTok value, exactly the prefix, assignment operator, size word, statement word and operand-after classes the token tests spelled one by one decide")]
+def test_lr_scan_class_table(t : T?) {
+    t |> equal(length(SCAN_CLASS), int(CTok.IMAG_PART) + 1)
+    for (k in range(length(SCAN_CLASS))) {
+        let c = SCAN_CLASS[k]
+        t |> success(((c & SCAN_PREFIX) != 0) == ref_prefix(k), "prefix {k}")
+        t |> success(((c & SCAN_SIZE_WORD) != 0) == ref_size_word(k), "size word {k}")
+        t |> success(((c & SCAN_ASSIGN_OP) != 0) == ref_assign_op(k), "assignment operator {k}")
+        t |> success(((c & SCAN_STATEMENT_WORD) != 0) == ref_statement_word(k), "statement word {k}")
+        t |> success(((c & SCAN_OPERAND_AFTER) != 0) == ref_operand_after(k), "operand after {k}")
+    }
+}

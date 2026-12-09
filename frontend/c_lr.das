@@ -306,16 +306,47 @@ def private type_start(cp : CParser; t : int) : bool {
         || (k == int(CTok.IDENTIFIER) && c_is_typedef(cp, tok.sym)))
 }
 
-// `k` starts a unary expression by a prefix operator or keyword, as the RD parser's `is_prefix` decides
-def private is_prefix(k : int) : bool {
-    return (k == int(CTok.INC) || k == int(CTok.DEC) || k == int(CTok.AMP) || k == int(CTok.STAR) || k == int(CTok.PLUS)
-        || k == int(CTok.MINUS) || k == int(CTok.TILDE) || k == int(CTok.EXCLAIM) || k == int(CTok.SIZEOF)
-        || k == int(CTok.ALIGNOF) || k == int(CTok.GNU_ALIGNOF) || k == int(CTok.EXTENSION))
+//! The class bits of a token kind the adapter reads in `SCAN_CLASS` (`#c-lr-lexer`): it starts a
+//! unary expression by a prefix operator or keyword, as the RD parser's `is_prefix` decides.
+let SCAN_PREFIX = 1
+//! An assignment operator.
+let SCAN_ASSIGN_OP = 2
+//! `sizeof`, `_Alignof` or `__alignof__`, which read their type name in no level of their own.
+let SCAN_SIZE_WORD = 4
+//! A word or punctuator that starts no expression where a statement starts (`#c-lr-depth`).
+let SCAN_STATEMENT_WORD = 8
+//! An operand starts after it: a prefix, a binary operator but `,`, `?`, `:` and the assignments,
+//! `case` or `return`.
+let SCAN_OPERAND_AFTER = 16
+
+def private scan_classes() : array<int> {
+    var c : array<int>
+    c |> resize(int(CTok.IMAG_PART) + 1)
+    for (k in [CTok.INC, CTok.DEC, CTok.AMP, CTok.STAR, CTok.PLUS, CTok.MINUS, CTok.TILDE, CTok.EXCLAIM, CTok.SIZEOF, CTok.ALIGNOF, CTok.GNU_ALIGNOF, CTok.EXTENSION]) {
+        c[int(k)] |= SCAN_PREFIX | SCAN_OPERAND_AFTER
+    }
+    for (k in [CTok.SLASH, CTok.PERCENT, CTok.LESS, CTok.GREATER, CTok.CARET, CTok.PIPE, CTok.CASE, CTok.RETURN]) {
+        c[int(k)] |= SCAN_OPERAND_AFTER
+    }
+    for (k in range(int(CTok.SHL), int(CTok.OR_OR) + 1)) {
+        c[k] |= SCAN_OPERAND_AFTER
+    }
+    c[int(CTok.ASSIGN)] |= SCAN_ASSIGN_OP
+    for (k in range(int(CTok.MUL_ASSIGN), int(CTok.OR_ASSIGN) + 1)) {
+        c[k] |= SCAN_ASSIGN_OP
+    }
+    for (k in [CTok.SIZEOF, CTok.ALIGNOF, CTok.GNU_ALIGNOF]) {
+        c[int(k)] |= SCAN_SIZE_WORD
+    }
+    for (k in [CTok.LBRACE, CTok.RBRACE, CTok.IF, CTok.SWITCH, CTok.WHILE, CTok.FOR, CTok.DO, CTok.ASM, CTok.GOTO, CTok.CONTINUE,
+            CTok.BREAK, CTok.RETURN, CTok.CASE, CTok.DEFAULT, CTok.SEMI, CTok.ATTRIBUTE, CTok.ELSE, CTok.EOF]) {
+        c[int(k)] |= SCAN_STATEMENT_WORD
+    }
+    return <- c
 }
 
-def private is_size_word(k : int) : bool => k == int(CTok.SIZEOF) || k == int(CTok.ALIGNOF) || k == int(CTok.GNU_ALIGNOF)
-
-def private is_assign_op(k : int) : bool => k == int(CTok.ASSIGN) || (k >= int(CTok.MUL_ASSIGN) && k <= int(CTok.OR_ASSIGN))
+//! The class bits by token kind (`CTok`), `SCAN_PREFIX` to `SCAN_OPERAND_AFTER`.
+let SCAN_CLASS <- scan_classes()
 
 def private top_nest(lx : CLrLexer) : CLrNest => empty(lx.nest) ? CLrNest.PAREN : lx.nest[length(lx.nest) - 1].kind
 
@@ -353,9 +384,9 @@ def private levels_at(var lx : CLrLexer; t, k, prev : int) : int {
     } elif (slot == CLrSlot.VALUE && k != int(CTok.LBRACE)) {
         n++
     }
-    if (lx.operand && is_prefix(k)) {
+    if (lx.operand && (SCAN_CLASS[k] & SCAN_PREFIX) != 0) {
         n++
-    } elif (lx.operand && k == int(CTok.LPAREN) && !is_size_word(prev) && type_start(lx.cp, t + 1)) {
+    } elif (lx.operand && k == int(CTok.LPAREN) && (SCAN_CLASS[prev] & SCAN_SIZE_WORD) == 0 && type_start(lx.cp, t + 1)) {
         n++
     } elif (k == int(CTok.LBRACE) && (lx.after_type || slot == CLrSlot.ITEM || slot == CLrSlot.VALUE)) {
         n++
@@ -374,7 +405,7 @@ def private paren_kind(lx : CLrLexer; t, prev : int) : CLrNest {
     } elif (!lx.operand) {
         return CLrNest.CALL
     } elif (type_start(lx.cp, t + 1)) {
-        return is_size_word(prev) ? CLrNest.SIZE_TYPE : CLrNest.CAST
+        return (SCAN_CLASS[prev] & SCAN_SIZE_WORD) != 0 ? CLrNest.SIZE_TYPE : CLrNest.CAST
     }
     return kind_at(lx, t + 1) == int(CTok.LBRACE) ? CLrNest.STMT : CLrNest.PAREN
 }
@@ -394,7 +425,7 @@ def private after_separator(var lx : CLrLexer; k : int; top : CLrNest; part : CL
             || (k == int(CTok.ASSIGN) && top == CLrNest.INIT && part == CLrItem.DESIGNATORS)) {
         lx.nest[length(lx.nest) - 1].part = CLrItem.VALUE
         lx.slot = CLrSlot.VALUE
-    } elif (is_assign_op(k)) {
+    } elif ((SCAN_CLASS[k] & SCAN_ASSIGN_OP) != 0) {
         lx.slot = CLrSlot.ASSIGN
     } elif (k == int(CTok.ELLIPSIS) && top == CLrNest.DESIGNATOR) {
         lx.slot = CLrSlot.CONSTANT
@@ -406,7 +437,8 @@ def private after_separator(var lx : CLrLexer; k : int; top : CLrNest; part : CL
 def private after_token(var lx : CLrLexer; t, k, prev : int) {
     let was_operand = lx.operand
     let top = top_nest(lx)
-    lx.unary_end = (was_operand && is_prefix(k)) || (k == int(CTok.RPAREN) && top == CLrNest.CAST)
+    let cls = SCAN_CLASS[k]
+    lx.unary_end = (was_operand && (cls & SCAN_PREFIX) != 0) || (k == int(CTok.RPAREN) && top == CLrNest.CAST)
     let part = empty(lx.nest) ? CLrItem.VALUE : lx.nest[length(lx.nest) - 1].part
     lx.operand = true
     lx.after_type = false
@@ -434,14 +466,12 @@ def private after_token(var lx : CLrLexer; t, k, prev : int) {
     } elif (k == int(CTok.QUESTION)) {
         lx.nest |> push(CLrBracket(kind = CLrNest.COND))
         lx.slot = kind_at(lx, t + 1) == int(CTok.COLON) ? CLrSlot.NONE : CLrSlot.ASSIGN
-    } elif (k == int(CTok.COMMA) || k == int(CTok.COLON) || k == int(CTok.ELLIPSIS) || is_assign_op(k)) {
+    } elif (k == int(CTok.COMMA) || k == int(CTok.COLON) || k == int(CTok.ELLIPSIS) || (cls & SCAN_ASSIGN_OP) != 0) {
         after_separator(lx, k, top, part)
     } elif (k == int(CTok.INC) || k == int(CTok.DEC)) {
         lx.operand = was_operand
     } else {
-        lx.operand = (is_prefix(k) || (k >= int(CTok.SHL) && k <= int(CTok.OR_OR)) || k == int(CTok.SLASH) || k == int(CTok.PERCENT)
-            || k == int(CTok.LESS) || k == int(CTok.GREATER) || k == int(CTok.CARET) || k == int(CTok.PIPE)
-            || k == int(CTok.CASE) || k == int(CTok.RETURN))
+        lx.operand = (cls & SCAN_OPERAND_AFTER) != 0
     }
 }
 
@@ -1613,10 +1643,7 @@ def private statement_slot(var lx : CLrLexer; t, k, prev : int) {
     if (prev == int(CTok.RETURN) && t - 1 >= lx.entry_at && among_statements(lx)) {
         lx.slot = ends ? CLrSlot.NONE : CLrSlot.ASSIGN
     } elif (statement_begins(lx, t, prev)) {
-        let keyword = (k == int(CTok.LBRACE) || k == int(CTok.RBRACE) || k == int(CTok.IF) || k == int(CTok.SWITCH) || k == int(CTok.WHILE)
-            || k == int(CTok.FOR) || k == int(CTok.DO) || k == int(CTok.ASM) || k == int(CTok.GOTO) || k == int(CTok.CONTINUE)
-            || k == int(CTok.BREAK) || k == int(CTok.RETURN) || k == int(CTok.CASE) || k == int(CTok.DEFAULT) || k == int(CTok.SEMI)
-            || k == int(CTok.ATTRIBUTE) || k == int(CTok.ELSE) || k == int(CTok.EOF))
+        let keyword = (SCAN_CLASS[k] & SCAN_STATEMENT_WORD) != 0
         let named_label = k == int(CTok.IDENTIFIER) && kind_at(lx, t + 1) == int(CTok.COLON)
         lx.slot = keyword || named_label ? CLrSlot.NONE : CLrSlot.ASSIGN
     }
