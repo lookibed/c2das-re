@@ -596,6 +596,7 @@ def test_lr_unit_prefix_equals_rd(t : T?) {
 // typedef name, a label, `case`, `default`, an attribute, `typeof(`, `_Alignas(`, `;` - in a for statement
 // with a statement expression, a record and an enum, an old-style definition, an asm goto, pointer attributes
 let private TRUNCATED_ROWS = fixed_array(
+    "int f(a,\n", "void g(void) \{ switch (1) \{ case 1: default: ; \} asm volatile goto (\"\" ::::\n", "int * __attribute__((unused))\n",
     "typedef int T; void f(\n",
     "typedef int T; void f(int n) \{ for (\n",
     "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] = \{ [1] = (\n",
@@ -717,6 +718,8 @@ let private PACK_ROWS = fixed_array(
 // units whose error stands in a file other than the unit's first token's: an identifier list in a
 // header refused, an error in a header after a record opened in another, a cut in a header
 let private CROSS_FILE_ROWS = fixed_array(
+    "#include \"idl.h\"\n)\n",
+    "#include \"idp.h\"\n)\n",
     "#include \"idl.h\"\n;\n",
     "#include \"m_open.h\"\n  int b;\n#include \"m_bad.h\"\n\};\n",
     "#include \"m_open.h\"\n  int b @\n\};\n",

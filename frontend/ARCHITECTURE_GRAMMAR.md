@@ -233,15 +233,17 @@ terminal.
 
 ## Wording a refused token {#c-lr-errors}
 
-The hook words the RD parser's `expected <what>, got <token>` at the refused token from the
-expected set: an expression when it holds `IDENTIFIER` and `INT_CONSTANT`, a label name after
-`goto` and `')'` when it holds `IDENTIFIER` and `)` (a declarator after a `*`), a member name elsewhere when it
-holds `IDENTIFIER`, a type name when it holds `TYPE_KW` and none of `)`, `,`, `;`, `'{' after a parenthesised type name` when `LBRACE` is all it holds, `';'` when it
-holds `;`, a string literal when that is all it holds, `'('` when that is all it holds, else the
-first closer it holds of `:`, `]`, `}`, `)`, `=` (where no compound assignment operator is
-expected), `,`. At a bad byte the text is clang's, as the RD parser's `fail` words it. The place is the token's file, line and column,
-read from the token itself, so the hook reads no position of the stack and the grammar says so
-(`positions = false`): the driver keeps no read-time positions for it.
+The hook words the RD parser's `expected <what>, got <token>` at the refused token from the expected set: an
+expression when it holds `IDENTIFIER` and `INT_CONSTANT`, a label name after `goto` and `')'` when it holds
+`IDENTIFIER` and `)` (a declarator after a `*`); when it holds `IDENTIFIER` alone of those, a parameter name in an
+identifier list, `identifier` in an asm goto's label list, a declarator when `(` and `*` are expected too, else a
+member name; a type name when it holds `TYPE_KW` and none of `)`, `,`, `;`, `'{' after a parenthesised type name` when
+`LBRACE` is all it holds, `';'` when it holds `;`, a string literal when that is all it holds, `'('` when that is all
+it holds, else the first closer it holds of `:`, `]`, `}`, `)`, `=` (where no compound assignment operator is
+expected), `,`. At a bad byte the text is clang's, as the RD parser's `fail` words it. The place is the token's file,
+line and column, read from the token itself and named in the answer's `file` - an identifier list refused at a later
+token is placed at its first name, in that name's file - so the hook reads no position of the stack and the driver
+keeps none for it (`positions = false`).
 
 ## A prefix's end {#c-lr-prefix}
 

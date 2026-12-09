@@ -2723,6 +2723,19 @@ def c_lr_binary(var cp : CParser; a : int; t : CLrToken; b : int) : int {
 //! Token `r` is a prefix's end the grammar reads as a closer.
 def c_lr_at_prefix_end(cp : CParser; r : CLrToken) : bool => cp.prefix && cp.unit.toks[r.index].kind == int(CTok.EOF)
 
+// the RD parser's words for an identifier wanted at token `idx` where the expected set `names` holds
+// no operand and no `)`: what it wanted and clang's text at a bad byte (`#c-lr-errors`)
+def private identifier_words(lx : CLrLexer; names : table<string; bool>; idx : int) : tuple<what : string; clang : string> {
+    let before = idx > 0 ? lx.cp.unit.toks[idx - 1].kind : int(CTok.EOF)
+    let labels = lx.asm_goto && lx.asm_colons == 4 && lx.asm_level >= 0
+    let declarator = key_exists(names, "LPAREN") && key_exists(names, "STAR")
+    let what = (before == int(CTok.GOTO) ? "a label name" : before == int(CTok.LBRACKET) ? "an asm operand name"
+        : top_nest(lx) == CLrNest.IDLIST ? "a parameter name" : labels ? "identifier" : declarator ? "a declarator" : "a member name")
+    let clang = (before == int(CTok.PERIOD) && top_nest(lx) == CLrNest.INIT ? "expected a field designator, such as '.field = 4'"
+        : before == int(CTok.LPAREN) ? "expected ')'" : declarator ? "expected identifier or '('" : "expected identifier")
+    return (what = what, clang = clang)
+}
+
 //! The `on_error` hook: in a prefix, the closer its end stands for (`#c-lr-prefix`); else the RD
 //! parser's `expected <what>, got <token>` at the token. A token that ends the construct, which the
 //! RD parser stops before, never reaches it: `end_before = true` ends the parse there (`#c-lr-stop`).
@@ -2752,10 +2765,9 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     } elif (key_exists(names, "IDENTIFIER") && key_exists(names, "RPAREN")) {
         what = "')'"
     } elif (key_exists(names, "IDENTIFIER")) {
-        let before = idx > 0 ? p.lexer.cp.unit.toks[idx - 1].kind : int(CTok.EOF)
-        what = before == int(CTok.GOTO) ? "a label name" : before == int(CTok.LBRACKET) ? "an asm operand name" : "a member name"
-        clang = (before == int(CTok.PERIOD) && top_nest(p.lexer) == CLrNest.INIT ? "expected a field designator, such as '.field = 4'"
-            : before == int(CTok.LPAREN) ? "expected ')'" : "expected identifier")
+        let words = identifier_words(p.lexer, names, idx)
+        what = words.what
+        clang = words.clang
     } elif (length(names) == 1 && key_exists(names, "WHILE")) {
         what = "'while'"
     } elif (key_exists(names, "STRING_LITERAL") && key_exists(names, "LBRACKET")) {
@@ -2774,7 +2786,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         clang = "expected a type"
     } elif (p.lexer.idlist_at >= 0) {
         let at = p.lexer.cp.unit.toks[p.lexer.idlist_at]
-        return BisonAnswer(text = "an identifier list outside a function definition is not parsed", line = at.line, col = at.col)
+        return BisonAnswer(text = "an identifier list outside a function definition is not parsed", line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
     } elif (key_exists(names, "SEMI")) {
         what = "';'"
     } elif (length(names) == 1 && key_exists(names, "STRING_LITERAL")) {
@@ -2803,7 +2815,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     }
     let got = tk.kind == int(CTok.EOF) ? "end of input" : "'{c_spelling(p.lexer.cp.unit, idx)}'"
     let text = tk.kind == int(CTok.UNKNOWN) ? (empty(clang) ? "expected {what}" : clang) : "expected {what}, got {got}"
-    return BisonAnswer(text = text, line = tk.line, col = tk.col)
+    return BisonAnswer(text = text, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
 }
 
 //! false with the RD parser's `array_context` error set for the declarator `d` of a type name: a
