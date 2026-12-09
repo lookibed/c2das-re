@@ -117,8 +117,8 @@ error, text and place unchanged. An entry's lead terminal (`CONST_START`, `ASSIG
 scan looks the name up only when the token's file differs from the last one's (`file_seen`).
 
 What the adapter asks of a token kind alone - a prefix operator or keyword, an assignment operator,
-a size word, a word that starts no expression where a statement starts, an operand after it - is one
-read of the constant table `SCAN_CLASS`, whose bits `tests/test_c_lr_unit.das` checks kind by kind.
+a size word, a word that starts no expression where a statement starts, an operand after it, a type
+specifier keyword, a qualifier - is one read of the constant table `SCAN_CLASS`, whose bits `tests/test_c_lr_unit.das` checks kind by kind.
 
 A scan computes the facts of its token once and hands them down: the kind, the token before it as
 the statement grammar reads it (`prev_i`, past passed pragma annotations) and its kind, the bracket

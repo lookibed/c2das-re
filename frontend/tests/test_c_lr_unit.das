@@ -732,6 +732,10 @@ def private ref_prefix(k : int) : bool {
         || k == int(CTok.ALIGNOF) || k == int(CTok.GNU_ALIGNOF) || k == int(CTok.EXTENSION))
 }
 
+def private ref_type_keyword(k : int) : bool => k >= int(CTok.VOID) && k <= int(CTok.COMPLEX)
+
+def private ref_qualifier(k : int) : bool => k >= int(CTok.CONST) && k <= int(CTok.ATOMIC)
+
 def private ref_size_word(k : int) : bool => k == int(CTok.SIZEOF) || k == int(CTok.ALIGNOF) || k == int(CTok.GNU_ALIGNOF)
 
 def private ref_assign_op(k : int) : bool => k == int(CTok.ASSIGN) || (k >= int(CTok.MUL_ASSIGN) && k <= int(CTok.OR_ASSIGN))
@@ -749,7 +753,7 @@ def private ref_operand_after(k : int) : bool {
         || k == int(CTok.CASE) || k == int(CTok.RETURN))
 }
 
-[test(description = "the adapter's class table by token kind holds, for every kind up to the last CTok value, exactly the prefix, assignment operator, size word, statement word and operand-after classes the token tests spelled one by one decide")]
+[test(description = "the adapter's class table by token kind holds, for every kind up to the last CTok value, exactly the prefix, assignment operator, size word, statement word, operand-after, type keyword and qualifier classes the token tests spelled one by one decide")]
 def test_lr_scan_class_table(t : T?) {
     t |> equal(length(SCAN_CLASS), int(CTok.IMAG_PART) + 1)
     for (k in range(length(SCAN_CLASS))) {
@@ -759,6 +763,8 @@ def test_lr_scan_class_table(t : T?) {
         t |> success(((c & SCAN_ASSIGN_OP) != 0) == ref_assign_op(k), "assignment operator {k}")
         t |> success(((c & SCAN_STATEMENT_WORD) != 0) == ref_statement_word(k), "statement word {k}")
         t |> success(((c & SCAN_OPERAND_AFTER) != 0) == ref_operand_after(k), "operand after {k}")
+        t |> success(((c & SCAN_TYPE_KEYWORD) != 0) == ref_type_keyword(k), "type keyword {k}")
+        t |> success(((c & SCAN_QUALIFIER) != 0) == ref_qualifier(k), "qualifier {k}")
     }
 }
 
