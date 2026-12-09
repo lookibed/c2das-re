@@ -1070,7 +1070,7 @@ def private publish_program(var stage : Stage; args : Args; port : Port; lanes :
         }
     }
     let perf_text = found ? measured_note(latest.commit, "", gen) + render_perf(latest) : "{PERF_NOT_YET}\n"
-    let variants_text = render_variants(columns, true)
+    let variants_text = render_variants(columns, true, gen.sha)
     stage |> stage_rendered(path_join(dir, "README.md"), readme_text(port, variants, release, gen, publish_command(args, port), variants_text, perf_text, variants_report(port, variants), found))
     return ok
 }
@@ -1511,7 +1511,7 @@ def private publish_project(var stage : Stage; p_row : Project; repo : string; v
     stage |> stage_file(path_join(dir, "LICENSE"), license)
     let command = "scripts/publish_ports.sh --program {p.name}"
     let rust_sha = git_line(rust_checkout(), ["rev-parse", "HEAD"])
-    stage |> stage_rendered(path_join(dir, "README.md"), project_readme_text(p, gen, rust_sha, conversions, command, render_variants(columns, false), project_perf_text(p), project_criteria(p, gen)))
+    stage |> stage_rendered(path_join(dir, "README.md"), project_readme_text(p, gen, rust_sha, conversions, command, render_variants(columns, false, gen.sha), project_perf_text(p), project_criteria(p, gen)))
     return true
 }
 
@@ -2078,7 +2078,7 @@ def private publish_puredoom(var stage : Stage; args : Args; repo : string; var 
         }
         columns |> emplace(column)
     }
-    readme.variants_text = render_variants(columns, false)
+    readme.variants_text = render_variants(columns, false, gen.sha)
     stage |> mirror_tree(DOOM_PATCHES, path_join(dir, "patches"), [for (name in patches); path_join(DOOM_PATCHES, name)])
     stage |> stage_file(path_join(dir, "LICENSE"), license)
     readme.patches |> reserve(length(patches))

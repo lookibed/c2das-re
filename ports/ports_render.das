@@ -765,12 +765,19 @@ def private number_cell(searched : bool; value, fallback : double; from, format 
     return fallback > 0.0lf ? marked(fmt(format, fallback), from, labels) : NOT_YET
 }
 
+// two commits, either abbreviated, are one when one is a prefix of the other; an unknown (empty)
+// generation is taken as the speed's own
+def private same_commit(a, b : string) : bool => empty(b) || (!empty(a) && (a |> starts_with(b) || b |> starts_with(a)))
+
 //! The line under the variants table naming where the speed of variant `name` comes from: the
 //! search, or the bench-ab record (`ARCHITECTURE_VARIANTS.md` section 6) with the native build
 //! against itself in the same run and, per tier, the relinks of the same code with only its
-//! placement changed.
-def speed_source(name : string; s : SpeedResult) : string {
-    let at = "{s.over}, at c2das-re `{slice(s.commit, 0, 12)}` ({s.date}) on {box_label(s.box, "")}, `{s.command}`, an exclusive run on a quiet machine."
+//! placement changed. A speed measured at another commit than `generation`, the one the published
+//! tree is converted at, says the output may have changed since: the renderer compares the commits,
+//! it does not diff the trees.
+def speed_source(name : string; s : SpeedResult; generation : string) : string {
+    let since = same_commit(s.commit, generation) ? "" : "; output may have changed since (the tree is converted at `{slice(generation, 0, 12)}`)"
+    let at = "{s.over}, at c2das-re `{slice(s.commit, 0, 12)}` ({s.date}) on {box_label(s.box, "")}, `{s.command}`, an exclusive run on a quiet machine{since}."
     if (empty(s.record)) {
         return "- `{name}/` speed: its search, {at}"
     }
@@ -792,9 +799,10 @@ def speed_source(name : string; s : SpeedResult) : string {
 //! the variants side by side (each knob, the criteria total, the das time over native per tier, the
 //! das lines of the published tree and with `execute_row` Lua's `luaV_execute`), then where every
 //! number comes from: the search's commit, date and command, and each capture a number falls back to
-//! where the search recorded none, numbered.
+//! where the search recorded none, numbered; `generation` is the commit the published tree is
+//! converted at (`speed_source`).
 [arch(at="ARCHITECTURE_VARIANTS.md#variant-tables")]
-def render_variants(columns : array<VariantColumn>; execute_row : bool) : string {
+def render_variants(columns : array<VariantColumn>; execute_row : bool; generation : string) : string {
     var labels : array<string>
     var headers <- [""]
     headers |> push_from([for (c in columns); "`{c.file.name}/`"])
@@ -855,7 +863,7 @@ def render_variants(columns : array<VariantColumn>; execute_row : bool) : string
                 sources |> push("- `{c.file.name}/` criteria: its search{row}, at c2das-re `{slice(r.criteria.commit, 0, 12)}` ({r.criteria.date})" + (empty(r.criteria.command) ? "." : ", `{r.criteria.command}`."))
             }
             if (r.has_speed) {
-                sources |> push(speed_source(c.file.name, r.speed))
+                sources |> push(speed_source(c.file.name, r.speed, generation))
             }
             if (!empty(r.notes)) {
                 sources |> push("- `{c.file.name}/`: {r.notes}")

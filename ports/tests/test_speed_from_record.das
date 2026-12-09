@@ -214,8 +214,8 @@ def test_record_source_line(t : T?) {
     t |> run("a speed section from a record names the record, the native twin and the placement relinks") @(t : T?) {
         var s = SpeedResult(over = "the work time", commit = "0123456789abcdef", date = "2026-12-08", box = "PC", command = "bench-ab run x", record = FIXTURE, noise = 1.003lf)
         s.placement["aot"] <- [1.113lf, 1.194lf]
-        t |> equal(speed_source("fast", s), "- `fast/` speed: bench-ab record `{FIXTURE}`, the work time, at c2das-re `0123456789ab` (2026-12-08) on PC, `bench-ab run x`, an exclusive run on a quiet machine. In the same run the native build against itself measured 1.003 x native. AOT: the same compiled code, relinked with only the placement of its code changed, ran at 1.11 and 1.19 x native in the same run.")
+        t |> equal(speed_source("fast", s, s.commit), "- `fast/` speed: bench-ab record `{FIXTURE}`, the work time, at c2das-re `0123456789ab` (2026-12-08) on PC, `bench-ab run x`, an exclusive run on a quiet machine. In the same run the native build against itself measured 1.003 x native. AOT: the same compiled code, relinked with only the placement of its code changed, ran at 1.11 and 1.19 x native in the same run.")
         s.record = ""
-        t |> equal(speed_source("fast", s), "- `fast/` speed: its search, the work time, at c2das-re `0123456789ab` (2026-12-08) on PC, `bench-ab run x`, an exclusive run on a quiet machine.")
+        t |> equal(speed_source("fast", s, s.commit), "- `fast/` speed: its search, the work time, at c2das-re `0123456789ab` (2026-12-08) on PC, `bench-ab run x`, an exclusive run on a quiet machine.")
     }
 }
