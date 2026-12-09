@@ -2121,7 +2121,7 @@ def private item_closed(var lx : CLrLexer) {
 //! counted first; false at the end of input, past the nesting bound, or when a read-whole construct
 //! (an attribute) failed, its error the RD parser's.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-lexer")]
-def c_lr_scan(var lx : CLrLexer) : bool {
+def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one chain per token whose facts each step hands on; a split is a call per token on the parse's hottest path
     if (lx.item_due) {
         item_closed(lx)
     }
@@ -2235,6 +2235,7 @@ def c_lr_leave(var cp : CParser; n : int; levels : int = 1) : int {
 
 def private node_ends() : array<int> {
     var ends : array<int>
+    ends |> reserve(length(NODE_FORMS))
     for (i in range(length(NODE_FORMS))) {
         var bits = c_node_has_last(unsafe(reinterpret<CNode>(i))) ? NODE_HAS_LAST : 0
         peek_data(NODE_FORMS[i]._1) $(roles) {
