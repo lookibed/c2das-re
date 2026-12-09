@@ -85,13 +85,17 @@ let private GNU_NAME_ROWS = fixed_array(
 
 // labels, `case` and `default` ended with their statement and asm statements at their `)`: nested
 // labels, a compound statement, a declaration, a null statement, a label before `}`, a GNU range,
-// asm with operands and clobbers
+// asm with operands and clobbers; a label, a typedef name's too, after each token a statement starts
+// after - `;`, `{`, a block's `}`, a label's and a `case`'s `:`, `else`, `do` and a head's `)`
 let private END_ROWS = fixed_array(
     "switch (c) \{ case 1: case 2: x++; \}", "\{ case 3 ... 5: y; default: l1: x; \}", "\{ case 6: \{ x; \} case 8: ; \}",
     "\{ l3: int z = 1; \}", "l2: \{ y; \}", "l4: l5: ;", "\{ l6: \}", "\{ x; l7: \}", "\{ a: b: \}", "\{ l: T y, z[2]; \}",
     "\{ l: struct \{ int a; \} s; \}", "\{ default: l: __attribute__((unused)) x; \}",
     "__asm__ volatile (\"mov %1, %0\" : \"=r\"(x) : \"r\"(y) : \"cc\", \"memory\");", "asm(\"nop\");",
-    "l: asm(\"\" ::: \"memory\");", "if (a) l: asm(\"\" : \"=r\"(x)); else ;")
+    "l: asm(\"\" ::: \"memory\");", "if (a) l: asm(\"\" : \"=r\"(x)); else ;",
+    "\{ x; l8: y; \}", "\{ l9: y; \}", "\{ \{ x; \} l10: y; \}", "\{ l11: l12: y; \}", "switch (c) \{ case 1: l13: y; \}",
+    "if (a) x; else l14: y;", "do l15: x; while (a);", "if (a) l16: x;", "while (a) l17: x;", "for (;;) l18: x;",
+    "\{ x; T: y; \}", "\{ \{ x; \} T: y; \}", "if (a) x; else T: y;", "do T: x; while (a);", "if (a) T: x;")
 
 // the rows `test_c_parse_stmt.das` builds by interpolation - the long label and `else if` runs, the
 // nesting bound at blocks and `if` bodies, each recursive form's long chain - built the same way

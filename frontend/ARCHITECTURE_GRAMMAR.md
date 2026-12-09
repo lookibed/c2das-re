@@ -119,6 +119,15 @@ What the adapter asks of a token kind alone - a prefix operator or keyword, an a
 a size word, a word that starts no expression where a statement starts, an operand after it - is one
 read of the constant table `SCAN_CLASS`, whose bits `tests/test_c_lr_unit.das` checks kind by kind.
 
+A scan computes the facts of its token once and hands them down: the kind, the token before it as
+the statement grammar reads it (`prev_i`, past passed pragma annotations) and its kind, the bracket
+on top, whether the token stands among statements and whether a statement starts there
+(`statement_due`). They are computed again only after the steps that can change the brackets: the
+old-style definition's bracket pop and the declaration scan (`decl_scan`, the array head's
+`type_scan`); passed pragma annotations restart the scan. A label is read after `statement_token`
+with the value computed before it: the label's token is an identifier, for which `after_token`
+changes no bracket and `statement_done` does not run.
+
 ## The grammar {#c-lr-grammar}
 
 One rule level per C11 6.5 binding level - `expr`, `assign`, `cond`, `lor` down to `mul`, `cast`,

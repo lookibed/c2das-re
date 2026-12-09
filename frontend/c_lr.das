@@ -373,7 +373,7 @@ def private levels_at(var lx : CLrLexer; t, k, prev : int) : int {
         var part = CLrItem.VALUE
         if (k == int(CTok.PERIOD) || k == int(CTok.LBRACKET)) {
             part = CLrItem.DESIGNATORS
-        } elif (k == int(CTok.IDENTIFIER) && kind_at(lx, t + 1) == int(CTok.COLON)) {
+        } elif (k == int(CTok.IDENTIFIER) && lx.cp.unit.toks[t + 1].kind == int(CTok.COLON)) {
             part = CLrItem.GNU_NAME
         } elif (k != int(CTok.LBRACE) && k != int(CTok.RBRACE)) {
             n++
@@ -434,9 +434,8 @@ def private after_separator(var lx : CLrLexer; k : int; top : CLrNest; part : CL
 
 //! the brackets, the slot and the operand position after token `t` of kind `k`
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-depth")]
-def private after_token(var lx : CLrLexer; t, k, prev : int) {
+def private after_token(var lx : CLrLexer; t, k, prev : int; top : CLrNest) {
     let was_operand = lx.operand
-    let top = top_nest(lx)
     let cls = SCAN_CLASS[k]
     lx.unary_end = (was_operand && (cls & SCAN_PREFIX) != 0) || (k == int(CTok.RPAREN) && top == CLrNest.CAST)
     let part = empty(lx.nest) ? CLrItem.VALUE : lx.nest[length(lx.nest) - 1].part
@@ -445,7 +444,7 @@ def private after_token(var lx : CLrLexer; t, k, prev : int) {
     if (k == int(CTok.LPAREN)) {
         let nest = paren_kind(lx, t, prev)
         lx.nest |> push(CLrBracket(kind = nest))
-        if (nest == CLrNest.PAREN || nest == CLrNest.VA_ARG || (nest == CLrNest.CALL && kind_at(lx, t + 1) != int(CTok.RPAREN))) {
+        if (nest == CLrNest.PAREN || nest == CLrNest.VA_ARG || (nest == CLrNest.CALL && lx.cp.unit.toks[t + 1].kind != int(CTok.RPAREN))) {
             lx.slot = CLrSlot.ASSIGN
         }
     } elif (k == int(CTok.RPAREN) || k == int(CTok.RBRACKET) || k == int(CTok.RBRACE)) {
@@ -465,7 +464,7 @@ def private after_token(var lx : CLrLexer; t, k, prev : int) {
         lx.slot = CLrSlot.ITEM
     } elif (k == int(CTok.QUESTION)) {
         lx.nest |> push(CLrBracket(kind = CLrNest.COND))
-        lx.slot = kind_at(lx, t + 1) == int(CTok.COLON) ? CLrSlot.NONE : CLrSlot.ASSIGN
+        lx.slot = lx.cp.unit.toks[t + 1].kind == int(CTok.COLON) ? CLrSlot.NONE : CLrSlot.ASSIGN
     } elif (k == int(CTok.COMMA) || k == int(CTok.COLON) || k == int(CTok.ELLIPSIS) || (cls & SCAN_ASSIGN_OP) != 0) {
         after_separator(lx, k, top, part)
     } elif (k == int(CTok.INC) || k == int(CTok.DEC)) {
@@ -558,10 +557,9 @@ def private array_head_token(var lx : CLrLexer; t, k : int) : int {
     return -2
 }
 
-//! the next token of a type name the grammar reads or of an array declarator's head, taken: true
-//! when `t` was one, its terminal in `lx.tok`, or an error stopped the lexer
+//! the next token of an array declarator's head, the top bracket's, taken: true when `t` was one,
+//! its terminal in `lx.tok`, or an error stopped the lexer
 def private type_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
-    return false if (empty(lx.nest) || top_nest(lx) != CLrNest.ARRAY || lx.nest[length(lx.nest) - 1].part != CLrItem.START)
     let tk = lx.cp.unit.toks[t]
     let kind = array_head_token(lx, t, tk.kind)
     stopped = kind == -1
@@ -1429,19 +1427,13 @@ def c_lr_param_array_context(var cp : CParser; d : int) : bool {
     return true
 }
 
-//! token `t` after a token of kind `prev` names a label, as the RD parser's `label_at` takes it: an
-//! identifier, typedef name or not, before `:` where a statement starts (`#c-lr-statements`)
-def private label_due(lx : CLrLexer; t, prev : int) : bool => statement_due(lx, t, prev) && kind_at(lx, t) == int(CTok.IDENTIFIER) && kind_at(lx, t + 1) == int(CTok.COLON)
-
-//! the scanned token stands among statements: in a block, or at the top of a statement entry
-def private among_statements(lx : CLrLexer) : bool => empty(lx.nest) ? lx.statement : top_nest(lx) == CLrNest.BLOCK
-
-//! a statement starts at token `t` after a token of kind `prev`: no bracket open but a block's, and
-//! `t` the entry's first token or after `;`, `{`, a block's `}`, `:`, `else`, `do` or a `)`
-//! (`#c-lr-statements`) - a compound literal's or a record body's `}` ends no statement
-def private statement_due(lx : CLrLexer; t, prev : int) : bool {
-    return false if (!among_statements(lx))
-    let block_end = prev == int(CTok.RBRACE) && lx.block_at == prev_index(lx, t)
+//! a statement starts at token `t` after token `prev_i` of kind `prev`: `among` statements - no
+//! bracket open but a block's - and `t` the entry's first token or after `;`, `{`, a block's `}`,
+//! `:`, `else`, `do` or a `)` (`#c-lr-statements`) - a compound literal's or a record body's `}`
+//! ends no statement
+def private statement_due(lx : CLrLexer; t, prev, prev_i : int; among : bool) : bool {
+    return false if (!among)
+    let block_end = prev == int(CTok.RBRACE) && lx.block_at == prev_i
     return (t == lx.entry_at || prev == int(CTok.COLON) || prev == int(CTok.ELSE) || prev == int(CTok.DO)
         || prev == int(CTok.RPAREN) || prev == int(CTok.SEMI) || prev == int(CTok.LBRACE) || block_end)
 }
@@ -1466,11 +1458,12 @@ def private literal_brace(lx : CLrLexer; t, prev : int) : bool {
     return !(head == int(CTok.IF) || head == int(CTok.WHILE) || head == int(CTok.FOR) || head == int(CTok.SWITCH))
 }
 
-//! token `t` of kind `k` is a compound statement's brace: a `{` where a statement starts, not a
+//! token `t` of kind `k` under the bracket `top`, `due` whether a statement starts there, is a
+//! compound statement's brace: a `{` where a statement starts, not a
 //! compound literal's after a type name's `)`, opens a block and its scope, a `}` closes the block on top and its scope, as the RD parser's `compound`
-def private block_brace(var lx : CLrLexer; t, k, prev : int) : bool {
-    let body = k == int(CTok.LBRACE) && prev == int(CTok.LPAREN) && !empty(lx.nest) && top_nest(lx) == CLrNest.STMT
-    if (k == int(CTok.LBRACE) && (body || (statement_due(lx, t, prev) && !literal_brace(lx, t, prev)))) {
+def private block_brace(var lx : CLrLexer; t, k, prev : int; top : CLrNest; due : bool) : bool {
+    let body = k == int(CTok.LBRACE) && prev == int(CTok.LPAREN) && !empty(lx.nest) && top == CLrNest.STMT
+    if (k == int(CTok.LBRACE) && (body || (due && !literal_brace(lx, t, prev)))) {
         return true if (!enter_at(lx, t))
         lx.nest |> push(CLrBracket(kind = CLrNest.BLOCK, ext = body, outer_index = lx.decl_index, outer_idlist = lx.idlist_at,
             at = lx.decl_floor, specs = lx.decl_typedef, fp = lx.cp.fp, fp_state = lx.cp.fp_state, fp_eval = lx.cp.fp_eval_set))
@@ -1480,7 +1473,7 @@ def private block_brace(var lx : CLrLexer; t, k, prev : int) : bool {
         if (lx.cp.body_at >= 0) {
             lx.cp.items |> push(t + 1)
         }
-    } elif (k == int(CTok.RBRACE) && !empty(lx.nest) && top_nest(lx) == CLrNest.BLOCK) {
+    } elif (k == int(CTok.RBRACE) && !empty(lx.nest) && top == CLrNest.BLOCK) {
         let closed = lx.nest[length(lx.nest) - 1]
         lx.nest |> pop()
         lx.cp.fp = closed.fp
@@ -1585,7 +1578,7 @@ def private frame_body(var lx : CLrLexer; t, k, prev : int) {
 //! the terminal of token `t` of kind `k` the statement grammar reads beside the expression grammar -
 //! an asm statement's qualifier, its fourth `:` under `goto` - and the brackets and slot after it;
 //! a `case` label's `:` and a statement's `;` noted (`#c-lr-statement-attributes`)
-def private statement_token(var lx : CLrLexer; t, k, prev : int) : int {
+def private statement_token(var lx : CLrLexer; t, k, prev : int; top : CLrNest; among : bool) : int {
     var kind = k
     if (t == lx.asm_qual_at && (k == int(CTok.VOLATILE) || k == int(CTok.INLINE) || k == int(CTok.GOTO))) {
         kind = int(CLrTok.ASM_QUAL)
@@ -1602,8 +1595,8 @@ def private statement_token(var lx : CLrLexer; t, k, prev : int) : int {
         lx.label_end = t
         lx.case_level = -1
     }
-    after_token(lx, t, k, prev)
-    if (k == int(CTok.SEMI) && among_statements(lx)) {
+    after_token(lx, t, k, prev, top)
+    if (k == int(CTok.SEMI) && among) {
         statement_done(lx, t)
     }
     return kind
@@ -1612,9 +1605,9 @@ def private statement_token(var lx : CLrLexer; t, k, prev : int) : int {
 //! a statement starts at token `t`, `prev` the kind before it, as the RD parser's `statement` is
 //! entered there: the entry's first token, after a statement's `;`, a block brace, `else`, `do`, a
 //! label's `:` or attributes, or the `)` of a selection or iteration statement's head
-def private statement_begins(lx : CLrLexer; t, prev : int) : bool {
+def private statement_begins(lx : CLrLexer; t, prev : int; due : bool) : bool {
     return true if ((t == lx.entry_at && lx.statement) || t == lx.body_at)
-    return false if (!statement_due(lx, t, prev))
+    return false if (!due)
     if (prev == int(CTok.RPAREN) && !empty(lx.frames)) {
         let f = lx.frames[length(lx.frames) - 1]
         return true if (f.level == length(lx.nest) && f.state == CLrFrameState.HEAD && f.kind != int(CTok.DO))
@@ -1628,34 +1621,33 @@ def private statement_begins(lx : CLrLexer; t, prev : int) : bool {
 //! statement's start, a `return`'s value, a `for` clause - as its `c_assignment` enters one level
 //! there (`#c-lr-depth`)
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-depth")]
-def private statement_slot(var lx : CLrLexer; t, k, prev : int) {
-    return if (!among_statements(lx) && empty(lx.frames))
+def private statement_slot(var lx : CLrLexer; t, k, prev : int; top : CLrNest; among, due : bool) {
     let ends = k == int(CTok.SEMI) || k == int(CTok.RPAREN)
     if (!empty(lx.frames)) {
         let f = lx.frames[length(lx.frames) - 1]
         if (f.kind == int(CTok.FOR) && f.state == CLrFrameState.HEAD && length(lx.nest) == f.level + 1 && t >= 2
-                && (top_nest(lx) == CLrNest.CALL || top_nest(lx) == CLrNest.PAREN)
-                && (prev == int(CTok.SEMI) || (prev == int(CTok.LPAREN) && kind_at(lx, t - 2) == int(CTok.FOR)))) {
+                && (top == CLrNest.CALL || top == CLrNest.PAREN)
+                && (prev == int(CTok.SEMI) || (prev == int(CTok.LPAREN) && lx.cp.unit.toks[t - 2].kind == int(CTok.FOR)))) {
             lx.slot = ends ? CLrSlot.NONE : CLrSlot.ASSIGN
             return
         }
     }
-    if (prev == int(CTok.RETURN) && t - 1 >= lx.entry_at && among_statements(lx)) {
+    if (prev == int(CTok.RETURN) && t - 1 >= lx.entry_at && among) {
         lx.slot = ends ? CLrSlot.NONE : CLrSlot.ASSIGN
-    } elif (statement_begins(lx, t, prev)) {
+    } elif (statement_begins(lx, t, prev, due)) {
         let keyword = (SCAN_CLASS[k] & SCAN_STATEMENT_WORD) != 0
-        let named_label = k == int(CTok.IDENTIFIER) && kind_at(lx, t + 1) == int(CTok.COLON)
+        let named_label = k == int(CTok.IDENTIFIER) && lx.cp.unit.toks[t + 1].kind == int(CTok.COLON)
         lx.slot = keyword || named_label ? CLrSlot.NONE : CLrSlot.ASSIGN
     }
 }
 
-//! the attribute at token `t` of kind `k` read whole into `lx.tok` where a statement starts or after a
+//! the attribute at token `t` read whole into `lx.tok` where a statement starts or after a
 //! named label's `:`, as the RD parser's `label_at` and `unlabeled` read them: true when it was one
 [arch(at="ARCHITECTURE_GRAMMAR_STMTS.md#c-lr-statement-attributes")]
-def private statement_attribute(var lx : CLrLexer; t, k, prev : int) : bool {
-    return false if (k != int(CTok.ATTRIBUTE) || !among_statements(lx))
+def private statement_attribute(var lx : CLrLexer; t : int; among, due : bool) : bool {
+    return false if (!among)
     let after_label = t == lx.label_attr_at
-    return false if (!after_label && t != lx.stmt_attr_at && !statement_due(lx, t, prev))
+    return false if (!after_label && t != lx.stmt_attr_at && !due)
     let n = read_attribute(lx.cp, false)
     if (lx.cp.failed) {
         lx.failed = true
@@ -1981,8 +1973,8 @@ def c_lr_loop_checked(var lx : CLrLexer; k : int) : bool {
 //! `ms_struct` one's passed, the cursor after them; a floating-point one past a compound statement's
 //! first item refused with clang's text. True when the lexer stopped.
 [arch(at="ARCHITECTURE_GRAMMAR_STMTS.md#c-lr-statement-pragmas")]
-def private statement_pragmas(var lx : CLrLexer; t, prev : int) : bool {
-    return false if (kind_at(lx, t) != int(CTok.UNKNOWN) || !statement_due(lx, t, prev))
+def private statement_pragmas(var lx : CLrLexer; t, prev, prev_i : int; due : bool) : bool {
+    return false if (lx.cp.unit.toks[t].kind != int(CTok.UNKNOWN) || !due)
     var at = t
     while (annot_at(lx, at) == CAnnot.pack || annot_at(lx, at) == CAnnot.align || annot_at(lx, at) == CAnnot.ms_struct) {
         at++
@@ -1990,13 +1982,13 @@ def private statement_pragmas(var lx : CLrLexer; t, prev : int) : bool {
     if (annot_at(lx, at) == CAnnot.loop) {
         return true if (!loop_hints(lx, at))
         at = lx.cp.pos
-    } elif (annot_at(lx, at) == CAnnot.fp && !(prev == int(CTok.LBRACE) && prev_index(lx, t) == lx.block_at)) {
+    } elif (annot_at(lx, at) == CAnnot.fp && !(prev == int(CTok.LBRACE) && prev_i == lx.block_at)) {
         stop_at(lx, at, misplaced_pragma(lx.cp, at), false)
         return true
     }
     return false if (at == t)
-    lx.pass_label = (prev == int(CTok.COLON) && prev_index(lx, t) == lx.label_end) || t == lx.label_attr_at || (t == lx.pass_end && lx.pass_label)
-    lx.pass_prev = prev_index(lx, t)
+    lx.pass_label = (prev == int(CTok.COLON) && prev_i == lx.label_end) || t == lx.label_attr_at || (t == lx.pass_end && lx.pass_label)
+    lx.pass_prev = prev_i
     lx.pass_end = at
     if (t == lx.entry_at) {
         lx.entry_at = at
@@ -2009,16 +2001,16 @@ def private statement_pragmas(var lx : CLrLexer; t, prev : int) : bool {
 //! substatement's scope, a selection or iteration statement's scope and frame opened; a block item's
 //! declaration, or the end of a label run before `}`, handed as a virtual token (true)
 [arch(at="ARCHITECTURE_GRAMMAR_STMTS.md#c-lr-statement-scopes")]
-def private statement_start(var lx : CLrLexer; t, k, prev : int) : bool {
+def private statement_start(var lx : CLrLexer; t, k, prev, prev_i : int; due : bool) : bool {
     if (!empty(lx.frames)) {
         let f = lx.frames[length(lx.frames) - 1]
-        if (f.kind == int(CTok.FOR) && f.state == CLrFrameState.HEAD && prev == int(CTok.LPAREN) && t >= 2 && kind_at(lx, t - 2) == int(CTok.FOR)
+        if (f.kind == int(CTok.FOR) && f.state == CLrFrameState.HEAD && prev == int(CTok.LPAREN) && t >= 2 && lx.cp.unit.toks[t - 2].kind == int(CTok.FOR)
                 && length(lx.nest) == f.level + 1 && declaration_due(lx, t)) {
             return declaration_item(lx, t, true)
         }
     }
-    return false if (!statement_due(lx, t, prev))
-    let after_label = (prev == int(CTok.COLON) && prev_index(lx, t) == lx.label_end) || t == lx.label_attr_at || (t == lx.pass_end && lx.pass_label)
+    return false if (!due)
+    let after_label = (prev == int(CTok.COLON) && prev_i == lx.label_end) || t == lx.label_attr_at || (t == lx.pass_end && lx.pass_label)
     return false if (t == lx.label_attr_at && k == int(CTok.ATTRIBUTE))
     if (!after_label) {
         lx.chain_item = !empty(lx.nest) && (prev == int(CTok.LBRACE) || prev == int(CTok.SEMI) || prev == int(CTok.RBRACE))
@@ -2032,9 +2024,9 @@ def private statement_start(var lx : CLrLexer; t, k, prev : int) : bool {
         lx.frames |> push(CLrFrame(kind = k, state = CLrFrameState.HEAD, level = length(lx.nest)))
     } elif (k == int(CTok.CASE)) {
         lx.case_level = length(lx.nest)
-    } elif (k == int(CTok.DEFAULT) && kind_at(lx, t + 1) == int(CTok.COLON)) {
+    } elif (k == int(CTok.DEFAULT) && lx.cp.unit.toks[t + 1].kind == int(CTok.COLON)) {
         lx.label_end = t + 1
-    } elif (k == int(CTok.IDENTIFIER) && kind_at(lx, t + 1) == int(CTok.COLON)) {
+    } elif (k == int(CTok.IDENTIFIER) && lx.cp.unit.toks[t + 1].kind == int(CTok.COLON)) {
         lx.label_end = t + 1
         lx.label_attr_at = t + 2
     } elif (k == int(CTok.ASM)) {
@@ -2103,14 +2095,14 @@ def private type_open(var lx : CLrLexer; t : int; parens : bool) : bool {
 
 //! the pragma annotations at token `t` passed where a compound statement or a statement starts
 //! (`#c-lr-statement-pragmas`): 1 when the cursor moved past some, 0 for none, -1 when the lexer stopped
-def private scan_pragmas(var lx : CLrLexer; t : int) : int {
+def private scan_pragmas(var lx : CLrLexer; t, prev, prev_i : int; due : bool) : int {
     if (lx.fp_due >= 0) {
         let brace = lx.fp_due
         lx.fp_due = -1
         return -1 if (compound_pragmas(lx, t, brace))
         return 1 if (lx.cp.pos != t)
     }
-    return -1 if (statement_pragmas(lx, t, prev_kind(lx, t)))
+    return -1 if (statement_pragmas(lx, t, prev, prev_i, due))
     return lx.cp.pos != t ? 1 : 0
 }
 
@@ -2130,8 +2122,12 @@ def private item_closed(var lx : CLrLexer) {
 //! (an attribute) failed, its error the RD parser's.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-lexer")]
 def c_lr_scan(var lx : CLrLexer) : bool {
-    item_closed(lx)
-    pass_packs(lx)
+    if (lx.item_due) {
+        item_closed(lx)
+    }
+    if (!empty(lx.nest) && lx.spec_paren == 0) {
+        pass_packs(lx)
+    }
     let t = lx.cp.pos
     let tk = lx.cp.unit.toks[t]
     if (tk.file + 1 != lx.file_seen) {
@@ -2140,63 +2136,81 @@ def c_lr_scan(var lx : CLrLexer) : bool {
     }
     lx.line = tk.line
     lx.col = tk.col
-    var more = false
-    return more if (lead_or_end(lx, t, more))
-    body_item(lx, t)
-    let passed = scan_pragmas(lx, t)
-    return passed > 0 && c_lr_scan(lx) if (passed != 0)
-    if (statement_start(lx, t, tk.kind, prev_kind(lx, t))) {
+    let k = tk.kind
+    if (lx.lead != 0 || k == int(CTok.EOF)) {
+        var more = false
+        return more if (lead_or_end(lx, t, more))
+    } else {
+        lx.unary_end = false
+    }
+    let prev_i = t == lx.pass_end ? lx.pass_prev : t - 1
+    let prev = prev_i >= 0 ? lx.cp.unit.toks[prev_i].kind : int(CTok.EOF)
+    var depth = length(lx.nest)
+    var top = depth == 0 ? CLrNest.PAREN : lx.nest[depth - 1].kind
+    var among = depth == 0 ? lx.statement : top == CLrNest.BLOCK
+    var due = statement_due(lx, t, prev, prev_i, among)
+    if (lx.cp.body_at >= 0 && depth > 0 && top == CLrNest.BLOCK) {
+        body_item(lx, t, prev, due)
+    }
+    if (lx.fp_due >= 0 || k == int(CTok.UNKNOWN)) {
+        let passed = scan_pragmas(lx, t, prev, prev_i, due)
+        return passed > 0 && c_lr_scan(lx) if (passed != 0)
+    }
+    if (statement_start(lx, t, k, prev, prev_i, due)) {
         return !lx.failed
     }
     var stopped = false
     if (lx.kr_f >= 0 && empty(lx.nest) && old_style_next(lx, t)) {
         return !lx.failed
-    } elif (old_style_due(lx, t)) {
+    } elif (lx.kr_f < 0 && lx.idlist_at >= 0 && old_style_due(lx, t, k)) {
         lx.nest |> pop()
         lx.kr_at = t
         old_style_next(lx, t)
     }
-    if (decl_scan(lx, t, stopped)) {
+    if (!empty(lx.nest) && decl_scan(lx, t, stopped)) {
         return !stopped
     }
     if (lx.type_entry) {
         lx.type_entry = false
         return type_open(lx, t, lx.in_parens)
     }
-    if (type_scan(lx, t, stopped)) {
+    depth = length(lx.nest)
+    if (depth > 0 && lx.nest[depth - 1].kind == CLrNest.ARRAY && lx.nest[depth - 1].part == CLrItem.START && type_scan(lx, t, stopped)) {
         return !stopped
     }
-    if (tk.kind == int(CTok.EOF)) {
+    if (k == int(CTok.EOF)) {
         lx.at_end = true
         return false
     }
-    if (lx.slot == CLrSlot.ITEM && top_nest(lx) == CLrNest.INIT) {
+    top = depth == 0 ? CLrNest.PAREN : lx.nest[depth - 1].kind
+    among = depth == 0 ? lx.statement : top == CLrNest.BLOCK
+    due = statement_due(lx, t, prev, prev_i, among)
+    if (lx.slot == CLrSlot.ITEM && top == CLrNest.INIT) {
         let count = embed_count(lx.cp, t)
         return embed_token(lx, t, count) if (count > 0)
     }
-    let prev = prev_kind(lx, t)
-    statement_slot(lx, t, tk.kind, prev)
-    let levels = levels_at(lx, t, tk.kind, prev)
+    if (among || !empty(lx.frames)) {
+        statement_slot(lx, t, k, prev, top, among, due)
+    }
+    let levels = levels_at(lx, t, k, prev)
     lx.cp.depth += levels
     if (levels > 0 && lx.cp.depth > C_MAX_DEPTH) {
         refuse_depth(lx, t)
         return false
     }
-    let top = top_nest(lx)
-    let opened = !empty(lx.nest)
-    var kind = tk.kind
-    if (opened && ((prev == int(CTok.LPAREN) && (top == CLrNest.CAST || top == CLrNest.SIZE_TYPE || top == CLrNest.OFFSETOF || top == CLrNest.TYPES))
+    var kind = k
+    if (depth > 0 && ((prev == int(CTok.LPAREN) && (top == CLrNest.CAST || top == CLrNest.SIZE_TYPE || top == CLrNest.OFFSETOF || top == CLrNest.TYPES))
             || (prev == int(CTok.COMMA) && (top == CLrNest.VA_ARG || top == CLrNest.TYPES))) && type_start(lx.cp, t)) {
         return type_open(lx, t, top == CLrNest.CAST || top == CLrNest.SIZE_TYPE)
-    } elif (block_brace(lx, t, tk.kind, prev)) {
+    } elif ((k == int(CTok.LBRACE) || k == int(CTok.RBRACE)) && block_brace(lx, t, k, prev, top, due)) {
         pass
-    } elif (statement_attribute(lx, t, tk.kind, prev)) {
+    } elif (k == int(CTok.ATTRIBUTE) && statement_attribute(lx, t, among, due)) {
         return !lx.failed
     } else {
-        kind = statement_token(lx, t, tk.kind, prev)
-        if (label_due(lx, t, prev)) {
+        kind = statement_token(lx, t, k, prev, top, among)
+        if (k == int(CTok.IDENTIFIER) && due && lx.cp.unit.toks[t + 1].kind == int(CTok.COLON)) {
             kind = int(CLrTok.LABEL_NAME)
-        } elif (tk.kind == int(CTok.IDENTIFIER) && c_is_typedef(lx.cp, tk.sym)) {
+        } elif (k == int(CTok.IDENTIFIER) && c_is_typedef(lx.cp, tk.sym)) {
             kind = int(CLrTok.TYPEDEF_NAME)
         }
         lx.cp.pos++
@@ -2206,7 +2220,8 @@ def c_lr_scan(var lx : CLrLexer) : bool {
         lx.err = lx.cp.err
         return false
     }
-    let casts = kind == int(CTok.LPAREN) && top_nest(lx) == CLrNest.CAST ? 1 : 0
+    let n = length(lx.nest)
+    let casts = kind == int(CTok.LPAREN) && n > 0 && lx.nest[n - 1].kind == CLrNest.CAST ? 1 : 0
     lx.tok = CLrToken(kind = kind, line = tk.line, col = tk.col, index = t, node = -1, casts = casts)
     return true
 }
@@ -2337,7 +2352,6 @@ def private embed_token(var lx : CLrLexer; t, count : int) : bool {
 //! declarations `pack` and `align=` ones are passed, as `member_declarations` passes them.
 [arch(at="ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-annotations")]
 def private pass_packs(var lx : CLrLexer) {
-    return if (empty(lx.nest) || lx.spec_paren != 0)
     let last = length(lx.nest) - 1
     let top = lx.nest[last]
     if (top.kind == CLrNest.MEMBERS) {
@@ -2945,15 +2959,14 @@ def private old_style_open(var lx : CLrLexer; f : int) : bool {
     return true
 }
 
-//! token `t` after an external declaration's first declarator whose identifier list closed right
+//! token `t` of kind `k` after an external declaration's first declarator whose identifier list closed right
 //! before it starts an old-style definition's declaration list, as the RD parser's
 //! `starts_definition` takes the token after such a declarator: any token but `;`, `,`, `=`, `{`,
 //! an asm label, an attribute, a declarator suffix or a bad byte
-def private old_style_due(lx : CLrLexer; t : int) : bool {
+def private old_style_due(lx : CLrLexer; t, k : int) : bool {
     return false if (empty(lx.nest) || lx.kr_f >= 0 || lx.idlist_at < 0 || lx.decl_index != 0 || lx.decl_typedef)
     let top = lx.nest[length(lx.nest) - 1]
-    return false if (top.kind != CLrNest.DECL || !top.file || top.part != CLrItem.DECLARATOR || kind_at(lx, t - 1) != int(CTok.RPAREN))
-    let k = kind_at(lx, t)
+    return false if (top.kind != CLrNest.DECL || !top.file || top.part != CLrItem.DECLARATOR || lx.cp.unit.toks[t - 1].kind != int(CTok.RPAREN))
     return (k != int(CTok.SEMI) && k != int(CTok.COMMA) && k != int(CTok.ASSIGN) && k != int(CTok.LBRACE) && k != int(CTok.ASM)
         && k != int(CTok.ATTRIBUTE) && k != int(CTok.LPAREN) && k != int(CTok.LBRACKET) && k != int(CTok.UNKNOWN) && k != int(CTok.RPAREN))
 }
@@ -3227,14 +3240,14 @@ def c_lr_definition(var cp : CParser; at, extension, specs, id, body : int) : in
     return n
 }
 
-// a block item of a function body starts at token `t`: the innermost compound statement's item
+// a block item of a function body starts at token `t` after a token of kind `prev`, in a block of
+// a function body, `due` whether a statement starts there: the innermost compound statement's item
 // start kept in `items`, as the RD parser's `compound` keeps it for the cut at an error
-def private body_item(var lx : CLrLexer; t : int) {
-    return if (lx.cp.body_at < 0 || empty(lx.cp.items) || empty(lx.nest) || top_nest(lx) != CLrNest.BLOCK)
-    let prev = prev_kind(lx, t)
+def private body_item(var lx : CLrLexer; t, prev : int; due : bool) {
+    return if (empty(lx.cp.items))
     let after_item = prev == int(CTok.LBRACE) || prev == int(CTok.SEMI) || prev == int(CTok.RBRACE)
     let in_frame = !empty(lx.frames) && lx.frames[length(lx.frames) - 1].level == length(lx.nest)
-    return if (!statement_due(lx, t, prev) || !after_item || (t == lx.pass_end && lx.pass_label) || in_frame)
+    return if (!due || !after_item || (t == lx.pass_end && lx.pass_label) || in_frame)
     lx.cp.items[length(lx.cp.items) - 1] = t
 }
 
