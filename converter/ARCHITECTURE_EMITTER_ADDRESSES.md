@@ -57,7 +57,21 @@ parameter, which C makes a pointer; the index any integer, negative included, sp
 literal's included) keeps `addr(a[i])`, whose range check stands for C's undefined behaviour past
 the end, and one past it takes the next section's forms; an element of a marshal-only record's byte
 pointer is its scaled bytes (`marshal_element_address`), which run first
-(`converter/tests/test_pointer_index_address.das`).
+(`converter/tests/test_pointer_index_address.das`). An array a pointer points at, `*p` or `p[j]` of
+`int (*p)[4]`, is not an array object: its element's address and its decay are arithmetic on the
+pointer, `reinterpret<int?>(p) + i` for `&(*p)[i]`, `reinterpret<int?>(p + j) + i` for `&p[j][i]`,
+`reinterpret<int?>(p)` for `int *q = *p` (`pointed_array_decay`), so a null `p` gives the offset as
+clang's build does, where `addr((*p)[0])` panics (`converter/tests/fixtures/pointed_array_address.c`);
+reading an element keeps das's index. The interpreter evaluates the operands of a das pointer sum or
+difference right first: when both of C's operands have an effect, the left one is held in a
+temporary ahead (`left_first`), so `&base()[idx()]`, `base() + idx()` and `idx() + base()` run left
+first on every tier, as clang runs them. A `return` of a pointer sum (`p + n`, `&p[i]`, the decay of
+`p[j]` of a pointer to an array) returns a variable holding it: a TEMPORARY workaround for
+lookibed/daScript#64, removed when that issue is fixed: daslang's interpreter runs a body that is one
+`return` as a fast call whose caller reads the returned expression's node directly, and the pointer
+sum's extern throws "typed eval on wrong extern return kind, i_das_ptr_add" when the caller reads the
+pointer as an integer (`(uintptr_t)f(a)`); a variable gives the body a frame
+(`converter/tests/fixtures/pointer_sum_order.c`).
 
 ### One past an array's end
 

@@ -2510,8 +2510,45 @@ def private suffixed_literal(text, target : string) : string {
 // a decay spelled without its array's value: an array field of a marshal-only record in C memory
 // (`marshal_elements`), a member at offset 0 under `first_member` `reinterpret`
 // (`first_member_address`); an empty text for any other
-def private decay_in_place(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em =>
-    marshal_array_member(em, tu, x.a) ? marshal_elements(em, tu, *x.a, loc) : first_member_address(em, tu, x, loc)
+def private decay_in_place(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
+    if (marshal_array_member(em, tu, x.a)) {
+        return marshal_elements(em, tu, *x.a, loc)
+    }
+    let pointed = pointed_array_decay(em, tu, x, loc)
+    return empty(pointed.text) ? first_member_address(em, tu, x, loc) : pointed
+}
+
+// whether array lvalue `arr` is one a pointer points at, `*E` or `E[i]` of a pointer `E` to an
+// array, so its address is `E` or `E + i` without a read; a `jmp_buf` and an array of a
+// marshal-only record keep `decayed`'s spellings
+def private is_pointed_array(em : Emitter; tu : CirTu; arr : CirExpr const?) : bool {
+    if (arr == null || kind_of(tu, arr.t) != "array" || is_jmp_buf(tu, arr.t) || is_marshal(em, tu, element_under(tu, arr.t))) {
+        return false
+    }
+    if (arr.e == "un" && arr.op == "deref") {
+        return kind_of(tu, arr.a.t) == "ptr"
+    }
+    return arr.e == "index" && kind_of(tu, arr.base.t) == "ptr" && !(arr.base.e == "cast" && arr.base.cast_kind == "ArrayToPointerDecay")
+}
+
+// the decay of an array a pointer points at (`is_pointed_array`): `E` or `E + i` as a pointer to
+// the first element, an address C computes without a read, where `addr((*E)[0])` and
+// `addr(E[i][0])` null-check `E`; an empty text for any other decay
+def private pointed_array_decay(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
+    let arr = x.a
+    if (!is_pointed_array(em, tu, arr)) {
+        return Em()
+    }
+    var at : Em
+    if (arr.e == "un") {
+        at = emit_expr(em, tu, arr.a, loc)
+    } else {
+        let base = left_first(em, tu, arr.base, arr.i, pointer_operand(em, tu, arr.base, loc))
+        let i = index_value(em, tu, arr.i, loc)
+        at = value("{wrap(base, PREC_ADD)} + {wrap(i, PREC_ADD + 1)}", PREC_ADD)
+    }
+    return unsafe_value(em, "reinterpret<{das_type(em, tu, x.t, loc)}>({at.text})", PREC_PRIMARY)
+}
 
 // an array's decay to a pointer to its first element; a `jmp_buf` is one record here, not
 // glibc's one-element array: its decay is its address, or the pointer a `*p` read it through
@@ -3000,7 +3037,10 @@ def private emit_binary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc)
         let b_bits = address_bits(em, emit_expr(em, tu, relation_operand(tu, x.b), loc))
         return truth("{a_bits} {spelled}{OPERATOR_MARK} {b_bits}", prec)
     }
-    let lhs = to_int(em, pointer_operand(em, tu, x.a, loc))
+    var lhs = to_int(em, pointer_operand(em, tu, x.a, loc))
+    if ((pointer_lhs || pointer_rhs) && (x.op == "add" || x.op == "sub")) {
+        lhs = left_first(em, tu, x.a, x.b, lhs)
+    }
     var rhs = to_int(em, pointer_operand(em, tu, x.b, loc))
     if (relation) {
         return truth("{wrap(lhs, prec + 1)} {spelled}{OPERATOR_MARK} {wrap(rhs, prec + 1)}", prec)
@@ -4507,12 +4547,29 @@ def private pointer_index_address(var em : Emitter; tu : CirTu; x : CirExpr; loc
     if (x.op == "addr" && at.e == "un" && at.op == "deref") {
         return emit_expr(em, tu, at.a, loc)
     }
-    if (x.op != "addr" || at.e != "index" || kind_of(tu, at.base.t) != "ptr" || (at.base.e == "cast" && at.base.cast_kind == "ArrayToPointerDecay") || marshal_pointee(em, tu, at.base.t) >= 0) {
+    if (x.op != "addr" || !pointer_element(em, tu, at) || marshal_pointee(em, tu, at.base.t) >= 0) {
         return Em()
     }
-    let base = pointer_operand(em, tu, at.base, loc)
+    let base = left_first(em, tu, at.base, at.i, pointer_operand(em, tu, at.base, loc))
     let i = index_value(em, tu, at.i, loc)
     return unsafe_value(em, "{wrap(base, PREC_ADD)} + {wrap(i, PREC_ADD + 1)}", PREC_ADD)
+}
+
+// emitted operand `e` of C's left operand `left` of a das pointer sum or difference, whose
+// operands the interpreter evaluates right first: when `left` and `right` both have an effect,
+// `e` lands in a temporary ahead, so clang's left-to-right order holds on every tier
+def private left_first(var em : Emitter; tu : CirTu; left, right : CirExpr const?; e : Em) : Em {
+    if ((!has_effects(left) && !reads_volatile(left)) || (!has_effects(right) && !reads_volatile(right)) || is_temp_name(em, e.text)) {
+        return e
+    }
+    let name = temp_name(em)
+    // a `let` copy of a value holding a pointer takes a const pointee (F3)
+    em.pre |> push("{holds_data_pointer(tu, left.t) ? "var" : "let"} {name} = {e.text}")
+    var held = e
+    held.text = name
+    held.prec = PREC_PRIMARY
+    held.inverse = ""
+    return held
 }
 
 // `a.f`, and `p.f` for `p->f` and `(*p).f` alike: das reads a field through a pointer
@@ -5356,11 +5413,51 @@ def private close_sj_result(var em : Emitter; returns, declared : bool) {
     }
 }
 
+// whether value `x` is spelled as a das pointer step at its root, through the casts between data
+// pointers, which spell as `reinterpret`: C's `p + n`, `n + p`, `p - n`, `&p[i]` of a pointer and
+// `&*E` of one such `E`
+def private pointer_step_rooted(em : Emitter; tu : CirTu; x : CirExpr const?) : bool {
+    var at = x
+    while (at.e == "cast" && (at.cast_kind == "BitCast" || at.cast_kind == "NoOp") && is_data_pointer(tu, at.t) && is_data_pointer(tu, at.a.t)) {
+        at = at.a
+    }
+    if (at.e == "bin") {
+        return (at.op == "add" || at.op == "sub") && kind_of(tu, at.t) == "ptr"
+    }
+    if (at.e == "cast" && at.cast_kind == "ArrayToPointerDecay") {
+        return at.a.e == "index" && is_pointed_array(em, tu, at.a)
+    }
+    if (at.e != "un" || at.op != "addr") {
+        return false
+    }
+    let operand = at.a
+    if (operand.e == "un" && operand.op == "deref") {
+        return pointer_step_rooted(em, tu, operand.a)
+    }
+    return pointer_element(em, tu, operand)
+}
+
+// whether lvalue `x` is an element of a pointer, `p[i]`, the decay of an array a pointer points at
+// included (`(*p)[i]`, `p[j][i]`), whose address is the pointer sum; an array object's own element
+// is not
+def private pointer_element(em : Emitter; tu : CirTu; x : CirExpr const?) : bool {
+    if (x.e != "index" || kind_of(tu, x.base.t) != "ptr") {
+        return false
+    }
+    return !(x.base.e == "cast" && x.base.cast_kind == "ArrayToPointerDecay") || is_pointed_array(em, tu, x.base.a)
+}
+
 // a C `return`; inside a setjmp arm's block the value goes into `_sj_ret` and the block answers true
 def private emit_return(var em : Emitter; tu : CirTu; st : CirStmt const?) {
     let in_arm = em.sj_arms > 0
     if (st.e != null) {
-        let e = stored(em, emit_expr(em, tu, st.e, st.loc), tu, st.e.t)
+        var e = stored(em, emit_expr(em, tu, st.e, st.loc), tu, st.e.t)
+        if (!in_arm && pointer_step_rooted(em, tu, st.e)) {
+            // TEMPORARY workaround for lookibed/daScript#64: the interpreter's fast call of a body that returns a pointer sum throws when the caller reads the pointer as an integer; remove when fixed
+            let name = temp_name(em)
+            em.pre |> push("var {name} = {e.text}")
+            e.text = name
+        }
         flush_pre(em)
         line(em, !in_arm ? "return {e.text}" : empty(em.sj_ret) ? e.text : "{em.sj_ret} = {e.text}")
     } elif (!in_arm) {

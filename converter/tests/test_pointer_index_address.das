@@ -16,6 +16,19 @@ require ../dumper_a.das
 
 let FIXTURES = "converter/tests/fixtures"
 
+// the converted program at `das_path` prints `expected`, the native build's output, under interp, jit, exe and aot
+def prints_native(t : T?; das_path, work_root, expected : string) {
+    t |> run("the program prints what the native build prints under interp, jit, exe and aot") @(t : T?) {
+        for (tier in ["interp", "jit", "exe", "aot"]) {
+            var out : string
+            let rc = run_tier(das_path, tier, path_join(work_root, tier), out, CONVERTED_MODULES)
+            t |> equal(rc, 0, "{tier}: {out}")
+            let lines = join([for (ln in split(out, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n")
+            t |> equal(lines, expected, tier)
+        }
+    }
+}
+
 [test]
 def test_pointer_index_address(t : T?) {
     var dir_error : string
@@ -29,7 +42,7 @@ def test_pointer_index_address(t : T?) {
     let text = res.das_text
     let das_path = res.das_path
     t |> run("the address of a pointer's element is the pointer sum, whatever the pointee, a negative index included") @(t : T?) {
-        for (sum in ["return v5 + 0", "return w5 + 0", "var q : int? = p + 3", "*(p + k)", "*(q + -2)", "(rp + 1).y", "invoke(*(fp + 1), 5)", "*(pp[1] + 2)", "var e : int? = a + n"]) {
+        for (sum in ["var _t0 = v5 + 0", "var _t0 = w5 + 0", "var q : int? = p + 3", "*(p + k)", "*(q + -2)", "(rp + 1).y", "invoke(*(fp + 1), 5)", "*(pp[1] + 2)", "var e : int? = a + n"]) {
             t |> equal(text |> contains(sum), true, sum)
         }
         t |> equal(text |> contains("addr(v5[0])"), false, text)
@@ -39,15 +52,7 @@ def test_pointer_index_address(t : T?) {
             t |> equal(text |> contains(kept), true, kept)
         }
     }
-    t |> run("the program prints what the native build prints under interp, jit, exe and aot") @(t : T?) {
-        for (tier in ["interp", "jit", "exe", "aot"]) {
-            var out : string
-            let rc = run_tier(das_path, tier, path_join(work_root, tier), out, CONVERTED_MODULES)
-            t |> equal(rc, 0, "{tier}: {out}")
-            let lines = join([for (ln in split(out, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n")
-            t |> equal(lines, native.output, tier)
-        }
-    }
+    prints_native(t, das_path, work_root, native.output)
     rmdir_rec(work_root)
 }
 
@@ -69,14 +74,60 @@ def test_address_of_deref(t : T?) {
         }
         t |> equal(text |> contains("addr(*"), false, text)
     }
-    t |> run("the program prints what the native build prints under interp, jit, exe and aot") @(t : T?) {
-        for (tier in ["interp", "jit", "exe", "aot"]) {
-            var out : string
-            let rc = run_tier(das_path, tier, path_join(work_root, tier), out, CONVERTED_MODULES)
-            t |> equal(rc, 0, "{tier}: {out}")
-            let lines = join([for (ln in split(out, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n")
-            t |> equal(lines, native.output, tier)
+    prints_native(t, das_path, work_root, native.output)
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_pointer_sum_order(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_pointer_sum_order", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/pointer_sum_order.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    t |> equal(native.output, "4 0 8 12 16\n4 8 4 8 20\n4 6\naddr-index 4: 1 2\nc-sum 4: 1 2\nc-sum-rev 4: 2 1\npost 2 2\nthree 1: 3 1 2\ndiff 0: 1 3\nint-add 4: 2 3\nsub-of-index 3: 3 2\n")
+    let res <- convert("{FIXTURES}/pointer_sum_order.c", path_join(work_root, "out"), "linux", "", "")
+    t |> equal(res.error, "")
+    let text = res.das_text
+    t |> run("a returned pointer sum is held in a variable first, which the interpreter's fast call of the body does not see through") @(t : T?) {
+        for (held in ["var _t0 = p + 1\n    return _t0\n", "var _t0 = p - 1\n    return _t0\n", "var _t0 = p + 3\n    return _t0\n"]) {
+            t |> equal(text |> contains(held), true, held)
+        }
+        t |> equal(text |> contains("return p + "), false, text)
+    }
+    t |> run("of two operands with an effect the left one is held first, a pointer's or an integer's") @(t : T?) {
+        for (held in ["var _t0 = pointer_sum_order__base()\n", "let _t2 = pointer_sum_order__idx()\n"]) {
+            t |> equal(text |> contains(held), true, held)
+        }
+        t |> equal(text |> contains("pointer_sum_order__base() + pointer_sum_order__idx()"), false, text)
+    }
+    prints_native(t, res.das_path, work_root, native.output)
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_pointed_array_address(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_pointed_array_address", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/pointed_array_address.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    t |> equal(native.output, "0 0 0\n1 1 1 5 11\n24 32 16 44\n16 14 6\n")
+    let res <- convert("{FIXTURES}/pointed_array_address.c", path_join(work_root, "out"), "linux", "", "")
+    t |> equal(res.error, "")
+    let text = res.das_text
+    t |> run("the address in an array a pointer points at, and its decay, are arithmetic on the pointer") @(t : T?) {
+        for (sum in ["var _t0 = reinterpret<int?>(p) + 0", "var _t0 = reinterpret<int?>(p + 0) + 0", "var q : int? = reinterpret<int?>(p)", "var _t0 = reinterpret<int?>(p + 1)\n", "var x : int? = reinterpret<int?>(p + 1) + 2"]) {
+            t |> equal(text |> contains(sum), true, sum)
+        }
+        t |> equal(text |> contains("addr((*p)"), false, text)
+        t |> equal(text |> contains("addr(p[0]"), false, text)
+    }
+    t |> run("an element read, an array object's element and sizeof keep their spellings") @(t : T?) {
+        for (kept in ["addr(m[2][3])", "(*p)[3] + p[2][1]", "typeinfo sizeof(type<int[4]>)"]) {
+            t |> equal(text |> contains(kept), true, kept)
         }
     }
+    prints_native(t, res.das_path, work_root, native.output)
     rmdir_rec(work_root)
 }
