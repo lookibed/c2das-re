@@ -866,19 +866,19 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return c_lr_node(p.lexer.cp, CNode.PARAM, c_lr_pack_start(p.lexer.cp, s.w, 0), 0, s.x, -1, -1)
     }
     rule("param", "specs pdecl") <| $(s : int4; d : int) : int {
+        c_declare(p.lexer.cp, c_declarator_name(p.lexer.cp.ast, d), CBinding.ORDINARY)
+        c_lr_param_bound(p.lexer, d)
         if (!c_lr_param_array_context(p.lexer.cp, d)) {
             bison_refuse(p, p.lexer.cp.err)
         }
-        c_declare(p.lexer.cp, c_declarator_name(p.lexer.cp.ast, d), CBinding.ORDINARY)
-        c_lr_param_bound(p.lexer, d)
         return c_lr_node(p.lexer.cp, CNode.PARAM, c_lr_pack_start(p.lexer.cp, s.w, 0), 0, s.x, d, -1)
     }
     rule("param", "specs pdecl attrs") <| $(s : int4; d : int; a : int2) : int {
+        c_declare(p.lexer.cp, c_declarator_name(p.lexer.cp.ast, d), CBinding.ORDINARY)
+        c_lr_param_bound(p.lexer, d)
         if (!c_lr_param_array_context(p.lexer.cp, d)) {
             bison_refuse(p, p.lexer.cp.err)
         }
-        c_declare(p.lexer.cp, c_declarator_name(p.lexer.cp.ast, d), CBinding.ORDINARY)
-        c_lr_param_bound(p.lexer, d)
         if (!c_lr_param_attribute_values(p.lexer)) {
             bison_refuse(p, p.lexer.cp.err)
         }
