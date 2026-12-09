@@ -826,12 +826,28 @@ let private LIST_CUTS = fixed_array(
     "struct S \{ int x : 3,\n", "union U \{ struct \{ int a, b,\n", "void f(void) \{ struct S \{ int x,\n",
     "struct S \{ int *p __attribute__((unused)),\n")
 
+// statements of `void g(int i) \{` the end of input cuts in a `for` header - in its declaration or
+// expression clause, at and in its condition and step, after a unary operator or a cast - and in an
+// expression statement and a `while` condition
+let private FOR_CUTS = fixed_array(
+    "for (int i =", "for (int", "for (int i = 0, j,", "for (i = (", "for (int a[2", "for (int a[", "for (i =",
+    "for (int i = (", "for (int i = f(", "for (;", "for (int i = 0; i <", "for (int i = 0;", "for (int i = 0",
+    "for (int i = 0, *", "for (struct S \{", "for (int (*p", "for (int i = \{", "for (int i = 0; i < 3;",
+    "for (static int i = 1 ?", "for (int i = 0; i < 3; i++", "for (int i = sizeof", "for (; i <",
+    "for (int i = 0; i +", "i <", "for (int i = 0; i", "for (i = 0; i <", "for (int i = 0; i < 3; i +",
+    "for (int i = 0; i < 3; i++) i <", "for (int i = 0; (i <", "for (int i = 0; !", "for (int i = 0; i ? 1 :",
+    "while (i <", "for (int i = 0; i, j +", "for (int i = 0; -", "for (int i = 0; (i) <", "for (int i = 0; (int)",
+    "for (int i = 0; sizeof", "for (int i = 0; i < 3; -", "for (int i = 0; *&", "for (int i = 0; (int)-",
+    "for (int i = 0; ++", "for (i = 0; i < 3; -")
+
 [test(description = "units the end of input cuts inside a declaration, a declarator list or a `for` header: the LR reading, its prefix re-read, the error's file, text and place and the side tables equal the RD parser's")]
 def test_lr_cut_rows_equal_rd(t : T?) {
     var error = ""
     let predefines <- read_predefined(predefined_path("linux"), error)
     t |> success(empty(error), error)
-    for (text in LIST_CUTS) {
+    var inscope rows <- [for (text in LIST_CUTS); text]
+    rows |> push_from([for (text in FOR_CUTS); "int f(int);\nvoid g(int i) \{ {text}\n"])
+    for (text in rows) {
         let rd = seam_reading(text, predefines, false)
         let lr = seam_reading(text, predefines, true)
         if (rd != lr) {
@@ -1091,7 +1107,7 @@ def private ref_statement_word(k : int) : bool {
 def private ref_operand_after(k : int) : bool {
     return (ref_prefix(k) || (k >= int(CTok.SHL) && k <= int(CTok.OR_OR)) || k == int(CTok.SLASH) || k == int(CTok.PERCENT)
         || k == int(CTok.LESS) || k == int(CTok.GREATER) || k == int(CTok.CARET) || k == int(CTok.PIPE)
-        || k == int(CTok.CASE) || k == int(CTok.RETURN))
+        || k == int(CTok.CASE) || k == int(CTok.RETURN) || k == int(CTok.SEMI))
 }
 
 [test(description = "the adapter's class table by token kind holds, for every kind up to the last CTok value, exactly the prefix, assignment operator, size word, statement word, operand-after, type keyword and qualifier classes the token tests spelled one by one decide")]

@@ -316,7 +316,7 @@ let SCAN_SIZE_WORD = 4
 //! A word or punctuator that starts no expression where a statement starts (`#c-lr-depth`).
 let SCAN_STATEMENT_WORD = 8
 //! An operand starts after it: a prefix, a binary operator but `,`, `?`, `:` and the assignments,
-//! `case` or `return`.
+//! `case`, `return` or `;` (a `for` header's condition and step).
 let SCAN_OPERAND_AFTER = 16
 //! A type specifier keyword, `void` to `_Complex`.
 let SCAN_TYPE_KEYWORD = 32
@@ -329,7 +329,7 @@ def private scan_classes() : array<int> {
     for (k in [CTok.INC, CTok.DEC, CTok.AMP, CTok.STAR, CTok.PLUS, CTok.MINUS, CTok.TILDE, CTok.EXCLAIM, CTok.SIZEOF, CTok.ALIGNOF, CTok.GNU_ALIGNOF, CTok.EXTENSION]) {
         c[int(k)] |= SCAN_PREFIX | SCAN_OPERAND_AFTER
     }
-    for (k in [CTok.SLASH, CTok.PERCENT, CTok.LESS, CTok.GREATER, CTok.CARET, CTok.PIPE, CTok.CASE, CTok.RETURN]) {
+    for (k in [CTok.SLASH, CTok.PERCENT, CTok.LESS, CTok.GREATER, CTok.CARET, CTok.PIPE, CTok.CASE, CTok.RETURN, CTok.SEMI]) {
         c[int(k)] |= SCAN_OPERAND_AFTER
     }
     for (k in range(int(CTok.SHL), int(CTok.OR_OR) + 1)) {
@@ -2428,7 +2428,8 @@ def private pass_packs(var lx : CLrLexer) {
 
 // whether token kind `k` ends the declaration bracket on top, which is then popped: its `;`, or
 // the `}` of the record body a member's bracket stands in, the last member's `;` missing as clang
-// takes it with a warning - the body's bracket popped too
+// takes it with a warning - the body's bracket popped too; after a `;` an operand may start, as a
+// `for` header's condition starts after its declaration
 def private declaration_ended(var lx : CLrLexer; k : int) : bool {
     return false if (k != int(CTok.SEMI) && k != int(CTok.RBRACE))
     let last = length(lx.nest) - 1
@@ -2437,6 +2438,8 @@ def private declaration_ended(var lx : CLrLexer; k : int) : bool {
         lx.decl_index = lx.nest[last - 1].outer_index
         lx.idlist_at = lx.nest[last - 1].outer_idlist
         lx.nest |> pop()
+    } else {
+        lx.operand = true
     }
     lx.nest |> pop()
     return true
@@ -2628,33 +2631,28 @@ def c_lr_enumerator(var cp : CParser; t : int; attrs : int2; value : int) : int 
     return c_lr_node(cp, CNode.ENUMERATOR, t, 0, name, value, attrs.x)
 }
 
-//! the scan stands in a cast's type name, its `)` still to come: the cast's operand follows it
+//! the scan stands in a cast's type name, its `)` still to come: the cast's operand follows it; a
+//! `for` header's `(` before a declaration, which the scan brackets as a cast's, is no cast
 def private in_cast(lx : CLrLexer) : bool {
     var at = length(lx.nest) - 1
     while (at >= 0 && (lx.nest[at].kind == CLrNest.TYPE || lx.nest[at].kind == CLrNest.DECL_PAREN)) {
         at--
     }
-    return at >= 0 && lx.nest[at].kind == CLrNest.CAST
+    return false if (at < 0 || lx.nest[at].kind != CLrNest.CAST)
+    for (f in lx.frames) {
+        return false if (f.kind == int(CTok.FOR) && f.state == CLrFrameState.HEAD && f.level == at)
+    }
+    return true
 }
 
 //! the closers a prefix's end stands for, in the order the expected set is searched
 let private PREFIX_CLOSERS = fixed_array(("RPAREN", int(CTok.RPAREN)), ("RBRACKET", int(CTok.RBRACKET)), ("RBRACE", int(CTok.RBRACE)), ("SEMI", int(CTok.SEMI)))
 
-//! the closer a prefix's end stands for at the start of a `for` header's condition or step, which the
-//! RD parser leaves empty there (`closes_at_end`) - its first clause takes a cut operand instead; -1
-//! elsewhere
-def private for_clause_closer(lx : CLrLexer; names : table<string; bool>) : int {
-    return -1 if (empty(lx.frames) || !key_exists(names, "IDENTIFIER") || key_exists(names, "DECL_START"))
-    let f = lx.frames[length(lx.frames) - 1]
-    return -1 if (f.kind != int(CTok.FOR) || f.state != CLrFrameState.HEAD || length(lx.nest) != f.level + 1)
-    return int(CTok.SEMI) if (key_exists(names, "SEMI"))
-    return key_exists(names, "RPAREN") ? int(CTok.RPAREN) : -1
-}
-
 //! the kind the end of a prefix is read as where the expected set `names` refuses it, as the RD
 //! parser closes the construct there: a parameter list after its `,` (`END_RPAREN`), a conditional
-//! after its `?` or a declarator list after its `,` (`END_CUT`), else an operand where one is expected and no unary operator wants it -
-//! the empty open call `cut_operands` makes - else the first closer expected (`closes_at_end`); -1
+//! after its `?`, a declarator list after its `,` or a `for` header at its condition or step
+//! (`END_CUT`), else an operand where one is expected and no unary operator wants it - the empty
+//! open call `cut_operands` makes - else the first closer expected (`closes_at_end`); -1
 //! when none is expected, and right after an asm statement's output or input `:`, where the RD
 //! parser's `asm_operands` wants an operand and closes nothing
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]
@@ -2665,8 +2663,6 @@ def private prefix_closer(lx : CLrLexer; names : table<string; bool>) : int {
     return int(CLrTok.END_CUT) if (key_exists(names, "END_CUT"))
     return int(CTok.RBRACE) if (key_exists(names, "RBRACE") && key_exists(names, "RETURN"))
     return int(CTok.SEMI) if (key_exists(names, "RETURN"))
-    let clause = for_clause_closer(lx, names)
-    return clause if (clause >= 0)
     if (key_exists(names, "IDENTIFIER") && key_exists(names, "INT_CONSTANT")) {
         return lx.unary_end || in_cast(lx) ? -1 : int(CLrTok.END_OPERAND)
     }
@@ -2682,6 +2678,14 @@ def private prefix_closer(lx : CLrLexer; names : table<string; bool>) : int {
 def c_lr_closed(var cp : CParser; n : int; r : CLrToken) : int {
     cp.ast.nodes[n].last = !c_node_has_last(cp.ast.nodes[n].kind) ? -1 : c_lr_at_prefix_end(cp, r) ? r.index - 1 : r.index
     return n
+}
+
+//! The `for` statement of keyword `k` with first clause `i`, condition `c`, step `e` and statement
+//! `s`, ended with its statement.
+def c_lr_for(var cp : CParser; k : CLrToken; i, c, e, s : int) : int {
+    let n = c_lr_node(cp, CNode.FOR, k.index, 0, i, c, e)
+    cp.ast.nodes[n].d = s
+    return c_lr_ends(cp, n, s >= 0 ? cp.ast.nodes[s].last : cp.ast.nodes[n].last)
 }
 
 //! Label `n` returned, ended where clang ends it: with its statement `s`'s end

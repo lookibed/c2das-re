@@ -48,17 +48,25 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         if (!c_lr_loop_checked(p.lexer, k.index)) {
             bison_refuse(p, p.lexer.cp.err)
         }
-        let n = c_lr_node(p.lexer.cp, CNode.FOR, k.index, 0, i, c, e)
-        p.lexer.cp.ast.nodes[n].d = s
-        return c_lr_ends(p.lexer.cp, n, s >= 0 ? p.lexer.cp.ast.nodes[s].last : p.lexer.cp.ast.nodes[n].last)
+        return c_lr_for(p.lexer.cp, k, i, c, e, s)
+    }
+    rule("statement", "FOR LPAREN for_part END_CUT for_step statement") <| $(k : CLrToken; l : CLrToken; i : int; c : CLrToken; e : int; s : int) : int {
+        if (!c_lr_loop_checked(p.lexer, k.index)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return c_lr_for(p.lexer.cp, k, i, -1, e, s)
     }
     rule("statement", "FOR LPAREN for_decl for_part for_step statement") <| $(k : CLrToken; l : CLrToken; i : int; c : int; e : int; s : int) : int {
         if (!c_lr_loop_checked(p.lexer, k.index)) {
             bison_refuse(p, p.lexer.cp.err)
         }
-        let n = c_lr_node(p.lexer.cp, CNode.FOR, k.index, 0, i, c, e)
-        p.lexer.cp.ast.nodes[n].d = s
-        return c_lr_ends(p.lexer.cp, n, s >= 0 ? p.lexer.cp.ast.nodes[s].last : p.lexer.cp.ast.nodes[n].last)
+        return c_lr_for(p.lexer.cp, k, i, c, e, s)
+    }
+    rule("statement", "FOR LPAREN for_decl END_CUT for_step statement") <| $(k : CLrToken; l : CLrToken; i : int; c : CLrToken; e : int; s : int) : int {
+        if (!c_lr_loop_checked(p.lexer, k.index)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return c_lr_for(p.lexer.cp, k, i, -1, e, s)
     }
     rule("for_decl", "DECL_START declaration") <| $(t : CLrToken; d : int) => d
     rule("statement", "DECL_START declaration") <| $(t : CLrToken; d : int) => d
@@ -147,6 +155,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("for_part", "expr SEMI") <| $(e : int; t : CLrToken) => e
     rule("for_step", "RPAREN") <| $(t : CLrToken) => -1
     rule("for_step", "expr RPAREN") <| $(e : int; t : CLrToken) => e
+    rule("for_step", "END_CUT") <| $(t : CLrToken) => -1
     rule("statement", "compound")
     rule("compound", "LBRACE RBRACE") <| $(l : CLrToken; r : CLrToken) => c_lr_closed(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.COMPOUND, l.index, 0, -1), r)
     rule("compound", "LBRACE block_items RBRACE") <| $(l : CLrToken; items : int2; r : CLrToken) => c_lr_closed(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.COMPOUND, l.index, 0, items.x), r)
