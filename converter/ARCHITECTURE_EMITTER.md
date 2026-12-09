@@ -157,8 +157,8 @@ record's `offsetof` and a member path's (`offsetof(S, a.b[2])`) are clang's offs
 pointer constant cast to a record pointer under `&` and a cast to an integer (`(int)(long long)&((T
 *)0)->f[i]`), is that offset as an integer, never a load through null: `int(int64(int64(typeinfo
 offsetof<f>(type<T>)) + int64(i) * int64(typeinfo sizeof(type<E>))))`, a marshal record's terms
-clang's literals folded where constant, and any other member of a null pointer constant (a read, its
-address as a pointer, a pointer field indexed) fails closed; and
+clang's literals folded where constant; a difference of two such addresses, or of one and a null pointer constant (`(char *)&((T *)0)->f - (char *)0`), is the
+offsets' difference over the pointee's size (`null_offset_difference`), as clang folds it; any other member of a null pointer constant (a read, its address as a pointer, a pointer field indexed) fails closed; and
 `_Alignof` is `T(typeinfo alignof(type<S>))` where das aligns the type as clang does and
 clang's value `T(4)` where das aligns it lower (a record whose bitfield units align below
 clang's, F5), for a marshal-only record and for a `va_list` (`docs/probe-findings.md` F54). A string

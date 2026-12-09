@@ -4118,7 +4118,7 @@ def private emit_node(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : Ci
         return emit_unary(em, tu, *x, loc)
     }
     if (x.e == "bin") {
-        return emit_binary(em, tu, *x, loc)
+        return offset_or_binary(em, tu, *x, loc)
     }
     if (x.e == "assign") {
         // the store and the read of the stored value go through one pinned target
@@ -4287,6 +4287,43 @@ def private null_offset_cast(var em : Emitter; tu : CirTu; x : CirExpr; loc : Ci
         return Em()
     }
     return value("{das_type(em, tu, x.t, loc)}({offset_text(offset)})", PREC_PRIMARY)
+}
+
+// binary `x`: the offset idiom by difference folded (`null_offset_difference`), any other `emit_binary`
+def private offset_or_binary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
+    let offsets = null_offset_difference(em, tu, x, loc)
+    return empty(offsets.text) ? emit_binary(em, tu, x, loc) : offsets
+}
+
+// `(char *)&((T *)0)->f - (char *)0` and `(char *)&((T *)0)->f - (char *)&((T *)0)->g`, the offset
+// idiom by difference, `x` the subtraction: the two offsets' difference in elements of the pointee,
+// as clang folds it, never a load through null; an empty text for any other expression, a
+// difference with no null-rooted address in it included
+def private null_offset_difference(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
+    if (x.op != "sub" || kind_of(tu, x.a.t) != "ptr" || kind_of(tu, x.b.t) != "ptr") {
+        return Em()
+    }
+    var sides : array<string>
+    var rooted = false
+    for (side in fixed_array<CirExpr const?>(x.a, x.b)) {
+        let at = relation_operand(tu, side)
+        var offset = NullOffset()
+        var marshal = false
+        if (at.e == "un" && at.op == "addr" && null_offset(em, tu, at.a, loc, offset, marshal)) {
+            sides |> push("int64({offset_text(offset)})")
+            rooted = true
+        } elif (reaches_null(at)) {
+            sides |> push("0l")
+        } else {
+            return Em()
+        }
+    }
+    if (!rooted) {
+        return Em()
+    }
+    let size = type_size(tu, tu.types[x.a.t].to)
+    let diff = size > 1l ? "({sides[0]} - {sides[1]}) / {size}l" : "{sides[0]} - {sides[1]}"
+    return value("{das_type(em, tu, x.t, loc)}({diff})", PREC_PRIMARY)
 }
 
 // whether `x`, a member, an index or an `&`, reaches a member of a null pointer constant

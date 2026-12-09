@@ -1209,6 +1209,15 @@ def p6_pointer_fixtures(t : T?) {
         // `offsetof` of a marshal record is clang's offset, of a natural one das's
         has_text(t, text, "int(uint64(typeinfo offsetof < n > (type<data_t>))), int(uint64(1)),\n            int(uint64(5))")
     }
+    t |> run("the offset idiom by difference `(char *)&((T *)0)->f - (char *)0` is the offsets' difference, folded in a static initializer as clang folds it") @(t : T?) {
+        var text : string
+        check_fixture(t, "p6_null_offset_difference", text)
+        has_text(t, text, "var private p6_null_offset_difference__by_null : int64 = int64(int64(typeinfo offsetof < f > (type<S>)) - 0l)")
+        has_text(t, text, "var private p6_null_offset_difference__by_member : int64 = int64(int64(typeinfo offsetof < f > (type<S>)) - int64(typeinfo offsetof < a > (type<S>)))")
+        has_text(t, text, "let n : int64 = int64(int64(int64(typeinfo offsetof < nest > (type<S>)) + int64(typeinfo offsetof < y > (type<_c_in>))) - 0l)")
+        // two elements of an `int` array differ in elements, the bytes over the pointee's size
+        has_text(t, text, "- int64(int64(typeinfo offsetof < arr > (type<S>)) + 1l * int64(typeinfo sizeof(type<int>)))) / 4l)")
+    }
     t |> run("a member of a null pointer constant outside the offset idiom is refused, named") @(t : T?) {
         let rec = "typedef struct \{ int a; char c; char *p; \} rec_t;\n"
         let needle = "a member of a null pointer constant (`((T *)0)->f`) is lowered only as the offset idiom"
