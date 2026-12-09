@@ -249,7 +249,9 @@ let private DEFINITION_ROWS = fixed_array(
 
 // external declarations at file scope through the preprocessor: floating-point, pack, align and
 // ms_struct pragmas before declarations and definitions, their refusals, file-scope asm, empty
-// declarations and `_Static_assert`
+// declarations and `_Static_assert`; malformed old-style definitions - a body statement without its
+// `;`, an error in the declaration list or at the body's first token - and a stray `)` or `]` at a
+// body's first token
 let private FILE_ROWS = fixed_array(
     "#pragma STDC FP_CONTRACT ON\nint x;\nvoid f(void) \{ \}\n",
     "#pragma float_control(push)\n#pragma float_control(precise, off)\nvoid f(void) \{ \}\n#pragma float_control(pop)\nint y;\n",
@@ -261,7 +263,13 @@ let private FILE_ROWS = fixed_array(
     "asm(\"nop\")\n", "__asm__ (\"a\" @);\n", "asm @;\n", "asm(\"x\") @\n", "_Static_assert(1);\n", "_Static_assert(0, \"m\") @\n",
     "; ; __extension__ ;\n", "__extension__ __extension__ int x;\n", "#pragma float_control(except, on)\nint x;\n",
     "#pragma clang fp contract(fast)\nint f(void) \{ return 0; \}\n#pragma STDC FP_CONTRACT DEFAULT\nint g(void) \{ return 1; \}\n",
-    "int f(void) \{ return 0; \} @\n", "int f(a) int a @\n", "int f(a) int a; @\n", "int f(void) \{ return 0; \n")
+    "int f(void) \{ return 0; \} @\n", "int f(a) int a @\n", "int f(a) int a; @\n", "int f(void) \{ return 0; \n",
+    "int f(a) int a; \{ return a \}\n", "int f(a) int a; \{ a = 1 \}\n", "int f(a) int a; \{ \}\n", "int f(a) int a \{ return a; \}\n",
+    "int f(a) int ; \{ return a; \}\n", "int f(a) int a; \{ ) \}\n", "int f(a, b) int a; int b; \{ return a + b \}\n",
+    "int f(a) int a; \{ int x = a return x; \}\n", "int f(a) int a; \{ return a \} int g(void) \{ return 0; \}\n",
+    "int f(a) int a; \{ if (a) return a \}\n", "int f(a) int a; \{ \{ return a \} \}\n", "int (f)(a) int a; \{ return a \}\n",
+    "typedef int T; T f(a) T a; \{ return a \}\n", "int f(a) int a; \{ ( \}\n", "int f(a) int a; \{ ] \}\n",
+    "int f(int a) \{ ) \}\n", "int f(int a) \{ ] \}\n")
 
 // the rows `test_c_parse_unit.das` builds by interpolation - the record nesting bound and long
 // chains - built the same way

@@ -416,7 +416,7 @@ def private after_token(var lx : CLrLexer; t, k, prev : int) {
             lx.slot = CLrSlot.ASSIGN
         }
     } elif (k == int(CTok.RPAREN) || k == int(CTok.RBRACKET) || k == int(CTok.RBRACE)) {
-        if (!empty(lx.nest)) {
+        if (!empty(lx.nest) && (top != CLrNest.BLOCK || k == int(CTok.RBRACE))) {
             lx.nest |> pop()
         }
         let outer = top_nest(lx)
@@ -2931,6 +2931,7 @@ def private old_style_next(var lx : CLrLexer; t : int) : bool {
     }
     let f = lx.kr_f
     lx.kr_f = -1
+    lx.kr_at = -1
     lx.tok = CLrToken(kind = k, line = lx.cp.unit.toks[t].line, col = lx.cp.unit.toks[t].col, index = t, node = -1)
     lx.cp.pos = t + 1
     if (!definition_open(lx, f)) {
