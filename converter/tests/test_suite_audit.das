@@ -185,11 +185,34 @@ def test_dumper_refusal(t : T?) {
     }
 }
 
-// whether a JIT library sits under `dir`'s `.cache/daslang`: the interpreter caches only modules there
-def has_jit_library(dir : string) : bool {
-    var out : string
-    run_and_capture(["bash", "-c", "find \"$1/.cache/daslang\" -name '*.dll' 2>/dev/null | head -1", "jit", dir], out, 60.0)
-    return !empty(strip(out))
+// whether daslang left a cache folder in `dir`
+def has_cache(dir : string) : bool => stat(path_join(dir, ".cache")).is_valid
+
+// a program that prints `jit` when the daslang running it was started with `-jit`, `interp` otherwise
+let TIER_SOURCE = "#include <stdio.h>\n#include <string.h>\nint main(void) \{\n    char buf[4096];\n    FILE *f = fopen(\"/proc/self/cmdline\", \"rb\");\n    if (!f) return 1;\n    size_t n = fread(buf, 1, sizeof buf - 1, f);\n    fclose(f);\n    buf[n] = 0;\n    for (size_t i = 0; i < n; i += strlen(buf + i) + 1) \{\n        if (strcmp(buf + i, \"-jit\") == 0) \{\n            printf(\"jit\\n\");\n            return 0;\n        \}\n    \}\n    printf(\"interp\\n\");\n    return 0;\n\}\n"
+
+[test]
+def test_unit_cache(t : T?) {
+    var dir_error : string
+    let dir = create_temp_directory("c2das_unit_cache", dir_error)
+    t |> equal(dir_error, "")
+    if (empty(dir)) {
+        return
+    }
+    let c_path = path_join(dir, "tier.c")
+    fwrite(c_path, TIER_SOURCE)
+    t |> run("a unit run under the interpreter and under the JIT, each in its own work folder, leaves no daslang cache there") @(t : T?) {
+        let no_flags : array<string>
+        for (tier in ["interp", "jit"]) {
+            let work = path_join(dir, tier)
+            let run = convert_and_run(c_path, work, "linux", tier, 120.0, no_flags)
+            t |> equal(run.converted, true, run.error)
+            t |> equal(run.rc, 0, run.output)
+            t |> equal(run.output, "{tier}\n", tier)
+            t |> equal(has_cache(work), false, tier)
+        }
+    }
+    rmdir_rec(dir)
 }
 
 [test]
@@ -265,19 +288,22 @@ def test_tier_cli(t : T?) {
     let ratchet = make_torture_tree(root)
     let plain_work = path_join(root, "suites/gcc_torture/work/plain")
     let exe = path_join(plain_work, "plain_exe")
-    t |> run("--tier interp, the default, runs the ratchet's id in the interpreter: no JIT library, no exe") @(t : T?) {
+    t |> run("--tier interp, the default, runs the ratchet's id: no daslang cache left in the test's work folder, no exe") @(t : T?) {
         var out : string
         t |> equal(run_torture(root, "--tier interp --filter plain", out), 0, out)
         t |> success(fexist(path_join(root, "suites/gcc_torture/work/plain/plain.das")), out)
-        t |> equal(has_jit_library(plain_work), false, out)
+        t |> equal(has_cache(plain_work), false, out)
         t |> equal(fexist(exe), false, out)
     }
-    t |> run("--tier jit runs it under the JIT, whose library lands in the cache of the test's work folder, where the module runs") @(t : T?) {
+    t |> run("--tier jit runs it under the JIT, whose library leaves the test's work folder with its cache, no exe") @(t : T?) {
         var out : string
         t |> equal(run_torture(root, "--tier jit --filter plain", out), 0, out)
-        t |> success(has_jit_library(plain_work), out)
-        t |> equal(has_jit_library(root), false, out)
+        t |> equal(has_cache(plain_work), false, out)
         t |> equal(fexist(exe), false, out)
+        fwrite(path_join(root, "suites/gcc_torture/fetch/gcc/gcc/testsuite/gcc.c-torture/execute/jitonly.c"), replace(TIER_SOURCE, "printf(\"interp\\n\");\n    return 0;", "return 1;"))
+        t |> equal(run_torture(root, "--tier jit --filter jitonly", out), 0, out)
+        t |> success(out |> contains("newly passing: jitonly"), out)
+        t |> equal(has_cache(path_join(root, "suites/gcc_torture/work/jitonly")), false, out)
     }
     t |> run("--tier exe builds the module's executable beside it and runs that") @(t : T?) {
         var out : string

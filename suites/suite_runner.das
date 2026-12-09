@@ -154,9 +154,13 @@ struct ConvertedRun {
 
 //! The module runs in `work`, so a file the C program writes (c-testsuite 00187's `fred.txt`)
 //! lands beside its conversion, never in the tree.
-//! `flags` go to the interpreter or the JIT before the module (`-no-module-cache`). The run's
+//! `flags` go to the interpreter or the JIT before the module, after `-no-module-cache`. The run's
 //! children log at `warning`: the JIT and the exe build report themselves at `info`, which
-//! `scripts/env.sh` sets, and those lines would land in the output a verdict judges.
+//! `scripts/env.sh` sets, and those lines would land in the output a verdict judges. daslang
+//! keeps its caches under `.cache/daslang` in the folder it runs in, here `work`: the module runs
+//! without the module cache, and the JIT's library folder is removed with `work/.cache` once the
+//! run has ended.
+[arch(at="ARCHITECTURE.md#unit-cache")]
 def convert_and_run(c_path, work, target, tier : string; timeout : float; flags : array<string>; dumper : string = "a") : ConvertedRun {
     var run : ConvertedRun
     let res <- convert(c_path, work, target, "", "", "", "", "", "", false, "", "", false, "", "", dumper)
@@ -168,8 +172,11 @@ def convert_and_run(c_path, work, target, tier : string; timeout : float; flags 
     let level = get_env_variable("DAS_LOG_LEVEL")
     set_env_variable("DAS_LOG_LEVEL", "warning")
     let no_args : array<string>
-    run.rc = run_tier(res.das_path, tier, work, run.output, CONVERTED_MODULES, timeout, flags, no_args, no_args, work)
+    var run_flags <- ["-no-module-cache"]
+    run_flags |> push_from(flags)
+    run.rc = run_tier(res.das_path, tier, work, run.output, CONVERTED_MODULES, timeout, run_flags, no_args, no_args, work)
     set_env_variable("DAS_LOG_LEVEL", level)
+    rmdir_rec(path_join(work, ".cache"))
     return run
 }
 

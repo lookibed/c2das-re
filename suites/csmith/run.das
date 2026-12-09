@@ -131,7 +131,8 @@ def private judge(c_path, tier : string; t0 : int64) : Verdict {
     }
     let work = path_join(dir_name(c_path), "das")
     let run_limit = limit_of(RUN_TIMEOUT, t0)
-    let run = convert_and_run(c_path, work, "linux", tier, run_limit, ["-no-module-cache"])
+    let no_flags : array<string>
+    let run = convert_and_run(c_path, work, "linux", tier, run_limit, no_flags)
     if (!run.converted) {
         return Verdict(status = "convert", signature = error_signature(run.error), reason = run.error)
     }
