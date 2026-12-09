@@ -60,12 +60,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         p.lexer.cp.ast.nodes[n].d = s
         return c_lr_ends(p.lexer.cp, n, s >= 0 ? p.lexer.cp.ast.nodes[s].last : p.lexer.cp.ast.nodes[n].last)
     }
-    rule("for_decl", "DECL_START declaration") <| $(t : CLrToken; d : int) : int {
-        if (!c_lr_for_storage(p.lexer.cp, d)) {
-            bison_refuse(p, p.lexer.cp.err)
-        }
-        return d
-    }
+    rule("for_decl", "DECL_START declaration") <| $(t : CLrToken; d : int) => d
     rule("statement", "DECL_START declaration") <| $(t : CLrToken; d : int) => d
     rule("statement", "ITEM_END") <| $(t : CLrToken) => -1
     rule("statement", "attrs SEMI") <| $(a : int2; t : CLrToken) : int {

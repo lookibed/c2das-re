@@ -485,7 +485,7 @@ let private KR_ROWS = fixed_array(
     "int f(a) int a, b, c", "int f(a) const int b", "int f(a) int a; int *", "int f(a) long long b",
     "int f(a) int a, *c;", "int f(a) int * volatile", "int f(a) int a, * const")
 
-// units refused in a grammar action - a loop's conflicting hints, a for declaration's storage class,
+// units refused in a grammar action - a loop's conflicting hints, a for declaration with a storage class,
 // asm literals, qualifiers and sections, string concatenation, array declarators in type names and
 // parameters, a parameter's attributes - each with a declaration after it, and units whose error
 // cuts a for statement's header at each of its clauses

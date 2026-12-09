@@ -39,8 +39,7 @@ is classified, never in a reduction (a reduction runs only after the driver hold
 - Declarations: a block item that the RD parser's `declaration_starts` takes as a declaration
   (`declaration_due`) gets a `DECL_START` handed before its first token and a declaration bracket
   pushed (`declaration_item`); a `for`'s first clause the same, its bracket marked `for_init`
-  (`expected ';' in 'for' statement specifier`, and `c_lr_for_storage`'s check of the storage
-  class at the clause's reduction, before the condition is read). Each declarator binds at
+  (`expected ';' in 'for' statement specifier`). Each declarator binds at
   `decl_head`'s reduction, whose lookahead is the `=`, `,` or `;` after it - before any token
   after that is scanned - as the RD parser binds right after the declarator. A label run keeps
   the block-item state of the statement start before it (`chain_item`, `label_end`,

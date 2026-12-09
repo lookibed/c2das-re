@@ -3058,24 +3058,6 @@ def private definition_open(var lx : CLrLexer; f : int) : bool {
     return true
 }
 
-//! The RD parser's check of `for` declaration `d`'s storage classes: false, its error set at the
-//! first one but `auto` and `register` (C11 6.8.5p3), as clang rejects it.
-def c_lr_for_storage(var cp : CParser; d : int) : bool {
-    return true if (d < 0 || cp.ast.nodes[d].kind != CNode.DECL)
-    var at = cp.ast.nodes[d].a
-    while (at >= 0) {
-        let n = cp.ast.nodes[at]
-        let k = n.op
-        if (n.kind == CNode.SPEC_KEYWORD && k >= int(CTok.TYPEDEF) && k <= int(CTok.THREAD_LOCAL) && k != int(CTok.AUTO) && k != int(CTok.REGISTER)) {
-            cp.pos = n.tok
-            cp_fail(cp, "'auto' or 'register' as a for declaration's storage class")
-            return false
-        }
-        at = n.next
-    }
-    return true
-}
-
 //! A prefix's end where an initializer item's `=` is due after its designators: the RD parser's
 //! `init_list` reads on past its `expected '='` - the item's value, cut at the end into an open
 //! call - and closes each list the end closes, marking it open (`#c-lr-prefix`).
