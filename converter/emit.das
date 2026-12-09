@@ -3161,10 +3161,6 @@ def private emit_unary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) 
     if (!empty(indexed.text)) {
         return indexed
     }
-    let element = pointer_index_address(em, tu, x, loc)
-    if (!empty(element.text)) {
-        return element
-    }
     // the arithmetic operators read a number; `&` and `*` take the operand as it is; the address
     // of a compound literal is its object's
     let operand = x.op == "addr" ? address_operand(em, tu, x, loc) : emit_expr(em, tu, x.a, loc)
@@ -3208,7 +3204,8 @@ def private emit_unary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) 
 // `&x` (`x` the `&`) spelled without `addr` of its operand: an array field of a marshal-only
 // record in C memory or its element (`marshal_element_address`), one past an array's end
 // (`one_past_end_address`), a member at offset 0 under `first_member` `reinterpret`
-// (`first_member_address`); an empty text for any other operand
+// (`first_member_address`), a pointer's element (`pointer_index_address`); an empty text for any
+// other operand
 def private direct_address(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
     if (x.op != "addr") {
         return Em()
@@ -3218,7 +3215,11 @@ def private direct_address(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirL
         return marshal
     }
     let past_end = one_past_end_address(em, tu, x, loc)
-    return empty(past_end.text) ? first_member_address(em, tu, x, loc) : past_end
+    if (!empty(past_end.text)) {
+        return past_end
+    }
+    let first = first_member_address(em, tu, x, loc)
+    return empty(first.text) ? pointer_index_address(em, tu, x, loc) : first
 }
 
 // the value of a subscript that is a plain decimal literal within `int64`, -1 for any other
