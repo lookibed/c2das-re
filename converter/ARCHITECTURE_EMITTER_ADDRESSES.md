@@ -46,7 +46,11 @@ evaluates neither the `*` that `p[i]` implies nor the `&` (C11 6.5.3.2p3): the a
 element, so `&p[0]` of a null `p` is null, as clang's build computes it. das's pointer index under
 `addr` is an access the JIT and `-exe` null-check (`docs/probe-findings.md` F100), where the
 interpreter and AOT do not, so `addr(p[i])` of a null `p` panics on two tiers where the C program
-runs (gcc-torture pr15296); `&*(p + i)` is the sum itself, as C's `&*E` is `E`. The base is any pointer rvalue: a pointer to a scalar, a record, a
+runs (gcc-torture pr15296). `&*E` is `E` itself for any operand: a pointer, a call (evaluated
+once), a cast, a stepped pointer (`&*p++` steps once), `*pp` of `&**pp`, a function pointer (the
+function's value), an array's decay (`&*a` is `addr(a[0])`) and a pointer sum, so `&*p` of a null `p`
+is null where `addr(*p)` panics on every tier (`converter/tests/fixtures/address_of_deref.c`). The
+base of `&p[i]` is any pointer rvalue: a pointer to a scalar, a record, a
 pointer or a function value, a row of a pointer table (`pp[1] + 2` for `&pp[1][2]`) and an `int a[]`
 parameter, which C makes a pointer; the index any integer, negative included, spelled as
 `index_value` spells a subscript. An array's element (the base an `ArrayToPointerDecay`, a string

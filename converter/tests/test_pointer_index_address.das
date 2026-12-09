@@ -50,3 +50,33 @@ def test_pointer_index_address(t : T?) {
     }
     rmdir_rec(work_root)
 }
+
+[test]
+def test_address_of_deref(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_address_of_deref", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/address_of_deref.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    t |> equal(native.output, "1 2 7\n1\n1 5\n5 1\n1 1 1 2\n1 2\n")
+    let res <- convert("{FIXTURES}/address_of_deref.c", path_join(work_root, "out"), "linux", "", "")
+    t |> equal(res.error, "")
+    let text = res.das_text
+    let das_path = res.das_path
+    t |> run("`&*E` is `E` itself: a pointer, a call, a cast, a function pointer, a stepped pointer, a read pointer, an array's decay") @(t : T?) {
+        for (same in ["return p\n", "return address_of_deref__get()", "return reinterpret<r?>(q)", "return f\n", "var t : int? = _t0", "return *pp\n", "var first : int? = addr(a[0])"]) {
+            t |> equal(text |> contains(same), true, same)
+        }
+        t |> equal(text |> contains("addr(*"), false, text)
+    }
+    t |> run("the program prints what the native build prints under interp, jit, exe and aot") @(t : T?) {
+        for (tier in ["interp", "jit", "exe", "aot"]) {
+            var out : string
+            let rc = run_tier(das_path, tier, path_join(work_root, tier), out, CONVERTED_MODULES)
+            t |> equal(rc, 0, "{tier}: {out}")
+            let lines = join([for (ln in split(out, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n")
+            t |> equal(lines, native.output, tier)
+        }
+    }
+    rmdir_rec(work_root)
+}

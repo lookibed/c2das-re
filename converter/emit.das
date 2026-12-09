@@ -4497,13 +4497,14 @@ def private pointer_sum_index(var em : Emitter; tu : CirTu; x : CirExpr; loc : C
     return unsafe_value(em, "{wrap(base, PREC_PRIMARY)}[{i.text}]", PREC_PRIMARY)
 }
 
-// `&p[i]` of a data pointer, C's `p + i`, and `&*(p + i)` the sum itself, not `addr(p[i])`, which
-// the JIT and `-exe` null-check; an empty text for any other address, an array's element (its
+// `&p[i]` of a data pointer, C's `p + i`, not `addr(p[i])`, which the JIT and `-exe` null-check,
+// and `&*E` the operand `E` itself, neither operator evaluated (C11 6.5.3.2p3), not `addr(*E)`,
+// which every tier null-checks; an empty text for any other address, an array's element (its
 // decay, range-checked by `addr(a[i])`) and a marshal-only record's pointee included
 [arch(at="ARCHITECTURE_EMITTER_ADDRESSES.md#pointer-element-address")]
 def private pointer_index_address(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
     let at = x.a
-    if (x.op == "addr" && at.e == "un" && at.op == "deref" && at.a.e == "bin" && at.a.op == "add" && kind_of(tu, at.a.t) == "ptr" && marshal_pointee(em, tu, at.a.t) < 0) {
+    if (x.op == "addr" && at.e == "un" && at.op == "deref") {
         return emit_expr(em, tu, at.a, loc)
     }
     if (x.op != "addr" || at.e != "index" || kind_of(tu, at.base.t) != "ptr" || (at.base.e == "cast" && at.base.cast_kind == "ArrayToPointerDecay") || marshal_pointee(em, tu, at.base.t) >= 0) {
