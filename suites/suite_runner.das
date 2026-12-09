@@ -14,8 +14,8 @@ require suite_files public
 
 //! The runner every suite shares: each `<id>.c` of the suite is converted into `work/<id>/`
 //! under the `linux` dialect, run under `--tier` (the interpreter unless given), and judged by
-//! the suite's own verdict; `expected_pass.txt` is the interpreter's ratchet and
-//! `expected_pass_jit.txt` the JIT's (a listed id that stops passing fails the run, a newly passing
+//! the suite's own verdict; `expected_pass.txt` is the interpreter's ratchet,
+//! `expected_pass_jit.txt` the JIT's and `expected_pass_exe.txt` the exe tier's (a listed id that stops passing fails the run, a newly passing
 //! one is reported and `--update` under the tier records it) and `skip.txt` the ledger of the ids
 //! never run. A suite is a `SuiteSpec` and a verdict function.
 
@@ -23,13 +23,13 @@ require suite_files public
 struct Args {
     @clarg_doc = "run only the tests whose id contains this text"
     filter : string = ""
-    @clarg_doc = "rewrite the tier's ratchet (expected_pass.txt, expected_pass_jit.txt under --tier jit) with every test that passed"
+    @clarg_doc = "rewrite the tier's ratchet (expected_pass.txt, expected_pass_jit.txt under --tier jit, expected_pass_exe.txt under --tier exe) with every test that passed"
     update : bool
     @clarg_doc = "print the reason of every non-passing test"
     verbose : bool
     @clarg_doc = "dialect for the conversion: linux (this host's baseline) or msvc"
     target : string = "linux"
-    @clarg_doc = "tier the converted tests run under: interp (default), jit or exe; interp and jit each have a ratchet, exe is judged by the interpreter's and does not record"
+    @clarg_doc = "tier the converted tests run under: interp (default), jit or exe; each tier has its own ratchet, judged by the interpreter's until --update under the tier records one"
     tier : string = "interp"
     @clarg_doc = "run only the ids skip.txt lists, writing work/skip_audit.tsv; the ratchet is not judged, and only --update writes it, adding the audited ids that pass"
     audit_skips : bool

@@ -15,7 +15,7 @@ The parameter's `var`, when it has one, moves to the copy; the rest of the funct
 which daslang's type inference replaces by its operand, where the same cast of a parameter's address
 stays (the readability record's `reinterpret` count reads the compiled program).
 C's parameter is a local object, so the copy changes nothing C can observe. It is a TEMPORARY
-workaround for lookibed/daScript#99, removed when that issue is fixed: daslang d1a56bff29's
+workaround for lookibed/daScript#99 (GaijinEntertainment/daScript#4971), removed when that issue is fixed: daslang d1a56bff29's
 interpreter reads `int64(intptr(addr(a)))` of an argument as the argument's value, not its
 address (`SimNode_GetArgumentRef` answers the cast's typed read with the slot's contents), while
 `addr` of a local reads right; gcc-torture pr38051 dies by SIGSEGV through that value. The JIT, `-exe` and AOT read the address either way. Queue row 188 drops the copy once

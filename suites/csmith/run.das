@@ -63,7 +63,7 @@ struct CsmithArgs {
     filter : string = ""
     @clarg_doc = "seeds converted at once, one worker process each"
     jobs : int = 4
-    @clarg_doc = "tier the converted programs run under: interp (default), jit or exe; interp and jit each have a ratchet, exe is judged by the interpreter's and does not record"
+    @clarg_doc = "tier the converted programs run under: interp (default), jit or exe; each tier has its own ratchet, judged by the interpreter's until --update under the tier records one"
     tier : string = "interp"
     @clarg_doc = "judge only the seeds skip.txt lists, writing work/skip_audit.tsv; the ratchet is not judged, and only --update writes it, adding the audited seeds that pass"
     audit_skips : bool
