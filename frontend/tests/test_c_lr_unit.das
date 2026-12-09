@@ -840,13 +840,21 @@ let private FOR_CUTS = fixed_array(
     "for (int i = 0; sizeof", "for (int i = 0; i < 3; -", "for (int i = 0; *&", "for (int i = 0; (int)-",
     "for (int i = 0; ++", "for (i = 0; i < 3; -")
 
-[test(description = "units the end of input cuts inside a declaration, a declarator list or a `for` header: the LR reading, its prefix re-read, the error's file, text and place and the side tables equal the RD parser's")]
+// first declarations the end of input cuts right after a unary operator or a cast inside an array
+// declarator, a subscript, a call, parentheses or an initializer list, whose prefix re-read fails there
+let private FAILED_CUTS = fixed_array(
+    "int a[sizeof", "int x = (sizeof", "int x = f(sizeof", "int a[(int)", "int a[-", "int a[3][sizeof",
+    "int x[] = \{ sizeof", "void f(void) \{ int a[sizeof", "struct S \{ int a[sizeof", "int a[!",
+    "int a[sizeof(int) + sizeof", "int x = a[sizeof", "void f(int a[sizeof", "int a[_Alignof", "int (*p)[sizeof",
+    "int a[(sizeof")
+
+[test(description = "units the end of input cuts inside a declaration, a declarator list or a `for` header, and first declarations whose prefix re-read fails inside a construct the end closes: the LR reading, its prefix re-read, the error's file, text and place and the side tables equal the RD parser's")]
 def test_lr_cut_rows_equal_rd(t : T?) {
     var error = ""
     let predefines <- read_predefined(predefined_path("linux"), error)
     t |> success(empty(error), error)
     var inscope rows <- [for (text in LIST_CUTS); text]
-    rows |> push_from([for (text in FOR_CUTS); "int f(int);\nvoid g(int i) \{ {text}\n"])
+    rows |> push_from([for (text in FOR_CUTS); "int f(int);\nvoid g(int i) \{ {text}\n"], [for (text in FAILED_CUTS); "{text}\n"])
     for (text in rows) {
         let rd = seam_reading(text, predefines, false)
         let lr = seam_reading(text, predefines, true)

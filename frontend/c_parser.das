@@ -290,11 +290,14 @@ def private closes_at_end(p : CParser; k : CTok) : bool {
 }
 
 //! the punctuator `k` that closes construct `n`, made from the tokens before the cursor, taken;
-//! `n` is marked open when a prefix's end closes it, `n` returned ending at the cursor's token before
+//! `n` is marked open when a prefix's end closes it - not past an error in it, which closes nothing -
+//! `n` returned ending at the cursor's token before
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
 def private closing(var p : CParser; k : CTok; n : int) : int {
     if (closes_at_end(p, k)) {
-        p.open_nodes[n] = true
+        if (!p.failed) {
+            p.open_nodes[n] = true
+        }
     } else {
         take(p, k)
     }
@@ -1613,9 +1616,9 @@ def private reduce(var p : CParser) {
 def private at_prefix_end(p : CParser) : bool => p.prefix && kind(p) == int(CTok.EOF)
 
 //! the operands `waiting` a prefix's end leaves before an operator's right operand, each read whole,
-//! as one open node (`CParser.open_nodes`) of kind `CALL`, its first operand the callee and the rest
-//! the arguments: the builder builds each and no operator over them, as clang's Sema built each and
-//! none of the operators waiting on them
+//! as one open node (`CParser.open_nodes`) of kind `CALL` - not past an error - its first operand the
+//! callee and the rest the arguments: the builder builds each and no operator over them, as clang's
+//! Sema built each and none of the operators waiting on them
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
 def private cut_operands(var p : CParser; waiting : array<int>) : int {
     var rest = CList()
@@ -1623,7 +1626,9 @@ def private cut_operands(var p : CParser; waiting : array<int>) : int {
         c_append(p.ast, rest, waiting[i])
     }
     let n = node(p, CNode.CALL, p.pos, 0, empty(waiting) ? -1 : waiting[0], rest.head)
-    p.open_nodes[n] = true
+    if (!p.failed) {
+        p.open_nodes[n] = true
+    }
     return n
 }
 

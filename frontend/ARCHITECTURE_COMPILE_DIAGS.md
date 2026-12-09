@@ -127,7 +127,7 @@ builder each stop at their first error, and the unit's error is chosen from them
   declaration with its initializer, a member, a parameter, a return or expression statement -
   stands; what it has not finished reading - a call, a subscript, a parenthesized expression, an
   initializer list, an array declarator, an operator still waiting on its right operand - is an open
-  node (`open_nodes`, `cut_operands`), whose operands the builder builds for their errors and then
+  node (`open_nodes`, `cut_operands`; not one an error inside it stops), whose operands the builder builds for their errors and then
   refuses (`c_cut_short`), so no check of the construct itself, or of one around it, fires. A
   statement expression's value is refused, and its statements are built before (`statement_value`),
   so an error clang raises in them stands.

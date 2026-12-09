@@ -1007,7 +1007,6 @@ def private lr_entry(var p : CLrParser; lead : int; file_place : bool = false) :
         if (!p.lexer.cp.failed) {
             let t = c_lr_error_token(p.lexer, p.err)
             c_lr_failure(p.lexer.cp, t, c_lr_semi_error(p.lexer, t, p.err))
-            c_lr_designators_cut(p.lexer)
         }
         c_lr_close_scopes(p.lexer, marks)
         p.lexer.cp.pos = p.lexer.cp.last
