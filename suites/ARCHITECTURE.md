@@ -95,9 +95,9 @@ output (`<suite>/work/`) are gitignored; only the runner and its two state files
   packages at the versions the script names in the venv `csmith/fetch/cvise-venv`. A checkout at
   its pin with its build present is left alone; a failed build shows its log's tail; the venv
   records the package set it installed and installs again when the list differs.
-- `csmith/run.das` - the differential driver (section 3): its own `main` over the shared
-  runner's pieces, one worker process per seed (`--one <seed>`), the judge of a generated
-  program the reducer calls (`--check <file>`), and the nightly run (`--nightly`, section 4).
+- `csmith/run.das` - the differential driver (section 3): its own `main` over the shared runner's pieces, one worker process per
+  seed (`--one <seed>`), the reducer's judge (`--check <file>`), the nightly run (`--nightly`, section 4); `csmith_ratchet` (the
+  list a tier's run is judged by) and `finish_seeds` (the verdict, `--update`'s write) take the csmith folder, so a test stands one in.
 - `csmith/nightly.das` - the nightly run's pieces (section 4): `night_generator` and
   `nightly_seeds` (the seeds a start seed draws), `date_start` and `parse_start` (the start a
   date or `--start` names), `night_status`, `nightly_verdict`, `is_judged`, `fails_night` and

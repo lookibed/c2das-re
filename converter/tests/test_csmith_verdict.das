@@ -5,6 +5,7 @@ require daslib/strings_boost
 require daslib/fio
 require ../../suites/csmith/verdict.das
 require ../../suites/suite_runner.das
+require ../../suites/csmith/run.das
 
 //! The csmith driver's reading of a worker that ended: its verdict, `timeout` when killed,
 //! `crash` when it exited on its own without a verdict file.
@@ -110,5 +111,43 @@ def test_csmith_tier(t : T?) {
         let rc = run_and_capture(["bash", "-c", "\"$1\" -load_module dasCRuntime -load_module c_runtime suites/csmith/run.das -- --tier aot", "csmith", get_das_root() + "/bin/daslang"], out, 120.0)
         t |> equal(rc, 2, out)
         t |> success(out |> contains("unknown tier `aot`: one of interp, jit, exe"), out)
+    }
+}
+
+// `ids` as the outcomes of a run: each passes but `failing`, which fails to convert
+def private seed_outcomes(ids : array<string>; failing : string) : array<Outcome> =>
+    <- [for (id in ids); Outcome(id = id, status = id == failing ? "convert" : "pass", reason = "")]
+
+[test]
+def test_csmith_tier_ratchet(t : T?) {
+    var dir_error : string
+    let dir = create_temp_directory("c2das_csmith_ratchet", dir_error)
+    t |> equal(dir_error, "")
+    let interp_list = path_join(dir, "expected_pass.txt")
+    let interp_text = "# csmith tests that pass under the interpreter; the ratchet, kept sorted\n1\n2\n"
+    fwrite(interp_list, interp_text)
+    for (tier in ["jit", "exe"]) {
+        let own = path_join(dir, "expected_pass_{tier}.txt")
+        t |> run("a run under {tier} is judged by the {tier} list once it exists: a seed only that list holds breaks the {tier} run and not the interpreter's") @(t : T?) {
+            fwrite(own, "# {tier}\n1\n2\n3\n")
+            let outcomes <- seed_outcomes(["1", "2", "3"], "3")
+            t |> equal(finish_seeds(dir, tier, csmith_ratchet(dir, tier), outcomes, 0, false, false, false), 1, tier)
+            t |> equal(finish_seeds(dir, "interp", csmith_ratchet(dir, "interp"), outcomes, 0, false, false, false), 0, tier)
+            remove(own)
+        }
+        t |> run("a run under {tier} with no {tier} list is judged by the interpreter's") @(t : T?) {
+            t |> equal(fexist(own), false, tier)
+            t |> equal(finish_seeds(dir, tier, csmith_ratchet(dir, tier), seed_outcomes(["1", "2", "3"], "3"), 0, false, false, false), 0, tier)
+            t |> equal(finish_seeds(dir, tier, csmith_ratchet(dir, tier), seed_outcomes(["1", "2", "3"], "2"), 0, false, false, false), 1, tier)
+        }
+        t |> run("--update under {tier} writes the {tier} list from the run and leaves the interpreter's byte-identical") @(t : T?) {
+            t |> equal(finish_seeds(dir, tier, csmith_ratchet(dir, tier), seed_outcomes(["1", "2", "4"], ""), 0, true, false, false), 0, tier)
+            t |> equal(fread(own), "# csmith tests that pass under the {tier} tier; the ratchet, kept sorted\n1\n2\n4\n", tier)
+            t |> equal(fread(interp_list), interp_text, tier)
+            remove(own)
+        }
+    }
+    if (!empty(dir)) {
+        rmdir_rec(dir)
     }
 }
