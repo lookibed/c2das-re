@@ -322,8 +322,10 @@ def test_declarator_contexts(t : T?) {
     t |> equal(decls("void g(int (a)[const 3]);"), "(decl 0 [(spec void)] [(init_decl (d_function 0 (d_name g) [(param [(spec int)] (d_array 0 (d_paren (d_name a) []) (int 3) [(spec const)]))]) - -)])")
     let cases = fixed_array(
         ("void f(int a[static const static 3]);", "t.c:1:27: expected an expression, got 'static'"),
-        ("void f(int a[static]);", "t.c:1:20: expected an array size after 'static', got ']'"),
-        ("void f(int a[static *]);", "t.c:1:21: expected an array size after 'static', got '*'"),
+        ("void f(int a[static]);", "t.c:1:14: 'static' may not be used without an array size"),
+        ("void f(int a[static *]);", "t.c:1:14: 'static' may not be used with an unspecified variable length array size"),
+        ("void f(int a[const static]);", "t.c:1:20: 'static' may not be used without an array size"),
+        ("void f(int a[static const *]);", "t.c:1:14: 'static' may not be used with an unspecified variable length array size"),
         ("int a[const 3];", "t.c:1:6: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"),
         ("int a[static 3];", "t.c:1:6: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"),
         ("void f(int a[3][const 3]);", "t.c:1:16: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"),

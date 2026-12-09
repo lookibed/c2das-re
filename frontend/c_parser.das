@@ -1142,15 +1142,18 @@ def private declarator_suffixes(var p : CParser; first : int; mode : CDeclarator
         let at = start_of(p, inner)
         let bracket = p.pos
         if (accept(p, CTok.LBRACKET)) {
+            var static_at = p.pos
             var flags = accept(p, CTok.STATIC) ? 1 : 0
             let quals = pointer_qualifiers(p)
             if (flags == 0) {
+                static_at = p.pos
                 flags = accept(p, CTok.STATIC) ? 1 : 0
             }
             var size = -1
             let star = kind(p) == int(CTok.STAR) && kind_at(p, 1) == int(CTok.RBRACKET)
             if (flags == 1 && (star || kind(p) == int(CTok.RBRACKET))) {
-                fail(p, "an array size after 'static'")
+                p.pos = static_at
+                stop(p, star ? "'static' may not be used with an unspecified variable length array size" : "'static' may not be used without an array size")
             } elif (star) {
                 flags |= 2
                 p.pos++
@@ -2754,7 +2757,7 @@ def private asm_statement(var p : CParser) : int {
         if (bit == 0) {
             break
         } elif ((flags & bit) != 0) {
-            fail(p, "'('")
+            stop(p, "duplicate asm qualifier '{bit == 1 ? "volatile" : bit == 2 ? "inline" : "goto"}'")
             break
         }
         flags |= bit

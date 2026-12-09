@@ -1670,7 +1670,7 @@ def c_lr_asm_qualifier(var cp : CParser; h : int3; t : int) : int3 {
     }
     if ((h.y & bit) != 0) {
         cp.pos = t
-        cp_fail(cp, "'('")
+        c_lr_fail(cp, t, "duplicate asm qualifier '{bit == 1 ? "volatile" : bit == 2 ? "inline" : "goto"}'")
         return int3(h.x, -1, h.z)
     }
     return int3(h.x, h.y | bit, bit == 4 && h.z < 0 ? t : h.z)
@@ -2816,6 +2816,14 @@ def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
 //! the RD parser's error `text` at token `t`, the parse's own error then set by the action
 def c_lr_fail(var cp : CParser; t : int; text : string) {
     c_lr_failure(cp, t, "{c_where(cp.unit, t)}: {text}")
+}
+
+//! The `static` token of an array declarator's brackets from its `[` at `first` to token `last`.
+def c_lr_static_at(cp : CParser; first, last : int) : int {
+    for (t in range(first, last)) {
+        return t if (cp.unit.toks[t].kind == int(CTok.STATIC))
+    }
+    return first
 }
 
 //! the array declarator `a` (`[` token, flags, qualifiers, size) over `inner`, at token `at`

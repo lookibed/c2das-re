@@ -519,7 +519,9 @@ let private REFUSAL_ROWS = fixed_array(
     "void f(int x) \{\n    for (int i = 0; @; ) ;\n\}\n", "void f(int x) \{\n    for (x; x; x) @\n\}\n",
     "void f(int x) \{\n    for (_Thread_local int i = 0; x; ) ;\n\}\n",
     "void f(int x) \{\n    for (x = @; x; ) ;\n\}\n", "void f(int x) \{\n    while (@) ;\n\}\n",
-    "void f(int x) \{\n    for (;; @) ;\n\}\n")
+    "void f(int x) \{\n    for (;; @) ;\n\}\n",
+    "void f(int a[const static]);\nint g;\n", "void f(int a[static const *]);\nint g;\n", "void f(void) \{\n    asm __volatile__ volatile (\"nop\");\n\}\nint g;\n",
+    "void f(void) \{\n    asm goto goto (\"nop\" : : : : L);\nL:;\n\}\nint g;\n")
 
 // the operands a prefix's end cuts after their operator, each spelled after `int x, y;`
 let private CUT_OPERANDS = fixed_array(
