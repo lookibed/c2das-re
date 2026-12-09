@@ -33,7 +33,7 @@ def private stand_in_capture : FpsCapture {
     var run = good_run(1000, 1.0lf)
     run.sync = TicSync(compared = 1000, in_sync = 25, desync = "expected `tic=25 cs=1`, got `tic=25 cs=2`", fields = "cs")
     add_run(desynced, run)
-    c.cells <- [cell_of_runs("demo1", "native", [1.0lf, 1.0lf, 1.0lf]), cell_of_runs("demo1", "interp", [40.0lf, 39.0lf, 41.0lf]), cell_of_runs("demo1", "jit", [4.0lf, 4.0lf, 4.0lf]), cell_of_runs("demo2", "native", [2.0lf, 2.0lf, 2.0lf]), cell_of_runs("demo2", "interp", [50.0lf, 100.0lf, 75.0lf]), desynced]
+    c.cells <- [cell_of_runs("demo1", "native", [1.0lf, 1.0lf, 1.0lf]), cell_of_runs("demo1", "interp", [40.0lf, 39.0lf, 41.0lf]), cell_of_runs("demo1", "jit", [4.0lf, 4.0lf, 4.0lf]), cell_of_runs("demo2", "native", [2.0lf, 2.0lf, 2.0lf]), cell_of_runs("demo2", "interp", [50.0lf, 100.0lf, 75.0lf]), <- desynced]
     return <- c
 }
 

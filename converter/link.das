@@ -784,7 +784,7 @@ def private rename_collisions(var tus : array<CirTu>; var b : Binding; reserved 
                 }
             }
             if (others) {
-                var inscope blocked <- [for (other in b.units); other.locals; where copies_from(other, name, ti)]
+                var inscope blocked <- [for (other in b.units); clone_to_move(other.locals); where copies_from(other, name, ti)]
                 blocked |> push_clone(unit.locals)
                 let renamed = fresh_name(taken, blocked, "{unit_stem(tu)}_{name}")
                 unit.finals[name] = renamed

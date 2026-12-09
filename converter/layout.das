@@ -1349,7 +1349,7 @@ def private edges_without(plan : LayoutPlan; dropped : array<string>) : array<ta
 // the components of more than one node of `edges`, each with its member stems sorted, in the order
 // of their first stems
 def private clusters_of(plan : LayoutPlan; edges : array<table<int>>) : array<array<int>> {
-    var clusters <- [for (comp in components_of(edges)); comp; where length(comp) > 1]
+    var clusters <- [for (comp in components_of(edges)); <- comp; where length(comp) > 1]
     for (comp in clusters) {
         sort(comp) <| cmp_by(plan.nodes[_].stem)
     }

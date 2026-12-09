@@ -336,6 +336,20 @@ def test_names(t : T?) {
         t |> equal(join(res.renamed, "\n"), "a.c: abs -> a_abs\na.c: c_exit -> a_c_exit\na.c: count -> a_count1\na.c: get -> a_get1\na.c: rand -> a_rand\na.c: scale -> a_scale\na.c: strlen -> a_strlen\na.c: toupper -> a_toupper\na.c: wrap -> a_wrap\nb.c: count -> b_count\nb.c: counter -> b_counter\nb.c: foo -> b_foo\nb.c: get -> b_get\nb.c: wrap -> b_wrap")
         t |> equal(length(res.deduplicated), 0)
     }
+    t |> run("a header function's renamed copies each pass the locals of the units sharing it, the second rename too") @(t : T?) {
+        let header = "static int fa(void) \{ return 1; \}\nstatic int fb(void) \{ return 2; \}\n"
+        let paths <- written("shared", [(name = "h.h", text = header), (name = "a.c", text = "#include \"h.h\"\nint ga(void) \{ return fa() + fb(); \}\n"), (name = "b.c", text = "#include \"h.h\"\nint gb(void) \{ int a_fb = 4; return fa() + fb() + a_fb; \}\n"), (name = "c.c", text = "int fa(void) \{ return 10; \}\nint fb(void) \{ return 20; \}\nint ga(void);\nint gb(void);\nint main(void) \{ return fa() + fb() + ga() + gb(); \}\n")])
+        let res <- single_program([paths[1], paths[2], paths[3]], path_join(work_root, "shared/out"))
+        if (!res.ok) {
+            t |> failure(res.error)
+            return
+        }
+        // b.c's local `a_fb` blocks the kept copy's `fb` as it blocks `fa`, the name before it
+        t |> equal(join(res.renamed, "\n"), "a.c: fa -> a_fa\na.c: fb -> a_fb1")
+        t |> equal(join(res.deduplicated, "\n"), "fa: a.c, b.c\nfb: a.c, b.c")
+        var out : string
+        t |> equal(run_tier(res.das_path, "interp", path_join(work_root, "shared/out"), out, CONVERTED_MODULES), 40, out)
+    }
     rmdir_rec(work_root)
 }
 
@@ -767,7 +781,7 @@ def test_binding(t : T?) {
     t |> run("one enum spelling with other enumerator names or another signedness is refused") @(t : T?) {
         for (other in [CirType(k = "enum", spell = "enum e", is_signed = true, items <- [CirEnumItem(name = "B", v = 1l)]), CirType(k = "enum", spell = "enum e", is_signed = false, items <- [CirEnumItem(name = "A", v = 1l)])]) {
             var inscope first <- [int_type(), CirType(k = "enum", spell = "enum e", is_signed = true, items <- [CirEnumItem(name = "A", v = 1l)])]
-            var inscope second <- [int_type(), other]
+            var inscope second <- [int_type(), <- other]
             var tus <- [unit("a.c", target_lp64_linux(), first), unit("b.c", target_lp64_linux(), second)]
             let res <- link_tus(tus, "main")
             t |> equal(res.error, "`enum e` is defined with two different enumerator lists: a.c:0 and b.c:0")

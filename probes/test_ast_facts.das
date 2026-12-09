@@ -56,7 +56,7 @@ def test_ast_facts(t : T?) {
     t |> equal(dir_error, "")
     let path = path_join(dir, "facts.das")
     fwrite(path, SOURCE)
-    t |> run("an as-written compile keeps unsafe blocks, flags unsafe(addr(...)), loses the flag of unsafe(p + i) and folds int(E.X)") @(t : T?) {
+    t |> run("an as-written compile keeps unsafe blocks, flags unsafe(addr(...)) and the pointer-step call of unsafe(p + i), and folds int(E.X)") @(t : T?) {
         var inscope access <- make_file_access("")
         using() $(var mg : ModuleGroup) {
             using() $(var cop : CodeOfPolicies) {
@@ -70,7 +70,7 @@ def test_ast_facts(t : T?) {
                     }
                     t |> equal(facts.unsafe_blocks, 1)
                     t |> equal(facts.addr_flagged, true)
-                    t |> equal(facts.step_flagged, false)
+                    t |> equal(facts.step_flagged, true)
                     // the step sits at its left operand, `unsafe(addr(arr[0]))` of
                     // `var gp = unsafe(unsafe(addr(arr[0])) + 3)`, where daScript before abf1d40e35
                     // put it at the operator (37)

@@ -248,8 +248,8 @@ def main : int {
         run_worker(args.one)
         return 0
     }
-    let programs <- [for (r in program_rows()); r; where empty(args.filter) || find(r.name, args.filter) >= 0]
-    let suites <- [for (r in suite_rows()); r; where empty(args.filter) || find(r.name, args.filter) >= 0]
+    let programs <- [for (r in program_rows()); <- r; where empty(args.filter) || find(r.name, args.filter) >= 0]
+    let suites <- [for (r in suite_rows()); <- r; where empty(args.filter) || find(r.name, args.filter) >= 0]
     var failed : array<string>
     if (!args.reuse) {
         run_batch(keys_of(programs), 1, failed)

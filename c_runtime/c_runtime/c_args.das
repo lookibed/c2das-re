@@ -22,7 +22,7 @@ def private c_string(s : string) : uint8? {
         if (n > 0) {
             crt::memcpy(reinterpret<void?>(bytes), reinterpret<void?>(s), uint64(n))
         }
-        deref(bytes + n) = uint8(0)
+        deref(bytes + n) = 0u8
         return bytes
     }
 }

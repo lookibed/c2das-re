@@ -131,7 +131,8 @@ def private judge(c_path, tier : string; t0 : int64) : Verdict {
     }
     let work = path_join(dir_name(c_path), "das")
     let run_limit = limit_of(RUN_TIMEOUT, t0)
-    let run = convert_and_run(c_path, work, "linux", tier, run_limit, ["-no-module-cache"])
+    let no_flags : array<string>
+    let run = convert_and_run(c_path, work, "linux", tier, run_limit, no_flags)
     if (!run.converted) {
         return Verdict(status = "convert", signature = error_signature(run.error), reason = run.error)
     }
@@ -208,7 +209,8 @@ def private run_seeds(args : CsmithArgs; ratchet : Ratchet) : array<string> {
 def private drive(seeds : array<string>; jobs : int; tier : string; var outcomes : array<Outcome>) {
     run_workers(length(seeds), jobs, WORKER_TIMEOUT, $(index) => spawn_one("suites/csmith/run.das", seeds[index], verdict_path("{WORK_DIR}/{seeds[index]}/{seeds[index]}.c"), ["--tier", tier])) $(index, killed, rc, _output) {
         let seed = seeds[index]
-        outcomes |> push(worker_outcome(seed, killed, rc, WORKER_TIMEOUT, killed ? Verdict() : read_verdict("{WORK_DIR}/{seed}/{seed}.c")))
+        let c_path = "{WORK_DIR}/{seed}/{seed}.c"
+        outcomes |> push(unit_outcome(c_path, killed, rc, WORKER_TIMEOUT, killed ? Verdict() : read_verdict(c_path)))
     }
 }
 
@@ -337,7 +339,7 @@ def private run_nightly(night : NightlyRun; jobs : int; force : bool) : int {
         run_workers(length(batch), jobs, WORKER_TIMEOUT, $(index) => spawn_one("suites/csmith/run.das", batch[index], verdict_path("{WORK_DIR}/{batch[index]}/{batch[index]}.c"), ["--tier", night.tier])) $(index, killed, rc, _output) {
             let seed = batch[index]
             let v = killed ? Verdict() : read_verdict("{WORK_DIR}/{seed}/{seed}.c")
-            var outcome = worker_outcome(seed, killed, rc, WORKER_TIMEOUT, v)
+            var outcome = unit_outcome("{WORK_DIR}/{seed}/{seed}.c", killed, rc, WORKER_TIMEOUT, v)
             outcome.status = killed ? outcome.status : night_status(Verdict(status = outcome.status, signature = v.signature))
             if (outcome.status != "pass") {
                 to_log(LOG_INFO, "{seed}: {outcome.status}: {first_line(outcome.reason)}\n")

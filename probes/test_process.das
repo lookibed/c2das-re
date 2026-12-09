@@ -91,8 +91,10 @@ def test_process(t : T?) {
         let no_zero = daslang_child("enum0", "options gen2\nenum E \{\n    A = 3\n\}\n[export]\ndef main \{\n    let e = default<E>\n\}\n", true)
         t |> equal(no_zero.rc != 0, true)
         t |> equal(no_zero.out |> find("missing 0 value") >= 0, true)
-        let inlined = daslang_child("inl", "options gen2\nstruct S \{\n    v : int\n\}\n[inline]\ndef operator . a(s : S) : int \{\n    return s.v\n\}\n[export]\ndef main \{\n    var s : S\n    print(\"\{s.a\}\")\n\}\n", true)
-        t |> equal(inlined.rc != 0, true)
-        t |> equal(inlined.out |> find("[inline] does not support operator") >= 0, true)
+    }
+    t |> run("an `[inline]` property `operator .` compiles and reads its field") @(t : T?) {
+        let inlined = daslang_child("inl", "options gen2\nstruct S \{\n    v : int\n\}\n[inline]\ndef operator . a(s : S) : int \{\n    return s.v\n\}\n[export]\ndef main \{\n    var s = S(v = 5)\n    print(\"\{s.a\}\\n\")\n\}\n", false)
+        t |> equal(inlined.rc, 0, inlined.out)
+        t |> equal(program_output(inlined.out), "5\n", inlined.out)
     }
 }

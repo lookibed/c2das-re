@@ -24,10 +24,10 @@ def test_stdlib(t : T?) {
         unsafe {
             var raw = reinterpret<uint8?>(malloc(64ul))
             t |> equal(raw != null, true)
-            var src : uint8[4] = fixed_array(uint8(1), uint8(2), uint8(3), uint8(4))
+            var src : uint8[4] = fixed_array(1u8, 2u8, 3u8, 4u8)
             memcpy(raw, addr(src[0]), 4)
             t |> equal(int(deref(raw + 3)), 4)
-            memset8(raw, uint8(9), 4)
+            memset8(raw, 9u8, 4)
             t |> equal(int(deref(raw + 3)), 9)
             free(raw)
         }
@@ -36,7 +36,7 @@ def test_stdlib(t : T?) {
         let ir = "{test_temp_dir()}/c2das_probe_builtin_memcpy.ll"
         let interp = runtime_child("builtin_memcpy", BUILTIN_MEMCPY, false)
         t |> equal(interp.out, "0x4 84148994 1.5 513\n")
-        let jit = daslang_run("builtin_memcpy_jit", BUILTIN_MEMCPY, jit_flags(), [for (m in RUNTIME_MODULES); m], "c2das_probe", ["--", "--jit-dump={ir}"])
+        let jit = daslang_run("builtin_memcpy_jit", BUILTIN_MEMCPY, jit_flags(), [for (m in RUNTIME_MODULES); m], "c2das_probe", ["--", "--jit-wrappers=wrapper", "--jit-dump={ir}"])
         t |> equal(jit.out |> ends_with("0x4 84148994 1.5 513\n"), true, jit.out)
         let dump = fread(ir)
         let at = dump |> find("read_one")

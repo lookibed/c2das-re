@@ -579,6 +579,7 @@ def private suite_check(das_path, bin, layout : string; args : Args) : bool {
         lines |> push(line)
         counts[split(line, " ")[1]]++
     }
+    rmdir_rec(path_join(full_path(SUITE_DIR), ".cache"))
     let out_dir = path_join(work_of(args), layout)
     mkdir_rec(out_dir)
     fwrite(path_join(out_dir, "suite.txt"), join(lines, "\n") + "\n")

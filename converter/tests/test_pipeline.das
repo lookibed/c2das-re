@@ -111,6 +111,11 @@ def test_aot_host_command(t : T?) {
         t |> success(cmd |> has_value("-O3"), join(cmd, " "))
         t |> success(!(cmd |> has_value("-O2")), join(cmd, " "))
     }
+    t |> run("the AOT host keeps a loop with no side effect that never ends, as C does") @(t : T?) {
+        let dirs : array<string>
+        let cmd <- aot_link_command("ctx", "m.das", "ctx/host.cpp", "ctx/m_aot", dirs)
+        t |> success(cmd |> has_value("-fno-finite-loops"), join(cmd, " "))
+    }
 }
 
 [test]

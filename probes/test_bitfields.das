@@ -117,11 +117,10 @@ def test_bitfields(t : T?) {
         t |> equal(r.rc != 0, true)
         t |> equal(r.out |> find("is not defined for storage types") >= 0, true, r.out)
     }
-    t |> run("++ and -- are rejected on a property") @(t : T?) {
-        let r = daslang_child("step", "options gen2\n" + PROPERTY_PAIR + "[export]\ndef main \{\n    var s : BF\n    s.a++\n    --s.a\n\}\n", true)
-        t |> equal(r.rc != 0, true)
-        t |> equal(r.out |> find("+++ can't be applied to non reference") >= 0, true, r.out)
-        t |> equal(r.out |> find("-- can't be applied to non reference") >= 0, true, r.out)
+    t |> run("++ and -- on a property step it through the property pair, prefix and postfix alike") @(t : T?) {
+        let r = daslang_child("step", "options gen2\n" + PROPERTY_PAIR + "[export]\ndef main \{\n    var s : BF\n    s._bits0 = 0xF0u\n    s.a++\n    ++s.a\n    let up = s.a\n    --s.a\n    print(\"\{up\} \{s.a\} \{s._bits0\}\\n\")\n\}\n", false)
+        t |> equal(r.rc, 0, r.out)
+        t |> equal(program_output(r.out), "0x2 0x1 0xf1\n", r.out)
     }
     t |> run("every compound operator and a pointer base route through the property pair") @(t : T?) {
         var s : BF

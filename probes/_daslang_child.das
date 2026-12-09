@@ -139,10 +139,14 @@ def native_battery(stem : string; flags : array<string>; source : string) : stri
 //! A child with `dasCRuntime` and `c_runtime` loaded under the JIT (`tier` "jit") or built as an
 //! executable (`tier` "exe", into `ir` with `_exe` after it; "exe-split" with one LLVM module per
 //! das module, as the cached JIT DLL is built), its LLVM IR written to `ir` (`--jit-dump=<file>`,
-//! docs/probe-findings.md F82).
+//! docs/probe-findings.md F82). Under the JIT `--jit-wrappers=wrapper` keeps the body of a function
+//! only JIT code calls in the dump, where it is otherwise a panic wrapper.
 def runtime_child_ir(name, source, tier, ir : string) : tuple<rc : int; out : string> {
     var after <- tier == "jit" ? array<string>() : ["-output", "{ir}_exe"]
     after |> push("--")
+    if (tier == "jit") {
+        after |> push("--jit-wrappers=wrapper")
+    }
     if (tier == "exe-split") {
         after |> push_from(["--jit-split-modules", "1"])
     }

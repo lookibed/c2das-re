@@ -158,7 +158,9 @@ through `os.execute`; `_soft` stays false, so the long tests run; `T`, the debug
 library, is absent), `big.lua` as `all.lua` runs it (a coroutine whose yields are checked, since the
 file yields at its top level), then `all.lua` itself. `main.lua` returns at once under `_port`, and
 `heavy.lua`, which `all.lua` never runs, is no file of the lane. Each file runs first with the
-native oracle, then with the converted interpreter, both in the suite's folder with a pipe at its
+native oracle, then with the converted interpreter, both in the suite's folder (where daslang
+keeps its module cache and the JIT's library under `.cache`, shared by the files of the run and
+removed after the last) with a pipe at its
 end as stdin (`files.lua`'s invalid-seek check expects `io.stdin:seek` to fail, which `/dev/null`,
 `run_and_capture`'s own stdin, does not), each with a `lua` of its own side first on `PATH`
 (`work/native_bin/lua`, a link named `lua` to the oracle, the name the nested runs look up;

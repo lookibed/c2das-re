@@ -154,6 +154,20 @@ def private with_path(dir : string; argv : array<string>) : array<string> {
 }
 
 [test]
+def test_suite_check_cache(t : T?) {
+    t |> run("--suite-check leaves no daslang cache in the suite's folder, where the converted runs start") @(t : T?) {
+        let root = suite_root("c2das_lua_suite_cache", [("pm.lua", "hello")])
+        let cache = path_join(root, "lua/fetch/lua-5.4.8-tests/.cache")
+        mkdir_rec(path_join(cache, "daslang/module_cache"))
+        fwrite(path_join(cache, "daslang/module_cache/m-0.dascache"), "planted\n")
+        var out : string
+        t |> equal(run_in(root, daslang_argv("lua/run.das", ["--suite-check", "--suite-filter", "pm.lua", "--filter", "lua", "--layout", "single"]), out), 0, out)
+        t |> equal(stat(cache).is_dir, false, out)
+        rmdir_rec(root)
+    }
+}
+
+[test]
 def test_suite_cap(t : T?) {
     t |> run("--suite-check caps each run with a system scope, else a user scope, else prlimit's address-space limit, as on a runner without root, under which a run out of memory says so and gets the memory verdict; a cap none of them applies, or past int64, refuses the lane") @(t : T?) {
         let root = suite_root("c2das_lua_suite_cap", [("pm.lua", "hello"), ("gc.lua", "grow")])

@@ -240,7 +240,7 @@ def c_vformat(fmt : uint8?; va : CVaList) : array<uint8> {
     while (true) {
         let at = unsafe(fmt + idx)
         let b = deref(at)
-        if (b == uint8(0)) {
+        if (b == 0u8) {
             break
         }
         if (int(b) != '%') {
@@ -266,7 +266,7 @@ def c_vsnprintf(var buf : uint8?; size : uint64; fmt : uint8?; va : CVaList) : i
             for (idx in range(room)) {
                 deref(buf + idx) = bytes[idx]
             }
-            deref(buf + room) = uint8(0)
+            deref(buf + room) = 0u8
         }
     }
     return total

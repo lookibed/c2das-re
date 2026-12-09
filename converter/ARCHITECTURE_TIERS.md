@@ -15,7 +15,14 @@ reach `get_user_args`; then `<stem>_create`, `<stem>_main`, `<stem>_destroy` fro
 header, `<stem>` spelled as a C++ identifier, which also names the binary `aot_binary` answers) against the static runtime: `liblibDaScript.a`,
 `liblibDaScript_runtime.a`, `liblibUriParser.a`, with the checkout's ABI flags (no RTTI,
 `DAS_FUSION=2`, `SIZE_OF_VOID_P=8`). The compiler is the pinned clang's `clang++` at `-O3`,
-the native perf lane's compiler and level (`perf/ARCHITECTURE.md` section 2); `default_clang()`
+the native perf lane's compiler and level (`perf/ARCHITECTURE.md` section 2), with
+`-fno-finite-loops`: C++ lets the optimizer assume every loop with no side effect ends and delete
+one that cannot, where C keeps a loop whose condition is a constant (C11 6.8.5p6), so without the
+flag the host of a converted `for (;;) i = (i + 1) % 7;` crashes (SIGSEGV) after its first output
+and a das-level `while (i >= 0) { i = (i + 1) % 7 }` returns at once, where the converted program
+runs forever natively, under the interpreter and, with the flag, under AOT
+(`tests/test_endless_loop.das`); the exe and the JIT crash on such a loop (lookibed/daScript#100,
+queue row 189); `default_clang()`
 answers `clang` on PATH when `PATH_TO_LIBCLANG` is unset, so the host is then `clang++` on
 PATH, the same requirement the conversion already has. Every tier takes the module folders
 from the caller (`suites/c_testsuite/run.das` passes both): the interpreter and the JIT load
@@ -30,10 +37,13 @@ it writes land there; the build steps run in the caller's folder, and the module
 folders and the binary are made absolute for that run, the module folders in the build too (an
 `exe` binary loads a module from the folder its build named). An unhandled exception exits -2 (254, daslang's `DAS_PANIC_EXIT_CODE`) with `EXCEPTION:
 <text>` on every compiled tier, as under `daslang`: the `-exe` binary's entry runs `main` inside the context's
-`runWithCatch`, and the AOT host does the same around `<stem>_main` and prints the text on
-stderr, since a context called with no catch frame reports the exception and raises SIGTRAP,
-which a bare spawn reads as exit code 5 (the generated context class derives from `das::Context` alone, so the host
-reads the handle as one).
+`runWithCatch`, and the AOT host does the same around `<stem>_main`, prints the text on
+stderr and destroys the context before it exits, since the destruction of a context that links
+C++ modules (`crt`) shuts down the module registry its construction initialized, and a registry
+alive at exit makes the runtime's atexit audit end the process with 1 (`[daslang atexit] FATAL:
+g_envTotal=1`) in place of 254; and a context called with no catch frame reports the exception and raises SIGTRAP,
+which a bare spawn reads as exit code 5 (the generated context class derives from `das::Context`, after the empty `StandaloneModuleScope` when it
+links C++ modules, so the host reads the handle as one).
 
 ### The build and its reuse {#build-reuse}
 

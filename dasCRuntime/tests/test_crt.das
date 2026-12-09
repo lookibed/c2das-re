@@ -15,7 +15,7 @@ def test_crt_memory(t : T?) {
             var p = reinterpret<uint8?>(crt::malloc(16ul))
             t |> equal(p != null, true)
             crt::memset(p, 'A', 4ul)
-            deref(p + 4) = uint8(0)
+            deref(p + 4) = 0u8
             t |> equal(as_string(p), "AAAA")
             var q = reinterpret<uint8?>(crt::calloc(4ul, 4ul))
             t |> equal(int(deref(q + 15)), 0)

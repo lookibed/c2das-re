@@ -10,7 +10,7 @@ var data : int[4]
 var p : int?
 var data2 : int[4] = fixed_array(1, 2, 3, 4)
 var q : int? = unsafe(addr(data2[1]))
-var _str_0 : uint8[3] = fixed_array(uint8(65), uint8(66), uint8(0))
+var _str_0 : uint8[3] = fixed_array(65u8, 66u8, 0u8)
 var names : uint8? [2]
 var private hidden = 3
 

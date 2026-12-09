@@ -187,7 +187,7 @@ def test_c_bitfields_bytes(t : T?) {
         t |> equal(b.g, 131071)
     }
     t |> run("the converter's byte unit initializer: c_unit_bytes of the folded word") @(t : T?) {
-        let s = Cramped(_bits0 = (uint(-5) & 0xffffu) | ((uint(1000) & 0x3fffu) << 16u), f2 = int8(-7), _bits1 = c_unit_bytes(uint(4000) & 0xfffu, default<uint8[2]>), f4 = 9)
+        let s = Cramped(_bits0 = (uint(-5) & 0xffffu) | ((1000u & 0x3fffu) << 16u), f2 = int8(-7), _bits1 = c_unit_bytes(4000u & 0xfffu, default<uint8[2]>), f4 = 9)
         t |> equal(s.f0, -5)
         t |> equal(s.f1, 1000u)
         t |> equal(s.f3, 4000u)

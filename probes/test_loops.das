@@ -109,7 +109,7 @@ def test_range_loops(t : T?) {
             seen |> push(-1)
         }
         var wide = 0l
-        for (k in range64(int64(1), 4l)) {
+        for (k in range64(1l, 4l)) {
             wide += k
         }
         var unsigned_sum = 0u

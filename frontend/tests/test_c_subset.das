@@ -309,7 +309,7 @@ def private literal_texts(text : string; msvc : bool = false) : string {
                         x = x.a
                     }
                     if (x != null && x.e == "str_lit") {
-                        out |> push(join([for (ch in x.bytes); ch == uint8(0) ? "" : to_char(int(ch))], ""))
+                        out |> push(join([for (ch in x.bytes); ch == 0u8 ? "" : to_char(int(ch))], ""))
                     }
                 }
             }

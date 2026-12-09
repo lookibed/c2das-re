@@ -14,7 +14,7 @@ output (`<suite>/work/`) are gitignored; only the runner and its two state files
   native build on this host), runs the module under `--tier` (`SUITE_TIERS`: `interp`, the
   default, `jit` or `exe`) with both module folders loaded and a per-suite timeout in
   `work/<id>/` (a file the C program writes, c-testsuite 00187's `fred.txt`, lands there, never in
-  the tree; the run's JIT and module caches too), and hands
+  the tree; daslang's caches leave none, see section 5), and hands
   the exit code and merged output to the suite's verdict. The ratchet is the interpreter's: a
   `jit` or `exe` run judges the same list, so its regressions are the ids that pass under the
   interpreter and fail under that tier, and `tier_refusal` refuses an unknown tier and
@@ -176,9 +176,7 @@ expression another way) and pins its compiler, gcc, whose version the run checks
 native run gets 2 seconds, since the interpreter runs csmith's code a hundred times slower; a
 gcc refusal or a non-zero native exit ends the seed as `native`, which is no divergence. The
 converted module runs under `--tier` (the interpreter unless given; every worker of a run gets
-the driver's tier) with both module folders loaded,
-`-no-module-cache` (a seed's module is never compiled twice, so a cache record would only churn
-the cache the test lanes share, and a cache message on stdout would be judged as output) and
+the driver's tier) with both module folders loaded, without the module cache (section 5) and
 300 seconds, and its complete merged output is compared with the native one. The default 16 KB
 context stack holds the csmith programs the run converts, so the run writes no sidecar `stack`;
 one would go beside the program as `<seed>.c2das`.
@@ -290,3 +288,13 @@ the driver peak near 3.5 GB, so a 4 GB scope runs three, and a night of 1000 see
 about 70 minutes:
 
     heavy --low --label csmith-nightly --max 4G -- env CC=gcc-14 scripts/run_suite.sh csmith --nightly --jobs 3
+
+## 5. A unit's daslang cache {#unit-cache}
+
+daslang keeps its module cache (late requires included, the JIT's `llvm_macro`, about 12 MB) and
+the JIT's libraries under `.cache/daslang` in the folder it runs in, a root no option moves; a unit
+runs in `work/<id>/`, so each would keep a copy (a JIT torture run left 18 GB). `convert_and_run`
+passes `-no-module-cache` before a suite's flags and removes `work/<id>/.cache`, the JIT's
+libraries with it, once the run ends: a unit compiles once, so no cache had a second run to serve. A
+csmith worker killed, or dead before its verdict, never reaches that removal: the driver removes
+the seed's `das/.cache` when it reads such a worker's outcome (`csmith/verdict.das` `unit_outcome`).

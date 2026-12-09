@@ -84,8 +84,8 @@ command, the speed its box and that the run was exclusive on a quiet machine, an
 section from a record names the record, the native build against itself and, per tier with
 `placement`, the x native of the relinks (`speed_source`).
 A variant whose `checks` is `off` carries, under the lines of what each variant is for, what it
-gives up (`CHECKS_OFF_WARNING`): no null or bounds checks, so a C bug is not caught (a null access
-is a SIGSEGV, an out-of-bounds index reads neighbour memory; AOT keeps its range checks), and
+gives up (`CHECKS_OFF_WARNING`): no null or bounds checks on any tier, AOT included, so a C bug is
+not caught (a null access is a SIGSEGV, an out-of-bounds index reads neighbour memory), and
 `readable/` is the variant to debug in.
 
 In Lua's README the das lines are those of the `lua` program's tree and `luaV_execute`'s are its

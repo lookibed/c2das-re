@@ -12,7 +12,7 @@ require c_runtime/c_volatile
 var private count : int = 4000000
 var private target = 1
 var private g_i8 = int8(3)
-var private g_u8 = uint8(3)
+var private g_u8 = 3u8
 var private g_i16 = int16(3)
 var private g_u16 = uint16(3)
 var private g_i32 = 3
@@ -76,7 +76,7 @@ def private timed(name : string; var g : auto(TT)&; other : TT; n : int) {
 def main : int {
     let n = c_volatile_load(count)
     timed("int8", g_i8, int8(5), n)
-    timed("uint8", g_u8, uint8(5), n)
+    timed("uint8", g_u8, 5u8, n)
     timed("int16", g_i16, int16(5), n)
     timed("uint16", g_u16, uint16(5), n)
     timed("int", g_i32, 5, n)

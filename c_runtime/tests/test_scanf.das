@@ -293,7 +293,7 @@ def test_scanf_widths(t : T?) {
         c_long_bits = 64
         var bytes : uint8[48]
         for (b in bytes) {
-            b = uint8(238)
+            b = 238u8
         }
         var r = 0
         unsafe {

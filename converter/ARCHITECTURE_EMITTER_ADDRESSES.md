@@ -1,8 +1,25 @@
 # converter Architecture - the emitter's member addresses and one past an array's end
 
 Companion to `ARCHITECTURE.md` in this folder, continuing section 4 of `ARCHITECTURE_EMITTER.md`
-beside `ARCHITECTURE_EMITTER_AGGREGATES.md`: how the address of a member at offset 0 and the
-address one past an array's end are spelled.
+beside `ARCHITECTURE_EMITTER_AGGREGATES.md`: how the address of a parameter, of a member at offset 0
+and one past an array's end are spelled.
+
+### The address of a parameter {#parameter-address}
+
+A scalar, pointer or function-value parameter whose address the body takes (`&a`, under casts) is
+copied on entry in both parameter write modes, as a record is: `a_in` the parameter, `var a = a_in`
+the body's first statement, under the free-name rule of section 4 of `ARCHITECTURE_EMITTER.md`.
+The parameter's `var`, when it has one, moves to the copy; the rest of the function's text,
+`[c_function]` included, is the same. Compiled, the same text differs in one way: a
+`reinterpret<T?>(addr(a))` whose type is exactly the address of the local `a` is an identity cast,
+which daslang's type inference replaces by its operand, where the same cast of a parameter's address
+stays (the readability record's `reinterpret` count reads the compiled program).
+C's parameter is a local object, so the copy changes nothing C can observe. It is a TEMPORARY
+workaround for lookibed/daScript#99, removed when that issue is fixed: daslang d1a56bff29's
+interpreter reads `int64(intptr(addr(a)))` of an argument as the argument's value, not its
+address (`SimNode_GetArgumentRef` answers the cast's typed read with the slot's contents), while
+`addr` of a local reads right; gcc-torture pr38051 dies by SIGSEGV through that value. The JIT, `-exe` and AOT read the address either way. Queue row 188 drops the copy once
+daslang#99 is fixed and repinned (`converter/tests/test_param_address.das`).
 
 ### The address of a member at offset 0 {#first-member-address}
 

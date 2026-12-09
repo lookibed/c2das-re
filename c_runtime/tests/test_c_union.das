@@ -197,15 +197,15 @@ def test_c_union(t : T?) {
     t |> run("an integer member steps, takes compound stores and passes its address") @(t : T?) {
         var m : Mix
         m.i = 5
-        m.i++
-        m.i--
-        m.i++
+        m.i++   // nolint:PERF013 - the step of a union member's property is the subject; das lowers it to the compound store the rule reads
+        m.i--   // nolint:PERF013 - the step of a union member's property is the subject; das lowers it to the compound store the rule reads
+        m.i++   // nolint:PERF013 - the step of a union member's property is the subject; das lowers it to the compound store the rule reads
         m.i *= 3
         t |> equal(m.i, 18)
         bump(unsafe(addr(m.i)))
         t |> equal(m.i, 118)
         var p = unsafe(addr(m))
-        p.i++
+        p.i++   // nolint:PERF013 - the step of a union member's property is the subject; das lowers it to the compound store the rule reads
         t |> equal(m.i, 119)
     }
     t |> run("a union reads through a let parameter and copies by value") @(t : T?) {

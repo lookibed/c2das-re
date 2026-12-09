@@ -54,7 +54,7 @@ def c_assert_fail(expr, file : uint8?; line : uint; func : uint8?) {
         if (slash != null) {
             program = reinterpret<uint8?>(slash) + 1
         }
-        if (program != null && deref(program) != uint8(0)) {
+        if (program != null && deref(program) != 0u8) {
             crt::fputs(program, err)
             crt::fputs(reinterpret<uint8?>(": "), err)
         }
