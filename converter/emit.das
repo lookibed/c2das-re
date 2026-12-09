@@ -1928,9 +1928,19 @@ def private emit_call(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) :
     let library = !empty(name) && !key_exists(em.prog.functions, called_name(x))
     let fixed_count = trailing_from(tu, x)
     let crt = name |> starts_with("crt::")
-    for (idx, arg in range(length(x.args)), x.args) {
-        let text = stored(em, emit_expr(em, tu, arg, loc), tu, arg.t).text
-        args |> push(call_argument(em, tu, arg, text, idx < fixed_count, library, crt))
+    var spelled : array<Em>
+    var ends : array<int>
+    for (arg in x.args) {
+        let start = length(em.pre)
+        let e = stored(em, emit_expr(em, tu, arg, loc), tu, arg.t)
+        if (length(em.pre) > start) {
+            hold_earlier(em, tu, x.args, arg, spelled, ends)
+        }
+        spelled |> push(e)
+        ends |> push(length(em.pre))
+    }
+    for (idx, arg, e in range(length(x.args)), x.args, spelled) {
+        args |> push(call_argument(em, tu, arg, e.text, idx < fixed_count, library, crt))
     }
     let ft = called_type(tu, x.fn)
     if (empty(name)) {
@@ -3033,15 +3043,19 @@ def private emit_binary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc)
         // das has no relation between two pointers: their addresses compare as `uint64`
         // (probes/test_pointer_compare.das), each operand without its pointer-to-pointer casts,
         // which keep the address
-        let a_bits = address_bits(em, emit_expr(em, tu, relation_operand(tu, x.a), loc))
+        let a = emit_expr(em, tu, relation_operand(tu, x.a), loc)
+        let a_end = length(em.pre)
         let b_bits = address_bits(em, emit_expr(em, tu, relation_operand(tu, x.b), loc))
+        let a_bits = address_bits(em, held_before(em, tu, x.a, x.b, a, a_end))
         return truth("{a_bits} {spelled}{OPERATOR_MARK} {b_bits}", prec)
     }
     var lhs = to_int(em, pointer_operand(em, tu, x.a, loc))
     if ((pointer_lhs || pointer_rhs) && (x.op == "add" || x.op == "sub")) {
         lhs = left_first(em, tu, x.a, x.b, lhs)
     }
+    let lhs_end = length(em.pre)
     var rhs = to_int(em, pointer_operand(em, tu, x.b, loc))
+    lhs = held_before(em, tu, x.a, x.b, lhs, lhs_end)
     if (relation) {
         return truth("{wrap(lhs, prec + 1)} {spelled}{OPERATOR_MARK} {wrap(rhs, prec + 1)}", prec)
     }
@@ -4599,12 +4613,39 @@ def private pointer_index_address(var em : Emitter; tu : CirTu; x : CirExpr; loc
 // temporary ahead, so clang's left-to-right order holds on every tier
 def private left_first(var em : Emitter; tu : CirTu; left, right : CirExpr const?; e : Em) : Em {
     let ordered = (acts(right) && !unchanged_by(em, tu, left, right)) || (acts(left) && !unchanged_by(em, tu, right, left))
-    if (!ordered || is_temp_name(em, e.text)) {
+    return !ordered || is_temp_name(em, e.text) ? e : held_at(em, tu, left, e, length(em.pre))
+}
+
+// earlier operand `x`, spelled `e` when `em.pre` held `mark` statements, once a later operand
+// `later` of the same call or operator has hoisted statements after them: those run ahead of the
+// whole statement, so `x` runs ahead of them into a temporary when it acts or reads what `later`
+// may change, as clang runs it first (`f(step(), &p[step()])`); a record value stays in place
+def private held_before(var em : Emitter; tu : CirTu; x, later : CirExpr const?; e : Em; mark : int) : Em {
+    if (length(em.pre) == mark || is_temp_name(em, e.text) || is_record(tu, x.t) || (!acts(x) && unchanged_by(em, tu, x, later))) {
         return e
     }
+    return held_at(em, tu, x, e, mark)
+}
+
+// the earlier arguments `spelled` of `args`, each spelled when `em.pre` held its `ends` count,
+// held ahead of the statements argument `later` hoisted (`held_before`), in C's order
+def private hold_earlier(var em : Emitter; tu : CirTu; args : array<CirExpr?>; later : CirExpr const?; var spelled : array<Em>; var ends : array<int>) {
+    for (j in range(length(spelled))) {
+        let before = length(em.pre)
+        spelled[j] = held_before(em, tu, args[j], later, spelled[j], ends[j])
+        if (length(em.pre) > before) {
+            for (m in range(j, length(ends))) {
+                ends[m]++
+            }
+        }
+    }
+}
+
+// `e`, the spelling of C expression `x`, bound to a temporary inserted at `at` in `em.pre`
+def private held_at(var em : Emitter; tu : CirTu; x : CirExpr const?; e : Em; at : int) : Em {
     let name = temp_name(em)
     // a `let` copy of a value holding a pointer takes a const pointee (F3)
-    em.pre |> push("{holds_data_pointer(tu, left.t) ? "var" : "let"} {name} = {e.text}")
+    em.pre |> push("{holds_data_pointer(tu, x.t) ? "var" : "let"} {name} = {e.text}", at)
     var held = e
     held.text = name
     held.prec = PREC_PRIMARY
