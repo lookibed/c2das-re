@@ -9,6 +9,7 @@ require ../c_defines.das
 require ../pp_eval.das
 require _preprocessed_headers
 require daslib/debugger
+require daslib/fio
 
 //! `frontend/c_grammar.das`'s unit entry `c_lr_unit` against `frontend/c_parser.das`'s `c_unit`:
 //! every literal unit input of `test_c_parse_unit.das`, read as text with `T` a typedef name or
@@ -590,6 +591,226 @@ def test_lr_unit_prefix_equals_rd(t : T?) {
     }
     to_log(LOG_INFO, "PREFIX-COUNT {length(rows) - differ}/{length(rows)} equal\n")
 }
+
+// units the end of input cuts right after a seam token - `(`, `{`, `[`, `,`, `=`, `:`, `?`, a type keyword, a
+// typedef name, a label, `case`, `default`, an attribute, `typeof(`, `_Alignas(`, `;` - in a for statement
+// with a statement expression, a record and an enum, an old-style definition, an asm goto, pointer attributes
+let private TRUNCATED_ROWS = fixed_array(
+    "typedef int T; void f(\n",
+    "typedef int T; void f(int n) \{ for (\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] = \{ [1] = (\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] = \{ [1] = (\{ L: 2; \}), 3 \}; n = n ? a[i] : (\n",
+    "typedef int T; void f(int n) \{\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] = \{\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] = \{ [1] = (\{\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] = \{ [\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] = \{ [1] = (\{ L: 2; \}), 3 \}; n = n ? a[\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] = \{ [1] = (\{ L: 2; \}),\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] =\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] = \{ [1] =\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] = \{ [1] = (\{ L: 2; \}), 3 \}; n =\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] = \{ [1] = (\{ L:\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] = \{ [1] = (\{ L: 2; \}), 3 \}; n = n ? a[i] :\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] = \{ [1] = (\{ L: 2; \}), 3 \}; n = n ?\n",
+    "typedef int\n",
+    "typedef int T; void f(int\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] = \{ [1] = (\{ L: 2; \}), 3 \}; n = n ? a[i] : (T\n",
+    "typedef int T;\n",
+    "typedef int T; void f(int n) \{ for (int i = 0;\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n;\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] = \{ [1] = (\{ L: 2;\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] = \{ [1] = (\{ L: 2; \}), 3 \};\n",
+    "typedef int T; void f(int n) \{ for (int i = 0; i < n; i++) \{ int a[3] = \{ [1] = (\{ L: 2; \}), 3 \}; n = n ? a[i] : (T)n;\n",
+    "struct S \{ int a : 3; union \{ int b; \}; \} s = \{ .a = 1 \}; enum E \{ A = sizeof(\n",
+    "struct S \{\n",
+    "struct S \{ int a : 3; union \{\n",
+    "struct S \{ int a : 3; union \{ int b; \}; \} s = \{\n",
+    "struct S \{ int a : 3; union \{ int b; \}; \} s = \{ .a = 1 \}; enum E \{\n",
+    "struct S \{ int a : 3; union \{ int b; \}; \} s = \{ .a = 1 \}; enum E \{ A = sizeof(int),\n",
+    "struct S \{ int a : 3; union \{ int b; \}; \} s = \{ .a = 1 \}; enum E \{ A = sizeof(int), B,\n",
+    "struct S \{ int a : 3; union \{ int b; \}; \} s =\n",
+    "struct S \{ int a : 3; union \{ int b; \}; \} s = \{ .a =\n",
+    "struct S \{ int a : 3; union \{ int b; \}; \} s = \{ .a = 1 \}; enum E \{ A =\n",
+    "struct S \{ int a :\n",
+    "struct S \{ int\n",
+    "struct S \{ int a : 3; union \{ int\n",
+    "struct S \{ int a : 3; union \{ int b; \}; \} s = \{ .a = 1 \}; enum E \{ A = sizeof(int\n",
+    "struct S \{ int a : 3;\n",
+    "struct S \{ int a : 3; union \{ int b;\n",
+    "struct S \{ int a : 3; union \{ int b; \};\n",
+    "struct S \{ int a : 3; union \{ int b; \}; \} s = \{ .a = 1 \};\n",
+    "struct S \{ int a : 3; union \{ int b; \}; \} s = \{ .a = 1 \}; enum E \{ A = sizeof(int), B, \};\n",
+    "int f(\n",
+    "int f(a, b) int a; char *b; \{\n",
+    "int f(a, b) int a; char *b; \{ lab:\n",
+    "int\n",
+    "int f(a, b) int\n",
+    "int f(a, b) int a;\n",
+    "int f(a, b) int a; char *b;\n",
+    "int f(a, b) int a; char *b; \{ lab: return a;\n",
+    "void g(\n",
+    "void g(void) \{ switch (\n",
+    "void g(void) \{ switch (1) \{ case 1: default: ; \} asm volatile goto (\n",
+    "void g(void) \{\n",
+    "void g(void) \{ switch (1) \{\n",
+    "void g(void) \{ switch (1) \{ case 1:\n",
+    "void g(void) \{ switch (1) \{ case 1: default:\n",
+    "void g(void) \{ switch (1) \{ case 1: default: ; \} asm volatile goto (\"\" :\n",
+    "void g(void) \{ switch (1) \{ case 1: default: ; \} asm volatile goto (\"\" ::\n",
+    "void g(void) \{ switch (1) \{ case 1: default: ; \} asm volatile goto (\"\" :::\n",
+    "void g(void) \{ switch (1) \{ case 1: default: ; \} asm volatile goto (\"\" :::: x); x:\n",
+    "void g(void) \{ switch (1) \{ case 1: default: ;\n",
+    "void g(void) \{ switch (1) \{ case 1: default: ; \} asm volatile goto (\"\" :::: x);\n",
+    "void g(void) \{ switch (1) \{ case 1: default: ; \} asm volatile goto (\"\" :::: x); x: ;\n",
+    "int * __attribute__(\n",
+    "int * __attribute__((\n",
+    "int * __attribute__((unused)) p = (\n",
+    "int * __attribute__((unused)) p = (int *)0, q[(\n",
+    "int * __attribute__((unused)) p = (int *)0, q[(2)] = \{ 1 \}; _Alignas(8) typeof(\n",
+    "int * __attribute__((unused)) p = (int *)0, q[(2)] = \{ 1 \}; _Alignas(8) typeof((\n",
+    "int * __attribute__((unused)) p = (int *)0, q[(2)] = \{\n",
+    "int * __attribute__((unused)) p = (int *)0, q[\n",
+    "int * __attribute__((unused)) p =\n",
+    "int * __attribute__((unused)) p = (int *)0, q[(2)] =\n",
+    "int * __attribute__((unused)) p = (int\n",
+    "int * __attribute__((unused)) p = (int *)0, q[(2)] = \{ 1 \};\n",
+    "int * __attribute__((unused)) p = (int *)0, q[(2)] = \{ 1 \}; _Alignas(8) typeof((p)) r;\n")
+
+// units across the adapter's seams, read through the preprocessor with the own headers: every `for`
+// header form, statement expressions, labels, pragmas, old-style definitions, enum and record bodies,
+// specifiers, abstract declarators, initializers, asm, `#embed`, a declaration across headers, pointer
+// attributes
+let private SEAM_SOURCES = fixed_array(
+    "typedef int T;\nint g(int);\nvoid f(void) \{\n  int s = 0;\n  for (int i = 0; i < 3; i++) s += i;\n  for (struct S \{ int a; \} s2 = \{1\}; s2.a < 3; s2.a++) s += s2.a;\n  for (typeof(s) y = 0; y < 2; y++) \{ s++; \}\n  for ((void)0;;) break;\n  for (;;) \{ break; \}\n  for (__extension__ int q = 1; q; q = 0) ;\n  for (__attribute__((unused)) int z = 0; z < 1; z++) ;\n  for (int w = (\{ int t = 2; t; \}); w < (\{ int u = 3; u; \}); w += (\{ 1; \})) s++;\n  for (int a = (\{ int r = 0; for (int b = 0; b < 2; b++) r += b; r; \}); a < 1; a++) ;\n  for (T t = 0; t < 1; t++) ;\n  for (T * p = 0; p; ) ;\n  for (s = 0, s++; s < 3; s++) ;\n  for (int (*fp)(int) = g; fp; fp = 0) ;\n  for (enum E \{ E1, E2, \} e = E1; e != E2; e++) ;\n  for (_Alignas(8) int al = 0; al; ) ;\n  for (static int st = 0; st; ) ;\n\}\n",
+    "typedef int T;\nint g(int);\nint a = sizeof((\{ int x = 1; x; \}));\nvoid f(int n) \{\n  int b = (\{ int x = 1; lab: x++; x; \});\n  int c[(\{ 3; \})];\n  int d = sizeof((\{ T t = 1; t; \}));\n  typeof((\{ int q = 1; q; \})) e = 0;\n  _Alignas((\{ 8; \})) int h = 0;\n  int i = (int)(\{ int z = 2; z; \});\n  int *j = (int[])\{ (\{ 1; \}), 2 \};\n  int k = (\{ int m = (\{ int o = 1; o; \}); m; \});\n  int l = (\{ switch (n) \{ case 1: (\{ 2; \}); default: ; \} 3; \});\n  int m2 = (\{ L1: ; L2: n; \});\n  int o = (\{ T T2; 1; \});\n  void h2(int p[(\{ 4; \})]);\n  int r = (\{ int s; s = 1; if (s) s = 2; else s = 3; s; \});\n  int u = (\{ ; \});\n  int v = (\{ __label__ lb; lb: 1; \});\n  int w = (\{ do n++; while (n < 2); n; \});\n\}\n",
+    "typedef int T;\nvoid f(int n) \{\n  if (n) L1: n++;\n  while (n) L2: n--;\n  for (;;) L3: break;\n  switch (n) case 1: n++;\n  switch (n) \{ case 1: case 2 ... 3: default: ; \}\n  if (n) ; else L4: n++;\n  do L5: n++; while (0);\n  \{ L6: \}\n  \{ n++; L7: ; \}\n  L8: __attribute__((unused)) n++;\n  L9: __attribute__((unused));\n  T: n++;\n  L10: int x = 1;\n  L11: \{ \}\n  switch (n) \{ default: L12: case 4: ; \}\n  goto L1;\n  L13: L14: L15: ;\n\}\n",
+    "#pragma pack(push, 1)\nstruct A \{\n#pragma pack(2)\n  char a;\n#pragma pack(4)\n  int b;\n#pragma pack()\n\};\n#pragma pack(pop)\n#pragma align(4)\n#pragma ms_struct on\nstruct B \{ char c; int d; \};\n#pragma ms_struct off\nvoid f(int n) \{\n#pragma pack(1)\n  int x = 0;\n  L1:\n#pragma pack(2)\n  x++;\n  for (int i = 0; i < 2; i++) \{\n#pragma pack(4)\n    x++;\n  \}\n  int y = (\{\n#pragma pack(1)\n    int z = 1; z; \});\n  \{\n    x++;\n#pragma pack(8)\n  \}\n  if (n)\n#pragma pack(1)\n    x++;\n#pragma clang loop unroll(enable)\n  for (int i = 0; i < 2; i++) x++;\n\}\nvoid g(void) \{\n#pragma STDC FP_CONTRACT ON\n  int q = 0;\n\}\nstruct C \{\n  int a;\n#pragma pack(1)\n\};\n",
+    "int f(a, b) int a; char *b; \{ return a; \}\nint g(a, b) int a __attribute__((unused)); register b; \{ return b; \}\nint h(a) int a; __attribute__((noinline)); \{ return a; \}\nint k(a, b, c) int a, b; double c; \{ return a + b; \}\nint m(x) struct S \{ int q; \} *x; \{ return x->q; \}\nint n(x) int x[]; \{ return x[0]; \}\n",
+    "enum E1 \{ A, B, C, \};\nenum __attribute__((packed)) E2 \{ D = 1, E __attribute__((deprecated)) = 2, F \};\nenum E3 \{ G = sizeof(enum \{ H, I \}), J = sizeof(struct \{ int a; \}) \};\nenum E4 \{ K = (int)\{ 3 \}, L = (\{ 4; \}) \};\nint x = sizeof(enum E5 \{ M, N, \});\nenum E6 \{ O = 1 ? 2 : 3, P = (char)4, Q = sizeof(int[2]) \};\n",
+    "struct A \{ int a : 3, : 0, b : 4; unsigned c : 1; \};\nstruct B \{ struct \{ int x; \}; union \{ int y; float z; \}; int w; \};\nstruct C \{ _Static_assert(1, \"x\"); int a; \};\nstruct D \{ int a; int b \};\nstruct E \{ int a __attribute__((aligned(8))); char *__attribute__((unused)) p; \};\nstruct F \{ int (*fp)(int); int arr[sizeof(struct \{ char c; \})]; \};\nstruct G \{ struct H \{ int q; \} h; enum \{ K1, K2 \} k; \};\nstruct I \{ int a; ; int b; \};\n",
+    "typedef int T;\nint x;\ntypeof(x) a;\ntypeof((x)) b;\ntypeof(((x))) c;\ntypeof(int (*)(int)) d;\n__typeof__(typeof(x)) e;\n_Alignas(8) int f;\n_Alignas(int) int g2;\n_Alignas((8)) int h;\n_Atomic int i;\n_Atomic(int) j;\nint * __attribute__((aligned(8))) k;\nint * const __attribute__((unused)) * volatile l;\nint (* __attribute__((unused)) m)(void);\ntypeof(T) n;\ntypeof(sizeof(int)) o;\n",
+    "#include <stdarg.h>\n#include <stddef.h>\nstruct S \{ int a; int b[3]; \};\nint (*fpf(int))(int);\nint (*(*fpp)(int))(int);\nvoid f(int n, ...) \{\n  va_list ap;\n  va_start(ap, n);\n  int x = va_arg(ap, int);\n  int (*q)(int) = va_arg(ap, int (*)(int));\n  va_end(ap);\n  int y = (int)(long)(char *)0;\n  int z = sizeof(int (*)[3]);\n  int w = sizeof(int (*(*)(int))(int));\n  size_t o = offsetof(struct S, b[1]);\n  int g = _Generic(n, int : 1, int (*)(int) : 2, default : 3);\n  int t = __builtin_types_compatible_p(int (*)(void), int (*)());\n  int u = (int (*)(int))0 != 0;\n  void *v = (void *)(int (*[2])(int))\{ 0, 0 \};\n\}\n",
+    "int a[10] = \{ [0 ... 3] = 1, [5] = 2, 3 \};\nstruct S \{ int x, y; struct \{ int p; \} q; \} s = \{ .x = 1, y: 2, .q.p = 3 \};\nstruct S s2 = \{ x: 1, .q = \{ p: 4 \} \};\nint b[] = \{ [1] = 1, [2 ... 4] = \{ 2 \} \};\nstruct S s3[2] = \{ [0].x = 1, [1] = \{ .y = 2 \} \};\nint c = \{ 3 \};\n",
+    "__asm__(\"nop\");\nasm(\".globl x\");\nint f(int a) \{\n  int r;\n  __asm__ volatile (\"mov %1, %0\" : \"=r\"(r) : \"r\"(a) : \"memory\");\n  asm inline (\"nop\");\n  asm goto (\"jmp %l0\" : : : : out);\n  asm volatile goto (\"jmp %l0\" :::: out);\n  asm (\"\" : : \"r\"((\{ a; \})));\nout:\n  return r;\n\}\nint g asm(\"gg\") = 1;\n",
+    "unsigned char a[] = \{\n#embed \"f12_data.bin\"\n\};\nunsigned char b[] = \{ 1,\n#embed \"f12_data.bin\"\n, 2 \};\nint n = sizeof((unsigned char[])\{\n#embed \"f12_data.bin\"\n\});\n",
+    "#include \"f13_inc.h\"\n  int b; \};\nint x = \n#include \"f13_val.h\"\n;\nint y = 1 +\n#include \"f13_bad.h\"\n",
+    "int * __attribute__((unused)) a, * __attribute__((aligned(8))) const b;\nvoid f(int * __attribute__((unused)) p, char ** __attribute__((unused)) * q);\nint (* __attribute__((noinline)) * r)(void);\ntypedef int * __attribute__((unused)) TP;\nvoid g(void) \{ int x = sizeof(int * __attribute__((unused))); int * __attribute__((unused)) y = 0; \}\n")
+
+// a `#pragma pack` between the specifiers of a type name: in `sizeof`, a cast, `typeof`, `_Generic`,
+// `_Alignof`, `va_arg`, a compound literal, parameters and `__builtin_types_compatible_p`
+let private PACK_ROWS = fixed_array(
+    "int c = sizeof(const\n#pragma pack(4)\nint);\n",
+    "long d = (unsigned\n#pragma pack()\nlong)3;\n",
+    "void f(void) \{ int a = (int)sizeof(unsigned\n#pragma pack(1)\nint); \}\n",
+    "int x;\ntypeof(const\n#pragma pack(1)\nint) y;\n",
+    "void f(int n) \{ int (*p)[2] = (int (*)[2])0; unsigned long z = (unsigned\n#pragma pack(1)\nlong)n; \}\n",
+    "int g = _Generic(1, const\n#pragma pack(1)\nint: 1, default: 2);\n",
+    "int a = _Alignof(const\n#pragma pack(2)\nint);\n",
+    "void f(int n, ...) \{ __builtin_va_list ap; __builtin_va_start(ap, n); unsigned v = __builtin_va_arg(ap, unsigned\n#pragma pack(1)\nint); __builtin_va_end(ap); \}\n",
+    "int *c = (const\n#pragma pack(1)\nint[])\{ 1, 2 \};\n",
+    "void h(const\n#pragma pack(1)\nint);\nvoid k(int (*)(unsigned\n#pragma pack()\nlong));\n",
+    "int z = __builtin_types_compatible_p(unsigned\n#pragma pack(1)\nint, unsigned);\n")
+
+// units whose error stands in a file other than the unit's first token's: an identifier list in a
+// header refused, an error in a header after a record opened in another, a cut in a header
+let private CROSS_FILE_ROWS = fixed_array(
+    "#include \"idl.h\"\n;\n",
+    "#include \"m_open.h\"\n  int b;\n#include \"m_bad.h\"\n\};\n",
+    "#include \"m_open.h\"\n  int b @\n\};\n",
+    "int y =\n#include \"m_cut.h\"\n",
+    "#include \"m_cut.h\"\n2;\nint z = @;\n",
+    "#include \"m_bad.h\"\n",
+    "#include \"m_open.h\"\n")
+
+// units the end of input cuts right after an array declarator's `[` or a prefix operator
+let private UNARY_CUTS = fixed_array(
+    "void f(int n) \{ int a[",
+    "int x = -",
+    "int x = !",
+    "int x = ~",
+    "int x = * &",
+    "void f(int *p) \{ *",
+    "void f(int n) \{ n = ++",
+    "void f(int n) \{ int b[n][",
+    "int x = (int)-")
+
+// the files the seam, pack and cross-file units include
+let private SEAM_HEADERS = fixed_array(
+    ("f13_bad.h", "int int\n"),
+    ("f13_inc.h", "struct Hdr \{ int a;\n"),
+    ("f13_val.h", "42\n"),
+    ("f12_data.bin", "ABC"),
+    ("idl.h", "int x, f(a)\n"),
+    ("idp.h", "int (*g)(b)\n"),
+    ("m_bad.h", "int a b;\n"),
+    ("m_cut.h", "int q = 1 +\n"),
+    ("m_open.h", "struct M \{\n"))
+// every seam row: the truncated rows, parentheses, blocks and statement expressions nested to around
+// the nesting bound, the seam sources, the pack, cross-file and unary-cut rows
+def private seam_rows() : array<string> {
+    var rows : array<string>
+    rows |> reserve(length(TRUNCATED_ROWS) + 12 + length(SEAM_SOURCES) + length(PACK_ROWS) + length(CROSS_FILE_ROWS) + length(UNARY_CUTS))
+    rows |> push_from(TRUNCATED_ROWS)
+    for (n in fixed_array(250, 255)) {
+        rows |> push("int x = {repeat("(", n)}1{repeat(")", n)};\n")
+    }
+    for (n in fixed_array(250, 255, 256, 257, 300)) {
+        rows |> push("void f(void) {repeat("\{", n)}{repeat("\}", n)}\n")
+        rows |> push("int y = {repeat("(\{", n)}1;{repeat("\})", n)};\n")
+    }
+    rows |> push_from(SEAM_SOURCES)
+    rows |> push_from(PACK_ROWS)
+    rows |> push_from(CROSS_FILE_ROWS)
+    rows |> push_from(UNARY_CUTS)
+    return <- rows
+}
+
+// the memory files of a seam unit, any other path read from the disk: the own headers
+class private SeamProvider : PpMemoryProvider {
+    def override exists(path : string) : bool => key_exists(files, identity(path)) || stat(path).is_reg
+    def override read(path : string; var bytes : array<uint8>) : bool {
+        return pp_read_file(path, bytes) if (!key_exists(files, identity(path)))
+        return PpMemoryProvider`read(self, path, bytes)
+    }
+}
+
+// the seam unit `text` read as `main.c` beside the seam headers through the preprocessor with the
+// linux predefines and the own headers, by the RD parser or the LR grammar: the unit, then after an
+// error the prefix re-read by the same parser, each with the typedef-name table and the side tables
+def private seam_reading(text : string; predefines : array<string>; lr : bool) : string {
+    var mem = new SeamProvider()
+    for (h in SEAM_HEADERS) {
+        mem->add(h._0, h._1)
+    }
+    mem->add("main.c", text)
+    var p : CParser
+    c_parser_open_source(p, mem, "main.c", predefines, [own_include_dir()], false, -1l, features_path("linux"), 0)
+    let u = lr ? c_lr_unit_of(p) : c_unit(p)
+    return c_reading_dump(p, u, false) $(var q) => lr ? c_lr_unit_of(q) : c_unit(q)
+}
+
+[test(description = "units across the adapter's seams read through the preprocessor - for headers, statement expressions, labels, pragmas, old-style definitions, enum and record bodies, abstract declarators, asm, `#embed`, declarations and errors across headers, a `#pragma pack` between a type name's specifiers, cuts after each seam token and after a prefix operator, nesting around the bound: the LR reading, its prefix re-read, the error's file, text and place and the side tables equal the RD parser's")]
+def test_lr_seam_rows_equal_rd(t : T?) {
+    var error = ""
+    let predefines <- read_predefined(predefined_path("linux"), error)
+    t |> success(empty(error), error)
+    var inscope rows <- seam_rows()
+    var differ = 0
+    for (text in rows) {
+        let rd = seam_reading(text, predefines, false)
+        let lr = seam_reading(text, predefines, true)
+        if (rd != lr) {
+            differ++
+            to_log(LOG_INFO, "SEAM-DIFF {replace(slice(text, 0, 200), "\n", "\\n")}\n  rd: {replace(rd, "\n", " | ")}\n  lr: {replace(lr, "\n", " | ")}\n")
+        }
+        t |> success(rd == lr, "{text}\n  rd: {rd}\n  lr: {lr}")
+    }
+    to_log(LOG_INFO, "SEAM-COUNT {length(rows) - differ}/{length(rows)} equal\n")
+}
+
 
 // the scan's instrumentation key: the agent folds a token only for `c_lr_scan`'s exits
 let private STREAM_SCAN = 0x5ca9ul
