@@ -287,6 +287,15 @@ def enter_working_folder(cwd : string) : string {
     return back
 }
 
+//! The working folder `cwd` left for `back`, the folder `enter_working_folder` returned, and the
+//! daslang caches the run's programs kept under it (`<cwd>/.cache`) removed: its samples share
+//! them, and a later run starts over.
+[arch(at="ARCHITECTURE_PROJECTS.md#projects")]
+def leave_working_folder(back, cwd : string) {
+    chdir(back)
+    rmdir_rec(path_join(cwd, ".cache"))
+}
+
 //! The clang arguments of `p`: the C standard, each include folder, each define, `clang_extra`.
 def clang_args(p : Project) : array<string> {
     var args <- ["-std={p.c_std}"]
@@ -870,7 +879,8 @@ def project_entry(p : Project; bin, work_dir : string; samples : int; stamps : S
     let ours_das = ours_module(p, p.tu, path_join(work, "ours"), p.units, true, ours_refusal, ours_files)
     let rust_das = rust_module(p, bin, p.tu, path_join(work, "rust"), p.units, rust_refusal, rust_files)
     let bench = samples > 0 ? bench_modules(p, bin, work) : BenchModules()
-    let back = enter_working_folder(path_join(work, "cwd"))
+    let cwd = path_join(work, "cwd")
+    let back = enter_working_folder(cwd)
     if (empty(native.reason)) {
         native = run_judged(guarded([native_bin, args[0]], address_space), p.expected, limits.sample)
         native.status = native.status == "pass" ? "pass" : "native"
@@ -879,7 +889,7 @@ def project_entry(p : Project; bin, work_dir : string; samples : int; stamps : S
     let ours_lanes <- side_lanes(ours_das, empty(no_oracle) ? ours_refusal : no_oracle, path_join(work, "ours_run"), modules, args, p.expected, limits)
     let rust_lanes <- side_lanes(rust_das, empty(no_oracle) ? rust_refusal : no_oracle, path_join(work, "rust_run"), no_modules, args, p.expected, limits)
     let speed = project_speed(p, work, bench, modules, args, ours_lanes, rust_lanes, samples, limits)
-    chdir(back)
+    leave_working_folder(back, cwd)
     if (bench.has) {
         let plan = BenchPlan(modules = bench, ours_lanes <- {for (lane in DAS_LANES); lane => ours_lanes?[lane]?.status ?? ""}, rust_lanes <- {for (lane in DAS_LANES); lane => rust_lanes?[lane]?.status ?? ""})
         fwrite(path_join(work, BENCH_PLAN), write_json(JV(plan)) + "\n")
@@ -946,9 +956,10 @@ def project_bench(p : Project; work_dir : string; samples : int; stamps : Stamps
     let limits = LaneLimits(sample = COMPARE_LIMITS.sample, build = COMPARE_LIMITS.build, address_space = address_space)
     let modules <- [for (d in CONVERTED_MODULES); absolute_path(d)]
     let args <- [absolute_path(project_path(p, p.fixture))]
-    let back = enter_working_folder(path_join(work, "cwd"))
+    let cwd = path_join(work, "cwd")
+    let back = enter_working_folder(cwd)
     var speed = project_speed(p, work, plan.modules, modules, args, ours_lanes, rust_lanes, samples, limits)
-    chdir(back)
+    leave_working_folder(back, cwd)
     (entry.value as _object)["speed"] = speed
     (entry.value as _object)["samples"] = JV(samples)
     (entry.value as _object)["spread_rule"] = JV(spread_rule_of(samples))

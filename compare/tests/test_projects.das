@@ -552,18 +552,23 @@ def private binary_stamps(work : string) : string {
 
 [test]
 def test_working_folder(t : T?) {
-    t |> run("a path made absolute, and a working folder made and entered, the one before returned") @(t : T?) {
+    t |> run("a path made absolute, and a working folder made and entered, the one before returned; left, its daslang cache goes and the rest stays") @(t : T?) {
         t |> equal(absolute_path("/a/b"), "/a/b")
         t |> equal(absolute_path("a/b"), path_join(getcwd(), "a/b"))
         t |> with_scratch("cmp_projects_cwd") $(dir) {
             let before = getcwd()
-            let back = enter_working_folder(path_join(dir, "new/cwd"))
+            let cwd = path_join(dir, "new/cwd")
+            let back = enter_working_folder(cwd)
             let inside = getcwd()
             fwrite("mark", "x")
-            chdir(back)
+            mkdir_rec(".cache/daslang/module_cache")
+            fwrite(".cache/daslang/module_cache/m-0.dascache", "x")
+            leave_working_folder(back, cwd)
+            t |> equal(getcwd(), before)
             t |> equal(back, before)
-            t |> equal(inside, path_join(dir, "new/cwd"))
-            t |> success(fexist(path_join(dir, "new/cwd/mark")))
+            t |> equal(inside, cwd)
+            t |> success(fexist(path_join(cwd, "mark")))
+            t |> equal(stat(path_join(cwd, ".cache")).is_valid, false)
         }
     }
     t |> run("every program of a project, native and each lane of both sides, runs in <work>/cwd, judged on its stdout") @(t : T?) {
@@ -587,6 +592,7 @@ def test_working_folder(t : T?) {
             t |> equal(entry?["speed"]?["native"]?["decode"]?["time"] ?? 0.0lf, 0.000006lf)
             t |> success(fexist(path_join(dir, "work/cwd/c_mark")) && fexist(path_join(dir, "work/cwd/das_mark")))
             t |> success(!fexist("c_mark") && !fexist("das_mark"))
+            t |> equal(stat(path_join(dir, "work/cwd/.cache")).is_valid, false)
             // --bench-only: the bench timed again over the work folder, nothing converted or built,
             // with the sources and the translator gone and every binary as the timed run left it
             let before = binary_stamps(path_join(dir, "work"))
