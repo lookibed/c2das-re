@@ -1071,9 +1071,9 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
                 break
             }
             let d = declarator(p, CDeclarator.EITHER)
-            array_context(p, d, true)
             c_declare(p, c_declarator_name(p.ast, d), CBinding.ORDINARY)
             let attrs = attributes(p)
+            array_context(p, d, true)
             c_append(p.ast, list, node(p, CNode.PARAM, at, 0, specs, d, attrs))
             break if (!accept(p, CTok.COMMA) || closes_at_end(p, CTok.RPAREN))
         }

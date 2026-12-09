@@ -328,6 +328,9 @@ def test_declarator_contexts(t : T?) {
         ("int a[static 3];", "t.c:1:6: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"),
         ("void f(int a[3][const 3]);", "t.c:1:16: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"),
         ("void f(int (*a)[const 3]);", "t.c:1:16: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"),
+        // clang 22.1.8 reads a parameter's attributes before it checks the declarator's arrays
+        ("void f(int a[3][const 3] __attribute__((aligned(4 +))));", "t.c:1:52: expected an expression, got ')'"),
+        ("void f(int a[3][const 3] __attribute__((aligned(4))));", "t.c:1:16: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"),
         // clang refuses, probe: r126 d1-d4 (clang 22.1.8 -fsyntax-only)
         ("int a[*];", "t.c:1:6: star modifier used outside of function prototype"),
         ("typedef int T[*];", "t.c:1:14: star modifier used outside of function prototype"),
