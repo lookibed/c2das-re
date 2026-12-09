@@ -63,9 +63,15 @@ pointer, `reinterpret<int?>(p) + i` for `&(*p)[i]`, `reinterpret<int?>(p + j) + 
 `reinterpret<int?>(p)` for `int *q = *p` (`pointed_array_decay`), so a null `p` gives the offset as
 clang's build does, where `addr((*p)[0])` panics (`converter/tests/fixtures/pointed_array_address.c`);
 reading an element keeps das's index. The interpreter evaluates the operands of a das pointer sum or
-difference right first: when both of C's operands have an effect, the left one is held in a
-temporary ahead (`left_first`), so `&base()[idx()]`, `base() + idx()` and `idx() + base()` run left
-first on every tier, as clang runs them. A `return` of a pointer sum (`p + n`, `&p[i]`, the decay of
+difference right first, the JIT, `-exe` and AOT left first, and C's `n + p` is das's `p + n`, so
+neither tier keeps C's order by itself: when one of C's operands has an effect (a call, `va_arg`,
+an assignment, a step, a comma, a volatile read) and the other is not a constant, an array's or a
+function's address, or a local or parameter whose address the function never takes and the first
+does not assign, C's left operand is held in a temporary ahead (`left_first`). `&p[step()]`,
+`base() + k`, `k + base()` and `&base()[idx()]` run left first on every tier, as clang runs them,
+and `lp + step()` of such a local `lp` keeps its spelling (`converter/tests/fixtures/pointer_operand_order.c`).
+A reversed subscript `i[p]` reaches the emitter as `p[i]`: the C-IR index node does not say which
+operand C wrote first, so its operands are held in `p[i]`'s order. A `return` of a pointer sum (`p + n`, `&p[i]`, the decay of
 `p[j]` of a pointer to an array) returns a variable holding it: a TEMPORARY workaround for
 lookibed/daScript#64, removed when that issue is fixed: daslang's interpreter runs a body that is one
 `return` as a fast call whose caller reads the returned expression's node directly, and the pointer

@@ -106,6 +106,33 @@ def test_pointer_sum_order(t : T?) {
 }
 
 [test]
+def test_pointer_operand_order(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_pointer_operand_order", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/pointer_operand_order.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    t |> equal(native.output, "addr-index 2\nret-addr-index 2\naddr-index-sub 1\naddr-index-neg 4\naddr-base 4\naddr-top-neg 5\nsum 2\nret-sum 2\nsum-base 4\nsum-rev 2\nsub 4\nret-sub 4\nsub-top 5\ndiff 4\ndiff-p -1\nlocal-left 2\nconst-left-rev 2\nlocal-right 2\n")
+    let res <- convert("{FIXTURES}/pointer_operand_order.c", path_join(work_root, "out"), "linux", "", "")
+    t |> equal(res.error, "")
+    let text = res.das_text
+    t |> run("of one operand with an effect and one that reads what it writes, C's left one is held first") @(t : T?) {
+        for (held in ["var _t0 = pointer_operand_order__p\n", " = pointer_operand_order__base()\n", " = pointer_operand_order__top()\n", " = pointer_operand_order__k\n"]) {
+            t |> equal(text |> contains(held), true, held)
+        }
+        t |> equal(text |> contains("pointer_operand_order__p + pointer_operand_order__step()"), false, text)
+        t |> equal(text |> contains("pointer_operand_order__base() + pointer_operand_order__k"), false, text)
+    }
+    t |> run("a local whose address is never taken and a constant stay in place") @(t : T?) {
+        for (kept in ["lp + pointer_operand_order__step()", "pointer_operand_order__base() + 1", "pointer_operand_order__base() + n"]) {
+            t |> equal(text |> contains(kept), true, kept)
+        }
+    }
+    prints_native(t, res.das_path, work_root, native.output)
+    rmdir_rec(work_root)
+}
+
+[test]
 def test_pointed_array_address(t : T?) {
     var dir_error : string
     let work_root = create_temp_directory("c2das_pointed_array_address", dir_error)

@@ -4592,11 +4592,14 @@ def private pointer_index_address(var em : Emitter; tu : CirTu; x : CirExpr; loc
     return unsafe_value(em, "{wrap(base, PREC_ADD)} + {wrap(i, PREC_ADD + 1)}", PREC_ADD)
 }
 
-// emitted operand `e` of C's left operand `left` of a das pointer sum or difference, whose
-// operands the interpreter evaluates right first: when `left` and `right` both have an effect,
-// `e` lands in a temporary ahead, so clang's left-to-right order holds on every tier
+// emitted operand `e` of C's left operand `left` of a das pointer sum or difference, `right` C's
+// right one: the interpreter evaluates a das pointer sum's right operand first, the JIT, `-exe`
+// and AOT its left, which is C's right in `n + p` (`pointer_arithmetic` commutes it). When one
+// operand acts (`acts`) and the other may read what that changes (`unchanged_by`), `e` lands in a
+// temporary ahead, so clang's left-to-right order holds on every tier
 def private left_first(var em : Emitter; tu : CirTu; left, right : CirExpr const?; e : Em) : Em {
-    if ((!has_effects(left) && !reads_volatile(left)) || (!has_effects(right) && !reads_volatile(right)) || is_temp_name(em, e.text)) {
+    let ordered = (acts(right) && !unchanged_by(em, tu, left, right)) || (acts(left) && !unchanged_by(em, tu, right, left))
+    if (!ordered || is_temp_name(em, e.text)) {
         return e
     }
     let name = temp_name(em)
@@ -4607,6 +4610,48 @@ def private left_first(var em : Emitter; tu : CirTu; left, right : CirExpr const
     held.prec = PREC_PRIMARY
     held.inverse = ""
     return held
+}
+
+// whether evaluating `x` has an effect (`has_effects`: a call, `va_arg`, an assignment, a step, a
+// comma) or reads a volatile object (`reads_volatile`)
+def private acts(x : CirExpr const?) : bool => has_effects(x) || reads_volatile(x)
+
+// whether no effect of `other` changes the value of `x`: `x` reads only constants
+// (`is_constant_tree`), the address of an array object or of a function, and locals or parameters
+// whose address the function never takes (`Emitter.addressed`, `Emitter.pointed`) and that `other`
+// itself does not assign or step
+def private unchanged_by(em : Emitter; tu : CirTu; x, other : CirExpr const?) : bool {
+    if (x == null || is_constant_tree(tu, x)) {
+        return true
+    }
+    if (x.e == "cast") {
+        let decay = x.cast_kind == "ArrayToPointerDecay" || x.cast_kind == "FunctionToPointerDecay"
+        return decay ? x.a.e == "ref" : unchanged_by(em, tu, x.a, other)
+    }
+    if (x.e == "ref") {
+        return unaddressed_local(em, x) && !writes_name(other, x.name)
+    }
+    if (x.e == "un") {
+        return (x.op == "neg" || x.op == "plus" || x.op == "not" || x.op == "bnot") && unchanged_by(em, tu, x.a, other)
+    }
+    return x.e == "bin" && unchanged_by(em, tu, x.a, other) && unchanged_by(em, tu, x.b, other)
+}
+
+// whether reference `x` names a non-volatile local or parameter of the function being emitted
+// whose address it never takes, which no call can change
+def private unaddressed_local(em : Emitter; x : CirExpr const?) : bool =>
+    !x.vol && key_exists(em.fold_scope.locals, x.name) && !key_exists(em.prog.global_names, x.name) && !key_exists(em.addressed, x.name) && !key_exists(em.pointed, x.name)
+
+// whether `x` assigns or steps the variable `name` itself
+def private writes_name(x : CirExpr const?; name : string) : bool {
+    var found = false
+    each_subexpr(x) $(sub) {
+        if (sub.e == "assign" || (sub.e == "un" && is_step(sub.op))) {
+            let root = below_casts(sub.a)
+            found = found || (root != null && root.e == "ref" && root.name == name)
+        }
+    }
+    return found
 }
 
 // `a.f`, and `p.f` for `p->f` and `(*p).f` alike: das reads a field through a pointer
