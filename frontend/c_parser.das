@@ -453,8 +453,8 @@ def private attribute(var p : CParser) : int {
     return node(p, CNode.ATTRIBUTE, at, 0, at, last)
 }
 
-//! whether token `t` is spelled `word`, read in place
-def private spells(unit : CUnit; t : int; word : string) : bool {
+//! Whether token `t` is spelled `word`, read in place.
+def c_spells(unit : CUnit; t : int; word : string) : bool {
     let span = c_span(unit, t)
     return false if (span.len != length(word))
     var same = true
@@ -473,7 +473,7 @@ def private attribute_values_read(var p : CParser; first, last : int) : bool {
     var depth = 0
     for (t in range(first, last)) {
         let k = p.unit.toks[t].kind
-        if (depth == 0 && (spells(p.unit, t, "aligned") || spells(p.unit, t, "__aligned__") || spells(p.unit, t, "vector_size") || spells(p.unit, t, "__vector_size__")) && t + 2 < last && p.unit.toks[t + 1].kind == int(CTok.LPAREN) && p.unit.toks[t + 2].kind != int(CTok.RPAREN)) {
+        if (depth == 0 && (c_spells(p.unit, t, "aligned") || c_spells(p.unit, t, "__aligned__") || c_spells(p.unit, t, "vector_size") || c_spells(p.unit, t, "__vector_size__")) && t + 2 < last && p.unit.toks[t + 1].kind == int(CTok.LPAREN) && p.unit.toks[t + 2].kind != int(CTok.RPAREN)) {
             p.pos = t + 2
             let n = c_assignment(p)
             return false if (p.failed)

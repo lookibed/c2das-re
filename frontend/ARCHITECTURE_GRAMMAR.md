@@ -112,6 +112,9 @@ statement grammar reads its items (`ARCHITECTURE_GRAMMAR_STMTS.md#c-lr-statement
 An attribute is read whole (`read_attribute`); one that fails stops the lexer with the RD parser's
 error, text and place unchanged. An entry's lead terminal (`CONST_START`, `ASSIGN_START`) is returned before the first token.
 
+`CLrLexer.file` is the name of the scanned token's file, which the driver's error text carries; the
+scan looks the name up only when the token's file differs from the last one's (`file_seen`).
+
 ## The grammar {#c-lr-grammar}
 
 One rule level per C11 6.5 binding level - `expr`, `assign`, `cond`, `lor` down to `mul`, `cast`,

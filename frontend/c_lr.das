@@ -246,6 +246,7 @@ struct CLrLexer {
     failed : bool
     err : string
     file : string
+    file_seen : int     //!< one past the id of the file `file` names, 0 before the first scan
     lead : int
     nest : array<CLrBracket>
     slot : CLrSlot
@@ -673,9 +674,6 @@ let private ATTR_TYPE_ARGS <- {
     "sycl_kernel_entry_point", "vec_type_hint"
 }
 
-//! whether token `t` is spelled `word`
-def private spells(unit : CUnit; t : int; word : string) : bool => c_spelling(unit, t) == word
-
 //! the `(` at token `first` is balanced before the end of input
 def private closes_before_end(cp : CParser; first : int) : bool {
     var depth = 0
@@ -798,7 +796,7 @@ def private attribute_values_read(var cp : CParser; first, last : int) : bool {
     var depth = 0
     for (t in range(first, last)) {
         let k = cp.unit.toks[t].kind
-        if (depth == 0 && (spells(cp.unit, t, "aligned") || spells(cp.unit, t, "__aligned__") || spells(cp.unit, t, "vector_size") || spells(cp.unit, t, "__vector_size__")) && t + 2 < last && cp.unit.toks[t + 1].kind == int(CTok.LPAREN) && cp.unit.toks[t + 2].kind != int(CTok.RPAREN)) {
+        if (depth == 0 && (c_spells(cp.unit, t, "aligned") || c_spells(cp.unit, t, "__aligned__") || c_spells(cp.unit, t, "vector_size") || c_spells(cp.unit, t, "__vector_size__")) && t + 2 < last && cp.unit.toks[t + 1].kind == int(CTok.LPAREN) && cp.unit.toks[t + 2].kind != int(CTok.RPAREN)) {
             cp.pos = t + 2
             let n = invoke(c_lr_assignment_at, cp)
             return false if (cp.failed)
@@ -2109,7 +2107,10 @@ def c_lr_scan(var lx : CLrLexer) : bool {
     pass_packs(lx)
     let t = lx.cp.pos
     let tk = lx.cp.unit.toks[t]
-    lx.file = c_file_name(lx.cp.unit, tk.file)
+    if (tk.file + 1 != lx.file_seen) {
+        lx.file_seen = tk.file + 1
+        lx.file = c_file_name(lx.cp.unit, tk.file)
+    }
     lx.line = tk.line
     lx.col = tk.col
     var more = false
