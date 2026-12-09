@@ -2539,6 +2539,17 @@ def private in_cast(lx : CLrLexer) : bool {
 //! the closers a prefix's end stands for, in the order the expected set is searched
 let private PREFIX_CLOSERS = fixed_array(("RPAREN", int(CTok.RPAREN)), ("RBRACKET", int(CTok.RBRACKET)), ("RBRACE", int(CTok.RBRACE)), ("SEMI", int(CTok.SEMI)))
 
+//! the closer a prefix's end stands for at the start of a `for` header's condition or step, which the
+//! RD parser leaves empty there (`closes_at_end`) - its first clause takes a cut operand instead; -1
+//! elsewhere
+def private for_clause_closer(lx : CLrLexer; names : table<string; bool>) : int {
+    return -1 if (empty(lx.frames) || !key_exists(names, "IDENTIFIER") || key_exists(names, "DECL_START"))
+    let f = lx.frames[length(lx.frames) - 1]
+    return -1 if (f.kind != int(CTok.FOR) || f.state != CLrFrameState.HEAD || length(lx.nest) != f.level + 1)
+    return int(CTok.SEMI) if (key_exists(names, "SEMI"))
+    return key_exists(names, "RPAREN") ? int(CTok.RPAREN) : -1
+}
+
 //! the kind the end of a prefix is read as where the expected set `names` refuses it, as the RD
 //! parser closes the construct there: a parameter list after its `,` (`END_RPAREN`), a conditional
 //! after its `?` (`END_CUT`), else an operand where one is expected and no unary operator wants it -
@@ -2553,6 +2564,8 @@ def private prefix_closer(lx : CLrLexer; names : table<string; bool>) : int {
     return int(CLrTok.END_CUT) if (key_exists(names, "END_CUT"))
     return int(CTok.RBRACE) if (key_exists(names, "RBRACE") && key_exists(names, "RETURN"))
     return int(CTok.SEMI) if (key_exists(names, "RETURN"))
+    let clause = for_clause_closer(lx, names)
+    return clause if (clause >= 0)
     if (key_exists(names, "IDENTIFIER") && key_exists(names, "INT_CONSTANT")) {
         return lx.unary_end || in_cast(lx) ? -1 : int(CLrTok.END_OPERAND)
     }

@@ -485,6 +485,42 @@ let private KR_ROWS = fixed_array(
     "int f(a) int a, b, c", "int f(a) const int b", "int f(a) int a; int *", "int f(a) long long b",
     "int f(a) int a, *c;", "int f(a) int * volatile", "int f(a) int a, * const")
 
+// units refused in a grammar action - a loop's conflicting hints, a for declaration's storage class,
+// asm literals, qualifiers and sections, string concatenation, array declarators in type names and
+// parameters, a parameter's attributes - each with a declaration after it, and units whose error
+// cuts a for statement's header at each of its clauses
+let private REFUSAL_ROWS = fixed_array(
+
+    "int f(int n) \{\n#pragma clang loop unroll(enable) unroll(full)\n    while (n) n--;\n    return n;\n\}\nint g;\n",
+    "int f(int n) \{\n#pragma clang loop unroll(enable) unroll(full)\n    do n--; while (n);\n    return n;\n\}\nint g;\n",
+    "int f(int n) \{\n#pragma clang loop unroll(enable) unroll(full)\n    for (; n; ) n--;\n    return n;\n\}\nint g;\n",
+    "int f(int n) \{\n#pragma clang loop unroll(enable) unroll(full)\n    for (int i = 0; i < n; i++) n--;\n    return n;\n\}\nint g;\n",
+    "int f(int n) \{\n    for (static int i = 0; i < n; i++) n--;\n    return n;\n\}\nint g;\n",
+    "void f(void) \{\n    asm (L\"nop\");\n\}\nint g;\n",
+    "void f(void) \{\n    asm volatile volatile (\"nop\");\n\}\nint g;\n",
+    "void f(void) \{\n    asm goto (\"jmp %%l0\" : : : );\n\}\nint g;\n",
+    "void f(void) \{\n    asm goto (\"jmp %%l0\" : : );\n\}\nint g;\n",
+    "void f(int x) \{\n    asm (\"\" : L\"=r\" (x));\n\}\nint g;\n",
+    "void f(int x) \{\n    asm (\"\" : [o] L\"=r\" (x));\n\}\nint g;\n",
+    "void f(void) \{\n    asm (\"\" : : : L\"memory\");\n\}\nint g;\n",
+    "void f(void) \{\n    asm (\"\" : : : \"cc\", L\"memory\");\n\}\nint g;\n",
+    "const char *s = u8\"a\" L\"b\";\nint g;\n", "int n = sizeof(int[const 3]);\nint g;\n",
+    "int n = sizeof(int (*)[const 3]);\nint g;\n", "void f(int a[static]);\nint g;\n",
+    "void f(int a[static *]);\nint g;\n", "void f(int a[const static const 3]);\nint g;\n",
+    "void f(int a[static const static 3]);\nint g;\n", "int x asm(L\"foo\");\nint g;\n",
+    "void f(int a[3][const 3], int b);\ntypedef int a;\na g;\n", "void f(int a[3][const 3]) \{ \}\nint g;\n",
+    "void f(int a[3][const 3] __attribute__((aligned(4))));\nint g;\n",
+    "void f(int a[3][const 3] __attribute__((aligned(4 +))));\nint g;\n",
+    "void f(int a[3][const 3] __attribute__((aligned(a))));\nint g;\n",
+    "void f(int a __attribute__((aligned(4 +))));\nint g;\n",
+    "void f(int a __attribute__((aligned(4))) __attribute__((aligned(4 +))));\nint g;\n",
+    "void f(int x) \{\n    for (@; x; ) ;\n\}\n", "void f(int x) \{\n    for (x; @; ) ;\n\}\n",
+    "void f(int x) \{\n    for (x; x; @) ;\n\}\n", "void f(int x) \{\n    for (; @; ) ;\n\}\n",
+    "void f(int x) \{\n    for (int i = 0; @; ) ;\n\}\n", "void f(int x) \{\n    for (x; x; x) @\n\}\n",
+    "void f(int x) \{\n    for (_Thread_local int i = 0; x; ) ;\n\}\n",
+    "void f(int x) \{\n    for (x = @; x; ) ;\n\}\n", "void f(int x) \{\n    while (@) ;\n\}\n",
+    "void f(int x) \{\n    for (;; @) ;\n\}\n")
+
 // the operands a prefix's end cuts after their operator, each spelled after `int x, y;`
 let private CUT_OPERANDS = fixed_array(
     "3 +", "(int)3 +", "g(1) +", "-3 +", "3 + 4 +", "3 ||", "3 *", "sizeof x +", "x++ +", "(int)\{1\} +", "\"a\"[0] +",
@@ -521,9 +557,10 @@ def private reading_of(text : string; lr : bool) : string {
 // the brace-error rows, every cut operand in every place, and the asm cuts
 def private prefix_rows() : array<string> {
     var rows : array<string>
-    rows |> reserve(length(BRACE_ERROR_ROWS) + length(KR_ROWS) + length(CUT_PLACES) * length(CUT_OPERANDS) + length(ASM_CUTS))
+    rows |> reserve(length(BRACE_ERROR_ROWS) + length(KR_ROWS) + length(REFUSAL_ROWS) + length(CUT_PLACES) * length(CUT_OPERANDS) + length(ASM_CUTS))
     rows |> push_from(BRACE_ERROR_ROWS)
     rows |> push_from(KR_ROWS)
+    rows |> push_from(REFUSAL_ROWS)
     for (place in CUT_PLACES) {
         for (operand in CUT_OPERANDS) {
             rows |> push("int a[-1];\nint x, y;\nint g(int);\n{replace(place, "@", operand)}")
@@ -535,7 +572,7 @@ def private prefix_rows() : array<string> {
     return <- rows
 }
 
-[test(description = "units with an error at a block's, statement expression's, record body's or initializer list's closing brace, old-style definitions with no declaration list and malformed ones cut in their declaration list, units a prefix's end cuts after a binary operand in initializer lists, statement expressions and statements, and asm statements cut inside their operand and clobber lists: the LR reading, its prefix re-read and the side tables after each equal the RD parser's")]
+[test(description = "units with an error at a block's, statement expression's, record body's or initializer list's closing brace, old-style definitions with no declaration list and malformed ones cut in their declaration list, units a grammar action refuses and units cut in a for statement's header, units a prefix's end cuts after a binary operand in initializer lists, statement expressions and statements, and asm statements cut inside their operand and clobber lists: the LR reading, its prefix re-read and the side tables after each equal the RD parser's")]
 def test_lr_unit_prefix_equals_rd(t : T?) {
     var inscope rows <- prefix_rows()
     var differ = 0
