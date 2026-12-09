@@ -140,15 +140,22 @@ def test_pointer_operand_contexts(t : T?) {
     let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/pointer_operand_contexts.c", path_join(work_root, "native"), 60.0)
     t |> equal(native.built, true, native.output)
     let contexts = "| cond0 16\n| land0 16\nbase idx | lor0 4\nbase idx elif | elif0 4\nbase idx | case0 4\n| ret0 -1\nbase idx | cond1 4\nbase idx | land1 4\n| lor1 16\nthen | elif1 16\none | case1 16\nbase idx | ret1 4\nstep [2] step [4] step [6] | while\n[1] step [2] step [4] step | for\nstep step | do 4\ng base idx | comma 4\nf base idx | decl 1 4\nbase idx | macro 4\n| static 3 4\n"
-    let siblings = "step step | arg-step 104\nkset base | arg-base 204\nkset base idx | arg-idx 204\nstep step | lib-args 1 4\nfirst base idx | binary 22\ng base idx | comma 0 4\nbase idx h | sum-h 5\nstep step | plus-step 13\n"
+    let siblings = "step step | arg-step 104\nkset base | arg-base 204\nkset base idx | arg-idx 204\nstep step | lib-args 1 4\nfirst base idx | binary 22\ng base idx | comma 0 4\nbase idx h | sum-h 5\nstep step | plus-step 13\nbase idx | offset 403\nbase idx | addr-k 304\ng | step-k 5\n"
     t |> equal(native.output, contexts + siblings)
     let res <- convert("{FIXTURES}/pointer_operand_contexts.c", path_join(work_root, "out"), "linux", "", "")
     t |> equal(res.error, "")
     let text = res.das_text
     t |> run("an operand C evaluates before the held one is held ahead of it") @(t : T?) {
-        for (inline in ["show2(pointer_operand_contexts__step()", "show2(pointer_operand_contexts__kset()", "pointer_operand_contexts__first() +", "int64(pointer_operand_contexts__step()) +"]) {
+        for (inline in ["show2(pointer_operand_contexts__step()", "show2(pointer_operand_contexts__kset()", "pointer_operand_contexts__first() +", "int64(pointer_operand_contexts__step()) +", "sum2(pointer_operand_contexts__g()"]) {
             t |> equal(text |> contains(inline), false, inline)
         }
+    }
+    t |> run("an operand nothing changes stays in place") @(t : T?) {
+        for (held in ["pointer_operand_contexts__pair2(_t", "pointer_operand_contexts__show_at(_t"]) {
+            t |> equal(text |> contains(held), false, held)
+        }
+        let format = "printf(cstr(\"| lib-args %d %d\\n\"), "
+        t |> equal(text |> contains(format), true, format)
     }
     prints_native(t, res.das_path, work_root, native.output)
     rmdir_rec(work_root)

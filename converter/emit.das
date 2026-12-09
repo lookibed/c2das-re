@@ -2999,6 +2999,17 @@ def private is_null_function(tu : CirTu; x : CirExpr?) : bool =>
 // `e == null` or `e != null`: a comparison with a null constant on either side of C's operator
 def private null_compare(e : Em; spelled : string; prec : int) : Em => truth("{wrap(e, prec + 1)} {spelled} null", prec)
 
+// a relation `x` between two pointers: das has none, so their addresses compare as `uint64`
+// (probes/test_pointer_compare.das), each operand without its pointer-to-pointer casts, which keep
+// the address
+def private pointer_relation(var em : Emitter; tu : CirTu; x : CirExpr; spelled : string; prec : int; loc : CirLoc) : Em {
+    let a = emit_expr(em, tu, relation_operand(tu, x.a), loc)
+    let a_end = length(em.pre)
+    let b_bits = address_bits(em, emit_expr(em, tu, relation_operand(tu, x.b), loc))
+    let a_bits = address_bits(em, held_before(em, tu, x.a, x.b, a, a_end))
+    return truth("{a_bits} {spelled}{OPERATOR_MARK} {b_bits}", prec)
+}
+
 def private emit_binary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
     let prec = BIN_PREC?[x.op] ?? 0
     let spelled = BIN_SPELLING?[x.op] ?? ""
@@ -3040,14 +3051,7 @@ def private emit_binary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc)
     let pointer_rhs = kind_of(tu, x.b.t) == "ptr"
     let relation = x.op == "lt" || x.op == "gt" || x.op == "le" || x.op == "ge"
     if (relation && pointer_lhs && pointer_rhs) {
-        // das has no relation between two pointers: their addresses compare as `uint64`
-        // (probes/test_pointer_compare.das), each operand without its pointer-to-pointer casts,
-        // which keep the address
-        let a = emit_expr(em, tu, relation_operand(tu, x.a), loc)
-        let a_end = length(em.pre)
-        let b_bits = address_bits(em, emit_expr(em, tu, relation_operand(tu, x.b), loc))
-        let a_bits = address_bits(em, held_before(em, tu, x.a, x.b, a, a_end))
-        return truth("{a_bits} {spelled}{OPERATOR_MARK} {b_bits}", prec)
+        return pointer_relation(em, tu, x, spelled, prec, loc)
     }
     var lhs = to_int(em, pointer_operand(em, tu, x.a, loc))
     if ((pointer_lhs || pointer_rhs) && (x.op == "add" || x.op == "sub")) {
@@ -4612,16 +4616,20 @@ def private pointer_index_address(var em : Emitter; tu : CirTu; x : CirExpr; loc
 // operand acts (`acts`) and the other may read what that changes (`unchanged_by`), `e` lands in a
 // temporary ahead, so clang's left-to-right order holds on every tier
 def private left_first(var em : Emitter; tu : CirTu; left, right : CirExpr const?; e : Em) : Em {
-    let ordered = (acts(right) && !unchanged_by(em, tu, left, right)) || (acts(left) && !unchanged_by(em, tu, right, left))
-    return !ordered || is_temp_name(em, e.text) ? e : held_at(em, tu, left, e, length(em.pre))
+    return !ordered(em, tu, left, right) || is_temp_name(em, e.text) ? e : held_at(em, tu, left, e, length(em.pre))
 }
+
+// whether C's order of operands `a` and `b` shows: one acts (`acts`) and the other may read what
+// that changes (`unchanged_by`)
+def private ordered(em : Emitter; tu : CirTu; a, b : CirExpr const?) : bool =>
+    (acts(b) && !unchanged_by(em, tu, a, b)) || (acts(a) && !unchanged_by(em, tu, b, a))
 
 // earlier operand `x`, spelled `e` when `em.pre` held `mark` statements, once a later operand
 // `later` of the same call or operator has hoisted statements after them: those run ahead of the
-// whole statement, so `x` runs ahead of them into a temporary when it acts or reads what `later`
-// may change, as clang runs it first (`f(step(), &p[step()])`); a record value stays in place
+// whole statement, so `x` runs ahead of them into a temporary when their order shows (`ordered`),
+// as clang runs it first (`f(step(), &p[step()])`); a record value stays in place
 def private held_before(var em : Emitter; tu : CirTu; x, later : CirExpr const?; e : Em; mark : int) : Em {
-    if (length(em.pre) == mark || is_temp_name(em, e.text) || is_record(tu, x.t) || (!acts(x) && unchanged_by(em, tu, x, later))) {
+    if (length(em.pre) == mark || is_temp_name(em, e.text) || is_record(tu, x.t) || !ordered(em, tu, x, later)) {
         return e
     }
     return held_at(em, tu, x, e, mark)
@@ -4658,16 +4666,19 @@ def private held_at(var em : Emitter; tu : CirTu; x : CirExpr const?; e : Em; at
 def private acts(x : CirExpr const?) : bool => has_effects(x) || reads_volatile(x)
 
 // whether no effect of `other` changes the value of `x`: `x` reads only constants
-// (`is_constant_tree`), the address of an array object or of a function, and locals or parameters
-// whose address the function never takes (`Emitter.addressed`, `Emitter.pointed`) and that `other`
-// itself does not assign or step
+// (`is_constant_tree`, `offsetof`), the address of an object, of an array, of a string literal or
+// of a function, and locals or parameters whose address the function never takes (`Emitter.addressed`,
+// `Emitter.pointed`) and that `other` itself does not assign or step
 def private unchanged_by(em : Emitter; tu : CirTu; x, other : CirExpr const?) : bool {
-    if (x == null || is_constant_tree(tu, x)) {
+    if (x == null || is_constant_tree(tu, x) || x.e == "offsetof") {
         return true
     }
     if (x.e == "cast") {
         let decay = x.cast_kind == "ArrayToPointerDecay" || x.cast_kind == "FunctionToPointerDecay"
-        return decay ? x.a.e == "ref" : unchanged_by(em, tu, x.a, other)
+        return decay ? x.a.e == "ref" || x.a.e == "str_lit" : unchanged_by(em, tu, x.a, other)
+    }
+    if (x.e == "un" && x.op == "addr" && x.a.e == "ref") {
+        return true
     }
     if (x.e == "ref") {
         return unaddressed_local(em, x) && !writes_name(other, x.name)

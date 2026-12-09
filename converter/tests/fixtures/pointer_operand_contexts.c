@@ -1,11 +1,14 @@
+#include <stddef.h>
 #include <stdio.h>
 
 /* C's left operand of a pointer sum held in a temporary ahead of the statement (pointer_operand_order.c)
    runs where C runs it: not at all in an operand C skips (a `?:` arm, the right side of `&&` and
    `||`, an `else if` condition, another `case`), every time in a loop's condition and step, and
    after the operands C evaluates before it in the same call or operator (`show2(step(), &p[step()])`,
-   `first() + (long)(base() + idx())`), which are held ahead of it in C's order. Each case prints
-   the calls it made, then what it reached */
+   `first() + (long)(base() + idx())`), which are held ahead of it in C's order; one that nothing
+   changes (a string literal, `offsetof`, an object's address) stays in place, and an operand held
+   ahead of any other hoist keeps C's order (`sum2(g(), k++)`). Each case prints the calls it made,
+   then what it reached */
 static int a[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
 static int *p = a;
 static int k;
@@ -18,6 +21,10 @@ static int h(void) { printf("h "); k = 9; return 1; }
 static int kset(void) { printf("kset "); k = 6; return 2; }
 static long first(void) { printf("first "); return 10; }
 static int show2(int x, int *y) { return x * 100 + *y; }
+static int show_at(int *x, int *y) { return *x * 100 + *y; }
+static int pair2(int x, int y) { return x * 100 + y; }
+static int sum2(int x, int y) { return x * 100 + y; }
+struct pair { int a; int b; };
 #define AT(q, i) (&(q)[i])
 static int *ret_cond(int c) { return c ? base() + idx() : 0; }
 static int *ret_macro(void) { return AT(base(), idx()); }
@@ -60,6 +67,9 @@ static void siblings(void) {
     k = 1; int x; x = g(), r = &base()[idx()]; printf("| comma %d %d\n", x, *r);
     k = 1; r = &base()[idx()] + h(); printf("| sum-h %d\n", *r);
     p = a; v = (long)step() + (long)(p + step()) - (long)a; printf("| plus-step %ld\n", v);
+    k = 1; printf("| offset %d\n", pair2((int)offsetof(struct pair, b), (int)(&base()[idx()] - a)));
+    k = 1; printf("| addr-k %d\n", show_at(&k, &base()[idx()]));
+    k = 1; printf("| step-k %d\n", sum2(g(), k++));
 }
 
 int main(void) {
