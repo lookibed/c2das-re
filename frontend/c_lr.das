@@ -2206,8 +2206,6 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
     depth = length(lx.nest)
     if (depth > 0 && (lx.spec_paren != 0 || NEST_GROUP[int(lx.nest[depth - 1].kind)] == NEST_DECLARATION)) {
         return !stopped if (decl_scan(lx, t, stopped))
-    } elif (depth > 0) {
-        lx.ptr_attr = false
     }
     if (lx.type_entry) {
         lx.type_entry = false
