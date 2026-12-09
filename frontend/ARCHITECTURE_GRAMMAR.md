@@ -247,15 +247,15 @@ keeps none for it (`positions = false`).
 
 ## A prefix's end {#c-lr-prefix}
 
-Under `CParser.prefix` (`c_parse_prefix`) the end of the tokens closes what is open, as the RD
-parser's `closes_at_end`, `closing` and `cut_operands` close it. The lexer adapter hands the end to
-the driver as is - past the declaration's own token reads, except where the RD parser's loop wants
-an enumerator (after an enum body's `{` or `,`) or a parameter declaration (after a parameter
-list's `(`) and so words its own error there - and holds it in `tok` at the end's index. Where the
-end is refused, `on_error` answers a terminal the end is read as (`prefix_closer`), one per refusal,
-so a run of closers closes a nest from the inside out: `END_RPAREN` after a parameter list's `,`,
-`END_CUT` after a conditional's `?`, else `END_OPERAND` where an operand is expected - unless a
-unary operator or a cast's type name waits for it (`CLrLexer.unary_end`, `in_cast`), where the RD
+Under `CParser.prefix` (`c_parse_prefix`) the end of the tokens closes what is open, as the RD parser's
+`closes_at_end`, `closing` and `cut_operands` close it. The lexer adapter hands the end to the driver as
+is - past the declaration's own token reads, except where the RD parser's loop wants an enumerator (after
+an enum body's `{` or `,`) or a parameter declaration (after a parameter list's `(`) and so words its own
+error there - and holds it in `tok` at the end's index. Where the end is refused, `on_error` answers a
+terminal the end is read as (`prefix_closer`), one per refusal, so a run of closers closes a nest from the
+inside out: `END_RPAREN` after a parameter list's `,`, `END_CUT` after a conditional's `?` or a declarator
+list's `,` (where the RD parser's `more` loop stops), else `END_OPERAND` where an operand is expected -
+unless a unary operator or a cast's type name waits for it (`CLrLexer.unary_end`, `in_cast`), where the RD
 parser reads a cast expression and refuses the end - else the first of `)`, `]`, `}`, `;` expected.
 Where a block item is due (`}` and a statement keyword both expected) the end is the block's `}`, as
 the RD parser's `compound` stops at the end; where a statement alone is due (a substatement, a

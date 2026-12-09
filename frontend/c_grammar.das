@@ -573,6 +573,12 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("member_item", "extensions specs mdecls SEMI") <| $(e : CLrToken; s : int4; l : int2; t : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, e.index, 1, s.x, l.x)
     }
+    rule("member_item", "specs mdecls COMMA END_CUT") <| $(s : int4; l : int2; c : CLrToken; t : CLrToken) : int {
+        return c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, s.w, 0, s.x, l.x)
+    }
+    rule("member_item", "extensions specs mdecls COMMA END_CUT") <| $(e : CLrToken; s : int4; l : int2; c : CLrToken; t : CLrToken) : int {
+        return c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, e.index, 1, s.x, l.x)
+    }
     rule("mdecls", "mdecl") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
     rule("mdecls", "mdecls COMMA mdecl") <| $(l : int2; c : CLrToken; n : int) => c_lr_append(p.lexer.cp, l, n)
     rule("mdecls", "mdecls COMMA attrs mdecl") <| $(l : int2; c : CLrToken; a : int2; n : int) : int2 {
@@ -728,6 +734,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("extensions", "extensions EXTENSION") <| $(e : CLrToken; t : CLrToken) => e
     rule("decl_body", "specs SEMI") <| $(s : int4; t : CLrToken) => int3(s.x, -1, s.w)
     rule("decl_body", "specs init_decls SEMI") <| $(s : int4; l : int2; t : CLrToken) => int3(s.x, l.x, s.w)
+    rule("decl_body", "specs init_decls COMMA END_CUT") <| $(s : int4; l : int2; c : CLrToken; e : CLrToken) => int3(s.x, l.x, s.w)
     rule("init_decls", "init_decl") <| $(n : int) : int2 {
         return c_lr_append(p.lexer.cp, int2(-1, -1), n)
     }

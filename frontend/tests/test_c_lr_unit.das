@@ -814,6 +814,33 @@ def test_lr_seam_rows_equal_rd(t : T?) {
     to_log(LOG_INFO, "SEAM-COUNT {length(rows) - differ}/{length(rows)} equal\n")
 }
 
+// units the end of input cuts right after an init-declarator list's or a member declarator list's `,`:
+// at file scope, in a block, a statement expression, a record, a nested record, an old-style
+// definition's declaration list, after an initializer, a bit-field, an attribute, `__extension__`, a
+// typedef name, a pointer
+let private LIST_CUTS = fixed_array(
+    "int x,\n", "int x = 1,\n", "int * __attribute__((unused)) p = (int *)0,\n", "void f(void) \{ int x,\n",
+    "struct S \{ int x,\n", "typedef int T,\n", "struct S \{ int x, y,\n", "int f(a) int a,\n",
+    "int x, __attribute__((unused))\n", "typedef int T; T x,\n", "int x, y[2] = \{1\},\n", "void f(void) \{ (\{ int x,\n",
+    "__extension__ int x,\n", "int x, *\n", "void f(void) \{ static int x = 1,\n", "struct S \{ __extension__ int x,\n",
+    "struct S \{ int x : 3,\n", "union U \{ struct \{ int a, b,\n", "void f(void) \{ struct S \{ int x,\n",
+    "struct S \{ int *p __attribute__((unused)),\n")
+
+[test(description = "units the end of input cuts inside a declaration, a declarator list or a `for` header: the LR reading, its prefix re-read, the error's file, text and place and the side tables equal the RD parser's")]
+def test_lr_cut_rows_equal_rd(t : T?) {
+    var error = ""
+    let predefines <- read_predefined(predefined_path("linux"), error)
+    t |> success(empty(error), error)
+    for (text in LIST_CUTS) {
+        let rd = seam_reading(text, predefines, false)
+        let lr = seam_reading(text, predefines, true)
+        if (rd != lr) {
+            to_log(LOG_INFO, "SEAM-DIFF {replace(slice(text, 0, 200), "\n", "\\n")}\n  rd: {replace(rd, "\n", " | ")}\n  lr: {replace(lr, "\n", " | ")}\n")
+        }
+        t |> success(rd == lr, "{text}\n  rd: {rd}\n  lr: {lr}")
+    }
+}
+
 
 // the scan's instrumentation key: the agent folds a token only for `c_lr_scan`'s exits
 let private STREAM_SCAN = 0x5ca9ul
@@ -969,7 +996,7 @@ def private stream_entries(rows; entry : int) : uint64 {
 let private STREAM_DIGESTS <- {
     "text" => 0x52ee63608155d4d9ul, "built" => 0x75667bf30a5c8e4cul, "source" => 0xb36a1c62707e46f8ul,
     "definition" => 0xa9cdaa54f46864c7ul, "file" => 0x3bd90bc5247b20ecul, "fixtures" => 0x3c0775b31ce66aacul,
-    "program" => 0xbf4d8d6eca92e2e5ul, "prefix" => 0x7e497e49714e970eul, "seam" => 0x3b2565ffc279a329ul,
+    "program" => 0xbf4d8d6eca92e2e5ul, "prefix" => 0x6edfe1cbfe07212aul, "seam" => 0x3b2565ffc279a329ul,
     "statements" => 0x927f7aea5343fd82ul, "expressions" => 0xea78bcc789e00e3cul, "type names" => 0x1494c945928de27cul
 }
 

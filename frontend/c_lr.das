@@ -2653,7 +2653,7 @@ def private for_clause_closer(lx : CLrLexer; names : table<string; bool>) : int 
 
 //! the kind the end of a prefix is read as where the expected set `names` refuses it, as the RD
 //! parser closes the construct there: a parameter list after its `,` (`END_RPAREN`), a conditional
-//! after its `?` (`END_CUT`), else an operand where one is expected and no unary operator wants it -
+//! after its `?` or a declarator list after its `,` (`END_CUT`), else an operand where one is expected and no unary operator wants it -
 //! the empty open call `cut_operands` makes - else the first closer expected (`closes_at_end`); -1
 //! when none is expected, and right after an asm statement's output or input `:`, where the RD
 //! parser's `asm_operands` wants an operand and closes nothing
