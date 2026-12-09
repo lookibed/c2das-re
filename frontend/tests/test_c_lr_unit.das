@@ -8,6 +8,7 @@ require ../c_dump.das
 require ../c_defines.das
 require ../pp_eval.das
 require _preprocessed_headers
+require daslib/debugger
 
 //! `frontend/c_grammar.das`'s unit entry `c_lr_unit` against `frontend/c_parser.das`'s `c_unit`:
 //! every literal unit input of `test_c_parse_unit.das`, read as text with `T` a typedef name or
@@ -588,6 +589,141 @@ def test_lr_unit_prefix_equals_rd(t : T?) {
         t |> success(rd == lr, "{text}\n  rd: {rd}\n  lr: {lr}")
     }
     to_log(LOG_INFO, "PREFIX-COUNT {length(rows) - differ}/{length(rows)} equal\n")
+}
+
+// the scan's instrumentation key: the agent folds a token only for `c_lr_scan`'s exits
+let private STREAM_SCAN = 0x5ca9ul
+
+// the debug agent that folds into a digest each token a top-level `c_lr_scan` leaves in the watched
+// lexer's `tok` - kind, index, casts, node - FNV-1a, the digest written to the test's word at each fold
+class private StreamAgent : DapiDebugAgent {
+    tok : uint64
+    out : uint64
+    depth : int
+    def override onInstrumentFunction(var ctx : Context; fun : SimFunction?; entering : bool; userData : uint64) : void {
+        return if (userData != STREAM_SCAN || tok == 0ul)
+        if (entering) {
+            depth++
+            return
+        }
+        depth--
+        return if (depth != 0)
+        unsafe {
+            let r = *reinterpret<CLrToken?>(tok)
+            var h = *reinterpret<uint64?>(out)
+            for (v in fixed_array(r.kind, r.index, r.casts, r.node)) {
+                h = (h ^ uint64(uint(v))) * 1099511628211ul
+            }
+            *reinterpret<uint64?>(out) = h
+        }
+    }
+    def stream_watch(at, digest : uint64) : void {
+        tok = at
+        out = digest
+        depth = 0
+    }
+}
+
+[export, unused_argument(ctx)]
+def install_stream_agent(ctx : Context) {
+    install_new_debug_agent(new StreamAgent(), "lr_stream")
+}
+
+// the unit of parser `p` read by the LR grammar, each token the scan hands the driver folded into
+// `digest`
+def private stream_unit(var p : CLrParser; var digest : uint64&) {
+    unsafe {
+        invoke_debug_agent_method("lr_stream", "stream_watch", intptr(addr(p.lexer.tok)), intptr(addr(digest)))
+    }
+    c_lr_unit(p)
+    unsafe(invoke_debug_agent_method("lr_stream", "stream_watch", 0ul, 0ul))
+}
+
+def private stream_text(text : string; var digest : uint64&) {
+    var p : CLrParser
+    c_parser_open_text(p.lexer.cp, text, "t.c")
+    c_declare(p.lexer.cp, c_symbol(p.lexer.cp.unit, "T"), CBinding.TYPEDEF)
+    stream_unit(p, digest)
+}
+
+def private stream_source(text : string; var digest : uint64&) {
+    var mem = new PpMemoryProvider()
+    mem->add("main.c", text)
+    var p : CLrParser
+    c_parser_open_source(p.lexer.cp, mem, "main.c", array<string>(), array<string>())
+    stream_unit(p, digest)
+}
+
+def private stream_file(path : string; var digest : uint64&) {
+    var error = ""
+    let predefines <- read_predefined(predefined_path("linux"), error)
+    var provider = new PpFioProvider()
+    var p : CLrParser
+    c_parser_open_source(p.lexer.cp, provider, path, predefines, [own_include_dir()], false, -1l, features_path("linux"), 0)
+    stream_unit(p, digest)
+}
+
+// the token stream digests of the unit inputs, one per input set, as the adapter emitted them
+let private STREAM_DIGESTS <- {
+    "text" => 0xefe7c7b2417a28dcul, "built" => 0x26dce7696cd2fd63ul, "source" => 0xb65061239884f07dul,
+    "definition" => 0xf35f87a6ea20c901ul, "file" => 0x5cae71287c81d1b6ul, "fixtures" => 0x1496a88ff56f0023ul,
+    "program" => 0x4d9fa92fe8e69c8cul, "prefix" => 0xb02a4543890b9b47ul
+}
+
+[test(description = "the tokens the lexer adapter hands the driver - kind, index, casts, node, in order - over every unit input of this file (text, built, source, definition, file-scope, fixture, whole-program and prefix rows: declarations, statements, expressions, enums, records, initializers, attributes, pragmas, asm, labels, old-style definitions, refusals and malformed units) fold into the pinned digest of each input set")]
+def test_lr_scan_stream(t : T?) {
+    if (!has_debug_agent_context("lr_stream")) {
+        fork_debug_agent_context(@@install_stream_agent)
+    }
+    instrument_function(this_context(), @@c_lr_scan, true, STREAM_SCAN)
+    var got : table<string; uint64>
+    var digest = 14695981039346656037ul
+    for (text in TEXT_ROWS) {
+        stream_text(text, digest)
+    }
+    got |> insert("text", digest)
+    digest = 14695981039346656037ul
+    var inscope built <- built_rows()
+    for (text in built) {
+        stream_text(text, digest)
+    }
+    got |> insert("built", digest)
+    digest = 14695981039346656037ul
+    for (text in SOURCE_ROWS) {
+        stream_source(text, digest)
+    }
+    got |> insert("source", digest)
+    digest = 14695981039346656037ul
+    for (text in DEFINITION_ROWS) {
+        stream_text(text, digest)
+    }
+    got |> insert("definition", digest)
+    digest = 14695981039346656037ul
+    for (text in FILE_ROWS) {
+        stream_source(text, digest)
+    }
+    got |> insert("file", digest)
+    digest = 14695981039346656037ul
+    for (path in FIXTURES) {
+        stream_file(path, digest)
+    }
+    got |> insert("fixtures", digest)
+    digest = 14695981039346656037ul
+    var whole : CLrParser
+    c_parser_open_text(whole.lexer.cp, "{join(PREPROCESSED_HEADERS, "\n")}\n{join(PROGRAM, "\n")}", "x.c")
+    stream_unit(whole, digest)
+    got |> insert("program", digest)
+    digest = 14695981039346656037ul
+    var inscope rows <- prefix_rows()
+    for (text in rows) {
+        stream_text(text, digest)
+    }
+    got |> insert("prefix", digest)
+    instrument_function(this_context(), @@c_lr_scan, false, STREAM_SCAN)
+    for (k, v in keys(got), values(got)) {
+        to_log(LOG_INFO, "LR-STREAM {k} => 0x{fmt(":x", v)}ul\n")
+        t |> equal(STREAM_DIGESTS?[k] ?? 0ul, v, k)
+    }
 }
 
 def private ref_prefix(k : int) : bool {
