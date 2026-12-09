@@ -848,13 +848,23 @@ let private FAILED_CUTS = fixed_array(
     "int a[sizeof(int) + sizeof", "int x = a[sizeof", "void f(int a[sizeof", "int a[_Alignof", "int (*p)[sizeof",
     "int a[(sizeof")
 
-[test(description = "units the end of input cuts inside a declaration, a declarator list or a `for` header, and first declarations whose prefix re-read fails inside a construct the end closes: the LR reading, its prefix re-read, the error's file, text and place and the side tables equal the RD parser's")]
+// declarations after `int x; int f(int);` the end of input cuts inside a specifier's parentheses -
+// `_Alignas(`, `typeof(`, an attribute's - at file scope, in a record, a block, a `for` header, a
+// parameter list and a type name, with and without a type specifier before
+let private ALIGNAS_CUTS = fixed_array(
+    "_Alignas(", "_Alignas(int", "_Alignas(8", "_Alignas((", "typeof(", "typeof(x", "int _Alignas(",
+    "const _Alignas(", "static _Alignas(8", "struct S \{ _Alignas(", "void g(void) \{ _Alignas(",
+    "void g(void) \{ for (_Alignas(", "struct S \{ int _Alignas(", "_Alignas(8) typeof(", "void h(_Alignas(",
+    "int x = sizeof(_Alignas(", "__attribute__((aligned(", "const typeof(x", "_Alignas(f(", "typedef _Alignas(",
+    "int * __attribute__((unused)) p = (int *)0, q[(2)] = \{ 1 \}; _Alignas(")
+
+[test(description = "units the end of input cuts inside a declaration, a declarator list, a specifier's parentheses or a `for` header, and first declarations whose prefix re-read fails inside a construct the end closes: the LR reading, its prefix re-read, the error's file, text and place and the side tables equal the RD parser's")]
 def test_lr_cut_rows_equal_rd(t : T?) {
     var error = ""
     let predefines <- read_predefined(predefined_path("linux"), error)
     t |> success(empty(error), error)
     var inscope rows <- [for (text in LIST_CUTS); text]
-    rows |> push_from([for (text in FOR_CUTS); "int f(int);\nvoid g(int i) \{ {text}\n"], [for (text in FAILED_CUTS); "{text}\n"])
+    rows |> push_from([for (text in FOR_CUTS); "int f(int);\nvoid g(int i) \{ {text}\n"], [for (text in FAILED_CUTS); "{text}\n"], [for (text in ALIGNAS_CUTS); "int x;\nint f(int);\n{text}\n"])
     for (text in rows) {
         let rd = seam_reading(text, predefines, false)
         let lr = seam_reading(text, predefines, true)

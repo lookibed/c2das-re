@@ -2113,11 +2113,27 @@ def private lead_or_end(var lx : CLrLexer; t : int; var more : bool&) : bool {
     let top = length(lx.nest) - 1
     if (top >= 0 && lx.nest[top].kind == CLrNest.DECL && lx.nest[top].part == CLrItem.START && lx.nest[top].specs) {
         specs_end(lx, t, tk.kind, true)
+    } elif (top > 0) {
+        untyped_at_end(lx, t, tk.kind)
     }
     lx.tok = CLrToken(kind = tk.kind, line = tk.line, col = tk.col, index = t, node = -1)
     lx.at_end = true
     more = false
     return true
+}
+
+//! a prefix's end at token `t` of kind `k` inside a specifier's parentheses - `_Alignas(`, `typeof(`
+//! - of a declaration, parameter or type name whose specifiers hold no type specifier: the end closes
+//! the parentheses and the specifiers end there, refused as the RD parser's `specifiers` refuses them
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]
+def private untyped_at_end(var lx : CLrLexer; t, k : int) {
+    var at = length(lx.nest) - 2
+    while (at >= 0 && lx.nest[at].kind != CLrNest.DECL && lx.nest[at].kind != CLrNest.PARAMS && lx.nest[at].kind != CLrNest.TYPE) {
+        at--
+    }
+    return if (at < 0 || lx.nest[at].part != CLrItem.START || !lx.nest[at].specs || lx.nest[at].set != 0)
+    lx.nest |> resize(at + 1)
+    specs_end(lx, t, k, lx.nest[at].kind == CLrNest.DECL)
 }
 
 //! a type name's bracket opened at its first token `t` and that token taken, `parens` when a `)`
