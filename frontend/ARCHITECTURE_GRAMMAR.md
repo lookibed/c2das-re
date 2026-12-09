@@ -127,7 +127,9 @@ on top, whether the token stands among statements and whether a statement starts
 old-style definition's bracket pop and the declaration scan (`decl_scan`, the array head's
 `type_scan`); passed pragma annotations restart the scan. A label is read after `statement_token`
 with the value computed before it: the label's token is an identifier, for which `after_token`
-changes no bracket and `statement_done` does not run.
+changes no bracket and `statement_done` does not run. The top bracket's group (`NEST_GROUP`:
+declaration, array, expression) picks the steps: the declaration scan runs under a declaration bracket
+or a `typeof`'s `(` due, the statement steps where a statement can start or right after a `for`'s `(`.
 
 ## The grammar {#c-lr-grammar}
 

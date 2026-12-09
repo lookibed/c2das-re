@@ -348,6 +348,27 @@ def private scan_classes() : array<int> {
 //! The class bits by token kind (`CTok`), `SCAN_PREFIX` to `SCAN_OPERAND_AFTER`.
 let SCAN_CLASS <- scan_classes()
 
+//! The group of a bracket kind in `NEST_GROUP` (`#c-lr-lexer`): an expression's or a statement's
+//! bracket, which the declaration scan reads nothing in.
+let NEST_EXPRESSION = 0
+//! A declaration's, a type name's or a tag body's bracket, read by the declaration scan.
+let NEST_DECLARATION = 1
+//! An array declarator's bracket, whose head the type scan reads.
+let NEST_ARRAY = 2
+
+def private nest_groups() : array<int> {
+    var g : array<int>
+    g |> resize(int(CLrNest.BLOCK) + 1)
+    for (n in [CLrNest.DECL, CLrNest.PARAMS, CLrNest.TYPE, CLrNest.DECL_PAREN, CLrNest.IDLIST, CLrNest.ASM, CLrNest.ENUM_BODY, CLrNest.MEMBERS]) {
+        g[int(n)] = NEST_DECLARATION
+    }
+    g[int(CLrNest.ARRAY)] = NEST_ARRAY
+    return <- g
+}
+
+//! The group by bracket kind (`CLrNest`), `NEST_EXPRESSION` to `NEST_ARRAY`.
+let NEST_GROUP <- nest_groups()
+
 def private top_nest(lx : CLrLexer) : CLrNest => empty(lx.nest) ? CLrNest.PAREN : lx.nest[length(lx.nest) - 1].kind
 
 def private kind_at(lx : CLrLexer; t : int) : int => lx.cp.unit.toks[min(t, lx.cp.last)].kind
@@ -1427,12 +1448,11 @@ def c_lr_param_array_context(var cp : CParser; d : int) : bool {
     return true
 }
 
-//! a statement starts at token `t` after token `prev_i` of kind `prev`: `among` statements - no
-//! bracket open but a block's - and `t` the entry's first token or after `;`, `{`, a block's `}`,
-//! `:`, `else`, `do` or a `)` (`#c-lr-statements`) - a compound literal's or a record body's `}`
-//! ends no statement
-def private statement_due(lx : CLrLexer; t, prev, prev_i : int; among : bool) : bool {
-    return false if (!among)
+//! a statement starts at token `t` after token `prev_i` of kind `prev`, the token standing among
+//! statements - no bracket open but a block's, which the caller tests: `t` the entry's first token or
+//! after `;`, `{`, a block's `}`, `:`, `else`, `do` or a `)` (`#c-lr-statements`) - a compound
+//! literal's or a record body's `}` ends no statement
+def private statement_due(lx : CLrLexer; t, prev, prev_i : int) : bool {
     let block_end = prev == int(CTok.RBRACE) && lx.block_at == prev_i
     return (t == lx.entry_at || prev == int(CTok.COLON) || prev == int(CTok.ELSE) || prev == int(CTok.DO)
         || prev == int(CTok.RPAREN) || prev == int(CTok.SEMI) || prev == int(CTok.LBRACE) || block_end)
@@ -2125,7 +2145,9 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
     if (lx.item_due) {
         item_closed(lx)
     }
-    if (!empty(lx.nest) && lx.spec_paren == 0) {
+    var depth = length(lx.nest)
+    var top = depth == 0 ? CLrNest.PAREN : lx.nest[depth - 1].kind
+    if (depth > 0 && lx.spec_paren == 0 && (top == CLrNest.MEMBERS || ((top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE) && lx.nest[depth - 1].part == CLrItem.START))) {
         pass_packs(lx)
     }
     let t = lx.cp.pos
@@ -2145,10 +2167,8 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
     }
     let prev_i = t == lx.pass_end ? lx.pass_prev : t - 1
     let prev = prev_i >= 0 ? lx.cp.unit.toks[prev_i].kind : int(CTok.EOF)
-    var depth = length(lx.nest)
-    var top = depth == 0 ? CLrNest.PAREN : lx.nest[depth - 1].kind
     var among = depth == 0 ? lx.statement : top == CLrNest.BLOCK
-    var due = statement_due(lx, t, prev, prev_i, among)
+    var due = among && statement_due(lx, t, prev, prev_i)
     if (lx.cp.body_at >= 0 && depth > 0 && top == CLrNest.BLOCK) {
         body_item(lx, t, prev, due)
     }
@@ -2156,7 +2176,7 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
         let passed = scan_pragmas(lx, t, prev, prev_i, due)
         return passed > 0 && c_lr_scan(lx) if (passed != 0)
     }
-    if (statement_start(lx, t, k, prev, prev_i, due)) {
+    if ((due || (prev == int(CTok.LPAREN) && !empty(lx.frames))) && statement_start(lx, t, k, prev, prev_i, due)) {
         return !lx.failed
     }
     var stopped = false
@@ -2167,8 +2187,11 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
         lx.kr_at = t
         old_style_next(lx, t)
     }
-    if (!empty(lx.nest) && decl_scan(lx, t, stopped)) {
-        return !stopped
+    depth = length(lx.nest)
+    if (depth > 0 && (lx.spec_paren != 0 || NEST_GROUP[int(lx.nest[depth - 1].kind)] == NEST_DECLARATION)) {
+        return !stopped if (decl_scan(lx, t, stopped))
+    } elif (depth > 0) {
+        lx.ptr_attr = false
     }
     if (lx.type_entry) {
         lx.type_entry = false
@@ -2184,7 +2207,7 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
     }
     top = depth == 0 ? CLrNest.PAREN : lx.nest[depth - 1].kind
     among = depth == 0 ? lx.statement : top == CLrNest.BLOCK
-    due = statement_due(lx, t, prev, prev_i, among)
+    due = among && statement_due(lx, t, prev, prev_i)
     if (lx.slot == CLrSlot.ITEM && top == CLrNest.INIT) {
         let count = embed_count(lx.cp, t)
         return embed_token(lx, t, count) if (count > 0)
