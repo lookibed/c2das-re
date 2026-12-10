@@ -907,9 +907,15 @@ def private function_type_text(var em : Emitter; tu : CirTu; param_types : array
 // `E.X`: an enumerator through its enum's das name
 def private enum_item(em : Emitter; tu : CirTu; t : int; item : string) : string => "{tag_name(em, tu, t)}.{das_name(em, item)}"
 
-// a tagged type keeps its C name; an unnamed one is named by its type slot
-def private tag_name(em : Emitter; tu : CirTu; t : int) : string =>
-    empty(tu.types[t].name) ? "anon_{t}" : das_name(em, tu.types[t].name)
+// TEMPORARY workaround for lookibed/daScript#TBD-pair-aot: daslang's AOT context code spells these unqualified in the namespace of the program's records and enums; remove when fixed
+let private AOT_CXX_NAMES <- {"pair", "vector", "Context", "TArray", "TTuple", "TVariant", "vec4f", "FuncInfo", "FunctionInfo", "NameLookup", "SimFunction", "Standalone", "StandaloneModuleScope", "make_shared", "recursive_mutex"}
+
+// a tagged type keeps its C name, `_c_` before one the AOT context spells (`AOT_CXX_NAMES`); an
+// unnamed one is named by its type slot
+def private tag_name(em : Emitter; tu : CirTu; t : int) : string {
+    let name = tu.types[t].name
+    return empty(name) ? "anon_{t}" : key_exists(AOT_CXX_NAMES, name) ? "_c_{name}" : das_name(em, name)
+}
 
 // a field by index; a record libclang never saw defined (size -1) has none, and a member of
 // one is the dumper's error to raise, so here it is a fault

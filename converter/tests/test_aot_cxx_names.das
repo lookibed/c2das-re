@@ -1,0 +1,56 @@
+options gen2
+// the pipeline parses clang's JSON dump below the test's own frames
+options stack = 1048576
+require dastest/testing_boost public
+require strings
+require daslib/fio
+require daslib/strings_boost
+require ../pipeline.das
+require ../tiers.das
+require ../dumper_a.das
+
+//! A record or enum whose C name daslang's AOT context code spells unqualified in the namespace
+//! that holds the program's records and enums (`pair`, `vector`, `Context`, ...) takes the `_c_`
+//! prefix (`emit.das` `AOT_CXX_NAMES`), so the AOT host compiles; a function, a global or an
+//! enumerator of such a name, and an ordinary record, keep their names.
+
+let FIXTURES = "converter/tests/fixtures"
+
+[test]
+def test_aot_cxx_names(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_aot_cxx_names", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/aot_cxx_names.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    t |> equal(native.output, "3 2 14\n5 2 1 9 45\n")
+    let res <- convert("{FIXTURES}/aot_cxx_names.c", path_join(work_root, "out"), "linux", "", "")
+    t |> equal(res.error, "")
+    let text = res.das_text
+    let das_path = res.das_path
+    t |> run("a record, a typedef'd record and an enum of a name the AOT context spells take the `_c_` prefix") @(t : T?) {
+        for (renamed in ["struct _c_pair \{", "struct _c_vector \{", "items : _c_pair[2]", "struct _c_Context \{", "enum _c_TArray \{", "var c : _c_Context", "_c_TArray.T_TWO"]) {
+            t |> equal(text |> contains(renamed), true, renamed)
+        }
+        for (gone in ["struct pair \{", "struct vector \{", "struct Context \{", "enum TArray \{"]) {
+            t |> equal(text |> contains(gone), false, gone)
+        }
+    }
+    t |> run("a function, a global, an enumerator and an ordinary record keep their names") @(t : T?) {
+        for (kept in ["struct ordinary \{", "def NameLookup(", "var SimFunction : int = 40", "    make_shared\n    vec4f\n", "side.vec4f", "enum side \{"]) {
+            t |> equal(text |> contains(kept), true, kept)
+        }
+        t |> equal(text |> contains("_c_ordinary"), false, text)
+        t |> equal(text |> contains("_c_NameLookup") || text |> contains("_c_SimFunction") || text |> contains("_c_side") || text |> contains("_c_make_shared"), false, text)
+    }
+    t |> run("the program prints what the native build prints under interp, jit, exe and aot") @(t : T?) {
+        for (tier in ["interp", "jit", "exe", "aot"]) {
+            var out : string
+            let rc = run_tier(das_path, tier, path_join(work_root, tier), out, CONVERTED_MODULES)
+            t |> equal(rc, 0, "{tier}: {out}")
+            let lines = join([for (ln in split(out, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n")
+            t |> equal(lines, native.output, tier)
+        }
+    }
+    rmdir_rec(work_root)
+}
