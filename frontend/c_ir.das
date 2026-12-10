@@ -561,10 +561,12 @@ def private static_assertion(var r : CIr; var p : CParser; n : CNodeRec) : bool 
     return true
 }
 
-// typedef declaration `sym` (`name`) of pool type `t` at `at`: the name bound in its scope, so a
-// record its type reached first sees it, with what an `aligned` typedef makes of `t` (`aligns`), then
-// its type, its entry by the name and its declaration
-def private typedef_declaration(var r : CIr; var p : CParser; sym : int; name : string; t : int; aligns : int2; at : CirLoc) : bool {
+// typedef declaration `sym` (`name`, token `tok`) of pool type `t` at `at`: clang's error when its
+// scope binds the name to another type; else the name bound in its scope, so a record its type reached
+// first sees it, with what an `aligned` typedef makes of `t` (`aligns`), then its type, its entry by
+// the name and its declaration
+def private typedef_declaration(var r : CIr; var p : CParser; sym : int; name : string; t : int; aligns : int2; at : CirLoc; tok : int) : bool {
+    return false if (!c_typedef_redefinition(r, p, sym, t, tok))
     c_types_bind(r, sym, t, aligns)
     return false if (!c_tag_complete(r, p))
     var td = CirType(k = "typedef", name = name, to = c_types_use(r, t))
@@ -1130,7 +1132,8 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         if (typedef_decl) {
             // an `aligned` the builder refuses has set the unit's error, which ends it
             let own = c_typedef_aligned(r, p, n.a, p.ast.nodes[id].d)
-            return false if (!typedef_declaration(r, p, sym, name, t, c_typedef_alignment(r, p, n.a, base, t, own), at))
+            let name_at = name_tok(p, d, p.ast.nodes[id].tok)
+            return false if (!typedef_declaration(r, p, sym, name, t, c_typedef_alignment(r, p, n.a, base, t, own), at, name_at))
             continue
         }
         return false if (!c_tag_complete(r, p))

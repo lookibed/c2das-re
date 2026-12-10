@@ -1230,6 +1230,33 @@ def test_attribute_errors_vector_size(t : T?) {
     ])
 }
 
+[test(description = "a typedef name declared again in its scope names the same type (C11 6.7p3): the same canonical type again - written the same, through another typedef name, with its qualifiers in another order, an array of the same size - is taken at file and block scope, an inner scope's shadows; another type is clang's redefinition error at the second name, its types spelled as clang spells them (logs_db/s17 u2_*)")]
+def test_typedef_redefinitions(t : T?) {
+    rejected_as_clang(t, [
+        ("typedef int T; typedef long T;", "1:29: typedef redefinition with different types ('long' vs 'int')"),
+        ("typedef int A[3]; typedef int A[4];", "1:31: typedef redefinition with different types ('int[4]' vs 'int[3]')"),
+        ("typedef int A[]; typedef int A[3];", "1:30: typedef redefinition with different types ('int[3]' vs 'int[]')"),
+        ("typedef int *P; typedef long *P;", "1:31: typedef redefinition with different types ('long *' vs 'int *')"),
+        ("void f(void)\{ typedef int T; typedef long T; \}", "1:43: typedef redefinition with different types ('long' vs 'int')"),
+        ("typedef int T; typedef T U; typedef long U;", "1:42: typedef redefinition with different types ('long' vs 'T' (aka 'int'))"),
+        ("typedef char T; typedef signed char T;", "1:37: typedef redefinition with different types ('signed char' vs 'char')"),
+        ("typedef struct S S; typedef struct S2 S;", "1:39: typedef redefinition with different types ('struct S2' vs 'struct S')"),
+        ("typedef int T, *T;", "1:17: typedef redefinition with different types ('int *' vs 'int')")
+    ])
+    for (text in [
+            "typedef int T; typedef int T;", "typedef int T; typedef T U; typedef int U;",
+            "typedef const int C; typedef int const C;", "typedef int A[3]; typedef int A[3];",
+            "typedef int T; typedef signed T;", "typedef unsigned T; typedef unsigned int T;",
+            "typedef int *P; typedef int *P;", "typedef struct S S; typedef struct S S;",
+            "void f(void)\{ typedef int T; typedef int T; \}", "typedef int T; void f(void)\{ typedef long T; \}",
+            "typedef int (*F)(int); typedef int (*F)(int);", "typedef long T; typedef long int T;",
+            "typedef int T; typedef const T C; typedef const int C;",
+            "typedef int T; void g(void)\{ typedef long T; typedef long T; \}", "typedef int T, T;"]) {
+        let got = types_of(text)
+        t |> success(!starts_with(got, "error") && !starts_with(got, "parse error"), "{text}: {got}")
+    }
+}
+
 [test(description = "a declarator's name binds after its trailing attributes, a parameter's too: an `aligned`/`vector_size` argument naming it reads the outer typedef or nothing - clang's error at it, or the typedef's size - while an earlier parameter or declarator is bound; each row clang 22.1.8's verdict (logs_db/s17)")]
 def test_attribute_binding(t : T?) {
     rejected_as_clang(t, [
