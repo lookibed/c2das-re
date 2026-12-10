@@ -828,7 +828,7 @@ def private tag_specifier(var p : CParser) : int {
             missing(p, "expected ';' after {c_kind_name(k)}")
             return -1
         }
-    } elif (tag < 0 && kind(p) == int(CTok.UNKNOWN) && k != int(CTok.ENUM)) {
+    } elif (tag < 0 && k != int(CTok.ENUM)) {
         p.pos = at
         stop(p, "declaration of anonymous {c_kind_name(k)} must be a definition")
         return -1

@@ -148,7 +148,12 @@ def test_scopes(t : T?) {
 [test(description = "a malformed record or enum ends with a located error at each position: the tag, a member's specifiers, declarator, width and end, the body's end, an enumerator, its value and the list")]
 def test_malformed_records(t : T?) {
     let cases = fixed_array(
-        ("struct;", "t.c:1:7: expected a tag name or '\{' after 'struct', got ';'"),
+        ("struct;", "t.c:1:1: declaration of anonymous struct must be a definition"),
+        ("union *p;", "t.c:1:1: declaration of anonymous union must be a definition"),
+        ("struct 1 x;", "t.c:1:1: declaration of anonymous struct must be a definition"),
+        ("void f(struct *p);", "t.c:1:8: declaration of anonymous struct must be a definition"),
+        ("struct", "t.c:1:1: declaration of anonymous struct must be a definition"),
+        ("enum *p;", "t.c:1:6: expected a tag name or '\{' after 'enum', got '*'"),
         ("enum = 1;", "t.c:1:6: expected a tag name or '\{' after 'enum', got '='"),
         ("struct S \{ int a;", "t.c:1:18: expected a member declaration, got end of input"),
         ("struct S \{ static int a; \};", "t.c:1:12: expected a member declaration, got 'static'"),

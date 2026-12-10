@@ -362,7 +362,7 @@ def test_malformed(t : T?) {
         ("sizeof(T)\{", "t.c:1:11: expected an expression, got end of input"),
         ("(int [3)x", "t.c:1:8: expected ']', got ')'"),
         ("(int (*)(int,))f", "t.c:1:14: expected a parameter declaration, got ')'"),
-        ("(struct)x", "t.c:1:8: expected a tag name or '\{' after 'struct', got ')'"),
+        ("(struct)x", "t.c:1:2: declaration of anonymous struct must be a definition"),
         ("s.", "t.c:1:3: expected a member name, got end of input"),
         ("p->1", "t.c:1:4: expected a member name, got '1'"),
         ("__builtin_offsetof(T, )", "t.c:1:23: expected a member name, got ')'"),

@@ -2782,7 +2782,7 @@ def private tag_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool
     } elif (k == int(CTok.LBRACE) && tag != 3) {
         lx.nest[last].tag = 3
         return emit(lx, t, k)
-    } elif (tag == 1 && k == int(CTok.UNKNOWN) && word != int(CTok.ENUM)) {
+    } elif (tag == 1 && word != int(CTok.ENUM)) {
         stop_at(lx, kw, "declaration of anonymous {c_kind_name(word)} must be a definition", false)
         stopped = true
         return true
