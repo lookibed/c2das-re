@@ -1136,11 +1136,8 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     let qualifier = (SCAN_CLASS[k] & SCAN_QUALIFIER) != 0
     let atomic_type = k == int(CTok.ATOMIC) && lx.cp.unit.toks[t + 1].kind == int(CTok.LPAREN)
     let tag = k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)
-    if (tag && !combines(lx, last, t, k)) {
-        return -1
-    }
-    lx.nest[last].typed = lx.nest[last].typed || typedef_name || tag
-    if (atomic_type || type_word || qualifier || is_storage) {
+    lx.nest[last].typed = lx.nest[last].typed || typedef_name
+    if (atomic_type || type_word || qualifier || is_storage || tag) {
         lx.nest[last].specs = true
         return k
     } elif (typedef_name) {
@@ -1149,23 +1146,24 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     } elif (k == int(CTok.TYPEOF) || k == int(CTok.ALIGNAS)) {
         lx.nest[last].specs = true
         return k
-    } elif (tag) {
-        lx.nest[last].specs = true
-        lx.nest[last].tag = 1
-        lx.nest[last].tag_kw = t
-        return k
     }
     return specs_end(lx, t, k, decl)
 }
 
-//! The `typeof` or `_Atomic(` at token `t` among the top bracket's specifiers, as the grammar's `tof_kw` (right
-//! after the keyword) or `atomic_open` (right after its `(`) reduces it, every specifier before it reduced: the
-//! bracket marked typed; false past the RD parser's error at it when it does not combine with those before it.
+//! The `typeof`, `_Atomic(` or tag keyword at token `t` among the top bracket's specifiers, as the grammar's
+//! `tof_kw`, `record_kw` or `enum_kw` (right after the keyword) or `atomic_open` (right after its `(`) reduces it,
+//! every specifier before it reduced: the bracket marked typed, and for a tag reading its tag specifier
+//! (`tag_token`); false past the RD parser's error at it when it does not combine with those before it.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def c_lr_typed_spec(var lx : CLrLexer; t : int) : bool {
     let last = length(lx.nest) - 1
-    return false if (!combines(lx, last, t, kind_at(lx, t)))
+    let k = kind_at(lx, t)
+    return false if (!combines(lx, last, t, k))
     lx.nest[last].typed = true
+    if (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)) {
+        lx.nest[last].tag = 1
+        lx.nest[last].tag_kw = t
+    }
     return true
 }
 
@@ -1338,14 +1336,9 @@ def private due_params(var lx : CLrLexer) {
 
 // bracket `b` with the state the first specifier of its list, token `t`, sets as the RD parser's `specifiers` reads it
 def private first_specifier(lx : CLrLexer; b : CLrBracket; t : int) : CLrBracket {
-    let k = kind_at(lx, t)
-    let tag = k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)
-    let typed = tag || (k == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME))
     var r = b
     r.specs = true
-    r.typed = typed
-    r.tag = tag ? 1 : 0
-    r.tag_kw = tag ? t : 0
+    r.typed = kind_at(lx, t) == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME)
     return r
 }
 

@@ -851,18 +851,34 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("mhead", "dtor") <| $(d : int) => int3(c_lr_start(p.lexer.cp, d), d, -1)
     rule("mhead", "dtor COLON cond") <| $(d : int; c : CLrToken; w : int) => int3(c_lr_start(p.lexer.cp, d), d, c_lr_leave(p.lexer.cp, w))
     rule("mhead", "COLON cond") <| $(c : CLrToken; w : int) => int3(c.index, -1, c_lr_leave(p.lexer.cp, w))
-    rule("record_head", "STRUCT") <| $(t : CLrToken) => int4(t.index, -1, -1, -1)
-    rule("record_head", "UNION") <| $(t : CLrToken) => int4(t.index, -1, -1, -1)
-    rule("record_head", "STRUCT tag_attrs") <| $(t : CLrToken; a : int2) => int4(t.index, a.x, a.y, -1)
-    rule("record_head", "UNION tag_attrs") <| $(t : CLrToken; a : int2) => int4(t.index, a.x, a.y, -1)
+    rule("record_kw", "STRUCT") <| $(t : CLrToken) : CLrToken {
+        if (!c_lr_typed_spec(p.lexer, t.index)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return t
+    }
+    rule("record_kw", "UNION") <| $(t : CLrToken) : CLrToken {
+        if (!c_lr_typed_spec(p.lexer, t.index)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return t
+    }
+    rule("record_head", "record_kw") <| $(t : CLrToken) => int4(t.index, -1, -1, -1)
+    rule("record_head", "record_kw tag_attrs") <| $(t : CLrToken; a : int2) => int4(t.index, a.x, a.y, -1)
     rule("record_named", "record_head IDENTIFIER") <| $(h : int4; n : CLrToken) : int4 {
         return int4(h.x, h.y, h.z, p.lexer.cp.unit.toks[n.index].sym)
     }
     rule("record_named", "record_head TYPEDEF_NAME") <| $(h : int4; n : CLrToken) : int4 {
         return int4(h.x, h.y, h.z, p.lexer.cp.unit.toks[n.index].sym)
     }
-    rule("enum_head", "ENUM") <| $(t : CLrToken) => int4(t.index, -1, -1, -1)
-    rule("enum_head", "ENUM tag_attrs") <| $(t : CLrToken; a : int2) => int4(t.index, a.x, a.y, -1)
+    rule("enum_kw", "ENUM") <| $(t : CLrToken) : CLrToken {
+        if (!c_lr_typed_spec(p.lexer, t.index)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return t
+    }
+    rule("enum_head", "enum_kw") <| $(t : CLrToken) => int4(t.index, -1, -1, -1)
+    rule("enum_head", "enum_kw tag_attrs") <| $(t : CLrToken; a : int2) => int4(t.index, a.x, a.y, -1)
     rule("enum_named", "enum_head IDENTIFIER") <| $(h : int4; n : CLrToken) : int4 {
         return int4(h.x, h.y, h.z, p.lexer.cp.unit.toks[n.index].sym)
     }

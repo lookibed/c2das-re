@@ -13,11 +13,10 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
 
 - specifiers (`spec_token`): each specifier keyword is its own terminal; an identifier the table
   binds as a typedef name is `TYPEDEF_NAME` while the list holds no type specifier, with the RD parser's
-  checks at a tag (`with_specifier`) and the refused words; `typeof` and `_Atomic(` are checked by grammar actions
-  (`c_lr_typed_spec`, below). The adapter keeps no set of its
+  refused words; `typeof`, `_Atomic(` and a tag keyword are checked by grammar actions (`c_lr_typed_spec`, below). The adapter keeps no set of its
   own: it reads the set the grammar's list actions built last (`list_set`, kept by `c_lr_specs_word` /
   `c_lr_specs_node`; each list action runs before the next token is scanned), and a `typed` mark on the bracket for
-  a tag or a typedef name, whose list reduce waits for the token after it - the 128-bit typedef
+  a typedef name, whose list reduce waits for the token after it, or a tag, `typeof` or `_Atomic(` - the 128-bit typedef
   names are refused by the grammar's `spec_typedef` action (`c_lr_typedef_specifier`); the first other token ends them; with none read, that token is handed on as a kind no
   terminal has and `c_lr_on_error` words the RD parser's error from the bracket (`list_start_words`: `a declaration`,
   `a parameter declaration`, `a member declaration`, `a type name`, clang's texts at a bad byte); with no type specifier a
@@ -131,10 +130,11 @@ parameter's action, `c_lr_param_bound`) and the entry closes the
 open scopes innermost first the same way (`c_lr_close_scopes`).
 
 `typeof` and `_Alignas` among the specifiers are their own terminals; the adapter hands the `(` after
-one on (`spec_paren_at`). The unit production `tof_kw ::= TYPEOF` (reduced in the consistent state right after the
-keyword) and `atomic_open` (after its `(`) run `c_lr_typed_spec` with every specifier before the keyword reduced:
-the RD parser's `with_specifier` check at the keyword against the grammar's set (`list_set`), then the bracket's
-`typed` mark. The grammar's `tof_open` / `alignas_open` / `atomic_open` (`KEYWORD LPAREN`,
+one on (`spec_paren_at`). The unit productions `tof_kw ::= TYPEOF`, `record_kw ::= STRUCT | UNION` and
+`enum_kw ::= ENUM` (each reduced in the consistent state right after the keyword) and `atomic_open` (after its `(`)
+run `c_lr_typed_spec` with every specifier before the keyword reduced: the RD parser's `with_specifier` check at the
+keyword against the grammar's set (`list_set`), then the bracket's `typed` mark, and for a tag the tag state
+`tag_token` reads. The grammar's `tof_open` / `alignas_open` / `atomic_open` (`KEYWORD LPAREN`,
 reduced in the consistent state after the `(`, `c_lr_spec_paren`) open a type name's bracket (`CLrNest.SIZE_TYPE`, the type name read as in
 `sizeof`) when one starts after it, else an expression's - `expr` in an assignment slot for
 `typeof`, `cond` in a constant slot for `_Alignas`, as `typeof_or_alignas` reads `c_expression` and
