@@ -350,7 +350,8 @@ def test_lr_unit_equals_rd(t : T?) {
 // `T (T)`, `T (*T)(T)` and `int (T)(int)` at file scope and as parameters (C11 6.7.6.3p11), a
 // typedef redeclared, a member and a bit-field named as one, `sizeof(T)` and `sizeof T`, casts and
 // calls after shadowing, `_Atomic(T)`, `typeof(T)`, old-style definitions with typedef-named
-// parameters, `for` declarations, a name in its own initializer and attribute argument
+// parameters, `for` declarations, a name in its own initializer and attribute argument, a typedef
+// declared inside a statement expression in an initializer before the declaration's next declarator
 let private SHADOW_ROWS = fixed_array(
     ("typedef int T; void f( void) \{ int T = sizeof( T) ; if( T) T ++; \}", false),
     ("typedef int T; T T ;", true),
@@ -387,6 +388,8 @@ let private SHADOW_ROWS = fixed_array(
     ("typedef int T; T (T);", true),
     ("typedef int T; void f(void)\{ T (T); T = 1; \}", false),
     ("typedef int T; void f(void)\{ _Atomic(T) x; \}", false),
+    ("void f(void) \{ int x = (\{ typedef int T; 1; \}), y = 2; y = 3; \}", false),
+    ("void f(void) \{ int x = (\{ typedef struct S \{ int a; \}; 1; \}), y = 2; y = 3; \}", false),
     ("typedef int T; void f(void)\{ T (*T)(T); \}", false),
     ("typedef int T; T (*T)(T);", true),
     ("typedef int T; int (T)(int);", true),
