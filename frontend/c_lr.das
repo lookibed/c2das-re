@@ -206,13 +206,12 @@ struct CLrBracket {
     part : CLrItem
     typed : bool    //!< among specifiers, a tag, `typeof`, `_Atomic(` or a typedef name read, whose list reduce may come a token late
     at : int
-    storage : int
     count : int
     specs : bool
     direct : bool
     either : bool
     attrs : bool
-    ext : bool
+    ext : bool      //!< a block bracket that is a statement expression's body: its `}` restores the declaration state outside it
     scoped : bool   //!< a parameter list that opened a prototype scope
     leveled : bool  //!< a parameter's `(` whose level the adapter enters, at the attribute right after it
     assert : bool   //!< a declaration bracket reading a `_Static_assert`
@@ -1099,7 +1098,6 @@ def private lead_token(var lx : CLrLexer; t, k : int) : int {
     let decl = lx.nest[last].kind == CLrNest.DECL
     if (decl && k == int(CTok.EXTENSION)) {
         lx.nest[last].at = t + 1
-        lx.nest[last].ext = true
         return k
     } elif (decl && k == int(CTok.STATIC_ASSERT) && !lx.nest[last].old_style) {
         lx.nest[last].assert = true
