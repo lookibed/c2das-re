@@ -2573,9 +2573,7 @@ def private pointed_array_decay(var em : Emitter; tu : CirTu; x : CirExpr; loc :
     if (arr.e == "un") {
         at = emit_expr(em, tu, arr.a, loc)
     } else {
-        let base = left_first(em, tu, arr.base, arr.i, pointer_operand(em, tu, arr.base, loc))
-        let i = index_value(em, tu, arr.i, loc)
-        at = value("{wrap(base, PREC_ADD)} + {wrap(i, PREC_ADD + 1)}", PREC_ADD)
+        at = index_sum(em, tu, *arr, loc)
     }
     return unsafe_value(em, "reinterpret<{das_type(em, tu, x.t, loc)}>({at.text})", PREC_PRIMARY)
 }
@@ -4474,9 +4472,18 @@ def private marshal_site(var em : Emitter; tu : CirTu; x : CirExpr const?; loc :
     }
     if (x.e == "index" && marshal_pointee(em, tu, x.base.t) >= 0 && !value_array_decay(em, tu, x.base)) {
         let rec = marshal_pointee(em, tu, x.base.t)
-        let base = emit_expr(em, tu, x.base, loc)
-        let i = enum_as_int(to_int(em, emit_expr(em, tu, x.i, loc)), tu, x.i.t)
-        bytes = unsafe_value(em, "{wrap(base, PREC_ADD)} + {wrap(i, PREC_MUL)} * {type_size(tu, rec)}", PREC_ADD)
+        // the byte pointer's sum has the tiers' operand orders (`left_first`): C's left operand,
+        // the base or the index written first (`i[p]`), is held ahead when the order shows
+        var base, i : Em
+        if (x.i_first) {
+            i = left_first(em, tu, x.i, x.base, emit_expr(em, tu, x.i, loc))
+            base = emit_expr(em, tu, x.base, loc)
+        } else {
+            base = left_first(em, tu, x.base, x.i, emit_expr(em, tu, x.base, loc))
+            i = emit_expr(em, tu, x.i, loc)
+        }
+        let at = enum_as_int(to_int(em, i), tu, x.i.t)
+        bytes = unsafe_value(em, "{wrap(base, PREC_ADD)} + {wrap(at, PREC_MUL)} * {type_size(tu, rec)}", PREC_ADD)
         return rec
     }
     return -1
@@ -4581,8 +4588,11 @@ def private emit_index(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) 
     // unchecked, and so is an array field of a marshal-only record in C memory, whose elements lie
     // in its bytes
     if (x.base.e == "cast" && x.base.cast_kind == "ArrayToPointerDecay" && kind_of(tu, x.base.a.t) == "array" && x.base.a.e != "str_lit" && empty(unchecked_access(em, tu, x.base.a)) && !marshal_array_member(em, tu, x.base.a)) {
+        var at = x.i_first ? index_first(em, tu, x, loc) : Em()
         let arr = emit_expr(em, tu, x.base.a, loc)
-        let at = index_value(em, tu, x.i, loc)
+        if (!x.i_first) {
+            at = index_value(em, tu, x.i, loc)
+        }
         return value("{wrap(arr, PREC_PRIMARY)}[{at.text}]", PREC_PRIMARY)
     }
     var bytes : Em
@@ -4590,10 +4600,16 @@ def private emit_index(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) 
     if (marshal >= 0) {
         return value("{reader_name(em, tu, marshal, -1)}({bytes.text}, 0)", PREC_PRIMARY)
     }
-    var base = pointer_operand(em, tu, x.base, loc)
-    let base_end = length(em.pre)
-    let i = index_value(em, tu, x.i, loc)
-    base = base_held(em, tu, x.base, x.i, base, base_end)
+    var base, i : Em
+    if (x.i_first) {
+        i = index_first(em, tu, x, loc)
+        base = pointer_operand(em, tu, x.base, loc)
+    } else {
+        base = pointer_operand(em, tu, x.base, loc)
+        let base_end = length(em.pre)
+        i = index_value(em, tu, x.i, loc)
+        base = base_held(em, tu, x.base, x.i, base, base_end)
+    }
     if (kind_of(tu, x.base.t) == "ptr") {
         return unsafe_value(em, "{wrap(base, PREC_PRIMARY)}[{i.text}]", PREC_PRIMARY)
     }
@@ -4632,10 +4648,30 @@ def private pointer_index_address(var em : Emitter; tu : CirTu; x : CirExpr; loc
     if (x.op != "addr" || !pointer_element(em, tu, at) || marshal_pointee(em, tu, at.base.t) >= 0) {
         return Em()
     }
-    let base = left_first(em, tu, at.base, at.i, pointer_operand(em, tu, at.base, loc))
-    let i = index_value(em, tu, at.i, loc)
-    return unsafe_value(em, "{wrap(base, PREC_ADD)} + {wrap(i, PREC_ADD + 1)}", PREC_ADD)
+    let sum = index_sum(em, tu, *at, loc)
+    return unsafe_value(em, sum.text, sum.prec)
 }
+
+// pointer subscript `x` as the sum `p + i` of its base and its index, C's left operand of the two
+// held ahead when the order shows (`left_first`): the base, or the index C wrote first (`i[p]`);
+// the caller marks it unsafe
+def private index_sum(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
+    var base, i : Em
+    if (x.i_first) {
+        i = index_first(em, tu, x, loc)
+        base = pointer_operand(em, tu, x.base, loc)
+    } else {
+        base = left_first(em, tu, x.base, x.i, pointer_operand(em, tu, x.base, loc))
+        i = index_value(em, tu, x.i, loc)
+    }
+    return value("{wrap(base, PREC_ADD)} + {wrap(i, PREC_ADD + 1)}", PREC_ADD)
+}
+
+// the index of subscript `x` that C wrote first (`i[p]`, the C-IR's `i_first`), spelled ahead of
+// the base and held in a temporary when the order against the base shows (`left_first`): das
+// evaluates an index's base first, clang the operand written first
+def private index_first(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em =>
+    left_first(em, tu, x.i, x.base, index_value(em, tu, x.i, loc))
 
 // emitted operand `e` of C's left operand `left` of a das pointer sum or difference, `right` C's
 // right one: the interpreter evaluates a das pointer sum's right operand first, the JIT, `-exe`
@@ -5054,16 +5090,21 @@ def private pin_lvalue(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : C
     if (x.e == "un" && x.op == "deref") {
         pin_value(em, tu, x.a, loc, keys)
     } elif (x.e == "index") {
+        if (x.i_first) {
+            // the index C wrote first runs ahead of the base, as clang evaluates it first (`step()[p] += 1`)
+            pin_first(em, tu, x.i, x.base, loc, keys)
+        }
         if (x.base.e == "cast" && x.base.cast_kind == "ArrayToPointerDecay" && kind_of(tu, x.base.a.t) == "array") {
             pin_lvalue(em, tu, x.base.a, loc, keys)
-        } else {
+        } elif (x.i_first) {
             pin_value(em, tu, x.base, loc, keys)
-            if (acts(x.i) && !key_exists(em.hoisted, intptr(x.base)) && hoist_ordered(em, tu, x.base, x.i) && !typed_apart(em, tu, x.base, x.i)) {
-                // the base runs ahead of the index's temporary, as clang reads it first (`p[(step(), 0)] += 1`)
-                pin_temp(em, tu, x.base, loc, keys)
-            }
+        } else {
+            // the base runs ahead of the index's temporary, as clang reads it first (`p[(step(), 0)] += 1`)
+            pin_first(em, tu, x.base, x.i, loc, keys)
         }
-        pin_value(em, tu, x.i, loc, keys)
+        if (!x.i_first) {
+            pin_value(em, tu, x.i, loc, keys)
+        }
     } elif (x.e == "member") {
         if (x.arrow) {
             pin_value(em, tu, x.base, loc, keys)
@@ -5073,6 +5114,15 @@ def private pin_lvalue(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : C
     } else {
         // no other lvalue the dumper takes holds an effect (it refuses `f().a[0]`)
         fail(em, "a step or a store through a `{x.e}` target with an effect is not lowered yet", loc)
+    }
+}
+
+// operand `x` of a target, C's earlier one beside `later`, evaluated once ahead (`pin_value`), and
+// held in a temporary ahead of `later`'s when `later` acts and their order shows (`hoist_ordered`)
+def private pin_first(var em : Emitter; tu : CirTu; x, later : CirExpr const?; loc : CirLoc; var keys : array<uint64>) {
+    pin_value(em, tu, x, loc, keys)
+    if (acts(later) && !key_exists(em.hoisted, intptr(x)) && hoist_ordered(em, tu, x, later) && !typed_apart(em, tu, x, later)) {
+        pin_temp(em, tu, x, loc, keys)
     }
 }
 

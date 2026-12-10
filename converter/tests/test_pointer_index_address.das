@@ -8,6 +8,7 @@ require daslib/strings_boost
 require ../pipeline.das
 require ../tiers.das
 require ../dumper_a.das
+require ../../frontend/diff.das
 
 //! `&p[i]` of a data pointer is C's `p + i` (`emit.das` `pointer_index_address`): das's pointer
 //! index `p[i]` under `addr` is null-checked by the JIT and `-exe` (`docs/probe-findings.md`
@@ -219,5 +220,65 @@ def test_pointed_array_address(t : T?) {
         }
     }
     prints_native(t, res.das_path, work_root, native.output)
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_pointer_subscript_order(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_pointer_subscript_order", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/pointer_subscript_order.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    let marked = "idx base | rev-addr 2\nbase idx | addr 2\nidx base | rev-read 2\nbase idx | read 2\nidx base | rev-store 9\nbase idx | store 2\nidx base | rev-compound 3\nbase idx | compound 2\nidx base | rev-step 3\nbase idx | step 2\nidx rows | rev-decay 5\nrows idx | decay 5\n"
+    let stepped = "rev-addr-step 4\naddr-step 2\nrev-read-step 4\nread-step 2\nrev-store-step 2 40\nstore-step 20 40\nrev-compound-step 20 140\n"
+    t |> equal(native.output, marked + stepped)
+    var cirs : array<string>
+    for (dumper in ["a", "c"]) {
+        let dumper_root = path_join(work_root, dumper)
+        let res <- convert("{FIXTURES}/pointer_subscript_order.c", path_join(dumper_root, "out"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+        t |> equal(res.error, "", dumper)
+        cirs |> push(res.cir_text)
+        let cir_text = res.cir_text
+        let das_text = res.das_text
+        t |> run("Dumper {dumper}: the pointer is the base whichever side C writes it on, and the node of each reversed subscript alone says its index was written first") @(t : T?) {
+            t |> equal(length(split(cir_text, "\"i_first\": true")) - 1, 10, cir_text)
+            t |> equal(cir_text |> contains("\"i_first\": false"), false, cir_text)
+        }
+        t |> run("Dumper {dumper}: the index C wrote first is held ahead of the base") @(t : T?) {
+            t |> equal(das_text |> contains("pointer_subscript_order__idx()[pointer_subscript_order__base()]"), false, das_text)
+            t |> equal(das_text |> contains("= pointer_subscript_order__idx()\n"), true, das_text)
+            t |> equal(das_text |> contains("= pointer_subscript_order__step()\n"), true, das_text)
+        }
+        prints_native(t, res.das_path, dumper_root, native.output)
+    }
+    let cir_a = cirs[0]
+    let cir_c = cirs[1]
+    t |> run("Dumper C's C-IR is Dumper A's") @(t : T?) {
+        t |> equal(cir_diff(cir_c, cir_a), "")
+    }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_pointer_subscript_marshal(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_pointer_subscript_marshal", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/pointer_subscript_marshal.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    t |> equal(native.output, "idx recs | rev-read 20\nrecs idx | read 20\nidx recs | rev-store 21\nrecs idx | store 22\nidx recs | rev-copy 22\nidx recs | rev-addr 22\n")
+    for (dumper in ["a", "c"]) {
+        let dumper_root = path_join(work_root, dumper)
+        let res <- convert("{FIXTURES}/pointer_subscript_marshal.c", path_join(dumper_root, "out"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+        t |> equal(res.error, "", dumper)
+        let das_text = res.das_text
+        t |> run("Dumper {dumper}: of a marshal-only record's byte pointer and its index, C's left operand is held ahead, the index when C wrote it first") @(t : T?) {
+            for (held in ["= pointer_subscript_marshal__idx()\n", "= pointer_subscript_marshal__recs()\n"]) {
+                t |> equal(das_text |> contains(held), true, held)
+            }
+        }
+        prints_native(t, res.das_path, dumper_root, native.output)
+    }
     rmdir_rec(work_root)
 }

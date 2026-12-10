@@ -90,9 +90,15 @@ no object the operand loads shares (C11 6.5p7, `typed_apart`, the classes of
 keeps `B->b` there and holds it by default. A string literal, `offsetof`, an object's address and a record value
 stay in place, and nothing is held where no later operand hoists
 (`converter/tests/fixtures/pointer_operand_contexts.c`).
-A reversed subscript `i[p]` reaches the emitter as `p[i]`: the C-IR index node does not say which
-operand C wrote first, so its operands are held in `p[i]`'s order, and with effects on both sides
-the output differs from clang's (fix queue row 201(a), pending the C-IR 0.4 decision). A `return` of a pointer sum (`p + n`, `&p[i]`, the decay of
+A reversed subscript `i[p]` reaches the emitter as `p[i]` with the index node's `i_first` set
+(`ARCHITECTURE.md` section 2), and the index is C's left operand: it is spelled ahead of the base and
+held in a temporary when the order shows (`index_first`), read, stored, its address or its row's decay
+taken, and pinned ahead of the base for a compound store or a step (`pin_first`), so `&idx()[base()]`,
+`idx()[base()] = 9` and `step()[p] += 100` run as clang runs them (`converter/tests/fixtures/pointer_subscript_order.c`).
+A subscript of a marshal-only record's byte pointer is the byte sum `p + i * size`, whose operands
+the tiers order as any pointer sum's: C's left operand, the base or the index written first, is held
+ahead when the order shows (`marshal_site`, `converter/tests/fixtures/pointer_subscript_marshal.c`).
+A `return` of a pointer sum (`p + n`, `&p[i]`, the decay of
 `p[j]` of a pointer to an array) returns a variable holding it: a TEMPORARY workaround for
 lookibed/daScript#64, removed when that issue is fixed: daslang's interpreter runs a body that is one
 `return` as a fast call whose caller reads the returned expression's node directly, and the pointer
