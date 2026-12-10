@@ -433,6 +433,21 @@ def test_lr_decl_attribute_depth(t : T?) {
     compare(t, texts, "attribute-depth")
 }
 
+// parameter lists that fail after a parameter's name was read - after its declarator, inside its array
+// size or attribute, in a nested parameter list, in an old-style declaration list: the names the RD parser
+// has bound by its error are kept in `prototype_bindings` (the side tables), so the LR reading binds them too
+let private FAILED_PARAMETER_ROWS = fixed_array(
+    "void f(int a, int b +);", "void f(int a +);", "void f(int a, int b, +);",
+    "void f(int (*g)(int x, int y +), int z);", "void f(int (*g)(int x +));", "void f(int a[3 +]);",
+    "void f(int a, int b __attribute__((aligned(+))));", "void f(int a, int (b) +);", "void f(int a, int *b +);",
+    "void f(T T, int b +); T x;", "int f(a, b) int a; int b +; \{ return a; \}")
+
+[test(description = "parameter lists failing after a parameter's name - after its declarator, in its array size or attribute, in a nested list, in an old-style declaration list: the LR declaration entry's error and side tables, the prototype bindings among them, equal the RD parser's")]
+def test_lr_decl_failed_parameter_lists(t : T?) {
+    var inscope texts <- [for (text in FAILED_PARAMETER_ROWS); text]
+    compare(t, texts, "failed-parameters")
+}
+
 // the steps of `script` over `text` - `d` a declaration, `e` an expression and its `;`, `(` a scope
 // opened, `)` closed - read by the RD parser or, for the declarations, the LR grammar
 def private steps(text, script : string; lr : bool) : string {

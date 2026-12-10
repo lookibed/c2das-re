@@ -222,7 +222,7 @@ struct CLrBracket {
     outer_index : int   //!< in a record body, the declaration's `decl_index` and `idlist_at` outside it, restored at its `}`
     outer_idlist : int
     passed : bool   //!< among a declaration's or parameter's specifiers, a pragma annotation passed by
-    name : int = -1 //!< in a parameter list, the name token of the parameter being read, until its action binds it
+    name : int = -1 //!< in a parameter list, the name token the grammar read for the parameter being read, until its action binds it
     for_init : bool //!< a declaration bracket reading a `for` statement's first clause
     fp : CFpOptions //!< a block bracket's floating-point options outside it, `fp_state` and `fp_eval` with them, restored at its `}`
     fp_state : int
@@ -1352,13 +1352,6 @@ def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : in
         return k
     } elif (k == int(CTok.IDENTIFIER) && !top.unnamed) {
         lx.nest[last].direct = true
-        var at = last
-        while (at > 0 && lx.nest[at].kind == CLrNest.DECL_PAREN) {
-            at--
-        }
-        if (lx.nest[at].kind == CLrNest.PARAMS) {
-            lx.nest[at].name = t
-        }
         return c_lr_word(lx, t)
     } elif (k == int(CTok.LPAREN) && !either) {
         lx.nest |> push(CLrBracket(kind = CLrNest.DECL_PAREN, either = either, unnamed = top.unnamed))
@@ -1560,6 +1553,20 @@ def private keep_scope_bindings(var cp : CParser) {
         let sym = cp.scopes.undo[at].sym
         cp.prototype_bindings |> push(int2(sym, int(cp.scopes.binding[sym]))) // nolint:PERF006 - one array for every prototype's run, grown by doubling
     }
+}
+
+//! The name token `t` of a parameter's declarator, read by the grammar's name action, kept on the
+//! innermost parameter list until the parameter's action binds it: a failed declaration binds it on its
+//! way out, as the RD parser's `parameters` has bound it by then (`c_lr_close_scopes`).
+def c_lr_param_named(var lx : CLrLexer; t : int) : int {
+    var at = length(lx.nest) - 1
+    while (at > 0 && lx.nest[at].kind != CLrNest.PARAMS) {
+        at--
+    }
+    if (at >= 0 && lx.nest[at].kind == CLrNest.PARAMS) {
+        lx.nest[at].name = t
+    }
+    return c_lr_node(lx.cp, CNode.D_NAME, t, 0, lx.cp.unit.toks[t].sym)
 }
 
 //! The parameter whose declarator is `d` bound by its action: the parameter list reading it holds no

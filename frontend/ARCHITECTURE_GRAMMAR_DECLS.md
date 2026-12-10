@@ -91,8 +91,9 @@ the RD cursor stands at - the refused lookahead, the end of input when the scan 
 (`CLrLexer.at_end`), an identifier list's first name for its refusal (`c_lr_error_token`) - and
 `cut` the constructs complete before it, which `c_parse_prefix` reads. On an error the RD parser
 still binds the name of the parameter it was reading and keeps each open prototype scope's
-bindings as it unwinds; the lexer adapter holds that name on the parameter list's bracket
-(`CLrBracket.name`, cleared by the parameter's action, `c_lr_param_bound`) and the entry closes the
+bindings as it unwinds - observable in `prototype_bindings`; the name actions of `pdirect` and `qdirect`
+(`c_lr_param_named`) hold that name on the parameter list's bracket (`CLrBracket.name`, cleared by the
+parameter's action, `c_lr_param_bound`) and the entry closes the
 open scopes innermost first the same way (`c_lr_close_scopes`).
 
 `typeof` and `_Alignas` among the specifiers are their own terminals; the `(` after one

@@ -1205,12 +1205,8 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("pdecl", "pointer pdecl") <| $(s : int3; d : int) : int {
         return c_lr_leave(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.D_POINTER, s.x, 0, d, s.y))
     }
-    rule("pdirect", "IDENTIFIER") <| $(t : CLrToken) : int {
-        return c_lr_node(p.lexer.cp, CNode.D_NAME, t.index, 0, p.lexer.cp.unit.toks[t.index].sym)
-    }
-    rule("pdirect", "TYPEDEF_NAME") <| $(t : CLrToken) : int {
-        return c_lr_node(p.lexer.cp, CNode.D_NAME, t.index, 0, p.lexer.cp.unit.toks[t.index].sym)
-    }
+    rule("pdirect", "IDENTIFIER") <| $(t : CLrToken) => c_lr_param_named(p.lexer, t.index)
+    rule("pdirect", "TYPEDEF_NAME") <| $(t : CLrToken) => c_lr_param_named(p.lexer, t.index)
     rule("pdirect", "gparen qdecl RPAREN") <| $(l : CLrToken; d : int; r : CLrToken) : int {
         return c_lr_leave(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.D_PAREN, l.index, 0, d, -1))
     }
@@ -1266,9 +1262,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("qdecl", "pointer pdecl") <| $(s : int3; d : int) : int {
         return c_lr_leave(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.D_POINTER, s.x, 0, d, s.y))
     }
-    rule("qdirect", "IDENTIFIER") <| $(t : CLrToken) : int {
-        return c_lr_node(p.lexer.cp, CNode.D_NAME, t.index, 0, p.lexer.cp.unit.toks[t.index].sym)
-    }
+    rule("qdirect", "IDENTIFIER") <| $(t : CLrToken) => c_lr_param_named(p.lexer, t.index)
     rule("qdirect", "gparen qdecl RPAREN") <| $(l : CLrToken; d : int; r : CLrToken) : int {
         return c_lr_leave(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.D_PAREN, l.index, 0, d, -1))
     }
