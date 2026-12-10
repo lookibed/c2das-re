@@ -751,6 +751,10 @@ var c_lr_constant_at : function<(var cp : CParser) : int>
 //! type-argument attribute's argument is read through it (`ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-attributes`).
 var c_lr_type_name_at : function<(var cp : CParser) : int>
 
+//! the kernel items of an LR state in words (`lhs ::= a . b`), from the grammar's `state_items`
+//! table; set by c_grammar.das, read on the error path only
+var c_lr_state_kernel : function<(state : int) : array<string>>
+
 //! clang 22's generated `CLANG_ATTR_TYPE_ARG_LIST`, as the RD parser holds it
 let private ATTR_TYPE_ARGS <- {
     "Owner", "Pointer", "contained_type", "iboutletcollection", "preferred_name", "preferred_type",

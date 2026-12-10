@@ -9,7 +9,7 @@ require c_lr public
 //! The C expression grammar (C11 6.5) over the lexer adapter, one rule level per binding level; each
 //! action builds the node the RD parser builds, with its fields and token.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-grammar"),
- bison(tokens = CLrTok, lexer = c_lr_scan, on_error = c_lr_on_error, end_before = true, positions = false, default_reduction = "consistent", expected = 5, expected_rr = 0, stack_reserve = 256, counted = "c_lr_parse_counted")]
+ bison(tokens = CLrTok, lexer = c_lr_scan, on_error = c_lr_on_error, end_before = true, positions = false, default_reduction = "consistent", expected = 5, expected_rr = 0, stack_reserve = 256, counted = "c_lr_parse_counted", state_items = "c_lr_items")]
 def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one rule list by construction
     prec_nonassoc("UNTYPED")
     prec_nonassoc("TYPEDEF_NAME")
@@ -1686,8 +1686,12 @@ def private lr_type_name_at(var cp : CParser) : int {
     return n
 }
 
+//! `c_lr_state_kernel`: state `s`'s kernel items in words, from the grammar's `state_items` table
+def private lr_state_kernel(s : int) : array<string> => <- clone_to_move(c_lr_items[s])
+
 [init]
 def private c_lr_entries_init() {
+    c_lr_state_kernel = @@lr_state_kernel
     c_lr_assignment_at = @@lr_assignment_at
     c_lr_type_name_at = @@lr_type_name_at
     c_lr_constant_at = @@lr_constant_at
