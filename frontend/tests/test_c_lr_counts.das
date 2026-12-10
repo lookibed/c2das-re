@@ -3,6 +3,8 @@ options stack = 262144
 require dastest/testing_boost public
 require strings
 require daslib/enum_trait
+require daslib/fio
+require daslib/strings_boost
 require bison/bison_parser
 require ../c_grammar.das
 require ../c_dump.das
@@ -64,4 +66,31 @@ def test_c_lr_counts(t : T?) {
     for (k, v in keys(want), values(want)) {
         t |> equal(got.counts?[k] ?? -1l, v, k)
     }
+}
+
+// the peak a process compiling the grammar may reach, in kB (600 MiB): `_grammar_peak.das`, which only
+// compiles `c_grammar.das` and what it requires, run with no module cache
+let private GRAMMAR_PEAK_BOUND_KB = 614400
+
+// the peak resident memory, in kB, `_grammar_peak.das` reports of its own process; -1 with the child's
+// output in `out` when it reports none
+def private grammar_peak_kb(var out : string&) : int {
+    let argv <- [get_das_root() + "/bin/daslang", "-no-module-cache", "-load_module", "dasCRuntime", "-load_module", "c_runtime",
+        "-load_module", "fetch/dasFlex", "-load_module", "fetch/dasBison", "frontend/tests/_grammar_peak.das"]
+    return -1 if (run_and_capture(argv, out, 600.0) != 0)
+    for (line in split(out, "\n")) {
+        if (line |> starts_with("VmHWM:")) {
+            return to_int(trim(replace(slice(line, length("VmHWM:")), "kB", "")))
+        }
+    }
+    return -1
+}
+
+[test(description = "a process that only compiles the LR grammar (_grammar_peak.das, run as a child with no module cache) peaks at no more than 600 MiB resident (VmHWM), so a grammar or dasBison change whose compile grows shows here; the peak is logged")]
+def test_c_lr_grammar_peak(t : T?) {
+    var out = ""
+    let kb = grammar_peak_kb(out)
+    to_log(LOG_INFO, "LR-GRAMMAR-PEAK {kb} kB\n")
+    t |> success(kb > 0, "the grammar's compile reported no peak: {out}")
+    t |> success(kb <= GRAMMAR_PEAK_BOUND_KB, "the grammar's compile peaked at {kb} kB, past the bound of {GRAMMAR_PEAK_BOUND_KB} kB")
 }
