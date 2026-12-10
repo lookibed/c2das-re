@@ -68,7 +68,8 @@ let private TEXT_ROWS = fixed_array(
     "int f(a, b) int a; b; \{\}", "int f(a, b) int a; * b; \{\}", "int f(a, b) int a; __label__ b; \{\}",
     "int f(a, b) int a; __extension__ int b; \{\}", "int f(a, b) int a; struct S \{ int x; \} b; \{\}",
     "int f(a, b) int a; _Static_assert(1, \"m\"); \{\}", "int f(a, b) int a; 5; \{\}", "int f(a, b) int a; const; \{\}",
-    "int f(a, b) int a; typeof(int) b; \{\}", "f(a, b) int a; b; \{\}")
+    "int f(a, b) int a; typeof(int) b; \{\}", "f(a, b) int a; b; \{\}",
+    "static f(a) b; \{\}", "const f(a) * b; \{\}", "static f(a) _Static_assert(1, \"m\"); \{\}")
 
 // TEMPORARY: the rows it reads through the preprocessor as `main.c`, a generated copy
 let private SOURCE_ROWS = fixed_array(
@@ -1059,7 +1060,7 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // what the LR grammar reads from the unit inputs - tree, table, side tables, error text and place - one
 // digest per input set
 let private READING_DIGESTS <- {
-    "text" => 0x26e2a85f36d29a4ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
+    "text" => 0x5e81b5e0502a2edcul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
     "definition" => 0xcd27ea8ab1c5a05ul, "file" => 0x8f0e50c0fff3dc23ul, "fixtures" => 0xed92d1a36882197ul,
     "program" => 0x97678e468ad26a29ul, "prefix" => 0x3a5f67a3105cc152ul, "seam" => 0xf27f786fe6b5e98dul,
     "statements" => 0xf0e7e8b2dc0f2bf0ul, "expressions" => 0x25f3f3fb0d69f0c2ul, "type names" => 0x61b66c2c8348811aul

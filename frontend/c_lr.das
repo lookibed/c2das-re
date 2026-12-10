@@ -3257,7 +3257,8 @@ def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
         keep_scope_bindings(lx.cp)
         c_scope_close(lx.cp)
     }
-    if (lx.kr_f >= 0 || lx.kr_at >= 0) {
+    let at_name = lx.untyped_name >= 0 && lx.cp.failed_at == lx.cp.ast.nodes[lx.untyped_name].tok
+    if (lx.kr_f >= 0 || (lx.kr_at >= 0 && !at_name)) {
         lx.cp.body_at = lx.cp.last
     }
     var statement_scopes = lx.kr_f >= 0 ? 1 : 0
