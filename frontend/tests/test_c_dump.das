@@ -12,7 +12,7 @@ let private SAMPLES = fixed_array("a.b[1]->c(2, x)-- + -y * (T)z", "(T)\{1, .x =
     "sizeof(int *) ? sizeof x : _Alignof(T)", "a = b += c, \"s\" \"t\"", "__builtin_offsetof(struct S, a.b[2].c) + __builtin_va_arg(ap, int)",
     "__builtin_types_compatible_p(int, T) ?: __extension__ (int (*)[3])p", "(\{ x; \}) + __func__ + 1.5f + 'c' + (x)",
     "(void (*)(char [static const 3], ...))f", "(struct S \{ int a : 3; \} *)p", "(enum \{ A = 1 \})1",
-    "(__attribute__((unused)) int)x", "(typeof(x))y", "(_Alignas(8) const int)x")
+    "(__attribute__((unused)) int)x", "(typeof(x))y", "(const _Alignas(8) int)x")
 
 // the tree of `text` and its root, `T` declared a typedef name
 def private parsed(var p : CParser; text : string) : int {
