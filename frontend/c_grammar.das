@@ -1294,7 +1294,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return c_lr_node(p.lexer.cp, CNode.PARAM, c_lr_pack_start(p.lexer.cp, s.w, 0), 0, s.x, -1, -1)
     }
     rule("param", "specs pdecl") <| $(s : int4; d : int) : int {
-        if (!c_lr_param_redeclared(p.lexer, d, -1)) {
+        if (!c_lr_param_redeclared(p.lexer, d)) {
             bison_refuse(p, p.lexer.cp.err)
         }
         c_declare(p.lexer.cp, c_declarator_name(p.lexer.cp.ast, d), CBinding.ORDINARY)
@@ -1305,7 +1305,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return c_lr_node(p.lexer.cp, CNode.PARAM, c_lr_pack_start(p.lexer.cp, s.w, 0), 0, s.x, d, -1)
     }
     rule("param", "specs pdecl attrs") <| $(s : int4; d : int; a : int2) : int {
-        if (!c_lr_param_redeclared(p.lexer, d, a.x)) {
+        if (!c_lr_param_redeclared(p.lexer, d)) {
             bison_refuse(p, p.lexer.cp.err)
         }
         c_declare(p.lexer.cp, c_declarator_name(p.lexer.cp.ast, d), CBinding.ORDINARY)
@@ -1351,7 +1351,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return c_lr_node(p.lexer.cp, CNode.PARAM, c_lr_pack_start(p.lexer.cp, s.w, 0), 0, s.x, -1, -1)
     }
     rule("param_na", "specs_na pdecl") <| $(s : int4; d : int) : int {
-        if (!c_lr_param_redeclared(p.lexer, d, -1)) {
+        if (!c_lr_param_redeclared(p.lexer, d)) {
             bison_refuse(p, p.lexer.cp.err)
         }
         c_declare(p.lexer.cp, c_declarator_name(p.lexer.cp.ast, d), CBinding.ORDINARY)
@@ -1362,7 +1362,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return c_lr_node(p.lexer.cp, CNode.PARAM, c_lr_pack_start(p.lexer.cp, s.w, 0), 0, s.x, d, -1)
     }
     rule("param_na", "specs_na pdecl attrs") <| $(s : int4; d : int; a : int2) : int {
-        if (!c_lr_param_redeclared(p.lexer, d, a.x)) {
+        if (!c_lr_param_redeclared(p.lexer, d)) {
             bison_refuse(p, p.lexer.cp.err)
         }
         c_declare(p.lexer.cp, c_declarator_name(p.lexer.cp.ast, d), CBinding.ORDINARY)

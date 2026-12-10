@@ -3369,15 +3369,10 @@ def c_lr_redeclared(var lx : CLrLexer; d : int; binding : CBinding) : bool =>
     redefined(lx, d, c_redefinition(lx.cp, c_declarator_name(lx.cp.ast, d), binding, false))
 
 //! False with clang's redefinition error at its name when parameter declarator `d`'s name is bound
-//! in the prototype scope already, as the RD parser's parameter list refuses it before it reads the
-//! attributes from node `attrs` (-1: none), where its cursor then stands.
-def c_lr_param_redeclared(var lx : CLrLexer; d, attrs : int) : bool {
-    return true if (redefined(lx, d, c_parameter_redefinition(lx.cp, c_declarator_name_tok(lx.cp.ast, d))))
-    if (attrs >= 0) {
-        lx.cp.cut.y = lx.cp.ast.nodes[attrs].tok
-    }
-    return false
-}
+//! in the prototype scope already, as the RD parser's parameter list refuses it once it has read the
+//! attributes after the declarator.
+def c_lr_param_redeclared(var lx : CLrLexer; d : int) : bool =>
+    redefined(lx, d, c_parameter_redefinition(lx.cp, c_declarator_name_tok(lx.cp.ast, d)))
 
 //! False with clang's redefinition error at name token `t` of an old-style identifier list when the list
 //! from node `head` before it names it already, as the RD parser's identifier list refuses it past the name
