@@ -1206,12 +1206,8 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
             && !continues_declarator(kind_at(lx, t + 1))) {
         stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
         return -1
-    } elif (!lx.nest[last].member && lx.nest[last].set == 0 && ((!decl && lx.nest[last].kind != CLrNest.PARAMS) || k == int(CTok.UNKNOWN))) {
-        if (k == int(CTok.UNKNOWN)) {
-            stop_at(lx, t, untyped_text(lx.nest[last], decl), false)
-        } else {
-            stop_at(lx, lx.nest[last].at, "a specifier list with no type specifier is not parsed", true)
-        }
+    } elif (!lx.nest[last].member && lx.nest[last].set == 0 && k == int(CTok.UNKNOWN)) {
+        stop_at(lx, t, untyped_text(lx.nest[last], decl), false)
         return -1
     }
     if (lx.nest[last].old_style && k == int(CTok.SEMI)) {
@@ -3256,6 +3252,9 @@ def c_lr_cut_at_held(var lx : CLrLexer) {
     lx.cp.cut.y = lx.tok.index
 }
 
+// the token the driver holds, the end of input's once the lexer reached it
+def private held_token(lx : CLrLexer) : int => lx.at_end ? lx.cp.last : min(lx.tok.index, lx.cp.last)
+
 let private FN_BODY = "expected function body after function declarator"
 
 //! -1 with clang's error at the name of declarator `d`, whose declaration's specifiers hold no type
@@ -3301,7 +3300,7 @@ def c_lr_untyped_member(var lx : CLrLexer; d : int) : bool {
 
 //! A parameter whose specifiers hold no type specifier (`untyped_phead`), its declarator `d` (-1: none)
 //! read and its name bound as the RD parser binds it before it looks: false with clang's implicit-int error
-//! at its name, or for an abstract one at the token after it.
+//! at its name, or where an abstract one would hold it.
 def c_lr_untyped_param(var lx : CLrLexer; d : int) : bool {
     if (d >= 0) {
         return false if (!c_lr_redeclared(lx, d, CBinding.ORDINARY))
@@ -3309,9 +3308,26 @@ def c_lr_untyped_param(var lx : CLrLexer; d : int) : bool {
         c_lr_param_bound(lx, d)
     }
     return false if (!c_lr_param_attribute_values(lx))
-    let name = d >= 0 ? c_declarator_name_tok(lx.cp.ast, d) : -1
-    c_lr_fail(lx.cp, name >= 0 ? name : lx.tok.index, IMPLICIT_INT)
+    c_lr_fail(lx.cp, c_declarator_place(lx.cp.ast, d, held_token(lx)), IMPLICIT_INT)
     c_lr_cut_at_held(lx)
+    return false
+}
+
+//! A type name whose specifiers hold no type specifier, its abstract declarator `d` (-1: none) reduced on the
+//! `)` or `,` after it (`untyped_thead`): false with clang's implicit-int error where `d` would hold a name.
+def c_lr_untyped_type(var lx : CLrLexer; d : int) : bool {
+    let k = kind_at(lx, held_token(lx))
+    return true if (k != int(CTok.RPAREN) && k != int(CTok.COMMA))
+    c_lr_fail(lx.cp, c_declarator_place(lx.cp.ast, d, held_token(lx)), IMPLICIT_INT)
+    c_lr_cut_at_held(lx)
+    return false
+}
+
+//! The specifiers of a type name from token `at` that hold no type specifier (`untyped_thead`), reduced on the
+//! token past them: false with clang's `expected a type` there where `c_type_expected_at`.
+def c_lr_untyped_thead(var lx : CLrLexer; at : int) : bool {
+    return true if (!c_type_expected_at(lx.cp, at))
+    c_lr_fail(lx.cp, held_token(lx), "expected a type")
     return false
 }
 

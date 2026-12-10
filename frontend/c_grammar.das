@@ -497,6 +497,24 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     }
     rule("initializer", "assign") <| $(v : int) => v
     rule("initializer", "init_list") <| $(v : int) => v
+    rule("untyped_thead", "type_nots %prec UNTYPED") <| $(s : int4) : int4 {
+        if (!c_lr_untyped_thead(p.lexer, s.w)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return s
+    }
+    rule("type_name", "untyped_thead") <| $(s : int4) : int {
+        if (!c_lr_untyped_type(p.lexer, -1)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return c_lr_leave(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.TYPE_NAME, s.w, 0, s.x, -1))
+    }
+    rule("type_name", "untyped_thead abstract") <| $(s : int4; d : int) : int {
+        if (!c_lr_untyped_type(p.lexer, d)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return c_lr_leave(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.TYPE_NAME, s.w, 0, s.x, d))
+    }
     rule("type_name", "type_specs") <| $(s : int4) : int {
         return c_lr_leave(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.TYPE_NAME, s.w, 0, s.x, -1))
     }

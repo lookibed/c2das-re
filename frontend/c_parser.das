@@ -736,14 +736,13 @@ def private member_declarations(var p : CParser) : int {
         while (accept(p, CTok.EXTENSION)) {
             extension = 1
         }
-        let specs_at = p.pos
         var typed = false
         let specs = specifiers(p, CSpecifiers.TYPE_NAME, typed)
         if (specs < 0) {
             fail(p, "a member declaration", "type name requires a specifier or qualifier")
             break
         } elif (!typed && kind(p) == int(CTok.UNKNOWN)) {
-            untyped(p, specs_at, "expected member name or ';' after declaration specifiers")
+            stop(p, "expected member name or ';' after declaration specifiers")
             break
         } elif (!typed && kind(p) == int(CTok.IDENTIFIER) && !continues_member(kind_at(p, 1))) {
             stop(p, "unknown type name '{c_spelling(p.unit, p.pos)}'")
@@ -984,18 +983,6 @@ def private specifiers(var p : CParser; place : CSpecifiers; var typed : bool&) 
     return list.head
 }
 
-//! the refusal of a specifier list starting at token `at` that holds no type specifier: C99 has no
-//! implicit `int`
-//! a specifier list with no type specifier, refused at its first token `at`; a bad byte where the
-//! type specifier would stand is clang's error first, `bad` its text at the bad byte
-def private untyped(var p : CParser; at : int; bad : string) {
-    if (kind(p) == int(CTok.UNKNOWN)) {
-        stop(p, bad)
-        return
-    }
-    p.pos = at
-    refuse(p, "a specifier list with no type specifier")
-}
 
 //! qualifiers and attributes after a `*` or inside `[]`
 def private pointer_qualifiers(var p : CParser) : int {
@@ -1078,6 +1065,42 @@ def c_declarator_name_tok(ast : CAst; d : int) : int {
     return name < 0 ? -1 : ast.nodes[name].tok
 }
 
+//! The token of declarator `d`'s name, or where an abstract one would hold it - clang's place for the
+//! implicit-int error of a type name or a parameter: in its innermost part, the token after a `*` and its
+//! qualifiers and attributes, an array's `[` or the token after a function's `(`; `after`, the token past
+//! the specifiers, when `d` is -1.
+def c_declarator_place(ast : CAst; d, after : int) : int {
+    var at = d
+    while (at >= 0) {
+        let n = ast.nodes[at]
+        return n.tok if (n.kind == CNode.D_NAME)
+        if (n.a < 0 && n.kind == CNode.D_POINTER) {
+            var place = n.tok + 1
+            var q = n.b
+            while (q >= 0) {
+                place = ast.nodes[q].kind == CNode.ATTRIBUTE ? ast.nodes[q].b + 1 : ast.nodes[q].tok + 1
+                q = ast.nodes[q].next
+            }
+            return place
+        } elif (n.a < 0) {
+            return n.kind == CNode.D_FUNCTION ? n.tok + 1 : n.d
+        }
+        at = n.a
+    }
+    return after
+}
+
+//! The type name from token `at` is one clang reads with `expected a type` at the token past its specifiers
+//! when they hold no type specifier: `_Atomic`'s, `_Alignas`'s, `__builtin_offsetof`'s,
+//! `__builtin_va_arg`'s and `__builtin_types_compatible_p`'s.
+def c_type_expected_at(p : CParser; at : int) : bool {
+    return false if (at < 2)
+    let before = p.unit.toks[at - 1].kind
+    let word = p.unit.toks[at - 2].kind
+    return (before == int(CTok.COMMA) || (before == int(CTok.LPAREN) && (word == int(CTok.ATOMIC) || word == int(CTok.ALIGNAS)
+        || word == int(CTok.OFFSETOF) || word == int(CTok.TYPES_COMPATIBLE))))
+}
+
 //! an old-style identifier list (C11 6.7.6.3p3) at the cursor into node `f`, its names ordinary
 def private identifier_list(var p : CParser; f : int) {
     var list = CList()
@@ -1136,7 +1159,7 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
                 fail(p, "a parameter declaration", "expected parameter declarator")
                 break
             } elif (!typed && kind(p) == int(CTok.UNKNOWN)) {
-                untyped(p, at, IMPLICIT_INT)
+                stop(p, IMPLICIT_INT)
                 break
             } elif (!typed && kind(p) == int(CTok.IDENTIFIER) && !continues_declarator(kind_at(p, 1))) {
                 stop(p, "unknown type name '{c_spelling(p.unit, p.pos)}'")
@@ -1289,12 +1312,14 @@ def c_type_name(var p : CParser; in_parens : bool = false) : int {
     var n = -1
     if (specs < 0) {
         fail(p, "a type name", "expected a type")
-    } elif (!typed) {
-        untyped(p, at, in_parens ? "expected ')'" : "expected a type")
+    } elif (!typed && kind(p) == int(CTok.UNKNOWN)) {
+        stop(p, in_parens ? "expected ')'" : "expected a type")
+    } elif (!typed && c_type_expected_at(p, at)) {
+        stop(p, "expected a type")
     } else {
         let d = declarator(p, CDeclarator.ABSTRACT)
         array_context(p, d, false)
-        n = node(p, CNode.TYPE_NAME, at, 0, specs, d)
+        n = typed || !untyped_type_name(p, d) ? node(p, CNode.TYPE_NAME, at, 0, specs, d) : -1
     }
     leave(p)
     return n
@@ -1967,7 +1992,7 @@ def private untyped_start(var p : CParser; at : int; typed : bool; place : CPlac
     } elif (typed) {
         return true
     } elif (kind(p) == int(CTok.UNKNOWN)) {
-        untyped(p, at, "expected identifier or '('")
+        stop(p, "expected identifier or '('")
         return false
     } elif (kind(p) == int(CTok.IDENTIFIER) && !continues_declarator(kind_at(p, 1))) {
         stop(p, "unknown type name '{c_spelling(p.unit, p.pos)}'")
@@ -1988,11 +2013,22 @@ def private implicit_int(var p : CParser; d : int; typed, file, first : bool) : 
 }
 
 // true past clang's implicit-int error for a parameter whose specifiers hold no type specifier, read with its
-// declarator `d` and attributes: at its name, or for an abstract declarator at the token after it
+// declarator `d` and attributes: at its name, or where an abstract declarator would hold one
 def private untyped_parameter(var p : CParser; d : int) : bool {
     return false if (p.failed)
-    let name = c_declarator_name_tok(p.ast, d)
-    let at = name >= 0 ? name : p.pos
+    let at = c_declarator_place(p.ast, d, p.pos)
+    failure(p, at, "{c_where(p.unit, at)}: {IMPLICIT_INT}")
+    p.pos = p.last
+    return true
+}
+
+// true past clang's implicit-int error for a type name whose specifiers hold no type specifier, read through
+// its abstract declarator `d` up to the `)` or `,` after it, where `d` would hold a name; false where a
+// syntax error stands first at any other token
+def private untyped_type_name(var p : CParser; d : int) : bool {
+    let k = kind(p)
+    return false if (p.failed || (k != int(CTok.RPAREN) && k != int(CTok.COMMA)))
+    let at = c_declarator_place(p.ast, d, p.pos)
     failure(p, at, "{c_where(p.unit, at)}: {IMPLICIT_INT}")
     p.pos = p.last
     return true

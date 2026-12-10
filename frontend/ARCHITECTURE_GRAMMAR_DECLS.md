@@ -15,8 +15,7 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   binds as a typedef name is `TYPEDEF_NAME`, with the RD parser's checks at a typedef name,
   `typeof`, a tag and `_Atomic(` (`with_specifier`) and the refused words - the 128-bit typedef
   names are refused by the grammar's `spec_typedef` action (`c_lr_typedef_specifier`); the first other token ends them - `expected a declaration` with none; with no type specifier a
-  type name's list is refused at its first token, while a declaration's, member's or parameter's goes on to
-  the grammar (below). The keyword checks are the list's: `specs` (a
+  list goes on to the grammar (below), a bad byte after it clang's error at it. The keyword checks are the list's: `specs` (a
   declaration's or parameter's) and `type_specs` (a type name's, which takes no storage class) add
   each keyword in an action (`c_lr_spec_word`) that refuses at it with the RD parser's error -
   `with_storage` (C11 6.7.1p2), `with_specifier`, a parameter's or an old-style declaration's
@@ -39,7 +38,11 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   same way: `untyped_mhead` (the same precedence), the error in the `mdecl` actions at its first member's name
   (`c_lr_untyped_member`), and a width's `:` continues a member's name (`continues_member`).
   A parameter's: `untyped_phead` / `untyped_phead_na`, whose `param` rules raise it in `c_lr_untyped_param`
-  after binding the name - at the name, or after an abstract declarator at the held token. A specifier keyword after a declarator that starts no
+  after binding the name - at the name, or where an abstract declarator would hold one (`c_declarator_place`). A type name's:
+  `untyped_thead ::= type_nots %prec UNTYPED` raises `expected a type` at the held token where clang reads a bare
+  type name (`c_type_expected_at`: `_Atomic(`, `_Alignas(`, the builtins' type operands, `c_lr_untyped_thead`),
+  and its `type_name` rules the implicit-int error at that place on the `)` or `,` after it
+  (`c_lr_untyped_type`). A specifier keyword after a declarator that starts no
   old-style declaration list is handed on as a kind no terminal has, refused as the RD parser
   refuses it there;
 - a declarator (`declarator_token`): `*` (its nesting level entered by the grammar's `pointer` action, `c_lr_declarator_level`, refusing at the `*`), its qualifiers, the name - any

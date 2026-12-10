@@ -65,10 +65,6 @@ def test_specifiers(t : T?) {
         t |> equal(decls("inline static int f(void);"), "(decl 0 [(spec inline) (spec static) (spec int)] [(init_decl (d_function 0 (d_name f) [(param [(spec void)] -)]) - -)])")
         t |> equal(decls("__inline__ _Noreturn void e(void);"), "(decl 0 [(spec inline) (spec _Noreturn) (spec void)] [(init_decl (d_function 0 (d_name e) [(param [(spec void)] -)]) - -)])")
         t |> equal(decls("_Alignas(16) int al; _Alignas(T) char c;"), "(decl 0 [(alignas_expr (int 16)) (spec int)] [(init_decl (d_name al) - -)]) (decl 0 [(alignas_type (type_name [(typedef_name T)] -)) (spec char)] [(init_decl (d_name c) - -)])")
-        t |> equal(decls("_Atomic(_Alignas(8) int) f; typeof(const _Alignas(8) int) o; _Alignas(const _Alignas(8) int) int x;"),
-                   "(decl 0 [(atomic_type (type_name [(alignas_expr (int 8)) (spec int)] -))] [(init_decl (d_name f) - -)]) (decl 0 [(typeof_type (type_name [(spec const) (alignas_expr (int 8)) (spec int)] -))] [(init_decl (d_name o) - -)]) (decl 0 [(alignas_type (type_name [(spec const) (alignas_expr (int 8)) (spec int)] -)) (spec int)] [(init_decl (d_name x) - -)])")
-        t |> equal(decls("typeof(_Alignas(8) int) e;"), "error: t.c:1:8: expected an expression, got '_Alignas'")
-        t |> equal(decls("_Alignas(_Alignas(8) int) int l;"), "error: t.c:1:10: expected an expression, got '_Alignas'")
         t |> equal(decls("__attribute__((unused)) static int u;"), "(decl 0 [(attribute __attribute__((unused))) (spec static) (spec int)] [(init_decl (d_name u) - -)])")
         t |> equal(decls("__extension__ __extension__ long long ll;"), "(decl 1 [(spec long) (spec long)] [(init_decl (d_name ll) - -)])")
         t |> equal(decls("_Complex int ci;"), "(decl 0 [(spec _Complex) (spec int)] [(init_decl (d_name ci) - -)])")
@@ -110,13 +106,26 @@ def test_specifiers(t : T?) {
         t |> equal(decls("static x 1;"), "error: t.c:1:8: unknown type name 'x'")
         t |> equal(decls("const;"), "(decl 0 [(spec const)] [])")
         t |> equal(decls("static;"), "(decl 0 [(spec static)] [])")
-        // a parameter's list with no type specifier reads the same way; an abstract parameter's error stands after it
+        // a parameter's list with no type specifier reads the same way; an abstract parameter's error stands where
+        // its declarator would hold a name
         t |> equal(decls("void f(const q);"), "error: t.c:1:14: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
         t |> equal(decls("void f(const);"), "error: t.c:1:13: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
         t |> equal(decls("void f(const x y);"), "error: t.c:1:14: unknown type name 'x'")
         t |> equal(decls("void f(const x ++);"), "error: t.c:1:14: unknown type name 'x'")
         t |> equal(decls("void f(const *p);"), "error: t.c:1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
         t |> equal(decls("void f(const (*p)[2]);"), "error: t.c:1:16: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(const [2]);"), "error: t.c:1:14: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(const (*)(int));"), "error: t.c:1:16: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(int, const (int));"), "error: t.c:1:20: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(const * const);"), "error: t.c:1:21: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(const *);"), "error: t.c:1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(const (*)[3], int);"), "error: t.c:1:16: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("typeof(const) w;"), "error: t.c:1:13: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("_Atomic(const) z;"), "error: t.c:1:14: expected a type")
+        t |> equal(decls("_Atomic(const *) z;"), "error: t.c:1:15: expected a type")
+        t |> equal(decls("_Alignas(const) int q;"), "error: t.c:1:15: expected a type")
+        t |> equal(decls("_Alignas(const *) int q;"), "error: t.c:1:16: expected a type")
+        t |> equal(decls("_Alignas(volatile) int q;"), "error: t.c:1:18: expected a type")
         t |> equal(decls("void f(register x, int y);"), "error: t.c:1:17: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
         // a syntax error inside the declarator comes first
         t |> equal(decls("static x[+];"), "error: t.c:1:11: expected an expression, got ']'")
@@ -124,6 +133,14 @@ def test_specifiers(t : T?) {
         t |> equal(decls("x;"), "error: t.c:1:1: expected a declaration, got 'x'")
         t |> equal(decls("int int x;"), "error: t.c:1:5: expected a type specifier that combines with those before it, got 'int'")
     }
+}
+
+[test(description = "`_Alignas` in a type name: one `_Atomic(` or `typeof(` reads after another specifier or first, while `typeof(` and `_Alignas(` take a `_Alignas` first for no type name - clang's `expected expression` at it")]
+def test_alignas_in_type_names(t : T?) {
+    t |> equal(decls("_Atomic(_Alignas(8) int) f; typeof(const _Alignas(8) int) o; _Alignas(const _Alignas(8) int) int x;"),
+               "(decl 0 [(atomic_type (type_name [(alignas_expr (int 8)) (spec int)] -))] [(init_decl (d_name f) - -)]) (decl 0 [(typeof_type (type_name [(spec const) (alignas_expr (int 8)) (spec int)] -))] [(init_decl (d_name o) - -)]) (decl 0 [(alignas_type (type_name [(spec const) (alignas_expr (int 8)) (spec int)] -)) (spec int)] [(init_decl (d_name x) - -)])")
+    t |> equal(decls("typeof(_Alignas(8) int) e;"), "error: t.c:1:8: expected an expression, got '_Alignas'")
+    t |> equal(decls("_Alignas(_Alignas(8) int) int l;"), "error: t.c:1:10: expected an expression, got '_Alignas'")
 }
 
 [test(description = "named declarators: pointers with qualifiers, arrays of every form, prototypes with named and abstract parameters, `...` and `(void)`, parenthesised declarators, an asm label and attributes after a declarator or a parameter")]

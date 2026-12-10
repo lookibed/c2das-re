@@ -95,7 +95,7 @@ def test_compound_literal_operands(t : T?) {
     t |> equal(parsed("++(int)x"), "error: t.c:1:8: expected '\{' after a parenthesised type name, got 'x'")
 }
 
-[test(description = "the type specifiers of a list combine by C11 6.7.2p2 or the one that does not is an error at its token; a typedef name after a type specifier is no type; a list with no type specifier is refused")]
+[test(description = "the type specifiers of a list combine by C11 6.7.2p2 or the one that does not is an error at its token; a typedef name after a type specifier is no type; a list with no type specifier is clang's error where its declarator would hold a name, or `expected a type` past it where clang reads a bare type name")]
 def test_specifier_combinations(t : T?) {
     t |> run("the combinations 6.7.2p2 lists, in any order, GNU `_Complex` beside every integer type, and `_Complex` alone") @(t : T?) {
         t |> equal(parsed("(long long int)x"), "(cast (type_name [(spec long) (spec long) (spec int)] -) (ident x))")
@@ -132,8 +132,19 @@ def test_specifier_combinations(t : T?) {
         t |> equal(parsed("(int static)x"), "error: t.c:1:6: expected ')', got 'static'")
     }
     t |> run("no type specifier at all: C99 has no implicit int") @(t : T?) {
-        t |> equal(parsed("(const)x"), "error: t.c:1:2: a specifier list with no type specifier is not parsed")
-        t |> equal(parsed("sizeof(const)"), "error: t.c:1:8: a specifier list with no type specifier is not parsed")
+        t |> equal(parsed("(const)x"), "error: t.c:1:7: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("sizeof(const)"), "error: t.c:1:13: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("sizeof(const *)"), "error: t.c:1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("(const [2])x"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("(const (*)(int))x"), "error: t.c:1:10: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("(const (int))x"), "error: t.c:1:9: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("(const * const)x"), "error: t.c:1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("(const * __attribute__((unused)))x"), "error: t.c:1:33: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("_Alignof(const)"), "error: t.c:1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("__builtin_va_arg(ap, const *)"), "error: t.c:1:28: expected a type")
+        t |> equal(parsed("__builtin_offsetof(const, a)"), "error: t.c:1:25: expected a type")
+        t |> equal(parsed("__builtin_types_compatible_p(int, const [2])"), "error: t.c:1:41: expected a type")
+        t |> equal(parsed("(const x)1"), "error: t.c:1:8: expected ')', got 'x'")
         t |> equal(parsed("(void (*)(register x))f"), "error: t.c:1:20: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
     }
 }
