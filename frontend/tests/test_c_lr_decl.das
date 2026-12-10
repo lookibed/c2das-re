@@ -531,6 +531,8 @@ let private ROWS = fixed_array(
     "struct S \{ int (*@)(void); \} s;",
     "void f(void) \{ struct S \{ int *@; \} s; \}",
     "struct S \{ int (x); \} s;",
+    "struct S \{ void (*f)(int *@); \} s;",
+    "struct S \{ void (*f)(int (@)); \} s;",
     "struct S \{ int f(a); \} s;",
     "void g(void) \{ struct S \{ int a : sizeof((\{ int *@; 1; \})); \} s; \}",
     "struct S \{ int a[*]; \} s;",
