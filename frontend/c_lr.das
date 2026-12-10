@@ -1242,11 +1242,14 @@ def private open_params(var lx : CLrLexer; t : int; either : bool) : int {
         return int(CLrTok.PARAMS_OPEN)
     }
     lx.nest |> push(CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = t + 1, scoped = next.kind != int(CTok.RPAREN)))
-    if (next.kind != int(CTok.RPAREN)) {
-        c_scope_open(lx.cp)
-        return -1 if (!enter_at(lx, t + 1))
-    }
     return int(CLrTok.PARAMS_OPEN)
+}
+
+//! The prototype scope a parameter list opens, with the RD parser's level at its first token, as the
+//! grammar's `popen` opens it after the list's `(`.
+def c_lr_params_scope(var lx : CLrLexer) : bool {
+    c_scope_open(lx.cp)
+    return enter_at(lx, lx.tok.index)
 }
 
 //! the `(` at a declarator's start opens a nested declarator, as the RD parser's `nested_paren` decides

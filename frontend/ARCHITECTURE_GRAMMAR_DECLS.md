@@ -46,8 +46,9 @@ Which `(` opens what is decided at the token, as `nested_paren` decides it: in a
 bad byte or an identifier the table does not bind as a typedef name - so in a parameter list `(T)`
 is a parameter list and `(x)` a nested declarator. After a direct declarator - its name, a `)` or a
 `]` - a `(` opens a parameter list: an old-style identifier list (`CLrNest.IDLIST`) when a named
-declarator's `(` is followed by an identifier no typedef binds, else a prototype scope, opened at
-the `(` with one nesting level at the token after it unless that is `)`. The grammar therefore needs
+declarator's `(` is followed by an identifier no typedef binds, else a parameter list, whose
+prototype scope and nesting level the grammar's `popen` - empty, after `PARAMS_OPEN`, absent before
+`)` - opens with its first token held, refusing past the bound at that token as the RD parser does. The grammar therefore needs
 no lookahead past a terminal to tell them apart and has no conflict.
 
 A name is bound where `declaration` binds it, right after its init-declarator: the `decl_head`
