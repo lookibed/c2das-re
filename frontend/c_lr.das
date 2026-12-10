@@ -1254,9 +1254,9 @@ def c_lr_params_attributes(var cp : CParser; first : int; attrs : int2) {
     cp.ast.nodes[first].tok = cp.ast.nodes[attrs.x].tok
 }
 
-//! A pointer's `*` at token `t`: one level, as the RD parser's `declarator` enters for it; false
-//! with its refusal at `t` past the bound.
-def c_lr_pointer_level(var lx : CLrLexer; t : int) : bool => enter_at(lx, t)
+//! A pointer's `*` or a named declarator's grouping `(` at token `t`: one level, as the RD parser's
+//! `declarator` enters for it; false with its refusal at `t` past the bound.
+def c_lr_declarator_level(var lx : CLrLexer; t : int) : bool => enter_at(lx, t)
 
 //! The prototype scope a parameter list opens, with the RD parser's level at its first token, as the
 //! grammar's `popen` opens it after the list's `(`.
@@ -1343,7 +1343,6 @@ def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : in
         }
         return c_lr_word(lx, t)
     } elif (k == int(CTok.LPAREN) && !either) {
-        return -1 if (!enter_at(lx, t))
         lx.nest |> push(CLrBracket(kind = CLrNest.DECL_PAREN, either = either, unnamed = top.unnamed))
         return k
     } elif (k == int(CTok.LPAREN)) {

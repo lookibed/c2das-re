@@ -30,10 +30,11 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   member declaration (`nots ;`). A specifier keyword after a declarator that starts no
   old-style declaration list is handed on as a kind no terminal has, refused as the RD parser
   refuses it there;
-- a declarator (`declarator_token`): `*` (its nesting level entered by the grammar's `pointer` action, `c_lr_pointer_level`, refusing at the `*`), its qualifiers, the name - any
+- a declarator (`declarator_token`): `*` (its nesting level entered by the grammar's `pointer` action, `c_lr_declarator_level`, refusing at the `*`), its qualifiers, the name - any
   identifier, `TYPEDEF_NAME` when the table binds it as one, as `declarator` takes either - a `(`
   that opens a nested declarator
-  (`CLrNest.DECL_PAREN`, one level) or a parameter list (`CLrNest.PARAMS`), `[` as in a type name;
+  (`CLrNest.DECL_PAREN`, one level - in a named declarator entered by the grammar's `ngroup` action, refusing
+  at the `(`) or a parameter list (`CLrNest.PARAMS`), `[` as in a type name;
   where a named declarator must start, any other token is `expected a declarator`;
 - after a declarator: `,`, `;`, an asm label (`CLrNest.ASM`), `=` (the initializer is the
   expression path's, its first token one level as `c_assignment` or `init_list` counts it; under
