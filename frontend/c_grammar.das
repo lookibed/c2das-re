@@ -930,7 +930,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("direct", "eopen gmark abstract RPAREN") <| $(l : CLrToken; g : int; d : int; r : CLrToken) : int {
         return c_lr_group(p.lexer, l.index, d, -1)
     }
-    rule("direct", "eopen attrs abstract RPAREN") <| $(l : CLrToken; a : int2; d : int; r : CLrToken) : int {
+    rule("direct", "eopen attrs gmark abstract RPAREN") <| $(l : CLrToken; a : int2; g : int; d : int; r : CLrToken) : int {
         return c_lr_group(p.lexer, l.index, d, a.x)
     }
     rule("direct", "eopen RPAREN") <| $(l : CLrToken; r : CLrToken) : int {
@@ -1231,7 +1231,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return t
     }
     rule("gmark", "") <| $() : int {
-        if (!c_lr_group_open(p.lexer, c_lr_group_decided(p.lexer))) {
+        if (!c_lr_group_mark(p.lexer)) {
             bison_refuse(p, p.lexer.cp.err)
         }
         return 0
@@ -1361,7 +1361,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("pdirect", "eopen gmark qdecl RPAREN") <| $(l : CLrToken; g : int; d : int; r : CLrToken) : int {
         return c_lr_group(p.lexer, l.index, d, -1)
     }
-    rule("pdirect", "eopen attrs qdecl RPAREN") <| $(l : CLrToken; a : int2; d : int; r : CLrToken) : int {
+    rule("pdirect", "eopen attrs gmark qdecl RPAREN") <| $(l : CLrToken; a : int2; g : int; d : int; r : CLrToken) : int {
         return c_lr_group(p.lexer, l.index, d, a.x)
     }
     rule("pdirect", "array") <| $(a : int4) : int {
@@ -1419,7 +1419,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("qdirect", "eopen gmark qdecl RPAREN") <| $(l : CLrToken; g : int; d : int; r : CLrToken) : int {
         return c_lr_group(p.lexer, l.index, d, -1)
     }
-    rule("qdirect", "eopen attrs qdecl RPAREN") <| $(l : CLrToken; a : int2; d : int; r : CLrToken) : int {
+    rule("qdirect", "eopen attrs gmark qdecl RPAREN") <| $(l : CLrToken; a : int2; g : int; d : int; r : CLrToken) : int {
         return c_lr_group(p.lexer, l.index, d, a.x)
     }
     rule("qdirect", "array") <| $(a : int4) : int {

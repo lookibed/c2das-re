@@ -1261,9 +1261,9 @@ def c_lr_params_attributes(var cp : CParser; first : int; attrs : int2) {
 def c_lr_declarator_level(var lx : CLrLexer; t : int) : bool => enter_at(lx, t)
 
 //! A group's `(` at token `t` as the grammar's `gparen` (named declarator) or `gmark` (a parameter's or a type
-//! name's) reduces it: one level, as for a `*`; in a named declarator, whose `gparen` reduces before the next token
-//! is scanned, the group's bracket opened here - `gmark` reduces with the next token read, whose scan decided the
-//! bracket `eopen` opened (`paren_decided`).
+//! name's, `c_lr_group_mark`) reduces it: one level, as for a `*`; in a named declarator, whose `gparen` reduces
+//! before the next token is scanned, the group's bracket opened here - `gmark` reduces with the next token read and
+//! makes the bracket `eopen` opened the group's.
 def c_lr_group_open(var lx : CLrLexer; t : int) : bool {
     if (lx.tok.index == t) {
         let unnamed = !empty(lx.nest) && lx.nest[length(lx.nest) - 1].unnamed
@@ -1284,17 +1284,16 @@ def c_lr_paren_open(var lx : CLrLexer; t : int) : bool {
     return !leveled || attributed_level(lx, t)
 }
 
-//! The `(` of the parameter's or type name's group whose `gmark` reduces, with the held token after it: the top
-//! bracket's, made the group's when the `(`'s bracket is still undecided (`CLrNest.PAREN_DUE`), the held token's
-//! name making it direct.
-def c_lr_group_decided(var lx : CLrLexer) : int {
+//! The group of a parameter's or a type name's `(` as its `gmark` reduces, with the held token after the `(` and
+//! its attributes: the `(`'s undecided bracket (`CLrNest.PAREN_DUE`) made the group's, the held token's name making
+//! it direct, and the group's level at the `(` unless its `eopen` entered it before an attribute; false with the
+//! refusal past the bound.
+def c_lr_group_mark(var lx : CLrLexer) : bool {
     let last = length(lx.nest) - 1
     let due = lx.nest[last]
-    if (due.kind == CLrNest.PAREN_DUE) {
-        let named = kind_at(lx, lx.tok.index) == int(CTok.IDENTIFIER)
-        lx.nest[last] = CLrBracket(kind = CLrNest.DECL_PAREN, at = due.at, either = true, unnamed = due.unnamed, direct = named)
-    }
-    return due.at
+    let named = kind_at(lx, lx.tok.index) == int(CTok.IDENTIFIER)
+    lx.nest[last] = CLrBracket(kind = CLrNest.DECL_PAREN, at = due.at, either = true, unnamed = due.unnamed, direct = named)
+    return due.leveled || c_lr_group_open(lx, due.at)
 }
 
 // the undecided bracket on top made the parameter list's, with the state the list's first specifier, the held token,
@@ -1518,7 +1517,7 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     let last = length(lx.nest) - 1
     return false if (last < 0)
     if (lx.nest[last].kind == CLrNest.PAREN_DUE && lx.cp.unit.toks[t].kind != int(CTok.ATTRIBUTE)) {
-        return due_token(lx, t) if (!lx.nest[last].leveled && due_taken(lx, t))
+        return due_token(lx, t) if (due_taken(lx, t))
         stopped = !paren_decided(lx, t, lx.cp.unit.toks[t].kind)
         return true if (stopped)
     }
