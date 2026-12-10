@@ -1041,6 +1041,22 @@ def c_lr_spec_set(cp : CParser; sets, n : int) : int {
     return typed ? (sets & 0x7fff0000) | max(with_specifier(sets & 0xffff, k), 0) : sets
 }
 
+//! The specifier list `l` - its node list in x, y, its sets (`c_lr_spec_word`) in z, its first token
+//! in w; x < 0 for none yet - with keyword token `t` added; z is -1 with the RD parser's error raised
+//! when `t` does not combine with the list.
+def c_lr_specs_word(var lx : CLrLexer; l : int4; t : int) : int4 {
+    let sets = c_lr_spec_word(lx, l.x < 0 ? 0 : l.z, t)
+    return int4(l.x, l.y, -1, l.w) if (sets < 0)
+    let at = c_lr_append(lx.cp, l.xy, c_lr_node(lx.cp, CNode.SPEC_KEYWORD, t, lx.cp.unit.toks[t].kind))
+    return int4(at.x, at.y, sets, l.x < 0 ? t : l.w)
+}
+
+//! The specifier list `l` (`c_lr_specs_word`) with specifier node `n` added.
+def c_lr_specs_node(var cp : CParser; l : int4; n : int) : int4 {
+    let at = c_lr_append(cp, l.xy, n)
+    return int4(at.x, at.y, c_lr_spec_set(cp, l.x < 0 ? 0 : l.z, n), l.x < 0 ? cp.ast.nodes[n].tok : l.w)
+}
+
 //! the construct a keyword names that the RD parser refuses wherever it stands, "" for any other kind
 def private refused_word(k : int) : string {
     if (k == int(CTok.GENERIC)) {
@@ -1279,7 +1295,7 @@ def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : in
         if (lx.nest[at].kind == CLrNest.PARAMS) {
             lx.nest[at].name = t
         }
-        return k
+        return c_is_typedef(lx.cp, lx.cp.unit.toks[t].sym) ? int(CLrTok.TYPEDEF_NAME) : k
     } elif (k == int(CTok.LPAREN) && nested_paren(lx, t, either, top.unnamed)) {
         return -1 if (!enter_at(lx, t))
         lx.nest |> push(CLrBracket(kind = CLrNest.DECL_PAREN, either = either, unnamed = top.unnamed))

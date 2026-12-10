@@ -502,128 +502,160 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         }
         return c_lr_leave(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.TYPE_NAME, s.w, 0, s.x, d))
     }
-    rule("specs", "spec") <| $(n : int) : int4 {
-        let l = c_lr_append(p.lexer.cp, int2(-1, -1), n)
-        return int4(l.x, l.y, c_lr_spec_set(p.lexer.cp, 0, n), p.lexer.cp.ast.nodes[n].tok)
+    rule("nots", "qualifier") <| $(t : CLrToken) : int4 {
+        let s = c_lr_specs_word(p.lexer, int4(-1, -1, 0, -1), t.index)
+        bison_refuse(p, p.lexer.cp.err) if (s.z < 0)
+        return s
     }
-    rule("specs", "specs spec") <| $(s : int4; n : int) : int4 {
-        let l = c_lr_append(p.lexer.cp, s.xy, n)
-        return int4(l.x, l.y, c_lr_spec_set(p.lexer.cp, s.z, n), s.w)
+    rule("nots", "nots qualifier") <| $(l : int4; t : CLrToken) : int4 {
+        let s = c_lr_specs_word(p.lexer, l, t.index)
+        bison_refuse(p, p.lexer.cp.err) if (s.z < 0)
+        return s
     }
-    rule("type_specs", "spec") <| $(n : int) : int4 {
-        let l = c_lr_append(p.lexer.cp, int2(-1, -1), n)
-        return int4(l.x, l.y, c_lr_spec_set(p.lexer.cp, 0, n), p.lexer.cp.ast.nodes[n].tok)
+    rule("nots", "spec_other") <| $(n : int) => c_lr_specs_node(p.lexer.cp, int4(-1, -1, 0, -1), n)
+    rule("nots", "nots spec_other") <| $(l : int4; n : int) => c_lr_specs_node(p.lexer.cp, l, n)
+    rule("nots", "storage_word") <| $(t : CLrToken) : int4 {
+        let s = c_lr_specs_word(p.lexer, int4(-1, -1, 0, -1), t.index)
+        bison_refuse(p, p.lexer.cp.err) if (s.z < 0)
+        return s
     }
-    rule("type_specs", "type_specs spec") <| $(s : int4; n : int) : int4 {
-        let l = c_lr_append(p.lexer.cp, s.xy, n)
-        return int4(l.x, l.y, c_lr_spec_set(p.lexer.cp, s.z, n), s.w)
+    rule("nots", "nots storage_word") <| $(l : int4; t : CLrToken) : int4 {
+        let s = c_lr_specs_word(p.lexer, l, t.index)
+        bison_refuse(p, p.lexer.cp.err) if (s.z < 0)
+        return s
     }
-    rule("type_specs", "type_word") <| $(t : CLrToken) : int4 {
-        let sets = c_lr_spec_word(p.lexer, 0, t.index)
-        bison_refuse(p, p.lexer.cp.err) if (sets < 0)
-        let l = c_lr_append(p.lexer.cp, int2(-1, -1), c_lr_node(p.lexer.cp, CNode.SPEC_KEYWORD, t.index, p.lexer.cp.unit.toks[t.index].kind))
-        return int4(l.x, l.y, sets, t.index)
+    rule("specs", "type_kw") <| $(t : CLrToken) : int4 {
+        let s = c_lr_specs_word(p.lexer, int4(-1, -1, 0, -1), t.index)
+        bison_refuse(p, p.lexer.cp.err) if (s.z < 0)
+        return s
     }
-    rule("type_specs", "type_specs type_word") <| $(s : int4; t : CLrToken) : int4 {
-        let sets = c_lr_spec_word(p.lexer, s.z, t.index)
-        bison_refuse(p, p.lexer.cp.err) if (sets < 0)
-        let l = c_lr_append(p.lexer.cp, s.xy, c_lr_node(p.lexer.cp, CNode.SPEC_KEYWORD, t.index, p.lexer.cp.unit.toks[t.index].kind))
-        return int4(l.x, l.y, sets, s.w)
+    rule("specs", "nots type_kw") <| $(l : int4; t : CLrToken) : int4 {
+        let s = c_lr_specs_word(p.lexer, l, t.index)
+        bison_refuse(p, p.lexer.cp.err) if (s.z < 0)
+        return s
     }
-    rule("specs", "spec_word") <| $(t : CLrToken) : int4 {
-        let sets = c_lr_spec_word(p.lexer, 0, t.index)
-        bison_refuse(p, p.lexer.cp.err) if (sets < 0)
-        let l = c_lr_append(p.lexer.cp, int2(-1, -1), c_lr_node(p.lexer.cp, CNode.SPEC_KEYWORD, t.index, p.lexer.cp.unit.toks[t.index].kind))
-        return int4(l.x, l.y, sets, t.index)
+    rule("specs", "spec_tag") <| $(n : int) => c_lr_specs_node(p.lexer.cp, int4(-1, -1, 0, -1), n)
+    rule("specs", "nots spec_tag") <| $(l : int4; n : int) => c_lr_specs_node(p.lexer.cp, l, n)
+    rule("specs", "spec_typedef") <| $(n : int) => c_lr_specs_node(p.lexer.cp, int4(-1, -1, 0, -1), n)
+    rule("specs", "nots spec_typedef") <| $(l : int4; n : int) => c_lr_specs_node(p.lexer.cp, l, n)
+    rule("specs", "specs type_kw") <| $(l : int4; t : CLrToken) : int4 {
+        let s = c_lr_specs_word(p.lexer, l, t.index)
+        bison_refuse(p, p.lexer.cp.err) if (s.z < 0)
+        return s
     }
-    rule("specs", "specs spec_word") <| $(s : int4; t : CLrToken) : int4 {
-        let sets = c_lr_spec_word(p.lexer, s.z, t.index)
-        bison_refuse(p, p.lexer.cp.err) if (sets < 0)
-        let l = c_lr_append(p.lexer.cp, s.xy, c_lr_node(p.lexer.cp, CNode.SPEC_KEYWORD, t.index, p.lexer.cp.unit.toks[t.index].kind))
-        return int4(l.x, l.y, sets, s.w)
+    rule("specs", "specs spec_tag") <| $(l : int4; n : int) => c_lr_specs_node(p.lexer.cp, l, n)
+    rule("specs", "specs qualifier") <| $(l : int4; t : CLrToken) : int4 {
+        let s = c_lr_specs_word(p.lexer, l, t.index)
+        bison_refuse(p, p.lexer.cp.err) if (s.z < 0)
+        return s
     }
-    rule("spec_word", "VOID") <| $(t : CLrToken) => t
-    rule("spec_word", "CHAR") <| $(t : CLrToken) => t
-    rule("spec_word", "SHORT") <| $(t : CLrToken) => t
-    rule("spec_word", "INT") <| $(t : CLrToken) => t
-    rule("spec_word", "LONG") <| $(t : CLrToken) => t
-    rule("spec_word", "FLOAT") <| $(t : CLrToken) => t
-    rule("spec_word", "DOUBLE") <| $(t : CLrToken) => t
-    rule("spec_word", "SIGNED") <| $(t : CLrToken) => t
-    rule("spec_word", "UNSIGNED") <| $(t : CLrToken) => t
-    rule("spec_word", "BOOL") <| $(t : CLrToken) => t
-    rule("spec_word", "COMPLEX") <| $(t : CLrToken) => t
-    rule("spec_word", "CONST") <| $(t : CLrToken) => t
-    rule("spec_word", "VOLATILE") <| $(t : CLrToken) => t
-    rule("spec_word", "RESTRICT") <| $(t : CLrToken) => t
-    rule("spec_word", "ATOMIC") <| $(t : CLrToken) => t
-    rule("spec_word", "TYPEDEF") <| $(t : CLrToken) => t
-    rule("spec_word", "EXTERN") <| $(t : CLrToken) => t
-    rule("spec_word", "STATIC") <| $(t : CLrToken) => t
-    rule("spec_word", "AUTO") <| $(t : CLrToken) => t
-    rule("spec_word", "REGISTER") <| $(t : CLrToken) => t
-    rule("spec_word", "THREAD_LOCAL") <| $(t : CLrToken) => t
-    rule("spec_word", "INLINE") <| $(t : CLrToken) => t
-    rule("spec_word", "NORETURN") <| $(t : CLrToken) => t
-    rule("type_word", "VOID") <| $(t : CLrToken) => t
-    rule("type_word", "CHAR") <| $(t : CLrToken) => t
-    rule("type_word", "SHORT") <| $(t : CLrToken) => t
-    rule("type_word", "INT") <| $(t : CLrToken) => t
-    rule("type_word", "LONG") <| $(t : CLrToken) => t
-    rule("type_word", "FLOAT") <| $(t : CLrToken) => t
-    rule("type_word", "DOUBLE") <| $(t : CLrToken) => t
-    rule("type_word", "SIGNED") <| $(t : CLrToken) => t
-    rule("type_word", "UNSIGNED") <| $(t : CLrToken) => t
-    rule("type_word", "BOOL") <| $(t : CLrToken) => t
-    rule("type_word", "COMPLEX") <| $(t : CLrToken) => t
-    rule("type_word", "CONST") <| $(t : CLrToken) => t
-    rule("type_word", "VOLATILE") <| $(t : CLrToken) => t
-    rule("type_word", "RESTRICT") <| $(t : CLrToken) => t
-    rule("type_word", "ATOMIC") <| $(t : CLrToken) => t
+    rule("specs", "specs spec_other") <| $(l : int4; n : int) => c_lr_specs_node(p.lexer.cp, l, n)
+    rule("specs", "specs storage_word") <| $(l : int4; t : CLrToken) : int4 {
+        let s = c_lr_specs_word(p.lexer, l, t.index)
+        bison_refuse(p, p.lexer.cp.err) if (s.z < 0)
+        return s
+    }
+    rule("type_nots", "qualifier") <| $(t : CLrToken) : int4 {
+        let s = c_lr_specs_word(p.lexer, int4(-1, -1, 0, -1), t.index)
+        bison_refuse(p, p.lexer.cp.err) if (s.z < 0)
+        return s
+    }
+    rule("type_nots", "type_nots qualifier") <| $(l : int4; t : CLrToken) : int4 {
+        let s = c_lr_specs_word(p.lexer, l, t.index)
+        bison_refuse(p, p.lexer.cp.err) if (s.z < 0)
+        return s
+    }
+    rule("type_nots", "spec_other") <| $(n : int) => c_lr_specs_node(p.lexer.cp, int4(-1, -1, 0, -1), n)
+    rule("type_nots", "type_nots spec_other") <| $(l : int4; n : int) => c_lr_specs_node(p.lexer.cp, l, n)
+    rule("type_specs", "type_kw") <| $(t : CLrToken) : int4 {
+        let s = c_lr_specs_word(p.lexer, int4(-1, -1, 0, -1), t.index)
+        bison_refuse(p, p.lexer.cp.err) if (s.z < 0)
+        return s
+    }
+    rule("type_specs", "type_nots type_kw") <| $(l : int4; t : CLrToken) : int4 {
+        let s = c_lr_specs_word(p.lexer, l, t.index)
+        bison_refuse(p, p.lexer.cp.err) if (s.z < 0)
+        return s
+    }
+    rule("type_specs", "spec_tag") <| $(n : int) => c_lr_specs_node(p.lexer.cp, int4(-1, -1, 0, -1), n)
+    rule("type_specs", "type_nots spec_tag") <| $(l : int4; n : int) => c_lr_specs_node(p.lexer.cp, l, n)
+    rule("type_specs", "spec_typedef") <| $(n : int) => c_lr_specs_node(p.lexer.cp, int4(-1, -1, 0, -1), n)
+    rule("type_specs", "type_nots spec_typedef") <| $(l : int4; n : int) => c_lr_specs_node(p.lexer.cp, l, n)
+    rule("type_specs", "type_specs type_kw") <| $(l : int4; t : CLrToken) : int4 {
+        let s = c_lr_specs_word(p.lexer, l, t.index)
+        bison_refuse(p, p.lexer.cp.err) if (s.z < 0)
+        return s
+    }
+    rule("type_specs", "type_specs spec_tag") <| $(l : int4; n : int) => c_lr_specs_node(p.lexer.cp, l, n)
+    rule("type_specs", "type_specs qualifier") <| $(l : int4; t : CLrToken) : int4 {
+        let s = c_lr_specs_word(p.lexer, l, t.index)
+        bison_refuse(p, p.lexer.cp.err) if (s.z < 0)
+        return s
+    }
+    rule("type_specs", "type_specs spec_other") <| $(l : int4; n : int) => c_lr_specs_node(p.lexer.cp, l, n)
+    rule("type_kw", "VOID") <| $(t : CLrToken) => t
+    rule("type_kw", "CHAR") <| $(t : CLrToken) => t
+    rule("type_kw", "SHORT") <| $(t : CLrToken) => t
+    rule("type_kw", "INT") <| $(t : CLrToken) => t
+    rule("type_kw", "LONG") <| $(t : CLrToken) => t
+    rule("type_kw", "FLOAT") <| $(t : CLrToken) => t
+    rule("type_kw", "DOUBLE") <| $(t : CLrToken) => t
+    rule("type_kw", "SIGNED") <| $(t : CLrToken) => t
+    rule("type_kw", "UNSIGNED") <| $(t : CLrToken) => t
+    rule("type_kw", "BOOL") <| $(t : CLrToken) => t
+    rule("type_kw", "COMPLEX") <| $(t : CLrToken) => t
+    rule("storage_word", "TYPEDEF") <| $(t : CLrToken) => t
+    rule("storage_word", "EXTERN") <| $(t : CLrToken) => t
+    rule("storage_word", "STATIC") <| $(t : CLrToken) => t
+    rule("storage_word", "AUTO") <| $(t : CLrToken) => t
+    rule("storage_word", "REGISTER") <| $(t : CLrToken) => t
+    rule("storage_word", "THREAD_LOCAL") <| $(t : CLrToken) => t
+    rule("storage_word", "INLINE") <| $(t : CLrToken) => t
+    rule("storage_word", "NORETURN") <| $(t : CLrToken) => t
     rule("qualifier", "CONST") <| $(t : CLrToken) => t
     rule("qualifier", "VOLATILE") <| $(t : CLrToken) => t
     rule("qualifier", "RESTRICT") <| $(t : CLrToken) => t
     rule("qualifier", "ATOMIC") <| $(t : CLrToken) => t
-    rule("spec", "TYPEOF LPAREN type_name RPAREN") <| $(t : CLrToken; l : CLrToken; n : int; r : CLrToken) : int {
+    rule("spec_tag", "TYPEOF LPAREN type_name RPAREN") <| $(t : CLrToken; l : CLrToken; n : int; r : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.SPEC_TYPEOF_TYPE, t.index, 0, n)
     }
-    rule("spec", "TYPEOF LPAREN expr RPAREN") <| $(t : CLrToken; l : CLrToken; e : int; r : CLrToken) : int {
+    rule("spec_tag", "TYPEOF LPAREN expr RPAREN") <| $(t : CLrToken; l : CLrToken; e : int; r : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.SPEC_TYPEOF_EXPR, t.index, 0, e)
     }
-    rule("spec", "ALIGNAS LPAREN type_name RPAREN") <| $(t : CLrToken; l : CLrToken; n : int; r : CLrToken) : int {
+    rule("spec_other", "ALIGNAS LPAREN type_name RPAREN") <| $(t : CLrToken; l : CLrToken; n : int; r : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.SPEC_ALIGNAS_TYPE, t.index, 0, n)
     }
-    rule("spec", "ALIGNAS LPAREN cond RPAREN") <| $(t : CLrToken; l : CLrToken; e : int; r : CLrToken) : int {
+    rule("spec_other", "ALIGNAS LPAREN cond RPAREN") <| $(t : CLrToken; l : CLrToken; e : int; r : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.SPEC_ALIGNAS_EXPR, t.index, 0, c_lr_leave(p.lexer.cp, e))
     }
-    rule("spec", "enum_named") <| $(h : int4) : int {
+    rule("spec_tag", "enum_named") <| $(h : int4) : int {
         return c_lr_tag(p.lexer.cp, CNode.SPEC_ENUM, h, int2(-1, -1), int2(-1, -1))
     }
-    rule("spec", "enum_named enum_body") <| $(h : int4; b : int2) : int {
+    rule("spec_tag", "enum_named enum_body") <| $(h : int4; b : int2) : int {
         return c_lr_tag(p.lexer.cp, CNode.SPEC_ENUM, h, b, int2(-1, -1))
     }
-    rule("spec", "enum_named enum_body tag_attrs") <| $(h : int4; b : int2; a : int2) : int {
+    rule("spec_tag", "enum_named enum_body tag_attrs") <| $(h : int4; b : int2; a : int2) : int {
         return c_lr_tag(p.lexer.cp, CNode.SPEC_ENUM, h, b, a)
     }
-    rule("spec", "enum_head enum_body") <| $(h : int4; b : int2) : int {
+    rule("spec_tag", "enum_head enum_body") <| $(h : int4; b : int2) : int {
         return c_lr_tag(p.lexer.cp, CNode.SPEC_ENUM, h, b, int2(-1, -1))
     }
-    rule("spec", "enum_head enum_body tag_attrs") <| $(h : int4; b : int2; a : int2) : int {
+    rule("spec_tag", "enum_head enum_body tag_attrs") <| $(h : int4; b : int2; a : int2) : int {
         return c_lr_tag(p.lexer.cp, CNode.SPEC_ENUM, h, b, a)
     }
-    rule("spec", "record_named") <| $(h : int4) : int {
+    rule("spec_tag", "record_named") <| $(h : int4) : int {
         return c_lr_tag(p.lexer.cp, CNode.SPEC_RECORD, h, int2(-1, -1), int2(-1, -1))
     }
-    rule("spec", "record_named record_body") <| $(h : int4; b : int2) : int {
+    rule("spec_tag", "record_named record_body") <| $(h : int4; b : int2) : int {
         return c_lr_tag(p.lexer.cp, CNode.SPEC_RECORD, h, b, int2(-1, -1))
     }
-    rule("spec", "record_named record_body tag_attrs") <| $(h : int4; b : int2; a : int2) : int {
+    rule("spec_tag", "record_named record_body tag_attrs") <| $(h : int4; b : int2; a : int2) : int {
         return c_lr_tag(p.lexer.cp, CNode.SPEC_RECORD, h, b, a)
     }
-    rule("spec", "record_head record_body") <| $(h : int4; b : int2) : int {
+    rule("spec_tag", "record_head record_body") <| $(h : int4; b : int2) : int {
         return c_lr_tag(p.lexer.cp, CNode.SPEC_RECORD, h, b, int2(-1, -1))
     }
-    rule("spec", "record_head record_body tag_attrs") <| $(h : int4; b : int2; a : int2) : int {
+    rule("spec_tag", "record_head record_body tag_attrs") <| $(h : int4; b : int2; a : int2) : int {
         return c_lr_tag(p.lexer.cp, CNode.SPEC_RECORD, h, b, a)
     }
     rule("record_body", "LBRACE RBRACE") <| $(l : CLrToken; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, -1))
@@ -641,10 +673,16 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("member_item", "specs SEMI") <| $(s : int4; t : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, s.w, 0, s.x, -1)
     }
+    rule("member_item", "nots SEMI") <| $(s : int4; t : CLrToken) : int {
+        return c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, s.w, 0, s.x, -1)
+    }
     rule("member_item", "specs mdecls SEMI") <| $(s : int4; l : int2; t : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, s.w, 0, s.x, l.x)
     }
     rule("member_item", "extensions specs SEMI") <| $(e : CLrToken; s : int4; t : CLrToken) : int {
+        return c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, e.index, 1, s.x, -1)
+    }
+    rule("member_item", "extensions nots SEMI") <| $(e : CLrToken; s : int4; t : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, e.index, 1, s.x, -1)
     }
     rule("member_item", "extensions specs mdecls SEMI") <| $(e : CLrToken; s : int4; l : int2; t : CLrToken) : int {
@@ -707,7 +745,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("enumerator", "IDENTIFIER attrs ASSIGN cond") <| $(t : CLrToken; a : int2; e : CLrToken; v : int) : int {
         return c_lr_enumerator(p.lexer.cp, t.index, a, c_lr_leave(p.lexer.cp, v))
     }
-    rule("spec", "TYPEDEF_NAME") <| $(t : CLrToken) : int {
+    rule("spec_typedef", "TYPEDEF_NAME") <| $(t : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.SPEC_TYPEDEF_NAME, t.index, 0, p.lexer.cp.unit.toks[t.index].sym)
     }
     rule("abstract", "pointer") <| $(s : int3) : int {
@@ -789,7 +827,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         }
         return int4(h.x, h.z >= 0 ? 5 : 1, h.z, h.w)
     }
-    rule("spec", "ATTRIBUTE") <| $(t : CLrToken) => t.node
+    rule("spec_other", "ATTRIBUTE") <| $(t : CLrToken) => t.node
     rule("attrs", "ATTRIBUTE") <| $(t : CLrToken) => c_lr_append(p.lexer.cp, int2(-1, -1), t.node)
     rule("attrs", "attrs ATTRIBUTE") <| $(l : int2; t : CLrToken) => c_lr_append(p.lexer.cp, l, t.node)
     rule("pointer", "pointer PTR_ATTRIBUTE") <| $(s : int3; q : CLrToken) : int3 {
@@ -807,6 +845,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("extensions", "EXTENSION") <| $(t : CLrToken) => t
     rule("extensions", "extensions EXTENSION") <| $(e : CLrToken; t : CLrToken) => e
     rule("decl_body", "specs SEMI") <| $(s : int4; t : CLrToken) => int3(s.x, -1, s.w)
+    rule("decl_body", "nots SEMI") <| $(s : int4; t : CLrToken) => int3(s.x, -1, s.w)
     rule("decl_body", "specs init_decls SEMI") <| $(s : int4; l : int2; t : CLrToken) => int3(s.x, l.x, s.w)
     rule("decl_body", "specs init_decls COMMA END_CUT") <| $(s : int4; l : int2; c : CLrToken; e : CLrToken) => int3(s.x, l.x, s.w)
     rule("init_decls", "init_decl") <| $(n : int) : int2 {
@@ -909,6 +948,9 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("ndirect", "IDENTIFIER") <| $(t : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.D_NAME, t.index, 0, p.lexer.cp.unit.toks[t.index].sym)
     }
+    rule("ndirect", "TYPEDEF_NAME") <| $(t : CLrToken) : int {
+        return c_lr_node(p.lexer.cp, CNode.D_NAME, t.index, 0, p.lexer.cp.unit.toks[t.index].sym)
+    }
     rule("ndirect", "LPAREN ndecl RPAREN") <| $(l : CLrToken; d : int; r : CLrToken) : int {
         return c_lr_leave(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.D_PAREN, l.index, 0, d, -1))
     }
@@ -972,6 +1014,9 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return c_lr_leave(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.D_POINTER, s.x, 0, d, s.y))
     }
     rule("pdirect", "IDENTIFIER") <| $(t : CLrToken) : int {
+        return c_lr_node(p.lexer.cp, CNode.D_NAME, t.index, 0, p.lexer.cp.unit.toks[t.index].sym)
+    }
+    rule("pdirect", "TYPEDEF_NAME") <| $(t : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.D_NAME, t.index, 0, p.lexer.cp.unit.toks[t.index].sym)
     }
     rule("pdirect", "LPAREN pdecl RPAREN") <| $(l : CLrToken; d : int; r : CLrToken) : int {
