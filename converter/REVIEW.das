@@ -19,29 +19,86 @@ let BANNED_MODULES <- ["cbind", "dumper_a"]
 //! The functions that start a process, which no file of the closure names.
 let SPAWNERS <- ["popen", "popen_binary", "popen_timeout", "popen_argv", "popen_argv_pipe", "spawn_process", "spawn_argv", "with_process", "run_and_capture", "executable_on_path", "system"]
 
-// `line` of code with its comment cut and the text of its string literals dropped
+//! The module folders whose sources the gate reads, by the first part of a `require` path: the
+//! fetched dasFlex and dasBison and the repository's c_runtime. daslib is not read: it requires no
+//! clang binding, and its process functions are banned by name where the closure calls them.
+let MODULE_FOLDERS <- [(root = "flex", folder = "fetch/dasFlex/flex"), (root = "bison", folder = "fetch/dasBison/bison"), (root = "c_runtime", folder = "c_runtime")]
+
+// `line` of code with its `//` comment cut and the text of its string literals blanked; the code
+// inside a string's `{...}` interpolation stays, since it runs
 def private code_line(line : string) : string {
-    var inscope parts <- split(strip_line_comments(line), "\"")
-    return join([for (part, at in parts, count()); at % 2 == 0 ? part : ""], "\"")
+    return build_string() $(var writer) {
+        peek_data(line) $(chars) {
+            let count = length(chars)
+            var in_string = false
+            var depth = 0
+            var at = 0
+            while (at < count) {
+                let ch = int(chars[at])
+                if (in_string && ch == '\\' && at + 1 < count) {
+                    at += 2
+                    continue
+                }
+                if (!in_string && ch == '/' && at + 1 < count && int(chars[at + 1]) == '/') {
+                    break
+                }
+                if (ch == '"' && depth == 0) {
+                    in_string = !in_string
+                } elif (in_string && ch == '{') {
+                    in_string = false
+                    depth++
+                } elif (!in_string && depth > 0 && ch == '}') {
+                    depth--
+                    in_string = true
+                } elif (!in_string) {
+                    writer |> write_char(ch)
+                }
+                at++
+            }
+        }
+    }
 }
 
-// the file a `require` of `target` in a file of folder `folder` names by path or as a sibling
-// module, "" when a module folder or daslib resolves it
+// the module paths of the `require` lines of `text`, a blank or a tab after `require`
+def private required_paths(text : string) : array<string> {
+    var paths : array<string>
+    for (line in split(text, "\n")) {
+        var inscope parts <- [for (part in split_by_chars(line, " \t")); part; where !empty(part)]
+        if (length(parts) >= 2 && parts[0] == "require") {
+            paths |> push(parts[1])
+        }
+    }
+    return <- paths
+}
+
+// the file a `require` of `target` in a file of folder `folder` names by path, as a sibling module
+// or in a module folder of `MODULE_FOLDERS`; "" when none holds it (daslib, a native module)
 def private required_file(folder, target : string) : string {
-    let file = path_join(folder, target |> ends_with(".das") ? target : "{target}.das")
-    return fexist(file) ? file : ""
+    let name = target |> ends_with(".das") ? target : "{target}.das"
+    let sibling = path_join(folder, name)
+    return sibling if (fexist(sibling))
+    for (module_folder in MODULE_FOLDERS) {
+        let prefix = "{module_folder.root}/"
+        if (starts_with(name, prefix)) {
+            let file = path_join(module_folder.folder, trim_prefix(name, prefix))
+            return file if (fexist(file))
+        }
+    }
+    return ""
 }
 
 //! Findings of the file `path` and of every file it requires by path or as a sibling module,
-//! transitively, each named with `via`, the entry the chain starts at: a `require` of a module of
-//! `BANNED_MODULES` (its last path part, `.das` dropped), and outside comments and string literals
-//! the name of a function of `SPAWNERS` as a whole identifier, called or not.
+//! and in a module folder of `MODULE_FOLDERS`, transitively, each named with `via`, the entry the
+//! chain starts at: a `require` any part of whose path (`.das` dropped) is a module of
+//! `BANNED_MODULES` (`cbind/cbind_boost` too), and outside comments and string literals, an
+//! interpolation's code included, the name of a function of `SPAWNERS` as a whole identifier.
 def check_closure(path, via : string; var checked : table<string>) {
     let canonical = get_full_file_name(path)
     return if (key_exists(checked, canonical))
     checked |> insert(canonical)
     let reached = path == via ? "" : " (required from {via})"
-    var inscope lines <- split(fread(path), "\n")
+    let text = fread(path)
+    var inscope lines <- split(text, "\n")
     for (line, line_no in lines, count(1)) {
         let code = code_line(line)
         for (spawner in SPAWNERS) {
@@ -50,9 +107,10 @@ def check_closure(path, via : string; var checked : table<string>) {
             }
         }
     }
-    for (target in das_requires(path)) {
-        let module_name = trim_suffix(base_name(target), ".das")
-        if (has_value(BANNED_MODULES, module_name)) {
+    var inscope targets <- required_paths(text)
+    for (target in targets) {
+        var inscope parts <- [for (part in split(target, "/")); trim_suffix(part, ".das")]
+        if (has_any(parts, BANNED_MODULES)) {
             gate_finding(path, "requires `{target}`{reached}: nothing the import runs requires clang or Dumper A")
         } else {
             let file = required_file(dir_name(path), target)
@@ -61,6 +119,14 @@ def check_closure(path, via : string; var checked : table<string>) {
             }
         }
     }
+}
+
+// whether `parts` holds a name of `names`
+def private has_any(parts, names : array<string>) : bool {
+    for (part in parts) {
+        return true if (has_value(names, part))
+    }
+    return false
 }
 
 [export]

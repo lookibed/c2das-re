@@ -52,3 +52,30 @@ def test_real_closure(t : T?) {
     t |> equal(join(found, "\n"), "")
     t |> success(length(checked) > 10, "{length(checked)} files read")
 }
+
+[test(description = "a require of a module under cbind's folder (cbind/cbind_boost) and a tab after require are reported")]
+def test_module_paths(t : T?) {
+    let found = closure_findings([(name = "paths.das", text = "require cbind/cbind_boost\nrequire\tdumper_a public\n")], "paths.das")
+    t |> success(find(found, "paths.das: requires `cbind/cbind_boost`: nothing the import runs requires clang or Dumper A") >= 0, found)
+    t |> success(find(found, "paths.das: requires `dumper_a`: nothing the import runs requires clang or Dumper A") >= 0, found)
+}
+
+[test(description = "a process start inside a string's interpolation is reported; an escaped brace opens none")]
+def test_interpolation(t : T?) {
+    let text = "let a = \"x \{system(\"ls\")\} y\"\nlet b = \"\\\{popen\\\}\"\n"
+    t |> equal(closure_findings([(name = "interp.das", text = text)], "interp.das"), "interp.das:1: names `system`: nothing the import runs starts a process")
+}
+
+[test(description = "a require of a module folder's module (flex/..., c_runtime/...) is followed into the folder's source; daslib is not")]
+def test_module_folders(t : T?) {
+    let folder = path_join(test_temp_dir(), "closure_folders")
+    mkdir_rec(folder)
+    let entry = path_join(folder, "entry.das")
+    fwrite(entry, "require flex/flex_macro\nrequire daslib/fio\n")
+    gate_reset()
+    var checked : table<string>
+    check_closure(entry, entry, checked)
+    gate_reset()
+    t |> success(key_exists(checked, get_full_file_name("fetch/dasFlex/flex/flex_macro.das")), "flex_macro.das not read")
+    t |> success(!key_exists(checked, get_full_file_name(path_join(get_das_root(), "daslib/fio.das"))), "daslib read")
+}
