@@ -1420,8 +1420,10 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
     } elif (k == int(CTok.LPAREN)) {
         lx.nest[last].direct = false
         return open_params(lx, t, either)
-    } elif (k == int(CTok.RPAREN) && (top.kind == CLrNest.DECL_PAREN || top.kind == CLrNest.PARAMS)) {
+    } elif (k == int(CTok.RPAREN) && (top.kind == CLrNest.DECL_PAREN || (top.kind == CLrNest.PARAMS && !top.scoped))) {
         close_declarator(lx)
+        return k
+    } elif (k == int(CTok.RPAREN) && top.kind == CLrNest.PARAMS) {
         return k
     } elif (k == int(CTok.COMMA) && top.kind == CLrNest.PARAMS) {
         lx.nest[last] = CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = t + 1, count = top.count + 1, scoped = true)
@@ -3186,10 +3188,13 @@ def c_lr_array(var cp : CParser; at, inner : int; a : int4) : int {
 //! variadic; its prototype scope kept and closed and its nesting level left, as the RD parser's
 //! `parameters` does at the `)`.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
-def c_lr_function(var cp : CParser; at, op, inner, params : int) : int {
-    let f = c_lr_node(cp, CNode.D_FUNCTION, at, op, inner, params)
-    c_lr_close_params(cp, f)
-    return c_lr_leave(cp, f)
+def c_lr_function(var lx : CLrLexer; at, op, inner, params : int) : int {
+    if (!empty(lx.nest) && lx.nest[length(lx.nest) - 1].kind == CLrNest.PARAMS) {
+        close_declarator(lx)
+    }
+    let f = c_lr_node(lx.cp, CNode.D_FUNCTION, at, op, inner, params)
+    c_lr_close_params(lx.cp, f)
+    return c_lr_leave(lx.cp, f)
 }
 
 //! the RD parser's refusal of a construct at token `t`, `text` its words; a refusal the RD parser

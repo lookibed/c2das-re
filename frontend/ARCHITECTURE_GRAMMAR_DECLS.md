@@ -88,7 +88,9 @@ expression bracket: its tokens take the expression path, which hands each word b
 and the grammar's `ndirect ( idlist )` action closes it (`c_lr_idlist_close`, consistent state after the `)`); a typedef name or any other token where a name is due has no action, and
 `on_error` words it as the RD parser does (`a parameter name`, `ARCHITECTURE_GRAMMAR.md#c-lr-errors`). A parameter list's prototype scope and nesting level are the
 grammar's `popen` - empty, after the `(`, absent before `)` - run with the list's first token held,
-refusing past the bound at that token as the RD parser does. These choices add no conflict.
+refusing past the bound at that token as the RD parser does. A list that ran it is closed by its function
+declarator's action (`c_lr_function`, in the consistent state after the `)`), an empty `()` by the scan. These
+choices add no conflict.
 
 A name is bound where `declaration` binds it, right after its init-declarator: the `decl_head`
 action (`c_lr_init_declarator`) binds it as a typedef name under `typedef` - the flag `dspecs`, a
