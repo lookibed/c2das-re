@@ -1255,6 +1255,12 @@ def test_typedef_redefinitions(t : T?) {
         let got = types_of(text)
         t |> success(!starts_with(got, "error") && !starts_with(got, "parse error"), "{text}: {got}")
     }
+    for (row in [
+            ("typedef int T; typedef volatile int T;", "1:37", "('volatile int' vs 'int')"),
+            ("typedef int (*F)(int); typedef int (*F)(long);", "1:38", "('int (*)(long)' vs 'int (*)(int)')")]) {
+        let got = types_of(row._0)
+        t |> success(starts_with(got, "error: t.c:{row._1}: "), "{row._0}: clang {row._1} typedef redefinition with different types {row._2}; got {got}")
+    }
 }
 
 [test(description = "a declarator's name binds after its trailing attributes, a parameter's too: an `aligned`/`vector_size` argument naming it reads the outer typedef or nothing - clang's error at it, or the typedef's size - while an earlier parameter or declarator is bound; each row clang 22.1.8's verdict (logs_db/s17)")]
