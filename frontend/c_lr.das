@@ -1377,12 +1377,8 @@ def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : in
     } elif (k == int(CTok.SEMI) && top.kind == CLrNest.DECL && lx.decl_index == 0 && prev == int(CTok.EOF)) {
         lx.nest |> pop()
         return k
-    } elif (!either && top.member && k == int(CTok.UNKNOWN)) {
-        stop_at(lx, t, "expected member name or ';' after declaration specifiers", false)
-        return -1
     } elif (!either) {
-        fail_at(lx, t, "a declarator", "expected identifier or '('")
-        return -1
+        return k == int(CTok.UNKNOWN) || k == int(CTok.EOF) ? k : k + UNKNOWN_KIND
     }
     return -2
 }
@@ -2909,6 +2905,17 @@ def private identifier_words(lx : CLrLexer; names : table<string; bool>; idx : i
     return (what = what, clang = clang)
 }
 
+// the RD parser's words for a token refused where a named declarator must start (`start_token` hands it on); empty
+// elsewhere
+def private declarator_start_words(lx : CLrLexer) : tuple<what : string; clang : string> {
+    return (what = "", clang = "") if (empty(lx.nest))
+    let top = lx.nest[length(lx.nest) - 1]
+    let starts = (top.kind == CLrNest.DECL && top.part == CLrItem.DECLARATOR) || top.kind == CLrNest.DECL_PAREN
+    return (what = "", clang = "") if (!starts || top.direct || top.either)
+    let bad = lx.cp.unit.toks[min(lx.tok.index, lx.cp.last)].kind == int(CTok.UNKNOWN)
+    return (what = "a declarator", clang = top.member && bad ? "expected member name or ';' after declaration specifiers" : "expected identifier or '('")
+}
+
 // the RD parser's words for a token refused where a declaration's, parameter's, member's or type name's specifier
 // list starts and none was read (`specs_end` hands such a token on); empty elsewhere
 def private list_start_words(lx : CLrLexer) : tuple<what : string; clang : string> {
@@ -2933,7 +2940,10 @@ def private list_start_words(lx : CLrLexer) : tuple<what : string; clang : strin
 def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<int>>) : BisonAnswer {  // nolint:STYLE037,STYLE038 - one flat dispatch from the expected set to the RD parser's words
     var inscope want <- invoke(expected)
     var inscope names <- {for (x in want); r.names[x] => true}
-    let start = list_start_words(p.lexer)
+    var start = list_start_words(p.lexer)
+    if (empty(start.what)) {
+        start = declarator_start_words(p.lexer)
+    }
     if (r.term == r.eof && p.lexer.cp.prefix && !item_due(p.lexer, p.lexer.cp.last)) {
         let closer = prefix_closer(p.lexer, names)
         return BisonAnswer(kind = closer) if (closer >= 0)

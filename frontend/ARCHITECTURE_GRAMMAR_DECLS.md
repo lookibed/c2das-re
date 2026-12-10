@@ -56,7 +56,8 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   (`CLrNest.DECL_PAREN`, one level, entered by the grammar's `gparen` action) or a parameter list (`CLrNest.PARAMS`), `[` as in a type name
   (the head's bracket, `CLrNest.ARRAY`, opened by the grammar's `array_head` action, `c_lr_array_open`, in the
   consistent state right after the `[`);
-  where a named declarator must start, any other token is `expected a declarator`;
+  where a named declarator must start, any other token is handed on as a kind no terminal has and
+  `c_lr_on_error` words `expected a declarator` from the bracket (`declarator_start_words`);
 - after a declarator: `,`, `;`, an asm label (`CLrNest.ASM`, an expression bracket whose `)` the grammar's `asm_label` action closes, `c_lr_asm_label_close`), `=` (the initializer is the
   expression path's, its first token one level as `c_assignment` or `init_list` counts it; under
   `typedef` the `init_head` action - `decl_head =`, reduced in a consistent state before the
