@@ -3175,7 +3175,7 @@ def p7_first_member_fixtures(t : T?) {
         check_fixture(t, "p7_first_member", text, "", "", "reinterpret")
         // an arrow member, a union's member under its pointer cast, a pointer of the member's type as it is
         has_text(t, text, "    return reinterpret<TValue?>(base + a)\n")
-        has_text(t, text, "    return reinterpret<_c_Table?>(o)\n")
+        has_text(t, text, "    return reinterpret<Table?>(o)\n")
         has_text(t, text, "def private p7_first_member__as_cell(var ip : int?) : int? \{\n    return ip\n")
         // nested first members through `p->` and `(*p).`, a subscripted pointer, an array's decay and address
         has_text(t, text, "def private p7_first_member__nested(var p : Outer?) : int? \{\n    return reinterpret<int?>(p)\n")

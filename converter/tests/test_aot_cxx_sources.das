@@ -17,8 +17,9 @@ require ../cir.das
 //! the `write(w, "..")` literals of `daslib/aot_standalone.das` and its `class_name = ".."`, every
 //! literal of `daslib/c_api_header.das` `write_cpp_section`, the `write` literals of `daslib/aot_cpp.das`
 //! `ArgsConverter`, `registerAotCpp`, `dumpRegisterAot`, `preVisitStructure` and `preVisitEnumeration`.
-//! The type spellings: the `cpp = ".."` literals of `aot_cpp.das` `type_cpp_names` and every literal of
-//! its `describeCppTypeEx`. The module names: every c_runtime module, and the emitter's own `require`
+//! The type spellings: for each das type a converted program holds (`EMITTED_SCALARS`,
+//! `EMITTED_CONSTRUCTORS`), its C++ spelling per `aot_cpp.das` `type_cpp_names` / `describeCppTypeEx`;
+//! the table holds no other name. The module names: every c_runtime module, and the emitter's own `require`
 //! pieces outside c_runtime.
 
 let private CXX_KEYWORDS <- {"alignas", "alignof", "and", "auto", "bool", "break", "case", "catch", "char", "class", "const", "constexpr", "continue", "decltype", "default", "define", "delete", "do", "double", "else", "endif", "enum", "explicit", "extern", "false", "float", "for", "friend", "goto", "if", "ifdef", "ifndef", "include", "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "not", "nullptr", "offsetof", "operator", "or", "pragma", "private", "protected", "public", "return", "short", "signed", "sizeof", "static", "static_assert", "struct", "switch", "template", "this", "throw", "true", "try", "typedef", "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "while"}
@@ -200,15 +201,32 @@ def context_identifiers : table<string> {
     return <- ids
 }
 
-//! The identifiers of the C++ spellings of das types.
+// the das types a converted program holds: the scalars and function types the emitter writes and
+// the arrays, tuples and variants of c_runtime's variadic calls (fixed arrays and pointers below)
+let private EMITTED_SCALARS <- ["tBool", "tInt8", "tUInt8", "tInt16", "tUInt16", "tInt", "tUInt", "tInt64", "tUInt64", "tFloat", "tDouble", "tFunction"]
+
+let private EMITTED_CONSTRUCTORS <- ["TDim", "TArray", "TTuple", "TVariant"]
+
+//! The identifiers of the C++ spellings of the das types a converted program holds: each scalar's
+//! `cpp = ".."` in `aot_cpp.das` `type_cpp_names`, and each constructor `describeCppTypeEx` writes as
+//! a `<Name><` literal (a fixed array's `TDim<`, c_runtime's `TArray<`, `TTuple<`, `TVariant<`).
 def type_identifiers : table<string> {
     var ids : table<string>
     let cpp = source(CPP)
-    for (lit in literals(body(cpp, "def private type_cpp_names"), "cpp =")) {
-        identifiers_of(lit, ids)
+    let names = body(cpp, "def private type_cpp_names")
+    for (ty in EMITTED_SCALARS) {
+        let at = find(names, "Type.{ty} =>")
+        if (at >= 0) {
+            for (lit in literals(slice(names, at, find(names, "\n", at)), "cpp =")) {
+                identifiers_of(lit, ids)
+            }
+        }
     }
-    for (lit in literals(body(cpp, "def describeCppTypeEx"))) {
-        identifiers_of(lit, ids)
+    let describe = body(cpp, "def describeCppTypeEx")
+    for (name in EMITTED_CONSTRUCTORS) {
+        if (find(describe, "\"{name}<") >= 0) {
+            ids |> insert(name)
+        }
     }
     return <- ids
 }
@@ -276,7 +294,11 @@ def test_aot_cxx_tables(t : T?) {
     }
     t |> run("every name a das type's C++ spelling writes is in AOT_CXX_TYPE_NAMES") @(t : T?) {
         let found <- type_identifiers()
-        t |> success(key_exists(found, "TDim") && key_exists(found, "Func"), "the extraction reads the type writers")
+        t |> success(key_exists(found, "TDim") && key_exists(found, "Func") && key_exists(found, "int16_t"), "the extraction reads the type writers")
+        let context <- context_identifiers()
+        var stale <- [for (name in keys(AOT_CXX_TYPE_NAMES)); name; where !key_exists(found, name) && !key_exists(context, name)]
+        sort(stale)
+        t |> equal(join(stale, " "), "")
         var keywords : table<string>
         for (name in keys(DAS_KEYWORDS)) {
             keywords |> insert(name)
