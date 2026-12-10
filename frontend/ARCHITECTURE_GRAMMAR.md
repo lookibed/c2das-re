@@ -237,7 +237,7 @@ The hook words the RD parser's `expected <what>, got <token>` at the refused tok
 expression when it holds `IDENTIFIER` and `INT_CONSTANT`, a label name after `goto` and `')'` when it holds
 `IDENTIFIER` and `)` (a declarator after a `*`); when it holds `IDENTIFIER` alone of those, a parameter name in an
 identifier list, `identifier` in an asm goto's label list, a declarator when `(` and `*` are expected too, else a
-member name; a type name when it holds `TYPE_KW` and none of `)`, `,`, `;`, `'{' after a parenthesised type name` when
+member name; a type name when it holds `INT` (every type keyword is its own terminal) and none of `)`, `,`, `;`, `'{' after a parenthesised type name` when
 `LBRACE` is all it holds, `';'` when it holds `;`, a string literal when that is all it holds, `'('` when that is all
 it holds, else the first closer it holds of `:`, `]`, `}`, `)`, `=` (where no compound assignment operator is
 expected), `,`. At a bad byte the text is clang's, as the RD parser's `fail` words it. The place is the token's file,
