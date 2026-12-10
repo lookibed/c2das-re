@@ -204,7 +204,7 @@ enum CLrItem {
 struct CLrBracket {
     kind : CLrNest
     part : CLrItem
-    set : int
+    typed : bool    //!< among specifiers, a tag, `typeof`, `_Atomic(` or a typedef name read, whose list reduce may come a token late
     at : int
     storage : int
     count : int
@@ -298,6 +298,8 @@ struct CLrLexer {
     item_due : bool     //!< a function body's block closed at its `}`, its item start still in `items` until the next scan
     body_at : int       //!< the first token of the substatement begun last
     decl_floor : int    //!< the first token of the declaration being read
+    list_first : int    //!< 1 + the first token of the specifier list the grammar's list actions built last, 0 for none
+    list_sets : int     //!< that list's sets (`c_lr_spec_word`)
     pass_end : int      //!< the token after the pragma annotations passed at a statement's place last
     pass_prev : int     //!< the token before those annotations
     pass_label : bool   //!< those annotations followed a label
@@ -1052,13 +1054,21 @@ def c_lr_specs_word(var lx : CLrLexer; l : int4; t : int) : int4 {
     let sets = c_lr_spec_word(lx, l.x < 0 ? 0 : l.z, t)
     return int4(l.x, l.y, -1, l.w) if (sets < 0)
     let at = c_lr_append(lx.cp, l.xy, c_lr_node(lx.cp, CNode.SPEC_KEYWORD, t, lx.cp.unit.toks[t].kind))
-    return int4(at.x, at.y, sets, l.x < 0 ? t : l.w)
+    return listed(lx, int4(at.x, at.y, sets, l.x < 0 ? t : l.w))
 }
 
 //! The specifier list `l` (`c_lr_specs_word`) with specifier node `n` added.
-def c_lr_specs_node(var cp : CParser; l : int4; n : int) : int4 {
-    let at = c_lr_append(cp, l.xy, n)
-    return int4(at.x, at.y, c_lr_spec_set(cp, l.x < 0 ? 0 : l.z, n), l.x < 0 ? cp.ast.nodes[n].tok : l.w)
+def c_lr_specs_node(var lx : CLrLexer; l : int4; n : int) : int4 {
+    let at = c_lr_append(lx.cp, l.xy, n)
+    return listed(lx, int4(at.x, at.y, c_lr_spec_set(lx.cp, l.x < 0 ? 0 : l.z, n), l.x < 0 ? lx.cp.ast.nodes[n].tok : l.w))
+}
+
+// specifier list `l` returned, kept as the list the grammar built last - the type specifiers the adapter reads
+// (`list_set`)
+def private listed(var lx : CLrLexer; l : int4) : int4 {
+    lx.list_first = l.w + 1
+    lx.list_sets = l.z
+    return l
 }
 
 //! the construct a keyword names that the RD parser refuses wherever it stands, "" for any other kind
@@ -1116,18 +1126,15 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     if (is_storage && lx.nest[last].kind == CLrNest.TYPE) {
         return specs_end(lx, t, k, decl)
     }
-    let typedef_name = k == int(CTok.IDENTIFIER) && lx.nest[last].set == 0 && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME)
+    let typedef_name = k == int(CTok.IDENTIFIER) && !list_typed(lx, last, t) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME)
     let type_word = (SCAN_CLASS[k] & SCAN_TYPE_KEYWORD) != 0
     let qualifier = (SCAN_CLASS[k] & SCAN_QUALIFIER) != 0
     let atomic_type = k == int(CTok.ATOMIC) && lx.cp.unit.toks[t + 1].kind == int(CTok.LPAREN)
-    if (typedef_name || type_word || k == int(CTok.TYPEOF) || atomic_type) {
-        let set = with_specifier(lx.nest[last].set, k)
-        if (set < 0 && !type_word) {
-            fail_at(lx, t, "a type specifier that combines with those before it", "")
-            return -1
-        }
-        lx.nest[last].set = set
+    let tag = k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)
+    if ((k == int(CTok.TYPEOF) || atomic_type || tag) && !combines(lx, last, t, k)) {
+        return -1
     }
+    lx.nest[last].typed = lx.nest[last].typed || typedef_name || k == int(CTok.TYPEOF) || atomic_type || tag
     if (atomic_type || type_word || qualifier || is_storage) {
         lx.nest[last].specs = true
         return k
@@ -1137,12 +1144,7 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     } elif (k == int(CTok.TYPEOF) || k == int(CTok.ALIGNAS)) {
         lx.nest[last].specs = true
         return k
-    } elif (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)) {
-        lx.nest[last].set = with_specifier(lx.nest[last].set, k)
-        if (lx.nest[last].set < 0) {
-            fail_at(lx, t, "a type specifier that combines with those before it", "")
-            return -1
-        }
+    } elif (tag) {
         lx.nest[last].specs = true
         lx.nest[last].tag = 1
         lx.nest[last].tag_kw = t
@@ -1179,6 +1181,25 @@ def private untyped_text(top : CLrBracket; decl : bool) : string {
     return "type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"
 }
 
+// the type specifiers of bracket `at`'s list before token `t`: the grammar's list when its actions built it inside
+// the bracket, the bit of a tag, `typeof`, `_Atomic(` or a typedef name whose reduce is still due
+def private list_set(lx : CLrLexer; at, t : int) : int {
+    let first = lx.list_first - 1
+    let sets = lx.list_first > 0 && first >= lx.nest[at].at && first < t ? lx.list_sets & 0xffff : 0
+    return lx.nest[at].typed ? sets | SPEC_OTHER : sets
+}
+
+// bracket `at`'s list holds a type specifier before token `t`
+def private list_typed(lx : CLrLexer; at, t : int) : bool => list_set(lx, at, t) != 0
+
+// `typeof`, `_Atomic(` or a tag keyword `k` at token `t` combines with bracket `last`'s type specifiers; false past
+// the RD parser's error at it
+def private combines(var lx : CLrLexer; last, t, k : int) : bool {
+    return true if (with_specifier(list_set(lx, last, t), k) >= 0)
+    fail_at(lx, t, "a type specifier that combines with those before it", "")
+    return false
+}
+
 //! the specifiers of the top bracket ended at token `t` of kind `k`: -3 with its declarator part
 //! begun, or -1 past the RD parser's error there
 def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
@@ -1196,17 +1217,17 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
     } elif (!lx.nest[last].specs && !lx.nest[last].attrs) {
         fail_at(lx, t, decl ? "a declaration" : "a parameter declaration", decl ? "expected identifier or '('" : "expected parameter declarator")
         return -1
-    } elif (lx.nest[last].member && lx.nest[last].set == 0 && k == int(CTok.IDENTIFIER) && !continues_member(kind_at(lx, t + 1))) {
+    } elif (lx.nest[last].member && !list_typed(lx, last, t) && k == int(CTok.IDENTIFIER) && !continues_member(kind_at(lx, t + 1))) {
         stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
         return -1
-    } elif (lx.nest[last].member && lx.nest[last].set == 0 && k == int(CTok.UNKNOWN)) {
+    } elif (lx.nest[last].member && !list_typed(lx, last, t) && k == int(CTok.UNKNOWN)) {
         stop_at(lx, t, "expected member name or ';' after declaration specifiers", false)
         return -1
-    } elif ((decl || lx.nest[last].kind == CLrNest.PARAMS) && !lx.nest[last].member && lx.nest[last].set == 0 && k == int(CTok.IDENTIFIER)
+    } elif ((decl || lx.nest[last].kind == CLrNest.PARAMS) && !lx.nest[last].member && !list_typed(lx, last, t) && k == int(CTok.IDENTIFIER)
             && !continues_declarator(kind_at(lx, t + 1))) {
         stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
         return -1
-    } elif (!lx.nest[last].member && lx.nest[last].set == 0 && k == int(CTok.UNKNOWN)) {
+    } elif (!lx.nest[last].member && !list_typed(lx, last, t) && k == int(CTok.UNKNOWN)) {
         stop_at(lx, t, untyped_text(lx.nest[last], decl), false)
         return -1
     }
@@ -2282,7 +2303,7 @@ def private untyped_at_end(var lx : CLrLexer; t, k : int) {
     while (at >= 0 && lx.nest[at].kind != CLrNest.DECL && lx.nest[at].kind != CLrNest.PARAMS && lx.nest[at].kind != CLrNest.TYPE) {
         at--
     }
-    return if (at < 0 || lx.nest[at].part != CLrItem.START || !lx.nest[at].specs || lx.nest[at].set != 0)
+    return if (at < 0 || lx.nest[at].part != CLrItem.START || !lx.nest[at].specs || list_typed(lx, at, t))
     lx.nest |> resize(at + 1)
     specs_end(lx, t, k, lx.nest[at].kind == CLrNest.DECL)
 }
