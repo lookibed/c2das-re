@@ -2484,9 +2484,9 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
         return !lx.failed
     } elif (lx.kr_f < 0 && lx.idlist_at >= 0 && old_style_due(lx, t, k)) {
         lx.kr_at = t
-        if (k == int(CTok.EXTENSION) || spec_word(lx, t, k) || (k == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME))) {
-            due_token(lx, t, -2, stopped)
-            return true
+        if (k != int(CTok.EOF)) {
+            due_token(lx, t, old_style_taken(lx, t, k) ? -2 : old_style_refused(lx, t, k), stopped)
+            return !stopped
         }
         lx.nest |> pop()
         old_style_next(lx, t)
@@ -3028,7 +3028,7 @@ def private declarator_start_words(lx : CLrLexer) : tuple<what : string; clang :
 // name's `(` and its attributes, any token but a bad byte, which the RD parser reads as a group's; empty elsewhere
 def private list_start_words(lx : CLrLexer) : tuple<what : string; clang : string> {
     return (what = "", clang = "") if (empty(lx.nest))
-    let top = lx.nest[length(lx.nest) - 1]
+    let top = old_style_pending(lx) ? CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = lx.kr_at, old_style = true) : lx.nest[length(lx.nest) - 1]
     let due = top.kind == CLrNest.PAREN_DUE && kind_at(lx, lx.tok.index) != int(CTok.UNKNOWN)
     let kind = due ? CLrNest.PARAMS : top.kind
     if ((kind != CLrNest.DECL && kind != CLrNest.PARAMS && kind != CLrNest.TYPE) || top.part != CLrItem.START || top.specs || (top.attrs && !due)) {
@@ -3478,7 +3478,7 @@ def private untyped_typed_order(lx : CLrLexer) : bool {
     while (at >= 0 && lx.nest[at].kind != CLrNest.DECL) {
         at--
     }
-    return false if (at < 0 || !lx.nest[at].file || lx.decl_index != 0)
+    return false if (at < 0 || !lx.nest[at].file || lx.decl_index != 0 || old_style_pending(lx))
     let name = lx.untyped_name
     for (n in range(name + 1, length(lx.cp.ast.nodes))) {
         let node = lx.cp.ast.nodes[n]
@@ -3560,15 +3560,16 @@ def c_lr_untyped_name(var lx : CLrLexer; t : int) : int {
 //! The declaration list of the old-style definition whose function declarator is `f` begun at the
 //! held token, its declarator's lookahead and the list's first token (`old_style_due`): the file
 //! declaration's bracket replaced by the old-style declaration's with the state that token sets, unless
-//! the scan replaced it for a token no list takes, and the parameter scope opened (`#c-lr-definitions`).
+//! the scan replaced it at the end of input, and the parameter scope opened (`#c-lr-definitions`).
 [arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions")]
 def private old_style_open(var lx : CLrLexer; f : int) : bool {
     let t = lx.tok.index
     if (!lx.nest[length(lx.nest) - 1].old_style) {
         lx.nest |> pop()
-        let extension = kind_at(lx, t) == int(CTok.EXTENSION)
+        let k = kind_at(lx, t)
+        let extension = k == int(CTok.EXTENSION)
         let b = CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = extension ? t + 1 : t, old_style = true)
-        lx.nest |> push(extension ? b : first_specifier(lx, b, t))
+        lx.nest |> push(extension || !old_style_taken(lx, t, k) ? b : first_specifier(lx, b, t))
         lx.decl_index = 0
         lx.idlist_at = -1
         lx.decl_floor = t
@@ -3577,6 +3578,28 @@ def private old_style_open(var lx : CLrLexer; f : int) : bool {
     lx.kr_f = f
     return true
 }
+
+// token `t` of kind `k` starts an old-style definition's declaration list the list takes: `__extension__`, a
+// specifier word or a typedef name
+def private old_style_taken(lx : CLrLexer; t, k : int) : bool =>
+    k == int(CTok.EXTENSION) || spec_word(lx, t, k) || (k == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME))
+
+// the terminal of token `t` of kind `k` where an old-style definition's declaration list starts and does not take
+// it, as the old-style bracket's list start gives it: a word the RD parser refuses stopped at it (-1), else a kind
+// no terminal has
+def private old_style_refused(var lx : CLrLexer; t, k : int) : int {
+    let what = refused_word(k)
+    if (!empty(what)) {
+        stop_at(lx, t, "{what} is not parsed", true)
+        return -1
+    }
+    return k + UNKNOWN_KIND
+}
+
+// an old-style definition's declaration list starts at the held token, which the list does not take, the file
+// declaration's bracket still on top: the old-style bracket `old_style_open` would push read in its place
+def private old_style_pending(lx : CLrLexer) : bool =>
+    lx.kr_f < 0 && lx.kr_at >= 0 && lx.kr_at == lx.tok.index && !empty(lx.nest) && !lx.nest[length(lx.nest) - 1].old_style
 
 //! token `t` of kind `k` after an external declaration's first declarator whose identifier list closed right
 //! before it starts an old-style definition's declaration list, as the RD parser's
