@@ -1440,17 +1440,13 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
 //! grammar has, refused as the RD parser refuses it there
 def private unclassified(k : int) : int => k >= int(CTok.VOID) && k <= int(CTok.NORETURN) ? k + 1000 : k
 
-//! the terminal of token `t` of kind `k` in an old-style identifier list: -1 past an error
+//! the terminal of token `t` of kind `k` after token kind `prev` in an old-style identifier list: a name by
+//! the scope table, the list's bracket closed at a `)` after a name - one after `,` the grammar refuses inside it
 def private idlist_token(var lx : CLrLexer; t, k, prev : int) : int {
-    if (prev == int(CTok.LPAREN) || prev == int(CTok.COMMA)) {
-        if (k != int(CTok.IDENTIFIER) || c_is_typedef(lx.cp, lx.cp.unit.toks[t].sym)) {
-            fail_at(lx, t, "a parameter name", "expected identifier")
-            return -1
-        }
-    } elif (k == int(CTok.RPAREN)) {
+    if (k == int(CTok.RPAREN) && prev != int(CTok.COMMA)) {
         close_declarator(lx)
     }
-    return k
+    return k == int(CTok.IDENTIFIER) ? c_lr_word(lx, t) : k
 }
 
 //! the next token of a declaration or a type name taken: true when `t` was one
