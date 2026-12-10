@@ -141,7 +141,8 @@ def test_pointer_operand_contexts(t : T?) {
     t |> equal(native.built, true, native.output)
     let contexts = "| cond0 16\n| land0 16\nbase idx | lor0 4\nbase idx elif | elif0 4\nbase idx | case0 4\n| ret0 -1\nbase idx | cond1 4\nbase idx | land1 4\n| lor1 16\nthen | elif1 16\none | case1 16\nbase idx | ret1 4\nstep [2] step [4] step [6] | while\n[1] step [2] step [4] step | for\nstep step | do 4\ng base idx | comma 4\nf base idx | decl 1 4\nbase idx | macro 4\n| static 3 4\n"
     let siblings = "step step | arg-step 104\nkset base | arg-base 204\nkset base idx | arg-idx 204\nstep step | lib-args 1 4\nfirst base idx | binary 22\ng base idx | comma 0 4\nbase idx h | sum-h 5\nstep step | plus-step 13\nbase idx | offset 403\nbase idx | addr-k 304\ng | step-k 5\n"
-    t |> equal(native.output, contexts + siblings)
+    let sites = "step | index 1\nstep | deref-sum 1\nstep | paren-index 2\nsetk | deref-rev 2\nstep | store 70 3\nstep | compound 2 3\nsetfp | callee 100\nsetfp | deref-callee 100\nseths | member-callee 100\nsettab | table-callee 100\nseta | array 50\nstep | local 1\n| plain 2 201\nbump | effect 1\n| typed y 1\n"
+    t |> equal(native.output, contexts + siblings + sites)
     let res <- convert("{FIXTURES}/pointer_operand_contexts.c", path_join(work_root, "out"), "linux", "", "")
     t |> equal(res.error, "")
     let text = res.das_text
@@ -156,6 +157,16 @@ def test_pointer_operand_contexts(t : T?) {
         }
         let format = "printf(cstr(\"| lib-args %d %d\\n\"), "
         t |> equal(text |> contains(format), true, format)
+    }
+    t |> run("a subscript's base, a dereferenced sum's left operand and a callee are held ahead of what the later operand hoists") @(t : T?) {
+        for (inline in ["\"), pointer_operand_contexts__p[0])", "(pointer_operand_contexts__p + 0)[1]", "pointer_operand_contexts__p[0] = 70", "invoke(pointer_operand_contexts__fp, 0)", "invoke(pointer_operand_contexts__hs.fp, 0)", "invoke(pointer_operand_contexts__tab[0], 0)", "pointer_operand_contexts__pb.b[0] = "]) {
+            t |> equal(text |> contains(inline), false, inline)
+        }
+    }
+    t |> run("an array object, an unaddressed local, an operand nothing hoists after and a pointer field beside an integer field's step keep their spelling") @(t : T?) {
+        for (kept in ["pointer_operand_contexts__a[0])", "lp[0])", "pointer_operand_contexts__p[pointer_operand_contexts__k], invoke(pointer_operand_contexts__fp, pointer_operand_contexts__k)", "pointer_operand_contexts__p[pointer_operand_contexts__bump()]", "pointer_operand_contexts__pb.b[_t"]) {
+            t |> equal(text |> contains(kept), true, kept)
+        }
     }
     prints_native(t, res.das_path, work_root, native.output)
     rmdir_rec(work_root)

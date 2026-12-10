@@ -70,19 +70,27 @@ function's address, or a local or parameter whose address the function never tak
 does not assign, C's left operand is held in a temporary ahead (`left_first`). `&p[step()]`,
 `base() + k`, `k + base()` and `&base()[idx()]` run left first on every tier, as clang runs them,
 and `lp + step()` of such a local `lp` keeps its spelling (`converter/tests/fixtures/pointer_operand_order.c`).
-A held operand, like any statement a later operand of a call or of a binary operator hoists (a
-step, an assignment, a call the emitter spells as a statement), runs ahead of the whole statement,
-so each earlier operand whose order against it shows is held too, in a temporary placed where
-that operand finished, in C's order (`held_before`). The order shows by the same test, except that
-an operand whose every effect assigns or steps such an unaddressed local or calls a pure helper
+A held operand, like any statement a later operand hoists (a step, an assignment, a call the
+emitter spells as a statement), runs ahead of the whole statement, so an earlier operand whose
+order against it shows is held too, in a temporary placed where that operand finished, in C's
+order (`held_before`), at these sites: a call's arguments and the callee of a call through a
+pointer (`fp(...)`, `(*fp)(...)`, `s.fp(...)`, `tab[i](...)`), a binary operator's operands, a
+pointer subscript's base against its index (`p[i]` read, stored, compound-stored), and the left
+operand of a dereferenced sum `*(p + i)` or `*(i + p)`, spelled in C's order. An array object's
+subscript keeps its spelling: its address does not change. The order shows by the same test,
+except that an operand whose every effect assigns or steps such an unaddressed local or calls a pure helper
 shows only against an operand naming one of those locals (`hoist_ordered`): `show2(step(), &p[step()])`
 is `let _t1 = step()`, `var _t0 = p`, `show2(_t1, _t0 + step())`, `sum2(g(), k++)` of a global `k`
 runs `g()` before the step, and `__builtin_add_overflow(a, ++n, &a)` of a local `n` keeps `a` in
-place, as an inlined `clamp(k) + clamp(k + 20)` keeps `clamp(k)`. A string literal, `offsetof`, an object's address and a record value
+place, as an inlined `clamp(k) + clamp(k + 20)` keeps `clamp(k)`. At the subscript and sum sites
+an operand that loads pointer objects alone also stays in place when every effect of the other
+assigns or steps an integer object wider than a byte outside a union, which C's types keep from
+changing a pointer (C11 6.5p7, `typed_apart`): `B->b[B->n++] = c` keeps `B->b`. A string literal, `offsetof`, an object's address and a record value
 stay in place, and nothing is held where no later operand hoists
 (`converter/tests/fixtures/pointer_operand_contexts.c`).
 A reversed subscript `i[p]` reaches the emitter as `p[i]`: the C-IR index node does not say which
-operand C wrote first, so its operands are held in `p[i]`'s order. A `return` of a pointer sum (`p + n`, `&p[i]`, the decay of
+operand C wrote first, so its operands are held in `p[i]`'s order, and with effects on both sides
+the output differs from clang's (fix queue row 201(a), pending the C-IR 0.4 decision). A `return` of a pointer sum (`p + n`, `&p[i]`, the decay of
 `p[j]` of a pointer to an array) returns a variable holding it: a TEMPORARY workaround for
 lookibed/daScript#64, removed when that issue is fixed: daslang's interpreter runs a body that is one
 `return` as a fast call whose caller reads the returned expression's node directly, and the pointer

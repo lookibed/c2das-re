@@ -1852,18 +1852,31 @@ def private call_argument(var em : Emitter; tu : CirTu; arg : CirExpr const?; te
 // goes through a temporary, since the JIT crashes on `invoke(invoke(...))` of a local function
 // value (probes/test_functions.das); through an unprototyped `T (*)()` the value is reinterpreted to
 // the function the arguments' promoted types and the pointer's result type spell, the C call ABI
-def private pointer_callee(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : string {
+def private pointer_callee(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
     var callee = emit_expr(em, tu, x.fn, loc)
     if (unprototyped_call(tu, x, true)) {
         let site_type = function_type_text(em, tu, [for (a in x.args); a.t], tu.types[called_type(tu, x.fn)].ret, loc)
         callee = unsafe_value(em, "reinterpret<{site_type}>({callee.text})", PREC_PRIMARY)
     }
     if (!is_call_value(x.fn)) {
-        return callee.text
+        return callee
     }
     let tmp = temp_name(em)
     hoist(em, ["let {tmp} = {callee.text}"])
-    return tmp
+    return value(tmp, PREC_PRIMARY)
+}
+
+// callee `callee` of call `x` through a pointer, spelled when `em.pre` held `mark` statements, held
+// ahead of the statements argument `later` hoisted (`held_before`), as clang reads it before the
+// arguments (`fp((setfp(), 0))`); the arguments' `ends` move past its temporary
+def private held_callee(var em : Emitter; tu : CirTu; x : CirExpr; later : CirExpr const?; var callee : Em&; mark : int; var ends : array<int>) {
+    let before = length(em.pre)
+    callee = held_before(em, tu, x.fn, later, callee, mark)
+    if (length(em.pre) > before) {
+        for (end in ends) {
+            end++
+        }
+    }
 }
 
 // `invoke(callee, args...)` of a call through a pointer of function type `ft`, `args` the callee
@@ -1922,9 +1935,8 @@ def private emit_call(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) :
     let name = callee_name(em, tu, x.fn, loc)
     var args : array<string>
     args |> reserve(length(x.args) + 1)
-    if (empty(name)) {
-        args |> push(pointer_callee(em, tu, x, loc))
-    }
+    var callee = empty(name) ? pointer_callee(em, tu, x, loc) : Em()
+    let callee_end = length(em.pre)
     let library = !empty(name) && !key_exists(em.prog.functions, called_name(x))
     let fixed_count = trailing_from(tu, x)
     let crt = name |> starts_with("crt::")
@@ -1936,10 +1948,16 @@ def private emit_call(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) :
         let start = length(em.pre)
         let e = stored(em, emit_expr(em, tu, arg, loc), tu, arg.t)
         if (length(em.pre) > start) {
+            if (empty(name)) {
+                held_callee(em, tu, x, arg, callee, callee_end, ends)
+            }
             hold_earlier(em, tu, x.args, arg, spelled, ends)
         }
         spelled |> push(e)
         ends |> push(length(em.pre))
+    }
+    if (empty(name)) {
+        args |> push(callee.text)
     }
     for (idx, arg, e in range(length(x.args)), x.args, spelled) {
         args |> push(call_argument(em, tu, arg, e.text, idx < fixed_count, library, crt))
@@ -4572,8 +4590,10 @@ def private emit_index(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) 
     if (marshal >= 0) {
         return value("{reader_name(em, tu, marshal, -1)}({bytes.text}, 0)", PREC_PRIMARY)
     }
-    let base = pointer_operand(em, tu, x.base, loc)
+    var base = pointer_operand(em, tu, x.base, loc)
+    let base_end = length(em.pre)
     let i = index_value(em, tu, x.i, loc)
+    base = base_held(em, tu, x.base, x.i, base, base_end)
     if (kind_of(tu, x.base.t) == "ptr") {
         return unsafe_value(em, "{wrap(base, PREC_PRIMARY)}[{i.text}]", PREC_PRIMARY)
     }
@@ -4581,16 +4601,21 @@ def private emit_index(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) 
 }
 
 // `*(p + i)` and `*(i + p)` of a data pointer, the das pointer index `p[i]` as `p[i]` itself is
-// (`docs/probe-findings.md` F100); an empty text for any other dereference, a marshal-only
-// record's pointee included, which `pointer_arithmetic` scales
+// (`docs/probe-findings.md` F100), its operands spelled in C's order and C's left one held ahead
+// of the right one's hoisted statements (`held_before`); an empty text for any other dereference,
+// a marshal-only record's pointee included, which `pointer_arithmetic` scales
 def private pointer_sum_index(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
     let sum = x.a
     if (x.op != "deref" || sum.e != "bin" || sum.op != "add" || marshal_pointee(em, tu, sum.t) >= 0) {
         return Em()
     }
     let pointer_lhs = kind_of(tu, sum.a.t) == "ptr"
-    let base = pointer_operand(em, tu, pointer_lhs ? sum.a : sum.b, loc)
-    let i = index_value(em, tu, pointer_lhs ? sum.b : sum.a, loc)
+    var left = pointer_lhs ? pointer_operand(em, tu, sum.a, loc) : index_value(em, tu, sum.a, loc)
+    let left_end = length(em.pre)
+    let right = pointer_lhs ? index_value(em, tu, sum.b, loc) : pointer_operand(em, tu, sum.b, loc)
+    left = base_held(em, tu, sum.a, sum.b, left, left_end)
+    let base = pointer_lhs ? left : right
+    let i = pointer_lhs ? right : left
     return unsafe_value(em, "{wrap(base, PREC_PRIMARY)}[{i.text}]", PREC_PRIMARY)
 }
 
@@ -4711,6 +4736,42 @@ def private held_before(var em : Emitter; tu : CirTu; x, later : CirExpr const?;
         return e
     }
     return held_at(em, tu, x, e, mark)
+}
+
+// an operand of a subscript or of a dereferenced sum, `e` spelled when `em.pre` held `mark`
+// statements, held ahead of the statements its sibling `later` hoisted (`held_before`) unless the
+// two are `typed_apart`
+def private base_held(var em : Emitter; tu : CirTu; x, later : CirExpr const?; e : Em; mark : int) : Em =>
+    typed_apart(tu, x, later) ? e : held_before(em, tu, x, later, e, mark)
+
+// whether no effect of `later` can change what `x` reads by C's types (C11 6.5p7): every effect
+// of `later` assigns or steps an integer object wider than a byte outside a union, and `x` acts
+// nowhere and loads pointer objects alone, so `B->b[B->n++]` keeps `B->b` in place
+def private typed_apart(tu : CirTu; x, later : CirExpr const?) : bool {
+    var apart = !acts(x)
+    each_subexpr(later) $(sub) {
+        if (sub.e == "assign" || (sub.e == "un" && is_step(sub.op))) {
+            apart = apart && kind_of(tu, sub.a.t) == "int" && type_size(tu, sub.a.t) > 1l && !in_union(tu, below_casts(sub.a))
+        } elif (sub.e == "call" || sub.e == "va_arg") {
+            apart = false
+        }
+    }
+    each_subexpr(x) $(sub) {
+        apart = apart && !(sub.e == "cast" && sub.cast_kind == "LValueToRValue" && kind_of(tu, sub.t) != "ptr")
+    }
+    return apart
+}
+
+// whether lvalue `x` is a member of a union or lies in one through `.` members
+def private in_union(tu : CirTu; x : CirExpr const?) : bool {
+    var at = x
+    while (at != null && at.e == "member") {
+        if (kind_of(tu, at.arrow ? tu.types[at.base.t].to : at.base.t) == "union") {
+            return true
+        }
+        at = at.arrow ? null : at.base
+    }
+    return false
 }
 
 // the earlier arguments `spelled` of `args`, each spelled when `em.pre` held its `ends` count,
@@ -4986,6 +5047,10 @@ def private pin_lvalue(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : C
             pin_lvalue(em, tu, x.base.a, loc, keys)
         } else {
             pin_value(em, tu, x.base, loc, keys)
+            if (acts(x.i) && !key_exists(em.hoisted, intptr(x.base)) && hoist_ordered(em, tu, x.base, x.i) && !typed_apart(tu, x.base, x.i)) {
+                // the base runs ahead of the index's temporary, as clang reads it first (`p[(step(), 0)] += 1`)
+                pin_temp(em, tu, x.base, loc, keys)
+            }
         }
         pin_value(em, tu, x.i, loc, keys)
     } elif (x.e == "member") {
@@ -5004,9 +5069,14 @@ def private pin_lvalue(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : C
 // hoisted (a postfix step's old value), else a temporary holding it; a variable's own name (`i`
 // of `++i`, `p` of `p = q`) is not kept, since a call later in the statement can change it
 def private pin_value(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : CirLoc; var keys : array<uint64>) {
-    if ((!has_effects(x) && !reads_volatile(x)) || key_exists(em.hoisted, intptr(x))) {
-        return
+    if (acts(x) && !key_exists(em.hoisted, intptr(x))) {
+        pin_temp(em, tu, x, loc, keys)
     }
+}
+
+// value `x` evaluated once into a temporary, or its text when that is a temporary already, which
+// every later spelling of `x` reads through `em.hoisted`
+def private pin_temp(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : CirLoc; var keys : array<uint64>) {
     var e = emit_expr(em, tu, x, loc)
     if (!is_temp_name(em, e.text)) {
         let name = temp_name(em)

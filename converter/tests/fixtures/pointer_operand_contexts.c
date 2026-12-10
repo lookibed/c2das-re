@@ -72,8 +72,49 @@ static void siblings(void) {
     k = 1; printf("| step-k %d\n", sum2(g(), k++));
 }
 
+static int f1(int x) { return 100 + x; }
+static int f2(int x) { return 200 + x; }
+static int (*fp)(int) = f1;
+static int setfp(void) { printf("setfp "); fp = f2; return 1; }
+struct holder { int (*fp)(int); };
+static struct holder hs;
+static int seths(void) { printf("seths "); hs.fp = f2; return 1; }
+static int (*tab[2])(int) = { f1, f1 };
+static int settab(void) { printf("settab "); tab[0] = f2; return 1; }
+static int seta(void) { printf("seta "); a[0] = 50; return 1; }
+static int setk(void) { printf("setk "); k = 2; return 1; }
+static int bump(void) { printf("bump "); k++; return 0; }
+struct buf { char *b; int n; };
+static char chars[8];
+static struct buf bb = { chars, 0 };
+static struct buf *pb = &bb;
+static void reset(void) { for (int j = 0; j < 16; j++) a[j] = j + 1; p = a; }
+
+/* the earlier operand of a subscript, of a dereferenced sum and of a call through a pointer (its
+   base, C's left operand, its callee) is held ahead of what the later one hoists, as clang reads it
+   first; an array object, a local whose address is never taken and a pointer field beside a step of an
+   integer field (`pb->b[pb->n++]`) keep their spelling */
+static void operand_sites(void) {
+    reset(); printf("| index %d\n", p[(step(), 0)]);
+    reset(); printf("| deref-sum %d\n", *(p + (step(), 0)));
+    reset(); printf("| paren-index %d\n", (p + 0)[(step(), 1)]);
+    reset(); k = 1; printf("| deref-rev %d\n", *(k + (setk(), p)));
+    reset(); p[(step(), 0)] = 70; printf("| store %d %d\n", a[0], a[2]);
+    reset(); p[(step(), 0)] += 1; printf("| compound %d %d\n", a[0], a[2]);
+    fp = f1; printf("| callee %d\n", fp((setfp(), 0)));
+    fp = f1; printf("| deref-callee %d\n", (*fp)((setfp(), 0)));
+    hs.fp = f1; printf("| member-callee %d\n", hs.fp((seths(), 0)));
+    tab[0] = f1; printf("| table-callee %d\n", tab[(k = 1, 0)]((settab(), 0)));
+    reset(); printf("| array %d\n", a[(seta(), 0)]);
+    reset(); { int *lp = a; printf("| local %d\n", lp[(step(), 0)]); }
+    reset(); k = 1; printf("| plain %d %d\n", p[k], fp(k));
+    reset(); k = 0; printf("| effect %d\n", p[bump()]);
+    pb->b[pb->n++] = 'x'; pb->b[(pb->b += 2, 0)] = 'y'; printf("| typed %s %d\n", chars, pb->n);
+}
+
 int main(void) {
     contexts();
     siblings();
+    operand_sites();
     return 0;
 }
