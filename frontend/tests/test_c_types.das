@@ -1551,3 +1551,23 @@ def test_attribute_errors_neighbours(t : T?) {
         t |> equal(starts_with(types_of(text), "error"), false, text)
     }
 }
+
+// function declarators returning a function or an array, each with clang 22.1.8's error: named and
+// abstract, prototyped, variadic and unprototyped, through a typedef name (clang's `'T' (aka '...')`)
+let private RETURNING_ROWS = fixed_array(
+    ("int g(void)(int);", "error: t.c:1:6: function cannot return function type 'int (int)'"),
+    ("int h(void)[3];", "error: t.c:1:6: function cannot return array type 'int[3]'"),
+    ("typedef int F(int); F k(void);", "error: t.c:1:24: function cannot return function type 'F' (aka 'int (int)')"),
+    ("int m(void)(void);", "error: t.c:1:6: function cannot return function type 'int (void)'"),
+    ("int n(void)(int, ...);", "error: t.c:1:6: function cannot return function type 'int (int, ...)'"),
+    ("typedef int T; void q(int (T)(void));", "error: t.c:1:27: function cannot return function type 'int (void)'"),
+    ("int r(void)();", "error: t.c:1:6: function cannot return function type 'int ()'"),
+    ("typedef int A[2]; A s(void);", "error: t.c:1:22: function cannot return array type 'A' (aka 'int[2]')"),
+    ("typedef int T; void f(int (T)(int));", "error: t.c:1:27: function cannot return function type 'int (int)'"))
+
+[test(description = "a function declarator returning a function or an array type is clang's error at its parameter list's `(`, the type spelled as clang spells it")]
+def test_function_returning_function(t : T?) {
+    for (row in RETURNING_ROWS) {
+        t |> equal(types_of(row._0), row._1, row._0)
+    }
+}

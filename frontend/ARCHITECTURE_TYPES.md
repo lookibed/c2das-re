@@ -81,11 +81,11 @@ header's typedef it does not type, whose own refusal follows the message.
 
 ## 26. Declarators {#c-types-declarators}
 
-A declarator is read inside-out over its tree (`ARCHITECTURE_PARSER.md` section 17): a pointer
-points at what is built so far, an array holds it, a function returns it with its parameters' types.
-A parameter's type is adjusted (C11 6.7.6.3p7-8) as clang's parameter types are: an array, an array
-of unknown size and a function at the end of its declarator, or a typedef of an array or function
-type used with no declarator of its own, are pointers to the element and to the function.
+A declarator is read inside-out over its tree (`ARCHITECTURE_PARSER.md` section 17): a pointer points at what
+is built so far, an array holds it, a function returns it with its parameters' types; a returned function or
+array is clang's error at the list's `(` (`returns_value`, `'T' (aka '...')` through a typedef name). A
+parameter's type is adjusted (C11 6.7.6.3p7-8) as clang's are: an array, one of unknown size, a function at
+its declarator's end, or such a typedef with no declarator of its own, are pointers to the element and function.
 
 An array's size is an integer constant expression (C11 6.6) from 0 to 2^31 - 1, folded by the one
 evaluator `CTypes.fold` (`c_fold_node`, section 41). A constant below 0 is clang's error, a parameter's
