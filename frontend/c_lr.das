@@ -1199,10 +1199,11 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
     } elif (lx.nest[last].member && lx.nest[last].set == 0 && k == int(CTok.UNKNOWN)) {
         stop_at(lx, t, "expected member name or ';' after declaration specifiers", false)
         return -1
-    } elif (decl && !lx.nest[last].member && lx.nest[last].set == 0 && k == int(CTok.IDENTIFIER) && !continues_declarator(kind_at(lx, t + 1))) {
+    } elif ((decl || lx.nest[last].kind == CLrNest.PARAMS) && !lx.nest[last].member && lx.nest[last].set == 0 && k == int(CTok.IDENTIFIER)
+            && !continues_declarator(kind_at(lx, t + 1))) {
         stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
         return -1
-    } elif (!lx.nest[last].member && lx.nest[last].set == 0 && (!decl || k == int(CTok.UNKNOWN))) {
+    } elif (!lx.nest[last].member && lx.nest[last].set == 0 && ((!decl && lx.nest[last].kind != CLrNest.PARAMS) || k == int(CTok.UNKNOWN))) {
         if (k == int(CTok.UNKNOWN)) {
             stop_at(lx, t, untyped_text(lx.nest[last], decl), false)
         } else {
@@ -3289,6 +3290,22 @@ def c_lr_untyped_member(var lx : CLrLexer; d : int) : bool {
     let at = c_declarator_name_tok(lx.cp.ast, d)
     return true if (at != lx.cp.ast.nodes[lx.untyped_name].tok)
     c_lr_implicit_int(lx, d)
+    return false
+}
+
+//! A parameter whose specifiers hold no type specifier (`untyped_phead`), its declarator `d` (-1: none)
+//! read and its name bound as the RD parser binds it before it looks: false with clang's implicit-int error
+//! at its name, or for an abstract one at the token after it.
+def c_lr_untyped_param(var lx : CLrLexer; d : int) : bool {
+    if (d >= 0) {
+        return false if (!c_lr_redeclared(lx, d, CBinding.ORDINARY))
+        c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), CBinding.ORDINARY)
+        c_lr_param_bound(lx, d)
+    }
+    return false if (!c_lr_param_attribute_values(lx))
+    let name = d >= 0 ? c_declarator_name_tok(lx.cp.ast, d) : -1
+    c_lr_fail(lx.cp, name >= 0 ? name : lx.tok.index, IMPLICIT_INT)
+    c_lr_cut_at_held(lx)
     return false
 }
 

@@ -106,6 +106,14 @@ def test_specifiers(t : T?) {
         t |> equal(decls("static x 1;"), "error: t.c:1:8: unknown type name 'x'")
         t |> equal(decls("const;"), "(decl 0 [(spec const)] [])")
         t |> equal(decls("static;"), "(decl 0 [(spec static)] [])")
+        // a parameter's list with no type specifier reads the same way; an abstract parameter's error stands after it
+        t |> equal(decls("void f(const q);"), "error: t.c:1:14: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(const);"), "error: t.c:1:13: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(const x y);"), "error: t.c:1:14: unknown type name 'x'")
+        t |> equal(decls("void f(const x ++);"), "error: t.c:1:14: unknown type name 'x'")
+        t |> equal(decls("void f(const *p);"), "error: t.c:1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(const (*p)[2]);"), "error: t.c:1:16: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(register x, int y);"), "error: t.c:1:17: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
         // a syntax error inside the declarator comes first
         t |> equal(decls("static x[+];"), "error: t.c:1:11: expected an expression, got ']'")
         t |> equal(decls("static (x ++;"), "error: t.c:1:11: expected ')', got '++'")

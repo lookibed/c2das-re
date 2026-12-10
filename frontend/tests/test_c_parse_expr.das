@@ -135,7 +135,7 @@ def test_specifier_combinations(t : T?) {
         t |> equal(parsed("(const)x"), "error: t.c:1:2: a specifier list with no type specifier is not parsed")
         t |> equal(parsed("sizeof(const)"), "error: t.c:1:8: a specifier list with no type specifier is not parsed")
         t |> equal(parsed("(_Alignas(8))x"), "error: t.c:1:2: a specifier list with no type specifier is not parsed")
-        t |> equal(parsed("(void (*)(register x))f"), "error: t.c:1:11: a specifier list with no type specifier is not parsed")
+        t |> equal(parsed("(void (*)(register x))f"), "error: t.c:1:20: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
     }
 }
 

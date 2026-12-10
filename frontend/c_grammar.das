@@ -1224,6 +1224,38 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         }
         return c_lr_node(p.lexer.cp, CNode.PARAM, c_lr_pack_start(p.lexer.cp, s.w, 0), 0, s.x, d, a.x)
     }
+    rule("untyped_phead", "nots %prec UNTYPED") <| $(s : int4) => s
+    rule("param", "untyped_phead") <| $(s : int4) : int {
+        c_lr_untyped_param(p.lexer, -1)
+        bison_refuse(p, p.lexer.cp.err)
+        return -1
+    }
+    rule("param", "untyped_phead pdecl") <| $(s : int4; d : int) : int {
+        c_lr_untyped_param(p.lexer, d)
+        bison_refuse(p, p.lexer.cp.err)
+        return -1
+    }
+    rule("param", "untyped_phead pdecl attrs") <| $(s : int4; d : int; a : int2) : int {
+        c_lr_untyped_param(p.lexer, d)
+        bison_refuse(p, p.lexer.cp.err)
+        return -1
+    }
+    rule("untyped_phead_na", "nots_na %prec UNTYPED") <| $(s : int4) => s
+    rule("param_na", "untyped_phead_na") <| $(s : int4) : int {
+        c_lr_untyped_param(p.lexer, -1)
+        bison_refuse(p, p.lexer.cp.err)
+        return -1
+    }
+    rule("param_na", "untyped_phead_na pdecl") <| $(s : int4; d : int) : int {
+        c_lr_untyped_param(p.lexer, d)
+        bison_refuse(p, p.lexer.cp.err)
+        return -1
+    }
+    rule("param_na", "untyped_phead_na pdecl attrs") <| $(s : int4; d : int; a : int2) : int {
+        c_lr_untyped_param(p.lexer, d)
+        bison_refuse(p, p.lexer.cp.err)
+        return -1
+    }
     rule("param_na", "specs_na") <| $(s : int4) : int {
         return c_lr_node(p.lexer.cp, CNode.PARAM, c_lr_pack_start(p.lexer.cp, s.w, 0), 0, s.x, -1, -1)
     }

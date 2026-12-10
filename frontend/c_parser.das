@@ -1131,14 +1131,18 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
             if (specs < 0) {
                 fail(p, "a parameter declaration", "expected parameter declarator")
                 break
-            } elif (!typed) {
-                untyped(p, at, "type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+            } elif (!typed && kind(p) == int(CTok.UNKNOWN)) {
+                untyped(p, at, IMPLICIT_INT)
+                break
+            } elif (!typed && kind(p) == int(CTok.IDENTIFIER) && !continues_declarator(kind_at(p, 1))) {
+                stop(p, "unknown type name '{c_spelling(p.unit, p.pos)}'")
                 break
             }
             let d = declarator(p, CDeclarator.EITHER)
             redeclared(p, d, CBinding.ORDINARY)
             c_declare(p, c_declarator_name(p.ast, d), CBinding.ORDINARY)
             let attrs = attributes(p)
+            break if (!typed && untyped_parameter(p, d))
             array_context(p, d, true)
             c_append(p.ast, list, node(p, CNode.PARAM, at, 0, specs, d, attrs))
             break if (!accept(p, CTok.COMMA) || closes_at_end(p, CTok.RPAREN))
@@ -1975,6 +1979,17 @@ def private implicit_int(var p : CParser; d : int; typed, file, first : bool) : 
     return false if (typed || p.failed || (file && first && typed_order(p, d)))
     let name_at = c_declarator_name_tok(p.ast, d)
     failure(p, name_at, "{c_where(p.unit, name_at)}: {IMPLICIT_INT}")
+    p.pos = p.last
+    return true
+}
+
+// true past clang's implicit-int error for a parameter whose specifiers hold no type specifier, read with its
+// declarator `d` and attributes: at its name, or for an abstract declarator at the token after it
+def private untyped_parameter(var p : CParser; d : int) : bool {
+    return false if (p.failed)
+    let name = c_declarator_name_tok(p.ast, d)
+    let at = name >= 0 ? name : p.pos
+    failure(p, at, "{c_where(p.unit, at)}: {IMPLICIT_INT}")
     p.pos = p.last
     return true
 }
