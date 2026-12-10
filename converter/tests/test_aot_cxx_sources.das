@@ -1,0 +1,317 @@
+options gen2
+require dastest/testing_boost public
+require strings
+require daslib/fio
+require daslib/strings_boost
+require daslib/rtti
+require math
+require ../emit.das
+require ../cir.das
+
+//! The tables of `emit.das` (`AOT_CXX_CONTEXT_NAMES`, `AOT_CXX_TYPE_NAMES`, `AOT_CXX_MODULE_NAMES`) are
+//! re-derived here from daslang's AOT generator under DASLANG_ROOT, so a pin whose writers spell a
+//! new name fails this test. The extraction rule (converter/ARCHITECTURE_EMITTER.md): every
+//! identifier in a string literal the writers write, its interpolations `{..}`, its escapes, its
+//! C++ comments, its C++ string literals and its `DAS_COMMENT(..)` removed, minus C++ keywords, names
+//! that start with `__`, and names written after `.`, `->` or `::`. The context code's writers:
+//! the `write(w, "..")` literals of `daslib/aot_standalone.das` and its `class_name = ".."`, every
+//! literal of `daslib/c_api_header.das` `write_cpp_section`, the `write` literals of `daslib/aot_cpp.das`
+//! `ArgsConverter`, `registerAotCpp`, `dumpRegisterAot`, `preVisitStructure` and `preVisitEnumeration`.
+//! The type spellings: the `cpp = ".."` literals of `aot_cpp.das` `type_cpp_names` and every literal of
+//! its `describeCppTypeEx`. The module names: every c_runtime module, and the emitter's own `require`
+//! pieces outside c_runtime.
+
+let private CXX_KEYWORDS <- {"alignas", "alignof", "and", "auto", "bool", "break", "case", "catch", "char", "class", "const", "constexpr", "continue", "decltype", "default", "define", "delete", "do", "double", "else", "endif", "enum", "explicit", "extern", "false", "float", "for", "friend", "goto", "if", "ifdef", "ifndef", "include", "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "not", "nullptr", "offsetof", "operator", "or", "pragma", "private", "protected", "public", "return", "short", "signed", "sizeof", "static", "static_assert", "struct", "switch", "template", "this", "throw", "true", "try", "typedef", "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "while"}
+
+// names the written code declares (locals, parameters, members, macros, preprocessor names): a
+// record of the name does not take their place
+let private DECLARED_NAMES <- {"DAS_VERIFYF", "DECLARE_MODULE", "FunctionStorage", "_MSC_VER", "anyPInvoke", "aotLib", "arg", "args", "cmres", "context", "ctx", "das_arg_slots", "debugInfo", "debug_info", "fn", "fn1", "fn2", "fn_lookup_table", "funcInfo", "func_info", "gvar", "hash", "i", "id_to_funcs", "idx", "index", "is", "is_cmres", "n", "off", "on", "optimize", "out", "policies", "tw", "u", "ull", "usedFunctions", "var_lookup_table", "wrappedFn", "write"}
+
+// what an interpolation leaves in a literal's text: a token holding it is no whole identifier
+let private INTERPOLATION_MARK = "Q0interpolationQ0"
+
+let private STANDALONE = "daslib/aot_standalone.das"
+let private CPP = "daslib/aot_cpp.das"
+let private HEADER = "daslib/c_api_header.das"
+
+def private source(rel : string) : string => fread(path_join(get_das_root(), rel))
+
+// the end (the closing quote's index) of the das string literal opened at `at`, interpolations whole
+def private literal_end(src : string; at : int) : int {
+    var depth = 0
+    var i = at + 1
+    while (i < length(src)) {
+        let c = character_at(src, i)
+        if (c == '\\') {
+            i += 2
+            continue
+        }
+        if (c == '{') {
+            depth++
+        } elif (c == '}' && depth > 0) {
+            depth--
+        } elif (c == '"' && depth == 0) {
+            return i
+        }
+        i++
+    }
+    return i
+}
+
+// the literals of `src`: all of them, or those passed as `write`'s second argument, or after `key`
+def private literals(src : string; key : string = "") : array<string> {
+    var out : array<string>
+    var i = 0
+    while (i < length(src)) {
+        let c = character_at(src, i)
+        if (c == '"') {
+            let e = literal_end(src, i)
+            if (empty(key) || ends_with(strip_right(slice(src, max(0, i - 60), i)), key) || (key == "write(" && write_argument(src, i))) {
+                out |> push(slice(src, i + 1, e))
+            }
+            i = e + 1
+        } elif (c == '/' && i + 1 < length(src) && character_at(src, i + 1) == '/') {
+            let nl = find(src, "\n", i)
+            i = nl < 0 ? length(src) : nl
+        } else {
+            i++
+        }
+    }
+    return <- out
+}
+
+// whether the literal at `at` is `write(<target>, "..")`'s text: the last `write(` before it, its
+// target's parentheses balanced, a comma and no quote between
+def private write_argument(src : string; at : int) : bool {
+    let window = slice(src, max(0, at - 60), at)
+    var open = -1
+    var next = find(window, "write(")
+    while (next >= 0) {
+        open = next
+        next = find(window, "write(", next + 1)
+    }
+    if (open < 0) {
+        return false
+    }
+    let between = slice(window, open + 6)
+    var depth = 0
+    for (i in range(length(between))) {
+        let ch = character_at(between, i)
+        depth += ch == '(' ? 1 : ch == ')' ? -1 : 0
+        if (depth < 0 || ch == '"') {
+            return false
+        }
+    }
+    return depth == 0 && find(between, ",") >= 0
+}
+
+// `lit` without its interpolations `{..}`, escapes skipped while scanning
+def private drop_interpolations(lit : string) : string {
+    var out = ""
+    var depth = 0
+    var i = 0
+    while (i < length(lit)) {
+        let c = character_at(lit, i)
+        if (c == '\\' && i + 1 < length(lit)) {
+            if (depth == 0) {
+                out += slice(lit, i, i + 2)
+            }
+            i += 2
+            continue
+        }
+        if (c == '{') {
+            depth++
+        } elif (c == '}' && depth > 0) {
+            depth--
+            out += INTERPOLATION_MARK
+        } elif (depth == 0) {
+            out += to_char(c)
+        }
+        i++
+    }
+    return out
+}
+
+// `text` without its parts matched by `open` .. `close`, each replaced by a space
+def private cut(text, open, close : string) : string {
+    var out = text
+    var at = find(out, open)
+    while (at >= 0) {
+        let e = find(out, close, at + length(open))
+        out = slice(out, 0, at) + " " + (e < 0 ? "" : slice(out, e + length(close)))
+        at = find(out, open)
+    }
+    return out
+}
+
+// the bare identifiers of one literal's text under the rule in the module comment
+def private identifiers_of(lit : string; var into : table<string>) {
+    var text = cut(drop_interpolations(lit), "\\\"", "\\\"")
+    text = replace(replace(replace(replace(text, "\\n", " "), "\\t", " "), "\\\{", "\{"), "\\\}", "\}")
+    text = cut(cut(cut(text, "/*", "*/"), "DAS_COMMENT(", ")"), "//", "\n")
+    var word = ""
+    var before = ""
+    let padded = text + " "
+    for (i in range(length(padded))) {
+        let ch = character_at(padded, i)
+        if (is_alnum(ch) || ch == '_') {
+            word += to_char(ch)
+            continue
+        }
+        let prev = strip(before)
+        if (!empty(word) && !is_number(character_at(word, 0)) && !(word |> starts_with("__")) && find(word, INTERPOLATION_MARK) < 0 && !key_exists(CXX_KEYWORDS, word) && !(prev |> ends_with(".") || prev |> ends_with("->") || prev |> ends_with("::"))) {
+            into |> insert(word)
+        }
+        before = empty(word) ? before + to_char(ch) : to_char(ch)
+        word = ""
+    }
+}
+
+// the text of the definition whose line starts with `head`, to the brace that closes it
+def private body(src, head : string) : string {
+    let at = find(src, "\n" + head)
+    if (at < 0) {
+        return ""
+    }
+    let indent = length(head) - length(strip_left(head))
+    let close = find(src, "\n" + repeat(" ", indent) + "\}\n", at + 1)
+    return slice(src, at, close < 0 ? length(src) : close)
+}
+
+//! The identifiers the context code's writers can write into the program's namespace.
+def context_identifiers : table<string> {
+    var ids : table<string>
+    let standalone = source(STANDALONE)
+    for (lit in literals(standalone, "write(")) {
+        identifiers_of(lit, ids)
+    }
+    for (lit in literals(standalone, "class_name =")) {
+        identifiers_of(lit, ids)
+    }
+    for (lit in literals(body(source(HEADER), "def private write_cpp_section"))) {
+        identifiers_of(lit, ids)
+    }
+    let cpp = source(CPP)
+    for (head in ["class ArgsConverter", "def registerAotCpp", "def public dumpRegisterAot", "    def override preVisitStructure", "    def override preVisitEnumeration"]) {
+        for (lit in literals(body(cpp, head), "write(")) {
+            identifiers_of(lit, ids)
+        }
+    }
+    return <- ids
+}
+
+//! The identifiers of the C++ spellings of das types.
+def type_identifiers : table<string> {
+    var ids : table<string>
+    let cpp = source(CPP)
+    for (lit in literals(body(cpp, "def private type_cpp_names"), "cpp =")) {
+        identifiers_of(lit, ids)
+    }
+    for (lit in literals(body(cpp, "def describeCppTypeEx"))) {
+        identifiers_of(lit, ids)
+    }
+    return <- ids
+}
+
+//! Every module a converted program can require, by its C++ namespace name.
+def module_identifiers : table<string> {
+    var ids : table<string>
+    dir("c_runtime/c_runtime") $(name) {
+        if (name |> ends_with(".das")) {
+            for (ln in split(fread(path_join("c_runtime/c_runtime", name)), "\n")) {
+                if (ln |> starts_with("module ")) {
+                    ids |> insert(split(slice(ln, 7), " ")[0])
+                }
+            }
+        }
+    }
+    for (lit in literals(fread("converter/emit.das"))) {
+        if (!empty(lit) && is_alpha(character_at(lit, 0)) && get_module(lit) != null) {
+            ids |> insert(lit)
+        }
+    }
+    ids |> insert("_builtin_")
+    return <- ids
+}
+
+// the names of `found` that neither `table` nor `declared` holds, sorted
+def missing(found, held : table<string>; declared : table<string>) : array<string> {
+    var out <- [for (name in keys(found)); name; where !key_exists(held, name) && !key_exists(declared, name)]
+    sort(out)
+    return <- out
+}
+
+// the three tables as one
+def private every_table : table<string> {
+    var all : table<string>
+    for (name in keys(AOT_CXX_CONTEXT_NAMES)) {
+        all |> insert(name)
+    }
+    for (name in keys(AOT_CXX_TYPE_NAMES)) {
+        all |> insert(name)
+    }
+    for (name in keys(AOT_CXX_MODULE_NAMES)) {
+        all |> insert(name)
+    }
+    return <- all
+}
+
+// the check over the tables without `name`, the declared names and das's keywords set aside, reports `name` alone
+def private dropped_one(t : T?; found : table<string>; name : string) {
+    var fewer <- every_table()
+    fewer |> erase(name)
+    var aside := DECLARED_NAMES
+    for (word in keys(DAS_KEYWORDS)) {
+        aside |> insert(word)
+    }
+    t |> equal(join(missing(found, fewer, aside), " "), name)
+}
+
+[test]
+def test_aot_cxx_tables(t : T?) {
+    t |> run("every name the context code writes unqualified is in AOT_CXX_CONTEXT_NAMES or declared by that code") @(t : T?) {
+        let found <- context_identifiers()
+        t |> success(length(found) > 40, "the extraction reads the writers: {length(found)} names")
+        t |> equal(join(missing(found, every_table(), DECLARED_NAMES), " "), "")
+    }
+    t |> run("every name a das type's C++ spelling writes is in AOT_CXX_TYPE_NAMES") @(t : T?) {
+        let found <- type_identifiers()
+        t |> success(key_exists(found, "TDim") && key_exists(found, "Func"), "the extraction reads the type writers")
+        var keywords : table<string>
+        for (name in keys(DAS_KEYWORDS)) {
+            keywords |> insert(name)
+        }
+        t |> equal(join(missing(found, AOT_CXX_TYPE_NAMES, keywords), " "), "")
+    }
+    t |> run("every module a converted program can require is in AOT_CXX_MODULE_NAMES") @(t : T?) {
+        let found <- module_identifiers()
+        t |> success(key_exists(found, "variadic") && key_exists(found, "crt"), "the extraction reads the modules")
+        let none : table<string>
+        t |> equal(join(missing(found, AOT_CXX_MODULE_NAMES, none), " "), "")
+    }
+    t |> run("a name dropped from each table is the one name the check reports") @(t : T?) {
+        dropped_one(t, context_identifiers(), "pair")
+        dropped_one(t, type_identifiers(), "TDim")
+        dropped_one(t, module_identifiers(), "printf")
+    }
+    t |> run("the annotation walk holds the builtin and c_runtime structure and function annotations, no handled type") @(t : T?) {
+        let names <- annotation_names()
+        for (name in ["export", "init", "hint", "unsafe_deref", "variadic"]) {
+            t |> success(key_exists(names, name), name)
+        }
+        // a handled type's annotation (`Stream`) is no structure or function annotation: a record keeps its name
+        t |> success(!key_exists(names, "Stream"), "Stream")
+        var declared : array<string>
+        dir("c_runtime/c_runtime") $(file) {
+            for (ln in split(fread(path_join("c_runtime/c_runtime", file)), "\n")) {
+                for (kind in ["[structure_macro(name = \"", "[function_macro(name = \""]) {
+                    if (ln |> starts_with(kind)) {
+                        declared |> push(slice(ln, length(kind), find(ln, "\"", length(kind))))
+                    }
+                }
+            }
+        }
+        sort(declared)
+        t |> equal(join(declared, " "), join(C_RUNTIME_ANNOTATIONS, " "))
+    }
+}

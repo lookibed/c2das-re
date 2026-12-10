@@ -722,6 +722,26 @@ def private check_reserved_renames(var em : Emitter; tu : CirTu) {
             return
         }
     }
+    check_reserved_tags(em, tu)
+}
+
+// the same for the names of records and enums, which take `_c_` under the keyword and the tag rules
+def private check_reserved_tags(var em : Emitter; tu : CirTu) {
+    var tags : table<string>
+    for (ty in tu.types) {
+        if ((ty.k == "struct" || ty.k == "union" || ty.k == "enum") && !empty(ty.name)) {
+            tags |> insert(ty.name)
+        }
+    }
+    var sorted <- [for (name in keys(tags)); name]
+    sort(sorted)
+    for (name in sorted) {
+        let renamed = tag_reserved(name) ? "_c_{name}" : reserved_rename(name)
+        if (renamed != name && key_exists(tags, renamed)) {
+            fail(em, "C record or enum names `{name}` and `{renamed}` are both `{renamed}` in das, which reserves `{name}`; not lowered", CirLoc(file = tu.tu))
+            return
+        }
+    }
 }
 
 def private unsafe_value(var em : Emitter; text : string; prec : int) : Em {
@@ -907,15 +927,45 @@ def private function_type_text(var em : Emitter; tu : CirTu; param_types : array
 // `E.X`: an enumerator through its enum's das name
 def private enum_item(em : Emitter; tu : CirTu; t : int; item : string) : string => "{tag_name(em, tu, t)}.{das_name(em, item)}"
 
-// TEMPORARY workaround for lookibed/daScript#106: daslang's AOT context code spells these unqualified in the namespace of the program's records and enums; remove when fixed
-let private AOT_CXX_NAMES <- {"pair", "vector", "Context", "TArray", "TTuple", "TVariant", "vec4f", "FuncInfo", "FunctionInfo", "NameLookup", "SimFunction", "Standalone", "StandaloneModuleScope", "make_shared", "recursive_mutex"}
+// TEMPORARY workaround for lookibed/daScript#106: the AOT context spells these unqualified in the namespace of the program's records and enums; remove when fixed
+let AOT_CXX_CONTEXT_NAMES <- {"AotFactory", "AotFunction", "AotLibrary", "AotListBase", "CodeOfPolicies", "Context", "FillFunction", "FuncInfo", "FunctionInfo", "GlobalVarInfo", "InitAotFunction", "InitGlobalVar", "NameLookup", "SimFunction", "Standalone", "StandaloneModule", "StandaloneModuleScope", "VarInfo", "aotLibraryEmplace", "cast", "cast_aot_arg", "das", "das_hash_map", "das_standalone_modules", "das_standalone_modules_added", "functions", "getGlobalAotLibrary", "impl", "make_shared", "memset", "pair", "recursive_mutex", "registerAot", "registerAotFunctions", "resolveTypeInfoAnnotations", "standaloneAddModules", "v_zero", "vector"}
 
-// a tagged type keeps its C name, `_c_` before one the AOT context spells (`AOT_CXX_NAMES`); an
-// unnamed one is named by its type slot
+let AOT_CXX_TYPE_NAMES <- {"Array", "AutoTuple", "AutoVariant", "Bitfield", "Bitfield16", "Bitfield64", "Bitfield8", "Block", "Func", "Lambda", "Sequence", "TArray", "TDim", "TTable", "TTuple", "TVariant", "Table", "Tuple", "Variant", "float16_t", "int16_t", "int32_t", "int64_t", "int8_t", "smart_ptr", "smart_ptr_raw", "uint16_t", "uint32_t", "uint64_t", "uint8_t", "vec4f"}
+
+let AOT_CXX_MODULE_NAMES <- {"_builtin_", "c_args", "c_bitfields", "c_bounds", "c_builtins", "c_do_while", "c_exit", "c_function", "c_jit_build", "c_macro", "c_signal", "c_sort", "c_storage", "c_switch", "c_union", "c_volatile", "c_volatile_jit", "crt", "cstr", "cstr_array", "enum_from_int", "int_of", "log", "math", "printf", "scanf", "setjmp", "variadic"}
+
+//! The structure and function annotations c_runtime's modules declare, which the converter does not load.
+let C_RUNTIME_ANNOTATIONS <- ["c_bitfields", "c_function", "c_macro", "c_union", "variadic"]
+
+//! The names of the structure and function annotations of every registered module (`export`,
+//! `init`, `hint`, ...) and of c_runtime's: das reads a record of one of these names in `type<name>` as the annotation and
+//! refuses it.
+def annotation_names : table<string> {
+    var names : table<string>
+    for (name in C_RUNTIME_ANNOTATIONS) {
+        names |> insert(name)
+    }
+    program_for_each_registered_module() $(mod) {
+        module_for_each_annotation(mod) $(ann) {
+            if (ann.isStructureAnnotation || ann.isFunctionAnnotation) {
+                names |> insert("{ann.name}")
+            }
+        }
+    }
+    return <- names
+}
+
+let private ANNOTATION_NAMES <- annotation_names()
+
+// a tagged type keeps its C name, `_c_` before one the AOT context spells (`AOT_CXX_*_NAMES`) or
+// an annotation's (`ANNOTATION_NAMES`); an unnamed one is named by its type slot
 def private tag_name(em : Emitter; tu : CirTu; t : int) : string {
     let name = tu.types[t].name
-    return empty(name) ? "anon_{t}" : key_exists(AOT_CXX_NAMES, name) ? "_c_{name}" : das_name(em, name)
+    return empty(name) ? "anon_{t}" : tag_reserved(name) ? "_c_{name}" : das_name(em, name)
 }
+
+def private tag_reserved(name : string) : bool =>
+    key_exists(AOT_CXX_CONTEXT_NAMES, name) || key_exists(AOT_CXX_TYPE_NAMES, name) || key_exists(AOT_CXX_MODULE_NAMES, name) || key_exists(ANNOTATION_NAMES, name)
 
 // a field by index; a record libclang never saw defined (size -1) has none, and a member of
 // one is the dumper's error to raise, so here it is a fault

@@ -1,6 +1,9 @@
 /* C names daslang's AOT context code spells unqualified in the namespace of the program's records and
    enums (converter/ARCHITECTURE_EMITTER.md): a record, a typedef'd record and an enum of such a name, beside
-   a function, a global and an enumerator of the same names and an ordinary record that keep theirs */
+   a function, a global and an enumerator of the same names and an ordinary record that keep theirs;
+   a record named like a das type's C++ spelling beside its feature (`TDim` with an array field, `Func`
+   with a function-pointer field), like a module (`printf`) or like a das annotation (`init`, `hint`,
+   `variadic`) */
 #include <stdio.h>
 
 struct pair { int a; int b; };
@@ -9,6 +12,14 @@ typedef struct { int depth; } Context;
 enum TArray { T_ONE = 1, T_TWO };
 enum side { make_shared, vec4f };
 struct ordinary { int v; };
+struct TDim { int cells[3]; };
+struct Func { int (*apply)(int); };
+struct printf { int width; };
+struct init { int v; };
+struct hint { int v; };
+struct variadic { int v; };
+
+static int triple(int x) { return 3 * x; }
 
 int SimFunction = 40;
 
@@ -28,5 +39,12 @@ int main(void) {
     SimFunction += c.depth;
     printf("%d %d %d\n", v.items[1].a, v.n, NameLookup(&v));
     printf("%d %d %d %d %d\n", c.depth, (int)t, (int)s, o.v, SimFunction);
+    struct TDim d = {{4, 5, 6}};
+    struct Func f = {triple};
+    struct printf w = {7};
+    struct init i = {8};
+    struct hint h = {9};
+    struct variadic va = {10};
+    printf("%d %d %d %d %d %d\n", d.cells[2], f.apply(4), w.width, i.v, h.v, va.v);
     return 0;
 }

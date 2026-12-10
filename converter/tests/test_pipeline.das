@@ -271,7 +271,7 @@ def test_include_dirs(t : T?) {
 
 // the declarations of all three files of `WIDE` in one module's text
 def has_wide_program(t : T?; text : string) {
-    for (needle in ["struct pair \{", "def make_pair(", "def pair_sum(", "def c_main"]) {
+    for (needle in ["struct _c_pair \{", "def make_pair(", "def pair_sum(", "def c_main"]) {
         t |> success(text |> contains(needle), "missing `{needle}` in:\n{text}")
     }
 }

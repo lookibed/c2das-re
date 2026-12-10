@@ -23,13 +23,13 @@ def test_aot_cxx_names(t : T?) {
     t |> equal(dir_error, "")
     let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/aot_cxx_names.c", path_join(work_root, "native"), 60.0)
     t |> equal(native.built, true, native.output)
-    t |> equal(native.output, "3 2 14\n5 2 1 9 45\n")
+    t |> equal(native.output, "3 2 14\n5 2 1 9 45\n6 12 7 8 9 10\n")
     let res <- convert("{FIXTURES}/aot_cxx_names.c", path_join(work_root, "out"), "linux", "", "")
     t |> equal(res.error, "")
     let text = res.das_text
     let das_path = res.das_path
     t |> run("a record, a typedef'd record and an enum of a name the AOT context spells take the `_c_` prefix") @(t : T?) {
-        for (renamed in ["struct _c_pair \{", "struct _c_vector \{", "items : _c_pair[2]", "struct _c_Context \{", "enum _c_TArray \{", "var c : _c_Context", "_c_TArray.T_TWO"]) {
+        for (renamed in ["struct _c_pair \{", "struct _c_vector \{", "items : _c_pair[2]", "struct _c_Context \{", "enum _c_TArray \{", "var c : _c_Context", "_c_TArray.T_TWO", "struct _c_TDim \{", "struct _c_Func \{", "struct _c_printf \{", "struct _c_init \{", "struct _c_hint \{", "struct _c_variadic \{"]) {
             t |> equal(text |> contains(renamed), true, renamed)
         }
         for (gone in ["struct pair \{", "struct vector \{", "struct Context \{", "enum TArray \{"]) {
@@ -51,6 +51,12 @@ def test_aot_cxx_names(t : T?) {
             let lines = join([for (ln in split(out, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n")
             t |> equal(lines, native.output, tier)
         }
+    }
+    t |> run("a record whose reserved name renames onto another record's is refused with both names") @(t : T?) {
+        let c_path = path_join(work_root, "tag_clash.c")
+        fwrite(c_path, "struct pair \{ int a; \};\nstruct _c_pair \{ int b; \};\nint main(void) \{ struct pair p = \{1\}; struct _c_pair q = \{2\}; return p.a + q.b - 3; \}\n")
+        let clash <- convert(c_path, path_join(work_root, "tag_clash"), "linux", "", "")
+        t |> success(clash.error |> contains("C record or enum names `pair` and `_c_pair` are both `_c_pair` in das, which reserves `pair`; not lowered"), clash.error)
     }
     rmdir_rec(work_root)
 }
