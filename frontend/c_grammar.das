@@ -1197,21 +1197,25 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("ndirect", "ndirect array") <| $(d : int; a : int4) : int {
         return c_lr_array(p.lexer.cp, c_lr_start(p.lexer.cp, d), d, a)
     }
-    rule("ndirect", "ndirect LPAREN RPAREN") <| $(d : int; l : CLrToken; r : CLrToken) : int {
+    rule("ndirect", "ndirect fopen RPAREN") <| $(d : int; l : CLrToken; r : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.D_FUNCTION, c_lr_start(p.lexer.cp, d), 0, d)
     }
-    rule("ndirect", "ndirect LPAREN popen params RPAREN") <| $(d : int; l : CLrToken; o : int; ps : int2; r : CLrToken) : int {
+    rule("ndirect", "ndirect fopen popen params RPAREN") <| $(d : int; l : CLrToken; o : int; ps : int2; r : CLrToken) : int {
         return c_lr_function(p.lexer, c_lr_start(p.lexer.cp, d), 0, d, ps.x)
     }
-    rule("ndirect", "ndirect LPAREN popen params pcomma END_RPAREN") <| $(d : int; l : CLrToken; o : int; ps : int2; c : CLrToken; r : CLrToken) : int {
+    rule("ndirect", "ndirect fopen popen params pcomma END_RPAREN") <| $(d : int; l : CLrToken; o : int; ps : int2; c : CLrToken; r : CLrToken) : int {
         return c_lr_function(p.lexer, c_lr_start(p.lexer.cp, d), 0, d, ps.x)
     }
-    rule("ndirect", "ndirect LPAREN popen params pcomma ELLIPSIS RPAREN") <| $(d : int; l : CLrToken; o : int; ps : int2; c : CLrToken; e : CLrToken; r : CLrToken) : int {
+    rule("ndirect", "ndirect fopen popen params pcomma ELLIPSIS RPAREN") <| $(d : int; l : CLrToken; o : int; ps : int2; c : CLrToken; e : CLrToken; r : CLrToken) : int {
         return c_lr_function(p.lexer, c_lr_start(p.lexer.cp, d), 1, d, ps.x)
     }
-    rule("ndirect", "ndirect LPAREN idlist RPAREN") <| $(d : int; l : CLrToken; ids : int2; r : CLrToken) : int {
+    rule("ndirect", "ndirect fopen idlist RPAREN") <| $(d : int; l : CLrToken; ids : int2; r : CLrToken) : int {
         c_lr_idlist_close(p.lexer)
         return c_lr_node(p.lexer.cp, CNode.D_FUNCTION, c_lr_start(p.lexer.cp, d), 2, d, ids.x)
+    }
+    rule("fopen", "LPAREN") <| $(t : CLrToken) : CLrToken {
+        c_lr_list_open(p.lexer, t.index)
+        return t
     }
     rule("idlist", "IDENTIFIER") <| $(t : CLrToken) : int2 {
         return c_lr_append(p.lexer.cp, int2(-1, -1), c_lr_node(p.lexer.cp, CNode.IDENT_PARAM, t.index, 0, p.lexer.cp.unit.toks[t.index].sym))

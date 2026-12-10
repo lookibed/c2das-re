@@ -1232,9 +1232,11 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
 }
 
 //! a parameter list opened at the `(` token `t`: an old-style identifier list in a named
-//! declarator, else a prototype scope and one nesting level at the token after it unless it is `)`
+//! declarator, else a prototype scope and one nesting level at the token after it unless it is `)`; a named
+//! declarator's list is opened by the grammar's `fopen` action (`c_lr_list_open`), not at its scan
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def private open_params(var lx : CLrLexer; t : int; either : bool) : int {
+    return int(CTok.LPAREN) if (!either && lx.tok.index != t)
     let next = lx.cp.unit.toks[min(t + 1, lx.cp.last)]
     if (!either && next.kind == int(CTok.IDENTIFIER) && !c_is_typedef(lx.cp, next.sym)) {
         if (lx.idlist_at < 0) {
@@ -1245,6 +1247,13 @@ def private open_params(var lx : CLrLexer; t : int; either : bool) : int {
     }
     lx.nest |> push(CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = t + 1, scoped = next.kind != int(CTok.RPAREN)))
     return int(CTok.LPAREN)
+}
+
+//! A named declarator's list `(` at token `t` as the grammar's `fopen` reduces it, in the consistent state
+//! right after it, before the next token is scanned: its bracket opened, an old-style identifier list's or a
+//! parameter list's by the token after it (`open_params`) - a parameter's or a type name's list the scan opens.
+def c_lr_list_open(var lx : CLrLexer; t : int) {
+    open_params(lx, t, false)
 }
 
 //! The attributes `attrs` read after a parameter list's `(` put before the first parameter's
