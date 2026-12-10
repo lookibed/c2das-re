@@ -250,7 +250,7 @@ file - so the hook reads no stack position and the driver keeps none (`positions
 Under `CParser.prefix` (`c_parse_prefix`) the end of the tokens closes what is open, as the RD parser's
 `closes_at_end`, `closing` and `cut_operands` close it. The lexer adapter hands the end to the driver as is - past
 the declaration's own token reads, except where the RD parser's loop wants an enumerator (after an enum body's `{`
-or `,`) or a parameter declaration (after a parameter list's `(`), where the RD parser's error stands - and holds it
+or `,`) or a parameter declaration (after a parameter list's `(`, `item_due`), where the RD parser's error stands - and holds it
 in `tok` at the end's index. Where the end is refused, `on_error` answers a terminal the end is read as
 (`prefix_closer`), one per refusal, so a run of closers closes a nest from the inside out: `END_RPAREN` after a
 parameter list's `,`, `END_CUT` after a conditional's `?`, after a declarator list's `,` (where the RD parser's

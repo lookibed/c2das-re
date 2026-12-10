@@ -1208,15 +1208,8 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
     if (!empty(what)) {
         stop_at(lx, t, "{what} is not parsed", true)
         return -1
-    } elif (!lx.nest[last].specs && !lx.nest[last].attrs && lx.nest[last].member) {
-        fail_at(lx, t, "a member declaration", "type name requires a specifier or qualifier")
-        return -1
-    } elif (!lx.nest[last].specs && !lx.nest[last].attrs && lx.nest[last].kind == CLrNest.TYPE) {
-        fail_at(lx, t, "a type name", "expected a type")
-        return -1
     } elif (!lx.nest[last].specs && !lx.nest[last].attrs) {
-        fail_at(lx, t, decl ? "a declaration" : "a parameter declaration", decl ? "expected identifier or '('" : "expected parameter declarator")
-        return -1
+        return k == int(CTok.UNKNOWN) || k == int(CTok.EOF) ? k : k + UNKNOWN_KIND
     } elif (lx.nest[last].member && !list_typed(lx, last, t) && k == int(CTok.IDENTIFIER) && !continues_member(kind_at(lx, t + 1))) {
         stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
         return -1
@@ -1463,9 +1456,12 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
     return unclassified(k)
 }
 
+//! The offset that makes a token kind one no terminal of the grammar has, refused where it stands.
+let private UNKNOWN_KIND = 1000
+
 //! a specifier keyword `k` met after a declarator, where no list takes it: a kind no terminal of the
 //! grammar has, refused as the RD parser refuses it there
-def private unclassified(k : int) : int => k >= int(CTok.VOID) && k <= int(CTok.NORETURN) ? k + 1000 : k
+def private unclassified(k : int) : int => k >= int(CTok.VOID) && k <= int(CTok.NORETURN) ? k + UNKNOWN_KIND : k
 
 //! the next token of a declaration or a type name taken: true when `t` was one
 //! of its specifiers, declarators or the punctuators between them, or an error stopped the lexer
@@ -2913,6 +2909,23 @@ def private identifier_words(lx : CLrLexer; names : table<string; bool>; idx : i
     return (what = what, clang = clang)
 }
 
+// the RD parser's words for a token refused where a declaration's, parameter's, member's or type name's specifier
+// list starts and none was read (`specs_end` hands such a token on); empty elsewhere
+def private list_start_words(lx : CLrLexer) : tuple<what : string; clang : string> {
+    return (what = "", clang = "") if (empty(lx.nest))
+    let top = lx.nest[length(lx.nest) - 1]
+    let kind = top.kind
+    if ((kind != CLrNest.DECL && kind != CLrNest.PARAMS && kind != CLrNest.TYPE) || top.part != CLrItem.START || top.specs || top.attrs) {
+        return (what = "", clang = "")
+    } elif (top.member) {
+        return (what = "a member declaration", clang = "type name requires a specifier or qualifier")
+    } elif (kind == CLrNest.TYPE) {
+        return (what = "a type name", clang = "expected a type")
+    }
+    let decl = kind == CLrNest.DECL
+    return (what = decl ? "a declaration" : "a parameter declaration", clang = decl ? "expected identifier or '('" : "expected parameter declarator")
+}
+
 //! The `on_error` hook: in a prefix, the closer its end stands for (`#c-lr-prefix`); else the RD
 //! parser's `expected <what>, got <token>` at the token. A token that ends the construct, which the
 //! RD parser stops before, never reaches it: `end_before = true` ends the parse there (`#c-lr-stop`).
@@ -2920,7 +2933,8 @@ def private identifier_words(lx : CLrLexer; names : table<string; bool>; idx : i
 def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<int>>) : BisonAnswer {  // nolint:STYLE037,STYLE038 - one flat dispatch from the expected set to the RD parser's words
     var inscope want <- invoke(expected)
     var inscope names <- {for (x in want); r.names[x] => true}
-    if (r.term == r.eof && p.lexer.cp.prefix && !(top_nest(p.lexer) == CLrNest.ENUM_BODY && item_due(p.lexer, p.lexer.cp.last))) {
+    let start = list_start_words(p.lexer)
+    if (r.term == r.eof && p.lexer.cp.prefix && !item_due(p.lexer, p.lexer.cp.last)) {
         let closer = prefix_closer(p.lexer, names)
         return BisonAnswer(kind = closer) if (closer >= 0)
     }
@@ -2947,6 +2961,9 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         what = pointer ? "a declarator" : "a declaration"
     } elif (r.term == r.eof && key_exists(names, "RBRACE") && top_nest(p.lexer) == CLrNest.BLOCK) {
         what = "'\}'"
+    } elif (!empty(start.what)) {
+        what = start.what
+        clang = start.clang
     } elif (key_exists(names, "IDENTIFIER") && key_exists(names, "INT_CONSTANT")) {
         what = "an expression"
         clang = "expected expression"

@@ -17,7 +17,9 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   own: it reads the set the grammar's list actions built last (`list_set`, kept by `c_lr_specs_word` /
   `c_lr_specs_node`; each list action runs before the next token is scanned), and a `typed` mark on the bracket for
   a tag, `typeof`, `_Atomic(` or a typedef name, whose list reduce waits for the token after it - the 128-bit typedef
-  names are refused by the grammar's `spec_typedef` action (`c_lr_typedef_specifier`); the first other token ends them - `expected a declaration` with none; with no type specifier a
+  names are refused by the grammar's `spec_typedef` action (`c_lr_typedef_specifier`); the first other token ends them; with none read, that token is handed on as a kind no
+  terminal has and `c_lr_on_error` words the RD parser's error from the bracket (`list_start_words`: `a declaration`,
+  `a parameter declaration`, `a member declaration`, `a type name`, clang's texts at a bad byte); with no type specifier a
   list goes on to the grammar (below), a bad byte after it clang's error at it. The keyword checks are the list's: `specs` (a
   declaration's or parameter's) and `type_specs` (a type name's, which takes no storage class) add
   each keyword in an action (`c_lr_spec_word`) that refuses at it with the RD parser's error -
