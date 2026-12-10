@@ -16,7 +16,7 @@ require ../../frontend/pp_expand.das
 //! `converter/dumper_c.das` and `--dumper` (`converter/ARCHITECTURE_DUMPER_C.md`): a scalar unit
 //! converted with Dumper C gives the C-IR Dumper A gives, byte for byte past the macro fields and
 //! the producer, and converts on to a module; the command line takes a or c only; a sidecar's
-//! inputs refused.
+//! forced includes refused.
 
 let FIXTURE = "compare/types/fixtures/conversions.c"
 
@@ -40,12 +40,12 @@ def test_dumper_flag(t : T?) {
     t |> success(find(out, "--dumper is a or c, not `b`") >= 0, out)
 }
 
-[test(description = "a sidecar's defines, include folders or files are refused: Dumper C takes none yet")]
+[test(description = "a sidecar's forced includes are refused by name: the preprocessor reads none (queued as PR.1g)")]
 def test_inputs_refused(t : T?) {
     var tu : CirTu
     var error : string
-    dumper_c_tu(FIXTURE, target_lp64_linux(), default_clang(), DumpInputs(defines <- ["X=1"]), tu, error)
-    t |> equal(error, "Dumper C takes no sidecar defines, include folders or include files yet")
+    dumper_c_tu(FIXTURE, target_lp64_linux(), default_clang(), DumpInputs(defines <- ["X=1"], include_files <- ["cfg.h", "b.h"]), tu, error)
+    t |> equal(error, "Dumper C reads no forced include: the sidecar's `include_files` (cfg.h, b.h) has no preprocessor support yet")
 }
 
 [test(description = "Dumper C's child needs dasFlex: a repository without fetch/dasFlex refused by name, this one's taken")]
@@ -171,11 +171,10 @@ def private dumper_c_error(c_path : string; inputs : DumpInputs) : string {
     return error
 }
 
-[test(description = "dumper_c_tu refuses a sidecar's include folders and files, takes the root `/`, refuses a main file under the own headers' folder, and reads the msvc feature table under msvc", timeout = 600)]
+[test(description = "dumper_c_tu takes a sidecar's include folder that does not exist, as clang does, refuses its forced includes, takes the root `/`, refuses a main file under the own headers' folder, and reads the msvc feature table under msvc", timeout = 600)]
 def test_dumper_c_inputs(t : T?) {
-    let refused = "Dumper C takes no sidecar defines, include folders or include files yet"
-    t |> equal(dumper_c_error(FIXTURE, DumpInputs(include_dirs <- ["x"])), refused)
-    t |> equal(dumper_c_error(FIXTURE, DumpInputs(include_files <- ["x.h"])), refused)
+    t |> equal(dumper_c_error(FIXTURE, DumpInputs(include_dirs <- ["x"])), "")
+    t |> equal(dumper_c_error(FIXTURE, DumpInputs(include_files <- ["x.h"])), "Dumper C reads no forced include: the sidecar's `include_files` (x.h) has no preprocessor support yet")
     t |> equal(dumper_c_error(FIXTURE, DumpInputs(program_root = "/")), "")
     let header = get_full_file_name(path_join(own_include_dir(), "stddef.h"))
     let under = dumper_c_error(header, DumpInputs())
@@ -205,14 +204,14 @@ def test_dumper_c_main(t : T?) {
     t |> success(find(unwritable.out, "dumper C: cannot write ") >= 0, unwritable.out)
 }
 
-[test(description = "convert with Dumper C: a sidecar's defines refused, the child's refusal named, the sidecar's program root carried to the child, and a program of two files each through Dumper C", timeout = 900)]
+[test(description = "convert with Dumper C: a sidecar's defines carried to the child, the child's refusal named, the sidecar's program root carried to the child, and a program of two files each through Dumper C", timeout = 900)]
 def test_pipeline_dumper_c(t : T?) {
     let dir = path_join(test_temp_dir(), "pipe")
     mkdir_rec(path_join(dir, "d"))
     let defines = path_join(dir, "defines.c2das")
     fwrite(defines, "\{\"defines\": [\"X=1\"]\}\n")
     let with_defines <- convert(FIXTURE, path_join(dir, "o1"), "linux", "", defines, "", "", "", "", false, "", "", false, "", "", "c")
-    t |> success(find(with_defines.error, "Dumper C takes no sidecar defines, include folders or include files yet") >= 0, with_defines.error)
+    t |> success(with_defines.ok, with_defines.error)
     let refused <- convert("compare/types/fixtures/refused.c", path_join(dir, "o2"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", "c")
     t |> success(find(refused.error, "dumper C: builder: ") >= 0 && find(refused.error, "a wide string literal") >= 0, refused.error)
     let top = get_full_file_name(dir)

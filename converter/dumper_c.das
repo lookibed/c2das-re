@@ -7,7 +7,7 @@ require strings
 require daslib/strings_boost
 require daslib/fio
 require cir
-require dumper_a
+require dumper_inputs
 require ../frontend/c_ir.das
 require ../frontend/c_defines.das
 
@@ -16,20 +16,31 @@ require ../frontend/c_defines.das
 //! built over its tokens by the frontend's clang-free parser and builder, `frontend/c_ir.das`, which
 //! place each node by its own tokens. No clang runs.
 
+// the include folder `dir` as the preprocessor searches it: canonical, or as given when it does
+// not exist, which the search then passes over as clang's does
+[arch(at="ARCHITECTURE_DUMPER_C.md#inputs")]
+def private searched_folder(dir : string) : string {
+    let full = get_full_file_name(dir)
+    return empty(full) ? dir : full
+}
+
 //! Dumper C's C-IR of `c_path` under `target` into `tu`: the frontend's preprocessor over the file
 //! (the predefined-macro and feature tables of `target`, the own headers' folder searched), then
 //! the parser and the builder, which leaves out the declarations of files outside the program root
 //! (the sidecar's `program_root`, else the file's folder) and of the own headers, as Dumper A does;
-//! `error` names the step that failed. `clang` is Dumper A's, which Dumper C does not run. A
-//! sidecar's `defines`, `include_dirs` and `include_files` are refused: the builder takes none yet.
+//! `error` names the step that failed. `clang` is Dumper A's, which Dumper C does not run. The
+//! sidecar's `defines` follow the table's entries, as Dumper A's `-D` flags follow the table's, and
+//! its `include_dirs` are searched before the own headers, as `-I` folders before `-isystem`; its
+//! `include_files` are refused by name, since the preprocessor reads no forced include.
 [arch(at="ARCHITECTURE_DUMPER_C.md#dumper-c"), unused_argument(clang)]
 def dumper_c_tu(c_path : string; target : CirTarget; clang : string; inputs : DumpInputs; var tu : CirTu; var error : string&) {
-    if (!empty(inputs.defines) || !empty(inputs.include_dirs) || !empty(inputs.include_files)) {
-        error = "Dumper C takes no sidecar defines, include folders or include files yet"
+    if (!empty(inputs.include_files)) {
+        error = "Dumper C reads no forced include: the sidecar's `include_files` ({join(inputs.include_files, ", ")}) has no preprocessor support yet"
         return
     }
-    let predefines <- read_predefined(predefined_table(target), error)
+    var predefines <- read_predefined(predefined_table(target), error)
     return if (!empty(error))
+    predefines |> push_from(inputs.defines)
     let headers = get_full_file_name(own_include_dir())
     let root = empty(inputs.program_root) ? dir_name(get_full_file_name(c_path)) : get_full_file_name(inputs.program_root)
     let program_dir = ends_with(root, "/") ? root : root + "/"
@@ -39,9 +50,16 @@ def dumper_c_tu(c_path : string; target : CirTarget; clang : string; inputs : Du
         return
     }
     var p = new CParser
-    p.unit.pp.file_macro_map <- file_macro_map(c_path, empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root, program_dir)
+    let spelled_root = empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root
+    p.unit.pp.file_macro_map <- file_macro_map(c_path, spelled_root, program_dir)
+    var search <- [for (dir in inputs.include_dirs); searched_folder(dir)]
+    p.unit.pp.file_macro_map |> reserve(length(p.unit.pp.file_macro_map) + length(search))
+    for (dir, full in inputs.include_dirs, search) {
+        p.unit.pp.file_macro_map |> push((from = "{full}/", to = "{trim_suffix(from_root(dir, spelled_root, program_dir), "/")}/"))
+    }
+    search |> push(headers)
     var provider = new PpFioProvider()
-    c_parser_open_source(*p, provider, c_path, predefines, [headers], is_msvc(target), -1l, features_path(is_msvc(target) ? "msvc" : "linux"), 0)
+    c_parser_open_source(*p, provider, c_path, predefines, search, is_msvc(target), -1l, features_path(is_msvc(target) ? "msvc" : "linux"), length(search) - 1)
     let u = c_unit(*p)
     let parsed = !p.failed
     var r = new CIr
