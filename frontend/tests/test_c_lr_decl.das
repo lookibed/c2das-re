@@ -238,6 +238,10 @@ let private ROWS = fixed_array(
     "void f(int (*(__attribute__((unused)) a, b)));",
     "int n = sizeof(int (__attribute__((unused)) *, b));",
     "void f(int (__attribute__((unused)) a), int b);",
+    "void f(int (__attribute__((unused)) * __attribute__((noderef)) a));",
+    "void f(int (* __attribute__((noderef)) a));",
+    "void f(int (*(__attribute__((unused)) * __attribute__((noderef)) a)));",
+    "int n = sizeof(int (__attribute__((unused)) * __attribute__((noderef))));",
     "void f(int * __attribute__((x)));",
     "__extension__ __attribute__((x));",
     "__attribute__((x));",
@@ -517,13 +521,14 @@ def test_lr_decl_built_rows(t : T?) {
 // and a record's and an enum's body whose `{` stands at the bound
 def private attribute_depth_rows() : array<string> {
     var rows : array<string>
-    rows |> reserve(54)
+    rows |> reserve(60)
     for (n in range(124, 130)) {
         rows |> push("int f{repeat("(int (", n)}__attribute__((aligned(sizeof(int)))) x{repeat("))", n)};")
         rows |> push("int f{repeat("(int (", n)}__attribute__((aligned(sizeof(int)))) int y{repeat("))", n)};")
         rows |> push("int f(int {repeat("(*", n)}(__attribute__((aligned(sizeof(int)))) x){repeat(")", n)});")
         rows |> push("int f(int {repeat("(*", n)}(__attribute__((aligned(sizeof(int)))) int y){repeat(")", n)});")
         rows |> push("int f(int {repeat("(*", n)}((__attribute__((aligned(sizeof(int)))) x)){repeat(")", n)});")
+        rows |> push("int f(int {repeat("(*", n)}(__attribute__((unused)) x){repeat(")", n)});")
         rows |> push("int f{repeat("(int (", n)}@ x{repeat("))", n)};")
         rows |> push("int f{repeat("(int (", n)}(@ x){repeat("))", n)};")
         rows |> push("int f{repeat("(int (", n)}struct S \{ int a; \} x{repeat("))", n)};")
