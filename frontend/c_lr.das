@@ -3062,6 +3062,11 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         let at = p.lexer.cp.unit.toks[idx - 1]
         return BisonAnswer(text = named, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
     }
+    if (old_style_bad_due(p.lexer)) {
+        let bad = old_style_bad_byte(p.lexer, idx)
+        let at = p.lexer.cp.unit.toks[bad.at]
+        return BisonAnswer(text = bad.text, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
+    }
     if (missing_param_at(p.lexer, idx)) {
         let at = p.lexer.cp.unit.toks[p.lexer.nest[length(p.lexer.nest) - 1].at]
         return BisonAnswer(text = MISSING_PARAM, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
@@ -3237,6 +3242,7 @@ def c_lr_error_token(lx : CLrLexer; err : string) : int {
     let param_error = param_declarator_error(lx)
     let name = empty(param_error) ? -1 : lx.nest[length(lx.nest) - 1].name
     return name if (name >= 0 && err == "{c_where(lx.cp.unit, name)}: {param_error}")
+    return old_style_bad_byte(lx, lx.tok.index).at if (old_style_bad_due(lx))
     return lx.nest[length(lx.nest) - 1].at if (ends_with(err, MISSING_PARAM) && missing_param_at(lx, held_token(lx)))
     return lx.cp.last if (lx.at_end)
     return lx.idlist_at if (lx.idlist_at >= 0 && ends_with(err, "an identifier list outside a function definition is not parsed"))
@@ -3638,24 +3644,27 @@ def private old_style_next(var lx : CLrLexer; t : int) : bool {
         lx.decl_floor = t
         return false
     }
-    if (k == int(CTok.LBRACE)) {
-        lx.tok = CLrToken(kind = k, line = lx.cp.unit.toks[t].line, col = lx.cp.unit.toks[t].col, index = t, node = -1)
-        lx.cp.pos = t + 1
-        return true
-    }
+    lx.tok = CLrToken(kind = k, line = lx.cp.unit.toks[t].line, col = lx.cp.unit.toks[t].col, index = t, node = -1)
+    lx.cp.pos = t + 1
+    return true
+}
+
+// the RD parser's error at a bad byte `t` where an old-style definition's declaration list wants its next
+// declaration, refused by the grammar: the first name of the identifier list no declaration typed, else the body's
+// absence at `t` - its token and text
+def private old_style_bad_byte(lx : CLrLexer; t : int) : tuple<at : int; text : string> {
     var listed = lx.cp.ast.nodes[lx.kr_f].b
     while (listed >= 0 && lx.cp.ast.nodes[listed].b >= 0) {
         listed = lx.cp.ast.nodes[listed].next
     }
-    lx.cp.body_at = lx.cp.last
-    if (listed >= 0) {
-        let name = c_symbol_text(lx.cp.unit, lx.cp.ast.nodes[listed].a)
-        stop_at(lx, lx.cp.ast.nodes[listed].tok, "parameter '{name}' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int", false)
-    } else {
-        stop_at(lx, t, FN_BODY, false)
-    }
-    return true
+    return (at = t, text = FN_BODY) if (listed < 0)
+    let name = c_spelling(lx.cp.unit, lx.cp.ast.nodes[listed].tok)
+    return (at = lx.cp.ast.nodes[listed].tok, text = "parameter '{name}' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int")
 }
+
+// the held token is a bad byte where an old-style definition's declaration list wants its next declaration
+def private old_style_bad_due(lx : CLrLexer) : bool =>
+    lx.kr_f >= 0 && empty(lx.nest) && !lx.at_end && kind_at(lx, lx.tok.index) == int(CTok.UNKNOWN)
 
 // every name of function declarator `f`'s identifier list typed by its declaration list; false with the RD
 // parser's error at the body's `{`, the held token
