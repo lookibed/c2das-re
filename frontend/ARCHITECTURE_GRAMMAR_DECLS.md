@@ -11,13 +11,21 @@ the declaration side - specifiers, declarators, tags and attributes.
 declaration specifiers and an init-declarator list, and the `;`. The entry pushes a declaration
 bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens itself, in parts:
 
-- specifiers (`spec_token`): storage-class and function-specifier keywords to `STORAGE_KW`, type
-  specifiers to `TYPE_KW`, qualifiers to `QUALIFIER`, an identifier the table binds as a typedef
-  name to `TYPEDEF_NAME` while no type specifier came before it (so in `T T` and `unsigned T` the
-  second word is the declarator), with the RD parser's checks at the token: `with_storage` (C11
-  6.7.1p2), `with_specifier`, a parameter's storage class other than `register`, `_Atomic(`, the
-  128-bit typedef names and the refused words; the first other token ends them - `expected a
-  declaration` with none, the untyped refusal at their first token with no type specifier;
+- specifiers (`spec_token`): each specifier keyword is its own terminal; an identifier the table
+  binds as a typedef name is `TYPEDEF_NAME` while no type specifier came before it (so in `T T` and
+  `unsigned T` the second word is the declarator), with the RD parser's checks at a typedef name,
+  `typeof` and a tag (`with_specifier`), `_Atomic(`, the 128-bit typedef names and the refused
+  words; the first other token ends them - `expected a declaration` with none, the untyped refusal
+  at their first token with no type specifier. The keyword checks are the list's: `specs` (a
+  declaration's or parameter's) and `type_specs` (a type name's, which takes no storage class) add
+  each keyword in an action (`c_lr_spec_word`) that refuses at it with the RD parser's error -
+  `with_storage` (C11 6.7.1p2), `with_specifier`, a parameter's or an old-style declaration's
+  storage class other than `register`. Each keyword's reduce and the list's run in consistent
+  states, so the action runs before the next token is scanned, where the RD parser checks it. The
+  list's value carries the type specifiers' set and the storage classes' (`c_lr_spec_set` adds a
+  typedef name, `typeof` or a tag to it). A specifier keyword after a declarator that starts no
+  old-style declaration list is handed on as a kind no terminal has, refused as the RD parser
+  refuses it there;
 - a declarator (`declarator_token`): `*` with one nesting level, its qualifiers, the name - any
   identifier, typedef name or not, as `declarator` takes it - a `(` that opens a nested declarator
   (`CLrNest.DECL_PAREN`, one level) or a parameter list (`PARAMS_OPEN`), `[` as in a type name;
