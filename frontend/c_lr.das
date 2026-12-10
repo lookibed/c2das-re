@@ -212,7 +212,7 @@ struct CLrBracket {
     either : bool
     attrs : bool
     ext : bool      //!< a block bracket that is a statement expression's body: its `}` restores the declaration state outside it
-    scoped : bool   //!< a parameter list that opened a prototype scope
+    scoped : bool   //!< a parameter list whose prototype scope the grammar's `popen` opened
     leveled : bool  //!< a parameter's `(` whose level the adapter enters, at the attribute right after it
     assert : bool   //!< a declaration bracket reading a `_Static_assert`
     tag : int       //!< among specifiers, the tag specifier being read: 1 after its keyword, 2 after its tag, 3 after its body; 0 none
@@ -1231,29 +1231,21 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
     return -3
 }
 
-//! a parameter list opened at the `(` token `t`: an old-style identifier list in a named
-//! declarator, else a prototype scope and one nesting level at the token after it unless it is `)`; a named
-//! declarator's list is opened by the grammar's `fopen` action (`c_lr_list_open`), not at its scan
+//! A list `(` after a direct declarator at token `t` as the grammar's `fopen` (named declarator) or `xopen`
+//! (a parameter's or a type name's, `either`) reduces it, in the consistent state right after it, before the next
+//! token is scanned: an old-style identifier list's bracket in a named declarator, else a parameter list's, with
+//! a prototype scope and one nesting level at the token after it unless it is `)`.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
-def private open_params(var lx : CLrLexer; t : int; either : bool) : int {
-    return int(CTok.LPAREN) if (!either && lx.tok.index != t)
+def c_lr_list_open(var lx : CLrLexer; t : int; either : bool) {
     let next = lx.cp.unit.toks[min(t + 1, lx.cp.last)]
     if (!either && next.kind == int(CTok.IDENTIFIER) && !c_is_typedef(lx.cp, next.sym)) {
         if (lx.idlist_at < 0) {
             lx.idlist_at = t + 1
         }
         lx.nest |> push(CLrBracket(kind = CLrNest.IDLIST))
-        return int(CTok.LPAREN)
+        return
     }
-    lx.nest |> push(CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = t + 1, scoped = next.kind != int(CTok.RPAREN)))
-    return int(CTok.LPAREN)
-}
-
-//! A named declarator's list `(` at token `t` as the grammar's `fopen` reduces it, in the consistent state
-//! right after it, before the next token is scanned: its bracket opened, an old-style identifier list's or a
-//! parameter list's by the token after it (`open_params`) - a parameter's or a type name's list the scan opens.
-def c_lr_list_open(var lx : CLrLexer; t : int) {
-    open_params(lx, t, false)
+    lx.nest |> push(CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = t + 1))
 }
 
 //! The attributes `attrs` read after a parameter list's `(` put before the first parameter's
@@ -1288,7 +1280,10 @@ def c_lr_params_scope(var lx : CLrLexer) : bool {
     while (at > 0 && lx.nest[at].kind != CLrNest.PARAMS) {
         at--
     }
-    return true if (at >= 0 && lx.nest[at].kind == CLrNest.PARAMS && lx.nest[at].leveled)
+    if (at >= 0 && lx.nest[at].kind == CLrNest.PARAMS) {
+        lx.nest[at].scoped = true
+        return true if (lx.nest[at].leveled)
+    }
     return enter_at(lx, lx.tok.index)
 }
 
@@ -1305,8 +1300,7 @@ def private paren_decided(var lx : CLrLexer; t, k : int) : bool {
         lx.nest[last] = CLrBracket(kind = CLrNest.DECL_PAREN, either = true, unnamed = due.unnamed)
         return due.leveled || k != int(CTok.UNKNOWN) || enter_at(lx, due.at)
     }
-    lx.nest[last] = CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = due.at + 1, attrs = due.attrs,
-        scoped = lx.cp.unit.toks[due.at + 1].kind != int(CTok.RPAREN), leveled = due.leveled)
+    lx.nest[last] = CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = due.at + 1, attrs = due.attrs, leveled = due.leveled)
     return true
 }
 
@@ -1456,7 +1450,7 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
         return k
     } elif (k == int(CTok.LPAREN)) {
         lx.nest[last].direct = false
-        return open_params(lx, t, either)
+        return k
     } elif (k == int(CTok.RPAREN) && top.kind == CLrNest.PARAMS && !top.scoped) {
         scan_list_close(lx)
         return k

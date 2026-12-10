@@ -83,9 +83,9 @@ the adapter scans counting no level of its own. When an attribute follows that `
 the first attribute is scanned, before its arguments are read (`attributed_level`), so they are read one level
 deeper, as the RD parser reads them; the group keeps that level (`LPAREN attrs` has no `gparen`) and `popen` enters
 none for the list. Before a bad byte no `gparen` reduces, and the adapter enters the group's level itself.
-After a direct declarator - its name, a `)` or a `]` - a `(` is a list (in a named declarator its bracket opened
-by the grammar's `fopen` action, `c_lr_list_open`, in the consistent state right after it), the grammar's by the
-token after it: an old-style identifier list when a named declarator's `(` is followed by an `IDENTIFIER`,
+After a direct declarator - its name, a `)` or a `]` - a `(` is a list, its bracket opened by the grammar's
+`fopen` (named declarator) or `xopen` (`either`) action, `c_lr_list_open`, in the consistent state right after it, by
+the token after it: an old-style identifier list when a named declarator's `(` is followed by an `IDENTIFIER`,
 else a parameter list; the adapter brackets the same (`CLrNest.IDLIST` or `CLrNest.PARAMS`). An identifier list is an
 expression bracket: its tokens take the expression path, which hands each word by the scope table, its `)` is left open
 and the grammar's `ndirect ( idlist )` action closes it (`c_lr_idlist_close`, consistent state after the `)`); a typedef name or any other token where a name is due has no action, and
