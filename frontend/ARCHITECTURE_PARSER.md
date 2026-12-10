@@ -230,7 +230,7 @@ table holds the typedef names clang declares in every C unit of the dialect's tr
 
 `c_declaration` reads a declaration in a block. A function definition has no place there, so its
 `{` is `expected ';'`; an old-style identifier list outside a definition is invalid C (C11
-6.7.6.3p3) and refused at its first name. The table's scope functions (`c_scope_open`,
+6.7.6.3p3), clang's error at its first name. The table's scope functions (`c_scope_open`,
 `c_scope_close`) are public: a block, which the statement parser opens, and the tests that stand
 in for it use them.
 

@@ -114,14 +114,14 @@ default reduction closes the scope before the token after `)` is scanned. The `d
 makes `declaration`'s checks: a function declarator followed by `{` as the first declarator is a
 nested function definition refused at the `{` (the `{` is the reduction's lookahead) outside an
 external declaration, a definition's body inside one (`ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions`),
-any other declarator before `{` `expected ';'`; an identifier list is refused at its first name; `on_error` refuses the
+any other declarator before `{` `expected ';'`; an identifier list is clang's error at its first name; `on_error` gives that error for the
 identifier list when a token after the declarator is refused before the reduction. The array
 checks are `array_context`'s: a declaration's at its declarator (`dtor`), a parameter's at its
 parameter (`c_lr_param_array_context`).
 
 Every error is raised through `c_lr_failure`, the RD parser's `failure`: `failed_at` is the token
 the RD cursor stands at - the refused lookahead, the end of input when the scan met it
-(`CLrLexer.at_end`), an identifier list's first name for its refusal (`c_lr_error_token`) - and
+(`CLrLexer.at_end`), an identifier list's first name for its error (`c_lr_error_token`) - and
 `cut` the constructs complete before it, which `c_parse_prefix` reads. On an error the RD parser
 still binds the name of the parameter it was reading and keeps each open prototype scope's
 bindings as it unwinds - observable in `prototype_bindings`; the name actions of `pdirect` and `qdirect`

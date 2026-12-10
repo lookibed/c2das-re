@@ -316,7 +316,8 @@ def private text_unit(text : string; lr : bool) : string {
 // units clang 22.1.8 refuses or takes (logs_db/s17/u3_<id>.c, the id in the second field with clang's first
 // error): a typedef cut at the end (DB-027), `__extension__` before a typedef name and compound literals after a
 // statement (DB-024 / DB-025, which stage 2 moves), old-style declarators followed by a token no body starts with
-// (DB-028, the rows both parsers place as clang does) and `_Alignas(` cut in a first declaration (DB-030); the third
+// (DB-028, the rows both parsers place as clang does), `_Alignas(` cut in a first declaration (DB-030) and identifier
+// lists outside a definition (N1); the third
 // field both parsers' error, "" for a unit both take with equal trees. The texts are the repo's `expected <what>, got
 // <token>` convention; B3-4's place is the token after the missing `;`, by the same convention
 let private CLANG_UNIT_ROWS = fixed_array(
@@ -338,7 +339,15 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("int f(a, b) \}\n", "E-k4 1:13: expected function body after function declarator", "error: t.c:1:13: expected a declaration, got '\}'"),
     ("int f(a, b) [\n", "E-k5 1:14: expected expression", "error: t.c:1:14: expected an expression, got end of input"),
     ("int f(a, b) ]\n", "E-k7 1:13: expected function body after function declarator", "error: t.c:1:13: expected a declaration, got ']'"),
-    ("int f(a, b)(int)\n", "E-k9 1:17: expected function body after function declarator", "error: t.c:1:17: expected a declaration, got end of input"))
+    ("int f(a, b)(int)\n", "E-k9 1:17: expected function body after function declarator", "error: t.c:1:17: expected a declaration, got end of input"),
+    ("int x, f(a) )\n", "E-k13 1:10: a parameter list without types is only allowed in a function definition", "error: t.c:1:10: a parameter list without types is only allowed in a function definition"),
+    ("int (*f)(a) )\n", "E-k14 1:10: a parameter list without types is only allowed in a function definition", "error: t.c:1:10: a parameter list without types is only allowed in a function definition"),
+    ("typedef int f(a);\n", "F-r1 1:15: a parameter list without types is only allowed in a function definition", "error: t.c:1:15: a parameter list without types is only allowed in a function definition"),
+    ("int f(a)(b);\n", "F-r2 1:10: a parameter list without types is only allowed in a function definition", "error: t.c:1:10: a parameter list without types is only allowed in a function definition"),
+    ("int f(a, b);\n", "F-r5 1:7: a parameter list without types is only allowed in a function definition", "error: t.c:1:7: a parameter list without types is only allowed in a function definition"),
+    ("int x, f(a);\n", "NC-k13 1:10: a parameter list without types is only allowed in a function definition", "error: t.c:1:10: a parameter list without types is only allowed in a function definition"),
+    ("int (*f)(a);\n", "NC-k14 1:10: a parameter list without types is only allowed in a function definition", "error: t.c:1:10: a parameter list without types is only allowed in a function definition"),
+    ("void g(void) \{ int f(a); \}\n", "NC-k15 1:22: a parameter list without types is only allowed in a function definition", "error: t.c:1:22: a parameter list without types is only allowed in a function definition"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -1108,9 +1117,9 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // what the LR grammar reads from the unit inputs - tree, table, side tables, error text and place - one
 // digest per input set
 let private READING_DIGESTS <- {
-    "text" => 0xad405c4f7a4903c4ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
-    "definition" => 0xcd27ea8ab1c5a05ul, "file" => 0x8f0e50c0fff3dc23ul, "fixtures" => 0xed92d1a36882197ul,
-    "program" => 0x97678e468ad26a29ul, "prefix" => 0x3a5f67a3105cc152ul, "seam" => 0xf27f786fe6b5e98dul,
+    "text" => 0x3b4f366c798bcb8ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
+    "definition" => 0x5730e10362c83ee8ul, "file" => 0x8f0e50c0fff3dc23ul, "fixtures" => 0xed92d1a36882197ul,
+    "program" => 0x97678e468ad26a29ul, "prefix" => 0x2411d930d64bd114ul, "seam" => 0xe40dec3f3aceab5eul,
     "statements" => 0xf0e7e8b2dc0f2bf0ul, "expressions" => 0x25f3f3fb0d69f0c2ul, "type names" => 0x61b66c2c8348811aul
 }
 

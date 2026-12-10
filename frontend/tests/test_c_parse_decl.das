@@ -269,11 +269,11 @@ def test_typedef_table(t : T?) {
     }
 }
 
-[test(description = "a declaration the parser does not take is refused at its token: an identifier list outside a definition and the refused words; a function definition in a block, a GNU nested function, at its brace")]
+[test(description = "a declaration the parser does not take is refused at its token: the refused words; a function definition in a block, a GNU nested function, at its brace; an identifier list outside a definition is clang's error at its first name")]
 def test_refusals(t : T?) {
     t |> equal(decls("int f(void) \{ return 0; \}"), "error: t.c:1:13: a nested function definition is not parsed")
-    t |> equal(decls("int h(a, b);"), "error: t.c:1:7: an identifier list outside a function definition is not parsed")
-    t |> equal(decls("int f(a) int a; \{\}"), "error: t.c:1:7: an identifier list outside a function definition is not parsed")
+    t |> equal(decls("int h(a, b);"), "error: t.c:1:7: a parameter list without types is only allowed in a function definition")
+    t |> equal(decls("int f(a) int a; \{\}"), "error: t.c:1:7: a parameter list without types is only allowed in a function definition")
     t |> equal(decls("__int128 x;"), "error: t.c:1:1: the __int128 type is not parsed")
     t |> equal(decls("__auto_type x = 1;"), "error: t.c:1:1: __auto_type is not parsed")
     t |> equal(decls("_Atomic(int) x;"), "(decl 0 [(atomic_type (type_name [(spec int)] -))] [(init_decl (d_name x) - -)])")
@@ -453,7 +453,7 @@ def test_declaration_details(t : T?) {
     t |> equal(decls("typedef int U, A[sizeof(U)];"),
                "(decl 0 [(spec typedef) (spec int)] [(init_decl (d_name U) - -) (init_decl (d_array 0 (d_name A) (sizeof_type (type_name [(typedef_name U)] -)) []) - -)])")
     t |> equal(decls("int typedef U; U x;"), "(decl 0 [(spec int) (spec typedef)] [(init_decl (d_name U) - -)]) (decl 0 [(typedef_name U)] [(init_decl (d_name x) - -)])")
-    t |> equal(decls("int *f(a);"), "error: t.c:1:8: an identifier list outside a function definition is not parsed")
+    t |> equal(decls("int *f(a);"), "error: t.c:1:8: a parameter list without types is only allowed in a function definition")
     t |> equal(decls("_Static_assert 1);"), "error: t.c:1:16: expected '(', got '1'")
     t |> equal(decls("int x __asm__ \"s\");"), "error: t.c:1:15: expected '(', got '\"s\"'")
     t |> equal(decls("int a, __attribute__((x)) __attribute__((y)) b __attribute__((z));"),

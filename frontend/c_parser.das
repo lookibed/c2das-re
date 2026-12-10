@@ -2011,6 +2011,9 @@ def private init_declarator(var p : CParser; d, before : int) : int {
 //! clang's error at a parameter whose specifiers are attributes only and whose declarator is empty
 let MISSING_PARAM = "expected parameter declarator"
 
+//! clang's error at an old-style identifier list's first name outside a function definition (C11 6.7.6.3p3)
+let PARAM_LIST_WITHOUT_TYPES = "a parameter list without types is only allowed in a function definition"
+
 //! clang's error at the name of a declarator whose specifiers hold no type specifier (C99 6.7.2p2).
 let IMPLICIT_INT = "type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"
 
@@ -2142,13 +2145,13 @@ def private starts_definition(p : CParser; d, id : int; binding : CBinding) : bo
     return k == int(CTok.LBRACE) || (ids == f && k != int(CTok.SEMI) && k != int(CTok.COMMA) && k != int(CTok.ASSIGN) && !closes_at_end(p, CTok.SEMI))
 }
 
-//! the refusal of an old-style identifier list in declarator `d`, anywhere but a definition's own
-//! function declarator, which `starts_definition` takes first; true when it refused
+//! clang's error at an old-style identifier list in declarator `d`, anywhere but a definition's own
+//! function declarator, which `starts_definition` takes first; true when it stopped
 def private identifier_list_refused(var p : CParser; d : int) : bool {
     let ids = identifier_list_in(p.ast, d)
     return false if (ids < 0 || p.failed)
     p.pos = p.ast.nodes[p.ast.nodes[ids].b].tok
-    refuse(p, "an identifier list outside a function definition")
+    stop(p, PARAM_LIST_WITHOUT_TYPES)
     return true
 }
 
@@ -2345,7 +2348,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
 //! init-declarators, each name bound in the innermost scope right after its declarator - as a
 //! typedef name under `typedef`, else as an ordinary identifier - so its own initializer sees it.
 //! A `_Static_assert` is a declaration too. A function definition has no place here, and an
-//! identifier list outside one is refused.
+//! identifier list outside one is clang's error.
 def c_declaration(var p : CParser) : int => declaration(p, CPlace.BLOCK, -1)
 
 //! the annotation of a pragma at the cursor (`CAnnot`), `none` for any other token

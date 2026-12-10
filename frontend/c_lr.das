@@ -2820,11 +2820,11 @@ def c_lr_tag(var cp : CParser; kind : CNode; head : int4; body : int2; after : i
 }
 
 //! A member declarator over declarator `d` (-1 for an unnamed bit-field) at token `at`, its width
-//! and attributes; -1 with the RD parser's refusal of an identifier list in `d`.
+//! and attributes; -1 with clang's error at an identifier list in `d`, as the RD parser gives it.
 def c_lr_member(var cp : CParser; at, d, width : int; attrs : int2) : int {
     let ids = d >= 0 ? c_lr_identifier_list(cp, d) : -1
     if (ids >= 0) {
-        c_lr_refuse(cp, cp.ast.nodes[cp.ast.nodes[ids].b].tok, "an identifier list outside a function definition is not parsed")
+        c_lr_fail(cp, cp.ast.nodes[cp.ast.nodes[ids].b].tok, PARAM_LIST_WITHOUT_TYPES)
         return -1
     }
     return c_lr_node(cp, CNode.MEMBER_DECLARATOR, at, 0, d, width, attrs.x)
@@ -3072,7 +3072,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         clang = "expected a type"
     } elif (p.lexer.idlist_at >= 0) {
         let at = p.lexer.cp.unit.toks[p.lexer.idlist_at]
-        return BisonAnswer(text = "an identifier list outside a function definition is not parsed", line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
+        return BisonAnswer(text = PARAM_LIST_WITHOUT_TYPES, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
     } elif (key_exists(names, "SEMI")) {
         what = "';'"
     } elif (length(names) == 1 && key_exists(names, "STRING_LITERAL")) {
@@ -3188,7 +3188,7 @@ def c_lr_error_token(lx : CLrLexer; err : string) : int {
     return old_style_bad_byte(lx, lx.tok.index).at if (old_style_bad_due(lx))
     return lx.nest[length(lx.nest) - 1].at if (ends_with(err, MISSING_PARAM) && missing_param_at(lx, held_token(lx)))
     return lx.cp.last if (lx.at_end)
-    return lx.idlist_at if (lx.idlist_at >= 0 && ends_with(err, "an identifier list outside a function definition is not parsed"))
+    return lx.idlist_at if (lx.idlist_at >= 0 && ends_with(err, PARAM_LIST_WITHOUT_TYPES))
     return min(lx.tok.index, lx.cp.last)
 }
 
@@ -3342,7 +3342,7 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
         c_lr_refuse(lx.cp, lx.tok.index, "a nested function definition is not parsed")
         return -1
     } elif (ids >= 0 && !(shape && top.file && (body || old_style))) {
-        c_lr_refuse(lx.cp, lx.cp.ast.nodes[lx.cp.ast.nodes[ids].b].tok, "an identifier list outside a function definition is not parsed")
+        c_lr_fail(lx.cp, lx.cp.ast.nodes[lx.cp.ast.nodes[ids].b].tok, PARAM_LIST_WITHOUT_TYPES)
         return -1
     } elif (body && !(shape && top.file)) {
         c_lr_fail(lx.cp, lx.tok.index, "expected ';', got '\{'")
@@ -3655,7 +3655,7 @@ def private param_declarator_error(lx : CLrLexer) : string {
 def private old_style_declarator(var lx : CLrLexer; d, asm_name, attrs : int) : int {
     let ids = c_lr_identifier_list(lx.cp, d)
     if (ids >= 0) {
-        c_lr_refuse(lx.cp, lx.cp.ast.nodes[lx.cp.ast.nodes[ids].b].tok, "an identifier list outside a function definition is not parsed")
+        c_lr_fail(lx.cp, lx.cp.ast.nodes[lx.cp.ast.nodes[ids].b].tok, PARAM_LIST_WITHOUT_TYPES)
         return -1
     } elif (asm_name >= 0) {
         c_lr_fail(lx.cp, lx.cp.ast.nodes[asm_name].tok, "expected ';', got '{c_spelling(lx.cp.unit, lx.cp.ast.nodes[asm_name].tok)}'")

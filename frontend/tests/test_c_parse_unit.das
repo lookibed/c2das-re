@@ -172,7 +172,7 @@ def test_malformed_records(t : T?) {
         t |> equal(unit(c._0), "error: {c._1}", c._0)
     }
     t |> success(!starts_with(unit("struct S \{ const; \};"), "error"), unit("struct S \{ const; \};"))
-    t |> equal(unit("struct S \{ int (*fp)(a); \};"), "error: t.c:1:22: an identifier list outside a function definition is not parsed")
+    t |> equal(unit("struct S \{ int (*fp)(a); \};"), "error: t.c:1:22: a parameter list without types is only allowed in a function definition")
     t |> equal(unit("struct S \{ __attribute__((packed)) x; \};"), "error: t.c:1:36: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
     t |> success(!starts_with(unit("struct S \{ __attribute__((unused)) const; \};"), "error"), unit("struct S \{ __attribute__((unused)) const; \};"))
     // clang 22.1.8: a member list with no type specifier reads as a declaration's - unknown type name, implicit int
@@ -282,8 +282,8 @@ def test_malformed_definitions(t : T?) {
         t |> equal(unit(c._0), "error: {c._1}", c._0)
     }
     t |> equal(unit("int f(a) int a; __attribute__((x)) \{\}"), "error: t.c:1:36: expected a declarator, got '\{'")
-    t |> equal(unit("int (*f(int a))(b) \{\}"), "error: t.c:1:17: an identifier list outside a function definition is not parsed")
-    t |> equal(unit("int f(a) int g(b); \{\}"), "error: t.c:1:16: an identifier list outside a function definition is not parsed")
+    t |> equal(unit("int (*f(int a))(b) \{\}"), "error: t.c:1:17: a parameter list without types is only allowed in a function definition")
+    t |> equal(unit("int f(a) int g(b); \{\}"), "error: t.c:1:16: a parameter list without types is only allowed in a function definition")
 }
 
 [test(description = "file-scope forms: `;` alone, `__extension__` before a declaration and alone, `_Static_assert`, a declaration of attributes alone, an empty unit; a file-scope asm is refused after its string literal is read, a wide or Unicode one clang's error, a concatenation of two prefixes clang's error; a declaration with no type specifier still is (clang 22 -fsyntax-only)")]
@@ -312,7 +312,7 @@ def test_file_scope(t : T?) {
     t |> equal(unit("__attribute__((x)) x;"), "error: t.c:1:20: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
     t |> equal(unit("__attribute__((unused)) const;"), "(decl 0 [(attribute __attribute__((unused))) (spec const)] [])")
     for (text in fixed_array("int f(a);", "int f(a), g;", "int f(a) = 0;")) {
-        t |> equal(unit(text), "error: t.c:1:7: an identifier list outside a function definition is not parsed", text)
+        t |> equal(unit(text), "error: t.c:1:7: a parameter list without types is only allowed in a function definition", text)
     }
     t |> equal(unit("int x; \}"), "error: t.c:1:8: expected a declaration, got '\}'")
     var p : CParser
