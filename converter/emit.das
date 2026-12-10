@@ -1391,9 +1391,10 @@ def private hold_right(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc; 
 
 // whether the right side of assignment `x` acts and its order against an operand its target reads
 // or steps (`target_operands`) shows: its effects may change the operand, or the operand's effects
-// may change what it reads, or both read volatile objects. A read, a step or an assignment of a
-// local `unaddressed_local` names that the other side does not write counts as no operand: das
-// reads a target itself (`y` of `y += f()`) after its right side on every tier
+// may change what it reads. A read, a step or an assignment of a local `unaddressed_local` names
+// that the other side does not write counts as no operand, and so does a volatile read the right
+// side reads again (`*vbp = *vbp + y`: C makes both loads in either order): das reads a target
+// itself (`y` of `y += f()`) after its right side on every tier
 def private right_first(em : Emitter; tu : CirTu; x : CirExpr) : bool {
     if (!acts(x.b)) {
         return false
@@ -1404,7 +1405,7 @@ def private right_first(em : Emitter; tu : CirTu; x : CirExpr) : bool {
         var right_writes, operand_writes : table<string>
         let changed = local_writes(em, x.b, right_writes) ? names_any(o, right_writes) : !unchanged_by(em, tu, o, x.b) && !local_step(em, tu, o, x.b)
         let changes = acts(o) && (local_writes(em, o, operand_writes) ? names_any(x.b, operand_writes) : !unchanged_by(em, tu, x.b, o))
-        if (changed || changes || (reads_volatile(o) && reads_volatile(x.b))) {
+        if (changed || changes) {
             return true
         }
     }
