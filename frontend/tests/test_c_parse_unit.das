@@ -928,6 +928,8 @@ def test_bad_byte_site_texts(t : T?) {
         ("union @ \{ int a; \} u;\n", "main.c:1:1: declaration of anonymous union must be a definition"),
         ("enum @ \{ A \} e;\n", "main.c:1:6: expected identifier or '\{'"),
         ("void f(int (@));\n", "main.c:1:13: expected ')'"),
+        ("void f(int (__attribute__((unused)) @));\n", "main.c:1:37: expected ')'"),
+        ("int n = sizeof(int (__attribute__((unused)) @));\n", "main.c:1:45: expected ')'"),
         ("int a = sizeof(int (@));\n", "main.c:1:21: expected ')'"),
         ("void f(int (*)(@));\n", "main.c:1:16: expected parameter declarator"))
     for (c in cases) {

@@ -1163,7 +1163,9 @@ def private keep_prototype_scope(var p : CParser; f : int) {
 }
 
 //! a function declarator's parameters, in a prototype scope of their own, into node `f`; in a
-//! named declarator an identifier no typedef binds opens an old-style identifier list
+//! named declarator an identifier no typedef binds opens an old-style identifier list; the attributes
+//! right after the `(` that starts an either or abstract declarator change no answer at the first
+//! parameter, as clang reads them as the `(`'s before deciding
 [arch(at="ARCHITECTURE_PARSER.md#c-type-names")]
 def private parameters(var p : CParser; f : int; mode : CDeclarator) {
     var list = CList()
@@ -1186,7 +1188,11 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
             let at = p.pos
             var typed = false
             let specs = specifiers(p, CSpecifiers.PARAMETER, typed)
-            if (specs < 0) {
+            let lead = specs >= 0 && !typed && list.head < 0 && p.ast.nodes[f].a < 0 && attributes_only(p.ast, specs)
+            if (lead && kind(p) == int(CTok.ELLIPSIS)) {
+                stop(p, "ISO C requires a named parameter before '...'")
+                break
+            } elif (specs < 0 || lead) {
                 fail(p, "a parameter declaration", "expected parameter declarator")
                 break
             } elif (!typed && kind(p) == int(CTok.UNKNOWN)) {

@@ -310,7 +310,16 @@ def test_malformed(t : T?) {
         ("_Static_assert(1, 2);", "t.c:1:19: expected a string literal, got '2'"),
         ("_Static_assert(1", "t.c:1:17: expected ')', got end of input"),
         ("_Static_assert(1, \"m\")", "t.c:1:23: expected ';', got end of input"),
-        ("long long long x;", "t.c:1:11: expected a type specifier that combines with those before it, got 'long'"))
+        ("long long long x;", "t.c:1:11: expected a type specifier that combines with those before it, got 'long'"),
+        ("int n = sizeof(int (__attribute__((unused)) x));", "t.c:1:45: expected a parameter declaration, got 'x'"),
+        ("int n = sizeof(int (__attribute__((unused)) x[2]));", "t.c:1:45: expected a parameter declaration, got 'x'"),
+        ("int n = sizeof(int (__attribute__((unused)) foo bar));", "t.c:1:45: expected a parameter declaration, got 'foo'"),
+        ("void f(int (__attribute__((unused)) ,));", "t.c:1:37: expected a parameter declaration, got ','"),
+        ("void f(int (__attribute__((unused))));", "t.c:1:36: expected a parameter declaration, got ')'"),
+        ("void f(int (__attribute__((unused)) ;));", "t.c:1:37: expected a parameter declaration, got ';'"),
+        ("void f(int (__attribute__((unused)) = 1));", "t.c:1:37: expected a parameter declaration, got '='"),
+        ("void f(int (__attribute__((unused)) ...));", "t.c:1:37: ISO C requires a named parameter before '...'"),
+        ("void f(int (__attribute__((unused))", "t.c:1:36: expected a parameter declaration, got end of input"))
     for (c in cases) {
         t |> equal(decls(c._0), "error: {c._1}", c._0)
     }
