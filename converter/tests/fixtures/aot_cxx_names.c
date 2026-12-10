@@ -2,7 +2,8 @@
    enums (converter/ARCHITECTURE_EMITTER.md): a record, a typedef'd record and an enum of such a name, beside
    a function, a global and an enumerator of the same names and an ordinary record that keep theirs;
    a record named like a das type's C++ spelling beside its feature (`TDim` with an array field, `Func`
-   with a function-pointer field), like a module (`printf`) or like a das annotation (`init`, `hint`,
+   with a function-pointer field), like a module (`printf`, `llvm_env` beside a volatile, which requires c_volatile and through it
+   daslib's tune and dasLLVM's llvm_env), like the file's own AOT context (`ctx_aot_cxx_names`) or like a das annotation (`init`, `hint`,
    `variadic`) */
 #include <stdio.h>
 
@@ -18,6 +19,9 @@ struct printf { int width; };
 struct init { int v; };
 struct hint { int v; };
 struct variadic { int v; };
+struct llvm_env { int a; int b; };
+struct ctx_aot_cxx_names { int a; };
+struct holder { struct ordinary o; struct ctx_aot_cxx_names c; };
 
 static int triple(int x) { return 3 * x; }
 
@@ -46,5 +50,9 @@ int main(void) {
     struct hint h = {9};
     struct variadic va = {10};
     printf("%d %d %d %d %d %d\n", d.cells[2], f.apply(4), w.width, i.v, h.v, va.v);
+    volatile int vol = 11;
+    struct llvm_env le = {vol, 12};
+    struct holder ho = {{13}, {14}};
+    printf("%d %d %d %d\n", le.a, le.b, ho.o.v, ho.c.a);
     return 0;
 }

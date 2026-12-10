@@ -7,6 +7,7 @@ require daslib/rtti
 require math
 require ../emit.das
 require ../cir.das
+require daslib/ast
 
 //! The tables of `emit.das` (`AOT_CXX_CONTEXT_NAMES`, `AOT_CXX_TYPE_NAMES`, `AOT_CXX_MODULE_NAMES`) are
 //! re-derived here from daslang's AOT generator under DASLANG_ROOT, so a pin whose writers spell a
@@ -20,7 +21,8 @@ require ../cir.das
 //! The type spellings: for each das type a converted program holds (`EMITTED_SCALARS`,
 //! `EMITTED_CONSTRUCTORS`), its C++ spelling per `aot_cpp.das` `type_cpp_names` / `describeCppTypeEx`;
 //! the table holds no other name. The module names: every c_runtime module, and the emitter's own `require`
-//! pieces outside c_runtime.
+//! pieces outside c_runtime, and every module those require in turn (a compiled stub's closure);
+//! a literal after a taken one and a `+` is taken too.
 
 let private CXX_KEYWORDS <- {"alignas", "alignof", "and", "auto", "bool", "break", "case", "catch", "char", "class", "const", "constexpr", "continue", "decltype", "default", "define", "delete", "do", "double", "else", "endif", "enum", "explicit", "extern", "false", "float", "for", "friend", "goto", "if", "ifdef", "ifndef", "include", "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "not", "nullptr", "offsetof", "operator", "or", "pragma", "private", "protected", "public", "return", "short", "signed", "sizeof", "static", "static_assert", "struct", "switch", "template", "this", "throw", "true", "try", "typedef", "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "while"}
 
@@ -63,13 +65,17 @@ def private literal_end(d : array<uint8> const# implicit; at : int) : int {
 def private literals(src : string; key : string = "") : array<string> {
     var out : array<string>
     peek_data(src) $(d) {
+        // the end of the last literal taken: a literal after it and a `+` continues it
+        var taken_end = -1
         var i = 0
         while (i < length(d)) {
             let c = int(d[i])
             if (c == '"') {
                 let e = literal_end(d, i)
-                if (empty(key) || ends_with(strip_right(slice(d, max(0, i - 60), i)), key) || (key == "write(" && write_argument(slice(d, max(0, i - 60), i)))) {
+                let continued = taken_end >= 0 && strip(slice(d, taken_end, i)) == "+"
+                if (empty(key) || continued || ends_with(strip_right(slice(d, max(0, i - 60), i)), key) || (key == "write(" && write_argument(slice(d, max(0, i - 60), i)))) {
                     out |> push(slice(d, i + 1, min(e, length(d))))
+                    taken_end = e + 1
                 }
                 i = e + 1
             } elif (c == '/' && i + 1 < length(d) && int(d[i + 1]) == '/') {
@@ -248,25 +254,84 @@ def type_identifiers : table<string> {
     return <- ids
 }
 
-//! Every module a converted program can require, by its C++ namespace name.
-def module_identifiers : table<string> {
-    var ids : table<string>
+// the modules the emitter can write a `require` of: every c_runtime module, and each module named
+// after `piece = ` or `requires |> insert(` in `emit.das` outside c_runtime (`crt`, `math`)
+def private requirable : array<string> {
+    var out : array<string>
     dir("c_runtime/c_runtime") $(name) {
         if (name |> ends_with(".das")) {
-            for (ln in split(fread(path_join("c_runtime/c_runtime", name)), "\n")) {
-                if (ln |> starts_with("module ")) {
-                    ids |> insert(split(slice(ln, 7), " ")[0])
-                }
+            out |> push("c_runtime/{slice(name, 0, length(name) - 4)}")
+        }
+    }
+    let emit = fread("converter/emit.das")
+    for (key in ["piece =", "requires |> insert("]) {
+        for (lit in literals(emit, key)) {
+            if (!empty(lit) && find(lit, "/") < 0 && find(lit, "\{") < 0 && !has_value(out, lit)) {
+                out |> push(lit)
             }
         }
     }
-    for (lit in literals(fread("converter/emit.das"))) {
-        if (!empty(lit) && is_alpha(first_character(lit)) && get_module(lit) != null) {
-            ids |> insert(lit)
+    sort(out)
+    return <- out
+}
+
+//! The modules a converted program can load, by C++ namespace (`$` is `_builtin_`), and the
+//! annotations of those it sees: a stub requiring every module the emitter can write is compiled,
+//! and the require closure is walked from it; a module is seen through direct and public requires.
+def program_modules(var modules : table<string>; var annotations : table<string>) : string {
+    var dir_error : string
+    let at = create_temp_directory("c2das_aot_modules", dir_error)
+    if (!empty(dir_error)) {
+        return dir_error
+    }
+    let stub = path_join(at, "aot_modules_stub.das")
+    fwrite(stub, "options gen2\n" + join([for (name in requirable()); "require {name}\n"], "") + "\n[export]\ndef main \{\n\}\n")
+    var error = ""
+    var inscope access <- make_file_access("")
+    using() $(var mg : ModuleGroup) {
+        using() $(var cop : CodeOfPolicies) {
+            compile_file(stub, access, unsafe(addr(mg)), cop) $(ok; var program : smart_ptr<Program>; issues) {
+                if (!ok) {
+                    error = "the stub does not compile: {issues}"
+                    return
+                }
+                walk_requires(get_this_module(program), modules, annotations)
+            }
         }
     }
-    ids |> insert("_builtin_")
-    return <- ids
+    rmdir_rec(at)
+    return error
+}
+
+// the closure of `root`'s requires into `modules`; the annotations of `$`, of `root`'s direct requires
+// and of every module reached through public requires from them into `annotations`
+def private walk_requires(root : Module?; var modules : table<string>; var annotations : table<string>) {
+    var queue : array<tuple<m : Module?; seen : bool>>
+    queue |> push((m = get_module("$"), seen = true))
+    module_for_each_dependency(root) $(dep; _pub) {
+        queue |> push((m = dep, seen = true))
+    }
+    var visited : table<string; bool>
+    var i = 0
+    while (i < length(queue)) {
+        var m = queue[i].m
+        let seen = queue[i].seen || m.moduleFlags.visibleEverywhere
+        i++
+        let name = "{m.name}"
+        if (key_exists(visited, name) && ((visited?[name] ?? false) || !seen)) {
+            continue
+        }
+        visited[name] = seen
+        modules |> insert(name == "$" ? "_builtin_" : name)
+        if (seen) {
+            module_for_each_annotation(m) $(ann) {
+                annotations |> insert("{ann.name}")
+            }
+        }
+        module_for_each_dependency(m) $(dep; pub) {
+            queue |> push((m = dep, seen = seen && pub))
+        }
+    }
 }
 
 // the names of `found` that neither `table` nor `declared` holds, sorted
@@ -308,6 +373,8 @@ def test_aot_cxx_tables(t : T?) {
         let found <- context_identifiers()
         t |> success(length(found) > 40, "the extraction reads the writers: {length(found)} names")
         t |> equal(join(missing(found, every_table(), DECLARED_NAMES), " "), "")
+        let none : table<string>
+        t |> equal(join(missing(AOT_CXX_CONTEXT_NAMES, found, none), " "), "")
     }
     t |> run("every name a das type's C++ spelling writes is in AOT_CXX_TYPE_NAMES") @(t : T?) {
         let found <- type_identifiers()
@@ -322,35 +389,27 @@ def test_aot_cxx_tables(t : T?) {
         }
         t |> equal(join(missing(found, AOT_CXX_TYPE_NAMES, keywords), " "), "")
     }
-    t |> run("every module a converted program can require is in AOT_CXX_MODULE_NAMES") @(t : T?) {
-        let found <- module_identifiers()
-        t |> success(key_exists(found, "variadic") && key_exists(found, "crt"), "the extraction reads the modules")
+    t |> run("AOT_CXX_MODULE_NAMES is the require closure of every module a converted program can require, and DAS_VISIBLE_ANNOTATIONS the annotations it sees") @(t : T?) {
+        var modules, annotations : table<string>
+        t |> equal(program_modules(modules, annotations), "")
+        t |> success(key_exists(modules, "llvm_env") && key_exists(modules, "variadic") && key_exists(modules, "crt"), "the walk reaches c_volatile's tune and its llvm_env")
         let none : table<string>
-        t |> equal(join(missing(found, AOT_CXX_MODULE_NAMES, none), " "), "")
+        t |> equal(join(missing(modules, AOT_CXX_MODULE_NAMES, none), " "), "")
+        t |> equal(join(missing(AOT_CXX_MODULE_NAMES, modules, none), " "), "")
+        t |> equal(join(missing(annotations, DAS_VISIBLE_ANNOTATIONS, none), " "), "")
+        t |> equal(join(missing(DAS_VISIBLE_ANNOTATIONS, annotations, none), " "), "")
+        for (name in ["init", "export", "hint", "variadic"]) {
+            t |> success(key_exists(annotations, name), name)
+        }
+        for (name in ["macro", "tag_function", "function_macro"]) {
+            t |> success(!key_exists(annotations, name), "`{name}` is not seen by a converted program")
+        }
     }
     t |> run("a name dropped from each table is the one name the check reports") @(t : T?) {
         dropped_one(t, context_identifiers(), "pair")
         dropped_one(t, type_identifiers(), "TDim")
-        dropped_one(t, module_identifiers(), "printf")
-    }
-    t |> run("the annotation walk holds the builtin and c_runtime structure and function annotations, no handled type") @(t : T?) {
-        let names <- annotation_names()
-        for (name in ["export", "init", "hint", "unsafe_deref", "variadic"]) {
-            t |> success(key_exists(names, name), name)
-        }
-        // a handled type's annotation (`Stream`) is no structure or function annotation: a record keeps its name
-        t |> success(!key_exists(names, "Stream"), "Stream")
-        var declared : array<string>
-        dir("c_runtime/c_runtime") $(file) {
-            for (ln in split(fread(path_join("c_runtime/c_runtime", file)), "\n")) {
-                for (kind in ["[structure_macro(name = \"", "[function_macro(name = \""]) {
-                    if (ln |> starts_with(kind)) {
-                        declared |> push(slice(ln, length(kind), find(ln, "\"", length(kind))))
-                    }
-                }
-            }
-        }
-        sort(declared)
-        t |> equal(join(declared, " "), join(C_RUNTIME_ANNOTATIONS, " "))
+        var modules, annotations : table<string>
+        program_modules(modules, annotations)
+        dropped_one(t, modules, "printf")
     }
 }

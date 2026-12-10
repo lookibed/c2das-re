@@ -248,6 +248,9 @@ struct SharedDefs {
 //! options, the layout memo, and the scoping facts `unshadow_locals` finds.
 struct EmitProgram {
     functions : table<string>
+    // the C++ namespaces the AOT tier gives the program: each das module's name and `ctx_<module>`,
+    // `ctx_<stem>` for a one-file conversion; a record or enum of one of these names takes `_c_`
+    namespace_names : table<string>
     // the function type of each function the program defines, by name: a reference whose type
     // differs (an unprototyped declaration's) is reinterpreted (`function_value`)
     function_types : table<string; int>
@@ -736,7 +739,7 @@ def private check_reserved_tags(var em : Emitter; tu : CirTu) {
     var sorted <- [for (name in keys(tags)); name]
     sort(sorted)
     for (name in sorted) {
-        let renamed = tag_reserved(name) ? "_c_{name}" : reserved_rename(name)
+        let renamed = tag_reserved(em, name) ? "_c_{name}" : reserved_rename(name)
         if (renamed != name && key_exists(tags, renamed)) {
             fail(em, "C record or enum names `{name}` and `{renamed}` are both `{renamed}` in das, which reserves `{name}`; not lowered", CirLoc(file = tu.tu))
             return
@@ -932,40 +935,34 @@ let AOT_CXX_CONTEXT_NAMES <- {"AotFactory", "AotFunction", "AotLibrary", "AotLis
 
 let AOT_CXX_TYPE_NAMES <- {"Func", "TArray", "TDim", "TTuple", "TVariant", "int16_t", "int32_t", "int64_t", "int8_t", "uint16_t", "uint32_t", "uint64_t", "uint8_t", "vec4f"}
 
-let AOT_CXX_MODULE_NAMES <- {"_builtin_", "c_args", "c_bitfields", "c_bounds", "c_builtins", "c_do_while", "c_exit", "c_function", "c_jit_build", "c_macro", "c_signal", "c_sort", "c_storage", "c_switch", "c_union", "c_volatile", "c_volatile_jit", "crt", "cstr", "cstr_array", "enum_from_int", "int_of", "log", "math", "printf", "scanf", "setjmp", "variadic"}
+let AOT_CXX_MODULE_NAMES <- {"_builtin_", "algorithm", "apply", "array_boost", "ast", "ast_boost", "ast_core", "bitfield_boost", "bitfield_trait", "c_args", "c_bitfields", "c_bounds", "c_builtins", "c_do_while", "c_exit", "c_function", "c_jit_build", "c_macro", "c_signal", "c_sort", "c_storage", "c_switch", "c_union", "c_volatile", "c_volatile_jit", "clargs", "cmp", "command_line", "constant_expression", "contracts", "crt", "cstr", "cstr_array", "dasbind", "defer", "enum_from_int", "enum_trait", "env_registry", "fio", "fio_core", "int_of", "ir_dsl", "is_local", "jit", "json", "json_boost", "llvm_boost", "llvm_code", "llvm_code_shell", "llvm_cpu_class", "llvm_dll_utils", "llvm_dsl", "llvm_enum", "llvm_env", "llvm_func", "llvm_host", "llvm_jit_cli", "llvm_jit_code", "llvm_jit_common", "llvm_jit_intrin", "llvm_jit_plan", "llvm_jit_runtime", "llvm_jit_sweep", "llvm_struct", "llvm_targets", "llvm_tune", "macro_boost", "match", "match_solver", "math", "math_bits", "math_boost", "option", "printf", "quote", "result", "rtti", "rtti_core", "safe_addr", "scanf", "setjmp", "static_let", "strings", "strings_boost", "templates", "templates_boost", "tty", "tune", "typemacro_boost", "utf8_utils", "variadic"}
 
-//! The structure and function annotations c_runtime's modules declare, which the converter does not load.
-let C_RUNTIME_ANNOTATIONS <- ["c_bitfields", "c_function", "c_macro", "c_union", "variadic"]
+//! The annotations a converted program sees: those of builtin `$` and of every module it can
+//! require directly or through a public require (`converter/tests/test_aot_cxx_sources.das` derives
+//! them); das reads a record of one of these names in `type<name>` as ambiguous with the annotation.
+let DAS_VISIBLE_ANNOTATIONS <- {"HashBuilder", "_macro", "alias_cmres", "arch", "builtin_array_sort", "builtin_array_sort_noinline", "c_bitfields", "c_function", "c_macro", "c_union", "clock", "clone", "cold_path", "comment", "cpp_layout", "das_string", "dasvector`das_string", "dasvector`float3x3", "dasvector`float3x4", "dasvector`float4x4", "dasvector`pair`uint`uint", "dasvector`uint8", "deprecated", "expect_any_vector", "expect_dim", "expect_ref", "export", "finalize", "float3x3", "float3x4", "float4x4", "generic", "hint", "hot_path", "hybrid", "init", "inline", "jit", "local_only", "macro_function", "macro_interface", "marker", "never_alias_cmres", "never_fast_math", "never_inline", "no_alloc", "no_aot", "no_capture_string", "no_default_initializer", "no_env", "no_io", "no_jit", "no_lint", "nodiscard", "persistent", "pinvoke", "run", "safe_when_uninitialized", "sideeffects", "temp_string_result", "type_function", "unsafe_deref", "unsafe_heap_collect", "unsafe_operation", "unsafe_outside_of_for", "unsafe_when_not_clone_array", "unused_argument", "variadic"}
 
-//! The names of the structure and function annotations of every registered module (`export`,
-//! `init`, `hint`, ...) and of c_runtime's: das reads a record of one of these names in `type<name>` as the annotation and
-//! refuses it.
-def annotation_names : table<string> {
-    var names : table<string>
-    for (name in C_RUNTIME_ANNOTATIONS) {
-        names |> insert(name)
-    }
-    program_for_each_registered_module() $(mod) {
-        module_for_each_annotation(mod) $(ann) {
-            if (ann.isStructureAnnotation || ann.isFunctionAnnotation) {
-                names |> insert("{ann.name}")
+// `name` spelled as a C++ identifier, as daslang's AOT names a context after a file stem
+def private cpp_ident(name : string) : string {
+    return build_string() $(w) {
+        peek_data(name) $(d) {
+            for (c in d) {
+                w |> write_char(is_alnum(int(c)) ? int(c) : '_')
             }
         }
     }
-    return <- names
 }
 
-let private ANNOTATION_NAMES <- annotation_names()
-
-// a tagged type keeps its C name, `_c_` before one the AOT context spells (`AOT_CXX_*_NAMES`) or
-// an annotation's (`ANNOTATION_NAMES`); an unnamed one is named by its type slot
+// a tagged type keeps its C name, `_c_` before one the AOT context spells (`AOT_CXX_*_NAMES`), one
+// of the program's own namespaces or an annotation's (`DAS_VISIBLE_ANNOTATIONS`); an unnamed one is
+// named by its type slot
 def private tag_name(em : Emitter; tu : CirTu; t : int) : string {
     let name = tu.types[t].name
-    return empty(name) ? "anon_{t}" : tag_reserved(name) ? "_c_{name}" : das_name(em, name)
+    return empty(name) ? "anon_{t}" : tag_reserved(em, name) ? "_c_{name}" : das_name(em, name)
 }
 
-def private tag_reserved(name : string) : bool =>
-    key_exists(AOT_CXX_CONTEXT_NAMES, name) || key_exists(AOT_CXX_TYPE_NAMES, name) || key_exists(AOT_CXX_MODULE_NAMES, name) || key_exists(ANNOTATION_NAMES, name)
+def private tag_reserved(em : Emitter; name : string) : bool =>
+    key_exists(AOT_CXX_CONTEXT_NAMES, name) || key_exists(AOT_CXX_TYPE_NAMES, name) || key_exists(AOT_CXX_MODULE_NAMES, name) || key_exists(DAS_VISIBLE_ANNOTATIONS, name) || key_exists(em.prog.namespace_names, name)
 
 // a field by index; a record libclang never saw defined (size -1) has none, and a member of
 // one is the dumper's error to raise, so here it is a fault
@@ -10999,6 +10996,7 @@ def private emit_module_body(var em : Emitter; tu : CirTu) {
 //! `Emitter` the caller holds (about 6 KiB: on the heap where the caller runs under das's default
 //! stack).
 def emit_tu(var em : Emitter; var tu : CirTu; side : Sidecar) {
+    em.prog.namespace_names |> insert("ctx_{cpp_ident(file_stem(tu.tu))}")
     em.whole = true
     prepare_program(em, tu, side)
     emit_module_body(em, tu)
@@ -11298,6 +11296,10 @@ def emit_program(var tu : CirTu; side : Sidecar; plan : LayoutPlan; owners : arr
     }
     plan_shared_macros(*first, tu, plan, owners)
     var prog <- first.prog
+    for (mod in plan.modules) {
+        prog.namespace_names |> insert(mod.name)
+        prog.namespace_names |> insert("ctx_{cpp_ident(mod.name)}")
+    }
     unsafe {
         delete first
     }
