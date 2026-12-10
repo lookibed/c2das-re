@@ -931,7 +931,9 @@ def test_bad_byte_site_texts(t : T?) {
         ("void f(int (__attribute__((unused)) @));\n", "main.c:1:37: expected ')'"),
         ("int n = sizeof(int (__attribute__((unused)) @));\n", "main.c:1:45: expected ')'"),
         ("int a = sizeof(int (@));\n", "main.c:1:21: expected ')'"),
-        ("void f(int (*)(@));\n", "main.c:1:16: expected parameter declarator"))
+        ("void f(int (*)(@));\n", "main.c:1:16: expected parameter declarator"),
+        ("void f(int x, __attribute__((unused)) @);\n", "main.c:1:15: expected parameter declarator"),
+        ("void f(__attribute__((unused)) @);\n", "main.c:1:8: expected parameter declarator"))
     for (c in cases) {
         t |> equal(source_error(c._0), c._1, c._0)
     }

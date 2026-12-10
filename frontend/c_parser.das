@@ -1193,16 +1193,20 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
                 stop(p, "ISO C requires a named parameter before '...'")
                 break
             } elif (specs < 0 || lead) {
-                fail(p, "a parameter declaration", "expected parameter declarator")
+                fail(p, "a parameter declaration", MISSING_PARAM)
                 break
             } elif (!typed && kind(p) == int(CTok.UNKNOWN)) {
-                stop(p, IMPLICIT_INT)
+                missing_parameter(p, at, specs)
                 break
             } elif (!typed && kind(p) == int(CTok.IDENTIFIER) && !continues_declarator(kind_at(p, 1))) {
                 stop(p, "unknown type name '{c_spelling(p.unit, p.pos)}'")
                 break
             }
             let d = declarator(p, CDeclarator.EITHER)
+            if (d < 0 && !typed && !p.failed && attributes_only(p.ast, specs)) {
+                missing_parameter(p, at, specs)
+                break
+            }
             redefined(p, d, typed ? c_parameter_redefinition(p, c_declarator_name_tok(p.ast, d)) : "")
             c_declare(p, c_declarator_name(p.ast, d), CBinding.ORDINARY)
             let attrs = attributes(p)
@@ -2004,6 +2008,9 @@ def private init_declarator(var p : CParser; d, before : int) : int {
     return n
 }
 
+//! clang's error at a parameter whose specifiers are attributes only and whose declarator is empty
+let MISSING_PARAM = "expected parameter declarator"
+
 //! clang's error at the name of a declarator whose specifiers hold no type specifier (C99 6.7.2p2).
 let IMPLICIT_INT = "type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"
 
@@ -2051,6 +2058,17 @@ def private implicit_int(var p : CParser; d : int; typed, file, first : bool) : 
 
 // true past clang's implicit-int error for a parameter whose specifiers hold no type specifier, read with its
 // declarator `d` and attributes: at its name, or where an abstract declarator would hold one
+// clang's error for a parameter from token `at` whose specifiers `specs` hold no type specifier and whose
+// declarator is empty: at `at` when the specifiers are attributes only, else implicit int at the cursor
+def private missing_parameter(var p : CParser; at, specs : int) {
+    if (attributes_only(p.ast, specs)) {
+        p.pos = at
+        stop(p, MISSING_PARAM)
+    } else {
+        stop(p, IMPLICIT_INT)
+    }
+}
+
 def private untyped_parameter(var p : CParser; d : int) : bool {
     return false if (p.failed)
     let at = c_declarator_place(p.ast, d, p.pos)
@@ -2098,7 +2116,7 @@ let private FOR_SEMI = "expected ';' in 'for' statement specifier"
 let private FN_BODY = "expected function body after function declarator"
 
 //! the specifier list `specs` holds attributes only
-def private attributes_only(ast : CAst; specs : int) : bool {
+def attributes_only(ast : CAst; specs : int) : bool {
     var at = specs
     while (at >= 0) {
         return false if (ast.nodes[at].kind != CNode.ATTRIBUTE)

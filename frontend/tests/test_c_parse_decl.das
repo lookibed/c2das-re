@@ -319,7 +319,21 @@ def test_malformed(t : T?) {
         ("void f(int (__attribute__((unused)) ;));", "t.c:1:37: expected a parameter declaration, got ';'"),
         ("void f(int (__attribute__((unused)) = 1));", "t.c:1:37: expected a parameter declaration, got '='"),
         ("void f(int (__attribute__((unused)) ...));", "t.c:1:37: ISO C requires a named parameter before '...'"),
-        ("void f(int (__attribute__((unused))", "t.c:1:36: expected a parameter declaration, got end of input"))
+        ("void f(int (__attribute__((unused))", "t.c:1:36: expected a parameter declaration, got end of input"),
+        // clang 22.1.8: a parameter whose specifiers are attributes only and whose declarator is empty
+        ("void f(int x, __attribute__((unused)) ,);", "t.c:1:15: expected parameter declarator"),
+        ("void f(int x, __attribute__((unused)));", "t.c:1:15: expected parameter declarator"),
+        ("void f(__attribute__((unused)));", "t.c:1:8: expected parameter declarator"),
+        ("void f(int x, __attribute__((unused)) ;);", "t.c:1:15: expected parameter declarator"),
+        ("void f(int x, __attribute__((unused)) ...);", "t.c:1:15: expected parameter declarator"),
+        ("void f(int x, __attribute__((unused)) = 1);", "t.c:1:15: expected parameter declarator"),
+        ("void f(int x, __attribute__((unused)) 5);", "t.c:1:15: expected parameter declarator"),
+        ("void f(int x, __attribute__((unused))", "t.c:1:15: expected parameter declarator"),
+        ("void f(__attribute__((unused)) ,int);", "t.c:1:8: expected parameter declarator"),
+        ("void f(__attribute__((unused)) ...);", "t.c:1:8: expected parameter declarator"),
+        ("int n = sizeof(int (*)(__attribute__((unused))));", "t.c:1:24: expected parameter declarator"),
+        ("void f(int (*)(__attribute__((unused)) ,));", "t.c:1:16: expected parameter declarator"),
+        ("void f(int x, __attribute__((unused)) __attribute__((unused)));", "t.c:1:15: expected parameter declarator"))
     for (c in cases) {
         t |> equal(decls(c._0), "error: {c._1}", c._0)
     }

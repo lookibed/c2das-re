@@ -1288,7 +1288,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     }
     rule("untyped_phead", "nots %prec UNTYPED") <| $(s : int4) => s
     rule("param", "untyped_phead") <| $(s : int4) : int {
-        c_lr_untyped_param(p.lexer, -1)
+        c_lr_missing_param(p.lexer, s)
         bison_refuse(p, p.lexer.cp.err)
         return -1
     }

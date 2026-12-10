@@ -701,6 +701,15 @@ def private label_colon_error(lx : CLrLexer; t : int; err : string) : string {
     return err
 }
 
+//! the first token from `t` past the `#pragma pack` annotations there
+def c_lr_pack_end(cp : CParser; t : int) : int {
+    var at = t
+    while (at < cp.last && cp.unit.toks[at].kind == int(CTok.UNKNOWN) && cp.unit.toks[at].annot == CAnnot.pack) {
+        at++
+    }
+    return at
+}
+
 //! The first token of a declaration or parameter whose first specifier is token `t`: the `pack`
 //! pragma annotations right before it, which the RD parser's `specifiers` passed by, are its own -
 //! none before `floor`.
@@ -1196,6 +1205,14 @@ def private combines(var lx : CLrLexer; last, t, k : int) : bool {
     return false
 }
 
+// token `t`, refused or a bad byte, stands right after the top bracket's parameter specifiers, which are attributes
+// only: clang's `expected parameter declarator` at the parameter's first token
+def private missing_param_at(lx : CLrLexer; t : int) : bool {
+    return false if (empty(lx.nest))
+    let top = lx.nest[length(lx.nest) - 1]
+    return top.kind == CLrNest.PARAMS && top.attrs && !top.specs && past_attributes(lx, c_lr_pack_end(lx.cp, top.at)) == t
+}
+
 //! the specifiers of the top bracket ended at token `t` of kind `k`: -3 with its declarator part
 //! begun, or -1 past the RD parser's error there
 def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
@@ -1217,6 +1234,9 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
     } elif ((decl || lx.nest[last].kind == CLrNest.PARAMS) && !lx.nest[last].member && !list_typed(lx, last, t) && k == int(CTok.IDENTIFIER)
             && !continues_declarator(kind_at(lx, t + 1))) {
         stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
+        return -1
+    } elif (k == int(CTok.UNKNOWN) && missing_param_at(lx, t)) {
+        stop_at(lx, lx.nest[last].at, MISSING_PARAM, false)
         return -1
     } elif (!lx.nest[last].member && !list_typed(lx, last, t) && k == int(CTok.UNKNOWN)) {
         stop_at(lx, t, untyped_text(lx.nest[last], decl), false)
@@ -1354,6 +1374,22 @@ def private due_refused(var lx : CLrLexer; t, k : int) : int {
     return k == int(CTok.ELLIPSIS) || k == int(CTok.EOF) ? k : k + UNKNOWN_KIND
 }
 
+// the token past the run of attributes from token `t`, each read to its closing parenthesis
+def private past_attributes(lx : CLrLexer; t : int) : int {
+    var at = t
+    while (at < lx.cp.last && kind_at(lx, at) == int(CTok.ATTRIBUTE)) {
+        at++
+        var depth = 0
+        while (at < lx.cp.last) {
+            let k = kind_at(lx, at)
+            at++
+            depth += k == int(CTok.LPAREN) ? 1 : k == int(CTok.RPAREN) ? -1 : 0
+            break if (depth == 0)
+        }
+    }
+    return at
+}
+
 //! the level of a parameter's `(` at token `t` that an attribute follows, entered by its `eopen` action before
 //! the attribute is scanned and after the grammar entered the levels of the `(`s before it - the RD
 //! parser's group level at the `(`, or its parameter list's at the token after it,
@@ -1361,17 +1397,7 @@ def private due_refused(var lx : CLrLexer; t, k : int) : int {
 def private attributed_level(var lx : CLrLexer; t : int) : bool {
     lx.cp.depth++
     return true if (lx.cp.depth <= C_MAX_DEPTH)
-    var at = t + 1
-    while (at < lx.cp.last && lx.cp.unit.toks[at].kind == int(CTok.ATTRIBUTE)) {
-        at++
-        var depth = 0
-        while (at < lx.cp.last) {
-            let k = lx.cp.unit.toks[at].kind
-            at++
-            depth += k == int(CTok.LPAREN) ? 1 : k == int(CTok.RPAREN) ? -1 : 0
-            break if (depth == 0)
-        }
-    }
+    let at = past_attributes(lx, t + 1)
     let k = kind_at(lx, at)
     let group = (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.UNKNOWN)
         || (k == int(CTok.IDENTIFIER) && c_lr_word(lx, at) == int(CTok.IDENTIFIER)))
@@ -1803,17 +1829,7 @@ def private declaration_due(lx : CLrLexer; t : int) : bool {
     }
     let k = kind_at(lx, at)
     if (k == int(CTok.ATTRIBUTE)) {
-        while (at < lx.cp.last && kind_at(lx, at) == int(CTok.ATTRIBUTE)) {
-            at++
-            var depth = 0
-            while (at < lx.cp.last) {
-                let a = kind_at(lx, at)
-                at++
-                depth += a == int(CTok.LPAREN) ? 1 : a == int(CTok.RPAREN) ? -1 : 0
-                break if (depth == 0)
-            }
-        }
-        return kind_at(lx, at) != int(CTok.SEMI) || kind_at(lx, t) == int(CTok.EXTENSION)
+        return kind_at(lx, past_attributes(lx, at)) != int(CTok.SEMI) || kind_at(lx, t) == int(CTok.EXTENSION)
     }
     return ((k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)) || k == int(CTok.STATIC_ASSERT)
         || (type_start(lx.cp, at) && !(k == int(CTok.IDENTIFIER) && kind_at(lx, at + 1) == int(CTok.COLON))))
@@ -3023,7 +3039,7 @@ def private list_start_words(lx : CLrLexer) : tuple<what : string; clang : strin
         return (what = "a type name", clang = "expected a type")
     }
     let decl = kind == CLrNest.DECL
-    return (what = decl ? "a declaration" : "a parameter declaration", clang = decl ? "expected identifier or '('" : "expected parameter declarator")
+    return (what = decl ? "a declaration" : "a parameter declaration", clang = decl ? "expected identifier or '('" : MISSING_PARAM)
 }
 
 //! The `on_error` hook: in a prefix, the closer its end stands for (`#c-lr-prefix`); else the RD
@@ -3048,6 +3064,10 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     if (!empty(named)) {
         let at = p.lexer.cp.unit.toks[idx - 1]
         return BisonAnswer(text = named, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
+    }
+    if (missing_param_at(p.lexer, idx)) {
+        let at = p.lexer.cp.unit.toks[p.lexer.nest[length(p.lexer.nest) - 1].at]
+        return BisonAnswer(text = MISSING_PARAM, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
     }
     let param_error = param_declarator_error(p.lexer)
     if (!empty(param_error)) {
@@ -3211,7 +3231,8 @@ def c_lr_refused(var lx : CLrLexer; err : string) {
 
 //! The token the RD parser's error stands at when the driver refuses the lookahead: an untyped declarator's
 //! name for clang's implicit-int error, a parameter's name for its implicit-int or redefinition error, the
-//! end of input when the scan met it, the identifier list's first name for its refusal, else the lookahead.
+//! first token of a parameter whose specifiers are attributes only for its missing declarator, the end of
+//! input when the scan met it, the identifier list's first name for its refusal, else the lookahead.
 def c_lr_error_token(lx : CLrLexer; err : string) : int {
     return lx.cp.ast.nodes[lx.untyped_name].tok if (lx.untyped_name >= 0 && ends_with(err, IMPLICIT_INT))
     let named = lx.at_end && !lx.cp.prefix ? old_style_name_at_end(lx, lx.cp.last) : ""
@@ -3219,6 +3240,7 @@ def c_lr_error_token(lx : CLrLexer; err : string) : int {
     let param_error = param_declarator_error(lx)
     let name = empty(param_error) ? -1 : lx.nest[length(lx.nest) - 1].name
     return name if (name >= 0 && err == "{c_where(lx.cp.unit, name)}: {param_error}")
+    return lx.nest[length(lx.nest) - 1].at if (ends_with(err, MISSING_PARAM) && missing_param_at(lx, held_token(lx)))
     return lx.cp.last if (lx.at_end)
     return lx.idlist_at if (lx.idlist_at >= 0 && ends_with(err, "an identifier list outside a function definition is not parsed"))
     return min(lx.tok.index, lx.cp.last)
@@ -3492,6 +3514,15 @@ def c_lr_untyped_param(var lx : CLrLexer; d : int) : bool {
     return false if (!c_lr_param_attribute_values(lx))
     c_lr_fail(lx.cp, c_declarator_place(lx.cp.ast, d, held_token(lx)), IMPLICIT_INT)
     c_lr_cut_at_held(lx)
+    return false
+}
+
+//! A parameter whose specifiers `s` (`untyped_phead`) hold no type specifier and no declarator follows, reduced on
+//! the token after them: clang's `expected parameter declarator` at the parameter's first token when the
+//! specifiers are attributes only, else `c_lr_untyped_param`'s error.
+def c_lr_missing_param(var lx : CLrLexer; s : int4) : bool {
+    return c_lr_untyped_param(lx, -1) if (!attributes_only(lx.cp.ast, s.x))
+    c_lr_fail(lx.cp, c_lr_pack_start(lx.cp, s.w, 0), MISSING_PARAM)
     return false
 }
 
