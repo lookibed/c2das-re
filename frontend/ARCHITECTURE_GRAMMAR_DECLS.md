@@ -53,7 +53,7 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
 - a declarator (`declarator_token`): `*` (its nesting level entered by the grammar's `pointer` action, `c_lr_declarator_level`, refusing at the `*`), its qualifiers, the name - any
   identifier, `TYPEDEF_NAME` when the table binds it as one, as `declarator` takes either - a `(`
   that opens a nested declarator
-  (`CLrNest.DECL_PAREN`, one level, entered by the grammar's `gparen` action) or a parameter list (`CLrNest.PARAMS`), `[` as in a type name
+  (`CLrNest.DECL_PAREN`, one level, entered by the grammar's `gparen` or `gmark` action) or a parameter list (`CLrNest.PARAMS`), `[` as in a type name
   (the head's bracket, `CLrNest.ARRAY`, opened by the grammar's `array_head` action, `c_lr_array_open`, in the
   consistent state right after the `[`);
   where a named declarator must start, any other token is handed on as a kind no terminal has and
@@ -67,22 +67,22 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
 In a named declarator a `(` at the declarator's start is nested, and its bracket is the grammar's: `gparen`
 reduces in the consistent state right after it, before the next token is scanned, and `c_lr_group_open` opens
 `CLrNest.DECL_PAREN` there (`c_lr_group` closes it after the `)`). In a parameter's or a type name's
-(`either`) the grammar decides by the token after it (C11 6.7.6.3p11): the adapter hands that `(` on
-as `LPAREN`, and `pdirect`, `qdirect` and `direct` read a group when an identifier, `*`, `(` or `[`
+(`either`) the grammar decides by the token after it (C11 6.7.6.3p11): `eopen ::= LPAREN` reduces in the
+consistent state right after the `(` and its action opens the adapter's bracket for it (`CLrNest.PAREN_DUE`,
+`c_lr_paren_open`), and `pdirect`, `qdirect` and `direct` read a group (`eopen gmark`) when an identifier, `*`, `(` or `[`
 follows - inside a parameter's group the name is an identifier only (`qdecl`), so `(T)` with `T` a
 typedef name is an abstract function and `(x)` a nested declarator - and a parameter list (`popen
 params_na`) when a specifier, a typedef name or `)` follows. Attributes right after the `(` are read
-first (`LPAREN attrs`); the list after them starts with no attribute (`specs_na`), and
+first (`eopen attrs`); the list after them starts with no attribute (`specs_na`), and
 `c_lr_params_attributes` puts them before the first parameter's specifiers, where the RD parser
-reads them. The adapter's bracket for that `(` (`CLrNest.PAREN_DUE`) is decided at the first token
-past its attributes by the same rule (`paren_decided`), the word's class from the scope table only
+reads them. That bracket is decided at the first token past its attributes by the same rule (`paren_decided`), the word's class from the scope table only
 (`c_lr_word`, the one place an identifier becomes `TYPEDEF_NAME`). A group's level is the grammar's: `gparen`
-(`LPAREN`, in `ndirect`, `pdirect`, `qdirect` and `direct`; `c_lr_group_open`) enters it at the `(`, refusing there past the bound -
-in a named declarator in the consistent state right after the `(`, in an `either` one on the token after it, which
-the adapter scans counting no level of its own. When an attribute follows that `(`, the adapter enters its level as
+(`LPAREN` in `ndirect`) or `gmark` (empty, after `eopen` in `pdirect`, `qdirect` and `direct`) enters it at the `(`
+(`c_lr_group_open`), refusing there past the bound - `gparen` in the consistent state right after the `(`, `gmark` on
+the token after it, which the adapter scans counting no level of its own. When an attribute follows that `(`, the adapter enters its level as
 the first attribute is scanned, before its arguments are read (`attributed_level`), so they are read one level
-deeper, as the RD parser reads them; the group keeps that level (`LPAREN attrs` has no `gparen`) and `popen` enters
-none for the list. Before a bad byte no `gparen` reduces, and the adapter enters the group's level itself.
+deeper, as the RD parser reads them; the group keeps that level (`eopen attrs` has no `gmark`) and `popen` enters
+none for the list. Before a bad byte no `gmark` reduces, and the adapter enters the group's level itself.
 After a direct declarator - its name, a `)` or a `]` - a `(` is a list, its bracket opened by the grammar's
 `fopen` (named declarator) or `xopen` (`either`) action, `c_lr_list_open`, in the consistent state right after it, by
 the token after it: an old-style identifier list when a named declarator's `(` is followed by an `IDENTIFIER`,

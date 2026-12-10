@@ -1260,10 +1260,10 @@ def c_lr_params_attributes(var cp : CParser; first : int; attrs : int2) {
 //! refusal at `t` past the bound.
 def c_lr_declarator_level(var lx : CLrLexer; t : int) : bool => enter_at(lx, t)
 
-//! A group's `(` at token `t` as the grammar's `gparen` reduces it: one level, as for a `*`; in a named
-//! declarator, whose state after the `(` reduces before the next token is scanned, the group's bracket opened
-//! here - a parameter's or a type name's group reduces with the next token read, and the scan opened its
-//! bracket at that token (`paren_decided`).
+//! A group's `(` at token `t` as the grammar's `gparen` (named declarator) or `gmark` (a parameter's or a type
+//! name's) reduces it: one level, as for a `*`; in a named declarator, whose `gparen` reduces before the next token
+//! is scanned, the group's bracket opened here - `gmark` reduces with the next token read, whose scan decided the
+//! bracket `eopen` opened (`paren_decided`).
 def c_lr_group_open(var lx : CLrLexer; t : int) : bool {
     if (lx.tok.index == t) {
         let unnamed = !empty(lx.nest) && lx.nest[length(lx.nest) - 1].unnamed
@@ -1271,6 +1271,20 @@ def c_lr_group_open(var lx : CLrLexer; t : int) : bool {
     }
     return enter_at(lx, t)
 }
+
+//! A parameter's or a type name's declarator-starting `(` at token `t` as the grammar's `eopen` reduces it, in
+//! the consistent state right after it, before the next token is scanned: its bracket (`CLrNest.PAREN_DUE`), a
+//! group's or a parameter list's as the next token decides (`paren_decided`).
+def c_lr_paren_open(var lx : CLrLexer; t : int) {
+    let last = length(lx.nest) - 1
+    lx.nest[last].direct = false
+    let leveled = kind_at(lx, t + 1) == int(CTok.ATTRIBUTE)
+    lx.nest |> push(CLrBracket(kind = CLrNest.PAREN_DUE, part = CLrItem.START, at = t, either = true, unnamed = lx.nest[last].unnamed, leveled = leveled))
+}
+
+//! The `(` of the parameter's or type name's group whose `gmark` reduces: the top bracket's, decided a group at the
+//! token after it.
+def c_lr_group_at(lx : CLrLexer) : int => lx.nest[length(lx.nest) - 1].at
 
 //! The prototype scope a parameter list opens, with the RD parser's level at its first token, as the
 //! grammar's `popen` opens it after the list's `(`.
@@ -1297,7 +1311,7 @@ def private paren_decided(var lx : CLrLexer; t, k : int) : bool {
     let due = lx.nest[last]
     let named = !due.unnamed && k == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CTok.IDENTIFIER)
     if (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.UNKNOWN) || named) {
-        lx.nest[last] = CLrBracket(kind = CLrNest.DECL_PAREN, either = true, unnamed = due.unnamed)
+        lx.nest[last] = CLrBracket(kind = CLrNest.DECL_PAREN, at = due.at, either = true, unnamed = due.unnamed)
         return due.leveled || k != int(CTok.UNKNOWN) || enter_at(lx, due.at)
     }
     lx.nest[last] = CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = due.at + 1, attrs = due.attrs, leveled = due.leveled)
@@ -1396,12 +1410,7 @@ def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : in
     } elif (k == int(CTok.IDENTIFIER) && !top.unnamed) {
         lx.nest[last].direct = true
         return c_lr_word(lx, t)
-    } elif (k == int(CTok.LPAREN) && !either) {
-        return k
     } elif (k == int(CTok.LPAREN)) {
-        lx.nest[last].direct = false
-        let leveled = kind_at(lx, t + 1) == int(CTok.ATTRIBUTE)
-        lx.nest |> push(CLrBracket(kind = CLrNest.PAREN_DUE, part = CLrItem.START, at = t, either = true, unnamed = top.unnamed, leveled = leveled))
         return k
     } elif (k == int(CTok.SEMI) && top.kind == CLrNest.DECL && lx.decl_index == 0 && prev == int(CTok.EOF)) {
         lx.nest |> pop()
