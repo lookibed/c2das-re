@@ -204,7 +204,7 @@ enum CLrItem {
 struct CLrBracket {
     kind : CLrNest
     part : CLrItem
-    typed : bool    //!< among specifiers, a tag, `typeof`, `_Atomic(` or a list-starting typedef name read, whose list reduce may come a token late
+    typed : bool    //!< among specifiers, a tag, `typeof` or `_Atomic(` read (`c_lr_typed_spec`), whose list reduce may come a token late
     at : int
     count : int
     specs : bool
@@ -1182,7 +1182,7 @@ def private untyped_text(top : CLrBracket; decl : bool) : string {
 }
 
 // the type specifiers of bracket `at`'s list before token `t`: the grammar's list when its actions built it inside
-// the bracket, the bit of a tag, `typeof`, `_Atomic(` or a list-starting typedef name whose reduce is still due
+// the bracket, the bit of a tag, `typeof` or `_Atomic(` whose reduce is still due
 def private list_set(lx : CLrLexer; at, t : int) : int {
     let first = lx.list_first - 1
     let sets = lx.list_first > 0 && first >= lx.nest[at].at && first < t ? lx.list_sets & 0xffff : 0
@@ -1310,22 +1310,13 @@ def c_lr_group_mark(var lx : CLrLexer) : bool {
     return due.leveled || c_lr_group_open(lx, due.at)
 }
 
-// the undecided bracket on top made the parameter list's, with the state the list's first specifier, the held token,
-// sets as the RD parser's `specifiers` reads it
+// the undecided bracket on top made the parameter list's, its first specifier, the held token, read
 def private due_params(var lx : CLrLexer) {
     let last = length(lx.nest) - 1
     let due = lx.nest[last]
     return if (due.kind != CLrNest.PAREN_DUE)
-    lx.nest[last] = first_specifier(lx, CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = due.at + 1, attrs = due.attrs,
-        leveled = due.leveled), lx.tok.index)
-}
-
-// bracket `b` with the state the first specifier of its list, token `t`, sets as the RD parser's `specifiers` reads it
-def private first_specifier(lx : CLrLexer; b : CLrBracket; t : int) : CLrBracket {
-    var r = b
-    r.specs = true
-    r.typed = kind_at(lx, t) == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME)
-    return r
+    lx.nest[last] = CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = due.at + 1, attrs = due.attrs, leveled = due.leveled,
+        specs = true)
 }
 
 //! The prototype scope a parameter list opens, with the RD parser's level at its first token, as the
@@ -3592,12 +3583,11 @@ def private old_style_refused(var lx : CLrLexer; t, k : int) : int {
 def private old_style_pending(lx : CLrLexer) : bool =>
     lx.kr_at >= 0 && lx.kr_at == held_token(lx) && (lx.kr_f < 0 ? !empty(lx.nest) && !lx.nest[length(lx.nest) - 1].old_style : empty(lx.nest))
 
-// the old-style declaration's bracket pushed for its first token `t`, with the state that token sets as the RD
-// parser's `specifiers` reads it - its `at` past an `__extension__`
+// the old-style declaration's bracket pushed for its first token `t`, a specifier read unless it is `__extension__`,
+// past which its `at` stands
 def private old_style_bracket(var lx : CLrLexer; t : int) {
     let extension = kind_at(lx, t) == int(CTok.EXTENSION)
-    let b = CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = extension ? t + 1 : t, old_style = true)
-    lx.nest |> push(extension ? b : first_specifier(lx, b, t))
+    lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = extension ? t + 1 : t, old_style = true, specs = !extension))
     lx.decl_index = 0
     lx.idlist_at = -1
     lx.decl_floor = t
