@@ -1304,6 +1304,13 @@ def private attributed_level(var lx : CLrLexer; t : int) : bool {
     return false
 }
 
+//! The bracket of an array declarator's head opened at its `[`, as the grammar's `array_head` reduces it
+//! - in a consistent state, before the head's first token is scanned (`array_head_token`).
+def c_lr_array_open(var lx : CLrLexer) {
+    lx.nest |> push(CLrBracket(kind = CLrNest.ARRAY))
+    lx.operand = true
+}
+
 //! The typedef name at token `t` taken as a type specifier; false with the RD parser's refusal there for
 //! `__int128_t` and `__uint128_t`, the typedef names of a type it does not parse.
 def c_lr_typedef_specifier(var lx : CLrLexer; t : int) : bool {
@@ -1400,8 +1407,6 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
         return start if (start != -2)
     }
     if (k == int(CTok.LBRACKET)) {
-        lx.nest |> push(CLrBracket(kind = CLrNest.ARRAY))
-        lx.operand = true
         return k
     } elif (k == int(CTok.LPAREN)) {
         lx.nest[last].direct = false

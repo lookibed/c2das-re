@@ -33,7 +33,9 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
 - a declarator (`declarator_token`): `*` (its nesting level entered by the grammar's `pointer` action, `c_lr_declarator_level`, refusing at the `*`), its qualifiers, the name - any
   identifier, `TYPEDEF_NAME` when the table binds it as one, as `declarator` takes either - a `(`
   that opens a nested declarator
-  (`CLrNest.DECL_PAREN`, one level, entered by the grammar's `gparen` action) or a parameter list (`CLrNest.PARAMS`), `[` as in a type name;
+  (`CLrNest.DECL_PAREN`, one level, entered by the grammar's `gparen` action) or a parameter list (`CLrNest.PARAMS`), `[` as in a type name
+  (the head's bracket, `CLrNest.ARRAY`, opened by the grammar's `array_head` action, `c_lr_array_open`, in the
+  consistent state right after the `[`);
   where a named declarator must start, any other token is `expected a declarator`;
 - after a declarator: `,`, `;`, an asm label (`CLrNest.ASM`), `=` (the initializer is the
   expression path's, its first token one level as `c_assignment` or `init_list` counts it; under

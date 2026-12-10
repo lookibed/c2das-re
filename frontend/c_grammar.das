@@ -913,7 +913,10 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return int4(h.x, 2 | (c_lr_at_prefix_end(p.lexer.cp, r) ? 8 : 0), h.z, -1)
     }
     rule("array", "array_head assign RBRACKET") <| $(h : int4; e : int; r : CLrToken) => int4(h.x, h.y | (c_lr_at_prefix_end(p.lexer.cp, r) ? 8 : 0), h.z, e)
-    rule("array_head", "LBRACKET") <| $(t : CLrToken) => int4(t.index, 0, -1, -1)
+    rule("array_head", "LBRACKET") <| $(t : CLrToken) : int4 {
+        c_lr_array_open(p.lexer)
+        return int4(t.index, 0, -1, -1)
+    }
     rule("array_head", "array_head qualifier") <| $(h : int4; q : CLrToken) : int4 {
         if (h.y == 5) {
             c_lr_fail(p.lexer.cp, q.index, "expected an expression, got '{c_spelling(p.lexer.cp.unit, q.index)}'")
