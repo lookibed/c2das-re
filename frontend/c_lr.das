@@ -1396,15 +1396,13 @@ def c_lr_list_close(var lx : CLrLexer) {
 def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : int {
     let last = length(lx.nest) - 1
     let top = lx.nest[last]
-    if (k == int(CTok.STAR)) {
+    if (k == int(CTok.STAR) || k == int(CTok.LPAREN)) {
         return k
     } elif ((SCAN_CLASS[k] & SCAN_QUALIFIER) != 0 && (prev == int(CTok.STAR) || (SCAN_CLASS[prev] & SCAN_QUALIFIER) != 0)) {
         return k
     } elif (k == int(CTok.IDENTIFIER) && !top.unnamed) {
         lx.nest[last].direct = true
         return c_lr_word(lx, t)
-    } elif (k == int(CTok.LPAREN)) {
-        return k
     } elif (k == int(CTok.SEMI) && top.kind == CLrNest.DECL && lx.decl_index == 0 && prev == int(CTok.EOF)) {
         lx.nest |> pop()
         return k
