@@ -56,9 +56,9 @@ def test_c_lr_counts(t : T?) {
     t |> equal(got.tree, plain.tree)
     let want <- {
         "turns" => 12610l, "defred_reads" => 12610l, "defaulted_reads" => 5434l, "lexer_calls" => 2528l,
-        "action_reads" => 9704l, "shifts" => 2446l, "reductions" => 10001l, "free_units" => 4728l,
-        "action_calls" => 5273l, "goto_reads" => 10001l, "dispatch_tests" => 0l, "state_writes" => 12447l,
-        "token_writes" => 2446l, "token_reads" => 2446l, "value_reads" => 5191l, "value_writes" => 5273l,
+        "action_reads" => 9704l, "shifts" => 2446l, "reductions" => 10001l, "free_units" => 4806l,
+        "action_calls" => 5195l, "goto_reads" => 10001l, "dispatch_tests" => 0l, "state_writes" => 12447l,
+        "token_writes" => 2446l, "token_reads" => 1814l, "value_reads" => 4888l, "value_writes" => 5195l,
         "saved_writes" => 2902l, "stack_grows" => 0l, "refusals" => 0l, "accepts" => 82l,
         "ends_before" => 81l
     }
@@ -68,9 +68,10 @@ def test_c_lr_counts(t : T?) {
     }
 }
 
-// the peak a process compiling the grammar may reach, in kB (384 MiB): `_grammar_peak.das`, which only
+// the peak a process compiling the grammar may reach, in kB (about 20% over the 319,260 kB measured
+// at the dasBison pin 57f1e70): `_grammar_peak.das`, which only
 // compiles `c_grammar.das` and what it requires, run with no module cache
-let private GRAMMAR_PEAK_BOUND_KB = 393216
+let private GRAMMAR_PEAK_BOUND_KB = 383000
 
 // the peak resident memory, in kB, `_grammar_peak.das` reports of its own process; -1 with the child's
 // output in `out` when it reports none
@@ -86,7 +87,7 @@ def private grammar_peak_kb(var out : string&) : int {
     return -1
 }
 
-[test(description = "a process that only compiles the LR grammar (_grammar_peak.das, run as a child with no module cache) peaks at no more than 384 MiB resident (VmHWM), so a grammar or dasBison change whose compile grows shows here; the peak is logged; skipped on a host with no /proc/self/status")]
+[test(description = "a process that only compiles the LR grammar (_grammar_peak.das, run as a child with no module cache) peaks at no more than 383,000 kB resident (VmHWM), so a grammar or dasBison change whose compile grows shows here; the peak is logged; skipped on a host with no /proc/self/status")]
 def test_c_lr_grammar_peak(t : T?) {
     if (!fexist("/proc/self/status")) {
         t |> skip("no /proc/self/status: the peak is VmHWM, which only Linux reports")
