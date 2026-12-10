@@ -1246,22 +1246,9 @@ def c_lr_params_attributes(var cp : CParser; first : int; attrs : int2) {
     cp.ast.nodes[first].tok = cp.ast.nodes[attrs.x].tok
 }
 
-//! A pointer's `*` at token `t`: one level, as the RD parser's `declarator` enters for it; false with its
-//! refusal at `t` past the bound.
+//! A pointer's `*` or a named declarator's group `(` (the grammar's `gparen`) at token `t`: one level, as the RD
+//! parser's `declarator` enters for it; false with its refusal at `t` past the bound.
 def c_lr_declarator_level(var lx : CLrLexer; t : int) : bool => enter_at(lx, t)
-
-//! A group's `(` at token `t` as the grammar's `gparen` (named declarator) or `gmark` (a parameter's or a type
-//! name's, `c_lr_group_mark`) reduces it: one level, as for a `*`; in a named declarator, whose `gparen` reduces
-//! before the next token is scanned, the group's bracket opened here - `gmark` reduces with the next token read and
-//! makes the bracket `eopen` opened the group's.
-// TEMPORARY - removed in stage 1 (nest retirement)
-def c_lr_group_open(var lx : CLrLexer; t : int) : bool {
-    if (lx.tok.index == t) {
-        let unnamed = !empty(lx.nest) && lx.nest[length(lx.nest) - 1].unnamed
-        lx.nest |> push(CLrBracket(kind = CLrNest.DECL_PAREN, unnamed = unnamed))
-    }
-    return enter_at(lx, t)
-}
 
 //! A parameter's or a type name's declarator-starting `(` at token `t` as the grammar's `eopen` reduces it, in
 //! the consistent state right after it, before the next token is scanned: its bracket (`CLrNest.PAREN_DUE`), made a
@@ -1285,7 +1272,7 @@ def c_lr_group_mark(var lx : CLrLexer) : bool {
     let last = length(lx.nest) - 1
     let due = lx.nest[last]
     lx.nest[last] = CLrBracket(kind = CLrNest.DECL_PAREN, at = due.at, either = true, unnamed = due.unnamed)
-    return due.leveled || c_lr_group_open(lx, due.at)
+    return due.leveled || enter_at(lx, due.at)
 }
 
 // the undecided bracket on top made the parameter list's, its first specifier, the held token, read

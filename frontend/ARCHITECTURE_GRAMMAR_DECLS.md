@@ -55,7 +55,8 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
 - a declarator (`declarator_token`): `*` (its nesting level entered by the grammar's `pointer` action, `c_lr_declarator_level`, refusing at the `*`), its qualifiers, the name - any
   identifier, `TYPEDEF_NAME` when the table binds it as one, as `declarator` takes either - a `(`
   that opens a nested declarator
-  (`CLrNest.DECL_PAREN`, one level, entered by the grammar's `gparen` or `gmark` action) or a parameter list (`CLrNest.PARAMS`), `[` as in a type name
+  (one level, entered by the grammar's `gparen` or `gmark` action; a parameter's or a type name's group on its own
+  bracket, `CLrNest.DECL_PAREN`) or a parameter list (`CLrNest.PARAMS`), `[` as in a type name
   (the head's bracket, `CLrNest.ARRAY`, opened by the grammar's `array_head` action, `c_lr_array_open`, in the
   consistent state right after the `[`);
   where a named declarator must start, any other token is handed on as a kind no terminal has and
@@ -70,9 +71,9 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   initializer's first token is scanned - refuses with `expected ';', got '='` at the `=`, as the RD
   parser's `take_semi` words it).
 
-In a named declarator a `(` at the declarator's start is nested, and its bracket is the grammar's: `gparen`
-reduces in the consistent state right after it, before the next token is scanned, and `c_lr_group_open` opens
-`CLrNest.DECL_PAREN` there (`c_lr_group` closes it after the `)`). In a parameter's or a type name's
+In a named declarator a `(` at the declarator's start is nested, and the group is the grammar's alone: `gparen`
+reduces on it and the adapter scans the group's tokens on the declaration's bracket, opening none of its own. In a
+parameter's or a type name's
 (`either`) the grammar decides by the token after it (C11 6.7.6.3p11): `eopen ::= LPAREN` reduces in the
 consistent state right after the `(` and its action opens the adapter's bracket for it (`CLrNest.PAREN_DUE`,
 `c_lr_paren_open`), and `pdirect`, `qdirect` and `direct` read a group (`eopen gmark`) when an identifier, `*`, `(` or `[`
@@ -84,8 +85,8 @@ first (`eopen attrs`); the list after them starts with no attribute (`specs_na`)
 reads them. That bracket (`PAREN_DUE`) is decided by the action that reduces on the first token past its attributes - `gmark`,
 `popen` or the empty list's `)` - that token handed on as its word class or itself, the class from the scope table only
 (`c_lr_word`, the one place an identifier becomes `TYPEDEF_NAME`). A group's level is the grammar's: `gparen`
-(`LPAREN` in `ndirect`) or `gmark` (empty, after `eopen` in `pdirect`, `qdirect` and `direct`) enters it at the `(`
-(`c_lr_group_open`), refusing there past the bound - `gparen` in the consistent state right after the `(`, `gmark` on
+(`LPAREN` in `ndirect`, `c_lr_declarator_level`) or `gmark` (empty, after `eopen` in `pdirect`, `qdirect` and
+`direct`, `c_lr_group_mark`) enters it at the `(`, refusing there past the bound - `gparen` in the consistent state right after the `(`, `gmark` on
 the token after it, which the adapter scans counting no level of its own. When an attribute follows that `(`, the `eopen` action enters its level
 before the first attribute is scanned (`attributed_level`), so its arguments are read one level
 deeper, as the RD parser reads them; the group keeps that level (`eopen attrs` has no `gmark`) and `popen` enters
@@ -100,7 +101,7 @@ and the grammar's `ndirect ( idlist )` action closes it (`c_lr_idlist_close`, co
 grammar's `popen` - empty, after the `(`, absent before `)` - run with the list's first token held,
 refusing past the bound at that token as the RD parser does. A list that ran it is closed by its function
 declarator's action (`c_lr_function`, in the consistent state after the `)`), an empty `()` by its `fopen )`,
-`xopen )` or `eopen )` action (`c_lr_list_close`); a group
+`xopen )` or `eopen )` action (`c_lr_list_close`); a parameter's or a type name's group
 by its `D_PAREN` action (`c_lr_group`) the same way; a parameter after a `,` is begun by the `pcomma ::= COMMA`
 action (`c_lr_param_next`), reduced before that parameter's first token is scanned. These
 choices add no conflict.

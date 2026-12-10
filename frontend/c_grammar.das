@@ -1214,7 +1214,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("ndirect", "IDENTIFIER") <| $(t : CLrToken) => c_lr_untyped_name(p.lexer, t.index)
     rule("ndirect", "TYPEDEF_NAME") <| $(t : CLrToken) => c_lr_untyped_name(p.lexer, t.index)
     rule("gparen", "LPAREN") <| $(t : CLrToken) : CLrToken {
-        if (!c_lr_group_open(p.lexer, t.index)) {
+        if (!c_lr_declarator_level(p.lexer, t.index)) {
             bison_refuse(p, p.lexer.cp.err)
         }
         return t
