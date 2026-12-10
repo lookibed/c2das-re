@@ -1413,9 +1413,7 @@ def private project_readme_text(p : Project; gen : Generation; rust_sha : string
                 w |> write("# {c.name}/: not runnable yet: the program does not convert whole\n")
             }
         }
-        var native <- ["clang"]
-        native |> push_from(clang_args(p), p.native_flags, p.native_sources, p.link_flags)
-        w |> write("# the native build the tables compare with, in <c2das>/{MANUAL_DIR}/{p.name}:\n" + replace(join(native, " "), "{p.dir}/", "") + " -o {p.name}\n```\n\n")
+        w |> write("# the native build the tables compare with, in <c2das>/{MANUAL_DIR}/{p.name}, by the pinned clang (c2das-re scripts/env.sh sets PATH_TO_LIBCLANG):\n{shown_native_build(p)}\n```\n\n")
         w |> write("Its output must equal `expected.stdout` of the canonical case `{p.case_id}` in the Rust repository's `{CASES_FILE}`.\n\n")
         w |> write("## Performance\n\n{perf_text}\n")
         w |> write("## Readability criteria\n\n{criteria_text}")

@@ -16,6 +16,10 @@ require ../speed_from_record.das
 //! the fixture record, a sealed record of two programs: `lua` and `doom`, published as `puredoom`
 let FIXTURE = "fixture-51b8e38e"
 let FIXTURE_DIR = "ports/tests/fixtures/fixture-51b8e38e"
+//! an earlier sealed record's native build logs, cut from ports-2026-12-pia-db6cc23f's: Lua's names
+//! its compiler (the plan's `clang --version | head -1`), PureDOOM's and binjgb's do not
+let EARLIER_DIR = "ports/tests/fixtures/earlier-db6cc23f"
+let OLD_CLANG = "Ubuntu clang version 18.1.8 (++20240731024944+3b5b5c1ec4a3-1~exp1~20240731145000.144)"
 let RECORD_FILES <- ["plan.json", "env.json", "summary.json", "raw/samples.jsonl", "prep/build-lua-native-1.log", "prep/build-doom-native-1.log", "MANIFEST.sha256"]
 
 let KNOBS = "\{\n    \"knobs\": \{\n        \"loops\": \{\"value\": \"range\", \"reason\": \"the JIT\", \"numbers\": \"\"\}\n    \},\n"
@@ -224,5 +228,36 @@ def test_record_source_line(t : T?) {
         t |> equal(speed_source("fast", s, s.commit), "- `fast/` speed: bench-ab record `{FIXTURE}`, the work time, at c2das-re `0123456789ab` (2026-12-08) on PC, `bench-ab run x`, an exclusive run on a quiet machine. In the same run the native build against itself measured 1.003 x native. AOT: the same compiled code, relinked with only the placement of its code changed, ran at 1.11 and 1.19 x native in the same run.")
         s.record = ""
         t |> equal(speed_source("fast", s, s.commit), "- `fast/` speed: its search, the work time, at c2das-re `0123456789ab` (2026-12-08) on PC, `bench-ab run x`, an exclusive run on a quiet machine.")
+    }
+}
+
+[test]
+def test_earlier_record(t : T?) {
+    t |> run("an old-style build log proves the compiler it printed; a log that prints none proves nothing") @(t : T?) {
+        t |> equal(proven_compiler(EARLIER_DIR, "lua-native"), OLD_CLANG)
+        t |> equal(proven_compiler(EARLIER_DIR, "binjgb-native"), "")
+        t |> equal(proven_compiler(EARLIER_DIR, "doom-native"), "")
+        t |> equal(proven_compiler(FIXTURE_DIR, "lua-native"), "clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a3451d81e72ac174dcb5aa28b59d1)")
+    }
+    t |> run("--earlier-record writes the earlier compiler only where it is proven and differs") @(t : T?) {
+        let record = record_copy(t, false) $(file; var text) {
+            pass
+        }
+        let variants = variants_copy(t, "")
+        var report : array<string>
+        var error : string
+        speed_from_record(record, variants, report, error, EARLIER_DIR)
+        t |> equal(error, "")
+        let fast = speed_of(t, variants, "lua.fast.json")
+        t |> equal(fast.native_compiler_before, OLD_CLANG)
+        t |> equal(fast.native_record_before, "earlier-db6cc23f")
+        let doom = speed_of(t, variants, "puredoom.readable.json")
+        t |> equal(doom.native_compiler_before, "")
+        t |> equal(doom.native_record_before, "")
+        // the record as its own earlier record: the same compiler, nothing written
+        let again = variants_copy(t, "")
+        speed_from_record(record, again, report, error, FIXTURE_DIR)
+        t |> equal(error, "")
+        t |> equal(speed_of(t, again, "lua.fast.json").native_compiler_before, "")
     }
 }

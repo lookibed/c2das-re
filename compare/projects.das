@@ -582,12 +582,25 @@ def side_speed(das_path, refusal, work : string; module_dirs, args : array<strin
     return <- cells
 }
 
+// the command line of `p`'s native build by `clang` of the C files `sources` into `bin`
+def private native_build_argv(p : Project; clang : string; sources : array<string>; bin : string) : array<string> {
+    var argv <- [clang]
+    argv |> push_from(clang_args(p), p.native_flags, sources)
+    argv |> push_from(p.link_flags, ["-o", bin])
+    return <- argv
+}
+
+//! The native build of `p` as `native_build` runs it, shown in a README: the pinned clang named by
+//! `PATH_TO_LIBCLANG` (no folder of the machine), `p`'s native sources and every path relative to
+//! the project folder, the binary named after the project.
+def shown_native_build(p : Project) : string {
+    return replace(join(native_build_argv(p, "$PATH_TO_LIBCLANG/bin/clang", p.native_sources, p.name), " "), "{p.dir}/", "")
+}
+
 //! The native build of `p`'s C files `sources` into `bin` by the pinned clang with the project's
 //! flags, `link_flags` after the files; "" when it built, else the compiler's first line.
 def native_build(p : Project; sources : array<string>; bin : string) : string {
-    var argv <- [default_clang()]
-    argv |> push_from(clang_args(p), p.native_flags, [for (s in sources); project_path(p, s)])
-    argv |> push_from(p.link_flags, ["-o", bin])
+    var argv <- native_build_argv(p, default_clang(), [for (s in sources); project_path(p, s)], bin)
     var out : string
     let rc = run_and_capture(argv, out, COMPARE_LIMITS.build)
     return rc == 0 ? "" : "clang exited {rc}: {first_line(out)}"

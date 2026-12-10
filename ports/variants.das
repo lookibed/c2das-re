@@ -48,7 +48,7 @@ let SPEED_TIERS <- ["interp", "jit", "exe", "aot"]
 //! the keys of `results` and of each of its sections
 let RESULTS_KEYS <- ["criteria", "speed", "lines", "notes"]
 let CRITERIA_RESULT_KEYS <- ["total", "row", "commit", "date", "command"]
-let SPEED_RESULT_KEYS <- ["x_native", "over", "commit", "date", "box", "command", "quiet", "record", "noise", "placement", "native_compiler"]
+let SPEED_RESULT_KEYS <- ["x_native", "over", "commit", "date", "box", "command", "quiet", "record", "noise", "placement", "native_compiler", "native_compiler_before", "native_record_before"]
 let LINES_RESULT_KEYS <- ["das", "luaV_execute", "commit"]
 
 //! The criteria total a variant's search measured: the total in percent, the criteria row it is
@@ -68,7 +68,10 @@ struct CriteriaResult {
 //! from a bench-ab record also the record's folder name, the native build's x native against itself
 //! in that run (`noise`, 0 for none) and per tier the x native of relinks of the same code with only
 //! its placement changed (`placement`), and the first `--version` line of the compiler the record's
-//! check found the native build made by (`native_compiler`, "" when the record has no such check).
+//! check found the native build made by (`native_compiler`, "" when the record has no such check);
+//! when an earlier record's build log proves another compiler built the native build the earlier cells
+//! divided by, that compiler's `--version` line and the earlier record's folder name
+//! (`native_compiler_before`, `native_record_before`).
 struct SpeedResult {
     x_native : table<string; double>
     over : string
@@ -81,6 +84,8 @@ struct SpeedResult {
     noise : double
     placement : table<string; array<double>>
     native_compiler : string
+    native_compiler_before : string
+    native_record_before : string
 }
 
 //! The line counts a variant's search recorded: the das lines of the converted tree, Lua's
@@ -202,6 +207,8 @@ def private read_speed(speed : JsonValue?; path : string; var into : SpeedResult
     string_member(speed, path, "results.speed", "command", into.command, error)
     string_member(speed, path, "results.speed", "record", into.record, error)
     string_member(speed, path, "results.speed", "native_compiler", into.native_compiler, error)
+    string_member(speed, path, "results.speed", "native_compiler_before", into.native_compiler_before, error)
+    string_member(speed, path, "results.speed", "native_record_before", into.native_record_before, error)
     number_member(speed, path, "results.speed", "noise", false, into.noise, error)
     let quiet = empty(error) ? speed?["quiet"] : null
     if (empty(error) && !(quiet is _bool && (quiet ?? false))) {

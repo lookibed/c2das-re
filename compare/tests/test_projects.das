@@ -454,6 +454,9 @@ def test_project_entry(t : T?) {
             t |> equal(entry?["box"] ?? "", "fx")
             t |> success((entry?["native_compiler"] ?? "") |> starts_with("clang version {pinned_llvm_version()} "), entry?["native_compiler"] ?? "")
             t |> equal(entry?["native_compiler_path"] ?? "", "$PATH_TO_LIBCLANG/bin/clang")
+            // the README's copy of that build: the pinned clang by its variable, no folder of the machine
+            let shown_p = Project(name = "p", dir = dir, tu = "prog.c", native_sources <- ["prog.c"], native_flags <- ["-O3"], link_flags <- ["-lm"], c_std = "c11")
+            t |> equal(shown_native_build(shown_p), "$PATH_TO_LIBCLANG/bin/clang -std=c11 -O3 prog.c -lm -o p")
             let lines <- project_lines("p", entry)
             t |> equal(lines[0], "p: native native line 1: got `nope`, expected `yes`")
             t |> success(has_value(lines, "p: rust aot: refused no native result: line 1: got `nope`, expected `yes`"), join(lines, "\n"))

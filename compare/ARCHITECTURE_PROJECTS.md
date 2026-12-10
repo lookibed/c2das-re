@@ -128,7 +128,8 @@ which every lane inherits and `prlimit` cannot raise) is lower, and that one wit
 clang-18, so the native cells are this machine's baseline, not the Rust repository's numbers),
 `native_compiler_path` its path, `$PATH_TO_LIBCLANG/bin/clang` when it is the pinned one (no folder
 of the machine in a capture), else as found (`native_compiler_of`; a plan's native-compiler check
-reads both),
+reads both); a published README shows the native build as `shown_native_build` writes it, the same
+command line with the pinned clang named `$PATH_TO_LIBCLANG/bin/clang`,
 `ours` and `rust` each `{error, lanes}` with the side's refusal and a verdict per lane of `lanes`
 (`interp`, `jit`, `exe`, `aot`), `ours` also `defines`, the row's `ours_defines`, `speed`, `code` and `functions` as below. The capture's
 `rust_commit` is the `HEAD` of the checkout holding the binary (`ARCHITECTURE.md` section 2).

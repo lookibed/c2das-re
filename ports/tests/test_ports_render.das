@@ -673,9 +673,15 @@ def test_variants(t : T?) {
             c.file.results.speed.x_native["jit"] = 1.5lf
         }
         let text = render_variants(columns, true, "fedcba9876543210")
-        let line = "- native reference: clang 22.1.8 (pinned) since 2026-12-11; earlier cells used clang 18.1.8 - not comparable.\n"
+        let line = "- native reference: clang 22.1.8 (pinned), checked in the build log, since 2026-12-11.\n"
         t |> success(text |> contains(line), text)
         t |> equal(length(split(text, "native reference")), 2)
+        t |> success(!(text |> contains("Earlier cells")), text)
+        // an earlier record that proves another compiler built its native build: the clause names it
+        columns[0].file.results.speed.native_compiler_before = "Ubuntu clang version 18.1.8 (++20240731024944)"
+        columns[0].file.results.speed.native_record_before = "ports-2026-12-pia-db6cc23f"
+        let before = render_variants(columns, true, "fedcba9876543210")
+        t |> success(before |> contains("- native reference: clang 22.1.8 (pinned), checked in the build log, since 2026-12-11. Earlier cells (bench-ab record `ports-2026-12-pia-db6cc23f`) used clang 18.1.8 - not comparable.\n"), before)
     }
 }
 
