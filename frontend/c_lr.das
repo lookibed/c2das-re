@@ -1359,9 +1359,8 @@ def c_lr_params_scope(var lx : CLrLexer) : bool {
 
 //! the terminal of token `t` of kind `k`, the first past a parameter's or a type name's `(` and its attributes, that
 //! no family after the `(` takes, the `(`'s bracket left undecided: a bad byte after the `(`'s level - a group's,
-//! as the RD parser enters it - a word the RD parser refuses wherever it stands; else `...` and the end of input
-//! themselves and any other token a kind no terminal has, the attributes after the `(` read as none; -1 past the
-//! RD parser's error
+//! as the RD parser enters it - a word the RD parser refuses wherever it stands; else the token's own kind, which no
+//! state after the `(` and its attributes takes; -1 past the RD parser's error
 def private due_refused(var lx : CLrLexer; t, k : int) : int {
     let due = lx.nest[length(lx.nest) - 1]
     let what = refused_word(k)
@@ -1371,7 +1370,7 @@ def private due_refused(var lx : CLrLexer; t, k : int) : int {
         stop_at(lx, t, "{what} is not parsed", true)
         return -1
     }
-    return k == int(CTok.ELLIPSIS) || k == int(CTok.EOF) ? k : k + UNKNOWN_KIND
+    return k
 }
 
 // the token past the run of attributes from token `t`, each read to its closing parenthesis
