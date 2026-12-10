@@ -41,15 +41,20 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   initializer's first token is scanned - refuses with `expected ';', got '='` at the `=`, as the RD
   parser's `take_semi` words it).
 
-Which `(` opens what is decided at the token, as `nested_paren` decides it: in a named declarator a
-`(` at the declarator's start is nested; in a parameter's (`either`), only before `*`, `(`, `[`, a
-bad byte or an identifier the table does not bind as a typedef name - so in a parameter list `(T)`
-is a parameter list and `(x)` a nested declarator. After a direct declarator - its name, a `)` or a
-`]` - a `(` opens a parameter list: an old-style identifier list (`CLrNest.IDLIST`) when a named
-declarator's `(` is followed by an identifier no typedef binds, else a parameter list, whose
-prototype scope and nesting level the grammar's `popen` - empty, after `PARAMS_OPEN`, absent before
-`)` - opens with its first token held, refusing past the bound at that token as the RD parser does. The grammar therefore needs
-no lookahead past a terminal to tell them apart and has no conflict.
+In a named declarator a `(` at the declarator's start is nested. In a parameter's or a type name's
+(`either`) the grammar decides by the token after it (C11 6.7.6.3p11): the adapter hands that `(` on
+as `LPAREN`, and `pdirect`, `qdirect` and `direct` read a group when an identifier, `*`, `(` or `[`
+follows - inside a parameter's group the name is an identifier only (`qdecl`), so `(T)` with `T` a
+typedef name is an abstract function and `(x)` a nested declarator - and a parameter list (`popen
+params_na`) when a specifier, a typedef name or `)` follows. Attributes right after the `(` are read
+first (`LPAREN attrs`); the list after them starts with no attribute (`specs_na`), and
+`c_lr_params_attributes` puts them before the first parameter's specifiers, where the RD parser
+reads them. The adapter still pushes its own bracket by `nested_paren` for the tokens after it.
+After a direct declarator - its name, a `)` or a `]` - a `(` is `PARAMS_OPEN`: an old-style
+identifier list (`CLrNest.IDLIST`) when a named declarator's `(` is followed by an identifier no
+typedef binds, else a parameter list. A parameter list's prototype scope and nesting level are the
+grammar's `popen` - empty, after the `(`, absent before `)` - run with the list's first token held,
+refusing past the bound at that token as the RD parser does. These choices add no conflict.
 
 A name is bound where `declaration` binds it, right after its init-declarator: the `decl_head`
 action (`c_lr_init_declarator`) binds it as a typedef name under `typedef` - the flag `dspecs`, a

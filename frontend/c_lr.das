@@ -1245,6 +1245,14 @@ def private open_params(var lx : CLrLexer; t : int; either : bool) : int {
     return int(CLrTok.PARAMS_OPEN)
 }
 
+//! The attributes `attrs` read after a parameter list's `(` put before the first parameter's
+//! specifiers, where the RD parser reads them, the parameter starting at the first of them.
+def c_lr_params_attributes(var cp : CParser; first : int; attrs : int2) {
+    cp.ast.nodes[attrs.y].next = cp.ast.nodes[first].a
+    cp.ast.nodes[first].a = attrs.x
+    cp.ast.nodes[first].tok = cp.ast.nodes[attrs.x].tok
+}
+
 //! The prototype scope a parameter list opens, with the RD parser's level at its first token, as the
 //! grammar's `popen` opens it after the list's `(`.
 def c_lr_params_scope(var lx : CLrLexer) : bool {
@@ -1346,7 +1354,8 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
         lx.operand = true
         return k
     }
-    if (!lx.nest[last].direct) {
+    let at_start = !lx.nest[last].direct
+    if (at_start) {
         let start = start_token(lx, t, k, prev, either)
         return start if (start != -2)
     }
@@ -1356,7 +1365,8 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
         return k
     } elif (k == int(CTok.LPAREN)) {
         lx.nest[last].direct = false
-        return open_params(lx, t, either)
+        let list = open_params(lx, t, either)
+        return at_start && list == int(CLrTok.PARAMS_OPEN) ? k : list
     } elif (k == int(CTok.RPAREN) && (top.kind == CLrNest.DECL_PAREN || top.kind == CLrNest.PARAMS)) {
         close_declarator(lx)
         return k
