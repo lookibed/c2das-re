@@ -33,8 +33,7 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
 - a declarator (`declarator_token`): `*` (its nesting level entered by the grammar's `pointer` action, `c_lr_declarator_level`, refusing at the `*`), its qualifiers, the name - any
   identifier, `TYPEDEF_NAME` when the table binds it as one, as `declarator` takes either - a `(`
   that opens a nested declarator
-  (`CLrNest.DECL_PAREN`, one level - in a named declarator entered by the grammar's `ngroup` action, refusing
-  at the `(`) or a parameter list (`CLrNest.PARAMS`), `[` as in a type name;
+  (`CLrNest.DECL_PAREN`, one level, entered by the grammar's `gparen` action) or a parameter list (`CLrNest.PARAMS`), `[` as in a type name;
   where a named declarator must start, any other token is `expected a declarator`;
 - after a declarator: `,`, `;`, an asm label (`CLrNest.ASM`), `=` (the initializer is the
   expression path's, its first token one level as `c_assignment` or `init_list` counts it; under
@@ -52,9 +51,13 @@ first (`LPAREN attrs`); the list after them starts with no attribute (`specs_na`
 `c_lr_params_attributes` puts them before the first parameter's specifiers, where the RD parser
 reads them. The adapter's bracket for that `(` (`CLrNest.PAREN_DUE`) is decided at the first token
 past its attributes by the same rule (`paren_decided`), the word's class from the scope table only
-(`c_lr_word`, the one place an identifier becomes `TYPEDEF_NAME`). When an attribute follows that `(`, its
-level is entered at the `(` already (`attributed_level`), so the attribute's arguments are read one level deeper,
-as the RD parser reads them; the group keeps that level and `popen` enters none for the list.
+(`c_lr_word`, the one place an identifier becomes `TYPEDEF_NAME`). A group's level is the grammar's: `gparen`
+(`LPAREN`, in `ndirect`, `pdirect`, `qdirect` and `direct`) enters it at the `(`, refusing there past the bound -
+in a named declarator in the consistent state right after the `(`, in an `either` one on the token after it, which
+the adapter scans counting no level of its own. When an attribute follows that `(`, the adapter enters its level as
+the first attribute is scanned, before its arguments are read (`attributed_level`), so they are read one level
+deeper, as the RD parser reads them; the group keeps that level (`LPAREN attrs` has no `gparen`) and `popen` enters
+none for the list. Before a bad byte no `gparen` reduces, and the adapter enters the group's level itself.
 After a direct declarator - its name, a `)` or a `]` - a `(` is a list, the grammar's by the token
 after it: an old-style identifier list when a named declarator's `(` is followed by an `IDENTIFIER`,
 else a parameter list; the adapter brackets the same (`CLrNest.IDLIST` or `CLrNest.PARAMS`). A parameter list's prototype scope and nesting level are the
