@@ -1198,6 +1198,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return c_lr_array(p.lexer.cp, c_lr_start(p.lexer.cp, d), d, a)
     }
     rule("ndirect", "ndirect fopen RPAREN") <| $(d : int; l : CLrToken; r : CLrToken) : int {
+        c_lr_list_close(p.lexer)
         return c_lr_node(p.lexer.cp, CNode.D_FUNCTION, c_lr_start(p.lexer.cp, d), 0, d)
     }
     rule("ndirect", "ndirect fopen popen params RPAREN") <| $(d : int; l : CLrToken; o : int; ps : int2; r : CLrToken) : int {
