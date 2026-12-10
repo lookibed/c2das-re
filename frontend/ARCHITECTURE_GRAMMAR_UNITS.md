@@ -62,11 +62,13 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   (`old_style_declarator`) and binds it in the parameter scope; its array checks are a parameter's
   (`c_lr_dtor_context`). Where the end of input follows such a name, the grammar refuses the end before the
   declarator reduces, so `c_lr_on_error` makes the same check first (`old_style_name_at_end`), the error at the
-  name. With the list's last `;` scanned, `old_style_next` reads the next token:
-  `{` is handed on, and the grammar's empty `kr_open` before the body, reduced with that `{` held, checks that
+  name. With the list's last `;` scanned, the scan hands a `{` and a bad byte on as themselves: the grammar's
+  empty `kr_open` before the body, reduced with that `{` held, checks that
   every name of the identifier list is typed (`listed_typed`) and opens the body (`c_lr_kr_open`,
-  `definition_open`, as a prototype definition's `decl_head` action does at its `{`), a bad byte is clang's implicit-int error or `expected function body after
-  function declarator`, an attribute or the end of input gets the next declaration's bracket pushed there.
+  `definition_open`, as a prototype definition's `decl_head` action does at its `{`); the grammar refuses a bad
+  byte, and `c_lr_on_error` words clang's implicit-int error or `expected function body after
+  function declarator`. An attribute or the end of input gets the next declaration's bracket pushed by the
+  scan (`old_style_push`).
   Any other token is the next declaration's first: handed on as the list's first is, its bracket pushed by
   the grammar's empty `kr_mark` before it (`c_lr_kr_mark`), or read by `c_lr_on_error` while it is refused.
 

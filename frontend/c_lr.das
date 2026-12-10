@@ -2472,12 +2472,15 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
         return !lx.failed
     }
     var stopped = false
-    if (lx.kr_f >= 0 && empty(lx.nest) && k != int(CTok.LBRACE) && k != int(CTok.UNKNOWN) && k != int(CTok.EOF) && k != int(CTok.ATTRIBUTE)) {
+    if (lx.kr_f >= 0 && empty(lx.nest) && (k == int(CTok.LBRACE) || k == int(CTok.UNKNOWN))) {
+        due_token(lx, t, k, stopped)
+        return true
+    } elif (lx.kr_f >= 0 && empty(lx.nest) && k != int(CTok.EOF) && k != int(CTok.ATTRIBUTE)) {
         lx.kr_at = t
         due_token(lx, t, old_style_taken(lx, t, k) ? -2 : old_style_refused(lx, t, k), stopped)
         return !stopped
-    } elif (lx.kr_f >= 0 && empty(lx.nest) && old_style_next(lx, t)) {
-        return !lx.failed
+    } elif (lx.kr_f >= 0 && empty(lx.nest)) {
+        old_style_push(lx, t)
     } elif (lx.kr_f < 0 && lx.idlist_at >= 0 && old_style_due(lx, t, k)) {
         lx.kr_at = t
         if (k != int(CTok.EOF)) {
@@ -2485,7 +2488,7 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
             return !stopped
         }
         lx.nest |> pop()
-        old_style_next(lx, t)
+        old_style_push(lx, t)
     }
     depth = length(lx.nest)
     if (depth > 0 && NEST_GROUP[int(lx.nest[depth - 1].kind)] == NEST_DECLARATION) {
@@ -3631,22 +3634,14 @@ def private old_style_due(lx : CLrLexer; t, k : int) : bool {
         && k != int(CTok.ATTRIBUTE) && k != int(CTok.LPAREN) && k != int(CTok.LBRACKET) && k != int(CTok.UNKNOWN) && k != int(CTok.RPAREN))
 }
 
-//! token `t` where an old-style definition's declaration list wants its next declaration: a `{`
-//! opens the body once every name of the identifier list is typed, a bad byte is clang's error, an
-//! attribute or the end of input starts an old-style declaration's bracket (any other token's is
-//! `c_lr_kr_mark`'s); true when `t` was taken here.
-def private old_style_next(var lx : CLrLexer; t : int) : bool {
-    let k = lx.cp.unit.toks[t].kind
-    if (k != int(CTok.LBRACE) && k != int(CTok.UNKNOWN)) {
-        lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, old_style = true))
-        lx.decl_index = 0
-        lx.idlist_at = -1
-        lx.decl_floor = t
-        return false
-    }
-    lx.tok = CLrToken(kind = k, line = lx.cp.unit.toks[t].line, col = lx.cp.unit.toks[t].col, index = t, node = -1)
-    lx.cp.pos = t + 1
-    return true
+//! an attribute or the end of input at token `t`, where an old-style definition's declaration list wants its
+//! next declaration: an old-style declaration's bracket pushed for it before it is read (any other token's is
+//! `c_lr_kr_mark`'s; a `{` and a bad byte are the grammar's)
+def private old_style_push(var lx : CLrLexer; t : int) {
+    lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, old_style = true))
+    lx.decl_index = 0
+    lx.idlist_at = -1
+    lx.decl_floor = t
 }
 
 // the RD parser's error at a bad byte `t` where an old-style definition's declaration list wants its next
