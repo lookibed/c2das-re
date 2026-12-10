@@ -1095,10 +1095,6 @@ def private lead_token(var lx : CLrLexer; t, k : int) : int {
         lx.nest[last].direct = true
         return k
     } elif (lx.nest[last].kind == CLrNest.PARAMS && k == int(CTok.ELLIPSIS)) {
-        if (lx.nest[last].count == 0) {
-            stop_at(lx, t, "ISO C requires a named parameter before '...'", false)
-            return -1
-        }
         lx.nest[last].part = CLrItem.DECLARATOR
         lx.nest[last].direct = true
         return k
@@ -2911,7 +2907,9 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     let tk = p.lexer.cp.unit.toks[idx]
     var what = ""
     var clang = ""
-    if (r.term == r.eof && p.lexer.cp.prefix && p.lexer.kr_f >= 0) {
+    if (tk.kind == int(CTok.ELLIPSIS) && idx > 0 && p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.LPAREN)) {
+        return BisonAnswer(text = "ISO C requires a named parameter before '...'", line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
+    } elif (r.term == r.eof && p.lexer.cp.prefix && p.lexer.kr_f >= 0) {
         let before = idx > 0 ? p.lexer.cp.unit.toks[idx - 1].kind : int(CTok.EOF)
         let pointer = (before == int(CTok.STAR) || before == int(CTok.CONST) || before == int(CTok.VOLATILE)
             || before == int(CTok.RESTRICT))
