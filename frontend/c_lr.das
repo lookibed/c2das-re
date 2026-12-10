@@ -204,7 +204,7 @@ enum CLrItem {
 struct CLrBracket {
     kind : CLrNest
     part : CLrItem
-    typed : bool    //!< among specifiers, a tag, `typeof`, `_Atomic(` or a typedef name read, whose list reduce may come a token late
+    typed : bool    //!< among specifiers, a tag, `typeof`, `_Atomic(` or a list-starting typedef name read, whose list reduce may come a token late
     at : int
     count : int
     specs : bool
@@ -1129,7 +1129,6 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     let decl = lx.nest[last].kind == CLrNest.DECL
     let member_storage = lx.nest[last].member && k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)
     let typedef_name = k == int(CTok.IDENTIFIER) && !list_typed(lx, last, t) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME)
-    lx.nest[last].typed = lx.nest[last].typed || typedef_name
     if (typedef_name || (spec_word(k) && !member_storage)) {
         lx.nest[last].specs = true
         return typedef_name ? int(CLrTok.TYPEDEF_NAME) : k
@@ -1183,7 +1182,7 @@ def private untyped_text(top : CLrBracket; decl : bool) : string {
 }
 
 // the type specifiers of bracket `at`'s list before token `t`: the grammar's list when its actions built it inside
-// the bracket, the bit of a tag, `typeof`, `_Atomic(` or a typedef name whose reduce is still due
+// the bracket, the bit of a tag, `typeof`, `_Atomic(` or a list-starting typedef name whose reduce is still due
 def private list_set(lx : CLrLexer; at, t : int) : int {
     let first = lx.list_first - 1
     let sets = lx.list_first > 0 && first >= lx.nest[at].at && first < t ? lx.list_sets & 0xffff : 0
