@@ -92,8 +92,8 @@ static void reset(void) { for (int j = 0; j < 16; j++) a[j] = j + 1; p = a; }
 
 /* the earlier operand of a subscript, of a dereferenced sum and of a call through a pointer (its
    base, C's left operand, its callee) is held ahead of what the later one hoists, as clang reads it
-   first; an array object, a local whose address is never taken and a pointer field beside a step of an
-   integer field (`pb->b[pb->n++]`) keep their spelling */
+   first; an array object and a local whose address is never taken keep their spelling, and a pointer field
+   beside a step of an integer field (`pb->b[pb->n++]`) keeps it under the sidecar's `strict_aliasing: true` */
 static void operand_sites(void) {
     reset(); printf("| index %d\n", p[(step(), 0)]);
     reset(); printf("| deref-sum %d\n", *(p + (step(), 0)));

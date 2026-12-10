@@ -82,10 +82,12 @@ except that an operand whose every effect assigns or steps such an unaddressed l
 shows only against an operand naming one of those locals (`hoist_ordered`): `show2(step(), &p[step()])`
 is `let _t1 = step()`, `var _t0 = p`, `show2(_t1, _t0 + step())`, `sum2(g(), k++)` of a global `k`
 runs `g()` before the step, and `__builtin_add_overflow(a, ++n, &a)` of a local `n` keeps `a` in
-place, as an inlined `clamp(k) + clamp(k + 20)` keeps `clamp(k)`. At the subscript and sum sites
-an operand that loads pointer objects alone also stays in place when every effect of the other
-assigns or steps an integer object wider than a byte outside a union, which C's types keep from
-changing a pointer (C11 6.5p7, `typed_apart`): `B->b[B->n++] = c` keeps `B->b`. A string literal, `offsetof`, an object's address and a record value
+place, as an inlined `clamp(k) + clamp(k + 20)` keeps `clamp(k)`. Only under the sidecar's
+`strict_aliasing: true`, at the subscript and sum sites, an operand with no effect also stays in
+place when every effect of the other assigns or steps an object outside a union whose alias class
+no object the operand loads shares (C11 6.5p7, `typed_apart`, the classes of
+`ARCHITECTURE_EMITTER_LOOPS.md`, the option of `ARCHITECTURE_TIERS.md` section 9): `B->b[B->n++] = c`
+keeps `B->b` there and holds it by default. A string literal, `offsetof`, an object's address and a record value
 stay in place, and nothing is held where no later operand hoists
 (`converter/tests/fixtures/pointer_operand_contexts.c`).
 A reversed subscript `i[p]` reaches the emitter as `p[i]`: the C-IR index node does not say which

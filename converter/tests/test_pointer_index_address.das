@@ -163,10 +163,33 @@ def test_pointer_operand_contexts(t : T?) {
             t |> equal(text |> contains(inline), false, inline)
         }
     }
-    t |> run("an array object, an unaddressed local, an operand nothing hoists after and a pointer field beside an integer field's step keep their spelling") @(t : T?) {
-        for (kept in ["pointer_operand_contexts__a[0])", "lp[0])", "pointer_operand_contexts__p[pointer_operand_contexts__k], invoke(pointer_operand_contexts__fp, pointer_operand_contexts__k)", "pointer_operand_contexts__p[pointer_operand_contexts__bump()]", "pointer_operand_contexts__pb.b[_t"]) {
+    t |> run("an array object, an unaddressed local and an operand nothing hoists after keep their spelling") @(t : T?) {
+        for (kept in ["pointer_operand_contexts__a[0])", "lp[0])", "pointer_operand_contexts__p[pointer_operand_contexts__k], invoke(pointer_operand_contexts__fp, pointer_operand_contexts__k)", "pointer_operand_contexts__p[pointer_operand_contexts__bump()]"]) {
             t |> equal(text |> contains(kept), true, kept)
         }
+    }
+    t |> run("without the sidecar's `strict_aliasing` a pointer field beside an integer field's step is held too") @(t : T?) {
+        t |> equal(text |> contains("pointer_operand_contexts__pb.b[_t"), false, text)
+    }
+    prints_native(t, res.das_path, work_root, native.output)
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_pointer_operand_typed_apart(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_pointer_operand_typed_apart", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/pointer_operand_contexts.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    let side = path_join(work_root, "pointer_operand_contexts.c2das")
+    fwrite(side, "\{\"strict_aliasing\": true\}\n")
+    let res <- convert("{FIXTURES}/pointer_operand_contexts.c", path_join(work_root, "out"), "linux", "", side)
+    t |> equal(res.error, "")
+    let text = res.das_text
+    t |> run("under the sidecar's `strict_aliasing: true` a pointer field beside an integer field's step keeps its place, a pointer field its own index assigns is held") @(t : T?) {
+        t |> equal(text |> contains("pointer_operand_contexts__pb.b[_t"), true, text)
+        t |> equal(text |> contains("pointer_operand_contexts__pb.b[0] = "), false, text)
     }
     prints_native(t, res.das_path, work_root, native.output)
     rmdir_rec(work_root)

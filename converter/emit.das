@@ -4742,22 +4742,33 @@ def private held_before(var em : Emitter; tu : CirTu; x, later : CirExpr const?;
 // statements, held ahead of the statements its sibling `later` hoisted (`held_before`) unless the
 // two are `typed_apart`
 def private base_held(var em : Emitter; tu : CirTu; x, later : CirExpr const?; e : Em; mark : int) : Em =>
-    typed_apart(tu, x, later) ? e : held_before(em, tu, x, later, e, mark)
+    typed_apart(em, tu, x, later) ? e : held_before(em, tu, x, later, e, mark)
 
-// whether no effect of `later` can change what `x` reads by C's types (C11 6.5p7): every effect
-// of `later` assigns or steps an integer object wider than a byte outside a union, and `x` acts
-// nowhere and loads pointer objects alone, so `B->b[B->n++]` keeps `B->b` in place
-def private typed_apart(tu : CirTu; x, later : CirExpr const?) : bool {
+// whether no effect of `later` can change what `x` reads by C's types (C11 6.5p7), which only a
+// program converted under the sidecar's `strict_aliasing: true` keeps: `x` acts nowhere, every
+// effect of `later` assigns or steps an object outside a union, and no object `x` loads has an
+// alias class (`alias_class`) one of those stores may change, so `B->b[B->n++]` keeps `B->b`
+def private typed_apart(em : Emitter; tu : CirTu; x, later : CirExpr const?) : bool {
+    if (!em.prog.strict_aliasing) {
+        return false
+    }
     var apart = !acts(x)
+    var stored : array<string>
     each_subexpr(later) $(sub) {
         if (sub.e == "assign" || (sub.e == "un" && is_step(sub.op))) {
-            apart = apart && kind_of(tu, sub.a.t) == "int" && type_size(tu, sub.a.t) > 1l && !in_union(tu, below_casts(sub.a))
+            apart = apart && !in_union(tu, below_casts(sub.a))
+            stored |> push(alias_class(tu, sub.a.t))
         } elif (sub.e == "call" || sub.e == "va_arg") {
             apart = false
         }
     }
     each_subexpr(x) $(sub) {
-        apart = apart && !(sub.e == "cast" && sub.cast_kind == "LValueToRValue" && kind_of(tu, sub.t) != "ptr")
+        if (sub.e == "cast" && sub.cast_kind == "LValueToRValue") {
+            let loaded = alias_class(tu, sub.t)
+            for (written in stored) {
+                apart = apart && !classes_alias(written, loaded)
+            }
+        }
     }
     return apart
 }
@@ -5047,7 +5058,7 @@ def private pin_lvalue(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : C
             pin_lvalue(em, tu, x.base.a, loc, keys)
         } else {
             pin_value(em, tu, x.base, loc, keys)
-            if (acts(x.i) && !key_exists(em.hoisted, intptr(x.base)) && hoist_ordered(em, tu, x.base, x.i) && !typed_apart(tu, x.base, x.i)) {
+            if (acts(x.i) && !key_exists(em.hoisted, intptr(x.base)) && hoist_ordered(em, tu, x.base, x.i) && !typed_apart(em, tu, x.base, x.i)) {
                 // the base runs ahead of the index's temporary, as clang reads it first (`p[(step(), 0)] += 1`)
                 pin_temp(em, tu, x.base, loc, keys)
             }
