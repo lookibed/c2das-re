@@ -313,6 +313,54 @@ def private text_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
+// units clang 22.1.8 refuses or takes (logs_db/s17/u3_<id>.c, the id in the second field with clang's first
+// error): a typedef cut at the end (DB-027), `__extension__` before a typedef name and compound literals after a
+// statement (DB-024 / DB-025, which stage 2 moves), old-style declarators followed by a token no body starts with
+// (DB-028, the rows both parsers place as clang does) and `_Alignas(` cut in a first declaration (DB-030); the third
+// field both parsers' error, "" for a unit both take with equal trees. The texts are the repo's `expected <what>, got
+// <token>` convention; B3-4's place is the token after the missing `;`, by the same convention
+let private CLANG_UNIT_ROWS = fixed_array(
+    ("_Alignas(", "B2n-1 1:10: expected expression", "error: t.c:1:10: expected an expression, got end of input"),
+    ("_Alignas((", "B2n-2 1:11: expected expression", "error: t.c:1:11: expected an expression, got end of input"),
+    ("struct S \{ _Alignas(", "B2n-3 1:21: expected expression", "error: t.c:1:21: expected an expression, got end of input"),
+    ("typedef _Alignas(", "B2n-4 1:18: expected expression", "error: t.c:1:18: expected an expression, got end of input"),
+    ("_Alignas(f(", "B2n-5 1:10: call to undeclared function 'f'; ISO C99 and later do not support implicit function declarations", "error: t.c:1:12: expected an expression, got end of input"),
+    ("typedef int T", "B3-1 1:14: expected ';' after top level declarator", "error: t.c:1:14: expected ';', got end of input"),
+    ("typedef int T, U", "B3-2 1:17: expected ';' after top level declarator", "error: t.c:1:17: expected ';', got end of input"),
+    ("typedef int (*T)(int)", "B3-3 1:22: expected ';' after top level declarator", "error: t.c:1:22: expected ';', got end of input"),
+    ("typedef int T int x;\n", "B3-4 1:14: expected ';' after top level declarator", "error: t.c:1:15: expected ';', got 'int'"),
+    ("typedef int f(int)", "B3-5 1:19: expected function body after function declarator", "error: t.c:1:19: expected ';', got end of input"),
+    ("typedef int T[3]", "B3-6 1:17: expected ';' after top level declarator", "error: t.c:1:17: expected ';', got end of input"),
+    ("typedef int T @\n", "B3-7 1:14: expected ';' after top level declarator", "error: t.c:1:14: expected ';' after top level declarator"),
+    ("typedef int T; void f(void)\{ __extension__ T * x; x = 0; \}\n", "DB024-1 accepted", ""),
+    ("typedef int T; void f(void)\{ int T = 1, x = 2; __extension__ T * x; \}\n", "DB024-2 accepted", ""),
+    ("typedef int T; void f(void)\{ if (1) ; (T)\{1\}; int n = sizeof (T)\{1\}; int m = (\{ (T)\{1\}; \}); \}\n", "DB025 accepted", ""),
+    ("int f(a, b) \}\n", "E-k4 1:13: expected function body after function declarator", "error: t.c:1:13: expected a declaration, got '\}'"),
+    ("int f(a, b) [\n", "E-k5 1:14: expected expression", "error: t.c:1:14: expected an expression, got end of input"),
+    ("int f(a, b) ]\n", "E-k7 1:13: expected function body after function declarator", "error: t.c:1:13: expected a declaration, got ']'"),
+    ("int f(a, b)(int)\n", "E-k9 1:17: expected function body after function declarator", "error: t.c:1:17: expected a declaration, got end of input"))
+
+// the unit `text` named `t.c` with no typedef name declared before it
+def private bare_unit(text : string; lr : bool) : string {
+    var p : CLrParser
+    c_parser_open_text(p.lexer.cp, text, "t.c")
+    return unit_dump(p, lr)
+}
+
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+def test_lr_unit_clang_rows(t : T?) {
+    for (row in CLANG_UNIT_ROWS) {
+        let rd = bare_unit(row._0, false)
+        let lr = bare_unit(row._0, true)
+        t |> equal(lr, rd, row._1)
+        if (empty(row._2)) {
+            t |> success(!starts_with(rd, "error:"), "{row._1}: {slice(rd, 0, 200)}")
+        } else {
+            t |> success(starts_with(rd, "{row._2}\n"), "{row._1}: {slice(rd, 0, 200)}")
+        }
+    }
+}
+
 // the unit `text` read through the preprocessor as `main.c`
 def private source_unit(text : string; lr : bool) : string {
     var mem = new PpMemoryProvider()
