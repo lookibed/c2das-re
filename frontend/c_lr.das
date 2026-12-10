@@ -3566,10 +3566,9 @@ def private old_style_open(var lx : CLrLexer; f : int) : bool {
     let t = lx.tok.index
     if (!lx.nest[length(lx.nest) - 1].old_style) {
         lx.nest |> pop()
-        let k = kind_at(lx, t)
-        let extension = k == int(CTok.EXTENSION)
+        let extension = kind_at(lx, t) == int(CTok.EXTENSION)
         let b = CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = extension ? t + 1 : t, old_style = true)
-        lx.nest |> push(extension || !old_style_taken(lx, t, k) ? b : first_specifier(lx, b, t))
+        lx.nest |> push(extension ? b : first_specifier(lx, b, t))
         lx.decl_index = 0
         lx.idlist_at = -1
         lx.decl_floor = t
