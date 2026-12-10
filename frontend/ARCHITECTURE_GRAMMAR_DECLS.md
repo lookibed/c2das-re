@@ -137,9 +137,15 @@ by the scope table, `record_named` / `enum_named` taking either), a `{` is the b
 action (`c_lr_body_open`) in the consistent state right after the `{`, before the body's first token is scanned - and
 its errors - neither tag nor body, an anonymous
 record before a bad byte, a bad byte after the body - stand at the RD parser's places. Any other
-token ends the specifier and is read as the next specifier. An enum body (`CLrNest.ENUM_BODY`,
-`enum_token`) takes any identifier as an enumerator's name, its attributes, `=` opening the value
-in a constant slot, `,` (a trailing one before `}`) and `}`; the enumerator's action binds the name
+token ends the specifier and is read as the next specifier. An enum body (`CLrNest.ENUM_BODY`) is an
+expression bracket: its tokens take the expression path, which hands an identifier where an enumerator is due
+(`item_due`) as `IDENTIFIER` whatever the table binds it as, and reads an attribute whole (`enum_attribute`);
+the `=` opens the value's slot as any assignment operator does (its first token's level is a constant
+expression's too), and the `enum_body` actions pop the bracket (`c_lr_enum_close`) after the `}`,
+which the closer leaves open so a refused `}` is still the body's; `c_lr_on_error` words the RD parser's
+enumerator errors from the expected set under that bracket (`an enumerator`, and clang's texts at a bad byte
+after a name or a value); the end of a prefix where an enumerator is due is that error, not a closer. The
+enumerator's action binds the name
 after its value is read (`c_lr_enumerator`), before the token after `,` is scanned, so the name is
 ordinary from the next enumerator on and not inside its own value. A record body
 (`CLrNest.MEMBERS`, `members_token`) takes `}`, a `;` alone, passes `pack` and `align=`

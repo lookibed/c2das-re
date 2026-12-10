@@ -862,8 +862,14 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     }
     rule("tag_attrs", "TAG_ATTRIBUTE") <| $(t : CLrToken) => c_lr_append(p.lexer.cp, int2(-1, -1), t.node)
     rule("tag_attrs", "tag_attrs TAG_ATTRIBUTE") <| $(l : int2; t : CLrToken) => c_lr_append(p.lexer.cp, l, t.node)
-    rule("enum_body", "enum_open enumerators RBRACE") <| $(l : CLrToken; e : int2; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, e.x))
-    rule("enum_body", "enum_open enumerators COMMA RBRACE") <| $(l : CLrToken; e : int2; c : CLrToken; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, e.x))
+    rule("enum_body", "enum_open enumerators RBRACE") <| $(l : CLrToken; e : int2; r : CLrToken) : int2 {
+        c_lr_enum_close(p.lexer)
+        return int2(1, c_lr_leave(p.lexer.cp, e.x))
+    }
+    rule("enum_body", "enum_open enumerators COMMA RBRACE") <| $(l : CLrToken; e : int2; c : CLrToken; r : CLrToken) : int2 {
+        c_lr_enum_close(p.lexer)
+        return int2(1, c_lr_leave(p.lexer.cp, e.x))
+    }
     rule("enumerators", "enumerator") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
     rule("enumerators", "enumerators COMMA enumerator") <| $(l : int2; c : CLrToken; n : int) => c_lr_append(p.lexer.cp, l, n)
     rule("enumerator", "IDENTIFIER") <| $(t : CLrToken) : int {

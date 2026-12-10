@@ -390,7 +390,7 @@ let NEST_ARRAY = 2
 def private nest_groups() : array<int> {
     var g : array<int>
     g |> resize(int(CLrNest.BLOCK) + 1)
-    for (n in [CLrNest.DECL, CLrNest.PARAMS, CLrNest.PAREN_DUE, CLrNest.TYPE, CLrNest.DECL_PAREN, CLrNest.IDLIST, CLrNest.ASM, CLrNest.ENUM_BODY, CLrNest.MEMBERS]) {
+    for (n in [CLrNest.DECL, CLrNest.PARAMS, CLrNest.PAREN_DUE, CLrNest.TYPE, CLrNest.DECL_PAREN, CLrNest.IDLIST, CLrNest.ASM, CLrNest.MEMBERS]) {
         g[int(n)] = NEST_DECLARATION
     }
     g[int(CLrNest.ARRAY)] = NEST_ARRAY
@@ -500,7 +500,7 @@ def private after_token(var lx : CLrLexer; t, k, prev : int; top : CLrNest) {
             lx.slot = CLrSlot.ASSIGN
         }
     } elif (k == int(CTok.RPAREN) || k == int(CTok.RBRACKET) || k == int(CTok.RBRACE)) {
-        if (!empty(lx.nest) && (top != CLrNest.BLOCK || k == int(CTok.RBRACE))) {
+        if (!empty(lx.nest) && (top != CLrNest.BLOCK || k == int(CTok.RBRACE)) && top != CLrNest.ENUM_BODY) {
             lx.nest |> pop()
         }
         let outer = top_nest(lx)
@@ -1485,8 +1485,8 @@ def private decl_token(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     let specifiers = top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE
     if (k == int(CTok.LPAREN) && specifiers && spec_paren_at(lx, t)) {
         return emit(lx, t, k)
-    } elif ((specifiers && lx.nest[last].tag != 0) || top == CLrNest.ENUM_BODY || top == CLrNest.MEMBERS) {
-        return true if (opener_token(lx, t, k, prev, stopped))
+    } elif ((specifiers && lx.nest[last].tag != 0) || top == CLrNest.MEMBERS) {
+        return true if (opener_token(lx, t, k, stopped))
     }
     let type_attr = top == CLrNest.TYPE && (part == CLrItem.START || (!direct && (prev == int(CTok.STAR) || (SCAN_CLASS[prev] & SCAN_QUALIFIER) != 0)))
     if (k == int(CTok.ATTRIBUTE) && (type_attr || top == CLrNest.PARAMS || top == CLrNest.PAREN_DUE || top == CLrNest.DECL_PAREN || (top == CLrNest.DECL && (part != CLrItem.VALUE || member)))) {
@@ -2428,13 +2428,15 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
         return false
     } elif ((k == int(CTok.LBRACE) || k == int(CTok.RBRACE)) && block_brace(lx, t, k, prev, top, due)) {
         pass
+    } elif (k == int(CTok.ATTRIBUTE) && top == CLrNest.ENUM_BODY) {
+        return enum_attribute(lx, t)
     } elif (k == int(CTok.ATTRIBUTE) && statement_attribute(lx, t, among, due)) {
         return !lx.failed
     } else {
         kind = statement_token(lx, t, k, prev, top, among)
         if (k == int(CTok.IDENTIFIER) && due && lx.cp.unit.toks[t + 1].kind == int(CTok.COLON)) {
             kind = int(CLrTok.LABEL_NAME)
-        } elif (k == int(CTok.IDENTIFIER)) {
+        } elif (k == int(CTok.IDENTIFIER) && !(top == CLrNest.ENUM_BODY && (prev == int(CTok.COMMA) || prev == int(CTok.LBRACE)))) {
             kind = c_lr_word(lx, t)
         }
         lx.cp.pos++
@@ -2643,15 +2645,13 @@ def private emit(var lx : CLrLexer; t, kind : int; node : int = -1) : bool {
     return true
 }
 
-// token `t` of kind `k` read where a specifier's own parts stand: the `(` after `typeof` or
-// `_Alignas`, a tag specifier's parts, an enum body's; true when read, or with `stopped` at an error
-def private opener_token(var lx : CLrLexer; t, k, prev : int; var stopped : bool&) : bool {
+// token `t` of kind `k` read where a tag specifier's own parts or a record body's member declarations stand;
+// true when read, or with `stopped` at an error
+def private opener_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool {
     let last = length(lx.nest) - 1
     let top = lx.nest[last].kind
     if ((top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE) && lx.nest[last].tag != 0) {
         return tag_token(lx, t, k, stopped) || stopped
-    } elif (top == CLrNest.ENUM_BODY) {
-        return enum_token(lx, t, k, prev, stopped) || stopped
     } elif (top == CLrNest.MEMBERS) {
         return members_token(lx, t, k, stopped)
     }
@@ -2730,54 +2730,23 @@ def private tag_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool
     return false
 }
 
-//! The token `t` of kind `k` in an enum's body, as the RD parser's `enumerators` reads it: any
-//! identifier as an enumerator's name, its attributes, `=` opening its value in a constant slot, `,`
-//! and `}`; the value's own tokens are the expression path's (false). True with `stopped` at the
-//! RD parser's error.
+//! An enumerator's attribute at token `t`, read whole as the RD parser's `enumerators` reads it.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-tags")]
-def private enum_token(var lx : CLrLexer; t, k, prev : int; var stopped : bool&) : bool {
-    let last = length(lx.nest) - 1
-    let top = lx.nest[last]
-    if (top.part == CLrItem.START) {
-        if (k == int(CTok.RBRACE) && top.count > 0) {
-            lx.nest |> pop()
-            return emit(lx, t, k)
-        } elif (k != int(CTok.IDENTIFIER)) {
-            fail_at(lx, t, "an enumerator", "expected identifier")
-            stopped = true
-            return true
-        }
-        lx.nest[last].part = CLrItem.DECLARATOR
-        return emit(lx, t, int(CLrTok.IDENTIFIER))
-    } elif (top.part == CLrItem.DECLARATOR && k == int(CTok.ATTRIBUTE)) {
-        let n = read_attribute(lx.cp, false)
-        if (lx.cp.failed) {
-            lx.failed = true
-            lx.err = lx.cp.err
-            stopped = true
-            return true
-        }
-        return emit(lx, t, int(CLrTok.ATTRIBUTE), n)
-    } elif (top.part == CLrItem.DECLARATOR && k == int(CTok.ASSIGN)) {
-        lx.nest[last].part = CLrItem.VALUE
-        lx.slot = CLrSlot.CONSTANT
-        lx.operand = true
-        return emit(lx, t, k)
-    } elif (k == int(CTok.UNKNOWN) && (top.part == CLrItem.DECLARATOR || prev != int(CTok.ASSIGN))) {
-        stop_at(lx, t, top.part == CLrItem.DECLARATOR ? "expected '= constant-expression' or end of enumerator definition" : "expected '\}' or ','", false)
-        stopped = true
-        return true
-    } elif (k == int(CTok.COMMA)) {
-        lx.nest[last].part = CLrItem.START
-        lx.nest[last].count++
-        return emit(lx, t, k)
-    } elif (k == int(CTok.RBRACE)) {
-        lx.nest |> pop()
-        return emit(lx, t, k)
-    } elif (top.part == CLrItem.DECLARATOR) {
-        return emit(lx, t, k)
+def private enum_attribute(var lx : CLrLexer; t : int) : bool {
+    let n = read_attribute(lx.cp, false)
+    if (lx.cp.failed) {
+        lx.failed = true
+        lx.err = lx.cp.err
+        return false
     }
-    return false
+    return emit(lx, t, int(CLrTok.ATTRIBUTE), n)
+}
+
+//! An enum's body closed at its `}`, as the grammar's `enum_body` reduces it - in the consistent state right
+//! after the `}`, before the next token is scanned: its bracket, which the `}` leaves open, gone.
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-tags")]
+def c_lr_enum_close(var lx : CLrLexer) {
+    lx.nest |> pop()
 }
 
 //! A tag specifier's node, as the RD parser's `tag_specifier` makes it: `head` its keyword token, the
@@ -2931,7 +2900,7 @@ def private identifier_words(lx : CLrLexer; names : table<string; bool>; idx : i
 def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<int>>) : BisonAnswer {  // nolint:STYLE037,STYLE038 - one flat dispatch from the expected set to the RD parser's words
     var inscope want <- invoke(expected)
     var inscope names <- {for (x in want); r.names[x] => true}
-    if (r.term == r.eof && p.lexer.cp.prefix) {
+    if (r.term == r.eof && p.lexer.cp.prefix && !(top_nest(p.lexer) == CLrNest.ENUM_BODY && item_due(p.lexer, p.lexer.cp.last))) {
         let closer = prefix_closer(p.lexer, names)
         return BisonAnswer(kind = closer) if (closer >= 0)
     }
@@ -2943,6 +2912,11 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     if (key_exists(names, "SEMI") && c_lr_untyped_decl(p.lexer) && p.lexer.untyped_name >= 0 && !untyped_typed_order(p.lexer)) {
         let at = p.lexer.cp.unit.toks[p.lexer.cp.ast.nodes[p.lexer.untyped_name].tok]
         return BisonAnswer(text = IMPLICIT_INT, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
+    }
+    let enum_body = top_nest(p.lexer) == CLrNest.ENUM_BODY
+    if (enum_body && tk.kind == int(CTok.UNKNOWN) && !key_exists(names, "IDENTIFIER") && !key_exists(names, "INT_CONSTANT")) {
+        let text = key_exists(names, "ASSIGN") ? "expected '= constant-expression' or end of enumerator definition" : "expected '\}' or ','"
+        return BisonAnswer(text = text, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
     }
     if (tk.kind == int(CTok.ELLIPSIS) && idx > 0 && p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.LPAREN)) {
         return BisonAnswer(text = "ISO C requires a named parameter before '...'", line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
@@ -2956,6 +2930,9 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     } elif (key_exists(names, "IDENTIFIER") && key_exists(names, "INT_CONSTANT")) {
         what = "an expression"
         clang = "expected expression"
+    } elif (enum_body && key_exists(names, "IDENTIFIER")) {
+        what = "an enumerator"
+        clang = "expected identifier"
     } elif (key_exists(names, "IDENTIFIER") && key_exists(names, "RPAREN")) {
         what = "')'"
     } elif (key_exists(names, "IDENTIFIER")) {
