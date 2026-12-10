@@ -2997,27 +2997,25 @@ def private after_dot(item : string) : string {
     return space < 0 ? rest : slice(rest, 0, space)
 }
 
-// a kernel item of the state at depth `d` of `states` has its dot before one of `symbols`, or is `final`
-def private kernel_names(states : array<int>; d : int; symbols : array<string>; final : string = "") : bool {
+// a kernel item of the state at depth `d` of `states` has its dot before one of `symbols`
+def private kernel_names(states : array<int>; d : int; symbols : array<string>) : bool {
     for (item in kernel_at(states, d)) {
-        return true if (item == final || has_value(symbols, after_dot(item)))
+        return true if (has_value(symbols, after_dot(item)))
     }
     return false
 }
 
-// the RD parser's words for a token refused where a named declarator must start - the top state, read or after
-// the reduces taken on the token, waits for one; empty elsewhere (`#c-lr-errors`)
+// clang's words for a bad byte where a member's named declarator must start: the top state waits for a declarator
+// and the nearest state naming a declarator list is a member's; empty elsewhere, where the expected set words it
+// (`#c-lr-errors`)
 def private declarator_start_words(lx : CLrLexer; r : BisonRefusal) : tuple<what : string; clang : string> {
-    let starts = [ "ndecl", "init_decl", "mdecl", "mdecls" ]
-    let specs = "dspecs ::= specs ."
-    return (what = "", clang = "") if (!kernel_names(r.read_states, 0, starts, specs) && !kernel_names(r.states, 0, starts, specs))
-    var member = false
-    for (d in range(length(r.read_states))) {
-        member = kernel_names(r.read_states, d, [ "mdecl", "mdecls" ])
-        break if (member || kernel_names(r.read_states, d, [ "init_decl", "init_decls", "decl_head" ], specs))
-    }
     let bad = lx.cp.unit.toks[min(lx.tok.index, lx.cp.last)].kind == int(CTok.UNKNOWN)
-    return (what = "a declarator", clang = member && bad ? "expected member name or ';' after declaration specifiers" : "expected identifier or '('")
+    return (what = "", clang = "") if (!bad || !kernel_names(r.read_states, 0, [ "ndecl", "mdecl", "mdecls" ]))
+    for (d in range(length(r.read_states))) {
+        return (what = "a declarator", clang = "expected member name or ';' after declaration specifiers") if (kernel_names(r.read_states, d, [ "mdecl", "mdecls" ]))
+        break if (kernel_names(r.read_states, d, [ "init_decl", "init_decls", "decl_head" ]))
+    }
+    return (what = "", clang = "")
 }
 
 // the RD parser's words for a token refused where a declaration's, parameter's, member's or type name's specifier

@@ -766,7 +766,13 @@ def test_bad_byte_by_site(t : T?) {
         ("void f(void) \{ for (int i = 0, j @; ;) ; \}\n", "main.c:1:34: expected ';' in 'for' statement specifier"),
         ("enum E \{ A, B @ \};\n", "main.c:1:15: expected '= constant-expression' or end of enumerator definition"),
         ("#define X 1\nvoid f(int x) \{ switch (x) \{ case X @: ; \} \}\n", "main.c:2:36: expected ':' after 'case'"),
-        ("struct S \{ int @; \};\n", "main.c:1:16: expected member name or ';' after declaration specifiers"))
+        ("struct S \{ int @; \};\n", "main.c:1:16: expected member name or ';' after declaration specifiers"),
+        ("struct S \{ int *@; \} s;\n", "main.c:1:17: expected member name or ';' after declaration specifiers"),
+        ("struct S \{ int (@); \} s;\n", "main.c:1:17: expected member name or ';' after declaration specifiers"),
+        ("struct S \{ int (*@)(void); \} s;\n", "main.c:1:18: expected member name or ';' after declaration specifiers"),
+        ("void f(void) \{ struct S \{ int *@; \} s; \}\n", "main.c:1:32: expected member name or ';' after declaration specifiers"),
+        ("struct S \{ int a : @; \} s;\n", "main.c:1:20: expected expression"),
+        ("int *@;\n", "main.c:1:6: expected identifier or '('"))
     for (c in cases) {
         t |> equal(source_error(c._0), c._1, c._0)
     }

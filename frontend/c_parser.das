@@ -781,7 +781,7 @@ def private member_declarations(var p : CParser) : int {
                 stop(p, "expected member name or ';' after declaration specifiers")
                 break
             }
-            let d = kind(p) == int(CTok.COLON) ? -1 : declarator(p, CDeclarator.NAMED)
+            let d = kind(p) == int(CTok.COLON) ? -1 : declarator(p, CDeclarator.MEMBER)
             array_context(p, d, false)
             break if (identifier_list_refused(p, d))
             let width = accept(p, CTok.COLON) ? c_constant_expression(p) : -1
@@ -1028,6 +1028,7 @@ enum CDeclarator {
     NAMED
     ABSTRACT
     EITHER
+    MEMBER      //!< a named declarator of a struct or union member
 }
 
 //! the `(` at the cursor opens a nested declarator, not a parameter list: decided by the first
@@ -1035,7 +1036,7 @@ enum CDeclarator {
 //! parameter starts
 [arch(at="ARCHITECTURE_PARSER.md#c-type-names")]
 def private nested_paren(p : CParser; mode : CDeclarator) : bool {
-    return true if (mode == CDeclarator.NAMED)
+    return true if (mode == CDeclarator.NAMED || mode == CDeclarator.MEMBER)
     var at = p.pos + 1
     while (at < p.last && p.unit.toks[at].kind == int(CTok.ATTRIBUTE)) {
         at++
@@ -1170,7 +1171,7 @@ def private keep_prototype_scope(var p : CParser; f : int) {
 def private parameters(var p : CParser; f : int; mode : CDeclarator) {
     var list = CList()
     var variadic = 0
-    if (mode == CDeclarator.NAMED && kind(p) == int(CTok.IDENTIFIER) && !c_is_typedef(p, sym(p))) {
+    if ((mode == CDeclarator.NAMED || mode == CDeclarator.MEMBER) && kind(p) == int(CTok.IDENTIFIER) && !c_is_typedef(p, sym(p))) {
         identifier_list(p, f)
         return
     }
@@ -1335,8 +1336,8 @@ def private declarator(var p : CParser; mode : CDeclarator) : int {
         inner = node(p, CNode.D_PAREN, at, 0, declarator(p, mode), attrs)
         take(p, CTok.RPAREN)
         leave(p)
-    } elif (mode == CDeclarator.NAMED) {
-        fail(p, "a declarator", "expected identifier or '('")
+    } elif (mode == CDeclarator.NAMED || mode == CDeclarator.MEMBER) {
+        fail(p, "a declarator", mode == CDeclarator.MEMBER ? "expected member name or ';' after declaration specifiers" : "expected identifier or '('")
         return -1
     }
     return declarator_suffixes(p, inner, mode)
