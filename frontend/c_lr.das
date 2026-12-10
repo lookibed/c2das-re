@@ -215,6 +215,7 @@ struct CLrBracket {
     attrs : bool
     ext : bool
     scoped : bool   //!< a parameter list that opened a prototype scope
+    leveled : bool  //!< a parameter's `(` whose level was entered at it, before the attributes after it
     assert : bool   //!< a declaration bracket reading a `_Static_assert`
     tag : int       //!< among specifiers, the tag specifier being read: 1 after its keyword, 2 after its tag, 3 after its body; 0 none
     tag_kw : int    //!< that specifier's keyword token
@@ -1261,6 +1262,11 @@ def c_lr_pointer_level(var lx : CLrLexer; t : int) : bool => enter_at(lx, t)
 //! grammar's `popen` opens it after the list's `(`.
 def c_lr_params_scope(var lx : CLrLexer) : bool {
     c_scope_open(lx.cp)
+    var at = length(lx.nest) - 1
+    while (at > 0 && lx.nest[at].kind != CLrNest.PARAMS) {
+        at--
+    }
+    return true if (at >= 0 && lx.nest[at].kind == CLrNest.PARAMS && lx.nest[at].leveled)
     return enter_at(lx, lx.tok.index)
 }
 
@@ -1274,11 +1280,35 @@ def private paren_decided(var lx : CLrLexer; t, k : int) : bool {
     let named = !due.unnamed && k == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CTok.IDENTIFIER)
     if (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.UNKNOWN) || named) {
         lx.nest[last] = CLrBracket(kind = CLrNest.DECL_PAREN, either = true, unnamed = due.unnamed)
-        return enter_at(lx, due.at)
+        return due.leveled || enter_at(lx, due.at)
     }
     lx.nest[last] = CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = due.at + 1, attrs = due.attrs,
-        scoped = lx.cp.unit.toks[due.at + 1].kind != int(CTok.RPAREN))
+        scoped = lx.cp.unit.toks[due.at + 1].kind != int(CTok.RPAREN), leveled = due.leveled)
     return true
+}
+
+//! the level of a parameter's `(` at token `t` that an attribute follows, entered before the attribute
+//! is read - the RD parser's group level at the `(`, or its parameter list's at the token after it,
+//! the place of the refusal past the bound found by the first token past the attributes
+def private attributed_level(var lx : CLrLexer; t : int) : bool {
+    lx.cp.depth++
+    return true if (lx.cp.depth <= C_MAX_DEPTH)
+    var at = t + 1
+    while (at < lx.cp.last && lx.cp.unit.toks[at].kind == int(CTok.ATTRIBUTE)) {
+        at++
+        var depth = 0
+        while (at < lx.cp.last) {
+            let k = lx.cp.unit.toks[at].kind
+            at++
+            depth += k == int(CTok.LPAREN) ? 1 : k == int(CTok.RPAREN) ? -1 : 0
+            break if (depth == 0)
+        }
+    }
+    let k = kind_at(lx, at)
+    let group = (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.UNKNOWN)
+        || (k == int(CTok.IDENTIFIER) && c_lr_word(lx, at) == int(CTok.IDENTIFIER)))
+    refuse_depth(lx, group ? t : t + 1)
+    return false
 }
 
 //! The terminal of word token `t` by the scope table: TYPEDEF_NAME where it binds a typedef name,
@@ -1318,7 +1348,9 @@ def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : in
         return k
     } elif (k == int(CTok.LPAREN)) {
         lx.nest[last].direct = false
-        lx.nest |> push(CLrBracket(kind = CLrNest.PAREN_DUE, part = CLrItem.START, at = t, either = true, unnamed = top.unnamed))
+        let leveled = kind_at(lx, t + 1) == int(CTok.ATTRIBUTE)
+        lx.nest |> push(CLrBracket(kind = CLrNest.PAREN_DUE, part = CLrItem.START, at = t, either = true, unnamed = top.unnamed, leveled = leveled))
+        return -1 if (leveled && !attributed_level(lx, t))
         return k
     } elif (k == int(CTok.SEMI) && top.kind == CLrNest.DECL && lx.decl_index == 0 && prev == int(CTok.EOF)) {
         lx.nest |> pop()

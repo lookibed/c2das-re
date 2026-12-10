@@ -403,6 +403,24 @@ def test_lr_decl_built_rows(t : T?) {
     compare(t, texts, "built")
 }
 
+// parameter groups and parameter lists nested to the nesting bound, an attribute right after the
+// innermost `(` whose argument is read at the bound: the level the `(` enters stands while it is read
+def private attribute_depth_rows() : array<string> {
+    var rows : array<string>
+    rows |> reserve(12)
+    for (n in range(124, 130)) {
+        rows |> push("int f{repeat("(int (", n)}__attribute__((aligned(sizeof(int)))) x{repeat("))", n)};")
+        rows |> push("int f{repeat("(int (", n)}__attribute__((aligned(sizeof(int)))) int y{repeat("))", n)};")
+    }
+    return <- rows
+}
+
+[test(description = "parameter groups and lists nested to the nesting bound with an attribute right after the innermost ( whose argument is read at the bound: the LR declaration entry's result equals the RD parser's")]
+def test_lr_decl_attribute_depth(t : T?) {
+    var inscope texts <- attribute_depth_rows()
+    compare(t, texts, "attribute-depth")
+}
+
 // the steps of `script` over `text` - `d` a declaration, `e` an expression and its `;`, `(` a scope
 // opened, `)` closed - read by the RD parser or, for the declarations, the LR grammar
 def private steps(text, script : string; lr : bool) : string {
