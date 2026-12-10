@@ -1128,9 +1128,6 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     let last = length(lx.nest) - 1
     let decl = lx.nest[last].kind == CLrNest.DECL
     let is_storage = k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN) && !lx.nest[last].member
-    if (is_storage && lx.nest[last].kind == CLrNest.TYPE) {
-        return specs_end(lx, t, k, decl)
-    }
     let typedef_name = k == int(CTok.IDENTIFIER) && !list_typed(lx, last, t) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME)
     let type_word = (SCAN_CLASS[k] & SCAN_TYPE_KEYWORD) != 0
     let qualifier = (SCAN_CLASS[k] & SCAN_QUALIFIER) != 0

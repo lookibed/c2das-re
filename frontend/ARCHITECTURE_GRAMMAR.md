@@ -208,7 +208,7 @@ A type name is a declaration's specifiers and an abstract declarator, as the RD 
 `parens` where a `)` closes the type name (a cast's, `sizeof`'s, `typeof`'s and `_Alignas`'s, the
 type-name entry's `in_parens`) - and `decl_scan` takes its tokens as a parameter's, with three
 differences that are the RD parser's `CSpecifiers.TYPE_NAME` and `CDeclarator.ABSTRACT`: a storage
-class ends the specifiers; specifiers with nothing in them are `expected a type name, got <token>`,
+class goes on as itself and the grammar's `type_specs` / `type_nots`, which take none, refuse it; specifiers with nothing in them are `expected a type name, got <token>`,
 and with no type specifier a bad byte is `expected ')'` under `parens`, `expected a type` otherwise;
 an identifier never names the declarator - after the specifiers or a `*` it ends the type name, and a
 `(` it follows opens a parameter list (`eopen`'s undecided bracket, made the list's by `popen`). Tags and their bodies, `typeof`, `_Alignas`,
