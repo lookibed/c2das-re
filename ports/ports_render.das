@@ -802,15 +802,17 @@ def private compiler_short(line : string) : string {
 }
 
 //! The line a program's README carries once when the native build of a speed section was checked
-//! to be the pinned clang's: the compiler's name and version and the date of that run, and, when the
-//! section names the compiler an earlier record's build log proves built the native build, that the
-//! earlier cells divided by that one and are not comparable; none when no column's speed names a
-//! checked compiler.
-def native_reference_lines(columns : array<VariantColumn>) : array<string> {
+//! in its build log: the compiler's name and version, `(pinned)` only when that version is `pinned`
+//! (the LLVM version `VERSIONS.md` pins), and the date of that run, and, when the section names the
+//! compiler an earlier record's build log proves built the native build, that the earlier cells
+//! divided by that one and are not comparable; none when no column's speed names a checked compiler.
+def native_reference_lines(columns : array<VariantColumn>; pinned : string) : array<string> {
     for (c in columns) {
         let s & = c.file.results.speed
         if (c.file.results.has_speed && !empty(s.native_compiler)) {
-            let line = "- native reference: {compiler_short(s.native_compiler)} (pinned), checked in the build log, since {s.date}."
+            let compiler = compiler_short(s.native_compiler)
+            let mark = !empty(pinned) && compiler == "clang {pinned}" ? " (pinned)" : ""
+            let line = "- native reference: {compiler}{mark}, checked in the build log, since {s.date}."
             return <- [empty(s.native_compiler_before) ? line : "{line} Earlier cells (bench-ab record `{s.native_record_before}`) used {compiler_short(s.native_compiler_before)} - not comparable."]
         }
     }
@@ -822,9 +824,9 @@ def native_reference_lines(columns : array<VariantColumn>) : array<string> {
 //! das lines of the published tree and with `execute_row` Lua's `luaV_execute`), then where every
 //! number comes from: the search's commit, date and command, and each capture a number falls back to
 //! where the search recorded none, numbered; `generation` is the commit the published tree is
-//! converted at (`speed_source`).
+//! converted at (`speed_source`), `pinned` the pinned LLVM version (`native_reference_lines`).
 [arch(at="ARCHITECTURE_VARIANTS.md#variant-tables")]
-def render_variants(columns : array<VariantColumn>; execute_row : bool; generation : string) : string {
+def render_variants(columns : array<VariantColumn>; execute_row : bool; generation, pinned : string) : string {
     var labels : array<string>
     var headers <- [""]
     headers |> push_from([for (c in columns); "`{c.file.name}/`"])
@@ -891,7 +893,7 @@ def render_variants(columns : array<VariantColumn>; execute_row : bool; generati
                 sources |> push("- `{c.file.name}/`: {r.notes}")
             }
         }
-        sources |> push_from(native_reference_lines(columns))
+        sources |> push_from(native_reference_lines(columns, pinned))
         for (source, idx in labels, count()) {
             sources |> push("- ({idx + 1}) not from a search of the variant: {source}")
         }

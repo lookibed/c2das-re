@@ -605,8 +605,8 @@ def native_build(p : Project; sources : array<string>; bin : string) : string {
 }
 
 //! The native compiler a capture records: the first line of `default_clang`'s `--version` and its
-//! path, written `$PATH_TO_LIBCLANG/bin/clang` when it is the pinned one, so a capture names no
-//! folder of the machine, else as it was found.
+//! path, written `$PATH_TO_LIBCLANG/bin/clang` whenever that variable is set, so a capture names no
+//! folder of the machine, else as it was found; the path names the variable, not which compiler it holds.
 def native_compiler_of : tuple<version : string; path : string> {
     let clang = default_clang()
     let pinned = has_env_variable("PATH_TO_LIBCLANG") ? get_env_variable("PATH_TO_LIBCLANG") + "/bin/clang" : ""

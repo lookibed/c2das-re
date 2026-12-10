@@ -89,9 +89,9 @@ section from a record names the record, the native build against itself and, per
 `placement`, the x native of the relinks (`speed_source`). A speed measured at another commit than
 the one the published tree is converted at (the publish's generation) says the output may have
 changed since and names that commit: the renderer compares the two commits, it does not diff trees.
-A section with `native_compiler` adds, once per README, the native reference line: that compiler
-(the pinned clang, the only one the check passes), checked in the build log, and the date of its
-run; with `native_compiler_before` also the earlier record and its compiler, whose cells are not
+A section with `native_compiler` adds, once per README, the native reference line: that compiler,
+marked `(pinned)` only when its version is the LLVM version `VERSIONS.md` pins (`pinned_llvm_version`,
+handed in by the publisher), checked in the build log, and the date of its run; with `native_compiler_before` also the earlier record and its compiler, whose cells are not
 comparable (`native_reference_lines`). Without proof nothing is said about earlier cells.
 A variant whose `checks` is `off` carries, under the lines of what each variant is for, what it
 gives up (`CHECKS_OFF_WARNING`): no null or bounds checks on any tier, AOT included, so a C bug is
@@ -161,9 +161,11 @@ folder only, `record` the folder name, `native_compiler` the text after `native-
 build log `prep/build-<p>-native-<i>.log`, the line the plan's native-compiler check prints when the
 native binary is the pinned clang's. With `--earlier-record <record>` (sealed, its manifest verified)
 the same arm's build logs there give `native_compiler_before` (`proven_compiler`): the proof is a
-line that is a clang `--version` first line - `clang version <v>` at its start or after one vendor
-word, alone or after `native-clang: OK ` - and exactly one such line across the arm's logs; written
-only when its version differs from `native_compiler`'s.
+line that is a clang `--version` first line - starting `clang version <v>` or `Ubuntu clang version
+<v>`, alone or after `native-clang: OK ` (a log line's trailing white space, a CRLF log's carriage
+return, is not part of it) - and exactly one such line across the arm's logs; written only when its
+version differs from `native_compiler`'s and the variant file's replaced section's `record` is the
+earlier record's folder name, so the clause speaks only of the cells it replaces.
 
 `speed_from_record` rewrites, in place, only the value of `results.speed` of each variant file the
 record has cells for (put first in `results` where the file has none), every other byte kept, so a

@@ -97,13 +97,14 @@ def private record_json(dir, name : string; var error : string&) : JsonValue? {
 //! binary is the pinned clang's, the compiler's first `--version` line after it
 let NATIVE_CHECK_PASS = "native-clang: OK "
 
-// every line of the build logs of the arm `arm` of the record `dir` (`prep/build-<arm>-<i>.log`, from 1 on)
+// every line of the build logs of the arm `arm` of the record `dir` (`prep/build-<arm>-<i>.log`, from 1 on),
+// without the white space it ends in (a CRLF log's carriage return)
 def private arm_log_lines(dir, arm : string) : array<string> {
     var lines : array<string>
     var i = 1
     var log = path_join(dir, "prep/build-{arm}-{i}.log")
     while (fexist(log)) {
-        lines |> push_from(split(fread(log), "\n"))
+        lines |> push_from([for (line in split(fread(log), "\n")); strip_right(line)])
         i++
         log = path_join(dir, "prep/build-{arm}-{i}.log")
     }
@@ -121,17 +122,20 @@ def private checked_compiler(dir, arm : string) : string {
     return ""
 }
 
+//! the starts of a clang `--version` first line: the pinned clang's and the Ubuntu package's
+let CLANG_VERSION_STARTS <- ["clang version ", "Ubuntu clang version "]
+
 // the version a clang `--version` first line names (`clang version 22.1.8 (...)` gives `22.1.8`), ""
-// for a line that is no such first line: "clang version" at its start or after one vendor word
+// for a line that does not start as one (`CLANG_VERSION_STARTS`)
 def private clang_version_of(line : string) : string {
-    let at = find(line, "clang version ")
-    let vendor = at > 0 ? slice(line, 0, at) : ""
-    if (at < 0 || (at > 0 && (!ends_with(vendor, " ") || find(vendor, " ") != at - 1))) {
-        return ""
+    for (start in CLANG_VERSION_STARTS) {
+        if (starts_with(line, start)) {
+            let rest = slice(line, length(start))
+            let space = find(rest, " ")
+            return space < 0 ? rest : slice(rest, 0, space)
+        }
     }
-    let rest = slice(line, at + length("clang version "))
-    let space = find(rest, " ")
-    return space < 0 ? rest : slice(rest, 0, space)
+    return ""
 }
 
 //! The compiler the build logs of the arm `arm` of the record `dir` (`prep/build-<arm>-<i>.log`)
@@ -424,11 +428,12 @@ def private tier_changes(file : string; old, fresh : SpeedResult; var error : st
 //! Rewrites `results.speed` of every variant file in `variants_dir` the record `record_dir` has
 //! arms for, from the record (`read_record`); writes nothing when anything is refused: the record, a
 //! file it would make invalid, or a file with a speed number the record has no cell for (a variant
-//! without a speed section and without arms in the record is left as it is). `report` gets a line
-//! per file and tier, `tier: old -> new`.
+//! without a speed section and without arms in the record is left as it is). The earlier record's
+//! compiler (`earlier`) goes only into a file whose replaced section names that record. `report`
+//! gets a line per file and tier, `tier: old -> new`.
 [arch(at="ARCHITECTURE_VARIANTS.md#speed-from-record")]
 def speed_from_record(record_dir, variants_dir : string; var report : array<string>; var error : string&; earlier : string = "") {
-    let speeds <- read_record(record_dir, error, earlier)
+    var speeds <- read_record(record_dir, error, earlier)
     var names : array<string>
     dir(variants_dir) $(name) {
         if (ends_with(name, ".json")) {
@@ -452,7 +457,12 @@ def speed_from_record(record_dir, variants_dir : string; var report : array<stri
             }
             continue
         }
-        get(speeds, key) $(fresh) {
+        get(speeds, key) $(var fresh) {
+            // the earlier record's compiler is said of the cells replaced only when they are that record's
+            if (empty(fresh.native_record_before) || fresh.native_record_before != old.results.speed.record) {
+                fresh.native_compiler_before = ""
+                fresh.native_record_before = ""
+            }
             var inscope changes <- tier_changes(name, old.results.speed, fresh, error)
             let text = fread(path)
             let now = with_speed(text, speed_json(fresh))
