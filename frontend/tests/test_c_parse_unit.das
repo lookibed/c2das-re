@@ -225,6 +225,27 @@ def test_body_scope(t : T?) {
     t |> equal(unit("int T(void) \{ return 0; \} int y = T;"), "error: t.c:1:5: redefinition of 'T' as different kind of symbol")
 }
 
+[test(description = "a parameter named twice in one prototype scope, named as an earlier parameter's enumerator, or named twice in an identifier list is clang's redefinition error at the second name; a parameter with no type specifier reports the missing type first")]
+def test_parameter_redefinition(t : T?) {
+    let cases = fixed_array(
+        ("void f(int a, int a);", "t.c:1:19: redefinition of parameter 'a'"),
+        ("void f(enum \{ A \} x, int A);", "t.c:1:26: redefinition of parameter 'A'"),
+        ("void f(enum \{ A \} A);", "t.c:1:19: redefinition of parameter 'A'"),
+        ("void f(int (*p)(int a, int a __attribute__((unused))));", "t.c:1:28: redefinition of parameter 'a'"),
+        ("void f(int a, int a) \{\}", "t.c:1:19: redefinition of parameter 'a'"),
+        ("void f(enum \{ A \} x, const A);", "t.c:1:28: {IMPLICIT_INT}"),
+        ("int f(a, b, a) int a, b; \{ return a; \}", "t.c:1:13: redefinition of parameter 'a'"),
+        ("int f(a, a);", "t.c:1:10: redefinition of parameter 'a'"),
+        ("void f(int a, int a @);", "t.c:1:19: redefinition of parameter 'a'"),
+        ("void f(int a, int (a) @);", "t.c:1:20: redefinition of parameter 'a'"),
+        ("void f(int a, const a @);", "t.c:1:21: unknown type name 'a'"))
+    for (c in cases) {
+        t |> equal(unit(c._0), "error: {c._1}", c._0)
+    }
+    t |> equal(unit("void f(int a); void g(int a, int (*h)(int a));"),
+               "(decl 0 [(spec void)] [(init_decl (d_function 0 (d_name f) [(param [(spec int)] (d_name a))]) - -)]) (decl 0 [(spec void)] [(init_decl (d_function 0 (d_name g) [(param [(spec int)] (d_name a)) (param [(spec int)] (d_function 0 (d_paren (d_pointer (d_name h) []) []) [(param [(spec int)] (d_name a))]))]) - -)])")
+}
+
 [test(description = "a malformed definition ends with a located error: a declarator a body cannot follow, an unbalanced body, and every rule of an old-style declaration list")]
 def test_malformed_definitions(t : T?) {
     let cases = fixed_array(
@@ -236,6 +257,8 @@ def test_malformed_definitions(t : T?) {
         ("int f(void) \{ \{ return 0; \}", "t.c:1:28: expected '\}', got end of input"),
         ("int f(a) int a = 1; \{\}", "t.c:1:16: expected ';', got '='"),
         ("int f(a) static int a; \{\}", "t.c:1:10: expected 'register' as a parameter's storage class, got 'static'"),
+        ("int f3(a) register a; \{ return a; \}", "t.c:1:20: {IMPLICIT_INT}"),
+        ("int f(a) const *a; \{ return 0; \}", "t.c:1:17: {IMPLICIT_INT}"),
         ("int f(a) typedef int a; \{\}", "t.c:1:10: expected 'register' as a parameter's storage class, got 'typedef'"),
         ("int f(a, b) int a; \{\}", "t.c:1:20: expected a declaration of parameter 'b', got '\{'"),
         ("int f(a) \{\}", "t.c:1:10: expected a declaration of parameter 'a', got '\{'"),

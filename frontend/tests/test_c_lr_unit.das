@@ -351,7 +351,9 @@ def test_lr_unit_equals_rd(t : T?) {
 // typedef redeclared, a member and a bit-field named as one, `sizeof(T)` and `sizeof T`, casts and
 // calls after shadowing, `_Atomic(T)`, `typeof(T)`, old-style definitions with typedef-named
 // parameters, `for` declarations, a name in its own initializer and attribute argument, a typedef
-// declared inside a statement expression in an initializer before the declaration's next declarator
+// declared inside a statement expression in an initializer before the declaration's next declarator; a
+// parameter named twice in one prototype scope or identifier list, or named as an earlier parameter's enumerator;
+// an old-style declaration with no type specifier
 let private SHADOW_ROWS = fixed_array(
     ("typedef int T; void f( void) \{ int T = sizeof( T) ; if( T) T ++; \}", false),
     ("typedef int T; T T ;", true),
@@ -425,7 +427,24 @@ let private SHADOW_ROWS = fixed_array(
     ("typedef int T; void f(void)\{ T const T = 1; \}", false),
     ("typedef int T; void f(int T, T x);", true),
     ("typedef int T; int f(int (*T)(T));", false),
-    ("typedef int T; void f(void)\{ int (*T)[sizeof(T)]; \}", false))
+    ("typedef int T; void f(void)\{ int (*T)[sizeof(T)]; \}", false),
+    ("void f(int a, int a);", true),
+    ("void f(enum \{ A \} x, int A);", true),
+    ("void f(enum \{ A \} A);", true),
+    ("void f(int a, int a __attribute__((unused)));", true),
+    ("void f(int (*p)(enum \{ A \} A));", true),
+    ("void f(int (*p)(enum \{ A \} A __attribute__((unused))));", true),
+    ("void f(int (*p)(int a, int a));", true),
+    ("void f(enum \{ A \} x, const A);", true),
+    ("void f(int a); void g(int a, int (*h)(int a));", false),
+    ("int f(a, b, a) int a, b; \{ return a; \}", true),
+    ("int f(a, a);", true),
+    ("void f(int a, int a @);", true),
+    ("void f(int a, int (a) @);", true),
+    ("void f(int a, const a @);", true),
+    ("int f3(a) register a; \{ return a; \}", true),
+    ("int f(a, b) int a; register b; \{ return a; \}", true),
+    ("int f(a) const *a; \{ return 0; \}", true))
 
 [test(description = "typedef shadowing and scope rows: the LR unit entry's tree, typedef-name table, side tables and error equal the RD parser's, and both accept exactly the units clang accepts")]
 def test_lr_unit_shadow_rows(t : T?) {

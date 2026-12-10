@@ -143,7 +143,7 @@ def c_declare_enumerator(var p : CParser; sym : int) {
 //! enumerator where one binds it at all; "" for none.
 [arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
 def c_redefinition(var p : CParser; sym : int; binding : CBinding; enumerator : bool) : string {
-    return "" if (sym < 0 || sym >= length(p.scopes.binding) || p.scopes.binding[sym] == CBinding.NONE || p.scopes.level[sym] != length(p.scopes.marks))
+    return "" if (!bound_here(p, sym))
     if (enumerator) {
         let name = c_symbol_text(p.unit, sym)
         return p.scopes.enumerator[sym] ? "redefinition of enumerator '{name}'" : "redefinition of '{name}'"
@@ -151,6 +151,28 @@ def c_redefinition(var p : CParser; sym : int; binding : CBinding; enumerator : 
     return "" if (!p.scopes.enumerator[sym] && p.scopes.binding[sym] == binding)
     return "redefinition of '{c_symbol_text(p.unit, sym)}' as different kind of symbol"
 }
+
+//! clang's redefinition error of the parameter named by token `t` (-1: none) where the innermost scope, a
+//! prototype's, binds the name already - as a parameter or as an enumerator of an earlier parameter's type;
+//! "" for none.
+[arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
+def c_parameter_redefinition(p : CParser; t : int) : string =>
+    t >= 0 && bound_here(p, p.unit.toks[t].sym) ? "redefinition of parameter '{c_spelling(p.unit, t)}'" : ""
+
+//! clang's redefinition error of identifier-list name `sym` where the list from node `head` names it
+//! already; "" for none.
+def c_identifier_list_redefinition(var p : CParser; head, sym : int) : string {
+    var at = head
+    while (at >= 0) {
+        return "redefinition of parameter '{c_symbol_text(p.unit, sym)}'" if (p.ast.nodes[at].a == sym)
+        at = p.ast.nodes[at].next
+    }
+    return ""
+}
+
+// symbol `sym` is bound by a declaration of the innermost scope
+def private bound_here(p : CParser; sym : int) : bool =>
+    sym >= 0 && sym < length(p.scopes.binding) && p.scopes.binding[sym] != CBinding.NONE && p.scopes.level[sym] == length(p.scopes.marks)
 
 //! Symbol `sym` names a typedef where the parser stands.
 def c_is_typedef(p : CParser; sym : int) : bool => sym >= 0 && sym < length(p.scopes.binding) && p.scopes.binding[sym] == CBinding.TYPEDEF
@@ -1050,10 +1072,13 @@ def c_declarator_name(ast : CAst; d : int) : int {
 //! false with clang's redefinition error at its name when declarator `d`'s name, declared as
 //! `binding`, is bound as another kind in the innermost scope (`c_redefinition`); true once the
 //! parse has failed
-def private redeclared(var p : CParser; d : int; binding : CBinding) : bool {
-    return true if (p.failed)
-    let text = c_redefinition(p, c_declarator_name(p.ast, d), binding, false)
-    return true if (empty(text))
+def private redeclared(var p : CParser; d : int; binding : CBinding) : bool =>
+    redefined(p, d, c_redefinition(p, c_declarator_name(p.ast, d), binding, false))
+
+// false with redefinition error `text` at declarator `d`'s name unless `text` is empty; true once the parse
+// has failed
+def private redefined(var p : CParser; d : int; text : string) : bool {
+    return true if (p.failed || empty(text))
     let at = c_declarator_name_tok(p.ast, d)
     failure(p, at, "{c_where(p.unit, at)}: {text}")
     return false
@@ -1109,8 +1134,14 @@ def private identifier_list(var p : CParser; f : int) {
             fail(p, "a parameter name", "expected identifier")
             break
         }
-        c_append(p.ast, list, node(p, CNode.IDENT_PARAM, p.pos, 0, sym(p)))
+        let at = p.pos
+        let redefined = c_identifier_list_redefinition(p, list.head, sym(p))
+        c_append(p.ast, list, node(p, CNode.IDENT_PARAM, at, 0, sym(p)))
         p.pos++
+        if (!empty(redefined)) {
+            failure(p, at, "{c_where(p.unit, at)}: {redefined}")
+            break
+        }
         break if (!accept(p, CTok.COMMA))
     }
     p.ast.nodes[f].op = 2
@@ -1166,7 +1197,7 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
                 break
             }
             let d = declarator(p, CDeclarator.EITHER)
-            redeclared(p, d, CBinding.ORDINARY)
+            redefined(p, d, typed ? c_parameter_redefinition(p, c_declarator_name_tok(p.ast, d)) : "")
             c_declare(p, c_declarator_name(p.ast, d), CBinding.ORDINARY)
             let attrs = attributes(p)
             break if (!typed && untyped_parameter(p, d))

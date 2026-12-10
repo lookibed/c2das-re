@@ -2950,6 +2950,11 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         let at = p.lexer.cp.unit.toks[idx - 1]
         return BisonAnswer(text = named, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
     }
+    let redefined = param_redefined(p.lexer)
+    if (!empty(redefined)) {
+        let at = p.lexer.cp.unit.toks[p.lexer.nest[length(p.lexer.nest) - 1].name]
+        return BisonAnswer(text = redefined, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
+    }
     var what = ""
     var clang = ""
     if (key_exists(names, "SEMI") && c_lr_untyped_decl(p.lexer) && p.lexer.untyped_name >= 0 && !untyped_typed_order(p.lexer)) {
@@ -3092,23 +3097,28 @@ def c_lr_prefix_closed(var lx : CLrLexer; marks : int) {
 }
 
 //! The RD parser's error `err` the driver's refusal of the lookahead raised, at its token (`c_lr_error_token`);
-//! after an untyped declarator's implicit-int error the constructs before it end at the held token, where
-//! the RD parser's cursor stands.
+//! after an untyped declarator's implicit-int error or a parameter's redefinition error the constructs
+//! before it end at the held token, where the RD parser's cursor stands.
 def c_lr_refused(var lx : CLrLexer; err : string) {
     let t = c_lr_error_token(lx, err)
     c_lr_failure(lx.cp, t, c_lr_semi_error(lx, t, err))
     if (t != lx.tok.index && ends_with(err, IMPLICIT_INT)) {
         c_lr_cut_at_held(lx)
+    } elif (t >= 0 && ends_with(err, "redefinition of parameter '{c_spelling(lx.cp.unit, t)}'")) {
+        lx.cp.cut.y = held_token(lx)
     }
 }
 
 //! The token the RD parser's error stands at when the driver refuses the lookahead: an untyped declarator's
-//! name for clang's implicit-int error, the end of input when the scan met it, the identifier list's first
-//! name for its refusal, else the lookahead.
+//! name for clang's implicit-int error, a parameter's name for its redefinition error, the end of input when
+//! the scan met it, the identifier list's first name for its refusal, else the lookahead.
 def c_lr_error_token(lx : CLrLexer; err : string) : int {
     return lx.cp.ast.nodes[lx.untyped_name].tok if (lx.untyped_name >= 0 && ends_with(err, IMPLICIT_INT))
     let named = lx.at_end && !lx.cp.prefix ? old_style_name_at_end(lx, lx.cp.last) : ""
     return lx.cp.last - 1 if (!empty(named) && err == "{c_where(lx.cp.unit, lx.cp.last - 1)}: {named}")
+    let redefined = param_redefined(lx)
+    let name = empty(redefined) ? -1 : lx.nest[length(lx.nest) - 1].name
+    return name if (name >= 0 && err == "{c_where(lx.cp.unit, name)}: {redefined}")
     return lx.cp.last if (lx.at_end)
     return lx.idlist_at if (lx.idlist_at >= 0 && ends_with(err, "an identifier list outside a function definition is not parsed"))
     return min(lx.tok.index, lx.cp.last)
@@ -3286,8 +3296,33 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
 
 //! False with clang's redefinition error at its name when declarator `d`'s name, declared as
 //! `binding`, is bound as another kind in the innermost scope, as the RD parser's `redeclared` refuses it.
-def c_lr_redeclared(var lx : CLrLexer; d : int; binding : CBinding) : bool {
-    let text = c_redefinition(lx.cp, c_declarator_name(lx.cp.ast, d), binding, false)
+def c_lr_redeclared(var lx : CLrLexer; d : int; binding : CBinding) : bool =>
+    redefined(lx, d, c_redefinition(lx.cp, c_declarator_name(lx.cp.ast, d), binding, false))
+
+//! False with clang's redefinition error at its name when parameter declarator `d`'s name is bound
+//! in the prototype scope already, as the RD parser's parameter list refuses it before it reads the
+//! attributes from node `attrs` (-1: none), where its cursor then stands.
+def c_lr_param_redeclared(var lx : CLrLexer; d, attrs : int) : bool {
+    return true if (redefined(lx, d, c_parameter_redefinition(lx.cp, c_declarator_name_tok(lx.cp.ast, d))))
+    if (attrs >= 0) {
+        lx.cp.cut.y = lx.cp.ast.nodes[attrs].tok
+    }
+    return false
+}
+
+//! False with clang's redefinition error at name token `t` of an old-style identifier list when the list
+//! from node `head` before it names it already, as the RD parser's identifier list refuses it past the name
+//! (the reduce may run before the next token is read).
+def c_lr_idlist_redeclared(var lx : CLrLexer; head, t : int) : bool {
+    let text = c_identifier_list_redefinition(lx.cp, head, lx.cp.unit.toks[t].sym)
+    return true if (empty(text))
+    c_lr_fail(lx.cp, t, text)
+    lx.cp.cut.y = t + 1
+    return false
+}
+
+// false with redefinition error `text` at declarator `d`'s name unless `text` is empty
+def private redefined(var lx : CLrLexer; d : int; text : string) : bool {
     return true if (empty(text))
     c_lr_fail(lx.cp, c_declarator_name_tok(lx.cp.ast, d), text)
     c_lr_cut_at_held(lx)
@@ -3351,7 +3386,6 @@ def c_lr_untyped_member(var lx : CLrLexer; d : int) : bool {
 //! at its name, or where an abstract one would hold it.
 def c_lr_untyped_param(var lx : CLrLexer; d : int) : bool {
     if (d >= 0) {
-        return false if (!c_lr_redeclared(lx, d, CBinding.ORDINARY))
         c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), CBinding.ORDINARY)
         c_lr_param_bound(lx, d)
     }
@@ -3487,6 +3521,15 @@ def private old_style_name_at_end(lx : CLrLexer; t : int) : string {
     return "" if (param >= 0 && lx.cp.ast.nodes[param].b < 0)
     let what = param < 0 ? "a name of the identifier list" : "a parameter declared once"
     return "expected {what}, got '{c_spelling(lx.cp.unit, t - 1)}'"
+}
+
+// a typed parameter whose declarator the grammar read but did not reduce before it refused the lookahead,
+// its name bound in the prototype scope already: the RD parser's redefinition error at the name, raised
+// before it looks at that token; "" otherwise
+def private param_redefined(lx : CLrLexer) : string {
+    let last = length(lx.nest) - 1
+    return "" if (last < 0 || lx.nest[last].kind != CLrNest.PARAMS || lx.nest[last].name < 0 || !list_typed(lx, last, lx.nest[last].name))
+    return c_parameter_redefinition(lx.cp, lx.nest[last].name)
 }
 
 //! The init-declarator of declarator `d` in an old-style definition's declaration list, as the RD

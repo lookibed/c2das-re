@@ -90,12 +90,12 @@ left chain n nodes deep, though parsing it costs no recursion either (section 18
 
 ## 16. The typedef-name table {#c-typedef-table}
 
-An identifier in C is a type name or an ordinary name, and only the declarations in scope say
-which. The parser asks `c_is_typedef`, one index into an array that holds every symbol's binding
-now (`CBinding`), the scope depth that bound it and whether an enumerator did. `c_declare` logs what
-it replaces and `c_scope_close` restores the log to the scope's mark: one step per name bound. A
-prototype's parameter list is a scope. A name its scope binds again as another kind - typedef and
-ordinary, an enumerator and anything - is clang's redefinition error at it (`c_redefinition`).
+An identifier in C is a type name or an ordinary name, and only the declarations in scope say which. The
+parser asks `c_is_typedef`, one index into an array that holds every symbol's binding now (`CBinding`), the
+scope depth that bound it and whether an enumerator did. `c_declare` logs what it replaces and `c_scope_close`
+restores the log to the scope's mark: one step per name bound. A prototype's parameter list is a scope. A name
+its scope binds again as another kind - typedef and ordinary, an enumerator and anything - or as a parameter at
+all is clang's redefinition error at it (`c_redefinition`, `c_parameter_redefinition`).
 
 The table decides each ambiguity at the token where it arises. A `(` opens a cast, a compound
 literal or a `sizeof`/`_Alignof` type operand when the token after it starts a type name: a type
