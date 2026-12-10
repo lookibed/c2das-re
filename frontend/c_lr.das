@@ -204,7 +204,7 @@ enum CLrItem {
 struct CLrBracket {
     kind : CLrNest
     part : CLrItem
-    typed : bool    //!< among specifiers, a tag, `typeof` or `_Atomic(` read (`c_lr_typed_spec`), whose list reduce may come a token late
+    typed : bool    //!< among specifiers, a tag read (`c_lr_typed_spec`), whose specifier reduce waits for the token after its name or body
     at : int
     count : int
     specs : bool
@@ -1138,15 +1138,15 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
 
 //! The `typeof`, `_Atomic(` or tag keyword at token `t` among the top bracket's specifiers, as the grammar's
 //! `tof_kw`, `record_kw` or `enum_kw` (right after the keyword) or `atomic_open` (right after its `(`) reduces it,
-//! every specifier before it reduced: the bracket marked typed, and for a tag reading its tag specifier
+//! every specifier before it reduced: for a tag the bracket marked typed and set reading its tag specifier
 //! (`tag_token`); false past the RD parser's error at it when it does not combine with those before it.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def c_lr_typed_spec(var lx : CLrLexer; t : int) : bool {
     let last = length(lx.nest) - 1
     let k = kind_at(lx, t)
     return false if (!combines(lx, last, t, k))
-    lx.nest[last].typed = true
     if (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)) {
+        lx.nest[last].typed = true
         lx.nest[last].tag = 1
         lx.nest[last].tag_kw = t
     }
@@ -1182,7 +1182,7 @@ def private untyped_text(top : CLrBracket; decl : bool) : string {
 }
 
 // the type specifiers of bracket `at`'s list before token `t`: the grammar's list when its actions built it inside
-// the bracket, the bit of a tag, `typeof` or `_Atomic(` whose reduce is still due
+// the bracket, the bit of a tag whose reduce is still due
 def private list_set(lx : CLrLexer; at, t : int) : int {
     let first = lx.list_first - 1
     let sets = lx.list_first > 0 && first >= lx.nest[at].at && first < t ? lx.list_sets & 0xffff : 0
