@@ -1549,51 +1549,10 @@ def private unclassified(k : int) : int => k >= int(CTok.VOID) && k <= int(CTok.
 def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     let last = length(lx.nest) - 1
     return false if (last < 0)
-    if (lx.nest[last].kind == CLrNest.PAREN_DUE && lx.cp.unit.toks[t].kind != int(CTok.ATTRIBUTE)) {
-        return due_token(lx, t, due_taken(lx, t) ? -2 : due_refused(lx, t, lx.cp.unit.toks[t].kind), stopped)
-    }
-    return decl_token(lx, t, stopped)
-}
-
-// token `t`, the first past a parameter's or a type name's `(`, starts what one of the grammar's families after
-// the `(` takes: a group's declarator, a parameter list's specifiers, or the `)` of an empty list
-def private due_taken(lx : CLrLexer; t : int) : bool {
     let k = lx.cp.unit.toks[t].kind
-    if (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.RPAREN)) {
-        return true
-    } elif (k == int(CTok.IDENTIFIER)) {
-        return c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME) || !lx.nest[length(lx.nest) - 1].unnamed
+    if (lx.nest[last].kind == CLrNest.PAREN_DUE && k != int(CTok.ATTRIBUTE)) {
+        return due_token(lx, t, due_taken(lx, t) ? -2 : due_refused(lx, t, k), stopped)
     }
-    return spec_word(lx, t, k)
-}
-
-// keyword `k` at token `t` is a specifier a parameter's list may start with
-def private spec_word(lx : CLrLexer; t, k : int) : bool {
-    let atomic_type = k == int(CTok.ATOMIC) && lx.cp.unit.toks[t + 1].kind == int(CTok.LPAREN)
-    return ((SCAN_CLASS[k] & (SCAN_TYPE_KEYWORD | SCAN_QUALIFIER)) != 0 || (k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN))
-        || atomic_type || k == int(CTok.TYPEOF) || k == int(CTok.ALIGNAS) || (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)))
-}
-
-// token `t` past a parameter's or a type name's `(` handed on - as its word class or itself when a family after the
-// `(` takes it (`refused` -2), else as `due_refused` gives it - the `(`'s bracket left for the grammar's deciding
-// action (`c_lr_group_mark`, `c_lr_params_scope`, `c_lr_list_close`); true, `stopped` past an error, false at the end
-// of input
-def private due_token(var lx : CLrLexer; t, refused : int; var stopped : bool&) : bool {
-    let tk = lx.cp.unit.toks[t]
-    stopped = refused == -1
-    return true if (stopped)
-    return false if (tk.kind == int(CTok.EOF))
-    let kind = refused != -2 ? refused : tk.kind == int(CTok.IDENTIFIER) ? c_lr_word(lx, t) : tk.kind
-    lx.ptr_attr = false
-    lx.cp.pos++
-    lx.tok = CLrToken(kind = kind, line = tk.line, col = tk.col, index = t, node = -1)
-    return true
-}
-
-//! `decl_scan` past a parameter's `(` decided
-def private decl_token(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
-    let last = length(lx.nest) - 1
-    let k = lx.cp.unit.toks[t].kind
     let prev = lx.ptr_attr ? int(CTok.STAR) : t > 0 ? lx.cp.unit.toks[t - 1].kind : int(CTok.EOF)
     lx.ptr_attr = false
     let top = lx.nest[last].kind
@@ -1638,6 +1597,42 @@ def private decl_token(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     lx.tok = CLrToken(kind = kind, line = tk.line, col = tk.col, index = t, node = -1)
     return true
 }
+
+// token `t`, the first past a parameter's or a type name's `(`, starts what one of the grammar's families after
+// the `(` takes: a group's declarator, a parameter list's specifiers, or the `)` of an empty list
+def private due_taken(lx : CLrLexer; t : int) : bool {
+    let k = lx.cp.unit.toks[t].kind
+    if (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.RPAREN)) {
+        return true
+    } elif (k == int(CTok.IDENTIFIER)) {
+        return c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME) || !lx.nest[length(lx.nest) - 1].unnamed
+    }
+    return spec_word(lx, t, k)
+}
+
+// keyword `k` at token `t` is a specifier a parameter's list may start with
+def private spec_word(lx : CLrLexer; t, k : int) : bool {
+    let atomic_type = k == int(CTok.ATOMIC) && lx.cp.unit.toks[t + 1].kind == int(CTok.LPAREN)
+    return ((SCAN_CLASS[k] & (SCAN_TYPE_KEYWORD | SCAN_QUALIFIER)) != 0 || (k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN))
+        || atomic_type || k == int(CTok.TYPEOF) || k == int(CTok.ALIGNAS) || (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)))
+}
+
+// token `t` past a parameter's or a type name's `(` handed on - as its word class or itself when a family after the
+// `(` takes it (`refused` -2), else as `due_refused` gives it - the `(`'s bracket left for the grammar's deciding
+// action (`c_lr_group_mark`, `c_lr_params_scope`, `c_lr_list_close`); true, `stopped` past an error, false at the end
+// of input
+def private due_token(var lx : CLrLexer; t, refused : int; var stopped : bool&) : bool {
+    let tk = lx.cp.unit.toks[t]
+    stopped = refused == -1
+    return true if (stopped)
+    return false if (tk.kind == int(CTok.EOF))
+    let kind = refused != -2 ? refused : tk.kind == int(CTok.IDENTIFIER) ? c_lr_word(lx, t) : tk.kind
+    lx.ptr_attr = false
+    lx.cp.pos++
+    lx.tok = CLrToken(kind = kind, line = tk.line, col = tk.col, index = t, node = -1)
+    return true
+}
+
 
 //! The binding a declaration's declarator makes: a typedef name under `typedef`, else ordinary.
 def c_lr_binding(lx : CLrLexer) : CBinding => c_lr_typedef_decl(lx) ? CBinding.TYPEDEF : CBinding.ORDINARY
