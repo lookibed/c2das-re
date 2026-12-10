@@ -19,8 +19,10 @@ enum CBinding {
 //! its mark, so a lookup is one index.
 struct CScopes {
     binding : array<CBinding>
-    undo : array<tuple<sym : int; was : CBinding>>
+    undo : array<tuple<sym : int; was : CBinding; level : int; enumerator : bool>>
     marks : array<int>
+    level : array<int>          //!< per symbol: the scope depth its binding was made at
+    enumerator : array<bool>    //!< per symbol: its binding is an enumerator's
 }
 
 //! The parser over one unit's tokens, building `ast`. The first error stops it: `failed` is set,
@@ -105,7 +107,10 @@ def c_scope_close(var p : CParser) {
     p.scopes.marks |> pop()
     var at = length(p.scopes.undo) - 1
     while (at >= mark) {
-        p.scopes.binding[p.scopes.undo[at].sym] = p.scopes.undo[at].was
+        let sym = p.scopes.undo[at].sym
+        p.scopes.binding[sym] = p.scopes.undo[at].was
+        p.scopes.level[sym] = p.scopes.undo[at].level
+        p.scopes.enumerator[sym] = p.scopes.undo[at].enumerator
         at--
     }
     p.scopes.undo |> resize(mark)
@@ -117,9 +122,34 @@ def c_declare(var p : CParser; sym : int; binding : CBinding) {
     return if (sym < 0)
     if (sym >= length(p.scopes.binding)) {
         p.scopes.binding |> resize(sym + 256)
+        p.scopes.level |> resize(sym + 256)
+        p.scopes.enumerator |> resize(sym + 256)
     }
-    p.scopes.undo |> push((sym = sym, was = p.scopes.binding[sym]))
+    p.scopes.undo |> push((sym = sym, was = p.scopes.binding[sym], level = p.scopes.level[sym], enumerator = p.scopes.enumerator[sym]))
     p.scopes.binding[sym] = binding
+    p.scopes.level[sym] = length(p.scopes.marks)
+    p.scopes.enumerator[sym] = false
+}
+
+//! Bind symbol `sym` as an enumerator in the innermost scope.
+[arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
+def c_declare_enumerator(var p : CParser; sym : int) {
+    c_declare(p, sym, CBinding.ORDINARY)
+    p.scopes.enumerator[sym] = true
+}
+
+//! clang's redefinition error of symbol `sym` declared as `binding` - an enumerator when
+//! `enumerator` - where a declaration of the innermost scope binds it as another kind, or an
+//! enumerator where one binds it at all; "" for none.
+[arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
+def c_redefinition(var p : CParser; sym : int; binding : CBinding; enumerator : bool) : string {
+    return "" if (sym < 0 || sym >= length(p.scopes.binding) || p.scopes.binding[sym] == CBinding.NONE || p.scopes.level[sym] != length(p.scopes.marks))
+    if (enumerator) {
+        let name = c_symbol_text(p.unit, sym)
+        return p.scopes.enumerator[sym] ? "redefinition of enumerator '{name}'" : "redefinition of '{name}'"
+    }
+    return "" if (!p.scopes.enumerator[sym] && p.scopes.binding[sym] == binding)
+    return "redefinition of '{c_symbol_text(p.unit, sym)}' as different kind of symbol"
 }
 
 //! Symbol `sym` names a typedef where the parser stands.
@@ -146,6 +176,8 @@ def private parser_reset(var p : CParser; clean, msvc : bool) : bool {
     p.ast.nodes |> reserve(length(p.unit.toks))
     p.scopes.binding |> clear()
     p.scopes.undo |> clear()
+    p.scopes.level |> clear()
+    p.scopes.enumerator |> clear()
     p.scopes.marks |> clear()
     p.pos = 0
     p.last = length(p.unit.toks) - 1
@@ -664,7 +696,12 @@ def private enumerators(var p : CParser) : int {
             stop(p, value < 0 ? "expected '= constant-expression' or end of enumerator definition" : "expected '\}' or ','")
             break
         }
-        c_declare(p, name, CBinding.ORDINARY)
+        let redefined = p.failed ? "" : c_redefinition(p, name, CBinding.ORDINARY, true)
+        if (!empty(redefined)) {
+            failure(p, at, "{c_where(p.unit, at)}: {redefined}")
+            break
+        }
+        c_declare_enumerator(p, name)
         c_append(p.ast, list, node(p, CNode.ENUMERATOR, at, 0, name, value, attrs))
         break if (!accept(p, CTok.COMMA) || kind(p) == int(CTok.RBRACE))
     }
@@ -1006,6 +1043,18 @@ def c_declarator_name(ast : CAst; d : int) : int {
     return name < 0 ? -1 : ast.nodes[name].a
 }
 
+//! false with clang's redefinition error at its name when declarator `d`'s name, declared as
+//! `binding`, is bound as another kind in the innermost scope (`c_redefinition`); true once the
+//! parse has failed
+def private redeclared(var p : CParser; d : int; binding : CBinding) : bool {
+    return true if (p.failed)
+    let text = c_redefinition(p, c_declarator_name(p.ast, d), binding, false)
+    return true if (empty(text))
+    let at = c_declarator_name_tok(p.ast, d)
+    failure(p, at, "{c_where(p.unit, at)}: {text}")
+    return false
+}
+
 //! The token of the name a declarator declares, -1 for an abstract one.
 def c_declarator_name_tok(ast : CAst; d : int) : int {
     let name = name_node(ast, d)
@@ -1074,6 +1123,7 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
                 break
             }
             let d = declarator(p, CDeclarator.EITHER)
+            redeclared(p, d, CBinding.ORDINARY)
             c_declare(p, c_declarator_name(p.ast, d), CBinding.ORDINARY)
             let attrs = attributes(p)
             array_context(p, d, true)
@@ -1980,6 +2030,9 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
         array_context(p, p.ast.nodes[param].b, true, false, true)
         param = p.ast.nodes[param].next
     }
+    if (!redeclared(p, p.ast.nodes[id].a, CBinding.ORDINARY)) {
+        return -1
+    }
     c_declare(p, c_declarator_name(p.ast, p.ast.nodes[id].a), CBinding.ORDINARY)
     c_scope_open(p)
     var old = CList()
@@ -2094,7 +2147,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
                 break
             }
         }
-        if (identifier_list_refused(p, d)) {
+        if (identifier_list_refused(p, d) || !redeclared(p, d, binding)) {
             break
         } elif (place == CPlace.OLD_STYLE && !p.failed) {
             old_style_declarator(p, f, d, id)

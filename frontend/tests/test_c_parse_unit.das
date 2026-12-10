@@ -103,9 +103,10 @@ def test_enums(t : T?) {
         t |> equal(unit("enum __attribute__((packed)) E \{ A __attribute__((deprecated)) = 1, B \} __attribute__((aligned(4)));"),
                    "(decl 0 [(enum E 1 [(enumerator A (int 1) [(attribute __attribute__((deprecated)))]) (enumerator B -)] [(attribute __attribute__((packed))) (attribute __attribute__((aligned(4))))])] [])")
     }
-    t |> run("an enumerator shadows a typedef name after its own value: `enum \{ T = sizeof(T) \}` reads the type, the next use the constant") @(t : T?) {
-        t |> equal(unit("enum \{ T = sizeof(T), U = T \}; int x = T;"),
-                   "(decl 0 [(enum - 1 [(enumerator T (sizeof_type (type_name [(typedef_name T)] -))) (enumerator U (ident T))])] []) (decl 0 [(spec int)] [(init_decl (d_name x) (ident T) -)])")
+    t |> run("an enumerator shadows a typedef name after its own value: `enum \{ T = sizeof(T) \}` in a block reads the type, the next use the constant; in the typedef's own scope it is clang's redefinition") @(t : T?) {
+        t |> equal(unit("void f(void) \{ enum \{ T = sizeof(T), U = T \}; int x = T; \}"),
+                   "(func_def 0 [(spec void)] (init_decl (d_function 0 (d_name f) [(param [(spec void)] -)]) - -) [] (compound [(decl 0 [(enum - 1 [(enumerator T (sizeof_type (type_name [(typedef_name T)] -))) (enumerator U (ident T))])] []) (decl 0 [(spec int)] [(init_decl (d_name x) (ident T) -)])]))")
+        t |> equal(unit("enum \{ T = sizeof(T), U = T \}; int x = T;"), "error: t.c:1:8: redefinition of 'T'")
     }
 }
 
@@ -132,8 +133,9 @@ def test_scopes(t : T?) {
         t |> equal(next_decl(p), "(decl 0 [(typedef_name T)] [(init_decl (d_name t) - -)])")
     }
     t |> run("an enumerator of a member's enum binds in the scope around the record") @(t : T?) {
-        t |> equal(unit("struct S \{ enum \{ T \} e; \} s; int x = T;"),
-                   "(decl 0 [(record struct S 1 [(member_decl 0 [(enum - 1 [(enumerator T -)])] [(member (d_name e) -)])])] [(init_decl (d_name s) - -)]) (decl 0 [(spec int)] [(init_decl (d_name x) (ident T) -)])")
+        t |> equal(unit("struct S \{ enum \{ U \} e; \} s; int x = U;"),
+                   "(decl 0 [(record struct S 1 [(member_decl 0 [(enum - 1 [(enumerator U -)])] [(member (d_name e) -)])])] [(init_decl (d_name s) - -)]) (decl 0 [(spec int)] [(init_decl (d_name x) (ident U) -)])")
+        t |> equal(unit("struct S \{ enum \{ T \} e; \} s; int x = T;"), "error: t.c:1:19: redefinition of 'T'")
     }
     t |> run("a tag defined in a parameter list; an enumerator declared there ends with the prototype") @(t : T?) {
         t |> equal(unit("void f(struct S \{ int a; \} x);"),
@@ -210,8 +212,7 @@ def test_body_scope(t : T?) {
                "(func_def 0 [(spec int)] (init_decl (d_function 0 (d_name g) [(param [(enum - 1 [(enumerator T (int 1))])] (d_name x)) (param [(spec int)] (d_name y))]) - -) [] (compound [(return (binary + (sizeof_expr (paren (ident T))) (ident y)))])) (decl 0 [(typedef_name T)] [(init_decl (d_name later) - -)])")
     t |> equal(unit("void f(int T) \{\} void g(int x) \{ sizeof(T); \}"),
                "(func_def 0 [(spec void)] (init_decl (d_function 0 (d_name f) [(param [(spec int)] (d_name T))]) - -) [] (compound [])) (func_def 0 [(spec void)] (init_decl (d_function 0 (d_name g) [(param [(spec int)] (d_name x))]) - -) [] (compound [(expr_stmt (sizeof_type (type_name [(typedef_name T)] -)))]))")
-    t |> equal(unit("int T(void) \{ return 0; \} int y = T;"),
-               "(func_def 0 [(spec int)] (init_decl (d_function 0 (d_name T) [(param [(spec void)] -)]) - -) [] (compound [(return (int 0))])) (decl 0 [(spec int)] [(init_decl (d_name y) (ident T) -)])")
+    t |> equal(unit("int T(void) \{ return 0; \} int y = T;"), "error: t.c:1:5: redefinition of 'T' as different kind of symbol")
 }
 
 [test(description = "a malformed definition ends with a located error: a declarator a body cannot follow, an unbalanced body, and every rule of an old-style declaration list")]

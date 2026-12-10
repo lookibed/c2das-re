@@ -737,13 +737,37 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("enum_body", "LBRACE enumerators COMMA RBRACE") <| $(l : CLrToken; e : int2; c : CLrToken; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, e.x))
     rule("enumerators", "enumerator") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
     rule("enumerators", "enumerators COMMA enumerator") <| $(l : int2; c : CLrToken; n : int) => c_lr_append(p.lexer.cp, l, n)
-    rule("enumerator", "IDENTIFIER") <| $(t : CLrToken) => c_lr_enumerator(p.lexer.cp, t.index, int2(-1, -1), -1)
-    rule("enumerator", "IDENTIFIER attrs") <| $(t : CLrToken; a : int2) => c_lr_enumerator(p.lexer.cp, t.index, a, -1)
+    rule("enumerator", "IDENTIFIER") <| $(t : CLrToken) : int {
+        let n = c_lr_enumerator(p.lexer.cp, t.index, int2(-1, -1), -1)
+        if (n < 0) {
+            c_lr_cut_at_held(p.lexer)
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return n
+    }
+    rule("enumerator", "IDENTIFIER attrs") <| $(t : CLrToken; a : int2) : int {
+        let n = c_lr_enumerator(p.lexer.cp, t.index, a, -1)
+        if (n < 0) {
+            c_lr_cut_at_held(p.lexer)
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return n
+    }
     rule("enumerator", "IDENTIFIER ASSIGN cond") <| $(t : CLrToken; e : CLrToken; v : int) : int {
-        return c_lr_enumerator(p.lexer.cp, t.index, int2(-1, -1), c_lr_leave(p.lexer.cp, v))
+        let n = c_lr_enumerator(p.lexer.cp, t.index, int2(-1, -1), c_lr_leave(p.lexer.cp, v))
+        if (n < 0) {
+            c_lr_cut_at_held(p.lexer)
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return n
     }
     rule("enumerator", "IDENTIFIER attrs ASSIGN cond") <| $(t : CLrToken; a : int2; e : CLrToken; v : int) : int {
-        return c_lr_enumerator(p.lexer.cp, t.index, a, c_lr_leave(p.lexer.cp, v))
+        let n = c_lr_enumerator(p.lexer.cp, t.index, a, c_lr_leave(p.lexer.cp, v))
+        if (n < 0) {
+            c_lr_cut_at_held(p.lexer)
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return n
     }
     rule("spec_typedef", "TYPEDEF_NAME") <| $(t : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.SPEC_TYPEDEF_NAME, t.index, 0, p.lexer.cp.unit.toks[t.index].sym)
@@ -991,6 +1015,9 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return c_lr_node(p.lexer.cp, CNode.PARAM, c_lr_pack_start(p.lexer.cp, s.w, 0), 0, s.x, -1, -1)
     }
     rule("param", "specs pdecl") <| $(s : int4; d : int) : int {
+        if (!c_lr_redeclared(p.lexer, d, CBinding.ORDINARY)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         c_declare(p.lexer.cp, c_declarator_name(p.lexer.cp.ast, d), CBinding.ORDINARY)
         c_lr_param_bound(p.lexer, d)
         if (!c_lr_param_array_context(p.lexer.cp, d)) {
@@ -999,6 +1026,9 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return c_lr_node(p.lexer.cp, CNode.PARAM, c_lr_pack_start(p.lexer.cp, s.w, 0), 0, s.x, d, -1)
     }
     rule("param", "specs pdecl attrs") <| $(s : int4; d : int; a : int2) : int {
+        if (!c_lr_redeclared(p.lexer, d, CBinding.ORDINARY)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         c_declare(p.lexer.cp, c_declarator_name(p.lexer.cp.ast, d), CBinding.ORDINARY)
         c_lr_param_bound(p.lexer, d)
         if (!c_lr_param_attribute_values(p.lexer) || !c_lr_param_array_context(p.lexer.cp, d)) {

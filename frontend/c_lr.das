@@ -2709,11 +2709,17 @@ def c_lr_member(var cp : CParser; at, d, width : int; attrs : int2) : int {
     return c_lr_node(cp, CNode.MEMBER_DECLARATOR, at, 0, d, width, attrs.x)
 }
 
-//! An enumerator named by token `t` with its attributes and value, bound as an ordinary identifier
-//! once its value is read, as the RD parser's `enumerators` binds it.
+//! An enumerator named by token `t` with its attributes and value, bound as an enumerator once its
+//! value is read, as the RD parser's `enumerators` binds it; -1 with clang's redefinition error at
+//! `t` when the scope binds its name already (`c_redefinition`).
 def c_lr_enumerator(var cp : CParser; t : int; attrs : int2; value : int) : int {
     let name = cp.unit.toks[t].sym
-    c_declare(cp, name, CBinding.ORDINARY)
+    let redefined = c_redefinition(cp, name, CBinding.ORDINARY, true)
+    if (!empty(redefined)) {
+        c_lr_fail(cp, t, redefined)
+        return -1
+    }
+    c_declare_enumerator(cp, name)
     return c_lr_node(cp, CNode.ENUMERATOR, t, 0, name, value, attrs.x)
 }
 
@@ -3096,6 +3102,9 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
         c_lr_fail(lx.cp, lx.tok.index, "expected ';', got '\{'")
         return -1
     }
+    if (!c_lr_redeclared(lx, d, c_lr_binding(lx))) {
+        return -1
+    }
     c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx))
     let n = c_lr_node(lx.cp, CNode.INIT_DECL, c_lr_start(lx.cp, d), 0, d, -1, asm_name)
     lx.cp.ast.nodes[n].d = attrs
@@ -3106,6 +3115,22 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
     }
     return old_style_open(lx, f) ? n : -1 if (old_style)
     return n
+}
+
+//! False with clang's redefinition error at its name when declarator `d`'s name, declared as
+//! `binding`, is bound as another kind in the innermost scope, as the RD parser's `redeclared` refuses it.
+def c_lr_redeclared(var lx : CLrLexer; d : int; binding : CBinding) : bool {
+    let text = c_redefinition(lx.cp, c_declarator_name(lx.cp.ast, d), binding, false)
+    return true if (empty(text))
+    c_lr_fail(lx.cp, c_declarator_name_tok(lx.cp.ast, d), text)
+    c_lr_cut_at_held(lx)
+    return false
+}
+
+//! The constructs complete before the error end at the held token, where the RD parser's cursor
+//! stands when it raises an error at a name it read before.
+def c_lr_cut_at_held(var lx : CLrLexer) {
+    lx.cp.cut.y = lx.tok.index
 }
 
 let private FN_BODY = "expected function body after function declarator"

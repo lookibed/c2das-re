@@ -48,6 +48,14 @@ def private opened(var p : CParser; text : string) {
     c_declare(p, c_symbol(p.unit, "T"), CBinding.TYPEDEF)
 }
 
+// the first declaration of `text` read in a block scope inside the one `T` is a typedef name in
+def private scoped_decl(text : string) : string {
+    var p : CParser
+    opened(p, text)
+    c_scope_open(p)
+    return next_decl(p)
+}
+
 [test(description = "declaration specifiers: every storage class and function specifier, `_Alignas`, attributes, `__extension__` before a declaration, and the storage classes C11 6.7.1p2 lets combine")]
 def test_specifiers(t : T?) {
     t |> run("storage classes, function specifiers, qualifiers, `_Alignas`") @(t : T?) {
@@ -187,13 +195,14 @@ def test_typedef_table(t : T?) {
     t |> run("f12 `int f12(T);`: an abstract parameter of the typedef's type") @(t : T?) {
         t |> equal(decls("int f12(T);"), "(decl 0 [(spec int)] [(init_decl (d_function 0 (d_name f12) [(param [(typedef_name T)] -)]) - -)])")
     }
-    t |> run("f17 `int x = sizeof(T), T = 1;` and `int T = T;`: a name is declared right after its declarator") @(t : T?) {
+    t |> run("f17 `int x = sizeof(T), T = 1;` and `int T = T;`: a name is declared right after its declarator; in the typedef's own scope `int T` is clang's redefinition") @(t : T?) {
         var p : CParser
         opened(p, "int x = sizeof(T), T = 1; T = 2;")
         c_scope_open(p)
         t |> equal(next_decl(p), "(decl 0 [(spec int)] [(init_decl (d_name x) (sizeof_type (type_name [(typedef_name T)] -)) -) (init_decl (d_name T) (int 1) -)])")
         t |> equal(next_expr(p), "(assign = (ident T) (int 2))")
-        t |> equal(decls("int T = T;"), "(decl 0 [(spec int)] [(init_decl (d_name T) (ident T) -)])")
+        t |> equal(scoped_decl("int T = T;"), "(decl 0 [(spec int)] [(init_decl (d_name T) (ident T) -)])")
+        t |> equal(decls("int T = T;"), "error: t.c:1:5: redefinition of 'T' as different kind of symbol")
     }
     t |> run("f18 `int T = 1; \{ T * 2; \}`: the shadowing reaches an inner block, where `T * 2` is a product") @(t : T?) {
         var p : CParser

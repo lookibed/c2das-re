@@ -344,6 +344,96 @@ def test_lr_unit_equals_rd(t : T?) {
     to_log(LOG_INFO, "S8-COUNT unit {counts.x + counts.y}/{total} accepted={counts.x} refused={counts.y} differ={counts.z}\n")
 }
 
+// typedef names shadowed and redeclared, each unit with clang 22.1.8's verdict (true: clang refuses
+// it): an object, a function, a parameter or an enumerator named as a typedef in every declarator
+// position - pointer, array, function, parenthesized, a parameter's parameter - and its scope's end;
+// `T (T)`, `T (*T)(T)` and `int (T)(int)` at file scope and as parameters (C11 6.7.6.3p11), a
+// typedef redeclared, a member and a bit-field named as one, `sizeof(T)` and `sizeof T`, casts and
+// calls after shadowing, `_Atomic(T)`, `typeof(T)`, old-style definitions with typedef-named
+// parameters, `for` declarations, a name in its own initializer and attribute argument
+let private SHADOW_ROWS = fixed_array(
+    ("typedef int T; void f( void) \{ int T = sizeof( T) ; if( T) T ++; \}", false),
+    ("typedef int T; T T ;", true),
+    ("typedef int T; void f( void) \{ T T; T = 1; \}", false),
+    ("typedef int T; void f( T T) \{ T = 1; \}", false),
+    ("typedef int T; void f( void) \{ \{ int T; \} T x; \}", false),
+    ("typedef int T; int f( void) \{ return( T) ( 1) + sizeof( T) ; \}", false),
+    ("typedef int T; int f( void) \{ return( T) ( 1) + sizeof( T) + sizeof T; \}", true),
+    ("typedef int T; struct T \{ T T; \} ;", false),
+    ("typedef int T; void f( void) \{ T :; goto T; \}", false),
+    ("typedef int T, * PT; void g( void) \{ PT T; T = 0; \}", false),
+    ("typedef int T, * PT; PT T ;", true),
+    ("void h( void) \{ int x, T2 = x; typedef int T3; T3 y; \}", false),
+    ("typedef int T; void f( int T) \{ T = 1; \} T z ;", false),
+    ("typedef int T; void f( void) \{ if( 1) \{ typedef int U; U u; \} else \{ T t; \} \}", false),
+    ("void f( void) \{ \{ typedef int U; \} U u; \}", true),
+    ("typedef int T; int( * fp) ( T T) , g( T x) ;", false),
+    ("typedef int T; int f( int( T) ) ;", false),
+    ("typedef int T; int g( int( * T) ); T z ;", false),
+    ("typedef int a; int f( a) int a; \{ return a; \}", true),
+    ("int f( a) int a; \{ return a; \}", false),
+    ("typedef int T; void f( void) \{ for( int T = 0; T < 1; T ++) \{ T x; \} \}", true),
+    ("typedef int T; void f( void) \{ for( int T = 0; T < 1; T ++) ; T x; \}", false),
+    ("typedef int T; int f( void) \{ return( \{ int T = 1; T; \}) + sizeof( T) ; \}", false),
+    ("typedef int T; void f( void) \{ typeof( T) x; typeof( x) T; T = 2; \}", false),
+    ("typedef int T; void f( void) \{ int __attribute__( ( aligned( sizeof( T) )) ) T; T = 1; \}", false),
+    ("typedef int T; void f( void) \{ int T __attribute__( ( aligned( sizeof T) )) ; \}", true),
+    ("typedef int T; void f(void)\{ int *T; T = 0; \}", false),
+    ("typedef int T; void f(void)\{ int T[3]; T[0] = 1; \}", false),
+    ("typedef int T; void f(void)\{ int T(void); T(); \}", false),
+    ("typedef int T; void f(void)\{ int (T); T = 1; \}", false),
+    ("typedef int T; void f(int (*g)(int T)); T z;", false),
+    ("typedef int T; void f(void)\{ int (*g)(int T); T z; \}", false),
+    ("typedef int T; T (T);", true),
+    ("typedef int T; void f(void)\{ T (T); T = 1; \}", false),
+    ("typedef int T; void f(void)\{ T (*T)(T); \}", false),
+    ("typedef int T; T (*T)(T);", true),
+    ("typedef int T; int (T)(int);", true),
+    ("typedef int T; void f(int (T)); T z;", false),
+    ("typedef int T; typedef int T; T x;", false),
+    ("typedef int T; void f(void)\{ enum \{ T \}; int x = T; \}", false),
+    ("enum \{ E \}; void f(void)\{ typedef int E; E x; \}", false),
+    ("typedef int T; enum \{ T \};", true),
+    ("typedef int T; struct S \{ T T; \}; T y;", false),
+    ("typedef int T; struct S \{ T T : 3; \}; T y;", false),
+    ("typedef int T; int g(int); void f(void)\{ int (*T)(int) = g; int y = (T)(1); \}", false),
+    ("typedef int T; void f(void)\{ int x = 1; int y = (T)(x); \}", false),
+    ("typedef int T; void f(void)\{ typeof(T) T; T = 1; \}", false),
+    ("typedef int T; int f(a) T a; \{ return a; \}", false),
+    ("typedef int T; int f(T) T T; \{ return 0; \}", true),
+    ("typedef int T; void f(void)\{ for (int T = 0; T < 1; T++) T = 2; T x; \}", false),
+    ("typedef int T; void f(void)\{ int T = sizeof T; \}", false),
+    ("typedef int T; int x = sizeof(T), y = sizeof x;", false),
+    ("typedef int T; void f(void)\{ T *T; \}", false),
+    ("typedef int T; void f(void)\{ struct T \{ int a; \} s; T t; \}", false),
+    ("typedef int T; typedef T T;", false),
+    ("typedef int T; void f(void)\{ typedef T T; T x; \}", false),
+    ("typedef int T; void f(T); void g(void)\{ int T = 0; f(T); \}", false),
+    ("typedef int T; void f(void)\{ int a[sizeof(T)], T; T = 1; \}", false),
+    ("typedef int T; void f(void)\{ int T = 1, b = T; \}", false),
+    ("typedef int T; void f(void)\{ T a, T; \}", false),
+    ("typedef int T = 1;", true),
+    ("typedef int T; void f(void)\{ T: T = 1; \}", true),
+    ("typedef int T; void f(void)\{ int T; \{ T x; \} \}", true),
+    ("typedef int T; int f(a) int a; \{ T x = a; return x; \}", false),
+    ("typedef int T; void f(void)\{ static T T; \}", false),
+    ("typedef int T; void f(void)\{ const T T = 1; \}", false),
+    ("typedef int T; void f(void)\{ T const T = 1; \}", false),
+    ("typedef int T; void f(int T, T x);", true),
+    ("typedef int T; int f(int (*T)(T));", false),
+    ("typedef int T; void f(void)\{ int (*T)[sizeof(T)]; \}", false))
+
+[test(description = "typedef shadowing and scope rows: the LR unit entry's tree, typedef-name table, side tables and error equal the RD parser's, and both accept exactly the units clang accepts")]
+def test_lr_unit_shadow_rows(t : T?) {
+    var counts = int3(0)
+    for (row in SHADOW_ROWS) {
+        let rd = source_unit(row._0, false)
+        compare_row(t, row._0, rd, source_unit(row._0, true), counts)
+        t |> equal(starts_with(rd, "error: "), row._1, "clang's verdict: {row._0}")
+    }
+    to_log(LOG_INFO, "S8-COUNT shadow {counts.x + counts.y}/{length(SHADOW_ROWS)} accepted={counts.x} refused={counts.y} differ={counts.z}\n")
+}
+
 // the largest C fixtures of the repo's own tests, read whole as Dumper C reads a unit
 let private FIXTURES = fixed_array(
     "converter/tests/fixtures/p9_switch_table.c", "converter/tests/fixtures/p4_layout_leftovers.c",
@@ -932,7 +1022,7 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // what the LR grammar reads from the unit inputs - tree, table, side tables, error text and place - one
 // digest per input set
 let private READING_DIGESTS <- {
-    "text" => 0x7f2bcdf2adf5eba6ul, "built" => 0x5834001762d66d5eul, "source" => 0x4e249c97fafb5b6ful,
+    "text" => 0x4b520fd07b57acd2ul, "built" => 0x5834001762d66d5eul, "source" => 0x4e249c97fafb5b6ful,
     "definition" => 0xcd27ea8ab1c5a05ul, "file" => 0x8f0e50c0fff3dc23ul, "fixtures" => 0xed92d1a36882197ul,
     "program" => 0x97678e468ad26a29ul, "prefix" => 0x4e69efc16b09b9d8ul, "seam" => 0x280883ac224fc554ul,
     "statements" => 0xf0e7e8b2dc0f2bf0ul, "expressions" => 0x25f3f3fb0d69f0c2ul, "type names" => 0x1bbcf1471d90ff4cul

@@ -92,10 +92,10 @@ left chain n nodes deep, though parsing it costs no recursion either (section 18
 
 An identifier in C is a type name or an ordinary name, and only the declarations in scope say
 which. The parser asks `c_is_typedef`, one index into an array that holds every symbol's binding
-now (`CBinding`). A scope keeps an undo log: `c_declare` pushes the binding it replaces, and
-`c_scope_close` restores the log back to the scope's mark. A lookup costs no search, and a scope's
-end costs one step per name it bound. A function prototype's parameter list is a scope: a
-parameter's name binds as ordinary in the rest of the list only.
+now (`CBinding`), the scope depth that bound it and whether an enumerator did. `c_declare` logs what
+it replaces and `c_scope_close` restores the log to the scope's mark: one step per name bound. A
+prototype's parameter list is a scope. A name its scope binds again as another kind - typedef and
+ordinary, an enumerator and anything - is clang's redefinition error at it (`c_redefinition`).
 
 The table decides each ambiguity at the token where it arises. A `(` opens a cast, a compound
 literal or a `sizeof`/`_Alignof` type operand when the token after it starts a type name: a type
