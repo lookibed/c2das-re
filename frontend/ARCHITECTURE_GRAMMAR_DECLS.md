@@ -116,7 +116,9 @@ A tag specifier's keyword among the specifiers marks the bracket (`CLrBracket.ta
 tokens are read by `tag_token` as `tag_specifier` reads them: attributes right after the keyword and
 after the body are `TAG_ATTRIBUTE` (their own terminal, so the grammar never weighs them against a
 specifier's `ATTRIBUTE`), any identifier after the keyword is the tag (`TAG_NAME`, typedef name or
-not), a `{` opens the body with one level, and its errors - neither tag nor body, an anonymous
+not), a `{` is the body's - its level and its bracket opened by the grammar's `record_open` / `enum_open`
+action (`c_lr_body_open`) in the consistent state right after the `{`, before the body's first token is scanned - and
+its errors - neither tag nor body, an anonymous
 record before a bad byte, a bad byte after the body - stand at the RD parser's places. Any other
 token ends the specifier and is read as the next specifier. An enum body (`CLrNest.ENUM_BODY`,
 `enum_token`) takes any identifier as an enumerator's name, its attributes, `=` opening the value

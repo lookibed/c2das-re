@@ -1311,6 +1311,16 @@ def c_lr_array_open(var lx : CLrLexer) {
     lx.operand = true
 }
 
+//! The body of a record (`members`) or an enum opened at its `{`, token `t`, as the grammar's `record_open` or
+//! `enum_open` reduces it - in the consistent state right after the `{`, before the body's first token is
+//! scanned: one level, the RD parser's at the `{`, and the body's bracket; false with the refusal past the bound.
+def c_lr_body_open(var lx : CLrLexer; t : int; members : bool) : bool {
+    return false if (!enter_at(lx, t))
+    lx.nest |> push(CLrBracket(kind = members ? CLrNest.MEMBERS : CLrNest.ENUM_BODY, part = CLrItem.START,
+        outer_index = lx.decl_index, outer_idlist = lx.idlist_at))
+    return true
+}
+
 //! The typedef name at token `t` taken as a type specifier; false with the RD parser's refusal there for
 //! `__int128_t` and `__uint128_t`, the typedef names of a type it does not parse.
 def c_lr_typedef_specifier(var lx : CLrLexer; t : int) : bool {
@@ -2679,12 +2689,6 @@ def private tag_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool
         return emit(lx, t, int(CLrTok.TAG_NAME))
     } elif (k == int(CTok.LBRACE) && tag != 3) {
         lx.nest[last].tag = 3
-        if (!enter_at(lx, t)) {
-            stopped = true
-            return true
-        }
-        let body = word == int(CTok.ENUM) ? CLrNest.ENUM_BODY : CLrNest.MEMBERS
-        lx.nest |> push(CLrBracket(kind = body, part = CLrItem.START, outer_index = lx.decl_index, outer_idlist = lx.idlist_at))
         return emit(lx, t, k)
     } elif (tag == 1 && k == int(CTok.UNKNOWN) && word != int(CTok.ENUM)) {
         stop_at(lx, kw, "declaration of anonymous {c_kind_name(word)} must be a definition", false)

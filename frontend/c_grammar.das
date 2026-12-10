@@ -716,10 +716,22 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("spec_tag", "record_head record_body tag_attrs") <| $(h : int4; b : int2; a : int2) : int {
         return c_lr_tag(p.lexer.cp, CNode.SPEC_RECORD, h, b, a)
     }
-    rule("record_body", "LBRACE RBRACE") <| $(l : CLrToken; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, -1))
-    rule("record_body", "LBRACE members RBRACE") <| $(l : CLrToken; m : int2; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, m.x))
-    rule("record_body", "LBRACE last_member RBRACE") <| $(l : CLrToken; n : int; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, n))
-    rule("record_body", "LBRACE members last_member RBRACE") <| $(l : CLrToken; m : int2; n : int; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, c_lr_append(p.lexer.cp, m, n).x))
+    rule("record_open", "LBRACE") <| $(t : CLrToken) : CLrToken {
+        if (!c_lr_body_open(p.lexer, t.index, true)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return t
+    }
+    rule("enum_open", "LBRACE") <| $(t : CLrToken) : CLrToken {
+        if (!c_lr_body_open(p.lexer, t.index, false)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return t
+    }
+    rule("record_body", "record_open RBRACE") <| $(l : CLrToken; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, -1))
+    rule("record_body", "record_open members RBRACE") <| $(l : CLrToken; m : int2; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, m.x))
+    rule("record_body", "record_open last_member RBRACE") <| $(l : CLrToken; n : int; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, n))
+    rule("record_body", "record_open members last_member RBRACE") <| $(l : CLrToken; m : int2; n : int; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, c_lr_append(p.lexer.cp, m, n).x))
     // the last member's `;` missing before the `}`, which clang takes with a warning
     rule("last_member", "specs mdecls") <| $(s : int4; l : int2) => c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, s.w, 0, s.x, l.x)
     rule("last_member", "extensions specs mdecls") <| $(e : CLrToken; s : int4; l : int2) => c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, e.index, 1, s.x, l.x)
@@ -791,8 +803,8 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     }
     rule("tag_attrs", "TAG_ATTRIBUTE") <| $(t : CLrToken) => c_lr_append(p.lexer.cp, int2(-1, -1), t.node)
     rule("tag_attrs", "tag_attrs TAG_ATTRIBUTE") <| $(l : int2; t : CLrToken) => c_lr_append(p.lexer.cp, l, t.node)
-    rule("enum_body", "LBRACE enumerators RBRACE") <| $(l : CLrToken; e : int2; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, e.x))
-    rule("enum_body", "LBRACE enumerators COMMA RBRACE") <| $(l : CLrToken; e : int2; c : CLrToken; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, e.x))
+    rule("enum_body", "enum_open enumerators RBRACE") <| $(l : CLrToken; e : int2; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, e.x))
+    rule("enum_body", "enum_open enumerators COMMA RBRACE") <| $(l : CLrToken; e : int2; c : CLrToken; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, e.x))
     rule("enumerators", "enumerator") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
     rule("enumerators", "enumerators COMMA enumerator") <| $(l : int2; c : CLrToken; n : int) => c_lr_append(p.lexer.cp, l, n)
     rule("enumerator", "IDENTIFIER") <| $(t : CLrToken) : int {
