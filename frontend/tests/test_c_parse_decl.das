@@ -84,8 +84,31 @@ def test_specifiers(t : T?) {
         t |> equal(decls("void m(register int x);"), "(decl 0 [(spec void)] [(init_decl (d_function 0 (d_name m) [(param [(spec register) (spec int)] (d_name x))]) - -)])")
     }
     t |> run("a declaration with no type specifier and no specifier at all") @(t : T?) {
-        t |> equal(decls("static x;"), "error: t.c:1:1: a specifier list with no type specifier is not parsed")
-        t |> equal(decls("const;"), "error: t.c:1:1: a specifier list with no type specifier is not parsed")
+        // clang 22.1.8 -std=gnu17: implicit int is an error at the declarator's name once the declarator is complete;
+        // an identifier no declarator can continue from is an unknown type name; a list alone declares nothing
+        t |> equal(decls("static x;"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("const *p;"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static (y);"), "error: t.c:1:9: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x2, *x3;"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x4 = 1;"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x[2];"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x(void);"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x asm(\"y\");"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x)"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static *x ++;"), "error: t.c:1:9: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x[2] ++;"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static (*x)(void) ++;"), "error: t.c:1:10: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x = +;"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x ++;"), "error: t.c:1:8: unknown type name 'x'")
+        t |> equal(decls("static x y;"), "error: t.c:1:8: unknown type name 'x'")
+        t |> equal(decls("static x *y;"), "error: t.c:1:8: unknown type name 'x'")
+        t |> equal(decls("static x __attribute__((unused));"), "error: t.c:1:8: unknown type name 'x'")
+        t |> equal(decls("static x 1;"), "error: t.c:1:8: unknown type name 'x'")
+        t |> equal(decls("const;"), "(decl 0 [(spec const)] [])")
+        t |> equal(decls("static;"), "(decl 0 [(spec static)] [])")
+        // a syntax error inside the declarator comes first
+        t |> equal(decls("static x[+];"), "error: t.c:1:11: expected an expression, got ']'")
+        t |> equal(decls("static (x ++;"), "error: t.c:1:11: expected ')', got '++'")
         t |> equal(decls("x;"), "error: t.c:1:1: expected a declaration, got 'x'")
         t |> equal(decls("int int x;"), "error: t.c:1:5: expected a type specifier that combines with those before it, got 'int'")
     }

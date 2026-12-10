@@ -241,7 +241,7 @@ def test_malformed_definitions(t : T?) {
     for (c in cases) {
         t |> equal(unit(c._0), "error: {c._1}", c._0)
     }
-    t |> equal(unit("int f(a) int a; __attribute__((x)) \{\}"), "error: t.c:1:17: a specifier list with no type specifier is not parsed")
+    t |> equal(unit("int f(a) int a; __attribute__((x)) \{\}"), "error: t.c:1:36: expected a declarator, got '\{'")
     t |> equal(unit("int (*f(int a))(b) \{\}"), "error: t.c:1:17: an identifier list outside a function definition is not parsed")
     t |> equal(unit("int f(a) int g(b); \{\}"), "error: t.c:1:16: an identifier list outside a function definition is not parsed")
 }
@@ -266,9 +266,11 @@ def test_file_scope(t : T?) {
     t |> equal(unit("const void *e = u\"a\" u8\"b\";"), "error: t.c:1:22: unsupported non-standard concatenation of string literals")
     t |> success(!starts_with(unit("const void *c = L\"a\" \"b\" L\"c\";"), "error"), unit("const void *c = L\"a\" \"b\" L\"c\";"))
     t |> success(!starts_with(unit("const void *d = u8\"a\" \"b\" u8\"c\";"), "error"), unit("const void *d = u8\"a\" \"b\" u8\"c\";"))
-    t |> equal(unit("const;"), "error: t.c:1:1: a specifier list with no type specifier is not parsed")
-    t |> equal(unit("__attribute__((x)) x;"), "error: t.c:1:1: a specifier list with no type specifier is not parsed")
-    t |> equal(unit("__attribute__((unused)) const;"), "error: t.c:1:1: a specifier list with no type specifier is not parsed")
+    t |> equal(unit("const;"), "(decl 0 [(spec const)] [])")
+    // clang 22.1.8: a file-scope function declarator with no type specifier keeps a typed one's order
+    t |> equal(unit("static x(void) ++;"), "error: t.c:1:16: expected ';', got '++'")
+    t |> equal(unit("__attribute__((x)) x;"), "error: t.c:1:20: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+    t |> equal(unit("__attribute__((unused)) const;"), "(decl 0 [(attribute __attribute__((unused))) (spec const)] [])")
     for (text in fixed_array("int f(a);", "int f(a), g;", "int f(a) = 0;")) {
         t |> equal(unit(text), "error: t.c:1:7: an identifier list outside a function definition is not parsed", text)
     }
@@ -276,7 +278,7 @@ def test_file_scope(t : T?) {
     var p : CParser
     opened(p, "__attribute__((unused));")
     c_scope_open(p)
-    t |> equal(next_decl(p), "error: t.c:1:1: a specifier list with no type specifier is not parsed")
+    t |> equal(next_decl(p), "(decl 0 [(attribute __attribute__((unused)))] [])")
 }
 
 [test(description = "record nesting is bounded: 256 nested bodies parse in the test's 256 KiB stack and the 257th is refused at its brace; a body in a member function's parameter list holds two levels a cycle; long chains end in the refusal")]

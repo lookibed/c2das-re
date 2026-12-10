@@ -188,7 +188,7 @@ def test_refusals(t : T?) {
     t |> equal(stmt("\{ __label__ a; \}"), "error: t.c:1:3: a local label declaration (__label__) is not parsed")
     t |> equal(stmt("p = &&l;"), "error: t.c:1:5: a label address (&&label) is not parsed")
     t |> equal(stmt("\{ int g(void) \{ return 0; \} \}"), "error: t.c:1:15: a nested function definition is not parsed")
-    t |> equal(stmt("\{ __attribute__((x)) x++; \}"), "error: t.c:1:3: a specifier list with no type specifier is not parsed")
+    t |> equal(stmt("\{ __attribute__((x)) x++; \}"), "error: t.c:1:22: unknown type name 'x'")
 }
 
 [test(description = "an asm statement's template, constraints and clobbers take an ordinary or a raw string literal; a wide or Unicode one is clang's error at the token after it, two prefixes that differ the concatenation's error at the second (clang 22 -fsyntax-only)")]

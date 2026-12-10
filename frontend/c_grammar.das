@@ -11,6 +11,8 @@ require c_lr public
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-grammar"),
  bison(tokens = CLrTok, lexer = c_lr_scan, on_error = c_lr_on_error, end_before = true, positions = false, default_reduction = "consistent", expected = 5, expected_rr = 0, stack_reserve = 256, counted = "c_lr_parse_counted")]
 def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one rule list by construction
+    prec_nonassoc("UNTYPED")
+    prec_nonassoc("TYPEDEF_NAME")
     prec_nonassoc("ATOMIC")
     prec_nonassoc("LPAREN")
     rule("start", "expr") <| $(v : int) => v
@@ -981,7 +983,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("extensions", "EXTENSION") <| $(t : CLrToken) => t
     rule("extensions", "extensions EXTENSION") <| $(e : CLrToken; t : CLrToken) => e
     rule("dspecs", "specs") <| $(s : int4) : int4 {
-        p.lexer.decl_specs |> push((s.z & TYPEDEF_SET) != 0)
+        p.lexer.decl_specs |> push(c_lr_decl_entry(s, false))
         return s
     }
     rule("decl_body", "dspecs SEMI") <| $(s : int4; t : CLrToken) : int3 {
@@ -989,6 +991,32 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return int3(s.x, -1, s.w)
     }
     rule("decl_body", "nots SEMI") <| $(s : int4; t : CLrToken) => int3(s.x, -1, s.w)
+    rule("untyped_head", "nots %prec UNTYPED") <| $(s : int4) : int4 {
+        p.lexer.decl_specs |> push(c_lr_decl_entry(s, true))
+        p.lexer.untyped_name = -1
+        return s
+    }
+    rule("declaration", "untyped_head decl_head BAD_BODY") <| $(s : int4; n : int; t : CLrToken) : int {
+        p.lexer.decl_specs |> pop()
+        bison_refuse(p, p.lexer.cp.err)
+        return -1
+    }
+    rule("decl_body", "untyped_head init_decls SEMI") <| $(s : int4; l : int2; t : CLrToken) : int3 {
+        p.lexer.decl_specs |> pop()
+        return int3(s.x, l.x, s.w)
+    }
+    rule("decl_body", "untyped_head init_decls COMMA END_CUT") <| $(s : int4; l : int2; c : CLrToken; e : CLrToken) : int3 {
+        p.lexer.decl_specs |> pop()
+        return int3(s.x, l.x, s.w)
+    }
+    rule("declaration", "untyped_head decl_head compound") <| $(s : int4; n : int; body : int) : int {
+        p.lexer.decl_specs |> pop()
+        return -1
+    }
+    rule("declaration", "untyped_head decl_head old_decls compound") <| $(s : int4; n : int; l : int2; body : int) : int {
+        p.lexer.decl_specs |> pop()
+        return -1
+    }
     rule("decl_body", "dspecs init_decls SEMI") <| $(s : int4; l : int2; t : CLrToken) : int3 {
         p.lexer.decl_specs |> pop()
         return int3(s.x, l.x, s.w)
@@ -1100,12 +1128,8 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("ndecl", "pointer ndecl") <| $(s : int3; d : int) : int {
         return c_lr_leave(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.D_POINTER, s.x, 0, d, s.y))
     }
-    rule("ndirect", "IDENTIFIER") <| $(t : CLrToken) : int {
-        return c_lr_node(p.lexer.cp, CNode.D_NAME, t.index, 0, p.lexer.cp.unit.toks[t.index].sym)
-    }
-    rule("ndirect", "TYPEDEF_NAME") <| $(t : CLrToken) : int {
-        return c_lr_node(p.lexer.cp, CNode.D_NAME, t.index, 0, p.lexer.cp.unit.toks[t.index].sym)
-    }
+    rule("ndirect", "IDENTIFIER") <| $(t : CLrToken) => c_lr_untyped_name(p.lexer, t.index)
+    rule("ndirect", "TYPEDEF_NAME") <| $(t : CLrToken) => c_lr_untyped_name(p.lexer, t.index)
     rule("gparen", "LPAREN") <| $(t : CLrToken) : CLrToken {
         if (!c_lr_declarator_level(p.lexer, t.index)) {
             bison_refuse(p, p.lexer.cp.err)
@@ -1351,6 +1375,7 @@ def private lr_entry(var p : CLrParser; lead : int; file_place : bool = false) :
     p.lexer.statement = lead == int(CLrTok.STMT_START)
     p.lexer.type_entry = lead == int(CLrTok.TYPE_START)
     p.lexer.decl_specs |> clear()
+    p.lexer.untyped_name = -1
     p.lexer.decl_index = 0
     p.lexer.idlist_at = -1
     p.lexer.ptr_attr = false
@@ -1389,8 +1414,7 @@ def private lr_entry(var p : CLrParser; lead : int; file_place : bool = false) :
     let e = p.counted ? c_lr_parse_counted(p) : c_lr_parse(p)
     if (p.failed) {
         if (!p.lexer.cp.failed) {
-            let t = c_lr_error_token(p.lexer, p.err)
-            c_lr_failure(p.lexer.cp, t, c_lr_semi_error(p.lexer, t, p.err))
+            c_lr_refused(p.lexer, p.err)
         }
         c_lr_close_scopes(p.lexer, marks)
         p.lexer.cp.pos = p.lexer.cp.last

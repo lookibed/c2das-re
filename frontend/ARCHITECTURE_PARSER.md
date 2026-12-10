@@ -121,10 +121,10 @@ each integer set with GNU's `_Complex` too; `float` with `_Complex`; `long`, `do
 `typeof` alone. A specifier already in the set, or one that takes the set outside them all, is an
 error at its token, `expected a type specifier that combines with those before it` (`(int int)`,
 `(short double)`, `(T int)`, `(int struct S)`, `(_Complex _Bool)`). `_Complex` alone stays, as
-clang takes it for `_Complex double`. A list
-with no type specifier at all (`(const)`, `(_Alignas(8))`, a parameter `register x`) is refused,
-`a specifier list with no type specifier is not parsed`: C99 has no implicit `int`. So no
-combination check is left for the type pass.
+clang takes it for `_Complex double`. With no type specifier a type name's or parameter's list is refused (`... is
+not parsed`); a declaration's reads on as clang's: `static x ++` is `unknown type name`, else implicit `int` is an
+error at the name once the declarator is complete (a file-scope function declarator keeps a typed one's order),
+and `const;` declares nothing. So no combination check is left for the type pass.
 
 A declarator is parsed in one of three modes: named, abstract, or either, which a parameter takes.
 `*` with its qualifiers and attributes wraps the declarator after it; then a name, or a
@@ -214,7 +214,7 @@ The specifiers of a declaration take storage classes and function specifiers. C1
 one storage class, and `_Thread_local` (`__thread`) beside `static` or `extern` only; a storage
 class that breaks that rule is `expected a storage class that combines with those before it` at its
 token. A repeated one stays, as clang takes it with a warning. The type specifiers follow
-section 17, and a declaration with no type specifier is refused.
+section 17; a declaration with no type specifier is read as above.
 
 An init-declarator is a named declarator, a GNU asm label `__asm__("name")` of ordinary or raw string
 literals (a wide or Unicode one clang's error, `ARCHITECTURE_STATEMENTS.md`), then attributes; the

@@ -14,8 +14,9 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
 - specifiers (`spec_token`): each specifier keyword is its own terminal; an identifier the table
   binds as a typedef name is `TYPEDEF_NAME`, with the RD parser's checks at a typedef name,
   `typeof`, a tag and `_Atomic(` (`with_specifier`) and the refused words - the 128-bit typedef
-  names are refused by the grammar's `spec_typedef` action (`c_lr_typedef_specifier`); the first other token ends them - `expected a declaration` with none, the untyped refusal
-  at their first token with no type specifier. The keyword checks are the list's: `specs` (a
+  names are refused by the grammar's `spec_typedef` action (`c_lr_typedef_specifier`); the first other token ends them - `expected a declaration` with none; with no type specifier a
+  parameter's, member's or type name's list is refused at its first token, while a declaration's goes on
+  to the grammar (below). The keyword checks are the list's: `specs` (a
   declaration's or parameter's) and `type_specs` (a type name's, which takes no storage class) add
   each keyword in an action (`c_lr_spec_word`) that refuses at it with the RD parser's error -
   `with_storage` (C11 6.7.1p2), `with_specifier`, a parameter's or an old-style declaration's
@@ -26,8 +27,15 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   `nots`/`type_nots` hold no type specifier, `specs`/`type_specs` one at least, and a typedef name
   is a type specifier only as the first (`spec_typedef` after `nots` or alone), so in `T T` and
   `unsigned T` the second word is the declarator's name, which `ndirect` and `pdirect` take as
-  `IDENTIFIER` or `TYPEDEF_NAME`; a list with no type specifier ends only an empty declaration or
-  member declaration (`nots ;`). A specifier keyword after a declarator that starts no
+  `IDENTIFIER` or `TYPEDEF_NAME`; a list with no type specifier ends an empty declaration or member
+  declaration (`nots ;`, clang's "declares nothing" warning only) or, in a declaration, heads its declarators
+  (`untyped_head ::= nots %prec UNTYPED` - below `TYPEDEF_NAME`'s precedence, so a typedef name after `nots`
+  stays a type specifier). That declaration's `decl_specs` entry is `DECL_UNTYPED`: `c_lr_init_declarator`
+  raises clang's implicit-int error at the first declarator's name (`c_lr_implicit_int`), and when the token
+  after a complete declarator is refused, `c_lr_on_error` raises it first, at the name the `ndirect` name action
+  recorded (`c_lr_untyped_name`) - except after a file-scope function declarator, which keeps a typed one's
+  order (`untyped_typed_order`). An identifier right after the list that no declarator continues
+  (`continues_declarator`) is clang's `unknown type name` at it (`specs_end`). A specifier keyword after a declarator that starts no
   old-style declaration list is handed on as a kind no terminal has, refused as the RD parser
   refuses it there;
 - a declarator (`declarator_token`): `*` (its nesting level entered by the grammar's `pointer` action, `c_lr_declarator_level`, refusing at the `*`), its qualifiers, the name - any
@@ -156,8 +164,7 @@ those attributes' `aligned`/`vector_size` arguments wait in `CLrLexer.later` and
 action reads them after it binds the name (`c_lr_param_attribute_values`); when a later attribute
 of the run fails first, the waiting arguments are read before its error stands.
 `paren_decided` decides a parameter's `(` by the first token past the attributes after it. A
-declaration of attributes alone ends at its `;` after `__extension__`, and is the untyped refusal
-without it. An attribute's assignment-expression arguments are read by the LR grammar itself,
+declaration of attributes alone ends at its `;`, as any list with no type specifier does. An attribute's assignment-expression arguments are read by the LR grammar itself,
 through `c_lr_assignment_at`: `c_grammar.das` sets it at module init to a second LR parser that
 takes the RD parser's state over by move for the argument and hands it back, so the argument sees
 the bindings the declaration made so far, as `c_assignment` does. A type-argument attribute's

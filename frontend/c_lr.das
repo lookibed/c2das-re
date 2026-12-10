@@ -273,8 +273,9 @@ struct CLrLexer {
     top_comma : bool
     type_entry : bool
     in_parens : bool
-    decl_specs : array<bool>   //!< per open declaration, innermost last: its specifiers hold `typedef` (the grammar's `dspecs`)
+    decl_specs : array<int>    //!< per open declaration, innermost last: `DECL_TYPEDEF` when its specifiers hold `typedef`, `DECL_UNTYPED` when no type specifier (the grammar's `dspecs`, `untyped_head`)
     decl_index : int
+    untyped_name : int  //!< the name node of the innermost untyped declaration's first declarator (`c_lr_untyped_name`)
     idlist_at : int
     ptr_attr : bool
     at_end : bool   //!< the scan met the end of input: the driver's lookahead is the EOF token, not `tok`
@@ -1199,7 +1200,10 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
             stop_at(lx, lx.nest[last].at, "a specifier list with no type specifier is not parsed", true)
         }
         return -1
-    } elif (!lx.nest[last].member && lx.nest[last].set == 0 && !(decl && k == int(CTok.SEMI) && (lx.nest[last].ext || lx.nest[last].file) && !lx.nest[last].specs)) {
+    } elif (decl && !lx.nest[last].member && lx.nest[last].set == 0 && k == int(CTok.IDENTIFIER) && !continues_declarator(kind_at(lx, t + 1))) {
+        stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
+        return -1
+    } elif (!lx.nest[last].member && lx.nest[last].set == 0 && (!decl || k == int(CTok.UNKNOWN))) {
         if (k == int(CTok.UNKNOWN)) {
             stop_at(lx, t, untyped_text(lx.nest[last], decl), false)
         } else {
@@ -1532,7 +1536,17 @@ def c_lr_binding(lx : CLrLexer) : CBinding => c_lr_typedef_decl(lx) ? CBinding.T
 let TYPEDEF_SET = 1 << 16
 
 //! The innermost open declaration's specifiers hold `typedef`, as the grammar's `dspecs` pushed it.
-def c_lr_typedef_decl(lx : CLrLexer) : bool => !empty(lx.decl_specs) && lx.decl_specs[length(lx.decl_specs) - 1]
+def c_lr_typedef_decl(lx : CLrLexer) : bool => !empty(lx.decl_specs) && (lx.decl_specs[length(lx.decl_specs) - 1] & DECL_TYPEDEF) != 0
+
+//! A `decl_specs` entry's bit: the declaration's specifiers hold `typedef`.
+let DECL_TYPEDEF = 1
+
+//! A `decl_specs` entry's bit: the declaration's specifiers hold no type specifier.
+let DECL_UNTYPED = 2
+
+//! The `decl_specs` entry of a declaration whose specifier list `l` (`c_lr_specs_word`) holds the sets
+//! in z; `untyped` when it holds no type specifier.
+def c_lr_decl_entry(l : int4; untyped : bool) : int => ((l.z & TYPEDEF_SET) != 0 ? DECL_TYPEDEF : 0) | (untyped ? DECL_UNTYPED : 0)
 
 //! The bindings the prototype scope of function declarator `f` made, kept in `prototype_bindings`
 //! as the RD parser's `keep_prototype_scope` keeps them, then the scope closed.
@@ -2912,7 +2926,7 @@ def private identifier_words(lx : CLrLexer; names : table<string; bool>; idx : i
 //! parser's `expected <what>, got <token>` at the token. A token that ends the construct, which the
 //! RD parser stops before, never reaches it: `end_before = true` ends the parse there (`#c-lr-stop`).
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-errors"), cold_path]
-def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<int>>) : BisonAnswer {  // nolint:STYLE037 - one flat dispatch from the expected set to the RD parser's words
+def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<int>>) : BisonAnswer {  // nolint:STYLE037,STYLE038 - one flat dispatch from the expected set to the RD parser's words
     var inscope want <- invoke(expected)
     var inscope names <- {for (x in want); r.names[x] => true}
     if (r.term == r.eof && p.lexer.cp.prefix) {
@@ -2924,6 +2938,10 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     let tk = p.lexer.cp.unit.toks[idx]
     var what = ""
     var clang = ""
+    if (key_exists(names, "SEMI") && c_lr_untyped_decl(p.lexer) && p.lexer.untyped_name >= 0 && !untyped_typed_order(p.lexer)) {
+        let at = p.lexer.cp.unit.toks[p.lexer.cp.ast.nodes[p.lexer.untyped_name].tok]
+        return BisonAnswer(text = IMPLICIT_INT, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
+    }
     if (tk.kind == int(CTok.ELLIPSIS) && idx > 0 && p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.LPAREN)) {
         return BisonAnswer(text = "ISO C requires a named parameter before '...'", line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
     } elif (r.term == r.eof && p.lexer.cp.prefix && p.lexer.kr_f >= 0) {
@@ -3048,9 +3066,22 @@ def c_lr_prefix_closed(var lx : CLrLexer; marks : int) {
     }
 }
 
-//! The token the RD parser's cursor stands at when the driver refuses the lookahead: the end of input
-//! when the scan met it, the identifier list's first name for its refusal, else the lookahead.
+//! The RD parser's error `err` the driver's refusal of the lookahead raised, at its token (`c_lr_error_token`);
+//! after an untyped declarator's implicit-int error the constructs before it end at the held token, where
+//! the RD parser's cursor stands.
+def c_lr_refused(var lx : CLrLexer; err : string) {
+    let t = c_lr_error_token(lx, err)
+    c_lr_failure(lx.cp, t, c_lr_semi_error(lx, t, err))
+    if (t != lx.tok.index && ends_with(err, IMPLICIT_INT)) {
+        c_lr_cut_at_held(lx)
+    }
+}
+
+//! The token the RD parser's error stands at when the driver refuses the lookahead: an untyped declarator's
+//! name for clang's implicit-int error, the end of input when the scan met it, the identifier list's first
+//! name for its refusal, else the lookahead.
 def c_lr_error_token(lx : CLrLexer; err : string) : int {
+    return lx.cp.ast.nodes[lx.untyped_name].tok if (lx.untyped_name >= 0 && ends_with(err, IMPLICIT_INT))
     return lx.cp.last if (lx.at_end)
     return lx.idlist_at if (lx.idlist_at >= 0 && ends_with(err, "an identifier list outside a function definition is not parsed"))
     return min(lx.tok.index, lx.cp.last)
@@ -3156,8 +3187,12 @@ def c_lr_asm_prefix(cp : CParser; first, count : int) : int {
 //! identifier list.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1) : int {
+    let untyped = c_lr_untyped_decl(lx)
     let kr = lx.kr_at >= 0 && lx.kr_at == lx.tok.index && lx.kr_f < 0
     let top = kr || empty(lx.nest) ? CLrBracket(kind = CLrNest.DECL, file = kr, old_style = !kr && lx.kr_f >= 0) : lx.nest[length(lx.nest) - 1]
+    if (untyped && top.old_style && lx.kr_f >= 0) {
+        return c_lr_implicit_int(lx, d)
+    }
     return old_style_declarator(lx, d, asm_name, attrs) if (top.old_style && lx.kr_f >= 0)
     let ids = c_lr_identifier_list(lx.cp, d)
     let f = c_name_function(lx.cp.ast, d)
@@ -3172,6 +3207,8 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
     } elif (lx.tok.kind == int(CLrTok.BAD_BODY)) {
         c_lr_failure(lx.cp, lx.tok.index, c_lr_semi_error(lx, lx.tok.index, "{c_where(lx.cp.unit, lx.tok.index)}: expected ';'"))
         return -1
+    } elif (untyped) {
+        return c_lr_implicit_int(lx, d)
     } elif (shape && body && !top.file) {
         c_lr_refuse(lx.cp, lx.tok.index, "a nested function definition is not parsed")
         return -1
@@ -3214,6 +3251,49 @@ def c_lr_cut_at_held(var lx : CLrLexer) {
 }
 
 let private FN_BODY = "expected function body after function declarator"
+
+//! -1 with clang's error at the name of declarator `d`, whose declaration's specifiers hold no type
+//! specifier (`IMPLICIT_INT`), the constructs before it cut at the held token.
+def c_lr_implicit_int(var lx : CLrLexer; d : int) : int {
+    c_lr_fail(lx.cp, c_declarator_name_tok(lx.cp.ast, d), IMPLICIT_INT)
+    c_lr_cut_at_held(lx)
+    return -1
+}
+
+// the untyped declaration's first declarator at file scope is a function declarator - its name's own
+// (`c_name_function`), through parentheses - whose following token the grammar refused: clang reports that
+// token before the missing type specifier, as for a typed declarator
+def private untyped_typed_order(lx : CLrLexer) : bool {
+    var at = length(lx.nest) - 1
+    while (at >= 0 && lx.nest[at].kind != CLrNest.DECL) {
+        at--
+    }
+    return false if (at < 0 || !lx.nest[at].file || lx.decl_index != 0)
+    let name = lx.untyped_name
+    for (n in range(name + 1, length(lx.cp.ast.nodes))) {
+        let node = lx.cp.ast.nodes[n]
+        continue if (node.kind != CNode.D_FUNCTION)
+        var inner = node.a
+        while (inner >= 0 && lx.cp.ast.nodes[inner].kind == CNode.D_PAREN) {
+            inner = lx.cp.ast.nodes[inner].a
+        }
+        return true if (inner == name)
+    }
+    return false
+}
+
+//! The innermost open declaration's specifiers hold no type specifier (`untyped_head`).
+def c_lr_untyped_decl(lx : CLrLexer) : bool => !empty(lx.decl_specs) && (lx.decl_specs[length(lx.decl_specs) - 1] & DECL_UNTYPED) != 0
+
+//! The name node of the first declarator of the innermost untyped declaration, recorded by the grammar's
+//! `ndirect` name actions for `c_lr_on_error`; -1 before it.
+def c_lr_untyped_name(var lx : CLrLexer; t : int) : int {
+    let n = c_lr_node(lx.cp, CNode.D_NAME, t, 0, lx.cp.unit.toks[t].sym)
+    if (lx.untyped_name < 0 && c_lr_untyped_decl(lx)) {
+        lx.untyped_name = n
+    }
+    return n
+}
 
 //! The declaration list of the old-style definition whose function declarator is `f` begun at the
 //! held token, its declarator's lookahead, which the scan read as an old-style declaration's first

@@ -263,8 +263,8 @@ label's) it is a `;`, the null statement the RD parser's `statement` makes there
 end; after `do`'s statement it is `END_CUT`, the open `do` the RD parser returns as a `FOR` node
 holding that statement. Each answer is a token the driver reads past, so no refusal repeats. Where the
 end stands right after a declaration's specifiers, they end there as at any other token
-(`specs_end`), so a list with no type specifier is refused as the RD parser refuses it; inside a
-specifier's parentheses - `_Alignas(`, `typeof(` - such a list is refused at the end too (`untyped_at_end`).
+(`specs_end`), so a list with no type specifier is read as the RD parser reads it; inside a specifier's
+parentheses - `_Alignas(`, `typeof(` - such a list ends there too (`untyped_at_end`).
 `END_OPERAND` is the empty open call `cut_operands` makes; a binary operator over one makes no
 node but puts its left operand first in the call (`c_lr_binary`), so the operands waiting on their
 operators gather in one open call as in the RD parser, and `END_CUT` makes the call over the

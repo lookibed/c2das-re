@@ -1930,6 +1930,58 @@ def private init_declarator(var p : CParser; d, before : int) : int {
     return n
 }
 
+//! clang's error at the name of a declarator whose specifiers hold no type specifier (C99 6.7.2p2).
+let IMPLICIT_INT = "type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"
+
+//! A token of kind `k` after an identifier right after a specifier list with no type specifier makes the
+//! identifier a declarator's name, as clang reads it; before any other token clang reads the identifier
+//! as an unknown type name.
+def continues_declarator(k : int) : bool {
+    return (k == int(CTok.LBRACKET) || k == int(CTok.LPAREN) || k == int(CTok.SEMI) || k == int(CTok.COMMA) || k == int(CTok.ASSIGN)
+        || k == int(CTok.ASM) || k == int(CTok.LBRACE) || k == int(CTok.RPAREN))
+}
+
+// the token after a declaration's specifier list starting at token `at` at `place`: an old-style declaration
+// that declares nothing is refused; with no type specifier (`typed` false) the token is read as clang reads it: false past clang's error at a bad byte or at an identifier it takes as an unknown type name
+def private untyped_start(var p : CParser; at : int; typed : bool; place : CPlace) : bool {
+    if (place == CPlace.OLD_STYLE && kind(p) == int(CTok.SEMI)) {
+        p.pos = at
+        fail(p, "a declaration of a parameter")
+        return false
+    } elif (typed) {
+        return true
+    } elif (kind(p) == int(CTok.UNKNOWN)) {
+        untyped(p, at, "expected identifier or '('")
+        return false
+    } elif (kind(p) == int(CTok.IDENTIFIER) && !continues_declarator(kind_at(p, 1))) {
+        stop(p, "unknown type name '{c_spelling(p.unit, p.pos)}'")
+        return false
+    }
+    return true
+}
+
+// true past clang's implicit-int error at the name of declarator `d`, read with its asm label and attributes in
+// a declaration whose specifiers hold no type specifier (`typed` false); the first function declarator at file
+// scope whose next token it cannot take keeps the order of a typed one (`typed_order`)
+def private implicit_int(var p : CParser; d : int; typed, file, first : bool) : bool {
+    return false if (typed || p.failed || (file && first && typed_order(p, d)))
+    let name_at = c_declarator_name_tok(p.ast, d)
+    failure(p, name_at, "{c_where(p.unit, name_at)}: {IMPLICIT_INT}")
+    p.pos = p.last
+    return true
+}
+
+// file-scope declarator `d` is a function declarator the cursor's token cannot follow, which clang reports
+// before the missing type specifier, as for a typed one: not `;`, `,`, `=`, an asm label, an attribute,
+// `{` or an old-style declaration list
+def private typed_order(p : CParser; d : int) : bool {
+    let f = c_name_function(p.ast, d)
+    return false if (f < 0)
+    let k = kind(p)
+    return false if (k == int(CTok.SEMI) || k == int(CTok.COMMA) || k == int(CTok.ASSIGN) || k == int(CTok.ASM) || k == int(CTok.ATTRIBUTE) || k == int(CTok.LBRACE))
+    return identifier_list_in(p.ast, d) != f
+}
+
 //! Where a declaration stands, which decides what it may be: at file scope a function definition,
 //! a declaration of attributes alone and a `;` alone too; in a block; or in an old-style
 //! definition's declaration list, where it types names of the identifier list.
@@ -2130,13 +2182,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
     if (specs < 0) {
         fail(p, "a declaration", "expected identifier or '('")
         return -1
-    } elif (!typed && !((place == CPlace.FILE || extension == 1) && kind(p) == int(CTok.SEMI) && attributes_only(p.ast, specs))) {
-        untyped(p, specs_at, "expected identifier or '('")
-        return -1
-    }
-    if (place == CPlace.OLD_STYLE && kind(p) == int(CTok.SEMI)) {
-        p.pos = specs_at
-        fail(p, "a declaration of a parameter")
+    } elif (!untyped_start(p, specs_at, typed, place)) {
         return -1
     }
     let binding = declares_typedef(p.ast, specs) ? CBinding.TYPEDEF : CBinding.ORDINARY
@@ -2148,6 +2194,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
         let d = declarator(p, CDeclarator.NAMED)
         array_context(p, d, place == CPlace.OLD_STYLE, false)
         let id = init_declarator(p, d, before)
+        break if (implicit_int(p, d, typed, place == CPlace.FILE, first))
         if (first && starts_definition(p, d, id, binding)) {
             if (place == CPlace.FILE) {
                 return definition(p, at, extension, specs, id, c_name_function(p.ast, d))
