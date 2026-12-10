@@ -86,8 +86,12 @@ def private grammar_peak_kb(var out : string&) : int {
     return -1
 }
 
-[test(description = "a process that only compiles the LR grammar (_grammar_peak.das, run as a child with no module cache) peaks at no more than 600 MiB resident (VmHWM), so a grammar or dasBison change whose compile grows shows here; the peak is logged")]
+[test(description = "a process that only compiles the LR grammar (_grammar_peak.das, run as a child with no module cache) peaks at no more than 600 MiB resident (VmHWM), so a grammar or dasBison change whose compile grows shows here; the peak is logged; skipped on a host with no /proc/self/status")]
 def test_c_lr_grammar_peak(t : T?) {
+    if (!fexist("/proc/self/status")) {
+        t |> skip("no /proc/self/status: the peak is VmHWM, which only Linux reports")
+        return
+    }
     var out = ""
     let kb = grammar_peak_kb(out)
     to_log(LOG_INFO, "LR-GRAMMAR-PEAK {kb} kB\n")
