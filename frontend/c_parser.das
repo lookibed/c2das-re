@@ -1116,7 +1116,7 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
             if (accept(p, CTok.ELLIPSIS)) {
                 if (list.head < 0) {
                     p.pos--
-                    refuse(p, "a variadic parameter list with no parameter before '...'")
+                    stop(p, "ISO C requires a named parameter before '...'")
                 }
                 variadic = 1
                 break

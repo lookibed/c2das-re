@@ -1096,7 +1096,7 @@ def private lead_token(var lx : CLrLexer; t, k : int) : int {
         return k
     } elif (lx.nest[last].kind == CLrNest.PARAMS && k == int(CTok.ELLIPSIS)) {
         if (lx.nest[last].count == 0) {
-            stop_at(lx, t, "a variadic parameter list with no parameter before '...' is not parsed", true)
+            stop_at(lx, t, "ISO C requires a named parameter before '...'", false)
             return -1
         }
         lx.nest[last].part = CLrItem.DECLARATOR

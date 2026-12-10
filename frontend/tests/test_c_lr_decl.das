@@ -119,6 +119,8 @@ let private ROWS = fixed_array(
     "int (*q)[*];",
     "int n = sizeof(int[*]);",
     "int f(...);",
+    "void (*p)(...);",
+    "int n = sizeof(void (*)(...));",
     "int x asm(u8\"y\");",
     "int q asm(L\"w\");",
     "int h asm(u8\"a\" \"b\");",
