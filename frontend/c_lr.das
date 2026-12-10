@@ -1091,11 +1091,11 @@ def private refused_word(k : int) : string {
     return ""
 }
 
-//! the terminal of token `t` of kind `k` before any specifier: `__extension__` and
-//! `_Static_assert` in a declaration, `...` in a parameter list; -1 past an error, -2 for none
+//! the terminal of token `t` of kind `k` that ends a list before any specifier or attribute: `__extension__`
+//! and `_Static_assert` in a declaration, `...` in a parameter list; -2 for none
 def private lead_token(var lx : CLrLexer; t, k : int) : int {
     let last = length(lx.nest) - 1
-    return -2 if (lx.nest[last].specs || lx.nest[last].attrs || lx.nest[last].passed)
+    return -2 if (lx.nest[last].passed)
     let decl = lx.nest[last].kind == CLrNest.DECL
     if (decl && k == int(CTok.EXTENSION)) {
         lx.nest[last].at = t + 1
@@ -1120,8 +1120,6 @@ def private lead_token(var lx : CLrLexer; t, k : int) : int {
 def private spec_token(var lx : CLrLexer; t, k : int) : int {
     let last = length(lx.nest) - 1
     let decl = lx.nest[last].kind == CLrNest.DECL
-    let lead = lead_token(lx, t, k)
-    return lead if (lead != -2)
     let is_storage = k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN) && !lx.nest[last].member
     if (is_storage && lx.nest[last].kind == CLrNest.TYPE) {
         return specs_end(lx, t, k, decl)
@@ -1209,6 +1207,8 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
         stop_at(lx, t, "{what} is not parsed", true)
         return -1
     } elif (!lx.nest[last].specs && !lx.nest[last].attrs) {
+        let lead = lead_token(lx, t, k)
+        return lead if (lead != -2)
         return k == int(CTok.UNKNOWN) || k == int(CTok.EOF) ? k : k + UNKNOWN_KIND
     } elif (lx.nest[last].member && !list_typed(lx, last, t) && k == int(CTok.IDENTIFIER) && !continues_member(kind_at(lx, t + 1))) {
         stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
