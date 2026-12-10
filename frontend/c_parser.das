@@ -1207,9 +1207,9 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
                 missing_parameter(p, at, specs)
                 break
             }
+            let attrs = attributes(p)
             redefined(p, d, typed ? c_parameter_redefinition(p, c_declarator_name_tok(p.ast, d)) : "")
             c_declare(p, c_declarator_name(p.ast, d), CBinding.ORDINARY)
-            let attrs = attributes(p)
             break if (!typed && untyped_parameter(p, d))
             array_context(p, d, true)
             c_append(p.ast, list, node(p, CNode.PARAM, at, 0, specs, d, attrs))

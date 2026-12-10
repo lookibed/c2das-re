@@ -650,6 +650,35 @@ let private FAILED_PARAMETER_ROWS = fixed_array(
     "void f(int a, int b __attribute__((aligned(+))));", "void f(int a, int (b) +);", "void f(int a, int *b +);",
     "void f(T T, int b +); T x;", "int f(a, b) int a; int b +; \{ return a; \}")
 
+// a declarator's name against the attributes after it, `T` a typedef name: the input, clang 22.1.8's first
+// diagnostic with `typedef int T ;` before the input (logs_db/s17, its column less that prefix's 16), and
+// both parsers' answer, "" for a declaration they take; clang's error past the parser is
+// test_c_types.das's `test_attribute_binding`
+let private BINDING_ROWS = fixed_array(
+    ("void f ( int T __attribute__((aligned(sizeof T))) ) ;", "1:45: expected parentheses around type name in sizeof expression", "error: t.c:1:46: expected an expression, got 'T'"),
+    ("void * f ( int T ) __attribute__((aligned(sizeof T))) ;", "1:49: expected parentheses around type name in sizeof expression", "error: t.c:1:50: expected an expression, got 'T'"),
+    ("void f(int T __attribute__((aligned(sizeof(T)))), T y);", "1:51: unknown type name 'T'", "error: t.c:1:51: expected a parameter declaration, got 'T'"),
+    ("void f(int T __attribute__((x)) __attribute__((aligned(sizeof(T)))), T y);", "1:70: unknown type name 'T'", "error: t.c:1:70: expected a parameter declaration, got 'T'"),
+    ("void f ( int n __attribute__((aligned(sizeof n))) ) ;", "1:46: use of undeclared identifier 'n'", ""),
+    ("void f ( int n , char c __attribute__((aligned(sizeof n))) ) ;", "accepted", ""),
+    ("void f(int T __attribute__((aligned(sizeof(T)))));", "accepted", ""),
+    ("void f(int T __attribute__((x)) __attribute__((aligned(sizeof(T)))));", "accepted", ""),
+    ("void f(int (*g)(int T __attribute__((aligned(sizeof(T))))), T z);", "accepted", ""))
+
+[test(description = "a parameter's name binds after the attributes after its declarator, as clang binds it: an argument naming it reads the typedef, a later parameter reads the parameter - both parsers' answer, each row with clang's verdict")]
+def test_lr_decl_binding_rows(t : T?) {
+    for (row in BINDING_ROWS) {
+        for (lr in [false, true]) {
+            let got = decls(row._0, lr)
+            if (empty(row._2)) {
+                t |> success(!starts_with(got, "error:"), "{row._0} ({row._1}): {got}")
+            } else {
+                t |> success(starts_with(got, "{row._2}\n"), "{row._0} ({row._1}): {got}")
+            }
+        }
+    }
+}
+
 [test(description = "parameter lists failing after a parameter's name - after its declarator, in its array size or attribute, in a nested list, in an old-style declaration list: the LR declaration entry's error and side tables, the prototype bindings among them, equal the RD parser's")]
 def test_lr_decl_failed_parameter_lists(t : T?) {
     var inscope texts <- [for (text in FAILED_PARAMETER_ROWS); text]

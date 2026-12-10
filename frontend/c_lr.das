@@ -281,7 +281,6 @@ struct CLrLexer {
     unary_end : bool    //!< the scanned token is a unary operator or a cast's `)`: an operand is due, which a prefix's end does not cut (`#c-lr-prefix`)
     entry_at : int      //!< the RD parser's cursor at the entry
     statement : bool    //!< the entry reads a statement (`c_lr_statement`)
-    later : array<int>  //!< the attributes after the parameter declarator being read whose arguments wait for its name's binding
     frames : array<CLrFrame>    //!< the selection and iteration statements open (`#c-lr-statement-scopes`)
     label_end : int    //!< the `:` that ends the label read last
     case_level : int   //!< a `case` label's bracket count until its `:`, -1 outside one
@@ -895,7 +894,7 @@ def private attribute_values_read(var cp : CParser; first, last : int) : bool {
 //! `__attribute__((...))` at the cursor read whole, as the RD parser's `attribute` reads it: its
 //! node spanning its tokens to the `)` that balances the first `(`, -1 with the RD parser's error
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-attributes")]
-def private read_attribute(var cp : CParser; later : bool) : int {
+def private read_attribute(var cp : CParser) : int {
     let at = cp.pos
     cp.pos++
     if (cp_kind(cp) == int(CTok.UNKNOWN)) {
@@ -930,40 +929,8 @@ def private read_attribute(var cp : CParser; later : bool) : int {
         return -1
     }
     cp.pos = last + 1
-    return -1 if (!later && !attribute_values_read(cp, first + 2, last - 1))
+    return -1 if (!attribute_values_read(cp, first + 2, last - 1))
     return c_lr_node(cp, CNode.ATTRIBUTE, at, 0, at, last)
-}
-
-//! The `aligned`/`vector_size` arguments of the attributes after a parameter's declarator
-//! (`lx.later`) read into `attribute_values` once the parameter's name is bound, as the RD parser
-//! reads them after `c_declare`; false with its error set.
-[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-attributes")]
-def c_lr_param_attribute_values(var lx : CLrLexer) : bool {
-    var read = true
-    for (at in lx.later) {
-        let n = lx.cp.ast.nodes[at]
-        read = attribute_values_read(lx.cp, n.a + 3, n.b - 1)
-        break if (!read)
-    }
-    lx.later |> clear()
-    return read
-}
-
-// a later attribute of the run failed while the arguments of the ones before it wait: those read
-// first, as the RD parser reads each attribute whole before the next - their error, else the later one's
-def private later_first(var lx : CLrLexer) {
-    let err = lx.cp.err
-    let failed_at = lx.cp.failed_at
-    let cut = lx.cp.cut
-    let pos = lx.cp.pos
-    lx.cp.failed = false
-    if (c_lr_param_attribute_values(lx)) {
-        lx.cp.failed = true
-        lx.cp.err = err
-        lx.cp.failed_at = failed_at
-        lx.cp.cut = cut
-    }
-    lx.cp.pos = pos
 }
 
 //! the terminal of the attribute at token `t` in a declaration, read whole into `lx.tok`: among the
@@ -980,14 +947,7 @@ def private attribute_token(var lx : CLrLexer; t, prev : int; var stopped : bool
         lx.ptr_attr = true
     }
     let tk = lx.cp.unit.toks[t]
-    let later = kind == int(CLrTok.ATTRIBUTE) && top.kind == CLrNest.PARAMS && top.part != CLrItem.START
-    let n = read_attribute(lx.cp, later)
-    if (lx.cp.failed && later && !empty(lx.later)) {
-        later_first(lx)
-    }
-    if (later && n >= 0) {
-        lx.later |> push(n)
-    }
+    let n = read_attribute(lx.cp)
     if (lx.cp.failed) {
         lx.failed = true
         lx.err = lx.cp.err
@@ -1928,7 +1888,7 @@ def private statement_attribute(var lx : CLrLexer; t : int; among, due : bool) :
     return false if (!among)
     let after_label = t == lx.label_attr_at
     return false if (!after_label && t != lx.stmt_attr_at && !due)
-    let n = read_attribute(lx.cp, false)
+    let n = read_attribute(lx.cp)
     if (lx.cp.failed) {
         lx.failed = true
         lx.err = lx.cp.err
@@ -2779,7 +2739,7 @@ def private tag_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool
     let kw = lx.nest[last].tag_kw
     let word = lx.cp.unit.toks[kw].kind
     if (k == int(CTok.ATTRIBUTE) && (tag == 1 || tag == 3)) {
-        let n = read_attribute(lx.cp, false)
+        let n = read_attribute(lx.cp)
         if (lx.cp.failed) {
             lx.failed = true
             lx.err = lx.cp.err
@@ -2816,7 +2776,7 @@ def private tag_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool
 //! An enumerator's attribute at token `t`, read whole as the RD parser's `enumerators` reads it.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-tags")]
 def private enum_attribute(var lx : CLrLexer; t : int) : bool {
-    let n = read_attribute(lx.cp, false)
+    let n = read_attribute(lx.cp)
     if (lx.cp.failed) {
         lx.failed = true
         lx.err = lx.cp.err
@@ -3498,7 +3458,6 @@ def c_lr_untyped_param(var lx : CLrLexer; d : int) : bool {
         c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), CBinding.ORDINARY)
         c_lr_param_bound(lx, d)
     }
-    return false if (!c_lr_param_attribute_values(lx))
     c_lr_fail(lx.cp, c_declarator_place(lx.cp.ast, d, held_token(lx)), IMPLICIT_INT)
     c_lr_cut_at_held(lx)
     return false

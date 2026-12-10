@@ -1230,6 +1230,33 @@ def test_attribute_errors_vector_size(t : T?) {
     ])
 }
 
+[test(description = "a declarator's name binds after its trailing attributes, a parameter's too: an `aligned`/`vector_size` argument naming it reads the outer typedef or nothing - clang's error at it, or the typedef's size - while an earlier parameter or declarator is bound; each row clang 22.1.8's verdict (logs_db/s17)")]
+def test_attribute_binding(t : T?) {
+    rejected_as_clang(t, [
+        ("void f ( int n __attribute__((aligned(sizeof n))) ) ;", "1:46: use of undeclared identifier 'n'"),
+        ("void f ( char c __attribute__((aligned(sizeof n))) , int n ) ;", "1:47: use of undeclared identifier 'n'"),
+        ("void * f ( int n ) __attribute__((aligned(sizeof n))) ;", "1:50: use of undeclared identifier 'n'"),
+        ("typedef int T __attribute__((aligned(sizeof(T)))) ;", "1:45: use of undeclared identifier 'T'"),
+        ("int x __attribute__((vector_size(sizeof(x))));", "1:41: use of undeclared identifier 'x'"),
+        ("void f(int x __attribute__((vector_size(sizeof(x)))));", "1:48: use of undeclared identifier 'x'"),
+        ("typedef struct \{ char c[3]; \} T; void f(int T __attribute__((aligned(sizeof(T)))));", "1:62: requested alignment is not a power of 2"),
+        ("typedef struct \{ char c[3]; \} T; void f(int a, int T __attribute__((aligned(sizeof(T)))), int y);", "1:69: requested alignment is not a power of 2")
+    ])
+    for (text in [
+            "void f ( int n , char c __attribute__((aligned(sizeof n))) ) ;",
+            "typedef int n ; void f ( int n , char c __attribute__((aligned(sizeof n))) ) ;",
+            "typedef int n ; void f ( char c __attribute__((aligned(sizeof(n)))) , int n ) ;",
+            "void f ( int n , __attribute__((aligned(sizeof n))) char c ) ;",
+            "void f ( int n __attribute__((unused)) , char c __attribute__((aligned(sizeof n))) ) ;",
+            "typedef int T ; void f ( T x __attribute__((aligned(sizeof(T)))) ) ;",
+            "typedef int T ; void f ( void ) \{ int __attribute__((aligned(sizeof(T)))) T ; T = 1 ; \}",
+            "typedef int T ; void f ( void ) \{ int T , c __attribute__((aligned(sizeof T))) ; \}",
+            "typedef struct \{ char c[3]; \} T; void f(int T, int a __attribute__((aligned(sizeof(T)))));"]) {
+        t |> success(!starts_with(types_of(text), "error") && !starts_with(types_of(text), "parse error"), text)
+    }
+    t |> equal(types_of("typedef int T ; void f ( void ) \{ int T __attribute__((aligned(sizeof T))) ; \}"), "parse error: t.c:1:71: expected an expression, got 'T'", "clang 1:70: expected parentheses around type name in sizeof expression")
+}
+
 [test(description = "a name no declaration in scope binds, outside a call's callee, is clang's undeclared identifier at it wherever it stands: an initializer, a statement expression, an array size, sizeof, an assignment, an enumerator, a case value, a static assertion")]
 def test_undeclared_identifiers(t : T?) {
     rejected_as_clang(t, [

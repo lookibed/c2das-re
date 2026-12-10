@@ -1310,7 +1310,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         }
         c_declare(p.lexer.cp, c_declarator_name(p.lexer.cp.ast, d), CBinding.ORDINARY)
         c_lr_param_bound(p.lexer, d)
-        if (!c_lr_param_attribute_values(p.lexer) || !c_lr_param_array_context(p.lexer.cp, d)) {
+        if (!c_lr_param_array_context(p.lexer.cp, d)) {
             bison_refuse(p, p.lexer.cp.err)
         }
         return c_lr_node(p.lexer.cp, CNode.PARAM, c_lr_pack_start(p.lexer.cp, s.w, 0), 0, s.x, d, a.x)
@@ -1367,7 +1367,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         }
         c_declare(p.lexer.cp, c_declarator_name(p.lexer.cp.ast, d), CBinding.ORDINARY)
         c_lr_param_bound(p.lexer, d)
-        if (!c_lr_param_attribute_values(p.lexer) || !c_lr_param_array_context(p.lexer.cp, d)) {
+        if (!c_lr_param_array_context(p.lexer.cp, d)) {
             bison_refuse(p, p.lexer.cp.err)
         }
         return c_lr_node(p.lexer.cp, CNode.PARAM, c_lr_pack_start(p.lexer.cp, s.w, 0), 0, s.x, d, a.x)
@@ -1551,7 +1551,6 @@ def private lr_entry(var p : CLrParser; lead : int; file_place : bool = false) :
     p.lexer.kr_f = -1
     p.lexer.kr_at = -1
     p.lexer.stmt_kind = -1
-    p.lexer.later |> clear()
     let marks = length(p.lexer.cp.scopes.marks)
     if (lead == int(CLrTok.DECL_START)) {
         p.lexer.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = p.lexer.cp.pos, file = file_place))

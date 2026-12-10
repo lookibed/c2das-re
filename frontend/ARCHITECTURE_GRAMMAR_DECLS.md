@@ -194,10 +194,9 @@ and a `spec`; right after a declarator's `*` or a pointer qualifier, or after su
 declarator and its asm label (`decl_head`, the init-declarator's `d`), before a declarator after
 the first (`init_decls`, ahead of those after it, as `init_declarator`'s `before`), after a
 nested declarator's `(` (`D_PAREN`'s `b`) and after a parameter's declarator (`PARAM`'s `c`).
-The RD parser binds a parameter's name before it reads the attributes after its declarator, so
-those attributes' `aligned`/`vector_size` arguments wait in `CLrLexer.later` and the parameter's
-action reads them after it binds the name (`c_lr_param_attribute_values`); when a later attribute
-of the run fails first, the waiting arguments are read before its error stands.
+A parameter's name binds after the attributes after its declarator, as clang binds it: their
+arguments are read where the lexer reads the attribute, and the parameter's action binds the name,
+so an argument naming the parameter reads the outer binding.
 A token no family after a parameter's `(` takes is handed on as `due_refused` gives it, the bracket left undecided
 for `c_lr_on_error` to read. A
 declaration of attributes alone ends at its `;`, as any list with no type specifier does. An attribute's assignment-expression arguments are read by the LR grammar itself,

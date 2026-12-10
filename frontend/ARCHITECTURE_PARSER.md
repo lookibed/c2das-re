@@ -135,8 +135,8 @@ parameter, an identifier no typedef binds; otherwise it opens a parameter list. 
 6.7.6.3p7), a qualifier or `static` stands only in a parameter's outermost array, `[*]` only in a
 parameter's array at any level, and each array declarator keeps its `[` (the node's `d`) to place
 the refusal of either elsewhere. A parameter list holds parameter declarations, whose one storage
-class may be `register`, each with the attributes after its declarator, and `...` after one of
-them: C23 takes `...` alone, gnu17 does not. In a
+class may be `register`, each with the attributes after its declarator (its name bound after them,
+as clang binds it), and `...` after one of them: C23 takes `...` alone, gnu17 does not. In a
 named declarator an identifier no typedef binds right after the `(` opens an old-style identifier
 list instead (C11 6.7.6.3p3): its names are `ident_param` nodes and the function declarator's flag
 is 2.
