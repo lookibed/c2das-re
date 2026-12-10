@@ -1231,7 +1231,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return t
     }
     rule("gmark", "") <| $() : int {
-        if (!c_lr_group_open(p.lexer, c_lr_group_at(p.lexer))) {
+        if (!c_lr_group_open(p.lexer, c_lr_group_decided(p.lexer))) {
             bison_refuse(p, p.lexer.cp.err)
         }
         return 0

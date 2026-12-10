@@ -1284,13 +1284,38 @@ def c_lr_paren_open(var lx : CLrLexer; t : int) : bool {
     return !leveled || attributed_level(lx, t)
 }
 
-//! The `(` of the parameter's or type name's group whose `gmark` reduces: the top bracket's, decided a group at the
-//! token after it.
-def c_lr_group_at(lx : CLrLexer) : int => lx.nest[length(lx.nest) - 1].at
+//! The `(` of the parameter's or type name's group whose `gmark` reduces, with the held token after it: the top
+//! bracket's, made the group's when the `(`'s bracket is still undecided (`CLrNest.PAREN_DUE`), the held token's
+//! name making it direct.
+def c_lr_group_decided(var lx : CLrLexer) : int {
+    let last = length(lx.nest) - 1
+    let due = lx.nest[last]
+    if (due.kind == CLrNest.PAREN_DUE) {
+        let named = kind_at(lx, lx.tok.index) == int(CTok.IDENTIFIER)
+        lx.nest[last] = CLrBracket(kind = CLrNest.DECL_PAREN, at = due.at, either = true, unnamed = due.unnamed, direct = named)
+    }
+    return due.at
+}
+
+// the undecided bracket on top made the parameter list's, with the state the list's first specifier, the held token,
+// sets as the RD parser's `specifiers` reads it
+def private due_params(var lx : CLrLexer) {
+    let last = length(lx.nest) - 1
+    let due = lx.nest[last]
+    return if (due.kind != CLrNest.PAREN_DUE)
+    let t = lx.tok.index
+    let k = kind_at(lx, t)
+    let tag = k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)
+    let typed = (tag || k == int(CTok.TYPEOF) || (k == int(CTok.ATOMIC) && kind_at(lx, t + 1) == int(CTok.LPAREN))
+        || (k == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME)))
+    lx.nest[last] = CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = due.at + 1, attrs = due.attrs, leveled = due.leveled,
+        specs = true, typed = typed, tag = tag ? 1 : 0, tag_kw = tag ? t : 0)
+}
 
 //! The prototype scope a parameter list opens, with the RD parser's level at its first token, as the
-//! grammar's `popen` opens it after the list's `(`.
+//! grammar's `popen` opens it after the list's `(` - the `(`'s bracket made the list's when still undecided.
 def c_lr_params_scope(var lx : CLrLexer) : bool {
+    due_params(lx)
     c_scope_open(lx.cp)
     var at = length(lx.nest) - 1
     while (at > 0 && lx.nest[at].kind != CLrNest.PARAMS) {
@@ -1384,9 +1409,10 @@ def private close_declarator(var lx : CLrLexer) {
 }
 
 //! An empty parameter list closed after its `)`, as the grammar's `fopen )`, `xopen )` or `eopen )` rule reduces
-//! it in the consistent state there.
+//! it in the consistent state there - after `eopen`, the `(`'s still undecided bracket.
 def c_lr_list_close(var lx : CLrLexer) {
-    if (!empty(lx.nest) && lx.nest[length(lx.nest) - 1].kind == CLrNest.PARAMS) {
+    let top = empty(lx.nest) ? CLrNest.PAREN : lx.nest[length(lx.nest) - 1].kind
+    if (top == CLrNest.PARAMS || top == CLrNest.PAREN_DUE) {
         close_declarator(lx)
     }
 }
@@ -1492,10 +1518,41 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     let last = length(lx.nest) - 1
     return false if (last < 0)
     if (lx.nest[last].kind == CLrNest.PAREN_DUE && lx.cp.unit.toks[t].kind != int(CTok.ATTRIBUTE)) {
+        return due_token(lx, t) if (!lx.nest[last].leveled && due_taken(lx, t))
         stopped = !paren_decided(lx, t, lx.cp.unit.toks[t].kind)
         return true if (stopped)
     }
     return decl_token(lx, t, stopped)
+}
+
+// token `t`, the first past a parameter's or a type name's `(`, starts what one of the grammar's families after
+// the `(` takes: a group's declarator, a parameter list's specifiers, or the `)` of an empty list
+def private due_taken(lx : CLrLexer; t : int) : bool {
+    let k = lx.cp.unit.toks[t].kind
+    if (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.RPAREN)) {
+        return true
+    } elif (k == int(CTok.IDENTIFIER)) {
+        return c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME) || !lx.nest[length(lx.nest) - 1].unnamed
+    }
+    return spec_word(lx, t, k)
+}
+
+// keyword `k` at token `t` is a specifier a parameter's list may start with
+def private spec_word(lx : CLrLexer; t, k : int) : bool {
+    let atomic_type = k == int(CTok.ATOMIC) && lx.cp.unit.toks[t + 1].kind == int(CTok.LPAREN)
+    return ((SCAN_CLASS[k] & (SCAN_TYPE_KEYWORD | SCAN_QUALIFIER)) != 0 || (k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN))
+        || atomic_type || k == int(CTok.TYPEOF) || k == int(CTok.ALIGNAS) || (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)))
+}
+
+// token `t` past a parameter's or a type name's `(` handed on as its word class or itself, the `(`'s bracket left
+// for the grammar's deciding action (`c_lr_due_group`, `c_lr_params_scope`, `c_lr_list_close`)
+def private due_token(var lx : CLrLexer; t : int) : bool {
+    let tk = lx.cp.unit.toks[t]
+    let kind = tk.kind == int(CTok.IDENTIFIER) ? c_lr_word(lx, t) : tk.kind
+    lx.ptr_attr = false
+    lx.cp.pos++
+    lx.tok = CLrToken(kind = kind, line = tk.line, col = tk.col, index = t, node = -1)
+    return true
 }
 
 //! `decl_scan` past a parameter's `(` decided
