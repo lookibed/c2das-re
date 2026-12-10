@@ -43,7 +43,9 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   same way: `untyped_mhead` (the same precedence), the error in the `mdecl` actions at its first member's name
   (`c_lr_untyped_member`), and a width's `:` continues a member's name (`continues_member`).
   A parameter's: `untyped_phead` / `untyped_phead_na`, whose `param` rules raise it in `c_lr_untyped_param`
-  after binding the name - at the name, or where an abstract declarator would hold one (`c_declarator_place`). A type name's:
+  after binding the name - at the name, or where an abstract declarator would hold one (`c_declarator_place`); with
+  attributes alone and no declarator, `expected parameter declarator` at the parameter's first token instead
+  (`c_lr_missing_param`; `missing_param_at` for a token refused or a bad byte there). A type name's:
   `untyped_thead ::= type_nots %prec UNTYPED` raises `expected a type` at the held token where clang reads a bare
   type name (`c_type_expected_at`: `_Atomic(`, `_Alignas(`, the builtins' type operands, `c_lr_untyped_thead`),
   and its `type_name` rules the implicit-int error at that place on the `)` or `,` after it

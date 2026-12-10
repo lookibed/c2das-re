@@ -3626,8 +3626,9 @@ def private old_style_due(lx : CLrLexer; t, k : int) : bool {
 }
 
 //! token `t` where an old-style definition's declaration list wants its next declaration: a `{`
-//! opens the body once every name of the identifier list is typed, a bad byte is clang's error, any
-//! other token starts an old-style declaration's bracket; true when `t` was taken here.
+//! opens the body once every name of the identifier list is typed, a bad byte is clang's error, an
+//! attribute or the end of input starts an old-style declaration's bracket (any other token's is
+//! `c_lr_kr_mark`'s); true when `t` was taken here.
 def private old_style_next(var lx : CLrLexer; t : int) : bool {
     let k = lx.cp.unit.toks[t].kind
     if (k != int(CTok.LBRACE) && k != int(CTok.UNKNOWN)) {
