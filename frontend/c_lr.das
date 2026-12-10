@@ -1383,16 +1383,7 @@ def private close_declarator(var lx : CLrLexer) {
     }
 }
 
-// the empty parameter list on top closed at its `)` unless a named declarator's, which the grammar's
-// `ndirect fopen )` action closes (`c_lr_list_close`)
-def private scan_list_close(var lx : CLrLexer) {
-    let last = length(lx.nest) - 1
-    if (last < 1 || lx.nest[last - 1].either || lx.nest[last - 1].kind == CLrNest.PARAMS || lx.nest[last - 1].kind == CLrNest.TYPE) {
-        close_declarator(lx)
-    }
-}
-
-//! A named declarator's empty parameter list closed after its `)`, as the grammar's `ndirect fopen )` reduces
+//! An empty parameter list closed after its `)`, as the grammar's `fopen )`, `xopen )` or `eopen )` rule reduces
 //! it in the consistent state there.
 def c_lr_list_close(var lx : CLrLexer) {
     if (!empty(lx.nest) && lx.nest[length(lx.nest) - 1].kind == CLrNest.PARAMS) {
@@ -1461,9 +1452,6 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
         return k
     } elif (k == int(CTok.LPAREN)) {
         lx.nest[last].direct = false
-        return k
-    } elif (k == int(CTok.RPAREN) && top.kind == CLrNest.PARAMS && !top.scoped) {
-        scan_list_close(lx)
         return k
     } elif (k == int(CTok.RPAREN) && (top.kind == CLrNest.PARAMS || top.kind == CLrNest.DECL_PAREN)) {
         return k
@@ -1541,7 +1529,6 @@ def private decl_token(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
         }
     } elif (specifiers && part == CLrItem.START) {
         if (top == CLrNest.PARAMS && bare && k == int(CTok.RPAREN)) {
-            scan_list_close(lx)
             kind = k
         } else {
             kind = spec_token(lx, t, k)
