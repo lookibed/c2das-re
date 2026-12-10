@@ -837,7 +837,12 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return c_lr_leave(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.D_POINTER, s.x, 0, d, s.y))
     }
     rule("abstract", "direct") <| $(d : int) => d
-    rule("pointer", "STAR") <| $(t : CLrToken) => int3(t.index, -1, -1)
+    rule("pointer", "STAR") <| $(t : CLrToken) : int3 {
+        if (!c_lr_pointer_level(p.lexer, t.index)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return int3(t.index, -1, -1)
+    }
     rule("pointer", "pointer qualifier") <| $(s : int3; q : CLrToken) : int3 {
         let l = c_lr_append(p.lexer.cp, s.yz, c_lr_node(p.lexer.cp, CNode.SPEC_KEYWORD, q.index, p.lexer.cp.unit.toks[q.index].kind))
         return int3(s.x, l.x, l.y)

@@ -1253,6 +1253,10 @@ def c_lr_params_attributes(var cp : CParser; first : int; attrs : int2) {
     cp.ast.nodes[first].tok = cp.ast.nodes[attrs.x].tok
 }
 
+//! A pointer's `*` at token `t`: one level, as the RD parser's `declarator` enters for it; false
+//! with its refusal at `t` past the bound.
+def c_lr_pointer_level(var lx : CLrLexer; t : int) : bool => enter_at(lx, t)
+
 //! The prototype scope a parameter list opens, with the RD parser's level at its first token, as the
 //! grammar's `popen` opens it after the list's `(`.
 def c_lr_params_scope(var lx : CLrLexer) : bool {
@@ -1295,7 +1299,7 @@ def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : in
     let last = length(lx.nest) - 1
     let top = lx.nest[last]
     if (k == int(CTok.STAR)) {
-        return enter_at(lx, t) ? k : -1
+        return k
     } elif ((SCAN_CLASS[k] & SCAN_QUALIFIER) != 0 && (prev == int(CTok.STAR) || (SCAN_CLASS[prev] & SCAN_QUALIFIER) != 0)) {
         return k
     } elif (k == int(CTok.IDENTIFIER) && !top.unnamed) {
