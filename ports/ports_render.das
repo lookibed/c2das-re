@@ -795,6 +795,20 @@ def speed_source(name : string; s : SpeedResult; generation : string) : string {
     }
 }
 
+//! The line a program's README carries once when the native build of a speed section was checked
+//! to be the pinned clang's: the compiler's name and version and the date of that run, and that the
+//! cells before it used clang 18.1.8; "" when no column's speed names a checked compiler.
+def native_reference_line(columns : array<VariantColumn>) : string {
+    for (c in columns) {
+        let s & = c.file.results.speed
+        if (c.file.results.has_speed && !empty(s.native_compiler)) {
+            let name = replace(split(s.native_compiler, " (")[0], "clang version ", "clang ")
+            return "- native reference: {name} (pinned) since {s.date}; earlier cells used clang 18.1.8 - not comparable."
+        }
+    }
+    return ""
+}
+
 //! The variants section of a program's README: what each variant's directory is for, the table of
 //! the variants side by side (each knob, the criteria total, the das time over native per tier, the
 //! das lines of the published tree and with `execute_row` Lua's `luaV_execute`), then where every
@@ -868,6 +882,10 @@ def render_variants(columns : array<VariantColumn>; execute_row : bool; generati
             if (!empty(r.notes)) {
                 sources |> push("- `{c.file.name}/`: {r.notes}")
             }
+        }
+        let reference = native_reference_line(columns)
+        if (!empty(reference)) {
+            sources |> push(reference)
         }
         for (source, idx in labels, count()) {
             sources |> push("- ({idx + 1}) not from a search of the variant: {source}")

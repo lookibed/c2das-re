@@ -93,6 +93,27 @@ def private record_json(dir, name : string; var error : string&) : JsonValue? {
     return js
 }
 
+//! the line the plans' native-compiler check prints in a native arm's build log when the arm's
+//! binary is the pinned clang's, the compiler's first `--version` line after it
+let NATIVE_CHECK_PASS = "native-clang: OK "
+
+// the compiler the native-compiler check passed in a build log of the arm `arm` of the record
+// `dir` (`prep/build-<arm>-<i>.log`), "" when no log of the arm holds the check's line
+def private checked_compiler(dir, arm : string) : string {
+    var i = 1
+    var log = path_join(dir, "prep/build-{arm}-{i}.log")
+    while (fexist(log)) {
+        for (line in split(fread(log), "\n")) {
+            if (starts_with(line, NATIVE_CHECK_PASS)) {
+                return slice(line, length(NATIVE_CHECK_PASS))
+            }
+        }
+        i++
+        log = path_join(dir, "prep/build-{arm}-{i}.log")
+    }
+    return ""
+}
+
 // a string member of `js` at `keys`, "" when one is missing
 def private text_at(js : JsonValue const?; keys : array<string>; depth : int = 0) : string {
     if (depth == length(keys)) {
@@ -213,6 +234,7 @@ def read_record(dir : string; var error : string&) : table<string; SpeedResult> 
             s.quiet = true
             s.record = name
             s.noise = number_of(twin?["geomean_x_ref"])
+            s.native_compiler = checked_compiler(dir, arm_name)
             speeds["{program}.{vname}"] <- s
         }
     }
@@ -241,6 +263,9 @@ def speed_json(s : SpeedResult) : string {
     }
     if (!empty(placed)) {
         members |> push("\"placement\": \{{join(placed, ", ")}\}")
+    }
+    if (!empty(s.native_compiler)) {
+        members |> push("\"native_compiler\": {write_json(JV(s.native_compiler))}")
     }
     return "\{{join(members, ", ")}\}"
 }

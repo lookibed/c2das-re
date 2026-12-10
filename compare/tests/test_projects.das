@@ -8,6 +8,7 @@ require daslib/fio
 require daslib/strings_boost
 require daslib/json_boost
 require ../../converter/tiers.das
+require ../../converter/dumper_a.das
 require ../suite_compare.das
 require ../../perf/perf_lanes.das
 require ../../perf/perf_measure.das
@@ -451,6 +452,8 @@ def test_project_entry(t : T?) {
             t |> equal(entry?["rust_commit"] ?? "", "abc")
             t |> equal(entry?["cpu"] ?? "", "C")
             t |> equal(entry?["box"] ?? "", "fx")
+            t |> success((entry?["native_compiler"] ?? "") |> starts_with("clang version {pinned_llvm_version()} "), entry?["native_compiler"] ?? "")
+            t |> equal(entry?["native_compiler_path"] ?? "", "$PATH_TO_LIBCLANG/bin/clang")
             let lines <- project_lines("p", entry)
             t |> equal(lines[0], "p: native native line 1: got `nope`, expected `yes`")
             t |> success(has_value(lines, "p: rust aot: refused no native result: line 1: got `nope`, expected `yes`"), join(lines, "\n"))

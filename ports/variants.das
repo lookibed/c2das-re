@@ -48,7 +48,7 @@ let SPEED_TIERS <- ["interp", "jit", "exe", "aot"]
 //! the keys of `results` and of each of its sections
 let RESULTS_KEYS <- ["criteria", "speed", "lines", "notes"]
 let CRITERIA_RESULT_KEYS <- ["total", "row", "commit", "date", "command"]
-let SPEED_RESULT_KEYS <- ["x_native", "over", "commit", "date", "box", "command", "quiet", "record", "noise", "placement"]
+let SPEED_RESULT_KEYS <- ["x_native", "over", "commit", "date", "box", "command", "quiet", "record", "noise", "placement", "native_compiler"]
 let LINES_RESULT_KEYS <- ["das", "luaV_execute", "commit"]
 
 //! The criteria total a variant's search measured: the total in percent, the criteria row it is
@@ -67,7 +67,8 @@ struct CriteriaResult {
 //! over, the commit, date and box, the command, and that the exclusive run found the machine quiet;
 //! from a bench-ab record also the record's folder name, the native build's x native against itself
 //! in that run (`noise`, 0 for none) and per tier the x native of relinks of the same code with only
-//! its placement changed (`placement`).
+//! its placement changed (`placement`), and the first `--version` line of the compiler the record's
+//! check found the native build made by (`native_compiler`, "" when the record has no such check).
 struct SpeedResult {
     x_native : table<string; double>
     over : string
@@ -79,6 +80,7 @@ struct SpeedResult {
     record : string
     noise : double
     placement : table<string; array<double>>
+    native_compiler : string
 }
 
 //! The line counts a variant's search recorded: the das lines of the converted tree, Lua's
@@ -199,6 +201,7 @@ def private read_speed(speed : JsonValue?; path : string; var into : SpeedResult
     string_member(speed, path, "results.speed", "box", into.box, error)
     string_member(speed, path, "results.speed", "command", into.command, error)
     string_member(speed, path, "results.speed", "record", into.record, error)
+    string_member(speed, path, "results.speed", "native_compiler", into.native_compiler, error)
     number_member(speed, path, "results.speed", "noise", false, into.noise, error)
     let quiet = empty(error) ? speed?["quiet"] : null
     if (empty(error) && !(quiet is _bool && (quiet ?? false))) {

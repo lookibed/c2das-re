@@ -660,6 +660,22 @@ def test_variants(t : T?) {
         columns[1].file.results.speed.command = "heavy -- /root/notes/p/cap.sh"
         let named = published_paths(render_variants(columns, true, "fedcba9876543210"))
         t |> success(named |> contains(", `crit.sh lua`.\n") && named |> contains(", `heavy -- cap.sh`, an exclusive") && !(named |> contains("/root/")), named)
+        // no speed section names a checked native compiler: no native reference line
+        t |> success(!(text |> contains("native reference")), text)
+    }
+    t |> run("a speed section whose native build was checked to be the pinned clang: the README names it once, with the run's date") @(t : T?) {
+        var readable <- column_of("readable", [("fn_macros", "\"fold\"")], 120000)
+        var fast <- column_of("fast", [("fn_macros", "\"expand\"")], 130500)
+        var columns : array<VariantColumn> <- [ <- readable, <- fast]
+        for (c, date in columns, ["2026-12-11", "2026-12-12"]) {
+            c.file.results.has_speed = true
+            c.file.results.speed = SpeedResult(over = "o", commit = "fedcba9876543210", date = date, box = "PC", command = "c", quiet = true, native_compiler = "clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a)")
+            c.file.results.speed.x_native["jit"] = 1.5lf
+        }
+        let text = render_variants(columns, true, "fedcba9876543210")
+        let line = "- native reference: clang 22.1.8 (pinned) since 2026-12-11; earlier cells used clang 18.1.8 - not comparable.\n"
+        t |> success(text |> contains(line), text)
+        t |> equal(length(split(text, "native reference")), 2)
     }
 }
 

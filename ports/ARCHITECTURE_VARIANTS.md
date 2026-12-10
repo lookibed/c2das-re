@@ -58,7 +58,9 @@ since the criteria run as a normal job and the timing as an exclusive one, at co
   A section read from a bench-ab record (section 6) also has `record`, the record's folder name;
   `noise`, the native build's x native against itself in that run (the record's `native-twin` arm);
   and `placement`, per tier a list of the x native of relinks of the same compiled code with only
-  the placement of its code changed (Lua's `fast-aot-placed` arms), the build's own variance.
+  the placement of its code changed (Lua's `fast-aot-placed` arms), the build's own variance;
+  `native_compiler`, the first `--version` line of the compiler the plan's native-compiler check
+  found the native build made by, absent for a record without that check.
 - `lines`: `das`, the das lines of the converted tree, `luaV_execute`, the lines of Lua's
   interpreter loop (Lua only), and `commit`, the commit converted; `das` and `commit` are required.
   It is the search's record: the tables count the lines of the tree they publish.
@@ -85,6 +87,9 @@ section from a record names the record, the native build against itself and, per
 `placement`, the x native of the relinks (`speed_source`). A speed measured at another commit than
 the one the published tree is converted at (the publish's generation) says the output may have
 changed since and names that commit: the renderer compares the two commits, it does not diff trees.
+A section with `native_compiler` adds, once per README, the native reference line: that compiler
+(the pinned clang, the only one the check passes), the date of its run, and that the cells before
+it divided by a clang 18.1.8 build and are not comparable (`native_reference_line`).
 A variant whose `checks` is `off` carries, under the lines of what each variant is for, what it
 gives up (`CHECKS_OFF_WARNING`): no null or bounds checks on any tier, AOT included, so a C bug is
 not caught (a null access is a SIGSEGV, an out-of-bounds index reads neighbour memory), and
@@ -149,7 +154,9 @@ An arm `<p>-native` of lane `native` names a program `p` (`RECORD_PROGRAMS` maps
 `noise`. `over` is said from the plan (the metric, the reference arm, the samples per lane, the
 workloads); `commit` is the prep's tree commit, `date` the run's start date, `box` the box of the
 prep's CPU (`perf/boxes.das`), `command` the exclusive heavy job with the plan named by the record's
-folder only, `record` the folder name.
+folder only, `record` the folder name, `native_compiler` the text after `native-clang: OK ` in a
+build log `prep/build-<p>-native-<i>.log`, the line the plan's native-compiler check prints when the
+native binary is the pinned clang's.
 
 `speed_from_record` rewrites, in place, only the value of `results.speed` of each variant file the
 record has cells for (put first in `results` where the file has none), every other byte kept, so a

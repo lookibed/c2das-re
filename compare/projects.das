@@ -593,6 +593,15 @@ def native_build(p : Project; sources : array<string>; bin : string) : string {
     return rc == 0 ? "" : "clang exited {rc}: {first_line(out)}"
 }
 
+//! The native compiler a capture records: the first line of `default_clang`'s `--version` and its
+//! path, written `$PATH_TO_LIBCLANG/bin/clang` when it is the pinned one, so a capture names no
+//! folder of the machine, else as it was found.
+def native_compiler_of : tuple<version : string; path : string> {
+    let clang = default_clang()
+    let pinned = has_env_variable("PATH_TO_LIBCLANG") ? get_env_variable("PATH_TO_LIBCLANG") + "/bin/clang" : ""
+    return (version = first_line(captured([clang, "--version"])), path = clang == pinned ? "$PATH_TO_LIBCLANG/bin/clang" : clang)
+}
+
 // the file a `-include` of `p`'s clang arguments names, made absolute: found in the first of the
 // project's include folders that holds it, else under the project folder
 def private absolute_include(p : Project; name : string) : string {
@@ -896,6 +905,7 @@ def project_entry(p : Project; bin, work_dir : string; samples : int; stamps : S
     }
     let ours_text = empty(ours_refusal) ? files_text(ours_files) : ""
     let rust_text = empty(rust_refusal) ? files_text(rust_files) : ""
+    let compiler = native_compiler_of()
     var functions <- [for (name in p.functions); JV({"key" => JV(p.name), "name" => JV(name), "ours" => JV(function_text(ours_text, name, "ours")), "rust" => JV(function_text(rust_text, name, "rust"))})]
     var entry <- {
         "rust_commit" => JV(stamps.rust_commit),
@@ -909,7 +919,8 @@ def project_entry(p : Project; bin, work_dir : string; samples : int; stamps : S
         "pinned_core" => JV(pinned_core()),
         "lanes" => JV(DAS_LANES),
         "native" => verdict_json(native, back),
-        "native_compiler" => JV(first_line(captured([default_clang(), "--version"]))),
+        "native_compiler" => JV(compiler.version),
+        "native_compiler_path" => JV(compiler.path),
         "address_cap" => JV(cap_in_force(address_space, address_cap_of(fexist("/proc/self/limits") ? fread("/proc/self/limits") : ""))),
         "ours" => JV({"error" => JV(ours_refusal), "lanes" => lanes_json(ours_lanes, back), "defines" => JV(p.ours_defines)}),
         "rust" => JV({"error" => JV(rust_refusal), "lanes" => lanes_json(rust_lanes, back)}),

@@ -16,7 +16,7 @@ require ../speed_from_record.das
 //! the fixture record, a sealed record of two programs: `lua` and `doom`, published as `puredoom`
 let FIXTURE = "fixture-51b8e38e"
 let FIXTURE_DIR = "ports/tests/fixtures/fixture-51b8e38e"
-let RECORD_FILES <- ["plan.json", "env.json", "summary.json", "raw/samples.jsonl", "MANIFEST.sha256"]
+let RECORD_FILES <- ["plan.json", "env.json", "summary.json", "raw/samples.jsonl", "prep/build-lua-native-1.log", "prep/build-doom-native-1.log", "MANIFEST.sha256"]
 
 let KNOBS = "\{\n    \"knobs\": \{\n        \"loops\": \{\"value\": \"range\", \"reason\": \"the JIT\", \"numbers\": \"\"\}\n    \},\n"
 let OLD_SPEED = "\"over\": \"old\", \"commit\": \"abc\", \"date\": \"2026-11-18\", \"box\": \"PC\", \"command\": \"old run\", \"quiet\": true"
@@ -29,6 +29,7 @@ def private record_copy(t : T?; reseal : bool; edit : block<(file : string; var 
     t |> equal(error, "")
     let dir = path_join(root, FIXTURE)
     mkdir_rec(path_join(dir, "raw"))
+    mkdir_rec(path_join(dir, "prep"))
     for (file in RECORD_FILES) {
         var text = fread(path_join(FIXTURE_DIR, file))
         invoke(edit, file, text)
@@ -131,7 +132,13 @@ def test_rewrites_speed(t : T?) {
         near(t, doom.x_native?["jit"] ?? 0.0lf, 1.25lf, "puredoom readable jit, a section put in")
         t |> equal(doom.over, "the wall time of each run over the native build's (arm `doom-native`), median of 5 runs (interp 3), on the workload doom-demo1")
         t |> equal(doom.noise, 0.0lf)
+        // lua's native build log holds the native-compiler check's line, doom's (an older record's) does not
+        t |> equal(fast.native_compiler, "clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a3451d81e72ac174dcb5aa28b59d1)")
+        t |> equal(readable.native_compiler, fast.native_compiler)
+        t |> equal(doom.native_compiler, "")
         let after <- texts_of(variants)
+        t |> success(find(after?["lua.fast.json"] ?? "", "\"native_compiler\": \"clang version 22.1.8 ") >= 0, after?["lua.fast.json"] ?? "")
+        t |> success(find(after?["puredoom.fast.json"] ?? "", "native_compiler") < 0, after?["puredoom.fast.json"] ?? "")
         t |> equal(after?["quakegeneric.fast.json"] ?? "", before?["quakegeneric.fast.json"] ?? "")
         for (name in ["lua.fast.json", "lua.readable.json", "puredoom.fast.json"]) {
             t |> success(starts_with(after?[name] ?? "", KNOBS), "{name} keeps its knobs")
