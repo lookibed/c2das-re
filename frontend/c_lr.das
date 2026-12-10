@@ -1127,22 +1127,12 @@ def private lead_token(var lx : CLrLexer; t, k : int) : int {
 def private spec_token(var lx : CLrLexer; t, k : int) : int {
     let last = length(lx.nest) - 1
     let decl = lx.nest[last].kind == CLrNest.DECL
-    let is_storage = k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN) && !lx.nest[last].member
+    let member_storage = lx.nest[last].member && k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)
     let typedef_name = k == int(CTok.IDENTIFIER) && !list_typed(lx, last, t) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME)
-    let type_word = (SCAN_CLASS[k] & SCAN_TYPE_KEYWORD) != 0
-    let qualifier = (SCAN_CLASS[k] & SCAN_QUALIFIER) != 0
-    let atomic_type = k == int(CTok.ATOMIC) && lx.cp.unit.toks[t + 1].kind == int(CTok.LPAREN)
-    let tag = k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)
     lx.nest[last].typed = lx.nest[last].typed || typedef_name
-    if (atomic_type || type_word || qualifier || is_storage || tag) {
+    if (typedef_name || (spec_word(k) && !member_storage)) {
         lx.nest[last].specs = true
-        return k
-    } elif (typedef_name) {
-        lx.nest[last].specs = true
-        return int(CLrTok.TYPEDEF_NAME)
-    } elif (k == int(CTok.TYPEOF) || k == int(CTok.ALIGNAS)) {
-        lx.nest[last].specs = true
-        return k
+        return typedef_name ? int(CLrTok.TYPEDEF_NAME) : k
     }
     return specs_end(lx, t, k, decl)
 }
@@ -1607,14 +1597,14 @@ def private due_taken(lx : CLrLexer; t : int) : bool {
     } elif (k == int(CTok.IDENTIFIER)) {
         return c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME) || !lx.nest[length(lx.nest) - 1].unnamed
     }
-    return spec_word(lx, t, k)
+    return spec_word(k)
 }
 
-// keyword `k` at token `t` is a specifier a parameter's list may start with
-def private spec_word(lx : CLrLexer; t, k : int) : bool {
-    let atomic_type = k == int(CTok.ATOMIC) && lx.cp.unit.toks[t + 1].kind == int(CTok.LPAREN)
+// keyword `k` is a specifier word - a type keyword, a qualifier (`_Atomic` among them), a storage class, a tag
+// keyword, `typeof` or `_Alignas`
+def private spec_word(k : int) : bool {
     return ((SCAN_CLASS[k] & (SCAN_TYPE_KEYWORD | SCAN_QUALIFIER)) != 0 || (k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN))
-        || atomic_type || k == int(CTok.TYPEOF) || k == int(CTok.ALIGNAS) || (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)))
+        || k == int(CTok.TYPEOF) || k == int(CTok.ALIGNAS) || (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)))
 }
 
 // token `t` past a parameter's or a type name's `(` handed on - as its word class or itself when a family after the
@@ -3583,7 +3573,7 @@ def private old_style_open(var lx : CLrLexer; f : int) : bool {
 // token `t` of kind `k` starts an old-style definition's declaration list the list takes: `__extension__`, a
 // specifier word or a typedef name
 def private old_style_taken(lx : CLrLexer; t, k : int) : bool =>
-    k == int(CTok.EXTENSION) || spec_word(lx, t, k) || (k == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME))
+    k == int(CTok.EXTENSION) || spec_word(k) || (k == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME))
 
 // the terminal of token `t` of kind `k` where an old-style definition's declaration list starts and does not take
 // it, as the old-style bracket's list start gives it: a word the RD parser refuses stopped at it (-1), else a kind
