@@ -738,8 +738,11 @@ def private member_declarations(var p : CParser) : int {
         if (specs < 0) {
             fail(p, "a member declaration", "type name requires a specifier or qualifier")
             break
-        } elif (!typed && !(kind(p) == int(CTok.SEMI) && attributes_only(p.ast, specs))) {
+        } elif (!typed && kind(p) == int(CTok.UNKNOWN)) {
             untyped(p, specs_at, "expected member name or ';' after declaration specifiers")
+            break
+        } elif (!typed && kind(p) == int(CTok.IDENTIFIER) && !continues_member(kind_at(p, 1))) {
+            stop(p, "unknown type name '{c_spelling(p.unit, p.pos)}'")
             break
         }
         var members = CList()
@@ -758,6 +761,7 @@ def private member_declarations(var p : CParser) : int {
             break if (identifier_list_refused(p, d))
             let width = accept(p, CTok.COLON) ? c_constant_expression(p) : -1
             c_append(p.ast, attrs, attributes(p))
+            break if (d >= 0 && implicit_int(p, d, typed, false, first))
             c_append(p.ast, members, node(p, CNode.MEMBER_DECLARATOR, member_at, 0, d, width, attrs.head))
             first = false
             more = accept(p, CTok.COMMA) && !closes_at_end(p, CTok.SEMI)
@@ -1932,6 +1936,10 @@ def private init_declarator(var p : CParser; d, before : int) : int {
 
 //! clang's error at the name of a declarator whose specifiers hold no type specifier (C99 6.7.2p2).
 let IMPLICIT_INT = "type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"
+
+//! A token of kind `k` after an identifier right after a member declaration's specifier list with no type
+//! specifier makes the identifier a member's name, as clang reads it: a declarator's continuation or a width.
+def continues_member(k : int) : bool => continues_declarator(k) || k == int(CTok.COLON)
 
 //! A token of kind `k` after an identifier right after a specifier list with no type specifier makes the
 //! identifier a declarator's name, as clang reads it; before any other token clang reads the identifier

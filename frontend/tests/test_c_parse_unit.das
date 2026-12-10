@@ -166,10 +166,20 @@ def test_malformed_records(t : T?) {
     for (c in cases) {
         t |> equal(unit(c._0), "error: {c._1}", c._0)
     }
-    t |> equal(unit("struct S \{ const; \};"), "error: t.c:1:12: a specifier list with no type specifier is not parsed")
+    t |> success(!starts_with(unit("struct S \{ const; \};"), "error"), unit("struct S \{ const; \};"))
     t |> equal(unit("struct S \{ int (*fp)(a); \};"), "error: t.c:1:22: an identifier list outside a function definition is not parsed")
-    t |> equal(unit("struct S \{ __attribute__((packed)) x; \};"), "error: t.c:1:12: a specifier list with no type specifier is not parsed")
-    t |> equal(unit("struct S \{ __attribute__((unused)) const; \};"), "error: t.c:1:12: a specifier list with no type specifier is not parsed")
+    t |> equal(unit("struct S \{ __attribute__((packed)) x; \};"), "error: t.c:1:36: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+    t |> success(!starts_with(unit("struct S \{ __attribute__((unused)) const; \};"), "error"), unit("struct S \{ __attribute__((unused)) const; \};"))
+    // clang 22.1.8: a member list with no type specifier reads as a declaration's - unknown type name, implicit int
+    t |> equal(unit("struct S \{ const m; \};"), "error: t.c:1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+    t |> equal(unit("struct S \{ const x ++; \};"), "error: t.c:1:18: unknown type name 'x'")
+    t |> equal(unit("struct S \{ const x : 3; \};"), "error: t.c:1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+    t |> equal(unit("struct S \{ const *p; \};"), "error: t.c:1:19: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+    t |> equal(unit("struct S \{ const x y; \};"), "error: t.c:1:18: unknown type name 'x'")
+    t |> equal(unit("struct S \{ const (x); \};"), "error: t.c:1:19: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+    t |> equal(unit("struct S \{ const x[2] ++; \};"), "error: t.c:1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+    t |> success(!starts_with(unit("struct S \{ const; int a; \};"), "error"), unit("struct S \{ const; int a; \};"))
+
 }
 
 [test(description = "function definitions: a prototype's, with specifiers, attributes after the declarator and `__extension__`, one returning a function pointer; the body a compound statement")]

@@ -121,9 +121,9 @@ each integer set with GNU's `_Complex` too; `float` with `_Complex`; `long`, `do
 `typeof` alone. A specifier already in the set, or one that takes the set outside them all, is an
 error at its token, `expected a type specifier that combines with those before it` (`(int int)`,
 `(short double)`, `(T int)`, `(int struct S)`, `(_Complex _Bool)`). `_Complex` alone stays, as
-clang takes it for `_Complex double`. With no type specifier a type name's or parameter's list is refused (`... is
-not parsed`); a declaration's reads on as clang's: `static x ++` is `unknown type name`, else implicit `int` is an
-error at the name once the declarator is complete (a file-scope function declarator keeps a typed one's order),
+clang takes it for `_Complex double`. With no type specifier a type name's or parameter's list is refused (`... is not
+parsed`); a declaration's or member's reads on as clang's: `static x ++` is `unknown type name`, else implicit `int`
+is an error at the name once the declarator is complete (a file-scope function declarator keeps a typed one's order),
 and `const;` declares nothing. So no combination check is left for the type pass.
 
 A declarator is parsed in one of three modes: named, abstract, or either, which a parameter takes.

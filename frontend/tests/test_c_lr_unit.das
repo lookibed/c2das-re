@@ -52,7 +52,7 @@ let private TEXT_ROWS = fixed_array(
     "_Static_assert(1, \"m\");", "__attribute__((unused)); __attribute__((a)) __attribute__((b));", "", "int x; asm(\"nop\");",
     "__extension__ __asm__ volatile(\"\");", "asm(R\"(nop)\");", "asm(u8\"nop\");", "asm(L\"nop\");", "asm(\"a\" u8\"b\");",
     "const void *a = u8\"a\" L\"b\";", "const void *b = \"a\" u\"b\" U\"c\";", "const void *e = u\"a\" u8\"b\";",
-    "const void *c = L\"a\" \"b\" L\"c\";", "const void *d = u8\"a\" \"b\" u8\"c\";", "const;", "static x(void) ++;", "__attribute__((x)) x;",
+    "const void *c = L\"a\" \"b\" L\"c\";", "const void *d = u8\"a\" \"b\" u8\"c\";", "const;", "static x(void) ++;", "struct S \{ const m; \};", "struct S \{ const x ++; \};", "struct S \{ const x : 3; \};", "struct S \{ const *p; \};", "struct S \{ const x y; \};", "struct S \{ const (x); \};", "struct S \{ const x[2] ++; \};", "struct S \{ const; int a; \};", "__attribute__((x)) x;",
     "__attribute__((unused)) const;", "int x; \}", "__attribute__((unused));", "int f(a);", "int f(a), g;", "int f(a) = 0;", ", 3000)}",
     "# 1 \"prog.c\"", "int f(a) int a[static 3]; \{\}", "void f(int (*p)(int q[*])) \{\}", "struct S \{ int a[const 3]; \};",
     "struct S \{ int a[*]; \};", "int f(a) int a[*]; \{\}", "void f(int a[3][*]) \{\}", "void f(int a[*]) \{\}",
@@ -1026,7 +1026,7 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // what the LR grammar reads from the unit inputs - tree, table, side tables, error text and place - one
 // digest per input set
 let private READING_DIGESTS <- {
-    "text" => 0xc120944a1765f93ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
+    "text" => 0xd9cc6ca56b537f2aul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
     "definition" => 0xcd27ea8ab1c5a05ul, "file" => 0x8f0e50c0fff3dc23ul, "fixtures" => 0xed92d1a36882197ul,
     "program" => 0x97678e468ad26a29ul, "prefix" => 0x3a5f67a3105cc152ul, "seam" => 0xf27f786fe6b5e98dul,
     "statements" => 0xf0e7e8b2dc0f2bf0ul, "expressions" => 0x25f3f3fb0d69f0c2ul, "type names" => 0x61b66c2c8348811aul

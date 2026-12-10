@@ -1193,12 +1193,11 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
     } elif (!lx.nest[last].specs && !lx.nest[last].attrs) {
         fail_at(lx, t, decl ? "a declaration" : "a parameter declaration", decl ? "expected identifier or '('" : "expected parameter declarator")
         return -1
-    } elif (lx.nest[last].member && lx.nest[last].set == 0 && !(k == int(CTok.SEMI) && !lx.nest[last].specs)) {
-        if (k == int(CTok.UNKNOWN)) {
-            stop_at(lx, t, "expected member name or ';' after declaration specifiers", false)
-        } else {
-            stop_at(lx, lx.nest[last].at, "a specifier list with no type specifier is not parsed", true)
-        }
+    } elif (lx.nest[last].member && lx.nest[last].set == 0 && k == int(CTok.IDENTIFIER) && !continues_member(kind_at(lx, t + 1))) {
+        stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
+        return -1
+    } elif (lx.nest[last].member && lx.nest[last].set == 0 && k == int(CTok.UNKNOWN)) {
+        stop_at(lx, t, "expected member name or ';' after declaration specifiers", false)
         return -1
     } elif (decl && !lx.nest[last].member && lx.nest[last].set == 0 && k == int(CTok.IDENTIFIER) && !continues_declarator(kind_at(lx, t + 1))) {
         stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
@@ -3279,6 +3278,17 @@ def private untyped_typed_order(lx : CLrLexer) : bool {
         }
         return true if (inner == name)
     }
+    return false
+}
+
+//! The member declarator whose start is `h` (`mhead`: start, declarator, width) checked in a member
+//! declaration whose specifiers hold no type specifier (`untyped_mhead`): -1 with clang's implicit-int error
+//! at its name when it is the declaration's first, whose name the grammar recorded (`c_lr_untyped_name`).
+def c_lr_untyped_member(var lx : CLrLexer; d : int) : bool {
+    return true if (d < 0 || !c_lr_untyped_decl(lx) || lx.untyped_name < 0)
+    let at = c_declarator_name_tok(lx.cp.ast, d)
+    return true if (at != lx.cp.ast.nodes[lx.untyped_name].tok)
+    c_lr_implicit_int(lx, d)
     return false
 }
 

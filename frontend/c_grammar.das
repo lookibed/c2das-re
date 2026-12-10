@@ -748,6 +748,27 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("record_body", "record_open members last_member RBRACE") <| $(l : CLrToken; m : int2; n : int; r : CLrToken) => int2(1, c_lr_leave(p.lexer.cp, c_lr_append(p.lexer.cp, m, n).x))
     // the last member's `;` missing before the `}`, which clang takes with a warning
     rule("last_member", "specs mdecls") <| $(s : int4; l : int2) => c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, s.w, 0, s.x, l.x)
+    rule("untyped_mhead", "nots %prec UNTYPED") <| $(s : int4) : int4 {
+        p.lexer.decl_specs |> push(c_lr_decl_entry(s, true))
+        p.lexer.untyped_name = -1
+        return s
+    }
+    rule("last_member", "untyped_mhead mdecls") <| $(s : int4; l : int2) : int {
+        p.lexer.decl_specs |> pop()
+        return c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, s.w, 0, s.x, l.x)
+    }
+    rule("last_member", "extensions untyped_mhead mdecls") <| $(e : CLrToken; s : int4; l : int2) : int {
+        p.lexer.decl_specs |> pop()
+        return c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, e.index, 1, s.x, l.x)
+    }
+    rule("member_item", "untyped_mhead mdecls SEMI") <| $(s : int4; l : int2; t : CLrToken) : int {
+        p.lexer.decl_specs |> pop()
+        return c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, s.w, 0, s.x, l.x)
+    }
+    rule("member_item", "extensions untyped_mhead mdecls SEMI") <| $(e : CLrToken; s : int4; l : int2; t : CLrToken) : int {
+        p.lexer.decl_specs |> pop()
+        return c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, e.index, 1, s.x, l.x)
+    }
     rule("last_member", "extensions specs mdecls") <| $(e : CLrToken; s : int4; l : int2) => c_lr_node(p.lexer.cp, CNode.MEMBER_DECL, e.index, 1, s.x, l.x)
     rule("members", "member_item") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
     rule("members", "members member_item") <| $(l : int2; n : int) => c_lr_append(p.lexer.cp, l, n)
@@ -788,14 +809,14 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     }
     rule("mdecl", "mhead") <| $(h : int3) : int {
         let n = c_lr_member(p.lexer.cp, h.x, h.y, h.z, int2(-1, -1))
-        if (n < 0) {
+        if (n < 0 || !c_lr_untyped_member(p.lexer, h.y)) {
             bison_refuse(p, p.lexer.cp.err)
         }
         return n
     }
     rule("mdecl", "mhead attrs") <| $(h : int3; a : int2) : int {
         let n = c_lr_member(p.lexer.cp, h.x, h.y, h.z, a)
-        if (n < 0) {
+        if (n < 0 || !c_lr_untyped_member(p.lexer, h.y)) {
             bison_refuse(p, p.lexer.cp.err)
         }
         return n
