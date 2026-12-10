@@ -15,8 +15,9 @@ is classified, never in a reduction (a reduction runs only after the driver hold
 
 - `{` and `}` of a block: `block_brace` at the brace's scan. A statement expression's `{` (right
   after a `(` the lexer reads as `CLrNest.STMT`) opens a block the same way; the declaration state
-  outside it (`decl_index`, `idlist_at`, `decl_floor`, `decl_typedef`) rides in the block's
-  bracket and is restored at its `}`. A `{` after a `)` that closes a parenthesized type name no
+  outside it (`decl_index`, `idlist_at`, `decl_floor`) rides in the block's bracket and is
+  restored at its `}`; the declaration's typedef flag is the grammar's `decl_specs` stack, which
+  nests by itself. A `{` after a `)` that closes a parenthesized type name no
   `if`, `while`, `for` or `switch` opened is a compound literal's (`literal_brace`): it opens an
   initializer bracket, never a block, so a GNU `name:` designator inside it is no label.
 - The block's item start in a function body (`CParser.items`, the cut's start at an error) is the

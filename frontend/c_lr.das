@@ -273,7 +273,7 @@ struct CLrLexer {
     top_comma : bool
     type_entry : bool
     in_parens : bool
-    decl_typedef : bool
+    decl_specs : array<bool>   //!< per open declaration, innermost last: its specifiers hold `typedef` (the grammar's `dspecs`)
     decl_index : int
     idlist_at : int
     ptr_attr : bool
@@ -1115,8 +1115,6 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     let is_storage = k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN) && !lx.nest[last].member
     if (is_storage && lx.nest[last].kind == CLrNest.TYPE) {
         return specs_end(lx, t, k, decl)
-    } elif (is_storage && decl && !lx.nest[last].old_style) {
-        lx.decl_typedef = lx.decl_typedef || k == int(CTok.TYPEDEF)
     }
     let sym = lx.cp.unit.toks[t].sym
     let typedef_name = k == int(CTok.IDENTIFIER) && lx.nest[last].set == 0 && c_is_typedef(lx.cp, sym)
@@ -1460,7 +1458,13 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
 }
 
 //! The binding a declaration's declarator makes: a typedef name under `typedef`, else ordinary.
-def c_lr_binding(lx : CLrLexer) : CBinding => lx.decl_typedef ? CBinding.TYPEDEF : CBinding.ORDINARY
+def c_lr_binding(lx : CLrLexer) : CBinding => c_lr_typedef_decl(lx) ? CBinding.TYPEDEF : CBinding.ORDINARY
+
+//! The type specifiers' and storage classes' set of a specifier list (`c_lr_spec_word`) with `typedef` in it.
+let TYPEDEF_SET = 1 << 16
+
+//! The innermost open declaration's specifiers hold `typedef`, as the grammar's `dspecs` pushed it.
+def c_lr_typedef_decl(lx : CLrLexer) : bool => !empty(lx.decl_specs) && lx.decl_specs[length(lx.decl_specs) - 1]
 
 //! The bindings the prototype scope of function declarator `f` made, kept in `prototype_bindings`
 //! as the RD parser's `keep_prototype_scope` keeps them, then the scope closed.
@@ -1572,7 +1576,7 @@ def private block_brace(var lx : CLrLexer; t, k, prev : int; top : CLrNest; due 
     if (k == int(CTok.LBRACE) && (body || (due && !literal_brace(lx, t, prev)))) {
         return true if (!enter_at(lx, t))
         lx.nest |> push(CLrBracket(kind = CLrNest.BLOCK, ext = body, outer_index = lx.decl_index, outer_idlist = lx.idlist_at,
-            at = lx.decl_floor, specs = lx.decl_typedef, fp = lx.cp.fp, fp_state = lx.cp.fp_state, fp_eval = lx.cp.fp_eval_set))
+            at = lx.decl_floor, fp = lx.cp.fp, fp_state = lx.cp.fp_state, fp_eval = lx.cp.fp_eval_set))
         lx.fp_due = t
         c_scope_open(lx.cp)
         lx.block_at = t
@@ -1597,7 +1601,6 @@ def private block_brace(var lx : CLrLexer; t, k, prev : int; top : CLrNest; due 
             lx.decl_index = closed.outer_index
             lx.idlist_at = closed.outer_idlist
             lx.decl_floor = closed.at
-            lx.decl_typedef = closed.specs
         }
         statement_done(lx, t)
     } else {
@@ -1825,7 +1828,6 @@ def private declaration_item(var lx : CLrLexer; t : int; for_init : bool) : bool
     lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, for_init = for_init))
     lx.slot = CLrSlot.NONE
     lx.operand = false
-    lx.decl_typedef = false
     lx.decl_index = 0
     lx.idlist_at = -1
     lx.decl_floor = t
@@ -3083,7 +3085,7 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
     let f = c_name_function(lx.cp.ast, d)
     let k = lx.at_end ? int(CTok.EOF) : lx.cp.unit.toks[lx.tok.index].kind
     let first = lx.decl_index == 0 && f >= 0 && asm_name < 0
-    let shape = first && (ids < 0 || ids == f) && !lx.decl_typedef
+    let shape = first && (ids < 0 || ids == f) && !c_lr_typedef_decl(lx)
     let body = k == int(CTok.LBRACE)
     let old_style = kr && shape && ids >= 0
     if (top.file && first && k == int(CTok.UNKNOWN)) {
@@ -3150,7 +3152,7 @@ def private old_style_open(var lx : CLrLexer; f : int) : bool {
 //! `starts_definition` takes the token after such a declarator: any token but `;`, `,`, `=`, `{`,
 //! an asm label, an attribute, a declarator suffix or a bad byte
 def private old_style_due(lx : CLrLexer; t, k : int) : bool {
-    return false if (empty(lx.nest) || lx.kr_f >= 0 || lx.idlist_at < 0 || lx.decl_index != 0 || lx.decl_typedef)
+    return false if (empty(lx.nest) || lx.kr_f >= 0 || lx.idlist_at < 0 || lx.decl_index != 0 || c_lr_typedef_decl(lx))
     let top = lx.nest[length(lx.nest) - 1]
     return false if (top.kind != CLrNest.DECL || !top.file || top.part != CLrItem.DECLARATOR || lx.cp.unit.toks[t - 1].kind != int(CTok.RPAREN))
     return (k != int(CTok.SEMI) && k != int(CTok.COMMA) && k != int(CTok.ASSIGN) && k != int(CTok.LBRACE) && k != int(CTok.ASM)
@@ -3164,7 +3166,6 @@ def private old_style_next(var lx : CLrLexer; t : int) : bool {
     let k = lx.cp.unit.toks[t].kind
     if (k != int(CTok.LBRACE) && k != int(CTok.UNKNOWN)) {
         lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, old_style = true))
-        lx.decl_typedef = false
         lx.decl_index = 0
         lx.idlist_at = -1
         lx.decl_floor = t

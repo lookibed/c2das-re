@@ -51,8 +51,10 @@ the `(` with one nesting level at the token after it unless that is `)`. The gra
 no lookahead past a terminal to tell them apart and has no conflict.
 
 A name is bound where `declaration` binds it, right after its init-declarator: the `decl_head`
-action (`c_lr_init_declarator`) binds it as a typedef name under `typedef`, else as an ordinary
-identifier, and a parameter's action binds its name in the prototype scope. Each runs before the
+action (`c_lr_init_declarator`) binds it as a typedef name under `typedef` - the flag `dspecs`, a
+declaration's specifier list, pushes on `CLrLexer.decl_specs` from the list's storage set and the
+declaration's reduce pops - else as an ordinary identifier, and a parameter's action binds its name
+in the prototype scope. Each runs before the
 next identifier is scanned: the token held when they reduce is a `,`, `;`, `=`, `)` or `{`, never an
 identifier, so no held token needs the `reclassify` hook. The function declarator's action keeps
 the prototype scope's bindings in `prototype_bindings` and closes the scope as `parameters` does

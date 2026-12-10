@@ -55,11 +55,11 @@ def test_c_lr_counts(t : T?) {
     let got <- read_unit(FIXTURE, true)
     t |> equal(got.tree, plain.tree)
     let want <- {
-        "turns" => 12272l, "defred_reads" => 12272l, "defaulted_reads" => 5275l, "lexer_calls" => 2528l,
-        "action_reads" => 9525l, "shifts" => 2446l, "reductions" => 9663l, "free_units" => 4728l,
-        "action_calls" => 4935l, "goto_reads" => 9663l, "dispatch_tests" => 0l, "state_writes" => 12109l,
-        "token_writes" => 2446l, "token_reads" => 2446l, "value_reads" => 4853l, "value_writes" => 4935l,
-        "saved_writes" => 2727l, "stack_grows" => 0l, "refusals" => 0l, "accepts" => 82l,
+        "turns" => 12381l, "defred_reads" => 12381l, "defaulted_reads" => 5275l, "lexer_calls" => 2528l,
+        "action_reads" => 9634l, "shifts" => 2446l, "reductions" => 9772l, "free_units" => 4728l,
+        "action_calls" => 5044l, "goto_reads" => 9772l, "dispatch_tests" => 0l, "state_writes" => 12218l,
+        "token_writes" => 2446l, "token_reads" => 2446l, "value_reads" => 4962l, "value_writes" => 5044l,
+        "saved_writes" => 2832l, "stack_grows" => 0l, "refusals" => 0l, "accepts" => 82l,
         "ends_before" => 81l
     }
     t |> equal(length(got.counts), length(want))

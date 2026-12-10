@@ -868,10 +868,23 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("declaration", "extensions static_assert") <| $(e : CLrToken; v : int) => v
     rule("extensions", "EXTENSION") <| $(t : CLrToken) => t
     rule("extensions", "extensions EXTENSION") <| $(e : CLrToken; t : CLrToken) => e
-    rule("decl_body", "specs SEMI") <| $(s : int4; t : CLrToken) => int3(s.x, -1, s.w)
+    rule("dspecs", "specs") <| $(s : int4) : int4 {
+        p.lexer.decl_specs |> push((s.z & TYPEDEF_SET) != 0)
+        return s
+    }
+    rule("decl_body", "dspecs SEMI") <| $(s : int4; t : CLrToken) : int3 {
+        p.lexer.decl_specs |> pop()
+        return int3(s.x, -1, s.w)
+    }
     rule("decl_body", "nots SEMI") <| $(s : int4; t : CLrToken) => int3(s.x, -1, s.w)
-    rule("decl_body", "specs init_decls SEMI") <| $(s : int4; l : int2; t : CLrToken) => int3(s.x, l.x, s.w)
-    rule("decl_body", "specs init_decls COMMA END_CUT") <| $(s : int4; l : int2; c : CLrToken; e : CLrToken) => int3(s.x, l.x, s.w)
+    rule("decl_body", "dspecs init_decls SEMI") <| $(s : int4; l : int2; t : CLrToken) : int3 {
+        p.lexer.decl_specs |> pop()
+        return int3(s.x, l.x, s.w)
+    }
+    rule("decl_body", "dspecs init_decls COMMA END_CUT") <| $(s : int4; l : int2; c : CLrToken; e : CLrToken) : int3 {
+        p.lexer.decl_specs |> pop()
+        return int3(s.x, l.x, s.w)
+    }
     rule("init_decls", "init_decl") <| $(n : int) : int2 {
         return c_lr_append(p.lexer.cp, int2(-1, -1), n)
     }
@@ -889,30 +902,35 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return n
     }
     rule("init_head", "decl_head ASSIGN") <| $(n : int; a : CLrToken) : int {
-        if (p.lexer.decl_typedef) {
+        if (c_lr_typedef_decl(p.lexer)) {
             c_lr_fail(p.lexer.cp, a.index, "expected ';', got '='")
             bison_refuse(p, p.lexer.cp.err)
         }
         return n
     }
-    rule("declaration", "specs decl_head compound") <| $(s : int4; n : int; body : int) : int {
+    rule("declaration", "dspecs decl_head compound") <| $(s : int4; n : int; body : int) : int {
+        p.lexer.decl_specs |> pop()
         return c_lr_definition(p.lexer.cp, c_lr_pack_start(p.lexer.cp, s.w, p.lexer.decl_floor), 0, s.x, n, body)
     }
-    rule("declaration", "specs decl_head old_decls compound") <| $(s : int4; n : int; l : int2; body : int) : int {
+    rule("declaration", "dspecs decl_head old_decls compound") <| $(s : int4; n : int; l : int2; body : int) : int {
+        p.lexer.decl_specs |> pop()
         let d = c_lr_definition(p.lexer.cp, c_lr_pack_start(p.lexer.cp, s.w, p.lexer.decl_floor), 0, s.x, n, body)
         p.lexer.cp.ast.nodes[d].c = l.x
         return d
     }
-    rule("declaration", "extensions specs decl_head old_decls compound") <| $(e : CLrToken; s : int4; n : int; l : int2; body : int) : int {
+    rule("declaration", "extensions dspecs decl_head old_decls compound") <| $(e : CLrToken; s : int4; n : int; l : int2; body : int) : int {
+        p.lexer.decl_specs |> pop()
         let d = c_lr_definition(p.lexer.cp, e.index, 1, s.x, n, body)
         p.lexer.cp.ast.nodes[d].c = l.x
         return d
     }
-    rule("declaration", "specs decl_head BAD_BODY") <| $(s : int4; n : int; t : CLrToken) : int {
+    rule("declaration", "dspecs decl_head BAD_BODY") <| $(s : int4; n : int; t : CLrToken) : int {
+        p.lexer.decl_specs |> pop()
         bison_refuse(p, p.lexer.cp.err)
         return -1
     }
-    rule("declaration", "extensions specs decl_head BAD_BODY") <| $(e : CLrToken; s : int4; n : int; t : CLrToken) : int {
+    rule("declaration", "extensions dspecs decl_head BAD_BODY") <| $(e : CLrToken; s : int4; n : int; t : CLrToken) : int {
+        p.lexer.decl_specs |> pop()
         bison_refuse(p, p.lexer.cp.err)
         return -1
     }
@@ -920,7 +938,8 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("old_decls", "old_decls old_decl") <| $(l : int2; n : int) => c_lr_append(p.lexer.cp, l, n)
     rule("old_decl", "decl_body") <| $(b : int3) => c_lr_node(p.lexer.cp, CNode.DECL, c_lr_pack_start(p.lexer.cp, b.z, 0), 0, b.x, b.y)
     rule("old_decl", "extensions decl_body") <| $(e : CLrToken; b : int3) => c_lr_node(p.lexer.cp, CNode.DECL, e.index, 1, b.x, b.y)
-    rule("declaration", "extensions specs decl_head compound") <| $(e : CLrToken; s : int4; n : int; body : int) : int {
+    rule("declaration", "extensions dspecs decl_head compound") <| $(e : CLrToken; s : int4; n : int; body : int) : int {
+        p.lexer.decl_specs |> pop()
         return c_lr_definition(p.lexer.cp, e.index, 1, s.x, n, body)
     }
     rule("dtor", "ndecl") <| $(d : int) : int {
@@ -1112,7 +1131,7 @@ def private lr_entry(var p : CLrParser; lead : int; file_place : bool = false) :
     p.lexer.top_comma = lead == 0 || lead == int(CLrTok.STMT_START)
     p.lexer.statement = lead == int(CLrTok.STMT_START)
     p.lexer.type_entry = lead == int(CLrTok.TYPE_START)
-    p.lexer.decl_typedef = false
+    p.lexer.decl_specs |> clear()
     p.lexer.decl_index = 0
     p.lexer.idlist_at = -1
     p.lexer.ptr_attr = false
