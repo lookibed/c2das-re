@@ -24,7 +24,7 @@ static int show2(int x, int *y) { return x * 100 + *y; }
 static int show_at(int *x, int *y) { return *x * 100 + *y; }
 static int pair2(int x, int y) { return x * 100 + y; }
 static int sum2(int x, int y) { return x * 100 + y; }
-struct pair { int a; int b; };
+struct duo { int a; int b; };
 #define AT(q, i) (&(q)[i])
 static int *ret_cond(int c) { return c ? base() + idx() : 0; }
 static int *ret_macro(void) { return AT(base(), idx()); }
@@ -67,7 +67,7 @@ static void siblings(void) {
     k = 1; int x; x = g(), r = &base()[idx()]; printf("| comma %d %d\n", x, *r);
     k = 1; r = &base()[idx()] + h(); printf("| sum-h %d\n", *r);
     p = a; v = (long)step() + (long)(p + step()) - (long)a; printf("| plus-step %ld\n", v);
-    k = 1; printf("| offset %d\n", pair2((int)offsetof(struct pair, b), (int)(&base()[idx()] - a)));
+    k = 1; printf("| offset %d\n", pair2((int)offsetof(struct duo, b), (int)(&base()[idx()] - a)));
     k = 1; printf("| addr-k %d\n", show_at(&k, &base()[idx()]));
     k = 1; printf("| step-k %d\n", sum2(g(), k++));
 }

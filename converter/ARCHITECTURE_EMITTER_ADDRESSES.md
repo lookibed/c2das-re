@@ -72,10 +72,13 @@ does not assign, C's left operand is held in a temporary ahead (`left_first`). `
 and `lp + step()` of such a local `lp` keeps its spelling (`converter/tests/fixtures/pointer_operand_order.c`).
 A held operand, like any statement a later operand of a call or of a binary operator hoists (a
 step, an assignment, a call the emitter spells as a statement), runs ahead of the whole statement,
-so each earlier operand whose order against it shows by the same test is held too, in a temporary
-placed where that operand finished, in C's order (`held_before`): `show2(step(), &p[step()])` is
-`let _t1 = step()`, `var _t0 = p`, `show2(_t1, _t0 + step())`, and `sum2(g(), k++)` of a global `k`
-runs `g()` before the step. A string literal, `offsetof`, an object's address and a record value
+so each earlier operand whose order against it shows is held too, in a temporary placed where
+that operand finished, in C's order (`held_before`). The order shows by the same test, except that
+an operand whose every effect assigns or steps such an unaddressed local or calls a pure helper
+shows only against an operand naming one of those locals (`hoist_ordered`): `show2(step(), &p[step()])`
+is `let _t1 = step()`, `var _t0 = p`, `show2(_t1, _t0 + step())`, `sum2(g(), k++)` of a global `k`
+runs `g()` before the step, and `__builtin_add_overflow(a, ++n, &a)` of a local `n` keeps `a` in
+place, as an inlined `clamp(k) + clamp(k + 20)` keeps `clamp(k)`. A string literal, `offsetof`, an object's address and a record value
 stay in place, and nothing is held where no later operand hoists
 (`converter/tests/fixtures/pointer_operand_contexts.c`).
 A reversed subscript `i[p]` reaches the emitter as `p[i]`: the C-IR index node does not say which

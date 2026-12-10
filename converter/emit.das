@@ -1930,6 +1930,8 @@ def private emit_call(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) :
     let crt = name |> starts_with("crt::")
     var spelled : array<Em>
     var ends : array<int>
+    spelled |> reserve(length(x.args))
+    ends |> reserve(length(x.args))
     for (arg in x.args) {
         let start = length(em.pre)
         let e = stored(em, emit_expr(em, tu, arg, loc), tu, arg.t)
@@ -4615,21 +4617,97 @@ def private pointer_index_address(var em : Emitter; tu : CirTu; x : CirExpr; loc
 // and AOT its left, which is C's right in `n + p` (`pointer_arithmetic` commutes it). When one
 // operand acts (`acts`) and the other may read what that changes (`unchanged_by`), `e` lands in a
 // temporary ahead, so clang's left-to-right order holds on every tier
-def private left_first(var em : Emitter; tu : CirTu; left, right : CirExpr const?; e : Em) : Em {
-    return !ordered(em, tu, left, right) || is_temp_name(em, e.text) ? e : held_at(em, tu, left, e, length(em.pre))
-}
+def private left_first(var em : Emitter; tu : CirTu; left, right : CirExpr const?; e : Em) : Em =>
+    !ordered(em, tu, left, right) || is_temp_name(em, e.text) ? e : held_at(em, tu, left, e, length(em.pre))
 
 // whether C's order of operands `a` and `b` shows: one acts (`acts`) and the other may read what
 // that changes (`unchanged_by`)
 def private ordered(em : Emitter; tu : CirTu; a, b : CirExpr const?) : bool =>
     (acts(b) && !unchanged_by(em, tu, a, b)) || (acts(a) && !unchanged_by(em, tu, b, a))
 
+// whether the order of earlier operand `x` and later operand `later` shows once `later`'s hoisted
+// statements run first: as `ordered`, except that an operand whose every effect writes a local
+// `unaddressed_local` names or calls a pure helper (`local_writes`) shows only against an operand
+// that names one of the locals it writes (`n++` beside `a` or `p->v`, `clamp(k + 20)` beside `clamp(k)`)
+def private hoist_ordered(em : Emitter; tu : CirTu; x, later : CirExpr const?) : bool {
+    var later_writes, x_writes : table<string>
+    let volatiles = reads_volatile(later) && acts_at_site(em, tu, x, true)
+    let later_shows = acts(later) && (local_writes(em, later, later_writes) ? names_any(x, later_writes) : !unchanged_by(em, tu, x, later))
+    let x_shows = acts_at_site(em, tu, x, false) && (local_writes(em, x, x_writes) ? names_any(later, x_writes) : !unchanged_by(em, tu, later, x))
+    return volatiles || later_shows || x_shows
+}
+
+// whether every effect of `x` reads a volatile object, assigns or steps a local `unaddressed_local`
+// names, collected into `names`, or calls a pure helper (`flag_inline_helpers`): no other call or `va_arg`
+def private local_writes(em : Emitter; x : CirExpr const?; var names : table<string>) : bool {
+    var only = true
+    each_subexpr(x) $(sub) {
+        if (sub.e == "assign" || (sub.e == "un" && is_step(sub.op))) {
+            let root = below_casts(sub.a)
+            if (root != null && root.e == "ref" && unaddressed_local(em, root)) {
+                names |> insert(root.name)
+            } else {
+                only = false
+            }
+        } elif (sub.e == "va_arg" || (sub.e == "call" && !key_exists(em.prog.inline_helpers, called_name(*sub)))) {
+            only = false
+        }
+    }
+    return only
+}
+
+// whether `x` acts (`acts`), or with `volatile_only` reads a volatile object, where it is spelled:
+// an argument of an inlined pure helper call that acts runs ahead, into a temporary
+// (`inlined_at_site`), and the call itself has no effect
+def private acts_at_site(em : Emitter; tu : CirTu; x : CirExpr const?; volatile_only : bool) : bool {
+    var ahead : table<uint64>
+    var found = false
+    each_subexpr(x) $(sub) {
+        if (key_exists(ahead, intptr(sub))) {
+            return
+        }
+        if (inlined_at_site(em, tu, sub)) {
+            for (arg in sub.args) {
+                if (acts(arg)) {
+                    each_subexpr(arg) $(inner) {
+                        ahead |> insert(intptr(inner))
+                    }
+                }
+            }
+            return
+        }
+        let volatile_read = sub.e == "cast" && sub.cast_kind == "LValueToRValue" && sub.a != null && sub.a.vol
+        found = found || volatile_read || (!volatile_only && (sub.e == "call" || sub.e == "va_arg" || sub.e == "assign" || sub.e == "comma" || (sub.e == "un" && is_step(sub.op))))
+    }
+    return found
+}
+
+// whether call `x` is spelled as its pure helper's expression (`inline_helper`), each argument
+// that acts evaluated ahead into a temporary
+def private inlined_at_site(em : Emitter; tu : CirTu; x : CirExpr const?) : bool {
+    if (x.e != "call" || !em.in_body || em.in_global_init || em.narrow > 0) {
+        return false
+    }
+    let di = em.prog.inline_helpers?[called_name(*x)] ?? -1
+    var shape : HelperShape
+    return di >= 0 && length(tu.decls[di].params) == length(x.args) && helper_shape(*tu.decls[di], shape)
+}
+
+// whether `x` names a variable of `names`
+def private names_any(x : CirExpr const?; names : table<string>) : bool {
+    var found = false
+    each_subexpr(x) $(sub) {
+        found = found || (sub.e == "ref" && key_exists(names, sub.name))
+    }
+    return found
+}
+
 // earlier operand `x`, spelled `e` when `em.pre` held `mark` statements, once a later operand
 // `later` of the same call or operator has hoisted statements after them: those run ahead of the
-// whole statement, so `x` runs ahead of them into a temporary when their order shows (`ordered`),
-// as clang runs it first (`f(step(), &p[step()])`); a record value stays in place
+// whole statement, so `x` runs ahead of them into a temporary when their order shows
+// (`hoist_ordered`), as clang runs it first (`f(step(), &p[step()])`); a record value stays in place
 def private held_before(var em : Emitter; tu : CirTu; x, later : CirExpr const?; e : Em; mark : int) : Em {
-    if (length(em.pre) == mark || is_temp_name(em, e.text) || is_record(tu, x.t) || !ordered(em, tu, x, later)) {
+    if (length(em.pre) == mark || is_temp_name(em, e.text) || is_record(tu, x.t) || !hoist_ordered(em, tu, x, later)) {
         return e
     }
     return held_at(em, tu, x, e, mark)
@@ -4679,6 +4757,9 @@ def private unchanged_by(em : Emitter; tu : CirTu; x, other : CirExpr const?) : 
     }
     if (x.e == "un" && x.op == "addr" && x.a.e == "ref") {
         return true
+    }
+    if (inlined_at_site(em, tu, x)) {
+        return !has_value([for (arg in x.args); !acts(arg) && !unchanged_by(em, tu, arg, other)], true)
     }
     if (x.e == "ref") {
         return unaddressed_local(em, x) && !writes_name(other, x.name)
