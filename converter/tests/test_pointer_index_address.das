@@ -8,6 +8,7 @@ require daslib/strings_boost
 require ../pipeline.das
 require ../tiers.das
 require ../dumper_a.das
+require ../cir.das
 require ../../frontend/diff.das
 
 //! `&p[i]` of a data pointer is C's `p + i` (`emit.das` `pointer_index_address`): das's pointer
@@ -234,6 +235,7 @@ def test_pointer_subscript_order(t : T?) {
     let stepped = "rev-addr-step 4\naddr-step 2\nrev-read-step 4\nread-step 2\nrev-store-step 2 40\nstore-step 20 40\nrev-compound-step 20 140\n"
     t |> equal(native.output, marked + stepped)
     var cirs : array<string>
+    cirs |> reserve(2)
     for (dumper in ["a", "c"]) {
         let dumper_root = path_join(work_root, dumper)
         let res <- convert("{FIXTURES}/pointer_subscript_order.c", path_join(dumper_root, "out"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
@@ -267,7 +269,7 @@ def test_pointer_subscript_marshal(t : T?) {
     t |> equal(dir_error, "")
     let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/pointer_subscript_marshal.c", path_join(work_root, "native"), 60.0)
     t |> equal(native.built, true, native.output)
-    t |> equal(native.output, "idx recs | rev-read 20\nrecs idx | read 20\nidx recs | rev-store 21\nrecs idx | store 22\nidx recs | rev-copy 22\nidx recs | rev-addr 22\n")
+    t |> equal(native.output, "idx recs | rev-read 20\nrecs idx | read 20\nidx recs | rev-store 21\nrecs idx | store 22\nidx recs | rev-copy 22\nidx recs | rev-addr 22\nidx recs | rev-field-addr 4\nrecs idx | field-addr 4\n")
     for (dumper in ["a", "c"]) {
         let dumper_root = path_join(work_root, dumper)
         let res <- convert("{FIXTURES}/pointer_subscript_marshal.c", path_join(dumper_root, "out"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
@@ -279,6 +281,88 @@ def test_pointer_subscript_marshal(t : T?) {
             }
         }
         prints_native(t, res.das_path, dumper_root, native.output)
+    }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_pointer_subscript_store(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_pointer_subscript_store", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/pointer_subscript_store.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    let stores = "i2 i1 pa | rev-store 2\ni2 pa i1 | store 2\ni2 i1 pa | rev-add 4\ni2 pa i1 | add 6\npb i2 i1 pa | rev-store-index 30\npb i2 pa i1 | store-index 30\ni2 pb i1 pa | rev-sub-rev 0\npb i2 pa i1 | sub-index -30\ni2 i1 pa | rev-shl -120\ni2 pa | deref-store 2\ni2 pa | deref-mul 4\ni2 i1 pa | rev-value 2\ni2 i1 pa | rev-add-value 4\n"
+    let others = "i1 sp sv | rev-struct 7\nsp i1 sv | struct 8\nsetk | pure-left-add 4 13\nsetk | rev-pure-left-add 4 22\nn4 hp | rev-one-past 4\nhp n4 | one-past 4\ni1 hp | rev-in-array 2\nhp i1 | in-array 2\n"
+    t |> equal(native.output, stores + others)
+    for (dumper in ["a", "c"]) {
+        let dumper_root = path_join(work_root, dumper)
+        let res <- convert("{FIXTURES}/pointer_subscript_store.c", path_join(dumper_root, "out"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+        t |> equal(res.error, "", dumper)
+        let das_text = res.das_text
+        t |> run("Dumper {dumper}: a store's right side runs ahead of its target's operands, a record's store keeps its spelling") @(t : T?) {
+            t |> equal(das_text |> contains("= pointer_subscript_store__i2()\n"), true, das_text)
+            t |> equal(das_text |> contains("= pointer_subscript_store__sv()\n"), true, das_text)
+        }
+        prints_native(t, res.das_path, dumper_root, native.output)
+    }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_pointer_subscript_member(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_pointer_subscript_member", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/pointer_subscript_member.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    t |> equal(native.output, "i1 tp | rev-first 3\ntp i1 | first 3\n")
+    for (dumper in ["a", "c"]) {
+        let dumper_root = path_join(work_root, dumper)
+        let res <- convert("{FIXTURES}/pointer_subscript_member.c", path_join(dumper_root, "out"), "linux", "", "", "", "", "reinterpret", "", false, "", "", false, "", "", dumper)
+        t |> equal(res.error, "", dumper)
+        let das_text = res.das_text
+        t |> run("Dumper {dumper}: under --first-member reinterpret the member's address is the reinterpreted sum, C's left operand held") @(t : T?) {
+            t |> equal(das_text |> contains("reinterpret<int?>("), true, das_text)
+            t |> equal(das_text |> contains("= pointer_subscript_member__i1()\n"), true, das_text)
+        }
+        prints_native(t, res.das_path, dumper_root, native.output)
+    }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_va_list_subscript(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_va_list_subscript", dir_error)
+    t |> equal(dir_error, "")
+    for (dumper in ["a", "c"]) {
+        let out = path_join(work_root, dumper)
+        let res <- convert("{FIXTURES}/va_list_subscript.c", out, "msvc", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+        t |> success(fexist(path_join(out, "va_list_subscript.cir.json")), res.error)
+        var error : string
+        var tu <- read_cir(fread(path_join(out, "va_list_subscript.cir.json")), error)
+        var bases : array<bool>
+        var marks : array<bool>
+        for (d in tu.decls) {
+            each_expr(d.body) $(x) {
+                if (x.e == "index") {
+                    bases |> push(is_builtin_va_list(tu, x.base.t))
+                    marks |> push(x.i_first)
+                }
+            }
+        }
+        delete_tu(tu)
+        let read_error = error
+        let nodes = length(bases)
+        let all_va = !has_value(bases, false)
+        let marked = length(marks) == 2 && !marks[0] && marks[1]
+        t |> run("Dumper {dumper}: msvc's `va_list` is the base of `ap[0]` and of `0[ap]`, the second marked written index first") @(t : T?) {
+            t |> equal(read_error, "")
+            t |> equal(nodes, 2)
+            t |> equal(all_va, true)
+            t |> equal(marked, true)
+        }
     }
     rmdir_rec(work_root)
 }

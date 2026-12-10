@@ -97,7 +97,14 @@ taken, and pinned ahead of the base for a compound store or a step (`pin_first`)
 `idx()[base()] = 9` and `step()[p] += 100` run as clang runs them (`converter/tests/fixtures/pointer_subscript_order.c`).
 A subscript of a marshal-only record's byte pointer is the byte sum `p + i * size`, whose operands
 the tiers order as any pointer sum's: C's left operand, the base or the index written first, is held
-ahead when the order shows (`marshal_site`, `converter/tests/fixtures/pointer_subscript_marshal.c`).
+ahead when the order shows (`marshal_site`, `converter/tests/fixtures/pointer_subscript_marshal.c`),
+and so are the sums of an array's place one past its end (`one_past_end_address`), of a marshal
+record's array field element (`marshal_element_address`) and of a first member under `first_member`
+`reinterpret` (`first_member_address`). A scalar store or compound store runs its right side first,
+as clang does: when the right side acts and its order against the target shows (`hoist_ordered`), it
+is held in a temporary ahead of the target's pinned or hoisted operands (`hold_right`), for a plain
+store only when the target acts itself; a record's store, which clang runs target first, keeps its
+spelling (`converter/tests/fixtures/pointer_subscript_store.c`).
 A `return` of a pointer sum (`p + n`, `&p[i]`, the decay of
 `p[j]` of a pointer to an array) returns a variable holding it: a TEMPORARY workaround for
 lookibed/daScript#64, removed when that issue is fixed: daslang's interpreter runs a body that is one

@@ -1369,12 +1369,25 @@ def private quoted_literal(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirL
 // first and every spelling reads the same temporaries
 def private assignment_line(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : string {
     var keys : array<uint64>
+    hold_right(em, tu, x, loc, keys)
     if (!empty(x.op)) {
         pin_lvalue(em, tu, x.a, loc, keys)
     }
     let text = assignment_text(em, tu, x, loc)
     unpin(em, keys)
     return text
+}
+
+// the right side of assignment `x` evaluated ahead into a temporary when it acts and its order
+// against the target shows (`hoist_ordered`): clang evaluates a scalar store's right side first,
+// then its target's operands (`i1()[pa()] = i2()`, `pa()[i1()] += pb()[i2()]`, `a[k] += setk()`),
+// where a compound store reads its target first and the target's pinned or hoisted operands run
+// first; a plain store whose target does not act is left as it is, and a record's store, which
+// clang evaluates target first, too
+def private hold_right(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc; var keys : array<uint64>) {
+    if (!is_record(tu, x.a.t) && (acts(x.a) || !empty(x.op)) && acts(x.b) && !key_exists(em.hoisted, intptr(x.b)) && hoist_ordered(em, tu, x.b, x.a)) {
+        pin_temp(em, tu, x.b, loc, keys)
+    }
 }
 
 def private assignment_text(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : string {
@@ -3371,9 +3384,15 @@ def private one_past_end_address(var em : Emitter; tu : CirTu; x : CirExpr; loc 
     if (count <= 0 || (k >= 0l && k != int64(count))) {
         return Em()
     }
+    // C's left operand, the array or the index written first, is held ahead when the order shows
+    // (`left_first`): the sum's operands have the tiers' orders; the array's decay is what is held
+    var index = at.i_first ? index_first(em, tu, *at, loc) : Em()
     let arr = emit_expr(em, tu, at.base.a, loc)
-    let decay = unsafe_value(em, "addr({wrap(arr, PREC_PRIMARY)}[0])", PREC_PRIMARY)
-    let index = index_value(em, tu, at.i, loc)
+    var decay = unsafe_value(em, "addr({wrap(arr, PREC_PRIMARY)}[0])", PREC_PRIMARY)
+    if (!at.i_first) {
+        decay = left_first(em, tu, at.base, at.i, decay)
+        index = index_value(em, tu, at.i, loc)
+    }
     if (k >= 0l) {
         // an enumerator keeps its name
         let offset = below_casts(at.i).e == "enum_ref" ? index.text : "{count}"
@@ -4159,6 +4178,7 @@ def private emit_node(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : Ci
     if (x.e == "assign") {
         // the store and the read of the stored value go through one pinned target
         var keys : array<uint64>
+        hold_right(em, tu, *x, loc, keys)
         pin_lvalue(em, tu, x.a, loc, keys)
         em.pre |> push(assignment_line(em, tu, *x, loc))
         let stored_value = lvalue_read(em, tu, x.a, loc)
@@ -4554,8 +4574,14 @@ def private marshal_element_address(var em : Emitter; tu : CirTu; x : CirExpr; l
     if (at.e != "index" || at.base.e != "cast" || at.base.cast_kind != "ArrayToPointerDecay" || !marshal_array_member(em, tu, at.base.a)) {
         return Em()
     }
-    let first = marshal_elements(em, tu, *at.base.a, loc)
-    let i = index_value(em, tu, at.i, loc)
+    // a pointer sum: C's left operand, the field's elements or the index written first, held
+    // ahead when the order shows (`left_first`)
+    var i = at.i_first ? index_first(em, tu, *at, loc) : Em()
+    var first = marshal_elements(em, tu, *at.base.a, loc)
+    if (!at.i_first) {
+        first = left_first(em, tu, at.base, at.i, first)
+        i = index_value(em, tu, at.i, loc)
+    }
     return unsafe_value(em, "{first.text} + {wrap(i, PREC_ADD + 1)}", PREC_ADD)
 }
 
@@ -4654,14 +4680,14 @@ def private pointer_index_address(var em : Emitter; tu : CirTu; x : CirExpr; loc
 
 // pointer subscript `x` as the sum `p + i` of its base and its index, C's left operand of the two
 // held ahead when the order shows (`left_first`): the base, or the index C wrote first (`i[p]`);
-// the caller marks it unsafe
-def private index_sum(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
+// the base a `pointer_operand`, or with `null_typed` false its plain spelling; the caller marks it unsafe
+def private index_sum(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc; null_typed : bool = true) : Em {
     var base, i : Em
     if (x.i_first) {
         i = index_first(em, tu, x, loc)
-        base = pointer_operand(em, tu, x.base, loc)
+        base = null_typed ? pointer_operand(em, tu, x.base, loc) : emit_expr(em, tu, x.base, loc)
     } else {
-        base = left_first(em, tu, x.base, x.i, pointer_operand(em, tu, x.base, loc))
+        base = left_first(em, tu, x.base, x.i, null_typed ? pointer_operand(em, tu, x.base, loc) : emit_expr(em, tu, x.base, loc))
         i = index_value(em, tu, x.i, loc)
     }
     return value("{wrap(base, PREC_ADD)} + {wrap(i, PREC_ADD + 1)}", PREC_ADD)
@@ -9762,9 +9788,8 @@ def private first_member_address(var em : Emitter; tu : CirTu; x : CirExpr; loc 
     }
     let target = das_type(em, tu, x.t, loc)
     if (root.e == "index") {
-        let base = emit_expr(em, tu, root.base, loc)
-        let i = index_value(em, tu, root.i, loc)
-        return unsafe_value(em, "reinterpret<{target}>({wrap(base, PREC_ADD)} + {wrap(i, PREC_ADD + 1)})", PREC_PRIMARY)
+        let sum = index_sum(em, tu, *root, loc, false)
+        return unsafe_value(em, "reinterpret<{target}>({sum.text})", PREC_PRIMARY)
     }
     let pointer = under_pointer_casts(tu, root.e == "member" ? root.base : root.a)
     let text = emit_expr(em, tu, pointer, loc)
