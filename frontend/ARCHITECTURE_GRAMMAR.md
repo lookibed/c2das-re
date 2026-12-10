@@ -212,7 +212,7 @@ class ends the specifiers; specifiers with nothing in them are `expected a type 
 and with no type specifier a bad byte is `expected ')'` under `parens`, `expected a type` otherwise;
 an identifier never names the declarator - after the specifiers or a `*` it ends the type name, and a
 `(` it follows opens a parameter list (`nested_paren`). Tags and their bodies, `typeof`, `_Alignas`,
-attributes among the specifiers and after a `*`, `_Atomic(...)`'s refusal, a typedef name after a
+attributes among the specifiers and after a `*`, `_Atomic(...)`, a typedef name after a
 type specifier (an identifier, so it ends the type name) and the refused words are the declaration
 rules' own. A token outside the declarator - `)`, `,`, or any other - pops the bracket and is the
 expression's; an identifier there is handed on as `IDENTIFIER`, which no state after a type name

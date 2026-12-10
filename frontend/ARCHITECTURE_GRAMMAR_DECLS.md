@@ -13,7 +13,7 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
 
 - specifiers (`spec_token`): each specifier keyword is its own terminal; an identifier the table
   binds as a typedef name is `TYPEDEF_NAME`, with the RD parser's checks at a typedef name,
-  `typeof` and a tag (`with_specifier`), `_Atomic(`, the 128-bit typedef names and the refused
+  `typeof`, a tag and `_Atomic(` (`with_specifier`), the 128-bit typedef names and the refused
   words; the first other token ends them - `expected a declaration` with none, the untyped refusal
   at their first token with no type specifier. The keyword checks are the list's: `specs` (a
   declaration's or parameter's) and `type_specs` (a type name's, which takes no storage class) add
@@ -81,8 +81,10 @@ open scopes innermost first the same way (`c_lr_close_scopes`).
 (`spec_paren_token`) opens a type name's bracket (`CLrNest.SIZE_TYPE`, the type name read as in
 `sizeof`) when one starts after it, else an expression's - `expr` in an assignment slot for
 `typeof`, `cond` in a constant slot for `_Alignas`, as `typeof_or_alignas` reads `c_expression` and
-`c_constant_expression` - and its `)` closes it back into the specifiers. `_Atomic(` is refused at
-the token, as the RD parser refuses it. A `pack` pragma annotation where a specifier may stand is
+`c_constant_expression` - and its `)` closes it back into the specifiers. `_Atomic(` is the type
+specifier `_Atomic ( type-name )` (C11 6.7.2.4, `SPEC_ATOMIC_TYPE`): its `(` always opens a type
+name's bracket, and two precedence lines put `LPAREN` above `ATOMIC`, so `_Atomic` before `(` is
+never the qualifier, as clang reads it. A `pack` pragma annotation where a specifier may stand is
 passed by (`pass_packs`, the RD parser's `pass_pragmas` in `specifiers`): the declaration or
 parameter then starts at it (`c_lr_pack_start`), and no `__extension__`, `_Static_assert` or empty
 parameter list follows it. Any other annotation is a bad byte. A bad byte where the `;` is expected

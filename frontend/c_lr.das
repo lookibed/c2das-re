@@ -1037,7 +1037,8 @@ def c_lr_spec_word(var lx : CLrLexer; sets, t : int) : int {
 //! combine.
 def c_lr_spec_set(cp : CParser; sets, n : int) : int {
     let k = cp.unit.toks[cp.ast.nodes[n].tok].kind
-    let typed = k == int(CTok.IDENTIFIER) || k == int(CTok.TYPEOF) || (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM))
+    let typed = (k == int(CTok.IDENTIFIER) || k == int(CTok.TYPEOF) || (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM))
+        || cp.ast.nodes[n].kind == CNode.SPEC_ATOMIC_TYPE)
     return typed ? (sets & 0x7fff0000) | max(with_specifier(sets & 0xffff, k), 0) : sets
 }
 
@@ -1120,7 +1121,8 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     let typedef_name = k == int(CTok.IDENTIFIER) && lx.nest[last].set == 0 && c_is_typedef(lx.cp, sym)
     let type_word = (SCAN_CLASS[k] & SCAN_TYPE_KEYWORD) != 0
     let qualifier = (SCAN_CLASS[k] & SCAN_QUALIFIER) != 0
-    if (typedef_name || type_word || k == int(CTok.TYPEOF)) {
+    let atomic_type = k == int(CTok.ATOMIC) && lx.cp.unit.toks[t + 1].kind == int(CTok.LPAREN)
+    if (typedef_name || type_word || k == int(CTok.TYPEOF) || atomic_type) {
         let set = with_specifier(lx.nest[last].set, k)
         if (set < 0 && !type_word) {
             fail_at(lx, t, "a type specifier that combines with those before it", "")
@@ -1128,11 +1130,11 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
         }
         lx.nest[last].set = set
     }
-    if (type_word || qualifier || is_storage) {
-        if (k == int(CTok.ATOMIC) && lx.cp.unit.toks[t + 1].kind == int(CTok.LPAREN)) {
-            stop_at(lx, t, "the _Atomic(type) specifier is not parsed", true)
-            return -1
-        }
+    if (atomic_type) {
+        lx.nest[last].specs = true
+        lx.spec_paren = k
+        return k
+    } elif (type_word || qualifier || is_storage) {
         lx.nest[last].specs = true
         return k
     } elif (typedef_name) {
@@ -1168,7 +1170,7 @@ def private spec_paren_token(var lx : CLrLexer; t, k : int) : bool {
     let word = lx.spec_paren
     lx.spec_paren = 0
     return false if (k != int(CTok.LPAREN))
-    let typed = type_start(lx.cp, t + 1)
+    let typed = word == int(CTok.ATOMIC) || type_start(lx.cp, t + 1)
     lx.nest |> push(CLrBracket(kind = typed ? CLrNest.SIZE_TYPE : CLrNest.PAREN))
     lx.slot = typed ? CLrSlot.NONE : word == int(CTok.ALIGNAS) ? CLrSlot.CONSTANT : CLrSlot.ASSIGN
     lx.operand = true

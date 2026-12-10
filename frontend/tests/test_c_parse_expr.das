@@ -318,7 +318,7 @@ def test_refusals(t : T?) {
     t |> equal(parsed("_Generic(x, int: 1)"), "error: t.c:1:1: a generic selection (_Generic) is not parsed")
     t |> equal(parsed("(__int128)x"), "error: t.c:1:2: the __int128 type is not parsed")
     t |> equal(parsed("(unsigned __int128)x"), "error: t.c:1:11: the __int128 type is not parsed")
-    t |> equal(parsed("(_Atomic(int))x"), "error: t.c:1:2: the _Atomic(type) specifier is not parsed")
+    t |> equal(parsed("(_Atomic(int))x"), "(cast (type_name [(atomic_type (type_name [(spec int)] -))] -) (ident x))")
     t |> equal(parsed("(_Imaginary)x"), "error: t.c:1:2: the _Imaginary type is not parsed")
     t |> equal(parsed("(__auto_type)x"), "error: t.c:1:2: __auto_type is not parsed")
     t |> equal(parsed("__real__ x"), "error: t.c:1:1: __real__ is not parsed")

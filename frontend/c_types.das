@@ -1640,7 +1640,7 @@ def private vector_element(var b : CTypes; var p : CParser; specs, d : int) : tu
             let u = b.unqualified[named]
             let scalar = b.pool[u].k == "float" || b.pool[u].k == "int" && b.pool[u].spell != "_Bool"
             return (t = scalar ? named : -1, spelled = c_symbol_text(p.unit, s.a))
-        } elif (s.kind == CNode.SPEC_TYPEOF_EXPR || s.kind == CNode.SPEC_TYPEOF_TYPE || s.kind == CNode.SPEC_KEYWORD && (s.op == int(CTok.COMPLEX) || s.op == int(CTok.ATOMIC))) {
+        } elif (s.kind == CNode.SPEC_TYPEOF_EXPR || s.kind == CNode.SPEC_TYPEOF_TYPE || s.kind == CNode.SPEC_ATOMIC_TYPE || s.kind == CNode.SPEC_KEYWORD && (s.op == int(CTok.COMPLEX) || s.op == int(CTok.ATOMIC))) {
             return unjudged
         }
         at = s.next
@@ -2340,6 +2340,9 @@ def c_specifier_type(var b : CTypes; var p : CParser; specs : int) : int {
                 refuse(b, p, n.tok, "an _Atomic type")
                 return -1
             }
+        } elif (n.kind == CNode.SPEC_ATOMIC_TYPE) {
+            refuse(b, p, n.tok, "an _Atomic type")
+            return -1
         } elif (n.kind == CNode.SPEC_TYPEDEF_NAME || n.kind == CNode.SPEC_TYPEOF_TYPE || n.kind == CNode.SPEC_RECORD || n.kind == CNode.SPEC_ENUM) {
             named = named_type(b, p, at)
             return -1 if (named < 0)

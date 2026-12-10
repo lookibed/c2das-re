@@ -107,7 +107,7 @@ where a type name has no place for it.
 ## 17. Type names and declarators {#c-type-names}
 
 A type name (C11 6.7.7) is a list of specifiers and qualifiers and an abstract declarator. The
-specifiers are the builtin type keywords, the qualifiers (`_Atomic` as a qualifier), `struct`,
+specifiers are the builtin type keywords, the qualifiers, `_Atomic ( type-name )`, `struct`,
 `union` and `enum` with a tag, a body and their attributes (section 21), a typedef name, `typeof` of a
 type name or an expression, `_Alignas`, and `__attribute__((...))`. An attribute is kept whole: its
 node spans its tokens to the `)` that balances the first `(`, and nothing reads its content yet.
@@ -170,7 +170,7 @@ The parser stops at the first error: `failed` is set, `err` holds `file:line:col
 token where it stopped, and the cursor moves to the EOF token, so every loop ends; every loop consumes a token or stops. Malformed input
 reads `expected <what>, got '<token>'` (`got end of input` at the end). A construct the parser does
 not take reads `<construct> is not parsed`: a label address `&&label`, a computed goto `goto *`,
-`asm goto`, a nested function definition, `_Generic`, `__int128`, `_Atomic(T)`, `_Imaginary`,
+`asm goto`, a nested function definition, `_Generic`, `__int128`, `_Imaginary`,
 `__auto_type`, `__real__`, `__imag__` and `__label__`. `asm goto` is read whole first and its refusal held
 in `refusal` (`refuse_later`) until the unit's end, so an error clang raises later comes first, the read's
 too (`ARCHITECTURE_COMPILE_DIAGS.md#c-first-error`); a held refusal stands before any later one.

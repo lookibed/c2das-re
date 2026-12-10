@@ -386,6 +386,7 @@ let private SHADOW_ROWS = fixed_array(
     ("typedef int T; void f(void)\{ int (*g)(int T); T z; \}", false),
     ("typedef int T; T (T);", true),
     ("typedef int T; void f(void)\{ T (T); T = 1; \}", false),
+    ("typedef int T; void f(void)\{ _Atomic(T) x; \}", false),
     ("typedef int T; void f(void)\{ T (*T)(T); \}", false),
     ("typedef int T; T (*T)(T);", true),
     ("typedef int T; int (T)(int);", true),
@@ -1022,10 +1023,10 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // what the LR grammar reads from the unit inputs - tree, table, side tables, error text and place - one
 // digest per input set
 let private READING_DIGESTS <- {
-    "text" => 0x4b520fd07b57acd2ul, "built" => 0x5834001762d66d5eul, "source" => 0x4e249c97fafb5b6ful,
+    "text" => 0x4b520fd07b57acd2ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
     "definition" => 0xcd27ea8ab1c5a05ul, "file" => 0x8f0e50c0fff3dc23ul, "fixtures" => 0xed92d1a36882197ul,
-    "program" => 0x97678e468ad26a29ul, "prefix" => 0x4e69efc16b09b9d8ul, "seam" => 0x280883ac224fc554ul,
-    "statements" => 0xf0e7e8b2dc0f2bf0ul, "expressions" => 0x25f3f3fb0d69f0c2ul, "type names" => 0x1bbcf1471d90ff4cul
+    "program" => 0x97678e468ad26a29ul, "prefix" => 0x4e69efc16b09b9d8ul, "seam" => 0x3c6634128bd6367dul,
+    "statements" => 0xf0e7e8b2dc0f2bf0ul, "expressions" => 0x25f3f3fb0d69f0c2ul, "type names" => 0x61b66c2c8348811aul
 }
 
 [test(description = "what the LR grammar reads - the tree, typedef-name table and side tables, or the error's text and place and the side tables - over every unit input of this file (text, built, source, definition, file-scope, fixture and whole-program rows), the prefix and seam rows each read with its prefix re-read, and statements, expressions and type names read by their own entries, whole and cut, folds into the pinned digest of each input set")]

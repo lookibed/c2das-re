@@ -813,6 +813,16 @@ def private tag_specifier(var p : CParser) : int {
     return n
 }
 
+//! `_Atomic ( type-name )`, the atomic type specifier (C11 6.7.2.4)
+def private atomic_specifier(var p : CParser) : int {
+    let at = p.pos
+    p.pos++
+    take(p, CTok.LPAREN)
+    let n = node(p, CNode.SPEC_ATOMIC_TYPE, at, 0, c_type_name(p, true))
+    take(p, CTok.RPAREN)
+    return n
+}
+
 //! `typeof (...)` or `_Alignas (...)`: a type name when one starts after the `(`, else an expression
 def private typeof_or_alignas(var p : CParser) : int {
     let at = p.pos
@@ -925,7 +935,8 @@ def private specifiers(var p : CParser; place : CSpecifiers; var typed : bool&) 
             }
         }
         let typedef_name = k == int(CTok.IDENTIFIER) && set == 0 && c_is_typedef(p, sym(p))
-        if (typedef_name || is_type_keyword(k) || (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)) || k == int(CTok.TYPEOF)) {
+        let atomic_type = k == int(CTok.ATOMIC) && kind_at(p, 1) == int(CTok.LPAREN)
+        if (typedef_name || is_type_keyword(k) || (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)) || k == int(CTok.TYPEOF) || atomic_type) {
             set = with_specifier(set, k)
             if (set < 0) {
                 fail(p, "a type specifier that combines with those before it")
@@ -933,11 +944,9 @@ def private specifiers(var p : CParser; place : CSpecifiers; var typed : bool&) 
             }
         }
         var n = -1
-        if (is_type_keyword(k) || is_qualifier(k) || (is_storage && place != CSpecifiers.TYPE_NAME)) {
-            if (k == int(CTok.ATOMIC) && kind_at(p, 1) == int(CTok.LPAREN)) {
-                refuse(p, "the _Atomic(type) specifier")
-                break
-            }
+        if (atomic_type) {
+            n = atomic_specifier(p)
+        } elif (is_type_keyword(k) || is_qualifier(k) || (is_storage && place != CSpecifiers.TYPE_NAME)) {
             n = node(p, CNode.SPEC_KEYWORD, p.pos, k)
             p.pos++
         } elif (k == int(CTok.IDENTIFIER)) {

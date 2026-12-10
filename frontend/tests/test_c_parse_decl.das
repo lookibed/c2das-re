@@ -224,7 +224,7 @@ def test_refusals(t : T?) {
     t |> equal(decls("int f(a) int a; \{\}"), "error: t.c:1:7: an identifier list outside a function definition is not parsed")
     t |> equal(decls("__int128 x;"), "error: t.c:1:1: the __int128 type is not parsed")
     t |> equal(decls("__auto_type x = 1;"), "error: t.c:1:1: __auto_type is not parsed")
-    t |> equal(decls("_Atomic(int) x;"), "error: t.c:1:1: the _Atomic(type) specifier is not parsed")
+    t |> equal(decls("_Atomic(int) x;"), "(decl 0 [(atomic_type (type_name [(spec int)] -))] [(init_decl (d_name x) - -)])")
     t |> equal(decls("__label__ l;"), "error: t.c:1:1: a local label declaration (__label__) is not parsed")
     t |> equal(decls("int x = _Generic(1, int: 2);"), "error: t.c:1:9: a generic selection (_Generic) is not parsed")
 }

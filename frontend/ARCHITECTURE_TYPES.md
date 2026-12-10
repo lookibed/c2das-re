@@ -71,7 +71,7 @@ which clang declares there before the unit, is `unsigned long long`.
 A struct, union or enum specifier gives the type `c_records.das` builds for its tag
 (`ARCHITECTURE_RECORDS.md`), keyed by its identity. The builder refuses, with the place of the
 construct, `file:line:col: <construct> is not typed yet`:
-`_Complex`, `_Atomic`, `_Alignas`, an attribute naming `mode` on a tag (others as section 129 of
+`_Complex`, `_Atomic` (the qualifier and `_Atomic ( type-name )`), `_Alignas`, an attribute naming `mode` on a tag (others as section 129 of
 `ARCHITECTURE_SUBSET.md` types them), `vector_size` or `ext_vector_type` in either spelling (in the specifiers, on a pointer, around a
 parenthesised declarator, after a declarator, a parameter, an old-style parameter's declaration
 or an own header's typedef), `_Atomic` on a pointer or in an array parameter's brackets, and a

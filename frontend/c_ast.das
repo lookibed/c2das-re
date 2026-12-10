@@ -83,6 +83,7 @@ enum CNode {
     STMT_EXPR
     ASM
     ASM_OPERAND
+    SPEC_ATOMIC_TYPE
 }
 
 //! Per node kind, its dump name and the roles of `op`, `a`, `b`, `c`, `d`: `-` unused, `n` a node
@@ -166,7 +167,8 @@ let NODE_FORMS <- fixed_array(
     ("return", "-n---"),
     ("stmt_expr", "-n---"),         // GNU `({ ... })`, its compound statement
     ("asm", "inlll"),               // 1 `volatile`, 2 `inline`; the template, outputs, inputs, clobbers (strings)
-    ("asm_operand", "-snn-"))       // the `[name]` (- for none), the constraint, the expression
+    ("asm_operand", "-snn-"),       // the `[name]` (- for none), the constraint, the expression
+    ("atomic_type", "-n---"))       // `_Atomic ( type-name )`, the type name
 
 //! One node: its kind, its fields by `NODE_FORMS`, the next node of the list it is in, `tok`, the
 //! token it starts at, which places it, and `last`, the token an expression or a statement ends at

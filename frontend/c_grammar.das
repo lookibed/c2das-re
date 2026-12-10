@@ -11,6 +11,8 @@ require c_lr public
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-grammar"),
  bison(tokens = CLrTok, lexer = c_lr_scan, on_error = c_lr_on_error, end_before = true, positions = false, default_reduction = "consistent", expected = 5, expected_rr = 0, stack_reserve = 256, counted = "c_lr_parse_counted")]
 def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one rule list by construction
+    prec_nonassoc("ATOMIC")
+    prec_nonassoc("LPAREN")
     rule("start", "expr") <| $(v : int) => v
     rule("start", "CONST_START cond") <| $(t : CLrToken; v : int) => c_lr_leave(p.lexer.cp, v)
     rule("start", "ASSIGN_START assign") <| $(t : CLrToken; v : int) => v
@@ -616,6 +618,9 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("qualifier", "VOLATILE") <| $(t : CLrToken) => t
     rule("qualifier", "RESTRICT") <| $(t : CLrToken) => t
     rule("qualifier", "ATOMIC") <| $(t : CLrToken) => t
+    rule("spec_tag", "ATOMIC LPAREN type_name RPAREN") <| $(t : CLrToken; l : CLrToken; n : int; r : CLrToken) : int {
+        return c_lr_node(p.lexer.cp, CNode.SPEC_ATOMIC_TYPE, t.index, 0, n)
+    }
     rule("spec_tag", "TYPEOF LPAREN type_name RPAREN") <| $(t : CLrToken; l : CLrToken; n : int; r : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.SPEC_TYPEOF_TYPE, t.index, 0, n)
     }
