@@ -93,6 +93,8 @@ let private ROWS = fixed_array(
     "struct S \{ int (x : 3); \};",
     "int (x;",
     "int ((x), y);",
+    "void f(int g(a));",
+    "int y = sizeof(int (*)(a));",
     "int x[], y[3][4];",
     "void z(int a[static const 3], int b[*], int c[const]);",
     "extern int f(int, char *, ...);",
