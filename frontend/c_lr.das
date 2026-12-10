@@ -1306,14 +1306,12 @@ def c_lr_paren_open(var lx : CLrLexer; t : int) : bool {
 }
 
 //! The group of a parameter's or a type name's `(` as its `gmark` reduces, with the held token after the `(` and
-//! its attributes: the `(`'s undecided bracket (`CLrNest.PAREN_DUE`) made the group's, the held token's name making
-//! it direct, and the group's level at the `(` unless its `eopen` entered it before an attribute; false with the
-//! refusal past the bound.
+//! its attributes: the `(`'s undecided bracket (`CLrNest.PAREN_DUE`) made the group's, and the group's level at the
+//! `(` unless its `eopen` entered it before an attribute; false with the refusal past the bound.
 def c_lr_group_mark(var lx : CLrLexer) : bool {
     let last = length(lx.nest) - 1
     let due = lx.nest[last]
-    let named = kind_at(lx, lx.tok.index) == int(CTok.IDENTIFIER)
-    lx.nest[last] = CLrBracket(kind = CLrNest.DECL_PAREN, at = due.at, either = true, unnamed = due.unnamed, direct = named)
+    lx.nest[last] = CLrBracket(kind = CLrNest.DECL_PAREN, at = due.at, either = true, unnamed = due.unnamed)
     return due.leveled || c_lr_group_open(lx, due.at)
 }
 
