@@ -1255,9 +1255,21 @@ def c_lr_params_attributes(var cp : CParser; first : int; attrs : int2) {
     cp.ast.nodes[first].tok = cp.ast.nodes[attrs.x].tok
 }
 
-//! A pointer's `*` or a named declarator's grouping `(` at token `t`: one level, as the RD parser's
-//! `declarator` enters for it; false with its refusal at `t` past the bound.
+//! A pointer's `*` at token `t`: one level, as the RD parser's `declarator` enters for it; false with its
+//! refusal at `t` past the bound.
 def c_lr_declarator_level(var lx : CLrLexer; t : int) : bool => enter_at(lx, t)
+
+//! A group's `(` at token `t` as the grammar's `gparen` reduces it: one level, as for a `*`; in a named
+//! declarator, whose state after the `(` reduces before the next token is scanned, the group's bracket opened
+//! here - a parameter's or a type name's group reduces with the next token read, and the scan opened its
+//! bracket at that token (`paren_decided`).
+def c_lr_group_open(var lx : CLrLexer; t : int) : bool {
+    if (lx.tok.index == t) {
+        let unnamed = !empty(lx.nest) && lx.nest[length(lx.nest) - 1].unnamed
+        lx.nest |> push(CLrBracket(kind = CLrNest.DECL_PAREN, unnamed = unnamed))
+    }
+    return enter_at(lx, t)
+}
 
 //! The prototype scope a parameter list opens, with the RD parser's level at its first token, as the
 //! grammar's `popen` opens it after the list's `(`.
@@ -1365,7 +1377,6 @@ def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : in
         lx.nest[last].direct = true
         return c_lr_word(lx, t)
     } elif (k == int(CTok.LPAREN) && !either) {
-        lx.nest |> push(CLrBracket(kind = CLrNest.DECL_PAREN, either = either, unnamed = top.unnamed))
         return k
     } elif (k == int(CTok.LPAREN)) {
         lx.nest[last].direct = false
