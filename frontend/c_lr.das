@@ -1136,10 +1136,10 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     let qualifier = (SCAN_CLASS[k] & SCAN_QUALIFIER) != 0
     let atomic_type = k == int(CTok.ATOMIC) && lx.cp.unit.toks[t + 1].kind == int(CTok.LPAREN)
     let tag = k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)
-    if ((k == int(CTok.TYPEOF) || atomic_type || tag) && !combines(lx, last, t, k)) {
+    if (tag && !combines(lx, last, t, k)) {
         return -1
     }
-    lx.nest[last].typed = lx.nest[last].typed || typedef_name || k == int(CTok.TYPEOF) || atomic_type || tag
+    lx.nest[last].typed = lx.nest[last].typed || typedef_name || tag
     if (atomic_type || type_word || qualifier || is_storage) {
         lx.nest[last].specs = true
         return k
@@ -1156,6 +1156,17 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
         return k
     }
     return specs_end(lx, t, k, decl)
+}
+
+//! The `typeof` or `_Atomic(` at token `t` among the top bracket's specifiers, as the grammar's `tof_kw` (right
+//! after the keyword) or `atomic_open` (right after its `(`) reduces it, every specifier before it reduced: the
+//! bracket marked typed; false past the RD parser's error at it when it does not combine with those before it.
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
+def c_lr_typed_spec(var lx : CLrLexer; t : int) : bool {
+    let last = length(lx.nest) - 1
+    return false if (!combines(lx, last, t, kind_at(lx, t)))
+    lx.nest[last].typed = true
+    return true
 }
 
 //! The parentheses of a specifier's `typeof`, `_Alignas` or `_Atomic` (keyword `word`) opened at their
@@ -1329,8 +1340,7 @@ def private due_params(var lx : CLrLexer) {
 def private first_specifier(lx : CLrLexer; b : CLrBracket; t : int) : CLrBracket {
     let k = kind_at(lx, t)
     let tag = k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)
-    let typed = (tag || k == int(CTok.TYPEOF) || (k == int(CTok.ATOMIC) && kind_at(lx, t + 1) == int(CTok.LPAREN))
-        || (k == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME)))
+    let typed = tag || (k == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME))
     var r = b
     r.specs = true
     r.typed = typed

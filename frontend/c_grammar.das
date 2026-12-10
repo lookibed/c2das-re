@@ -692,10 +692,19 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("qualifier", "RESTRICT") <| $(t : CLrToken) => t
     rule("qualifier", "ATOMIC") <| $(t : CLrToken) => t
     rule("atomic_open", "ATOMIC LPAREN") <| $(t : CLrToken; l : CLrToken) : CLrToken {
+        if (!c_lr_typed_spec(p.lexer, t.index)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         c_lr_spec_paren(p.lexer, int(CTok.ATOMIC), l.index)
         return t
     }
-    rule("tof_open", "TYPEOF LPAREN") <| $(t : CLrToken; l : CLrToken) : CLrToken {
+    rule("tof_kw", "TYPEOF") <| $(t : CLrToken) : CLrToken {
+        if (!c_lr_typed_spec(p.lexer, t.index)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return t
+    }
+    rule("tof_open", "tof_kw LPAREN") <| $(t : CLrToken; l : CLrToken) : CLrToken {
         c_lr_spec_paren(p.lexer, int(CTok.TYPEOF), l.index)
         return t
     }
