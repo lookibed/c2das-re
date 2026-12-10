@@ -347,7 +347,9 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("int f(a, b);\n", "F-r5 1:7: a parameter list without types is only allowed in a function definition", "error: t.c:1:7: a parameter list without types is only allowed in a function definition"),
     ("int x, f(a);\n", "NC-k13 1:10: a parameter list without types is only allowed in a function definition", "error: t.c:1:10: a parameter list without types is only allowed in a function definition"),
     ("int (*f)(a);\n", "NC-k14 1:10: a parameter list without types is only allowed in a function definition", "error: t.c:1:10: a parameter list without types is only allowed in a function definition"),
-    ("void g(void) \{ int f(a); \}\n", "NC-k15 1:22: a parameter list without types is only allowed in a function definition", "error: t.c:1:22: a parameter list without types is only allowed in a function definition"))
+    ("void g(void) \{ int f(a); \}\n", "NC-k15 1:22: a parameter list without types is only allowed in a function definition", "error: t.c:1:22: a parameter list without types is only allowed in a function definition"),
+    ("void h(void) \{ asm goto (\"\" :::: l); l: ; \} int x, f(a);\n", "u5_n1_10 1:54: a parameter list without types is only allowed in a function definition", "error: t.c:1:54: a parameter list without types is only allowed in a function definition"),
+    ("void h(void) \{ asm goto (\"\" :::: l); l: ; \} int f(a) int g(b); \{\}\n", "u5_n1_11 1:60: a parameter list without types is only allowed in a function definition", "error: t.c:1:60: a parameter list without types is only allowed in a function definition"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
