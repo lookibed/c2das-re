@@ -828,6 +828,9 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return n
     }
     rule("spec_typedef", "TYPEDEF_NAME") <| $(t : CLrToken) : int {
+        if (!c_lr_typedef_specifier(p.lexer, t.index)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         return c_lr_node(p.lexer.cp, CNode.SPEC_TYPEDEF_NAME, t.index, 0, p.lexer.cp.unit.toks[t.index].sym)
     }
     rule("abstract", "pointer") <| $(s : int3) : int {

@@ -13,8 +13,8 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
 
 - specifiers (`spec_token`): each specifier keyword is its own terminal; an identifier the table
   binds as a typedef name is `TYPEDEF_NAME`, with the RD parser's checks at a typedef name,
-  `typeof`, a tag and `_Atomic(` (`with_specifier`), the 128-bit typedef names and the refused
-  words; the first other token ends them - `expected a declaration` with none, the untyped refusal
+  `typeof`, a tag and `_Atomic(` (`with_specifier`) and the refused words - the 128-bit typedef
+  names are refused by the grammar's `spec_typedef` action (`c_lr_typedef_specifier`); the first other token ends them - `expected a declaration` with none, the untyped refusal
   at their first token with no type specifier. The keyword checks are the list's: `specs` (a
   declaration's or parameter's) and `type_specs` (a type name's, which takes no storage class) add
   each keyword in an action (`c_lr_spec_word`) that refuses at it with the RD parser's error -

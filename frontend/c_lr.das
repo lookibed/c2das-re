@@ -1114,7 +1114,6 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     if (is_storage && lx.nest[last].kind == CLrNest.TYPE) {
         return specs_end(lx, t, k, decl)
     }
-    let sym = lx.cp.unit.toks[t].sym
     let typedef_name = k == int(CTok.IDENTIFIER) && lx.nest[last].set == 0 && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME)
     let type_word = (SCAN_CLASS[k] & SCAN_TYPE_KEYWORD) != 0
     let qualifier = (SCAN_CLASS[k] & SCAN_QUALIFIER) != 0
@@ -1135,10 +1134,6 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
         lx.nest[last].specs = true
         return k
     } elif (typedef_name) {
-        if (sym == lx.cp.int128_names.x || sym == lx.cp.int128_names.y) {
-            stop_at(lx, t, "the __int128 type is not parsed", true)
-            return -1
-        }
         lx.nest[last].specs = true
         return int(CLrTok.TYPEDEF_NAME)
     } elif (k == int(CTok.TYPEOF) || k == int(CTok.ALIGNAS)) {
@@ -1306,6 +1301,15 @@ def private attributed_level(var lx : CLrLexer; t : int) : bool {
     let group = (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.UNKNOWN)
         || (k == int(CTok.IDENTIFIER) && c_lr_word(lx, at) == int(CTok.IDENTIFIER)))
     refuse_depth(lx, group ? t : t + 1)
+    return false
+}
+
+//! The typedef name at token `t` taken as a type specifier; false with the RD parser's refusal there for
+//! `__int128_t` and `__uint128_t`, the typedef names of a type it does not parse.
+def c_lr_typedef_specifier(var lx : CLrLexer; t : int) : bool {
+    let sym = lx.cp.unit.toks[t].sym
+    return true if (sym != lx.cp.int128_names.x && sym != lx.cp.int128_names.y)
+    stop_at(lx, t, "the __int128 type is not parsed", true)
     return false
 }
 
