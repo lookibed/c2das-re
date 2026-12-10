@@ -1402,7 +1402,7 @@ def private right_first(em : Emitter; tu : CirTu; x : CirExpr) : bool {
     var operands : array<CirExpr const?>
     target_operands(tu, x.a, operands)
     for (o in operands) {
-        var right_writes, operand_writes : table<string>
+        var inscope right_writes, operand_writes : table<string>
         let changed = local_writes(em, x.b, right_writes) ? names_any(o, right_writes) : !unchanged_by(em, tu, o, x.b) && !local_step(em, tu, o, x.b)
         let changes = acts(o) && (local_writes(em, o, operand_writes) ? names_any(x.b, operand_writes) : !unchanged_by(em, tu, x.b, o))
         if (changed || changes) {
