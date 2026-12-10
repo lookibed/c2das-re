@@ -54,8 +54,8 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   action (`old_style_open`) replaces that bracket by one marked `old_style` with the token's
   specifier state; any other token is handed on as that bracket's list start gives it - a refused
   word's stop, else a kind no terminal has - which the driver refuses before the reduce,
-  `c_lr_on_error` reading the old-style bracket in the file one's place (`old_style_pending`). At the
-  end of input the scan replaces the bracket itself. The old-style bracket reads its specifiers as a
+  `c_lr_on_error` reading the old-style bracket in the file one's place (`old_style_pending`), the end
+  of input too. The old-style bracket reads its specifiers as a
   parameter's (`register` the only storage class, no `_Static_assert`, a `;` after the specifiers
   `expected a declaration of a parameter`, no initializer). `old_style_open` opens the parameter
   scope (`kr_f`); the `decl_head` action refuses the identifier list when the declarator is no definition. Each list declarator types its name in the identifier list once
@@ -67,8 +67,9 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   every name of the identifier list is typed (`listed_typed`) and opens the body (`c_lr_kr_open`,
   `definition_open`, as a prototype definition's `decl_head` action does at its `{`); the grammar refuses a bad
   byte, and `c_lr_on_error` words clang's implicit-int error or `expected function body after
-  function declarator`. An attribute or the end of input gets the next declaration's bracket pushed by the
-  scan (`old_style_push`).
+  function declarator`. An attribute gets the next declaration's bracket pushed by the scan (`old_style_push`),
+  which reads it whole under it; at the end of input, which no `kr_mark` reduces before, the scan marks
+  it as the next declaration's first (`kr_at`) and `c_lr_on_error` reads the bracket (`old_style_pending`).
   Any other token is the next declaration's first: handed on as the list's first is, its bracket pushed by
   the grammar's empty `kr_mark` before it (`c_lr_kr_mark`), or read by `c_lr_on_error` while it is refused.
 
