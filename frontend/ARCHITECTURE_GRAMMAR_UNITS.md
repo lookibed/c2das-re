@@ -46,15 +46,19 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   (`block_brace`) closes the block's scope, then the parameter scope, and clears `body_at`.
 - The same `{` anywhere but an external declaration is the nested-definition refusal; any other
   declarator before `{` is `expected ';'` at it.
-- An old-style list: the scan decides first, because the list's first token is scanned before the
-  declarator reduces. `old_style_due` takes the token after an external declaration's first
+- An old-style list: `old_style_due` marks the token after an external declaration's first
   declarator whose identifier list closed right before it - any token but `;`, `,`, `=`, `{`, an asm
-  label, an attribute, a suffix or a bad byte - as the start of an old-style declaration
-  (`kr_at`): the declaration's bracket is replaced by one marked `old_style`, which reads its
-  specifiers as a parameter's (`register` the only storage class, no `_Static_assert`, a `;` after
-  the specifiers `expected a declaration of a parameter`, no initializer). The `decl_head` action
-  then opens the parameter scope (`old_style_open`, `kr_f`), or refuses the identifier list when the
-  declarator is no definition. Each list declarator types its name in the identifier list once
+  label, an attribute, a suffix or a bad byte - as the list's first (`kr_at`), scanned before the
+  declarator reduces. A token the list takes (`__extension__`, a specifier word, a typedef name) is
+  handed on as its word class or itself under the file declaration's bracket, and the `decl_head`
+  action (`old_style_open`) replaces that bracket by one marked `old_style` with the token's
+  specifier state; any other token is handed on as that bracket's list start gives it - a refused
+  word's stop, else a kind no terminal has - which the driver refuses before the reduce,
+  `c_lr_on_error` reading the old-style bracket in the file one's place (`old_style_pending`). At the
+  end of input the scan replaces the bracket itself. The old-style bracket reads its specifiers as a
+  parameter's (`register` the only storage class, no `_Static_assert`, a `;` after the specifiers
+  `expected a declaration of a parameter`, no initializer). `old_style_open` opens the parameter
+  scope (`kr_f`); the `decl_head` action refuses the identifier list when the declarator is no definition. Each list declarator types its name in the identifier list once
   (`old_style_declarator`) and binds it in the parameter scope; its array checks are a parameter's
   (`c_lr_dtor_context`). Where the end of input follows such a name, the grammar refuses the end before the
   declarator reduces, so `c_lr_on_error` makes the same check first (`old_style_name_at_end`), the error at the

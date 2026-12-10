@@ -75,7 +75,8 @@ typedef name is an abstract function and `(x)` a nested declarator - and a param
 params_na`) when a specifier, a typedef name or `)` follows. Attributes right after the `(` are read
 first (`eopen attrs`); the list after them starts with no attribute (`specs_na`), and
 `c_lr_params_attributes` puts them before the first parameter's specifiers, where the RD parser
-reads them. That bracket is decided at the first token past its attributes by the same rule (`paren_decided`), the word's class from the scope table only
+reads them. That bracket (`PAREN_DUE`) is decided by the action that reduces on the first token past its attributes - `gmark`,
+`popen` or the empty list's `)` - that token handed on as its word class or itself, the class from the scope table only
 (`c_lr_word`, the one place an identifier becomes `TYPEDEF_NAME`). A group's level is the grammar's: `gparen`
 (`LPAREN` in `ndirect`) or `gmark` (empty, after `eopen` in `pdirect`, `qdirect` and `direct`) enters it at the `(`
 (`c_lr_group_open`), refusing there past the bound - `gparen` in the consistent state right after the `(`, `gmark` on
@@ -191,7 +192,8 @@ The RD parser binds a parameter's name before it reads the attributes after its 
 those attributes' `aligned`/`vector_size` arguments wait in `CLrLexer.later` and the parameter's
 action reads them after it binds the name (`c_lr_param_attribute_values`); when a later attribute
 of the run fails first, the waiting arguments are read before its error stands.
-`paren_decided` decides a parameter's `(` by the first token past the attributes after it. A
+A token no family after a parameter's `(` takes is handed on as `due_refused` gives it, the bracket left undecided
+for `c_lr_on_error` to read. A
 declaration of attributes alone ends at its `;`, as any list with no type specifier does. An attribute's assignment-expression arguments are read by the LR grammar itself,
 through `c_lr_assignment_at`: `c_grammar.das` sets it at module init to a second LR parser that
 takes the RD parser's state over by move for the argument and hands it back, so the argument sees
