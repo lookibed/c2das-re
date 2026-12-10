@@ -1517,7 +1517,28 @@ def read_cir(text : string; var error : string&) : CirTu {
         }
     }
     delete_json(js)
+    if (tu.cir == "0.3" && carries_i_first(tu)) {
+        // an interchange file carries no member its version does not define
+        error = "c-ir version 0.3 has no `i_first`: an `index` node carries it from 0.4"
+        var none : CirTu
+        delete_tu(tu)
+        return <- none
+    }
     return <- tu
+}
+
+// whether an expression of `tu` carries `i_first`, the `index` member C-IR 0.4 adds
+def private carries_i_first(tu : CirTu) : bool {
+    var found = false
+    for (d in tu.decls) {
+        each_subexpr(d.init) $(x) {
+            found = found || x.i_first
+        }
+        each_expr(d.body) $(x) {
+            found = found || x.i_first
+        }
+    }
+    return found
 }
 
 // the bits of `float_lit` text `text` that spells a signaling NaN, `nans(0xp)` of hexadecimal

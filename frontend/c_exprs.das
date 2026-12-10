@@ -2080,10 +2080,14 @@ def private subscript(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? 
     if (!is_ptr(r, ptr)) {
         c_refuse(r, p, node.tok, "a subscript of a value that is no pointer")
         return null
+    } elif (!is_int(r, is_ptr(r, base.t) ? i.t : base.t)) {
+        // clang reports it at the `[`, the token after the left operand's last
+        c_clang_error(r, c_where(p.unit, p.ast.nodes[node.a].last + 1), "array subscript is not an integer")
+        return null
     }
-    // Dumper A takes the left operand for the base only where the table holds a pointer for it
-    // (msvc's `va_list` is the record there), else the right one, and marks the index written first
-    let i_first = !is_ptr(r, base.t) || c_va_named(r, base.t)
+    // the pointer operand is the base, the right one with the index marked written first when the
+    // left one is no pointer, as Dumper A takes them
+    let i_first = !is_ptr(r, base.t)
     if (i_first) {
         var left = base
         base = i

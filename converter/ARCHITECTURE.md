@@ -194,7 +194,7 @@ carries `"vol": true` after the members of its kind and before `macro`, absent o
 type table strips qualifiers and the emitter keeps every access of such an object (F65,
 `ARCHITECTURE_EMITTER_LOOPS.md`), then a character literal's `"char": true` (P7.0i), additive at
 `"cir": "0.1"` with F20, F21 and F65. The macro fields of the spec's section 6.3, each absent when
-empty, are 0.2 (`ARCHITECTURE_DUMPER_MACROS.md`), a record's `builtin` 0.3, and 0.4 (`CIR_VERSION`) adds `"i_first": true` after an `index` node's `i` when C wrote the index first (`i[p]`, `1[a]`), absent otherwise, `base` the pointer operand either way (both dumpers write it, `ARCHITECTURE_EMITTER_ADDRESSES.md`); a reader here accepts 0.3 and 0.4 (`CIR_READ_VERSIONS`), which differ by that member alone, and no other.
+empty, are 0.2 (`ARCHITECTURE_DUMPER_MACROS.md`), a record's `builtin` 0.3, and 0.4 (`CIR_VERSION`) adds `"i_first": true` after an `index` node's `i` when C wrote the index first (`i[p]`, `1[a]`), absent otherwise, `base` the pointer operand either way, msvc's `va_list` record counting as one (both dumpers write it, `ARCHITECTURE_EMITTER_ADDRESSES.md`); a reader here accepts 0.3 and 0.4 (`CIR_READ_VERSIONS`), which differ by that member alone, and no other, and refuses a 0.3 file that carries it (`carries_i_first`).
 A record's `packed` is false exactly when das's natural layout reproduces clang's, by this law
 (`bit_units.das`), which a Dumper B applies to the same facts to write the same byte. Fields go
 in declaration order, each at its offset rounded up to its das alignment (a scalar's size, an

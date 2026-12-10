@@ -394,6 +394,8 @@ def test_refusals(t : T?) {
     t |> equal(ir_of("void g(int x) \{ *x; \}"), "error: t.c:1:17: a dereference of a value that is no pointer is not typed yet")
     t |> equal(ir_of("void g(int x) \{ x(); \}"), "error: t.c:1:17: a call of a value that is no function is not typed yet")
     t |> equal(ir_of("void g(int x) \{ x[1]; \}"), "error: t.c:1:17: a subscript of a value that is no pointer is not typed yet")
+    t |> equal(ir_of("int f(int *p, int *q) \{ return p[q]; \}"), "error: t.c:1:33: array subscript is not an integer")
+    t |> equal(ir_of("int f(int *p, double d) \{ return d[p]; \}"), "error: t.c:1:35: array subscript is not an integer")
     t |> equal(ir_of("void g(int x, int *p) \{ x ? p : 1.0; \}"), "error: t.c:1:25: a conditional of these arms is not typed yet")
     t |> equal(ir_of("void g(double d) \{ (int *)d; \}"), "error: t.c:1:20: this cast is not typed yet")
     t |> equal(ir_of("void g(void) \{ 99999999999999999999; \}"), "parse error: t.c:1:16: integer literal is too large to be represented in any integer type")

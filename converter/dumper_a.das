@@ -6510,9 +6510,10 @@ def private dump_subscript(var d : Dumper; js : JsonValue?; t : int; at : CirLoc
         delete_expr(x)
         return null
     }
-    if (d.tu.types[x.base.t].k != "ptr") {
-        // C's `i[p]` is `p[i]`: the pointer operand is the base whichever side spells it, and the
-        // node says the index was written first, which clang evaluates first
+    if (d.tu.types[x.base.t].k != "ptr" && !is_builtin_va_list(d.tu, x.base.t)) {
+        // C's `i[p]` is `p[i]`: the pointer operand is the base whichever side spells it (msvc's
+        // `va_list`, a `char *`, is the record in the table), and the node says the index was
+        // written first, which clang evaluates first
         var index = x.base
         x.base = x.i
         x.i = index

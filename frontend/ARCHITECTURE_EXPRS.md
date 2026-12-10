@@ -15,7 +15,7 @@ has its declaration's type, a subscript and a dereference the pointer's target t
 carries no conversion at its top; the context that uses it adds them (sections 39 to 42). The
 nodes: literals (section 43), a reference to a variable or function in scope (`CIr.ids`, bound by
 the walk: a variable from its declaration on, so its own initializer sees it), `un`, `bin`,
-`assign` with its operator, `cond`, `comma`, `call`, `index` (the base the left operand when the table holds a pointer for it, else the right one with `i_first` set, as Dumper A writes it: `converter/ARCHITECTURE.md` section 2),
+`assign` with its operator, `cond`, `comma`, `call`, `index` (the base the pointer operand, the right one with `i_first` set when the source writes the index first, as Dumper A writes it: `converter/ARCHITECTURE.md` section 2; an index of no integer type is clang's error "array subscript is not an integer" at its `[`),
 `cast` for an explicit cast, and `sizeof_v` with Dumper A's size of the type (a scalar its width, a
 pointer and a function the pointer width, `long double` its 64 bits, an array its count of
 elements). Parentheses set `paren` (a macro expansion's only around a shift or a bitwise operator,

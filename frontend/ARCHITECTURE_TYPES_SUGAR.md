@@ -68,7 +68,7 @@ record; a pointer to a `va_list` or an array of them is Dumper A's own refusal (
 read of a type that holds it (a pointer to a function taking one) likewise (`unq_value` in
 `c_exprs.das`), pointer arithmetic by its pointer operand's type, a null pointer
 constant compared with it is converted to that type. A subscript's base is the operand Dumper A's
-table holds a pointer for, so `ap[0]` is written with `0` as the base and `ap` as the index, `i_first` set.
+table holds a pointer or the `va_list` record for, so `ap[0]` is written with `ap` as the base and `0` as the index.
 
 ## 135. Printing a type as clang does {#c-types-print}
 
