@@ -16,21 +16,44 @@ a file outside the program root (the sidecar's `program_root`, else the main fil
 leaves out the own headers', and a C file outside it is an error, as Dumper A's file policy has it;
 a main file outside the root is refused before it is read.
 
-Dumper C writes no macro spelling yet: its C-IR has no `macro`, `fn_macro` or `macros` (A.6 of the
-plan brings them), so a `--dumper c` module carries no named constant and folds no function-like
-macro expansion into a call of its `[c_macro] def`; the das differs from `--dumper a`'s in those
-places alone, and a sidecar's `no_fold` naming a macro fails under `--dumper c`, as it names no
-macro the program expands. A sidecar's `defines`, `include_dirs` and
-`include_files` are refused, since the builder takes none yet; the C-IR's producer is
-`c2das-dumper-c 0.1`.
+Dumper C writes the macro fields as Dumper A does (`macro`, `fn_macro`, `macros`;
+`ARCHITECTURE_DUMPER_MACROS.md`), so a `--dumper c` module carries the same named constants and
+folds the same function-like macro expansions; the C-IR's producer is `c2das-dumper-c 0.1`.
+
+## 2. The inputs {#inputs}
+
+`dumper_inputs.das` holds what both dumpers take besides the unit and requires neither clang nor
+Dumper A: `DumpInputs` (the sidecar's `defines`, `include_dirs`, `include_files`,
+`include_found_in`, `program_root`), `predefined_table` (the dialect's table file of
+`frontend/predefined/`, which Dumper A passes clang as `-D` flags and Dumper C reads with
+`read_predefined`), and the program root's spelling of a path (`from_root`, `root_spelling`,
+`main_spelling`, `file_macro_map`), which Dumper A gives clang and Dumper C gives its `__FILE__`.
+`dumper_a.das` requires it publicly; `dumper_c.das` requires it in place of `dumper_a.das`.
+
+Dumper C appends the sidecar's `defines` to the table's entries, as Dumper A's `-D` flags follow
+the table's, and searches the `include_dirs` (canonical, one that does not exist as given, which
+the search passes over) before the own headers, which stay the one system folder, as `-I` folders
+come before `-isystem`; a header found under an include folder takes, in `__FILE__`, that folder's
+spelling from the root, as clang run from the root names it. `include_files` is refused by name:
+the preprocessor reads no forced include.
+
+## 3. In process and the child {#in-process}
 
 `pipeline.das`'s `convert` and `convert_program` take `dumper` (`"a"` by default): `"c"` builds each
 unit with Dumper C in place of `dump_tu`, and every step after the dump (the C-IR written, read back
 and rewritten, emitted, compile-checked) is the same. The frontend's modules require dasFlex,
-which the converter does not load, so the pipeline runs Dumper C in a child daslang that loads it,
-and dasBison too when `fetch/dasBison` exists, so a tree that never fetched it runs the child as
-before (`dumper_c_child`, `dumper_c_module_args`): `dumper_c_main.das` writes the unit's C-IR text to
-`<out_dir>/<stem>.dumper_c.cir.json`, which the pipeline reads back, or prints why it failed. No
-module the converter requires requires `frontend/`. `main.das`'s `--dumper a|c` sets it, any other
-value a usage error (exit 2), and the suites' runner passes its own `--dumper` on
+which the converter's hosts (`main.das`, the tiers, the ports, the web bundle) do not load, so no
+module the converter requires requires `frontend/`, and Dumper C reaches the pipeline two ways:
+`in_process`, a `DumperCFn` a host that loads dasFlex passes (`@@dumper_c_tu`), runs it in the
+converter's process with no clang version check and no child; without it, the pipeline runs Dumper
+C in a child daslang that loads dasFlex, and dasBison too when `fetch/dasBison` exists
+(`dumper_c_child`, `dumper_c_module_args`). `dumper_c_main.das`, the child, is a command line over
+`dumper_c_tu`: the sidecar's inputs as `--define`, `--include-dir` and `--include-file` options
+(`dumper_c_input_args`), the unit's C-IR text written to `<out_dir>/<stem>.dumper_c.cir.json`, which
+the pipeline reads back, or why it failed printed. `main.das`'s `--dumper a|c` sets `dumper`, any
+other value a usage error (exit 2), and the suites' runner passes its own `--dumper` on
 (`suites/ARCHITECTURE.md`).
+
+Dumper C's closure, `dumper_c.das` and every file it requires, requires neither `cbind` nor
+`dumper_a` and starts no process; `REVIEW.das` reads its `require` lines transitively from
+`dumper_c.das` and holds it so.
