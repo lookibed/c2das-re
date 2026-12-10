@@ -413,3 +413,31 @@ def test_store_record_cond(t : T?) {
     prints_native(t, res.das_path, work_root, native.output)
     rmdir_rec(work_root)
 }
+
+[test]
+def test_store_local_target(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_store_local_target", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/store_local_target.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    t |> equal(native.output, "parser 4 1\nlocal 1 1 3 5 5\nheld 1 13 0 12 0 14 15\nmacro 16 1\n")
+    for (dumper in ["a", "c"]) {
+        let dumper_root = path_join(work_root, dumper)
+        let res <- convert("{FIXTURES}/store_local_target.c", path_join(dumper_root, "out"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+        t |> equal(res.error, "", dumper)
+        let das_text = res.das_text
+        t |> run("Dumper {dumper}: a target whose address needs only a never-addressed local, a parameter or a macro def's parameter holds no right side") @(t : T?) {
+            for (kept in ["    p.f = store_local_target__g1(p.f)\n", "    pp.f = store_local_target__g1(pp.f)\n", "    p.a.b = store_local_target__g3(p)\n", "    s.f = store_local_target__g4(addr(x))\n", "    p.n = store_local_target__g5()\n", "    b.buffer = store_local_target__grow(b.buffer, uint64(n))\n"]) {
+                t |> equal(das_text |> contains(kept), true, kept)
+            }
+        }
+        t |> run("Dumper {dumper}: a target loading a pointer or an index from memory, a global's, or an addressed local's holds the call first") @(t : T?) {
+            for (held in ["    qp.p.f = _t", "    store_local_target__a[store_local_target__gi] = _t", "    store_local_target__gp.f = _t", "    p.arr[p.n] = _t", "    ap.arr[1] = _t"]) {
+                t |> equal(das_text |> contains(held), true, held)
+            }
+        }
+        prints_native(t, res.das_path, dumper_root, native.output)
+    }
+    rmdir_rec(work_root)
+}

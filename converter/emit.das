@@ -1378,6 +1378,20 @@ def private assignment_line(var em : Emitter; tu : CirTu; x : CirExpr; loc : Cir
     return text
 }
 
+// whether operand `o` is, under casts, a copy of a folded macro's argument (`seed_parameters`) while
+// its `[c_macro]` def body is spelled: there it is the def's parameter, a local of its own that
+// nothing the right side does can change, whatever the site's argument (`&sp.buff`, `ls->buff`)
+def private fold_parameter(em : Emitter; o : CirExpr const?) : bool {
+    var at = o
+    while (at != null) {
+        if (key_exists(em.fold_seeds, intptr(at))) {
+            return true
+        }
+        at = at.e == "cast" ? at.a : null
+    }
+    return false
+}
+
 // assignment `x` evaluated in clang's order: a scalar store's right side first, then its target's
 // operands (`i1()[pa()] = i2()`, `a[g] = setg()`, `pa()[i1()] += pb()[i2()]`), so the right side is
 // held in a temporary ahead of the target's pins and hoists when their order shows (`store_order_shows`);
@@ -1407,9 +1421,13 @@ def private hold_right(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc; 
 // acts, shows: the right side's effects may change the operand, or the operand's effects may change
 // what the right side reads. A read, a step or an assignment of a local `unaddressed_local` names
 // that the other side does not write does not show, and neither does a volatile read the right side
-// reads again (`*vbp = *vbp + y`: C makes both loads in either order); a store's target variable
-// itself is no operand (`target_operands`): das reads it after the right side on every tier
+// reads again (`*vbp = *vbp + y`: C makes both loads in either order), nor a `[c_macro]` def's
+// parameter (`fold_parameter`); a store's target variable itself is no operand (`target_operands`):
+// das reads it after the right side on every tier
 def private store_order_shows(em : Emitter; tu : CirTu; o, right : CirExpr const?) : bool {
+    if (fold_parameter(em, o)) {
+        return false
+    }
     var inscope right_writes, operand_writes : table<string>
     let changed = local_writes(em, right, right_writes) ? names_any(o, right_writes) : !unchanged_by(em, tu, o, right) && !local_step(em, tu, o, right)
     let changes = acts(o) && (local_writes(em, o, operand_writes) ? names_any(right, operand_writes) : !unchanged_by(em, tu, right, o))
