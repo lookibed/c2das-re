@@ -37,12 +37,12 @@ let private HEADER = "daslib/c_api_header.das"
 
 def private source(rel : string) : string => fread(path_join(get_das_root(), rel))
 
-// the end (the closing quote's index) of the das string literal opened at `at`, interpolations whole
-def private literal_end(src : string; at : int) : int {
+// the end (the closing quote's index) of the das string literal opened at `at` of `d`, interpolations whole
+def private literal_end(d : array<uint8> const# implicit; at : int) : int {
     var depth = 0
     var i = at + 1
-    while (i < length(src)) {
-        let c = character_at(src, i)
+    while (i < length(d)) {
+        let c = int(d[i])
         if (c == '\\') {
             i += 2
             continue
@@ -62,29 +62,30 @@ def private literal_end(src : string; at : int) : int {
 // the literals of `src`: all of them, or those passed as `write`'s second argument, or after `key`
 def private literals(src : string; key : string = "") : array<string> {
     var out : array<string>
-    var i = 0
-    while (i < length(src)) {
-        let c = character_at(src, i)
-        if (c == '"') {
-            let e = literal_end(src, i)
-            if (empty(key) || ends_with(strip_right(slice(src, max(0, i - 60), i)), key) || (key == "write(" && write_argument(src, i))) {
-                out |> push(slice(src, i + 1, e))
+    peek_data(src) $(d) {
+        var i = 0
+        while (i < length(d)) {
+            let c = int(d[i])
+            if (c == '"') {
+                let e = literal_end(d, i)
+                if (empty(key) || ends_with(strip_right(slice(d, max(0, i - 60), i)), key) || (key == "write(" && write_argument(slice(d, max(0, i - 60), i)))) {
+                    out |> push(slice(d, i + 1, min(e, length(d))))
+                }
+                i = e + 1
+            } elif (c == '/' && i + 1 < length(d) && int(d[i + 1]) == '/') {
+                let nl = find(d, "\n", i)
+                i = nl < 0 ? length(d) : nl
+            } else {
+                i++
             }
-            i = e + 1
-        } elif (c == '/' && i + 1 < length(src) && character_at(src, i + 1) == '/') {
-            let nl = find(src, "\n", i)
-            i = nl < 0 ? length(src) : nl
-        } else {
-            i++
         }
     }
     return <- out
 }
 
-// whether the literal at `at` is `write(<target>, "..")`'s text: the last `write(` before it, its
-// target's parentheses balanced, a comma and no quote between
-def private write_argument(src : string; at : int) : bool {
-    let window = slice(src, max(0, at - 60), at)
+// whether a literal after `window`, the text just before it, is `write(<target>, "..")`'s text: the
+// last `write(` in it, its target's parentheses balanced, a comma and no quote between
+def private write_argument(window : string) : bool {
     var open = -1
     var next = find(window, "write(")
     while (next >= 0) {
@@ -94,77 +95,91 @@ def private write_argument(src : string; at : int) : bool {
     if (open < 0) {
         return false
     }
-    let between = slice(window, open + 6)
+    var balanced = true
     var depth = 0
-    for (i in range(length(between))) {
-        let ch = character_at(between, i)
-        depth += ch == '(' ? 1 : ch == ')' ? -1 : 0
-        if (depth < 0 || ch == '"') {
-            return false
-        }
-    }
-    return depth == 0 && find(between, ",") >= 0
-}
-
-// `lit` without its interpolations `{..}`, escapes skipped while scanning
-def private drop_interpolations(lit : string) : string {
-    var out = ""
-    var depth = 0
-    var i = 0
-    while (i < length(lit)) {
-        let c = character_at(lit, i)
-        if (c == '\\' && i + 1 < length(lit)) {
-            if (depth == 0) {
-                out += slice(lit, i, i + 2)
+    peek_data(window) $(d) {
+        for (i in range(open + 6, length(d))) {
+            let ch = int(d[i])
+            depth += ch == '(' ? 1 : ch == ')' ? -1 : 0
+            if (depth < 0 || ch == '"') {
+                balanced = false
+                break
             }
-            i += 2
-            continue
         }
-        if (c == '{') {
-            depth++
-        } elif (c == '}' && depth > 0) {
-            depth--
-            out += INTERPOLATION_MARK
-        } elif (depth == 0) {
-            out += to_char(c)
-        }
-        i++
     }
-    return out
+    return balanced && depth == 0 && find(window, ",", open + 6) >= 0
 }
 
-// `text` without its parts matched by `open` .. `close`, each replaced by a space
-def private cut(text, open, close : string) : string {
-    var out = text
-    var at = find(out, open)
-    while (at >= 0) {
-        let e = find(out, close, at + length(open))
-        out = slice(out, 0, at) + " " + (e < 0 ? "" : slice(out, e + length(close)))
-        at = find(out, open)
+// `lit` without its interpolations `{..}`, each leaving `INTERPOLATION_MARK`, escapes skipped while scanning
+def private drop_interpolations(lit : string) : string {
+    return build_string() $(w) {
+        peek_data(lit) $(d) {
+            var depth = 0
+            var i = 0
+            while (i < length(d)) {
+                let c = int(d[i])
+                if (c == '\\' && i + 1 < length(d)) {
+                    if (depth == 0) {
+                        w |> write(slice(d, i, i + 2))
+                    }
+                    i += 2
+                    continue
+                }
+                if (c == '{') {
+                    depth++
+                } elif (c == '}' && depth > 0) {
+                    depth--
+                    w |> write(INTERPOLATION_MARK)
+                } elif (depth == 0) {
+                    w |> write_char(c)
+                }
+                i++
+            }
+        }
     }
-    return out
+}
+
+// `text` without its parts matched by `open` .. `close` (an unclosed one to the end), each replaced by a space
+def private cut(text, open, close : string) : string {
+    return build_string() $(w) {
+        peek_data(text) $(d) {
+            var pos = 0
+            var at = find(d, open, 0)
+            while (at >= 0) {
+                w |> write(slice(d, pos, at))
+                w |> write(" ")
+                let e = find(d, close, at + length(open))
+                pos = e < 0 ? length(d) : e + length(close)
+                at = e < 0 ? -1 : find(d, open, pos)
+            }
+            w |> write(slice(d, pos, length(d)))
+        }
+    }
 }
 
 // the bare identifiers of one literal's text under the rule in the module comment
 def private identifiers_of(lit : string; var into : table<string>) {
     var text = cut(drop_interpolations(lit), "\\\"", "\\\"")
     text = replace(replace(replace(replace(text, "\\n", " "), "\\t", " "), "\\\{", "\{"), "\\\}", "\}")
-    text = cut(cut(cut(text, "/*", "*/"), "DAS_COMMENT(", ")"), "//", "\n")
-    var word = ""
-    var before = ""
-    let padded = text + " "
-    for (i in range(length(padded))) {
-        let ch = character_at(padded, i)
-        if (is_alnum(ch) || ch == '_') {
-            word += to_char(ch)
-            continue
+    text = cut(cut(cut(text, "/*", "*/"), "DAS_COMMENT(", ")"), "//", "\n") + " "
+    peek_data(text) $(d) {
+        var start = -1
+        var gap_from = 0
+        for (i in range(length(d))) {
+            let ch = int(d[i])
+            let in_word = is_alnum(ch) || ch == '_'
+            if (in_word && start < 0) {
+                start = i
+            } elif (!in_word && start >= 0) {
+                let word = slice(d, start, i)
+                let prev = strip(slice(d, gap_from, start))
+                if (!is_number(first_character(word)) && !(word |> starts_with("__")) && find(word, INTERPOLATION_MARK) < 0 && !key_exists(CXX_KEYWORDS, word) && !(prev |> ends_with(".") || prev |> ends_with("->") || prev |> ends_with("::"))) {
+                    into |> insert(word)
+                }
+                gap_from = i
+                start = -1
+            }
         }
-        let prev = strip(before)
-        if (!empty(word) && !is_number(character_at(word, 0)) && !(word |> starts_with("__")) && find(word, INTERPOLATION_MARK) < 0 && !key_exists(CXX_KEYWORDS, word) && !(prev |> ends_with(".") || prev |> ends_with("->") || prev |> ends_with("::"))) {
-            into |> insert(word)
-        }
-        before = empty(word) ? before + to_char(ch) : to_char(ch)
-        word = ""
     }
 }
 
@@ -214,11 +229,13 @@ def type_identifiers : table<string> {
     var ids : table<string>
     let cpp = source(CPP)
     let names = body(cpp, "def private type_cpp_names")
-    for (ty in EMITTED_SCALARS) {
-        let at = find(names, "Type.{ty} =>")
-        if (at >= 0) {
-            for (lit in literals(slice(names, at, find(names, "\n", at)), "cpp =")) {
-                identifiers_of(lit, ids)
+    peek_data(names) $(d) {
+        for (ty in EMITTED_SCALARS) {
+            let at = find(d, "Type.{ty} =>", 0)
+            if (at >= 0) {
+                for (lit in literals(slice(d, at, find(d, "\n", at)), "cpp =")) {
+                    identifiers_of(lit, ids)
+                }
             }
         }
     }
@@ -244,7 +261,7 @@ def module_identifiers : table<string> {
         }
     }
     for (lit in literals(fread("converter/emit.das"))) {
-        if (!empty(lit) && is_alpha(character_at(lit, 0)) && get_module(lit) != null) {
+        if (!empty(lit) && is_alpha(first_character(lit)) && get_module(lit) != null) {
             ids |> insert(lit)
         }
     }
