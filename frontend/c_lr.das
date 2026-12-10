@@ -3401,6 +3401,11 @@ def private old_style_next(var lx : CLrLexer; t : int) : bool {
         lx.decl_floor = t
         return false
     }
+    if (k == int(CTok.LBRACE)) {
+        lx.tok = CLrToken(kind = k, line = lx.cp.unit.toks[t].line, col = lx.cp.unit.toks[t].col, index = t, node = -1)
+        lx.cp.pos = t + 1
+        return true
+    }
     var listed = lx.cp.ast.nodes[lx.kr_f].b
     while (listed >= 0 && lx.cp.ast.nodes[listed].b >= 0) {
         listed = lx.cp.ast.nodes[listed].next
@@ -3408,26 +3413,36 @@ def private old_style_next(var lx : CLrLexer; t : int) : bool {
     lx.cp.body_at = lx.cp.last
     if (listed >= 0) {
         let name = c_symbol_text(lx.cp.unit, lx.cp.ast.nodes[listed].a)
-        if (k == int(CTok.UNKNOWN)) {
-            stop_at(lx, lx.cp.ast.nodes[listed].tok, "parameter '{name}' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int", false)
-        } else {
-            fail_at(lx, t, "a declaration of parameter '{name}'", "")
-        }
-        return true
-    } elif (k == int(CTok.UNKNOWN)) {
+        stop_at(lx, lx.cp.ast.nodes[listed].tok, "parameter '{name}' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int", false)
+    } else {
         stop_at(lx, t, FN_BODY, false)
-        return true
-    }
-    let f = lx.kr_f
-    lx.kr_f = -1
-    lx.kr_at = -1
-    lx.tok = CLrToken(kind = k, line = lx.cp.unit.toks[t].line, col = lx.cp.unit.toks[t].col, index = t, node = -1)
-    lx.cp.pos = t + 1
-    if (!definition_open(lx, f)) {
-        lx.failed = true
-        lx.err = lx.cp.err
     }
     return true
+}
+
+// every name of function declarator `f`'s identifier list typed by its declaration list; false with the RD
+// parser's error at the body's `{`, the held token
+def private listed_typed(var lx : CLrLexer; f : int) : bool {
+    var listed = lx.cp.ast.nodes[f].b
+    while (listed >= 0 && lx.cp.ast.nodes[listed].b >= 0) {
+        listed = lx.cp.ast.nodes[listed].next
+    }
+    return true if (listed < 0)
+    lx.cp.body_at = lx.cp.last
+    c_lr_fail(lx.cp, lx.tok.index, "expected a declaration of parameter '{c_symbol_text(lx.cp.unit, lx.cp.ast.nodes[listed].a)}', got '\{'")
+    return false
+}
+
+//! The body of the old-style definition whose declaration list was read, opened at its `{` - the lookahead of
+//! the grammar's empty `kr_open` before the body, before the body's first token is scanned (`definition_open`);
+//! false with the RD parser's error.
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions")]
+def c_lr_kr_open(var lx : CLrLexer) : bool {
+    let f = lx.kr_f
+    return false if (!listed_typed(lx, f))
+    lx.kr_f = -1
+    lx.kr_at = -1
+    return definition_open(lx, f)
 }
 
 //! true with the RD parser's error when the end of input `t` follows a name an old-style
@@ -3500,18 +3515,7 @@ def c_lr_name_token(cp : CParser; d : int) : int {
 [arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions")]
 def private definition_open(var lx : CLrLexer; f : int) : bool {
     let brace = lx.tok.index
-    if (lx.cp.ast.nodes[f].op == 2) {
-        var listed = lx.cp.ast.nodes[f].b
-        while (listed >= 0 && lx.cp.ast.nodes[listed].b >= 0) {
-            listed = lx.cp.ast.nodes[listed].next
-        }
-        if (listed >= 0) {
-            lx.cp.body_at = lx.cp.last
-            c_lr_fail(lx.cp, brace, "expected a declaration of parameter '{c_symbol_text(lx.cp.unit, lx.cp.ast.nodes[listed].a)}', got '\{'")
-            return false
-        }
-    }
-    return false if (!unbound_stars(lx.cp, f))
+    return false if ((lx.cp.ast.nodes[f].op == 2 && !listed_typed(lx, f)) || !unbound_stars(lx.cp, f))
     c_parameters_declare(lx.cp, f)
     lx.cp.body_at = brace
     return false if (!enter_at(lx, brace))

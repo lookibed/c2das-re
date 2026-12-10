@@ -1058,7 +1058,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         p.lexer.decl_specs |> pop()
         return -1
     }
-    rule("declaration", "untyped_head decl_head old_decls compound") <| $(s : int4; n : int; l : int2; body : int) : int {
+    rule("declaration", "untyped_head decl_head old_decls kr_open compound") <| $(s : int4; n : int; l : int2; k : int; body : int) : int {
         p.lexer.decl_specs |> pop()
         return -1
     }
@@ -1097,13 +1097,13 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         p.lexer.decl_specs |> pop()
         return c_lr_definition(p.lexer.cp, c_lr_pack_start(p.lexer.cp, s.w, p.lexer.decl_floor), 0, s.x, n, body)
     }
-    rule("declaration", "dspecs decl_head old_decls compound") <| $(s : int4; n : int; l : int2; body : int) : int {
+    rule("declaration", "dspecs decl_head old_decls kr_open compound") <| $(s : int4; n : int; l : int2; k : int; body : int) : int {
         p.lexer.decl_specs |> pop()
         let d = c_lr_definition(p.lexer.cp, c_lr_pack_start(p.lexer.cp, s.w, p.lexer.decl_floor), 0, s.x, n, body)
         p.lexer.cp.ast.nodes[d].c = l.x
         return d
     }
-    rule("declaration", "extensions dspecs decl_head old_decls compound") <| $(e : CLrToken; s : int4; n : int; l : int2; body : int) : int {
+    rule("declaration", "extensions dspecs decl_head old_decls kr_open compound") <| $(e : CLrToken; s : int4; n : int; l : int2; k : int; body : int) : int {
         p.lexer.decl_specs |> pop()
         let d = c_lr_definition(p.lexer.cp, e.index, 1, s.x, n, body)
         p.lexer.cp.ast.nodes[d].c = l.x
@@ -1118,6 +1118,12 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         p.lexer.decl_specs |> pop()
         bison_refuse(p, p.lexer.cp.err)
         return -1
+    }
+    rule("kr_open", "") <| $() : int {
+        if (!c_lr_kr_open(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return 0
     }
     rule("old_decls", "old_decl") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
     rule("old_decls", "old_decls old_decl") <| $(l : int2; n : int) => c_lr_append(p.lexer.cp, l, n)

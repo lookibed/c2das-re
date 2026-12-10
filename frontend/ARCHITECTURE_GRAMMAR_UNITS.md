@@ -57,8 +57,9 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   declarator is no definition. Each list declarator types its name in the identifier list once
   (`old_style_declarator`) and binds it in the parameter scope; its array checks are a parameter's
   (`c_lr_dtor_context`). With the list's last `;` scanned, `old_style_next` reads the next token:
-  `{` checks that every name of the identifier list is typed and opens the body (`definition_open`
-  at the scan), a bad byte is clang's implicit-int error or `expected function body after
+  `{` is handed on, and the grammar's empty `kr_open` before the body, reduced with that `{` held, checks that
+  every name of the identifier list is typed (`listed_typed`) and opens the body (`c_lr_kr_open`,
+  `definition_open`, as a prototype definition's `decl_head` action does at its `{`), a bad byte is clang's implicit-int error or `expected function body after
   function declarator`, any other token starts the next old-style declaration.
 
 On an error the scopes left open close (`c_lr_close_scopes`): a body's block and parameter scope
