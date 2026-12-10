@@ -154,12 +154,13 @@ def read_features(path : string; var error : string&) : PpFeatures {
     return <- parse_features(fread(path), path, error)
 }
 
-//! The target facts the predefined entries state (`parse_define`'s); an entry missing leaves the
-//! default, the x86-64 Linux one with a signed `char`.
-def pp_eval_target(predefines : array<string>) : PpEvalTarget {
+//! The target facts the first `count` predefined entries state (`parse_define`'s; -1: every entry);
+//! an entry missing leaves the default, the x86-64 Linux one with a signed `char`.
+def pp_eval_target(predefines : array<string>; count : int = -1) : PpEvalTarget {
     var target = PpEvalTarget(wchar_width = 32, int_width = 32)
     var parsed : Define
-    for (entry in predefines) {
+    for (at in range(count < 0 || count > length(predefines) ? length(predefines) : count)) {
+        let entry = predefines[at]
         if (!parse_define(entry, parsed)) {
             continue
         }

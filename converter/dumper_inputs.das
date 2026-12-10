@@ -6,6 +6,7 @@ module dumper_inputs public
 require strings
 require daslib/strings_boost
 require daslib/fio
+require daslib/cmp
 require cir
 require ../frontend/c_defines.das
 
@@ -102,6 +103,27 @@ def file_macro_map(c_path, root, program_dir : string) : array<tuple<from : stri
     if (!empty(dir_name(c_path)) && !empty(folder)) {
         map |> push((from = "{trim_suffix(dir_name(c_path), "/")}/", to = "{trim_suffix(folder, "/")}/"))
     }
+    return <- map
+}
+
+//! `file_macro_map` of the main file `c_path` with a prefix for each sidecar include folder of
+//! `include_dirs` as the preprocessor searches it (its given spelling, `/`-ended) to its spelling
+//! from the root `root` (`from_root`), the spelling clang run from the root with `-I<that>` gives
+//! `__FILE__`; the main file's own entry first, then the prefixes the longest first, so a header is
+//! named by the deepest folder that holds it, as Dumper A names a file by its longest prefix.
+[arch(at="ARCHITECTURE_DUMPER_C.md#inputs")]
+def program_macro_map(c_path, root, program_dir : string; include_dirs : array<string>) : array<tuple<from : string; to : string>> {
+    var map <- file_macro_map(c_path, root, program_dir)
+    map |> reserve(length(map) + length(include_dirs))
+    for (dir in include_dirs) {
+        map |> push((from = "{trim_suffix(dir, "/")}/", to = "{trim_suffix(from_root(dir, root, program_dir), "/")}/"))
+    }
+    // the whole-name entry of the main file stays first; the prefixes after it, the longest first
+    let first = !empty(map) && !ends_with(map[0].from, "/") ? 1 : 0
+    var inscope prefixes <- [for (at in range(first, length(map))); map[at]]
+    sort(prefixes) <| cmp_by(-length(_.from))
+    map |> resize(first)
+    map |> push_from(prefixes)
     return <- map
 }
 

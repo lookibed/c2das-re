@@ -319,12 +319,14 @@ def private reset(var unit : CUnit) {
     flex_symbols_detach(unit.pp.lx.flex.syms)
     var syms <- unit.pp.lx.flex.syms
     var file_macro_map <- unit.pp.file_macro_map
+    let target_entries = unit.pp.target_entries
     unsafe {
         delete unit.pp
     }
     unit.pp <- Preprocessor()
     unit.pp.lx.flex.syms <- syms
     unit.pp.file_macro_map <- file_macro_map
+    unit.pp.target_entries = target_entries
     unit.err = ""
     unit.err_at = -1
     unit.toks |> clear()

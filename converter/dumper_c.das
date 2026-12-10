@@ -16,14 +16,6 @@ require ../frontend/c_defines.das
 //! built over its tokens by the frontend's clang-free parser and builder, `frontend/c_ir.das`, which
 //! place each node by its own tokens. No clang runs.
 
-// the include folder `dir` as the preprocessor searches it: canonical, or as given when it does
-// not exist, which the search then passes over as clang's does
-[arch(at="ARCHITECTURE_DUMPER_C.md#inputs")]
-def private searched_folder(dir : string) : string {
-    let full = get_full_file_name(dir)
-    return empty(full) ? dir : full
-}
-
 //! Dumper C's C-IR of `c_path` under `target` into `tu`: the frontend's preprocessor over the file
 //! (the predefined-macro and feature tables of `target`, the own headers' folder searched), then
 //! the parser and the builder, which leaves out the declarations of files outside the program root
@@ -50,13 +42,11 @@ def dumper_c_tu(c_path : string; target : CirTarget; clang : string; inputs : Du
         return
     }
     var p = new CParser
+    p.unit.pp.target_entries = length(predefines) - length(inputs.defines)
     let spelled_root = empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root
-    p.unit.pp.file_macro_map <- file_macro_map(c_path, spelled_root, program_dir)
-    var search <- [for (dir in inputs.include_dirs); searched_folder(dir)]
-    p.unit.pp.file_macro_map |> reserve(length(p.unit.pp.file_macro_map) + length(search))
-    for (dir, full in inputs.include_dirs, search) {
-        p.unit.pp.file_macro_map |> push((from = "{full}/", to = "{trim_suffix(from_root(dir, spelled_root, program_dir), "/")}/"))
-    }
+    p.unit.pp.file_macro_map <- program_macro_map(c_path, spelled_root, program_dir, inputs.include_dirs)
+    // each include folder searched as the sidecar spells it, as Dumper A gives clang and names its files
+    var search := inputs.include_dirs
     search |> push(headers)
     var provider = new PpFioProvider()
     c_parser_open_source(*p, provider, c_path, predefines, search, is_msvc(target), -1l, features_path(is_msvc(target) ? "msvc" : "linux"), length(search) - 1)

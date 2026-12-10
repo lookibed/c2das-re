@@ -31,11 +31,16 @@ Dumper A: `DumpInputs` (the sidecar's `defines`, `include_dirs`, `include_files`
 `dumper_a.das` requires it publicly; `dumper_c.das` requires it in place of `dumper_a.das`.
 
 Dumper C appends the sidecar's `defines` to the table's entries, as Dumper A's `-D` flags follow
-the table's, and searches the `include_dirs` (canonical, one that does not exist as given, which
-the search passes over) before the own headers, which stay the one system folder, as `-I` folders
-come before `-isystem`; a header found under an include folder takes, in `__FILE__`, that folder's
-spelling from the root, as clang run from the root names it. `include_files` is refused by name:
-the preprocessor reads no forced include.
+the table's; the preprocessor's `#if` evaluator reads its target facts (`pp_eval_target`:
+`__CHAR_UNSIGNED__`, `__WCHAR_UNSIGNED__`, `__WCHAR_WIDTH__`, `__INT_WIDTH__`, `_M_X64`, `_M_IX86`,
+`_M_ARM64`) from the table's entries alone (`target_entries`), as clang takes them from the target
+and a `-D` defines only the macro. It searches the `include_dirs` as the sidecar spells them, as
+Dumper A gives them clang, before the own headers, which stay the one system folder, as `-I`
+folders come before `-isystem`; a header's file name is the folder's spelling and the header's,
+as clang names it. `program_macro_map` gives `__FILE__` each include folder's spelling from the
+root, as clang run from the root prints it, a header named by the longest folder prefix that holds
+it, as Dumper A names a file. `include_files` is refused by name: the preprocessor reads no forced
+include.
 
 ## 3. In process and the child {#in-process}
 
