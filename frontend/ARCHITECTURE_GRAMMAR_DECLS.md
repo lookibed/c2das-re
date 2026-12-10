@@ -89,7 +89,8 @@ and the grammar's `ndirect ( idlist )` action closes it (`c_lr_idlist_close`, co
 `on_error` words it as the RD parser does (`a parameter name`, `ARCHITECTURE_GRAMMAR.md#c-lr-errors`). A parameter list's prototype scope and nesting level are the
 grammar's `popen` - empty, after the `(`, absent before `)` - run with the list's first token held,
 refusing past the bound at that token as the RD parser does. A list that ran it is closed by its function
-declarator's action (`c_lr_function`, in the consistent state after the `)`), an empty `()` by the scan. These
+declarator's action (`c_lr_function`, in the consistent state after the `)`), an empty `()` by the scan; a group
+by its `D_PAREN` action (`c_lr_group`) the same way. These
 choices add no conflict.
 
 A name is bound where `declaration` binds it, right after its init-declarator: the `decl_head`

@@ -1420,10 +1420,10 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
     } elif (k == int(CTok.LPAREN)) {
         lx.nest[last].direct = false
         return open_params(lx, t, either)
-    } elif (k == int(CTok.RPAREN) && (top.kind == CLrNest.DECL_PAREN || (top.kind == CLrNest.PARAMS && !top.scoped))) {
+    } elif (k == int(CTok.RPAREN) && top.kind == CLrNest.PARAMS && !top.scoped) {
         close_declarator(lx)
         return k
-    } elif (k == int(CTok.RPAREN) && top.kind == CLrNest.PARAMS) {
+    } elif (k == int(CTok.RPAREN) && (top.kind == CLrNest.PARAMS || top.kind == CLrNest.DECL_PAREN)) {
         return k
     } elif (k == int(CTok.COMMA) && top.kind == CLrNest.PARAMS) {
         lx.nest[last] = CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = t + 1, count = top.count + 1, scoped = true)
@@ -3182,6 +3182,17 @@ def c_lr_array(var cp : CParser; at, inner : int; a : int4) : int {
         cp.open_nodes[n] = true
     }
     return n
+}
+
+//! A nested declarator's group over `d` at its `(`, token `at`, with the attributes `attrs` after the `(`, as its
+//! `)` reduces it - in the consistent state after the `)`: its bracket closed, the declarator under it read as
+//! after a direct declarator, its level left.
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
+def c_lr_group(var lx : CLrLexer; at, d, attrs : int) : int {
+    if (!empty(lx.nest) && lx.nest[length(lx.nest) - 1].kind == CLrNest.DECL_PAREN) {
+        close_declarator(lx)
+    }
+    return c_lr_leave(lx.cp, c_lr_node(lx.cp, CNode.D_PAREN, at, 0, d, attrs))
 }
 
 //! A function declarator over `inner` at token `at` with its parameter list `params`, `op` 1 when
