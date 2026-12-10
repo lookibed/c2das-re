@@ -793,12 +793,18 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("record_head", "UNION") <| $(t : CLrToken) => int4(t.index, -1, -1, -1)
     rule("record_head", "STRUCT tag_attrs") <| $(t : CLrToken; a : int2) => int4(t.index, a.x, a.y, -1)
     rule("record_head", "UNION tag_attrs") <| $(t : CLrToken; a : int2) => int4(t.index, a.x, a.y, -1)
-    rule("record_named", "record_head TAG_NAME") <| $(h : int4; n : CLrToken) : int4 {
+    rule("record_named", "record_head IDENTIFIER") <| $(h : int4; n : CLrToken) : int4 {
+        return int4(h.x, h.y, h.z, p.lexer.cp.unit.toks[n.index].sym)
+    }
+    rule("record_named", "record_head TYPEDEF_NAME") <| $(h : int4; n : CLrToken) : int4 {
         return int4(h.x, h.y, h.z, p.lexer.cp.unit.toks[n.index].sym)
     }
     rule("enum_head", "ENUM") <| $(t : CLrToken) => int4(t.index, -1, -1, -1)
     rule("enum_head", "ENUM tag_attrs") <| $(t : CLrToken; a : int2) => int4(t.index, a.x, a.y, -1)
-    rule("enum_named", "enum_head TAG_NAME") <| $(h : int4; n : CLrToken) : int4 {
+    rule("enum_named", "enum_head IDENTIFIER") <| $(h : int4; n : CLrToken) : int4 {
+        return int4(h.x, h.y, h.z, p.lexer.cp.unit.toks[n.index].sym)
+    }
+    rule("enum_named", "enum_head TYPEDEF_NAME") <| $(h : int4; n : CLrToken) : int4 {
         return int4(h.x, h.y, h.z, p.lexer.cp.unit.toks[n.index].sym)
     }
     rule("tag_attrs", "TAG_ATTRIBUTE") <| $(t : CLrToken) => c_lr_append(p.lexer.cp, int2(-1, -1), t.node)

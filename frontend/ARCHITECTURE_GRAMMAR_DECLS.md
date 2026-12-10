@@ -115,8 +115,8 @@ starts an initializer item is one `EMBED` terminal holding its items, read as `e
 A tag specifier's keyword among the specifiers marks the bracket (`CLrBracket.tag`); its next
 tokens are read by `tag_token` as `tag_specifier` reads them: attributes right after the keyword and
 after the body are `TAG_ATTRIBUTE` (their own terminal, so the grammar never weighs them against a
-specifier's `ATTRIBUTE`), any identifier after the keyword is the tag (`TAG_NAME`, typedef name or
-not), a `{` is the body's - its level and its bracket opened by the grammar's `record_open` / `enum_open`
+specifier's `ATTRIBUTE`), any identifier after the keyword is the tag (`IDENTIFIER` or `TYPEDEF_NAME`
+by the scope table, `record_named` / `enum_named` taking either), a `{` is the body's - its level and its bracket opened by the grammar's `record_open` / `enum_open`
 action (`c_lr_body_open`) in the consistent state right after the `{`, before the body's first token is scanned - and
 its errors - neither tag nor body, an anonymous
 record before a bad byte, a bad byte after the body - stand at the RD parser's places. Any other

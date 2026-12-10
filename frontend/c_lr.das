@@ -113,7 +113,6 @@ enum CLrTok {
     ALIGNAS = 373
     TYPEOF = 378
     EMBED = 414
-    TAG_NAME = 415
     TAG_ATTRIBUTE = 416
     END_RPAREN = 417
     END_OPERAND = 418
@@ -2667,7 +2666,8 @@ def private members_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : 
 
 //! The token `t` of kind `k` in the tag specifier the top bracket reads, as the RD parser's
 //! `tag_specifier` reads it: attributes after the keyword (`TAG_ATTRIBUTE`), any identifier as the
-//! tag (`TAG_NAME`), a body's `{` with one level, the attributes after the body; false when the
+//! tag (its class by the scope table, the grammar taking either), a body's `{` (its level and bracket
+//! the grammar's `c_lr_body_open`), the attributes after the body; false when the
 //! specifier ends before `t`, true with `stopped` at the RD parser's error.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-tags")]
 def private tag_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool {
@@ -2686,7 +2686,7 @@ def private tag_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool
         return emit(lx, t, int(CLrTok.TAG_ATTRIBUTE), n)
     } elif (k == int(CTok.IDENTIFIER) && tag == 1) {
         lx.nest[last].tag = 2
-        return emit(lx, t, int(CLrTok.TAG_NAME))
+        return emit(lx, t, c_lr_word(lx, t))
     } elif (k == int(CTok.LBRACE) && tag != 3) {
         lx.nest[last].tag = 3
         return emit(lx, t, k)
