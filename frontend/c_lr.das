@@ -2982,15 +2982,42 @@ def private identifier_words(lx : CLrLexer; names : table<string; bool>; idx : i
     return (what = what, clang = clang)
 }
 
-// the RD parser's words for a token refused where a named declarator must start (`start_token` hands it on); empty
-// elsewhere
-def private declarator_start_words(lx : CLrLexer) : tuple<what : string; clang : string> {
-    return (what = "", clang = "") if (empty(lx.nest))
-    let top = lx.nest[length(lx.nest) - 1]
-    let starts = (top.kind == CLrNest.DECL && top.part == CLrItem.DECLARATOR) || top.kind == CLrNest.DECL_PAREN
-    return (what = "", clang = "") if (!starts || top.direct || top.either)
+// the kernel items of the state at depth `d` of `states`, 0 the top, in words; empty past the bottom
+def private kernel_at(states : array<int>; d : int) : array<string> {
+    let i = length(states) - 1 - d
+    return <- i >= 0 ? invoke(c_lr_state_kernel, states[i]) : array<string>()
+}
+
+// the symbol right after a kernel item's dot; "" at a final dot
+def private after_dot(item : string) : string {
+    let at = find(item, " . ")
+    return "" if (at < 0)
+    let rest = slice(item, at + 3)
+    let space = find(rest, " ")
+    return space < 0 ? rest : slice(rest, 0, space)
+}
+
+// a kernel item of the state at depth `d` of `states` has its dot before one of `symbols`, or is `final`
+def private kernel_names(states : array<int>; d : int; symbols : array<string>; final : string = "") : bool {
+    for (item in kernel_at(states, d)) {
+        return true if (item == final || has_value(symbols, after_dot(item)))
+    }
+    return false
+}
+
+// the RD parser's words for a token refused where a named declarator must start - the top state, read or after
+// the reduces taken on the token, waits for one; empty elsewhere (`#c-lr-errors`)
+def private declarator_start_words(lx : CLrLexer; r : BisonRefusal) : tuple<what : string; clang : string> {
+    let starts = [ "ndecl", "init_decl", "mdecl", "mdecls" ]
+    let specs = "dspecs ::= specs ."
+    return (what = "", clang = "") if (!kernel_names(r.read_states, 0, starts, specs) && !kernel_names(r.states, 0, starts, specs))
+    var member = false
+    for (d in range(length(r.read_states))) {
+        member = kernel_names(r.read_states, d, [ "mdecl", "mdecls" ])
+        break if (member || kernel_names(r.read_states, d, [ "init_decl", "init_decls", "decl_head" ], specs))
+    }
     let bad = lx.cp.unit.toks[min(lx.tok.index, lx.cp.last)].kind == int(CTok.UNKNOWN)
-    return (what = "a declarator", clang = top.member && bad ? "expected member name or ';' after declaration specifiers" : "expected identifier or '('")
+    return (what = "a declarator", clang = member && bad ? "expected member name or ';' after declaration specifiers" : "expected identifier or '('")
 }
 
 // the RD parser's words for a token refused where a declaration's, parameter's, member's or type name's specifier
@@ -3022,7 +3049,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     var inscope names <- {for (x in want); r.names[x] => true}
     var start = list_start_words(p.lexer)
     if (empty(start.what)) {
-        start = declarator_start_words(p.lexer)
+        start = declarator_start_words(p.lexer, r)
     }
     if (r.term == r.eof && p.lexer.cp.prefix && !item_due(p.lexer, p.lexer.cp.last)) {
         let closer = prefix_closer(p.lexer, names)

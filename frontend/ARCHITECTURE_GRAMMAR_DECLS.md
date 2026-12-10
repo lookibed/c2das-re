@@ -59,7 +59,11 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   (the head's bracket, `CLrNest.ARRAY`, opened by the grammar's `array_head` action, `c_lr_array_open`, in the
   consistent state right after the `[`);
   where a named declarator must start, any other token is handed on as a kind no terminal has and
-  `c_lr_on_error` words `expected a declarator` from the bracket (`declarator_start_words`);
+  `c_lr_on_error` words `expected a declarator` from the parser's state (`declarator_start_words`): the top
+  state, read or after the reduces taken on the token, has a kernel item whose dot stands before `ndecl`,
+  `init_decl`, `mdecl` or `mdecls`, or is `dspecs ::= specs .`; the member text at a bad byte comes from the
+  nearest read state naming `mdecl(s)` before one naming `init_decl(s)` or `decl_head` (the grammar's
+  `state_items` table, `c_lr_state_kernel`);
 - after a declarator: `,`, `;`, an asm label (`CLrNest.ASM`, an expression bracket whose `)` the grammar's `asm_label` action closes, `c_lr_asm_label_close`), `=` (the initializer is the
   expression path's, its first token one level as `c_assignment` or `init_list` counts it; under
   `typedef` the `init_head` action - `decl_head =`, reduced in a consistent state before the
