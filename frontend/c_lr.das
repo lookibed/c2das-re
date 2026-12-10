@@ -3027,12 +3027,12 @@ def private declarator_start_words(lx : CLrLexer) : tuple<what : string; clang :
 
 // the RD parser's words for a token refused where a declaration's, parameter's, member's or type name's specifier
 // list starts and none was read (`specs_end` or `due_refused` hands such a token on) - after a parameter's or a type
-// name's `(` and its attributes, any token but a bad byte, which the RD parser reads as a group's; empty elsewhere
+// name's `(` and its attributes too; empty elsewhere
 def private list_start_words(lx : CLrLexer) : tuple<what : string; clang : string> {
     let pending = old_style_pending(lx)
     return (what = "", clang = "") if (empty(lx.nest) && !pending)
     let top = pending ? CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = lx.kr_at, old_style = true) : lx.nest[length(lx.nest) - 1]
-    let due = top.kind == CLrNest.PAREN_DUE && kind_at(lx, lx.tok.index) != int(CTok.UNKNOWN)
+    let due = top.kind == CLrNest.PAREN_DUE
     let kind = due ? CLrNest.PARAMS : top.kind
     if ((kind != CLrNest.DECL && kind != CLrNest.PARAMS && kind != CLrNest.TYPE) || top.part != CLrItem.START || top.specs || (top.attrs && !due)) {
         return (what = "", clang = "")
