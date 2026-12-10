@@ -2477,7 +2477,11 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
         return !lx.failed
     }
     var stopped = false
-    if (lx.kr_f >= 0 && empty(lx.nest) && old_style_next(lx, t)) {
+    if (lx.kr_f >= 0 && empty(lx.nest) && k != int(CTok.LBRACE) && k != int(CTok.UNKNOWN) && k != int(CTok.EOF) && k != int(CTok.ATTRIBUTE)) {
+        lx.kr_at = t
+        due_token(lx, t, old_style_taken(lx, t, k) ? -2 : old_style_refused(lx, t, k), stopped)
+        return !stopped
+    } elif (lx.kr_f >= 0 && empty(lx.nest) && old_style_next(lx, t)) {
         return !lx.failed
     } elif (lx.kr_f < 0 && lx.idlist_at >= 0 && old_style_due(lx, t, k)) {
         lx.kr_at = t
@@ -3024,8 +3028,9 @@ def private declarator_start_words(lx : CLrLexer) : tuple<what : string; clang :
 // list starts and none was read (`specs_end` or `due_refused` hands such a token on) - after a parameter's or a type
 // name's `(` and its attributes, any token but a bad byte, which the RD parser reads as a group's; empty elsewhere
 def private list_start_words(lx : CLrLexer) : tuple<what : string; clang : string> {
-    return (what = "", clang = "") if (empty(lx.nest))
-    let top = old_style_pending(lx) ? CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = lx.kr_at, old_style = true) : lx.nest[length(lx.nest) - 1]
+    let pending = old_style_pending(lx)
+    return (what = "", clang = "") if (empty(lx.nest) && !pending)
+    let top = pending ? CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = lx.kr_at, old_style = true) : lx.nest[length(lx.nest) - 1]
     let due = top.kind == CLrNest.PAREN_DUE && kind_at(lx, lx.tok.index) != int(CTok.UNKNOWN)
     let kind = due ? CLrNest.PARAMS : top.kind
     if ((kind != CLrNest.DECL && kind != CLrNest.PARAMS && kind != CLrNest.TYPE) || top.part != CLrItem.START || top.specs || (top.attrs && !due)) {
@@ -3563,12 +3568,7 @@ def private old_style_open(var lx : CLrLexer; f : int) : bool {
     let t = lx.tok.index
     if (!lx.nest[length(lx.nest) - 1].old_style) {
         lx.nest |> pop()
-        let extension = kind_at(lx, t) == int(CTok.EXTENSION)
-        let b = CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = extension ? t + 1 : t, old_style = true)
-        lx.nest |> push(extension ? b : first_specifier(lx, b, t))
-        lx.decl_index = 0
-        lx.idlist_at = -1
-        lx.decl_floor = t
+        old_style_bracket(lx, t)
     }
     c_scope_open(lx.cp)
     lx.kr_f = f
@@ -3592,10 +3592,30 @@ def private old_style_refused(var lx : CLrLexer; t, k : int) : int {
     return k + UNKNOWN_KIND
 }
 
-// an old-style definition's declaration list starts at the held token, which the list does not take, the file
-// declaration's bracket still on top: the old-style bracket `old_style_open` would push read in its place
+// an old-style definition's declaration list, or its next declaration, starts at the held token, which the list
+// does not take, before its bracket is pushed: the old-style bracket read in the place of the file declaration's
+// bracket or the empty nest
 def private old_style_pending(lx : CLrLexer) : bool =>
-    lx.kr_f < 0 && lx.kr_at >= 0 && lx.kr_at == lx.tok.index && !empty(lx.nest) && !lx.nest[length(lx.nest) - 1].old_style
+    lx.kr_at >= 0 && lx.kr_at == lx.tok.index && (lx.kr_f < 0 ? !empty(lx.nest) && !lx.nest[length(lx.nest) - 1].old_style : empty(lx.nest))
+
+// the old-style declaration's bracket pushed for its first token `t`, with the state that token sets as the RD
+// parser's `specifiers` reads it - its `at` past an `__extension__`
+def private old_style_bracket(var lx : CLrLexer; t : int) {
+    let extension = kind_at(lx, t) == int(CTok.EXTENSION)
+    let b = CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = extension ? t + 1 : t, old_style = true)
+    lx.nest |> push(extension ? b : first_specifier(lx, b, t))
+    lx.decl_index = 0
+    lx.idlist_at = -1
+    lx.decl_floor = t
+}
+
+//! The next declaration of an old-style definition's declaration list begun at the held token, as the grammar's
+//! empty `kr_mark` before it reduces, before the token after it is scanned: its bracket pushed
+//! (`#c-lr-definitions`).
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions")]
+def c_lr_kr_mark(var lx : CLrLexer) {
+    old_style_bracket(lx, lx.tok.index) if (empty(lx.nest))
+}
 
 //! token `t` of kind `k` after an external declaration's first declarator whose identifier list closed right
 //! before it starts an old-style definition's declaration list, as the RD parser's

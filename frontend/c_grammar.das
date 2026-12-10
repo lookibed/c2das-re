@@ -1128,7 +1128,11 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return 0
     }
     rule("old_decls", "old_decl") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
-    rule("old_decls", "old_decls old_decl") <| $(l : int2; n : int) => c_lr_append(p.lexer.cp, l, n)
+    rule("kr_mark", "") <| $() : int {
+        c_lr_kr_mark(p.lexer)
+        return 0
+    }
+    rule("old_decls", "old_decls kr_mark old_decl") <| $(l : int2; m : int; n : int) => c_lr_append(p.lexer.cp, l, n)
     rule("old_decl", "decl_body") <| $(b : int3) => c_lr_node(p.lexer.cp, CNode.DECL, c_lr_pack_start(p.lexer.cp, b.z, 0), 0, b.x, b.y)
     rule("old_decl", "extensions decl_body") <| $(e : CLrToken; b : int3) => c_lr_node(p.lexer.cp, CNode.DECL, e.index, 1, b.x, b.y)
     rule("declaration", "extensions dspecs decl_head compound") <| $(e : CLrToken; s : int4; n : int; body : int) : int {
