@@ -1436,8 +1436,7 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
     } elif (k == int(CTok.ASM) && top.kind == CLrNest.DECL) {
         return k
     } elif (k == int(CTok.ASSIGN) && top.old_style) {
-        fail_at(lx, t, "';'", "")
-        return -1
+        return k + UNKNOWN_KIND
     } elif (k == int(CTok.ASSIGN) && top.kind == CLrNest.DECL && !top.member) {
         lx.nest[last].part = CLrItem.VALUE
         lx.slot = CLrSlot.ASSIGN
