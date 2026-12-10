@@ -1378,16 +1378,72 @@ def private assignment_line(var em : Emitter; tu : CirTu; x : CirExpr; loc : Cir
     return text
 }
 
-// the right side of assignment `x` evaluated ahead into a temporary when it acts and its order
-// against the target shows (`hoist_ordered`): clang evaluates a scalar store's right side first,
-// then its target's operands (`i1()[pa()] = i2()`, `pa()[i1()] += pb()[i2()]`, `a[k] += setk()`),
-// where a compound store reads its target first and the target's pinned or hoisted operands run
-// first; a plain store whose target does not act is left as it is, and a record's store, which
-// clang evaluates target first, too
+// the right side of assignment `x` evaluated ahead into a temporary when its order against the
+// target shows (`right_first`): clang evaluates a scalar store's right side first, then its target's
+// operands (`i1()[pa()] = i2()`, `pa()[i1()] += pb()[i2()]`, `a[k] += setk()`), where the target's
+// pinned or hoisted operands would run first; a plain store whose target does not act is left as
+// it is, and a record's store, which clang evaluates target first, too
 def private hold_right(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc; var keys : array<uint64>) {
-    if (!is_record(tu, x.a.t) && (acts(x.a) || !empty(x.op)) && acts(x.b) && !key_exists(em.hoisted, intptr(x.b)) && hoist_ordered(em, tu, x.b, x.a)) {
+    if (!is_record(tu, x.a.t) && (acts(x.a) || !empty(x.op)) && !key_exists(em.hoisted, intptr(x.b)) && right_first(em, tu, x)) {
         pin_temp(em, tu, x.b, loc, keys)
     }
+}
+
+// whether the right side of assignment `x` acts and its order against an operand its target reads
+// or steps (`target_operands`) shows: its effects may change the operand, or the operand's effects
+// may change what it reads, or both read volatile objects. A read, a step or an assignment of a
+// local `unaddressed_local` names that the other side does not write counts as no operand: das
+// reads a target itself (`y` of `y += f()`) after its right side on every tier
+def private right_first(em : Emitter; tu : CirTu; x : CirExpr) : bool {
+    if (!acts(x.b)) {
+        return false
+    }
+    var operands : array<CirExpr const?>
+    target_operands(tu, x.a, operands)
+    for (o in operands) {
+        var right_writes, operand_writes : table<string>
+        let changed = local_writes(em, x.b, right_writes) ? names_any(o, right_writes) : !unchanged_by(em, tu, o, x.b) && !local_step(em, tu, o, x.b)
+        let changes = acts(o) && (local_writes(em, o, operand_writes) ? names_any(x.b, operand_writes) : !unchanged_by(em, tu, x.b, o))
+        if (changed || changes || (reads_volatile(o) && reads_volatile(x.b))) {
+            return true
+        }
+    }
+    return false
+}
+
+// the operands lvalue `x` reads or steps to locate its object, into `operands`: a pointer's and an
+// index, an array object's own operands, none for a variable
+def private target_operands(tu : CirTu; x : CirExpr const?; var operands : array<CirExpr const?>) {
+    if (x == null || x.e == "ref") {
+        return
+    }
+    if (x.e == "index" && x.base.e == "cast" && x.base.cast_kind == "ArrayToPointerDecay" && kind_of(tu, x.base.a.t) == "array") {
+        target_operands(tu, x.base.a, operands)
+        operands |> push(x.i)
+    } elif (x.e == "index") {
+        operands |> push(x.base)
+        operands |> push(x.i)
+    } elif (x.e == "un" && x.op == "deref") {
+        operands |> push(x.a)
+    } elif (x.e == "member" && x.arrow) {
+        operands |> push(x.base)
+    } elif (x.e == "member") {
+        target_operands(tu, x.base, operands)
+    } else {
+        operands |> push(x)
+    }
+}
+
+// whether `x` steps a local `unaddressed_local` names, or assigns it a value `other` cannot change,
+// and `other` does not write that local (`len++`, `n = 2`)
+def private local_step(em : Emitter; tu : CirTu; x : CirExpr const?; other : CirExpr const?) : bool {
+    let step = x.e == "un" && is_step(x.op)
+    if (!step && x.e != "assign") {
+        return false
+    }
+    let root = below_casts(x.a)
+    let local = root != null && root.e == "ref" && unaddressed_local(em, root) && !writes_name(other, root.name)
+    return local && (step || unchanged_by(em, tu, x.b, other))
 }
 
 def private assignment_text(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : string {

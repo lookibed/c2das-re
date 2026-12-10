@@ -293,7 +293,7 @@ def test_pointer_subscript_store(t : T?) {
     let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/pointer_subscript_store.c", path_join(work_root, "native"), 60.0)
     t |> equal(native.built, true, native.output)
     let stores = "i2 i1 pa | rev-store 2\ni2 pa i1 | store 2\ni2 i1 pa | rev-add 4\ni2 pa i1 | add 6\npb i2 i1 pa | rev-store-index 30\npb i2 pa i1 | store-index 30\ni2 pb i1 pa | rev-sub-rev 0\npb i2 pa i1 | sub-index -30\ni2 i1 pa | rev-shl -120\ni2 pa | deref-store 2\ni2 pa | deref-mul 4\ni2 i1 pa | rev-value 2\ni2 i1 pa | rev-add-value 4\n"
-    let others = "i1 sp sv | rev-struct 7\nsp i1 sv | struct 8\nsetk | pure-left-add 4 13\nsetk | rev-pure-left-add 4 22\nn4 hp | rev-one-past 4\nhp n4 | one-past 4\ni1 hp | rev-in-array 2\nhp i1 | in-array 2\n"
+    let others = "i1 sp sv | rev-struct 7\nsp i1 sv | struct 8\nsetk | pure-left-add 4 13\nsetk | rev-pure-left-add 4 22\nn4 hp | rev-one-past 4\nhp n4 | one-past 4\ni1 hp | rev-in-array 2\nhp i1 | in-array 2\nln ln | local 5 2 6\n"
     t |> equal(native.output, stores + others)
     for (dumper in ["a", "c"]) {
         let dumper_root = path_join(work_root, dumper)
@@ -303,6 +303,10 @@ def test_pointer_subscript_store(t : T?) {
         t |> run("Dumper {dumper}: a store's right side runs ahead of its target's operands, a record's store keeps its spelling") @(t : T?) {
             t |> equal(das_text |> contains("= pointer_subscript_store__i2()\n"), true, das_text)
             t |> equal(das_text |> contains("= pointer_subscript_store__sv()\n"), true, das_text)
+        }
+        t |> run("Dumper {dumper}: a target stepping a local or naming one holds no right side") @(t : T?) {
+            t |> equal(das_text |> contains("] = pointer_subscript_store__ln()\n"), true, das_text)
+            t |> equal(das_text |> contains("na += pointer_subscript_store__ln()\n"), true, das_text)
         }
         prints_native(t, res.das_path, dumper_root, native.output)
     }
@@ -342,8 +346,7 @@ def test_va_list_subscript(t : T?) {
         t |> success(fexist(path_join(out, "va_list_subscript.cir.json")), res.error)
         var error : string
         var tu <- read_cir(fread(path_join(out, "va_list_subscript.cir.json")), error)
-        var bases : array<bool>
-        var marks : array<bool>
+        var inscope bases, marks : array<bool>
         for (d in tu.decls) {
             each_expr(d.body) $(x) {
                 if (x.e == "index") {
