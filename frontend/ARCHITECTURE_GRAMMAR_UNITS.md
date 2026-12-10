@@ -66,7 +66,9 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   `{` is handed on, and the grammar's empty `kr_open` before the body, reduced with that `{` held, checks that
   every name of the identifier list is typed (`listed_typed`) and opens the body (`c_lr_kr_open`,
   `definition_open`, as a prototype definition's `decl_head` action does at its `{`), a bad byte is clang's implicit-int error or `expected function body after
-  function declarator`, any other token starts the next old-style declaration.
+  function declarator`, an attribute or the end of input gets the next declaration's bracket pushed there.
+  Any other token is the next declaration's first: handed on as the list's first is, its bracket pushed by
+  the grammar's empty `kr_mark` before it (`c_lr_kr_mark`), or read by `c_lr_on_error` while it is refused.
 
 On an error the scopes left open close (`c_lr_close_scopes`): a body's block and parameter scope
 are statement scopes, an open old-style list's parameter scope too; `body_at` and `items` take the
