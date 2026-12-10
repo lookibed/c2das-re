@@ -15,7 +15,7 @@ has its declaration's type, a subscript and a dereference the pointer's target t
 carries no conversion at its top; the context that uses it adds them (sections 39 to 42). The
 nodes: literals (section 43), a reference to a variable or function in scope (`CIr.ids`, bound by
 the walk: a variable from its declaration on, so its own initializer sees it), `un`, `bin`,
-`assign` with its operator, `cond`, `comma`, `call`, `index` (the base as the source writes it),
+`assign` with its operator, `cond`, `comma`, `call`, `index` (the base the left operand when the table holds a pointer for it, else the right one with `i_first` set, as Dumper A writes it: `converter/ARCHITECTURE.md` section 2),
 `cast` for an explicit cast, and `sizeof_v` with Dumper A's size of the type (a scalar its width, a
 pointer and a function the pointer width, `long double` its 64 bits, an array its count of
 elements). Parentheses set `paren` (a macro expansion's only around a shift or a bitwise operator,
@@ -207,7 +207,8 @@ section 45.
 ## 44. Order and statements {#c-exprs-order}
 
 Dumper A interns a node's type before its operands' (`dump_expr_node` reads the node's type, then
-dumps its children), left to right, and a `sizeof`'s operand type, or its operand expression's
+dumps its children), left to right (a subscript's as the source writes them, `i_first`'s index
+first), and a `sizeof`'s operand type, or its operand expression's
 types, after its own. `c_exprs_use` turns a typed expression's pool types into table indices in that
 order, and the walk of `c_ir.das` calls it where Dumper A dumps the expression: a variable's
 initializer right after the variable's type; in a body each statement's expressions in source order

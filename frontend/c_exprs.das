@@ -2080,14 +2080,16 @@ def private subscript(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? 
     if (!is_ptr(r, ptr)) {
         c_refuse(r, p, node.tok, "a subscript of a value that is no pointer")
         return null
-    } elif (c_va_named(r, ptr)) {
-        // Dumper A takes the left operand for the base only where the table holds a pointer for
-        // it, and msvc's `va_list` is the record there
+    }
+    // Dumper A takes the left operand for the base only where the table holds a pointer for it
+    // (msvc's `va_list` is the record there), else the right one, and marks the index written first
+    let i_first = !is_ptr(r, base.t) || c_va_named(r, base.t)
+    if (i_first) {
         var left = base
         base = i
         i = left
     }
-    var x = new CirExpr(e = "index", t = r.pool[ptr].to, base = base, i = i)
+    var x = new CirExpr(e = "index", t = r.pool[ptr].to, base = base, i = i, i_first = i_first)
     x.vol = is_volatile(r, x.t)
     return x
 }
@@ -2497,6 +2499,7 @@ def c_exprs_use(var r : CIr; var x : CirExpr?) {
     c_exprs_use(r, x.c)
     c_exprs_use(r, x.a)
     c_exprs_use(r, x.b)
-    c_exprs_use(r, x.base)
-    c_exprs_use(r, x.i)
+    // a subscript's operands in the order the source writes them, `i_first`'s index first
+    c_exprs_use(r, x.i_first ? x.i : x.base)
+    c_exprs_use(r, x.i_first ? x.base : x.i)
 }

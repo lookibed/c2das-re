@@ -6511,10 +6511,12 @@ def private dump_subscript(var d : Dumper; js : JsonValue?; t : int; at : CirLoc
         return null
     }
     if (d.tu.types[x.base.t].k != "ptr") {
-        // C's `i[p]` is `p[i]`: the pointer operand is the base whichever side spells it
+        // C's `i[p]` is `p[i]`: the pointer operand is the base whichever side spells it, and the
+        // node says the index was written first, which clang evaluates first
         var index = x.base
         x.base = x.i
         x.i = index
+        x.i_first = true
     }
     return x
 }
