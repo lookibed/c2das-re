@@ -174,6 +174,7 @@ enum CLrNest {
     DECL
     DECL_PAREN
     PARAMS
+    PAREN_DUE
     IDLIST
     ASSERT
     ASM
@@ -387,7 +388,7 @@ let NEST_ARRAY = 2
 def private nest_groups() : array<int> {
     var g : array<int>
     g |> resize(int(CLrNest.BLOCK) + 1)
-    for (n in [CLrNest.DECL, CLrNest.PARAMS, CLrNest.TYPE, CLrNest.DECL_PAREN, CLrNest.IDLIST, CLrNest.ASM, CLrNest.ENUM_BODY, CLrNest.MEMBERS]) {
+    for (n in [CLrNest.DECL, CLrNest.PARAMS, CLrNest.PAREN_DUE, CLrNest.TYPE, CLrNest.DECL_PAREN, CLrNest.IDLIST, CLrNest.ASM, CLrNest.ENUM_BODY, CLrNest.MEMBERS]) {
         g[int(n)] = NEST_DECLARATION
     }
     g[int(CLrNest.ARRAY)] = NEST_ARRAY
@@ -1118,7 +1119,7 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
         return specs_end(lx, t, k, decl)
     }
     let sym = lx.cp.unit.toks[t].sym
-    let typedef_name = k == int(CTok.IDENTIFIER) && lx.nest[last].set == 0 && c_is_typedef(lx.cp, sym)
+    let typedef_name = k == int(CTok.IDENTIFIER) && lx.nest[last].set == 0 && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME)
     let type_word = (SCAN_CLASS[k] & SCAN_TYPE_KEYWORD) != 0
     let qualifier = (SCAN_CLASS[k] & SCAN_QUALIFIER) != 0
     let atomic_type = k == int(CTok.ATOMIC) && lx.cp.unit.toks[t + 1].kind == int(CTok.LPAREN)
@@ -1260,25 +1261,26 @@ def c_lr_params_scope(var lx : CLrLexer) : bool {
     return enter_at(lx, lx.tok.index)
 }
 
-//! the `(` at a declarator's start opens a nested declarator, as the RD parser's `nested_paren` decides
-def private nested_paren(lx : CLrLexer; t : int; either, unnamed : bool) : bool {
-    return true if (!either)
-    var at = t + 1
-    while (at < lx.cp.last && lx.cp.unit.toks[at].kind == int(CTok.ATTRIBUTE)) {
-        at++
-        var depth = 0
-        while (at < lx.cp.last) {
-            let k = lx.cp.unit.toks[at].kind
-            at++
-            depth += k == int(CTok.LPAREN) ? 1 : k == int(CTok.RPAREN) ? -1 : 0
-            break if (depth == 0)
-        }
+//! the `(` the top bracket stands for (`CLrNest.PAREN_DUE`, after a parameter's or a type name's
+//! declarator start) decided at token `t` of kind `k`, the first past its attributes, as the grammar
+//! reads it: a nested declarator before `*`, `(`, `[`, a bad byte or an identifier the table binds as no
+//! typedef name - one level at the `(` - else a parameter list; false past the RD parser's error
+def private paren_decided(var lx : CLrLexer; t, k : int) : bool {
+    let last = length(lx.nest) - 1
+    let due = lx.nest[last]
+    let named = !due.unnamed && k == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CTok.IDENTIFIER)
+    if (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.UNKNOWN) || named) {
+        lx.nest[last] = CLrBracket(kind = CLrNest.DECL_PAREN, either = true, unnamed = due.unnamed)
+        return enter_at(lx, due.at)
     }
-    let tok = lx.cp.unit.toks[min(at, lx.cp.last)]
-    let k = tok.kind
-    return (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.UNKNOWN)
-        || (!unnamed && k == int(CTok.IDENTIFIER) && !c_is_typedef(lx.cp, tok.sym)))
+    lx.nest[last] = CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = due.at + 1, attrs = due.attrs,
+        scoped = lx.cp.unit.toks[due.at + 1].kind != int(CTok.RPAREN))
+    return true
 }
+
+//! The terminal of word token `t` by the scope table: TYPEDEF_NAME where it binds a typedef name,
+//! else IDENTIFIER - the one place a word's class is decided.
+def c_lr_word(lx : CLrLexer; t : int) : int => int(c_is_typedef(lx.cp, lx.cp.unit.toks[t].sym) ? CLrTok.TYPEDEF_NAME : CLrTok.IDENTIFIER)
 
 //! the bracket under the top one marked as after a direct declarator, when it reads one
 def private close_declarator(var lx : CLrLexer) {
@@ -1306,10 +1308,14 @@ def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : in
         if (lx.nest[at].kind == CLrNest.PARAMS) {
             lx.nest[at].name = t
         }
-        return c_is_typedef(lx.cp, lx.cp.unit.toks[t].sym) ? int(CLrTok.TYPEDEF_NAME) : k
-    } elif (k == int(CTok.LPAREN) && nested_paren(lx, t, either, top.unnamed)) {
+        return c_lr_word(lx, t)
+    } elif (k == int(CTok.LPAREN) && !either) {
         return -1 if (!enter_at(lx, t))
         lx.nest |> push(CLrBracket(kind = CLrNest.DECL_PAREN, either = either, unnamed = top.unnamed))
+        return k
+    } elif (k == int(CTok.LPAREN)) {
+        lx.nest[last].direct = false
+        lx.nest |> push(CLrBracket(kind = CLrNest.PAREN_DUE, part = CLrItem.START, at = t, either = true, unnamed = top.unnamed))
         return k
     } elif (k == int(CTok.SEMI) && top.kind == CLrNest.DECL && lx.decl_index == 0 && prev == int(CTok.EOF)) {
         lx.nest |> pop()
@@ -1420,6 +1426,16 @@ def private idlist_token(var lx : CLrLexer; t, k, prev : int) : int {
 def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     let last = length(lx.nest) - 1
     return false if (last < 0)
+    if (lx.nest[last].kind == CLrNest.PAREN_DUE && lx.cp.unit.toks[t].kind != int(CTok.ATTRIBUTE)) {
+        stopped = !paren_decided(lx, t, lx.cp.unit.toks[t].kind)
+        return true if (stopped)
+    }
+    return decl_token(lx, t, stopped)
+}
+
+//! `decl_scan` past a parameter's `(` decided
+def private decl_token(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
+    let last = length(lx.nest) - 1
     let k = lx.cp.unit.toks[t].kind
     let prev = lx.ptr_attr ? int(CTok.STAR) : t > 0 ? lx.cp.unit.toks[t - 1].kind : int(CTok.EOF)
     lx.ptr_attr = false
@@ -1433,7 +1449,7 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
         return true if (opener_token(lx, t, k, prev, stopped))
     }
     let type_attr = top == CLrNest.TYPE && (part == CLrItem.START || (!direct && (prev == int(CTok.STAR) || (SCAN_CLASS[prev] & SCAN_QUALIFIER) != 0)))
-    if (k == int(CTok.ATTRIBUTE) && (type_attr || top == CLrNest.PARAMS || top == CLrNest.DECL_PAREN || (top == CLrNest.DECL && (part != CLrItem.VALUE || member)))) {
+    if (k == int(CTok.ATTRIBUTE) && (type_attr || top == CLrNest.PARAMS || top == CLrNest.PAREN_DUE || top == CLrNest.DECL_PAREN || (top == CLrNest.DECL && (part != CLrItem.VALUE || member)))) {
         return attribute_token(lx, t, prev, stopped)
     }
     var kind = -2
@@ -2350,8 +2366,8 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
         kind = statement_token(lx, t, k, prev, top, among)
         if (k == int(CTok.IDENTIFIER) && due && lx.cp.unit.toks[t + 1].kind == int(CTok.COLON)) {
             kind = int(CLrTok.LABEL_NAME)
-        } elif (k == int(CTok.IDENTIFIER) && c_is_typedef(lx.cp, tk.sym)) {
-            kind = int(CLrTok.TYPEDEF_NAME)
+        } elif (k == int(CTok.IDENTIFIER)) {
+            kind = c_lr_word(lx, t)
         }
         lx.cp.pos++
     }

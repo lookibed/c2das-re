@@ -49,7 +49,9 @@ typedef name is an abstract function and `(x)` a nested declarator - and a param
 params_na`) when a specifier, a typedef name or `)` follows. Attributes right after the `(` are read
 first (`LPAREN attrs`); the list after them starts with no attribute (`specs_na`), and
 `c_lr_params_attributes` puts them before the first parameter's specifiers, where the RD parser
-reads them. The adapter still pushes its own bracket by `nested_paren` for the tokens after it.
+reads them. The adapter's bracket for that `(` (`CLrNest.PAREN_DUE`) is decided at the first token
+past its attributes by the same rule (`paren_decided`), the word's class from the scope table only
+(`c_lr_word`, the one place an identifier becomes `TYPEDEF_NAME`).
 After a direct declarator - its name, a `)` or a `]` - a `(` is `PARAMS_OPEN`: an old-style
 identifier list (`CLrNest.IDLIST`) when a named declarator's `(` is followed by an identifier no
 typedef binds, else a parameter list. A parameter list's prototype scope and nesting level are the
@@ -139,7 +141,7 @@ The RD parser binds a parameter's name before it reads the attributes after its 
 those attributes' `aligned`/`vector_size` arguments wait in `CLrLexer.later` and the parameter's
 action reads them after it binds the name (`c_lr_param_attribute_values`); when a later attribute
 of the run fails first, the waiting arguments are read before its error stands.
-`nested_paren` decides a parameter's `(` by the first token past the attributes after it. A
+`paren_decided` decides a parameter's `(` by the first token past the attributes after it. A
 declaration of attributes alone ends at its `;` after `__extension__`, and is the untyped refusal
 without it. An attribute's assignment-expression arguments are read by the LR grammar itself,
 through `c_lr_assignment_at`: `c_grammar.das` sets it at module init to a second LR parser that

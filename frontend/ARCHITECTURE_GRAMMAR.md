@@ -211,7 +211,7 @@ differences that are the RD parser's `CSpecifiers.TYPE_NAME` and `CDeclarator.AB
 class ends the specifiers; specifiers with nothing in them are `expected a type name, got <token>`,
 and with no type specifier a bad byte is `expected ')'` under `parens`, `expected a type` otherwise;
 an identifier never names the declarator - after the specifiers or a `*` it ends the type name, and a
-`(` it follows opens a parameter list (`nested_paren`). Tags and their bodies, `typeof`, `_Alignas`,
+`(` it follows opens a parameter list (`paren_decided`). Tags and their bodies, `typeof`, `_Alignas`,
 attributes among the specifiers and after a `*`, `_Atomic(...)`, a typedef name after a
 type specifier (an identifier, so it ends the type name) and the refused words are the declaration
 rules' own. A token outside the declarator - `)`, `,`, or any other - pops the bracket and is the
