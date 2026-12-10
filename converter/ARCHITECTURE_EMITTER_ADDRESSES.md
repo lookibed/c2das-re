@@ -100,14 +100,18 @@ the tiers order as any pointer sum's: C's left operand, the base or the index wr
 ahead when the order shows (`marshal_site`, `converter/tests/fixtures/pointer_subscript_marshal.c`),
 and so are the sums of an array's place one past its end (`one_past_end_address`), of a marshal
 record's array field element (`marshal_element_address`) and of a first member under `first_member`
-`reinterpret` (`first_member_address`). A scalar store or compound store runs its right side first,
-as clang does: when the right side acts and an operand its target reads or steps (a pointer, an
-index, not the target variable itself, which das reads after the right side) may be changed by it or
-change what it reads (`right_first`), it is held in a temporary ahead of the target's pinned or
-hoisted operands (`hold_right`), for a plain store only when the target acts itself. A step or an
-assignment of a never-addressed local, a local's read and two loads of one volatile object hold
-nothing; a record's store, which clang runs target first, keeps its spelling
-(`converter/tests/fixtures/pointer_subscript_store.c`).
+`reinterpret` (`first_member_address`). A scalar store or compound store runs its right side first, as clang does,
+and a record store its target's operands first (`hold_right`). The operands are what the target reads
+or steps to find its object (a pointer, an index, an array object's own operands), never the target
+variable itself, which das reads after the right side. When the right side acts and an operand's order
+against it shows (`store_order_shows`: the right side's effects may change the operand, or the
+operand's effects what the right side reads; a never-addressed local's read, step or assignment and two
+loads of one volatile object do not show), a scalar store holds its right side in a temporary ahead of
+the target's pins and hoists, through a bit-field setter, a volatile store and a marshal field writer
+alike, and a record store pins that operand ahead of the right side's hoists, the stored record read
+back through the pin (`converter/tests/fixtures/pointer_subscript_store.c`,
+`converter/tests/fixtures/store_target_order.c`, `store_record_cond.c`). A subscript of msvc's
+`va_list`, the variadic cursor here, is refused by name.
 A `return` of a pointer sum (`p + n`, `&p[i]`, the decay of
 `p[j]` of a pointer to an array) returns a variable holding it: a TEMPORARY workaround for
 lookibed/daScript#64, removed when that issue is fixed: daslang's interpreter runs a body that is one

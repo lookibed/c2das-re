@@ -1378,52 +1378,61 @@ def private assignment_line(var em : Emitter; tu : CirTu; x : CirExpr; loc : Cir
     return text
 }
 
-// the right side of assignment `x` evaluated ahead into a temporary when its order against the
-// target shows (`right_first`): clang evaluates a scalar store's right side first, then its target's
-// operands (`i1()[pa()] = i2()`, `pa()[i1()] += pb()[i2()]`, `a[k] += setk()`), where the target's
-// pinned or hoisted operands would run first; a plain store whose target does not act is left as
-// it is, and a record's store, which clang evaluates target first, too
+// assignment `x` evaluated in clang's order: a scalar store's right side first, then its target's
+// operands (`i1()[pa()] = i2()`, `a[g] = setg()`, `pa()[i1()] += pb()[i2()]`), so the right side is
+// held in a temporary ahead of the target's pins and hoists when their order shows (`store_order_shows`);
+// a record's store the target's operands first (`sa[g] = (setg(), s9)`, `sa[g] = *setgp()`), so each
+// operand whose order against the right side shows is pinned ahead of the right side's hoists, and the
+// stored value read back goes through the same pins
 def private hold_right(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc; var keys : array<uint64>) {
-    if (!is_record(tu, x.a.t) && (acts(x.a) || !empty(x.op)) && !key_exists(em.hoisted, intptr(x.b)) && right_first(em, tu, x)) {
-        pin_temp(em, tu, x.b, loc, keys)
-    }
-}
-
-// whether the right side of assignment `x` acts and its order against an operand its target reads
-// or steps (`target_operands`) shows: its effects may change the operand, or the operand's effects
-// may change what it reads. A read, a step or an assignment of a local `unaddressed_local` names
-// that the other side does not write counts as no operand, and so does a volatile read the right
-// side reads again (`*vbp = *vbp + y`: C makes both loads in either order): das reads a target
-// itself (`y` of `y += f()`) after its right side on every tier
-def private right_first(em : Emitter; tu : CirTu; x : CirExpr) : bool {
-    if (!acts(x.b)) {
-        return false
+    if (!acts(x.b) || key_exists(em.hoisted, intptr(x.b))) {
+        return
     }
     var operands : array<CirExpr const?>
     target_operands(tu, x.a, operands)
+    let record = is_record(tu, x.a.t)
     for (o in operands) {
-        var inscope right_writes, operand_writes : table<string>
-        let changed = local_writes(em, x.b, right_writes) ? names_any(o, right_writes) : !unchanged_by(em, tu, o, x.b) && !local_step(em, tu, o, x.b)
-        let changes = acts(o) && (local_writes(em, o, operand_writes) ? names_any(x.b, operand_writes) : !unchanged_by(em, tu, x.b, o))
-        if (changed || changes) {
-            return true
+        if (store_order_shows(em, tu, o, x.b)) {
+            if (!record) {
+                pin_temp(em, tu, x.b, loc, keys)
+                return
+            } elif (!key_exists(em.hoisted, intptr(o))) {
+                pin_temp(em, tu, o, loc, keys)
+            }
         }
     }
-    return false
 }
 
-// the operands lvalue `x` reads or steps to locate its object, into `operands`: a pointer's and an
-// index, an array object's own operands, none for a variable
+// whether the order of operand `o` of a store's target and the store's right side `right`, which
+// acts, shows: the right side's effects may change the operand, or the operand's effects may change
+// what the right side reads. A read, a step or an assignment of a local `unaddressed_local` names
+// that the other side does not write does not show, and neither does a volatile read the right side
+// reads again (`*vbp = *vbp + y`: C makes both loads in either order); a store's target variable
+// itself is no operand (`target_operands`): das reads it after the right side on every tier
+def private store_order_shows(em : Emitter; tu : CirTu; o, right : CirExpr const?) : bool {
+    var inscope right_writes, operand_writes : table<string>
+    let changed = local_writes(em, right, right_writes) ? names_any(o, right_writes) : !unchanged_by(em, tu, o, right) && !local_step(em, tu, o, right)
+    let changes = acts(o) && (local_writes(em, o, operand_writes) ? names_any(right, operand_writes) : !unchanged_by(em, tu, right, o))
+    return changed || changes
+}
+
+// the operands lvalue `x` reads or steps to locate its object, into `operands` in the order the
+// source writes them: a pointer's and an index, an array object's own operands, none for a variable
 def private target_operands(tu : CirTu; x : CirExpr const?; var operands : array<CirExpr const?>) {
     if (x == null || x.e == "ref") {
         return
     }
     if (x.e == "index" && x.base.e == "cast" && x.base.cast_kind == "ArrayToPointerDecay" && kind_of(tu, x.base.a.t) == "array") {
+        if (x.i_first) {
+            operands |> push(x.i)
+        }
         target_operands(tu, x.base.a, operands)
-        operands |> push(x.i)
+        if (!x.i_first) {
+            operands |> push(x.i)
+        }
     } elif (x.e == "index") {
-        operands |> push(x.base)
-        operands |> push(x.i)
+        operands |> push(x.i_first ? x.i : x.base)
+        operands |> push(x.i_first ? x.base : x.i)
     } elif (x.e == "un" && x.op == "deref") {
         operands |> push(x.a)
     } elif (x.e == "member" && x.arrow) {
@@ -4667,6 +4676,11 @@ def private index_type(var em : Emitter; tu : CirTu; i : CirExpr?; loc : CirLoc)
 // unchecked (`docs/probe-findings.md` F100); of a byte pointer to a marshal-only record it is the
 // record read at the scaled offset
 def private emit_index(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
+    if (is_builtin_va_list(tu, x.base.t)) {
+        // msvc's `va_list` is a `char *` in C, the variadic cursor here, which has no byte index
+        fail(em, "a subscript of msvc's `va_list` is not lowered yet", loc)
+        return value("", PREC_PRIMARY)
+    }
     // a flexible, an over-indexed trailing or a padded array is indexed through its decay,
     // unchecked, and so is an array field of a marshal-only record in C memory, whose elements lie
     // in its bytes

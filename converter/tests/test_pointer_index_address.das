@@ -18,6 +18,10 @@ require ../../frontend/diff.das
 
 let FIXTURES = "converter/tests/fixtures"
 
+// store_target_order.c's native output: each scalar store lands where the global its target reads
+// points after the right side ran, each record store where it pointed before
+let NATIVE_STORE = "stmt 0 5\nval 0 5 5\nop 0 5 5\nbf 0 5\nbf-val 0 5 5\nbf-op 0 5\nvol 0 5\nvol-val 0 5 5\nvol-op 0 5\npacked 0 5\nrec 8 0\nrec-comma 9 0\nrec-deref 9 0\nrec-chain 8 0 8\nlocal 5 0\n"
+
 // the converted program at `das_path` prints `expected`, the native build's output, under interp, jit, exe and aot
 def prints_native(t : T?; das_path, work_root, expected : string) {
     t |> run("the program prints what the native build prints under interp, jit, exe and aot") @(t : T?) {
@@ -335,7 +339,7 @@ def test_pointer_subscript_member(t : T?) {
     rmdir_rec(work_root)
 }
 
-[test]
+[test(description = "msvc's va_list subscript: both dumpers write the list as the base, and the emitter refuses the subscript by name until the cursor's byte read is lowered (fix queue row 215)")]
 def test_va_list_subscript(t : T?) {
     var dir_error : string
     let work_root = create_temp_directory("c2das_va_list_subscript", dir_error)
@@ -360,12 +364,52 @@ def test_va_list_subscript(t : T?) {
         let nodes = length(bases)
         let all_va = !has_value(bases, false)
         let marked = length(marks) == 2 && !marks[0] && marks[1]
+        let refusal = res.error
         t |> run("Dumper {dumper}: msvc's `va_list` is the base of `ap[0]` and of `0[ap]`, the second marked written index first") @(t : T?) {
             t |> equal(read_error, "")
             t |> equal(nodes, 2)
             t |> equal(all_va, true)
             t |> equal(marked, true)
         }
+        t |> run("Dumper {dumper}: the emitter refuses the subscript by name, no das text that does not compile") @(t : T?) {
+            t |> success(refusal |> contains("a subscript of msvc's `va_list` is not lowered yet"), refusal)
+        }
     }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_store_target_order(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_store_target_order", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/store_target_order.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    t |> equal(native.output, NATIVE_STORE)
+    for (dumper in ["a", "c"]) {
+        let dumper_root = path_join(work_root, dumper)
+        let res <- convert("{FIXTURES}/store_target_order.c", path_join(dumper_root, "out"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+        t |> equal(res.error, "", dumper)
+        let das_text = res.das_text
+        t |> run("Dumper {dumper}: a scalar store's right side is held ahead of a target reading a global, none beside a target reading locals") @(t : T?) {
+            t |> equal(das_text |> contains("    let _t0 = store_target_order__setg()\n"), true, das_text)
+            t |> equal(das_text |> contains("la[k] = store_target_order__setg()\n"), true, das_text)
+        }
+        prints_native(t, res.das_path, dumper_root, native.output)
+    }
+    rmdir_rec(work_root)
+}
+
+[test(description = "a record store runs its target first whatever its right side (a comma, a conditional with a call, a dereferenced call, a chained store read back); Dumper A only: Dumper C refuses a conditional of record arms (a queue line of the record subscript-written-order-f9621718-s1)")]
+def test_store_record_cond(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_store_record_cond", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/store_record_cond.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    t |> equal(native.output, "comma 9 0\ncond 8 0\nderef 9 0\nviap 8 0\nidx 0 0\nchain 8 0 8\n")
+    let res <- convert("{FIXTURES}/store_record_cond.c", path_join(work_root, "out"), "linux", "", "")
+    t |> equal(res.error, "")
+    prints_native(t, res.das_path, work_root, native.output)
     rmdir_rec(work_root)
 }
