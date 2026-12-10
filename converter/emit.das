@@ -1852,18 +1852,31 @@ def private call_argument(var em : Emitter; tu : CirTu; arg : CirExpr const?; te
 // goes through a temporary, since the JIT crashes on `invoke(invoke(...))` of a local function
 // value (probes/test_functions.das); through an unprototyped `T (*)()` the value is reinterpreted to
 // the function the arguments' promoted types and the pointer's result type spell, the C call ABI
-def private pointer_callee(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : string {
+def private pointer_callee(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
     var callee = emit_expr(em, tu, x.fn, loc)
     if (unprototyped_call(tu, x, true)) {
         let site_type = function_type_text(em, tu, [for (a in x.args); a.t], tu.types[called_type(tu, x.fn)].ret, loc)
         callee = unsafe_value(em, "reinterpret<{site_type}>({callee.text})", PREC_PRIMARY)
     }
     if (!is_call_value(x.fn)) {
-        return callee.text
+        return callee
     }
     let tmp = temp_name(em)
     hoist(em, ["let {tmp} = {callee.text}"])
-    return tmp
+    return value(tmp, PREC_PRIMARY)
+}
+
+// callee `callee` of call `x` through a pointer, spelled when `em.pre` held `mark` statements, held
+// ahead of the statements argument `later` hoisted (`held_before`), as clang reads it before the
+// arguments (`fp((setfp(), 0))`); the arguments' `ends` move past its temporary
+def private held_callee(var em : Emitter; tu : CirTu; x : CirExpr; later : CirExpr const?; var callee : Em&; mark : int; var ends : array<int>) {
+    let before = length(em.pre)
+    callee = held_before(em, tu, x.fn, later, callee, mark)
+    if (length(em.pre) > before) {
+        for (end in ends) {
+            end++
+        }
+    }
 }
 
 // `invoke(callee, args...)` of a call through a pointer of function type `ft`, `args` the callee
@@ -1922,15 +1935,32 @@ def private emit_call(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) :
     let name = callee_name(em, tu, x.fn, loc)
     var args : array<string>
     args |> reserve(length(x.args) + 1)
-    if (empty(name)) {
-        args |> push(pointer_callee(em, tu, x, loc))
-    }
+    var callee = empty(name) ? pointer_callee(em, tu, x, loc) : Em()
+    let callee_end = length(em.pre)
     let library = !empty(name) && !key_exists(em.prog.functions, called_name(x))
     let fixed_count = trailing_from(tu, x)
     let crt = name |> starts_with("crt::")
-    for (idx, arg in range(length(x.args)), x.args) {
-        let text = stored(em, emit_expr(em, tu, arg, loc), tu, arg.t).text
-        args |> push(call_argument(em, tu, arg, text, idx < fixed_count, library, crt))
+    var spelled : array<Em>
+    var ends : array<int>
+    spelled |> reserve(length(x.args))
+    ends |> reserve(length(x.args))
+    for (arg in x.args) {
+        let start = length(em.pre)
+        let e = stored(em, emit_expr(em, tu, arg, loc), tu, arg.t)
+        if (length(em.pre) > start) {
+            if (empty(name)) {
+                held_callee(em, tu, x, arg, callee, callee_end, ends)
+            }
+            hold_earlier(em, tu, x.args, arg, spelled, ends)
+        }
+        spelled |> push(e)
+        ends |> push(length(em.pre))
+    }
+    if (empty(name)) {
+        args |> push(callee.text)
+    }
+    for (idx, arg, e in range(length(x.args)), x.args, spelled) {
+        args |> push(call_argument(em, tu, arg, e.text, idx < fixed_count, library, crt))
     }
     let ft = called_type(tu, x.fn)
     if (empty(name)) {
@@ -2510,8 +2540,45 @@ def private suffixed_literal(text, target : string) : string {
 // a decay spelled without its array's value: an array field of a marshal-only record in C memory
 // (`marshal_elements`), a member at offset 0 under `first_member` `reinterpret`
 // (`first_member_address`); an empty text for any other
-def private decay_in_place(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em =>
-    marshal_array_member(em, tu, x.a) ? marshal_elements(em, tu, *x.a, loc) : first_member_address(em, tu, x, loc)
+def private decay_in_place(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
+    if (marshal_array_member(em, tu, x.a)) {
+        return marshal_elements(em, tu, *x.a, loc)
+    }
+    let pointed = pointed_array_decay(em, tu, x, loc)
+    return empty(pointed.text) ? first_member_address(em, tu, x, loc) : pointed
+}
+
+// whether array lvalue `arr` is one a pointer points at, `*E` or `E[i]` of a pointer `E` to an
+// array, so its address is `E` or `E + i` without a read; a `jmp_buf` and an array of a
+// marshal-only record keep `decayed`'s spellings
+def private is_pointed_array(em : Emitter; tu : CirTu; arr : CirExpr const?) : bool {
+    if (arr == null || kind_of(tu, arr.t) != "array" || is_jmp_buf(tu, arr.t) || is_marshal(em, tu, element_under(tu, arr.t))) {
+        return false
+    }
+    if (arr.e == "un" && arr.op == "deref") {
+        return kind_of(tu, arr.a.t) == "ptr"
+    }
+    return arr.e == "index" && kind_of(tu, arr.base.t) == "ptr" && !(arr.base.e == "cast" && arr.base.cast_kind == "ArrayToPointerDecay")
+}
+
+// the decay of an array a pointer points at (`is_pointed_array`): `E` or `E + i` as a pointer to
+// the first element, an address C computes without a read, where `addr((*E)[0])` and
+// `addr(E[i][0])` null-check `E`; an empty text for any other decay
+def private pointed_array_decay(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
+    let arr = x.a
+    if (!is_pointed_array(em, tu, arr)) {
+        return Em()
+    }
+    var at : Em
+    if (arr.e == "un") {
+        at = emit_expr(em, tu, arr.a, loc)
+    } else {
+        let base = left_first(em, tu, arr.base, arr.i, pointer_operand(em, tu, arr.base, loc))
+        let i = index_value(em, tu, arr.i, loc)
+        at = value("{wrap(base, PREC_ADD)} + {wrap(i, PREC_ADD + 1)}", PREC_ADD)
+    }
+    return unsafe_value(em, "reinterpret<{das_type(em, tu, x.t, loc)}>({at.text})", PREC_PRIMARY)
+}
 
 // an array's decay to a pointer to its first element; a `jmp_buf` is one record here, not
 // glibc's one-element array: its decay is its address, or the pointer a `*p` read it through
@@ -2952,6 +3019,17 @@ def private is_null_function(tu : CirTu; x : CirExpr?) : bool =>
 // `e == null` or `e != null`: a comparison with a null constant on either side of C's operator
 def private null_compare(e : Em; spelled : string; prec : int) : Em => truth("{wrap(e, prec + 1)} {spelled} null", prec)
 
+// a relation `x` between two pointers: das has none, so their addresses compare as `uint64`
+// (probes/test_pointer_compare.das), each operand without its pointer-to-pointer casts, which keep
+// the address
+def private pointer_relation(var em : Emitter; tu : CirTu; x : CirExpr; spelled : string; prec : int; loc : CirLoc) : Em {
+    let a = emit_expr(em, tu, relation_operand(tu, x.a), loc)
+    let a_end = length(em.pre)
+    let b_bits = address_bits(em, emit_expr(em, tu, relation_operand(tu, x.b), loc))
+    let a_bits = address_bits(em, held_before(em, tu, x.a, x.b, a, a_end))
+    return truth("{a_bits} {spelled}{OPERATOR_MARK} {b_bits}", prec)
+}
+
 def private emit_binary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
     let prec = BIN_PREC?[x.op] ?? 0
     let spelled = BIN_SPELLING?[x.op] ?? ""
@@ -2993,15 +3071,15 @@ def private emit_binary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc)
     let pointer_rhs = kind_of(tu, x.b.t) == "ptr"
     let relation = x.op == "lt" || x.op == "gt" || x.op == "le" || x.op == "ge"
     if (relation && pointer_lhs && pointer_rhs) {
-        // das has no relation between two pointers: their addresses compare as `uint64`
-        // (probes/test_pointer_compare.das), each operand without its pointer-to-pointer casts,
-        // which keep the address
-        let a_bits = address_bits(em, emit_expr(em, tu, relation_operand(tu, x.a), loc))
-        let b_bits = address_bits(em, emit_expr(em, tu, relation_operand(tu, x.b), loc))
-        return truth("{a_bits} {spelled}{OPERATOR_MARK} {b_bits}", prec)
+        return pointer_relation(em, tu, x, spelled, prec, loc)
     }
-    let lhs = to_int(em, pointer_operand(em, tu, x.a, loc))
+    var lhs = to_int(em, pointer_operand(em, tu, x.a, loc))
+    if ((pointer_lhs || pointer_rhs) && (x.op == "add" || x.op == "sub")) {
+        lhs = left_first(em, tu, x.a, x.b, lhs)
+    }
+    let lhs_end = length(em.pre)
     var rhs = to_int(em, pointer_operand(em, tu, x.b, loc))
+    lhs = held_before(em, tu, x.a, x.b, lhs, lhs_end)
     if (relation) {
         return truth("{wrap(lhs, prec + 1)} {spelled}{OPERATOR_MARK} {wrap(rhs, prec + 1)}", prec)
     }
@@ -3204,7 +3282,8 @@ def private emit_unary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) 
 // `&x` (`x` the `&`) spelled without `addr` of its operand: an array field of a marshal-only
 // record in C memory or its element (`marshal_element_address`), one past an array's end
 // (`one_past_end_address`), a member at offset 0 under `first_member` `reinterpret`
-// (`first_member_address`); an empty text for any other operand
+// (`first_member_address`), a pointer's element (`pointer_index_address`); an empty text for any
+// other operand
 def private direct_address(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
     if (x.op != "addr") {
         return Em()
@@ -3214,7 +3293,11 @@ def private direct_address(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirL
         return marshal
     }
     let past_end = one_past_end_address(em, tu, x, loc)
-    return empty(past_end.text) ? first_member_address(em, tu, x, loc) : past_end
+    if (!empty(past_end.text)) {
+        return past_end
+    }
+    let first = first_member_address(em, tu, x, loc)
+    return empty(first.text) ? pointer_index_address(em, tu, x, loc) : first
 }
 
 // the value of a subscript that is a plain decimal literal within `int64`, -1 for any other
@@ -4073,7 +4156,7 @@ def private emit_node(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : Ci
         return emit_unary(em, tu, *x, loc)
     }
     if (x.e == "bin") {
-        return emit_binary(em, tu, *x, loc)
+        return offset_or_binary(em, tu, *x, loc)
     }
     if (x.e == "assign") {
         // the store and the read of the stored value go through one pinned target
@@ -4242,6 +4325,43 @@ def private null_offset_cast(var em : Emitter; tu : CirTu; x : CirExpr; loc : Ci
         return Em()
     }
     return value("{das_type(em, tu, x.t, loc)}({offset_text(offset)})", PREC_PRIMARY)
+}
+
+// binary `x`: the offset idiom by difference folded (`null_offset_difference`), any other `emit_binary`
+def private offset_or_binary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
+    let offsets = null_offset_difference(em, tu, x, loc)
+    return empty(offsets.text) ? emit_binary(em, tu, x, loc) : offsets
+}
+
+// `(char *)&((T *)0)->f - (char *)0` and `(char *)&((T *)0)->f - (char *)&((T *)0)->g`, the offset
+// idiom by difference, `x` the subtraction: the two offsets' difference in elements of the pointee,
+// as clang folds it, never a load through null; an empty text for any other expression, a
+// difference with no null-rooted address in it included
+def private null_offset_difference(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
+    if (x.op != "sub" || kind_of(tu, x.a.t) != "ptr" || kind_of(tu, x.b.t) != "ptr") {
+        return Em()
+    }
+    var sides : array<string>
+    var rooted = false
+    for (side in fixed_array<CirExpr const?>(x.a, x.b)) {
+        let at = relation_operand(tu, side)
+        var offset = NullOffset()
+        var marshal = false
+        if (at.e == "un" && at.op == "addr" && null_offset(em, tu, at.a, loc, offset, marshal)) {
+            sides |> push("int64({offset_text(offset)})")
+            rooted = true
+        } elif (reaches_null(at)) {
+            sides |> push("0l")
+        } else {
+            return Em()
+        }
+    }
+    if (!rooted) {
+        return Em()
+    }
+    let size = type_size(tu, tu.types[x.a.t].to)
+    let diff = size > 1l ? "({sides[0]} - {sides[1]}) / {size}l" : "{sides[0]} - {sides[1]}"
+    return value("{das_type(em, tu, x.t, loc)}({diff})", PREC_PRIMARY)
 }
 
 // whether `x`, a member, an index or an `&`, reaches a member of a null pointer constant
@@ -4470,8 +4590,10 @@ def private emit_index(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) 
     if (marshal >= 0) {
         return value("{reader_name(em, tu, marshal, -1)}({bytes.text}, 0)", PREC_PRIMARY)
     }
-    let base = pointer_operand(em, tu, x.base, loc)
+    var base = pointer_operand(em, tu, x.base, loc)
+    let base_end = length(em.pre)
     let i = index_value(em, tu, x.i, loc)
+    base = base_held(em, tu, x.base, x.i, base, base_end)
     if (kind_of(tu, x.base.t) == "ptr") {
         return unsafe_value(em, "{wrap(base, PREC_PRIMARY)}[{i.text}]", PREC_PRIMARY)
     }
@@ -4479,17 +4601,262 @@ def private emit_index(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) 
 }
 
 // `*(p + i)` and `*(i + p)` of a data pointer, the das pointer index `p[i]` as `p[i]` itself is
-// (`docs/probe-findings.md` F100); an empty text for any other dereference, a marshal-only
-// record's pointee included, which `pointer_arithmetic` scales
+// (`docs/probe-findings.md` F100), its operands spelled in C's order and C's left one held ahead
+// of the right one's hoisted statements (`held_before`); an empty text for any other dereference,
+// a marshal-only record's pointee included, which `pointer_arithmetic` scales
 def private pointer_sum_index(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
     let sum = x.a
     if (x.op != "deref" || sum.e != "bin" || sum.op != "add" || marshal_pointee(em, tu, sum.t) >= 0) {
         return Em()
     }
     let pointer_lhs = kind_of(tu, sum.a.t) == "ptr"
-    let base = pointer_operand(em, tu, pointer_lhs ? sum.a : sum.b, loc)
-    let i = index_value(em, tu, pointer_lhs ? sum.b : sum.a, loc)
+    var left = pointer_lhs ? pointer_operand(em, tu, sum.a, loc) : index_value(em, tu, sum.a, loc)
+    let left_end = length(em.pre)
+    let right = pointer_lhs ? index_value(em, tu, sum.b, loc) : pointer_operand(em, tu, sum.b, loc)
+    left = base_held(em, tu, sum.a, sum.b, left, left_end)
+    let base = pointer_lhs ? left : right
+    let i = pointer_lhs ? right : left
     return unsafe_value(em, "{wrap(base, PREC_PRIMARY)}[{i.text}]", PREC_PRIMARY)
+}
+
+// `&p[i]` of a data pointer, C's `p + i`, not `addr(p[i])`, which the JIT and `-exe` null-check,
+// and `&*E` the operand `E` itself, neither operator evaluated (C11 6.5.3.2p3), not `addr(*E)`,
+// which every tier null-checks; an empty text for any other address, an array's element (its
+// decay, range-checked by `addr(a[i])`) and a marshal-only record's pointee included
+[arch(at="ARCHITECTURE_EMITTER_ADDRESSES.md#pointer-element-address")]
+def private pointer_index_address(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
+    let at = x.a
+    if (x.op == "addr" && at.e == "un" && at.op == "deref") {
+        return emit_expr(em, tu, at.a, loc)
+    }
+    if (x.op != "addr" || !pointer_element(em, tu, at) || marshal_pointee(em, tu, at.base.t) >= 0) {
+        return Em()
+    }
+    let base = left_first(em, tu, at.base, at.i, pointer_operand(em, tu, at.base, loc))
+    let i = index_value(em, tu, at.i, loc)
+    return unsafe_value(em, "{wrap(base, PREC_ADD)} + {wrap(i, PREC_ADD + 1)}", PREC_ADD)
+}
+
+// emitted operand `e` of C's left operand `left` of a das pointer sum or difference, `right` C's
+// right one: the interpreter evaluates a das pointer sum's right operand first, the JIT, `-exe`
+// and AOT its left, which is C's right in `n + p` (`pointer_arithmetic` commutes it). When one
+// operand acts (`acts`) and the other may read what that changes (`unchanged_by`), `e` lands in a
+// temporary ahead, so clang's left-to-right order holds on every tier
+def private left_first(var em : Emitter; tu : CirTu; left, right : CirExpr const?; e : Em) : Em =>
+    !ordered(em, tu, left, right) || is_temp_name(em, e.text) ? e : held_at(em, tu, left, e, length(em.pre))
+
+// whether C's order of operands `a` and `b` shows: one acts (`acts`) and the other may read what
+// that changes (`unchanged_by`)
+def private ordered(em : Emitter; tu : CirTu; a, b : CirExpr const?) : bool =>
+    (acts(b) && !unchanged_by(em, tu, a, b)) || (acts(a) && !unchanged_by(em, tu, b, a))
+
+// whether the order of earlier operand `x` and later operand `later` shows once `later`'s hoisted
+// statements run first: as `ordered`, except that an operand whose every effect writes a local
+// `unaddressed_local` names or calls a pure helper (`local_writes`) shows only against an operand
+// that names one of the locals it writes (`n++` beside `a` or `p->v`, `clamp(k + 20)` beside `clamp(k)`)
+def private hoist_ordered(em : Emitter; tu : CirTu; x, later : CirExpr const?) : bool {
+    var later_writes, x_writes : table<string>
+    let volatiles = reads_volatile(later) && acts_at_site(em, tu, x, true)
+    let later_shows = acts(later) && (local_writes(em, later, later_writes) ? names_any(x, later_writes) : !unchanged_by(em, tu, x, later))
+    let x_shows = acts_at_site(em, tu, x, false) && (local_writes(em, x, x_writes) ? names_any(later, x_writes) : !unchanged_by(em, tu, later, x))
+    return volatiles || later_shows || x_shows
+}
+
+// whether every effect of `x` reads a volatile object, assigns or steps a local `unaddressed_local`
+// names, collected into `names`, or calls a pure helper (`flag_inline_helpers`): no other call or `va_arg`
+def private local_writes(em : Emitter; x : CirExpr const?; var names : table<string>) : bool {
+    var only = true
+    each_subexpr(x) $(sub) {
+        if (sub.e == "assign" || (sub.e == "un" && is_step(sub.op))) {
+            let root = below_casts(sub.a)
+            if (root != null && root.e == "ref" && unaddressed_local(em, root)) {
+                names |> insert(root.name)
+            } else {
+                only = false
+            }
+        } elif (sub.e == "va_arg" || (sub.e == "call" && !key_exists(em.prog.inline_helpers, called_name(*sub)))) {
+            only = false
+        }
+    }
+    return only
+}
+
+// whether `x` acts (`acts`), or with `volatile_only` reads a volatile object, where it is spelled:
+// an argument of an inlined pure helper call that acts runs ahead, into a temporary
+// (`inlined_at_site`), and the call itself has no effect
+def private acts_at_site(em : Emitter; tu : CirTu; x : CirExpr const?; volatile_only : bool) : bool {
+    var ahead : table<uint64>
+    var found = false
+    each_subexpr(x) $(sub) {
+        if (key_exists(ahead, intptr(sub))) {
+            return
+        }
+        if (inlined_at_site(em, tu, sub)) {
+            for (arg in sub.args) {
+                if (acts(arg)) {
+                    each_subexpr(arg) $(inner) {
+                        ahead |> insert(intptr(inner))
+                    }
+                }
+            }
+            return
+        }
+        let volatile_read = sub.e == "cast" && sub.cast_kind == "LValueToRValue" && sub.a != null && sub.a.vol
+        found = found || volatile_read || (!volatile_only && (sub.e == "call" || sub.e == "va_arg" || sub.e == "assign" || sub.e == "comma" || (sub.e == "un" && is_step(sub.op))))
+    }
+    return found
+}
+
+// whether call `x` is spelled as its pure helper's expression (`inline_helper`), each argument
+// that acts evaluated ahead into a temporary
+def private inlined_at_site(em : Emitter; tu : CirTu; x : CirExpr const?) : bool {
+    if (x.e != "call" || !em.in_body || em.in_global_init || em.narrow > 0) {
+        return false
+    }
+    let di = em.prog.inline_helpers?[called_name(*x)] ?? -1
+    var shape : HelperShape
+    return di >= 0 && length(tu.decls[di].params) == length(x.args) && helper_shape(*tu.decls[di], shape)
+}
+
+// whether `x` names a variable of `names`
+def private names_any(x : CirExpr const?; names : table<string>) : bool {
+    var found = false
+    each_subexpr(x) $(sub) {
+        found = found || (sub.e == "ref" && key_exists(names, sub.name))
+    }
+    return found
+}
+
+// earlier operand `x`, spelled `e` when `em.pre` held `mark` statements, once a later operand
+// `later` of the same call or operator has hoisted statements after them: those run ahead of the
+// whole statement, so `x` runs ahead of them into a temporary when their order shows
+// (`hoist_ordered`), as clang runs it first (`f(step(), &p[step()])`); a record value stays in place
+def private held_before(var em : Emitter; tu : CirTu; x, later : CirExpr const?; e : Em; mark : int) : Em {
+    if (length(em.pre) == mark || is_temp_name(em, e.text) || is_record(tu, x.t) || !hoist_ordered(em, tu, x, later)) {
+        return e
+    }
+    return held_at(em, tu, x, e, mark)
+}
+
+// an operand of a subscript or of a dereferenced sum, `e` spelled when `em.pre` held `mark`
+// statements, held ahead of the statements its sibling `later` hoisted (`held_before`) unless the
+// two are `typed_apart`
+def private base_held(var em : Emitter; tu : CirTu; x, later : CirExpr const?; e : Em; mark : int) : Em =>
+    typed_apart(em, tu, x, later) ? e : held_before(em, tu, x, later, e, mark)
+
+// whether no effect of `later` can change what `x` reads by C's types (C11 6.5p7), which only a
+// program converted under the sidecar's `strict_aliasing: true` keeps: `x` acts nowhere, every
+// effect of `later` assigns or steps an object outside a union, and no object `x` loads has an
+// alias class (`alias_class`) one of those stores may change, so `B->b[B->n++]` keeps `B->b`
+def private typed_apart(em : Emitter; tu : CirTu; x, later : CirExpr const?) : bool {
+    if (!em.prog.strict_aliasing) {
+        return false
+    }
+    var apart = !acts(x)
+    var stored : array<string>
+    each_subexpr(later) $(sub) {
+        if (sub.e == "assign" || (sub.e == "un" && is_step(sub.op))) {
+            apart = apart && !in_union(tu, below_casts(sub.a))
+            stored |> push(alias_class(tu, sub.a.t))
+        } elif (sub.e == "call" || sub.e == "va_arg") {
+            apart = false
+        }
+    }
+    each_subexpr(x) $(sub) {
+        if (sub.e == "cast" && sub.cast_kind == "LValueToRValue") {
+            let loaded = alias_class(tu, sub.t)
+            for (written in stored) {
+                apart = apart && !classes_alias(written, loaded)
+            }
+        }
+    }
+    return apart
+}
+
+// whether lvalue `x` is a member of a union or lies in one through `.` members
+def private in_union(tu : CirTu; x : CirExpr const?) : bool {
+    var at = x
+    while (at != null && at.e == "member") {
+        if (kind_of(tu, at.arrow ? tu.types[at.base.t].to : at.base.t) == "union") {
+            return true
+        }
+        at = at.arrow ? null : at.base
+    }
+    return false
+}
+
+// the earlier arguments `spelled` of `args`, each spelled when `em.pre` held its `ends` count,
+// held ahead of the statements argument `later` hoisted (`held_before`), in C's order
+def private hold_earlier(var em : Emitter; tu : CirTu; args : array<CirExpr?>; later : CirExpr const?; var spelled : array<Em>; var ends : array<int>) {
+    for (j in range(length(spelled))) {
+        let before = length(em.pre)
+        spelled[j] = held_before(em, tu, args[j], later, spelled[j], ends[j])
+        if (length(em.pre) > before) {
+            for (m in range(j, length(ends))) {
+                ends[m]++
+            }
+        }
+    }
+}
+
+// `e`, the spelling of C expression `x`, bound to a temporary inserted at `at` in `em.pre`
+def private held_at(var em : Emitter; tu : CirTu; x : CirExpr const?; e : Em; at : int) : Em {
+    let name = temp_name(em)
+    // a `let` copy of a value holding a pointer takes a const pointee (F3)
+    em.pre |> push("{holds_data_pointer(tu, x.t) ? "var" : "let"} {name} = {e.text}", at)
+    var held = e
+    held.text = name
+    held.prec = PREC_PRIMARY
+    held.inverse = ""
+    return held
+}
+
+// whether evaluating `x` has an effect (`has_effects`: a call, `va_arg`, an assignment, a step, a
+// comma) or reads a volatile object (`reads_volatile`)
+def private acts(x : CirExpr const?) : bool => has_effects(x) || reads_volatile(x)
+
+// whether no effect of `other` changes the value of `x`: `x` reads only constants
+// (`is_constant_tree`, `offsetof`), the address of an object, of an array, of a string literal or
+// of a function, and locals or parameters whose address the function never takes (`Emitter.addressed`,
+// `Emitter.pointed`) and that `other` itself does not assign or step
+def private unchanged_by(em : Emitter; tu : CirTu; x, other : CirExpr const?) : bool {
+    if (x == null || is_constant_tree(tu, x) || x.e == "offsetof") {
+        return true
+    }
+    if (x.e == "cast") {
+        let decay = x.cast_kind == "ArrayToPointerDecay" || x.cast_kind == "FunctionToPointerDecay"
+        return decay ? x.a.e == "ref" || x.a.e == "str_lit" : unchanged_by(em, tu, x.a, other)
+    }
+    if (x.e == "un" && x.op == "addr" && x.a.e == "ref") {
+        return true
+    }
+    if (inlined_at_site(em, tu, x)) {
+        return !has_value([for (arg in x.args); !acts(arg) && !unchanged_by(em, tu, arg, other)], true)
+    }
+    if (x.e == "ref") {
+        return unaddressed_local(em, x) && !writes_name(other, x.name)
+    }
+    if (x.e == "un") {
+        return (x.op == "neg" || x.op == "plus" || x.op == "not" || x.op == "bnot") && unchanged_by(em, tu, x.a, other)
+    }
+    return x.e == "bin" && unchanged_by(em, tu, x.a, other) && unchanged_by(em, tu, x.b, other)
+}
+
+// whether reference `x` names a non-volatile local or parameter of the function being emitted
+// whose address it never takes, which no call can change
+def private unaddressed_local(em : Emitter; x : CirExpr const?) : bool =>
+    !x.vol && key_exists(em.fold_scope.locals, x.name) && !key_exists(em.prog.global_names, x.name) && !key_exists(em.addressed, x.name) && !key_exists(em.pointed, x.name)
+
+// whether `x` assigns or steps the variable `name` itself
+def private writes_name(x : CirExpr const?; name : string) : bool {
+    var found = false
+    each_subexpr(x) $(sub) {
+        if (sub.e == "assign" || (sub.e == "un" && is_step(sub.op))) {
+            let root = below_casts(sub.a)
+            found = found || (root != null && root.e == "ref" && root.name == name)
+        }
+    }
+    return found
 }
 
 // `a.f`, and `p.f` for `p->f` and `(*p).f` alike: das reads a field through a pointer
@@ -4691,6 +5058,10 @@ def private pin_lvalue(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : C
             pin_lvalue(em, tu, x.base.a, loc, keys)
         } else {
             pin_value(em, tu, x.base, loc, keys)
+            if (acts(x.i) && !key_exists(em.hoisted, intptr(x.base)) && hoist_ordered(em, tu, x.base, x.i) && !typed_apart(em, tu, x.base, x.i)) {
+                // the base runs ahead of the index's temporary, as clang reads it first (`p[(step(), 0)] += 1`)
+                pin_temp(em, tu, x.base, loc, keys)
+            }
         }
         pin_value(em, tu, x.i, loc, keys)
     } elif (x.e == "member") {
@@ -4709,9 +5080,14 @@ def private pin_lvalue(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : C
 // hoisted (a postfix step's old value), else a temporary holding it; a variable's own name (`i`
 // of `++i`, `p` of `p = q`) is not kept, since a call later in the statement can change it
 def private pin_value(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : CirLoc; var keys : array<uint64>) {
-    if ((!has_effects(x) && !reads_volatile(x)) || key_exists(em.hoisted, intptr(x))) {
-        return
+    if (acts(x) && !key_exists(em.hoisted, intptr(x))) {
+        pin_temp(em, tu, x, loc, keys)
     }
+}
+
+// value `x` evaluated once into a temporary, or its text when that is a temporary already, which
+// every later spelling of `x` reads through `em.hoisted`
+def private pin_temp(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : CirLoc; var keys : array<uint64>) {
     var e = emit_expr(em, tu, x, loc)
     if (!is_temp_name(em, e.text)) {
         let name = temp_name(em)
@@ -5333,11 +5709,51 @@ def private close_sj_result(var em : Emitter; returns, declared : bool) {
     }
 }
 
+// whether value `x` is spelled as a das pointer step at its root, through the casts between data
+// pointers, which spell as `reinterpret`: C's `p + n`, `n + p`, `p - n`, `&p[i]` of a pointer and
+// `&*E` of one such `E`
+def private pointer_step_rooted(em : Emitter; tu : CirTu; x : CirExpr const?) : bool {
+    var at = x
+    while (at.e == "cast" && (at.cast_kind == "BitCast" || at.cast_kind == "NoOp") && is_data_pointer(tu, at.t) && is_data_pointer(tu, at.a.t)) {
+        at = at.a
+    }
+    if (at.e == "bin") {
+        return (at.op == "add" || at.op == "sub") && kind_of(tu, at.t) == "ptr"
+    }
+    if (at.e == "cast" && at.cast_kind == "ArrayToPointerDecay") {
+        return at.a.e == "index" && is_pointed_array(em, tu, at.a)
+    }
+    if (at.e != "un" || at.op != "addr") {
+        return false
+    }
+    let operand = at.a
+    if (operand.e == "un" && operand.op == "deref") {
+        return pointer_step_rooted(em, tu, operand.a)
+    }
+    return pointer_element(em, tu, operand)
+}
+
+// whether lvalue `x` is an element of a pointer, `p[i]`, the decay of an array a pointer points at
+// included (`(*p)[i]`, `p[j][i]`), whose address is the pointer sum; an array object's own element
+// is not
+def private pointer_element(em : Emitter; tu : CirTu; x : CirExpr const?) : bool {
+    if (x.e != "index" || kind_of(tu, x.base.t) != "ptr") {
+        return false
+    }
+    return !(x.base.e == "cast" && x.base.cast_kind == "ArrayToPointerDecay") || is_pointed_array(em, tu, x.base.a)
+}
+
 // a C `return`; inside a setjmp arm's block the value goes into `_sj_ret` and the block answers true
 def private emit_return(var em : Emitter; tu : CirTu; st : CirStmt const?) {
     let in_arm = em.sj_arms > 0
     if (st.e != null) {
-        let e = stored(em, emit_expr(em, tu, st.e, st.loc), tu, st.e.t)
+        var e = stored(em, emit_expr(em, tu, st.e, st.loc), tu, st.e.t)
+        if (!in_arm && pointer_step_rooted(em, tu, st.e)) {
+            // TEMPORARY workaround for lookibed/daScript#64: the interpreter's fast call of a body that returns a pointer sum throws when the caller reads the pointer as an integer; remove when fixed
+            let name = temp_name(em)
+            em.pre |> push("var {name} = {e.text}")
+            e.text = name
+        }
         flush_pre(em)
         line(em, !in_arm ? "return {e.text}" : empty(em.sj_ret) ? e.text : "{em.sj_ret} = {e.text}")
     } elif (!in_arm) {
@@ -8797,7 +9213,7 @@ def private function_params(var em : Emitter; tu : CirTu; d : CirDecl; var taken
         // written scalar or pointer is copied too, since the interpreter writes a local faster
         // than an argument slot; a parameter whose address the body takes is copied in every
         // mode. The parameter keeps its mode under a name no parameter or local of the body takes
-        // TEMPORARY workaround for lookibed/daScript#99: the interpreter reads `int64(intptr(addr(<argument>)))` as the argument's value; remove when fixed
+        // TEMPORARY workaround for lookibed/daScript#99 (GaijinEntertainment/daScript#4971): the interpreter reads `int64(intptr(addr(<argument>)))` as the argument's value; remove when fixed
         if (is_record(tu, p.t) || (em.prog.param_copy && key_exists(em.written, p.name)) || key_exists(em.addressed, p.name)) {
             let copy = free_name(taken, "{name}_in")
             params |> push("{mode}{copy} : {spelled}")

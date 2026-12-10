@@ -628,7 +628,7 @@ def test_variants(t : T?) {
         fast.speed_fallback["exe"] = 2.8lf
         fast.speed_from = "the latest capture, of another conversion"
         var columns : array<VariantColumn> <- [ <- readable, <- fast]
-        let text = render_variants(columns, true)
+        let text = render_variants(columns, true, "fedcba9876543210")
         t |> success(text |> starts_with("- `readable/` - for reading and changing the code: Boris, and the weak-model add-a-feature check.\n- `fast/` - for running.\n"), text)
         t |> equal(join(row_of(text, "`fn_macros`"), "|"), "`fold`|`expand`")
         t |> equal(join(row_of(text, "`checks`"), "|"), "-|`off`")
@@ -648,12 +648,17 @@ def test_variants(t : T?) {
         // the fast column converts with checks off: its README says what that gives up, once
         t |> success(text |> contains("\n`fast/` is converted with `checks: off`: no null or bounds checks on any tier, AOT included, so C bugs are not caught (a null access is a SIGSEGV; an out-of-bounds index reads neighbour memory); use `readable/` to debug.\n"), text)
         t |> success(!(text |> contains("`readable/` is converted with `checks: off`")), text)
-        let no_execute = render_variants(columns, false)
+        // a speed measured at another commit than the tree's says the output may have changed
+        // since; the same commit, abbreviated, says nothing
+        let later = render_variants(columns, true, "0011223344556677")
+        t |> success(later |> contains("`heavy --exclusive`, an exclusive run on a quiet machine; output may have changed since (the tree is converted at `001122334455`).\n"), later)
+        t |> success(!(render_variants(columns, true, "fedcba987654") |> contains("may have changed")), text)
+        let no_execute = render_variants(columns, false, "fedcba9876543210")
         t |> equal(length(row_of(no_execute, "`luaV_execute` lines")), 0)
         // the commands render as recorded; the README's staging writes their paths as base names
         columns[0].file.results.criteria.command = "/root/notes/p/crit.sh lua"
         columns[1].file.results.speed.command = "heavy -- /root/notes/p/cap.sh"
-        let named = published_paths(render_variants(columns, true))
+        let named = published_paths(render_variants(columns, true, "fedcba9876543210"))
         t |> success(named |> contains(", `crit.sh lua`.\n") && named |> contains(", `heavy -- cap.sh`, an exclusive") && !(named |> contains("/root/")), named)
     }
 }
@@ -670,14 +675,14 @@ def test_variants_upstream(t : T?) {
             var fast <- column_of("fast", [("checks", "\"off\"")], 1000)
             fast.file.program = "puredoom"
             var columns : array<VariantColumn> <- [ <- readable, <- fast]
-            let text = render_variants(columns, false)
+            let text = render_variants(columns, false, "")
             t |> equal(join(row_of(text, "x native, AOT"), "|"), "5.19 (1) (#48)|not yet")
             t |> equal(join(row_of(text, "x native, JIT"), "|"), "1.07 (1)|not yet")
             t |> equal(length(split(text, "- (#48) ")) - 1, 1, text)
             t |> success(text |> contains("- (#48) daslang's AOT generator reads every module global through a hash lookup (`das_global<T, mnh>`), though the AOT context fixes each global's offset when it is generated; the same program's AOT reading each global at its fixed offset runs puredoom 1.14 (readable, demo1) x native: [lookibed/daScript#48](https://github.com/lookibed/daScript/issues/48).\n"), text)
             columns[0].file.program = "lua"
             columns[1].file.program = "lua"
-            let lua = render_variants(columns, false)
+            let lua = render_variants(columns, false, "")
             t |> equal(join(row_of(lua, "x native, AOT"), "|"), "5.19 (1)|not yet")
             t |> success(!(lua |> contains("#48")), lua)
         }

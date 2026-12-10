@@ -26,9 +26,10 @@ require nightly
 //! beside the seed's program. `--nightly` judges N fresh seeds drawn from a recorded start seed
 //! instead, with no ratchet, into a dated result file (`nightly.das`).
 
-let WORK_DIR = "suites/csmith/work"
-let EXPECTED_PASS = "suites/csmith/expected_pass.txt"
-let SKIP_LEDGER = "suites/csmith/skip.txt"
+let SUITE_DIR = "suites/csmith"
+let WORK_DIR = "{SUITE_DIR}/work"
+let EXPECTED_PASS = "{SUITE_DIR}/expected_pass.txt"
+let SKIP_LEDGER = "{SUITE_DIR}/skip.txt"
 
 // the reference: gcc at -O0 under the dialect's wrapping and unsigned `char`
 let NATIVE_FLAGS <- ["-O0", "-fwrapv", "-w", "-funsigned-char"]
@@ -63,7 +64,7 @@ struct CsmithArgs {
     filter : string = ""
     @clarg_doc = "seeds converted at once, one worker process each"
     jobs : int = 4
-    @clarg_doc = "tier the converted programs run under: interp (default), jit or exe; the ratchet is the interpreter's, so --update needs interp"
+    @clarg_doc = "tier the converted programs run under: interp (default), jit or exe; each tier has its own ratchet, judged by the interpreter's until --update under the tier records one"
     tier : string = "interp"
     @clarg_doc = "judge only the seeds skip.txt lists, writing work/skip_audit.tsv; the ratchet is not judged, and only --update writes it, adding the audited seeds that pass"
     audit_skips : bool
@@ -269,6 +270,31 @@ def private ratchet_after(ratchet : Ratchet; failed : table<string>; tally : Tal
     return <- ratchet_ids
 }
 
+//! The ratchet a run under `tier` is judged by, with the skip ledger, both read from the csmith
+//! folder `dir`: the tier's own list once a file, the interpreter's `expected_pass.txt` before
+//! (`judged_ratchet`).
+def csmith_ratchet(dir, tier : string) : Ratchet => read_ratchet(judged_ratchet("{dir}/expected_pass.txt", tier), "{dir}/skip.txt")
+
+//! The end of a run under `tier` over the csmith folder `dir`: `outcomes` tallied against
+//! `ratchet` beside the `skipped` ledgered seeds, and under `update` (a run not `filtered`) the
+//! ratchet after the run written as the tier's own list (`finish_run`); 1 when a converted
+//! program diverged or a listed seed stopped passing.
+def finish_seeds(dir, tier : string; ratchet : Ratchet; outcomes : array<Outcome>; skipped : int; update, filtered, verbose : bool) : int {
+    var tally : Tally
+    for (_s in range(skipped)) {
+        count_status(tally, "skip")
+    }
+    var failed : table<string>
+    let diverged = tally_outcomes(outcomes, ratchet, verbose, tally, failed)
+    let ratchet_ids <- ratchet_after(ratchet, failed, tally)
+    let rc = finish_run("csmith", "{dir}/expected_pass.txt", tally, update, filtered, ratchet_ids, tier)
+    if (diverged) {
+        to_log(LOG_ERROR, "a converted program diverged from its native build: a converter bug by construction\n")
+        return 1
+    }
+    return rc
+}
+
 // the skip audit: every seed skip.txt lists whose number holds `filter` judged through a worker,
 // with no rerun of a timeout, into work/skip_audit.tsv; under `update` the seeds that pass join
 // the ratchet
@@ -281,7 +307,7 @@ def private audit_seeds(filter : string; jobs : int; tier : string; update : boo
     let rows <- [for (o in outcomes); audit_row(feature_of?[o.id] ?? "", o)]
     finish_audit("csmith", WORK_DIR, rows)
     if (update) {
-        join_audit_passes("csmith", EXPECTED_PASS, rows)
+        join_audit_passes("csmith", EXPECTED_PASS, rows, tier)
     }
 }
 
@@ -407,7 +433,7 @@ def main : int {
     if (parsed >= 0) {
         return parsed
     }
-    let refusal = tier_refusal(args.tier, args.update)
+    let refusal = tier_refusal(args.tier)
     if (!empty(refusal)) {
         to_log(LOG_ERROR, "{refusal}\n")
         return 2
@@ -442,23 +468,11 @@ def main : int {
         audit_seeds(args.filter, args.jobs, args.tier, args.update)
         return 0
     }
-    let ratchet <- read_ratchet(EXPECTED_PASS, SKIP_LEDGER)
+    let ratchet <- csmith_ratchet(SUITE_DIR, args.tier)
     let seeds <- run_seeds(args, ratchet)
     let named = !empty(args.seed) || !empty(args.from)
     // a named seed is judged whatever the ledger says; the ratchet's run skips the ledgered ones
     let judged <- [for (s in seeds); s; where named || !key_exists(ratchet.skips, s)]
     let outcomes <- judge_seeds(judged, args.jobs, args.tier, ratchet)
-    var tally : Tally
-    for (_s in range(length(seeds) - length(judged))) {
-        count_status(tally, "skip")
-    }
-    var failed : table<string>
-    let diverged = tally_outcomes(outcomes, ratchet, args.verbose, tally, failed)
-    let ratchet_ids <- ratchet_after(ratchet, failed, tally)
-    let rc = finish_run("csmith", EXPECTED_PASS, tally, args.update, !empty(args.filter), ratchet_ids, args.tier == "interp" ? "" : args.tier)
-    if (diverged) {
-        to_log(LOG_ERROR, "a converted program diverged from its native build: a converter bug by construction\n")
-        return 1
-    }
-    return rc
+    return finish_seeds(SUITE_DIR, args.tier, ratchet, outcomes, length(seeds) - length(judged), args.update, !empty(args.filter), args.verbose)
 }

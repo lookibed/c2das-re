@@ -82,7 +82,9 @@ number marked `(N)` and the label listed under the table as not from a search of
 without either it is `not yet`. Under the table each recorded section names its commit, date and
 command, the speed its box and that the run was exclusive on a quiet machine, and the notes; a speed
 section from a record names the record, the native build against itself and, per tier with
-`placement`, the x native of the relinks (`speed_source`).
+`placement`, the x native of the relinks (`speed_source`). A speed measured at another commit than
+the one the published tree is converted at (the publish's generation) says the output may have
+changed since and names that commit: the renderer compares the two commits, it does not diff trees.
 A variant whose `checks` is `off` carries, under the lines of what each variant is for, what it
 gives up (`CHECKS_OFF_WARNING`): no null or bounds checks on any tier, AOT included, so a C bug is
 not caught (a null access is a SIGSEGV, an out-of-bounds index reads neighbour memory), and

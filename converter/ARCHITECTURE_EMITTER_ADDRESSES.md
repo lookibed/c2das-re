@@ -1,8 +1,8 @@
 # converter Architecture - the emitter's member addresses and one past an array's end
 
 Companion to `ARCHITECTURE.md` in this folder, continuing section 4 of `ARCHITECTURE_EMITTER.md`
-beside `ARCHITECTURE_EMITTER_AGGREGATES.md`: how the address of a parameter, of a member at offset 0
-and one past an array's end are spelled.
+beside `ARCHITECTURE_EMITTER_AGGREGATES.md`: how the address of a parameter, of a member at offset 0,
+of a pointer's element and one past an array's end are spelled.
 
 ### The address of a parameter {#parameter-address}
 
@@ -15,7 +15,7 @@ The parameter's `var`, when it has one, moves to the copy; the rest of the funct
 which daslang's type inference replaces by its operand, where the same cast of a parameter's address
 stays (the readability record's `reinterpret` count reads the compiled program).
 C's parameter is a local object, so the copy changes nothing C can observe. It is a TEMPORARY
-workaround for lookibed/daScript#99, removed when that issue is fixed: daslang d1a56bff29's
+workaround for lookibed/daScript#99 (GaijinEntertainment/daScript#4971), removed when that issue is fixed: daslang d1a56bff29's
 interpreter reads `int64(intptr(addr(a)))` of an argument as the argument's value, not its
 address (`SimNode_GetArgumentRef` answers the cast's typed read with the slot's contents), while
 `addr` of a local reads right; gcc-torture pr38051 dies by SIGSEGV through that value. The JIT, `-exe` and AOT read the address either way. Queue row 188 drops the copy once
@@ -38,6 +38,67 @@ member at another offset, for a chain that ends at a record held by value (`&s.a
 for a member of a marshal-only record and for one of a marshal-only type; C takes no bitfield's
 address. The readability criteria count each such `reinterpret` as noise, which is why it is
 opt-in (`converter/tests/fixtures/p7_first_member.c`).
+
+### The address of a pointer's element {#pointer-element-address}
+
+`&p[i]` of a data pointer is the sum `p + i` (`pointer_index_address`), not `addr(p[i])`. C
+evaluates neither the `*` that `p[i]` implies nor the `&` (C11 6.5.3.2p3): the address reads no
+element, so `&p[0]` of a null `p` is null, as clang's build computes it. das's pointer index under
+`addr` is an access the JIT and `-exe` null-check (`docs/probe-findings.md` F100), where the
+interpreter and AOT do not, so `addr(p[i])` of a null `p` panics on two tiers where the C program
+runs (gcc-torture pr15296). `&*E` is `E` itself for any operand: a pointer, a call (evaluated
+once), a cast, a stepped pointer (`&*p++` steps once), `*pp` of `&**pp`, a function pointer (the
+function's value), an array's decay (`&*a` is `addr(a[0])`) and a pointer sum, so `&*p` of a null `p`
+is null where `addr(*p)` panics on every tier (`converter/tests/fixtures/address_of_deref.c`). The
+base of `&p[i]` is any pointer rvalue: a pointer to a scalar, a record, a
+pointer or a function value, a row of a pointer table (`pp[1] + 2` for `&pp[1][2]`) and an `int a[]`
+parameter, which C makes a pointer; the index any integer, negative included, spelled as
+`index_value` spells a subscript. An array's element (the base an `ArrayToPointerDecay`, a string
+literal's included) keeps `addr(a[i])`, whose range check stands for C's undefined behaviour past
+the end, and one past it takes the next section's forms; an element of a marshal-only record's byte
+pointer is its scaled bytes (`marshal_element_address`), which run first
+(`converter/tests/test_pointer_index_address.das`). An array a pointer points at, `*p` or `p[j]` of
+`int (*p)[4]`, is not an array object: its element's address and its decay are arithmetic on the
+pointer, `reinterpret<int?>(p) + i` for `&(*p)[i]`, `reinterpret<int?>(p + j) + i` for `&p[j][i]`,
+`reinterpret<int?>(p)` for `int *q = *p` (`pointed_array_decay`), so a null `p` gives the offset as
+clang's build does, where `addr((*p)[0])` panics (`converter/tests/fixtures/pointed_array_address.c`);
+reading an element keeps das's index. The interpreter evaluates the operands of a das pointer sum or
+difference right first, the JIT, `-exe` and AOT left first, and C's `n + p` is das's `p + n`, so
+neither tier keeps C's order by itself: when one of C's operands has an effect (a call, `va_arg`,
+an assignment, a step, a comma, a volatile read) and the other is not a constant, an array's or a
+function's address, or a local or parameter whose address the function never takes and the first
+does not assign, C's left operand is held in a temporary ahead (`left_first`). `&p[step()]`,
+`base() + k`, `k + base()` and `&base()[idx()]` run left first on every tier, as clang runs them,
+and `lp + step()` of such a local `lp` keeps its spelling (`converter/tests/fixtures/pointer_operand_order.c`).
+A held operand, like any statement a later operand hoists (a step, an assignment, a call the
+emitter spells as a statement), runs ahead of the whole statement, so an earlier operand whose
+order against it shows is held too, in a temporary placed where that operand finished, in C's
+order (`held_before`), at these sites: a call's arguments and the callee of a call through a
+pointer (`fp(...)`, `(*fp)(...)`, `s.fp(...)`, `tab[i](...)`), a binary operator's operands, a
+pointer subscript's base against its index (`p[i]` read, stored, compound-stored), and the left
+operand of a dereferenced sum `*(p + i)` or `*(i + p)`, spelled in C's order. An array object's
+subscript keeps its spelling: its address does not change. The order shows by the same test,
+except that an operand whose every effect assigns or steps such an unaddressed local or calls a pure helper
+shows only against an operand naming one of those locals (`hoist_ordered`): `show2(step(), &p[step()])`
+is `let _t1 = step()`, `var _t0 = p`, `show2(_t1, _t0 + step())`, `sum2(g(), k++)` of a global `k`
+runs `g()` before the step, and `__builtin_add_overflow(a, ++n, &a)` of a local `n` keeps `a` in
+place, as an inlined `clamp(k) + clamp(k + 20)` keeps `clamp(k)`. Only under the sidecar's
+`strict_aliasing: true`, at the subscript and sum sites, an operand with no effect also stays in
+place when every effect of the other assigns or steps an object outside a union whose alias class
+no object the operand loads shares (C11 6.5p7, `typed_apart`, the classes of
+`ARCHITECTURE_EMITTER_LOOPS.md`, the option of `ARCHITECTURE_TIERS.md` section 9): `B->b[B->n++] = c`
+keeps `B->b` there and holds it by default. A string literal, `offsetof`, an object's address and a record value
+stay in place, and nothing is held where no later operand hoists
+(`converter/tests/fixtures/pointer_operand_contexts.c`).
+A reversed subscript `i[p]` reaches the emitter as `p[i]`: the C-IR index node does not say which
+operand C wrote first, so its operands are held in `p[i]`'s order, and with effects on both sides
+the output differs from clang's (fix queue row 201(a), pending the C-IR 0.4 decision). A `return` of a pointer sum (`p + n`, `&p[i]`, the decay of
+`p[j]` of a pointer to an array) returns a variable holding it: a TEMPORARY workaround for
+lookibed/daScript#64, removed when that issue is fixed: daslang's interpreter runs a body that is one
+`return` as a fast call whose caller reads the returned expression's node directly, and the pointer
+sum's extern throws "typed eval on wrong extern return kind, i_das_ptr_add" when the caller reads the
+pointer as an integer (`(uintptr_t)f(a)`); a variable gives the body a frame
+(`converter/tests/fixtures/pointer_sum_order.c`).
 
 ### One past an array's end
 

@@ -176,11 +176,11 @@ def private inlined_call(text : string; var error : string&) : string {
 // of its cost
 def private byte_read(text : string; var error : string&) : string => replaced(text, "uint(str[l - 1ul])", "uint(uint8(str[l - 1ul]))", error)
 
-// the pointer subscripts before P7.0v: the converter writes das's pointer index `addr(p[i])` since,
-// so the rewrite restores `addr(deref(p + i))` and the row's factor is the inverse of its cost
+// the pointer element addresses before P7.0v: the converter writes the pointer sum `p + i`, so the
+// rewrite restores `addr(deref(p + i))` and the row's factor is the inverse of its cost
 def private deref_sums(text : string; var error : string&) : string {
-    return replaced_all(text, [(old = "addr(t.node[int(h * 2654435761u & (1u << uint(int(t.lsizenode))) - 1u)])", by = "addr(deref(t.node + int(h * 2654435761u & (1u << uint(int(t.lsizenode))) - 1u)))"),
-                               (old = "addr(t._c_array[int64(h) % int64(t.alimit)])", by = "addr(deref(t._c_array + int64(h) % int64(t.alimit)))")], error)
+    return replaced_all(text, [(old = "t.node + int(h * 2654435761u & (1u << uint(int(t.lsizenode))) - 1u)", by = "addr(deref(t.node + int(h * 2654435761u & (1u << uint(int(t.lsizenode))) - 1u)))"),
+                               (old = "t._c_array + int64(h) % int64(t.alimit)", by = "addr(deref(t._c_array + int64(h) % int64(t.alimit)))")], error)
 }
 
 def private enum_reinterpret(text : string; var error : string&) : string => replaced(text, "enum_from_int(type<OpCode>, int((enum_cast__code[pc] ^ uint(r)) & 7u))", "unsafe(reinterpret<OpCode>(int((enum_cast__code[pc] ^ uint(r)) & 7u)))", error)
@@ -217,7 +217,7 @@ def constructs : array<Construct> {
         Construct(name = "`_flag` switch chain", kernel = "dispatch_switch", spelling = "flag-chain", sites = "if (_cond ==", rewrite = @@flag_chain),
         Construct(name = "union member through `reinterpret<GCUnion?>`", kernel = "union_access", spelling = "member-cast", sites = "reinterpret<GCUnion?>(", rewrite = @@union_members),
         Construct(name = "`addr((p + i).f)` on a stack slot", kernel = "stack_ptr", spelling = "slot-cast", sites = "addr((", rewrite = @@slot_casts),
-        Construct(name = "`addr(p[i])` against the former `addr(deref(p + i))`", kernel = "node_index", spelling = "deref-sum", sites = ADDR_DEREF, rewrite = @@deref_sums),
+        Construct(name = "`p + i` against the former `addr(deref(p + i))`", kernel = "node_index", spelling = "deref-sum", sites = ADDR_DEREF, rewrite = @@deref_sums),
         Construct(name = "`enum_from_int` on the opcode", kernel = "enum_cast", spelling = "reinterpret", sites = "enum_from_int(", rewrite = @@enum_reinterpret),
         Construct(name = "macro mask arithmetic on `uint`", kernel = "instr_decode", spelling = "folded", sites = "~(~0u <<", rewrite = @@folded_masks),
         Construct(name = "`int64(x != 0 ? 1 : 0) != 0` test", kernel = "trap_check", spelling = "expect-roundtrip", sites = "? 1 : 0) != 0", rewrite = @@expect_roundtrip),
