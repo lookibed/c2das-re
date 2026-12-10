@@ -1426,7 +1426,6 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
     } elif (k == int(CTok.RPAREN) && (top.kind == CLrNest.PARAMS || top.kind == CLrNest.DECL_PAREN)) {
         return k
     } elif (k == int(CTok.COMMA) && top.kind == CLrNest.PARAMS) {
-        lx.nest[last] = CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = t + 1, count = top.count + 1, scoped = true)
         return k
     } elif (k == int(CTok.COMMA) && top.kind == CLrNest.DECL) {
         lx.nest[last].direct = false
@@ -3182,6 +3181,15 @@ def c_lr_array(var cp : CParser; at, inner : int; a : int4) : int {
         cp.open_nodes[n] = true
     }
     return n
+}
+
+//! The next parameter of a list begun after its `,`, token `t`, as the grammar's `pcomma` reduces it - in the
+//! consistent state right after the `,`, before the parameter's first token is scanned.
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
+def c_lr_param_next(var lx : CLrLexer; t : int) {
+    let last = length(lx.nest) - 1
+    return if (last < 0 || lx.nest[last].kind != CLrNest.PARAMS)
+    lx.nest[last] = CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = t + 1, count = lx.nest[last].count + 1, scoped = true)
 }
 
 //! A nested declarator's group over `d` at its `(`, token `at`, with the attributes `attrs` after the `(`, as its
