@@ -1273,9 +1273,10 @@ def c_lr_group_open(var lx : CLrLexer; t : int) : bool {
 }
 
 //! A parameter's or a type name's declarator-starting `(` at token `t` as the grammar's `eopen` reduces it, in
-//! the consistent state right after it, before the next token is scanned: its bracket (`CLrNest.PAREN_DUE`), a
-//! group's or a parameter list's as the next token decides (`paren_decided`); when an attribute follows, the `(`'s
-//! level entered here (`attributed_level`), before the attribute is scanned; false with the refusal past the bound.
+//! the consistent state right after it, before the next token is scanned: its bracket (`CLrNest.PAREN_DUE`), made a
+//! group's or a parameter list's by the grammar's deciding action (`c_lr_group_mark`, `c_lr_params_scope`); when an
+//! attribute follows, the `(`'s level entered here (`attributed_level`), before the attribute is scanned; false with
+//! the refusal past the bound.
 def c_lr_paren_open(var lx : CLrLexer; t : int) : bool {
     let last = length(lx.nest) - 1
     lx.nest[last].direct = false
@@ -1327,21 +1328,26 @@ def c_lr_params_scope(var lx : CLrLexer) : bool {
     return enter_at(lx, lx.tok.index)
 }
 
-//! the `(` the top bracket stands for (`CLrNest.PAREN_DUE`, after a parameter's or a type name's
-//! declarator start) decided at token `t` of kind `k`, the first past its attributes, as the grammar
-//! reads it: a nested declarator before `*`, `(`, `[`, a bad byte or an identifier the table binds as no
-//! typedef name - its level the grammar's `gparen` action enters, or here at the `(` before a bad byte, which
-//! no `gparen` reduces before - else a parameter list; false past the RD parser's error
-def private paren_decided(var lx : CLrLexer; t, k : int) : bool {
-    let last = length(lx.nest) - 1
-    let due = lx.nest[last]
-    let named = !due.unnamed && k == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CTok.IDENTIFIER)
-    if (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.UNKNOWN) || named) {
-        lx.nest[last] = CLrBracket(kind = CLrNest.DECL_PAREN, at = due.at, either = true, unnamed = due.unnamed)
-        return due.leveled || k != int(CTok.UNKNOWN) || enter_at(lx, due.at)
+//! the terminal of token `t` of kind `k`, the first past a parameter's or a type name's `(` and its attributes, that
+//! no family after the `(` takes, the `(`'s bracket left undecided: a bad byte after the `(`'s level - a group's,
+//! as the RD parser enters it - a word the RD parser refuses wherever it stands, an identifier clang calls an unknown
+//! type name after an attribute; else, with no attribute read, `...` and the end of input themselves and any other
+//! token a kind no terminal has; -1 past the RD parser's error
+def private due_refused(var lx : CLrLexer; t, k : int) : int {
+    let due = lx.nest[length(lx.nest) - 1]
+    let what = refused_word(k)
+    if (k == int(CTok.UNKNOWN)) {
+        return due.leveled || enter_at(lx, due.at) ? k : -1
+    } elif (!empty(what)) {
+        stop_at(lx, t, "{what} is not parsed", true)
+        return -1
+    } elif (!due.attrs) {
+        return k == int(CTok.ELLIPSIS) || k == int(CTok.EOF) ? k : k + UNKNOWN_KIND
+    } elif (k == int(CTok.IDENTIFIER) && !continues_declarator(kind_at(lx, t + 1))) {
+        stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
+        return -1
     }
-    lx.nest[last] = CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = due.at + 1, attrs = due.attrs, leveled = due.leveled)
-    return true
+    return k
 }
 
 //! the level of a parameter's `(` at token `t` that an attribute follows, entered by its `eopen` action before
@@ -1517,9 +1523,7 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     let last = length(lx.nest) - 1
     return false if (last < 0)
     if (lx.nest[last].kind == CLrNest.PAREN_DUE && lx.cp.unit.toks[t].kind != int(CTok.ATTRIBUTE)) {
-        return due_token(lx, t) if (due_taken(lx, t))
-        stopped = !paren_decided(lx, t, lx.cp.unit.toks[t].kind)
-        return true if (stopped)
+        return due_token(lx, t, due_taken(lx, t) ? -2 : due_refused(lx, t, lx.cp.unit.toks[t].kind), stopped)
     }
     return decl_token(lx, t, stopped)
 }
@@ -1543,11 +1547,16 @@ def private spec_word(lx : CLrLexer; t, k : int) : bool {
         || atomic_type || k == int(CTok.TYPEOF) || k == int(CTok.ALIGNAS) || (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)))
 }
 
-// token `t` past a parameter's or a type name's `(` handed on as its word class or itself, the `(`'s bracket left
-// for the grammar's deciding action (`c_lr_due_group`, `c_lr_params_scope`, `c_lr_list_close`)
-def private due_token(var lx : CLrLexer; t : int) : bool {
+// token `t` past a parameter's or a type name's `(` handed on - as its word class or itself when a family after the
+// `(` takes it (`refused` -2), else as `due_refused` gives it - the `(`'s bracket left for the grammar's deciding
+// action (`c_lr_group_mark`, `c_lr_params_scope`, `c_lr_list_close`); true, `stopped` past an error, false at the end
+// of input
+def private due_token(var lx : CLrLexer; t, refused : int; var stopped : bool&) : bool {
     let tk = lx.cp.unit.toks[t]
-    let kind = tk.kind == int(CTok.IDENTIFIER) ? c_lr_word(lx, t) : tk.kind
+    stopped = refused == -1
+    return true if (stopped)
+    return false if (tk.kind == int(CTok.EOF))
+    let kind = refused != -2 ? refused : tk.kind == int(CTok.IDENTIFIER) ? c_lr_word(lx, t) : tk.kind
     lx.ptr_attr = false
     lx.cp.pos++
     lx.tok = CLrToken(kind = kind, line = tk.line, col = tk.col, index = t, node = -1)
@@ -2991,11 +3000,13 @@ def private declarator_start_words(lx : CLrLexer) : tuple<what : string; clang :
 }
 
 // the RD parser's words for a token refused where a declaration's, parameter's, member's or type name's specifier
-// list starts and none was read (`specs_end` hands such a token on); empty elsewhere
+// list starts and none was read (`specs_end` or `due_refused` hands such a token on) - after a parameter's or a type
+// name's `(`, any token but a bad byte, which the RD parser reads as a group's; empty elsewhere
 def private list_start_words(lx : CLrLexer) : tuple<what : string; clang : string> {
     return (what = "", clang = "") if (empty(lx.nest))
     let top = lx.nest[length(lx.nest) - 1]
-    let kind = top.kind
+    let due = top.kind == CLrNest.PAREN_DUE && kind_at(lx, lx.tok.index) != int(CTok.UNKNOWN)
+    let kind = due ? CLrNest.PARAMS : top.kind
     if ((kind != CLrNest.DECL && kind != CLrNest.PARAMS && kind != CLrNest.TYPE) || top.part != CLrItem.START || top.specs || top.attrs) {
         return (what = "", clang = "")
     } elif (top.member) {
