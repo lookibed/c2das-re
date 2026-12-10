@@ -99,10 +99,10 @@ ordinary, an enumerator and anything - is clang's redefinition error at it (`c_r
 
 The table decides each ambiguity at the token where it arises. A `(` opens a cast, a compound
 literal or a `sizeof`/`_Alignof` type operand when the token after it starts a type name: a type
-keyword or qualifier, a tag keyword, `typeof`, `_Alignas`, an attribute, a refused type word, or an
-identifier bound as a typedef. In a list of specifiers an identifier is a typedef name only while no
-type specifier came before it, so in `(long T)` the `T` is no type: it is left for the declarator,
-where a type name has no place for it.
+keyword or qualifier, a tag keyword, `typeof`, an attribute, a refused type word, or an identifier
+bound as a typedef - not `_Alignas`, which clang reads as no type name there (`paren_type_at`). In a
+list of specifiers an identifier is a typedef name only while no type specifier came before it, so in
+`(long T)` the `T` is no type: it is left for the declarator, where a type name has no place for it.
 
 ## 17. Type names and declarators {#c-type-names}
 

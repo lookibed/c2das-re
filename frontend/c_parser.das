@@ -453,6 +453,10 @@ def private type_starts_at(p : CParser; t : int) : bool {
         || (k == int(CTok.IDENTIFIER) && c_is_typedef(p, tok.sym)))
 }
 
+//! token `t`, right after a `(`, starts the parenthesised type name of a cast, a compound literal,
+//! `sizeof`, `_Alignof`, `typeof` or `_Alignas`: an alignment specifier starts none (clang)
+def private paren_type_at(p : CParser; t : int) : bool => p.unit.toks[min(t, p.last)].kind != int(CTok.ALIGNAS) && type_starts_at(p, t)
+
 //! `__attribute__((...))` at the cursor, kept whole: its node spans its tokens to the `)` that
 //! balances the first `(`
 def private attribute(var p : CParser) : int {
@@ -834,7 +838,7 @@ def private typeof_or_alignas(var p : CParser) : int {
     p.pos++
     take(p, CTok.LPAREN)
     var n = -1
-    if (type_starts_at(p, p.pos)) {
+    if (paren_type_at(p, p.pos)) {
         let t = c_type_name(p, true)
         n = node(p, is_typeof ? CNode.SPEC_TYPEOF_TYPE : CNode.SPEC_ALIGNAS_TYPE, at, 0, t)
     } else {
@@ -1553,7 +1557,7 @@ def private primary(var p : CParser) : int {
 def private size_or_align(var p : CParser; at, k : int) : int {
     let is_size = k == int(CTok.SIZEOF)
     let op = is_size ? 0 : k
-    if (kind(p) == int(CTok.LPAREN) && type_starts_at(p, p.pos + 1)) {
+    if (kind(p) == int(CTok.LPAREN) && paren_type_at(p, p.pos + 1)) {
         let lp = p.pos
         p.pos++
         let t = c_type_name(p, true)
@@ -1599,7 +1603,7 @@ def private unary(var p : CParser) : int {
     if (k == int(CTok.AND_AND)) {
         refuse(p, "a label address (&&label)")
         return -1
-    } elif (k == int(CTok.LPAREN) && type_starts_at(p, p.pos + 1)) {
+    } elif (k == int(CTok.LPAREN) && paren_type_at(p, p.pos + 1)) {
         return paren_compound_literal(p)
     } elif (!is_prefix(k)) {
         return postfix(p, primary(p))
@@ -1627,7 +1631,7 @@ def private unary(var p : CParser) : int {
 //! expression
 [arch(at="ARCHITECTURE_PARSER.md#c-expressions")]
 def private cast_expr(var p : CParser) : int {
-    return unary(p) if (kind(p) != int(CTok.LPAREN) || !type_starts_at(p, p.pos + 1))
+    return unary(p) if (kind(p) != int(CTok.LPAREN) || !paren_type_at(p, p.pos + 1))
     let at = p.pos
     return -1 if (!enter(p))
     p.pos++

@@ -134,7 +134,6 @@ def test_specifier_combinations(t : T?) {
     t |> run("no type specifier at all: C99 has no implicit int") @(t : T?) {
         t |> equal(parsed("(const)x"), "error: t.c:1:2: a specifier list with no type specifier is not parsed")
         t |> equal(parsed("sizeof(const)"), "error: t.c:1:8: a specifier list with no type specifier is not parsed")
-        t |> equal(parsed("(_Alignas(8))x"), "error: t.c:1:2: a specifier list with no type specifier is not parsed")
         t |> equal(parsed("(void (*)(register x))f"), "error: t.c:1:20: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
     }
 }
@@ -261,6 +260,9 @@ def test_gnu_forms(t : T?) {
     t |> equal(parsed("__builtin_offsetof(struct S, a.b[2].c)"),
                "(offsetof (type_name [(record struct S 0 [])] -) [(field a) (field b) (index_desig (int 2) -) (field c)])")
     t |> equal(parsed("__builtin_types_compatible_p(int, T)"), "(types_compatible (type_name [(spec int)] -) (type_name [(typedef_name T)] -))")
+    t |> equal(parsed("__builtin_va_arg(ap, _Alignas(8) int)"), "(va_arg (ident ap) (type_name [(alignas_expr (int 8)) (spec int)] -))")
+    t |> equal(parsed("__builtin_offsetof(_Alignas(8) struct S, a)"), "(offsetof (type_name [(alignas_expr (int 8)) (record struct S 0 [])] -) [(field a)])")
+    t |> equal(parsed("__builtin_types_compatible_p(_Alignas(8) int, int)"), "(types_compatible (type_name [(alignas_expr (int 8)) (spec int)] -) (type_name [(spec int)] -))")
     t |> equal(parsed("__builtin_choose_expr(1, a, b)"), "(call (ident __builtin_choose_expr) [(int 1) (ident a) (ident b)])")
     t |> equal(parsed("(typeof(x))y"), "(cast (type_name [(typeof_expr (ident x))] -) (ident y))")
     t |> equal(parsed("(__typeof__(int *))p"), "(cast (type_name [(typeof_type (type_name [(spec int)] (d_pointer - [])))] -) (ident p))")
@@ -299,8 +301,9 @@ def test_type_names(t : T?) {
     t |> equal(parsed("(enum \{ A \})1"), "(cast (type_name [(enum - 1 [(enumerator A -)])] -) (int 1))")
     t |> equal(parsed("(_Bool)x"), "(cast (type_name [(spec _Bool)] -) (ident x))")
     t |> equal(parsed("(_Atomic int)x"), "(cast (type_name [(spec _Atomic) (spec int)] -) (ident x))")
-    t |> equal(parsed("(_Alignas(8) int)x"), "(cast (type_name [(alignas_expr (int 8)) (spec int)] -) (ident x))")
-    t |> equal(parsed("(_Alignas(T) int)x"), "(cast (type_name [(alignas_type (type_name [(typedef_name T)] -)) (spec int)] -) (ident x))")
+    t |> equal(parsed("(const _Alignas(8) int)x"), "(cast (type_name [(spec const) (alignas_expr (int 8)) (spec int)] -) (ident x))")
+    t |> equal(parsed("(int _Alignas(T))x"), "(cast (type_name [(spec int) (alignas_type (type_name [(typedef_name T)] -))] -) (ident x))")
+    t |> equal(parsed("sizeof(const _Alignas(8) int)"), "(sizeof_type (type_name [(spec const) (alignas_expr (int 8)) (spec int)] -))")
     t |> equal(parsed("(void (*)(int (x)))f"),
                "(cast (type_name [(spec void)] (d_function 0 (d_paren (d_pointer - []) []) [(param [(spec int)] (d_paren (d_name x) []))])) (ident f))")
     t |> equal(parsed("(void (*)(int (T)))f"),
@@ -364,7 +367,17 @@ def test_malformed(t : T?) {
         ("if", "t.c:1:1: expected an expression, got 'if'"),
         ("(int __attribute__(x))y", "t.c:1:19: expected '((' after __attribute__, got '('"),
         ("(typeof x)y", "t.c:1:9: expected '(', got 'x'"),
-        ("(_Alignas(1, 2) int)x", "t.c:1:12: expected ')', got ','"),
+        ("(_Alignas(1, 2) int)x", "t.c:1:2: expected an expression, got '_Alignas'"),
+        ("(_Alignas(8))x", "t.c:1:2: expected an expression, got '_Alignas'"),
+        ("(_Alignas(8) int)x", "t.c:1:2: expected an expression, got '_Alignas'"),
+        ("(_Alignas(T) int)x", "t.c:1:2: expected an expression, got '_Alignas'"),
+        ("(int)(_Alignas(8))1", "t.c:1:7: expected an expression, got '_Alignas'"),
+        ("(int)(_Alignas)1", "t.c:1:7: expected an expression, got '_Alignas'"),
+        ("(_Alignas(8) int[])\{1\}", "t.c:1:2: expected an expression, got '_Alignas'"),
+        ("sizeof(_Alignas(8) int)", "t.c:1:8: expected an expression, got '_Alignas'"),
+        ("sizeof (_Alignas(8) int) + 1", "t.c:1:9: expected an expression, got '_Alignas'"),
+        ("sizeof(_Alignas(8))", "t.c:1:8: expected an expression, got '_Alignas'"),
+        ("_Alignof(_Alignas(8) int)", "t.c:1:10: expected an expression, got '_Alignas'"),
         ("__builtin_offsetof(T, a[1 ... 2])", "t.c:1:27: expected ']', got '...'"),
         ("(T)\{1", "t.c:1:6: expected '\}', got end of input"),
         ("__builtin_types_compatible_p(int T)", "t.c:1:34: expected ',', got 'T'"),

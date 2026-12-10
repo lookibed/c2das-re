@@ -324,6 +324,9 @@ def private type_start(cp : CParser; t : int) : bool {
         || (k == int(CTok.IDENTIFIER) && c_is_typedef(cp, tok.sym)))
 }
 
+//! token `t`, right after a `(`, starts a parenthesised type name, as the RD parser's `paren_type_at` decides it
+def private paren_type_start(cp : CParser; t : int) : bool => cp.unit.toks[min(t, cp.last)].kind != int(CTok.ALIGNAS) && type_start(cp, t)
+
 //! The class bits of a token kind the adapter reads in `SCAN_CLASS` (`#c-lr-lexer`): it starts a
 //! unary expression by a prefix operator or keyword, as the RD parser's `is_prefix` decides.
 let SCAN_PREFIX = 1
@@ -435,7 +438,7 @@ def private levels_at(var lx : CLrLexer; t, k, prev : int) : int {
     }
     if (lx.operand && (SCAN_CLASS[k] & SCAN_PREFIX) != 0) {
         n++
-    } elif (lx.operand && k == int(CTok.LPAREN) && (SCAN_CLASS[prev] & SCAN_SIZE_WORD) == 0 && type_start(lx.cp, t + 1)) {
+    } elif (lx.operand && k == int(CTok.LPAREN) && (SCAN_CLASS[prev] & SCAN_SIZE_WORD) == 0 && paren_type_start(lx.cp, t + 1)) {
         n++
     } elif (k == int(CTok.LBRACE) && (lx.after_type || slot == CLrSlot.ITEM || slot == CLrSlot.VALUE)) {
         n++
@@ -453,7 +456,7 @@ def private paren_kind(lx : CLrLexer; t, prev : int) : CLrNest {
         return CLrNest.TYPES
     } elif (!lx.operand) {
         return CLrNest.CALL
-    } elif (type_start(lx.cp, t + 1)) {
+    } elif (paren_type_start(lx.cp, t + 1)) {
         return (SCAN_CLASS[prev] & SCAN_SIZE_WORD) != 0 ? CLrNest.SIZE_TYPE : CLrNest.CAST
     }
     return lx.cp.unit.toks[t + 1].kind == int(CTok.LBRACE) ? CLrNest.STMT : CLrNest.PAREN
@@ -1155,7 +1158,7 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
 //! for `_Alignas` - as the RD parser's `typeof_or_alignas` reads it.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def c_lr_spec_paren(var lx : CLrLexer; word, t : int) {
-    let typed = word == int(CTok.ATOMIC) || type_start(lx.cp, t + 1)
+    let typed = word == int(CTok.ATOMIC) || paren_type_start(lx.cp, t + 1)
     lx.nest |> push(CLrBracket(kind = typed ? CLrNest.SIZE_TYPE : CLrNest.PAREN))
     lx.slot = typed ? CLrSlot.NONE : word == int(CTok.ALIGNAS) ? CLrSlot.CONSTANT : CLrSlot.ASSIGN
     lx.operand = true
@@ -2424,6 +2427,9 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
     if (depth > 0 && ((prev == int(CTok.LPAREN) && (top == CLrNest.CAST || top == CLrNest.SIZE_TYPE || top == CLrNest.OFFSETOF || top == CLrNest.TYPES))
             || (prev == int(CTok.COMMA) && (top == CLrNest.VA_ARG || top == CLrNest.TYPES))) && type_start(lx.cp, t)) {
         return type_open(lx, t, top == CLrNest.CAST || top == CLrNest.SIZE_TYPE)
+    } elif (k == int(CTok.ALIGNAS) && prev == int(CTok.LPAREN) && depth > 0 && top == CLrNest.PAREN) {
+        fail_at(lx, t, "an expression", "expected expression")
+        return false
     } elif ((k == int(CTok.LBRACE) || k == int(CTok.RBRACE)) && block_brace(lx, t, k, prev, top, due)) {
         pass
     } elif (k == int(CTok.ATTRIBUTE) && statement_attribute(lx, t, among, due)) {

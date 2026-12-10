@@ -98,13 +98,13 @@ An identifier the table binds as a typedef name is the terminal `TYPEDEF_NAME`. 
 keeps its `CTok` value; a kind `CLrTok` does not list reaches the driver as a kind the grammar does
 not know, refused by `#c-lr-errors`.
 
-A token that starts a type name (the RD parser's `type_starts_at` set) right after the `(` of a
-cast, a compound literal, `sizeof`, `_Alignof`, `__builtin_offsetof` or
-`__builtin_types_compatible_p`, or after the `,` of `__builtin_va_arg` or
-`__builtin_types_compatible_p`, opens a type name's bracket (`#c-lr-types`); which bracket a `(` or
-`,` belongs to is the nesting count's bracket stack (`#c-lr-depth`), so a typedef name as
-`__builtin_offsetof`'s member and a type word as a call's argument reach the grammar as tokens, as
-the RD parser reads them.
+A token that starts a type name (the RD parser's `type_starts_at` set; `paren_type_start`, without
+`_Alignas`, after a cast's, a compound literal's, `sizeof`'s or `_Alignof`'s `(`) right after the `(`
+of those, `__builtin_offsetof` or `__builtin_types_compatible_p`, or after the `,` of `__builtin_va_arg`
+or `__builtin_types_compatible_p`, opens a type name's bracket (`#c-lr-types`); `_Alignas` right after
+an expression's `(` is the RD parser's "expected an expression" there. Which bracket a `(` or `,`
+belongs to is the bracket stack (`#c-lr-depth`), so a typedef name as `__builtin_offsetof`'s member
+and a type word as a call's argument reach the grammar as tokens, as the RD parser reads them.
 
 A statement expression's `{` - right after a `(` that opens a statement expression (a `(` where an
 operand starts), never a call's - opens a block bracket as a statement's `{` does, and the

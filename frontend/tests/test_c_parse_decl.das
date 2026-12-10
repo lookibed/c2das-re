@@ -65,6 +65,10 @@ def test_specifiers(t : T?) {
         t |> equal(decls("inline static int f(void);"), "(decl 0 [(spec inline) (spec static) (spec int)] [(init_decl (d_function 0 (d_name f) [(param [(spec void)] -)]) - -)])")
         t |> equal(decls("__inline__ _Noreturn void e(void);"), "(decl 0 [(spec inline) (spec _Noreturn) (spec void)] [(init_decl (d_function 0 (d_name e) [(param [(spec void)] -)]) - -)])")
         t |> equal(decls("_Alignas(16) int al; _Alignas(T) char c;"), "(decl 0 [(alignas_expr (int 16)) (spec int)] [(init_decl (d_name al) - -)]) (decl 0 [(alignas_type (type_name [(typedef_name T)] -)) (spec char)] [(init_decl (d_name c) - -)])")
+        t |> equal(decls("_Atomic(_Alignas(8) int) f; typeof(const _Alignas(8) int) o; _Alignas(const _Alignas(8) int) int x;"),
+                   "(decl 0 [(atomic_type (type_name [(alignas_expr (int 8)) (spec int)] -))] [(init_decl (d_name f) - -)]) (decl 0 [(typeof_type (type_name [(spec const) (alignas_expr (int 8)) (spec int)] -))] [(init_decl (d_name o) - -)]) (decl 0 [(alignas_type (type_name [(spec const) (alignas_expr (int 8)) (spec int)] -)) (spec int)] [(init_decl (d_name x) - -)])")
+        t |> equal(decls("typeof(_Alignas(8) int) e;"), "error: t.c:1:8: expected an expression, got '_Alignas'")
+        t |> equal(decls("_Alignas(_Alignas(8) int) int l;"), "error: t.c:1:10: expected an expression, got '_Alignas'")
         t |> equal(decls("__attribute__((unused)) static int u;"), "(decl 0 [(attribute __attribute__((unused))) (spec static) (spec int)] [(init_decl (d_name u) - -)])")
         t |> equal(decls("__extension__ __extension__ long long ll;"), "(decl 1 [(spec long) (spec long)] [(init_decl (d_name ll) - -)])")
         t |> equal(decls("_Complex int ci;"), "(decl 0 [(spec _Complex) (spec int)] [(init_decl (d_name ci) - -)])")
