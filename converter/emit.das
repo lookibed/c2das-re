@@ -907,7 +907,7 @@ def private function_type_text(var em : Emitter; tu : CirTu; param_types : array
 // `E.X`: an enumerator through its enum's das name
 def private enum_item(em : Emitter; tu : CirTu; t : int; item : string) : string => "{tag_name(em, tu, t)}.{das_name(em, item)}"
 
-// TEMPORARY workaround for lookibed/daScript#TBD-pair-aot: daslang's AOT context code spells these unqualified in the namespace of the program's records and enums; remove when fixed
+// TEMPORARY workaround for lookibed/daScript#106: daslang's AOT context code spells these unqualified in the namespace of the program's records and enums; remove when fixed
 let private AOT_CXX_NAMES <- {"pair", "vector", "Context", "TArray", "TTuple", "TVariant", "vec4f", "FuncInfo", "FunctionInfo", "NameLookup", "SimFunction", "Standalone", "StandaloneModuleScope", "make_shared", "recursive_mutex"}
 
 // a tagged type keeps its C name, `_c_` before one the AOT context spells (`AOT_CXX_NAMES`); an
