@@ -101,10 +101,13 @@ ahead when the order shows (`marshal_site`, `converter/tests/fixtures/pointer_su
 and so are the sums of an array's place one past its end (`one_past_end_address`), of a marshal
 record's array field element (`marshal_element_address`) and of a first member under `first_member`
 `reinterpret` (`first_member_address`). A scalar store or compound store runs its right side first,
-as clang does: when the right side acts and its order against the target shows (`hoist_ordered`), it
-is held in a temporary ahead of the target's pinned or hoisted operands (`hold_right`), for a plain
-store only when the target acts itself; a record's store, which clang runs target first, keeps its
-spelling (`converter/tests/fixtures/pointer_subscript_store.c`).
+as clang does: when the right side acts and an operand its target reads or steps (a pointer, an
+index, not the target variable itself, which das reads after the right side) may be changed by it or
+change what it reads (`right_first`), it is held in a temporary ahead of the target's pinned or
+hoisted operands (`hold_right`), for a plain store only when the target acts itself. A step or an
+assignment of a never-addressed local, a local's read and two loads of one volatile object hold
+nothing; a record's store, which clang runs target first, keeps its spelling
+(`converter/tests/fixtures/pointer_subscript_store.c`).
 A `return` of a pointer sum (`p + n`, `&p[i]`, the decay of
 `p[j]` of a pointer to an array) returns a variable holding it: a TEMPORARY workaround for
 lookibed/daScript#64, removed when that issue is fixed: daslang's interpreter runs a body that is one
