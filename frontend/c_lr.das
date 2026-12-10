@@ -3005,12 +3005,11 @@ def private kernel_names(states : array<int>; d : int; symbols : array<string>) 
     return false
 }
 
-// clang's words for a bad byte where a member's named declarator must start: the top state waits for a declarator
-// and the nearest state naming a declarator list is a member's; empty elsewhere, where the expected set words it
-// (`#c-lr-errors`)
-def private declarator_start_words(lx : CLrLexer; r : BisonRefusal) : tuple<what : string; clang : string> {
-    let bad = lx.cp.unit.toks[min(lx.tok.index, lx.cp.last)].kind == int(CTok.UNKNOWN)
-    return (what = "", clang = "") if (!bad || !kernel_names(r.read_states, 0, [ "ndecl", "mdecl", "mdecls" ]))
+// the words where a member's named declarator must start - clang's at a bad byte: the top state waits for a
+// declarator and the nearest state naming a declarator list is a member's; empty elsewhere, where the expected set
+// words it (`#c-lr-errors`)
+def private declarator_start_words(r : BisonRefusal) : tuple<what : string; clang : string> {
+    return (what = "", clang = "") if (!kernel_names(r.read_states, 0, [ "ndecl", "mdecl", "mdecls" ]))
     for (d in range(length(r.read_states))) {
         return (what = "a declarator", clang = "expected member name or ';' after declaration specifiers") if (kernel_names(r.read_states, d, [ "mdecl", "mdecls" ]))
         break if (kernel_names(r.read_states, d, [ "init_decl", "init_decls", "decl_head" ]))
@@ -3047,7 +3046,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     var inscope names <- {for (x in want); r.names[x] => true}
     var start = list_start_words(p.lexer)
     if (empty(start.what)) {
-        start = declarator_start_words(p.lexer, r)
+        start = declarator_start_words(r)
     }
     if (r.term == r.eof && p.lexer.cp.prefix && !item_due(p.lexer, p.lexer.cp.last)) {
         let closer = prefix_closer(p.lexer, names)

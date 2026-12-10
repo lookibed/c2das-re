@@ -772,7 +772,8 @@ def test_bad_byte_by_site(t : T?) {
         ("struct S \{ int (*@)(void); \} s;\n", "main.c:1:18: expected member name or ';' after declaration specifiers"),
         ("void f(void) \{ struct S \{ int *@; \} s; \}\n", "main.c:1:32: expected member name or ';' after declaration specifiers"),
         ("struct S \{ int a : @; \} s;\n", "main.c:1:20: expected expression"),
-        ("int *@;\n", "main.c:1:6: expected identifier or '('"))
+        ("int *@;\n", "main.c:1:6: expected identifier or '('"),
+        ("void g(void) \{ struct S \{ int a : sizeof((\{ int *@; 1; \})); \} s; \}\n", "main.c:1:50: expected identifier or '('"))
     for (c in cases) {
         t |> equal(source_error(c._0), c._1, c._0)
     }

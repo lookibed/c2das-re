@@ -454,6 +454,7 @@ def test_declaration_details(t : T?) {
                "(decl 0 [(spec typedef) (spec int)] [(init_decl (d_name U) - -) (init_decl (d_array 0 (d_name A) (sizeof_type (type_name [(typedef_name U)] -)) []) - -)])")
     t |> equal(decls("int typedef U; U x;"), "(decl 0 [(spec int) (spec typedef)] [(init_decl (d_name U) - -)]) (decl 0 [(typedef_name U)] [(init_decl (d_name x) - -)])")
     t |> equal(decls("int *f(a);"), "error: t.c:1:8: a parameter list without types is only allowed in a function definition")
+    t |> equal(decls("struct S \{ int f(a); \} s;"), "error: t.c:1:18: a parameter list without types is only allowed in a function definition")
     t |> equal(decls("_Static_assert 1);"), "error: t.c:1:16: expected '(', got '1'")
     t |> equal(decls("int x __asm__ \"s\");"), "error: t.c:1:15: expected '(', got '\"s\"'")
     t |> equal(decls("int a, __attribute__((x)) __attribute__((y)) b __attribute__((z));"),
