@@ -2472,7 +2472,7 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
         return !lx.failed
     }
     var stopped = false
-    if (lx.kr_f >= 0 && empty(lx.nest) && (k == int(CTok.LBRACE) || k == int(CTok.UNKNOWN))) {
+    if (lx.kr_f >= 0 && empty(lx.nest) && k == int(CTok.LBRACE)) {
         due_token(lx, t, k, stopped)
         return true
     } elif (lx.kr_f >= 0 && empty(lx.nest) && k != int(CTok.EOF) && k != int(CTok.ATTRIBUTE)) {
@@ -3636,7 +3636,7 @@ def private old_style_due(lx : CLrLexer; t, k : int) : bool {
 
 //! an attribute or the end of input at token `t`, where an old-style definition's declaration list wants its
 //! next declaration: an old-style declaration's bracket pushed for it before it is read (any other token's is
-//! `c_lr_kr_mark`'s; a `{` and a bad byte are the grammar's)
+//! `c_lr_kr_mark`'s; a `{` is the grammar's `kr_open`)
 def private old_style_push(var lx : CLrLexer; t : int) {
     lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, old_style = true))
     lx.decl_index = 0
