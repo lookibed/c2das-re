@@ -3085,7 +3085,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         let text = key_exists(names, "ASSIGN") ? "expected '= constant-expression' or end of enumerator definition" : "expected '\}' or ','"
         return BisonAnswer(text = text, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
     }
-    if (tk.kind == int(CTok.ELLIPSIS) && idx > 0 && (p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.LPAREN) || top_nest(p.lexer) == CLrNest.PAREN_DUE)) {
+    if (tk.kind == int(CTok.ELLIPSIS) && idx > 0 && (p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.LPAREN) || kernel_names(r.read_states, 0, [ "popen" ]))) {
         return BisonAnswer(text = "ISO C requires a named parameter before '...'", line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
     } elif (r.term == r.eof && p.lexer.cp.prefix && p.lexer.kr_f >= 0) {
         let before = idx > 0 ? p.lexer.cp.unit.toks[idx - 1].kind : int(CTok.EOF)
