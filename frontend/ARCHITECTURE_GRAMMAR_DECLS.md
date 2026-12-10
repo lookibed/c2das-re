@@ -96,8 +96,9 @@ bindings as it unwinds - observable in `prototype_bindings`; the name actions of
 parameter's action, `c_lr_param_bound`) and the entry closes the
 open scopes innermost first the same way (`c_lr_close_scopes`).
 
-`typeof` and `_Alignas` among the specifiers are their own terminals; the `(` after one
-(`spec_paren_token`) opens a type name's bracket (`CLrNest.SIZE_TYPE`, the type name read as in
+`typeof` and `_Alignas` among the specifiers are their own terminals; the adapter hands the `(` after
+one on (`spec_paren_at`), and the grammar's `tof_open` / `alignas_open` / `atomic_open` (`KEYWORD LPAREN`,
+reduced in the consistent state after the `(`, `c_lr_spec_paren`) open a type name's bracket (`CLrNest.SIZE_TYPE`, the type name read as in
 `sizeof`) when one starts after it, else an expression's - `expr` in an assignment slot for
 `typeof`, `cond` in a constant slot for `_Alignas`, as `typeof_or_alignas` reads `c_expression` and
 `c_constant_expression` - and its `)` closes it back into the specifiers. `_Atomic(` is the type

@@ -281,7 +281,6 @@ struct CLrLexer {
     unary_end : bool    //!< the scanned token is a unary operator or a cast's `)`: an operand is due, which a prefix's end does not cut (`#c-lr-prefix`)
     entry_at : int      //!< the RD parser's cursor at the entry
     statement : bool    //!< the entry reads a statement (`c_lr_statement`)
-    spec_paren : int    //!< `typeof` or `_Alignas` just read among specifiers: its `(` opens its operand; 0 otherwise
     later : array<int>  //!< the attributes after the parameter declarator being read whose arguments wait for its name's binding
     frames : array<CLrFrame>    //!< the selection and iteration statements open (`#c-lr-statement-scopes`)
     label_end : int    //!< the `:` that ends the label read last
@@ -1125,11 +1124,7 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
         }
         lx.nest[last].set = set
     }
-    if (atomic_type) {
-        lx.nest[last].specs = true
-        lx.spec_paren = k
-        return k
-    } elif (type_word || qualifier || is_storage) {
+    if (atomic_type || type_word || qualifier || is_storage) {
         lx.nest[last].specs = true
         return k
     } elif (typedef_name) {
@@ -1137,7 +1132,6 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
         return int(CLrTok.TYPEDEF_NAME)
     } elif (k == int(CTok.TYPEOF) || k == int(CTok.ALIGNAS)) {
         lx.nest[last].specs = true
-        lx.spec_paren = k
         return k
     } elif (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)) {
         lx.nest[last].set = with_specifier(lx.nest[last].set, k)
@@ -1153,22 +1147,24 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     return specs_end(lx, t, k, decl)
 }
 
-//! the `(` after a specifier's `typeof` or `_Alignas` (`lx.spec_paren`): a type name's bracket when
-//! one starts after it, else an expression's - a full one for `typeof`, a constant one for
-//! `_Alignas` - as the RD parser's `typeof_or_alignas` reads it; false for any other token
+//! The parentheses of a specifier's `typeof`, `_Alignas` or `_Atomic` (keyword `word`) opened at their
+//! `(`, token `t`, as the grammar's `tof_open`, `alignas_open` or `atomic_open` reduces them - in the
+//! consistent state right after the `(`, before the operand's first token is scanned: a type name's
+//! bracket when one starts after it, else an expression's - a full one for `typeof`, a constant one
+//! for `_Alignas` - as the RD parser's `typeof_or_alignas` reads it.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
-def private spec_paren_token(var lx : CLrLexer; t, k : int) : bool {
-    let word = lx.spec_paren
-    lx.spec_paren = 0
-    return false if (k != int(CTok.LPAREN))
+def c_lr_spec_paren(var lx : CLrLexer; word, t : int) {
     let typed = word == int(CTok.ATOMIC) || type_start(lx.cp, t + 1)
     lx.nest |> push(CLrBracket(kind = typed ? CLrNest.SIZE_TYPE : CLrNest.PAREN))
     lx.slot = typed ? CLrSlot.NONE : word == int(CTok.ALIGNAS) ? CLrSlot.CONSTANT : CLrSlot.ASSIGN
     lx.operand = true
-    let tk = lx.cp.unit.toks[t]
-    lx.cp.pos++
-    lx.tok = CLrToken(kind = k, line = tk.line, col = tk.col, index = t, node = -1)
-    return true
+}
+
+// the `(` token `t` is a specifier's `typeof`, `_Alignas` or `_Atomic` one among the top bracket's specifiers
+def private spec_paren_at(lx : CLrLexer; t : int) : bool {
+    return false if (t == 0 || empty(lx.nest) || lx.nest[length(lx.nest) - 1].part != CLrItem.START)
+    let word = lx.cp.unit.toks[prev_index(lx, t)].kind
+    return word == int(CTok.TYPEOF) || word == int(CTok.ALIGNAS) || word == int(CTok.ATOMIC)
 }
 
 //! clang's error at a bad byte where a specifier list with no type specifier wants one, by the
@@ -1484,7 +1480,9 @@ def private decl_token(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     let member = lx.nest[last].member
     let bare = !lx.nest[last].specs && !lx.nest[last].passed && lx.nest[last].count == 0
     let specifiers = top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE
-    if (lx.spec_paren != 0 || (specifiers && lx.nest[last].tag != 0) || top == CLrNest.ENUM_BODY || top == CLrNest.MEMBERS) {
+    if (k == int(CTok.LPAREN) && specifiers && spec_paren_at(lx, t)) {
+        return emit(lx, t, k)
+    } elif ((specifiers && lx.nest[last].tag != 0) || top == CLrNest.ENUM_BODY || top == CLrNest.MEMBERS) {
         return true if (opener_token(lx, t, k, prev, stopped))
     }
     let type_attr = top == CLrNest.TYPE && (part == CLrItem.START || (!direct && (prev == int(CTok.STAR) || (SCAN_CLASS[prev] & SCAN_QUALIFIER) != 0)))
@@ -2335,7 +2333,8 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
     }
     var depth = length(lx.nest)
     var top = depth == 0 ? CLrNest.PAREN : lx.nest[depth - 1].kind
-    if (depth > 0 && lx.spec_paren == 0 && (top == CLrNest.MEMBERS || ((top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE) && lx.nest[depth - 1].part == CLrItem.START))) {
+    if (depth > 0 && (top == CLrNest.MEMBERS || ((top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE) && lx.nest[depth - 1].part == CLrItem.START))
+            && (lx.cp.unit.toks[lx.cp.pos].kind != int(CTok.LPAREN) || !spec_paren_at(lx, lx.cp.pos))) {
         pass_packs(lx)
     }
     let t = lx.cp.pos
@@ -2376,7 +2375,7 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
         old_style_next(lx, t)
     }
     depth = length(lx.nest)
-    if (depth > 0 && (lx.spec_paren != 0 || NEST_GROUP[int(lx.nest[depth - 1].kind)] == NEST_DECLARATION)) {
+    if (depth > 0 && NEST_GROUP[int(lx.nest[depth - 1].kind)] == NEST_DECLARATION) {
         return !stopped if (decl_scan(lx, t, stopped))
     }
     if (lx.type_entry) {
@@ -2633,9 +2632,7 @@ def private emit(var lx : CLrLexer; t, kind : int; node : int = -1) : bool {
 def private opener_token(var lx : CLrLexer; t, k, prev : int; var stopped : bool&) : bool {
     let last = length(lx.nest) - 1
     let top = lx.nest[last].kind
-    if (lx.spec_paren != 0) {
-        return spec_paren_token(lx, t, k)
-    } elif ((top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE) && lx.nest[last].tag != 0) {
+    if ((top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE) && lx.nest[last].tag != 0) {
         return tag_token(lx, t, k, stopped) || stopped
     } elif (top == CLrNest.ENUM_BODY) {
         return enum_token(lx, t, k, prev, stopped) || stopped

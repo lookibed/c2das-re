@@ -671,19 +671,31 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("qualifier", "VOLATILE") <| $(t : CLrToken) => t
     rule("qualifier", "RESTRICT") <| $(t : CLrToken) => t
     rule("qualifier", "ATOMIC") <| $(t : CLrToken) => t
-    rule("spec_tag", "ATOMIC LPAREN type_name RPAREN") <| $(t : CLrToken; l : CLrToken; n : int; r : CLrToken) : int {
+    rule("atomic_open", "ATOMIC LPAREN") <| $(t : CLrToken; l : CLrToken) : CLrToken {
+        c_lr_spec_paren(p.lexer, int(CTok.ATOMIC), l.index)
+        return t
+    }
+    rule("tof_open", "TYPEOF LPAREN") <| $(t : CLrToken; l : CLrToken) : CLrToken {
+        c_lr_spec_paren(p.lexer, int(CTok.TYPEOF), l.index)
+        return t
+    }
+    rule("alignas_open", "ALIGNAS LPAREN") <| $(t : CLrToken; l : CLrToken) : CLrToken {
+        c_lr_spec_paren(p.lexer, int(CTok.ALIGNAS), l.index)
+        return t
+    }
+    rule("spec_tag", "atomic_open type_name RPAREN") <| $(t : CLrToken; n : int; r : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.SPEC_ATOMIC_TYPE, t.index, 0, n)
     }
-    rule("spec_tag", "TYPEOF LPAREN type_name RPAREN") <| $(t : CLrToken; l : CLrToken; n : int; r : CLrToken) : int {
+    rule("spec_tag", "tof_open type_name RPAREN") <| $(t : CLrToken; n : int; r : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.SPEC_TYPEOF_TYPE, t.index, 0, n)
     }
-    rule("spec_tag", "TYPEOF LPAREN expr RPAREN") <| $(t : CLrToken; l : CLrToken; e : int; r : CLrToken) : int {
+    rule("spec_tag", "tof_open expr RPAREN") <| $(t : CLrToken; e : int; r : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.SPEC_TYPEOF_EXPR, t.index, 0, e)
     }
-    rule("alignas_spec", "ALIGNAS LPAREN type_name RPAREN") <| $(t : CLrToken; l : CLrToken; n : int; r : CLrToken) : int {
+    rule("alignas_spec", "alignas_open type_name RPAREN") <| $(t : CLrToken; n : int; r : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.SPEC_ALIGNAS_TYPE, t.index, 0, n)
     }
-    rule("alignas_spec", "ALIGNAS LPAREN cond RPAREN") <| $(t : CLrToken; l : CLrToken; e : int; r : CLrToken) : int {
+    rule("alignas_spec", "alignas_open cond RPAREN") <| $(t : CLrToken; e : int; r : CLrToken) : int {
         return c_lr_node(p.lexer.cp, CNode.SPEC_ALIGNAS_EXPR, t.index, 0, c_lr_leave(p.lexer.cp, e))
     }
     rule("spec_tag", "enum_named") <| $(h : int4) : int {
@@ -1363,7 +1375,6 @@ def private lr_entry(var p : CLrParser; lead : int; file_place : bool = false) :
     p.lexer.pass_prev = -1
     p.lexer.pass_label = false
     p.lexer.fp_due = -1
-    p.lexer.spec_paren = 0
     p.lexer.kr_f = -1
     p.lexer.kr_at = -1
     p.lexer.stmt_kind = -1
