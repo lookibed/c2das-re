@@ -442,6 +442,8 @@ let private SHADOW_ROWS = fixed_array(
     ("void f(int a, int a @);", true),
     ("void f(int a, int (a) @);", true),
     ("void f(int a, const a @);", true),
+    ("void f(int a, const a[2] @);", true),
+    ("void f(int a, const *a @);", true),
     ("int f3(a) register a; \{ return a; \}", true),
     ("int f(a, b) int a; register b; \{ return a; \}", true),
     ("int f(a) const *a; \{ return 0; \}", true))

@@ -238,7 +238,9 @@ def test_parameter_redefinition(t : T?) {
         ("int f(a, a);", "t.c:1:10: redefinition of parameter 'a'"),
         ("void f(int a, int a @);", "t.c:1:19: redefinition of parameter 'a'"),
         ("void f(int a, int (a) @);", "t.c:1:20: redefinition of parameter 'a'"),
-        ("void f(int a, const a @);", "t.c:1:21: unknown type name 'a'"))
+        ("void f(int a, const a @);", "t.c:1:21: unknown type name 'a'"),
+        ("void f(int a, const a[2] @);", "t.c:1:21: {IMPLICIT_INT}"),
+        ("void f(int a, const *a @);", "t.c:1:22: {IMPLICIT_INT}"))
     for (c in cases) {
         t |> equal(unit(c._0), "error: {c._1}", c._0)
     }

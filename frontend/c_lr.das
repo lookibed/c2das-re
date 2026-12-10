@@ -2950,10 +2950,10 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         let at = p.lexer.cp.unit.toks[idx - 1]
         return BisonAnswer(text = named, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
     }
-    let redefined = param_redefined(p.lexer)
-    if (!empty(redefined)) {
+    let param_error = param_declarator_error(p.lexer)
+    if (!empty(param_error)) {
         let at = p.lexer.cp.unit.toks[p.lexer.nest[length(p.lexer.nest) - 1].name]
-        return BisonAnswer(text = redefined, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
+        return BisonAnswer(text = param_error, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
     }
     var what = ""
     var clang = ""
@@ -3110,15 +3110,15 @@ def c_lr_refused(var lx : CLrLexer; err : string) {
 }
 
 //! The token the RD parser's error stands at when the driver refuses the lookahead: an untyped declarator's
-//! name for clang's implicit-int error, a parameter's name for its redefinition error, the end of input when
-//! the scan met it, the identifier list's first name for its refusal, else the lookahead.
+//! name for clang's implicit-int error, a parameter's name for its implicit-int or redefinition error, the
+//! end of input when the scan met it, the identifier list's first name for its refusal, else the lookahead.
 def c_lr_error_token(lx : CLrLexer; err : string) : int {
     return lx.cp.ast.nodes[lx.untyped_name].tok if (lx.untyped_name >= 0 && ends_with(err, IMPLICIT_INT))
     let named = lx.at_end && !lx.cp.prefix ? old_style_name_at_end(lx, lx.cp.last) : ""
     return lx.cp.last - 1 if (!empty(named) && err == "{c_where(lx.cp.unit, lx.cp.last - 1)}: {named}")
-    let redefined = param_redefined(lx)
-    let name = empty(redefined) ? -1 : lx.nest[length(lx.nest) - 1].name
-    return name if (name >= 0 && err == "{c_where(lx.cp.unit, name)}: {redefined}")
+    let param_error = param_declarator_error(lx)
+    let name = empty(param_error) ? -1 : lx.nest[length(lx.nest) - 1].name
+    return name if (name >= 0 && err == "{c_where(lx.cp.unit, name)}: {param_error}")
     return lx.cp.last if (lx.at_end)
     return lx.idlist_at if (lx.idlist_at >= 0 && ends_with(err, "an identifier list outside a function definition is not parsed"))
     return min(lx.tok.index, lx.cp.last)
@@ -3523,12 +3523,14 @@ def private old_style_name_at_end(lx : CLrLexer; t : int) : string {
     return "expected {what}, got '{c_spelling(lx.cp.unit, t - 1)}'"
 }
 
-// a typed parameter whose declarator the grammar read but did not reduce before it refused the lookahead,
-// its name bound in the prototype scope already: the RD parser's redefinition error at the name, raised
-// before it looks at that token; "" otherwise
-def private param_redefined(lx : CLrLexer) : string {
+// a named parameter whose declarator the grammar read but did not reduce before it refused the lookahead:
+// the RD parser's error at the name, raised before it looks at that token - clang's implicit int when its
+// specifiers hold no type specifier, else the redefinition when the prototype scope binds the name already;
+// "" otherwise
+def private param_declarator_error(lx : CLrLexer) : string {
     let last = length(lx.nest) - 1
-    return "" if (last < 0 || lx.nest[last].kind != CLrNest.PARAMS || lx.nest[last].name < 0 || !list_typed(lx, last, lx.nest[last].name))
+    return "" if (last < 0 || lx.nest[last].kind != CLrNest.PARAMS || lx.nest[last].name < 0)
+    return IMPLICIT_INT if (!list_typed(lx, last, lx.nest[last].name))
     return c_parameter_redefinition(lx.cp, lx.nest[last].name)
 }
 
