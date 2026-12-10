@@ -2971,12 +2971,12 @@ def c_lr_at_prefix_end(cp : CParser; r : CLrToken) : bool => cp.prefix && cp.uni
 
 // the RD parser's words for an identifier wanted at token `idx` where the expected set `names` holds
 // no operand and no `)`: what it wanted and clang's text at a bad byte (`#c-lr-errors`)
-def private identifier_words(lx : CLrLexer; names : table<string; bool>; idx : int) : tuple<what : string; clang : string> {
+def private identifier_words(lx : CLrLexer; r : BisonRefusal; names : table<string; bool>; idx : int) : tuple<what : string; clang : string> {
     let before = idx > 0 ? lx.cp.unit.toks[idx - 1].kind : int(CTok.EOF)
     let labels = lx.asm_goto && lx.asm_colons == 4 && lx.asm_level >= 0
     let declarator = key_exists(names, "LPAREN") && key_exists(names, "STAR")
     let what = (before == int(CTok.GOTO) ? "a label name" : before == int(CTok.LBRACKET) ? "an asm operand name"
-        : top_nest(lx) == CLrNest.IDLIST ? "a parameter name" : labels ? "identifier" : declarator ? "a declarator" : "a member name")
+        : has_value(kernel_at(r.read_states, 0), "idlist ::= idlist COMMA . IDENTIFIER") ? "a parameter name" : labels ? "identifier" : declarator ? "a declarator" : "a member name")
     let clang = (before == int(CTok.PERIOD) && top_nest(lx) == CLrNest.INIT ? "expected a field designator, such as '.field = 4'"
         : before == int(CTok.LPAREN) ? "expected ')'" : declarator ? "expected identifier or '('" : "expected identifier")
     return (what = what, clang = clang)
@@ -3106,7 +3106,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     } elif (key_exists(names, "IDENTIFIER") && key_exists(names, "RPAREN")) {
         what = "')'"
     } elif (key_exists(names, "IDENTIFIER")) {
-        let words = identifier_words(p.lexer, names, idx)
+        let words = identifier_words(p.lexer, r, names, idx)
         what = words.what
         clang = words.clang
     } elif (length(names) == 1 && key_exists(names, "WHILE")) {
