@@ -1303,13 +1303,22 @@ def private due_params(var lx : CLrLexer) {
     let last = length(lx.nest) - 1
     let due = lx.nest[last]
     return if (due.kind != CLrNest.PAREN_DUE)
-    let t = lx.tok.index
+    lx.nest[last] = first_specifier(lx, CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = due.at + 1, attrs = due.attrs,
+        leveled = due.leveled), lx.tok.index)
+}
+
+// bracket `b` with the state the first specifier of its list, token `t`, sets as the RD parser's `specifiers` reads it
+def private first_specifier(lx : CLrLexer; b : CLrBracket; t : int) : CLrBracket {
     let k = kind_at(lx, t)
     let tag = k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)
     let typed = (tag || k == int(CTok.TYPEOF) || (k == int(CTok.ATOMIC) && kind_at(lx, t + 1) == int(CTok.LPAREN))
         || (k == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME)))
-    lx.nest[last] = CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = due.at + 1, attrs = due.attrs, leveled = due.leveled,
-        specs = true, typed = typed, tag = tag ? 1 : 0, tag_kw = tag ? t : 0)
+    var r = b
+    r.specs = true
+    r.typed = typed
+    r.tag = tag ? 1 : 0
+    r.tag_kw = tag ? t : 0
+    return r
 }
 
 //! The prototype scope a parameter list opens, with the RD parser's level at its first token, as the
@@ -2458,8 +2467,12 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
     if (lx.kr_f >= 0 && empty(lx.nest) && old_style_next(lx, t)) {
         return !lx.failed
     } elif (lx.kr_f < 0 && lx.idlist_at >= 0 && old_style_due(lx, t, k)) {
-        lx.nest |> pop()
         lx.kr_at = t
+        if (k == int(CTok.EXTENSION) || spec_word(lx, t, k) || (k == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME))) {
+            due_token(lx, t, -2, stopped)
+            return true
+        }
+        lx.nest |> pop()
         old_style_next(lx, t)
     }
     depth = length(lx.nest)
@@ -3514,10 +3527,21 @@ def c_lr_untyped_name(var lx : CLrLexer; t : int) : int {
 }
 
 //! The declaration list of the old-style definition whose function declarator is `f` begun at the
-//! held token, its declarator's lookahead, which the scan read as an old-style declaration's first
-//! token (`old_style_due`): the parameter scope opened (`#c-lr-definitions`).
+//! held token, its declarator's lookahead and the list's first token (`old_style_due`): the file
+//! declaration's bracket replaced by the old-style declaration's with the state that token sets, unless
+//! the scan replaced it for a token no list takes, and the parameter scope opened (`#c-lr-definitions`).
 [arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions")]
 def private old_style_open(var lx : CLrLexer; f : int) : bool {
+    let t = lx.tok.index
+    if (!lx.nest[length(lx.nest) - 1].old_style) {
+        lx.nest |> pop()
+        let extension = kind_at(lx, t) == int(CTok.EXTENSION)
+        let b = CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = extension ? t + 1 : t, old_style = true)
+        lx.nest |> push(extension ? b : first_specifier(lx, b, t))
+        lx.decl_index = 0
+        lx.idlist_at = -1
+        lx.decl_floor = t
+    }
     c_scope_open(lx.cp)
     lx.kr_f = f
     return true

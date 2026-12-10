@@ -56,7 +56,12 @@ let private TEXT_ROWS = fixed_array(
     "__attribute__((unused)) const;", "int x; \}", "__attribute__((unused));", "int f(a);", "int f(a), g;", "int f(a) = 0;", ", 3000)}",
     "# 1 \"prog.c\"", "int f(a) int a[static 3]; \{\}", "void f(int (*p)(int q[*])) \{\}", "struct S \{ int a[const 3]; \};",
     "struct S \{ int a[*]; \};", "int f(a) int a[*]; \{\}", "void f(int a[3][*]) \{\}", "void f(int a[*]) \{\}",
-    "void f(int (*a)[*]) \{\}", "void f(int [3][*]) \{\}")
+    "void f(int (*a)[*]) \{\}", "void f(int [3][*]) \{\}",
+    "int f(a) typeof(int) a; \{\}", "int f(a) _Alignas(8) int a; \{\}", "int f(a) _Atomic(int) a; \{\}",
+    "int f(a) enum E \{ X \} a; \{\}", "int f(a) union U \{ int x; \} a; \{\}", "int f(a) const T a; \{\}",
+    "int f(a) _Thread_local int a; \{\}", "int f(a) inline int a; \{\}", "int f(a) __extension__ static int a; \{\}",
+    "int f(a) struct int a; \{\}", "int f(a) long long a; \{\}", "int f(a) __label__ a; \{\}", "int f(a) * a; \{\}",
+    "int f(a) T; \{\}", "int f(a) volatile; int a; \{\}", "int f(a) enum \{ a \} b; \{\}")
 
 // TEMPORARY: the rows it reads through the preprocessor as `main.c`, a generated copy
 let private SOURCE_ROWS = fixed_array(
@@ -1047,7 +1052,7 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // what the LR grammar reads from the unit inputs - tree, table, side tables, error text and place - one
 // digest per input set
 let private READING_DIGESTS <- {
-    "text" => 0xc1697a1e3d86a9d7ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
+    "text" => 0x744b8fc369b76685ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
     "definition" => 0xcd27ea8ab1c5a05ul, "file" => 0x8f0e50c0fff3dc23ul, "fixtures" => 0xed92d1a36882197ul,
     "program" => 0x97678e468ad26a29ul, "prefix" => 0x3a5f67a3105cc152ul, "seam" => 0xf27f786fe6b5e98dul,
     "statements" => 0xf0e7e8b2dc0f2bf0ul, "expressions" => 0x25f3f3fb0d69f0c2ul, "type names" => 0x61b66c2c8348811aul
