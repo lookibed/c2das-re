@@ -406,21 +406,23 @@ def test_lr_decl_built_rows(t : T?) {
 // parameter groups and parameter lists nested to the nesting bound, an attribute right after the
 // innermost `(` whose argument is read at the bound: the level the `(` enters stands while it is read,
 // and so do the levels of the groups around it - pointer groups, and a group whose `(` comes right
-// before the attributed one
+// before the attributed one; and a parameter's `(` before a bad byte, a group whose level reaches the bound
 def private attribute_depth_rows() : array<string> {
     var rows : array<string>
-    rows |> reserve(30)
+    rows |> reserve(42)
     for (n in range(124, 130)) {
         rows |> push("int f{repeat("(int (", n)}__attribute__((aligned(sizeof(int)))) x{repeat("))", n)};")
         rows |> push("int f{repeat("(int (", n)}__attribute__((aligned(sizeof(int)))) int y{repeat("))", n)};")
         rows |> push("int f(int {repeat("(*", n)}(__attribute__((aligned(sizeof(int)))) x){repeat(")", n)});")
         rows |> push("int f(int {repeat("(*", n)}(__attribute__((aligned(sizeof(int)))) int y){repeat(")", n)});")
         rows |> push("int f(int {repeat("(*", n)}((__attribute__((aligned(sizeof(int)))) x)){repeat(")", n)});")
+        rows |> push("int f{repeat("(int (", n)}@ x{repeat("))", n)};")
+        rows |> push("int f{repeat("(int (", n)}(@ x){repeat("))", n)};")
     }
     return <- rows
 }
 
-[test(description = "parameter groups and lists nested to the nesting bound with an attribute right after the innermost ( whose argument is read at the bound, inside parameter lists, inside pointer groups and right after a group's (: the LR declaration entry's result equals the RD parser's")]
+[test(description = "parameter groups and lists nested to the nesting bound with an attribute right after the innermost ( whose argument is read at the bound, inside parameter lists, inside pointer groups and right after a group's (, and a parameter's ( before a bad byte at the bound: the LR declaration entry's result equals the RD parser's")]
 def test_lr_decl_attribute_depth(t : T?) {
     var inscope texts <- attribute_depth_rows()
     compare(t, texts, "attribute-depth")
