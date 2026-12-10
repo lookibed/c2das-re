@@ -390,7 +390,7 @@ let NEST_ARRAY = 2
 def private nest_groups() : array<int> {
     var g : array<int>
     g |> resize(int(CLrNest.BLOCK) + 1)
-    for (n in [CLrNest.DECL, CLrNest.PARAMS, CLrNest.PAREN_DUE, CLrNest.TYPE, CLrNest.DECL_PAREN, CLrNest.IDLIST, CLrNest.ASM, CLrNest.MEMBERS]) {
+    for (n in [CLrNest.DECL, CLrNest.PARAMS, CLrNest.PAREN_DUE, CLrNest.TYPE, CLrNest.DECL_PAREN, CLrNest.IDLIST, CLrNest.MEMBERS]) {
         g[int(n)] = NEST_DECLARATION
     }
     g[int(CLrNest.ARRAY)] = NEST_ARRAY
@@ -500,7 +500,7 @@ def private after_token(var lx : CLrLexer; t, k, prev : int; top : CLrNest) {
             lx.slot = CLrSlot.ASSIGN
         }
     } elif (k == int(CTok.RPAREN) || k == int(CTok.RBRACKET) || k == int(CTok.RBRACE)) {
-        if (!empty(lx.nest) && (top != CLrNest.BLOCK || k == int(CTok.RBRACE)) && top != CLrNest.ENUM_BODY) {
+        if (!empty(lx.nest) && (top != CLrNest.BLOCK || k == int(CTok.RBRACE)) && top != CLrNest.ENUM_BODY && top != CLrNest.ASM) {
             lx.nest |> pop()
         }
         let outer = top_nest(lx)
@@ -1495,11 +1495,6 @@ def private decl_token(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     var kind = -2
     if (top == CLrNest.IDLIST) {
         kind = idlist_token(lx, t, k, prev)
-    } elif (top == CLrNest.ASM) {
-        if (k == int(CTok.RPAREN)) {
-            close_declarator(lx)
-        }
-        kind = k
     } elif (top == CLrNest.DECL && part == CLrItem.VALUE) {
         if (k == int(CTok.COMMA) || k == int(CTok.SEMI)) {
             lx.nest[length(lx.nest) - 1].part = CLrItem.DECLARATOR
@@ -2740,6 +2735,13 @@ def private enum_attribute(var lx : CLrLexer; t : int) : bool {
         return false
     }
     return emit(lx, t, int(CLrTok.ATTRIBUTE), n)
+}
+
+//! A declarator's asm label closed at its `)`, as the grammar's `asm_label` reduces it - in the consistent state
+//! right after the `)`, before the next token is scanned: its bracket, which the `)` leaves open, gone.
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
+def c_lr_asm_label_close(var lx : CLrLexer) {
+    lx.nest |> pop()
 }
 
 //! An enum's body closed at its `}`, as the grammar's `enum_body` reduces it - in the consistent state right

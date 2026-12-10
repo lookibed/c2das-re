@@ -52,7 +52,7 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   (the head's bracket, `CLrNest.ARRAY`, opened by the grammar's `array_head` action, `c_lr_array_open`, in the
   consistent state right after the `[`);
   where a named declarator must start, any other token is `expected a declarator`;
-- after a declarator: `,`, `;`, an asm label (`CLrNest.ASM`), `=` (the initializer is the
+- after a declarator: `,`, `;`, an asm label (`CLrNest.ASM`, an expression bracket whose `)` the grammar's `asm_label` action closes, `c_lr_asm_label_close`), `=` (the initializer is the
   expression path's, its first token one level as `c_assignment` or `init_list` counts it; under
   `typedef` the `init_head` action - `decl_head =`, reduced in a consistent state before the
   initializer's first token is scanned - refuses with `expected ';', got '='` at the `=`, as the RD

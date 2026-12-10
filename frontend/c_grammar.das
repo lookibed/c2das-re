@@ -1134,6 +1134,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return d
     }
     rule("asm_label", "ASM LPAREN strings RPAREN") <| $(k : CLrToken; l : CLrToken; s : int3; r : CLrToken) : int {
+        c_lr_asm_label_close(p.lexer)
         let prefix = c_lr_asm_prefix(p.lexer.cp, s.x, s.y)
         if (prefix != 0) {
             c_lr_fail(p.lexer.cp, r.index, "cannot use {prefix == 4 ? "wide" : "unicode"} string literal in 'asm'")
