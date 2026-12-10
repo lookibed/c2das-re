@@ -56,7 +56,9 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   then opens the parameter scope (`old_style_open`, `kr_f`), or refuses the identifier list when the
   declarator is no definition. Each list declarator types its name in the identifier list once
   (`old_style_declarator`) and binds it in the parameter scope; its array checks are a parameter's
-  (`c_lr_dtor_context`). With the list's last `;` scanned, `old_style_next` reads the next token:
+  (`c_lr_dtor_context`). Where the end of input follows such a name, the grammar refuses the end before the
+  declarator reduces, so `c_lr_on_error` makes the same check first (`old_style_name_at_end`), the error at the
+  name. With the list's last `;` scanned, `old_style_next` reads the next token:
   `{` is handed on, and the grammar's empty `kr_open` before the body, reduced with that `{` held, checks that
   every name of the identifier list is typed (`listed_typed`) and opens the body (`c_lr_kr_open`,
   `definition_open`, as a prototype definition's `decl_head` action does at its `{`), a bad byte is clang's implicit-int error or `expected function body after
