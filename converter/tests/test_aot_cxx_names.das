@@ -100,3 +100,44 @@ def test_aot_cxx_unit_names(t : T?) {
     }
     rmdir_rec(work_root)
 }
+
+// a one-file program written as `<stem>.c` holding a record named like its AOT context, `ctx_<stem>`
+// as daslang spells it (`ctx__1d` for a leading digit, `ctx_new_` for a C++ keyword), beside another
+// record the context spells by its namespace; converted, the record renamed, the four tiers native
+def private context_named(t : T?; work_root, stem, ctx : string) {
+    let c_path = path_join(work_root, "{stem}.c")
+    fwrite(c_path, "#include <stdio.h>\nstruct {ctx} \{ int a; \};\nstruct inner \{ int v; \};\nstruct outer \{ struct inner i; struct {ctx} c; \};\nint main(void) \{ struct outer o = \{\{3\}, \{4\}\}; printf(\"%d %d\\n\", o.i.v, o.c.a); return 0; \}\n")
+    let native = native_run(default_clang(), ["-w"], c_path, path_join(work_root, "{stem}_native"), 60.0)
+    t |> equal(native.output, "3 4\n", native.output)
+    let res <- convert(c_path, path_join(work_root, "{stem}_out"), "linux", "", "")
+    t |> equal(res.error, "")
+    t |> equal(res.das_text |> contains("struct _c_{ctx} \{"), true, "{stem}: {ctx}")
+    for (tier in ["interp", "jit", "exe", "aot"]) {
+        var out : string
+        let rc = run_tier(res.das_path, tier, path_join(work_root, "{stem}_{tier}"), out, CONVERTED_MODULES)
+        t |> equal(rc, 0, "{stem} {tier}: {out}")
+        t |> equal(join([for (ln in split(out, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n"), native.output, "{stem} {tier}")
+    }
+}
+
+[test]
+def test_aot_cxx_context_names(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_aot_cxx_ctx", dir_error)
+    t |> equal(dir_error, "")
+    t |> run("a record named like the file's AOT context takes `_c_`, the context spelled as daslang spells it") @(t : T?) {
+        context_named(t, work_root, "1d", "ctx__1d")
+        context_named(t, work_root, "new", "ctx_new_")
+    }
+    t |> run("under the source layout a record named like its unit's module beside one spelling `_c_<module>` is refused with both names") @(t : T?) {
+        let dir = path_join(work_root, "clash")
+        mkdir_rec(dir)
+        let lexer = path_join(dir, "lexer.c")
+        let main_c = path_join(dir, "main.c")
+        fwrite(lexer, "struct lexer \{ int a; \};\nstruct _c_lexer \{ int b; \};\nint lex_sum(int n) \{ struct lexer l = \{n\}; struct _c_lexer m = \{2\}; return l.a + m.b; \}\n")
+        fwrite(main_c, "int lex_sum(int n);\nint main(void) \{ return lex_sum(1) - 3; \}\n")
+        let res <- convert_program([lexer, main_c], path_join(dir, "out"), "linux", "", "", "", "", "main", "source")
+        t |> success(res.error |> contains("C record or enum names `lexer` and `_c_lexer` are both `_c_lexer` in das, which reserves `lexer`; not lowered"), res.error)
+    }
+    rmdir_rec(work_root)
+}

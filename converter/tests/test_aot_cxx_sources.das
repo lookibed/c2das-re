@@ -8,6 +8,7 @@ require math
 require ../emit.das
 require ../cir.das
 require daslib/ast
+require daslib/c_api_header
 
 //! The tables of `emit.das` (`AOT_CXX_CONTEXT_NAMES`, `AOT_CXX_TYPE_NAMES`, `AOT_CXX_MODULE_NAMES`) are
 //! re-derived here from daslang's AOT generator under DASLANG_ROOT, so a pin whose writers spell a
@@ -62,7 +63,7 @@ def private literal_end(d : array<uint8> const# implicit; at : int) : int {
 }
 
 // the literals of `src`: all of them, or those passed as `write`'s second argument, or after `key`
-def private literals(src : string; key : string = "") : array<string> {
+def private literals(src : string; key : string = ""; plus_continues : bool = true) : array<string> {
     var out : array<string>
     peek_data(src) $(d) {
         // the end of the last literal taken: a literal after it and a `+` continues it
@@ -72,7 +73,7 @@ def private literals(src : string; key : string = "") : array<string> {
             let c = int(d[i])
             if (c == '"') {
                 let e = literal_end(d, i)
-                let continued = taken_end >= 0 && strip(slice(d, taken_end, i)) == "+"
+                let continued = plus_continues && taken_end >= 0 && strip(slice(d, taken_end, i)) == "+"
                 if (empty(key) || continued || ends_with(strip_right(slice(d, max(0, i - 60), i)), key) || (key == "write(" && write_argument(slice(d, max(0, i - 60), i)))) {
                     out |> push(slice(d, i + 1, min(e, length(d))))
                     taken_end = e + 1
@@ -411,5 +412,26 @@ def test_aot_cxx_tables(t : T?) {
         var modules, annotations : table<string>
         program_modules(modules, annotations)
         dropped_one(t, modules, "printf")
+    }
+}
+
+[test]
+def test_aot_cxx_extraction(t : T?) {
+    t |> run("a literal continued after `+` is scanned with the one before it: its name is reported, and not without the rule") @(t : T?) {
+        let writer = "    write(tw, \"    vector<int> held;\\n\" +\n        \"    zz_unlisted_name(held);\\n\")\n"
+        var with_rule, without_rule : table<string>
+        for (lit in literals(writer, "write(")) {
+            identifiers_of(lit, with_rule)
+        }
+        for (lit in literals(writer, "write(", false)) {
+            identifiers_of(lit, without_rule)
+        }
+        t |> equal(join(missing(with_rule, every_table(), DECLARED_NAMES), " "), "held zz_unlisted_name")
+        t |> equal(join(missing(without_rule, every_table(), DECLARED_NAMES), " "), "held")
+    }
+    t |> run("the context namespace the emitter reserves is daslang's own `cpp_context_ident`: a leading digit, a C++ keyword") @(t : T?) {
+        t |> equal(cpp_context_ident("1d"), "ctx__1d")
+        t |> equal(cpp_context_ident("new"), "ctx_new_")
+        t |> equal(cpp_context_ident("lua"), "ctx_lua")
     }
 }

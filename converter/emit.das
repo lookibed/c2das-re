@@ -17,6 +17,7 @@ require line_wrap
 require summaries
 require macro_fold
 require daslib/rtti
+require daslib/c_api_header
 require daslib/ast
 
 //! The das emitter: C-IR in, gen2 source text out, one pass that spells nodes and lowers the
@@ -941,17 +942,6 @@ let AOT_CXX_MODULE_NAMES <- {"_builtin_", "algorithm", "apply", "array_boost", "
 //! require directly or through a public require (`converter/tests/test_aot_cxx_sources.das` derives
 //! them); das reads a record of one of these names in `type<name>` as ambiguous with the annotation.
 let DAS_VISIBLE_ANNOTATIONS <- {"HashBuilder", "_macro", "alias_cmres", "arch", "builtin_array_sort", "builtin_array_sort_noinline", "c_bitfields", "c_function", "c_macro", "c_union", "clock", "clone", "cold_path", "comment", "cpp_layout", "das_string", "dasvector`das_string", "dasvector`float3x3", "dasvector`float3x4", "dasvector`float4x4", "dasvector`pair`uint`uint", "dasvector`uint8", "deprecated", "expect_any_vector", "expect_dim", "expect_ref", "export", "finalize", "float3x3", "float3x4", "float4x4", "generic", "hint", "hot_path", "hybrid", "init", "inline", "jit", "local_only", "macro_function", "macro_interface", "marker", "never_alias_cmres", "never_fast_math", "never_inline", "no_alloc", "no_aot", "no_capture_string", "no_default_initializer", "no_env", "no_io", "no_jit", "no_lint", "nodiscard", "persistent", "pinvoke", "run", "safe_when_uninitialized", "sideeffects", "temp_string_result", "type_function", "unsafe_deref", "unsafe_heap_collect", "unsafe_operation", "unsafe_outside_of_for", "unsafe_when_not_clone_array", "unused_argument", "variadic"}
-
-// `name` spelled as a C++ identifier, as daslang's AOT names a context after a file stem
-def private cpp_ident(name : string) : string {
-    return build_string() $(w) {
-        peek_data(name) $(d) {
-            for (c in d) {
-                w |> write_char(is_alnum(int(c)) ? int(c) : '_')
-            }
-        }
-    }
-}
 
 // a tagged type keeps its C name, `_c_` before one the AOT context spells (`AOT_CXX_*_NAMES`), one
 // of the program's own namespaces or an annotation's (`DAS_VISIBLE_ANNOTATIONS`); an unnamed one is
@@ -10996,7 +10986,7 @@ def private emit_module_body(var em : Emitter; tu : CirTu) {
 //! `Emitter` the caller holds (about 6 KiB: on the heap where the caller runs under das's default
 //! stack).
 def emit_tu(var em : Emitter; var tu : CirTu; side : Sidecar) {
-    em.prog.namespace_names |> insert("ctx_{cpp_ident(file_stem(tu.tu))}")
+    em.prog.namespace_names |> insert(cpp_context_ident(file_stem(tu.tu)))
     em.whole = true
     prepare_program(em, tu, side)
     emit_module_body(em, tu)
@@ -11281,11 +11271,21 @@ def private emit_plan_module(var em : Emitter; tu : CirTu; plan : LayoutPlan; ow
 //! `emit_tu` spells a unit, a cluster's as `emit_cluster` does, each requiring the modules of the
 //! plan it uses. `tu` is renamed in place as `emit_tu` renames it.
 [arch(at="ARCHITECTURE_LAYOUT.md#emission")]
+// the C++ namespaces of `plan`'s modules: each module's name and its AOT context's
+def private reserve_namespaces(var prog : EmitProgram; plan : LayoutPlan) {
+    for (mod in plan.modules) {
+        prog.namespace_names |> insert(mod.name)
+        prog.namespace_names |> insert(cpp_context_ident(mod.name))
+    }
+}
+
 def emit_program(var tu : CirTu; side : Sidecar; plan : LayoutPlan; owners : array<int>) : ProgramEmission {
     var res : ProgramEmission
     // on the heap, as `emit_unit`'s: an `Emitter` in this frame would take a third of das's default
     // stack from the walks under it
     var first = new Emitter
+    // the namespaces first: the record-name clash check of `prepare_program` reads them
+    reserve_namespaces(first.prog, plan)
     prepare_program(*first, tu, side)
     if (!empty(first.error)) {
         res.error = first.error
@@ -11296,10 +11296,6 @@ def emit_program(var tu : CirTu; side : Sidecar; plan : LayoutPlan; owners : arr
     }
     plan_shared_macros(*first, tu, plan, owners)
     var prog <- first.prog
-    for (mod in plan.modules) {
-        prog.namespace_names |> insert(mod.name)
-        prog.namespace_names |> insert("ctx_{cpp_ident(mod.name)}")
-    }
     unsafe {
         delete first
     }

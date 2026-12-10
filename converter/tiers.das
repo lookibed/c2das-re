@@ -7,6 +7,7 @@ require daslib/strings_boost
 require daslib/fio
 require cir
 require dumper_a
+require daslib/c_api_header
 
 //! Runs a converted module under one execution tier and returns the process exit code:
 //! `interp` (the interpreter), `jit` (the LLVM JIT), `exe` (a native executable the JIT
@@ -94,7 +95,8 @@ def aot_link_command(ctx_dir, das_path, host, bin : string; module_dirs : array<
 //! spelled as the context's C++ prefix.
 def aot_binary(das_path, work_dir : string) : string => path_join(path_join(work_dir, "ctx"), bare_ident_of(file_stem(das_path)) + "_aot")
 
-//! The AOT host's C++ source for the context of `das_path`: it hands its command line to the
+//! The AOT host's C++ source for the context of `das_path`, its C API prefix the generator's own
+//! (`c_ident_part` of the stem: `_1d` for `1d`): it hands its command line to the
 //! runtime (`das::setCommandLineArguments`, as `daslang` and an `-exe` binary do), so the program
 //! reads its arguments after `--` (`get_user_args`), then creates the context, runs `main` inside
 //! the context's `runWithCatch`, destroys the context and returns `main`'s code; an unhandled
@@ -104,7 +106,7 @@ def aot_binary(das_path, work_dir : string) : string => path_join(path_join(work
 //! destruction shuts it down; left alive at exit, the runtime's atexit audit reads the registry as
 //! unbalanced and ends the process with 1 in place of 254.
 def aot_host_source(das_path : string) : string {
-    let prefix = bare_ident_of(file_stem(das_path))
+    let prefix = c_ident_part(file_stem(das_path))
     return build_string() $(var w) {
         w |> write("#include \"{base_name(das_path)}.h\"\n#include \"daScript/simulate/simulate.h\"\n#include <cstdio>\n")
         w |> write("namespace das \{ void setCommandLineArguments(int argc, char * argv[]); \}\n")
