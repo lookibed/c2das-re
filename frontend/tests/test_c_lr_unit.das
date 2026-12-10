@@ -8,7 +8,6 @@ require ../c_dump.das
 require ../c_defines.das
 require ../pp_eval.das
 require _preprocessed_headers
-require daslib/debugger
 require daslib/fio
 
 //! `frontend/c_grammar.das`'s unit entry `c_lr_unit` against `frontend/c_parser.das`'s `c_unit`:
@@ -876,228 +875,94 @@ def test_lr_cut_rows_equal_rd(t : T?) {
 }
 
 
-// the scan's instrumentation key: the agent folds a token only for `c_lr_scan`'s exits
-let private STREAM_SCAN = 0x5ca9ul
+// the readings' digest seed and step (FNV-1a over the bytes)
+let private DIGEST_SEED = 14695981039346656037ul
 
-// the debug agent that folds into a digest what each top-level `c_lr_scan` hands the driver in the
-// watched lexer - the token's kind, index, casts and node, the place and file the driver reads, the
-// end-of-input and failure states and the error text - FNV-1a, the digest written to the test's word
-// at each fold
-class private StreamAgent : DapiDebugAgent {
-    lexer : uint64
-    out : uint64
-    depth : int
-    def override onInstrumentFunction(var ctx : Context; fun : SimFunction?; entering : bool; userData : uint64) : void {
-        return if (userData != STREAM_SCAN || lexer == 0ul)
-        if (entering) {
-            depth++
-            return
-        }
-        depth--
-        return if (depth != 0)
-        unsafe {
-            let lx & = *reinterpret<CLrLexer?>(lexer)
-            var h = *reinterpret<uint64?>(out)
-            for (v in fixed_array(lx.tok.kind, lx.tok.index, lx.tok.casts, lx.tok.node, lx.line, lx.col, lx.at_end ? 1 : 0, lx.failed ? 1 : 0)) {
-                h = (h ^ uint64(uint(v))) * 1099511628211ul
-            }
-            for (text in fixed_array(base_name(lx.file), lx.err)) {
-                h = (h ^ hash(text)) * 1099511628211ul
-            }
-            *reinterpret<uint64?>(out) = h
+// `digest` with the bytes of `text` folded in
+def private folded(digest : uint64; text : string) : uint64 {
+    var d = digest
+    peek_data(text) $(bytes) {
+        for (b in bytes) {
+            d = (d ^ uint64(b)) * 1099511628211ul
         }
     }
-    def stream_watch(at, digest : uint64) : void {
-        lexer = at
-        out = digest
-        depth = 0
-    }
-}
-
-[export, unused_argument(ctx)]
-def install_stream_agent(ctx : Context) {
-    install_new_debug_agent(new StreamAgent(), "lr_stream")
-}
-
-// the entry `read` of parser `p` run by the LR grammar, what each scan hands the driver folded into
-// `digest`
-def private stream_read(var p : CLrParser; var digest : uint64&; read : block<(var q : CLrParser) : int>) : int {
-    unsafe {
-        invoke_debug_agent_method("lr_stream", "stream_watch", intptr(addr(p.lexer)), intptr(addr(digest)))
-    }
-    let n = invoke(read, p)
-    unsafe(invoke_debug_agent_method("lr_stream", "stream_watch", 0ul, 0ul))
-    return n
-}
-
-def private stream_unit(var p : CLrParser; var digest : uint64&) {
-    stream_read(p, digest) $(var q) => c_lr_unit(q)
-}
-
-def private stream_text(text : string; var digest : uint64&) {
-    var p : CLrParser
-    c_parser_open_text(p.lexer.cp, text, "t.c")
-    c_declare(p.lexer.cp, c_symbol(p.lexer.cp.unit, "T"), CBinding.TYPEDEF)
-    stream_unit(p, digest)
-}
-
-def private stream_source(text : string; var digest : uint64&) {
-    var mem = new PpMemoryProvider()
-    mem->add("main.c", text)
-    var p : CLrParser
-    c_parser_open_source(p.lexer.cp, mem, "main.c", array<string>(), array<string>())
-    stream_unit(p, digest)
-}
-
-def private stream_file(path : string; var digest : uint64&) {
-    var error = ""
-    let predefines <- read_predefined(predefined_path("linux"), error)
-    var provider = new PpFioProvider()
-    var p : CLrParser
-    c_parser_open_source(p.lexer.cp, provider, path, predefines, [own_include_dir()], false, -1l, features_path("linux"), 0)
-    stream_unit(p, digest)
-}
-
-// the unit of RD parser `p` read by the LR grammar as `c_lr_unit_of` reads it, folded into `digest`
-def private stream_unit_of(var p : CParser; var digest : uint64&) : int {
-    var lr : CLrParser
-    swap(lr.lexer.cp, p)
-    let u = stream_read(lr, digest) $(var q) => c_lr_unit(q)
-    swap(p, lr.lexer.cp)
-    p.read_by_lr = true
-    unsafe {
-        delete lr
-    }
-    return u
-}
-
-// the unit `text` read as `reading_of` reads it, as the seam unit when `seam`: the unit, then after
-// an error the prefix re-read, both folded into `digest`
-def private stream_reading(text : string; seam : bool; predefines : array<string>; var digest : uint64&) {
-    var p : CParser
-    if (seam) {
-        var mem = new SeamProvider()
-        for (h in SEAM_HEADERS) {
-            mem->add(h._0, h._1)
-        }
-        mem->add("main.c", text)
-        c_parser_open_source(p, mem, "main.c", predefines, [own_include_dir()], false, -1l, features_path("linux"), 0)
-    } else {
-        c_parser_open_text(p, text, "t.c")
-    }
-    let u = stream_unit_of(p, digest)
-    c_reading_dump(p, u, false) $(var q) => stream_unit_of(q, digest)
+    return d
 }
 
 // statements, expressions and type names read by their own entries, whole and cut by the end of input
-let private STREAM_STATEMENTS = fixed_array(
+let private READ_STATEMENTS = fixed_array(
     "x = 1;", "if (x) y = 2; else \{ T z = 3; \}", "for (int i = 0; i < x; i++) y += i;", "for (;;) break;",
     "while (x) \{ x--; continue; \}", "do x++; while (x < 3);", "switch (x) \{ case 1: y = 1; break; default: ; \}",
     "L: x = 1;", "\{ int a[2] = \{ 1, 2 \}; a[0] = (\{ int b = 3; b; \}); \}", "asm volatile (\"\" : \"=r\"(x) : \"r\"(y));",
     "return (T)x;", "goto L;", "if (x", "for (int i = 0;", "while (x) \{ y = ", "switch (x) \{ case", "do x++; while",
     "\{ T a[", "L:", "x = -")
 
-let private STREAM_EXPRESSIONS = fixed_array(
+let private READ_EXPRESSIONS = fixed_array(
     "x + y * 3", "f(1, (T)2, sizeof(T))", "x ? y : (int)\{ 1 \}", "a[1].b->c++", "(\{ int q = 1; q; \})", "x = y, y = 3",
     "_Generic(x, int: 1)", "sizeof x + 3 +", "f(x,", "(T)", "x ? y :", "!", "a[", "(\{ int q")
 
-let private STREAM_TYPE_NAMES = fixed_array(
+let private READ_TYPE_NAMES = fixed_array(
     "int", "const T *", "int (*)(int, ...)", "struct S \{ int a; \}", "enum \{ A, B \}", "int [3]", "typeof(x) *",
     "_Atomic(int)", "unsigned long long", "int (*[2])(void)", "int (", "struct \{", "T [")
 
-// the entry `entry` (0 statement, 1 expression, 2 type name) over `text` read as text named `t.c` with
-// `T` a typedef name and `x`, `y`, `a`, `f` ordinary names, folded into `digest`
-def private stream_entry(text : string; entry : int; var digest : uint64&) {
+// the entry `entry` (0 statement, 1 expression, 2 type name) of the LR grammar over `text` read as
+// text named `t.c` with `T` a typedef name and `x`, `y`, `a`, `f` ordinary names: its tree and the side
+// tables, or the error and the side tables
+def private entry_reading(text : string; entry : int) : string {
     var p : CLrParser
     c_parser_open_text(p.lexer.cp, text, "t.c")
     c_declare(p.lexer.cp, c_symbol(p.lexer.cp.unit, "T"), CBinding.TYPEDEF)
     for (name in fixed_array("x", "y", "a", "f")) {
         c_declare(p.lexer.cp, c_symbol(p.lexer.cp.unit, name), CBinding.ORDINARY)
     }
-    stream_read(p, digest) $(var q) => entry == 0 ? c_lr_statement(q) : entry == 1 ? c_lr_expression(q) : c_lr_type_name(q)
+    let n = entry == 0 ? c_lr_statement(p) : entry == 1 ? c_lr_expression(p) : c_lr_type_name(p)
+    let side = c_side_dump(p.lexer.cp)
+    return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "{c_tree_dump(p.lexer.cp.ast, n)}\n{side}"
 }
 
-// the digest of entry `entry` over each of `rows`
-def private stream_entries(rows; entry : int) : uint64 {
-    var digest = 14695981039346656037ul
+// the digest of `reading` over each of `rows`
+def private readings_digest(rows; reading : block<(text : string) : string>) : uint64 {
+    var digest = DIGEST_SEED
     for (text in rows) {
-        stream_entry(text, entry, digest)
+        digest = folded(digest, invoke(reading, text))
     }
     return digest
 }
 
-// what the adapter hands the driver over the unit inputs, one digest per input set
-let private STREAM_DIGESTS <- {
-    "text" => 0x52ee63608155d4d9ul, "built" => 0x75667bf30a5c8e4cul, "source" => 0xb36a1c62707e46f8ul,
-    "definition" => 0xa9cdaa54f46864c7ul, "file" => 0x3bd90bc5247b20ecul, "fixtures" => 0x3c0775b31ce66aacul,
-    "program" => 0xbf4d8d6eca92e2e5ul, "prefix" => 0x6edfe1cbfe07212aul, "seam" => 0x3b2565ffc279a329ul,
-    "statements" => 0x927f7aea5343fd82ul, "expressions" => 0xea78bcc789e00e3cul, "type names" => 0x1494c945928de27cul
+// what the LR grammar reads from the unit inputs - tree, table, side tables, error text and place - one
+// digest per input set
+let private READING_DIGESTS <- {
+    "text" => 0x7f2bcdf2adf5eba6ul, "built" => 0x5834001762d66d5eul, "source" => 0x4e249c97fafb5b6ful,
+    "definition" => 0xcd27ea8ab1c5a05ul, "file" => 0x8f0e50c0fff3dc23ul, "fixtures" => 0xed92d1a36882197ul,
+    "program" => 0x97678e468ad26a29ul, "prefix" => 0x4e69efc16b09b9d8ul, "seam" => 0x280883ac224fc554ul,
+    "statements" => 0xf0e7e8b2dc0f2bf0ul, "expressions" => 0x25f3f3fb0d69f0c2ul, "type names" => 0x1bbcf1471d90ff4cul
 }
 
-[test(description = "what the lexer adapter hands the driver at each scan - the token's kind, index, casts and node, the place and file the driver reads, the end-of-input and failure states, the error text - in order, over every unit input of this file (text, built, source, definition, file-scope, fixture and whole-program rows), the prefix and seam rows each read with its prefix re-read, and statements, expressions and type names read by their own entries, whole and cut, folds into the pinned digest of each input set")]
-def test_lr_scan_stream(t : T?) {
-    if (!has_debug_agent_context("lr_stream")) {
-        fork_debug_agent_context(@@install_stream_agent)
-    }
-    instrument_function(this_context(), @@c_lr_scan, true, STREAM_SCAN)
+[test(description = "what the LR grammar reads - the tree, typedef-name table and side tables, or the error's text and place and the side tables - over every unit input of this file (text, built, source, definition, file-scope, fixture and whole-program rows), the prefix and seam rows each read with its prefix re-read, and statements, expressions and type names read by their own entries, whole and cut, folds into the pinned digest of each input set")]
+def test_lr_reading_digests(t : T?) {
     var got : table<string; uint64>
-    var digest = 14695981039346656037ul
-    for (text in TEXT_ROWS) {
-        stream_text(text, digest)
-    }
-    got |> insert("text", digest)
-    digest = 14695981039346656037ul
     var inscope built <- built_rows()
-    for (text in built) {
-        stream_text(text, digest)
-    }
-    got |> insert("built", digest)
-    digest = 14695981039346656037ul
-    for (text in SOURCE_ROWS) {
-        stream_source(text, digest)
-    }
-    got |> insert("source", digest)
-    digest = 14695981039346656037ul
-    for (text in DEFINITION_ROWS) {
-        stream_text(text, digest)
-    }
-    got |> insert("definition", digest)
-    digest = 14695981039346656037ul
-    for (text in FILE_ROWS) {
-        stream_source(text, digest)
-    }
-    got |> insert("file", digest)
-    digest = 14695981039346656037ul
-    for (path in FIXTURES) {
-        stream_file(path, digest)
-    }
-    got |> insert("fixtures", digest)
-    digest = 14695981039346656037ul
+    got |> insert("text", readings_digest(TEXT_ROWS) $(text) => text_unit(text, true))
+    got |> insert("built", readings_digest(built) $(text) => text_unit(text, true))
+    got |> insert("source", readings_digest(SOURCE_ROWS) $(text) => source_unit(text, true))
+    got |> insert("definition", readings_digest(DEFINITION_ROWS) $(text) => text_unit(text, true))
+    got |> insert("file", readings_digest(FILE_ROWS) $(text) => source_unit(text, true))
+    got |> insert("fixtures", readings_digest(FIXTURES) $(path) => file_unit(path, true))
     var whole : CLrParser
     c_parser_open_text(whole.lexer.cp, "{join(PREPROCESSED_HEADERS, "\n")}\n{join(PROGRAM, "\n")}", "x.c")
-    stream_unit(whole, digest)
-    got |> insert("program", digest)
+    got |> insert("program", folded(DIGEST_SEED, unit_dump(whole, true)))
     var error = ""
     let predefines <- read_predefined(predefined_path("linux"), error)
-    digest = 14695981039346656037ul
     var inscope rows <- prefix_rows()
-    for (text in rows) {
-        stream_reading(text, false, predefines, digest)
-    }
-    got |> insert("prefix", digest)
-    digest = 14695981039346656037ul
+    got |> insert("prefix", readings_digest(rows) $(text) => reading_of(text, true))
     var inscope seam <- seam_rows()
-    for (text in seam) {
-        stream_reading(text, true, predefines, digest)
-    }
-    got |> insert("seam", digest)
-    got |> insert("statements", stream_entries(STREAM_STATEMENTS, 0))
-    got |> insert("expressions", stream_entries(STREAM_EXPRESSIONS, 1))
-    got |> insert("type names", stream_entries(STREAM_TYPE_NAMES, 2))
-    instrument_function(this_context(), @@c_lr_scan, false, STREAM_SCAN)
+    got |> insert("seam", readings_digest(seam) $(text) => seam_reading(text, predefines, true))
+    got |> insert("statements", readings_digest(READ_STATEMENTS) $(text) => entry_reading(text, 0))
+    got |> insert("expressions", readings_digest(READ_EXPRESSIONS) $(text) => entry_reading(text, 1))
+    got |> insert("type names", readings_digest(READ_TYPE_NAMES) $(text) => entry_reading(text, 2))
     for (k, v in keys(got), values(got)) {
-        to_log(LOG_INFO, "LR-STREAM {k} => 0x{fmt(":x", v)}ul\n")
-        t |> equal(STREAM_DIGESTS?[k] ?? 0ul, v, k)
+        to_log(LOG_INFO, "LR-READING {k} => 0x{fmt(":x", v)}ul\n")
+        t |> equal(READING_DIGESTS?[k] ?? 0ul, v, k)
     }
 }
 
