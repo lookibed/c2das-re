@@ -33,7 +33,7 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
 - a declarator (`declarator_token`): `*` with one nesting level, its qualifiers, the name - any
   identifier, `TYPEDEF_NAME` when the table binds it as one, as `declarator` takes either - a `(`
   that opens a nested declarator
-  (`CLrNest.DECL_PAREN`, one level) or a parameter list (`PARAMS_OPEN`), `[` as in a type name;
+  (`CLrNest.DECL_PAREN`, one level) or a parameter list (`CLrNest.PARAMS`), `[` as in a type name;
   where a named declarator must start, any other token is `expected a declarator`;
 - after a declarator: `,`, `;`, an asm label (`CLrNest.ASM`), `=` (the initializer is the
   expression path's, its first token one level as `c_assignment` or `init_list` counts it; under
@@ -52,9 +52,9 @@ first (`LPAREN attrs`); the list after them starts with no attribute (`specs_na`
 reads them. The adapter's bracket for that `(` (`CLrNest.PAREN_DUE`) is decided at the first token
 past its attributes by the same rule (`paren_decided`), the word's class from the scope table only
 (`c_lr_word`, the one place an identifier becomes `TYPEDEF_NAME`).
-After a direct declarator - its name, a `)` or a `]` - a `(` is `PARAMS_OPEN`: an old-style
-identifier list (`CLrNest.IDLIST`) when a named declarator's `(` is followed by an identifier no
-typedef binds, else a parameter list. A parameter list's prototype scope and nesting level are the
+After a direct declarator - its name, a `)` or a `]` - a `(` is a list, the grammar's by the token
+after it: an old-style identifier list when a named declarator's `(` is followed by an `IDENTIFIER`,
+else a parameter list; the adapter brackets the same (`CLrNest.IDLIST` or `CLrNest.PARAMS`). A parameter list's prototype scope and nesting level are the
 grammar's `popen` - empty, after the `(`, absent before `)` - run with the list's first token held,
 refusing past the bound at that token as the RD parser does. These choices add no conflict.
 

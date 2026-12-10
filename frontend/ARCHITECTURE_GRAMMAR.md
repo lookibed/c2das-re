@@ -219,7 +219,7 @@ expression's; an identifier there is handed on as `IDENTIFIER`, which no state a
 takes, so the RD parser's `expected ')'` or `expected ','` follows.
 
 `type_name` is `specs` or `specs abstract`; `abstract` is pointers over `direct`, which adds the
-parameter-list suffixes (`PARAMS_OPEN`, the prototype scope and its `prototype_bindings` kept by
+parameter-list suffixes (`LPAREN`, the prototype scope and its `prototype_bindings` kept by
 `c_lr_function` as for a declarator) and the attribute-led nested declarator to the nested
 parentheses and arrays. The levels are the RD parser's (`#c-lr-depth`): one at the type name's first
 token, one at each `*`, each nested `(` and each non-empty parameter list, one at an array size's

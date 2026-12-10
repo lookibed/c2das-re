@@ -106,7 +106,6 @@ enum CLrTok {
     TYPE_START = 408
     SEMI = 59
     STATIC_ASSERT = 374
-    PARAMS_OPEN = 410
     DECL_START = 411
     ASM = 376
     ATTRIBUTE = 375
@@ -1240,10 +1239,10 @@ def private open_params(var lx : CLrLexer; t : int; either : bool) : int {
             lx.idlist_at = t + 1
         }
         lx.nest |> push(CLrBracket(kind = CLrNest.IDLIST))
-        return int(CLrTok.PARAMS_OPEN)
+        return int(CTok.LPAREN)
     }
     lx.nest |> push(CLrBracket(kind = CLrNest.PARAMS, part = CLrItem.START, at = t + 1, scoped = next.kind != int(CTok.RPAREN)))
-    return int(CLrTok.PARAMS_OPEN)
+    return int(CTok.LPAREN)
 }
 
 //! The attributes `attrs` read after a parameter list's `(` put before the first parameter's
@@ -1360,8 +1359,7 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
         lx.operand = true
         return k
     }
-    let at_start = !lx.nest[last].direct
-    if (at_start) {
+    if (!lx.nest[last].direct) {
         let start = start_token(lx, t, k, prev, either)
         return start if (start != -2)
     }
@@ -1371,8 +1369,7 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
         return k
     } elif (k == int(CTok.LPAREN)) {
         lx.nest[last].direct = false
-        let list = open_params(lx, t, either)
-        return at_start && list == int(CLrTok.PARAMS_OPEN) ? k : list
+        return open_params(lx, t, either)
     } elif (k == int(CTok.RPAREN) && (top.kind == CLrNest.DECL_PAREN || top.kind == CLrNest.PARAMS)) {
         close_declarator(lx)
         return k
