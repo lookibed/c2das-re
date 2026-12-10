@@ -346,6 +346,7 @@ def test_nesting_bound(t : T?) {
     t |> success(decls("int {repeat("*", 256)}x;") |> starts_with("(decl 0 [(spec int)] [(init_decl (d_pointer"))
     t |> equal(decls("int {repeat("*", 257)}x;"), "error: t.c:1:261: nesting deeper than 256 levels is not parsed")
     t |> success(decls("int f{repeat("(int (", 128)}x{repeat("))", 128)};") |> starts_with("(decl 0 [(spec int)] [(init_decl (d_function"))
+    t |> equal(decls("int *f{repeat("(int (", 128)}x{repeat("))", 128)};"), "error: t.c:1:774: nesting deeper than 256 levels is not parsed")
     for (text in fixed_array("int {repeat("(*", 3000)}x", "int f{repeat("(int (*g)", 3000)}", "int f{repeat("(int (", 3000)}", "int x[{repeat("sizeof(int[", 3000)}",
             "int x = {repeat("\{", 3000)}", "typeof({repeat("typeof(", 3000)}")) {
         t |> success(decls(text) |> ends_with("nesting deeper than 256 levels is not parsed"), slice(text, 0, 12))

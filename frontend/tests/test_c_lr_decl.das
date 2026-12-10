@@ -557,7 +557,7 @@ def private built_rows() : array<string> {
     return <- [
         "int {repeat("(", 256)}x{repeat(")", 256)};", "int {repeat("(", 257)}x{repeat(")", 257)};",
         "int {repeat("*", 256)}x;", "int {repeat("*", 257)}x;",
-        "int f{repeat("(int (", 128)}x{repeat("))", 128)};",
+        "int f{repeat("(int (", 128)}x{repeat("))", 128)};", "int *f{repeat("(int (", 128)}x{repeat("))", 128)};",
         "int {repeat("(*", 3000)}x", "int f{repeat("(int (*g)", 3000)}", "int f{repeat("(int (", 3000)}",
         "int x[{repeat("sizeof(int[", 3000)}", "int x = {repeat("\{", 3000)}", "typeof({repeat("typeof(", 3000)}"]
 }
