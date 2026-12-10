@@ -272,6 +272,7 @@ struct CLrLexer {
     top_comma : bool
     type_entry : bool
     in_parens : bool
+    // kept by design - semantic state (typedef flag), maintained by grammar actions
     decl_specs : array<int>    //!< per open declaration, innermost last: `DECL_TYPEDEF` when its specifiers hold `typedef`, `DECL_UNTYPED` when no type specifier (the grammar's `dspecs`, `untyped_head`)
     decl_index : int
     untyped_name : int  //!< the name node of the innermost untyped declaration's first declarator (`c_lr_untyped_name`)
@@ -296,14 +297,18 @@ struct CLrLexer {
     item_due : bool     //!< a function body's block closed at its `}`, its item start still in `items` until the next scan
     body_at : int       //!< the first token of the substatement begun last
     decl_floor : int    //!< the first token of the declaration being read
+    // TEMPORARY - removed in stage 1 (nest retirement)
     list_first : int    //!< 1 + the first token of the specifier list the grammar's list actions built last, 0 for none
+    // TEMPORARY - removed in stage 1 (nest retirement)
     list_sets : int     //!< that list's sets (`c_lr_spec_word`)
     pass_end : int      //!< the token after the pragma annotations passed at a statement's place last
     pass_prev : int     //!< the token before those annotations
     pass_label : bool   //!< those annotations followed a label
     fp_due : int        //!< a block's `{` whose first item is not scanned yet, -1 otherwise
+    // TEMPORARY - removed in stage 1 (nest retirement)
     kr_f : int          //!< the function declarator of the old-style definition whose declaration list is being read, -1 otherwise
     stmt_kind : int     //!< in a function body, the kind of the statement begun last - `do` for a `do`'s tail - whose `;` a bad byte may miss
+    // TEMPORARY - removed in stage 1 (nest retirement)
     kr_at : int         //!< the first token of an old-style definition's declaration list, scanned before its declarator's reduction; -1 otherwise
 }
 
@@ -1037,6 +1042,7 @@ def c_lr_specs_node(var lx : CLrLexer; l : int4; n : int) : int4 {
 
 // specifier list `l` returned, kept as the list the grammar built last - the type specifiers the adapter reads
 // (`list_set`)
+// TEMPORARY - removed in stage 1 (nest retirement)
 def private listed(var lx : CLrLexer; l : int4) : int4 {
     lx.list_first = l.w + 1
     lx.list_sets = l.z
@@ -1123,6 +1129,7 @@ def c_lr_typed_spec(var lx : CLrLexer; t : int) : bool {
 //! bracket when one starts after it, else an expression's - a full one for `typeof`, a constant one
 //! for `_Alignas` - as the RD parser's `typeof_or_alignas` reads it.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
+// TEMPORARY - removed in stage 1 (nest retirement)
 def c_lr_spec_paren(var lx : CLrLexer; word, t : int) {
     let typed = word == int(CTok.ATOMIC) || paren_type_start(lx.cp, t + 1)
     lx.nest |> push(CLrBracket(kind = typed ? CLrNest.SIZE_TYPE : CLrNest.PAREN))
@@ -1131,6 +1138,7 @@ def c_lr_spec_paren(var lx : CLrLexer; word, t : int) {
 }
 
 // the `(` token `t` is a specifier's `typeof`, `_Alignas` or `_Atomic` one among the top bracket's specifiers
+// TEMPORARY - removed in stage 1 (nest retirement)
 def private spec_paren_at(lx : CLrLexer; t : int) : bool {
     return false if (t == 0 || empty(lx.nest) || lx.nest[length(lx.nest) - 1].part != CLrItem.START)
     let word = lx.cp.unit.toks[prev_index(lx, t)].kind
@@ -1147,6 +1155,7 @@ def private untyped_text(top : CLrBracket; decl : bool) : string {
 
 // the type specifiers of bracket `at`'s list before token `t`: the grammar's list when its actions built it inside
 // the bracket, the bit of a tag whose reduce is still due
+// TEMPORARY - removed in stage 1 (nest retirement)
 def private list_set(lx : CLrLexer; at, t : int) : int {
     let first = lx.list_first - 1
     let sets = lx.list_first > 0 && first >= lx.nest[at].at && first < t ? lx.list_sets & 0xffff : 0
@@ -1154,6 +1163,7 @@ def private list_set(lx : CLrLexer; at, t : int) : int {
 }
 
 // bracket `at`'s list holds a type specifier before token `t`
+// TEMPORARY - removed in stage 1 (nest retirement)
 def private list_typed(lx : CLrLexer; at, t : int) : bool => list_set(lx, at, t) != 0
 
 // `typeof`, `_Atomic(` or a tag keyword `k` at token `t` combines with bracket `last`'s type specifiers; false past
@@ -1215,6 +1225,7 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
 //! token is scanned: an old-style identifier list's bracket in a named declarator, else a parameter list's, with
 //! a prototype scope and one nesting level at the token after it unless it is `)`.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
+// TEMPORARY - removed in stage 1 (nest retirement)
 def c_lr_list_open(var lx : CLrLexer; t : int; either : bool) {
     let next = lx.cp.unit.toks[min(t + 1, lx.cp.last)]
     if (!either && next.kind == int(CTok.IDENTIFIER) && !c_is_typedef(lx.cp, next.sym)) {
@@ -1243,6 +1254,7 @@ def c_lr_declarator_level(var lx : CLrLexer; t : int) : bool => enter_at(lx, t)
 //! name's, `c_lr_group_mark`) reduces it: one level, as for a `*`; in a named declarator, whose `gparen` reduces
 //! before the next token is scanned, the group's bracket opened here - `gmark` reduces with the next token read and
 //! makes the bracket `eopen` opened the group's.
+// TEMPORARY - removed in stage 1 (nest retirement)
 def c_lr_group_open(var lx : CLrLexer; t : int) : bool {
     if (lx.tok.index == t) {
         let unnamed = !empty(lx.nest) && lx.nest[length(lx.nest) - 1].unnamed
@@ -1256,6 +1268,7 @@ def c_lr_group_open(var lx : CLrLexer; t : int) : bool {
 //! group's or a parameter list's by the grammar's deciding action (`c_lr_group_mark`, `c_lr_params_scope`); when an
 //! attribute follows, the `(`'s level entered here (`attributed_level`), before the attribute is scanned; false with
 //! the refusal past the bound.
+// TEMPORARY - removed in stage 1 (nest retirement)
 def c_lr_paren_open(var lx : CLrLexer; t : int) : bool {
     let last = length(lx.nest) - 1
     lx.nest[last].direct = false
@@ -1267,6 +1280,7 @@ def c_lr_paren_open(var lx : CLrLexer; t : int) : bool {
 //! The group of a parameter's or a type name's `(` as its `gmark` reduces, with the held token after the `(` and
 //! its attributes: the `(`'s undecided bracket (`CLrNest.PAREN_DUE`) made the group's, and the group's level at the
 //! `(` unless its `eopen` entered it before an attribute; false with the refusal past the bound.
+// TEMPORARY - removed in stage 1 (nest retirement)
 def c_lr_group_mark(var lx : CLrLexer) : bool {
     let last = length(lx.nest) - 1
     let due = lx.nest[last]
@@ -1275,6 +1289,7 @@ def c_lr_group_mark(var lx : CLrLexer) : bool {
 }
 
 // the undecided bracket on top made the parameter list's, its first specifier, the held token, read
+// TEMPORARY - removed in stage 1 (nest retirement)
 def private due_params(var lx : CLrLexer) {
     let last = length(lx.nest) - 1
     let due = lx.nest[last]
@@ -1285,6 +1300,7 @@ def private due_params(var lx : CLrLexer) {
 
 //! The prototype scope a parameter list opens, with the RD parser's level at its first token, as the
 //! grammar's `popen` opens it after the list's `(` - the `(`'s bracket made the list's when still undecided.
+// TEMPORARY - removed in stage 1 (nest retirement)
 def c_lr_params_scope(var lx : CLrLexer) : bool {
     due_params(lx)
     c_scope_open(lx.cp)
@@ -1303,6 +1319,7 @@ def c_lr_params_scope(var lx : CLrLexer) : bool {
 //! no family after the `(` takes, the `(`'s bracket left undecided: a bad byte after the `(`'s level - a group's,
 //! as the RD parser enters it - a word the RD parser refuses wherever it stands; else the token's own kind, which no
 //! state after the `(` and its attributes takes; -1 past the RD parser's error
+// TEMPORARY - removed in stage 1 (nest retirement)
 def private due_refused(var lx : CLrLexer; t, k : int) : int {
     let due = lx.nest[length(lx.nest) - 1]
     let what = refused_word(k)
@@ -1335,6 +1352,7 @@ def private past_attributes(lx : CLrLexer; t : int) : int {
 //! the attribute is scanned and after the grammar entered the levels of the `(`s before it - the RD
 //! parser's group level at the `(`, or its parameter list's at the token after it,
 //! the place of the refusal past the bound found by the first token past the attributes
+// TEMPORARY - removed in stage 3 (attributes in the grammar)
 def private attributed_level(var lx : CLrLexer; t : int) : bool {
     lx.cp.depth++
     return true if (lx.cp.depth <= C_MAX_DEPTH)
@@ -1348,6 +1366,7 @@ def private attributed_level(var lx : CLrLexer; t : int) : bool {
 
 //! The bracket of an array declarator's head opened at its `[`, as the grammar's `array_head` reduces it
 //! - in a consistent state, before the head's first token is scanned (`array_head_token`).
+// TEMPORARY - removed in stage 1 (nest retirement)
 def c_lr_array_open(var lx : CLrLexer) {
     lx.nest |> push(CLrBracket(kind = CLrNest.ARRAY))
     lx.operand = true
@@ -1356,6 +1375,7 @@ def c_lr_array_open(var lx : CLrLexer) {
 //! The body of a record (`members`) or an enum opened at its `{`, token `t`, as the grammar's `record_open` or
 //! `enum_open` reduces it - in the consistent state right after the `{`, before the body's first token is
 //! scanned: one level, the RD parser's at the `{`, and the body's bracket; false with the refusal past the bound.
+// TEMPORARY - removed in stage 1 (nest retirement)
 def c_lr_body_open(var lx : CLrLexer; t : int; members : bool) : bool {
     return false if (!enter_at(lx, t))
     lx.nest |> push(CLrBracket(kind = members ? CLrNest.MEMBERS : CLrNest.ENUM_BODY, part = CLrItem.START,
@@ -1386,6 +1406,7 @@ def private close_declarator(var lx : CLrLexer) {
 
 //! An empty parameter list closed after its `)`, as the grammar's `fopen )`, `xopen )` or `eopen )` rule reduces
 //! it in the consistent state there - after `eopen`, the `(`'s still undecided bracket.
+// TEMPORARY - removed in stage 1 (nest retirement)
 def c_lr_list_close(var lx : CLrLexer) {
     let top = empty(lx.nest) ? CLrNest.PAREN : lx.nest[length(lx.nest) - 1].kind
     if (top == CLrNest.PARAMS || top == CLrNest.PAREN_DUE) {
@@ -1544,6 +1565,7 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
 
 // token `t`, the first past a parameter's or a type name's `(`, starts what one of the grammar's families after
 // the `(` takes: a group's declarator, a parameter list's specifiers, or the `)` of an empty list
+// TEMPORARY - removed in stage 1 (nest retirement)
 def private due_taken(lx : CLrLexer; t : int) : bool {
     let k = lx.cp.unit.toks[t].kind
     if (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.RPAREN)) {
@@ -1556,6 +1578,7 @@ def private due_taken(lx : CLrLexer; t : int) : bool {
 
 // keyword `k` is a specifier word - a type keyword, a qualifier (`_Atomic` among them), a storage class, a tag
 // keyword, `typeof` or `_Alignas`
+// TEMPORARY - removed in stage 1 (nest retirement)
 def private spec_word(k : int) : bool {
     return ((SCAN_CLASS[k] & (SCAN_TYPE_KEYWORD | SCAN_QUALIFIER)) != 0 || (k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN))
         || k == int(CTok.TYPEOF) || k == int(CTok.ALIGNAS) || (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)))
@@ -1565,6 +1588,7 @@ def private spec_word(k : int) : bool {
 // `(` takes it (`refused` -2), else as `due_refused` gives it - the `(`'s bracket left for the grammar's deciding
 // action (`c_lr_group_mark`, `c_lr_params_scope`, `c_lr_list_close`); true, `stopped` past an error, false at the end
 // of input
+// TEMPORARY - removed in stage 1 (nest retirement)
 def private due_token(var lx : CLrLexer; t, refused : int; var stopped : bool&) : bool {
     let tk = lx.cp.unit.toks[t]
     stopped = refused == -1
@@ -2792,6 +2816,7 @@ def private enum_attribute(var lx : CLrLexer; t : int) : bool {
 //! A declarator's asm label closed at its `)`, as the grammar's `asm_label` reduces it - in the consistent state
 //! right after the `)`, before the next token is scanned: its bracket, which the `)` leaves open, gone.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
+// TEMPORARY - removed in stage 1 (nest retirement)
 def c_lr_asm_label_close(var lx : CLrLexer) {
     lx.nest |> pop()
 }
@@ -2800,6 +2825,7 @@ def c_lr_asm_label_close(var lx : CLrLexer) {
 //! consistent state right after the `)`, before the next token is scanned: its bracket, which the `)` leaves
 //! open, gone and the declarator under it read as after a direct declarator.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
+// TEMPORARY - removed in stage 1 (nest retirement)
 def c_lr_idlist_close(var lx : CLrLexer) {
     close_declarator(lx)
 }
@@ -2807,6 +2833,7 @@ def c_lr_idlist_close(var lx : CLrLexer) {
 //! An enum's body closed at its `}`, as the grammar's `enum_body` reduces it - in the consistent state right
 //! after the `}`, before the next token is scanned: its bracket, which the `}` leaves open, gone.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-tags")]
+// TEMPORARY - removed in stage 1 (nest retirement)
 def c_lr_enum_close(var lx : CLrLexer) {
     lx.nest |> pop()
 }
@@ -3269,6 +3296,7 @@ def c_lr_array(var cp : CParser; at, inner : int; a : int4) : int {
 //! The next parameter of a list begun after its `,`, token `t`, as the grammar's `pcomma` reduces it - in the
 //! consistent state right after the `,`, before the parameter's first token is scanned.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
+// TEMPORARY - removed in stage 1 (nest retirement)
 def c_lr_param_next(var lx : CLrLexer; t : int) {
     let last = length(lx.nest) - 1
     return if (last < 0 || lx.nest[last].kind != CLrNest.PARAMS)
@@ -3279,6 +3307,7 @@ def c_lr_param_next(var lx : CLrLexer; t : int) {
 //! `)` reduces it - in the consistent state after the `)`: its bracket closed, the declarator under it read as
 //! after a direct declarator, its level left.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
+// TEMPORARY - removed in stage 1 (nest retirement)
 def c_lr_group(var lx : CLrLexer; at, d, attrs : int) : int {
     if (!empty(lx.nest) && lx.nest[length(lx.nest) - 1].kind == CLrNest.DECL_PAREN) {
         close_declarator(lx)
@@ -3507,6 +3536,7 @@ def c_lr_untyped_name(var lx : CLrLexer; t : int) : int {
 //! declaration's bracket replaced by the old-style declaration's with the state that token sets, unless
 //! the scan replaced it at the end of input, and the parameter scope opened (`#c-lr-definitions`).
 [arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions")]
+// TEMPORARY - removed in stage 1 (nest retirement)
 def private old_style_open(var lx : CLrLexer; f : int) : bool {
     let t = lx.tok.index
     if (!lx.nest[length(lx.nest) - 1].old_style) {
@@ -3520,12 +3550,14 @@ def private old_style_open(var lx : CLrLexer; f : int) : bool {
 
 // token `t` of kind `k` starts an old-style definition's declaration list the list takes: `__extension__`, a
 // specifier word or a typedef name
+// TEMPORARY - removed in stage 1 (nest retirement)
 def private old_style_taken(lx : CLrLexer; t, k : int) : bool =>
     k == int(CTok.EXTENSION) || spec_word(k) || (k == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME))
 
 // the terminal of token `t` of kind `k` where an old-style definition's declaration list starts and does not take
 // it, as the old-style bracket's list start gives it: a word the RD parser refuses stopped at it (-1), else a kind
 // no terminal has
+// TEMPORARY - removed in stage 1 (nest retirement)
 def private old_style_refused(var lx : CLrLexer; t, k : int) : int {
     let what = refused_word(k)
     if (!empty(what)) {
@@ -3538,11 +3570,13 @@ def private old_style_refused(var lx : CLrLexer; t, k : int) : int {
 // an old-style definition's declaration list, or its next declaration, starts at the held token, which the list
 // does not take, before its bracket is pushed: the old-style bracket read in the place of the file declaration's
 // bracket or the empty nest
+// TEMPORARY - removed in stage 1 (nest retirement)
 def private old_style_pending(lx : CLrLexer) : bool =>
     lx.kr_at >= 0 && lx.kr_at == held_token(lx) && (lx.kr_f < 0 ? !empty(lx.nest) && !lx.nest[length(lx.nest) - 1].old_style : empty(lx.nest))
 
 // the old-style declaration's bracket pushed for its first token `t`, a specifier read unless it is `__extension__`,
 // past which its `at` stands
+// TEMPORARY - removed in stage 1 (nest retirement)
 def private old_style_bracket(var lx : CLrLexer; t : int) {
     let extension = kind_at(lx, t) == int(CTok.EXTENSION)
     lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = extension ? t + 1 : t, old_style = true, specs = !extension))
@@ -3555,6 +3589,7 @@ def private old_style_bracket(var lx : CLrLexer; t : int) {
 //! empty `kr_mark` before it reduces, before the token after it is scanned: its bracket pushed
 //! (`#c-lr-definitions`).
 [arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions")]
+// TEMPORARY - removed in stage 1 (nest retirement)
 def c_lr_kr_mark(var lx : CLrLexer) {
     old_style_bracket(lx, lx.tok.index) if (empty(lx.nest))
 }
@@ -3574,6 +3609,7 @@ def private old_style_due(lx : CLrLexer; t, k : int) : bool {
 //! an attribute at token `t`, where an old-style definition's declaration list wants its next declaration: an
 //! old-style declaration's bracket pushed for it before it is read (any other token's is `c_lr_kr_mark`'s; a `{` is
 //! the grammar's `kr_open`; at the end of input, refused, `c_lr_on_error` reads it through `old_style_pending`)
+// TEMPORARY - removed in stage 1 (nest retirement)
 def private old_style_push(var lx : CLrLexer; t : int) {
     lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, old_style = true))
     lx.decl_index = 0
