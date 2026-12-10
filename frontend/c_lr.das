@@ -108,7 +108,6 @@ enum CLrTok {
     STATIC_ASSERT = 374
     PARAMS_OPEN = 410
     DECL_START = 411
-    NO_INIT = 412
     ASM = 376
     ATTRIBUTE = 375
     PTR_ATTRIBUTE = 413
@@ -1356,7 +1355,6 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
         fail_at(lx, t, "';'", "")
         return -1
     } elif (k == int(CTok.ASSIGN) && top.kind == CLrNest.DECL && !top.member) {
-        return int(CLrTok.NO_INIT) if (lx.decl_typedef)
         lx.nest[last].part = CLrItem.VALUE
         lx.slot = CLrSlot.ASSIGN
         lx.operand = true

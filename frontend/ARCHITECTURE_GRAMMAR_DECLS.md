@@ -32,8 +32,9 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   where a named declarator must start, any other token is `expected a declarator`;
 - after a declarator: `,`, `;`, an asm label (`CLrNest.ASM`), `=` (the initializer is the
   expression path's, its first token one level as `c_assignment` or `init_list` counts it; under
-  `typedef` the `=` is `NO_INIT`, no rule takes it, so it is `expected ';'` as the RD parser's
-  `take_semi` words it).
+  `typedef` the `init_head` action - `decl_head =`, reduced in a consistent state before the
+  initializer's first token is scanned - refuses with `expected ';', got '='` at the `=`, as the RD
+  parser's `take_semi` words it).
 
 Which `(` opens what is decided at the token, as `nested_paren` decides it: in a named declarator a
 `(` at the declarator's start is nested; in a parameter's (`either`), only before `*`, `(`, `[`, a
