@@ -1223,7 +1223,9 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return t
     }
     rule("eopen", "LPAREN") <| $(t : CLrToken) : CLrToken {
-        c_lr_paren_open(p.lexer, t.index)
+        if (!c_lr_paren_open(p.lexer, t.index)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         return t
     }
     rule("gmark", "") <| $() : int {

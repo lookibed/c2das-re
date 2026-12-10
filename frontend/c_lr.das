@@ -1274,12 +1274,14 @@ def c_lr_group_open(var lx : CLrLexer; t : int) : bool {
 
 //! A parameter's or a type name's declarator-starting `(` at token `t` as the grammar's `eopen` reduces it, in
 //! the consistent state right after it, before the next token is scanned: its bracket (`CLrNest.PAREN_DUE`), a
-//! group's or a parameter list's as the next token decides (`paren_decided`).
-def c_lr_paren_open(var lx : CLrLexer; t : int) {
+//! group's or a parameter list's as the next token decides (`paren_decided`); when an attribute follows, the `(`'s
+//! level entered here (`attributed_level`), before the attribute is scanned; false with the refusal past the bound.
+def c_lr_paren_open(var lx : CLrLexer; t : int) : bool {
     let last = length(lx.nest) - 1
     lx.nest[last].direct = false
     let leveled = kind_at(lx, t + 1) == int(CTok.ATTRIBUTE)
     lx.nest |> push(CLrBracket(kind = CLrNest.PAREN_DUE, part = CLrItem.START, at = t, either = true, unnamed = lx.nest[last].unnamed, leveled = leveled))
+    return !leveled || attributed_level(lx, t)
 }
 
 //! The `(` of the parameter's or type name's group whose `gmark` reduces: the top bracket's, decided a group at the
@@ -1318,8 +1320,8 @@ def private paren_decided(var lx : CLrLexer; t, k : int) : bool {
     return true
 }
 
-//! the level of a parameter's `(` at token `t` that an attribute follows, entered as that attribute is
-//! scanned, before it is read and after the grammar entered the levels of the `(`s before it - the RD
+//! the level of a parameter's `(` at token `t` that an attribute follows, entered by its `eopen` action before
+//! the attribute is scanned and after the grammar entered the levels of the `(`s before it - the RD
 //! parser's group level at the `(`, or its parameter list's at the token after it,
 //! the place of the refusal past the bound found by the first token past the attributes
 def private attributed_level(var lx : CLrLexer; t : int) : bool {
@@ -1505,9 +1507,6 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     return false if (last < 0)
     if (lx.nest[last].kind == CLrNest.PAREN_DUE && lx.cp.unit.toks[t].kind != int(CTok.ATTRIBUTE)) {
         stopped = !paren_decided(lx, t, lx.cp.unit.toks[t].kind)
-        return true if (stopped)
-    } elif (lx.nest[last].kind == CLrNest.PAREN_DUE && lx.nest[last].leveled && t == lx.nest[last].at + 1) {
-        stopped = !attributed_level(lx, lx.nest[last].at)
         return true if (stopped)
     }
     return decl_token(lx, t, stopped)

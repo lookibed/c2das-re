@@ -79,8 +79,8 @@ reads them. That bracket is decided at the first token past its attributes by th
 (`c_lr_word`, the one place an identifier becomes `TYPEDEF_NAME`). A group's level is the grammar's: `gparen`
 (`LPAREN` in `ndirect`) or `gmark` (empty, after `eopen` in `pdirect`, `qdirect` and `direct`) enters it at the `(`
 (`c_lr_group_open`), refusing there past the bound - `gparen` in the consistent state right after the `(`, `gmark` on
-the token after it, which the adapter scans counting no level of its own. When an attribute follows that `(`, the adapter enters its level as
-the first attribute is scanned, before its arguments are read (`attributed_level`), so they are read one level
+the token after it, which the adapter scans counting no level of its own. When an attribute follows that `(`, the `eopen` action enters its level
+before the first attribute is scanned (`attributed_level`), so its arguments are read one level
 deeper, as the RD parser reads them; the group keeps that level (`eopen attrs` has no `gmark`) and `popen` enters
 none for the list. Before a bad byte no `gmark` reduces, and the adapter enters the group's level itself.
 After a direct declarator - its name, a `)` or a `]` - a `(` is a list, its bracket opened by the grammar's
