@@ -80,32 +80,13 @@ enum CLrTok {
     TYPEDEF_NAME = 400
     CONST_START = 403
     ASSIGN_START = 404
-    VOID = 300
-    CHAR = 301
-    SHORT = 302
-    INT = 303
-    LONG = 304
-    FLOAT = 305
-    DOUBLE = 306
-    SIGNED = 307
-    UNSIGNED = 308
-    BOOL = 309
-    COMPLEX = 310
-    CONST = 320
-    VOLATILE = 321
-    RESTRICT = 322
-    ATOMIC = 323
-    TYPEDEF = 330
-    EXTERN = 331
-    STATIC = 332
-    AUTO = 333
-    REGISTER = 334
-    THREAD_LOCAL = 335
-    INLINE = 336
-    NORETURN = 337
+    TYPE_KW = 405
+    QUALIFIER = 406
+    STATIC_KW = 407
     TYPE_START = 408
     SEMI = 59
     STATIC_ASSERT = 374
+    STORAGE_KW = 409
     PARAMS_OPEN = 410
     DECL_START = 411
     NO_INIT = 412
@@ -590,8 +571,10 @@ def private enter_at(var lx : CLrLexer; t : int) : bool {
 //! first counted as the RD parser's `c_assignment`
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-types")]
 def private array_head_token(var lx : CLrLexer; t, k : int) : int {
-    if ((SCAN_CLASS[k] & SCAN_QUALIFIER) != 0 || k == int(CTok.STATIC)) {
-        return k
+    if ((SCAN_CLASS[k] & SCAN_QUALIFIER) != 0) {
+        return int(CLrTok.QUALIFIER)
+    } elif (k == int(CTok.STATIC)) {
+        return int(CLrTok.STATIC_KW)
     } elif (k == int(CTok.STAR) && lx.cp.unit.toks[t + 1].kind == int(CTok.RBRACKET)) {
         return k
     } elif (k != int(CTok.RBRACKET)) {
@@ -1000,48 +983,6 @@ def private with_storage(set, k : int) : int {
     return two_classes || thread_misplaced ? -1 : joined
 }
 
-//! The sets `sets` of a declaration's or parameter's specifier list - the type specifiers' (as
-//! `with_specifier` keeps them) in the low 16 bits, the storage classes' above - with specifier
-//! keyword token `t` added, as the RD parser's `specifiers` checks it there; -1 with the RD parser's
-//! error raised at `t` when it does not combine with them or is a parameter's storage class other
-//! than `register`.
-[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
-def c_lr_spec_word(var lx : CLrLexer; sets, t : int) : int {
-    let k = lx.cp.unit.toks[t].kind
-    var set = sets & 0xffff
-    var storage = sets >> 16
-    let top = lx.nest[length(lx.nest) - 1]
-    let decl = top.kind == CLrNest.DECL
-    if (k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)) {
-        if ((!decl || top.old_style) && k != int(CTok.REGISTER)) {
-            fail_at(lx, t, "'register' as a parameter's storage class", "")
-            return -1
-        } elif (decl && k <= int(CTok.THREAD_LOCAL)) {
-            storage = with_storage(storage, k)
-            if (storage < 0) {
-                fail_at(lx, t, "a storage class that combines with those before it", "")
-                return -1
-            }
-        }
-    } elif ((SCAN_CLASS[k] & SCAN_TYPE_KEYWORD) != 0) {
-        set = with_specifier(set, k)
-        if (set < 0) {
-            fail_at(lx, t, "a type specifier that combines with those before it", "")
-            return -1
-        }
-    }
-    return set | (storage << 16)
-}
-
-//! The sets `sets` of a specifier list (`c_lr_spec_word`) with specifier node `n` added: a typedef
-//! name, `typeof` and a tag count as type specifiers; the lexer adapter refused them where they do not
-//! combine.
-def c_lr_spec_set(cp : CParser; sets, n : int) : int {
-    let k = cp.unit.toks[cp.ast.nodes[n].tok].kind
-    let typed = k == int(CTok.IDENTIFIER) || k == int(CTok.TYPEOF) || (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM))
-    return typed ? (sets & 0x7fff0000) | max(with_specifier(sets & 0xffff, k), 0) : sets
-}
-
 //! the construct a keyword names that the RD parser refuses wherever it stands, "" for any other kind
 def private refused_word(k : int) : string {
     if (k == int(CTok.GENERIC)) {
@@ -1100,7 +1041,15 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     let is_storage = k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN) && !lx.nest[last].member
     if (is_storage && lx.nest[last].kind == CLrNest.TYPE) {
         return specs_end(lx, t, k, decl)
-    } elif (is_storage && decl && !lx.nest[last].old_style) {
+    } elif (is_storage && (!decl || lx.nest[last].old_style) && k != int(CTok.REGISTER)) {
+        fail_at(lx, t, "'register' as a parameter's storage class", "")
+        return -1
+    } elif (is_storage && decl && k <= int(CTok.THREAD_LOCAL)) {
+        lx.nest[last].storage = with_storage(lx.nest[last].storage, k)
+        if (lx.nest[last].storage < 0) {
+            fail_at(lx, t, "a storage class that combines with those before it", "")
+            return -1
+        }
         lx.decl_typedef = lx.decl_typedef || k == int(CTok.TYPEDEF)
     }
     let sym = lx.cp.unit.toks[t].sym
@@ -1108,12 +1057,11 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     let type_word = (SCAN_CLASS[k] & SCAN_TYPE_KEYWORD) != 0
     let qualifier = (SCAN_CLASS[k] & SCAN_QUALIFIER) != 0
     if (typedef_name || type_word || k == int(CTok.TYPEOF)) {
-        let set = with_specifier(lx.nest[last].set, k)
-        if (set < 0 && !type_word) {
+        lx.nest[last].set = with_specifier(lx.nest[last].set, k)
+        if (lx.nest[last].set < 0) {
             fail_at(lx, t, "a type specifier that combines with those before it", "")
             return -1
         }
-        lx.nest[last].set = set
     }
     if (type_word || qualifier || is_storage) {
         if (k == int(CTok.ATOMIC) && lx.cp.unit.toks[t + 1].kind == int(CTok.LPAREN)) {
@@ -1121,7 +1069,7 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
             return -1
         }
         lx.nest[last].specs = true
-        return k
+        return int(type_word ? CLrTok.TYPE_KW : qualifier ? CLrTok.QUALIFIER : CLrTok.STORAGE_KW)
     } elif (typedef_name) {
         if (sym == lx.cp.int128_names.x || sym == lx.cp.int128_names.y) {
             stop_at(lx, t, "the __int128 type is not parsed", true)
@@ -1270,7 +1218,7 @@ def private start_token(var lx : CLrLexer; t, k, prev : int; either : bool) : in
     if (k == int(CTok.STAR)) {
         return enter_at(lx, t) ? k : -1
     } elif ((SCAN_CLASS[k] & SCAN_QUALIFIER) != 0 && (prev == int(CTok.STAR) || (SCAN_CLASS[prev] & SCAN_QUALIFIER) != 0)) {
-        return k
+        return int(CLrTok.QUALIFIER)
     } elif (k == int(CTok.IDENTIFIER) && !top.unnamed) {
         lx.nest[last].direct = true
         var at = last
@@ -1367,12 +1315,8 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
         lx.nest |> pop()
         return k == int(CTok.IDENTIFIER) ? k : -2
     }
-    return unclassified(k)
+    return k
 }
-
-//! a specifier keyword `k` met after a declarator, where no list takes it: a kind no terminal of the
-//! grammar has, refused as the RD parser refuses it there
-def private unclassified(k : int) : int => k >= int(CTok.VOID) && k <= int(CTok.NORETURN) ? k + 1000 : k
 
 //! the terminal of token `t` of kind `k` in an old-style identifier list: -1 past an error
 def private idlist_token(var lx : CLrLexer; t, k, prev : int) : int {
@@ -2855,7 +2799,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     } elif (length(names) == 2 && key_exists(names, "LPAREN") && key_exists(names, "STRING_LITERAL")) {
         what = "'('"
         clang = "expected '(' after 'asm operand'"
-    } elif (key_exists(names, "INT") && !key_exists(names, "RPAREN") && !key_exists(names, "COMMA") && !key_exists(names, "SEMI")) {
+    } elif (key_exists(names, "TYPE_KW") && !key_exists(names, "RPAREN") && !key_exists(names, "COMMA") && !key_exists(names, "SEMI")) {
         what = "a type name"
         clang = "expected a type"
     } elif (p.lexer.idlist_at >= 0) {
