@@ -390,7 +390,7 @@ let NEST_ARRAY = 2
 def private nest_groups() : array<int> {
     var g : array<int>
     g |> resize(int(CLrNest.BLOCK) + 1)
-    for (n in [CLrNest.DECL, CLrNest.PARAMS, CLrNest.PAREN_DUE, CLrNest.TYPE, CLrNest.DECL_PAREN, CLrNest.IDLIST, CLrNest.MEMBERS]) {
+    for (n in [CLrNest.DECL, CLrNest.PARAMS, CLrNest.PAREN_DUE, CLrNest.TYPE, CLrNest.DECL_PAREN, CLrNest.MEMBERS]) {
         g[int(n)] = NEST_DECLARATION
     }
     g[int(CLrNest.ARRAY)] = NEST_ARRAY
@@ -500,7 +500,7 @@ def private after_token(var lx : CLrLexer; t, k, prev : int; top : CLrNest) {
             lx.slot = CLrSlot.ASSIGN
         }
     } elif (k == int(CTok.RPAREN) || k == int(CTok.RBRACKET) || k == int(CTok.RBRACE)) {
-        if (!empty(lx.nest) && (top != CLrNest.BLOCK || k == int(CTok.RBRACE)) && top != CLrNest.ENUM_BODY && top != CLrNest.ASM) {
+        if (!empty(lx.nest) && (top != CLrNest.BLOCK || k == int(CTok.RBRACE)) && top != CLrNest.ENUM_BODY && top != CLrNest.ASM && top != CLrNest.IDLIST) {
             lx.nest |> pop()
         }
         let outer = top_nest(lx)
@@ -1446,15 +1446,6 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
 //! grammar has, refused as the RD parser refuses it there
 def private unclassified(k : int) : int => k >= int(CTok.VOID) && k <= int(CTok.NORETURN) ? k + 1000 : k
 
-//! the terminal of token `t` of kind `k` after token kind `prev` in an old-style identifier list: a name by
-//! the scope table, the list's bracket closed at a `)` after a name - one after `,` the grammar refuses inside it
-def private idlist_token(var lx : CLrLexer; t, k, prev : int) : int {
-    if (k == int(CTok.RPAREN) && prev != int(CTok.COMMA)) {
-        close_declarator(lx)
-    }
-    return k == int(CTok.IDENTIFIER) ? c_lr_word(lx, t) : k
-}
-
 //! the next token of a declaration or a type name taken: true when `t` was one
 //! of its specifiers, declarators or the punctuators between them, or an error stopped the lexer
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
@@ -1493,9 +1484,7 @@ def private decl_token(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
         return attribute_token(lx, t, prev, stopped)
     }
     var kind = -2
-    if (top == CLrNest.IDLIST) {
-        kind = idlist_token(lx, t, k, prev)
-    } elif (top == CLrNest.DECL && part == CLrItem.VALUE) {
+    if (top == CLrNest.DECL && part == CLrItem.VALUE) {
         if (k == int(CTok.COMMA) || k == int(CTok.SEMI)) {
             lx.nest[length(lx.nest) - 1].part = CLrItem.DECLARATOR
             kind = declarator_token(lx, t, k, prev)
@@ -2742,6 +2731,14 @@ def private enum_attribute(var lx : CLrLexer; t : int) : bool {
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def c_lr_asm_label_close(var lx : CLrLexer) {
     lx.nest |> pop()
+}
+
+//! An old-style identifier list closed at its `)`, as the grammar's `ndirect ( idlist )` reduces it - in the
+//! consistent state right after the `)`, before the next token is scanned: its bracket, which the `)` leaves
+//! open, gone and the declarator under it read as after a direct declarator.
+[arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
+def c_lr_idlist_close(var lx : CLrLexer) {
+    close_declarator(lx)
 }
 
 //! An enum's body closed at its `}`, as the grammar's `enum_body` reduces it - in the consistent state right

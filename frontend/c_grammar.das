@@ -1204,6 +1204,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return c_lr_function(p.lexer.cp, c_lr_start(p.lexer.cp, d), 1, d, ps.x)
     }
     rule("ndirect", "ndirect LPAREN idlist RPAREN") <| $(d : int; l : CLrToken; ids : int2; r : CLrToken) : int {
+        c_lr_idlist_close(p.lexer)
         return c_lr_node(p.lexer.cp, CNode.D_FUNCTION, c_lr_start(p.lexer.cp, d), 2, d, ids.x)
     }
     rule("idlist", "IDENTIFIER") <| $(t : CLrToken) : int2 {
