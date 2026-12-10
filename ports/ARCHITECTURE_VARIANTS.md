@@ -92,7 +92,7 @@ changed since and names that commit: the renderer compares the two commits, it d
 A section with `native_compiler` adds, once per README, the native reference line: that compiler
 (the pinned clang, the only one the check passes), checked in the build log, and the date of its
 run; with `native_compiler_before` also the earlier record and its compiler, whose cells are not
-comparable (`native_reference_line`). Without proof nothing is said about earlier cells.
+comparable (`native_reference_lines`). Without proof nothing is said about earlier cells.
 A variant whose `checks` is `off` carries, under the lines of what each variant is for, what it
 gives up (`CHECKS_OFF_WARNING`): no null or bounds checks on any tier, AOT included, so a C bug is
 not caught (a null access is a SIGSEGV, an out-of-bounds index reads neighbour memory), and

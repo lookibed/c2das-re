@@ -593,14 +593,12 @@ def private native_build_argv(p : Project; clang : string; sources : array<strin
 //! The native build of `p` as `native_build` runs it, shown in a README: the pinned clang named by
 //! `PATH_TO_LIBCLANG` (no folder of the machine), `p`'s native sources and every path relative to
 //! the project folder, the binary named after the project.
-def shown_native_build(p : Project) : string {
-    return replace(join(native_build_argv(p, "$PATH_TO_LIBCLANG/bin/clang", p.native_sources, p.name), " "), "{p.dir}/", "")
-}
+def shown_native_build(p : Project) : string => replace(join(native_build_argv(p, "$PATH_TO_LIBCLANG/bin/clang", p.native_sources, p.name), " "), "{p.dir}/", "")
 
 //! The native build of `p`'s C files `sources` into `bin` by the pinned clang with the project's
 //! flags, `link_flags` after the files; "" when it built, else the compiler's first line.
 def native_build(p : Project; sources : array<string>; bin : string) : string {
-    var argv <- native_build_argv(p, default_clang(), [for (s in sources); project_path(p, s)], bin)
+    let argv <- native_build_argv(p, default_clang(), [for (s in sources); project_path(p, s)], bin)
     var out : string
     let rc = run_and_capture(argv, out, COMPARE_LIMITS.build)
     return rc == 0 ? "" : "clang exited {rc}: {first_line(out)}"

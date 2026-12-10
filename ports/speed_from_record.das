@@ -125,7 +125,8 @@ def private checked_compiler(dir, arm : string) : string {
 // for a line that is no such first line: "clang version" at its start or after one vendor word
 def private clang_version_of(line : string) : string {
     let at = find(line, "clang version ")
-    if (at < 0 || (at > 0 && (character_at(line, at - 1) != ' ' || find(slice(line, 0, at - 1), " ") >= 0))) {
+    let vendor = at > 0 ? slice(line, 0, at) : ""
+    if (at < 0 || (at > 0 && (!ends_with(vendor, " ") || find(vendor, " ") != at - 1))) {
         return ""
     }
     let rest = slice(line, at + length("clang version "))

@@ -663,6 +663,10 @@ def test_variants(t : T?) {
         // no speed section names a checked native compiler: no native reference line
         t |> success(!(text |> contains("native reference")), text)
     }
+}
+
+[test]
+def test_native_reference(t : T?) {
     t |> run("a speed section whose native build was checked to be the pinned clang: the README names it once, with the run's date") @(t : T?) {
         var readable <- column_of("readable", [("fn_macros", "\"fold\"")], 120000)
         var fast <- column_of("fast", [("fn_macros", "\"expand\"")], 130500)

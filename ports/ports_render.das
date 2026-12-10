@@ -798,23 +798,23 @@ def speed_source(name : string; s : SpeedResult; generation : string) : string {
 // a clang `--version` first line as the README names the compiler: `clang 22.1.8`
 def private compiler_short(line : string) : string {
     let at = find(line, "clang version ")
-    return replace(split(slice(line, at < 0 ? 0 : at), " (")[0], "clang version ", "clang ")
+    return replace(split(slice(line, max(at, 0)), " (")[0], "clang version ", "clang ")
 }
 
 //! The line a program's README carries once when the native build of a speed section was checked
 //! to be the pinned clang's: the compiler's name and version and the date of that run, and, when the
 //! section names the compiler an earlier record's build log proves built the native build, that the
-//! earlier cells divided by that one and are not comparable; "" when no column's speed names a
+//! earlier cells divided by that one and are not comparable; none when no column's speed names a
 //! checked compiler.
-def native_reference_line(columns : array<VariantColumn>) : string {
+def native_reference_lines(columns : array<VariantColumn>) : array<string> {
     for (c in columns) {
         let s & = c.file.results.speed
         if (c.file.results.has_speed && !empty(s.native_compiler)) {
             let line = "- native reference: {compiler_short(s.native_compiler)} (pinned), checked in the build log, since {s.date}."
-            return empty(s.native_compiler_before) ? line : "{line} Earlier cells (bench-ab record `{s.native_record_before}`) used {compiler_short(s.native_compiler_before)} - not comparable."
+            return <- [empty(s.native_compiler_before) ? line : "{line} Earlier cells (bench-ab record `{s.native_record_before}`) used {compiler_short(s.native_compiler_before)} - not comparable."]
         }
     }
-    return ""
+    return <- array<string>()
 }
 
 //! The variants section of a program's README: what each variant's directory is for, the table of
@@ -891,10 +891,7 @@ def render_variants(columns : array<VariantColumn>; execute_row : bool; generati
                 sources |> push("- `{c.file.name}/`: {r.notes}")
             }
         }
-        let reference = native_reference_line(columns)
-        if (!empty(reference)) {
-            sources |> push(reference)
-        }
+        sources |> push_from(native_reference_lines(columns))
         for (source, idx in labels, count()) {
             sources |> push("- ({idx + 1}) not from a search of the variant: {source}")
         }
