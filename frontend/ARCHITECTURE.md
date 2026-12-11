@@ -103,8 +103,8 @@ the rest of Dumper A's subset (`ARCHITECTURE_SUBSET.md`, 123-131), the C-IR byte
   path cannot spell the folder `include`, a daslang keyword, so the helper is here.
 - `REVIEW.das` - the mechanical gate of section 2, over every `.das` file under this folder; it also holds `pp_lexer.das`'s identifier and pp-number rules to one non-ASCII continuing class.
 - `tests/test_review_gate.das` - the gate's findings on stand-in files, one per ban.
-  `tests/test_frontend_gate.das` (repo root) runs the gate itself, on this tree and on a stand-in
-  root: a test that starts a process cannot live under this folder.
+  `tests/test_frontend_gate.das` (repo root) runs the gate itself, on this tree and on a stand-in root, and
+  `tests/test_frontend_grammar_peak.das` (repo root) bounds the compile peak of `c_grammar.das` in a child daslang: a test that starts a process cannot live under this folder.
 
 ## 2. No clang, no child process
 
