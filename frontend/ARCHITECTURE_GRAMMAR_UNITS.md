@@ -66,7 +66,9 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   parameter's, else `c_lr_on_error` (`old_style_word_due`); an `inline` or `_Noreturn` in `kr_word`, which outlives the
   bracket's pop at a `;`, refused at the first declarator's `decl_head` (`old_style_declarator`; the `dtor` array
   checks wait for it) or by `c_lr_on_error` where that declarator could end. `old_style_open` opens the parameter
-  scope (`kr_f`); the `decl_head` action gives clang's identifier-list error when the declarator is no definition. Each list declarator types its name in the identifier list once
+  scope and records the function declarator in `CLrLexer.kr_f` - semantic state the grammar's actions keep, as
+  `decl_specs` is: the `decl_head` action sets it, `kr_open` (`c_lr_kr_open`) and the entry clear it, and the list's
+  actions read it for the identifier list each declarator types and the body's check; the `decl_head` action gives clang's identifier-list error when the declarator is no definition. Each list declarator types its name in the identifier list once
   (`old_style_declarator`) and binds it in the parameter scope; its array checks are a parameter's
   (`c_lr_dtor_context`). An asm label or `=` after a list declarator is a kind no terminal has
   (`declarator_token`), refused before the declarator reduces, so `c_lr_on_error` checks the name first

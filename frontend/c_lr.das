@@ -307,7 +307,6 @@ struct CLrLexer {
     pass_prev : int     //!< the token before those annotations
     pass_label : bool   //!< those annotations followed a label
     fp_due : int        //!< a block's `{` whose first item is not scanned yet, -1 otherwise
-    // TEMPORARY - removed in stage 1 (nest retirement)
     kr_f : int          //!< the function declarator of the old-style definition whose declaration list is being read, -1 otherwise
     stmt_kind : int     //!< in a function body, the kind of the statement begun last - `do` for a `do`'s tail - whose `;` a bad byte may miss
     // TEMPORARY - removed in stage 1 (nest retirement)
