@@ -137,8 +137,8 @@ let private NODE_BUILDERS = fixed_array("frontend/c_ast.das", "frontend/c_parser
 def test_node_builders_make_no_call(t : T?) {
     for (path in NODE_BUILDERS) {
         for (line in split(fread(path), "\n")) {
-            let called = find(line, "CNodeRec(") >= 0 || find(line, "CList(head") >= 0
-            t |> success(!called || find(line, "uninitialized") >= 0, "{path}: {trim(line)}")
+            let named = (find(line, "CNodeRec(") >= 0 && find(line, "CNodeRec(uninitialized") < 0) || find(line, "CList(head") >= 0
+            t |> success(!named, "{path}: {trim(line)}")
         }
     }
 }
