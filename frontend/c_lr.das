@@ -1191,20 +1191,20 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
         let lead = lead_token(lx, t, k)
         return lead if (lead != -2)
         return k == int(CTok.UNKNOWN) || k == int(CTok.EOF) ? k : k + UNKNOWN_KIND
-    } elif (lx.nest[last].member && !list_typed(lx, last, t) && k == int(CTok.IDENTIFIER) && !continues_member(kind_at(lx, t + 1))) {
+    } elif (k == int(CTok.IDENTIFIER) && lx.nest[last].member && !list_typed(lx, last, t) && !continues_member(kind_at(lx, t + 1))) {
         stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
         return -1
-    } elif (lx.nest[last].member && !list_typed(lx, last, t) && k == int(CTok.UNKNOWN)) {
+    } elif (k == int(CTok.UNKNOWN) && lx.nest[last].member && !list_typed(lx, last, t)) {
         stop_at(lx, t, "expected member name or ';' after declaration specifiers", false)
         return -1
-    } elif ((decl || lx.nest[last].kind == CLrNest.PARAMS) && !lx.nest[last].member && !list_typed(lx, last, t) && k == int(CTok.IDENTIFIER)
+    } elif (k == int(CTok.IDENTIFIER) && (decl || lx.nest[last].kind == CLrNest.PARAMS) && !lx.nest[last].member && !list_typed(lx, last, t)
             && !continues_declarator(kind_at(lx, t + 1))) {
         stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
         return -1
     } elif (k == int(CTok.UNKNOWN) && missing_param_at(lx, t)) {
         stop_at(lx, lx.nest[last].at, MISSING_PARAM, false)
         return -1
-    } elif (!lx.nest[last].member && !list_typed(lx, last, t) && k == int(CTok.UNKNOWN)) {
+    } elif (k == int(CTok.UNKNOWN) && !lx.nest[last].member && !list_typed(lx, last, t)) {
         stop_at(lx, t, untyped_text(lx.nest[last], decl), false)
         return -1
     }
