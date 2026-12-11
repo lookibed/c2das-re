@@ -312,6 +312,7 @@ struct CLrLexer {
     stmt_kind : int     //!< in a function body, the kind of the statement begun last - `do` for a `do`'s tail - whose `;` a bad byte may miss
     // TEMPORARY - removed in stage 1 (nest retirement)
     kr_at : int         //!< the first token of an old-style definition's declaration list, scanned before its declarator's reduction; -1 otherwise
+    kr_word : int       //!< the refused specifier word of the old-style declaration being read that clang names first (`c_parameter_word_with`), -1 for none
 }
 
 //! The LR parser: the driver's status over the adapter.
@@ -995,8 +996,8 @@ def c_lr_spec_word(var lx : CLrLexer; sets, t : int) : int {
     let top = lx.nest[length(lx.nest) - 1]
     if (k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)) {
         if (top.old_style && k != int(CTok.REGISTER)) {
-            fail_at(lx, t, "'register' as a parameter's storage class", "")
-            return -1
+            storage = old_style_word(lx, storage, t)
+            return -1 if (storage < 0)
         } elif (k == int(CTok.REGISTER) && storage == 0 && top.kind == CLrNest.PARAMS) {
             storage = 1 << (k - int(CTok.TYPEDEF))
         } elif (k <= int(CTok.THREAD_LOCAL)) {
@@ -1045,8 +1046,7 @@ def c_lr_specs_word(var lx : CLrLexer; l : int4; t : int) : int4 {
 
 //! The specifier list `l` (`c_lr_specs_word`) with specifier node `n` added.
 def c_lr_specs_node(var lx : CLrLexer; l : int4; n : int) : int4 {
-    if (!empty(lx.nest) && lx.nest[length(lx.nest) - 1].word >= 0 && lx.cp.ast.nodes[n].kind == CNode.ATTRIBUTE && kind_at(lx, lx.cp.ast.nodes[n].b + 1) == int(CTok.UNKNOWN)) {
-        param_word_before_bad_byte(lx, lx.cp.ast.nodes[n].b + 1)
+    if (!empty(lx.nest) && lx.nest[length(lx.nest) - 1].word >= 0 && word_after_node(lx, n)) {
         return int4(l.x, l.y, -1, l.w)
     }
     let at = c_lr_append(lx.cp, l.xy, n)
@@ -3061,7 +3061,10 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         let at = p.lexer.cp.unit.toks[p.lexer.nest[length(p.lexer.nest) - 1].at]
         return BisonAnswer(text = MISSING_PARAM, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
     }
-    let word = key_exists(names, "COMMA") && key_exists(names, "RPAREN") ? param_word(p.lexer) : -1
+    var word = key_exists(names, "COMMA") && key_exists(names, "RPAREN") ? param_word(p.lexer) : -1
+    if (word < 0 && p.lexer.kr_f >= 0) {
+        word = old_style_word_due(p.lexer, names)
+    }
     if (word >= 0) {
         let at = p.lexer.cp.unit.toks[word]
         return BisonAnswer(text = c_parameter_word_text(p.lexer.cp, word), line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
@@ -3256,6 +3259,8 @@ def c_lr_error_token(lx : CLrLexer; err : string) : int {
     return lx.cp.last - 1 if (!empty(named) && err == "{c_where(lx.cp.unit, lx.cp.last - 1)}: {named}")
     let word = param_word(lx)
     return word if (word >= 0 && err == "{c_where(lx.cp.unit, word)}: {c_parameter_word_text(lx.cp, word)}")
+    let kr_word = lx.kr_f >= 0 ? old_style_word_at(lx) : -1
+    return kr_word if (kr_word >= 0 && err == "{c_where(lx.cp.unit, kr_word)}: {c_parameter_word_text(lx.cp, kr_word)}")
     let param_error = param_declarator_error(lx)
     let name = empty(param_error) ? -1 : lx.nest[length(lx.nest) - 1].name
     return name if (name >= 0 && err == "{c_where(lx.cp.unit, name)}: {param_error}")
@@ -3398,10 +3403,7 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
     let untyped = c_lr_untyped_decl(lx)
     let kr = lx.kr_at >= 0 && lx.kr_at == lx.tok.index && lx.kr_f < 0
     let top = kr || empty(lx.nest) ? CLrBracket(kind = CLrNest.DECL, file = kr, old_style = !kr && lx.kr_f >= 0) : lx.nest[length(lx.nest) - 1]
-    if (untyped && top.old_style && lx.kr_f >= 0) {
-        return c_lr_implicit_int(lx, d)
-    }
-    return old_style_declarator(lx, d, asm_name, attrs) if (top.old_style && lx.kr_f >= 0)
+    return old_style_declarator(lx, d, asm_name, attrs, untyped) if (top.old_style && lx.kr_f >= 0)
     let ids = c_lr_identifier_list(lx.cp, d)
     let f = c_name_function(lx.cp.ast, d)
     let k = lx.at_end ? int(CTok.EOF) : lx.cp.unit.toks[lx.tok.index].kind
@@ -3462,6 +3464,34 @@ def private param_word(lx : CLrLexer) : int {
     let last = length(lx.nest) - 1
     return -1 if (last < 0 || lx.nest[last].part != CLrItem.DECLARATOR)
     return lx.nest[last].word
+}
+
+// true past the error at the refused specifier word of the top bracket after specifier node `n`, an attribute or
+// `_Alignas`: a bad byte after it (`param_word_before_bad_byte`), or the end of the attributes right after an
+// old-style list's first token `_Noreturn` (`old_style_word`)
+[cold_path]
+def private word_after_node(var lx : CLrLexer; n : int) : bool {
+    let kind = lx.cp.ast.nodes[n].kind
+    return false if (kind != CNode.ATTRIBUTE && kind != CNode.SPEC_ALIGNAS_TYPE && kind != CNode.SPEC_ALIGNAS_EXPR)
+    var next = lx.cp.ast.nodes[n].b + 1
+    if (kind != CNode.ATTRIBUTE) {
+        next = lx.cp.ast.nodes[n].tok + 1
+        var depth = 0
+        while (next < lx.cp.last) {
+            depth += kind_at(lx, next) == int(CTok.LPAREN) ? 1 : kind_at(lx, next) == int(CTok.RPAREN) ? -1 : 0
+            next++
+            break if (depth == 0)
+        }
+    }
+    let top = lx.nest[length(lx.nest) - 1]
+    if (kind_at(lx, next) == int(CTok.UNKNOWN)) {
+        param_word_before_bad_byte(lx, next)
+        return true
+    } elif (kind != CNode.ATTRIBUTE || !top.old_style || kind_at(lx, top.word) != int(CTok.NORETURN) || kind_at(lx, next) == int(CTok.ATTRIBUTE)) {
+        return false
+    }
+    fail_at(lx, top.word, "'register' as a parameter's storage class", "")
+    return true
 }
 
 // the error at the refused specifier word of a parameter whose specifiers a bad byte at token `next` ends, with
@@ -3672,6 +3702,70 @@ def c_lr_kr_mark(var lx : CLrLexer) {
     old_style_bracket(lx, lx.tok.index) if (empty(lx.nest))
 }
 
+// the set `storage` of an old-style declaration's storage classes with its specifier word `t` added, as the RD
+// parser's `old_style_word` adds it: a storage class or `_Thread_local` kept in the declaration's bracket
+// (`CLrBracket.word`) as a parameter's is, refused when its specifiers end; an `inline` or `_Noreturn` in `kr_word`,
+// which outlives the bracket's pop at the `;` the first declarator may end at; -1 with the error raised when the
+// word does not combine with them, or is a `_Noreturn` that is the list's first token - after the attributes
+// right after it, kept in the bracket until the last one (`word_after_node`)
+[cold_path]
+def private old_style_word(var lx : CLrLexer; storage, t : int) : int {
+    let k = kind_at(lx, t)
+    let last = length(lx.nest) - 1
+    if (k == int(CTok.NORETURN) && t == lx.nest[last].at && kind_at(lx, t - 1) == int(CTok.RPAREN) && kind_at(lx, t + 1) == int(CTok.ATTRIBUTE)) {
+        lx.nest[last].word = t
+        return storage
+    } elif (k == int(CTok.NORETURN) && t == lx.nest[last].at && kind_at(lx, t - 1) == int(CTok.RPAREN)) {
+        fail_at(lx, t, "'register' as a parameter's storage class", "")
+        return -1
+    } elif (k > int(CTok.THREAD_LOCAL)) {
+        lx.kr_word = c_parameter_word_with(lx.cp, lx.kr_word, t)
+        return storage
+    }
+    let joined = with_storage(storage, k)
+    if (joined < 0) {
+        fail_at(lx, t, "a storage class that combines with those before it", "")
+        return -1
+    }
+    lx.nest[last].word = c_parameter_word_with(lx.cp, lx.nest[last].word, t)
+    return joined
+}
+
+//! The specifiers of an old-style declaration whose bracket holds a refused storage class or `_Thread_local`
+//! (`CLrBracket.word`) ended at the held token, as the grammar's `dspecs` or `untyped_head` reduces them: false with
+//! the RD parser's error at it unless a `;` follows, which declares nothing.
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions"), cold_path]
+def c_lr_old_style_specs_end(var lx : CLrLexer) : bool {
+    return true if (!lx.at_end && kind_at(lx, lx.tok.index) == int(CTok.SEMI))
+    c_lr_param_word_fail(lx)
+    return false
+}
+
+// the refused specifier word of the old-style declaration being read that the RD parser names where the driver
+// refuses the held token with terminals `names` expected, -1 for none: the storage class or `_Thread_local` of the
+// declaration's bracket, read when its specifiers ended with no reduce (a bad byte, the end of input); else an
+// `inline` or `_Noreturn` (`kr_word`) once a declarator could end there
+def private old_style_word_due(lx : CLrLexer; names : table<string; bool>) : int {
+    let word = old_style_word_at(lx)
+    return word if (word < 0 || word != lx.kr_word)
+    return key_exists(names, "SEMI") && key_exists(names, "COMMA") ? word : -1
+}
+
+// the refused specifier word of the old-style declaration being read: its bracket's storage class or
+// `_Thread_local`, else its `inline` or `_Noreturn` (`kr_word`); -1 for none
+def private old_style_word_at(lx : CLrLexer) : int {
+    let last = length(lx.nest) - 1
+    return last >= 0 && lx.nest[last].old_style && lx.nest[last].word >= 0 ? lx.nest[last].word : lx.kr_word
+}
+
+// the RD parser's error at the old-style declaration's refused `inline` or `_Noreturn` (`kr_word`), cut where the
+// RD parser stops: at asm label `asm_name` (-1: none), which it does not read, else at the held token
+[cold_path]
+def private old_style_word_fail(var lx : CLrLexer; asm_name : int) {
+    c_lr_fail(lx.cp, lx.kr_word, c_parameter_word_text(lx.cp, lx.kr_word))
+    lx.cp.cut.y = asm_name >= 0 ? lx.cp.ast.nodes[asm_name].tok : lx.tok.index
+}
+
 //! token `t` of kind `k` after an external declaration's first declarator whose identifier list closed right
 //! before it starts an old-style definition's declaration list, as the RD parser's
 //! `starts_definition` takes the token after such a declarator: any token but `;`, `,`, `=`, `{`,
@@ -3795,9 +3889,16 @@ def private param_declarator_error(lx : CLrLexer) : string {
 }
 
 //! The init-declarator of declarator `d` in an old-style definition's declaration list, as the RD
-//! parser's `old_style_declarator` takes it: no asm label, the name typed in the identifier list once,
-//! then bound; -1 with its error.
-def private old_style_declarator(var lx : CLrLexer; d, asm_name, attrs : int) : int {
+//! parser's `old_style_declarator` takes it: a refused `inline` or `_Noreturn` of the specifiers first, as
+//! the RD parser's `old_style_start_refused` refuses it once the first declarator is read; clang's implicit-int
+//! error when the specifiers hold no type specifier (`untyped`); no asm label, the name typed in the identifier
+//! list once, then bound; -1 with its error.
+def private old_style_declarator(var lx : CLrLexer; d, asm_name, attrs : int; untyped : bool) : int {
+    if (lx.kr_word >= 0) {
+        old_style_word_fail(lx, asm_name)
+        return -1
+    }
+    return c_lr_implicit_int(lx, d) if (untyped)
     let ids = c_lr_identifier_list(lx.cp, d)
     if (ids >= 0) {
         c_lr_fail(lx.cp, lx.cp.ast.nodes[lx.cp.ast.nodes[ids].b].tok, PARAM_LIST_WITHOUT_TYPES)
@@ -4019,6 +4120,7 @@ def private unbound_stars(var cp : CParser; f : int) : bool {
 def c_lr_dtor_context(var lx : CLrLexer; d : int) : bool {
     let old_style = lx.kr_f >= 0 && (empty(lx.nest) || lx.nest[length(lx.nest) - 1].old_style)
     return c_lr_array_context(lx.cp, d) if (!old_style)
+    return true if (lx.kr_word >= 0)
     return false if (!c_lr_param_array_context(lx.cp, d))
     var at = d
     while (at >= 0) {

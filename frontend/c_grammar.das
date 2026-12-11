@@ -1056,6 +1056,9 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("extensions", "extensions EXTENSION") <| $(e : CLrToken; t : CLrToken) => e
     rule("dspecs", "specs") <| $(s : int4) : int4 {
         p.lexer.decl_specs |> push(c_lr_decl_entry(s, false))
+        if (p.lexer.kr_f >= 0 && !empty(p.lexer.nest) && p.lexer.nest[length(p.lexer.nest) - 1].word >= 0 && !c_lr_old_style_specs_end(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         return s
     }
     rule("decl_body", "dspecs SEMI") <| $(s : int4; t : CLrToken) : int3 {
@@ -1066,6 +1069,9 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("untyped_head", "nots %prec UNTYPED") <| $(s : int4) : int4 {
         p.lexer.decl_specs |> push(c_lr_decl_entry(s, true))
         p.lexer.untyped_name = -1
+        if (p.lexer.kr_f >= 0 && !empty(p.lexer.nest) && p.lexer.nest[length(p.lexer.nest) - 1].word >= 0 && !c_lr_old_style_specs_end(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         return s
     }
     rule("declaration", "untyped_head decl_head BAD_BODY") <| $(s : int4; n : int; t : CLrToken) : int {
@@ -1614,6 +1620,7 @@ def private lr_entry(var p : CLrParser; lead : int; file_place : bool = false) :
     p.lexer.pass_label = false
     p.lexer.fp_due = -1
     p.lexer.kr_f = -1
+    p.lexer.kr_word = -1
     p.lexer.kr_at = -1
     p.lexer.stmt_kind = -1
     let marks = length(p.lexer.cp.scopes.marks)

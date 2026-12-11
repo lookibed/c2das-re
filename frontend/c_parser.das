@@ -950,8 +950,35 @@ def private with_specifier(set, k : int) : int {
 enum CSpecifiers {
     TYPE_NAME
     PARAMETER
-    OLD_STYLE   //!< an old-style declaration list's: a storage class other than `register` refused where it stands
+    OLD_STYLE   //!< an old-style declaration list's: a storage class other than `register` kept, refused in clang's order (`old_style_word`)
     DECLARATION
+}
+
+// the set `storage` of an old-style declaration's storage classes with its specifier word at the cursor added,
+// the word kept in `CParser.param_word` as a parameter's is (`c_parameter_word_with`); -1 with the error raised
+// when it does not combine with them, or when it is a `_Noreturn` that is the list's first token (`first`: no
+// specifier before it in the declaration, a `)` right before it), which clang refuses once the attributes right
+// after it are read
+[arch(at="ARCHITECTURE_PARSER.md#c-definitions"), cold_path]
+def private old_style_word(var p : CParser; storage : int; first : bool) : int {
+    let k = kind(p)
+    if (k == int(CTok.NORETURN) && first && p.unit.toks[p.pos - 1].kind == int(CTok.RPAREN)) {
+        let at = p.pos
+        p.pos++
+        attributes(p)
+        if (!p.failed) {
+            p.pos = at
+            fail(p, "'register' as a parameter's storage class")
+        }
+        return -1
+    }
+    let joined = k <= int(CTok.THREAD_LOCAL) ? with_storage(storage, k) : storage
+    if (joined < 0) {
+        fail(p, "a storage class that combines with those before it")
+        return -1
+    }
+    p.param_word = c_parameter_word_with(p, p.param_word, p.pos)
+    return joined
 }
 
 //! the set `set` of storage classes with the one of kind `k` added, or -1 when C11 6.7.1p2 forbids
@@ -983,8 +1010,8 @@ def private specifiers(var p : CParser; place : CSpecifiers; var typed : bool&) 
         let k = kind(p)
         let is_storage = k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)
         if (is_storage && place == CSpecifiers.OLD_STYLE && k != int(CTok.REGISTER)) {
-            fail(p, "'register' as a parameter's storage class")
-            break
+            storage = old_style_word(p, storage, list.head < 0)
+            break if (storage < 0)
         } elif (is_storage && place == CSpecifiers.PARAMETER && storage == 0 && k == int(CTok.REGISTER)) {
             storage = 1 << (k - int(CTok.TYPEDEF))
         } elif (is_storage && place != CSpecifiers.TYPE_NAME && k <= int(CTok.THREAD_LOCAL)) {
@@ -2082,11 +2109,9 @@ def continues_declarator(k : int) : bool {
 }
 
 // the token after a declaration's specifier list starting at token `at` at `place`: an old-style declaration
-// that declares nothing is refused; with no type specifier (`typed` false) the token is read as clang reads it: false past clang's error at a bad byte or at an identifier it takes as an unknown type name
+// that declares nothing or holds a refused word is refused (`old_style_start_refused`); with no type specifier (`typed` false) the token is read as clang reads it: false past clang's error at a bad byte or at an identifier it takes as an unknown type name
 def private untyped_start(var p : CParser; at : int; typed : bool; place : CPlace) : bool {
-    if (place == CPlace.OLD_STYLE && kind(p) == int(CTok.SEMI)) {
-        p.pos = at
-        stop(p, "declaration does not declare a parameter")
+    if (place == CPlace.OLD_STYLE && (kind(p) == int(CTok.SEMI) || p.param_word > 0) && old_style_start_refused(p, at, typed)) {
         return false
     } elif (typed) {
         return true
@@ -2097,6 +2122,31 @@ def private untyped_start(var p : CParser; at : int; typed : bool; place : CPlac
         stop(p, "unknown type name '{c_spelling(p.unit, p.pos)}'")
         return false
     }
+    return true
+}
+
+// true past clang's error after an old-style declaration's specifiers from token `at`, with no type specifier
+// unless `typed`, when they end at a `;` or hold a refused word (`old_style_word`), in clang's order: a declaration
+// of nothing, then an unknown type name or a bad byte where clang reads them first (left to `untyped_start`), a
+// storage class or `_Thread_local` right after the specifiers, `inline` or `_Noreturn` once the first declarator
+// and its attributes are read
+[arch(at="ARCHITECTURE_PARSER.md#c-definitions"), cold_path]
+def private old_style_start_refused(var p : CParser; at : int; typed : bool) : bool {
+    if (kind(p) == int(CTok.SEMI)) {
+        p.pos = at
+        stop(p, "declaration does not declare a parameter")
+        return true
+    }
+    let word = p.param_word
+    p.param_word = 0
+    let storage = p.unit.toks[word].kind <= int(CTok.THREAD_LOCAL)
+    if (!typed && ((kind(p) == int(CTok.IDENTIFIER) && !continues_declarator(kind_at(p, 1))) || (kind(p) == int(CTok.UNKNOWN) && !storage))) {
+        return false
+    } elif (!storage) {
+        declarator(p, CDeclarator.NAMED)
+        attributes(p)
+    }
+    refuse_parameter_word(p, word)
     return true
 }
 
@@ -2296,6 +2346,9 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
         }
         if (!p.failed && kind(p) == int(CTok.UNKNOWN)) {
             stop(p, FN_BODY)
+        }
+        if (p.failed) {
+            p.pos = p.last
         }
     }
     c_parameters_declare(p, f)

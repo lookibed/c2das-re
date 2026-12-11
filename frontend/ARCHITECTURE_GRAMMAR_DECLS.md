@@ -25,8 +25,8 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   list goes on to the grammar (below), a bad byte after it clang's error at it. The keyword checks are the list's: `specs` (a
   declaration's or parameter's) and `type_specs` (a type name's, which takes no storage class) add
   each keyword in an action (`c_lr_spec_word`) that refuses at it with the RD parser's error -
-  `with_storage` (C11 6.7.1p2), `with_specifier`, an old-style declaration's storage class other
-  than `register`. A prototype parameter's refused word clang names first (`c_parameter_word_with`) is kept in its
+  `with_storage` (C11 6.7.1p2), `with_specifier`, an old-style list's first token `_Noreturn`; an old-style
+  declaration's other refused words wait (`old_style_word`, `ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions`). A prototype parameter's refused word clang names first (`c_parameter_word_with`) is kept in its
   bracket (`CLrBracket.word`), written only when such a word is read, and refused at the parameter's reduce (`c_lr_param_word_fail`), at a
   refusal where the parameter could end (`c_lr_on_error`), or right away when a bad byte follows a
   specifier, as the RD parser refuses them after the declarator. Each keyword's reduce and the list's run in consistent

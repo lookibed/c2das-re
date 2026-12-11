@@ -317,7 +317,8 @@ def private text_unit(text : string; lr : bool) : string {
 // error): a typedef cut at the end (DB-027), `__extension__` before a typedef name and compound literals after a
 // statement (DB-024 / DB-025, which stage 2 moves), old-style declarators followed by a token no body starts with
 // (DB-028, the rows both parsers place as clang does), `_Alignas(` cut in a first declaration (DB-030) and identifier
-// lists outside a definition (N1), a storage class in a declarator group inside a function body (S25-g); the third
+// lists outside a definition (N1), a storage class in a declarator group inside a function body (S25-g), an old-style
+// declaration's refused specifier words in clang's order (S26-k); the third
 // field both parsers' error, "" for a unit both take with equal trees. The texts are the repo's `expected <what>, got
 // <token>` convention; B3-4's place is the token after the missing `;`, by the same convention
 let private CLANG_UNIT_ROWS = fixed_array(
@@ -354,7 +355,36 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("void g(void) \{ int (register a); \}\n", "S25-g2 1:21: expected identifier or '('", "error: t.c:1:21: expected a declarator, got 'register'"),
     ("void g(void) \{ for (int (static i) = 0;;) ; \}\n", "S25-g3 1:26: expected identifier or '('", "error: t.c:1:26: expected a declarator, got 'static'"),
     ("void g(void) \{ (int (static))0; \}\n", "S25-g4 1:22: invalid storage class specifier in function declarator", "error: t.c:1:22: expected 'register' as a parameter's storage class, got 'static'"),
-    ("int f(int (register a)) \{ return 0; \}\n", "S25-g5 1:21: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:21: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"))
+    ("int f(int (register a)) \{ return 0; \}\n", "S25-g5 1:21: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:21: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int f(a) static register int a; \{\}\n", "S26-k1 1:17: cannot combine with previous 'static' declaration specifier", "error: t.c:1:17: expected a storage class that combines with those before it, got 'register'"),
+    ("int f(a) inline static int a; \{\}\n", "S26-k2 1:17: invalid storage class specifier in function declarator", "error: t.c:1:17: expected 'register' as a parameter's storage class, got 'static'"),
+    ("int f(a) inline int a[; \{\}\n", "S26-k3 1:23: expected expression", "error: t.c:1:23: expected an expression, got ';'"),
+    ("int f(a) _Thread_local static int a; \{\}\n", "S26-k4 1:24: invalid storage class specifier in function declarator", "error: t.c:1:24: expected 'register' as a parameter's storage class, got 'static'"),
+    ("int f(a) int static register a; \{\}\n", "S26-k5 1:21: cannot combine with previous 'static' declaration specifier", "error: t.c:1:21: expected a storage class that combines with those before it, got 'register'"),
+    ("int f(a) static int int a; \{\}\n", "S26-k6 1:21: cannot combine with previous 'int' declaration specifier", "error: t.c:1:21: expected a type specifier that combines with those before it, got 'int'"),
+    ("int f(a) static int; \{\}\n", "S26-k7 1:10: declaration does not declare a parameter", "error: t.c:1:10: declaration does not declare a parameter"),
+    ("int f(a) inline int; \{\}\n", "S26-k8 1:10: declaration does not declare a parameter", "error: t.c:1:10: declaration does not declare a parameter"),
+    ("int f(a) static b c; \{\}\n", "S26-k9 1:17: unknown type name 'b'", "error: t.c:1:17: unknown type name 'b'"),
+    ("int f(a) static @; \{\}\n", "S26-k10 1:10: invalid storage class specifier in function declarator", "error: t.c:1:10: expected 'register' as a parameter's storage class, got 'static'"),
+    ("int f(a) inline @; \{\}\n", "S26-k11 1:17: expected identifier or '('", "error: t.c:1:17: expected identifier or '('"),
+    ("int f(a) static int (*a)(int x, int x); \{\}\n", "S26-k12 1:10: invalid storage class specifier in function declarator", "error: t.c:1:10: expected 'register' as a parameter's storage class, got 'static'"),
+    ("int f(a) inline int (*a)(int x, int x); \{\}\n", "S26-k13 1:37: redefinition of parameter 'x'", "error: t.c:1:37: redefinition of parameter 'x'"),
+    ("int f(a) inline int (*a)(static int y); \{\}\n", "S26-k14 1:26: invalid storage class specifier in function declarator", "error: t.c:1:26: expected 'register' as a parameter's storage class, got 'static'"),
+    ("int f(a) int _Noreturn inline a; \{\}\n", "S26-k15 1:24: 'inline' can only appear on functions", "error: t.c:1:24: expected 'register' as a parameter's storage class, got 'inline'"),
+    ("int f(a) _Noreturn int a[; \{\}\n", "S26-k16 1:10: '_Noreturn' keyword must precede function declarator", "error: t.c:1:10: expected 'register' as a parameter's storage class, got '_Noreturn'"),
+    ("int f(a) const _Noreturn int a[; \{\}\n", "S26-k17 1:32: expected expression", "error: t.c:1:32: expected an expression, got ';'"),
+    ("int f(a) inline int a b; \{\}\n", "S26-k18 1:10: 'inline' can only appear on functions", "error: t.c:1:10: expected 'register' as a parameter's storage class, got 'inline'"),
+    ("int f(a) inline int a[*]; \{\}\n", "S26-k19 1:10: 'inline' can only appear on functions", "error: t.c:1:10: expected 'register' as a parameter's storage class, got 'inline'"),
+    ("int f(a) inline a; \{\}\n", "S26-k20 1:10: 'inline' can only appear on functions", "error: t.c:1:10: expected 'register' as a parameter's storage class, got 'inline'"),
+    ("int f(a) inline int a __attribute__((; \{\}\n", "S26-k21 1:38: expected ')'", "error: t.c:1:38: expected ')'"),
+    ("int f(a) static\n", "S26-k22 1:10: invalid storage class specifier in function declarator", "error: t.c:1:10: expected 'register' as a parameter's storage class, got 'static'"),
+    ("int f(a) inline int a\n", "S26-k23 1:10: 'inline' can only appear on functions", "error: t.c:1:10: expected 'register' as a parameter's storage class, got 'inline'"),
+    ("int f(a) inline int *@; \{\}\n", "S26-k24 1:22: expected identifier or '('", "error: t.c:1:22: expected identifier or '('"),
+    ("int f(a, b) int a; inline static int b; \{\}\n", "S26-k25 1:27: invalid storage class specifier in function declarator", "error: t.c:1:27: expected 'register' as a parameter's storage class, got 'static'"),
+    ("int f(a) _Noreturn __attribute__((unused)) int a[; \{\}\n", "S26-k26 1:10: '_Noreturn' keyword must precede function declarator", "error: t.c:1:10: expected 'register' as a parameter's storage class, got '_Noreturn'"),
+    ("int f(a) _Noreturn __attribute__((; \{\}\n", "S26-k27 1:35: expected ')'", "error: t.c:1:35: expected ')'"),
+    ("int f(a) _Noreturn __attribute__((unused)) __attribute__((; \{\}\n", "S26-k28 1:59: expected ')'", "error: t.c:1:59: expected ')'"),
+    ("int f(a) inline int a asm(\"x\"); \{\}\n", "S26-k29 1:10: 'inline' can only appear on functions", "error: t.c:1:10: expected 'register' as a parameter's storage class, got 'inline'"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -363,7 +393,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)
@@ -1124,7 +1154,7 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // what the LR grammar reads from the unit inputs - tree, table, side tables, error text and place - one
 // digest per input set
 let private READING_DIGESTS <- {
-    "text" => 0xb1e4fa8136121a5ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
+    "text" => 0xca54d23849295648ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
     "definition" => 0x5730e10362c83ee8ul, "file" => 0x3c726b4def2c2258ul, "fixtures" => 0xed92d1a36882197ul,
     "program" => 0x97678e468ad26a29ul, "prefix" => 0x2411d930d64bd114ul, "seam" => 0xe40dec3f3aceab5eul,
     "statements" => 0xf0e7e8b2dc0f2bf0ul, "expressions" => 0x25f3f3fb0d69f0c2ul, "type names" => 0x84103fd7fcb7144ful

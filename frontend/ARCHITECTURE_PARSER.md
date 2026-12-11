@@ -214,7 +214,7 @@ The specifiers of a declaration take storage classes and function specifiers. C1
 `expected a storage class that combines with those before it` at its token. A repeated one stays, as clang takes it with a warning. The type specifiers follow section 17; a declaration with no type specifier is read as above.
 A prototype parameter's specifiers combine by the same rule; its storage class other than `register`, `_Thread_local`, `inline` and `_Noreturn` are refused once its declarator and attributes are read, before its redefinition
 check and the token after it, in that order of classes, each at its first word (`c_parameter_word_with`, recorded in `CParser.param_word` only when such a word is read), as clang's Sema does, so an error in a later specifier or inside the declarator comes first. An old-style declaration
-list refuses such a word where it stands.
+list refuses such words in clang's order of section 22.
 
 An init-declarator is a named declarator, a GNU asm label `__asm__("name")` of ordinary or raw string
 literals (a wide or Unicode one clang's error, `ARCHITECTURE_STATEMENTS.md`), then attributes; the
@@ -277,15 +277,15 @@ a, f(void) {}`, a pointer to a function, or an asm label, which clang rejects on
 Attributes after the declarator stay, as clang takes them. A definition's own parameters take no
 `[*]` at any level, as clang requires a bound there; a prototype inside one may.
 
-The function's name is bound as an ordinary identifier around the definition. Then a scope opens
-for the parameters. After an identifier list, the old-style declaration list follows: each
-declaration takes `register` alone as its storage class, no initializer and no asm label, an array
-in it a qualifier or `static` as a parameter's but no `[*]`; it declares at least one name
-(`declaration does not declare a parameter`, a tag or enum body alone included), and names of
-the identifier list, each once (`expected a name of the identifier list`, `expected a parameter
-declared once`); a typedef name in it is a type as anywhere. A name the list leaves untyped is an
-error at the body's `{`, since clang under gnu17 refuses the implicit `int`. Each identifier
-names its declarator (the `ident_param` node's `b`).
+The function's name is bound as an ordinary identifier around the definition. Then a scope opens for the parameters. After an identifier list, the old-style
+declaration list follows: each declaration takes `register` alone as its storage class, no initializer and no asm label, an array in it a qualifier or `static` as a
+parameter's but no `[*]`; it declares at least one name (`declaration does not declare a parameter`, a tag or enum body alone included), and names of the identifier
+list, each once (`expected a name of the identifier list`, `expected a parameter declared once`); a typedef name in it is a type as anywhere. Its specifiers combine
+as a declaration's; a refused word (a storage class but `register`, `_Thread_local`, `inline`, `_Noreturn`) is kept as a parameter's (`old_style_word`) and refused
+in clang's order (`old_style_start_refused`): after a `;` or an unknown type name right after the specifiers, a storage class or `_Thread_local` there; `inline` or
+`_Noreturn` after a bad byte there and after the first declarator and its attributes, before any other check of it. A `_Noreturn` that is the list's first token is
+refused once the attributes right after it are read. A name the list leaves untyped is an error at the body's `{`, since clang under gnu17 refuses the implicit
+`int`. Each identifier names its declarator (the `ident_param` node's `b`).
 
 A prototype's scope is kept as it closes: the function declarator's node holds the run of
 bindings the scope made (`c` and `d` into `prototype_bindings`), the parameters and every

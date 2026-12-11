@@ -58,7 +58,12 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   of input too. The old-style bracket reads its specifiers as a
   parameter's (`register` the only storage class, no `_Static_assert`, a `;` after the specifiers
   `declaration does not declare a parameter`, given by the grammar's `old_decl` action at its first specifier
-  (`c_lr_old_decl`), no initializer). `old_style_open` opens the parameter
+  (`c_lr_old_decl`), no initializer). Its refused words come in the RD parser's order (`old_style_word`): a storage
+  class or `_Thread_local` is kept in its bracket (`CLrBracket.word`) and refused when the specifiers end - the
+  grammar's `dspecs` or `untyped_head` action (`c_lr_old_style_specs_end`), a bad byte right after a specifier as a
+  parameter's, else `c_lr_on_error` (`old_style_word_due`); an `inline` or `_Noreturn` in `kr_word`, which outlives the
+  bracket's pop at a `;`, refused at the first declarator's `decl_head` (`old_style_declarator`; the `dtor` array
+  checks wait for it) or by `c_lr_on_error` where that declarator could end. `old_style_open` opens the parameter
   scope (`kr_f`); the `decl_head` action gives clang's identifier-list error when the declarator is no definition. Each list declarator types its name in the identifier list once
   (`old_style_declarator`) and binds it in the parameter scope; its array checks are a parameter's
   (`c_lr_dtor_context`). Where the end of input follows such a name, the grammar refuses the end before the
