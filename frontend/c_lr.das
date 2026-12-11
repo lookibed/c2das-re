@@ -947,12 +947,11 @@ def private read_attribute(var cp : CParser) : int {
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-attributes")]
 def private attribute_token(var lx : CLrLexer; t, prev : int; var stopped : bool&) : bool {
     let last = length(lx.nest) - 1
-    let top = lx.nest[last]
     var kind = int(CLrTok.ATTRIBUTE)
     if (prev == int(CTok.STAR) || ((SCAN_CLASS[prev] & SCAN_QUALIFIER) != 0 && lx.ptr_qual == t - 1)) {
         kind = int(CLrTok.PTR_ATTRIBUTE)
         lx.ptr_attr = true
-    } elif (top.kind != CLrNest.DECL_PAREN) {
+    } else {
         lx.nest[last].attrs = true
     }
     let tk = lx.cp.unit.toks[t]
