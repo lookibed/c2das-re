@@ -909,6 +909,21 @@ def test_stdio_c99(t : T?) {
         check_fixture(t, "p9_stdio_redecl", text)
         check_compiled_tiers(t, "p9_stdio_redecl")
     }
+    t |> run("a variadic library function redeclared with another result: its value through a pointer passes the trailing arguments on through the list twin, a parenthesized callee calls the library; on interp, jit, exe and aot as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_redecl_va", text)
+        check_compiled_tiers(t, "p9_redecl_va")
+        has_text(t, text, "c_vsscanf(a0, a1, va)")
+        has_text(t, text, "c_vscanf(a0, va)")
+    }
+    t |> run("the value of each va_list twin, vprintf, vfprintf, vsprintf, vsnprintf, vscanf, vfscanf and vsscanf, called through a pointer with a va_list; on interp, jit, exe and aot as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_va_values", text)
+        check_compiled_tiers(t, "p9_va_values")
+        for (twin in fixed_array("vprintf", "vfprintf", "vsprintf", "vsnprintf", "vscanf", "vfscanf", "vsscanf")) {
+            has_text(t, text, "@@{twin}__fn")
+        }
+    }
     t |> run("fgetpos and fsetpos over the own fpos_t: restore after reads, after ungetc, at the end, through an array, a struct member and a copy; sizeof(fpos_t) is glibc's 16; on interp, jit, exe and aot as natively") @(t : T?) {
         var text : string
         check_fixture(t, "p9_fpos", text)

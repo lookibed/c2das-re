@@ -289,7 +289,7 @@ def test_dumper_c_pretty_function_typedefs(t : T?) {
 
 [test(description = "the C99 stdio calls the crt module binds beside fputs and fputc - `puts`, `putchar`, `putc`, `getchar`, `perror`, `rewind`, `setbuf`, `fgetpos`, `fsetpos` over the own `fpos_t`, c_runtime's `scanf` and `vscanf` and `scanf`'s value, the same functions declared with a `signed char` result, and errno zero at `main`'s start - through Dumper C: the C-IR Dumper A's byte for byte, the output the native build's (fix queue 193)", timeout = 1800)]
 def test_dumper_c_stdio_c99(t : T?) {
-    for (name in fixed_array("p9_stdio_c99", "p9_errno_start", "p9_stdio_redecl", "p9_fpos")) {
+    for (name in fixed_array("p9_stdio_c99", "p9_errno_start", "p9_stdio_redecl", "p9_fpos", "p9_redecl_va", "p9_va_values")) {
         t |> equal(both_dumpers("converter/tests/fixtures/{name}.c", DumpInputs()), "", name)
         matches_native(t, name)
     }

@@ -1935,7 +1935,7 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     if (id.builtin && !callee) {
         c_refuse(r, p, tok, "the builtin '{name}' other than as a callee")
         return null
-    } elif (!callee && key_exists(r.library_results, sym) && !library_wrapped(r, p, sym, id, tok)) {
+    } elif (!callee && tok != r.paren_callee && key_exists(r.library_results, sym) && !library_wrapped(r, p, sym, id, tok)) {
         return null
     } elif (!id.is_function && (starts_with(name, "__start_") || starts_with(name, "__stop_")) && !key_exists(r.defined_names, name)) {
         c_refuse(r, p, tok, "the section bound '{name}', which the linker defines,")
@@ -1943,7 +1943,7 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     } elif (id.enum_t >= 0) {
         return new CirExpr(e = "enum_ref", t = id.t, enum_t = id.enum_t, item = name, trait_v = uint64(id.enum_v))
     }
-    var x = new CirExpr(e = "ref", t = id.builtin ? c_builtin_fn_type(r) : id.t, name = referenced_name(r, sym, id, name, callee))
+    var x = new CirExpr(e = "ref", t = id.builtin ? c_builtin_fn_type(r) : id.t, name = referenced_name(r, sym, id, name, callee || tok == r.paren_callee))
     x.vol = is_volatile(r, id.t)
     // what the object is, by the node (two objects in scope can share a C-IR name), set for every
     // node, so one at a freed node's address never reads that node's
@@ -2279,17 +2279,21 @@ def private call_expr(var r : CIr; var p : CParser; node : CNodeRec; n : int) : 
     } elif (spelled == CHOOSE_EXPR && !key_exists(r.ids, callee.a)) {
         return choose_expr(r, p, node)
     }
+    // a parenthesized name calls what the name binds, as clang reads `(f)(1)`: a library function
+    // redeclared with another result is called, not its value's wrapper, as Dumper A writes it
+    var named = node.a
+    while (p.ast.nodes[named].kind == CNode.PAREN) {
+        named = p.ast.nodes[named].a
+    }
     var fn : CirExpr?
     if (callee.kind == CNode.IDENT) {
         fn = reference(r, p, callee.a, callee.tok, true)
         c_macros_leaf(r, p, node.a, fn)
     } else {
+        let outer = r.paren_callee
+        r.paren_callee = p.ast.nodes[named].kind == CNode.IDENT ? p.ast.nodes[named].tok : -1
         fn = c_expr(r, p, node.a)
-    }
-    // a parenthesized name calls what the name binds, as clang reads `(f)(1)`
-    var named = node.a
-    while (p.ast.nodes[named].kind == CNode.PAREN) {
-        named = p.ast.nodes[named].a
+        r.paren_callee = outer
     }
     return fn == null ? null : call(r, p, fn, node.b, node.tok, p.ast.nodes[named].kind == CNode.IDENT ? p.ast.nodes[named].a : -1)
 }

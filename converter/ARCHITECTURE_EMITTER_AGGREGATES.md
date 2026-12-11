@@ -236,7 +236,7 @@ record pointer result reinterpreted, a narrow `long` widened): `strlen__fn` and 
 the crt bind, a variadic one's `fprintf__va_list` its list-taking twin (`c_vfprintf`,
 `LIBC_LIST_TWINS`: `printf`, `fprintf`, `sprintf`, `snprintf`, `fscanf`, `sscanf`, `scanf`). A variadic
 function with no twin (POSIX's `execl`, which nothing maps), one with a callback parameter (`qsort`, `signal`) and a c_runtime
-function the call lowering spells its own way (`vfprintf`, `exit`) fail closed.
+function the call lowering spells its own way (`exit`) fail closed; each twin itself (`vprintf`, `vfprintf`, `vsprintf`, `vsnprintf`, `vfscanf`, `vsscanf`, `vscanf`) is `<twin>__fn`, its `va_list` passed as a call passes it (`va_rest`). A dumper's wrapper of a variadic library function the program redeclares with another result (`forwards_list`: static, one `return` at its own place of the library call on its fixed parameters) calls the twin with its own trailing arguments, which C cannot spell.
 
 ### Initialization loops {#initialization-loops}
 

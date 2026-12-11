@@ -159,6 +159,9 @@ struct Emitter {
     // the name the `[variadic]` prologue binds the trailing arguments to in the function being
     // emitted, "" in a function that is not variadic
     va_name : string
+    // the function being emitted is a dumper's wrapper of a redeclared variadic library function
+    // (`forwards_list`): its library call passes the trailing arguments on through the list twin
+    forwards_va : bool
     // the das result type of the function being emitted, "void" for none
     fn_ret : string
     // a `return` in a setjmp site's `try` or `recover` arm, which das refuses: such an arm is a
@@ -1968,6 +1971,13 @@ def private emit_call(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) :
     if (empty(name)) {
         return pointer_invoke(em, tu, ft, args)
     }
+    let twin = LIBC_LIST_TWINS?[libc_name(called_name(x))] ?? ""
+    if (em.forwards_va && library && !empty(twin) && ft >= 0 && tu.types[ft].variadic) {
+        // the wrapper's own trailing arguments, as the list its list twin takes
+        em.requires |> insert(libc_module(twin))
+        args |> push(em.va_name)
+        return library_call(em, tu, libc_call(twin), libc_name(called_name(x)), x.t, args, loc)
+    }
     if (!library && ft >= 0 && tu.types[ft].variadic) {
         // the trailing arguments' `VaNone` and tuples are c_runtime/variadic's, which a caller in
         // another module than the function's requires too
@@ -2925,6 +2935,30 @@ def private function_value(var em : Emitter; tu : CirTu; f : CirExpr; loc : CirL
     return value(ref, PREC_PRIMARY)
 }
 
+//! Whether function `d` is the wrapper a dumper makes for the value of a variadic library function
+//! the unit redeclares with another result (`library_value` in `dumper_a.das`, `library_wrapped` in
+//! `frontend/c_exprs.das`): a static variadic function whose body is one `return`, at the
+//! function's own place, of the library function's call converted, its arguments the fixed
+//! parameters in order. C cannot spell the forwarding of `...`, so the C-IR call has the fixed
+//! arguments only and the emitter passes the trailing ones on; a function the program writes has
+//! its `return` at another place than its declaration.
+def private forwards_list(d : CirDecl) : bool {
+    if (!d.is_static || d.body == null || length(d.body.body) != 1) {
+        return false
+    }
+    let ret = d.body.body[0]
+    let call = ret.e != null && ret.e.e == "cast" ? ret.e.a : ret.e
+    if (ret.s != "return" || ret.loc.line != d.loc.line || ret.loc.col != d.loc.col || ret.loc.file != d.loc.file || call == null || call.e != "call" || call.fn == null || call.fn.e != "ref" || call.fn.t != d.t || !key_exists(LIBC_LIST_TWINS, libc_name(call.fn.name)) || length(call.args) != length(d.params)) {
+        return false
+    }
+    for (arg, param in call.args, d.params) {
+        if (arg.e != "ref" || arg.name != param.name) {
+            return false
+        }
+    }
+    return true
+}
+
 // the list-taking twin of each variadic libc function whose value a program may take
 let private LIBC_LIST_TWINS <- {"printf" => "vprintf", "fprintf" => "vfprintf", "sprintf" => "vsprintf", "snprintf" => "vsnprintf", "fscanf" => "vfscanf", "sscanf" => "vsscanf", "scanf" => "vscanf"}
 
@@ -2941,7 +2975,7 @@ def private libc_value_name(var em : Emitter; tu : CirTu; f : CirExpr; loc : Cir
     if (kind_of(tu, f.t) != "func" || empty(libc_value_callee(tu, libc, f.t))) {
         return ""
     }
-    if (has_value([for (p in tu.types[f.t].params); is_function_pointer(tu, p)], true) || key_exists(C_RUNTIME_CALLS, libc) && !tu.types[f.t].variadic) {
+    if (has_value([for (p in tu.types[f.t].params); is_function_pointer(tu, p)], true) || key_exists(C_RUNTIME_CALLS, libc) && !tu.types[f.t].variadic && !has_value([for (twin in values(LIBC_LIST_TWINS)); twin], libc)) {
         // a callback (`qsort`'s comparator, `signal`'s handler) and a c_runtime function the
         // call lowering spells its own way have no plain wrapper
         fail(em, "the value of libc function `{f.name}` (a callback parameter or a c_runtime lowering of its own) is not lowered yet", loc)
@@ -9402,6 +9436,7 @@ def private spell_function(var em : Emitter; tu : CirTu; d : CirDecl) {
         return
     }
     em.va_name = variadic ? free_name(taken, "va") : ""
+    em.forwards_va = variadic && forwards_list(d)
     if (variadic) {
         em.requires |> insert("c_runtime/variadic")
         params |> push("{em.va_name} : va_args")
