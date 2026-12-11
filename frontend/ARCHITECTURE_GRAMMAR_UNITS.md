@@ -73,7 +73,7 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   (`old_style_param_due`, the name `c_lr_untyped_name` keeps in `kr_name`): clang wants the `;` at it once the
   name is checked and never reads the label. Where the end of input follows such a name, the grammar refuses the end before the
   declarator reduces, so `c_lr_on_error` makes the same check first (`old_style_name_at_end`), the error at the
-  name. The list's first declaration follows the grammar's empty `kr_start`, reduced with its first token held:
+  name; `c_lr_error_token` places either error at the name through `kr_name`. The list's first declaration follows the grammar's empty `kr_start`, reduced with its first token held:
   after a declarator that opened no identifier list (`kr_f`, `idlist_at`) a typedef name there starts no list,
   refused with the RD parser's `expected ';'` at it (`c_lr_kr_start`). With the list's last `;` scanned, the scan hands a `{` on as itself and a bad byte as any next token is: the grammar's
   empty `kr_open` before the body, reduced with that `{` held, checks that

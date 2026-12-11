@@ -3255,13 +3255,12 @@ def c_lr_refused(var lx : CLrLexer; err : string) {
 }
 
 //! The token the RD parser's error stands at when the driver refuses the lookahead: an untyped declarator's
-//! name for clang's implicit-int error, a parameter's name for its implicit-int or redefinition error, the
-//! first token of a parameter whose specifiers are attributes only for its missing declarator, the end of
+//! name for clang's implicit-int error, a parameter's name for its implicit-int or redefinition error, an
+//! old-style declarator's name (`kr_name`) for its identifier-list error - before a refused label, `=` or the end
+//! of input - the first token of a parameter whose specifiers are attributes only for its missing declarator, the end of
 //! input when the scan met it, the identifier list's first name for its refusal, else the lookahead.
 def c_lr_error_token(lx : CLrLexer; err : string) : int {
     return lx.cp.ast.nodes[lx.untyped_name].tok if (lx.untyped_name >= 0 && ends_with(err, IMPLICIT_INT))
-    let named = lx.at_end && !lx.cp.prefix ? old_style_name_at_end(lx, lx.cp.last) : ""
-    return lx.cp.last - 1 if (!empty(named) && err == "{c_where(lx.cp.unit, lx.cp.last - 1)}: {named}")
     let word = param_word(lx)
     return word if (word >= 0 && err == "{c_where(lx.cp.unit, word)}: {c_parameter_word_text(lx.cp, word)}")
     let kr_word = lx.kr_f >= 0 ? old_style_word_at(lx) : -1
