@@ -1,0 +1,1 @@
+ours lanes {'interp': 'pass', 'jit': 'pass', 'exe': 'pass', 'aot': 'pass'} | bench lanes {'interp': 'ok', 'jit': 'ok', 'exe': 'ok', 'aot': 'ok'} | native bench ok | ours error ''

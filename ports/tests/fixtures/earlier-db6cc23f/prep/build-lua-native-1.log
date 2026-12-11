@@ -1,0 +1,2 @@
+Ubuntu clang version 18.1.8 (++20240731024944+3b5b5c1ec4a3-1~exp1~20240731145000.144)
+loslib.c:(.text+0x83c): warning: the use of `tmpnam' is dangerous, better use `mkstemp'

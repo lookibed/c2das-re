@@ -93,6 +93,70 @@ def private record_json(dir, name : string; var error : string&) : JsonValue? {
     return js
 }
 
+//! the line the plans' native-compiler check prints in a native arm's build log when the arm's
+//! binary is the pinned clang's, the compiler's first `--version` line after it
+let NATIVE_CHECK_PASS = "native-clang: OK "
+
+// every line of the build logs of the arm `arm` of the record `dir` (`prep/build-<arm>-<i>.log`, from 1 on),
+// without the white space it ends in (a CRLF log's carriage return)
+def private arm_log_lines(dir, arm : string) : array<string> {
+    var lines : array<string>
+    var i = 1
+    var log = path_join(dir, "prep/build-{arm}-{i}.log")
+    while (fexist(log)) {
+        lines |> push_from([for (line in split(fread(log), "\n")); strip_right(line)])
+        i++
+        log = path_join(dir, "prep/build-{arm}-{i}.log")
+    }
+    return <- lines
+}
+
+// the compiler the native-compiler check passed in a build log of the arm `arm` of the record `dir`,
+// "" when no log of the arm holds the check's line
+def private checked_compiler(dir, arm : string) : string {
+    for (line in arm_log_lines(dir, arm)) {
+        if (starts_with(line, NATIVE_CHECK_PASS)) {
+            return slice(line, length(NATIVE_CHECK_PASS))
+        }
+    }
+    return ""
+}
+
+//! the starts of a clang `--version` first line: the pinned clang's and the Ubuntu package's
+let CLANG_VERSION_STARTS <- ["clang version ", "Ubuntu clang version "]
+
+// the version a clang `--version` first line names (`clang version 22.1.8 (...)` gives `22.1.8`), ""
+// for a line that does not start as one (`CLANG_VERSION_STARTS`)
+def private clang_version_of(line : string) : string {
+    for (start in CLANG_VERSION_STARTS) {
+        if (starts_with(line, start)) {
+            let rest = slice(line, length(start))
+            let space = find(rest, " ")
+            return space < 0 ? rest : slice(rest, 0, space)
+        }
+    }
+    return ""
+}
+
+//! The compiler the build logs of the arm `arm` of the record `dir` (`prep/build-<arm>-<i>.log`)
+//! prove built it: the one `--version` first line of a clang those logs hold (the native-compiler
+//! check's `native-clang: OK` line, or the line a build printed itself, as the old plans' Lua native
+//! build did with `clang --version | head -1`); "" when they hold none, or two that differ.
+def proven_compiler(dir, arm : string) : string {
+    var found : string
+    for (line in arm_log_lines(dir, arm)) {
+        let text = starts_with(line, NATIVE_CHECK_PASS) ? slice(line, length(NATIVE_CHECK_PASS)) : line
+        if (empty(clang_version_of(text))) {
+            continue
+        }
+        if (!empty(found) && found != text) {
+            return ""
+        }
+        found = text
+    }
+    return found
+}
+
 // a string member of `js` at `keys`, "" when one is missing
 def private text_at(js : JsonValue const?; keys : array<string>; depth : int = 0) : string {
     if (depth == length(keys)) {
@@ -168,7 +232,7 @@ def private run_command(name : string; env : JsonValue const?) : string {
 //! not verify, a ROUGH record, a run not quiet or not exclusive, a cell it would publish with an
 //! invalid run.
 [arch(at="ARCHITECTURE_VARIANTS.md#speed-from-record")]
-def read_record(dir : string; var error : string&) : table<string; SpeedResult> {
+def read_record(dir : string; var error : string&; earlier : string = "") : table<string; SpeedResult> {
     var speeds : table<string; SpeedResult>
     var hashes : table<string; string>
     verify_manifest(dir, hashes, error)
@@ -178,6 +242,10 @@ def read_record(dir : string; var error : string&) : table<string; SpeedResult> 
     var summary = record_json(dir, "summary.json", error)
     if (empty(error)) {
         error = run_refusal(name, plan, env, summary, hashes)
+    }
+    if (empty(error) && !empty(earlier)) {
+        var earlier_hashes : table<string; string>
+        verify_manifest(earlier, earlier_hashes, error)
     }
     if (!empty(error)) {
         return <- speeds
@@ -213,6 +281,12 @@ def read_record(dir : string; var error : string&) : table<string; SpeedResult> 
             s.quiet = true
             s.record = name
             s.noise = number_of(twin?["geomean_x_ref"])
+            s.native_compiler = checked_compiler(dir, arm_name)
+            let before = empty(earlier) || empty(s.native_compiler) ? "" : proven_compiler(earlier, arm_name)
+            if (!empty(before) && clang_version_of(before) != clang_version_of(s.native_compiler)) {
+                s.native_compiler_before = before
+                s.native_record_before = base_name(earlier)
+            }
             speeds["{program}.{vname}"] <- s
         }
     }
@@ -241,6 +315,11 @@ def speed_json(s : SpeedResult) : string {
     }
     if (!empty(placed)) {
         members |> push("\"placement\": \{{join(placed, ", ")}\}")
+    }
+    for (key, value in ["native_compiler", "native_compiler_before", "native_record_before"], [s.native_compiler, s.native_compiler_before, s.native_record_before]) {
+        if (!empty(value)) {
+            members |> push("\"{key}\": {write_json(JV(value))}")
+        }
     }
     return "\{{join(members, ", ")}\}"
 }
@@ -349,11 +428,12 @@ def private tier_changes(file : string; old, fresh : SpeedResult; var error : st
 //! Rewrites `results.speed` of every variant file in `variants_dir` the record `record_dir` has
 //! arms for, from the record (`read_record`); writes nothing when anything is refused: the record, a
 //! file it would make invalid, or a file with a speed number the record has no cell for (a variant
-//! without a speed section and without arms in the record is left as it is). `report` gets a line
-//! per file and tier, `tier: old -> new`.
+//! without a speed section and without arms in the record is left as it is). The earlier record's
+//! compiler (`earlier`) goes only into a file whose replaced section names that record. `report`
+//! gets a line per file and tier, `tier: old -> new`.
 [arch(at="ARCHITECTURE_VARIANTS.md#speed-from-record")]
-def speed_from_record(record_dir, variants_dir : string; var report : array<string>; var error : string&) {
-    let speeds <- read_record(record_dir, error)
+def speed_from_record(record_dir, variants_dir : string; var report : array<string>; var error : string&; earlier : string = "") {
+    var speeds <- read_record(record_dir, error, earlier)
     var names : array<string>
     dir(variants_dir) $(name) {
         if (ends_with(name, ".json")) {
@@ -377,7 +457,12 @@ def speed_from_record(record_dir, variants_dir : string; var report : array<stri
             }
             continue
         }
-        get(speeds, key) $(fresh) {
+        get(speeds, key) $(var fresh) {
+            // the earlier record's compiler is said of the cells replaced only when they are that record's
+            if (empty(fresh.native_record_before) || fresh.native_record_before != old.results.speed.record) {
+                fresh.native_compiler_before = ""
+                fresh.native_record_before = ""
+            }
             var inscope changes <- tier_changes(name, old.results.speed, fresh, error)
             let text = fread(path)
             let now = with_speed(text, speed_json(fresh))
@@ -408,13 +493,14 @@ def main : int {
     let args <- get_command_line_arguments()
     let at = find_index(args, "--speed-from")
     let variants_at = find_index(args, "--variants")
-    if (at < 0 || at + 1 >= length(args) || (variants_at >= 0 && variants_at + 1 >= length(args))) {
-        print("usage: daslang ports/speed_from_record.das -- --speed-from <record> [--variants <dir>]\n")
+    let earlier_at = find_index(args, "--earlier-record")
+    if (at < 0 || at + 1 >= length(args) || (variants_at >= 0 && variants_at + 1 >= length(args)) || (earlier_at >= 0 && earlier_at + 1 >= length(args))) {
+        print("usage: daslang ports/speed_from_record.das -- --speed-from <record> [--variants <dir>] [--earlier-record <record>]\n")
         return 2
     }
     var report : array<string>
     var error : string
-    speed_from_record(args[at + 1], variants_at >= 0 ? args[variants_at + 1] : VARIANTS_DIR, report, error)
+    speed_from_record(args[at + 1], variants_at >= 0 ? args[variants_at + 1] : VARIANTS_DIR, report, error, earlier_at >= 0 ? args[earlier_at + 1] : "")
     for (line in report) {
         print("{line}\n")
     }
