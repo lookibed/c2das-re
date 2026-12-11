@@ -345,6 +345,9 @@ let private MALFORMED_ROWS = fixed_array(
     ("struct S x y;", "t.c:1:12: expected ';', got 'y'"),
     ("void f(struct S x y);", "t.c:1:19: expected ')', got 'y'"),
     ("void f(struct S @);", "t.c:1:17: expected ')'"),
+    // a bad byte after a member's specifiers, a tag's among them (clang 22.1.8, at the byte)
+    ("struct R \{ struct S @; \} r;", "t.c:1:21: expected member name or ';' after declaration specifiers"),
+    ("struct R \{ enum E @; \} r;", "t.c:1:19: expected member name or ';' after declaration specifiers"),
     // a `;` right before the `)` or `]` that closes a bracket (clang's BalancedDelimiterTracker)
     ("void f(int x;);", "t.c:1:13: unexpected ';' before ')'"),
     ("void f(int (;));", "t.c:1:13: unexpected ';' before ')'"),

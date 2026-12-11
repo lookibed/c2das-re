@@ -1191,7 +1191,7 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl, typed : bool) : int {
     } elif (k == int(CTok.IDENTIFIER) && lx.nest[last].member && !typed && !continues_member(kind_at(lx, t + 1))) {
         stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
         return -1
-    } elif (k == int(CTok.UNKNOWN) && lx.nest[last].member && !typed) {
+    } elif (k == int(CTok.UNKNOWN) && lx.nest[last].member) {
         stop_at(lx, t, "expected member name or ';' after declaration specifiers", false)
         return -1
     } elif (k == int(CTok.IDENTIFIER) && (decl || lx.nest[last].kind == CLrNest.PARAMS) && !lx.nest[last].member && !typed

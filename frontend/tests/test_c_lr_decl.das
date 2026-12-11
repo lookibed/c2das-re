@@ -101,6 +101,8 @@ let private ROWS = fixed_array(
     "struct S x y;",
     "void f(struct S x y);",
     "void f(struct S @);",
+    "struct R \{ struct S @; \} r;",
+    "struct R \{ enum E @; \} r;",
     "int * const x;",
     "int __label__ x;",
     "void f(__auto_type);",
