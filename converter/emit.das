@@ -17,6 +17,7 @@ require line_wrap
 require summaries
 require macro_fold
 require daslib/rtti
+require daslib/c_api_header
 require daslib/ast
 
 //! The das emitter: C-IR in, gen2 source text out, one pass that spells nodes and lowers the
@@ -248,6 +249,9 @@ struct SharedDefs {
 //! options, the layout memo, and the scoping facts `unshadow_locals` finds.
 struct EmitProgram {
     functions : table<string>
+    // the C++ namespaces the AOT tier gives the program: each das module's name and `ctx_<module>`,
+    // `ctx_<stem>` for a one-file conversion; a record or enum of one of these names takes `_c_`
+    namespace_names : table<string>
     // the function type of each function the program defines, by name: a reference whose type
     // differs (an unprototyped declaration's) is reinterpreted (`function_value`)
     function_types : table<string; int>
@@ -722,6 +726,26 @@ def private check_reserved_renames(var em : Emitter; tu : CirTu) {
             return
         }
     }
+    check_reserved_tags(em, tu)
+}
+
+// the same for the names of records and enums, which take `_c_` under the keyword and the tag rules
+def private check_reserved_tags(var em : Emitter; tu : CirTu) {
+    var tags : table<string>
+    for (ty in tu.types) {
+        if ((ty.k == "struct" || ty.k == "union" || ty.k == "enum") && !empty(ty.name)) {
+            tags |> insert(ty.name)
+        }
+    }
+    var sorted <- [for (name in keys(tags)); name]
+    sort(sorted)
+    for (name in sorted) {
+        let renamed = tag_reserved(em, name) ? "_c_{name}" : reserved_rename(name)
+        if (renamed != name && key_exists(tags, renamed)) {
+            fail(em, "C record or enum names `{name}` and `{renamed}` are both `{renamed}` in das, which reserves `{name}`; not lowered", CirLoc(file = tu.tu))
+            return
+        }
+    }
 }
 
 def private unsafe_value(var em : Emitter; text : string; prec : int) : Em {
@@ -907,9 +931,28 @@ def private function_type_text(var em : Emitter; tu : CirTu; param_types : array
 // `E.X`: an enumerator through its enum's das name
 def private enum_item(em : Emitter; tu : CirTu; t : int; item : string) : string => "{tag_name(em, tu, t)}.{das_name(em, item)}"
 
-// a tagged type keeps its C name; an unnamed one is named by its type slot
-def private tag_name(em : Emitter; tu : CirTu; t : int) : string =>
-    empty(tu.types[t].name) ? "anon_{t}" : das_name(em, tu.types[t].name)
+// TEMPORARY workaround for lookibed/daScript#106: the AOT context spells these unqualified in the namespace of the program's records and enums; remove when fixed
+let AOT_CXX_CONTEXT_NAMES <- {"AotFactory", "AotFunction", "AotLibrary", "AotListBase", "CodeOfPolicies", "Context", "FillFunction", "FuncInfo", "FunctionInfo", "GlobalVarInfo", "InitAotFunction", "InitGlobalVar", "NameLookup", "SimFunction", "Standalone", "StandaloneModule", "StandaloneModuleScope", "VarInfo", "aotLibraryEmplace", "cast", "cast_aot_arg", "das", "das_hash_map", "das_standalone_modules", "das_standalone_modules_added", "functions", "getGlobalAotLibrary", "impl", "make_shared", "memset", "pair", "recursive_mutex", "registerAot", "registerAotFunctions", "resolveTypeInfoAnnotations", "standaloneAddModules", "v_zero", "vector"}
+
+let AOT_CXX_TYPE_NAMES <- {"Func", "TArray", "TDim", "TTuple", "TVariant", "int16_t", "int32_t", "int64_t", "int8_t", "uint16_t", "uint32_t", "uint64_t", "uint8_t", "vec4f"}
+
+let AOT_CXX_MODULE_NAMES <- {"_builtin_", "algorithm", "apply", "array_boost", "ast", "ast_boost", "ast_core", "bitfield_boost", "bitfield_trait", "c_args", "c_bitfields", "c_bounds", "c_builtins", "c_do_while", "c_exit", "c_function", "c_jit_build", "c_macro", "c_signal", "c_sort", "c_storage", "c_switch", "c_union", "c_volatile", "c_volatile_jit", "clargs", "cmp", "command_line", "constant_expression", "contracts", "crt", "cstr", "cstr_array", "dasbind", "defer", "enum_from_int", "enum_trait", "env_registry", "fio", "fio_core", "int_of", "ir_dsl", "is_local", "jit", "json", "json_boost", "llvm_boost", "llvm_code", "llvm_code_shell", "llvm_cpu_class", "llvm_dll_utils", "llvm_dsl", "llvm_enum", "llvm_env", "llvm_func", "llvm_host", "llvm_jit_cli", "llvm_jit_code", "llvm_jit_common", "llvm_jit_intrin", "llvm_jit_plan", "llvm_jit_runtime", "llvm_jit_sweep", "llvm_struct", "llvm_targets", "llvm_tune", "macro_boost", "match", "match_solver", "math", "math_bits", "math_boost", "option", "printf", "quote", "result", "rtti", "rtti_core", "safe_addr", "scanf", "setjmp", "static_let", "strings", "strings_boost", "templates", "templates_boost", "tty", "tune", "typemacro_boost", "utf8_utils", "variadic"}
+
+//! The annotations a converted program sees: those of builtin `$` and of every module it can
+//! require directly or through a public require (`converter/tests/test_aot_cxx_sources.das` derives
+//! them); das reads a record of one of these names in `type<name>` as ambiguous with the annotation.
+let DAS_VISIBLE_ANNOTATIONS <- {"HashBuilder", "_macro", "alias_cmres", "arch", "builtin_array_sort", "builtin_array_sort_noinline", "c_bitfields", "c_function", "c_macro", "c_union", "clock", "clone", "cold_path", "comment", "cpp_layout", "das_string", "dasvector`das_string", "dasvector`float3x3", "dasvector`float3x4", "dasvector`float4x4", "dasvector`pair`uint`uint", "dasvector`uint8", "deprecated", "expect_any_vector", "expect_dim", "expect_ref", "export", "finalize", "float3x3", "float3x4", "float4x4", "generic", "hint", "hot_path", "hybrid", "init", "inline", "jit", "local_only", "macro_function", "macro_interface", "marker", "never_alias_cmres", "never_fast_math", "never_inline", "no_alloc", "no_aot", "no_capture_string", "no_default_initializer", "no_env", "no_io", "no_jit", "no_lint", "nodiscard", "persistent", "pinvoke", "run", "safe_when_uninitialized", "sideeffects", "temp_string_result", "type_function", "unsafe_deref", "unsafe_heap_collect", "unsafe_operation", "unsafe_outside_of_for", "unsafe_when_not_clone_array", "unused_argument", "variadic"}
+
+// a tagged type keeps its C name, `_c_` before one the AOT context spells (`AOT_CXX_*_NAMES`), one
+// of the program's own namespaces or an annotation's (`DAS_VISIBLE_ANNOTATIONS`); an unnamed one is
+// named by its type slot
+def private tag_name(em : Emitter; tu : CirTu; t : int) : string {
+    let name = tu.types[t].name
+    return empty(name) ? "anon_{t}" : tag_reserved(em, name) ? "_c_{name}" : das_name(em, name)
+}
+
+def private tag_reserved(em : Emitter; name : string) : bool =>
+    key_exists(AOT_CXX_CONTEXT_NAMES, name) || key_exists(AOT_CXX_TYPE_NAMES, name) || key_exists(AOT_CXX_MODULE_NAMES, name) || key_exists(DAS_VISIBLE_ANNOTATIONS, name) || key_exists(em.prog.namespace_names, name)
 
 // a field by index; a record libclang never saw defined (size -1) has none, and a member of
 // one is the dumper's error to raise, so here it is a fault
@@ -11092,6 +11135,7 @@ def private emit_module_body(var em : Emitter; tu : CirTu) {
 //! `Emitter` the caller holds (about 6 KiB: on the heap where the caller runs under das's default
 //! stack).
 def emit_tu(var em : Emitter; var tu : CirTu; side : Sidecar) {
+    em.prog.namespace_names |> insert(cpp_context_ident(file_stem(tu.tu)))
     em.whole = true
     prepare_program(em, tu, side)
     emit_module_body(em, tu)
@@ -11376,11 +11420,21 @@ def private emit_plan_module(var em : Emitter; tu : CirTu; plan : LayoutPlan; ow
 //! `emit_tu` spells a unit, a cluster's as `emit_cluster` does, each requiring the modules of the
 //! plan it uses. `tu` is renamed in place as `emit_tu` renames it.
 [arch(at="ARCHITECTURE_LAYOUT.md#emission")]
+// the C++ namespaces of `plan`'s modules: each module's name and its AOT context's
+def private reserve_namespaces(var prog : EmitProgram; plan : LayoutPlan) {
+    for (mod in plan.modules) {
+        prog.namespace_names |> insert(mod.name)
+        prog.namespace_names |> insert(cpp_context_ident(mod.name))
+    }
+}
+
 def emit_program(var tu : CirTu; side : Sidecar; plan : LayoutPlan; owners : array<int>) : ProgramEmission {
     var res : ProgramEmission
     // on the heap, as `emit_unit`'s: an `Emitter` in this frame would take a third of das's default
     // stack from the walks under it
     var first = new Emitter
+    // the namespaces first: the record-name clash check of `prepare_program` reads them
+    reserve_namespaces(first.prog, plan)
     prepare_program(*first, tu, side)
     if (!empty(first.error)) {
         res.error = first.error
