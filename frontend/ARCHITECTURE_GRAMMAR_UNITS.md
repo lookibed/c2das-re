@@ -57,7 +57,7 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   `c_lr_on_error` reading the old-style bracket in the file one's place (`old_style_pending`), the end
   of input too. The old-style bracket reads its specifiers as a
   parameter's (`register` the only storage class, no `_Static_assert`, a `;` after the specifiers
-  `expected a declaration of a parameter`, no initializer). `old_style_open` opens the parameter
+  `declaration does not declare a parameter`, no initializer). `old_style_open` opens the parameter
   scope (`kr_f`); the `decl_head` action gives clang's identifier-list error when the declarator is no definition. Each list declarator types its name in the identifier list once
   (`old_style_declarator`) and binds it in the parameter scope; its array checks are a parameter's
   (`c_lr_dtor_context`). Where the end of input follows such a name, the grammar refuses the end before the

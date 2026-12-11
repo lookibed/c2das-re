@@ -275,9 +275,9 @@ def test_malformed_definitions(t : T?) {
         ("int f(a) int a;", "t.c:1:16: expected a declaration, got end of input"),
         ("int f(a) x; \{\}", "t.c:1:10: expected a declaration, got 'x'"),
         ("int f(a) int a __asm__(\"x\"); \{\}", "t.c:1:16: expected ';', got '__asm__'"),
-        ("int f(a) int; int a; \{\}", "t.c:1:10: expected a declaration of a parameter, got 'int'"),
-        ("int f(a) struct S \{ int z; \}; int a; \{\}", "t.c:1:10: expected a declaration of a parameter, got 'struct'"),
-        ("int f(a) enum \{ Q \}; int a; \{\}", "t.c:1:10: expected a declaration of a parameter, got 'enum'"))
+        ("int f(a) int; int a; \{\}", "t.c:1:10: declaration does not declare a parameter"),
+        ("int f(a) struct S \{ int z; \}; int a; \{\}", "t.c:1:10: declaration does not declare a parameter"),
+        ("int f(a) enum \{ Q \}; int a; \{\}", "t.c:1:10: declaration does not declare a parameter"))
     for (c in cases) {
         t |> equal(unit(c._0), "error: {c._1}", c._0)
     }

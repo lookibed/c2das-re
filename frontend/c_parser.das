@@ -2041,7 +2041,7 @@ def continues_declarator(k : int) : bool {
 def private untyped_start(var p : CParser; at : int; typed : bool; place : CPlace) : bool {
     if (place == CPlace.OLD_STYLE && kind(p) == int(CTok.SEMI)) {
         p.pos = at
-        fail(p, "a declaration of a parameter")
+        stop(p, "declaration does not declare a parameter")
         return false
     } elif (typed) {
         return true

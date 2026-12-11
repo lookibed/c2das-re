@@ -281,7 +281,7 @@ The function's name is bound as an ordinary identifier around the definition. Th
 for the parameters. After an identifier list, the old-style declaration list follows: each
 declaration takes `register` alone as its storage class, no initializer and no asm label, an array
 in it a qualifier or `static` as a parameter's but no `[*]`; it declares at least one name
-(`expected a declaration of a parameter`, a tag or enum body alone included), and names of
+(`declaration does not declare a parameter`, a tag or enum body alone included), and names of
 the identifier list, each once (`expected a name of the identifier list`, `expected a parameter
 declared once`); a typedef name in it is a type as anywhere. A name the list leaves untyped is an
 error at the body's `{`, since clang under gnu17 refuses the implicit `int`. Each identifier

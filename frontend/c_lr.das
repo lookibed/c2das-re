@@ -1212,7 +1212,7 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
         return -1
     }
     if (lx.nest[last].old_style && k == int(CTok.SEMI)) {
-        fail_at(lx, lx.nest[last].at, "a declaration of a parameter", "")
+        stop_at(lx, lx.nest[last].at, "declaration does not declare a parameter", false)
         return -1
     }
     lx.nest[last].part = CLrItem.DECLARATOR

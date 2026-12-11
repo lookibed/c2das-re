@@ -1119,8 +1119,8 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // what the LR grammar reads from the unit inputs - tree, table, side tables, error text and place - one
 // digest per input set
 let private READING_DIGESTS <- {
-    "text" => 0x3b4f366c798bcb8ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
-    "definition" => 0x5730e10362c83ee8ul, "file" => 0x8f0e50c0fff3dc23ul, "fixtures" => 0xed92d1a36882197ul,
+    "text" => 0xb1e4fa8136121a5ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
+    "definition" => 0x5730e10362c83ee8ul, "file" => 0x3c726b4def2c2258ul, "fixtures" => 0xed92d1a36882197ul,
     "program" => 0x97678e468ad26a29ul, "prefix" => 0x2411d930d64bd114ul, "seam" => 0xe40dec3f3aceab5eul,
     "statements" => 0xf0e7e8b2dc0f2bf0ul, "expressions" => 0x25f3f3fb0d69f0c2ul, "type names" => 0x84103fd7fcb7144ful
 }
