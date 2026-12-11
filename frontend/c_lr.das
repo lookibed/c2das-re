@@ -1205,10 +1205,6 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl, typed : bool) : int {
         stop_at(lx, t, untyped_text(lx.nest[last], decl), false)
         return -1
     }
-    if (lx.nest[last].old_style && k == int(CTok.SEMI)) {
-        stop_at(lx, lx.nest[last].at, "declaration does not declare a parameter", false)
-        return -1
-    }
     lx.nest[last].part = CLrItem.DECLARATOR
     return -3
 }
@@ -3650,6 +3646,15 @@ def private listed_typed(var lx : CLrLexer; f : int) : bool {
     return true if (listed < 0)
     lx.cp.body_at = lx.cp.last
     c_lr_fail(lx.cp, lx.tok.index, "expected a declaration of parameter '{c_symbol_text(lx.cp.unit, lx.cp.ast.nodes[listed].a)}', got '\{'")
+    return false
+}
+
+//! An old-style declaration list's declaration `b` (`decl_body`: specifiers, declarators, first specifier) as its
+//! `old_decl` reduces: false with the RD parser's error at its first specifier when it declares nothing - its `;`
+//! read, not the end of a prefix standing for it.
+def c_lr_old_decl(var lx : CLrLexer; b : int3) : bool {
+    return true if (b.y >= 0 || lx.at_end)
+    c_lr_fail(lx.cp, b.z, "declaration does not declare a parameter")
     return false
 }
 
