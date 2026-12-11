@@ -3615,7 +3615,7 @@ def c_lr_kr_mark(var lx : CLrLexer) {
 def private old_style_due(lx : CLrLexer; t, k : int) : bool {
     return false if (empty(lx.nest) || lx.kr_f >= 0 || lx.idlist_at < 0 || lx.decl_index != 0 || c_lr_typedef_decl(lx))
     let top = lx.nest[length(lx.nest) - 1]
-    return false if (top.kind != CLrNest.DECL || !top.file || top.part == CLrItem.VALUE || lx.cp.unit.toks[t - 1].kind != int(CTok.RPAREN))
+    return false if (top.kind != CLrNest.DECL || !top.file || lx.cp.unit.toks[t - 1].kind != int(CTok.RPAREN))
     return (k != int(CTok.SEMI) && k != int(CTok.COMMA) && k != int(CTok.ASSIGN) && k != int(CTok.LBRACE) && k != int(CTok.ASM)
         && k != int(CTok.ATTRIBUTE) && k != int(CTok.LPAREN) && k != int(CTok.LBRACKET) && k != int(CTok.UNKNOWN) && k != int(CTok.RPAREN))
 }
