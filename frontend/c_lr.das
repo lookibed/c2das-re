@@ -1088,7 +1088,8 @@ def private lead_token(var lx : CLrLexer; k : int) : int {
 }
 
 //! the terminal of token `t` of kind `k` among a declaration's or a parameter's specifiers, with the
-//! RD parser's `specifiers` checks at it: a word's class, also where it ends the specifiers of a named
+//! RD parser's `specifiers` checks at it: a word's class - a typedef name read as a specifier, which the grammar
+//! takes as a declarator's name after a type specifier - also where it ends the specifiers of a named
 //! declarator; -1 past an error, -3 when the specifiers end at `t`
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def private spec_token(var lx : CLrLexer; t, k : int) : int {
@@ -1096,7 +1097,7 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
     let decl = lx.nest[last].kind == CLrNest.DECL
     if (k == int(CTok.IDENTIFIER)) {
         let word = c_lr_word(lx, t)
-        if (word == int(CLrTok.TYPEDEF_NAME) && !(lx.nest[last].specs && list_typed(lx, last, t))) {
+        if (word == int(CLrTok.TYPEDEF_NAME)) {
             lx.nest[last].specs = true
             return word
         }
