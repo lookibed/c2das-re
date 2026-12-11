@@ -153,7 +153,11 @@ spellings, so that a program converts to the same text over these headers as ove
 
 Macro values, typedefs and record layouts are glibc's on linux x86_64 under both dialects, since
 `crt` binds the host libc and hands the program records the host laid out: `struct tm` is 56
-bytes, `struct lconv` 96, `struct timespec` 16; `time_t` and `clock_t` are 64 bits.
+bytes, `struct lconv` 96, `struct timespec` 16; `time_t` and `clock_t` are 64 bits. `fpos_t` is
+glibc's `struct _G_fpos_t` at its size and alignment, 16 and 8, its members two 64-bit integers:
+glibc's second member, `__mbstate_t`, holds a union, which no line form spells, and C gives a
+program no portable look inside an `fpos_t`; `crt`'s `fgetpos` and `fsetpos` copy the host's
+`fpos_t` out of and into it whole.
 
 ## 5. Predefined names
 

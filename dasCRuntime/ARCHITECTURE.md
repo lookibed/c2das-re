@@ -61,7 +61,8 @@ libm's exotica; errno; `getenv`, `rand`, `srand`, `system`; time.h (`time`, `clo
 program lays out as `<time.h>` does); locale.h (`setlocale`, `localeconv`); stdio (`fopen`,
 `freopen`, `fclose`, `fread`, `fwrite`, `fgets`, `fputs`, `puts`, `getc`, `getchar`, `fgetc`, `fputc`,
 `putc`, `putchar`, `ungetc`, `feof`, `ferror`, `clearerr`, `perror`, `fflush`, `fseek`, `ftell`,
-`rewind`, `setbuf`, `setvbuf`, `tmpfile`, `tmpnam`, `remove`, `rename`,
+`fgetpos` and `fsetpos` (the host's `fpos_t` copied whole to and from the own header's 16-byte
+record), `rewind`, `setbuf`, `setvbuf`, `tmpfile`, `tmpnam`, `remove`, `rename`,
 POSIX's `mkdir` (its `mode_t` the `unsigned int` glibc gives it on linux, `uint32` in das), and
 `fwrite_stdout`/`fflush_stdout` for the printf family); and the per-directive `snprintf` and
 `sscanf` families (section 5). Every stdio entry a program calls binds here, none through daslib

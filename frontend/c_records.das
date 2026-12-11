@@ -26,7 +26,7 @@ def private tag_kind(p : CParser; n : int) : string {
 }
 
 // the token of specifier node `n`'s tag, its keyword's when it has none: its anchor's place
-def private tag_tok(var p : CParser; n : int) : int {
+def tag_tok(var p : CParser; n : int) : int {
     let node = p.ast.nodes[n]
     return node.tok if (node.a < 0)
     let tag = c_symbol_text(p.unit, node.a)

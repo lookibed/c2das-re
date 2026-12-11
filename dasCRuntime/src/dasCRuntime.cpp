@@ -117,6 +117,8 @@ public:
         addExtern<DAS_BIND_FUN(c_fflush)>(*this, lib, "fflush", SideEffects::modifyExternal, "crt::c_fflush")->args({"f"})->unsafeOperation = true;
         addExtern<DAS_BIND_FUN(c_fseek)>(*this, lib, "fseek", SideEffects::modifyExternal, "crt::c_fseek")->args({"f", "offset", "whence"})->unsafeOperation = true;
         addExtern<DAS_BIND_FUN(c_ftell)>(*this, lib, "ftell", SideEffects::modifyExternal, "crt::c_ftell")->args({"f"})->unsafeOperation = true;
+        addExtern<DAS_BIND_FUN(c_fgetpos)>(*this, lib, "fgetpos", SideEffects::modifyArgumentAndExternal, "crt::c_fgetpos")->args({"f", "pos"})->unsafeOperation = true;
+        addExtern<DAS_BIND_FUN(c_fsetpos)>(*this, lib, "fsetpos", SideEffects::modifyExternal, "crt::c_fsetpos")->args({"f", "pos"})->unsafeOperation = true;
         addExtern<DAS_BIND_FUN(c_ftell32)>(*this, lib, "c_ftell32", SideEffects::modifyExternal, "crt::c_ftell32")->args({"f"})->unsafeOperation = true;
         addExtern<DAS_BIND_FUN(c_setvbuf)>(*this, lib, "setvbuf", SideEffects::modifyArgumentAndExternal, "crt::c_setvbuf")->args({"f", "buf", "mode", "size"})->unsafeOperation = true;
         addExtern<DAS_BIND_FUN(c_setbuf)>(*this, lib, "setbuf", SideEffects::modifyArgumentAndExternal, "crt::c_setbuf")->args({"f", "buf"})->unsafeOperation = true;

@@ -896,6 +896,25 @@ def test_stdio_c99(t : T?) {
         has_text(t, text, "crt::rewind(reinterpret<void?>(f))")
         has_text(t, text, "scanf(cstr(\"%d\"), ")
         has_text(t, text, "c_vscanf(fmt, va_rest(ap))")
+        has_text(t, text, "= @@scanf__va_list\n")
+    }
+    t |> run("errno is zero when C `main` starts (C99 7.5p3), on interp, jit, exe and aot as natively: the wrapper clears what the tier's host left") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_errno_start", text)
+        check_compiled_tiers(t, "p9_errno_start")
+        has_text(t, text, "def main : int \{\n    crt::c_set_errno(0)\n    return c_main()\n")
+    }
+    t |> run("puts, putchar and putc declared with a `signed char` result: each call is the library's `int` converted, on interp, jit, exe and aot as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_stdio_redecl", text)
+        check_compiled_tiers(t, "p9_stdio_redecl")
+    }
+    t |> run("fgetpos and fsetpos over the own fpos_t: restore after reads, after ungetc, at the end, through an array, a struct member and a copy; sizeof(fpos_t) is glibc's 16; on interp, jit, exe and aot as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_fpos", text)
+        check_compiled_tiers(t, "p9_fpos")
+        has_text(t, text, "crt::fgetpos(")
+        has_text(t, text, "crt::fsetpos(")
     }
     rmdir_rec(work_root)
 }
@@ -1997,7 +2016,8 @@ def p4_varargs_rejects(t : T?) {
         rejects(t, "va_end_value", "#include <stdarg.h>\nstatic void f(int n, ...) \{ va_list ap; va_start(ap, n); return va_end(ap); \}\nint main(void) \{ f(0); return 0; \}\n", "`va_end` used as a value is not lowered yet")
         rejects(t, "va_tuple_param", "#include <stdarg.h>\nstatic int f(int _va_tuple, ...) \{ return _va_tuple; \}\nint main(void) \{ return f(0); \}\n", "a C name `_va_tuple` in variadic function `f`")
         rejects(t, "va_tuple_local", "#include <stdarg.h>\nstatic int f(int n, ...) \{ int _va_tuple = n; return _va_tuple; \}\nint main(void) \{ return f(0); \}\n", "a C name `_va_tuple` in variadic function `f`")
-        rejects(t, "scanf_stdin", "int scanf(const char *, ...);\nint main(void) \{ int x = 0; scanf(\"%d\", &x); return x; \}\n", "external function `scanf` has no c_runtime mapping")
+        // spec: frontend/include/ARCHITECTURE.md:11 - POSIX `execl` is no C99 function and nothing binds it
+        rejects(t, "execl_call", "int execl(const char *, const char *, ...);\nint main(void) \{ return execl(\"/bin/true\", \"true\", (char *)0); \}\n", "external function `execl` has no c_runtime mapping")
         rejects(t, "fwscanf_stream", "typedef struct F F;\nextern F *stdin;\nint fwscanf(F *, const int *, ...);\nint main(void) \{ int x = 0; fwscanf(stdin, 0, &x); return x; \}\n", "external function `fwscanf` has no c_runtime mapping")
     }
 }
@@ -2355,7 +2375,7 @@ def p4_matrix_leftover_fixtures(t : T?) {
         var text : string
         check_fixture(t, "p4_main_args", text)
         has_text(t, text, "def c_main(argc : int; var argv : uint8 ??) : int \{\n")
-        has_text(t, text, "def main : int \{\n    c_runtime_init(\"p4_main_args\")\n    return c_main(c_argc(), c_argv())\n")
+        has_text(t, text, "def main : int \{\n    crt::c_set_errno(0)\n    c_runtime_init(\"p4_main_args\")\n    return c_main(c_argc(), c_argv())\n")
         has_text(t, text, "require c_runtime/c_args\n")
     }
     t |> run("main(argc, argv): a function named like one the wrapper calls takes a free name") @(t : T?) {
@@ -3510,8 +3530,8 @@ def p8_refusal_fixtures(t : T?) {
         has_text(t, text, "[c_function]\ndef private strlen__fn(var a0 : uint8?) : uint64 \{\n    return crt::strlen(a0)\n\}\n")
         has_text(t, text, "def private tmpfile__fn() : _IO_FILE? \{\n    return reinterpret<_IO_FILE?>(crt::tmpfile())\n\}\n")
         has_text(t, text, "def private fputs__fn(var a0 : uint8?; var a1 : _IO_FILE?) : int \{\n    return crt::fputs(a0, reinterpret<void?>(a1))\n\}\n")
-        // a variadic libc function with no list-taking twin, and an unmapped one, have no value
-        rejects(t, "libc_value_unmapped", "int scanf(const char *, ...);\nint main(void) \{ int (*f)(const char *, ...) = scanf; return f == 0; \}\n", "the value of external function `scanf`")
+        // a variadic function with no list-taking twin has no value; spec: converter/ARCHITECTURE_EMITTER_AGGREGATES.md:238
+        rejects(t, "libc_value_unmapped", "int execl(const char *, const char *, ...);\nint main(void) \{ int (*f)(const char *, const char *, ...) = execl; return f == 0; \}\n", "the value of external function `execl`")
         // a callback parameter (`qsort`'s comparator) and a c_runtime lowering of its own
         rejects(t, "libc_value_callback", "#include <stdlib.h>\nint main(void) \{ void (*s)(void *, size_t, size_t, int (*)(const void *, const void *)) = qsort; return s == 0; \}\n", "the value of libc function `qsort` (a callback parameter")
     }

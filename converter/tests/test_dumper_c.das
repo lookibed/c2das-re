@@ -287,10 +287,12 @@ def test_dumper_c_pretty_function_typedefs(t : T?) {
     matches_native(t, "pretty_function_typedefs")
 }
 
-[test(description = "the C99 stdio calls the crt module binds beside fputs and fputc - `puts`, `putchar`, `putc`, `getchar`, `perror`, `rewind`, `setbuf` - and c_runtime's `scanf` and `vscanf` through Dumper C: the C-IR Dumper A's byte for byte, the output the native build's (fix queue 193)", timeout = 600)]
+[test(description = "the C99 stdio calls the crt module binds beside fputs and fputc - `puts`, `putchar`, `putc`, `getchar`, `perror`, `rewind`, `setbuf`, `fgetpos`, `fsetpos` over the own `fpos_t`, c_runtime's `scanf` and `vscanf` and `scanf`'s value, the same functions declared with a `signed char` result, and errno zero at `main`'s start - through Dumper C: the C-IR Dumper A's byte for byte, the output the native build's (fix queue 193)", timeout = 1800)]
 def test_dumper_c_stdio_c99(t : T?) {
-    t |> equal(both_dumpers("converter/tests/fixtures/p9_stdio_c99.c", DumpInputs()), "")
-    matches_native(t, "p9_stdio_c99")
+    for (name in fixed_array("p9_stdio_c99", "p9_errno_start", "p9_stdio_redecl", "p9_fpos")) {
+        t |> equal(both_dumpers("converter/tests/fixtures/{name}.c", DumpInputs()), "", name)
+        matches_native(t, name)
+    }
 }
 
 [test(description = "a C library function clang declares no builtin of (`atoi`) redeclared without a prototype with another integer result - `short`, `char`, `unsigned char`, `unsigned short`, `long long` - beside `strlen` and `abs`, which clang does declare, given the same narrower and wider results: the call's value converted from the library's result as the native build reads it, in an initializer, an assignment, an argument, a return, an expression, a comparison and an ignored call; the C-IR Dumper A's byte for byte, the output the native build's (clang 22.1.8 native: s13 probes l09, n1-n4, n6)", timeout = 1800)]

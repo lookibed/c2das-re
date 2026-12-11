@@ -7,6 +7,12 @@
 
 typedef struct _IO_FILE FILE;
 
+struct _G_fpos_t {
+    __INT64_TYPE__ __pos;
+    __INT64_TYPE__ __state;
+};
+typedef struct _G_fpos_t fpos_t;
+
 #define _IOFBF 0
 #define _IOLBF 1
 #define _IONBF 2
@@ -64,6 +70,8 @@ int ungetc(int, FILE *);
 size_t fread(void *, size_t, size_t, FILE *);
 size_t fwrite(const void *, size_t, size_t, FILE *);
 int fseek(FILE *, long, int);
+int fgetpos(FILE *, fpos_t *);
+int fsetpos(FILE *, const fpos_t *);
 long ftell(FILE *);
 void rewind(FILE *);
 void clearerr(FILE *);

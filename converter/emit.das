@@ -599,7 +599,7 @@ def private va_macro_name(builtin : string) : string =>
 
 // the libc functions the crt module binds under their C names (dasCRuntime/ARCHITECTURE.md),
 // <math.h>'s exotica among them
-let CRT_CALLS <- {"fmod", "frexp", "ldexp", "modf", "nextafter", "hypot", "cbrt", "expm1", "log1p", "copysign", "remainder", "trunc", "round", "erf", "erfc", "tgamma", "lgamma", "fma", "clock", "c_monotonic_ns", "clock_gettime", "time", "difftime", "mktime", "localtime", "gmtime", "strftime", "setlocale", "localeconv", "fopen", "freopen", "fclose", "fread", "fwrite", "fgets", "fputs", "puts", "getc", "getchar", "fgetc", "fputc", "putc", "putchar", "ungetc", "feof", "ferror", "clearerr", "perror", "fflush", "fseek", "ftell", "rewind", "setbuf", "setvbuf", "tmpfile", "tmpnam", "remove", "rename", "mkdir", "system", "rand", "srand", "getenv", "malloc", "calloc", "realloc", "free", "memcpy", "memmove", "memset", "memcmp", "memchr", "strlen", "strcpy", "strncpy", "strcat", "strncat", "strcmp", "strncmp", "strchr", "strrchr", "strstr", "strpbrk", "strspn", "strcoll", "strcasecmp", "strncasecmp", "strdup", "strerror", "strtol", "strtoul", "strtoll", "strtoull", "strtod", "atoi", "atol", "atof", "abs", "llabs", "isalpha", "isdigit", "isalnum", "isspace", "isupper", "islower", "isxdigit", "ispunct", "isprint", "iscntrl", "isgraph", "toupper", "tolower"}
+let CRT_CALLS <- {"fmod", "frexp", "ldexp", "modf", "nextafter", "hypot", "cbrt", "expm1", "log1p", "copysign", "remainder", "trunc", "round", "erf", "erfc", "tgamma", "lgamma", "fma", "clock", "c_monotonic_ns", "clock_gettime", "time", "difftime", "mktime", "localtime", "gmtime", "strftime", "setlocale", "localeconv", "fopen", "freopen", "fclose", "fread", "fwrite", "fgets", "fputs", "puts", "getc", "getchar", "fgetc", "fputc", "putc", "putchar", "ungetc", "feof", "ferror", "clearerr", "perror", "fflush", "fseek", "ftell", "fgetpos", "fsetpos", "rewind", "setbuf", "setvbuf", "tmpfile", "tmpnam", "remove", "rename", "mkdir", "system", "rand", "srand", "getenv", "malloc", "calloc", "realloc", "free", "memcpy", "memmove", "memset", "memcmp", "memchr", "strlen", "strcpy", "strncpy", "strcat", "strncat", "strcmp", "strncmp", "strchr", "strrchr", "strstr", "strpbrk", "strspn", "strcoll", "strcasecmp", "strncasecmp", "strdup", "strerror", "strtol", "strtoul", "strtoll", "strtoull", "strtod", "atoi", "atol", "atof", "abs", "llabs", "isalpha", "isdigit", "isalnum", "isspace", "isupper", "islower", "isxdigit", "ispunct", "isprint", "iscntrl", "isgraph", "toupper", "tolower"}
 
 //! Every name a converted module can resolve besides the program's own: the C names the emitter
 //! maps to a libc, crt or c_runtime entity (`libc_call`, the libc objects, the ranged `long` calls,
@@ -2008,7 +2008,8 @@ def private library_call(var em : Emitter; tu : CirTu; name, libc : string; ret 
 // reads from the library's `int`): `int`, `long`, `size_t`, or `time_t` at 64 bits
 let private LIBRARY_RESULTS <- {"atoi" => "int", "rand" => "int", "strcoll" => "int", "fclose" => "int", "fflush" => "int", "fseek" => "int",
                                 "fgetc" => "int", "fputc" => "int", "getc" => "int", "ungetc" => "int", "feof" => "int", "ferror" => "int", "remove" => "int",
-                                "rename" => "int", "mkdir" => "int", "system" => "int", "setvbuf" => "int", "fputs" => "int", "atol" => "long", "ftell" => "long",
+                                "rename" => "int", "mkdir" => "int", "system" => "int", "setvbuf" => "int", "fputs" => "int", "puts" => "int", "putchar" => "int", "putc" => "int", "getchar" => "int",
+                                "fgetpos" => "int", "fsetpos" => "int", "atol" => "long", "ftell" => "long",
                                 "clock" => "long", "fread" => "size_t", "fwrite" => "size_t", "strftime" => "size_t", "time" => "time_t", "mktime" => "time_t"}
 
 // the das conversion of a call of library function `libc` to the C call type `ret` the program's
@@ -2925,7 +2926,7 @@ def private function_value(var em : Emitter; tu : CirTu; f : CirExpr; loc : CirL
 }
 
 // the list-taking twin of each variadic libc function whose value a program may take
-let private LIBC_LIST_TWINS <- {"printf" => "vprintf", "fprintf" => "vfprintf", "sprintf" => "vsprintf", "snprintf" => "vsnprintf", "fscanf" => "vfscanf", "sscanf" => "vsscanf"}
+let private LIBC_LIST_TWINS <- {"printf" => "vprintf", "fprintf" => "vfprintf", "sprintf" => "vsprintf", "snprintf" => "vsnprintf", "fscanf" => "vfscanf", "sscanf" => "vsscanf", "scanf" => "vscanf"}
 
 // the das callee a wrapper of libc function `libc` calls: its mapping, a variadic one's
 // list-taking twin's; "" for a function with neither
@@ -10905,6 +10906,13 @@ def private emit_main_wrapper(var em : Emitter; tu : CirTu) {
     if (em.has_c_main) {
         line(em, "[export]")
         open_block(em, "def main : int")
+        // C99 7.5p3: errno is zero at program startup, whatever the tier's host left in it (the
+        // module cache's mkdir under interp and jit, the module search under exe); a whole module
+        // that reaches no crt function cannot read errno and needs no crt module to run
+        if (key_exists(em.requires, "crt") || !em.whole) {
+            em.requires |> insert("crt")
+            line(em, "crt::c_set_errno(0)")
+        }
         if (em.main_args) {
             // argv[0] is the C program's name, its source file's stem, the name a native build
             // of it carries, on every tier

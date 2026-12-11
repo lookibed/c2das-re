@@ -234,8 +234,8 @@ that one's value is a private wrapper the module emits once after its functions
 direct call passes and returns them (`call_argument`, `library_call`: a `FILE *` as `void?`, a
 record pointer result reinterpreted, a narrow `long` widened): `strlen__fn` and `fopen__fn` call
 the crt bind, a variadic one's `fprintf__va_list` its list-taking twin (`c_vfprintf`,
-`LIBC_LIST_TWINS`: `printf`, `fprintf`, `sprintf`, `snprintf`, `fscanf`, `sscanf`). A variadic
-function with no twin (`scanf`), one with a callback parameter (`qsort`, `signal`) and a c_runtime
+`LIBC_LIST_TWINS`: `printf`, `fprintf`, `sprintf`, `snprintf`, `fscanf`, `sscanf`, `scanf`). A variadic
+function with no twin (POSIX's `execl`, which nothing maps), one with a callback parameter (`qsort`, `signal`) and a c_runtime
 function the call lowering spells its own way (`vfprintf`, `exit`) fail closed.
 
 ### Initialization loops {#initialization-loops}
