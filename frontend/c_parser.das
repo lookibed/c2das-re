@@ -43,6 +43,7 @@ struct CParser {
     body_at : int       //!< the `{` of the function body being read, -1 outside one
     items : array<int>  //!< per compound statement open in that body, outermost first: the first token of its item being read
     prefix : bool       //!< reading the constructs complete before the first error again (`c_parse_prefix`)
+    param_word : int    //!< the refused word of the parameter specifiers just read (`c_parameter_word_with`), 0 for none or once the parameter list took it - no parameter's word stands at token 0
     read_by_lr : bool   //!< the last unit read was the LR grammar's (`c_lr_unit_of`), not `c_unit`
     open_nodes : table<int; bool>   //!< in a prefix (`c_parse_prefix`), each call, subscript, parenthesized expression, initializer list and array declarator its end closes: a construct clang's Sema has not read
     cut : int2          //!< at the first error, the tokens before `cut.x` the constructs complete then, before `cut.y` the tokens the parser took
@@ -165,31 +166,21 @@ def c_kind_redefinition(name : string) : string => "redefinition of '{name}' as 
 def c_parameter_redefinition(p : CParser; t : int) : string =>
     t >= 0 && bound_here(p, p.unit.toks[t].sym) ? "redefinition of parameter '{c_spelling(p.unit, t)}'" : ""
 
-//! The first token of each class of a prototype parameter's specifier words clang refuses (`words`: a storage
-//! class other than `register`, `_Thread_local`, `inline`, `_Noreturn`; -1 for none) with word token `t` of
-//! kind `k` added.
-[arch(at="ARCHITECTURE_PARSER.md#c-declarations")]
-def c_parameter_words_add(words : int4; k, t : int) : int4 {
-    var w = words
-    if (k >= int(CTok.TYPEDEF) && k <= int(CTok.AUTO) && w.x < 0) {
-        w.x = t
-    } elif (k == int(CTok.THREAD_LOCAL) && w.y < 0) {
-        w.y = t
-    } elif (k == int(CTok.INLINE) && w.z < 0) {
-        w.z = t
-    } elif (k == int(CTok.NORETURN) && w.w < 0) {
-        w.w = t
-    }
-    return w
+//! The refused word of a prototype parameter's specifiers clang names first - Sema's ActOnParamDeclarator checks
+//! the storage class other than `register`, then `_Thread_local`, then `inline`, then `_Noreturn`, each at its
+//! first word - once word token `t` follows the refused words whose first is `word` (0 or -1: none). Called only
+//! where such a word is read.
+[arch(at="ARCHITECTURE_PARSER.md#c-declarations"), cold_path]
+def c_parameter_word_with(p : CParser; word, t : int) : int {
+    return t if (word <= 0)
+    let kt = p.unit.toks[t].kind
+    let kw = p.unit.toks[word].kind
+    let ct = kt <= int(CTok.AUTO) ? 0 : kt == int(CTok.THREAD_LOCAL) ? 1 : kt == int(CTok.INLINE) ? 2 : 3
+    let cw = kw <= int(CTok.AUTO) ? 0 : kw == int(CTok.THREAD_LOCAL) ? 1 : kw == int(CTok.INLINE) ? 2 : 3
+    return ct < cw ? t : word
 }
 
-//! The word of `words` (`c_parameter_words_add`) clang refuses once the parameter's declarator is read
-//! (Sema's ActOnParamDeclarator checks the storage class, then `_Thread_local`, then `inline`, then
-//! `_Noreturn`); -1 for none.
-def c_parameter_words_first(words : int4) : int =>
-    words.x >= 0 ? words.x : words.y >= 0 ? words.y : words.z >= 0 ? words.z : words.w
-
-//! the repo's error at a parameter's refused specifier word `t` (`c_parameter_words_first`)
+//! the repo's error at a parameter's refused specifier word `t` (`c_parameter_word_with`)
 def c_parameter_word_text(p : CParser; t : int) : string =>
     "expected 'register' as a parameter's storage class, got '{c_spelling(p.unit, t)}'"
 
@@ -241,6 +232,7 @@ def private parser_reset(var p : CParser; clean, msvc : bool) : bool {
     p.operators |> clear()
     p.operands |> clear()
     p.prototype_bindings |> clear()
+    p.param_word = 0
     p.attribute_values |> clear()
     p.hint_values |> clear()
     p.hinted_loops |> clear()
@@ -993,12 +985,17 @@ def private specifiers(var p : CParser; place : CSpecifiers; var typed : bool&) 
         if (is_storage && place == CSpecifiers.OLD_STYLE && k != int(CTok.REGISTER)) {
             fail(p, "'register' as a parameter's storage class")
             break
+        } elif (is_storage && place == CSpecifiers.PARAMETER && storage == 0 && k == int(CTok.REGISTER)) {
+            storage = 1 << (k - int(CTok.TYPEDEF))
         } elif (is_storage && place != CSpecifiers.TYPE_NAME && k <= int(CTok.THREAD_LOCAL)) {
             storage = with_storage(storage, k)
             if (storage < 0) {
                 fail(p, "a storage class that combines with those before it")
                 break
             }
+        }
+        if (is_storage && place == CSpecifiers.PARAMETER && k != int(CTok.REGISTER)) {
+            p.param_word = c_parameter_word_with(p, p.param_word, p.pos)
         }
         let typedef_name = k == int(CTok.IDENTIFIER) && set == 0 && c_is_typedef(p, sym(p))
         let atomic_type = k == int(CTok.ATOMIC) && kind_at(p, 1) == int(CTok.LPAREN)
@@ -1227,6 +1224,10 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
             let at = p.pos
             var typed = false
             let specs = specifiers(p, CSpecifiers.PARAMETER, typed)
+            let word = p.param_word
+            if (word > 0) {
+                p.param_word = 0
+            }
             let lead = specs >= 0 && !typed && list.head < 0 && p.ast.nodes[f].a < 0 && attributes_only(p.ast, specs)
             if (lead) {
                 stop(p, "argument required after attribute")
@@ -1235,7 +1236,9 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
                 fail(p, "a parameter declaration", MISSING_PARAM)
                 break
             } elif (!typed && kind(p) == int(CTok.UNKNOWN)) {
-                refuse_parameter_word(p, specs)
+                if (word > 0) {
+                    refuse_parameter_word(p, word)
+                }
                 missing_parameter(p, at, specs)
                 break
             } elif (!typed && kind(p) == int(CTok.IDENTIFIER) && !continues_declarator(kind_at(p, 1))) {
@@ -1248,7 +1251,9 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
                 break
             }
             let attrs = attributes(p)
-            refuse_parameter_word(p, specs)
+            if (word > 0) {
+                refuse_parameter_word(p, word)
+            }
             redefined(p, d, typed ? c_parameter_redefinition(p, c_declarator_name_tok(p.ast, d)) : "")
             c_declare(p, c_declarator_name(p.ast, d), CBinding.ORDINARY)
             break if (!typed && untyped_parameter(p, d))
@@ -2119,20 +2124,11 @@ def private missing_parameter(var p : CParser; at, specs : int) {
     }
 }
 
-// the error at a prototype parameter's refused specifier word in its specifier list from node `specs`
-// (`c_parameter_words_first`), raised once its declarator is read unless the parse has failed before
-def private refuse_parameter_word(var p : CParser; specs : int) {
+// the error at a prototype parameter's refused specifier word `t` (`c_parameter_word_with`), raised once its
+// declarator is read unless the parse has failed before
+[cold_path]
+def private refuse_parameter_word(var p : CParser; t : int) {
     return if (p.failed)
-    var words = int4(-1, -1, -1, -1)
-    var at = specs
-    while (at >= 0) {
-        if (p.ast.nodes[at].kind == CNode.SPEC_KEYWORD) {
-            words = c_parameter_words_add(words, p.ast.nodes[at].op, p.ast.nodes[at].tok)
-        }
-        at = p.ast.nodes[at].next
-    }
-    let t = c_parameter_words_first(words)
-    return if (t < 0)
     failure(p, t, "{c_where(p.unit, t)}: {c_parameter_word_text(p, t)}")
     p.pos = p.last
 }

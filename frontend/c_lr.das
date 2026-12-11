@@ -222,7 +222,7 @@ struct CLrBracket {
     outer_idlist : int
     passed : bool   //!< among a declaration's or parameter's specifiers, a pragma annotation passed by
     name : int = -1 //!< in a parameter list, the name token the grammar read for the parameter being read, until its action binds it
-    words : int4 = int4(-1, -1, -1, -1) //!< in a parameter list, the parameter's specifier words clang refuses (`c_parameter_words_add`)
+    word : int = -1 //!< in a parameter list, the parameter's refused specifier word clang names first (`c_parameter_word_with`), -1 for none
     for_init : bool //!< a declaration bracket reading a `for` statement's first clause
     fp : CFpOptions //!< a block bracket's floating-point options outside it, `fp_state` and `fp_eval` with them, restored at its `}`
     fp_state : int
@@ -997,12 +997,17 @@ def c_lr_spec_word(var lx : CLrLexer; sets, t : int) : int {
         if (top.old_style && k != int(CTok.REGISTER)) {
             fail_at(lx, t, "'register' as a parameter's storage class", "")
             return -1
+        } elif (k == int(CTok.REGISTER) && storage == 0 && top.kind == CLrNest.PARAMS) {
+            storage = 1 << (k - int(CTok.TYPEDEF))
         } elif (k <= int(CTok.THREAD_LOCAL)) {
             storage = with_storage(storage, k)
             if (storage < 0) {
                 fail_at(lx, t, "a storage class that combines with those before it", "")
                 return -1
             }
+        }
+        if (k != int(CTok.REGISTER) && top.kind == CLrNest.PARAMS) {
+            lx.nest[length(lx.nest) - 1].word = c_parameter_word_with(lx.cp, top.word, t)
         }
     } elif ((SCAN_CLASS[k] & SCAN_TYPE_KEYWORD) != 0) {
         set = with_specifier(set, k)
@@ -1011,7 +1016,10 @@ def c_lr_spec_word(var lx : CLrLexer; sets, t : int) : int {
             return -1
         }
     }
-    return -1 if (top.kind == CLrNest.PARAMS && !param_words_due(lx, t, t + 1))
+    if (lx.nest[length(lx.nest) - 1].word >= 0 && kind_at(lx, t + 1) == int(CTok.UNKNOWN)) {
+        param_word_before_bad_byte(lx, t + 1)
+        return -1
+    }
     return set | (storage << 16)
 }
 
@@ -1037,8 +1045,10 @@ def c_lr_specs_word(var lx : CLrLexer; l : int4; t : int) : int4 {
 
 //! The specifier list `l` (`c_lr_specs_word`) with specifier node `n` added.
 def c_lr_specs_node(var lx : CLrLexer; l : int4; n : int) : int4 {
-    let attribute = lx.cp.ast.nodes[n].kind == CNode.ATTRIBUTE && lx.nest[length(lx.nest) - 1].kind == CLrNest.PARAMS
-    return int4(l.x, l.y, -1, l.w) if (attribute && !param_words_due(lx, lx.cp.ast.nodes[n].tok, lx.cp.ast.nodes[n].b + 1))
+    if (!empty(lx.nest) && lx.nest[length(lx.nest) - 1].word >= 0 && lx.cp.ast.nodes[n].kind == CNode.ATTRIBUTE && kind_at(lx, lx.cp.ast.nodes[n].b + 1) == int(CTok.UNKNOWN)) {
+        param_word_before_bad_byte(lx, lx.cp.ast.nodes[n].b + 1)
+        return int4(l.x, l.y, -1, l.w)
+    }
     let at = c_lr_append(lx.cp, l.xy, n)
     return listed(lx, int4(at.x, at.y, c_lr_spec_set(lx.cp, l.x < 0 ? 0 : l.z, n), l.x < 0 ? lx.cp.ast.nodes[n].tok : l.w))
 }
@@ -3437,35 +3447,30 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
 def c_lr_redeclared(var lx : CLrLexer; d : int; binding : CBinding) : bool =>
     redefined(lx, d, c_redefinition(lx.cp, c_declarator_name(lx.cp.ast, d), binding, false))
 
-//! False with the RD parser's error at the refused specifier word of the parameter being read
-//! (`CLrBracket.words`), as its action reduces it; the parameter's name stays due to bind.
-def c_lr_param_words(var lx : CLrLexer) : bool {
-    let t = param_word(lx)
-    return true if (t < 0)
+//! The RD parser's error at the refused specifier word of the parameter being read (`CLrBracket.word`, which
+//! the caller found set), as its action reduces it; the parameter's name stays due to bind.
+[cold_path]
+def c_lr_param_word_fail(var lx : CLrLexer) {
+    let t = lx.nest[length(lx.nest) - 1].word
     c_lr_fail(lx.cp, t, c_parameter_word_text(lx.cp, t))
     c_lr_cut_at_held(lx)
-    return false
 }
 
-// the refused specifier word of the parameter the top bracket reads once its specifiers ended (`c_parameter_words_first`),
+// the refused specifier word of the parameter the top bracket reads once its specifiers ended (`CLrBracket.word`),
 // -1 for none
 def private param_word(lx : CLrLexer) : int {
     let last = length(lx.nest) - 1
-    return -1 if (last < 0 || lx.nest[last].kind != CLrNest.PARAMS || lx.nest[last].part != CLrItem.DECLARATOR)
-    return c_parameter_words_first(lx.nest[last].words)
+    return -1 if (last < 0 || lx.nest[last].part != CLrItem.DECLARATOR)
+    return lx.nest[last].word
 }
 
-// a parameter's specifier at token `t`, recorded in its bracket when it is a word (`CLrBracket.words`); false with
-// the error at the refused word when the token after the specifier, `next`, is a bad byte, which ends the specifiers
-// with an empty declarator
-def private param_words_due(var lx : CLrLexer; t, next : int) : bool {
-    let last = length(lx.nest) - 1
-    lx.nest[last].words = c_parameter_words_add(lx.nest[last].words, kind_at(lx, t), t)
-    let w = c_parameter_words_first(lx.nest[last].words)
-    return true if (w < 0 || kind_at(lx, next) != int(CTok.UNKNOWN))
+// the error at the refused specifier word of a parameter whose specifiers a bad byte at token `next` ends, with
+// an empty declarator: the word comes first, as the RD parser refuses it before the bad byte
+[cold_path]
+def private param_word_before_bad_byte(var lx : CLrLexer; next : int) {
+    let w = lx.nest[length(lx.nest) - 1].word
     stop_at(lx, w, c_parameter_word_text(lx.cp, w), false)
     lx.cp.cut.y = next
-    return false
 }
 
 //! False with clang's redefinition error at its name when parameter declarator `d`'s name is bound
