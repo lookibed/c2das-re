@@ -829,7 +829,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("mdecls", "mdecl") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
     rule("mdecls", "mdecls COMMA mdecl") <| $(l : int2; c : CLrToken; n : int) => c_lr_append(p.lexer.cp, l, n)
     rule("mdecls", "mdecls COMMA attrs mdecl") <| $(l : int2; c : CLrToken; a : int2; n : int) : int2 {
-        var attrs = CList(head = a.x, tail = a.y)
+        var attrs = unsafe(CList(uninitialized head = a.x, tail = a.y))  // nolint:STYLE024 - the uninitialized form needs unsafe (error 31031); the rule does not see it
         c_append(p.lexer.cp.ast, attrs, p.lexer.cp.ast.nodes[n].c)
         p.lexer.cp.ast.nodes[n].c = attrs.head
         return c_lr_append(p.lexer.cp, l, n)

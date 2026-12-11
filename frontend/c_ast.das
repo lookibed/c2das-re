@@ -199,7 +199,7 @@ struct CAst {
 
 //! A new node of `kind` that starts at token `tok`: every field -1, `op` 0.
 def c_node(var ast : CAst; kind : CNode; tok : int) : int {
-    ast.nodes |> push(CNodeRec(kind = kind, op = 0, a = -1, b = -1, c = -1, d = -1, next = -1, tok = tok))
+    ast.nodes |> push(unsafe(CNodeRec(uninitialized kind = kind, op = 0, a = -1, b = -1, c = -1, d = -1, next = -1, tok = tok, last = -1)))  // nolint:STYLE024 - the uninitialized form needs unsafe (error 31031); the rule does not see it
     return length(ast.nodes) - 1
 }
 

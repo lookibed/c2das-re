@@ -2508,7 +2508,7 @@ def c_lr_node(var cp : CParser; kind : CNode; tok : int; op : int = 0; a : int =
             last = max(last, cp.ast.nodes[c].last)
         }
     }
-    cp.ast.nodes |> push(CNodeRec(kind = kind, op = op, a = a, b = b, c = c, d = -1, next = -1, tok = tok, last = last))
+    cp.ast.nodes |> push(unsafe(CNodeRec(uninitialized kind = kind, op = op, a = a, b = b, c = c, d = -1, next = -1, tok = tok, last = last)))  // nolint:STYLE024 - the uninitialized form needs unsafe (error 31031); the rule does not see it
     return length(cp.ast.nodes) - 1
 }
 
@@ -2531,7 +2531,7 @@ def c_lr_start(cp : CParser; n : int) : int {
 
 //! `list` (first, last node) with node `n` appended.
 def c_lr_append(var cp : CParser; list : int2; n : int) : int2 {
-    var l = CList(head = list.x, tail = list.y)
+    var l = unsafe(CList(uninitialized head = list.x, tail = list.y))  // nolint:STYLE024 - the uninitialized form needs unsafe (error 31031); the rule does not see it
     c_append(cp.ast, l, n)
     return int2(l.head, l.tail)
 }
@@ -2781,7 +2781,7 @@ def c_lr_enum_close(var lx : CLrLexer) {
 //! enumerators when it has one, `after` the attributes after the body, all one attribute list.
 def c_lr_tag(var cp : CParser; kind : CNode; head : int4; body : int2; after : int2) : int {
     let k = cp.unit.toks[head.x].kind
-    var attrs = CList(head = head.y, tail = head.z)
+    var attrs = unsafe(CList(uninitialized head = head.y, tail = head.z))  // nolint:STYLE024 - the uninitialized form needs unsafe (error 31031); the rule does not see it
     c_append(cp.ast, attrs, after.x)
     let n = c_lr_node(cp, kind, head.x, kind == CNode.SPEC_ENUM ? 0 : k, head.w, body.x > 0 ? 1 : 0, body.x > 0 ? body.y : -1)
     cp.ast.nodes[n].d = attrs.head

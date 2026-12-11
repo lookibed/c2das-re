@@ -118,3 +118,16 @@ def test_c_lr_scan_not_recursive(t : T?) {
     }
     t |> equal(calls, 0, "lines of c_lr_scan's body that call c_lr_scan")
 }
+
+// the parsers' sources that build tree nodes and node lists
+let private NODE_BUILDERS = fixed_array("frontend/c_ast.das", "frontend/c_parser.das", "frontend/c_lr.das", "frontend/c_grammar.das")
+
+[test(description = "every CNodeRec and every CList given its head and tail is built in the uninitialized form with each field set (`unsafe(CNodeRec(uninitialized ...))`), which makes no call: the named form calls the struct's initializer first, because `last` and `head` / `tail` carry field defaults - once per node on both parsers' hottest path")]
+def test_node_builders_make_no_call(t : T?) {
+    for (path in NODE_BUILDERS) {
+        for (line in split(fread(path), "\n")) {
+            let called = find(line, "CNodeRec(") >= 0 || find(line, "CList(head") >= 0
+            t |> success(!called || find(line, "uninitialized") >= 0, "{path}: {trim(line)}")
+        }
+    }
+}

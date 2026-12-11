@@ -400,7 +400,7 @@ def private leave(var p : CParser) {
 //! a new node of `kind` from token `tok` to the token before the cursor, its `last` unless the
 //! caller sets it
 def private node(var p : CParser; kind : CNode; tok : int; op : int = 0; a : int = -1; b : int = -1; c : int = -1) : int {
-    p.ast.nodes |> push(CNodeRec(kind = kind, op = op, a = a, b = b, c = c, d = -1, next = -1, tok = tok, last = c_node_has_last(kind) ? p.pos - 1 : -1))
+    p.ast.nodes |> push(unsafe(CNodeRec(uninitialized kind = kind, op = op, a = a, b = b, c = c, d = -1, next = -1, tok = tok, last = c_node_has_last(kind) ? p.pos - 1 : -1)))
     return length(p.ast.nodes) - 1
 }
 
