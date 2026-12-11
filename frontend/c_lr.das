@@ -277,6 +277,7 @@ struct CLrLexer {
     untyped_name : int  //!< the name node of the innermost untyped declaration's first declarator (`c_lr_untyped_name`)
     idlist_at : int
     ptr_attr : bool
+    ptr_qual : int  //!< the last qualifier token the declarator path read in a pointer's qualifier run
     at_end : bool   //!< the scan met the end of input: the driver's lookahead is the EOF token, not `tok`
     unary_end : bool    //!< the scanned token is a unary operator or a cast's `)`: an operand is due, which a prefix's end does not cut (`#c-lr-prefix`)
     entry_at : int      //!< the RD parser's cursor at the entry
@@ -948,11 +949,11 @@ def private attribute_token(var lx : CLrLexer; t, prev : int; var stopped : bool
     let last = length(lx.nest) - 1
     let top = lx.nest[last]
     var kind = int(CLrTok.ATTRIBUTE)
-    if (top.part == CLrItem.START && top.kind != CLrNest.DECL_PAREN) {
-        lx.nest[last].attrs = true
-    } elif (prev == int(CTok.STAR) || (SCAN_CLASS[prev] & SCAN_QUALIFIER) != 0) {
+    if (prev == int(CTok.STAR) || ((SCAN_CLASS[prev] & SCAN_QUALIFIER) != 0 && lx.ptr_qual == t - 1)) {
         kind = int(CLrTok.PTR_ATTRIBUTE)
         lx.ptr_attr = true
+    } elif (top.kind != CLrNest.DECL_PAREN) {
+        lx.nest[last].attrs = true
     }
     let tk = lx.cp.unit.toks[t]
     let n = read_attribute(lx.cp)
@@ -1408,6 +1409,7 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
     } elif (k == int(CTok.STAR) || k == int(CTok.LBRACKET) || k == int(CTok.LPAREN)) {
         return k
     } elif ((SCAN_CLASS[k] & SCAN_QUALIFIER) != 0 && (prev == int(CTok.STAR) || (SCAN_CLASS[prev] & SCAN_QUALIFIER) != 0)) {
+        lx.ptr_qual = t
         return k
     } elif (k == int(CTok.RPAREN) && (top.kind == CLrNest.PARAMS || top.kind == CLrNest.DECL_PAREN)) {
         return k

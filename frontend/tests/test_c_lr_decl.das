@@ -582,6 +582,9 @@ let private ROWS = fixed_array(
     "struct S \{ _Alignas(8) int a; typeof(int) b; \} s;",
     "struct S \{ int a; \} s = \{ 1 \};",
     "struct S \{ char c; \} __attribute__((packed));",
+    "const __attribute__((unused)) int a1; int * const __attribute__((unused)) a2;",
+    "int * __attribute__((unused)) const __attribute__((unused)) a4; int (* const __attribute__((unused)) a5);",
+    "void f(const __attribute__((unused)) int p, int * volatile __attribute__((unused)) q);",
     "struct S \{ int x : 2 * sizeof(int); unsigned long y : 1, z; \} s;",
     "union \{ struct \{ int a, b; \} p; int q[2]; \} v;")
 

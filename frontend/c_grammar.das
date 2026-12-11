@@ -1543,6 +1543,7 @@ def private lr_entry(var p : CLrParser; lead : int; file_place : bool = false) :
     p.lexer.decl_index = 0
     p.lexer.idlist_at = -1
     p.lexer.ptr_attr = false
+    p.lexer.ptr_qual = -1
     p.lexer.at_end = false
     p.lexer.entry_at = p.lexer.cp.pos
     p.lexer.decl_floor = p.lexer.cp.pos
