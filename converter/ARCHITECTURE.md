@@ -61,7 +61,8 @@ normative design is `docs/very-detailed-plan.md` (sections 4 and 5) and the expe
   it. A key's presence is `key_exists`, since json_boost's `?[]` of a missing key is a non-null
   sentinel (`probes/test_stdlib.das`). Nothing here knows the C-IR or the emitter.
 - `cir_emit.das` - the steps after the dump: `cir_to_das` reads one unit's C-IR text and `tu_to_das` emits it under a sidecar and formats it, the emitter's or the reader's error otherwise; `pipeline.das` emits through it and the browser page of `web/ARCHITECTURE.md` section 8 runs it in wasm64. It requires neither `dumper_a` nor `cbind`.
-- `dumper_c.das` - Dumper C behind `--dumper c` (`ARCHITECTURE_DUMPER_C.md`): `dumper_c_tu`, the unit preprocessed by clang and its C-IR built and placed by `frontend/c_ir.das`; `dumper_c_main.das`, the child `pipeline.das` runs it in for `--dumper c`. `tests/test_dumper_c.das` holds it against Dumper A.
+- `dumper_c.das` - Dumper C behind `--dumper c` (`ARCHITECTURE_DUMPER_C.md`): `dumper_c_tu`, the unit preprocessed by the frontend's own preprocessor under the sidecar's defines and include folders, its C-IR built and placed by `frontend/c_ir.das`, no clang run; the pipeline calls it in process when its host passes it, else in the child `dumper_c_main.das`. `REVIEW.das` holds its closure free of clang, Dumper A and processes. `tests/test_dumper_c.das` and `tests/test_dumper_c_inputs.das` hold it against Dumper A.
+- `dumper_inputs.das` - what both dumpers take besides the unit, clang-free: `DumpInputs`, `predefined_table`, the program root's spelling of a path and `file_macro_map` (`ARCHITECTURE_DUMPER_C.md`, the inputs).
 - `pipeline.das` - `convert(c_path, out_dir, target[, clang, sidecar, param_writes, loops,
   first_member])`: read the sidecar (a `param_writes`, `loops` or `first_member` argument other than "" overrides
   the sidecar's key, one not a mode refused), dump under its `defines`, write the C-IR, read it back and rewrite it

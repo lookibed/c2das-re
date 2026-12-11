@@ -120,12 +120,22 @@ generator's context needs more than 3 GiB of address space for the Rust modules 
 runs out under `--as=3221225472`).
 
 The entry is `{rust_commit, rust_commit_error, daslang, date, cpu, box, samples, lanes, native,
-native_compiler, address_cap, ours, rust, speed, code, functions}`: `native` the native build's
+native_compiler, native_compiler_path, address_cap, ours, rust, speed, code, functions}`: `native` the native build's
 verdict, `address_cap` the cap in force (`cap_in_force`): the bytes `--as` names, unless the soft
 `Max address space` of the run's `/proc/self/limits` (`address_cap_of`: its bytes or `unlimited`,
 which every lane inherits and `prlimit` cannot raise) is lower, and that one without `--as`,
 `native_compiler` the first line of the pinned clang's `--version` (the Rust README builds with
 clang-18, so the native cells are this machine's baseline, not the Rust repository's numbers),
+`native_compiler_path` the path `default_clang` gives, written `$PATH_TO_LIBCLANG/bin/clang` whenever
+that variable is set (no folder of the machine in a capture), else as found (`native_compiler_of`).
+The path names the variable, not the compiler behind it: `native_compiler_of` compares two spellings
+of the same expression, so the field reads `$PATH_TO_LIBCLANG/bin/clang` whatever folder the variable
+holds. Which compiler built the native binary is shown by `native_compiler`'s version line and by a
+plan's native-compiler check of the binary's `.comment`, not by this field; a published README shows the native build as `shown_native_build` writes it, the same
+command line with the pinned clang named `$PATH_TO_LIBCLANG/bin/clang`, under a comment
+(`native_build_comment`) that names the compiler the capture's `native_compiler` records and calls it
+the pinned clang only when its version is the pin, else says the tables' native build was made by
+that other compiler, or that the capture records none,
 `ours` and `rust` each `{error, lanes}` with the side's refusal and a verdict per lane of `lanes`
 (`interp`, `jit`, `exe`, `aot`), `ours` also `defines`, the row's `ours_defines`, `speed`, `code` and `functions` as below. The capture's
 `rust_commit` is the `HEAD` of the checkout holding the binary (`ARCHITECTURE.md` section 2).

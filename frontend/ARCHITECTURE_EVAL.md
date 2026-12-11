@@ -116,7 +116,9 @@ and its intmax_t is unsigned when `char` is; `L` is `wchar_t`, 32-bit signed und
 16-bit unsigned under `msvc`; `u` and `U` are unsigned; a multi-character constant is `int`, its
 intmax_t unsigned when `char` is, as clang types it. The four facts come from the dialect's
 predefined entries when `pp_start` reads them (`pp_eval_target`: `__CHAR_UNSIGNED__`,
-`__WCHAR_UNSIGNED__`, `__WCHAR_WIDTH__`, `__INT_WIDTH__`).
+`__WCHAR_UNSIGNED__`, `__WCHAR_WIDTH__`, `__INT_WIDTH__`), the leading `target_entries` of them
+alone when the caller sets it (the table's, before the sidecar's defines), as clang's target, not
+a `-D`, states them.
 
 ## 50. Names, `defined` and the queries {#pp-eval-queries}
 

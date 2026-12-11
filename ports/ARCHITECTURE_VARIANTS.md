@@ -58,7 +58,11 @@ since the criteria run as a normal job and the timing as an exclusive one, at co
   A section read from a bench-ab record (section 6) also has `record`, the record's folder name;
   `noise`, the native build's x native against itself in that run (the record's `native-twin` arm);
   and `placement`, per tier a list of the x native of relinks of the same compiled code with only
-  the placement of its code changed (Lua's `fast-aot-placed` arms), the build's own variance.
+  the placement of its code changed (Lua's `fast-aot-placed` arms), the build's own variance;
+  `native_compiler`, the first `--version` line of the compiler the plan's native-compiler check
+  found the native build made by, absent for a record without that check; `native_compiler_before`
+  and `native_record_before`, the compiler an earlier record's build log proves built the native
+  build the earlier cells divided by, and that record's folder name, present only when it differs.
 - `lines`: `das`, the das lines of the converted tree, `luaV_execute`, the lines of Lua's
   interpreter loop (Lua only), and `commit`, the commit converted; `das` and `commit` are required.
   It is the search's record: the tables count the lines of the tree they publish.
@@ -85,6 +89,14 @@ section from a record names the record, the native build against itself and, per
 `placement`, the x native of the relinks (`speed_source`). A speed measured at another commit than
 the one the published tree is converted at (the publish's generation) says the output may have
 changed since and names that commit: the renderer compares the two commits, it does not diff trees.
+When every column has a speed section and all of them name the same `native_compiler`, the README
+carries once the native reference line: that compiler, marked `(pinned)` only when its version is
+the LLVM version `VERSIONS.md` pins (`pinned_llvm_version`, handed in by the publisher), checked in
+the build log, and the earliest of the columns' run dates; when every column also names the same
+`native_compiler_before` and `native_record_before`, the earlier record and its compiler, whose
+cells are not comparable (`native_reference_lines`). A column without a speed section or without a
+checked compiler, or two columns naming different compilers, give no line: one sentence would speak
+for cells it does not hold. Without proof nothing is said about earlier cells.
 A variant whose `checks` is `off` carries, under the lines of what each variant is for, what it
 gives up (`CHECKS_OFF_WARNING`): no null or bounds checks on any tier, AOT included, so a C bug is
 not caught (a null access is a SIGSEGV, an out-of-bounds index reads neighbour memory), and
@@ -149,7 +161,15 @@ An arm `<p>-native` of lane `native` names a program `p` (`RECORD_PROGRAMS` maps
 `noise`. `over` is said from the plan (the metric, the reference arm, the samples per lane, the
 workloads); `commit` is the prep's tree commit, `date` the run's start date, `box` the box of the
 prep's CPU (`perf/boxes.das`), `command` the exclusive heavy job with the plan named by the record's
-folder only, `record` the folder name.
+folder only, `record` the folder name, `native_compiler` the text after `native-clang: OK ` in a
+build log `prep/build-<p>-native-<i>.log`, the line the plan's native-compiler check prints when the
+native binary is the pinned clang's. With `--earlier-record <record>` (sealed, its manifest verified)
+the same arm's build logs there give `native_compiler_before` (`proven_compiler`): the proof is a
+line that is a clang `--version` first line - starting `clang version <v>` or `Ubuntu clang version
+<v>`, alone or after `native-clang: OK ` (a log line's trailing white space, a CRLF log's carriage
+return, is not part of it) - and exactly one such line across the arm's logs; written only when its
+version differs from `native_compiler`'s and the variant file's replaced section's `record` is the
+earlier record's folder name, so the clause speaks only of the cells it replaces.
 
 `speed_from_record` rewrites, in place, only the value of `results.speed` of each variant file the
 record has cells for (put first in `results` where the file has none), every other byte kept, so a

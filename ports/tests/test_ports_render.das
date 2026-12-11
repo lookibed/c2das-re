@@ -12,6 +12,9 @@ require _standin_upstream
 //! The renderer over fixed captures: the times, ratio and not-yet text, the geometric means of
 //! the projects table, the top-level README's marker, the license block and the VERSIONS.md pin.
 
+//! the pinned LLVM version the renderer is told, the version of the native compiler the speed arms name
+let PINNED = "22.1.8"
+
 def private cell(workload, lane : string; time : double) : LaneCell => <- LaneCell(workload = workload, lane = lane, time = time, spread = 0.02lf, samples <- [time])
 
 // a cell of a run under the wrapper: `time` the whole run, `work` the seconds it measured inside
@@ -628,7 +631,7 @@ def test_variants(t : T?) {
         fast.speed_fallback["exe"] = 2.8lf
         fast.speed_from = "the latest capture, of another conversion"
         var columns : array<VariantColumn> <- [ <- readable, <- fast]
-        let text = render_variants(columns, true, "fedcba9876543210")
+        let text = render_variants(columns, true, "fedcba9876543210", PINNED)
         t |> success(text |> starts_with("- `readable/` - for reading and changing the code: Boris, and the weak-model add-a-feature check.\n- `fast/` - for running.\n"), text)
         t |> equal(join(row_of(text, "`fn_macros`"), "|"), "`fold`|`expand`")
         t |> equal(join(row_of(text, "`checks`"), "|"), "-|`off`")
@@ -650,16 +653,99 @@ def test_variants(t : T?) {
         t |> success(!(text |> contains("`readable/` is converted with `checks: off`")), text)
         // a speed measured at another commit than the tree's says the output may have changed
         // since; the same commit, abbreviated, says nothing
-        let later = render_variants(columns, true, "0011223344556677")
+        let later = render_variants(columns, true, "0011223344556677", PINNED)
         t |> success(later |> contains("`heavy --exclusive`, an exclusive run on a quiet machine; output may have changed since (the tree is converted at `001122334455`).\n"), later)
-        t |> success(!(render_variants(columns, true, "fedcba987654") |> contains("may have changed")), text)
-        let no_execute = render_variants(columns, false, "fedcba9876543210")
+        t |> success(!(render_variants(columns, true, "fedcba987654", PINNED) |> contains("may have changed")), text)
+        let no_execute = render_variants(columns, false, "fedcba9876543210", PINNED)
         t |> equal(length(row_of(no_execute, "`luaV_execute` lines")), 0)
         // the commands render as recorded; the README's staging writes their paths as base names
         columns[0].file.results.criteria.command = "/root/notes/p/crit.sh lua"
         columns[1].file.results.speed.command = "heavy -- /root/notes/p/cap.sh"
-        let named = published_paths(render_variants(columns, true, "fedcba9876543210"))
+        let named = published_paths(render_variants(columns, true, "fedcba9876543210", PINNED))
         t |> success(named |> contains(", `crit.sh lua`.\n") && named |> contains(", `heavy -- cap.sh`, an exclusive") && !(named |> contains("/root/")), named)
+        // no speed section names a checked native compiler: no native reference line
+        t |> success(!(text |> contains("native reference")), text)
+    }
+}
+
+[test]
+def test_native_reference(t : T?) {
+    t |> run("a speed section whose native build was checked to be the pinned clang: the README names it once, with the run's date") @(t : T?) {
+        var readable <- column_of("readable", [("fn_macros", "\"fold\"")], 120000)
+        var fast <- column_of("fast", [("fn_macros", "\"expand\"")], 130500)
+        var columns : array<VariantColumn> <- [ <- readable, <- fast]
+        for (c, date in columns, ["2026-12-11", "2026-12-12"]) {
+            c.file.results.has_speed = true
+            c.file.results.speed = SpeedResult(over = "o", commit = "fedcba9876543210", date = date, box = "PC", command = "c", quiet = true, native_compiler = "clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a)")
+            c.file.results.speed.x_native["jit"] = 1.5lf
+        }
+        let text = render_variants(columns, true, "fedcba9876543210", PINNED)
+        let line = "- native reference: clang 22.1.8 (pinned), checked in the build log, since 2026-12-11.\n"
+        t |> success(text |> contains(line), text)
+        t |> equal(length(split(text, "native reference")), 2)
+        t |> success(!(text |> contains("Earlier cells")), text)
+        // an earlier record that proves another compiler built every column's native build: the clause names it
+        columns[0].file.results.speed.native_compiler_before = "Ubuntu clang version 18.1.8 (++20240731024944)"
+        columns[0].file.results.speed.native_record_before = "ports-2026-12-pia-db6cc23f"
+        // one column only: the clause would speak of the other column's cells too, so none
+        let one = render_variants(columns, true, "fedcba9876543210", PINNED)
+        t |> success(one |> contains(line), one)
+        t |> success(!(one |> contains("Earlier cells")), one)
+        columns[1].file.results.speed.native_compiler_before = "Ubuntu clang version 18.1.8 (++20240731024944)"
+        columns[1].file.results.speed.native_record_before = "ports-2026-12-pia-db6cc23f"
+        let before = render_variants(columns, true, "fedcba9876543210", PINNED)
+        t |> success(before |> contains("- native reference: clang 22.1.8 (pinned), checked in the build log, since 2026-12-11. Earlier cells (bench-ab record `ports-2026-12-pia-db6cc23f`) used clang 18.1.8 - not comparable.\n"), before)
+        // the earliest run's date, whichever column carries it
+        columns[0].file.results.speed.date = "2026-12-13"
+        let later = render_variants(columns, true, "fedcba9876543210", PINNED)
+        t |> success(later |> contains("checked in the build log, since 2026-12-12."), later)
+    }
+    t |> run("columns whose native compilers differ, or one without a checked compiler: no native reference line") @(t : T?) {
+        var readable <- column_of("readable", [("fn_macros", "\"fold\"")], 120000)
+        var fast <- column_of("fast", [("fn_macros", "\"expand\"")], 130500)
+        var columns : array<VariantColumn> <- [ <- readable, <- fast]
+        for (c in columns) {
+            c.file.results.has_speed = true
+            c.file.results.speed = SpeedResult(over = "o", commit = "fedcba9876543210", date = "2026-12-11", box = "PC", command = "c", quiet = true, native_compiler = "clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a)")
+            c.file.results.speed.x_native["jit"] = 1.5lf
+        }
+        columns[1].file.results.speed.native_compiler = "Ubuntu clang version 18.1.8 (++20240731024944)"
+        let differ = render_variants(columns, true, "fedcba9876543210", PINNED)
+        t |> success(!(differ |> contains("native reference")), differ)
+        columns[1].file.results.speed.native_compiler = ""
+        let missing = render_variants(columns, true, "fedcba9876543210", PINNED)
+        t |> success(!(missing |> contains("native reference")), missing)
+        columns[1].file.results.has_speed = false
+        columns[1].speed_fallback["jit"] = 1.4lf
+        columns[1].speed_from = "a capture"
+        let fallback = render_variants(columns, true, "fedcba9876543210", PINNED)
+        t |> success(!(fallback |> contains("native reference")), fallback)
+    }
+    t |> run("a checked native compiler that is not the pinned version: the line names it without `(pinned)`") @(t : T?) {
+        var readable <- column_of("readable", [("fn_macros", "\"fold\"")], 120000)
+        readable.file.results.has_speed = true
+        readable.file.results.speed = SpeedResult(over = "o", commit = "fedcba9876543210", date = "2026-12-11", box = "PC", command = "c", quiet = true, native_compiler = "Ubuntu clang version 18.1.8 (++20240731024944)")
+        readable.file.results.speed.x_native["jit"] = 1.5lf
+        var columns : array<VariantColumn> <- [ <- readable]
+        for (pinned in ["22.1.8", "18.1", ""]) {
+            let text = render_variants(columns, true, "fedcba9876543210", pinned)
+            t |> success(text |> contains("- native reference: clang 18.1.8, checked in the build log, since 2026-12-11.\n"), text)
+            t |> success(!(text |> contains("(pinned)")), text)
+        }
+        t |> success(render_variants(columns, true, "fedcba9876543210", "18.1.8") |> contains("- native reference: clang 18.1.8 (pinned), checked"))
+    }
+}
+
+[test]
+def test_native_build_comment(t : T?) {
+    t |> run("the comment over a project README's native build names the compiler the capture recorded; `pinned` only when it is the pin") @(t : T?) {
+        let pinned = native_build_comment("<c2das>/m/p", "clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a)", PINNED)
+        t |> equal(pinned, "# the native build the tables compare with, in <c2das>/m/p, by the pinned clang, clang 22.1.8 as the capture records (c2das-re scripts/env.sh sets PATH_TO_LIBCLANG):")
+        let other = native_build_comment("<c2das>/m/p", "Ubuntu clang version 18.1.8 (++20240731024944)", PINNED)
+        t |> equal(other, "# the native build the tables compare with, in <c2das>/m/p, was made by clang 18.1.8 as the capture records, not by the pinned clang; the same build by the pinned clang (c2das-re scripts/env.sh sets PATH_TO_LIBCLANG):")
+        let none = native_build_comment("<c2das>/m/p", "", PINNED)
+        t |> equal(none, "# the native build, in <c2das>/m/p; the capture records no compiler for the native build the tables compare with; the build by the pinned clang (c2das-re scripts/env.sh sets PATH_TO_LIBCLANG):")
+        t |> success(!(native_build_comment("<c2das>/m/p", "clang version 22.1.8 (x)", "") |> contains("by the pinned clang,")))
     }
 }
 
@@ -675,14 +761,14 @@ def test_variants_upstream(t : T?) {
             var fast <- column_of("fast", [("checks", "\"off\"")], 1000)
             fast.file.program = "puredoom"
             var columns : array<VariantColumn> <- [ <- readable, <- fast]
-            let text = render_variants(columns, false, "")
+            let text = render_variants(columns, false, "", PINNED)
             t |> equal(join(row_of(text, "x native, AOT"), "|"), "5.19 (1) (#48)|not yet")
             t |> equal(join(row_of(text, "x native, JIT"), "|"), "1.07 (1)|not yet")
             t |> equal(length(split(text, "- (#48) ")) - 1, 1, text)
             t |> success(text |> contains("- (#48) daslang's AOT generator reads every module global through a hash lookup (`das_global<T, mnh>`), though the AOT context fixes each global's offset when it is generated; the same program's AOT reading each global at its fixed offset runs puredoom 1.14 (readable, demo1) x native: [lookibed/daScript#48](https://github.com/lookibed/daScript/issues/48).\n"), text)
             columns[0].file.program = "lua"
             columns[1].file.program = "lua"
-            let lua = render_variants(columns, false, "")
+            let lua = render_variants(columns, false, "", PINNED)
             t |> equal(join(row_of(lua, "x native, AOT"), "|"), "5.19 (1)|not yet")
             t |> success(!(lua |> contains("#48")), lua)
         }
