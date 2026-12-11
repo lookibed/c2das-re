@@ -371,7 +371,9 @@ def private accept(var p : CParser; k : CTok) : bool {
 //! `expected '<k>'`
 def private take(var p : CParser; k : CTok; clang : string = "") {
     return if (closes_at_end(p, k))
-    if (!accept(p, k)) {
+    if (kind(p) == int(CTok.SEMI) && (k == CTok.RPAREN || k == CTok.RBRACKET) && kind_at(p, 1) == int(k)) {
+        stop(p, "unexpected ';' before '{c_kind_name(int(k))}'")
+    } elif (!accept(p, k)) {
         fail(p, "'{c_kind_name(int(k))}'", clang)
     }
 }

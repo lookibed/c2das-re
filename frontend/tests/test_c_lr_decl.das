@@ -267,6 +267,8 @@ let private ROWS = fixed_array(
     "int n = sizeof(int (x));", "int n = sizeof(int (*x));", "int n = sizeof(int ((x)));", "int n = sizeof(int (*T));",
     "int n = sizeof(int (*x)(int));", "int n = sizeof(int (__attribute__((unused)) *x));",
     "int n = sizeof(int (__attribute__((unused))));", "int n = sizeof(int (__attribute__((unused)) ...));",
+    "void f(int x;);", "void f(int (;));", "void f(int (*x;));", "int n = sizeof(int;);", "int a[3;];", "int a = (1;);",
+    "int a = (1; 2);", "int a[3;",
     "int n = sizeof(int (__attribute__((unused)) __label__ x));",
     "void f(int (*(__attribute__((unused)) ,)));",
     "void f(int (x T));",

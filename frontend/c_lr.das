@@ -3022,6 +3022,13 @@ def private in_type_name_group(r : BisonRefusal) : bool {
     return false
 }
 
+// token `t` is a `;` right before the `)` or `]` that `what` names: clang's "unexpected ';' before" it
+def private semi_before(lx : CLrLexer; t : int; what : string) : bool {
+    return false if (kind_at(lx, t) != int(CTok.SEMI))
+    let next = kind_at(lx, t + 1)
+    return (what == "')'" && next == int(CTok.RPAREN)) || (what == "']'" && next == int(CTok.RBRACKET))
+}
+
 // the kernel items of a type name's group before its declarator (`direct ::= eopen [attrs] gmark abstract RPAREN`)
 let private TYPE_NAME_GROUP_ITEMS = fixed_array("direct ::= eopen . gmark abstract RPAREN", "direct ::= eopen attrs . gmark abstract RPAREN",
     "direct ::= eopen gmark . abstract RPAREN", "direct ::= eopen attrs gmark . abstract RPAREN")
@@ -3097,7 +3104,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     } elif (kernel_names(r.read_states, 0, [ "gmark" ])) {
         let got = tk.kind == int(CTok.EOF) ? "end of input" : "'{c_spelling(p.lexer.cp.unit, idx)}'"
         let text = (tk.kind == int(CTok.RPAREN) ? "argument required after attribute"
-            : tk.kind == int(CTok.UNKNOWN) ? "expected ')'" : "expected ')', got {got}")
+            : tk.kind == int(CTok.UNKNOWN) ? "expected ')'" : semi_before(p.lexer, idx, "')'") ? "unexpected ';' before ')'" : "expected ')', got {got}")
         return BisonAnswer(text = text, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
     }
     if (tk.kind == int(CTok.ELLIPSIS) && idx > 0 && p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.LPAREN)) {
@@ -3170,7 +3177,8 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         clang = "expected ')'"
     }
     let got = tk.kind == int(CTok.EOF) ? "end of input" : "'{c_spelling(p.lexer.cp.unit, idx)}'"
-    let text = tk.kind == int(CTok.UNKNOWN) ? (empty(clang) ? "expected {what}" : clang) : "expected {what}, got {got}"
+    let text = (tk.kind == int(CTok.UNKNOWN) ? (empty(clang) ? "expected {what}" : clang)
+        : semi_before(p.lexer, idx, what) ? "unexpected ';' before {what}" : "expected {what}, got {got}")
     return BisonAnswer(text = text, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
 }
 

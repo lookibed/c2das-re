@@ -166,14 +166,14 @@ left operand's.
 
 ## 19. Errors and the nesting bound {#c-parser-errors}
 
-The parser stops at the first error: `failed` is set, `err` holds `file:line:col: what` at the
-token where it stopped, and the cursor moves to the EOF token, so every loop ends; every loop consumes a token or stops. Malformed input
-reads `expected <what>, got '<token>'` (`got end of input` at the end). A construct the parser does
-not take reads `<construct> is not parsed`: a label address `&&label`, a computed goto `goto *`,
-`asm goto`, a nested function definition, `_Generic`, `__int128`, `_Imaginary`,
-`__auto_type`, `__real__`, `__imag__` and `__label__`. `asm goto` is read whole first and its refusal held
-in `refusal` (`refuse_later`) until the unit's end, so an error clang raises later comes first, the read's
-too (`ARCHITECTURE_COMPILE_DIAGS.md#c-first-error`); a held refusal stands before any later one.
+The parser stops at the first error: `failed` is set, `err` holds `file:line:col: what` at the token where it stopped,
+and the cursor moves to the EOF token, so every loop ends; every loop consumes a token or stops. Malformed input reads
+`expected <what>, got '<token>'` (`got end of input` at the end); a `;` right before the `)` or `]` it expects reads
+clang's `unexpected ';' before ')'`. A construct the parser does not take reads `<construct> is not parsed`: a label
+address `&&label`, a computed goto `goto *`, `asm goto`, a nested function definition, `_Generic`, `__int128`,
+`_Imaginary`, `__auto_type`, `__real__`, `__imag__` and `__label__`. `asm goto` is read whole first and its refusal
+held in `refusal` (`refuse_later`) until the unit's end, so an error clang raises later comes first, the read's too
+(`ARCHITECTURE_COMPILE_DIAGS.md#c-first-error`); a held refusal stands before any later one.
 
 Recursion is bounded so that deep input ends in a located refusal, never in a stack overflow,
 which ends the daslang context. A level is opened by each assignment expression, constant
