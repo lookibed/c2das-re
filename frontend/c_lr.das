@@ -1088,19 +1088,26 @@ def private lead_token(var lx : CLrLexer; k : int) : int {
 }
 
 //! the terminal of token `t` of kind `k` among a declaration's or a parameter's specifiers, with the
-//! RD parser's `specifiers` checks at it: -1 past an error, -3 when the specifiers end at `t`
+//! RD parser's `specifiers` checks at it: a word's class, also where it ends the specifiers of a named
+//! declarator; -1 past an error, -3 when the specifiers end at `t`
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def private spec_token(var lx : CLrLexer; t, k : int) : int {
     let last = length(lx.nest) - 1
     let decl = lx.nest[last].kind == CLrNest.DECL
-    let member_storage = lx.nest[last].member && k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)
-    let typed = (k == int(CTok.IDENTIFIER) || k == int(CTok.UNKNOWN)) && list_typed(lx, last, t)
-    let typedef_name = k == int(CTok.IDENTIFIER) && !typed && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME)
-    if (typedef_name || (spec_word(k) && !member_storage)) {
-        lx.nest[last].specs = true
-        return typedef_name ? int(CLrTok.TYPEDEF_NAME) : k
+    if (k == int(CTok.IDENTIFIER)) {
+        let word = c_lr_word(lx, t)
+        if (word == int(CLrTok.TYPEDEF_NAME) && !(lx.nest[last].specs && list_typed(lx, last, t))) {
+            lx.nest[last].specs = true
+            return word
+        }
+        let ended = specs_end(lx, t, k, decl)
+        return ended == -3 && !lx.nest[last].unnamed ? word : ended
     }
-    return specs_end(lx, t, k, decl, typed)
+    if (spec_word(k) && !(lx.nest[last].member && k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN))) {
+        lx.nest[last].specs = true
+        return k
+    }
+    return specs_end(lx, t, k, decl)
 }
 
 //! The `typeof`, `_Atomic(` or tag keyword at token `t` among the top bracket's specifiers, as the grammar's
@@ -1179,28 +1186,29 @@ def private missing_param_at(lx : CLrLexer; t : int) : bool {
     return top.kind == CLrNest.PARAMS && top.attrs && !top.specs && past_attributes(lx, c_lr_pack_end(lx.cp, top.at)) == t
 }
 
-//! the specifiers of the top bracket ended at token `t` of kind `k`, `typed` when an identifier or a bad byte
-//! follows a type specifier: -3 with its declarator part begun, or -1 past the RD parser's error there
-def private specs_end(var lx : CLrLexer; t, k : int; decl, typed : bool) : int {
+//! the specifiers of the top bracket ended at token `t` of kind `k`: -3 with its declarator part begun, or -1
+//! past the RD parser's error there - whether a type specifier stands before `t` is read only where an error
+//! depends on it
+def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
     let last = length(lx.nest) - 1
     if (!lx.nest[last].specs && !lx.nest[last].attrs) {
         let lead = lead_token(lx, k)
         return lead if (lead != -2)
         return k == int(CTok.UNKNOWN) || k == int(CTok.EOF) ? k : k + UNKNOWN_KIND
-    } elif (k == int(CTok.IDENTIFIER) && lx.nest[last].member && !typed && !continues_member(kind_at(lx, t + 1))) {
+    } elif (k == int(CTok.IDENTIFIER) && lx.nest[last].member && !continues_member(kind_at(lx, t + 1)) && !list_typed(lx, last, t)) {
         stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
         return -1
     } elif (k == int(CTok.UNKNOWN) && lx.nest[last].member) {
         stop_at(lx, t, "expected member name or ';' after declaration specifiers", false)
         return -1
-    } elif (k == int(CTok.IDENTIFIER) && (decl || lx.nest[last].kind == CLrNest.PARAMS) && !lx.nest[last].member && !typed
-            && !continues_declarator(kind_at(lx, t + 1))) {
+    } elif (k == int(CTok.IDENTIFIER) && (decl || lx.nest[last].kind == CLrNest.PARAMS) && !lx.nest[last].member
+            && !continues_declarator(kind_at(lx, t + 1)) && !list_typed(lx, last, t)) {
         stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
         return -1
     } elif (k == int(CTok.UNKNOWN) && missing_param_at(lx, t)) {
         stop_at(lx, lx.nest[last].at, MISSING_PARAM, false)
         return -1
-    } elif (k == int(CTok.UNKNOWN) && !lx.nest[last].member && !typed) {
+    } elif (k == int(CTok.UNKNOWN) && !lx.nest[last].member && !list_typed(lx, last, t)) {
         stop_at(lx, t, untyped_text(lx.nest[last], decl), false)
         return -1
     }
@@ -2271,7 +2279,7 @@ def private lead_or_end(var lx : CLrLexer; t : int; var more : bool&) : bool {
     }
     let top = length(lx.nest) - 1
     if (top >= 0 && lx.nest[top].kind == CLrNest.DECL && lx.nest[top].part == CLrItem.START && lx.nest[top].specs) {
-        specs_end(lx, t, tk.kind, true, false)
+        specs_end(lx, t, tk.kind, true)
     } elif (top > 0) {
         untyped_at_end(lx, t, tk.kind)
     }
@@ -2292,7 +2300,7 @@ def private untyped_at_end(var lx : CLrLexer; t, k : int) {
     }
     return if (at < 0 || lx.nest[at].part != CLrItem.START || !lx.nest[at].specs || list_typed(lx, at, t))
     lx.nest |> resize(at + 1)
-    specs_end(lx, t, k, lx.nest[at].kind == CLrNest.DECL, false)
+    specs_end(lx, t, k, lx.nest[at].kind == CLrNest.DECL)
 }
 
 //! a type name's bracket opened at its first token `t` and that token taken, `parens` when a `)`
