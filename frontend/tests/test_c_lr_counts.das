@@ -106,10 +106,11 @@ def test_c_lr_solid_context(t : T?) {
     t |> success(find_index(lines, "options solid_context = true") >= 0, "frontend/c_lr.das has no `options solid_context = true` line")
 }
 
-// the lines of c_lr_scan's body in frontend/c_lr.das that contain `text`; -1 when c_lr.das defines no c_lr_scan
-def private scan_body_lines_with(text : string) : int {
+// the lines of the body of the frontend/c_lr.das function whose definition starts `head` that contain `text`; -1
+// when c_lr.das defines no such function
+def private body_lines_with(head, text : string) : int {
     let lines <- split(fread("frontend/c_lr.das"), "\n")
-    let at = find_index_if(lines) $(line) => line |> starts_with("def c_lr_scan(")
+    let at = find_index_if(lines) $(line) => line |> starts_with(head)
     return -1 if (at < 0)
     var found = 0
     for (i in range(at + 1, length(lines))) {
@@ -121,13 +122,13 @@ def private scan_body_lines_with(text : string) : int {
 
 [test(description = "c_lr_scan, the driver's lexer, does not call itself: it rereads in its own loop, so it is on no call cycle and the inliner splices its private callees (levels_at, statement_token, statement_slot, ...) into it")]
 def test_c_lr_scan_not_recursive(t : T?) {
-    t |> equal(scan_body_lines_with("c_lr_scan("), 0, "lines of c_lr_scan's body that call c_lr_scan")
+    t |> equal(body_lines_with("def c_lr_scan(", "c_lr_scan("), 0, "lines of c_lr_scan's body that call c_lr_scan")
 }
 
 [test(description = "c_lr_scan binds the token it reads by reference (`let tk & = unsafe(lx.cp.unit.toks[t])`), not as a copy of the whole CToken once per token")]
 def test_c_lr_scan_token_by_reference(t : T?) {
-    t |> equal(scan_body_lines_with("let tk = "), 0, "lines of c_lr_scan's body that copy the token")
-    t |> equal(scan_body_lines_with("let tk & = unsafe(lx.cp.unit.toks[t])"), 1, "lines of c_lr_scan's body that bind the token by reference")
+    t |> equal(body_lines_with("def c_lr_scan(", "let tk = "), 0, "lines of c_lr_scan's body that copy the token")
+    t |> equal(body_lines_with("def c_lr_scan(", "let tk & = unsafe(lx.cp.unit.toks[t])"), 1, "lines of c_lr_scan's body that bind the token by reference")
 }
 
 // the parsers' sources that build tree nodes and node lists
@@ -141,4 +142,10 @@ def test_node_builders_make_no_call(t : T?) {
             t |> success(!named, "{path}: {trim(line)}")
         }
     }
+}
+
+[test(description = "decl_scan is on no call cycle: members_token answers OPENER_AGAIN after it pushes a member's declaration bracket and decl_scan reads the token again in its own loop, so the inliner considers decl_scan's callees")]
+def test_decl_scan_not_on_cycle(t : T?) {
+    t |> equal(body_lines_with("def private members_token(", "decl_scan("), 0, "lines of members_token's body that call decl_scan")
+    t |> equal(body_lines_with("def private decl_scan(", "decl_scan("), 0, "lines of decl_scan's body that call decl_scan")
 }

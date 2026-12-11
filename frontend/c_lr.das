@@ -955,7 +955,7 @@ def private attribute_token(var lx : CLrLexer; t, prev : int; var stopped : bool
     } else {
         lx.nest[last].attrs = true
     }
-    let tk & = unsafe(lx.cp.unit.toks[t])
+    let tk = lx.cp.unit.toks[t]
     let n = read_attribute(lx.cp)
     if (lx.cp.failed) {
         lx.failed = true
@@ -1447,55 +1447,59 @@ def private unclassified(k : int) : int => k >= int(CTok.VOID) && k <= int(CTok.
 //! the next token of a declaration or a type name taken: true when `t` was one
 //! of its specifiers, declarators or the punctuators between them, or an error stopped the lexer
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
-def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
-    let last = length(lx.nest) - 1
-    return false if (last < 0)
-    let k = lx.cp.unit.toks[t].kind
-    if (lx.nest[last].kind == CLrNest.PAREN_DUE && k != int(CTok.ATTRIBUTE)) {
-        return due_token(lx, t, due_taken(lx, t) ? -2 : due_refused(lx, k), stopped)
-    }
-    let prev = lx.ptr_attr ? int(CTok.STAR) : t > 0 ? lx.cp.unit.toks[t - 1].kind : int(CTok.EOF)
-    lx.ptr_attr = false
-    let top = lx.nest[last].kind
-    let part = lx.nest[last].part
-    let member = lx.nest[last].member
-    let bare = !lx.nest[last].specs && !lx.nest[last].passed && lx.nest[last].count == 0
-    let specifiers = top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE
-    if (k == int(CTok.LPAREN) && specifiers && (prev == int(CTok.TYPEOF) || prev == int(CTok.ALIGNAS) || prev == int(CTok.ATOMIC))) {
-        return emit(lx, t, k)
-    } elif ((specifiers && lx.nest[last].tag != 0) || top == CLrNest.MEMBERS) {
-        return true if (opener_token(lx, t, k, stopped))
-    }
-    let type_attr = top == CLrNest.TYPE && (part == CLrItem.START || prev == int(CTok.STAR) || (SCAN_CLASS[prev] & SCAN_QUALIFIER) != 0)
-    if (k == int(CTok.ATTRIBUTE) && (type_attr || top == CLrNest.PARAMS || top == CLrNest.PAREN_DUE || top == CLrNest.DECL_PAREN || (top == CLrNest.DECL && (part != CLrItem.VALUE || member)))) {
-        return attribute_token(lx, t, prev, stopped)
-    }
-    var kind = -2
-    if (top == CLrNest.DECL && part == CLrItem.VALUE) {
-        if (k == int(CTok.COMMA) || k == int(CTok.SEMI)) {
-            lx.nest[length(lx.nest) - 1].part = CLrItem.DECLARATOR
+def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {  // nolint:STYLE037 - one loop whose second turn reads a member declaration's first token in its new bracket; a split is a call per declaration token
+    while (true) {
+        let last = length(lx.nest) - 1
+        return false if (last < 0)
+        let k = lx.cp.unit.toks[t].kind
+        if (lx.nest[last].kind == CLrNest.PAREN_DUE && k != int(CTok.ATTRIBUTE)) {
+            return due_token(lx, t, due_taken(lx, t) ? -2 : due_refused(lx, k), stopped)
+        }
+        let prev = lx.ptr_attr ? int(CTok.STAR) : t > 0 ? lx.cp.unit.toks[t - 1].kind : int(CTok.EOF)
+        lx.ptr_attr = false
+        let top = lx.nest[last].kind
+        let part = lx.nest[last].part
+        let member = lx.nest[last].member
+        let bare = !lx.nest[last].specs && !lx.nest[last].passed && lx.nest[last].count == 0
+        let specifiers = top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE
+        if (k == int(CTok.LPAREN) && specifiers && (prev == int(CTok.TYPEOF) || prev == int(CTok.ALIGNAS) || prev == int(CTok.ATOMIC))) {
+            return emit(lx, t, k)
+        } elif ((specifiers && lx.nest[last].tag != 0) || top == CLrNest.MEMBERS) {
+            let opened = opener_token(lx, t, k, stopped)
+            return true if (opened == OPENER_TAKEN)
+            continue if (opened == OPENER_AGAIN)
+        }
+        let type_attr = top == CLrNest.TYPE && (part == CLrItem.START || prev == int(CTok.STAR) || (SCAN_CLASS[prev] & SCAN_QUALIFIER) != 0)
+        if (k == int(CTok.ATTRIBUTE) && (type_attr || top == CLrNest.PARAMS || top == CLrNest.PAREN_DUE || top == CLrNest.DECL_PAREN || (top == CLrNest.DECL && (part != CLrItem.VALUE || member)))) {
+            return attribute_token(lx, t, prev, stopped)
+        }
+        var kind = -2
+        if (top == CLrNest.DECL && part == CLrItem.VALUE) {
+            if (k == int(CTok.COMMA) || k == int(CTok.SEMI)) {
+                lx.nest[length(lx.nest) - 1].part = CLrItem.DECLARATOR
+                kind = declarator_token(lx, t, k, prev)
+            }
+        } elif (specifiers && part == CLrItem.START) {
+            if (top == CLrNest.PARAMS && bare && k == int(CTok.RPAREN)) {
+                kind = k
+            } else {
+                kind = spec_token(lx, t, k)
+                if (kind == -3) {
+                    kind = declarator_token(lx, t, k, int(CTok.EOF))
+                }
+            }
+        } elif (specifiers || top == CLrNest.DECL_PAREN) {
             kind = declarator_token(lx, t, k, prev)
         }
-    } elif (specifiers && part == CLrItem.START) {
-        if (top == CLrNest.PARAMS && bare && k == int(CTok.RPAREN)) {
-            kind = k
-        } else {
-            kind = spec_token(lx, t, k)
-            if (kind == -3) {
-                kind = declarator_token(lx, t, k, int(CTok.EOF))
-            }
-        }
-    } elif (specifiers || top == CLrNest.DECL_PAREN) {
-        kind = declarator_token(lx, t, k, prev)
+        return false if (kind == -2)
+        stopped = kind == -1
+        return true if (stopped)
+        return false if (k == int(CTok.EOF))
+        let tk & = unsafe(lx.cp.unit.toks[t])
+        lx.cp.pos++
+        lx.tok = CLrToken(kind = kind, line = tk.line, col = tk.col, index = t, node = -1)
+        return true
     }
-    return false if (kind == -2)
-    stopped = kind == -1
-    return true if (stopped)
-    return false if (k == int(CTok.EOF))
-    let tk & = unsafe(lx.cp.unit.toks[t])
-    lx.cp.pos++
-    lx.tok = CLrToken(kind = kind, line = tk.line, col = tk.col, index = t, node = -1)
-    return true
 }
 
 // token `t`, the first past a parameter's or a type name's `(`, starts what one of the grammar's families after
@@ -2654,43 +2658,49 @@ def private emit(var lx : CLrLexer; t, kind : int; node : int = -1) : bool {
     return true
 }
 
-// token `t` of kind `k` read where a tag specifier's own parts or a record body's member declarations stand;
-// true when read, or with `stopped` at an error
-def private opener_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool {
+//! `opener_token`'s answers: the token not taken, taken (or `stopped` at an error), or a member's
+//! declaration bracket pushed that decl_scan reads the token in again
+let private OPENER_NONE = 0
+let private OPENER_TAKEN = 1
+let private OPENER_AGAIN = 2
+
+// token `t` of kind `k` read where a tag specifier's own parts or a record body's member declarations stand
+def private opener_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : int {
     let last = length(lx.nest) - 1
     let top = lx.nest[last].kind
     if ((top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE) && lx.nest[last].tag != 0) {
-        return tag_token(lx, t, k, stopped) || stopped
+        return tag_token(lx, t, k, stopped) || stopped ? OPENER_TAKEN : OPENER_NONE
     } elif (top == CLrNest.MEMBERS) {
         return members_token(lx, t, k, stopped)
     }
-    return false
+    return OPENER_NONE
 }
 
 //! The token `t` of kind `k` between a record body's member declarations, as the RD parser's
 //! `member_declarations` reads it: `}`, a `;` alone, a pragma that cannot stand there refused;
-//! any other token starts a member declaration, a declaration bracket of its own (`member`).
+//! any other token starts a member declaration, a declaration bracket of its own (`member`), which
+//! decl_scan reads the token in (`OPENER_AGAIN`).
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-tags")]
-def private members_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool {
+def private members_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : int {
     let last = length(lx.nest) - 1
     if (k == int(CTok.RBRACE)) {
         lx.decl_index = lx.nest[last].outer_index
         lx.idlist_at = lx.nest[last].outer_idlist
         lx.nest |> pop()
-        return emit(lx, t, k)
+        return emit(lx, t, k) ? OPENER_TAKEN : OPENER_NONE
     } elif (k == int(CTok.SEMI)) {
-        return emit(lx, t, k)
+        return emit(lx, t, k) ? OPENER_TAKEN : OPENER_NONE
     }
     let annot = k == int(CTok.UNKNOWN) ? lx.cp.unit.toks[t].annot : CAnnot.none
     if (annot == CAnnot.fp || annot == CAnnot.ms_struct || annot == CAnnot.loop) {
         stop_at(lx, t, "this pragma cannot appear in struct declaration", false)
         stopped = true
-        return true
+        return OPENER_TAKEN
     }
     lx.decl_index = 0
     lx.idlist_at = -1
     lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, member = true))
-    return decl_scan(lx, t, stopped)
+    return OPENER_AGAIN
 }
 
 //! The token `t` of kind `k` in the tag specifier the top bracket reads, as the RD parser's
