@@ -1391,7 +1391,7 @@ def c_lr_list_close(var lx : CLrLexer) {
 def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
     let last = length(lx.nest) - 1
     let top = lx.nest[last]
-    if (k == int(CTok.UNKNOWN) && top.kind == CLrNest.DECL && top.file && top.part == CLrItem.DECLARATOR && lx.decl_index == 0
+    if (k == int(CTok.UNKNOWN) && top.kind == CLrNest.DECL && top.file && lx.decl_index == 0
             && prev == int(CTok.RPAREN) && lx.cp.unit.toks[t].annot == CAnnot.none) {
         return int(CLrTok.BAD_BODY)
     }
