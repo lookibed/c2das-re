@@ -106,17 +106,40 @@ def file_macro_map(c_path, root, program_dir : string) : array<tuple<from : stri
     return <- map
 }
 
+//! Each sidecar include folder of `include_dirs` as the preprocessor searches it, which names the
+//! headers found there as Dumper A names them: the folder as given, unless clang run from the root
+//! `root` spells it as it spells the main file's folder or an earlier include folder (`.` and `./`
+//! are the main folder's `.`), whose given spelling it then takes, as clang reports a header under
+//! the first `-I` spelling it saw and Dumper A maps that spelling to the first folder's.
+[arch(at="ARCHITECTURE_DUMPER_C.md#inputs")]
+def include_search(c_path, root, program_dir : string; include_dirs : array<string>) : array<string> {
+    let main_dir = dir_name(c_path)
+    let main_clang = main_spelling(main_dir, root, program_dir)
+    var inscope seen <- [(clang = trim_suffix(empty(main_clang) ? spelled_absolute(main_dir) : main_clang, "/"), given = empty(main_dir) ? "." : main_dir)]
+    var search : array<string>
+    search |> reserve(length(include_dirs))
+    seen |> reserve(length(include_dirs) + 1)
+    for (dir in include_dirs) {
+        let clang = trim_suffix(from_root(dir, root, program_dir), "/")
+        let earlier = find_index_if(seen) $(folder) => folder.clang == clang
+        search |> push(earlier >= 0 ? seen[earlier].given : dir)
+        seen |> push((clang = clang, given = dir))
+    }
+    return <- search
+}
+
 //! `file_macro_map` of the main file `c_path` with a prefix for each sidecar include folder of
-//! `include_dirs` as the preprocessor searches it (its given spelling, `/`-ended) to its spelling
+//! `include_dirs` as the preprocessor searches it (`include_search`, `/`-ended) to its spelling
 //! from the root `root` (`from_root`), the spelling clang run from the root with `-I<that>` gives
 //! `__FILE__`; the main file's own entry first, then the prefixes the longest first, so a header is
 //! named by the deepest folder that holds it, as Dumper A names a file by its longest prefix.
 [arch(at="ARCHITECTURE_DUMPER_C.md#inputs")]
 def program_macro_map(c_path, root, program_dir : string; include_dirs : array<string>) : array<tuple<from : string; to : string>> {
     var map <- file_macro_map(c_path, root, program_dir)
+    let search <- include_search(c_path, root, program_dir, include_dirs)
     map |> reserve(length(map) + length(include_dirs))
-    for (dir in include_dirs) {
-        map |> push((from = "{trim_suffix(dir, "/")}/", to = "{trim_suffix(from_root(dir, root, program_dir), "/")}/"))
+    for (dir, searched in include_dirs, search) {
+        map |> push((from = "{trim_suffix(searched, "/")}/", to = "{trim_suffix(from_root(dir, root, program_dir), "/")}/"))
     }
     // the whole-name entry of the main file stays first; the prefixes after it, the longest first
     let first = !empty(map) && !ends_with(map[0].from, "/") ? 1 : 0

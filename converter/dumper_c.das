@@ -45,8 +45,7 @@ def dumper_c_tu(c_path : string; target : CirTarget; clang : string; inputs : Du
     p.unit.pp.target_entries = length(predefines) - length(inputs.defines)
     let spelled_root = empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root
     p.unit.pp.file_macro_map <- program_macro_map(c_path, spelled_root, program_dir, inputs.include_dirs)
-    // each include folder searched as the sidecar spells it, as Dumper A gives clang and names its files
-    var search := inputs.include_dirs
+    var search <- include_search(c_path, spelled_root, program_dir, inputs.include_dirs)
     search |> push(headers)
     var provider = new PpFioProvider()
     c_parser_open_source(*p, provider, c_path, predefines, search, is_msvc(target), -1l, features_path(is_msvc(target) ? "msvc" : "linux"), length(search) - 1)

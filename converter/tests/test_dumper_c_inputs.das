@@ -135,7 +135,7 @@ def private file_arm(t : T?; root : string; files : array<tuple<name : string; t
 let private HEADER_FILE = (name = "inc/f.h", text = "const char *hf = __FILE__;\n")
 let private MAIN_ANGLE = (name = "u.c", text = "#include <f.h>\nint main(void) \{ return hf[0]; \}\n")
 
-[test(description = "__FILE__ in a header of an include folder is clang's text (clang -E -P -working-directory <root> -I<folder>, Dumper A's flags) and Dumper C's C-IR is Dumper A's: main absolute and relative; the folder spelled inc, ./inc/, inc/; outside the root; nested folders; a header reached by ../", timeout = 1200)]
+[test(description = "__FILE__ in a header of an include folder is clang's text (clang -E -P -working-directory <root> -I<folder>, Dumper A's flags) and Dumper C's C-IR is Dumper A's: main absolute and relative; the folder spelled inc, ./inc/, inc/, ., ./, inc/., inc/./sub; outside the root; nested folders; a header reached by ../", timeout = 1200)]
 def test_include_folder_file_macro(t : T?) {
     let top = path_join(test_temp_dir(), "file_macro")
     t |> run("main absolute, folder inc") @(t : T?) {
@@ -161,6 +161,21 @@ def test_include_folder_file_macro(t : T?) {
         let deep = (name = "inc/sub/g.h", text = "const char *hf = __FILE__;\n")
         let main = (name = "u.c", text = "#include <g.h>\nint main(void) \{ return hf[0]; \}\n")
         file_arm(t, path_join(top, "nested"), [deep, main], ["inc", "inc/sub"], ["inc", "inc/sub"], false)
+    }
+    let beside = (name = "g.h", text = "const char *hf = __FILE__;\n")
+    let main_g = (name = "u.c", text = "#include <g.h>\nint main(void) \{ return hf[0]; \}\n")
+    t |> run("folder . : the main file's folder") @(t : T?) {
+        file_arm(t, path_join(top, "dot_only"), [beside, main_g], ["."], ["."], false)
+    }
+    t |> run("folder ./ : the main file's folder") @(t : T?) {
+        file_arm(t, path_join(top, "dot_slash"), [beside, main_g], ["./"], ["./"], false)
+    }
+    t |> run("folder inc/.") @(t : T?) {
+        file_arm(t, path_join(top, "inc_dot"), [HEADER_FILE, MAIN_ANGLE], ["inc/."], ["inc/."], false)
+    }
+    t |> run("folder inc/./sub") @(t : T?) {
+        let deep = (name = "inc/sub/g.h", text = "const char *hf = __FILE__;\n")
+        file_arm(t, path_join(top, "inc_dot_sub"), [deep, main_g], ["inc/./sub"], ["inc/./sub"], false)
     }
     t |> run("a header reached by ../ from an include folder's header") @(t : T?) {
         let up = (name = "inc/f.h", text = "#include \"../x.h\"\n")
