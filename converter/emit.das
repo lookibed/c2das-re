@@ -2015,11 +2015,16 @@ def private library_call(var em : Emitter; tu : CirTu; name, libc : string; ret 
 
 // the integer results of the mapped C library functions clang declares no builtin of, so a
 // program's own declaration of one types its calls (`short atoi();` gives a `short` call that clang
-// reads from the library's `int`): `int`, `long`, `size_t`, or `time_t` at 64 bits
+// reads from the library's `int`): `int`, `long`, `size_t`, or `time_t` at 64 bits. The printf and
+// scanf families c_runtime lowers are here too: `fprintf` and `fscanf` are no builtin where no `FILE`
+// typedef is declared, and a call clang types at the library's `int` already converts nothing
+// (`library_result_cast`)
 let private LIBRARY_RESULTS <- {"atoi" => "int", "rand" => "int", "strcoll" => "int", "fclose" => "int", "fflush" => "int", "fseek" => "int",
                                 "fgetc" => "int", "fputc" => "int", "getc" => "int", "ungetc" => "int", "feof" => "int", "ferror" => "int", "remove" => "int",
                                 "rename" => "int", "mkdir" => "int", "system" => "int", "setvbuf" => "int", "fputs" => "int", "puts" => "int", "putchar" => "int", "putc" => "int", "getchar" => "int",
-                                "fgetpos" => "int", "fsetpos" => "int", "atol" => "long", "ftell" => "long",
+                                "fgetpos" => "int", "fsetpos" => "int", "printf" => "int", "fprintf" => "int", "sprintf" => "int", "snprintf" => "int",
+                                "vprintf" => "int", "vfprintf" => "int", "vsprintf" => "int", "vsnprintf" => "int", "scanf" => "int", "fscanf" => "int",
+                                "sscanf" => "int", "vscanf" => "int", "vfscanf" => "int", "vsscanf" => "int", "atol" => "long", "ftell" => "long",
                                 "clock" => "long", "fread" => "size_t", "fwrite" => "size_t", "strftime" => "size_t", "time" => "time_t", "mktime" => "time_t"}
 
 // the das conversion of a call of library function `libc` to the C call type `ret` the program's
@@ -2938,10 +2943,12 @@ def private function_value(var em : Emitter; tu : CirTu; f : CirExpr; loc : CirL
 //! Whether function `d` is the wrapper a dumper makes for the value of a variadic library function
 //! the unit redeclares with another result (`library_value` in `dumper_a.das`, `library_wrapped` in
 //! `frontend/c_exprs.das`): a static variadic function whose body is one `return`, at the
-//! function's own place, of the library function's call converted, its arguments the fixed
-//! parameters in order. C cannot spell the forwarding of `...`, so the C-IR call has the fixed
-//! arguments only and the emitter passes the trailing ones on; a function the program writes has
-//! its `return` at another place than its declaration.
+//! function's own place, of the library function's call converted, its callee and its arguments
+//! bare references, the arguments the fixed parameters in order. C cannot spell the forwarding of
+//! `...`, so the C-IR call has the fixed arguments only and the emitter passes the trailing ones on.
+//! A call the program writes never has that shape: clang's C-IR of it holds the callee under a
+//! `FunctionToPointerDecay` cast and each parameter read under an `LValueToRValue` cast, even where
+//! a macro puts the `return` at the declaration's place.
 def private forwards_list(d : CirDecl) : bool {
     if (!d.is_static || d.body == null || length(d.body.body) != 1) {
         return false

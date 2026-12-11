@@ -924,6 +924,13 @@ def test_stdio_c99(t : T?) {
             has_text(t, text, "@@{twin}__fn")
         }
     }
+    t |> run("fprintf, fscanf and the rest of the printf and scanf families redeclared with a narrow result: a direct and a parenthesized call and a value through a pointer narrow the c_runtime result to the declared type; on interp, jit, exe and aot as natively") @(t : T?) {
+        for (name in fixed_array("p9_b1_fprintf_redecl", "p9_b1_fscanf_value", "p9_b1_redecl_direct_all", "p9_b1_fprintf_direct")) {
+            var text : string
+            check_fixture(t, name, text)
+            check_compiled_tiers(t, name)
+        }
+    }
     t |> run("fgetpos and fsetpos over the own fpos_t: restore after reads, after ungetc, at the end, through an array, a struct member and a copy; sizeof(fpos_t) is glibc's 16; on interp, jit, exe and aot as natively") @(t : T?) {
         var text : string
         check_fixture(t, "p9_fpos", text)
