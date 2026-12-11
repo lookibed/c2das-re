@@ -1183,11 +1183,7 @@ def private missing_param_at(lx : CLrLexer; t : int) : bool {
 //! begun, or -1 past the RD parser's error there
 def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
     let last = length(lx.nest) - 1
-    let what = refused_word(k)
-    if (!empty(what)) {
-        stop_at(lx, t, "{what} is not parsed", true)
-        return -1
-    } elif (!lx.nest[last].specs && !lx.nest[last].attrs) {
+    if (!lx.nest[last].specs && !lx.nest[last].attrs) {
         let lead = lead_token(lx, t, k)
         return lead if (lead != -2)
         return k == int(CTok.UNKNOWN) || k == int(CTok.EOF) ? k : k + UNKNOWN_KIND
@@ -3026,6 +3022,10 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     names |> erase("END_CUT")
     let idx = r.term == r.eof ? p.lexer.cp.last : p.lexer.tok.index
     let tk = p.lexer.cp.unit.toks[idx]
+    let refused = refused_word(tk.kind)
+    if (!empty(refused) && key_exists(names, "INT") && !key_exists(names, "ASSIGN")) {
+        return BisonAnswer(text = "{refused} is not parsed", line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
+    }
     let named = r.term == r.eof && !p.lexer.cp.prefix ? old_style_name_at_end(p.lexer, idx) : ""
     if (!empty(named)) {
         let at = p.lexer.cp.unit.toks[idx - 1]

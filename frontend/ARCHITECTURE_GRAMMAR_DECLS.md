@@ -12,8 +12,9 @@ declaration specifiers and an init-declarator list, and the `;`. The entry pushe
 bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens itself, in parts:
 
 - specifiers (`spec_token`): each specifier keyword is its own terminal; an identifier the table
-  binds as a typedef name is `TYPEDEF_NAME` while the list holds no type specifier, with the RD parser's
-  refused words; `typeof`, `_Atomic(` and a tag keyword are checked by grammar actions (`c_lr_typed_spec`, below). The adapter keeps no set of its
+  binds as a typedef name is `TYPEDEF_NAME` while the list holds no type specifier; a word the RD parser refuses
+  wherever it stands is refused by the grammar and worded by `c_lr_on_error` where the expected set takes a type
+  keyword but no `=` (specifiers may continue; after a declarator it is the RD parser's `expected ';'`); `typeof`, `_Atomic(` and a tag keyword are checked by grammar actions (`c_lr_typed_spec`, below). The adapter keeps no set of its
   own: it reads the set the grammar's list actions built last (`list_set`, kept by `c_lr_specs_word` /
   `c_lr_specs_node`; each list action runs before the next token is scanned), and a `typed` mark on the bracket for
   a tag, whose specifier's reduce waits for the token after its name or body - the 128-bit typedef
