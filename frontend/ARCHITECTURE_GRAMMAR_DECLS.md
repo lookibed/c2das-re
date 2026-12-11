@@ -74,7 +74,8 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   expression path's, its first token one level as `c_assignment` or `init_list` counts it; under
   `typedef` the `init_head` action - `decl_head =`, reduced in a consistent state before the
   initializer's first token is scanned - refuses with `expected ';', got '='` at the `=`, as the RD
-  parser's `take_semi` words it).
+  parser's `take_semi` words it). In an old-style declaration list an asm label's keyword and `=` are handed on
+  as a kind no terminal has (`ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions`).
 
 In a named declarator a `(` at the declarator's start is nested, and the group is the grammar's alone: `gparen`
 reduces on it and the adapter scans the group's tokens on the declaration's bracket, opening none of its own. In a

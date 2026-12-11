@@ -318,7 +318,8 @@ def private text_unit(text : string; lr : bool) : string {
 // (DB-028, the rows both parsers place as clang does), `_Alignas(` cut in a first declaration (DB-030) and identifier
 // lists outside a definition (N1), a storage class in a declarator group inside a function body (S25-g), an old-style
 // declaration's refused specifier words in clang's order (S26-k), `__extension__` ending an old-style declaration list
-// where clang wants the body (S27-x); the third
+// where clang wants the body (S27-x) and an asm label or `=` after an old-style declarator, which clang refuses
+// after the name's checks without reading it (S27-a); the third
 // field both parsers' error, "" for a unit both take with equal trees. The texts are the repo's `expected <what>, got
 // <token>` convention; B3-4's place is the token after the missing `;`, by the same convention
 let private CLANG_UNIT_ROWS = fixed_array(
@@ -397,7 +398,19 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("int f(a, b) int a; __extension__\n", "S27-x10 1:10: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:10: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int"),
     ("int f(a) __extension__\n", "S27-x11 1:10: expected function body after function declarator", "error: t.c:1:10: expected function body after function declarator"),
     ("int f; int f(a) __extension__ int a; \{\}\n", "S27-x12 1:17: expected function body after function declarator", "error: t.c:1:17: expected function body after function declarator"),
-    ("__extension__ int f(a) __extension__ int a; \{\}\n", "S27-x13 1:24: expected function body after function declarator", "error: t.c:1:24: expected function body after function declarator"))
+    ("__extension__ int f(a) __extension__ int a; \{\}\n", "S27-x13 1:24: expected function body after function declarator", "error: t.c:1:24: expected function body after function declarator"),
+    ("int f(a) int a asm(1); \{\}\n", "S27-a1 1:15: expected ';' at end of declaration", "error: t.c:1:16: expected ';', got 'asm'"),
+    ("int f(a, b) int a asm(1), b; \{\}\n", "S27-a2 1:18: expected ';' at end of declaration", "error: t.c:1:19: expected ';', got 'asm'"),
+    ("int f(a) int a asm(1) __attribute__((unused)); \{\}\n", "S27-a3 1:15: expected ';' at end of declaration", "error: t.c:1:16: expected ';', got 'asm'"),
+    ("int f(a) int a __asm__(L\"x\"); \{\}\n", "S27-a4 1:15: expected ';' at end of declaration", "error: t.c:1:16: expected ';', got '__asm__'"),
+    ("int f(a) int a asm\n", "S27-a5 1:15: expected ';' at end of declaration", "error: t.c:1:16: expected ';', got 'asm'"),
+    ("int f(a) int c asm(1); \{\}\n", "S27-a6 1:14: parameter named 'c' is missing", "error: t.c:1:14: expected a name of the identifier list, got 'c'"),
+    ("int f(a) int a, a asm(\"x\"); \{\}\n", "S27-a7 1:17: redefinition of parameter 'a'", "error: t.c:1:17: expected a parameter declared once, got 'a'"),
+    ("int f(a) int (*c)(int) asm(1); \{\}\n", "S27-a8 1:16: parameter named 'c' is missing", "error: t.c:1:16: expected a name of the identifier list, got 'c'"),
+    ("int f(a) int c __attribute__((x)) asm(1); \{\}\n", "S27-a9 1:14: parameter named 'c' is missing", "error: t.c:1:14: expected a name of the identifier list, got 'c'"),
+    ("int f(a) int c = 1; \{\}\n", "S27-a10 1:14: parameter named 'c' is missing", "error: t.c:1:14: expected a name of the identifier list, got 'c'"),
+    ("int f(a) int a, a = 1; \{\}\n", "S27-a11 1:17: redefinition of parameter 'a'", "error: t.c:1:17: expected a parameter declared once, got 'a'"),
+    ("int f(a) register a asm(1); \{\}\n", "S27-a12 1:19: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:19: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -406,7 +419,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)

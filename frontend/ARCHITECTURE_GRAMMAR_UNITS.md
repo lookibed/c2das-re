@@ -68,7 +68,10 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   checks wait for it) or by `c_lr_on_error` where that declarator could end. `old_style_open` opens the parameter
   scope (`kr_f`); the `decl_head` action gives clang's identifier-list error when the declarator is no definition. Each list declarator types its name in the identifier list once
   (`old_style_declarator`) and binds it in the parameter scope; its array checks are a parameter's
-  (`c_lr_dtor_context`). Where the end of input follows such a name, the grammar refuses the end before the
+  (`c_lr_dtor_context`). An asm label or `=` after a list declarator is a kind no terminal has
+  (`declarator_token`), refused before the declarator reduces, so `c_lr_on_error` checks the name first
+  (`old_style_param_due`, the name `c_lr_untyped_name` keeps in `kr_name`): clang wants the `;` at it once the
+  name is checked and never reads the label. Where the end of input follows such a name, the grammar refuses the end before the
   declarator reduces, so `c_lr_on_error` makes the same check first (`old_style_name_at_end`), the error at the
   name. The list's first declaration follows the grammar's empty `kr_start`, reduced with its first token held:
   after a declarator that opened no identifier list (`kr_f`, `idlist_at`) a typedef name there starts no list,

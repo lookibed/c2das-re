@@ -1615,6 +1615,7 @@ def private lr_entry(var p : CLrParser; lead : int; file_place : bool = false) :
     p.lexer.fp_due = -1
     p.lexer.kr_f = -1
     p.lexer.kr_word = -1
+    p.lexer.kr_name = -1
     p.lexer.kr_at = -1
     p.lexer.stmt_kind = -1
     let marks = length(p.lexer.cp.scopes.marks)

@@ -2066,11 +2066,12 @@ def private asm_literal(var p : CParser) : int {
     return n
 }
 
-//! a declarator's tail after it: a GNU asm label `__asm__("name")`, then attributes; `before` holds
-//! the attributes written before the declarator
-def private init_declarator(var p : CParser; d, before : int) : int {
+//! a declarator's tail after it in a declaration at `place`: a GNU asm label `__asm__("name")` - none in an
+//! old-style declaration list, where clang wants the `;` at it - then attributes; `before` holds the attributes
+//! written before the declarator
+def private init_declarator(var p : CParser; d, before : int; place : CPlace) : int {
     var asm_name = -1
-    if (kind(p) == int(CTok.ASM)) {
+    if (kind(p) == int(CTok.ASM) && place != CPlace.OLD_STYLE) {
         let at = p.pos
         p.pos++
         take(p, CTok.LPAREN)
@@ -2266,17 +2267,6 @@ def private identifier_list_refused(var p : CParser; d : int) : bool {
     return true
 }
 
-//! declarator `d` of an old-style declaration list with its init-declarator `id`: no asm label,
-//! and the name typed in function declarator `f`'s identifier list
-def private old_style_declarator(var p : CParser; f, d, id : int) {
-    if (p.ast.nodes[id].c >= 0) {
-        p.pos = p.ast.nodes[p.ast.nodes[id].c].tok
-        fail(p, "';'")
-    } else {
-        type_old_style_param(p, f, d)
-    }
-}
-
 //! the name declarator `d` declares in an old-style definition's declaration list, typed by `d` in
 //! the identifier list of function declarator `f`; an error at the name when the list does not hold
 //! it or a declaration before typed it
@@ -2436,7 +2426,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
         let before = first ? -1 : attributes(p)
         let d = declarator(p, CDeclarator.NAMED)
         array_context(p, d, place == CPlace.OLD_STYLE, false)
-        let id = init_declarator(p, d, before)
+        let id = init_declarator(p, d, before, place)
         break if (implicit_int(p, d, typed, place == CPlace.FILE, first))
         if (first && starts_definition(p, d, id, binding)) {
             if (place == CPlace.FILE) {
@@ -2449,7 +2439,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
         if (identifier_list_refused(p, d) || !redeclared(p, d, binding)) {
             break
         } elif (place == CPlace.OLD_STYLE && !p.failed) {
-            old_style_declarator(p, f, d, id)
+            type_old_style_param(p, f, d)
         }
         first = false
         c_declare(p, c_declarator_name(p.ast, d), binding)
