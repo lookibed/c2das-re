@@ -875,6 +875,31 @@ def test_literal_nul(t : T?) {
     rmdir_rec(work_root)
 }
 
+[test]
+def test_stdio_c99(t : T?) {
+    var dir_error : string
+    work_root = create_temp_directory("c2das_stdio_c99", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure(dir_error)
+        return
+    }
+    t |> run("the C99 stdio calls the crt module binds (fix queue 193): puts, putchar, putc, getchar, perror, rewind, setbuf, and the c_runtime scanf and vscanf over stdin, on interp, jit, exe and aot as natively") @(t : T?) {
+        var text : string
+        check_fixture(t, "p9_stdio_c99", text)
+        check_compiled_tiers(t, "p9_stdio_c99")
+        has_text(t, text, "crt::setbuf(crt::c_stdout(), ")
+        has_text(t, text, "crt::puts(cstr(\"puts line\"))")
+        has_text(t, text, "crt::putchar('p')")
+        has_text(t, text, "crt::putc('\\n', crt::c_stdout())")
+        has_text(t, text, "crt::perror(cstr(\"perror prefix\"))")
+        has_text(t, text, "crt::getchar()")
+        has_text(t, text, "crt::rewind(reinterpret<void?>(f))")
+        has_text(t, text, "scanf(cstr(\"%d\"), ")
+        has_text(t, text, "c_vscanf(fmt, va_rest(ap))")
+    }
+    rmdir_rec(work_root)
+}
+
 // ruling 37 B: the C escape set of daslang abf1d40e35 (docs/probe-findings.md F94)
 def p8_literal_nul_fixtures(t : T?) {
     t |> run("every byte of a literal survives, an interior NUL and the bytes after it, under interp, jit, exe and aot as natively; the character constants are das escapes") @(t : T?) {

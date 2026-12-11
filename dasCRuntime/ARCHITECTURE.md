@@ -59,8 +59,9 @@ libm's exotica; errno; `getenv`, `rand`, `srand`, `system`; time.h (`time`, `clo
 `CLOCK_REALTIME` (0, the system clock) and `CLOCK_MONOTONIC` (1, the steady clock
 `c_monotonic_ns` reads), any other id -1 with `EINVAL`, its `struct timespec *` a `void *` the
 program lays out as `<time.h>` does); locale.h (`setlocale`, `localeconv`); stdio (`fopen`,
-`freopen`, `fclose`, `fread`, `fwrite`, `fgets`, `fputs`, `getc`, `fgetc`, `fputc`, `ungetc`, `feof`,
-`ferror`, `clearerr`, `fflush`, `fseek`, `ftell`, `setvbuf`, `tmpfile`, `tmpnam`, `remove`, `rename`,
+`freopen`, `fclose`, `fread`, `fwrite`, `fgets`, `fputs`, `puts`, `getc`, `getchar`, `fgetc`, `fputc`,
+`putc`, `putchar`, `ungetc`, `feof`, `ferror`, `clearerr`, `perror`, `fflush`, `fseek`, `ftell`,
+`rewind`, `setbuf`, `setvbuf`, `tmpfile`, `tmpnam`, `remove`, `rename`,
 POSIX's `mkdir` (its `mode_t` the `unsigned int` glibc gives it on linux, `uint32` in das), and
 `fwrite_stdout`/`fflush_stdout` for the printf family); and the per-directive `snprintf` and
 `sscanf` families (section 5). Every stdio entry a program calls binds here, none through daslib

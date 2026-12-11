@@ -110,7 +110,8 @@ chartered here.
   first; an out-argument that is no pointer panics. `sscanf` is the `[variadic]` front.
   `c_vfscanf` and `fscanf` read a `FILE *` (a `void?`) the same way, each piece (a whitespace
   run, an ordinary character, a directive) the CRT's `fscanf` with a trailing `%n`
-  (`crt::fscanf_one`, `crt::fscanf_none`), so the stream moves by what the CRT consumed. The behavior is the CRT's by construction, which
+  (`crt::fscanf_one`, `crt::fscanf_none`), so the stream moves by what the CRT consumed; `c_vscanf` and
+  `scanf` are those over the CRT's `stdin`. The behavior is the CRT's by construction, which
   `tests/test_scanf.das` proves against a native battery.
 - `c_runtime/setjmp.das` - the setjmp/longjmp protocol over das's own unwinding
   (`docs/lowering-examples.md` "setjmp / longjmp"): `CJmpBuf` holds the longjmp value,
