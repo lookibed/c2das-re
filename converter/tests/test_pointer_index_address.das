@@ -1,0 +1,223 @@
+options gen2
+// the pipeline parses clang's JSON dump below the test's own frames
+options stack = 1048576
+require dastest/testing_boost public
+require strings
+require daslib/fio
+require daslib/strings_boost
+require ../pipeline.das
+require ../tiers.das
+require ../dumper_a.das
+
+//! `&p[i]` of a data pointer is C's `p + i` (`emit.das` `pointer_index_address`): das's pointer
+//! index `p[i]` under `addr` is null-checked by the JIT and `-exe` (`docs/probe-findings.md`
+//! F100), where C reads no element. gcc-torture pr15296 is the suite's instance. An array's
+//! element and the address one past its end keep their spelling.
+
+let FIXTURES = "converter/tests/fixtures"
+
+// the converted program at `das_path` prints `expected`, the native build's output, under interp, jit, exe and aot
+def prints_native(t : T?; das_path, work_root, expected : string) {
+    t |> run("the program prints what the native build prints under interp, jit, exe and aot") @(t : T?) {
+        for (tier in ["interp", "jit", "exe", "aot"]) {
+            var out : string
+            let rc = run_tier(das_path, tier, path_join(work_root, tier), out, CONVERTED_MODULES)
+            t |> equal(rc, 0, "{tier}: {out}")
+            let lines = join([for (ln in split(out, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n")
+            t |> equal(lines, expected, tier)
+        }
+    }
+}
+
+[test]
+def test_pointer_index_address(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_pointer_index_address", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/pointer_index_address.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    t |> equal(native.output, "1 3 2 2\n4 10 6 10 4\n1\n")
+    let res <- convert("{FIXTURES}/pointer_index_address.c", path_join(work_root, "out"), "linux", "", "")
+    t |> equal(res.error, "")
+    let text = res.das_text
+    let das_path = res.das_path
+    t |> run("the address of a pointer's element is the pointer sum, whatever the pointee, a negative index included") @(t : T?) {
+        for (sum in ["var _t0 = v5 + 0", "var _t0 = w5 + 0", "var q : int? = p + 3", "*(p + k)", "*(q + -2)", "(rp + 1).y", "invoke(*(fp + 1), 5)", "*(pp[1] + 2)", "var e : int? = a + n"]) {
+            t |> equal(text |> contains(sum), true, sum)
+        }
+        t |> equal(text |> contains("addr(v5[0])"), false, text)
+    }
+    t |> run("an array's element keeps addr, and the address one past its end the decay plus the length") @(t : T?) {
+        for (kept in ["var p : int? = addr(a[0])", "var pp : int ?? = addr(rows[0])", "fixed_array<int?>(addr(m[0][0]), addr(m[1][0]))", "var end : int? = addr(a[0]) + 4"]) {
+            t |> equal(text |> contains(kept), true, kept)
+        }
+    }
+    prints_native(t, das_path, work_root, native.output)
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_address_of_deref(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_address_of_deref", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/address_of_deref.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    t |> equal(native.output, "1 2 7\n1\n1 5\n5 1\n1 1 1 2\n1 2\n")
+    let res <- convert("{FIXTURES}/address_of_deref.c", path_join(work_root, "out"), "linux", "", "")
+    t |> equal(res.error, "")
+    let text = res.das_text
+    let das_path = res.das_path
+    t |> run("`&*E` is `E` itself: a pointer, a call, a cast, a function pointer, a stepped pointer, a read pointer, an array's decay") @(t : T?) {
+        for (same in ["return p\n", "return address_of_deref__get()", "return reinterpret<r?>(q)", "return f\n", "var t : int? = _t0", "return *pp\n", "var first : int? = addr(a[0])"]) {
+            t |> equal(text |> contains(same), true, same)
+        }
+        t |> equal(text |> contains("addr(*"), false, text)
+    }
+    prints_native(t, das_path, work_root, native.output)
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_pointer_sum_order(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_pointer_sum_order", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/pointer_sum_order.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    t |> equal(native.output, "4 0 8 12 16\n4 8 4 8 20\n4 6\naddr-index 4: 1 2\nc-sum 4: 1 2\nc-sum-rev 4: 2 1\npost 2 2\nthree 1: 3 1 2\ndiff 0: 1 3\nint-add 4: 2 3\nsub-of-index 3: 3 2\n")
+    let res <- convert("{FIXTURES}/pointer_sum_order.c", path_join(work_root, "out"), "linux", "", "")
+    t |> equal(res.error, "")
+    let text = res.das_text
+    t |> run("a returned pointer sum is held in a variable first, which the interpreter's fast call of the body does not see through") @(t : T?) {
+        for (held in ["var _t0 = p + 1\n    return _t0\n", "var _t0 = p - 1\n    return _t0\n", "var _t0 = p + 3\n    return _t0\n"]) {
+            t |> equal(text |> contains(held), true, held)
+        }
+        t |> equal(text |> contains("return p + "), false, text)
+    }
+    t |> run("of two operands with an effect the left one is held first, a pointer's or an integer's") @(t : T?) {
+        for (held in ["var _t0 = pointer_sum_order__base()\n", "let _t2 = pointer_sum_order__idx()\n"]) {
+            t |> equal(text |> contains(held), true, held)
+        }
+        t |> equal(text |> contains("pointer_sum_order__base() + pointer_sum_order__idx()"), false, text)
+    }
+    prints_native(t, res.das_path, work_root, native.output)
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_pointer_operand_order(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_pointer_operand_order", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/pointer_operand_order.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    t |> equal(native.output, "addr-index 2\nret-addr-index 2\naddr-index-sub 1\naddr-index-neg 4\naddr-base 4\naddr-top-neg 5\nsum 2\nret-sum 2\nsum-base 4\nsum-rev 2\nsub 4\nret-sub 4\nsub-top 5\ndiff 4\ndiff-p -1\nlocal-left 2\nconst-left-rev 2\nlocal-right 2\n")
+    let res <- convert("{FIXTURES}/pointer_operand_order.c", path_join(work_root, "out"), "linux", "", "")
+    t |> equal(res.error, "")
+    let text = res.das_text
+    t |> run("of one operand with an effect and one that reads what it writes, C's left one is held first") @(t : T?) {
+        for (held in ["var _t0 = pointer_operand_order__p\n", " = pointer_operand_order__base()\n", " = pointer_operand_order__top()\n", " = pointer_operand_order__k\n"]) {
+            t |> equal(text |> contains(held), true, held)
+        }
+        t |> equal(text |> contains("pointer_operand_order__p + pointer_operand_order__step()"), false, text)
+        t |> equal(text |> contains("pointer_operand_order__base() + pointer_operand_order__k"), false, text)
+    }
+    t |> run("a local whose address is never taken and a constant stay in place") @(t : T?) {
+        for (kept in ["lp + pointer_operand_order__step()", "pointer_operand_order__base() + 1", "pointer_operand_order__base() + n"]) {
+            t |> equal(text |> contains(kept), true, kept)
+        }
+    }
+    prints_native(t, res.das_path, work_root, native.output)
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_pointer_operand_contexts(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_pointer_operand_contexts", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/pointer_operand_contexts.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    let contexts = "| cond0 16\n| land0 16\nbase idx | lor0 4\nbase idx elif | elif0 4\nbase idx | case0 4\n| ret0 -1\nbase idx | cond1 4\nbase idx | land1 4\n| lor1 16\nthen | elif1 16\none | case1 16\nbase idx | ret1 4\nstep [2] step [4] step [6] | while\n[1] step [2] step [4] step | for\nstep step | do 4\ng base idx | comma 4\nf base idx | decl 1 4\nbase idx | macro 4\n| static 3 4\n"
+    let siblings = "step step | arg-step 104\nkset base | arg-base 204\nkset base idx | arg-idx 204\nstep step | lib-args 1 4\nfirst base idx | binary 22\ng base idx | comma 0 4\nbase idx h | sum-h 5\nstep step | plus-step 13\nbase idx | offset 403\nbase idx | addr-k 304\ng | step-k 5\n"
+    let sites = "step | index 1\nstep | deref-sum 1\nstep | paren-index 2\nsetk | deref-rev 2\nstep | store 70 3\nstep | compound 2 3\nsetfp | callee 100\nsetfp | deref-callee 100\nseths | member-callee 100\nsettab | table-callee 100\nseta | array 50\nstep | local 1\n| plain 2 201\nbump | effect 1\n| typed y 1\n"
+    t |> equal(native.output, contexts + siblings + sites)
+    let res <- convert("{FIXTURES}/pointer_operand_contexts.c", path_join(work_root, "out"), "linux", "", "")
+    t |> equal(res.error, "")
+    let text = res.das_text
+    t |> run("an operand C evaluates before the held one is held ahead of it") @(t : T?) {
+        for (inline in ["show2(pointer_operand_contexts__step()", "show2(pointer_operand_contexts__kset()", "pointer_operand_contexts__first() +", "int64(pointer_operand_contexts__step()) +", "sum2(pointer_operand_contexts__g()"]) {
+            t |> equal(text |> contains(inline), false, inline)
+        }
+    }
+    t |> run("an operand nothing changes stays in place") @(t : T?) {
+        for (held in ["pointer_operand_contexts__pair2(_t", "pointer_operand_contexts__show_at(_t"]) {
+            t |> equal(text |> contains(held), false, held)
+        }
+        let format = "printf(cstr(\"| lib-args %d %d\\n\"), "
+        t |> equal(text |> contains(format), true, format)
+    }
+    t |> run("a subscript's base, a dereferenced sum's left operand and a callee are held ahead of what the later operand hoists") @(t : T?) {
+        for (inline in ["\"), pointer_operand_contexts__p[0])", "(pointer_operand_contexts__p + 0)[1]", "pointer_operand_contexts__p[0] = 70", "invoke(pointer_operand_contexts__fp, 0)", "invoke(pointer_operand_contexts__hs.fp, 0)", "invoke(pointer_operand_contexts__tab[0], 0)", "pointer_operand_contexts__pb.b[0] = "]) {
+            t |> equal(text |> contains(inline), false, inline)
+        }
+    }
+    t |> run("an array object, an unaddressed local and an operand nothing hoists after keep their spelling") @(t : T?) {
+        for (kept in ["pointer_operand_contexts__a[0])", "lp[0])", "pointer_operand_contexts__p[pointer_operand_contexts__k], invoke(pointer_operand_contexts__fp, pointer_operand_contexts__k)", "pointer_operand_contexts__p[pointer_operand_contexts__bump()]"]) {
+            t |> equal(text |> contains(kept), true, kept)
+        }
+    }
+    t |> run("without the sidecar's `strict_aliasing` a pointer field beside an integer field's step is held too") @(t : T?) {
+        t |> equal(text |> contains("pointer_operand_contexts__pb.b[_t"), false, text)
+    }
+    prints_native(t, res.das_path, work_root, native.output)
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_pointer_operand_typed_apart(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_pointer_operand_typed_apart", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/pointer_operand_contexts.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    let side = path_join(work_root, "pointer_operand_contexts.c2das")
+    fwrite(side, "\{\"strict_aliasing\": true\}\n")
+    let res <- convert("{FIXTURES}/pointer_operand_contexts.c", path_join(work_root, "out"), "linux", "", side)
+    t |> equal(res.error, "")
+    let text = res.das_text
+    t |> run("under the sidecar's `strict_aliasing: true` a pointer field beside an integer field's step keeps its place, a pointer field its own index assigns is held") @(t : T?) {
+        t |> equal(text |> contains("pointer_operand_contexts__pb.b[_t"), true, text)
+        t |> equal(text |> contains("pointer_operand_contexts__pb.b[0] = "), false, text)
+    }
+    prints_native(t, res.das_path, work_root, native.output)
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_pointed_array_address(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_pointed_array_address", dir_error)
+    t |> equal(dir_error, "")
+    let native = native_run(default_clang(), ["-w", "-O0"], "{FIXTURES}/pointed_array_address.c", path_join(work_root, "native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    t |> equal(native.output, "0 0 0\n1 1 1 5 11\n24 32 16 44\n16 14 6\n")
+    let res <- convert("{FIXTURES}/pointed_array_address.c", path_join(work_root, "out"), "linux", "", "")
+    t |> equal(res.error, "")
+    let text = res.das_text
+    t |> run("the address in an array a pointer points at, and its decay, are arithmetic on the pointer") @(t : T?) {
+        for (sum in ["var _t0 = reinterpret<int?>(p) + 0", "var _t0 = reinterpret<int?>(p + 0) + 0", "var q : int? = reinterpret<int?>(p)", "var _t0 = reinterpret<int?>(p + 1)\n", "var x : int? = reinterpret<int?>(p + 1) + 2"]) {
+            t |> equal(text |> contains(sum), true, sum)
+        }
+        t |> equal(text |> contains("addr((*p)"), false, text)
+        t |> equal(text |> contains("addr(p[0]"), false, text)
+    }
+    t |> run("an element read, an array object's element and sizeof keep their spellings") @(t : T?) {
+        for (kept in ["addr(m[2][3])", "(*p)[3] + p[2][1]", "typeinfo sizeof(type<int[4]>)"]) {
+            t |> equal(text |> contains(kept), true, kept)
+        }
+    }
+    prints_native(t, res.das_path, work_root, native.output)
+    rmdir_rec(work_root)
+}

@@ -582,15 +582,35 @@ def side_speed(das_path, refusal, work : string; module_dirs, args : array<strin
     return <- cells
 }
 
+// the command line of `p`'s native build by `clang` of the C files `sources` into `bin`
+def private native_build_argv(p : Project; clang : string; sources : array<string>; bin : string) : array<string> {
+    var argv <- [clang]
+    argv |> push_from(clang_args(p), p.native_flags, sources)
+    argv |> push_from(p.link_flags, ["-o", bin])
+    return <- argv
+}
+
+//! The native build of `p` as `native_build` runs it, shown in a README: the pinned clang named by
+//! `PATH_TO_LIBCLANG` (no folder of the machine), `p`'s native sources and every path relative to
+//! the project folder, the binary named after the project.
+def shown_native_build(p : Project) : string => replace(join(native_build_argv(p, "$PATH_TO_LIBCLANG/bin/clang", p.native_sources, p.name), " "), "{p.dir}/", "")
+
 //! The native build of `p`'s C files `sources` into `bin` by the pinned clang with the project's
 //! flags, `link_flags` after the files; "" when it built, else the compiler's first line.
 def native_build(p : Project; sources : array<string>; bin : string) : string {
-    var argv <- [default_clang()]
-    argv |> push_from(clang_args(p), p.native_flags, [for (s in sources); project_path(p, s)])
-    argv |> push_from(p.link_flags, ["-o", bin])
+    let argv <- native_build_argv(p, default_clang(), [for (s in sources); project_path(p, s)], bin)
     var out : string
     let rc = run_and_capture(argv, out, COMPARE_LIMITS.build)
     return rc == 0 ? "" : "clang exited {rc}: {first_line(out)}"
+}
+
+//! The native compiler a capture records: the first line of `default_clang`'s `--version` and its
+//! path, written `$PATH_TO_LIBCLANG/bin/clang` whenever that variable is set, so a capture names no
+//! folder of the machine, else as it was found; the path names the variable, not which compiler it holds.
+def native_compiler_of : tuple<version : string; path : string> {
+    let clang = default_clang()
+    let pinned = has_env_variable("PATH_TO_LIBCLANG") ? get_env_variable("PATH_TO_LIBCLANG") + "/bin/clang" : ""
+    return (version = first_line(captured([clang, "--version"])), path = clang == pinned ? "$PATH_TO_LIBCLANG/bin/clang" : clang)
 }
 
 // the file a `-include` of `p`'s clang arguments names, made absolute: found in the first of the
@@ -896,6 +916,7 @@ def project_entry(p : Project; bin, work_dir : string; samples : int; stamps : S
     }
     let ours_text = empty(ours_refusal) ? files_text(ours_files) : ""
     let rust_text = empty(rust_refusal) ? files_text(rust_files) : ""
+    let compiler = native_compiler_of()
     var functions <- [for (name in p.functions); JV({"key" => JV(p.name), "name" => JV(name), "ours" => JV(function_text(ours_text, name, "ours")), "rust" => JV(function_text(rust_text, name, "rust"))})]
     var entry <- {
         "rust_commit" => JV(stamps.rust_commit),
@@ -909,7 +930,8 @@ def project_entry(p : Project; bin, work_dir : string; samples : int; stamps : S
         "pinned_core" => JV(pinned_core()),
         "lanes" => JV(DAS_LANES),
         "native" => verdict_json(native, back),
-        "native_compiler" => JV(first_line(captured([default_clang(), "--version"]))),
+        "native_compiler" => JV(compiler.version),
+        "native_compiler_path" => JV(compiler.path),
         "address_cap" => JV(cap_in_force(address_space, address_cap_of(fexist("/proc/self/limits") ? fread("/proc/self/limits") : ""))),
         "ours" => JV({"error" => JV(ours_refusal), "lanes" => lanes_json(ours_lanes, back), "defines" => JV(p.ours_defines)}),
         "rust" => JV({"error" => JV(rust_refusal), "lanes" => lanes_json(rust_lanes, back)}),

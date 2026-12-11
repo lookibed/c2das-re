@@ -16,7 +16,11 @@ require ../speed_from_record.das
 //! the fixture record, a sealed record of two programs: `lua` and `doom`, published as `puredoom`
 let FIXTURE = "fixture-51b8e38e"
 let FIXTURE_DIR = "ports/tests/fixtures/fixture-51b8e38e"
-let RECORD_FILES <- ["plan.json", "env.json", "summary.json", "raw/samples.jsonl", "MANIFEST.sha256"]
+//! an earlier sealed record's native build logs, cut from ports-2026-12-pia-db6cc23f's: Lua's names
+//! its compiler (the plan's `clang --version | head -1`), PureDOOM's and binjgb's do not
+let EARLIER_DIR = "ports/tests/fixtures/earlier-db6cc23f"
+let OLD_CLANG = "Ubuntu clang version 18.1.8 (++20240731024944+3b5b5c1ec4a3-1~exp1~20240731145000.144)"
+let RECORD_FILES <- ["plan.json", "env.json", "summary.json", "raw/samples.jsonl", "prep/build-lua-native-1.log", "prep/build-doom-native-1.log", "MANIFEST.sha256"]
 
 let KNOBS = "\{\n    \"knobs\": \{\n        \"loops\": \{\"value\": \"range\", \"reason\": \"the JIT\", \"numbers\": \"\"\}\n    \},\n"
 let OLD_SPEED = "\"over\": \"old\", \"commit\": \"abc\", \"date\": \"2026-11-18\", \"box\": \"PC\", \"command\": \"old run\", \"quiet\": true"
@@ -29,6 +33,7 @@ def private record_copy(t : T?; reseal : bool; edit : block<(file : string; var 
     t |> equal(error, "")
     let dir = path_join(root, FIXTURE)
     mkdir_rec(path_join(dir, "raw"))
+    mkdir_rec(path_join(dir, "prep"))
     for (file in RECORD_FILES) {
         var text = fread(path_join(FIXTURE_DIR, file))
         invoke(edit, file, text)
@@ -131,7 +136,13 @@ def test_rewrites_speed(t : T?) {
         near(t, doom.x_native?["jit"] ?? 0.0lf, 1.25lf, "puredoom readable jit, a section put in")
         t |> equal(doom.over, "the wall time of each run over the native build's (arm `doom-native`), median of 5 runs (interp 3), on the workload doom-demo1")
         t |> equal(doom.noise, 0.0lf)
+        // lua's native build log holds the native-compiler check's line, doom's (an older record's) does not
+        t |> equal(fast.native_compiler, "clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a3451d81e72ac174dcb5aa28b59d1)")
+        t |> equal(readable.native_compiler, fast.native_compiler)
+        t |> equal(doom.native_compiler, "")
         let after <- texts_of(variants)
+        t |> success(find(after?["lua.fast.json"] ?? "", "\"native_compiler\": \"clang version 22.1.8 ") >= 0, after?["lua.fast.json"] ?? "")
+        t |> success(find(after?["puredoom.fast.json"] ?? "", "native_compiler") < 0, after?["puredoom.fast.json"] ?? "")
         t |> equal(after?["quakegeneric.fast.json"] ?? "", before?["quakegeneric.fast.json"] ?? "")
         for (name in ["lua.fast.json", "lua.readable.json", "puredoom.fast.json"]) {
             t |> success(starts_with(after?[name] ?? "", KNOBS), "{name} keeps its knobs")
@@ -214,8 +225,104 @@ def test_record_source_line(t : T?) {
     t |> run("a speed section from a record names the record, the native twin and the placement relinks") @(t : T?) {
         var s = SpeedResult(over = "the work time", commit = "0123456789abcdef", date = "2026-12-08", box = "PC", command = "bench-ab run x", record = FIXTURE, noise = 1.003lf)
         s.placement["aot"] <- [1.113lf, 1.194lf]
-        t |> equal(speed_source("fast", s), "- `fast/` speed: bench-ab record `{FIXTURE}`, the work time, at c2das-re `0123456789ab` (2026-12-08) on PC, `bench-ab run x`, an exclusive run on a quiet machine. In the same run the native build against itself measured 1.003 x native. AOT: the same compiled code, relinked with only the placement of its code changed, ran at 1.11 and 1.19 x native in the same run.")
+        t |> equal(speed_source("fast", s, s.commit), "- `fast/` speed: bench-ab record `{FIXTURE}`, the work time, at c2das-re `0123456789ab` (2026-12-08) on PC, `bench-ab run x`, an exclusive run on a quiet machine. In the same run the native build against itself measured 1.003 x native. AOT: the same compiled code, relinked with only the placement of its code changed, ran at 1.11 and 1.19 x native in the same run.")
         s.record = ""
-        t |> equal(speed_source("fast", s), "- `fast/` speed: its search, the work time, at c2das-re `0123456789ab` (2026-12-08) on PC, `bench-ab run x`, an exclusive run on a quiet machine.")
+        t |> equal(speed_source("fast", s, s.commit), "- `fast/` speed: its search, the work time, at c2das-re `0123456789ab` (2026-12-08) on PC, `bench-ab run x`, an exclusive run on a quiet machine.")
+    }
+}
+
+[test]
+def test_earlier_record(t : T?) {
+    t |> run("an old-style build log proves the compiler it printed; a log that prints none proves nothing") @(t : T?) {
+        t |> equal(proven_compiler(EARLIER_DIR, "lua-native"), OLD_CLANG)
+        t |> equal(proven_compiler(EARLIER_DIR, "binjgb-native"), "")
+        t |> equal(proven_compiler(EARLIER_DIR, "doom-native"), "")
+        t |> equal(proven_compiler(FIXTURE_DIR, "lua-native"), "clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a3451d81e72ac174dcb5aa28b59d1)")
+    }
+    t |> run("--earlier-record writes the earlier compiler only where it is proven, differs and the replaced cells are that record's") @(t : T?) {
+        let record = record_copy(t, false) $(file; var text) {
+            pass
+        }
+        for (earlier in [EARLIER_DIR, EARLIER_DIR + "/"]) {
+            let variants = variants_copy(t, "")
+            with_old_record(variants, "lua.fast.json", "earlier-db6cc23f")
+            with_old_record(variants, "lua.readable.json", "ports-2026-11-other-0123abcd")
+            var inscope report : array<string>
+            var error : string
+            speed_from_record(record, variants, report, error, earlier)
+            t |> equal(error, "")
+            let fast = speed_of(t, variants, "lua.fast.json")
+            t |> equal(fast.native_compiler_before, OLD_CLANG, earlier)
+            t |> equal(fast.native_record_before, "earlier-db6cc23f", earlier)
+            // lua.readable's replaced cells came from another record: no clause about them
+            let readable = speed_of(t, variants, "lua.readable.json")
+            t |> equal(readable.native_compiler_before, "")
+            t |> equal(readable.native_record_before, "")
+            t |> success(find(fread(path_join(variants, "lua.readable.json")), "_before") < 0, "lua.readable.json")
+            let doom = speed_of(t, variants, "puredoom.readable.json")
+            t |> equal(doom.native_compiler_before, "")
+            t |> equal(doom.native_record_before, "")
+        }
+        // replaced cells from no record at all (a search's): no clause
+        let unnamed = variants_copy(t, "")
+        var report : array<string>
+        var error : string
+        speed_from_record(record, unnamed, report, error, EARLIER_DIR)
+        t |> equal(error, "")
+        t |> equal(speed_of(t, unnamed, "lua.fast.json").native_compiler_before, "")
+        // the record as its own earlier record: the same compiler, nothing written
+        let again = variants_copy(t, "")
+        with_old_record(again, "lua.fast.json", FIXTURE)
+        speed_from_record(record, again, report, error, FIXTURE_DIR)
+        t |> equal(error, "")
+        t |> equal(speed_of(t, again, "lua.fast.json").native_compiler_before, "")
+    }
+    t |> run("an earlier record whose clang line ends in a carriage return names the same compiler: nothing written") @(t : T?) {
+        let record = record_copy(t, false) $(file; var text) {
+            pass
+        }
+        let earlier = sealed_log_record(t, "earlier-crlf", "lua-native", "clang version 22.1.8\r\nbuilt\r\n")
+        let variants = variants_copy(t, "")
+        with_old_record(variants, "lua.fast.json", "earlier-crlf")
+        var report : array<string>
+        var error : string
+        speed_from_record(record, variants, report, error, earlier)
+        t |> equal(error, "")
+        t |> equal(speed_of(t, variants, "lua.fast.json").native_compiler_before, "")
+    }
+}
+
+// `name` in `dir` with its old speed section naming the bench-ab record `old_record`
+def private with_old_record(dir, name, old_record : string) {
+    let path = path_join(dir, name)
+    fwrite(path, replace(fread(path), "\"quiet\": true", "\"quiet\": true, \"record\": \"{old_record}\""))
+}
+
+// a scratch sealed record `name` holding only the build log `prep/build-<arm>-1.log` of text `log`; its path
+def private sealed_log_record(t : T?; name, arm, log : string) : string {
+    var error : string
+    let root = create_temp_directory("c2das_speed_earlier", error)
+    t |> equal(error, "")
+    let dir = path_join(root, name)
+    mkdir_rec(path_join(dir, "prep"))
+    let rel = "prep/build-{arm}-1.log"
+    fwrite(path_join(dir, rel), log)
+    fwrite(path_join(dir, "MANIFEST.sha256"), "{sha256_file_hex(path_join(dir, rel))}  {rel}\n")
+    return dir
+}
+
+[test]
+def test_proof_lines(t : T?) {
+    t |> run("only a clang --version first line proves a compiler: `clang version`, `Ubuntu clang version`, alone or after the check's OK") @(t : T?) {
+        for (line in ["clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a)", "Ubuntu clang version 18.1.8 (++20240731024944)"]) {
+            t |> equal(proven_compiler(sealed_log_record(t, "r", "a-native", "{line}\n"), "a-native"), line)
+            t |> equal(proven_compiler(sealed_log_record(t, "r", "a-native", "native-clang: OK {line}\n"), "a-native"), line)
+        }
+        t |> equal(proven_compiler(sealed_log_record(t, "r", "a-native", "clang version 22.1.8\r\n"), "a-native"), "clang version 22.1.8")
+    }
+    t |> run("a line that only mentions a clang version proves nothing") @(t : T?) {
+        for (line in ["warning: clang version 22.1.8 required", "ccache: clang version 22.1.8", "FAIL: clang version 18.1.8 (x)", "native-clang: FAIL /w/x: built by clang version 18.1.8", "native-clang: FAIL clang version 18.1.8 (x)", "Apple clang version 15.0.0 (clang-1500)"]) {
+            t |> equal(proven_compiler(sealed_log_record(t, "r", "a-native", "{line}\n"), "a-native"), "", line)
+        }
     }
 }

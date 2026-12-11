@@ -215,7 +215,8 @@ def test_null_pointer_operands(t : T?) {
     var text : string
     check_fixture(t, "p9_null_pointer_operands", text)
     has_text(t, text, "int64(intptr(default<int?> + 1))")
-    has_text(t, text, "int64(intptr(addr(default<int16?>[5])))")
+    has_text(t, text, "int64(intptr(default<int16?> + 5))")
+    has_text(t, text, "int64(intptr(default<int?> + 2))")
     rmdir_rec(work_root)
 }
 
@@ -1208,6 +1209,15 @@ def p6_pointer_fixtures(t : T?) {
         // `offsetof` of a marshal record is clang's offset, of a natural one das's
         has_text(t, text, "int(uint64(typeinfo offsetof < n > (type<data_t>))), int(uint64(1)),\n            int(uint64(5))")
     }
+    t |> run("the offset idiom by difference `(char *)&((T *)0)->f - (char *)0` is the offsets' difference, folded in a static initializer as clang folds it") @(t : T?) {
+        var text : string
+        check_fixture(t, "p6_null_offset_difference", text)
+        has_text(t, text, "var private p6_null_offset_difference__by_null : int64 = int64(int64(typeinfo offsetof < f > (type<S>)) - 0l)")
+        has_text(t, text, "var private p6_null_offset_difference__by_member : int64 = int64(int64(typeinfo offsetof < f > (type<S>)) - int64(typeinfo offsetof < a > (type<S>)))")
+        has_text(t, text, "let n : int64 = int64(int64(int64(typeinfo offsetof < nest > (type<S>)) + int64(typeinfo offsetof < y > (type<_c_in>))) - 0l)")
+        // two elements of an `int` array differ in elements, the bytes over the pointee's size
+        has_text(t, text, "- int64(int64(typeinfo offsetof < arr > (type<S>)) + 1l * int64(typeinfo sizeof(type<int>)))) / 4l)")
+    }
     t |> run("a member of a null pointer constant outside the offset idiom is refused, named") @(t : T?) {
         let rec = "typedef struct \{ int a; char c; char *p; \} rec_t;\n"
         let needle = "a member of a null pointer constant (`((T *)0)->f`) is lowered only as the offset idiom"
@@ -1602,8 +1612,9 @@ def p9_function_pointer_fixtures(t : T?) {
         has_text(t, text, "var p : int? = addr(cells[0])")
         has_text(t, text, "var choose : function<(a0 : int; a1 : int) : function<(a0 : int; a1 : int) : int>> = @@p7_declarator_groups__pick")
         has_text(t, text, "var _c_table : function<(a0 : int) : function<(a0 : int; a1 : int) : int>> [2]")
-        has_text(t, text, "    let _t1 = p7_declarator_groups__pick(1, 1)\n    let _t2 = invoke(_c_table[1], 0)\n")
-        has_text(t, text, "invoke(_t1, 3, 4), invoke(_t2, 9, 4))")
+        // C calls the first returned pointer before it calls the table's entry (`pick add get sub`)
+        has_text(t, text, "    let _t2 = p7_declarator_groups__pick(1, 1)\n    let _t4 = invoke(_t2, 3, 4)\n    let _t3 = invoke(_c_table[1], 0)\n")
+        has_text(t, text, "printf(cstr(\"%d %d\\n\"), _t4, invoke(_t3, 9, 4))")
         has_text(t, text, "def private p7_declarator_groups__row0 : int[3]? \{")
         has_text(t, text, "var row_of : function<() : int[3]?> = @@p7_declarator_groups__row1")
         has_text(t, text, "var row_table : function<() : int[3]?>[2] = fixed_array(@@p7_declarator_groups__row0, @@p7_declarator_groups__row1)")
@@ -4024,8 +4035,8 @@ def p9_ptr_step_fixtures(t : T?) {
         has_text(t, text, "    let b : int = *(r - 1) + **pp\n")
         has_text(t, text, "(*row)[2])\n")
         has_text(t, text, "        dst++\n        var _t2 = src\n        src++\n        *_t1 = *_t2\n")
-        // a decayed dereference parenthesizes it under the index
-        has_text(t, text, "addr((*(addr(p9_ptr_steps__rows[1]) + -(1)))[0])")
+        // the decay of a dereferenced row is the row pointer itself, no element read
+        has_text(t, text, "int(crt::strlen(reinterpret<uint8?>(addr(p9_ptr_steps__rows[1]) + -(1))))")
         t |> equal(text |> find("deref(") < 0, true, text)
     }
 }
