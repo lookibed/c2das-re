@@ -165,6 +165,34 @@ def c_kind_redefinition(name : string) : string => "redefinition of '{name}' as 
 def c_parameter_redefinition(p : CParser; t : int) : string =>
     t >= 0 && bound_here(p, p.unit.toks[t].sym) ? "redefinition of parameter '{c_spelling(p.unit, t)}'" : ""
 
+//! The first token of each class of a prototype parameter's specifier words clang refuses (`words`: a storage
+//! class other than `register`, `_Thread_local`, `inline`, `_Noreturn`; -1 for none) with word token `t` of
+//! kind `k` added.
+[arch(at="ARCHITECTURE_PARSER.md#c-declarations")]
+def c_parameter_words_add(words : int4; k, t : int) : int4 {
+    var w = words
+    if (k >= int(CTok.TYPEDEF) && k <= int(CTok.AUTO) && w.x < 0) {
+        w.x = t
+    } elif (k == int(CTok.THREAD_LOCAL) && w.y < 0) {
+        w.y = t
+    } elif (k == int(CTok.INLINE) && w.z < 0) {
+        w.z = t
+    } elif (k == int(CTok.NORETURN) && w.w < 0) {
+        w.w = t
+    }
+    return w
+}
+
+//! The word of `words` (`c_parameter_words_add`) clang refuses once the parameter's declarator is read
+//! (Sema's ActOnParamDeclarator checks the storage class, then `_Thread_local`, then `inline`, then
+//! `_Noreturn`); -1 for none.
+def c_parameter_words_first(words : int4) : int =>
+    words.x >= 0 ? words.x : words.y >= 0 ? words.y : words.z >= 0 ? words.z : words.w
+
+//! the repo's error at a parameter's refused specifier word `t` (`c_parameter_words_first`)
+def c_parameter_word_text(p : CParser; t : int) : string =>
+    "expected 'register' as a parameter's storage class, got '{c_spelling(p.unit, t)}'"
+
 //! clang's redefinition error of identifier-list name `sym` where the list from node `head` names it
 //! already; "" for none.
 def c_identifier_list_redefinition(var p : CParser; head, sym : int) : string {
@@ -930,6 +958,7 @@ def private with_specifier(set, k : int) : int {
 enum CSpecifiers {
     TYPE_NAME
     PARAMETER
+    OLD_STYLE   //!< an old-style declaration list's: a storage class other than `register` refused where it stands
     DECLARATION
 }
 
@@ -961,10 +990,10 @@ def private specifiers(var p : CParser; place : CSpecifiers; var typed : bool&) 
         continue if (pass_pragmas(p, CFpPlace.none, false, false))
         let k = kind(p)
         let is_storage = k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)
-        if (is_storage && place == CSpecifiers.PARAMETER && k != int(CTok.REGISTER)) {
+        if (is_storage && place == CSpecifiers.OLD_STYLE && k != int(CTok.REGISTER)) {
             fail(p, "'register' as a parameter's storage class")
             break
-        } elif (is_storage && place == CSpecifiers.DECLARATION && k <= int(CTok.THREAD_LOCAL)) {
+        } elif (is_storage && place != CSpecifiers.TYPE_NAME && k <= int(CTok.THREAD_LOCAL)) {
             storage = with_storage(storage, k)
             if (storage < 0) {
                 fail(p, "a storage class that combines with those before it")
@@ -1206,6 +1235,7 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
                 fail(p, "a parameter declaration", MISSING_PARAM)
                 break
             } elif (!typed && kind(p) == int(CTok.UNKNOWN)) {
+                refuse_parameter_word(p, specs)
                 missing_parameter(p, at, specs)
                 break
             } elif (!typed && kind(p) == int(CTok.IDENTIFIER) && !continues_declarator(kind_at(p, 1))) {
@@ -1218,6 +1248,7 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
                 break
             }
             let attrs = attributes(p)
+            refuse_parameter_word(p, specs)
             redefined(p, d, typed ? c_parameter_redefinition(p, c_declarator_name_tok(p.ast, d)) : "")
             c_declare(p, c_declarator_name(p.ast, d), CBinding.ORDINARY)
             break if (!typed && untyped_parameter(p, d))
@@ -2088,6 +2119,24 @@ def private missing_parameter(var p : CParser; at, specs : int) {
     }
 }
 
+// the error at a prototype parameter's refused specifier word in its specifier list from node `specs`
+// (`c_parameter_words_first`), raised once its declarator is read unless the parse has failed before
+def private refuse_parameter_word(var p : CParser; specs : int) {
+    return if (p.failed)
+    var words = int4(-1, -1, -1, -1)
+    var at = specs
+    while (at >= 0) {
+        if (p.ast.nodes[at].kind == CNode.SPEC_KEYWORD) {
+            words = c_parameter_words_add(words, p.ast.nodes[at].op, p.ast.nodes[at].tok)
+        }
+        at = p.ast.nodes[at].next
+    }
+    let t = c_parameter_words_first(words)
+    return if (t < 0)
+    failure(p, t, "{c_where(p.unit, t)}: {c_parameter_word_text(p, t)}")
+    p.pos = p.last
+}
+
 def private untyped_parameter(var p : CParser; d : int) : bool {
     return false if (p.failed)
     let at = c_declarator_place(p.ast, d, p.pos)
@@ -2315,7 +2364,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
     }
     let specs_at = p.pos
     var typed = false
-    let specs = specifiers(p, place == CPlace.OLD_STYLE ? CSpecifiers.PARAMETER : CSpecifiers.DECLARATION, typed)
+    let specs = specifiers(p, place == CPlace.OLD_STYLE ? CSpecifiers.OLD_STYLE : CSpecifiers.DECLARATION, typed)
     if (specs < 0) {
         fail(p, "a declaration", "expected identifier or '('")
         return -1

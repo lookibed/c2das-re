@@ -1307,9 +1307,15 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return c_lr_append(p.lexer.cp, l, n)
     }
     rule("param", "specs") <| $(s : int4) : int {
+        if (!c_lr_param_words(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         return c_lr_node(p.lexer.cp, CNode.PARAM, c_lr_pack_start(p.lexer.cp, s.w, 0), 0, s.x, -1, -1)
     }
     rule("param", "specs pdecl") <| $(s : int4; d : int) : int {
+        if (!c_lr_param_words(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         if (!c_lr_param_redeclared(p.lexer, d)) {
             bison_refuse(p, p.lexer.cp.err)
         }
@@ -1321,6 +1327,9 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return c_lr_node(p.lexer.cp, CNode.PARAM, c_lr_pack_start(p.lexer.cp, s.w, 0), 0, s.x, d, -1)
     }
     rule("param", "specs pdecl attrs") <| $(s : int4; d : int; a : int2) : int {
+        if (!c_lr_param_words(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         if (!c_lr_param_redeclared(p.lexer, d)) {
             bison_refuse(p, p.lexer.cp.err)
         }
@@ -1333,40 +1342,64 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     }
     rule("untyped_phead", "nots %prec UNTYPED") <| $(s : int4) => s
     rule("param", "untyped_phead") <| $(s : int4) : int {
+        if (!c_lr_param_words(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         c_lr_missing_param(p.lexer, s)
         bison_refuse(p, p.lexer.cp.err)
         return -1
     }
     rule("param", "untyped_phead pdecl") <| $(s : int4; d : int) : int {
+        if (!c_lr_param_words(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         c_lr_untyped_param(p.lexer, d)
         bison_refuse(p, p.lexer.cp.err)
         return -1
     }
     rule("param", "untyped_phead pdecl attrs") <| $(s : int4; d : int; a : int2) : int {
+        if (!c_lr_param_words(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         c_lr_untyped_param(p.lexer, d)
         bison_refuse(p, p.lexer.cp.err)
         return -1
     }
     rule("untyped_phead_na", "nots_na %prec UNTYPED") <| $(s : int4) => s
     rule("param_na", "untyped_phead_na") <| $(s : int4) : int {
+        if (!c_lr_param_words(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         c_lr_untyped_param(p.lexer, -1)
         bison_refuse(p, p.lexer.cp.err)
         return -1
     }
     rule("param_na", "untyped_phead_na pdecl") <| $(s : int4; d : int) : int {
+        if (!c_lr_param_words(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         c_lr_untyped_param(p.lexer, d)
         bison_refuse(p, p.lexer.cp.err)
         return -1
     }
     rule("param_na", "untyped_phead_na pdecl attrs") <| $(s : int4; d : int; a : int2) : int {
+        if (!c_lr_param_words(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         c_lr_untyped_param(p.lexer, d)
         bison_refuse(p, p.lexer.cp.err)
         return -1
     }
     rule("param_na", "specs_na") <| $(s : int4) : int {
+        if (!c_lr_param_words(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         return c_lr_node(p.lexer.cp, CNode.PARAM, c_lr_pack_start(p.lexer.cp, s.w, 0), 0, s.x, -1, -1)
     }
     rule("param_na", "specs_na pdecl") <| $(s : int4; d : int) : int {
+        if (!c_lr_param_words(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         if (!c_lr_param_redeclared(p.lexer, d)) {
             bison_refuse(p, p.lexer.cp.err)
         }
@@ -1378,6 +1411,9 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         return c_lr_node(p.lexer.cp, CNode.PARAM, c_lr_pack_start(p.lexer.cp, s.w, 0), 0, s.x, d, -1)
     }
     rule("param_na", "specs_na pdecl attrs") <| $(s : int4; d : int; a : int2) : int {
+        if (!c_lr_param_words(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
         if (!c_lr_param_redeclared(p.lexer, d)) {
             bison_refuse(p, p.lexer.cp.err)
         }

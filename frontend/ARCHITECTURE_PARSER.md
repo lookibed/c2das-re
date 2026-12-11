@@ -210,11 +210,11 @@ flag is 1 after one), the declaration specifiers, then the init-declarators. `_S
 a condition and an optional message is a declaration of its own. A declaration may declare
 nothing (`int;`), as clang takes it.
 
-The specifiers of a declaration take storage classes and function specifiers. C11 6.7.1p2 allows
-one storage class, and `_Thread_local` (`__thread`) beside `static` or `extern` only; a storage
-class that breaks that rule is `expected a storage class that combines with those before it` at its
-token. A repeated one stays, as clang takes it with a warning. The type specifiers follow
-section 17; a declaration with no type specifier is read as above.
+The specifiers of a declaration take storage classes and function specifiers. C11 6.7.1p2 allows one storage class, and `_Thread_local` (`__thread`) beside `static` or `extern` only; a storage class that breaks that rule is
+`expected a storage class that combines with those before it` at its token. A repeated one stays, as clang takes it with a warning. The type specifiers follow section 17; a declaration with no type specifier is read as above.
+A prototype parameter's specifiers combine by the same rule; its storage class other than `register`, `_Thread_local`, `inline` and `_Noreturn` are refused once its declarator and attributes are read, before its redefinition
+check and the token after it, in that order of classes, each at its first word (`c_parameter_words_first`), as clang's Sema does, so an error in a later specifier or inside the declarator comes first. An old-style declaration
+list refuses such a word where it stands.
 
 An init-declarator is a named declarator, a GNU asm label `__asm__("name")` of ordinary or raw string
 literals (a wide or Unicode one clang's error, `ARCHITECTURE_STATEMENTS.md`), then attributes; the

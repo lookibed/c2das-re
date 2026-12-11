@@ -777,6 +777,54 @@ def test_lr_decl_static_assert_rows(t : T?) {
     clang_rows(t, STATIC_ASSERT_ROWS)
 }
 
+// a storage class or function specifier in a declarator group or a parameter: a named declarator's `(` groups,
+// where clang's `expected identifier or '('` is `expected a declarator`; a parameter's or type name's `(` before a
+// specifier word opens a parameter list, whose parameter clang refuses a word in once its declarator is read - after
+// the specifiers' own errors and the declarator's, before the token after it (`c_parameter_words_first`)
+let private PARAMETER_WORD_ROWS = fixed_array(
+    ("int (static x);", "1:6: expected identifier or '('", "error: t.c:1:6: expected a declarator, got 'static'"),
+    ("int (typedef T);", "1:6: expected identifier or '('", "error: t.c:1:6: expected a declarator, got 'typedef'"),
+    ("int (extern a), b;", "1:6: expected identifier or '('", "error: t.c:1:6: expected a declarator, got 'extern'"),
+    ("int (register r);", "1:6: expected identifier or '('", "error: t.c:1:6: expected a declarator, got 'register'"),
+    ("int (_Thread_local t);", "1:6: expected identifier or '('", "error: t.c:1:6: expected a declarator, got '_Thread_local'"),
+    ("int (inline f)(void);", "1:6: expected identifier or '('", "error: t.c:1:6: expected a declarator, got 'inline'"),
+    ("int (*(static p));", "1:8: expected identifier or '('", "error: t.c:1:8: expected a declarator, got 'static'"),
+    ("struct S \{ int (static m); \};", "1:17: expected member name or ';' after declaration specifiers", "error: t.c:1:17: expected a declarator, got 'static'"),
+    ("void f(int (extern a));", "1:13: invalid storage class specifier in function declarator", "error: t.c:1:13: expected 'register' as a parameter's storage class, got 'extern'"),
+    ("void f(int (inline a));", "1:13: 'inline' can only appear on functions", "error: t.c:1:13: expected 'register' as a parameter's storage class, got 'inline'"),
+    ("void f(int (_Thread_local a));", "1:13: '_Thread_local' is only allowed on variable declarations", "error: t.c:1:13: expected 'register' as a parameter's storage class, got '_Thread_local'"),
+    ("void f(int (register a));", "1:22: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:22: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("void f(int (*(register a)));", "1:24: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:24: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int n = (int (static))0;", "1:15: invalid storage class specifier in function declarator", "error: t.c:1:15: expected 'register' as a parameter's storage class, got 'static'"),
+    ("int n = sizeof(int (static));", "1:21: invalid storage class specifier in function declarator", "error: t.c:1:21: expected 'register' as a parameter's storage class, got 'static'"),
+    ("void f(int (static register a));", "1:20: cannot combine with previous 'static' declaration specifier", "error: t.c:1:20: expected a storage class that combines with those before it, got 'register'"),
+    ("void f(int (inline static a));", "1:20: invalid storage class specifier in function declarator", "error: t.c:1:20: expected 'register' as a parameter's storage class, got 'static'"),
+    ("int n = sizeof(int (static register));", "1:28: cannot combine with previous 'static' declaration specifier", "error: t.c:1:28: expected a storage class that combines with those before it, got 'register'"),
+    ("void f(int (static @));", "1:13: invalid storage class specifier in function declarator", "error: t.c:1:13: expected 'register' as a parameter's storage class, got 'static'"),
+    ("void f(static register int x);", "1:15: cannot combine with previous 'static' declaration specifier", "error: t.c:1:15: expected a storage class that combines with those before it, got 'register'"),
+    ("void f(static int int x);", "1:19: cannot combine with previous 'int' declaration specifier", "error: t.c:1:19: expected a type specifier that combines with those before it, got 'int'"),
+    ("void f(static int [3);", "1:21: expected ']'", "error: t.c:1:21: expected ']', got ')'"),
+    ("void f(inline int [);", "1:20: expected expression", "error: t.c:1:20: expected an expression, got ')'"),
+    ("void f(static int (*)(extern int y));", "1:23: invalid storage class specifier in function declarator", "error: t.c:1:23: expected 'register' as a parameter's storage class, got 'extern'"),
+    ("void f(inline static int x);", "1:15: invalid storage class specifier in function declarator", "error: t.c:1:15: expected 'register' as a parameter's storage class, got 'static'"),
+    ("void f(_Thread_local static int x);", "1:22: invalid storage class specifier in function declarator", "error: t.c:1:22: expected 'register' as a parameter's storage class, got 'static'"),
+    ("void f(inline _Thread_local int x);", "1:15: '_Thread_local' is only allowed on variable declarations", "error: t.c:1:15: expected 'register' as a parameter's storage class, got '_Thread_local'"),
+    ("void f(_Noreturn inline int x);", "1:18: 'inline' can only appear on functions", "error: t.c:1:18: expected 'register' as a parameter's storage class, got 'inline'"),
+    ("void f(static int x @);", "1:8: invalid storage class specifier in function declarator", "error: t.c:1:8: expected 'register' as a parameter's storage class, got 'static'"),
+    ("void f(static int x y);", "1:8: invalid storage class specifier in function declarator", "error: t.c:1:8: expected 'register' as a parameter's storage class, got 'static'"),
+    ("void f(static int x = 1);", "1:8: invalid storage class specifier in function declarator", "error: t.c:1:8: expected 'register' as a parameter's storage class, got 'static'"),
+    ("void f(static @);", "1:8: invalid storage class specifier in function declarator", "error: t.c:1:8: expected 'register' as a parameter's storage class, got 'static'"),
+    ("void f(static const @);", "1:8: invalid storage class specifier in function declarator", "error: t.c:1:8: expected 'register' as a parameter's storage class, got 'static'"),
+    ("void f(static __attribute__((unused)) @);", "1:8: invalid storage class specifier in function declarator", "error: t.c:1:8: expected 'register' as a parameter's storage class, got 'static'"),
+    ("void f(static x);", "1:8: invalid storage class specifier in function declarator", "error: t.c:1:8: expected 'register' as a parameter's storage class, got 'static'"),
+    ("void f(register register int x);", "accepted", ""),
+    ("void f(register int x);", "accepted", ""))
+
+[test(description = "a storage class or function specifier in a declarator group or a parameter: a group refuses it as a declarator, a parameter list's parameter refuses it once its declarator is read: both parsers' answer, each row with clang's")]
+def test_lr_decl_parameter_word_rows(t : T?) {
+    clang_rows(t, PARAMETER_WORD_ROWS)
+}
+
 [test(description = "a parameter after an abstract `()` or `(*)` declarator is read in the parameter list: both parsers' answer, each row with clang's")]
 def test_lr_decl_closed_bracket_rows(t : T?) {
     clang_rows(t, CLOSED_BRACKET_ROWS)
