@@ -105,8 +105,9 @@ and a record store its target's operands first (`hold_right`). The operands are 
 or steps to find its object (a pointer, an index, an array object's own operands), never the target
 variable itself, which das reads after the right side. When the right side acts and an operand's order
 against it shows (`store_order_shows`: the right side's effects may change the operand, or the
-operand's effects what the right side reads; a never-addressed local's read, step or assignment, a
-`[c_macro]` def's parameter and two loads of one volatile object do not show), a scalar store holds its right side in a temporary ahead of
+operand's effects what the right side reads; a never-addressed local's read, step or assignment and two
+loads of one volatile object do not show; in a `[c_macro]` def an argument's copy is the site's argument
+as written, judged per site), a scalar store holds its right side in a temporary ahead of
 the target's pins and hoists, through a bit-field setter, a volatile store and a marshal field writer
 alike, and a record store pins that operand ahead of the right side's hoists, the stored record read
 back through the pin (`converter/tests/fixtures/pointer_subscript_store.c`,

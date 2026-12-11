@@ -4,7 +4,7 @@
 /* A store whose target's address needs only a never-addressed local or parameter holds nothing,
    whatever the right side calls or reads; one whose target loads a pointer or an index from memory
    the call may change, or names an addressed local, holds the call first, as clang runs it. A
-   function-like macro's `[c_macro]` def spells its parameter as a local of its own */
+   function-like macro's `[c_macro]` def pastes each site's argument as written */
 struct A { int b; };
 struct P { int f; struct A a; int arr[4]; int n; };
 struct Q { struct P *p; };
