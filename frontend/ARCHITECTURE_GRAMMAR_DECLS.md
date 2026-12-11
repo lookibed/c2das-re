@@ -140,7 +140,7 @@ parameter's action, `c_lr_param_bound`) and the entry closes the
 open scopes innermost first the same way (`c_lr_close_scopes`).
 
 `typeof` and `_Alignas` among the specifiers are their own terminals; the adapter hands the `(` after
-one on (`spec_paren_at`). The unit productions `tof_kw ::= TYPEOF`, `record_kw ::= STRUCT | UNION` and
+one on as itself, on the keyword before it alone: past the specifiers the declarator path hands the same `(` on. The unit productions `tof_kw ::= TYPEOF`, `record_kw ::= STRUCT | UNION` and
 `enum_kw ::= ENUM` (each reduced in the consistent state right after the keyword) and `atomic_open` (after its `(`)
 run `c_lr_typed_spec` with every specifier before the keyword reduced: the RD parser's `with_specifier` check at the
 keyword against the grammar's set (`list_set`), then the bracket's `typed` mark, and for a tag the tag state

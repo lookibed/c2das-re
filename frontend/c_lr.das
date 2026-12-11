@@ -1142,14 +1142,6 @@ def c_lr_spec_paren(var lx : CLrLexer; word, t : int) {
     lx.operand = true
 }
 
-// the `(` token `t`, read among the top bracket's specifiers, is a specifier's `typeof`, `_Alignas` or `_Atomic` one
-// TEMPORARY - removed in stage 1 (nest retirement)
-def private spec_paren_at(lx : CLrLexer; t : int) : bool {
-    return false if (t == 0)
-    let word = lx.cp.unit.toks[prev_index(lx, t)].kind
-    return word == int(CTok.TYPEOF) || word == int(CTok.ALIGNAS) || word == int(CTok.ATOMIC)
-}
-
 //! clang's error at a bad byte where a specifier list with no type specifier wants one, by the
 //! bracket `top` reading it
 def private untyped_text(top : CLrBracket; decl : bool) : string {
@@ -1467,7 +1459,7 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     let member = lx.nest[last].member
     let bare = !lx.nest[last].specs && !lx.nest[last].passed && lx.nest[last].count == 0
     let specifiers = top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE
-    if (k == int(CTok.LPAREN) && specifiers && part == CLrItem.START && spec_paren_at(lx, t)) {
+    if (k == int(CTok.LPAREN) && specifiers && (prev == int(CTok.TYPEOF) || prev == int(CTok.ALIGNAS) || prev == int(CTok.ATOMIC))) {
         return emit(lx, t, k)
     } elif ((specifiers && lx.nest[last].tag != 0) || top == CLrNest.MEMBERS) {
         return true if (opener_token(lx, t, k, stopped))
