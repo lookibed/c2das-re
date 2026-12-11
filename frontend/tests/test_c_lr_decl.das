@@ -755,6 +755,23 @@ def private clang_rows(t : T?; rows) {
     }
 }
 
+// a `_Static_assert` whose condition is followed by neither `,` nor `)`: clang's `expected ','`, at the token, at a bad
+// byte where clang places the missing `,`
+let private STATIC_ASSERT_ROWS = fixed_array(
+    ("_Static_assert(1;);", "1:17: expected ','", "error: t.c:1:17: expected ',', got ';'"),
+    ("_Static_assert(1;", "1:17: expected ','", "error: t.c:1:17: expected ',', got ';'"),
+    ("_Static_assert(1 2);", "1:17: expected ','", "error: t.c:1:18: expected ',', got '2'"),
+    ("_Static_assert(1 @);", "1:17: expected ','", "error: t.c:1:17: expected ','"),
+    ("struct S \{ _Static_assert(1;); int a; \};", "1:28: expected ','", "error: t.c:1:28: expected ',', got ';'"),
+    ("_Static_assert(1, \"m\";);", "1:22: unexpected ';' before ')'", "error: t.c:1:22: unexpected ';' before ')'"),
+    ("_Static_assert(1 + (2;));", "1:22: unexpected ';' before ')'", "error: t.c:1:22: unexpected ';' before ')'"),
+    ("_Static_assert(1);", "accepted", ""))
+
+[test(description = "a `_Static_assert` whose condition is followed by neither `,` nor `)` is clang's `expected ','`: both parsers' answer, each row with clang's")]
+def test_lr_decl_static_assert_rows(t : T?) {
+    clang_rows(t, STATIC_ASSERT_ROWS)
+}
+
 [test(description = "a parameter after an abstract `()` or `(*)` declarator is read in the parameter list: both parsers' answer, each row with clang's")]
 def test_lr_decl_closed_bracket_rows(t : T?) {
     clang_rows(t, CLOSED_BRACKET_ROWS)

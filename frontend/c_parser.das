@@ -1972,6 +1972,9 @@ def private static_assert_decl(var p : CParser) : int {
             return -1
         }
         message = string_literal(p)
+    } elif (!p.failed && kind(p) != int(CTok.RPAREN) && kind(p) != int(CTok.EOF)) {
+        fail(p, "','")
+        return -1
     }
     take(p, CTok.RPAREN)
     take_semi(p, "after '_Static_assert'")

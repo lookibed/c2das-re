@@ -677,7 +677,7 @@ def c_lr_semi_error(lx : CLrLexer; t : int; err : string) : string {
     return err if (t <= 0 || lx.cp.unit.toks[t].kind != int(CTok.UNKNOWN))
     return label_colon_error(lx, t, err) if (ends_with(err, ": expected ':'"))
     let asserting = !empty(lx.nest) && lx.nest[length(lx.nest) - 1].kind == CLrNest.ASSERT && kind_at(lx, t + 1) != int(CTok.RPAREN)
-    let comma = (asserting && ends_with(err, ": expected ')'")) || (ends_with(err, ": expected ','") && !empty(lx.nest) && top_nest(lx) == CLrNest.OFFSETOF)
+    let comma = (asserting && ends_with(err, ": expected ')'")) || (ends_with(err, ": expected ','") && !empty(lx.nest) && (top_nest(lx) == CLrNest.OFFSETOF || top_nest(lx) == CLrNest.ASSERT))
     return "{missing_place(lx.cp, t)}: expected ','" if (comma)
     return err if (!ends_with(err, ": expected ';'"))
     let heading = !empty(lx.frames) && lx.frames[length(lx.frames) - 1].kind == int(CTok.FOR) && lx.frames[length(lx.frames) - 1].state == CLrFrameState.HEAD
@@ -3108,6 +3108,9 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     } elif (key_exists(names, "STRING_LITERAL") && key_exists(names, "LBRACKET")) {
         what = "a string literal"
         clang = "expected string literal in 'asm'"
+    } elif (top_nest(p.lexer) == CLrNest.ASSERT && tk.kind != int(CTok.EOF) && key_exists(names, "COMMA") && key_exists(names, "RPAREN")) {
+        what = "','"
+        clang = "expected ','"
     } elif (key_exists(names, "RPAREN") && key_exists(names, "COLON") && !key_exists(names, "QUESTION")) {
         what = "')'"
     } elif (key_exists(names, "ASM_QUAL")) {
