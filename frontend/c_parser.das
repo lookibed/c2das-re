@@ -1131,7 +1131,10 @@ def c_type_expected_at(p : CParser; at : int) : bool {
 def private identifier_list(var p : CParser; f : int) {
     var list = CList()
     while (!p.failed) {
-        if (kind(p) != int(CTok.IDENTIFIER) || c_is_typedef(p, sym(p))) {
+        if (kind(p) == int(CTok.IDENTIFIER) && c_is_typedef(p, sym(p))) {
+            stop(p, "unexpected type name '{c_spelling(p.unit, p.pos)}': expected identifier")
+            break
+        } elif (kind(p) != int(CTok.IDENTIFIER)) {
             fail(p, "a parameter name", "expected identifier")
             break
         }

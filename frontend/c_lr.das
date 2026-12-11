@@ -3101,6 +3101,8 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     }
     if (tk.kind == int(CTok.IDENTIFIER) && in_type_name_group(r)) {
         return BisonAnswer(text = "type-id cannot have a name", line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
+    } elif (tk.kind == int(CTok.IDENTIFIER) && has_value(kernel_at(r.read_states, 0), "idlist ::= idlist COMMA . IDENTIFIER")) {
+        return BisonAnswer(text = "unexpected type name '{c_spelling(p.lexer.cp.unit, idx)}': expected identifier", line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
     } elif (kernel_names(r.read_states, 0, [ "gmark" ])) {
         let got = tk.kind == int(CTok.EOF) ? "end of input" : "'{c_spelling(p.lexer.cp.unit, idx)}'"
         let text = (tk.kind == int(CTok.RPAREN) ? "argument required after attribute"

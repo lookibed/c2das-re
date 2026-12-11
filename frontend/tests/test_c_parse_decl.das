@@ -482,7 +482,7 @@ def test_declaration_details(t : T?) {
     t |> equal(decls("int x __asm__ \"s\");"), "error: t.c:1:15: expected '(', got '\"s\"'")
     t |> equal(decls("int a, __attribute__((x)) __attribute__((y)) b __attribute__((z));"),
                "(decl 0 [(spec int)] [(init_decl (d_name a) - -) (init_decl (d_name b) - - [(attribute __attribute__((x))) (attribute __attribute__((y))) (attribute __attribute__((z)))])])")
-    t |> equal(decls("int f(a, T);"), "error: t.c:1:10: expected a parameter name, got 'T'")
+    t |> equal(decls("int f(a, T);"), "error: t.c:1:10: unexpected type name 'T': expected identifier")
 }
 
 [test(description = "a function definition is told by its declarator: a function applied to its name through parentheses, the first declarator only, never a non-function; `c_name_function` finds the function node, not a pointer around it, and none for no declarator")]
