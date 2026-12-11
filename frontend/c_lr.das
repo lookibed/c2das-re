@@ -2336,126 +2336,129 @@ def private item_closed(var lx : CLrLexer) {
 //! (an attribute) failed, its error the RD parser's.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-lexer")]
 def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one chain per token whose facts each step hands on; a split is a call per token on the parse's hottest path
-    if (lx.item_due) {
-        item_closed(lx)
-    }
-    var depth = length(lx.nest)
-    var top = depth == 0 ? CLrNest.PAREN : lx.nest[depth - 1].kind
-    if (lx.cp.unit.toks[lx.cp.pos].kind == int(CTok.UNKNOWN) && depth > 0
-            && (top == CLrNest.MEMBERS || ((top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE) && lx.nest[depth - 1].part == CLrItem.START))) {
-        pass_packs(lx)
-    }
-    let t = lx.cp.pos
-    let tk = lx.cp.unit.toks[t]
-    if (tk.file + 1 != lx.file_seen) {
-        lx.file_seen = tk.file + 1
-        lx.file = c_file_name(lx.cp.unit, tk.file)
-    }
-    lx.line = tk.line
-    lx.col = tk.col
-    let k = tk.kind
-    if (lx.lead != 0 || k == int(CTok.EOF)) {
-        var more = false
-        return more if (lead_or_end(lx, t, more))
-    } else {
-        lx.unary_end = false
-    }
-    let prev_i = t == lx.pass_end ? lx.pass_prev : t - 1
-    let prev = prev_i >= 0 ? lx.cp.unit.toks[prev_i].kind : int(CTok.EOF)
-    var among = depth == 0 ? lx.statement : top == CLrNest.BLOCK
-    var due = among && statement_due(lx, t, prev, prev_i)
-    if (lx.cp.body_at >= 0 && depth > 0 && top == CLrNest.BLOCK) {
-        body_item(lx, t, prev, due)
-    }
-    if (lx.fp_due >= 0 || k == int(CTok.UNKNOWN)) {
-        let passed = scan_pragmas(lx, t, prev, prev_i, due)
-        return passed > 0 && c_lr_scan(lx) if (passed != 0)
-    }
-    if ((due || (prev == int(CTok.LPAREN) && !empty(lx.frames))) && statement_start(lx, t, k, prev, prev_i, due)) {
-        return !lx.failed
-    }
-    var stopped = false
-    if (lx.kr_f >= 0 && empty(lx.nest) && k == int(CTok.LBRACE)) {
-        due_token(lx, t, k, stopped)
-        return true
-    } elif (lx.kr_f >= 0 && empty(lx.nest) && k != int(CTok.EOF) && k != int(CTok.ATTRIBUTE)) {
-        lx.kr_at = t
-        due_token(lx, t, old_style_taken(lx, t, k) ? -2 : old_style_refused(lx, t, k), stopped)
-        return !stopped
-    } elif (lx.kr_f >= 0 && empty(lx.nest) && k == int(CTok.ATTRIBUTE)) {
-        old_style_push(lx, t)
-    } elif (lx.kr_f >= 0 && empty(lx.nest)) {
-        lx.kr_at = t
-    } elif (lx.kr_f < 0 && lx.idlist_at >= 0 && old_style_due(lx, t, k)) {
-        lx.kr_at = t
-        if (k != int(CTok.EOF)) {
+    while (true) {
+        if (lx.item_due) {
+            item_closed(lx)
+        }
+        var depth = length(lx.nest)
+        var top = depth == 0 ? CLrNest.PAREN : lx.nest[depth - 1].kind
+        if (lx.cp.unit.toks[lx.cp.pos].kind == int(CTok.UNKNOWN) && depth > 0
+                && (top == CLrNest.MEMBERS || ((top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE) && lx.nest[depth - 1].part == CLrItem.START))) {
+            pass_packs(lx)
+        }
+        let t = lx.cp.pos
+        let tk = lx.cp.unit.toks[t]
+        if (tk.file + 1 != lx.file_seen) {
+            lx.file_seen = tk.file + 1
+            lx.file = c_file_name(lx.cp.unit, tk.file)
+        }
+        lx.line = tk.line
+        lx.col = tk.col
+        let k = tk.kind
+        if (lx.lead != 0 || k == int(CTok.EOF)) {
+            var more = false
+            return more if (lead_or_end(lx, t, more))
+        } else {
+            lx.unary_end = false
+        }
+        let prev_i = t == lx.pass_end ? lx.pass_prev : t - 1
+        let prev = prev_i >= 0 ? lx.cp.unit.toks[prev_i].kind : int(CTok.EOF)
+        var among = depth == 0 ? lx.statement : top == CLrNest.BLOCK
+        var due = among && statement_due(lx, t, prev, prev_i)
+        if (lx.cp.body_at >= 0 && depth > 0 && top == CLrNest.BLOCK) {
+            body_item(lx, t, prev, due)
+        }
+        if (lx.fp_due >= 0 || k == int(CTok.UNKNOWN)) {
+            let passed = scan_pragmas(lx, t, prev, prev_i, due)
+            return false if (passed < 0)
+            continue if (passed > 0)
+        }
+        if ((due || (prev == int(CTok.LPAREN) && !empty(lx.frames))) && statement_start(lx, t, k, prev, prev_i, due)) {
+            return !lx.failed
+        }
+        var stopped = false
+        if (lx.kr_f >= 0 && empty(lx.nest) && k == int(CTok.LBRACE)) {
+            due_token(lx, t, k, stopped)
+            return true
+        } elif (lx.kr_f >= 0 && empty(lx.nest) && k != int(CTok.EOF) && k != int(CTok.ATTRIBUTE)) {
+            lx.kr_at = t
             due_token(lx, t, old_style_taken(lx, t, k) ? -2 : old_style_refused(lx, t, k), stopped)
             return !stopped
+        } elif (lx.kr_f >= 0 && empty(lx.nest) && k == int(CTok.ATTRIBUTE)) {
+            old_style_push(lx, t)
+        } elif (lx.kr_f >= 0 && empty(lx.nest)) {
+            lx.kr_at = t
+        } elif (lx.kr_f < 0 && lx.idlist_at >= 0 && old_style_due(lx, t, k)) {
+            lx.kr_at = t
+            if (k != int(CTok.EOF)) {
+                due_token(lx, t, old_style_taken(lx, t, k) ? -2 : old_style_refused(lx, t, k), stopped)
+                return !stopped
+            }
         }
-    }
-    depth = length(lx.nest)
-    if (depth > 0 && NEST_GROUP[int(lx.nest[depth - 1].kind)] == NEST_DECLARATION) {
-        return !stopped if (decl_scan(lx, t, stopped))
-    }
-    if (lx.type_entry) {
-        lx.type_entry = false
-        return type_open(lx, t, lx.in_parens)
-    }
-    depth = length(lx.nest)
-    if (depth > 0 && lx.nest[depth - 1].kind == CLrNest.ARRAY && lx.nest[depth - 1].part == CLrItem.START && type_scan(lx, t, stopped)) {
-        return !stopped
-    }
-    if (k == int(CTok.EOF)) {
-        lx.at_end = true
-        return false
-    }
-    top = depth == 0 ? CLrNest.PAREN : lx.nest[depth - 1].kind
-    among = depth == 0 ? lx.statement : top == CLrNest.BLOCK
-    due = among && statement_due(lx, t, prev, prev_i)
-    if (lx.slot == CLrSlot.ITEM && top == CLrNest.INIT) {
-        let count = embed_count(lx.cp, t)
-        return embed_token(lx, t, count) if (count > 0)
-    }
-    if (among || !empty(lx.frames)) {
-        statement_slot(lx, t, k, prev, top, among, due)
-    }
-    let levels = levels_at(lx, t, k, prev)
-    lx.cp.depth += levels
-    if (levels > 0 && lx.cp.depth > C_MAX_DEPTH) {
-        refuse_depth(lx, t)
-        return false
-    }
-    var kind = k
-    if (depth > 0 && ((prev == int(CTok.LPAREN) && (top == CLrNest.CAST || top == CLrNest.SIZE_TYPE || top == CLrNest.OFFSETOF || top == CLrNest.TYPES))
-            || (prev == int(CTok.COMMA) && (top == CLrNest.VA_ARG || top == CLrNest.TYPES))) && type_start(lx.cp, t)) {
-        return type_open(lx, t, top == CLrNest.CAST || top == CLrNest.SIZE_TYPE)
-    } elif (k == int(CTok.ALIGNAS) && prev == int(CTok.LPAREN) && depth > 0 && top == CLrNest.PAREN) {
-        fail_at(lx, t, "an expression", "expected expression")
-        return false
-    } elif ((k == int(CTok.LBRACE) || k == int(CTok.RBRACE)) && block_brace(lx, t, k, prev, top, due)) {
-        pass
-    } elif (k == int(CTok.ATTRIBUTE) && top == CLrNest.ENUM_BODY) {
-        return enum_attribute(lx, t)
-    } elif (k == int(CTok.ATTRIBUTE) && statement_attribute(lx, t, among, due)) {
-        return !lx.failed
-    } else {
-        kind = statement_token(lx, t, k, prev, top, among)
-        if (k == int(CTok.IDENTIFIER) && due && lx.cp.unit.toks[t + 1].kind == int(CTok.COLON)) {
-            kind = int(CLrTok.LABEL_NAME)
-        } elif (k == int(CTok.IDENTIFIER) && !(top == CLrNest.ENUM_BODY && (prev == int(CTok.COMMA) || prev == int(CTok.LBRACE)))) {
-            kind = c_lr_word(lx, t)
+        depth = length(lx.nest)
+        if (depth > 0 && NEST_GROUP[int(lx.nest[depth - 1].kind)] == NEST_DECLARATION) {
+            return !stopped if (decl_scan(lx, t, stopped))
         }
-        lx.cp.pos++
+        if (lx.type_entry) {
+            lx.type_entry = false
+            return type_open(lx, t, lx.in_parens)
+        }
+        depth = length(lx.nest)
+        if (depth > 0 && lx.nest[depth - 1].kind == CLrNest.ARRAY && lx.nest[depth - 1].part == CLrItem.START && type_scan(lx, t, stopped)) {
+            return !stopped
+        }
+        if (k == int(CTok.EOF)) {
+            lx.at_end = true
+            return false
+        }
+        top = depth == 0 ? CLrNest.PAREN : lx.nest[depth - 1].kind
+        among = depth == 0 ? lx.statement : top == CLrNest.BLOCK
+        due = among && statement_due(lx, t, prev, prev_i)
+        if (lx.slot == CLrSlot.ITEM && top == CLrNest.INIT) {
+            let count = embed_count(lx.cp, t)
+            return embed_token(lx, t, count) if (count > 0)
+        }
+        if (among || !empty(lx.frames)) {
+            statement_slot(lx, t, k, prev, top, among, due)
+        }
+        let levels = levels_at(lx, t, k, prev)
+        lx.cp.depth += levels
+        if (levels > 0 && lx.cp.depth > C_MAX_DEPTH) {
+            refuse_depth(lx, t)
+            return false
+        }
+        var kind = k
+        if (depth > 0 && ((prev == int(CTok.LPAREN) && (top == CLrNest.CAST || top == CLrNest.SIZE_TYPE || top == CLrNest.OFFSETOF || top == CLrNest.TYPES))
+                || (prev == int(CTok.COMMA) && (top == CLrNest.VA_ARG || top == CLrNest.TYPES))) && type_start(lx.cp, t)) {
+            return type_open(lx, t, top == CLrNest.CAST || top == CLrNest.SIZE_TYPE)
+        } elif (k == int(CTok.ALIGNAS) && prev == int(CTok.LPAREN) && depth > 0 && top == CLrNest.PAREN) {
+            fail_at(lx, t, "an expression", "expected expression")
+            return false
+        } elif ((k == int(CTok.LBRACE) || k == int(CTok.RBRACE)) && block_brace(lx, t, k, prev, top, due)) {
+            pass
+        } elif (k == int(CTok.ATTRIBUTE) && top == CLrNest.ENUM_BODY) {
+            return enum_attribute(lx, t)
+        } elif (k == int(CTok.ATTRIBUTE) && statement_attribute(lx, t, among, due)) {
+            return !lx.failed
+        } else {
+            kind = statement_token(lx, t, k, prev, top, among)
+            if (k == int(CTok.IDENTIFIER) && due && lx.cp.unit.toks[t + 1].kind == int(CTok.COLON)) {
+                kind = int(CLrTok.LABEL_NAME)
+            } elif (k == int(CTok.IDENTIFIER) && !(top == CLrNest.ENUM_BODY && (prev == int(CTok.COMMA) || prev == int(CTok.LBRACE)))) {
+                kind = c_lr_word(lx, t)
+            }
+            lx.cp.pos++
+        }
+        if (lx.cp.failed) {
+            lx.failed = true
+            lx.err = lx.cp.err
+            return false
+        }
+        let n = length(lx.nest)
+        let casts = kind == int(CTok.LPAREN) && n > 0 && lx.nest[n - 1].kind == CLrNest.CAST ? 1 : 0
+        lx.tok = CLrToken(kind = kind, line = tk.line, col = tk.col, index = t, node = -1, casts = casts)
+        return true
     }
-    if (lx.cp.failed) {
-        lx.failed = true
-        lx.err = lx.cp.err
-        return false
-    }
-    let n = length(lx.nest)
-    let casts = kind == int(CTok.LPAREN) && n > 0 && lx.nest[n - 1].kind == CLrNest.CAST ? 1 : 0
-    lx.tok = CLrToken(kind = kind, line = tk.line, col = tk.col, index = t, node = -1, casts = casts)
-    return true
 }
 
 //! `n` returned, `levels` nesting levels left (`#c-lr-depth`)
