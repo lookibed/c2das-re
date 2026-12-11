@@ -1289,19 +1289,15 @@ def c_lr_params_scope(var lx : CLrLexer) : bool {
     return enter_at(lx, lx.tok.index)
 }
 
-//! the terminal of token `t` of kind `k`, the first past a parameter's or a type name's `(` and its attributes, that
+//! the terminal of a token of kind `k`, the first past a parameter's or a type name's `(` and its attributes, that
 //! no family after the `(` takes, the `(`'s bracket left undecided: a bad byte after the `(`'s level - a group's,
-//! as the RD parser enters it - a word the RD parser refuses wherever it stands; else the token's own kind, which no
-//! state after the `(` and its attributes takes; -1 past the RD parser's error
+//! as the RD parser enters it; else the token's own kind, which no state after the `(` and its attributes takes (a
+//! word the RD parser refuses worded by `c_lr_on_error`); -1 past the RD parser's error
 // TEMPORARY - removed in stage 1 (nest retirement)
-def private due_refused(var lx : CLrLexer; t, k : int) : int {
+def private due_refused(var lx : CLrLexer; k : int) : int {
     let due = lx.nest[length(lx.nest) - 1]
-    let what = refused_word(k)
     if (k == int(CTok.UNKNOWN)) {
         return due.leveled || enter_at(lx, due.at) ? k : -1
-    } elif (!empty(what)) {
-        stop_at(lx, t, "{what} is not parsed", true)
-        return -1
     }
     return k
 }
@@ -1453,7 +1449,7 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     return false if (last < 0)
     let k = lx.cp.unit.toks[t].kind
     if (lx.nest[last].kind == CLrNest.PAREN_DUE && k != int(CTok.ATTRIBUTE)) {
-        return due_token(lx, t, due_taken(lx, t) ? -2 : due_refused(lx, t, k), stopped)
+        return due_token(lx, t, due_taken(lx, t) ? -2 : due_refused(lx, k), stopped)
     }
     let prev = lx.ptr_attr ? int(CTok.STAR) : t > 0 ? lx.cp.unit.toks[t - 1].kind : int(CTok.EOF)
     lx.ptr_attr = false
