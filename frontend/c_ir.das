@@ -615,24 +615,11 @@ def private variable(var r : CIr; var g : CirDecl?; sym : int; global, is_static
 
 // the struct, union and enum definitions among declaration `decl`'s specifiers, walked
 // (`c_tag_definitions`), each named as `c_tag_names` named it, and an own header's record anchored
-// at the declaration's place: its first declarator's name, else its first tag's, as clang places a
-// declaration of a tag alone (`struct mark { fpos_t at; };` anchors `struct _G_fpos_t` at `mark`)
+// at the declaration's place
 def private declaration_tags(var r : CIr; var p : CParser; decl : int) : bool {
     let n = p.ast.nodes[decl]
     let first = n.b >= 0 ? p.ast.nodes[n.b].a : -1
-    var tok = n.tok
-    if (first >= 0) {
-        tok = name_tok(p, first, n.tok)
-    } else {
-        var spec = n.a
-        while (spec >= 0 && p.ast.nodes[spec].kind != CNode.SPEC_RECORD && p.ast.nodes[spec].kind != CNode.SPEC_ENUM) {
-            spec = p.ast.nodes[spec].next
-        }
-        if (spec >= 0) {
-            tok = tag_tok(p, spec)
-        }
-    }
-    r.anchor_at = loc_of(p, tok)
+    r.anchor_at = loc_of(p, first >= 0 ? name_tok(p, first, n.tok) : n.tok)
     return c_tag_definitions(r, p, n.a, false)
 }
 

@@ -428,10 +428,10 @@ def test_audit_arms_7(t : T?) {
     t |> equal(cir_of("enum B \{ B0 \}; enum A \{ A3 = 3 \}; int m[A3];"), "enum B 'enum B' unsigned \{B0=0\}; enum A 'enum A' unsigned \{A3=3\}; int:32:true:int; array:2:3 | enumdef 0 1:6 | enumdef 1 1:21 | m:3[1.A3]", "TDM2")
 }
 
-[test(description = "own headers: record anchors at the first declarator, the declaration with none, each declarator and a statement; names a header's typedef takes, a header record's not, a header function's not")]
+[test(description = "own headers: record anchors at the enclosing record's tag for a member (Dumper A's place, with a declarator or none), each declarator and a statement; names a header's typedef takes, a header record's not, a header function's not")]
 def test_audit_arms_8(t : T?) {
-    t |> equal(cir_of(LIB_TM + "struct W \{ struct tm t; \} w;\n", false, "/lib/"), "struct W 16/8 \{t:1@0\}; struct tm 16/8 \{tm_sec:2@0 off:3@8\}; int:32:true:int; int:64:true:long | record 1 2:27 | record 0 2:8 | w:0", "DTG1")
-    t |> equal(cir_of(LIB_TM + "struct W \{ struct tm t; \};\n", false, "/lib/"), "struct W 16/8 \{t:1@0\}; struct tm 16/8 \{tm_sec:2@0 off:3@8\}; int:32:true:int; int:64:true:long | record 1 2:1 | record 0 2:8", "DTG2")
+    t |> equal(cir_of(LIB_TM + "struct W \{ struct tm t; \} w;\n", false, "/lib/"), "struct W 16/8 \{t:1@0\}; struct tm 16/8 \{tm_sec:2@0 off:3@8\}; int:32:true:int; int:64:true:long | record 1 2:8 | record 0 2:8 | w:0", "DTG1")
+    t |> equal(cir_of(LIB_TM + "struct W \{ struct tm t; \};\n", false, "/lib/"), "struct W 16/8 \{t:1@0\}; struct tm 16/8 \{tm_sec:2@0 off:3@8\}; int:32:true:int; int:64:true:long | record 1 2:8 | record 0 2:8", "DTG2")
     t |> equal(cir_of(LIB_TM + "int x, h(struct tm *tp);\n", false, "/lib/"), "int:32:true:int; struct tm 16/8 \{tm_sec:0@0 off:2@8\}; int:64:true:long; ptr:1; func:0:3:false | x:0 | record 1 2:8", "ANC1")
     t |> equal(cir_of(LIB_TM + "int f(void) \{\n int x = 0;\n x = sizeof(struct tm);\n return x;\n\}\n", false, "/lib/"), "int:32:true:int; func:0::false; int:64:false:unsigned long; struct tm 16/8 \{tm_sec:0@0 off:4@8\}; int:64:true:long | record 3 4:2 | x:0=0<0> | assign<0>(x, IntegralCast<0>(sizeof<2>=16:3)) | LValueToRValue<0>(x)", "ST1")
     t |> equal(cir_of("# 1 \"/lib/t.h\" 1\ntypedef int T1;\n# 2 \"t.c\" 2\nstruct T \{ char c; \} gt; int f(void)\{ struct T \{ int a; \} t; t.a = 1; return t.a; \}\n", false, "/lib/"), "struct T 1/1 \{c:1@0\}; int:8:false:char; int:32:true:int; func:2::false; struct T2 4/4 \{a:2@0\} | record 0 2:8 | gt:0 | record 4 2:46 | t:4 | assign<2>(t.0<2>, 1<2>) | LValueToRValue<2>(t.0<2>)", "GN1")

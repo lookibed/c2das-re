@@ -191,20 +191,11 @@ inline void c_rewind(void * f) { ::rewind((FILE *) f); }
 inline int32_t c_fflush(void * f) { return ::fflush((FILE *) f); }
 inline int32_t c_fseek(void * f, int64_t offset, int32_t whence) { return ::fseek((FILE *) f, long(offset), whence); }
 inline int64_t c_ftell(void * f) { return int64_t(::ftell((FILE *) f)); }
-//! `fgetpos` / `fsetpos` over the program's `fpos_t`, the own header's 16-byte record
-//! (frontend/include/stdio.h): the host's `fpos_t` is copied out of and into it whole
-static_assert(sizeof(fpos_t) <= 16, "the own <stdio.h> gives fpos_t 16 bytes");
-inline int32_t c_fgetpos(void * f, void * pos) {
-    fpos_t p;
-    int r = ::fgetpos((FILE *) f, &p);
-    if (r == 0) memcpy(pos, &p, sizeof(p));
-    return r;
-}
-inline int32_t c_fsetpos(void * f, const void * pos) {
-    fpos_t p;
-    memcpy(&p, pos, sizeof(p));
-    return ::fsetpos((FILE *) f, &p);
-}
+//! `fgetpos` / `fsetpos` over the program's `fpos_t`, the own header's `struct _G_fpos_t`
+//! (frontend/include/stdio.h), which is the host's `fpos_t` in size and alignment
+static_assert(sizeof(fpos_t) == 16 && alignof(fpos_t) == 8, "the own <stdio.h>'s fpos_t record must match the host's fpos_t: 16 bytes, aligned 8");
+inline int32_t c_fgetpos(void * f, void * pos) { return ::fgetpos((FILE *) f, (fpos_t *) pos); }
+inline int32_t c_fsetpos(void * f, const void * pos) { return ::fsetpos((FILE *) f, (const fpos_t *) pos); }
 // C's `ftell` where `long` is 32 bits: a position past LONG_MAX is the failure C11 7.21.9.4 names,
 // -1 with a positive `errno` (ERANGE)
 inline int32_t c_ftell32(void * f) {

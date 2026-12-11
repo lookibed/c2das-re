@@ -26,7 +26,7 @@ def private tag_kind(p : CParser; n : int) : string {
 }
 
 // the token of specifier node `n`'s tag, its keyword's when it has none: its anchor's place
-def tag_tok(var p : CParser; n : int) : int {
+def private tag_tok(var p : CParser; n : int) : int {
     let node = p.ast.nodes[n]
     return node.tok if (node.a < 0)
     let tag = c_symbol_text(p.unit, node.a)
@@ -874,14 +874,19 @@ def c_tag_definitions(var b : CTypes; var p : CParser; specs : int; library : bo
                 }
                 // glibc's `struct __jmp_buf_tag` defined here is the opaque `jmp_buf`, which Dumper A
                 // adds where a type names it and anchors nowhere
+                // an own header's record its members first use is anchored where this one is, at its
+                // tag, as Dumper A anchors it at the record whose field needs it
+                let place = p.unit.toks[tag_tok(p, at)]
+                let tag_at = CirLoc(file = c_file_name(p.unit, place.read_file), line = place.read_line, col = place.col)
+                let outer = b.anchor_at
+                b.anchor_at = tag_at
                 let idx = key_exists(b.opaque, pt) ? -1 : c_types_use(b, pt)
+                b.anchor_at = outer
                 return false if (!empty(b.err))
                 if (idx >= 0) {
                     b.anchored[pt] = true
-                    let tok = tag_tok(p, at)
-                    let place = p.unit.toks[tok]
                     let name = b.pool[pt].name
-                    b.tu.decls |> push(new CirDecl(k = n.kind == CNode.SPEC_ENUM ? "enumdef" : "record", name = name, c_name = name, t = idx, loc = CirLoc(file = c_file_name(p.unit, place.read_file), line = place.read_line, col = place.col)))
+                    b.tu.decls |> push(new CirDecl(k = n.kind == CNode.SPEC_ENUM ? "enumdef" : "record", name = name, c_name = name, t = idx, loc = tag_at))
                 }
             }
         }

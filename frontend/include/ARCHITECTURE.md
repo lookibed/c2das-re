@@ -156,8 +156,8 @@ Macro values, typedefs and record layouts are glibc's on linux x86_64 under both
 bytes, `struct lconv` 96, `struct timespec` 16; `time_t` and `clock_t` are 64 bits. `fpos_t` is
 glibc's `struct _G_fpos_t` at its size and alignment, 16 and 8, its members two 64-bit integers:
 glibc's second member, `__mbstate_t`, holds a union, which no line form spells, and C gives a
-program no portable look inside an `fpos_t`; `crt`'s `fgetpos` and `fsetpos` copy the host's
-`fpos_t` out of and into it whole.
+program no portable look inside an `fpos_t`; `crt`'s `fgetpos` and `fsetpos` pass it as the host's
+`fpos_t`, which a `static_assert` there holds equal in size and alignment.
 
 ## 5. Predefined names
 

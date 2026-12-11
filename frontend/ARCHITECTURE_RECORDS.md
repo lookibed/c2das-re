@@ -58,7 +58,9 @@ specifiers: the definitions among its members first, each interned and anchored,
 entry and its `record` or `enumdef` declaration at its tag, its keyword when it has none. A
 block's definition is anchored where the block stands, before its function's declaration. An own
 header's record or enum is anchored where the unit first interns it, at the declaration or
-statement being read; one never defined is anchored nowhere.
+statement being read, or, when a member of a record the unit defines first needs it, at that
+record's tag, as Dumper A anchors it at the record whose field needs it; one never defined is
+anchored nowhere.
 
 ## 63. Members {#c-records-members}
 
