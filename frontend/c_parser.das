@@ -148,9 +148,15 @@ def c_redefinition(var p : CParser; sym : int; binding : CBinding; enumerator : 
         let name = c_symbol_text(p.unit, sym)
         return p.scopes.enumerator[sym] ? "redefinition of enumerator '{name}'" : "redefinition of '{name}'"
     }
-    return "" if (!p.scopes.enumerator[sym] && p.scopes.binding[sym] == binding)
-    return "redefinition of '{c_symbol_text(p.unit, sym)}' as different kind of symbol"
+    return c_redefines_kind(p, sym, binding) ? c_kind_redefinition(c_symbol_text(p.unit, sym)) : ""
 }
+
+//! the innermost scope binds symbol `sym` already, as an enumerator or as another kind than `binding`
+def c_redefines_kind(p : CParser; sym : int; binding : CBinding) : bool =>
+    bound_here(p, sym) && (p.scopes.enumerator[sym] || p.scopes.binding[sym] != binding)
+
+//! clang's error where a declaration binds `name` as another kind than the innermost scope binds it
+def c_kind_redefinition(name : string) : string => "redefinition of '{name}' as different kind of symbol"
 
 //! clang's redefinition error of the parameter named by token `t` (-1: none) where the innermost scope, a
 //! prototype's, binds the name already - as a parameter or as an enumerator of an earlier parameter's type;

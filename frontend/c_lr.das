@@ -3051,6 +3051,11 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         let at = p.lexer.cp.unit.toks[p.lexer.cp.ast.nodes[p.lexer.untyped_name].tok]
         return BisonAnswer(text = IMPLICIT_INT, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
     }
+    let redefinition = key_exists(names, "SEMI") ? declarator_redefinition(p.lexer) : ""
+    if (!empty(redefinition)) {
+        let at = p.lexer.cp.unit.toks[p.lexer.nest[length(p.lexer.nest) - 1].name]
+        return BisonAnswer(text = redefinition, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
+    }
     let enum_body = top_nest(p.lexer) == CLrNest.ENUM_BODY
     if (enum_body && tk.kind == int(CTok.UNKNOWN) && !key_exists(names, "IDENTIFIER") && !key_exists(names, "INT_CONSTANT")) {
         let text = key_exists(names, "ASSIGN") ? "expected '= constant-expression' or end of enumerator definition" : "expected '\}' or ','"
@@ -3198,14 +3203,16 @@ def c_lr_prefix_closed(var lx : CLrLexer; marks : int) {
 }
 
 //! The RD parser's error `err` the driver's refusal of the lookahead raised, at its token (`c_lr_error_token`);
-//! after an untyped declarator's implicit-int error or a parameter's redefinition error the constructs
-//! before it end at the held token, where the RD parser's cursor stands.
+//! after an untyped declarator's implicit-int error, a parameter's redefinition error or a declarator's
+//! redefinition error the constructs before it end at the held token, where the RD parser's cursor stands.
 def c_lr_refused(var lx : CLrLexer; err : string) {
     let t = c_lr_error_token(lx, err)
     c_lr_failure(lx.cp, t, c_lr_semi_error(lx, t, err))
     if (t != lx.tok.index && ends_with(err, IMPLICIT_INT)) {
         c_lr_cut_at_held(lx)
     } elif (t >= 0 && ends_with(err, "redefinition of parameter '{c_spelling(lx.cp.unit, t)}'")) {
+        lx.cp.cut.y = held_token(lx)
+    } elif (t >= 0 && ends_with(err, c_kind_redefinition(c_spelling(lx.cp.unit, t)))) {
         lx.cp.cut.y = held_token(lx)
     }
 }
@@ -3221,6 +3228,9 @@ def c_lr_error_token(lx : CLrLexer; err : string) : int {
     let param_error = param_declarator_error(lx)
     let name = empty(param_error) ? -1 : lx.nest[length(lx.nest) - 1].name
     return name if (name >= 0 && err == "{c_where(lx.cp.unit, name)}: {param_error}")
+    let redefinition = declarator_redefinition(lx)
+    let declared = empty(redefinition) ? -1 : lx.nest[length(lx.nest) - 1].name
+    return declared if (declared >= 0 && err == "{c_where(lx.cp.unit, declared)}: {redefinition}")
     return old_style_bad_byte(lx, lx.tok.index).at if (old_style_bad_due(lx))
     return lx.nest[length(lx.nest) - 1].at if (ends_with(err, MISSING_PARAM) && missing_param_at(lx, held_token(lx)))
     return lx.cp.last if (lx.at_end)
@@ -3529,6 +3539,13 @@ def c_lr_untyped_decl(lx : CLrLexer) : bool => !empty(lx.decl_specs) && (lx.decl
 //! The name node of the first declarator of the innermost untyped declaration, recorded by the grammar's
 //! `ndirect` name actions for `c_lr_on_error`; -1 before it.
 def c_lr_untyped_name(var lx : CLrLexer; t : int) : int {
+    var at = length(lx.nest) - 1
+    while (at > 0 && lx.nest[at].kind != CLrNest.DECL) {
+        at--
+    }
+    if (at >= 0 && lx.nest[at].kind == CLrNest.DECL && !lx.nest[at].member && !lx.nest[at].old_style) {
+        lx.nest[at].name = t
+    }
     let n = c_lr_node(lx.cp, CNode.D_NAME, t, 0, lx.cp.unit.toks[t].sym)
     if (lx.untyped_name < 0 && c_lr_untyped_decl(lx)) {
         lx.untyped_name = n
@@ -3704,6 +3721,15 @@ def private old_style_name_at_end(lx : CLrLexer; t : int) : string {
 // the RD parser's error at the name, raised before it looks at that token - clang's implicit int when its
 // specifiers hold no type specifier, else the redefinition when the prototype scope binds the name already;
 // "" otherwise
+// clang's redefinition error of the name of the declarator the top declaration bracket read last, as the RD
+// parser's `init_declarator` raises it before it reads the token after the declarator; "" for none
+def private declarator_redefinition(lx : CLrLexer) : string {
+    let last = length(lx.nest) - 1
+    return "" if (last < 0 || lx.nest[last].kind != CLrNest.DECL || lx.nest[last].name < 0)
+    let name = lx.nest[last].name
+    return c_redefines_kind(lx.cp, lx.cp.unit.toks[name].sym, c_lr_binding(lx)) ? c_kind_redefinition(c_spelling(lx.cp.unit, name)) : ""
+}
+
 def private param_declarator_error(lx : CLrLexer) : string {
     let last = length(lx.nest) - 1
     return "" if (last < 0 || lx.nest[last].kind != CLrNest.PARAMS || lx.nest[last].name < 0)
