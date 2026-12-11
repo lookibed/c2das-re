@@ -467,6 +467,44 @@ def test_crt_stdio(t : T?) {
 }
 
 [test]
+def test_crt_stdio_chars(t : T?) {
+    t |> run("the character calls, rewind, fgetpos, fsetpos, setbuf and perror (fix queue 193)") @(t : T?) {
+        unsafe {
+            var f = crt::tmpfile()
+            t |> equal(f != null, true)
+            // C99 7.19.5.5: setbuf with a null buffer is setvbuf with _IONBF, after which the stream reads and writes
+            crt::setbuf(f, null)
+            // C99 7.19.7.8, 7.19.7.9: putc and putchar write and return (unsigned char)c: 321 (0x141) gives 65
+            t |> equal(crt::putc(321, f), 65)
+            t |> equal(crt::fputs(cstr("bcd"), f) >= 0, true)
+            // C99 7.19.9.5: rewind is fseek to 0 that also clears the error indicator
+            crt::rewind(f)
+            t |> equal(crt::ftell(f), 0l)
+            t |> equal(crt::ferror(f), 0)
+            t |> equal(crt::getc(f), 'A')
+            // C99 7.19.9.1, 7.19.9.3: fgetpos stores the position and returns 0; fsetpos restores it and returns 0
+            var pos : int64[2]
+            t |> equal(crt::fgetpos(f, addr<void?>(pos[0])), 0)
+            t |> equal(crt::getc(f), 'b')
+            t |> equal(crt::getc(f), 'c')
+            t |> equal(crt::fsetpos(f, addr<void?>(pos[0])), 0)
+            t |> equal(crt::ftell(f), 1l)
+            t |> equal(crt::getc(f), 'b')
+            t |> equal(crt::fclose(f), 0)
+            // C99 7.19.7.11: one character pushed back onto stdin is what getchar (getc of stdin, 7.19.7.6) reads next
+            t |> equal(crt::ungetc('q', crt::c_stdin()), 'q')
+            t |> equal(crt::getchar(), 'q')
+            // C99 7.19.7.9: putchar returns (unsigned char)c, 266 (0x10a) gives 10; 7.19.7.10: puts returns a nonnegative value
+            t |> equal(crt::putchar(266), 10)
+            t |> equal(crt::puts(cstr("puts arm")) >= 0, true)
+            // C99 7.19.10.4: perror writes its line to stderr; 7.19.10.3: the error indicator only a failed write sets stays clear
+            crt::perror(cstr("perror arm"))
+            t |> equal(crt::ferror(crt::c_stderr()), 0)
+        }
+    }
+}
+
+[test]
 def test_crt_volatile(t : T?) {
     t |> run("each volatile forwarder reads or writes its width once through the pointer it is given") @(t : T?) {
         var i8 = int8(-5)
