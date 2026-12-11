@@ -2347,8 +2347,8 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
     }
     var depth = length(lx.nest)
     var top = depth == 0 ? CLrNest.PAREN : lx.nest[depth - 1].kind
-    if (depth > 0 && (top == CLrNest.MEMBERS || ((top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE) && lx.nest[depth - 1].part == CLrItem.START))
-            && (lx.cp.unit.toks[lx.cp.pos].kind != int(CTok.LPAREN) || !spec_paren_at(lx, lx.cp.pos))) {
+    if (lx.cp.unit.toks[lx.cp.pos].kind == int(CTok.UNKNOWN) && depth > 0
+            && (top == CLrNest.MEMBERS || ((top == CLrNest.DECL || top == CLrNest.PARAMS || top == CLrNest.TYPE) && lx.nest[depth - 1].part == CLrItem.START))) {
         pass_packs(lx)
     }
     let t = lx.cp.pos
