@@ -559,10 +559,55 @@ def private static_assertion(var r : CIr; var p : CParser; n : CNodeRec) : bool 
     return true
 }
 
-// typedef declaration `sym` (`name`) of pool type `t` at `at`: the name bound in its scope, so a
-// record its type reached first sees it, with what an `aligned` typedef makes of `t` (`aligns`), then
-// its type, its entry by the name and its declaration
-def private typedef_declaration(var r : CIr; var p : CParser; sym : int; name : string; t : int; aligns : int2; at : CirLoc) : bool {
+// pool type `t` in a clang error's quotes: as clang's printer writes it, a function type as its
+// result and parameters, and `(aka '<canonical>')` after it where a typedef name in it prints apart
+// from its canonical type
+[arch(at="ARCHITECTURE_CLANG_ERRORS.md#c-types-typedef-redefinition")]
+def private quoted_type(var r : CIr; var p : CParser; t : int) : string {
+    let words = printed_type(r, p, t)
+    let canonical = printed_type(r, p, c_canonical(r, t))
+    return canonical == words ? "'{words}'" : "'{words}' (aka '{canonical}')"
+}
+
+// pool type `t` as clang's printer writes it with no declarator: no blank before an array's `[`, a
+// function type no typedef names as `R (P1, P2)`
+def private printed_type(var r : CIr; var p : CParser; t : int) : string {
+    assume ty = r.pool[t]
+    return replace(replace(c_type_print(r, p, t, "@"), " @", ""), "@", "") if (ty.k != "func" || r.sugar_of[t] != -1)
+    var params <- [for (q in ty.params); printed_type(r, p, q)]
+    if (ty.variadic) {
+        params |> push("...")
+    }
+    return "{printed_type(r, p, ty.ret)} ({join(params, ", ")})"
+}
+
+// whether typedef name `sym`, declared at token `tok` as pool type `t`, redefines one of its scope
+// as another type: clang's error at the new name, with the error set
+[arch(at="ARCHITECTURE_CLANG_ERRORS.md#c-types-typedef-redefinition")]
+def private typedef_redefined(var r : CIr; var p : CParser; sym, t, tok : int) : bool {
+    let bound = c_typedef_in_scope(r, sym)
+    return false if (bound < 0 || c_same_type(r, r.typedefs[sym], t))
+    let was = bound == r.builtin_size_t ? "'__size_t' (aka 'unsigned long long')" : quoted_type(r, p, r.typedefs[sym])
+    let now = quoted_type(r, p, t)
+    c_clang_error(r, c_where(p.unit, tok), "typedef redefinition with different types ({now} vs {was})")
+    return true
+}
+
+// whether ordinary declarator `sym` (`name`, its token `tok`) names a typedef of its own scope:
+// clang's error at the name, with the error set
+[arch(at="ARCHITECTURE_CLANG_ERRORS.md#c-types-typedef-redefinition")]
+def private typedef_as_object(var r : CIr; p : CParser; sym : int; name : string; tok : int) : bool {
+    return false if (c_typedef_in_scope(r, sym) < 0)
+    c_clang_error(r, c_where(p.unit, tok), "redefinition of '{name}' as different kind of symbol")
+    return true
+}
+
+// typedef declaration `sym` (`name`, its token `tok`) of pool type `t` at `at`: the name bound in
+// its scope, so a record its type reached first sees it, with what an `aligned` typedef makes of `t`
+// (`aligns`), then its type, its entry by the name and its declaration; false with the error set at
+// a redefinition as another type
+def private typedef_declaration(var r : CIr; var p : CParser; sym : int; name : string; t : int; aligns : int2; at : CirLoc; tok : int) : bool {
+    return false if (typedef_redefined(r, p, sym, t, tok))
     c_types_bind(r, sym, t, aligns)
     return false if (!c_tag_complete(r, p))
     var td = CirType(k = "typedef", name = name, to = c_types_use(r, t))
@@ -1128,10 +1173,11 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         if (typedef_decl) {
             // an `aligned` the builder refuses has set the unit's error, which ends it
             let own = c_typedef_aligned(r, p, n.a, p.ast.nodes[id].d)
-            return false if (!typedef_declaration(r, p, sym, name, t, c_typedef_alignment(r, p, n.a, base, t, own), at))
+            let aligns = c_typedef_alignment(r, p, n.a, base, t, own)
+            return false if (!typedef_declaration(r, p, sym, name, t, aligns, at, name_tok(p, d, p.ast.nodes[id].tok)))
             continue
         }
-        return false if (!c_tag_complete(r, p))
+        return false if (typedef_as_object(r, p, sym, name, name_tok(p, d, p.ast.nodes[id].tok)) || !c_tag_complete(r, p))
         let declares_function = r.pool[t].k == "func"
         return false if ((declares_function || !local || is_extern) && redeclares_constant_p(r, p, name, name_tok(p, d, p.ast.nodes[id].tok)))
         if (declares_function) {
@@ -1871,6 +1917,7 @@ def private references_unread(var r : CIr; p : CParser) : bool {
 [arch(at="ARCHITECTURE_TYPES.md#c-types-order")]
 def c_ir_unit(var r : CIr; var p : CParser; u : int) : bool {
     if (is_msvc(r.tu.target)) {
+        r.builtin_size_t = length(r.undo)
         c_types_bind(r, c_symbol(p.unit, "size_t"), c_builtin(r, "unsigned long long"))
     }
     let slash = max(rfind(c_file_name(p.unit, 0), "/"), rfind(c_file_name(p.unit, 0), "\\"))

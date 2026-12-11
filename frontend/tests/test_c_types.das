@@ -1551,3 +1551,63 @@ def test_attribute_errors_neighbours(t : T?) {
         t |> equal(starts_with(types_of(text), "error"), false, text)
     }
 }
+
+// A typedef redefinition: every refused arm is clang 22.1.8's first error at the new declarator's
+// name (the note "previous definition is here" clang adds is not part of the one-line error); every
+// typed arm clang accepts with no diagnostic under the project's flags (gnu17).
+
+let REDEFINED = "typedef redefinition with different types"
+
+[test(description = "a typedef name redefined in its own scope to another type is clang's error at the new name, both types in clang's spelling, a typedef's with its `aka`: builtin kinds, qualifiers, pointers, arrays (an incomplete one completed too), function types, tags, an enum against its compatible integer, two anonymous structs, a block's own scope, a declarator list, under msvc the size_t clang declares (clang 22.1.8: probes f6/t02, t04-t10, t12, t15-t20, t22-t25)")]
+def test_typedef_redefinitions(t : T?) {
+    t |> run("kinds and qualifiers") @(t : T?) {
+        t |> equal(types_of("typedef int T;\ntypedef long T;"), "error: t.c:2:14: {REDEFINED} ('long' vs 'int')")
+        t |> equal(types_of("typedef int T;\ntypedef   long\n    T;"), "error: t.c:3:5: {REDEFINED} ('long' vs 'int')")
+        t |> equal(types_of("typedef int T;\ntypedef const int T;"), "error: t.c:2:19: {REDEFINED} ('const int' vs 'int')")
+        t |> equal(types_of("typedef long T;\ntypedef long long T;"), "error: t.c:2:19: {REDEFINED} ('long long' vs 'long')")
+        t |> equal(types_of("typedef char T;\ntypedef unsigned char T;"), "error: t.c:2:23: {REDEFINED} ('unsigned char' vs 'char')")
+        t |> equal(types_of("typedef char U;\ntypedef signed char U;"), "error: t.c:2:21: {REDEFINED} ('signed char' vs 'char')")
+        t |> equal(types_of("typedef unsigned long size_t;\ntypedef unsigned long long size_t;"), "error: t.c:2:28: {REDEFINED} ('unsigned long long' vs 'unsigned long')")
+    }
+    t |> run("derived types") @(t : T?) {
+        t |> equal(types_of("typedef int *Q;\ntypedef long *Q;"), "error: t.c:2:15: {REDEFINED} ('long *' vs 'int *')")
+        t |> equal(types_of("typedef int *P;\ntypedef int *const P;"), "error: t.c:2:20: {REDEFINED} ('int *const' vs 'int *')")
+        t |> equal(types_of("typedef const char *S;\ntypedef char *S;"), "error: t.c:2:15: {REDEFINED} ('char *' vs 'const char *')")
+        t |> equal(types_of("typedef int A4[4];\ntypedef int A4[5];"), "error: t.c:2:13: {REDEFINED} ('int[5]' vs 'int[4]')")
+        t |> equal(types_of("typedef int A[];\ntypedef int A[3];"), "error: t.c:2:13: {REDEFINED} ('int[3]' vs 'int[]')")
+        t |> equal(types_of("typedef int G(int);\ntypedef int G(long);"), "error: t.c:2:13: {REDEFINED} ('int (long)' vs 'int (int)')")
+    }
+    t |> run("tags") @(t : T?) {
+        t |> equal(types_of("struct S;\nstruct R;\ntypedef struct S T;\ntypedef struct R T;"), "error: t.c:4:18: {REDEFINED} ('struct R' vs 'struct S')")
+        t |> equal(types_of("enum E \{ X \};\ntypedef enum E T;\ntypedef unsigned T;"), "error: t.c:3:18: {REDEFINED} ('unsigned int' vs 'enum E')")
+        t |> equal(types_of("typedef struct \{ int x; \} T;\ntypedef struct \{ int x; \} T;"), "error: t.c:2:27: {REDEFINED} ('struct T' vs 'struct T')")
+    }
+    t |> run("typedef names: aka") @(t : T?) {
+        t |> equal(types_of("typedef int A;\ntypedef long B;\ntypedef A T;\ntypedef B T;"), "error: t.c:4:11: {REDEFINED} ('B' (aka 'long') vs 'A' (aka 'int'))")
+        t |> equal(types_of("typedef long B;\ntypedef int T;\ntypedef B T;"), "error: t.c:3:11: {REDEFINED} ('B' (aka 'long') vs 'int')")
+        t |> equal(types_of("typedef unsigned long size_t;", true), "error: t.c:1:23: {REDEFINED} ('unsigned long' vs '__size_t' (aka 'unsigned long long'))")
+    }
+    t |> run("scopes and lists") @(t : T?) {
+        t |> equal(types_of("void g(void) \{ typedef int U; typedef char U; \}"), "error: t.c:1:44: {REDEFINED} ('char' vs 'int')")
+        t |> equal(types_of("typedef int T, U;\ntypedef long U;"), "error: t.c:2:14: {REDEFINED} ('long' vs 'int')")
+    }
+}
+
+[test(description = "a typedef name redefined to the same type stands, the type compared through typedefs to the canonical one with its qualifiers: the same keyword, through an alias, a pointer through an alias, an array, a function type with a parameter name, a tag, an aligned attribute on either; a block's typedef shadows an outer one; under msvc the size_t clang declares, again (clang 22.1.8 accepts each: probes f6/t01, t03-t06, t08, t10, t14, t26)")]
+def test_typedef_same_type(t : T?) {
+    t |> equal(types_of("typedef int T;\ntypedef int T;\nT x;"), "int:32:true:int typedef:T:0")
+    t |> equal(types_of("typedef int A;\ntypedef A T;\ntypedef int T;\ntypedef T U;\ntypedef A U;\nT x; U y;"), "int:32:true:int typedef:A:0 typedef:T:0 typedef:U:0")
+    t |> equal(types_of("typedef int I;\ntypedef int *P;\ntypedef I *P;"), "int:32:true:int typedef:I:0 ptr:0 typedef:P:2")
+    t |> equal(types_of("typedef int A3[3];\ntypedef int A3[3];"), "int:32:true:int array:0:3 typedef:A3:1")
+    t |> equal(types_of("typedef int F(int);\ntypedef int F(int x);"), "int:32:true:int func:0:0:false typedef:F:1")
+    t |> equal(types_of("struct S;\ntypedef struct S T;\ntypedef struct S T;"), "tag:0 typedef:T:0")
+    t |> equal(types_of("typedef int T __attribute__((aligned(8)));\ntypedef int T;\ntypedef int U;\ntypedef int U __attribute__((aligned(16)));"), "int:32:true:int typedef:T:0 typedef:U:0")
+    t |> equal(types_of("typedef int T;\nvoid f(void) \{ typedef long T; T a; (void)a; \}"), "int:32:true:int typedef:T:0 void func:2::false int:64:true:long")
+    t |> equal(types_of("typedef unsigned long long size_t;\nsize_t s;", true), "int:64:false:unsigned long long typedef:size_t:0")
+    t |> equal(types_of("typedef unsigned long size_t;"), "int:64:false:unsigned long typedef:size_t:0")
+}
+
+[test(description = "a typedef name redeclared as a variable is clang's other error (clang 22.1.8: probe f6/t11)")]
+def test_typedef_as_variable(t : T?) {
+    t |> equal(types_of("typedef int T;\nint T;"), "error: t.c:2:5: redefinition of 'T' as different kind of symbol")
+}
