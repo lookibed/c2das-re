@@ -38,7 +38,8 @@ def private shown_leaf(types : array<CirType>; x : CirExpr?) : string {
     return ""
 }
 
-// expression `x` as one line: each node its kind and type, a cast its kind (`!` explicit); with
+// expression `x` as one line: each node its kind and type, a cast its kind (`!` explicit), a
+// subscript's index C wrote first `first` (`i_first`); with
 // `marks`, `^` after a volatile subscript or dereference and `()` after a parenthesized node
 def private shown(types : array<CirType>; x : CirExpr?; marks : bool = false) : string {
     return "-" if (x == null)
@@ -57,7 +58,7 @@ def private shown(types : array<CirType>; x : CirExpr?; marks : bool = false) : 
         let args = join([for (a in x.args); shown(types, a, marks)], ", ")
         return "call<{t}>({shown(types, x.fn, marks)}; {args}){mark}"
     } elif (x.e == "index") {
-        return "index<{t}>({shown(types, x.base, marks)}, {shown(types, x.i, marks)}){mark}"
+        return "index<{t}>({shown(types, x.base, marks)}, {x.i_first ? "first " : ""}{shown(types, x.i, marks)}){mark}"
     } elif (x.e == "cond") {
         return "cond<{t}>({shown(types, x.c, marks)}, {shown(types, x.a, marks)}, {shown(types, x.b, marks)}){mark}"
     } elif (x.e == "un") {
@@ -393,6 +394,8 @@ def test_refusals(t : T?) {
     t |> equal(ir_of("void g(int x) \{ *x; \}"), "error: t.c:1:17: a dereference of a value that is no pointer is not typed yet")
     t |> equal(ir_of("void g(int x) \{ x(); \}"), "error: t.c:1:17: a call of a value that is no function is not typed yet")
     t |> equal(ir_of("void g(int x) \{ x[1]; \}"), "error: t.c:1:17: a subscript of a value that is no pointer is not typed yet")
+    t |> equal(ir_of("int f(int *p, int *q) \{ return p[q]; \}"), "error: t.c:1:33: array subscript is not an integer")
+    t |> equal(ir_of("int f(int *p, double d) \{ return d[p]; \}"), "error: t.c:1:35: array subscript is not an integer")
     t |> equal(ir_of("void g(int x, int *p) \{ x ? p : 1.0; \}"), "error: t.c:1:25: a conditional of these arms is not typed yet")
     t |> equal(ir_of("void g(double d) \{ (int *)d; \}"), "error: t.c:1:20: this cast is not typed yet")
     t |> equal(ir_of("void g(void) \{ 99999999999999999999; \}"), "parse error: t.c:1:16: integer literal is too large to be represented in any integer type")
@@ -665,7 +668,7 @@ def test_raw_and_u8_strings(t : T?) {
 def test_operator_forms(t : T?) {
     t |> equal(ir_of("void g(int x, int *p) \{ ++x; --x; +x; ~x; *p; __extension__ x; \}"),
                "expr preinc<int>(x) ; expr predec<int>(x) ; expr plus<int>(LValueToRValue<int>(x)) ; expr bnot<int>(LValueToRValue<int>(x)) ; expr LValueToRValue<int>(deref<int>(LValueToRValue<int*>(p))) ; expr LValueToRValue<int>(x)")
-    t |> equal(ir_of("void f(void); void g(void) \{ int a[2]; 1[a]; sizeof f; \}"), "a:int[2]=- ; expr LValueToRValue<int>(index<int>(1<int>, ArrayToPointerDecay<int*>(a))) ; expr sizeof<unsigned long>=1:func")
+    t |> equal(ir_of("void f(void); void g(void) \{ int a[2]; 1[a]; a[1]; sizeof f; \}"), "a:int[2]=- ; expr LValueToRValue<int>(index<int>(ArrayToPointerDecay<int*>(a), first 1<int>)) ; expr LValueToRValue<int>(index<int>(ArrayToPointerDecay<int*>(a), 1<int>)) ; expr sizeof<unsigned long>=1:func")
     t |> equal(ir_of("void g(int (*h)()) \{ (*h)(1); \}"), "expr call<int>(FunctionToPointerDecay<func*>(deref<func>(LValueToRValue<func*>(h))); 1<int>)")
     t |> equal(ir_of("void g(void (*f)(double)) \{ (*f)(); \}"), "error: t.c:1:29: a call with 0 arguments of a function whose prototype has 1 is invalid C, which clang rejects")
     t |> equal(ir_of("void g(int c, int *p, const void *cv) \{ c ? (void)0 : (void)0; c ? 0 : p; c ? p : p; c ? cv : p; c ? p : cv; \}"),
