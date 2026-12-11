@@ -1068,14 +1068,13 @@ def private refused_word(k : int) : string {
     return ""
 }
 
-//! the terminal of token `t` of kind `k` that ends a list before any specifier or attribute: `__extension__`
+//! the terminal of a token of kind `k` that ends a list before any specifier or attribute: `__extension__`
 //! and `_Static_assert` in a declaration, `...` in a parameter list; -2 for none
-def private lead_token(var lx : CLrLexer; t, k : int) : int {
+def private lead_token(var lx : CLrLexer; k : int) : int {
     let last = length(lx.nest) - 1
     return -2 if (lx.nest[last].passed)
     let decl = lx.nest[last].kind == CLrNest.DECL
     if (decl && k == int(CTok.EXTENSION)) {
-        lx.nest[last].at = t + 1
         return k
     } elif (decl && k == int(CTok.STATIC_ASSERT) && !lx.nest[last].old_style) {
         lx.nest[last].assert = true
@@ -1185,7 +1184,7 @@ def private missing_param_at(lx : CLrLexer; t : int) : bool {
 def private specs_end(var lx : CLrLexer; t, k : int; decl, typed : bool) : int {
     let last = length(lx.nest) - 1
     if (!lx.nest[last].specs && !lx.nest[last].attrs) {
-        let lead = lead_token(lx, t, k)
+        let lead = lead_token(lx, k)
         return lead if (lead != -2)
         return k == int(CTok.UNKNOWN) || k == int(CTok.EOF) ? k : k + UNKNOWN_KIND
     } elif (k == int(CTok.IDENTIFIER) && lx.nest[last].member && !typed && !continues_member(kind_at(lx, t + 1))) {
@@ -3576,12 +3575,11 @@ def private old_style_refused(var lx : CLrLexer; t, k : int) : int {
 def private old_style_pending(lx : CLrLexer) : bool =>
     lx.kr_at >= 0 && lx.kr_at == held_token(lx) && (lx.kr_f < 0 ? !empty(lx.nest) && !lx.nest[length(lx.nest) - 1].old_style : empty(lx.nest))
 
-// the old-style declaration's bracket pushed for its first token `t`, a specifier read unless it is `__extension__`,
-// past which its `at` stands
+// the old-style declaration's bracket pushed for its first token `t`, a specifier read unless it is `__extension__`
 // TEMPORARY - removed in stage 1 (nest retirement)
 def private old_style_bracket(var lx : CLrLexer; t : int) {
     let extension = kind_at(lx, t) == int(CTok.EXTENSION)
-    lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = extension ? t + 1 : t, old_style = true, specs = !extension))
+    lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, old_style = true, specs = !extension))
     lx.decl_index = 0
     lx.idlist_at = -1
     lx.decl_floor = t
