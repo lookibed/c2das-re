@@ -12,7 +12,7 @@ Companion to `ARCHITECTURE.md` in this folder; section numbers are unique across
 the generated context with a C++ host (`<work>/ctx/<stem>_host.cpp`, `aot_host_source`: `das::setCommandLineArguments(argc,
 argv)` as `daslang` and an `-exe` binary call it, so the program's arguments, passed after `--`,
 reach `get_user_args`; then `<stem>_create`, `<stem>_main`, `<stem>_destroy` from the generated
-header, `<stem>` spelled as a C++ identifier, which also names the binary `aot_binary` answers) against the static runtime: `liblibDaScript.a`,
+header, `<stem>` spelled as the generator spells it (`daslib/c_api_header.das` `c_ident_part`: `_1d` for `1d`); the binary `aot_binary` answers and the host file take the stem with every other character an underscore) against the static runtime: `liblibDaScript.a`,
 `liblibDaScript_runtime.a`, `liblibUriParser.a`, with the checkout's ABI flags (no RTTI,
 `DAS_FUSION=2`, `SIZE_OF_VOID_P=8`). The compiler is the pinned clang's `clang++` at `-O3`,
 the native perf lane's compiler and level (`perf/ARCHITECTURE.md` section 2), with

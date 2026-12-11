@@ -805,7 +805,7 @@ def p8_setjmp_return_fixtures(t : T?) {
         has_text(t, text, "                *out += 10\n                return false\n            \})")
         has_text(t, text, "    if (_sj_returned) \{\n        return\n    \}\n")
         // a record is the value
-        has_text(t, text, "    var _sj_ret : pair\n")
+        has_text(t, text, "    var _sj_ret : _c_pair\n")
         // the flat site: the block, then the tail once
         has_text(t, text, "            n = 5\n            return false\n        \})\n")
         let want = native("p8_setjmp_return")
@@ -3816,7 +3816,7 @@ def p9_let_local_fixtures(t : T?) {
         has_text(t, text, "    var seen : int = 4\n    var at : int? = addr(seen)\n")
         // the inner `n`, renamed past the outer one, is read only; the outer one is written
         has_text(t, text, "    var n : int = x\n    \{\n        let n1 : int = 5\n")
-        has_text(t, text, "    var arr : int[3] = fixed_array(x, x + 1, x + 2)\n    var p : pair = pair(a = x, b = 2 * x)\n    var row : int? = addr(arr[0])\n")
+        has_text(t, text, "    var arr : int[3] = fixed_array(x, x + 1, x + 2)\n    var p : _c_pair = _c_pair(a = x, b = 2 * x)\n    var row : int? = addr(arr[0])\n")
         // two sibling blocks' `t` are planned apart: the read-only one is let, the addressed one var
         has_text(t, text, "    if (x > 0) \{\n        let t : int = x * 2\n        r += t\n    \} else \{\n        var t : int = x\n")
     }
