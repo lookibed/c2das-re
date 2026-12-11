@@ -1972,7 +1972,7 @@ def private static_assert_decl(var p : CParser) : int {
             return -1
         }
         message = string_literal(p)
-    } elif (!p.failed && kind(p) != int(CTok.RPAREN) && kind(p) != int(CTok.EOF)) {
+    } elif (!p.failed && kind(p) != int(CTok.RPAREN) && (kind(p) != int(CTok.EOF) || !p.prefix)) {
         fail(p, "','")
         return -1
     }

@@ -307,7 +307,7 @@ let private MALFORMED_ROWS = fixed_array(
     // clang refuses, probe: j2c_unclosed_argparen
     ("int g __attribute__((aligned(4) = 5;", "t.c:1:32: expected ')'"),
     ("_Static_assert(1, 2);", "t.c:1:19: expected a string literal, got '2'"),
-    ("_Static_assert(1", "t.c:1:17: expected ')', got end of input"),
+    ("_Static_assert(1", "t.c:1:17: expected ',', got end of input"),
     ("_Static_assert(1, \"m\")", "t.c:1:23: expected ';', got end of input"),
     ("long long long x;", "t.c:1:11: expected a type specifier that combines with those before it, got 'long'"),
     ("int n = sizeof(int (__attribute__((unused)) x));", "t.c:1:45: type-id cannot have a name"),

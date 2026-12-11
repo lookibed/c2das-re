@@ -3108,7 +3108,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     } elif (key_exists(names, "STRING_LITERAL") && key_exists(names, "LBRACKET")) {
         what = "a string literal"
         clang = "expected string literal in 'asm'"
-    } elif (top_nest(p.lexer) == CLrNest.ASSERT && tk.kind != int(CTok.EOF) && key_exists(names, "COMMA") && key_exists(names, "RPAREN")) {
+    } elif (top_nest(p.lexer) == CLrNest.ASSERT && (tk.kind != int(CTok.EOF) || !p.lexer.cp.prefix) && key_exists(names, "COMMA") && key_exists(names, "RPAREN")) {
         what = "','"
         clang = "expected ','"
     } elif (key_exists(names, "RPAREN") && key_exists(names, "COLON") && !key_exists(names, "QUESTION")) {
