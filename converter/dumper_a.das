@@ -15,6 +15,7 @@ require daslib/cmp
 require cir
 require bit_units
 require macro_sites
+require dumper_inputs public
 require ../frontend/c_defines.das
 
 //! Dumper A: `clang -ast-dump=json` normalized into C-IR. Fails closed: the first construct it
@@ -9587,9 +9588,6 @@ def pinned_clang_refusal(clang : string) : string => clang_version_refusal(clang
 //! include path: plain `char` is unsigned under both dialects, and no warning is read.
 let DUMPER_FLAGS <- ["-funsigned-char", "-w"]
 
-//! The file of the predefined-macro table `target` is dumped under, its dialect's.
-def predefined_table(target : CirTarget) : string => predefined_path(is_msvc(target) ? "msvc" : "linux")
-
 //! The flags every clang run of the dumper's frontend starts with: `target`'s triple,
 //! `DUMPER_FLAGS`, `-undef`, which drops clang's own predefined macros, the entries of the
 //! predefined-macro table file `table_path` as `-D<entry>` each in the table's order, then
@@ -9746,13 +9744,6 @@ def private file_name_end(line : string; lead : int) : int {
     return -1
 }
 
-// `path`, a folder or a file the converter names, as clang is given it run from the root spelled
-// `root`: its spelling from the root, its absolute path outside the root
-def private from_root(path, root, program_dir : string) : string {
-    let spelled = root_spelling(path, root, program_dir)
-    return empty(spelled) ? spelled_absolute(path) : spelled
-}
-
 // the sidecar's `defines`, `include_dirs` and `include_files` as clang flags run from the root
 // spelled `root`, `-D<entry>`, `-I<dir>` and `-include <file>` each, every path as the build from the
 // root spells it; a forced include an include folder finds by its name past that folder, as the
@@ -9790,75 +9781,6 @@ def private input_flags(inputs : DumpInputs; overlay, c_path, root, program_dir 
         flags |> push_from(["-ivfsoverlay", overlay])
     }
     return <- flags
-}
-
-// `path` made absolute against the working folder, its spelling kept: no link resolved, no `.` or
-// `..` component dropped; a run of `/` is one separator (`<root>//main.c` is `main.c` from the root)
-def private spelled_absolute(path : string) : string {
-    var spelled = is_absolute(path) ? path : empty(path) ? getcwd() : "{getcwd()}/{path}"
-    while (find(spelled, "//") >= 0) {
-        spelled = replace(spelled, "//", "/")
-    }
-    return spelled
-}
-
-// `path` as the build from the program root spells it: its text past the root spelled `root`
-// (no `/` or `/.` at its end), then past the canonical root `program_dir`; "." for the root itself, "" for
-// a path outside the root
-def private root_spelling(path, root, program_dir : string) : string {
-    let spelled = trim_suffix(spelled_absolute(path), "/")
-    var root_parts <- split(trim_suffix(spelled_absolute(root), "/"), "/")
-    while (length(root_parts) > 1 && root_parts[length(root_parts) - 1] == ".") {
-        root_parts |> pop()
-    }
-    let top_spelled = join(root_parts, "/")
-    for (top in [top_spelled, trim_suffix(program_dir, "/")]) {
-        if (spelled == top) {
-            return "."
-        } elif (starts_with(spelled, "{top}/")) {
-            return slice(spelled, length(top) + 1)
-        }
-    }
-    // a path that reaches the root by another spelling (`../wt/../root/./src/m.c`): its text past
-    // the first of its folders that is the root
-    let parts <- split(spelled, "/")
-    for (count in range(2, length(parts))) {
-        let head = join([for (at in range(count)); parts[at]], "/")
-        return join([for (at in range(count, length(parts))); parts[at]], "/") if (get_full_file_name(head) == trim_suffix(program_dir, "/"))
-    }
-    let full = get_full_file_name(path)
-    return full == trim_suffix(program_dir, "/") ? "." : starts_with(full, program_dir) ? slice(full, length(program_dir)) : ""
-}
-
-// `path`, the main file or its folder as the converter was given it, as the build from the root
-// spells it given that path: its text past the canonical root `program_dir` when its spelling from
-// the working folder lies there (`b/../a/main.c` from `b`), however the root is spelled; else
-// `root_spelling`
-def private main_spelling(path, root, program_dir : string) : string {
-    let spelled = trim_suffix(spelled_absolute(path), "/")
-    let top = trim_suffix(program_dir, "/")
-    return spelled == top ? "." : starts_with(spelled, "{top}/") ? slice(spelled, length(top) + 1) : root_spelling(path, root, program_dir)
-}
-
-//! The names Dumper C's preprocessor gives `__FILE__` and `__BASE_FILE__` another text under
-//! (`frontend/ARCHITECTURE_EXPAND.md` section 36), as the program's own build from its root `root`
-//! (spelled; canonical `program_dir`, `/`-ended) names them: the main file `c_path`'s name, standing
-//! for that file alone, and its folder's prefix (`/`-ended), each its spelling from the root, a
-//! folder `./` for the root itself, the file's first; a path outside the root keeps its name.
-//! Dumper A's clang runs from the root and names them so itself (`clang_name`).
-[arch(at="ARCHITECTURE_DUMPER_MACROS.md#file-macro")]
-def file_macro_map(c_path, root, program_dir : string) : array<tuple<from : string; to : string>> {
-    var map : array<tuple<from : string; to : string>>
-    let main = main_spelling(c_path, root, program_dir)
-    if (!empty(main)) {
-        map |> push((from = c_path, to = main))
-    }
-    // a bare name's folder `.` is the frontend's alone: the native build names its headers from the folder itself
-    let folder = main_spelling(find(c_path, "/") < 0 ? "" : dir_name(c_path), root, program_dir)
-    if (!empty(dir_name(c_path)) && !empty(folder)) {
-        map |> push((from = "{trim_suffix(dir_name(c_path), "/")}/", to = "{trim_suffix(folder, "/")}/"))
-    }
-    return <- map
 }
 
 // the passes over the dump `js` before its declarations are dumped, in a frame of their own: their
@@ -10023,19 +9945,6 @@ def private library_value(var d : Dumper; name : string; t : int; at : CirLoc) :
         d.tu.decls |> push(fn)
     }
     return new CirExpr(e = "ref", t = t, name = d.library_wrappers?[name] ?? "")
-}
-
-//! What a unit is dumped under beyond its file and dialect: the sidecar's `defines` (`-D<entry>`
-//! each), its `include_dirs` (`-I<dir>` each, both passes), its `include_files` (`-include <file>`
-//! each) with the entry of `include_dirs` each was found in ("" for none, the sidecar's
-//! `include_found_in`) and its `program_root` ("" for the main
-//! file's folder).
-struct DumpInputs {
-    defines : array<string>
-    include_dirs : array<string>
-    include_files : array<string>
-    include_found_in : array<string>
-    program_root : string
 }
 
 // a fresh dumper in place of `d`, set to read the unit again through an overlay whose copies

@@ -645,6 +645,7 @@ struct Preprocessor {
     sym_error : int
     sym_warning : int
     file_macro_map : array<tuple<from : string; to : string>> //!< the caller's names `__FILE__` and `__BASE_FILE__` of a file's own path take another text under, as the native build from the root names them: a folder's prefix (`/`-ended), a file's whole name
+    target_entries : int //!< how many of the leading predefined entries `pp_start` takes state the target (the dialect's table), the evaluator's facts read from them alone; the rest (the sidecar's defines) define macros only, as clang takes `-D` for a macro, never for a target fact; 0: every entry
 }
 
 def private intern_text(var pp : Preprocessor; text : string) : int => intern_name(pp.lx.flex.syms, text)
@@ -891,7 +892,7 @@ def pp_start(var pp : Preprocessor; var provider : PpFileProvider?; main : strin
     pp.provider = provider
     pp.search := search
     pp.system_from = system_from >= 0 && system_from < length(search) ? system_from : length(search)
-    pp.eval.target = pp_eval_target(predefines)
+    pp.eval.target = pp_eval_target(predefines, pp.target_entries > 0 ? pp.target_entries : -1)
     intern_directives(pp)
     var bytes : array<uint8>
     let path = normalized_path(main, true)
