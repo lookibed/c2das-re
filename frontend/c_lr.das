@@ -986,8 +986,8 @@ def private with_storage(set, k : int) : int {
 //! The sets `sets` of a declaration's or parameter's specifier list - the type specifiers' (as
 //! `with_specifier` keeps them) in the low 16 bits, the storage classes' above - with specifier
 //! keyword token `t` added, as the RD parser's `specifiers` checks it there; -1 with the RD parser's
-//! error raised at `t` when it does not combine with them or is an old-style declaration's storage class
-//! other than `register`.
+//! error raised at `t` when it does not combine with them or is an old-style list's first-token `_Noreturn`;
+//! an old-style declaration's other refused words are kept (`old_style_word`).
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def c_lr_spec_word(var lx : CLrLexer; sets, t : int) : int {
     let k = lx.cp.unit.toks[t].kind
@@ -995,10 +995,7 @@ def c_lr_spec_word(var lx : CLrLexer; sets, t : int) : int {
     var storage = sets >> 16
     let top = lx.nest[length(lx.nest) - 1]
     if (k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)) {
-        if (top.old_style && k != int(CTok.REGISTER)) {
-            storage = old_style_word(lx, storage, t)
-            return -1 if (storage < 0)
-        } elif (k == int(CTok.REGISTER) && storage == 0 && top.kind == CLrNest.PARAMS) {
+        if (k == int(CTok.REGISTER) && storage == 0 && top.kind == CLrNest.PARAMS) {
             storage = 1 << (k - int(CTok.TYPEDEF))
         } elif (k <= int(CTok.THREAD_LOCAL)) {
             storage = with_storage(storage, k)
@@ -1007,7 +1004,9 @@ def c_lr_spec_word(var lx : CLrLexer; sets, t : int) : int {
                 return -1
             }
         }
-        if (k != int(CTok.REGISTER) && top.kind == CLrNest.PARAMS) {
+        if (top.old_style && k != int(CTok.REGISTER)) {
+            return -1 if (!old_style_word(lx, t))
+        } elif (k != int(CTok.REGISTER) && top.kind == CLrNest.PARAMS) {
             lx.nest[length(lx.nest) - 1].word = c_parameter_word_with(lx.cp, top.word, t)
         }
     } elif ((SCAN_CLASS[k] & SCAN_TYPE_KEYWORD) != 0) {
@@ -3702,33 +3701,27 @@ def c_lr_kr_mark(var lx : CLrLexer) {
     old_style_bracket(lx, lx.tok.index) if (empty(lx.nest))
 }
 
-// the set `storage` of an old-style declaration's storage classes with its specifier word `t` added, as the RD
-// parser's `old_style_word` adds it: a storage class or `_Thread_local` kept in the declaration's bracket
-// (`CLrBracket.word`) as a parameter's is, refused when its specifiers end; an `inline` or `_Noreturn` in `kr_word`,
-// which outlives the bracket's pop at the `;` the first declarator may end at; -1 with the error raised when the
-// word does not combine with them, or is a `_Noreturn` that is the list's first token - after the attributes
-// right after it, kept in the bracket until the last one (`word_after_node`)
+// true once an old-style declaration's specifier word `t`, combined with the storage classes before it by
+// `c_lr_spec_word`, is kept as the RD parser's `old_style_word` keeps it: a storage class or `_Thread_local` in the
+// declaration's bracket (`CLrBracket.word`) as a parameter's is, refused when its specifiers end; an `inline` or
+// `_Noreturn` in `kr_word`, which outlives the bracket's pop at the `;` the first declarator may end at; a
+// `_Noreturn` that is the list's first token refused after the attributes right after it, kept in the bracket until
+// the last one (`word_after_node`); false with its error
 [cold_path]
-def private old_style_word(var lx : CLrLexer; storage, t : int) : int {
+def private old_style_word(var lx : CLrLexer; t : int) : bool {
     let k = kind_at(lx, t)
     let last = length(lx.nest) - 1
     if (k == int(CTok.NORETURN) && t == lx.nest[last].at && kind_at(lx, t - 1) == int(CTok.RPAREN) && kind_at(lx, t + 1) == int(CTok.ATTRIBUTE)) {
         lx.nest[last].word = t
-        return storage
     } elif (k == int(CTok.NORETURN) && t == lx.nest[last].at && kind_at(lx, t - 1) == int(CTok.RPAREN)) {
         fail_at(lx, t, "'register' as a parameter's storage class", "")
-        return -1
+        return false
     } elif (k > int(CTok.THREAD_LOCAL)) {
         lx.kr_word = c_parameter_word_with(lx.cp, lx.kr_word, t)
-        return storage
+    } else {
+        lx.nest[last].word = c_parameter_word_with(lx.cp, lx.nest[last].word, t)
     }
-    let joined = with_storage(storage, k)
-    if (joined < 0) {
-        fail_at(lx, t, "a storage class that combines with those before it", "")
-        return -1
-    }
-    lx.nest[last].word = c_parameter_word_with(lx.cp, lx.nest[last].word, t)
-    return joined
+    return true
 }
 
 //! The specifiers of an old-style declaration whose bracket holds a refused storage class or `_Thread_local`
