@@ -340,6 +340,11 @@ let private MALFORMED_ROWS = fixed_array(
     ("int f(int) T x;", "t.c:1:12: expected ';', got 'T'"),
     ("int (x) T;", "t.c:1:9: expected ';', got 'T'"),
     ("int a[2] T;", "t.c:1:10: expected ';', got 'T'"),
+    // a word or a bad byte right after a tag, before the tag's specifier reduces, follows a type specifier (clang 22.1.8:
+    // "expected ';' after top level declarator" at 1:11, "expected ')'" at 1:19 and at 1:17)
+    ("struct S x y;", "t.c:1:12: expected ';', got 'y'"),
+    ("void f(struct S x y);", "t.c:1:19: expected ')', got 'y'"),
+    ("void f(struct S @);", "t.c:1:17: expected ')'"),
     // a `;` right before the `)` or `]` that closes a bracket (clang's BalancedDelimiterTracker)
     ("void f(int x;);", "t.c:1:13: unexpected ';' before ')'"),
     ("void f(int (;));", "t.c:1:13: unexpected ';' before ')'"),
