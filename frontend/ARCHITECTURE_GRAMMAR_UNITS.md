@@ -49,13 +49,15 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
 - An old-style list: `old_style_due` marks the token after an external declaration's first
   declarator whose identifier list closed right before it - any token but `;`, `,`, `=`, `{`, an asm
   label, an attribute, a suffix or a bad byte - as the list's first (`kr_at`), scanned before the
-  declarator reduces. A token the list takes (`__extension__`, a specifier word, a typedef name) is
+  declarator reduces. A token the list takes (a specifier word, a typedef name) is
   handed on as its word class or itself under the file declaration's bracket, and the `decl_head`
   action (`old_style_open`) replaces that bracket by one marked `old_style` with the token's
   specifier state; any other token is handed on as that bracket's list start gives it - a refused
   word's stop, else a kind no terminal has - which the driver refuses before the reduce,
   `c_lr_on_error` reading the old-style bracket in the file one's place (`old_style_pending`), the end
-  of input too. The old-style bracket reads its specifiers as a
+  of input too. `__extension__` is no token the list takes - clang ends the list at it as at a bad byte: as the
+  list's first `c_lr_on_error` words `expected function body after function declarator` at it, before the
+  declarator's checks (`old_style_bad_due`). The old-style bracket reads its specifiers as a
   parameter's (`register` the only storage class, no `_Static_assert`, a `;` after the specifiers
   `declaration does not declare a parameter`, given by the grammar's `old_decl` action at its first specifier
   (`c_lr_old_decl`), no initializer). Its refused words come in the RD parser's order (`old_style_word`): a storage
@@ -74,8 +76,8 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   empty `kr_open` before the body, reduced with that `{` held, checks that
   every name of the identifier list is typed (`listed_typed`) and opens the body (`c_lr_kr_open`,
   `definition_open`, as a prototype definition's `decl_head` action does at its `{`); the grammar refuses a bad
-  byte, and `c_lr_on_error` words clang's implicit-int error or `expected function body after
-  function declarator`. An attribute gets the next declaration's bracket pushed by the scan (`old_style_push`),
+  byte or `__extension__`, and `c_lr_on_error` words clang's implicit-int error or `expected function body after
+  function declarator` (`old_style_bad_due`). An attribute gets the next declaration's bracket pushed by the scan (`old_style_push`),
   which reads it whole under it; at the end of input, which no `kr_mark` reduces before, the scan marks
   it as the next declaration's first (`kr_at`) and `c_lr_on_error` reads the bracket (`old_style_pending`).
   Any other token is the next declaration's first: handed on as the list's first is, its bracket pushed by

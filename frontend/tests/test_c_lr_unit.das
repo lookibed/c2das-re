@@ -59,14 +59,13 @@ let private TEXT_ROWS = fixed_array(
     "void f(int (*a)[*]) \{\}", "void f(int [3][*]) \{\}",
     "int f(a) typeof(int) a; \{\}", "int f(a) _Alignas(8) int a; \{\}", "int f(a) _Atomic(int) a; \{\}",
     "int f(a) enum E \{ X \} a; \{\}", "int f(a) union U \{ int x; \} a; \{\}", "int f(a) const T a; \{\}",
-    "int f(a) _Thread_local int a; \{\}", "int f(a) inline int a; \{\}", "int f(a) __extension__ static int a; \{\}",
+    "int f(a) _Thread_local int a; \{\}", "int f(a) inline int a; \{\}",
     "int f(a) struct int a; \{\}", "int f(a) long long a; \{\}", "int f(a) __label__ a; \{\}", "int f(a) * a; \{\}",
     "int f(a) T; \{\}", "int f(a) volatile; int a; \{\}", "int f(a) enum \{ a \} b; \{\}",
-    "int f(a) __extension__ const; int a; \{\}", "int f(a) __extension__ __attribute__((x)); int a; \{\}",
     "f(a) b; \{\}", "int f(a) b; \{\}", "f(a) * b; \{\}", "int f(a) _Static_assert(1, \"m\"); \{\}", "int f(a) 5; \{\}",
     "int f(a) ... \{\}", "int f(a) \}", "f(a) __real__ a; \{\}", "int f(a) a", "int f(a) b", "int f(a)", "f(a)", "int f(a, b) int a; int b;", "f(a)(int) b; \{\}", "f(a)(int) int a; \{\}",
     "int f(a, b) int a; b; \{\}", "int f(a, b) int a; * b; \{\}", "int f(a, b) int a; __label__ b; \{\}",
-    "int f(a, b) int a; __extension__ int b; \{\}", "int f(a, b) int a; struct S \{ int x; \} b; \{\}",
+    "int f(a, b) int a; struct S \{ int x; \} b; \{\}",
     "int f(a, b) int a; _Static_assert(1, \"m\"); \{\}", "int f(a, b) int a; 5; \{\}", "int f(a, b) int a; const; \{\}",
     "int f(a, b) int a; typeof(int) b; \{\}", "f(a, b) int a; b; \{\}",
     "static f(a) b; \{\}", "const f(a) * b; \{\}", "static f(a) _Static_assert(1, \"m\"); \{\}")
@@ -256,7 +255,7 @@ let private DEFINITION_ROWS = fixed_array(
     "void f(enum \{ T \} e) \{ T; \} T z;", "int f(a, b) int a; T b; \{ return a + b; \}", "int f(a) register T a; \{ return a; \}",
     "int f(T) int T; \{ return T; \}", "int f(a) int a; \{ int a; return a; \}", "void f(int n, int a[n]) \{ \}",
     "void f(int a[static 3]) \{\}", "int f(int (*g)(int T)) \{ T x; return 0; \}", "void f(void) \{ struct T \{ int a; \} s; T t; \}",
-    "int f(void) \{ return 0; \}\}", "int f(a, b) int b, a; \{ return a; \}", "int f(a) __extension__ int a; \{ return a; \}",
+    "int f(void) \{ return 0; \}\}", "int f(a, b) int b, a; \{ return a; \}",
     "int f(a) int a; int f(b);", "void f(void) \{ \{ T x; \} \} T y;", "void f(int a) \{ if (a) \{ typedef int U; U u; \} \}",
     "int f(void) \{ return (\{ int T = 1; T; \}); \} T y;", "void f(void) \{ l: ; goto l; \}", "int f(void) __attribute__((a)) __attribute__((b)) \{ return 0; \}",
     "void f(int T, T x) \{ \}", "void f(int a, ...) \{ \}", "void (*f(void))(void) \{ return 0; \}", "int x, f(void) \{ \}")
@@ -318,7 +317,8 @@ def private text_unit(text : string; lr : bool) : string {
 // statement (DB-024 / DB-025, which stage 2 moves), old-style declarators followed by a token no body starts with
 // (DB-028, the rows both parsers place as clang does), `_Alignas(` cut in a first declaration (DB-030) and identifier
 // lists outside a definition (N1), a storage class in a declarator group inside a function body (S25-g), an old-style
-// declaration's refused specifier words in clang's order (S26-k); the third
+// declaration's refused specifier words in clang's order (S26-k), `__extension__` ending an old-style declaration list
+// where clang wants the body (S27-x); the third
 // field both parsers' error, "" for a unit both take with equal trees. The texts are the repo's `expected <what>, got
 // <token>` convention; B3-4's place is the token after the missing `;`, by the same convention
 let private CLANG_UNIT_ROWS = fixed_array(
@@ -384,7 +384,20 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("int f(a) _Noreturn __attribute__((unused)) int a[; \{\}\n", "S26-k26 1:10: '_Noreturn' keyword must precede function declarator", "error: t.c:1:10: expected 'register' as a parameter's storage class, got '_Noreturn'"),
     ("int f(a) _Noreturn __attribute__((; \{\}\n", "S26-k27 1:35: expected ')'", "error: t.c:1:35: expected ')'"),
     ("int f(a) _Noreturn __attribute__((unused)) __attribute__((; \{\}\n", "S26-k28 1:59: expected ')'", "error: t.c:1:59: expected ')'"),
-    ("int f(a) inline int a asm(\"x\"); \{\}\n", "S26-k29 1:10: 'inline' can only appear on functions", "error: t.c:1:10: expected 'register' as a parameter's storage class, got 'inline'"))
+    ("int f(a) inline int a asm(\"x\"); \{\}\n", "S26-k29 1:10: 'inline' can only appear on functions", "error: t.c:1:10: expected 'register' as a parameter's storage class, got 'inline'"),
+    ("int f(a) __extension__ static int a; \{\}\n", "S27-x1 1:10: expected function body after function declarator", "error: t.c:1:10: expected function body after function declarator"),
+    ("int f(a) __extension__ const; int a; \{\}\n", "S27-x2 1:10: expected function body after function declarator", "error: t.c:1:10: expected function body after function declarator"),
+    ("int f(a) __extension__ __attribute__((x)); int a; \{\}\n", "S27-x3 1:10: expected function body after function declarator", "error: t.c:1:10: expected function body after function declarator"),
+    ("int f(a, b) int a; __extension__ int b; \{\}\n", "S27-x4 1:10: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:10: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int f(a) __extension__ int a; \{ return a; \}\n", "S27-x5 1:10: expected function body after function declarator", "error: t.c:1:10: expected function body after function declarator"),
+    ("int f(a) __extension__ _Noreturn int a[; \{\}\n", "S27-x6 1:10: expected function body after function declarator", "error: t.c:1:10: expected function body after function declarator"),
+    ("int f(a) __extension__ __extension__ int a; \{\}\n", "S27-x7 1:10: expected function body after function declarator", "error: t.c:1:10: expected function body after function declarator"),
+    ("int f(a) int a; __extension__ \{\}\n", "S27-x8 1:17: expected function body after function declarator", "error: t.c:1:17: expected function body after function declarator"),
+    ("int f(a) __attribute__((unused)) __extension__ int a; \{\}\n", "S27-x9 1:34: expected function body after function declarator", "error: t.c:1:34: expected function body after function declarator"),
+    ("int f(a, b) int a; __extension__\n", "S27-x10 1:10: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:10: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int f(a) __extension__\n", "S27-x11 1:10: expected function body after function declarator", "error: t.c:1:10: expected function body after function declarator"),
+    ("int f; int f(a) __extension__ int a; \{\}\n", "S27-x12 1:17: expected function body after function declarator", "error: t.c:1:17: expected function body after function declarator"),
+    ("__extension__ int f(a) __extension__ int a; \{\}\n", "S27-x13 1:24: expected function body after function declarator", "error: t.c:1:24: expected function body after function declarator"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -393,7 +406,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)
@@ -1154,8 +1167,8 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // what the LR grammar reads from the unit inputs - tree, table, side tables, error text and place - one
 // digest per input set
 let private READING_DIGESTS <- {
-    "text" => 0xca54d23849295648ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
-    "definition" => 0x5730e10362c83ee8ul, "file" => 0x3c726b4def2c2258ul, "fixtures" => 0xed92d1a36882197ul,
+    "text" => 0x5eafe21da688dbf7ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
+    "definition" => 0xd03fe350611bebc6ul, "file" => 0x3c726b4def2c2258ul, "fixtures" => 0xed92d1a36882197ul,
     "program" => 0x97678e468ad26a29ul, "prefix" => 0x2411d930d64bd114ul, "seam" => 0xe40dec3f3aceab5eul,
     "statements" => 0xf0e7e8b2dc0f2bf0ul, "expressions" => 0x25f3f3fb0d69f0c2ul, "type names" => 0x84103fd7fcb7144ful
 }

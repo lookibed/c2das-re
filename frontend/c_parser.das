@@ -2311,11 +2311,18 @@ def c_parameters_declare(var p : CParser; f : int) {
 
 //! a function definition after its first declarator, whose init-declarator is `id` and function
 //! declarator `f`: the name bound in the scope around it, then a scope for the parameters, which an
-//! old-style declaration list types, every name of the identifier list once; then the body
+//! old-style declaration list types, every name of the identifier list once; then the body. A bad
+//! byte or `__extension__`, which no declaration specifier list starts with, ends the list where
+//! clang wants the body - as its first token before the name is bound
 [arch(at="ARCHITECTURE_PARSER.md#c-definitions")]
 def private definition(var p : CParser; at, extension, specs, id, f : int) : int {
     if (kind(p) == int(CTok.UNKNOWN)) {
         stop(p, FN_BODY)
+        return -1
+    } elif (kind(p) == int(CTok.EXTENSION)) {
+        stop(p, FN_BODY)
+        p.pos = p.last
+        p.body_at = p.pos
         return -1
     }
     var param = p.ast.nodes[f].op == 2 ? -1 : p.ast.nodes[f].b
@@ -2330,12 +2337,13 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
     c_scope_open(p)
     var old = CList()
     if (p.ast.nodes[f].op == 2) {
-        while (!p.failed && kind(p) != int(CTok.LBRACE) && kind(p) != int(CTok.UNKNOWN)) {
+        while (!p.failed && kind(p) != int(CTok.LBRACE) && kind(p) != int(CTok.UNKNOWN) && kind(p) != int(CTok.EXTENSION)) {
             c_append(p.ast, old, declaration(p, CPlace.OLD_STYLE, f))
         }
+        let ended = kind(p) == int(CTok.UNKNOWN) || kind(p) == int(CTok.EXTENSION)
         var listed = p.ast.nodes[f].b
         while (!p.failed && listed >= 0) {
-            if (p.ast.nodes[listed].b < 0 && kind(p) == int(CTok.UNKNOWN)) {
+            if (p.ast.nodes[listed].b < 0 && ended) {
                 let name = c_symbol_text(p.unit, p.ast.nodes[listed].a)
                 p.pos = p.ast.nodes[listed].tok
                 stop(p, "parameter '{name}' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int")
@@ -2344,7 +2352,7 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
             }
             listed = p.ast.nodes[listed].next
         }
-        if (!p.failed && kind(p) == int(CTok.UNKNOWN)) {
+        if (!p.failed && ended) {
             stop(p, FN_BODY)
         }
         if (p.failed) {

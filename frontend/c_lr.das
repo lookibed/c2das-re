@@ -3656,11 +3656,11 @@ def private old_style_open(var lx : CLrLexer; f : int) : bool {
     return true
 }
 
-// token `t` of kind `k` starts an old-style definition's declaration list the list takes: `__extension__`, a
-// specifier word or a typedef name
+// token `t` of kind `k` starts an old-style definition's declaration list the list takes: a specifier word or a
+// typedef name - never `__extension__`, which no declaration specifier list starts with (`old_style_bad_due`)
 // TEMPORARY - removed in stage 1 (nest retirement)
 def private old_style_taken(lx : CLrLexer; t, k : int) : bool =>
-    k == int(CTok.EXTENSION) || spec_word(k) || (k == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME))
+    spec_word(k) || (k == int(CTok.IDENTIFIER) && c_lr_word(lx, t) == int(CLrTok.TYPEDEF_NAME))
 
 // the terminal of token `t` of kind `k` where an old-style definition's declaration list starts and does not take
 // it, as the old-style bracket's list start gives it: a word the RD parser refuses stopped at it (-1), else a kind
@@ -3682,11 +3682,10 @@ def private old_style_refused(var lx : CLrLexer; t, k : int) : int {
 def private old_style_pending(lx : CLrLexer) : bool =>
     lx.kr_at >= 0 && lx.kr_at == held_token(lx) && (lx.kr_f < 0 ? !empty(lx.nest) && !lx.nest[length(lx.nest) - 1].old_style : empty(lx.nest))
 
-// the old-style declaration's bracket pushed for its first token `t`, a specifier read unless it is `__extension__`
+// the old-style declaration's bracket pushed for its first token `t`, a specifier read
 // TEMPORARY - removed in stage 1 (nest retirement)
 def private old_style_bracket(var lx : CLrLexer; t : int) {
-    let extension = kind_at(lx, t) == int(CTok.EXTENSION)
-    lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, old_style = true, specs = !extension))
+    lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, old_style = true, specs = true))
     lx.decl_index = 0
     lx.idlist_at = -1
     lx.decl_floor = t
@@ -3782,10 +3781,11 @@ def private old_style_push(var lx : CLrLexer; t : int) {
     lx.decl_floor = t
 }
 
-// the RD parser's error at a bad byte `t` where an old-style definition's declaration list wants its next
-// declaration, refused by the grammar: the first name of the identifier list no declaration typed, else the body's
-// absence at `t` - its token and text
+// the RD parser's error at a token `t` that ends an old-style definition's declaration list (`old_style_bad_due`),
+// refused by the grammar: the body's absence at `t` where the list would start; else the first name of the identifier
+// list no declaration typed, else the body's absence at `t` - its token and text
 def private old_style_bad_byte(lx : CLrLexer; t : int) : tuple<at : int; text : string> {
+    return (at = t, text = FN_BODY) if (lx.kr_f < 0)
     var listed = lx.cp.ast.nodes[lx.kr_f].b
     while (listed >= 0 && lx.cp.ast.nodes[listed].b >= 0) {
         listed = lx.cp.ast.nodes[listed].next
@@ -3795,9 +3795,14 @@ def private old_style_bad_byte(lx : CLrLexer; t : int) : tuple<at : int; text : 
     return (at = lx.cp.ast.nodes[listed].tok, text = "parameter '{name}' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int")
 }
 
-// the held token is a bad byte where an old-style definition's declaration list wants its next declaration
-def private old_style_bad_due(lx : CLrLexer) : bool =>
-    lx.kr_f >= 0 && empty(lx.nest) && !lx.at_end && kind_at(lx, lx.tok.index) == int(CTok.UNKNOWN)
+// the held token is a bad byte or `__extension__` where an old-style definition's declaration list wants its next
+// declaration, or `__extension__` where the list would start: no declaration specifier list starts with either, so
+// the list ends there
+def private old_style_bad_due(lx : CLrLexer) : bool {
+    return false if (lx.at_end)
+    let k = kind_at(lx, lx.tok.index)
+    return ((k == int(CTok.UNKNOWN) || k == int(CTok.EXTENSION)) && lx.kr_f >= 0 && empty(lx.nest)) || (k == int(CTok.EXTENSION) && old_style_pending(lx))
+}
 
 // every name of function declarator `f`'s identifier list typed by its declaration list; false with the RD
 // parser's error at the body's `{`, the held token

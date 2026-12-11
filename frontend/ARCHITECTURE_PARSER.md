@@ -285,7 +285,7 @@ as a declaration's; a refused word (a storage class but `register`, `_Thread_loc
 in clang's order (`old_style_start_refused`): after a `;` or an unknown type name right after the specifiers, a storage class or `_Thread_local` there; `inline` or
 `_Noreturn` after a bad byte there and after the first declarator and its attributes, before any other check of it. A `_Noreturn` that is the list's first token is
 refused once the attributes right after it are read. A name the list leaves untyped is an error at the body's `{`, since clang under gnu17 refuses the implicit
-`int`. Each identifier names its declarator (the `ident_param` node's `b`).
+`int`. `__extension__` ends the list as a bad byte does, where clang wants the body (as its first token, before the name is bound). Each identifier names its declarator (the `ident_param` node's `b`).
 
 A prototype's scope is kept as it closes: the function declarator's node holds the run of
 bindings the scope made (`c` and `d` into `prototype_bindings`), the parameters and every
