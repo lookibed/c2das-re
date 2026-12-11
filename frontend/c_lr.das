@@ -612,7 +612,7 @@ def private array_head_token(var lx : CLrLexer; t, k : int) : int {
 //! the next token of an array declarator's head, the top bracket's, taken: true when `t` was one,
 //! its terminal in `lx.tok`, or an error stopped the lexer
 def private type_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
-    let tk = lx.cp.unit.toks[t]
+    let tk & = unsafe(lx.cp.unit.toks[t])
     let kind = array_head_token(lx, t, tk.kind)
     stopped = kind == -1
     return stopped if (kind < 0)
@@ -955,7 +955,7 @@ def private attribute_token(var lx : CLrLexer; t, prev : int; var stopped : bool
     } else {
         lx.nest[last].attrs = true
     }
-    let tk = lx.cp.unit.toks[t]
+    let tk & = unsafe(lx.cp.unit.toks[t])
     let n = read_attribute(lx.cp)
     if (lx.cp.failed) {
         lx.failed = true
@@ -1492,7 +1492,7 @@ def private decl_scan(var lx : CLrLexer; t : int; var stopped : bool&) : bool {
     stopped = kind == -1
     return true if (stopped)
     return false if (k == int(CTok.EOF))
-    let tk = lx.cp.unit.toks[t]
+    let tk & = unsafe(lx.cp.unit.toks[t])
     lx.cp.pos++
     lx.tok = CLrToken(kind = kind, line = tk.line, col = tk.col, index = t, node = -1)
     return true
@@ -1525,7 +1525,7 @@ def private spec_word(k : int) : bool {
 // of input
 // TEMPORARY - removed in stage 1 (nest retirement)
 def private due_token(var lx : CLrLexer; t, refused : int; var stopped : bool&) : bool {
-    let tk = lx.cp.unit.toks[t]
+    let tk & = unsafe(lx.cp.unit.toks[t])
     stopped = refused == -1
     return true if (stopped)
     return false if (tk.kind == int(CTok.EOF))
@@ -1863,7 +1863,7 @@ def private statement_attribute(var lx : CLrLexer; t : int; among, due : bool) :
         lx.stmt_attr_at = lx.cp.pos
     }
     lx.operand = true
-    let tk = lx.cp.unit.toks[t]
+    let tk & = unsafe(lx.cp.unit.toks[t])
     lx.tok = CLrToken(kind = int(after_label ? CLrTok.LABEL_ATTRIBUTE : CLrTok.ATTRIBUTE), line = tk.line, col = tk.col, index = t, node = n)
     return true
 }
@@ -2242,7 +2242,7 @@ def private statement_start(var lx : CLrLexer; t, k, prev, prev_i : int; due : b
         return true
     } elif (lx.chain_item && after_label && k == int(CTok.RBRACE) && lx.item_end != t) {
         lx.item_end = t
-        let tk = lx.cp.unit.toks[t]
+        let tk & = unsafe(lx.cp.unit.toks[t])
         lx.tok = CLrToken(kind = int(CLrTok.ITEM_END), line = tk.line, col = tk.col, index = t, node = -1)
         return true
     }
@@ -2347,7 +2347,7 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
             pass_packs(lx)
         }
         let t = lx.cp.pos
-        let tk = lx.cp.unit.toks[t]
+        let tk & = unsafe(lx.cp.unit.toks[t])
         if (tk.file + 1 != lx.file_seen) {
             lx.file_seen = tk.file + 1
             lx.file = c_file_name(lx.cp.unit, tk.file)

@@ -106,17 +106,28 @@ def test_c_lr_solid_context(t : T?) {
     t |> success(find_index(lines, "options solid_context = true") >= 0, "frontend/c_lr.das has no `options solid_context = true` line")
 }
 
-[test(description = "c_lr_scan, the driver's lexer, does not call itself: it rereads in its own loop, so it is on no call cycle and the inliner splices its private callees (levels_at, statement_token, statement_slot, ...) into it")]
-def test_c_lr_scan_not_recursive(t : T?) {
+// the lines of c_lr_scan's body in frontend/c_lr.das that contain `text`; -1 when c_lr.das defines no c_lr_scan
+def private scan_body_lines_with(text : string) : int {
     let lines <- split(fread("frontend/c_lr.das"), "\n")
     let at = find_index_if(lines) $(line) => line |> starts_with("def c_lr_scan(")
-    t |> success(at >= 0, "frontend/c_lr.das defines no c_lr_scan")
-    var calls = 0
-    for (i in range(at + 1, at < 0 ? 0 : length(lines))) {
+    return -1 if (at < 0)
+    var found = 0
+    for (i in range(at + 1, length(lines))) {
         break if (lines[i] == "}")
-        calls += find(lines[i], "c_lr_scan(") >= 0 ? 1 : 0
+        found += find(lines[i], text) >= 0 ? 1 : 0
     }
-    t |> equal(calls, 0, "lines of c_lr_scan's body that call c_lr_scan")
+    return found
+}
+
+[test(description = "c_lr_scan, the driver's lexer, does not call itself: it rereads in its own loop, so it is on no call cycle and the inliner splices its private callees (levels_at, statement_token, statement_slot, ...) into it")]
+def test_c_lr_scan_not_recursive(t : T?) {
+    t |> equal(scan_body_lines_with("c_lr_scan("), 0, "lines of c_lr_scan's body that call c_lr_scan")
+}
+
+[test(description = "c_lr_scan binds the token it reads by reference (`let tk & = unsafe(lx.cp.unit.toks[t])`), not as a copy of the whole CToken once per token")]
+def test_c_lr_scan_token_by_reference(t : T?) {
+    t |> equal(scan_body_lines_with("let tk = "), 0, "lines of c_lr_scan's body that copy the token")
+    t |> equal(scan_body_lines_with("let tk & = unsafe(lx.cp.unit.toks[t])"), 1, "lines of c_lr_scan's body that bind the token by reference")
 }
 
 // the parsers' sources that build tree nodes and node lists
