@@ -508,7 +508,7 @@ def private after_token(var lx : CLrLexer; t, k, prev : int; top : CLrNest) {
             lx.nest |> pop()
         }
         let outer = top_nest(lx)
-        let in_specs = !empty(lx.nest) && (outer == CLrNest.DECL || outer == CLrNest.PARAMS || outer == CLrNest.TYPE) && lx.nest[length(lx.nest) - 1].part == CLrItem.START
+        let in_specs = !empty(lx.nest) && (outer == CLrNest.DECL || outer == CLrNest.PARAMS || outer == CLrNest.TYPE) && lx.nest[length(lx.nest) - 1].part != CLrItem.VALUE
         lx.after_type = (top == CLrNest.CAST || top == CLrNest.SIZE_TYPE) && !in_specs
         lx.operand = k == int(CTok.RPAREN) && top == CLrNest.CAST
     } elif (k == int(CTok.LBRACKET)) {
