@@ -733,6 +733,33 @@ def test_lr_decl_failed_parameter_lists(t : T?) {
     compare(t, texts, "failed-parameters")
 }
 
+// a parameter after one whose abstract declarator `()` or `(*)` closed its undecided bracket: the next parameter
+// is read in the parameter list, not in a type name
+let private CLOSED_BRACKET_ROWS = fixed_array(
+    ("void f(int (), +);", "1:16: expected parameter declarator", "error: t.c:1:16: expected a parameter declaration, got '+'"),
+    ("void f(int (*), +);", "1:17: expected parameter declarator", "error: t.c:1:17: expected a parameter declaration, got '+'"),
+    ("void f(int (*)(), +);", "1:19: expected parameter declarator", "error: t.c:1:19: expected a parameter declaration, got '+'"))
+
+// rows of an input, clang 22.1.8's first diagnostic (logs_s24) and both parsers' error line, "" for a declaration
+// they take: the RD answer checked against it, the LR answer equal to the RD one byte for byte
+def private clang_rows(t : T?; rows) {
+    for (row in rows) {
+        let rd = decls(row._0, false)
+        let lr = decls(row._0, true)
+        if (empty(row._2)) {
+            t |> success(!starts_with(rd, "error:"), "{row._0} ({row._1}): {rd}")
+        } else {
+            t |> success(starts_with(rd, "{row._2}\n"), "{row._0} ({row._1}): {rd}")
+        }
+        t |> equal(lr, rd, row._0)
+    }
+}
+
+[test(description = "a parameter after an abstract `()` or `(*)` declarator is read in the parameter list: both parsers' answer, each row with clang's")]
+def test_lr_decl_closed_bracket_rows(t : T?) {
+    clang_rows(t, CLOSED_BRACKET_ROWS)
+}
+
 // the steps of `script` over `text` - `d` a declaration, `e` an expression and its `;`, `(` a scope
 // opened, `)` closed - read by the RD parser or, for the declarations, the LR grammar
 def private steps(text, script : string; lr : bool) : string {

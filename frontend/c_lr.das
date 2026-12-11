@@ -2958,7 +2958,7 @@ def private kernel_names(states : array<int>; d : int; symbols : array<string>) 
 // one on the same stack: a statement expression's block is a parse of its own); empty elsewhere, where the expected
 // set words it (`#c-lr-errors`)
 def private declarator_start_words(r : BisonRefusal) : tuple<what : string; clang : string> {
-    return (what = "", clang = "") if (!kernel_names(r.read_states, 0, [ "ndecl", "mdecl", "mdecls" ]))
+    return (what = "", clang = "") if (!kernel_names(r.read_states, 0, [ "ndecl", "mdecl" ]))
     for (d in range(length(r.read_states))) {
         return (what = "a declarator", clang = "expected member name or ';' after declaration specifiers") if (kernel_names(r.read_states, d, [ "mdecl", "mdecls" ]))
     }

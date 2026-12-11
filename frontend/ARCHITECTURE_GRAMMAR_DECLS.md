@@ -64,7 +64,7 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   where a named declarator must start, any other token is handed on as a kind no terminal has and
   `c_lr_on_error` words `expected a declarator` from the expected set (`IDENTIFIER`, `LPAREN`, `STAR`); a bad
   byte there is clang's `expected member name or ';' after declaration specifiers` when the top read state
-  waits for `ndecl`, `mdecl` or `mdecls` and the nearest read state naming `mdecl(s)` comes before one naming
+  waits for `ndecl` or `mdecl` (one right after a member's specifiers never reaches it: `specs_end` refuses it) and the nearest read state naming `mdecl(s)` comes before one naming
   `init_decl(s)` or `decl_head` (`declarator_start_words`, from the grammar's `state_items` table through
   `c_lr_state_kernel`) - inside a member's pointer or group too, as the RD parser's `CDeclarator.MEMBER`;
 - after a declarator: `,`, `;`, an asm label (`CLrNest.ASM`, an expression bracket whose `)` the grammar's `asm_label` action closes, `c_lr_asm_label_close`), `=` (the initializer is the
