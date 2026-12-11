@@ -333,6 +333,9 @@ def test_malformed(t : T?) {
         ("int n = sizeof(int (__attribute__((unused)) *x));", "t.c:1:46: type-id cannot have a name"),
         ("int n = sizeof(int (__attribute__((unused))));", "t.c:1:44: argument required after attribute"),
         ("int n = sizeof(int (__attribute__((unused)) ...));", "t.c:1:45: expected ')', got '...'"),
+        // a member's `(` always opens a group - clang's "expected member name or ';' after declaration specifiers" at its next token
+        ("struct S \{ int (); \};", "t.c:1:17: expected a declarator, got ')'"),
+        ("struct S \{ int (int); \};", "t.c:1:17: expected a declarator, got 'int'"),
         // a `;` right before the `)` or `]` that closes a bracket (clang's BalancedDelimiterTracker)
         ("void f(int x;);", "t.c:1:13: unexpected ';' before ')'"),
         ("void f(int (;));", "t.c:1:13: unexpected ';' before ')'"),

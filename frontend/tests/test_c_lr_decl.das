@@ -91,6 +91,7 @@ let private ROWS = fixed_array(
     "int (x asm(\"y\"));",
     "int (f(void) @",
     "struct S \{ int (x : 3); \};",
+    "struct S \{ int (T); \};",
     "int (x;",
     "int ((x), y);",
     "void f(int g(a));",
