@@ -2306,10 +2306,11 @@ def c_parameters_declare(var p : CParser; f : int) {
 //! clang wants the body - as its first token before the name is bound
 [arch(at="ARCHITECTURE_PARSER.md#c-definitions")]
 def private definition(var p : CParser; at, extension, specs, id, f : int) : int {
-    if (kind(p) == int(CTok.UNKNOWN)) {
+    let first = kind(p)
+    if (first == int(CTok.UNKNOWN)) {
         stop(p, FN_BODY)
         return -1
-    } elif (kind(p) == int(CTok.EXTENSION)) {
+    } elif (first == int(CTok.EXTENSION)) {
         stop(p, FN_BODY)
         p.pos = p.last
         p.body_at = p.pos
