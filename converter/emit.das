@@ -17,6 +17,7 @@ require line_wrap
 require summaries
 require macro_fold
 require daslib/rtti
+require daslib/c_api_header
 require daslib/ast
 
 //! The das emitter: C-IR in, gen2 source text out, one pass that spells nodes and lowers the
@@ -248,6 +249,9 @@ struct SharedDefs {
 //! options, the layout memo, and the scoping facts `unshadow_locals` finds.
 struct EmitProgram {
     functions : table<string>
+    // the C++ namespaces the AOT tier gives the program: each das module's name and `ctx_<module>`,
+    // `ctx_<stem>` for a one-file conversion; a record or enum of one of these names takes `_c_`
+    namespace_names : table<string>
     // the function type of each function the program defines, by name: a reference whose type
     // differs (an unprototyped declaration's) is reinterpreted (`function_value`)
     function_types : table<string; int>
@@ -722,6 +726,26 @@ def private check_reserved_renames(var em : Emitter; tu : CirTu) {
             return
         }
     }
+    check_reserved_tags(em, tu)
+}
+
+// the same for the names of records and enums, which take `_c_` under the keyword and the tag rules
+def private check_reserved_tags(var em : Emitter; tu : CirTu) {
+    var tags : table<string>
+    for (ty in tu.types) {
+        if ((ty.k == "struct" || ty.k == "union" || ty.k == "enum") && !empty(ty.name)) {
+            tags |> insert(ty.name)
+        }
+    }
+    var sorted <- [for (name in keys(tags)); name]
+    sort(sorted)
+    for (name in sorted) {
+        let renamed = tag_reserved(em, name) ? "_c_{name}" : reserved_rename(name)
+        if (renamed != name && key_exists(tags, renamed)) {
+            fail(em, "C record or enum names `{name}` and `{renamed}` are both `{renamed}` in das, which reserves `{name}`; not lowered", CirLoc(file = tu.tu))
+            return
+        }
+    }
 }
 
 def private unsafe_value(var em : Emitter; text : string; prec : int) : Em {
@@ -907,9 +931,28 @@ def private function_type_text(var em : Emitter; tu : CirTu; param_types : array
 // `E.X`: an enumerator through its enum's das name
 def private enum_item(em : Emitter; tu : CirTu; t : int; item : string) : string => "{tag_name(em, tu, t)}.{das_name(em, item)}"
 
-// a tagged type keeps its C name; an unnamed one is named by its type slot
-def private tag_name(em : Emitter; tu : CirTu; t : int) : string =>
-    empty(tu.types[t].name) ? "anon_{t}" : das_name(em, tu.types[t].name)
+// TEMPORARY workaround for lookibed/daScript#106: the AOT context spells these unqualified in the namespace of the program's records and enums; remove when fixed
+let AOT_CXX_CONTEXT_NAMES <- {"AotFactory", "AotFunction", "AotLibrary", "AotListBase", "CodeOfPolicies", "Context", "FillFunction", "FuncInfo", "FunctionInfo", "GlobalVarInfo", "InitAotFunction", "InitGlobalVar", "NameLookup", "SimFunction", "Standalone", "StandaloneModule", "StandaloneModuleScope", "VarInfo", "aotLibraryEmplace", "cast", "cast_aot_arg", "das", "das_hash_map", "das_standalone_modules", "das_standalone_modules_added", "functions", "getGlobalAotLibrary", "impl", "make_shared", "memset", "pair", "recursive_mutex", "registerAot", "registerAotFunctions", "resolveTypeInfoAnnotations", "standaloneAddModules", "v_zero", "vector"}
+
+let AOT_CXX_TYPE_NAMES <- {"Func", "TArray", "TDim", "TTuple", "TVariant", "int16_t", "int32_t", "int64_t", "int8_t", "uint16_t", "uint32_t", "uint64_t", "uint8_t", "vec4f"}
+
+let AOT_CXX_MODULE_NAMES <- {"_builtin_", "algorithm", "apply", "array_boost", "ast", "ast_boost", "ast_core", "bitfield_boost", "bitfield_trait", "c_args", "c_bitfields", "c_bounds", "c_builtins", "c_do_while", "c_exit", "c_function", "c_jit_build", "c_macro", "c_signal", "c_sort", "c_storage", "c_switch", "c_union", "c_volatile", "c_volatile_jit", "clargs", "cmp", "command_line", "constant_expression", "contracts", "crt", "cstr", "cstr_array", "dasbind", "defer", "enum_from_int", "enum_trait", "env_registry", "fio", "fio_core", "int_of", "ir_dsl", "is_local", "jit", "json", "json_boost", "llvm_boost", "llvm_code", "llvm_code_shell", "llvm_cpu_class", "llvm_dll_utils", "llvm_dsl", "llvm_enum", "llvm_env", "llvm_func", "llvm_host", "llvm_jit_cli", "llvm_jit_code", "llvm_jit_common", "llvm_jit_intrin", "llvm_jit_plan", "llvm_jit_runtime", "llvm_jit_sweep", "llvm_struct", "llvm_targets", "llvm_tune", "macro_boost", "match", "match_solver", "math", "math_bits", "math_boost", "option", "printf", "quote", "result", "rtti", "rtti_core", "safe_addr", "scanf", "setjmp", "static_let", "strings", "strings_boost", "templates", "templates_boost", "tty", "tune", "typemacro_boost", "utf8_utils", "variadic"}
+
+//! The annotations a converted program sees: those of builtin `$` and of every module it can
+//! require directly or through a public require (`converter/tests/test_aot_cxx_sources.das` derives
+//! them); das reads a record of one of these names in `type<name>` as ambiguous with the annotation.
+let DAS_VISIBLE_ANNOTATIONS <- {"HashBuilder", "_macro", "alias_cmres", "arch", "builtin_array_sort", "builtin_array_sort_noinline", "c_bitfields", "c_function", "c_macro", "c_union", "clock", "clone", "cold_path", "comment", "cpp_layout", "das_string", "dasvector`das_string", "dasvector`float3x3", "dasvector`float3x4", "dasvector`float4x4", "dasvector`pair`uint`uint", "dasvector`uint8", "deprecated", "expect_any_vector", "expect_dim", "expect_ref", "export", "finalize", "float3x3", "float3x4", "float4x4", "generic", "hint", "hot_path", "hybrid", "init", "inline", "jit", "local_only", "macro_function", "macro_interface", "marker", "never_alias_cmres", "never_fast_math", "never_inline", "no_alloc", "no_aot", "no_capture_string", "no_default_initializer", "no_env", "no_io", "no_jit", "no_lint", "nodiscard", "persistent", "pinvoke", "run", "safe_when_uninitialized", "sideeffects", "temp_string_result", "type_function", "unsafe_deref", "unsafe_heap_collect", "unsafe_operation", "unsafe_outside_of_for", "unsafe_when_not_clone_array", "unused_argument", "variadic"}
+
+// a tagged type keeps its C name, `_c_` before one the AOT context spells (`AOT_CXX_*_NAMES`), one
+// of the program's own namespaces or an annotation's (`DAS_VISIBLE_ANNOTATIONS`); an unnamed one is
+// named by its type slot
+def private tag_name(em : Emitter; tu : CirTu; t : int) : string {
+    let name = tu.types[t].name
+    return empty(name) ? "anon_{t}" : tag_reserved(em, name) ? "_c_{name}" : das_name(em, name)
+}
+
+def private tag_reserved(em : Emitter; name : string) : bool =>
+    key_exists(AOT_CXX_CONTEXT_NAMES, name) || key_exists(AOT_CXX_TYPE_NAMES, name) || key_exists(AOT_CXX_MODULE_NAMES, name) || key_exists(DAS_VISIBLE_ANNOTATIONS, name) || key_exists(em.prog.namespace_names, name)
 
 // a field by index; a record libclang never saw defined (size -1) has none, and a member of
 // one is the dumper's error to raise, so here it is a fault
@@ -1369,12 +1412,94 @@ def private quoted_literal(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirL
 // first and every spelling reads the same temporaries
 def private assignment_line(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : string {
     var keys : array<uint64>
+    hold_right(em, tu, x, loc, keys)
     if (!empty(x.op)) {
         pin_lvalue(em, tu, x.a, loc, keys)
     }
     let text = assignment_text(em, tu, x, loc)
     unpin(em, keys)
     return text
+}
+
+// assignment `x` evaluated in clang's order: a scalar store's right side first, then its target's
+// operands (`i1()[pa()] = i2()`, `a[g] = setg()`, `pa()[i1()] += pb()[i2()]`), so the right side is
+// held in a temporary ahead of the target's pins and hoists when their order shows (`store_order_shows`);
+// a record's store the target's operands first (`sa[g] = (setg(), s9)`, `sa[g] = *setgp()`), so each
+// operand whose order against the right side shows is pinned ahead of the right side's hoists, and the
+// stored value read back goes through the same pins
+def private hold_right(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc; var keys : array<uint64>) {
+    if (!acts(x.b) || key_exists(em.hoisted, intptr(x.b))) {
+        return
+    }
+    var operands : array<CirExpr const?>
+    target_operands(tu, x.a, operands)
+    let record = is_record(tu, x.a.t)
+    for (o in operands) {
+        if (store_order_shows(em, tu, o, x.b)) {
+            if (!record) {
+                pin_temp(em, tu, x.b, loc, keys)
+                return
+            } elif (!key_exists(em.hoisted, intptr(o))) {
+                pin_temp(em, tu, o, loc, keys)
+            }
+        }
+    }
+}
+
+// whether the order of operand `o` of a store's target and the store's right side `right`, which
+// acts, shows: the right side's effects may change the operand, or the operand's effects may change
+// what the right side reads. A read, a step or an assignment of a local `unaddressed_local` names
+// that the other side does not write does not show, and neither does a volatile read the right side
+// reads again (`*vbp = *vbp + y`: C makes both loads in either order); a store's target variable
+// itself is no operand (`target_operands`): das reads it after the right side on every tier. In a
+// `[c_macro]` def body an argument's copy is judged as the site's argument it is, since `[c_macro]`
+// pastes the argument as written: a site whose argument shows spells a body of its own (held) and
+// does not fold into an unheld one
+def private store_order_shows(em : Emitter; tu : CirTu; o, right : CirExpr const?) : bool {
+    var inscope right_writes, operand_writes : table<string>
+    let changed = local_writes(em, right, right_writes) ? names_any(o, right_writes) : !unchanged_by(em, tu, o, right) && !local_step(em, tu, o, right)
+    let changes = acts(o) && (local_writes(em, o, operand_writes) ? names_any(right, operand_writes) : !unchanged_by(em, tu, right, o))
+    return changed || changes
+}
+
+// the operands lvalue `x` reads or steps to locate its object, into `operands` in the order the
+// source writes them: a pointer's and an index, an array object's own operands, none for a variable
+def private target_operands(tu : CirTu; x : CirExpr const?; var operands : array<CirExpr const?>) {
+    if (x == null || x.e == "ref") {
+        return
+    }
+    if (x.e == "index" && x.base.e == "cast" && x.base.cast_kind == "ArrayToPointerDecay" && kind_of(tu, x.base.a.t) == "array") {
+        if (x.i_first) {
+            operands |> push(x.i)
+        }
+        target_operands(tu, x.base.a, operands)
+        if (!x.i_first) {
+            operands |> push(x.i)
+        }
+    } elif (x.e == "index") {
+        operands |> push(x.i_first ? x.i : x.base)
+        operands |> push(x.i_first ? x.base : x.i)
+    } elif (x.e == "un" && x.op == "deref") {
+        operands |> push(x.a)
+    } elif (x.e == "member" && x.arrow) {
+        operands |> push(x.base)
+    } elif (x.e == "member") {
+        target_operands(tu, x.base, operands)
+    } else {
+        operands |> push(x)
+    }
+}
+
+// whether `x` steps a local `unaddressed_local` names, or assigns it a value `other` cannot change,
+// and `other` does not write that local (`len++`, `n = 2`)
+def private local_step(em : Emitter; tu : CirTu; x : CirExpr const?; other : CirExpr const?) : bool {
+    let step = x.e == "un" && is_step(x.op)
+    if (!step && x.e != "assign") {
+        return false
+    }
+    let root = below_casts(x.a)
+    let local = root != null && root.e == "ref" && unaddressed_local(em, root) && !writes_name(other, root.name)
+    return local && (step || unchanged_by(em, tu, x.b, other))
 }
 
 def private assignment_text(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : string {
@@ -2573,9 +2698,7 @@ def private pointed_array_decay(var em : Emitter; tu : CirTu; x : CirExpr; loc :
     if (arr.e == "un") {
         at = emit_expr(em, tu, arr.a, loc)
     } else {
-        let base = left_first(em, tu, arr.base, arr.i, pointer_operand(em, tu, arr.base, loc))
-        let i = index_value(em, tu, arr.i, loc)
-        at = value("{wrap(base, PREC_ADD)} + {wrap(i, PREC_ADD + 1)}", PREC_ADD)
+        at = index_sum(em, tu, *arr, loc)
     }
     return unsafe_value(em, "reinterpret<{das_type(em, tu, x.t, loc)}>({at.text})", PREC_PRIMARY)
 }
@@ -3373,9 +3496,15 @@ def private one_past_end_address(var em : Emitter; tu : CirTu; x : CirExpr; loc 
     if (count <= 0 || (k >= 0l && k != int64(count))) {
         return Em()
     }
+    // C's left operand, the array or the index written first, is held ahead when the order shows
+    // (`left_first`): the sum's operands have the tiers' orders; the array's decay is what is held
+    var index = at.i_first ? index_first(em, tu, *at, loc) : Em()
     let arr = emit_expr(em, tu, at.base.a, loc)
-    let decay = unsafe_value(em, "addr({wrap(arr, PREC_PRIMARY)}[0])", PREC_PRIMARY)
-    let index = index_value(em, tu, at.i, loc)
+    var decay = unsafe_value(em, "addr({wrap(arr, PREC_PRIMARY)}[0])", PREC_PRIMARY)
+    if (!at.i_first) {
+        decay = left_first(em, tu, at.base, at.i, decay)
+        index = index_value(em, tu, at.i, loc)
+    }
     if (k >= 0l) {
         // an enumerator keeps its name
         let offset = below_casts(at.i).e == "enum_ref" ? index.text : "{count}"
@@ -4161,6 +4290,7 @@ def private emit_node(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : Ci
     if (x.e == "assign") {
         // the store and the read of the stored value go through one pinned target
         var keys : array<uint64>
+        hold_right(em, tu, *x, loc, keys)
         pin_lvalue(em, tu, x.a, loc, keys)
         em.pre |> push(assignment_line(em, tu, *x, loc))
         let stored_value = lvalue_read(em, tu, x.a, loc)
@@ -4474,9 +4604,18 @@ def private marshal_site(var em : Emitter; tu : CirTu; x : CirExpr const?; loc :
     }
     if (x.e == "index" && marshal_pointee(em, tu, x.base.t) >= 0 && !value_array_decay(em, tu, x.base)) {
         let rec = marshal_pointee(em, tu, x.base.t)
-        let base = emit_expr(em, tu, x.base, loc)
-        let i = enum_as_int(to_int(em, emit_expr(em, tu, x.i, loc)), tu, x.i.t)
-        bytes = unsafe_value(em, "{wrap(base, PREC_ADD)} + {wrap(i, PREC_MUL)} * {type_size(tu, rec)}", PREC_ADD)
+        // the byte pointer's sum has the tiers' operand orders (`left_first`): C's left operand,
+        // the base or the index written first (`i[p]`), is held ahead when the order shows
+        var base, i : Em
+        if (x.i_first) {
+            i = left_first(em, tu, x.i, x.base, emit_expr(em, tu, x.i, loc))
+            base = emit_expr(em, tu, x.base, loc)
+        } else {
+            base = left_first(em, tu, x.base, x.i, emit_expr(em, tu, x.base, loc))
+            i = emit_expr(em, tu, x.i, loc)
+        }
+        let at = enum_as_int(to_int(em, i), tu, x.i.t)
+        bytes = unsafe_value(em, "{wrap(base, PREC_ADD)} + {wrap(at, PREC_MUL)} * {type_size(tu, rec)}", PREC_ADD)
         return rec
     }
     return -1
@@ -4547,8 +4686,14 @@ def private marshal_element_address(var em : Emitter; tu : CirTu; x : CirExpr; l
     if (at.e != "index" || at.base.e != "cast" || at.base.cast_kind != "ArrayToPointerDecay" || !marshal_array_member(em, tu, at.base.a)) {
         return Em()
     }
-    let first = marshal_elements(em, tu, *at.base.a, loc)
-    let i = index_value(em, tu, at.i, loc)
+    // a pointer sum: C's left operand, the field's elements or the index written first, held
+    // ahead when the order shows (`left_first`)
+    var i = at.i_first ? index_first(em, tu, *at, loc) : Em()
+    var first = marshal_elements(em, tu, *at.base.a, loc)
+    if (!at.i_first) {
+        first = left_first(em, tu, at.base, at.i, first)
+        i = index_value(em, tu, at.i, loc)
+    }
     return unsafe_value(em, "{first.text} + {wrap(i, PREC_ADD + 1)}", PREC_ADD)
 }
 
@@ -4577,12 +4722,20 @@ def private index_type(var em : Emitter; tu : CirTu; i : CirExpr?; loc : CirLoc)
 // unchecked (`docs/probe-findings.md` F100); of a byte pointer to a marshal-only record it is the
 // record read at the scaled offset
 def private emit_index(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em {
+    if (is_builtin_va_list(tu, x.base.t)) {
+        // msvc's `va_list` is a `char *` in C, the variadic cursor here, which has no byte index
+        fail(em, "a subscript of msvc's `va_list` is not lowered yet", loc)
+        return value("", PREC_PRIMARY)
+    }
     // a flexible, an over-indexed trailing or a padded array is indexed through its decay,
     // unchecked, and so is an array field of a marshal-only record in C memory, whose elements lie
     // in its bytes
     if (x.base.e == "cast" && x.base.cast_kind == "ArrayToPointerDecay" && kind_of(tu, x.base.a.t) == "array" && x.base.a.e != "str_lit" && empty(unchecked_access(em, tu, x.base.a)) && !marshal_array_member(em, tu, x.base.a)) {
+        var at = x.i_first ? index_first(em, tu, x, loc) : Em()
         let arr = emit_expr(em, tu, x.base.a, loc)
-        let at = index_value(em, tu, x.i, loc)
+        if (!x.i_first) {
+            at = index_value(em, tu, x.i, loc)
+        }
         return value("{wrap(arr, PREC_PRIMARY)}[{at.text}]", PREC_PRIMARY)
     }
     var bytes : Em
@@ -4590,10 +4743,16 @@ def private emit_index(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) 
     if (marshal >= 0) {
         return value("{reader_name(em, tu, marshal, -1)}({bytes.text}, 0)", PREC_PRIMARY)
     }
-    var base = pointer_operand(em, tu, x.base, loc)
-    let base_end = length(em.pre)
-    let i = index_value(em, tu, x.i, loc)
-    base = base_held(em, tu, x.base, x.i, base, base_end)
+    var base, i : Em
+    if (x.i_first) {
+        i = index_first(em, tu, x, loc)
+        base = pointer_operand(em, tu, x.base, loc)
+    } else {
+        base = pointer_operand(em, tu, x.base, loc)
+        let base_end = length(em.pre)
+        i = index_value(em, tu, x.i, loc)
+        base = base_held(em, tu, x.base, x.i, base, base_end)
+    }
     if (kind_of(tu, x.base.t) == "ptr") {
         return unsafe_value(em, "{wrap(base, PREC_PRIMARY)}[{i.text}]", PREC_PRIMARY)
     }
@@ -4632,10 +4791,30 @@ def private pointer_index_address(var em : Emitter; tu : CirTu; x : CirExpr; loc
     if (x.op != "addr" || !pointer_element(em, tu, at) || marshal_pointee(em, tu, at.base.t) >= 0) {
         return Em()
     }
-    let base = left_first(em, tu, at.base, at.i, pointer_operand(em, tu, at.base, loc))
-    let i = index_value(em, tu, at.i, loc)
-    return unsafe_value(em, "{wrap(base, PREC_ADD)} + {wrap(i, PREC_ADD + 1)}", PREC_ADD)
+    let sum = index_sum(em, tu, *at, loc)
+    return unsafe_value(em, sum.text, sum.prec)
 }
+
+// pointer subscript `x` as the sum `p + i` of its base and its index, C's left operand of the two
+// held ahead when the order shows (`left_first`): the base, or the index C wrote first (`i[p]`);
+// the base a `pointer_operand`, or with `null_typed` false its plain spelling; the caller marks it unsafe
+def private index_sum(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc; null_typed : bool = true) : Em {
+    var base, i : Em
+    if (x.i_first) {
+        i = index_first(em, tu, x, loc)
+        base = null_typed ? pointer_operand(em, tu, x.base, loc) : emit_expr(em, tu, x.base, loc)
+    } else {
+        base = left_first(em, tu, x.base, x.i, null_typed ? pointer_operand(em, tu, x.base, loc) : emit_expr(em, tu, x.base, loc))
+        i = index_value(em, tu, x.i, loc)
+    }
+    return value("{wrap(base, PREC_ADD)} + {wrap(i, PREC_ADD + 1)}", PREC_ADD)
+}
+
+// the index of subscript `x` that C wrote first (`i[p]`, the C-IR's `i_first`), spelled ahead of
+// the base and held in a temporary when the order against the base shows (`left_first`): das
+// evaluates an index's base first, clang the operand written first
+def private index_first(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) : Em =>
+    left_first(em, tu, x.i, x.base, index_value(em, tu, x.i, loc))
 
 // emitted operand `e` of C's left operand `left` of a das pointer sum or difference, `right` C's
 // right one: the interpreter evaluates a das pointer sum's right operand first, the JIT, `-exe`
@@ -5054,16 +5233,21 @@ def private pin_lvalue(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : C
     if (x.e == "un" && x.op == "deref") {
         pin_value(em, tu, x.a, loc, keys)
     } elif (x.e == "index") {
+        if (x.i_first) {
+            // the index C wrote first runs ahead of the base, as clang evaluates it first (`step()[p] += 1`)
+            pin_first(em, tu, x.i, x.base, loc, keys)
+        }
         if (x.base.e == "cast" && x.base.cast_kind == "ArrayToPointerDecay" && kind_of(tu, x.base.a.t) == "array") {
             pin_lvalue(em, tu, x.base.a, loc, keys)
-        } else {
+        } elif (x.i_first) {
             pin_value(em, tu, x.base, loc, keys)
-            if (acts(x.i) && !key_exists(em.hoisted, intptr(x.base)) && hoist_ordered(em, tu, x.base, x.i) && !typed_apart(em, tu, x.base, x.i)) {
-                // the base runs ahead of the index's temporary, as clang reads it first (`p[(step(), 0)] += 1`)
-                pin_temp(em, tu, x.base, loc, keys)
-            }
+        } else {
+            // the base runs ahead of the index's temporary, as clang reads it first (`p[(step(), 0)] += 1`)
+            pin_first(em, tu, x.base, x.i, loc, keys)
         }
-        pin_value(em, tu, x.i, loc, keys)
+        if (!x.i_first) {
+            pin_value(em, tu, x.i, loc, keys)
+        }
     } elif (x.e == "member") {
         if (x.arrow) {
             pin_value(em, tu, x.base, loc, keys)
@@ -5073,6 +5257,15 @@ def private pin_lvalue(var em : Emitter; tu : CirTu; x : CirExpr const?; loc : C
     } else {
         // no other lvalue the dumper takes holds an effect (it refuses `f().a[0]`)
         fail(em, "a step or a store through a `{x.e}` target with an effect is not lowered yet", loc)
+    }
+}
+
+// operand `x` of a target, C's earlier one beside `later`, evaluated once ahead (`pin_value`), and
+// held in a temporary ahead of `later`'s when `later` acts and their order shows (`hoist_ordered`)
+def private pin_first(var em : Emitter; tu : CirTu; x, later : CirExpr const?; loc : CirLoc; var keys : array<uint64>) {
+    pin_value(em, tu, x, loc, keys)
+    if (acts(later) && !key_exists(em.hoisted, intptr(x)) && hoist_ordered(em, tu, x, later) && !typed_apart(em, tu, x, later)) {
+        pin_temp(em, tu, x, loc, keys)
     }
 }
 
@@ -9712,9 +9905,8 @@ def private first_member_address(var em : Emitter; tu : CirTu; x : CirExpr; loc 
     }
     let target = das_type(em, tu, x.t, loc)
     if (root.e == "index") {
-        let base = emit_expr(em, tu, root.base, loc)
-        let i = index_value(em, tu, root.i, loc)
-        return unsafe_value(em, "reinterpret<{target}>({wrap(base, PREC_ADD)} + {wrap(i, PREC_ADD + 1)})", PREC_PRIMARY)
+        let sum = index_sum(em, tu, *root, loc, false)
+        return unsafe_value(em, "reinterpret<{target}>({sum.text})", PREC_PRIMARY)
     }
     let pointer = under_pointer_casts(tu, root.e == "member" ? root.base : root.a)
     let text = emit_expr(em, tu, pointer, loc)
@@ -10943,6 +11135,7 @@ def private emit_module_body(var em : Emitter; tu : CirTu) {
 //! `Emitter` the caller holds (about 6 KiB: on the heap where the caller runs under das's default
 //! stack).
 def emit_tu(var em : Emitter; var tu : CirTu; side : Sidecar) {
+    em.prog.namespace_names |> insert(cpp_context_ident(file_stem(tu.tu)))
     em.whole = true
     prepare_program(em, tu, side)
     emit_module_body(em, tu)
@@ -11227,11 +11420,21 @@ def private emit_plan_module(var em : Emitter; tu : CirTu; plan : LayoutPlan; ow
 //! `emit_tu` spells a unit, a cluster's as `emit_cluster` does, each requiring the modules of the
 //! plan it uses. `tu` is renamed in place as `emit_tu` renames it.
 [arch(at="ARCHITECTURE_LAYOUT.md#emission")]
+// the C++ namespaces of `plan`'s modules: each module's name and its AOT context's
+def private reserve_namespaces(var prog : EmitProgram; plan : LayoutPlan) {
+    for (mod in plan.modules) {
+        prog.namespace_names |> insert(mod.name)
+        prog.namespace_names |> insert(cpp_context_ident(mod.name))
+    }
+}
+
 def emit_program(var tu : CirTu; side : Sidecar; plan : LayoutPlan; owners : array<int>) : ProgramEmission {
     var res : ProgramEmission
     // on the heap, as `emit_unit`'s: an `Emitter` in this frame would take a third of das's default
     // stack from the walks under it
     var first = new Emitter
+    // the namespaces first: the record-name clash check of `prepare_program` reads them
+    reserve_namespaces(first.prog, plan)
     prepare_program(*first, tu, side)
     if (!empty(first.error)) {
         res.error = first.error

@@ -137,7 +137,7 @@ statement expression anywhere else, a comma's operand included, fails closed (th
 spells `assert` as a conditional expression over `__assert_fail`, so no libc macro holds one). Expressions: integer, character, floating (as a
 hex-float through the CRT) and string literals (C escapes decoded, the NUL appended),
 `DeclRefExpr`, every pinned cast, the unary, binary, compound-assignment, conditional and
-comma operators, calls, subscripts, `sizeof` and `_Alignof` (clang's `alignof`, with clang's
+comma operators, calls, subscripts (the pointer operand, or msvc's `va_list` record, the base, `i_first` set when the source writes the index first), `sizeof` and `_Alignof` (clang's `alignof`, with clang's
 alignment of the type as its value, the `AlignedAttr` value when a typedef's `aligned` attribute
 sets it, its own or one down its chain, which the interned type has lost; an aligned typedef as
 an array's element, or one with no value, fails closed; GNU `__alignof__` is in `ARCHITECTURE_DUMPER_TAGS.md`), `MemberExpr` (the field by index into the

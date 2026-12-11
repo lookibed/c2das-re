@@ -805,7 +805,7 @@ def p8_setjmp_return_fixtures(t : T?) {
         has_text(t, text, "                *out += 10\n                return false\n            \})")
         has_text(t, text, "    if (_sj_returned) \{\n        return\n    \}\n")
         // a record is the value
-        has_text(t, text, "    var _sj_ret : pair\n")
+        has_text(t, text, "    var _sj_ret : _c_pair\n")
         // the flat site: the block, then the tail once
         has_text(t, text, "            n = 5\n            return false\n        \})\n")
         let want = native("p8_setjmp_return")
@@ -2131,18 +2131,18 @@ def p4_scope_fidelity_fixtures(t : T?) {
         // a bitfield widened to int, its getter and setter spelled apart, share the pinned index
         has_text(t, text, "    let _t0 = p4_scope_fidelity__pick(1)\n    p[_t0].bf = uint(int(p[_t0].bf) + 5)\n")
         has_text(t, text, "    bytes[_t3] = int8(int(bytes[_t3]) + 7)\n")
-        // a target spelled by a variable's own name is pinned too: a call later in the
-        // statement changes the variable
-        has_text(t, text, "    p4_scope_fidelity__gi++\n    let _t0 = p4_scope_fidelity__gi\n    uc[_t0] += p4_scope_fidelity__gi_to_one()\n")
-        has_text(t, text, "    var _t1 = p4_scope_fidelity__gp\n    *_t1 += p4_scope_fidelity__gp_away()\n")
-        has_text(t, text, "    let _t2 = p4_scope_fidelity__gi\n    uc[_t2] += p4_scope_fidelity__gi_to_zero()\n    let v : int = uc[_t2]\n")
+        // the right side runs first, as clang runs a scalar store's (its call changes the variable
+        // the target names), then the target's operands, a variable's own name pinned too
+        has_text(t, text, "    let _t0 = p4_scope_fidelity__gi_to_one()\n    p4_scope_fidelity__gi++\n    let _t1 = p4_scope_fidelity__gi\n    uc[_t1] += _t0\n")
+        has_text(t, text, "    let _t2 = p4_scope_fidelity__gp_away()\n    p4_scope_fidelity__gp = addr(q[0]) + 1\n    var _t3 = p4_scope_fidelity__gp\n    *_t3 += _t2\n")
+        has_text(t, text, "    let _t4 = p4_scope_fidelity__gi_to_zero()\n    p4_scope_fidelity__gi = 2\n    let _t5 = p4_scope_fidelity__gi\n    uc[_t5] += _t4\n    let v : int = uc[_t5]\n")
         rejects(t, "carried_union_local", "union U \{ int i; float f; \};\nint main(void) \{\n    int r = 0;\n    switch (r) \{\n    case 0:;\n        union U u = \{5\};\n        r = u.i;\n    case 1:\n        u.i = 2;\n        r += u.i;\n    \}\n    return r - 7;\n\}\n", "a declaration under a case label filled by stores (a union or a sparse array) and used under a later label is not lowered yet")
     }
     t |> run("scope fidelity edges: array members and pointer bases with effects, an else-if step, a C name spelled like a temporary, carried declarations of every shape, the names a later label resolves") @(t : T?) {
         var text : string
         check_fixture(t, "p4_scope_edges", text)
         // a C variable named like a temporary is pinned like any other
-        has_text(t, text, "    _t1 = 2\n    let _t0 = _t1\n    p4_scope_edges__uc[_t0] += p4_scope_edges__t1_to_zero()\n")
+        has_text(t, text, "    let _t0 = p4_scope_edges__t1_to_zero()\n    _t1 = 2\n    let _t2 = _t1\n    p4_scope_edges__uc[_t2] += _t0\n")
         // a plain `=` statement pins nothing
         has_text(t, text, "    *p4_scope_edges__sink() = 21\n")
         // a carried declaration without an initializer, and one under a nested `if`
@@ -3816,7 +3816,7 @@ def p9_let_local_fixtures(t : T?) {
         has_text(t, text, "    var seen : int = 4\n    var at : int? = addr(seen)\n")
         // the inner `n`, renamed past the outer one, is read only; the outer one is written
         has_text(t, text, "    var n : int = x\n    \{\n        let n1 : int = 5\n")
-        has_text(t, text, "    var arr : int[3] = fixed_array(x, x + 1, x + 2)\n    var p : pair = pair(a = x, b = 2 * x)\n    var row : int? = addr(arr[0])\n")
+        has_text(t, text, "    var arr : int[3] = fixed_array(x, x + 1, x + 2)\n    var p : _c_pair = _c_pair(a = x, b = 2 * x)\n    var row : int? = addr(arr[0])\n")
         // two sibling blocks' `t` are planned apart: the read-only one is let, the addressed one var
         has_text(t, text, "    if (x > 0) \{\n        let t : int = x * 2\n        r += t\n    \} else \{\n        var t : int = x\n")
     }

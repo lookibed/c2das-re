@@ -10,7 +10,7 @@ require ../dumper_a.das
 require daslib/strings_boost
 
 let FIXTURE = "converter/tests/fixtures/ret42.c"
-let CIR_SHA = "6cf7d850e0e43d20a13ef0c11aaef47928190ddf08789b5d6a16e3af1d98a9fa"
+let CIR_SHA = "8c9eac627e9809ea32b193e2e52597a5a9850d6e02d03638654d4c0de94d2bde"
 let DAS_SHA = "56ecb7d9a210e8d789de2f2e3df9c0292c80fefe22f6d416cb7095c833392225"
 
 var res : ConvertResult
@@ -45,7 +45,7 @@ def test_pipeline_ret42(t : T?) {
         t |> equal(res.function_count, 1)
     }
     t |> run("the C-IR carries the target, the interned types and the return") @(t : T?) {
-        t |> equal(res.cir_text |> find("\"cir\": \"0.3\"") >= 0, true)
+        t |> equal(res.cir_text |> find("\"cir\": \"0.4\"") >= 0, true)
         t |> equal(res.cir_text |> find("\"triple\": \"x86_64-pc-windows-msvc\"") >= 0, true)
         t |> equal(res.cir_text |> find("\"k\": \"func\"") >= 0, true)
         t |> equal(res.cir_text |> find("\"e\": \"int_lit\"") >= 0, true)
@@ -271,7 +271,7 @@ def test_include_dirs(t : T?) {
 
 // the declarations of all three files of `WIDE` in one module's text
 def has_wide_program(t : T?; text : string) {
-    for (needle in ["struct pair \{", "def make_pair(", "def pair_sum(", "def c_main"]) {
+    for (needle in ["struct _c_pair \{", "def make_pair(", "def pair_sum(", "def c_main"]) {
         t |> success(text |> contains(needle), "missing `{needle}` in:\n{text}")
     }
 }
