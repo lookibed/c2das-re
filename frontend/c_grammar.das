@@ -1152,7 +1152,13 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
         }
         return 0
     }
-    rule("old_decls", "old_decl") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
+    rule("kr_start", "") <| $() : int {
+        if (!c_lr_kr_start(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return 0
+    }
+    rule("old_decls", "kr_start old_decl") <| $(k : int; n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
     rule("kr_mark", "") <| $() : int {
         c_lr_kr_mark(p.lexer)
         return 0

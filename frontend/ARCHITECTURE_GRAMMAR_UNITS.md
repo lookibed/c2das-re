@@ -62,7 +62,9 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   (`old_style_declarator`) and binds it in the parameter scope; its array checks are a parameter's
   (`c_lr_dtor_context`). Where the end of input follows such a name, the grammar refuses the end before the
   declarator reduces, so `c_lr_on_error` makes the same check first (`old_style_name_at_end`), the error at the
-  name. With the list's last `;` scanned, the scan hands a `{` on as itself and a bad byte as any next token is: the grammar's
+  name. The list's first declaration follows the grammar's empty `kr_start`, reduced with its first token held:
+  after a declarator that opened no identifier list (`kr_f`, `idlist_at`) a typedef name there starts no list,
+  refused with the RD parser's `expected ';'` at it (`c_lr_kr_start`). With the list's last `;` scanned, the scan hands a `{` on as itself and a bad byte as any next token is: the grammar's
   empty `kr_open` before the body, reduced with that `{` held, checks that
   every name of the identifier list is typed (`listed_typed`) and opens the body (`c_lr_kr_open`,
   `definition_open`, as a prototype definition's `decl_head` action does at its `{`); the grammar refuses a bad

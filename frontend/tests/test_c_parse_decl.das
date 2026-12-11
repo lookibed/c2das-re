@@ -281,85 +281,92 @@ def test_refusals(t : T?) {
     t |> equal(decls("int x = _Generic(1, int: 2);"), "error: t.c:1:9: a generic selection (_Generic) is not parsed")
 }
 
+// malformed declarations and the located error each ends with
+let private MALFORMED_ROWS = fixed_array(
+    ("int", "t.c:1:4: expected a declarator, got end of input"),
+    ("int x", "t.c:1:6: expected ';', got end of input"),
+    ("int x y;", "t.c:1:7: expected ';', got 'y'"),
+    ("int = 3;", "t.c:1:5: expected a declarator, got '='"),
+    ("int x = ;", "t.c:1:9: expected an expression, got ';'"),
+    ("int x = \{1,", "t.c:1:12: expected an expression, got end of input"),
+    ("int (x;", "t.c:1:7: expected ')', got ';'"),
+    ("int *;", "t.c:1:6: expected a declarator, got ';'"),
+    ("int x[3;", "t.c:1:8: expected ']', got ';'"),
+    ("int f(int,);", "t.c:1:11: expected a parameter declaration, got ')'"),
+    ("int f(int x", "t.c:1:12: expected ')', got end of input"),
+    ("int f(a,);", "t.c:1:9: expected a parameter name, got ')'"),
+    ("int x, ;", "t.c:1:8: expected a declarator, got ';'"),
+    ("char *s __asm__(x);", "t.c:1:17: expected a string literal, got 'x'"),
+    ("char *s __asm__(\"n\";", "t.c:1:20: expected ')', got ';'"),
+    // clang refuses, probe: j2c_unclosed_decl
+    ("int x __attribute__((u);", "t.c:1:24: expected ')'"),
+    // clang refuses, probe: j2c_unclosed_section
+    ("__attribute__((section(\"x\") int g = 5;", "t.c:1:28: expected ')'"),
+    // clang refuses, probe: j2c_unclosed_list
+    ("int g __attribute__((cold, unused = 5;", "t.c:1:34: expected ')'"),
+    // clang refuses, probe: j2c_unclosed_argparen
+    ("int g __attribute__((aligned(4) = 5;", "t.c:1:32: expected ')'"),
+    ("_Static_assert(1, 2);", "t.c:1:19: expected a string literal, got '2'"),
+    ("_Static_assert(1", "t.c:1:17: expected ')', got end of input"),
+    ("_Static_assert(1, \"m\")", "t.c:1:23: expected ';', got end of input"),
+    ("long long long x;", "t.c:1:11: expected a type specifier that combines with those before it, got 'long'"),
+    ("int n = sizeof(int (__attribute__((unused)) x));", "t.c:1:45: type-id cannot have a name"),
+    ("int n = sizeof(int (__attribute__((unused)) x[2]));", "t.c:1:45: type-id cannot have a name"),
+    ("int n = sizeof(int (__attribute__((unused)) foo bar));", "t.c:1:45: type-id cannot have a name"),
+    ("void f(int (__attribute__((unused)) ,));", "t.c:1:37: expected ')', got ','"),
+    ("void f(int (__attribute__((unused))));", "t.c:1:36: argument required after attribute"),
+    ("void f(int (__attribute__((unused)) ;));", "t.c:1:37: unexpected ';' before ')'"),
+    ("void f(int (__attribute__((unused)) = 1));", "t.c:1:37: expected ')', got '='"),
+    ("void f(int (__attribute__((unused)) ...));", "t.c:1:37: expected ')', got '...'"),
+    ("void f(int (__attribute__((unused))", "t.c:1:36: expected ')', got end of input"),
+    // a parameter's or a type name's `(` opens a list only before `)` or a specifier word (clang's isGrouping)
+    ("void f(int (...));", "t.c:1:13: expected ')', got '...'"),
+    ("void f(int (,));", "t.c:1:13: expected ')', got ','"),
+    ("void f(int (1));", "t.c:1:13: expected ')', got '1'"),
+    ("void f(int (", "t.c:1:13: expected ')', got end of input"),
+    ("int n = sizeof(int (x));", "t.c:1:21: type-id cannot have a name"),
+    ("int n = sizeof(int (*x));", "t.c:1:22: type-id cannot have a name"),
+    ("int n = sizeof(int ((x)));", "t.c:1:22: type-id cannot have a name"),
+    ("int n = sizeof(int (*T));", "t.c:1:22: type-id cannot have a name"),
+    ("int n = sizeof(int (*x)(int));", "t.c:1:22: type-id cannot have a name"),
+    ("int n = sizeof(int (__attribute__((unused)) *x));", "t.c:1:46: type-id cannot have a name"),
+    ("int n = sizeof(int (__attribute__((unused))));", "t.c:1:44: argument required after attribute"),
+    ("int n = sizeof(int (__attribute__((unused)) ...));", "t.c:1:45: expected ')', got '...'"),
+    // a member's `(` always opens a group - clang's "expected member name or ';' after declaration specifiers" at its next token
+    ("struct S \{ int (); \};", "t.c:1:17: expected a declarator, got ')'"),
+    ("struct S \{ int (int); \};", "t.c:1:17: expected a declarator, got 'int'"),
+    // a type name after a declarator that ends in no identifier list starts no declaration list (clang's "expected ';' after top level declarator")
+    ("int x T y;", "t.c:1:7: expected ';', got 'T'"),
+    ("int f(int) T x;", "t.c:1:12: expected ';', got 'T'"),
+    ("int (x) T;", "t.c:1:9: expected ';', got 'T'"),
+    ("int a[2] T;", "t.c:1:10: expected ';', got 'T'"),
+    // a `;` right before the `)` or `]` that closes a bracket (clang's BalancedDelimiterTracker)
+    ("void f(int x;);", "t.c:1:13: unexpected ';' before ')'"),
+    ("void f(int (;));", "t.c:1:13: unexpected ';' before ')'"),
+    ("void f(int (*x;));", "t.c:1:15: unexpected ';' before ')'"),
+    ("int n = sizeof(int;);", "t.c:1:19: unexpected ';' before ')'"),
+    ("int a[3;];", "t.c:1:8: unexpected ';' before ']'"),
+    ("int a = (1;);", "t.c:1:11: unexpected ';' before ')'"),
+    ("int a = (1; 2);", "t.c:1:11: expected ')', got ';'"),
+    ("int a[3;", "t.c:1:8: expected ']', got ';'"),
+    // clang 22.1.8: a parameter whose specifiers are attributes only and whose declarator is empty
+    ("void f(int x, __attribute__((unused)) ,);", "t.c:1:15: expected parameter declarator"),
+    ("void f(int x, __attribute__((unused)));", "t.c:1:15: expected parameter declarator"),
+    ("void f(__attribute__((unused)));", "t.c:1:8: expected parameter declarator"),
+    ("void f(int x, __attribute__((unused)) ;);", "t.c:1:15: expected parameter declarator"),
+    ("void f(int x, __attribute__((unused)) ...);", "t.c:1:15: expected parameter declarator"),
+    ("void f(int x, __attribute__((unused)) = 1);", "t.c:1:15: expected parameter declarator"),
+    ("void f(int x, __attribute__((unused)) 5);", "t.c:1:15: expected parameter declarator"),
+    ("void f(int x, __attribute__((unused))", "t.c:1:15: expected parameter declarator"),
+    ("void f(__attribute__((unused)) ,int);", "t.c:1:8: expected parameter declarator"),
+    ("void f(__attribute__((unused)) ...);", "t.c:1:8: expected parameter declarator"),
+    ("int n = sizeof(int (*)(__attribute__((unused))));", "t.c:1:24: expected parameter declarator"),
+    ("void f(int (*)(__attribute__((unused)) ,));", "t.c:1:16: expected parameter declarator"),
+    ("void f(int x, __attribute__((unused)) __attribute__((unused)));", "t.c:1:15: expected parameter declarator"))
+
 [test(description = "a malformed declaration ends with a located error at each position: specifiers, declarator, suffixes, initializer, asm label, list and end")]
 def test_malformed(t : T?) {
-    let cases = fixed_array(
-        ("int", "t.c:1:4: expected a declarator, got end of input"),
-        ("int x", "t.c:1:6: expected ';', got end of input"),
-        ("int x y;", "t.c:1:7: expected ';', got 'y'"),
-        ("int = 3;", "t.c:1:5: expected a declarator, got '='"),
-        ("int x = ;", "t.c:1:9: expected an expression, got ';'"),
-        ("int x = \{1,", "t.c:1:12: expected an expression, got end of input"),
-        ("int (x;", "t.c:1:7: expected ')', got ';'"),
-        ("int *;", "t.c:1:6: expected a declarator, got ';'"),
-        ("int x[3;", "t.c:1:8: expected ']', got ';'"),
-        ("int f(int,);", "t.c:1:11: expected a parameter declaration, got ')'"),
-        ("int f(int x", "t.c:1:12: expected ')', got end of input"),
-        ("int f(a,);", "t.c:1:9: expected a parameter name, got ')'"),
-        ("int x, ;", "t.c:1:8: expected a declarator, got ';'"),
-        ("char *s __asm__(x);", "t.c:1:17: expected a string literal, got 'x'"),
-        ("char *s __asm__(\"n\";", "t.c:1:20: expected ')', got ';'"),
-        // clang refuses, probe: j2c_unclosed_decl
-        ("int x __attribute__((u);", "t.c:1:24: expected ')'"),
-        // clang refuses, probe: j2c_unclosed_section
-        ("__attribute__((section(\"x\") int g = 5;", "t.c:1:28: expected ')'"),
-        // clang refuses, probe: j2c_unclosed_list
-        ("int g __attribute__((cold, unused = 5;", "t.c:1:34: expected ')'"),
-        // clang refuses, probe: j2c_unclosed_argparen
-        ("int g __attribute__((aligned(4) = 5;", "t.c:1:32: expected ')'"),
-        ("_Static_assert(1, 2);", "t.c:1:19: expected a string literal, got '2'"),
-        ("_Static_assert(1", "t.c:1:17: expected ')', got end of input"),
-        ("_Static_assert(1, \"m\")", "t.c:1:23: expected ';', got end of input"),
-        ("long long long x;", "t.c:1:11: expected a type specifier that combines with those before it, got 'long'"),
-        ("int n = sizeof(int (__attribute__((unused)) x));", "t.c:1:45: type-id cannot have a name"),
-        ("int n = sizeof(int (__attribute__((unused)) x[2]));", "t.c:1:45: type-id cannot have a name"),
-        ("int n = sizeof(int (__attribute__((unused)) foo bar));", "t.c:1:45: type-id cannot have a name"),
-        ("void f(int (__attribute__((unused)) ,));", "t.c:1:37: expected ')', got ','"),
-        ("void f(int (__attribute__((unused))));", "t.c:1:36: argument required after attribute"),
-        ("void f(int (__attribute__((unused)) ;));", "t.c:1:37: unexpected ';' before ')'"),
-        ("void f(int (__attribute__((unused)) = 1));", "t.c:1:37: expected ')', got '='"),
-        ("void f(int (__attribute__((unused)) ...));", "t.c:1:37: expected ')', got '...'"),
-        ("void f(int (__attribute__((unused))", "t.c:1:36: expected ')', got end of input"),
-        // a parameter's or a type name's `(` opens a list only before `)` or a specifier word (clang's isGrouping)
-        ("void f(int (...));", "t.c:1:13: expected ')', got '...'"),
-        ("void f(int (,));", "t.c:1:13: expected ')', got ','"),
-        ("void f(int (1));", "t.c:1:13: expected ')', got '1'"),
-        ("void f(int (", "t.c:1:13: expected ')', got end of input"),
-        ("int n = sizeof(int (x));", "t.c:1:21: type-id cannot have a name"),
-        ("int n = sizeof(int (*x));", "t.c:1:22: type-id cannot have a name"),
-        ("int n = sizeof(int ((x)));", "t.c:1:22: type-id cannot have a name"),
-        ("int n = sizeof(int (*T));", "t.c:1:22: type-id cannot have a name"),
-        ("int n = sizeof(int (*x)(int));", "t.c:1:22: type-id cannot have a name"),
-        ("int n = sizeof(int (__attribute__((unused)) *x));", "t.c:1:46: type-id cannot have a name"),
-        ("int n = sizeof(int (__attribute__((unused))));", "t.c:1:44: argument required after attribute"),
-        ("int n = sizeof(int (__attribute__((unused)) ...));", "t.c:1:45: expected ')', got '...'"),
-        // a member's `(` always opens a group - clang's "expected member name or ';' after declaration specifiers" at its next token
-        ("struct S \{ int (); \};", "t.c:1:17: expected a declarator, got ')'"),
-        ("struct S \{ int (int); \};", "t.c:1:17: expected a declarator, got 'int'"),
-        // a `;` right before the `)` or `]` that closes a bracket (clang's BalancedDelimiterTracker)
-        ("void f(int x;);", "t.c:1:13: unexpected ';' before ')'"),
-        ("void f(int (;));", "t.c:1:13: unexpected ';' before ')'"),
-        ("void f(int (*x;));", "t.c:1:15: unexpected ';' before ')'"),
-        ("int n = sizeof(int;);", "t.c:1:19: unexpected ';' before ')'"),
-        ("int a[3;];", "t.c:1:8: unexpected ';' before ']'"),
-        ("int a = (1;);", "t.c:1:11: unexpected ';' before ')'"),
-        ("int a = (1; 2);", "t.c:1:11: expected ')', got ';'"),
-        ("int a[3;", "t.c:1:8: expected ']', got ';'"),
-        // clang 22.1.8: a parameter whose specifiers are attributes only and whose declarator is empty
-        ("void f(int x, __attribute__((unused)) ,);", "t.c:1:15: expected parameter declarator"),
-        ("void f(int x, __attribute__((unused)));", "t.c:1:15: expected parameter declarator"),
-        ("void f(__attribute__((unused)));", "t.c:1:8: expected parameter declarator"),
-        ("void f(int x, __attribute__((unused)) ;);", "t.c:1:15: expected parameter declarator"),
-        ("void f(int x, __attribute__((unused)) ...);", "t.c:1:15: expected parameter declarator"),
-        ("void f(int x, __attribute__((unused)) = 1);", "t.c:1:15: expected parameter declarator"),
-        ("void f(int x, __attribute__((unused)) 5);", "t.c:1:15: expected parameter declarator"),
-        ("void f(int x, __attribute__((unused))", "t.c:1:15: expected parameter declarator"),
-        ("void f(__attribute__((unused)) ,int);", "t.c:1:8: expected parameter declarator"),
-        ("void f(__attribute__((unused)) ...);", "t.c:1:8: expected parameter declarator"),
-        ("int n = sizeof(int (*)(__attribute__((unused))));", "t.c:1:24: expected parameter declarator"),
-        ("void f(int (*)(__attribute__((unused)) ,));", "t.c:1:16: expected parameter declarator"),
-        ("void f(int x, __attribute__((unused)) __attribute__((unused)));", "t.c:1:15: expected parameter declarator"))
-    for (c in cases) {
+    for (c in MALFORMED_ROWS) {
         t |> equal(decls(c._0), "error: {c._1}", c._0)
     }
 }
