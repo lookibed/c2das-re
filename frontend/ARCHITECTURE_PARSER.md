@@ -128,9 +128,9 @@ file-scope function keeps a typed one's order, and `const;` declares nothing. No
 
 A declarator is parsed in one of three modes: named, abstract, or either, which a parameter takes.
 `*` with its qualifiers and attributes wraps the declarator after it; then a name, or a
-parenthesised declarator, then any `[...]` and `(...)` suffixes. In the abstract modes a `(` opens a
-nested declarator when the first token past any attributes after it is `*`, `(` or `[`, or, for a
-parameter, an identifier no typedef binds; otherwise it opens a parameter list. A `[...]` holds
+parenthesised declarator, then any `[...]` and `(...)` suffixes. In the abstract modes a `(` opens a list when the
+first token past its attributes is `)`, a specifier word or a refused word, else a group, as clang's `isGrouping` (a
+name in a type name's group is `type-id cannot have a name`; attributes alone, `argument required after attribute`). A `[...]` holds
 `static` once, qualifiers, a size or `*`; `static` needs a size. As clang takes them (C11 6.7.6.2p1,
 6.7.6.3p7), a qualifier or `static` stands only in a parameter's outermost array, `[*]` only in a
 parameter's array at any level, and each array declarator keeps its `[` (the node's `d`) to place

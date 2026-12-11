@@ -1122,7 +1122,7 @@ let private READING_DIGESTS <- {
     "text" => 0x3b4f366c798bcb8ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
     "definition" => 0x5730e10362c83ee8ul, "file" => 0x8f0e50c0fff3dc23ul, "fixtures" => 0xed92d1a36882197ul,
     "program" => 0x97678e468ad26a29ul, "prefix" => 0x2411d930d64bd114ul, "seam" => 0xe40dec3f3aceab5eul,
-    "statements" => 0xf0e7e8b2dc0f2bf0ul, "expressions" => 0x25f3f3fb0d69f0c2ul, "type names" => 0x61b66c2c8348811aul
+    "statements" => 0xf0e7e8b2dc0f2bf0ul, "expressions" => 0x25f3f3fb0d69f0c2ul, "type names" => 0x84103fd7fcb7144ful
 }
 
 [test(description = "what the LR grammar reads - the tree, typedef-name table and side tables, or the error's text and place and the side tables - over every unit input of this file (text, built, source, definition, file-scope, fixture and whole-program rows), the prefix and seam rows each read with its prefix re-read, and statements, expressions and type names read by their own entries, whole and cut, folds into the pinned digest of each input set")]

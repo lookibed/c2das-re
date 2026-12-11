@@ -1032,8 +1032,8 @@ enum CDeclarator {
 }
 
 //! the `(` at the cursor opens a nested declarator, not a parameter list: decided by the first
-//! token past any attributes after it; a bad byte there opens a nested one, as clang reads a `(` no
-//! parameter starts
+//! token past any attributes after it - a list only before `)` or a specifier word, as clang decides; a word
+//! the parser refuses is refused by name in the list
 [arch(at="ARCHITECTURE_PARSER.md#c-type-names")]
 def private nested_paren(p : CParser; mode : CDeclarator) : bool {
     return true if (mode == CDeclarator.NAMED || mode == CDeclarator.MEMBER)
@@ -1048,10 +1048,8 @@ def private nested_paren(p : CParser; mode : CDeclarator) : bool {
             break if (depth == 0)
         }
     }
-    let tok = p.unit.toks[min(at, p.last)]
-    let k = tok.kind
-    return (k == int(CTok.STAR) || k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) || k == int(CTok.UNKNOWN)
-        || (mode == CDeclarator.EITHER && k == int(CTok.IDENTIFIER) && !c_is_typedef(p, tok.sym)))
+    let k = p.unit.toks[min(at, p.last)].kind
+    return !(k == int(CTok.RPAREN) || (k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)) || type_starts_at(p, at) || !empty(refused_word(k)))
 }
 
 //! the `d_name` node of declarator `d`, -1 for an abstract one
@@ -1190,10 +1188,10 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
             var typed = false
             let specs = specifiers(p, CSpecifiers.PARAMETER, typed)
             let lead = specs >= 0 && !typed && list.head < 0 && p.ast.nodes[f].a < 0 && attributes_only(p.ast, specs)
-            if (lead && kind(p) == int(CTok.ELLIPSIS)) {
-                stop(p, "ISO C requires a named parameter before '...'")
+            if (lead) {
+                stop(p, "argument required after attribute")
                 break
-            } elif (specs < 0 || lead) {
+            } elif (specs < 0) {
                 fail(p, "a parameter declaration", MISSING_PARAM)
                 break
             } elif (!typed && kind(p) == int(CTok.UNKNOWN)) {
@@ -1334,6 +1332,9 @@ def private declarator(var p : CParser; mode : CDeclarator) : int {
         p.pos++
         let attrs = attributes(p)
         inner = node(p, CNode.D_PAREN, at, 0, declarator(p, mode), attrs)
+        if (mode == CDeclarator.ABSTRACT && !p.failed && kind(p) == int(CTok.IDENTIFIER)) {
+            stop(p, "type-id cannot have a name")
+        }
         take(p, CTok.RPAREN)
         leave(p)
     } elif (mode == CDeclarator.NAMED || mode == CDeclarator.MEMBER) {

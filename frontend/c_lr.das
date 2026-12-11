@@ -3004,16 +3004,36 @@ def private declarator_start_words(r : BisonRefusal) : tuple<what : string; clan
     return (what = "", clang = "")
 }
 
+// the top read state, past the pointer states above it, stands in a type name's group before its declarator - at
+// the group's `(` and its attributes or after its `*`s: a name refused there is clang's "type-id cannot have a name"
+def private in_type_name_group(r : BisonRefusal) : bool {
+    for (d in range(length(r.read_states))) {
+        var inscope items <- kernel_at(r.read_states, d)
+        var pointer = !empty(items)
+        for (item in items) {
+            pointer = pointer && (starts_with(item, "abstract ::= pointer ") || starts_with(item, "pointer ::= "))
+        }
+        continue if (pointer)
+        for (group in TYPE_NAME_GROUP_ITEMS) {
+            return true if (has_value(items, group))
+        }
+        return false
+    }
+    return false
+}
+
+// the kernel items of a type name's group before its declarator (`direct ::= eopen [attrs] gmark abstract RPAREN`)
+let private TYPE_NAME_GROUP_ITEMS = fixed_array("direct ::= eopen . gmark abstract RPAREN", "direct ::= eopen attrs . gmark abstract RPAREN",
+    "direct ::= eopen gmark . abstract RPAREN", "direct ::= eopen attrs gmark . abstract RPAREN")
+
 // the RD parser's words for a token refused where a declaration's, parameter's, member's or type name's specifier
-// list starts and none was read (`specs_end` or `due_refused` hands such a token on) - after a parameter's or a type
-// name's `(` and its attributes too; empty elsewhere
+// list starts and none was read (`specs_end` hands such a token on); empty elsewhere
 def private list_start_words(lx : CLrLexer) : tuple<what : string; clang : string> {
     let pending = old_style_pending(lx)
     return (what = "", clang = "") if (empty(lx.nest) && !pending)
     let top = pending ? CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = lx.kr_at, old_style = true) : lx.nest[length(lx.nest) - 1]
-    let due = top.kind == CLrNest.PAREN_DUE
-    let kind = due ? CLrNest.PARAMS : top.kind
-    if ((kind != CLrNest.DECL && kind != CLrNest.PARAMS && kind != CLrNest.TYPE) || top.part != CLrItem.START || top.specs || (top.attrs && !due)) {
+    let kind = top.kind
+    if ((kind != CLrNest.DECL && kind != CLrNest.PARAMS && kind != CLrNest.TYPE) || top.part != CLrItem.START || top.specs || top.attrs) {
         return (what = "", clang = "")
     } elif (top.member) {
         return (what = "a member declaration", clang = "type name requires a specifier or qualifier")
@@ -3072,7 +3092,15 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         let text = key_exists(names, "ASSIGN") ? "expected '= constant-expression' or end of enumerator definition" : "expected '\}' or ','"
         return BisonAnswer(text = text, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
     }
-    if (tk.kind == int(CTok.ELLIPSIS) && idx > 0 && (p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.LPAREN) || kernel_names(r.read_states, 0, [ "popen" ]))) {
+    if (tk.kind == int(CTok.IDENTIFIER) && in_type_name_group(r)) {
+        return BisonAnswer(text = "type-id cannot have a name", line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
+    } elif (kernel_names(r.read_states, 0, [ "gmark" ])) {
+        let got = tk.kind == int(CTok.EOF) ? "end of input" : "'{c_spelling(p.lexer.cp.unit, idx)}'"
+        let text = (tk.kind == int(CTok.RPAREN) ? "argument required after attribute"
+            : tk.kind == int(CTok.UNKNOWN) ? "expected ')'" : "expected ')', got {got}")
+        return BisonAnswer(text = text, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
+    }
+    if (tk.kind == int(CTok.ELLIPSIS) && idx > 0 && p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.LPAREN)) {
         return BisonAnswer(text = "ISO C requires a named parameter before '...'", line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
     } elif (r.term == r.eof && p.lexer.cp.prefix && p.lexer.kr_f >= 0) {
         let before = idx > 0 ? p.lexer.cp.unit.toks[idx - 1].kind : int(CTok.EOF)
@@ -3138,8 +3166,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         clang = "expected '=' or another designator"
     } elif (key_exists(names, "COMMA") && top_nest(p.lexer) == CLrNest.TYPES) {
         clang = "expected ')'"
-    } elif ((empty(what) && idx > 0 && p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.LPAREN))
-            || (tk.kind == int(CTok.UNKNOWN) && top_nest(p.lexer) == CLrNest.PAREN_DUE)) {
+    } elif (empty(what) && idx > 0 && p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.LPAREN)) {
         clang = "expected ')'"
     }
     let got = tk.kind == int(CTok.EOF) ? "end of input" : "'{c_spelling(p.lexer.cp.unit, idx)}'"

@@ -79,7 +79,10 @@ consistent state right after the `(` and its action opens the adapter's bracket 
 `c_lr_paren_open`), and `pdirect`, `qdirect` and `direct` read a group (`eopen gmark`) when an identifier, `*`, `(` or `[`
 follows - inside a parameter's group the name is an identifier only (`qdecl`), so `(T)` with `T` a
 typedef name is an abstract function and `(x)` a nested declarator - and a parameter list (`popen
-params_na`) when a specifier, a typedef name or `)` follows. Attributes right after the `(` are read
+params_na`) when a specifier, a typedef name or `)` follows; any other token is refused there, and
+`c_lr_on_error` words it from the top read state, the one waiting for `gmark` (`expected ')'`, `argument required
+after attribute` at a `)` after attributes, and `type-id cannot have a name` at a name in a type name's group, also
+past the group's `*`s). Attributes right after the `(` are read
 first (`eopen attrs`); the list after them starts with no attribute (`specs_na`), and
 `c_lr_params_attributes` puts them before the first parameter's specifiers, where the RD parser
 reads them. That bracket (`PAREN_DUE`) is decided by the action that reduces on the first token past its attributes - `gmark`,
