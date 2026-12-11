@@ -132,7 +132,10 @@ The path names the variable, not the compiler behind it: `native_compiler_of` co
 of the same expression, so the field reads `$PATH_TO_LIBCLANG/bin/clang` whatever folder the variable
 holds. Which compiler built the native binary is shown by `native_compiler`'s version line and by a
 plan's native-compiler check of the binary's `.comment`, not by this field; a published README shows the native build as `shown_native_build` writes it, the same
-command line with the pinned clang named `$PATH_TO_LIBCLANG/bin/clang`,
+command line with the pinned clang named `$PATH_TO_LIBCLANG/bin/clang`, under a comment
+(`native_build_comment`) that names the compiler the capture's `native_compiler` records and calls it
+the pinned clang only when its version is the pin, else says the tables' native build was made by
+that other compiler, or that the capture records none,
 `ours` and `rust` each `{error, lanes}` with the side's refusal and a verdict per lane of `lanes`
 (`interp`, `jit`, `exe`, `aot`), `ours` also `defines`, the row's `ours_defines`, `speed`, `code` and `functions` as below. The capture's
 `rust_commit` is the `HEAD` of the checkout holding the binary (`ARCHITECTURE.md` section 2).

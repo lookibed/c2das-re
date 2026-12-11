@@ -684,11 +684,42 @@ def test_native_reference(t : T?) {
         t |> success(text |> contains(line), text)
         t |> equal(length(split(text, "native reference")), 2)
         t |> success(!(text |> contains("Earlier cells")), text)
-        // an earlier record that proves another compiler built its native build: the clause names it
+        // an earlier record that proves another compiler built every column's native build: the clause names it
         columns[0].file.results.speed.native_compiler_before = "Ubuntu clang version 18.1.8 (++20240731024944)"
         columns[0].file.results.speed.native_record_before = "ports-2026-12-pia-db6cc23f"
+        // one column only: the clause would speak of the other column's cells too, so none
+        let one = render_variants(columns, true, "fedcba9876543210", PINNED)
+        t |> success(one |> contains(line), one)
+        t |> success(!(one |> contains("Earlier cells")), one)
+        columns[1].file.results.speed.native_compiler_before = "Ubuntu clang version 18.1.8 (++20240731024944)"
+        columns[1].file.results.speed.native_record_before = "ports-2026-12-pia-db6cc23f"
         let before = render_variants(columns, true, "fedcba9876543210", PINNED)
         t |> success(before |> contains("- native reference: clang 22.1.8 (pinned), checked in the build log, since 2026-12-11. Earlier cells (bench-ab record `ports-2026-12-pia-db6cc23f`) used clang 18.1.8 - not comparable.\n"), before)
+        // the earliest run's date, whichever column carries it
+        columns[0].file.results.speed.date = "2026-12-13"
+        let later = render_variants(columns, true, "fedcba9876543210", PINNED)
+        t |> success(later |> contains("checked in the build log, since 2026-12-12."), later)
+    }
+    t |> run("columns whose native compilers differ, or one without a checked compiler: no native reference line") @(t : T?) {
+        var readable <- column_of("readable", [("fn_macros", "\"fold\"")], 120000)
+        var fast <- column_of("fast", [("fn_macros", "\"expand\"")], 130500)
+        var columns : array<VariantColumn> <- [ <- readable, <- fast]
+        for (c in columns) {
+            c.file.results.has_speed = true
+            c.file.results.speed = SpeedResult(over = "o", commit = "fedcba9876543210", date = "2026-12-11", box = "PC", command = "c", quiet = true, native_compiler = "clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a)")
+            c.file.results.speed.x_native["jit"] = 1.5lf
+        }
+        columns[1].file.results.speed.native_compiler = "Ubuntu clang version 18.1.8 (++20240731024944)"
+        let differ = render_variants(columns, true, "fedcba9876543210", PINNED)
+        t |> success(!(differ |> contains("native reference")), differ)
+        columns[1].file.results.speed.native_compiler = ""
+        let missing = render_variants(columns, true, "fedcba9876543210", PINNED)
+        t |> success(!(missing |> contains("native reference")), missing)
+        columns[1].file.results.has_speed = false
+        columns[1].speed_fallback["jit"] = 1.4lf
+        columns[1].speed_from = "a capture"
+        let fallback = render_variants(columns, true, "fedcba9876543210", PINNED)
+        t |> success(!(fallback |> contains("native reference")), fallback)
     }
     t |> run("a checked native compiler that is not the pinned version: the line names it without `(pinned)`") @(t : T?) {
         var readable <- column_of("readable", [("fn_macros", "\"fold\"")], 120000)
@@ -702,6 +733,19 @@ def test_native_reference(t : T?) {
             t |> success(!(text |> contains("(pinned)")), text)
         }
         t |> success(render_variants(columns, true, "fedcba9876543210", "18.1.8") |> contains("- native reference: clang 18.1.8 (pinned), checked"))
+    }
+}
+
+[test]
+def test_native_build_comment(t : T?) {
+    t |> run("the comment over a project README's native build names the compiler the capture recorded; `pinned` only when it is the pin") @(t : T?) {
+        let pinned = native_build_comment("<c2das>/m/p", "clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a)", PINNED)
+        t |> equal(pinned, "# the native build the tables compare with, in <c2das>/m/p, by the pinned clang, clang 22.1.8 as the capture records (c2das-re scripts/env.sh sets PATH_TO_LIBCLANG):")
+        let other = native_build_comment("<c2das>/m/p", "Ubuntu clang version 18.1.8 (++20240731024944)", PINNED)
+        t |> equal(other, "# the native build the tables compare with, in <c2das>/m/p, was made by clang 18.1.8 as the capture records, not by the pinned clang; the same build by the pinned clang (c2das-re scripts/env.sh sets PATH_TO_LIBCLANG):")
+        let none = native_build_comment("<c2das>/m/p", "", PINNED)
+        t |> equal(none, "# the native build, in <c2das>/m/p; the capture records no compiler for the native build the tables compare with; the build by the pinned clang (c2das-re scripts/env.sh sets PATH_TO_LIBCLANG):")
+        t |> success(!(native_build_comment("<c2das>/m/p", "clang version 22.1.8 (x)", "") |> contains("by the pinned clang,")))
     }
 }
 

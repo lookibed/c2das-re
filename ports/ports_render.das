@@ -801,22 +801,54 @@ def private compiler_short(line : string) : string {
     return replace(split(slice(line, max(at, 0)), " (")[0], "clang version ", "clang ")
 }
 
-//! The line a program's README carries once when the native build of a speed section was checked
-//! in its build log: the compiler's name and version, `(pinned)` only when that version is `pinned`
-//! (the LLVM version `VERSIONS.md` pins), and the date of that run, and, when the section names the
-//! compiler an earlier record's build log proves built the native build, that the earlier cells
-//! divided by that one and are not comparable; none when no column's speed names a checked compiler.
+// whether the clang `--version` first line `line` names the version `pinned` ("" pins nothing)
+def private is_pinned(line, pinned : string) : bool => !empty(pinned) && compiler_short(line) == "clang {pinned}"
+
+//! The comment a project README writes above its shown native build (`shown_native_build`, the
+//! pinned clang's command) in `folder`: the compiler the capture recorded (`native_compiler`, its
+//! `--version` first line), called the pinned clang only when its version is `pinned`; when it is
+//! another, that the tables' native build was made by that one; when the capture records none, so.
+def native_build_comment(folder, native_compiler, pinned : string) : string {
+    let env = "(c2das-re scripts/env.sh sets PATH_TO_LIBCLANG):"
+    if (empty(native_compiler)) {
+        return "# the native build, in {folder}; the capture records no compiler for the native build the tables compare with; the build by the pinned clang {env}"
+    }
+    let compiler = compiler_short(native_compiler)
+    if (is_pinned(native_compiler, pinned)) {
+        return "# the native build the tables compare with, in {folder}, by the pinned clang, {compiler} as the capture records {env}"
+    }
+    return "# the native build the tables compare with, in {folder}, was made by {compiler} as the capture records, not by the pinned clang; the same build by the pinned clang {env}"
+}
+
+//! The line a program's README carries once when the native build of every column's speed section
+//! was checked in its build log and every column names the same compiler: the compiler's name and
+//! version, `(pinned)` only when that version is `pinned` (the LLVM version `VERSIONS.md` pins), and
+//! the earliest of the columns' run dates; and, when every column names the same compiler an earlier
+//! record's build log proves built the native build, that the earlier cells divided by that one and
+//! are not comparable. None when a column has no speed section, names no checked compiler or another
+//! compiler than the first column's: one line would then speak for cells it does not hold.
 def native_reference_lines(columns : array<VariantColumn>; pinned : string) : array<string> {
+    if (empty(columns)) {
+        return <- array<string>()
+    }
+    let native = columns[0].file.results.speed.native_compiler
+    let before = columns[0].file.results.speed.native_compiler_before
+    let record_before = columns[0].file.results.speed.native_record_before
+    var since = columns[0].file.results.speed.date
+    var same_before = !empty(before)
     for (c in columns) {
         let s & = c.file.results.speed
-        if (c.file.results.has_speed && !empty(s.native_compiler)) {
-            let compiler = compiler_short(s.native_compiler)
-            let mark = !empty(pinned) && compiler == "clang {pinned}" ? " (pinned)" : ""
-            let line = "- native reference: {compiler}{mark}, checked in the build log, since {s.date}."
-            return <- [empty(s.native_compiler_before) ? line : "{line} Earlier cells (bench-ab record `{s.native_record_before}`) used {compiler_short(s.native_compiler_before)} - not comparable."]
+        if (!c.file.results.has_speed || empty(s.native_compiler) || s.native_compiler != native) {
+            return <- array<string>()
         }
+        if (s.date < since) {
+            since = s.date
+        }
+        same_before = same_before && s.native_compiler_before == before && s.native_record_before == record_before
     }
-    return <- array<string>()
+    let mark = is_pinned(native, pinned) ? " (pinned)" : ""
+    let line = "- native reference: {compiler_short(native)}{mark}, checked in the build log, since {since}."
+    return <- [same_before ? "{line} Earlier cells (bench-ab record `{record_before}`) used {compiler_short(before)} - not comparable." : line]
 }
 
 //! The variants section of a program's README: what each variant's directory is for, the table of

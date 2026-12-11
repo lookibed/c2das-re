@@ -89,10 +89,14 @@ section from a record names the record, the native build against itself and, per
 `placement`, the x native of the relinks (`speed_source`). A speed measured at another commit than
 the one the published tree is converted at (the publish's generation) says the output may have
 changed since and names that commit: the renderer compares the two commits, it does not diff trees.
-A section with `native_compiler` adds, once per README, the native reference line: that compiler,
-marked `(pinned)` only when its version is the LLVM version `VERSIONS.md` pins (`pinned_llvm_version`,
-handed in by the publisher), checked in the build log, and the date of its run; with `native_compiler_before` also the earlier record and its compiler, whose cells are not
-comparable (`native_reference_lines`). Without proof nothing is said about earlier cells.
+When every column has a speed section and all of them name the same `native_compiler`, the README
+carries once the native reference line: that compiler, marked `(pinned)` only when its version is
+the LLVM version `VERSIONS.md` pins (`pinned_llvm_version`, handed in by the publisher), checked in
+the build log, and the earliest of the columns' run dates; when every column also names the same
+`native_compiler_before` and `native_record_before`, the earlier record and its compiler, whose
+cells are not comparable (`native_reference_lines`). A column without a speed section or without a
+checked compiler, or two columns naming different compilers, give no line: one sentence would speak
+for cells it does not hold. Without proof nothing is said about earlier cells.
 A variant whose `checks` is `off` carries, under the lines of what each variant is for, what it
 gives up (`CHECKS_OFF_WARNING`): no null or bounds checks on any tier, AOT included, so a C bug is
 not caught (a null access is a SIGSEGV, an out-of-bounds index reads neighbour memory), and

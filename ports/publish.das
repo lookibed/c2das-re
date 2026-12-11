@@ -1413,11 +1413,25 @@ def private project_readme_text(p : Project; gen : Generation; rust_sha : string
                 w |> write("# {c.name}/: not runnable yet: the program does not convert whole\n")
             }
         }
-        w |> write("# the native build the tables compare with, in <c2das>/{MANUAL_DIR}/{p.name}, by the pinned clang (c2das-re scripts/env.sh sets PATH_TO_LIBCLANG):\n{shown_native_build(p)}\n```\n\n")
+        let comment = native_build_comment("<c2das>/{MANUAL_DIR}/{p.name}", project_native_compiler(p.name), pinned_llvm_version())
+        w |> write("{comment}\n{shown_native_build(p)}\n```\n\n")
         w |> write("Its output must equal `expected.stdout` of the canonical case `{p.case_id}` in the Rust repository's `{CASES_FILE}`.\n\n")
         w |> write("## Performance\n\n{perf_text}\n")
         w |> write("## Readability criteria\n\n{criteria_text}")
     }
+}
+
+// the native compiler the compare capture records for project `name` (its `--version` first line), ""
+// when the capture or the field is missing
+def private project_native_compiler(name : string) : string {
+    if (!fexist(COMPARE_CAPTURE)) {
+        return ""
+    }
+    var error : string
+    var results = read_json_file(COMPARE_CAPTURE, error)
+    let compiler = results?["projects"]?[name]?["native_compiler"] ?? ""
+    delete_json(results)
+    return compiler
 }
 
 // the head-to-head's x native of our side of project `name` per tier: the geometric mean over the
