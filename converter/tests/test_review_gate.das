@@ -103,3 +103,26 @@ def test_literal_shapes(t : T?) {
     let lines = "def f() \{ let s = \"a\nb\"; let r = unsafe(system(\"true\")) \}\n"
     t |> equal(closure_findings([(name = "lines.das", text = lines)], "lines.das"), "lines.das:2: names `system`: nothing the import runs starts a process")
 }
+
+[test(description = "a require of dasbind and an [extern] annotation, which bind libc's system under any name, are reported")]
+def test_foreign_functions(t : T?) {
+    let text = "require dasbind\n[extern(cdecl, name=\"system\", library=\"libc.so.6\")] def run_it(cmd : string) : int => 0\n"
+    let found = closure_findings([(name = "foreign.das", text = text)], "foreign.das")
+    t |> success(find(found, "foreign.das:2: names `extern`: nothing the import runs binds a native function, which can start a process") >= 0, found)
+    t |> success(find(found, "foreign.das: requires `dasbind`: nothing the import runs binds a native function, which can start a process") >= 0, found)
+}
+
+[test(description = "a require after a block comment or a `;` is read; a require in a string or a comment is not")]
+def test_require_statements(t : T?) {
+    let found = closure_findings([(name = "stmts.das", text = "/* x */ require cbind\nrequire strings; require dumper_a\n")], "stmts.das")
+    t |> success(find(found, "stmts.das: requires `cbind`: nothing the import runs requires clang or Dumper A") >= 0, found)
+    t |> success(find(found, "stmts.das: requires `dumper_a`: nothing the import runs requires clang or Dumper A") >= 0, found)
+    let quiet = "let s = \"require cbind\"\n// require cbind\n/* require dumper_a */\n"
+    t |> equal(closure_findings([(name = "quiet.das", text = quiet)], "quiet.das"), "")
+}
+
+[test(description = "a file with CRLF line ends: its requires read without the carriage return")]
+def test_crlf_requires(t : T?) {
+    let found = closure_findings([(name = "crlf.das", text = "require cbind\r\nrequire daslib/cmp\r\n")], "crlf.das")
+    t |> equal(found, "crlf.das: requires `cbind`: nothing the import runs requires clang or Dumper A")
+}

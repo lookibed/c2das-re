@@ -16,6 +16,11 @@ let IMPORT_ENTRY = "converter/dumper_c.das"
 //! The modules no file of the closure requires: the clang binding and Dumper A, which requires it.
 let BANNED_MODULES <- ["cbind", "dumper_a"]
 
+//! The foreign-function binding and its annotation, which bind a native function such as libc's
+//! `system` under any name; no file of the closure requires the one or names the other.
+let FOREIGN_MODULE = "dasbind"
+let FOREIGN_ANNOTATION = "extern"
+
 //! The functions that start a process, which no file of the closure names.
 let SPAWNERS <- ["popen", "popen_binary", "popen_timeout", "popen_argv", "popen_argv_pipe", "spawn_process", "spawn_argv", "with_process", "run_and_capture", "executable_on_path", "system"]
 
@@ -95,12 +100,14 @@ def code_text(text : string) : string {
     }
 }
 
-// the module paths of the `require` lines of `text`, a blank or a tab after `require`, the path
-// past an optional `?guard` (`require ?math cbind` loads `cbind` when `math` exists)
-def private required_paths(text : string) : array<string> {
+// the module paths of the `require` statements of `code`, the code of a file (`code_text`: no
+// comment, no literal), a statement ended by a line break or a `;`, its words parted by blanks,
+// tabs and carriage returns; the path past an optional `?guard` (`require ?math cbind` loads
+// `cbind` when `math` exists)
+def private required_paths(code : string) : array<string> {
     var paths : array<string>
-    for (line in split(text, "\n")) {
-        var inscope parts <- [for (part in split_by_chars(line, " \t")); part; where !empty(part)]
+    for (statement in split_by_chars(code, "\n;")) {
+        var inscope parts <- [for (part in split_by_chars(statement, " \t\r")); part; where !empty(part)]
         if (length(parts) >= 2 && parts[0] == "require") {
             let guarded = starts_with(parts[1], "?")
             if (!guarded || length(parts) >= 3) {
@@ -133,27 +140,33 @@ def private required_file(folder, target : string) : string {
 //! and in a module folder of `MODULE_FOLDERS`, transitively, each named with `via`, the entry the
 //! chain starts at: a `require` any part of whose path (`.das` dropped) is a module of
 //! `BANNED_MODULES` (`cbind/cbind_boost` too, a `?guard` read past); a `require` of a module path
-//! under a root the gate does not read (`dastest/...`); and outside comments and string and
-//! character literals, an interpolation's code included, the name of a function of `SPAWNERS` as
-//! a whole identifier.
+//! under a root the gate does not read (`dastest/...`); a `require` of `FOREIGN_MODULE`; and
+//! outside comments and string and character literals, an interpolation's code included, the name
+//! of a function of `SPAWNERS` or of `FOREIGN_ANNOTATION` as a whole identifier. A `require` is
+//! read in code alone, wherever a statement starts, a line break or a `;` before it.
 def check_closure(path, via : string; var checked : table<string>) {
     let canonical = get_full_file_name(path)
     return if (key_exists(checked, canonical))
     checked |> insert(canonical)
     let reached = path == via ? "" : " (required from {via})"
-    let text = fread(path)
-    var inscope lines <- split(code_text(text), "\n")
+    let code_of_file = code_text(fread(path))
+    var inscope lines <- split(code_of_file, "\n")
     for (code, line_no in lines, count(1)) {
         for (spawner in SPAWNERS) {
             if (contains_word(code, spawner)) {
                 gate_finding(path, line_no, "names `{spawner}`{reached}: nothing the import runs starts a process")
             }
         }
+        if (contains_word(code, FOREIGN_ANNOTATION)) {
+            gate_finding(path, line_no, "names `{FOREIGN_ANNOTATION}`{reached}: nothing the import runs binds a native function, which can start a process")
+        }
     }
-    var inscope targets <- required_paths(text)
+    var inscope targets <- required_paths(code_of_file)
     for (target in targets) {
         var inscope parts <- [for (part in split(target, "/")); trim_suffix(part, ".das")]
-        if (has_any(parts, BANNED_MODULES)) {
+        if (has_value(parts, FOREIGN_MODULE)) {
+            gate_finding(path, "requires `{target}`{reached}: nothing the import runs binds a native function, which can start a process")
+        } elif (has_any(parts, BANNED_MODULES)) {
             gate_finding(path, "requires `{target}`{reached}: nothing the import runs requires clang or Dumper A")
         } else {
             let file = required_file(dir_name(path), target)

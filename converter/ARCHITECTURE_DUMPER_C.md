@@ -60,7 +60,9 @@ the pipeline reads back, or why it failed printed. `main.das`'s `--dumper a|c` s
 other value a usage error (exit 2), and the suites' runner passes its own `--dumper` on
 (`suites/ARCHITECTURE.md`).
 
-Dumper C's closure, `dumper_c.das` and every file it requires, requires neither `cbind` nor
-`dumper_a` and starts no process; `REVIEW.das` reads its `require` lines transitively from
-`dumper_c.das`, through the sibling files and the dasFlex, dasBison, c_runtime and daslib folders,
-and holds it so.
+Dumper C's closure, `dumper_c.das` and every file it requires through the sibling files and the
+dasFlex, dasBison, c_runtime and daslib folders (daslib/fio not read), requires neither `cbind`,
+`dumper_a` nor `dasbind`, requires no module under another root, and names no process function of
+`REVIEW.das`'s `SPAWNERS` and no `extern` annotation in its code; `REVIEW.das` reads it so. A
+process started by a means outside those names, or by a native module required by a bare name,
+is not what the gate reads.
