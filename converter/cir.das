@@ -114,6 +114,8 @@ struct CirExpr {
     field : int
     arrow : bool
     i : CirExpr?
+    // an `index` whose `i` is the operand C wrote first, `i[p]` (C-IR 0.4); `base` is the pointer either way
+    i_first : bool
     init_items : array<CirInitItem>
     // the evaluated value of a `sizeof_v` or an `alignof_v`, whose type `of_t` names
     trait_v : uint64
@@ -192,7 +194,11 @@ struct CirTu {
     decls : array<CirDecl?>
 }
 
-let CIR_VERSION = "0.3"
+let CIR_VERSION = "0.4"
+
+//! The versions `read_cir` reads: this one and 0.3, which differs by the `index` node's optional
+//! `i_first` alone (absent, false, in every 0.3 file)
+let CIR_READ_VERSIONS <- ["0.3", CIR_VERSION]
 
 //! The `builtin` mark of the record that is the target's own `va_list`: no C record carries it,
 //! whatever its tag.
@@ -764,6 +770,10 @@ def private write_expr_composite(var w : Writer; x : CirExpr) {
         write_expr_or_null(w, x.base)
         member(w, "i", false)
         write_expr_or_null(w, x.i)
+        if (x.i_first) {
+            member(w, "i_first", false)
+            w.out |> push("true")
+        }
     } elif (x.e == "cast") {
         member(w, "kind", false)
         w.out |> push(json_str(x.cast_kind))
@@ -1320,6 +1330,7 @@ def private read_expr_composite(js : JsonValue?; var x : CirExpr?) {
     } elif (x.e == "index") {
         x.base = read_expr(js?["base"])
         x.i = read_expr(js?["i"])
+        x.i_first = js_bool(js, "i_first")
     } elif (x.e == "cast") {
         x.cast_kind = js_str(js, "kind")
         x.explicit_cast = js_bool(js, "explicit")
@@ -1481,8 +1492,8 @@ def read_cir(text : string; var error : string&) : CirTu {
         return <- tu
     }
     tu.cir = js_str(js, "cir")
-    if (tu.cir != CIR_VERSION) {
-        error = "c-ir version {tu.cir}, expected {CIR_VERSION}"
+    if (!has_value(CIR_READ_VERSIONS, tu.cir)) {
+        error = "c-ir version {tu.cir}, expected {join(CIR_READ_VERSIONS, " or ")}"
         delete_json(js)
         return <- tu
     }
@@ -1506,7 +1517,28 @@ def read_cir(text : string; var error : string&) : CirTu {
         }
     }
     delete_json(js)
+    if (tu.cir == "0.3" && carries_i_first(tu)) {
+        // an interchange file carries no member its version does not define
+        error = "c-ir version 0.3 has no `i_first`: an `index` node carries it from 0.4"
+        var none : CirTu
+        delete_tu(tu)
+        return <- none
+    }
     return <- tu
+}
+
+// whether an expression of `tu` carries `i_first`, the `index` member C-IR 0.4 adds
+def private carries_i_first(tu : CirTu) : bool {
+    var found = false
+    for (d in tu.decls) {
+        each_subexpr(d.init) $(x) {
+            found = found || x.i_first
+        }
+        each_expr(d.body) $(x) {
+            found = found || x.i_first
+        }
+    }
+    return found
 }
 
 // the bits of `float_lit` text `text` that spells a signaling NaN, `nans(0xp)` of hexadecimal
