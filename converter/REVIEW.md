@@ -43,10 +43,12 @@ key and the value - never a silent default.**
 **A diff that adds a module name, or a name pattern, that the converter generates beyond one module
 per C file refuses a C file whose module would take that name, with a test under `tests/`.**
 
-**A diff that changes `dumper_c.das` or any file it requires, transitively (siblings, files named by
-path, and the module folders `REVIEW.das`'s `MODULE_FOLDERS` names: dasFlex, dasBison, c_runtime),
-keeps that closure free of a `require` naming `cbind` or `dumper_a` in any part of its path and of
-any call that starts a process (`popen`, `system`, `run_and_capture` and the rest of `REVIEW.das`'s
-`SPAWNERS`), in code and in a string's interpolation: the import runs Dumper C in the compiler's
-process, clang-free.** `REVIEW.das` checks it; daslib is not read, since it requires no clang
-binding and its process functions are banned by name at the closure's call sites.
+**A diff that changes `dumper_c.das` or a file it requires keeps every file of that closure free
+of a `require` whose path, past any `?guard`, has a part named `cbind` or `dumper_a`; free of a
+`require` of a module path under a root other than a sibling file, a file named by path, or the
+module folders `REVIEW.das`'s `MODULE_FOLDERS` names (dasFlex, dasBison, c_runtime, daslib); and
+free, outside comments and string and character literals but inside a string's interpolation, of
+the name of a function of `REVIEW.das`'s `SPAWNERS` (`popen`, `system`, `run_and_capture` and the
+rest): the import runs Dumper C in the compiler's process, clang-free.** `REVIEW.das` checks it,
+reading the closure transitively through those folders, except `daslib/fio`, which defines the
+`SPAWNERS` functions, and a bare module name no sibling file holds, which is a native module.

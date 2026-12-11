@@ -66,16 +66,40 @@ def test_interpolation(t : T?) {
     t |> equal(closure_findings([(name = "interp.das", text = text)], "interp.das"), "interp.das:1: names `system`: nothing the import runs starts a process")
 }
 
-[test(description = "a require of a module folder's module (flex/..., c_runtime/...) is followed into the folder's source; daslib is not")]
+[test(description = "a require of a module folder's module (flex/..., daslib/...) is followed into the folder's source; daslib/fio, which defines the process functions, is not")]
 def test_module_folders(t : T?) {
     let folder = path_join(test_temp_dir(), "closure_folders")
     mkdir_rec(folder)
     let entry = path_join(folder, "entry.das")
-    fwrite(entry, "require flex/flex_macro\nrequire daslib/fio\n")
+    fwrite(entry, "require flex/flex_macro\nrequire daslib/fio\nrequire daslib/cmp\n")
     gate_reset()
     var checked : table<string>
     check_closure(entry, entry, checked)
+    let found <- gate_findings()
     gate_reset()
+    t |> equal(join(found, "\n"), "")
     t |> success(key_exists(checked, get_full_file_name("fetch/dasFlex/flex/flex_macro.das")), "flex_macro.das not read")
-    t |> success(!key_exists(checked, get_full_file_name(path_join(get_das_root(), "daslib/fio.das"))), "daslib read")
+    t |> success(key_exists(checked, get_full_file_name(path_join(get_das_root(), "daslib/cmp.das"))), "daslib/cmp.das not read")
+    t |> success(!key_exists(checked, get_full_file_name(path_join(get_das_root(), "daslib/fio.das"))), "daslib/fio.das read")
+}
+
+[test(description = "a require past a ?guard is read: `require ?math cbind` and a guarded Dumper A path are reported")]
+def test_guarded_requires(t : T?) {
+    let found = closure_findings([(name = "guard.das", text = "require ?math cbind\nrequire ?strings ../converter/dumper_a.das\n")], "guard.das")
+    t |> success(find(found, "guard.das: requires `cbind`: nothing the import runs requires clang or Dumper A") >= 0, found)
+    t |> success(find(found, "guard.das: requires `../converter/dumper_a.das`: nothing the import runs requires clang or Dumper A") >= 0, found)
+}
+
+[test(description = "a require under a module root the gate does not read (dastest) is reported: dastest/file_census starts git through run_and_capture")]
+def test_unread_roots(t : T?) {
+    let found = closure_findings([(name = "roots.das", text = "require dastest/file_census\n")], "roots.das")
+    t |> equal(found, "roots.das: requires `dastest/file_census`: its module root is no folder the gate reads, so nothing the import runs requires it")
+}
+
+[test(description = "a character literal '\"' and a string over two lines do not hide a process start after them")]
+def test_literal_shapes(t : T?) {
+    let quote = "def f() \{ let q = '\"'; let r = unsafe(system(\"true\")) \}\n"
+    t |> equal(closure_findings([(name = "quote.das", text = quote)], "quote.das"), "quote.das:1: names `system`: nothing the import runs starts a process")
+    let lines = "def f() \{ let s = \"a\nb\"; let r = unsafe(system(\"true\")) \}\n"
+    t |> equal(closure_findings([(name = "lines.das", text = lines)], "lines.das"), "lines.das:2: names `system`: nothing the import runs starts a process")
 }
