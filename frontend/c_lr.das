@@ -1,5 +1,6 @@
 options gen2
 options indenting = 4
+options solid_context = true
 
 module c_lr public
 

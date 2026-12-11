@@ -99,3 +99,9 @@ def test_c_lr_grammar_peak(t : T?) {
     t |> success(kb > 0, "the grammar's compile reported no peak: {out}")
     t |> success(kb <= GRAMMAR_PEAK_BOUND_KB, "the grammar's compile peaked at {kb} kB, past the bound of {GRAMMAR_PEAK_BOUND_KB} kB")
 }
+
+[test(description = "the lexer adapter c_lr.das carries `options solid_context = true`, so every read of its module-level tables (SCAN_CLASS, NEST_GROUP, NODE_ENDS, ...) on the per-token path is a read at the table's fixed offset, not a lookup by name hash")]
+def test_c_lr_solid_context(t : T?) {
+    let lines <- split(fread("frontend/c_lr.das"), "\n")
+    t |> success(find_index(lines, "options solid_context = true") >= 0, "frontend/c_lr.das has no `options solid_context = true` line")
+}
