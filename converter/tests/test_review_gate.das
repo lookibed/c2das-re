@@ -4,7 +4,7 @@ require strings
 require daslib/fio
 require daslib/strings_boost
 require dastest/review_gate
-require ../REVIEW.das
+require ../import_closure_gate.das
 
 //! `converter/REVIEW.das`, the import's closure gate: a stand-in closure that requires the clang
 //! binding or Dumper A, by name or path, or names a process-starting function, is reported with
@@ -44,13 +44,15 @@ def test_spawners(t : T?) {
 
 [test(description = "the real closure from converter/dumper_c.das is clean")]
 def test_real_closure(t : T?) {
-    gate_reset()
-    var checked : table<string>
-    check_closure(IMPORT_ENTRY, IMPORT_ENTRY, checked)
-    let found <- gate_findings()
-    gate_reset()
-    t |> equal(join(found, "\n"), "")
-    t |> success(length(checked) > 10, "{length(checked)} files read")
+    for (entry in IMPORT_ENTRIES) {
+        gate_reset()
+        var inscope checked : table<string>
+        check_closure(entry, entry, checked)
+        var inscope found <- gate_findings()
+        gate_reset()
+        t |> equal(join(found, "\n"), "", entry)
+        t |> success(length(checked) > 10, "{entry}: {length(checked)} files read")
+    }
 }
 
 [test(description = "a require of a module under cbind's folder (cbind/cbind_boost) and a tab after require are reported")]
