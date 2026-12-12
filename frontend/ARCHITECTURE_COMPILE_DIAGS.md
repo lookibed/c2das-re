@@ -175,3 +175,12 @@ A missing expression is clang's `expected expression` at the token (`c_missing_e
 name there `unexpected type name 'T': expected expression`, and a type name right after `sizeof`,
 `_Alignof` or `__alignof__` `expected parentheses around type name in sizeof expression` (`_Alignof`,
 `__alignof`) where clang places a missing token.
+
+Right after a tag's body and its attributes clang takes a token on only where a declaration goes on
+(`isValidAfterTypeSpecifier`): `;`, `*`, `(`, `)`, `,`, `[`, `...`, `}`, an identifier, an attribute, a
+qualifier or a storage class but `_Thread_local` or `inline` that no type specifier keyword follows, an
+enum's `:` in a record body; the end of input is an entry's end. Any other token is `expected ';' after
+struct|union|enum` where clang places the missing `;` (`c_tag_end_refused`; both parsers ask only for the
+kinds `C_TAG_END_ASKS` marks). An identifier among the specifiers after a tag's definition that an
+identifier or `*` follows is the same error at the end of the definition's `}`
+(`c_tag_definition_unended`), where the parsers would raise a missing `;` or a redefinition at the name.

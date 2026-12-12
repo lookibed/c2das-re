@@ -340,6 +340,8 @@ def c_missing_semi(unit : CUnit; t : int; after : string) : string {
 //! there; else `c_missing_semi`.
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
 def c_semi_missed(p : CParser; t : int; after : string) : string {
+    let unended = c_tag_definition_unended(p, t - 1)
+    return unended if (!empty(unended))
     let file = after == "after top level declarator"
     let d = file || after == "at end of declaration" ? declarator_before(p) : int2(-1, 0)
     let k = p.unit.toks[t].kind
@@ -428,6 +430,138 @@ def c_missing_expression(p : CParser; t : int) : string {
         return "{c_where(p.unit, t)}: unexpected type name '{c_spelling(p.unit, t)}': expected expression"
     }
     return "{c_where(p.unit, t)}: expected expression"
+}
+
+// clang's refusal of the token at the cursor right after the body of a tag of keyword `kw` raised (`c_tag_end_refused`):
+// true when it stopped the parse there
+[cold_path]
+def private tag_end_failed(var p : CParser; kw : int) : bool {
+    return false if (p.failed)
+    let refused = c_tag_end_refused(p, p.pos, kw)
+    return false if (empty(refused))
+    failure(p, p.pos, refused)
+    p.pos = p.last
+    return true
+}
+
+//! Per token kind, whether clang asks more than the kind of the token right after a tag's body and its
+//! attributes before it takes the token on (`c_tag_end_refused`): every kind but `;`, `*`, `(`, `)`, `,`, `[`,
+//! `...`, `}`, an identifier and an attribute, which a declaration goes on with.
+let C_TAG_END_ASKS = tag_end_asks()
+
+def private tag_end_asks() : array<bool> {
+    var asks : array<bool>
+    asks |> resize(512)
+    for (k in range(512)) {
+        asks[k] = true
+    }
+    for (k in fixed_array(CTok.SEMI, CTok.STAR, CTok.LPAREN, CTok.RPAREN, CTok.COMMA, CTok.LBRACKET, CTok.ELLIPSIS, CTok.RBRACE,
+                          CTok.IDENTIFIER, CTok.ATTRIBUTE)) {
+        asks[int(k)] = false
+    }
+    return <- asks
+}
+
+//! Clang's error at token `t` right after the body of a tag of keyword `kw` and its attributes, "" where clang
+//! takes `t` on (`isValidAfterTypeSpecifier`): a qualifier, a storage class but `_Thread_local` or `inline`
+//! that no type specifier keyword follows; an enum's `:` in a record body, a bit-field width; the end of input,
+//! where an entry's type name ends.
+//! Anything else is `expected ';' after struct|union|enum` where clang places the missing `;`.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
+def c_tag_end_refused(p : CParser; t : int; kw : int) : string {
+    let k = p.unit.toks[t].kind
+    let qualifier = (k >= int(CTok.CONST) && k <= int(CTok.ATOMIC)) || (k >= int(CTok.TYPEDEF) && k <= int(CTok.REGISTER)) || k == int(CTok.INLINE)
+    let taken = ((qualifier && !known_type_word(p.unit.toks[min(t + 1, p.last)].kind)) || k == int(CTok.EOF)
+        || (k == int(CTok.COLON) && kw == int(CTok.ENUM) && in_record_body(p, t)))
+    return taken ? "" : c_missing_semi(p.unit, t, "after {c_kind_name(kw)}")
+}
+
+// token kind `k` is a type specifier keyword clang knows as one without a lookup (`isKnownToBeTypeSpecifier`)
+def private known_type_word(k : int) : bool {
+    return ((k >= int(CTok.VOID) && k <= int(CTok.COMPLEX)) || (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM)) || k == int(CTok.TYPEOF)
+        || k == int(CTok.INT128))
+}
+
+// token `t` stands in a record's body: the innermost `{` open before it is a struct's or union's
+def private in_record_body(p : CParser; t : int) : bool {
+    let open = brace_open_before(p, t)
+    return open >= 0 && tag_keyword_of(p, open) != int(CTok.ENUM) && tag_keyword_of(p, open) >= 0
+}
+
+// the innermost `{` open before token `t`, -1 for none
+def private brace_open_before(p : CParser; t : int) : int {
+    var depth = 0
+    var at = t - 1
+    while (at >= 0) {
+        let k = p.unit.toks[at].kind
+        if (k == int(CTok.RBRACE)) {
+            depth++
+        } elif (k == int(CTok.LBRACE) && depth == 0) {
+            return at
+        } elif (k == int(CTok.LBRACE)) {
+            depth--
+        }
+        at--
+    }
+    return -1
+}
+
+// the keyword (`struct`, `union`, `enum`) of the tag whose body the `{` at token `open` opens, past its tag and
+// attributes; -1 when that `{` opens no tag's body
+def private tag_keyword_of(p : CParser; open : int) : int {
+    var at = open - 1
+    while (at >= 0) {
+        let k = p.unit.toks[at].kind
+        if (k == int(CTok.RPAREN)) {
+            at = paren_open_before(p, at) - 1
+            continue if (at >= 0 && p.unit.toks[at].kind == int(CTok.ATTRIBUTE))
+            return -1
+        }
+        return k if (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM))
+        return -1 if (k != int(CTok.IDENTIFIER) && k != int(CTok.ATTRIBUTE))
+        at--
+    }
+    return -1
+}
+
+// the `(` that the `)` at token `close` closes, -1 for none
+def private paren_open_before(p : CParser; close : int) : int {
+    var depth = 0
+    var at = close
+    while (at >= 0) {
+        let k = p.unit.toks[at].kind
+        depth += k == int(CTok.RPAREN) ? 1 : k == int(CTok.LPAREN) ? -1 : 0
+        return at if (depth == 0)
+        at--
+    }
+    return -1
+}
+
+//! Clang's error where the identifier at token `at` - a declarator's name a word or a `*` follows - stands among a
+//! declaration's specifiers right after a tag's definition: `expected ';' after struct|union|enum` at the end of
+//! the definition's `}` (`DiagnoseMissingSemiAfterTagDefinition`); "" otherwise.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
+def c_tag_definition_unended(p : CParser; at : int) : string {
+    return "" if (at <= 0 || at >= p.last || p.unit.toks[at].kind != int(CTok.IDENTIFIER))
+    let next = p.unit.toks[at + 1].kind
+    return "" if (next != int(CTok.IDENTIFIER) && next != int(CTok.STAR))
+    var t = at - 1
+    while (t >= 0) {
+        let k = p.unit.toks[t].kind
+        if (k == int(CTok.RPAREN)) {
+            let open = paren_open_before(p, t)
+            break if (open < 1 || (p.unit.toks[open - 1].kind != int(CTok.ATTRIBUTE) && p.unit.toks[open - 1].kind != int(CTok.ALIGNAS)))
+            t = open - 2
+        } elif ((k >= int(CTok.CONST) && k <= int(CTok.NORETURN)) || k == int(CTok.ATTRIBUTE)) {
+            t--
+        } else {
+            break
+        }
+    }
+    return "" if (t < 0 || p.unit.toks[t].kind != int(CTok.RBRACE))
+    let open = brace_open_before(p, t)
+    let kw = open >= 0 ? tag_keyword_of(p, open) : -1
+    return kw >= 0 ? "{c_missing_place(p.unit, t + 1)}: expected ';' after {c_kind_name(kw)}" : ""
 }
 
 // the constructs whose `;` clang takes with `ExpectAndConsumeSemi`, which reads a stray `)` or `]` before it
@@ -992,9 +1126,8 @@ def private tag_specifier(var p : CParser) : int {
         leave(p)
         has_body = 1
         c_append(p.ast, attrs, attributes(p))
-        if (kind(p) == int(CTok.UNKNOWN)) {
-            missing(p, "expected ';' after {c_kind_name(k)}")
-            return -1
+        if (C_TAG_END_ASKS[kind(p)]) {
+            return -1 if (tag_end_failed(p, k))
         }
     } elif (tag < 0 && k != int(CTok.ENUM)) {
         p.pos = at
@@ -1280,7 +1413,8 @@ def private redeclared(var p : CParser; d : int; binding : CBinding) : bool =>
 def private redefined(var p : CParser; d : int; text : string) : bool {
     return true if (p.failed || empty(text))
     let at = c_declarator_name_tok(p.ast, d)
-    failure(p, at, "{c_where(p.unit, at)}: {text}")
+    let unended = c_tag_definition_unended(p, at)
+    failure(p, at, empty(unended) ? "{c_where(p.unit, at)}: {text}" : unended)
     return false
 }
 

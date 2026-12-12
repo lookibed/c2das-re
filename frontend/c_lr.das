@@ -662,7 +662,8 @@ def private cp_missing(var cp : CParser; text : string) {
 //! The error `err` the driver words at token `t` with a `;` expected: `expected ';' <words>` from the
 //! hook (`semi_words`) is the RD parser's `take_semi` error for those words (`c_semi_missed`), a `for`
 //! header's text at the token stands; a declaration's `expected ';'` raised by an action is worded by
-//! the declaration's bracket (`decl_semi_words`); `expected ':' <words>` of a label (`label_words`) is the
+//! the declaration's bracket (`decl_semi_words`); a redefinition at a name right after a tag's definition that a
+//! word follows is the definition's missing `;` (`c_tag_definition_unended`); `expected ':' <words>` of a label (`label_words`) is the
 //! RD parser's `take_ending` error for it (`c_missing_label_colon`); `expected expression` the RD parser's
 //! (`c_missing_expression`); `expected ','` in a `_Static_assert`,
 //! `__builtin_offsetof` or `__builtin_va_arg` stands where clang places a missing token; else `err` itself.
@@ -670,6 +671,8 @@ def private cp_missing(var cp : CParser; text : string) {
 def c_lr_semi_error(lx : CLrLexer; t : int; err : string) : string {
     return c_missing_expression(lx.cp, t) if (t >= 0 && ends_with(err, ": expected expression"))
     return err if (t <= 0)
+    let unended = ends_with(err, c_kind_redefinition(c_spelling(lx.cp.unit, t))) ? c_tag_definition_unended(lx.cp, t) : ""
+    return unended if (!empty(unended))
     let colon = find(err, "{LABEL_WORDS_LEAD}after '")
     return c_missing_label_colon(lx.cp.unit, t, slice(err, colon + length(LABEL_WORDS_LEAD))) if (colon >= 0)
     let bad = lx.cp.unit.toks[t].kind == int(CTok.UNKNOWN)
@@ -2818,16 +2821,27 @@ def private tag_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool
         fail_at(lx, t, "a tag name or '\{' after '{c_kind_name(word)}'", "expected identifier or '\{'")
         stopped = true
         return true
-    } elif (tag == 3 && k == int(CTok.UNKNOWN)) {
-        lx.cp.pos = t
-        cp_missing(lx.cp, "expected ';' after {c_kind_name(word)}")
-        lx.failed = true
-        lx.err = lx.cp.err
+    } elif (tag == 3 && C_TAG_END_ASKS[k] && tag_end_stopped(lx, t, word)) {
         stopped = true
         return true
     }
     lx.nest[last].tag = 0
     return false
+}
+
+// clang's refusal of token `t` right after the body of a tag of keyword `kw` (`c_tag_end_refused`): true with the lexer
+// stopped at it
+[cold_path]
+def private tag_end_stopped(var lx : CLrLexer; t, kw : int) : bool {
+    let refused = c_tag_end_refused(lx.cp, t, kw)
+    return false if (empty(refused))
+    if (!lx.cp.failed) {
+        c_lr_failure(lx.cp, t, refused)
+    }
+    lx.cp.pos = lx.cp.last
+    lx.failed = true
+    lx.err = lx.cp.err
+    return true
 }
 
 //! An enumerator's attribute at token `t`, read whole as the RD parser's `enumerators` reads it.
@@ -3604,7 +3618,9 @@ def c_lr_idlist_redeclared(var lx : CLrLexer; head, t : int) : bool {
 // false with redefinition error `text` at declarator `d`'s name unless `text` is empty
 def private redefined(var lx : CLrLexer; d : int; text : string) : bool {
     return true if (empty(text))
-    c_lr_fail(lx.cp, c_declarator_name_tok(lx.cp.ast, d), text)
+    let at = c_declarator_name_tok(lx.cp.ast, d)
+    let unended = c_tag_definition_unended(lx.cp, at)
+    c_lr_failure(lx.cp, at, empty(unended) ? "{c_where(lx.cp.unit, at)}: {text}" : unended)
     c_lr_cut_at_held(lx)
     return false
 }

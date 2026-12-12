@@ -321,7 +321,7 @@ def private text_unit(text : string; lr : bool) : string {
 // where clang wants the body (S27-x) and an asm label or `=` after an old-style declarator, which clang refuses
 // after the name's checks without reading it (S27-a), a missing `;` after each construct clang names, in each place it
 // stands (S29-s), a token after a file-scope function declarator where clang wants the body (S29-f), a `case` or `default`
-// label's missing `:` (S29-l), a missing `)` (S29-p), `]` (S29-b) or builtin's `,` (S29-k), a missing expression (S29-e, S29-x) and a storage class or function specifier after a type name's
+// label's missing `:` (S29-l), a missing `)` (S29-p), `]` (S29-b) or builtin's `,` (S29-k), a missing expression (S29-e, S29-x), the tokens after a tag's body (S29-g, S29-h) and a storage class or function specifier after a type name's
 // specifiers (S29-n); the third
 // field both parsers' error, "" for a unit both take with equal trees: a missing `;`, label `:`, `)`, `]`, builtin's `,` or expression in clang's text
 // at clang's place, other missing tokens in the repo's `expected <what>, got <token>` convention
@@ -605,7 +605,89 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("typedef int T; int a = sizeof\nT;\n", "S29-x11 1:30: expected parentheses around type name in sizeof expression", "error: t.c:1:30: expected parentheses around type name in sizeof expression"),
     ("int a = sizeof _Alignas(4) int;\n", "S29-x13 1:16: expected expression", "error: t.c:1:16: expected expression"),
     ("typedef int T; int a = -T;\n", "S29-x14 1:25: unexpected type name 'T': expected expression", "error: t.c:1:25: unexpected type name 'T': expected expression"),
-    ("typedef int T; int a = sizeof (T)T;\n", "S29-x15 1:34: expected ';' after top level declarator", "error: t.c:1:34: expected ';' after top level declarator"))
+    ("typedef int T; int a = sizeof (T)T;\n", "S29-x15 1:34: expected ';' after top level declarator", "error: t.c:1:34: expected ';' after top level declarator"),
+    ("struct S \{ int a; \} int y;\n", "S29-g01 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} _Thread_local y;\n", "S29-g02 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} _Noreturn y;\n", "S29-g03 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} _Alignas(4) y;\n", "S29-g04 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} __extension__ y;\n", "S29-g05 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} const y;\n", "S29-g06 accepted", ""),
+    ("struct S \{ int a; \} const int y;\n", "S29-g07 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} static y;\n", "S29-g08 accepted", ""),
+    ("struct S \{ int a; \} static int y;\n", "S29-g09 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} typedef T2;\n", "S29-g10 accepted", ""),
+    ("struct S \{ int a; \} typedef int T2;\n", "S29-g11 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} = 1;\n", "S29-g12 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} \{ \}\n", "S29-g13 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} asm(\"x\");\n", "S29-g14 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} 1;\n", "S29-g15 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} struct T3 \{ int b; \} y;\n", "S29-g16 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} enum E \{ A \} y;\n", "S29-g17 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} __attribute__((packed)) y;\n", "S29-g18 accepted", ""),
+    ("struct S \{ int a; \} __attribute__((packed)) int y;\n", "S29-g19 1:44: expected ';' after struct", "error: t.c:1:44: expected ';' after struct"),
+    ("struct S \{ int a; \} (y);\n", "S29-g20 accepted", ""),
+    ("struct S \{ int a; \} *y;\n", "S29-g21 accepted", ""),
+    ("struct S \{ int a; \} volatile struct T3 y;\n", "S29-g22 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} const T x;\n", "S29-g23 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("typedef int T; struct S \{ int a; \} const T x;\n", "S29-g24 1:35: expected ';' after struct", "error: t.c:1:35: expected ';' after struct"),
+    ("typedef int T; struct S \{ int a; \} T x;\n", "S29-g25 1:35: expected ';' after struct", "error: t.c:1:35: expected ';' after struct"),
+    ("struct S \{ int a; \} _Atomic y;\n", "S29-g26 accepted", ""),
+    ("struct S \{ int a; \} _Atomic int y;\n", "S29-g27 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} inline int y;\n", "S29-g28 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} extern int y;\n", "S29-g29 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} char y;\n", "S29-g30 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} typeof(int) y;\n", "S29-g31 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} _Static_assert(1, \"\");\n", "S29-g32 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} ]\n", "S29-g33 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} :\n", "S29-g34 1:21: expected ';' after struct", "error: t.c:1:21: expected ';' after struct"),
+    ("struct R \{ enum E \{ A \} : 2; \};\n", "S29-g35 accepted", ""),
+    ("struct R \{ struct S \{ int a; \} int b; \};\n", "S29-g36 1:31: expected ';' after struct", "error: t.c:1:31: expected ';' after struct"),
+    ("union U \{ int a; \} long y;\n", "S29-g37 1:19: expected ';' after union", "error: t.c:1:19: expected ';' after union"),
+    ("enum E \{ A \} unsigned y;\n", "S29-g38 1:13: expected ';' after enum", "error: t.c:1:13: expected ';' after enum"),
+    ("void f(void) \{ struct S \{ int a; \} int y; \}\n", "S29-g39 1:35: expected ';' after struct", "error: t.c:1:35: expected ';' after struct"),
+    ("struct S \{ int a; \} restrict int y;\n", "S29-g40 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} __thread y;\n", "S29-g41 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} auto int y;\n", "S29-g42 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} register int y;\n", "S29-g43 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} const\nint y;\n", "S29-g45 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} __int128 y;\n", "S29-g47 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} _Complex y;\n", "S29-g48 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} signed y;\n", "S29-g49 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} y z;\n", "S29-h01 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("typedef int T; struct S \{ int a; \} T;\n", "S29-h02 1:36: redefinition of 'T' as different kind of symbol", "error: t.c:1:36: redefinition of 'T' as different kind of symbol"),
+    ("struct S \{ int a; \} y, z;\n", "S29-h03 accepted", ""),
+    ("struct S \{ int a; \} y = \{1\};\n", "S29-h04 accepted", ""),
+    ("struct S \{ int a; \} y[2];\n", "S29-h05 accepted", ""),
+    ("struct S \{ int a; \} y(void);\n", "S29-h06 accepted", ""),
+    ("struct S \{ int a; \} y\n", "S29-h07 1:22: expected ';' after top level declarator", "error: t.c:1:22: expected ';' after top level declarator"),
+    ("struct S \{ int a; \} y int z;\n", "S29-h08 1:22: expected ';' after top level declarator", "error: t.c:1:22: expected ';' after top level declarator"),
+    ("typedef int T; struct S \{ int a; \} const T;\n", "S29-h09 1:42: redefinition of 'T' as different kind of symbol", "error: t.c:1:42: redefinition of 'T' as different kind of symbol"),
+    ("struct S \{ int a; \} const y z;\n", "S29-h10 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} const *y;\n", "S29-h11 accepted", ""),
+    ("struct S \{ int a; \} const (y);\n", "S29-h12 accepted", ""),
+    ("struct S \{ int a; \} static const y;\n", "S29-h13 accepted", ""),
+    ("struct S \{ int a; \} const static y;\n", "S29-h14 accepted", ""),
+    ("struct S \{ int a; \} const _Thread_local y;\n", "S29-h15 accepted", ""),
+    ("struct S \{ int a; \} const const y;\n", "S29-h16 accepted", ""),
+    ("struct S \{ int a; \} const;\n", "S29-h17 accepted", ""),
+    ("struct S \{ int a; \} static;\n", "S29-h18 accepted", ""),
+    ("struct S \{ int a; \} const __attribute__((x)) y;\n", "S29-h19 accepted", ""),
+    ("typedef int T; struct S \{ int a; \} T, x;\n", "S29-h20 1:36: redefinition of 'T' as different kind of symbol", "error: t.c:1:36: redefinition of 'T' as different kind of symbol"),
+    ("typedef int T; struct S \{ int a; \} T = 1;\n", "S29-h21 1:36: redefinition of 'T' as different kind of symbol", "error: t.c:1:36: redefinition of 'T' as different kind of symbol"),
+    ("struct S \{ int a; \} y __attribute__((x)) z;\n", "S29-h22 1:41: expected ';' after top level declarator", "error: t.c:1:41: expected ';' after top level declarator"),
+    ("struct S \{ int a; \} __attribute__((x)) __attribute__((y)) z;\n", "S29-h23 accepted", ""),
+    ("struct S \{ int a; \} __attribute__((x)) const int z;\n", "S29-h24 1:39: expected ';' after struct", "error: t.c:1:39: expected ';' after struct"),
+    ("struct S \{ int a; \} __attribute__((x)) _Thread_local z;\n", "S29-h25 1:39: expected ';' after struct", "error: t.c:1:39: expected ';' after struct"),
+    ("struct S \{ int a; \} __attribute__((x)) T z;\n", "S29-h26 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("typedef int T; struct S \{ int a; \} __attribute__((x)) T z;\n", "S29-h27 1:35: expected ';' after struct", "error: t.c:1:35: expected ';' after struct"),
+    ("struct S \{ int a; \} const __int128 y;\n", "S29-h30 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} __extension__ int y;\n", "S29-h31 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} const _Alignas(4) y;\n", "S29-h33 accepted", ""),
+    ("struct R \{ struct S \{ int a; \} const int b; \};\n", "S29-h35 1:31: expected ';' after struct", "error: t.c:1:31: expected ';' after struct"),
+    ("struct R \{ struct S \{ int a; \} : 2; \};\n", "S29-h36 1:32: expected ';' after struct", "error: t.c:1:32: expected ';' after struct"),
+    ("void f(struct S \{ int a; \} int);\n", "S29-h37 1:27: expected ';' after struct", "error: t.c:1:27: expected ';' after struct"),
+    ("int x = sizeof(struct S \{ int a; \} int);\n", "S29-h39 1:35: expected ';' after struct", "error: t.c:1:35: expected ';' after struct"),
+    ("int x = sizeof(struct S \{ int a; \});\n", "S29-h40 accepted", ""))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -635,7 +717,8 @@ def test_lr_unit_clang_rows(t : T?) {
 
 // units clang 22.1.8 refuses as CLANG_UNIT_ROWS do, read through the preprocessor: a `;` missing after a macro
 // expansion, at the end of the expansion or of its call, or inside one where it made the next token too (S29-s), and a
-// label's `:`, a builtin's `,` or a type name after `sizeof` from one (S29-l, S29-k, S29-x)
+// label's `:`, a builtin's `,` or a type name after `sizeof` from one, or a tag's body
+// that one ends (S29-l, S29-k, S29-x, S29-g)
 let private CLANG_SOURCE_ROWS = fixed_array(
     ("#define E 1\nint x = E int y;\n", "S29-s35 2:10: expected ';' after top level declarator", "error: main.c:2:10: expected ';' after top level declarator"),
     ("#define D int x\nD int y;\n", "S29-s36 2:2: expected ';' after top level declarator", "error: main.c:2:2: expected ';' after top level declarator"),
@@ -645,7 +728,8 @@ let private CLANG_SOURCE_ROWS = fixed_array(
     ("#define SL int x\nSL\nint y;\n", "S29-s77 2:3: expected ';' after top level declarator", "error: main.c:2:3: expected ';' after top level declarator"),
     ("#define ONE 1\nvoid f(int a) \{ switch (a) \{ case ONE break; \} \}\n", "S29-l11 2:38: expected ':' after 'case'", "error: main.c:2:38: expected ':' after 'case'"),
     ("#define C 1\n_Static_assert(C \"x\");\n", "S29-k13 2:17: expected ','", "error: main.c:2:17: expected ','"),
-    ("#define SZ sizeof\ntypedef int T; int a = SZ T;\n", "S29-x12 2:26: expected parentheses around type name in sizeof expression", "error: main.c:2:26: expected parentheses around type name in sizeof expression"))
+    ("#define SZ sizeof\ntypedef int T; int a = SZ T;\n", "S29-x12 2:26: expected parentheses around type name in sizeof expression", "error: main.c:2:26: expected parentheses around type name in sizeof expression"),
+    ("#define END \}\nstruct S \{ int a; END int y;\n", "S29-g46 2:22: expected ';' after struct", "error: main.c:2:22: expected ';' after struct"))
 
 // the unit `text` read through the preprocessor as `main.c`
 def private source_unit(text : string; lr : bool) : string {
