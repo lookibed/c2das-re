@@ -369,7 +369,7 @@ def test_malformed(t : T?) {
         ("p->1", "t.c:1:4: expected a member name, got '1'"),
         ("__builtin_offsetof(T, )", "t.c:1:23: expected a member name, got ')'"),
         ("__builtin_offsetof(T, a+)", "t.c:1:24: expected ')'"),
-        ("__builtin_va_arg(ap)", "t.c:1:20: expected ',', got ')'"),
+        ("__builtin_va_arg(ap)", "t.c:1:20: expected ','"),
         ("__builtin_va_arg(ap, 1)", "t.c:1:22: expected a type name, got '1'"),
         ("(T)\{. = 2\}", "t.c:1:7: expected a member name, got '='"),
         // clang refuses, probe: j2c_unclosed_expr
@@ -393,9 +393,9 @@ def test_malformed(t : T?) {
         ("_Alignof(_Alignas(8) int)", "t.c:1:10: expected an expression, got '_Alignas'"),
         ("__builtin_offsetof(T, a[1 ... 2])", "t.c:1:27: expected ']'"),
         ("(T)\{1", "t.c:1:6: expected '\}', got end of input"),
-        ("__builtin_types_compatible_p(int T)", "t.c:1:34: expected ',', got 'T'"),
+        ("__builtin_types_compatible_p(int T)", "t.c:1:34: expected ')'"),
         ("__builtin_types_compatible_p(int, int", "t.c:1:38: expected ')'"),
-        ("__builtin_offsetof(T a)", "t.c:1:22: expected ',', got 'a'"),
+        ("__builtin_offsetof(T a)", "t.c:1:21: expected ','"),
         ("(void (*)(int (*, int))f", "t.c:1:17: expected ')'"),
         ("(int (*)(int, ...[2]))f", "t.c:1:18: expected ')'"))
     for (c in cases) {

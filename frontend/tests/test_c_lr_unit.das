@@ -321,9 +321,9 @@ def private text_unit(text : string; lr : bool) : string {
 // where clang wants the body (S27-x) and an asm label or `=` after an old-style declarator, which clang refuses
 // after the name's checks without reading it (S27-a), a missing `;` after each construct clang names, in each place it
 // stands (S29-s), a token after a file-scope function declarator where clang wants the body (S29-f), a `case` or `default`
-// label's missing `:` (S29-l), a missing `)` (S29-p) or `]` (S29-b) and a storage class or function specifier after a type name's
+// label's missing `:` (S29-l), a missing `)` (S29-p), `]` (S29-b) or builtin's `,` (S29-k) and a storage class or function specifier after a type name's
 // specifiers (S29-n); the third
-// field both parsers' error, "" for a unit both take with equal trees: a missing `;`, label `:`, `)` or `]` in clang's text
+// field both parsers' error, "" for a unit both take with equal trees: a missing `;`, label `:`, `)`, `]` or builtin's `,` in clang's text
 // at clang's place, other missing tokens in the repo's `expected <what>, got <token>` convention
 let private CLANG_UNIT_ROWS = fixed_array(
     ("_Alignas(", "B2n-1 1:10: expected expression", "error: t.c:1:10: expected an expression, got end of input"),
@@ -564,7 +564,23 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("int a[2 int b;\n", "S29-b03 1:9: expected ']'", "error: t.c:1:9: expected ']'"),
     ("void f(int *p) \{ p[0; \}\n", "S29-b04 1:21: expected ']'", "error: t.c:1:21: expected ']'"),
     ("int a[2\n", "S29-b05 1:8: expected ']'", "error: t.c:1:8: expected ']'"),
-    ("void f(int *p) \{ p[0\n  ; \}\n", "S29-b06 2:3: expected ']'", "error: t.c:2:3: expected ']'"))
+    ("void f(int *p) \{ p[0\n  ; \}\n", "S29-b06 2:3: expected ']'", "error: t.c:2:3: expected ']'"),
+    ("_Static_assert(1 \"x\");\n", "S29-k01 1:17: expected ','", "error: t.c:1:17: expected ','"),
+    ("void f(__builtin_va_list ap) \{ int x = __builtin_va_arg(ap int); \}\n", "S29-k03 1:59: expected ','", "error: t.c:1:59: expected ','"),
+    ("struct S \{ int a; \}; int x = __builtin_offsetof(struct S a);\n", "S29-k04 1:57: expected ','", "error: t.c:1:57: expected ','"),
+    ("_Static_assert(1;\n", "S29-k05 1:17: expected ','", "error: t.c:1:17: expected ','"),
+    ("_Static_assert(1 2);\n", "S29-k06 1:17: expected ','", "error: t.c:1:17: expected ','"),
+    ("void f(__builtin_va_list ap) \{ int x = __builtin_va_arg(ap); \}\n", "S29-k07 1:59: expected ','", "error: t.c:1:59: expected ','"),
+    ("int x = __builtin_types_compatible_p(int T);\n", "S29-k08 1:42: expected ')'", "error: t.c:1:42: expected ')'"),
+    ("typedef int T; int x = __builtin_types_compatible_p(int T);\n", "S29-k09 1:57: expected ')'", "error: t.c:1:57: expected ')'"),
+    ("struct S \{ int a; \}; int x = __builtin_offsetof(struct S a);\n", "S29-k10 1:57: expected ','", "error: t.c:1:57: expected ','"),
+    ("void f(void) \{ _Static_assert(1 \"x\"); \}\n", "S29-k11 1:32: expected ','", "error: t.c:1:32: expected ','"),
+    ("_Static_assert(1\n\"x\");\n", "S29-k12 1:17: expected ','", "error: t.c:1:17: expected ','"),
+    ("int x = __builtin_types_compatible_p(int;\n", "S29-k17 1:41: expected ')'", "error: t.c:1:41: expected ')'"),
+    ("void f(__builtin_va_list ap) \{ int x = __builtin_va_arg(ap;); \}\n", "S29-k18 1:59: expected ','", "error: t.c:1:59: expected ','"),
+    ("struct S \{ int a; \}; int x = __builtin_offsetof(struct S;);\n", "S29-k19 1:57: expected ','", "error: t.c:1:57: expected ','"),
+    ("int x = __builtin_types_compatible_p(int static, int);\n", "S29-k21 1:42: type name does not allow storage class to be specified", "error: t.c:1:42: type name does not allow storage class to be specified"),
+    ("struct S \{ int a; \}; int x = __builtin_offsetof(struct S, a b);\n", "S29-k22 1:61: expected ')'", "error: t.c:1:61: expected ')'"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -573,7 +589,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, a missing `;` after each construct clang names, a token where clang wants a function's body, a label's missing `:` and a missing `)` or `]`, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, a missing `;` after each construct clang names, a token where clang wants a function's body, a label's missing `:` and a missing `)`, `]` or builtin's `,`, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)
@@ -594,7 +610,7 @@ def test_lr_unit_clang_rows(t : T?) {
 
 // units clang 22.1.8 refuses as CLANG_UNIT_ROWS do, read through the preprocessor: a `;` missing after a macro
 // expansion, at the end of the expansion or of its call, or inside one where it made the next token too (S29-s), and a
-// label's `:` after one (S29-l)
+// label's `:` or a builtin's `,` after one (S29-l, S29-k)
 let private CLANG_SOURCE_ROWS = fixed_array(
     ("#define E 1\nint x = E int y;\n", "S29-s35 2:10: expected ';' after top level declarator", "error: main.c:2:10: expected ';' after top level declarator"),
     ("#define D int x\nD int y;\n", "S29-s36 2:2: expected ';' after top level declarator", "error: main.c:2:2: expected ';' after top level declarator"),
@@ -602,7 +618,8 @@ let private CLANG_SOURCE_ROWS = fixed_array(
     ("#define E(x) x\nvoid f(int a) \{ a = E(1) a = 2; \}\n", "S29-s52 2:25: expected ';' after expression", "error: main.c:2:25: expected ';' after expression"),
     ("#define R return 1\nint f(void) \{ R \}\n", "S29-s53 2:16: expected ';' after return statement", "error: main.c:2:16: expected ';' after return statement"),
     ("#define SL int x\nSL\nint y;\n", "S29-s77 2:3: expected ';' after top level declarator", "error: main.c:2:3: expected ';' after top level declarator"),
-    ("#define ONE 1\nvoid f(int a) \{ switch (a) \{ case ONE break; \} \}\n", "S29-l11 2:38: expected ':' after 'case'", "error: main.c:2:38: expected ':' after 'case'"))
+    ("#define ONE 1\nvoid f(int a) \{ switch (a) \{ case ONE break; \} \}\n", "S29-l11 2:38: expected ':' after 'case'", "error: main.c:2:38: expected ':' after 'case'"),
+    ("#define C 1\n_Static_assert(C \"x\");\n", "S29-k13 2:17: expected ','", "error: main.c:2:17: expected ','"))
 
 // the unit `text` read through the preprocessor as `main.c`
 def private source_unit(text : string; lr : bool) : string {

@@ -132,7 +132,7 @@ builder each stop at their first error, and the unit's error is chosen from them
   statement expression's value is refused, and its statements are built before (`statement_value`),
   so an error clang raises in them stands.
 
-## 145. A missing `;`, label `:`, `)` or `]` {#c-missing-semi}
+## 145. Missing tokens clang words {#c-missing-semi}
 
 A `;` missing where a construct ends is clang's error in both parsers, worded and placed by one
 function, `c_semi_missed`: the RD parser's `take_semi` hands it the words of the construct the `;`
@@ -167,4 +167,6 @@ the RD parser's `take_ending` passes the words, the LR grammar's hook finds the 
 A missing `)` is clang's `expected ')'` at the token, from `c_missing_rparen` in both parsers: a storage
 class or function specifier right after a type name's specifiers is clang's `type name does not allow
 storage class to be specified` (or `function specifier`) there instead, and a `;` right before the `)`
-stays `unexpected ';' before ')'`. A missing `]` is clang's `expected ']'` at the token.
+stays `unexpected ';' before ')'`. A missing `]` is clang's `expected ']'` at the token. The `,` of `_Static_assert`, `__builtin_offsetof` and `__builtin_va_arg` is
+`expected ','` where clang places a missing token, and that of `__builtin_types_compatible_p` clang's
+missing `)` at the token; the LR grammar's hook finds the builtin on the parse stack (`builtin_comma`).

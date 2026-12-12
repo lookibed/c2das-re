@@ -499,7 +499,8 @@ def private take(var p : CParser; k : CTok; clang : string = "") {
 //! the punctuator `k` refused at the cursor: a `for` header's `;` is clang's `clang` at the token, a `;`
 //! that ends the construct `clang` names (`take_ending`'s words) clang's error for it (`c_semi_missed`),
 //! a label's `:` clang's (`c_missing_label_colon`), a `)` clang's (`c_missing_rparen`), a `]` clang's
-//! `expected ']'` at the token; else `fail`
+//! `expected ']'` at the token, a `,` whose `clang` is `expected ','` that text where clang places a missing
+//! token, one whose `clang` is `expected ')'` clang's missing `)`; else `fail`
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
 def private take_failed(var p : CParser; k : CTok; clang : string) {
     if (k == CTok.SEMI && clang == FOR_SEMI) {
@@ -518,6 +519,10 @@ def private take_failed(var p : CParser; k : CTok; clang : string) {
         stop(p, c_missing_rparen(p, p.pos))
     } elif (k == CTok.RBRACKET) {
         stop(p, "expected ']'")
+    } elif (k == CTok.COMMA && clang == "expected ','") {
+        missing(p, clang)
+    } elif (k == CTok.COMMA && clang == "expected ')'") {
+        stop(p, c_missing_rparen(p, p.pos))
     } else {
         fail(p, "'{c_kind_name(int(k))}'", clang)
     }
@@ -1748,7 +1753,7 @@ def private offsetof_expr(var p : CParser; at : int) : int {
         missing(p, "expected ','")
         return -1
     }
-    take(p, CTok.COMMA)
+    take(p, CTok.COMMA, "expected ','")
     var path = CList()
     if (kind(p) != int(CTok.IDENTIFIER)) {
         fail(p, "a member name", "expected identifier")
@@ -1787,7 +1792,7 @@ def private primary(var p : CParser) : int {
         p.pos++
         take(p, CTok.LPAREN)
         let e = c_assignment(p)
-        take(p, CTok.COMMA)
+        take(p, CTok.COMMA, "expected ','")
         let t = c_type_name(p)
         take(p, CTok.RPAREN)
         return node(p, CNode.VA_ARG, at, 0, e, t)
@@ -2155,7 +2160,7 @@ def private static_assert_decl(var p : CParser) : int {
         }
         message = string_literal(p)
     } elif (!p.failed && kind(p) != int(CTok.RPAREN) && (kind(p) != int(CTok.EOF) || !p.prefix)) {
-        fail(p, "','")
+        missing(p, "expected ','")
         return -1
     }
     take(p, CTok.RPAREN)
