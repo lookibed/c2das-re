@@ -439,12 +439,26 @@ def test_cli_program_args(t : T?) {
 
 let STDIN_FIXTURE = "converter/tests/fixtures/stdin_sum.c"
 
-// `argv` run as a child process with the file `input` as its stdin, through the shell's redirection:
-// its exit code and output
-def run_on_input(argv : array<string>; input : string; var out : string&) : int {
-    var cmd <- ["sh", "-c", "exec \"$@\" < \"$0\"", input]
+// a tool the test builds natively: runs argv[2..] with a connected UNIX socket as its stdin, writes
+// argv[1] into the other end and closes it, and exits with the command's exit code
+let SOCKET_STDIN_SOURCE = "#include <string.h>\n#include <sys/socket.h>\n#include <sys/wait.h>\n#include <unistd.h>\nint main(int argc, char **argv) \{\n    int sv[2];\n    if (argc < 3 || socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) \{\n        return 120;\n    \}\n    pid_t pid = fork();\n    if (pid == 0) \{\n        close(sv[0]);\n        dup2(sv[1], 0);\n        close(sv[1]);\n        execvp(argv[2], argv + 2);\n        _exit(127);\n    \}\n    close(sv[1]);\n    if (write(sv[0], argv[1], strlen(argv[1])) < 0) \{\n        return 121;\n    \}\n    shutdown(sv[0], SHUT_WR);\n    int status = 0;\n    waitpid(pid, &status, 0);\n    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);\n\}\n"
+
+// the shell lines that give a command (its argv the line's arguments, the input file `$0`) each
+// kind of stdin, by name, with what the stdin_sum fixture prints over the test's input
+let STDIN_KINDS <- [
+    (kind = "file", line = "exec \"$@\" < \"$0\"", sums = "2266 25\n"),
+    (kind = "pipe", line = "cat \"$0\" | \"$@\"", sums = "2266 25\n"),
+    (kind = "closed", line = "exec \"$@\" <&-", sums = "0 0\n"),
+    (kind = "offset", line = "\{ read -r first; \"$@\"; \} < \"$0\"", sums = "1102 12\n"),
+    (kind = "/dev/null", line = "exec \"$@\" < /dev/null", sums = "0 0\n")
+]
+
+// `argv` run as a child process under `line` with the file `input` as `$0`, killed past 300 seconds
+// (a program left waiting on a pipe of its own ends there): its exit code and output
+def run_on_stdin(line : string; argv : array<string>; input : string; var out : string&) : int {
+    var cmd <- ["sh", "-c", line, input]
     cmd |> push_from(argv)
-    return run_and_capture(cmd, out, 600.0)
+    return run_and_capture(cmd, out, 300.0)
 }
 
 // `converter/main.das -- <STDIN_FIXTURE> --out <dir>/<name> --target linux --run <tier>` as a child process
@@ -454,7 +468,7 @@ def stdin_main_argv(dir, name, tier : string) : array<string> {
     return <- argv
 }
 
-[test]
+[test(timeout = 1800)]
 def test_cli_run_stdin(t : T?) {
     var dir_error : string
     let dir = create_temp_directory("c2das_cli_stdin", dir_error)
@@ -465,25 +479,48 @@ def test_cli_run_stdin(t : T?) {
     let input = path_join(dir, "input.txt")
     fwrite(input, "hello, stdin\nsecond line\n")
     let bin = path_join(dir, "stdin_sum_native")
-    var native : string
-    let built = run_and_capture([default_clang(), "-w", "-funsigned-char", "-o", bin, STDIN_FIXTURE], native, 120.0)
-    t |> equal(built, 0, native)
-    let native_rc = run_on_input([bin], input, native)
-    t |> equal(native_rc, 0, native)
-    t |> equal(native, "2266 25\n")
-    t |> run("a program run by --run reads what main.das is piped, under interp, jit, exe and aot, as the native build does") @(t : T?) {
-        for (tier in ["interp", "jit", "exe", "aot"]) {
-            var out : string
-            let rc = run_on_input(stdin_main_argv(dir, tier, tier), input, out)
-            t |> equal(rc, 0, "{tier}: {out}")
-            t |> equal(program_lines(out), native, tier)
+    var built_out : string
+    let built = run_and_capture([default_clang(), "-w", "-funsigned-char", "-o", bin, STDIN_FIXTURE], built_out, 120.0)
+    t |> equal(built, 0, built_out)
+    t |> run("a program run by --run reads main.das's stdin as the native build reads its own: a file, a pipe, a closed stdin, a file at a shared offset, /dev/null") @(t : T?) {
+        for (k in STDIN_KINDS) {
+            var native : string
+            let native_rc = run_on_stdin(k.line, [bin], input, native)
+            t |> equal(native_rc, 0, "{k.kind}: {native}")
+            t |> equal(native, k.sums, "native {k.kind}")
+            var inscope tiers <- ["interp", "exe"]
+            if (k.kind == "file") {
+                tiers |> push("jit")
+                tiers |> push("aot")
+            }
+            for (tier in tiers) {
+                var out : string
+                let rc = run_on_stdin(k.line, stdin_main_argv(dir, tier, tier), input, out)
+                t |> equal(rc, 0, "{k.kind} {tier}: {out}")
+                t |> equal(program_lines(out), native, "{k.kind} {tier}")
+            }
         }
     }
-    t |> run("a main.das whose stdin is /dev/null runs the program on an empty stdin") @(t : T?) {
-        var out : string
-        let rc = run_and_capture(stdin_main_argv(dir, "empty", "interp"), out, 600.0)
-        t |> equal(rc, 0, out)
-        t |> equal(program_lines(out), "0 0\n")
+    t |> run("a program run by --run reads a UNIX socket that is main.das's stdin as the native build reads it") @(t : T?) {
+        let tool_c = path_join(dir, "socket_stdin.c")
+        fwrite(tool_c, SOCKET_STDIN_SOURCE)
+        let tool = path_join(dir, "socket_stdin")
+        var tool_out : string
+        let tool_rc = run_and_capture([default_clang(), "-w", "-o", tool, tool_c], tool_out, 120.0)
+        t |> equal(tool_rc, 0, tool_out)
+        var native : string
+        let cmd <- [tool, "sock data\n", bin]
+        let native_rc = run_and_capture(cmd, native, 120.0)
+        t |> equal(native_rc, 0, native)
+        t |> equal(native, "884 10\n")
+        for (tier in ["interp", "exe"]) {
+            var inscope argv <- [tool, "sock data\n"]
+            argv |> push_from(stdin_main_argv(dir, tier, tier))
+            var out : string
+            let rc = run_and_capture(argv, out, 600.0)
+            t |> equal(rc, 0, "socket {tier}: {out}")
+            t |> equal(program_lines(out), native, "socket {tier}")
+        }
     }
     rmdir_rec(dir)
 }

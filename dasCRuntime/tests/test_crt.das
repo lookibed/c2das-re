@@ -503,3 +503,12 @@ def test_crt_volatile(t : T?) {
         t |> equal(f64, -4.5lf)
     }
 }
+
+[test]
+def test_crt_descriptors(t : T?) {
+    t |> run("c_dupfd gives a descriptor at or above the low bound for an open one, -1 for one that is not open") @(t : T?) {
+        let fd = crt::c_dupfd(2, 3)
+        t |> success(fd >= 3, "{fd}")
+        t |> equal(crt::c_dupfd(-1, 3), -1)
+    }
+}

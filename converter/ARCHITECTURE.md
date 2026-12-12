@@ -103,7 +103,7 @@ normative design is `docs/very-detailed-plan.md` (sections 4 and 5) and the expe
   every cycle one module of fragments; `source-cut`, the cycles cut by late binding; `single`, one
   module; it wins over the sidecar's `layout` mode, and any other value is a usage error (exit 2).
   One file is one module in each layout. Each `--arg` is one argument of the C `argv` the program
-  `--run` runs gets, in order, and its stdin is `main.das`'s own, which `sh` reopens through `/proc/<converter's pid>/fd/0` because daslib's spawner hands a child `/dev/null` (a terminal, which the timed run's own process group cannot read without being stopped, or a stdin that does not reopen, stays `/dev/null`). `--param-writes` chooses how the emitter writes a scalar or
+  `--run` runs gets, in order, and it inherits `main.das`'s open stdin, its offset shared and a closed one closed: TEMPORARY workaround for lookibed/daScript#NNN: daslib's spawner gives every child `/dev/null` as stdin, so the converter keeps a duplicate of its own stdin on a descriptor below 10, which the spawner leaves open, and the program starts through `sh`, which moves that duplicate onto descriptor 0 (a terminal, which the timed run's own process group cannot read without being stopped, gives `/dev/null` with a warning on the log). `--param-writes` chooses how the emitter writes a scalar or
   pointer parameter the body assigns, steps or takes the address of: `in-place`, the default and
   the idiomatic form, writes the parameter itself; `copy` writes a local copy, which the
   interpreter runs faster (`ARCHITECTURE_EMITTER.md` section 4). The option wins over the
@@ -130,7 +130,7 @@ normative design is `docs/very-detailed-plan.md` (sections 4 and 5) and the expe
   exits 2, as `--first-member` over `tests/fixtures/p7_first_member.c`, `--switch-dispatch` over `tests/fixtures/p7_goto_dispatch.c` (`table` over `tests/fixtures/p9_switch_table.c` in `tests/test_switch_table.das`) and `--fn-macros` over `tests/fixtures/p9_fn_fold.c`; over `tests/fixtures/p5_layout_cut/`: `--layout source`, `source-cut` and `single` reach the
   converter, and a bad value or the old name `scc` exits 2; and over
   `tests/fixtures/p4_main_args.c`: `--arg` reaches the C `argv` under `interp` as the native
-  build's arguments do, under `jit`, under `exe` and under `aot`; over `tests/fixtures/stdin_sum.c`: what `main.das` is piped is the program's stdin under each tier as the native build's, and a `main.das` on `/dev/null` runs it on an empty stdin.
+  build's arguments do, under `jit`, under `exe` and under `aot`; over `tests/fixtures/stdin_sum.c`: `main.das`'s stdin - a file (every tier), a pipe, a closed one, a file at a shared offset, `/dev/null`, a UNIX socket - is the program's as the native build's.
 - `tests/test_sidecar.das` - `read_sidecar` over written `.c2das` files: the `defines` list,
   its function-like entries and the shapes it refuses, the `over_indexed` and `padded` lists and the
   shapes they refuse, the `loops`, `first_member`, `switch_dispatch`, `layout` (as a mode and as an object), `solid_context`, `jit_whole_program`, `strict_aliasing` and `fn_macros` values and the ones

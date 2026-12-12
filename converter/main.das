@@ -5,6 +5,7 @@ options stack = 1048576
 
 require daslib/fio
 require daslib/clargs
+require crt
 require pipeline
 require sidecar
 require tiers
@@ -75,11 +76,30 @@ struct Args {
     show_help : bool
 }
 
-// the shell line the program `--run` runs is started through, its command line the arguments: the
-// spawner hands a child `/dev/null` as stdin, so the line reopens the converter's own stdin through
-// `/proc`, and keeps `/dev/null` for a stdin that does not reopen or is a terminal, which the run,
-// its own process group, cannot read without being stopped
-let CALLER_STDIN = "if (: < /proc/$PPID/fd/0) 2>/dev/null; then exec < /proc/$PPID/fd/0; fi; if [ -t 0 ]; then exec < /dev/null; fi; exec \"$@\""
+// TEMPORARY workaround for lookibed/daScript#NNN: daslib's spawner gives every child `/dev/null` as
+// stdin, so the converter keeps a duplicate of its own stdin on a descriptor below 10, which the
+// spawner leaves open, and the program starts through `sh`, which moves that duplicate onto
+// descriptor 0: the program inherits the caller's open stdin, its offset shared
+def private stdin_slot(run : string) : int => empty(run) ? -1 : crt::c_dupfd(0, 3)
+
+// the prefix the program `--run` runs is started under so it reads the caller's stdin through `slot`,
+// `stdin_slot`'s descriptor: a closed stdin stays closed; a terminal, which the run, its own process
+// group, cannot read without being stopped, and a slot `sh` cannot name leave `/dev/null`, said on
+// the log
+def private stdin_prefix(slot : int) : array<string> {
+    if (slot < 0) {
+        return <- ["sh", "-c", "exec 0<&-; exec \"$@\"", "sh"]
+    }
+    if (is_terminal(0)) {
+        to_log(LOG_WARNING, "c2das: stdin is a terminal, which the run cannot read: the program reads /dev/null\n")
+        return <- array<string>()
+    }
+    if (slot > 9) {
+        to_log(LOG_WARNING, "c2das: no descriptor below 10 to carry stdin to the program: it reads /dev/null\n")
+        return <- array<string>()
+    }
+    return <- ["sh", "-c", "exec 0<&{slot} {slot}<&-; exec \"$@\"", "sh"]
+}
 
 [export]
 def main : int {
@@ -88,6 +108,7 @@ def main : int {
     if (parsed >= 0) {
         return parsed
     }
+    let slot = stdin_slot(args.run)
     if (args.show_help) {
         print_help(get_command_info(type<Args>), "c2das")
         return 0
@@ -156,7 +177,7 @@ def main : int {
     let script = get_command_line_arguments()[1]
     let repo = dir_name(dir_name(script))
     let no_flags : array<string>
-    let rc = run_tier(res.das_path, args.run, args.out, output, [path_join(repo, "c_runtime"), path_join(repo, "dasCRuntime")], 600.0, no_flags, args.arg, ["sh", "-c", CALLER_STDIN, "sh"])
+    let rc = run_tier(res.das_path, args.run, args.out, output, [path_join(repo, "c_runtime"), path_join(repo, "dasCRuntime")], 600.0, no_flags, args.arg, stdin_prefix(slot))
     to_log(LOG_INFO, "c2das: {args.run} exited {rc}\n{output}")
     return rc
 }

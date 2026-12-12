@@ -50,7 +50,9 @@ no C name covers keep a `c_` name: `c_strtol32`, `c_strtoul32`, `c_atol32` and `
 `i8 u8 i16 u16 i32 u32 i64 u64 f32 f64`, one access through a `volatile` pointer each, for
 `c_runtime/c_volatile.das`, which moves a pointer or a function value through `u64`; and
 `c_monotonic_ns()`, the steady clock's nanoseconds (`std::chrono::steady_clock`, CLOCK_MONOTONIC
-on linux), which the perf harness's dasProfile method times by (`perf/ARCHITECTURE.md` section 2).
+on linux), which the perf harness's dasProfile method times by (`perf/ARCHITECTURE.md` section 2);
+`c_dupfd(fd, low)`, POSIX's `fcntl(fd, F_DUPFD, low)`, the duplicate of its stdin `converter/main.das`
+hands the program `--run` runs.
 
 The binds are the malloc family; `mem*`; string.h; POSIX's `strcasecmp`, `strncasecmp` and
 `strdup` (its copy malloc'd, released by `free`); ctype.h; the `strto*` and `ato*` conversions;

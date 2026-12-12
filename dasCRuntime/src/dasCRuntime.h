@@ -15,6 +15,8 @@
 #include <chrono>
 #include <strings.h>
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace crt {
 
@@ -161,6 +163,10 @@ inline uint64_t c_strftime(uint8_t * buf, uint64_t size, const uint8_t * fmt, co
 
 inline uint8_t * c_setlocale(int32_t category, const uint8_t * locale) { return (uint8_t *) ::setlocale(category, (const char *) locale); }
 inline void * c_localeconv() { return ::localeconv(); }
+
+//! POSIX descriptors: `fcntl(fd, F_DUPFD, low)`, the lowest free descriptor from `low` up made a
+//! duplicate of `fd` that a spawned child inherits, -1 when `fd` is closed.
+inline int32_t c_dupfd(int32_t fd, int32_t low) { return ::fcntl(fd, F_DUPFD, low); }
 
 //! stdio: a `FILE *` is `void *`, opaque on both sides.
 inline void * c_stdin() { return stdin; }
