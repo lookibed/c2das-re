@@ -3537,9 +3537,7 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
         c_lr_failure(lx.cp, lx.tok.index, c_lr_semi_error(lx, lx.tok.index, "{c_where(lx.cp.unit, lx.tok.index)}: expected ';'"))
         return -1
     }
-    if (ids >= 0 && shape && top.file) {
-        kr_clash_held(lx, d)
-    } elif (!c_lr_redeclared(lx, d, c_lr_binding(lx))) {
+    if (!c_lr_redeclared(lx, d, c_lr_binding(lx))) {
         return -1
     }
     c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx))
@@ -3633,14 +3631,31 @@ def c_lr_idlist_redeclared(var lx : CLrLexer; head, t : int) : bool {
 // false with redefinition error `text` at declarator `d`'s name unless `text` is empty
 def private redefined(var lx : CLrLexer; d : int; text : string) : bool {
     return true if (empty(text))
-    redefinition_failed(lx, d, text)
+    return redefinition_held(lx, d, text)
+}
+
+// redefinition error `text` at declarator `d`'s name: held in `kr_clash` (true) when `d` is the first declarator of an
+// external declaration that its identifier list makes an old-style definition, as clang raises it once the
+// declaration list is read (the RD parser's `definition`); else raised - the missing `;` of a tag's definition before
+// the name instead (`c_tag_definition_unended`) - and the constructs before it cut at the held token
+[cold_path]
+def private redefinition_held(var lx : CLrLexer; d : int; text : string) : bool {
+    let ids = c_lr_identifier_list(lx.cp, d)
+    let kr = lx.kr_at >= 0 && lx.kr_at == lx.tok.index && lx.kr_f < 0
+    let file = kr || (!empty(lx.nest) && top_nest(lx) == CLrNest.DECL && lx.nest[length(lx.nest) - 1].file)
+    if (file && lx.decl_index == 0 && ids >= 0 && ids == c_name_function(lx.cp.ast, d) && empty(lx.kr_clash)) {
+        lx.kr_clash = text
+        lx.kr_clash_d = d
+        return true
+    }
+    redefinition_raised(lx, d, text)
     return false
 }
 
-// redefinition error `text` raised at declarator `d`'s name - the missing `;` of a tag's definition before it
-// instead (`c_tag_definition_unended`) - and the constructs before it cut at the held token
+// redefinition error `text` raised at declarator `d`'s name - the missing `;` of a tag's definition before it instead
+// (`c_tag_definition_unended`) - and the constructs before it cut at the held token
 [cold_path]
-def private redefinition_failed(var lx : CLrLexer; d : int; text : string) {
+def private redefinition_raised(var lx : CLrLexer; d : int; text : string) {
     let at = c_declarator_name_tok(lx.cp.ast, d)
     let unended = c_tag_definition_unended(lx.cp, at)
     c_lr_failure(lx.cp, at, empty(unended) ? "{c_where(lx.cp.unit, at)}: {text}" : unended)
@@ -4084,6 +4099,14 @@ def c_lr_name_token(cp : CParser; d : int) : int {
 }
 
 
+// the held redefinition error raised (`kr_clash`): true once it failed
+[cold_path]
+def private kr_clash_raised(var lx : CLrLexer) : bool {
+    redefinition_raised(lx, lx.kr_clash_d, lx.kr_clash)
+    lx.kr_clash = ""
+    return true
+}
+
 //! The body of the function definition whose function declarator is `f` opened at its `{`, the
 //! lookahead of its declarator's reduction - before the body's first token is scanned: the
 //! parameter scope, every name the prototype scope bound bound again in it (`c_parameters_declare`),
@@ -4091,24 +4114,6 @@ def c_lr_name_token(cp : CParser; d : int) : int {
 //! RD parser's `definition` and `compound` open them; false with the RD parser's error for an
 //! identifier list's name no declaration typed (`#c-lr-definitions`).
 [arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions")]
-// the redefinition error of an old-style definition's declarator `d` held until its parameters are typed, as clang
-// raises it once the declaration list is read (the RD parser's `definition`)
-def private kr_clash_held(var lx : CLrLexer; d : int) {
-    let clash = c_redefinition(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx), false)
-    if (!empty(clash)) {
-        lx.kr_clash = clash
-        lx.kr_clash_d = d
-    }
-}
-
-// the held redefinition error raised (`kr_clash`): true once it failed
-[cold_path]
-def private kr_clash_raised(var lx : CLrLexer) : bool {
-    let text = lx.kr_clash
-    lx.kr_clash = ""
-    return !redefined(lx, lx.kr_clash_d, text)
-}
-
 def private definition_open(var lx : CLrLexer; f : int) : bool {
     let brace = lx.tok.index
     return false if ((lx.cp.ast.nodes[f].op == 2 && (!listed_typed(lx, f) || (!empty(lx.kr_clash) && kr_clash_raised(lx)))) || !unbound_stars(lx.cp, f))
