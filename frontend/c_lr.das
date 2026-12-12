@@ -300,7 +300,7 @@ struct CLrLexer {
     body_at : int       //!< the first token of the substatement begun last
     decl_floor : int    //!< the first token of the declaration being read
     // TEMPORARY - removed in stage 5 (the nest: the specifier list bridge, deleted with the spec_token / specs_end fold)
-    list_first : int    //!< 1 + the first token of the specifier list the grammar's list actions built last, 0 for none
+    list_first : int    //!< 1 + the first token of the specifier list the grammar's list actions built last, 0 for none - reset per entry
     // TEMPORARY - removed in stage 5 (the nest: the specifier list bridge, deleted with the spec_token / specs_end fold)
     list_sets : int     //!< that list's sets (`c_lr_spec_word`)
     pass_end : int      //!< the token after the pragma annotations passed at a statement's place last
