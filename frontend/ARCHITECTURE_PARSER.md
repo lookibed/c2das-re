@@ -184,8 +184,8 @@ cycle of the parser's calls passes one of them. The 257th level is refused as `n
 
 The bound comes from the stack. Under the interpreter a level costs the frames between two
 openings, measured by the deepest input of each form that fits a 1 MiB stack: 80 bytes for a cast,
-an assignment, a `?:` arm or a `*`; 112 for a brace; 160 for a prefix operator; 320 for a parameter
-list or a `typeof`; 529 for a call; 593 for a parenthesis or a subscript; and 658, the most, for a
+an assignment, a `?:` arm or a `*`; 112 for a brace; 160 for a prefix operator; 269 for an `_Atomic(`
+type name; 320 for a `typeof`; 424 for a parameter list; 529 for a call; 593 for a parenthesis or a subscript; and 658, the most, for a
 `__builtin_offsetof` designator's index. The declarator forms cost less: 80 bytes for a pointer or a
 parenthesised declarator, 112 for a parameter list with a pointer declarator in it, 417 for a
 parameter list alone, 353 for a `typeof` in a declaration, 278 for a `sizeof` of an array type in

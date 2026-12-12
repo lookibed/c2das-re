@@ -421,9 +421,11 @@ def test_nesting_bound(t : T?) {
         t |> success(parsed(nested("a[{ladder}", 127, "x", ")]")) |> starts_with("(index (ident a)"))
         t |> success(parsed(nested("f({ladder}", 127, "x", "))")) |> starts_with("(call (ident f)"))
     }
-    t |> run("the deepest frames per level, `__builtin_offsetof` designators, at the bound") @(t : T?) {
+    t |> run("the deepest frames per level, `__builtin_offsetof` designators, at the bound; an `_Atomic(` type name chain, a cast's type name and 254 levels of it, at the bound too") @(t : T?) {
         t |> success(parsed(nested("__builtin_offsetof(T, a[", 255, "0", "])")) |> starts_with("(offsetof"))
         t |> equal(parsed(nested("__builtin_offsetof(T, a[", 256, "0", "])")), "error: t.c:1:{255 * 24 + 20}: nesting deeper than 256 levels is not parsed")
+        t |> success(parsed("({nested("_Atomic(", 253, "int", ")")})x") |> starts_with("(cast"))
+        t |> equal(parsed("({nested("_Atomic(", 254, "int", ")")})x"), "error: t.c:1:{1 + 254 * 8 + 1}: nesting deeper than 256 levels is not parsed")
     }
     t |> run("a compound literal where a unary expression stands, a cast and a nested abstract declarator each refuse the level they open") @(t : T?) {
         t |> equal(parsed("- - {repeat("++(T)\{", 3000)}"), "error: t.c:1:385: nesting deeper than 256 levels is not parsed")
@@ -435,7 +437,8 @@ def test_nesting_bound(t : T?) {
             "{repeat("a ? b : ", 3000)}c", "{repeat("a ? ", 3000)}c", "{repeat("a = ", 3000)}c", "{repeat("(T)", 3000)}x", "{repeat("f(", 3000)}",
             "(int {repeat("(int ", 3000)})x", "{repeat("sizeof ", 3000)}x", "(typeof({repeat("typeof(", 3000)}", "{repeat("a[", 3000)}",
             "{repeat("++(T)\{", 3000)}", "{repeat("sizeof(typeof(", 3000)}", "{repeat("__builtin_offsetof(T, a[", 3000)}",
-            "(int {repeat("(*", 3000)}", "{repeat("a ?: ", 3000)}c")
+            "(int {repeat("(*", 3000)}", "{repeat("a ?: ", 3000)}c", "({repeat("_Atomic(", 3000)}", "sizeof({repeat("_Atomic(", 3000)}",
+            "(int {repeat("(*)(int ", 3000)}")
         for (text in chains) {
             t |> success(parsed(text) |> ends_with("nesting deeper than 256 levels is not parsed"), slice(text, 0, 12))
         }
