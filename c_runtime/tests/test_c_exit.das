@@ -1,6 +1,7 @@
 options gen2
 require dastest/testing_boost public
 require strings
+require daslib/fio
 require ../../probes/_daslang_child.das
 
 def program(tail : string) : string =>
@@ -40,6 +41,13 @@ def test_c_exit(t : T?) {
         let unnamed = runtime_child("assert_unnamed", program_with_args("    c_runtime_init(\"\")\n" + call), false)
         t |> equal(unnamed.rc, 3)
         t |> equal(unnamed.out, "main\nf.c:12: int main(void): Assertion `x == 3' failed.\n")
+    }
+    t |> run("c_exit runs the handlers, then flushes every C stream, so a handler's write to the program's own file lands too") @(t : T?) {
+        let file = path_join(test_temp_dir(), "exit_flush.txt")
+        let body = "options gen2\nrequire crt\nrequire c_runtime/c_exit\nvar f : void?\ndef late \{\n    unsafe \{\n        crt::fputs(reinterpret<uint8?>(\"late\\n\"), f)\n    \}\n\}\n[export]\ndef main : int \{\n    unsafe \{\n        f = crt::fopen(reinterpret<uint8?>(\"{file}\"), reinterpret<uint8?>(\"w\"))\n        crt::fputs(reinterpret<uint8?>(\"early\\n\"), f)\n    \}\n    c_atexit(@@late)\n    c_exit(5)\n    return 0\n\}\n"
+        let r = runtime_child("exit_file", body, false)
+        t |> equal(r.rc, 5, r.out)
+        t |> equal(fread(file), "early\nlate\n")
     }
     t |> run("c_abort exits 3 and runs no handler") @(t : T?) {
         let r = runtime_child("abort", program("    c_abort()\n    return 0\n"), false)
