@@ -4,6 +4,9 @@ require strings
 require daslib/strings_boost
 require daslib/fio
 require ../../suites/suite_runner.das
+require ../dumper_a.das
+require ../cir.das
+require ../../frontend/c_defines.das
 
 //! The runner's skip audit (`--audit-skips`) over a stand-in suite: only the ledgered ids run,
 //! each outcome lands in `work/skip_audit.tsv` with its feature, and the ratchet is untouched but
@@ -211,6 +214,56 @@ def test_dumper_refusal(t : T?) {
         t |> equal(dumper_refusal("c", true), "--update and --audit-skips record Dumper A's ratchet; run them with --dumper a")
         t |> equal(dumper_refusal("b", false), "unknown dumper `b`: a or c")
     }
+}
+
+[test]
+def test_dumper_args_line(t : T?) {
+    t |> run("Dumper A's line is the vector dumper_frontend_flags builds, its -D entries summed as their count and table") @(t : T?) {
+        for (target in ["linux", "msvc"]) {
+            var error : string
+            var inscope flags <- dumper_frontend_flags(target_by_name(target), error)
+            t |> equal(error, "")
+            let defines = length([for (flag in flags); flag; where flag |> starts_with("-D")])
+            t |> success(defines > 0, target)
+            let line = dumper_args_line(target, "a")
+            t |> equal(line, "dumper A clang args ({target}): -target {target_by_name(target).triple} -funsigned-char -w -undef {defines} -D entries of {predefined_table(target_by_name(target))} -nostdinc -isystem {get_full_file_name(own_include_dir())}")
+        }
+    }
+    t |> run("a run under Dumper C has no such line") @(t : T?) {
+        t |> equal(dumper_args_line("linux", "c"), "")
+    }
+}
+
+// `suites/gcc_torture/run.das -- <flags>` run in `root` at DAS_LOG_LEVEL=info with `env` (`NAME=value` words) set:
+// its exit code, its output in `out`
+def run_torture_env(root, env, flags : string; var out : string&) : int {
+    let daslang = get_das_root() + "/bin/daslang"
+    return run_and_capture(["bash", "-c", "repo=$(pwd); cd \"$1\" && env DAS_LOG_LEVEL=info $4 \"$2\" -load_module \"$repo/dasCRuntime\" -load_module \"$repo/c_runtime\" \"$repo/suites/gcc_torture/run.das\" -- $3", "torture", root, daslang, flags, env], out, 600.0)
+}
+
+[test]
+def test_dumper_args_logged(t : T?) {
+    var dir_error : string
+    let root = create_temp_directory("c2das_dumper_args", dir_error)
+    t |> equal(dir_error, "")
+    if (empty(root)) {
+        return
+    }
+    make_torture_tree(root)
+    t |> run("a suite run logs Dumper A's clang arguments once, -nostdinc and the own include folder among them; --dumper c logs none") @(t : T?) {
+        var out : string
+        run_torture_env(root, "", "--filter no_such_id", out)
+        t |> equal(length(split(out, "[I] dumper A clang args (linux): ")), 2, out)
+        t |> success(out |> contains(" -nostdinc -isystem {get_full_file_name(own_include_dir())}\n"), out)
+        run_torture_env(root, "", "--filter no_such_id --dumper c", out)
+        t |> success(!(out |> contains("dumper A clang args")), out)
+    }
+    t |> run("a vector that cannot be built logs its error in place of the flags") @(t : T?) {
+        var out : string
+        run_torture_env(root, "CPATH=/no/such/folder", "--filter no_such_id", out)
+        t |> success(out |> contains("[I] dumper A clang args (linux): none, the environment variable CPATH is set (/no/such/folder)"), out)
+    }
+    rmdir_rec(root)
 }
 
 // whether daslang left a cache folder in `dir`

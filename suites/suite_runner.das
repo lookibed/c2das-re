@@ -10,6 +10,8 @@ require daslib/clargs
 require math
 require ../converter/pipeline.das
 require ../converter/tiers.das
+require ../converter/dumper_a.das
+require ../converter/cir.das
 require suite_files public
 
 //! The runner every suite shares: each `<id>.c` of the suite is converted into `work/<id>/`
@@ -67,6 +69,37 @@ def dumper_refusal(dumper : string; records : bool) : string {
         return "unknown dumper `{dumper}`: a or c"
     }
     return records && dumper == "c" ? "--update and --audit-skips record Dumper A's ratchet; run them with --dumper a" : ""
+}
+
+//! The run's one line of the argument vector Dumper A hands libclang under the dialect `target`
+//! (`dumper_frontend_flags`), so a suite log shows the include policy it ran under: the flags in
+//! order, the `-D` entries of the predefined-macro table summed as their count and the table's
+//! file; "" under Dumper C, which hands clang no such vector.
+[arch(at="ARCHITECTURE_RUN_LOG.md#dumper-args")]
+def dumper_args_line(target, dumper : string) : string {
+    if (dumper != "a") {
+        return ""
+    }
+    let cir_target = target_by_name(target)
+    var error : string
+    let flags <- dumper_frontend_flags(cir_target, error)
+    if (!empty(error)) {
+        return "dumper A clang args ({target}): none, {error}"
+    }
+    var shown : array<string>
+    var defines = 0
+    for (flag in flags) {
+        if (flag |> starts_with("-D")) {
+            if (defines == 0) {
+                shown |> push("<-D entries>")
+            }
+            defines++
+        } else {
+            shown |> push(flag)
+        }
+    }
+    let summary = "{defines} -D entries of {predefined_table(cir_target)}"
+    return "dumper A clang args ({target}): {join(shown, " ") |> replace("<-D entries>", summary)}"
 }
 
 //! the folder each file-based suite's tests sit in, from the repository root
@@ -379,6 +412,10 @@ def run_suite_with(spec : SuiteSpec; args : Args; verdict : function<(id : strin
     if (!fexist(spec.tests_dir)) {
         to_log(LOG_ERROR, "{spec.tests_dir} is missing: run suites/{spec.name}/fetch.sh\n")
         return 2
+    }
+    let args_line = dumper_args_line(args.target, args.dumper)
+    if (!empty(args_line)) {
+        to_log(LOG_INFO, "{args_line}\n")
     }
     if (args.audit_skips) {
         let rows <- audit_suite(spec, args.filter, args.target, args.tier, verdict)
