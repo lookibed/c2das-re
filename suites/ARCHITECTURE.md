@@ -202,10 +202,17 @@ literals, a coverage item the P4.5 row ledgers). Bitfields, unions, volatiles, p
 structs passed and returned by value, `goto` and the comma operator stay on.
 
 A seed takes from 5 to 60 seconds: clang's JSON dump of a csmith program is about 170 MB, most of
-the conversion time. So the driver runs one worker process per seed, `--jobs` at a time (4 by
-default): `run.das --one <seed>` generates, splices, builds, converts and judges the seed and
-writes `<seed>.verdict`, one line of status, signature and reason; the driver reads it when the
-worker exits and kills a worker past 900 seconds. A file is the channel because a verdict then
+the conversion time. So the driver runs one worker process per seed, `--jobs` at a time
+(`csmith_jobs`: a given `--jobs` wins, else 4 under the interpreter and 2 under the JIT and exe
+tiers, so that peak per worker x jobs stays under heavy's 4 GB cap: one JIT worker peaks at 1.41
+GB on seed 364378958, 2 x 1.41 = 2.82 GB with the driver's margin, while 4 x 1.41 = 5.6 GB, and
+four interpreter workers pass the whole ratchet under 4 GB; the exe tier's peak is not
+measured and takes the JIT's count): `run.das --one <seed>` generates, splices, builds, converts
+and judges the seed and writes `<seed>.verdict`, one line of status, signature and reason; the driver reads it when the
+worker exits and kills a worker past 900 seconds. A worker that exits 137 with no verdict is a
+`crash` whose reason says "killed (out of memory?)", and a converted run that exits 137 says the
+same beside its `exit` verdict: the runner sees exit codes only, and 137 is both a SIGKILL and an
+`exit(137)`. A file is the channel because a verdict then
 needs no output parsing and survives for a person to read. The worker keeps its own deadline of
 750 seconds: each timed child gets the lesser of its own limit and what is left of that budget,
 so the worker ends inside the driver's limit and the driver's kill does not land while a timed

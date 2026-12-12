@@ -22,6 +22,9 @@ def test_csmith_verdict(t : T?) {
         let crash = worker_outcome("7", false, 3, 900.0, none)
         t |> equal(crash.status, "crash")
         t |> equal(crash.reason, "the worker exited 3 without a verdict")
+        let oom = worker_outcome("7", false, 137, 900.0, none)
+        t |> equal(oom.status, "crash")
+        t |> equal(oom.reason, "the worker exited 137 without a verdict: killed (out of memory?)")
         let killed = worker_outcome("7", true, -1, 900.0, none)
         t |> equal(killed.status, "timeout")
         t |> equal(killed.reason, "the worker took longer than 900 s")
@@ -97,6 +100,14 @@ def test_csmith_tier(t : T?) {
         let rc = run_and_capture(["bash", "-c", "PATH_TO_LIBCLANG=c2das_no_such_llvm \"$1\" -load_module dasCRuntime -load_module c_runtime suites/csmith/run.das -- --seeds 1", "csmith", get_das_root() + "/bin/daslang"], out, 120.0)
         t |> equal(rc, 2, out)
         t |> success(out |> contains("the csmith reference is the pinned clang: the clang `c2das_no_such_llvm/bin/clang` failed to run `--version`"), out)
+    }
+    t |> run("the worker count defaults per tier, 4 under interp and 2 under jit and exe; a given --jobs wins") @(t : T?) {
+        let parsed = CsmithArgs().jobs
+        t |> equal(csmith_jobs(parsed, "interp"), 4)
+        t |> equal(csmith_jobs(parsed, "jit"), 2)
+        t |> equal(csmith_jobs(parsed, "exe"), 2)
+        t |> equal(csmith_jobs(3, "jit"), 3)
+        t |> equal(csmith_jobs(1, "interp"), 1)
     }
     t |> run("an unknown tier exits 2 naming the tiers, before any seed") @(t : T?) {
         var out : string

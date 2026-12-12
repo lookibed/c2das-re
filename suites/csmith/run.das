@@ -63,8 +63,8 @@ struct CsmithArgs {
     verbose : bool
     @clarg_doc = "run only the seeds whose number contains this text, fresh ones included"
     filter : string = ""
-    @clarg_doc = "seeds converted at once, one worker process each"
-    jobs : int = 4
+    @clarg_doc = "seeds converted at once, one worker process each (default per tier: 4 under interp, 2 under jit and exe, which fit a 4 GB scope)"
+    jobs : int = 0
     @clarg_doc = "tier the converted programs run under: interp (default), jit or exe; each tier has its own ratchet, judged by the interpreter's until --update under the tier records one"
     tier : string = "interp"
     @clarg_doc = "judge only the seeds skip.txt lists, writing work/skip_audit.tsv; the ratchet is not judged, and only --update writes it, adding the audited seeds that pass"
@@ -84,6 +84,10 @@ struct CsmithArgs {
     @clarg_doc = "show this help and exit"
     show_help : bool
 }
+
+//! The workers a run under `tier` starts at once: `jobs` when given (above 0), else the tier's
+//! default, what fits a 4 GB heavy scope (`suites/ARCHITECTURE.md`, section 3).
+def csmith_jobs(jobs : int; tier : string) : int => jobs > 0 ? jobs : (tier == "interp" ? 4 : 2)
 
 // a timed stage's limit: its own, or what is left of the worker's budget when that is less
 def private limit_of(own : float; t0 : int64) : float => min(own, WORKER_BUDGET - seconds_since(t0))
@@ -147,7 +151,9 @@ def private judge(c_path, tier : string; t0 : int64) : Verdict {
         fwrite(path_join(dir_name(c_path), "{file_stem(c_path)}.native.out"), native.output)
         fwrite(path_join(dir_name(c_path), "{file_stem(c_path)}.das.out"), run.output)
     }
-    return Verdict(status = outcome.status, signature = outcome.status == "exit" ? "exit {run.rc}" : outcome.status, reason = outcome.reason)
+    // 137 is a SIGKILL or an `exit(137)`: the exit code cannot tell them apart
+    let oom = run.rc == 137 ? " (137: killed, out of memory?)" : ""
+    return Verdict(status = outcome.status, signature = outcome.status == "exit" ? "exit {run.rc}" : outcome.status, reason = "{outcome.reason}{oom}")
 }
 
 // the seed's program generated and spliced into work/<seed>/<seed>.c, then judged under `tier`
@@ -454,10 +460,10 @@ def main : int {
         return 2
     }
     if (args.nightly) {
-        return run_nightly(night, args.jobs, args.force)
+        return run_nightly(night, csmith_jobs(args.jobs, args.tier), args.force)
     }
     if (args.audit_skips) {
-        audit_seeds(args.filter, args.jobs, args.tier, args.update)
+        audit_seeds(args.filter, csmith_jobs(args.jobs, args.tier), args.tier, args.update)
         return 0
     }
     let ratchet <- csmith_ratchet(SUITE_DIR, args.tier)
@@ -465,6 +471,6 @@ def main : int {
     let named = !empty(args.seed) || !empty(args.from)
     // a named seed is judged whatever the ledger says; the ratchet's run skips the ledgered ones
     let judged <- [for (s in seeds); s; where named || !key_exists(ratchet.skips, s)]
-    let outcomes <- judge_seeds(judged, args.jobs, args.tier, ratchet)
+    let outcomes <- judge_seeds(judged, csmith_jobs(args.jobs, args.tier), args.tier, ratchet)
     return finish_seeds(SUITE_DIR, args.tier, ratchet, outcomes, length(seeds) - length(judged), args.update, !empty(args.filter), args.verbose)
 }

@@ -35,13 +35,15 @@ def read_verdict(c_path : string) : Verdict {
 }
 
 //! The outcome of seed `id`'s worker: `timeout` when the driver `killed` it past `limit`
-//! seconds, `crash` when it exited with `rc` and no verdict, else the verdict it wrote.
+//! seconds, `crash` when it exited with `rc` and no verdict (rc 137, a SIGKILL, said to be
+//! the kernel's out-of-memory kill), else the verdict it wrote.
 def worker_outcome(id : string; killed : bool; rc : int; limit : float; v : Verdict) : Outcome {
     if (killed) {
         return Outcome(id = id, status = "timeout", reason = "the worker took longer than {int(limit)} s")
     }
     if (empty(v.status)) {
-        return Outcome(id = id, status = "crash", reason = "the worker exited {rc} without a verdict")
+        let killed_by_signal = rc == 137 ? ": killed (out of memory?)" : ""
+        return Outcome(id = id, status = "crash", reason = "the worker exited {rc} without a verdict{killed_by_signal}")
     }
     return Outcome(id = id, status = v.status, reason = v.reason)
 }
