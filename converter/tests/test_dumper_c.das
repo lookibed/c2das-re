@@ -316,6 +316,25 @@ def test_library_result_refused(t : T?) {
     }
 }
 
+[test(description = "`fprintf` and `fscanf` redeclared with a `double` result: over <stdio.h> clang 22.1.8 refuses it (`2:8: error: conflicting types for 'fprintf'`), Dumper A with libclang's own line and Dumper C with its builder's; without the header clang accepts it (only -Wbuiltin-requires-header, silent under -w) and the emitter refuses the call after either dumper, BY-DESIGN: an int result read through a double declaration is undefined (C99 6.2.7)", timeout = 600)]
+def test_stdio_family_non_integer_result(t : T?) {
+    for (fn in fixed_array("fprintf", "fscanf")) {
+        let header = path_join(test_temp_dir(), "{fn}_double_header.c")
+        fwrite(header, "#include <stdio.h>\ndouble {fn}(FILE *, const char *, ...);\nint main(void) \{ return {fn}(stdout, \"x\") > 0.0; \}\n")
+        let plain = path_join(test_temp_dir(), "{fn}_double_plain.c")
+        fwrite(plain, "struct _IO_FILE;\nextern struct _IO_FILE *stdout;\ndouble {fn}(struct _IO_FILE *, const char *, ...);\nint main(void) \{ return {fn}(stdout, \"x\") > 0.0; \}\n")
+        for (dumper in fixed_array("a", "c")) {
+            // clang refuses: clang 22.1.8, the dumpers' flags: `2:8: error: conflicting types for '<fn>'`
+            let refused <- convert(header, path_join(test_temp_dir(), "{fn}-header-{dumper}"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+            let said = dumper == "a" ? "2:8: error: conflicting types for '{fn}'" : "2:8: a redeclaration of '{fn}' whose type differs from the earlier one's is not typed yet"
+            t |> success(!refused.ok && find(refused.error, said) >= 0, "header {fn} {dumper}: {refused.error}")
+            // spec: converter/ARCHITECTURE_EMITTER_TEXT.md:227 - the emitter's own refusal, BY-DESIGN (C99 6.2.7)
+            let ours <- convert(plain, path_join(test_temp_dir(), "{fn}-plain-{dumper}"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+            t |> success(!ours.ok && find(ours.error, "4:18: `{fn}` declared with another result than the C library's `int`, other than one integer for another, is not lowered (C99 6.2.7)") >= 0, "plain {fn} {dumper}: {ours.error}")
+        }
+    }
+}
+
 [test(description = "every integer type's minimum through Dumper C - a wide character constant, `-2147483647 - 1`, a cast of `0x80000000`, LLONG_MIN, an enumerator, a static initializer, a case label, a wide character case label - converts to das that compiles and prints what the native build prints", timeout = 600)]
 def test_dumper_c_int_minimums(t : T?) {
     matches_native(t, "int_minimums")
