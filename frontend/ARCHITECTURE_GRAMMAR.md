@@ -259,7 +259,7 @@ operand is expected - unless a unary operator or a cast's type name waits for it
 where the RD parser reads a cast expression and refuses the end - else the first of `)`, `]`, `}`, `;` expected.
 Where a block item is due (`}` and a statement keyword both expected) the end is the block's `}`, as
 the RD parser's `compound` stops at the end - and its action closes that block then (`c_lr_block_closed`), a function
-body's aside, so what reduces after it keeps and binds outside it; where a statement alone is due (a substatement, a
+body's aside, so what reduces after it keeps and binds outside it (an array declarator's `]` pops its bracket the same way, `c_lr_array_end`); where a statement alone is due (a substatement, a
 label's) it is a `;`, the null statement the RD parser's `statement` makes there, ending before the end; after `do`'s statement it is `END_CUT`, the open `do` the RD parser returns as a `FOR` node
 holding that statement. Each answer is a token the driver reads past, so no refusal repeats. Where the
 end stands right after a declaration's specifiers, they end there as at any other token

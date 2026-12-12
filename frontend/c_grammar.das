@@ -1007,16 +1007,16 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
             c_lr_fail(p.lexer.cp, c_lr_static_at(p.lexer.cp, h.x, r.index), "'static' may not be used without an array size")
             bison_refuse(p, p.lexer.cp.err)
         }
-        return int4(h.x, h.y | (c_lr_at_prefix_end(p.lexer.cp, r) ? 8 : 0), h.z, -1)
+        return int4(h.x, h.y | c_lr_array_end(p.lexer, r), h.z, -1)
     }
     rule("array", "array_head STAR RBRACKET") <| $(h : int4; s : CLrToken; r : CLrToken) : int4 {
         if ((h.y & 1) != 0) {
             c_lr_fail(p.lexer.cp, c_lr_static_at(p.lexer.cp, h.x, s.index), "'static' may not be used with an unspecified variable length array size")
             bison_refuse(p, p.lexer.cp.err)
         }
-        return int4(h.x, 2 | (c_lr_at_prefix_end(p.lexer.cp, r) ? 8 : 0), h.z, -1)
+        return int4(h.x, 2 | c_lr_array_end(p.lexer, r), h.z, -1)
     }
-    rule("array", "array_head assign RBRACKET") <| $(h : int4; e : int; r : CLrToken) => int4(h.x, h.y | (c_lr_at_prefix_end(p.lexer.cp, r) ? 8 : 0), h.z, e)
+    rule("array", "array_head assign RBRACKET") <| $(h : int4; e : int; r : CLrToken) => int4(h.x, h.y | c_lr_array_end(p.lexer, r), h.z, e)
     rule("array_head", "LBRACKET") <| $(t : CLrToken) : int4 {
         c_lr_array_open(p.lexer)
         return int4(t.index, 0, -1, -1)

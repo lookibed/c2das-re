@@ -988,6 +988,22 @@ def test_lr_scope_unwind_rows(t : T?) {
     }
 }
 
+// old-style definitions whose declaration list holds an error or ends at the end of input: both parsers read the
+// unit and its prefix re-read alike - a refused word pending, an array declarator the prefix's end closes, a typedef
+// name at a declaration's start - the RD error at clang's place (clang's text in the label)
+let private KR_PREFIX_ROWS = fixed_array(
+    ("int f(a, b) int b; _Noreturn int a[; \{\}", "S30-k1 clang 1:36: expected expression", "1:36: expected an expression, got ';'"),
+    ("int f(a, b) int b; _Noreturn int a; \{ return a; \}", "S30-k2 clang 1:20: '_Noreturn' can only appear on functions", "1:20: expected 'register' as a parameter's storage class, got '_Noreturn'"))
+
+[test(description = "old-style definitions whose declaration list holds an error or ends at the end of input: both parsers' readings of each unit, its prefix re-read included, are equal, and the RD error stands at clang's place")]
+def test_lr_old_style_prefix_rows(t : T?) {
+    for (row in KR_PREFIX_ROWS) {
+        let rd = reading_of(row._0, false)
+        t |> equal(reading_of(row._0, true), rd, row._1)
+        t |> success(starts_with(rd, "error: t.c:{row._2}\n"), "{row._1}: {slice(rd, 0, 200)}")
+    }
+}
+
 // units the end of input cuts right after a seam token - `(`, `{`, `[`, `,`, `=`, `:`, `?`, a type keyword, a
 // typedef name, a label, `case`, `default`, an attribute, `typeof(`, `_Alignas(`, `;` - in a for statement
 // with a statement expression, a record and an enum, an old-style definition, an asm goto, pointer attributes

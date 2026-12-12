@@ -3437,6 +3437,25 @@ def c_lr_static_at(cp : CParser; first, last : int) : int {
     return first
 }
 
+//! The flag of an array declarator whose `]` is `r`: 8 when `r` is a prefix's end, which stands for the `]` - then
+//! the declarator's ARRAY bracket, which no scanned `]` pops, popped here, so the declaration's action after it reads
+//! the declaration's bracket (`#c-lr-prefix`); else 0.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]
+def c_lr_array_end(var lx : CLrLexer; r : CLrToken) : int {
+    return 0 if (!c_lr_at_prefix_end(lx.cp, r))
+    prefix_array_closed(lx)
+    return 8
+}
+
+// the ARRAY bracket on top popped, as the scan of its `]` pops it
+// TEMPORARY - removed in stage 5 (the nest: the ARRAY bracket)
+[cold_path]
+def private prefix_array_closed(var lx : CLrLexer) {
+    if (!empty(lx.nest) && lx.nest[length(lx.nest) - 1].kind == CLrNest.ARRAY) {
+        lx.nest |> pop()
+    }
+}
+
 //! the array declarator `a` (`[` token, flags, qualifiers, size) over `inner`, at token `at`
 def c_lr_array(var cp : CParser; at, inner : int; a : int4) : int {
     let n = c_lr_node(cp, CNode.D_ARRAY, at, a.y & 3, inner, a.w, a.z)
