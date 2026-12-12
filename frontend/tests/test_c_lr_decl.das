@@ -703,8 +703,8 @@ let private FAILED_PARAMETER_ROWS = fixed_array(
 // both parsers' answer, "" for a declaration they take; clang's error past the parser is
 // test_c_types.das's `test_attribute_binding`
 let private BINDING_ROWS = fixed_array(
-    ("void f ( int T __attribute__((aligned(sizeof T))) ) ;", "1:45: expected parentheses around type name in sizeof expression", "error: t.c:1:46: expected an expression, got 'T'"),
-    ("void * f ( int T ) __attribute__((aligned(sizeof T))) ;", "1:49: expected parentheses around type name in sizeof expression", "error: t.c:1:50: expected an expression, got 'T'"),
+    ("void f ( int T __attribute__((aligned(sizeof T))) ) ;", "1:45: expected parentheses around type name in sizeof expression", "error: t.c:1:45: expected parentheses around type name in sizeof expression"),
+    ("void * f ( int T ) __attribute__((aligned(sizeof T))) ;", "1:49: expected parentheses around type name in sizeof expression", "error: t.c:1:49: expected parentheses around type name in sizeof expression"),
     ("void f(int T __attribute__((aligned(sizeof(T)))), T y);", "1:51: unknown type name 'T'", "error: t.c:1:51: expected a parameter declaration, got 'T'"),
     ("void f(int T __attribute__((x)) __attribute__((aligned(sizeof(T)))), T y);", "1:70: unknown type name 'T'", "error: t.c:1:70: expected a parameter declaration, got 'T'"),
     ("void f ( int n __attribute__((aligned(sizeof n))) ) ;", "1:46: use of undeclared identifier 'n'", ""),
@@ -770,7 +770,7 @@ let private STATIC_ASSERT_ROWS = fixed_array(
     ("struct S \{ _Static_assert(1", "1:28: expected ','", "error: t.c:1:28: expected ','"),
     ("_Static_assert(1,", "1:18: expected string literal for diagnostic message in static_assert", "error: t.c:1:18: expected a string literal, got end of input"),
     ("_Static_assert(1, \"m\"", "1:22: expected ')'", "error: t.c:1:22: expected ')'"),
-    ("_Static_assert(", "1:16: expected expression", "error: t.c:1:16: expected an expression, got end of input"))
+    ("_Static_assert(", "1:16: expected expression", "error: t.c:1:16: expected expression"))
 
 [test(description = "a `_Static_assert` whose condition is followed by neither `,` nor `)`, the end of a whole unit's input included, is clang's `expected ','`: both parsers' answer, each row with clang's")]
 def test_lr_decl_static_assert_rows(t : T?) {
@@ -804,7 +804,7 @@ let private PARAMETER_WORD_ROWS = fixed_array(
     ("void f(static register int x);", "1:15: cannot combine with previous 'static' declaration specifier", "error: t.c:1:15: expected a storage class that combines with those before it, got 'register'"),
     ("void f(static int int x);", "1:19: cannot combine with previous 'int' declaration specifier", "error: t.c:1:19: expected a type specifier that combines with those before it, got 'int'"),
     ("void f(static int [3);", "1:21: expected ']'", "error: t.c:1:21: expected ']'"),
-    ("void f(inline int [);", "1:20: expected expression", "error: t.c:1:20: expected an expression, got ')'"),
+    ("void f(inline int [);", "1:20: expected expression", "error: t.c:1:20: expected expression"),
     ("void f(static int (*)(extern int y));", "1:23: invalid storage class specifier in function declarator", "error: t.c:1:23: expected 'register' as a parameter's storage class, got 'extern'"),
     ("void f(inline static int x);", "1:15: invalid storage class specifier in function declarator", "error: t.c:1:15: expected 'register' as a parameter's storage class, got 'static'"),
     ("void f(_Thread_local static int x);", "1:22: invalid storage class specifier in function declarator", "error: t.c:1:22: expected 'register' as a parameter's storage class, got 'static'"),

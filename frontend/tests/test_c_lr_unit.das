@@ -321,16 +321,16 @@ def private text_unit(text : string; lr : bool) : string {
 // where clang wants the body (S27-x) and an asm label or `=` after an old-style declarator, which clang refuses
 // after the name's checks without reading it (S27-a), a missing `;` after each construct clang names, in each place it
 // stands (S29-s), a token after a file-scope function declarator where clang wants the body (S29-f), a `case` or `default`
-// label's missing `:` (S29-l), a missing `)` (S29-p), `]` (S29-b) or builtin's `,` (S29-k) and a storage class or function specifier after a type name's
+// label's missing `:` (S29-l), a missing `)` (S29-p), `]` (S29-b) or builtin's `,` (S29-k), a missing expression (S29-e, S29-x) and a storage class or function specifier after a type name's
 // specifiers (S29-n); the third
-// field both parsers' error, "" for a unit both take with equal trees: a missing `;`, label `:`, `)`, `]` or builtin's `,` in clang's text
+// field both parsers' error, "" for a unit both take with equal trees: a missing `;`, label `:`, `)`, `]`, builtin's `,` or expression in clang's text
 // at clang's place, other missing tokens in the repo's `expected <what>, got <token>` convention
 let private CLANG_UNIT_ROWS = fixed_array(
-    ("_Alignas(", "B2n-1 1:10: expected expression", "error: t.c:1:10: expected an expression, got end of input"),
-    ("_Alignas((", "B2n-2 1:11: expected expression", "error: t.c:1:11: expected an expression, got end of input"),
-    ("struct S \{ _Alignas(", "B2n-3 1:21: expected expression", "error: t.c:1:21: expected an expression, got end of input"),
-    ("typedef _Alignas(", "B2n-4 1:18: expected expression", "error: t.c:1:18: expected an expression, got end of input"),
-    ("_Alignas(f(", "B2n-5 1:10: call to undeclared function 'f'; ISO C99 and later do not support implicit function declarations", "error: t.c:1:12: expected an expression, got end of input"),
+    ("_Alignas(", "B2n-1 1:10: expected expression", "error: t.c:1:10: expected expression"),
+    ("_Alignas((", "B2n-2 1:11: expected expression", "error: t.c:1:11: expected expression"),
+    ("struct S \{ _Alignas(", "B2n-3 1:21: expected expression", "error: t.c:1:21: expected expression"),
+    ("typedef _Alignas(", "B2n-4 1:18: expected expression", "error: t.c:1:18: expected expression"),
+    ("_Alignas(f(", "B2n-5 1:10: call to undeclared function 'f'; ISO C99 and later do not support implicit function declarations", "error: t.c:1:12: expected expression"),
     ("typedef int T", "B3-1 1:14: expected ';' after top level declarator", "error: t.c:1:14: expected ';' after top level declarator"),
     ("typedef int T, U", "B3-2 1:17: expected ';' after top level declarator", "error: t.c:1:17: expected ';' after top level declarator"),
     ("typedef int (*T)(int)", "B3-3 1:22: expected ';' after top level declarator", "error: t.c:1:22: expected ';' after top level declarator"),
@@ -342,7 +342,7 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("typedef int T; void f(void)\{ int T = 1, x = 2; __extension__ T * x; \}\n", "DB024-2 accepted", ""),
     ("typedef int T; void f(void)\{ if (1) ; (T)\{1\}; int n = sizeof (T)\{1\}; int m = (\{ (T)\{1\}; \}); \}\n", "DB025 accepted", ""),
     ("int f(a, b) \}\n", "E-k4 1:13: expected function body after function declarator", "error: t.c:1:13: expected a declaration, got '\}'"),
-    ("int f(a, b) [\n", "E-k5 1:14: expected expression", "error: t.c:1:14: expected an expression, got end of input"),
+    ("int f(a, b) [\n", "E-k5 1:14: expected expression", "error: t.c:1:14: expected expression"),
     ("int f(a, b) ]\n", "E-k7 1:13: expected function body after function declarator", "error: t.c:1:13: expected a declaration, got ']'"),
     ("int f(a, b)(int)\n", "E-k9 1:17: expected function body after function declarator", "error: t.c:1:17: expected a declaration, got end of input"),
     ("int x, f(a) )\n", "E-k13 1:10: a parameter list without types is only allowed in a function definition", "error: t.c:1:10: a parameter list without types is only allowed in a function definition"),
@@ -362,7 +362,7 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("int f(int (register a)) \{ return 0; \}\n", "S25-g5 1:21: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:21: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
     ("int f(a) static register int a; \{\}\n", "S26-k1 1:17: cannot combine with previous 'static' declaration specifier", "error: t.c:1:17: expected a storage class that combines with those before it, got 'register'"),
     ("int f(a) inline static int a; \{\}\n", "S26-k2 1:17: invalid storage class specifier in function declarator", "error: t.c:1:17: expected 'register' as a parameter's storage class, got 'static'"),
-    ("int f(a) inline int a[; \{\}\n", "S26-k3 1:23: expected expression", "error: t.c:1:23: expected an expression, got ';'"),
+    ("int f(a) inline int a[; \{\}\n", "S26-k3 1:23: expected expression", "error: t.c:1:23: expected expression"),
     ("int f(a) _Thread_local static int a; \{\}\n", "S26-k4 1:24: invalid storage class specifier in function declarator", "error: t.c:1:24: expected 'register' as a parameter's storage class, got 'static'"),
     ("int f(a) int static register a; \{\}\n", "S26-k5 1:21: cannot combine with previous 'static' declaration specifier", "error: t.c:1:21: expected a storage class that combines with those before it, got 'register'"),
     ("int f(a) static int int a; \{\}\n", "S26-k6 1:21: cannot combine with previous 'int' declaration specifier", "error: t.c:1:21: expected a type specifier that combines with those before it, got 'int'"),
@@ -376,7 +376,7 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("int f(a) inline int (*a)(static int y); \{\}\n", "S26-k14 1:26: invalid storage class specifier in function declarator", "error: t.c:1:26: expected 'register' as a parameter's storage class, got 'static'"),
     ("int f(a) int _Noreturn inline a; \{\}\n", "S26-k15 1:24: 'inline' can only appear on functions", "error: t.c:1:24: expected 'register' as a parameter's storage class, got 'inline'"),
     ("int f(a) _Noreturn int a[; \{\}\n", "S26-k16 1:10: '_Noreturn' keyword must precede function declarator", "error: t.c:1:10: expected 'register' as a parameter's storage class, got '_Noreturn'"),
-    ("int f(a) const _Noreturn int a[; \{\}\n", "S26-k17 1:32: expected expression", "error: t.c:1:32: expected an expression, got ';'"),
+    ("int f(a) const _Noreturn int a[; \{\}\n", "S26-k17 1:32: expected expression", "error: t.c:1:32: expected expression"),
     ("int f(a) inline int a b; \{\}\n", "S26-k18 1:10: 'inline' can only appear on functions", "error: t.c:1:10: expected 'register' as a parameter's storage class, got 'inline'"),
     ("int f(a) inline int a[*]; \{\}\n", "S26-k19 1:10: 'inline' can only appear on functions", "error: t.c:1:10: expected 'register' as a parameter's storage class, got 'inline'"),
     ("int f(a) inline a; \{\}\n", "S26-k20 1:10: 'inline' can only appear on functions", "error: t.c:1:10: expected 'register' as a parameter's storage class, got 'inline'"),
@@ -580,7 +580,32 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("void f(__builtin_va_list ap) \{ int x = __builtin_va_arg(ap;); \}\n", "S29-k18 1:59: expected ','", "error: t.c:1:59: expected ','"),
     ("struct S \{ int a; \}; int x = __builtin_offsetof(struct S;);\n", "S29-k19 1:57: expected ','", "error: t.c:1:57: expected ','"),
     ("int x = __builtin_types_compatible_p(int static, int);\n", "S29-k21 1:42: type name does not allow storage class to be specified", "error: t.c:1:42: type name does not allow storage class to be specified"),
-    ("struct S \{ int a; \}; int x = __builtin_offsetof(struct S, a b);\n", "S29-k22 1:61: expected ')'", "error: t.c:1:61: expected ')'"))
+    ("struct S \{ int a; \}; int x = __builtin_offsetof(struct S, a b);\n", "S29-k22 1:61: expected ')'", "error: t.c:1:61: expected ')'"),
+    ("int f(void) \{ return \}\n", "S29-s11 1:22: expected expression", "error: t.c:1:22: expected expression"),
+    ("int x = ;\n", "S29-e01 1:9: expected expression", "error: t.c:1:9: expected expression"),
+    ("void f(void) \{ int a = 1 + ; \}\n", "S29-e02 1:28: expected expression", "error: t.c:1:28: expected expression"),
+    ("void f(int a) \{ a = ( ); \}\n", "S29-e03 1:23: expected expression", "error: t.c:1:23: expected expression"),
+    ("void g(int); void f(void) \{ g(1,); \}\n", "S29-e04 1:33: expected expression", "error: t.c:1:33: expected expression"),
+    ("int a[] = \{ 1, , 2 \};\n", "S29-e05 1:16: expected expression", "error: t.c:1:16: expected expression"),
+    ("void f(int a) \{ if () ; \}\n", "S29-e06 1:21: expected expression", "error: t.c:1:21: expected expression"),
+    ("int f(int a) \{ return a * ; \}\n", "S29-e07 1:27: expected expression", "error: t.c:1:27: expected expression"),
+    ("int x = 1 +\n", "S29-e08 1:12: expected expression", "error: t.c:1:12: expected expression"),
+    ("int a[3 + ];\n", "S29-e09 1:11: expected expression", "error: t.c:1:11: expected expression"),
+    ("void f(int a) \{ a = a ? : ; \}\n", "S29-e10 1:27: expected expression", "error: t.c:1:27: expected expression"),
+    ("void f(int a) \{ a = \n; \}\n", "S29-e11 2:1: expected expression", "error: t.c:2:1: expected expression"),
+    ("typedef int T; int a = sizeof T;\n", "S29-x01 1:30: expected parentheses around type name in sizeof expression", "error: t.c:1:30: expected parentheses around type name in sizeof expression"),
+    ("int a = sizeof int;\n", "S29-x02 1:15: expected parentheses around type name in sizeof expression", "error: t.c:1:15: expected parentheses around type name in sizeof expression"),
+    ("typedef int T; int a = _Alignof T;\n", "S29-x03 1:32: expected parentheses around type name in _Alignof expression", "error: t.c:1:32: expected parentheses around type name in _Alignof expression"),
+    ("typedef int T; int a = __alignof__ T;\n", "S29-x04 1:35: expected parentheses around type name in __alignof expression", "error: t.c:1:35: expected parentheses around type name in __alignof expression"),
+    ("typedef int T; int a = sizeof const T;\n", "S29-x05 1:30: expected parentheses around type name in sizeof expression", "error: t.c:1:30: expected parentheses around type name in sizeof expression"),
+    ("typedef int T; int a = 1 + T;\n", "S29-x06 1:28: unexpected type name 'T': expected expression", "error: t.c:1:28: unexpected type name 'T': expected expression"),
+    ("typedef int T; int a = (T);\n", "S29-x08 1:27: expected expression", "error: t.c:1:27: expected expression"),
+    ("typedef int T; int a = sizeof(T) + T;\n", "S29-x09 1:36: unexpected type name 'T': expected expression", "error: t.c:1:36: unexpected type name 'T': expected expression"),
+    ("typedef int T; int a = sizeof struct S;\n", "S29-x10 1:30: expected parentheses around type name in sizeof expression", "error: t.c:1:30: expected parentheses around type name in sizeof expression"),
+    ("typedef int T; int a = sizeof\nT;\n", "S29-x11 1:30: expected parentheses around type name in sizeof expression", "error: t.c:1:30: expected parentheses around type name in sizeof expression"),
+    ("int a = sizeof _Alignas(4) int;\n", "S29-x13 1:16: expected expression", "error: t.c:1:16: expected expression"),
+    ("typedef int T; int a = -T;\n", "S29-x14 1:25: unexpected type name 'T': expected expression", "error: t.c:1:25: unexpected type name 'T': expected expression"),
+    ("typedef int T; int a = sizeof (T)T;\n", "S29-x15 1:34: expected ';' after top level declarator", "error: t.c:1:34: expected ';' after top level declarator"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -589,7 +614,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, a missing `;` after each construct clang names, a token where clang wants a function's body, a label's missing `:` and a missing `)`, `]` or builtin's `,`, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, a missing `;` after each construct clang names, a token where clang wants a function's body, a label's missing `:` and a missing `)`, `]`, builtin's `,` or expression, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)
@@ -610,7 +635,7 @@ def test_lr_unit_clang_rows(t : T?) {
 
 // units clang 22.1.8 refuses as CLANG_UNIT_ROWS do, read through the preprocessor: a `;` missing after a macro
 // expansion, at the end of the expansion or of its call, or inside one where it made the next token too (S29-s), and a
-// label's `:` or a builtin's `,` after one (S29-l, S29-k)
+// label's `:`, a builtin's `,` or a type name after `sizeof` from one (S29-l, S29-k, S29-x)
 let private CLANG_SOURCE_ROWS = fixed_array(
     ("#define E 1\nint x = E int y;\n", "S29-s35 2:10: expected ';' after top level declarator", "error: main.c:2:10: expected ';' after top level declarator"),
     ("#define D int x\nD int y;\n", "S29-s36 2:2: expected ';' after top level declarator", "error: main.c:2:2: expected ';' after top level declarator"),
@@ -619,7 +644,8 @@ let private CLANG_SOURCE_ROWS = fixed_array(
     ("#define R return 1\nint f(void) \{ R \}\n", "S29-s53 2:16: expected ';' after return statement", "error: main.c:2:16: expected ';' after return statement"),
     ("#define SL int x\nSL\nint y;\n", "S29-s77 2:3: expected ';' after top level declarator", "error: main.c:2:3: expected ';' after top level declarator"),
     ("#define ONE 1\nvoid f(int a) \{ switch (a) \{ case ONE break; \} \}\n", "S29-l11 2:38: expected ':' after 'case'", "error: main.c:2:38: expected ':' after 'case'"),
-    ("#define C 1\n_Static_assert(C \"x\");\n", "S29-k13 2:17: expected ','", "error: main.c:2:17: expected ','"))
+    ("#define C 1\n_Static_assert(C \"x\");\n", "S29-k13 2:17: expected ','", "error: main.c:2:17: expected ','"),
+    ("#define SZ sizeof\ntypedef int T; int a = SZ T;\n", "S29-x12 2:26: expected parentheses around type name in sizeof expression", "error: main.c:2:26: expected parentheses around type name in sizeof expression"))
 
 // the unit `text` read through the preprocessor as `main.c`
 def private source_unit(text : string; lr : bool) : string {
@@ -1368,10 +1394,10 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // what the LR grammar reads from the unit inputs - tree, table, side tables, error text and place - one
 // digest per input set
 let private READING_DIGESTS <- {
-    "text" => 0xd0ecdb425f0f62e8ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
-    "definition" => 0xf4125b89418c3948ul, "file" => 0x18cd4d516430c478ul, "fixtures" => 0xed92d1a36882197ul,
-    "program" => 0x97678e468ad26a29ul, "prefix" => 0x3b5fb3b90aba6831ul, "seam" => 0xce4ac3dacbf38dabul,
-    "statements" => 0x7f39d2a61d7a8f50ul, "expressions" => 0xa896199da0d22b55ul, "type names" => 0xcb6a184a853ba7cful
+    "text" => 0x5e70b952a3a14756ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
+    "definition" => 0xf4125b89418c3948ul, "file" => 0x919e11cc172b560ul, "fixtures" => 0xed92d1a36882197ul,
+    "program" => 0x97678e468ad26a29ul, "prefix" => 0xf168eacaaa2ea278ul, "seam" => 0x6e69f82449db8d9dul,
+    "statements" => 0xa26494a794a83a6aul, "expressions" => 0x55b51b5298997f77ul, "type names" => 0xef83894a784fc268ul
 }
 
 [test(description = "what the LR grammar reads - the tree, typedef-name table and side tables, or the error's text and place and the side tables - over every unit input of this file (text, built, source, definition, file-scope, fixture and whole-program rows), the prefix and seam rows each read with its prefix re-read, and statements, expressions and type names read by their own entries, whole and cut, folds into the pinned digest of each input set")]

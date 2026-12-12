@@ -66,9 +66,9 @@ def test_postfix(t : T?) {
     t |> equal(parsed("a[i]"), "(index (ident a) (ident i))")
     t |> equal(parsed("f()"), "(call (ident f) [])")
     t |> equal(parsed("f(a, b = 1)"), "(call (ident f) [(ident a) (assign = (ident b) (int 1))])")
-    t |> equal(parsed("f(a,)"), "error: t.c:1:5: expected an expression, got ')'")
-    t |> equal(parsed("f(a, b,)"), "error: t.c:1:8: expected an expression, got ')'")
-    t |> equal(parsed("f(,)"), "error: t.c:1:3: expected an expression, got ','")
+    t |> equal(parsed("f(a,)"), "error: t.c:1:5: expected expression")
+    t |> equal(parsed("f(a, b,)"), "error: t.c:1:8: expected expression")
+    t |> equal(parsed("f(,)"), "error: t.c:1:3: expected expression")
     t |> equal(parsed("s.x"), "(member . (ident s) x)")
     t |> equal(parsed("p->x"), "(member -> (ident p) x)")
     t |> equal(parsed("i++"), "(postfix ++ (ident i))")
@@ -263,7 +263,7 @@ def test_precedence(t : T?) {
 def test_gnu_forms(t : T?) {
     t |> equal(parsed("a ?: b"), "(cond (ident a) - (ident b))")
     t |> equal(parsed("(\{ x; \})"), "(stmt_expr (compound [(expr_stmt (ident x))]))")
-    t |> equal(parsed("a + (\{ int T = 1; T; \}) * T"), "error: t.c:1:27: expected an expression, got 'T'")
+    t |> equal(parsed("a + (\{ int T = 1; T; \}) * T"), "error: t.c:1:27: unexpected type name 'T': expected expression")
     t |> equal(parsed("__extension__ (a + b)"), "(extension (paren (binary + (ident a) (ident b))))")
     t |> equal(parsed("__extension__ (int)x"), "(extension (cast (type_name [(spec int)] -) (ident x)))")
     t |> equal(parsed("-(int)x"), "(unary - (cast (type_name [(spec int)] -) (ident x)))")
@@ -343,25 +343,26 @@ def test_refusals(t : T?) {
 [test(description = "malformed input ends with a located error naming what was expected: truncated at each nesting level, unbalanced, or a stray token")]
 def test_malformed(t : T?) {
     let cases = fixed_array(
-        ("", "t.c:1:1: expected an expression, got end of input"),
+        ("", "t.c:1:1: expected expression"),
         ("(a", "t.c:1:3: expected ')'"),
         ("((a", "t.c:1:4: expected ')'"),
         ("a)", "t.c:1:2: expected end of input, got ')'"),
-        ("f(g(", "t.c:1:5: expected an expression, got end of input"),
-        ("f(a, ", "t.c:1:5: expected an expression, got end of input"),
+        ("f(g(", "t.c:1:5: expected expression"),
+        // the end of input stands at the last token's end, clang's past the trailing blank (1:6 here, 1:8 below)
+        ("f(a, ", "t.c:1:5: expected expression"),
         ("a[1", "t.c:1:4: expected ']'"),
         ("a ? b", "t.c:1:6: expected ':', got end of input"),
-        ("a +", "t.c:1:4: expected an expression, got end of input"),
-        ("a = = b", "t.c:1:5: expected an expression, got '='"),
+        ("a +", "t.c:1:4: expected expression"),
+        ("a = = b", "t.c:1:5: expected expression"),
         ("1 2", "t.c:1:3: expected end of input, got '2'"),
-        ("(int)", "t.c:1:6: expected an expression, got end of input"),
-        ("(T)\{1, ", "t.c:1:7: expected an expression, got end of input"),
+        ("(int)", "t.c:1:6: expected expression"),
+        ("(T)\{1, ", "t.c:1:7: expected expression"),
         ("(T)\{.x", "t.c:1:7: expected '=', got end of input"),
         // clang 22.1.8 reads a designator's index as an assignment expression: "expression is not assignable" at 1:8, a
         // check the parser does not make; its missing `]` is the same place
         ("(T)\{[1 = 2\}", "t.c:1:8: expected ']'"),
         ("sizeof(int", "t.c:1:11: expected ')'"),
-        ("sizeof(T)\{", "t.c:1:11: expected an expression, got end of input"),
+        ("sizeof(T)\{", "t.c:1:11: expected expression"),
         ("(int [3)x", "t.c:1:8: expected ']'"),
         ("(int (*)(int,))f", "t.c:1:14: expected a parameter declaration, got ')'"),
         ("(struct)x", "t.c:1:2: declaration of anonymous struct must be a definition"),
@@ -375,22 +376,22 @@ def test_malformed(t : T?) {
         // clang refuses, probe: j2c_unclosed_expr
         ("(__attribute__((x int)x", "t.c:1:18: expected ')'"),
         ("(int __attribute__ x)y", "t.c:1:20: expected '((' after __attribute__, got 'x'"),
-        ("T", "t.c:1:1: expected an expression, got 'T'"),
-        ("(static int)x", "t.c:1:2: expected an expression, got 'static'"),
-        ("if", "t.c:1:1: expected an expression, got 'if'"),
+        ("T", "t.c:1:1: unexpected type name 'T': expected expression"),
+        ("(static int)x", "t.c:1:2: expected expression"),
+        ("if", "t.c:1:1: expected expression"),
         ("(int __attribute__(x))y", "t.c:1:19: expected '((' after __attribute__, got '('"),
         ("(typeof x)y", "t.c:1:9: expected '(', got 'x'"),
-        ("(_Alignas(1, 2) int)x", "t.c:1:2: expected an expression, got '_Alignas'"),
-        ("(_Alignas(8))x", "t.c:1:2: expected an expression, got '_Alignas'"),
-        ("(_Alignas(8) int)x", "t.c:1:2: expected an expression, got '_Alignas'"),
-        ("(_Alignas(T) int)x", "t.c:1:2: expected an expression, got '_Alignas'"),
-        ("(int)(_Alignas(8))1", "t.c:1:7: expected an expression, got '_Alignas'"),
-        ("(int)(_Alignas)1", "t.c:1:7: expected an expression, got '_Alignas'"),
-        ("(_Alignas(8) int[])\{1\}", "t.c:1:2: expected an expression, got '_Alignas'"),
-        ("sizeof(_Alignas(8) int)", "t.c:1:8: expected an expression, got '_Alignas'"),
-        ("sizeof (_Alignas(8) int) + 1", "t.c:1:9: expected an expression, got '_Alignas'"),
-        ("sizeof(_Alignas(8))", "t.c:1:8: expected an expression, got '_Alignas'"),
-        ("_Alignof(_Alignas(8) int)", "t.c:1:10: expected an expression, got '_Alignas'"),
+        ("(_Alignas(1, 2) int)x", "t.c:1:2: expected expression"),
+        ("(_Alignas(8))x", "t.c:1:2: expected expression"),
+        ("(_Alignas(8) int)x", "t.c:1:2: expected expression"),
+        ("(_Alignas(T) int)x", "t.c:1:2: expected expression"),
+        ("(int)(_Alignas(8))1", "t.c:1:7: expected expression"),
+        ("(int)(_Alignas)1", "t.c:1:7: expected expression"),
+        ("(_Alignas(8) int[])\{1\}", "t.c:1:2: expected expression"),
+        ("sizeof(_Alignas(8) int)", "t.c:1:8: expected expression"),
+        ("sizeof (_Alignas(8) int) + 1", "t.c:1:9: expected expression"),
+        ("sizeof(_Alignas(8))", "t.c:1:8: expected expression"),
+        ("_Alignof(_Alignas(8) int)", "t.c:1:10: expected expression"),
         ("__builtin_offsetof(T, a[1 ... 2])", "t.c:1:27: expected ']'"),
         ("(T)\{1", "t.c:1:6: expected '\}', got end of input"),
         ("__builtin_types_compatible_p(int T)", "t.c:1:34: expected ')'"),
@@ -456,7 +457,7 @@ def test_deep_dump(t : T?) {
 def test_places(t : T?) {
     t |> equal(parsed("a +\n  b * c", true), "(binary@1:1 + (ident@1:1 a) (binary@2:3 * (ident@2:3 b) (ident@2:7 c)))")
     t |> equal(parsed("# 7 \"x.h\"\n  f(\n(T)1)", true), "(call@7:3 (ident@7:3 f) [(cast@8:1 (type_name@8:2 [(typedef_name@8:2 T)] -) (int@8:4 1))])")
-    t |> equal(parsed("# 7 \"x.h\"\na +"), "error: x.h:7:4: expected an expression, got end of input")
+    t |> equal(parsed("# 7 \"x.h\"\na +"), "error: x.h:7:4: expected expression")
     t |> equal(parsed("(x @)"), "error: t.c:1:4: expected ')'")
 }
 

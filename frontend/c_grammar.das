@@ -1023,7 +1023,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     }
     rule("array_head", "array_head qualifier") <| $(h : int4; q : CLrToken) : int4 {
         if (h.y == 5) {
-            c_lr_fail(p.lexer.cp, q.index, "expected an expression, got '{c_spelling(p.lexer.cp.unit, q.index)}'")
+            c_lr_fail(p.lexer.cp, q.index, "expected expression")
             bison_refuse(p, p.lexer.cp.err)
         }
         let l = c_lr_append(p.lexer.cp, h.zw, c_lr_node(p.lexer.cp, CNode.SPEC_KEYWORD, q.index, p.lexer.cp.unit.toks[q.index].kind))
@@ -1031,7 +1031,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     }
     rule("array_head", "array_head STATIC") <| $(h : int4; t : CLrToken) : int4 {
         if (h.y != 0) {
-            c_lr_fail(p.lexer.cp, t.index, "expected an expression, got 'static'")
+            c_lr_fail(p.lexer.cp, t.index, "expected expression")
             bison_refuse(p, p.lexer.cp.err)
         }
         return int4(h.x, h.z >= 0 ? 5 : 1, h.z, h.w)

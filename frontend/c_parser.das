@@ -414,6 +414,22 @@ def c_missing_rparen(p : CParser; t : int) : string {
     return "type name does not allow {word} to be specified"
 }
 
+//! The place and text of clang's error where an expression is missing at token `t`: a type name right after
+//! `sizeof`, `_Alignof` or `__alignof__` wants parentheses, at the end of the keyword (`c_missing_place`); a
+//! typedef name is `unexpected type name`; else `expected expression` at `t`.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
+def c_missing_expression(p : CParser; t : int) : string {
+    let k = p.unit.toks[t].kind
+    let before = t > 0 ? p.unit.toks[t - 1].kind : int(CTok.EOF)
+    if ((before == int(CTok.SIZEOF) || before == int(CTok.ALIGNOF) || before == int(CTok.GNU_ALIGNOF)) && k != int(CTok.ALIGNAS) && type_starts_at(p, t)) {
+        let word = before == int(CTok.SIZEOF) ? "sizeof" : before == int(CTok.ALIGNOF) ? "_Alignof" : "__alignof"
+        return "{c_missing_place(p.unit, t)}: expected parentheses around type name in {word} expression"
+    } elif (k == int(CTok.IDENTIFIER) && c_is_typedef(p, p.unit.toks[t].sym)) {
+        return "{c_where(p.unit, t)}: unexpected type name '{c_spelling(p.unit, t)}': expected expression"
+    }
+    return "{c_where(p.unit, t)}: expected expression"
+}
+
 // the constructs whose `;` clang takes with `ExpectAndConsumeSemi`, which reads a stray `)` or `]` before it
 let private SEMI_WORDS_CHECKED = fixed_array("after expression", "after top level declarator", "at end of declaration", "after '_Static_assert'")
 
@@ -1812,7 +1828,10 @@ def private primary(var p : CParser) : int {
     if (!empty(what)) {
         refuse(p, what)
     } else {
-        fail(p, "an expression", "expected expression")
+        if (!p.failed) {
+            failure(p, p.pos, c_missing_expression(p, p.pos))
+        }
+        p.pos = p.last
     }
     return -1
 }

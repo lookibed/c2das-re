@@ -231,12 +231,12 @@ terminal.
 ## Wording a refused token {#c-lr-errors}
 
 The hook words the RD parser's `expected <what>, got <token>` at the refused token from the expected set: an
-expression when it holds `IDENTIFIER` and `INT_CONSTANT`, a label name after `goto` and `')'` when it holds
-`IDENTIFIER` and `)` (a declarator after a `*`); when it holds `IDENTIFIER` alone of those, a parameter name in an
-identifier list, `identifier` in an asm goto's label list, a declarator when `(` and `*` are expected too, else a
-member name; a type name when it holds `INT` (every type keyword is its own terminal) and none of `)`, `,`, `;`,
-`'{' after a parenthesised type name` when `LBRACE` is all it holds, `';'` when it holds `;` - clang's missing `;`,
-its words those of the innermost kernel item on the parse stack that waits for a `;`, a statement or a block item
+expression (`c_missing_expression`) when it holds `IDENTIFIER` and `INT_CONSTANT`, a label name after `goto` and `')'`
+when it holds `IDENTIFIER` and `)` (a declarator after a `*`); when it holds `IDENTIFIER` alone of those, a parameter
+name in an identifier list, `identifier` in an asm goto's label list, a declarator when `(` and `*` are expected too,
+else a member name; a type name when it holds `INT` (every type keyword is its own terminal) and none of `)`, `,`,
+`;`, `'{' after a parenthesised type name` when `LBRACE` is all it holds, `';'` when it holds `;` - clang's missing
+`;`, its words those of the innermost kernel item on the parse stack that waits for a `;`, a statement or a block item
 (`semi_words`, `ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi`) -, a string literal or `'('` when that is all it holds,
 else the first closer it holds of `:` (a `case` or `default` label's clang's missing `:`, `label_words`), `]`
 (`expected ']'`), `}`, `)` (clang's `c_missing_rparen`), `=` (where no compound assignment operator is expected), `,`

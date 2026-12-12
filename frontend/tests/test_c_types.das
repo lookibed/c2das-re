@@ -1287,7 +1287,7 @@ def test_attribute_binding(t : T?) {
             "typedef struct \{ char c[3]; \} T; void f(int T, int a __attribute__((aligned(sizeof(T)))));"]) {
         t |> success(!starts_with(types_of(text), "error") && !starts_with(types_of(text), "parse error"), text)
     }
-    t |> equal(types_of("typedef int T ; void f ( void ) \{ int T __attribute__((aligned(sizeof T))) ; \}"), "parse error: t.c:1:71: expected an expression, got 'T'", "clang 1:70: expected parentheses around type name in sizeof expression")
+    t |> equal(types_of("typedef int T ; void f ( void ) \{ int T __attribute__((aligned(sizeof T))) ; \}"), "parse error: t.c:1:70: expected parentheses around type name in sizeof expression", "clang 1:70: expected parentheses around type name in sizeof expression")
 }
 
 [test(description = "a name no declaration in scope binds, outside a call's callee, is clang's undeclared identifier at it wherever it stands: an initializer, a statement expression, an array size, sizeof, an assignment, an enumerator, a case value, a static assertion")]

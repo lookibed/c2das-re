@@ -128,7 +128,7 @@ def test_specifiers(t : T?) {
         t |> equal(decls("_Alignas(volatile) int q;"), "error: t.c:1:18: expected a type")
         t |> equal(decls("void f(register x, int y);"), "error: t.c:1:17: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
         // a syntax error inside the declarator comes first
-        t |> equal(decls("static x[+];"), "error: t.c:1:11: expected an expression, got ']'")
+        t |> equal(decls("static x[+];"), "error: t.c:1:11: expected expression")
         t |> equal(decls("static (x ++;"), "error: t.c:1:11: expected ')'")
         t |> equal(decls("x;"), "error: t.c:1:1: expected a declaration, got 'x'")
         t |> equal(decls("int int x;"), "error: t.c:1:5: expected a type specifier that combines with those before it, got 'int'")
@@ -139,8 +139,8 @@ def test_specifiers(t : T?) {
 def test_alignas_in_type_names(t : T?) {
     t |> equal(decls("_Atomic(_Alignas(8) int) f; typeof(const _Alignas(8) int) o; _Alignas(const _Alignas(8) int) int x;"),
                "(decl 0 [(atomic_type (type_name [(alignas_expr (int 8)) (spec int)] -))] [(init_decl (d_name f) - -)]) (decl 0 [(typeof_type (type_name [(spec const) (alignas_expr (int 8)) (spec int)] -))] [(init_decl (d_name o) - -)]) (decl 0 [(alignas_type (type_name [(spec const) (alignas_expr (int 8)) (spec int)] -)) (spec int)] [(init_decl (d_name x) - -)])")
-    t |> equal(decls("typeof(_Alignas(8) int) e;"), "error: t.c:1:8: expected an expression, got '_Alignas'")
-    t |> equal(decls("_Alignas(_Alignas(8) int) int l;"), "error: t.c:1:10: expected an expression, got '_Alignas'")
+    t |> equal(decls("typeof(_Alignas(8) int) e;"), "error: t.c:1:8: expected expression")
+    t |> equal(decls("_Alignas(_Alignas(8) int) int l;"), "error: t.c:1:10: expected expression")
 }
 
 [test(description = "named declarators: pointers with qualifiers, arrays of every form, prototypes with named and abstract parameters, `...` and `(void)`, parenthesised declarators, an asm label and attributes after a declarator or a parameter")]
@@ -182,7 +182,7 @@ def test_declarations(t : T?) {
                "(decl 0 [(typedef_name T)] [(init_decl (d_name s) (init_list [(init [(field x)] (int 1)) (init [(field y)] (init_list [(init [] (int 2))]))]) -)])")
     t |> equal(decls("T s = \{ x: 1, y : \{ 2 \} \};"),
                "(decl 0 [(typedef_name T)] [(init_decl (d_name s) (init_list [(init [(field x)] (int 1)) (init [(field y)] (init_list [(init [] (int 2))]))]) -)])")
-    t |> equal(decls("T s = \{ x: \};"), "error: t.c:1:12: expected an expression, got '}'")
+    t |> equal(decls("T s = \{ x: \};"), "error: t.c:1:12: expected expression")
     t |> equal(decls("int x = 1, y = x + 1;"), "(decl 0 [(spec int)] [(init_decl (d_name x) (int 1) -) (init_decl (d_name y) (binary + (ident x) (int 1)) -)])")
     t |> equal(decls("int;"), "(decl 0 [(spec int)] [])")
     t |> equal(decls("_Static_assert(sizeof(int) == 4, \"int\");"), "(static_assert (binary == (sizeof_type (type_name [(spec int)] -)) (int 4)) (string \"int\"))")
@@ -287,8 +287,8 @@ let private MALFORMED_ROWS = fixed_array(
     ("int x", "t.c:1:6: expected ';' at end of declaration"),
     ("int x y;", "t.c:1:6: expected ';' at end of declaration"),
     ("int = 3;", "t.c:1:5: expected a declarator, got '='"),
-    ("int x = ;", "t.c:1:9: expected an expression, got ';'"),
-    ("int x = \{1,", "t.c:1:12: expected an expression, got end of input"),
+    ("int x = ;", "t.c:1:9: expected expression"),
+    ("int x = \{1,", "t.c:1:12: expected expression"),
     ("int (x;", "t.c:1:7: expected ')'"),
     ("int *;", "t.c:1:6: expected a declarator, got ';'"),
     ("int x[3;", "t.c:1:8: expected ']'"),
@@ -456,7 +456,7 @@ def test_declarator_contexts(t : T?) {
     }
     t |> equal(decls("void g(int (a)[const 3]);"), "(decl 0 [(spec void)] [(init_decl (d_function 0 (d_name g) [(param [(spec int)] (d_array 0 (d_paren (d_name a) []) (int 3) [(spec const)]))]) - -)])")
     let cases = fixed_array(
-        ("void f(int a[static const static 3]);", "t.c:1:27: expected an expression, got 'static'"),
+        ("void f(int a[static const static 3]);", "t.c:1:27: expected expression"),
         ("void f(int a[static]);", "t.c:1:14: 'static' may not be used without an array size"),
         ("void f(int a[static *]);", "t.c:1:14: 'static' may not be used with an unspecified variable length array size"),
         ("void f(int a[const static]);", "t.c:1:20: 'static' may not be used without an array size"),
@@ -466,7 +466,7 @@ def test_declarator_contexts(t : T?) {
         ("void f(int a[3][const 3]);", "t.c:1:16: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"),
         ("void f(int (*a)[const 3]);", "t.c:1:16: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"),
         // clang 22.1.8 reads a parameter's attributes before it checks the declarator's arrays
-        ("void f(int a[3][const 3] __attribute__((aligned(4 +))));", "t.c:1:52: expected an expression, got ')'"),
+        ("void f(int a[3][const 3] __attribute__((aligned(4 +))));", "t.c:1:52: expected expression"),
         ("void f(int a[3][const 3] __attribute__((aligned(4))));", "t.c:1:16: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"),
         // clang refuses, probe: r126 d1-d4 (clang 22.1.8 -fsyntax-only)
         ("int a[*];", "t.c:1:6: star modifier used outside of function prototype"),

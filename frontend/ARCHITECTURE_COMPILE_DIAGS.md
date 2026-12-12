@@ -170,3 +170,8 @@ storage class to be specified` (or `function specifier`) there instead, and a `;
 stays `unexpected ';' before ')'`. A missing `]` is clang's `expected ']'` at the token. The `,` of `_Static_assert`, `__builtin_offsetof` and `__builtin_va_arg` is
 `expected ','` where clang places a missing token, and that of `__builtin_types_compatible_p` clang's
 missing `)` at the token; the LR grammar's hook finds the builtin on the parse stack (`builtin_comma`).
+
+A missing expression is clang's `expected expression` at the token (`c_missing_expression`), a typedef
+name there `unexpected type name 'T': expected expression`, and a type name right after `sizeof`,
+`_Alignof` or `__alignof__` `expected parentheses around type name in sizeof expression` (`_Alignof`,
+`__alignof`) where clang places a missing token.
