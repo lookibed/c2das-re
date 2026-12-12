@@ -427,7 +427,18 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("void f(int T) \{ \} typedef int T;\n", "S30-b14 accepted", ""),
     ("void f(int T) \{ void g(int T); \}\n", "S30-b15 accepted", ""),
     ("typedef int T; void f(T x) \{ int T; \}\n", "S30-b16 accepted", ""),
-    ("void f(enum \{ A \} x) \{ int y = A; \}\n", "S30-b17 accepted", ""))
+    ("void f(enum \{ A \} x) \{ int y = A; \}\n", "S30-b17 accepted", ""),
+    ("struct S \{ const : 3; int y; \};\n", "S30-m1 1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ int x; const : 3, y : 2; \};\n", "S30-m2 1:25: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:25: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ volatile : 1; \};\n", "S30-m3 1:21: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:21: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ const __attribute__((packed)) : 3; \};\n", "S30-m4 1:42: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:42: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ const : 3 __attribute__((aligned(4))); \};\n", "S30-m5 1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ const x : 3, : 2; \};\n", "S30-m6 1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ __extension__ const : 3; \};\n", "S30-m7 1:32: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:32: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ const : 3 \};\n", "S30-m8 1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ _Atomic : 3; \};\n", "S30-m9 1:20: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:20: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("void f(void) \{ struct S \{ const : 3; \} s; \}\n", "S30-m10 1:33: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:33: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ int : 3; int y; \};\n", "S30-m11 accepted", ""))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -436,7 +447,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)

@@ -818,7 +818,7 @@ def private member_declarations(var p : CParser) : int {
             break if (identifier_list_refused(p, d))
             let width = accept(p, CTok.COLON) ? c_constant_expression(p) : -1
             c_append(p.ast, attrs, attributes(p))
-            break if (d >= 0 && implicit_int(p, d, typed, false, first))
+            break if (!typed && untyped_member(p, d, member_at))
             c_append(p.ast, members, node(p, CNode.MEMBER_DECLARATOR, member_at, 0, d, width, attrs.head))
             first = false
             more = accept(p, CTok.COMMA) && !closes_at_end(p, CTok.SEMI)
@@ -2162,6 +2162,17 @@ def private implicit_int(var p : CParser; d : int; typed, file, first : bool) : 
     return false if (typed || p.failed || (file && first && typed_order(p, d)))
     let name_at = c_declarator_name_tok(p.ast, d)
     failure(p, name_at, "{c_where(p.unit, name_at)}: {IMPLICIT_INT}")
+    p.pos = p.last
+    return true
+}
+
+// true past clang's implicit-int error at member declarator `d`, whose declaration's specifiers hold no type
+// specifier, read with its width and attributes: at its name, at the `:` from token `colon` of an unnamed bit-field
+[cold_path]
+def private untyped_member(var p : CParser; d, colon : int) : bool {
+    return implicit_int(p, d, false, false, false) if (d >= 0)
+    return false if (p.failed)
+    failure(p, colon, "{c_where(p.unit, colon)}: {IMPLICIT_INT}")
     p.pos = p.last
     return true
 }

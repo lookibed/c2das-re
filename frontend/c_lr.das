@@ -3573,14 +3573,21 @@ def private untyped_typed_order(lx : CLrLexer) : bool {
     return false
 }
 
-//! The member declarator whose start is `h` (`mhead`: start, declarator, width) checked in a member
-//! declaration whose specifiers hold no type specifier (`untyped_mhead`): -1 with clang's implicit-int error
-//! at its name when it is the declaration's first, whose name the grammar recorded (`c_lr_untyped_name`).
-def c_lr_untyped_member(var lx : CLrLexer; d : int) : bool {
-    return true if (d < 0 || !c_lr_untyped_decl(lx) || lx.untyped_name < 0)
-    let at = c_declarator_name_tok(lx.cp.ast, d)
+//! The member declarator `h` (`mhead`: start, declarator, width) checked in a member declaration whose
+//! specifiers hold no type specifier (`untyped_mhead`): false with clang's implicit-int error at its name when it
+//! is the declaration's first, whose name the grammar recorded (`c_lr_untyped_name`), or at the `:` of an unnamed
+//! bit-field, which no named declarator comes before.
+def c_lr_untyped_member(var lx : CLrLexer; h : int3) : bool {
+    return true if (!c_lr_untyped_decl(lx))
+    if (h.y < 0) {
+        c_lr_fail(lx.cp, h.x, IMPLICIT_INT)
+        c_lr_cut_at_held(lx)
+        return false
+    }
+    return true if (lx.untyped_name < 0)
+    let at = c_declarator_name_tok(lx.cp.ast, h.y)
     return true if (at != lx.cp.ast.nodes[lx.untyped_name].tok)
-    c_lr_implicit_int(lx, d)
+    c_lr_implicit_int(lx, h.y)
     return false
 }
 

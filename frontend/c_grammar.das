@@ -836,14 +836,14 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     }
     rule("mdecl", "mhead") <| $(h : int3) : int {
         let n = c_lr_member(p.lexer.cp, h.x, h.y, h.z, int2(-1, -1))
-        if (n < 0 || !c_lr_untyped_member(p.lexer, h.y)) {
+        if (n < 0 || !c_lr_untyped_member(p.lexer, h)) {
             bison_refuse(p, p.lexer.cp.err)
         }
         return n
     }
     rule("mdecl", "mhead attrs") <| $(h : int3; a : int2) : int {
         let n = c_lr_member(p.lexer.cp, h.x, h.y, h.z, a)
-        if (n < 0 || !c_lr_untyped_member(p.lexer, h.y)) {
+        if (n < 0 || !c_lr_untyped_member(p.lexer, h)) {
             bison_refuse(p, p.lexer.cp.err)
         }
         return n

@@ -122,7 +122,7 @@ each integer set with GNU's `_Complex` too; `float` with `_Complex`; `long`, `do
 error at its token, `expected a type specifier that combines with those before it` (`(int int)`,
 `(short double)`, `(T int)`, `(int struct S)`, `(_Complex _Bool)`). `_Complex` alone stays, as
 clang takes it for `_Complex double`. With no type specifier a list reads on as clang's: `static x ++` is `unknown
-type name`, else implicit `int` is an error at the name once the declarator is complete, where an abstract one would
+type name`, else implicit `int` is an error at the name once the declarator is complete (an unnamed bit-field's at its `:`), where an abstract one would
 hold it (`c_declarator_place`; `expected a type` past the list in `_Atomic(`, `_Alignas(` and the builtins), a
 file-scope function keeps a typed one's order, and `const;` declares nothing. No combination check is left for types.
 
