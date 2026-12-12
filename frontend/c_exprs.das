@@ -9,6 +9,7 @@ require c_floats public
 require c_types public
 require c_records public
 require c_macros public
+require c_diag_state
 
 //! The expressions of a unit as Dumper A writes them (`ARCHITECTURE_EXPRS.md`): each parser
 //! expression a C-IR expression node whose `t` is its pool type, with every conversion clang makes
@@ -1967,6 +1968,20 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     return x
 }
 
+// whether token kind `k` is a relational operator: `<`, `>`, `<=` or `>=`
+def private is_relational(k : int) : bool => k == '<' || k == '>' || k == int(CTok.LE) || k == int(CTok.GE)
+
+// whether binary node `node` is a relational comparison whose left operand is one, unparenthesized,
+// where `-Wparentheses` is an error: clang's error at the outer operator (a macro body's at the
+// macro's use), with the error set
+[arch(at="ARCHITECTURE_CLANG_ERRORS.md#c-exprs-chained")]
+def private chained_comparison(var r : CIr; p : CParser; node : CNodeRec) : bool {
+    let left = p.ast.nodes[node.a]
+    return false if (!is_relational(node.op) || left.kind != CNode.BINARY || !is_relational(left.op))
+    let words = "chained comparison 'X {c_kind_name(left.op)} Y {c_kind_name(node.op)} Z'"
+    return c_clang_warning_error(r, p.unit, "parentheses", node.c, "{words} does not behave the same as a mathematical expression")
+}
+
 // an operator node `node` (unary, postfix, binary, assignment, conditional) typed, its operands first
 def private operator_expr(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? {
     let kind = node.kind
@@ -1986,6 +2001,11 @@ def private operator_expr(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
     var a = c_expr(r, p, node.a)
     var b = a == null ? null : c_expr(r, p, node.b)
     return null if (b == null)
+    if (kind == CNode.BINARY && chained_comparison(r, p, node)) {
+        delete_expr(a)
+        delete_expr(b)
+        return null
+    }
     if (kind == CNode.ASSIGN) {
         return assignment(r, p, node.op, a, b, node.tok)
     } elif (node.op != ',') {
