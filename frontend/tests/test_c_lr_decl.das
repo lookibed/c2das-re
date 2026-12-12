@@ -760,7 +760,8 @@ def private clang_rows(t : T?; rows) {
 }
 
 // a `_Static_assert` whose condition is followed by neither `,` nor `)`: clang's `expected ','` where clang places the
-// missing `,`, at the end of input of a whole unit too (a prefix's end closes the `)`)
+// missing `,`, at the end of input of a whole unit too (a prefix's end closes the `)`), and after a condition whose type
+// name ends in an empty parameter list, which closes its undecided `(`
 let private STATIC_ASSERT_ROWS = fixed_array(
     ("_Static_assert(1;);", "1:17: expected ','", "error: t.c:1:17: expected ','"),
     ("_Static_assert(1;", "1:17: expected ','", "error: t.c:1:17: expected ','"),
@@ -774,9 +775,12 @@ let private STATIC_ASSERT_ROWS = fixed_array(
     ("struct S \{ _Static_assert(1", "1:28: expected ','", "error: t.c:1:28: expected ','"),
     ("_Static_assert(1,", "1:18: expected string literal for diagnostic message in static_assert", "error: t.c:1:18: expected a string literal, got end of input"),
     ("_Static_assert(1, \"m\"", "1:22: expected ')'", "error: t.c:1:22: expected ')'"),
-    ("_Static_assert(", "1:16: expected expression", "error: t.c:1:16: expected expression"))
+    ("_Static_assert(", "1:16: expected expression", "error: t.c:1:16: expected expression"),
+    ("_Static_assert(sizeof(int ()) @);", "1:30: expected ','", "error: t.c:1:30: expected ','"),
+    ("_Static_assert(sizeof(int ()) ;);", "1:30: expected ','", "error: t.c:1:30: expected ','"),
+    ("_Static_assert(sizeof(int ());", "1:30: expected ','", "error: t.c:1:30: expected ','"))
 
-[test(description = "a `_Static_assert` whose condition is followed by neither `,` nor `)`, the end of a whole unit's input included, is clang's `expected ','`: both parsers' answer, each row with clang's")]
+[test(description = "a `_Static_assert` whose condition is followed by neither `,` nor `)`, the end of a whole unit's input included and a condition whose type name ends in an empty parameter list, is clang's `expected ','`: both parsers' answer, each row with clang's")]
 def test_lr_decl_static_assert_rows(t : T?) {
     clang_rows(t, STATIC_ASSERT_ROWS)
 }
