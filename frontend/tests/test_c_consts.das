@@ -510,7 +510,7 @@ def test_infinite_nan_constants(t : T?) {
     t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double p = 1e308 * 10;"), "t__p:double={infinity("double")}")
 }
 
-[test(description = "a floating operation clang folds to a NaN from operands that are none - 0/0, inf - inf, 0 * inf - is clang's positive NaN and das's run-time one on x86-64 negative, so it is handed on negated: every such operation where clang's code generation folds (the default environment, FE_TONEAREST, FE_DYNAMIC), and under a directed rounding, FENV_ACCESS or trapping exceptions only in an initializer clang's evaluator folds (a static's, an automatic const's), the rest computed at run time natively too; a NaN operand's sign is carried as both carry it (clang 22.1.8 -O0 native: probes c4fix p2/ctx.c, p2/acc.c, close1/nan3.c, g1b/nan2.c)")]
+[test(description = "a floating operation clang folds to a NaN from operands that are none - 0/0, inf - inf, 0 * inf - is clang's positive NaN and das's run-time one on x86-64 negative, so it is handed on negated: every such operation where clang's code generation folds (the default environment, FE_TONEAREST, FE_DYNAMIC), and under a directed rounding, FENV_ACCESS or trapping exceptions only in an initializer clang's evaluator folds (a static's) and in a direct read of an automatic const, whose storage computes at run time, the rest computed at run time natively too; a NaN operand's sign is carried as both carry it (clang 22.1.8 -O0 -w -funsigned-char native: probes c4fix p2/ctx.c, p2/acc.c, close1/nan3.c, g1b/nan2.c; row274 m1.c-m6.c, one per pragma mode below: direct read `direct 7ff8000000000000`, read through a pointer `ptr fff8000000000000`)")]
 def test_nan_signs(t : T?) {
     let n = negated(NAN0)
     t |> equal(consts_of("double f(void) \{ double a = 0.0 / 0.0; const double c = 0.0 / 0.0; static double s = 0.0 / 0.0; return a; \}", decls = true),
@@ -533,7 +533,8 @@ def test_nan_signs(t : T?) {
                "t__c:double={n} ; t__d:double={n}")
     for (mode in ["STDC FENV_ROUND FE_UPWARD", "STDC FENV_ACCESS ON\n#pragma clang fp exceptions(ignore)", "STDC FENV_ACCESS ON", "clang fp exceptions(strict)", "clang fp exceptions(maytrap)", "float_control(except, on)"]) {
         t |> equal(consts_of("double f(void) \{\n#pragma {mode}\n double a = 0.0 / 0.0; const double c = 0.0 / 0.0; static double s = 0.0 / 0.0; return 0.0 / 0.0; \}", decls = true),
-                   "f_s:double={n} ; decl a={NAN0} ; decl c={n} ; return {NAN0}", mode)
+                   "f_s:double={n} ; decl a={NAN0} ; decl c={NAN0} ; return {NAN0}", mode)
+        t |> equal(consts_of("double f(void) \{\n#pragma {mode}\n const double c = 0.0 / 0.0; return c; \}", decls = true), "decl c={NAN0} ; return {n}", mode)
     }
 }
 
