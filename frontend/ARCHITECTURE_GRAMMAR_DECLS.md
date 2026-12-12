@@ -44,7 +44,8 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   after a complete declarator is refused, `c_lr_on_error` raises it first, at the name the `ndirect` name action
   recorded (`c_lr_untyped_name`) - except after a file-scope function declarator, which keeps a typed one's
   order (`untyped_typed_order`). An identifier right after the list that no declarator continues
-  (`continues_declarator`) is clang's `unknown type name` at it (`specs_end`). A member declaration reads the
+  (`continues_declarator`) is clang's `unknown type name` at it (`specs_end`); in a block item whose specifiers are
+  attributes alone, a name bound as an ordinary identifier is `expected identifier or '('` at it (`attributed_name`). A member declaration reads the
   same way: `untyped_mhead` (the same precedence), the error in the `mdecl` actions at its first member's name,
   or at the `:` of an unnamed bit-field before any (`c_lr_untyped_member`), and a width's `:` continues a member's name (`continues_member`).
   A parameter's: `untyped_phead` / `untyped_phead_na`, whose `param` rules raise it in `c_lr_untyped_param`

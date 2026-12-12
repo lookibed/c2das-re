@@ -1192,6 +1192,16 @@ def private missing_param_at(lx : CLrLexer; t : int) : bool {
     return top.kind == CLrNest.PARAMS && top.attrs && !top.specs && past_attributes(lx, c_lr_pack_end(lx.cp, top.at)) == t
 }
 
+// the declaration bracket `last`, whose specifiers are attributes alone, is a block item's that starts with them, and
+// identifier `t` is bound as an ordinary name: the RD parser's `attributed_name`
+[cold_path]
+def private attributed_name(lx : CLrLexer; last, t : int) : bool {
+    let b = lx.nest[last]
+    let sym = lx.cp.unit.toks[t].sym
+    return (b.kind == CLrNest.DECL && !b.file && !b.member && !b.old_style && !b.for_init && kind_at(lx, b.at) == int(CTok.ATTRIBUTE)
+        && sym >= 0 && sym < length(lx.cp.scopes.binding) && lx.cp.scopes.binding[sym] == CBinding.ORDINARY)
+}
+
 //! the specifiers of the top bracket ended at token `t` of kind `k`: -3 with its declarator part begun, or -1
 //! past the RD parser's error there - whether a type specifier stands before `t` is read only where an error
 //! depends on it
@@ -1201,6 +1211,9 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
         let lead = lead_token(lx, k)
         return lead if (lead != -2)
         return k == int(CTok.UNKNOWN) || k == int(CTok.EOF) ? k : k + UNKNOWN_KIND
+    } elif (!lx.nest[last].specs && k == int(CTok.IDENTIFIER) && decl && attributed_name(lx, last, t)) {
+        stop_at(lx, t, "expected identifier or '('", false)
+        return -1
     } elif (k == int(CTok.IDENTIFIER) && lx.nest[last].member && !continues_member(kind_at(lx, t + 1)) && !list_typed(lx, last, t)) {
         stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
         return -1

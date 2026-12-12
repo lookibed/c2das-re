@@ -462,7 +462,32 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("typedef int f; int f(a) int a; __extension__ \{ return a; \}\n", "S30-o10 1:32: expected function body after function declarator", "error: t.c:1:32: expected function body after function declarator"),
     ("typedef int f; int f(a) int a[*]; \{ return 0; \}\n", "S30-o11 1:30: star modifier used outside of function prototype", "error: t.c:1:30: star modifier used outside of function prototype"),
     ("typedef int f; int f(a) int a, a; \{ return 0; \}\n", "S30-o12 1:32: redefinition of parameter 'a'", "error: t.c:1:32: expected a parameter declared once, got 'a'"),
-    ("typedef int f; int f(a) int a; int a; \{ return 0; \}\n", "S30-o13 1:36: redefinition of parameter 'a'", "error: t.c:1:36: expected a parameter declared once, got 'a'"))
+    ("typedef int f; int f(a) int a; int a; \{ return 0; \}\n", "S30-o13 1:36: redefinition of parameter 'a'", "error: t.c:1:36: expected a parameter declared once, got 'a'"),
+    ("int x; void f(void)\{ __attribute__((unused)) x = 1; \}\n", "S30-a1 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
+    ("void f(void)\{ int x; __attribute__((unused)) x y; \}\n", "S30-a2 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
+    ("int x; void f(void)\{ __attribute__((unused)) x; \}\n", "S30-a3 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
+    ("int x; void f(void)\{ __attribute__((unused)) x[2]; \}\n", "S30-a4 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
+    ("int x; void f(void)\{ __attribute__((unused)) x, y; \}\n", "S30-a5 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
+    ("void f(void)\{ enum \{ E \}; __attribute__((unused)) E = 1; \}\n", "S30-a6 1:51: expected identifier or '('", "error: t.c:1:51: expected identifier or '('"),
+    ("int x; void f(void)\{ __attribute__((unused)) x(1); \}\n", "S30-a7 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
+    ("int x; void f(void)\{ __attribute__((unused)) x @; \}\n", "S30-a8 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
+    ("int x; void f(int x)\{ __attribute__((unused)) x = 1; \}\n", "S30-a9 1:47: expected identifier or '('", "error: t.c:1:47: expected identifier or '('"),
+    ("int x; void f(void)\{ (void)(\{ __attribute__((unused)) x = 1; 0; \}); \}\n", "S30-a10 1:55: expected identifier or '('", "error: t.c:1:55: expected identifier or '('"),
+    ("int x; void f(int a)\{ switch (a) \{ case 1: __attribute__((unused)) x = 1; \} \}\n", "S30-a11 1:68: expected identifier or '('", "error: t.c:1:68: expected identifier or '('"),
+    ("int x; void f(void)\{ __attribute__((unused)) __attribute__((cold)) x = 1; \}\n", "S30-a12 1:68: expected identifier or '('", "error: t.c:1:68: expected identifier or '('"),
+    ("int x(void); void f(void)\{ __attribute__((unused)) x(); \}\n", "S30-a13 1:52: expected identifier or '('", "error: t.c:1:52: expected identifier or '('"),
+    ("int x; void f(void)\{ \{ __attribute__((unused)) x = 1; \} \}\n", "S30-a14 1:48: expected identifier or '('", "error: t.c:1:48: expected identifier or '('"),
+    ("int x; void f(void)\{ __attribute__((unused)) x; int y; \}\n", "S30-a15 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
+    ("int x; void f(void)\{ __attribute__((x)) x++; \}\n", "S30-a16 1:41: expected identifier or '('", "error: t.c:1:41: expected identifier or '('"),
+    ("void f(void)\{ __attribute__((unused)) x++; \}\n", "S30-a17 1:39: unknown type name 'x'", "error: t.c:1:39: unknown type name 'x'"),
+    ("void f(void)\{ __attribute__((unused)) x = 1; \}\n", "S30-a18 1:39: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:39: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int x; void f(void)\{ __extension__ __attribute__((unused)) x = 1; \}\n", "S30-a19 1:60: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:60: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int x; void f(void)\{ for (__attribute__((unused)) x = 1;;) break; \}\n", "S30-a20 1:51: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:51: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int x; void f(void)\{ L: __attribute__((unused)) x = 1; \}\n", "S30-a21 accepted", ""),
+    ("int x; void f(void)\{ __attribute__((unused)) const x = 1; \}\n", "S30-a22 1:52: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:52: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int x; __attribute__((unused)) x y;\n", "S30-a23 1:32: unknown type name 'x'", "error: t.c:1:32: unknown type name 'x'"),
+    ("int x; void g(__attribute__((unused)) x y);\n", "S30-a24 1:39: unknown type name 'x'", "error: t.c:1:39: unknown type name 'x'"),
+    ("int x; struct S \{ __attribute__((packed)) x y; \};\n", "S30-a25 1:43: unknown type name 'x'", "error: t.c:1:43: unknown type name 'x'"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -471,7 +496,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a definition's redefinition beside a parameter's `[*]` and an old-style declaration list's errors, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a definition's redefinition beside a parameter's `[*]` and an old-style declaration list's errors, a block item of attributes alone before an ordinary name and its look-alikes elsewhere, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)

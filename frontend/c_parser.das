@@ -2141,7 +2141,7 @@ def private untyped_start(var p : CParser; at : int; typed : bool; place : CPlac
         return false
     } elif (typed) {
         return true
-    } elif (kind(p) == int(CTok.UNKNOWN)) {
+    } elif (kind(p) == int(CTok.UNKNOWN) || (place == CPlace.BLOCK && kind(p) == int(CTok.IDENTIFIER) && attributed_name(p, at))) {
         stop(p, "expected identifier or '('")
         return false
     } elif (kind(p) == int(CTok.IDENTIFIER) && !continues_declarator(kind_at(p, 1))) {
@@ -2149,6 +2149,15 @@ def private untyped_start(var p : CParser; at : int; typed : bool; place : CPlac
         return false
     }
     return true
+}
+
+// a block item's specifier list from token `at` to the cursor is attributes alone, no `__extension__` before it, and
+// the identifier at the cursor is bound as an ordinary name: clang reads the item as a statement the attributes
+// cannot start and refuses the name
+[cold_path]
+def private attributed_name(p : CParser; at : int) : bool {
+    return (at > 0 && p.unit.toks[at - 1].kind != int(CTok.EXTENSION) && past_attributes(p, at) == p.pos
+        && sym(p) < length(p.scopes.binding) && p.scopes.binding[sym(p)] == CBinding.ORDINARY)
 }
 
 // true past clang's error after an old-style declaration's specifiers from token `at`, with no type specifier
@@ -2844,20 +2853,26 @@ def private declaration_starts(p : CParser) : bool {
     }
     let k = p.unit.toks[t].kind
     if (k == int(CTok.ATTRIBUTE)) {
-        while (t < p.last && p.unit.toks[t].kind == int(CTok.ATTRIBUTE)) {
-            t++
-            var depth = 0
-            while (t < p.last) {
-                let a = p.unit.toks[t].kind
-                t++
-                depth += a == int(CTok.LPAREN) ? 1 : a == int(CTok.RPAREN) ? -1 : 0
-                break if (depth == 0)
-            }
-        }
-        return p.unit.toks[t].kind != int(CTok.SEMI) || p.unit.toks[p.pos].kind == int(CTok.EXTENSION)
+        return p.unit.toks[past_attributes(p, t)].kind != int(CTok.SEMI) || p.unit.toks[p.pos].kind == int(CTok.EXTENSION)
     }
     return ((k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)) || k == int(CTok.STATIC_ASSERT)
         || (type_starts_at(p, t) && !(k == int(CTok.IDENTIFIER) && p.unit.toks[min(t + 1, p.last)].kind == int(CTok.COLON))))
+}
+
+// the token past the `__attribute__((...))`s from token `t`
+def private past_attributes(p : CParser; t : int) : int {
+    var at = t
+    while (at < p.last && p.unit.toks[at].kind == int(CTok.ATTRIBUTE)) {
+        at++
+        var depth = 0
+        while (at < p.last) {
+            let a = p.unit.toks[at].kind
+            at++
+            depth += a == int(CTok.LPAREN) ? 1 : a == int(CTok.RPAREN) ? -1 : 0
+            break if (depth == 0)
+        }
+    }
+    return at
 }
 
 //! a compound statement at its `{` (C11 6.8.2): a scope and a nesting level, declarations and
