@@ -49,7 +49,7 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
 - The same `{` anywhere but an external declaration is the nested-definition refusal; any other
   declarator before `{` is `expected ';'` at it.
 - An old-style list: `old_style_due` marks the token after an external declaration's first
-  declarator whose identifier list closed right before it - any token but `;`, `,`, `=`, `{`, an asm
+  declarator whose identifier list closed right before it, no group of the declarator left open (`group_open`) - any token but `;`, `,`, `=`, `{`, an asm
   label, an attribute, a suffix or a bad byte - as the list's first (`kr_at`), scanned before the
   declarator reduces. A token the list takes (a specifier word, a typedef name) is
   handed on as its word class or itself under the file declaration's bracket, and the `decl_head`
@@ -73,11 +73,13 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   actions read it for the identifier list each declarator types and the body's check; the `decl_head` action gives clang's identifier-list error when the declarator is no definition. Each list declarator types its name in the identifier list once
   (`old_style_declarator`) and binds it in the parameter scope; its array checks are a parameter's
   (`c_lr_dtor_context`). An asm label or `=` after a list declarator is a kind no terminal has
-  (`declarator_token`), refused before the declarator reduces, so `c_lr_on_error` checks the name first
-  (`old_style_param_due`, the name `c_lr_untyped_name` keeps in `kr_name`): clang wants the `;` at it once the
-  name is checked and never reads the label. Where the end of input follows such a name, the grammar refuses the end before the
-  declarator reduces, so `c_lr_on_error` makes the same check first (`old_style_name_at_end`), the error at the
-  name; `c_lr_error_token` places either error at the name through `kr_name`. The list's first declaration follows the grammar's empty `kr_start`, reduced with its first token held:
+  (`declarator_token`); it, any other token the grammar refuses right after a list declarator, and the end of input
+  outside a prefix are refused before the declarator reduces, while the RD parser makes the declarator's checks before
+  it wants the `;`. So where the declarator is complete - its name read (`kr_name`, which `c_lr_untyped_name` keeps), no
+  group open, a `;` expected (`old_style_declarator_ended`) - `c_lr_on_error` answers the refused token as that `;`:
+  the declarator reduces, its actions make the checks (the array checks, the refused word, the name typed in the
+  identifier list once), and once they pass `old_style_declarator_refused` gives the RD parser's missing `;` at the held
+  token; clang never reads the label. The list's first declaration follows the grammar's empty `kr_start`, reduced with its first token held:
   after a declarator that opened no identifier list (`kr_f`, `idlist_at`) a typedef name there starts no list,
   refused as the RD parser's missing `;` (`c_lr_kr_start`, `ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi`). With the list's last `;` scanned, the scan hands a `{` on as itself and a bad byte as any next token is: the grammar's
   empty `kr_open` before the body, reduced with that `{` held, checks that

@@ -3176,10 +3176,8 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     if (!empty(refused) && key_exists(names, "INT") && !key_exists(names, "ASSIGN")) {
         return BisonAnswer(text = "{refused} is not parsed", line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
     }
-    let named = r.term == r.eof && !p.lexer.cp.prefix ? old_style_name_at_end(p.lexer, idx) : ""
-    if (!empty(named)) {
-        let at = p.lexer.cp.unit.toks[idx - 1]
-        return BisonAnswer(text = named, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
+    if ((r.term != r.eof || !p.lexer.cp.prefix) && old_style_declarator_ended(p.lexer, names)) {
+        return BisonAnswer(kind = int(CTok.SEMI))
     }
     if (old_style_bad_due(p.lexer)) {
         let bad = old_style_bad_byte(p.lexer, idx)
@@ -3209,11 +3207,6 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         let at = p.lexer.cp.unit.toks[p.lexer.cp.ast.nodes[p.lexer.untyped_name].tok]
         return BisonAnswer(text = IMPLICIT_INT, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
     }
-    let param = p.lexer.kr_f >= 0 ? old_style_param_due(p.lexer, tk.kind) : (entry = -1, at = -1, text = "")
-    if (param.at >= 0) {
-        let at = p.lexer.cp.unit.toks[param.at]
-        return BisonAnswer(text = param.text, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
-    }
     let redefinition = key_exists(names, "SEMI") ? declarator_redefinition(p.lexer) : ""
     if (!empty(redefinition)) {
         let at = p.lexer.cp.unit.toks[p.lexer.nest[length(p.lexer.nest) - 1].name]
@@ -3235,8 +3228,8 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     }
     if (tk.kind == int(CTok.ELLIPSIS) && idx > 0 && p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.LPAREN)) {
         return BisonAnswer(text = "ISO C requires a named parameter before '...'", line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
-    } elif (r.term == r.eof && p.lexer.cp.prefix && p.lexer.kr_f >= 0) {
-        let declarator = pointer_before(p.lexer, idx) || p.lexer.kr_word >= 0
+    } elif (r.term == r.eof && p.lexer.cp.prefix && p.lexer.kr_f >= 0 && top_nest(p.lexer) != CLrNest.PARAMS && top_nest(p.lexer) != CLrNest.ARRAY) {
+        let declarator = pointer_before(p.lexer, idx) || p.lexer.kr_word >= 0 || kind_at(p.lexer, idx - 1) == int(CTok.LPAREN)
         what = declarator ? "a declarator" : "a declaration"
     } elif (r.term == r.eof && key_exists(names, "RBRACE") && top_nest(p.lexer) == CLrNest.BLOCK) {
         what = "'\}'"
@@ -3279,7 +3272,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         clang = "expected a type"
     } elif (top_nest(p.lexer) == CLrNest.IDLIST && key_exists(names, "RPAREN") && tk.kind != int(CTok.EOF)) {
         what = "')'"
-    } elif (p.lexer.idlist_at >= 0) {
+    } elif (p.lexer.idlist_at >= 0 && !key_exists(names, "RPAREN")) {
         let at = p.lexer.cp.unit.toks[p.lexer.idlist_at]
         return BisonAnswer(text = PARAM_LIST_WITHOUT_TYPES, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
     } elif (key_exists(names, "SEMI")) {
@@ -3452,9 +3445,8 @@ def c_lr_end_placed(cp : CParser; t : int; err : string) : string {
 }
 
 //! The token the RD parser's error stands at when the driver refuses the lookahead: an untyped declarator's
-//! name for clang's implicit-int error, a parameter's name for its implicit-int or redefinition error, an
-//! old-style declarator's name (`kr_name`) for its identifier-list error - before a refused label, `=` or the end
-//! of input - the first token of a parameter whose specifiers are attributes only for its missing declarator, the end of
+//! name for clang's implicit-int error, a parameter's name for its implicit-int or redefinition error, the first
+//! token of a parameter whose specifiers are attributes only for its missing declarator, the end of
 //! input when the scan met it, the identifier list's first name for its refusal, else the lookahead.
 def c_lr_error_token(lx : CLrLexer; err : string) : int {
     return lx.cp.ast.nodes[lx.untyped_name].tok if (lx.untyped_name >= 0 && ends_with(err, IMPLICIT_INT))
@@ -3462,8 +3454,6 @@ def c_lr_error_token(lx : CLrLexer; err : string) : int {
     return word if (word >= 0 && err == "{c_where(lx.cp.unit, word)}: {c_parameter_word_text(lx.cp, word)}")
     let kr_word = lx.kr_f >= 0 ? old_style_word_at(lx) : -1
     return kr_word if (kr_word >= 0 && err == "{c_where(lx.cp.unit, kr_word)}: {c_parameter_word_text(lx.cp, kr_word)}")
-    let kr_param = lx.kr_f >= 0 && lx.kr_name >= 0 ? old_style_param(lx, lx.kr_name) : (entry = -1, at = -1, text = "")
-    return kr_param.at if (kr_param.at >= 0 && err == "{c_where(lx.cp.unit, kr_param.at)}: {kr_param.text}")
     let param_error = param_declarator_error(lx)
     let name = empty(param_error) ? -1 : lx.nest[length(lx.nest) - 1].name
     return name if (name >= 0 && err == "{c_where(lx.cp.unit, name)}: {param_error}")
@@ -4048,7 +4038,7 @@ def private old_style_word_at(lx : CLrLexer) : int {
 [cold_path]
 def private old_style_word_fail(var lx : CLrLexer) {
     c_lr_fail(lx.cp, lx.kr_word, c_parameter_word_text(lx.cp, lx.kr_word))
-    lx.cp.cut.y = lx.tok.index
+    lx.cp.cut.y = held_token(lx)
 }
 
 //! token `t` of kind `k` after an external declaration's first declarator whose identifier list closed right
@@ -4058,9 +4048,21 @@ def private old_style_word_fail(var lx : CLrLexer) {
 def private old_style_due(lx : CLrLexer; t, k : int) : bool {
     return false if (empty(lx.nest) || lx.kr_f >= 0 || lx.idlist_at < 0 || lx.decl_index != 0 || c_lr_typedef_decl(lx))
     let top = lx.nest[length(lx.nest) - 1]
-    return false if (top.kind != CLrNest.DECL || !top.file || lx.cp.unit.toks[t - 1].kind != int(CTok.RPAREN))
+    return false if (top.kind != CLrNest.DECL || !top.file || lx.cp.unit.toks[t - 1].kind != int(CTok.RPAREN) || group_open(lx, top.at, t))
     return (k != int(CTok.SEMI) && k != int(CTok.COMMA) && k != int(CTok.ASSIGN) && k != int(CTok.LBRACE) && k != int(CTok.ASM)
         && k != int(CTok.ATTRIBUTE) && k != int(CTok.LPAREN) && k != int(CTok.LBRACKET) && k != int(CTok.UNKNOWN) && k != int(CTok.RPAREN))
+}
+
+// a `(` between token `from` and token `t` is not closed before `t`: the declarator a function declarator sits in is
+// not complete there
+[cold_path]
+def private group_open(lx : CLrLexer; from, t : int) : bool {
+    var depth = 0
+    for (i in range(from, t)) {
+        let k = kind_at(lx, i)
+        depth += k == int(CTok.LPAREN) ? 1 : k == int(CTok.RPAREN) ? -1 : 0
+    }
+    return depth > 0
 }
 
 // the RD parser's error at a token `t` that ends an old-style definition's declaration list (`old_style_bad_due`),
@@ -4148,24 +4150,14 @@ def c_lr_kr_open(var lx : CLrLexer) : bool {
     return definition_open(lx, f)
 }
 
-// the RD parser's error when the end of input `t`, refused, follows a name an old-style declaration list
-// declares that its identifier list lacks, or declares a second time: the RD parser checks the name once its
-// declarator ends, before it looks for the `;` the grammar refuses the end of input for; "" for none
-def private old_style_name_at_end(lx : CLrLexer; t : int) : string {
-    return "" if (lx.kr_f < 0 || t < 2 || empty(lx.nest) || lx.cp.unit.toks[t - 1].kind != int(CTok.IDENTIFIER))
+// the token the driver refused follows a complete declarator of an old-style declaration list - one whose name
+// (`kr_name`) was read, outside any group the declarator opened, where a `;` could follow - the end of input
+// outside a prefix included: the RD parser makes the declarator's checks before it looks for the `;`, so the grammar
+// takes the token as that `;` and reduces the declarator, whose actions make them (`old_style_declarator_refused`)
+def private old_style_declarator_ended(lx : CLrLexer; names : table<string; bool>) : bool {
+    return false if (lx.kr_f < 0 || lx.kr_name < 0 || empty(lx.nest) || !key_exists(names, "SEMI"))
     let top = lx.nest[length(lx.nest) - 1]
-    let before = lx.cp.unit.toks[t - 2].kind
-    return "" if (top.kind != CLrNest.DECL || !top.old_style || before == int(CTok.ASSIGN)
-        || before == int(CTok.LPAREN) || before == int(CTok.LBRACKET) || before == int(CTok.PERIOD) || before == int(CTok.ARROW)
-        || ((before == int(CTok.SEMI) || before == int(CTok.RPAREN)) && c_lr_word(lx, t - 1) == int(CLrTok.TYPEDEF_NAME)))
-    let name = lx.cp.unit.toks[t - 1].sym
-    var param = lx.cp.ast.nodes[lx.kr_f].b
-    while (param >= 0 && lx.cp.ast.nodes[param].a != name) {
-        param = lx.cp.ast.nodes[param].next
-    }
-    return "" if (param >= 0 && lx.cp.ast.nodes[param].b < 0)
-    let what = param < 0 ? "a name of the identifier list" : "a parameter declared once"
-    return "expected {what}, got '{c_spelling(lx.cp.unit, t - 1)}'"
+    return top.kind == CLrNest.DECL && top.old_style
 }
 
 // clang's redefinition error of the name of the declarator the top declaration bracket read last, as the RD
@@ -4209,6 +4201,7 @@ def private old_style_declarator(var lx : CLrLexer; d, attrs : int; untyped : bo
         c_lr_fail(lx.cp, param.at, param.text)
         return -1
     }
+    return old_style_declarator_refused(lx) if (lx.at_end ? !lx.cp.prefix : !old_style_declarator_follows(kind_at(lx, lx.tok.index)))
     lx.kr_name = -1
     lx.cp.ast.nodes[param.entry].b = d
     c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx))
@@ -4216,6 +4209,19 @@ def private old_style_declarator(var lx : CLrLexer; d, attrs : int; untyped : bo
     lx.cp.ast.nodes[n].d = attrs
     return n
 }
+
+// -1 with the RD parser's missing `;` at the held token - the end of input included - that `c_lr_on_error` took as
+// the `;` after an old-style declarator (`old_style_declarator_ended`), once the declarator's checks passed
+[cold_path]
+def private old_style_declarator_refused(var lx : CLrLexer) : int {
+    let t = held_token(lx)
+    c_lr_failure(lx.cp, t, c_lr_semi_error(lx, t, "{c_where(lx.cp.unit, t)}: expected ';'"))
+    return -1
+}
+
+// a token of kind `k` the grammar reduces an old-style declarator before: `;` or `,` - any other the driver refused and
+// `c_lr_on_error` took as the `;` (`old_style_declarator_ended`)
+def private old_style_declarator_follows(k : int) : bool => k == int(CTok.SEMI) || k == int(CTok.COMMA)
 
 // the entry of the old-style definition's identifier list that the declarator named at token `at` types, as the RD
 // parser's `type_old_style_param` checks it: else the RD parser's error at the name the list lacks or a
@@ -4229,20 +4235,6 @@ def private old_style_param(lx : CLrLexer; at : int) : tuple<entry : int; at : i
     return (entry = param, at = -1, text = "") if (param >= 0 && lx.cp.ast.nodes[param].b < 0)
     let what = param < 0 ? "a name of the identifier list" : "a parameter declared once"
     return (entry = -1, at = at, text = "expected {what}, got '{c_spelling(lx.cp.unit, at)}'")
-}
-
-// the RD parser's error at the name of the old-style declarator being read (`kr_name`, `old_style_param`) when the
-// grammar refuses an asm label or `=` after it and its attributes, which the scan refuses there
-// (`declarator_token`) before the declarator reduces: the RD parser checks the name before it wants the `;`, after
-// an identifier list in the declarator (`idlist_at`, refused later in `c_lr_on_error`); `at` -1 for none
-[cold_path]
-def private old_style_param_due(lx : CLrLexer; k : int) : tuple<entry : int; at : int; text : string> {
-    let last = length(lx.nest) - 1
-    if (lx.kr_name >= 0 && lx.idlist_at < 0 && (k == int(CTok.ASM) || k == int(CTok.ASSIGN)) && last >= 0 && lx.nest[last].old_style && lx.kr_word < 0
-            && !c_lr_untyped_decl(lx)) {
-        return old_style_param(lx, lx.kr_name)
-    }
-    return (entry = -1, at = -1, text = "")
 }
 
 //! the token of the name declarator `d` declares

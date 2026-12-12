@@ -133,7 +133,8 @@ makes `declaration`'s checks: a function declarator followed by `{` as the first
 nested function definition refused at the `{` (the `{` is the reduction's lookahead) outside an
 external declaration, a definition's body inside one (`ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions`),
 any other declarator before `{` `expected ';'`; an identifier list is clang's error at its first name; `on_error` gives that error for the
-identifier list when a token after the declarator is refused before the reduction. The array
+identifier list when a token after the declarator is refused before the reduction - unless a `)` is expected there (the
+list or a group around it still open, the end of input too): that is clang's missing `)`. The array
 checks are `array_context`'s: a declaration's at its declarator (`dtor`), a parameter's at its
 parameter (`c_lr_param_array_context`).
 
