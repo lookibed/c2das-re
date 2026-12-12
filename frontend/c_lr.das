@@ -3651,9 +3651,7 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
         return -1
     } elif (lx.tok.kind == int(CLrTok.BAD_BODY)) {
         if (!lx.cp.failed) {
-            if (!lx.cp.failed) {
-        c_lr_failure(lx.cp, lx.tok.index, c_lr_semi_error(lx, lx.tok.index, "{c_where(lx.cp.unit, lx.tok.index)}: expected ';'"))
-    }
+            c_lr_failure(lx.cp, lx.tok.index, c_lr_semi_error(lx, lx.tok.index, "{c_where(lx.cp.unit, lx.tok.index)}: expected ';'"))
         }
         return -1
     } elif (untyped) {
@@ -3666,9 +3664,7 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
         return -1
     } elif (body && !(shape && top.file)) {
         if (!lx.cp.failed) {
-            if (!lx.cp.failed) {
-        c_lr_failure(lx.cp, lx.tok.index, c_lr_semi_error(lx, lx.tok.index, "{c_where(lx.cp.unit, lx.tok.index)}: expected ';'"))
-    }
+            c_lr_failure(lx.cp, lx.tok.index, c_lr_semi_error(lx, lx.tok.index, "{c_where(lx.cp.unit, lx.tok.index)}: expected ';'"))
         }
         return -1
     }
