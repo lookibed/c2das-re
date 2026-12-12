@@ -130,7 +130,7 @@ def test_requires_list(t : T?) {
     t |> equal(join(required, ","), join(C_IMPORT_REQUIRES, ","))
 }
 
-[test(description = "a C file calling <math.h> functions imports, and they return what the C library returns")]
+[test(description = "a C file calling <math.h> functions imports, and they return what the C library returns (clang 22.1.8 -O0 native: 1.4142135623730951 and -3, probe i.1-c-import-761f4391-s6/p/math_main.c)")]
 def test_math(t : T?) {
     t |> equal(root_two(), 1.4142135623730951lf)
     t |> equal(floor_neg(), -3.0lf)
@@ -226,6 +226,45 @@ def test_deep_conversion(t : T?) {
     let rc = run_tier("c_import/tests/s00205_program.das", "interp", path_join(test_temp_dir(), "s00205"), output, TIER_MODULES, 600.0)
     t |> equal(rc, 0, output)
     t |> success(find(output, fread(c_file + ".expected")) >= 0, output)
+}
+
+// the errors of compiling the file `path` as it lies on disk, "" when it compiles
+def private file_errors(path : string) : string {
+    var errors = ""
+    var inscope access <- make_file_access("")
+    using() $(var mg : ModuleGroup) {
+        using() $(var cop : CodeOfPolicies) {
+            compile_file(path, access, unsafe(addr(mg)), cop) $(ok, _program, issues) {
+                errors = ok ? "" : string(issues)
+            }
+        }
+    }
+    return errors
+}
+
+// `text` with every `[arch(...)]` line left out: a copy outside the folder has no `ARCHITECTURE.md`
+def private without_arch(text : string) : string => join([for (line in split(text, "\n")); line; where !starts_with(strip(line), "[arch(")], "\n")
+
+[test(description = "a failure inside the engine at run time, its stack overflowing on 00205 in a copy whose engine has a 16 KB stack, is the import's error naming the C file, never a silent empty splice", timeout = 1200)]
+def test_engine_failure(t : T?) {
+    let c_file = "suites/c_testsuite/fetch/c-testsuite/tests/single-exec/00205.c"
+    if (!fexist(c_file)) {
+        t |> failure("{c_file} is missing: run suites/c_testsuite/fetch.sh")
+        return
+    }
+    let dir = "out/c_import_engine_failure"
+    mkdir_rec(dir)
+    var macro_text = without_arch(fread("c_import/c_import.das"))
+    macro_text = replace(macro_text, "module c_import private", "module failing_import private")
+    macro_text = replace(macro_text, "find_module_via_rtti(prog, \"c_import\")", "find_module_via_rtti(prog, \"failing_import\")")
+    macro_text = replace(macro_text, "C_IMPORT_ENGINE = \"c_import_engine.das\"", "C_IMPORT_ENGINE = \"failing_engine.das\"")
+    macro_text = replace(macro_text, "[reader_macro(name=\"c_import\")]", "[reader_macro(name=\"failing_import\")]")
+    fwrite(path_join(dir, "failing_import.das"), macro_text)
+    let engine_text = replace(replace(without_arch(fread("c_import/c_import_engine.das")), "options stack = 1048576", "options stack = 16384"), "require ../converter/", "require ../../converter/")
+    fwrite(path_join(dir, "failing_engine.das"), engine_text)
+    fwrite(path_join(dir, "failing_mod.das"), "options gen2\noptions solid_context\n\nmodule failing_mod public\n\nrequire failing_import public\n\n%failing_import~ ../../{c_file} %%\n")
+    let errors = file_errors(path_join(dir, "failing_mod.das"))
+    t |> success(find(errors, "c_import: the engine ") >= 0 && find(errors, "failing_engine.das failed converting ") >= 0 && find(errors, "00205.c") >= 0, errors)
 }
 
 // a run of the program `root.das` of `dir` on the interpreter with the module cache on (daslang's

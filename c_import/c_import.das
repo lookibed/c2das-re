@@ -10,6 +10,7 @@ require strings
 require daslib/strings_boost
 require daslib/fio
 require debugapi
+require daslib/rtti
 require math
 require crt
 require c_runtime/c_args
@@ -100,6 +101,7 @@ def public c_import_strip(text : string) : string {
 // every file of the engine's program, `error` the failure of any step
 def private run_engine(engine : string; paths, defines : array<string>; var opened : array<string>; var error : string&) : string {
     let path_lines = join(paths, "\n")
+    let path_words = join(paths, " ")
     let define_lines = join(defines, "\n")
     var text = ""
     var inscope access <- make_file_access("")
@@ -125,8 +127,15 @@ def private run_engine(engine : string; paths, defines : array<string>; var open
                     var converted = ""
                     var failure = ""
                     var files = ""
-                    unsafe {
-                        *context |> invoke_in_context("c_import_engine_convert", path_lines, define_lines, addr(converted), addr(failure), addr(files))
+                    // a failure inside the engine (a panic, a stack overflow) comes back as this
+                    // context's exception, which without the recover ends the macro with no error
+                    try {
+                        unsafe {
+                            *context |> invoke_in_context("c_import_engine_convert", path_lines, define_lines, addr(converted), addr(failure), addr(files))
+                        }
+                    } recover {
+                        error = "the engine {engine} failed converting {path_words}: {this_context().last_exception}"
+                        return
                     }
                     text = clone_string(converted)
                     error = clone_string(failure)

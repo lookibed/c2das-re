@@ -34,7 +34,12 @@ functions are its own, and a das definition of the same module uses them. The im
 `options` line (section 8 checks the ones the converted C needs). Its C `main` is `c_main`; a
 program calls it from its own `main`. That entry runs no `crt::c_set_errno(0)` and no
 `c_runtime_init`: a spliced program's entry does not clear `errno`, and its `argc` / `argv` are not
-set.
+set. A program whose `main` calls `c_runtime_init("<name>")` and then `c_main(c_argc(), c_argv())`
+gets them. A failed `assert` prints glibc's message on stderr,
+``<name>: <file>:<line>: main: Assertion `<expression>' failed.``, without the `<name>: ` when `c_runtime_init` did not run, and the
+program exits with code 3 where the native build aborts (134): the function is named `main` where
+clang's message gives its signature (`int main(int, char **)`) and the file is the path the body
+named.
 
 A module holds one import. Every splice carries the emitter's per-module definitions (the private
 `[init]` functions `c2das_dialect` and `c2das_layout_check`, the empty literal's byte), so a second
@@ -65,9 +70,9 @@ globals, enums or functions. The macro compiles the engine (`compile_file` with 
 simulates it in a context of its own (`threadlock_context`), calls
 `c_import_engine_convert` by name (`invoke_in_context`, strings alone crossing: the files and the
 definitions one per line in, the text, the error and the opened files out) and copies the strings
-out before the context goes. A failed compile or simulate of the engine, or a call that returns
-no text and no error (a run that failed inside the engine, a stack overflow among them), is a
-`macro_error`. The engine compiles once per import: no das handle keeps a compiled program or
+out before the context goes. A failed compile or simulate of the engine, a failure inside the engine's run (a panic or a stack
+overflow, which `invoke_in_context` raises again in the macro's context, where the macro recovers
+it and names the C files), or a call that returns no text and no error is a `macro_error`. The engine compiles once per import: no das handle keeps a compiled program or
 its context past the `compile_file` / `simulate` blocks. The frontend's recursive descent needs
 more than the default context stack, which daslang sizes from the root program's `options stack`,
 so the engine carries the one `converter/main.das` does. Every file of the engine's program is a
