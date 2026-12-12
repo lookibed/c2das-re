@@ -2953,6 +2953,15 @@ def c_lr_binary(var cp : CParser; a : int; t : CLrToken; b : int) : int {
 //! Token `r` is a prefix's end the grammar reads as a closer.
 def c_lr_at_prefix_end(cp : CParser; r : CLrToken) : bool => cp.prefix && cp.unit.toks[r.index].kind == int(CTok.EOF)
 
+// the token before `t`, past the qualifiers right before it, is a declarator's `*`
+def private pointer_before(lx : CLrLexer; t : int) : bool {
+    var at = t - 1
+    while (at > 0 && (kind_at(lx, at) == int(CTok.CONST) || kind_at(lx, at) == int(CTok.VOLATILE) || kind_at(lx, at) == int(CTok.RESTRICT))) {
+        at--
+    }
+    return at >= 0 && kind_at(lx, at) == int(CTok.STAR)
+}
+
 // the RD parser's words for an identifier wanted at token `idx` where the expected set `names` holds
 // no operand and no `)`: what it wanted and clang's text at a bad byte (`#c-lr-errors`)
 def private identifier_words(lx : CLrLexer; r : BisonRefusal; names : table<string; bool>; idx : int) : tuple<what : string; clang : string> {
@@ -3138,10 +3147,8 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     if (tk.kind == int(CTok.ELLIPSIS) && idx > 0 && p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.LPAREN)) {
         return BisonAnswer(text = "ISO C requires a named parameter before '...'", line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
     } elif (r.term == r.eof && p.lexer.cp.prefix && p.lexer.kr_f >= 0) {
-        let before = idx > 0 ? p.lexer.cp.unit.toks[idx - 1].kind : int(CTok.EOF)
-        let pointer = (before == int(CTok.STAR) || before == int(CTok.CONST) || before == int(CTok.VOLATILE)
-            || before == int(CTok.RESTRICT))
-        what = pointer ? "a declarator" : "a declaration"
+        let declarator = pointer_before(p.lexer, idx) || p.lexer.kr_word >= 0
+        what = declarator ? "a declarator" : "a declaration"
     } elif (r.term == r.eof && key_exists(names, "RBRACE") && top_nest(p.lexer) == CLrNest.BLOCK) {
         what = "'\}'"
     } elif (!empty(start.what)) {

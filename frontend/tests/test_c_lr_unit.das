@@ -993,7 +993,14 @@ def test_lr_scope_unwind_rows(t : T?) {
 // name at a declaration's start - the RD error at clang's place (clang's text in the label)
 let private KR_PREFIX_ROWS = fixed_array(
     ("int f(a, b) int b; _Noreturn int a[; \{\}", "S30-k1 clang 1:36: expected expression", "1:36: expected an expression, got ';'"),
-    ("int f(a, b) int b; _Noreturn int a; \{ return a; \}", "S30-k2 clang 1:20: '_Noreturn' can only appear on functions", "1:20: expected 'register' as a parameter's storage class, got '_Noreturn'"))
+    ("int f(a, b) int b; _Noreturn int a; \{ return a; \}", "S30-k2 clang 1:20: '_Noreturn' can only appear on functions", "1:20: expected 'register' as a parameter's storage class, got '_Noreturn'"),
+    ("int f(a, b) int b; _Noreturn", "S30-k3 clang 1:29: expected identifier or '('", "1:29: expected a declarator, got end of input"),
+    ("int f(a, b) int b; int", "S30-k4 clang 1:23: expected identifier or '('", "1:23: expected a declarator, got end of input"),
+    ("int f(a, b) int b; const", "S30-k5 clang 1:25: expected identifier or '('", "1:25: expected a declarator, got end of input"),
+    ("int f(a, b) int b; int *", "S30-k6 clang 1:25: expected identifier or '('", "1:25: expected a declarator, got end of input"),
+    ("int f(a, b) int b; unsigned long", "S30-k9 clang 1:33: expected identifier or '('", "1:33: expected a declarator, got end of input"),
+    ("int f(a, b) int b; int *const", "S30-k10 clang 1:30: expected identifier or '('", "1:30: expected a declarator, got end of input"),
+    ("int f(a, b) int b; const int *", "S30-k11 clang 1:31: expected identifier or '('", "1:31: expected a declarator, got end of input"))
 
 [test(description = "old-style definitions whose declaration list holds an error or ends at the end of input: both parsers' readings of each unit, its prefix re-read included, are equal, and the RD error stands at clang's place")]
 def test_lr_old_style_prefix_rows(t : T?) {
