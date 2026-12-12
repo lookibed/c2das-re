@@ -2422,7 +2422,7 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
             due_token(lx, t, old_style_taken(lx, t, k) ? -2 : old_style_refused(lx, t, k), stopped)
             return !stopped
         } elif (lx.kr_f >= 0 && empty(lx.nest) && k == int(CTok.ATTRIBUTE)) {
-            old_style_push(lx, t)
+            old_style_bracket(lx, t)
         } elif (lx.kr_f >= 0 && empty(lx.nest)) {
             lx.kr_at = t
         } elif (lx.kr_f < 0 && lx.idlist_at >= 0 && old_style_due(lx, t, k)) {
@@ -3839,7 +3839,8 @@ def private old_style_refused(var lx : CLrLexer; t, k : int) : int {
 def private old_style_pending(lx : CLrLexer) : bool =>
     lx.kr_at >= 0 && lx.kr_at == held_token(lx) && (lx.kr_f < 0 ? !empty(lx.nest) && !lx.nest[length(lx.nest) - 1].old_style : empty(lx.nest))
 
-// the old-style declaration's bracket pushed for its first token `t`, a specifier read
+// the old-style declaration's bracket pushed for its first token `t`, a specifier read - or an attribute where the list
+// wants its next declaration, pushed before the attribute is read (any other token's is `c_lr_kr_mark`'s)
 // TEMPORARY - removed in stage 5 (the nest: the old-style declaration brackets)
 def private old_style_bracket(var lx : CLrLexer; t : int) {
     lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, old_style = true, specs = true))
@@ -3926,18 +3927,6 @@ def private old_style_due(lx : CLrLexer; t, k : int) : bool {
     return false if (top.kind != CLrNest.DECL || !top.file || lx.cp.unit.toks[t - 1].kind != int(CTok.RPAREN))
     return (k != int(CTok.SEMI) && k != int(CTok.COMMA) && k != int(CTok.ASSIGN) && k != int(CTok.LBRACE) && k != int(CTok.ASM)
         && k != int(CTok.ATTRIBUTE) && k != int(CTok.LPAREN) && k != int(CTok.LBRACKET) && k != int(CTok.UNKNOWN) && k != int(CTok.RPAREN))
-}
-
-//! an attribute at token `t`, where an old-style definition's declaration list wants its next declaration: an
-//! old-style declaration's bracket pushed for it before it is read (any other token's is `c_lr_kr_mark`'s; a `{` is
-//! the grammar's `kr_open`; at the end of input, refused, `c_lr_on_error` reads it through `old_style_pending`)
-// TEMPORARY - removed in stage 5 (the nest: the old-style declaration brackets)
-def private old_style_push(var lx : CLrLexer; t : int) {
-    lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, old_style = true))
-    lx.kr_name = -1
-    lx.decl_index = 0
-    lx.idlist_at = -1
-    lx.decl_floor = t
 }
 
 // the RD parser's error at a token `t` that ends an old-style definition's declaration list (`old_style_bad_due`),
