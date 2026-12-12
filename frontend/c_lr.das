@@ -222,6 +222,7 @@ struct CLrBracket {
     passed : bool   //!< among a declaration's or parameter's specifiers, a pragma annotation passed by
     // TEMPORARY - removed in stage 5 (the nest: semantic error state - the pending name moves out of the nest first)
     name : int = -1 //!< in a parameter list, the name token the grammar read for the parameter being read, until its action binds it
+    name_typed : bool   //!< in a parameter list, the parameter's specifiers held a type specifier when the grammar read `name`
     // TEMPORARY - removed in stage 5 (the nest: semantic error state - the refused word moves out of the nest first)
     word : int = -1 //!< in a parameter list, the parameter's refused specifier word clang names first (`c_parameter_word_with`), -1 for none
     for_init : bool //!< a declaration bracket reading a `for` statement's first clause
@@ -1701,6 +1702,7 @@ def c_lr_param_named(var lx : CLrLexer; t : int) : int {
     }
     if (at >= 0 && lx.nest[at].kind == CLrNest.PARAMS) {
         lx.nest[at].name = t
+        lx.nest[at].name_typed = list_typed(lx, at, t)
     }
     return c_lr_node(lx.cp, CNode.D_NAME, t, 0, lx.cp.unit.toks[t].sym)
 }
@@ -4172,7 +4174,7 @@ def private declarator_redefinition(lx : CLrLexer) : string {
 def private param_declarator_error(lx : CLrLexer) : string {
     let last = length(lx.nest) - 1
     return "" if (last < 0 || lx.nest[last].kind != CLrNest.PARAMS || lx.nest[last].name < 0)
-    return IMPLICIT_INT if (!list_typed(lx, last, lx.nest[last].name))
+    return IMPLICIT_INT if (!lx.nest[last].name_typed)
     return c_parameter_redefinition(lx.cp, lx.nest[last].name)
 }
 

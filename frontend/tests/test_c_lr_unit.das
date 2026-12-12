@@ -1699,8 +1699,9 @@ def test_lr_old_style_prefix_rows(t : T?) {
 // text in the label): a file-scope asm with no `(` after its keyword, a missing token after a token a line splice
 // runs through, the end of input after a file's last line splice, `\r\n` or blank line, and a run of string literals in
 // an expression followed by a token its place does not take - in each place a string literal stands, the end of input
-// and a splice inside the literal included -, and a redefinition another declaration follows, after which both parsers'
-// cursors stand at the end
+// and a splice inside the literal included -, a redefinition another declaration follows, after which both parsers'
+// cursors stand at the end, and a token refused after a parameter declarator whose suffix holds a type name, which
+// leaves the parameter's own specifiers deciding its implicit int
 let private CLANG_READING_ROWS = fixed_array(
     ("int x = \\\n", "RF31-L2-a clang 1:10: expected expression", "1:10: expected expression"),
     ("int x = 1 + \\\n", "RF31-L2-b clang 1:14: expected expression", "1:14: expected expression"),
@@ -1753,7 +1754,28 @@ let private CLANG_READING_ROWS = fixed_array(
     ("int f(a, a); int y;\n", "RF32-r03 clang 1:10: redefinition of parameter 'a'", "1:10: redefinition of parameter 'a'"),
     ("typedef int a; int a; int y;\n", "RF32-r04 clang 1:20: redefinition of 'a' as different kind of symbol", "1:20: redefinition of 'a' as different kind of symbol"),
     ("int a; typedef int a; int y;\n", "RF32-r05 clang 1:20: redefinition of 'a' as different kind of symbol", "1:20: redefinition of 'a' as different kind of symbol"),
-    ("enum \{ A, A \}; int y;\n", "RF32-r06 clang 1:11: redefinition of enumerator 'A'", "1:11: redefinition of enumerator 'A'"))
+    ("enum \{ A, A \}; int y;\n", "RF32-r06 clang 1:11: redefinition of enumerator 'A'", "1:11: redefinition of enumerator 'A'"),
+    ("int f(int a[sizeof(int ())] @);\n", "RF32-p01 clang 1:29: expected ')'", "1:29: expected ')'"),
+    ("int f(int (*a)[sizeof(int)] @);\n", "RF32-p02 clang 1:29: expected ')'", "1:29: expected ')'"),
+    ("int f(int (*a)[sizeof(int (*)())] @);\n", "RF32-p03 clang 1:35: expected ')'", "1:35: expected ')'"),
+    ("int f(int (*a)[sizeof(int ())] @);\n", "RF32-p04 clang 1:32: expected ')'", "1:32: expected ')'"),
+    ("int f(int (a)[sizeof(int ())] @);\n", "RF32-p05 clang 1:31: expected ')'", "1:31: expected ')'"),
+    ("int f(int *a[sizeof(int ())] @);\n", "RF32-p06 clang 1:30: expected ')'", "1:30: expected ')'"),
+    ("int f(int (*a)(int ()) @);\n", "RF32-p07 clang 1:24: expected ')'", "1:24: expected ')'"),
+    ("int f(int (*a)[sizeof(int (void))] @);\n", "RF32-p08 clang 1:36: expected ')'", "1:36: expected ')'"),
+    ("int f(int (*a)[_Alignof(int ())] @);\n", "RF32-p09 clang 1:34: expected ')'", "1:34: expected ')'"),
+    ("int f(int a[sizeof(int)] @);\n", "RF32-p10 clang 1:26: expected ')'", "1:26: expected ')'"),
+    ("int f(int a[sizeof(int)] x);\n", "RF32-p11 clang 1:26: expected ')'", "1:26: expected ')'"),
+    ("int f(int a[(int)1] @);\n", "RF32-p12 clang 1:21: expected ')'", "1:21: expected ')'"),
+    ("int f(int a(char) @);\n", "RF32-p13 clang 1:19: expected ')'", "1:19: expected ')'"),
+    ("int f(int a[sizeof(struct \{ int x; \})] @);\n", "RF32-p14 clang 1:40: expected ')'", "1:40: expected ')'"),
+    ("int f(int a[sizeof(int)] __attribute__((unused)) @);\n", "RF32-p15 clang 1:50: expected ')'", "1:50: expected ')'"),
+    ("int f(int a[sizeof(int)] int);\n", "RF32-p16 clang 1:26: expected ')'", "1:26: expected ')'"),
+    ("void g(void) \{ int f(int (*a)[sizeof(int)] @); \}\n", "RF32-p17 clang 1:44: expected ')'", "1:44: expected ')'"),
+    ("struct S \{ int (*f)(int (*a)[sizeof(int)] @); \};\n", "RF32-p18 clang 1:43: expected ')'", "1:43: expected ')'"),
+    ("int f(int a[sizeof(int)]\n", "RF32-p19 clang 1:25: expected ')'", "1:25: expected ')'"),
+    ("int f(const a[sizeof(int)] @);\n", "RF32-p20 clang 1:13: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "1:13: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int f(int a[sizeof(int)], const b[sizeof(int)] @);\n", "RF32-p21 clang 1:33: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "1:33: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"))
 
 // a header `h.h` the unit includes, read through the preprocessor: a missing token after a token of the header a line
 // splice runs through - its place past the splice, read from the closed header's splice table
@@ -1761,7 +1783,7 @@ let private CLANG_HEADER_ROWS = fixed_array(
     ("#include \"h.h\"\nint z;\n", "int x = 1\\\n2 int y;\n", "RF31-L1-h1 clang ./h.h:2:2: expected ';' after top level declarator", "./h.h:2:2: expected ';' after top level declarator"),
     ("#include \"h.h\"\n", "int ab\\\nc int y;\n", "RF31-L1-h2 clang ./h.h:2:2: expected ';' after top level declarator", "./h.h:2:2: expected ';' after top level declarator"))
 
-[test(description = "units with clang's error in the row read whole with their prefix re-read - a file-scope asm with no `(`, a missing token after a token a line splice runs through, in the unit and in a header it includes, the end of input after a file's last line splice or `\r\n`, a run of string literals in an expression before a token its place does not take, a redefinition another declaration follows: both parsers' readings equal and the RD error stands at clang's place")]
+[test(description = "units with clang's error in the row read whole with their prefix re-read - a file-scope asm with no `(`, a missing token after a token a line splice runs through, in the unit and in a header it includes, the end of input after a file's last line splice or `\r\n`, a run of string literals in an expression before a token its place does not take, a redefinition another declaration follows, a token refused after a parameter declarator whose suffix holds a type name: both parsers' readings equal and the RD error stands at clang's place")]
 def test_lr_clang_reading_rows(t : T?) {
     for (row in CLANG_READING_ROWS) {
         let rd = reading_of(row._0, false)

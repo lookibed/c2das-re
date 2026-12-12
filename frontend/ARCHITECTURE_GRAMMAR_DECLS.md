@@ -146,7 +146,9 @@ the RD cursor stands at - the refused lookahead, the end of input when the scan 
 still binds the name of the parameter it was reading and keeps each open prototype scope's
 bindings as it unwinds - observable in `prototype_bindings`; the name actions of `pdirect` and `qdirect`
 (`c_lr_param_named`) hold that name on the parameter list's bracket (`CLrBracket.name`, cleared by the
-parameter's action, `c_lr_param_bound`) and the entry closes the
+parameter's action, `c_lr_param_bound`), with whether the parameter's specifiers held a type specifier then
+(`name_typed`, read off `list_set` before a type name in the declarator's suffix makes the grammar's list its own),
+which decides the implicit-int error at a token refused after the declarator; and the entry closes the
 open scopes innermost first the same way (`c_lr_close_scopes`) - a statement expression's block and statements inside
 a parameter list before the list's own scope, unkept.
 
