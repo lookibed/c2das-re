@@ -653,6 +653,7 @@ def private object_initializer(var r : CIr; var p : CParser; init, t, sym : int;
         return false
     }
     var read_value = 0l
+    r.folds_automatic = !statics
     let reads_fold = built != null && !statics && c_constant_automatic(r, t, built) && c_reads_fold(r, t, built, read_value)
     if (built != null && !reads_fold && (statics || c_constant_automatic(r, t, built))) {
         c_fold_constants(r, built)
@@ -666,6 +667,7 @@ def private object_initializer(var r : CIr; var p : CParser; init, t, sym : int;
     r.folds_saturated = reads_fold
     c_fold_const_object(r, sym, t, built)
     r.folds_saturated = false
+    r.folds_automatic = false
     if (reads_fold && key_exists(r.ids, sym) && r.ids[sym].fold_at >= 0) {
         // the storage holds the initializer's run-time value, each direct read the fold
         r.read_folds[r.ids[sym].fold_at] = read_value

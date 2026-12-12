@@ -200,6 +200,7 @@ struct CTypes {
     size_site : CSizeSite                   //!< where the declarator being typed stands (`c_size_site`)
     size_site_tok : int                     //!< that site's token: the declarator's name, or a static initializer's first token
     folds_consts : bool                     //!< an array size is folded as GNU's extension folds it: a `const` integer object and a comma read as constants
+    folds_automatic : bool                  //!< an automatic object's initializer is judged and folded: clang's evaluator folds a comma whose left operand it discards and a read of a compound literal's scalar item, member or element there (`c_fold_float`, `c_literal_read`)
     folds_saturated : bool                  //!< a conversion of a floating value an integer type does not hold folds clamped to its range, as clang's evaluator folds an automatic `const` scalar's initializer (`c_reads_fold`)
     in_array_size : int                     //!< array sizes being typed: a type name inside one at a size site taking no variable-length array is a variable-length type
     tag_defs : table<int; int>              //!< a tag's symbol to its one file-scope definition, built at the tag's first use

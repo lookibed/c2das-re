@@ -390,7 +390,10 @@ def private fold_state(r : CIr; x : CirExpr?; statics : int) : Fold {
         return Fold.fails
     } elif (e == "comma") {
         // probe: `int h = (1, g);` is clang's error at the `,`
-        return fold_state(r, x.a, statics) == Fold.fails || fold_state(r, x.b, statics) == Fold.fails ? Fold.fails : Fold.unsure
+        return Fold.fails if (fold_state(r, x.a, statics) == Fold.fails || fold_state(r, x.b, statics) == Fold.fails)
+        // an automatic object's: a floating value after a left operand clang discards without a side effect
+        var f : CFloatValue
+        return statics == AUTOMATIC && c_fold_float(r, x, f) ? Fold.folds : Fold.unsure
     }
     return Fold.unsure
 }
@@ -478,7 +481,11 @@ def private distinct_objects(a, b : CirExpr?) : bool {
 
 // the verdict on reading lvalue `x`'s value
 def private read_state(r : CIr; x : CirExpr?; statics : int) : Fold {
-    if (x.e == "ref") {
+    var f : CFloatValue
+    if (statics == AUTOMATIC && is_float(r, x.t) && c_literal_read(r, x, f)) {
+        // an automatic object's: a compound literal's floating item clang's evaluator folds
+        return Fold.folds
+    } elif (x.e == "ref") {
         // a const object's initializer clang may fold; any other object's value it does not know
         return Fold.folds if (is_float(r, x.t) && c_reads_folded_const(r, x))
         return is_const(r, x.t) ? Fold.unsure : Fold.fails

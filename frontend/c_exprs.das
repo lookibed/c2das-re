@@ -926,6 +926,62 @@ def private const_read(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
     return read
 }
 
+//! The value of scalar lvalue `x` into `v` where it is a compound literal or a member or an element
+//! of one (below `.` and a constant index) and an automatic object's initializer is folded
+//! (`CTypes.folds_automatic`), as clang's evaluator reads the literal's items (`c_const_init`);
+//! false for a union's inactive member, an element out of bounds and an item it does not fold.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-fold-floats")]
+def c_literal_read(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
+    return false if (!r.folds_automatic)
+    var path = ""
+    var members : array<tuple<at : string; field : int>>
+    let root = literal_path(r, x, path, members)
+    return false if (root == null || root.init == null)
+    let ci <- c_const_init(r, root.t, root.init)
+    for (m in members) {
+        // clang's evaluator reads only the union's initialized member, the first one for none
+        return false if ((ci.unions?[m.at] ?? 0) != m.field)
+    }
+    var prefix = ""
+    for (part in split(path, "/")) {
+        prefix = empty(part) ? prefix : "{prefix}/{part}"
+        return false if (key_exists(ci.opaque, prefix))
+    }
+    var read = false
+    get(ci.leaves, path) $(known) {
+        read = settled(v, clone_to_move(known))
+    }
+    return read || settled(v, c_float_of_int(0l, false))
+}
+
+// the compound literal lvalue `x` is or names a member or element of (`c_literal_read`), null for
+// none: the item's path of positions into `path`, each union member's path and field into `members`
+def private literal_path(r : CIr; x : CirExpr?; var path : string&; var members : array<tuple<at : string; field : int>>) : CirExpr const? {
+    if (x == null) {
+        return null
+    } elif (x.e == "compound_lit") {
+        return x
+    } elif (x.e == "cast" && x.cast_kind == "ArrayToPointerDecay") {
+        return literal_path(r, x.a, path, members)
+    } elif (x.e == "member" && !x.arrow && x.base != null) {
+        let root = literal_path(r, x.base, path, members)
+        if (root != null && kind_of(r, unq(r, x.base.t)) == "union") {
+            members |> push((at = path, field = x.field))
+        }
+        path = "{path}/{x.field}"
+        return root
+    } elif (x.e == "index" && x.base != null && x.i != null) {
+        let arr = is_ptr(r, x.base.t) ? x.base : x.i
+        let i = is_ptr(r, x.base.t) ? x.i : x.base
+        var n = 0l
+        return null if (arr.e != "cast" || arr.cast_kind != "ArrayToPointerDecay" || !c_fold(r, i, n) || n < 0l || n >= int64(r.pool[unq(r, arr.a.t)].count))
+        let root = literal_path(r, arr.a, path, members)
+        path = "{path}/{n}"
+        return root
+    }
+    return null
+}
+
 //! Whether `x` reads a `const` object whose value clang's evaluator folds (`c_fold_float`).
 def c_reads_folded_const(r : CIr; x : CirExpr?) : bool {
     return false if (x == null)
@@ -953,6 +1009,8 @@ def c_fold_float(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
         let floating = is_float(r, x.c.t)
         return false if (!(floating ? c_fold_float(r, x.c, cf) : c_fold(r, x.c, c)))
         return c_fold_float(r, (floating ? c_float_nonzero(cf) : c != 0l) ? x.a : x.b, v)
+    } elif (x.e == "comma" && r.folds_automatic) {
+        return discarded_folds(r, x.a) && c_fold_float(r, x.b, v)
     } elif (x.e != "bin" || (x.op != "add" && x.op != "sub" && x.op != "mul" && x.op != "div")) {
         return false
     }
@@ -995,7 +1053,7 @@ def private float_cast(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
     if (ck == "NoOp") {
         return c_fold_float(r, x.a, v)
     } elif (ck == "LValueToRValue") {
-        return const_read(r, x.a, v)
+        return const_read(r, x.a, v) || c_literal_read(r, x.a, v)
     } elif (ck == "FloatingCast") {
         return c_fold_float(r, x.a, a) && settled(v, c_float_rounded(a, kind, mode))
     } elif (ck != "IntegralToFloating" || x.a == null) {
