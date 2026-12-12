@@ -3535,9 +3535,8 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
     }
     if (ids >= 0 && (body || old_style)) {
         c_old_style_bind(lx.cp, c_declarator_name(lx.cp.ast, d))
-    } elif (!c_lr_redeclared(lx, d, c_lr_binding(lx))) {
-        return -1
     } else {
+        return -1 if (!c_lr_redeclared(lx, d, c_lr_binding(lx)))
         c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx))
     }
     let n = c_lr_node(lx.cp, CNode.INIT_DECL, c_lr_start(lx.cp, d), 0, d, -1, asm_name)
