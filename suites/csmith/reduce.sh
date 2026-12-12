@@ -29,7 +29,12 @@ esac
 echo "reduce: seed $seed keeps \`$want\`"
 cp "$dir/$seed.c" "$dir/min.c"
 gcc_check=1
-command -v gcc > /dev/null || { gcc_check=0; echo "reduce: no gcc on PATH: candidates are not checked against gcc's warnings and output, so one may lean on an evaluation order the pinned clang happens to fix" >&2; }
+gcc_filters="gcc warnings: yes ($(gcc -dumpfullversion 2>/dev/null)), gcc-vs-clang agreement: yes"
+if ! command -v gcc > /dev/null; then
+    gcc_check=0
+    gcc_filters="gcc warnings: no, gcc-vs-clang agreement: no"
+    echo "reduce: no gcc on PATH: a UB filter is skipped: gcc's -Wsequence-point (an unsequenced modification, which the pinned clang's warnings miss) and the gcc-vs-clang output agreement (an evaluation order the pinned clang happens to fix)" >&2
+fi
 printf '%s\n' "$want" > "$dir/min.want"
 cat > "$dir/interesting.sh" <<EOF
 #!/usr/bin/env bash
@@ -57,4 +62,4 @@ EOF
 chmod +x "$dir/interesting.sh"
 (cd "$dir" && ./interesting.sh) || { echo "reduce: the unreduced program fails its own interestingness test (see $dir)" >&2; exit 1; }
 (cd "$dir" && "${reducer[@]}" --n "$(nproc)" ./interesting.sh min.c)
-echo "reduce: $dir/min.c"
+echo "reduce: $dir/min.c; filters: clang warnings: yes, clang sanitizers: yes, $gcc_filters"

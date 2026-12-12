@@ -240,7 +240,12 @@ index, an unsequenced modification), its `-fsanitize=address,undefined` build ru
 10 seconds, and `run.das --check` gives the seed's verdict. When a `gcc` is on PATH (any version:
 it is a filter, not the reference), its `-O1 -Wall -Wextra` names none of those warnings either
 and its build at the reference's flags prints what the pinned clang's does; with no gcc,
-`reduce.sh` says so once and skips both. The gcc comparison rejects a candidate whose output
+`reduce.sh` says so once and skips both, and its last line names the filters that ran. Without
+gcc the UB filter is weaker: gcc's `-Wsequence-point` reports an unsequenced modification where
+the pinned clang's `-Wunsequenced` (in `-Wall`) and `-Weverything` stay silent: on ratchet seeds
+73782890 and 798831476 gcc warns about a write repeated inside a call argument of the expression
+that writes it, which clang does not report and its `-fsanitize=address,undefined` build runs
+clean, with the same checksum as gcc's build. The gcc comparison rejects a candidate whose output
 hangs on the order of evaluation, which gcc `-O0` takes right to left for a call's arguments; an
 unspecified order that no warning names and on which both compilers happen to agree passes
 through, and a reduced program is read with that in mind. The reducer is cvise, which is maintained, builds against the pinned LLVM and reduces C
