@@ -162,7 +162,7 @@ The `:` of a `case` or `default` label is `expected ':' after 'case'` or `after 
 places a missing token, a `;` there taken for a mistyped `:` at its own place (`c_missing_label_colon`):
 the RD parser's `take_ending` passes the words, the LR grammar's hook finds the label right after
 `default` or at the `case` label's bracket count with no conditional's bracket open above it
-(`label_words`); a conditional's missing `:` is the general `expected ':', got <token>`.
+(`label_words`).
 
 A missing `)` is clang's `expected ')'` at the token, from `c_missing_rparen` in both parsers: a storage
 class or function specifier right after a type name's specifiers is clang's `type name does not allow
@@ -172,7 +172,8 @@ stays `unexpected ';' before ')'`. A missing `(` is clang's at the token, named 
 `__builtin_offsetof`, an asm label's `asm`), an asm statement's `expected 'volatile', 'inline', 'goto', or
 '('`, else `expected '('`; after `__attribute__`, `_Alignas` or `__builtin_types_compatible_p` it stands
 where clang places a missing token (`expected '(' after 'attribute'`, `expected '('`), the second `(` of an
-attribute as `expected '(' after '('`. A `do`'s missing `while` is `expected 'while' in do/while loop` at the token. A missing `]` is clang's `expected ']'` at the token. The `,` of `_Static_assert`, `__builtin_offsetof` and `__builtin_va_arg` is
+attribute as `expected '(' after '('`. A `do`'s missing `while` is `expected 'while' in do/while loop` at the token. A conditional's missing `:` is
+`expected ':'` at the token. A missing `]` is clang's `expected ']'` at the token. The `,` of `_Static_assert`, `__builtin_offsetof` and `__builtin_va_arg` is
 `expected ','` where clang places a missing token, and that of `__builtin_types_compatible_p` clang's
 missing `)` at the token; the LR grammar's hook finds the builtin on the parse stack (`builtin_comma`).
 

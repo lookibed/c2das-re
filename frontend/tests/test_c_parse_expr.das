@@ -350,7 +350,7 @@ def test_malformed(t : T?) {
         ("f(g(", "t.c:1:5: expected expression"),
         ("f(a, ", "t.c:1:6: expected expression"),
         ("a[1", "t.c:1:4: expected ']'"),
-        ("a ? b", "t.c:1:6: expected ':', got end of input"),
+        ("a ? b", "t.c:1:6: expected ':'"),
         ("a +", "t.c:1:4: expected expression"),
         ("a = = b", "t.c:1:5: expected expression"),
         ("1 2", "t.c:1:3: expected end of input, got '2'"),

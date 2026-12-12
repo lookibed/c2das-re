@@ -682,7 +682,7 @@ def private take(var p : CParser; k : CTok; clang : string = "") {
 
 //! the punctuator `k` refused at the cursor: a `for` header's `;` is clang's `clang` at the token, a `;`
 //! that ends the construct `clang` names (`take_ending`'s words) clang's error for it (`c_semi_missed`),
-//! a label's `:` clang's (`c_missing_label_colon`), a `do`'s `while` clang's at the token, a `(` clang's (`c_missing_lparen`), a `)` clang's (`c_missing_rparen`), a `]` clang's
+//! a label's `:` clang's (`c_missing_label_colon`), a conditional's `:` and a `do`'s `while` clang's at the token, a `(` clang's (`c_missing_lparen`), a `)` clang's (`c_missing_rparen`), a `]` clang's
 //! `expected ']'` at the token, a `,` whose `clang` is `expected ','` that text where clang places a missing
 //! token, one whose `clang` is `expected ')'` clang's missing `)`; else `fail`
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
@@ -710,6 +710,8 @@ def private take_failed(var p : CParser; k : CTok; clang : string) {
         p.pos = p.last
     } elif (k == CTok.WHILE) {
         stop(p, "expected 'while' in do/while loop")
+    } elif (k == CTok.COLON && empty(clang)) {
+        stop(p, "expected ':'")
     } elif (k == CTok.COMMA && clang == "expected ','") {
         missing(p, clang)
     } elif (k == CTok.COMMA && clang == "expected ')'") {

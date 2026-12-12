@@ -3279,7 +3279,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     if (what == "'('" && empty(clang)) {
         clang = has_value(kernel_at(r.states, 0), "statement ::= DO statement WHILE . LPAREN expr RPAREN SEMI") ? "expected '(' do/while" : "expected '('"
     }
-    let text = (tk.kind == int(CTok.UNKNOWN) || what == "';'" || what == "an expression" || what == "'('" || what == "'while'" || !empty(labelled) ? (empty(clang) ? "expected {what}" : clang)
+    let text = (tk.kind == int(CTok.UNKNOWN) || what == "';'" || what == "an expression" || what == "'('" || what == "'while'" || what == "':'" ? (empty(clang) ? "expected {what}" : clang)
         : semi_before(p.lexer, idx, what) ? "unexpected ';' before {what}" : what == "')'" || comma == "')'" ? c_missing_rparen(p.lexer.cp, idx)
         : what == "']'" ? "expected ']'" : !empty(comma) ? "expected ','" : "expected {what}, got {got}")
     return BisonAnswer(text = text, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))

@@ -323,7 +323,7 @@ def private text_unit(text : string; lr : bool) : string {
 // stands (S29-s), a token after a file-scope function declarator where clang wants the body (S29-f), a `case` or `default`
 // label's missing `:` (S29-l), a missing `)` (S29-p), `]` (S29-b) or builtin's `,` (S29-k), a missing expression (S29-e, S29-x), the tokens after a tag's body (S29-g, S29-h), an error at the end of
 // input past trailing blanks, comments, empty lines and splices (S29-z), an old-style definition's undeclared
-// parameter, the last first, before its declarator's redefinition (S29-r), a missing `(` (S29-q) or `do`'s `while` (S29-v) and a storage class or function specifier after a type name's
+// parameter, the last first, before its declarator's redefinition (S29-r), a missing `(` (S29-q), `do`'s `while` (S29-v) or conditional's `:` (S29-c) and a storage class or function specifier after a type name's
 // specifiers (S29-n); the third
 // field both parsers' error, "" for a unit both take with equal trees: a missing `;`, label `:`, `)`, `]`, builtin's `,` or expression in clang's text
 // at clang's place, other missing tokens in the repo's `expected <what>, got <token>` convention
@@ -738,7 +738,14 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("void f(void) \{ do \{\} 1; \}\n", "S29-v04 1:22: expected 'while' in do/while loop", "error: t.c:1:22: expected 'while' in do/while loop"),
     ("void f(void) \{ do ;\n", "S29-v05 1:20: expected 'while' in do/while loop", "error: t.c:1:20: expected 'while' in do/while loop"),
     ("void f(void) \{ do do ; while (0); (1); \}\n", "S29-v06 1:35: expected 'while' in do/while loop", "error: t.c:1:35: expected 'while' in do/while loop"),
-    ("void f(void) \{ do ; @ \}\n", "S29-v07 1:21: expected 'while' in do/while loop", "error: t.c:1:21: expected 'while' in do/while loop"))
+    ("void f(void) \{ do ; @ \}\n", "S29-v07 1:21: expected 'while' in do/while loop", "error: t.c:1:21: expected 'while' in do/while loop"),
+    ("void f(int a) \{ int b = a ? 1 2; \}\n", "S29-c11 1:31: expected ':'", "error: t.c:1:31: expected ':'"),
+    ("void f(int a) \{ int b = a ? 1 ; \}\n", "S29-c12 1:31: expected ':'", "error: t.c:1:31: expected ':'"),
+    ("void f(int a) \{ int b = a ? 1\n", "S29-c13 1:30: expected ':'", "error: t.c:1:30: expected ':'"),
+    ("void f(int a) \{ int b = a ? a ? 1 : 2 3; \}\n", "S29-c14 1:39: expected ':'", "error: t.c:1:39: expected ':'"),
+    ("void f(int a) \{ int b = (a ? 1); \}\n", "S29-c15 1:31: expected ':'", "error: t.c:1:31: expected ':'"),
+    ("void f(int a) \{ int b = a ? 1 @; \}\n", "S29-c16 1:31: expected ':'", "error: t.c:1:31: expected ':'"),
+    ("void f(int a) \{ int b = a ? 1\n 2; \}\n", "S29-c17 2:2: expected ':'", "error: t.c:2:2: expected ':'"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
