@@ -1270,7 +1270,7 @@ def private attributed_end(p : CParser; at : int) : int {
         last = p.ast.nodes[last].next
     }
     var t = p.ast.nodes[last].b
-    while (t < length(p.unit.toks) && p.unit.toks[t].kind != int(CTok.SEMI)) {
+    while (t < p.last && p.unit.toks[t].kind != int(CTok.SEMI)) {
         t++
     }
     return t
