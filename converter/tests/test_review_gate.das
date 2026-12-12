@@ -85,6 +85,22 @@ def test_module_folders(t : T?) {
     t |> success(!key_exists(checked, get_full_file_name(path_join(get_das_root(), "daslib/fio.das"))), "daslib/fio.das read")
 }
 
+[test(description = "a require of a c_runtime piece (c_runtime/printf) is followed into c_runtime/c_runtime, where c_runtime's .das_module registers it, and on through the piece's own c_runtime require")]
+def test_c_runtime_pieces(t : T?) {
+    let folder = path_join(test_temp_dir(), "closure_c_runtime")
+    mkdir_rec(folder)
+    let entry = path_join(folder, "entry.das")
+    fwrite(entry, "require c_runtime/printf\n")
+    gate_reset()
+    var inscope checked : table<string>
+    check_closure(entry, entry, checked)
+    var inscope found <- gate_findings()
+    gate_reset()
+    t |> equal(join(found, "\n"), "")
+    t |> success(key_exists(checked, get_full_file_name("c_runtime/c_runtime/printf.das")), "c_runtime/c_runtime/printf.das not read")
+    t |> success(key_exists(checked, get_full_file_name("c_runtime/c_runtime/variadic.das")), "c_runtime/c_runtime/variadic.das not read")
+}
+
 [test(description = "a require past a ?guard is read: `require ?math cbind` and a guarded Dumper A path are reported")]
 def test_guarded_requires(t : T?) {
     let found = closure_findings([(name = "guard.das", text = "require ?math cbind\nrequire ?strings ../converter/dumper_a.das\n")], "guard.das")
