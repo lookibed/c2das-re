@@ -463,8 +463,6 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("typedef int f; int f(a) int a[*]; \{ return 0; \}\n", "S30-o11 1:30: star modifier used outside of function prototype", "error: t.c:1:30: star modifier used outside of function prototype"),
     ("typedef int f; int f(a) int a, a; \{ return 0; \}\n", "S30-o12 1:32: redefinition of parameter 'a'", "error: t.c:1:32: expected a parameter declared once, got 'a'"),
     ("typedef int f; int f(a) int a; int a; \{ return 0; \}\n", "S30-o13 1:36: redefinition of parameter 'a'", "error: t.c:1:36: expected a parameter declared once, got 'a'"),
-    ("typedef int f; int f(a, a) int a; \{ return 0; \}\n", "S30-o14 1:25: redefinition of parameter 'a'", "error: t.c:1:25: redefinition of parameter 'a'"),
-    ("typedef int f; int f(int a, int a) \{ return 0; \}\n", "S30-o15 1:33: redefinition of parameter 'a'", "error: t.c:1:33: redefinition of parameter 'a'"),
     ("int x; void f(void)\{ __attribute__((unused)) x = 1; \}\n", "S30-a1 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
     ("void f(void)\{ int x; __attribute__((unused)) x y; \}\n", "S30-a2 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
     ("int x; void f(void)\{ __attribute__((unused)) x; \}\n", "S30-a3 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
@@ -989,7 +987,8 @@ def test_lr_semi_closer_rows(t : T?) {
 }
 
 // a parameter list or declarator around a statement expression whose block holds an error: the block's and its
-// statements' scopes close before the list's, which keeps its bindings, on the error's way out and in the prefix re-read
+// statements' scopes close before the list's, which keeps its bindings, on the error's way out and in the prefix re-read;
+// and a parameter list's error in a function named like a typedef - no name bound past the error
 let private SCOPE_UNWIND_ROWS = fixed_array(
     "void g(void) \{\n  void h(int a[(\{ int q; q + ; \})]);\n\}",
     "void g(void) \{ void h(int a[(\{ int q; if (q) \{ int r; r + ; \} 0; \})]); \}",
@@ -998,7 +997,8 @@ let private SCOPE_UNWIND_ROWS = fixed_array(
     "void g(void) \{ void h(int a[(\{ int q; for (int i = 0; i < q; i +) ; 0; \})]); \}",
     "void g(void) \{ typedef int X[(\{ int X; 1 + ; \})]; \}",
     "void g(void) \{ int a = (\{ int T; T + ; \}); \}",
-    "typedef int T; void g(void) \{ void h(int T, int a[(\{ T + ; \})]); \}")
+    "typedef int T; void g(void) \{ void h(int T, int a[(\{ T + ; \})]); \}",
+    "typedef int f; int f(a, a) int a; \{ return 0; \}", "typedef int f; int f(int a, int a) \{ return 0; \}")
 
 [test(description = "a statement expression's block holding an error inside a parameter list's array size or a declarator's: both parsers close the block's and its statements' scopes before the parameter list's - which keeps its bindings in prototype_bindings - on the error's way out and in the prefix re-read, the readings equal")]
 def test_lr_scope_unwind_rows(t : T?) {
