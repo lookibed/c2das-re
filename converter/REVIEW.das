@@ -10,8 +10,9 @@ require dastest/review_gate
 
 let private ROOT = "converter"
 
-//! The entry of the import's closure: Dumper C's driver, whose `dumper_c_tu` the import calls.
-let IMPORT_ENTRY = "converter/dumper_c.das"
+//! The entries of the import's closure: Dumper C's driver, whose `dumper_c_tu` the import calls,
+//! and the import's macro module, which calls it, the link and the emitter (`c_import/ARCHITECTURE.md`).
+let IMPORT_ENTRIES <- ["converter/dumper_c.das", "c_import/c_import.das"]
 
 //! The modules no file of the closure requires: the clang binding and Dumper A, which requires it.
 let BANNED_MODULES <- ["cbind", "dumper_a"]
@@ -189,7 +190,9 @@ def private has_any(parts, names : array<string>) : bool {
 
 [export]
 def main : int {
-    var inscope checked : table<string>
-    check_closure(IMPORT_ENTRY, IMPORT_ENTRY, checked)
+    for (entry in IMPORT_ENTRIES) {
+        var inscope checked : table<string>
+        check_closure(entry, entry, checked)
+    }
     return gate_verdict(ROOT)
 }

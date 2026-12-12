@@ -42,15 +42,17 @@ def test_spawners(t : T?) {
     t |> equal(found, "spawn.das:2: names `run_and_capture`: nothing the import runs starts a process")
 }
 
-[test(description = "the real closure from converter/dumper_c.das is clean")]
+[test(description = "the real closures from converter/dumper_c.das and c_import/c_import.das are clean")]
 def test_real_closure(t : T?) {
-    gate_reset()
-    var checked : table<string>
-    check_closure(IMPORT_ENTRY, IMPORT_ENTRY, checked)
-    let found <- gate_findings()
-    gate_reset()
-    t |> equal(join(found, "\n"), "")
-    t |> success(length(checked) > 10, "{length(checked)} files read")
+    for (entry in IMPORT_ENTRIES) {
+        gate_reset()
+        var checked : table<string>
+        check_closure(entry, entry, checked)
+        let found <- gate_findings()
+        gate_reset()
+        t |> equal(join(found, "\n"), "", entry)
+        t |> success(length(checked) > 10, "{entry}: {length(checked)} files read")
+    }
 }
 
 [test(description = "a require of a module under cbind's folder (cbind/cbind_boost) and a tab after require are reported")]
