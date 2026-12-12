@@ -165,8 +165,8 @@ left operand's.
 ## 19. Errors and the nesting bound {#c-parser-errors}
 
 The parser stops at the first error: `failed` is set, `err` holds `file:line:col: what` at the token where it stopped,
-and the cursor moves to the EOF token, so every loop ends; every loop consumes a token or stops. A missing `;` is
-clang's error (`ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi`); other malformed input reads
+and the cursor moves to the EOF token, so every loop ends; every loop consumes a token or stops. A missing `;` or
+label `:` is clang's error (`ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi`); other malformed input reads
 `expected <what>, got '<token>'` (`got end of input` at the end), a `;` right before the `)` or `]` it expects clang's
 `unexpected ';' before ')'`. A construct the parser does not take reads `<construct> is not parsed`: a label address
 `&&label`, a computed goto `goto *`, `asm goto`, a nested function definition, `_Generic`, `__int128`, `_Imaginary`,

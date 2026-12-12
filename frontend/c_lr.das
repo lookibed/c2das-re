@@ -661,13 +661,15 @@ def private cp_missing(var cp : CParser; text : string) {
 //! The error `err` the driver words at token `t` with a `;` expected: `expected ';' <words>` from the
 //! hook (`semi_words`) is the RD parser's `take_semi` error for those words (`c_semi_missed`), a `for`
 //! header's text at the token stands; a declaration's `expected ';'` raised by an action is worded by
-//! the declaration's bracket (`decl_semi_words`); at a bad byte the RD parser's `take_ending` of a
-//! label's `:` or `fail` of a `,`; else `err` itself.
+//! the declaration's bracket (`decl_semi_words`); `expected ':' <words>` of a label (`label_words`) is the
+//! RD parser's `take_ending` error for it (`c_missing_label_colon`); at a bad byte the RD parser's `fail` of
+//! a `,`; else `err` itself.
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi")]
 def c_lr_semi_error(lx : CLrLexer; t : int; err : string) : string {
     return err if (t <= 0)
+    let colon = find(err, "{LABEL_WORDS_LEAD}after '")
+    return c_missing_label_colon(lx.cp.unit, t, slice(err, colon + length(LABEL_WORDS_LEAD))) if (colon >= 0)
     if (lx.cp.unit.toks[t].kind == int(CTok.UNKNOWN)) {
-        return label_colon_error(lx, t, err) if (ends_with(err, ": expected ':'"))
         let asserting = !empty(lx.nest) && lx.nest[length(lx.nest) - 1].kind == CLrNest.ASSERT && kind_at(lx, t + 1) != int(CTok.RPAREN)
         let comma = (asserting && ends_with(err, ": expected ')'")) || (ends_with(err, ": expected ','") && !empty(lx.nest) && (top_nest(lx) == CLrNest.OFFSETOF || top_nest(lx) == CLrNest.ASSERT))
         return "{c_missing_place(lx.cp.unit, t)}: expected ','" if (comma)
@@ -684,6 +686,21 @@ let private FOR_SEMI_TEXT = "expected ';' in 'for' statement specifier"
 
 // what the hook's text for a missing `;` holds before the words it read off the parse stack
 let private SEMI_WORDS_LEAD = ": expected ';' "
+
+// what the hook's text for a label's missing `:` holds before the words it read off the parse stack
+let private LABEL_WORDS_LEAD = ": expected ':' "
+
+// the words after `expected ':'` of the `case` or `default` label whose `:` the refused token `t` stands at: right
+// after `default`, or at a `case` label's bracket count with no conditional's bracket opened since (`case_level`;
+// a `}` the scan took may have closed the block the label stands in); empty where a conditional wants its `:`
+def private label_words(lx : CLrLexer; t : int) : string {
+    return "after 'default'" if (kind_at(lx, t - 1) == int(CTok.DEFAULT))
+    return "" if (lx.case_level < 0)
+    for (b in range(lx.case_level, length(lx.nest))) {
+        return "" if (lx.nest[b].kind == CLrNest.COND)
+    }
+    return "after 'case'"
+}
 
 // the words after `expected ';'` of the declaration whose `;` is missing, by its bracket - `FOR_SEMI_TEXT` whole in a
 // `for` header; a `}` the scan took before the refusal popped that bracket, which stood in a block or the entry's
@@ -736,14 +753,6 @@ def private rule_semi_words(lx : CLrLexer; rule : string) : string {
 let private STATEMENT_SEMIS = fixed_array(("statement ::= GOTO", "after goto statement"), ("statement ::= CONTINUE", "after continue statement"),
                                           ("statement ::= BREAK", "after break statement"), ("statement ::= RETURN", "after return statement"),
                                           ("statement ::= DO", "after do/while statement"), ("statement ::= asm_body", "after asm statement"))
-
-// the RD parser's `take_ending` of a label's `:` at bad byte `t`: after `case` or `default`, where
-// clang places the missing token; else `err` itself
-def private label_colon_error(lx : CLrLexer; t : int; err : string) : string {
-    return "{c_missing_place(lx.cp.unit, t)}: expected ':' after 'default'" if (kind_at(lx, t - 1) == int(CTok.DEFAULT))
-    return "{c_missing_place(lx.cp.unit, t)}: expected ':' after 'case'" if (lx.case_level >= 0)
-    return err
-}
 
 //! the first token from `t` past the `#pragma pack` annotations there
 def c_lr_pack_end(cp : CParser; t : int) : int {
@@ -3206,6 +3215,10 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
             }
         }
     }
+    let labelled = what == "':'" ? label_words(p.lexer, idx) : ""
+    if (!empty(labelled)) {
+        clang = "expected ':' {labelled}"
+    }
     let designated = idx > 1 && (p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.RBRACKET) || p.lexer.cp.unit.toks[idx - 2].kind == int(CTok.PERIOD))
     if (designated && key_exists(names, "ASSIGN") && key_exists(names, "PERIOD") && key_exists(names, "LBRACKET") && top_nest(p.lexer) == CLrNest.INIT) {
         clang = "expected '=' or another designator"
@@ -3215,7 +3228,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         clang = "expected ')'"
     }
     let got = tk.kind == int(CTok.EOF) ? "end of input" : "'{c_spelling(p.lexer.cp.unit, idx)}'"
-    let text = (tk.kind == int(CTok.UNKNOWN) || what == "';'" ? (empty(clang) ? "expected {what}" : clang)
+    let text = (tk.kind == int(CTok.UNKNOWN) || what == "';'" || !empty(labelled) ? (empty(clang) ? "expected {what}" : clang)
         : semi_before(p.lexer, idx, what) ? "unexpected ';' before {what}" : "expected {what}, got {got}")
     return BisonAnswer(text = text, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
 }

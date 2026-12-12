@@ -47,13 +47,12 @@ other field is written as its integer. `ident_param`'s `b`, a declarator elsewhe
 written `ref(<kind>@<tok>)`. A node's `next` is the list it is in; on a node no list holds a set
 `next` is written `next=!`. A node met twice is `cycle`, an index outside the array `!<index>`.
 
-No node index reaches the text, so two trees equal as trees dump alike whatever order their nodes
-were made in: the LR grammar builds bottom-up, the RD parser top-down. Token indices and symbol
-numbers do reach it - both parsers read one token array and one symbol table. The one-line
-`c_dump` of `c_ast.das` stays the tests' readable form: it leaves out token indices, `string`'s
-count, the operator tokens in `c`, and `d_function`'s prototype run, so it cannot prove two trees
-equal. The dump costs one string build per call, a step array and a mark per node; it is a test
-and tool path, never called by a parse.
+No node index reaches the text, so two trees equal as trees dump alike whatever order their nodes were made in: the LR
+grammar builds bottom-up, the RD parser top-down. Token indices and symbol numbers do reach it - both parsers read one
+token array and one symbol table. The one-line `c_dump` of `c_ast.das` stays the tests' readable form: it leaves out
+token indices, `string`'s count, the operator tokens in `c`, and `d_function`'s prototype run, so it cannot prove two
+trees equal. The dump costs one string build per call, a step array and a mark per node; it is a test and tool path,
+never called by a parse.
 
 `c_side_dump(p)` writes what the parser fills beside the tree, index-free in the same way: each `attribute_values` and
 `hint_values` entry as its token and the tree of its node, `hint_conflicts` and `hinted_loops` by token, `open_nodes`
@@ -239,11 +238,12 @@ member name; a type name when it holds `INT` (every type keyword is its own term
 `'{' after a parenthesised type name` when `LBRACE` is all it holds, `';'` when it holds `;` - clang's missing `;`,
 its words those of the innermost kernel item on the parse stack that waits for a `;`, a statement or a block item
 (`semi_words`, `ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi`) -, a string literal or `'('` when that is all it holds,
-else the first closer it holds of `:`, `]`, `}`, `)`, `=` (where no compound assignment operator is expected), `,`. At
-a bad byte the text is clang's, as the RD parser's `fail` words it, and at a `...` right after a parameter list's `(`.
-The place is the token's file, line and column, read from the token and named in the answer's `file` - clang's
-identifier-list error met at a later token is placed at the list's first name, in that name's file - so the hook reads
-no stack position and the driver keeps none (`positions = false`).
+else the first closer it holds of `:` (a `case` or `default` label's clang's missing `:`, `label_words`), `]`, `}`,
+`)`, `=` (where no compound assignment operator is expected), `,`. At a bad byte the text is clang's, as the RD
+parser's `fail` words it, and at a `...` right after a parameter list's `(`. The place is the token's file, line and
+column, read from the token and named in the answer's `file` - clang's identifier-list error met at a later token is
+placed at the list's first name, in that name's file - so the hook reads no stack position and the driver keeps none
+(`positions = false`).
 
 ## A prefix's end {#c-lr-prefix}
 

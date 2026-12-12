@@ -395,6 +395,15 @@ def private first_declarator(p : CParser; d : int) : bool {
     return true
 }
 
+//! The place and text of clang's error for the `:` of the `case` or `default` label `after` names (`after
+//! 'case'`) missing before token `t`: a `;` there is taken for a mistyped `:` at its own place, any other
+//! token wants the `:` where clang places a missing token (`c_missing_place`).
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
+def c_missing_label_colon(unit : CUnit; t : int; after : string) : string {
+    let at = unit.toks[t].kind == int(CTok.SEMI) ? c_where(unit, t) : c_missing_place(unit, t)
+    return "{at}: expected ':' {after}"
+}
+
 // the constructs whose `;` clang takes with `ExpectAndConsumeSemi`, which reads a stray `)` or `]` before it
 let private SEMI_WORDS_CHECKED = fixed_array("after expression", "after top level declarator", "at end of declaration", "after '_Static_assert'")
 
@@ -478,8 +487,8 @@ def private take(var p : CParser; k : CTok; clang : string = "") {
 }
 
 //! the punctuator `k` refused at the cursor: a `for` header's `;` is clang's `clang` at the token, a `;`
-//! that ends the construct `clang` names (`take_ending`'s words) clang's error for it (`c_semi_missed`);
-//! else `fail`
+//! that ends the construct `clang` names (`take_ending`'s words) clang's error for it (`c_semi_missed`),
+//! a label's `:` clang's (`c_missing_label_colon`); else `fail`
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
 def private take_failed(var p : CParser; k : CTok; clang : string) {
     if (k == CTok.SEMI && clang == FOR_SEMI) {
@@ -487,6 +496,11 @@ def private take_failed(var p : CParser; k : CTok; clang : string) {
     } elif (k == CTok.SEMI && !empty(clang)) {
         if (!p.failed) {
             failure(p, p.pos, c_semi_missed(p, p.pos, clang))
+        }
+        p.pos = p.last
+    } elif (k == CTok.COLON && !empty(clang)) {
+        if (!p.failed) {
+            failure(p, p.pos, c_missing_label_colon(p.unit, p.pos, clang))
         }
         p.pos = p.last
     } else {

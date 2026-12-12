@@ -320,9 +320,10 @@ def private text_unit(text : string; lr : bool) : string {
 // declaration's refused specifier words in clang's order (S26-k), `__extension__` ending an old-style declaration list
 // where clang wants the body (S27-x) and an asm label or `=` after an old-style declarator, which clang refuses
 // after the name's checks without reading it (S27-a), a missing `;` after each construct clang names, in each place it
-// stands (S29-s), and a token after a file-scope function declarator where clang wants the body (S29-f); the third
-// field both parsers' error, "" for a unit both take with equal trees: a missing `;` in clang's text at clang's place,
-// other missing tokens in the repo's `expected <what>, got <token>` convention
+// stands (S29-s), a token after a file-scope function declarator where clang wants the body (S29-f) and a `case` or `default`
+// label's missing `:` (S29-l); the third
+// field both parsers' error, "" for a unit both take with equal trees: a missing `;` or label `:` in clang's text at
+// clang's place, other missing tokens in the repo's `expected <what>, got <token>` convention
 let private CLANG_UNIT_ROWS = fixed_array(
     ("_Alignas(", "B2n-1 1:10: expected expression", "error: t.c:1:10: expected an expression, got end of input"),
     ("_Alignas((", "B2n-2 1:11: expected expression", "error: t.c:1:11: expected an expression, got end of input"),
@@ -510,7 +511,23 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("typedef int F(void), G(void) \{\}\n", "S29-f24 1:29: expected ';' after top level declarator", "error: t.c:1:29: expected ';' after top level declarator"),
     ("typedef int (*F)(void) \{\}\n", "S29-f25 1:23: expected ';' after top level declarator", "error: t.c:1:23: expected ';' after top level declarator"),
     ("int f(void) \{\} int g(void) x\n", "S29-f26 1:28: expected function body after function declarator", "error: t.c:1:28: expected function body after function declarator"),
-    ("int f(void);\nint g(void) asm(\"h\") __attribute__((x)) y\n", "S29-f27 2:40: expected ';' after top level declarator", "error: t.c:2:40: expected ';' after top level declarator"))
+    ("int f(void);\nint g(void) asm(\"h\") __attribute__((x)) y\n", "S29-f27 2:40: expected ';' after top level declarator", "error: t.c:2:40: expected ';' after top level declarator"),
+    ("void f(int a) \{ switch (a) \{ case 1 break; \} \}\n", "S29-l01 1:36: expected ':' after 'case'", "error: t.c:1:36: expected ':' after 'case'"),
+    ("void f(int a) \{ switch (a) \{ default break; \} \}\n", "S29-l02 1:37: expected ':' after 'default'", "error: t.c:1:37: expected ':' after 'default'"),
+    ("void f(int a) \{ switch (a) \{ case 1 \} \}\n", "S29-l04 1:36: expected ':' after 'case'", "error: t.c:1:36: expected ':' after 'case'"),
+    ("void f(int a) \{ switch (a) \{ case 1; \} \}\n", "S29-l05 1:36: expected ':' after 'case'", "error: t.c:1:36: expected ':' after 'case'"),
+    ("void f(int a) \{ switch (a) \{ default; \} \}\n", "S29-l06 1:37: expected ':' after 'default'", "error: t.c:1:37: expected ':' after 'default'"),
+    ("void f(int a) \{ switch (a) \{ case 1\n break; \} \}\n", "S29-l07 1:36: expected ':' after 'case'", "error: t.c:1:36: expected ':' after 'case'"),
+    ("void f(int a) \{ switch (a) \{ default \} \}\n", "S29-l08 1:37: expected ':' after 'default'", "error: t.c:1:37: expected ':' after 'default'"),
+    ("void f(int a) \{ switch (a) \{ case 1 ... 2 break; \} \}\n", "S29-l09 1:42: expected ':' after 'case'", "error: t.c:1:42: expected ':' after 'case'"),
+    ("void f(int a) \{ switch (a) \{ case (1) break; \} \}\n", "S29-l12 1:38: expected ':' after 'case'", "error: t.c:1:38: expected ':' after 'case'"),
+    ("void f(int a) \{ switch (a) \{ case 1, 2: break; \} \}\n", "S29-l13 1:36: expected ':' after 'case'", "error: t.c:1:36: expected ':' after 'case'"),
+    ("void f(int a) \{ switch (a) \{ default 1; \} \}\n", "S29-l15 1:37: expected ':' after 'default'", "error: t.c:1:37: expected ':' after 'default'"),
+    ("void f(int a) \{ switch (a) \{ case 1 = 2; \} \}\n", "S29-l16 1:36: expected ':' after 'case'", "error: t.c:1:36: expected ':' after 'case'"),
+    ("void f(int a) \{ switch (a) \{ case 1 ) ; \} \}\n", "S29-l18 1:36: expected ':' after 'case'", "error: t.c:1:36: expected ':' after 'case'"),
+    ("void f(int a) \{ switch (a) \{ case 1 ; \} \}\n", "S29-l19 1:37: expected ':' after 'case'", "error: t.c:1:37: expected ':' after 'case'"),
+    ("void f(int a) \{ switch (a) \{ default ; \} \}\n", "S29-l20 1:38: expected ':' after 'default'", "error: t.c:1:38: expected ':' after 'default'"),
+    ("void f(int a) \{ switch (a) \{ case 1 , 2: break; \} \}\n", "S29-l21 1:36: expected ':' after 'case'", "error: t.c:1:36: expected ':' after 'case'"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -519,7 +536,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, a missing `;` after each construct clang names and a token where clang wants a function's body, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, a missing `;` after each construct clang names, a token where clang wants a function's body and a label's missing `:`, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)
@@ -539,14 +556,16 @@ def test_lr_unit_clang_rows(t : T?) {
 }
 
 // units clang 22.1.8 refuses as CLANG_UNIT_ROWS do, read through the preprocessor: a `;` missing after a macro
-// expansion, at the end of the expansion or of its call, or inside one where it made the next token too (S29-s)
+// expansion, at the end of the expansion or of its call, or inside one where it made the next token too (S29-s), and a
+// label's `:` after one (S29-l)
 let private CLANG_SOURCE_ROWS = fixed_array(
     ("#define E 1\nint x = E int y;\n", "S29-s35 2:10: expected ';' after top level declarator", "error: main.c:2:10: expected ';' after top level declarator"),
     ("#define D int x\nD int y;\n", "S29-s36 2:2: expected ';' after top level declarator", "error: main.c:2:2: expected ';' after top level declarator"),
     ("#define D int x int y\nD;\n", "S29-s37 2:1: expected ';' after top level declarator", "error: main.c:2:1: expected ';' after top level declarator"),
     ("#define E(x) x\nvoid f(int a) \{ a = E(1) a = 2; \}\n", "S29-s52 2:25: expected ';' after expression", "error: main.c:2:25: expected ';' after expression"),
     ("#define R return 1\nint f(void) \{ R \}\n", "S29-s53 2:16: expected ';' after return statement", "error: main.c:2:16: expected ';' after return statement"),
-    ("#define SL int x\nSL\nint y;\n", "S29-s77 2:3: expected ';' after top level declarator", "error: main.c:2:3: expected ';' after top level declarator"))
+    ("#define SL int x\nSL\nint y;\n", "S29-s77 2:3: expected ';' after top level declarator", "error: main.c:2:3: expected ';' after top level declarator"),
+    ("#define ONE 1\nvoid f(int a) \{ switch (a) \{ case ONE break; \} \}\n", "S29-l11 2:38: expected ':' after 'case'", "error: main.c:2:38: expected ':' after 'case'"))
 
 // the unit `text` read through the preprocessor as `main.c`
 def private source_unit(text : string; lr : bool) : string {

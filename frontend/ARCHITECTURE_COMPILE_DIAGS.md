@@ -132,7 +132,7 @@ builder each stop at their first error, and the unit's error is chosen from them
   statement expression's value is refused, and its statements are built before (`statement_value`),
   so an error clang raises in them stands.
 
-## 145. A missing `;` {#c-missing-semi}
+## 145. A missing `;` or label `:` {#c-missing-semi}
 
 A `;` missing where a construct ends is clang's error in both parsers, worded and placed by one
 function, `c_semi_missed`: the RD parser's `take_semi` hands it the words of the construct the `;`
@@ -157,3 +157,9 @@ the function's body there. The declarator is the init-declarator's made last, or
 which refuses the token before it makes one, the declarator node made last past its attributes and
 asm label. None of this runs on valid input: the RD parser reaches it once `take` refused the token
 (`take_failed`), the LR grammar once its driver did.
+
+The `:` of a `case` or `default` label is `expected ':' after 'case'` or `after 'default'` where clang
+places a missing token, a `;` there taken for a mistyped `:` at its own place (`c_missing_label_colon`):
+the RD parser's `take_ending` passes the words, the LR grammar's hook finds the label right after
+`default` or at the `case` label's bracket count with no conditional's bracket open above it
+(`label_words`); a conditional's missing `:` is the general `expected ':', got <token>`.
