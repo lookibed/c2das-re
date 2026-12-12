@@ -1173,6 +1173,7 @@ def private enumerators(var p : CParser) : int {
         let redefined = p.failed ? "" : c_redefinition(p, name, CBinding.ORDINARY, true)
         if (!empty(redefined)) {
             failure(p, at, "{c_where(p.unit, at)}: {redefined}")
+            p.pos = p.last
             break
         }
         c_declare_enumerator(p, name)
@@ -1563,6 +1564,7 @@ def private redefined(var p : CParser; d : int; text : string) : bool {
     let at = c_declarator_name_tok(p.ast, d)
     let unended = c_tag_definition_unended(p, at)
     failure(p, at, empty(unended) ? "{c_where(p.unit, at)}: {text}" : unended)
+    p.pos = p.last
     return false
 }
 
@@ -1625,6 +1627,7 @@ def private identifier_list(var p : CParser; f : int) {
         p.pos++
         if (!empty(redefined)) {
             failure(p, at, "{c_where(p.unit, at)}: {redefined}")
+            p.pos = p.last
             break
         }
         break if (!accept(p, CTok.COMMA))

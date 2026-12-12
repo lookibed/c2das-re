@@ -1699,7 +1699,8 @@ def test_lr_old_style_prefix_rows(t : T?) {
 // text in the label): a file-scope asm with no `(` after its keyword, a missing token after a token a line splice
 // runs through, the end of input after a file's last line splice, `\r\n` or blank line, and a run of string literals in
 // an expression followed by a token its place does not take - in each place a string literal stands, the end of input
-// and a splice inside the literal included
+// and a splice inside the literal included -, and a redefinition another declaration follows, after which both parsers'
+// cursors stand at the end
 let private CLANG_READING_ROWS = fixed_array(
     ("int x = \\\n", "RF31-L2-a clang 1:10: expected expression", "1:10: expected expression"),
     ("int x = 1 + \\\n", "RF31-L2-b clang 1:14: expected expression", "1:14: expected expression"),
@@ -1746,7 +1747,13 @@ let private CLANG_READING_ROWS = fixed_array(
     ("int g(const char *); int x = g(\"a\" 1);\n", "RF32-s18 clang 1:36: expected ')'", "1:36: expected ')'"),
     ("void f(void) \{ if (\"a\" x) ; \}\n", "RF32-s19 clang 1:24: expected ')'", "1:24: expected ')'"),
     ("void f(void) \{ for (;\"a\" x;) ; \}\n", "RF32-s20 clang 1:26: expected ';' in 'for' statement specifier", "1:26: expected ';' in 'for' statement specifier"),
-    ("int f(void) \{ return sizeof \"a\" x; \}\n", "RF32-s21 clang 1:32: expected ';' after return statement", "1:32: expected ';' after return statement"))
+    ("int f(void) \{ return sizeof \"a\" x; \}\n", "RF32-s21 clang 1:32: expected ';' after return statement", "1:32: expected ';' after return statement"),
+    ("int f(int a, int a); int y;\n", "RF32-r01 clang 1:18: redefinition of parameter 'a'", "1:18: redefinition of parameter 'a'"),
+    ("typedef int T; int f(int T, int T); T y;\n", "RF32-r02 clang 1:33: redefinition of parameter 'T'", "1:33: redefinition of parameter 'T'"),
+    ("int f(a, a); int y;\n", "RF32-r03 clang 1:10: redefinition of parameter 'a'", "1:10: redefinition of parameter 'a'"),
+    ("typedef int a; int a; int y;\n", "RF32-r04 clang 1:20: redefinition of 'a' as different kind of symbol", "1:20: redefinition of 'a' as different kind of symbol"),
+    ("int a; typedef int a; int y;\n", "RF32-r05 clang 1:20: redefinition of 'a' as different kind of symbol", "1:20: redefinition of 'a' as different kind of symbol"),
+    ("enum \{ A, A \}; int y;\n", "RF32-r06 clang 1:11: redefinition of enumerator 'A'", "1:11: redefinition of enumerator 'A'"))
 
 // a header `h.h` the unit includes, read through the preprocessor: a missing token after a token of the header a line
 // splice runs through - its place past the splice, read from the closed header's splice table
@@ -1754,7 +1761,7 @@ let private CLANG_HEADER_ROWS = fixed_array(
     ("#include \"h.h\"\nint z;\n", "int x = 1\\\n2 int y;\n", "RF31-L1-h1 clang ./h.h:2:2: expected ';' after top level declarator", "./h.h:2:2: expected ';' after top level declarator"),
     ("#include \"h.h\"\n", "int ab\\\nc int y;\n", "RF31-L1-h2 clang ./h.h:2:2: expected ';' after top level declarator", "./h.h:2:2: expected ';' after top level declarator"))
 
-[test(description = "units with clang's error in the row read whole with their prefix re-read - a file-scope asm with no `(`, a missing token after a token a line splice runs through, in the unit and in a header it includes, the end of input after a file's last line splice or `\r\n`, a run of string literals in an expression before a token its place does not take: both parsers' readings equal and the RD error stands at clang's place")]
+[test(description = "units with clang's error in the row read whole with their prefix re-read - a file-scope asm with no `(`, a missing token after a token a line splice runs through, in the unit and in a header it includes, the end of input after a file's last line splice or `\r\n`, a run of string literals in an expression before a token its place does not take, a redefinition another declaration follows: both parsers' readings equal and the RD error stands at clang's place")]
 def test_lr_clang_reading_rows(t : T?) {
     for (row in CLANG_READING_ROWS) {
         let rd = reading_of(row._0, false)
