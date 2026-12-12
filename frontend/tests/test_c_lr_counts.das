@@ -5,6 +5,7 @@ require strings
 require daslib/enum_trait
 require daslib/fio
 require daslib/strings_boost
+require daslib/apply
 require bison/bison_parser
 require ../c_grammar.das
 require ../c_dump.das
@@ -110,6 +111,44 @@ def test_node_builders_make_no_call(t : T?) {
             t |> success(!named, "{path}: {trim(line)}")
         }
     }
+}
+
+// the field names of a value's struct, in declaration order
+def private field_names(value) : array<string> {
+    var names : array<string>
+    apply(value) $(name, field) {
+        names |> push(name)
+    }
+    return <- names
+}
+
+// each of `names` is set by builder line `line` of file `path`
+def private fields_set(t : T?; path, line : string; names : array<string>) {
+    for (name in names) {
+        t |> success(find(line, " {name} = ") >= 0, "{path}: field `{name}` not set in {trim(line)}")
+    }
+}
+
+[test(description = "every uninitialized-form builder of a CNodeRec or a CList in the parsers' sources names each field the struct has (DB-078): a field added to the struct and left out of a builder - whose value would be whatever the memory held - fails here, naming the line")]
+def test_node_builders_set_every_field(t : T?) {
+    var inscope node_fields <- field_names(CNodeRec())
+    var inscope list_fields <- field_names(CList())
+    t |> equal(length(node_fields), 9, "CNodeRec's fields: {node_fields}")
+    var builders = 0
+    for (path in NODE_BUILDERS) {
+        for (line in split(fread(path), "\n")) {
+            let node = find(line, "CNodeRec(uninitialized") >= 0
+            let list = find(line, "CList(uninitialized") >= 0
+            continue if (!node && !list)
+            builders++
+            if (node) {
+                fields_set(t, path, line, node_fields)
+            } else {
+                fields_set(t, path, line, list_fields)
+            }
+        }
+    }
+    t |> equal(builders, 6, "the uninitialized-form builder lines of c_ast.das, c_parser.das, c_lr.das and c_grammar.das")
 }
 
 [test(description = "decl_scan is on no call cycle: members_token answers OPENER_AGAIN after it pushes a member's declaration bracket and decl_scan reads the token again in its own loop, so the inliner considers decl_scan's callees")]
