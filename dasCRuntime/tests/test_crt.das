@@ -3,6 +3,7 @@ require dastest/testing_boost public
 require crt
 require math
 require daslib/fio
+require ../../probes/_daslang_child.das
 
 def cstr(s : string) : uint8? => unsafe(reinterpret<uint8?>(s))
 
@@ -510,5 +511,23 @@ def test_crt_descriptors(t : T?) {
         let fd = crt::c_dupfd(2, 3)
         t |> success(fd >= 3, "{fd}")
         t |> equal(crt::c_dupfd(-1, 3), -1)
+    }
+}
+
+// a child that writes `held` to its stdout, a pipe and so fully buffered, with no newline; runs `before_exit`; then ends through `crt::c_exit_unflushed(9)`
+def unflushed_exit_child(before_exit : string) : string =>
+    "options gen2\nrequire crt\n[export]\ndef main : int \{\n    unsafe \{\n        crt::fputs(reinterpret<uint8?>(\"held\"), crt::c_stdout())\n{before_exit}    \}\n    crt::c_exit_unflushed(9)\n    return 0\n\}\n"
+
+[test]
+def test_crt_exit(t : T?) {
+    t |> run("c_exit_unflushed ends the process with the code and leaves what a C stream holds unwritten, as _exit does") @(t : T?) {
+        let r = runtime_child("exit_unflushed", unflushed_exit_child(""), false)
+        t |> equal(r.rc, 9, r.out)
+        t |> equal(r.out, "")
+    }
+    t |> run("control: the same child, its stdout flushed before c_exit_unflushed, shows the held bytes") @(t : T?) {
+        let r = runtime_child("exit_unflushed_flushed", unflushed_exit_child("        crt::fflush(crt::c_stdout())\n"), false)
+        t |> equal(r.rc, 9, r.out)
+        t |> equal(r.out, "held")
     }
 }
