@@ -1693,6 +1693,23 @@ def test_lr_old_style_prefix_rows(t : T?) {
     }
 }
 
+// units read whole with their prefix re-read, both parsers' readings equal and the RD error at clang's place (clang's
+// text in the label): a file-scope asm with no `(` after its keyword
+let private CLANG_READING_ROWS = fixed_array(
+    ("asm \"nop\";\n", "RF31-M2-a clang 1:5: expected '(' after 'asm'", "1:5: expected '(' after 'asm'"),
+    ("__asm__ \"nop\";\n", "RF31-M2-b clang 1:9: expected '(' after 'asm'", "1:9: expected '(' after 'asm'"),
+    ("int x; asm \"nop\";\n", "RF31-M2-c clang 1:12: expected '(' after 'asm'", "1:12: expected '(' after 'asm'"),
+    ("asm volatile \"nop\";\n", "RF31-M2-d clang 1:5: meaningless 'volatile' on asm outside function", "1:5: meaningless 'volatile' on asm outside function"))
+
+[test(description = "units with clang's error in the row read whole with their prefix re-read - a file-scope asm with no `(`: both parsers' readings equal and the RD error stands at clang's place")]
+def test_lr_clang_reading_rows(t : T?) {
+    for (row in CLANG_READING_ROWS) {
+        let rd = reading_of(row._0, false)
+        t |> equal(reading_of(row._0, true), rd, row._1)
+        t |> success(starts_with(rd, "error: t.c:{row._2}\n"), "{row._1}: {slice(rd, 0, 200)}")
+    }
+}
+
 // units the end of input cuts right after a seam token - `(`, `{`, `[`, `,`, `=`, `:`, `?`, a type keyword, a
 // typedef name, a label, `case`, `default`, an attribute, `typeof(`, `_Alignas(`, `;` - in a for statement
 // with a statement expression, a record and an enum, an old-style definition, an asm goto, pointer attributes

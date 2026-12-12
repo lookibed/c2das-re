@@ -4338,9 +4338,9 @@ def c_lr_file_scope_asm(var cp : CParser) {
 }
 
 // the RD parser's `take` of punctuator `k` in a file-scope asm, `clang` its text at a bad byte; a `;` right before
-// the `)` is clang's error at the `;`, a prefix's end stands for `k`
+// the `)` is clang's error at the `;`, a prefix's end stands for `k` - a closer, never the `(` after `asm`
 def private file_asm_take(var cp : CParser; k : CTok; clang : string) {
-    return if (cp.failed || cp_accept(cp, k) || (cp.prefix && cp_kind(cp) == int(CTok.EOF)))
+    return if (cp.failed || cp_accept(cp, k) || (cp.prefix && cp_kind(cp) == int(CTok.EOF) && k != CTok.LPAREN))
     if (k == CTok.LPAREN || (cp_kind(cp) == int(CTok.UNKNOWN) && !empty(clang))) {
         cp_stop(cp, clang)
         return
