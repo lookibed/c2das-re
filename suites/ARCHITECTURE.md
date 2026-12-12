@@ -61,12 +61,14 @@ output (`<suite>/work/`) are gitignored; only the runner and its two state files
   converted program runs (csmith's differential, the head-to-head's csmith judge and Lua gap,
   the ports README's native line): `native_reference` (the clang `default_clang` names, its
   `--version` first line and the refusal unless that line is `VERSIONS.md`'s whole
-  `clang --version:` line), `pinned_clang_line`, `native_reference_refusal`, and `is_pinned_clang`
+  `clang --version:` line), `version_first_line`, `pinned_clang_line`, `native_reference_refusal`, and `is_pinned_clang`
   with `clang_short` (the version alone, how the ports renderer marks a recorded compiler).
   Callers hand in the path, so it needs no module folder.
 - `fetch_common.sh` - sourced by the three fetch scripts: `pin_of` (a pin out of
   `VERSIONS.md`), `at_pin` (a checkout at its pin with its build present) and
-  `checkout_if_stale` (a fresh clone at the pin unless `at_pin` holds).
+  `checkout_if_stale` (a fresh clone at the pin unless `at_pin` holds); `version_line` (a
+  `--version` output's first line, white space stripped at both ends: `version_first_line`'s rule,
+  which `chibicc/fetch.sh` reads the oracle's clang with).
 - `c_testsuite/fetch.sh` - clones c-testsuite at the commit `VERSIONS.md` pins into
   `c_testsuite/fetch/c-testsuite`; a checkout already at the pin is left alone.
 - `c_testsuite/run.das` - the single-exec suite on the shared runner: a test passes when its

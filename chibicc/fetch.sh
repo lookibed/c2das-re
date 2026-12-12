@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fetch chibicc at the commit the `chibicc:` line of VERSIONS.md pins into chibicc/fetch/chibicc/
 # (gitignored), apply chibicc/patches/*.patch to it and build the native compiler
-# chibicc/fetch/chibicc/chibicc from the patched sources at -O2, the oracle of the converted one.
+# chibicc/fetch/chibicc/chibicc from the patched sources at -O2, the oracle of the converted one,
+# with the stamp chibicc/fetch/chibicc/chibicc.clang-version beside it naming the clang that built it.
 # Idempotent: a checkout at the pin with the patches applied is left as it is.
 set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,8 +28,14 @@ done
 # the oracle is a native reference: built by the pinned clang, the `clang --version:` line of VERSIONS.md
 clang="${PATH_TO_LIBCLANG:?scripts/env.sh sets PATH_TO_LIBCLANG, whose bin/clang builds the oracle}/bin/clang"
 want=$(sed -n 's/^clang --version: `\([^`]*\)`.*/\1/p' "$repo_root/VERSIONS.md")
-got=$("$clang" --version 2>/dev/null | head -n 1 || true)
+got=$("$clang" --version 2>/dev/null | version_line || true)
 [ -n "$want" ] && [ "$got" = "$want" ] || { echo "fetch: the native reference $clang is \`$got\`, VERSIONS.md pins \`$want\`: set PATH_TO_LIBCLANG to the pinned archive (. scripts/env.sh)" >&2; exit 1; }
+# the stamp beside the oracle names the clang that built it (`version_line`); an oracle without the
+# pinned line in its stamp is stale, removed with the stamp, so only a current oracle exists
+stamp="$tree/chibicc.clang-version"
+[ "$(cat "$stamp" 2>/dev/null || true)" = "$want" ] || rm -f "${tree:?}/chibicc" "${stamp:?}"
 # it is compiled as the converter names the sources in `__FILE__`, by their paths under the
 # program root (the tree), and with plain `char` unsigned, the converter's dialect
+rm -f "${stamp:?}"
 (cd "$tree" && "$clang" -std=c11 -O2 -fno-common -funsigned-char -w -fmacro-prefix-map=./= -o chibicc ./*.c)
+printf '%s\n' "$got" >"$stamp"

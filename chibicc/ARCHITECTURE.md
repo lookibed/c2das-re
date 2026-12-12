@@ -9,7 +9,8 @@ inside daslang, with no clang.
 
 - `fetch.sh` - clones chibicc at the commit the `chibicc:` line of `VERSIONS.md` pins into
   `fetch/chibicc/`, applies `patches/*.patch`, and builds the native compiler
-  `fetch/chibicc/chibicc`, the oracle (section 4). The checkout is never committed.
+  `fetch/chibicc/chibicc`, the oracle, with its stamp `fetch/chibicc/chibicc.clang-version`
+  (section 4). The checkout is never committed.
 - `patches/0001-c2das-host.patch` - the port's changes to chibicc's sources (section 3).
 - `sources.das` - the units in link order, the sidecar's and the native compiler's paths, and the
   program manifest's text.
@@ -18,7 +19,8 @@ inside daslang, with no clang.
 - `tests/test_chibicc.das` - converts the fetched program and compares the converted compiler's
   `-S` and `-E` output of one C file with the native compiler's, byte for byte. It skips, with
   the reason, when the fetch is absent and when the checkout is at another commit than the pin;
-  it fails, naming them, on headers of `chibicc.h` outside the own libc header set (section 5); it
+  it fails on an oracle whose stamp does not name the pinned clang (section 4); it fails, naming
+  them, on headers of `chibicc.h` outside the own libc header set (section 5); it
   removes the temp folder it converts in.
 
 ## 2. The program
@@ -78,6 +80,16 @@ dialect: its plain `char` is unsigned (chibicc prints an initializer's bytes thr
 by its path under the program root (`converter/ARCHITECTURE_DUMPER_MACROS.md`), which chibicc's
 `unreachable()` message carries. The oracle of a comparison is this build, not upstream's
 default one.
+
+After the build `fetch.sh` writes the stamp `fetch/chibicc/chibicc.clang-version` beside the
+oracle: the `--version` first line of the clang that built it, read by `version_line`
+(`suites/fetch_common.sh`, the rule of `version_first_line` in `suites/native_reference.das`: the
+first line with the white space at both ends stripped). A run removes the stamp before it builds,
+and removes the oracle with the stamp when the stamp does not hold the pinned line, so an oracle
+that exists with a stamp is the pinned clang's build. The test reads the stamp by the same rule
+and fails, naming `chibicc/fetch.sh`, on an oracle whose stamp is missing or holds another line:
+an oracle from a fetch before the stamp, or another compiler's, is stale, and a skip would hide
+it.
 
 ## 5. The headers outside the own set
 

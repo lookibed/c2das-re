@@ -66,11 +66,16 @@ struct NativeReference {
     refusal : string
 }
 
+//! The first line of a `--version` output `out`, the white space (space, tab, CR, LF, FF, VT)
+//! at both of its ends stripped: the one rule a compiler's version line is read by, here and in
+//! `version_line` of `fetch_common.sh`, which `chibicc/fetch.sh` reads the oracle's clang with.
+def version_first_line(out : string) : string => strip(split(out, "\n")[0])
+
 //! The native reference at `clang` (`default_clang`) under the pinned first line `pinned`
 //! (`pinned_clang_line`), asked its version once per call.
 def native_reference(clang, pinned : string) : NativeReference {
     var out : string
     let rc = run_and_capture([clang, "--version"], out, 30.0)
-    let line = rc == 0 ? strip(split(out, "\n")[0]) : ""
+    let line = rc == 0 ? version_first_line(out) : ""
     return NativeReference(path = clang, version = line, refusal = native_reference_refusal(clang, line, pinned))
 }
